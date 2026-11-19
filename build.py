@@ -7,9 +7,11 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 import xml.etree.ElementTree as ET
 from zipfile import BadZipFile, ZIP_STORED, ZipFile, ZipInfo
+from zlib import crc32
 
 from effect import extract_stages, replace_stages
-from shadow_kernel import PATCHED_STAGE_INDICES, patch_dxbc
+from resource_probe import MOD_RESOURCE, compile_resource_probe
+from shadow_kernel import COVERAGE_STAGE_INDICES, PATCHED_STAGE_INDICES, patch_dxbc, probe_stage
 from validate_shader import (
     D3D_FEATURE_LEVEL_10_0,
     D3D_FEATURE_LEVEL_11_0,
@@ -51,10 +53,9 @@ def build_effect(path: str, stock_fxo: bytes, *, probe: bool = False) -> bytes:
         if len(stages) != 21 or replace_stages(original, {}) != original:
             raise ValueError(f"Stock effect did not round-trip in {path}")
 
-        replacements = {
-            index: patch_dxbc(stages[index], index, probe=probe)
-            for index in sorted(PATCHED_STAGE_INDICES)
-        }
+        indices = COVERAGE_STAGE_INDICES if probe else PATCHED_STAGE_INDICES
+        patch = probe_stage if probe else patch_dxbc
+        replacements = {index: patch(stages[index], index) for index in sorted(indices)}
         modified = replace_stages(original, replacements)
         expected = [replacements.get(index, stage) for index, stage in enumerate(stages)]
         if extract_stages(modified) != expected:
@@ -91,21 +92,34 @@ def build_effect(path: str, stock_fxo: bytes, *, probe: bool = False) -> bytes:
     return built
 
 
+def resource_fingerprints(path: str, stock: bytes, probe: bytes) -> list[tuple]:
+    with ZipFile(BytesIO(stock)) as stock_fxo, ZipFile(BytesIO(probe)) as probe_fxo:
+        entries = [(path, stock, probe), (f"{path}/effect", stock_fxo.read("effect"), probe_fxo.read("effect"))]
+    return [(name, (len(old), crc32(old)), (len(new), crc32(new))) for name, old, new in entries]
+
+
 def make_mod(client: Path, *, probe: bool = False) -> bytes:
     check_client(client)
     output = BytesIO()
+    expected_members = [f"res/{path}" for path in SHADER_HASHES]
     with ZipFile(client / "res/packages/shaders.pkg") as stock:
         with ZipFile(output, "w", compression=ZIP_STORED, allowZip64=False) as mod:
+            fingerprints = []
             for path, expected_hash in SHADER_HASHES.items():
                 stock_fxo = stock.read(path)
                 if sha256(stock_fxo).hexdigest() != expected_hash:
                     raise ValueError(f"Stock shader has an unexpected SHA-256 in {path}")
                 info = ZipInfo(f"res/{path}")
-                mod.writestr(info, build_effect(path, stock_fxo, probe=probe))
+                built_fxo = build_effect(path, stock_fxo, probe=probe)
+                mod.writestr(info, built_fxo)
+                if probe:
+                    fingerprints.extend(resource_fingerprints(path, stock_fxo, built_fxo))
+            if probe:
+                mod.writestr(ZipInfo(MOD_RESOURCE), compile_resource_probe(client, fingerprints))
+                expected_members.append(MOD_RESOURCE)
 
     result = output.getvalue()
     with ZipFile(BytesIO(result)) as mod:
-        expected_members = [f"res/{path}" for path in SHADER_HASHES]
         if mod.testzip() is not None or mod.namelist() != expected_members:
             raise ValueError("Generated .wotmod has an invalid file list or CRC")
         if any(info.compress_type != ZIP_STORED for info in mod.infolist()):

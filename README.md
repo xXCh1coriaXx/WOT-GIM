@@ -40,9 +40,9 @@ The first command writes `dist\zz_eu_dynamic_tank_shadows.wotmod`. The second al
 
 `python -B build.py --probe` builds the diagnostic copy under `dist\probe`. Add `--install` to install it in place of the clean copy. Both use the same active filename.
 
-In battle, point the camera at sunlit ground. Look just down and right of the crosshair for a small **3×3 shadow checkerboard**, centered about 55% from the left and 60% from the top of the screen. The patched shader draws this pattern on the scene, so seeing it confirms that a revised receiver variant is active. Aim at a broad, nearby surface if the marker falls on sky, UI, or an area skipped by the shadow pass. Marker visibility depends on EU selecting one of the patched variants.
+In battle or a replay, point the camera at sunlit ground. Look just down and right of the crosshair for a large shadow checkerboard centered about 55% from the left and 60% from the top of the screen. It covers about a fifth of the viewport in each dimension. A **3×3 grid** marks a receiver running the revised filter outside the marker. A **5×5 grid** marks an alternate EU receiver with stock filtering outside the marker. The diagnostic covers all 18 pixel receiver variants in this effect. Aim at a broad, nearby surface if the marker falls on sky, UI, or an area skipped by the pass.
 
-`game.log` in the EU install records `Mod package '…/zz_eu_dynamic_tank_shadows.wotmod' loaded` at startup. That entry confirms the package was mounted. The checkerboard confirms that its shader actually ran.
+`game.log` in the EU install records `Mod package '…/zz_eu_dynamic_tank_shadows.wotmod' loaded` at startup. The diagnostic also prints `[eu-shadow-probe]` lines with a length and CRC check for the effect bytes visible through `ResMgr`. The package line confirms mounting. The readback identifies the resource returned to scripts. The checkerboard confirms which shader group actually ran.
 
 After checking the marker, close EU and run `python -B build.py --install` to load the clean copy for comparisons. The two copies can also be swapped by replacing the active `.wotmod` with the file of the same name from `dist` or `dist\probe`.
 

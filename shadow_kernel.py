@@ -46,6 +46,21 @@ STOCK_LAYOUTS = {
 PATCHED_STAGE_INDICES = frozenset(STOCK_LAYOUTS)
 DETAILED_STAGE_INDICES = frozenset((3, 4, 11, 12))
 
+# Stock receiver stages that the production filter leaves untouched.
+COVERAGE_PROGRAM_SHA256 = {
+    5: "7ff1997dafa91a0cbb1af6796660a04315f07a82a9d3721ebf1098d69756d5b2",
+    6: "12d22a0143c5df90ca1150a2e2b876cbc7e6152459a1fa6ec2f654afaef0d33e",
+    7: "e348170181432d7ebe2ed49ae919350d550044e2f500616d7fcf9a6960df9ad2",
+    8: "e9c3ec965c3e4a80afd7ed8708209bc41eeb3d960baafc540d9f53751c255e8e",
+    13: "dd8ab4b98d64df7c051cdb36659fd6b40a32a3fadb36a80090df662a086c3ace",
+    14: "663935c0be3eab4c3a864b3e50aa4259905f220b1e1371defc42bdc730d7e777",
+    15: "49de11b1e080c1217b3c231a6d7e07f5abbcda326d4d7ddeade7e57640884f0f",
+    16: "e8cb399243896e0158726b6936b92fec28f75d3dee18e456999761cb0f61e0fd",
+    17: "060ae17aac3faf9d9982d0b2ad59cfc26fd99361863eeb2fe7e0641e0e2d606e",
+    18: "e7ac8023aeb58b6df15811f20cab8c7d2f777cf0129cb6ebbb16ea805cc29061",
+}
+COVERAGE_STAGE_INDICES = PATCHED_STAGE_INDICES | frozenset(COVERAGE_PROGRAM_SHA256)
+
 
 def _ring(radius, count, rotation):
     return tuple(
@@ -76,6 +91,7 @@ DERIV_RTX = 0x0B
 DERIV_RTY = 0x0C
 DIV = 0x0E
 DP2 = 0x0F
+ENDIF = 0x15
 FTOI = 0x1B
 GE = 0x1D
 IADD = 0x1E
@@ -89,6 +105,7 @@ MAX = 0x34
 MOV = 0x36
 MOVC = 0x37
 MUL = 0x38
+RET = 0x3E
 ROUND_NI = 0x41
 SAMPLE_C_LZ = 0x47
 SAMPLE_L = 0x48
@@ -315,26 +332,18 @@ def _pcf(kernel, registers):
     yield _instruction(MIN, _dest(*registers.result), _temp(*registers.result), _temp(SCRATCH, "w"))
 
 
-def _probe_tail(tail):
-    """Replace shadow opacity with a visible checker inside a small UV box."""
-    # The stock tail writes 1 - visibility to o0.x followed by o0.yzw = 0
-    # and ret. Redirect the first write to a spare temp until the overlay
-    # has chosen which opacity to write. The derivatives are dead here.
-    opacity, cell, masks = RECEIVER, RECEIVER_DX, RECEIVER_DY
-    final_opacity = tail[-3]
-    yield (final_opacity[0], *_dest(opacity, "x"), *final_opacity[3:])
-
-    # v2.xy is the same normalized UV used by the stock scene-depth
-    # lookup. Three cells span [.53, .57) horizontally and [.57, .63)
-    # vertically, centered at (0.55, 0.60).
+def _checker_bounds(cell, masks, uv_scale, uv_offset, cell_count):
+    # v2.xy is the same normalized UV used by the stock scene-depth lookup.
     screen_uv = 0x00101000 | _swizzle("xyxx"), 2
     yield _instruction(MAD, _dest(cell, "xy"), screen_uv,
-                       _float_literal(75, 50, 0, 0), _float_literal(-39.75, -28.5, 0, 0))
+                       _float_literal(*uv_scale, 0, 0), _float_literal(*uv_offset, 0, 0))
     yield _instruction(GE, _dest(masks, "xy"), _temp(cell, "xyxx"), _float_literal(0))
-    yield _instruction(LT, _dest(masks, "zw"), _temp(cell, "xxxy"), _float_literal(3))
+    yield _instruction(LT, _dest(masks, "zw"), _temp(cell, "xxxy"), _float_literal(cell_count))
     yield _instruction(AND, _dest(masks, "xy"), _temp(masks, "xyxx"), _temp(masks, "zwzz"))
     yield _instruction(AND, _dest(masks, "x"), _temp(masks, "x"), _temp(masks, "y"))
 
+
+def _checker_opacity(cell):
     yield _instruction(ROUND_NI, _dest(cell, "xy"), _temp(cell, "xyxx"))
     yield _instruction(FTOI, _dest(cell, "xy"), _temp(cell, "xyxx"))
     yield _instruction(IADD, _dest(cell, "x"), _temp(cell, "x"), _temp(cell, "y"))
@@ -342,9 +351,19 @@ def _probe_tail(tail):
     yield _instruction(IEQ, _dest(cell, "x"), _temp(cell, "x"), (0x4001, 0))
     yield _instruction(MOVC, _dest(cell, "x"), _temp(cell, "x"),
                        _float_literal(1), _float_literal(0))
-    yield _instruction(MOVC, final_opacity[1:3], _temp(masks, "x"),
-                       _temp(cell, "x"), _temp(opacity, "x"))
+
+
+def _coverage_probe(cell, masks, tail, cell_count):
+    """Return the large checker before the stock program can discard."""
+    # The board spans [.45, .65) and [.50, .70), centered at (.55, .60).
+    scale = 5 * cell_count
+    yield from _checker_bounds(cell, masks, (scale, scale), (-0.45 * scale, -0.50 * scale),
+                               cell_count)
+    yield _instruction(IF | 0x00040000, _temp(masks, "x"))
+    yield from _checker_opacity(cell)
+    yield _instruction(MOV, tail[-3][1:3], _temp(cell, "x"))
     yield from tail[-2:]
+    yield _instruction(ENDIF)
 
 
 def _parse_program(program):
@@ -369,20 +388,20 @@ def _opcode(instruction):
     return instruction[0] & 0x7FF
 
 
-def _update_stats(stock_stats, original, patched):
+def _update_stats(stock_stats, original, patched, temp_count=TEMP_COUNT):
     stats = list(unpack("<29I", stock_stats))
     changes = Counter(map(_opcode, patched))
     changes.subtract(map(_opcode, original))
 
     # Retain stock input/output declarations and array-operation counters.
     stats[0] += len(patched) - len(original)
-    stats[1] = TEMP_COUNT
+    stats[1] = temp_count
     stats[4] += sum(changes[op] for op in (
         ADD, DERIV_RTX, DERIV_RTY, DIV, DP2, GE, LT, MAD, MIN, MAX, MUL, ROUND_NI
     ))
     stats[5] += changes[IMAD] + changes[IADD] + changes[IEQ]
     stats[6] += changes[AND]
-    stats[7] += changes[IF]
+    stats[7] += changes[IF] + changes[RET]
     stats[8] += changes[IF]
     stats[15] += changes[SAMPLE_L]
     stats[16] += changes[SAMPLE_C_LZ]
@@ -392,7 +411,12 @@ def _update_stats(stock_stats, original, patched):
     return pack("<29I", *stats)
 
 
-def _patch_program(program, stock_stats, config, kernel, probe=False):
+def _write_program(version, instructions):
+    payload = b"".join(pack(f"<{len(inst)}I", *inst) for inst in instructions)
+    return pack("<II", version, len(payload) // 4 + 2) + payload
+
+
+def _patch_program(program, stock_stats, config, kernel):
     if sha256(program).hexdigest() != config.program_sha256:
         raise ValueError("Stock shader program does not match EU 2.4.1.1 #993")
 
@@ -408,16 +432,9 @@ def _patch_program(program, stock_stats, config, kernel, probe=False):
         patched.extend(original[config.blend_else:config.blend_else + 3])
     else:
         patched.extend(_pcf(kernel, SINGLE_CASCADE))
-    tail = original[config.filter_end:]
-    if probe:
-        patched.extend(tail[:-3])
-        patched.extend(_probe_tail(tail))
-    else:
-        patched.extend(tail)
+    patched.extend(original[config.filter_end:])
 
-    payload = b"".join(pack(f"<{len(inst)}I", *inst) for inst in patched)
-    program = pack("<II", version, len(payload) // 4 + 2) + payload
-    return program, _update_stats(stock_stats, original, patched)
+    return _write_program(version, patched), _update_stats(stock_stats, original, patched)
 
 
 MD5_MASK = 0xFFFFFFFF
@@ -515,7 +532,7 @@ def _write_chunks(chunks):
     return bytes(container)
 
 
-def patch_dxbc(stock: bytes, stage_index: int, *, probe: bool = False) -> bytes:
+def patch_dxbc(stock: bytes, stage_index: int) -> bytes:
     """Replace the PCSS sampling code in a supported stock DXBC shader."""
     config = STOCK_LAYOUTS.get(stage_index)
     if config is None:
@@ -523,6 +540,40 @@ def patch_dxbc(stock: bytes, stage_index: int, *, probe: bool = False) -> bytes:
     kernel = DETAILED_KERNEL if stage_index in DETAILED_STAGE_INDICES else COMPACT_KERNEL
     chunks = _read_chunks(stock)
     chunks[b"SHDR"], chunks[b"STAT"] = _patch_program(
-        chunks[b"SHDR"], chunks[b"STAT"], config, kernel, probe
+        chunks[b"SHDR"], chunks[b"STAT"], config, kernel
     )
+    return _write_chunks(chunks)
+
+
+def probe_stage(stock: bytes, stage_index: int) -> bytes:
+    """Show whether this receiver selects the revised filter or a stock route."""
+    if stage_index not in COVERAGE_STAGE_INDICES:
+        raise ValueError(f"Stage {stage_index} has no coverage probe")
+    layout = STOCK_LAYOUTS.get(stage_index)
+    base = patch_dxbc(stock, stage_index) if layout else stock
+    chunks = _read_chunks(base)
+    program = chunks[b"SHDR"]
+    if layout is None and sha256(program).hexdigest() != COVERAGE_PROGRAM_SHA256[stage_index]:
+        raise ValueError("Stock coverage shader program does not match EU 2.4.1.1 #993")
+
+    version, original = _parse_program(program)
+    declaration_count = 14 if layout else 12
+    temp_index = declaration_count - 2
+    base_temps = original[temp_index][1]
+    temp_count = base_temps + 2
+    if layout:
+        # Complete the revised pass's unconditional derivative operations
+        # before the diagnostic early return can split a pixel quad.
+        insert_at = next(i + 1 for i, inst in enumerate(original) if _opcode(inst) == DERIV_RTY)
+        cell_count = 3
+    else:
+        insert_at = declaration_count
+        cell_count = 5
+
+    patched = original[:insert_at]
+    patched[temp_index] = _instruction(DCL_TEMPS, (temp_count,))
+    patched.extend(_coverage_probe(base_temps, base_temps + 1, original[-3:], cell_count))
+    patched.extend(original[insert_at:])
+    chunks[b"SHDR"] = _write_program(version, patched)
+    chunks[b"STAT"] = _update_stats(chunks[b"STAT"], original, patched, temp_count)
     return _write_chunks(chunks)
