@@ -42,7 +42,7 @@ def check_client(client: Path) -> None:
         raise ValueError(f"Expected client {expected}, found {actual} in {client}")
 
 
-def build_effect(path: str, stock_fxo: bytes) -> bytes:
+def build_effect(path: str, stock_fxo: bytes, *, probe: bool = False) -> bytes:
     with ZipFile(BytesIO(stock_fxo)) as stock:
         if len(stock.namelist()) != len(set(stock.namelist())):
             raise ValueError(f"Duplicate members in stock effect archive {path}")
@@ -51,7 +51,10 @@ def build_effect(path: str, stock_fxo: bytes) -> bytes:
         if len(stages) != 21 or replace_stages(original, {}) != original:
             raise ValueError(f"Stock effect did not round-trip in {path}")
 
-        replacements = {index: patch_dxbc(stages[index], index) for index in sorted(PATCHED_STAGE_INDICES)}
+        replacements = {
+            index: patch_dxbc(stages[index], index, probe=probe)
+            for index in sorted(PATCHED_STAGE_INDICES)
+        }
         modified = replace_stages(original, replacements)
         expected = [replacements.get(index, stage) for index, stage in enumerate(stages)]
         if extract_stages(modified) != expected:
@@ -88,7 +91,7 @@ def build_effect(path: str, stock_fxo: bytes) -> bytes:
     return built
 
 
-def make_mod(client: Path) -> bytes:
+def make_mod(client: Path, *, probe: bool = False) -> bytes:
     check_client(client)
     output = BytesIO()
     with ZipFile(client / "res/packages/shaders.pkg") as stock:
@@ -98,7 +101,7 @@ def make_mod(client: Path) -> bytes:
                 if sha256(stock_fxo).hexdigest() != expected_hash:
                     raise ValueError(f"Stock shader has an unexpected SHA-256 in {path}")
                 info = ZipInfo(f"res/{path}")
-                mod.writestr(info, build_effect(path, stock_fxo))
+                mod.writestr(info, build_effect(path, stock_fxo, probe=probe))
 
     result = output.getvalue()
     with ZipFile(BytesIO(result)) as mod:
@@ -148,12 +151,16 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--client", type=Path, default=DEFAULT_CLIENT)
     parser.add_argument("--install", action="store_true", help="also copy the mod into the EU client")
+    parser.add_argument("--probe", action="store_true", help="build with a visible shadow-pass marker")
     args = parser.parse_args()
 
     try:
         client = args.client.resolve()
-        result = make_mod(client)
-        output = PROJECT_DIR / "dist" / MOD_NAME
+        result = make_mod(client, probe=args.probe)
+        output_folder = PROJECT_DIR / "dist"
+        if args.probe:
+            output_folder /= "probe"
+        output = output_folder / MOD_NAME
         write_atomic(output, result)
         print(f"Wrote {output} ({len(result)} bytes, SHA-256 {sha256(result).hexdigest()})")
         if args.install:

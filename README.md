@@ -6,11 +6,15 @@ This local `.wotmod` targets EU **2.4.1.1 #993**, client build `2653317`. It cha
 
 Lesta Public Test `1.43.0.0 #2239` shipped a shadow update visible from the High preset. Disassembly of `dynamic_shadows.11.dx11.fxo` shows compact 3- and 9-tap hardware comparison filters in its pixel shaders. Eight stock EU variants use a blocker-depth search followed by wide filtering. Each of those EU variants includes 16 or 25 blocker-depth reads and 17 to 51 comparison instructions. The totals include conditional paths and cannot predict the time spent rendering a frame. [Lesta 1.43 release notes](https://tanki.su/ru/content/archive_release_notes/1_43_release/)
 
-The RU resolve also uses a different atlas slot and cascade constant layout, including detailed-area and normal-bias inputs. The equivalent stock map environment fields and the byte-identical `system/data/shadows.xml` provide no way to supply that contract to EU. The port implements the compact filtering step on EU's existing cascade textures and comparison sampler. The installed Lesta client served as the research reference. The builder takes its input only from the installed EU client.
+Lesta's 1.43 comparison shows clearer barrel shadows on the hull and more defined track contact shadows. Its shader moves the receiver along the surface normal before selecting a cascade. It uses a different atlas slot and cascade layout, including detailed-area and normal-bias inputs supplied by Lesta's engine. The port works with existing EU cascade data. [Before](https://ptl-ru-cdn.tanki.su/dcont/fb/image/1.43_new_effects3_screenshots_2560x1440_lg_spb_mt_before_2.jpg) · [After](https://ptl-ru-cdn.tanki.su/dcont/fb/image/1.43_new_effects3_screenshots_2560x1440_lg_spb_mt_after_2.jpg)
 
 ## Implementation
 
-The replacement applies three or nine taps per cascade using a fixed symmetric footprint scaled by EU's existing kernel-size constant. It drops the raw blocker search, retaining EU's cascade selection, optional cascade blending, atlas bounds, depth convention, fallback path and distance fade. The footprint replaces EU's blocker-dependent penumbra, so edge softness can change. The other shader stages, effect routing, and graphics presets retain their stock values. The override applies wherever EU calls the patched variants. The archives do not identify a battle-only route.
+The replacement applies three or nine taps per cascade, including a center tap in both cases. It limits how much surrounding lit texels can wash out a shadow detected at the center. This preserves narrow shadows captured by the EU atlas at the same tap count as the first port.
+
+For the off-center taps, the shader estimates the surface slope from the same reconstructed position EU uses. It measures derivatives before cascade selection, transforms them into each cascade, and adjusts the depth comparison using the tap's actual displacement after atlas clamping. It uses stock receiver depth when the projected plane is ill-conditioned or screen depth changes sharply. This corrects the sample depths on sloped receivers such as glacis plates. EU still chooses which geometry to draw into the shadow atlas and how to place each cascade, so detail missing from the atlas and whole-shadow projection remain separate problems.
+
+The fixed footprint replaces EU's blocker-dependent penumbra. EU supplies the existing cascade selection, blending, atlas bounds and distance fade. This override applies wherever EU calls the patched variants.
 
 | Stages per archive | Stock blocker reads | Port blocker reads | Port comparison samples per cascade |
 | --- | ---: | ---: | ---: |
@@ -32,4 +36,14 @@ python -B build.py --install
 
 The first command writes `dist\zz_eu_dynamic_tank_shadows.wotmod`. The second also installs the package in the active EU `mods\2.4.1.1` folder. Close the game before installing or removing a mod. To roll back, remove `zz_eu_dynamic_tank_shadows.wotmod` from that folder and restart EU.
 
-In-game checks are yours. Start with one close-up battle replay on Ultra, compare an identical camera segment with and without the package, and keep the 300 m mod out of both runs. Look at the shadow along the tracks and under the hull during movement, then check the hangar for missing or broken shadows. Frame pacing and visible improvement are pending that comparison.
+## Confirm that the shader is running
+
+`python -B build.py --probe` builds the diagnostic copy under `dist\probe`. Add `--install` to install it in place of the clean copy. Both use the same active filename.
+
+In battle, point the camera at sunlit ground. Look just down and right of the crosshair for a small **3×3 shadow checkerboard**, centered about 55% from the left and 60% from the top of the screen. The patched shader draws this pattern on the scene, so seeing it confirms that a revised receiver variant is active. Aim at a broad, nearby surface if the marker falls on sky, UI, or an area skipped by the shadow pass. Marker visibility depends on EU selecting one of the patched variants.
+
+`game.log` in the EU install records `Mod package '…/zz_eu_dynamic_tank_shadows.wotmod' loaded` at startup. That entry confirms the package was mounted. The checkerboard confirms that its shader actually ran.
+
+After checking the marker, close EU and run `python -B build.py --install` to load the clean copy for comparisons. The two copies can also be swapped by replacing the active `.wotmod` with the file of the same name from `dist` or `dist\probe`.
+
+In-game checks are yours. Start with a close-up battle replay on Ultra and compare the same camera segment and graphics settings. Look for the barrel's shadow across the upper hull, narrow shadows around the tracks, and any flicker or dark speckling as the camera moves. The first port is reproducible from Git commit `240b7a3` for an A/B comparison. Frame pacing and visible improvement are pending in-game checks.

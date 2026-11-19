@@ -1,14 +1,14 @@
 """Compact PCF for the EU 2.4.1.1 #993 dynamic-shadow pixel shaders.
 
-Only the filtering section of each stock shader is replaced. The stock
-projection, atlas bindings, cascade selection, blend and final fade remain in
-the shader, as do the original declarations, signatures and reflection data.
+The stock projection, atlas bindings, cascade selection, blend and final fade
+remain in the shader. Receiver derivatives are captured before discard and
+used in the replacement filters. Signatures and reflection data are retained.
 """
 
 from collections import Counter
 from dataclasses import dataclass
 from hashlib import sha256
-from math import cos, pi, sin
+from math import cos, pi, sin, sqrt
 from struct import pack, unpack, unpack_from
 
 
@@ -54,17 +54,63 @@ def _ring(radius, count, rotation):
     )
 
 
-# Offsets scale with the engine's existing g_kernelSize.xy. A fixed rotation
-# avoids screen-space noise or dependence on a frame counter. The detailed
-# filter doubles the center contribution to keep contact edges defined.
-COMPACT_KERNEL = _ring(0.65, 3, pi / 2)
+# Offsets scale with the engine's existing g_kernelSize.xy. With no temporal
+# rotation, the footprint is centered on the receiver in every frame.
+COMPACT_DIAGONAL = 0.65 / sqrt(2)
+COMPACT_KERNEL = (
+    (0.0, 0.0, 2),
+    (COMPACT_DIAGONAL, COMPACT_DIAGONAL, 1),
+    (-COMPACT_DIAGONAL, -COMPACT_DIAGONAL, 1),
+)
 DETAILED_KERNEL = ((0.0, 0.0, 2),) + _ring(1.05, 8, pi / 8)
 
-ADD, AND, DIV, IF, LT, MAD, MIN, MAX, MOV, MOVC, MUL, SAMPLE_C_LZ, SAMPLE_L = (
-    0x00, 0x01, 0x0E, 0x1F, 0x31, 0x32, 0x33, 0x34, 0x36, 0x37,
-    0x38, 0x47, 0x48,
-)
+MAX_DEPTH_DISCONTINUITY = 0.025
+MIN_RELATIVE_DETERMINANT = 0.01
+MAX_PLANE_SLOPE = 1e8
+MAX_PIXEL_DEPTH_FRACTION = 0.35
+CENTER_SHADOW_STRENGTH = 0.6
+
+ADD = 0x00
+AND = 0x01
+DERIV_RTX = 0x0B
+DERIV_RTY = 0x0C
+DIV = 0x0E
+DP2 = 0x0F
+FTOI = 0x1B
+GE = 0x1D
+IADD = 0x1E
+IF = 0x1F
+IEQ = 0x20
+IMAD = 0x23
+LT = 0x31
+MAD = 0x32
+MIN = 0x33
+MAX = 0x34
+MOV = 0x36
+MOVC = 0x37
+MUL = 0x38
+ROUND_NI = 0x41
+SAMPLE_C_LZ = 0x47
+SAMPLE_L = 0x48
+DCL_TEMPS = 0x68
 COMPONENTS = "xyzw"
+
+# The stock programs use r0 to r6. Keep the receiver derivatives live through
+# the pass, then reuse the remaining extra registers for each cascade.
+RECEIVER = 7
+RECEIVER_DX = 8
+RECEIVER_DY = 9
+CASCADE_ROW = 10
+ATLAS_DX = 11
+ATLAS_DY = 12
+PLANE = 13
+SCRATCH = 14
+TAP_DELTA = 15
+TAP_DEPTH = 16
+TEMP_COUNT = TAP_DEPTH + 1
+
+TEMP_DECLARATION_INDEX = 12
+CAMERA_RECONSTRUCTION_INDEX = 18
 
 
 @dataclass(frozen=True)
@@ -99,6 +145,14 @@ def _temp(index, components):
     return 0x00100000 | _swizzle(components), index
 
 
+def _neg(operand):
+    return operand[0] | 0x80000000, 0x41, *operand[1:]
+
+
+def _abs(operand):
+    return operand[0] | 0x80000000, 0x81, *operand[1:]
+
+
 def _dest(index, components):
     mask = sum(1 << COMPONENTS.index(component) for component in components)
     return 0x00100002 | (mask << 4), index
@@ -111,36 +165,146 @@ def _float_literal(*values):
     return (0x4001 if len(values) == 1 else 0x4002, *bits)
 
 
-def _bounds(cascade, components):
-    # cb0[cascade + 49] is g_cascadeBounds[cascade] (min.xy, max.zw).
-    return 0x06208000 | _swizzle(components), 0, 49, *_temp(*cascade)
+def _constant(buffer, row, components):
+    return 0x00208000 | _swizzle(components), buffer, row
+
+
+def _relative_constant(row, index, components):
+    return 0x06208000 | _swizzle(components), 0, row, *_temp(*index)
+
+
+def _receiver_derivatives():
+    """Capture camera-relative derivatives before cascade selection/discard."""
+    ray = 0x00101000 | _swizzle("xyzx"), 1
+    camera_depth = _temp(0, "x")
+    far_plane = _constant(2, 70, "x")
+
+    yield _instruction(MUL, _dest(RECEIVER, "xyz"), ray, camera_depth)
+    yield _instruction(MOV, _dest(RECEIVER, "w"), camera_depth)
+    yield _instruction(DERIV_RTX, _dest(RECEIVER_DX, "xyzw"), _temp(RECEIVER, "xyzw"))
+    yield _instruction(DERIV_RTY, _dest(RECEIVER_DY, "xyzw"), _temp(RECEIVER, "xyzw"))
+
+    # Discontinuities in scene depth (e.g. silhouettes) make the receiver
+    # plane unreliable. Do not use the correction at those pixels.
+    yield _instruction(MAX, _dest(SCRATCH, "x"),
+                       _abs(_temp(RECEIVER_DX, "w")), _abs(_temp(RECEIVER_DY, "w")))
+    yield _instruction(MUL, _dest(SCRATCH, "y"),
+                       camera_depth, _float_literal(MAX_DEPTH_DISCONTINUITY))
+    yield _instruction(GE, _dest(RECEIVER, "w"), _temp(SCRATCH, "y"), _temp(SCRATCH, "x"))
+    yield _instruction(LT, _dest(SCRATCH, "x"), _float_literal(0), camera_depth)
+    yield _instruction(LT, _dest(SCRATCH, "y"), camera_depth, far_plane)
+    yield _instruction(AND, _dest(RECEIVER, "w"), _temp(RECEIVER, "w"), _temp(SCRATCH, "x"))
+    yield _instruction(AND, _dest(RECEIVER, "w"), _temp(RECEIVER, "w"), _temp(SCRATCH, "y"))
+
+
+def _projected_plane(cascade):
+    """Put the atlas depth gradient in PLANE.xy and its per-tap cap in PLANE.z."""
+    # Four affine projection rows start at cb0[9 + 7 * cascade]. Their
+    # translation row cancels for derivatives, so only use the linear part.
+    yield _instruction(IMAD, _dest(CASCADE_ROW, "x"), _temp(*cascade),
+                       (0x4001, 7), (0x4001, 9))
+    row_x, row_y, row_z = (
+        _relative_constant(offset, (CASCADE_ROW, "x"), "xyzx") for offset in range(3)
+    )
+    for output, axis in ((ATLAS_DX, RECEIVER_DX), (ATLAS_DY, RECEIVER_DY)):
+        yield _instruction(MUL, _dest(output, "xyz"), _temp(axis, "yyyy"), row_y)
+        yield _instruction(MAD, _dest(output, "xyz"), _temp(axis, "xxxx"),
+                           row_x, _temp(output, "xyzx"))
+        yield _instruction(MAD, _dest(output, "xyz"), _temp(axis, "zzzz"),
+                           row_z, _temp(output, "xyzx"))
+
+    # Cross the atlas derivatives. The resulting plane is z(u,v) with
+    # gradient -N.xy/N.z when the UV Jacobian (N.z) is well conditioned.
+    yield _instruction(MUL, _dest(PLANE, "xyz"), _temp(ATLAS_DX, "yzxy"),
+                       _temp(ATLAS_DY, "zxyz"))
+    yield _instruction(MAD, _dest(PLANE, "xyz"), _neg(_temp(ATLAS_DX, "zxyz")),
+                       _temp(ATLAS_DY, "yzxy"), _temp(PLANE, "xyzx"))
+    yield _instruction(MAX, _dest(SCRATCH, "x"),
+                       _abs(_temp(ATLAS_DX, "x")), _abs(_temp(ATLAS_DX, "y")))
+    yield _instruction(MAX, _dest(SCRATCH, "y"),
+                       _abs(_temp(ATLAS_DY, "x")), _abs(_temp(ATLAS_DY, "y")))
+    yield _instruction(MUL, _dest(SCRATCH, "z"), _temp(SCRATCH, "x"), _temp(SCRATCH, "y"))
+    yield _instruction(MUL, _dest(SCRATCH, "z"),
+                       _temp(SCRATCH, "z"), _float_literal(MIN_RELATIVE_DETERMINANT))
+    yield _instruction(LT, _dest(SCRATCH, "z"),
+                       _temp(SCRATCH, "z"), _abs(_temp(PLANE, "z")))
+    yield _instruction(AND, _dest(SCRATCH, "z"), _temp(SCRATCH, "z"), _temp(RECEIVER, "w"))
+    yield _instruction(DIV, _dest(PLANE, "xy"), _neg(_temp(PLANE, "xyxx")), _temp(PLANE, "z"))
+    yield _instruction(LT, _dest(TAP_DELTA, "xy"),
+                       _abs(_temp(PLANE, "xyxx")), _float_literal(MAX_PLANE_SLOPE))
+    for component in "xy":
+        yield _instruction(AND, _dest(SCRATCH, "z"),
+                           _temp(SCRATCH, "z"), _temp(TAP_DELTA, component))
+
+    # Limit the displacement in atlas-depth units by the local pixel depth
+    # change and the ratio of filter size to projected pixel size.
+    yield _instruction(MAX, _dest(SCRATCH, "x"), _temp(SCRATCH, "x"), _temp(SCRATCH, "y"))
+    yield _instruction(MAX, _dest(SCRATCH, "y"),
+                       _abs(_constant(0, 5, "x")), _abs(_constant(0, 5, "y")))
+    yield _instruction(DIV, _dest(SCRATCH, "y"), _temp(SCRATCH, "y"), _temp(SCRATCH, "x"))
+    yield _instruction(MIN, _dest(SCRATCH, "y"), _temp(SCRATCH, "y"), _float_literal(1))
+    yield _instruction(MAX, _dest(SCRATCH, "x"),
+                       _abs(_temp(ATLAS_DX, "z")), _abs(_temp(ATLAS_DY, "z")))
+    yield _instruction(MUL, _dest(SCRATCH, "x"),
+                       _temp(SCRATCH, "x"), _float_literal(MAX_PIXEL_DEPTH_FRACTION))
+    yield _instruction(MUL, _dest(PLANE, "z"), _temp(SCRATCH, "x"), _temp(SCRATCH, "y"))
+    yield _instruction(LT, _dest(SCRATCH, "y"), _temp(PLANE, "z"), _float_literal(1))
+    yield _instruction(AND, _dest(SCRATCH, "z"), _temp(SCRATCH, "z"), _temp(SCRATCH, "y"))
+    yield _instruction(MOVC, _dest(PLANE, "xyz"), _temp(SCRATCH, "zzzz"),
+                       _temp(PLANE, "xyzx"), _float_literal(0))
+
+
+def _comparison_depths(output, coordinates, uv, depth):
+    """Calculate references for the actual post-clamp UV displacements."""
+    delta_components = {"x": "xy", "y": "zw", "xy": "xyzw"}[output]
+    yield _instruction(ADD, _dest(TAP_DELTA, delta_components),
+                       _temp(coordinates, "xyzw"), _neg(uv))
+    for component in output:
+        offset = "xyxx" if component == "x" else "zwzz"
+        yield _instruction(DP2, _dest(TAP_DEPTH, component), _temp(PLANE, "xyxx"),
+                           _temp(TAP_DELTA, offset))
+    yield _instruction(MAX, _dest(TAP_DEPTH, output), _temp(TAP_DEPTH, "xyxx"),
+                       _neg(_temp(PLANE, "z")))
+    yield _instruction(MIN, _dest(TAP_DEPTH, output), _temp(TAP_DEPTH, "xyxx"),
+                       _temp(PLANE, "z"))
+    yield _instruction(ADD, _dest(TAP_DEPTH, output), _temp(TAP_DEPTH, "xyxx"), depth)
 
 
 def _pcf(kernel, registers):
-    """Generate clamp(uv + g_kernelSize.xy * offset, bounds) and compare taps."""
+    """Filter atlas visibility at the receiver plane and retain center detail."""
     coords = registers.coordinates
     uv = _temp(registers.projection, "xyxy")
     depth = _temp(registers.projection, registers.depth_component)
-    scale = 0x00208000 | _swizzle("xyxy"), 0, 5
+    scale = _constant(0, 5, "xyxy")
     depth_atlas = 0x00107000 | _swizzle("xxxx"), 2
     comparison_sampler = 0x00106000, 1
     visibility = _temp(*registers.visibility)
 
+    yield from _projected_plane(registers.cascade)
     # Pack pairs of UVs in a single vector and clamp both with the same bounds.
+    min_uv = _relative_constant(49, registers.cascade, "xyxy")
+    max_uv = _relative_constant(49, registers.cascade, "zwzw")
     for index in range(0, len(kernel), 2):
         taps = kernel[index:index + 2]
         offsets = (*taps[0][:2], *taps[-1][:2])
         yield _instruction(MAD, _dest(coords, "xyzw"), scale, _float_literal(*offsets), uv)
-        yield _instruction(MAX, _dest(coords, "xyzw"), _temp(coords, "xyzw"),
-                           _bounds(registers.cascade, "xyxy"))
-        yield _instruction(MIN, _dest(coords, "xyzw"), _temp(coords, "xyzw"),
-                           _bounds(registers.cascade, "zwzw"))
+        yield _instruction(MAX, _dest(coords, "xyzw"), _temp(coords, "xyzw"), min_uv)
+        yield _instruction(MIN, _dest(coords, "xyzw"), _temp(coords, "xyzw"), max_uv)
+        # The center comparison uses the stock reference, including at tile
+        # edges. Only the off-center tap depths are adjusted.
+        adjusted = "xy"[int(index == 0):len(taps)]
+        yield from _comparison_depths(adjusted, coords, uv, depth)
         for pair_index, (_, _, weight) in enumerate(taps):
             first_tap = index == 0 and pair_index == 0
             sample_register = registers.visibility if first_tap else registers.sample
             sample_uv = _temp(coords, "xyxx" if pair_index == 0 else "zwzz")
+            reference_depth = depth if first_tap else _temp(TAP_DEPTH, "xy"[pair_index])
             yield _instruction(SAMPLE_C_LZ, _dest(*sample_register), sample_uv,
-                               depth_atlas, comparison_sampler, depth)
+                               depth_atlas, comparison_sampler, reference_depth)
+            if first_tap:
+                yield _instruction(MAD, _dest(SCRATCH, "w"), visibility,
+                                   _float_literal(CENTER_SHADOW_STRENGTH),
+                                   _float_literal(1 - CENTER_SHADOW_STRENGTH))
             if not first_tap or weight == 2:
                 yield _instruction(ADD, _dest(*registers.visibility),
                                    visibility, _temp(*sample_register))
@@ -148,6 +312,39 @@ def _pcf(kernel, registers):
     total_weight = sum(weight for _, _, weight in kernel)
     yield _instruction(MUL, _dest(*registers.result), visibility,
                        _float_literal(1 / total_weight))
+    yield _instruction(MIN, _dest(*registers.result), _temp(*registers.result), _temp(SCRATCH, "w"))
+
+
+def _probe_tail(tail):
+    """Replace shadow opacity with a visible checker inside a small UV box."""
+    # The stock tail writes 1 - visibility to o0.x followed by o0.yzw = 0
+    # and ret. Redirect the first write to a spare temp until the overlay
+    # has chosen which opacity to write. The derivatives are dead here.
+    opacity, cell, masks = RECEIVER, RECEIVER_DX, RECEIVER_DY
+    final_opacity = tail[-3]
+    yield (final_opacity[0], *_dest(opacity, "x"), *final_opacity[3:])
+
+    # v2.xy is the same normalized UV used by the stock scene-depth
+    # lookup. Three cells span [.53, .57) horizontally and [.57, .63)
+    # vertically, centered at (0.55, 0.60).
+    screen_uv = 0x00101000 | _swizzle("xyxx"), 2
+    yield _instruction(MAD, _dest(cell, "xy"), screen_uv,
+                       _float_literal(75, 50, 0, 0), _float_literal(-39.75, -28.5, 0, 0))
+    yield _instruction(GE, _dest(masks, "xy"), _temp(cell, "xyxx"), _float_literal(0))
+    yield _instruction(LT, _dest(masks, "zw"), _temp(cell, "xxxy"), _float_literal(3))
+    yield _instruction(AND, _dest(masks, "xy"), _temp(masks, "xyxx"), _temp(masks, "zwzz"))
+    yield _instruction(AND, _dest(masks, "x"), _temp(masks, "x"), _temp(masks, "y"))
+
+    yield _instruction(ROUND_NI, _dest(cell, "xy"), _temp(cell, "xyxx"))
+    yield _instruction(FTOI, _dest(cell, "xy"), _temp(cell, "xyxx"))
+    yield _instruction(IADD, _dest(cell, "x"), _temp(cell, "x"), _temp(cell, "y"))
+    yield _instruction(AND, _dest(cell, "x"), _temp(cell, "x"), (0x4001, 1))
+    yield _instruction(IEQ, _dest(cell, "x"), _temp(cell, "x"), (0x4001, 0))
+    yield _instruction(MOVC, _dest(cell, "x"), _temp(cell, "x"),
+                       _float_literal(1), _float_literal(0))
+    yield _instruction(MOVC, final_opacity[1:3], _temp(masks, "x"),
+                       _temp(cell, "x"), _temp(opacity, "x"))
+    yield from tail[-2:]
 
 
 def _parse_program(program):
@@ -177,10 +374,13 @@ def _update_stats(stock_stats, original, patched):
     changes = Counter(map(_opcode, patched))
     changes.subtract(map(_opcode, original))
 
-    # Only these categories change. All declarations, array operations,
-    # signed-integer work and the visibility/discard tail are kept verbatim.
+    # Retain stock input/output declarations and array-operation counters.
     stats[0] += len(patched) - len(original)
-    stats[4] += sum(changes[op] for op in (ADD, DIV, LT, MAD, MIN, MAX, MUL))
+    stats[1] = TEMP_COUNT
+    stats[4] += sum(changes[op] for op in (
+        ADD, DERIV_RTX, DERIV_RTY, DIV, DP2, GE, LT, MAD, MIN, MAX, MUL, ROUND_NI
+    ))
+    stats[5] += changes[IMAD] + changes[IADD] + changes[IEQ]
     stats[6] += changes[AND]
     stats[7] += changes[IF]
     stats[8] += changes[IF]
@@ -188,15 +388,19 @@ def _update_stats(stock_stats, original, patched):
     stats[16] += changes[SAMPLE_C_LZ]
     stats[19] += changes[MOV]
     stats[20] += changes[MOVC]
+    stats[21] += changes[FTOI]
     return pack("<29I", *stats)
 
 
-def _patch_program(program, stock_stats, config, kernel):
+def _patch_program(program, stock_stats, config, kernel, probe=False):
     if sha256(program).hexdigest() != config.program_sha256:
         raise ValueError("Stock shader program does not match EU 2.4.1.1 #993")
 
     version, original = _parse_program(program)
-    patched = original[:config.filter_start]
+    patched = original[:CAMERA_RECONSTRUCTION_INDEX]
+    patched[TEMP_DECLARATION_INDEX] = _instruction(DCL_TEMPS, (TEMP_COUNT,))
+    patched.extend(_receiver_derivatives())
+    patched.extend(original[CAMERA_RECONSTRUCTION_INDEX:config.filter_start])
     if config.blend_start:
         patched.extend(_pcf(kernel, BLEND_PRIMARY))
         patched.extend(original[config.blend_start:config.blend_start + 3])
@@ -204,7 +408,12 @@ def _patch_program(program, stock_stats, config, kernel):
         patched.extend(original[config.blend_else:config.blend_else + 3])
     else:
         patched.extend(_pcf(kernel, SINGLE_CASCADE))
-    patched.extend(original[config.filter_end:])
+    tail = original[config.filter_end:]
+    if probe:
+        patched.extend(tail[:-3])
+        patched.extend(_probe_tail(tail))
+    else:
+        patched.extend(tail)
 
     payload = b"".join(pack(f"<{len(inst)}I", *inst) for inst in patched)
     program = pack("<II", version, len(payload) // 4 + 2) + payload
@@ -306,7 +515,7 @@ def _write_chunks(chunks):
     return bytes(container)
 
 
-def patch_dxbc(stock: bytes, stage_index: int) -> bytes:
+def patch_dxbc(stock: bytes, stage_index: int, *, probe: bool = False) -> bytes:
     """Replace the PCSS sampling code in a supported stock DXBC shader."""
     config = STOCK_LAYOUTS.get(stage_index)
     if config is None:
@@ -314,6 +523,6 @@ def patch_dxbc(stock: bytes, stage_index: int) -> bytes:
     kernel = DETAILED_KERNEL if stage_index in DETAILED_STAGE_INDICES else COMPACT_KERNEL
     chunks = _read_chunks(stock)
     chunks[b"SHDR"], chunks[b"STAT"] = _patch_program(
-        chunks[b"SHDR"], chunks[b"STAT"], config, kernel
+        chunks[b"SHDR"], chunks[b"STAT"], config, kernel, probe
     )
     return _write_chunks(chunks)
