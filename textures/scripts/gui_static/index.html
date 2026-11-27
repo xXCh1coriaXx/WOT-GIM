@@ -1,0 +1,259 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>WoT 4K Texture Manager</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Header & Status Banner -->
+    <header class="top-header">
+      <div class="header-main">
+        <div class="brand">
+          <div class="brand-emblem" aria-hidden="true">4K</div>
+          <div class="brand-text">
+            <h1>WoT 4K Texture Manager</h1>
+            <p class="subtitle" id="headerGamePath">Scanning client...</p>
+          </div>
+        </div>
+
+        <div class="status-badges" id="statusBadges">
+          <span class="badge badge-neutral" id="badgeVersion" title="Detected WoT Client Version">v—</span>
+          <span class="badge badge-neutral" id="badgeSync" title="Mod &amp; Streaming Sync Status">Checking...</span>
+          <span class="badge badge-neutral" id="badgeTexQuality" title="preferences.xml TEXTURE_QUALITY">TQ: —</span>
+          <span class="badge badge-neutral" id="badgePrecache" title="game.log Precache Check">Precache: —</span>
+        </div>
+      </div>
+
+      <div class="header-actions">
+        <button class="btn btn-amber" id="btnPatchSync" title="Sync mods folder &amp; streaming config to current WoT version">
+          1-Click Patch Sync
+        </button>
+        <button class="btn btn-primary" id="btnBuildEnabled" title="Build all enabled 4K tank mods and streaming config">
+          Build Enabled
+        </button>
+        <button class="btn btn-secondary" id="btnVerifyAll" title="Verify installed .wotmod archives, headers, and game.log">
+          Verify All
+        </button>
+        <button class="btn btn-danger-ghost" id="btnShutdown" title="Stop the local Web GUI server">
+          Shutdown
+        </button>
+      </div>
+    </header>
+
+    <!-- Navigation Tabs -->
+    <nav class="tab-nav" role="tablist" aria-label="Main sections">
+      <button class="tab-btn active" role="tab" aria-selected="true" data-tab="tanks">
+        My 4K Tanks <span class="tab-count" id="tabCountTanks">0</span>
+      </button>
+      <button class="tab-btn" role="tab" aria-selected="false" data-tab="catalog">
+        Browse All Client Tanks <span class="tab-count" id="tabCountCatalog">0</span>
+      </button>
+      <button class="tab-btn" role="tab" aria-selected="false" data-tab="settings">
+        Settings
+      </button>
+    </nav>
+
+    <!-- Main Content -->
+    <main class="main-content">
+      <!-- Tab 1: My 4K Tanks -->
+      <section class="tab-panel active" id="panel-tanks" role="tabpanel">
+        <div class="section-toolbar">
+          <div>
+            <h2>Configured 4K Vehicles</h2>
+            <p class="muted">Manage enabled tanks, chassis upscaling, and individual .wotmod builds.</p>
+          </div>
+          <div class="toolbar-right">
+            <span class="muted" id="streamingStatusText">Streaming: —</span>
+          </div>
+        </div>
+
+        <div class="cards-grid" id="myTanksGrid">
+          <!-- Populated by app.js -->
+        </div>
+
+        <div class="camos-section">
+          <h3>Camouflage &amp; Style Patterns</h3>
+          <div class="cards-grid" id="camosCardContainer">
+            <!-- Populated by app.js -->
+          </div>
+        </div>
+      </section>
+
+      <!-- Tab 2: Browse All Client Tanks -->
+      <section class="tab-panel" id="panel-catalog" role="tabpanel">
+        <div class="section-toolbar catalog-toolbar">
+          <div class="catalog-filters">
+            <input
+              type="search"
+              id="catalogSearch"
+              class="input"
+              placeholder="Search tank name or directory (e.g. Tiger, E50, GB59)..."
+              autocomplete="off"
+            />
+            <select id="catalogNation" class="select" aria-label="Filter by nation">
+              <option value="">All Nations</option>
+            </select>
+            <select id="catalogTier" class="select" aria-label="Filter by tier">
+              <option value="">All Tiers</option>
+              <option value="10">Tier X</option>
+              <option value="9">Tier IX</option>
+              <option value="8">Tier VIII</option>
+              <option value="7">Tier VII</option>
+              <option value="6">Tier VI</option>
+              <option value="5">Tier V</option>
+              <option value="4">Tier IV</option>
+              <option value="3">Tier III</option>
+              <option value="2">Tier II</option>
+              <option value="1">Tier I</option>
+            </select>
+            <button class="btn btn-secondary btn-sm" id="btnCatalogRescan" title="Rescan client .pkg archives">
+              Rescan
+            </button>
+          </div>
+          <div class="catalog-meta">
+            <span class="muted" id="catalogSummary">Loading catalog...</span>
+          </div>
+        </div>
+
+        <div class="catalog-grid" id="catalogGrid">
+          <!-- Populated by app.js -->
+        </div>
+
+        <div class="pagination" id="catalogPagination">
+          <!-- Populated by app.js -->
+        </div>
+      </section>
+
+      <!-- Tab 3: Settings -->
+      <section class="tab-panel" id="panel-settings" role="tabpanel">
+        <div class="settings-layout">
+          <form class="card settings-card" id="settingsForm">
+            <h2>Client &amp; Build Settings</h2>
+
+            <div class="form-group">
+              <label for="cfgGameDir">World of Tanks Client Folder</label>
+              <input type="text" id="cfgGameDir" class="input" placeholder="C:\Games\World_of_Tanks_EU" />
+              <div class="field-hint" id="cfgGameDirStatus">Checking path...</div>
+            </div>
+
+            <div class="form-row">
+              <div class="form-group">
+                <label for="cfgProfile">VRAM Streaming Profile</label>
+                <select id="cfgProfile" class="select">
+                  <option value="enthusiast">Enthusiast (4096px tanks, 8GB+ VRAM)</option>
+                  <option value="midrange">Midrange (2000px tanks, 4-6GB VRAM)</option>
+                </select>
+              </div>
+
+              <div class="form-group">
+                <label for="cfgGpuId">Vulkan GPU ID</label>
+                <input type="number" id="cfgGpuId" class="input" min="0" max="15" step="1" />
+              </div>
+            </div>
+
+            <div class="form-row">
+              <div class="form-group">
+                <label for="cfgAmModel">Albedo / Color Model (AM)</label>
+                <select id="cfgAmModel" class="select"></select>
+              </div>
+
+              <div class="form-group">
+                <label for="cfgAnmModel">Normal / Bump Model (ANM)</label>
+                <select id="cfgAnmModel" class="select"></select>
+              </div>
+            </div>
+
+            <div class="form-toggles">
+              <label class="toggle-row">
+                <input type="checkbox" id="cfgIncludeCamos" />
+                <span>Include 4K Camouflages (<code>camos_4k.wotmod</code>)</span>
+              </label>
+              <label class="toggle-row">
+                <input type="checkbox" id="cfgMarkBadges" />
+                <span>MIP Debug Badges (stamp 4K watermark on MIP0 for visual verification)</span>
+              </label>
+            </div>
+
+            <div class="form-actions">
+              <button type="submit" class="btn btn-primary" id="btnSaveSettings">Save Settings</button>
+              <span class="muted" id="settingsSaveMsg"></span>
+            </div>
+          </form>
+
+          <aside class="card info-card">
+            <h3>Companion Mods &amp; VFS Merge</h3>
+            <p class="muted">
+              World of Tanks loads <code>.wotmod</code> packages from <code>mods/&lt;version&gt;/</code> in alphabetical order.
+            </p>
+            <ul class="info-list">
+              <li>
+                <strong>Streaming Priority:</strong> <code>zzz_tank_4k_streaming.wotmod</code> is prefixed with <code>zzz_</code> so its <code>engine_config.xml</code> streaming budget wins over earlier mods.
+              </li>
+              <li>
+                <strong>Uncompressed Archives:</strong> All generated <code>.wotmod</code> files use <code>ZIP_STORED</code> for zero-overhead VFS reads.
+              </li>
+              <li>
+                <strong>Cache Reuse:</strong> Upscaled PNGs in <code>cache_upscaled/</code> are keyed by AI model and reused automatically across builds.
+              </li>
+              <li>
+                <strong>Companion Mods:</strong> Sound, reticle, or UI mods (such as <code>zz_eu_*.wotmod</code>) remain untouched and merge cleanly in VFS.
+              </li>
+            </ul>
+          </aside>
+        </div>
+      </section>
+    </main>
+
+    <!-- Bottom Live Activity Drawer -->
+    <section class="activity-drawer" id="activityDrawer" aria-label="Live Activity">
+      <div class="drawer-header" id="drawerHeader">
+        <div class="drawer-title">
+          <span class="status-dot" id="sseDot"></span>
+          <span>Live Activity</span>
+          <span class="muted" id="activityStatusText">Idle</span>
+        </div>
+        <div class="drawer-controls">
+          <div class="progress-wrap" id="progressWrap" hidden>
+            <div class="progress-bar">
+              <div class="progress-fill" id="progressFill" style="width: 0%"></div>
+            </div>
+            <span class="progress-label" id="progressLabel">0%</span>
+          </div>
+          <button class="btn btn-danger btn-xs" id="btnCancelJob" hidden>Cancel</button>
+          <button class="btn btn-ghost btn-xs" id="btnClearLog">Clear</button>
+          <button class="btn btn-ghost btn-xs" id="btnToggleDrawer">Collapse</button>
+        </div>
+      </div>
+
+      <div class="drawer-body" id="drawerBody">
+        <div class="verify-results" id="verifyResults" hidden></div>
+        <div class="log-tail" id="logTail" role="log" aria-live="polite"></div>
+      </div>
+    </section>
+  </div>
+
+  <!-- Texture Inspector Modal -->
+  <div class="modal-backdrop" id="inspectorModal" hidden>
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="inspectorTitle">
+      <div class="modal-header">
+        <div>
+          <h3 id="inspectorTitle">Texture Inspector</h3>
+          <p class="muted" id="inspectorSubtitle"></p>
+        </div>
+        <button class="btn btn-ghost btn-sm" id="btnCloseInspector" aria-label="Close modal">✕</button>
+      </div>
+      <div class="modal-body" id="inspectorBody">
+        <!-- Populated by app.js -->
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast Container -->
+  <div class="toast-container" id="toastContainer" aria-live="assertive"></div>
+
+  <script src="/app.js"></script>
+</body>
+</html>
