@@ -1,0 +1,432 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>WoT Unified Mod V1</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Header & Status Strip -->
+    <header class="top-header">
+      <div class="header-main">
+        <div class="brand">
+          <div class="brand-emblem" aria-hidden="true">V1</div>
+          <div class="brand-text">
+            <h1>WoT Unified Mod V1</h1>
+            <p class="subtitle" id="headerGamePath">Detecting World of Tanks client...</p>
+          </div>
+        </div>
+
+        <div class="status-pills" id="statusPills">
+          <span class="pill-badge pill-neutral" id="pillVersion" title="WoT Client Version">WoT v—</span>
+          <span class="pill-badge pill-neutral" id="pillSync" title="Unified Core &amp; Mod Sync State">Checking...</span>
+          <span class="pill-badge pill-neutral" id="pillTexQuality" title="preferences.xml TEXTURE_QUALITY">TQ: —</span>
+          <span class="pill-badge pill-neutral" id="pillGit" title="Git Repository Status">git: —</span>
+        </div>
+      </div>
+
+      <div class="header-actions">
+        <button class="btn btn-amber" id="btnPatchSync" title="Sync mods folder &amp; Unified Core to current WoT version">
+          1-Click Patch Sync
+        </button>
+        <button class="btn btn-secondary" id="btnRebuildCore" title="Rebuild zzz_wot_unified_v1_core.wotmod">
+          Rebuild Core
+        </button>
+        <button class="btn btn-primary" id="btnBuildAll" title="Build Core, all enabled 4K tank mods, and camos">
+          Build All
+        </button>
+        <button class="btn btn-secondary" id="btnVerifyAll" title="Verify installed .wotmod archives, core features, and client state">
+          Verify All
+        </button>
+        <button class="btn btn-danger-ghost" id="btnShutdown" title="Stop the local Web GUI server">
+          Shutdown
+        </button>
+      </div>
+    </header>
+
+    <!-- 4-Tab Navigation -->
+    <nav class="tab-nav" role="tablist" aria-label="Main sections">
+      <button class="tab-btn active" role="tab" aria-selected="true" data-tab="tanks">
+        My 4K Tanks <span class="tab-count" id="tabCountTanks">0</span>
+      </button>
+      <button class="tab-btn" role="tab" aria-selected="false" data-tab="shadows">
+        Shadows, Visuals &amp; Proxy
+      </button>
+      <button class="tab-btn" role="tab" aria-selected="false" data-tab="catalog">
+        Browse All Client Tanks <span class="tab-count" id="tabCountCatalog">0</span>
+      </button>
+      <button class="tab-btn" role="tab" aria-selected="false" data-tab="settings">
+        Settings &amp; Git
+      </button>
+    </nav>
+
+    <!-- Main Content -->
+    <main class="main-content">
+      <!-- Tab 1: My 4K Tanks -->
+      <section class="tab-panel active" id="panel-tanks" role="tabpanel">
+        <!-- Unified Core Summary Card -->
+        <article class="card core-summary-card" id="coreSummaryCard">
+          <div class="card-top">
+            <div>
+              <div class="core-title-row">
+                <h2 class="card-title">Unified Core Package</h2>
+                <code class="core-filename">zzz_wot_unified_v1_core.wotmod</code>
+              </div>
+              <p class="muted">Single VFS-priority core combining 4K streaming budgets, shadows, water, terrain &amp; frame pacing.</p>
+            </div>
+            <div class="core-meta-right">
+              <span class="pill-badge pill-neutral" id="coreSizePill">—</span>
+              <span class="pill-badge pill-neutral" id="coreSyncPill">Checking...</span>
+            </div>
+          </div>
+          <div class="core-features" id="coreFeaturesList">
+            <!-- Populated by app.js -->
+          </div>
+        </article>
+
+        <div class="section-toolbar">
+          <div>
+            <h2>Configured 4K Vehicles</h2>
+            <p class="muted">Manage enabled tanks, chassis upscaling, texture previews, and single-tank builds.</p>
+          </div>
+        </div>
+
+        <div class="cards-grid" id="myTanksGrid">
+          <!-- Populated by app.js -->
+        </div>
+
+        <div class="camos-section">
+          <h3>Camouflage &amp; Style Patterns</h3>
+          <div class="cards-grid" id="camosCardContainer">
+            <!-- Populated by app.js -->
+          </div>
+        </div>
+      </section>
+
+      <!-- Tab 2: Shadows, Visuals & Proxy -->
+      <section class="tab-panel" id="panel-shadows" role="tabpanel">
+        <div class="shadows-layout">
+          <!-- VFS Core Toggles -->
+          <section class="card">
+            <div class="section-head">
+              <h2>VFS Core Toggles</h2>
+              <p class="muted">Packed into <code>zzz_wot_unified_v1_core.wotmod</code> without modifying stock client files.</p>
+            </div>
+
+            <div class="toggle-grid">
+              <label class="toggle-card">
+                <input type="checkbox" id="shDynamicShadows" />
+                <div>
+                  <strong>Dynamic &amp; Tree Shadows</strong>
+                  <span>Enhanced foliage and dynamic shadow cascades.</span>
+                </div>
+              </label>
+
+              <label class="toggle-card">
+                <input type="checkbox" id="shContactShadows" />
+                <div>
+                  <strong>Live-Vehicle Contact Shadows</strong>
+                  <span>Crisper grounding shadows beneath hulls and tracks.</span>
+                </div>
+              </label>
+
+              <label class="toggle-card">
+                <input type="checkbox" id="shWaterEffects" />
+                <div>
+                  <strong>Shallow Water Effects</strong>
+                  <span>Improved water refraction, caustics, and shoreline detail.</span>
+                </div>
+              </label>
+
+              <label class="toggle-card">
+                <input type="checkbox" id="shTerrainVisuals" />
+                <div>
+                  <strong>Terrain2 &amp; Texture No-Split</strong>
+                  <span>Higher terrain tessellation and reduced texture splitting.</span>
+                </div>
+              </label>
+
+              <label class="toggle-card">
+                <input type="checkbox" id="shCpuIoTuning" />
+                <div>
+                  <strong>CPU / I/O Tuning</strong>
+                  <span>Optimized worker thread and VFS I/O scheduling.</span>
+                </div>
+              </label>
+
+              <label class="toggle-card">
+                <input type="checkbox" id="shFramePacing" />
+                <div>
+                  <strong>Smooth Combat Streaming / Frame Pacing</strong>
+                  <span>Reduces micro-stutters during asset streaming in combat.</span>
+                </div>
+              </label>
+            </div>
+          </section>
+
+          <!-- Native EXE & D3D11 Proxy -->
+          <section class="card">
+            <div class="section-head">
+              <h2>Native EXE &amp; D3D11 Proxy</h2>
+              <p class="muted">Low-level D3D11 proxy &amp; <code>WorldOfTanks.exe</code> shadow pipeline patches.</p>
+            </div>
+
+            <div class="native-status-strip" id="nativeStatusStrip">
+              <!-- Populated by app.js -->
+            </div>
+
+            <div class="form-row">
+              <div class="form-group">
+                <label for="shProfile">Shadow Profile</label>
+                <select id="shProfile" class="select">
+                  <option value="universal">Universal (Enhanced Shadows &amp; Proxy)</option>
+                  <option value="stock">Stock (Vanilla Pipeline)</option>
+                </select>
+              </div>
+
+              <div class="form-group">
+                <label for="shMaxFrameLatency">Max Frame Latency</label>
+                <input type="number" id="shMaxFrameLatency" class="input" min="1" max="8" step="1" value="1" />
+              </div>
+            </div>
+
+            <div class="toggle-grid">
+              <label class="toggle-card">
+                <input type="checkbox" id="shExePatch" />
+                <div>
+                  <strong>EXE Shadow Patch</strong>
+                  <span>Apply shadow range &amp; bias patch to client executable.</span>
+                </div>
+              </label>
+
+              <label class="toggle-card">
+                <input type="checkbox" id="shExtendDetail" />
+                <div>
+                  <strong>Extended Shadow Detail</strong>
+                  <span>Increase shadow draw distance and LOD retention.</span>
+                </div>
+              </label>
+
+              <label class="toggle-card">
+                <input type="checkbox" id="shGodrays" />
+                <div>
+                  <strong>Volumetric Godrays</strong>
+                  <span>Enable enhanced atmospheric sun shafts.</span>
+                </div>
+              </label>
+
+              <label class="toggle-card">
+                <input type="checkbox" id="shAsmStatic" />
+                <div>
+                  <strong>ASM Static Shadows</strong>
+                  <span>High-precision static geometry shadow pass.</span>
+                </div>
+              </label>
+            </div>
+
+            <div class="atlas-row">
+              <label class="toggle-row">
+                <input type="checkbox" id="shUniversalAtlas" />
+                <span><strong>D32 Shadow Atlas</strong> (Universal high-precision depth atlas)</span>
+              </label>
+              <div class="atlas-scale-wrap">
+                <label for="shAtlasScale">Atlas Scale</label>
+                <select id="shAtlasScale" class="select select-sm">
+                  <option value="2">2× (Standard)</option>
+                  <option value="3">3× (High)</option>
+                  <option value="4">4× (Ultra)</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="shadows-actions">
+              <label class="toggle-row">
+                <input type="checkbox" id="chkApplyNative" checked />
+                <span>Apply Native EXE &amp; D3D11 Proxy on Save</span>
+              </label>
+              <div class="action-buttons-row">
+                <button type="button" class="btn btn-primary" id="btnSaveApplyCore">Save &amp; Apply Core</button>
+                <button type="button" class="btn btn-danger-ghost" id="btnRestoreStock">Restore Stock</button>
+              </div>
+            </div>
+          </section>
+        </div>
+      </section>
+
+      <!-- Tab 3: Browse All Client Tanks -->
+      <section class="tab-panel" id="panel-catalog" role="tabpanel">
+        <div class="section-toolbar catalog-toolbar">
+          <div class="catalog-filters">
+            <input
+              type="search"
+              id="catalogSearch"
+              class="input"
+              placeholder="Search tank name or directory (e.g. Tiger, E50, GB59)..."
+              autocomplete="off"
+            />
+            <select id="catalogNation" class="select" aria-label="Filter by nation">
+              <option value="">All Nations</option>
+            </select>
+            <select id="catalogTier" class="select" aria-label="Filter by tier">
+              <option value="">All Tiers</option>
+              <option value="10">Tier X</option>
+              <option value="9">Tier IX</option>
+              <option value="8">Tier VIII</option>
+              <option value="7">Tier VII</option>
+              <option value="6">Tier VI</option>
+              <option value="5">Tier V</option>
+              <option value="4">Tier IV</option>
+              <option value="3">Tier III</option>
+              <option value="2">Tier II</option>
+              <option value="1">Tier I</option>
+            </select>
+            <button class="btn btn-secondary btn-sm" id="btnCatalogRescan" title="Rescan client .pkg archives">
+              Rescan
+            </button>
+          </div>
+          <div class="catalog-meta">
+            <span class="muted" id="catalogSummary">Loading catalog...</span>
+          </div>
+        </div>
+
+        <div class="catalog-grid" id="catalogGrid">
+          <!-- Populated by app.js -->
+        </div>
+
+        <div class="pagination" id="catalogPagination">
+          <!-- Populated by app.js -->
+        </div>
+      </section>
+
+      <!-- Tab 4: Settings & Git -->
+      <section class="tab-panel" id="panel-settings" role="tabpanel">
+        <div class="settings-layout">
+          <form class="card settings-card" id="settingsForm">
+            <h2>Client &amp; Build Settings</h2>
+
+            <div class="form-group">
+              <label for="cfgGameDir">World of Tanks Client Folder</label>
+              <input type="text" id="cfgGameDir" class="input" placeholder="C:\Games\World_of_Tanks_EU" />
+              <div class="field-hint" id="cfgGameDirStatus">Checking path...</div>
+            </div>
+
+            <div class="form-row">
+              <div class="form-group">
+                <label for="cfgProfile">VRAM Streaming Profile</label>
+                <select id="cfgProfile" class="select">
+                  <option value="enthusiast">Enthusiast (4096px tanks, 8GB+ VRAM)</option>
+                  <option value="midrange">Midrange (2000px tanks, 4-6GB VRAM)</option>
+                  <option value="stock">Stock (Vanilla Streaming Budget)</option>
+                </select>
+              </div>
+
+              <div class="form-group">
+                <label for="cfgGpuId">Vulkan GPU ID</label>
+                <input type="number" id="cfgGpuId" class="input" min="0" max="15" step="1" />
+              </div>
+            </div>
+
+            <div class="form-row">
+              <div class="form-group">
+                <label for="cfgAmModel">Albedo / Color Model (AM)</label>
+                <select id="cfgAmModel" class="select"></select>
+              </div>
+
+              <div class="form-group">
+                <label for="cfgAnmModel">Normal / Bump Model (ANM)</label>
+                <select id="cfgAnmModel" class="select"></select>
+              </div>
+            </div>
+
+            <div class="form-toggles">
+              <label class="toggle-row">
+                <input type="checkbox" id="cfgIncludeCamos" />
+                <span>Include 4K Camouflages (<code>camos_4k.wotmod</code>)</span>
+              </label>
+              <label class="toggle-row">
+                <input type="checkbox" id="cfgMarkBadges" />
+                <span>MIP Debug Badges (stamp 4K watermark on MIP0 for visual verification)</span>
+              </label>
+            </div>
+
+            <div class="form-actions">
+              <button type="submit" class="btn btn-primary" id="btnSaveSettings">Save Settings</button>
+              <span class="muted" id="settingsSaveMsg"></span>
+            </div>
+          </form>
+
+          <aside class="card info-card">
+            <h3>Git Repository</h3>
+            <div class="git-grid" id="gitInfoGrid">
+              <!-- Populated by app.js -->
+            </div>
+
+            <h4 class="git-subhead">Branch Structure</h4>
+            <ul class="info-list">
+              <li>
+                <code>main</code> — Unified V1 release (merged textures + shadows + core GUI)
+              </li>
+              <li>
+                <code>textures</code> — 4K tank &amp; camo AI upscaling pipeline
+              </li>
+              <li>
+                <code>shadows</code> — TankPort shadow, visual, EXE &amp; D3D11 proxy work
+              </li>
+            </ul>
+          </aside>
+        </div>
+      </section>
+    </main>
+
+    <!-- Bottom Live Activity Drawer -->
+    <section class="activity-drawer" id="activityDrawer" aria-label="Live Activity">
+      <div class="drawer-header" id="drawerHeader">
+        <div class="drawer-title">
+          <span class="status-dot" id="sseDot"></span>
+          <span>Live Activity</span>
+          <span class="muted" id="activityStatusText">Idle</span>
+        </div>
+        <div class="drawer-controls">
+          <div class="progress-wrap" id="progressWrap" hidden>
+            <div class="progress-bar">
+              <div class="progress-fill" id="progressFill" style="width: 0%"></div>
+            </div>
+            <span class="progress-label" id="progressLabel">0%</span>
+          </div>
+          <button class="btn btn-danger btn-xs" id="btnCancelJob" hidden>Cancel</button>
+          <button class="btn btn-ghost btn-xs" id="btnClearLog">Clear</button>
+          <button class="btn btn-ghost btn-xs" id="btnToggleDrawer">Collapse</button>
+        </div>
+      </div>
+
+      <div class="drawer-body" id="drawerBody">
+        <div class="verify-results" id="verifyResults" hidden></div>
+        <div class="log-tail" id="logTail" role="log" aria-live="polite"></div>
+      </div>
+    </section>
+  </div>
+
+  <!-- Texture Inspector Modal -->
+  <div class="modal-backdrop" id="inspectorModal" hidden>
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="inspectorTitle">
+      <div class="modal-header">
+        <div>
+          <h3 id="inspectorTitle">Texture Inspector</h3>
+          <p class="muted" id="inspectorSubtitle"></p>
+        </div>
+        <button class="btn btn-ghost btn-sm" id="btnCloseInspector" aria-label="Close modal">✕</button>
+      </div>
+      <div class="modal-body" id="inspectorBody">
+        <!-- Populated by app.js -->
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast Container -->
+  <div class="toast-container" id="toastContainer" aria-live="assertive"></div>
+
+  <script src="/app.js"></script>
+</body>
+</html>

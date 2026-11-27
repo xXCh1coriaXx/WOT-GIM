@@ -1,0 +1,442 @@
+#!/usr/bin/env python3
+"""
+verify_unified.py - Unified status, git info, and 6-point verification suite for WoT Unified V1.
+"""
+
+import argparse
+import os
+import subprocess
+import sys
+import zipfile
+from pathlib import Path
+from typing import Any, Callable, Dict, List, Optional
+
+REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+_TEXTURES_SCRIPTS = os.path.join(REPO_ROOT, "textures", "scripts")
+_SHADOWS_DIR = os.path.join(REPO_ROOT, "shadows")
+for _p in (_TEXTURES_SCRIPTS, _SHADOWS_DIR, os.path.dirname(os.path.abspath(__file__))):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
+
+from wot_common import (  # noqa: E402
+    CAMOS_WOTMOD,
+    VRAM_PROFILES,
+    bw_path_matches,
+    decode_packed_xml,
+)
+from wot_discovery import (  # noqa: E402
+    DEFAULT_CONFIG_PATH,
+    detect_client_paths,
+)
+from build_mod import (  # noqa: E402
+    DEFAULT_CACHE_DIR,
+    DEFAULT_OUT_DIR,
+    DEFAULT_TEXCONV,
+    resolve_active_tank_specs,
+)
+from verify_mod import (  # noqa: E402
+    DEFAULT_PREFS_FILE,
+    _check_game_log_precache,
+    _read_preferences_tq,
+    check_anm_channels,
+    check_texture_wotmods,
+    sha256_file,
+)
+from unified_core import (  # noqa: E402
+    CORE_WOTMOD,
+    DEFAULT_SHADOWS_CONFIG,
+    SUPERSEDED_WOTMODS,
+    ensure_unified_config,
+)
+
+
+def get_git_info(repo_dir: str = REPO_ROOT) -> Dict[str, Any]:
+    """Return git branch, short commit, tag, and dirty status (graceful if git unavailable)."""
+    def _run(args: List[str]) -> Optional[str]:
+        try:
+            res = subprocess.run(
+                ["git", *args],
+                cwd=repo_dir,
+                capture_output=True,
+                text=True,
+                timeout=3,
+                check=False,
+            )
+            if res.returncode == 0:
+                return res.stdout.strip()
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+        return None
+
+    branch = _run(["rev-parse", "--abbrev-ref", "HEAD"])
+    commit = _run(["rev-parse", "--short", "HEAD"])
+    if branch is None and commit is None:
+        return {"available": False, "branch": None, "commit": None, "tag": None, "dirty": False}
+    tag = _run(["describe", "--tags", "--always"])
+    porcelain = _run(["status", "--porcelain"])
+    return {
+        "available": True,
+        "branch": branch or "HEAD",
+        "commit": commit or "",
+        "tag": tag or "",
+        "dirty": bool(porcelain),
+    }
+
+
+def _inspect_native_shadow(game_dir: str, shadows_cfg: Dict[str, Any]) -> Dict[str, Any]:
+    client_path = Path(game_dir)
+    exe_path = client_path / "win64" / "WorldOfTanks.exe"
+    dll_path = client_path / "win64" / "d3d11.dll"
+    atlas_scale = int(shadows_cfg.get("atlas_scale", 3))
+    exe_state = "MISSING"
+    if exe_path.is_file():
+        try:
+            import shadow_patcher_gui as spg
+
+            exe_state = spg.inspect_exe_binary(exe_path).state
+            if (client_path / "win64" / "eu_shadow_proxy.ini").is_file():
+                atlas_scale = int(spg.load_ini(client_path / "win64" / "eu_shadow_proxy.ini").atlas_scale)
+        except Exception:
+            exe_state = "UNKNOWN"
+    return {
+        "exe_state": exe_state,
+        "proxy_installed": dll_path.is_file(),
+        "atlas_scale": atlas_scale,
+    }
+
+
+def get_unified_status(
+    game_dir: str,
+    out_dir: str,
+    config: Dict[str, Any],
+    prefs_path: str = DEFAULT_PREFS_FILE,
+    cache_dir: str = DEFAULT_CACHE_DIR,
+) -> Dict[str, Any]:
+    """Return structured status JSON for the Unified Web GUI /api/status endpoint."""
+    client_info = detect_client_paths(game_dir)
+    mods_dir = client_info.get("mods_dir", "")
+    version = client_info.get("version", "")
+    valid_client = bool(client_info.get("valid", False))
+
+    shadows_cfg = {**DEFAULT_SHADOWS_CONFIG, **(config.get("shadows") or {})}
+    include_camos = bool(config.get("include_camos", True))
+
+    def _inspect(w_name: str) -> Dict[str, Any]:
+        repo_path = os.path.join(out_dir, w_name)
+        client_path = os.path.join(mods_dir, w_name) if mods_dir else ""
+        built = os.path.isfile(repo_path)
+        client_exists = bool(client_path and os.path.isfile(client_path))
+        size = os.path.getsize(repo_path) if built else (os.path.getsize(client_path) if client_exists else 0)
+        synced = bool(built and client_exists and sha256_file(repo_path) == sha256_file(client_path))
+        return {"built": built, "synced": synced, "size": size, "client_exists": client_exists}
+
+    core_insp = _inspect(CORE_WOTMOD)
+    core_status = {
+        "wotmod": CORE_WOTMOD,
+        "built": core_insp["built"],
+        "synced": core_insp["synced"],
+        "size": core_insp["size"],
+        "features": {
+            "dynamic_shadows": bool(shadows_cfg.get("dynamic_shadows", True)),
+            "contact_shadows": bool(shadows_cfg.get("contact_shadows", False)),
+            "water_effects": bool(shadows_cfg.get("water_effects", True)),
+            "terrain_visuals": bool(shadows_cfg.get("terrain_visuals", True)),
+            "cpu_io_tuning": bool(shadows_cfg.get("cpu_io_tuning", False)),
+            "frame_pacing": bool(shadows_cfg.get("frame_pacing", False)),
+        },
+    }
+
+    tanks_list: List[Dict[str, Any]] = []
+    enabled_checks = [core_insp]
+    for entry in config.get("tanks", []):
+        key = entry.get("key") or entry.get("vehicle_dir", "")
+        w_name = entry.get("wotmod") or f"{key}_4k.wotmod"
+        enabled = bool(entry.get("enabled", True))
+        insp = _inspect(w_name)
+        tanks_list.append({
+            "key": key,
+            "display_name": entry.get("display_name", entry.get("vehicle_dir", key)),
+            "nation": entry.get("nation", ""),
+            "vehicle_dir": entry.get("vehicle_dir", ""),
+            "wotmod": w_name,
+            "enabled": enabled,
+            "built": insp["built"],
+            "synced": insp["synced"],
+            "size": insp["size"],
+        })
+        if enabled:
+            enabled_checks.append(insp)
+
+    camos_insp = _inspect(CAMOS_WOTMOD)
+    camos_status = {
+        "enabled": include_camos,
+        "wotmod": CAMOS_WOTMOD,
+        "built": camos_insp["built"],
+        "synced": camos_insp["synced"],
+        "size": camos_insp["size"],
+    }
+    if include_camos:
+        enabled_checks.append(camos_insp)
+
+    if all(w["synced"] for w in enabled_checks) and enabled_checks:
+        sync_state = "synced"
+    elif any(not w["built"] for w in enabled_checks):
+        sync_state = "missing"
+    else:
+        sync_state = "outdated"
+
+    prefs_ok, tq_val, _ = _read_preferences_tq(prefs_path)
+    precache_raw = _check_game_log_precache(game_dir)
+    game_log_precache = {
+        "checked": os.path.isfile(os.path.join(game_dir, "game.log")),
+        "enabled_zero": precache_raw.get("enabled_zero"),
+        "line": precache_raw.get("line"),
+    }
+
+    file_count = 0
+    total_bytes = 0
+    if os.path.isdir(cache_dir):
+        for entry in os.scandir(cache_dir):
+            if entry.is_file() and entry.name.lower().endswith(".png"):
+                file_count += 1
+                total_bytes += entry.stat().st_size
+
+    return {
+        "client": {
+            "valid": valid_client,
+            "version": version,
+            "mods_dir": mods_dir,
+            "game_dir": game_dir,
+        },
+        "sync_state": sync_state,
+        "core": core_status,
+        "tanks": tanks_list,
+        "camos": camos_status,
+        "preferences": {"ok": prefs_ok, "texture_quality": tq_val},
+        "game_log_precache": game_log_precache,
+        "native_shadow": _inspect_native_shadow(game_dir, shadows_cfg),
+        "cache_stats": {"file_count": file_count, "total_bytes": total_bytes},
+        "git": get_git_info(),
+    }
+
+
+def _check_unified_core(
+    out_dir: str,
+    config: Dict[str, Any],
+    active_specs: Dict[str, Dict[str, Any]],
+) -> tuple[bool, str]:
+    core_path = os.path.join(out_dir, CORE_WOTMOD)
+    if not os.path.isfile(core_path):
+        return False, f"Missing {core_path}"
+
+    shadows = {**DEFAULT_SHADOWS_CONFIG, **(config.get("shadows") or {})}
+    profile = config.get("profile", "enthusiast")
+    frame_pacing = bool(shadows.get("frame_pacing", False))
+
+    try:
+        with zipfile.ZipFile(core_path, "r") as zf:
+            for info in zf.infolist():
+                if info.compress_type != zipfile.ZIP_STORED:
+                    return False, f"{info.filename} is compressed (type={info.compress_type}), must be ZIP_STORED"
+
+            names = set(zf.namelist())
+            required = {"meta.xml", "res/engine_config.xml", "res/system/data/texture_detail_levels.xml"}
+            if profile != "stock":
+                required.add("res/streaming_config.xml")
+            if shadows.get("terrain_visuals", True):
+                required.add("res/system/data/terrain2.xml")
+            if shadows.get("water_effects", True):
+                required.add("res/scripts/item_defs/vehicles/common/trackSlip_effects.xml")
+
+            missing = sorted(required - names)
+            if missing:
+                return False, f"Missing entries in {CORE_WOTMOD}: {missing}"
+
+            if shadows.get("dynamic_shadows", True):
+                shader_entries = [n for n in names if n.startswith("res/shaders/")]
+                if not shader_entries:
+                    return False, "dynamic_shadows enabled but no res/shaders/* entries in core"
+
+            # engine_config.xml
+            e_node = decode_packed_xml(zf.read("res/engine_config.xml"))
+            expected_mode = "AUTO" if frame_pacing else "OFF"
+            actual_mode = e_node.find_value("renderer/StreamedTexturePrecache/Mode")
+            if actual_mode != expected_mode:
+                return False, f"StreamedTexturePrecache/Mode={actual_mode!r}, expected {expected_mode!r}"
+            if e_node.find_value("renderer/maxDetailDistance") != 150:
+                return False, "renderer/maxDetailDistance != 150"
+
+            # streaming_config.xml
+            if profile != "stock":
+                vram = VRAM_PROFILES[profile]
+                s_node = decode_packed_xml(zf.read("res/streaming_config.xml"))
+                if s_node.find("minScale") is not None:
+                    return False, "minScale present in streaming_config.xml"
+                expected_lr = 60 if frame_pacing else vram["loadrate"]
+                if int(s_node.find_value("loadrate") or 0) != expected_lr:
+                    return False, f"streaming loadrate != {expected_lr}"
+                if int(s_node.find_value("textures/tanks") or 0) != vram["textures_tanks"]:
+                    return False, f"streaming textures/tanks != {vram['textures_tanks']}"
+
+            # texture_detail_levels.xml (TankPort 5 patterns + all enabled 4K tank rules)
+            t_node = decode_packed_xml(zf.read("res/system/data/texture_detail_levels.xml"))
+            c_dir = next((c for c in t_node.children if c.name == "directory" and bw_path_matches(c, "content")), None)
+            v_dir = next((c for c in t_node.children if c.name == "directory" and bw_path_matches(c, "vehicles")), None)
+            if not c_dir or not v_dir:
+                return False, "Missing content or vehicles directory in texture_detail_levels.xml"
+
+            c_patterns = {r.find_value("pattern") for r in c_dir.children if r.name == "rule"}
+            v_patterns = {r.find_value("pattern") for r in v_dir.children if r.name == "rule"}
+            for pat in (r".*_LM\.dds", r".*_(POS|ROT)_VAT\.dds", r".*_(GRAD|RAMP)\.dds"):
+                if pat not in c_patterns:
+                    return False, f"Missing TankPort content no-split rule: {pat}"
+            for pat in (r".*_(POS|ROT)_VAT\.dds", r".*_(GRAD|RAMP)\.dds"):
+                if pat not in v_patterns:
+                    return False, f"Missing TankPort vehicles no-split rule: {pat}"
+
+            for spec in active_specs.values():
+                nation_node = next((c for c in v_dir.children if c.name == "directory" and bw_path_matches(c, spec["nation"])), None)
+                tank_node = (
+                    next((c for c in nation_node.children if c.name == "directory" and bw_path_matches(c, spec["vehicle_dir"])), None)
+                    if nation_node else None
+                )
+                if not tank_node:
+                    return False, f"Missing 4K TDL rules for {spec['nation']}/{spec['vehicle_dir']}"
+                t_pats = [r.find_value("pattern") for r in tank_node.children if r.name == "rule"]
+                if ".*" not in t_pats:
+                    return False, f"Missing catch-all (.*) rule for {spec['vehicle_dir']}"
+
+        return True, f"ZIP_STORED, {len(names)} entries, TankPort + {len(active_specs)} 4K tank rules verified"
+    except Exception as err:
+        return False, f"Core verification error: {err}"
+
+
+def _check_sync_and_collisions(
+    out_dir: str,
+    mods_dir: str,
+    active_specs: Dict[str, Dict[str, Any]],
+    include_camos: bool,
+) -> tuple[bool, str]:
+    if not mods_dir or not os.path.isdir(mods_dir):
+        return False, f"Client mods dir not found: {mods_dir}"
+
+    expected_mods = [CORE_WOTMOD] + [spec["wotmod"] for spec in active_specs.values()]
+    if include_camos:
+        expected_mods.append(CAMOS_WOTMOD)
+
+    for w_name in expected_mods:
+        src = os.path.join(out_dir, w_name)
+        dst = os.path.join(mods_dir, w_name)
+        if not os.path.isfile(src):
+            return False, f"Missing built mod: {src}"
+        if not os.path.isfile(dst):
+            return False, f"Not synced to client: {dst}"
+        if sha256_file(src) != sha256_file(dst):
+            return False, f"SHA256 mismatch for {w_name} in {mods_dir}"
+
+    for legacy in SUPERSEDED_WOTMODS:
+        if os.path.isfile(os.path.join(mods_dir, legacy)):
+            return False, f"Superseded mod still present in client: {legacy}"
+
+    seen_vfs: Dict[str, str] = {}
+    collisions: List[str] = []
+    for fname in sorted(os.listdir(mods_dir)):
+        if not fname.lower().endswith(".wotmod"):
+            continue
+        fpath = os.path.join(mods_dir, fname)
+        if not os.path.isfile(fpath):
+            continue
+        try:
+            with zipfile.ZipFile(fpath, "r") as zf:
+                for member in zf.namelist():
+                    if member.lower() == "meta.xml" or member.endswith("/"):
+                        continue
+                    key = member.lower()
+                    if key in seen_vfs:
+                        collisions.append(f"{member} ({seen_vfs[key]} vs {fname})")
+                    else:
+                        seen_vfs[key] = fname
+        except (zipfile.BadZipFile, OSError):
+            continue
+
+    if collisions:
+        return False, f"{len(collisions)} VFS collision(s): {collisions[0]}"
+    return True, f"{len(expected_mods)} mods synced, 0 superseded, 0 VFS collisions"
+
+
+def run_unified_verification(
+    repo_dir: str = REPO_ROOT,
+    game_dir: Optional[str] = None,
+    config: Optional[Dict[str, Any]] = None,
+    progress_cb: Optional[Callable[[Dict[str, Any]], None]] = None,
+) -> Dict[str, Any]:
+    """Run all 6 unified verification checks and return {"ok": bool, "checks": [...]}."""
+    cfg = config if config is not None else ensure_unified_config()
+    gdir = game_dir or cfg.get("game_dir", "")
+    out_dir = repo_dir if os.path.basename(os.path.normpath(repo_dir)) == "MOD" else os.path.join(repo_dir, "MOD")
+
+    active_specs = resolve_active_tank_specs(cfg, gdir, include_disabled=False)
+    include_camos = bool(cfg.get("include_camos", True))
+    client_info = detect_client_paths(gdir)
+    mods_dir = client_info.get("mods_dir", "")
+    shadows_cfg = {**DEFAULT_SHADOWS_CONFIG, **(cfg.get("shadows") or {})}
+
+    checks: List[Dict[str, Any]] = []
+
+    def _step(idx: int, msg: str) -> None:
+        if progress_cb is not None:
+            progress_cb({"phase": "verify", "current": idx, "total": 6, "message": msg})
+
+    _step(1, "Checking preferences.xml")
+    ok_prefs, _tq, prefs_detail = _read_preferences_tq()
+    checks.append({"name": "Preferences XML", "ok": ok_prefs, "detail": prefs_detail})
+
+    _step(2, f"Checking {CORE_WOTMOD}")
+    ok_core, core_detail = _check_unified_core(out_dir, cfg, active_specs)
+    checks.append({"name": "Unified Core WOTMOD", "ok": ok_core, "detail": core_detail})
+
+    _step(3, "Checking 4K texture & camo .wotmods")
+    ok_tex = check_texture_wotmods(out_dir, target_tank="all", texconv_path=DEFAULT_TEXCONV, tank_specs=active_specs, include_camos=include_camos)
+    checks.append({
+        "name": "4K Textures & Camos WOTMODs",
+        "ok": ok_tex,
+        "detail": f"ZIP_STORED, HD==2*SD, full-mip camos ({len(active_specs)} tanks)",
+    })
+
+    _step(4, "Checking client sync & VFS collisions")
+    ok_sync, sync_detail = _check_sync_and_collisions(out_dir, mods_dir, active_specs, include_camos)
+    checks.append({"name": "Client Sync & Zero VFS Collisions", "ok": ok_sync, "detail": sync_detail})
+
+    _step(5, "Checking _ANM channels & cutout masks")
+    ok_anm = check_anm_channels(out_dir, texconv_path=DEFAULT_TEXCONV, target_tank="all", tank_specs=active_specs, game_dir=gdir)
+    checks.append({"name": "ANM Channels & Cutout Masks", "ok": ok_anm, "detail": "Cutout mask preservation, B=0, unit-circle XY"})
+
+    _step(6, "Checking Native EXE & D3D11 Proxy")
+    native = _inspect_native_shadow(gdir, shadows_cfg)
+    ok_native = native["exe_state"] not in ("MISSING", "MISMATCH")
+    checks.append({
+        "name": "Native EXE & D3D11 Proxy",
+        "ok": ok_native,
+        "detail": f"EXE={native['exe_state']}, Proxy={'installed' if native['proxy_installed'] else 'not installed'}, Atlas={native['atlas_scale']}x",
+    })
+
+    return {"ok": all(c["ok"] for c in checks), "checks": checks}
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="WoT Unified V1 Verification Suite")
+    parser.add_argument("--config", default=DEFAULT_CONFIG_PATH, help="Path to config.json")
+    parser.add_argument("--game-dir", default=None, help="Override game directory")
+    args = parser.parse_args()
+
+    cfg = ensure_unified_config(args.config)
+    gdir = args.game_dir or cfg["game_dir"]
+    res = run_unified_verification(repo_dir=REPO_ROOT, game_dir=gdir, config=cfg)
+    for chk in res["checks"]:
+        tag = "OK" if chk["ok"] else "FAIL"
+        print(f"[{tag}] {chk['name']}: {chk['detail']}")
+    raise SystemExit(0 if res["ok"] else 1)
+
+
+if __name__ == "__main__":
+    main()
