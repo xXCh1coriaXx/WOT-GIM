@@ -788,6 +788,140 @@ def convert_srvgg_ncnn_to_openvino(
     return None
 
 
+def convert_rrdb_ncnn_to_openvino(
+    param_path: Path,
+    bin_path: Path,
+    out_xml: Path,
+    tile_size: int = 256,
+    verify: bool = True,
+    input_img: Path = DEFAULT_INPUT_IMG,
+) -> Optional[float]:
+    """Converts RRDBNet (23x RRDB, 351 Convs) NCNN .param/.bin to static OpenVINO IR."""
+    import openvino as ov
+    from openvino import opset13 as ops
+
+    conv_specs: List[Tuple[int, int, int, int, int]] = []
+    with open(param_path, "r", encoding="utf-8") as pf:
+        for line in pf:
+            parts = line.strip().split()
+            if len(parts) < 4 or parts[0] != "Convolution":
+                continue
+            kv = dict(tok.split("=", 1) for tok in parts[4:] if "=" in tok)
+            conv_specs.append((
+                int(kv["0"]),
+                int(kv.get("1", "3")),
+                int(kv.get("4", "1")),
+                int(kv.get("5", "0")),
+                int(kv["6"]),
+            ))
+
+    if len(conv_specs) != EXPECTED_RRDB_CONVS:
+        raise ValueError(f"Expected {EXPECTED_RRDB_CONVS} Convs in {param_path}, got {len(conv_specs)}")
+
+    conv_weights: List[Tuple[np.ndarray, Optional[np.ndarray], int, int, int]] = []
+    with open(bin_path, "rb") as bf:
+        for out_c, k, pad, has_bias, w_elems in conv_specs:
+            w = _read_ncnn_weight_array(bf, w_elems)
+            b = np.frombuffer(bf.read(out_c * 4), dtype="<f4").copy() if has_bias else None
+            conv_weights.append((w, b, out_c, k, pad))
+
+    conv_iter = iter(conv_weights)
+
+    def _conv(node: ov.Node, in_c: int, leaky: bool = False) -> ov.Node:
+        w, b, out_c, k, pad = next(conv_iter)
+        expected = out_c * in_c * k * k
+        if w.size != expected:
+            raise ValueError(f"RRDB conv weight mismatch: got {w.size}, expected {expected} ({out_c}x{in_c}x{k}x{k})")
+        c_node = ops.convolution(
+            node,
+            ops.constant(w.reshape(out_c, in_c, k, k)),
+            strides=[1, 1],
+            pads_begin=[pad, pad],
+            pads_end=[pad, pad],
+            dilations=[1, 1],
+        )
+        if b is not None:
+            c_node = ops.add(c_node, ops.constant(b.reshape(1, out_c, 1, 1)))
+        if leaky:
+            c_node = ops.prelu(c_node, ops.constant(np.array([0.2], dtype=np.float32)))
+        return c_node
+
+    def _upsample2x(node: ov.Node, cur_h: int, cur_w: int) -> ov.Node:
+        return ops.interpolate(
+            node,
+            ops.constant(np.array([cur_h * 2, cur_w * 2], dtype=np.int64)),
+            mode="nearest",
+            shape_calculation_mode="sizes",
+            axes=ops.constant(np.array([2, 3], dtype=np.int64)),
+            coordinate_transformation_mode="asymmetric",
+            nearest_mode="floor",
+        )
+
+    inp = ops.parameter([1, 3, tile_size, tile_size], np.float32, name="input")
+    feat = _conv(inp, 3, leaky=False)
+    trunk = feat
+    scale_02 = ops.constant(np.float32(0.2))
+
+    for _ in range(23):
+        rrdb_in = trunk
+        for _ in range(3):
+            rdb_in = trunk
+            c1 = _conv(rdb_in, 64, leaky=True)
+            c2 = _conv(ops.concat([rdb_in, c1], axis=1), 96, leaky=True)
+            c3 = _conv(ops.concat([rdb_in, c1, c2], axis=1), 128, leaky=True)
+            c4 = _conv(ops.concat([rdb_in, c1, c2, c3], axis=1), 160, leaky=True)
+            c5 = _conv(ops.concat([rdb_in, c1, c2, c3, c4], axis=1), 192, leaky=False)
+            trunk = ops.add(rdb_in, ops.multiply(c5, scale_02))
+        trunk = ops.add(rrdb_in, ops.multiply(trunk, scale_02))
+
+    body = _conv(trunk, 64, leaky=False)
+    x = ops.add(feat, body)
+    x = _upsample2x(x, tile_size, tile_size)
+    x = _conv(x, 64, leaky=True)
+    x = _upsample2x(x, tile_size * 2, tile_size * 2)
+    x = _conv(x, 64, leaky=True)
+    x = _conv(x, 64, leaky=True)
+    out = _conv(x, 64, leaky=False)
+
+    res = ops.result(out, name="output")
+    model = ov.Model([res], [inp], param_path.stem)
+
+    out_xml.parent.mkdir(parents=True, exist_ok=True)
+    ov.save_model(model, str(out_xml), compress_to_fp16=True)
+
+    if verify and input_img.is_file():
+        from ov_upscaler import upscale_rgb_openvino
+
+        with Image.open(input_img) as src_im:
+            src_rgb = src_im.convert("RGB")
+            cpu_im = upscale_rgb_openvino(
+                src_rgb,
+                param_path.stem,
+                compute_mode="cpu",
+                tile_size=tile_size,
+                pad=16,
+                models_dir=str(out_xml.parent),
+            )
+            ov_im = upscale_rgb_openvino(
+                src_rgb,
+                param_path.stem,
+                compute_mode="gpu",
+                tile_size=tile_size,
+                pad=16,
+                models_dir=str(out_xml.parent),
+            )
+        a = np.asarray(cpu_im, dtype=np.float32)
+        b = np.asarray(ov_im, dtype=np.float32)
+        if b.min() == b.max():
+            raise RuntimeError(f"{param_path.stem} OpenVINO GPU produced flat output")
+        mse = float(np.mean((a - b) ** 2))
+        psnr = 100.0 if mse <= 1e-12 else float(10.0 * np.log10((255.0 ** 2) / mse))
+        if psnr <= 35.0:
+            raise RuntimeError(f"{param_path.stem} OpenVINO GPU vs CPU PSNR={psnr:.2f} dB <= 35 dB")
+        return psnr
+    return None
+
+
 def install_openvino_models(
     ncnn_models_dir: Path,
     ov_models_dir: Path = DEFAULT_OV_MODELS_DIR,
@@ -838,6 +972,23 @@ def install_openvino_models(
             )
         else:
             print(f"  [OK] {SRVGG_MODEL_NAME:<26} (cached)")
+
+    # 3. RRDBNet (4x-Normal-RG0-DXT5nm)
+    rrdb_param = ncnn_models_dir / f"{BLENDED_NORMAL_MODEL}.param"
+    rrdb_bin = ncnn_models_dir / f"{BLENDED_NORMAL_MODEL}.bin"
+    rrdb_xml = ov_models_dir / f"{BLENDED_NORMAL_MODEL}.xml"
+    if rrdb_param.is_file() and rrdb_bin.is_file():
+        if force or not rrdb_xml.is_file() or not rrdb_xml.with_suffix(".bin").is_file():
+            psnr = convert_rrdb_ncnn_to_openvino(
+                rrdb_param, rrdb_bin, rrdb_xml, tile_size=256, verify=verify
+            )
+            psnr_str = f", PSNR={psnr:.2f}dB" if psnr is not None else ""
+            print(
+                f"  [OK] {BLENDED_NORMAL_MODEL:<26} -> FP16 IR "
+                f"(xml={rrdb_xml.stat().st_size:,}B bin={rrdb_xml.with_suffix('.bin').stat().st_size:,}B{psnr_str})"
+            )
+        else:
+            print(f"  [OK] {BLENDED_NORMAL_MODEL:<26} (cached)")
 
 
 def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:

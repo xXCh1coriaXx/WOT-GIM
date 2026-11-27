@@ -99,6 +99,33 @@ class TestBuildMod(unittest.TestCase):
                 called_cmd = m_run.call_args[0][0]
                 self.assertIn("-wrap", called_cmd)
 
+    def test_run_realesrgan_rgb_rejects_flat_output(self):
+        from PIL import Image
+
+        with tempfile.TemporaryDirectory() as tmp:
+            # Non-flat input image
+            in_im = Image.new("RGB", (16, 16), (10, 20, 30))
+            in_im.putpixel((0, 0), (200, 210, 220))
+            out_png = os.path.join(tmp, "flat_out.png")
+
+            def fake_run(_cmd, **_kwargs):
+                # Simulate Intel Vulkan FP16 overflow producing a flat constant image
+                Image.new("RGB", (64, 64), (128, 37, 0)).save(out_png)
+                return mock.MagicMock(returncode=0, stdout="", stderr="")
+
+            with mock.patch.object(build_mod, "run_subprocess_ecore", side_effect=fake_run):
+                with self.assertRaises(RuntimeError) as ctx:
+                    build_mod._run_realesrgan_rgb(
+                        in_im,
+                        "realesrgan-ncnn-vulkan.exe",
+                        "4x-Normal-RG0-DXT5nm",
+                        "4",
+                        tile_size=256,
+                        work_dir=tmp,
+                        tag="flat",
+                    )
+            self.assertIn("flat degenerate output", str(ctx.exception))
+
     def test_src_textures_override_and_anm_normalization(self):
         from PIL import Image
 
