@@ -1,2 +1,13 @@
 __pycache__/
-/dist/
+*.pyc
+*.pyo
+*.wotmod
+*.log
+*.bak
+config.json
+cache_upscaled/
+MOD/
+dist/
+tools/
+scratch/
+.shadow-port/

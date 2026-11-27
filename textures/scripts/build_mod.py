@@ -1,0 +1,1482 @@
+#!/usr/bin/env python3
+"""
+build_mod.py - Unified builder for World of Tanks 4K Texture Mod suite (Cruiser IV, Felice, E 50 Ausf. M, and Camos).
+
+Builds:
+1. zzz_tank_4k_streaming.wotmod (PackedSection binary XMLs for streaming & precache bypass across all 3 tanks).
+2. cruiser_iv_4k.wotmod, felice_4k.wotmod, e50m_4k.wotmod (4K textures, split into paired *_hd.dds and *.dds).
+3. camos_4k.wotmod (4K/2K seamless unsplit camouflage textures with full mip chains).
+"""
+
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import math
+import shutil
+import argparse
+import tempfile
+import threading
+import subprocess
+from pathlib import Path
+from typing import Callable, Dict, List, Optional, Tuple, Any
+
+import numpy as np
+from PIL import Image, ImageDraw, ImageFont
+
+from wot_common import (
+    STREAMING_WOTMOD,
+    CAMOS_WOTMOD,
+    LEGACY_WOTMODS,
+    TANK_SPECS,
+    VRAM_PROFILES,
+    BWNode,
+    TYPE_SECTION,
+    TYPE_STRING,
+    TYPE_INT,
+    TYPE_BOOL,
+    bw_path_matches,
+    calc_dxt_mip_size,
+    build_dds_header,
+    decode_packed_xml,
+    encode_packed_xml,
+    write_wotmod_stored,
+    detect_wot_version,
+)
+from wot_discovery import (
+    DEFAULT_CONFIG_PATH,
+    detect_client_paths,
+    get_tank_spec_dict,
+    load_config,
+    resolve_camo_specs,
+)
+
+
+class BuildCancelled(Exception):
+    """Raised when a build or sync operation is cancelled via cancel_event."""
+
+
+def _check_cancel(cancel_event: Optional[threading.Event]) -> None:
+    if cancel_event is not None and cancel_event.is_set():
+        raise BuildCancelled("Operation cancelled by user")
+
+
+def _emit_progress(progress_cb: Optional[Callable[[Dict[str, Any]], None]], event: Dict[str, Any]) -> None:
+    if progress_cb is not None:
+        progress_cb(event)
+
+
+def resolve_active_tank_specs(
+    config: Optional[Dict[str, Any]],
+    game_dir: str,
+    include_disabled: bool = False,
+) -> Dict[str, Dict[str, Any]]:
+    """Resolves tank specs from config.json via wot_discovery, falling back to TANK_SPECS."""
+    if not config or not config.get("tanks"):
+        return dict(TANK_SPECS)
+    specs: Dict[str, Dict[str, Any]] = {}
+    for entry in config["tanks"]:
+        if not include_disabled and not entry.get("enabled", True):
+            continue
+        spec = get_tank_spec_dict(entry, game_dir)
+        specs[spec["key"]] = spec
+    return specs
+
+from pathlib import Path
+
+DEFAULT_GAME_DIR = os.environ.get("WOT_GAME_DIR", r"c:\Games\World_of_Tanks_EU_(2)")
+_script_path = Path(__file__).resolve()
+DEFAULT_MOD_REPO_DIR = str(
+    _script_path.parents[2]
+    if len(_script_path.parents) > 2
+    and ((_script_path.parents[2] / "cache_upscaled").exists() or (_script_path.parents[2] / "textures" / "scripts").exists())
+    else _script_path.parents[1]
+)
+DEFAULT_OUT_DIR = os.path.join(DEFAULT_MOD_REPO_DIR, "MOD")
+DEFAULT_SRC_TEXTURES_DIR = os.path.join(DEFAULT_MOD_REPO_DIR, "src_textures")
+DEFAULT_TEXCONV = os.path.join(DEFAULT_MOD_REPO_DIR, "tools", "texconv.exe")
+DEFAULT_REALESRGAN = os.path.join(DEFAULT_MOD_REPO_DIR, "tools", "realesrgan", "realesrgan-ncnn-vulkan.exe")
+DEFAULT_CACHE_DIR = os.path.join(DEFAULT_MOD_REPO_DIR, "cache_upscaled")
+
+MIP_MARKER_REGIONS: Dict[str, List[Tuple[float, float, float, float]]] = {
+    "Cruiser_Mk_IV_hull_01_AM": [
+        (0.36, 0.045, 0.58, 0.125),   # Hull engine deck / roof
+        (0.42, 0.443, 0.58, 0.470),   # Left track fender
+        (0.42, 0.503, 0.58, 0.530),   # Right track fender
+    ],
+    "Cruiser_Mk_IV_turret_01_AM": [
+        (0.38, 0.305, 0.62, 0.355),   # Turret side plate A
+        (0.38, 0.415, 0.62, 0.465),   # Turret side plate B
+        (0.32, 0.055, 0.52, 0.115),   # Turret roof plate
+    ],
+    "Cruiser_Mk_IV_guns_AM": [
+        (0.35, 0.450, 0.65, 0.550),   # Gun / mantlet area
+    ],
+}
+
+DEFAULT_AM_MARKER_REGIONS: List[Tuple[float, float, float, float]] = [
+    (0.08, 0.10, 0.34, 0.18),
+    (0.37, 0.10, 0.63, 0.18),
+    (0.66, 0.10, 0.92, 0.18),
+    (0.08, 0.46, 0.34, 0.54),
+    (0.37, 0.46, 0.63, 0.54),
+    (0.66, 0.46, 0.92, 0.54),
+    (0.22, 0.76, 0.48, 0.84),
+    (0.52, 0.76, 0.78, 0.84),
+]
+
+MIP_BADGE_STYLES = {
+    0: {"bg": (0, 230, 118, 255), "fg": (0, 0, 0, 255), "border": (0, 0, 0, 255)},
+    1: {"bg": (255, 214, 0, 255), "fg": (0, 0, 0, 255), "border": (0, 0, 0, 255)},
+    2: {"bg": (255, 59, 48, 255), "fg": (255, 255, 255, 255), "border": (255, 255, 255, 255)},
+    3: {"bg": (213, 0, 249, 255), "fg": (255, 255, 255, 255), "border": (255, 255, 255, 255)},
+}
+
+# ==============================================================================
+# Streaming WOTMOD Builder
+# ==============================================================================
+
+def build_streaming_wotmod(
+    game_dir: str = DEFAULT_GAME_DIR,
+    out_path: str = os.path.join(DEFAULT_OUT_DIR, STREAMING_WOTMOD),
+    profile: str = "enthusiast",
+    mods_dir: Optional[str] = None,
+    tank_specs: Optional[Dict[str, Dict[str, Any]]] = None,
+    progress_cb: Optional[Callable[[Dict[str, Any]], None]] = None,
+    cancel_event: Optional[threading.Event] = None,
+) -> str:
+    """Builds zzz_tank_4k_streaming.wotmod with PackedSection binary XMLs for active tanks.
+
+    Packages res/system/data/texture_detail_levels.xml (auto-merged with any installed .wotmod
+    such as zz_eu_visual_optimizations.wotmod), res/streaming_config.xml, and res/engine_config.xml.
+    """
+    import zipfile
+
+    _check_cancel(cancel_event)
+    if profile not in VRAM_PROFILES:
+        raise ValueError(f"Unknown VRAM profile: {profile}. Expected one of {list(VRAM_PROFILES.keys())}")
+    if mods_dir is None:
+        mods_dir = os.path.join(game_dir, "mods", detect_wot_version(game_dir))
+    active_specs = tank_specs if tank_specs is not None else TANK_SPECS
+    vram = VRAM_PROFILES[profile]
+
+    _emit_progress(progress_cb, {"phase": "streaming", "current": 0, "total": 4, "message": f"Building {STREAMING_WOTMOD} ({profile})"})
+    print(f"\n[BUILD] Generating {out_path} (profile={profile}, tanks={len(active_specs)})...")
+
+    # 1. streaming_config.xml
+    orig_streaming = os.path.join(game_dir, "res", "streaming_config.xml")
+    with open(orig_streaming, "rb") as f:
+        s_node = decode_packed_xml(f.read())
+
+    s_node.set_value("enabled", True, TYPE_BOOL)
+    s_node.set_value("flatteningFactor", vram["flatteningFactor"], TYPE_INT)
+    s_node.set_value("nolimits", vram["nolimits"], TYPE_INT)
+    s_node.set_value("loadrate", vram["loadrate"], TYPE_INT)
+    s_node.set_value("textures/content", vram["textures_content"], TYPE_INT)
+    s_node.set_value("textures/buildingTiles", 0, TYPE_INT)
+    s_node.set_value("textures/tanks", vram["textures_tanks"], TYPE_INT)
+    s_node.set_value("geometry/static", 0, TYPE_INT)
+    s_node.set_value("geometry/tanks", vram["geometry_tanks"], TYPE_INT)
+    mem_limits = s_node.find("memory_limits")
+    if mem_limits is not None:
+        for mem_prof in mem_limits.children:
+            mem_prof.children = [c for c in mem_prof.children if c.name != "minScale"]
+    s_node.children = [c for c in s_node.children if c.name != "minScale"]
+    packed_streaming = encode_packed_xml(s_node)
+
+    # 2. engine_config.xml
+    orig_engine = os.path.join(game_dir, "res", "engine_config.xml")
+    with open(orig_engine, "rb") as f:
+        e_node = decode_packed_xml(f.read())
+
+    streaming_node = e_node.find("renderer/streaming")
+    if streaming_node is not None and streaming_node.children:
+        for child in streaming_node.children:
+            child.val_type = TYPE_INT
+            child.value = 1
+    else:
+        for tier in ("MAX", "HIGH", "MEDIUM", "LOW", "MIN"):
+            e_node.set_value(f"renderer/streaming/{tier}", 1, TYPE_INT)
+
+    e_node.set_value("renderer/StreamedTexturePrecache/Mode", "OFF", TYPE_STRING)
+    e_node.set_value("renderer/maxDetailDistance", 150, TYPE_INT)
+    packed_engine = encode_packed_xml(e_node)
+
+    # 3. texture_detail_levels.xml (auto-merge from installed mods or fallback to misc.pkg)
+    _check_cancel(cancel_event)
+    _emit_progress(progress_cb, {"phase": "streaming", "current": 2, "total": 4, "message": "Merging texture_detail_levels.xml"})
+    tdl_node: Optional[BWNode] = None
+    if mods_dir and os.path.isdir(mods_dir):
+        own_packages = {
+            STREAMING_WOTMOD,
+            CAMOS_WOTMOD,
+            *LEGACY_WOTMODS,
+            *(spec["wotmod"] for spec in TANK_SPECS.values()),
+            *(spec["wotmod"] for spec in active_specs.values()),
+        }
+        tdl_candidates: List[Tuple[str, bytes]] = []
+        for fname in sorted(os.listdir(mods_dir)):
+            if not fname.lower().endswith(".wotmod") or fname in own_packages:
+                continue
+            fpath = os.path.join(mods_dir, fname)
+            if not os.path.isfile(fpath):
+                continue
+            try:
+                with zipfile.ZipFile(fpath, "r") as zf_mod:
+                    if "res/system/data/texture_detail_levels.xml" in zf_mod.namelist():
+                        tdl_candidates.append((fname, zf_mod.read("res/system/data/texture_detail_levels.xml")))
+            except (zipfile.BadZipFile, OSError):
+                continue
+
+        if len(tdl_candidates) == 1:
+            base_name_mod, raw_tdl = tdl_candidates[0]
+            tdl_node = decode_packed_xml(raw_tdl)
+            print(f"  [XML] Using base texture_detail_levels from {base_name_mod}")
+        elif len(tdl_candidates) > 1:
+            base_name_mod, raw_tdl = tdl_candidates[-1]
+            tdl_node = decode_packed_xml(raw_tdl)
+            found_names = ", ".join(name for name, _ in tdl_candidates)
+            print(f"  [WARN] Multiple base texture_detail_levels.xml found ({found_names}); using {base_name_mod}")
+
+    if tdl_node is None:
+        misc_pkg = os.path.join(game_dir, "res", "packages", "misc.pkg")
+        with zipfile.ZipFile(misc_pkg, "r") as zf_misc:
+            tdl_node = decode_packed_xml(zf_misc.read("system/data/texture_detail_levels.xml"))
+
+    def make_rule(pattern: str, allow_split: bool, lod_mode: int, category: Optional[str] = None, priority: Optional[int] = None) -> BWNode:
+        rule = BWNode("rule", TYPE_SECTION)
+        rule.children.append(BWNode("allowSplit", TYPE_BOOL, allow_split))
+        if category is not None:
+            rule.children.append(BWNode("category", TYPE_STRING, category))
+        rule.children.append(BWNode("lodMode", TYPE_INT, lod_mode))
+        if priority is not None:
+            rule.children.append(BWNode("streamingPriority", TYPE_INT, priority))
+        rule.children.append(BWNode("pattern", TYPE_STRING, pattern))
+        return rule
+
+    v_dir = next((c for c in tdl_node.children if c.name == "directory" and bw_path_matches(c, "vehicles")), None)
+    if not v_dir:
+        raise RuntimeError("Could not find <directory><path>vehicles in texture_detail_levels.xml")
+
+    # For every active tank: find or create nation directory, then add tank rules
+    for tank_key, spec in active_specs.items():
+        _check_cancel(cancel_event)
+        nation = spec["nation"]
+        vdir = spec["vehicle_dir"]
+
+        nation_node = next((c for c in v_dir.children if c.name == "directory" and bw_path_matches(c, nation)), None)
+        if not nation_node:
+            nation_node = BWNode("directory", TYPE_SECTION)
+            nation_node.children.append(BWNode("path", TYPE_STRING, nation))
+            v_dir.children.append(nation_node)
+            print(f"  [XML] Created missing nation directory <path>{nation}</path> under vehicles")
+
+        # Remove any existing directory matching vehicle_dir under nation
+        nation_node.children = [c for c in nation_node.children if not (c.name == "directory" and bw_path_matches(c, vdir))]
+
+        # Add vehicle directory with streaming catch-all .* FIRST, followed by non-split exclusions
+        tank_node = BWNode("directory", TYPE_SECTION)
+        tank_node.children.append(BWNode("path", TYPE_STRING, vdir))
+        tank_node.children.append(make_rule(".*", allow_split=True, lod_mode=0, category="tanks", priority=100))
+        tank_node.children.append(make_rule(r".*_HangarShadowMap\.dds$", allow_split=False, lod_mode=0))
+        tank_node.children.append(make_rule(r".*_ID\.dds$", allow_split=False, lod_mode=0))
+        tank_node.children.append(make_rule(r".*_T2DA\.dds$", allow_split=False, lod_mode=0))
+        nation_node.children.append(tank_node)
+        print(f"  [XML] Registered streaming rules for {nation}/{vdir}")
+
+    packed_tdl = encode_packed_xml(tdl_node)
+
+    # 4. Package into .wotmod
+    _check_cancel(cancel_event)
+    _emit_progress(progress_cb, {"phase": "streaming", "current": 3, "total": 4, "message": f"Writing {STREAMING_WOTMOD}"})
+    entries = {
+        "res/system/data/texture_detail_levels.xml": packed_tdl,
+        "res/streaming_config.xml": packed_streaming,
+        "res/engine_config.xml": packed_engine,
+    }
+    tank_names = ", ".join(spec.get("display_name", spec["vehicle_dir"]) for spec in active_specs.values())
+    sz = write_wotmod_stored(
+        out_path,
+        entries,
+        meta={
+            "id": "local.tank4k.streaming",
+            "version": "1.2.0",
+            "name": "Tank 4K Streaming Config",
+            "description": f"4K texture streaming and detail-level rules for {tank_names or 'configured tanks'}.",
+        },
+    )
+    _emit_progress(progress_cb, {"phase": "streaming", "current": 4, "total": 4, "message": f"Built {STREAMING_WOTMOD}"})
+    print(f"[OK] Wrote {out_path} ({sz} bytes, ZIP_STORED)")
+    return out_path
+
+# ==============================================================================
+# Texture Processing Helpers & Real-ESRGAN
+# ==============================================================================
+
+def _find_bold_font(size: int) -> ImageFont.ImageFont:
+    for path in [r"C:\Windows\Fonts\arialbd.ttf", r"C:\Windows\Fonts\segoeuib.ttf", "arialbd.ttf"]:
+        try:
+            return ImageFont.truetype(path, size=max(8, size))
+        except OSError:
+            continue
+    return ImageFont.load_default()
+
+
+def _compute_mip_badge_tag(size: Tuple[int, int], mip_level: int) -> str:
+    """Computes size-correct badge label (e.g. '4K MIP0', '2K MIP0', '512 MIP3')."""
+    s = max(size)
+    label = f"{s // 1024}K" if s >= 1024 else str(s)
+    return f"{label} MIP{mip_level}"
+
+
+def stamp_mip_badges(im: Image.Image, tex_name: str, mip_level: int) -> Image.Image:
+    """Stamps color-coded resolution badges onto exterior flat plates."""
+    if mip_level not in MIP_BADGE_STYLES:
+        return im
+    style = MIP_BADGE_STYLES[mip_level]
+    regions = MIP_MARKER_REGIONS.get(tex_name, DEFAULT_AM_MARKER_REGIONS)
+    if not regions:
+        return im
+
+    out = im.copy()
+    draw = ImageDraw.Draw(out)
+    w, h = out.size
+    tag = _compute_mip_badge_tag(out.size, mip_level)
+
+    for x0n, y0n, x1n, y1n in regions:
+        x0 = max(0, min(w - 1, int(round(x0n * w))))
+        y0 = max(0, min(h - 1, int(round(y0n * h))))
+        x1 = max(x0 + 4, min(w, int(round(x1n * w))))
+        y1 = max(y0 + 4, min(h, int(round(y1n * h))))
+        bw, bh = x1 - x0, y1 - y0
+        border_w = max(2, min(bw, bh) // 16)
+
+        draw.rectangle([x0, y0, x1 - 1, y1 - 1], fill=style["bg"], outline=style["border"], width=border_w)
+
+        font_size = max(10, int(bh * 0.55))
+        font = _find_bold_font(font_size)
+        bbox = draw.textbbox((0, 0), tag, font=font)
+        tw, th = bbox[2] - bbox[0], bbox[3] - bbox[1]
+        while (tw > bw * 0.86 or th > bh * 0.72) and font_size > 10:
+            font_size = max(10, int(font_size * 0.82))
+            font = _find_bold_font(font_size)
+            bbox = draw.textbbox((0, 0), tag, font=font)
+            tw, th = bbox[2] - bbox[0], bbox[3] - bbox[1]
+
+        tx = x0 + (bw - tw) // 2 - bbox[0]
+        ty = y0 + (bh - th) // 2 - bbox[1]
+        draw.text((tx, ty), tag, fill=style["fg"], font=font)
+
+    return out
+
+
+def _normalize_dxt5nm(im: Image.Image) -> Image.Image:
+    """Clamps WoT DXT5nm normal vectors (X in Alpha, Y in Green) to unit circle, preserving Red cutout mask."""
+    arr = np.array(im.convert("RGBA"), dtype=np.uint8, copy=True)
+    x = (arr[:, :, 3].astype(np.float32) / 255.0) * 2.0 - 1.0
+    y = (arr[:, :, 1].astype(np.float32) / 255.0) * 2.0 - 1.0
+    len_sq = x * x + y * y
+    mask = len_sq > 1.0
+    if np.any(mask):
+        scale = 1.0 / np.sqrt(len_sq[mask])
+        x[mask] *= scale
+        y[mask] *= scale
+        arr[:, :, 3] = np.clip(np.round((x + 1.0) * 127.5), 0, 255).astype(np.uint8)
+        arr[:, :, 1] = np.clip(np.round((y + 1.0) * 127.5), 0, 255).astype(np.uint8)
+    arr[:, :, 2] = 0
+    return Image.fromarray(arr, "RGBA")
+
+
+def _resize_rgba_unpremultiplied(im: Image.Image, size: Tuple[int, int]) -> Image.Image:
+    """Resizes RGB and Alpha channels independently so Alpha=0 does not zero out RGB channels."""
+    rgba = im.convert("RGBA")
+    if rgba.size == size:
+        return rgba
+    rgb = rgba.convert("RGB").resize(size, Image.Resampling.LANCZOS)
+    alpha = rgba.getchannel("A").resize(size, Image.Resampling.LANCZOS)
+    return Image.merge("RGBA", (*rgb.split(), alpha))
+
+
+def _has_realesrgan_model(esr_path: str, model_name: str) -> bool:
+    """Returns True if the NCNN .bin (and .param) model files exist beside realesrgan-ncnn-vulkan.exe."""
+    models_dir = os.path.join(os.path.dirname(esr_path), "models")
+    return (
+        os.path.isfile(os.path.join(models_dir, f"{model_name}.bin"))
+        and os.path.isfile(os.path.join(models_dir, f"{model_name}.param"))
+    )
+
+
+def _run_realesrgan_rgb(
+    rgb_im: Image.Image,
+    esr_path: str,
+    model: str,
+    scale: str,
+    tile_size: int = 256,
+    work_dir: Optional[str] = None,
+    tag: str = "img",
+    gpu_id: int = 0,
+) -> Image.Image:
+    """Runs realesrgan-ncnn-vulkan.exe on an RGB image with explicit GPU ID and tile-size fallback."""
+    owned_tmp: Optional[tempfile.TemporaryDirectory] = None
+    if work_dir is None:
+        owned_tmp = tempfile.TemporaryDirectory()
+        actual_work_dir = owned_tmp.name
+    else:
+        actual_work_dir = work_dir
+
+    in_png = os.path.join(actual_work_dir, f"{tag}_in.png")
+    out_png = os.path.join(actual_work_dir, f"{tag}_out.png")
+    rgb_im.save(in_png, format="PNG")
+
+    tile_candidates = [tile_size]
+    for fallback_tile in (128, 64):
+        if tile_size == 0 or (fallback_tile < tile_size and fallback_tile not in tile_candidates):
+            tile_candidates.append(fallback_tile)
+
+    def _run_once(t_sz: int) -> Image.Image:
+        if os.path.isfile(out_png):
+            try:
+                os.remove(out_png)
+            except OSError:
+                pass
+        cmd = [
+            esr_path,
+            "-i", in_png,
+            "-o", out_png,
+            "-n", model,
+            "-s", str(scale),
+            "-t", str(t_sz),
+            "-g", str(gpu_id),
+            "-f", "png",
+        ]
+        res = subprocess.run(cmd, cwd=os.path.dirname(esr_path), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        if res.returncode != 0 or not os.path.isfile(out_png):
+            raise RuntimeError(
+                f"Real-ESRGAN failed on {tag} (model={model}, tile={t_sz}, gpu={gpu_id}, exit {res.returncode}): "
+                f"{res.stderr}\n{res.stdout}"
+            )
+        with Image.open(out_png) as f:
+            return f.convert("RGB")
+
+    last_err: Optional[RuntimeError] = None
+    try:
+        for idx, t_sz in enumerate(tile_candidates):
+            try:
+                return _run_once(t_sz)
+            except RuntimeError as err:
+                last_err = err
+                if idx + 1 < len(tile_candidates):
+                    print(f"      [WARN] Real-ESRGAN tile={t_sz} failed on {tag}; retrying with tile={tile_candidates[idx + 1]}...")
+        assert last_err is not None
+        raise last_err
+    finally:
+        for p in (in_png, out_png):
+            if os.path.isfile(p):
+                try:
+                    os.remove(p)
+                except OSError:
+                    pass
+        if owned_tmp is not None:
+            owned_tmp.cleanup()
+
+
+def _run_realesrgan_rgb_tileable(
+    rgb_im: Image.Image,
+    esr_path: str,
+    model: str,
+    scale: str = "4",
+    pad_px: int = 16,
+    tile_size: int = 256,
+    work_dir: Optional[str] = None,
+    tag: str = "img",
+    gpu_id: int = 0,
+) -> Image.Image:
+    """Wrap-pads an RGB tile texture before Real-ESRGAN upscaling and crops margins for seamless UV tiling."""
+    if pad_px <= 0:
+        return _run_realesrgan_rgb(rgb_im, esr_path, model, scale, tile_size, work_dir, tag, gpu_id=gpu_id)
+    arr = np.asarray(rgb_im.convert("RGB"))
+    padded_arr = np.pad(arr, ((pad_px, pad_px), (pad_px, pad_px), (0, 0)), mode="wrap")
+    padded_im = Image.fromarray(padded_arr, "RGB")
+    up_padded = _run_realesrgan_rgb(padded_im, esr_path, model, scale, tile_size, work_dir, tag, gpu_id=gpu_id)
+    crop_px = pad_px * int(scale)
+    return up_padded.crop((crop_px, crop_px, up_padded.width - crop_px, up_padded.height - crop_px))
+
+
+def _extract_pkg_dds_as_rgba(
+    pkg_zips: Dict[str, Any],
+    pkg_name: str,
+    entry_candidates: List[str],
+    game_dir: str,
+    texconv_path: str,
+    work_dir: str,
+    base_name: str,
+) -> Image.Image:
+    """Extracts the first matching DDS entry from a .pkg archive and decodes it to an RGBA PIL image."""
+    import zipfile
+
+    if pkg_name not in pkg_zips:
+        pkg_full = os.path.join(game_dir, "res", "packages", pkg_name)
+        if not os.path.isfile(pkg_full):
+            raise FileNotFoundError(f"Package not found: {pkg_full}")
+        pkg_zips[pkg_name] = zipfile.ZipFile(pkg_full, "r")
+    zf = pkg_zips[pkg_name]
+    names = set(zf.namelist())
+
+    vanilla_entry = next((cand for cand in entry_candidates if cand in names), None)
+    if vanilla_entry is None:
+        raise FileNotFoundError(f"None of {entry_candidates} found in {pkg_name}")
+
+    temp_dds = os.path.join(work_dir, f"{base_name}_vanilla.dds")
+    with open(temp_dds, "wb") as f:
+        f.write(zf.read(vanilla_entry))
+
+    cmd = [texconv_path, "-ft", "png", "-y", "-o", work_dir, temp_dds]
+    subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=True)
+    temp_png = os.path.join(work_dir, f"{base_name}_vanilla.png")
+    with Image.open(temp_png) as f:
+        src_im = f.convert("RGBA")
+    for p in (temp_dds, temp_png):
+        try:
+            os.remove(p)
+        except OSError:
+            pass
+    return src_im
+
+
+def _find_custom_override(
+    src_textures_dir: Optional[str],
+    base_name: str,
+    texconv_path: str,
+    work_dir: str,
+) -> Optional[Tuple[str, Image.Image]]:
+    """Checks src_textures/ for a user-supplied custom override texture."""
+    if not src_textures_dir or not os.path.isdir(src_textures_dir):
+        return None
+    candidates = [
+        f"{base_name}.png",
+        f"{base_name}.tga",
+        f"{base_name}.dds",
+        f"{base_name}_hd.png",
+        f"{base_name}_hd.tga",
+        f"{base_name}_hd.dds",
+    ]
+    for fname in candidates:
+        path = os.path.join(src_textures_dir, fname)
+        if not os.path.isfile(path):
+            continue
+        ext = Path(fname).suffix.lower()
+        if ext == ".dds":
+            cmd = [texconv_path, "-ft", "png", "-y", "-o", work_dir, path]
+            res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+            out_png = os.path.join(work_dir, f"{Path(fname).stem}.png")
+            if res.returncode != 0 or not os.path.isfile(out_png):
+                raise RuntimeError(f"texconv decode failed on custom override {path}: {res.stderr}\n{res.stdout}")
+            try:
+                with Image.open(out_png) as opened:
+                    im = opened.convert("RGBA")
+            finally:
+                try:
+                    os.remove(out_png)
+                except OSError:
+                    pass
+            return path, im
+        with Image.open(path) as opened:
+            im = opened.convert("RGBA")
+        return path, im
+    return None
+
+
+def _texconv_encode(
+    im: Image.Image,
+    fourcc: str,
+    mips_arg: str,
+    texconv_path: str,
+    work_dir: str,
+    tag: str,
+    wrap: bool = False,
+) -> bytes:
+    """Encodes a PIL image to DDS via texconv.exe and returns raw payload bytes (excluding 128-byte header)."""
+    in_png = os.path.join(work_dir, f"{tag}_tc_in.png")
+    out_dds = os.path.join(work_dir, f"{tag}_tc_in.dds")
+    im.save(in_png, format="PNG")
+    cmd = [texconv_path, "-f", fourcc, "-m", mips_arg, "-sepalpha"]
+    if wrap:
+        cmd.append("-wrap")
+    cmd.extend(["-y", "-o", work_dir, in_png])
+    res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    if res.returncode != 0 or not os.path.isfile(out_dds):
+        raise RuntimeError(f"texconv failed on {tag}: {res.stderr}\n{res.stdout}")
+    with open(out_dds, "rb") as f:
+        data = f.read()
+    try:
+        os.remove(in_png)
+        os.remove(out_dds)
+    except OSError:
+        pass
+    return data[128:]
+
+
+def get_source_rgba(
+    rel_base_no_ext: str,
+    pkg_name: str,
+    nation: str,
+    vehicle_dir: str,
+    target_w: int,
+    target_h: int,
+    tex_type: str,
+    cache_dir: str,
+    game_dir: str,
+    pkg_zips: Dict[str, Any],
+    texconv_path: str,
+    esr_path: str,
+    use_ai: bool,
+    rebuild_cache: bool,
+    work_dir: str,
+    am_model: str = "ultrasharp-4x",
+    anm_model: str = "4x-Normal-RG0-DXT5nm",
+    gpu_id: int = 0,
+    src_textures_dir: Optional[str] = DEFAULT_SRC_TEXTURES_DIR,
+    fourcc: str = "DXT5",
+) -> Image.Image:
+    """
+    Retrieves or generates target RGBA image for texture.
+    Checks src_textures/ custom override -> model-keyed cache -> legacy cache (default models) -> upscales from vanilla .pkg.
+    """
+    base_name = Path(rel_base_no_ext).name
+    override = _find_custom_override(src_textures_dir, base_name, texconv_path, work_dir)
+    if override is not None:
+        override_path, im = override
+        if im.size != (target_w, target_h):
+            im = _resize_rgba_unpremultiplied(im, (target_w, target_h))
+        if tex_type == "ANM":
+            im = _normalize_dxt5nm(im)
+        print(f"    [CUSTOM OVERRIDE] Using {os.path.basename(override_path)} ({target_w}x{target_h})")
+        return im
+
+    if not use_ai:
+        model_token = "lanczos"
+        allow_legacy_fallback = False
+    elif tex_type == "ANM":
+        model_token = anm_model
+        allow_legacy_fallback = (anm_model == "4x-Normal-RG0-DXT5nm")
+    else:
+        model_token = am_model
+        allow_legacy_fallback = (am_model == "ultrasharp-4x")
+
+    cached_png = os.path.join(cache_dir, f"{base_name}_{model_token}_{target_w}x{target_h}.png")
+    legacy_cached_png = os.path.join(cache_dir, f"{base_name}_{target_w}x{target_h}.png")
+
+    # 1. Direct Cache Hit (new model-keyed name, then legacy fallback for default model)
+    if not rebuild_cache and os.path.isfile(cached_png):
+        print(f"    [CACHE HIT] Loaded {os.path.basename(cached_png)}")
+        with Image.open(cached_png) as f:
+            return f.convert("RGBA")
+    if not rebuild_cache and allow_legacy_fallback and os.path.isfile(legacy_cached_png):
+        print(f"    [CACHE HIT LEGACY] Loaded {os.path.basename(legacy_cached_png)}")
+        with Image.open(legacy_cached_png) as f:
+            return f.convert("RGBA")
+
+    # 3. Extract vanilla source from .pkg
+    src_im = _extract_pkg_dds_as_rgba(
+        pkg_zips=pkg_zips,
+        pkg_name=pkg_name,
+        entry_candidates=[
+            f"vehicles/{nation}/{vehicle_dir}/{rel_base_no_ext}_hd.dds",
+            f"vehicles/{nation}/{vehicle_dir}/{rel_base_no_ext}.dds",
+        ],
+        game_dir=game_dir,
+        texconv_path=texconv_path,
+        work_dir=work_dir,
+        base_name=base_name,
+    )
+
+    src_w, src_h = src_im.size
+
+    # 4. Upscaling (Fallback or Real-ESRGAN)
+    if not use_ai or not esr_path or not os.path.isfile(esr_path):
+        print(f"    [LANCZOS] Upscaling {base_name} ({src_w}x{src_h} -> {target_w}x{target_h})...")
+        out = _resize_rgba_unpremultiplied(src_im, (target_w, target_h))
+        if tex_type == "ANM":
+            out = _normalize_dxt5nm(out)
+        lanczos_png = os.path.join(cache_dir, f"{base_name}_lanczos_{target_w}x{target_h}.png")
+        out.save(lanczos_png, format="PNG")
+        return out
+
+    scale_factor = max(target_w // src_w, target_h // src_h)
+    print(f"    [AI UPSCALE] {base_name} ({src_w}x{src_h} -> {target_w}x{target_h}, scale={scale_factor})...")
+
+    if tex_type == "ANM":
+        # Packed RG0 normal map: X in Alpha (R), Y in Green (G), Blue=0
+        src_arr = np.asarray(src_im)
+        packed_rgb = np.stack(
+            [src_arr[:, :, 3], src_arr[:, :, 1], np.zeros(src_arr.shape[:2], dtype=np.uint8)],
+            axis=2,
+        )
+        if _has_realesrgan_model(esr_path, anm_model):
+            up_rgb = _run_realesrgan_rgb(
+                Image.fromarray(packed_rgb, "RGB"),
+                esr_path,
+                anm_model,
+                "4",
+                256,
+                work_dir,
+                f"{base_name}_anm",
+                gpu_id=gpu_id,
+            )
+        else:
+            fb_anm_model = "realesr-animevideov3-x2" if scale_factor == 2 else "realesr-animevideov3"
+            s_arg = str(scale_factor if scale_factor in (2, 4) else 4)
+            up_rgb = _run_realesrgan_rgb(
+                Image.fromarray(packed_rgb, "RGB"),
+                esr_path,
+                fb_anm_model,
+                s_arg,
+                256,
+                work_dir,
+                f"{base_name}_anm",
+                gpu_id=gpu_id,
+            )
+
+        up_arr = np.asarray(up_rgb)
+        res_arr = np.zeros((up_arr.shape[0], up_arr.shape[1], 4), dtype=np.uint8)
+        res_arr[:, :, 3] = up_arr[:, :, 0]  # X
+        res_arr[:, :, 1] = up_arr[:, :, 1]  # Y
+        res_arr[:, :, 2] = 0                # Blue = 0
+
+        # Preserve or upscale Red channel (WoT alpha cutout / opacity mask)
+        r_chan = src_arr[:, :, 0]
+        if r_chan.min() == r_chan.max():
+            res_arr[:, :, 0] = r_chan[0, 0]
+        else:
+            r_model = "4xLSDIRCompactC3" if _has_realesrgan_model(esr_path, "4xLSDIRCompactC3") else "realesr-animevideov3"
+            up_r = _run_realesrgan_rgb(
+                Image.fromarray(r_chan).convert("RGB"),
+                esr_path,
+                r_model,
+                "4",
+                256,
+                work_dir,
+                f"{base_name}_r",
+                gpu_id=gpu_id,
+            )
+            if up_r.size != (up_arr.shape[1], up_arr.shape[0]):
+                up_r = up_r.resize((up_arr.shape[1], up_arr.shape[0]), Image.Resampling.LANCZOS)
+            res_arr[:, :, 0] = np.asarray(up_r)[:, :, 0]
+
+        out = Image.fromarray(res_arr, "RGBA")
+        if out.size != (target_w, target_h):
+            out = _resize_rgba_unpremultiplied(out, (target_w, target_h))
+        im = _normalize_dxt5nm(out)
+    else:
+        # AM Albedo / Metallicity
+        selected_am_model = am_model if _has_realesrgan_model(esr_path, am_model) else "realesrgan-x4plus"
+        out_rgb = _run_realesrgan_rgb(
+            src_im.convert("RGB"),
+            esr_path,
+            selected_am_model,
+            "4",
+            256,
+            work_dir,
+            f"{base_name}_rgb",
+            gpu_id=gpu_id,
+        )
+
+        # Preserve alpha channel if present (skip AI alpha pass for DXT1)
+        src_alpha = np.asarray(src_im)[:, :, 3]
+        if fourcc == "DXT5" and src_alpha.min() < 250:
+            a_model = "4xLSDIRCompactC3" if _has_realesrgan_model(esr_path, "4xLSDIRCompactC3") else "realesr-animevideov3"
+            a_im = Image.fromarray(src_alpha).convert("RGB")
+            up_a = _run_realesrgan_rgb(
+                a_im,
+                esr_path,
+                a_model,
+                "4",
+                256,
+                work_dir,
+                f"{base_name}_a",
+                gpu_id=gpu_id,
+            )
+            if up_a.size != out_rgb.size:
+                up_a = up_a.resize(out_rgb.size, Image.Resampling.LANCZOS)
+            out_rgba = Image.merge("RGBA", (*out_rgb.split(), up_a.split()[0]))
+        elif src_alpha.min() < 250:
+            up_a = src_im.getchannel("A").resize(out_rgb.size, Image.Resampling.LANCZOS)
+            out_rgba = Image.merge("RGBA", (*out_rgb.split(), up_a))
+        else:
+            out_rgba = out_rgb.convert("RGBA")
+
+        if out_rgba.size != (target_w, target_h):
+            out_rgba = _resize_rgba_unpremultiplied(out_rgba, (target_w, target_h))
+        im = out_rgba
+
+    im.save(cached_png, format="PNG")
+    return im
+
+
+def get_camo_rgba(
+    vfs_rel_dds: str,
+    pkg_name: str,
+    target_w: int,
+    target_h: int,
+    tex_type: str,
+    cache_dir: str,
+    game_dir: str,
+    pkg_zips: Dict[str, Any],
+    texconv_path: str,
+    esr_path: str,
+    use_ai: bool,
+    rebuild_cache: bool,
+    work_dir: str,
+    am_model: str = "ultrasharp-4x",
+    gpu_id: int = 0,
+    src_textures_dir: Optional[str] = DEFAULT_SRC_TEXTURES_DIR,
+) -> Image.Image:
+    """Retrieves custom override, cached 4K/2K PNG, or extracts and seamlessly wrap-upscales a vanilla camouflage DDS."""
+    base_name = Path(vfs_rel_dds).stem
+    override = _find_custom_override(src_textures_dir, base_name, texconv_path, work_dir)
+    if override is not None:
+        override_path, im = override
+        if im.size != (target_w, target_h):
+            im = _resize_rgba_unpremultiplied(im, (target_w, target_h))
+        print(f"    [CUSTOM OVERRIDE] Using {os.path.basename(override_path)} ({target_w}x{target_h})")
+        return im
+
+    mask_model = (
+        "4xLSDIRCompactC3"
+        if (esr_path and _has_realesrgan_model(esr_path, "4xLSDIRCompactC3"))
+        else "realesr-animevideov3"
+    )
+    if not use_ai:
+        model_token = "lanczos"
+        allow_legacy_fallback = False
+    elif tex_type == "CAMO_MASK":
+        model_token = mask_model
+        allow_legacy_fallback = True
+    else:
+        model_token = am_model
+        allow_legacy_fallback = (am_model == "ultrasharp-4x")
+
+    cached_png = os.path.join(cache_dir, f"{base_name}_{model_token}_{target_w}x{target_h}.png")
+    legacy_cached_png = os.path.join(cache_dir, f"{base_name}_{target_w}x{target_h}.png")
+
+    if not rebuild_cache and os.path.isfile(cached_png):
+        print(f"    [CACHE HIT] Loaded {os.path.basename(cached_png)}")
+        with Image.open(cached_png) as f:
+            return f.convert("RGBA")
+    if not rebuild_cache and allow_legacy_fallback and os.path.isfile(legacy_cached_png):
+        print(f"    [CACHE HIT LEGACY] Loaded {os.path.basename(legacy_cached_png)}")
+        with Image.open(legacy_cached_png) as f:
+            return f.convert("RGBA")
+
+    src_im = _extract_pkg_dds_as_rgba(
+        pkg_zips=pkg_zips,
+        pkg_name=pkg_name,
+        entry_candidates=[vfs_rel_dds],
+        game_dir=game_dir,
+        texconv_path=texconv_path,
+        work_dir=work_dir,
+        base_name=base_name,
+    )
+    src_w, src_h = src_im.size
+
+    if not use_ai or not esr_path or not os.path.isfile(esr_path):
+        print(f"    [LANCZOS] Upscaling camo {base_name} ({src_w}x{src_h} -> {target_w}x{target_h})...")
+        im = _resize_rgba_unpremultiplied(src_im, (target_w, target_h))
+        lanczos_png = os.path.join(cache_dir, f"{base_name}_lanczos_{target_w}x{target_h}.png")
+        im.save(lanczos_png, format="PNG")
+        return im
+
+    print(f"    [AI UPSCALE CAMO] {base_name} ({src_w}x{src_h} -> {target_w}x{target_h}, type={tex_type})...")
+
+    if tex_type == "CAMO_MASK":
+        src_arr = np.asarray(src_im)
+        res_arr = np.zeros((target_h, target_w, 4), dtype=np.uint8)
+        for ch_idx in range(4):
+            ch = src_arr[:, :, ch_idx]
+            if ch.min() == ch.max():
+                res_arr[:, :, ch_idx] = ch[0, 0]
+            else:
+                up_ch = _run_realesrgan_rgb_tileable(
+                    Image.fromarray(ch).convert("RGB"),
+                    esr_path,
+                    mask_model,
+                    "4",
+                    pad_px=16,
+                    tile_size=256,
+                    work_dir=work_dir,
+                    tag=f"{base_name}_c{ch_idx}",
+                    gpu_id=gpu_id,
+                )
+                if up_ch.size != (target_w, target_h):
+                    up_ch = up_ch.resize((target_w, target_h), Image.Resampling.LANCZOS)
+                res_arr[:, :, ch_idx] = np.asarray(up_ch)[:, :, 0]
+        im = Image.fromarray(res_arr, "RGBA")
+    else:
+        selected_am_model = am_model if _has_realesrgan_model(esr_path, am_model) else "realesrgan-x4plus"
+        out_rgb = _run_realesrgan_rgb_tileable(
+            src_im.convert("RGB"),
+            esr_path,
+            selected_am_model,
+            "4",
+            pad_px=16,
+            tile_size=256,
+            work_dir=work_dir,
+            tag=f"{base_name}_rgb",
+            gpu_id=gpu_id,
+        )
+        src_alpha = np.asarray(src_im)[:, :, 3]
+        if src_alpha.min() == src_alpha.max():
+            alpha_im = Image.new("L", out_rgb.size, int(src_alpha[0, 0]))
+            out_rgba = Image.merge("RGBA", (*out_rgb.split(), alpha_im))
+        elif src_alpha.min() < 250:
+            up_a = _run_realesrgan_rgb_tileable(
+                Image.fromarray(src_alpha).convert("RGB"),
+                esr_path,
+                mask_model,
+                "4",
+                pad_px=16,
+                tile_size=256,
+                work_dir=work_dir,
+                tag=f"{base_name}_a",
+                gpu_id=gpu_id,
+            )
+            if up_a.size != out_rgb.size:
+                up_a = up_a.resize(out_rgb.size, Image.Resampling.LANCZOS)
+            out_rgba = Image.merge("RGBA", (*out_rgb.split(), up_a.split()[0]))
+        else:
+            out_rgba = out_rgb.convert("RGBA")
+
+        if out_rgba.size != (target_w, target_h):
+            out_rgba = _resize_rgba_unpremultiplied(out_rgba, (target_w, target_h))
+        im = out_rgba
+
+    im.save(cached_png, format="PNG")
+    return im
+
+# ==============================================================================
+# Texture WOTMOD Builder
+# ==============================================================================
+
+def build_texture_wotmod(
+    tank_key: str,
+    game_dir: str = DEFAULT_GAME_DIR,
+    out_dir: str = DEFAULT_OUT_DIR,
+    cache_dir: str = DEFAULT_CACHE_DIR,
+    texconv_path: str = DEFAULT_TEXCONV,
+    esr_path: str = DEFAULT_REALESRGAN,
+    use_ai: bool = True,
+    mark_badges: bool = False,
+    rebuild_cache: bool = False,
+    am_model: str = "ultrasharp-4x",
+    anm_model: str = "4x-Normal-RG0-DXT5nm",
+    gpu_id: int = 0,
+    src_textures_dir: Optional[str] = DEFAULT_SRC_TEXTURES_DIR,
+    tank_spec: Optional[Dict[str, Any]] = None,
+    progress_cb: Optional[Callable[[Dict[str, Any]], None]] = None,
+    cancel_event: Optional[threading.Event] = None,
+) -> str:
+    """Builds the 4K texture .wotmod for a tank key or dynamic tank_spec."""
+    import zipfile
+
+    if tank_spec is not None:
+        spec = tank_spec
+    elif tank_key in TANK_SPECS:
+        spec = TANK_SPECS[tank_key]
+    else:
+        raise ValueError(f"Unknown tank_key: {tank_key}")
+
+    out_path = os.path.join(out_dir, spec["wotmod"])
+    nation = spec["nation"]
+    vehicle_dir = spec["vehicle_dir"]
+    textures = spec["textures"]
+
+    print(
+        f"\n[BUILD] Generating {out_path} ({tank_key}, {len(textures)} pairs, "
+        f"mark={mark_badges}, use_ai={use_ai}, am={am_model}, anm={anm_model}, gpu={gpu_id})..."
+    )
+    os.makedirs(cache_dir, exist_ok=True)
+    os.makedirs(out_dir, exist_ok=True)
+
+    entries: Dict[str, bytes] = {}
+    pkg_zips: Dict[str, zipfile.ZipFile] = {}
+
+    try:
+        with tempfile.TemporaryDirectory() as work_dir:
+            for idx, (rel_base_no_ext, pkg_name, vanilla_w, vanilla_h, target_w, target_h, fourcc, tex_type) in enumerate(textures, start=1):
+                _check_cancel(cancel_event)
+                base_name = Path(rel_base_no_ext).name
+                _emit_progress(
+                    progress_cb,
+                    {
+                        "phase": "texture",
+                        "tank": tank_key,
+                        "current": idx,
+                        "total": len(textures),
+                        "message": f"{tank_key}: {base_name} ({target_w}x{target_h})",
+                    },
+                )
+                print(f"  [{idx:02d}/{len(textures):02d}] Processing {rel_base_no_ext} ({target_w}x{target_h}, {fourcc})...")
+
+                im = get_source_rgba(
+                    rel_base_no_ext=rel_base_no_ext,
+                    pkg_name=pkg_name,
+                    nation=nation,
+                    vehicle_dir=vehicle_dir,
+                    target_w=target_w,
+                    target_h=target_h,
+                    tex_type=tex_type,
+                    cache_dir=cache_dir,
+                    game_dir=game_dir,
+                    pkg_zips=pkg_zips,
+                    texconv_path=texconv_path,
+                    esr_path=esr_path,
+                    use_ai=use_ai,
+                    rebuild_cache=rebuild_cache,
+                    work_dir=work_dir,
+                    am_model=am_model,
+                    anm_model=anm_model,
+                    gpu_id=gpu_id,
+                    src_textures_dir=src_textures_dir,
+                    fourcc=fourcc,
+                )
+
+                # Mip calculations
+                total_mips = int(math.log2(max(target_w, target_h))) + 1
+                mip_sizes = [calc_dxt_mip_size(max(1, target_w >> i), max(1, target_h >> i), fourcc) for i in range(total_mips)]
+
+                # Encode DDS payloads
+                if mark_badges and tex_type == "AM" and total_mips >= 4:
+                    im_m0 = stamp_mip_badges(im, base_name, 0)
+                    m0_payload = _texconv_encode(im_m0, fourcc, "1", texconv_path, work_dir, f"{base_name}_m0")
+
+                    im_m1 = stamp_mip_badges(_resize_rgba_unpremultiplied(im, (max(1, target_w // 2), max(1, target_h // 2))), base_name, 1)
+                    m1_payload = _texconv_encode(im_m1, fourcc, "1", texconv_path, work_dir, f"{base_name}_m1")
+
+                    im_m2 = stamp_mip_badges(_resize_rgba_unpremultiplied(im, (max(1, target_w // 4), max(1, target_h // 4))), base_name, 2)
+                    m2_payload = _texconv_encode(im_m2, fourcc, "1", texconv_path, work_dir, f"{base_name}_m2")
+
+                    im_m3 = stamp_mip_badges(_resize_rgba_unpremultiplied(im, (max(1, target_w // 8), max(1, target_h // 8))), base_name, 3)
+                    m3_tail = _texconv_encode(im_m3, fourcc, "0", texconv_path, work_dir, f"{base_name}_m3")
+
+                    mip0_payload = m0_payload
+                    sd_payload = m1_payload + m2_payload + m3_tail
+                else:
+                    full_payload = _texconv_encode(im, fourcc, "0", texconv_path, work_dir, base_name)
+                    mip0_payload = full_payload[: mip_sizes[0]]
+                    sd_payload = full_payload[mip_sizes[0] :]
+
+                # Build HD (.dds, mip 0 only, mipMapCount=1)
+                hd_hdr = build_dds_header(target_w, target_h, 1, fourcc, pitch_or_linear=mip_sizes[0], is_hd=True)
+                vfs_hd = f"res/vehicles/{nation}/{vehicle_dir}/{rel_base_no_ext}_hd.dds"
+                entries[vfs_hd] = hd_hdr + mip0_payload
+
+                # Build SD (.dds, mips 1..N downscaled 2x, full mip chain down to 1x1)
+                sd_w = max(1, target_w // 2)
+                sd_h = max(1, target_h // 2)
+                sd_hdr = build_dds_header(sd_w, sd_h, total_mips - 1, fourcc, pitch_or_linear=mip_sizes[1], is_hd=False)
+                vfs_sd = f"res/vehicles/{nation}/{vehicle_dir}/{rel_base_no_ext}.dds"
+                entries[vfs_sd] = sd_hdr + sd_payload
+
+    finally:
+        for zf in pkg_zips.values():
+            try:
+                zf.close()
+            except Exception:
+                pass
+
+    sz = write_wotmod_stored(
+        out_path,
+        entries,
+        meta={
+            "id": f"local.tank4k.{tank_key}",
+            "version": "1.1.0",
+            "name": f"4K Textures - {vehicle_dir}",
+            "description": f"4K AI-upscaled HD/SD textures for {nation}/{vehicle_dir}.",
+        },
+    )
+    print(f"[OK] Wrote {out_path} ({sz} bytes, {len(entries)} DDS files, ZIP_STORED)")
+    return out_path
+
+
+def build_camos_wotmod(
+    game_dir: str = DEFAULT_GAME_DIR,
+    out_dir: str = DEFAULT_OUT_DIR,
+    cache_dir: str = DEFAULT_CACHE_DIR,
+    texconv_path: str = DEFAULT_TEXCONV,
+    esr_path: str = DEFAULT_REALESRGAN,
+    use_ai: bool = True,
+    rebuild_cache: bool = False,
+    am_model: str = "ultrasharp-4x",
+    gpu_id: int = 0,
+    src_textures_dir: Optional[str] = DEFAULT_SRC_TEXTURES_DIR,
+    camo_specs: Optional[List[Tuple[str, str, int, int, int, int, str, str]]] = None,
+    progress_cb: Optional[Callable[[Dict[str, Any]], None]] = None,
+    cancel_event: Optional[threading.Event] = None,
+) -> str:
+    """Builds camos_4k.wotmod containing seamless, unsplit, full-mip camouflage DDS textures."""
+    import zipfile
+
+    camos = camo_specs if camo_specs is not None else resolve_camo_specs(game_dir)
+    out_path = os.path.join(out_dir, CAMOS_WOTMOD)
+    print(
+        f"\n[BUILD] Generating {out_path} ({len(camos)} camos, "
+        f"use_ai={use_ai}, am={am_model}, gpu={gpu_id})..."
+    )
+    os.makedirs(cache_dir, exist_ok=True)
+    os.makedirs(out_dir, exist_ok=True)
+
+    entries: Dict[str, bytes] = {}
+    pkg_zips: Dict[str, zipfile.ZipFile] = {}
+
+    try:
+        with tempfile.TemporaryDirectory() as work_dir:
+            for idx, (vfs_rel_dds, pkg_name, _vw, _vh, target_w, target_h, fourcc, tex_type) in enumerate(camos, start=1):
+                _check_cancel(cancel_event)
+                base_name = Path(vfs_rel_dds).stem
+                _emit_progress(
+                    progress_cb,
+                    {
+                        "phase": "camos",
+                        "current": idx,
+                        "total": len(camos),
+                        "message": f"camo: {base_name} ({target_w}x{target_h})",
+                    },
+                )
+                print(f"  [{idx:02d}/{len(camos):02d}] Processing {vfs_rel_dds} ({target_w}x{target_h}, {fourcc}, {tex_type})...")
+
+                im = get_camo_rgba(
+                    vfs_rel_dds=vfs_rel_dds,
+                    pkg_name=pkg_name,
+                    target_w=target_w,
+                    target_h=target_h,
+                    tex_type=tex_type,
+                    cache_dir=cache_dir,
+                    game_dir=game_dir,
+                    pkg_zips=pkg_zips,
+                    texconv_path=texconv_path,
+                    esr_path=esr_path,
+                    use_ai=use_ai,
+                    rebuild_cache=rebuild_cache,
+                    work_dir=work_dir,
+                    am_model=am_model,
+                    gpu_id=gpu_id,
+                    src_textures_dir=src_textures_dir,
+                )
+
+                total_mips = int(math.log2(max(target_w, target_h))) + 1
+                mip0_size = calc_dxt_mip_size(target_w, target_h, fourcc)
+                full_payload = _texconv_encode(im, fourcc, "0", texconv_path, work_dir, base_name, wrap=True)
+                hdr = build_dds_header(target_w, target_h, total_mips, fourcc, pitch_or_linear=mip0_size, is_hd=False)
+                entries[f"res/{vfs_rel_dds}"] = hdr + full_payload
+    finally:
+        for zf in pkg_zips.values():
+            try:
+                zf.close()
+            except Exception:
+                pass
+
+    sz = write_wotmod_stored(
+        out_path,
+        entries,
+        meta={
+            "id": "local.tank4k.camos",
+            "version": "1.1.0",
+            "name": "4K Camouflages",
+            "description": "4K/2K seamless AI-upscaled camouflage textures.",
+        },
+    )
+    print(f"[OK] Wrote {out_path} ({sz} bytes, {len(entries)} DDS files, ZIP_STORED)")
+    return out_path
+
+# ==============================================================================
+# CLI Entrypoint & Cleanup
+# ==============================================================================
+
+def clean_legacy_wotmods(target_dir: str):
+    """Removes legacy 8K .wotmod files from target directory."""
+    if not os.path.isdir(target_dir):
+        return
+    for legacy_name in LEGACY_WOTMODS:
+        legacy_path = os.path.join(target_dir, legacy_name)
+        if os.path.isfile(legacy_path):
+            try:
+                os.remove(legacy_path)
+                print(f"[CLEANUP] Removed legacy file: {legacy_path}")
+            except OSError as err:
+                print(f"[WARN] Could not remove legacy file {legacy_path}: {err}")
+
+
+def _sync_wotmod(
+    src_path: str,
+    wotmod_name: str,
+    out_dir: str,
+    no_sync: bool,
+    mods_dir: str,
+):
+    """Copies a built .wotmod to the game client's mods directory unless disabled."""
+    if not no_sync and os.path.isdir(mods_dir) and os.path.abspath(out_dir) != os.path.abspath(mods_dir):
+        clean_legacy_wotmods(mods_dir)
+        dest = os.path.join(mods_dir, wotmod_name)
+        shutil.copyfile(src_path, dest)
+        print(f"[SYNC] Synced to {dest}")
+
+
+def patch_sync(
+    game_dir: str,
+    config: Dict[str, Any],
+    out_dir: str = DEFAULT_OUT_DIR,
+    progress_cb: Optional[Callable[[Dict[str, Any]], None]] = None,
+    cancel_event: Optional[threading.Event] = None,
+) -> Dict[str, Any]:
+    """Detects active WoT patch via paths.xml, rebuilds streaming wotmod, builds only missing enabled wotmods,
+    syncs all enabled wotmods to mods/<ver>/, and removes legacy & disabled managed wotmods."""
+    _check_cancel(cancel_event)
+    client_info = detect_client_paths(game_dir)
+    if not client_info.get("valid") or not client_info.get("mods_dir"):
+        raise RuntimeError(f"Invalid World of Tanks client directory: {game_dir}")
+
+    mods_dir = client_info["mods_dir"]
+    version = client_info["version"]
+    os.makedirs(out_dir, exist_ok=True)
+    os.makedirs(mods_dir, exist_ok=True)
+
+    active_specs = resolve_active_tank_specs(config, game_dir, include_disabled=False)
+    profile = config.get("profile", "enthusiast")
+    am_model = config.get("am_model", "ultrasharp-4x")
+    anm_model = config.get("anm_model", "4x-Normal-RG0-DXT5nm")
+    gpu_id = int(config.get("gpu_id", 0))
+    include_camos = bool(config.get("include_camos", True))
+    mark_badges = bool(config.get("mark_badges", False))
+
+    built: List[str] = []
+    synced: List[str] = []
+    removed: List[str] = []
+
+    print(f"\n[PATCH SYNC] Target WoT v{version} ({mods_dir})")
+    _emit_progress(progress_cb, {"phase": "patch_sync", "current": 0, "total": 4, "message": f"Syncing for WoT v{version}"})
+
+    # 1. Always rebuild streaming wotmod against active patch & companion mods
+    s_out = os.path.join(out_dir, STREAMING_WOTMOD)
+    build_streaming_wotmod(
+        game_dir=game_dir,
+        out_path=s_out,
+        profile=profile,
+        mods_dir=mods_dir,
+        tank_specs=active_specs,
+        progress_cb=progress_cb,
+        cancel_event=cancel_event,
+    )
+    built.append(STREAMING_WOTMOD)
+
+    # 2. Ensure all enabled tank .wotmods exist in out_dir (build only missing ones)
+    for t_key, spec in active_specs.items():
+        _check_cancel(cancel_event)
+        w_name = spec["wotmod"]
+        w_path = os.path.join(out_dir, w_name)
+        if not os.path.isfile(w_path):
+            print(f"[PATCH SYNC] Missing {w_name} in {out_dir}; building...")
+            build_texture_wotmod(
+                tank_key=t_key,
+                game_dir=game_dir,
+                out_dir=out_dir,
+                use_ai=True,
+                mark_badges=mark_badges,
+                rebuild_cache=False,
+                am_model=am_model,
+                anm_model=anm_model,
+                gpu_id=gpu_id,
+                tank_spec=spec,
+                progress_cb=progress_cb,
+                cancel_event=cancel_event,
+            )
+            built.append(w_name)
+
+    if include_camos:
+        _check_cancel(cancel_event)
+        c_path = os.path.join(out_dir, CAMOS_WOTMOD)
+        if not os.path.isfile(c_path):
+            print(f"[PATCH SYNC] Missing {CAMOS_WOTMOD} in {out_dir}; building...")
+            build_camos_wotmod(
+                game_dir=game_dir,
+                out_dir=out_dir,
+                use_ai=True,
+                rebuild_cache=False,
+                am_model=am_model,
+                gpu_id=gpu_id,
+                progress_cb=progress_cb,
+                cancel_event=cancel_event,
+            )
+            built.append(CAMOS_WOTMOD)
+
+    # 3. Copy enabled wotmods to mods/<ver>/
+    _check_cancel(cancel_event)
+    _emit_progress(progress_cb, {"phase": "patch_sync", "current": 2, "total": 4, "message": f"Copying mods to {mods_dir}"})
+    enabled_wotmods = [STREAMING_WOTMOD] + [spec["wotmod"] for spec in active_specs.values()]
+    if include_camos:
+        enabled_wotmods.append(CAMOS_WOTMOD)
+
+    if os.path.abspath(out_dir) != os.path.abspath(mods_dir):
+        for w_name in enabled_wotmods:
+            src = os.path.join(out_dir, w_name)
+            dest = os.path.join(mods_dir, w_name)
+            shutil.copyfile(src, dest)
+            synced.append(w_name)
+            print(f"[SYNC] Synced {w_name} -> {dest}")
+
+    # 4. Remove legacy and disabled managed wotmods from mods/<ver>/
+    _emit_progress(progress_cb, {"phase": "patch_sync", "current": 3, "total": 4, "message": "Cleaning legacy & disabled mods"})
+    clean_legacy_wotmods(out_dir)
+    disabled_wotmods = set(LEGACY_WOTMODS)
+    for entry in config.get("tanks", []):
+        if not entry.get("enabled", True) and entry.get("wotmod"):
+            disabled_wotmods.add(entry["wotmod"])
+    if not include_camos:
+        disabled_wotmods.add(CAMOS_WOTMOD)
+    disabled_wotmods -= set(enabled_wotmods)
+
+    for w_name in sorted(disabled_wotmods):
+        p = os.path.join(mods_dir, w_name)
+        if os.path.isfile(p):
+            try:
+                os.remove(p)
+                removed.append(w_name)
+                print(f"[CLEANUP] Removed {w_name} from {mods_dir}")
+            except OSError as err:
+                print(f"[WARN] Could not remove {p}: {err}")
+
+    _emit_progress(progress_cb, {"phase": "patch_sync", "current": 4, "total": 4, "message": f"Patch sync complete (v{version})"})
+    return {
+        "ok": True,
+        "version": version,
+        "mods_dir": mods_dir,
+        "built": built,
+        "synced": synced,
+        "removed": removed,
+    }
+
+
+def main():
+    parser = argparse.ArgumentParser(description="World of Tanks 4K Mod Suite Unified Builder")
+    parser.add_argument("--all", action="store_true", help="Build streaming, tank texture, and camo wotmods")
+    parser.add_argument("--streaming", action="store_true", help=f"Build {STREAMING_WOTMOD}")
+    parser.add_argument("--textures", action="store_true", help="Build texture wotmod(s)")
+    parser.add_argument("--patch-sync", action="store_true", help="Rebuild streaming mod, build missing enabled mods, and sync to active WoT patch")
+    parser.add_argument("--config", default=None, help=f"Path to config.json (default: {DEFAULT_CONFIG_PATH})")
+    parser.add_argument(
+        "--tank",
+        default="all",
+        help="Specify tank key, 'camos', or 'all' to build textures for (default: all)",
+    )
+    parser.add_argument("--mark", action="store_true", help="Stamp MIP level resolution badges (default: clean unmarked)")
+    parser.add_argument("--no-ai", action="store_true", help="Disable Real-ESRGAN and fall back to Lanczos")
+    parser.add_argument("--rebuild-cache", action="store_true", help="Ignore existing AI upscaled PNG cache")
+    parser.add_argument("--am-model", default=None, help="Real-ESRGAN model for _AM albedo textures (default: from config or ultrasharp-4x)")
+    parser.add_argument("--anm-model", default=None, help="Real-ESRGAN model for _ANM normal textures (default: from config or 4x-Normal-RG0-DXT5nm)")
+    parser.add_argument("--gpu-id", type=int, default=None, help="Vulkan GPU device index for Real-ESRGAN (default: from config or 0)")
+    parser.add_argument("--game-dir", default=None, help="World of Tanks game installation directory")
+    parser.add_argument("--out-dir", default=DEFAULT_OUT_DIR, help="Directory to save generated .wotmod files")
+    parser.add_argument("--no-sync", action="store_true", help="Do not copy output wotmods to game client directory")
+    parser.add_argument(
+        "--profile",
+        choices=["enthusiast", "midrange"],
+        default=None,
+        help="VRAM streaming budget profile (default: from config or enthusiast)",
+    )
+    args = parser.parse_args()
+
+    if not (args.all or args.streaming or args.textures or args.patch_sync):
+        parser.print_help()
+        sys.exit(1)
+
+    cfg_path = args.config or DEFAULT_CONFIG_PATH
+    config = load_config(cfg_path) if (args.config or os.path.isfile(cfg_path)) else None
+
+    game_dir = args.game_dir or (config.get("game_dir") if config else None) or DEFAULT_GAME_DIR
+    profile = args.profile or (config.get("profile") if config else None) or "enthusiast"
+    am_model = args.am_model or (config.get("am_model") if config else None) or "ultrasharp-4x"
+    anm_model = args.anm_model or (config.get("anm_model") if config else None) or "4x-Normal-RG0-DXT5nm"
+    gpu_id = args.gpu_id if args.gpu_id is not None else int(config.get("gpu_id", 0) if config else 0)
+    mark_badges = args.mark or (bool(config.get("mark_badges", False)) if config and not args.mark else False)
+
+    if args.patch_sync:
+        cfg_for_sync = config if config is not None else load_config(cfg_path)
+        cfg_for_sync["game_dir"] = game_dir
+        cfg_for_sync["profile"] = profile
+        cfg_for_sync["am_model"] = am_model
+        cfg_for_sync["anm_model"] = anm_model
+        cfg_for_sync["gpu_id"] = gpu_id
+        patch_sync(game_dir=game_dir, config=cfg_for_sync, out_dir=args.out_dir)
+        print("\n[SUCCESS] Patch sync completed successfully.")
+        return
+
+    client_info = detect_client_paths(game_dir)
+    mods_dir = client_info["mods_dir"] if client_info.get("mods_dir") else os.path.join(game_dir, "mods", detect_wot_version(game_dir))
+    active_specs = resolve_active_tank_specs(config, game_dir, include_disabled=False)
+    all_specs = resolve_active_tank_specs(config, game_dir, include_disabled=True)
+
+    os.makedirs(args.out_dir, exist_ok=True)
+    clean_legacy_wotmods(args.out_dir)
+
+    if args.all or args.streaming:
+        s_out = os.path.join(args.out_dir, STREAMING_WOTMOD)
+        build_streaming_wotmod(
+            game_dir=game_dir,
+            out_path=s_out,
+            profile=profile,
+            mods_dir=mods_dir,
+            tank_specs=active_specs,
+        )
+        _sync_wotmod(
+            s_out,
+            STREAMING_WOTMOD,
+            args.out_dir,
+            args.no_sync,
+            mods_dir=mods_dir,
+        )
+
+    if args.all or args.textures:
+        include_camos = bool(config.get("include_camos", True)) if config else True
+        if args.tank == "all":
+            tanks_to_build = list(active_specs.keys())
+            build_camos = include_camos
+        elif args.tank == "camos":
+            tanks_to_build = []
+            build_camos = True
+        else:
+            if args.tank not in all_specs:
+                raise SystemExit(f"Unknown tank key: {args.tank}. Available: {', '.join(sorted(all_specs.keys()))}")
+            tanks_to_build = [args.tank]
+            build_camos = False
+
+        for t_key in tanks_to_build:
+            spec = all_specs[t_key]
+            t_out = build_texture_wotmod(
+                tank_key=t_key,
+                game_dir=game_dir,
+                out_dir=args.out_dir,
+                use_ai=not args.no_ai,
+                mark_badges=mark_badges,
+                rebuild_cache=args.rebuild_cache,
+                am_model=am_model,
+                anm_model=anm_model,
+                gpu_id=gpu_id,
+                tank_spec=spec,
+            )
+            _sync_wotmod(t_out, spec["wotmod"], args.out_dir, args.no_sync, mods_dir=mods_dir)
+
+        if build_camos:
+            c_out = build_camos_wotmod(
+                game_dir=game_dir,
+                out_dir=args.out_dir,
+                use_ai=not args.no_ai,
+                rebuild_cache=args.rebuild_cache,
+                am_model=am_model,
+                gpu_id=gpu_id,
+            )
+            _sync_wotmod(c_out, CAMOS_WOTMOD, args.out_dir, args.no_sync, mods_dir=mods_dir)
+
+    print("\n[SUCCESS] Build operations completed successfully.")
+
+
+if __name__ == "__main__":
+    main()
