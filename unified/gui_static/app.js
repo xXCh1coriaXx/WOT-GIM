@@ -74,7 +74,7 @@
     const gameDir = client.game_dir ?? s.game_dir ?? "";
     const version = client.version ?? s.version;
     const valid = client.valid ?? client.game_dir_valid ?? s.game_dir_valid;
-    const tq = client.texture_quality ?? s.texture_quality;
+    const tq = s.preferences?.texture_quality ?? client.texture_quality ?? s.texture_quality;
 
     $("headerGamePath").textContent = gameDir || "Client path not configured";
 
@@ -83,7 +83,7 @@
     verEl.className = `pill-badge ${valid === false ? "pill-red" : "pill-neutral"}`;
 
     const syncEl = $("pillSync");
-    const syncRaw = (s.sync_status || s.sync_health || "").toLowerCase();
+    const syncRaw = (s.sync_state || s.sync_status || s.sync_health || "").toLowerCase();
     if (syncRaw === "synced" || syncRaw === "ok") {
       syncEl.textContent = "Synced";
       syncEl.className = "pill-badge pill-green";
@@ -147,7 +147,7 @@
     const cfg = state.config || {};
     const sh = cfg.shadows || {};
     const core = state.status?.core_wotmod || state.status?.core || {};
-    const exists = core.exists ?? core.installed ?? false;
+    const exists = core.built ?? core.exists ?? core.installed ?? false;
     const synced = core.synced ?? exists;
 
     $("coreSizePill").textContent = exists ? formatBytes(core.size) : "Not built";
@@ -181,7 +181,10 @@
   function renderMyTanks() {
     renderCoreSummary();
     const cfg = state.config;
-    const statusTanks = state.status?.tanks || {};
+    const rawTanks = state.status?.tanks;
+    const statusTanks = Array.isArray(rawTanks)
+      ? Object.fromEntries(rawTanks.map((item) => [item.key, item]))
+      : (rawTanks || {});
     const grid = $("myTanksGrid");
     if (!cfg) {
       grid.innerHTML = `<p class="muted">Loading configuration...</p>`;
@@ -197,7 +200,7 @@
       grid.innerHTML = tanks
         .map((t) => {
           const st = statusTanks[t.key] || {};
-          const exists = st.exists ?? st.installed ?? false;
+          const exists = st.built ?? st.exists ?? st.installed ?? false;
           const synced = st.synced ?? exists;
           let pillClass = "pill-red";
           let pillText = "Missing";
@@ -251,7 +254,7 @@
     }
 
     const camosSt = state.status?.camos || {};
-    const camosExists = camosSt.exists ?? camosSt.installed ?? false;
+    const camosExists = camosSt.built ?? camosSt.exists ?? camosSt.installed ?? false;
     $("camosCardContainer").innerHTML = `
       <article class="card ${cfg.include_camos === false ? "disabled-card" : ""}">
         <div class="card-top">
