@@ -1,0 +1,563 @@
+#pragma once
+
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#include <d3d11.h>
+#include <dxgi.h>
+#include <stdint.h>
+
+struct ShadowAtlasTag {
+    uint32_t origWidth;
+    uint32_t origHeight;
+    uint32_t scale;
+    uint32_t kind;           // 1 = dynamic depthAtlas (2048x3072), 2 = treeDepthAtlas (512x1024), 3 = asmStaticShadowAtlas (4096/6144/8192x4096)
+    uint32_t upgradedFormat; // 1 = R16_TYPELESS/D16_UNORM upgraded to R32_TYPELESS/D32_FLOAT
+};
+
+struct PerViewCbTag {
+    uint32_t byteWidth;
+    uint32_t usage;
+};
+
+class ProxyContext;
+class ProxyDXGIDevice;
+
+class ProxyDevice final : public ID3D11Device {
+public:
+    ProxyDevice(ID3D11Device* realDevice, ID3D11DeviceContext* realImmediateContext);
+    ~ProxyDevice();
+
+    ProxyDevice(const ProxyDevice&) = delete;
+    ProxyDevice& operator=(const ProxyDevice&) = delete;
+
+    ID3D11DeviceContext* GetProxyImmediateContextNoAddRef() const;
+    ID3D11RasterizerState* GetBiasAdjustedRS(ID3D11RasterizerState* stockRS, uint32_t scale, bool upgraded32);
+
+    // IUnknown (3 methods)
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** ppvObject) override;
+    ULONG STDMETHODCALLTYPE AddRef() override;
+    ULONG STDMETHODCALLTYPE Release() override;
+
+    // ID3D11Device (40 methods; 43 total with IUnknown)
+    HRESULT STDMETHODCALLTYPE CreateBuffer(
+        const D3D11_BUFFER_DESC* pDesc,
+        const D3D11_SUBRESOURCE_DATA* pInitialData,
+        ID3D11Buffer** ppBuffer) override;
+
+    HRESULT STDMETHODCALLTYPE CreateTexture1D(
+        const D3D11_TEXTURE1D_DESC* pDesc,
+        const D3D11_SUBRESOURCE_DATA* pInitialData,
+        ID3D11Texture1D** ppTexture1D) override;
+
+    HRESULT STDMETHODCALLTYPE CreateTexture2D(
+        const D3D11_TEXTURE2D_DESC* pDesc,
+        const D3D11_SUBRESOURCE_DATA* pInitialData,
+        ID3D11Texture2D** ppTexture2D) override;
+
+    HRESULT STDMETHODCALLTYPE CreateTexture3D(
+        const D3D11_TEXTURE3D_DESC* pDesc,
+        const D3D11_SUBRESOURCE_DATA* pInitialData,
+        ID3D11Texture3D** ppTexture3D) override;
+
+    HRESULT STDMETHODCALLTYPE CreateShaderResourceView(
+        ID3D11Resource* pResource,
+        const D3D11_SHADER_RESOURCE_VIEW_DESC* pDesc,
+        ID3D11ShaderResourceView** ppSRView) override;
+
+    HRESULT STDMETHODCALLTYPE CreateUnorderedAccessView(
+        ID3D11Resource* pResource,
+        const D3D11_UNORDERED_ACCESS_VIEW_DESC* pDesc,
+        ID3D11UnorderedAccessView** ppUAView) override;
+
+    HRESULT STDMETHODCALLTYPE CreateRenderTargetView(
+        ID3D11Resource* pResource,
+        const D3D11_RENDER_TARGET_VIEW_DESC* pDesc,
+        ID3D11RenderTargetView** ppRTView) override;
+
+    HRESULT STDMETHODCALLTYPE CreateDepthStencilView(
+        ID3D11Resource* pResource,
+        const D3D11_DEPTH_STENCIL_VIEW_DESC* pDesc,
+        ID3D11DepthStencilView** ppDepthStencilView) override;
+
+    HRESULT STDMETHODCALLTYPE CreateInputLayout(
+        const D3D11_INPUT_ELEMENT_DESC* pInputElementDescs,
+        UINT NumElements,
+        const void* pShaderBytecodeWithInputSignature,
+        SIZE_T BytecodeLength,
+        ID3D11InputLayout** ppInputLayout) override;
+
+    HRESULT STDMETHODCALLTYPE CreateVertexShader(
+        const void* pShaderBytecode,
+        SIZE_T BytecodeLength,
+        ID3D11ClassLinkage* pClassLinkage,
+        ID3D11VertexShader** ppVertexShader) override;
+
+    HRESULT STDMETHODCALLTYPE CreateGeometryShader(
+        const void* pShaderBytecode,
+        SIZE_T BytecodeLength,
+        ID3D11ClassLinkage* pClassLinkage,
+        ID3D11GeometryShader** ppGeometryShader) override;
+
+    HRESULT STDMETHODCALLTYPE CreateGeometryShaderWithStreamOutput(
+        const void* pShaderBytecode,
+        SIZE_T BytecodeLength,
+        const D3D11_SO_DECLARATION_ENTRY* pSODeclaration,
+        UINT NumEntries,
+        const UINT* pBufferStrides,
+        UINT NumStrides,
+        UINT RasterizedStream,
+        ID3D11ClassLinkage* pClassLinkage,
+        ID3D11GeometryShader** ppGeometryShader) override;
+
+    HRESULT STDMETHODCALLTYPE CreatePixelShader(
+        const void* pShaderBytecode,
+        SIZE_T BytecodeLength,
+        ID3D11ClassLinkage* pClassLinkage,
+        ID3D11PixelShader** ppPixelShader) override;
+
+    HRESULT STDMETHODCALLTYPE CreateHullShader(
+        const void* pShaderBytecode,
+        SIZE_T BytecodeLength,
+        ID3D11ClassLinkage* pClassLinkage,
+        ID3D11HullShader** ppHullShader) override;
+
+    HRESULT STDMETHODCALLTYPE CreateDomainShader(
+        const void* pShaderBytecode,
+        SIZE_T BytecodeLength,
+        ID3D11ClassLinkage* pClassLinkage,
+        ID3D11DomainShader** ppDomainShader) override;
+
+    HRESULT STDMETHODCALLTYPE CreateComputeShader(
+        const void* pShaderBytecode,
+        SIZE_T BytecodeLength,
+        ID3D11ClassLinkage* pClassLinkage,
+        ID3D11ComputeShader** ppComputeShader) override;
+
+    HRESULT STDMETHODCALLTYPE CreateClassLinkage(
+        ID3D11ClassLinkage** ppLinkage) override;
+
+    HRESULT STDMETHODCALLTYPE CreateBlendState(
+        const D3D11_BLEND_DESC* pBlendStateDesc,
+        ID3D11BlendState** ppBlendState) override;
+
+    HRESULT STDMETHODCALLTYPE CreateDepthStencilState(
+        const D3D11_DEPTH_STENCIL_DESC* pDepthStencilDesc,
+        ID3D11DepthStencilState** ppDepthStencilState) override;
+
+    HRESULT STDMETHODCALLTYPE CreateRasterizerState(
+        const D3D11_RASTERIZER_DESC* pRasterizerDesc,
+        ID3D11RasterizerState** ppRasterizerState) override;
+
+    HRESULT STDMETHODCALLTYPE CreateSamplerState(
+        const D3D11_SAMPLER_DESC* pSamplerDesc,
+        ID3D11SamplerState** ppSamplerState) override;
+
+    HRESULT STDMETHODCALLTYPE CreateQuery(
+        const D3D11_QUERY_DESC* pQueryDesc,
+        ID3D11Query** ppQuery) override;
+
+    HRESULT STDMETHODCALLTYPE CreatePredicate(
+        const D3D11_QUERY_DESC* pPredicateDesc,
+        ID3D11Predicate** ppPredicate) override;
+
+    HRESULT STDMETHODCALLTYPE CreateCounter(
+        const D3D11_COUNTER_DESC* pCounterDesc,
+        ID3D11Counter** ppCounter) override;
+
+    HRESULT STDMETHODCALLTYPE CreateDeferredContext(
+        UINT ContextFlags,
+        ID3D11DeviceContext** ppDeferredContext) override;
+
+    HRESULT STDMETHODCALLTYPE OpenSharedResource(
+        HANDLE hResource,
+        REFIID ReturnedInterface,
+        void** ppResource) override;
+
+    HRESULT STDMETHODCALLTYPE CheckFormatSupport(
+        DXGI_FORMAT Format,
+        UINT* pFormatSupport) override;
+
+    HRESULT STDMETHODCALLTYPE CheckMultisampleQualityLevels(
+        DXGI_FORMAT Format,
+        UINT SampleCount,
+        UINT* pNumQualityLevels) override;
+
+    void STDMETHODCALLTYPE CheckCounterInfo(
+        D3D11_COUNTER_INFO* pCounterInfo) override;
+
+    HRESULT STDMETHODCALLTYPE CheckCounter(
+        const D3D11_COUNTER_DESC* pDesc,
+        D3D11_COUNTER_TYPE* pType,
+        UINT* pActiveCounters,
+        LPSTR szName,
+        UINT* pNameLength,
+        LPSTR szUnits,
+        UINT* pUnitsLength,
+        LPSTR szDescription,
+        UINT* pDescriptionLength) override;
+
+    HRESULT STDMETHODCALLTYPE CheckFeatureSupport(
+        D3D11_FEATURE Feature,
+        void* pFeatureSupportData,
+        UINT FeatureSupportDataSize) override;
+
+    HRESULT STDMETHODCALLTYPE GetPrivateData(
+        REFGUID guid,
+        UINT* pDataSize,
+        void* pData) override;
+
+    HRESULT STDMETHODCALLTYPE SetPrivateData(
+        REFGUID guid,
+        UINT DataSize,
+        const void* pData) override;
+
+    HRESULT STDMETHODCALLTYPE SetPrivateDataInterface(
+        REFGUID guid,
+        const IUnknown* pData) override;
+
+    D3D_FEATURE_LEVEL STDMETHODCALLTYPE GetFeatureLevel() override;
+    UINT STDMETHODCALLTYPE GetCreationFlags() override;
+    HRESULT STDMETHODCALLTYPE GetDeviceRemovedReason() override;
+
+    void STDMETHODCALLTYPE GetImmediateContext(
+        ID3D11DeviceContext** ppImmediateContext) override;
+
+    HRESULT STDMETHODCALLTYPE SetExceptionMode(UINT RaiseFlags) override;
+    UINT STDMETHODCALLTYPE GetExceptionMode() override;
+
+private:
+    struct CachedRS {
+        D3D11_RASTERIZER_DESC key;
+        ID3D11RasterizerState* state;
+    };
+
+    volatile LONG m_refCount;
+    ID3D11Device* m_real;
+    ProxyDXGIDevice* m_dxgiDev;
+    ProxyContext* m_immCtx;
+    volatile LONG m_loggedDxgiQI;
+    volatile LONG m_loggedPerViewCbCount;
+
+    SRWLOCK m_rsLock;
+    CachedRS* m_rsCache;
+    size_t m_rsCacheCount;
+    size_t m_rsCacheCap;
+};
+
+class ProxyDXGIDevice final : public IDXGIDevice1 {
+public:
+    ProxyDXGIDevice(ProxyDevice* device, IDXGIDevice* realDxgi, IDXGIDevice1* realDxgi1);
+    ~ProxyDXGIDevice();
+
+    ProxyDXGIDevice(const ProxyDXGIDevice&) = delete;
+    ProxyDXGIDevice& operator=(const ProxyDXGIDevice&) = delete;
+
+    bool HasDxgi1() const { return m_realDxgi1 != nullptr; }
+
+    // IUnknown (3 methods)
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** ppvObject) override;
+    ULONG STDMETHODCALLTYPE AddRef() override;
+    ULONG STDMETHODCALLTYPE Release() override;
+
+    // IDXGIObject (4 methods)
+    HRESULT STDMETHODCALLTYPE SetPrivateData(REFGUID guid, UINT data_size, const void* data) override;
+    HRESULT STDMETHODCALLTYPE SetPrivateDataInterface(REFGUID guid, const IUnknown* object) override;
+    HRESULT STDMETHODCALLTYPE GetPrivateData(REFGUID guid, UINT* data_size, void* data) override;
+    HRESULT STDMETHODCALLTYPE GetParent(REFIID riid, void** parent) override;
+
+    // IDXGIDevice (5 methods)
+    HRESULT STDMETHODCALLTYPE GetAdapter(IDXGIAdapter** adapter) override;
+    HRESULT STDMETHODCALLTYPE CreateSurface(
+        const DXGI_SURFACE_DESC* desc,
+        UINT surface_count,
+        DXGI_USAGE usage,
+        const DXGI_SHARED_RESOURCE* shared_resource,
+        IDXGISurface** surface) override;
+    HRESULT STDMETHODCALLTYPE QueryResourceResidency(
+        IUnknown* const* resources,
+        DXGI_RESIDENCY* residency,
+        UINT resource_count) override;
+    HRESULT STDMETHODCALLTYPE SetGPUThreadPriority(INT priority) override;
+    HRESULT STDMETHODCALLTYPE GetGPUThreadPriority(INT* priority) override;
+
+    // IDXGIDevice1 (2 methods; 14 total)
+    HRESULT STDMETHODCALLTYPE SetMaximumFrameLatency(UINT MaxLatency) override;
+    HRESULT STDMETHODCALLTYPE GetMaximumFrameLatency(UINT* pMaxLatency) override;
+
+private:
+    ProxyDevice* m_device;
+    IDXGIDevice* m_realDxgi;
+    IDXGIDevice1* m_realDxgi1;
+};
+
+class ProxyContext final : public ID3D11DeviceContext {
+public:
+    ProxyContext(ProxyDevice* device, ID3D11DeviceContext* realContext, bool isImmediate);
+    ~ProxyContext();
+
+    ProxyContext(const ProxyContext&) = delete;
+    ProxyContext& operator=(const ProxyContext&) = delete;
+
+    // IUnknown (3 methods)
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** ppvObject) override;
+    ULONG STDMETHODCALLTYPE AddRef() override;
+    ULONG STDMETHODCALLTYPE Release() override;
+
+    // ID3D11DeviceChild (4 methods)
+    void STDMETHODCALLTYPE GetDevice(ID3D11Device** ppDevice) override;
+    HRESULT STDMETHODCALLTYPE GetPrivateData(REFGUID guid, UINT* pDataSize, void* pData) override;
+    HRESULT STDMETHODCALLTYPE SetPrivateData(REFGUID guid, UINT DataSize, const void* pData) override;
+    HRESULT STDMETHODCALLTYPE SetPrivateDataInterface(REFGUID guid, const IUnknown* pData) override;
+
+    // ID3D11DeviceContext (108 methods; 115 total with IUnknown + ID3D11DeviceChild)
+    void STDMETHODCALLTYPE VSSetConstantBuffers(
+        UINT StartSlot, UINT NumBuffers, ID3D11Buffer* const* ppConstantBuffers) override;
+    void STDMETHODCALLTYPE PSSetShaderResources(
+        UINT StartSlot, UINT NumViews, ID3D11ShaderResourceView* const* ppShaderResourceViews) override;
+    void STDMETHODCALLTYPE PSSetShader(
+        ID3D11PixelShader* pPixelShader, ID3D11ClassInstance* const* ppClassInstances, UINT NumClassInstances) override;
+    void STDMETHODCALLTYPE PSSetSamplers(
+        UINT StartSlot, UINT NumSamplers, ID3D11SamplerState* const* ppSamplers) override;
+    void STDMETHODCALLTYPE VSSetShader(
+        ID3D11VertexShader* pVertexShader, ID3D11ClassInstance* const* ppClassInstances, UINT NumClassInstances) override;
+    void STDMETHODCALLTYPE DrawIndexed(
+        UINT IndexCount, UINT StartIndexLocation, INT BaseVertexLocation) override;
+    void STDMETHODCALLTYPE Draw(
+        UINT VertexCount, UINT StartVertexLocation) override;
+    HRESULT STDMETHODCALLTYPE Map(
+        ID3D11Resource* pResource, UINT Subresource, D3D11_MAP MapType, UINT MapFlags, D3D11_MAPPED_SUBRESOURCE* pMappedResource) override;
+    void STDMETHODCALLTYPE Unmap(
+        ID3D11Resource* pResource, UINT Subresource) override;
+    void STDMETHODCALLTYPE PSSetConstantBuffers(
+        UINT StartSlot, UINT NumBuffers, ID3D11Buffer* const* ppConstantBuffers) override;
+    void STDMETHODCALLTYPE IASetInputLayout(
+        ID3D11InputLayout* pInputLayout) override;
+    void STDMETHODCALLTYPE IASetVertexBuffers(
+        UINT StartSlot, UINT NumBuffers, ID3D11Buffer* const* ppVertexBuffers, const UINT* pStrides, const UINT* pOffsets) override;
+    void STDMETHODCALLTYPE IASetIndexBuffer(
+        ID3D11Buffer* pIndexBuffer, DXGI_FORMAT Format, UINT Offset) override;
+    void STDMETHODCALLTYPE DrawIndexedInstanced(
+        UINT IndexCountPerInstance, UINT InstanceCount, UINT StartIndexLocation, INT BaseVertexLocation, UINT StartInstanceLocation) override;
+    void STDMETHODCALLTYPE DrawInstanced(
+        UINT VertexCountPerInstance, UINT InstanceCount, UINT StartVertexLocation, UINT StartInstanceLocation) override;
+    void STDMETHODCALLTYPE GSSetConstantBuffers(
+        UINT StartSlot, UINT NumBuffers, ID3D11Buffer* const* ppConstantBuffers) override;
+    void STDMETHODCALLTYPE GSSetShader(
+        ID3D11GeometryShader* pShader, ID3D11ClassInstance* const* ppClassInstances, UINT NumClassInstances) override;
+    void STDMETHODCALLTYPE IASetPrimitiveTopology(
+        D3D11_PRIMITIVE_TOPOLOGY Topology) override;
+    void STDMETHODCALLTYPE VSSetShaderResources(
+        UINT StartSlot, UINT NumViews, ID3D11ShaderResourceView* const* ppShaderResourceViews) override;
+    void STDMETHODCALLTYPE VSSetSamplers(
+        UINT StartSlot, UINT NumSamplers, ID3D11SamplerState* const* ppSamplers) override;
+    void STDMETHODCALLTYPE Begin(
+        ID3D11Asynchronous* pAsync) override;
+    void STDMETHODCALLTYPE End(
+        ID3D11Asynchronous* pAsync) override;
+    HRESULT STDMETHODCALLTYPE GetData(
+        ID3D11Asynchronous* pAsync, void* pData, UINT DataSize, UINT GetDataFlags) override;
+    void STDMETHODCALLTYPE SetPredication(
+        ID3D11Predicate* pPredicate, WINBOOL PredicateValue) override;
+    void STDMETHODCALLTYPE GSSetShaderResources(
+        UINT StartSlot, UINT NumViews, ID3D11ShaderResourceView* const* ppShaderResourceViews) override;
+    void STDMETHODCALLTYPE GSSetSamplers(
+        UINT StartSlot, UINT NumSamplers, ID3D11SamplerState* const* ppSamplers) override;
+    void STDMETHODCALLTYPE OMSetRenderTargets(
+        UINT NumViews, ID3D11RenderTargetView* const* ppRenderTargetViews, ID3D11DepthStencilView* pDepthStencilView) override;
+    void STDMETHODCALLTYPE OMSetRenderTargetsAndUnorderedAccessViews(
+        UINT NumRTVs, ID3D11RenderTargetView* const* ppRenderTargetViews, ID3D11DepthStencilView* pDepthStencilView,
+        UINT UAVStartSlot, UINT NumUAVs, ID3D11UnorderedAccessView* const* ppUnorderedAccessViews, const UINT* pUAVInitialCounts) override;
+    void STDMETHODCALLTYPE OMSetBlendState(
+        ID3D11BlendState* pBlendState, const FLOAT BlendFactor[4], UINT SampleMask) override;
+    void STDMETHODCALLTYPE OMSetDepthStencilState(
+        ID3D11DepthStencilState* pDepthStencilState, UINT StencilRef) override;
+    void STDMETHODCALLTYPE SOSetTargets(
+        UINT NumBuffers, ID3D11Buffer* const* ppSOTargets, const UINT* pOffsets) override;
+    void STDMETHODCALLTYPE DrawAuto() override;
+    void STDMETHODCALLTYPE DrawIndexedInstancedIndirect(
+        ID3D11Buffer* pBufferForArgs, UINT AlignedByteOffsetForArgs) override;
+    void STDMETHODCALLTYPE DrawInstancedIndirect(
+        ID3D11Buffer* pBufferForArgs, UINT AlignedByteOffsetForArgs) override;
+    void STDMETHODCALLTYPE Dispatch(
+        UINT ThreadGroupCountX, UINT ThreadGroupCountY, UINT ThreadGroupCountZ) override;
+    void STDMETHODCALLTYPE DispatchIndirect(
+        ID3D11Buffer* pBufferForArgs, UINT AlignedByteOffsetForArgs) override;
+    void STDMETHODCALLTYPE RSSetState(
+        ID3D11RasterizerState* pRasterizerState) override;
+    void STDMETHODCALLTYPE RSSetViewports(
+        UINT NumViewports, const D3D11_VIEWPORT* pViewports) override;
+    void STDMETHODCALLTYPE RSSetScissorRects(
+        UINT NumRects, const D3D11_RECT* pRects) override;
+    void STDMETHODCALLTYPE CopySubresourceRegion(
+        ID3D11Resource* pDstResource, UINT DstSubresource, UINT DstX, UINT DstY, UINT DstZ,
+        ID3D11Resource* pSrcResource, UINT SrcSubresource, const D3D11_BOX* pSrcBox) override;
+    void STDMETHODCALLTYPE CopyResource(
+        ID3D11Resource* pDstResource, ID3D11Resource* pSrcResource) override;
+    void STDMETHODCALLTYPE UpdateSubresource(
+        ID3D11Resource* pDstResource, UINT DstSubresource, const D3D11_BOX* pDstBox,
+        const void* pSrcData, UINT SrcRowPitch, UINT SrcDepthPitch) override;
+    void STDMETHODCALLTYPE CopyStructureCount(
+        ID3D11Buffer* pDstBuffer, UINT DstAlignedByteOffset, ID3D11UnorderedAccessView* pSrcView) override;
+    void STDMETHODCALLTYPE ClearRenderTargetView(
+        ID3D11RenderTargetView* pRenderTargetView, const FLOAT ColorRGBA[4]) override;
+    void STDMETHODCALLTYPE ClearUnorderedAccessViewUint(
+        ID3D11UnorderedAccessView* pUnorderedAccessView, const UINT Values[4]) override;
+    void STDMETHODCALLTYPE ClearUnorderedAccessViewFloat(
+        ID3D11UnorderedAccessView* pUnorderedAccessView, const FLOAT Values[4]) override;
+    void STDMETHODCALLTYPE ClearDepthStencilView(
+        ID3D11DepthStencilView* pDepthStencilView, UINT ClearFlags, FLOAT Depth, UINT8 Stencil) override;
+    void STDMETHODCALLTYPE GenerateMips(
+        ID3D11ShaderResourceView* pShaderResourceView) override;
+    void STDMETHODCALLTYPE SetResourceMinLOD(
+        ID3D11Resource* pResource, FLOAT MinLOD) override;
+    FLOAT STDMETHODCALLTYPE GetResourceMinLOD(
+        ID3D11Resource* pResource) override;
+    void STDMETHODCALLTYPE ResolveSubresource(
+        ID3D11Resource* pDstResource, UINT DstSubresource,
+        ID3D11Resource* pSrcResource, UINT SrcSubresource, DXGI_FORMAT Format) override;
+    void STDMETHODCALLTYPE ExecuteCommandList(
+        ID3D11CommandList* pCommandList, WINBOOL RestoreContextState) override;
+    void STDMETHODCALLTYPE HSSetShaderResources(
+        UINT StartSlot, UINT NumViews, ID3D11ShaderResourceView* const* ppShaderResourceViews) override;
+    void STDMETHODCALLTYPE HSSetShader(
+        ID3D11HullShader* pHullShader, ID3D11ClassInstance* const* ppClassInstances, UINT NumClassInstances) override;
+    void STDMETHODCALLTYPE HSSetSamplers(
+        UINT StartSlot, UINT NumSamplers, ID3D11SamplerState* const* ppSamplers) override;
+    void STDMETHODCALLTYPE HSSetConstantBuffers(
+        UINT StartSlot, UINT NumBuffers, ID3D11Buffer* const* ppConstantBuffers) override;
+    void STDMETHODCALLTYPE DSSetShaderResources(
+        UINT StartSlot, UINT NumViews, ID3D11ShaderResourceView* const* ppShaderResourceViews) override;
+    void STDMETHODCALLTYPE DSSetShader(
+        ID3D11DomainShader* pDomainShader, ID3D11ClassInstance* const* ppClassInstances, UINT NumClassInstances) override;
+    void STDMETHODCALLTYPE DSSetSamplers(
+        UINT StartSlot, UINT NumSamplers, ID3D11SamplerState* const* ppSamplers) override;
+    void STDMETHODCALLTYPE DSSetConstantBuffers(
+        UINT StartSlot, UINT NumBuffers, ID3D11Buffer* const* ppConstantBuffers) override;
+    void STDMETHODCALLTYPE CSSetShaderResources(
+        UINT StartSlot, UINT NumViews, ID3D11ShaderResourceView* const* ppShaderResourceViews) override;
+    void STDMETHODCALLTYPE CSSetUnorderedAccessViews(
+        UINT StartSlot, UINT NumUAVs, ID3D11UnorderedAccessView* const* ppUnorderedAccessViews, const UINT* pUAVInitialCounts) override;
+    void STDMETHODCALLTYPE CSSetShader(
+        ID3D11ComputeShader* pComputeShader, ID3D11ClassInstance* const* ppClassInstances, UINT NumClassInstances) override;
+    void STDMETHODCALLTYPE CSSetSamplers(
+        UINT StartSlot, UINT NumSamplers, ID3D11SamplerState* const* ppSamplers) override;
+    void STDMETHODCALLTYPE CSSetConstantBuffers(
+        UINT StartSlot, UINT NumBuffers, ID3D11Buffer* const* ppConstantBuffers) override;
+    void STDMETHODCALLTYPE VSGetConstantBuffers(
+        UINT StartSlot, UINT NumBuffers, ID3D11Buffer** ppConstantBuffers) override;
+    void STDMETHODCALLTYPE PSGetShaderResources(
+        UINT StartSlot, UINT NumViews, ID3D11ShaderResourceView** ppShaderResourceViews) override;
+    void STDMETHODCALLTYPE PSGetShader(
+        ID3D11PixelShader** ppPixelShader, ID3D11ClassInstance** ppClassInstances, UINT* pNumClassInstances) override;
+    void STDMETHODCALLTYPE PSGetSamplers(
+        UINT StartSlot, UINT NumSamplers, ID3D11SamplerState** ppSamplers) override;
+    void STDMETHODCALLTYPE VSGetShader(
+        ID3D11VertexShader** ppVertexShader, ID3D11ClassInstance** ppClassInstances, UINT* pNumClassInstances) override;
+    void STDMETHODCALLTYPE PSGetConstantBuffers(
+        UINT StartSlot, UINT NumBuffers, ID3D11Buffer** ppConstantBuffers) override;
+    void STDMETHODCALLTYPE IAGetInputLayout(
+        ID3D11InputLayout** ppInputLayout) override;
+    void STDMETHODCALLTYPE IAGetVertexBuffers(
+        UINT StartSlot, UINT NumBuffers, ID3D11Buffer** ppVertexBuffers, UINT* pStrides, UINT* pOffsets) override;
+    void STDMETHODCALLTYPE IAGetIndexBuffer(
+        ID3D11Buffer** pIndexBuffer, DXGI_FORMAT* Format, UINT* Offset) override;
+    void STDMETHODCALLTYPE GSGetConstantBuffers(
+        UINT StartSlot, UINT NumBuffers, ID3D11Buffer** ppConstantBuffers) override;
+    void STDMETHODCALLTYPE GSGetShader(
+        ID3D11GeometryShader** ppGeometryShader, ID3D11ClassInstance** ppClassInstances, UINT* pNumClassInstances) override;
+    void STDMETHODCALLTYPE IAGetPrimitiveTopology(
+        D3D11_PRIMITIVE_TOPOLOGY* pTopology) override;
+    void STDMETHODCALLTYPE VSGetShaderResources(
+        UINT StartSlot, UINT NumViews, ID3D11ShaderResourceView** ppShaderResourceViews) override;
+    void STDMETHODCALLTYPE VSGetSamplers(
+        UINT StartSlot, UINT NumSamplers, ID3D11SamplerState** ppSamplers) override;
+    void STDMETHODCALLTYPE GetPredication(
+        ID3D11Predicate** ppPredicate, WINBOOL* pPredicateValue) override;
+    void STDMETHODCALLTYPE GSGetShaderResources(
+        UINT StartSlot, UINT NumViews, ID3D11ShaderResourceView** ppShaderResourceViews) override;
+    void STDMETHODCALLTYPE GSGetSamplers(
+        UINT StartSlot, UINT NumSamplers, ID3D11SamplerState** ppSamplers) override;
+    void STDMETHODCALLTYPE OMGetRenderTargets(
+        UINT NumViews, ID3D11RenderTargetView** ppRenderTargetViews, ID3D11DepthStencilView** ppDepthStencilView) override;
+    void STDMETHODCALLTYPE OMGetRenderTargetsAndUnorderedAccessViews(
+        UINT NumRTVs, ID3D11RenderTargetView** ppRenderTargetViews, ID3D11DepthStencilView** ppDepthStencilView,
+        UINT UAVStartSlot, UINT NumUAVs, ID3D11UnorderedAccessView** ppUnorderedAccessViews) override;
+    void STDMETHODCALLTYPE OMGetBlendState(
+        ID3D11BlendState** ppBlendState, FLOAT BlendFactor[4], UINT* pSampleMask) override;
+    void STDMETHODCALLTYPE OMGetDepthStencilState(
+        ID3D11DepthStencilState** ppDepthStencilState, UINT* pStencilRef) override;
+    void STDMETHODCALLTYPE SOGetTargets(
+        UINT NumBuffers, ID3D11Buffer** ppSOTargets) override;
+    void STDMETHODCALLTYPE RSGetState(
+        ID3D11RasterizerState** ppRasterizerState) override;
+    void STDMETHODCALLTYPE RSGetViewports(
+        UINT* pNumViewports, D3D11_VIEWPORT* pViewports) override;
+    void STDMETHODCALLTYPE RSGetScissorRects(
+        UINT* pNumRects, D3D11_RECT* pRects) override;
+    void STDMETHODCALLTYPE HSGetShaderResources(
+        UINT StartSlot, UINT NumViews, ID3D11ShaderResourceView** ppShaderResourceViews) override;
+    void STDMETHODCALLTYPE HSGetShader(
+        ID3D11HullShader** ppHullShader, ID3D11ClassInstance** ppClassInstances, UINT* pNumClassInstances) override;
+    void STDMETHODCALLTYPE HSGetSamplers(
+        UINT StartSlot, UINT NumSamplers, ID3D11SamplerState** ppSamplers) override;
+    void STDMETHODCALLTYPE HSGetConstantBuffers(
+        UINT StartSlot, UINT NumBuffers, ID3D11Buffer** ppConstantBuffers) override;
+    void STDMETHODCALLTYPE DSGetShaderResources(
+        UINT StartSlot, UINT NumViews, ID3D11ShaderResourceView** ppShaderResourceViews) override;
+    void STDMETHODCALLTYPE DSGetShader(
+        ID3D11DomainShader** ppDomainShader, ID3D11ClassInstance** ppClassInstances, UINT* pNumClassInstances) override;
+    void STDMETHODCALLTYPE DSGetSamplers(
+        UINT StartSlot, UINT NumSamplers, ID3D11SamplerState** ppSamplers) override;
+    void STDMETHODCALLTYPE DSGetConstantBuffers(
+        UINT StartSlot, UINT NumBuffers, ID3D11Buffer** ppConstantBuffers) override;
+    void STDMETHODCALLTYPE CSGetShaderResources(
+        UINT StartSlot, UINT NumViews, ID3D11ShaderResourceView** ppShaderResourceViews) override;
+    void STDMETHODCALLTYPE CSGetUnorderedAccessViews(
+        UINT StartSlot, UINT NumUAVs, ID3D11UnorderedAccessView** ppUnorderedAccessViews) override;
+    void STDMETHODCALLTYPE CSGetShader(
+        ID3D11ComputeShader** ppComputeShader, ID3D11ClassInstance** ppClassInstances, UINT* pNumClassInstances) override;
+    void STDMETHODCALLTYPE CSGetSamplers(
+        UINT StartSlot, UINT NumSamplers, ID3D11SamplerState** ppSamplers) override;
+    void STDMETHODCALLTYPE CSGetConstantBuffers(
+        UINT StartSlot, UINT NumBuffers, ID3D11Buffer** ppConstantBuffers) override;
+    void STDMETHODCALLTYPE ClearState() override;
+    void STDMETHODCALLTYPE Flush() override;
+    D3D11_DEVICE_CONTEXT_TYPE STDMETHODCALLTYPE GetType() override;
+    UINT STDMETHODCALLTYPE GetContextFlags() override;
+    HRESULT STDMETHODCALLTYPE FinishCommandList(
+        WINBOOL RestoreDeferredContextState, ID3D11CommandList** ppCommandList) override;
+
+private:
+    bool UpdateShadowPassState(ID3D11DepthStencilView* pDepthStencilView);
+    void ApplyScaledViewports();
+    void ApplyScaledScissors();
+    void ApplyScaledRS();
+    void ResetTrackedState();
+
+    volatile LONG m_refCount;
+    ProxyDevice* m_device;
+    ID3D11DeviceContext* m_real;
+    bool m_isImmediate;
+
+    uint32_t m_activeShadowScale;
+    uint32_t m_activeAtlasWidth;
+    uint32_t m_activeAtlasHeight;
+    bool m_inShadowPass;
+    bool m_activeShadowUpgraded32;
+    ID3D11DepthStencilView* m_lastDsv;
+    bool m_lastDsvValid;
+    bool m_loggedFirstShadowBind;
+    uint32_t m_loggedViewportCount;
+    UINT m_numViewports;
+    D3D11_VIEWPORT m_rawViewports[D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE];
+    UINT m_numScissors;
+    D3D11_RECT m_rawScissors[D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE];
+    ID3D11RasterizerState* m_rawRS;
+    ID3D11Resource* m_mappedPerViewRes;
+    void* m_mappedPerViewData;
+    uint32_t m_loggedPerViewBiasCount;
+};
+
+void WrapD3D11Device(ID3D11Device** ppDevice, ID3D11DeviceContext** ppImmediateContext);
