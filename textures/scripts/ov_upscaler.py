@@ -81,6 +81,8 @@ def _get_compiled_model(model_name: str, device: str, models_dir: str = OV_MODEL
     config: Dict[str, Any] = {"CACHE_DIR": OV_CACHE_DIR}
     if device in ("GPU", "NPU"):
         config["PERFORMANCE_HINT"] = "LATENCY"
+    if device == "GPU" and model_name.startswith("4x-Normal"):
+        config["INFERENCE_PRECISION_HINT"] = "f32"
     compiled = core.compile_model(xml_path, device, config)
     with _CORE_LOCK:
         _COMPILED_CACHE[key] = compiled
@@ -186,14 +188,19 @@ def upscale_rgb_openvino(
     out_arr = np.empty((in_h * scale, in_w * scale, 3), dtype=np.uint8)
     errors: List[BaseException] = []
 
-    def _run_tile(infer_req: Any, task: Tuple[int, int, int, int, int, int]) -> None:
+    def _run_tile(dev: str, infer_req: Any, task: Tuple[int, int, int, int, int, int]) -> None:
         y0, x0, valid_h, valid_w, py0, px0 = task
         tile_hwc = padded[py0 : py0 + tile_size, px0 : px0 + tile_size, :]
+        tile_nonflat = bool(float(np.max(np.ptp(tile_hwc, axis=(0, 1)))) > 1e-4)
         inp = np.ascontiguousarray(tile_hwc.transpose(2, 0, 1)[None, :, :, :], dtype=np.float32)
         res = infer_req.infer({0: inp})
         out_nchw = next(iter(res.values()))
-        if not np.isfinite(out_nchw).all():
-            raise RuntimeError(f"OpenVINO model {model_name} produced NaN/Inf output")
+        if not np.isfinite(out_nchw).all() or (tile_nonflat and float(np.max(np.ptp(out_nchw, axis=(2, 3)))) < 1e-4):
+            if dev != "CPU":
+                cpu_req = _get_compiled_model(model_name, "CPU", models_dir=models_dir).create_infer_request()
+                out_nchw = next(iter(cpu_req.infer({0: inp}).values()))
+            if not np.isfinite(out_nchw).all() or (tile_nonflat and float(np.max(np.ptp(out_nchw, axis=(2, 3)))) < 1e-4):
+                raise RuntimeError(f"OpenVINO model {model_name} produced flat/non-finite output on {dev}")
         out_hwc = out_nchw[0].transpose(1, 2, 0)
         p_s = pad * scale
         crop = out_hwc[p_s : p_s + valid_h * scale, p_s : p_s + valid_w * scale, :]
@@ -203,9 +210,10 @@ def upscale_rgb_openvino(
 
     if len(compiled_by_dev) == 1 or len(tasks) == 1:
         _pin_ecores_if_available(e_cores_only)
-        req = compiled_by_dev[0][1].create_infer_request()
+        dev0, comp0 = compiled_by_dev[0]
+        req = comp0.create_infer_request()
         for task in tasks:
-            _run_tile(req, task)
+            _run_tile(dev0, req, task)
     else:
         q: "queue.Queue[Optional[Tuple[int, int, int, int, int, int]]]" = queue.Queue()
         for t in tasks:
@@ -213,7 +221,7 @@ def upscale_rgb_openvino(
         for _ in compiled_by_dev:
             q.put(None)
 
-        def _worker(_dev: str, compiled: Any) -> None:
+        def _worker(dev: str, compiled: Any) -> None:
             _pin_ecores_if_available(e_cores_only)
             req = compiled.create_infer_request()
             while True:
@@ -223,7 +231,7 @@ def upscale_rgb_openvino(
                 if errors:
                     continue
                 try:
-                    _run_tile(req, item)
+                    _run_tile(dev, req, item)
                 except BaseException as exc:
                     errors.append(exc)
 

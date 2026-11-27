@@ -451,6 +451,8 @@ def _run_realesrgan_rgb(
     else:
         actual_work_dir = work_dir
 
+    in_arr = np.asarray(rgb_im.convert("RGB"))
+    in_is_nonflat = bool(in_arr.min() != in_arr.max())
     in_png = os.path.join(actual_work_dir, f"{tag}_in.png")
     out_png = os.path.join(actual_work_dir, f"{tag}_out.png")
     rgb_im.save(in_png, format="PNG", compress_level=1)
@@ -489,7 +491,11 @@ def _run_realesrgan_rgb(
                 f"{res.stderr}\n{res.stdout}"
             )
         with Image.open(out_png) as f:
-            return f.convert("RGB")
+            out_im = f.convert("RGB")
+        out_arr = np.asarray(out_im)
+        if in_is_nonflat and bool(np.all(out_arr == out_arr[0, 0])):
+            raise RuntimeError("Real-ESRGAN produced flat degenerate output (Intel Vulkan FP16 overflow)")
+        return out_im
 
     last_err: Optional[RuntimeError] = None
     try:
@@ -820,38 +826,60 @@ def get_source_rgba(
             [src_arr[:, :, 3], src_arr[:, :, 1], np.zeros(src_arr.shape[:2], dtype=np.uint8)],
             axis=2,
         )
+        packed_im = Image.fromarray(packed_rgb, "RGB")
         if _has_ai_model(esr_path, anm_model, use_npu=use_npu):
-            up_rgb = _upscale_rgb(
-                Image.fromarray(packed_rgb, "RGB"),
-                esr_path,
-                anm_model,
-                "4",
-                256,
-                work_dir,
-                f"{tag}_anm",
-                gpu_id=gpu_id,
-                e_cores_only=e_cores_only,
-                use_npu=use_npu,
+            selected_anm_model = anm_model
+            s_arg = "4"
+        else:
+            selected_anm_model = "realesr-animevideov3-x2" if scale_factor == 2 else "realesr-animevideov3"
+            s_arg = str(scale_factor if scale_factor in (2, 4) else 4)
+
+        if use_npu and ov_upscaler is not None and ov_upscaler.has_openvino_model(selected_anm_model):
+            up_rgb = ov_upscaler.upscale_rgb_openvino(
+                packed_im,
+                model_name=selected_anm_model,
                 compute_mode=compute_mode,
+                tile_size=256,
+                pad=16,
+                e_cores_only=e_cores_only,
             )
         else:
-            fb_anm_model = "realesr-animevideov3-x2" if scale_factor == 2 else "realesr-animevideov3"
-            s_arg = str(scale_factor if scale_factor in (2, 4) else 4)
-            up_rgb = _upscale_rgb(
-                Image.fromarray(packed_rgb, "RGB"),
-                esr_path,
-                fb_anm_model,
-                s_arg,
-                256,
-                work_dir,
-                f"{tag}_anm",
-                gpu_id=gpu_id,
-                e_cores_only=e_cores_only,
-                use_npu=use_npu,
-                compute_mode=compute_mode,
-            )
+            try:
+                up_rgb = _upscale_rgb(
+                    packed_im,
+                    esr_path,
+                    selected_anm_model,
+                    s_arg,
+                    256,
+                    work_dir,
+                    f"{tag}_anm",
+                    gpu_id=gpu_id,
+                    e_cores_only=e_cores_only,
+                    use_npu=use_npu,
+                    compute_mode=compute_mode,
+                )
+            except RuntimeError as exc:
+                if "flat degenerate output" in str(exc) and gpu_id != -1:
+                    print(f"      [WARN] Flat NCNN output on {base_name}; retrying with gpu_id=-1 (CPU E-cores)...")
+                    up_rgb = _upscale_rgb(
+                        packed_im,
+                        esr_path,
+                        selected_anm_model,
+                        s_arg,
+                        256,
+                        work_dir,
+                        f"{tag}_anm_cpu",
+                        gpu_id=-1,
+                        e_cores_only=e_cores_only,
+                        use_npu=False,
+                        compute_mode=compute_mode,
+                    )
+                else:
+                    raise
 
         up_arr = np.asarray(up_rgb)
+        if packed_rgb.min() != packed_rgb.max() and bool(np.all(up_arr == up_arr[0, 0])):
+            raise RuntimeError(f"Refusing to cache flat degenerate ANM output for {base_name}")
         res_arr = np.zeros((up_arr.shape[0], up_arr.shape[1], 4), dtype=np.uint8)
         res_arr[:, :, 3] = up_arr[:, :, 0]  # X
         res_arr[:, :, 1] = up_arr[:, :, 1]  # Y
