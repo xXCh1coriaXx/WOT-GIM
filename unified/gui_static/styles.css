@@ -724,6 +724,37 @@ code {
   padding-top: 4px;
 }
 
+.compute-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  background: var(--bg-base);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+
+.compute-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.compute-header h3 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-main);
+}
+
+.compute-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
 .form-actions {
   display: flex;
   align-items: center;

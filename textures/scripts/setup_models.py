@@ -31,6 +31,7 @@ import sys
 import tempfile
 import time
 import urllib.request
+import zipfile
 from pathlib import Path
 from typing import Dict, List, Optional, Sequence, Tuple
 
@@ -45,9 +46,17 @@ REPO_ROOT = (
     else _script_path.parents[1]
 )
 DEFAULT_MODELS_DIR = REPO_ROOT / "tools" / "realesrgan" / "models"
+DEFAULT_OV_MODELS_DIR = REPO_ROOT / "tools" / "openvino_models"
 DEFAULT_REALESRGAN = REPO_ROOT / "tools" / "realesrgan" / "realesrgan-ncnn-vulkan.exe"
 DEFAULT_INPUT_IMG = REPO_ROOT / "tools" / "realesrgan" / "input.jpg"
 TEMPLATE_PARAM_NAME = "realesrgan-x4plus.param"
+
+SPAN_MODEL_NAME = "4x-PBRify_UpscalerSPANV4"
+SPAN_PTH_URLS: Tuple[str, ...] = (
+    "https://huggingface.co/alexgenovese/upscalers/resolve/main/4x-PBRify_UpscalerSPANV4.pth",
+    "https://github.com/Kim2091/PBRify_Remix/raw/main/Extras/Old_Models/4x-PBRify_UpscalerSPANV4.pth",
+)
+SRVGG_MODEL_NAME = "4xLSDIRCompactC3"
 
 NCNN_FP16_TAG = b"\x47\x6b\x30\x01"  # 0x01306B47 little-endian FP16 weight block tag
 EXPECTED_RRDB_CONVS = 351
@@ -449,15 +458,399 @@ def smoke_test_models(
             )
 
 
+# ==============================================================================
+# Pure-Python OpenVINO IR FP16 Converters (Zero PyTorch Dependency)
+# ==============================================================================
+
+_STORAGE_DTYPES: Dict[str, Tuple[str, int]] = {
+    "FloatStorage": ("<f4", 4),
+    "HalfStorage": ("<f2", 2),
+    "DoubleStorage": ("<f8", 8),
+    "LongStorage": ("<i8", 8),
+    "IntStorage": ("<i4", 4),
+}
+
+
+def load_pth_state_dict(pth_path: Path) -> "collections.OrderedDict[str, np.ndarray]":
+    """Loads a modern zip or legacy pickle PyTorch .pth file into float32 numpy arrays."""
+    if zipfile.is_zipfile(pth_path):
+        with zipfile.ZipFile(pth_path, "r") as zf:
+            pkl_candidates = [n for n in zf.namelist() if n.endswith("data.pkl")]
+            if not pkl_candidates:
+                raise ValueError(f"No data.pkl found inside zip .pth: {pth_path}")
+            pkl_name = pkl_candidates[0]
+            prefix = pkl_name.rsplit("data.pkl", 1)[0]
+            obj = _LegacyTorchUnpickler(io.BytesIO(zf.read(pkl_name))).load()
+            if isinstance(obj, dict):
+                for key in ("params_ema", "params", "state_dict", "model"):
+                    if key in obj and isinstance(obj[key], dict):
+                        obj = obj[key]
+                        break
+            if not isinstance(obj, dict):
+                raise ValueError(f"Unsupported checkpoint root type {type(obj)} in {pth_path}")
+
+            arrays: "collections.OrderedDict[str, np.ndarray]" = collections.OrderedDict()
+            for name, ref in obj.items():
+                if not isinstance(ref, _TensorRef):
+                    continue
+                dt_info = _STORAGE_DTYPES.get(ref.storage.dtype_name)
+                if dt_info is None:
+                    raise ValueError(f"Unsupported storage dtype {ref.storage.dtype_name!r} for {name!r}")
+                np_dt, _ = dt_info
+                raw = zf.read(f"{prefix}data/{ref.storage.key}")
+                buf = np.frombuffer(raw, dtype=np_dt)
+                if ref.size:
+                    byte_strides = tuple(s * buf.dtype.itemsize for s in ref.stride)
+                    arr = np.lib.stride_tricks.as_strided(
+                        buf[ref.offset :], shape=ref.size, strides=byte_strides
+                    )
+                else:
+                    arr = buf[ref.offset : ref.offset + 1].reshape(())
+                arrays[name] = np.ascontiguousarray(arr, dtype=np.float32)
+            return arrays
+
+    return load_legacy_pth_state_dict(pth_path.read_bytes())
+
+
+def _fold_span_conv3xc(
+    sd: Dict[str, np.ndarray], prefix: str
+) -> Tuple[np.ndarray, np.ndarray]:
+    """Folds SPAN Conv3XC (sk 1x1 + conv.0 1x1 -> conv.1 3x3 -> conv.2 1x1) into one 3x3 conv."""
+    sk_w = sd[f"{prefix}.sk.weight"]
+    sk_b = sd[f"{prefix}.sk.bias"]
+    c0_w = sd[f"{prefix}.conv.0.weight"]
+    c0_b = sd[f"{prefix}.conv.0.bias"]
+    c1_w = sd[f"{prefix}.conv.1.weight"]
+    c1_b = sd[f"{prefix}.conv.1.bias"]
+    c2_w = sd[f"{prefix}.conv.2.weight"]
+    c2_b = sd[f"{prefix}.conv.2.bias"]
+
+    w01 = np.einsum("oihw,ic->ochw", c1_w, c0_w[:, :, 0, 0])
+    b01 = c1_b + np.einsum("oihw,i->o", c1_w, c0_b)
+    w = np.einsum("om,mchw->ochw", c2_w[:, :, 0, 0], w01)
+    b = c2_b + np.einsum("om,m->o", c2_w[:, :, 0, 0], b01)
+    w[:, :, 1, 1] += sk_w[:, :, 0, 0]
+    b = b + sk_b
+    return np.ascontiguousarray(w, dtype=np.float32), np.ascontiguousarray(b, dtype=np.float32)
+
+
+def _np_conv2d(x: np.ndarray, w: np.ndarray, b: np.ndarray, pad: int = 1) -> np.ndarray:
+    """Reference float32 NCHW Conv2d using numpy sliding_window_view (batch=1)."""
+    if pad > 0:
+        xp = np.pad(x, ((0, 0), (0, 0), (pad, pad), (pad, pad)), mode="constant")
+    else:
+        xp = x
+    kh, kw = w.shape[2], w.shape[3]
+    win = np.lib.stride_tricks.sliding_window_view(xp[0], (kh, kw), axis=(1, 2))
+    # win: (Cin, H, W, kh, kw), w: (Cout, Cin, kh, kw)
+    out = np.einsum("chwjk,ocjk->ohw", win, w, optimize=True) + b[:, None, None]
+    return out[None, :, :, :].astype(np.float32)
+
+
+def _np_span_forward(sd: Dict[str, np.ndarray], x: np.ndarray) -> np.ndarray:
+    """Pure-numpy reference forward pass for SPAN (4x, 6 SPAB blocks, no_norm)."""
+    def _silu(t: np.ndarray) -> np.ndarray:
+        return t / (1.0 + np.exp(-t))
+
+    def _sigmoid(t: np.ndarray) -> np.ndarray:
+        return 1.0 / (1.0 + np.exp(-t))
+
+    def _spab(t: np.ndarray, idx: int) -> Tuple[np.ndarray, np.ndarray]:
+        w1, b1 = _fold_span_conv3xc(sd, f"block_{idx}.c1_r")
+        w2, b2 = _fold_span_conv3xc(sd, f"block_{idx}.c2_r")
+        w3, b3 = _fold_span_conv3xc(sd, f"block_{idx}.c3_r")
+        out1 = _np_conv2d(t, w1, b1, pad=1)
+        out2 = _np_conv2d(_silu(out1), w2, b2, pad=1)
+        out3 = _np_conv2d(_silu(out2), w3, b3, pad=1)
+        sim_att = _sigmoid(out3) - 0.5
+        return (out3 + t) * sim_att, out1
+
+    w_c1, b_c1 = _fold_span_conv3xc(sd, "conv_1")
+    out_feat = _np_conv2d(x, w_c1, b_c1, pad=1)
+    b1, _ = _spab(out_feat, 1)
+    b2, _ = _spab(b1, 2)
+    b3, _ = _spab(b2, 3)
+    b4, _ = _spab(b3, 4)
+    b5, _ = _spab(b4, 5)
+    b6, out_b5_2 = _spab(b5, 6)
+    w_c2, b_c2 = _fold_span_conv3xc(sd, "conv_2")
+    b6 = _np_conv2d(b6, w_c2, b_c2, pad=1)
+
+    cat = np.concatenate([out_feat, b6, b1, out_b5_2], axis=1)
+    out = _np_conv2d(cat, sd["conv_cat.weight"], sd["conv_cat.bias"], pad=0)
+    up = _np_conv2d(out, sd["upsampler.0.weight"], sd["upsampler.0.bias"], pad=1)
+    # PixelShuffle(4) CRD
+    n, c, h, w = up.shape
+    r = 4
+    up = up.reshape(n, c // (r * r), r, r, h, w).transpose(0, 1, 4, 2, 5, 3).reshape(n, c // (r * r), h * r, w * r)
+    return up
+
+
+def _build_span_ov_model(sd: Dict[str, np.ndarray], tile_size: int = 256):
+    """Builds exact SPAN graph in openvino.opset13 with static input [1, 3, tile_size, tile_size]."""
+    import openvino as ov
+    from openvino import opset13 as ops
+
+    def _ov_conv(node, w: np.ndarray, b: np.ndarray, pad: int = 1):
+        w_c = ops.constant(w.astype(np.float32))
+        b_c = ops.constant(b.astype(np.float32).reshape(1, -1, 1, 1))
+        conv = ops.convolution(
+            node, w_c, strides=[1, 1], pads_begin=[pad, pad], pads_end=[pad, pad], dilations=[1, 1]
+        )
+        return ops.add(conv, b_c)
+
+    def _ov_spab(node, idx: int):
+        w1, b1 = _fold_span_conv3xc(sd, f"block_{idx}.c1_r")
+        w2, b2 = _fold_span_conv3xc(sd, f"block_{idx}.c2_r")
+        w3, b3 = _fold_span_conv3xc(sd, f"block_{idx}.c3_r")
+        out1 = _ov_conv(node, w1, b1, pad=1)
+        out2 = _ov_conv(ops.swish(out1), w2, b2, pad=1)
+        out3 = _ov_conv(ops.swish(out2), w3, b3, pad=1)
+        sim_att = ops.subtract(ops.sigmoid(out3), ops.constant(np.array(0.5, dtype=np.float32)))
+        return ops.multiply(ops.add(out3, node), sim_att), out1
+
+    inp = ops.parameter([1, 3, tile_size, tile_size], np.float32, name="input")
+    w_c1, b_c1 = _fold_span_conv3xc(sd, "conv_1")
+    out_feat = _ov_conv(inp, w_c1, b_c1, pad=1)
+    b1, _ = _ov_spab(out_feat, 1)
+    b2, _ = _ov_spab(b1, 2)
+    b3, _ = _ov_spab(b2, 3)
+    b4, _ = _ov_spab(b3, 4)
+    b5, _ = _ov_spab(b4, 5)
+    b6, out_b5_2 = _ov_spab(b5, 6)
+    w_c2, b_c2 = _fold_span_conv3xc(sd, "conv_2")
+    b6 = _ov_conv(b6, w_c2, b_c2, pad=1)
+
+    cat = ops.concat([out_feat, b6, b1, out_b5_2], axis=1)
+    out = _ov_conv(cat, sd["conv_cat.weight"], sd["conv_cat.bias"], pad=0)
+    up = _ov_conv(out, sd["upsampler.0.weight"], sd["upsampler.0.bias"], pad=1)
+    ps = ops.depth_to_space(up, mode="depth_first", block_size=4)
+    res = ops.result(ps, name="output")
+    return ov.Model([res], [inp], SPAN_MODEL_NAME)
+
+
+def convert_span_to_openvino(
+    pth_path: Path,
+    out_xml: Path,
+    tile_size: int = 256,
+    verify: bool = True,
+) -> float:
+    """Converts SPAN .pth to static FP16 OpenVINO IR and optionally verifies against numpy."""
+    import openvino as ov
+
+    sd = load_pth_state_dict(pth_path)
+    max_diff = 0.0
+    if verify:
+        rng = np.random.default_rng(42)
+        test_in = rng.random((1, 3, 32, 32), dtype=np.float32)
+        ref_out = _np_span_forward(sd, test_in)
+        ov_test_model = _build_span_ov_model(sd, tile_size=32)
+        compiled = ov.Core().compile_model(ov_test_model, "CPU")
+        ov_out = next(iter(compiled.create_infer_request().infer({0: test_in}).values()))
+        max_diff = float(np.max(np.abs(ref_out - ov_out)))
+        if max_diff >= 1e-2:
+            raise RuntimeError(f"SPAN OpenVINO verification failed: max_abs_diff={max_diff:.6f} >= 1e-2")
+
+    out_xml.parent.mkdir(parents=True, exist_ok=True)
+    model = _build_span_ov_model(sd, tile_size=tile_size)
+    ov.save_model(model, str(out_xml), compress_to_fp16=True)
+    return max_diff
+
+
+def _read_ncnn_weight_array(f: io.BufferedReader, count: int) -> np.ndarray:
+    """Reads one NCNN weight array (supports FP16 tag 0x01306B47 or raw FP32)."""
+    pos = f.tell()
+    tag = f.read(4)
+    if tag == NCNN_FP16_TAG:
+        raw = f.read(count * 2)
+        return np.frombuffer(raw, dtype="<f2").astype(np.float32)
+    if tag == b"\x00\x00\x00\x00":
+        raw = f.read(count * 4)
+        return np.frombuffer(raw, dtype="<f4").copy()
+    f.seek(pos)
+    raw = f.read(count * 4)
+    return np.frombuffer(raw, dtype="<f4").copy()
+
+
+def convert_srvgg_ncnn_to_openvino(
+    param_path: Path,
+    bin_path: Path,
+    out_xml: Path,
+    tile_size: int = 256,
+    verify: bool = True,
+    esr_exe: Path = DEFAULT_REALESRGAN,
+    input_img: Path = DEFAULT_INPUT_IMG,
+) -> Optional[float]:
+    """Converts SRVGGNetCompact NCNN .param/.bin to static FP16 OpenVINO IR."""
+    import openvino as ov
+    from openvino import opset13 as ops
+
+    layers: List[Tuple[str, Dict[str, str]]] = []
+    with open(param_path, "r", encoding="utf-8") as pf:
+        for line in pf:
+            parts = line.strip().split()
+            if len(parts) < 4 or parts[0] in ("7767517", "Input", "Split"):
+                continue
+            if parts[0].isdigit():
+                continue
+            kv = dict(tok.split("=", 1) for tok in parts[4:] if "=" in tok)
+            layers.append((parts[0], kv))
+
+    inp = ops.parameter([1, 3, tile_size, tile_size], np.float32, name="input")
+    x = inp
+    in_c = 3
+    scale = 4
+
+    with open(bin_path, "rb") as bf:
+        for ltype, kv in layers:
+            if ltype == "Convolution":
+                out_c = int(kv["0"])
+                k = int(kv.get("1", "3"))
+                pad = int(kv.get("4", "1"))
+                has_bias = int(kv.get("5", "0"))
+                w_elems = int(kv["6"])
+                w = _read_ncnn_weight_array(bf, w_elems).reshape(out_c, in_c, k, k)
+                conv = ops.convolution(
+                    x,
+                    ops.constant(w),
+                    strides=[1, 1],
+                    pads_begin=[pad, pad],
+                    pads_end=[pad, pad],
+                    dilations=[1, 1],
+                )
+                if has_bias:
+                    b = np.frombuffer(bf.read(out_c * 4), dtype="<f4").copy()
+                    x = ops.add(conv, ops.constant(b.reshape(1, out_c, 1, 1)))
+                else:
+                    x = conv
+                in_c = out_c
+            elif ltype == "PReLU":
+                num_slope = int(kv["0"])
+                slope = np.frombuffer(bf.read(num_slope * 4), dtype="<f4").copy()
+                x = ops.prelu(x, ops.constant(slope.reshape(1, num_slope, 1, 1)))
+            elif ltype == "PixelShuffle":
+                scale = int(kv["0"])
+                x = ops.depth_to_space(x, mode="depth_first", block_size=scale)
+            elif ltype == "Interp":
+                pass
+            elif ltype == "BinaryOp":
+                pass
+
+    # Nearest-neighbor 4x residual skip from input
+    base = ops.interpolate(
+        inp,
+        ops.constant(np.array([tile_size * scale, tile_size * scale], dtype=np.int64)),
+        mode="nearest",
+        shape_calculation_mode="sizes",
+        axes=ops.constant(np.array([2, 3], dtype=np.int64)),
+        coordinate_transformation_mode="asymmetric",
+        nearest_mode="floor",
+    )
+    out = ops.add(x, base)
+    res = ops.result(out, name="output")
+    model = ov.Model([res], [inp], param_path.stem)
+
+    out_xml.parent.mkdir(parents=True, exist_ok=True)
+    ov.save_model(model, str(out_xml), compress_to_fp16=True)
+
+    if verify and esr_exe.is_file() and input_img.is_file():
+        from ov_upscaler import upscale_rgb_openvino
+
+        with tempfile.TemporaryDirectory(prefix="wot_ov_verify_") as tmp_dir:
+            ncnn_png = Path(tmp_dir) / "ncnn.png"
+            run_ncnn_upscale(
+                esr_exe=esr_exe,
+                models_dir=param_path.parent,
+                model_name=param_path.stem,
+                in_path=input_img,
+                out_path=ncnn_png,
+                gpu_id=0,
+                scale=4,
+                tile_size=tile_size,
+            )
+            with Image.open(input_img) as src_im:
+                ov_im = upscale_rgb_openvino(
+                    src_im.convert("RGB"),
+                    param_path.stem,
+                    compute_mode="cpu",
+                    tile_size=tile_size,
+                    pad=16,
+                    models_dir=str(out_xml.parent),
+                )
+            with Image.open(ncnn_png) as ref_im:
+                a = np.asarray(ref_im.convert("RGB"), dtype=np.float32)
+                b = np.asarray(ov_im.convert("RGB"), dtype=np.float32)
+            mse = float(np.mean((a - b) ** 2))
+            psnr = 100.0 if mse <= 1e-12 else float(10.0 * np.log10((255.0 ** 2) / mse))
+            if psnr <= 35.0:
+                raise RuntimeError(f"{param_path.stem} OpenVINO vs NCNN PSNR={psnr:.2f} dB <= 35 dB")
+            return psnr
+    return None
+
+
+def install_openvino_models(
+    ncnn_models_dir: Path,
+    ov_models_dir: Path = DEFAULT_OV_MODELS_DIR,
+    force: bool = False,
+    verify: bool = True,
+) -> None:
+    """Downloads SPAN .pth and converts SPAN + 4xLSDIRCompactC3 to static FP16 OpenVINO IR."""
+    print("[OV] Installing & converting OpenVINO FP16 IR models...")
+    ov_models_dir.mkdir(parents=True, exist_ok=True)
+
+    # 1. SPAN (4x-PBRify_UpscalerSPANV4)
+    span_pth = ov_models_dir / f"{SPAN_MODEL_NAME}.pth"
+    span_xml = ov_models_dir / f"{SPAN_MODEL_NAME}.xml"
+    if force or not span_pth.is_file() or span_pth.stat().st_size == 0:
+        last_err: Optional[Exception] = None
+        for url in SPAN_PTH_URLS:
+            try:
+                download_file_if_needed(url, span_pth, force=True)
+                break
+            except Exception as exc:
+                last_err = exc
+        else:
+            raise RuntimeError(f"Failed to download {SPAN_MODEL_NAME}.pth: {last_err}")
+
+    if force or not span_xml.is_file() or not span_xml.with_suffix(".bin").is_file():
+        max_diff = convert_span_to_openvino(span_pth, span_xml, tile_size=256, verify=verify)
+        print(
+            f"  [OK] {SPAN_MODEL_NAME:<26} -> FP16 IR "
+            f"(xml={span_xml.stat().st_size:,}B bin={span_xml.with_suffix('.bin').stat().st_size:,}B, "
+            f"max_diff={max_diff:.2e})"
+        )
+    else:
+        print(f"  [OK] {SPAN_MODEL_NAME:<26} (cached)")
+
+    # 2. SRVGGNetCompact (4xLSDIRCompactC3)
+    srvgg_param = ncnn_models_dir / f"{SRVGG_MODEL_NAME}.param"
+    srvgg_bin = ncnn_models_dir / f"{SRVGG_MODEL_NAME}.bin"
+    srvgg_xml = ov_models_dir / f"{SRVGG_MODEL_NAME}.xml"
+    if srvgg_param.is_file() and srvgg_bin.is_file():
+        if force or not srvgg_xml.is_file() or not srvgg_xml.with_suffix(".bin").is_file():
+            psnr = convert_srvgg_ncnn_to_openvino(
+                srvgg_param, srvgg_bin, srvgg_xml, tile_size=256, verify=verify
+            )
+            psnr_str = f", PSNR={psnr:.2f}dB" if psnr is not None else ""
+            print(
+                f"  [OK] {SRVGG_MODEL_NAME:<26} -> FP16 IR "
+                f"(xml={srvgg_xml.stat().st_size:,}B bin={srvgg_xml.with_suffix('.bin').stat().st_size:,}B{psnr_str})"
+            )
+        else:
+            print(f"  [OK] {SRVGG_MODEL_NAME:<26} (cached)")
+
+
 def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Install, convert, and smoke-test World of Tanks NCNN upscaling models."
+        description="Install, convert, and smoke-test World of Tanks NCNN & OpenVINO upscaling models."
     )
     parser.add_argument("--models-dir", type=Path, default=DEFAULT_MODELS_DIR, help="Target NCNN models directory")
+    parser.add_argument("--ov-models-dir", type=Path, default=DEFAULT_OV_MODELS_DIR, help="Target OpenVINO IR directory")
     parser.add_argument("--realesrgan", type=Path, default=DEFAULT_REALESRGAN, help="Path to realesrgan-ncnn-vulkan.exe")
     parser.add_argument("--input", type=Path, default=DEFAULT_INPUT_IMG, help="Input image for smoke tests")
     parser.add_argument("--gpu-id", type=int, default=0, help="Vulkan GPU device index (default: 0)")
     parser.add_argument("--force", action="store_true", help="Re-download and reconvert models even if present")
+    parser.add_argument("--openvino", action="store_true", help="Only install/convert OpenVINO FP16 IR models")
     parser.add_argument("--smoke-test", action="store_true", help="Only run smoke tests on already-installed models")
     parser.add_argument("--no-smoke-test", action="store_true", help="Skip smoke tests after installation")
     return parser.parse_args(argv)
@@ -466,8 +859,13 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
 def main(argv: Optional[Sequence[str]] = None) -> int:
     args = parse_args(argv)
     models_dir = args.models_dir.resolve()
+    ov_models_dir = args.ov_models_dir.resolve()
     esr_exe = args.realesrgan.resolve()
     input_img = args.input.resolve()
+
+    if args.openvino:
+        install_openvino_models(models_dir, ov_models_dir, force=args.force, verify=True)
+        return 0
 
     if args.smoke_test:
         smoke_test_models(esr_exe, models_dir, input_img, gpu_id=args.gpu_id)
@@ -475,6 +873,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
     install_preconverted_models(models_dir, force=args.force)
     install_normal_models(models_dir, force=args.force)
+    install_openvino_models(models_dir, ov_models_dir, force=args.force, verify=True)
 
     if not args.no_smoke_test:
         smoke_test_models(esr_exe, models_dir, input_img, gpu_id=args.gpu_id)

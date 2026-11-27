@@ -397,6 +397,9 @@ def apply_unified(
     anm_model = config.get("anm_model", "4x-Normal-RG0-DXT5nm")
     gpu_id = int(config.get("gpu_id", 0))
     mark_badges = bool(config.get("mark_badges", False))
+    e_cores_only = bool(config.get("e_cores_only", True))
+    use_npu = bool(config.get("use_npu", True))
+    compute_mode = str(config.get("compute_mode", "gpu+npu"))
     built: List[str] = [CORE_WOTMOD]
 
     for t_key, spec in active_specs.items():
@@ -417,6 +420,9 @@ def apply_unified(
                 tank_spec=spec,
                 progress_cb=progress_cb,
                 cancel_event=cancel_event,
+                e_cores_only=e_cores_only,
+                use_npu=use_npu,
+                compute_mode=compute_mode,
             )
             built.append(w_name)
         if os.path.isfile(w_path) and os.path.abspath(out_dir) != os.path.abspath(mods_dir):
@@ -437,6 +443,9 @@ def apply_unified(
                 gpu_id=gpu_id,
                 progress_cb=progress_cb,
                 cancel_event=cancel_event,
+                e_cores_only=e_cores_only,
+                use_npu=use_npu,
+                compute_mode=compute_mode,
             )
             built.append(CAMOS_WOTMOD)
         if os.path.isfile(c_path) and os.path.abspath(out_dir) != os.path.abspath(mods_dir):

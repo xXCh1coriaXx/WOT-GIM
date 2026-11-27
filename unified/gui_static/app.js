@@ -561,6 +561,9 @@
 
       $("cfgProfile").value = cfg.profile || "enthusiast";
       $("cfgGpuId").value = cfg.gpu_id ?? 0;
+      $("cfgECoresOnly").checked = cfg.e_cores_only !== false;
+      $("cfgUseNpu").checked = cfg.use_npu !== false;
+      $("cfgComputeMode").value = cfg.compute_mode || "gpu+npu";
       $("cfgIncludeCamos").checked = cfg.include_camos !== false;
       $("cfgMarkBadges").checked = Boolean(cfg.mark_badges);
 
@@ -578,6 +581,26 @@
 
       populateModelSelect($("cfgAmModel"), cfg.am_model);
       populateModelSelect($("cfgAnmModel"), cfg.anm_model);
+    }
+
+    const compute = state.status?.compute;
+    const badgesEl = $("computeStatusBadges");
+    if (badgesEl) {
+      if (compute) {
+        const cpuLabel = compute.hybrid
+          ? `${(compute.e_cores || []).length} E-cores (${(compute.p_cores || []).length} P-cores free)`
+          : `${compute.total_cores ?? "?"} CPU cores`;
+        const cpuCls = compute.hybrid ? "pill-blue" : "pill-neutral";
+        const npuCls = compute.npu_available ? "pill-green" : "pill-neutral";
+        const gpuCls = compute.igpu_available ? "pill-green" : "pill-neutral";
+        badgesEl.innerHTML = [
+          `<span class="pill-badge ${cpuCls}">${escapeHtml(cpuLabel)}</span>`,
+          `<span class="pill-badge ${npuCls}">Intel AI Boost NPU: ${compute.npu_available ? "Ready" : "Unavailable"}</span>`,
+          `<span class="pill-badge ${gpuCls}">OpenVINO GPU: ${compute.igpu_available ? "Ready" : "Unavailable"}</span>`,
+        ].join("");
+      } else {
+        badgesEl.innerHTML = `<span class="pill-badge pill-neutral">Detecting hardware...</span>`;
+      }
     }
 
     const git = state.status?.git || {};
@@ -881,6 +904,9 @@
           gpu_id: Number($("cfgGpuId").value) || 0,
           am_model: $("cfgAmModel").value,
           anm_model: $("cfgAnmModel").value,
+          e_cores_only: $("cfgECoresOnly").checked,
+          use_npu: $("cfgUseNpu").checked,
+          compute_mode: $("cfgComputeMode").value,
           include_camos: $("cfgIncludeCamos").checked,
           mark_badges: $("cfgMarkBadges").checked,
         });

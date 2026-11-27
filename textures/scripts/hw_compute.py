@@ -1,0 +1,230 @@
+#!/usr/bin/env python3
+"""
+hw_compute.py - Hardware compute topology, E-core affinity pinning, and device discovery.
+
+Detects Intel hybrid P-core / E-core topology on Windows via GetLogicalProcessorInformationEx,
+pins worker threads and subprocesses to E-cores at below-normal priority so P-cores stay
+responsive, and safely probes OpenVINO NPU / iGPU availability.
+"""
+
+from __future__ import annotations
+
+import ctypes
+import functools
+import os
+import subprocess
+import sys
+from typing import Any, Dict, List, Optional, Sequence, Union
+
+BELOW_NORMAL_PRIORITY_CLASS = 0x00004000
+THREAD_PRIORITY_BELOW_NORMAL = -1
+RELATION_PROCESSOR_CORE = 0
+ERROR_INSUFFICIENT_BUFFER = 122
+
+
+def _fallback_topology() -> Dict[str, Any]:
+    total = os.cpu_count() or 4
+    cores = list(range(total))
+    mask = (1 << total) - 1
+    return {
+        "hybrid": False,
+        "e_cores": [],
+        "p_cores": cores,
+        "e_core_mask": mask,
+        "total_cores": total,
+        "recommended_workers": max(2, min(10, total)),
+    }
+
+
+@functools.lru_cache(maxsize=1)
+def detect_cpu_topology() -> Dict[str, Any]:
+    """Detects hybrid CPU P-core / E-core topology on Windows via GetLogicalProcessorInformationEx."""
+    if sys.platform != "win32":
+        return _fallback_topology()
+
+    try:
+        from ctypes import wintypes
+
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        get_lpi = kernel32.GetLogicalProcessorInformationEx
+        get_lpi.argtypes = [wintypes.DWORD, ctypes.c_void_p, ctypes.POINTER(wintypes.DWORD)]
+        get_lpi.restype = wintypes.BOOL
+
+        buf_len = wintypes.DWORD(0)
+        ok = get_lpi(RELATION_PROCESSOR_CORE, None, ctypes.byref(buf_len))
+        if not ok and ctypes.get_last_error() != ERROR_INSUFFICIENT_BUFFER:
+            return _fallback_topology()
+
+        buf = (ctypes.c_ubyte * buf_len.value)()
+        if not get_lpi(RELATION_PROCESSOR_CORE, buf, ctypes.byref(buf_len)):
+            return _fallback_topology()
+
+        raw = bytes(buf[: buf_len.value])
+        core_entries: List[tuple[int, List[int]]] = []
+        offset = 0
+        ptr_size = ctypes.sizeof(ctypes.c_size_t)
+        group_affinity_size = ptr_size + 8  # KAFFINITY + WORD Group + WORD Reserved[3]
+
+        while offset + 8 <= len(raw):
+            relationship = int.from_bytes(raw[offset : offset + 4], "little")
+            size = int.from_bytes(raw[offset + 4 : offset + 8], "little")
+            if size <= 0 or offset + size > len(raw):
+                break
+
+            if relationship == RELATION_PROCESSOR_CORE and size >= 32:
+                proc_off = offset + 8
+                eff_class = raw[proc_off + 1]
+                group_count = int.from_bytes(raw[proc_off + 22 : proc_off + 24], "little")
+                lp_indices: List[int] = []
+                for g_idx in range(group_count):
+                    ga_off = proc_off + 24 + g_idx * group_affinity_size
+                    if ga_off + group_affinity_size > offset + size:
+                        break
+                    mask = int.from_bytes(raw[ga_off : ga_off + ptr_size], "little")
+                    group = int.from_bytes(raw[ga_off + ptr_size : ga_off + ptr_size + 2], "little")
+                    if group == 0:
+                        bit = 0
+                        m = mask
+                        while m:
+                            if m & 1:
+                                lp_indices.append(bit)
+                            m >>= 1
+                            bit += 1
+                if lp_indices:
+                    core_entries.append((eff_class, lp_indices))
+
+            offset += size
+
+        if not core_entries:
+            return _fallback_topology()
+
+        classes = {eff for eff, _ in core_entries}
+        total_cores = sum(len(lps) for _, lps in core_entries)
+        if len(classes) <= 1:
+            all_cores = sorted(lp for _, lps in core_entries for lp in lps)
+            return {
+                "hybrid": False,
+                "e_cores": [],
+                "p_cores": all_cores,
+                "e_core_mask": (1 << total_cores) - 1,
+                "total_cores": total_cores,
+                "recommended_workers": max(2, min(10, total_cores)),
+            }
+
+        e_cores = sorted(lp for eff, lps in core_entries if eff == 0 for lp in lps)
+        p_cores = sorted(lp for eff, lps in core_entries if eff > 0 for lp in lps)
+        e_core_mask = 0
+        for lp in e_cores:
+            e_core_mask |= 1 << lp
+
+        if not e_cores:
+            return _fallback_topology()
+
+        recommended_workers = min(10, max(2, len(e_cores) - 2))
+        return {
+            "hybrid": True,
+            "e_cores": e_cores,
+            "p_cores": p_cores,
+            "e_core_mask": e_core_mask,
+            "total_cores": total_cores,
+            "recommended_workers": recommended_workers,
+        }
+    except Exception:
+        return _fallback_topology()
+
+
+def pin_current_thread_ecores(e_cores_only: bool = True) -> bool:
+    """Pins the current thread to E-cores at below-normal priority when running on a hybrid CPU."""
+    if not e_cores_only or sys.platform != "win32":
+        return False
+
+    topo = detect_cpu_topology()
+    if not topo["hybrid"] or not topo["e_core_mask"]:
+        return False
+
+    try:
+        from ctypes import wintypes
+
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        get_thread = kernel32.GetCurrentThread
+        get_thread.restype = wintypes.HANDLE
+
+        set_affinity = kernel32.SetThreadAffinityMask
+        set_affinity.argtypes = [wintypes.HANDLE, ctypes.c_size_t]
+        set_affinity.restype = ctypes.c_size_t
+
+        set_priority = kernel32.SetThreadPriority
+        set_priority.argtypes = [wintypes.HANDLE, ctypes.c_int]
+        set_priority.restype = wintypes.BOOL
+
+        hthread = get_thread()
+        prev_mask = set_affinity(hthread, topo["e_core_mask"])
+        set_priority(hthread, THREAD_PRIORITY_BELOW_NORMAL)
+        return bool(prev_mask)
+    except Exception:
+        return False
+
+
+def _set_process_affinity(handle: int, mask: int) -> None:
+    from ctypes import wintypes
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    set_proc_affinity = kernel32.SetProcessAffinityMask
+    set_proc_affinity.argtypes = [wintypes.HANDLE, ctypes.c_size_t]
+    set_proc_affinity.restype = wintypes.BOOL
+    set_proc_affinity(wintypes.HANDLE(handle), mask)
+
+
+def run_subprocess_ecore(
+    cmd: Union[Sequence[str], str],
+    *,
+    cwd: Optional[str] = None,
+    e_cores_only: bool = True,
+    check: bool = False,
+    text: bool = True,
+) -> subprocess.CompletedProcess:
+    """Runs a subprocess pinned to E-cores at below-normal priority on Windows hybrid CPUs."""
+    creationflags = BELOW_NORMAL_PRIORITY_CLASS if sys.platform == "win32" else 0
+    proc = subprocess.Popen(
+        cmd,
+        cwd=cwd,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=text,
+        creationflags=creationflags,
+    )
+
+    if e_cores_only and sys.platform == "win32":
+        topo = detect_cpu_topology()
+        if topo["hybrid"] and topo["e_core_mask"]:
+            try:
+                _set_process_affinity(int(proc._handle), topo["e_core_mask"])
+            except Exception:
+                pass
+
+    stdout, stderr = proc.communicate()
+    if check and proc.returncode != 0:
+        raise subprocess.CalledProcessError(proc.returncode, cmd, output=stdout, stderr=stderr)
+    return subprocess.CompletedProcess(cmd, proc.returncode, stdout, stderr)
+
+
+def detect_compute_devices() -> Dict[str, Any]:
+    """Returns CPU topology and safely probes OpenVINO NPU / iGPU device availability."""
+    info = dict(detect_cpu_topology())
+    openvino_devices: List[str] = []
+    npu_available = False
+    igpu_available = False
+
+    try:
+        import openvino as ov
+
+        openvino_devices = list(ov.Core().available_devices)
+        npu_available = "NPU" in openvino_devices
+        igpu_available = any(dev == "GPU" or dev.startswith("GPU.") for dev in openvino_devices)
+    except Exception:
+        pass
+
+    info["openvino_devices"] = openvino_devices
+    info["npu_available"] = npu_available
+    info["igpu_available"] = igpu_available
+    return info

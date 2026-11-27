@@ -340,6 +340,35 @@
               </div>
             </div>
 
+            <div class="compute-section">
+              <div class="compute-header">
+                <h3>Hardware Compute &amp; Acceleration</h3>
+                <div class="compute-badges" id="computeStatusBadges"></div>
+              </div>
+
+              <div class="form-row">
+                <div class="form-group">
+                  <label for="cfgComputeMode">Compute Mode (OpenVINO)</label>
+                  <select id="cfgComputeMode" class="select">
+                    <option value="gpu+npu">GPU + NPU (Fastest)</option>
+                    <option value="npu">Intel NPU Only</option>
+                    <option value="gpu">GPU Only</option>
+                  </select>
+                </div>
+              </div>
+
+              <div class="form-toggles">
+                <label class="toggle-row">
+                  <input type="checkbox" id="cfgECoresOnly" />
+                  <span>E-Cores Only (Keep P-Cores Free)</span>
+                </label>
+                <label class="toggle-row">
+                  <input type="checkbox" id="cfgUseNpu" />
+                  <span>Use Intel NPU (OpenVINO)</span>
+                </label>
+              </div>
+            </div>
+
             <div class="form-toggles">
               <label class="toggle-row">
                 <input type="checkbox" id="cfgIncludeCamos" />

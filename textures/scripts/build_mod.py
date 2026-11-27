@@ -18,11 +18,24 @@ import argparse
 import tempfile
 import threading
 import subprocess
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple, Any
 
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
+
+from hw_compute import (
+    detect_cpu_topology,
+    pin_current_thread_ecores,
+    run_subprocess_ecore,
+)
+try:
+    import ov_upscaler
+except ImportError:
+    ov_upscaler = None
+
+_NCNN_LOCK = threading.Lock()
 
 from wot_common import (
     STREAMING_WOTMOD,
@@ -399,11 +412,24 @@ def _resize_rgba_unpremultiplied(im: Image.Image, size: Tuple[int, int]) -> Imag
 
 def _has_realesrgan_model(esr_path: str, model_name: str) -> bool:
     """Returns True if the NCNN .bin (and .param) model files exist beside realesrgan-ncnn-vulkan.exe."""
+    if not esr_path:
+        return False
     models_dir = os.path.join(os.path.dirname(esr_path), "models")
     return (
         os.path.isfile(os.path.join(models_dir, f"{model_name}.bin"))
         and os.path.isfile(os.path.join(models_dir, f"{model_name}.param"))
     )
+
+
+def _has_ai_model(esr_path: str, model_name: str, use_npu: bool = True) -> bool:
+    """Returns True if model_name is available via OpenVINO or NCNN."""
+    if use_npu and ov_upscaler is not None:
+        try:
+            if ov_upscaler.has_openvino_model(model_name):
+                return True
+        except Exception:
+            pass
+    return _has_realesrgan_model(esr_path, model_name)
 
 
 def _run_realesrgan_rgb(
@@ -415,6 +441,7 @@ def _run_realesrgan_rgb(
     work_dir: Optional[str] = None,
     tag: str = "img",
     gpu_id: int = 0,
+    e_cores_only: bool = True,
 ) -> Image.Image:
     """Runs realesrgan-ncnn-vulkan.exe on an RGB image with explicit GPU ID and tile-size fallback."""
     owned_tmp: Optional[tempfile.TemporaryDirectory] = None
@@ -426,7 +453,7 @@ def _run_realesrgan_rgb(
 
     in_png = os.path.join(actual_work_dir, f"{tag}_in.png")
     out_png = os.path.join(actual_work_dir, f"{tag}_out.png")
-    rgb_im.save(in_png, format="PNG")
+    rgb_im.save(in_png, format="PNG", compress_level=1)
 
     tile_candidates = [tile_size]
     for fallback_tile in (128, 64):
@@ -447,9 +474,15 @@ def _run_realesrgan_rgb(
             "-s", str(scale),
             "-t", str(t_sz),
             "-g", str(gpu_id),
+            "-j", "4:2:4",
             "-f", "png",
         ]
-        res = subprocess.run(cmd, cwd=os.path.dirname(esr_path), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        res = run_subprocess_ecore(
+            cmd,
+            cwd=os.path.dirname(esr_path),
+            e_cores_only=e_cores_only,
+            text=True,
+        )
         if res.returncode != 0 or not os.path.isfile(out_png):
             raise RuntimeError(
                 f"Real-ESRGAN failed on {tag} (model={model}, tile={t_sz}, gpu={gpu_id}, exit {res.returncode}): "
@@ -490,16 +523,74 @@ def _run_realesrgan_rgb_tileable(
     work_dir: Optional[str] = None,
     tag: str = "img",
     gpu_id: int = 0,
+    e_cores_only: bool = True,
 ) -> Image.Image:
     """Wrap-pads an RGB tile texture before Real-ESRGAN upscaling and crops margins for seamless UV tiling."""
     if pad_px <= 0:
-        return _run_realesrgan_rgb(rgb_im, esr_path, model, scale, tile_size, work_dir, tag, gpu_id=gpu_id)
+        return _run_realesrgan_rgb(
+            rgb_im, esr_path, model, scale, tile_size, work_dir, tag, gpu_id=gpu_id, e_cores_only=e_cores_only
+        )
     arr = np.asarray(rgb_im.convert("RGB"))
     padded_arr = np.pad(arr, ((pad_px, pad_px), (pad_px, pad_px), (0, 0)), mode="wrap")
     padded_im = Image.fromarray(padded_arr, "RGB")
-    up_padded = _run_realesrgan_rgb(padded_im, esr_path, model, scale, tile_size, work_dir, tag, gpu_id=gpu_id)
+    up_padded = _run_realesrgan_rgb(
+        padded_im, esr_path, model, scale, tile_size, work_dir, tag, gpu_id=gpu_id, e_cores_only=e_cores_only
+    )
     crop_px = pad_px * int(scale)
     return up_padded.crop((crop_px, crop_px, up_padded.width - crop_px, up_padded.height - crop_px))
+
+
+def _upscale_rgb(
+    rgb_im: Image.Image,
+    esr_path: str,
+    model: str,
+    scale: str = "4",
+    tile_size: int = 256,
+    work_dir: Optional[str] = None,
+    tag: str = "img",
+    gpu_id: int = 0,
+    wrap: bool = False,
+    pad_px: int = 16,
+    e_cores_only: bool = True,
+    use_npu: bool = True,
+    compute_mode: str = "gpu+npu",
+) -> Image.Image:
+    """Routes RGB AI upscaling to OpenVINO NPU/iGPU when available, otherwise serializes NCNN calls."""
+    if use_npu and ov_upscaler is not None and ov_upscaler.has_openvino_model(model):
+        return ov_upscaler.upscale_rgb_openvino(
+            rgb_im,
+            model_name=model,
+            compute_mode=compute_mode,
+            tile_size=tile_size,
+            pad=pad_px,
+            wrap=wrap,
+            e_cores_only=e_cores_only,
+        )
+    with _NCNN_LOCK:
+        if wrap:
+            return _run_realesrgan_rgb_tileable(
+                rgb_im,
+                esr_path,
+                model,
+                scale=scale,
+                pad_px=pad_px,
+                tile_size=tile_size,
+                work_dir=work_dir,
+                tag=tag,
+                gpu_id=gpu_id,
+                e_cores_only=e_cores_only,
+            )
+        return _run_realesrgan_rgb(
+            rgb_im,
+            esr_path,
+            model,
+            scale=scale,
+            tile_size=tile_size,
+            work_dir=work_dir,
+            tag=tag,
+            gpu_id=gpu_id,
+            e_cores_only=e_cores_only,
+        )
 
 
 def _extract_pkg_dds_as_rgba(
@@ -510,28 +601,37 @@ def _extract_pkg_dds_as_rgba(
     texconv_path: str,
     work_dir: str,
     base_name: str,
+    pkg_lock: Optional[threading.Lock] = None,
+    e_cores_only: bool = True,
 ) -> Image.Image:
     """Extracts the first matching DDS entry from a .pkg archive and decodes it to an RGBA PIL image."""
     import zipfile
 
-    if pkg_name not in pkg_zips:
-        pkg_full = os.path.join(game_dir, "res", "packages", pkg_name)
-        if not os.path.isfile(pkg_full):
-            raise FileNotFoundError(f"Package not found: {pkg_full}")
-        pkg_zips[pkg_name] = zipfile.ZipFile(pkg_full, "r")
-    zf = pkg_zips[pkg_name]
-    names = set(zf.namelist())
+    def _read_entry() -> bytes:
+        if pkg_name not in pkg_zips:
+            pkg_full = os.path.join(game_dir, "res", "packages", pkg_name)
+            if not os.path.isfile(pkg_full):
+                raise FileNotFoundError(f"Package not found: {pkg_full}")
+            pkg_zips[pkg_name] = zipfile.ZipFile(pkg_full, "r")
+        zf = pkg_zips[pkg_name]
+        names = set(zf.namelist())
+        vanilla_entry = next((cand for cand in entry_candidates if cand in names), None)
+        if vanilla_entry is None:
+            raise FileNotFoundError(f"None of {entry_candidates} found in {pkg_name}")
+        return zf.read(vanilla_entry)
 
-    vanilla_entry = next((cand for cand in entry_candidates if cand in names), None)
-    if vanilla_entry is None:
-        raise FileNotFoundError(f"None of {entry_candidates} found in {pkg_name}")
+    if pkg_lock is not None:
+        with pkg_lock:
+            raw_dds = _read_entry()
+    else:
+        raw_dds = _read_entry()
 
     temp_dds = os.path.join(work_dir, f"{base_name}_vanilla.dds")
     with open(temp_dds, "wb") as f:
-        f.write(zf.read(vanilla_entry))
+        f.write(raw_dds)
 
     cmd = [texconv_path, "-ft", "png", "-y", "-o", work_dir, temp_dds]
-    subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=True)
+    run_subprocess_ecore(cmd, e_cores_only=e_cores_only, check=True)
     temp_png = os.path.join(work_dir, f"{base_name}_vanilla.png")
     with Image.open(temp_png) as f:
         src_im = f.convert("RGBA")
@@ -548,6 +648,7 @@ def _find_custom_override(
     base_name: str,
     texconv_path: str,
     work_dir: str,
+    e_cores_only: bool = True,
 ) -> Optional[Tuple[str, Image.Image]]:
     """Checks src_textures/ for a user-supplied custom override texture."""
     if not src_textures_dir or not os.path.isdir(src_textures_dir):
@@ -566,19 +667,14 @@ def _find_custom_override(
             continue
         ext = Path(fname).suffix.lower()
         if ext == ".dds":
-            cmd = [texconv_path, "-ft", "png", "-y", "-o", work_dir, path]
-            res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-            out_png = os.path.join(work_dir, f"{Path(fname).stem}.png")
-            if res.returncode != 0 or not os.path.isfile(out_png):
-                raise RuntimeError(f"texconv decode failed on custom override {path}: {res.stderr}\n{res.stdout}")
-            try:
+            with tempfile.TemporaryDirectory(dir=work_dir) as tmp_sub:
+                cmd = [texconv_path, "-ft", "png", "-y", "-o", tmp_sub, path]
+                res = run_subprocess_ecore(cmd, e_cores_only=e_cores_only, text=True)
+                out_png = os.path.join(tmp_sub, f"{Path(fname).stem}.png")
+                if res.returncode != 0 or not os.path.isfile(out_png):
+                    raise RuntimeError(f"texconv decode failed on custom override {path}: {res.stderr}\n{res.stdout}")
                 with Image.open(out_png) as opened:
                     im = opened.convert("RGBA")
-            finally:
-                try:
-                    os.remove(out_png)
-                except OSError:
-                    pass
             return path, im
         with Image.open(path) as opened:
             im = opened.convert("RGBA")
@@ -594,16 +690,17 @@ def _texconv_encode(
     work_dir: str,
     tag: str,
     wrap: bool = False,
+    e_cores_only: bool = True,
 ) -> bytes:
     """Encodes a PIL image to DDS via texconv.exe and returns raw payload bytes (excluding 128-byte header)."""
     in_png = os.path.join(work_dir, f"{tag}_tc_in.png")
     out_dds = os.path.join(work_dir, f"{tag}_tc_in.dds")
-    im.save(in_png, format="PNG")
+    im.save(in_png, format="PNG", compress_level=1)
     cmd = [texconv_path, "-f", fourcc, "-m", mips_arg, "-sepalpha"]
     if wrap:
         cmd.append("-wrap")
     cmd.extend(["-y", "-o", work_dir, in_png])
-    res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    res = run_subprocess_ecore(cmd, e_cores_only=e_cores_only, text=True)
     if res.returncode != 0 or not os.path.isfile(out_dds):
         raise RuntimeError(f"texconv failed on {tag}: {res.stderr}\n{res.stdout}")
     with open(out_dds, "rb") as f:
@@ -637,13 +734,20 @@ def get_source_rgba(
     gpu_id: int = 0,
     src_textures_dir: Optional[str] = DEFAULT_SRC_TEXTURES_DIR,
     fourcc: str = "DXT5",
+    e_cores_only: bool = True,
+    use_npu: bool = True,
+    compute_mode: str = "gpu+npu",
+    cpu_workers: int = 0,
+    work_tag: Optional[str] = None,
+    pkg_lock: Optional[threading.Lock] = None,
 ) -> Image.Image:
     """
     Retrieves or generates target RGBA image for texture.
     Checks src_textures/ custom override -> model-keyed cache -> legacy cache (default models) -> upscales from vanilla .pkg.
     """
     base_name = Path(rel_base_no_ext).name
-    override = _find_custom_override(src_textures_dir, base_name, texconv_path, work_dir)
+    tag = work_tag or base_name
+    override = _find_custom_override(src_textures_dir, base_name, texconv_path, work_dir, e_cores_only=e_cores_only)
     if override is not None:
         override_path, im = override
         if im.size != (target_w, target_h):
@@ -687,19 +791,23 @@ def get_source_rgba(
         game_dir=game_dir,
         texconv_path=texconv_path,
         work_dir=work_dir,
-        base_name=base_name,
+        base_name=tag,
+        pkg_lock=pkg_lock,
+        e_cores_only=e_cores_only,
     )
 
     src_w, src_h = src_im.size
+    has_ncnn = bool(esr_path and os.path.isfile(esr_path))
+    has_ov = bool(use_npu and ov_upscaler is not None)
 
-    # 4. Upscaling (Fallback or Real-ESRGAN)
-    if not use_ai or not esr_path or not os.path.isfile(esr_path):
+    # 4. Upscaling (Fallback or AI)
+    if not use_ai or (not has_ncnn and not has_ov):
         print(f"    [LANCZOS] Upscaling {base_name} ({src_w}x{src_h} -> {target_w}x{target_h})...")
         out = _resize_rgba_unpremultiplied(src_im, (target_w, target_h))
         if tex_type == "ANM":
             out = _normalize_dxt5nm(out)
         lanczos_png = os.path.join(cache_dir, f"{base_name}_lanczos_{target_w}x{target_h}.png")
-        out.save(lanczos_png, format="PNG")
+        out.save(lanczos_png, format="PNG", compress_level=1)
         return out
 
     scale_factor = max(target_w // src_w, target_h // src_h)
@@ -712,29 +820,35 @@ def get_source_rgba(
             [src_arr[:, :, 3], src_arr[:, :, 1], np.zeros(src_arr.shape[:2], dtype=np.uint8)],
             axis=2,
         )
-        if _has_realesrgan_model(esr_path, anm_model):
-            up_rgb = _run_realesrgan_rgb(
+        if _has_ai_model(esr_path, anm_model, use_npu=use_npu):
+            up_rgb = _upscale_rgb(
                 Image.fromarray(packed_rgb, "RGB"),
                 esr_path,
                 anm_model,
                 "4",
                 256,
                 work_dir,
-                f"{base_name}_anm",
+                f"{tag}_anm",
                 gpu_id=gpu_id,
+                e_cores_only=e_cores_only,
+                use_npu=use_npu,
+                compute_mode=compute_mode,
             )
         else:
             fb_anm_model = "realesr-animevideov3-x2" if scale_factor == 2 else "realesr-animevideov3"
             s_arg = str(scale_factor if scale_factor in (2, 4) else 4)
-            up_rgb = _run_realesrgan_rgb(
+            up_rgb = _upscale_rgb(
                 Image.fromarray(packed_rgb, "RGB"),
                 esr_path,
                 fb_anm_model,
                 s_arg,
                 256,
                 work_dir,
-                f"{base_name}_anm",
+                f"{tag}_anm",
                 gpu_id=gpu_id,
+                e_cores_only=e_cores_only,
+                use_npu=use_npu,
+                compute_mode=compute_mode,
             )
 
         up_arr = np.asarray(up_rgb)
@@ -748,16 +862,19 @@ def get_source_rgba(
         if r_chan.min() == r_chan.max():
             res_arr[:, :, 0] = r_chan[0, 0]
         else:
-            r_model = "4xLSDIRCompactC3" if _has_realesrgan_model(esr_path, "4xLSDIRCompactC3") else "realesr-animevideov3"
-            up_r = _run_realesrgan_rgb(
+            r_model = "4xLSDIRCompactC3" if _has_ai_model(esr_path, "4xLSDIRCompactC3", use_npu=use_npu) else "realesr-animevideov3"
+            up_r = _upscale_rgb(
                 Image.fromarray(r_chan).convert("RGB"),
                 esr_path,
                 r_model,
                 "4",
                 256,
                 work_dir,
-                f"{base_name}_r",
+                f"{tag}_r",
                 gpu_id=gpu_id,
+                e_cores_only=e_cores_only,
+                use_npu=use_npu,
+                compute_mode=compute_mode,
             )
             if up_r.size != (up_arr.shape[1], up_arr.shape[0]):
                 up_r = up_r.resize((up_arr.shape[1], up_arr.shape[0]), Image.Resampling.LANCZOS)
@@ -769,32 +886,38 @@ def get_source_rgba(
         im = _normalize_dxt5nm(out)
     else:
         # AM Albedo / Metallicity
-        selected_am_model = am_model if _has_realesrgan_model(esr_path, am_model) else "realesrgan-x4plus"
-        out_rgb = _run_realesrgan_rgb(
+        selected_am_model = am_model if _has_ai_model(esr_path, am_model, use_npu=use_npu) else "realesrgan-x4plus"
+        out_rgb = _upscale_rgb(
             src_im.convert("RGB"),
             esr_path,
             selected_am_model,
             "4",
             256,
             work_dir,
-            f"{base_name}_rgb",
+            f"{tag}_rgb",
             gpu_id=gpu_id,
+            e_cores_only=e_cores_only,
+            use_npu=use_npu,
+            compute_mode=compute_mode,
         )
 
         # Preserve alpha channel if present (skip AI alpha pass for DXT1)
         src_alpha = np.asarray(src_im)[:, :, 3]
         if fourcc == "DXT5" and src_alpha.min() < 250:
-            a_model = "4xLSDIRCompactC3" if _has_realesrgan_model(esr_path, "4xLSDIRCompactC3") else "realesr-animevideov3"
+            a_model = "4xLSDIRCompactC3" if _has_ai_model(esr_path, "4xLSDIRCompactC3", use_npu=use_npu) else "realesr-animevideov3"
             a_im = Image.fromarray(src_alpha).convert("RGB")
-            up_a = _run_realesrgan_rgb(
+            up_a = _upscale_rgb(
                 a_im,
                 esr_path,
                 a_model,
                 "4",
                 256,
                 work_dir,
-                f"{base_name}_a",
+                f"{tag}_a",
                 gpu_id=gpu_id,
+                e_cores_only=e_cores_only,
+                use_npu=use_npu,
+                compute_mode=compute_mode,
             )
             if up_a.size != out_rgb.size:
                 up_a = up_a.resize(out_rgb.size, Image.Resampling.LANCZOS)
@@ -809,7 +932,7 @@ def get_source_rgba(
             out_rgba = _resize_rgba_unpremultiplied(out_rgba, (target_w, target_h))
         im = out_rgba
 
-    im.save(cached_png, format="PNG")
+    im.save(cached_png, format="PNG", compress_level=1)
     return im
 
 
@@ -830,10 +953,17 @@ def get_camo_rgba(
     am_model: str = "ultrasharp-4x",
     gpu_id: int = 0,
     src_textures_dir: Optional[str] = DEFAULT_SRC_TEXTURES_DIR,
+    e_cores_only: bool = True,
+    use_npu: bool = True,
+    compute_mode: str = "gpu+npu",
+    cpu_workers: int = 0,
+    work_tag: Optional[str] = None,
+    pkg_lock: Optional[threading.Lock] = None,
 ) -> Image.Image:
     """Retrieves custom override, cached 4K/2K PNG, or extracts and seamlessly wrap-upscales a vanilla camouflage DDS."""
     base_name = Path(vfs_rel_dds).stem
-    override = _find_custom_override(src_textures_dir, base_name, texconv_path, work_dir)
+    tag = work_tag or base_name
+    override = _find_custom_override(src_textures_dir, base_name, texconv_path, work_dir, e_cores_only=e_cores_only)
     if override is not None:
         override_path, im = override
         if im.size != (target_w, target_h):
@@ -843,7 +973,7 @@ def get_camo_rgba(
 
     mask_model = (
         "4xLSDIRCompactC3"
-        if (esr_path and _has_realesrgan_model(esr_path, "4xLSDIRCompactC3"))
+        if _has_ai_model(esr_path, "4xLSDIRCompactC3", use_npu=use_npu)
         else "realesr-animevideov3"
     )
     if not use_ai:
@@ -875,15 +1005,19 @@ def get_camo_rgba(
         game_dir=game_dir,
         texconv_path=texconv_path,
         work_dir=work_dir,
-        base_name=base_name,
+        base_name=tag,
+        pkg_lock=pkg_lock,
+        e_cores_only=e_cores_only,
     )
     src_w, src_h = src_im.size
+    has_ncnn = bool(esr_path and os.path.isfile(esr_path))
+    has_ov = bool(use_npu and ov_upscaler is not None)
 
-    if not use_ai or not esr_path or not os.path.isfile(esr_path):
+    if not use_ai or (not has_ncnn and not has_ov):
         print(f"    [LANCZOS] Upscaling camo {base_name} ({src_w}x{src_h} -> {target_w}x{target_h})...")
         im = _resize_rgba_unpremultiplied(src_im, (target_w, target_h))
         lanczos_png = os.path.join(cache_dir, f"{base_name}_lanczos_{target_w}x{target_h}.png")
-        im.save(lanczos_png, format="PNG")
+        im.save(lanczos_png, format="PNG", compress_level=1)
         return im
 
     print(f"    [AI UPSCALE CAMO] {base_name} ({src_w}x{src_h} -> {target_w}x{target_h}, type={tex_type})...")
@@ -896,49 +1030,61 @@ def get_camo_rgba(
             if ch.min() == ch.max():
                 res_arr[:, :, ch_idx] = ch[0, 0]
             else:
-                up_ch = _run_realesrgan_rgb_tileable(
+                up_ch = _upscale_rgb(
                     Image.fromarray(ch).convert("RGB"),
                     esr_path,
                     mask_model,
                     "4",
-                    pad_px=16,
                     tile_size=256,
                     work_dir=work_dir,
-                    tag=f"{base_name}_c{ch_idx}",
+                    tag=f"{tag}_c{ch_idx}",
                     gpu_id=gpu_id,
+                    wrap=True,
+                    pad_px=16,
+                    e_cores_only=e_cores_only,
+                    use_npu=use_npu,
+                    compute_mode=compute_mode,
                 )
                 if up_ch.size != (target_w, target_h):
                     up_ch = up_ch.resize((target_w, target_h), Image.Resampling.LANCZOS)
                 res_arr[:, :, ch_idx] = np.asarray(up_ch)[:, :, 0]
         im = Image.fromarray(res_arr, "RGBA")
     else:
-        selected_am_model = am_model if _has_realesrgan_model(esr_path, am_model) else "realesrgan-x4plus"
-        out_rgb = _run_realesrgan_rgb_tileable(
+        selected_am_model = am_model if _has_ai_model(esr_path, am_model, use_npu=use_npu) else "realesrgan-x4plus"
+        out_rgb = _upscale_rgb(
             src_im.convert("RGB"),
             esr_path,
             selected_am_model,
             "4",
-            pad_px=16,
             tile_size=256,
             work_dir=work_dir,
-            tag=f"{base_name}_rgb",
+            tag=f"{tag}_rgb",
             gpu_id=gpu_id,
+            wrap=True,
+            pad_px=16,
+            e_cores_only=e_cores_only,
+            use_npu=use_npu,
+            compute_mode=compute_mode,
         )
         src_alpha = np.asarray(src_im)[:, :, 3]
         if src_alpha.min() == src_alpha.max():
             alpha_im = Image.new("L", out_rgb.size, int(src_alpha[0, 0]))
             out_rgba = Image.merge("RGBA", (*out_rgb.split(), alpha_im))
         elif src_alpha.min() < 250:
-            up_a = _run_realesrgan_rgb_tileable(
+            up_a = _upscale_rgb(
                 Image.fromarray(src_alpha).convert("RGB"),
                 esr_path,
                 mask_model,
                 "4",
-                pad_px=16,
                 tile_size=256,
                 work_dir=work_dir,
-                tag=f"{base_name}_a",
+                tag=f"{tag}_a",
                 gpu_id=gpu_id,
+                wrap=True,
+                pad_px=16,
+                e_cores_only=e_cores_only,
+                use_npu=use_npu,
+                compute_mode=compute_mode,
             )
             if up_a.size != out_rgb.size:
                 up_a = up_a.resize(out_rgb.size, Image.Resampling.LANCZOS)
@@ -950,12 +1096,22 @@ def get_camo_rgba(
             out_rgba = _resize_rgba_unpremultiplied(out_rgba, (target_w, target_h))
         im = out_rgba
 
-    im.save(cached_png, format="PNG")
+    im.save(cached_png, format="PNG", compress_level=1)
     return im
 
 # ==============================================================================
 # Texture WOTMOD Builder
 # ==============================================================================
+
+def _resolve_worker_count(cpu_workers: int, e_cores_only: bool, item_count: int) -> int:
+    if item_count <= 1:
+        return 1
+    if cpu_workers and cpu_workers > 0:
+        return max(1, min(cpu_workers, item_count))
+    topo = detect_cpu_topology()
+    workers = topo["recommended_workers"] if e_cores_only else max(2, min(16, topo["total_cores"]))
+    return max(1, min(workers, item_count))
+
 
 def build_texture_wotmod(
     tank_key: str,
@@ -974,6 +1130,10 @@ def build_texture_wotmod(
     tank_spec: Optional[Dict[str, Any]] = None,
     progress_cb: Optional[Callable[[Dict[str, Any]], None]] = None,
     cancel_event: Optional[threading.Event] = None,
+    e_cores_only: bool = True,
+    use_npu: bool = True,
+    compute_mode: str = "gpu+npu",
+    cpu_workers: int = 0,
 ) -> str:
     """Builds the 4K texture .wotmod for a tank key or dynamic tank_spec."""
     import zipfile
@@ -989,100 +1149,135 @@ def build_texture_wotmod(
     nation = spec["nation"]
     vehicle_dir = spec["vehicle_dir"]
     textures = spec["textures"]
+    workers = _resolve_worker_count(cpu_workers, e_cores_only, len(textures))
 
     print(
         f"\n[BUILD] Generating {out_path} ({tank_key}, {len(textures)} pairs, "
-        f"mark={mark_badges}, use_ai={use_ai}, am={am_model}, anm={anm_model}, gpu={gpu_id})..."
+        f"mark={mark_badges}, use_ai={use_ai}, am={am_model}, anm={anm_model}, "
+        f"gpu={gpu_id}, workers={workers}, e_cores_only={e_cores_only}, compute={compute_mode})..."
     )
     os.makedirs(cache_dir, exist_ok=True)
     os.makedirs(out_dir, exist_ok=True)
 
     entries: Dict[str, bytes] = {}
     pkg_zips: Dict[str, zipfile.ZipFile] = {}
+    pkg_lock = threading.Lock()
+    progress_lock = threading.Lock()
+    completed_count = 0
 
+    def _process_one(idx: int, item: Tuple[Any, ...], work_dir: str) -> Tuple[int, str, bytes, str, bytes]:
+        nonlocal completed_count
+        _check_cancel(cancel_event)
+        pin_current_thread_ecores(e_cores_only)
+        rel_base_no_ext, pkg_name, _vw, _vh, target_w, target_h, fourcc, tex_type = item
+        base_name = Path(rel_base_no_ext).name
+        work_tag = f"{idx:03d}_{base_name}"
+        print(f"  [{idx:02d}/{len(textures):02d}] Processing {rel_base_no_ext} ({target_w}x{target_h}, {fourcc})...")
+
+        im = get_source_rgba(
+            rel_base_no_ext=rel_base_no_ext,
+            pkg_name=pkg_name,
+            nation=nation,
+            vehicle_dir=vehicle_dir,
+            target_w=target_w,
+            target_h=target_h,
+            tex_type=tex_type,
+            cache_dir=cache_dir,
+            game_dir=game_dir,
+            pkg_zips=pkg_zips,
+            texconv_path=texconv_path,
+            esr_path=esr_path,
+            use_ai=use_ai,
+            rebuild_cache=rebuild_cache,
+            work_dir=work_dir,
+            am_model=am_model,
+            anm_model=anm_model,
+            gpu_id=gpu_id,
+            src_textures_dir=src_textures_dir,
+            fourcc=fourcc,
+            e_cores_only=e_cores_only,
+            use_npu=use_npu,
+            compute_mode=compute_mode,
+            cpu_workers=cpu_workers,
+            work_tag=work_tag,
+            pkg_lock=pkg_lock,
+        )
+
+        _check_cancel(cancel_event)
+        total_mips = int(math.log2(max(target_w, target_h))) + 1
+        mip_sizes = [calc_dxt_mip_size(max(1, target_w >> i), max(1, target_h >> i), fourcc) for i in range(total_mips)]
+
+        if mark_badges and tex_type == "AM" and total_mips >= 4:
+            im_m0 = stamp_mip_badges(im, base_name, 0)
+            m0_payload = _texconv_encode(im_m0, fourcc, "1", texconv_path, work_dir, f"{work_tag}_m0", e_cores_only=e_cores_only)
+
+            im_m1 = stamp_mip_badges(_resize_rgba_unpremultiplied(im, (max(1, target_w // 2), max(1, target_h // 2))), base_name, 1)
+            m1_payload = _texconv_encode(im_m1, fourcc, "1", texconv_path, work_dir, f"{work_tag}_m1", e_cores_only=e_cores_only)
+
+            im_m2 = stamp_mip_badges(_resize_rgba_unpremultiplied(im, (max(1, target_w // 4), max(1, target_h // 4))), base_name, 2)
+            m2_payload = _texconv_encode(im_m2, fourcc, "1", texconv_path, work_dir, f"{work_tag}_m2", e_cores_only=e_cores_only)
+
+            im_m3 = stamp_mip_badges(_resize_rgba_unpremultiplied(im, (max(1, target_w // 8), max(1, target_h // 8))), base_name, 3)
+            m3_tail = _texconv_encode(im_m3, fourcc, "0", texconv_path, work_dir, f"{work_tag}_m3", e_cores_only=e_cores_only)
+
+            mip0_payload = m0_payload
+            sd_payload = m1_payload + m2_payload + m3_tail
+        else:
+            full_payload = _texconv_encode(im, fourcc, "0", texconv_path, work_dir, work_tag, e_cores_only=e_cores_only)
+            mip0_payload = full_payload[: mip_sizes[0]]
+            sd_payload = full_payload[mip_sizes[0] :]
+
+        hd_hdr = build_dds_header(target_w, target_h, 1, fourcc, pitch_or_linear=mip_sizes[0], is_hd=True)
+        vfs_hd = f"res/vehicles/{nation}/{vehicle_dir}/{rel_base_no_ext}_hd.dds"
+
+        sd_w = max(1, target_w // 2)
+        sd_h = max(1, target_h // 2)
+        sd_hdr = build_dds_header(sd_w, sd_h, total_mips - 1, fourcc, pitch_or_linear=mip_sizes[1], is_hd=False)
+        vfs_sd = f"res/vehicles/{nation}/{vehicle_dir}/{rel_base_no_ext}.dds"
+
+        with progress_lock:
+            completed_count += 1
+            _emit_progress(
+                progress_cb,
+                {
+                    "phase": "texture",
+                    "tank": tank_key,
+                    "current": completed_count,
+                    "total": len(textures),
+                    "message": f"{tank_key}: {base_name} ({target_w}x{target_h})",
+                },
+            )
+        return idx, vfs_hd, hd_hdr + mip0_payload, vfs_sd, sd_hdr + sd_payload
+
+    ordered_results: List[Optional[Tuple[str, bytes, str, bytes]]] = [None] * len(textures)
     try:
         with tempfile.TemporaryDirectory() as work_dir:
-            for idx, (rel_base_no_ext, pkg_name, vanilla_w, vanilla_h, target_w, target_h, fourcc, tex_type) in enumerate(textures, start=1):
-                _check_cancel(cancel_event)
-                base_name = Path(rel_base_no_ext).name
-                _emit_progress(
-                    progress_cb,
-                    {
-                        "phase": "texture",
-                        "tank": tank_key,
-                        "current": idx,
-                        "total": len(textures),
-                        "message": f"{tank_key}: {base_name} ({target_w}x{target_h})",
-                    },
-                )
-                print(f"  [{idx:02d}/{len(textures):02d}] Processing {rel_base_no_ext} ({target_w}x{target_h}, {fourcc})...")
-
-                im = get_source_rgba(
-                    rel_base_no_ext=rel_base_no_ext,
-                    pkg_name=pkg_name,
-                    nation=nation,
-                    vehicle_dir=vehicle_dir,
-                    target_w=target_w,
-                    target_h=target_h,
-                    tex_type=tex_type,
-                    cache_dir=cache_dir,
-                    game_dir=game_dir,
-                    pkg_zips=pkg_zips,
-                    texconv_path=texconv_path,
-                    esr_path=esr_path,
-                    use_ai=use_ai,
-                    rebuild_cache=rebuild_cache,
-                    work_dir=work_dir,
-                    am_model=am_model,
-                    anm_model=anm_model,
-                    gpu_id=gpu_id,
-                    src_textures_dir=src_textures_dir,
-                    fourcc=fourcc,
-                )
-
-                # Mip calculations
-                total_mips = int(math.log2(max(target_w, target_h))) + 1
-                mip_sizes = [calc_dxt_mip_size(max(1, target_w >> i), max(1, target_h >> i), fourcc) for i in range(total_mips)]
-
-                # Encode DDS payloads
-                if mark_badges and tex_type == "AM" and total_mips >= 4:
-                    im_m0 = stamp_mip_badges(im, base_name, 0)
-                    m0_payload = _texconv_encode(im_m0, fourcc, "1", texconv_path, work_dir, f"{base_name}_m0")
-
-                    im_m1 = stamp_mip_badges(_resize_rgba_unpremultiplied(im, (max(1, target_w // 2), max(1, target_h // 2))), base_name, 1)
-                    m1_payload = _texconv_encode(im_m1, fourcc, "1", texconv_path, work_dir, f"{base_name}_m1")
-
-                    im_m2 = stamp_mip_badges(_resize_rgba_unpremultiplied(im, (max(1, target_w // 4), max(1, target_h // 4))), base_name, 2)
-                    m2_payload = _texconv_encode(im_m2, fourcc, "1", texconv_path, work_dir, f"{base_name}_m2")
-
-                    im_m3 = stamp_mip_badges(_resize_rgba_unpremultiplied(im, (max(1, target_w // 8), max(1, target_h // 8))), base_name, 3)
-                    m3_tail = _texconv_encode(im_m3, fourcc, "0", texconv_path, work_dir, f"{base_name}_m3")
-
-                    mip0_payload = m0_payload
-                    sd_payload = m1_payload + m2_payload + m3_tail
-                else:
-                    full_payload = _texconv_encode(im, fourcc, "0", texconv_path, work_dir, base_name)
-                    mip0_payload = full_payload[: mip_sizes[0]]
-                    sd_payload = full_payload[mip_sizes[0] :]
-
-                # Build HD (.dds, mip 0 only, mipMapCount=1)
-                hd_hdr = build_dds_header(target_w, target_h, 1, fourcc, pitch_or_linear=mip_sizes[0], is_hd=True)
-                vfs_hd = f"res/vehicles/{nation}/{vehicle_dir}/{rel_base_no_ext}_hd.dds"
-                entries[vfs_hd] = hd_hdr + mip0_payload
-
-                # Build SD (.dds, mips 1..N downscaled 2x, full mip chain down to 1x1)
-                sd_w = max(1, target_w // 2)
-                sd_h = max(1, target_h // 2)
-                sd_hdr = build_dds_header(sd_w, sd_h, total_mips - 1, fourcc, pitch_or_linear=mip_sizes[1], is_hd=False)
-                vfs_sd = f"res/vehicles/{nation}/{vehicle_dir}/{rel_base_no_ext}.dds"
-                entries[vfs_sd] = sd_hdr + sd_payload
-
+            with ThreadPoolExecutor(max_workers=workers) as executor:
+                futures = {
+                    executor.submit(_process_one, idx, item, work_dir): idx - 1
+                    for idx, item in enumerate(textures, start=1)
+                }
+                for fut in as_completed(futures):
+                    pos = futures[fut]
+                    try:
+                        _idx, vfs_hd, hd_bytes, vfs_sd, sd_bytes = fut.result()
+                    except BuildCancelled:
+                        for pending in futures:
+                            pending.cancel()
+                        raise
+                    ordered_results[pos] = (vfs_hd, hd_bytes, vfs_sd, sd_bytes)
     finally:
         for zf in pkg_zips.values():
             try:
                 zf.close()
             except Exception:
                 pass
+
+    for res in ordered_results:
+        if res is not None:
+            vfs_hd, hd_bytes, vfs_sd, sd_bytes = res
+            entries[vfs_hd] = hd_bytes
+            entries[vfs_sd] = sd_bytes
 
     sz = write_wotmod_stored(
         out_path,
@@ -1112,68 +1307,111 @@ def build_camos_wotmod(
     camo_specs: Optional[List[Tuple[str, str, int, int, int, int, str, str]]] = None,
     progress_cb: Optional[Callable[[Dict[str, Any]], None]] = None,
     cancel_event: Optional[threading.Event] = None,
+    e_cores_only: bool = True,
+    use_npu: bool = True,
+    compute_mode: str = "gpu+npu",
+    cpu_workers: int = 0,
 ) -> str:
     """Builds camos_4k.wotmod containing seamless, unsplit, full-mip camouflage DDS textures."""
     import zipfile
 
     camos = camo_specs if camo_specs is not None else resolve_camo_specs(game_dir)
     out_path = os.path.join(out_dir, CAMOS_WOTMOD)
+    workers = _resolve_worker_count(cpu_workers, e_cores_only, len(camos))
     print(
         f"\n[BUILD] Generating {out_path} ({len(camos)} camos, "
-        f"use_ai={use_ai}, am={am_model}, gpu={gpu_id})..."
+        f"use_ai={use_ai}, am={am_model}, gpu={gpu_id}, workers={workers}, "
+        f"e_cores_only={e_cores_only}, compute={compute_mode})..."
     )
     os.makedirs(cache_dir, exist_ok=True)
     os.makedirs(out_dir, exist_ok=True)
 
     entries: Dict[str, bytes] = {}
     pkg_zips: Dict[str, zipfile.ZipFile] = {}
+    pkg_lock = threading.Lock()
+    progress_lock = threading.Lock()
+    completed_count = 0
 
+    def _process_camo(idx: int, item: Tuple[str, str, int, int, int, int, str, str], work_dir: str) -> Tuple[str, bytes]:
+        nonlocal completed_count
+        _check_cancel(cancel_event)
+        pin_current_thread_ecores(e_cores_only)
+        vfs_rel_dds, pkg_name, _vw, _vh, target_w, target_h, fourcc, tex_type = item
+        base_name = Path(vfs_rel_dds).stem
+        work_tag = f"{idx:03d}_{base_name}"
+        print(f"  [{idx:02d}/{len(camos):02d}] Processing {vfs_rel_dds} ({target_w}x{target_h}, {fourcc}, {tex_type})...")
+
+        im = get_camo_rgba(
+            vfs_rel_dds=vfs_rel_dds,
+            pkg_name=pkg_name,
+            target_w=target_w,
+            target_h=target_h,
+            tex_type=tex_type,
+            cache_dir=cache_dir,
+            game_dir=game_dir,
+            pkg_zips=pkg_zips,
+            texconv_path=texconv_path,
+            esr_path=esr_path,
+            use_ai=use_ai,
+            rebuild_cache=rebuild_cache,
+            work_dir=work_dir,
+            am_model=am_model,
+            gpu_id=gpu_id,
+            src_textures_dir=src_textures_dir,
+            e_cores_only=e_cores_only,
+            use_npu=use_npu,
+            compute_mode=compute_mode,
+            cpu_workers=cpu_workers,
+            work_tag=work_tag,
+            pkg_lock=pkg_lock,
+        )
+
+        _check_cancel(cancel_event)
+        total_mips = int(math.log2(max(target_w, target_h))) + 1
+        mip0_size = calc_dxt_mip_size(target_w, target_h, fourcc)
+        full_payload = _texconv_encode(im, fourcc, "0", texconv_path, work_dir, work_tag, wrap=True, e_cores_only=e_cores_only)
+        hdr = build_dds_header(target_w, target_h, total_mips, fourcc, pitch_or_linear=mip0_size, is_hd=False)
+
+        with progress_lock:
+            completed_count += 1
+            _emit_progress(
+                progress_cb,
+                {
+                    "phase": "camos",
+                    "current": completed_count,
+                    "total": len(camos),
+                    "message": f"camo: {base_name} ({target_w}x{target_h})",
+                },
+            )
+        return f"res/{vfs_rel_dds}", hdr + full_payload
+
+    ordered_results: List[Optional[Tuple[str, bytes]]] = [None] * len(camos)
     try:
         with tempfile.TemporaryDirectory() as work_dir:
-            for idx, (vfs_rel_dds, pkg_name, _vw, _vh, target_w, target_h, fourcc, tex_type) in enumerate(camos, start=1):
-                _check_cancel(cancel_event)
-                base_name = Path(vfs_rel_dds).stem
-                _emit_progress(
-                    progress_cb,
-                    {
-                        "phase": "camos",
-                        "current": idx,
-                        "total": len(camos),
-                        "message": f"camo: {base_name} ({target_w}x{target_h})",
-                    },
-                )
-                print(f"  [{idx:02d}/{len(camos):02d}] Processing {vfs_rel_dds} ({target_w}x{target_h}, {fourcc}, {tex_type})...")
-
-                im = get_camo_rgba(
-                    vfs_rel_dds=vfs_rel_dds,
-                    pkg_name=pkg_name,
-                    target_w=target_w,
-                    target_h=target_h,
-                    tex_type=tex_type,
-                    cache_dir=cache_dir,
-                    game_dir=game_dir,
-                    pkg_zips=pkg_zips,
-                    texconv_path=texconv_path,
-                    esr_path=esr_path,
-                    use_ai=use_ai,
-                    rebuild_cache=rebuild_cache,
-                    work_dir=work_dir,
-                    am_model=am_model,
-                    gpu_id=gpu_id,
-                    src_textures_dir=src_textures_dir,
-                )
-
-                total_mips = int(math.log2(max(target_w, target_h))) + 1
-                mip0_size = calc_dxt_mip_size(target_w, target_h, fourcc)
-                full_payload = _texconv_encode(im, fourcc, "0", texconv_path, work_dir, base_name, wrap=True)
-                hdr = build_dds_header(target_w, target_h, total_mips, fourcc, pitch_or_linear=mip0_size, is_hd=False)
-                entries[f"res/{vfs_rel_dds}"] = hdr + full_payload
+            with ThreadPoolExecutor(max_workers=workers) as executor:
+                futures = {
+                    executor.submit(_process_camo, idx, item, work_dir): idx - 1
+                    for idx, item in enumerate(camos, start=1)
+                }
+                for fut in as_completed(futures):
+                    pos = futures[fut]
+                    try:
+                        vfs_path, dds_bytes = fut.result()
+                    except BuildCancelled:
+                        for pending in futures:
+                            pending.cancel()
+                        raise
+                    ordered_results[pos] = (vfs_path, dds_bytes)
     finally:
         for zf in pkg_zips.values():
             try:
                 zf.close()
             except Exception:
                 pass
+
+    for res in ordered_results:
+        if res is not None:
+            entries[res[0]] = res[1]
 
     sz = write_wotmod_stored(
         out_path,
@@ -1376,6 +1614,15 @@ def main():
     parser.add_argument("--game-dir", default=None, help="World of Tanks game installation directory")
     parser.add_argument("--out-dir", default=DEFAULT_OUT_DIR, help="Directory to save generated .wotmod files")
     parser.add_argument("--no-sync", action="store_true", help="Do not copy output wotmods to game client directory")
+    parser.add_argument("--all-cores", action="store_true", help="Use all CPU cores instead of pinning workers to E-cores")
+    parser.add_argument("--no-npu", action="store_true", help="Disable OpenVINO NPU/iGPU upscaling and use NCNN Vulkan")
+    parser.add_argument(
+        "--compute-mode",
+        choices=["gpu+npu", "npu", "gpu"],
+        default="gpu+npu",
+        help="OpenVINO compute target for AI upscaling (default: gpu+npu)",
+    )
+    parser.add_argument("--workers", type=int, default=0, help="Number of CPU worker threads (0 = auto)")
     parser.add_argument(
         "--profile",
         choices=["enthusiast", "midrange"],
@@ -1383,6 +1630,11 @@ def main():
         help="VRAM streaming budget profile (default: from config or enthusiast)",
     )
     args = parser.parse_args()
+
+    e_cores_only = not args.all_cores
+    use_npu = not args.no_npu
+    compute_mode = args.compute_mode
+    cpu_workers = max(0, args.workers)
 
     if not (args.all or args.streaming or args.textures or args.patch_sync):
         parser.print_help()
@@ -1461,6 +1713,10 @@ def main():
                 anm_model=anm_model,
                 gpu_id=gpu_id,
                 tank_spec=spec,
+                e_cores_only=e_cores_only,
+                use_npu=use_npu,
+                compute_mode=compute_mode,
+                cpu_workers=cpu_workers,
             )
             _sync_wotmod(t_out, spec["wotmod"], args.out_dir, args.no_sync, mods_dir=mods_dir)
 
@@ -1472,6 +1728,10 @@ def main():
                 rebuild_cache=args.rebuild_cache,
                 am_model=am_model,
                 gpu_id=gpu_id,
+                e_cores_only=e_cores_only,
+                use_npu=use_npu,
+                compute_mode=compute_mode,
+                cpu_workers=cpu_workers,
             )
             _sync_wotmod(c_out, CAMOS_WOTMOD, args.out_dir, args.no_sync, mods_dir=mods_dir)
 
