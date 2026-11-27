@@ -69,7 +69,8 @@ class TestUnifiedCore(unittest.TestCase):
 
                 # Verify engine_config.xml & streaming_config.xml
                 eng = wot_common.decode_packed_xml(zf.read("res/engine_config.xml"))
-                self.assertEqual(eng.find_value("renderer/StreamedTexturePrecache/Mode"), "OFF")
+                expected_precache = "AUTO" if cfg["shadows"].get("frame_pacing", False) else "OFF"
+                self.assertEqual(eng.find_value("renderer/StreamedTexturePrecache/Mode"), expected_precache)
                 self.assertEqual(eng.find_value("renderer/maxDetailDistance"), 150)
 
                 strm = wot_common.decode_packed_xml(zf.read("res/streaming_config.xml"))

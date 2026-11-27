@@ -489,6 +489,9 @@ def make_handler(config_path: str, job_mgr: JobManager):
                     anm_model = cfg.get("anm_model", "4x-Normal-RG0-DXT5nm")
                     gpu_id = int(cfg.get("gpu_id", 0))
                     include_camos = bool(cfg.get("include_camos", True))
+                    e_cores_only = bool(cfg.get("e_cores_only", True))
+                    use_npu = bool(cfg.get("use_npu", True))
+                    compute_mode = str(cfg.get("compute_mode", "gpu+npu"))
 
                     if target in ("all", "core"):
                         res = build_unified_core_wotmod(game_dir, cfg, out_dir=DEFAULT_OUT_DIR, progress_cb=progress_cb)
@@ -502,6 +505,7 @@ def make_handler(config_path: str, job_mgr: JobManager):
                                 use_ai=True, mark_badges=mark, rebuild_cache=False,
                                 am_model=am_model, anm_model=anm_model, gpu_id=gpu_id,
                                 tank_spec=spec, progress_cb=progress_cb, cancel_event=cancel_event,
+                                e_cores_only=e_cores_only, use_npu=use_npu, compute_mode=compute_mode,
                             )
                             if mods_dir and os.path.isdir(mods_dir):
                                 _sync_wotmod(t_out, spec["wotmod"], DEFAULT_OUT_DIR, False, mods_dir)
@@ -510,6 +514,7 @@ def make_handler(config_path: str, job_mgr: JobManager):
                                 game_dir=game_dir, out_dir=DEFAULT_OUT_DIR,
                                 use_ai=True, rebuild_cache=False, am_model=am_model, gpu_id=gpu_id,
                                 progress_cb=progress_cb, cancel_event=cancel_event,
+                                e_cores_only=e_cores_only, use_npu=use_npu, compute_mode=compute_mode,
                             )
                             if mods_dir and os.path.isdir(mods_dir):
                                 _sync_wotmod(c_out, CAMOS_WOTMOD, DEFAULT_OUT_DIR, False, mods_dir)
@@ -518,6 +523,7 @@ def make_handler(config_path: str, job_mgr: JobManager):
                             game_dir=game_dir, out_dir=DEFAULT_OUT_DIR,
                             use_ai=True, rebuild_cache=False, am_model=am_model, gpu_id=gpu_id,
                             progress_cb=progress_cb, cancel_event=cancel_event,
+                            e_cores_only=e_cores_only, use_npu=use_npu, compute_mode=compute_mode,
                         )
                         if mods_dir and os.path.isdir(mods_dir):
                             _sync_wotmod(c_out, CAMOS_WOTMOD, DEFAULT_OUT_DIR, False, mods_dir)
@@ -530,6 +536,7 @@ def make_handler(config_path: str, job_mgr: JobManager):
                             use_ai=True, mark_badges=mark, rebuild_cache=False,
                             am_model=am_model, anm_model=anm_model, gpu_id=gpu_id,
                             tank_spec=spec, progress_cb=progress_cb, cancel_event=cancel_event,
+                            e_cores_only=e_cores_only, use_npu=use_npu, compute_mode=compute_mode,
                         )
                         if mods_dir and os.path.isdir(mods_dir):
                             _sync_wotmod(t_out, spec["wotmod"], DEFAULT_OUT_DIR, False, mods_dir)

@@ -289,6 +289,9 @@ def default_config(game_dir: Optional[str] = None) -> Dict[str, Any]:
         "am_model": "ultrasharp-4x",
         "anm_model": "4x-Normal-RG0-DXT5nm",
         "gpu_id": 0,
+        "e_cores_only": True,
+        "use_npu": True,
+        "compute_mode": "gpu+npu",
         "include_camos": True,
         "mark_badges": False,
         "tanks": [
@@ -411,18 +414,27 @@ def get_tank_spec_dict(tank_entry: Dict[str, Any], game_dir: str) -> Dict[str, A
 
 
 def list_installed_models(esr_path: str) -> List[str]:
-    """List sorted model basenames that have both .bin and .param in models/ beside esr_path."""
-    if not esr_path:
-        return []
-    models_dir = os.path.join(os.path.dirname(os.path.abspath(esr_path)), "models")
-    if not os.path.isdir(models_dir):
-        return []
+    """List sorted model basenames from NCNN models/ and OpenVINO IR models."""
+    models: set[str] = set()
+    if esr_path:
+        models_dir = os.path.join(os.path.dirname(os.path.abspath(esr_path)), "models")
+        if os.path.isdir(models_dir):
+            bins = set()
+            params = set()
+            for name in os.listdir(models_dir):
+                if name.endswith(".bin"):
+                    bins.add(name[:-4])
+                elif name.endswith(".param"):
+                    params.add(name[:-6])
+            models |= (bins & params)
 
-    bins = set()
-    params = set()
-    for name in os.listdir(models_dir):
-        if name.endswith(".bin"):
-            bins.add(name[:-4])
-        elif name.endswith(".param"):
-            params.add(name[:-6])
-    return sorted(bins & params)
+    try:
+        try:
+            from . import ov_upscaler
+        except ImportError:
+            import ov_upscaler
+        models |= set(ov_upscaler.list_openvino_models())
+    except ImportError:
+        pass
+
+    return sorted(models)

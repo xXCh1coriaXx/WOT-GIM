@@ -21,6 +21,8 @@ if SCRIPTS_DIR not in sys.path:
 import wot_common  # noqa: E402
 import wot_discovery  # noqa: E402
 import build_mod  # noqa: E402
+import hw_compute  # noqa: E402
+import ov_upscaler  # noqa: E402
 import web_gui  # noqa: E402
 
 
@@ -89,7 +91,7 @@ class TestBuildMod(unittest.TestCase):
                     df.write(b"DDS " + b"\x00" * 140)
                 return mock.MagicMock(returncode=0, stdout="", stderr="")
 
-            with mock.patch("subprocess.run", side_effect=fake_run) as m_run:
+            with mock.patch.object(build_mod, "run_subprocess_ecore", side_effect=fake_run) as m_run:
                 payload = build_mod._texconv_encode(
                     im, "DXT5", "0", "texconv.exe", tmp, "test", wrap=True
                 )
@@ -488,6 +490,140 @@ class TestWebGui(unittest.TestCase):
                 server.shutdown()
                 server.server_close()
                 t.join(timeout=3)
+
+
+class TestHwCompute(unittest.TestCase):
+    def test_detect_cpu_topology_and_e_core_mask(self):
+        topo = hw_compute.detect_cpu_topology()
+        for key in ("hybrid", "e_cores", "p_cores", "e_core_mask", "total_cores", "recommended_workers"):
+            self.assertIn(key, topo)
+        self.assertGreater(topo["total_cores"], 0)
+        self.assertGreater(topo["e_core_mask"], 0)
+        self.assertGreaterEqual(topo["recommended_workers"], 2)
+        if topo["hybrid"]:
+            expected_mask = sum(1 << c for c in topo["e_cores"])
+            self.assertEqual(topo["e_core_mask"], expected_mask)
+            self.assertTrue(set(topo["e_cores"]).isdisjoint(set(topo["p_cores"])))
+
+
+class TestOvUpscaler(unittest.TestCase):
+    def test_tiling_and_wrap_padding_math(self):
+        import numpy as np
+        from PIL import Image
+
+        # Verify wrap padding copies opposite edge pixels
+        arr = np.arange(16 * 16 * 3, dtype=np.float32).reshape(16, 16, 3)
+        wrapped = ov_upscaler._pad_image_for_tiling(arr, pad=4, wrap=True)
+        self.assertEqual(wrapped.shape, (24, 24, 3))
+        np.testing.assert_array_equal(wrapped[:4, 4:20, :], arr[-4:, :, :])
+        np.testing.assert_array_equal(wrapped[4:20, :4, :], arr[:, -4:, :])
+
+        # Verify tiled upscale_rgb_openvino output dimensions & cropping with mocked OpenVINO
+        class _FakeReq:
+            def infer(self, feeds):
+                inp = feeds[0]  # (1, 3, H, W)
+                out = np.repeat(np.repeat(inp, 4, axis=2), 4, axis=3)
+                return {0: out}
+
+        class _FakeCompiled:
+            def create_infer_request(self):
+                return _FakeReq()
+
+        src_im = Image.new("RGB", (300, 200), (64, 128, 192))
+        with (
+            mock.patch.object(ov_upscaler, "_resolve_devices", return_value=["NPU"]),
+            mock.patch.object(ov_upscaler, "_get_compiled_model", return_value=_FakeCompiled()),
+        ):
+            out_im = ov_upscaler.upscale_rgb_openvino(
+                src_im,
+                model_name="4x-PBRify_UpscalerSPANV4",
+                compute_mode="npu",
+                tile_size=128,
+                pad=16,
+                wrap=False,
+                e_cores_only=False,
+            )
+        self.assertEqual(out_im.mode, "RGB")
+        self.assertEqual(out_im.size, (1200, 800))
+        self.assertEqual(out_im.getpixel((0, 0)), (64, 128, 192))
+        self.assertEqual(out_im.getpixel((1199, 799)), (64, 128, 192))
+
+
+class TestModelMergingAndParallelBuild(unittest.TestCase):
+    def test_list_installed_models_merges_openvino(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            esr_exe = os.path.join(tmp, "realesrgan-ncnn-vulkan.exe")
+            models_dir = os.path.join(tmp, "models")
+            os.makedirs(models_dir, exist_ok=True)
+            for name in ("ultrasharp-4x.bin", "ultrasharp-4x.param", "incomplete.bin"):
+                with open(os.path.join(models_dir, name), "wb") as f:
+                    f.write(b"x")
+
+            with mock.patch.object(
+                ov_upscaler,
+                "list_openvino_models",
+                return_value=["4x-PBRify_UpscalerSPANV4", "ultrasharp-4x"],
+            ):
+                merged = wot_discovery.list_installed_models(esr_exe)
+            self.assertEqual(merged, ["4x-PBRify_UpscalerSPANV4", "ultrasharp-4x"])
+
+    def test_parallel_build_texture_wotmod_mocked(self):
+        from PIL import Image
+
+        with tempfile.TemporaryDirectory() as tmp:
+            out_dir = os.path.join(tmp, "MOD")
+            cache_dir = os.path.join(tmp, "cache")
+            os.makedirs(out_dir, exist_ok=True)
+            os.makedirs(cache_dir, exist_ok=True)
+
+            spec = {
+                "key": "mock_tank",
+                "wotmod": "mock_tank_4k.wotmod",
+                "nation": "british",
+                "vehicle_dir": "GB99_Mock",
+                "textures": [
+                    ("Mock_hull_01_AM", "dummy.pkg", 8, 8, 16, 16, "DXT1", "AM"),
+                    ("Mock_turret_01_ANM", "dummy.pkg", 8, 8, 16, 16, "DXT5", "ANM"),
+                ],
+            }
+            events = []
+
+            def fake_get_source(**kwargs):
+                return Image.new("RGBA", (kwargs["target_w"], kwargs["target_h"]), (100, 150, 200, 255))
+
+            def fake_texconv(im, fourcc, mips_arg, texconv_path, work_dir, tag, wrap=False, e_cores_only=True):
+                w, h = im.size
+                mips = 5  # 16 -> 8 -> 4 -> 2 -> 1
+                total = sum(wot_common.calc_dxt_mip_size(max(1, w >> i), max(1, h >> i), fourcc) for i in range(mips))
+                return b"\xaa" * total
+
+            with (
+                mock.patch.object(build_mod, "get_source_rgba", side_effect=fake_get_source),
+                mock.patch.object(build_mod, "_texconv_encode", side_effect=fake_texconv),
+                mock.patch.object(build_mod, "pin_current_thread_ecores", return_value=True) as m_pin,
+            ):
+                wotmod_path = build_mod.build_texture_wotmod(
+                    tank_key="mock_tank",
+                    game_dir=tmp,
+                    out_dir=out_dir,
+                    cache_dir=cache_dir,
+                    tank_spec=spec,
+                    progress_cb=events.append,
+                    e_cores_only=True,
+                    cpu_workers=2,
+                )
+
+            self.assertTrue(os.path.isfile(wotmod_path))
+            self.assertGreaterEqual(m_pin.call_count, 2)
+            self.assertEqual([e["current"] for e in events], [1, 2])
+            with zipfile.ZipFile(wotmod_path, "r") as zf:
+                names = set(zf.namelist())
+                for info in zf.infolist():
+                    self.assertEqual(info.compress_type, zipfile.ZIP_STORED)
+                self.assertIn("res/vehicles/british/GB99_Mock/Mock_hull_01_AM_hd.dds", names)
+                self.assertIn("res/vehicles/british/GB99_Mock/Mock_hull_01_AM.dds", names)
+                self.assertIn("res/vehicles/british/GB99_Mock/Mock_turret_01_ANM_hd.dds", names)
+                self.assertIn("res/vehicles/british/GB99_Mock/Mock_turret_01_ANM.dds", names)
 
 
 if __name__ == "__main__":

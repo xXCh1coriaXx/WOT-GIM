@@ -1,12 +1,22 @@
-# WoT Unified Mod V1 (`v1.0.0`)
+# WoT Unified Mod V1 (`v1.1.0`)
 
 Unified World of Tanks EU mod suite combining **TankPort** (dynamic/contact shadows, all-tanks shallow-water effects, terrain/TDL fixes, CPU/I/O tuning, frame pacing, and optional native EXE/D3D11 proxy) with the **WoT 4K Texture Pipeline** (4K tank textures, 3D styles, seamless 4K/2K camouflages, and VRAM-aware streaming).
 
 ## Repository & Branch Architecture
 
-- **`main` (tagged `v1.0.0`)**: Unified V1 release — `unified/` core, Web GUI, verification suite, and merged `shadows/` + `textures/`.
+- **`main` (tagged `v1.1.0`)**: Unified V1 release — `unified/` core, Web GUI, verification suite, hardware-accelerated texture pipeline, and merged `shadows/` + `textures/`.
 - **`shadows`**: Upstream TankPort shadow, water, visual, and D3D11 proxy modules.
-- **`textures`**: Upstream WoT 4K AI-upscaled texture pipeline.
+- **`textures`**: Upstream WoT 4K AI-upscaled texture pipeline with E-core parallel pool and Intel NPU/GPU OpenVINO runner.
+
+## Hardware Compute & OpenVINO Acceleration
+
+- **E-Core Affinity (`textures/scripts/hw_compute.py`)**: On Intel hybrid CPUs, worker threads and `texconv`/`realesrgan` subprocesses are pinned to E-cores (`12 E-cores` with `6 P-cores` kept free for foreground responsiveness) at below-normal priority by default.
+- **Intel AI Boost NPU + OpenVINO GPU (`textures/scripts/ov_upscaler.py`)**: Static FP16 OpenVINO IR models in `tools/openvino_models/` (including `4x-PBRify_UpscalerSPANV4` and `4xLSDIRCompactC3`) run with tiled reflection/wrap padding across Intel GPU + NPU concurrently (`gpu+npu`), or on `npu` / `gpu` alone.
+- **CLI Flags (`textures/scripts/build_mod.py`)**:
+  - `--all-cores`: Use all CPU cores instead of pinning workers to E-cores.
+  - `--no-npu`: Disable OpenVINO NPU/iGPU upscaling and use NCNN Vulkan (`realesrgan-ncnn-vulkan.exe`).
+  - `--compute-mode {gpu+npu,npu,gpu}`: Select OpenVINO compute target (default: `gpu+npu`).
+  - `--workers N`: Override parallel worker thread count (`0` = auto).
 
 ## Quick Start
 

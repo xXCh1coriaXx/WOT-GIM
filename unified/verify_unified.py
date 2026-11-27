@@ -28,6 +28,7 @@ from wot_discovery import (  # noqa: E402
     DEFAULT_CONFIG_PATH,
     detect_client_paths,
 )
+import hw_compute  # noqa: E402
 from build_mod import (  # noqa: E402
     DEFAULT_CACHE_DIR,
     DEFAULT_OUT_DIR,
@@ -216,6 +217,7 @@ def get_unified_status(
         "game_log_precache": game_log_precache,
         "native_shadow": _inspect_native_shadow(game_dir, shadows_cfg),
         "cache_stats": {"file_count": file_count, "total_bytes": total_bytes},
+        "compute": hw_compute.detect_compute_devices(),
         "git": get_git_info(),
     }
 
