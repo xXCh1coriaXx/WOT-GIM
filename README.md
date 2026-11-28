@@ -61,6 +61,16 @@ The viewer shows RGB from the installed vanilla package and the matching DDS in 
   python unified/unified_core.py --stock
   ```
 
+## Maps & Terrain Pilot
+
+Run `python textures/scripts/build_map_pilot.py` from the repository root. The script writes five separate test packages to `scratch/map_tank_pilot/`. It uses the existing upscaler and encoder, with its own OpenVINO cache and copies of any tank cache inputs. The build step leaves the installed client alone.
+
+- Test `karelia_soil.wotmod` and `shared_rock.wotmod` separately in Karelia. The soil override targets the map-local Outland path. The rock override can affect any map that uses the shared texture.
+- Test `malinovka_roof.wotmod` around the cowshed in Malinovka. Inspect the roof close up and while changing distance to check the HD/SD transition.
+- Compare the Cruiser Mk IV with its stock textures, `cruiser_iv_am.wotmod`, and `cruiser_iv_am_anm.wotmod`. The two packages share identical, unmarked AM payloads. Load one variant at a time in a test client without the regular Cruiser texture override.
+
+The Maps & Terrain tab depends on in-game validation. For each environment variant, use a repeatable camera route and run three equal-duration baseline and variant captures. Require a visible improvement, no new seams or visible stutter, and no more than a 5% increase in the median of the three runs' 95th-percentile frame times.
+
 ## Hard Guards
 
 - **Never pass `--rebuild-cache`** and never delete PNGs in `cache_upscaled/`.
