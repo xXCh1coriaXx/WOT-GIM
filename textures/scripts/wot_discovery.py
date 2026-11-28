@@ -250,11 +250,20 @@ def resolve_tank_textures(
     return results
 
 
-def resolve_camo_specs(game_dir: str) -> List[Tuple[str, str, int, int, int, int, str, str]]:
+def selected_camo_paths(config: Dict[str, Any]) -> set[str]:
+    known = {spec[0] for spec in wot_common.CAMO_SPECS}
+    paths = config.get("camo_textures")
+    return known.intersection(path for path in paths if isinstance(path, str)) if isinstance(paths, list) else known
+
+
+def resolve_camo_specs(game_dir: str, paths: Optional[set[str]] = None) -> List[Tuple[str, str, int, int, int, int, str, str]]:
     """Resolve CAMO_SPECS actual .pkg filenames across mounted sandbox and vehicle packages."""
+    specs = [spec for spec in wot_common.CAMO_SPECS if paths is None or spec[0] in paths]
+    if not specs:
+        return []
     info = detect_client_paths(game_dir)
     if not info["valid"]:
-        return list(wot_common.CAMO_SPECS)
+        return specs
 
     candidate_pkgs = [
         p for p in info["packages"]
@@ -262,7 +271,7 @@ def resolve_camo_specs(game_dir: str) -> List[Tuple[str, str, int, int, int, int
     ]
 
     entry_to_pkg: Dict[str, str] = {}
-    targets = {spec[0] for spec in wot_common.CAMO_SPECS}
+    targets = {spec[0] for spec in specs}
     for pkg_path in candidate_pkgs:
         pkg_name = os.path.basename(pkg_path)
         try:
@@ -274,7 +283,7 @@ def resolve_camo_specs(game_dir: str) -> List[Tuple[str, str, int, int, int, int
             continue
 
     resolved: List[Tuple[str, str, int, int, int, int, str, str]] = []
-    for rel_path, seed_pkg, vw, vh, tw, th, fourcc, tex_type in wot_common.CAMO_SPECS:
+    for rel_path, seed_pkg, vw, vh, tw, th, fourcc, tex_type in specs:
         actual_pkg = entry_to_pkg.get(rel_path, seed_pkg)
         resolved.append((rel_path, actual_pkg, vw, vh, tw, th, fourcc, tex_type))
     return resolved

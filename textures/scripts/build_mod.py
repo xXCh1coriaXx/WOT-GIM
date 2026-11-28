@@ -964,6 +964,18 @@ def get_source_rgba(
     return im
 
 
+def _camo_mask_model(esr_path: str, use_npu: bool) -> str:
+    if _has_ai_model(esr_path, "4xLSDIRCompactC3", use_npu=use_npu):
+        return "4xLSDIRCompactC3"
+    return "realesr-animevideov3"
+
+
+def camo_cache_model(tex_type: str, am_model: str, esr_path: str, use_npu: bool) -> Tuple[str, bool]:
+    if tex_type == "CAMO_MASK":
+        return _camo_mask_model(esr_path, use_npu), True
+    return am_model, am_model == "ultrasharp-4x"
+
+
 def get_camo_rgba(
     vfs_rel_dds: str,
     pkg_name: str,
@@ -999,20 +1011,9 @@ def get_camo_rgba(
         print(f"    [CUSTOM OVERRIDE] Using {os.path.basename(override_path)} ({target_w}x{target_h})")
         return im
 
-    mask_model = (
-        "4xLSDIRCompactC3"
-        if _has_ai_model(esr_path, "4xLSDIRCompactC3", use_npu=use_npu)
-        else "realesr-animevideov3"
+    model_token, allow_legacy_fallback = (
+        camo_cache_model(tex_type, am_model, esr_path, use_npu) if use_ai else ("lanczos", False)
     )
-    if not use_ai:
-        model_token = "lanczos"
-        allow_legacy_fallback = False
-    elif tex_type == "CAMO_MASK":
-        model_token = mask_model
-        allow_legacy_fallback = True
-    else:
-        model_token = am_model
-        allow_legacy_fallback = (am_model == "ultrasharp-4x")
 
     cached_png = os.path.join(cache_dir, f"{base_name}_{model_token}_{target_w}x{target_h}.png")
     legacy_cached_png = os.path.join(cache_dir, f"{base_name}_{target_w}x{target_h}.png")
@@ -1061,7 +1062,7 @@ def get_camo_rgba(
                 up_ch = _upscale_rgb(
                     Image.fromarray(ch).convert("RGB"),
                     esr_path,
-                    mask_model,
+                    model_token,
                     "4",
                     tile_size=256,
                     work_dir=work_dir,
@@ -1102,7 +1103,7 @@ def get_camo_rgba(
             up_a = _upscale_rgb(
                 Image.fromarray(src_alpha).convert("RGB"),
                 esr_path,
-                mask_model,
+                _camo_mask_model(esr_path, use_npu),
                 "4",
                 tile_size=256,
                 work_dir=work_dir,

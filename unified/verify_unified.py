@@ -22,11 +22,13 @@ from wot_common import (  # noqa: E402
     CAMOS_WOTMOD,
     VRAM_PROFILES,
     bw_path_matches,
+    camo_archive_paths,
     decode_packed_xml,
 )
 from wot_discovery import (  # noqa: E402
     DEFAULT_CONFIG_PATH,
     detect_client_paths,
+    selected_camo_paths,
 )
 import hw_compute  # noqa: E402
 from build_mod import (  # noqa: E402
@@ -120,7 +122,8 @@ def get_unified_status(
     valid_client = bool(client_info.get("valid", False))
 
     shadows_cfg = {**DEFAULT_SHADOWS_CONFIG, **(config.get("shadows") or {})}
-    include_camos = bool(config.get("include_camos", True))
+    camo_paths = selected_camo_paths(config)
+    include_camos = bool(config.get("include_camos", True) and camo_paths)
 
     def _inspect(w_name: str) -> Dict[str, Any]:
         repo_path = os.path.join(out_dir, w_name)
@@ -169,12 +172,16 @@ def get_unified_status(
             enabled_checks.append(insp)
 
     camos_insp = _inspect(CAMOS_WOTMOD)
+    selection_matches = camo_archive_paths(os.path.join(out_dir, CAMOS_WOTMOD)) == camo_paths
+    camos_insp["synced"] = camos_insp["synced"] and selection_matches
     camos_status = {
         "enabled": include_camos,
         "wotmod": CAMOS_WOTMOD,
         "built": camos_insp["built"],
         "synced": camos_insp["synced"],
         "size": camos_insp["size"],
+        "selected_count": len(camo_paths),
+        "selection_matches": selection_matches,
     }
     if include_camos:
         enabled_checks.append(camos_insp)
@@ -378,7 +385,8 @@ def run_unified_verification(
     out_dir = repo_dir if os.path.basename(os.path.normpath(repo_dir)) == "MOD" else os.path.join(repo_dir, "MOD")
 
     active_specs = resolve_active_tank_specs(cfg, gdir, include_disabled=False)
-    include_camos = bool(cfg.get("include_camos", True))
+    camo_paths = selected_camo_paths(cfg)
+    include_camos = bool(cfg.get("include_camos", True) and camo_paths)
     client_info = detect_client_paths(gdir)
     mods_dir = client_info.get("mods_dir", "")
     shadows_cfg = {**DEFAULT_SHADOWS_CONFIG, **(cfg.get("shadows") or {})}
@@ -398,7 +406,8 @@ def run_unified_verification(
     checks.append({"name": "Unified Core WOTMOD", "ok": ok_core, "detail": core_detail})
 
     _step(3, "Checking 4K texture & camo .wotmods")
-    ok_tex = check_texture_wotmods(out_dir, target_tank="all", texconv_path=DEFAULT_TEXCONV, tank_specs=active_specs, include_camos=include_camos)
+    ok_tex = check_texture_wotmods(out_dir, target_tank="all", texconv_path=DEFAULT_TEXCONV,
+                                  tank_specs=active_specs, include_camos=include_camos, camo_paths=camo_paths)
     checks.append({
         "name": "4K Textures & Camos WOTMODs",
         "ok": ok_tex,

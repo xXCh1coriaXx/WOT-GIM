@@ -97,12 +97,14 @@ class TestUnifiedCore(unittest.TestCase):
 
             # Seed one pre-built tank wotmod & camos_4k.wotmod in out_dir
             wot_common.write_wotmod_stored(os.path.join(out_dir, "cruiser_iv_4k.wotmod"), {"res/vehicles/british/test.dds": b"1"})
-            wot_common.write_wotmod_stored(os.path.join(out_dir, "camos_4k.wotmod"), {"res/vehicles/russian/Camouflage/c.dds": b"2"})
+            camo = wot_common.CAMO_SPECS[0][0]
+            wot_common.write_wotmod_stored(os.path.join(out_dir, "camos_4k.wotmod"), {f"res/{camo}": b"2"})
 
             cfg = {
                 "game_dir": client_dir,
                 "profile": "enthusiast",
                 "include_camos": True,
+                "camo_textures": [camo],
                 "tanks": [{"key": "cruiser_iv", "wotmod": "cruiser_iv_4k.wotmod", "nation": "british", "vehicle_dir": "GB59_Cruiser_Mk_IV", "enabled": True}],
                 "shadows": dict(unified_core.DEFAULT_SHADOWS_CONFIG),
             }
@@ -146,11 +148,13 @@ class TestUnifiedWebGUI(unittest.TestCase):
             cache = "Hull_AM_ultrasharp-4x_2048x1024.png"
             tank = {"key": "test", "nation": "british", "vehicle_dir": "Test_Tank"}
             cfg = root / "config.json"
-            cfg.write_text(json.dumps({"game_dir": tmp, "tanks": [tank]}), encoding="utf-8")
-
+            camo, camo_pkg, *_ = wot_common.CAMO_SPECS[0]
+            cfg.write_text(json.dumps({"game_dir": tmp, "tanks": [tank], "camo_textures": [camo]}), encoding="utf-8")
             for archive, member, size in (
                 (packages / pkg, entry, (1024, 512)),
                 (root / "test_4k.wotmod", f"res/{entry}", (2048, 1024)),
+                (packages / camo_pkg, camo, (512, 512)),
+                (root / wot_common.CAMOS_WOTMOD, f"res/{camo}", (2048, 2048)),
             ):
                 data = io.BytesIO()
                 Image.new("RGBA", size, (200, 30, 10, 96)).save(data, format="DDS", pixel_format="DXT5")
@@ -170,22 +174,37 @@ class TestUnifiedWebGUI(unittest.TestCase):
                     self.assertTrue(texture["built"])
                     self.assertEqual(texture["cache_file"], cache)
 
-                    for endpoint, size, alpha in (
-                        ("/api/texture-image?" + urlencode({"entry": entry, "pkg": pkg, "variant": "vanilla"}), (1024, 512), 96),
-                        ("/api/texture-image?" + urlencode({"entry": entry, "variant": "built"}), (2048, 1024), 96),
-                        (f"/api/preview?file={cache}&full=1", (2048, 1024), 140),
-                        (f"/api/preview?file={cache}", (112, 56), 140),
+                    with urllib.request.urlopen(f"{base}/api/camo-textures", timeout=10) as response:
+                        camos = json.load(response)["textures"]
+                    self.assertEqual([item["entry"] for item in camos if item["selected"]], [camo])
+                    self.assertEqual([item["entry"] for item in camos if item["built"]], [camo])
+                    for endpoint, size in (
+                        ("/api/texture-image?" + urlencode({"entry": entry, "pkg": pkg, "variant": "vanilla"}), (1024, 512)),
+                        ("/api/texture-image?" + urlencode({"entry": entry, "variant": "built"}), (2048, 1024)),
+                        ("/api/texture-image?" + urlencode({"entry": camo, "pkg": camo_pkg, "variant": "vanilla"}), (512, 512)),
+                        ("/api/texture-image?" + urlencode({"entry": camo, "variant": "built"}), (2048, 2048)),
+                        (f"/api/preview?file={cache}&full=1", (2048, 1024)),
+                        (f"/api/preview?file={cache}", (112, 56)),
                     ):
                         with self.subTest(endpoint=endpoint):
                             with urllib.request.urlopen(base + endpoint, timeout=10) as response:
                                 with Image.open(io.BytesIO(response.read())) as image:
                                     self.assertEqual(image.size, size)
                                     self.assertEqual(image.mode, "RGB")
-                            with urllib.request.urlopen(base + endpoint + "&channel=alpha", timeout=10) as response:
-                                with Image.open(io.BytesIO(response.read())) as image:
-                                    self.assertEqual(image.size, size)
-                                    self.assertEqual(image.mode, "L")
-                                    self.assertEqual(image.getpixel((0, 0)), alpha)
+
+                    def run_selected_job(_self, _name, runner):
+                        runner(lambda _: None, threading.Event())
+                        return True
+
+                    with (
+                        mock.patch.object(unified_web_gui.JobManager, "start", new=run_selected_job),
+                        mock.patch.object(unified_web_gui, "build_camos_wotmod") as build,
+                    ):
+                        request = urllib.request.Request(f"{base}/api/actions/build", data=b'{"target":"camos"}')
+                        with urllib.request.urlopen(request, timeout=10) as response:
+                            self.assertEqual(response.status, 202)
+                        specs = build.call_args.kwargs["camo_specs"]
+                        self.assertEqual([spec[0] for spec in specs], [camo])
 
                     query = urlencode({"entry": "vehicles/british/../Hull_AM_hd.dds", "pkg": pkg, "variant": "vanilla"})
                     with self.assertRaises(urllib.error.HTTPError) as ctx:

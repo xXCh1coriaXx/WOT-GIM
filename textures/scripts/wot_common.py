@@ -582,6 +582,14 @@ def encode_packed_xml(root: BWNode) -> bytes:
 # 4. .wotmod Archive Builder (ZIP_STORED)
 # ==============================================================================
 
+def camo_archive_paths(archive: str) -> Optional[set[str]]:
+    try:
+        with zipfile.ZipFile(archive) as zf:
+            return {entry[4:] for entry in zf.namelist() if entry.startswith("res/") and entry.endswith(".dds")}
+    except (OSError, zipfile.BadZipFile):
+        return None
+
+
 def write_wotmod_stored(
     output_path: str,
     entries: Dict[str, bytes],

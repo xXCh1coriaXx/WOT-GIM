@@ -32,6 +32,7 @@ from wot_common import (  # noqa: E402
     VRAM_PROFILES,
     BWNode,
     bw_path_matches,
+    camo_archive_paths,
     decode_packed_xml,
     encode_packed_xml,
     write_wotmod_stored,
@@ -40,7 +41,9 @@ from wot_discovery import (  # noqa: E402
     DEFAULT_CONFIG_PATH,
     detect_client_paths,
     load_config,
+    resolve_camo_specs,
     save_config,
+    selected_camo_paths,
 )
 from build_mod import (  # noqa: E402
     DEFAULT_OUT_DIR,
@@ -368,7 +371,8 @@ def apply_unified(
 
     # Clean superseded and disabled .wotmods before syncing unified core
     active_specs = resolve_active_tank_specs(config, game_dir, include_disabled=False)
-    include_camos = bool(config.get("include_camos", True))
+    camo_paths = selected_camo_paths(config) if config.get("include_camos", True) else set()
+    include_camos = bool(camo_paths)
     enabled_names = {CORE_WOTMOD} | {spec["wotmod"] for spec in active_specs.values()}
     if include_camos:
         enabled_names.add(CAMOS_WOTMOD)
@@ -432,8 +436,9 @@ def apply_unified(
 
     if include_camos:
         c_path = os.path.join(out_dir, CAMOS_WOTMOD)
-        if not os.path.isfile(c_path) and build_missing_textures:
-            print(f"[SYNC] Missing {CAMOS_WOTMOD} in {out_dir}; building...")
+        camos_ready = camo_archive_paths(c_path) == camo_paths
+        if not camos_ready and build_missing_textures:
+            print(f"[SYNC] Building {CAMOS_WOTMOD} for the selected textures...")
             build_camos_wotmod(
                 game_dir=game_dir,
                 out_dir=out_dir,
@@ -446,9 +451,11 @@ def apply_unified(
                 e_cores_only=e_cores_only,
                 use_npu=use_npu,
                 compute_mode=compute_mode,
+                camo_specs=resolve_camo_specs(game_dir, camo_paths),
             )
             built.append(CAMOS_WOTMOD)
-        if os.path.isfile(c_path) and os.path.abspath(out_dir) != os.path.abspath(mods_dir):
+            camos_ready = True
+        if camos_ready and os.path.abspath(out_dir) != os.path.abspath(mods_dir):
             shutil.copyfile(c_path, os.path.join(mods_dir, CAMOS_WOTMOD))
             synced.append(CAMOS_WOTMOD)
             print(f"[SYNC] Synced {CAMOS_WOTMOD} -> {os.path.join(mods_dir, CAMOS_WOTMOD)}")

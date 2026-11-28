@@ -255,15 +255,19 @@
     }
 
     const camosSt = state.status?.camos || {};
-    const camosExists = camosSt.built ?? camosSt.exists ?? camosSt.installed ?? false;
+    const camosExists = camosSt.built;
+    const selectedCamos = camosSt.selected_count;
+    const camosLabel = camosSt.selected_count === 0 ? "None selected"
+      : camosExists && !camosSt.selection_matches ? "Selection changed"
+      : camosSt.synced ? "Synced" : camosExists ? "Built" : "Missing";
     $("camosCardContainer").innerHTML = `
       <article class="card ${cfg.include_camos === false ? "disabled-card" : ""}">
         <div class="card-top">
           <div>
             <h3 class="card-title">4K Camouflages &amp; 3D Style Patterns</h3>
-            <div class="card-meta">Shared camouflage masks &amp; patterns</div>
+            <div class="card-meta">${selectedCamos == null ? "Shared camouflage masks &amp; patterns" : `${selectedCamos} selected`}</div>
           </div>
-          <span class="pill-badge ${camosExists ? "pill-green" : "pill-red"}">${camosExists ? "Installed" : "Missing"}</span>
+          <span class="pill-badge ${camosSt.synced ? "pill-green" : "pill-neutral"}">${camosLabel}</span>
         </div>
         <div class="card-file">
           <span>camos_4k.wotmod</span>
@@ -276,7 +280,8 @@
           </label>
         </div>
         <div class="card-actions">
-          <button class="btn btn-primary btn-sm" id="btnBuildCamos">Build Camos</button>
+          <button class="btn btn-secondary btn-sm" id="btnInspectCamos">Inspect / Select</button>
+          <button class="btn btn-primary btn-sm" id="btnBuildCamos" ${camosSt.selected_count === 0 ? "disabled" : ""}>Build Selected</button>
         </div>
       </article>
     `;
@@ -332,15 +337,14 @@
     $("comparisonSplit").disabled = stage.dataset.view !== "split";
   }
 
-  function openTextureComparison(tank, textures, index) {
+  function openTextureComparison(textures, index) {
     const dialog = $("textureComparison");
-    comparison = { tank, textures, index, pan: [0, 0] };
+    comparison = { textures, index, pan: [0, 0] };
     $("comparisonSplit").value = 50;
     const stage = $("comparisonStage");
     stage.hidden = true;
     stage.style.setProperty("--split", "50%");
     $("comparisonZoom").value = "fit";
-    $("comparisonChannel").value = "rgb";
     $("comparisonView").value = "split";
     dialog.showModal();
     renderTextureComparison();
@@ -354,7 +358,7 @@
   }
 
   async function renderTextureComparison() {
-    const { tank, textures, index } = comparison;
+    const { textures, index } = comparison;
     const tex = textures[index];
     comparison.controller?.abort();
     comparison.controller = new AbortController();
@@ -365,7 +369,6 @@
     const view = $("comparisonView");
     const status = $("comparisonStatus");
     const details = $("comparisonDetails");
-    const channel = $("comparisonChannel").value;
     if (!stage.hidden) comparison.pan = [viewport.scrollLeft, viewport.scrollTop];
     $("comparisonPrevious").disabled = index === 0;
     $("comparisonNext").disabled = index === textures.length - 1;
@@ -380,8 +383,7 @@
     view.disabled = true;
     updateComparisonView();
 
-    const entry = `vehicles/${tank.nation}/${tank.vehicle_dir}/${tex.rel_base}_hd.dds`;
-    const imageUrl = (variant) => `/api/texture-image?${new URLSearchParams({ entry, variant, pkg: tex.pkg, channel })}`;
+    const imageUrl = (variant) => `/api/texture-image?${new URLSearchParams({ entry: tex.entry, variant, pkg: tex.pkg })}`;
     const loadUpscaled = async () => {
       if (tex.built) {
         try {
@@ -392,7 +394,7 @@
         }
       }
       if (!tex.cache_file) return null;
-      const url = `/api/preview?${new URLSearchParams({ file: tex.cache_file, full: "1", channel })}`;
+      const url = `/api/preview?${new URLSearchParams({ file: tex.cache_file, full: "1" })}`;
       const image = await loadTextureImage(url, "Cached upscaled texture", signal);
       return { image, source: "upscaling cache" };
     };
@@ -412,7 +414,7 @@
     } else {
       messages.push(upscaled.status === "rejected"
         ? "The upscaled image could not be loaded."
-        : "No upscaled image is available. Build this tank to compare it.");
+        : "No upscaled image is available. Include this texture in a build to compare it.");
     }
     if (original) {
       original.className = "comparison-vanilla";
@@ -432,20 +434,23 @@
     viewport.scrollTo(...comparison.pan);
   }
 
-  async function openInspector(tank) {
+  async function openInspector(tank = null) {
     const modal = $("inspectorModal");
-    $("inspectorTitle").textContent = `${tank.display_name || tank.vehicle_dir} — Textures`;
-    $("inspectorSubtitle").textContent = `${tank.nation} / ${tank.vehicle_dir} (Chassis: ${tank.include_chassis ? "Included" : "Excluded"})`;
+    const isCamo = tank === null;
+    $("inspectorTitle").textContent = isCamo ? "4K Camouflages & 3D Style Patterns" : `${tank.display_name || tank.vehicle_dir} — Textures`;
+    $("inspectorSubtitle").textContent = isCamo
+      ? "Choose the textures to include in the camouflage mod."
+      : `${tank.nation} / ${tank.vehicle_dir} (Chassis: ${tank.include_chassis ? "Included" : "Excluded"})`;
     $("inspectorBody").innerHTML = `<p class="muted">Inspecting DDS headers from client .pkg archives...</p>`;
     modal.hidden = false;
 
     try {
-      const qs = new URLSearchParams({
+      const endpoint = isCamo ? "/api/camo-textures" : `/api/tank-textures?${new URLSearchParams({
         nation: tank.nation,
         vehicle_dir: tank.vehicle_dir,
         include_chassis: tank.include_chassis ? "1" : "0",
-      });
-      const data = await apiFetch(`/api/tank-textures?${qs.toString()}`);
+      })}`;
+      const data = await apiFetch(endpoint);
       const textures = data.textures || [];
       if (textures.length === 0) {
         $("inspectorBody").innerHTML = `<p class="muted">No HD textures found for this vehicle.</p>`;
@@ -457,23 +462,30 @@
           const thumb = tex.cache_file
             ? `<img class="tex-thumb" src="/api/preview?file=${encodeURIComponent(tex.cache_file)}" alt="" loading="lazy" />`
             : "";
-          const action = tex.built || tex.cached ? "Compare" : "View vanilla";
+          const action = tex.built || tex.cache_file ? "Compare" : "View vanilla";
           return `
             <tr>
+              ${isCamo ? `<td><input type="checkbox" data-camo-index="${index}" aria-label="Include ${escapeHtml(tex.name)} in build" ${tex.selected ? "checked" : ""}></td>` : ""}
               <td><button class="btn btn-secondary btn-sm" data-texture-index="${index}" aria-label="${action}: ${escapeHtml(tex.name)}">${thumb}${action}</button></td>
               <td><code>${escapeHtml(tex.rel_base || tex.name)}</code><br><span class="muted">${escapeHtml(tex.pkg || "")}</span></td>
               <td>${tex.vw}×${tex.vh} → <strong>${tex.tw}×${tex.th}</strong></td>
               <td><code>${escapeHtml(tex.fourcc || "")}</code> (${escapeHtml(tex.tex_type || "")})</td>
-              <td><span class="pill-badge ${tex.cached ? "pill-green" : "pill-neutral"}">${tex.cached ? "Cached" : "Pending"}</span></td>
+              <td><span class="pill-badge ${tex.cache_file ? "pill-green" : "pill-neutral"}">${tex.cache_file ? "Cached" : "Pending"}</span></td>
             </tr>
           `;
         })
         .join("");
 
       $("inspectorBody").innerHTML = `
+        ${isCamo ? `<div class="camo-selection">
+          <label class="toggle-row"><input type="checkbox" id="camoSelectAll"> Select all</label>
+          <span class="muted camo-selection-status" id="camoSelectionStatus" role="status"></span>
+          <button class="btn btn-primary btn-sm" id="btnSaveCamos" type="button">Save Selection</button>
+        </div>` : ""}
         <table class="tex-table">
           <thead>
             <tr>
+              ${isCamo ? "<th>Upscale</th>" : ""}
               <th>Preview</th>
               <th>Texture / Package</th>
               <th>Resolution (Vanilla → 4K)</th>
@@ -486,11 +498,51 @@
       `;
       $("inspectorBody").onclick = (event) => {
         const button = event.target.closest("[data-texture-index]");
-        if (button) openTextureComparison(tank, textures, Number(button.dataset.textureIndex));
+        if (button) openTextureComparison(textures, Number(button.dataset.textureIndex));
       };
+      if (isCamo) bindCamoSelection(textures);
     } catch (err) {
       $("inspectorBody").innerHTML = `<p class="log-err">Failed to inspect textures: ${escapeHtml(err.message)}</p>`;
     }
+  }
+
+  function bindCamoSelection(textures) {
+    const boxes = [...$("inspectorBody").querySelectorAll("[data-camo-index]")];
+    const all = $("camoSelectAll");
+    const save = $("btnSaveCamos");
+    const feedback = $("camoSelectionStatus");
+    let saved = boxes.map((box) => box.checked);
+    const update = () => {
+      const count = boxes.filter((box) => box.checked).length;
+      all.checked = count === boxes.length;
+      all.indeterminate = count > 0 && !all.checked;
+      save.disabled = boxes.every((box, index) => box.checked === saved[index]);
+      feedback.textContent = `${count} of ${boxes.length} selected`;
+    };
+    for (const box of boxes) box.addEventListener("change", update);
+    all.addEventListener("change", () => {
+      for (const box of boxes) box.checked = all.checked;
+      update();
+    });
+    save.addEventListener("click", async () => {
+      save.disabled = true;
+      all.disabled = true;
+      for (const box of boxes) box.disabled = true;
+      const selection = boxes.map((box) => box.checked);
+      const camo_textures = textures.filter((_, index) => selection[index]).map((tex) => tex.entry);
+      try {
+        await saveConfigPatch({ ...state.config, camo_textures });
+        saved = selection;
+        toast("Camouflage selection saved");
+      } catch (err) {
+        toast(`Could not save camouflage selection: ${err.message}`, "err");
+      } finally {
+        all.disabled = false;
+        for (const box of boxes) box.disabled = false;
+        update();
+      }
+    });
+    update();
   }
 
   // =========================================================================
@@ -974,8 +1026,10 @@
 
     // Camos Card Delegation
     $("camosCardContainer").addEventListener("click", (e) => {
-      if (e.target.closest("#btnBuildCamos")) {
-        triggerAction("/api/actions/build", { target: "camos", mark: Boolean(state.config?.mark_badges) }, "Building Camos");
+      if (e.target.closest("#btnInspectCamos")) {
+        openInspector();
+      } else if (e.target.closest("#btnBuildCamos")) {
+        triggerAction("/api/actions/build", { target: "camos" }, "Building Selected Camouflages");
       }
     });
 
@@ -1067,7 +1121,6 @@
       $("comparisonStage").style.setProperty("--split", `${e.target.value}%`);
     });
     $("comparisonZoom").addEventListener("change", updateComparisonZoom);
-    $("comparisonChannel").addEventListener("change", renderTextureComparison);
     $("comparisonView").addEventListener("change", updateComparisonView);
     $("comparisonPrevious").addEventListener("click", () => navigateComparison(-1));
     $("comparisonNext").addEventListener("click", () => navigateComparison(1));

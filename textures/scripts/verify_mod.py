@@ -272,7 +272,8 @@ def check_streaming_wotmod(
     return True
 
 
-def _check_camos_wotmod(mod_dir: str, texconv_path: str = DEFAULT_TEXCONV) -> Tuple[bool, int]:
+def _check_camos_wotmod(mod_dir: str, texconv_path: str = DEFAULT_TEXCONV,
+                        camo_paths: Optional[set[str]] = None) -> Tuple[bool, int]:
     """Validates camos_4k.wotmod headers, full mip chain, byte sizes, and non-empty channels."""
     wotmod_path = os.path.join(mod_dir, CAMOS_WOTMOD)
     if not os.path.isfile(wotmod_path):
@@ -284,16 +285,22 @@ def _check_camos_wotmod(mod_dir: str, texconv_path: str = DEFAULT_TEXCONV) -> Tu
 
     all_passed = True
     checked = 0
-    print(f"  -> Checking {CAMOS_WOTMOD} ({len(CAMO_SPECS)} unsplit full-mip camos)...")
+    specs = [spec for spec in CAMO_SPECS if camo_paths is None or spec[0] in camo_paths]
+    print(f"  -> Checking {CAMOS_WOTMOD} ({len(specs)} unsplit full-mip camos)...")
     with zipfile.ZipFile(wotmod_path, "r") as zf:
         namelist = set(zf.namelist())
+        expected = {f"res/{spec[0]}" for spec in specs}
+        extra = {entry for entry in namelist if entry.startswith("res/") and entry.endswith(".dds")} - expected
+        if extra:
+            print(f"    [FAIL] Unselected camouflage textures in {CAMOS_WOTMOD}: {', '.join(sorted(extra))}")
+            all_passed = False
         for info in zf.infolist():
             if info.compress_type != zipfile.ZIP_STORED:
                 print(f"    [FAIL] {info.filename} is compressed (type={info.compress_type}), must be ZIP_STORED (0)")
                 return False, checked
 
         with tempfile.TemporaryDirectory() as td:
-            for vfs_rel_dds, _pkg, _vw, _vh, target_w, target_h, fourcc, tex_type in CAMO_SPECS:
+            for vfs_rel_dds, _pkg, _vw, _vh, target_w, target_h, fourcc, tex_type in specs:
                 vfs_entry = f"res/{vfs_rel_dds}"
                 if vfs_entry not in namelist:
                     print(f"    [FAIL] Missing camo entry in {CAMOS_WOTMOD}: {vfs_entry}")
@@ -382,8 +389,8 @@ def _check_camos_wotmod(mod_dir: str, texconv_path: str = DEFAULT_TEXCONV) -> Tu
 
                 checked += 1
 
-    print(f"    [OK] Verified {checked}/{len(CAMO_SPECS)} camos in {CAMOS_WOTMOD}")
-    return all_passed and checked == len(CAMO_SPECS), checked
+    print(f"    Verified {checked}/{len(specs)} camos in {CAMOS_WOTMOD}")
+    return all_passed and checked == len(specs), checked
 
 
 def check_texture_wotmods(
@@ -392,6 +399,7 @@ def check_texture_wotmods(
     texconv_path: str = DEFAULT_TEXCONV,
     tank_specs: Optional[Dict[str, Dict[str, Any]]] = None,
     include_camos: bool = True,
+    camo_paths: Optional[set[str]] = None,
 ) -> bool:
     """
     3. check_texture_wotmods(mod_dir): verify tank and camo .wotmod(s)
@@ -488,7 +496,7 @@ def check_texture_wotmods(
 
     total_camos_checked = 0
     if check_camos:
-        camos_ok, total_camos_checked = _check_camos_wotmod(mod_dir, texconv_path=texconv_path)
+        camos_ok, total_camos_checked = _check_camos_wotmod(mod_dir, texconv_path=texconv_path, camo_paths=camo_paths)
         if not camos_ok:
             all_passed = False
 

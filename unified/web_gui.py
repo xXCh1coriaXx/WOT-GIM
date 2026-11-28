@@ -28,15 +28,17 @@ for _p in (_TEXTURES_SCRIPTS, _SHADOWS_DIR, os.path.dirname(os.path.abspath(__fi
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
-from wot_common import CAMOS_WOTMOD  # noqa: E402
+from wot_common import CAMOS_WOTMOD, camo_archive_paths  # noqa: E402
 from wot_discovery import (  # noqa: E402
     DEFAULT_CONFIG_PATH,
     _mounted_hd_vehicle_pkgs,
     detect_client_paths,
     list_installed_models,
+    resolve_camo_specs,
     resolve_tank_textures,
     save_config,
     scan_vehicle_catalog,
+    selected_camo_paths,
 )
 from build_mod import (  # noqa: E402
     BuildCancelled,
@@ -46,6 +48,7 @@ from build_mod import (  # noqa: E402
     _sync_wotmod,
     build_camos_wotmod,
     build_texture_wotmod,
+    camo_cache_model,
     resolve_active_tank_specs,
 )
 from unified_core import (  # noqa: E402
@@ -207,14 +210,7 @@ class JobManager:
         return True
 
 
-def _find_cached_png(base_name: str, tw: int, th: int, tex_type: str, config: Dict[str, Any]) -> Optional[str]:
-    if tex_type == "ANM":
-        model_token = config.get("anm_model", "4x-Normal-RG0-DXT5nm")
-        allow_legacy = model_token == "4x-Normal-RG0-DXT5nm"
-    else:
-        model_token = config.get("am_model", "ultrasharp-4x")
-        allow_legacy = model_token == "ultrasharp-4x"
-
+def _find_cached_png(base_name: str, tw: int, th: int, model_token: str, allow_legacy: bool) -> Optional[str]:
     model_file = f"{base_name}_{model_token}_{tw}x{th}.png"
     if os.path.isfile(os.path.join(DEFAULT_CACHE_DIR, model_file)):
         return model_file
@@ -280,12 +276,9 @@ def make_handler(config_path: str, job_mgr: JobManager):
                 return {}
             return json.loads(self.rfile.read(length).decode("utf-8"))
 
-        def _send_texture_image(self, image: Image.Image, channel: str) -> None:
+        def _send_texture_image(self, image: Image.Image) -> None:
             buf = io.BytesIO()
-            if channel == "alpha":
-                preview = image.getchannel("A") if "A" in image.getbands() else Image.new("L", image.size, 255)
-            else:
-                preview = image if image.mode == "RGB" else image.convert("RGB")
+            preview = image if image.mode == "RGB" else image.convert("RGB")
             preview.save(buf, format="PNG", compress_level=1)
             self._send_bytes(200, "image/png", buf.getvalue())
 
@@ -370,17 +363,41 @@ def make_handler(config_path: str, job_mgr: JobManager):
                 items = []
                 for rel_base, pkg_name, vw, vh, tw, th, fourcc, tex_type in raw_tex:
                     base_name = Path(rel_base).name
-                    cached_file = _find_cached_png(base_name, tw, th, tex_type, cfg)
+                    setting, default = ("anm_model", "4x-Normal-RG0-DXT5nm") if tex_type == "ANM" else ("am_model", "ultrasharp-4x")
+                    model = cfg.get(setting, default)
+                    cached_file = _find_cached_png(base_name, tw, th, model, model == default)
+                    entry = f"vehicles/{nation}/{vehicle_dir}/{rel_base}_hd.dds"
                     items.append({
                         "rel_base": rel_base,
                         "name": base_name,
                         "pkg": pkg_name,
+                        "entry": entry,
                         "vw": vw, "vh": vh, "tw": tw, "th": th,
                         "fourcc": fourcc,
                         "tex_type": tex_type,
-                        "cached": cached_file is not None,
                         "cache_file": cached_file,
-                        "built": f"res/vehicles/{nation}/{vehicle_dir}/{rel_base}_hd.dds" in built_entries,
+                        "built": f"res/{entry}" in built_entries,
+                    })
+                self._send_json(200, {"textures": items})
+                return
+
+            if path == "/api/camo-textures":
+                cfg = ensure_unified_config(config_path)
+                selected = selected_camo_paths(cfg)
+                built = camo_archive_paths(os.path.join(DEFAULT_OUT_DIR, CAMOS_WOTMOD)) or set()
+                am_model = cfg.get("am_model", "ultrasharp-4x")
+                use_npu = bool(cfg.get("use_npu", True))
+                items = []
+                for entry, pkg, vw, vh, tw, th, fourcc, tex_type in resolve_camo_specs(cfg["game_dir"]):
+                    name = Path(entry).stem
+                    model, legacy = camo_cache_model(tex_type, am_model, DEFAULT_REALESRGAN, use_npu)
+                    cache_file = _find_cached_png(name, tw, th, model, legacy)
+                    items.append({
+                        "entry": entry, "name": name, "pkg": pkg,
+                        "vw": vw, "vh": vh, "tw": tw, "th": th,
+                        "fourcc": fourcc, "tex_type": tex_type,
+                        "built": entry in built, "cache_file": cache_file,
+                        "selected": entry in selected,
                     })
                 self._send_json(200, {"textures": items})
                 return
@@ -390,20 +407,24 @@ def make_handler(config_path: str, job_mgr: JobManager):
                 entry = qs.get("entry", [""])[0]
                 variant = qs.get("variant", [""])[0]
                 parts = entry.split("/")
+                is_camo = len(parts) == 4 and parts[2] == "Camouflage"
                 if (len(parts) < 4 or parts[0] != "vehicles"
                         or any(part in ("", ".", "..") for part in parts)
                         or "\\" in entry or "\0" in entry
-                        or not entry.endswith(("_AM_hd.dds", "_ANM_hd.dds"))
+                        or not (entry in selected_camo_paths({}) if is_camo else entry.endswith(("_AM_hd.dds", "_ANM_hd.dds")))
                         or variant not in ("vanilla", "built")):
                     self._send_json(400, {"error": "Invalid texture selection"})
                     return
 
                 if variant == "vanilla":
                     pkg_name = qs.get("pkg", [""])[0]
-                    archive = next((p for p in sorted(_mounted_hd_vehicle_pkgs(cfg["game_dir"]))
+                    packages = (detect_client_paths(cfg["game_dir"])["packages"] if is_camo
+                                else _mounted_hd_vehicle_pkgs(cfg["game_dir"]))
+                    archive = next((p for p in sorted(packages)
                                     if os.path.basename(p) == pkg_name), None)
                 else:
-                    archive = _built_texture_archive(_configured_tank(cfg, parts[1], parts[2]))
+                    archive = (Path(DEFAULT_OUT_DIR) / CAMOS_WOTMOD if is_camo
+                               else _built_texture_archive(_configured_tank(cfg, parts[1], parts[2])))
                     entry = f"res/{entry}"
                 if not archive:
                     self._send_json(404, {"error": "Texture archive not found"})
@@ -411,7 +432,7 @@ def make_handler(config_path: str, job_mgr: JobManager):
 
                 try:
                     with zipfile.ZipFile(archive) as zf, zf.open(entry) as dds, Image.open(dds) as image:
-                        self._send_texture_image(image, qs.get("channel", ["rgb"])[0])
+                        self._send_texture_image(image)
                 except (FileNotFoundError, KeyError):
                     self._send_json(404, {"error": "Texture not found in archive"})
                 except (OSError, ValueError, NotImplementedError, zipfile.BadZipFile) as err:
@@ -428,7 +449,7 @@ def make_handler(config_path: str, job_mgr: JobManager):
                     with Image.open(full) as im:
                         if qs.get("full", [""])[0] != "1":
                             im.thumbnail((112, 112), Image.Resampling.LANCZOS)
-                        self._send_texture_image(im, qs.get("channel", ["rgb"])[0])
+                        self._send_texture_image(im)
                 except FileNotFoundError:
                     self._send_json(404, {"error": "Preview file not found"})
                 except Exception as err:
@@ -547,6 +568,10 @@ def make_handler(config_path: str, job_mgr: JobManager):
                 target = str(body.get("target", "all"))
                 mark = bool(body.get("mark", False))
                 cfg = ensure_unified_config(config_path)
+                camo_paths = selected_camo_paths(cfg)
+                if target == "camos" and not camo_paths:
+                    self._send_json(400, {"error": "Select at least one camouflage texture first"})
+                    return
 
                 def _run(progress_cb, cancel_event):
                     game_dir = cfg["game_dir"]
@@ -556,7 +581,6 @@ def make_handler(config_path: str, job_mgr: JobManager):
                     am_model = cfg.get("am_model", "ultrasharp-4x")
                     anm_model = cfg.get("anm_model", "4x-Normal-RG0-DXT5nm")
                     gpu_id = int(cfg.get("gpu_id", 0))
-                    include_camos = bool(cfg.get("include_camos", True))
                     e_cores_only = bool(cfg.get("e_cores_only", True))
                     use_npu = bool(cfg.get("use_npu", True))
                     compute_mode = str(cfg.get("compute_mode", "gpu+npu"))
@@ -577,25 +601,7 @@ def make_handler(config_path: str, job_mgr: JobManager):
                             )
                             if mods_dir and os.path.isdir(mods_dir):
                                 _sync_wotmod(t_out, spec["wotmod"], DEFAULT_OUT_DIR, False, mods_dir)
-                        if include_camos:
-                            c_out = build_camos_wotmod(
-                                game_dir=game_dir, out_dir=DEFAULT_OUT_DIR,
-                                use_ai=True, rebuild_cache=False, am_model=am_model, gpu_id=gpu_id,
-                                progress_cb=progress_cb, cancel_event=cancel_event,
-                                e_cores_only=e_cores_only, use_npu=use_npu, compute_mode=compute_mode,
-                            )
-                            if mods_dir and os.path.isdir(mods_dir):
-                                _sync_wotmod(c_out, CAMOS_WOTMOD, DEFAULT_OUT_DIR, False, mods_dir)
-                    elif target == "camos":
-                        c_out = build_camos_wotmod(
-                            game_dir=game_dir, out_dir=DEFAULT_OUT_DIR,
-                            use_ai=True, rebuild_cache=False, am_model=am_model, gpu_id=gpu_id,
-                            progress_cb=progress_cb, cancel_event=cancel_event,
-                            e_cores_only=e_cores_only, use_npu=use_npu, compute_mode=compute_mode,
-                        )
-                        if mods_dir and os.path.isdir(mods_dir):
-                            _sync_wotmod(c_out, CAMOS_WOTMOD, DEFAULT_OUT_DIR, False, mods_dir)
-                    elif target != "core":
+                    elif target not in ("core", "camos"):
                         if target not in all_specs:
                             raise ValueError(f"Unknown build target: {target}")
                         spec = all_specs[target]
@@ -608,6 +614,17 @@ def make_handler(config_path: str, job_mgr: JobManager):
                         )
                         if mods_dir and os.path.isdir(mods_dir):
                             _sync_wotmod(t_out, spec["wotmod"], DEFAULT_OUT_DIR, False, mods_dir)
+
+                    if target == "camos" or (target == "all" and cfg.get("include_camos", True) and camo_paths):
+                        c_out = build_camos_wotmod(
+                            game_dir=game_dir, out_dir=DEFAULT_OUT_DIR,
+                            use_ai=True, rebuild_cache=False, am_model=am_model, gpu_id=gpu_id,
+                            progress_cb=progress_cb, cancel_event=cancel_event,
+                            e_cores_only=e_cores_only, use_npu=use_npu, compute_mode=compute_mode,
+                            camo_specs=resolve_camo_specs(game_dir, camo_paths),
+                        )
+                        if mods_dir and os.path.isdir(mods_dir):
+                            _sync_wotmod(c_out, CAMOS_WOTMOD, DEFAULT_OUT_DIR, False, mods_dir)
 
                 if not job_mgr.start(f"Build ({target})", _run):
                     self._send_json(409, {"error": "Another job is already running"})
