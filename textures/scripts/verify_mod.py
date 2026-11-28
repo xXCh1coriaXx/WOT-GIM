@@ -45,12 +45,14 @@ from wot_common import (
     CAMO_SPECS,
     VRAM_PROFILES,
     bw_path_matches,
+    calc_dxt_mip_size,
     decode_packed_xml,
     detect_wot_version,
     parse_dds_header,
 )
 from wot_discovery import (
     DEFAULT_CONFIG_PATH,
+    CamoTexture,
     detect_client_paths,
     get_tank_spec_dict,
     load_config,
@@ -273,7 +275,7 @@ def check_streaming_wotmod(
 
 
 def _check_camos_wotmod(mod_dir: str, texconv_path: str = DEFAULT_TEXCONV,
-                        camo_paths: Optional[set[str]] = None) -> Tuple[bool, int]:
+                        camo_specs: Optional[list[CamoTexture]] = None) -> Tuple[bool, int]:
     """Validates camos_4k.wotmod headers, full mip chain, byte sizes, and non-empty channels."""
     wotmod_path = os.path.join(mod_dir, CAMOS_WOTMOD)
     if not os.path.isfile(wotmod_path):
@@ -285,12 +287,23 @@ def _check_camos_wotmod(mod_dir: str, texconv_path: str = DEFAULT_TEXCONV,
 
     all_passed = True
     checked = 0
-    specs = [spec for spec in CAMO_SPECS if camo_paths is None or spec[0] in camo_paths]
-    print(f"  -> Checking {CAMOS_WOTMOD} ({len(specs)} unsplit full-mip camos)...")
+    presets = {spec[0]: spec[-1] for spec in CAMO_SPECS}
+    if camo_specs is None:
+        specs = [(entry, w, h, fmt, False) for entry, _pkg, _vw, _vh, w, h, fmt, _kind in CAMO_SPECS]
+    else:
+        specs = []
+        for camo in camo_specs:
+            w, h = camo.target_width, camo.target_height
+            if camo.split:
+                specs.extend(((camo.source, w, h, camo.encoding, True),
+                              (camo.entry, max(1, w // 2), max(1, h // 2), camo.encoding, False)))
+            else:
+                specs.append((camo.entry, w, h, camo.encoding, False))
+    print(f"  -> Checking {CAMOS_WOTMOD} ({len(specs)} DDS files)...")
     with zipfile.ZipFile(wotmod_path, "r") as zf:
         namelist = set(zf.namelist())
         expected = {f"res/{spec[0]}" for spec in specs}
-        extra = {entry for entry in namelist if entry.startswith("res/") and entry.endswith(".dds")} - expected
+        extra = {entry for entry in namelist if entry.startswith("res/") and entry.lower().endswith(".dds")} - expected
         if extra:
             print(f"    [FAIL] Unselected camouflage textures in {CAMOS_WOTMOD}: {', '.join(sorted(extra))}")
             all_passed = False
@@ -300,7 +313,7 @@ def _check_camos_wotmod(mod_dir: str, texconv_path: str = DEFAULT_TEXCONV,
                 return False, checked
 
         with tempfile.TemporaryDirectory() as td:
-            for vfs_rel_dds, _pkg, _vw, _vh, target_w, target_h, fourcc, tex_type in specs:
+            for vfs_rel_dds, target_w, target_h, encoding, mip0_only in specs:
                 vfs_entry = f"res/{vfs_rel_dds}"
                 if vfs_entry not in namelist:
                     print(f"    [FAIL] Missing camo entry in {CAMOS_WOTMOD}: {vfs_entry}")
@@ -309,7 +322,11 @@ def _check_camos_wotmod(mod_dir: str, texconv_path: str = DEFAULT_TEXCONV,
 
                 dds_bytes = zf.read(vfs_entry)
                 hdr = parse_dds_header(dds_bytes)
-                exp_mips = int(math.log2(max(target_w, target_h))) + 1
+                dx10 = encoding.startswith("BC7_")
+                fourcc = "DX10" if dx10 else encoding
+                header_size = 148 if dx10 else 128
+                exp_mips = 1 if mip0_only else int(math.log2(max(target_w, target_h))) + 1
+                exp_caps = 0x1000 if exp_mips == 1 else 0x00401008
 
                 if hdr["width"] != target_w or hdr["height"] != target_h:
                     print(f"    [FAIL] {vfs_entry} dims {hdr['width']}x{hdr['height']} != {target_w}x{target_h}")
@@ -320,11 +337,15 @@ def _check_camos_wotmod(mod_dir: str, texconv_path: str = DEFAULT_TEXCONV,
                 if hdr["fourcc"] != fourcc:
                     print(f"    [FAIL] {vfs_entry} fourcc {hdr['fourcc']} != {fourcc}")
                     all_passed = False
-                if hdr["caps"] != 0x00401008:
-                    print(f"    [FAIL] {vfs_entry} caps 0x{hdr['caps']:08X} != 0x00401008")
+                if dx10 and int.from_bytes(dds_bytes[128:132], "little") != (99 if encoding.endswith("_SRGB") else 98):
+                    print(f"    [FAIL] {vfs_entry} DXGI format differs from {encoding}")
                     all_passed = False
-                if hdr["actual_size"] != hdr["expected_size"]:
-                    print(f"    [FAIL] {vfs_entry} size {hdr['actual_size']} != {hdr['expected_size']}")
+                if hdr["caps"] != exp_caps:
+                    print(f"    [FAIL] {vfs_entry} caps 0x{hdr['caps']:08X} != 0x{exp_caps:08X}")
+                    all_passed = False
+                expected_size = hdr["expected_size"] + (header_size - 128)
+                if hdr["actual_size"] != expected_size:
+                    print(f"    [FAIL] {vfs_entry} size {hdr['actual_size']} != {expected_size}")
                     all_passed = False
 
                 stem = Path(vfs_rel_dds).stem
@@ -346,15 +367,16 @@ def _check_camos_wotmod(mod_dir: str, texconv_path: str = DEFAULT_TEXCONV,
                     import io as _io
                     import struct as _st
                     cw0, ch0 = target_w, target_h
-                    mip0_sz = max(1, (cw0 + 3) // 4) * max(1, (ch0 + 3) // 4) * 16
+                    mip0_sz = calc_dxt_mip_size(cw0, ch0, fourcc)
                     cw1, ch1 = max(1, cw0 // 2), max(1, ch0 // 2)
-                    mip1_sz = max(1, (cw1 + 3) // 4) * max(1, (ch1 + 3) // 4) * 16
-                    m1_hdr = bytearray(dds_bytes[:128])
+                    mip1_sz = calc_dxt_mip_size(cw1, ch1, fourcc)
+                    m1_hdr = bytearray(dds_bytes[:header_size])
                     _st.pack_into("<I", m1_hdr, 12, ch1)
                     _st.pack_into("<I", m1_hdr, 16, cw1)
                     _st.pack_into("<I", m1_hdr, 20, mip1_sz)
                     _st.pack_into("<I", m1_hdr, 28, 1)
-                    m1_arr = np.asarray(Image.open(_io.BytesIO(bytes(m1_hdr) + dds_bytes[128 + mip0_sz : 128 + mip0_sz + mip1_sz])).convert("RGBA"))
+                    mip_start = header_size + mip0_sz
+                    m1_arr = np.asarray(Image.open(_io.BytesIO(bytes(m1_hdr) + dds_bytes[mip_start : mip_start + mip1_sz])).convert("RGBA"))
                     for ch_i in range(4):
                         drift = abs(float(m1_arr[:, :, ch_i].mean()) - float(arr[:, :, ch_i].mean()))
                         if drift > 6.0:
@@ -367,6 +389,7 @@ def _check_camos_wotmod(mod_dir: str, texconv_path: str = DEFAULT_TEXCONV,
                     except OSError:
                         pass
 
+                tex_type = presets.get(vfs_rel_dds)
                 if tex_type == "CAMO_MASK":
                     active_chs = [0, 1, 2] if stem == "Bovington_camo" else [0, 1, 2, 3]
                     for ch_i in active_chs:
@@ -377,7 +400,7 @@ def _check_camos_wotmod(mod_dir: str, texconv_path: str = DEFAULT_TEXCONV,
                     if stem == "Bovington_camo" and int(arr[:, :, 3].min()) != 255:
                         print(f"    [FAIL] {stem} constant A channel altered (min={arr[:,:,3].min()})")
                         all_passed = False
-                else:
+                elif tex_type == "CAMO_RGB":
                     for ch_i in (0, 1, 2):
                         ch_arr = arr[:, :, ch_i]
                         if float(ch_arr.std()) <= 5.0 or int(ch_arr.max()) < 150:
@@ -399,7 +422,7 @@ def check_texture_wotmods(
     texconv_path: str = DEFAULT_TEXCONV,
     tank_specs: Optional[Dict[str, Dict[str, Any]]] = None,
     include_camos: bool = True,
-    camo_paths: Optional[set[str]] = None,
+    camo_specs: Optional[list[CamoTexture]] = None,
 ) -> bool:
     """
     3. check_texture_wotmods(mod_dir): verify tank and camo .wotmod(s)
@@ -496,7 +519,7 @@ def check_texture_wotmods(
 
     total_camos_checked = 0
     if check_camos:
-        camos_ok, total_camos_checked = _check_camos_wotmod(mod_dir, texconv_path=texconv_path, camo_paths=camo_paths)
+        camos_ok, total_camos_checked = _check_camos_wotmod(mod_dir, texconv_path=texconv_path, camo_specs=camo_specs)
         if not camos_ok:
             all_passed = False
 

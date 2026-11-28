@@ -8,9 +8,14 @@ import json
 import os
 import re
 import tempfile
+import gettext
+import hashlib
+import struct
 import xml.etree.ElementTree as ET
 import zipfile
 from pathlib import Path
+from dataclasses import dataclass
+from functools import lru_cache
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 try:
@@ -250,43 +255,210 @@ def resolve_tank_textures(
     return results
 
 
+_CAMO_PRESETS = {spec[0]: spec for spec in wot_common.CAMO_SPECS}
+_CAMO_ENTRY_RE = re.compile(r"(?:[^/]+/)*vehicles/(?P<nation>[^/]+)/Camouflage/(?:[^/]+/)*[^/]+\.dds", re.IGNORECASE)
+
+
+def is_camo_entry(entry: str) -> bool:
+    return ("\\" not in entry and "\0" not in entry
+            and not {".", ".."}.intersection(entry.split("/"))
+            and _CAMO_ENTRY_RE.fullmatch(entry) is not None)
+
+
 def selected_camo_paths(config: Dict[str, Any]) -> set[str]:
-    known = {spec[0] for spec in wot_common.CAMO_SPECS}
     paths = config.get("camo_textures")
-    return known.intersection(path for path in paths if isinstance(path, str)) if isinstance(paths, list) else known
+    return {p for p in paths if isinstance(p, str) and is_camo_entry(p)} if isinstance(paths, list) else set(_CAMO_PRESETS)
 
 
-def resolve_camo_specs(game_dir: str, paths: Optional[set[str]] = None) -> List[Tuple[str, str, int, int, int, int, str, str]]:
-    """Resolve CAMO_SPECS actual .pkg filenames across mounted sandbox and vehicle packages."""
-    specs = [spec for spec in wot_common.CAMO_SPECS if paths is None or spec[0] in paths]
-    if not specs:
-        return []
-    info = detect_client_paths(game_dir)
-    if not info["valid"]:
-        return specs
+@dataclass(frozen=True)
+class CamoTexture:
+    entry: str
+    source: str
+    package: str
+    width: int
+    height: int
+    target_width: int
+    target_height: int
+    encoding: str
+    texture_type: str
+    cache_key: str
+    name: str
+    aliases: tuple[str, ...]
+    nation: str
+    split: bool
 
-    candidate_pkgs = [
-        p for p in info["packages"]
-        if os.path.basename(p).lower().startswith(("shared_content_sandbox", "vehicles_level_"))
-    ]
+    @property
+    def output_entries(self) -> tuple[str, ...]:
+        return (self.entry, self.source) if self.split else (self.entry,)
 
-    entry_to_pkg: Dict[str, str] = {}
-    targets = {spec[0] for spec in specs}
-    for pkg_path in candidate_pkgs:
-        pkg_name = os.path.basename(pkg_path)
+
+def _camo_labels(data: bytes, labels: Dict[str, set[str]], messages: Path) -> None:
+    def translate(key: str) -> str:
+        domain, sep, message = key.lstrip("#").partition(":")
+        if not sep or not re.fullmatch(r"[\w.]+", domain):
+            return key if not key.startswith("#") else ""
+        if domain not in translations:
+            try:
+                with (messages / f"{domain}.mo").open("rb") as f:
+                    translations[domain] = gettext.GNUTranslations(f)
+            except (OSError, ValueError, UnicodeError, struct.error):
+                translations[domain] = gettext.NullTranslations()
+        value = translations[domain].gettext(message)
+        return value if value != message else ""
+
+    translations: Dict[str, gettext.NullTranslations] = {}
+    root = wot_common.decode_packed_xml(data)
+    for group in root.children:
+        if group.name != "itemGroup":
+            continue
+        for camo in group.children:
+            if camo.name != "camouflage":
+                continue
+            texture = camo.find_value("texture")
+            key = camo.find_value("userString")
+            if isinstance(texture, str) and isinstance(key, str):
+                label = translate(key)
+                if label:
+                    labels.setdefault(texture.casefold(), set()).add(label)
+
+
+@lru_cache(maxsize=2)
+def _scan_camos(game_dir: str, _version: str,
+                packages: tuple[tuple[str, int, int], ...]) -> Dict[str, CamoTexture]:
+    entries: Dict[str, tuple[str, str, int, int, str, int]] = {}
+    labels: Dict[str, set[str]] = {}
+    messages = Path(game_dir) / "res" / "text" / "lc_messages"
+    for pkg, _, _ in packages:
         try:
-            with zipfile.ZipFile(pkg_path, "r") as zf:
-                names = set(zf.namelist())
-                for target in targets & names:
-                    entry_to_pkg.setdefault(target, pkg_name)
+            with zipfile.ZipFile(pkg) as zf:
+                for member in zf.infolist():
+                    entry = member.filename
+                    key = entry.casefold()
+                    if key.endswith("scripts/item_defs/customization/camouflages/list.xml"):
+                        try:
+                            _camo_labels(zf.read(member), labels, messages)
+                        except (ValueError, OSError, IndexError, struct.error):
+                            pass
+                    if key in entries or not key.endswith(".dds") or "/camouflage/" not in key or not is_camo_entry(entry):
+                        continue
+                    try:
+                        with zf.open(member) as f:
+                            data = f.read(148)
+                        header = wot_common.parse_dds_header(data)
+                    except (ValueError, OSError, zipfile.BadZipFile):
+                        continue
+                    encoding = header["fourcc"]
+                    if not header["width"] or not header["height"]:
+                        continue
+                    if encoding == "DX10" and len(data) >= 148:
+                        dxgi = struct.unpack_from("<I", data, 128)[0]
+                        encoding = {98: "BC7_UNORM", 99: "BC7_UNORM_SRGB"}.get(dxgi, f"DXGI {dxgi}")
+                    entries[key] = (entry, pkg, header["width"], header["height"], encoding, member.CRC)
         except (zipfile.BadZipFile, OSError):
             continue
 
-    resolved: List[Tuple[str, str, int, int, int, int, str, str]] = []
-    for rel_path, seed_pkg, vw, vh, tw, th, fourcc, tex_type in specs:
-        actual_pkg = entry_to_pkg.get(rel_path, seed_pkg)
-        resolved.append((rel_path, actual_pkg, vw, vh, tw, th, fourcc, tex_type))
-    return resolved
+    result = {}
+    for key, row in entries.items():
+        if key.endswith("_hd.dds") and key[:-7] + ".dds" in entries:
+            continue
+        entry = row[0]
+        hd = entries.get(key[:-4] + "_hd.dds")
+        source, package, width, height, encoding, crc = hd or row
+        preset = _CAMO_PRESETS.get(entry)
+        texture_type = preset[7] if preset else "CAMO_MASK"
+        scale = max(1, min(4, 4096 // max(width, height)))
+        target = preset[4:6] if preset and (width, height) == preset[2:4] else (width * scale, height * scale)
+        aliases = tuple(sorted(labels.get(key, set()), key=str.casefold))
+        stem = Path(entry).stem
+        path_hash = hashlib.blake2s(entry.encode("utf-8"), digest_size=6).hexdigest()
+        cache_key = f"{stem}_{path_hash}_{crc:08x}"
+        nation = _CAMO_ENTRY_RE.fullmatch(entry)["nation"]
+        result[entry] = CamoTexture(entry, source, package, width, height, *target, encoding, texture_type,
+                                   cache_key, aliases[0] if aliases else stem, aliases, nation, hd is not None)
+    return result
+
+
+def _package_stamps(paths: Sequence[str]) -> tuple[tuple[str, int, int], ...]:
+    packages = []
+    for path in paths:
+        try:
+            stat = os.stat(path)
+        except OSError:
+            continue
+        packages.append((path, stat.st_size, stat.st_mtime_ns))
+    return tuple(packages)
+
+
+def scan_camo_catalog(game_dir: str, force: bool = False) -> Dict[str, CamoTexture]:
+    info = detect_client_paths(game_dir)
+    if force:
+        _scan_camos.cache_clear()
+    return _scan_camos(info["game_dir"], info["version"], _package_stamps(info["packages"]))
+
+
+@lru_cache(maxsize=2)
+def _vehicle_icon_index(packages: tuple[tuple[str, int, int], ...]) -> dict[str, tuple[str, str]]:
+    prefix = "gui/maps/icons/vehicle/"
+    images = {}
+    small = {}
+    contours = {}
+    for pkg, _, _ in packages:
+        try:
+            with zipfile.ZipFile(pkg) as zf:
+                for entry in zf.namelist():
+                    if not entry.startswith(prefix) or not entry.endswith(".png"):
+                        continue
+                    name = entry[len(prefix):]
+                    vehicle = Path(name).stem.partition("-")[2].casefold()
+                    if not vehicle:
+                        continue
+                    if "/" not in name:
+                        images.setdefault(vehicle, (pkg, entry))
+                    elif name.startswith("small/") and name.count("/") == 1:
+                        small.setdefault(vehicle, (pkg, entry))
+                    elif name.startswith("contour/") and name.count("/") == 1:
+                        contours.setdefault(vehicle, (pkg, entry))
+        except (OSError, zipfile.BadZipFile):
+            continue
+    return {**contours, **small, **images}
+
+
+def vehicle_icon(game_dir: str, vehicle: str) -> Optional[tuple[str, str]]:
+    paths = detect_client_paths(game_dir)["packages"]
+    gui_packages = [p for p in paths if os.path.basename(p).lower().startswith("gui")]
+    return _vehicle_icon_index(_package_stamps(gui_packages)).get(vehicle.casefold())
+
+
+CAMO_ENCODINGS = {"DXT1", "DXT3", "DXT5", "BC7_UNORM", "BC7_UNORM_SRGB"}
+
+
+def resolve_camo_specs(game_dir: str, paths: Optional[set[str]] = None) -> list[CamoTexture]:
+    wanted = set(_CAMO_PRESETS) if paths is None else paths
+    if not wanted:
+        return []
+    catalog = scan_camo_catalog(game_dir)
+    missing = wanted - catalog.keys()
+    if missing:
+        raise ValueError(f"Selected camouflage textures are absent from the client: {', '.join(sorted(missing))}")
+    specs = [catalog[path] for path in sorted(wanted)]
+    unsupported = [spec.entry for spec in specs if spec.encoding not in CAMO_ENCODINGS]
+    if unsupported:
+        raise ValueError(f"Unsupported camouflage texture formats: {', '.join(unsupported)}")
+    return specs
+
+
+def camo_source_signatures(specs: list[CamoTexture]) -> dict[str, str]:
+    return {item.entry: f"{item.cache_key}:{item.target_width}x{item.target_height}:{item.encoding}" for item in specs}
+
+
+def camo_archive_matches(archive: str, specs: list[CamoTexture]) -> bool:
+    expected = {f"res/{entry}" for item in specs for entry in item.output_entries}
+    try:
+        with zipfile.ZipFile(archive) as zf:
+            entries = {p for p in zf.namelist() if p.startswith("res/") and p.lower().endswith(".dds")}
+            return entries == expected and json.loads(zf.read("camos-source.json")) == camo_source_signatures(specs)
+    except (OSError, zipfile.BadZipFile, KeyError, ValueError):
+        return False
 
 
 def default_config(game_dir: Optional[str] = None) -> Dict[str, Any]:

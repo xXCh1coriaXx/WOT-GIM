@@ -32,13 +32,13 @@ from wot_common import (  # noqa: E402
     VRAM_PROFILES,
     BWNode,
     bw_path_matches,
-    camo_archive_paths,
     decode_packed_xml,
     encode_packed_xml,
     write_wotmod_stored,
 )
 from wot_discovery import (  # noqa: E402
     DEFAULT_CONFIG_PATH,
+    camo_archive_matches,
     detect_client_paths,
     load_config,
     resolve_camo_specs,
@@ -333,6 +333,9 @@ def apply_unified(
     if not client_info.get("valid") or not client_info.get("mods_dir"):
         raise RuntimeError(f"Invalid World of Tanks client directory: {game_dir}")
 
+    camo_paths = selected_camo_paths(config) if config.get("include_camos", True) else set()
+    camo_specs = resolve_camo_specs(game_dir, camo_paths)
+    include_camos = bool(camo_specs)
     mods_dir = client_info["mods_dir"]
     version = client_info["version"]
     os.makedirs(out_dir, exist_ok=True)
@@ -371,8 +374,6 @@ def apply_unified(
 
     # Clean superseded and disabled .wotmods before syncing unified core
     active_specs = resolve_active_tank_specs(config, game_dir, include_disabled=False)
-    camo_paths = selected_camo_paths(config) if config.get("include_camos", True) else set()
-    include_camos = bool(camo_paths)
     enabled_names = {CORE_WOTMOD} | {spec["wotmod"] for spec in active_specs.values()}
     if include_camos:
         enabled_names.add(CAMOS_WOTMOD)
@@ -436,7 +437,7 @@ def apply_unified(
 
     if include_camos:
         c_path = os.path.join(out_dir, CAMOS_WOTMOD)
-        camos_ready = camo_archive_paths(c_path) == camo_paths
+        camos_ready = camo_archive_matches(c_path, camo_specs)
         if not camos_ready and build_missing_textures:
             print(f"[SYNC] Building {CAMOS_WOTMOD} for the selected textures...")
             build_camos_wotmod(
@@ -451,7 +452,7 @@ def apply_unified(
                 e_cores_only=e_cores_only,
                 use_npu=use_npu,
                 compute_mode=compute_mode,
-                camo_specs=resolve_camo_specs(game_dir, camo_paths),
+                camo_specs=camo_specs,
             )
             built.append(CAMOS_WOTMOD)
             camos_ready = True

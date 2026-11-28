@@ -1,4 +1,4 @@
-# WoT Unified Mod V1 (`v1.4.0`)
+# WoT Unified Mod V1 (`v1.5.0`)
 
 Unified World of Tanks EU mod suite combining **TankPort** (dynamic/contact shadows, all-tanks shallow-water effects, terrain/TDL fixes, CPU/I/O tuning, frame pacing, and optional native EXE/D3D11 proxy) with the **WoT 4K Texture Pipeline** (4K tank textures, 3D styles, seamless 4K/2K camouflages, and VRAM-aware streaming).
 
@@ -31,7 +31,11 @@ In **My 4K Tanks**, open **Inspect / Preview** and click a texture thumbnail or 
 
 Press **V** to alternate between full vanilla and full upscaled views, or select **Split** to restore the divider.
 
-Under **4K Camouflages & 3D Style Patterns**, open **Inspect / Select** to compare the available camouflage textures. Use the **Upscale** checkboxes and **Save Selection**, then click **Build Selected** on the camouflage card. The selected textures replace the contents of the shared `camos_4k.wotmod`. **Build All** and **1-Click Patch Sync** use the saved selection when camouflage is enabled. To remove the deployed camouflage mod, clear the selection or disable camouflage and run **1-Click Patch Sync**.
+Open **Browse Client → Camouflages** to search the installed client's camouflage patterns by display name, texture name, or nation. Vehicle cards use the client’s vehicle artwork when available. Camouflage cards show a texture swatch. Click a swatch to open the comparison viewer, or check **Upscale** to add the pattern to your selection.
+
+**Save Selection** keeps your choices for later. **Build Selected** also saves them and rebuilds the shared `camos_4k.wotmod` from those textures. **Build All** and **1-Click Patch Sync** use the saved selection when camouflage is enabled. Clear the selection or disable camouflage and run **1-Click Patch Sync** to remove the deployed camouflage mod.
+
+The catalog reads mounted packages from the configured client and refreshes when their version or file stamps change. **Rescan** forces a refresh. Shared and seasonal camouflage names can point to the same texture, so they share one upscale selection. New patterns start unchecked. After a patch, **Remove unavailable** clears selections whose sources are missing or use an unsupported format. New builds record their source signatures so Patch Sync can detect changed textures. Archives built with earlier versions need a rebuild to record those signatures.
 
 The viewer shows RGB from the installed vanilla package and the matching DDS in the local build. If the build is unavailable for that texture, it uses the matching upscaling cache. **View vanilla** is available before a texture is built or cached.
 

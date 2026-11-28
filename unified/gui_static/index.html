@@ -55,7 +55,7 @@
         Shadows, Visuals &amp; Proxy
       </button>
       <button class="tab-btn" role="tab" aria-selected="false" data-tab="catalog">
-        Browse All Client Tanks <span class="tab-count" id="tabCountCatalog">0</span>
+        Browse Client
       </button>
       <button class="tab-btn" role="tab" aria-selected="false" data-tab="settings">
         Settings &amp; Git
@@ -255,8 +255,17 @@
         </div>
       </section>
 
-      <!-- Tab 3: Browse All Client Tanks -->
+      <!-- Tab 3: Browse Client -->
       <section class="tab-panel" id="panel-catalog" role="tabpanel">
+        <div class="catalog-subnav" role="tablist" aria-label="Client catalog">
+          <button class="tab-btn active" role="tab" id="vehiclesSubtab" data-catalog-view="vehicles" aria-selected="true" aria-controls="vehiclesCatalog">
+            Vehicles <span class="tab-count" id="tabCountCatalog">0</span>
+          </button>
+          <button class="tab-btn" role="tab" id="camosSubtab" data-catalog-view="camos" aria-selected="false" aria-controls="camosCatalog">
+            Camouflages
+          </button>
+        </div>
+        <div id="vehiclesCatalog" role="tabpanel" aria-labelledby="vehiclesSubtab">
         <div class="section-toolbar catalog-toolbar">
           <div class="catalog-filters">
             <input
@@ -297,6 +306,28 @@
 
         <div class="pagination" id="catalogPagination">
           <!-- Populated by app.js -->
+        </div>
+        </div>
+        <div id="camosCatalog" role="tabpanel" aria-labelledby="camosSubtab" hidden>
+          <div class="section-toolbar catalog-toolbar">
+            <div class="catalog-filters">
+              <input type="search" id="camoSearch" class="input" placeholder="Search camouflage name or texture…" aria-label="Search camouflages">
+              <select id="camoNation" class="select" aria-label="Filter camouflages by nation">
+                <option value="">All Nations</option>
+              </select>
+              <label class="toggle-row"><input type="checkbox" id="camoOnlySelected"> Selected only</label>
+              <button class="btn btn-secondary btn-sm" id="btnCamoRescan">Rescan</button>
+            </div>
+            <span class="muted" id="camoSummary" role="status"></span>
+          </div>
+          <div class="camo-selection">
+            <span class="muted camo-selection-status" id="camoCatalogSelection" role="status"></span>
+            <button class="btn btn-secondary btn-sm" id="btnRemoveMissingCamos" hidden>Remove unavailable</button>
+            <button class="btn btn-secondary btn-sm" id="btnSaveCamos" disabled>Save Selection</button>
+            <button class="btn btn-primary btn-sm" id="btnBuildCatalogCamos" disabled>Build Selected</button>
+          </div>
+          <div class="catalog-grid" id="camoCatalogGrid"></div>
+          <div class="pagination" id="camoCatalogPagination"></div>
         </div>
       </section>
 

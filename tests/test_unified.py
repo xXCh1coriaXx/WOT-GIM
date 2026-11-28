@@ -28,6 +28,7 @@ for _p in (TEXTURES_SCRIPTS, SHADOWS_DIR, UNIFIED_DIR):
 import wot_common  # noqa: E402
 import unified_core  # noqa: E402
 import verify_unified  # noqa: E402
+import wot_discovery  # noqa: E402
 
 # Load unified/web_gui.py under a unique module name so it never collides with textures/scripts/web_gui.py
 _spec = importlib.util.spec_from_file_location("unified_web_gui", os.path.join(UNIFIED_DIR, "web_gui.py"))
@@ -98,7 +99,15 @@ class TestUnifiedCore(unittest.TestCase):
             # Seed one pre-built tank wotmod & camos_4k.wotmod in out_dir
             wot_common.write_wotmod_stored(os.path.join(out_dir, "cruiser_iv_4k.wotmod"), {"res/vehicles/british/test.dds": b"1"})
             camo = wot_common.CAMO_SPECS[0][0]
-            wot_common.write_wotmod_stored(os.path.join(out_dir, "camos_4k.wotmod"), {f"res/{camo}": b"2"})
+            packages = Path(client_dir) / "res" / "packages"
+            packages.mkdir(parents=True)
+            with zipfile.ZipFile(packages / "shared_content.pkg", "w") as zf:
+                zf.writestr(camo, wot_common.build_dds_header(512, 512, 1, "DXT5"))
+            signatures = wot_discovery.camo_source_signatures(wot_discovery.resolve_camo_specs(client_dir, {camo}))
+            wot_common.write_wotmod_stored(os.path.join(out_dir, "camos_4k.wotmod"), {
+                f"res/{camo}": b"2",
+                "camos-source.json": json.dumps(signatures).encode(),
+            })
 
             cfg = {
                 "game_dir": client_dir,
@@ -148,18 +157,28 @@ class TestUnifiedWebGUI(unittest.TestCase):
             cache = "Hull_AM_ultrasharp-4x_2048x1024.png"
             tank = {"key": "test", "nation": "british", "vehicle_dir": "Test_Tank"}
             cfg = root / "config.json"
-            camo, camo_pkg, *_ = wot_common.CAMO_SPECS[0]
+            camo, camo_pkg = "vehicles/russian/Camouflage/patch_added.dds", "new_content.pkg"
+            hd = camo.replace(".dds", "_hd.dds")
             cfg.write_text(json.dumps({"game_dir": tmp, "tanks": [tank], "camo_textures": [camo]}), encoding="utf-8")
             for archive, member, size in (
                 (packages / pkg, entry, (1024, 512)),
                 (root / "test_4k.wotmod", f"res/{entry}", (2048, 1024)),
-                (packages / camo_pkg, camo, (512, 512)),
-                (root / wot_common.CAMOS_WOTMOD, f"res/{camo}", (2048, 2048)),
+                (packages / camo_pkg, camo, (256, 256)),
+                (packages / "new_content_hd.pkg", hd, (512, 512)),
             ):
                 data = io.BytesIO()
                 Image.new("RGBA", size, (200, 30, 10, 96)).save(data, format="DDS", pixel_format="DXT5")
                 with zipfile.ZipFile(archive, "w") as zf:
                     zf.writestr(member, data.getvalue())
+            data = io.BytesIO()
+            Image.new("RGBA", (2048, 2048), (20, 30, 40, 128)).save(data, format="DDS", pixel_format="DXT5")
+            with zipfile.ZipFile(root / wot_common.CAMOS_WOTMOD, "w") as zf:
+                zf.writestr(f"res/{camo}", b"sd")
+                zf.writestr(f"res/{hd}", data.getvalue())
+            icon = io.BytesIO()
+            Image.new("RGBA", (160, 100)).save(icon, format="PNG")
+            with zipfile.ZipFile(packages / "gui-assets.pkg", "w") as zf:
+                zf.writestr("gui/maps/icons/vehicle/uk-Test_Tank.png", icon.getvalue())
             Image.new("RGBA", (2048, 1024), (10, 30, 200, 140)).save(root / cache)
 
             srv, port = unified_web_gui.start_server(port=18750, config_path=str(cfg))
@@ -178,6 +197,8 @@ class TestUnifiedWebGUI(unittest.TestCase):
                         camos = json.load(response)["textures"]
                     self.assertEqual([item["entry"] for item in camos if item["selected"]], [camo])
                     self.assertEqual([item["entry"] for item in camos if item["built"]], [camo])
+                    with urllib.request.urlopen(f"{base}/api/vehicle-icon?vehicle=Test_Tank", timeout=10) as response:
+                        self.assertEqual(response.read(), icon.getvalue())
                     for endpoint, size in (
                         ("/api/texture-image?" + urlencode({"entry": entry, "pkg": pkg, "variant": "vanilla"}), (1024, 512)),
                         ("/api/texture-image?" + urlencode({"entry": entry, "variant": "built"}), (2048, 1024)),
@@ -204,7 +225,26 @@ class TestUnifiedWebGUI(unittest.TestCase):
                         with urllib.request.urlopen(request, timeout=10) as response:
                             self.assertEqual(response.status, 202)
                         specs = build.call_args.kwargs["camo_specs"]
-                        self.assertEqual([spec[0] for spec in specs], [camo])
+                        self.assertEqual([spec.entry for spec in specs], [camo])
+                        self.assertEqual(specs[0].source, hd)
+
+                    added = "vehicles/russian/Camouflage/new_with_patch.dds"
+                    with zipfile.ZipFile(packages / "patch.pkg", "w") as zf:
+                        zf.writestr(added, wot_common.build_dds_header(512, 512, 1, "DXT5"))
+                    with urllib.request.urlopen(f"{base}/api/camo-textures", timeout=10) as response:
+                        camos = json.load(response)["textures"]
+                    self.assertTrue(any(item["entry"] == added and not item["selected"] for item in camos))
+                    request = urllib.request.Request(f"{base}/api/camo-selection",
+                                                     data=json.dumps({"camo_textures": [added]}).encode())
+                    with urllib.request.urlopen(request, timeout=10) as response:
+                        self.assertEqual(json.load(response)["camo_textures"], [added])
+                    self.assertEqual(json.loads(cfg.read_text(encoding="utf-8"))["camo_textures"], [added])
+                    original = wot_discovery.resolve_camo_specs(tmp, {added})[0]
+                    with zipfile.ZipFile(packages / "patch.pkg", "w") as zf:
+                        zf.writestr(added, wot_common.build_dds_header(1024, 1024, 1, "DXT5") + b"changed")
+                    patched = wot_discovery.resolve_camo_specs(tmp, {added})[0]
+                    self.assertEqual(patched.target_width, 4096)
+                    self.assertNotEqual(patched.cache_key, original.cache_key)
 
                     query = urlencode({"entry": "vehicles/british/../Hull_AM_hd.dds", "pkg": pkg, "variant": "vanilla"})
                     with self.assertRaises(urllib.error.HTTPError) as ctx:

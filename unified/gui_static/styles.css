@@ -1014,6 +1014,48 @@ code {
   margin-bottom: 12px;
 }
 
+.catalog-subnav {
+  display: flex;
+  gap: 6px;
+  border-bottom: 1px solid var(--border);
+  margin-bottom: 18px;
+}
+
+.catalog-subnav .tab-btn {
+  padding: 8px 14px;
+}
+
+.vehicle-preview, .camo-card-preview {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--bg-base);
+  border: 1px solid var(--border);
+  min-height: 96px;
+}
+
+.vehicle-preview img {
+  display: block;
+  width: 100%;
+  height: 94px;
+  object-fit: contain;
+}
+
+.camo-card-preview {
+  cursor: pointer;
+}
+
+.camo-card-preview img {
+  display: block;
+  width: 100%;
+  height: 94px;
+  object-fit: contain;
+}
+
+.camo-card .catalog-card-dir {
+  overflow-wrap: anywhere;
+}
+
 .camo-selection-status {
   flex: 1;
 }

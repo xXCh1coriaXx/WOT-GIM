@@ -2,6 +2,7 @@
   "use strict";
 
   const PAGE_SIZE = 60;
+  const CAMO_PAGE_SIZE = 24;
   const MAX_LOG_LINES = 300;
   let comparison;
 
@@ -11,6 +12,13 @@
     availableModels: [],
     catalog: [],
     catalogPage: 1,
+    catalogView: "vehicles",
+    camoCatalog: [],
+    camoPage: 1,
+    camoSelection: new Set(),
+    savedCamoSelection: null,
+    camoMissing: [],
+    camoSaving: false,
     jobRunning: false,
     drawerCollapsed: false,
     eventSource: null,
@@ -134,10 +142,15 @@
     $("btnRestoreStock").disabled = running;
     $("btnCancelJob").hidden = !running;
     $("progressWrap").hidden = !running;
+    updateCamoControls();
     $("sseDot").className = running ? "status-dot running" : "status-dot connected";
     if (!running) {
       $("activityStatusText").textContent = "Idle";
     }
+  }
+
+  function vehiclePreview(vehicle) {
+    return `<div class="vehicle-preview"><img class="vehicle-preview-image" alt="" loading="lazy" decoding="async" src="/api/vehicle-icon?vehicle=${encodeURIComponent(vehicle)}"></div>`;
   }
 
   // =========================================================================
@@ -215,6 +228,7 @@
           const tierLabel = t.tier ? `Tier ${t.tier}` : "";
           return `
             <article class="card ${t.enabled === false ? "disabled-card" : ""}" data-tank-key="${escapeHtml(t.key)}">
+              ${vehiclePreview(t.vehicle_dir)}
               <div class="card-top">
                 <div>
                   <h3 class="card-title">${escapeHtml(t.display_name || t.vehicle_dir || t.key)}</h3>
@@ -258,7 +272,7 @@
     const camosExists = camosSt.built;
     const selectedCamos = camosSt.selected_count;
     const camosLabel = camosSt.selected_count === 0 ? "None selected"
-      : camosExists && !camosSt.selection_matches ? "Selection changed"
+      : camosExists && !camosSt.selection_matches ? "Rebuild needed"
       : camosSt.synced ? "Synced" : camosExists ? "Built" : "Missing";
     $("camosCardContainer").innerHTML = `
       <article class="card ${cfg.include_camos === false ? "disabled-card" : ""}">
@@ -280,7 +294,7 @@
           </label>
         </div>
         <div class="card-actions">
-          <button class="btn btn-secondary btn-sm" id="btnInspectCamos">Inspect / Select</button>
+          <button class="btn btn-secondary btn-sm" id="btnInspectCamos">Browse Camouflages</button>
           <button class="btn btn-primary btn-sm" id="btnBuildCamos" ${camosSt.selected_count === 0 ? "disabled" : ""}>Build Selected</button>
         </div>
       </article>
@@ -434,18 +448,15 @@
     viewport.scrollTo(...comparison.pan);
   }
 
-  async function openInspector(tank = null) {
+  async function openInspector(tank) {
     const modal = $("inspectorModal");
-    const isCamo = tank === null;
-    $("inspectorTitle").textContent = isCamo ? "4K Camouflages & 3D Style Patterns" : `${tank.display_name || tank.vehicle_dir} — Textures`;
-    $("inspectorSubtitle").textContent = isCamo
-      ? "Choose the textures to include in the camouflage mod."
-      : `${tank.nation} / ${tank.vehicle_dir} (Chassis: ${tank.include_chassis ? "Included" : "Excluded"})`;
+    $("inspectorTitle").textContent = `${tank.display_name || tank.vehicle_dir} — Textures`;
+    $("inspectorSubtitle").textContent = `${tank.nation} / ${tank.vehicle_dir} (Chassis: ${tank.include_chassis ? "Included" : "Excluded"})`;
     $("inspectorBody").innerHTML = `<p class="muted">Inspecting DDS headers from client .pkg archives...</p>`;
     modal.hidden = false;
 
     try {
-      const endpoint = isCamo ? "/api/camo-textures" : `/api/tank-textures?${new URLSearchParams({
+      const endpoint = `/api/tank-textures?${new URLSearchParams({
         nation: tank.nation,
         vehicle_dir: tank.vehicle_dir,
         include_chassis: tank.include_chassis ? "1" : "0",
@@ -465,7 +476,6 @@
           const action = tex.built || tex.cache_file ? "Compare" : "View vanilla";
           return `
             <tr>
-              ${isCamo ? `<td><input type="checkbox" data-camo-index="${index}" aria-label="Include ${escapeHtml(tex.name)} in build" ${tex.selected ? "checked" : ""}></td>` : ""}
               <td><button class="btn btn-secondary btn-sm" data-texture-index="${index}" aria-label="${action}: ${escapeHtml(tex.name)}">${thumb}${action}</button></td>
               <td><code>${escapeHtml(tex.rel_base || tex.name)}</code><br><span class="muted">${escapeHtml(tex.pkg || "")}</span></td>
               <td>${tex.vw}×${tex.vh} → <strong>${tex.tw}×${tex.th}</strong></td>
@@ -477,15 +487,9 @@
         .join("");
 
       $("inspectorBody").innerHTML = `
-        ${isCamo ? `<div class="camo-selection">
-          <label class="toggle-row"><input type="checkbox" id="camoSelectAll"> Select all</label>
-          <span class="muted camo-selection-status" id="camoSelectionStatus" role="status"></span>
-          <button class="btn btn-primary btn-sm" id="btnSaveCamos" type="button">Save Selection</button>
-        </div>` : ""}
         <table class="tex-table">
           <thead>
             <tr>
-              ${isCamo ? "<th>Upscale</th>" : ""}
               <th>Preview</th>
               <th>Texture / Package</th>
               <th>Resolution (Vanilla → 4K)</th>
@@ -500,49 +504,9 @@
         const button = event.target.closest("[data-texture-index]");
         if (button) openTextureComparison(textures, Number(button.dataset.textureIndex));
       };
-      if (isCamo) bindCamoSelection(textures);
     } catch (err) {
       $("inspectorBody").innerHTML = `<p class="log-err">Failed to inspect textures: ${escapeHtml(err.message)}</p>`;
     }
-  }
-
-  function bindCamoSelection(textures) {
-    const boxes = [...$("inspectorBody").querySelectorAll("[data-camo-index]")];
-    const all = $("camoSelectAll");
-    const save = $("btnSaveCamos");
-    const feedback = $("camoSelectionStatus");
-    let saved = boxes.map((box) => box.checked);
-    const update = () => {
-      const count = boxes.filter((box) => box.checked).length;
-      all.checked = count === boxes.length;
-      all.indeterminate = count > 0 && !all.checked;
-      save.disabled = boxes.every((box, index) => box.checked === saved[index]);
-      feedback.textContent = `${count} of ${boxes.length} selected`;
-    };
-    for (const box of boxes) box.addEventListener("change", update);
-    all.addEventListener("change", () => {
-      for (const box of boxes) box.checked = all.checked;
-      update();
-    });
-    save.addEventListener("click", async () => {
-      save.disabled = true;
-      all.disabled = true;
-      for (const box of boxes) box.disabled = true;
-      const selection = boxes.map((box) => box.checked);
-      const camo_textures = textures.filter((_, index) => selection[index]).map((tex) => tex.entry);
-      try {
-        await saveConfigPatch({ ...state.config, camo_textures });
-        saved = selection;
-        toast("Camouflage selection saved");
-      } catch (err) {
-        toast(`Could not save camouflage selection: ${err.message}`, "err");
-      } finally {
-        all.disabled = false;
-        for (const box of boxes) box.disabled = false;
-        update();
-      }
-    });
-    update();
   }
 
   // =========================================================================
@@ -666,6 +630,7 @@
           const styleCount = Array.isArray(v.skin_dirs) ? v.skin_dirs.length : 0;
           return `
             <article class="catalog-card">
+              ${vehiclePreview(v.vehicle_dir)}
               <div class="catalog-card-head">
                 <div>
                   <div class="catalog-card-name">${escapeHtml(v.display_name || v.vehicle_dir)}</div>
@@ -702,6 +667,123 @@
         <button class="btn btn-secondary btn-sm" id="btnNextPage" ${state.catalogPage >= totalPages ? "disabled" : ""}>Next</button>
       `
         : "";
+  }
+
+  function switchCatalogView(view) {
+    state.catalogView = view;
+    document.querySelectorAll("[data-catalog-view]").forEach((button) => {
+      const active = button.dataset.catalogView === view;
+      button.classList.toggle("active", active);
+      button.setAttribute("aria-selected", String(active));
+    });
+    $("vehiclesCatalog").hidden = view !== "vehicles";
+    $("camosCatalog").hidden = view !== "camos";
+    if (view === "camos") {
+      loadCamoCatalog();
+    } else if (state.catalog.length === 0) {
+      loadCatalog();
+    }
+  }
+
+  function camoSelectionChanged() {
+    const saved = state.savedCamoSelection;
+    const chosen = state.camoSelection;
+    return saved !== null && (saved.size !== chosen.size || [...chosen].some((entry) => !saved.has(entry)));
+  }
+
+  function updateCamoControls() {
+    const chosen = state.camoSelection;
+    const unavailable = state.camoMissing.filter((entry) => chosen.has(entry));
+    $("camoCatalogSelection").textContent = `${chosen.size} selected${unavailable.length ? ` · ${unavailable.length} unavailable` : ""}`;
+    $("btnRemoveMissingCamos").hidden = !unavailable.length;
+    $("btnRemoveMissingCamos").disabled = state.camoSaving;
+    $("btnSaveCamos").disabled = state.camoSaving || !camoSelectionChanged();
+    $("btnBuildCatalogCamos").disabled = state.camoSaving || state.jobRunning || !chosen.size || !!unavailable.length;
+  }
+
+  async function loadCamoCatalog(rescan = false) {
+    $("camoSummary").textContent = "Scanning camouflage textures…";
+    try {
+      const data = await apiFetch(`/api/camo-textures${rescan ? "?rescan=1" : ""}`);
+      const dirty = camoSelectionChanged();
+      state.camoCatalog = data.textures.map((tex, index) => ({
+        ...tex, index, search: [tex.name, tex.entry, ...tex.aliases].join(" ").toLowerCase(),
+      }));
+      state.savedCamoSelection = new Set([...data.missing, ...data.textures.filter((tex) => tex.selected).map((tex) => tex.entry)]);
+      if (!dirty) state.camoSelection = new Set(state.savedCamoSelection);
+      const selectable = new Set(state.camoCatalog.filter((tex) => tex.supported).map((tex) => tex.entry));
+      state.camoMissing = [...state.camoSelection].filter((entry) => !selectable.has(entry));
+      const filter = $("camoNation");
+      const nation = filter.value;
+      filter.replaceChildren(new Option("All Nations", ""));
+      [...new Set(state.camoCatalog.map((tex) => tex.nation))].sort().forEach((value) => filter.add(new Option(value, value)));
+      filter.value = [...filter.options].some((option) => option.value === nation) ? nation : "";
+      renderCamoCatalog();
+    } catch (err) {
+      $("camoSummary").textContent = `Camouflage catalog error: ${err.message}`;
+    }
+  }
+
+  function renderCamoCatalog() {
+    const q = $("camoSearch").value.trim().toLowerCase();
+    const nation = $("camoNation").value;
+    const selectedOnly = $("camoOnlySelected").checked;
+    const items = state.camoCatalog.filter((tex) => tex.search.includes(q)
+      && (!nation || tex.nation === nation) && (!selectedOnly || state.camoSelection.has(tex.entry)));
+    const pages = Math.max(1, Math.ceil(items.length / CAMO_PAGE_SIZE));
+    state.camoPage = Math.max(1, Math.min(state.camoPage, pages));
+    const start = (state.camoPage - 1) * CAMO_PAGE_SIZE;
+    const page = items.slice(start, start + CAMO_PAGE_SIZE);
+    $("camoSummary").textContent = `${items.length} of ${state.camoCatalog.length} patterns · Page ${state.camoPage} of ${pages}`;
+    $("camoCatalogGrid").innerHTML = page.map((tex) => {
+      const params = new URLSearchParams({ entry: tex.entry, variant: "vanilla", thumb: "1" });
+      const title = tex.aliases.length > 1 ? tex.aliases.join(" · ") : tex.name;
+      return `
+        <article class="catalog-card camo-card">
+          <button class="camo-card-preview" type="button" data-compare-camo="${tex.index}" aria-label="Inspect ${escapeHtml(tex.name)}">
+            <img class="catalog-preview-image" src="/api/texture-image?${escapeHtml(params)}" alt="" loading="lazy" decoding="async">
+          </button>
+          <div class="catalog-card-name" title="${escapeHtml(title)}">${escapeHtml(tex.name)}${tex.aliases.length > 1 ? ` <span class="muted">+${tex.aliases.length - 1}</span>` : ""}</div>
+          <div class="catalog-card-dir">${escapeHtml(tex.entry.split("/").at(-1))}</div>
+          <div class="catalog-stats">
+            <span class="pill">${escapeHtml(tex.nation)}</span>
+            <span class="pill">${tex.vw}×${tex.vh} → ${tex.tw}×${tex.th}</span>
+            ${tex.built ? '<span class="pill">Built</span>' : ""}
+          </div>
+          <label class="toggle-row"><input type="checkbox" data-select-camo="${tex.index}"
+            ${state.camoSelection.has(tex.entry) ? "checked" : ""} ${tex.supported ? "" : "disabled"}>
+            ${tex.supported ? "Upscale" : escapeHtml(`Unsupported: ${tex.fourcc}`)}</label>
+        </article>`;
+    }).join("") || '<p class="muted">No matching camouflage textures.</p>';
+    $("camoCatalogPagination").innerHTML = pages > 1 ? `
+      <button class="btn btn-secondary btn-sm" data-camo-page="-1" ${state.camoPage === 1 ? "disabled" : ""}>Previous</button>
+      <span class="muted">Page ${state.camoPage} / ${pages}</span>
+      <button class="btn btn-secondary btn-sm" data-camo-page="1" ${state.camoPage === pages ? "disabled" : ""}>Next</button>` : "";
+    updateCamoControls();
+  }
+
+  async function saveCamoCatalogSelection() {
+    if (!camoSelectionChanged()) return true;
+    state.camoSaving = true;
+    updateCamoControls();
+    const chosen = new Set(state.camoSelection);
+    try {
+      const data = await apiFetch("/api/camo-selection", {
+        method: "POST",
+        body: JSON.stringify({ camo_textures: [...chosen] }),
+      });
+      if (state.config) state.config.camo_textures = data.camo_textures;
+      state.savedCamoSelection = chosen;
+      await refreshStatus();
+      toast("Camouflage selection saved");
+      return true;
+    } catch (err) {
+      toast(`Could not save camouflage selection: ${err.message}`, "err");
+      return false;
+    } finally {
+      state.camoSaving = false;
+      updateCamoControls();
+    }
   }
 
   async function addVehicleToConfig(nation, vehicleDir, displayName, tier) {
@@ -904,6 +986,7 @@
         toast("Task completed", "ok");
       }
       refreshStatus();
+      if (!$("camosCatalog").hidden && $("panel-catalog").classList.contains("active")) loadCamoCatalog();
     });
   }
 
@@ -957,21 +1040,30 @@
 
   function bindEvents() {
     // Tabs
-    document.querySelectorAll(".tab-btn").forEach((btn) => {
+    const mainTabs = document.querySelectorAll("[data-tab]");
+    mainTabs.forEach((btn) => {
       btn.addEventListener("click", () => {
         const tab = btn.dataset.tab;
-        document.querySelectorAll(".tab-btn").forEach((b) => {
+        mainTabs.forEach((b) => {
           b.classList.toggle("active", b === btn);
           b.setAttribute("aria-selected", String(b === btn));
         });
         document.querySelectorAll(".tab-panel").forEach((p) => {
           p.classList.toggle("active", p.id === `panel-${tab}`);
         });
-        if (tab === "catalog" && state.catalog.length === 0) {
-          loadCatalog(false);
-        }
+        if (tab === "catalog") switchCatalogView(state.catalogView);
       });
     });
+    document.querySelectorAll("[data-catalog-view]").forEach((button) => {
+      button.addEventListener("click", () => switchCatalogView(button.dataset.catalogView));
+    });
+    document.addEventListener("error", (event) => {
+      if (!event.target.matches?.(".vehicle-preview-image, .catalog-preview-image")) return;
+      const fallback = document.createElement("span");
+      fallback.className = "muted";
+      fallback.textContent = "Preview unavailable";
+      event.target.replaceWith(fallback);
+    }, true);
 
     // Header Actions
     $("btnPatchSync").addEventListener("click", () => triggerAction("/api/actions/patch-sync", {}, "Patch Sync"));
@@ -1027,7 +1119,8 @@
     // Camos Card Delegation
     $("camosCardContainer").addEventListener("click", (e) => {
       if (e.target.closest("#btnInspectCamos")) {
-        openInspector();
+        state.catalogView = "camos";
+        document.querySelector('[data-tab="catalog"]').click();
       } else if (e.target.closest("#btnBuildCamos")) {
         triggerAction("/api/actions/build", { target: "camos" }, "Building Selected Camouflages");
       }
@@ -1069,6 +1162,44 @@
     $("catalogNation").addEventListener("change", () => loadCatalog(false));
     $("catalogTier").addEventListener("change", () => loadCatalog(false));
     $("btnCatalogRescan").addEventListener("click", () => loadCatalog(true));
+
+    ["camoSearch", "camoNation", "camoOnlySelected"].forEach((id) => {
+      $(id).addEventListener(id === "camoSearch" ? "input" : "change", () => {
+        state.camoPage = 1;
+        renderCamoCatalog();
+      });
+    });
+    $("btnCamoRescan").addEventListener("click", () => loadCamoCatalog(true));
+    $("camoCatalogPagination").addEventListener("click", (event) => {
+      const button = event.target.closest("[data-camo-page]");
+      if (!button) return;
+      state.camoPage += Number(button.dataset.camoPage);
+      renderCamoCatalog();
+      $("camoSummary").scrollIntoView({ block: "nearest" });
+    });
+    $("camoCatalogGrid").addEventListener("click", (event) => {
+      const button = event.target.closest("[data-compare-camo]");
+      if (button) openTextureComparison(state.camoCatalog, Number(button.dataset.compareCamo));
+    });
+    $("camoCatalogGrid").addEventListener("change", (event) => {
+      const index = event.target.dataset.selectCamo;
+      if (index === undefined) return;
+      const entry = state.camoCatalog[index].entry;
+      if (event.target.checked) state.camoSelection.add(entry);
+      else state.camoSelection.delete(entry);
+      if ($("camoOnlySelected").checked) renderCamoCatalog();
+      else updateCamoControls();
+    });
+    $("btnRemoveMissingCamos").addEventListener("click", () => {
+      for (const entry of state.camoMissing) state.camoSelection.delete(entry);
+      renderCamoCatalog();
+    });
+    $("btnSaveCamos").addEventListener("click", saveCamoCatalogSelection);
+    $("btnBuildCatalogCamos").addEventListener("click", async () => {
+      if (await saveCamoCatalogSelection()) {
+        triggerAction("/api/actions/build", { target: "camos" }, "Building Selected Camouflages");
+      }
+    });
 
     $("catalogGrid").addEventListener("click", async (e) => {
       const btn = e.target.closest(".btn-add-catalog");

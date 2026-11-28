@@ -8,8 +8,9 @@ import re
 import struct
 import base64
 import zipfile
+from itertools import chain
 import xml.etree.ElementTree as ET
-from typing import List, Dict, Tuple, Optional, Any
+from typing import List, Dict, Tuple, Optional, Any, Iterable
 from xml.sax.saxutils import escape as _xml_escape
 
 # ==============================================================================
@@ -585,14 +586,14 @@ def encode_packed_xml(root: BWNode) -> bytes:
 def camo_archive_paths(archive: str) -> Optional[set[str]]:
     try:
         with zipfile.ZipFile(archive) as zf:
-            return {entry[4:] for entry in zf.namelist() if entry.startswith("res/") and entry.endswith(".dds")}
+            return {entry[4:] for entry in zf.namelist() if entry.startswith("res/") and entry.lower().endswith(".dds")}
     except (OSError, zipfile.BadZipFile):
         return None
 
 
 def write_wotmod_stored(
     output_path: str,
-    entries: Dict[str, bytes],
+    entries: Dict[str, bytes] | Iterable[Tuple[str, bytes]],
     meta: Optional[Dict[str, str]] = None,
 ) -> int:
     """
@@ -600,7 +601,7 @@ def write_wotmod_stored(
     Required by World of Tanks package/VFS loader.
     """
     os.makedirs(os.path.dirname(os.path.abspath(output_path)), exist_ok=True)
-    all_entries = dict(entries)
+    meta_xml = None
     if meta is not None:
         meta_xml = (
             f"<root>"
@@ -610,9 +611,12 @@ def write_wotmod_stored(
             f"<description>{_xml_escape(meta.get('description', ''))}</description>"
             f"</root>\n"
         ).encode("utf-8")
-        all_entries["meta.xml"] = meta_xml
+    if isinstance(entries, dict):
+        all_entries = sorted(({**entries, "meta.xml": meta_xml} if meta_xml is not None else entries).items())
+    else:
+        all_entries = chain([("meta.xml", meta_xml)] if meta_xml is not None else [], entries)
     with zipfile.ZipFile(output_path, "w", compression=zipfile.ZIP_STORED) as zf:
-        for filename, data in sorted(all_entries.items()):
+        for filename, data in all_entries:
             zi = zipfile.ZipInfo(filename=filename, date_time=(2026, 1, 1, 0, 0, 0))
             zi.compress_type = zipfile.ZIP_STORED
             zf.writestr(zi, data)

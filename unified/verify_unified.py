@@ -22,12 +22,13 @@ from wot_common import (  # noqa: E402
     CAMOS_WOTMOD,
     VRAM_PROFILES,
     bw_path_matches,
-    camo_archive_paths,
     decode_packed_xml,
 )
 from wot_discovery import (  # noqa: E402
     DEFAULT_CONFIG_PATH,
+    camo_archive_matches,
     detect_client_paths,
+    resolve_camo_specs,
     selected_camo_paths,
 )
 import hw_compute  # noqa: E402
@@ -172,7 +173,13 @@ def get_unified_status(
             enabled_checks.append(insp)
 
     camos_insp = _inspect(CAMOS_WOTMOD)
-    selection_matches = camo_archive_paths(os.path.join(out_dir, CAMOS_WOTMOD)) == camo_paths
+    selection_matches = False
+    if include_camos and camos_insp["built"]:
+        try:
+            selection_matches = camo_archive_matches(os.path.join(out_dir, CAMOS_WOTMOD),
+                                                      resolve_camo_specs(game_dir, camo_paths))
+        except ValueError:
+            pass
     camos_insp["synced"] = camos_insp["synced"] and selection_matches
     camos_status = {
         "enabled": include_camos,
@@ -406,8 +413,16 @@ def run_unified_verification(
     checks.append({"name": "Unified Core WOTMOD", "ok": ok_core, "detail": core_detail})
 
     _step(3, "Checking 4K texture & camo .wotmods")
-    ok_tex = check_texture_wotmods(out_dir, target_tank="all", texconv_path=DEFAULT_TEXCONV,
-                                  tank_specs=active_specs, include_camos=include_camos, camo_paths=camo_paths)
+    try:
+        camo_specs = resolve_camo_specs(gdir, camo_paths) if include_camos else []
+        ok_tex = check_texture_wotmods(out_dir, target_tank="all", texconv_path=DEFAULT_TEXCONV,
+                                      tank_specs=active_specs, include_camos=include_camos, camo_specs=camo_specs)
+        if include_camos and not camo_archive_matches(os.path.join(out_dir, CAMOS_WOTMOD), camo_specs):
+            print("[FAIL] Camouflage build does not match the current selection and client sources.")
+            ok_tex = False
+    except ValueError as err:
+        print(f"[FAIL] {err}")
+        ok_tex = False
     checks.append({
         "name": "4K Textures & Camos WOTMODs",
         "ok": ok_tex,

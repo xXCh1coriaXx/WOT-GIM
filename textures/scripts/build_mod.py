@@ -13,6 +13,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import math
+import json
 import shutil
 import argparse
 import tempfile
@@ -58,6 +59,8 @@ from wot_common import (
 )
 from wot_discovery import (
     DEFAULT_CONFIG_PATH,
+    CamoTexture,
+    camo_source_signatures,
     detect_client_paths,
     get_tank_spec_dict,
     load_config,
@@ -620,11 +623,12 @@ def _extract_pkg_dds_as_rgba(
                 raise FileNotFoundError(f"Package not found: {pkg_full}")
             pkg_zips[pkg_name] = zipfile.ZipFile(pkg_full, "r")
         zf = pkg_zips[pkg_name]
-        names = set(zf.namelist())
-        vanilla_entry = next((cand for cand in entry_candidates if cand in names), None)
-        if vanilla_entry is None:
-            raise FileNotFoundError(f"None of {entry_candidates} found in {pkg_name}")
-        return zf.read(vanilla_entry)
+        for candidate in entry_candidates:
+            try:
+                return zf.read(candidate)
+            except KeyError:
+                continue
+        raise FileNotFoundError(f"None of {entry_candidates} found in {pkg_name}")
 
     if pkg_lock is not None:
         with pkg_lock:
@@ -697,8 +701,9 @@ def _texconv_encode(
     tag: str,
     wrap: bool = False,
     e_cores_only: bool = True,
+    include_header: bool = False,
 ) -> bytes:
-    """Encodes a PIL image to DDS via texconv.exe and returns raw payload bytes (excluding 128-byte header)."""
+    """Encode a PIL image to DDS, returning the payload by default."""
     in_png = os.path.join(work_dir, f"{tag}_tc_in.png")
     out_dds = os.path.join(work_dir, f"{tag}_tc_in.dds")
     im.save(in_png, format="PNG", compress_level=1)
@@ -716,7 +721,7 @@ def _texconv_encode(
         os.remove(out_dds)
     except OSError:
         pass
-    return data[128:]
+    return data if include_header else data[128:]
 
 
 def get_source_rgba(
@@ -999,6 +1004,8 @@ def get_camo_rgba(
     cpu_workers: int = 0,
     work_tag: Optional[str] = None,
     pkg_lock: Optional[threading.Lock] = None,
+    source_entry: Optional[str] = None,
+    cache_key: Optional[str] = None,
 ) -> Image.Image:
     """Retrieves custom override, cached 4K/2K PNG, or extracts and seamlessly wrap-upscales a vanilla camouflage DDS."""
     base_name = Path(vfs_rel_dds).stem
@@ -1015,8 +1022,9 @@ def get_camo_rgba(
         camo_cache_model(tex_type, am_model, esr_path, use_npu) if use_ai else ("lanczos", False)
     )
 
-    cached_png = os.path.join(cache_dir, f"{base_name}_{model_token}_{target_w}x{target_h}.png")
-    legacy_cached_png = os.path.join(cache_dir, f"{base_name}_{target_w}x{target_h}.png")
+    cache_key = cache_key or base_name
+    cached_png = os.path.join(cache_dir, f"{cache_key}_{model_token}_{target_w}x{target_h}.png")
+    legacy_cached_png = os.path.join(cache_dir, f"{cache_key}_{target_w}x{target_h}.png")
 
     if not rebuild_cache and os.path.isfile(cached_png):
         print(f"    [CACHE HIT] Loaded {os.path.basename(cached_png)}")
@@ -1030,7 +1038,7 @@ def get_camo_rgba(
     src_im = _extract_pkg_dds_as_rgba(
         pkg_zips=pkg_zips,
         pkg_name=pkg_name,
-        entry_candidates=[vfs_rel_dds],
+        entry_candidates=[source_entry or vfs_rel_dds],
         game_dir=game_dir,
         texconv_path=texconv_path,
         work_dir=work_dir,
@@ -1045,7 +1053,7 @@ def get_camo_rgba(
     if not use_ai or (not has_ncnn and not has_ov):
         print(f"    [LANCZOS] Upscaling camo {base_name} ({src_w}x{src_h} -> {target_w}x{target_h})...")
         im = _resize_rgba_unpremultiplied(src_im, (target_w, target_h))
-        lanczos_png = os.path.join(cache_dir, f"{base_name}_lanczos_{target_w}x{target_h}.png")
+        lanczos_png = os.path.join(cache_dir, f"{cache_key}_lanczos_{target_w}x{target_h}.png")
         im.save(lanczos_png, format="PNG", compress_level=1)
         return im
 
@@ -1333,7 +1341,7 @@ def build_camos_wotmod(
     am_model: str = "ultrasharp-4x",
     gpu_id: int = 0,
     src_textures_dir: Optional[str] = DEFAULT_SRC_TEXTURES_DIR,
-    camo_specs: Optional[List[Tuple[str, str, int, int, int, int, str, str]]] = None,
+    camo_specs: Optional[List[CamoTexture]] = None,
     progress_cb: Optional[Callable[[Dict[str, Any]], None]] = None,
     cancel_event: Optional[threading.Event] = None,
     e_cores_only: bool = True,
@@ -1345,6 +1353,8 @@ def build_camos_wotmod(
     import zipfile
 
     camos = camo_specs if camo_specs is not None else resolve_camo_specs(game_dir)
+    if not camos:
+        raise ValueError("Select at least one available camouflage texture")
     out_path = os.path.join(out_dir, CAMOS_WOTMOD)
     workers = _resolve_worker_count(cpu_workers, e_cores_only, len(camos))
     print(
@@ -1355,20 +1365,20 @@ def build_camos_wotmod(
     os.makedirs(cache_dir, exist_ok=True)
     os.makedirs(out_dir, exist_ok=True)
 
-    entries: Dict[str, bytes] = {}
     pkg_zips: Dict[str, zipfile.ZipFile] = {}
     pkg_lock = threading.Lock()
     progress_lock = threading.Lock()
     completed_count = 0
 
-    def _process_camo(idx: int, item: Tuple[str, str, int, int, int, int, str, str], work_dir: str) -> Tuple[str, bytes]:
+    def _process_camo(idx: int, item: CamoTexture, work_dir: str) -> list[tuple[str, bytes]]:
         nonlocal completed_count
         _check_cancel(cancel_event)
         pin_current_thread_ecores(e_cores_only)
-        vfs_rel_dds, pkg_name, _vw, _vh, target_w, target_h, fourcc, tex_type = item
+        vfs_rel_dds, pkg_name = item.entry, item.package
+        target_w, target_h, encoding, tex_type = item.target_width, item.target_height, item.encoding, item.texture_type
         base_name = Path(vfs_rel_dds).stem
         work_tag = f"{idx:03d}_{base_name}"
-        print(f"  [{idx:02d}/{len(camos):02d}] Processing {vfs_rel_dds} ({target_w}x{target_h}, {fourcc}, {tex_type})...")
+        print(f"  [{idx:02d}/{len(camos):02d}] Processing {vfs_rel_dds} ({target_w}x{target_h}, {encoding}, {tex_type})...")
 
         im = get_camo_rgba(
             vfs_rel_dds=vfs_rel_dds,
@@ -1393,13 +1403,26 @@ def build_camos_wotmod(
             cpu_workers=cpu_workers,
             work_tag=work_tag,
             pkg_lock=pkg_lock,
+            source_entry=item.source,
+            cache_key=item.cache_key,
         )
 
         _check_cancel(cancel_event)
         total_mips = int(math.log2(max(target_w, target_h))) + 1
+        dx10 = encoding.startswith("BC7_")
+        fourcc = "DX10" if dx10 else encoding
+        encoded = _texconv_encode(im, encoding, "0", texconv_path, work_dir, work_tag,
+                                  wrap=True, e_cores_only=e_cores_only, include_header=True)
+        ext = encoded[128:148] if dx10 else b""
+        payload = encoded[128 + len(ext):]
         mip0_size = calc_dxt_mip_size(target_w, target_h, fourcc)
-        full_payload = _texconv_encode(im, fourcc, "0", texconv_path, work_dir, work_tag, wrap=True, e_cores_only=e_cores_only)
-        hdr = build_dds_header(target_w, target_h, total_mips, fourcc, pitch_or_linear=mip0_size, is_hd=False)
+        if item.split:
+            hd = build_dds_header(target_w, target_h, 1, fourcc, is_hd=True) + ext + payload[:mip0_size]
+            sd = build_dds_header(max(1, target_w // 2), max(1, target_h // 2), total_mips - 1, fourcc)
+            outputs = [(f"res/{item.entry}", sd + ext + payload[mip0_size:]), (f"res/{item.source}", hd)]
+        else:
+            header = build_dds_header(target_w, target_h, total_mips, fourcc)
+            outputs = [(f"res/{item.entry}", header + ext + payload)]
 
         with progress_lock:
             completed_count += 1
@@ -1412,47 +1435,34 @@ def build_camos_wotmod(
                     "message": f"camo: {base_name} ({target_w}x{target_h})",
                 },
             )
-        return f"res/{vfs_rel_dds}", hdr + full_payload
+        return outputs
 
-    ordered_results: List[Optional[Tuple[str, bytes]]] = [None] * len(camos)
+    def camo_entries(work_dir: str):
+        with ThreadPoolExecutor(max_workers=workers) as executor:
+            for offset in range(0, len(camos), workers):
+                batch = camos[offset:offset + workers]
+                futures = [executor.submit(_process_camo, offset + i, item, work_dir)
+                           for i, item in enumerate(batch, start=1)]
+                for future in futures:
+                    yield from future.result()
+        yield "camos-source.json", json.dumps(camo_source_signatures(camos), sort_keys=True).encode("utf-8")
+
     try:
-        with tempfile.TemporaryDirectory() as work_dir:
-            with ThreadPoolExecutor(max_workers=workers) as executor:
-                futures = {
-                    executor.submit(_process_camo, idx, item, work_dir): idx - 1
-                    for idx, item in enumerate(camos, start=1)
-                }
-                for fut in as_completed(futures):
-                    pos = futures[fut]
-                    try:
-                        vfs_path, dds_bytes = fut.result()
-                    except BuildCancelled:
-                        for pending in futures:
-                            pending.cancel()
-                        raise
-                    ordered_results[pos] = (vfs_path, dds_bytes)
+        with tempfile.TemporaryDirectory(dir=out_dir) as work_dir:
+            temp_archive = os.path.join(work_dir, CAMOS_WOTMOD)
+            sz = write_wotmod_stored(temp_archive, camo_entries(work_dir), meta={
+                "id": "local.tank4k.camos",
+                "version": "1.1.0",
+                "name": "4K Camouflages",
+                "description": "Seamless AI-upscaled camouflage textures.",
+            })
+            _check_cancel(cancel_event)
+            os.replace(temp_archive, out_path)
     finally:
         for zf in pkg_zips.values():
-            try:
-                zf.close()
-            except Exception:
-                pass
-
-    for res in ordered_results:
-        if res is not None:
-            entries[res[0]] = res[1]
-
-    sz = write_wotmod_stored(
-        out_path,
-        entries,
-        meta={
-            "id": "local.tank4k.camos",
-            "version": "1.1.0",
-            "name": "4K Camouflages",
-            "description": "4K/2K seamless AI-upscaled camouflage textures.",
-        },
-    )
-    print(f"[OK] Wrote {out_path} ({sz} bytes, {len(entries)} DDS files, ZIP_STORED)")
+            zf.close()
+    count = sum(len(item.output_entries) for item in camos)
+    print(f"[OK] Wrote {out_path} ({sz} bytes, {count} DDS files, ZIP_STORED)")
     return out_path
 
 # ==============================================================================
