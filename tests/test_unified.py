@@ -153,10 +153,10 @@ class TestUnifiedWebGUI(unittest.TestCase):
                 (root / "test_4k.wotmod", f"res/{entry}", (2048, 1024)),
             ):
                 data = io.BytesIO()
-                Image.new("RGBA", size, (200, 30, 10, 0)).save(data, format="DDS", pixel_format="DXT5")
+                Image.new("RGBA", size, (200, 30, 10, 96)).save(data, format="DDS", pixel_format="DXT5")
                 with zipfile.ZipFile(archive, "w") as zf:
                     zf.writestr(member, data.getvalue())
-            Image.new("RGBA", (2048, 1024), (10, 30, 200, 0)).save(root / cache)
+            Image.new("RGBA", (2048, 1024), (10, 30, 200, 140)).save(root / cache)
 
             srv, port = unified_web_gui.start_server(port=18750, config_path=str(cfg))
             thread = threading.Thread(target=srv.serve_forever, daemon=True)
@@ -170,17 +170,22 @@ class TestUnifiedWebGUI(unittest.TestCase):
                     self.assertTrue(texture["built"])
                     self.assertEqual(texture["cache_file"], cache)
 
-                    for endpoint, size in (
-                        ("/api/texture-image?" + urlencode({"entry": entry, "pkg": pkg, "variant": "vanilla"}), (1024, 512)),
-                        ("/api/texture-image?" + urlencode({"entry": entry, "variant": "built"}), (2048, 1024)),
-                        (f"/api/preview?file={cache}&full=1", (2048, 1024)),
-                        (f"/api/preview?file={cache}", (512, 256)),
+                    for endpoint, size, alpha in (
+                        ("/api/texture-image?" + urlencode({"entry": entry, "pkg": pkg, "variant": "vanilla"}), (1024, 512), 96),
+                        ("/api/texture-image?" + urlencode({"entry": entry, "variant": "built"}), (2048, 1024), 96),
+                        (f"/api/preview?file={cache}&full=1", (2048, 1024), 140),
+                        (f"/api/preview?file={cache}", (112, 56), 140),
                     ):
                         with self.subTest(endpoint=endpoint):
                             with urllib.request.urlopen(base + endpoint, timeout=10) as response:
                                 with Image.open(io.BytesIO(response.read())) as image:
                                     self.assertEqual(image.size, size)
                                     self.assertEqual(image.mode, "RGB")
+                            with urllib.request.urlopen(base + endpoint + "&channel=alpha", timeout=10) as response:
+                                with Image.open(io.BytesIO(response.read())) as image:
+                                    self.assertEqual(image.size, size)
+                                    self.assertEqual(image.mode, "L")
+                                    self.assertEqual(image.getpixel((0, 0)), alpha)
 
                     query = urlencode({"entry": "vehicles/british/../Hull_AM_hd.dds", "pkg": pkg, "variant": "vanilla"})
                     with self.assertRaises(urllib.error.HTTPError) as ctx:

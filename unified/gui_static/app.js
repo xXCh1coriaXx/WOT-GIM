@@ -3,7 +3,7 @@
 
   const PAGE_SIZE = 60;
   const MAX_LOG_LINES = 300;
-  let comparisonRequest = 0;
+  let comparison;
 
   const state = {
     status: null,
@@ -296,13 +296,20 @@
   // Texture Inspector Modal
   // =========================================================================
 
-  async function loadTextureImage(url, alt) {
+  async function loadTextureImage(url, alt, signal) {
+    signal.throwIfAborted();
     const image = new Image();
     image.alt = alt;
     image.draggable = false;
+    const cancel = () => image.removeAttribute("src");
+    signal.addEventListener("abort", cancel, { once: true });
     image.src = url;
-    await image.decode();
-    return image;
+    try {
+      await image.decode();
+      return image;
+    } finally {
+      signal.removeEventListener("abort", cancel);
+    }
   }
 
   function updateComparisonZoom() {
@@ -318,47 +325,82 @@
       : `${image.naturalWidth * Number(zoom)}px`;
   }
 
-  async function openTextureComparison(tank, tex) {
-    const request = ++comparisonRequest;
-    const dialog = $("textureComparison");
+  function updateComparisonView() {
     const stage = $("comparisonStage");
-    const split = $("comparisonSplit");
+    const view = $("comparisonView");
+    stage.dataset.view = view.disabled ? "" : view.value;
+    $("comparisonSplit").disabled = stage.dataset.view !== "split";
+  }
+
+  function openTextureComparison(tank, textures, index) {
+    const dialog = $("textureComparison");
+    comparison = { tank, textures, index, pan: [0, 0] };
+    $("comparisonSplit").value = 50;
+    const stage = $("comparisonStage");
+    stage.hidden = true;
+    stage.style.setProperty("--split", "50%");
+    $("comparisonZoom").value = "fit";
+    $("comparisonChannel").value = "rgb";
+    $("comparisonView").value = "split";
+    dialog.showModal();
+    renderTextureComparison();
+  }
+
+  function navigateComparison(offset) {
+    const index = comparison.index + offset;
+    if (index < 0 || index >= comparison.textures.length) return;
+    comparison.index = index;
+    renderTextureComparison();
+  }
+
+  async function renderTextureComparison() {
+    const { tank, textures, index } = comparison;
+    const tex = textures[index];
+    comparison.controller?.abort();
+    comparison.controller = new AbortController();
+    const { signal } = comparison.controller;
+    const viewport = $("comparisonViewport");
+    const stage = $("comparisonStage");
     const zoom = $("comparisonZoom");
+    const view = $("comparisonView");
     const status = $("comparisonStatus");
     const details = $("comparisonDetails");
+    const channel = $("comparisonChannel").value;
+    if (!stage.hidden) comparison.pan = [viewport.scrollLeft, viewport.scrollTop];
+    $("comparisonPrevious").disabled = index === 0;
+    $("comparisonNext").disabled = index === textures.length - 1;
+    $("comparisonPosition").textContent = `${index + 1} / ${textures.length}`;
     $("comparisonTitle").textContent = tex.name;
-    details.textContent = "RGB texture preview";
+    details.textContent = "";
     status.textContent = "Loading full-resolution textures…";
     status.hidden = false;
     stage.hidden = true;
     stage.replaceChildren();
-    split.value = 50;
-    split.disabled = true;
-    zoom.value = "fit";
     zoom.disabled = true;
-    stage.style.setProperty("--split", "50%");
-    dialog.showModal();
+    view.disabled = true;
+    updateComparisonView();
 
     const entry = `vehicles/${tank.nation}/${tank.vehicle_dir}/${tex.rel_base}_hd.dds`;
-    const imageUrl = (variant) => `/api/texture-image?${new URLSearchParams({ entry, variant, pkg: tex.pkg })}`;
+    const imageUrl = (variant) => `/api/texture-image?${new URLSearchParams({ entry, variant, pkg: tex.pkg, channel })}`;
     const loadUpscaled = async () => {
       if (tex.built) {
         try {
-          return { image: await loadTextureImage(imageUrl("built"), "Built upscaled texture"), source: "local build" };
+          const image = await loadTextureImage(imageUrl("built"), "Built upscaled texture", signal);
+          return { image, source: "local build" };
         } catch (err) {
-          if (!tex.cache_file) throw err;
+          if (signal.aborted || !tex.cache_file) throw err;
         }
       }
       if (!tex.cache_file) return null;
-      const url = `/api/preview?file=${encodeURIComponent(tex.cache_file)}&full=1`;
-      return { image: await loadTextureImage(url, "Cached upscaled texture"), source: "upscaling cache" };
+      const url = `/api/preview?${new URLSearchParams({ file: tex.cache_file, full: "1", channel })}`;
+      const image = await loadTextureImage(url, "Cached upscaled texture", signal);
+      return { image, source: "upscaling cache" };
     };
     const [vanilla, upscaled] = await Promise.allSettled([
-      loadTextureImage(imageUrl("vanilla"), "Vanilla texture"),
+      loadTextureImage(imageUrl("vanilla"), "Vanilla texture", signal),
       loadUpscaled(),
     ]);
-    // Ignore responses from a comparison the user closed or replaced.
-    if (!dialog.open || request !== comparisonRequest) return;
+    if (signal.aborted || !$("textureComparison").open) return;
     const original = vanilla.value;
     const result = upscaled.value;
     const dimensions = (image) => `${image.naturalWidth}×${image.naturalHeight}`;
@@ -379,15 +421,15 @@
     } else {
       messages.push("The vanilla image could not be loaded.");
     }
-    details.textContent = [...labels, "RGB"].join("  |  ");
+    details.textContent = labels.join("  |  ");
     status.textContent = messages.join(" ");
     status.hidden = messages.length === 0;
-    stage.toggleAttribute("data-paired", Boolean(original && result));
-    split.disabled = !original || !result;
+    view.disabled = !original || !result;
     zoom.disabled = !original && !result;
     stage.hidden = zoom.disabled;
+    updateComparisonView();
     updateComparisonZoom();
-    $("comparisonViewport").scrollTo(0, 0);
+    viewport.scrollTo(...comparison.pan);
   }
 
   async function openInspector(tank) {
@@ -412,19 +454,17 @@
 
       const rows = textures
         .map((tex, index) => {
-          const previewFile = tex.preview_file || tex.cache_file;
-          const thumbHtml =
-            tex.cached && previewFile
-              ? `<img class="tex-thumb" src="/api/preview?file=${encodeURIComponent(previewFile)}" alt="${escapeHtml(tex.name || tex.rel_base)}" loading="lazy" />`
-              : `<span class="muted">—</span>`;
+          const thumb = tex.cache_file
+            ? `<img class="tex-thumb" src="/api/preview?file=${encodeURIComponent(tex.cache_file)}" alt="" loading="lazy" />`
+            : "";
+          const action = tex.built || tex.cached ? "Compare" : "View vanilla";
           return `
             <tr>
-              <td>${thumbHtml}</td>
+              <td><button class="btn btn-secondary btn-sm" data-texture-index="${index}" aria-label="${action}: ${escapeHtml(tex.name)}">${thumb}${action}</button></td>
               <td><code>${escapeHtml(tex.rel_base || tex.name)}</code><br><span class="muted">${escapeHtml(tex.pkg || "")}</span></td>
               <td>${tex.vw}×${tex.vh} → <strong>${tex.tw}×${tex.th}</strong></td>
               <td><code>${escapeHtml(tex.fourcc || "")}</code> (${escapeHtml(tex.tex_type || "")})</td>
               <td><span class="pill-badge ${tex.cached ? "pill-green" : "pill-neutral"}">${tex.cached ? "Cached" : "Pending"}</span></td>
-              <td><button class="btn btn-secondary btn-sm" data-texture-index="${index}">${tex.built || tex.cached ? "Compare" : "View vanilla"}</button></td>
             </tr>
           `;
         })
@@ -439,15 +479,15 @@
               <th>Resolution (Vanilla → 4K)</th>
               <th>Format</th>
               <th>Cache</th>
-              <th>Inspect</th>
             </tr>
           </thead>
           <tbody>${rows}</tbody>
         </table>
       `;
-      $("inspectorBody").querySelectorAll("[data-texture-index]").forEach((button) => {
-        button.addEventListener("click", () => openTextureComparison(tank, textures[button.dataset.textureIndex]));
-      });
+      $("inspectorBody").onclick = (event) => {
+        const button = event.target.closest("[data-texture-index]");
+        if (button) openTextureComparison(tank, textures, Number(button.dataset.textureIndex));
+      };
     } catch (err) {
       $("inspectorBody").innerHTML = `<p class="log-err">Failed to inspect textures: ${escapeHtml(err.message)}</p>`;
     }
@@ -1027,8 +1067,29 @@
       $("comparisonStage").style.setProperty("--split", `${e.target.value}%`);
     });
     $("comparisonZoom").addEventListener("change", updateComparisonZoom);
-    $("textureComparison").addEventListener("close", (e) => {
-      if (!e.target.open) $("comparisonStage").replaceChildren();
+    $("comparisonChannel").addEventListener("change", renderTextureComparison);
+    $("comparisonView").addEventListener("change", updateComparisonView);
+    $("comparisonPrevious").addEventListener("click", () => navigateComparison(-1));
+    $("comparisonNext").addEventListener("click", () => navigateComparison(1));
+    const comparisonDialog = $("textureComparison");
+    document.addEventListener("keydown", (e) => {
+      if (!comparisonDialog.open || e.altKey || e.ctrlKey || e.metaKey) return;
+      if (e.key === "[" || e.key === "]") {
+        e.preventDefault();
+        navigateComparison(e.key === "[" ? -1 : 1);
+      } else if (!e.repeat && e.key.toLowerCase() === "v") {
+        const view = $("comparisonView");
+        if (view.disabled) return;
+        e.preventDefault();
+        view.value = view.value === "vanilla" ? "upscaled" : "vanilla";
+        updateComparisonView();
+      }
+    });
+    comparisonDialog.addEventListener("close", () => {
+      if (comparisonDialog.open) return;
+      comparison.controller.abort();
+      comparison = undefined;
+      $("comparisonStage").replaceChildren();
     });
 
     // Drawer Controls

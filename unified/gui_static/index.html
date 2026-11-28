@@ -465,16 +465,34 @@
     </div>
     <div class="modal-body comparison-body">
       <div class="comparison-controls">
-        <label for="comparisonSplit">Vanilla</label>
-        <input type="range" id="comparisonSplit" min="0" max="100" value="50" aria-label="Percentage of vanilla texture visible">
-        <span>Upscaled</span>
-        <label class="comparison-zoom">Zoom
+        <button class="btn btn-secondary btn-sm" id="comparisonPrevious" type="button" aria-keyshortcuts="[" title="Previous texture ([)">Previous</button>
+        <span class="muted" id="comparisonPosition"></span>
+        <button class="btn btn-secondary btn-sm" id="comparisonNext" type="button" aria-keyshortcuts="]" title="Next texture (])">Next</button>
+        <label class="comparison-zoom">Channel
+          <select id="comparisonChannel">
+            <option value="rgb">RGB</option>
+            <option value="alpha">Alpha</option>
+          </select>
+        </label>
+        <label>View
+          <select id="comparisonView" aria-keyshortcuts="V" title="Press V to switch between vanilla and upscale">
+            <option value="split">Split</option>
+            <option value="vanilla">Vanilla</option>
+            <option value="upscaled">Upscaled</option>
+          </select>
+        </label>
+        <label>Zoom
           <select id="comparisonZoom">
             <option value="fit">Fit</option>
             <option value="1">100%</option>
             <option value="2">200%</option>
           </select>
         </label>
+      </div>
+      <div class="comparison-controls">
+        <label for="comparisonSplit">Vanilla</label>
+        <input type="range" id="comparisonSplit" min="0" max="100" value="50" aria-label="Percentage of vanilla texture visible">
+        <span>Upscaled</span>
       </div>
       <p id="comparisonStatus" role="status" hidden></p>
       <div class="comparison-viewport" id="comparisonViewport" tabindex="0" aria-label="Texture preview, scroll to pan when zoomed">

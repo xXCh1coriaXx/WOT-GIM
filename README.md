@@ -1,4 +1,4 @@
-# WoT Unified Mod V1 (`v1.2.0`)
+# WoT Unified Mod V1 (`v1.3.0`)
 
 Unified World of Tanks EU mod suite combining **TankPort** (dynamic/contact shadows, all-tanks shallow-water effects, terrain/TDL fixes, CPU/I/O tuning, frame pacing, and optional native EXE/D3D11 proxy) with the **WoT 4K Texture Pipeline** (4K tank textures, 3D styles, seamless 4K/2K camouflages, and VRAM-aware streaming).
 
@@ -27,9 +27,11 @@ python unified/web_gui.py --open
 ```
 Serves the Unified Web UI on `http://127.0.0.1:8742/`.
 
-In **My 4K Tanks**, open **Inspect / Preview** and select **Compare** on a texture row. Move the slider to reveal the vanilla texture on the left and the upscaled texture on the right. Choose **Fit**, **100%**, or **200%** and scroll to pan.
+In **My 4K Tanks**, open **Inspect / Preview** and click a texture thumbnail or **Compare**. Move the slider to reveal the vanilla texture on the left and the upscaled texture on the right. Choose **Fit**, **100%**, or **200%** and scroll to pan. Use **Previous** and **Next** or the `[` and `]` keys to move between textures with the same zoom and split.
 
-The viewer reads RGB from the installed vanilla HD package and the matching DDS in the local build. If the build is unavailable for that texture, it uses the matching upscaling cache. The viewer shows each image's dimensions and source. **View vanilla** is available before a texture is built or cached.
+Select **RGB** or **Alpha** to inspect color channels or packed alpha data. Press **V** to alternate between full vanilla and full upscaled views, or select **Split** to restore the divider.
+
+The viewer reads the installed vanilla HD package and the matching DDS in the local build. If the build is unavailable for that texture, it uses the matching upscaling cache. **View vanilla** is available before a texture is built or cached.
 
 ### CLI
 - Build & deploy unified core + synced 4K `.wotmod`s (plus native EXE/proxy if enabled in `config.json`):

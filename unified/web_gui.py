@@ -269,7 +269,10 @@ def make_handler(config_path: str, job_mgr: JobManager):
             if content_type == "image/png":
                 self.send_header("Cache-Control", "no-store")
             self.end_headers()
-            self.wfile.write(data)
+            try:
+                self.wfile.write(data)
+            except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+                pass
 
         def _read_json_body(self) -> Dict[str, Any]:
             length = int(self.headers.get("Content-Length", "0") or "0")
@@ -277,10 +280,13 @@ def make_handler(config_path: str, job_mgr: JobManager):
                 return {}
             return json.loads(self.rfile.read(length).decode("utf-8"))
 
-        def _send_texture_image(self, image: Image.Image) -> None:
+        def _send_texture_image(self, image: Image.Image, channel: str) -> None:
             buf = io.BytesIO()
-            # WoT uses alpha for material data, including the X component of ANM maps.
-            image.convert("RGB").save(buf, format="PNG", compress_level=1)
+            if channel == "alpha":
+                preview = image.getchannel("A") if "A" in image.getbands() else Image.new("L", image.size, 255)
+            else:
+                preview = image if image.mode == "RGB" else image.convert("RGB")
+            preview.save(buf, format="PNG", compress_level=1)
             self._send_bytes(200, "image/png", buf.getvalue())
 
         def _serve_static(self, rel_path: str) -> None:
@@ -374,7 +380,6 @@ def make_handler(config_path: str, job_mgr: JobManager):
                         "tex_type": tex_type,
                         "cached": cached_file is not None,
                         "cache_file": cached_file,
-                        "preview_file": cached_file,
                         "built": f"res/vehicles/{nation}/{vehicle_dir}/{rel_base}_hd.dds" in built_entries,
                     })
                 self._send_json(200, {"textures": items})
@@ -405,9 +410,8 @@ def make_handler(config_path: str, job_mgr: JobManager):
                     return
 
                 try:
-                    with zipfile.ZipFile(archive) as zf:
-                        with Image.open(io.BytesIO(zf.read(entry))) as image:
-                            self._send_texture_image(image)
+                    with zipfile.ZipFile(archive) as zf, zf.open(entry) as dds, Image.open(dds) as image:
+                        self._send_texture_image(image, qs.get("channel", ["rgb"])[0])
                 except (FileNotFoundError, KeyError):
                     self._send_json(404, {"error": "Texture not found in archive"})
                 except (OSError, ValueError, NotImplementedError, zipfile.BadZipFile) as err:
@@ -423,8 +427,8 @@ def make_handler(config_path: str, job_mgr: JobManager):
                 try:
                     with Image.open(full) as im:
                         if qs.get("full", [""])[0] != "1":
-                            im.thumbnail((512, 512), Image.Resampling.LANCZOS)
-                        self._send_texture_image(im)
+                            im.thumbnail((112, 112), Image.Resampling.LANCZOS)
+                        self._send_texture_image(im, qs.get("channel", ["rgb"])[0])
                 except FileNotFoundError:
                     self._send_json(404, {"error": "Preview file not found"})
                 except Exception as err:
