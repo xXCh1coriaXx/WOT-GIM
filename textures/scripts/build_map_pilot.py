@@ -153,10 +153,13 @@ def split_tank_archive(clean_archive):
                     raise ValueError(f"Unexpected Cruiser Mk IV source split: {base}")
             groups[kind] = group
     am_path = write_archive("cruiser_iv_am", groups["AM"])
+    anm_path = write_archive("cruiser_iv_anm", groups["ANM"])
     both_path = write_archive("cruiser_iv_am_anm", {**groups["AM"], **groups["ANM"]})
-    with ZipFile(am_path) as am, ZipFile(both_path) as both:
-        if any(am.read(path) != both.read(path) for path in groups["AM"]):
-            raise ValueError("Cruiser Mk IV AM payloads differ across comparison archives")
+    with ZipFile(both_path) as both:
+        for kind, archive in (("AM", am_path), ("ANM", anm_path)):
+            with ZipFile(archive) as single:
+                if any(single.read(path) != both.read(path) for path in groups[kind]):
+                    raise ValueError(f"Cruiser Mk IV {kind} payloads differ across comparison archives")
 
 
 def main():
