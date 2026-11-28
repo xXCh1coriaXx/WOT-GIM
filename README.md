@@ -1,10 +1,10 @@
-# WoT Unified Mod V1 (`v1.1.0`)
+# WoT Unified Mod V1 (`v1.2.0`)
 
 Unified World of Tanks EU mod suite combining **TankPort** (dynamic/contact shadows, all-tanks shallow-water effects, terrain/TDL fixes, CPU/I/O tuning, frame pacing, and optional native EXE/D3D11 proxy) with the **WoT 4K Texture Pipeline** (4K tank textures, 3D styles, seamless 4K/2K camouflages, and VRAM-aware streaming).
 
 ## Repository & Branch Architecture
 
-- **`main` (tagged `v1.1.0`)**: Unified V1 release — `unified/` core, Web GUI, verification suite, hardware-accelerated texture pipeline, and merged `shadows/` + `textures/`.
+- **`main`**: Unified V1 releases with the unified core, Web GUI, verification suite, hardware-accelerated texture pipeline, and merged `shadows/` + `textures/`.
 - **`shadows`**: Upstream TankPort shadow, water, visual, and D3D11 proxy modules.
 - **`textures`**: Upstream WoT 4K AI-upscaled texture pipeline with E-core parallel pool and Intel NPU/GPU OpenVINO runner.
 
@@ -26,6 +26,10 @@ Double-click `launch_unified.bat` or run:
 python unified/web_gui.py --open
 ```
 Serves the Unified Web UI on `http://127.0.0.1:8742/`.
+
+In **My 4K Tanks**, open **Inspect / Preview** and select **Compare** on a texture row. Move the slider to reveal the vanilla texture on the left and the upscaled texture on the right. Choose **Fit**, **100%**, or **200%** and scroll to pan.
+
+The viewer reads RGB from the installed vanilla HD package and the matching DDS in the local build. If the build is unavailable for that texture, it uses the matching upscaling cache. The viewer shows each image's dimensions and source. **View vanilla** is available before a texture is built or cached.
 
 ### CLI
 - Build & deploy unified core + synced 4K `.wotmod`s (plus native EXE/proxy if enabled in `config.json`):

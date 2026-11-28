@@ -996,6 +996,80 @@ code {
   background: var(--bg-base);
 }
 
+.texture-comparison {
+  color: var(--text-main);
+  width: min(1080px, calc(100% - 32px));
+  padding: 0;
+}
+
+.texture-comparison:not([open]) {
+  display: none;
+}
+
+.texture-comparison::backdrop {
+  background: rgba(0, 0, 0, 0.76);
+}
+
+.comparison-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.comparison-controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  font-size: 13px;
+}
+
+.comparison-controls input {
+  flex: 1;
+  min-width: 60px;
+}
+
+.comparison-zoom {
+  margin-left: auto;
+}
+
+.comparison-viewport {
+  overflow: auto;
+  max-height: 64vh;
+  background: var(--bg-base);
+  border-radius: 4px;
+}
+
+.comparison-stage {
+  position: relative;
+  margin-inline: auto;
+}
+
+.comparison-stage img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  image-rendering: pixelated;
+}
+
+.comparison-stage[data-zoom="fit"] img {
+  image-rendering: auto;
+}
+
+.comparison-stage[data-paired] .comparison-vanilla {
+  clip-path: inset(0 calc(100% - var(--split)) 0 0);
+}
+
+.comparison-stage[data-paired]::after {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 var(--split);
+  border-left: 1px solid white;
+  box-shadow: 0 0 3px black;
+  pointer-events: none;
+}
+
 /* Toasts */
 .toast-container {
   position: fixed;

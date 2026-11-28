@@ -13,6 +13,7 @@ import queue
 import sys
 import threading
 import webbrowser
+import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
@@ -30,6 +31,7 @@ for _p in (_TEXTURES_SCRIPTS, _SHADOWS_DIR, os.path.dirname(os.path.abspath(__fi
 from wot_common import CAMOS_WOTMOD  # noqa: E402
 from wot_discovery import (  # noqa: E402
     DEFAULT_CONFIG_PATH,
+    _mounted_hd_vehicle_pkgs,
     detect_client_paths,
     list_installed_models,
     resolve_tank_textures,
@@ -223,6 +225,27 @@ def _find_cached_png(base_name: str, tw: int, th: int, tex_type: str, config: Di
     return None
 
 
+def _configured_tank(config: Dict[str, Any], nation: str, vehicle_dir: str) -> Dict[str, Any]:
+    return next((tank for tank in config.get("tanks", [])
+                 if tank.get("nation") == nation and tank.get("vehicle_dir") == vehicle_dir), {})
+
+
+def _local_file(directory: str, filename: str, suffix: str) -> Optional[Path]:
+    if (not filename.lower().endswith(suffix) or ".." in filename
+            or any(char in filename for char in ("/", "\\", ":", "\0"))):
+        return None
+    root = Path(directory).resolve()
+    path = (root / filename).resolve()
+    return path if path.parent == root else None
+
+
+def _built_texture_archive(tank: Dict[str, Any]) -> Optional[Path]:
+    key = tank.get("key")
+    if not key:
+        return None
+    return _local_file(DEFAULT_OUT_DIR, tank.get("wotmod") or f"{key}_4k.wotmod", ".wotmod")
+
+
 def make_handler(config_path: str, job_mgr: JobManager):
     class UnifiedWebGUIHandler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
@@ -243,6 +266,8 @@ def make_handler(config_path: str, job_mgr: JobManager):
             self.send_response(code)
             self.send_header("Content-Type", content_type)
             self.send_header("Content-Length", str(len(data)))
+            if content_type == "image/png":
+                self.send_header("Cache-Control", "no-store")
             self.end_headers()
             self.wfile.write(data)
 
@@ -251,6 +276,12 @@ def make_handler(config_path: str, job_mgr: JobManager):
             if length <= 0:
                 return {}
             return json.loads(self.rfile.read(length).decode("utf-8"))
+
+        def _send_texture_image(self, image: Image.Image) -> None:
+            buf = io.BytesIO()
+            # WoT uses alpha for material data, including the X component of ANM maps.
+            image.convert("RGB").save(buf, format="PNG", compress_level=1)
+            self._send_bytes(200, "image/png", buf.getvalue())
 
         def _serve_static(self, rel_path: str) -> None:
             clean = rel_path.lstrip("/")
@@ -317,15 +348,19 @@ def make_handler(config_path: str, job_mgr: JobManager):
                 if not nation or not vehicle_dir:
                     self._send_json(400, {"error": "nation and vehicle_dir are required"})
                     return
-                skin_chassis: List[str] = []
-                for t in cfg.get("tanks", []):
-                    if t.get("nation") == nation and t.get("vehicle_dir") == vehicle_dir:
-                        skin_chassis = list(t.get("include_skins_chassis", []))
-                        break
+                tank = _configured_tank(cfg, nation, vehicle_dir)
                 raw_tex = resolve_tank_textures(
                     cfg["game_dir"], nation, vehicle_dir,
-                    include_chassis=include_chassis, include_skins_chassis=skin_chassis,
+                    include_chassis=include_chassis, include_skins_chassis=tank.get("include_skins_chassis", []),
                 )
+                archive = _built_texture_archive(tank)
+                built_entries = set()
+                if archive:
+                    try:
+                        with zipfile.ZipFile(archive) as zf:
+                            built_entries = set(zf.namelist())
+                    except (OSError, zipfile.BadZipFile):
+                        pass
                 items = []
                 for rel_base, pkg_name, vw, vh, tw, th, fourcc, tex_type in raw_tex:
                     base_name = Path(rel_base).name
@@ -340,29 +375,58 @@ def make_handler(config_path: str, job_mgr: JobManager):
                         "cached": cached_file is not None,
                         "cache_file": cached_file,
                         "preview_file": cached_file,
+                        "built": f"res/vehicles/{nation}/{vehicle_dir}/{rel_base}_hd.dds" in built_entries,
                     })
                 self._send_json(200, {"textures": items})
                 return
 
+            if path == "/api/texture-image":
+                cfg = ensure_unified_config(config_path)
+                entry = qs.get("entry", [""])[0]
+                variant = qs.get("variant", [""])[0]
+                parts = entry.split("/")
+                if (len(parts) < 4 or parts[0] != "vehicles"
+                        or any(part in ("", ".", "..") for part in parts)
+                        or "\\" in entry or "\0" in entry
+                        or not entry.endswith(("_AM_hd.dds", "_ANM_hd.dds"))
+                        or variant not in ("vanilla", "built")):
+                    self._send_json(400, {"error": "Invalid texture selection"})
+                    return
+
+                if variant == "vanilla":
+                    pkg_name = qs.get("pkg", [""])[0]
+                    archive = next((p for p in sorted(_mounted_hd_vehicle_pkgs(cfg["game_dir"]))
+                                    if os.path.basename(p) == pkg_name), None)
+                else:
+                    archive = _built_texture_archive(_configured_tank(cfg, parts[1], parts[2]))
+                    entry = f"res/{entry}"
+                if not archive:
+                    self._send_json(404, {"error": "Texture archive not found"})
+                    return
+
+                try:
+                    with zipfile.ZipFile(archive) as zf:
+                        with Image.open(io.BytesIO(zf.read(entry))) as image:
+                            self._send_texture_image(image)
+                except (FileNotFoundError, KeyError):
+                    self._send_json(404, {"error": "Texture not found in archive"})
+                except (OSError, ValueError, NotImplementedError, zipfile.BadZipFile) as err:
+                    self._send_json(500, {"error": f"Failed to render texture: {err}"})
+                return
+
             if path == "/api/preview":
                 fname = (qs.get("file", [""])[0] or "").strip()
-                if not fname or "/" in fname or "\\" in fname or ".." in fname or not fname.lower().endswith(".png"):
+                full = _local_file(DEFAULT_CACHE_DIR, fname, ".png")
+                if full is None:
                     self._send_json(400, {"error": "Invalid preview filename"})
-                    return
-                full = os.path.abspath(os.path.join(DEFAULT_CACHE_DIR, fname))
-                if not full.startswith(os.path.abspath(DEFAULT_CACHE_DIR) + os.sep):
-                    self._send_json(400, {"error": "Invalid preview path"})
-                    return
-                if not os.path.isfile(full):
-                    self._send_json(404, {"error": "Preview file not found"})
                     return
                 try:
                     with Image.open(full) as im:
-                        thumb = im.copy()
-                        thumb.thumbnail((512, 512), Image.Resampling.LANCZOS)
-                        buf = io.BytesIO()
-                        thumb.save(buf, format="PNG")
-                    self._send_bytes(200, "image/png", buf.getvalue())
+                        if qs.get("full", [""])[0] != "1":
+                            im.thumbnail((512, 512), Image.Resampling.LANCZOS)
+                        self._send_texture_image(im)
+                except FileNotFoundError:
+                    self._send_json(404, {"error": "Preview file not found"})
                 except Exception as err:
                     self._send_json(500, {"error": f"Failed to render preview: {err}"})
                 return

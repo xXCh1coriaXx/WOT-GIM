@@ -1,6 +1,7 @@
 """Unit tests for WoT Unified Mod V1 (unified_core, verify_unified, unified/web_gui)."""
 
 import importlib.util
+import io
 import json
 import os
 import sys
@@ -11,6 +12,10 @@ import urllib.error
 import urllib.request
 import zipfile
 from unittest import mock
+from pathlib import Path
+from urllib.parse import urlencode
+
+from PIL import Image
 
 REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 UNIFIED_DIR = os.path.join(REPO_ROOT, "unified")
@@ -131,6 +136,61 @@ class TestUnifiedCore(unittest.TestCase):
 
 
 class TestUnifiedWebGUI(unittest.TestCase):
+    def test_full_resolution_texture_sources(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            packages = root / "res" / "packages"
+            packages.mkdir(parents=True)
+            pkg = "vehicles_level_04_hd.pkg"
+            entry = "vehicles/british/Test_Tank/_skin/Test/Hull_AM_hd.dds"
+            cache = "Hull_AM_ultrasharp-4x_2048x1024.png"
+            tank = {"key": "test", "nation": "british", "vehicle_dir": "Test_Tank"}
+            cfg = root / "config.json"
+            cfg.write_text(json.dumps({"game_dir": tmp, "tanks": [tank]}), encoding="utf-8")
+
+            for archive, member, size in (
+                (packages / pkg, entry, (1024, 512)),
+                (root / "test_4k.wotmod", f"res/{entry}", (2048, 1024)),
+            ):
+                data = io.BytesIO()
+                Image.new("RGBA", size, (200, 30, 10, 0)).save(data, format="DDS", pixel_format="DXT5")
+                with zipfile.ZipFile(archive, "w") as zf:
+                    zf.writestr(member, data.getvalue())
+            Image.new("RGBA", (2048, 1024), (10, 30, 200, 0)).save(root / cache)
+
+            srv, port = unified_web_gui.start_server(port=18750, config_path=str(cfg))
+            thread = threading.Thread(target=srv.serve_forever, daemon=True)
+            thread.start()
+            try:
+                base = f"http://127.0.0.1:{port}"
+                with mock.patch.multiple(unified_web_gui, DEFAULT_OUT_DIR=tmp, DEFAULT_CACHE_DIR=tmp):
+                    query = urlencode({"nation": "british", "vehicle_dir": "Test_Tank"})
+                    with urllib.request.urlopen(f"{base}/api/tank-textures?{query}", timeout=10) as response:
+                        texture, = json.load(response)["textures"]
+                    self.assertTrue(texture["built"])
+                    self.assertEqual(texture["cache_file"], cache)
+
+                    for endpoint, size in (
+                        ("/api/texture-image?" + urlencode({"entry": entry, "pkg": pkg, "variant": "vanilla"}), (1024, 512)),
+                        ("/api/texture-image?" + urlencode({"entry": entry, "variant": "built"}), (2048, 1024)),
+                        (f"/api/preview?file={cache}&full=1", (2048, 1024)),
+                        (f"/api/preview?file={cache}", (512, 256)),
+                    ):
+                        with self.subTest(endpoint=endpoint):
+                            with urllib.request.urlopen(base + endpoint, timeout=10) as response:
+                                with Image.open(io.BytesIO(response.read())) as image:
+                                    self.assertEqual(image.size, size)
+                                    self.assertEqual(image.mode, "RGB")
+
+                    query = urlencode({"entry": "vehicles/british/../Hull_AM_hd.dds", "pkg": pkg, "variant": "vanilla"})
+                    with self.assertRaises(urllib.error.HTTPError) as ctx:
+                        urllib.request.urlopen(f"{base}/api/texture-image?{query}", timeout=10)
+                    self.assertEqual(ctx.exception.code, 400)
+            finally:
+                srv.shutdown()
+                srv.server_close()
+                thread.join(timeout=2)
+
     def test_rest_endpoints_and_preview_traversal_guard(self):
         with tempfile.TemporaryDirectory() as tmp:
             cfg_path = os.path.join(tmp, "config.json")
