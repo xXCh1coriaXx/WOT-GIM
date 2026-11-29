@@ -362,7 +362,7 @@ class TestUnifiedWebGUI(unittest.TestCase):
                             with urllib.request.urlopen(base + endpoint, timeout=10) as response:
                                 with Image.open(io.BytesIO(response.read())) as image:
                                     self.assertEqual(image.size, size)
-                                    self.assertEqual(image.mode, "RGB")
+                                    self.assertIn(image.mode, ("RGB", "RGBA"))
 
                     def run_selected_job(_self, _name, runner):
                         runner(lambda _: None, threading.Event())
@@ -382,9 +382,11 @@ class TestUnifiedWebGUI(unittest.TestCase):
                         image.save(buf, format="DDS", pixel_format=fmt)
                         return buf.getvalue()[128:]
 
+                    _json_hdr = {"Content-Type": "application/json"}
                     request = urllib.request.Request(
                         f"{base}/api/camo-selection",
                         data=json.dumps({"camo_textures": [camo], "scale": 2}).encode(),
+                        headers=_json_hdr,
                     )
                     with urllib.request.urlopen(request, timeout=10) as response:
                         self.assertEqual(json.load(response), {"camo_textures": [camo], "scale": 2})
@@ -392,6 +394,7 @@ class TestUnifiedWebGUI(unittest.TestCase):
                     request = urllib.request.Request(
                         f"{base}/api/map-selection",
                         data=json.dumps({"map": "karelia", "textures": [map_hd], "scale": 4}).encode(),
+                        headers=_json_hdr,
                     )
                     with urllib.request.urlopen(request, timeout=10) as response:
                         self.assertEqual(json.load(response), {"map": "karelia", "textures": [map_hd], "scale": 4})
@@ -399,6 +402,7 @@ class TestUnifiedWebGUI(unittest.TestCase):
                     request = urllib.request.Request(
                         f"{base}/api/map-selection",
                         data=json.dumps({"map": "karelia", "textures": [map_hd], "scale": 3}).encode(),
+                        headers=_json_hdr,
                     )
                     with self.assertRaises(urllib.error.HTTPError) as ctx:
                         urllib.request.urlopen(request, timeout=10)
@@ -406,6 +410,7 @@ class TestUnifiedWebGUI(unittest.TestCase):
                     request = urllib.request.Request(
                         f"{base}/api/map-selection",
                         data=json.dumps({"map": "karelia", "textures": [atlas_tile], "scale": 2}).encode(),
+                        headers=_json_hdr,
                     )
                     with self.assertRaises(urllib.error.HTTPError) as ctx:
                         urllib.request.urlopen(request, timeout=10)
@@ -420,7 +425,7 @@ class TestUnifiedWebGUI(unittest.TestCase):
                         mock.patch.object(map_textures.ov_upscaler, "upscale_rgb_openvino", side_effect=lambda rgb, *_args, **_kwargs: rgb) as ov_mock,
                         mock.patch.object(map_textures, "_texconv_encode", side_effect=encode_map_mip),
                     ):
-                        request = urllib.request.Request(f"{base}/api/actions/build", data=b'{"target":"camos"}')
+                        request = urllib.request.Request(f"{base}/api/actions/build", data=b'{"target":"camos"}', headers=_json_hdr)
                         with urllib.request.urlopen(request, timeout=10) as response:
                             self.assertEqual(response.status, 202)
                         specs = build.call_args.kwargs["camo_specs"]
@@ -431,11 +436,12 @@ class TestUnifiedWebGUI(unittest.TestCase):
                             request = urllib.request.Request(
                                 f"{base}/api/actions/map-install",
                                 data=b'{"map":"karelia"}',
+                                headers=_json_hdr,
                                 method="POST",
                             )
                             urllib.request.urlopen(request, timeout=10)
                         self.assertEqual(ctx.exception.code, 400)
-                        request = urllib.request.Request(f"{base}/api/actions/build", data=b'{"target":"map:karelia","mark":true}')
+                        request = urllib.request.Request(f"{base}/api/actions/build", data=b'{"target":"map:karelia","mark":true}', headers=_json_hdr)
                         with urllib.request.urlopen(request, timeout=10) as response:
                             self.assertEqual(response.status, 202)
                         self.assertEqual(ov_mock.call_args.kwargs["compute_mode"], "gpu+npu")
@@ -456,6 +462,7 @@ class TestUnifiedWebGUI(unittest.TestCase):
                             request = urllib.request.Request(
                                 f"{base}/api/actions/map-{action}",
                                 data=b'{"map":"karelia"}',
+                                headers=_json_hdr,
                                 method="POST",
                             )
                             with urllib.request.urlopen(request, timeout=10) as response:
@@ -492,6 +499,7 @@ class TestUnifiedWebGUI(unittest.TestCase):
                         request = urllib.request.Request(
                             f"{base}/api/maps/add",
                             data=b'{"map_id":"02_malinovka"}',
+                            headers=_json_hdr,
                             method="POST",
                         )
                         with urllib.request.urlopen(request, timeout=10) as response:
@@ -500,6 +508,7 @@ class TestUnifiedWebGUI(unittest.TestCase):
                         request = urllib.request.Request(
                             f"{base}/api/maps/options",
                             data=b'{"map":"malinovka","mark_badges":true}',
+                            headers=_json_hdr,
                             method="POST",
                         )
                         with urllib.request.urlopen(request, timeout=10) as response:
@@ -510,6 +519,7 @@ class TestUnifiedWebGUI(unittest.TestCase):
                         request = urllib.request.Request(
                             f"{base}/api/maps/remove",
                             data=b'{"map":"malinovka"}',
+                            headers=_json_hdr,
                             method="POST",
                         )
                         with urllib.request.urlopen(request, timeout=10) as response:
@@ -523,7 +533,8 @@ class TestUnifiedWebGUI(unittest.TestCase):
                         camos = json.load(response)["textures"]
                     self.assertTrue(any(item["entry"] == added and not item["selected"] for item in camos))
                     request = urllib.request.Request(f"{base}/api/camo-selection",
-                                                     data=json.dumps({"camo_textures": [added]}).encode())
+                                                     data=json.dumps({"camo_textures": [added]}).encode(),
+                                                     headers=_json_hdr)
                     with urllib.request.urlopen(request, timeout=10) as response:
                         self.assertEqual(json.load(response)["camo_textures"], [added])
                     self.assertEqual(json.loads(cfg.read_text(encoding="utf-8"))["camo_textures"], [added])
@@ -855,6 +866,131 @@ class TestUnifiedWebGUI(unittest.TestCase):
             self.assertTrue(st["camos"]["marked"])
             self.assertTrue(st["camos"]["rebuild"])
             self.assertFalse(st["camos"]["synced"])
+
+    def test_empty_tanks_list_and_perf_caches_and_cancel(self):
+        # 1. Explicit empty tanks list must return {} instead of hardcoded TANK_SPECS
+        self.assertEqual(build_mod.resolve_active_tank_specs({"tanks": []}, GAME_DIR), {})
+
+        # 2. sha256_file caches by (path, size, mtime_ns) and invalidates when size/content changes
+        import verify_mod
+        with tempfile.TemporaryDirectory() as tmp:
+            p = os.path.join(tmp, "sample.bin")
+            with open(p, "wb") as f:
+                f.write(b"abc")
+            d1 = verify_mod.sha256_file(p)
+            d2 = verify_mod.sha256_file(p)
+            self.assertEqual(d1, d2)
+            with open(p, "wb") as f:
+                f.write(b"abcdef")
+            d3 = verify_mod.sha256_file(p)
+            self.assertNotEqual(d1, d3)
+
+        # 3. detect_compute_devices caches OpenVINO probing across calls
+        import hw_compute
+        hw_compute._detect_compute_devices_cached.cache_clear()
+        with mock.patch.object(hw_compute, "detect_cpu_topology", return_value={"total_cores": 8, "e_cores": 4, "e_core_mask": 0xF}) as topo_mock:
+            a = hw_compute.detect_compute_devices()
+            b = hw_compute.detect_compute_devices()
+            self.assertEqual(topo_mock.call_count, 1)
+            a["openvino_devices"].append("MUTATED")
+            self.assertNotIn("MUTATED", b["openvino_devices"])
+
+        # 4. ov_upscaler.upscale_rgb_openvino aborts promptly when cancel_event is set
+        import ov_upscaler
+        cancel = threading.Event()
+        cancel.set()
+        fake_compiled = mock.MagicMock()
+        with mock.patch.object(ov_upscaler, "_resolve_devices", return_value=["CPU"]), \
+             mock.patch.object(ov_upscaler, "_get_compiled_model", return_value=fake_compiled):
+            with self.assertRaises(InterruptedError):
+                ov_upscaler.upscale_rgb_openvino(
+                    Image.new("RGB", (32, 32), (10, 20, 30)),
+                    "4x-PBRify_UpscalerSPANV4",
+                    cancel_event=cancel,
+                )
+
+    def test_security_hardening_preview_cache_and_duplicate_tank_keys(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg_path = os.path.join(tmp, "config.json")
+            with open(cfg_path, "w", encoding="utf-8") as f:
+                json.dump({"game_dir": tmp, "profile": "enthusiast", "tanks": []}, f)
+            png_path = os.path.join(tmp, "cached_4k.png")
+            Image.new("RGBA", (64, 64), (1, 2, 3, 200)).save(png_path, format="PNG")
+
+            srv, port = unified_web_gui.start_server(port=18752, config_path=cfg_path)
+            t = threading.Thread(target=srv.serve_forever, daemon=True)
+            t.start()
+            try:
+                base = f"http://127.0.0.1:{port}"
+                # Cross-origin POST -> 403
+                req_origin = urllib.request.Request(
+                    f"{base}/api/config",
+                    data=b"{}",
+                    headers={"Content-Type": "application/json", "Origin": "https://evil.example"},
+                    method="POST",
+                )
+                with self.assertRaises(urllib.error.HTTPError) as ctx:
+                    urllib.request.urlopen(req_origin, timeout=5)
+                self.assertEqual(ctx.exception.code, 403)
+
+                # text/plain simple-request CSRF -> 415
+                req_ct = urllib.request.Request(
+                    f"{base}/api/config",
+                    data=b"{}",
+                    headers={"Content-Type": "text/plain"},
+                    method="POST",
+                )
+                with self.assertRaises(urllib.error.HTTPError) as ctx:
+                    urllib.request.urlopen(req_ct, timeout=5)
+                self.assertEqual(ctx.exception.code, 415)
+
+                # Oversized Content-Length -> 400
+                with closing(HTTPConnection("127.0.0.1", port, timeout=5)) as conn:
+                    conn.putrequest("POST", "/api/config")
+                    conn.putheader("Content-Type", "application/json")
+                    conn.putheader("Content-Length", str(5 * 1024 * 1024))
+                    conn.endheaders()
+                    resp = conn.getresponse()
+                    self.assertEqual(resp.status, 400)
+
+                # Duplicate tank key -> 400
+                dup_payload = {
+                    "game_dir": tmp,
+                    "tanks": [
+                        {"key": "dup", "vehicle_dir": "A1_Dup", "nation": "usa"},
+                        {"key": "dup", "vehicle_dir": "B1_Dup", "nation": "uk"},
+                    ],
+                }
+                req_dup = urllib.request.Request(
+                    f"{base}/api/config",
+                    data=json.dumps(dup_payload).encode(),
+                    headers={"Content-Type": "application/json"},
+                    method="POST",
+                )
+                with self.assertRaises(urllib.error.HTTPError) as ctx:
+                    urllib.request.urlopen(req_dup, timeout=5)
+                self.assertEqual(ctx.exception.code, 400)
+
+                # Sibling-prefix traversal guard in _serve_static
+                with mock.patch.object(unified_web_gui, "STATIC_DIR", os.path.join(tmp, "gui_static")):
+                    os.makedirs(os.path.join(tmp, "gui_static"), exist_ok=True)
+                    os.makedirs(os.path.join(tmp, "gui_static_secret"), exist_ok=True)
+                    with open(os.path.join(tmp, "gui_static_secret", "leak.txt"), "wb") as f:
+                        f.write(b"secret")
+                    with self.assertRaises(urllib.error.HTTPError) as ctx:
+                        urllib.request.urlopen(f"{base}/static/../gui_static_secret/leak.txt", timeout=5)
+                    self.assertIn(ctx.exception.code, (400, 404))
+
+                # /api/preview?full=1 streams raw PNG bytes with Cache-Control: private, max-age=300
+                with mock.patch.object(unified_web_gui, "DEFAULT_CACHE_DIR", tmp):
+                    with urllib.request.urlopen(f"{base}/api/preview?file=cached_4k.png&full=1", timeout=5) as resp:
+                        self.assertEqual(resp.headers.get("Cache-Control"), "private, max-age=300")
+                        with open(png_path, "rb") as f:
+                            self.assertEqual(resp.read(), f.read())
+            finally:
+                srv.shutdown()
+                srv.server_close()
+                t.join(timeout=2)
 
 
 if __name__ == "__main__":

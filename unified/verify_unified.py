@@ -7,6 +7,8 @@ import argparse
 import os
 import subprocess
 import sys
+import threading
+import time
 import zipfile
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
@@ -58,8 +60,20 @@ from unified_core import (  # noqa: E402
 )
 
 
+_GIT_INFO_LOCK = threading.Lock()
+_GIT_INFO_CACHE: Dict[str, tuple[float, Dict[str, Any]]] = {}
+_GIT_INFO_TTL_SEC = 5.0
+
+
 def get_git_info(repo_dir: str = REPO_ROOT) -> Dict[str, Any]:
     """Return git branch, short commit, tag, and dirty status (graceful if git unavailable)."""
+    cache_key = os.path.normcase(os.path.abspath(repo_dir))
+    now = time.monotonic()
+    with _GIT_INFO_LOCK:
+        entry = _GIT_INFO_CACHE.get(cache_key)
+        if entry is not None and (now - entry[0]) < _GIT_INFO_TTL_SEC:
+            return dict(entry[1])
+
     def _run(args: List[str]) -> Optional[str]:
         try:
             res = subprocess.run(
@@ -79,16 +93,21 @@ def get_git_info(repo_dir: str = REPO_ROOT) -> Dict[str, Any]:
     branch = _run(["rev-parse", "--abbrev-ref", "HEAD"])
     commit = _run(["rev-parse", "--short", "HEAD"])
     if branch is None and commit is None:
-        return {"available": False, "branch": None, "commit": None, "tag": None, "dirty": False}
-    tag = _run(["describe", "--tags", "--always"])
-    porcelain = _run(["status", "--porcelain"])
-    return {
-        "available": True,
-        "branch": branch or "HEAD",
-        "commit": commit or "",
-        "tag": tag or "",
-        "dirty": bool(porcelain),
-    }
+        info: Dict[str, Any] = {"available": False, "branch": None, "commit": None, "tag": None, "dirty": False}
+    else:
+        tag = _run(["describe", "--tags", "--always"])
+        porcelain = _run(["status", "--porcelain"])
+        info = {
+            "available": True,
+            "branch": branch or "HEAD",
+            "commit": commit or "",
+            "tag": tag or "",
+            "dirty": bool(porcelain),
+        }
+
+    with _GIT_INFO_LOCK:
+        _GIT_INFO_CACHE[cache_key] = (time.monotonic(), info)
+    return dict(info)
 
 
 def _inspect_native_shadow(game_dir: str, shadows_cfg: Dict[str, Any]) -> Dict[str, Any]:
@@ -96,8 +115,20 @@ def _inspect_native_shadow(game_dir: str, shadows_cfg: Dict[str, Any]) -> Dict[s
     exe_path = client_path / "win64" / "WorldOfTanks.exe"
     dll_path = client_path / "win64" / "d3d11.dll"
     atlas_scale = int(shadows_cfg.get("atlas_scale", 3))
+    expected_version = "2.4.2.0"
+    try:
+        import build as shadows_build
+
+        mod_dir = getattr(shadows_build, "MOD_DIRECTORY", None)
+        if mod_dir:
+            expected_version = str(mod_dir)
+    except Exception:
+        pass
+    client_version = str(detect_client_paths(game_dir).get("version", "") or "")
+    exe_present = exe_path.is_file()
+    version_match = (not exe_present) or (client_version == expected_version)
     exe_state = "MISSING"
-    if exe_path.is_file():
+    if exe_present:
         try:
             import shadow_patcher_gui as spg
 
@@ -110,6 +141,8 @@ def _inspect_native_shadow(game_dir: str, shadows_cfg: Dict[str, Any]) -> Dict[s
         "exe_state": exe_state,
         "proxy_installed": dll_path.is_file(),
         "atlas_scale": atlas_scale,
+        "expected_version": expected_version,
+        "version_match": version_match,
     }
 
 
@@ -229,14 +262,6 @@ def get_unified_status(
         "line": precache_raw.get("line"),
     }
 
-    file_count = 0
-    total_bytes = 0
-    if os.path.isdir(cache_dir):
-        for entry in Path(cache_dir).rglob("*.png"):
-            if entry.is_file():
-                file_count += 1
-                total_bytes += entry.stat().st_size
-
     return {
         "client": {
             "valid": valid_client,
@@ -252,7 +277,6 @@ def get_unified_status(
         "preferences": {"ok": prefs_ok, "texture_quality": tq_val},
         "game_log_precache": game_log_precache,
         "native_shadow": _inspect_native_shadow(game_dir, shadows_cfg),
-        "cache_stats": {"file_count": file_count, "total_bytes": total_bytes},
         "compute": hw_compute.detect_compute_devices(),
         "git": get_git_info(),
     }

@@ -26,10 +26,12 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import math
 import hashlib
+import threading
 import zipfile
 import argparse
 import tempfile
 import subprocess
+from collections import OrderedDict
 from pathlib import Path
 import xml.etree.ElementTree as ET
 from typing import Callable, Dict, Any, List, Optional, Tuple
@@ -113,12 +115,32 @@ def _read_preferences_tq(prefs_path: str = DEFAULT_PREFS_FILE) -> Tuple[bool, Op
         return False, None, f"Error parsing preferences.xml: {err}"
 
 
+_SHA256_LOCK = threading.Lock()
+_SHA256_CACHE: "OrderedDict[Tuple[str, int, int], str]" = OrderedDict()
+_SHA256_CACHE_MAX = 512
+
+
 def sha256_file(path: str) -> str:
+    st = os.stat(path)
+    key = (os.path.normcase(os.path.abspath(path)), st.st_size, st.st_mtime_ns)
+    with _SHA256_LOCK:
+        cached = _SHA256_CACHE.get(key)
+        if cached is not None:
+            _SHA256_CACHE.move_to_end(key)
+            return cached
+
     h = hashlib.sha256()
     with open(path, "rb") as f:
         while chunk := f.read(65536):
             h.update(chunk)
-    return h.hexdigest()
+    digest = h.hexdigest()
+
+    with _SHA256_LOCK:
+        _SHA256_CACHE[key] = digest
+        _SHA256_CACHE.move_to_end(key)
+        while len(_SHA256_CACHE) > _SHA256_CACHE_MAX:
+            _SHA256_CACHE.popitem(last=False)
+    return digest
 
 
 def check_preferences(prefs_path: str = DEFAULT_PREFS_FILE) -> bool:

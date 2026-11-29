@@ -14,7 +14,7 @@ import os
 import queue
 import threading
 from pathlib import Path
-from typing import Any, Dict, List, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
 from PIL import Image
@@ -144,6 +144,7 @@ def upscale_rgb_openvino(
     wrap: bool = False,
     e_cores_only: bool = True,
     models_dir: str = OV_MODELS_DIR,
+    cancel_event: Optional[threading.Event] = None,
 ) -> Image.Image:
     """Upscales an RGB PIL Image 4x using a static FP16 OpenVINO IR model.
 
@@ -213,6 +214,8 @@ def upscale_rgb_openvino(
         dev0, comp0 = compiled_by_dev[0]
         req = comp0.create_infer_request()
         for task in tasks:
+            if cancel_event is not None and cancel_event.is_set():
+                raise InterruptedError("Operation cancelled by user")
             _run_tile(dev0, req, task)
     else:
         q: "queue.Queue[Optional[Tuple[int, int, int, int, int, int]]]" = queue.Queue()
@@ -231,6 +234,8 @@ def upscale_rgb_openvino(
                 if errors:
                     continue
                 try:
+                    if cancel_event is not None and cancel_event.is_set():
+                        raise InterruptedError("Operation cancelled by user")
                     _run_tile(dev, req, item)
                 except BaseException as exc:
                     errors.append(exc)

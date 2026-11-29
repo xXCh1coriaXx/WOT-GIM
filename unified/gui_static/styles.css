@@ -232,7 +232,7 @@ code {
 }
 
 .btn:disabled {
-  opacity: 0.48;
+  opacity: 0.62;
   cursor: not-allowed;
 }
 
@@ -245,16 +245,6 @@ code {
 .btn-primary:hover:not(:disabled) {
   background: var(--accent-hover);
   border-color: var(--accent-hover);
-}
-
-.btn-amber {
-  background: rgba(245, 166, 35, 0.16);
-  border-color: rgba(245, 166, 35, 0.5);
-  color: #ffd07b;
-}
-
-.btn-amber:hover:not(:disabled) {
-  background: rgba(245, 166, 35, 0.25);
 }
 
 .btn-secondary {
@@ -652,6 +642,7 @@ code {
 .action-buttons-row {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 8px;
 }
 
@@ -789,6 +780,7 @@ code {
 }
 
 .field-hint.ok { color: var(--green); }
+.field-hint.warn { color: var(--amber); }
 .field-hint.err { color: var(--red); }
 
 .form-toggles {
@@ -856,24 +848,6 @@ code {
   margin: 0;
   font-family: var(--font-mono);
   overflow-wrap: anywhere;
-}
-
-.git-subhead {
-  margin: 6px 0 0;
-  font-size: 13px;
-  color: var(--text-muted);
-  text-transform: uppercase;
-  letter-spacing: 0.5px;
-}
-
-.info-list {
-  margin: 0;
-  padding-left: 18px;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  font-size: 13px;
-  color: var(--text-muted);
 }
 
 /* Activity Drawer */
@@ -1070,20 +1044,6 @@ code {
 .verify-item.fail { border-left: 3px solid var(--red); }
 
 /* Modal */
-.modal-backdrop {
-  position: fixed;
-  inset: 0;
-  background: rgba(0, 0, 0, 0.72);
-  display: grid;
-  place-items: center;
-  padding: 20px;
-  z-index: 50;
-}
-
-.modal-backdrop[hidden] {
-  display: none;
-}
-
 .modal {
   background: var(--bg-surface);
   border: 1px solid var(--border-strong);
@@ -1196,6 +1156,21 @@ code {
   border-radius: 4px;
   border: 1px solid var(--border-strong);
   background: var(--bg-base);
+}
+
+dialog.inspector-dialog {
+  color: var(--text-main);
+  width: min(960px, calc(100% - 32px));
+  max-width: 960px;
+  padding: 0;
+}
+
+dialog.inspector-dialog:not([open]) {
+  display: none;
+}
+
+dialog.inspector-dialog::backdrop {
+  background: rgba(0, 0, 0, 0.76);
 }
 
 .texture-comparison {

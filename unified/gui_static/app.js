@@ -5,6 +5,7 @@
   const CAMO_PAGE_SIZE = 24;
   const MAX_LOG_LINES = 300;
   let comparison;
+  let refreshStatusTimer = null;
 
   const state = {
     status: null,
@@ -13,7 +14,7 @@
     catalog: [],
     catalogPage: 1,
     catalogView: "vehicles",
-    activeMap: "karelia",
+    activeMap: "",
     camoCatalog: [],
     camoPage: 1,
     camoSelection: new Set(),
@@ -27,6 +28,8 @@
     jobs: [],
     activeBuild: null,
     drawerCollapsed: false,
+    shadowsDirty: false,
+    settingsDirty: false,
     eventSource: null,
   };
 
@@ -109,17 +112,25 @@
       syncEl.textContent = s.sync_label || "Missing";
       syncEl.className = "pill-badge pill-red";
     }
+    const precache = s.game_log_precache;
+    const precacheWarn = Boolean(precache?.checked && precache.enabled_zero === false);
+    syncEl.title = precacheWarn
+      ? "Unified Core & Mod Sync State · Precache: active (check game.log)"
+      : "Unified Core & Mod Sync State";
 
     const tqEl = $("pillTexQuality");
     if (tq === 0 || tq === "0") {
       tqEl.textContent = "TEXTURE_QUALITY: 0";
       tqEl.className = "pill-badge pill-green";
+      tqEl.title = "preferences.xml TEXTURE_QUALITY";
     } else if (tq != null) {
       tqEl.textContent = `TEXTURE_QUALITY: ${tq}`;
       tqEl.className = "pill-badge pill-amber";
+      tqEl.title = "Set Graphics -> Texture Quality to Maximum in World of Tanks settings";
     } else {
       tqEl.textContent = "TEXTURE_QUALITY: —";
       tqEl.className = "pill-badge pill-neutral";
+      tqEl.title = "Set Graphics -> Texture Quality to Maximum in World of Tanks settings";
     }
 
     const git = s.git || {};
@@ -310,9 +321,17 @@
       { label: "CPU/I/O Tuning", on: Boolean(sh.cpu_io_tuning) },
       { label: "Frame Pacing", on: Boolean(sh.frame_pacing) },
     ];
+    const precache = state.status?.game_log_precache;
+    if (precache?.checked && precache.enabled_zero === false) {
+      features.push({
+        label: "Precache: active (check game.log)",
+        on: false,
+        title: precache.line || "Texture precaching is active in game.log",
+      });
+    }
 
     $("coreFeaturesList").innerHTML = features
-      .map((f) => `<span class="feature-chip ${f.on ? "on" : ""}">${f.on ? "✓ " : ""}${escapeHtml(f.label)}</span>`)
+      .map((f) => `<span class="feature-chip ${f.on ? "on" : ""}"${f.title ? ` title="${escapeHtml(f.title)}"` : ""}>${f.on ? "✓ " : ""}${escapeHtml(f.label)}</span>`)
       .join("");
   }
 
@@ -605,7 +624,7 @@
     $("inspectorTitle").textContent = `${tank.display_name || tank.vehicle_dir} — Albedo Textures`;
     $("inspectorSubtitle").textContent = `${tank.nation} / ${tank.vehicle_dir} (Chassis: ${tank.include_chassis ? "Included" : "Excluded"})`;
     $("inspectorBody").innerHTML = `<p class="muted">Inspecting DDS headers from client .pkg archives...</p>`;
-    modal.hidden = false;
+    if (!modal.open) modal.showModal();
 
     try {
       const endpoint = `/api/tank-textures?${new URLSearchParams({
@@ -665,42 +684,72 @@
   // Tab 2: Shadows, Visuals & Proxy
   // =========================================================================
 
-  function renderShadows() {
-    const sh = state.config?.shadows || {};
-    $("shDynamicShadows").checked = Boolean(sh.dynamic_shadows);
-    $("shContactShadows").checked = Boolean(sh.contact_shadows);
-    $("shWaterEffects").checked = Boolean(sh.water_effects);
-    $("shTerrainVisuals").checked = Boolean(sh.terrain_visuals);
-    $("shCpuIoTuning").checked = Boolean(sh.cpu_io_tuning);
-    $("shFramePacing").checked = Boolean(sh.frame_pacing);
+  function setShadowsDirty(dirty) {
+    state.shadowsDirty = dirty;
+    const pill = $("shadowsDirtyPill");
+    if (pill) pill.hidden = !dirty;
+  }
 
-    $("shProfile").value = sh.profile || "universal";
-    $("shMaxFrameLatency").value = sh.max_frame_latency ?? 1;
-    $("shExePatch").checked = Boolean(sh.exe_shadow_patch);
-    $("shExtendDetail").checked = Boolean(sh.extend_shadow_detail);
-    $("shGodrays").checked = Boolean(sh.volumetric_godrays);
-    $("shAsmStatic").checked = Boolean(sh.asm_static_shadows);
-    $("shUniversalAtlas").checked = Boolean(sh.universal_atlas);
-    $("shAtlasScale").value = String(sh.atlas_scale ?? 2);
+  function setSettingsDirty(dirty) {
+    state.settingsDirty = dirty;
+    const pill = $("settingsDirtyPill");
+    if (pill) pill.hidden = !dirty;
+  }
+
+  function renderShadows() {
+    if (!state.shadowsDirty) {
+      const sh = state.config?.shadows || {};
+      $("shDynamicShadows").checked = Boolean(sh.dynamic_shadows);
+      $("shContactShadows").checked = Boolean(sh.contact_shadows);
+      $("shWaterEffects").checked = Boolean(sh.water_effects);
+      $("shTerrainVisuals").checked = Boolean(sh.terrain_visuals);
+      $("shCpuIoTuning").checked = Boolean(sh.cpu_io_tuning);
+      $("shFramePacing").checked = Boolean(sh.frame_pacing);
+
+      $("shProfile").value = sh.profile || "universal";
+      $("shMaxFrameLatency").value = sh.max_frame_latency ?? 1;
+      $("shExePatch").checked = Boolean(sh.exe_shadow_patch);
+      $("shExtendDetail").checked = Boolean(sh.extend_shadow_detail);
+      $("shGodrays").checked = Boolean(sh.volumetric_godrays);
+      $("shAsmStatic").checked = Boolean(sh.asm_static_shadows);
+      $("shUniversalAtlas").checked = Boolean(sh.universal_atlas);
+      $("shAtlasScale").value = String(sh.atlas_scale ?? 3);
+    }
 
     const ns = state.status?.native_shadow || {};
     const pills = [];
-    if (ns.profile != null) {
-      pills.push(`<span class="pill-badge pill-blue">Profile: ${escapeHtml(ns.profile)}</span>`);
-    }
-    if (ns.exe_patched != null) {
-      pills.push(`<span class="pill-badge ${ns.exe_patched ? "pill-green" : "pill-neutral"}">EXE: ${ns.exe_patched ? "Patched" : "Stock"}</span>`);
+    if (ns.exe_state != null) {
+      const exeCls = ns.exe_state === "PATCHED"
+        ? "pill-green"
+        : ns.exe_state === "STOCK"
+          ? "pill-neutral"
+          : ns.exe_state === "MISSING"
+            ? "pill-red"
+            : "pill-amber";
+      pills.push(`<span class="pill-badge ${exeCls}">EXE: ${escapeHtml(ns.exe_state)}</span>`);
     }
     if (ns.proxy_installed != null) {
       pills.push(`<span class="pill-badge ${ns.proxy_installed ? "pill-green" : "pill-neutral"}">D3D11 Proxy: ${ns.proxy_installed ? "Installed" : "Not Installed"}</span>`);
     }
-    if (ns.stock_backup != null) {
-      pills.push(`<span class="pill-badge ${ns.stock_backup ? "pill-green" : "pill-amber"}">Backup: ${ns.stock_backup ? "Present" : "None"}</span>`);
+    if (ns.atlas_scale != null) {
+      pills.push(`<span class="pill-badge pill-blue">Atlas: ${escapeHtml(ns.atlas_scale)}×</span>`);
     }
     if (pills.length === 0) {
       pills.push(`<span class="pill-badge pill-neutral">Native status unavailable</span>`);
     }
     $("nativeStatusStrip").innerHTML = pills.join("");
+
+    const warnEl = $("nativeVersionWarn");
+    if (warnEl) {
+      if (ns.version_match === false) {
+        const expected = ns.expected_version ? ` (${ns.expected_version})` : "";
+        warnEl.textContent = `Installed WoT version does not match TankPort's verified native EXE version${expected}. VFS Core sync still works.`;
+        warnEl.hidden = false;
+      } else {
+        warnEl.textContent = "";
+        warnEl.hidden = true;
+      }
+    }
   }
 
   function collectShadowsConfig() {
@@ -719,7 +768,7 @@
       volumetric_godrays: $("shGodrays").checked,
       asm_static_shadows: $("shAsmStatic").checked,
       universal_atlas: $("shUniversalAtlas").checked,
-      atlas_scale: Number($("shAtlasScale").value) || 2,
+      atlas_scale: Number($("shAtlasScale").value) || 3,
     };
   }
 
@@ -829,10 +878,6 @@
   }
 
   function switchCatalogView(view) {
-    if (view === "karelia" || view === "tundra") {
-      state.activeMap = view;
-      view = "maps";
-    }
     state.catalogView = view;
     document.querySelectorAll("[data-catalog-view]").forEach((button) => {
       const active = button.dataset.catalogView === view;
@@ -875,6 +920,8 @@
     if (!sel) return;
     if (maps.length && !maps.some((m) => m.key === state.activeMap)) {
       state.activeMap = maps[0].key;
+    } else if (!maps.length) {
+      state.activeMap = "";
     }
     sel.replaceChildren(...maps.map((m) => new Option(`${m.name} (${m.map_id})`, m.key)));
     sel.value = state.activeMap;
@@ -1263,8 +1310,21 @@
 
   async function addVehicleToConfig(nation, vehicleDir, displayName, tier) {
     if (!state.config) return;
-    const keyBase = vehicleDir.replace(/^[A-Z][A-Za-z]*\d+_/, "").toLowerCase().replace(/[^a-z0-9]+/g, "_");
-    const key = keyBase || vehicleDir.toLowerCase();
+    const existingKeys = new Set((state.config.tanks || []).map((t) => t.key));
+    const keyBase = vehicleDir.replace(/^[A-Z][A-Za-z]*\d+_/, "").toLowerCase().replace(/[^a-z0-9]+/g, "_") || vehicleDir.toLowerCase();
+    let key = keyBase;
+    if (existingKeys.has(key)) {
+      const nationKey = `${nation.toLowerCase()}_${keyBase}`;
+      if (!existingKeys.has(nationKey)) {
+        key = nationKey;
+      } else {
+        let suffix = 2;
+        while (existingKeys.has(`${keyBase}_${suffix}`)) {
+          suffix += 1;
+        }
+        key = `${keyBase}_${suffix}`;
+      }
+    }
     const nextTanks = [
       ...(state.config.tanks || []),
       {
@@ -1293,7 +1353,22 @@
   function renderSettingsAndGit() {
     const cfg = state.config;
     if (cfg) {
-      $("cfgGameDir").value = cfg.game_dir || "";
+      if (!state.settingsDirty) {
+        $("cfgGameDir").value = cfg.game_dir || "";
+        $("cfgProfile").value = cfg.profile || "enthusiast";
+        $("cfgGpuId").value = cfg.gpu_id ?? 0;
+        $("cfgECoresOnly").checked = cfg.e_cores_only !== false;
+        $("cfgUseNpu").checked = cfg.use_npu !== false;
+        $("cfgComputeMode").value = cfg.compute_mode || "gpu+npu";
+        $("cfgIncludeCamos").checked = cfg.include_camos !== false;
+
+        const models = new Set(state.availableModels);
+        if (cfg.am_model) models.add(cfg.am_model);
+        $("cfgAmModel").innerHTML = [...models]
+          .map((m) => `<option value="${escapeHtml(m)}" ${m === cfg.am_model ? "selected" : ""}>${escapeHtml(m)}</option>`)
+          .join("");
+      }
+
       const client = state.status?.client || {};
       const valid = client.valid ?? client.game_dir_valid ?? state.status?.game_dir_valid;
       const version = client.version ?? state.status?.version;
@@ -1308,19 +1383,6 @@
         hint.textContent = "Save to validate client path";
         hint.className = "field-hint";
       }
-
-      $("cfgProfile").value = cfg.profile || "enthusiast";
-      $("cfgGpuId").value = cfg.gpu_id ?? 0;
-      $("cfgECoresOnly").checked = cfg.e_cores_only !== false;
-      $("cfgUseNpu").checked = cfg.use_npu !== false;
-      $("cfgComputeMode").value = cfg.compute_mode || "gpu+npu";
-      $("cfgIncludeCamos").checked = cfg.include_camos !== false;
-
-      const models = new Set(state.availableModels);
-      if (cfg.am_model) models.add(cfg.am_model);
-      $("cfgAmModel").innerHTML = [...models]
-        .map((m) => `<option value="${escapeHtml(m)}" ${m === cfg.am_model ? "selected" : ""}>${escapeHtml(m)}</option>`)
-        .join("");
     }
 
     const compute = state.status?.compute;
@@ -1435,7 +1497,7 @@
     });
 
     es.addEventListener("job_done", () => {
-      refreshStatus();
+      scheduleRefreshStatus();
       if (!$("camosCatalog").hidden && $("panel-catalog").classList.contains("active")) loadCamoCatalog();
       if (!$("mapsCatalog").hidden && $("panel-catalog").classList.contains("active")) {
         loadMapCatalog(state.activeMap);
@@ -1481,7 +1543,7 @@
       } catch {
         toast("Task completed", "ok");
       }
-      refreshStatus();
+      scheduleRefreshStatus();
       if (!$("camosCatalog").hidden && $("panel-catalog").classList.contains("active")) loadCamoCatalog();
       if (!$("mapsCatalog").hidden && $("panel-catalog").classList.contains("active")) {
         loadMapCatalog(state.activeMap);
@@ -1492,6 +1554,14 @@
   // =========================================================================
   // Data Loading & Actions
   // =========================================================================
+
+  function scheduleRefreshStatus() {
+    clearTimeout(refreshStatusTimer);
+    refreshStatusTimer = setTimeout(() => {
+      refreshStatusTimer = null;
+      refreshStatus();
+    }, 150);
+  }
 
   async function refreshStatus() {
     try {
@@ -1610,11 +1680,19 @@
       } else if (e.target.closest(".btn-build-single")) {
         triggerAction("/api/actions/build", { target: tank.key, mark: Boolean(tank.mark_badges) }, `Building ${tank.display_name || tank.key}`);
       } else if (e.target.closest(".btn-remove-tank")) {
-        const nextTanks = state.config.tanks.filter((t) => t.key !== key);
-        await saveConfigPatch({ ...state.config, tanks: nextTanks });
-        renderMyTanks();
-        if (state.catalog.length > 0) renderCatalogPage();
-        toast(`Removed ${tank.display_name || key}`, "ok");
+        const label = tank.display_name || key;
+        if (!window.confirm(`Remove "${label}" from configured 4K vehicles? Click Apply & Sync afterwards to clean up its .wotmod from the client.`)) {
+          return;
+        }
+        try {
+          const nextTanks = state.config.tanks.filter((t) => t.key !== key);
+          await saveConfigPatch({ ...state.config, tanks: nextTanks });
+          renderMyTanks();
+          if (state.catalog.length > 0) renderCatalogPage();
+          toast(`Removed ${label}`, "ok");
+        } catch (err) {
+          toast(`Remove failed: ${err.message}`, "err");
+        }
       }
     });
 
@@ -1629,8 +1707,14 @@
         if (e.target.classList.contains("chk-tank-badges")) return { ...t, mark_badges: e.target.checked };
         return t;
       });
-      await saveConfigPatch({ ...state.config, tanks: nextTanks });
-      renderMyTanks();
+      try {
+        await saveConfigPatch({ ...state.config, tanks: nextTanks });
+        renderMyTanks();
+      } catch (err) {
+        e.target.checked = !e.target.checked;
+        renderMyTanks();
+        toast(`Save failed: ${err.message}`, "err");
+      }
     });
 
     // Camos Card Delegation
@@ -1655,6 +1739,12 @@
     });
 
     // Shadows, Visuals & Proxy
+    const onShadowsEdit = (e) => {
+      if (e.target.matches("input, select")) setShadowsDirty(true);
+    };
+    $("panel-shadows").addEventListener("input", onShadowsEdit);
+    $("panel-shadows").addEventListener("change", onShadowsEdit);
+
     $("btnSaveApplyCore").addEventListener("click", async () => {
       if (!state.config) return;
       try {
@@ -1662,6 +1752,7 @@
           ...state.config,
           shadows: collectShadowsConfig(),
         });
+        setShadowsDirty(false);
         const applyNative = $("chkApplyNative").checked;
         await triggerAction("/api/actions/apply-core", { apply_native: applyNative }, "Applying Core");
       } catch (err) {
@@ -1669,9 +1760,12 @@
       }
     });
 
-    $("btnRestoreStock").addEventListener("click", () =>
-      triggerAction("/api/actions/stock", {}, "Restoring Stock")
-    );
+    $("btnRestoreStock").addEventListener("click", () => {
+      if (!window.confirm("Restore stock World of Tanks EXE and remove the D3D11 shadow proxy? This reverts native shadow patches on the client.")) {
+        return;
+      }
+      triggerAction("/api/actions/stock", {}, "Restoring Stock");
+    });
 
     // Catalog Filters & Actions
     let searchTimer = null;
@@ -1871,6 +1965,12 @@
     });
 
     // Settings Form
+    const onSettingsEdit = (e) => {
+      if (e.target.matches("input, select")) setSettingsDirty(true);
+    };
+    $("settingsForm").addEventListener("input", onSettingsEdit);
+    $("settingsForm").addEventListener("change", onSettingsEdit);
+
     $("settingsForm").addEventListener("submit", async (e) => {
       e.preventDefault();
       if (!state.config) return;
@@ -1886,6 +1986,7 @@
           compute_mode: $("cfgComputeMode").value,
           include_camos: $("cfgIncludeCamos").checked,
         });
+        setSettingsDirty(false);
         $("settingsSaveMsg").textContent = "Saved";
         setTimeout(() => ($("settingsSaveMsg").textContent = ""), 2500);
         toast("Settings saved", "ok");
@@ -1895,9 +1996,10 @@
     });
 
     // Inspector Modal
-    $("btnCloseInspector").addEventListener("click", () => ($("inspectorModal").hidden = true));
-    $("inspectorModal").addEventListener("click", (e) => {
-      if (e.target === $("inspectorModal")) $("inspectorModal").hidden = true;
+    const inspectorDialog = $("inspectorModal");
+    $("btnCloseInspector").addEventListener("click", () => inspectorDialog.close());
+    inspectorDialog.addEventListener("click", (e) => {
+      if (e.target === inspectorDialog) inspectorDialog.close();
     });
     $("comparisonSplit").addEventListener("input", (e) => {
       $("comparisonStage").style.setProperty("--split", `${e.target.value}%`);

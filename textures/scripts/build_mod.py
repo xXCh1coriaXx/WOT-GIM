@@ -12,6 +12,7 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import io
 import math
 import json
 import shutil
@@ -87,7 +88,7 @@ def resolve_active_tank_specs(
     include_disabled: bool = False,
 ) -> Dict[str, Dict[str, Any]]:
     """Resolves tank specs from config.json via wot_discovery, falling back to TANK_SPECS."""
-    if not config or not config.get("tanks"):
+    if config is None or "tanks" not in config or not isinstance(config["tanks"], list):
         return dict(TANK_SPECS)
     specs: Dict[str, Dict[str, Any]] = {}
     for entry in config["tanks"]:
@@ -667,18 +668,24 @@ def _upscale_rgb(
     e_cores_only: bool = True,
     use_npu: bool = True,
     compute_mode: str = "gpu+npu",
+    cancel_event: Optional[threading.Event] = None,
 ) -> Image.Image:
     """Routes RGB AI upscaling to OpenVINO NPU/iGPU when available, otherwise serializes NCNN calls."""
+    _check_cancel(cancel_event)
     if use_npu and ov_upscaler is not None and ov_upscaler.has_openvino_model(model):
-        return ov_upscaler.upscale_rgb_openvino(
-            rgb_im,
-            model_name=model,
-            compute_mode=compute_mode,
-            tile_size=tile_size,
-            pad=pad_px,
-            wrap=wrap,
-            e_cores_only=e_cores_only,
-        )
+        try:
+            return ov_upscaler.upscale_rgb_openvino(
+                rgb_im,
+                model_name=model,
+                compute_mode=compute_mode,
+                tile_size=tile_size,
+                pad=pad_px,
+                wrap=wrap,
+                e_cores_only=e_cores_only,
+                cancel_event=cancel_event,
+            )
+        except InterruptedError as exc:
+            raise BuildCancelled(str(exc)) from exc
     with _NCNN_LOCK:
         if wrap:
             return _run_realesrgan_rgb_tileable(
@@ -739,6 +746,13 @@ def _extract_pkg_dds_as_rgba(
             raw_dds = _read_entry()
     else:
         raw_dds = _read_entry()
+
+    if len(raw_dds) >= 88 and raw_dds[84:88] != b"DX10":
+        try:
+            with Image.open(io.BytesIO(raw_dds)) as opened:
+                return opened.convert("RGBA")
+        except Exception:
+            pass
 
     temp_dds = os.path.join(work_dir, f"{base_name}_vanilla.dds")
     with open(temp_dds, "wb") as f:
@@ -855,6 +869,7 @@ def get_source_rgba(
     cpu_workers: int = 0,
     work_tag: Optional[str] = None,
     pkg_lock: Optional[threading.Lock] = None,
+    cancel_event: Optional[threading.Event] = None,
 ) -> Image.Image:
     """
     Retrieves or generates target RGBA image for texture.
@@ -944,14 +959,19 @@ def get_source_rgba(
             s_arg = str(scale_factor if scale_factor in (2, 4) else 4)
 
         if use_npu and ov_upscaler is not None and ov_upscaler.has_openvino_model(selected_anm_model):
-            up_rgb = ov_upscaler.upscale_rgb_openvino(
-                packed_im,
-                model_name=selected_anm_model,
-                compute_mode=compute_mode,
-                tile_size=256,
-                pad=16,
-                e_cores_only=e_cores_only,
-            )
+            _check_cancel(cancel_event)
+            try:
+                up_rgb = ov_upscaler.upscale_rgb_openvino(
+                    packed_im,
+                    model_name=selected_anm_model,
+                    compute_mode=compute_mode,
+                    tile_size=256,
+                    pad=16,
+                    e_cores_only=e_cores_only,
+                    cancel_event=cancel_event,
+                )
+            except InterruptedError as exc:
+                raise BuildCancelled(str(exc)) from exc
         else:
             try:
                 up_rgb = _upscale_rgb(
@@ -966,6 +986,7 @@ def get_source_rgba(
                     e_cores_only=e_cores_only,
                     use_npu=use_npu,
                     compute_mode=compute_mode,
+                    cancel_event=cancel_event,
                 )
             except RuntimeError as exc:
                 if "flat degenerate output" in str(exc) and gpu_id != -1:
@@ -982,6 +1003,7 @@ def get_source_rgba(
                         e_cores_only=e_cores_only,
                         use_npu=False,
                         compute_mode=compute_mode,
+                        cancel_event=cancel_event,
                     )
                 else:
                     raise
@@ -1012,6 +1034,7 @@ def get_source_rgba(
                 e_cores_only=e_cores_only,
                 use_npu=use_npu,
                 compute_mode=compute_mode,
+                cancel_event=cancel_event,
             )
             if up_r.size != (up_arr.shape[1], up_arr.shape[0]):
                 up_r = up_r.resize((up_arr.shape[1], up_arr.shape[0]), Image.Resampling.LANCZOS)
@@ -1036,6 +1059,7 @@ def get_source_rgba(
             e_cores_only=e_cores_only,
             use_npu=use_npu,
             compute_mode=compute_mode,
+            cancel_event=cancel_event,
         )
 
         # Preserve alpha channel if present (skip AI alpha pass for DXT1)
@@ -1055,6 +1079,7 @@ def get_source_rgba(
                 e_cores_only=e_cores_only,
                 use_npu=use_npu,
                 compute_mode=compute_mode,
+                cancel_event=cancel_event,
             )
             if up_a.size != out_rgb.size:
                 up_a = up_a.resize(out_rgb.size, Image.Resampling.LANCZOS)
@@ -1110,6 +1135,7 @@ def get_camo_rgba(
     pkg_lock: Optional[threading.Lock] = None,
     source_entry: Optional[str] = None,
     cache_key: Optional[str] = None,
+    cancel_event: Optional[threading.Event] = None,
 ) -> Image.Image:
     """Retrieves custom override, cached 4K/2K PNG, or extracts and seamlessly wrap-upscales a vanilla camouflage DDS."""
     base_name = Path(vfs_rel_dds).stem
@@ -1185,6 +1211,7 @@ def get_camo_rgba(
                     e_cores_only=e_cores_only,
                     use_npu=use_npu,
                     compute_mode=compute_mode,
+                    cancel_event=cancel_event,
                 )
                 if up_ch.size != (target_w, target_h):
                     up_ch = up_ch.resize((target_w, target_h), Image.Resampling.LANCZOS)
@@ -1206,6 +1233,7 @@ def get_camo_rgba(
             e_cores_only=e_cores_only,
             use_npu=use_npu,
             compute_mode=compute_mode,
+            cancel_event=cancel_event,
         )
         src_alpha = np.asarray(src_im)[:, :, 3]
         if src_alpha.min() == src_alpha.max():
@@ -1226,6 +1254,7 @@ def get_camo_rgba(
                 e_cores_only=e_cores_only,
                 use_npu=use_npu,
                 compute_mode=compute_mode,
+                cancel_event=cancel_event,
             )
             if up_a.size != out_rgb.size:
                 up_a = up_a.resize(out_rgb.size, Image.Resampling.LANCZOS)
@@ -1342,6 +1371,7 @@ def build_texture_wotmod(
             cpu_workers=cpu_workers,
             work_tag=work_tag,
             pkg_lock=pkg_lock,
+            cancel_event=cancel_event,
         )
 
         _check_cancel(cancel_event)
@@ -1510,6 +1540,7 @@ def build_camos_wotmod(
             pkg_lock=pkg_lock,
             source_entry=item.source,
             cache_key=item.cache_key,
+            cancel_event=cancel_event,
         )
 
         _check_cancel(cancel_event)
@@ -1620,7 +1651,17 @@ def _sync_wotmod(
     if not no_sync and os.path.isdir(mods_dir) and os.path.abspath(out_dir) != os.path.abspath(mods_dir):
         clean_legacy_wotmods(mods_dir)
         dest = os.path.join(mods_dir, wotmod_name)
-        shutil.copyfile(src_path, dest)
+        fd, tmp_dst = tempfile.mkstemp(prefix=f".{wotmod_name}.", suffix=".tmp", dir=mods_dir)
+        os.close(fd)
+        try:
+            shutil.copyfile(src_path, tmp_dst)
+            os.replace(tmp_dst, dest)
+        finally:
+            if os.path.exists(tmp_dst):
+                try:
+                    os.unlink(tmp_dst)
+                except OSError:
+                    pass
         print(f"[SYNC] Synced to {dest}")
 
 

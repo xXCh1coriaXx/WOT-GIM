@@ -2,12 +2,14 @@
 
 import json
 import os
+import threading
 import xml.etree.ElementTree as ET
 from contextlib import ExitStack
 from hashlib import sha256
 from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from typing import Optional
 from zipfile import ZIP_STORED, BadZipFile, ZipFile
 
 import numpy as np
@@ -18,6 +20,7 @@ import ov_upscaler
 from build_mod import (
     DEFAULT_CACHE_DIR,
     DEFAULT_TEXCONV,
+    BuildCancelled,
     _check_cancel,
     _extract_pkg_dds_as_rgba,
     _resize_rgba_unpremultiplied,
@@ -64,7 +67,9 @@ def upscaled_top(
     e_cores_only=True,
     model=MODEL,
     cache_dir=None,
+    cancel_event: Optional[threading.Event] = None,
 ):
+    _check_cancel(cancel_event)
     source = packages[package].read(entry)
     info = checked_dds(source)
     size = scaled_dimensions(info["width"], info["height"], scale)
@@ -96,13 +101,17 @@ def upscaled_top(
             except Exception:
                 target = None
     if target is None:
-        rgb = ov_upscaler.upscale_rgb_openvino(
-            rgba.convert("RGB"),
-            resolved_model,
-            compute_mode=compute_mode,
-            wrap=wrap,
-            e_cores_only=e_cores_only,
-        )
+        try:
+            rgb = ov_upscaler.upscale_rgb_openvino(
+                rgba.convert("RGB"),
+                resolved_model,
+                compute_mode=compute_mode,
+                wrap=wrap,
+                e_cores_only=e_cores_only,
+                cancel_event=cancel_event,
+            )
+        except InterruptedError as exc:
+            raise BuildCancelled(str(exc)) from exc
         target = rgb if rgb.size == size else rgb.resize(size, Image.Resampling.LANCZOS)
         if cache_path is not None:
             cache_path.parent.mkdir(parents=True, exist_ok=True)
@@ -321,7 +330,7 @@ def build_map_selection(
                 original, info, upscaled, top = upscaled_top(
                     archives, package, entry, game_dir, work_dir, f"{map_spec['key']}_{index}",
                     False, compute_mode, scale, mark_badges=mark_badges,
-                    e_cores_only=e_cores_only, model=model,
+                    e_cores_only=e_cores_only, model=model, cancel_event=cancel_event,
                 )
                 source_hashes[entry] = sha256(original).hexdigest()
                 count = top["mips"]

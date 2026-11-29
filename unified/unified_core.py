@@ -7,7 +7,6 @@ Combines TankPort shadows/water/terrain/CPU/frame-pacing optimizations with
 """
 
 import argparse
-import hashlib
 import json
 import tempfile
 import os
@@ -15,6 +14,7 @@ import shutil
 import sys
 import threading
 import zipfile
+from collections import OrderedDict
 from io import BytesIO
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
@@ -53,6 +53,7 @@ from wot_discovery import (  # noqa: E402
     upscale_scale,
 )
 from map_textures import validate_map_build  # noqa: E402
+from verify_mod import sha256_file  # noqa: E402
 from build_mod import (  # noqa: E402
     DEFAULT_OUT_DIR,
     build_camos_wotmod,
@@ -400,12 +401,70 @@ def find_map_config(config: Dict[str, Any], map_key: str) -> Optional[Dict[str, 
     return next((item for item in get_configured_maps(config) if item["key"] == map_key), None)
 
 
+def _atomic_copy(src: str, dst: str) -> None:
+    dst_dir = os.path.dirname(os.path.abspath(dst))
+    os.makedirs(dst_dir, exist_ok=True)
+    fd, tmp_dst = tempfile.mkstemp(prefix=".sync_", suffix=".tmp", dir=dst_dir)
+    os.close(fd)
+    try:
+        shutil.copyfile(src, tmp_dst)
+        os.replace(tmp_dst, dst)
+    finally:
+        if os.path.exists(tmp_dst):
+            try:
+                os.unlink(tmp_dst)
+            except OSError:
+                pass
+
+
 def _map_hash(path: str) -> str:
-    digest = hashlib.sha256()
-    with open(path, "rb") as stream:
-        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
+    return sha256_file(path)
+
+
+_MAP_VALIDATE_LOCK = threading.Lock()
+_MAP_VALIDATE_CACHE: "OrderedDict[tuple[Any, ...], tuple[bool, str]]" = OrderedDict()
+_MAP_VALIDATE_CACHE_MAX = 128
+
+
+def _packages_signature(game_dir: str) -> tuple[tuple[str, int, int], ...]:
+    pkg_dir = os.path.join(game_dir, "res", "packages")
+    try:
+        entries = []
+        with os.scandir(pkg_dir) as it:
+            for de in it:
+                if de.name.lower().endswith(".pkg") and de.is_file():
+                    st = de.stat()
+                    entries.append((de.name.lower(), st.st_size, st.st_mtime_ns))
+        entries.sort()
+        return tuple(entries)
+    except OSError:
+        return ()
+
+
+def _validate_map_build_cached(game_dir: str, map_spec: Dict[str, Any], archive_path: str) -> tuple[bool, str]:
+    try:
+        st = os.stat(archive_path)
+    except OSError:
+        return validate_map_build(game_dir, map_spec, archive_path, verify_members=False)
+    key = (
+        os.path.normcase(os.path.abspath(archive_path)),
+        st.st_size,
+        st.st_mtime_ns,
+        os.path.normcase(os.path.abspath(game_dir)),
+        _packages_signature(game_dir),
+    )
+    with _MAP_VALIDATE_LOCK:
+        cached = _MAP_VALIDATE_CACHE.get(key)
+        if cached is not None:
+            _MAP_VALIDATE_CACHE.move_to_end(key)
+            return cached
+    res = validate_map_build(game_dir, map_spec, archive_path, verify_members=False)
+    with _MAP_VALIDATE_LOCK:
+        _MAP_VALIDATE_CACHE[key] = res
+        _MAP_VALIDATE_CACHE.move_to_end(key)
+        while len(_MAP_VALIDATE_CACHE) > _MAP_VALIDATE_CACHE_MAX:
+            _MAP_VALIDATE_CACHE.popitem(last=False)
+    return res
 
 
 def _map_state(out_dir: str, map_spec: Dict[str, Any]) -> Dict[str, Any]:
@@ -483,7 +542,7 @@ def map_package_status(game_dir: str, out_dir: str, map_spec: Dict[str, Any]) ->
     local = os.path.join(out_dir, map_spec["wotmod"])
     local_exists = os.path.isfile(local)
     local_ok, local_detail = (
-        validate_map_build(game_dir, map_spec, local, verify_members=False)
+        _validate_map_build_cached(game_dir, map_spec, local)
         if local_exists else (True, f"No local {map_name} build")
     )
     result = {
@@ -510,7 +569,7 @@ def map_package_status(game_dir: str, out_dir: str, map_spec: Dict[str, Any]) ->
         elif not installed:
             result.update(ok=False, status="missing", detail=f"{map_name} is not installed for this client version")
         else:
-            valid, detail = validate_map_build(game_dir, map_spec, destination, verify_members=False)
+            valid, detail = _validate_map_build_cached(game_dir, map_spec, destination)
             if not valid:
                 result.update(ok=False, status="stale", detail=detail)
             else:
@@ -703,7 +762,7 @@ def apply_unified(
     core_res = build_unified_core_wotmod(game_dir, config, out_dir=out_dir, progress_cb=progress_cb)
     synced: List[str] = []
     if os.path.abspath(out_dir) != os.path.abspath(mods_dir):
-        shutil.copyfile(core_res["path"], os.path.join(mods_dir, CORE_WOTMOD))
+        _atomic_copy(core_res["path"], os.path.join(mods_dir, CORE_WOTMOD))
         synced.append(CORE_WOTMOD)
         print(f"[SYNC] Synced {CORE_WOTMOD} -> {os.path.join(mods_dir, CORE_WOTMOD)}")
 
@@ -742,7 +801,7 @@ def apply_unified(
             built.append(w_name)
             ready = True
         if ready and os.path.abspath(out_dir) != os.path.abspath(mods_dir):
-            shutil.copyfile(w_path, os.path.join(mods_dir, w_name))
+            _atomic_copy(w_path, os.path.join(mods_dir, w_name))
             synced.append(w_name)
             print(f"[SYNC] Synced {w_name} -> {os.path.join(mods_dir, w_name)}")
 
@@ -770,7 +829,7 @@ def apply_unified(
             built.append(CAMOS_WOTMOD)
             camos_ready = True
         if camos_ready and os.path.abspath(out_dir) != os.path.abspath(mods_dir):
-            shutil.copyfile(c_path, os.path.join(mods_dir, CAMOS_WOTMOD))
+            _atomic_copy(c_path, os.path.join(mods_dir, CAMOS_WOTMOD))
             synced.append(CAMOS_WOTMOD)
             print(f"[SYNC] Synced {CAMOS_WOTMOD} -> {os.path.join(mods_dir, CAMOS_WOTMOD)}")
 

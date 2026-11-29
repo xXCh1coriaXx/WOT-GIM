@@ -8,6 +8,7 @@ import json
 import os
 import re
 import tempfile
+import threading
 import gettext
 import hashlib
 import struct
@@ -715,46 +716,51 @@ def default_config(game_dir: Optional[str] = None) -> Dict[str, Any]:
     }
 
 
+CONFIG_IO_LOCK = threading.RLock()
+
+
 def save_config(cfg: Dict[str, Any], config_path: str = DEFAULT_CONFIG_PATH) -> Dict[str, Any]:
     """Atomically write configuration JSON to config_path."""
-    abs_path = os.path.abspath(config_path)
-    parent = os.path.dirname(abs_path)
-    os.makedirs(parent, exist_ok=True)
-    fd, tmp_path = tempfile.mkstemp(prefix=".cfg_", suffix=".tmp", dir=parent)
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump(cfg, f, indent=2)
-            f.write("\n")
-            f.flush()
-            os.fsync(f.fileno())
-        os.replace(tmp_path, abs_path)
-    except Exception:
-        if os.path.exists(tmp_path):
-            try:
-                os.unlink(tmp_path)
-            except OSError:
-                pass
-        raise
-    return cfg
+    with CONFIG_IO_LOCK:
+        abs_path = os.path.abspath(config_path)
+        parent = os.path.dirname(abs_path)
+        os.makedirs(parent, exist_ok=True)
+        fd, tmp_path = tempfile.mkstemp(prefix=".cfg_", suffix=".tmp", dir=parent)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                json.dump(cfg, f, indent=2)
+                f.write("\n")
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(tmp_path, abs_path)
+        except Exception:
+            if os.path.exists(tmp_path):
+                try:
+                    os.unlink(tmp_path)
+                except OSError:
+                    pass
+            raise
+        return cfg
 
 
 def load_config(config_path: str = DEFAULT_CONFIG_PATH) -> Dict[str, Any]:
     """Load config.json, creating it from default_config() if missing and merging missing keys."""
-    defaults = default_config()
-    if not os.path.isfile(config_path):
-        return save_config(defaults, config_path)
+    with CONFIG_IO_LOCK:
+        defaults = default_config()
+        if not os.path.isfile(config_path):
+            return save_config(defaults, config_path)
 
-    with open(config_path, "r", encoding="utf-8") as f:
-        loaded = json.load(f)
+        with open(config_path, "r", encoding="utf-8") as f:
+            loaded = json.load(f)
 
-    if not isinstance(loaded, dict):
-        loaded = {}
+        if not isinstance(loaded, dict):
+            loaded = {}
 
-    merged = dict(defaults)
-    merged.update(loaded)
-    if "tanks" not in loaded or not isinstance(loaded["tanks"], list):
-        merged["tanks"] = defaults["tanks"]
-    return merged
+        merged = dict(defaults)
+        merged.update(loaded)
+        if "tanks" not in loaded or not isinstance(loaded["tanks"], list):
+            merged["tanks"] = defaults["tanks"]
+        return merged
 
 
 def get_tank_spec_dict(tank_entry: Dict[str, Any], game_dir: str) -> Dict[str, Any]:

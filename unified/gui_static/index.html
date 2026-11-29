@@ -49,16 +49,16 @@
 
     <!-- 4-Tab Navigation -->
     <nav class="tab-nav" role="tablist" aria-label="Main sections">
-      <button class="tab-btn active" role="tab" aria-selected="true" data-tab="tanks">
+      <button class="tab-btn active" role="tab" aria-selected="true" aria-controls="panel-tanks" data-tab="tanks">
         Dashboard <span class="tab-count" id="tabCountTanks">0</span>
       </button>
-      <button class="tab-btn" role="tab" aria-selected="false" data-tab="shadows">
+      <button class="tab-btn" role="tab" aria-selected="false" aria-controls="panel-shadows" data-tab="shadows">
         Shadows, Visuals &amp; Proxy
       </button>
-      <button class="tab-btn" role="tab" aria-selected="false" data-tab="catalog">
+      <button class="tab-btn" role="tab" aria-selected="false" aria-controls="panel-catalog" data-tab="catalog">
         Browse Client
       </button>
-      <button class="tab-btn" role="tab" aria-selected="false" data-tab="settings">
+      <button class="tab-btn" role="tab" aria-selected="false" aria-controls="panel-settings" data-tab="settings">
         Settings &amp; Git
       </button>
     </nav>
@@ -184,6 +184,7 @@
             <div class="native-status-strip" id="nativeStatusStrip">
               <!-- Populated by app.js -->
             </div>
+            <div class="field-hint warn" id="nativeVersionWarn" hidden></div>
 
             <div class="form-row">
               <div class="form-group">
@@ -255,6 +256,7 @@
                 <span>Apply Native EXE &amp; D3D11 Proxy on Save</span>
               </label>
               <div class="action-buttons-row">
+                <span class="pill-badge pill-amber" id="shadowsDirtyPill" hidden>Unsaved changes</span>
                 <button type="button" class="btn btn-primary" id="btnSaveApplyCore">Save &amp; Apply Core</button>
                 <button type="button" class="btn btn-danger-ghost" id="btnRestoreStock">Restore Stock</button>
               </div>
@@ -460,6 +462,7 @@
 
             <div class="form-actions">
               <button type="submit" class="btn btn-primary" id="btnSaveSettings">Save Settings</button>
+              <span class="pill-badge pill-amber" id="settingsDirtyPill" hidden>Unsaved changes</span>
               <span class="muted" id="settingsSaveMsg"></span>
             </div>
           </form>
@@ -469,19 +472,6 @@
             <div class="git-grid" id="gitInfoGrid">
               <!-- Populated by app.js -->
             </div>
-
-            <h4 class="git-subhead">Branch Structure</h4>
-            <ul class="info-list">
-              <li>
-                <code>main</code> — WOT G.I.M stable release (merged textures + shadows + maps + core GUI)
-              </li>
-              <li>
-                <code>textures</code> — 4K tank &amp; camo AI upscaling pipeline
-              </li>
-              <li>
-                <code>shadows</code> — TankPort shadow, visual, EXE &amp; D3D11 proxy work
-              </li>
-            </ul>
           </aside>
         </div>
       </section>
@@ -518,20 +508,20 @@
   </div>
 
   <!-- Texture Inspector Modal -->
-  <div class="modal-backdrop" id="inspectorModal" hidden>
-    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="inspectorTitle">
-      <div class="modal-header">
-        <div>
-          <h3 id="inspectorTitle">Texture Inspector</h3>
-          <p class="muted" id="inspectorSubtitle"></p>
-        </div>
+  <dialog class="modal inspector-dialog" id="inspectorModal" aria-labelledby="inspectorTitle">
+    <div class="modal-header">
+      <div>
+        <h3 id="inspectorTitle">Texture Inspector</h3>
+        <p class="muted" id="inspectorSubtitle"></p>
+      </div>
+      <form method="dialog">
         <button class="btn btn-ghost btn-sm" id="btnCloseInspector" aria-label="Close modal">✕</button>
-      </div>
-      <div class="modal-body" id="inspectorBody">
-        <!-- Populated by app.js -->
-      </div>
+      </form>
     </div>
-  </div>
+    <div class="modal-body" id="inspectorBody">
+      <!-- Populated by app.js -->
+    </div>
+  </dialog>
 
   <dialog class="modal texture-comparison" id="textureComparison" aria-labelledby="comparisonTitle">
     <div class="modal-header">

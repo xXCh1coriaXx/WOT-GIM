@@ -49,18 +49,21 @@ Instructions for coding agents (Codex, Claude, Antigravity) working in `D:\World
 Top-level keys in `config.json`:
 - `game_dir`, `profile`, `am_model`, `anm_model`, `gpu_id`
 - `e_cores_only` (bool), `use_npu` (bool), `compute_mode` (`"gpu+npu"`, `"npu"`, `"gpu"`)
-- `include_camos` (bool), `camo_textures` (list of selected camo texture paths, written by Web GUI)
-- `mark_badges` (bool, MIP debug badges)
-- `tanks` (list of enabled/configured tank entries)
+- `include_camos` (bool), `camo_textures` (list of selected camo texture paths, written by Web GUI), `camo_mark_badges` (bool, camo-blended MIP debug badges)
+- `tanks` (list of enabled/configured tank entries, with per-tank `mark_badges` bool)
 - `shadows` (TankPort shadow/water/proxy/engine options)
-- `maps` (configured map albedo packages and selections)
+- `maps` (configured map albedo packages, selections, and per-map `mark_badges` bool)
+
+## Post-Change Independent Audit
+
+After every major feature or batch of changes, run the **`code-ux-audit`** skill ([SKILL.md](.agents/skills/code-ux-audit/SKILL.md)) using a fresh, read-only `self` subagent (`Model: "flash"`) to review UX, code quality/YAGNI, performance, security, and edge cases before finalizing.
 
 ## Test & Verification Commands
 
 Run from the repository root (`D:\World of Tanks MOD\wot-unified-v1`):
 
 ```powershell
-# Unit tests (38 tests)
+# Unit tests
 python -m unittest discover -s tests -q
 
 # Unified 8-point verification suite

@@ -208,8 +208,9 @@ def run_subprocess_ecore(
     return subprocess.CompletedProcess(cmd, proc.returncode, stdout, stderr)
 
 
-def detect_compute_devices() -> Dict[str, Any]:
-    """Returns CPU topology and safely probes OpenVINO NPU / iGPU device availability."""
+@functools.lru_cache(maxsize=1)
+def _detect_compute_devices_cached() -> Dict[str, Any]:
+    """Probes CPU topology and OpenVINO NPU / iGPU device availability once."""
     info = dict(detect_cpu_topology())
     openvino_devices: List[str] = []
     npu_available = False
@@ -227,4 +228,11 @@ def detect_compute_devices() -> Dict[str, Any]:
     info["openvino_devices"] = openvino_devices
     info["npu_available"] = npu_available
     info["igpu_available"] = igpu_available
+    return info
+
+
+def detect_compute_devices() -> Dict[str, Any]:
+    """Returns CPU topology and safely probes OpenVINO NPU / iGPU device availability."""
+    info = dict(_detect_compute_devices_cached())
+    info["openvino_devices"] = list(info["openvino_devices"])
     return info
