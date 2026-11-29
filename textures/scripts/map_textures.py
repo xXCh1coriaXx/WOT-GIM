@@ -1,0 +1,322 @@
+"""Production map albedo upscaling, packaging, and validation for WOT G.I.M."""
+
+import json
+import os
+import xml.etree.ElementTree as ET
+from contextlib import ExitStack
+from hashlib import sha256
+from io import BytesIO
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from zipfile import ZIP_STORED, BadZipFile, ZipFile
+
+import numpy as np
+from PIL import Image
+
+import hw_compute
+import ov_upscaler
+from build_mod import (
+    DEFAULT_TEXCONV,
+    _check_cancel,
+    _extract_pkg_dds_as_rgba,
+    _resize_rgba_unpremultiplied,
+    _texconv_encode,
+    stamp_mip_badges,
+)
+from wot_common import build_dds_header, calc_dxt_mip_size, parse_dds_header, write_wotmod_stored
+from wot_discovery import (
+    map_albedo_blocker,
+    scaled_dimensions,
+    scan_map_albedo,
+)
+
+MODEL = "4x-PBRify_UpscalerSPANV4"
+MAP_MANIFEST_PREFIX = "WOT G.I.M Map build\n"
+_LEGACY_KARELIA_MANIFEST_PREFIX = "WOT G.I.M Karelia build\n"
+_MANIFEST_PREFIXES = (MAP_MANIFEST_PREFIX, _LEGACY_KARELIA_MANIFEST_PREFIX)
+
+
+def _resolve_map_model(model: str) -> str:
+    return model if model and ov_upscaler.has_openvino_model(model) else MODEL
+
+
+def checked_dds(data: bytes) -> dict:
+    info = parse_dds_header(data)
+    if info["fourcc"] not in {"DXT1", "DXT5"} or info["expected_size"] != len(data):
+        raise ValueError(f"Unsupported or invalid DDS layout: {info}")
+    return info
+
+
+def upscaled_top(
+    packages,
+    package,
+    entry,
+    game_dir,
+    work,
+    tag,
+    wrap,
+    compute_mode="gpu+npu",
+    scale=2,
+    *,
+    mark_badges=False,
+    e_cores_only=True,
+    model=MODEL,
+):
+    source = packages[package].read(entry)
+    info = checked_dds(source)
+    size = scaled_dimensions(info["width"], info["height"], scale)
+    extra_mips = scale.bit_length() - 1
+    rgba = _extract_pkg_dds_as_rgba(
+        packages, package, [entry], game_dir, DEFAULT_TEXCONV, work, tag, e_cores_only=e_cores_only,
+    )
+    rgb = ov_upscaler.upscale_rgb_openvino(
+        rgba.convert("RGB"),
+        _resolve_map_model(model),
+        compute_mode=compute_mode,
+        wrap=wrap,
+        e_cores_only=e_cores_only,
+    )
+    target = rgb.resize(size, Image.Resampling.LANCZOS)
+    alpha = rgba.getchannel("A").resize(size, Image.Resampling.LANCZOS)
+    target.putalpha(alpha)
+    fourcc = info["fourcc"]
+    if mark_badges:
+        mips = [build_dds_header(*size, extra_mips, fourcc)]
+        for level in range(extra_mips):
+            dimensions = tuple(max(1, edge >> level) for edge in size)
+            mip = _resize_rgba_unpremultiplied(target, dimensions)
+            marked = stamp_mip_badges(mip, Path(entry).stem, level)
+            marked.putalpha(mip.getchannel("A"))
+            mips.append(_texconv_encode(
+                marked, fourcc, "1", DEFAULT_TEXCONV, work, f"{tag}_mip{level}",
+                wrap=wrap, e_cores_only=e_cores_only,
+            ))
+        encoded = b"".join(mips)
+    else:
+        encoded = _texconv_encode(
+            target, fourcc, str(extra_mips), DEFAULT_TEXCONV, work, tag,
+            wrap=wrap, e_cores_only=e_cores_only, include_header=True,
+        )
+    result = checked_dds(encoded)
+    expected = (*size, extra_mips, fourcc)
+    if (result["width"], result["height"], result["mips"], result["fourcc"]) != expected:
+        raise ValueError(f"Unexpected encoded top mip for {entry}: {result}")
+    with Image.open(BytesIO(encoded)) as dds:
+        actual_alpha = dds.convert("RGBA").getchannel("A")
+        alpha_error = np.abs(np.asarray(actual_alpha, dtype=np.int16) - np.asarray(alpha, dtype=np.int16))
+    if alpha_error.mean() > 8 or (alpha.getextrema() == (255, 255) and alpha_error.max() != 0):
+        raise ValueError(f"Unexpected encoded alpha error for {entry}: MAE {alpha_error.mean():.2f}")
+    print(f"{entry}: {info['width']}x{info['height']} -> {size[0]}x{size[1]} {info['fourcc']}; "
+          f"top alpha MAE {alpha_error.mean():.2f}", flush=True)
+    return source, info, encoded, result
+
+
+def _map_metadata(map_spec: dict, scale: int, sources: dict, mark_badges: bool) -> bytes:
+    root = ET.Element("root")
+    ET.SubElement(root, "id").text = f"local.wotgim.map.{map_spec['key']}"
+    ET.SubElement(root, "version").text = "1.0.0"
+    ET.SubElement(root, "name").text = f"{map_spec['name']} Albedo"
+    ET.SubElement(root, "description").text = f"Upscaled {map_spec['name']} albedo textures."
+    payload = json.dumps(
+        {
+            "version": 1,
+            "map_id": map_spec["map_id"],
+            "scale": scale,
+            "sources": sources,
+            "marked": mark_badges,
+        },
+        separators=(",", ":"),
+    )
+    root.append(ET.Comment(MAP_MANIFEST_PREFIX + payload.replace("--", r"\u002d\u002d")))
+    return ET.tostring(root, encoding="utf-8") + b"\n"
+
+
+def _map_manifest(archive: ZipFile) -> dict:
+    if archive.comment:
+        raise ValueError("Map WOTMOD must have an empty ZIP comment")
+    try:
+        parser = ET.XMLParser(target=ET.TreeBuilder(insert_comments=True))
+        root = ET.fromstring(archive.read("meta.xml"), parser=parser)
+    except ET.ParseError as err:
+        raise ValueError("Invalid map mod metadata") from err
+    data = None
+    for child in root:
+        if child.tag is not ET.Comment:
+            continue
+        text = child.text or ""
+        prefix = next((p for p in _MANIFEST_PREFIXES if text.startswith(p)), None)
+        if prefix is not None:
+            data = text.removeprefix(prefix)
+            break
+    if data is None:
+        raise ValueError("Map build manifest is missing")
+    manifest = json.loads(data)
+    if (not isinstance(manifest, dict) or manifest.get("version") != 1
+            or type(manifest.get("scale")) is not int or manifest["scale"] not in (2, 4)
+            or not isinstance(manifest.get("sources"), dict) or not manifest["sources"]):
+        raise ValueError("Invalid map build manifest")
+    return manifest
+
+
+def read_map_manifest(archive_path) -> dict:
+    with ZipFile(archive_path) as archive:
+        return _map_manifest(archive)
+
+
+def _validate_map_dds(archive, entry, dimensions, mips, fourcc, stock_mips):
+    data = archive.read(f"res/{entry}")
+    info = checked_dds(data)
+    if ((info["width"], info["height"], info["mips"], info["fourcc"]) != (*dimensions, mips, fourcc)
+            or not data[128:].endswith(stock_mips)):
+        raise ValueError(f"Invalid built texture or mip chain: {entry}")
+
+
+def validate_map_build(game_dir, map_spec: dict, archive_path, *, verify_members=True):
+    """Verify a map albedo archive against the sources mounted by the current client."""
+    map_id = map_spec["map_id"]
+    map_name = map_spec["name"]
+    try:
+        with ZipFile(archive_path) as archive, ExitStack() as stack:
+            manifest = _map_manifest(archive)
+            if manifest.get("map_id") and manifest["map_id"] != map_id:
+                raise ValueError(f"Archive targets {manifest['map_id']}, expected {map_id}")
+            scale = manifest["scale"]
+            extra_mips = scale.bit_length() - 1
+            catalog = scan_map_albedo(game_dir, map_id)
+            members = {"meta.xml"}
+            packages = {}
+
+            def read_source(record):
+                package = record["package"]
+                if package not in packages:
+                    packages[package] = stack.enter_context(ZipFile(package))
+                return packages[package].read(record["entry"])
+
+            problems = []
+            for entry, saved in manifest["sources"].items():
+                asset = catalog.get(entry)
+                if asset is None:
+                    problems.append(f"{entry}: missing from client")
+                    continue
+                blocker = map_albedo_blocker(asset, map_id)
+                if blocker:
+                    problems.append(f"{entry}: {blocker}")
+                    continue
+
+                high = read_source(asset)
+                high_info = checked_dds(high)
+                dimensions = scaled_dimensions(high_info["width"], high_info["height"], scale)
+                fourcc = high_info["fourcc"]
+                current = {entry: sha256(high).hexdigest()}
+                low = asset["low"]
+                if low is not None:
+                    low_entry = low["entry"]
+                    low_data = read_source(low)
+                    current[low_entry] = sha256(low_data).hexdigest()
+                if current != saved:
+                    problems.append(f"{entry}: source content or layout changed")
+                    continue
+
+                outputs = {f"res/{name}" for name in current}
+                if members & outputs:
+                    raise ValueError(f"Duplicate {map_name} output: {entry}")
+                members.update(outputs)
+                if not verify_members:
+                    continue
+                if low is None:
+                    _validate_map_dds(archive, entry, dimensions, high_info["mips"] + extra_mips, fourcc, high[128:])
+                else:
+                    _validate_map_dds(archive, entry, dimensions, 1, fourcc, b"")
+                    _validate_map_dds(
+                        archive, low_entry, (dimensions[0] // 2, dimensions[1] // 2),
+                        checked_dds(low_data)["mips"] + extra_mips, fourcc, high[128:] + low_data[128:],
+                    )
+            if problems:
+                return False, "; ".join(problems)
+            files = archive.infolist()
+            if (len(files) != len(members) or set(archive.namelist()) != members
+                    or any(item.compress_type != ZIP_STORED for item in files)):
+                raise ValueError(f"{map_name} archive members or compression do not match the build")
+    except (OSError, ValueError, BadZipFile, KeyError, NotImplementedError) as err:
+        return False, f"{map_name} build verification failed: {err}"
+    return True, f"Verified {len(manifest['sources'])} {map_name} textures at {scale}×"
+
+
+def build_map_selection(
+    game_dir,
+    map_spec: dict,
+    assets,
+    scale,
+    progress_cb,
+    cancel_event,
+    *,
+    output_path,
+    mark_badges=False,
+    compute_mode="gpu+npu",
+    e_cores_only=True,
+    model=MODEL,
+):
+    map_id = map_spec["map_id"]
+    map_name = map_spec["name"]
+    hw_compute.pin_current_thread_ecores(e_cores_only)
+    if not assets or type(scale) is not int or scale not in (2, 4):
+        raise ValueError(f"Select {map_name} albedo textures and a scale of 2× or 4×")
+    for asset in assets:
+        blocker = map_albedo_blocker(asset, map_id)
+        if blocker:
+            raise ValueError(f"{asset['entry']}: {blocker}")
+        scaled_dimensions(asset["width"], asset["height"], scale)
+    output = Path(output_path)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    sources = {}
+
+    def entries(work_dir):
+        for index, asset in enumerate(assets, 1):
+            _check_cancel(cancel_event)
+            package, entry = asset["package"], asset["entry"]
+            source_hashes = sources[entry] = {}
+            with ZipFile(package) as archive:
+                original, info, upscaled, top = upscaled_top(
+                    {package: archive}, package, entry, game_dir, work_dir, f"{map_spec['key']}_{index}",
+                    False, compute_mode, scale, mark_badges=mark_badges,
+                    e_cores_only=e_cores_only, model=model,
+                )
+            source_hashes[entry] = sha256(original).hexdigest()
+            count = top["mips"]
+            width, height, fmt = top["width"], top["height"], info["fourcc"]
+            if asset["split"]:
+                low = asset["low"]
+                with ZipFile(low["package"]) as archive:
+                    vanilla_low = archive.read(low["entry"])
+                source_hashes[low["entry"]] = sha256(vanilla_low).hexdigest()
+                low_info = checked_dds(vanilla_low)
+                if (info["mips"] != 1 or fmt != low_info["fourcc"]
+                        or (info["width"], info["height"]) != (2 * low_info["width"], 2 * low_info["height"])):
+                    raise ValueError(f"Source mip layout changed for {entry}")
+                split = 128 + calc_dxt_mip_size(width, height, fmt)
+                high_data = build_dds_header(width, height, 1, fmt, is_hd=True) + upscaled[128:split]
+                low_data = (build_dds_header(width // 2, height // 2, low_info["mips"] + count, fmt)
+                            + upscaled[split:] + original[128:] + vanilla_low[128:])
+                checked_dds(high_data)
+                checked_dds(low_data)
+                yield f"res/{entry}", high_data
+                yield f"res/{low['entry']}", low_data
+            else:
+                data = (build_dds_header(width, height, info["mips"] + count, fmt)
+                        + upscaled[128:] + original[128:])
+                checked_dds(data)
+                yield f"res/{entry}", data
+            if progress_cb:
+                progress_cb({"phase": map_spec["key"], "current": index, "total": len(assets),
+                             "message": f"{Path(entry).stem} ({width}×{height})"})
+        yield "meta.xml", _map_metadata(map_spec, scale, sources, mark_badges)
+
+    with TemporaryDirectory(dir=output.parent) as work:
+        staged = Path(work) / map_spec["wotmod"]
+        write_wotmod_stored(str(staged), entries(work))
+        valid, detail = validate_map_build(game_dir, map_spec, staged)
+        if not valid:
+            raise ValueError(detail)
+        _check_cancel(cancel_event)
+        os.replace(staged, output)
+    print(f"[OK] Wrote {output}", flush=True)

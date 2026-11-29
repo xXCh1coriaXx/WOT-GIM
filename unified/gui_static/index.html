@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>WoT Unified Mod V1</title>
+  <title>WOT G.I.M</title>
   <link rel="stylesheet" href="/styles.css" />
 </head>
 <body>
@@ -12,9 +12,9 @@
     <header class="top-header">
       <div class="header-main">
         <div class="brand">
-          <div class="brand-emblem" aria-hidden="true">V1</div>
+          <div class="brand-emblem" title="Graphics Improvement Mod" aria-hidden="true"></div>
           <div class="brand-text">
-            <h1>WoT Unified Mod V1</h1>
+            <h1>WOT G.I.M</h1>
             <p class="subtitle" id="headerGamePath">Detecting World of Tanks client...</p>
           </div>
         </div>
@@ -49,7 +49,7 @@
     <!-- 4-Tab Navigation -->
     <nav class="tab-nav" role="tablist" aria-label="Main sections">
       <button class="tab-btn active" role="tab" aria-selected="true" data-tab="tanks">
-        My 4K Tanks <span class="tab-count" id="tabCountTanks">0</span>
+        Dashboard <span class="tab-count" id="tabCountTanks">0</span>
       </button>
       <button class="tab-btn" role="tab" aria-selected="false" data-tab="shadows">
         Shadows, Visuals &amp; Proxy
@@ -97,11 +97,17 @@
           <!-- Populated by app.js -->
         </div>
 
-        <div class="camos-section">
-          <h3>Camouflage &amp; Style Patterns</h3>
-          <div class="cards-grid" id="camosCardContainer">
-            <!-- Populated by app.js -->
+        <div class="section-toolbar">
+          <div>
+            <h2>Camouflages &amp; Map Packages</h2>
+            <p class="muted">Manage 4K camouflage patterns and 2×/4× upscaled map albedo packages.</p>
           </div>
+          <button class="btn btn-secondary btn-sm" id="btnGoAddMap">+ Add Map</button>
+        </div>
+
+        <div class="package-summaries">
+          <div id="camosCardContainer"></div>
+          <div id="mapCardsContainer" class="package-summaries"></div>
         </div>
       </section>
 
@@ -234,9 +240,9 @@
               <div class="atlas-scale-wrap">
                 <label for="shAtlasScale">Atlas Scale</label>
                 <select id="shAtlasScale" class="select select-sm">
-                  <option value="2">2× (Standard)</option>
-                  <option value="3">3× (High)</option>
-                  <option value="4">4× (Ultra)</option>
+                  <option value="2">2×</option>
+                  <option value="3">3×</option>
+                  <option value="4">4×</option>
                 </select>
               </div>
             </div>
@@ -264,6 +270,9 @@
           <button class="tab-btn" role="tab" id="camosSubtab" data-catalog-view="camos" aria-selected="false" aria-controls="camosCatalog">
             Camouflages
           </button>
+          <button class="tab-btn" role="tab" id="mapsSubtab" data-catalog-view="maps" aria-selected="false" aria-controls="mapsCatalog">
+            Maps
+          </button>
         </div>
         <div id="vehiclesCatalog" role="tabpanel" aria-labelledby="vehiclesSubtab">
         <div class="section-toolbar catalog-toolbar">
@@ -280,6 +289,7 @@
             </select>
             <select id="catalogTier" class="select" aria-label="Filter by tier">
               <option value="">All Tiers</option>
+              <option value="11">Tier XI</option>
               <option value="10">Tier X</option>
               <option value="9">Tier IX</option>
               <option value="8">Tier VIII</option>
@@ -322,12 +332,56 @@
           </div>
           <div class="camo-selection">
             <span class="muted camo-selection-status" id="camoCatalogSelection" role="status"></span>
+            <label>Resolution
+              <select id="camoScale" class="select">
+                <option value="2">2×</option>
+                <option value="4" selected>4×</option>
+              </select>
+            </label>
+            <button class="btn btn-secondary btn-sm" id="btnBulkCamos" disabled>Select all results</button>
             <button class="btn btn-secondary btn-sm" id="btnRemoveMissingCamos" hidden>Remove unavailable</button>
             <button class="btn btn-secondary btn-sm" id="btnSaveCamos" disabled>Save Selection</button>
             <button class="btn btn-primary btn-sm" id="btnBuildCatalogCamos" disabled>Build Selected</button>
           </div>
           <div class="catalog-grid" id="camoCatalogGrid"></div>
           <div class="pagination" id="camoCatalogPagination"></div>
+        </div>
+        <div id="mapsCatalog" role="tabpanel" aria-labelledby="mapsSubtab" hidden>
+          <div class="camo-selection">
+            <label for="mapCatalogSelect"><strong>Map</strong>
+              <select id="mapCatalogSelect" class="select"></select>
+            </label>
+            <label for="addMapSelect">Add Client Map
+              <select id="addMapSelect" class="select"></select>
+            </label>
+            <button class="btn btn-secondary btn-sm" id="btnAddMap" disabled>+ Add Map</button>
+          </div>
+          <div class="section-toolbar catalog-toolbar">
+            <div class="catalog-filters">
+              <input type="search" id="mapSearch" class="input" placeholder="Search map albedo textures…" aria-label="Search map albedo textures">
+              <label class="toggle-row"><input type="checkbox" id="mapBuiltOnly"> Built only</label>
+              <label class="toggle-row"><input type="checkbox" id="mapSelectedOnly"> Selected only</label>
+            </div>
+            <span class="muted" id="mapSummary" role="status"></span>
+          </div>
+          <div class="camo-selection">
+            <span class="muted camo-selection-status" id="mapSelection" role="status"></span>
+            <label>Resolution
+              <select id="mapScale" class="select">
+                <option value="2">2×</option>
+                <option value="4">4×</option>
+              </select>
+            </label>
+            <button class="btn btn-secondary btn-sm" id="btnBulkMap" disabled>Select all results</button>
+            <button class="btn btn-secondary btn-sm" id="btnRemoveMissingMap" hidden>Remove unavailable</button>
+            <button class="btn btn-secondary btn-sm" id="btnSaveMap" disabled>Save Selection</button>
+            <button class="btn btn-primary btn-sm" id="btnBuildMap" title="Build the selected textures locally" disabled>Build Selected</button>
+            <button class="btn btn-primary btn-sm" id="btnInstallMap" disabled>Install</button>
+            <button class="btn btn-secondary btn-sm" id="btnRemoveMap" disabled>Remove</button>
+          </div>
+          <p class="muted" id="mapPackageStatus" role="status"></p>
+          <div class="catalog-grid" id="mapGrid"></div>
+          <div class="pagination" id="mapPagination"></div>
         </div>
       </section>
 
@@ -347,9 +401,9 @@
               <div class="form-group">
                 <label for="cfgProfile">VRAM Streaming Profile</label>
                 <select id="cfgProfile" class="select">
-                  <option value="enthusiast">Enthusiast (4096px tanks, 8GB+ VRAM)</option>
-                  <option value="midrange">Midrange (2000px tanks, 4-6GB VRAM)</option>
-                  <option value="stock">Stock (Vanilla Streaming Budget)</option>
+                  <option value="enthusiast">Enthusiast (4096px)</option>
+                  <option value="midrange">Midrange (2000px)</option>
+                  <option value="stock">Stock</option>
                 </select>
               </div>
 
@@ -359,16 +413,10 @@
               </div>
             </div>
 
-            <div class="form-row">
-              <div class="form-group">
-                <label for="cfgAmModel">Albedo / Color Model (AM)</label>
-                <select id="cfgAmModel" class="select"></select>
-              </div>
-
-              <div class="form-group">
-                <label for="cfgAnmModel">Normal / Bump Model (ANM)</label>
-                <select id="cfgAnmModel" class="select"></select>
-              </div>
+            <div class="form-group">
+              <label for="cfgAmModel">Albedo / Color Model (AM)</label>
+              <select id="cfgAmModel" class="select"></select>
+              <span class="muted">Tank builds use the game's stock normal maps.</span>
             </div>
 
             <div class="compute-section">
@@ -379,11 +427,11 @@
 
               <div class="form-row">
                 <div class="form-group">
-                  <label for="cfgComputeMode">Compute Mode (OpenVINO)</label>
+                  <label for="cfgComputeMode">Compute Mode</label>
                   <select id="cfgComputeMode" class="select">
-                    <option value="gpu+npu">GPU + NPU (Fastest)</option>
-                    <option value="npu">Intel NPU Only</option>
-                    <option value="gpu">GPU Only</option>
+                    <option value="gpu+npu">GPU + NPU</option>
+                    <option value="npu">Intel NPU</option>
+                    <option value="gpu">GPU</option>
                   </select>
                 </div>
               </div>
@@ -391,11 +439,11 @@
               <div class="form-toggles">
                 <label class="toggle-row">
                   <input type="checkbox" id="cfgECoresOnly" />
-                  <span>E-Cores Only (Keep P-Cores Free)</span>
+                  <span>E-Cores Only</span>
                 </label>
                 <label class="toggle-row">
                   <input type="checkbox" id="cfgUseNpu" />
-                  <span>Use Intel NPU (OpenVINO)</span>
+                  <span>Use Intel NPU</span>
                 </label>
               </div>
             </div>
@@ -407,7 +455,7 @@
               </label>
               <label class="toggle-row">
                 <input type="checkbox" id="cfgMarkBadges" />
-                <span>MIP Debug Badges (stamp 4K watermark on MIP0 for visual verification)</span>
+                <span>MIP Debug Badges for tank and map texture builds</span>
               </label>
             </div>
 
@@ -426,7 +474,7 @@
             <h4 class="git-subhead">Branch Structure</h4>
             <ul class="info-list">
               <li>
-                <code>main</code> — Unified V1 release (merged textures + shadows + core GUI)
+                <code>main</code> — WOT G.I.M stable release (merged textures + shadows + maps + core GUI)
               </li>
               <li>
                 <code>textures</code> — 4K tank &amp; camo AI upscaling pipeline
