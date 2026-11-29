@@ -1040,10 +1040,16 @@
     return new Set([...data.missing, ...data.textures.filter((tex) => tex.selected).map((tex) => tex.entry)]);
   }
 
+  function effectiveScale(tex, scale) {
+    const longest = Math.max(tex.vw, tex.vh);
+    if (scale === 4 && longest * 4 > 4096 && longest * 2 <= 4096) return 2;
+    return scale;
+  }
+
   function textureBuildLimit(tex, scale) {
     if (tex.blocker) return tex.blocker;
     if (tex.supported === false) return "Unsupported layout";
-    return Math.max(tex.vw, tex.vh) * scale > 4096 ? "Exceeds 4096 px" : "";
+    return Math.max(tex.vw, tex.vh) * effectiveScale(tex, scale) > 4096 ? "Exceeds 4096 px" : "";
   }
 
   function bindBulkTextureSelection(button, results, chosen, scale, render) {
@@ -1061,7 +1067,10 @@
 
   function textureTargetLabel(tex, scale, limited) {
     const source = `${tex.vw}×${tex.vh}`;
-    return limited ? source : `${source} → ${tex.vw * scale}×${tex.vh * scale}`;
+    if (limited) return source;
+    const eff = effectiveScale(tex, scale);
+    const suffix = eff !== scale ? ` (${eff}× cap)` : "";
+    return `${source} → ${tex.vw * eff}×${tex.vh * eff}${suffix}`;
   }
 
   function unavailableTextures(textures, chosen, scale) {

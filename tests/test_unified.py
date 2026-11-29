@@ -999,6 +999,61 @@ class TestUnifiedWebGUI(unittest.TestCase):
                 srv.server_close()
                 t.join(timeout=2)
 
+    def test_4x_falls_back_to_2x_when_exceeding_4096_and_validates_mixed_map(self):
+        self.assertEqual(wot_discovery.effective_upscale_factor(512, 2048, 4), 2)
+        self.assertEqual(wot_discovery.scaled_dimensions(512, 2048, 4), (1024, 4096))
+        self.assertEqual(wot_discovery.effective_upscale_factor(2048, 2048, 4), 2)
+        self.assertEqual(wot_discovery.scaled_dimensions(2048, 2048, 4), (4096, 4096))
+        self.assertEqual(wot_discovery.effective_upscale_factor(512, 512, 4), 4)
+        self.assertEqual(wot_discovery.scaled_dimensions(512, 512, 4), (2048, 2048))
+        with self.assertRaises(ValueError):
+            wot_discovery.scaled_dimensions(4096, 4096, 4)
+        with self.assertRaises(ValueError):
+            wot_discovery.scaled_dimensions(4096, 4096, 2)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            pkg = root / "res" / "packages" / "01_karelia.pkg"
+            pkg.parent.mkdir(parents=True)
+            wide_entry = "maps/decals_pbs/wide_AM.dds"
+            small_entry = "maps/decals_pbs/small_AM.dds"
+
+            def make_dds(w, h):
+                buf = io.BytesIO()
+                Image.new("RGBA", (w, h), (90, 120, 60, 255)).save(buf, format="DDS", pixel_format="DXT5")
+                return buf.getvalue()
+
+            with zipfile.ZipFile(pkg, "w") as zf:
+                zf.writestr("spaces/01_karelia/space.bin", b"")
+                zf.writestr(wide_entry, make_dds(2048, 1024))
+                zf.writestr(small_entry, make_dds(128, 128))
+
+            catalog = wot_discovery.scan_map_albedo(tmp, "01_karelia")
+            assets = [catalog[wide_entry], catalog[small_entry]]
+            out_wotmod = root / "karelia_albedo.wotmod"
+            map_spec = wot_discovery.make_map_spec("01_karelia")
+
+            def fake_encode(image, fmt, mips, *_args, **_kwargs):
+                w, h = image.size
+                cnt = int(mips) if int(mips) > 0 else 1
+                hdr = wot_common.build_dds_header(w, h, cnt, fmt)
+                payload = sum(wot_common.calc_dxt_mip_size(max(1, w >> i), max(1, h >> i), fmt) for i in range(cnt))
+                return hdr + (b"\xff" * payload)
+
+            with mock.patch.object(map_textures, "DEFAULT_MAP_CACHE_DIR", str(root / "cache")), \
+                 mock.patch.object(map_textures, "_extract_pkg_dds_as_rgba", side_effect=lambda *_a, **_k: Image.new("RGBA", (64, 64), (90, 120, 60, 255))), \
+                 mock.patch.object(map_textures.ov_upscaler, "upscale_rgb_openvino", side_effect=lambda rgb, *_a, **_k: rgb), \
+                 mock.patch.object(map_textures, "_texconv_encode", side_effect=fake_encode):
+                map_textures.build_map_selection(tmp, map_spec, assets, 4, None, None, output_path=out_wotmod, mark_badges=False)
+
+            ok, detail = map_textures.validate_map_build(tmp, map_spec, out_wotmod)
+            self.assertTrue(ok, detail)
+            with zipfile.ZipFile(out_wotmod, "r") as zf:
+                wide_info = map_textures.checked_dds(zf.read(f"res/{wide_entry}"))
+                small_info = map_textures.checked_dds(zf.read(f"res/{small_entry}"))
+                self.assertEqual((wide_info["width"], wide_info["height"]), (4096, 2048))
+                self.assertEqual((small_info["width"], small_info["height"]), (512, 512))
+
 
 if __name__ == "__main__":
     unittest.main()

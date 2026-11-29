@@ -29,6 +29,7 @@ from build_mod import (
 )
 from wot_common import build_dds_header, calc_dxt_mip_size, parse_dds_header, write_wotmod_stored
 from wot_discovery import (
+    effective_upscale_factor,
     map_albedo_blocker,
     scaled_dimensions,
     scan_map_albedo,
@@ -80,8 +81,9 @@ def upscaled_top(
     _check_cancel(cancel_event)
     source = packages[package].read(entry)
     info = checked_dds(source)
-    size = scaled_dimensions(info["width"], info["height"], scale)
-    extra_mips = scale.bit_length() - 1
+    eff_scale = effective_upscale_factor(info["width"], info["height"], scale)
+    size = (info["width"] * eff_scale, info["height"] * eff_scale)
+    extra_mips = eff_scale.bit_length() - 1
     rgba = _extract_pkg_dds_as_rgba(
         packages, package, [entry], game_dir, DEFAULT_TEXCONV, work, tag, e_cores_only=e_cores_only,
     )
@@ -93,7 +95,7 @@ def upscaled_top(
     cache_path = Path(active_cache) / f"{stem}_{src_hash}_{resolved_model}_{size[0]}x{size[1]}.png" if active_cache else None
     if cache_path is not None:
         candidates = [cache_path]
-        if scale == 2:
+        if eff_scale == 2:
             w4, h4 = info["width"] * 4, info["height"] * 4
             if max(w4, h4) <= 4096:
                 candidates.append(Path(active_cache) / f"{stem}_{src_hash}_{resolved_model}_{w4}x{h4}.png")
@@ -233,7 +235,6 @@ def validate_map_build(game_dir, map_spec: dict, archive_path, *, verify_members
             if manifest.get("map_id") and manifest["map_id"] != map_id:
                 raise ValueError(f"Archive targets {manifest['map_id']}, expected {map_id}")
             scale = manifest["scale"]
-            extra_mips = scale.bit_length() - 1
             catalog = scan_map_albedo(game_dir, map_id)
             members = {"meta.xml"}
             packages = {}
@@ -258,7 +259,9 @@ def validate_map_build(game_dir, map_spec: dict, archive_path, *, verify_members
 
                 high = read_source(asset)
                 high_info = checked_dds(high)
-                dimensions = scaled_dimensions(high_info["width"], high_info["height"], scale)
+                eff_scale = effective_upscale_factor(high_info["width"], high_info["height"], scale)
+                dimensions = (high_info["width"] * eff_scale, high_info["height"] * eff_scale)
+                extra_mips = eff_scale.bit_length() - 1
                 fourcc = high_info["fourcc"]
                 current = {entry: sha256(high).hexdigest()}
                 low = asset["low"]
@@ -341,10 +344,11 @@ def build_map_selection(
                     archives[pkg_path] = archive
                 return archive
 
-            extra_mips = scale.bit_length() - 1
             for index, asset in enumerate(assets, 1):
                 _check_cancel(cancel_event)
                 package, entry = asset["package"], asset["entry"]
+                eff_scale = effective_upscale_factor(asset["width"], asset["height"], scale)
+                extra_mips = eff_scale.bit_length() - 1
                 source_hashes = sources[entry] = {}
                 get_archive(package)
                 vanilla_low = b""

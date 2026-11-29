@@ -276,10 +276,17 @@ def upscale_scale(config: Dict[str, Any], key: str, default: int) -> int:
     return value if type(value) is int and value in (2, 4) else default
 
 
-def scaled_dimensions(width: int, height: int, scale: int) -> tuple[int, int]:
+def effective_upscale_factor(width: int, height: int, scale: int) -> int:
+    if scale == 4 and max(width, height) * 4 > 4096 and max(width, height) * 2 <= 4096:
+        return 2
     if max(width, height) * scale > 4096:
         raise ValueError(f"{scale}× would exceed the 4096-pixel limit for a {width}×{height} source")
-    return width * scale, height * scale
+    return scale
+
+
+def scaled_dimensions(width: int, height: int, scale: int) -> tuple[int, int]:
+    eff = effective_upscale_factor(width, height, scale)
+    return width * eff, height * eff
 
 
 @dataclass(frozen=True)
