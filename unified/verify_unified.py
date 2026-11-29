@@ -51,6 +51,7 @@ from unified_core import (  # noqa: E402
     CORE_WOTMOD,
     DEFAULT_SHADOWS_CONFIG,
     SUPERSEDED_WOTMODS,
+    _is_wotgim_map_zip,
     archive_has_mip_badges,
     ensure_unified_config,
     get_configured_maps,
@@ -401,6 +402,8 @@ def _check_sync_and_collisions(
             return False, f"Superseded mod still present in client: {legacy}"
 
     seen_vfs: Dict[str, str] = {}
+    is_map_archive: Dict[str, bool] = {}
+    shared_map_overlaps = 0
     collisions: List[str] = []
     for fname in sorted(os.listdir(mods_dir)):
         if not fname.lower().endswith(".wotmod"):
@@ -410,12 +413,17 @@ def _check_sync_and_collisions(
             continue
         try:
             with zipfile.ZipFile(fpath, "r") as zf:
+                cur_is_map = _is_wotgim_map_zip(zf)
+                is_map_archive[fname] = cur_is_map
                 for member in zf.namelist():
                     if member.lower() == "meta.xml" or member.endswith("/"):
                         continue
                     key = member.lower()
                     if key in seen_vfs:
-                        collisions.append(f"{member} ({seen_vfs[key]} vs {fname})")
+                        if cur_is_map and is_map_archive.get(seen_vfs[key], False):
+                            shared_map_overlaps += 1
+                        else:
+                            collisions.append(f"{member} ({seen_vfs[key]} vs {fname})")
                     else:
                         seen_vfs[key] = fname
         except (zipfile.BadZipFile, OSError):
@@ -423,7 +431,8 @@ def _check_sync_and_collisions(
 
     if collisions:
         return False, f"{len(collisions)} VFS collision(s): {collisions[0]}"
-    return True, f"{len(expected_mods)} mods synced, 0 superseded, 0 VFS collisions"
+    suffix = f" ({shared_map_overlaps} shared map textures)" if shared_map_overlaps else ""
+    return True, f"{len(expected_mods)} mods synced, 0 superseded, 0 VFS collisions{suffix}"
 
 
 def run_unified_verification(

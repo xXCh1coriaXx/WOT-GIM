@@ -520,6 +520,26 @@ def _map_install_entry(game_dir: str, out_dir: str, map_spec: Dict[str, Any]):
     return state, key, entry
 
 
+def _is_wotgim_map_zip(archive: zipfile.ZipFile) -> bool:
+    try:
+        meta = archive.read("meta.xml").decode("utf-8", errors="ignore")
+    except KeyError:
+        return False
+    return (
+        "<id>local.wotgim.map." in meta
+        or "WOT G.I.M Map build" in meta
+        or "WOT G.I.M Karelia build" in meta
+    )
+
+
+def is_wotgim_map_archive(path: str) -> bool:
+    try:
+        with zipfile.ZipFile(path, "r") as archive:
+            return _is_wotgim_map_zip(archive)
+    except (OSError, zipfile.BadZipFile):
+        return False
+
+
 def _map_collisions(archive_path: str, mods_dir: str, map_spec: Dict[str, Any]) -> None:
     ignored = {map_spec["wotmod"].lower(), *(n.lower() for n in LEGACY_MAP_WOTMODS.get(map_spec["key"], ()))}
     with zipfile.ZipFile(archive_path) as archive:
@@ -530,6 +550,8 @@ def _map_collisions(archive_path: str, mods_dir: str, map_spec: Dict[str, Any]) 
         path = os.path.join(mods_dir, name)
         try:
             with zipfile.ZipFile(path) as archive:
+                if _is_wotgim_map_zip(archive):
+                    continue
                 overlap = resources.intersection(item.lower() for item in archive.namelist())
             if overlap:
                 raise RuntimeError(f"{map_spec['name']} VFS collision with {name}: {sorted(overlap)[0]}")

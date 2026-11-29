@@ -131,3 +131,32 @@ class TestMapLifecycle(unittest.TestCase):
         self.assertIn(self.karelia["wotmod"], res["removed_mods"])
         self.assertFalse((self.mods / self.karelia["wotmod"]).exists())
         self.assertFalse(core.map_package_status(str(self.game), str(self.out), self.karelia)["desired"])
+
+    def test_two_wotgim_map_packages_allow_shared_textures(self):
+        import verify_unified
+
+        shared_entry = "res/content/buildings/00_detail_sets/detail_set_am_city_02_am.dds"
+        with zipfile.ZipFile(self.out / self.tundra["wotmod"], "w") as archive:
+            archive.writestr("meta.xml", "<root><id>local.wotgim.map.tundra</id></root>")
+            archive.writestr(shared_entry, b"tundra-shared")
+        with zipfile.ZipFile(self.out / self.karelia["wotmod"], "w") as archive:
+            archive.writestr("meta.xml", "<root><id>local.wotgim.map.karelia</id></root>")
+            archive.writestr(shared_entry, b"karelia-shared")
+
+        res1 = core.install_map_package(str(self.game), str(self.out), self.tundra)
+        res2 = core.install_map_package(str(self.game), str(self.out), self.karelia)
+        self.assertTrue(res1["installed"] and res2["installed"])
+        st1 = core.map_package_status(str(self.game), str(self.out), self.tundra)
+        st2 = core.map_package_status(str(self.game), str(self.out), self.karelia)
+        self.assertTrue(st1["ok"] and st1["installed"])
+        self.assertTrue(st2["ok"] and st2["installed"])
+
+        ok_sync, detail = verify_unified._check_sync_and_collisions(str(self.out), str(self.mods), {}, include_camos=False)
+        self.assertFalse(ok_sync)  # missing core in temp mods dir
+        # Seed core mod to verify the collision check specifically passes with shared map textures
+        (self.out / core.CORE_WOTMOD).write_bytes(b"core")
+        (self.mods / core.CORE_WOTMOD).write_bytes(b"core")
+        ok_sync, detail = verify_unified._check_sync_and_collisions(str(self.out), str(self.mods), {}, include_camos=False)
+        self.assertTrue(ok_sync, detail)
+        self.assertIn("0 VFS collisions", detail)
+        self.assertIn("shared map textures", detail)
