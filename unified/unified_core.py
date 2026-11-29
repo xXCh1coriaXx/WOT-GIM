@@ -379,7 +379,7 @@ def get_configured_maps(config: Dict[str, Any]) -> List[Dict[str, Any]]:
             migrated.append({
                 **base,
                 "scale": karelia_scale,
-                "mark_badges": bool(config.get("mark_badges", False)),
+                "mark_badges": False,
                 "textures": sorted({t for t in karelia_textures if isinstance(t, str)})
                 if isinstance(karelia_textures, list) else [],
             })
@@ -702,13 +702,12 @@ def apply_unified(
     # Build missing enabled tank/camo wotmods (NEVER --rebuild-cache) and sync
     am_model = config.get("am_model", "ultrasharp-4x")
     gpu_id = int(config.get("gpu_id", 0))
-    mark_badges = bool(config.get("mark_badges", False))
     e_cores_only = bool(config.get("e_cores_only", True))
     use_npu = bool(config.get("use_npu", True))
     compute_mode = str(config.get("compute_mode", "gpu+npu"))
     built: List[str] = [CORE_WOTMOD]
 
-    tank_badge_map = {t.get("key"): bool(t.get("mark_badges", mark_badges)) for t in config.get("tanks", []) if t.get("key")}
+    tank_badge_map = {t.get("key"): bool(t.get("mark_badges", False)) for t in config.get("tanks", []) if t.get("key")}
     for t_key, spec in active_specs.items():
         w_name = spec["wotmod"]
         w_path = os.path.join(out_dir, w_name)
@@ -720,7 +719,7 @@ def apply_unified(
                 game_dir=game_dir,
                 out_dir=out_dir,
                 use_ai=True,
-                mark_badges=tank_badge_map.get(t_key, mark_badges),
+                mark_badges=tank_badge_map.get(t_key, False),
                 rebuild_cache=False,
                 am_model=am_model,
                 gpu_id=gpu_id,

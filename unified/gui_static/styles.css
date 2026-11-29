@@ -158,6 +158,8 @@ code {
   border: 1px solid var(--border);
   background: var(--bg-elevated);
   color: var(--text-main);
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .pill-green {

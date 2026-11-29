@@ -413,6 +413,7 @@ class TestUnifiedWebGUI(unittest.TestCase):
                     with (
                         mock.patch.object(unified_web_gui.JobManager, "start", new=run_selected_job),
                         mock.patch.object(unified_web_gui, "build_camos_wotmod") as build,
+                        mock.patch.object(map_textures, "DEFAULT_MAP_CACHE_DIR", str(root / "map_cache")),
                         mock.patch.object(map_textures, "_extract_pkg_dds_as_rgba", side_effect=extract_map_source),
                         mock.patch.object(map_textures.ov_upscaler, "upscale_rgb_openvino", side_effect=lambda rgb, *_args, **_kwargs: rgb) as ov_mock,
                         mock.patch.object(map_textures, "_texconv_encode", side_effect=encode_map_mip),
@@ -698,6 +699,67 @@ class TestUnifiedWebGUI(unittest.TestCase):
                     map_textures.upscaled_top(pkgs, str(pkg), entry, tmp, tmp, "m2", False, "gpu+npu", 2, mark_badges=True)
             self.assertEqual(ov_mock.call_count, 1)
             self.assertEqual(len(list(cache_dir.glob("*.png"))), 1)
+
+    def test_build_all_ignores_legacy_global_mark_badges_for_unmarked_tanks(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg_path = os.path.join(tmp, "config.json")
+            with open(cfg_path, "w", encoding="utf-8") as f:
+                json.dump(
+                    {
+                        "game_dir": tmp,
+                        "profile": "enthusiast",
+                        "mark_badges": True,
+                        "include_camos": False,
+                        "maps": [],
+                        "tanks": [
+                            {"key": "cruiser_iv", "name": "Cruiser Mk IV", "vehicle_id": "GB59_Cruiser_Mk_IV", "nation": "british", "vehicle_dir": "vehicles/british/GB59_Cruiser_Mk_IV", "wotmod": "cruiser_iv_4k.wotmod", "enabled": True},
+                            {"key": "felice", "name": "Felice", "vehicle_id": "It35_Felice", "nation": "italy", "vehicle_dir": "vehicles/italy/It35_Felice", "wotmod": "felice_4k.wotmod", "enabled": True, "mark_badges": True},
+                        ],
+                    },
+                    f,
+                )
+
+            srv, port = unified_web_gui.start_server(port=18751, config_path=cfg_path)
+            t = threading.Thread(target=srv.serve_forever, daemon=True)
+            t.start()
+            recorded = {}
+            try:
+                base = f"http://127.0.0.1:{port}"
+                def _fake_build_tank(**kwargs):
+                    recorded[kwargs["tank_key"]] = kwargs["mark_badges"]
+                    return os.path.join(tmp, f"{kwargs['tank_key']}.wotmod")
+
+                with mock.patch.object(unified_web_gui, "build_unified_core_wotmod", return_value={"path": os.path.join(tmp, "core.wotmod")}), \
+                     mock.patch.object(unified_web_gui, "build_texture_wotmod", side_effect=_fake_build_tank), \
+                     mock.patch.object(unified_web_gui, "_sync_wotmod", return_value=None):
+                    req = urllib.request.Request(
+                        f"{base}/api/actions/build",
+                        data=json.dumps({"target": "all"}).encode("utf-8"),
+                        headers={"Content-Type": "application/json"},
+                        method="POST",
+                    )
+                    res = json.loads(urllib.request.urlopen(req, timeout=5).read())
+                    self.assertTrue(res["ok"])
+                    for _ in range(100):
+                        st = json.loads(urllib.request.urlopen(f"{base}/api/status", timeout=5).read())
+                        if not st.get("job_running"):
+                            break
+                        threading.Event().wait(0.05)
+
+                self.assertEqual(recorded, {"cruiser_iv": False, "felice": True})
+
+                save_req = urllib.request.Request(
+                    f"{base}/api/config",
+                    data=json.dumps({"game_dir": tmp, "mark_badges": True, "tanks": []}).encode("utf-8"),
+                    headers={"Content-Type": "application/json"},
+                    method="POST",
+                )
+                saved_res = json.loads(urllib.request.urlopen(save_req, timeout=5).read())
+                self.assertNotIn("mark_badges", saved_res["config"])
+            finally:
+                srv.shutdown()
+                srv.server_close()
+                t.join(timeout=2)
 
 
 if __name__ == "__main__":

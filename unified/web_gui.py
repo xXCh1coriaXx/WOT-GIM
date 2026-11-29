@@ -971,6 +971,7 @@ def make_handler(config_path: str, job_mgr: JobManager):
                     if isinstance(cfg_data.get("shadows"), dict):
                         shadows.update(cfg_data["shadows"])
                     cfg_data["shadows"] = shadows
+                    cfg_data.pop("mark_badges", None)
                     saved = save_config(cfg_data, config_path)
                     self._send_json(200, {"config": saved, "available_models": list_installed_models(DEFAULT_REALESRGAN)})
                 except Exception as err:
@@ -1060,7 +1061,6 @@ def make_handler(config_path: str, job_mgr: JobManager):
                 target = str(payload.get("target", "all"))
                 explicit_mark = payload.get("mark")
                 cfg = ensure_unified_config(config_path)
-                default_mark = bool(cfg.get("mark_badges", False))
                 camo_paths = selected_camo_paths(cfg)
                 if target == "camos" and not camo_paths:
                     self._send_json(400, {"error": "Select at least one camouflage texture first"})
@@ -1087,7 +1087,7 @@ def make_handler(config_path: str, job_mgr: JobManager):
                 use_npu = bool(cfg.get("use_npu", True))
                 compute_mode = str(cfg.get("compute_mode", "gpu+npu"))
                 map_compute_mode = compute_mode if use_npu else "gpu"
-                tank_badge_map = {t.get("key"): bool(t.get("mark_badges", default_mark)) for t in cfg.get("tanks", []) if t.get("key")}
+                tank_badge_map = {t.get("key"): bool(t.get("mark_badges", False)) for t in cfg.get("tanks", []) if t.get("key")}
                 map_mark = bool(explicit_mark) if explicit_mark is not None else bool(map_cfg.get("mark_badges", False)) if map_cfg else False
                 if map_cfg and explicit_mark is not None and bool(map_cfg.get("mark_badges", False)) != map_mark:
                     maps_list = get_configured_maps(cfg)
@@ -1100,7 +1100,7 @@ def make_handler(config_path: str, job_mgr: JobManager):
                     save_config(cfg, config_path)
 
                 def _build_single_tank(t_key: str, spec: Dict[str, Any], progress_cb, cancel_event):
-                    tank_mark = bool(explicit_mark) if explicit_mark is not None else tank_badge_map.get(t_key, default_mark)
+                    tank_mark = bool(explicit_mark) if explicit_mark is not None else tank_badge_map.get(t_key, False)
                     t_out = build_texture_wotmod(
                         tank_key=t_key, game_dir=game_dir, out_dir=DEFAULT_OUT_DIR,
                         use_ai=True, mark_badges=tank_mark, rebuild_cache=False,
