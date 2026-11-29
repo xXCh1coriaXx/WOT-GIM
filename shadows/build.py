@@ -205,12 +205,6 @@ def make_mod(
     return result
 
 
-def find_install_folder(client: Path, *, include_ss_shadows: bool = False) -> Path:
-    resources = {f"res/{spec.path}" for spec in active_effects(include_ss_shadows)}
-    check_resource_conflicts(client, {MOD_NAME: resources})
-    return client / "mods" / MOD_DIRECTORY
-
-
 @dataclass(frozen=True)
 class ResourceConflict:
     message: str

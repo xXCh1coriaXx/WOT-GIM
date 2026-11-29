@@ -31,7 +31,6 @@ from build import (
     check_client,
     index_mod_packages,
     make_mod,
-    resource_conflicts,
     scan_resource_conflicts,
     validate_mod_package,
     write_atomic,
@@ -330,7 +329,6 @@ def inspect_exe_binary(exe_path: Path) -> BinaryInspection:
         return BinaryInspection("MISMATCH", "Patch C preset table header mismatch")
 
     c0_vals = struct.unpack_from("<4f", cs[0], 0x0C)
-    c1_vals = struct.unpack_from("<4f", cs[1], 0x0C)
     c2_vals = struct.unpack_from("<4f", cs[2], 0x0C)
     c_stock = (
         cs[0][0x0C:0x1C] == STOCK_PATCH_C_01

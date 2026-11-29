@@ -126,9 +126,8 @@ python scripts/build_mod.py --all
 # 5. Build without AI upscaling (fast Lanczos fallback):
 python scripts/build_mod.py --textures --tank felice --no-ai
 
-# 6. Rebuild cache from scratch (removes stale 8K cache PNGs) with model/GPU selection:
-python scripts/build_mod.py --all --rebuild-cache
-python scripts/build_mod.py --all --rebuild-cache --am-model 4xNomos8kSC --anm-model 4x-Normal-RG0-BC1 --gpu-id 0
+# 6. Build with model/GPU selection (do NOT pass --rebuild-cache or delete cache_upscaled/):
+python scripts/build_mod.py --all --am-model 4xNomos8kSC --anm-model 4x-Normal-RG0-BC1 --gpu-id 0
 
 # 7. Build without copying to the game client mods directory:
 python scripts/build_mod.py --all --no-sync

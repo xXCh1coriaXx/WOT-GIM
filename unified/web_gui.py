@@ -6,6 +6,7 @@ Serves unified/gui_static/ and exposes REST + SSE endpoints on 127.0.0.1.
 """
 
 import argparse
+import functools
 import io
 import json
 import os
@@ -36,7 +37,6 @@ from wot_discovery import (  # noqa: E402
     detect_client_paths,
     list_installed_models,
     is_camo_entry,
-    make_map_spec,
     map_albedo_blocker,
     resolve_camo_specs,
     resolve_tank_textures,
@@ -317,6 +317,29 @@ def _built_texture_archive(tank: Dict[str, Any]) -> Optional[Path]:
     return _local_file(DEFAULT_OUT_DIR, tank.get("wotmod") or f"{key}_4k.wotmod", ".wotmod")
 
 
+def _encode_texture_png(image: Image.Image, thumbnail: bool = False) -> bytes:
+    buf = io.BytesIO()
+    if thumbnail:
+        image.thumbnail((112, 112), Image.Resampling.LANCZOS)
+    preview = image if image.mode == "RGB" else image.convert("RGB")
+    preview.save(buf, format="PNG", compress_level=1)
+    return buf.getvalue()
+
+
+@functools.lru_cache(maxsize=256)
+def _cached_thumbnail_png(archive: str, entry: str, mtime_ns: int) -> bytes:
+    del mtime_ns
+    with zipfile.ZipFile(archive) as zf, zf.open(entry) as dds, Image.open(dds) as image:
+        return _encode_texture_png(image, thumbnail=True)
+
+
+@functools.lru_cache(maxsize=256)
+def _cached_vehicle_icon_png(archive: str, entry: str, mtime_ns: int) -> bytes:
+    del mtime_ns
+    with zipfile.ZipFile(archive) as zf:
+        return zf.read(entry)
+
+
 def make_handler(config_path: str, job_mgr: JobManager):
     class UnifiedWebGUIHandler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
@@ -334,14 +357,22 @@ def make_handler(config_path: str, job_mgr: JobManager):
             body = json.dumps(data).encode("utf-8")
             self._send_bytes(code, "application/json; charset=utf-8", body)
 
-        def _send_bytes(self, code: int, content_type: str, data: bytes) -> None:
+        def _send_bytes(
+            self,
+            code: int,
+            content_type: str,
+            data: bytes,
+            cache_control: Optional[str] = None,
+        ) -> None:
             try:
                 self.send_response(code)
                 self.send_header("Content-Type", content_type)
                 self.send_header("Content-Length", str(len(data)))
                 if self.close_connection:
                     self.send_header("Connection", "close")
-                if content_type in ("image/png", "application/json; charset=utf-8"):
+                if cache_control is not None:
+                    self.send_header("Cache-Control", cache_control)
+                elif content_type in ("image/png", "application/json; charset=utf-8"):
                     self.send_header("Cache-Control", "no-store")
                 self.end_headers()
                 self.wfile.write(data)
@@ -366,13 +397,13 @@ def make_handler(config_path: str, job_mgr: JobManager):
                 raise ValueError("Expected a JSON object")
             return payload
 
-        def _send_texture_image(self, image: Image.Image, thumbnail: bool = False) -> None:
-            buf = io.BytesIO()
-            if thumbnail:
-                image.thumbnail((112, 112), Image.Resampling.LANCZOS)
-            preview = image if image.mode == "RGB" else image.convert("RGB")
-            preview.save(buf, format="PNG", compress_level=1)
-            self._send_bytes(200, "image/png", buf.getvalue())
+        def _send_texture_image(
+            self,
+            image: Image.Image,
+            thumbnail: bool = False,
+            cache_control: Optional[str] = None,
+        ) -> None:
+            self._send_bytes(200, "image/png", _encode_texture_png(image, thumbnail=thumbnail), cache_control=cache_control)
 
         def _serve_static(self, rel_path: str) -> None:
             clean = rel_path.lstrip("/")
@@ -593,8 +624,14 @@ def make_handler(config_path: str, job_mgr: JobManager):
                     return
 
                 try:
-                    with zipfile.ZipFile(archive) as zf, zf.open(entry) as dds, Image.open(dds) as image:
-                        self._send_texture_image(image, thumbnail=qs.get("thumb") == ["1"])
+                    thumb = qs.get("thumb") == ["1"]
+                    if thumb:
+                        mtime_ns = os.stat(archive).st_mtime_ns
+                        data = _cached_thumbnail_png(str(archive), entry, mtime_ns)
+                        self._send_bytes(200, "image/png", data, cache_control="private, max-age=300")
+                    else:
+                        with zipfile.ZipFile(archive) as zf, zf.open(entry) as dds, Image.open(dds) as image:
+                            self._send_texture_image(image, thumbnail=False)
                 except (FileNotFoundError, KeyError):
                     self._send_json(404, {"error": "Texture not found in archive"})
                 except (OSError, ValueError, NotImplementedError, zipfile.BadZipFile) as err:
@@ -608,8 +645,9 @@ def make_handler(config_path: str, job_mgr: JobManager):
                 if icon is not None:
                     archive, entry = icon
                     try:
-                        with zipfile.ZipFile(archive) as zf:
-                            self._send_bytes(200, "image/png", zf.read(entry))
+                        mtime_ns = os.stat(archive).st_mtime_ns
+                        data = _cached_vehicle_icon_png(str(archive), entry, mtime_ns)
+                        self._send_bytes(200, "image/png", data, cache_control="private, max-age=300")
                         return
                     except (OSError, zipfile.BadZipFile, KeyError):
                         pass

@@ -18,7 +18,6 @@ import shutil
 import argparse
 import tempfile
 import threading
-import subprocess
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple, Any

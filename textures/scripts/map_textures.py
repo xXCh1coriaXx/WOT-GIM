@@ -271,44 +271,53 @@ def build_map_selection(
     sources = {}
 
     def entries(work_dir):
-        for index, asset in enumerate(assets, 1):
-            _check_cancel(cancel_event)
-            package, entry = asset["package"], asset["entry"]
-            source_hashes = sources[entry] = {}
-            with ZipFile(package) as archive:
+        with ExitStack() as stack:
+            archives: dict[str, ZipFile] = {}
+
+            def get_archive(pkg_path: str) -> ZipFile:
+                archive = archives.get(pkg_path)
+                if archive is None:
+                    archive = stack.enter_context(ZipFile(pkg_path))
+                    archives[pkg_path] = archive
+                return archive
+
+            for index, asset in enumerate(assets, 1):
+                _check_cancel(cancel_event)
+                package, entry = asset["package"], asset["entry"]
+                source_hashes = sources[entry] = {}
+                get_archive(package)
                 original, info, upscaled, top = upscaled_top(
-                    {package: archive}, package, entry, game_dir, work_dir, f"{map_spec['key']}_{index}",
+                    archives, package, entry, game_dir, work_dir, f"{map_spec['key']}_{index}",
                     False, compute_mode, scale, mark_badges=mark_badges,
                     e_cores_only=e_cores_only, model=model,
                 )
-            source_hashes[entry] = sha256(original).hexdigest()
-            count = top["mips"]
-            width, height, fmt = top["width"], top["height"], info["fourcc"]
-            if asset["split"]:
-                low = asset["low"]
-                with ZipFile(low["package"]) as archive:
-                    vanilla_low = archive.read(low["entry"])
-                source_hashes[low["entry"]] = sha256(vanilla_low).hexdigest()
-                low_info = checked_dds(vanilla_low)
-                if (info["mips"] != 1 or fmt != low_info["fourcc"]
-                        or (info["width"], info["height"]) != (2 * low_info["width"], 2 * low_info["height"])):
-                    raise ValueError(f"Source mip layout changed for {entry}")
-                split = 128 + calc_dxt_mip_size(width, height, fmt)
-                high_data = build_dds_header(width, height, 1, fmt, is_hd=True) + upscaled[128:split]
-                low_data = (build_dds_header(width // 2, height // 2, low_info["mips"] + count, fmt)
-                            + upscaled[split:] + original[128:] + vanilla_low[128:])
-                checked_dds(high_data)
-                checked_dds(low_data)
-                yield f"res/{entry}", high_data
-                yield f"res/{low['entry']}", low_data
-            else:
-                data = (build_dds_header(width, height, info["mips"] + count, fmt)
-                        + upscaled[128:] + original[128:])
-                checked_dds(data)
-                yield f"res/{entry}", data
-            if progress_cb:
-                progress_cb({"phase": map_spec["key"], "current": index, "total": len(assets),
-                             "message": f"{Path(entry).stem} ({width}×{height})"})
+                source_hashes[entry] = sha256(original).hexdigest()
+                count = top["mips"]
+                width, height, fmt = top["width"], top["height"], info["fourcc"]
+                if asset["split"]:
+                    low = asset["low"]
+                    vanilla_low = get_archive(low["package"]).read(low["entry"])
+                    source_hashes[low["entry"]] = sha256(vanilla_low).hexdigest()
+                    low_info = checked_dds(vanilla_low)
+                    if (info["mips"] != 1 or fmt != low_info["fourcc"]
+                            or (info["width"], info["height"]) != (2 * low_info["width"], 2 * low_info["height"])):
+                        raise ValueError(f"Source mip layout changed for {entry}")
+                    split = 128 + calc_dxt_mip_size(width, height, fmt)
+                    high_data = build_dds_header(width, height, 1, fmt, is_hd=True) + upscaled[128:split]
+                    low_data = (build_dds_header(width // 2, height // 2, low_info["mips"] + count, fmt)
+                                + upscaled[split:] + original[128:] + vanilla_low[128:])
+                    checked_dds(high_data)
+                    checked_dds(low_data)
+                    yield f"res/{entry}", high_data
+                    yield f"res/{low['entry']}", low_data
+                else:
+                    data = (build_dds_header(width, height, info["mips"] + count, fmt)
+                            + upscaled[128:] + original[128:])
+                    checked_dds(data)
+                    yield f"res/{entry}", data
+                if progress_cb:
+                    progress_cb({"phase": map_spec["key"], "current": index, "total": len(assets),
+                                 "message": f"{Path(entry).stem} ({width}×{height})"})
         yield "meta.xml", _map_metadata(map_spec, scale, sources, mark_badges)
 
     with TemporaryDirectory(dir=output.parent) as work:

@@ -35,7 +35,6 @@ from wot_discovery import (  # noqa: E402
 import hw_compute  # noqa: E402
 from build_mod import (  # noqa: E402
     DEFAULT_CACHE_DIR,
-    DEFAULT_OUT_DIR,
     DEFAULT_TEXCONV,
 )
 from verify_mod import (  # noqa: E402

@@ -481,24 +481,24 @@ def scan_client_maps(game_dir: str) -> List[Dict[str, Any]]:
     """List base map packages installed in the client's res/packages directory."""
     packages = detect_client_paths(game_dir).get("packages", [])
     pkg_names = {Path(p).name.lower() for p in packages}
-    base_ids: List[str] = []
+    base_entries: List[tuple[str, str]] = []
     slug_counts: Dict[str, int] = {}
     for pkg in sorted(packages, key=lambda p: Path(p).name.lower()):
+        name = Path(pkg).name
         stem = Path(pkg).stem
         if stem.lower().endswith("_hd"):
             continue
-        match = _MAP_BASE_PKG.match(Path(pkg).name)
+        match = _MAP_BASE_PKG.match(name)
         if not match:
             continue
-        base_ids.append(stem)
         slug = match.group(2).lower()
+        base_entries.append((stem, slug))
         slug_counts[slug] = slug_counts.get(slug, 0) + 1
 
+    default_ids = {d["map_id"] for d in DEFAULT_MAP_SPECS}
     results: List[Dict[str, Any]] = []
-    for map_id in base_ids:
-        match = _MAP_BASE_PKG.match(f"{map_id}.pkg")
-        slug = match.group(2).lower() if match else map_id.lower()
-        key = map_id.lower() if slug_counts.get(slug, 0) > 1 and not any(d["map_id"] == map_id for d in DEFAULT_MAP_SPECS) else None
+    for map_id, slug in base_entries:
+        key = map_id.lower() if slug_counts.get(slug, 0) > 1 and map_id not in default_ids else None
         spec = make_map_spec(map_id, key=key)
         spec["has_hd"] = f"{map_id.lower()}_hd.pkg" in pkg_names
         results.append(spec)

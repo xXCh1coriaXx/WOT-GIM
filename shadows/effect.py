@@ -95,7 +95,7 @@ def replace_stages(effect: bytes, replacements: dict[int, bytes]) -> bytes:
     Replacement DXBC containers must already contain their own valid DXBC
     checksum; this function does not generate or validate that checksum.
     """
-    table, records = _parse(effect)
+    _, records = _parse(effect)
     if not isinstance(replacements, dict):
         raise TypeError('replacements must be a dictionary')
     for index, blob in replacements.items():
