@@ -321,7 +321,7 @@ def _check_unified_core(
 
             # engine_config.xml
             e_node = decode_packed_xml(zf.read("res/engine_config.xml"))
-            expected_mode = "AUTO" if frame_pacing else "OFF"
+            expected_mode = "OFF"
             actual_mode = e_node.find_value("renderer/StreamedTexturePrecache/Mode")
             if actual_mode != expected_mode:
                 return False, f"StreamedTexturePrecache/Mode={actual_mode!r}, expected {expected_mode!r}"

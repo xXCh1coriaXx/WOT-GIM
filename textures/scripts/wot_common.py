@@ -31,7 +31,7 @@ VRAM_PROFILES: Dict[str, Dict[str, int]] = {
         "nolimits": 8192,
         "loadrate": 120,
         "textures_tanks": 4096,
-        "textures_content": 2048,
+        "textures_content": 4096,
         "geometry_tanks": 512,
     },
     "midrange": {

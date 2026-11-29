@@ -67,9 +67,10 @@ class TestUnifiedCore(unittest.TestCase):
                 self.assertIn("res/scripts/item_defs/vehicles/common/trackSlip_effects.xml", names)
                 self.assertTrue(any(n.startswith("res/shaders/") for n in names))
 
-                # Verify unified texture_detail_levels.xml has BOTH TankPort's 5 no-split rules AND 4K tank rules
+                # Verify unified texture_detail_levels.xml has BOTH TankPort's 5 no-split rules AND 4K tank rules + map lodMode=0
                 tdl = wot_common.decode_packed_xml(zf.read("res/system/data/texture_detail_levels.xml"))
                 c_dir = next(c for c in tdl.children if c.name == "directory" and wot_common.bw_path_matches(c, "content"))
+                m_dir = next(c for c in tdl.children if c.name == "directory" and wot_common.bw_path_matches(c, "maps"))
                 v_dir = next(c for c in tdl.children if c.name == "directory" and wot_common.bw_path_matches(c, "vehicles"))
                 c_pats = {r.find_value("pattern") for r in c_dir.children if r.name == "rule"}
                 v_pats = {r.find_value("pattern") for r in v_dir.children if r.name == "rule"}
@@ -77,16 +78,20 @@ class TestUnifiedCore(unittest.TestCase):
                     self.assertIn(pat, c_pats)
                 for pat in (r".*_(POS|ROT)_VAT\.dds", r".*_(GRAD|RAMP)\.dds"):
                     self.assertIn(pat, v_pats)
+                c_catch = next(r for r in c_dir.children if r.name == "rule" and r.find_value("pattern") == ".*")
+                m_catch = next(r for r in m_dir.children if r.name == "rule" and r.find_value("pattern") == ".*")
+                self.assertEqual(c_catch.find_value("lodMode"), 0)
+                self.assertEqual(m_catch.find_value("lodMode"), 0)
 
                 # Verify engine_config.xml & streaming_config.xml
                 eng = wot_common.decode_packed_xml(zf.read("res/engine_config.xml"))
-                expected_precache = "AUTO" if cfg["shadows"].get("frame_pacing", False) else "OFF"
-                self.assertEqual(eng.find_value("renderer/StreamedTexturePrecache/Mode"), expected_precache)
+                self.assertEqual(eng.find_value("renderer/StreamedTexturePrecache/Mode"), "OFF")
                 self.assertEqual(eng.find_value("renderer/maxDetailDistance"), 150)
 
                 strm = wot_common.decode_packed_xml(zf.read("res/streaming_config.xml"))
                 self.assertIsNone(strm.find("minScale"))
                 self.assertEqual(strm.find_value("flatteningFactor"), 4)
+                self.assertEqual(strm.find_value("textures/content"), 4096)
 
     def test_apply_unified_cleanup_and_zero_vfs_collisions(self):
         with tempfile.TemporaryDirectory() as tmp:

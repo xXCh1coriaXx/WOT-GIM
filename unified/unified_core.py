@@ -225,6 +225,14 @@ def build_unified_core_wotmod(
         tank_node.children.append(_make_tdl_rule(r".*_T2DA\.dds$", allow_split=False, lod_mode=0))
         nation_node.children.append(tank_node)
 
+    for dir_name in ("content", "maps"):
+        target_dir = next((c for c in tdl_node.children if c.name == "directory" and bw_path_matches(c, dir_name)), None)
+        if target_dir is None:
+            continue
+        for rule in target_dir.children:
+            if rule.name == "rule" and rule.find_value("pattern") == ".*":
+                rule.set_value("lodMode", 0, TYPE_INT)
+
     entries["res/system/data/texture_detail_levels.xml"] = encode_packed_xml(tdl_node)
 
     _emit(progress_cb, "core", 3, 5, "Patching engine_config.xml & streaming_config.xml")
@@ -246,7 +254,7 @@ def build_unified_core_wotmod(
         for tier in ("MAX", "HIGH", "MEDIUM", "LOW", "MIN"):
             e_node.set_value(f"renderer/streaming/{tier}", 1, TYPE_INT)
 
-    e_node.set_value("renderer/StreamedTexturePrecache/Mode", "AUTO" if frame_pacing else "OFF", TYPE_STRING)
+    e_node.set_value("renderer/StreamedTexturePrecache/Mode", "OFF", TYPE_STRING)
     e_node.set_value("renderer/maxDetailDistance", 150, TYPE_INT)
 
     if cpu_io_tuning:
