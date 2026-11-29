@@ -449,7 +449,9 @@ class TestUnifiedWebGUI(unittest.TestCase):
                         manifest = map_textures.read_map_manifest(map_archive)
                         self.assertEqual(manifest["scale"], 4)
                         self.assertTrue(manifest["marked"])
-                        self.assertEqual(encoded_mips, [((512, 512), (0, 230, 118, 96)), ((256, 256), (255, 214, 0, 96))])
+                        self.assertEqual(encoded_mips[:3], [((512, 512), (0, 230, 118, 96)), ((256, 256), (255, 214, 0, 96)), ((128, 128), (255, 59, 48, 96))])
+                        self.assertEqual(encoded_mips[3][0], (64, 64))
+                        self.assertIn(encoded_mips[3][1], ((213, 0, 249, 96), (255, 255, 255, 96)))
                         self.assertEqual(set(manifest["sources"][map_hd]), {map_hd, map_color})
                         with zipfile.ZipFile(map_archive) as archive:
                             self.assertFalse(archive.comment)

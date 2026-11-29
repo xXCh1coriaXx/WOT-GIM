@@ -52,6 +52,13 @@ def checked_dds(data: bytes) -> dict:
     return info
 
 
+def _stock_mip_skip_bytes(width: int, height: int, fourcc: str, skip_count: int) -> int:
+    return sum(
+        calc_dxt_mip_size(max(1, width >> i), max(1, height >> i), fourcc)
+        for i in range(max(0, skip_count))
+    )
+
+
 def upscaled_top(
     packages,
     package,
@@ -68,6 +75,7 @@ def upscaled_top(
     model=MODEL,
     cache_dir=None,
     cancel_event: Optional[threading.Event] = None,
+    max_total_mips: Optional[int] = None,
 ):
     _check_cancel(cancel_event)
     source = packages[package].read(entry)
@@ -121,9 +129,11 @@ def upscaled_top(
     alpha = rgba.getchannel("A").resize(size, Image.Resampling.LANCZOS)
     target.putalpha(alpha)
     fourcc = info["fourcc"]
+    total_mips = max_total_mips if max_total_mips is not None else (info["mips"] + extra_mips)
     if mark_badges:
-        mips = [build_dds_header(*size, extra_mips, fourcc)]
-        for level in range(extra_mips):
+        encode_mips = max(extra_mips, min(4, total_mips))
+        mips = [build_dds_header(*size, encode_mips, fourcc)]
+        for level in range(encode_mips):
             dimensions = tuple(max(1, edge >> level) for edge in size)
             mip = _resize_rgba_unpremultiplied(target, dimensions)
             marked = stamp_mip_badges(mip, Path(entry).stem, level)
@@ -134,12 +144,13 @@ def upscaled_top(
             ))
         encoded = b"".join(mips)
     else:
+        encode_mips = extra_mips
         encoded = _texconv_encode(
             target, fourcc, str(extra_mips), DEFAULT_TEXCONV, work, tag,
             wrap=wrap, e_cores_only=e_cores_only, include_header=True,
         )
     result = checked_dds(encoded)
-    expected = (*size, extra_mips, fourcc)
+    expected = (*size, encode_mips, fourcc)
     if (result["width"], result["height"], result["mips"], result["fourcc"]) != expected:
         raise ValueError(f"Unexpected encoded top mip for {entry}: {result}")
     with Image.open(BytesIO(encoded)) as dds:
@@ -233,6 +244,7 @@ def validate_map_build(game_dir, map_spec: dict, archive_path, *, verify_members
                     packages[package] = stack.enter_context(ZipFile(package))
                 return packages[package].read(record["entry"])
 
+            marked = manifest.get("marked") is True
             problems = []
             for entry, saved in manifest["sources"].items():
                 asset = catalog.get(entry)
@@ -265,12 +277,19 @@ def validate_map_build(game_dir, map_spec: dict, archive_path, *, verify_members
                 if not verify_members:
                     continue
                 if low is None:
-                    _validate_map_dds(archive, entry, dimensions, high_info["mips"] + extra_mips, fourcc, high[128:])
+                    total_mips = high_info["mips"] + extra_mips
+                    skip_stock = max(0, min(4, total_mips) - extra_mips) if marked else 0
+                    expected_tail = high[128:][_stock_mip_skip_bytes(high_info["width"], high_info["height"], fourcc, skip_stock):]
+                    _validate_map_dds(archive, entry, dimensions, total_mips, fourcc, expected_tail)
                 else:
+                    low_info = checked_dds(low_data)
+                    total_mips = 1 + low_info["mips"] + extra_mips
+                    skip_stock = max(0, min(4, total_mips) - extra_mips) if marked else 0
+                    expected_tail = (high[128:] + low_data[128:])[_stock_mip_skip_bytes(high_info["width"], high_info["height"], fourcc, skip_stock):]
                     _validate_map_dds(archive, entry, dimensions, 1, fourcc, b"")
                     _validate_map_dds(
                         archive, low_entry, (dimensions[0] // 2, dimensions[1] // 2),
-                        checked_dds(low_data)["mips"] + extra_mips, fourcc, high[128:] + low_data[128:],
+                        low_info["mips"] + extra_mips, fourcc, expected_tail,
                     )
             if problems:
                 return False, "; ".join(problems)
@@ -322,38 +341,48 @@ def build_map_selection(
                     archives[pkg_path] = archive
                 return archive
 
+            extra_mips = scale.bit_length() - 1
             for index, asset in enumerate(assets, 1):
                 _check_cancel(cancel_event)
                 package, entry = asset["package"], asset["entry"]
                 source_hashes = sources[entry] = {}
                 get_archive(package)
-                original, info, upscaled, top = upscaled_top(
-                    archives, package, entry, game_dir, work_dir, f"{map_spec['key']}_{index}",
-                    False, compute_mode, scale, mark_badges=mark_badges,
-                    e_cores_only=e_cores_only, model=model, cancel_event=cancel_event,
-                )
-                source_hashes[entry] = sha256(original).hexdigest()
-                count = top["mips"]
-                width, height, fmt = top["width"], top["height"], info["fourcc"]
+                vanilla_low = b""
+                low_info = None
+                max_total_mips = None
                 if asset["split"]:
                     low = asset["low"]
                     vanilla_low = get_archive(low["package"]).read(low["entry"])
                     source_hashes[low["entry"]] = sha256(vanilla_low).hexdigest()
                     low_info = checked_dds(vanilla_low)
+                    max_total_mips = extra_mips + 1 + low_info["mips"]
+                original, info, upscaled, top = upscaled_top(
+                    archives, package, entry, game_dir, work_dir, f"{map_spec['key']}_{index}",
+                    False, compute_mode, scale, mark_badges=mark_badges,
+                    e_cores_only=e_cores_only, model=model, cancel_event=cancel_event,
+                    max_total_mips=max_total_mips,
+                )
+                source_hashes[entry] = sha256(original).hexdigest()
+                count = top["mips"]
+                width, height, fmt = top["width"], top["height"], info["fourcc"]
+                skip_stock = max(0, count - extra_mips)
+                skip_bytes = _stock_mip_skip_bytes(info["width"], info["height"], fmt, skip_stock)
+                if asset["split"]:
+                    assert low_info is not None
                     if (info["mips"] != 1 or fmt != low_info["fourcc"]
                             or (info["width"], info["height"]) != (2 * low_info["width"], 2 * low_info["height"])):
                         raise ValueError(f"Source mip layout changed for {entry}")
-                    split = 128 + calc_dxt_mip_size(width, height, fmt)
-                    high_data = build_dds_header(width, height, 1, fmt, is_hd=True) + upscaled[128:split]
-                    low_data = (build_dds_header(width // 2, height // 2, low_info["mips"] + count, fmt)
-                                + upscaled[split:] + original[128:] + vanilla_low[128:])
+                    all_payload = upscaled[128:] + (original[128:] + vanilla_low[128:])[skip_bytes:]
+                    mip0_size = calc_dxt_mip_size(width, height, fmt)
+                    high_data = build_dds_header(width, height, 1, fmt, is_hd=True) + all_payload[:mip0_size]
+                    low_data = build_dds_header(width // 2, height // 2, low_info["mips"] + extra_mips, fmt) + all_payload[mip0_size:]
                     checked_dds(high_data)
                     checked_dds(low_data)
                     yield f"res/{entry}", high_data
                     yield f"res/{low['entry']}", low_data
                 else:
-                    data = (build_dds_header(width, height, info["mips"] + count, fmt)
-                            + upscaled[128:] + original[128:])
+                    data = (build_dds_header(width, height, info["mips"] + extra_mips, fmt)
+                            + upscaled[128:] + original[128:][skip_bytes:])
                     checked_dds(data)
                     yield f"res/{entry}", data
                 if progress_cb:
