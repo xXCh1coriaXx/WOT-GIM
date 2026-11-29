@@ -147,8 +147,8 @@
     $("btnCancelJob").hidden = !running;
     $("progressWrap").hidden = !running;
     updateCamoControls();
-    updateKareliaControls();
-    updateTundraSummary();
+    updateMapControls();
+    if ($("btnAddMap")) $("btnAddMap").disabled = running || !$("addMapSelect")?.value;
     $("sseDot").className = running ? "status-dot running" : "status-dot connected";
     if (!running) {
       $("activityStatusText").textContent = "Idle";
