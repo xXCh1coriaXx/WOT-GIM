@@ -106,6 +106,7 @@ def _map_package_summary(map_cfg: Dict[str, Any], status: Dict[str, Any]) -> Dic
         "wotmod": map_cfg["wotmod"],
         "selected_count": len(selection),
         "scale": scale,
+        "mark_badges": bool(map_cfg.get("mark_badges", False)),
         "size": None,
     }
     try:
@@ -884,6 +885,7 @@ def make_handler(config_path: str, job_mgr: JobManager):
                             "name": spec["name"],
                             "wotmod": spec["wotmod"],
                             "scale": 2,
+                            "mark_badges": False,
                             "textures": [],
                         }
                         maps_list.append(existing)
@@ -892,6 +894,25 @@ def make_handler(config_path: str, job_mgr: JobManager):
                         cfg.pop("karelia_scale", None)
                         save_config(cfg, config_path)
                     self._send_json(200, {"map": existing, "maps": maps_list})
+                except (ValueError, OSError) as err:
+                    self._send_json(400, {"error": str(err)})
+                return
+
+            if path == "/api/maps/options":
+                try:
+                    map_key = str(payload.get("map", "")).strip()
+                    cfg = ensure_unified_config(config_path)
+                    maps_list = get_configured_maps(cfg)
+                    map_cfg = next((m for m in maps_list if m["key"] == map_key), None)
+                    if map_cfg is None:
+                        raise ValueError(f"Unknown map: {map_key}")
+                    if "mark_badges" in payload:
+                        map_cfg["mark_badges"] = bool(payload["mark_badges"])
+                    cfg["maps"] = maps_list
+                    cfg.pop("karelia_textures", None)
+                    cfg.pop("karelia_scale", None)
+                    save_config(cfg, config_path)
+                    self._send_json(200, {"map": map_key, "mark_badges": map_cfg["mark_badges"]})
                 except (ValueError, OSError) as err:
                     self._send_json(400, {"error": str(err)})
                 return
@@ -1036,8 +1057,9 @@ def make_handler(config_path: str, job_mgr: JobManager):
 
             if path == "/api/actions/build":
                 target = str(payload.get("target", "all"))
-                mark = bool(payload.get("mark", False))
+                explicit_mark = payload.get("mark")
                 cfg = ensure_unified_config(config_path)
+                default_mark = bool(cfg.get("mark_badges", False))
                 camo_paths = selected_camo_paths(cfg)
                 if target == "camos" and not camo_paths:
                     self._send_json(400, {"error": "Select at least one camouflage texture first"})
@@ -1064,11 +1086,14 @@ def make_handler(config_path: str, job_mgr: JobManager):
                 use_npu = bool(cfg.get("use_npu", True))
                 compute_mode = str(cfg.get("compute_mode", "gpu+npu"))
                 map_compute_mode = compute_mode if use_npu else "gpu"
+                tank_badge_map = {t.get("key"): bool(t.get("mark_badges", default_mark)) for t in cfg.get("tanks", []) if t.get("key")}
+                map_mark = bool(explicit_mark) if explicit_mark is not None else bool(map_cfg.get("mark_badges", False)) if map_cfg else False
 
                 def _build_single_tank(t_key: str, spec: Dict[str, Any], progress_cb, cancel_event):
+                    tank_mark = bool(explicit_mark) if explicit_mark is not None else tank_badge_map.get(t_key, default_mark)
                     t_out = build_texture_wotmod(
                         tank_key=t_key, game_dir=game_dir, out_dir=DEFAULT_OUT_DIR,
-                        use_ai=True, mark_badges=mark, rebuild_cache=False,
+                        use_ai=True, mark_badges=tank_mark, rebuild_cache=False,
                         am_model=am_model, gpu_id=gpu_id,
                         tank_spec=spec, progress_cb=progress_cb, cancel_event=cancel_event,
                         e_cores_only=e_cores_only, use_npu=use_npu, compute_mode=compute_mode,
@@ -1096,7 +1121,7 @@ def make_handler(config_path: str, job_mgr: JobManager):
                     if map_cfg and map_specs:
                         build_map_selection(
                             game_dir, map_cfg, map_specs, map_scale, progress_cb, cancel_event,
-                            output_path=_map_archive(map_cfg), mark_badges=mark,
+                            output_path=_map_archive(map_cfg), mark_badges=map_mark,
                             compute_mode=map_compute_mode, e_cores_only=e_cores_only, model=am_model,
                         )
                         return

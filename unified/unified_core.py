@@ -365,6 +365,7 @@ def get_configured_maps(config: Dict[str, Any]) -> List[Dict[str, Any]]:
                 **spec,
                 "wotmod": str(entry.get("wotmod") or spec["wotmod"]),
                 "scale": scale if type(scale) is int and scale in (2, 4) else 2,
+                "mark_badges": bool(entry.get("mark_badges", False)),
                 "textures": sorted({t for t in textures if isinstance(t, str)}) if isinstance(textures, list) else [],
             })
         if items:
@@ -378,11 +379,12 @@ def get_configured_maps(config: Dict[str, Any]) -> List[Dict[str, Any]]:
             migrated.append({
                 **base,
                 "scale": karelia_scale,
+                "mark_badges": bool(config.get("mark_badges", False)),
                 "textures": sorted({t for t in karelia_textures if isinstance(t, str)})
                 if isinstance(karelia_textures, list) else [],
             })
         else:
-            migrated.append({**base, "scale": 2, "textures": []})
+            migrated.append({**base, "scale": 2, "mark_badges": False, "textures": []})
     return migrated
 
 
@@ -706,6 +708,7 @@ def apply_unified(
     compute_mode = str(config.get("compute_mode", "gpu+npu"))
     built: List[str] = [CORE_WOTMOD]
 
+    tank_badge_map = {t.get("key"): bool(t.get("mark_badges", mark_badges)) for t in config.get("tanks", []) if t.get("key")}
     for t_key, spec in active_specs.items():
         w_name = spec["wotmod"]
         w_path = os.path.join(out_dir, w_name)
@@ -717,7 +720,7 @@ def apply_unified(
                 game_dir=game_dir,
                 out_dir=out_dir,
                 use_ai=True,
-                mark_badges=mark_badges,
+                mark_badges=tank_badge_map.get(t_key, mark_badges),
                 rebuild_cache=False,
                 am_model=am_model,
                 gpu_id=gpu_id,

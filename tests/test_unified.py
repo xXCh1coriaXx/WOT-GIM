@@ -487,6 +487,16 @@ class TestUnifiedWebGUI(unittest.TestCase):
                             added_map = json.load(response)["map"]
                         self.assertEqual(added_map["key"], "malinovka")
                         request = urllib.request.Request(
+                            f"{base}/api/maps/options",
+                            data=b'{"map":"malinovka","mark_badges":true}',
+                            method="POST",
+                        )
+                        with urllib.request.urlopen(request, timeout=10) as response:
+                            self.assertTrue(json.load(response)["mark_badges"])
+                        with urllib.request.urlopen(f"{base}/api/status", timeout=10) as response:
+                            mal_pkg = next(m for m in json.load(response)["maps"] if m["key"] == "malinovka")
+                        self.assertTrue(mal_pkg["mark_badges"])
+                        request = urllib.request.Request(
                             f"{base}/api/maps/remove",
                             data=b'{"map":"malinovka"}',
                             method="POST",

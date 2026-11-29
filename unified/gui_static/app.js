@@ -372,6 +372,10 @@
                   <input type="checkbox" class="chk-tank-chassis" ${t.include_chassis ? "checked" : ""} />
                   <span>Include Chassis</span>
                 </label>
+                <label class="toggle-row">
+                  <input type="checkbox" class="chk-tank-badges" ${t.mark_badges ? "checked" : ""} />
+                  <span>MIP Badges</span>
+                </label>
               </div>
 
               <div class="card-actions">
@@ -1054,6 +1058,10 @@
             </div>
           </div>
           <div class="card-actions">
+            <label class="toggle-row">
+              <input type="checkbox" class="chk-map-badges" data-map-badges="${escapeHtml(pkg.key)}" ${pkg.mark_badges ? "checked" : ""} ${mapState.saving ? "disabled" : ""} />
+              <span>MIP Badges</span>
+            </label>
             <button class="btn btn-secondary btn-sm" data-browse-map="${escapeHtml(pkg.key)}">Browse ${escapeHtml(pkg.name)}</button>
             <button class="btn btn-secondary btn-sm" data-build-map="${escapeHtml(pkg.key)}" ${buildBlocked ? "disabled" : ""}>Build Selected</button>
             <button class="btn btn-primary btn-sm" data-install-map="${escapeHtml(pkg.key)}" ${busy || !pkg.built || pkg.rebuild || conflict || installed ? "disabled" : ""}>Install</button>
@@ -1243,6 +1251,7 @@
         tier: tier ? Number(tier) : undefined,
         enabled: true,
         include_chassis: false,
+        mark_badges: false,
         include_skins_chassis: [],
       },
     ];
@@ -1281,7 +1290,6 @@
       $("cfgUseNpu").checked = cfg.use_npu !== false;
       $("cfgComputeMode").value = cfg.compute_mode || "gpu+npu";
       $("cfgIncludeCamos").checked = cfg.include_camos !== false;
-      $("cfgMarkBadges").checked = Boolean(cfg.mark_badges);
 
       const models = new Set(state.availableModels);
       if (cfg.am_model) models.add(cfg.am_model);
@@ -1552,7 +1560,7 @@
     $("btnPatchSync").addEventListener("click", () => triggerAction("/api/actions/patch-sync", {}, "Patch Sync"));
     $("btnRebuildCore").addEventListener("click", () => triggerAction("/api/actions/apply-core", {}, "Rebuilding Core"));
     $("btnBuildAll").addEventListener("click", () =>
-      triggerAction("/api/actions/build", { target: "all", mark: Boolean(state.config?.mark_badges) }, "Building All")
+      triggerAction("/api/actions/build", { target: "all" }, "Building All")
     );
     $("btnVerifyAll").addEventListener("click", () => triggerAction("/api/actions/verify", {}, "Verifying"));
     $("btnShutdown").addEventListener("click", async () => {
@@ -1575,7 +1583,7 @@
       if (e.target.closest(".btn-inspect")) {
         openInspector(tank);
       } else if (e.target.closest(".btn-build-single")) {
-        triggerAction("/api/actions/build", { target: tank.key, mark: Boolean(state.config.mark_badges) }, `Building ${tank.display_name || tank.key}`);
+        triggerAction("/api/actions/build", { target: tank.key, mark: Boolean(tank.mark_badges) }, `Building ${tank.display_name || tank.key}`);
       } else if (e.target.closest(".btn-remove-tank")) {
         const nextTanks = state.config.tanks.filter((t) => t.key !== key);
         await saveConfigPatch({ ...state.config, tanks: nextTanks });
@@ -1593,6 +1601,7 @@
         if (t.key !== key) return t;
         if (e.target.classList.contains("chk-tank-enabled")) return { ...t, enabled: e.target.checked };
         if (e.target.classList.contains("chk-tank-chassis")) return { ...t, include_chassis: e.target.checked };
+        if (e.target.classList.contains("chk-tank-badges")) return { ...t, mark_badges: e.target.checked };
         return t;
       });
       await saveConfigPatch({ ...state.config, tanks: nextTanks });
@@ -1690,7 +1699,7 @@
     const buildMap = (key) => {
       const pkg = (state.status?.maps || []).find((m) => m.key === key);
       return triggerAction("/api/actions/build",
-        { target: `map:${key}`, mark: Boolean(state.config?.mark_badges) },
+        { target: `map:${key}`, mark: Boolean(pkg?.mark_badges) },
         `Building ${pkg?.name || key} Albedo`);
     };
     const installMap = (key) => {
@@ -1743,6 +1752,25 @@
         } catch (err) {
           toast(`Could not remove map: ${err.message}`, "err");
         }
+      }
+    });
+
+    $("mapCardsContainer").addEventListener("change", async (event) => {
+      const toggle = event.target.closest(".chk-map-badges");
+      if (!toggle) return;
+      const key = toggle.dataset.mapBadges;
+      const pkg = (state.status?.maps || []).find((m) => m.key === key);
+      const checked = toggle.checked;
+      if (pkg) pkg.mark_badges = checked;
+      try {
+        await apiFetch("/api/maps/options", {
+          method: "POST",
+          body: JSON.stringify({ map: key, mark_badges: checked }),
+        });
+      } catch (err) {
+        if (pkg) pkg.mark_badges = !checked;
+        toggle.checked = !checked;
+        toast(`Could not update map option: ${err.message}`, "err");
       }
     });
 
@@ -1819,7 +1847,6 @@
           use_npu: $("cfgUseNpu").checked,
           compute_mode: $("cfgComputeMode").value,
           include_camos: $("cfgIncludeCamos").checked,
-          mark_badges: $("cfgMarkBadges").checked,
         });
         $("settingsSaveMsg").textContent = "Saved";
         setTimeout(() => ($("settingsSaveMsg").textContent = ""), 2500);
