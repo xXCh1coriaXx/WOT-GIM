@@ -345,6 +345,14 @@ def tank_archive_is_albedo_only(path: str) -> bool:
         return False
 
 
+def archive_has_mip_badges(path: str) -> bool:
+    try:
+        with zipfile.ZipFile(path, "r") as zf:
+            return "[MIP badges]" in zf.read("meta.xml").decode("utf-8", errors="ignore")
+    except (OSError, KeyError, zipfile.BadZipFile):
+        return False
+
+
 
 def get_configured_maps(config: Dict[str, Any]) -> List[Dict[str, Any]]:
     """Return normalized map specs from config, migrating legacy karelia_* keys if needed."""
@@ -711,7 +719,8 @@ def apply_unified(
     for t_key, spec in active_specs.items():
         w_name = spec["wotmod"]
         w_path = os.path.join(out_dir, w_name)
-        ready = tank_archive_is_albedo_only(w_path)
+        want_tank_badges = tank_badge_map.get(t_key, False)
+        ready = tank_archive_is_albedo_only(w_path) and archive_has_mip_badges(w_path) == want_tank_badges
         if not ready and build_missing_textures:
             print(f"[SYNC] Building albedo-only {w_name}...")
             build_texture_wotmod(
@@ -719,7 +728,7 @@ def apply_unified(
                 game_dir=game_dir,
                 out_dir=out_dir,
                 use_ai=True,
-                mark_badges=tank_badge_map.get(t_key, False),
+                mark_badges=want_tank_badges,
                 rebuild_cache=False,
                 am_model=am_model,
                 gpu_id=gpu_id,
@@ -739,7 +748,8 @@ def apply_unified(
 
     if include_camos:
         c_path = os.path.join(out_dir, CAMOS_WOTMOD)
-        camos_ready = camo_archive_matches(c_path, camo_specs)
+        want_camo_badges = bool(config.get("camo_mark_badges", False))
+        camos_ready = camo_archive_matches(c_path, camo_specs) and archive_has_mip_badges(c_path) == want_camo_badges
         if not camos_ready and build_missing_textures:
             print(f"[SYNC] Building {CAMOS_WOTMOD} for the selected textures...")
             build_camos_wotmod(
@@ -755,6 +765,7 @@ def apply_unified(
                 use_npu=use_npu,
                 compute_mode=compute_mode,
                 camo_specs=camo_specs,
+                mark_badges=want_camo_badges,
             )
             built.append(CAMOS_WOTMOD)
             camos_ready = True

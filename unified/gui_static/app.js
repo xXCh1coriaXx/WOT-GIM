@@ -215,6 +215,12 @@
         badge.className = `pill-badge ${info.cls}`;
       }
     }
+    const corePill = $("coreSyncPill");
+    const activeCore = corePill && targetBadgeState("core");
+    if (corePill && activeCore) {
+      corePill.textContent = activeCore.text;
+      corePill.className = `pill-badge ${activeCore.cls}`;
+    }
     const camosBadge = $("camosSummaryBadge");
     if (camosBadge) {
       const activeCamos = targetBadgeState("camos");
@@ -236,10 +242,10 @@
   function setJobRunning(running) {
     state.jobRunning = running;
     if (!running) state.activeBuild = null;
-    $("btnPatchSync").disabled = running;
-    $("btnRebuildCore").disabled = running;
-    $("btnBuildAll").disabled = running;
+    $("btnApplySync").disabled = running;
+    $("btnRebuildAll").disabled = running;
     $("btnVerifyAll").disabled = running;
+    $("btnRebuildCore").disabled = !canQueueTarget("core");
     $("btnSaveApplyCore").disabled = running;
     $("btnRestoreStock").disabled = running;
     $("btnCancelJob").hidden = !running;
@@ -279,7 +285,11 @@
 
     $("coreSizePill").textContent = exists ? formatBytes(core.size) : "Not built";
     const syncPill = $("coreSyncPill");
-    if (exists && synced) {
+    const activeCore = targetBadgeState("core");
+    if (activeCore) {
+      syncPill.textContent = activeCore.text;
+      syncPill.className = `pill-badge ${activeCore.cls}`;
+    } else if (exists && synced) {
       syncPill.textContent = "Synced";
       syncPill.className = "pill-badge pill-green";
     } else if (exists) {
@@ -289,6 +299,7 @@
       syncPill.textContent = "Missing";
       syncPill.className = "pill-badge pill-red";
     }
+    if ($("btnRebuildCore")) $("btnRebuildCore").disabled = !canQueueTarget("core");
 
     const features = [
       { label: `VRAM: ${cfg.profile || "enthusiast"}`, on: (cfg.profile || "enthusiast") !== "stock" },
@@ -396,7 +407,11 @@
     const camosSt = state.status?.camos || {};
     const camosExists = camosSt.built;
     const selectedCamos = camosSt.selected_count;
-    const rebuildCamos = selectedCamos > 0 && camosExists && !camosSt.selection_matches;
+    const rebuildCamos = selectedCamos > 0 && camosExists && (
+      Boolean(camosSt.rebuild) ||
+      !camosSt.selection_matches ||
+      (camosSt.marked != null && Boolean(camosSt.marked) !== Boolean(cfg.camo_mark_badges))
+    );
     const activeCamos = targetBadgeState("camos");
     const camosLabel = activeCamos ? activeCamos.text
       : selectedCamos == null ? "Checking…"
@@ -414,7 +429,7 @@
           </div>
           <div class="card-meta">
             ${selectedCamos == null ? "" : `<span>${selectedCamos} selected</span>`}
-            ${camosExists ? `<code>camos_4k.wotmod</code><span>${formatBytes(camosSt.size)}</span>` : ""}
+            ${camosExists ? `<code>camos_4k.wotmod</code><span>${formatBytes(camosSt.size)}${camosSt.marked ? " · MIP badges" : ""}</span>` : ""}
           </div>
         </div>
         <div class="card-actions">
@@ -422,8 +437,12 @@
             <input type="checkbox" id="chkCamosEnabled" ${cfg.include_camos !== false ? "checked" : ""} />
             <span>Include in build and sync</span>
           </label>
+          <label class="toggle-row" title="Blend resolution &amp; MIP level stencils into each camo's colors">
+            <input type="checkbox" id="chkCamosBadges" ${cfg.camo_mark_badges ? "checked" : ""} />
+            <span>MIP Badges</span>
+          </label>
           <button class="btn btn-secondary btn-sm" id="btnInspectCamos">Browse Camouflages</button>
-          <button class="btn btn-primary btn-sm" id="btnBuildCamos" ${selectedCamos === 0 ? "disabled" : ""}>Build Selected</button>
+          <button class="btn btn-primary btn-sm" id="btnBuildCamos" ${selectedCamos === 0 ? "disabled" : ""}>${rebuildCamos ? "Rebuild" : "Build Selected"}</button>
         </div>
       </article>
     `;
@@ -1562,11 +1581,11 @@
       event.target.replaceWith(fallback);
     }, true);
 
-    // Header Actions
-    $("btnPatchSync").addEventListener("click", () => triggerAction("/api/actions/patch-sync", {}, "Patch Sync"));
-    $("btnRebuildCore").addEventListener("click", () => triggerAction("/api/actions/apply-core", {}, "Rebuilding Core"));
-    $("btnBuildAll").addEventListener("click", () =>
-      triggerAction("/api/actions/build", { target: "all" }, "Building All")
+    // Header & Core Actions
+    $("btnApplySync").addEventListener("click", () => triggerAction("/api/actions/apply-core", {}, "Apply & Sync"));
+    $("btnRebuildCore").addEventListener("click", () => triggerAction("/api/actions/build", { target: "core" }, "Rebuilding Core"));
+    $("btnRebuildAll").addEventListener("click", () =>
+      triggerAction("/api/actions/build", { target: "all" }, "Rebuilding All")
     );
     $("btnVerifyAll").addEventListener("click", () => triggerAction("/api/actions/verify", {}, "Verifying"));
     $("btnShutdown").addEventListener("click", async () => {
@@ -1620,7 +1639,7 @@
         state.catalogView = "camos";
         document.querySelector('[data-tab="catalog"]').click();
       } else if (e.target.closest("#btnBuildCamos")) {
-        triggerAction("/api/actions/build", { target: "camos" }, "Building Selected Camouflages");
+        triggerAction("/api/actions/build", { target: "camos", mark: Boolean(state.config?.camo_mark_badges) }, "Building Selected Camouflages");
       }
     });
 
@@ -1629,6 +1648,9 @@
         await saveConfigPatch({ ...state.config, include_camos: e.target.checked });
         renderMyTanks();
         renderSettingsAndGit();
+      } else if (e.target.id === "chkCamosBadges" && state.config) {
+        await saveConfigPatch({ ...state.config, camo_mark_badges: e.target.checked });
+        renderMyTanks();
       }
     });
 

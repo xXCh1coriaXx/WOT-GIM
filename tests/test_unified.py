@@ -17,6 +17,7 @@ from unittest import mock
 from pathlib import Path
 from urllib.parse import urlencode
 
+import numpy as np
 from PIL import Image
 
 REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
@@ -27,6 +28,7 @@ for _p in (TEXTURES_SCRIPTS, SHADOWS_DIR, UNIFIED_DIR):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
+import build_mod  # noqa: E402
 import map_textures  # noqa: E402
 import wot_common  # noqa: E402
 import unified_core  # noqa: E402
@@ -760,6 +762,99 @@ class TestUnifiedWebGUI(unittest.TestCase):
                 srv.shutdown()
                 srv.server_close()
                 t.join(timeout=2)
+
+    def test_stamp_camo_mip_badges_blends_rgb_and_mask(self):
+        # CAMO_RGB: olive-tan palette with non-trivial alpha; alpha must be preserved 100%, no neon (0,230,118) blast
+        rgb_arr = np.zeros((256, 256, 4), dtype=np.uint8)
+        rgb_arr[:, :, :3] = (92, 108, 72)
+        rgb_arr[:, :, 3] = 180
+        rgb_im = Image.fromarray(rgb_arr, "RGBA")
+        m0 = build_mod.stamp_camo_mip_badges(rgb_im, "CAMO_RGB", 0)
+        m1 = build_mod.stamp_camo_mip_badges(rgb_im.resize((128, 128)), "CAMO_RGB", 1)
+        m0_arr = np.asarray(m0)
+        m1_arr = np.asarray(m1)
+        self.assertTrue(np.array_equal(m0_arr[:, :, 3], rgb_arr[:, :, 3]))
+        self.assertFalse(np.array_equal(m0_arr[:, :, :3], rgb_arr[:, :, :3]))
+        self.assertNotEqual(m0.size, m1.size)
+        # Ensure no unblended neon green (0, 230, 118) pixel exists
+        neon = np.all(m0_arr[:, :, :3] == np.array([0, 230, 118], dtype=np.uint8), axis=-1)
+        self.assertFalse(np.any(neon))
+
+        # CAMO_MASK: R & G active, B=0 inactive, A=255 inactive -> inactive channels must remain untouched
+        mask_arr = np.zeros((256, 256, 4), dtype=np.uint8)
+        mask_arr[:, :128, 0] = 200
+        mask_arr[:, 128:, 1] = 190
+        mask_arr[:, :, 3] = 255
+        mask_im = Image.fromarray(mask_arr, "RGBA")
+        marked_mask = build_mod.stamp_camo_mip_badges(mask_im, "CAMO_MASK", 0)
+        mm_arr = np.asarray(marked_mask)
+        self.assertTrue(np.array_equal(mm_arr[:, :, 2], mask_arr[:, :, 2]))
+        self.assertTrue(np.array_equal(mm_arr[:, :, 3], mask_arr[:, :, 3]))
+        self.assertFalse(np.array_equal(mm_arr[:, :, :2], mask_arr[:, :, :2]))
+
+    def test_camo_mip_badges_metadata_and_status_rebuild_flag(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            game_dir = root / "wot"
+            mods_dir = game_dir / "mods" / "2.4.2.0"
+            out_dir = root / "MOD"
+            cache_dir = root / "cache"
+            mods_dir.mkdir(parents=True)
+            out_dir.mkdir(parents=True)
+            cache_dir.mkdir(parents=True)
+            (game_dir / "version.xml").write_text("<version.xml><version>v.2.4.2.0 #1</version></version.xml>", encoding="utf-8")
+
+            camo_entry = "vehicles/russian/Camouflage/test_camo.dds"
+            spec = wot_discovery.CamoTexture(
+                entry=camo_entry,
+                source=camo_entry,
+                package=str(root / "vehicles_level_01.pkg"),
+                name="test_camo",
+                aliases=("test_camo",),
+                nation="russian",
+                width=64,
+                height=64,
+                target_width=64,
+                target_height=64,
+                encoding="DXT5",
+                texture_type="CAMO_RGB",
+                split=False,
+                cache_key="test_camo",
+            )
+            fake_img = Image.new("RGBA", (64, 64), (100, 120, 80, 255))
+
+            def _fake_texconv(im, fourcc, mips_arg, *_args, **_kwargs):
+                w, h = im.size
+                cnt = (int(w.bit_length()) if mips_arg == "0" else 1)
+                hdr = wot_common.build_dds_header(w, h, cnt, "DXT5")
+                payload_size = sum(wot_common.calc_dxt_mip_size(max(1, w >> i), max(1, h >> i), "DXT5") for i in range(cnt))
+                return hdr + (b"\x00" * payload_size)
+
+            with mock.patch.object(build_mod, "get_camo_rgba", return_value=fake_img), \
+                 mock.patch.object(build_mod, "_texconv_encode", side_effect=_fake_texconv):
+                c_out = build_mod.build_camos_wotmod(
+                    game_dir=str(game_dir),
+                    out_dir=str(out_dir),
+                    cache_dir=str(cache_dir),
+                    camo_specs=[spec],
+                    mark_badges=True,
+                )
+
+            self.assertTrue(unified_core.archive_has_mip_badges(c_out))
+            cfg = {
+                "game_dir": str(game_dir),
+                "profile": "enthusiast",
+                "include_camos": True,
+                "camo_mark_badges": False,
+                "camo_textures": [camo_entry],
+                "tanks": [],
+                "maps": [],
+            }
+            with mock.patch.object(verify_unified, "camo_archive_matches", return_value=True):
+                st = verify_unified.get_unified_status(str(game_dir), str(out_dir), cfg, prefs_path=str(root / "prefs.xml"), cache_dir=str(cache_dir))
+            self.assertTrue(st["camos"]["marked"])
+            self.assertTrue(st["camos"]["rebuild"])
+            self.assertFalse(st["camos"]["synced"])
 
 
 if __name__ == "__main__":

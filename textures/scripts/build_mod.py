@@ -140,6 +140,13 @@ DEFAULT_AM_MARKER_REGIONS: List[Tuple[float, float, float, float]] = [
     (0.52, 0.76, 0.78, 0.84),
 ]
 
+CAMO_MARKER_REGIONS: List[Tuple[float, float, float, float]] = [
+    (0.06, 0.10, 0.34, 0.18),
+    (0.56, 0.34, 0.84, 0.42),
+    (0.14, 0.60, 0.42, 0.68),
+    (0.62, 0.82, 0.90, 0.90),
+]
+
 MIP_BADGE_STYLES = {
     0: {"bg": (0, 230, 118, 255), "fg": (0, 0, 0, 255), "border": (0, 0, 0, 255)},
     1: {"bg": (255, 214, 0, 255), "fg": (0, 0, 0, 255), "border": (0, 0, 0, 255)},
@@ -363,9 +370,11 @@ def stamp_mip_badges(im: Image.Image, tex_name: str, mip_level: int, *, label: s
     for x0n, y0n, x1n, y1n in regions:
         x0 = max(0, min(w - 1, int(round(x0n * w))))
         y0 = max(0, min(h - 1, int(round(y0n * h))))
-        x1 = max(x0 + 4, min(w, int(round(x1n * w))))
-        y1 = max(y0 + 4, min(h, int(round(y1n * h))))
+        x1 = min(w, max(x0 + 4, int(round(x1n * w))))
+        y1 = min(h, max(y0 + 4, int(round(y1n * h))))
         bw, bh = x1 - x0, y1 - y0
+        if bw < 4 or bh < 4:
+            continue
         border_w = max(2, min(bw, bh) // 16)
 
         draw.rectangle([x0, y0, x1 - 1, y1 - 1], fill=style["bg"], outline=style["border"], width=border_w)
@@ -385,6 +394,100 @@ def stamp_mip_badges(im: Image.Image, tex_name: str, mip_level: int, *, label: s
         draw.text((tx, ty), tag, fill=style["fg"], font=font)
 
     return out
+
+
+def stamp_camo_mip_badges(im: Image.Image, tex_type: str, mip_level: int) -> Image.Image:
+    """Blends camo-harmonized stencil MIP badges into CAMO_RGB or CAMO_MASK textures."""
+    if mip_level not in MIP_BADGE_STYLES:
+        return im
+
+    arr = np.array(im.convert("RGBA"), dtype=np.float32, copy=True)
+    h, w = arr.shape[:2]
+    tag = _compute_mip_badge_tag((w, h), mip_level)
+
+    active: List[int] = []
+    if tex_type == "CAMO_MASK":
+        active = [c for c in range(4) if float(arr[:, :, c].max() - arr[:, :, c].min()) > 1.0]
+        if len(active) < 2:
+            active = [0, 1, 2]
+
+    for x0n, y0n, x1n, y1n in CAMO_MARKER_REGIONS:
+        x0 = max(0, min(w - 1, int(round(x0n * w))))
+        y0 = max(0, min(h - 1, int(round(y0n * h))))
+        x1 = min(w, max(x0 + 4, int(round(x1n * w))))
+        y1 = min(h, max(y0 + 4, int(round(y1n * h))))
+        bw, bh = x1 - x0, y1 - y0
+        if bw < 4 or bh < 4:
+            continue
+        border_w = max(1, min(bw, bh) // 18)
+
+        box_im = Image.new("L", (bw, bh), 0)
+        ImageDraw.Draw(box_im).rectangle([0, 0, bw - 1, bh - 1], fill=255)
+        border_im = Image.new("L", (bw, bh), 0)
+        ImageDraw.Draw(border_im).rectangle([0, 0, bw - 1, bh - 1], outline=255, width=border_w)
+
+        text_im = Image.new("L", (bw, bh), 0)
+        tdraw = ImageDraw.Draw(text_im)
+        font_size = max(10, int(bh * 0.55))
+        font = _find_bold_font(font_size)
+        bbox = tdraw.textbbox((0, 0), tag, font=font)
+        tw, th = bbox[2] - bbox[0], bbox[3] - bbox[1]
+        while (tw > bw * 0.86 or th > bh * 0.72) and font_size > 10:
+            font_size = max(10, int(font_size * 0.82))
+            font = _find_bold_font(font_size)
+            bbox = tdraw.textbbox((0, 0), tag, font=font)
+            tw, th = bbox[2] - bbox[0], bbox[3] - bbox[1]
+        tx = (bw - tw) // 2 - bbox[0]
+        ty = (bh - th) // 2 - bbox[1]
+        tdraw.text((tx, ty), tag, fill=255, font=font)
+
+        box_m = (np.asarray(box_im, dtype=np.float32) / 255.0)[:, :, None]
+        border_m = (np.asarray(border_im, dtype=np.float32) / 255.0)[:, :, None]
+        text_m = (np.asarray(text_im, dtype=np.float32) / 255.0)[:, :, None]
+
+        if tex_type == "CAMO_MASK":
+            patch = arr[y0:y1, x0:x1, :]
+            dom_ch = max(active, key=lambda c: float(patch[:, :, c].mean()))
+            others = [c for c in active if c != dom_ch]
+            contrast_ch = others[mip_level % len(others)]
+
+            bg_target = patch.mean(axis=(0, 1)).copy()
+            for c in active:
+                bg_target[c] = 210.0 if c == dom_ch else 30.0
+            fg_target = patch.mean(axis=(0, 1)).copy()
+            for c in active:
+                fg_target[c] = 240.0 if c == contrast_ch else 15.0
+
+            for c in active:
+                p_ch = patch[:, :, c:c + 1]
+                p_ch = p_ch * (1.0 - 0.35 * box_m) + bg_target[c] * (0.35 * box_m)
+                p_ch = p_ch * (1.0 - 0.65 * border_m) + fg_target[c] * (0.65 * border_m)
+                p_ch = p_ch * (1.0 - 0.82 * text_m) + fg_target[c] * (0.82 * text_m)
+                patch[:, :, c:c + 1] = p_ch
+            arr[y0:y1, x0:x1, :] = patch
+        else:
+            patch = arr[y0:y1, x0:x1, :3]
+            mean_rgb = patch.mean(axis=(0, 1))
+            p15 = np.percentile(patch, 15, axis=(0, 1))
+            p85 = np.percentile(patch, 85, axis=(0, 1))
+            luma = float(0.299 * mean_rgb[0] + 0.587 * mean_rgb[1] + 0.114 * mean_rgb[2])
+            mip_accent = np.array(MIP_BADGE_STYLES[mip_level]["bg"][:3], dtype=np.float32)
+            camo_tint = 0.72 * mean_rgb + 0.28 * mip_accent
+
+            if luma >= 120.0:
+                bg_col = 0.75 * p15 + 0.25 * camo_tint
+                fg_col = 0.80 * np.maximum(p85, 215.0) + 0.20 * camo_tint
+            else:
+                bg_col = 0.75 * np.minimum(p15, 45.0) + 0.25 * camo_tint
+                fg_col = 0.78 * np.maximum(p85, 195.0) + 0.22 * camo_tint
+            border_col = 0.55 * fg_col + 0.45 * camo_tint
+
+            patch = patch * (1.0 - 0.38 * box_m) + bg_col * (0.38 * box_m)
+            patch = patch * (1.0 - 0.62 * border_m) + border_col * (0.62 * border_m)
+            patch = patch * (1.0 - 0.84 * text_m) + fg_col * (0.84 * text_m)
+            arr[y0:y1, x0:x1, :3] = patch
+
+    return Image.fromarray(np.clip(np.round(arr), 0, 255).astype(np.uint8), "RGBA")
 
 
 def _normalize_dxt5nm(im: Image.Image) -> Image.Image:
@@ -1349,6 +1452,7 @@ def build_camos_wotmod(
     use_npu: bool = True,
     compute_mode: str = "gpu+npu",
     cpu_workers: int = 0,
+    mark_badges: bool = False,
 ) -> str:
     """Builds camos_4k.wotmod containing seamless, unsplit, full-mip camouflage DDS textures."""
     import zipfile
@@ -1360,7 +1464,7 @@ def build_camos_wotmod(
     workers = _resolve_worker_count(cpu_workers, e_cores_only, len(camos))
     print(
         f"\n[BUILD] Generating {out_path} ({len(camos)} camos, "
-        f"use_ai={use_ai}, am={am_model}, gpu={gpu_id}, workers={workers}, "
+        f"mark={mark_badges}, use_ai={use_ai}, am={am_model}, gpu={gpu_id}, workers={workers}, "
         f"e_cores_only={e_cores_only}, compute={compute_mode})..."
     )
     os.makedirs(cache_dir, exist_ok=True)
@@ -1412,10 +1516,31 @@ def build_camos_wotmod(
         total_mips = int(math.log2(max(target_w, target_h))) + 1
         dx10 = encoding.startswith("BC7_")
         fourcc = "DX10" if dx10 else encoding
-        encoded = _texconv_encode(im, encoding, "0", texconv_path, work_dir, work_tag,
-                                  wrap=True, e_cores_only=e_cores_only, include_header=True)
-        ext = encoded[128:148] if dx10 else b""
-        payload = encoded[128 + len(ext):]
+        if mark_badges and total_mips >= 4:
+            im_m0 = stamp_camo_mip_badges(im, tex_type, 0)
+            enc0 = _texconv_encode(im_m0, encoding, "1", texconv_path, work_dir, f"{work_tag}_m0",
+                                   wrap=True, e_cores_only=e_cores_only, include_header=True)
+            ext = enc0[128:148] if dx10 else b""
+            hdr_len = 128 + len(ext)
+            p0 = enc0[hdr_len:]
+
+            im_m1 = stamp_camo_mip_badges(_resize_rgba_unpremultiplied(im, (max(1, target_w // 2), max(1, target_h // 2))), tex_type, 1)
+            p1 = _texconv_encode(im_m1, encoding, "1", texconv_path, work_dir, f"{work_tag}_m1",
+                                 wrap=True, e_cores_only=e_cores_only, include_header=True)[hdr_len:]
+
+            im_m2 = stamp_camo_mip_badges(_resize_rgba_unpremultiplied(im, (max(1, target_w // 4), max(1, target_h // 4))), tex_type, 2)
+            p2 = _texconv_encode(im_m2, encoding, "1", texconv_path, work_dir, f"{work_tag}_m2",
+                                 wrap=True, e_cores_only=e_cores_only, include_header=True)[hdr_len:]
+
+            im_m3 = stamp_camo_mip_badges(_resize_rgba_unpremultiplied(im, (max(1, target_w // 8), max(1, target_h // 8))), tex_type, 3)
+            p3_tail = _texconv_encode(im_m3, encoding, "0", texconv_path, work_dir, f"{work_tag}_m3",
+                                      wrap=True, e_cores_only=e_cores_only, include_header=True)[hdr_len:]
+            payload = p0 + p1 + p2 + p3_tail
+        else:
+            encoded = _texconv_encode(im, encoding, "0", texconv_path, work_dir, work_tag,
+                                      wrap=True, e_cores_only=e_cores_only, include_header=True)
+            ext = encoded[128:148] if dx10 else b""
+            payload = encoded[128 + len(ext):]
         mip0_size = calc_dxt_mip_size(target_w, target_h, fourcc)
         if item.split:
             hd = build_dds_header(target_w, target_h, 1, fourcc, is_hd=True) + ext + payload[:mip0_size]
@@ -1455,7 +1580,7 @@ def build_camos_wotmod(
                 "id": "local.tank4k.camos",
                 "version": "1.1.0",
                 "name": "4K Camouflages",
-                "description": "Seamless AI-upscaled camouflage textures.",
+                "description": f"Seamless AI-upscaled camouflage textures.{' [MIP badges]' if mark_badges else ''}",
             })
             _check_cancel(cancel_event)
             os.replace(temp_archive, out_path)

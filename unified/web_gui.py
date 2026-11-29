@@ -1031,30 +1031,11 @@ def make_handler(config_path: str, job_mgr: JobManager):
                         cancel_event=cancel_event,
                     )
 
-                if not job_mgr.start("Apply Unified Core", _run):
+                label = "Apply Core & Native" if apply_native else "Apply & Sync"
+                if not job_mgr.start(label, _run):
                     self._send_json(409, {"error": "Another job is already running"})
                     return
                 self._send_json(202, {"ok": True, "started": "apply-core"})
-                return
-
-            if path == "/api/actions/patch-sync":
-                cfg = ensure_unified_config(config_path)
-
-                def _run(progress_cb, cancel_event):
-                    return apply_unified(
-                        game_dir=cfg["game_dir"],
-                        config=cfg,
-                        out_dir=DEFAULT_OUT_DIR,
-                        build_missing_textures=True,
-                        apply_native=False,
-                        progress_cb=progress_cb,
-                        cancel_event=cancel_event,
-                    )
-
-                if not job_mgr.start("Patch Sync", _run):
-                    self._send_json(409, {"error": "Another job is already running"})
-                    return
-                self._send_json(202, {"ok": True, "started": "patch-sync"})
                 return
 
             if path == "/api/actions/build":
@@ -1088,6 +1069,7 @@ def make_handler(config_path: str, job_mgr: JobManager):
                 compute_mode = str(cfg.get("compute_mode", "gpu+npu"))
                 map_compute_mode = compute_mode if use_npu else "gpu"
                 tank_badge_map = {t.get("key"): bool(t.get("mark_badges", False)) for t in cfg.get("tanks", []) if t.get("key")}
+                camo_mark = bool(explicit_mark) if explicit_mark is not None else bool(cfg.get("camo_mark_badges", False))
                 map_mark = bool(explicit_mark) if explicit_mark is not None else bool(map_cfg.get("mark_badges", False)) if map_cfg else False
                 if map_cfg and explicit_mark is not None and bool(map_cfg.get("mark_badges", False)) != map_mark:
                     maps_list = get_configured_maps(cfg)
@@ -1122,7 +1104,7 @@ def make_handler(config_path: str, job_mgr: JobManager):
                         use_ai=True, rebuild_cache=False, am_model=am_model, gpu_id=gpu_id,
                         progress_cb=progress_cb, cancel_event=cancel_event,
                         e_cores_only=e_cores_only, use_npu=use_npu, compute_mode=compute_mode,
-                        camo_specs=camo_specs,
+                        camo_specs=camo_specs, mark_badges=camo_mark,
                     )
                     if mods_dir and os.path.isdir(mods_dir):
                         _sync_wotmod(c_out, CAMOS_WOTMOD, DEFAULT_OUT_DIR, False, mods_dir)

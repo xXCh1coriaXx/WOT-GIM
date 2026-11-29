@@ -49,6 +49,7 @@ from unified_core import (  # noqa: E402
     CORE_WOTMOD,
     DEFAULT_SHADOWS_CONFIG,
     SUPERSEDED_WOTMODS,
+    archive_has_mip_badges,
     ensure_unified_config,
     get_configured_maps,
     map_package_status,
@@ -112,12 +113,7 @@ def _inspect_native_shadow(game_dir: str, shadows_cfg: Dict[str, Any]) -> Dict[s
     }
 
 
-def tank_archive_marked(path: str) -> bool:
-    try:
-        with zipfile.ZipFile(path, "r") as zf:
-            return "[MIP badges]" in zf.read("meta.xml").decode("utf-8", errors="ignore")
-    except (OSError, KeyError, zipfile.BadZipFile):
-        return False
+tank_archive_marked = archive_has_mip_badges
 
 
 def get_unified_status(
@@ -170,10 +166,10 @@ def get_unified_status(
         enabled = bool(entry.get("enabled", True))
         insp = _inspect(w_name)
         w_path = os.path.join(out_dir, w_name)
-        insp["synced"] = insp["synced"] and tank_archive_is_albedo_only(w_path)
-        marked = tank_archive_marked(w_path) if insp["built"] else False
+        marked = archive_has_mip_badges(w_path) if insp["built"] else False
         want_badges = bool(entry.get("mark_badges", False))
         rebuild = bool(insp["built"] and marked != want_badges)
+        insp["synced"] = insp["synced"] and tank_archive_is_albedo_only(w_path) and not rebuild
         tanks_list.append({
             "key": key,
             "display_name": entry.get("display_name", entry.get("vehicle_dir", key)),
@@ -191,14 +187,18 @@ def get_unified_status(
             enabled_checks.append(insp)
 
     camos_insp = _inspect(CAMOS_WOTMOD)
+    c_path = os.path.join(out_dir, CAMOS_WOTMOD)
     selection_matches = False
     if include_camos and camos_insp["built"]:
         try:
-            selection_matches = camo_archive_matches(os.path.join(out_dir, CAMOS_WOTMOD),
+            selection_matches = camo_archive_matches(c_path,
                                                       resolve_camo_specs(game_dir, camo_paths, upscale_scale(config, "camo_scale", 4)))
         except ValueError:
             pass
-    camos_insp["synced"] = camos_insp["synced"] and selection_matches
+    camos_marked = archive_has_mip_badges(c_path) if camos_insp["built"] else False
+    want_camo_badges = bool(config.get("camo_mark_badges", False))
+    camos_rebuild = bool(camos_insp["built"] and (not selection_matches or camos_marked != want_camo_badges))
+    camos_insp["synced"] = camos_insp["synced"] and selection_matches and not camos_rebuild
     camos_status = {
         "enabled": include_camos,
         "wotmod": CAMOS_WOTMOD,
@@ -207,6 +207,9 @@ def get_unified_status(
         "size": camos_insp["size"],
         "selected_count": len(camo_paths),
         "selection_matches": selection_matches,
+        "marked": camos_marked,
+        "mark_badges": want_camo_badges,
+        "rebuild": camos_rebuild,
     }
     if include_camos:
         enabled_checks.append(camos_insp)
