@@ -24,6 +24,7 @@
     maps: {},
     clientMaps: [],
     jobRunning: false,
+    activeBuild: null,
     drawerCollapsed: false,
     eventSource: null,
   };
@@ -136,8 +137,57 @@
     setJobRunning(Boolean(s.job_running ?? state.jobRunning));
   }
 
+  function buildingLabel(pct) {
+    return pct != null ? `Building ${pct}%` : "Building…";
+  }
+
+  function isMapBuilding(key) {
+    return Boolean(state.jobRunning && state.activeBuild
+      && (state.activeBuild.target === `map:${key}` || state.activeBuild.stage === key));
+  }
+
+  function isCamosBuilding() {
+    return Boolean(state.jobRunning && state.activeBuild
+      && (state.activeBuild.target === "camos" || state.activeBuild.stage === "camos"));
+  }
+
+  function isTankBuilding(key) {
+    return Boolean(state.jobRunning && state.activeBuild
+      && (state.activeBuild.target === key || state.activeBuild.target === "all"));
+  }
+
+  function updateBuildingBadges() {
+    const pct = state.activeBuild?.percent ?? null;
+    const label = buildingLabel(pct);
+    for (const pkg of state.status?.maps || []) {
+      const badge = document.querySelector(`[data-map-badge="${pkg.key}"]`);
+      if (!badge) continue;
+      if (isMapBuilding(pkg.key)) {
+        badge.textContent = label;
+        badge.className = "pill-badge pill-blue";
+      } else {
+        const info = mapPackageBadge(pkg);
+        badge.textContent = info.text;
+        badge.className = `pill-badge ${info.cls}`;
+      }
+    }
+    const camosBadge = $("camosSummaryBadge");
+    if (camosBadge && isCamosBuilding()) {
+      camosBadge.textContent = label;
+      camosBadge.className = "pill-badge pill-blue";
+    }
+    for (const t of state.config?.tanks || []) {
+      const badge = document.querySelector(`[data-tank-badge="${t.key}"]`);
+      if (badge && isTankBuilding(t.key)) {
+        badge.textContent = label;
+        badge.className = "pill-badge pill-blue";
+      }
+    }
+  }
+
   function setJobRunning(running) {
     state.jobRunning = running;
+    if (!running) state.activeBuild = null;
     $("btnPatchSync").disabled = running;
     $("btnRebuildCore").disabled = running;
     $("btnBuildAll").disabled = running;
@@ -149,6 +199,9 @@
     updateCamoControls();
     updateMapControls();
     if ($("btnAddMap")) $("btnAddMap").disabled = running || !$("addMapSelect")?.value;
+    if ($("btnBuildCamos")) $("btnBuildCamos").disabled = running || !(state.status?.camos?.selected_count);
+    document.querySelectorAll(".btn-build-single").forEach((btn) => { btn.disabled = running; });
+    updateBuildingBadges();
     $("sseDot").className = running ? "status-dot running" : "status-dot connected";
     if (!running) {
       $("activityStatusText").textContent = "Idle";
@@ -224,7 +277,10 @@
           const synced = st.synced ?? exists;
           let pillClass = "pill-red";
           let pillText = "Missing";
-          if (exists && synced) {
+          if (isTankBuilding(t.key)) {
+            pillClass = "pill-blue";
+            pillText = buildingLabel(state.activeBuild?.percent ?? null);
+          } else if (exists && synced) {
             pillClass = "pill-green";
             pillText = "Synced";
           } else if (exists) {
@@ -244,7 +300,7 @@
                     <span>• ${escapeHtml(t.vehicle_dir || "")}</span>
                   </div>
                 </div>
-                <span class="pill-badge ${pillClass}">${pillText}</span>
+                <span class="pill-badge ${pillClass}" data-tank-badge="${escapeHtml(t.key)}">${pillText}</span>
               </div>
 
               <div class="card-file">
@@ -278,7 +334,9 @@
     const camosExists = camosSt.built;
     const selectedCamos = camosSt.selected_count;
     const rebuildCamos = selectedCamos > 0 && camosExists && !camosSt.selection_matches;
-    const camosLabel = selectedCamos == null ? "Checking…"
+    const camosBuilding = isCamosBuilding();
+    const camosLabel = camosBuilding ? buildingLabel(state.activeBuild?.percent ?? null)
+      : selectedCamos == null ? "Checking…"
       : selectedCamos === 0 ? "None selected"
       : rebuildCamos ? "Rebuild needed"
       : camosSt.synced ? "Synced" : camosExists ? "Built" : "Not built";
@@ -287,7 +345,7 @@
         <div>
           <div class="core-title-row">
             <h2 class="card-title" id="camoSummaryTitle">4K Camouflages &amp; Style Patterns</h2>
-            <span class="pill-badge ${rebuildCamos ? "pill-amber" : camosSt.synced ? "pill-green" : "pill-neutral"}">${camosLabel}</span>
+            <span class="pill-badge ${camosBuilding ? "pill-blue" : rebuildCamos ? "pill-amber" : camosSt.synced ? "pill-green" : "pill-neutral"}" id="camosSummaryBadge">${camosLabel}</span>
           </div>
           <div class="card-meta">
             ${selectedCamos == null ? "" : `<span>${selectedCamos} selected</span>`}
@@ -889,6 +947,14 @@
   }
 
   function mapPackageBadge(pkg) {
+    if (pkg && isMapBuilding(pkg.key)) {
+      return {
+        text: buildingLabel(state.activeBuild?.percent ?? null),
+        cls: "pill-blue",
+        installed: Boolean(pkg.installed && pkg.ok && !pkg.local_differs),
+        conflict: pkg.status === "conflict" || pkg.status === "error",
+      };
+    }
     const conflict = pkg?.status === "conflict" || pkg?.status === "error";
     const installed = Boolean(pkg?.installed && pkg.ok && !pkg.local_differs);
     const text = !pkg ? "Checking…"
@@ -920,7 +986,7 @@
           <div>
             <div class="core-title-row">
               <h2 class="card-title">${escapeHtml(pkg.name)} Map Textures</h2>
-              <span class="pill-badge ${cls}" title="${escapeHtml(titleAttr)}" role="status">${escapeHtml(text)}</span>
+              <span class="pill-badge ${cls}" data-map-badge="${escapeHtml(pkg.key)}" title="${escapeHtml(titleAttr)}" role="status">${escapeHtml(text)}</span>
             </div>
             <div class="card-meta">
               <span>${pkg.selected_count} selected · ${pkg.scale}×</span>
@@ -956,7 +1022,8 @@
     const changed = mapSelectionChanged(mapKey);
     $("btnInstallMap").disabled = saving || state.jobRunning || !pkg?.built || pkg.rebuild || changed || !chosen.size;
     $("btnRemoveMap").disabled = saving || state.jobRunning || !(pkg?.installed || pkg?.desired);
-    const buildLabel = !pkg?.built ? "Not built" : (pkg.rebuild || changed ? "Rebuild needed" : "Built");
+    const buildLabel = isMapBuilding(mapKey) ? buildingLabel(state.activeBuild?.percent ?? null)
+      : !pkg?.built ? "Not built" : (pkg.rebuild || changed ? "Rebuild needed" : "Built");
     const installLabel = pkg?.installed ? (pkg.local_differs ? "Earlier build installed" : "Installed") : "Not installed";
     const detail = pkg?.local_exists && pkg.local_ok === false ? pkg.local_detail : (pkg?.ok === false ? pkg.detail : "");
     $("mapPackageStatus").textContent = pkg
@@ -1262,8 +1329,11 @@
     es.addEventListener("progress", (ev) => {
       try {
         const d = JSON.parse(ev.data);
-        setJobRunning(true);
         const pct = d.total > 0 ? Math.round((d.current / d.total) * 100) : (d.percent ?? 0);
+        const stage = String(d.stage || "");
+        const prevTarget = state.activeBuild?.target ?? (stage ? `map:${stage}` : null);
+        state.activeBuild = { target: prevTarget, stage, percent: pct };
+        setJobRunning(true);
         $("progressFill").style.width = `${Math.min(100, Math.max(0, pct))}%`;
         $("progressLabel").textContent = d.label ? `${pct}% — ${d.label}` : `${pct}%`;
         $("activityStatusText").textContent = d.stage || d.label || "Running...";
@@ -1336,6 +1406,13 @@
 
   async function triggerAction(url, body = null, label = "Job") {
     try {
+      if (url === "/api/actions/build") {
+        state.activeBuild = { target: body?.target || null, stage: "", percent: null };
+      } else if (url === "/api/actions/apply-core") {
+        state.activeBuild = { target: "core", stage: "core", percent: null };
+      } else {
+        state.activeBuild = null;
+      }
       setJobRunning(true);
       $("activityStatusText").textContent = `${label}...`;
       if (url.includes("verify")) renderVerifyResults([]);
@@ -1344,6 +1421,7 @@
         body: body ? JSON.stringify(body) : undefined,
       });
     } catch (err) {
+      state.activeBuild = null;
       setJobRunning(false);
       toast(err.status === 409 ? "Another job is already running" : `${label} failed: ${err.message}`, "warn");
     }
