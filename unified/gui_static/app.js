@@ -24,6 +24,7 @@
     maps: {},
     clientMaps: [],
     jobRunning: false,
+    jobs: [],
     activeBuild: null,
     drawerCollapsed: false,
     eventSource: null,
@@ -141,30 +142,73 @@
     return pct != null ? `Building ${pct}%` : "Building…";
   }
 
-  function isMapBuilding(key) {
-    return Boolean(state.jobRunning && state.activeBuild
-      && (state.activeBuild.target === `map:${key}` || state.activeBuild.stage === key));
+  function activeJobForTarget(target) {
+    const found = (state.jobs || []).find(
+      (j) => j.target === target && (j.status === "running" || j.status === "queued")
+    );
+    if (found) return found;
+    if (state.jobRunning && state.activeBuild) {
+      if (state.activeBuild.target === target || state.activeBuild.stage === target
+          || (target.startsWith("map:") && state.activeBuild.stage === target.slice(4))) {
+        return { status: "running", percent: state.activeBuild.percent ?? null, target };
+      }
+    }
+    return null;
   }
 
-  function isCamosBuilding() {
-    return Boolean(state.jobRunning && state.activeBuild
-      && (state.activeBuild.target === "camos" || state.activeBuild.stage === "camos"));
+  function targetBadgeState(target) {
+    const job = activeJobForTarget(target);
+    if (!job) return null;
+    if (job.status === "queued") return { text: "Queued", cls: "pill-amber" };
+    return { text: buildingLabel(job.percent), cls: "pill-blue" };
   }
 
-  function isTankBuilding(key) {
-    return Boolean(state.jobRunning && state.activeBuild
-      && (state.activeBuild.target === key || state.activeBuild.target === "all"));
+  function canQueueTarget(target) {
+    if (!state.jobRunning) return true;
+    if (activeJobForTarget(target)) return false;
+    if (!state.jobs.length) return false;
+    return state.jobs.some((j) => j.target && (j.status === "running" || j.status === "queued"));
+  }
+
+  function renderActivityQueue() {
+    const el = $("activityQueue");
+    if (!el) return;
+    const jobs = state.jobs || [];
+    if (!jobs.length || (!state.jobRunning && jobs.length <= 1)) {
+      el.hidden = true;
+      el.innerHTML = "";
+      return;
+    }
+    el.hidden = false;
+    el.innerHTML = jobs.map((j) => {
+      const pct = Math.min(100, Math.max(0, Number(j.percent ?? 0)));
+      const detailText = j.status === "running"
+        ? (j.detail ? `${pct}% — ${j.detail}` : `${pct}%`)
+        : (j.detail || j.status);
+      return `
+        <div class="queue-row">
+          <span class="queue-dot ${escapeHtml(j.status)}" aria-hidden="true"></span>
+          <span class="queue-name" title="${escapeHtml(j.label)}">${escapeHtml(j.label)}</span>
+          <div class="queue-bar"><div class="queue-fill ${escapeHtml(j.status)}" style="width: ${pct}%"></div></div>
+          <span class="queue-detail" title="${escapeHtml(detailText)}">${escapeHtml(detailText)}</span>
+        </div>`;
+    }).join("");
+
+    const runningCount = jobs.filter((j) => j.status === "running").length;
+    const queuedCount = jobs.filter((j) => j.status === "queued").length;
+    if (state.jobRunning && (runningCount + queuedCount > 1)) {
+      $("activityStatusText").textContent = `${runningCount} running · ${queuedCount} queued`;
+    }
   }
 
   function updateBuildingBadges() {
-    const pct = state.activeBuild?.percent ?? null;
-    const label = buildingLabel(pct);
     for (const pkg of state.status?.maps || []) {
       const badge = document.querySelector(`[data-map-badge="${pkg.key}"]`);
       if (!badge) continue;
-      if (isMapBuilding(pkg.key)) {
-        badge.textContent = label;
-        badge.className = "pill-badge pill-blue";
+      const active = targetBadgeState(`map:${pkg.key}`);
+      if (active) {
+        badge.textContent = active.text;
+        badge.className = `pill-badge ${active.cls}`;
       } else {
         const info = mapPackageBadge(pkg);
         badge.textContent = info.text;
@@ -172,15 +216,19 @@
       }
     }
     const camosBadge = $("camosSummaryBadge");
-    if (camosBadge && isCamosBuilding()) {
-      camosBadge.textContent = label;
-      camosBadge.className = "pill-badge pill-blue";
+    if (camosBadge) {
+      const activeCamos = targetBadgeState("camos");
+      if (activeCamos) {
+        camosBadge.textContent = activeCamos.text;
+        camosBadge.className = `pill-badge ${activeCamos.cls}`;
+      }
     }
     for (const t of state.config?.tanks || []) {
       const badge = document.querySelector(`[data-tank-badge="${t.key}"]`);
-      if (badge && isTankBuilding(t.key)) {
-        badge.textContent = label;
-        badge.className = "pill-badge pill-blue";
+      const activeTank = badge && targetBadgeState(t.key);
+      if (badge && activeTank) {
+        badge.textContent = activeTank.text;
+        badge.className = `pill-badge ${activeTank.cls}`;
       }
     }
   }
@@ -199,9 +247,15 @@
     updateCamoControls();
     updateMapControls();
     if ($("btnAddMap")) $("btnAddMap").disabled = running || !$("addMapSelect")?.value;
-    if ($("btnBuildCamos")) $("btnBuildCamos").disabled = running || !(state.status?.camos?.selected_count);
-    document.querySelectorAll(".btn-build-single").forEach((btn) => { btn.disabled = running; });
+    if ($("btnBuildCamos")) {
+      $("btnBuildCamos").disabled = !canQueueTarget("camos") || !(state.status?.camos?.selected_count);
+    }
+    document.querySelectorAll("[data-tank-key]").forEach((card) => {
+      const btn = card.querySelector(".btn-build-single");
+      if (btn) btn.disabled = !canQueueTarget(card.dataset.tankKey);
+    });
     updateBuildingBadges();
+    renderActivityQueue();
     $("sseDot").className = running ? "status-dot running" : "status-dot connected";
     if (!running) {
       $("activityStatusText").textContent = "Idle";
@@ -277,9 +331,10 @@
           const synced = st.synced ?? exists;
           let pillClass = "pill-red";
           let pillText = "Missing";
-          if (isTankBuilding(t.key)) {
-            pillClass = "pill-blue";
-            pillText = buildingLabel(state.activeBuild?.percent ?? null);
+          const activeTank = targetBadgeState(t.key);
+          if (activeTank) {
+            pillClass = activeTank.cls;
+            pillText = activeTank.text;
           } else if (exists && synced) {
             pillClass = "pill-green";
             pillText = "Synced";
@@ -334,18 +389,20 @@
     const camosExists = camosSt.built;
     const selectedCamos = camosSt.selected_count;
     const rebuildCamos = selectedCamos > 0 && camosExists && !camosSt.selection_matches;
-    const camosBuilding = isCamosBuilding();
-    const camosLabel = camosBuilding ? buildingLabel(state.activeBuild?.percent ?? null)
+    const activeCamos = targetBadgeState("camos");
+    const camosLabel = activeCamos ? activeCamos.text
       : selectedCamos == null ? "Checking…"
       : selectedCamos === 0 ? "None selected"
       : rebuildCamos ? "Rebuild needed"
       : camosSt.synced ? "Synced" : camosExists ? "Built" : "Not built";
+    const camosCls = activeCamos ? activeCamos.cls
+      : rebuildCamos ? "pill-amber" : camosSt.synced ? "pill-green" : "pill-neutral";
     $("camosCardContainer").innerHTML = `
       <article class="card package-summary ${cfg.include_camos === false ? "disabled-card" : ""}" aria-labelledby="camoSummaryTitle">
         <div>
           <div class="core-title-row">
             <h2 class="card-title" id="camoSummaryTitle">4K Camouflages &amp; Style Patterns</h2>
-            <span class="pill-badge ${camosBuilding ? "pill-blue" : rebuildCamos ? "pill-amber" : camosSt.synced ? "pill-green" : "pill-neutral"}" id="camosSummaryBadge">${camosLabel}</span>
+            <span class="pill-badge ${camosCls}" id="camosSummaryBadge">${camosLabel}</span>
           </div>
           <div class="card-meta">
             ${selectedCamos == null ? "" : `<span>${selectedCamos} selected</span>`}
@@ -947,10 +1004,11 @@
   }
 
   function mapPackageBadge(pkg) {
-    if (pkg && isMapBuilding(pkg.key)) {
+    const active = pkg && targetBadgeState(`map:${pkg.key}`);
+    if (active) {
       return {
-        text: buildingLabel(state.activeBuild?.percent ?? null),
-        cls: "pill-blue",
+        text: active.text,
+        cls: active.cls,
         installed: Boolean(pkg.installed && pkg.ok && !pkg.local_differs),
         conflict: pkg.status === "conflict" || pkg.status === "error",
       };
@@ -980,6 +1038,7 @@
       const mapState = getMapState(pkg.key);
       mapState.package = pkg;
       const busy = state.jobRunning || mapState.saving;
+      const buildBlocked = mapState.saving || !canQueueTarget(`map:${pkg.key}`) || !pkg.selected_count;
       const titleAttr = pkg.local_ok === false ? pkg.local_detail : (pkg.ok === false ? pkg.detail : "");
       return `
         <article class="card package-summary" data-map-key="${escapeHtml(pkg.key)}">
@@ -996,7 +1055,7 @@
           </div>
           <div class="card-actions">
             <button class="btn btn-secondary btn-sm" data-browse-map="${escapeHtml(pkg.key)}">Browse ${escapeHtml(pkg.name)}</button>
-            <button class="btn btn-secondary btn-sm" data-build-map="${escapeHtml(pkg.key)}" ${busy || !pkg.selected_count ? "disabled" : ""}>Build Selected</button>
+            <button class="btn btn-secondary btn-sm" data-build-map="${escapeHtml(pkg.key)}" ${buildBlocked ? "disabled" : ""}>Build Selected</button>
             <button class="btn btn-primary btn-sm" data-install-map="${escapeHtml(pkg.key)}" ${busy || !pkg.built || pkg.rebuild || conflict || installed ? "disabled" : ""}>Install</button>
             <button class="btn btn-danger-ghost btn-sm" data-remove-map="${escapeHtml(pkg.key)}" ${busy || !(pkg.installed || pkg.desired) ? "disabled" : ""}>Remove</button>
             <button class="btn btn-danger-ghost btn-sm" data-delete-map="${escapeHtml(pkg.key)}" title="Remove map from list" ${busy || pkg.installed ? "disabled" : ""}>✕</button>
@@ -1017,12 +1076,13 @@
     $("btnRemoveMissingMap").disabled = saving;
     bulk.disabled = saving || !bulk.onclick;
     $("btnSaveMap").disabled = saving || !!unavailable || !mapSelectionChanged(mapKey);
-    $("btnBuildMap").disabled = saving || state.jobRunning || !chosen.size || !!unavailable;
+    $("btnBuildMap").disabled = saving || !canQueueTarget(`map:${mapKey}`) || !chosen.size || !!unavailable;
     const pkg = map.package || (state.status?.maps || []).find((m) => m.key === mapKey);
     const changed = mapSelectionChanged(mapKey);
     $("btnInstallMap").disabled = saving || state.jobRunning || !pkg?.built || pkg.rebuild || changed || !chosen.size;
     $("btnRemoveMap").disabled = saving || state.jobRunning || !(pkg?.installed || pkg?.desired);
-    const buildLabel = isMapBuilding(mapKey) ? buildingLabel(state.activeBuild?.percent ?? null)
+    const activeMap = targetBadgeState(`map:${mapKey}`);
+    const buildLabel = activeMap ? activeMap.text
       : !pkg?.built ? "Not built" : (pkg.rebuild || changed ? "Rebuild needed" : "Built");
     const installLabel = pkg?.installed ? (pkg.local_differs ? "Earlier build installed" : "Installed") : "Not installed";
     const detail = pkg?.local_exists && pkg.local_ok === false ? pkg.local_detail : (pkg?.ok === false ? pkg.detail : "");
@@ -1326,17 +1386,44 @@
       }
     });
 
+    es.addEventListener("queue", (ev) => {
+      try {
+        const d = JSON.parse(ev.data);
+        state.jobs = Array.isArray(d.jobs) ? d.jobs : [];
+        const running = state.jobs.some((j) => j.status === "running" || j.status === "queued");
+        renderActivityQueue();
+        updateBuildingBadges();
+        renderMapSummaries();
+        updateMapControls();
+        if (running !== state.jobRunning) setJobRunning(running);
+      } catch {
+        // ignore malformed queue event
+      }
+    });
+
+    es.addEventListener("job_done", () => {
+      refreshStatus();
+      if (!$("camosCatalog").hidden && $("panel-catalog").classList.contains("active")) loadCamoCatalog();
+      if (!$("mapsCatalog").hidden && $("panel-catalog").classList.contains("active")) {
+        loadMapCatalog(state.activeMap);
+      }
+    });
+
     es.addEventListener("progress", (ev) => {
       try {
         const d = JSON.parse(ev.data);
         const pct = d.total > 0 ? Math.round((d.current / d.total) * 100) : (d.percent ?? 0);
         const stage = String(d.stage || "");
-        const prevTarget = state.activeBuild?.target ?? (stage ? `map:${stage}` : null);
+        const prevTarget = d.target ?? state.activeBuild?.target ?? (stage ? `map:${stage}` : null);
         state.activeBuild = { target: prevTarget, stage, percent: pct };
         setJobRunning(true);
         $("progressFill").style.width = `${Math.min(100, Math.max(0, pct))}%`;
         $("progressLabel").textContent = d.label ? `${pct}% — ${d.label}` : `${pct}%`;
-        $("activityStatusText").textContent = d.stage || d.label || "Running...";
+        const runningCount = (state.jobs || []).filter((j) => j.status === "running").length;
+        const queuedCount = (state.jobs || []).filter((j) => j.status === "queued").length;
+        $("activityStatusText").textContent = runningCount + queuedCount > 1
+          ? `${runningCount} running · ${queuedCount} queued`
+          : (d.stage || d.label || "Running...");
       } catch {
         // ignore malformed progress
       }
@@ -1376,6 +1463,9 @@
   async function refreshStatus() {
     try {
       state.status = await apiFetch("/api/status");
+      if (Array.isArray(state.status.jobs)) {
+        state.jobs = state.status.jobs;
+      }
       for (const pkg of state.status.maps || []) {
         getMapState(pkg.key).package = pkg;
       }
@@ -1777,6 +1867,10 @@
     $("btnClearLog").addEventListener("click", () => {
       $("logTail").innerHTML = "";
       renderVerifyResults([]);
+      if (!state.jobRunning) {
+        state.jobs = [];
+        renderActivityQueue();
+      }
     });
     $("btnToggleDrawer").addEventListener("click", () => {
       state.drawerCollapsed = !state.drawerCollapsed;

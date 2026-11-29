@@ -579,6 +579,78 @@ class TestUnifiedWebGUI(unittest.TestCase):
                 srv.server_close()
                 t.join(timeout=2)
 
+    def test_job_manager_queues_and_dedups_targets(self):
+        mgr = unified_web_gui.JobManager()
+        q = mgr.subscribe()
+        started = threading.Event()
+        release = threading.Event()
+        order = []
+
+        def first(pcb, _ce):
+            order.append("first")
+            started.set()
+            release.wait(timeout=5)
+            pcb({"phase": "karelia", "current": 1, "total": 1, "message": "done"})
+
+        first._queueable = True
+        first._job_target = "map:karelia"
+
+        def second(pcb, _ce):
+            order.append("second")
+            pcb({"phase": "tundra", "current": 1, "total": 1, "message": "done"})
+
+        second._queueable = True
+        second._job_target = "map:tundra"
+
+        def dup(_pcb, _ce):
+            order.append("dup")
+
+        dup._queueable = True
+        dup._job_target = "map:tundra"
+
+        self.assertTrue(mgr.start("Karelia Albedo", first))
+        self.assertTrue(started.wait(timeout=2))
+        self.assertTrue(mgr.start("Tundra Albedo", second))
+        self.assertFalse(mgr.start("Tundra Albedo", dup))
+        snap = mgr.snapshot()
+        self.assertEqual([(j["target"], j["status"]) for j in snap], [("map:karelia", "running"), ("map:tundra", "queued")])
+        release.set()
+        for _ in range(100):
+            if not mgr.is_running():
+                break
+            threading.Event().wait(0.02)
+        self.assertFalse(mgr.is_running())
+        self.assertEqual(order, ["first", "second"])
+        self.assertEqual([j["status"] for j in mgr.snapshot()], ["done", "done"])
+        events = []
+        while not q.empty():
+            events.append(q.get_nowait())
+        self.assertTrue(any("event: queue" in ev for ev in events))
+        self.assertTrue(any("event: job_done" in ev for ev in events))
+        self.assertTrue(any("event: done" in ev for ev in events))
+        mgr.unsubscribe(q)
+
+    def test_job_manager_subjobs_batch_snapshot(self):
+        mgr = unified_web_gui.JobManager()
+        ran = []
+
+        def batch(_pcb, _ce):
+            pass
+
+        batch._queueable = True
+        batch._subjobs = [
+            ("Unified Core", "core", lambda _pcb, _ce: ran.append("core")),
+            ("Cruiser Mk IV", "cruiser_iv", lambda _pcb, _ce: ran.append("cruiser_iv")),
+        ]
+        self.assertTrue(mgr.start("Build (all)", batch))
+        for _ in range(100):
+            if not mgr.is_running():
+                break
+            threading.Event().wait(0.02)
+        self.assertFalse(mgr.is_running())
+        self.assertEqual(ran, ["core", "cruiser_iv"])
+        self.assertEqual([(j["target"], j["status"]) for j in mgr.snapshot()], [("core", "done"), ("cruiser_iv", "done")])
+
 
 if __name__ == "__main__":
     unittest.main()
