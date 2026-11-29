@@ -11,6 +11,8 @@ import unittest
 import urllib.error
 import urllib.request
 import zipfile
+from contextlib import closing
+from http.client import HTTPConnection
 from unittest import mock
 from pathlib import Path
 from urllib.parse import urlencode
@@ -25,6 +27,7 @@ for _p in (TEXTURES_SCRIPTS, SHADOWS_DIR, UNIFIED_DIR):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
+import map_textures  # noqa: E402
 import wot_common  # noqa: E402
 import unified_core  # noqa: E402
 import verify_unified  # noqa: E402
@@ -97,7 +100,10 @@ class TestUnifiedCore(unittest.TestCase):
                 wot_common.write_wotmod_stored(os.path.join(out_dir, legacy), {"res/dummy.txt": b"old"})
 
             # Seed one pre-built tank wotmod & camos_4k.wotmod in out_dir
-            wot_common.write_wotmod_stored(os.path.join(out_dir, "cruiser_iv_4k.wotmod"), {"res/vehicles/british/test.dds": b"1"})
+            tank_archive = os.path.join(out_dir, "cruiser_iv_4k.wotmod")
+            am = "res/vehicles/british/GB59_Cruiser_Mk_IV/hull_AM_hd.dds"
+            anm = am.replace("_AM_", "_ANM_")
+            wot_common.write_wotmod_stored(tank_archive, {am: b"1", anm: b"old"})
             camo = wot_common.CAMO_SPECS[0][0]
             packages = Path(client_dir) / "res" / "packages"
             packages.mkdir(parents=True)
@@ -123,12 +129,25 @@ class TestUnifiedCore(unittest.TestCase):
                 wot_common.write_wotmod_stored(p, {"res/engine_config.xml": b"eng"})
                 return {"wotmod": unified_core.CORE_WOTMOD, "path": p, "size": 100, "entries": ["res/engine_config.xml"], "warnings": []}
 
+            spec = {"wotmod": "cruiser_iv_4k.wotmod", "nation": "british", "vehicle_dir": "GB59_Cruiser_Mk_IV",
+                    "textures": [("hull_AM", "", 1, 1, 2, 2, "DXT1", "AM"),
+                                 ("hull_ANM", "", 1, 1, 2, 2, "DXT5", "ANM")]}
+
+            def _fake_tank(**kwargs):
+                self.assertEqual([tex[-1] for tex in kwargs["tank_spec"]["textures"]], ["AM"])
+                wot_common.write_wotmod_stored(tank_archive, {am: b"1"})
+                return tank_archive
+
             with (
                 mock.patch.object(unified_core, "detect_client_paths", return_value={"valid": True, "version": "2.4.2.0", "mods_dir": mods_dir}),
-                mock.patch.object(unified_core, "resolve_active_tank_specs", return_value={"cruiser_iv": {"wotmod": "cruiser_iv_4k.wotmod", "nation": "british", "vehicle_dir": "GB59_Cruiser_Mk_IV"}}),
+                mock.patch.object(unified_core, "resolve_active_tank_specs", return_value={"cruiser_iv": spec}),
                 mock.patch.object(unified_core, "build_unified_core_wotmod", side_effect=_fake_core),
+                mock.patch.object(unified_core, "build_texture_wotmod", side_effect=_fake_tank) as build,
             ):
-                res = unified_core.apply_unified(client_dir, cfg, out_dir=out_dir, build_missing_textures=False, apply_native=False)
+                res = unified_core.apply_unified(client_dir, cfg, out_dir=out_dir, apply_native=False)
+            build.assert_called_once()
+            with zipfile.ZipFile(os.path.join(mods_dir, "cruiser_iv_4k.wotmod")) as deployed:
+                self.assertEqual(deployed.namelist(), [am])
 
             self.assertTrue(res["ok"])
             self.assertIn(unified_core.CORE_WOTMOD, res["synced"])
@@ -147,6 +166,107 @@ class TestUnifiedCore(unittest.TestCase):
 
 
 class TestUnifiedWebGUI(unittest.TestCase):
+    def test_map_selection_scales_2x_and_4x_never_stretching_small_textures(self):
+        def dds(width, height, mips, fill):
+            header = wot_common.build_dds_header(width, height, mips, "DXT5")
+            size = wot_common.parse_dds_header(header)["expected_size"]
+            return header + bytes([fill]) * (size - len(header))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            package = root / "63_tundra.pkg"
+            decal = "maps/decals_pbs/small_256_AM.dds"
+            atlas = "maps/landscape/00_AllTerrain3_tiles/ground_AM.dds"
+            space_tex = "spaces/63_tundra/mmap.dds"
+            original = dds(256, 256, 9, 18)
+            with zipfile.ZipFile(package, "w") as archive:
+                archive.writestr(decal, original)
+            catalog = {
+                entry: {"entry": entry, "package": str(package), "width": 256, "height": 256,
+                        "format": "DXT5", "mips": 9, "split": False, "low": None}
+                for entry in (decal, atlas, space_tex)
+            }
+            self.assertEqual(wot_discovery.map_albedo_blocker(catalog[decal], "63_tundra"), "")
+            self.assertIn("Terrain atlas", wot_discovery.map_albedo_blocker(catalog[atlas], "63_tundra"))
+            self.assertIn("Map-wide", wot_discovery.map_albedo_blocker(catalog[space_tex], "63_tundra"))
+
+            tundra_spec = wot_discovery.make_map_spec("63_tundra")
+            for scale, expected_edge in ((2, 512), (4, 1024)):
+                added = dds(expected_edge, expected_edge, scale.bit_length() - 1, 33)
+                out_archive = root / tundra_spec["wotmod"]
+                with (
+                    mock.patch.object(map_textures, "scan_map_albedo", return_value=catalog),
+                    mock.patch.object(map_textures, "upscaled_top", return_value=(
+                        original, wot_common.parse_dds_header(original), added, wot_common.parse_dds_header(added),
+                    )) as upscale,
+                ):
+                    map_textures.build_map_selection(
+                        tmp, tundra_spec, [catalog[decal]], scale, None, None,
+                        output_path=out_archive, compute_mode="gpu+npu", e_cores_only=False,
+                    )
+                self.assertEqual(upscale.call_args.args[7], "gpu+npu")
+                self.assertEqual(upscale.call_args.args[8], scale)
+                self.assertFalse(upscale.call_args.kwargs.get("e_cores_only", True))
+                with zipfile.ZipFile(out_archive) as archive:
+                    built_info = wot_common.parse_dds_header(archive.read(f"res/{decal}"))
+                    self.assertEqual((built_info["width"], built_info["height"]), (expected_edge, expected_edge))
+                manifest = map_textures.read_map_manifest(out_archive)
+                self.assertEqual(manifest["scale"], scale)
+                self.assertEqual(manifest["map_id"], "63_tundra")
+                with mock.patch.object(map_textures, "scan_map_albedo", return_value=catalog):
+                    self.assertTrue(map_textures.validate_map_build(tmp, tundra_spec, out_archive)[0])
+
+    def test_legacy_karelia_manifest_still_validates(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            package = root / "01_karelia.pkg"
+            entry = "maps/decals_pbs/sample_AM.dds"
+            header = wot_common.build_dds_header(128, 128, 1, "DXT5")
+            stock = header + b"\x11" * (wot_common.parse_dds_header(header)["expected_size"] - 128)
+            with zipfile.ZipFile(package, "w") as archive:
+                archive.writestr(entry, stock)
+            out_header = wot_common.build_dds_header(256, 256, 2, "DXT5")
+            out_dds = out_header + b"\x22" * (wot_common.parse_dds_header(out_header)["expected_size"] - 128 - len(stock[128:])) + stock[128:]
+            import hashlib
+            payload = json.dumps({"version": 1, "scale": 2, "sources": {entry: {entry: hashlib.sha256(stock).hexdigest()}}, "marked": False})
+            meta = f'<root><id>local.wotgim.karelia</id><!--WOT G.I.M Karelia build\n{payload}--></root>'.encode("utf-8")
+            archive_path = root / "karelia_albedo.wotmod"
+            with zipfile.ZipFile(archive_path, "w", compression=zipfile.ZIP_STORED) as archive:
+                archive.writestr(f"res/{entry}", out_dds)
+                archive.writestr("meta.xml", meta)
+            catalog = {entry: {"entry": entry, "package": str(package), "width": 128, "height": 128, "format": "DXT5", "mips": 1, "split": False, "low": None}}
+            karelia_spec = wot_discovery.make_map_spec("01_karelia")
+            with mock.patch.object(map_textures, "scan_map_albedo", return_value=catalog):
+                ok, detail = map_textures.validate_map_build(tmp, karelia_spec, archive_path)
+            self.assertTrue(ok, detail)
+
+    def test_closed_preview_connection_does_not_send_second_response(self):
+        handler_type = unified_web_gui.make_handler("", unified_web_gui.JobManager())
+        handler = handler_type.__new__(handler_type)
+        handler.path = "/api/preview?file=preview.png"
+        handler.request_version = "HTTP/1.1"
+        handler.send_response = mock.Mock()
+        handler.end_headers = mock.Mock(side_effect=ConnectionResetError)
+        handler.wfile = mock.Mock()
+        handler.close_connection = False
+
+        with tempfile.TemporaryDirectory() as tmp:
+            Image.new("RGB", (4, 4)).save(Path(tmp) / "preview.png")
+            with mock.patch.object(unified_web_gui, "DEFAULT_CACHE_DIR", tmp):
+                handler.do_GET()
+
+                self.assertTrue(handler.close_connection)
+                handler.send_response.assert_called_once_with(200)
+                handler.wfile.write.assert_not_called()
+
+                handler.send_response.reset_mock()
+                handler.end_headers.side_effect = None
+                (Path(tmp) / "preview.png").write_bytes(b"invalid PNG")
+                handler.do_GET()
+
+                handler.send_response.assert_called_once_with(500)
+                self.assertIn(b"Failed to render preview", handler.wfile.write.call_args.args[0])
+
     def test_full_resolution_texture_sources(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -159,17 +279,27 @@ class TestUnifiedWebGUI(unittest.TestCase):
             cfg = root / "config.json"
             camo, camo_pkg = "vehicles/russian/Camouflage/patch_added.dds", "new_content.pkg"
             hd = camo.replace(".dds", "_hd.dds")
+            map_color = "maps/decals_pbs/sample_AM.dds"
+            map_hd = map_color.replace(".dds", "_hd.dds")
+            atlas_tile = "maps/landscape/00_AllTerrain3_tiles/Atlas_sample_AM.dds"
+            map_archive = root / "karelia_albedo.wotmod"
             cfg.write_text(json.dumps({"game_dir": tmp, "tanks": [tank], "camo_textures": [camo]}), encoding="utf-8")
             for archive, member, size in (
                 (packages / pkg, entry, (1024, 512)),
                 (root / "test_4k.wotmod", f"res/{entry}", (2048, 1024)),
                 (packages / camo_pkg, camo, (256, 256)),
                 (packages / "new_content_hd.pkg", hd, (512, 512)),
+                (packages / "shared_content.pkg", map_color, (64, 64)),
+                (packages / "shared_content_hd.pkg", map_hd, (128, 128)),
             ):
                 data = io.BytesIO()
                 Image.new("RGBA", size, (200, 30, 10, 96)).save(data, format="DDS", pixel_format="DXT5")
                 with zipfile.ZipFile(archive, "w") as zf:
                     zf.writestr(member, data.getvalue())
+            with zipfile.ZipFile(packages / "01_karelia.pkg", "w") as zf:
+                zf.writestr("spaces/01_karelia/space.bin", map_color.encode())
+                zf.writestr("maps/decals_pbs/sample_ANM.dds", data.getvalue())
+                zf.writestr(atlas_tile, data.getvalue())
             data = io.BytesIO()
             Image.new("RGBA", (2048, 2048), (20, 30, 40, 128)).save(data, format="DDS", pixel_format="DXT5")
             with zipfile.ZipFile(root / wot_common.CAMOS_WOTMOD, "w") as zf:
@@ -193,6 +323,15 @@ class TestUnifiedWebGUI(unittest.TestCase):
                     self.assertTrue(texture["built"])
                     self.assertEqual(texture["cache_file"], cache)
 
+                    with urllib.request.urlopen(f"{base}/api/map-albedo?map=karelia", timeout=10) as response:
+                        karelia_items = {item["entry"]: item for item in json.load(response)["textures"]}
+                    asset = karelia_items[map_hd]
+                    self.assertEqual(asset["entry"], map_hd)
+                    self.assertFalse(asset["local"])
+                    self.assertEqual(asset["vw"], 128)
+                    self.assertFalse(karelia_items[atlas_tile]["supported"])
+                    self.assertIn("Terrain atlas", karelia_items[atlas_tile]["blocker"])
+
                     with urllib.request.urlopen(f"{base}/api/camo-textures", timeout=10) as response:
                         camos = json.load(response)["textures"]
                     self.assertEqual([item["entry"] for item in camos if item["selected"]], [camo])
@@ -204,6 +343,8 @@ class TestUnifiedWebGUI(unittest.TestCase):
                         ("/api/texture-image?" + urlencode({"entry": entry, "variant": "built"}), (2048, 1024)),
                         ("/api/texture-image?" + urlencode({"entry": camo, "pkg": camo_pkg, "variant": "vanilla"}), (512, 512)),
                         ("/api/texture-image?" + urlencode({"entry": camo, "variant": "built"}), (2048, 2048)),
+                        ("/api/texture-image?" + urlencode({"map": "karelia", "entry": map_hd, "variant": "vanilla"}), (128, 128)),
+                        ("/api/texture-image?" + urlencode({"map": "karelia", "entry": atlas_tile, "variant": "vanilla"}), (128, 128)),
                         (f"/api/preview?file={cache}&full=1", (2048, 1024)),
                         (f"/api/preview?file={cache}", (112, 56)),
                     ):
@@ -217,9 +358,56 @@ class TestUnifiedWebGUI(unittest.TestCase):
                         runner(lambda _: None, threading.Event())
                         return True
 
+                    def extract_map_source(archives, package, members, *_args, **_kwargs):
+                        with Image.open(io.BytesIO(archives[package].read(members[0]))) as image:
+                            return image.convert("RGBA")
+
+                    encoded_mips = []
+
+                    def encode_map_mip(image, fmt, mips, *_args, **_kwargs):
+                        self.assertEqual(mips, "1")
+                        self.assertEqual(image.getchannel("A").getextrema(), (96, 96))
+                        encoded_mips.append((image.size, image.getpixel((image.width // 10, image.height * 13 // 100))))
+                        buf = io.BytesIO()
+                        image.save(buf, format="DDS", pixel_format=fmt)
+                        return buf.getvalue()[128:]
+
+                    request = urllib.request.Request(
+                        f"{base}/api/camo-selection",
+                        data=json.dumps({"camo_textures": [camo], "scale": 2}).encode(),
+                    )
+                    with urllib.request.urlopen(request, timeout=10) as response:
+                        self.assertEqual(json.load(response), {"camo_textures": [camo], "scale": 2})
+
+                    request = urllib.request.Request(
+                        f"{base}/api/map-selection",
+                        data=json.dumps({"map": "karelia", "textures": [map_hd], "scale": 4}).encode(),
+                    )
+                    with urllib.request.urlopen(request, timeout=10) as response:
+                        self.assertEqual(json.load(response), {"map": "karelia", "textures": [map_hd], "scale": 4})
+
+                    request = urllib.request.Request(
+                        f"{base}/api/map-selection",
+                        data=json.dumps({"map": "karelia", "textures": [map_hd], "scale": 3}).encode(),
+                    )
+                    with self.assertRaises(urllib.error.HTTPError) as ctx:
+                        urllib.request.urlopen(request, timeout=10)
+                    self.assertEqual(ctx.exception.code, 400)
+                    request = urllib.request.Request(
+                        f"{base}/api/map-selection",
+                        data=json.dumps({"map": "karelia", "textures": [atlas_tile], "scale": 2}).encode(),
+                    )
+                    with self.assertRaises(urllib.error.HTTPError) as ctx:
+                        urllib.request.urlopen(request, timeout=10)
+                    self.assertEqual(ctx.exception.code, 400)
+                    self.assertIn(b"Terrain atlas", ctx.exception.read())
+
                     with (
                         mock.patch.object(unified_web_gui.JobManager, "start", new=run_selected_job),
                         mock.patch.object(unified_web_gui, "build_camos_wotmod") as build,
+                        mock.patch.object(map_textures, "_extract_pkg_dds_as_rgba", side_effect=extract_map_source),
+                        mock.patch.object(map_textures.ov_upscaler, "upscale_rgb_openvino", side_effect=lambda rgb, *_args, **_kwargs: rgb) as ov_mock,
+                        mock.patch.object(map_textures, "_texconv_encode", side_effect=encode_map_mip),
                     ):
                         request = urllib.request.Request(f"{base}/api/actions/build", data=b'{"target":"camos"}')
                         with urllib.request.urlopen(request, timeout=10) as response:
@@ -227,6 +415,85 @@ class TestUnifiedWebGUI(unittest.TestCase):
                         specs = build.call_args.kwargs["camo_specs"]
                         self.assertEqual([spec.entry for spec in specs], [camo])
                         self.assertEqual(specs[0].source, hd)
+                        self.assertEqual(specs[0].target_width, 1024)
+                        with self.assertRaises(urllib.error.HTTPError) as ctx:
+                            request = urllib.request.Request(
+                                f"{base}/api/actions/map-install",
+                                data=b'{"map":"karelia"}',
+                                method="POST",
+                            )
+                            urllib.request.urlopen(request, timeout=10)
+                        self.assertEqual(ctx.exception.code, 400)
+                        request = urllib.request.Request(f"{base}/api/actions/build", data=b'{"target":"map:karelia","mark":true}')
+                        with urllib.request.urlopen(request, timeout=10) as response:
+                            self.assertEqual(response.status, 202)
+                        self.assertEqual(ov_mock.call_args.kwargs["compute_mode"], "gpu+npu")
+                        self.assertTrue(ov_mock.call_args.kwargs["e_cores_only"])
+                        manifest = map_textures.read_map_manifest(map_archive)
+                        self.assertEqual(manifest["scale"], 4)
+                        self.assertTrue(manifest["marked"])
+                        self.assertEqual(encoded_mips, [((512, 512), (0, 230, 118, 96)), ((256, 256), (255, 214, 0, 96))])
+                        self.assertEqual(set(manifest["sources"][map_hd]), {map_hd, map_color})
+                        with zipfile.ZipFile(map_archive) as archive:
+                            self.assertFalse(archive.comment)
+                        query = urlencode({"map": "karelia", "entry": map_hd, "variant": "built"})
+                        with urllib.request.urlopen(f"{base}/api/texture-image?{query}", timeout=10) as response:
+                            with Image.open(io.BytesIO(response.read())) as image:
+                                self.assertEqual(image.size, (512, 512))
+                        installed = Path(wot_discovery.detect_client_paths(tmp)["mods_dir"]) / map_archive.name
+                        for action, present in (("install", True), ("remove", False)):
+                            request = urllib.request.Request(
+                                f"{base}/api/actions/map-{action}",
+                                data=b'{"map":"karelia"}',
+                                method="POST",
+                            )
+                            with urllib.request.urlopen(request, timeout=10) as response:
+                                self.assertEqual(response.status, 202)
+                            self.assertEqual(installed.exists(), present)
+                            self.assertTrue(map_archive.exists())
+                            with urllib.request.urlopen(f"{base}/api/status", timeout=10) as response:
+                                package = next(m for m in json.load(response)["maps"] if m["key"] == "karelia")
+                            self.assertEqual(package["installed"], present)
+                            self.assertEqual(package["selected_count"], 1)
+                            self.assertEqual(package["scale"], 4)
+                            self.assertEqual(package["size"], map_archive.stat().st_size)
+                            self.assertTrue(package["built"])
+                            self.assertTrue(package["marked"])
+                            self.assertFalse(package["rebuild"])
+                        with zipfile.ZipFile(packages / "shared_content.pkg", "w") as archive:
+                            changed = io.BytesIO()
+                            Image.new("RGBA", (64, 64), (20, 170, 30, 96)).save(changed, format="DDS", pixel_format="DXT5")
+                            archive.writestr(map_color, changed.getvalue())
+                        with urllib.request.urlopen(f"{base}/api/map-albedo?map=karelia", timeout=10) as response:
+                            catalog = json.load(response)
+                        self.assertTrue(next(item["built"] for item in catalog["textures"] if item["entry"] == map_hd))
+                        self.assertTrue(catalog["package"]["rebuild"])
+                        karelia_spec = wot_discovery.make_map_spec("01_karelia")
+                        ok, detail = map_textures.validate_map_build(tmp, karelia_spec, map_archive)
+                        self.assertFalse(ok)
+                        self.assertIn("source content or layout changed", detail)
+
+                        with zipfile.ZipFile(packages / "02_malinovka.pkg", "w") as archive:
+                            archive.writestr("spaces/02_malinovka/space.bin", b"")
+                        with urllib.request.urlopen(f"{base}/api/maps/catalog", timeout=10) as response:
+                            client_maps = json.load(response)["maps"]
+                        self.assertTrue(any(m["map_id"] == "02_malinovka" and not m["configured"] for m in client_maps))
+                        request = urllib.request.Request(
+                            f"{base}/api/maps/add",
+                            data=b'{"map_id":"02_malinovka"}',
+                            method="POST",
+                        )
+                        with urllib.request.urlopen(request, timeout=10) as response:
+                            added_map = json.load(response)["map"]
+                        self.assertEqual(added_map["key"], "malinovka")
+                        request = urllib.request.Request(
+                            f"{base}/api/maps/remove",
+                            data=b'{"map":"malinovka"}',
+                            method="POST",
+                        )
+                        with urllib.request.urlopen(request, timeout=10) as response:
+                            remaining_maps = json.load(response)["maps"]
+                        self.assertFalse(any(m["key"] == "malinovka" for m in remaining_maps))
 
                     added = "vehicles/russian/Camouflage/new_with_patch.dds"
                     with zipfile.ZipFile(packages / "patch.pkg", "w") as zf:
@@ -281,6 +548,27 @@ class TestUnifiedWebGUI(unittest.TestCase):
                 with self.assertRaises(urllib.error.HTTPError) as ctx:
                     urllib.request.urlopen(f"{base}/api/preview?file=../x.png")
                 self.assertEqual(ctx.exception.code, 400)
+
+                with closing(HTTPConnection("127.0.0.1", port, timeout=5)) as conn:
+                    for path, body, expected in (
+                        ("/api/actions/cancel", b"{}", 200),
+                        ("/api/actions/verify", b"{}", 202),
+                        ("/api/missing", b"{}", 404),
+                        ("/api/actions/cancel", b"{", 400),
+                    ):
+                        with self.subTest(path=path, body=body), mock.patch.object(unified_web_gui.JobManager, "start", return_value=True):
+                            conn.request("POST", path, body=body, headers={"Content-Type": "application/json"})
+                            response = conn.getresponse()
+                            self.assertEqual(response.status, expected)
+                            json.load(response)
+                            socket = conn.sock
+                            self.assertIsNotNone(socket)
+
+                            conn.request("GET", "/api/status")
+                            response = conn.getresponse()
+                            self.assertEqual(response.status, 200)
+                            self.assertIn("job_running", json.load(response))
+                            self.assertIs(conn.sock, socket)
 
                 shut = json.loads(
                     urllib.request.urlopen(urllib.request.Request(f"{base}/api/shutdown", method="POST")).read()

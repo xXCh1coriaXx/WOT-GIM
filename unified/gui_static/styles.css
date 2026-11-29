@@ -59,7 +59,7 @@ code {
 }
 
 .brand-text h1, .section-toolbar h2, .section-head h2, .card-title,
-.settings-card h2, .info-card h3, .compute-header h3, .camos-section h3,
+.settings-card h2, .info-card h3, .compute-header h3,
 .modal-header h3, .tab-btn {
   font-family: var(--font-heading);
   text-transform: uppercase;
@@ -97,17 +97,34 @@ code {
 }
 
 .brand-emblem {
+  position: relative;
+  flex: none;
   width: 40px;
   height: 40px;
   border-radius: var(--radius);
   background: linear-gradient(135deg, var(--accent-hover), var(--accent));
   color: var(--bg-base);
-  font-weight: 800;
-  font-size: 16px;
-  display: grid;
-  place-items: center;
-  letter-spacing: 0.5px;
   box-shadow: 0 0 12px var(--accent-soft);
+}
+
+.brand-emblem::before,
+.brand-emblem::after {
+  content: "";
+  position: absolute;
+  background: currentColor;
+}
+
+.brand-emblem::before {
+  inset: 8px;
+  clip-path: polygon(55% 0, 100% 0, 100% 45%, 82% 45%, 82% 31%, 47% 66%, 34% 53%, 69% 18%, 55% 18%);
+}
+
+.brand-emblem::after {
+  left: 8px;
+  bottom: 8px;
+  width: 5px;
+  height: 5px;
+  box-shadow: 0 -7px, 7px 0, 14px 0;
 }
 
 .brand-text h1 {
@@ -309,7 +326,7 @@ code {
 /* Main Content */
 .main-content {
   flex: 1;
-  padding: 20px 22px 26px;
+  padding: 20px 22px 140px;
   max-width: 1440px;
   width: 100%;
   margin: 0 auto;
@@ -475,16 +492,36 @@ code {
   padding-top: 4px;
 }
 
-.camos-section {
+.package-summaries {
+  display: grid;
+  gap: 12px;
   margin-top: 24px;
 }
 
-.camos-section h3 {
-  margin: 0 0 12px;
-  font-size: 15px;
-  color: var(--text-muted);
-  text-transform: uppercase;
-  letter-spacing: 0.6px;
+.package-summary {
+  flex-direction: row;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.package-summary > div {
+  min-width: 0;
+}
+
+.package-summary .pill-badge {
+  white-space: nowrap;
+}
+
+.package-summary .card-meta {
+  align-items: center;
+  margin-top: 6px;
+}
+
+.package-summary .card-actions {
+  align-items: center;
+  margin-top: 0;
+  padding-top: 0;
 }
 
 /* Shadows, Visuals & Proxy */
@@ -799,7 +836,7 @@ code {
 .git-grid dd {
   margin: 0;
   font-family: var(--font-mono);
-  word-break: break-all;
+  overflow-wrap: anywhere;
 }
 
 .git-subhead {

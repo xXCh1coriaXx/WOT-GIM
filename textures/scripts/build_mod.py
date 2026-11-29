@@ -345,7 +345,7 @@ def _compute_mip_badge_tag(size: Tuple[int, int], mip_level: int) -> str:
     return f"{label} MIP{mip_level}"
 
 
-def stamp_mip_badges(im: Image.Image, tex_name: str, mip_level: int) -> Image.Image:
+def stamp_mip_badges(im: Image.Image, tex_name: str, mip_level: int, *, label: str = "") -> Image.Image:
     """Stamps color-coded resolution badges onto exterior flat plates."""
     if mip_level not in MIP_BADGE_STYLES:
         return im
@@ -358,6 +358,8 @@ def stamp_mip_badges(im: Image.Image, tex_name: str, mip_level: int) -> Image.Im
     draw = ImageDraw.Draw(out)
     w, h = out.size
     tag = _compute_mip_badge_tag(out.size, mip_level)
+    if label:
+        tag = f"{label} {tag}"
 
     for x0n, y0n, x1n, y1n in regions:
         x0 = max(0, min(w - 1, int(round(x0n * w))))

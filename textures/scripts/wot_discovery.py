@@ -14,7 +14,7 @@ import struct
 import xml.etree.ElementTree as ET
 import zipfile
 from pathlib import Path
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import lru_cache
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
@@ -270,6 +270,17 @@ def selected_camo_paths(config: Dict[str, Any]) -> set[str]:
     return {p for p in paths if isinstance(p, str) and is_camo_entry(p)} if isinstance(paths, list) else set(_CAMO_PRESETS)
 
 
+def upscale_scale(config: Dict[str, Any], key: str, default: int) -> int:
+    value = config.get(key, default)
+    return value if type(value) is int and value in (2, 4) else default
+
+
+def scaled_dimensions(width: int, height: int, scale: int) -> tuple[int, int]:
+    if max(width, height) * scale > 4096:
+        raise ValueError(f"{scale}× would exceed the 4096-pixel limit for a {width}×{height} source")
+    return width * scale, height * scale
+
+
 @dataclass(frozen=True)
 class CamoTexture:
     entry: str
@@ -389,6 +400,193 @@ def _package_stamps(paths: Sequence[str]) -> tuple[tuple[str, int, int], ...]:
     return tuple(packages)
 
 
+KARELIA_MAP = "01_karelia"
+TUNDRA_MAP = "63_tundra"
+DEFAULT_MAP_SPECS: tuple[Dict[str, Any], ...] = (
+    {"key": "karelia", "map_id": KARELIA_MAP, "name": "Karelia", "wotmod": "karelia_albedo.wotmod"},
+    {"key": "tundra", "map_id": TUNDRA_MAP, "name": "Tundra", "wotmod": "tundra_albedo.wotmod"},
+)
+LEGACY_MAP_WOTMODS: Dict[str, tuple[str, ...]] = {
+    "tundra": ("tundra_albedo_2k.wotmod",),
+}
+_MAP_BASE_PKG = re.compile(r"^(\d+)_([a-z0-9_]+)\.pkg$", re.IGNORECASE)
+_MAP_DISPLAY_NAMES: Dict[str, str] = {
+    "01_karelia": "Karelia",
+    "02_malinovka": "Malinovka",
+    "04_himmelsdorf": "Himmelsdorf",
+    "05_prohorovka": "Prokhorovka",
+    "06_ensk": "Ensk",
+    "07_lakeville": "Lakeville",
+    "08_ruinberg": "Ruinberg",
+    "10_hills": "Mines",
+    "11_murovanka": "Murovanka",
+    "13_erlenberg": "Erlenberg",
+    "14_siegfried_line": "Siegfried Line",
+    "17_munchen": "Widepark",
+    "18_cliff": "Cliff",
+    "19_monastery": "Abbey",
+    "23_westfeld": "Westfield",
+    "28_desert": "Sand River",
+    "29_el_hallouf": "El Halluf",
+    "31_airfield": "Airfield",
+    "33_fjord": "Fjords",
+    "34_redshire": "Redshire",
+    "35_steppes": "Steppes",
+    "36_fishing_bay": "Fisherman's Bay",
+    "37_caucasus": "Mountain Pass",
+    "38_mannerheim_line": "Mannerheim Line",
+    "44_north_america": "Live Oaks",
+    "45_north_america": "Highway",
+    "47_canada_a": "Serene Coast",
+    "59_asia_great_wall": "Empire's Border",
+    "60_asia_miao": "Pearl River",
+    "63_tundra": "Tundra",
+    "95_lost_city_ctf": "Ghost Town",
+    "99_poland": "Studzianki",
+    "101_dday": "Overlord",
+    "105_germany": "Berlin",
+    "112_eiffel_tower_ctf": "Paris",
+    "114_czech": "Pilsen",
+    "115_sweden": "Glacier",
+    "120_graf_zeppelin": "Safe Haven",
+    "121_lost_paradise_v": "Oyster Bay",
+    "128_last_frontier_v": "Outpost",
+}
+_MAP_ALBEDO = re.compile(rb"(?:maps|content|vegetation|spaces)/[a-z0-9_./-]+_AM(?:_hd)?\.dds", re.IGNORECASE)
+
+
+def make_map_spec(map_id: str, name: Optional[str] = None, key: Optional[str] = None) -> Dict[str, Any]:
+    """Build a normalized map package specification from a client map package ID."""
+    default = next((item for item in DEFAULT_MAP_SPECS if item["map_id"] == map_id), None)
+    if default is not None:
+        return {
+            "key": key or default["key"],
+            "map_id": map_id,
+            "name": name or default["name"],
+            "wotmod": f"{key or default['key']}_albedo.wotmod",
+        }
+    match = _MAP_BASE_PKG.match(f"{map_id}.pkg")
+    slug = (match.group(2) if match else map_id).lower()
+    norm_key = re.sub(r"[^a-z0-9_]+", "_", (key or slug).lower()).strip("_") or map_id.lower()
+    display = name or _MAP_DISPLAY_NAMES.get(map_id) or " ".join(part.capitalize() for part in slug.split("_"))
+    return {
+        "key": norm_key,
+        "map_id": map_id,
+        "name": display,
+        "wotmod": f"{norm_key}_albedo.wotmod",
+    }
+
+
+def scan_client_maps(game_dir: str) -> List[Dict[str, Any]]:
+    """List base map packages installed in the client's res/packages directory."""
+    packages = detect_client_paths(game_dir).get("packages", [])
+    pkg_names = {Path(p).name.lower() for p in packages}
+    base_ids: List[str] = []
+    slug_counts: Dict[str, int] = {}
+    for pkg in sorted(packages, key=lambda p: Path(p).name.lower()):
+        stem = Path(pkg).stem
+        if stem.lower().endswith("_hd"):
+            continue
+        match = _MAP_BASE_PKG.match(Path(pkg).name)
+        if not match:
+            continue
+        base_ids.append(stem)
+        slug = match.group(2).lower()
+        slug_counts[slug] = slug_counts.get(slug, 0) + 1
+
+    results: List[Dict[str, Any]] = []
+    for map_id in base_ids:
+        match = _MAP_BASE_PKG.match(f"{map_id}.pkg")
+        slug = match.group(2).lower() if match else map_id.lower()
+        key = map_id.lower() if slug_counts.get(slug, 0) > 1 and not any(d["map_id"] == map_id for d in DEFAULT_MAP_SPECS) else None
+        spec = make_map_spec(map_id, key=key)
+        spec["has_hd"] = f"{map_id.lower()}_hd.pkg" in pkg_names
+        results.append(spec)
+    results.sort(key=lambda item: (item["name"].casefold(), item["map_id"]))
+    return results
+
+
+@lru_cache(maxsize=8)
+def _scan_map_albedo(map_id: str, packages: tuple[tuple[str, int, int], ...]) -> Dict[str, Dict[str, Any]]:
+    map_packages = {f"{map_id}.pkg", f"{map_id}_hd.pkg"}
+    refs = set()
+    located = {}
+    space_root = f"spaces/{map_id}/"
+    for path, _, _ in packages:
+        if Path(path).name not in map_packages:
+            continue
+        try:
+            with zipfile.ZipFile(path) as archive:
+                for entry in archive.namelist():
+                    if entry.startswith(space_root) and entry.endswith(("/space.bin", ".cdata_processed")):
+                        refs.update(match.group().decode("ascii").lower().removesuffix("_hd.dds").removesuffix(".dds")
+                                    for match in _MAP_ALBEDO.finditer(archive.read(entry)))
+                    if _MAP_ALBEDO.fullmatch(entry.encode("utf-8")):
+                        refs.add(entry.lower().removesuffix("_hd.dds").removesuffix(".dds"))
+        except (OSError, zipfile.BadZipFile):
+            continue
+
+    if not refs:
+        return {}
+    for path, _, _ in packages:
+        local = Path(path).name in map_packages
+        try:
+            with zipfile.ZipFile(path) as archive:
+                for entry in archive.namelist():
+                    lower = entry.lower()
+                    if not lower.endswith(("_am.dds", "_am_hd.dds")):
+                        continue
+                    key = lower.removesuffix("_hd.dds").removesuffix(".dds")
+                    if key not in refs:
+                        continue
+                    lod = lower.endswith("_hd.dds")
+                    variants = located.setdefault(key, {})
+                    if lod in variants and (variants[lod]["local"] or not local):
+                        continue
+                    try:
+                        with archive.open(entry) as f:
+                            header = wot_common.parse_dds_header(f.read(128))
+                    except (OSError, ValueError, zipfile.BadZipFile):
+                        continue
+                    variants[lod] = {
+                        "entry": entry, "package": path, "local": local,
+                        "width": header["width"], "height": header["height"], "format": header["fourcc"],
+                        "mips": header["mips"],
+                    }
+        except (OSError, zipfile.BadZipFile):
+            continue
+    result = {}
+    for variants in located.values():
+        high, low = variants.get(True), variants.get(False)
+        record = high or low
+        if record:
+            result[record["entry"]] = {**record, "split": high is not None, "low": low if high else None}
+    return result
+
+
+def scan_karelia_albedo(game_dir: str) -> Dict[str, Dict[str, Any]]:
+    return scan_map_albedo(game_dir, KARELIA_MAP)
+
+
+def scan_map_albedo(game_dir: str, map_id: str) -> Dict[str, Dict[str, Any]]:
+    return _scan_map_albedo(map_id, _package_stamps(detect_client_paths(game_dir)["packages"]))
+
+
+def map_albedo_blocker(record: Dict[str, Any], map_id: Optional[str] = None) -> str:
+    entry_cf = record["entry"].casefold()
+    if entry_cf.startswith("maps/landscape/"):
+        return "Terrain atlas requires the original size"
+    if map_id and entry_cf.startswith(f"spaces/{map_id.casefold()}/"):
+        return "Map-wide space texture (kept at original size)"
+    if record["format"] not in ("DXT1", "DXT5"):
+        return "Unsupported DDS format"
+    if record["split"]:
+        low = record["low"]
+        if (low is None or record["mips"] != 1 or low["format"] != record["format"]
+                or (record["width"], record["height"]) != (2 * low["width"], 2 * low["height"])):
+            return "Unsupported HD/SD mip layout"
+    return ""
+
 def scan_camo_catalog(game_dir: str, force: bool = False) -> Dict[str, CamoTexture]:
     info = detect_client_paths(game_dir)
     if force:
@@ -432,7 +630,7 @@ def vehicle_icon(game_dir: str, vehicle: str) -> Optional[tuple[str, str]]:
 CAMO_ENCODINGS = {"DXT1", "DXT3", "DXT5", "BC7_UNORM", "BC7_UNORM_SRGB"}
 
 
-def resolve_camo_specs(game_dir: str, paths: Optional[set[str]] = None) -> list[CamoTexture]:
+def resolve_camo_specs(game_dir: str, paths: Optional[set[str]] = None, scale: Optional[int] = None) -> list[CamoTexture]:
     wanted = set(_CAMO_PRESETS) if paths is None else paths
     if not wanted:
         return []
@@ -444,6 +642,12 @@ def resolve_camo_specs(game_dir: str, paths: Optional[set[str]] = None) -> list[
     unsupported = [spec.entry for spec in specs if spec.encoding not in CAMO_ENCODINGS]
     if unsupported:
         raise ValueError(f"Unsupported camouflage texture formats: {', '.join(unsupported)}")
+    if scale is not None:
+        resized = []
+        for spec in specs:
+            width, height = scaled_dimensions(spec.width, spec.height, scale)
+            resized.append(replace(spec, target_width=width, target_height=height))
+        return resized
     return specs
 
 

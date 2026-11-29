@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-verify_unified.py - Unified status, git info, and 6-point verification suite for WoT Unified V1.
+verify_unified.py - Unified status, git info, and verification suite for WOT G.I.M.
 """
 
 import argparse
@@ -30,27 +30,31 @@ from wot_discovery import (  # noqa: E402
     detect_client_paths,
     resolve_camo_specs,
     selected_camo_paths,
+    upscale_scale,
 )
 import hw_compute  # noqa: E402
 from build_mod import (  # noqa: E402
     DEFAULT_CACHE_DIR,
     DEFAULT_OUT_DIR,
     DEFAULT_TEXCONV,
-    resolve_active_tank_specs,
 )
 from verify_mod import (  # noqa: E402
     DEFAULT_PREFS_FILE,
     _check_game_log_precache,
     _read_preferences_tq,
-    check_anm_channels,
     check_texture_wotmods,
     sha256_file,
 )
+from map_textures import validate_map_build  # noqa: E402
 from unified_core import (  # noqa: E402
     CORE_WOTMOD,
     DEFAULT_SHADOWS_CONFIG,
     SUPERSEDED_WOTMODS,
     ensure_unified_config,
+    get_configured_maps,
+    map_package_status,
+    resolve_albedo_tank_specs,
+    tank_archive_is_albedo_only,
 )
 
 
@@ -158,6 +162,7 @@ def get_unified_status(
         w_name = entry.get("wotmod") or f"{key}_4k.wotmod"
         enabled = bool(entry.get("enabled", True))
         insp = _inspect(w_name)
+        insp["synced"] = insp["synced"] and tank_archive_is_albedo_only(os.path.join(out_dir, w_name))
         tanks_list.append({
             "key": key,
             "display_name": entry.get("display_name", entry.get("vehicle_dir", key)),
@@ -177,7 +182,7 @@ def get_unified_status(
     if include_camos and camos_insp["built"]:
         try:
             selection_matches = camo_archive_matches(os.path.join(out_dir, CAMOS_WOTMOD),
-                                                      resolve_camo_specs(game_dir, camo_paths))
+                                                      resolve_camo_specs(game_dir, camo_paths, upscale_scale(config, "camo_scale", 4)))
         except ValueError:
             pass
     camos_insp["synced"] = camos_insp["synced"] and selection_matches
@@ -227,6 +232,7 @@ def get_unified_status(
         "core": core_status,
         "tanks": tanks_list,
         "camos": camos_status,
+        "maps": [map_package_status(game_dir, out_dir, spec) for spec in get_configured_maps(config)],
         "preferences": {"ok": prefs_ok, "texture_quality": tq_val},
         "game_log_precache": game_log_precache,
         "native_shadow": _inspect_native_shadow(game_dir, shadows_cfg),
@@ -386,14 +392,16 @@ def run_unified_verification(
     config: Optional[Dict[str, Any]] = None,
     progress_cb: Optional[Callable[[Dict[str, Any]], None]] = None,
 ) -> Dict[str, Any]:
-    """Run all 6 unified verification checks and return {"ok": bool, "checks": [...]}."""
+    """Run all unified verification checks and return {"ok": bool, "checks": [...]}."""
     cfg = config if config is not None else ensure_unified_config()
     gdir = game_dir or cfg.get("game_dir", "")
     out_dir = repo_dir if os.path.basename(os.path.normpath(repo_dir)) == "MOD" else os.path.join(repo_dir, "MOD")
 
-    active_specs = resolve_active_tank_specs(cfg, gdir, include_disabled=False)
+    active_specs = resolve_albedo_tank_specs(cfg, gdir)
     camo_paths = selected_camo_paths(cfg)
     include_camos = bool(cfg.get("include_camos", True) and camo_paths)
+    configured_maps = get_configured_maps(cfg)
+    total_steps = 6 + len(configured_maps)
     client_info = detect_client_paths(gdir)
     mods_dir = client_info.get("mods_dir", "")
     shadows_cfg = {**DEFAULT_SHADOWS_CONFIG, **(cfg.get("shadows") or {})}
@@ -402,7 +410,7 @@ def run_unified_verification(
 
     def _step(idx: int, msg: str) -> None:
         if progress_cb is not None:
-            progress_cb({"phase": "verify", "current": idx, "total": 6, "message": msg})
+            progress_cb({"phase": "verify", "current": idx, "total": total_steps, "message": msg})
 
     _step(1, "Checking preferences.xml")
     ok_prefs, _tq, prefs_detail = _read_preferences_tq()
@@ -414,7 +422,7 @@ def run_unified_verification(
 
     _step(3, "Checking 4K texture & camo .wotmods")
     try:
-        camo_specs = resolve_camo_specs(gdir, camo_paths) if include_camos else []
+        camo_specs = resolve_camo_specs(gdir, camo_paths, upscale_scale(cfg, "camo_scale", 4)) if include_camos else []
         ok_tex = check_texture_wotmods(out_dir, target_tank="all", texconv_path=DEFAULT_TEXCONV,
                                       tank_specs=active_specs, include_camos=include_camos, camo_specs=camo_specs)
         if include_camos and not camo_archive_matches(os.path.join(out_dir, CAMOS_WOTMOD), camo_specs):
@@ -433,9 +441,11 @@ def run_unified_verification(
     ok_sync, sync_detail = _check_sync_and_collisions(out_dir, mods_dir, active_specs, include_camos)
     checks.append({"name": "Client Sync & Zero VFS Collisions", "ok": ok_sync, "detail": sync_detail})
 
-    _step(5, "Checking _ANM channels & cutout masks")
-    ok_anm = check_anm_channels(out_dir, texconv_path=DEFAULT_TEXCONV, target_tank="all", tank_specs=active_specs, game_dir=gdir)
-    checks.append({"name": "ANM Channels & Cutout Masks", "ok": ok_anm, "detail": "Cutout mask preservation, B=0, unit-circle XY"})
+    _step(5, "Checking tank texture overrides")
+    legacy_tanks = [spec["wotmod"] for spec in active_specs.values()
+                    if not tank_archive_is_albedo_only(os.path.join(out_dir, spec["wotmod"]))]
+    checks.append({"name": "Albedo-Only Tank Packages", "ok": not legacy_tanks,
+                   "detail": f"Rebuild needed for {', '.join(legacy_tanks)}" if legacy_tanks else "Stock normal maps"})
 
     _step(6, "Checking Native EXE & D3D11 Proxy")
     native = _inspect_native_shadow(gdir, shadows_cfg)
@@ -446,11 +456,35 @@ def run_unified_verification(
         "detail": f"EXE={native['exe_state']}, Proxy={'installed' if native['proxy_installed'] else 'not installed'}, Atlas={native['atlas_scale']}x",
     })
 
+    for index, map_spec in enumerate(configured_maps, 7):
+        label = map_spec["name"]
+        _step(index, f"Checking {label} installation")
+        status = map_package_status(gdir, out_dir, map_spec)
+        local_path = os.path.join(out_dir, map_spec["wotmod"])
+        active_path = os.path.join(mods_dir, map_spec["wotmod"])
+        local_ok, local_detail = (
+            validate_map_build(gdir, map_spec, local_path) if os.path.isfile(local_path)
+            else (True, f"No local {label} build")
+        )
+        if status["installed"]:
+            active_ok, active_detail = (
+                validate_map_build(gdir, map_spec, active_path)
+                if status.get("local_differs") or not os.path.isfile(local_path)
+                else (local_ok, local_detail)
+            )
+        else:
+            active_ok, active_detail = True, status["detail"]
+        checks.append({
+            "name": label,
+            "ok": status["ok"] and local_ok and active_ok,
+            "detail": f"{active_detail}; local: {local_detail}",
+        })
+
     return {"ok": all(c["ok"] for c in checks), "checks": checks}
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="WoT Unified V1 Verification Suite")
+    parser = argparse.ArgumentParser(description="WOT G.I.M Verification Suite")
     parser.add_argument("--config", default=DEFAULT_CONFIG_PATH, help="Path to config.json")
     parser.add_argument("--game-dir", default=None, help="Override game directory")
     args = parser.parse_args()

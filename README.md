@@ -1,10 +1,12 @@
-# WoT Unified Mod V1 (`v1.5.0`)
+# WOT G.I.M
+
+Graphics Improvement Mod for World of Tanks.
 
 Unified World of Tanks EU mod suite combining **TankPort** (dynamic/contact shadows, all-tanks shallow-water effects, terrain/TDL fixes, CPU/I/O tuning, frame pacing, and optional native EXE/D3D11 proxy) with the **WoT 4K Texture Pipeline** (4K tank textures, 3D styles, seamless 4K/2K camouflages, and VRAM-aware streaming).
 
 ## Repository & Branch Architecture
 
-- **`main`**: Unified V1 releases with the unified core, Web GUI, verification suite, hardware-accelerated texture pipeline, and merged `shadows/` + `textures/`.
+- **`main`**: WOT G.I.M stable releases with the unified core, Web GUI, 8-point verification suite, hardware-accelerated texture pipeline, and merged `shadows/` + `textures/` + map albedo packages.
 - **`shadows`**: Upstream TankPort shadow, water, visual, and D3D11 proxy modules.
 - **`textures`**: Upstream WoT 4K AI-upscaled texture pipeline with E-core parallel pool and Intel NPU/GPU OpenVINO runner.
 
@@ -27,13 +29,15 @@ python unified/web_gui.py --open
 ```
 Serves the Unified Web UI on `http://127.0.0.1:8742/`.
 
-In **My 4K Tanks**, open **Inspect / Preview** and click a texture thumbnail or **Compare**. Move the slider to reveal the vanilla texture on the left and the upscaled texture on the right. Choose **Fit**, **100%**, or **200%** and scroll to pan. Use **Previous** and **Next** or the `[` and `]` keys to move between textures with the same zoom and split.
+Unified tank builds upscale albedo (AM) and use the client's stock normal maps. Build Single, Build All, and 1-Click Patch Sync replace older Unified tank packages containing normal-map overrides. The standalone texture tools and pilot retain the normal-map pipeline for comparisons.
+
+In **Dashboard**, open **Inspect / Preview** and click a texture thumbnail or **Compare**. Move the slider to reveal the vanilla texture on the left and the upscaled texture on the right. Choose **Fit**, **100%**, or **200%** and scroll to pan. Use **Previous** and **Next** or the `[` and `]` keys to move between textures with the same zoom and split.
 
 Press **V** to alternate between full vanilla and full upscaled views, or select **Split** to restore the divider.
 
 Open **Browse Client → Camouflages** to search the installed client's camouflage patterns by display name, texture name, or nation. Vehicle cards use the client’s vehicle artwork when available. Camouflage cards show a texture swatch. Click a swatch to open the comparison viewer, or check **Upscale** to add the pattern to your selection.
 
-**Save Selection** keeps your choices for later. **Build Selected** also saves them and rebuilds the shared `camos_4k.wotmod` from those textures. **Build All** and **1-Click Patch Sync** use the saved selection when camouflage is enabled. Clear the selection or disable camouflage and run **1-Click Patch Sync** to remove the deployed camouflage mod.
+Choose **2×** or **4×** for the camouflage selection, then use **Save Selection** to keep your choices for later. **Build Selected** also saves them and rebuilds the shared `camos_4k.wotmod` from those textures. **Build All** and **1-Click Patch Sync** use the saved selection and scale when camouflage is enabled. Clear the selection or disable camouflage and run **1-Click Patch Sync** to remove the deployed camouflage mod.
 
 The catalog reads mounted packages from the configured client and refreshes when their version or file stamps change. **Rescan** forces a refresh. Shared and seasonal camouflage names can point to the same texture, so they share one upscale selection. New patterns start unchecked. After a patch, **Remove unavailable** clears selections whose sources are missing or use an unsupported format. New builds record their source signatures so Patch Sync can detect changed textures. Archives built with earlier versions need a rebuild to record those signatures.
 
@@ -48,7 +52,7 @@ The viewer shows RGB from the installed vanilla package and the matching DDS in 
   ```bash
   python unified/unified_core.py --core-only
   ```
-- Run the 6-point unified verification suite:
+- Run the unified verification suite:
   ```bash
   python unified/verify_unified.py
   ```
@@ -60,6 +64,24 @@ The viewer shows RGB from the installed vanilla package and the matching DDS in 
   ```bash
   python unified/unified_core.py --stock
   ```
+
+## Maps & Terrain Pilot
+
+Run `python textures/scripts/build_map_pilot.py` from the repository root. The script writes six separate test packages to `scratch/map_tank_pilot/`. It uses the existing upscaler and encoder, with its own OpenVINO cache and copies of any tank cache inputs. The build step leaves the installed client alone.
+
+- Test `karelia_soil.wotmod` and `shared_rock.wotmod` separately in Karelia. The soil override targets the map-local Outland path. The rock override can affect any map that uses the shared texture.
+- Test `malinovka_roof.wotmod` around the cowshed in Malinovka. Inspect the roof close up and while changing distance to check the HD/SD transition.
+- For Tundra replay testing, run `python textures/scripts/build_map_pilot.py --tundra`. Test the local moss, shared ground, and mine shed packages one at a time.
+- Run `python textures/scripts/build_map_pilot.py --tundra-road` to build separate 2× albedo test packages for the Tundra track and dark soil decals. With **MIP Debug Badges** enabled, the build writes `tundra_road_marked.wotmod` and `tundra_road_soil_marked.wotmod`. Both decals are referenced by Tundra. Test one at a time to identify the decal at a specific position.
+- Open **Browse Client → Maps** (or click **+ Add Map** on **Dashboard**) to manage **Karelia**, **Tundra**, or any installed client map package. Every map shares the same albedo-only workflow: inspect map-local and shared textures, choose **2×** or **4×** (capped at 4096 px), select textures, **Build Selected**, **Install**, and **Remove**. Production map packaging and validation live in `textures/scripts/map_textures.py`.
+- Terrain atlas tiles stay at their original size and are available for vanilla inspection. The current client rejects resized atlas layers, which can show up as blue ground on maps that share those textures.
+- To see when an upscaled mip loads in game, enable **MIP Debug Badges** in **Settings &amp; Git** and rebuild the Karelia package. Only the added higher-resolution mips receive badges.
+- **Install** checks the archive, its current source textures, and the active client mod folder for conflicts before copying the WOTMOD. Close and reopen the game when testing a package change. **Remove** takes the owned package out of the game and keeps the local build and selections. Shared asset overrides may also appear on other maps.
+- **1-Click Patch Sync** carries the last installed package forward when its source textures and DDS layout still match. When a source changes or disappears, the log identifies it and the selection stays saved for rebuilding. **Verify All** checks the local and installed packages when present.
+- Both catalogs cap the longest output edge at 4096 pixels. An asset that exceeds the cap at 4× can still be selected at 2× if it fits.
+- Compare the Cruiser Mk IV with stock textures, `cruiser_iv_am.wotmod` for albedo only, `cruiser_iv_anm.wotmod` for normals only, and `cruiser_iv_am_anm.wotmod` for both. Shared DDS payloads match byte for byte across variants. Load one variant at a time in a test client without the regular Cruiser texture override.
+
+The Maps & Terrain tab depends on in-game validation. For each environment variant, use a repeatable camera route and run three equal-duration baseline and variant captures. Require a visible improvement, no new seams or visible stutter, and no more than a 5% increase in the median of the three runs' 95th-percentile frame times.
 
 ## Hard Guards
 
