@@ -457,7 +457,7 @@ class TestUnifiedWebGUI(unittest.TestCase):
                         with urllib.request.urlopen(f"{base}/api/texture-image?{query}", timeout=10) as response:
                             with Image.open(io.BytesIO(response.read())) as image:
                                 self.assertEqual(image.size, (512, 512))
-                        installed = Path(wot_discovery.detect_client_paths(tmp)["mods_dir"]) / map_archive.name
+                        installed = Path(wot_discovery.detect_client_paths(tmp)["mods_dir"]) / unified_core.MAPS_ALBEDO_WOTMOD
                         for action, present in (("install", True), ("remove", False)):
                             request = urllib.request.Request(
                                 f"{base}/api/actions/map-{action}",

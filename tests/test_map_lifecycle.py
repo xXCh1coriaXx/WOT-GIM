@@ -36,7 +36,7 @@ class TestMapLifecycle(unittest.TestCase):
     def test_install_remove_preserves_local_build_and_external_edits(self):
         game, out, mods = self.game, self.out, self.mods
         assert core.install_map_package(str(game), str(out), self.karelia)["installed"]
-        target = mods / self.karelia["wotmod"]
+        target = mods / core.MAPS_ALBEDO_WOTMOD
         target.write_bytes(b"external edit")
         with self.assertRaisesRegex(RuntimeError, "unchanged owned"):
             core.remove_map_package(str(game), str(out), self.karelia)
@@ -53,7 +53,7 @@ class TestMapLifecycle(unittest.TestCase):
         validate.return_value = (False, "source changed")
         result = core._sync_map_package(str(game), str(out), self.karelia)
         assert not result["ok"] and result["desired"] and "source changed" in result["detail"]
-        assert not (mods / self.karelia["wotmod"]).exists()
+        assert not (mods / core.MAPS_ALBEDO_WOTMOD).exists()
 
     def test_collision_and_unowned_destination_are_never_replaced(self):
         game, out, mods = self.game, self.out, self.mods
@@ -63,9 +63,9 @@ class TestMapLifecycle(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "collision"):
             core.install_map_package(str(game), str(out), self.karelia)
         other.unlink()
-        target = mods / self.karelia["wotmod"]
+        target = mods / core.MAPS_ALBEDO_WOTMOD
         target.write_bytes(b"unowned")
-        with self.assertRaisesRegex(RuntimeError, "not an unchanged owned"):
+        with self.assertRaisesRegex(RuntimeError, "unchanged owned"):
             core.install_map_package(str(game), str(out), self.karelia)
         assert target.read_bytes() == b"unowned"
 
@@ -77,12 +77,12 @@ class TestMapLifecycle(unittest.TestCase):
         with mock.patch.object(core, "detect_client_paths", return_value={"valid": True, "mods_dir": str(next_mods)}):
             result = core._sync_map_package(str(game), str(out), self.karelia)
             assert result["ok"] and result["installed"]
-            assert (next_mods / self.karelia["wotmod"]).exists()
+            assert (next_mods / core.MAPS_ALBEDO_WOTMOD).exists()
 
     def test_sync_carries_approved_package_after_local_rebuild(self):
         game, out, mods = self.game, self.out, self.mods
         core.install_map_package(str(game), str(out), self.karelia)
-        approved = (mods / self.karelia["wotmod"]).read_bytes()
+        approved = (mods / core.MAPS_ALBEDO_WOTMOD).read_bytes()
         with zipfile.ZipFile(out / self.karelia["wotmod"], "w") as archive:
             archive.writestr("res/maps/example.dds", b"new build")
         status = core.map_package_status(str(game), str(out), self.karelia)
@@ -91,26 +91,26 @@ class TestMapLifecycle(unittest.TestCase):
         next_mods.mkdir()
         with mock.patch.object(core, "detect_client_paths", return_value={"valid": True, "mods_dir": str(next_mods)}):
             assert core._sync_map_package(str(game), str(out), self.karelia)["ok"]
-            assert (next_mods / self.karelia["wotmod"]).read_bytes() == approved
+            assert (next_mods / core.MAPS_ALBEDO_WOTMOD).read_bytes() == approved
 
     def test_state_save_failure_restores_owned_package(self):
         game, out, mods = self.game, self.out, self.mods
         core.install_map_package(str(game), str(out), self.karelia)
-        target = mods / self.karelia["wotmod"]
+        target = mods / core.MAPS_ALBEDO_WOTMOD
         approved = target.read_bytes()
         with zipfile.ZipFile(out / self.karelia["wotmod"], "w") as archive:
             archive.writestr("res/maps/example.dds", b"new build")
-        with mock.patch.object(core, "_save_map_state", side_effect=OSError("disk error")):
+        with mock.patch.object(core, "_save_maps_state", side_effect=OSError("disk error")):
             with self.assertRaisesRegex(OSError, "disk error"):
                 core.install_map_package(str(game), str(out), self.karelia)
         assert target.read_bytes() == approved
         assert core.map_package_status(str(game), str(out), self.karelia)["installed"]
 
     def test_state_save_failure_on_first_install_removes_unowned_copy(self):
-        with mock.patch.object(core, "_save_map_state", side_effect=OSError("disk error")):
+        with mock.patch.object(core, "_save_maps_state", side_effect=OSError("disk error")):
             with self.assertRaisesRegex(OSError, "disk error"):
                 core.install_map_package(str(self.game), str(self.out), self.karelia)
-        assert not (self.mods / self.karelia["wotmod"]).exists()
+        assert not (self.mods / core.MAPS_ALBEDO_WOTMOD).exists()
 
     def test_installing_tundra_removes_legacy_tundra_2k_package(self):
         legacy = self.mods / "tundra_albedo_2k.wotmod"
@@ -121,42 +121,59 @@ class TestMapLifecycle(unittest.TestCase):
         res = core.install_map_package(str(self.game), str(self.out), self.tundra)
         self.assertTrue(res["installed"])
         self.assertFalse(legacy.exists())
-        self.assertTrue((self.mods / self.tundra["wotmod"]).exists())
+        self.assertTrue((self.mods / core.MAPS_ALBEDO_WOTMOD).exists())
 
     def test_restore_stock_respects_custom_out_dir(self):
         core.install_map_package(str(self.game), str(self.out), self.karelia)
-        self.assertTrue((self.mods / self.karelia["wotmod"]).exists())
+        self.assertTrue((self.mods / core.MAPS_ALBEDO_WOTMOD).exists())
         res = core.restore_stock(str(self.game), {"tanks": []}, out_dir=str(self.out))
         self.assertTrue(res["ok"])
-        self.assertIn(self.karelia["wotmod"], res["removed_mods"])
-        self.assertFalse((self.mods / self.karelia["wotmod"]).exists())
+        self.assertIn(core.MAPS_ALBEDO_WOTMOD, res["removed_mods"])
+        self.assertFalse((self.mods / core.MAPS_ALBEDO_WOTMOD).exists())
         self.assertFalse(core.map_package_status(str(self.game), str(self.out), self.karelia)["desired"])
 
-    def test_two_wotgim_map_packages_allow_shared_textures(self):
+    def test_two_wotgim_map_packages_merge_and_dedup_into_maps_albedo(self):
         import verify_unified
 
         shared_entry = "res/content/buildings/00_detail_sets/detail_set_am_city_02_am.dds"
         with zipfile.ZipFile(self.out / self.tundra["wotmod"], "w") as archive:
             archive.writestr("meta.xml", "<root><id>local.wotgim.map.tundra</id></root>")
-            archive.writestr(shared_entry, b"tundra-shared")
+            archive.writestr(shared_entry, b"tundra-2x")
+            archive.writestr("res/maps/tundra_only.dds", b"tundra-only")
         with zipfile.ZipFile(self.out / self.karelia["wotmod"], "w") as archive:
             archive.writestr("meta.xml", "<root><id>local.wotgim.map.karelia</id></root>")
-            archive.writestr(shared_entry, b"karelia-shared")
+            archive.writestr(shared_entry, b"karelia-4x-larger-payload")
+            archive.writestr("res/maps/karelia_only.dds", b"karelia-only")
 
         res1 = core.install_map_package(str(self.game), str(self.out), self.tundra)
         res2 = core.install_map_package(str(self.game), str(self.out), self.karelia)
         self.assertTrue(res1["installed"] and res2["installed"])
-        st1 = core.map_package_status(str(self.game), str(self.out), self.tundra)
-        st2 = core.map_package_status(str(self.game), str(self.out), self.karelia)
-        self.assertTrue(st1["ok"] and st1["installed"])
-        self.assertTrue(st2["ok"] and st2["installed"])
+        merged = self.mods / core.MAPS_ALBEDO_WOTMOD
+        self.assertTrue(merged.exists())
+        self.assertFalse((self.mods / self.tundra["wotmod"]).exists())
+        self.assertFalse((self.mods / self.karelia["wotmod"]).exists())
 
-        ok_sync, detail = verify_unified._check_sync_and_collisions(str(self.out), str(self.mods), {}, include_camos=False)
-        self.assertFalse(ok_sync)  # missing core in temp mods dir
-        # Seed core mod to verify the collision check specifically passes with shared map textures
-        (self.out / core.CORE_WOTMOD).write_bytes(b"core")
-        (self.mods / core.CORE_WOTMOD).write_bytes(b"core")
+        with zipfile.ZipFile(merged, "r") as zf:
+            names = zf.namelist()
+            self.assertEqual(names.count(shared_entry), 1)
+            self.assertEqual(zf.read(shared_entry), b"karelia-4x-larger-payload")
+            self.assertIn("res/maps/tundra_only.dds", names)
+            self.assertIn("res/maps/karelia_only.dds", names)
+            self.assertTrue(all(info.compress_type == zipfile.ZIP_STORED for info in zf.infolist()))
+
+        with zipfile.ZipFile(self.out / core.CORE_WOTMOD, "w") as zf:
+            zf.writestr("meta.xml", "<root/>")
+        with zipfile.ZipFile(self.mods / core.CORE_WOTMOD, "w") as zf:
+            zf.writestr("meta.xml", "<root/>")
         ok_sync, detail = verify_unified._check_sync_and_collisions(str(self.out), str(self.mods), {}, include_camos=False)
         self.assertTrue(ok_sync, detail)
         self.assertIn("0 VFS collisions", detail)
-        self.assertIn("shared map textures", detail)
+
+        # Removing Tundra keeps maps_albedo.wotmod with Karelia; removing Karelia deletes it
+        core.remove_map_package(str(self.game), str(self.out), self.tundra)
+        self.assertTrue(merged.exists())
+        with zipfile.ZipFile(merged, "r") as zf:
+            self.assertNotIn("res/maps/tundra_only.dds", zf.namelist())
+            self.assertIn("res/maps/karelia_only.dds", zf.namelist())
+        core.remove_map_package(str(self.game), str(self.out), self.karelia)
+        self.assertFalse(merged.exists())

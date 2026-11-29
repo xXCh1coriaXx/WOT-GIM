@@ -66,6 +66,7 @@ from patch_xml_optimizations import (  # noqa: E402
 )
 
 CORE_WOTMOD = "zzz_wot_unified_v1_core.wotmod"
+MAPS_ALBEDO_WOTMOD = "maps_albedo.wotmod"
 SUPERSEDED_WOTMODS = (
     "zz_eu_dynamic_tank_shadows.wotmod",
     "zz_eu_all_tanks_water_effects.wotmod",
@@ -467,9 +468,8 @@ def _validate_map_build_cached(game_dir: str, map_spec: Dict[str, Any], archive_
     return res
 
 
-def _map_state(out_dir: str, map_spec: Dict[str, Any]) -> Dict[str, Any]:
-    key = map_spec["key"]
-    path = os.path.join(out_dir, f"{key}_install_state.json")
+def _maps_state(out_dir: str) -> Dict[str, Any]:
+    path = os.path.join(out_dir, "maps_install_state.json")
     if not os.path.exists(path):
         return {}
     try:
@@ -479,45 +479,81 @@ def _map_state(out_dir: str, map_spec: Dict[str, Any]) -> Dict[str, Any]:
             raise ValueError("invalid state")
         return state
     except (OSError, ValueError) as err:
-        raise RuntimeError(f"Cannot read {map_spec['name']} ownership state: {err}") from err
+        raise RuntimeError(f"Cannot read maps ownership state: {err}") from err
 
 
-def _save_map_state(out_dir: str, state: Dict[str, Any], map_spec: Dict[str, Any]) -> None:
+def _save_maps_state(out_dir: str, state: Dict[str, Any]) -> None:
     os.makedirs(out_dir, exist_ok=True)
-    key = map_spec["key"]
-    fd, staged = tempfile.mkstemp(prefix=f".{key}-state-", dir=out_dir)
+    fd, staged = tempfile.mkstemp(prefix=".maps-state-", dir=out_dir)
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as stream:
             json.dump(state, stream, indent=2)
-        os.replace(staged, os.path.join(out_dir, f"{key}_install_state.json"))
+        os.replace(staged, os.path.join(out_dir, "maps_install_state.json"))
     finally:
         if os.path.exists(staged):
             os.unlink(staged)
+
+
+def _legacy_map_state_entry(out_dir: str, game_key: str, map_spec: Dict[str, Any]) -> Dict[str, Any]:
+    key = map_spec["key"]
+    path = os.path.join(out_dir, f"{key}_install_state.json")
+    if not os.path.isfile(path):
+        return {}
+    try:
+        with open(path, encoding="utf-8") as stream:
+            legacy = json.load(stream)
+        entry = legacy.get(game_key) if isinstance(legacy, dict) else None
+        return entry if isinstance(entry, dict) else {}
+    except (OSError, ValueError):
+        return {}
 
 
 def _map_key(game_dir: str) -> str:
     return os.path.normcase(os.path.abspath(game_dir))
 
 
-def _map_destination(game_dir: str, map_spec: Dict[str, Any]) -> str:
+def _maps_destination(game_dir: str) -> str:
     info = detect_client_paths(game_dir)
     if not info.get("valid") or not info.get("mods_dir"):
         raise RuntimeError(f"Invalid World of Tanks client directory: {game_dir}")
-    return os.path.join(info["mods_dir"], map_spec["wotmod"])
+    return os.path.join(info["mods_dir"], MAPS_ALBEDO_WOTMOD)
 
 
-def _map_owned(path: str, entry: Dict[str, Any]) -> bool:
-    return (os.path.isfile(path) and os.path.normcase(os.path.abspath(path)) == entry.get("path")
-            and bool(entry.get("sha256")) and _map_hash(path) == entry["sha256"])
+def _merged_maps_owned(path: str, game_entry: Dict[str, Any]) -> bool:
+    return (
+        os.path.isfile(path)
+        and os.path.normcase(os.path.abspath(path)) == game_entry.get("merged_path")
+        and bool(game_entry.get("merged_sha256"))
+        and _map_hash(path) == game_entry["merged_sha256"]
+    )
 
 
-def _map_install_entry(game_dir: str, out_dir: str, map_spec: Dict[str, Any]):
-    state = _map_state(out_dir, map_spec)
-    key = _map_key(game_dir)
-    entry = state.get(key) or {}
-    if entry.get("path") and not entry["path"].lower().endswith(map_spec["wotmod"].lower()):
-        entry = {}
-    return state, key, entry
+def _maps_game_entry(
+    game_dir: str,
+    out_dir: str,
+    map_spec: Optional[Dict[str, Any]] = None,
+) -> tuple[Dict[str, Any], str, Dict[str, Any]]:
+    state = _maps_state(out_dir)
+    game_key = _map_key(game_dir)
+    game_entry = state.setdefault(game_key, {})
+    if not isinstance(game_entry, dict):
+        game_entry = {}
+        state[game_key] = game_entry
+    maps_map = game_entry.setdefault("maps", {})
+    if not isinstance(maps_map, dict):
+        maps_map = {}
+        game_entry["maps"] = maps_map
+    if map_spec is not None and map_spec["key"] not in maps_map:
+        legacy = _legacy_map_state_entry(out_dir, game_key, map_spec)
+        if legacy.get("desired"):
+            maps_map[map_spec["key"]] = {
+                "desired": True,
+                "map_id": map_spec["map_id"],
+                "name": map_spec["name"],
+                "wotmod": map_spec["wotmod"],
+                "source_sha256": legacy.get("sha256", ""),
+            }
+    return state, game_key, game_entry
 
 
 def _is_wotgim_map_zip(archive: zipfile.ZipFile) -> bool:
@@ -527,6 +563,7 @@ def _is_wotgim_map_zip(archive: zipfile.ZipFile) -> bool:
         return False
     return (
         "<id>local.wotgim.map." in meta
+        or "<id>local.wotgim.maps</id>" in meta
         or "WOT G.I.M Map build" in meta
         or "WOT G.I.M Karelia build" in meta
     )
@@ -540,8 +577,32 @@ def is_wotgim_map_archive(path: str) -> bool:
         return False
 
 
-def _map_collisions(archive_path: str, mods_dir: str, map_spec: Dict[str, Any]) -> None:
-    ignored = {map_spec["wotmod"].lower(), *(n.lower() for n in LEGACY_MAP_WOTMODS.get(map_spec["key"], ()))}
+def _legacy_map_archives_in_mods(mods_dir: str, extra_names: Optional[set[str]] = None) -> List[str]:
+    if not mods_dir or not os.path.isdir(mods_dir):
+        return []
+    known_legacy = {n.lower() for names in LEGACY_MAP_WOTMODS.values() for n in names}
+    if extra_names:
+        known_legacy.update(n.lower() for n in extra_names)
+    found: List[str] = []
+    for name in sorted(os.listdir(mods_dir)):
+        low = name.lower()
+        if not low.endswith(".wotmod") or low == MAPS_ALBEDO_WOTMOD.lower():
+            continue
+        path = os.path.join(mods_dir, name)
+        if low in known_legacy or is_wotgim_map_archive(path):
+            found.append(name)
+    return found
+
+
+def _map_collisions(
+    archive_path: str,
+    mods_dir: str,
+    label: str,
+    ignored_names: Optional[set[str]] = None,
+) -> None:
+    ignored = {MAPS_ALBEDO_WOTMOD.lower()}
+    if ignored_names:
+        ignored.update(n.lower() for n in ignored_names)
     with zipfile.ZipFile(archive_path) as archive:
         resources = {name.lower() for name in archive.namelist() if name.lower().startswith("res/") and not name.endswith("/")}
     for name in os.listdir(mods_dir):
@@ -550,13 +611,149 @@ def _map_collisions(archive_path: str, mods_dir: str, map_spec: Dict[str, Any]) 
         path = os.path.join(mods_dir, name)
         try:
             with zipfile.ZipFile(path) as archive:
-                if _is_wotgim_map_zip(archive):
-                    continue
                 overlap = resources.intersection(item.lower() for item in archive.namelist())
             if overlap:
-                raise RuntimeError(f"{map_spec['name']} VFS collision with {name}: {sorted(overlap)[0]}")
+                raise RuntimeError(f"{label} VFS collision with {name}: {sorted(overlap)[0]}")
         except (OSError, zipfile.BadZipFile) as err:
             raise RuntimeError(f"Cannot check VFS collisions in {name}: {err}") from err
+
+
+def _write_merged_maps_wotmod(staged_path: str, sources: List[tuple[str, str, Dict[str, Any]]]) -> int:
+    chosen: Dict[str, tuple[str, zipfile.ZipInfo]] = {}
+    opened: Dict[str, zipfile.ZipFile] = {}
+    try:
+        for map_key, src_path, _meta in sources:
+            zf = zipfile.ZipFile(src_path, "r")
+            opened[map_key] = zf
+            for info in zf.infolist():
+                low = info.filename.lower()
+                if not low.startswith("res/") or info.is_dir() or low.endswith("/"):
+                    continue
+                prev = chosen.get(low)
+                if prev is None or info.file_size > prev[1].file_size:
+                    chosen[low] = (map_key, info)
+
+        map_names = ", ".join(meta.get("name", map_key) for map_key, _p, meta in sources)
+        meta_xml = (
+            "<root>"
+            "<id>local.wotgim.maps</id>"
+            "<version>1.0.0</version>"
+            "<name>WOT G.I.M Map Albedo</name>"
+            f"<description>Merged AI-upscaled map albedo textures ({map_names}).</description>"
+            "</root>\n"
+        ).encode("utf-8")
+
+        with zipfile.ZipFile(staged_path, "w", compression=zipfile.ZIP_STORED) as out_zf:
+            mi = zipfile.ZipInfo(filename="meta.xml", date_time=(2026, 1, 1, 0, 0, 0))
+            mi.compress_type = zipfile.ZIP_STORED
+            out_zf.writestr(mi, meta_xml)
+            for low_key in sorted(chosen):
+                map_key, src_info = chosen[low_key]
+                zi = zipfile.ZipInfo(filename=src_info.filename, date_time=(2026, 1, 1, 0, 0, 0))
+                zi.compress_type = zipfile.ZIP_STORED
+                with opened[map_key].open(src_info, "r") as src_stream, out_zf.open(zi, "w") as dst_stream:
+                    shutil.copyfileobj(src_stream, dst_stream, 1024 * 1024)
+        return len(chosen)
+    finally:
+        for zf in opened.values():
+            try:
+                zf.close()
+            except Exception:
+                pass
+
+
+def _deploy_merged_maps(
+    game_dir: str,
+    out_dir: str,
+    state: Dict[str, Any],
+    game_entry: Dict[str, Any],
+    *,
+    label: str,
+    validate_sources: bool = True,
+) -> None:
+    destination = _maps_destination(game_dir)
+    mods_dir = os.path.dirname(destination)
+    if os.path.exists(destination) and not _merged_maps_owned(destination, game_entry):
+        raise RuntimeError(f"{label} destination already exists and is not an unchanged owned package")
+
+    maps_map = game_entry.get("maps", {})
+    desired_items = sorted(
+        ((k, v) for k, v in maps_map.items() if isinstance(v, dict) and v.get("desired")),
+        key=lambda item: item[0],
+    )
+    known_wotmods = {str(v.get("wotmod", "")) for v in maps_map.values() if isinstance(v, dict) and v.get("wotmod")}
+    legacy_to_remove = _legacy_map_archives_in_mods(mods_dir, known_wotmods)
+
+    if not desired_items:
+        backup = None
+        existed = os.path.exists(destination)
+        try:
+            if existed:
+                fd, backup = tempfile.mkstemp(prefix=".maps-backup-", dir=mods_dir)
+                os.close(fd)
+                shutil.copyfile(destination, backup)
+                os.unlink(destination)
+            game_entry.pop("merged_path", None)
+            game_entry.pop("merged_sha256", None)
+            _save_maps_state(out_dir, state)
+        except Exception:
+            if backup and os.path.exists(backup):
+                restore = backup
+                backup = None
+                os.replace(restore, destination)
+            raise
+        finally:
+            if backup and os.path.exists(backup):
+                os.unlink(backup)
+        _remove_files(mods_dir, legacy_to_remove)
+        return
+
+    sources: List[tuple[str, str, Dict[str, Any]]] = []
+    for map_key, meta in desired_items:
+        src_name = meta.get("wotmod") or f"{map_key}_albedo.wotmod"
+        src_path = os.path.join(out_dir, src_name)
+        if not os.path.isfile(src_path):
+            raise FileNotFoundError(f"Built package for {meta.get('name', map_key)} not found: {src_path}")
+        if validate_sources:
+            spec = make_map_spec(meta["map_id"]) if meta.get("map_id") else {"key": map_key, "map_id": map_key, "name": meta.get("name", map_key), "wotmod": src_name}
+            valid, detail = validate_map_build(game_dir, spec, src_path)
+            if not valid:
+                raise ValueError(detail)
+        sources.append((map_key, src_path, meta))
+
+    os.makedirs(mods_dir, exist_ok=True)
+    fd, staged = tempfile.mkstemp(prefix=".maps_albedo-", suffix=".wotmod.tmp", dir=mods_dir)
+    os.close(fd)
+    backup = None
+    try:
+        _write_merged_maps_wotmod(staged, sources)
+        _map_collisions(staged, mods_dir, label, set(legacy_to_remove))
+        if os.path.exists(destination):
+            if not _merged_maps_owned(destination, game_entry):
+                raise RuntimeError(f"{label} destination changed during installation")
+            fd, backup = tempfile.mkstemp(prefix=".maps-backup-", dir=mods_dir)
+            os.close(fd)
+            shutil.copyfile(destination, backup)
+        os.replace(staged, destination)
+        digest = _map_hash(destination)
+        game_entry["merged_path"] = os.path.normcase(os.path.abspath(destination))
+        game_entry["merged_sha256"] = digest
+        try:
+            _save_maps_state(out_dir, state)
+        except Exception:
+            if backup:
+                restore = backup
+                backup = None
+                os.replace(restore, destination)
+            elif os.path.exists(destination):
+                os.unlink(destination)
+            raise
+    finally:
+        if os.path.exists(staged):
+            os.unlink(staged)
+        if backup and os.path.exists(backup):
+            os.unlink(backup)
+    _remove_files(mods_dir, legacy_to_remove)
 
 
 def map_package_status(game_dir: str, out_dir: str, map_spec: Dict[str, Any]) -> Dict[str, Any]:
@@ -572,6 +769,7 @@ def map_package_status(game_dir: str, out_dir: str, map_spec: Dict[str, Any]) ->
         "map_id": map_spec["map_id"],
         "name": map_name,
         "wotmod": map_spec["wotmod"],
+        "deployed_wotmod": MAPS_ALBEDO_WOTMOD,
         "local_exists": local_exists,
         "local_ok": local_ok,
         "local_detail": local_detail,
@@ -579,28 +777,29 @@ def map_package_status(game_dir: str, out_dir: str, map_spec: Dict[str, Any]) ->
         "desired": False,
     }
     try:
-        _, _, entry = _map_install_entry(game_dir, out_dir, map_spec)
+        _, _, game_entry = _maps_game_entry(game_dir, out_dir, map_spec)
+        entry = game_entry.get("maps", {}).get(map_spec["key"]) or {}
         desired = result["desired"] = bool(entry.get("desired"))
-        destination = _map_destination(game_dir, map_spec)
-        installed = _map_owned(destination, entry)
+        destination = _maps_destination(game_dir)
+        installed = _merged_maps_owned(destination, game_entry) and desired
         result["installed"] = installed
-        if os.path.exists(destination) and not installed:
-            result.update(ok=False, status="conflict", detail=f"{map_name} package is not owned or was modified")
+        if os.path.exists(destination) and not _merged_maps_owned(destination, game_entry):
+            result.update(ok=False, status="conflict", detail=f"{MAPS_ALBEDO_WOTMOD} is not owned or was modified")
         elif not desired:
             result.update(ok=True, status="removed", detail=f"{map_name} is not installed")
         elif not installed:
             result.update(ok=False, status="missing", detail=f"{map_name} is not installed for this client version")
         else:
-            valid, detail = _validate_map_build_cached(game_dir, map_spec, destination)
-            if not valid:
-                result.update(ok=False, status="stale", detail=detail)
+            if not local_ok:
+                result.update(ok=False, status="stale", detail=local_detail)
             else:
-                _map_collisions(destination, os.path.dirname(destination), map_spec)
-                differs = local_exists and _map_hash(local) != entry["sha256"]
+                legacy_ignored = set(_legacy_map_archives_in_mods(os.path.dirname(destination), {map_spec["wotmod"]}))
+                _map_collisions(destination, os.path.dirname(destination), map_name, legacy_ignored)
+                differs = local_exists and bool(entry.get("source_sha256")) and _map_hash(local) != entry["source_sha256"]
                 result.update(
                     ok=True,
                     status="installed",
-                    detail=(f"{map_name} installed and verified; local build differs" if differs else f"{map_name} installed and verified"),
+                    detail=(f"{map_name} installed in {MAPS_ALBEDO_WOTMOD}; local build differs" if differs else f"{map_name} installed and verified"),
                     local_differs=differs,
                 )
     except (OSError, RuntimeError, ValueError, zipfile.BadZipFile) as err:
@@ -608,93 +807,77 @@ def map_package_status(game_dir: str, out_dir: str, map_spec: Dict[str, Any]) ->
     return result
 
 
-def _install_map_source(game_dir: str, out_dir: str, map_spec: Dict[str, Any], source: str, expected_hash: Optional[str] = None) -> Dict[str, Any]:
-    map_name = map_spec["name"]
-    key_slug = map_spec["key"]
-    state, key, entry = _map_install_entry(game_dir, out_dir, map_spec)
-    destination = _map_destination(game_dir, map_spec)
-    mods_dir = os.path.dirname(destination)
-    if os.path.exists(destination) and not _map_owned(destination, entry):
-        raise RuntimeError(f"{map_name} destination already exists and is not an unchanged owned package")
-    if expected_hash and os.path.normcase(os.path.abspath(source)) == os.path.normcase(os.path.abspath(destination)):
-        valid, detail = validate_map_build(game_dir, map_spec, destination)
-        if not valid:
-            raise ValueError(detail)
-        _map_collisions(destination, mods_dir, map_spec)
-        return map_package_status(game_dir, out_dir, map_spec)
-    os.makedirs(mods_dir, exist_ok=True)
-    fd, staged = tempfile.mkstemp(prefix=f".{key_slug}-", suffix=".wotmod.tmp", dir=mods_dir)
-    os.close(fd)
-    backup = None
-    try:
-        shutil.copyfile(source, staged)
-        digest = _map_hash(staged)
-        if expected_hash and digest != expected_hash:
-            raise RuntimeError(f"Previously installed {map_name} package is no longer available unchanged")
-        valid, detail = validate_map_build(game_dir, map_spec, staged)
-        if not valid:
-            raise ValueError(detail)
-        _map_collisions(staged, mods_dir, map_spec)
-        _remove_files(mods_dir, list(LEGACY_MAP_WOTMODS.get(key_slug, ())))
-        if os.path.exists(destination):
-            if not _map_owned(destination, entry):
-                raise RuntimeError(f"{map_name} destination changed during installation")
-            fd, backup = tempfile.mkstemp(prefix=f".{key_slug}-backup-", dir=mods_dir)
-            os.close(fd)
-            shutil.copyfile(destination, backup)
-        os.replace(staged, destination)
-        state[key] = {"desired": True, "path": os.path.normcase(os.path.abspath(destination)), "sha256": digest}
-        try:
-            _save_map_state(out_dir, state, map_spec)
-        except Exception:
-            if backup:
-                restore = backup
-                backup = None
-                os.replace(restore, destination)
-            else:
-                os.unlink(destination)
-            raise
-    finally:
-        if os.path.exists(staged):
-            os.unlink(staged)
-        if backup and os.path.exists(backup):
-            os.unlink(backup)
+def install_map_package(game_dir: str, out_dir: str, map_spec: Dict[str, Any]) -> Dict[str, Any]:
+    local = os.path.join(out_dir, map_spec["wotmod"])
+    if not os.path.isfile(local):
+        raise FileNotFoundError(f"Built package for {map_spec['name']} not found: {local}")
+    valid, detail = validate_map_build(game_dir, map_spec, local)
+    if not valid:
+        raise ValueError(detail)
+    state, _, game_entry = _maps_game_entry(game_dir, out_dir, map_spec)
+    game_entry.setdefault("maps", {})[map_spec["key"]] = {
+        "desired": True,
+        "map_id": map_spec["map_id"],
+        "name": map_spec["name"],
+        "wotmod": map_spec["wotmod"],
+        "source_sha256": _map_hash(local),
+    }
+    _deploy_merged_maps(game_dir, out_dir, state, game_entry, label=map_spec["name"])
     return map_package_status(game_dir, out_dir, map_spec)
 
 
-def install_map_package(game_dir: str, out_dir: str, map_spec: Dict[str, Any]) -> Dict[str, Any]:
-    return _install_map_source(game_dir, out_dir, map_spec, os.path.join(out_dir, map_spec["wotmod"]))
-
-
 def remove_map_package(game_dir: str, out_dir: str, map_spec: Dict[str, Any]) -> Dict[str, Any]:
-    state, key, entry = _map_install_entry(game_dir, out_dir, map_spec)
-    destination = _map_destination(game_dir, map_spec)
-    if os.path.exists(destination):
-        if not _map_owned(destination, entry):
-            raise RuntimeError(f"{map_spec['name']} destination is not an unchanged owned package")
-        os.unlink(destination)
-    state[key] = {"desired": False}
-    _save_map_state(out_dir, state, map_spec)
+    state, _, game_entry = _maps_game_entry(game_dir, out_dir, map_spec)
+    destination = _maps_destination(game_dir)
+    if os.path.exists(destination) and not _merged_maps_owned(destination, game_entry):
+        raise RuntimeError(f"{map_spec['name']} destination is not an unchanged owned package")
+    maps_map = game_entry.setdefault("maps", {})
+    existing = maps_map.get(map_spec["key"]) or {}
+    maps_map[map_spec["key"]] = {**existing, "desired": False}
+    _deploy_merged_maps(game_dir, out_dir, state, game_entry, label=map_spec["name"])
     return map_package_status(game_dir, out_dir, map_spec)
 
 
 def _sync_map_package(game_dir: str, out_dir: str, map_spec: Dict[str, Any]) -> Dict[str, Any]:
-    _, _, entry = _map_install_entry(game_dir, out_dir, map_spec)
+    state, _, game_entry = _maps_game_entry(game_dir, out_dir, map_spec)
+    entry = game_entry.get("maps", {}).get(map_spec["key"]) or {}
     if not entry.get("desired"):
         return map_package_status(game_dir, out_dir, map_spec)
     try:
-        previous = entry.get("path", "")
+        destination = _maps_destination(game_dir)
+        mods_dir = os.path.dirname(destination)
         local = os.path.join(out_dir, map_spec["wotmod"])
-        if previous and _map_owned(previous, entry):
-            source = previous
-        elif os.path.isfile(local) and _map_hash(local) == entry.get("sha256"):
-            source = local
-        else:
-            raise RuntimeError(f"Previously installed {map_spec['name']} package is no longer available unchanged")
-        return _install_map_source(game_dir, out_dir, map_spec, source, entry.get("sha256"))
+        previous = game_entry.get("merged_path", "")
+        local_hash = _map_hash(local) if os.path.isfile(local) else ""
+        if (
+            previous
+            and os.path.normcase(os.path.abspath(previous)) != os.path.normcase(os.path.abspath(destination))
+            and _merged_maps_owned(previous, game_entry)
+        ):
+            valid, detail = validate_map_build(game_dir, map_spec, previous)
+            if not valid:
+                raise ValueError(detail)
+            os.makedirs(mods_dir, exist_ok=True)
+            fd, staged = tempfile.mkstemp(prefix=".maps_albedo-", suffix=".wotmod.tmp", dir=mods_dir)
+            os.close(fd)
+            try:
+                shutil.copyfile(previous, staged)
+                _map_collisions(staged, mods_dir, map_spec["name"], set(_legacy_map_archives_in_mods(mods_dir)))
+                os.replace(staged, destination)
+                game_entry["merged_path"] = os.path.normcase(os.path.abspath(destination))
+                _save_maps_state(out_dir, state)
+            finally:
+                if os.path.exists(staged):
+                    os.unlink(staged)
+            return map_package_status(game_dir, out_dir, map_spec)
+
+        if os.path.isfile(local) and (not entry.get("source_sha256") or local_hash == entry["source_sha256"]):
+            _deploy_merged_maps(game_dir, out_dir, state, game_entry, label=map_spec["name"])
+            return map_package_status(game_dir, out_dir, map_spec)
+        raise RuntimeError(f"Previously installed {map_spec['name']} package is no longer available unchanged")
     except (OSError, ValueError, RuntimeError, zipfile.BadZipFile) as err:
-        destination = _map_destination(game_dir, map_spec)
-        owned = _map_owned(destination, entry)
+        destination = _maps_destination(game_dir)
+        owned = _merged_maps_owned(destination, game_entry)
         if isinstance(err, ValueError) and owned:
             os.unlink(destination)
             owned = False
@@ -896,8 +1079,8 @@ def restore_stock(game_dir: str, config: Dict[str, Any], out_dir: str = DEFAULT_
             status = map_package_status(game_dir, out_dir, spec)
             if status["installed"] or status["desired"] or not status["ok"]:
                 remove_map_package(game_dir, out_dir, spec)
-                if status["installed"]:
-                    removed_mods.append(spec["wotmod"])
+                if status["installed"] and MAPS_ALBEDO_WOTMOD not in removed_mods:
+                    removed_mods.append(MAPS_ALBEDO_WOTMOD)
         except (OSError, RuntimeError, ValueError) as err:
             native_logs.append(f"[WARN] {spec['name']} removal: {err}")
     client_path = Path(game_dir)
