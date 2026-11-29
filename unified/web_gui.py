@@ -1303,6 +1303,10 @@ def make_handler(config_path: str, job_mgr: JobManager):
     return UnifiedWebGUIHandler
 
 
+class _LocalHTTPServer(ThreadingHTTPServer):
+    allow_reuse_address = os.name != "nt"
+
+
 def start_server(port: int = 8742, config_path: str = DEFAULT_CONFIG_PATH) -> tuple[ThreadingHTTPServer, int]:
     """Bind ThreadingHTTPServer strictly to 127.0.0.1, auto-incrementing up to +20 if busy."""
     job_mgr = JobManager()
@@ -1310,7 +1314,7 @@ def start_server(port: int = 8742, config_path: str = DEFAULT_CONFIG_PATH) -> tu
     last_err: Optional[OSError] = None
     for candidate in range(port, port + 21):
         try:
-            server = ThreadingHTTPServer(("127.0.0.1", candidate), handler_cls)
+            server = _LocalHTTPServer(("127.0.0.1", candidate), handler_cls)
             return server, candidate
         except OSError as err:
             last_err = err
