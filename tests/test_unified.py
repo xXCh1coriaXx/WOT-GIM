@@ -298,8 +298,15 @@ class TestUnifiedWebGUI(unittest.TestCase):
                     zf.writestr(member, data.getvalue())
             with zipfile.ZipFile(packages / "01_karelia.pkg", "w") as zf:
                 zf.writestr("spaces/01_karelia/space.bin", map_color.encode())
+                zf.writestr("content/Buildings/sample/sample.visual_processed", b"content/Buildings/sample/visual_only_AM.dds")
                 zf.writestr("maps/decals_pbs/sample_ANM.dds", data.getvalue())
                 zf.writestr(atlas_tile, data.getvalue())
+            visual_only = "content/Buildings/sample/visual_only_AM.dds"
+            with zipfile.ZipFile(packages / "shared_content.pkg", "a") as zf:
+                vis_buf = io.BytesIO()
+                Image.new("RGBA", (64, 64), (10, 20, 30, 96)).save(vis_buf, format="DDS", pixel_format="DXT5")
+                zf.writestr(visual_only, vis_buf.getvalue())
+            self.assertIn(visual_only, wot_discovery.scan_map_albedo(tmp, "01_karelia"))
             data = io.BytesIO()
             Image.new("RGBA", (2048, 2048), (20, 30, 40, 128)).save(data, format="DDS", pixel_format="DXT5")
             with zipfile.ZipFile(root / wot_common.CAMOS_WOTMOD, "w") as zf:

@@ -899,9 +899,11 @@
     const q = $("mapSearch").value.trim().toLowerCase();
     const builtOnly = $("mapBuiltOnly").checked;
     const selectedOnly = $("mapSelectedOnly").checked;
+    const localOnly = $("mapLocalOnly").checked;
     return map.textures.filter((tex) => tex.entry.toLowerCase().includes(q)
       && (!builtOnly || tex.built)
-      && (!selectedOnly || map.chosen.has(tex.entry)));
+      && (!selectedOnly || map.chosen.has(tex.entry))
+      && (!localOnly || tex.local));
   }
 
   function renderActiveMapCatalog() {
@@ -1792,6 +1794,7 @@
     $("mapSearch").addEventListener("input", () => { getMapState(state.activeMap).page = 1; renderActiveMapCatalog(); });
     $("mapBuiltOnly").addEventListener("change", () => { getMapState(state.activeMap).page = 1; renderActiveMapCatalog(); });
     $("mapSelectedOnly").addEventListener("change", () => { getMapState(state.activeMap).page = 1; renderActiveMapCatalog(); });
+    $("mapLocalOnly").addEventListener("change", () => { getMapState(state.activeMap).page = 1; renderActiveMapCatalog(); });
     $("mapScale").addEventListener("change", (event) => {
       getMapState(state.activeMap).scale = Number(event.target.value);
       renderActiveMapCatalog();

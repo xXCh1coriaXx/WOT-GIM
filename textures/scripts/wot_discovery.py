@@ -518,7 +518,8 @@ def _scan_map_albedo(map_id: str, packages: tuple[tuple[str, int, int], ...]) ->
         try:
             with zipfile.ZipFile(path) as archive:
                 for entry in archive.namelist():
-                    if entry.startswith(space_root) and entry.endswith(("/space.bin", ".cdata_processed")):
+                    if ((entry.startswith(space_root) and entry.endswith(("/space.bin", ".cdata_processed")))
+                            or entry.endswith(".visual_processed")):
                         refs.update(match.group().decode("ascii").lower().removesuffix("_hd.dds").removesuffix(".dds")
                                     for match in _MAP_ALBEDO.finditer(archive.read(entry)))
                     if _MAP_ALBEDO.fullmatch(entry.encode("utf-8")):
