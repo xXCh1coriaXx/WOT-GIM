@@ -1324,7 +1324,7 @@ def build_texture_wotmod(
             "id": f"local.tank4k.{tank_key}",
             "version": "1.1.0",
             "name": f"4K Textures - {vehicle_dir}",
-            "description": f"4K AI-upscaled HD/SD textures for {nation}/{vehicle_dir}.",
+            "description": f"4K AI-upscaled HD/SD textures for {nation}/{vehicle_dir}.{' [MIP badges]' if mark_badges else ''}",
         },
     )
     print(f"[OK] Wrote {out_path} ({sz} bytes, {len(entries)} DDS files, ZIP_STORED)")

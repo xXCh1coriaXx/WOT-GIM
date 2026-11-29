@@ -112,6 +112,14 @@ def _inspect_native_shadow(game_dir: str, shadows_cfg: Dict[str, Any]) -> Dict[s
     }
 
 
+def tank_archive_marked(path: str) -> bool:
+    try:
+        with zipfile.ZipFile(path, "r") as zf:
+            return "[MIP badges]" in zf.read("meta.xml").decode("utf-8", errors="ignore")
+    except (OSError, KeyError, zipfile.BadZipFile):
+        return False
+
+
 def get_unified_status(
     game_dir: str,
     out_dir: str,
@@ -161,7 +169,11 @@ def get_unified_status(
         w_name = entry.get("wotmod") or f"{key}_4k.wotmod"
         enabled = bool(entry.get("enabled", True))
         insp = _inspect(w_name)
-        insp["synced"] = insp["synced"] and tank_archive_is_albedo_only(os.path.join(out_dir, w_name))
+        w_path = os.path.join(out_dir, w_name)
+        insp["synced"] = insp["synced"] and tank_archive_is_albedo_only(w_path)
+        marked = tank_archive_marked(w_path) if insp["built"] else False
+        want_badges = bool(entry.get("mark_badges", False))
+        rebuild = bool(insp["built"] and marked != want_badges)
         tanks_list.append({
             "key": key,
             "display_name": entry.get("display_name", entry.get("vehicle_dir", key)),
@@ -172,6 +184,8 @@ def get_unified_status(
             "built": insp["built"],
             "synced": insp["synced"],
             "size": insp["size"],
+            "marked": marked,
+            "rebuild": rebuild,
         })
         if enabled:
             enabled_checks.append(insp)
@@ -215,8 +229,8 @@ def get_unified_status(
     file_count = 0
     total_bytes = 0
     if os.path.isdir(cache_dir):
-        for entry in os.scandir(cache_dir):
-            if entry.is_file() and entry.name.lower().endswith(".png"):
+        for entry in Path(cache_dir).rglob("*.png"):
+            if entry.is_file():
                 file_count += 1
                 total_bytes += entry.stat().st_size
 

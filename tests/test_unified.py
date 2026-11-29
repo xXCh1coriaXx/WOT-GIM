@@ -195,6 +195,7 @@ class TestUnifiedWebGUI(unittest.TestCase):
                 added = dds(expected_edge, expected_edge, scale.bit_length() - 1, 33)
                 out_archive = root / tundra_spec["wotmod"]
                 with (
+                    mock.patch.object(map_textures, "DEFAULT_MAP_CACHE_DIR", str(root / "map_cache")),
                     mock.patch.object(map_textures, "scan_map_albedo", return_value=catalog),
                     mock.patch.object(map_textures, "upscaled_top", return_value=(
                         original, wot_common.parse_dds_header(original), added, wot_common.parse_dds_header(added),
@@ -667,6 +668,36 @@ class TestUnifiedWebGUI(unittest.TestCase):
         self.assertFalse(mgr.is_running())
         self.assertEqual(ran, ["core", "cruiser_iv"])
         self.assertEqual([(j["target"], j["status"]) for j in mgr.snapshot()], [("core", "done"), ("cruiser_iv", "done")])
+
+    def test_upscaled_top_caches_map_png_across_mip_badge_rebuilds(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            pkg = root / "01_karelia.pkg"
+            entry = "maps/decals_pbs/cached_AM.dds"
+            buf = io.BytesIO()
+            Image.new("RGBA", (64, 64), (40, 120, 200, 180)).save(buf, format="DDS", pixel_format="DXT5")
+            with zipfile.ZipFile(pkg, "w") as zf:
+                zf.writestr(entry, buf.getvalue())
+            cache_dir = root / "cache_maps"
+            with zipfile.ZipFile(pkg) as zf:
+                pkgs = {str(pkg): zf}
+                with (
+                    mock.patch.object(map_textures, "DEFAULT_MAP_CACHE_DIR", str(cache_dir)),
+                    mock.patch.object(map_textures, "_extract_pkg_dds_as_rgba",
+                                      return_value=Image.new("RGBA", (64, 64), (40, 120, 200, 180))),
+                    mock.patch.object(map_textures.ov_upscaler, "upscale_rgb_openvino",
+                                      side_effect=lambda rgb, *_a, **_kw: rgb.resize((128, 128))) as ov_mock,
+                    mock.patch.object(map_textures, "_texconv_encode",
+                                      side_effect=lambda im, fmt, *_a, **_kw: (
+                                          (lambda b: (im.save(b, format="DDS", pixel_format=fmt), b.getvalue())[1])(io.BytesIO())
+                                          if _kw.get("include_header") else
+                                          (lambda b: (im.save(b, format="DDS", pixel_format=fmt), b.getvalue()[128:])[1])(io.BytesIO())
+                                      )),
+                ):
+                    map_textures.upscaled_top(pkgs, str(pkg), entry, tmp, tmp, "m1", False, "gpu+npu", 2, mark_badges=False)
+                    map_textures.upscaled_top(pkgs, str(pkg), entry, tmp, tmp, "m2", False, "gpu+npu", 2, mark_badges=True)
+            self.assertEqual(ov_mock.call_count, 1)
+            self.assertEqual(len(list(cache_dir.glob("*.png"))), 1)
 
 
 if __name__ == "__main__":

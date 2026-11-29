@@ -16,6 +16,7 @@ from PIL import Image
 import hw_compute
 import ov_upscaler
 from build_mod import (
+    DEFAULT_CACHE_DIR,
     DEFAULT_TEXCONV,
     _check_cancel,
     _extract_pkg_dds_as_rgba,
@@ -31,6 +32,7 @@ from wot_discovery import (
 )
 
 MODEL = "4x-PBRify_UpscalerSPANV4"
+DEFAULT_MAP_CACHE_DIR = os.path.join(DEFAULT_CACHE_DIR, "maps")
 MAP_MANIFEST_PREFIX = "WOT G.I.M Map build\n"
 _LEGACY_KARELIA_MANIFEST_PREFIX = "WOT G.I.M Karelia build\n"
 _MANIFEST_PREFIXES = (MAP_MANIFEST_PREFIX, _LEGACY_KARELIA_MANIFEST_PREFIX)
@@ -61,6 +63,7 @@ def upscaled_top(
     mark_badges=False,
     e_cores_only=True,
     model=MODEL,
+    cache_dir=None,
 ):
     source = packages[package].read(entry)
     info = checked_dds(source)
@@ -69,14 +72,43 @@ def upscaled_top(
     rgba = _extract_pkg_dds_as_rgba(
         packages, package, [entry], game_dir, DEFAULT_TEXCONV, work, tag, e_cores_only=e_cores_only,
     )
-    rgb = ov_upscaler.upscale_rgb_openvino(
-        rgba.convert("RGB"),
-        _resolve_map_model(model),
-        compute_mode=compute_mode,
-        wrap=wrap,
-        e_cores_only=e_cores_only,
-    )
-    target = rgb.resize(size, Image.Resampling.LANCZOS)
+    resolved_model = _resolve_map_model(model)
+    target = None
+    active_cache = DEFAULT_MAP_CACHE_DIR if cache_dir is None else cache_dir
+    src_hash = sha256(source).hexdigest()[:12]
+    stem = Path(entry).stem
+    cache_path = Path(active_cache) / f"{stem}_{src_hash}_{resolved_model}_{size[0]}x{size[1]}.png" if active_cache else None
+    if cache_path is not None:
+        candidates = [cache_path]
+        if scale == 2:
+            w4, h4 = info["width"] * 4, info["height"] * 4
+            if max(w4, h4) <= 4096:
+                candidates.append(Path(active_cache) / f"{stem}_{src_hash}_{resolved_model}_{w4}x{h4}.png")
+        for cand in candidates:
+            if not cand.is_file():
+                continue
+            try:
+                with Image.open(cand) as cached_im:
+                    rgb_cached = cached_im.convert("RGB")
+                target = rgb_cached if rgb_cached.size == size else rgb_cached.resize(size, Image.Resampling.LANCZOS)
+                print(f"[CACHE HIT] {cand.name}", flush=True)
+                break
+            except Exception:
+                target = None
+    if target is None:
+        rgb = ov_upscaler.upscale_rgb_openvino(
+            rgba.convert("RGB"),
+            resolved_model,
+            compute_mode=compute_mode,
+            wrap=wrap,
+            e_cores_only=e_cores_only,
+        )
+        target = rgb if rgb.size == size else rgb.resize(size, Image.Resampling.LANCZOS)
+        if cache_path is not None:
+            cache_path.parent.mkdir(parents=True, exist_ok=True)
+            tmp_cache = cache_path.with_suffix(".tmp.png")
+            target.save(tmp_cache, format="PNG", compress_level=1)
+            os.replace(tmp_cache, cache_path)
     alpha = rgba.getchannel("A").resize(size, Image.Resampling.LANCZOS)
     target.putalpha(alpha)
     fourcc = info["fourcc"]

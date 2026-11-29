@@ -118,6 +118,7 @@ def _map_package_summary(map_cfg: Dict[str, Any], status: Dict[str, Any]) -> Dic
             result.get("local_ok") is False
             or set(manifest["sources"]) != selection
             or manifest["scale"] != scale
+            or result["marked"] != bool(map_cfg.get("mark_badges", False))
         )
     except (OSError, ValueError, KeyError, zipfile.BadZipFile):
         result["built"] = False
@@ -1088,6 +1089,15 @@ def make_handler(config_path: str, job_mgr: JobManager):
                 map_compute_mode = compute_mode if use_npu else "gpu"
                 tank_badge_map = {t.get("key"): bool(t.get("mark_badges", default_mark)) for t in cfg.get("tanks", []) if t.get("key")}
                 map_mark = bool(explicit_mark) if explicit_mark is not None else bool(map_cfg.get("mark_badges", False)) if map_cfg else False
+                if map_cfg and explicit_mark is not None and bool(map_cfg.get("mark_badges", False)) != map_mark:
+                    maps_list = get_configured_maps(cfg)
+                    for item in maps_list:
+                        if item["key"] == map_cfg["key"]:
+                            item["mark_badges"] = map_mark
+                    cfg["maps"] = maps_list
+                    cfg.pop("karelia_textures", None)
+                    cfg.pop("karelia_scale", None)
+                    save_config(cfg, config_path)
 
                 def _build_single_tank(t_key: str, spec: Dict[str, Any], progress_cb, cancel_event):
                     tank_mark = bool(explicit_mark) if explicit_mark is not None else tank_badge_map.get(t_key, default_mark)

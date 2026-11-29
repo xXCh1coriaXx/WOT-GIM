@@ -329,12 +329,16 @@
           const st = statusTanks[t.key] || {};
           const exists = st.built ?? st.exists ?? st.installed ?? false;
           const synced = st.synced ?? exists;
+          const needsRebuild = Boolean(exists && (st.rebuild || (st.marked != null && Boolean(st.marked) !== Boolean(t.mark_badges))));
           let pillClass = "pill-red";
           let pillText = "Missing";
           const activeTank = targetBadgeState(t.key);
           if (activeTank) {
             pillClass = activeTank.cls;
             pillText = activeTank.text;
+          } else if (needsRebuild) {
+            pillClass = "pill-amber";
+            pillText = "Rebuild needed";
           } else if (exists && synced) {
             pillClass = "pill-green";
             pillText = "Synced";
@@ -360,7 +364,7 @@
 
               <div class="card-file">
                 <span>${escapeHtml(t.wotmod || `${t.key}_4k.wotmod`)}</span>
-                <span>${exists ? formatBytes(st.size) : "Not built"}</span>
+                <span>${exists ? `${formatBytes(st.size)}${st.marked ? " · MIP badges" : ""}` : "Not built"}</span>
               </div>
 
               <div class="card-toggles">
@@ -380,7 +384,7 @@
 
               <div class="card-actions">
                 <button class="btn btn-secondary btn-sm btn-inspect">Inspect / Preview</button>
-                <button class="btn btn-primary btn-sm btn-build-single">Build Single</button>
+                <button class="btn btn-primary btn-sm btn-build-single">${needsRebuild ? "Rebuild" : "Build Single"}</button>
                 <button class="btn btn-danger-ghost btn-sm btn-remove-tank">Remove</button>
               </div>
             </article>
@@ -1065,8 +1069,8 @@
               <span>MIP Badges</span>
             </label>
             <button class="btn btn-secondary btn-sm" data-browse-map="${escapeHtml(pkg.key)}">Browse ${escapeHtml(pkg.name)}</button>
-            <button class="btn btn-secondary btn-sm" data-build-map="${escapeHtml(pkg.key)}" ${buildBlocked ? "disabled" : ""}>Build Selected</button>
-            <button class="btn btn-primary btn-sm" data-install-map="${escapeHtml(pkg.key)}" ${busy || !pkg.built || pkg.rebuild || conflict || installed ? "disabled" : ""}>Install</button>
+            <button class="btn btn-secondary btn-sm" data-build-map="${escapeHtml(pkg.key)}" ${buildBlocked ? "disabled" : ""}>${pkg.built && pkg.rebuild ? "Rebuild" : "Build Selected"}</button>
+            <button class="btn btn-primary btn-sm" data-install-map="${escapeHtml(pkg.key)}" ${busy || !pkg.built || pkg.rebuild || conflict || installed ? "disabled" : ""}>${pkg.installed && pkg.local_differs ? "Reinstall" : "Install"}</button>
             <button class="btn btn-danger-ghost btn-sm" data-remove-map="${escapeHtml(pkg.key)}" ${busy || !(pkg.installed || pkg.desired) ? "disabled" : ""}>Remove</button>
             <button class="btn btn-danger-ghost btn-sm" data-delete-map="${escapeHtml(pkg.key)}" title="Remove map from list" ${busy || pkg.installed ? "disabled" : ""}>✕</button>
           </div>
@@ -1763,15 +1767,24 @@
       const key = toggle.dataset.mapBadges;
       const pkg = (state.status?.maps || []).find((m) => m.key === key);
       const checked = toggle.checked;
-      if (pkg) pkg.mark_badges = checked;
+      if (pkg) {
+        pkg.mark_badges = checked;
+        if (pkg.built && pkg.marked != null) {
+          pkg.rebuild = Boolean(pkg.marked) !== checked;
+        }
+        renderMapSummaries();
+        updateMapControls();
+      }
       try {
         await apiFetch("/api/maps/options", {
           method: "POST",
           body: JSON.stringify({ map: key, mark_badges: checked }),
         });
+        await refreshStatus();
       } catch (err) {
         if (pkg) pkg.mark_badges = !checked;
         toggle.checked = !checked;
+        renderMapSummaries();
         toast(`Could not update map option: ${err.message}`, "err");
       }
     });
