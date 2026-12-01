@@ -30,6 +30,7 @@ for _p in (TEXTURES_SCRIPTS, SHADOWS_DIR, UNIFIED_DIR):
 
 import build_mod  # noqa: E402
 import map_textures  # noqa: E402
+import ov_upscaler  # noqa: E402
 import wot_common  # noqa: E402
 import unified_core  # noqa: E402
 import verify_unified  # noqa: E402
@@ -1372,6 +1373,163 @@ class TestUnifiedWebGUI(unittest.TestCase):
                     srv.shutdown()
                     srv.server_close()
                     t.join(timeout=2)
+
+    def test_ov_upscaler_shared_pool_concurrent_callers_and_cancel(self):
+        ov_upscaler.reset_tile_pools()
+        try:
+            dev_calls = {"GPU": 0, "NPU": 0, "CPU": 0}
+            dev_lock = threading.Lock()
+            cancel_target = threading.Event()
+            cancel_started = threading.Event()
+
+            class _FakeInferReq:
+                def __init__(self, dev):
+                    self.dev = dev
+
+                def infer(self, inputs):
+                    inp = next(iter(inputs.values()))
+                    with dev_lock:
+                        dev_calls[self.dev] = dev_calls.get(self.dev, 0) + 1
+                    # Detect caller #2 by its distinct red channel (20/255) for deterministic cancel test
+                    if abs(float(inp[0, 0, 0, 0]) - (20.0 / 255.0)) < 0.01:
+                        cancel_started.set()
+                        cancel_target.wait(timeout=1.0)
+                    out = np.repeat(np.repeat(inp, 4, axis=2), 4, axis=3)
+                    return {0: out}
+
+            class _FakeCompiled:
+                def __init__(self, dev):
+                    self.dev = dev
+
+                def create_infer_request(self):
+                    return _FakeInferReq(self.dev)
+
+            def fake_resolve(mode):
+                return ["GPU", "NPU", "CPU"] if "cpu" in mode else ["GPU", "NPU"]
+
+            def fake_compile(_model, dev, **_kwargs):
+                return _FakeCompiled(dev)
+
+            with mock.patch.object(ov_upscaler, "_resolve_devices", side_effect=fake_resolve), \
+                 mock.patch.object(ov_upscaler, "_get_compiled_model", side_effect=fake_compile):
+
+                # 1) 6 concurrent callers on gpu+npu, cancelling caller index 2 mid-flight
+                results = {}
+                errors = {}
+                call_events = {i: (cancel_target if i == 2 else threading.Event()) for i in range(1, 7)}
+
+                def _worker(idx):
+                    color = (idx * 10, idx * 20, idx * 30)
+                    im = Image.new("RGB", (64, 64), color)
+                    try:
+                        results[idx] = ov_upscaler.upscale_rgb_openvino(
+                            im, "dummy-model", compute_mode="gpu+npu", cancel_event=call_events[idx],
+                        )
+                    except BaseException as exc:
+                        errors[idx] = exc
+
+                threads = [threading.Thread(target=_worker, args=(i,)) for i in range(1, 7)]
+                for th in threads:
+                    th.start()
+                self.assertTrue(cancel_started.wait(timeout=2.0))
+                cancel_target.set()
+                for th in threads:
+                    th.join(timeout=5.0)
+
+                self.assertIsInstance(errors.get(2), InterruptedError)
+                for idx in (1, 3, 4, 5, 6):
+                    self.assertNotIn(idx, errors)
+                    out_im = results[idx]
+                    self.assertEqual(out_im.size, (256, 256))
+                    self.assertEqual(out_im.getpixel((0, 0)), (idx * 10, idx * 20, idx * 30))
+                    self.assertEqual(out_im.getpixel((255, 255)), (idx * 10, idx * 20, idx * 30))
+
+                # 2) CPU straggler guard: 1-tile image (< CPU_STRAGGLER_MIN_QUEUE=4) on gpu+npu+cpu skips CPU
+                dev_calls["CPU"] = 0
+                small = Image.new("RGB", (64, 64), (77, 88, 99))
+                out_small = ov_upscaler.upscale_rgb_openvino(small, "dummy-model", compute_mode="gpu+npu+cpu")
+                self.assertEqual(out_small.size, (256, 256))
+                self.assertEqual(out_small.getpixel((0, 0)), (77, 88, 99))
+                self.assertEqual(dev_calls["CPU"], 0)
+        finally:
+            ov_upscaler.reset_tile_pools()
+
+    def test_parallel_build_map_selection_deterministic_and_cancellable(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            packages = root / "res" / "packages"
+            packages.mkdir(parents=True)
+            (root / "version.xml").write_text("<version.xml><version> v.2.4.2.0 #1 </version></version.xml>", encoding="utf-8")
+
+            entries = [f"maps/ensk_tile_{i:02d}_AM.dds" for i in range(1, 5)]
+            with zipfile.ZipFile(packages / "28_ensk_big.pkg", "w") as zf:
+                zf.writestr("spaces/28_ensk_big/space.bin", b"")
+                for i, entry in enumerate(entries, start=1):
+                    buf = io.BytesIO()
+                    Image.new("RGBA", (64, 64), (i * 40, 120, 200, 255)).save(buf, format="DDS", pixel_format="DXT5")
+                    zf.writestr(entry, buf.getvalue())
+
+            map_spec = wot_discovery.make_map_spec("28_ensk_big")
+            catalog = wot_discovery.scan_map_albedo(str(root), "28_ensk_big")
+            assets = [catalog[e] for e in entries]
+
+            def fake_extract(archives, package, members, *_args, **_kwargs):
+                with Image.open(io.BytesIO(archives[package].read(members[0]))) as im:
+                    return im.convert("RGBA")
+
+            def fake_encode(image, fmt, *_args, **_kwargs):
+                buf = io.BytesIO()
+                image.save(buf, format="DDS", pixel_format=fmt)
+                return buf.getvalue()
+
+            out1 = root / "out1.wotmod"
+            out2 = root / "out2.wotmod"
+            events = []
+            with (
+                mock.patch.object(map_textures, "DEFAULT_MAP_CACHE_DIR", str(root / "map_cache")),
+                mock.patch.object(map_textures, "_extract_pkg_dds_as_rgba", side_effect=fake_extract),
+                mock.patch.object(map_textures.ov_upscaler, "upscale_rgb_openvino", side_effect=lambda rgb, *_a, **_k: rgb.resize((rgb.width * 2, rgb.height * 2), Image.Resampling.NEAREST)),
+                mock.patch.object(map_textures, "_texconv_encode", side_effect=fake_encode),
+            ):
+                map_textures.build_map_selection(
+                    str(root), map_spec, assets, 2, events.append, threading.Event(),
+                    output_path=str(out1), cpu_workers=4,
+                )
+                map_textures.build_map_selection(
+                    str(root), map_spec, assets, 2, None, threading.Event(),
+                    output_path=str(out2), cpu_workers=4,
+                )
+
+            with zipfile.ZipFile(out1) as zf1, zipfile.ZipFile(out2) as zf2:
+                self.assertEqual(zf1.namelist(), zf2.namelist())
+            ok, detail = map_textures.validate_map_build(str(root), map_spec, out1)
+            self.assertTrue(ok, detail)
+            self.assertEqual(len(events), 4)
+            self.assertEqual(events[-1]["current"], 4)
+            self.assertEqual(events[-1]["total"], 4)
+
+            cancel_ev = threading.Event()
+            cancel_ev.set()
+            with self.assertRaises(build_mod.BuildCancelled):
+                map_textures.build_map_selection(
+                    str(root), map_spec, assets, 2, None, cancel_ev,
+                    output_path=str(root / "cancelled.wotmod"), cpu_workers=4,
+                )
+
+    def test_effective_compute_mode_respects_use_npu_flag(self):
+        cases = [
+            ("gpu+npu", True, "gpu+npu"),
+            ("gpu+npu+cpu", True, "gpu+npu+cpu"),
+            ("npu", True, "npu"),
+            ("gpu", True, "gpu"),
+            ("gpu+npu", False, "gpu"),
+            ("gpu+npu+cpu", False, "gpu+cpu"),
+            ("npu", False, "gpu"),
+            ("gpu", False, "gpu"),
+        ]
+        for mode, use_npu, expected in cases:
+            with self.subTest(mode=mode, use_npu=use_npu):
+                self.assertEqual(unified_core.effective_compute_mode(mode, use_npu), expected)
 
 
 if __name__ == "__main__":

@@ -19,6 +19,7 @@ import shutil
 import argparse
 import tempfile
 import threading
+from collections import deque
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple, Any
@@ -1595,13 +1596,29 @@ def build_camos_wotmod(
         return outputs
 
     def camo_entries(work_dir: str):
+        camo_iter = enumerate(camos, start=1)
+        in_flight = deque()
         with ThreadPoolExecutor(max_workers=workers) as executor:
-            for offset in range(0, len(camos), workers):
-                batch = camos[offset:offset + workers]
-                futures = [executor.submit(_process_camo, offset + i, item, work_dir)
-                           for i, item in enumerate(batch, start=1)]
-                for future in futures:
+            try:
+                for _ in range(workers):
+                    nxt = next(camo_iter, None)
+                    if nxt is None:
+                        break
+                    idx, item = nxt
+                    in_flight.append(executor.submit(_process_camo, idx, item, work_dir))
+
+                while in_flight:
+                    _check_cancel(cancel_event)
+                    future = in_flight.popleft()
                     yield from future.result()
+                    nxt = next(camo_iter, None)
+                    if nxt is not None:
+                        idx, item = nxt
+                        in_flight.append(executor.submit(_process_camo, idx, item, work_dir))
+            except BaseException:
+                for pending in in_flight:
+                    pending.cancel()
+                raise
         yield "camos-source.json", json.dumps(camo_source_signatures(camos), sort_keys=True).encode("utf-8")
 
     try:

@@ -104,6 +104,17 @@ DEFAULT_SHADOWS_CONFIG: Dict[str, Any] = {
 }
 
 
+def effective_compute_mode(compute_mode: str, use_npu: bool) -> str:
+    """Return effective compute mode string, stripping 'npu' when use_npu is False."""
+    normalized = "+".join(part.strip().lower() for part in (compute_mode or "gpu+npu").split("+") if part.strip())
+    if not normalized:
+        normalized = "gpu+npu"
+    if use_npu:
+        return normalized
+    parts = [part for part in normalized.split("+") if part != "npu"]
+    return "+".join(parts) if parts else "gpu"
+
+
 def ensure_unified_config(config_path: str = DEFAULT_CONFIG_PATH) -> Dict[str, Any]:
     """Load config.json and ensure the 'shadows' section exists with all default keys."""
     cfg = load_config(config_path)
@@ -1375,7 +1386,7 @@ def apply_unified(
 
     maps_built = False
     if build_missing_textures and plan["maps_build"]:
-        map_compute_mode = compute_mode if use_npu else "gpu"
+        map_compute_mode = effective_compute_mode(compute_mode, use_npu)
         for m_key in plan["maps_build"]:
             map_cfg = find_map_config(config, m_key)
             if not map_cfg:

@@ -4,6 +4,8 @@ import json
 import os
 import threading
 import xml.etree.ElementTree as ET
+from collections import deque
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 from hashlib import sha256
 from io import BytesIO
@@ -77,15 +79,21 @@ def upscaled_top(
     cache_dir=None,
     cancel_event: Optional[threading.Event] = None,
     max_total_mips: Optional[int] = None,
+    pkg_lock: Optional[threading.Lock] = None,
 ):
     _check_cancel(cancel_event)
-    source = packages[package].read(entry)
+    if pkg_lock is not None:
+        with pkg_lock:
+            source = packages[package].read(entry)
+    else:
+        source = packages[package].read(entry)
     info = checked_dds(source)
     eff_scale = effective_upscale_factor(info["width"], info["height"], scale)
     size = (info["width"] * eff_scale, info["height"] * eff_scale)
     extra_mips = eff_scale.bit_length() - 1
     rgba = _extract_pkg_dds_as_rgba(
-        packages, package, [entry], game_dir, DEFAULT_TEXCONV, work, tag, e_cores_only=e_cores_only,
+        packages, package, [entry], game_dir, DEFAULT_TEXCONV, work, tag,
+        e_cores_only=e_cores_only, pkg_lock=pkg_lock,
     )
     resolved_model = _resolve_map_model(model)
     target = None
@@ -125,7 +133,7 @@ def upscaled_top(
         target = rgb if rgb.size == size else rgb.resize(size, Image.Resampling.LANCZOS)
         if cache_path is not None:
             cache_path.parent.mkdir(parents=True, exist_ok=True)
-            tmp_cache = cache_path.with_suffix(".tmp.png")
+            tmp_cache = cache_path.with_name(f"{cache_path.stem}.{threading.get_ident()}.tmp.png")
             target.save(tmp_cache, format="PNG", compress_level=1)
             os.replace(tmp_cache, cache_path)
     alpha = rgba.getchannel("A").resize(size, Image.Resampling.LANCZOS)
@@ -318,6 +326,7 @@ def build_map_selection(
     compute_mode="gpu+npu",
     e_cores_only=True,
     model=MODEL,
+    cpu_workers: int = 0,
 ):
     map_id = map_spec["map_id"]
     map_name = map_spec["name"]
@@ -331,11 +340,16 @@ def build_map_selection(
         scaled_dimensions(asset["width"], asset["height"], scale)
     output = Path(output_path)
     output.parent.mkdir(parents=True, exist_ok=True)
+    workers = cpu_workers if cpu_workers > 0 else hw_compute.detect_cpu_topology()["recommended_workers"]
+    workers = max(1, min(workers, len(assets)))
     sources = {}
 
     def entries(work_dir):
         with ExitStack() as stack:
             archives: dict[str, ZipFile] = {}
+            pkg_lock = threading.Lock()
+            progress_lock = threading.Lock()
+            completed = 0
 
             def get_archive(pkg_path: str) -> ZipFile:
                 archive = archives.get(pkg_path)
@@ -344,19 +358,24 @@ def build_map_selection(
                     archives[pkg_path] = archive
                 return archive
 
-            for index, asset in enumerate(assets, 1):
+            def _process_asset(index: int, asset: dict):
+                nonlocal completed
+                hw_compute.pin_current_thread_ecores(e_cores_only)
                 _check_cancel(cancel_event)
                 package, entry = asset["package"], asset["entry"]
                 eff_scale = effective_upscale_factor(asset["width"], asset["height"], scale)
                 extra_mips = eff_scale.bit_length() - 1
-                source_hashes = sources[entry] = {}
-                get_archive(package)
+                source_hashes = {}
+                with pkg_lock:
+                    get_archive(package)
                 vanilla_low = b""
+                low = asset["low"] if asset["split"] else None
                 low_info = None
                 max_total_mips = None
                 if asset["split"]:
-                    low = asset["low"]
-                    vanilla_low = get_archive(low["package"]).read(low["entry"])
+                    assert low is not None
+                    with pkg_lock:
+                        vanilla_low = get_archive(low["package"]).read(low["entry"])
                     source_hashes[low["entry"]] = sha256(vanilla_low).hexdigest()
                     low_info = checked_dds(vanilla_low)
                     max_total_mips = extra_mips + 1 + low_info["mips"]
@@ -364,15 +383,16 @@ def build_map_selection(
                     archives, package, entry, game_dir, work_dir, f"{map_spec['key']}_{index}",
                     False, compute_mode, scale, mark_badges=mark_badges,
                     e_cores_only=e_cores_only, model=model, cancel_event=cancel_event,
-                    max_total_mips=max_total_mips,
+                    max_total_mips=max_total_mips, pkg_lock=pkg_lock,
                 )
                 source_hashes[entry] = sha256(original).hexdigest()
                 count = top["mips"]
                 width, height, fmt = top["width"], top["height"], info["fourcc"]
                 skip_stock = max(0, count - extra_mips)
                 skip_bytes = _stock_mip_skip_bytes(info["width"], info["height"], fmt, skip_stock)
+                output_items = []
                 if asset["split"]:
-                    assert low_info is not None
+                    assert low is not None and low_info is not None
                     if (info["mips"] != 1 or fmt != low_info["fourcc"]
                             or (info["width"], info["height"]) != (2 * low_info["width"], 2 * low_info["height"])):
                         raise ValueError(f"Source mip layout changed for {entry}")
@@ -382,16 +402,46 @@ def build_map_selection(
                     low_data = build_dds_header(width // 2, height // 2, low_info["mips"] + extra_mips, fmt) + all_payload[mip0_size:]
                     checked_dds(high_data)
                     checked_dds(low_data)
-                    yield f"res/{entry}", high_data
-                    yield f"res/{low['entry']}", low_data
+                    output_items.append((f"res/{entry}", high_data))
+                    output_items.append((f"res/{low['entry']}", low_data))
                 else:
                     data = (build_dds_header(width, height, info["mips"] + extra_mips, fmt)
                             + upscaled[128:] + original[128:][skip_bytes:])
                     checked_dds(data)
-                    yield f"res/{entry}", data
+                    output_items.append((f"res/{entry}", data))
                 if progress_cb:
-                    progress_cb({"phase": map_spec["key"], "current": index, "total": len(assets),
-                                 "message": f"{Path(entry).stem} ({width}×{height})"})
+                    with progress_lock:
+                        completed += 1
+                        progress_cb({"phase": map_spec["key"], "current": completed, "total": len(assets),
+                                     "message": f"{Path(entry).stem} ({width}×{height})"})
+                return entry, source_hashes, output_items
+
+            asset_iter = enumerate(assets, 1)
+            in_flight = deque()
+            with ThreadPoolExecutor(max_workers=workers) as executor:
+                try:
+                    for _ in range(workers):
+                        nxt = next(asset_iter, None)
+                        if nxt is None:
+                            break
+                        idx, asset = nxt
+                        in_flight.append((idx, asset, executor.submit(_process_asset, idx, asset)))
+
+                    while in_flight:
+                        _check_cancel(cancel_event)
+                        _idx, _asset, future = in_flight.popleft()
+                        entry_key, entry_hashes, output_items = future.result()
+                        sources[entry_key] = entry_hashes
+                        for item_pair in output_items:
+                            yield item_pair
+                        nxt = next(asset_iter, None)
+                        if nxt is not None:
+                            next_idx, next_asset = nxt
+                            in_flight.append((next_idx, next_asset, executor.submit(_process_asset, next_idx, next_asset)))
+                except BaseException:
+                    for _, _, pending in in_flight:
+                        pending.cancel()
+                    raise
         yield "meta.xml", _map_metadata(map_spec, scale, sources, mark_badges)
 
     with TemporaryDirectory(dir=output.parent) as work:

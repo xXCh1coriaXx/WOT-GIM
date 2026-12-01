@@ -73,6 +73,7 @@ from unified_core import (  # noqa: E402
     _remove_files,
     build_unified_core_wotmod,
     deploy_configured_maps,
+    effective_compute_mode,
     ensure_unified_config,
     find_map_config,
     get_configured_maps,
@@ -1120,7 +1121,7 @@ def make_handler(config_path: str, job_mgr: JobManager):
                         "e_cores_only": bool(fresh_cfg.get("e_cores_only", True)),
                         "use_npu": use_npu,
                         "compute_mode": compute_mode,
-                        "map_compute_mode": compute_mode if use_npu else "gpu",
+                        "map_compute_mode": effective_compute_mode(compute_mode, use_npu),
                         "tank_badge_map": {
                             t.get("key"): bool(t.get("mark_badges", False))
                             for t in fresh_cfg.get("tanks", [])
