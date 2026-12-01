@@ -83,7 +83,7 @@ LEGACY_PROXY_SHA256 = {
     "fe7c655a2b7315cc7d3a9d1e9241580f14019d500c805f896340a5d409d82cc9",
     "141e71cc54984ebe36476d1293a9177d2afaa55b2393925dc8161d3226ef4427",
 }
-STOCK_EXE_SHA256 = "0547c40d8f55bb94437ba54603ddb7cec0075aca1a0d5a51cf181f1e044496f5"
+STOCK_EXE_SHA256 = "a13b2bac5f76e5399f399f8421630730da4b02ff35f9d866f0bc36d10f8cae80"
 EXE_REL_PATH = Path("win64/WorldOfTanks.exe")
 EXE_BACKUP = PROFILE_STATE / "WorldOfTanks.exe.bak"
 DLL_REL_PATH = Path("win64/d3d11.dll")
@@ -101,23 +101,23 @@ TERRAIN_RESOURCE = f"res/{TERRAIN2_PKG_MEMBER}"
 VISUAL_RESOURCES = {TEXTURE_RESOURCE, TERRAIN_RESOURCE}
 UNIVERSAL_ATLAS_SCALES = (2, 3, 4)
 
-# Verified file offsets in EU 2.4.2.0 #1000 (build 2664941) win64/WorldOfTanks.exe
-OFF_PATCH_A1 = 0x2AB1F78  # RVA 0x2ab2b78, 21 bytes: mov [rbp+0x20/24/28], 1.5f/1.5f/1.0f
+# Verified file offsets in EU 2.4.2.0 #1007 (build 2671446) win64/WorldOfTanks.exe
+OFF_PATCH_A1 = 0x2AB1EE8  # RVA 0x2ab2ae8, 21 bytes: mov [rbp+0x20/24/28], 1.5f/1.5f/1.0f
 STOCK_PATCH_A1 = bytes.fromhex("c745200000c03fc745240000c03fc745280000803f")
 
-OFF_LEGACY_A2 = 0x2AA8401  # RVA 0x2aa9001 (must remain stock so ASM static shadows are untouched)
+OFF_LEGACY_A2 = 0x2AA8371  # RVA 0x2aa8f71 (must remain stock so ASM static shadows are untouched)
 STOCK_LEGACY_A2 = bytes.fromhex("0f28c4c3" + "cc" * 11)
 LEGACY_A2_TAIL = bytes.fromhex("660f6ec0f30f58c4c3cc")
 
-OFF_PATCH_A2_HOOK = 0x2AB1FA8  # RVA 0x2ab2ba8 (8 bytes: mov rbx, [rbp-0x80]; movss [rbx], xmm0)
+OFF_PATCH_A2_HOOK = 0x2AB1F18  # RVA 0x2ab2b18 (8 bytes: mov rbx, [rbp-0x80]; movss [rbx], xmm0)
 STOCK_PATCH_A2_HOOK = bytes.fromhex("488b5d80f30f1103")
-PATCHED_PATCH_A2_HOOK = bytes.fromhex("e923fad600909090")  # jmp 0x38225d0; nop; nop; nop
+PATCHED_PATCH_A2_HOOK = bytes.fromhex("e9b3fad600909090")  # jmp 0x38225d0; nop; nop; nop
 
 OFF_PATCH_A2_CAVE = 0x38219D0  # RVA 0x38225d0 (26 bytes in .text trailing slack)
 STOCK_PATCH_A2_CAVE = bytes(26)
-PATCHED_A2_CAVE_TAIL = bytes.fromhex("660f6ec8f30f58c1488b5d80f30f1103e9c60529ff")
+PATCHED_A2_CAVE_TAIL = bytes.fromhex("660f6ec8f30f58c1488b5d80f30f1103e9360529ff")
 
-OFF_PATCH_B = (0x2AAF739, 0x2AAF789, 0x2AB1DC0)  # RVAs 0x2ab0339, 0x2ab0389, 0x2ab29c0
+OFF_PATCH_B = (0x2AAF6A9, 0x2AAF6F9, 0x2AB1D30)  # RVAs 0x2ab02a9, 0x2ab02f9, 0x2ab2930
 STOCK_PATCH_B = bytes.fromhex("480f42c8")  # cmovb rcx, rax
 PATCHED_PATCH_B = bytes.fromhex("0f1f4000")  # nop dword ptr [rax]
 
@@ -139,18 +139,18 @@ TARGET_SHADOW_FOCUS_PADDING = 3.0
 # branches within the original function so its unwind information still applies.
 SHADOW_FOCUS_PATCHES = (
     # Read the camera-target cutoff directly instead of scaling it by the map cap.
-    (0x2AAF48E, bytes.fromhex("f30f59057afcb601"), bytes.fromhex("f30f10057afcb601")),
+    (0x2AAF3FE, bytes.fromhex("f30f59050afdb601"), bytes.fromhex("f30f10050afdb601")),
     (0x461E710, struct.pack("<2f", 12.0, 0.5),
      struct.pack("<2f", TARGET_SHADOW_FOCUS_RANGE, TARGET_SHADOW_FOCUS_PADDING)),
     # Alternate camera path bypasses the new first-split check.
-    (0x2AAF702, bytes.fromhex("755f"), bytes.fromhex("756c")),
+    (0x2AAF672, bytes.fromhex("755f"), bytes.fromhex("756c")),
     # Fall through to the existing far-plane setup. On return from the split
     # calculator, enter here to check that a second split actually exists.
-    (0x2AAF714, bytes.fromhex("f30f104360488d43600f2f4324"),
+    (0x2AAF684, bytes.fromhex("f30f104360488d43600f2f4324"),
      bytes.fromhex("eb0b 83bb4c01000002 7243 eb43")),
     # Extend the first split only if the target plus its padding fits before
     # the second split. Keep the calculated split when it already reaches farther.
-    (0x2AAF756, bytes.fromhex("410f2ff2764af30f117544eb43 f30f104360488d43600f2f4324"),
+    (0x2AAF6C6, bytes.fromhex("410f2ff2764af30f117544eb43 f30f104360488d43600f2f4324"),
      bytes.fromhex("ebbe f30f5f7544 f30f117544 eb42 f30f104548 0f2fc6 7638 ebe8")),
 )
 
@@ -393,7 +393,7 @@ def inspect_exe_binary(exe_path: Path) -> BinaryInspection:
     if a1_stock and legacy_a2_stock and a2_hook_stock and a2_cave_stock and b_stock and c_stock and d_stock and e_stock:
         return BinaryInspection(
             "STOCK",
-            "All offsets (A-E) match stock EU 2.4.2.0 #1000",
+            "All offsets (A-E) match stock EU 2.4.2.0 #1007",
             dynamic_dist=70.0,
             tree_dist=12.0,
             caster_bias_scale=1.0,
@@ -662,7 +662,7 @@ def _matches_verified_exe(exe_path: Path, requested: dict[int, bytes]) -> bool:
             digest.update(chunk)
 
     if digest.hexdigest() != STOCK_EXE_SHA256:
-        raise ValueError("Universal shadow tuning requires the verified EU #1000 executable")
+        raise ValueError("Universal shadow tuning requires the verified EU #1007 executable")
     return True
 
 
@@ -697,7 +697,7 @@ def restore_stock_exe(exe_path: Path) -> str:
     if info.state in ("MISSING", "MISMATCH"):
         raise RuntimeError(f"Cannot restore {exe_path}: {info.details}")
     _write_exe_regions(exe_path, STOCK_EXE_REGIONS)
-    return "Restored WorldOfTanks.exe to exact stock EU 2.4.2.0 #1000 bytes"
+    return "Restored WorldOfTanks.exe to exact stock EU 2.4.2.0 #1007 bytes"
 
 
 def shader_resources(include_ss_shadows: bool = False, probe: bool = False) -> set[str]:
@@ -1042,7 +1042,7 @@ def stage_client_files(
         ):
             raise ValueError("Staged executable did not verify")
         desired[EXE_REL_PATH] = staged_exe.read_bytes()
-        if patch_exe and exe_info.state == "STOCK" and not (client / EXE_BACKUP).exists():
+        if patch_exe and exe_info.state == "STOCK" and (not (client / EXE_BACKUP).exists() or _file_sha256(client / EXE_BACKUP) != STOCK_EXE_SHA256):
             desired[EXE_BACKUP] = (client / EXE_REL_PATH).read_bytes()
 
     if optimize_engine or streaming_mode != "stock" or engine["state"] in ("OPTIMIZED", "STREAMING_ONLY"):
