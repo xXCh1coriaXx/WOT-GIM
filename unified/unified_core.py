@@ -105,10 +105,12 @@ DEFAULT_SHADOWS_CONFIG: Dict[str, Any] = {
 
 
 def effective_compute_mode(compute_mode: str, use_npu: bool) -> str:
-    """Return effective compute mode string, stripping 'npu' when use_npu is False."""
-    normalized = "+".join(part.strip().lower() for part in (compute_mode or "gpu+npu").split("+") if part.strip())
+    """Return effective compute mode string, defaulting to 'auto' and handling use_npu=False."""
+    normalized = "+".join(part.strip().lower() for part in (compute_mode or "auto").split("+") if part.strip())
     if not normalized:
-        normalized = "gpu+npu"
+        normalized = "auto"
+    if normalized == "auto":
+        return "auto" if use_npu else "auto-no-npu"
     if use_npu:
         return normalized
     parts = [part for part in normalized.split("+") if part != "npu"]
@@ -1318,7 +1320,7 @@ def apply_unified(
     gpu_id = int(config.get("gpu_id", 0))
     e_cores_only = bool(config.get("e_cores_only", True))
     use_npu = bool(config.get("use_npu", True))
-    compute_mode = str(config.get("compute_mode", "gpu+npu"))
+    compute_mode = str(config.get("compute_mode", "auto"))
 
     tank_badge_map = {t.get("key"): bool(t.get("mark_badges", False)) for t in config.get("tanks", []) if t.get("key")}
     for t_key in plan["tanks_build"]:

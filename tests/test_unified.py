@@ -1518,6 +1518,9 @@ class TestUnifiedWebGUI(unittest.TestCase):
 
     def test_effective_compute_mode_respects_use_npu_flag(self):
         cases = [
+            ("", True, "auto"),
+            ("auto", True, "auto"),
+            ("auto", False, "auto-no-npu"),
             ("gpu+npu", True, "gpu+npu"),
             ("gpu+npu+cpu", True, "gpu+npu+cpu"),
             ("npu", True, "npu"),
@@ -1530,6 +1533,169 @@ class TestUnifiedWebGUI(unittest.TestCase):
         for mode, use_npu, expected in cases:
             with self.subTest(mode=mode, use_npu=use_npu):
                 self.assertEqual(unified_core.effective_compute_mode(mode, use_npu), expected)
+
+    def test_global_scheduler_cross_model_and_adaptive_ewma_guard(self):
+        import time
+
+        ov_upscaler.reset_tile_pools()
+        try:
+            dev_calls = {"GPU": 0, "CPU": 0}
+            dev_lock = threading.Lock()
+
+            class _FakeInferReq:
+                def __init__(self, dev):
+                    self.dev = dev
+
+                def infer(self, inputs):
+                    inp = next(iter(inputs.values()))
+                    time.sleep(0.08 if self.dev == "CPU" else 0.002)
+                    with dev_lock:
+                        dev_calls[self.dev] = dev_calls.get(self.dev, 0) + 1
+                    out = np.repeat(np.repeat(inp, 4, axis=2), 4, axis=3)
+                    return {0: out}
+
+            class _FakeCompiled:
+                def __init__(self, dev):
+                    self.dev = dev
+
+                def create_infer_request(self):
+                    return _FakeInferReq(self.dev)
+
+            with mock.patch.object(ov_upscaler, "_resolve_devices", return_value=["GPU", "CPU"]), \
+                 mock.patch.object(ov_upscaler, "_get_compiled_model", side_effect=lambda _m, d, **_kw: _FakeCompiled(d)):
+
+                results = {}
+                errors = {}
+
+                def _run(model_name, color):
+                    try:
+                        im = Image.new("RGB", (512, 512), color)
+                        results[model_name] = ov_upscaler.upscale_rgb_openvino(
+                            im, model_name, compute_mode="auto",
+                        )
+                    except BaseException as exc:
+                        errors[model_name] = exc
+
+                t1 = threading.Thread(target=_run, args=("model-alpha", (30, 60, 90)))
+                t2 = threading.Thread(target=_run, args=("model-beta", (140, 170, 200)))
+                t1.start()
+                t2.start()
+                t1.join(timeout=10.0)
+                t2.join(timeout=10.0)
+
+                self.assertEqual(errors, {})
+                self.assertEqual(results["model-alpha"].size, (2048, 2048))
+                self.assertEqual(results["model-beta"].size, (2048, 2048))
+                self.assertEqual(results["model-alpha"].getpixel((0, 0)), (30, 60, 90))
+                self.assertEqual(results["model-alpha"].getpixel((2047, 2047)), (30, 60, 90))
+                self.assertEqual(results["model-beta"].getpixel((0, 0)), (140, 170, 200))
+                self.assertEqual(results["model-beta"].getpixel((2047, 2047)), (140, 170, 200))
+                self.assertGreater(dev_calls["GPU"], dev_calls["CPU"])
+        finally:
+            ov_upscaler.reset_tile_pools()
+
+    def test_job_manager_parallel_targets_with_exclusive_and_dependency_barriers(self):
+        import time
+
+        jm = unified_web_gui.JobManager(max_parallel=3)
+        lock = threading.Lock()
+        active = set()
+        events = []
+        map_barrier = threading.Barrier(2, timeout=3.0)
+        errors = []
+
+        def _cleanup(_pcb, _ce):
+            with lock:
+                self.assertEqual(active, set())
+                active.add("cleanup")
+                events.append("cleanup_start")
+            time.sleep(0.02)
+            with lock:
+                active.discard("cleanup")
+                events.append("cleanup_end")
+
+        def _core(_pcb, _ce):
+            with lock:
+                if "cleanup_end" not in events:
+                    errors.append("core started before cleanup_end")
+                active.add("core")
+                events.append("core_start")
+            time.sleep(0.02)
+            with lock:
+                active.discard("core")
+                events.append("core_end")
+
+        def _make_map(name):
+            def _map_fn(_pcb, _ce):
+                with lock:
+                    if "cleanup_end" not in events:
+                        errors.append(f"{name} started before cleanup_end")
+                    active.add(name)
+                map_barrier.wait()
+                with lock:
+                    active.discard(name)
+                    events.append(f"{name}_end")
+            return _map_fn
+
+        def _deploy(_pcb, _ce):
+            with lock:
+                if "map_a_end" not in events or "map_b_end" not in events:
+                    errors.append(f"maps_deploy started early: {events}")
+                events.append("maps_deploy_end")
+
+        def _batch(_pcb, _ce):
+            return None
+
+        _batch._subjobs = [
+            ("Cleanup", "cleanup", _cleanup, {"exclusive": True}),
+            ("Core", "core", _core),
+            ("Map A", "map:a", _make_map("map_a")),
+            ("Map B", "map:b", _make_map("map_b")),
+            ("Deploy Maps", "maps_deploy", _deploy, {"depends_on": ["map:*"]}),
+        ]
+
+        self.assertTrue(jm.start("Batch", _batch))
+        deadline = time.monotonic() + 5.0
+        snap = []
+        while time.monotonic() < deadline:
+            snap = jm.snapshot()
+            if len(snap) == 5 and all(j["status"] not in ("queued", "running") for j in snap):
+                break
+            time.sleep(0.02)
+
+        snap = jm.snapshot()
+        self.assertEqual(errors, [])
+        self.assertEqual([j["status"] for j in snap], ["done"] * 5)
+        self.assertIn("maps_deploy_end", events)
+
+    def test_auto_compute_mode_vulkan_fallback_when_no_ov_accelerator(self):
+        im = Image.new("RGB", (32, 32), (10, 20, 30))
+        expected_vk = Image.new("RGB", (128, 128), (11, 22, 33))
+        expected_ov = Image.new("RGB", (128, 128), (44, 55, 66))
+
+        with (
+            mock.patch.object(ov_upscaler, "has_openvino_model", return_value=True),
+            mock.patch.object(build_mod, "_has_realesrgan_model", return_value=True),
+            mock.patch.object(ov_upscaler, "has_hardware_accelerator", return_value=False),
+            mock.patch.object(build_mod, "_run_realesrgan_rgb", return_value=expected_vk) as vk_mock,
+            mock.patch.object(ov_upscaler, "upscale_rgb_openvino", return_value=expected_ov) as ov_mock,
+        ):
+            out = build_mod._upscale_rgb(im, __file__, "ultrasharp-4x", compute_mode="auto")
+            self.assertIs(out, expected_vk)
+            vk_mock.assert_called_once()
+            ov_mock.assert_not_called()
+
+        with (
+            mock.patch.object(ov_upscaler, "has_openvino_model", return_value=True),
+            mock.patch.object(build_mod, "_has_realesrgan_model", return_value=True),
+            mock.patch.object(ov_upscaler, "has_hardware_accelerator", return_value=True),
+            mock.patch.object(build_mod, "_run_realesrgan_rgb", return_value=expected_vk) as vk_mock,
+            mock.patch.object(ov_upscaler, "upscale_rgb_openvino", return_value=expected_ov) as ov_mock,
+        ):
+            out = build_mod._upscale_rgb(im, __file__, "ultrasharp-4x", compute_mode="auto")
+            self.assertIs(out, expected_ov)
+            ov_mock.assert_called_once()
+            vk_mock.assert_not_called()
 
 
 if __name__ == "__main__":

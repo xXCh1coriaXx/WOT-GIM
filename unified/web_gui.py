@@ -29,6 +29,8 @@ for _p in (_TEXTURES_SCRIPTS, _SHADOWS_DIR, os.path.dirname(os.path.abspath(__fi
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
+import hw_compute  # noqa: E402
+
 from wot_common import CAMOS_WOTMOD, camo_archive_paths  # noqa: E402
 from wot_discovery import (  # noqa: E402
     CONFIG_IO_LOCK,
@@ -201,10 +203,15 @@ class _SSELogStream:
 
 
 class JobManager:
-    """Manages background jobs with FIFO build queueing and broadcasts SSE events."""
+    """Manages background jobs with dependency-aware concurrent execution and SSE events."""
 
-    def __init__(self) -> None:
+    def __init__(self, max_parallel: Optional[int] = None) -> None:
         self._lock = threading.Lock()
+        self._cond = threading.Condition(self._lock)
+        if max_parallel is None:
+            recommended = hw_compute.detect_cpu_topology()["recommended_workers"]
+            max_parallel = min(3, max(1, recommended // 3))
+        self.max_parallel = max(1, int(max_parallel))
         self._running = False
         self._batch_queueable = False
         self._cancel_event = threading.Event()
@@ -212,6 +219,8 @@ class JobManager:
         self._sub_lock = threading.Lock()
         self._jobs: List[Dict[str, Any]] = []
         self._pending: List[Dict[str, Any]] = []
+        self._active_count = 0
+        self._exclusive_running = False
         self._next_id = 1
 
     @staticmethod
@@ -224,6 +233,43 @@ class JobManager:
             "percent": job["percent"],
             "detail": job["detail"],
         }
+
+    @staticmethod
+    def _normalize_subjob(item: Any) -> Dict[str, Any]:
+        if len(item) == 4:
+            s_label, s_target, s_fn, s_meta = item
+        elif len(item) == 3:
+            s_label, s_target, s_fn = item
+            s_meta = {}
+        else:
+            raise ValueError(f"Invalid subjob tuple length: {len(item)}")
+        return {"label": s_label, "target": s_target, "fn": s_fn, "meta": dict(s_meta or {})}
+
+    @staticmethod
+    def _matches_dep(target: Optional[str], pattern: str) -> bool:
+        if not target:
+            return False
+        if pattern.endswith("*"):
+            return target.startswith(pattern[:-1])
+        return target == pattern
+
+    def _can_run_locked(self, item: Dict[str, Any]) -> bool:
+        if self._exclusive_running:
+            return False
+        meta = item["meta"]
+        if meta.get("exclusive", False):
+            if self._active_count > 0:
+                return False
+        elif self._active_count >= self.max_parallel:
+            return False
+        deps = meta.get("depends_on") or []
+        if deps:
+            my_id = item["job"]["id"]
+            for prev in self._jobs:
+                if prev["id"] < my_id and prev["status"] in ("queued", "running"):
+                    if any(self._matches_dep(prev["target"], pat) for pat in deps):
+                        return False
+        return True
 
     def is_running(self) -> bool:
         with self._lock:
@@ -258,12 +304,13 @@ class JobManager:
 
     def cancel(self) -> bool:
         self._cancel_event.set()
-        with self._lock:
+        with self._cond:
             for item in self._pending:
                 item["job"]["status"] = "cancelled"
                 item["job"]["detail"] = "Cancelled"
             self._pending.clear()
             snap = [self._public_job(j) for j in self._jobs]
+            self._cond.notify_all()
         self.emit("log", {"line": "[CANCEL] Cancellation requested...", "level": "warn"})
         self.emit("queue", {"jobs": snap})
         return True
@@ -273,11 +320,11 @@ class JobManager:
         queueable = bool(getattr(fn, "_queueable", False))
         job_target = getattr(fn, "_job_target", None)
         entries = (
-            [{"label": s_label, "target": s_target, "fn": s_fn} for s_label, s_target, s_fn in subjobs]
-            if subjobs else [{"label": label, "target": job_target, "fn": fn}]
+            [self._normalize_subjob(item) for item in subjobs]
+            if subjobs else [{"label": label, "target": job_target, "fn": fn, "meta": {}}]
         )
 
-        with self._lock:
+        with self._cond:
             if self._running:
                 if not queueable or not self._batch_queueable:
                     return False
@@ -298,15 +345,18 @@ class JobManager:
                     }
                     self._next_id += 1
                     self._jobs.append(job)
-                    self._pending.append({"job": job, "fn": e["fn"]})
+                    self._pending.append({"job": job, "fn": e["fn"], "meta": e["meta"]})
                 snap = [self._public_job(j) for j in self._jobs]
                 queued = True
+                self._cond.notify_all()
             else:
                 self._running = True
                 self._batch_queueable = queueable
                 self._cancel_event.clear()
                 self._jobs = []
                 self._pending = []
+                self._active_count = 0
+                self._exclusive_running = False
                 for e in entries:
                     job = {
                         "id": self._next_id,
@@ -318,7 +368,7 @@ class JobManager:
                     }
                     self._next_id += 1
                     self._jobs.append(job)
-                    self._pending.append({"job": job, "fn": e["fn"]})
+                    self._pending.append({"job": job, "fn": e["fn"], "meta": e["meta"]})
                 snap = [self._public_job(j) for j in self._jobs]
                 queued = False
 
@@ -327,90 +377,142 @@ class JobManager:
             self.emit("log", {"line": f"[QUEUE] Queued: {label}"})
             return True
 
-        def _worker_loop() -> None:
+        def _coordinator_loop() -> None:
             orig_out, orig_err = sys.stdout, sys.stderr
             stream = _SSELogStream(self.emit, orig_out)
             sys.stdout = stream  # type: ignore[assignment]
             sys.stderr = stream  # type: ignore[assignment]
-            last_result: Any = None
-            had_error = False
-            cancelled = False
-            completed = 0
+            state_lock = threading.Lock()
+            state: Dict[str, Any] = {
+                "last_result": None,
+                "had_error": False,
+                "cancelled": False,
+                "completed": 0,
+            }
+
+            def _run_subjob(item: Dict[str, Any]) -> None:
+                job = item["job"]
+                job_fn = item["fn"]
+
+                def _progress_cb(ev: Dict[str, Any], active_job: Dict[str, Any] = job) -> None:
+                    cur = int(ev.get("current", 0))
+                    tot = int(ev.get("total", 0))
+                    pct = int(round((cur / tot) * 100)) if tot > 0 else 0
+                    msg = str(ev.get("message", active_job["label"]))
+                    with self._lock:
+                        active_job["percent"] = pct
+                        active_job["detail"] = msg
+                        snap_prog = [self._public_job(j) for j in self._jobs]
+                    self.emit(
+                        "progress",
+                        {
+                            "job_id": active_job["id"],
+                            "target": active_job["target"],
+                            "current": cur,
+                            "total": tot,
+                            "percent": pct,
+                            "stage": ev.get("phase", active_job["label"]),
+                            "label": msg,
+                        },
+                    )
+                    self.emit("queue", {"jobs": snap_prog})
+
+                try:
+                    self.emit("log", {"line": f"[JOB] Starting: {job['label']}"})
+                    res = job_fn(_progress_cb, self._cancel_event)
+                    stream.flush()
+                    with self._lock:
+                        job["status"] = "done"
+                        job["percent"] = 100
+                        job["detail"] = "Done"
+                        snap_done = [self._public_job(j) for j in self._jobs]
+                    with state_lock:
+                        state["last_result"] = res
+                        state["completed"] += 1
+                    self.emit("queue", {"jobs": snap_done})
+                    self.emit("job_done", {"target": job["target"], "ok": True})
+                except BuildCancelled:
+                    stream.flush()
+                    with state_lock:
+                        state["cancelled"] = True
+                    with self._cond:
+                        job["status"] = "cancelled"
+                        job["detail"] = "Cancelled"
+                        for rem in self._pending:
+                            rem["job"]["status"] = "cancelled"
+                            rem["job"]["detail"] = "Cancelled"
+                        self._pending.clear()
+                        snap_cancel = [self._public_job(j) for j in self._jobs]
+                        self._cond.notify_all()
+                    self.emit("log", {"line": f"[CANCELLED] {job['label']} was cancelled.", "level": "warn"})
+                    self.emit("queue", {"jobs": snap_cancel})
+                    self.emit("job_done", {"target": job["target"], "ok": False})
+                except Exception as err:
+                    stream.flush()
+                    with state_lock:
+                        state["had_error"] = True
+                    with self._lock:
+                        job["status"] = "error"
+                        job["detail"] = str(err)
+                        snap_err = [self._public_job(j) for j in self._jobs]
+                    self.emit("log", {"line": f"[ERROR] {err}", "level": "err"})
+                    self.emit("queue", {"jobs": snap_err})
+                    self.emit("job_done", {"target": job["target"], "ok": False})
+                finally:
+                    with self._cond:
+                        self._active_count -= 1
+                        if item["meta"].get("exclusive", False):
+                            self._exclusive_running = False
+                        self._cond.notify_all()
+
             try:
                 while True:
-                    with self._lock:
-                        if not self._pending:
-                            break
-                        current = self._pending.pop(0)
-                        job = current["job"]
-                        job_fn = current["fn"]
-                        job["status"] = "running"
-                        job["percent"] = 0
-                        job["detail"] = "Starting..."
-                        snap_start = [self._public_job(j) for j in self._jobs]
-                    self.emit("queue", {"jobs": snap_start})
-
-                    def _progress_cb(ev: Dict[str, Any], active_job: Dict[str, Any] = job) -> None:
-                        cur = int(ev.get("current", 0))
-                        tot = int(ev.get("total", 0))
-                        pct = int(round((cur / tot) * 100)) if tot > 0 else 0
-                        msg = str(ev.get("message", active_job["label"]))
-                        with self._lock:
-                            active_job["percent"] = pct
-                            active_job["detail"] = msg
-                            snap_prog = [self._public_job(j) for j in self._jobs]
-                        self.emit(
-                            "progress",
-                            {
-                                "job_id": active_job["id"],
-                                "target": active_job["target"],
-                                "current": cur,
-                                "total": tot,
-                                "percent": pct,
-                                "stage": ev.get("phase", active_job["label"]),
-                                "label": msg,
-                            },
-                        )
-                        self.emit("queue", {"jobs": snap_prog})
-
-                    try:
-                        self.emit("log", {"line": f"[JOB] Starting: {job['label']}"})
-                        last_result = job_fn(_progress_cb, self._cancel_event)
-                        stream.flush()
-                        with self._lock:
-                            job["status"] = "done"
-                            job["percent"] = 100
-                            job["detail"] = "Done"
-                            snap_done = [self._public_job(j) for j in self._jobs]
-                        completed += 1
-                        self.emit("queue", {"jobs": snap_done})
-                        self.emit("job_done", {"target": job["target"], "ok": True})
-                    except BuildCancelled:
-                        stream.flush()
-                        cancelled = True
-                        with self._lock:
-                            job["status"] = "cancelled"
-                            job["detail"] = "Cancelled"
+                    to_launch: List[Dict[str, Any]] = []
+                    snap_start: Optional[List[Dict[str, Any]]] = None
+                    with self._cond:
+                        if self._cancel_event.is_set() and self._pending:
                             for rem in self._pending:
                                 rem["job"]["status"] = "cancelled"
                                 rem["job"]["detail"] = "Cancelled"
                             self._pending.clear()
-                            snap_cancel = [self._public_job(j) for j in self._jobs]
-                        self.emit("log", {"line": f"[CANCELLED] {job['label']} was cancelled.", "level": "warn"})
-                        self.emit("queue", {"jobs": snap_cancel})
-                        break
-                    except Exception as err:
-                        stream.flush()
-                        had_error = True
-                        with self._lock:
-                            job["status"] = "error"
-                            job["detail"] = str(err)
-                            snap_err = [self._public_job(j) for j in self._jobs]
-                        self.emit("log", {"line": f"[ERROR] {err}", "level": "err"})
-                        self.emit("queue", {"jobs": snap_err})
-                        self.emit("job_done", {"target": job["target"], "ok": False})
+                            snap_start = [self._public_job(j) for j in self._jobs]
+                        else:
+                            idx = 0
+                            while idx < len(self._pending):
+                                candidate = self._pending[idx]
+                                if self._can_run_locked(candidate):
+                                    self._pending.pop(idx)
+                                    candidate["job"]["status"] = "running"
+                                    candidate["job"]["percent"] = 0
+                                    candidate["job"]["detail"] = "Starting..."
+                                    self._active_count += 1
+                                    if candidate["meta"].get("exclusive", False):
+                                        self._exclusive_running = True
+                                    to_launch.append(candidate)
+                                else:
+                                    idx += 1
+                            if to_launch:
+                                snap_start = [self._public_job(j) for j in self._jobs]
 
-                if cancelled:
+                        if snap_start is not None:
+                            # Emit outside lock below
+                            pass
+
+                        done_all = not to_launch and not self._pending and self._active_count == 0
+                        if not to_launch and not done_all:
+                            self._cond.wait()
+                            continue
+
+                    if snap_start is not None:
+                        self.emit("queue", {"jobs": snap_start})
+                    for item in to_launch:
+                        threading.Thread(target=_run_subjob, args=(item,), daemon=True).start()
+                    if done_all:
+                        break
+
+                last_result = state["last_result"]
+                completed = state["completed"]
+                if state["cancelled"] or self._cancel_event.is_set():
                     self.emit("done", {"ok": False, "message": "Build cancelled"})
                 elif isinstance(last_result, dict) and "checks" in last_result and completed == 1:
                     self.emit("verify_result", last_result)
@@ -422,7 +524,7 @@ class JobManager:
                             "checks": last_result["checks"],
                         },
                     )
-                elif had_error:
+                elif state["had_error"]:
                     self.emit("done", {"ok": False, "message": "One or more tasks failed"})
                 else:
                     msg = f"{completed} tasks completed" if completed > 1 else f"{label} completed"
@@ -434,10 +536,11 @@ class JobManager:
                     pass
                 sys.stdout = orig_out
                 sys.stderr = orig_err
-                with self._lock:
+                with self._cond:
                     self._running = False
+                    self._cond.notify_all()
 
-        threading.Thread(target=_worker_loop, daemon=True).start()
+        threading.Thread(target=_coordinator_loop, daemon=True).start()
         return True
 
 
@@ -1110,7 +1213,7 @@ def make_handler(config_path: str, job_mgr: JobManager):
                     with CONFIG_IO_LOCK:
                         fresh_cfg = ensure_unified_config(config_path)
                     gdir = fresh_cfg["game_dir"]
-                    compute_mode = str(fresh_cfg.get("compute_mode", "gpu+npu"))
+                    compute_mode = str(fresh_cfg.get("compute_mode", "auto"))
                     use_npu = bool(fresh_cfg.get("use_npu", True))
                     return {
                         "cfg": fresh_cfg,
@@ -1130,7 +1233,13 @@ def make_handler(config_path: str, job_mgr: JobManager):
                         "camo_mark": bool(explicit_mark) if explicit_mark is not None else bool(fresh_cfg.get("camo_mark_badges", False)),
                     }
 
-                def _build_single_tank(t_key: str, progress_cb, cancel_event):
+                def _balanced_cpu_workers(parallel_targets: int) -> int:
+                    if parallel_targets <= 1:
+                        return 0
+                    recommended = hw_compute.detect_cpu_topology()["recommended_workers"]
+                    return max(2, recommended // min(job_mgr.max_parallel, parallel_targets))
+
+                def _build_single_tank(t_key: str, progress_cb, cancel_event, cpu_workers: int = 0):
                     rt = _load_runtime_cfg()
                     all_specs = resolve_albedo_tank_specs(rt["cfg"], rt["game_dir"], include_disabled=True)
                     if t_key not in all_specs:
@@ -1143,6 +1252,7 @@ def make_handler(config_path: str, job_mgr: JobManager):
                         am_model=rt["am_model"], gpu_id=rt["gpu_id"],
                         tank_spec=spec, progress_cb=progress_cb, cancel_event=cancel_event,
                         e_cores_only=rt["e_cores_only"], use_npu=rt["use_npu"], compute_mode=rt["compute_mode"],
+                        cpu_workers=cpu_workers,
                     )
                     if rt["mods_dir"] and os.path.isdir(rt["mods_dir"]):
                         _sync_wotmod(t_out, spec["wotmod"], DEFAULT_OUT_DIR, False, rt["mods_dir"])
@@ -1153,7 +1263,7 @@ def make_handler(config_path: str, job_mgr: JobManager):
                     if rt["mods_dir"] and os.path.isdir(rt["mods_dir"]):
                         _sync_wotmod(res["path"], CORE_WOTMOD, DEFAULT_OUT_DIR, False, rt["mods_dir"])
 
-                def _build_camos(progress_cb, cancel_event):
+                def _build_camos(progress_cb, cancel_event, cpu_workers: int = 0):
                     rt = _load_runtime_cfg()
                     fresh_camo_paths = selected_camo_paths(rt["cfg"])
                     fresh_camo_specs = resolve_camo_specs(
@@ -1167,11 +1277,12 @@ def make_handler(config_path: str, job_mgr: JobManager):
                         progress_cb=progress_cb, cancel_event=cancel_event,
                         e_cores_only=rt["e_cores_only"], use_npu=rt["use_npu"], compute_mode=rt["compute_mode"],
                         camo_specs=fresh_camo_specs, mark_badges=rt["camo_mark"],
+                        cpu_workers=cpu_workers,
                     )
                     if rt["mods_dir"] and os.path.isdir(rt["mods_dir"]):
                         _sync_wotmod(c_out, CAMOS_WOTMOD, DEFAULT_OUT_DIR, False, rt["mods_dir"])
 
-                def _build_map_target(m_key: str, progress_cb, cancel_event):
+                def _build_map_target(m_key: str, progress_cb, cancel_event, cpu_workers: int = 0):
                     rt = _load_runtime_cfg()
                     fresh_map_cfg = find_map_config(rt["cfg"], m_key)
                     if fresh_map_cfg is None:
@@ -1191,6 +1302,7 @@ def make_handler(config_path: str, job_mgr: JobManager):
                         rt["game_dir"], fresh_map_cfg, fresh_map_specs, fresh_map_scale, progress_cb, cancel_event,
                         output_path=_map_archive(fresh_map_cfg), mark_badges=fresh_map_mark,
                         compute_mode=rt["map_compute_mode"], e_cores_only=rt["e_cores_only"], model=rt["am_model"],
+                        cpu_workers=cpu_workers,
                     )
 
             if path == "/api/actions/apply-core":
@@ -1230,7 +1342,7 @@ def make_handler(config_path: str, job_mgr: JobManager):
                         )
                         if rt["mods_dir"]:
                             _remove_files(rt["mods_dir"], targets)
-                    subjobs.append(("Cleanup", "cleanup", _run_cleanup))
+                    subjobs.append(("Cleanup", "cleanup", _run_cleanup, {"exclusive": True}))
 
                 if do_native:
                     def _run_native(_pcb, _ce, explicit_native=(apply_native_raw is True)):
@@ -1272,7 +1384,7 @@ def make_handler(config_path: str, job_mgr: JobManager):
                             and os.path.isfile(repo_core)
                         ):
                             _atomic_copy(repo_core, os.path.join(rt["mods_dir"], CORE_WOTMOD))
-                    subjobs.append(("Native EXE & Proxy", "native", _run_native))
+                    subjobs.append(("Native EXE & Proxy", "native", _run_native, {"exclusive": True}))
 
                 if plan["core_build"]:
                     subjobs.append(("Unified Core", "core", _build_core))
@@ -1283,10 +1395,17 @@ def make_handler(config_path: str, job_mgr: JobManager):
                             _atomic_copy(os.path.join(DEFAULT_OUT_DIR, CORE_WOTMOD), os.path.join(rt["mods_dir"], CORE_WOTMOD))
                     subjobs.append(("Sync Unified Core", "core", _sync_core))
 
+                parallel_targets = (
+                    len(plan["tanks_build"])
+                    + (1 if plan["camos_build"] else 0)
+                    + len(plan["maps_build"])
+                )
+                balanced_workers = _balanced_cpu_workers(parallel_targets)
+
                 all_specs = resolve_albedo_tank_specs(cfg, cfg["game_dir"])
                 for t_key in plan["tanks_build"]:
                     t_label = all_specs[t_key].get("display_name") or t_key
-                    subjobs.append((t_label, t_key, lambda pcb, ce, k=t_key: _build_single_tank(k, pcb, ce)))
+                    subjobs.append((t_label, t_key, lambda pcb, ce, k=t_key, cw=balanced_workers: _build_single_tank(k, pcb, ce, cpu_workers=cw)))
                 for t_key in plan["tanks_sync"]:
                     spec = all_specs[t_key]
                     t_label = f"Sync {spec.get('display_name') or t_key}"
@@ -1300,7 +1419,7 @@ def make_handler(config_path: str, job_mgr: JobManager):
                     ))
 
                 if plan["camos_build"]:
-                    subjobs.append(("4K Camouflages", "camos", _build_camos))
+                    subjobs.append(("4K Camouflages", "camos", lambda pcb, ce, cw=balanced_workers: _build_camos(pcb, ce, cpu_workers=cw)))
                 elif plan["camos_sync"]:
                     def _sync_camos(_pcb, _ce):
                         rt = _load_runtime_cfg()
@@ -1311,13 +1430,13 @@ def make_handler(config_path: str, job_mgr: JobManager):
                 map_by_key = {m["key"]: m for m in get_configured_maps(cfg)}
                 for m_key in plan["maps_build"]:
                     m_name = map_by_key[m_key]["name"]
-                    subjobs.append((f"{m_name} Albedo", f"map:{m_key}", lambda pcb, ce, k=m_key: _build_map_target(k, pcb, ce)))
+                    subjobs.append((f"{m_name} Albedo", f"map:{m_key}", lambda pcb, ce, k=m_key, cw=balanced_workers: _build_map_target(k, pcb, ce, cpu_workers=cw)))
 
                 if plan["maps_deploy"] or plan["maps_build"]:
                     def _deploy_maps(_pcb, _ce):
                         rt = _load_runtime_cfg()
                         deploy_configured_maps(rt["game_dir"], DEFAULT_OUT_DIR, rt["cfg"])
-                    subjobs.append(("Install Maps", "maps_deploy", _deploy_maps))
+                    subjobs.append(("Install Maps", "maps_deploy", _deploy_maps, {"depends_on": ["map:*"]}))
 
                 def _noop(_pcb, _ce):
                     return None
@@ -1392,16 +1511,22 @@ def make_handler(config_path: str, job_mgr: JobManager):
                     job_label = "Unified Core"
                     _run._job_target = "core"  # type: ignore[attr-defined]
                 elif target == "all":
+                    active_tanks = resolve_albedo_tank_specs(cfg, cfg["game_dir"])
+                    balanced_workers = _balanced_cpu_workers(len(active_tanks) + (1 if camo_specs else 0))
                     subjobs: List[Any] = [("Unified Core", "core", _build_core)]
-                    for t_key, spec in resolve_albedo_tank_specs(cfg, cfg["game_dir"]).items():
+                    for t_key, spec in active_tanks.items():
                         t_label = spec.get("display_name") or t_key
                         subjobs.append((
                             t_label,
                             t_key,
-                            lambda pcb, ce, k=t_key: _build_single_tank(k, pcb, ce),
+                            lambda pcb, ce, k=t_key, cw=balanced_workers: _build_single_tank(k, pcb, ce, cpu_workers=cw),
                         ))
                     if camo_specs:
-                        subjobs.append(("4K Camouflages", "camos", _build_camos))
+                        subjobs.append((
+                            "4K Camouflages",
+                            "camos",
+                            lambda pcb, ce, cw=balanced_workers: _build_camos(pcb, ce, cpu_workers=cw),
+                        ))
                     _run._subjobs = subjobs  # type: ignore[attr-defined]
                 else:
                     all_specs = resolve_albedo_tank_specs(cfg, cfg["game_dir"], include_disabled=True)

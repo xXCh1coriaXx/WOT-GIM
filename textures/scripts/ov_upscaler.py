@@ -13,8 +13,9 @@ from __future__ import annotations
 import collections
 import os
 import threading
+import time
 from pathlib import Path
-from typing import Any, Deque, Dict, List, Optional, Tuple
+from typing import Any, Deque, Dict, FrozenSet, List, Optional, Tuple
 
 import numpy as np
 from PIL import Image
@@ -28,12 +29,14 @@ REPO_ROOT = str(
 )
 OV_MODELS_DIR = os.path.join(REPO_ROOT, "tools", "openvino_models")
 OV_CACHE_DIR = os.path.join(OV_MODELS_DIR, "cache")
-CPU_STRAGGLER_MIN_QUEUE = 4
+EWMA_ALPHA = 0.3
+EWMA_DEFAULT_ACCEL_S = 0.05
+EWMA_DEFAULT_CPU_S = 0.40
 
 _CORE: Any = None
 _CORE_LOCK = threading.RLock()
 _COMPILED_CACHE: Dict[Tuple[str, str, str], Any] = {}
-_TILE_POOLS: Dict[Tuple[str, str, Tuple[str, ...]], "_ModelTilePool"] = {}
+_GLOBAL_SCHEDULER: Optional["_GlobalDeviceScheduler"] = None
 
 _COMBO_DEVICE_ORDER: Dict[str, Tuple[str, ...]] = {
     "gpu+npu": ("GPU", "NPU"),
@@ -92,9 +95,9 @@ def _get_compiled_model(model_name: str, device: str, models_dir: str = OV_MODEL
     if not os.path.isfile(xml_path):
         raise FileNotFoundError(f"OpenVINO model not found: {xml_path}")
     config: Dict[str, Any] = {"CACHE_DIR": OV_CACHE_DIR}
-    if device in ("GPU", "NPU"):
+    if device == "GPU" or device.startswith("GPU.") or device == "NPU" or device.startswith("NPU."):
         config["PERFORMANCE_HINT"] = "LATENCY"
-    if device == "GPU" and model_name.startswith("4x-Normal"):
+    if (device == "GPU" or device.startswith("GPU.")) and model_name.startswith("4x-Normal"):
         config["INFERENCE_PRECISION_HINT"] = "f32"
     compiled = core.compile_model(xml_path, device, config)
     with _CORE_LOCK:
@@ -102,29 +105,76 @@ def _get_compiled_model(model_name: str, device: str, models_dir: str = OV_MODEL
     return compiled
 
 
+def _expand_device_token(token: str, avail: List[str]) -> List[str]:
+    """Expands 'GPU' / 'NPU' / 'CPU' into concrete available OpenVINO device names."""
+    if token == "GPU":
+        sub = [d for d in avail if d.startswith("GPU.")]
+        if sub:
+            return sub
+        return ["GPU"] if "GPU" in avail else []
+    if token == "NPU":
+        sub = [d for d in avail if d == "NPU" or d.startswith("NPU.")]
+        return sub
+    if token == "CPU":
+        return ["CPU"] if "CPU" in avail else []
+    return []
+
+
+def discover_accelerators(include_cpu: bool = False) -> List[str]:
+    """Returns concrete OpenVINO accelerator devices (GPU.*/GPU, NPU*), optionally with CPU."""
+    avail = list(_get_core().available_devices)
+    devs: List[str] = []
+    for token in ("GPU", "NPU"):
+        for d in _expand_device_token(token, avail):
+            if d not in devs:
+                devs.append(d)
+    if include_cpu and "CPU" not in devs:
+        devs.append("CPU")
+    return devs
+
+
+def has_hardware_accelerator() -> bool:
+    """Returns True if at least one OpenVINO GPU or NPU accelerator is available."""
+    try:
+        return bool(discover_accelerators(include_cpu=False))
+    except Exception:
+        return False
+
+
 def _resolve_devices(compute_mode: str) -> List[str]:
     core = _get_core()
-    avail = set(core.available_devices)
-    mode = (compute_mode or "gpu+npu").strip().lower()
+    avail = list(core.available_devices)
+    mode = (compute_mode or "auto").strip().lower()
+    if mode == "auto":
+        return discover_accelerators(include_cpu=True)
+    if mode == "auto-no-npu":
+        devs = [d for d in discover_accelerators(include_cpu=True) if not d.startswith("NPU")]
+        return devs or ["CPU"]
     if mode == "npu":
-        if "NPU" not in avail:
+        devs = _expand_device_token("NPU", avail)
+        if not devs:
             raise RuntimeError(f"NPU requested but not available (available: {sorted(avail)})")
-        return ["NPU"]
+        return devs
     if mode == "gpu":
-        if "GPU" not in avail:
+        devs = _expand_device_token("GPU", avail)
+        if not devs:
             raise RuntimeError(f"GPU requested but not available (available: {sorted(avail)})")
-        return ["GPU"]
+        return devs
     if mode == "cpu":
         return ["CPU"]
     if mode in _COMBO_DEVICE_ORDER:
         order = _COMBO_DEVICE_ORDER[mode]
-        devs = [d for d in order if d in avail]
+        devs = []
+        for token in order:
+            for d in _expand_device_token(token, avail):
+                if d not in devs:
+                    devs.append(d)
         if not devs:
             raise RuntimeError(f"None of {list(order)} available (available: {sorted(avail)})")
         return devs
     raise ValueError(
         f"Unsupported compute_mode: {compute_mode!r} "
-        "(expected 'npu', 'gpu', 'gpu+npu', 'gpu+npu+cpu', 'gpu+cpu', 'npu+cpu', or 'cpu')"
+        "(expected 'auto', 'auto-no-npu', 'npu', 'gpu', 'gpu+npu', 'gpu+npu+cpu', 'gpu+cpu', 'npu+cpu', or 'cpu')"
     )
 
 
@@ -210,60 +260,86 @@ def _run_tile(
     )
 
 
-class _ModelTilePool:
-    """Thread-safe shared tile queue with 1 persistent worker per device."""
+class _GlobalDeviceScheduler:
+    """Global per-physical-device scheduler with adaptive EWMA straggler avoidance."""
 
-    def __init__(
-        self,
-        model_name: str,
-        devices: List[str],
-        models_dir: str,
-        e_cores_only: bool = True,
-        compiled_by_dev: Optional[List[Tuple[str, Any]]] = None,
-    ) -> None:
-        self.model_name = model_name
-        self.devices = list(devices)
-        self.models_dir = models_dir
+    def __init__(self) -> None:
         self._cond = threading.Condition()
-        self._pending: Deque[Tuple[_ImageJob, Tuple[int, int, int, int, int, int]]] = collections.deque()
+        self._pending: Deque[
+            Tuple[str, str, FrozenSet[str], _ImageJob, Tuple[int, int, int, int, int, int]]
+        ] = collections.deque()
         self._stopped = False
-        self._threads: List[threading.Thread] = []
+        self._workers: Dict[str, threading.Thread] = {}
+        self._ewma: Dict[Tuple[str, str], float] = {}
 
-        if compiled_by_dev is None:
-            compiled_by_dev = [(dev, _get_compiled_model(model_name, dev, models_dir=models_dir)) for dev in self.devices]
-        multi_dev = len(self.devices) > 1
-        for dev, compiled in compiled_by_dev:
-            th = threading.Thread(
-                target=self._worker_loop,
-                args=(dev, compiled, multi_dev and dev == "CPU", e_cores_only),
-                daemon=True,
-            )
-            th.start()
-            self._threads.append(th)
+    @staticmethod
+    def _default_ewma(dev: str) -> float:
+        return EWMA_DEFAULT_CPU_S if dev == "CPU" else EWMA_DEFAULT_ACCEL_S
 
-    def _worker_loop(
+    def _ewma_locked(self, model_name: str, dev: str) -> float:
+        return self._ewma.get((model_name, dev), self._default_ewma(dev))
+
+    def ensure_workers(self, devices: List[str]) -> None:
+        with self._cond:
+            for dev in devices:
+                if dev not in self._workers:
+                    th = threading.Thread(target=self._worker_loop, args=(dev,), daemon=True)
+                    self._workers[dev] = th
+                    th.start()
+
+    def _should_yield_to_faster_locked(
         self,
         dev: str,
-        compiled: Any,
-        is_cpu_straggler: bool,
-        e_cores_only: bool,
-    ) -> None:
-        _pin_ecores_if_available(e_cores_only)
-        infer_req = compiled.create_infer_request()
+        model_name: str,
+        allowed_devs: FrozenSet[str],
+    ) -> bool:
+        my_ewma = self._ewma_locked(model_name, dev)
+        faster = [
+            d for d in allowed_devs
+            if d != dev and self._ewma_locked(model_name, d) < my_ewma * 0.7
+        ]
+        if not faster:
+            return False
+        faster_set = set(faster)
+        faster_rate = sum(1.0 / max(1e-4, self._ewma_locked(model_name, d)) for d in faster)
+        matching_pending = sum(
+            1
+            for (_, pm, pa, pj, _) in self._pending
+            if pm == model_name and not pj.cancelled and pj.error is None and (pa & faster_set)
+        )
+        return (matching_pending / faster_rate) < my_ewma * 0.85
+
+    def _pop_next_locked(
+        self,
+        dev: str,
+    ) -> Optional[Tuple[str, str, FrozenSet[str], _ImageJob, Tuple[int, int, int, int, int, int]]]:
+        for idx, item in enumerate(self._pending):
+            m_dir, m_name, allowed_devs, job, _task = item
+            if dev not in allowed_devs:
+                continue
+            if job.cancelled or job.error is not None or (job.cancel_event is not None and job.cancel_event.is_set()):
+                del self._pending[idx]
+                return item
+            if self._should_yield_to_faster_locked(dev, m_name, allowed_devs):
+                continue
+            del self._pending[idx]
+            return item
+        return None
+
+    def _worker_loop(self, dev: str) -> None:
+        _pin_ecores_if_available(True)
+        infer_requests: Dict[Tuple[str, str], Any] = {}
         while True:
             with self._cond:
                 while not self._stopped:
-                    if not self._pending:
-                        self._cond.wait(timeout=0.05)
-                        continue
-                    if is_cpu_straggler and len(self._pending) < CPU_STRAGGLER_MIN_QUEUE:
-                        self._cond.wait(timeout=0.05)
-                        continue
-                    job, task = self._pending.popleft()
-                    break
+                    popped = self._pop_next_locked(dev)
+                    if popped is not None:
+                        break
+                    self._cond.wait(timeout=0.05)
                 else:
                     return
 
+                m_dir, m_name, _allowed_devs, job, task = popped
                 if job.cancelled or job.error is not None or (job.cancel_event is not None and job.cancel_event.is_set()):
                     if job.cancel_event is not None and job.cancel_event.is_set():
                         job.cancelled = True
@@ -273,7 +349,15 @@ class _ModelTilePool:
                     continue
 
             try:
+                req_key = (m_dir, m_name)
+                infer_req = infer_requests.get(req_key)
+                if infer_req is None:
+                    compiled = _get_compiled_model(m_name, dev, models_dir=m_dir)
+                    infer_req = compiled.create_infer_request()
+                    infer_requests[req_key] = infer_req
+                t0 = time.perf_counter()
                 _run_tile(dev, infer_req, job, task)
+                dt = time.perf_counter() - t0
             except BaseException as exc:
                 with self._cond:
                     if job.error is None:
@@ -283,6 +367,8 @@ class _ModelTilePool:
                     self._cond.notify_all()
             else:
                 with self._cond:
+                    prev = self._ewma_locked(m_name, dev)
+                    self._ewma[(m_name, dev)] = EWMA_ALPHA * dt + (1.0 - EWMA_ALPHA) * prev
                     job.remaining -= 1
                     if job.remaining == 0:
                         job.done_event.set()
@@ -290,71 +376,63 @@ class _ModelTilePool:
 
     def submit(
         self,
+        models_dir: str,
+        model_name: str,
+        allowed_devices: List[str],
         job: _ImageJob,
         tasks: List[Tuple[int, int, int, int, int, int]],
     ) -> None:
-        """Enqueues all tiles for an _ImageJob and wakes pool workers."""
+        """Enqueues all tiles for an _ImageJob and ensures device workers are running."""
+        abs_dir = os.path.abspath(models_dir)
+        allowed_set = frozenset(allowed_devices)
+        self.ensure_workers(allowed_devices)
         with self._cond:
             for task in tasks:
-                self._pending.append((job, task))
+                self._pending.append((abs_dir, model_name, allowed_set, job, task))
             self._cond.notify_all()
 
     def cancel_job(self, job: _ImageJob) -> None:
         """Marks job cancelled and purges any unstarted tiles for it."""
         with self._cond:
             job.cancelled = True
-            self._pending = collections.deque(item for item in self._pending if item[0] is not job)
+            self._pending = collections.deque(item for item in self._pending if item[3] is not job)
             self._cond.notify_all()
 
     def shutdown(self) -> None:
-        """Stops all worker threads and clears pending items."""
+        """Stops all worker threads and clears pending items and EWMA stats."""
         with self._cond:
             self._stopped = True
             self._pending.clear()
+            self._ewma.clear()
             self._cond.notify_all()
-        for th in self._threads:
+            threads = list(self._workers.values())
+            self._workers.clear()
+        for th in threads:
             th.join(timeout=2.0)
 
 
-def _get_tile_pool(
-    model_name: str,
-    devices: List[str],
-    models_dir: str,
-    e_cores_only: bool = True,
-) -> _ModelTilePool:
-    key = (os.path.abspath(models_dir), model_name, tuple(devices))
+def _get_scheduler() -> _GlobalDeviceScheduler:
+    global _GLOBAL_SCHEDULER
     with _CORE_LOCK:
-        pool = _TILE_POOLS.get(key)
-        if pool is not None:
-            return pool
-    compiled_by_dev = [(dev, _get_compiled_model(model_name, dev, models_dir=models_dir)) for dev in devices]
-    with _CORE_LOCK:
-        pool = _TILE_POOLS.get(key)
-        if pool is None:
-            pool = _ModelTilePool(
-                model_name,
-                devices,
-                models_dir,
-                e_cores_only=e_cores_only,
-                compiled_by_dev=compiled_by_dev,
-            )
-            _TILE_POOLS[key] = pool
-        return pool
+        if _GLOBAL_SCHEDULER is None:
+            _GLOBAL_SCHEDULER = _GlobalDeviceScheduler()
+        return _GLOBAL_SCHEDULER
 
 
 def reset_tile_pools() -> None:
-    """Shuts down and clears all cached _ModelTilePool instances (for test isolation)."""
+    """Shuts down and clears the global device scheduler and EWMA stats (for test isolation)."""
+    global _GLOBAL_SCHEDULER
     with _CORE_LOCK:
-        pools = list(_TILE_POOLS.values())
-        _TILE_POOLS.clear()
-    for pool in pools:
-        pool.shutdown()
+        sched = _GLOBAL_SCHEDULER
+        _GLOBAL_SCHEDULER = None
+    if sched is not None:
+        sched.shutdown()
 
 
 def upscale_rgb_openvino(
     rgb_im: Image.Image,
     model_name: str,
-    compute_mode: str = "gpu+npu",
+    compute_mode: str = "auto",
     tile_size: int = 256,
     pad: int = 16,
     wrap: bool = False,
@@ -365,7 +443,7 @@ def upscale_rgb_openvino(
     """Upscales an RGB PIL Image 4x using a static FP16 OpenVINO IR model.
 
     Uses reflection (or wrap when wrap=True) padding around each tile to eliminate
-    tile boundary seams, and dispatches tiles through a shared per-model/device pool.
+    tile boundary seams, and dispatches tiles through the global per-device scheduler.
     """
     if pad < 0 or pad * 2 >= tile_size:
         raise ValueError(f"Invalid pad={pad} for tile_size={tile_size}")
@@ -373,7 +451,7 @@ def upscale_rgb_openvino(
         raise InterruptedError("Operation cancelled by user")
 
     devices = _resolve_devices(compute_mode)
-    pool = _get_tile_pool(model_name, devices, models_dir=models_dir, e_cores_only=e_cores_only)
+    scheduler = _get_scheduler()
 
     scale = 4
     rgb = rgb_im.convert("RGB")
@@ -416,11 +494,11 @@ def upscale_rgb_openvino(
         remaining=len(tasks),
         cancel_event=cancel_event,
     )
-    pool.submit(job, tasks)
+    scheduler.submit(models_dir, model_name, devices, job, tasks)
 
     while not job.done_event.wait(timeout=0.05):
         if cancel_event is not None and cancel_event.is_set():
-            pool.cancel_job(job)
+            scheduler.cancel_job(job)
             raise InterruptedError("Operation cancelled by user")
 
     if cancel_event is not None and cancel_event.is_set():

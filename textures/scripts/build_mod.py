@@ -655,6 +655,22 @@ def _run_realesrgan_rgb_tileable(
     return up_padded.crop((crop_px, crop_px, up_padded.width - crop_px, up_padded.height - crop_px))
 
 
+def _should_use_openvino(model: str, esr_path: str, use_npu: bool, compute_mode: str) -> bool:
+    """Decides whether to route AI upscaling to OpenVINO vs Vulkan NCNN."""
+    if ov_upscaler is None or not ov_upscaler.has_openvino_model(model):
+        return False
+    mode = (compute_mode or "auto").strip().lower()
+    if not use_npu and mode == "npu":
+        return False
+    if mode in ("cpu", "npu", "npu+cpu", "cpu+npu"):
+        return True
+    if ov_upscaler.has_hardware_accelerator():
+        return True
+    if esr_path and os.path.isfile(esr_path) and _has_realesrgan_model(esr_path, model):
+        return False
+    return True
+
+
 def _upscale_rgb(
     rgb_im: Image.Image,
     esr_path: str,
@@ -668,12 +684,12 @@ def _upscale_rgb(
     pad_px: int = 16,
     e_cores_only: bool = True,
     use_npu: bool = True,
-    compute_mode: str = "gpu+npu",
+    compute_mode: str = "auto",
     cancel_event: Optional[threading.Event] = None,
 ) -> Image.Image:
-    """Routes RGB AI upscaling to OpenVINO NPU/iGPU when available, otherwise serializes NCNN calls."""
+    """Routes RGB AI upscaling to OpenVINO when appropriate, otherwise serializes Vulkan NCNN calls."""
     _check_cancel(cancel_event)
-    if use_npu and ov_upscaler is not None and ov_upscaler.has_openvino_model(model):
+    if _should_use_openvino(model, esr_path, use_npu, compute_mode):
         try:
             return ov_upscaler.upscale_rgb_openvino(
                 rgb_im,
@@ -866,7 +882,7 @@ def get_source_rgba(
     fourcc: str = "DXT5",
     e_cores_only: bool = True,
     use_npu: bool = True,
-    compute_mode: str = "gpu+npu",
+    compute_mode: str = "auto",
     cpu_workers: int = 0,
     work_tag: Optional[str] = None,
     pkg_lock: Optional[threading.Lock] = None,
@@ -959,7 +975,7 @@ def get_source_rgba(
             selected_anm_model = "realesr-animevideov3-x2" if scale_factor == 2 else "realesr-animevideov3"
             s_arg = str(scale_factor if scale_factor in (2, 4) else 4)
 
-        if use_npu and ov_upscaler is not None and ov_upscaler.has_openvino_model(selected_anm_model):
+        if _should_use_openvino(selected_anm_model, esr_path, use_npu, compute_mode):
             _check_cancel(cancel_event)
             try:
                 up_rgb = ov_upscaler.upscale_rgb_openvino(
@@ -1130,7 +1146,7 @@ def get_camo_rgba(
     src_textures_dir: Optional[str] = DEFAULT_SRC_TEXTURES_DIR,
     e_cores_only: bool = True,
     use_npu: bool = True,
-    compute_mode: str = "gpu+npu",
+    compute_mode: str = "auto",
     cpu_workers: int = 0,
     work_tag: Optional[str] = None,
     pkg_lock: Optional[threading.Lock] = None,
@@ -1303,7 +1319,7 @@ def build_texture_wotmod(
     cancel_event: Optional[threading.Event] = None,
     e_cores_only: bool = True,
     use_npu: bool = True,
-    compute_mode: str = "gpu+npu",
+    compute_mode: str = "auto",
     cpu_workers: int = 0,
 ) -> str:
     """Builds the 4K texture .wotmod for a tank key or dynamic tank_spec."""
@@ -1481,7 +1497,7 @@ def build_camos_wotmod(
     cancel_event: Optional[threading.Event] = None,
     e_cores_only: bool = True,
     use_npu: bool = True,
-    compute_mode: str = "gpu+npu",
+    compute_mode: str = "auto",
     cpu_workers: int = 0,
     mark_badges: bool = False,
 ) -> str:
