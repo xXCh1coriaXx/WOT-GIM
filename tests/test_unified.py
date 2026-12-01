@@ -1054,6 +1054,325 @@ class TestUnifiedWebGUI(unittest.TestCase):
                 self.assertEqual((wide_info["width"], wide_info["height"]), (4096, 2048))
                 self.assertEqual((small_info["width"], small_info["height"]), (512, 512))
 
+    def _make_synthetic_client(self, root: Path, version: str = "2.4.2.0"):
+        game_dir = root / "client"
+        mods_dir = game_dir / "mods" / version
+        res_dir = game_dir / "res"
+        pkg_dir = res_dir / "packages"
+        mods_dir.mkdir(parents=True)
+        pkg_dir.mkdir(parents=True)
+        with zipfile.ZipFile(pkg_dir / "01_dummy.pkg", "w"):
+            pass
+        (game_dir / "paths.xml").write_text(
+            f"<root><Paths><Path mask='*.wotmod'>./mods/{version}</Path></Paths><Packages><Package>./res/packages/01_dummy.pkg</Package></Packages></root>",
+            encoding="utf-8",
+        )
+        (game_dir / "version.xml").write_text(f"<version.xml><version>v.{version} #1007</version></version.xml>", encoding="utf-8")
+
+        tdl = wot_common.BWNode("texture_detail_levels.xml", wot_common.TYPE_SECTION)
+        for d in ("vehicles", "content", "maps"):
+            dn = wot_common.BWNode("directory", wot_common.TYPE_SECTION)
+            dn.children.append(wot_common.BWNode("path", wot_common.TYPE_STRING, d))
+            rule = wot_common.BWNode("rule", wot_common.TYPE_SECTION)
+            rule.children.append(wot_common.BWNode("pattern", wot_common.TYPE_STRING, ".*"))
+            rule.children.append(wot_common.BWNode("lodMode", wot_common.TYPE_INT, 1))
+            dn.children.append(rule)
+            tdl.children.append(dn)
+        tdl_bytes = wot_common.encode_packed_xml(tdl)
+        (res_dir / "system" / "data").mkdir(parents=True)
+        (res_dir / "system" / "data" / "texture_detail_levels.xml").write_bytes(tdl_bytes)
+        with zipfile.ZipFile(pkg_dir / "misc.pkg", "w") as zf:
+            zf.writestr("system/data/texture_detail_levels.xml", tdl_bytes)
+        eng = wot_common.BWNode("engine_config.xml", wot_common.TYPE_SECTION)
+        (res_dir / "engine_config.xml").write_bytes(wot_common.encode_packed_xml(eng))
+        strm = wot_common.BWNode("streaming_config.xml", wot_common.TYPE_SECTION)
+        (res_dir / "streaming_config.xml").write_bytes(wot_common.encode_packed_xml(strm))
+        return game_dir, mods_dir
+
+    def test_plan_sync_detects_all_deltas_and_reaches_zero_after_apply(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            game_dir, mods_dir = self._make_synthetic_client(root)
+            out_dir = root / "MOD"
+            out_dir.mkdir()
+
+            tank_spec = {
+                "key": "cruiser_iv",
+                "wotmod": "cruiser_iv_4k.wotmod",
+                "nation": "british",
+                "vehicle_dir": "GB59_Cruiser_Mk_IV",
+                "display_name": "Cruiser IV",
+                "textures": [("Hull_01_AM", "vehicles.pkg", 1024, 1024, 4096, 4096, "DXT1", "AM")],
+            }
+            tank_spec_with_chassis = {
+                **tank_spec,
+                "textures": [
+                    ("Hull_01_AM", "vehicles.pkg", 1024, 1024, 4096, 4096, "DXT1", "AM"),
+                    ("Chassis_01_AM", "vehicles.pkg", 512, 512, 2048, 2048, "DXT1", "AM"),
+                ],
+            }
+
+            cfg = {
+                "game_dir": str(game_dir),
+                "profile": "enthusiast",
+                "include_camos": False,
+                "shadows": {
+                    "dynamic_shadows": False,
+                    "contact_shadows": False,
+                    "water_effects": False,
+                    "terrain_visuals": False,
+                    "cpu_io_tuning": False,
+                    "frame_pacing": False,
+                },
+                "tanks": [{
+                    "key": "cruiser_iv",
+                    "wotmod": "cruiser_iv_4k.wotmod",
+                    "nation": "british",
+                    "vehicle_dir": "GB59_Cruiser_Mk_IV",
+                    "display_name": "Cruiser IV",
+                    "enabled": True,
+                    "include_chassis": False,
+                    "mark_badges": False,
+                }],
+                "maps": [],
+            }
+
+            def fake_build_tank(**kwargs):
+                spec = kwargs["tank_spec"]
+                mark = kwargs.get("mark_badges", False)
+                entries = {}
+                for rel_base, *_ in spec["textures"]:
+                    entries[f"res/vehicles/{spec['nation']}/{spec['vehicle_dir']}/{rel_base}_hd.dds"] = b"DDS "
+                    entries[f"res/vehicles/{spec['nation']}/{spec['vehicle_dir']}/{rel_base}.dds"] = b"DDS "
+                out_p = str(out_dir / spec["wotmod"])
+                wot_common.write_wotmod_stored(
+                    out_p,
+                    entries,
+                    meta={
+                        "id": f"local.tank4k.{kwargs['tank_key']}",
+                        "version": "1.1.0",
+                        "name": spec["display_name"],
+                        "description": f"Test{' [MIP badges]' if mark else ''}",
+                    },
+                )
+                return out_p
+
+            def _resolve(c, _gd, include_disabled=False):
+                t = c["tanks"][0]
+                if not include_disabled and not t.get("enabled", True):
+                    return {}
+                return {"cruiser_iv": tank_spec_with_chassis if t.get("include_chassis") else tank_spec}
+
+            with mock.patch.object(unified_core, "resolve_albedo_tank_specs", side_effect=_resolve), \
+                 mock.patch.object(unified_core, "build_texture_wotmod", side_effect=fake_build_tank):
+                p0 = unified_core.plan_sync(str(game_dir), str(out_dir), cfg)
+                self.assertTrue(p0["core_build"])
+                self.assertEqual(p0["tanks_build"], ["cruiser_iv"])
+                self.assertGreater(p0["total_actions"], 0)
+
+                unified_core.apply_unified(str(game_dir), cfg, out_dir=str(out_dir), apply_native=False)
+                p1 = unified_core.plan_sync(str(game_dir), str(out_dir), cfg)
+                self.assertEqual(p1["total_actions"], 0, p1)
+
+                # Core-only change should NOT rebuild tanks
+                cfg["shadows"]["cpu_io_tuning"] = True
+                p2 = unified_core.plan_sync(str(game_dir), str(out_dir), cfg)
+                self.assertTrue(p2["core_build"])
+                self.assertEqual(p2["tanks_build"], [])
+                self.assertEqual(p2["total_actions"], 1)
+                unified_core.apply_unified(str(game_dir), cfg, out_dir=str(out_dir), apply_native=False)
+                self.assertEqual(unified_core.plan_sync(str(game_dir), str(out_dir), cfg)["total_actions"], 0)
+
+                # Tank chassis toggle should flag ONLY that tank (not Core)
+                cfg["tanks"][0]["include_chassis"] = True
+                p3 = unified_core.plan_sync(str(game_dir), str(out_dir), cfg)
+                self.assertFalse(p3["core_build"])
+                self.assertEqual(p3["tanks_build"], ["cruiser_iv"])
+                unified_core.apply_unified(str(game_dir), cfg, out_dir=str(out_dir), apply_native=False)
+                self.assertEqual(unified_core.plan_sync(str(game_dir), str(out_dir), cfg)["total_actions"], 0)
+
+                # Tank mark_badges toggle should flag ONLY that tank
+                cfg["tanks"][0]["mark_badges"] = True
+                p4 = unified_core.plan_sync(str(game_dir), str(out_dir), cfg)
+                self.assertFalse(p4["core_build"])
+                self.assertEqual(p4["tanks_build"], ["cruiser_iv"])
+                unified_core.apply_unified(str(game_dir), cfg, out_dir=str(out_dir), apply_native=False)
+                self.assertEqual(unified_core.plan_sync(str(game_dir), str(out_dir), cfg)["total_actions"], 0)
+
+                # Orphan removed tank archive + unrelated user mod
+                wot_common.write_wotmod_stored(
+                    str(mods_dir / "old_tank_4k.wotmod"),
+                    {"res/vehicles/a.dds": b"1"},
+                    meta={"id": "local.tank4k.old_tank", "version": "1.1.0", "name": "Old", "description": "Old"},
+                )
+                wot_common.write_wotmod_stored(
+                    str(mods_dir / "user_xvm.wotmod"),
+                    {"res/xvm.txt": b"1"},
+                    meta={"id": "com.user.xvm", "version": "1.0.0", "name": "XVM", "description": "User mod"},
+                )
+                p5 = unified_core.plan_sync(str(game_dir), str(out_dir), cfg)
+                self.assertEqual(p5["tanks_remove"], ["old_tank_4k.wotmod"])
+                unified_core.apply_unified(str(game_dir), cfg, out_dir=str(out_dir), apply_native=False)
+                self.assertFalse((mods_dir / "old_tank_4k.wotmod").exists())
+                self.assertTrue((mods_dir / "user_xvm.wotmod").exists())
+                self.assertEqual(unified_core.plan_sync(str(game_dir), str(out_dir), cfg)["total_actions"], 0)
+
+                # Native blocked when EXE mismatches / version_match=False
+                p_blocked = unified_core.plan_sync(
+                    str(game_dir),
+                    str(out_dir),
+                    cfg,
+                    native_status={"needs_apply": True, "version_match": False, "blocked_reason": "EXE MISMATCH"},
+                )
+                self.assertFalse(p_blocked["native_apply"])
+                self.assertEqual(p_blocked["native_blocked_reason"], "EXE MISMATCH")
+
+    def test_map_enabled_toggle_controls_merged_deployment(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            game_dir, mods_dir = self._make_synthetic_client(root)
+            out_dir = root / "MOD"
+            out_dir.mkdir()
+
+            def _make_map(map_id, wotmod_name, dds_entry):
+                manifest = {"version": 1, "map_id": map_id, "scale": 2, "marked": False, "sources": {dds_entry: {"sha256": "test"}}}
+                prefix = map_textures._MANIFEST_PREFIXES[0]
+                meta_xml = (
+                    f"<root><id>local.wotgim.map.{map_id}</id><version>1.0.0</version>"
+                    f"<name>{map_id}</name><description>WOT G.I.M Map build</description>"
+                    f"<!--{prefix}{json.dumps(manifest)}--></root>\n"
+                ).encode("utf-8")
+                wot_common.write_wotmod_stored(
+                    str(out_dir / wotmod_name),
+                    {
+                        f"res/{dds_entry}": b"DDS_DATA",
+                        "meta.xml": meta_xml,
+                    },
+                )
+
+            _make_map("01_karelia", "karelia_albedo.wotmod", "maps/karelia_AM.dds")
+            _make_map("04_himmelsdorf", "himmelsdorf_albedo.wotmod", "maps/himmel_AM.dds")
+
+            cfg = {
+                "game_dir": str(game_dir),
+                "profile": "enthusiast",
+                "include_camos": False,
+                "shadows": {k: False for k in unified_core.DEFAULT_SHADOWS_CONFIG if isinstance(unified_core.DEFAULT_SHADOWS_CONFIG[k], bool)},
+                "tanks": [],
+                "maps": [
+                    {"key": "karelia", "map_id": "01_karelia", "name": "Karelia", "wotmod": "karelia_albedo.wotmod", "enabled": True, "scale": 2, "mark_badges": False, "textures": ["maps/karelia_AM.dds"]},
+                    {"key": "himmelsdorf", "map_id": "04_himmelsdorf", "name": "Himmelsdorf", "wotmod": "himmelsdorf_albedo.wotmod", "enabled": True, "scale": 2, "mark_badges": False, "textures": ["maps/himmel_AM.dds"]},
+                ],
+            }
+
+            with mock.patch.object(unified_core, "validate_map_build", return_value=(True, "ok")):
+                unified_core.apply_unified(str(game_dir), cfg, out_dir=str(out_dir), apply_native=False)
+                merged = mods_dir / unified_core.MAPS_ALBEDO_WOTMOD
+                self.assertTrue(merged.is_file())
+                with zipfile.ZipFile(merged, "r") as zf:
+                    self.assertIn("res/maps/karelia_AM.dds", zf.namelist())
+                    self.assertIn("res/maps/himmel_AM.dds", zf.namelist())
+                self.assertEqual(unified_core.plan_sync(str(game_dir), str(out_dir), cfg)["total_actions"], 0)
+
+                # Disable himmelsdorf -> maps_deploy=True, removed from merged archive, local file preserved
+                cfg["maps"][1]["enabled"] = False
+                p_dis = unified_core.plan_sync(str(game_dir), str(out_dir), cfg)
+                self.assertTrue(p_dis["maps_deploy"])
+                self.assertEqual(p_dis["maps_build"], [])
+                unified_core.deploy_configured_maps(str(game_dir), str(out_dir), cfg)
+                with zipfile.ZipFile(merged, "r") as zf:
+                    self.assertIn("res/maps/karelia_AM.dds", zf.namelist())
+                    self.assertNotIn("res/maps/himmel_AM.dds", zf.namelist())
+                self.assertTrue((out_dir / "himmelsdorf_albedo.wotmod").is_file())
+                self.assertEqual(unified_core.plan_sync(str(game_dir), str(out_dir), cfg)["total_actions"], 0)
+
+    def test_apply_sync_endpoint_dispatches_only_needed_subjobs_and_short_circuits(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            game_dir, _mods_dir = self._make_synthetic_client(root)
+            out_dir = root / "MOD"
+            out_dir.mkdir()
+            cfg_path = root / "config.json"
+            cfg = {
+                "game_dir": str(game_dir),
+                "profile": "enthusiast",
+                "include_camos": False,
+                "shadows": {
+                    "dynamic_shadows": False,
+                    "contact_shadows": False,
+                    "water_effects": False,
+                    "terrain_visuals": False,
+                    "cpu_io_tuning": False,
+                    "frame_pacing": False,
+                    "exe_shadow_patch": False,
+                    "extend_shadow_detail": False,
+                    "volumetric_godrays": False,
+                    "asm_static_shadows": False,
+                    "universal_atlas": False,
+                },
+                "tanks": [],
+                "maps": [],
+            }
+            cfg_path.write_text(json.dumps(cfg), encoding="utf-8")
+
+            with mock.patch.object(unified_web_gui, "DEFAULT_OUT_DIR", str(out_dir)), \
+                 mock.patch.object(unified_core, "DEFAULT_OUT_DIR", str(out_dir)):
+                unified_core.apply_unified(str(game_dir), cfg, out_dir=str(out_dir), apply_native=False)
+
+                srv, port = unified_web_gui.start_server(port=18753, config_path=str(cfg_path))
+                t = threading.Thread(target=srv.serve_forever, daemon=True)
+                t.start()
+                try:
+                    base = f"http://127.0.0.1:{port}"
+                    req1 = urllib.request.Request(
+                        f"{base}/api/actions/apply-core",
+                        data=b"{}",
+                        headers={"Content-Type": "application/json"},
+                        method="POST",
+                    )
+                    with urllib.request.urlopen(req1, timeout=5) as resp:
+                        self.assertEqual(resp.status, 200)
+                        body1 = json.loads(resp.read().decode("utf-8"))
+                        self.assertTrue(body1.get("already_synced"))
+
+                    # Mutate Core-only setting -> should dispatch exactly 1 subjob (Unified Core)
+                    cfg["shadows"]["cpu_io_tuning"] = True
+                    cfg_path.write_text(json.dumps(cfg), encoding="utf-8")
+                    req2 = urllib.request.Request(
+                        f"{base}/api/actions/apply-core",
+                        data=b"{}",
+                        headers={"Content-Type": "application/json"},
+                        method="POST",
+                    )
+                    with urllib.request.urlopen(req2, timeout=5) as resp:
+                        self.assertEqual(resp.status, 202)
+                        body2 = json.loads(resp.read().decode("utf-8"))
+                        self.assertEqual(body2.get("subjobs"), 1)
+
+                    import time
+                    deadline = time.monotonic() + 5.0
+                    while time.monotonic() < deadline:
+                        with urllib.request.urlopen(f"{base}/api/status", timeout=5) as st_resp:
+                            st = json.loads(st_resp.read().decode("utf-8"))
+                            if not st.get("job_running"):
+                                break
+                        time.sleep(0.05)
+
+                    req3 = urllib.request.Request(
+                        f"{base}/api/actions/apply-core",
+                        data=b"{}",
+                        headers={"Content-Type": "application/json"},
+                        method="POST",
+                    )
+                    with urllib.request.urlopen(req3, timeout=5) as resp:
+                        self.assertEqual(resp.status, 200)
+                        body3 = json.loads(resp.read().decode("utf-8"))
+                        self.assertTrue(body3.get("already_synced"))
+                finally:
+                    srv.shutdown()
+                    srv.server_close()
+                    t.join(timeout=2)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -68,18 +68,22 @@ from map_textures import (  # noqa: E402
 from unified_core import (  # noqa: E402
     CORE_WOTMOD,
     DEFAULT_SHADOWS_CONFIG,
-    apply_unified,
+    _any_native_enabled,
+    _atomic_copy,
+    _remove_files,
     build_unified_core_wotmod,
+    deploy_configured_maps,
     ensure_unified_config,
     find_map_config,
     get_configured_maps,
     install_map_package,
     map_package_status,
+    plan_sync,
     remove_map_package,
     resolve_albedo_tank_specs,
     restore_stock,
 )
-from verify_unified import get_unified_status, run_unified_verification  # noqa: E402
+from verify_unified import _inspect_native_shadow, get_unified_status, run_unified_verification  # noqa: E402
 
 STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "gui_static")
 
@@ -107,6 +111,7 @@ def _map_package_summary(map_cfg: Dict[str, Any], status: Dict[str, Any]) -> Dic
         "wotmod": map_cfg["wotmod"],
         "selected_count": len(selection),
         "scale": scale,
+        "enabled": bool(map_cfg.get("enabled", True)),
         "mark_badges": bool(map_cfg.get("mark_badges", False)),
         "size": None,
     }
@@ -934,6 +939,7 @@ def make_handler(config_path: str, job_mgr: JobManager):
                                 "map_id": spec["map_id"],
                                 "name": spec["name"],
                                 "wotmod": spec["wotmod"],
+                                "enabled": True,
                                 "scale": 2,
                                 "mark_badges": False,
                                 "textures": [],
@@ -959,11 +965,17 @@ def make_handler(config_path: str, job_mgr: JobManager):
                             raise ValueError(f"Unknown map: {map_key}")
                         if "mark_badges" in payload:
                             map_cfg["mark_badges"] = bool(payload["mark_badges"])
+                        if "enabled" in payload:
+                            map_cfg["enabled"] = bool(payload["enabled"])
                         cfg["maps"] = maps_list
                         cfg.pop("karelia_textures", None)
                         cfg.pop("karelia_scale", None)
                         save_config(cfg, config_path)
-                    self._send_json(200, {"map": map_key, "mark_badges": map_cfg["mark_badges"]})
+                    self._send_json(200, {
+                        "map": map_key,
+                        "mark_badges": map_cfg["mark_badges"],
+                        "enabled": map_cfg["enabled"],
+                    })
                 except (ValueError, OSError) as err:
                     self._send_json(400, {"error": str(err)})
                 return
@@ -1073,6 +1085,16 @@ def make_handler(config_path: str, job_mgr: JobManager):
                     result = action(cfg["game_dir"], DEFAULT_OUT_DIR, map_cfg)
                     if not result.get("ok", False):
                         raise RuntimeError(result.get("detail") or f"{label} failed")
+                    with CONFIG_IO_LOCK:
+                        fresh_cfg = ensure_unified_config(config_path)
+                        maps_list = get_configured_maps(fresh_cfg)
+                        for item in maps_list:
+                            if item["key"] == map_key:
+                                item["enabled"] = install
+                        fresh_cfg["maps"] = maps_list
+                        fresh_cfg.pop("karelia_textures", None)
+                        fresh_cfg.pop("karelia_scale", None)
+                        save_config(fresh_cfg, config_path)
 
                 if not job_mgr.start(label, _run):
                     self._send_json(409, {"error": "Another job is already running"})
@@ -1080,60 +1102,8 @@ def make_handler(config_path: str, job_mgr: JobManager):
                 self._send_json(202, {"ok": True, "started": label})
                 return
 
-            if path == "/api/actions/apply-core":
-                apply_native = bool(payload.get("apply_native", False))
-                cfg = ensure_unified_config(config_path)
-
-                def _run(progress_cb, cancel_event):
-                    return apply_unified(
-                        game_dir=cfg["game_dir"],
-                        config=cfg,
-                        out_dir=DEFAULT_OUT_DIR,
-                        build_missing_textures=True,
-                        apply_native=apply_native,
-                        progress_cb=progress_cb,
-                        cancel_event=cancel_event,
-                    )
-
-                label = "Apply Core & Native" if apply_native else "Apply & Sync"
-                if not job_mgr.start(label, _run):
-                    self._send_json(409, {"error": "Another job is already running"})
-                    return
-                self._send_json(202, {"ok": True, "started": "apply-core"})
-                return
-
-            if path == "/api/actions/build":
-                target = str(payload.get("target", "all"))
-                explicit_mark = payload.get("mark")
-                with CONFIG_IO_LOCK:
-                    cfg = ensure_unified_config(config_path)
-                    camo_paths = selected_camo_paths(cfg)
-                    if target == "camos" and not camo_paths:
-                        self._send_json(400, {"error": "Select at least one camouflage texture first"})
-                        return
-                    try:
-                        should_build_camos = target == "camos" or (target == "all" and cfg.get("include_camos", True) and camo_paths)
-                        camo_specs = resolve_camo_specs(cfg["game_dir"], camo_paths, upscale_scale(cfg, "camo_scale", 4)) if should_build_camos else []
-                        map_cfg = find_map_config(cfg, target.removeprefix("map:")) if target.startswith("map:") else None
-                        if target.startswith("map:") and map_cfg is None:
-                            raise ValueError(f"Unknown map: {target.removeprefix('map:')}")
-                        map_scale = map_cfg["scale"] if map_cfg else 2
-                        map_specs = _map_specs(cfg["game_dir"], map_cfg, set(map_cfg.get("textures", [])), map_scale) if map_cfg else []
-                        if map_cfg and not map_specs:
-                            raise ValueError(f"Select at least one {map_cfg['name']} texture first")
-                    except ValueError as err:
-                        self._send_json(400, {"error": str(err)})
-                        return
-
-                    if map_cfg and explicit_mark is not None and bool(map_cfg.get("mark_badges", False)) != bool(explicit_mark):
-                        maps_list = get_configured_maps(cfg)
-                        for item in maps_list:
-                            if item["key"] == map_cfg["key"]:
-                                item["mark_badges"] = bool(explicit_mark)
-                        cfg["maps"] = maps_list
-                        cfg.pop("karelia_textures", None)
-                        cfg.pop("karelia_scale", None)
-                        save_config(cfg, config_path)
+            if path in ("/api/actions/apply-core", "/api/actions/build"):
+                explicit_mark = payload.get("mark") if path == "/api/actions/build" else None
 
                 def _load_runtime_cfg() -> Dict[str, Any]:
                     with CONFIG_IO_LOCK:
@@ -1200,29 +1170,201 @@ def make_handler(config_path: str, job_mgr: JobManager):
                     if rt["mods_dir"] and os.path.isdir(rt["mods_dir"]):
                         _sync_wotmod(c_out, CAMOS_WOTMOD, DEFAULT_OUT_DIR, False, rt["mods_dir"])
 
+                def _build_map_target(m_key: str, progress_cb, cancel_event):
+                    rt = _load_runtime_cfg()
+                    fresh_map_cfg = find_map_config(rt["cfg"], m_key)
+                    if fresh_map_cfg is None:
+                        raise ValueError(f"Unknown map: {m_key}")
+                    fresh_map_scale = fresh_map_cfg["scale"]
+                    fresh_map_specs = _map_specs(
+                        rt["game_dir"], fresh_map_cfg, set(fresh_map_cfg.get("textures", [])), fresh_map_scale
+                    )
+                    if not fresh_map_specs:
+                        raise ValueError(f"Select at least one {fresh_map_cfg['name']} texture first")
+                    fresh_map_mark = (
+                        bool(explicit_mark)
+                        if explicit_mark is not None
+                        else bool(fresh_map_cfg.get("mark_badges", False))
+                    )
+                    build_map_selection(
+                        rt["game_dir"], fresh_map_cfg, fresh_map_specs, fresh_map_scale, progress_cb, cancel_event,
+                        output_path=_map_archive(fresh_map_cfg), mark_badges=fresh_map_mark,
+                        compute_mode=rt["map_compute_mode"], e_cores_only=rt["e_cores_only"], model=rt["am_model"],
+                    )
+
+            if path == "/api/actions/apply-core":
+                apply_native_raw = payload.get("apply_native")
+                with CONFIG_IO_LOCK:
+                    cfg = ensure_unified_config(config_path)
+                shadows_cfg = {**DEFAULT_SHADOWS_CONFIG, **(cfg.get("shadows") or {})}
+                native_st = _inspect_native_shadow(cfg["game_dir"], shadows_cfg)
+                plan = plan_sync(cfg["game_dir"], DEFAULT_OUT_DIR, cfg, native_status=native_st)
+                if not plan["valid"]:
+                    self._send_json(400, {"error": f"Invalid World of Tanks client directory: {cfg['game_dir']}"})
+                    return
+
+                if apply_native_raw is None:
+                    do_native = bool(plan["native_apply"])
+                elif bool(apply_native_raw):
+                    if _any_native_enabled(shadows_cfg) and native_st.get("blocked_reason"):
+                        self._send_json(400, {"error": native_st["blocked_reason"]})
+                        return
+                    do_native = bool(_any_native_enabled(shadows_cfg) and native_st.get("needs_apply", True))
+                else:
+                    do_native = False
+
+                if plan["total_actions"] == 0 and not do_native:
+                    self._send_json(200, {"ok": True, "already_synced": True, "message": "Everything is already up to date"})
+                    return
+
+                subjobs: List[Any] = []
+                if plan["superseded_remove"] or plan["tanks_remove"] or plan["camos_remove"]:
+                    def _run_cleanup(_pcb, _ce, snap_plan=plan):
+                        rt = _load_runtime_cfg()
+                        _remove_files(DEFAULT_OUT_DIR, snap_plan["superseded_remove"])
+                        targets = sorted(
+                            set(snap_plan["superseded_remove"])
+                            | set(snap_plan["tanks_remove"])
+                            | ({CAMOS_WOTMOD} if snap_plan["camos_remove"] else set())
+                        )
+                        if rt["mods_dir"]:
+                            _remove_files(rt["mods_dir"], targets)
+                    subjobs.append(("Cleanup", "cleanup", _run_cleanup))
+
+                if do_native:
+                    def _run_native(_pcb, _ce, explicit_native=(apply_native_raw is True)):
+                        import shadow_patcher_gui as spg
+
+                        rt = _load_runtime_cfg()
+                        if spg.is_wot_running():
+                            if explicit_native:
+                                raise RuntimeError("World of Tanks is currently running. Close the game before applying native EXE/proxy patches.")
+                            print("[WARN] World of Tanks is running — skipped Native EXE & Proxy patch; close the game and re-run Apply & Sync.")
+                            return
+                        if rt["mods_dir"]:
+                            _remove_files(rt["mods_dir"], [CORE_WOTMOD])
+                        sh = {**DEFAULT_SHADOWS_CONFIG, **(rt["cfg"].get("shadows") or {})}
+                        settings = spg.ProxySettings(
+                            use_wotmod=False,
+                            use_water_mod=False,
+                            use_visual_mod=False,
+                            optimize_engine_config=False,
+                            streaming_mode="stock",
+                            frame_pacing=False,
+                            universal_shadow_patch=bool(sh.get("exe_shadow_patch", False)),
+                            extend_shadow_detail=bool(sh.get("extend_shadow_detail", False)),
+                            volumetric_godrays=bool(sh.get("volumetric_godrays", False)),
+                            asm_static_shadows=bool(sh.get("asm_static_shadows", False)),
+                            universal_atlas=bool(sh.get("universal_atlas", False)),
+                            atlas_scale=int(sh.get("atlas_scale", 3)),
+                            max_frame_latency=int(sh.get("max_frame_latency", 1)),
+                        )
+                        for line in spg.apply_profile(Path(rt["game_dir"]), str(sh.get("profile", "universal")), settings):
+                            print(f"[NATIVE] {line}")
+                        repo_core = os.path.join(DEFAULT_OUT_DIR, CORE_WOTMOD)
+                        if (
+                            not plan["core_build"]
+                            and not plan["core_sync"]
+                            and rt["mods_dir"]
+                            and os.path.isdir(rt["mods_dir"])
+                            and os.path.abspath(DEFAULT_OUT_DIR) != os.path.abspath(rt["mods_dir"])
+                            and os.path.isfile(repo_core)
+                        ):
+                            _atomic_copy(repo_core, os.path.join(rt["mods_dir"], CORE_WOTMOD))
+                    subjobs.append(("Native EXE & Proxy", "native", _run_native))
+
+                if plan["core_build"]:
+                    subjobs.append(("Unified Core", "core", _build_core))
+                elif plan["core_sync"]:
+                    def _sync_core(_pcb, _ce):
+                        rt = _load_runtime_cfg()
+                        if rt["mods_dir"] and os.path.isdir(rt["mods_dir"]):
+                            _atomic_copy(os.path.join(DEFAULT_OUT_DIR, CORE_WOTMOD), os.path.join(rt["mods_dir"], CORE_WOTMOD))
+                    subjobs.append(("Sync Unified Core", "core", _sync_core))
+
+                all_specs = resolve_albedo_tank_specs(cfg, cfg["game_dir"])
+                for t_key in plan["tanks_build"]:
+                    t_label = all_specs[t_key].get("display_name") or t_key
+                    subjobs.append((t_label, t_key, lambda pcb, ce, k=t_key: _build_single_tank(k, pcb, ce)))
+                for t_key in plan["tanks_sync"]:
+                    spec = all_specs[t_key]
+                    t_label = f"Sync {spec.get('display_name') or t_key}"
+                    subjobs.append((
+                        t_label,
+                        t_key,
+                        lambda _pcb, _ce, w=spec["wotmod"]: _atomic_copy(
+                            os.path.join(DEFAULT_OUT_DIR, w),
+                            os.path.join(_load_runtime_cfg()["mods_dir"], w),
+                        ),
+                    ))
+
+                if plan["camos_build"]:
+                    subjobs.append(("4K Camouflages", "camos", _build_camos))
+                elif plan["camos_sync"]:
+                    def _sync_camos(_pcb, _ce):
+                        rt = _load_runtime_cfg()
+                        if rt["mods_dir"] and os.path.isdir(rt["mods_dir"]):
+                            _atomic_copy(os.path.join(DEFAULT_OUT_DIR, CAMOS_WOTMOD), os.path.join(rt["mods_dir"], CAMOS_WOTMOD))
+                    subjobs.append(("Sync 4K Camouflages", "camos", _sync_camos))
+
+                map_by_key = {m["key"]: m for m in get_configured_maps(cfg)}
+                for m_key in plan["maps_build"]:
+                    m_name = map_by_key[m_key]["name"]
+                    subjobs.append((f"{m_name} Albedo", f"map:{m_key}", lambda pcb, ce, k=m_key: _build_map_target(k, pcb, ce)))
+
+                if plan["maps_deploy"] or plan["maps_build"]:
+                    def _deploy_maps(_pcb, _ce):
+                        rt = _load_runtime_cfg()
+                        deploy_configured_maps(rt["game_dir"], DEFAULT_OUT_DIR, rt["cfg"])
+                    subjobs.append(("Install Maps", "maps_deploy", _deploy_maps))
+
+                def _noop(_pcb, _ce):
+                    return None
+
+                _noop._queueable = True  # type: ignore[attr-defined]
+                _noop._subjobs = subjobs  # type: ignore[attr-defined]
+                label = "Apply Core & Native" if apply_native_raw is True else "Apply & Sync"
+                if not job_mgr.start(label, _noop):
+                    self._send_json(409, {"error": "Another job is already running"})
+                    return
+                self._send_json(202, {"ok": True, "started": "apply-core", "subjobs": len(subjobs)})
+                return
+
+            if path == "/api/actions/build":
+                target = str(payload.get("target", "all"))
+                with CONFIG_IO_LOCK:
+                    cfg = ensure_unified_config(config_path)
+                    camo_paths = selected_camo_paths(cfg)
+                    if target == "camos" and not camo_paths:
+                        self._send_json(400, {"error": "Select at least one camouflage texture first"})
+                        return
+                    try:
+                        should_build_camos = target == "camos" or (target == "all" and cfg.get("include_camos", True) and camo_paths)
+                        camo_specs = resolve_camo_specs(cfg["game_dir"], camo_paths, upscale_scale(cfg, "camo_scale", 4)) if should_build_camos else []
+                        map_cfg = find_map_config(cfg, target.removeprefix("map:")) if target.startswith("map:") else None
+                        if target.startswith("map:") and map_cfg is None:
+                            raise ValueError(f"Unknown map: {target.removeprefix('map:')}")
+                        map_scale = map_cfg["scale"] if map_cfg else 2
+                        map_specs = _map_specs(cfg["game_dir"], map_cfg, set(map_cfg.get("textures", [])), map_scale) if map_cfg else []
+                        if map_cfg and not map_specs:
+                            raise ValueError(f"Select at least one {map_cfg['name']} texture first")
+                    except ValueError as err:
+                        self._send_json(400, {"error": str(err)})
+                        return
+
+                    if map_cfg and explicit_mark is not None and bool(map_cfg.get("mark_badges", False)) != bool(explicit_mark):
+                        maps_list = get_configured_maps(cfg)
+                        for item in maps_list:
+                            if item["key"] == map_cfg["key"]:
+                                item["mark_badges"] = bool(explicit_mark)
+                        cfg["maps"] = maps_list
+                        cfg.pop("karelia_textures", None)
+                        cfg.pop("karelia_scale", None)
+                        save_config(cfg, config_path)
+
                 def _run(progress_cb, cancel_event):
                     if target.startswith("map:"):
-                        rt = _load_runtime_cfg()
-                        map_key = target.removeprefix("map:")
-                        fresh_map_cfg = find_map_config(rt["cfg"], map_key)
-                        if fresh_map_cfg is None:
-                            raise ValueError(f"Unknown map: {map_key}")
-                        fresh_map_scale = fresh_map_cfg["scale"]
-                        fresh_map_specs = _map_specs(
-                            rt["game_dir"], fresh_map_cfg, set(fresh_map_cfg.get("textures", [])), fresh_map_scale
-                        )
-                        if not fresh_map_specs:
-                            raise ValueError(f"Select at least one {fresh_map_cfg['name']} texture first")
-                        fresh_map_mark = (
-                            bool(explicit_mark)
-                            if explicit_mark is not None
-                            else bool(fresh_map_cfg.get("mark_badges", False))
-                        )
-                        build_map_selection(
-                            rt["game_dir"], fresh_map_cfg, fresh_map_specs, fresh_map_scale, progress_cb, cancel_event,
-                            output_path=_map_archive(fresh_map_cfg), mark_badges=fresh_map_mark,
-                            compute_mode=rt["map_compute_mode"], e_cores_only=rt["e_cores_only"], model=rt["am_model"],
-                        )
+                        _build_map_target(target.removeprefix("map:"), progress_cb, cancel_event)
                         return
                     if target in ("all", "core"):
                         _build_core(progress_cb, cancel_event)

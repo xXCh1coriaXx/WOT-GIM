@@ -247,6 +247,11 @@ code {
   border-color: var(--accent-hover);
 }
 
+.btn-synced {
+  color: var(--green);
+  border-color: rgba(46, 204, 113, 0.35);
+}
+
 .btn-secondary {
   background: var(--bg-elevated);
 }

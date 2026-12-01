@@ -147,6 +147,42 @@
     }
 
     setJobRunning(Boolean(s.job_running ?? state.jobRunning));
+    updateApplySyncButton();
+  }
+
+  function computePendingSync() {
+    const plan = state.status?.sync_plan;
+    const summary = Array.isArray(plan?.summary) ? [...plan.summary] : [];
+    if (state.shadowsDirty) summary.push("Save Shadows & Visuals changes");
+    if (state.settingsDirty) summary.push("Save Settings changes");
+    if (camoSelectionChanged()) summary.push("Save Camouflage selection");
+    for (const key of Object.keys(state.maps || {})) {
+      if (mapSelectionChanged(key)) summary.push(`Save ${key} map selection`);
+    }
+    return {
+      count: summary.length,
+      summary,
+      nativeBlocked: plan?.native_blocked_reason || "",
+    };
+  }
+
+  function updateApplySyncButton() {
+    const btn = $("btnApplySync");
+    if (!btn) return;
+    if (!state.status) return;
+    const pending = computePendingSync();
+    if (pending.count > 0) {
+      btn.textContent = `Apply & Sync (${pending.count})`;
+      btn.className = "btn btn-primary";
+      const note = pending.nativeBlocked ? `\nNote: ${pending.nativeBlocked}` : "";
+      btn.title = `${pending.summary.join("\n")}${note}`;
+    } else {
+      btn.textContent = "Synced ✓";
+      btn.className = "btn btn-secondary btn-synced";
+      btn.title = pending.nativeBlocked
+        ? `VFS synced · Native skipped: ${pending.nativeBlocked}`
+        : "Everything is built and synced to World of Tanks";
+    }
   }
 
   function buildingLabel(pct) {
@@ -300,6 +336,9 @@
     if (activeCore) {
       syncPill.textContent = activeCore.text;
       syncPill.className = `pill-badge ${activeCore.cls}`;
+    } else if (exists && core.rebuild) {
+      syncPill.textContent = "Rebuild needed";
+      syncPill.className = "pill-badge pill-amber";
     } else if (exists && synced) {
       syncPill.textContent = "Synced";
       syncPill.className = "pill-badge pill-green";
@@ -688,12 +727,14 @@
     state.shadowsDirty = dirty;
     const pill = $("shadowsDirtyPill");
     if (pill) pill.hidden = !dirty;
+    updateApplySyncButton();
   }
 
   function setSettingsDirty(dirty) {
     state.settingsDirty = dirty;
     const pill = $("settingsDirtyPill");
     if (pill) pill.hidden = !dirty;
+    updateApplySyncButton();
   }
 
   function renderShadows() {
@@ -1126,7 +1167,7 @@
       const buildBlocked = mapState.saving || !canQueueTarget(`map:${pkg.key}`) || !pkg.selected_count;
       const titleAttr = pkg.local_ok === false ? pkg.local_detail : (pkg.ok === false ? pkg.detail : "");
       return `
-        <article class="card package-summary" data-map-key="${escapeHtml(pkg.key)}">
+        <article class="card package-summary ${pkg.enabled === false ? "disabled-card" : ""}" data-map-key="${escapeHtml(pkg.key)}">
           <div>
             <div class="core-title-row">
               <h2 class="card-title">${escapeHtml(pkg.name)} Map Textures</h2>
@@ -1139,6 +1180,10 @@
             </div>
           </div>
           <div class="card-actions">
+            <label class="toggle-row">
+              <input type="checkbox" class="chk-map-enabled" data-map-enabled="${escapeHtml(pkg.key)}" ${pkg.enabled !== false ? "checked" : ""} ${mapState.saving ? "disabled" : ""} />
+              <span>Enabled</span>
+            </label>
             <label class="toggle-row">
               <input type="checkbox" class="chk-map-badges" data-map-badges="${escapeHtml(pkg.key)}" ${pkg.mark_badges ? "checked" : ""} ${mapState.saving ? "disabled" : ""} />
               <span>MIP Badges</span>
@@ -1179,6 +1224,7 @@
       ? `${pkg.name} (${pkg.map_id}) · ${buildLabel} · ${installLabel}${pkg.marked ? " · MIP badges" : ""}${detail ? ` · ${detail}` : ""}`
       : "Package status unavailable";
     renderMapSummaries();
+    updateApplySyncButton();
   }
 
   async function saveMapSelection(mapKey = state.activeMap) {
@@ -1221,6 +1267,7 @@
     $("btnRemoveMissingCamos").disabled = state.camoSaving;
     $("btnSaveCamos").disabled = state.camoSaving || !!unavailable.length || !camoSelectionChanged();
     $("btnBuildCatalogCamos").disabled = state.camoSaving || state.jobRunning || !chosen.size || !!unavailable.length;
+    updateApplySyncButton();
   }
 
   async function loadCamoCatalog(rescan = false) {
@@ -1606,22 +1653,62 @@
     }
   }
 
+  async function saveSettingsForm() {
+    if (!state.config) return true;
+    await saveConfigPatch({
+      ...state.config,
+      game_dir: $("cfgGameDir").value.trim(),
+      profile: $("cfgProfile").value,
+      gpu_id: Number($("cfgGpuId").value) || 0,
+      am_model: $("cfgAmModel").value,
+      e_cores_only: $("cfgECoresOnly").checked,
+      use_npu: $("cfgUseNpu").checked,
+      compute_mode: $("cfgComputeMode").value,
+      include_camos: $("cfgIncludeCamos").checked,
+    });
+    setSettingsDirty(false);
+    return true;
+  }
+
+  async function flushUnsavedEdits() {
+    if (state.shadowsDirty && state.config) {
+      await saveConfigPatch({ ...state.config, shadows: collectShadowsConfig() });
+      setShadowsDirty(false);
+    }
+    if (state.settingsDirty && state.config) {
+      await saveSettingsForm();
+    }
+    if (camoSelectionChanged()) {
+      if (!(await saveCamoCatalogSelection())) return false;
+    }
+    for (const key of Object.keys(state.maps || {})) {
+      if (mapSelectionChanged(key)) {
+        if (!(await saveMapSelection(key))) return false;
+      }
+    }
+    return true;
+  }
+
   async function triggerAction(url, body = null, label = "Job") {
     try {
       if (url === "/api/actions/build") {
         state.activeBuild = { target: body?.target || null, stage: "", percent: null };
-      } else if (url === "/api/actions/apply-core") {
-        state.activeBuild = { target: "core", stage: "core", percent: null };
       } else {
         state.activeBuild = null;
       }
       setJobRunning(true);
       $("activityStatusText").textContent = `${label}...`;
       if (url.includes("verify")) renderVerifyResults([]);
-      await apiFetch(url, {
+      const data = await apiFetch(url, {
         method: "POST",
         body: body ? JSON.stringify(body) : undefined,
       });
+      if (data && data.already_synced) {
+        state.activeBuild = null;
+        setJobRunning(false);
+        toast(data.message || "Everything is already up to date", "ok");
+        await refreshStatus();
+      }
     } catch (err) {
       state.activeBuild = null;
       setJobRunning(false);
@@ -1661,7 +1748,14 @@
     }, true);
 
     // Header & Core Actions
-    $("btnApplySync").addEventListener("click", () => triggerAction("/api/actions/apply-core", {}, "Apply & Sync"));
+    $("btnApplySync").addEventListener("click", async () => {
+      try {
+        if (!(await flushUnsavedEdits())) return;
+        await triggerAction("/api/actions/apply-core", {}, "Apply & Sync");
+      } catch (err) {
+        toast(`Apply & Sync failed: ${err.message}`, "err");
+      }
+    });
     $("btnRebuildCore").addEventListener("click", () => triggerAction("/api/actions/build", { target: "core" }, "Rebuilding Core"));
     $("btnRebuildAll").addEventListener("click", () =>
       triggerAction("/api/actions/build", { target: "all" }, "Rebuilding All")
@@ -1887,14 +1981,18 @@
     });
 
     $("mapCardsContainer").addEventListener("change", async (event) => {
-      const toggle = event.target.closest(".chk-map-badges");
+      const enabledToggle = event.target.closest(".chk-map-enabled");
+      const badgesToggle = event.target.closest(".chk-map-badges");
+      const toggle = enabledToggle || badgesToggle;
       if (!toggle) return;
-      const key = toggle.dataset.mapBadges;
+      const isEnabled = Boolean(enabledToggle);
+      const key = isEnabled ? toggle.dataset.mapEnabled : toggle.dataset.mapBadges;
       const pkg = (state.status?.maps || []).find((m) => m.key === key);
       const checked = toggle.checked;
+      const field = isEnabled ? "enabled" : "mark_badges";
       if (pkg) {
-        pkg.mark_badges = checked;
-        if (pkg.built && pkg.marked != null) {
+        pkg[field] = checked;
+        if (badgesToggle && pkg.built && pkg.marked != null) {
           pkg.rebuild = Boolean(pkg.marked) !== checked;
         }
         renderMapSummaries();
@@ -1903,11 +2001,11 @@
       try {
         await apiFetch("/api/maps/options", {
           method: "POST",
-          body: JSON.stringify({ map: key, mark_badges: checked }),
+          body: JSON.stringify({ map: key, [field]: checked }),
         });
         await refreshStatus();
       } catch (err) {
-        if (pkg) pkg.mark_badges = !checked;
+        if (pkg) pkg[field] = !checked;
         toggle.checked = !checked;
         renderMapSummaries();
         toast(`Could not update map option: ${err.message}`, "err");
@@ -1984,18 +2082,7 @@
       e.preventDefault();
       if (!state.config) return;
       try {
-        await saveConfigPatch({
-          ...state.config,
-          game_dir: $("cfgGameDir").value.trim(),
-          profile: $("cfgProfile").value,
-          gpu_id: Number($("cfgGpuId").value) || 0,
-          am_model: $("cfgAmModel").value,
-          e_cores_only: $("cfgECoresOnly").checked,
-          use_npu: $("cfgUseNpu").checked,
-          compute_mode: $("cfgComputeMode").value,
-          include_camos: $("cfgIncludeCamos").checked,
-        });
-        setSettingsDirty(false);
+        await saveSettingsForm();
         $("settingsSaveMsg").textContent = "Saved";
         setTimeout(() => ($("settingsSaveMsg").textContent = ""), 2500);
         toast("Settings saved", "ok");

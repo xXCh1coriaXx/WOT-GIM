@@ -51,12 +51,16 @@ from unified_core import (  # noqa: E402
     CORE_WOTMOD,
     DEFAULT_SHADOWS_CONFIG,
     SUPERSEDED_WOTMODS,
+    _any_native_enabled,
     archive_has_mip_badges,
+    core_archive_matches,
     ensure_unified_config,
     get_configured_maps,
     map_package_status,
+    plan_sync,
     resolve_albedo_tank_specs,
     tank_archive_is_albedo_only,
+    tank_archive_matches,
 )
 
 
@@ -114,6 +118,7 @@ def _inspect_native_shadow(game_dir: str, shadows_cfg: Dict[str, Any]) -> Dict[s
     client_path = Path(game_dir)
     exe_path = client_path / "win64" / "WorldOfTanks.exe"
     dll_path = client_path / "win64" / "d3d11.dll"
+    ini_path = client_path / "win64" / "eu_shadow_proxy.ini"
     atlas_scale = int(shadows_cfg.get("atlas_scale", 3))
     expected_version = "2.4.2.0"
     try:
@@ -127,22 +132,80 @@ def _inspect_native_shadow(game_dir: str, shadows_cfg: Dict[str, Any]) -> Dict[s
     client_version = str(detect_client_paths(game_dir).get("version", "") or "")
     exe_present = exe_path.is_file()
     version_match = (not exe_present) or (client_version == expected_version)
+    any_enabled = _any_native_enabled(shadows_cfg)
     exe_state = "MISSING"
+    exe_matches = not any_enabled
+    proxy_matches = not any_enabled
+    blocked_reason = ""
+
+    universal_shadow_patch = bool(shadows_cfg.get("exe_shadow_patch", False))
+    extend_shadow_detail = bool(shadows_cfg.get("extend_shadow_detail", False))
+    volumetric_godrays = bool(shadows_cfg.get("volumetric_godrays", False))
+    asm_static_shadows = bool(shadows_cfg.get("asm_static_shadows", False))
+    universal_atlas = bool(shadows_cfg.get("universal_atlas", False))
+
+    if extend_shadow_detail and not universal_shadow_patch:
+        blocked_reason = "Extended detailed shadows require Extended Shadow Distances"
+    elif any_enabled and exe_present and not version_match:
+        blocked_reason = f"Client v{client_version} != verified v{expected_version}"
+
     if exe_present:
         try:
             import shadow_patcher_gui as spg
 
-            exe_state = spg.inspect_exe_binary(exe_path).state
-            if (client_path / "win64" / "eu_shadow_proxy.ini").is_file():
-                atlas_scale = int(spg.load_ini(client_path / "win64" / "eu_shadow_proxy.ini").atlas_scale)
+            exe_info = spg.inspect_exe_binary(exe_path)
+            exe_state = exe_info.state
+            if exe_state in ("MISMATCH", "UNKNOWN"):
+                version_match = False
+                if any_enabled and not blocked_reason:
+                    blocked_reason = f"WorldOfTanks.exe build does not match verified {expected_version} offsets ({exe_state})"
+            ini_cfg = spg.load_ini(ini_path) if ini_path.is_file() else None
+            if ini_cfg is not None:
+                atlas_scale = int(ini_cfg.atlas_scale)
+
+            if any_enabled:
+                has_visuals = volumetric_godrays or asm_static_shadows
+                if universal_shadow_patch:
+                    expected_state = "PATCHED" if has_visuals else "SHADOWS_ONLY"
+                elif universal_atlas:
+                    expected_state = "PATCHED" if has_visuals else "CASTER_ONLY"
+                else:
+                    expected_state = "VISUALS_ONLY"
+                exe_matches = (
+                    exe_info.state == expected_state
+                    and exe_info.godrays_patched == volumetric_godrays
+                    and exe_info.asm_patched == asm_static_shadows
+                    and exe_info.extended_shadow_detail == extend_shadow_detail
+                    and exe_info.target_shadow_focus == extend_shadow_detail
+                    and (exe_info.caster_bias_scale, exe_info.caster_fixed_cancel)
+                    == ((0.2, 0.0001) if universal_atlas else (1.0, 0.0))
+                )
+                if universal_atlas:
+                    proxy_matches = (
+                        dll_path.is_file()
+                        and ini_cfg is not None
+                        and int(ini_cfg.atlas_scale) == int(shadows_cfg.get("atlas_scale", 3))
+                        and int(ini_cfg.max_frame_latency) == int(shadows_cfg.get("max_frame_latency", 1))
+                    )
+                else:
+                    proxy_matches = not dll_path.is_file()
         except Exception:
             exe_state = "UNKNOWN"
+            exe_matches = False
+            proxy_matches = False
+
+    needs_apply = bool(any_enabled and exe_present and (not exe_matches or not proxy_matches))
     return {
         "exe_state": exe_state,
         "proxy_installed": dll_path.is_file(),
         "atlas_scale": atlas_scale,
         "expected_version": expected_version,
         "version_match": version_match,
+        "any_enabled": any_enabled,
+        "exe_matches": exe_matches,
+        "proxy_matches": proxy_matches,
+        "needs_apply": needs_apply,
+        "blocked_reason": blocked_reason,
     }
 
 
@@ -176,10 +239,14 @@ def get_unified_status(
         return {"built": built, "synced": synced, "size": size, "client_exists": client_exists}
 
     core_insp = _inspect(CORE_WOTMOD)
+    core_sig_ok = core_archive_matches(os.path.join(out_dir, CORE_WOTMOD), game_dir, config) if core_insp["built"] else False
+    core_rebuild = bool(core_insp["built"] and not core_sig_ok)
+    core_insp["synced"] = bool(core_insp["synced"] and core_sig_ok)
     core_status = {
         "wotmod": CORE_WOTMOD,
         "built": core_insp["built"],
         "synced": core_insp["synced"],
+        "rebuild": core_rebuild,
         "size": core_insp["size"],
         "features": {
             "dynamic_shadows": bool(shadows_cfg.get("dynamic_shadows", True)),
@@ -193,6 +260,7 @@ def get_unified_status(
 
     tanks_list: List[Dict[str, Any]] = []
     enabled_checks = [core_insp]
+    all_tank_specs = resolve_albedo_tank_specs(config, game_dir, include_disabled=True)
     for entry in config.get("tanks", []):
         key = entry.get("key") or entry.get("vehicle_dir", "")
         w_name = entry.get("wotmod") or f"{key}_4k.wotmod"
@@ -201,8 +269,13 @@ def get_unified_status(
         w_path = os.path.join(out_dir, w_name)
         marked = archive_has_mip_badges(w_path) if insp["built"] else False
         want_badges = bool(entry.get("mark_badges", False))
-        rebuild = bool(insp["built"] and marked != want_badges)
-        insp["synced"] = insp["synced"] and tank_archive_is_albedo_only(w_path) and not rebuild
+        spec = all_tank_specs.get(key)
+        if insp["built"] and spec:
+            matches = tank_archive_matches(w_path, spec, want_badges)
+        else:
+            matches = bool(insp["built"] and tank_archive_is_albedo_only(w_path) and marked == want_badges)
+        rebuild = bool(insp["built"] and not matches)
+        insp["synced"] = bool(insp["synced"] and matches)
         tanks_list.append({
             "key": key,
             "display_name": entry.get("display_name", entry.get("vehicle_dir", key)),
@@ -247,9 +320,18 @@ def get_unified_status(
     if include_camos:
         enabled_checks.append(camos_insp)
 
-    if all(w["synced"] for w in enabled_checks) and enabled_checks:
+    configured_maps = get_configured_maps(config)
+    maps_statuses = [map_package_status(game_dir, out_dir, spec) for spec in configured_maps]
+    native_shadow = _inspect_native_shadow(game_dir, shadows_cfg)
+    sync_plan = plan_sync(game_dir, out_dir, config, native_status=native_shadow)
+
+    if sync_plan["total_actions"] == 0:
         sync_state = "synced"
-    elif any(not w["built"] for w in enabled_checks):
+    elif any(not w["built"] for w in enabled_checks) or any(
+        not m_st.get("local_exists")
+        for m_cfg, m_st in zip(configured_maps, maps_statuses)
+        if m_cfg.get("enabled", True) and m_cfg.get("textures")
+    ):
         sync_state = "missing"
     else:
         sync_state = "outdated"
@@ -270,13 +352,14 @@ def get_unified_status(
             "game_dir": game_dir,
         },
         "sync_state": sync_state,
+        "sync_plan": sync_plan,
         "core": core_status,
         "tanks": tanks_list,
         "camos": camos_status,
-        "maps": [map_package_status(game_dir, out_dir, spec) for spec in get_configured_maps(config)],
+        "maps": maps_statuses,
         "preferences": {"ok": prefs_ok, "texture_quality": tq_val},
         "game_log_precache": game_log_precache,
-        "native_shadow": _inspect_native_shadow(game_dir, shadows_cfg),
+        "native_shadow": native_shadow,
         "compute": hw_compute.detect_compute_devices(),
         "git": get_git_info(),
     }
@@ -501,14 +584,13 @@ def run_unified_verification(
         _step(index, f"Checking {label} installation")
         status = map_package_status(gdir, out_dir, map_spec)
         local_path = os.path.join(out_dir, map_spec["wotmod"])
-        active_path = os.path.join(mods_dir, map_spec["wotmod"])
         local_ok, local_detail = (
             validate_map_build(gdir, map_spec, local_path) if os.path.isfile(local_path)
             else (True, f"No local {label} build")
         )
         if status["installed"]:
             active_ok, active_detail = (
-                validate_map_build(gdir, map_spec, active_path)
+                (status["ok"], status["detail"])
                 if status.get("local_differs") or not os.path.isfile(local_path)
                 else (local_ok, local_detail)
             )
