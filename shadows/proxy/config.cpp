@@ -134,7 +134,7 @@ bool CheckIsWotExe() {
 }
 
 bool CheckSupportedWotBuild() {
-    // EU 2.4.2.0 #1000. The profile installer also verifies the full stock SHA-256.
+    // EU 2.4.2.1 #1011. The profile installer also verifies the full stock SHA-256.
     const auto* base = reinterpret_cast<const uint8_t*>(GetModuleHandleW(nullptr));
     if (!base) {
         return false;
@@ -147,9 +147,9 @@ bool CheckSupportedWotBuild() {
     const auto* pe = reinterpret_cast<const IMAGE_NT_HEADERS64*>(base + dos->e_lfanew);
     return pe->Signature == IMAGE_NT_SIGNATURE &&
            pe->FileHeader.Machine == IMAGE_FILE_MACHINE_AMD64 &&
-           pe->FileHeader.TimeDateStamp == 0x6afc57c2u &&
+           pe->FileHeader.TimeDateStamp == 0x6b08470fu &&
            pe->OptionalHeader.Magic == IMAGE_NT_OPTIONAL_HDR64_MAGIC &&
-           pe->OptionalHeader.SizeOfImage == 0x5547000u;
+           pe->OptionalHeader.SizeOfImage == 0x5566000u;
 }
 
 bool CheckSafeModeLaunch() {

@@ -122,11 +122,11 @@ static void ApplyWotBinaryPatches() {
     uint8_t* base = reinterpret_cast<uint8_t*>(hExe);
 
     static const uint8_t kPatchedHook[8] = {
-        0xE9, 0x23, 0xFA, 0xD6, 0x00, 0x90, 0x90, 0x90
+        0xE9, 0x53, 0x03, 0xD7, 0x00, 0x90, 0x90, 0x90
     };
 
     if (cfg.binaryPatch) {
-    // Patch A Legacy Heal: restore RVA 0x2aa9001 to stock if previously patched by legacy epilogue hook
+    // Patch A Legacy Heal: restore RVA 0x2abf6d1 to stock if previously patched by legacy epilogue hook
     static const uint8_t kStockBiasEpilogue[15] = {
         0x0F, 0x28, 0xC4, 0xC3,
         0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC
@@ -135,7 +135,7 @@ static void ApplyWotBinaryPatches() {
         0x66, 0x0F, 0x6E, 0xC0, 0xF3, 0x0F, 0x58, 0xC4, 0xC3, 0xCC
     };
 
-    uint8_t* epilogueBytes = base + 0x2aa9001;
+    uint8_t* epilogueBytes = base + 0x2abf6d1;
     if (epilogueBytes[0] == 0xB8 &&
         memcmp(epilogueBytes + 5, kLegacyPatchedEpilogueTail, sizeof(kLegacyPatchedEpilogueTail)) == 0) {
         DWORD oldProtHeal = 0;
@@ -144,13 +144,13 @@ static void ApplyWotBinaryPatches() {
             DWORD dummy = 0;
             VirtualProtect(epilogueBytes, sizeof(kStockBiasEpilogue), oldProtHeal, &dummy);
             FlushInstructionCache(GetCurrentProcess(), epilogueBytes, sizeof(kStockBiasEpilogue));
-            ProxyLog(1, "Binary patch A legacy heal: restored RVA 0x2aa9001 to stock for ASM static shadows");
+            ProxyLog(1, "Binary patch A legacy heal: restored RVA 0x2abf6d1 to stock for ASM static shadows");
         }
     }
 
     // Patch A1 & A2: DynamicShadows-only CPU Caster Vertex-Shader Bias Cancellation
-    // A1: RVA 0x2ab2b78 (21 bytes) scales per-cascade bias factors
-    // A2: RVA 0x2ab2ba8 (8 bytes) -> RVA 0x38225d0 (26 bytes) trampoline in .text trailing slack
+    // A1: RVA 0x2ac9248 (21 bytes) scales per-cascade bias factors
+    // A2: RVA 0x2ac9278 (8 bytes) -> RVA 0x38395d0 (26 bytes) trampoline in .text trailing slack
     static const uint8_t kStockHook[8] = {
         0x48, 0x8B, 0x5D, 0x80, 0xF3, 0x0F, 0x11, 0x03
     };
@@ -160,21 +160,21 @@ static void ApplyWotBinaryPatches() {
         0xF3, 0x0F, 0x58, 0xC1, // addss xmm0, xmm1
         0x48, 0x8B, 0x5D, 0x80, // mov rbx, [rbp-0x80]
         0xF3, 0x0F, 0x11, 0x03, // movss [rbx], xmm0
-        0xE9, 0xC6, 0x05, 0x29, 0xFF // jmp 0x2ab2bb0
+        0xE9, 0x96, 0xFC, 0x28, 0xFF // jmp 0x2ac9280
     };
 
-    const uint8_t* callerBytes = base + 0x2ab2b78;
+    const uint8_t* callerBytes = base + 0x2ac9248;
     const bool callerMatches =
         callerBytes[0] == 0xC7 && callerBytes[1] == 0x45 && callerBytes[2] == 0x20 &&
         callerBytes[7] == 0xC7 && callerBytes[8] == 0x45 && callerBytes[9] == 0x24 &&
         callerBytes[14] == 0xC7 && callerBytes[15] == 0x45 && callerBytes[16] == 0x28;
 
-    uint8_t* hookBytes = base + 0x2ab2ba8;
+    uint8_t* hookBytes = base + 0x2ac9278;
     const bool hookMatches =
         (memcmp(hookBytes, kStockHook, sizeof(kStockHook)) == 0) ||
         (memcmp(hookBytes, kPatchedHook, sizeof(kPatchedHook)) == 0);
 
-    uint8_t* caveBytes = base + 0x38225d0;
+    uint8_t* caveBytes = base + 0x38395d0;
     const bool caveMatches =
         (memcmp(caveBytes, kZeroCave, sizeof(kZeroCave)) == 0) ||
         (caveBytes[0] == 0xB8 &&
@@ -182,15 +182,15 @@ static void ApplyWotBinaryPatches() {
 
     if (callerMatches && hookMatches && caveMatches) {
         DWORD oldProt1 = 0;
-        if (VirtualProtect(base + 0x2ab2b78, 21, PAGE_EXECUTE_READWRITE, &oldProt1)) {
+        if (VirtualProtect(base + 0x2ac9248, 21, PAGE_EXECUTE_READWRITE, &oldProt1)) {
             float scaled15 = 1.5f * cfg.casterBiasScale;
             float scaled10 = 1.0f * cfg.casterBiasScale;
-            memcpy(base + 0x2ab2b78 + 3, &scaled15, sizeof(float));
-            memcpy(base + 0x2ab2b78 + 10, &scaled15, sizeof(float));
-            memcpy(base + 0x2ab2b78 + 17, &scaled10, sizeof(float));
+            memcpy(base + 0x2ac9248 + 3, &scaled15, sizeof(float));
+            memcpy(base + 0x2ac9248 + 10, &scaled15, sizeof(float));
+            memcpy(base + 0x2ac9248 + 17, &scaled10, sizeof(float));
             DWORD dummy = 0;
-            VirtualProtect(base + 0x2ab2b78, 21, oldProt1, &dummy);
-            FlushInstructionCache(GetCurrentProcess(), base + 0x2ab2b78, 21);
+            VirtualProtect(base + 0x2ac9248, 21, oldProt1, &dummy);
+            FlushInstructionCache(GetCurrentProcess(), base + 0x2ac9248, 21);
 
             DWORD oldProtCave = 0;
             if (VirtualProtect(caveBytes, sizeof(kZeroCave), PAGE_EXECUTE_READWRITE, &oldProtCave)) {
@@ -210,7 +210,7 @@ static void ApplyWotBinaryPatches() {
                     FlushInstructionCache(GetCurrentProcess(), hookBytes, sizeof(kPatchedHook));
 
                     g_binaryPatchAActive = true;
-                    ProxyLog(1, "Binary patch A applied: DynamicShadows-only trampoline 0x2ab2ba8->0x38225d0 (scale=%.2f, offset=-%.6f, ASM 0x2aa8f80 kept stock)",
+                    ProxyLog(1, "Binary patch A applied: DynamicShadows-only trampoline 0x2ac9278->0x38395d0 (scale=%.2f, offset=-%.6f, ASM 0x2abf6c0 kept stock)",
                              static_cast<double>(cfg.casterBiasScale),
                              static_cast<double>(cfg.casterFixedBiasCancel));
                 }
@@ -220,10 +220,10 @@ static void ApplyWotBinaryPatches() {
         ProxyLog(1, "Binary patch A skipped: stock/patched byte signature mismatch");
     }
 
-    // Patch B: Remove 100m environment.xml Dynamic Shadow Cap (RVA 0x2ab0339, 0x2ab0389, 0x2ab29c0)
+    // Patch B: Remove 100m environment.xml Dynamic Shadow Cap (RVA 0x2ac6a09, 0x2ac6a59, 0x2ac9090)
     static const uint8_t kStockCmovb[4] = { 0x48, 0x0F, 0x42, 0xC8 };
     static const uint8_t kNop4[4] = { 0x0F, 0x1F, 0x40, 0x00 };
-    static const uint32_t kCapRvas[3] = { 0x2ab0339u, 0x2ab0389u, 0x2ab29c0u };
+    static const uint32_t kCapRvas[3] = { 0x2ac6a09u, 0x2ac6a59u, 0x2ac9090u };
 
     bool allCapsValid = true;
     for (int i = 0; i < 3; ++i) {
@@ -248,16 +248,16 @@ static void ApplyWotBinaryPatches() {
             }
         }
         if (allPatched) {
-            ProxyLog(1, "Binary patch B applied: Bypassed 100m environment.xml dynamic shadow cap at RVAs 0x2ab0339, 0x2ab0389, 0x2ab29c0");
+            ProxyLog(1, "Binary patch B applied: Bypassed 100m environment.xml dynamic shadow cap at RVAs 0x2ac6a09, 0x2ac6a59, 0x2ac9090");
         }
     } else {
         ProxyLog(1, "Binary patch B skipped: stock/patched byte signature mismatch");
     }
 
-    // Patch C: Upgrade DynamicShadows Preset Table (RVA 0x3b81930, stride 0x38, presets 0..2)
+    // Patch C: Upgrade DynamicShadows Preset Table (RVA 0x3b9a910, stride 0x38, presets 0..2)
     bool allPresetsValid = true;
     for (uint32_t p = 0; p < 3; ++p) {
-        uint8_t* entry = base + 0x3b81930u + (p * 0x38u);
+        uint8_t* entry = base + 0x3b9a910u + (p * 0x38u);
         uint32_t enabledFlag = 0;
         float maxDist = 0.0f;
         memcpy(&enabledFlag, entry, sizeof(uint32_t));
@@ -272,7 +272,7 @@ static void ApplyWotBinaryPatches() {
         const float lambda0 = 0.82f;
         const float lambda1 = 0.68f;
         for (uint32_t p = 0; p < 3; ++p) {
-            uint8_t* entry = base + 0x3b81930u + (p * 0x38u);
+            uint8_t* entry = base + 0x3b9a910u + (p * 0x38u);
             DWORD oldProt = 0;
             if (VirtualProtect(entry, 0x38u, PAGE_READWRITE, &oldProt)) {
                 memcpy(entry + 0x0cu, &cfg.dynamicShadowDistance, sizeof(float));
@@ -290,27 +290,27 @@ static void ApplyWotBinaryPatches() {
             }
         }
         if (patchedAny) {
-            ProxyLog(1, "Binary patch C applied: DynamicShadows presets 0..2 maxDist->%.1fm, treeDist->%.1fm, lambda=0.82/0.68 at RVA 0x3b81930",
+            ProxyLog(1, "Binary patch C applied: DynamicShadows presets 0..2 maxDist->%.1fm, treeDist->%.1fm, lambda=0.82/0.68 at RVA 0x3b9a910",
                      static_cast<double>(cfg.dynamicShadowDistance),
                      static_cast<double>(cfg.treeShadowDistance));
         }
     } else {
         ProxyLog(1, "Binary patch C skipped: stock/patched preset signature mismatch");
     }
-    } else if (memcmp(base + 0x2ab2ba8, kPatchedHook, sizeof(kPatchedHook)) == 0) {
+    } else if (memcmp(base + 0x2ac9278, kPatchedHook, sizeof(kPatchedHook)) == 0) {
         g_binaryPatchAActive = true;
-        ProxyLog(1, "Detected on-disk Patch A trampoline at RVA 0x2ab2ba8; PerView CB fast-path active");
+        ProxyLog(1, "Detected on-disk Patch A trampoline at RVA 0x2ac9278; PerView CB fast-path active");
     }  // if (cfg.binaryPatch)
 
-    // Patch D: Volumetric Godrays Expansion (main table RVA 0x3b81a48, step table RVA 0x3b81a88)
+    // Patch D: Volumetric Godrays Expansion (main table RVA 0x3b9aa28, step table RVA 0x3b9aa68)
     if (cfg.volumetricGodrays) {
         static const uint32_t kStockGodraysMain[6] = { 1u, 256u, 0x42c80000u, 0u, 0u, 0u };
         static const uint32_t kPatchedGodraysMain[6] = { 1u, 256u, 0x43160000u, 1u, 256u, 0x42c80000u };
         static const uint32_t kStockGodraysStep[5] = { 0u, 1u, 1u, 3u, 3u };
         static const uint32_t kPatchedGodraysStep[5] = { 0u, 0u, 1u, 3u, 3u };
 
-        uint8_t* grMain = base + 0x3b81a48u;
-        uint8_t* grStep = base + 0x3b81a88u;
+        uint8_t* grMain = base + 0x3b9aa28u;
+        uint8_t* grStep = base + 0x3b9aa68u;
         const bool mainValid =
             (memcmp(grMain, kStockGodraysMain, sizeof(kStockGodraysMain)) == 0) ||
             (memcmp(grMain, kPatchedGodraysMain, sizeof(kPatchedGodraysMain)) == 0);
@@ -328,7 +328,7 @@ static void ApplyWotBinaryPatches() {
                 if (VirtualProtect(grStep, sizeof(kPatchedGodraysStep), PAGE_READWRITE, &oldProtS)) {
                     memcpy(grStep, kPatchedGodraysStep, sizeof(kPatchedGodraysStep));
                     VirtualProtect(grStep, sizeof(kPatchedGodraysStep), oldProtS, &dummy);
-                    ProxyLog(1, "Binary patch D applied: Volumetric Godrays Ultra=150m, High/Max=100m step=0 (RVA 0x3b81a48)");
+                    ProxyLog(1, "Binary patch D applied: Volumetric Godrays Ultra=150m, High/Max=100m step=0 (RVA 0x3b9aa28)");
                 }
             }
         } else {
@@ -336,7 +336,7 @@ static void ApplyWotBinaryPatches() {
         }
     }
 
-    // Patch E: ASM Static Shadows Upgrade (RVA 0x461f730, presets 0..2, 108 bytes)
+    // Patch E: ASM Static Shadows Upgrade (RVA 0x463b750, presets 0..2, 108 bytes)
     if (cfg.asmStaticShadows) {
         static const uint32_t kStockAsm[27] = {
             20u, 70u, 8u, 767u, 400u, 1600u, 9u, 65282u, 0x01010102u,
@@ -349,7 +349,7 @@ static void ApplyWotBinaryPatches() {
             20u, 70u, 8u, 767u, 400u, 1600u, 9u, 65282u, 0x01010102u
         };
 
-        uint8_t* asmTable = base + 0x461f730u;
+        uint8_t* asmTable = base + 0x463b750u;
         const bool asmValid =
             (memcmp(asmTable, kStockAsm, sizeof(kStockAsm)) == 0) ||
             (memcmp(asmTable, kPatchedAsm, sizeof(kPatchedAsm)) == 0);
@@ -359,7 +359,7 @@ static void ApplyWotBinaryPatches() {
             if (VirtualProtect(asmTable, sizeof(kPatchedAsm), PAGE_READWRITE, &oldProtAsm)) {
                 memcpy(asmTable, kPatchedAsm, sizeof(kPatchedAsm));
                 VirtualProtect(asmTable, sizeof(kPatchedAsm), oldProtAsm, &dummy);
-                ProxyLog(1, "Binary patch E applied: ASM static shadows P0=DEM+8192x4096+distantIndex, P1..P2=6144x4096 (RVA 0x461f730)");
+                ProxyLog(1, "Binary patch E applied: ASM static shadows P0=DEM+8192x4096+distantIndex, P1..P2=6144x4096 (RVA 0x463b750)");
             }
         } else {
             ProxyLog(1, "Binary patch E skipped: stock/patched ASM table signature mismatch");
