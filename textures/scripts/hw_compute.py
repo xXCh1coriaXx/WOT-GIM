@@ -215,19 +215,41 @@ def _detect_compute_devices_cached() -> Dict[str, Any]:
     openvino_devices: List[str] = []
     npu_available = False
     igpu_available = False
+    dgpu_name: Optional[str] = None
 
     try:
         import openvino as ov
 
-        openvino_devices = list(ov.Core().available_devices)
+        core = ov.Core()
+        openvino_devices = list(core.available_devices)
         npu_available = "NPU" in openvino_devices
-        igpu_available = any(dev == "GPU" or dev.startswith("GPU.") for dev in openvino_devices)
+        for dev in openvino_devices:
+            if not (dev == "GPU" or dev.startswith("GPU.")):
+                continue
+            arch = ""
+            name = ""
+            try:
+                arch = str(core.get_property(dev, "DEVICE_ARCHITECTURE") or "")
+            except Exception:
+                pass
+            try:
+                name = str(core.get_property(dev, "FULL_DEVICE_NAME") or "")
+            except Exception:
+                pass
+            combined = f"{arch} {name}".lower()
+            if any(tok in combined for tok in ("1002", "10de", "amd", "radeon", "nvidia", "geforce", "gfx")) and "intel" not in combined:
+                if dgpu_name is None and name:
+                    dgpu_name = name
+            else:
+                igpu_available = True
     except Exception:
         pass
 
     info["openvino_devices"] = openvino_devices
     info["npu_available"] = npu_available
     info["igpu_available"] = igpu_available
+    if dgpu_name:
+        info["dgpu_name"] = dgpu_name
     return info
 
 

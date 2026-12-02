@@ -260,6 +260,47 @@ class TestTrayAndAppWindow(unittest.TestCase):
                         missing.append(f"{py_file.relative_to(REPO_ROOT)}:{node.lineno}")
         self.assertEqual(missing, [], f"Subprocess calls missing creationflags: {missing}")
 
+    def test_openvino_rejects_amd_nvidia_gpu_and_texconv_uses_gpu_for_bc7(self):
+        import tempfile
+        from PIL import Image
+        import ov_upscaler
+        import build_mod
+
+        class _FakeCore:
+            def __init__(self, props):
+                self._props = props
+
+            def get_property(self, dev, prop):
+                return self._props.get((dev, prop), "")
+
+        amd_core = _FakeCore({("GPU", "DEVICE_ARCHITECTURE"): "GPU: vendor=0x1002 arch=gfx1201", ("GPU", "FULL_DEVICE_NAME"): "gfx1201 (dGPU)"})
+        nv_core = _FakeCore({("GPU", "DEVICE_ARCHITECTURE"): "GPU: vendor=0x10de", ("GPU", "FULL_DEVICE_NAME"): "NVIDIA GeForce RTX 4080"})
+        intel_core = _FakeCore({("GPU", "DEVICE_ARCHITECTURE"): "GPU: vendor=0x8086", ("GPU", "FULL_DEVICE_NAME"): "Intel(R) Arc(TM) Graphics"})
+
+        self.assertFalse(ov_upscaler._is_openvino_gpu_supported(amd_core, "GPU"))
+        self.assertFalse(ov_upscaler._is_openvino_gpu_supported(nv_core, "GPU"))
+        self.assertTrue(ov_upscaler._is_openvino_gpu_supported(intel_core, "GPU"))
+        self.assertEqual(ov_upscaler._expand_device_token("GPU", ["CPU", "GPU", "NPU"], amd_core), [])
+        self.assertEqual(ov_upscaler._expand_device_token("GPU", ["CPU", "GPU", "NPU"], intel_core), ["GPU"])
+
+        with tempfile.TemporaryDirectory() as td:
+            im = Image.new("RGBA", (4, 4), (0, 0, 0, 255))
+            seen_cmds = []
+
+            def _fake_run(cmd, **_kwargs):
+                seen_cmds.append(cmd)
+                dds_path = os.path.join(td, "t_tc_in.dds")
+                with open(dds_path, "wb") as f:
+                    f.write(b"\x00" * 160)
+                return mock.Mock(returncode=0, stdout="", stderr="")
+
+            with mock.patch.object(build_mod, "run_subprocess_ecore", side_effect=_fake_run):
+                build_mod._texconv_encode(im, "BC7_UNORM", "1", "texconv.exe", td, "t", gpu_id=0)
+                build_mod._texconv_encode(im, "DXT5", "1", "texconv.exe", td, "t", gpu_id=0)
+
+            self.assertIn("-gpu", seen_cmds[0])
+            self.assertNotIn("-gpu", seen_cmds[1])
+
 
 class TestWarmStatusLatency(unittest.TestCase):
     @unittest.skipUnless(os.path.isdir(LIVE_GAME_DIR), f"Live WoT client not found at {LIVE_GAME_DIR}")

@@ -105,27 +105,50 @@ def _get_compiled_model(model_name: str, device: str, models_dir: str = OV_MODEL
     return compiled
 
 
-def _expand_device_token(token: str, avail: List[str]) -> List[str]:
-    """Expands 'GPU' / 'NPU' / 'CPU' into concrete available OpenVINO device names."""
+_UNSUPPORTED_OV_GPU_TOKENS = ("1002", "10de", "amd", "radeon", "nvidia", "geforce", "gfx")
+
+
+def _is_openvino_gpu_supported(core: Any, device: str) -> bool:
+    """Returns False when an OpenVINO GPU device is a non-Intel GPU (e.g. AMD/NVIDIA)."""
+    if not (device == "GPU" or device.startswith("GPU.")):
+        return True
+    if core is None or not hasattr(core, "get_property"):
+        return True
+    parts: List[str] = []
+    for prop in ("DEVICE_ARCHITECTURE", "FULL_DEVICE_NAME"):
+        try:
+            parts.append(str(core.get_property(device, prop) or "").lower())
+        except Exception:
+            pass
+    combined = " ".join(parts)
+    if not combined.strip():
+        return True
+    if "intel" in combined or "0x8086" in combined:
+        return True
+    return not any(tok in combined for tok in _UNSUPPORTED_OV_GPU_TOKENS)
+
+
+def _expand_device_token(token: str, avail: List[str], core: Any = None) -> List[str]:
+    """Expands 'GPU' / 'NPU' / 'CPU' into concrete supported OpenVINO device names."""
     if token == "GPU":
-        sub = [d for d in avail if d.startswith("GPU.")]
+        sub = [d for d in avail if d.startswith("GPU.") and _is_openvino_gpu_supported(core, d)]
         if sub:
             return sub
-        return ["GPU"] if "GPU" in avail else []
+        return ["GPU"] if ("GPU" in avail and _is_openvino_gpu_supported(core, "GPU")) else []
     if token == "NPU":
-        sub = [d for d in avail if d == "NPU" or d.startswith("NPU.")]
-        return sub
+        return [d for d in avail if d == "NPU" or d.startswith("NPU.")]
     if token == "CPU":
         return ["CPU"] if "CPU" in avail else []
     return []
 
 
 def discover_accelerators(include_cpu: bool = False) -> List[str]:
-    """Returns concrete OpenVINO accelerator devices (GPU.*/GPU, NPU*), optionally with CPU."""
-    avail = list(_get_core().available_devices)
+    """Returns concrete OpenVINO accelerator devices (Intel GPU.*/GPU, NPU*), optionally with CPU."""
+    core = _get_core()
+    avail = list(core.available_devices)
     devs: List[str] = []
     for token in ("GPU", "NPU"):
-        for d in _expand_device_token(token, avail):
+        for d in _expand_device_token(token, avail, core):
             if d not in devs:
                 devs.append(d)
     if include_cpu and "CPU" not in devs:
@@ -151,12 +174,12 @@ def _resolve_devices(compute_mode: str) -> List[str]:
         devs = [d for d in discover_accelerators(include_cpu=True) if not d.startswith("NPU")]
         return devs or ["CPU"]
     if mode == "npu":
-        devs = _expand_device_token("NPU", avail)
+        devs = _expand_device_token("NPU", avail, core)
         if not devs:
             raise RuntimeError(f"NPU requested but not available (available: {sorted(avail)})")
         return devs
     if mode == "gpu":
-        devs = _expand_device_token("GPU", avail)
+        devs = _expand_device_token("GPU", avail, core)
         if not devs:
             raise RuntimeError(f"GPU requested but not available (available: {sorted(avail)})")
         return devs
@@ -166,7 +189,7 @@ def _resolve_devices(compute_mode: str) -> List[str]:
         order = _COMBO_DEVICE_ORDER[mode]
         devs = []
         for token in order:
-            for d in _expand_device_token(token, avail):
+            for d in _expand_device_token(token, avail, core):
                 if d not in devs:
                     devs.append(d)
         if not devs:

@@ -58,6 +58,7 @@ from wot_common import (
     write_wotmod_stored,
     detect_wot_version,
 )
+from wot_lock import mutation_lock
 from wot_discovery import (
     DEFAULT_CONFIG_PATH,
     CamoTexture,
@@ -585,7 +586,7 @@ def _run_realesrgan_rgb(
             "-s", str(scale),
             "-t", str(t_sz),
             "-g", str(gpu_id),
-            "-j", "4:2:4",
+            "-j", "4:4:4",
             "-f", "png",
         ]
         res = run_subprocess_ecore(
@@ -655,6 +656,15 @@ def _run_realesrgan_rgb_tileable(
     return up_padded.crop((crop_px, crop_px, up_padded.width - crop_px, up_padded.height - crop_px))
 
 
+def _has_openvino_intel_gpu() -> bool:
+    if ov_upscaler is None:
+        return False
+    try:
+        return any(d.startswith("GPU") for d in ov_upscaler.discover_accelerators(include_cpu=False))
+    except Exception:
+        return False
+
+
 def _should_use_openvino(model: str, esr_path: str, use_npu: bool, compute_mode: str) -> bool:
     """Decides whether to route AI upscaling to OpenVINO vs Vulkan NCNN."""
     if ov_upscaler is None or not ov_upscaler.has_openvino_model(model):
@@ -664,11 +674,57 @@ def _should_use_openvino(model: str, esr_path: str, use_npu: bool, compute_mode:
         return False
     if mode in ("cpu", "npu", "npu+cpu", "cpu+npu"):
         return True
+    if mode == "gpu" and not _has_openvino_intel_gpu():
+        if esr_path and os.path.isfile(esr_path) and _has_realesrgan_model(esr_path, model):
+            return False
     if ov_upscaler.has_hardware_accelerator():
         return True
     if esr_path and os.path.isfile(esr_path) and _has_realesrgan_model(esr_path, model):
         return False
     return True
+
+
+def _run_ncnn_locked(
+    rgb_im: Image.Image,
+    esr_path: str,
+    model: str,
+    *,
+    scale: str,
+    pad_px: int,
+    tile_size: int,
+    work_dir: Optional[str],
+    tag: str,
+    gpu_id: int,
+    e_cores_only: bool,
+) -> Image.Image:
+    if wrap := (pad_px > 0):
+        return _run_realesrgan_rgb_tileable(
+            rgb_im,
+            esr_path,
+            model,
+            scale=scale,
+            pad_px=pad_px,
+            tile_size=tile_size,
+            work_dir=work_dir,
+            tag=tag,
+            gpu_id=gpu_id,
+            e_cores_only=e_cores_only,
+        )
+    return _run_realesrgan_rgb(
+        rgb_im,
+        esr_path,
+        model,
+        scale=scale,
+        tile_size=tile_size,
+        work_dir=work_dir,
+        tag=tag,
+        gpu_id=gpu_id,
+        e_cores_only=e_cores_only,
+    )
+
+
+_OV_INFLIGHT_LOCK = threading.Lock()
+_OV_INFLIGHT = 0
 
 
 def _upscale_rgb(
@@ -687,9 +743,44 @@ def _upscale_rgb(
     compute_mode: str = "auto",
     cancel_event: Optional[threading.Event] = None,
 ) -> Image.Image:
-    """Routes RGB AI upscaling to OpenVINO when appropriate, otherwise serializes Vulkan NCNN calls."""
+    """Routes RGB AI upscaling across Intel NPU (OpenVINO) and dGPU (Vulkan NCNN) in parallel."""
+    global _OV_INFLIGHT
     _check_cancel(cancel_event)
-    if _should_use_openvino(model, esr_path, use_npu, compute_mode):
+    mode = (compute_mode or "auto").strip().lower()
+    use_ov = _should_use_openvino(model, esr_path, use_npu, compute_mode)
+    has_ncnn = bool(esr_path and os.path.isfile(esr_path) and _has_realesrgan_model(esr_path, model))
+
+    # Dual-accelerator fan-out: when OpenVINO NPU is already busy with another texture,
+    # opportunistically offload a concurrent texture to the dGPU (e.g. RX 9070 XT) via Vulkan NCNN.
+    with _OV_INFLIGHT_LOCK:
+        ov_busy = _OV_INFLIGHT > 0
+    if (
+        use_ov
+        and ov_busy
+        and has_ncnn
+        and mode in ("auto", "gpu+npu", "npu+gpu", "gpu+npu+cpu", "cpu+gpu+npu")
+        and not _has_openvino_intel_gpu()
+        and _NCNN_LOCK.acquire(blocking=False)
+    ):
+        try:
+            return _run_ncnn_locked(
+                rgb_im,
+                esr_path,
+                model,
+                scale=scale,
+                pad_px=(pad_px if wrap else 0),
+                tile_size=tile_size,
+                work_dir=work_dir,
+                tag=tag,
+                gpu_id=gpu_id,
+                e_cores_only=e_cores_only,
+            )
+        finally:
+            _NCNN_LOCK.release()
+
+    if use_ov:
+        with _OV_INFLIGHT_LOCK:
+            _OV_INFLIGHT += 1
         try:
             return ov_upscaler.upscale_rgb_openvino(
                 rgb_im,
@@ -703,25 +794,16 @@ def _upscale_rgb(
             )
         except InterruptedError as exc:
             raise BuildCancelled(str(exc)) from exc
+        finally:
+            with _OV_INFLIGHT_LOCK:
+                _OV_INFLIGHT -= 1
     with _NCNN_LOCK:
-        if wrap:
-            return _run_realesrgan_rgb_tileable(
-                rgb_im,
-                esr_path,
-                model,
-                scale=scale,
-                pad_px=pad_px,
-                tile_size=tile_size,
-                work_dir=work_dir,
-                tag=tag,
-                gpu_id=gpu_id,
-                e_cores_only=e_cores_only,
-            )
-        return _run_realesrgan_rgb(
+        return _run_ncnn_locked(
             rgb_im,
             esr_path,
             model,
             scale=scale,
+            pad_px=(pad_px if wrap else 0),
             tile_size=tile_size,
             work_dir=work_dir,
             tag=tag,
@@ -837,12 +919,15 @@ def _texconv_encode(
     wrap: bool = False,
     e_cores_only: bool = True,
     include_header: bool = False,
+    gpu_id: int = 0,
 ) -> bytes:
     """Encode a PIL image to DDS, returning the payload by default."""
     in_png = os.path.join(work_dir, f"{tag}_tc_in.png")
     out_dds = os.path.join(work_dir, f"{tag}_tc_in.dds")
     im.save(in_png, format="PNG", compress_level=1)
     cmd = [texconv_path, "-f", fourcc, "-m", mips_arg, "-sepalpha"]
+    if fourcc.upper().startswith(("BC7", "BC6H")):
+        cmd.extend(["-gpu", str(gpu_id)])
     if wrap:
         cmd.append("-wrap")
     cmd.extend(["-y", "-o", work_dir, in_png])
@@ -1889,92 +1974,93 @@ def main():
     gpu_id = args.gpu_id if args.gpu_id is not None else int(config.get("gpu_id", 0) if config else 0)
     mark_badges = args.mark or (bool(config.get("mark_badges", False)) if config and not args.mark else False)
 
-    if args.patch_sync:
-        cfg_for_sync = config if config is not None else load_config(cfg_path)
-        cfg_for_sync["game_dir"] = game_dir
-        cfg_for_sync["profile"] = profile
-        cfg_for_sync["am_model"] = am_model
-        cfg_for_sync["anm_model"] = anm_model
-        cfg_for_sync["gpu_id"] = gpu_id
-        patch_sync(game_dir=game_dir, config=cfg_for_sync, out_dir=args.out_dir)
-        print("\n[SUCCESS] Patch sync completed successfully.")
-        return
+    with mutation_lock(game_dir, args.out_dir):
+        if args.patch_sync:
+            cfg_for_sync = config if config is not None else load_config(cfg_path)
+            cfg_for_sync["game_dir"] = game_dir
+            cfg_for_sync["profile"] = profile
+            cfg_for_sync["am_model"] = am_model
+            cfg_for_sync["anm_model"] = anm_model
+            cfg_for_sync["gpu_id"] = gpu_id
+            patch_sync(game_dir=game_dir, config=cfg_for_sync, out_dir=args.out_dir)
+            print("\n[SUCCESS] Patch sync completed successfully.")
+            return
 
-    client_info = detect_client_paths(game_dir)
-    mods_dir = client_info["mods_dir"] if client_info.get("mods_dir") else os.path.join(game_dir, "mods", detect_wot_version(game_dir))
-    active_specs = resolve_active_tank_specs(config, game_dir, include_disabled=False)
-    all_specs = resolve_active_tank_specs(config, game_dir, include_disabled=True)
+        client_info = detect_client_paths(game_dir)
+        mods_dir = client_info["mods_dir"] if client_info.get("mods_dir") else os.path.join(game_dir, "mods", detect_wot_version(game_dir))
+        active_specs = resolve_active_tank_specs(config, game_dir, include_disabled=False)
+        all_specs = resolve_active_tank_specs(config, game_dir, include_disabled=True)
 
-    os.makedirs(args.out_dir, exist_ok=True)
-    clean_legacy_wotmods(args.out_dir)
+        os.makedirs(args.out_dir, exist_ok=True)
+        clean_legacy_wotmods(args.out_dir)
 
-    if args.all or args.streaming:
-        s_out = os.path.join(args.out_dir, STREAMING_WOTMOD)
-        build_streaming_wotmod(
-            game_dir=game_dir,
-            out_path=s_out,
-            profile=profile,
-            mods_dir=mods_dir,
-            tank_specs=active_specs,
-        )
-        _sync_wotmod(
-            s_out,
-            STREAMING_WOTMOD,
-            args.out_dir,
-            args.no_sync,
-            mods_dir=mods_dir,
-        )
-
-    if args.all or args.textures:
-        include_camos = bool(config.get("include_camos", True)) if config else True
-        if args.tank == "all":
-            tanks_to_build = list(active_specs.keys())
-            build_camos = include_camos
-        elif args.tank == "camos":
-            tanks_to_build = []
-            build_camos = True
-        else:
-            if args.tank not in all_specs:
-                raise SystemExit(f"Unknown tank key: {args.tank}. Available: {', '.join(sorted(all_specs.keys()))}")
-            tanks_to_build = [args.tank]
-            build_camos = False
-
-        for t_key in tanks_to_build:
-            spec = all_specs[t_key]
-            t_out = build_texture_wotmod(
-                tank_key=t_key,
+        if args.all or args.streaming:
+            s_out = os.path.join(args.out_dir, STREAMING_WOTMOD)
+            build_streaming_wotmod(
                 game_dir=game_dir,
-                out_dir=args.out_dir,
-                use_ai=not args.no_ai,
-                mark_badges=mark_badges,
-                rebuild_cache=args.rebuild_cache,
-                am_model=am_model,
-                anm_model=anm_model,
-                gpu_id=gpu_id,
-                tank_spec=spec,
-                e_cores_only=e_cores_only,
-                use_npu=use_npu,
-                compute_mode=compute_mode,
-                cpu_workers=cpu_workers,
+                out_path=s_out,
+                profile=profile,
+                mods_dir=mods_dir,
+                tank_specs=active_specs,
             )
-            _sync_wotmod(t_out, spec["wotmod"], args.out_dir, args.no_sync, mods_dir=mods_dir)
-
-        if build_camos:
-            c_out = build_camos_wotmod(
-                game_dir=game_dir,
-                out_dir=args.out_dir,
-                use_ai=not args.no_ai,
-                rebuild_cache=args.rebuild_cache,
-                am_model=am_model,
-                gpu_id=gpu_id,
-                e_cores_only=e_cores_only,
-                use_npu=use_npu,
-                compute_mode=compute_mode,
-                cpu_workers=cpu_workers,
+            _sync_wotmod(
+                s_out,
+                STREAMING_WOTMOD,
+                args.out_dir,
+                args.no_sync,
+                mods_dir=mods_dir,
             )
-            _sync_wotmod(c_out, CAMOS_WOTMOD, args.out_dir, args.no_sync, mods_dir=mods_dir)
 
-    print("\n[SUCCESS] Build operations completed successfully.")
+        if args.all or args.textures:
+            include_camos = bool(config.get("include_camos", True)) if config else True
+            if args.tank == "all":
+                tanks_to_build = list(active_specs.keys())
+                build_camos = include_camos
+            elif args.tank == "camos":
+                tanks_to_build = []
+                build_camos = True
+            else:
+                if args.tank not in all_specs:
+                    raise SystemExit(f"Unknown tank key: {args.tank}. Available: {', '.join(sorted(all_specs.keys()))}")
+                tanks_to_build = [args.tank]
+                build_camos = False
+
+            for t_key in tanks_to_build:
+                spec = all_specs[t_key]
+                t_out = build_texture_wotmod(
+                    tank_key=t_key,
+                    game_dir=game_dir,
+                    out_dir=args.out_dir,
+                    use_ai=not args.no_ai,
+                    mark_badges=mark_badges,
+                    rebuild_cache=args.rebuild_cache,
+                    am_model=am_model,
+                    anm_model=anm_model,
+                    gpu_id=gpu_id,
+                    tank_spec=spec,
+                    e_cores_only=e_cores_only,
+                    use_npu=use_npu,
+                    compute_mode=compute_mode,
+                    cpu_workers=cpu_workers,
+                )
+                _sync_wotmod(t_out, spec["wotmod"], args.out_dir, args.no_sync, mods_dir=mods_dir)
+
+            if build_camos:
+                c_out = build_camos_wotmod(
+                    game_dir=game_dir,
+                    out_dir=args.out_dir,
+                    use_ai=not args.no_ai,
+                    rebuild_cache=args.rebuild_cache,
+                    am_model=am_model,
+                    gpu_id=gpu_id,
+                    e_cores_only=e_cores_only,
+                    use_npu=use_npu,
+                    compute_mode=compute_mode,
+                    cpu_workers=cpu_workers,
+                )
+                _sync_wotmod(c_out, CAMOS_WOTMOD, args.out_dir, args.no_sync, mods_dir=mods_dir)
+
+        print("\n[SUCCESS] Build operations completed successfully.")
 
 
 if __name__ == "__main__":
