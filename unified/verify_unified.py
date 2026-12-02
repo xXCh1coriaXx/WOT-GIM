@@ -10,6 +10,7 @@ import sys
 import threading
 import time
 import zipfile
+from collections import OrderedDict
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
@@ -114,6 +115,46 @@ def get_git_info(repo_dir: str = REPO_ROOT) -> Dict[str, Any]:
     return dict(info)
 
 
+_NATIVE_CACHE_LOCK = threading.Lock()
+_NATIVE_EXE_CACHE: "OrderedDict[tuple[str, int, int], Any]" = OrderedDict()
+_NATIVE_INI_CACHE: "OrderedDict[tuple[str, int, int], Any]" = OrderedDict()
+_NATIVE_CACHE_MAX = 16
+
+
+def _inspect_exe_cached(spg: Any, exe_path: Path) -> Any:
+    st = exe_path.stat()
+    key = (os.path.normcase(os.path.abspath(str(exe_path))), st.st_size, st.st_mtime_ns)
+    with _NATIVE_CACHE_LOCK:
+        cached = _NATIVE_EXE_CACHE.get(key)
+        if cached is not None:
+            _NATIVE_EXE_CACHE.move_to_end(key)
+            return cached
+    info = spg.inspect_exe_binary(exe_path)
+    with _NATIVE_CACHE_LOCK:
+        _NATIVE_EXE_CACHE[key] = info
+        _NATIVE_EXE_CACHE.move_to_end(key)
+        while len(_NATIVE_EXE_CACHE) > _NATIVE_CACHE_MAX:
+            _NATIVE_EXE_CACHE.popitem(last=False)
+    return info
+
+
+def _load_ini_cached(spg: Any, ini_path: Path) -> Any:
+    st = ini_path.stat()
+    key = (os.path.normcase(os.path.abspath(str(ini_path))), st.st_size, st.st_mtime_ns)
+    with _NATIVE_CACHE_LOCK:
+        cached = _NATIVE_INI_CACHE.get(key)
+        if cached is not None:
+            _NATIVE_INI_CACHE.move_to_end(key)
+            return cached
+    cfg = spg.load_ini(ini_path)
+    with _NATIVE_CACHE_LOCK:
+        _NATIVE_INI_CACHE[key] = cfg
+        _NATIVE_INI_CACHE.move_to_end(key)
+        while len(_NATIVE_INI_CACHE) > _NATIVE_CACHE_MAX:
+            _NATIVE_INI_CACHE.popitem(last=False)
+    return cfg
+
+
 def _inspect_native_shadow(
     game_dir: str,
     shadows_cfg: Dict[str, Any],
@@ -156,13 +197,13 @@ def _inspect_native_shadow(
         try:
             import shadow_patcher_gui as spg
 
-            exe_info = spg.inspect_exe_binary(exe_path)
+            exe_info = _inspect_exe_cached(spg, exe_path)
             exe_state = exe_info.state
             if exe_state in ("MISMATCH", "UNKNOWN"):
                 version_match = False
                 if any_enabled and not blocked_reason:
                     blocked_reason = f"WorldOfTanks.exe build does not match verified {expected_version} offsets ({exe_state})"
-            ini_cfg = spg.load_ini(ini_path) if ini_path.is_file() else None
+            ini_cfg = _load_ini_cached(spg, ini_path) if ini_path.is_file() else None
             if ini_cfg is not None:
                 atlas_scale = int(ini_cfg.atlas_scale)
 

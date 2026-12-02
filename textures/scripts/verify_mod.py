@@ -25,6 +25,8 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import math
+import json
+import stat
 import hashlib
 import threading
 import zipfile
@@ -32,6 +34,7 @@ import argparse
 import tempfile
 import subprocess
 from collections import OrderedDict
+from functools import lru_cache
 from pathlib import Path
 import xml.etree.ElementTree as ET
 from typing import Callable, Dict, Any, List, Optional, Tuple
@@ -94,13 +97,31 @@ def _resolve_tank_specs(
     return specs
 
 
+_PREFS_LOCK = threading.Lock()
+_PREFS_CACHE: "OrderedDict[Tuple[str, int, int], Tuple[bool, Optional[int], str]]" = OrderedDict()
+_PREFS_CACHE_MAX = 16
+
+
 def _read_preferences_tq(prefs_path: str = DEFAULT_PREFS_FILE) -> Tuple[bool, Optional[int], str]:
     """Returns (ok, texture_quality_value, detail_message)."""
-    if not os.path.isfile(prefs_path):
+    try:
+        st = os.stat(prefs_path)
+        if not stat.S_ISREG(st.st_mode):
+            return False, None, f"preferences.xml not found at {prefs_path}"
+    except OSError:
         return False, None, f"preferences.xml not found at {prefs_path}"
+
+    key = (os.path.normcase(os.path.abspath(prefs_path)), st.st_size, st.st_mtime_ns)
+    with _PREFS_LOCK:
+        cached = _PREFS_CACHE.get(key)
+        if cached is not None:
+            _PREFS_CACHE.move_to_end(key)
+            return cached
+
     try:
         tree = ET.parse(prefs_path)
         root = tree.getroot()
+        result: Optional[Tuple[bool, Optional[int], str]] = None
         for entry in root.findall(".//entry"):
             label = entry.find("label")
             if label is not None and label.text and label.text.strip() == "TEXTURE_QUALITY":
@@ -108,22 +129,129 @@ def _read_preferences_tq(prefs_path: str = DEFAULT_PREFS_FILE) -> Tuple[bool, Op
                 if opt is not None and opt.text:
                     tq_val = int(opt.text.strip())
                     if tq_val == 0:
-                        return True, 0, "TEXTURE_QUALITY activeOption == 0 (Maximum)"
-                    return False, tq_val, f"TEXTURE_QUALITY activeOption == {tq_val}, expected 0 (Maximum)"
-        return False, None, "TEXTURE_QUALITY entry not found in preferences.xml"
+                        result = (True, 0, "TEXTURE_QUALITY activeOption == 0 (Maximum)")
+                    else:
+                        result = (False, tq_val, f"TEXTURE_QUALITY activeOption == {tq_val}, expected 0 (Maximum)")
+                    break
+        if result is None:
+            result = (False, None, "TEXTURE_QUALITY entry not found in preferences.xml")
     except Exception as err:
         return False, None, f"Error parsing preferences.xml: {err}"
+
+    with _PREFS_LOCK:
+        _PREFS_CACHE[key] = result
+        _PREFS_CACHE.move_to_end(key)
+        while len(_PREFS_CACHE) > _PREFS_CACHE_MAX:
+            _PREFS_CACHE.popitem(last=False)
+    return result
 
 
 _SHA256_LOCK = threading.Lock()
 _SHA256_CACHE: "OrderedDict[Tuple[str, int, int], str]" = OrderedDict()
 _SHA256_CACHE_MAX = 512
+_SHA256_CACHE_FILE: Optional[str] = None
+_SHA256_CACHE_LOADED_PATH: Optional[str] = None
+
+
+def _sha256_cache_path() -> str:
+    if _SHA256_CACHE_FILE:
+        return _SHA256_CACHE_FILE
+    env_path = os.environ.get("WOT_GIM_HASH_CACHE_PATH", "").strip()
+    if env_path:
+        return env_path
+    return os.path.join(DEFAULT_REPO_MODS_DIR, ".hash_cache.json")
+
+
+def _load_sha256_cache_locked(cache_path: str) -> None:
+    global _SHA256_CACHE_LOADED_PATH
+    if _SHA256_CACHE_LOADED_PATH == cache_path:
+        return
+    _SHA256_CACHE_LOADED_PATH = cache_path
+    if not os.path.isfile(cache_path):
+        return
+    try:
+        with open(cache_path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        if not isinstance(data, dict) or data.get("version") != 1:
+            return
+        entries = data.get("entries")
+        if not isinstance(entries, list):
+            return
+        for item in entries[-_SHA256_CACHE_MAX:]:
+            if not isinstance(item, dict):
+                continue
+            p = item.get("path")
+            sz = item.get("size")
+            mt = item.get("mtime_ns")
+            dig = item.get("sha256")
+            if (
+                isinstance(p, str)
+                and type(sz) is int
+                and type(mt) is int
+                and isinstance(dig, str)
+                and len(dig) == 64
+            ):
+                k = (os.path.normcase(os.path.abspath(p)), sz, mt)
+                _SHA256_CACHE[k] = dig
+                _SHA256_CACHE.move_to_end(k)
+        while len(_SHA256_CACHE) > _SHA256_CACHE_MAX:
+            _SHA256_CACHE.popitem(last=False)
+    except Exception:
+        pass
+
+
+def _save_sha256_cache_locked(cache_path: str) -> None:
+    try:
+        abs_cache = os.path.abspath(cache_path)
+        parent = os.path.dirname(abs_cache)
+        explicit = bool(_SHA256_CACHE_FILE or os.environ.get("WOT_GIM_HASH_CACHE_PATH", "").strip())
+        if not os.path.isdir(parent):
+            if explicit:
+                os.makedirs(parent, exist_ok=True)
+            else:
+                return
+        payload = {
+            "version": 1,
+            "entries": [
+                {"path": k[0], "size": k[1], "mtime_ns": k[2], "sha256": v}
+                for k, v in list(_SHA256_CACHE.items())[-_SHA256_CACHE_MAX:]
+            ],
+        }
+        fd, tmp_path = tempfile.mkstemp(prefix=".hash_cache_", suffix=".tmp", dir=parent)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                json.dump(payload, f, separators=(",", ":"))
+            os.replace(tmp_path, abs_cache)
+        finally:
+            if os.path.exists(tmp_path):
+                try:
+                    os.unlink(tmp_path)
+                except OSError:
+                    pass
+    except Exception:
+        pass
+
+
+def clear_sha256_cache(remove_disk: bool = False) -> None:
+    global _SHA256_CACHE_LOADED_PATH
+    with _SHA256_LOCK:
+        _SHA256_CACHE.clear()
+        _SHA256_CACHE_LOADED_PATH = None
+        if remove_disk:
+            cache_path = _sha256_cache_path()
+            try:
+                if os.path.isfile(cache_path):
+                    os.unlink(cache_path)
+            except OSError:
+                pass
 
 
 def sha256_file(path: str) -> str:
     st = os.stat(path)
     key = (os.path.normcase(os.path.abspath(path)), st.st_size, st.st_mtime_ns)
+    cache_path = _sha256_cache_path()
     with _SHA256_LOCK:
+        _load_sha256_cache_locked(cache_path)
         cached = _SHA256_CACHE.get(key)
         if cached is not None:
             _SHA256_CACHE.move_to_end(key)
@@ -136,10 +264,12 @@ def sha256_file(path: str) -> str:
     digest = h.hexdigest()
 
     with _SHA256_LOCK:
+        _load_sha256_cache_locked(cache_path)
         _SHA256_CACHE[key] = digest
         _SHA256_CACHE.move_to_end(key)
         while len(_SHA256_CACHE) > _SHA256_CACHE_MAX:
             _SHA256_CACHE.popitem(last=False)
+        _save_sha256_cache_locked(cache_path)
     return digest
 
 
@@ -965,24 +1095,28 @@ def check_anm_channels(
     return all_passed
 
 
+@lru_cache(maxsize=8)
+def _last_precache_line(log_path: str, file_stamp: tuple[int, ...]) -> Optional[str]:
+    last_match = None
+    with open(log_path, "r", encoding="utf-8", errors="ignore") as stream:
+        for line in stream:
+            if "streamedtextureprecache" in line.lower():
+                last_match = line.strip()
+    return last_match
+
+
 def _check_game_log_precache(game_dir: str) -> Dict[str, Any]:
-    """Inspects game.log (if present) for StreamedTexturePrecache enabled=0 confirmation."""
-    log_path = os.path.join(game_dir, "game.log")
-    if not os.path.isfile(log_path):
-        return {"enabled_zero": None, "line": None}
+    """Inspect the latest precache message, reusing the result for an unchanged log."""
+    log_path = os.path.join(os.path.normcase(os.path.abspath(game_dir)), "game.log")
     try:
-        with open(log_path, "r", encoding="utf-8", errors="ignore") as f:
-            last_match = None
-            for line in f:
-                if "StreamedTexturePrecache" in line or "streamedTexturePrecache" in line:
-                    last_match = line.strip()
-        if last_match is None:
-            return {"enabled_zero": None, "line": None}
-        lower = last_match.lower()
-        enabled_zero = ("enabled = 0" in lower) or ("enabled=0" in lower) or ("mode = off" in lower) or ("mode=off" in lower)
-        return {"enabled_zero": enabled_zero, "line": last_match}
+        st = os.stat(log_path)
+        line = _last_precache_line(log_path, (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns))
     except OSError:
-        return {"enabled_zero": None, "line": None}
+        line = None
+    enabled_zero = None if line is None else any(
+        token in line.lower() for token in ("enabled = 0", "enabled=0", "mode = off", "mode=off")
+    )
+    return {"enabled_zero": enabled_zero, "line": line}
 
 
 def get_health_status(

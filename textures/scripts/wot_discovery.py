@@ -14,8 +14,9 @@ import hashlib
 import struct
 import xml.etree.ElementTree as ET
 import zipfile
+from collections import OrderedDict
 from pathlib import Path
-from dataclasses import dataclass, replace
+from dataclasses import asdict, dataclass, replace
 from functools import lru_cache
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
@@ -38,6 +39,69 @@ DEFAULT_CONFIG_PATH = os.path.join(REPO_ROOT, "config.json")
 _VEHICLE_DIR_RE = re.compile(r"^[A-Z][A-Za-z]*\d+_")
 _LEVEL_PKG_RE = re.compile(r"vehicles_level_(\d+)_hd", re.IGNORECASE)
 _CATALOG_CACHE: Dict[Tuple[str, str], List[Dict[str, Any]]] = {}
+_DISCOVERY_CACHE_LOCK = threading.Lock()
+_DISCOVERY_CACHE_FILE = os.path.join(REPO_ROOT, "MOD", ".discovery_cache.json")
+_DISCOVERY_DISK_LOADED = False
+_DISCOVERY_DISK_DATA: Dict[str, Dict[str, Any]] = {"tanks": {}, "camos": {}}
+
+
+def _is_temp_dir_path(path: str) -> bool:
+    if not path:
+        return True
+    try:
+        norm = os.path.normcase(os.path.abspath(path))
+        tmp = os.path.normcase(os.path.abspath(tempfile.gettempdir()))
+        return norm == tmp or norm.startswith(tmp + os.sep)
+    except Exception:
+        return False
+
+
+def _load_discovery_disk_locked() -> None:
+    global _DISCOVERY_DISK_LOADED
+    if _DISCOVERY_DISK_LOADED:
+        return
+    _DISCOVERY_DISK_LOADED = True
+    if not os.path.isfile(_DISCOVERY_CACHE_FILE):
+        return
+    try:
+        with open(_DISCOVERY_CACHE_FILE, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        if isinstance(data, dict) and data.get("version") == 1:
+            if isinstance(data.get("tanks"), dict):
+                _DISCOVERY_DISK_DATA["tanks"] = data["tanks"]
+            if isinstance(data.get("camos"), dict):
+                _DISCOVERY_DISK_DATA["camos"] = data["camos"]
+    except Exception:
+        pass
+
+
+def _save_discovery_disk_locked() -> None:
+    try:
+        parent = os.path.dirname(os.path.abspath(_DISCOVERY_CACHE_FILE))
+        if not os.path.isdir(parent):
+            return
+        payload = {
+            "version": 1,
+            "tanks": dict(list(_DISCOVERY_DISK_DATA["tanks"].items())[-64:]),
+            "camos": dict(list(_DISCOVERY_DISK_DATA["camos"].items())[-8:]),
+        }
+        fd, tmp_path = tempfile.mkstemp(prefix=".disc_cache_", suffix=".tmp", dir=parent)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                json.dump(payload, f, separators=(",", ":"))
+            os.replace(tmp_path, _DISCOVERY_CACHE_FILE)
+        finally:
+            if os.path.exists(tmp_path):
+                try:
+                    os.unlink(tmp_path)
+                except OSError:
+                    pass
+    except Exception:
+        pass
+
+
+def _discovery_key_hash(obj: Any) -> str:
+    return hashlib.sha256(json.dumps(obj, separators=(",", ":")).encode("utf-8")).hexdigest()
 
 
 def _clean_display_name(vehicle_dir: str) -> str:
@@ -50,9 +114,22 @@ def _is_hd_vehicle_pkg(pkg_name: str) -> bool:
     return (low.startswith("vehicles_level_") and "_hd" in low and low.endswith(".pkg")) or low == "particles_hd.pkg"
 
 
-def detect_client_paths(game_dir: str) -> Dict[str, Any]:
-    """Detect WoT client version, mods_dir, and mounted .pkg paths from paths.xml or fallback."""
-    norm_dir = os.path.normpath(game_dir) if game_dir else ""
+def _stat_token(path: str) -> Optional[Tuple[int, int]]:
+    try:
+        st = os.stat(path)
+        return (st.st_size, st.st_mtime_ns)
+    except OSError:
+        return None
+
+
+@lru_cache(maxsize=32)
+def _detect_client_paths_cached(
+    _norm_key: str,
+    norm_dir: str,
+    _paths_stat: Optional[Tuple[int, int]],
+    _version_stat: Optional[Tuple[int, int]],
+    _pkg_dir_stat: Optional[Tuple[int, int]],
+) -> Dict[str, Any]:
     version = wot_common.detect_wot_version(norm_dir) if norm_dir else "2.4.2.0"
     mods_dir = os.path.join(norm_dir, "mods", version) if norm_dir else ""
     packages: List[str] = []
@@ -103,6 +180,21 @@ def detect_client_paths(game_dir: str) -> Dict[str, Any]:
         "packages": packages,
         "source": source,
     }
+
+
+def detect_client_paths(game_dir: str) -> Dict[str, Any]:
+    """Detect WoT client version, mods_dir, and mounted .pkg paths from paths.xml or fallback."""
+    norm_dir = os.path.normpath(game_dir) if game_dir else ""
+    norm_key = os.path.normcase(os.path.abspath(norm_dir)) if norm_dir else ""
+    paths_stat = _stat_token(os.path.join(norm_dir, "paths.xml")) if norm_dir else None
+    version_stat = _stat_token(os.path.join(norm_dir, "version.xml")) if norm_dir else None
+    pkg_dir_stat = (
+        _stat_token(os.path.join(norm_dir, "res", "packages"))
+        if (norm_dir and paths_stat is None)
+        else None
+    )
+    cached = _detect_client_paths_cached(norm_key, norm_dir, paths_stat, version_stat, pkg_dir_stat)
+    return {**cached, "packages": list(cached["packages"])}
 
 
 def compute_smart_4k_target(rel_base: str, vw: int, vh: int) -> Tuple[int, int]:
@@ -197,24 +289,39 @@ def scan_vehicle_catalog(game_dir: str, force: bool = False) -> List[Dict[str, A
     return [dict(item, skin_dirs=list(item["skin_dirs"])) for item in result]
 
 
-def resolve_tank_textures(
-    game_dir: str,
+@lru_cache(maxsize=128)
+def _resolve_tank_textures_cached(
+    norm_game_dir: str,
+    hd_pkg_stamps: tuple[tuple[str, int, int], ...],
     nation: str,
     vehicle_dir: str,
-    include_chassis: bool = False,
-    include_skins_chassis: Sequence[str] = (),
-) -> List[Tuple[str, str, int, int, int, int, str, str]]:
-    """Resolve all _AM_hd.dds and _ANM_hd.dds textures for a vehicle across mounted HD pkgs."""
-    hd_pkgs = _mounted_hd_vehicle_pkgs(game_dir)
-    if not hd_pkgs:
-        return []
+    include_chassis: bool,
+    skins_chassis_tuple: tuple[str, ...],
+) -> tuple[Tuple[str, str, int, int, int, int, str, str], ...]:
+    use_disk = not _is_temp_dir_path(norm_game_dir)
+    disk_key = ""
+    if use_disk:
+        disk_key = _discovery_key_hash([
+            norm_game_dir, hd_pkg_stamps, nation, vehicle_dir, include_chassis, list(skins_chassis_tuple)
+        ])
+        with _DISCOVERY_CACHE_LOCK:
+            _load_discovery_disk_locked()
+            cached = _DISCOVERY_DISK_DATA["tanks"].get(disk_key)
+            if isinstance(cached, list):
+                try:
+                    return tuple(
+                        (str(r[0]), str(r[1]), int(r[2]), int(r[3]), int(r[4]), int(r[5]), str(r[6]), str(r[7]))
+                        for r in cached
+                    )
+                except (IndexError, TypeError, ValueError):
+                    pass
 
     prefix = f"vehicles/{nation}/{vehicle_dir}/"
-    skins_chassis_set = set(include_skins_chassis or ())
+    skins_chassis_set = set(skins_chassis_tuple)
     results: List[Tuple[str, str, int, int, int, int, str, str]] = []
     seen_rel = set()
 
-    for pkg_path in sorted(hd_pkgs):
+    for pkg_path, _, _ in hd_pkg_stamps:
         pkg_name = os.path.basename(pkg_path)
         try:
             with zipfile.ZipFile(pkg_path, "r") as zf:
@@ -253,7 +360,38 @@ def resolve_tank_textures(
             continue
 
     results.sort(key=lambda t: t[0])
-    return results
+    out = tuple(results)
+    if use_disk and out:
+        with _DISCOVERY_CACHE_LOCK:
+            _load_discovery_disk_locked()
+            _DISCOVERY_DISK_DATA["tanks"][disk_key] = [list(r) for r in out]
+            _save_discovery_disk_locked()
+    return out
+
+
+def resolve_tank_textures(
+    game_dir: str,
+    nation: str,
+    vehicle_dir: str,
+    include_chassis: bool = False,
+    include_skins_chassis: Sequence[str] = (),
+) -> List[Tuple[str, str, int, int, int, int, str, str]]:
+    """Resolve all _AM_hd.dds and _ANM_hd.dds textures for a vehicle across mounted HD pkgs."""
+    hd_pkgs = _mounted_hd_vehicle_pkgs(game_dir)
+    if not hd_pkgs:
+        return []
+    norm_game_dir = os.path.normcase(os.path.abspath(game_dir))
+    hd_stamps = _package_stamps(sorted(hd_pkgs))
+    return list(
+        _resolve_tank_textures_cached(
+            norm_game_dir,
+            hd_stamps,
+            nation,
+            vehicle_dir,
+            bool(include_chassis),
+            tuple(include_skins_chassis or ()),
+        )
+    )
 
 
 _CAMO_PRESETS = {spec[0]: spec for spec in wot_common.CAMO_SPECS}
@@ -344,6 +482,22 @@ def _camo_labels(data: bytes, labels: Dict[str, set[str]], messages: Path) -> No
 @lru_cache(maxsize=2)
 def _scan_camos(game_dir: str, _version: str,
                 packages: tuple[tuple[str, int, int], ...]) -> Dict[str, CamoTexture]:
+    use_disk = not _is_temp_dir_path(game_dir)
+    disk_key = ""
+    if use_disk:
+        disk_key = _discovery_key_hash([os.path.normcase(os.path.abspath(game_dir)), _version, packages])
+        with _DISCOVERY_CACHE_LOCK:
+            _load_discovery_disk_locked()
+            cached = _DISCOVERY_DISK_DATA["camos"].get(disk_key)
+            if isinstance(cached, dict):
+                try:
+                    return {
+                        k: CamoTexture(**{**v, "aliases": tuple(v.get("aliases", ()))})
+                        for k, v in cached.items()
+                    }
+                except (TypeError, ValueError):
+                    pass
+
     entries: Dict[str, tuple[str, str, int, int, str, int]] = {}
     labels: Dict[str, set[str]] = {}
     messages = Path(game_dir) / "res" / "text" / "lc_messages"
@@ -394,6 +548,13 @@ def _scan_camos(game_dir: str, _version: str,
         nation = _CAMO_ENTRY_RE.fullmatch(entry)["nation"]
         result[entry] = CamoTexture(entry, source, package, width, height, *target, encoding, texture_type,
                                    cache_key, aliases[0] if aliases else stem, aliases, nation, hd is not None)
+    if use_disk and result:
+        with _DISCOVERY_CACHE_LOCK:
+            _load_discovery_disk_locked()
+            _DISCOVERY_DISK_DATA["camos"][disk_key] = {
+                k: {**asdict(v), "aliases": list(v.aliases)} for k, v in result.items()
+            }
+            _save_discovery_disk_locked()
     return result
 
 
@@ -600,6 +761,10 @@ def scan_camo_catalog(game_dir: str, force: bool = False) -> Dict[str, CamoTextu
     info = detect_client_paths(game_dir)
     if force:
         _scan_camos.cache_clear()
+        _resolve_camo_specs_cached.cache_clear()
+        with _DISCOVERY_CACHE_LOCK:
+            _DISCOVERY_DISK_DATA["camos"].clear()
+            _save_discovery_disk_locked()
     return _scan_camos(info["game_dir"], info["version"], _package_stamps(info["packages"]))
 
 
@@ -639,15 +804,20 @@ def vehicle_icon(game_dir: str, vehicle: str) -> Optional[tuple[str, str]]:
 CAMO_ENCODINGS = {"DXT1", "DXT3", "DXT5", "BC7_UNORM", "BC7_UNORM_SRGB"}
 
 
-def resolve_camo_specs(game_dir: str, paths: Optional[set[str]] = None, scale: Optional[int] = None) -> list[CamoTexture]:
-    wanted = set(_CAMO_PRESETS) if paths is None else paths
-    if not wanted:
-        return []
-    catalog = scan_camo_catalog(game_dir)
-    missing = wanted - catalog.keys()
+@lru_cache(maxsize=32)
+def _resolve_camo_specs_cached(
+    _norm_game_dir: str,
+    version: str,
+    pkg_stamps: tuple[tuple[str, int, int], ...],
+    camo_paths: tuple[str, ...],
+    scale: Optional[int],
+    scan_game_dir: str,
+) -> tuple[CamoTexture, ...]:
+    catalog = _scan_camos(scan_game_dir, version, pkg_stamps)
+    missing = set(camo_paths) - catalog.keys()
     if missing:
         raise ValueError(f"Selected camouflage textures are absent from the client: {', '.join(sorted(missing))}")
-    specs = [catalog[path] for path in sorted(wanted)]
+    specs = [catalog[path] for path in camo_paths]
     unsupported = [spec.entry for spec in specs if spec.encoding not in CAMO_ENCODINGS]
     if unsupported:
         raise ValueError(f"Unsupported camouflage texture formats: {', '.join(unsupported)}")
@@ -656,22 +826,71 @@ def resolve_camo_specs(game_dir: str, paths: Optional[set[str]] = None, scale: O
         for spec in specs:
             width, height = scaled_dimensions(spec.width, spec.height, scale)
             resized.append(replace(spec, target_width=width, target_height=height))
-        return resized
-    return specs
+        return tuple(resized)
+    return tuple(specs)
+
+
+def resolve_camo_specs(game_dir: str, paths: Optional[set[str]] = None, scale: Optional[int] = None) -> list[CamoTexture]:
+    wanted = set(_CAMO_PRESETS) if paths is None else set(paths)
+    if not wanted:
+        return []
+    info = detect_client_paths(game_dir)
+    norm_game_dir = os.path.normcase(os.path.abspath(game_dir)) if game_dir else ""
+    pkg_stamps = _package_stamps(info["packages"])
+    return list(
+        _resolve_camo_specs_cached(
+            norm_game_dir,
+            info["version"],
+            pkg_stamps,
+            tuple(sorted(wanted)),
+            int(scale) if scale is not None else None,
+            info["game_dir"],
+        )
+    )
 
 
 def camo_source_signatures(specs: list[CamoTexture]) -> dict[str, str]:
     return {item.entry: f"{item.cache_key}:{item.target_width}x{item.target_height}:{item.encoding}" for item in specs}
 
 
-def camo_archive_matches(archive: str, specs: list[CamoTexture]) -> bool:
-    expected = {f"res/{entry}" for item in specs for entry in item.output_entries}
+_CAMO_ARCHIVE_LOCK = threading.Lock()
+_CAMO_ARCHIVE_CACHE: "OrderedDict[Tuple[str, int, int], Tuple[frozenset[str], Any]]" = OrderedDict()
+_CAMO_ARCHIVE_CACHE_MAX = 128
+
+
+def _camo_archive_meta(archive: str) -> Optional[Tuple[frozenset[str], Any]]:
+    try:
+        st = os.stat(archive)
+    except OSError:
+        return None
+    key = (os.path.normcase(os.path.abspath(archive)), st.st_size, st.st_mtime_ns)
+    with _CAMO_ARCHIVE_LOCK:
+        cached = _CAMO_ARCHIVE_CACHE.get(key)
+        if cached is not None:
+            _CAMO_ARCHIVE_CACHE.move_to_end(key)
+            return cached
     try:
         with zipfile.ZipFile(archive) as zf:
-            entries = {p for p in zf.namelist() if p.startswith("res/") and p.lower().endswith(".dds")}
-            return entries == expected and json.loads(zf.read("camos-source.json")) == camo_source_signatures(specs)
+            entries = frozenset(p.lower() for p in zf.namelist() if p.startswith("res/") and p.lower().endswith(".dds"))
+            source_manifest = json.loads(zf.read("camos-source.json"))
     except (OSError, zipfile.BadZipFile, KeyError, ValueError):
+        return None
+    meta = (entries, source_manifest)
+    with _CAMO_ARCHIVE_LOCK:
+        _CAMO_ARCHIVE_CACHE[key] = meta
+        _CAMO_ARCHIVE_CACHE.move_to_end(key)
+        while len(_CAMO_ARCHIVE_CACHE) > _CAMO_ARCHIVE_CACHE_MAX:
+            _CAMO_ARCHIVE_CACHE.popitem(last=False)
+    return meta
+
+
+def camo_archive_matches(archive: str, specs: list[CamoTexture]) -> bool:
+    expected = {f"res/{entry}".lower() for item in specs for entry in item.output_entries}
+    meta = _camo_archive_meta(archive)
+    if meta is None:
         return False
+    entries, source_manifest = meta
+    return entries == expected and source_manifest == camo_source_signatures(specs)
 
 
 def default_config(game_dir: Optional[str] = None) -> Dict[str, Any]:

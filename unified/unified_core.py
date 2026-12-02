@@ -387,13 +387,45 @@ def _core_config_signature(game_dir: str, config: Dict[str, Any]) -> str:
     return hashlib.sha256(json.dumps(payload, sort_keys=True).encode("utf-8")).hexdigest()[:16]
 
 
-def core_archive_matches(path: str, game_dir: str, config: Dict[str, Any]) -> bool:
-    tag = f"[core-sig:{_core_config_signature(game_dir, config)}]"
+_WOTMOD_META_LOCK = threading.Lock()
+_WOTMOD_META_CACHE: "OrderedDict[tuple[str, int, int], tuple[str, frozenset[str]]]" = OrderedDict()
+_WOTMOD_META_CACHE_MAX = 256
+
+
+def _wotmod_metadata(path: str) -> Optional[tuple[str, frozenset[str]]]:
+    try:
+        st = os.stat(path)
+    except OSError:
+        return None
+    key = (os.path.normcase(os.path.abspath(path)), st.st_size, st.st_mtime_ns)
+    with _WOTMOD_META_LOCK:
+        cached = _WOTMOD_META_CACHE.get(key)
+        if cached is not None:
+            _WOTMOD_META_CACHE.move_to_end(key)
+            return cached
     try:
         with zipfile.ZipFile(path, "r") as zf:
-            return tag in zf.read("meta.xml").decode("utf-8", errors="ignore")
-    except (OSError, KeyError, zipfile.BadZipFile):
+            try:
+                meta_xml = zf.read("meta.xml").decode("utf-8", errors="ignore")
+            except KeyError:
+                meta_xml = ""
+            dds_entries = frozenset(n.lower() for n in zf.namelist() if n.lower().endswith(".dds"))
+    except (OSError, zipfile.BadZipFile):
+        return None
+    val = (meta_xml, dds_entries)
+    with _WOTMOD_META_LOCK:
+        _WOTMOD_META_CACHE[key] = val
+        _WOTMOD_META_CACHE.move_to_end(key)
+        while len(_WOTMOD_META_CACHE) > _WOTMOD_META_CACHE_MAX:
+            _WOTMOD_META_CACHE.popitem(last=False)
+    return val
+
+
+def core_archive_matches(path: str, game_dir: str, config: Dict[str, Any]) -> bool:
+    meta = _wotmod_metadata(path)
+    if meta is None:
         return False
+    return f"[core-sig:{_core_config_signature(game_dir, config)}]" in meta[0]
 
 
 def _any_native_enabled(shadows: Dict[str, Any]) -> bool:
@@ -441,20 +473,16 @@ def resolve_albedo_tank_specs(config: Dict[str, Any], game_dir: str,
 
 
 def tank_archive_is_albedo_only(path: str) -> bool:
-    try:
-        with zipfile.ZipFile(path) as archive:
-            textures = [name.lower() for name in archive.namelist() if name.lower().endswith(".dds")]
-        return bool(textures) and all(name.endswith(("_am.dds", "_am_hd.dds")) for name in textures)
-    except (OSError, zipfile.BadZipFile):
+    meta = _wotmod_metadata(path)
+    if meta is None:
         return False
+    textures = meta[1]
+    return bool(textures) and all(name.endswith(("_am.dds", "_am_hd.dds")) for name in textures)
 
 
 def archive_has_mip_badges(path: str) -> bool:
-    try:
-        with zipfile.ZipFile(path, "r") as zf:
-            return "[MIP badges]" in zf.read("meta.xml").decode("utf-8", errors="ignore")
-    except (OSError, KeyError, zipfile.BadZipFile):
-        return False
+    meta = _wotmod_metadata(path)
+    return meta is not None and "[MIP badges]" in meta[0]
 
 
 def tank_archive_matches(path: str, spec: Dict[str, Any], want_badges: bool) -> bool:
@@ -467,22 +495,16 @@ def tank_archive_matches(path: str, spec: Dict[str, Any], want_badges: bool) -> 
         expected.add(f"res/vehicles/{nation}/{vdir}/{rel_base}.dds".lower())
     if not expected:
         return False
-    try:
-        with zipfile.ZipFile(path, "r") as zf:
-            meta_xml = zf.read("meta.xml").decode("utf-8", errors="ignore")
-            actual = {n.lower() for n in zf.namelist() if n.lower().endswith(".dds")}
-        return actual == expected and (("[MIP badges]" in meta_xml) == want_badges)
-    except (OSError, KeyError, zipfile.BadZipFile):
+    meta = _wotmod_metadata(path)
+    if meta is None or not meta[0]:
         return False
+    meta_xml, actual = meta
+    return actual == expected and (("[MIP badges]" in meta_xml) == want_badges)
 
 
 def _is_wotgim_tank_archive(path: str) -> bool:
-    try:
-        with zipfile.ZipFile(path, "r") as zf:
-            meta_xml = zf.read("meta.xml").decode("utf-8", errors="ignore")
-        return "<id>local.tank4k." in meta_xml
-    except (OSError, KeyError, zipfile.BadZipFile):
-        return False
+    meta = _wotmod_metadata(path)
+    return meta is not None and "<id>local.tank4k." in meta[0]
 
 
 def _orphan_tank_archives(mods_dir: str, enabled_names: set[str]) -> List[str]:
@@ -571,6 +593,65 @@ def _map_hash(path: str) -> str:
 _MAP_VALIDATE_LOCK = threading.Lock()
 _MAP_VALIDATE_CACHE: "OrderedDict[tuple[Any, ...], tuple[bool, str]]" = OrderedDict()
 _MAP_VALIDATE_CACHE_MAX = 128
+_MAP_VALIDATE_DISK_FILE = os.path.join(REPO_ROOT, "MOD", ".map_validate_cache.json")
+_MAP_VALIDATE_DISK_LOADED = False
+_MAP_VALIDATE_DISK_ENTRIES: "OrderedDict[str, tuple[bool, str]]" = OrderedDict()
+
+
+def _is_temp_path(path: str) -> bool:
+    if not path:
+        return True
+    try:
+        norm = os.path.normcase(os.path.abspath(path))
+        tmp = os.path.normcase(os.path.abspath(tempfile.gettempdir()))
+        return norm == tmp or norm.startswith(tmp + os.sep)
+    except Exception:
+        return False
+
+
+def _load_map_validate_disk_locked() -> None:
+    global _MAP_VALIDATE_DISK_LOADED
+    if _MAP_VALIDATE_DISK_LOADED:
+        return
+    _MAP_VALIDATE_DISK_LOADED = True
+    if not os.path.isfile(_MAP_VALIDATE_DISK_FILE):
+        return
+    try:
+        with open(_MAP_VALIDATE_DISK_FILE, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        if isinstance(data, dict) and data.get("version") == 1 and isinstance(data.get("entries"), dict):
+            for k, v in list(data["entries"].items())[-_MAP_VALIDATE_CACHE_MAX:]:
+                if isinstance(k, str) and isinstance(v, list) and len(v) == 2:
+                    _MAP_VALIDATE_DISK_ENTRIES[k] = (bool(v[0]), str(v[1]))
+    except Exception:
+        pass
+
+
+def _save_map_validate_disk_locked() -> None:
+    try:
+        parent = os.path.dirname(os.path.abspath(_MAP_VALIDATE_DISK_FILE))
+        if not os.path.isdir(parent):
+            return
+        payload = {
+            "version": 1,
+            "entries": {
+                k: [v[0], v[1]]
+                for k, v in list(_MAP_VALIDATE_DISK_ENTRIES.items())[-_MAP_VALIDATE_CACHE_MAX:]
+            },
+        }
+        fd, tmp_path = tempfile.mkstemp(prefix=".map_val_", suffix=".tmp", dir=parent)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                json.dump(payload, f, separators=(",", ":"))
+            os.replace(tmp_path, _MAP_VALIDATE_DISK_FILE)
+        finally:
+            if os.path.exists(tmp_path):
+                try:
+                    os.unlink(tmp_path)
+                except OSError:
+                    pass
+    except Exception:
+        pass
 
 
 def _packages_signature(game_dir: str) -> tuple[tuple[str, int, int], ...]:
@@ -598,25 +679,48 @@ def _validate_map_build_cached(
         st = os.stat(archive_path)
     except OSError:
         return validate_map_build(game_dir, map_spec, archive_path, verify_members=False)
+    pkg_sig = _packages_signature(game_dir) if package_stamp is None else package_stamp
     key = (
         os.path.normcase(os.path.abspath(archive_path)),
         st.st_size,
         st.st_mtime_ns,
         os.path.normcase(os.path.abspath(game_dir)),
         map_spec["map_id"],
-        _packages_signature(game_dir) if package_stamp is None else package_stamp,
+        pkg_sig,
     )
+    use_disk = not _is_temp_path(game_dir)
+    disk_key = ""
     with _MAP_VALIDATE_LOCK:
         cached = _MAP_VALIDATE_CACHE.get(key)
         if cached is not None:
             _MAP_VALIDATE_CACHE.move_to_end(key)
             return cached
+        if use_disk:
+            _load_map_validate_disk_locked()
+            disk_key = hashlib.sha256(
+                json.dumps([key[0], key[1], key[2], key[3], key[4], pkg_sig], separators=(",", ":")).encode("utf-8")
+            ).hexdigest()
+            disk_cached = _MAP_VALIDATE_DISK_ENTRIES.get(disk_key)
+            if disk_cached is not None:
+                _MAP_VALIDATE_DISK_ENTRIES.move_to_end(disk_key)
+                _MAP_VALIDATE_CACHE[key] = disk_cached
+                _MAP_VALIDATE_CACHE.move_to_end(key)
+                while len(_MAP_VALIDATE_CACHE) > _MAP_VALIDATE_CACHE_MAX:
+                    _MAP_VALIDATE_CACHE.popitem(last=False)
+                return disk_cached
     res = validate_map_build(game_dir, map_spec, archive_path, verify_members=False)
     with _MAP_VALIDATE_LOCK:
         _MAP_VALIDATE_CACHE[key] = res
         _MAP_VALIDATE_CACHE.move_to_end(key)
         while len(_MAP_VALIDATE_CACHE) > _MAP_VALIDATE_CACHE_MAX:
             _MAP_VALIDATE_CACHE.popitem(last=False)
+        if use_disk:
+            _load_map_validate_disk_locked()
+            _MAP_VALIDATE_DISK_ENTRIES[disk_key] = res
+            _MAP_VALIDATE_DISK_ENTRIES.move_to_end(disk_key)
+            while len(_MAP_VALIDATE_DISK_ENTRIES) > _MAP_VALIDATE_CACHE_MAX:
+                _MAP_VALIDATE_DISK_ENTRIES.popitem(last=False)
+            _save_map_validate_disk_locked()
     return res
 
 
@@ -725,11 +829,16 @@ def _is_wotgim_map_zip(archive: zipfile.ZipFile) -> bool:
 
 
 def is_wotgim_map_archive(path: str) -> bool:
-    try:
-        with zipfile.ZipFile(path, "r") as archive:
-            return _is_wotgim_map_zip(archive)
-    except (OSError, zipfile.BadZipFile):
+    meta = _wotmod_metadata(path)
+    if meta is None:
         return False
+    meta_xml = meta[0]
+    return (
+        "<id>local.wotgim.map." in meta_xml
+        or "<id>local.wotgim.maps</id>" in meta_xml
+        or "WOT G.I.M Map build" in meta_xml
+        or "WOT G.I.M Karelia build" in meta_xml
+    )
 
 
 def _legacy_map_archives_in_mods(mods_dir: str, extra_names: Optional[set[str]] = None) -> List[str]:
@@ -911,6 +1020,51 @@ def _deploy_merged_maps(
     _remove_files(mods_dir, legacy_to_remove)
 
 
+_MAP_MANIFEST_LOCK = threading.Lock()
+_MAP_MANIFEST_CACHE: "OrderedDict[tuple[str, int, int], dict]" = OrderedDict()
+_MAP_MANIFEST_CACHE_MAX = 128
+
+_MOD_ENTRIES_LOCK = threading.Lock()
+_MOD_ENTRIES_CACHE: "OrderedDict[tuple[str, int, int], tuple[frozenset[str], bool]]" = OrderedDict()
+_MOD_ENTRIES_CACHE_MAX = 256
+
+
+def _read_map_manifest_cached(archive_path: str, size: int, mtime_ns: int) -> dict:
+    key = (os.path.normcase(os.path.abspath(archive_path)), size, mtime_ns)
+    with _MAP_MANIFEST_LOCK:
+        cached = _MAP_MANIFEST_CACHE.get(key)
+        if cached is not None:
+            _MAP_MANIFEST_CACHE.move_to_end(key)
+            return cached
+    manifest = read_map_manifest(archive_path)
+    with _MAP_MANIFEST_LOCK:
+        _MAP_MANIFEST_CACHE[key] = manifest
+        _MAP_MANIFEST_CACHE.move_to_end(key)
+        while len(_MAP_MANIFEST_CACHE) > _MAP_MANIFEST_CACHE_MAX:
+            _MAP_MANIFEST_CACHE.popitem(last=False)
+    return manifest
+
+
+def _mod_archive_entries_and_map_flag(path: str) -> tuple[frozenset[str], bool]:
+    st = os.stat(path)
+    key = (os.path.normcase(os.path.abspath(path)), st.st_size, st.st_mtime_ns)
+    with _MOD_ENTRIES_LOCK:
+        cached = _MOD_ENTRIES_CACHE.get(key)
+        if cached is not None:
+            _MOD_ENTRIES_CACHE.move_to_end(key)
+            return cached
+    with zipfile.ZipFile(path) as archive:
+        entries = frozenset(item.lower() for item in archive.namelist())
+        legacy = _is_wotgim_map_zip(archive)
+    val = (entries, legacy)
+    with _MOD_ENTRIES_LOCK:
+        _MOD_ENTRIES_CACHE[key] = val
+        _MOD_ENTRIES_CACHE.move_to_end(key)
+        while len(_MOD_ENTRIES_CACHE) > _MOD_ENTRIES_CACHE_MAX:
+            _MOD_ENTRIES_CACHE.popitem(last=False)
+    return val
+
+
 class _MapStatusInspection:
     """Share filesystem observations across the maps in one status response."""
 
@@ -936,9 +1090,8 @@ class _MapStatusInspection:
     def collisions(self) -> Dict[str, tuple[bool, Optional[str], Optional[OSError | zipfile.BadZipFile]]]:
         destination = self.destination[0]
         mods_dir = os.path.dirname(destination)
-        with zipfile.ZipFile(destination) as archive:
-            resources = {name.lower() for name in archive.namelist()
-                         if name.lower().startswith("res/") and not name.endswith("/")}
+        dest_entries, _ = _mod_archive_entries_and_map_flag(destination)
+        resources = {name for name in dest_entries if name.startswith("res/") and not name.endswith("/")}
         known_legacy = {n.lower() for names in LEGACY_MAP_WOTMODS.values() for n in names}
         result = {}
         for name in os.listdir(mods_dir):
@@ -946,12 +1099,8 @@ class _MapStatusInspection:
             if not low.endswith(".wotmod") or low == MAPS_ALBEDO_WOTMOD.lower() or low in known_legacy:
                 continue
             try:
-                with zipfile.ZipFile(os.path.join(mods_dir, name)) as archive:
-                    overlap = resources.intersection(item.lower() for item in archive.namelist())
-                    try:
-                        legacy = _is_wotgim_map_zip(archive)
-                    except (OSError, zipfile.BadZipFile):
-                        legacy = False
+                entries, legacy = _mod_archive_entries_and_map_flag(os.path.join(mods_dir, name))
+                overlap = resources.intersection(entries)
                 result[name] = legacy, min(overlap) if overlap else None, None
             except (OSError, zipfile.BadZipFile) as err:
                 result[name] = False, None, err
@@ -975,8 +1124,11 @@ def map_package_status(
     inspection = _inspection if _inspection is not None else _MapStatusInspection(game_dir, out_dir)
     map_name = map_spec["name"]
     local = os.path.join(out_dir, map_spec["wotmod"])
+    mtime_ns = 0
     try:
-        size = os.path.getsize(local) if os.path.isfile(local) else None
+        st = os.stat(local)
+        size = st.st_size if os.path.isfile(local) else None
+        mtime_ns = st.st_mtime_ns
     except OSError:
         size = None
     local_exists = size is not None
@@ -988,7 +1140,7 @@ def map_package_status(
     built, marked, rebuild = False, False, bool(selection)
     if local_exists:
         try:
-            manifest = read_map_manifest(local)
+            manifest = _read_map_manifest_cached(local, size, mtime_ns)
             marked = manifest.get("marked") is True
             rebuild = (not local_ok or set(manifest["sources"]) != selection
                        or manifest["scale"] != map_spec.get("scale", 2)

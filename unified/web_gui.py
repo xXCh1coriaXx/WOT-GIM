@@ -7,6 +7,7 @@ Serves unified/gui_static/ and exposes REST + SSE endpoints on 127.0.0.1.
 
 import argparse
 import copy
+import gzip
 import hashlib
 import secrets
 import time
@@ -21,10 +22,19 @@ import threading
 import tempfile
 import webbrowser
 import zipfile
+from collections import OrderedDict
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 from urllib.parse import parse_qs, urlparse
+
+try:
+    import brotli as _BROTLI_MOD  # type: ignore[import-not-found]
+except ImportError:
+    try:
+        import brotlicffi as _BROTLI_MOD  # type: ignore[import-not-found]
+    except ImportError:
+        _BROTLI_MOD = None
 
 from PIL import Image
 
@@ -148,6 +158,79 @@ MIME_TYPES = {
     ".svg": "image/svg+xml",
     ".ico": "image/x-icon",
 }
+
+_COMPRESSIBLE_MIME_TYPES = frozenset({
+    "application/json",
+    "text/html",
+    "text/css",
+    "application/javascript",
+    "application/x-javascript",
+    "text/javascript",
+    "image/svg+xml",
+})
+_COMPRESS_MIN_BYTES = 1024
+_STATIC_ASSET_CACHE_LOCK = threading.Lock()
+_STATIC_ASSET_CACHE: OrderedDict[tuple[str, int, int, str], tuple[bytes, str]] = OrderedDict()
+_STATIC_ASSET_CACHE_MAX = 64
+
+
+def _negotiate_encoding(accept_encoding: str) -> str:
+    """Select best supported Content-Encoding ('br', 'gzip', or '') honoring q-values."""
+    if not accept_encoding:
+        return ""
+    weights: Dict[str, float] = {}
+    for raw_item in accept_encoding.split(","):
+        item = raw_item.strip()
+        if not item:
+            continue
+        parts = [p.strip() for p in item.split(";")]
+        name = parts[0].lower()
+        q = 1.0
+        for param in parts[1:]:
+            if param.lower().startswith("q="):
+                try:
+                    q = float(param[2:].strip())
+                except ValueError:
+                    q = 0.0
+        weights[name] = max(0.0, min(1.0, q))
+
+    wildcard_q = weights.get("*", 0.0)
+    br_q = weights.get("br", wildcard_q) if _BROTLI_MOD is not None else 0.0
+    gzip_q = weights.get("gzip", wildcard_q)
+    if br_q > 0.0 and br_q >= gzip_q:
+        return "br"
+    if gzip_q > 0.0:
+        return "gzip"
+    return ""
+
+
+def _compress_bytes(data: bytes, encoding: str) -> bytes:
+    if encoding == "br" and _BROTLI_MOD is not None:
+        return _BROTLI_MOD.compress(data, quality=4)
+    if encoding == "gzip":
+        return gzip.compress(data, compresslevel=6)
+    return data
+
+
+def _get_cached_static_asset(full: Path, content_type: str, accept_encoding: str) -> tuple[bytes, str, Optional[str]]:
+    st = full.stat()
+    base_mime = content_type.split(";", 1)[0].strip().lower()
+    enc = _negotiate_encoding(accept_encoding) if (base_mime in _COMPRESSIBLE_MIME_TYPES and st.st_size >= _COMPRESS_MIN_BYTES) else ""
+    etag = f'W/"{st.st_size:x}-{st.st_mtime_ns:x}-{enc or "id"}"'
+    key = (str(full), st.st_size, st.st_mtime_ns, enc)
+    with _STATIC_ASSET_CACHE_LOCK:
+        cached = _STATIC_ASSET_CACHE.get(key)
+        if cached is not None:
+            _STATIC_ASSET_CACHE.move_to_end(key)
+            return cached[0], cached[1], (enc or None)
+    raw = full.read_bytes()
+    payload = _compress_bytes(raw, enc) if enc else raw
+    with _STATIC_ASSET_CACHE_LOCK:
+        _STATIC_ASSET_CACHE[key] = (payload, etag)
+        _STATIC_ASSET_CACHE.move_to_end(key)
+        while len(_STATIC_ASSET_CACHE) > _STATIC_ASSET_CACHE_MAX:
+            _STATIC_ASSET_CACHE.popitem(last=False)
+    return payload, etag, (enc or None)
 
 
 class _SSELogStream:
@@ -661,6 +744,257 @@ def _config_revision(config: Dict[str, Any]) -> str:
     return hashlib.sha256(json.dumps(config, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
+def _make_build_runtime(
+    cfg: Dict[str, Any],
+    deployment: ClientDeploymentTarget,
+    job_mgr: JobManager,
+    explicit_mark: Any = None,
+) -> Dict[str, Any]:
+    """Create shared runtime/build callables for /api/actions/apply-core, /build, and tray actions."""
+    def _load_runtime_cfg() -> Dict[str, Any]:
+        deployment.require_current()
+        fresh_cfg = copy.deepcopy(cfg)
+        gdir = deployment.game_dir
+        compute_mode = str(fresh_cfg.get("compute_mode", "auto"))
+        use_npu = bool(fresh_cfg.get("use_npu", True))
+        return {
+            "cfg": fresh_cfg,
+            "game_dir": gdir,
+            "mods_dir": deployment.mods_dir,
+            "am_model": fresh_cfg.get("am_model", "ultrasharp-4x"),
+            "gpu_id": int(fresh_cfg.get("gpu_id", 0)),
+            "e_cores_only": bool(fresh_cfg.get("e_cores_only", True)),
+            "use_npu": use_npu,
+            "compute_mode": compute_mode,
+            "map_compute_mode": effective_compute_mode(compute_mode, use_npu),
+            "tank_badge_map": {
+                t.get("key"): bool(t.get("mark_badges", False))
+                for t in fresh_cfg.get("tanks", [])
+                if t.get("key")
+            },
+            "camo_mark": bool(explicit_mark) if explicit_mark is not None else bool(fresh_cfg.get("camo_mark_badges", False)),
+        }
+
+    def _balanced_cpu_workers(parallel_targets: int) -> int:
+        if parallel_targets <= 1:
+            return 0
+        recommended = hw_compute.detect_cpu_topology()["recommended_workers"]
+        return max(2, recommended // min(job_mgr.max_parallel, parallel_targets))
+
+    def _build_single_tank(t_key: str, progress_cb, cancel_event, cpu_workers: int = 0):
+        rt = _load_runtime_cfg()
+        all_specs = resolve_albedo_tank_specs(rt["cfg"], rt["game_dir"], include_disabled=True)
+        if t_key not in all_specs:
+            raise ValueError(f"Unknown build target: {t_key}")
+        spec = all_specs[t_key]
+        tank_mark = bool(explicit_mark) if explicit_mark is not None else rt["tank_badge_map"].get(t_key, False)
+        t_out = build_texture_wotmod(
+            tank_key=t_key, game_dir=rt["game_dir"], out_dir=DEFAULT_OUT_DIR,
+            use_ai=True, mark_badges=tank_mark, rebuild_cache=False,
+            am_model=rt["am_model"], gpu_id=rt["gpu_id"],
+            tank_spec=spec, progress_cb=progress_cb, cancel_event=cancel_event,
+            e_cores_only=rt["e_cores_only"], use_npu=rt["use_npu"], compute_mode=rt["compute_mode"],
+            cpu_workers=cpu_workers,
+        )
+        if rt["mods_dir"] and os.path.isdir(rt["mods_dir"]):
+            deployment.require_current(game_closed=True)
+            _sync_wotmod(t_out, spec["wotmod"], DEFAULT_OUT_DIR, False, rt["mods_dir"])
+
+    def _build_core(progress_cb, _cancel_event):
+        rt = _load_runtime_cfg()
+        res = build_unified_core_wotmod(rt["game_dir"], rt["cfg"], out_dir=DEFAULT_OUT_DIR, progress_cb=progress_cb)
+        if rt["mods_dir"] and os.path.isdir(rt["mods_dir"]):
+            deployment.require_current(game_closed=True)
+            _sync_wotmod(res["path"], CORE_WOTMOD, DEFAULT_OUT_DIR, False, rt["mods_dir"])
+
+    def _build_camos(progress_cb, cancel_event, cpu_workers: int = 0):
+        rt = _load_runtime_cfg()
+        fresh_camo_paths = selected_camo_paths(rt["cfg"])
+        fresh_camo_specs = resolve_camo_specs(
+            rt["game_dir"], fresh_camo_paths, upscale_scale(rt["cfg"], "camo_scale", 4)
+        )
+        if not fresh_camo_specs:
+            raise ValueError("Select at least one camouflage texture first")
+        c_out = build_camos_wotmod(
+            game_dir=rt["game_dir"], out_dir=DEFAULT_OUT_DIR,
+            use_ai=True, rebuild_cache=False, am_model=rt["am_model"], gpu_id=rt["gpu_id"],
+            progress_cb=progress_cb, cancel_event=cancel_event,
+            e_cores_only=rt["e_cores_only"], use_npu=rt["use_npu"], compute_mode=rt["compute_mode"],
+            camo_specs=fresh_camo_specs, mark_badges=rt["camo_mark"],
+            cpu_workers=cpu_workers,
+        )
+        if rt["mods_dir"] and os.path.isdir(rt["mods_dir"]):
+            deployment.require_current(game_closed=True)
+            _sync_wotmod(c_out, CAMOS_WOTMOD, DEFAULT_OUT_DIR, False, rt["mods_dir"])
+
+    def _build_map_target(m_key: str, progress_cb, cancel_event, cpu_workers: int = 0):
+        rt = _load_runtime_cfg()
+        fresh_map_cfg = find_map_config(rt["cfg"], m_key)
+        if fresh_map_cfg is None:
+            raise ValueError(f"Unknown map: {m_key}")
+        fresh_map_scale = fresh_map_cfg["scale"]
+        fresh_map_specs = _map_specs(
+            rt["game_dir"], fresh_map_cfg, set(fresh_map_cfg.get("textures", [])), fresh_map_scale
+        )
+        if not fresh_map_specs:
+            raise ValueError(f"Select at least one {fresh_map_cfg['name']} texture first")
+        fresh_map_mark = (
+            bool(explicit_mark)
+            if explicit_mark is not None
+            else bool(fresh_map_cfg.get("mark_badges", False))
+        )
+        build_map_selection(
+            rt["game_dir"], fresh_map_cfg, fresh_map_specs, fresh_map_scale, progress_cb, cancel_event,
+            output_path=_map_archive(fresh_map_cfg), mark_badges=fresh_map_mark,
+            compute_mode=rt["map_compute_mode"], e_cores_only=rt["e_cores_only"], model=rt["am_model"],
+            cpu_workers=cpu_workers,
+        )
+
+    return {
+        "load_runtime_cfg": _load_runtime_cfg,
+        "balanced_cpu_workers": _balanced_cpu_workers,
+        "build_single_tank": _build_single_tank,
+        "build_core": _build_core,
+        "build_camos": _build_camos,
+        "build_map_target": _build_map_target,
+    }
+
+
+def _dispatch_apply_sync(
+    config_path: str,
+    job_mgr: JobManager,
+    *,
+    apply_native_raw: Any = None,
+) -> tuple[int, Dict[str, Any]]:
+    with CONFIG_IO_LOCK:
+        cfg = ensure_unified_config(config_path)
+    deployment = ClientDeploymentTarget.capture(cfg["game_dir"])
+    shadows_cfg = {**DEFAULT_SHADOWS_CONFIG, **(cfg.get("shadows") or {})}
+    native_st = _inspect_native_shadow(cfg["game_dir"], shadows_cfg)
+    plan = plan_sync(cfg["game_dir"], DEFAULT_OUT_DIR, cfg, native_status=native_st)
+    if not plan["valid"]:
+        return 400, {"error": f"Invalid World of Tanks client directory: {cfg['game_dir']}"}
+
+    if apply_native_raw is None:
+        do_native = bool(plan["native_apply"])
+    elif bool(apply_native_raw):
+        if _any_native_enabled(shadows_cfg) and native_st.get("blocked_reason"):
+            return 400, {"error": native_st["blocked_reason"]}
+        do_native = bool(_any_native_enabled(shadows_cfg) and native_st.get("needs_apply", True))
+    else:
+        do_native = False
+
+    if plan["total_actions"] == 0 and not do_native:
+        return 200, {"ok": True, "already_synced": True, "message": "Everything is already up to date"}
+
+    ops = _make_build_runtime(cfg, deployment, job_mgr)
+    _load_runtime_cfg = ops["load_runtime_cfg"]
+    _balanced_cpu_workers = ops["balanced_cpu_workers"]
+    _build_single_tank = ops["build_single_tank"]
+    _build_core = ops["build_core"]
+    _build_camos = ops["build_camos"]
+    _build_map_target = ops["build_map_target"]
+
+    subjobs: List[Any] = []
+    if plan["superseded_remove"] or plan["tanks_remove"] or plan["camos_remove"]:
+        def _run_cleanup(_pcb, _ce, snap_plan=plan):
+            rt = _load_runtime_cfg()
+            deployment.require_current(game_closed=True)
+            cleanup_sync_packages(rt["mods_dir"], DEFAULT_OUT_DIR, snap_plan)
+        subjobs.append(("Cleanup", "cleanup", _run_cleanup, {"exclusive": True}))
+
+    if do_native:
+        def _run_native(_pcb, _ce):
+            rt = _load_runtime_cfg()
+            deployment.require_current(game_closed=True)
+            for line in apply_native_profile(rt["game_dir"], rt["cfg"], DEFAULT_OUT_DIR):
+                print(f"[NATIVE] {line}")
+        subjobs.append(("Native EXE & Proxy", "native", _run_native, {"exclusive": True}))
+
+    if plan["core_build"]:
+        subjobs.append(("Unified Core", "core", _build_core))
+    elif plan["core_sync"]:
+        def _sync_core(_pcb, _ce):
+            rt = _load_runtime_cfg()
+            if rt["mods_dir"] and os.path.isdir(rt["mods_dir"]):
+                deployment.require_current(game_closed=True)
+                _atomic_copy(os.path.join(DEFAULT_OUT_DIR, CORE_WOTMOD), os.path.join(rt["mods_dir"], CORE_WOTMOD))
+        subjobs.append(("Sync Unified Core", "core", _sync_core))
+
+    parallel_targets = (
+        len(plan["tanks_build"])
+        + (1 if plan["camos_build"] else 0)
+        + len(plan["maps_build"])
+    )
+    balanced_workers = _balanced_cpu_workers(parallel_targets)
+
+    all_specs = resolve_albedo_tank_specs(cfg, cfg["game_dir"])
+    for t_key in plan["tanks_build"]:
+        t_label = all_specs[t_key].get("display_name") or t_key
+        subjobs.append((t_label, t_key, lambda pcb, ce, k=t_key, cw=balanced_workers: _build_single_tank(k, pcb, ce, cpu_workers=cw)))
+    for t_key in plan["tanks_sync"]:
+        spec = all_specs[t_key]
+        t_label = f"Sync {spec.get('display_name') or t_key}"
+
+        def _sync_tank(_pcb, _ce, name=spec["wotmod"]):
+            deployment.require_current(game_closed=True)
+            _atomic_copy(os.path.join(DEFAULT_OUT_DIR, name), os.path.join(deployment.mods_dir, name))
+
+        subjobs.append((t_label, t_key, _sync_tank))
+
+    if plan["camos_build"]:
+        subjobs.append(("4K Camouflages", "camos", lambda pcb, ce, cw=balanced_workers: _build_camos(pcb, ce, cpu_workers=cw)))
+    elif plan["camos_sync"]:
+        def _sync_camos(_pcb, _ce):
+            rt = _load_runtime_cfg()
+            if rt["mods_dir"] and os.path.isdir(rt["mods_dir"]):
+                deployment.require_current(game_closed=True)
+                _atomic_copy(os.path.join(DEFAULT_OUT_DIR, CAMOS_WOTMOD), os.path.join(rt["mods_dir"], CAMOS_WOTMOD))
+        subjobs.append(("Sync 4K Camouflages", "camos", _sync_camos))
+
+    map_by_key = {m["key"]: m for m in get_configured_maps(cfg)}
+    for m_key in plan["maps_build"]:
+        m_name = map_by_key[m_key]["name"]
+        subjobs.append((f"{m_name} Albedo", f"map:{m_key}", lambda pcb, ce, k=m_key, cw=balanced_workers: _build_map_target(k, pcb, ce, cpu_workers=cw)))
+
+    if plan["maps_deploy"] or plan["maps_build"]:
+        def _deploy_maps(_pcb, _ce):
+            rt = _load_runtime_cfg()
+            deployment.require_current(game_closed=True)
+            deploy_configured_maps(rt["game_dir"], DEFAULT_OUT_DIR, rt["cfg"])
+        subjobs.append(("Install Maps", "maps_deploy", _deploy_maps,
+                        {"depends_on": [f"map:{key}" for key in plan["maps_build"]]}))
+
+    label = "Apply Core & Native" if apply_native_raw is True else "Apply & Sync"
+    if not job_mgr.start(label, subjobs=subjobs, queueable=True, lock_key=cfg["game_dir"]):
+        return 409, {"error": "Another job is already running"}
+    return 202, {"ok": True, "started": "apply-core", "subjobs": len(subjobs)}
+
+
+def start_apply_sync_job(config_path: str, job_mgr: JobManager) -> tuple[bool, str]:
+    """In-process helper to trigger Apply & Sync (shared by HTTP API and tray menu)."""
+    status, body = _dispatch_apply_sync(config_path, job_mgr, apply_native_raw=None)
+    if status == 202:
+        return True, f"Apply & Sync started ({body.get('subjobs', 0)} tasks)"
+    if status == 200:
+        return True, str(body.get("message", "Everything is already up to date"))
+    return False, str(body.get("error", "Apply & Sync failed"))
+
+
+def start_verify_job(config_path: str, job_mgr: JobManager) -> tuple[bool, str]:
+    """In-process helper to trigger Unified Verification (shared by HTTP API and tray menu)."""
+    cfg = ensure_unified_config(config_path)
+
+    def _run(progress_cb, _cancel_event):
+        return run_unified_verification(
+            repo_dir=REPO_ROOT, game_dir=cfg["game_dir"], config=cfg, progress_cb=progress_cb,
+        )
+
+    if not job_mgr.start("Verify Unified", _run):
+        return False, "Another job is already running"
+    return True, "Verification started"
+
+
 def make_handler(config_path: str, job_mgr: JobManager):
     session_token = secrets.token_urlsafe(32)
     full_preview_slots = threading.BoundedSemaphore(2)
@@ -686,11 +1020,29 @@ def make_handler(config_path: str, job_mgr: JobManager):
             content_type: str,
             data: bytes,
             cache_control: Optional[str] = None,
+            *,
+            etag: Optional[str] = None,
+            precompressed_encoding: Optional[str] = None,
         ) -> None:
+            base_mime = content_type.split(";", 1)[0].strip().lower()
+            is_compressible = base_mime in _COMPRESSIBLE_MIME_TYPES
+            payload = data
+            content_encoding: Optional[str] = precompressed_encoding
+            if content_encoding is None and is_compressible and len(data) >= _COMPRESS_MIN_BYTES:
+                enc = _negotiate_encoding(self.headers.get("Accept-Encoding", ""))
+                if enc:
+                    payload = _compress_bytes(data, enc)
+                    content_encoding = enc
             try:
                 self.send_response(code)
                 self.send_header("Content-Type", content_type)
-                self.send_header("Content-Length", str(len(data)))
+                self.send_header("Content-Length", str(len(payload)))
+                if content_encoding:
+                    self.send_header("Content-Encoding", content_encoding)
+                if is_compressible or precompressed_encoding is not None:
+                    self.send_header("Vary", "Accept-Encoding")
+                if etag is not None:
+                    self.send_header("ETag", etag)
                 if self.close_connection:
                     self.send_header("Connection", "close")
                 if cache_control is not None:
@@ -698,7 +1050,7 @@ def make_handler(config_path: str, job_mgr: JobManager):
                 elif content_type in ("image/png", "application/json; charset=utf-8"):
                     self.send_header("Cache-Control", "no-store")
                 self.end_headers()
-                self.wfile.write(data)
+                self.wfile.write(payload)
             except ConnectionError:
                 self.close_connection = True
 
@@ -745,7 +1097,30 @@ def make_handler(config_path: str, job_mgr: JobManager):
                 self._send_json(404, {"error": "Not found"})
                 return
             ext = full.suffix.lower()
-            self._send_bytes(200, MIME_TYPES.get(ext, "application/octet-stream"), full.read_bytes())
+            content_type = MIME_TYPES.get(ext, "application/octet-stream")
+            payload, etag, enc = _get_cached_static_asset(
+                full, content_type, self.headers.get("Accept-Encoding", ""),
+            )
+            inm = self.headers.get("If-None-Match", "")
+            if inm:
+                tokens = [t.strip() for t in inm.split(",") if t.strip()]
+                if "*" in tokens or etag in tokens:
+                    try:
+                        self.send_response(304)
+                        self.send_header("ETag", etag)
+                        self.send_header("Cache-Control", "no-cache")
+                        if content_type.split(";", 1)[0].strip().lower() in _COMPRESSIBLE_MIME_TYPES:
+                            self.send_header("Vary", "Accept-Encoding")
+                        if self.close_connection:
+                            self.send_header("Connection", "close")
+                        self.end_headers()
+                    except ConnectionError:
+                        self.close_connection = True
+                    return
+            self._send_bytes(
+                200, content_type, payload,
+                cache_control="no-cache", etag=etag, precompressed_encoding=enc,
+            )
 
         def do_GET(self) -> None:
             host = self.headers.get("Host", "").lower()
@@ -1339,212 +1714,15 @@ def make_handler(config_path: str, job_mgr: JobManager):
                 self._send_json(202, {"ok": True, "started": label})
                 return
 
-            if path in ("/api/actions/apply-core", "/api/actions/build"):
-                explicit_mark = payload.get("mark") if path == "/api/actions/build" else None
-
-                def _load_runtime_cfg() -> Dict[str, Any]:
-                    deployment.require_current()
-                    fresh_cfg = copy.deepcopy(cfg)
-                    gdir = deployment.game_dir
-                    compute_mode = str(fresh_cfg.get("compute_mode", "auto"))
-                    use_npu = bool(fresh_cfg.get("use_npu", True))
-                    return {
-                        "cfg": fresh_cfg,
-                        "game_dir": gdir,
-                        "mods_dir": deployment.mods_dir,
-                        "am_model": fresh_cfg.get("am_model", "ultrasharp-4x"),
-                        "gpu_id": int(fresh_cfg.get("gpu_id", 0)),
-                        "e_cores_only": bool(fresh_cfg.get("e_cores_only", True)),
-                        "use_npu": use_npu,
-                        "compute_mode": compute_mode,
-                        "map_compute_mode": effective_compute_mode(compute_mode, use_npu),
-                        "tank_badge_map": {
-                            t.get("key"): bool(t.get("mark_badges", False))
-                            for t in fresh_cfg.get("tanks", [])
-                            if t.get("key")
-                        },
-                        "camo_mark": bool(explicit_mark) if explicit_mark is not None else bool(fresh_cfg.get("camo_mark_badges", False)),
-                    }
-
-                def _balanced_cpu_workers(parallel_targets: int) -> int:
-                    if parallel_targets <= 1:
-                        return 0
-                    recommended = hw_compute.detect_cpu_topology()["recommended_workers"]
-                    return max(2, recommended // min(job_mgr.max_parallel, parallel_targets))
-
-                def _build_single_tank(t_key: str, progress_cb, cancel_event, cpu_workers: int = 0):
-                    rt = _load_runtime_cfg()
-                    all_specs = resolve_albedo_tank_specs(rt["cfg"], rt["game_dir"], include_disabled=True)
-                    if t_key not in all_specs:
-                        raise ValueError(f"Unknown build target: {t_key}")
-                    spec = all_specs[t_key]
-                    tank_mark = bool(explicit_mark) if explicit_mark is not None else rt["tank_badge_map"].get(t_key, False)
-                    t_out = build_texture_wotmod(
-                        tank_key=t_key, game_dir=rt["game_dir"], out_dir=DEFAULT_OUT_DIR,
-                        use_ai=True, mark_badges=tank_mark, rebuild_cache=False,
-                        am_model=rt["am_model"], gpu_id=rt["gpu_id"],
-                        tank_spec=spec, progress_cb=progress_cb, cancel_event=cancel_event,
-                        e_cores_only=rt["e_cores_only"], use_npu=rt["use_npu"], compute_mode=rt["compute_mode"],
-                        cpu_workers=cpu_workers,
-                    )
-                    if rt["mods_dir"] and os.path.isdir(rt["mods_dir"]):
-                        deployment.require_current(game_closed=True)
-                        _sync_wotmod(t_out, spec["wotmod"], DEFAULT_OUT_DIR, False, rt["mods_dir"])
-
-                def _build_core(progress_cb, _cancel_event):
-                    rt = _load_runtime_cfg()
-                    res = build_unified_core_wotmod(rt["game_dir"], rt["cfg"], out_dir=DEFAULT_OUT_DIR, progress_cb=progress_cb)
-                    if rt["mods_dir"] and os.path.isdir(rt["mods_dir"]):
-                        deployment.require_current(game_closed=True)
-                        _sync_wotmod(res["path"], CORE_WOTMOD, DEFAULT_OUT_DIR, False, rt["mods_dir"])
-
-                def _build_camos(progress_cb, cancel_event, cpu_workers: int = 0):
-                    rt = _load_runtime_cfg()
-                    fresh_camo_paths = selected_camo_paths(rt["cfg"])
-                    fresh_camo_specs = resolve_camo_specs(
-                        rt["game_dir"], fresh_camo_paths, upscale_scale(rt["cfg"], "camo_scale", 4)
-                    )
-                    if not fresh_camo_specs:
-                        raise ValueError("Select at least one camouflage texture first")
-                    c_out = build_camos_wotmod(
-                        game_dir=rt["game_dir"], out_dir=DEFAULT_OUT_DIR,
-                        use_ai=True, rebuild_cache=False, am_model=rt["am_model"], gpu_id=rt["gpu_id"],
-                        progress_cb=progress_cb, cancel_event=cancel_event,
-                        e_cores_only=rt["e_cores_only"], use_npu=rt["use_npu"], compute_mode=rt["compute_mode"],
-                        camo_specs=fresh_camo_specs, mark_badges=rt["camo_mark"],
-                        cpu_workers=cpu_workers,
-                    )
-                    if rt["mods_dir"] and os.path.isdir(rt["mods_dir"]):
-                        deployment.require_current(game_closed=True)
-                        _sync_wotmod(c_out, CAMOS_WOTMOD, DEFAULT_OUT_DIR, False, rt["mods_dir"])
-
-                def _build_map_target(m_key: str, progress_cb, cancel_event, cpu_workers: int = 0):
-                    rt = _load_runtime_cfg()
-                    fresh_map_cfg = find_map_config(rt["cfg"], m_key)
-                    if fresh_map_cfg is None:
-                        raise ValueError(f"Unknown map: {m_key}")
-                    fresh_map_scale = fresh_map_cfg["scale"]
-                    fresh_map_specs = _map_specs(
-                        rt["game_dir"], fresh_map_cfg, set(fresh_map_cfg.get("textures", [])), fresh_map_scale
-                    )
-                    if not fresh_map_specs:
-                        raise ValueError(f"Select at least one {fresh_map_cfg['name']} texture first")
-                    fresh_map_mark = (
-                        bool(explicit_mark)
-                        if explicit_mark is not None
-                        else bool(fresh_map_cfg.get("mark_badges", False))
-                    )
-                    build_map_selection(
-                        rt["game_dir"], fresh_map_cfg, fresh_map_specs, fresh_map_scale, progress_cb, cancel_event,
-                        output_path=_map_archive(fresh_map_cfg), mark_badges=fresh_map_mark,
-                        compute_mode=rt["map_compute_mode"], e_cores_only=rt["e_cores_only"], model=rt["am_model"],
-                        cpu_workers=cpu_workers,
-                    )
-
             if path == "/api/actions/apply-core":
-                apply_native_raw = payload.get("apply_native")
-                with CONFIG_IO_LOCK:
-                    cfg = ensure_unified_config(config_path)
-                deployment = ClientDeploymentTarget.capture(cfg["game_dir"])
-                shadows_cfg = {**DEFAULT_SHADOWS_CONFIG, **(cfg.get("shadows") or {})}
-                native_st = _inspect_native_shadow(cfg["game_dir"], shadows_cfg)
-                plan = plan_sync(cfg["game_dir"], DEFAULT_OUT_DIR, cfg, native_status=native_st)
-                if not plan["valid"]:
-                    self._send_json(400, {"error": f"Invalid World of Tanks client directory: {cfg['game_dir']}"})
-                    return
-
-                if apply_native_raw is None:
-                    do_native = bool(plan["native_apply"])
-                elif bool(apply_native_raw):
-                    if _any_native_enabled(shadows_cfg) and native_st.get("blocked_reason"):
-                        self._send_json(400, {"error": native_st["blocked_reason"]})
-                        return
-                    do_native = bool(_any_native_enabled(shadows_cfg) and native_st.get("needs_apply", True))
-                else:
-                    do_native = False
-
-                if plan["total_actions"] == 0 and not do_native:
-                    self._send_json(200, {"ok": True, "already_synced": True, "message": "Everything is already up to date"})
-                    return
-
-                subjobs: List[Any] = []
-                if plan["superseded_remove"] or plan["tanks_remove"] or plan["camos_remove"]:
-                    def _run_cleanup(_pcb, _ce, snap_plan=plan):
-                        rt = _load_runtime_cfg()
-                        deployment.require_current(game_closed=True)
-                        cleanup_sync_packages(rt["mods_dir"], DEFAULT_OUT_DIR, snap_plan)
-                    subjobs.append(("Cleanup", "cleanup", _run_cleanup, {"exclusive": True}))
-
-                if do_native:
-                    def _run_native(_pcb, _ce):
-                        rt = _load_runtime_cfg()
-                        deployment.require_current(game_closed=True)
-                        for line in apply_native_profile(rt["game_dir"], rt["cfg"], DEFAULT_OUT_DIR):
-                            print(f"[NATIVE] {line}")
-                    subjobs.append(("Native EXE & Proxy", "native", _run_native, {"exclusive": True}))
-
-                if plan["core_build"]:
-                    subjobs.append(("Unified Core", "core", _build_core))
-                elif plan["core_sync"]:
-                    def _sync_core(_pcb, _ce):
-                        rt = _load_runtime_cfg()
-                        if rt["mods_dir"] and os.path.isdir(rt["mods_dir"]):
-                            deployment.require_current(game_closed=True)
-                            _atomic_copy(os.path.join(DEFAULT_OUT_DIR, CORE_WOTMOD), os.path.join(rt["mods_dir"], CORE_WOTMOD))
-                    subjobs.append(("Sync Unified Core", "core", _sync_core))
-
-                parallel_targets = (
-                    len(plan["tanks_build"])
-                    + (1 if plan["camos_build"] else 0)
-                    + len(plan["maps_build"])
+                status_code, body = _dispatch_apply_sync(
+                    config_path, job_mgr, apply_native_raw=payload.get("apply_native"),
                 )
-                balanced_workers = _balanced_cpu_workers(parallel_targets)
-
-                all_specs = resolve_albedo_tank_specs(cfg, cfg["game_dir"])
-                for t_key in plan["tanks_build"]:
-                    t_label = all_specs[t_key].get("display_name") or t_key
-                    subjobs.append((t_label, t_key, lambda pcb, ce, k=t_key, cw=balanced_workers: _build_single_tank(k, pcb, ce, cpu_workers=cw)))
-                for t_key in plan["tanks_sync"]:
-                    spec = all_specs[t_key]
-                    t_label = f"Sync {spec.get('display_name') or t_key}"
-
-                    def _sync_tank(_pcb, _ce, name=spec["wotmod"]):
-                        deployment.require_current(game_closed=True)
-                        _atomic_copy(os.path.join(DEFAULT_OUT_DIR, name), os.path.join(deployment.mods_dir, name))
-
-                    subjobs.append((t_label, t_key, _sync_tank))
-
-                if plan["camos_build"]:
-                    subjobs.append(("4K Camouflages", "camos", lambda pcb, ce, cw=balanced_workers: _build_camos(pcb, ce, cpu_workers=cw)))
-                elif plan["camos_sync"]:
-                    def _sync_camos(_pcb, _ce):
-                        rt = _load_runtime_cfg()
-                        if rt["mods_dir"] and os.path.isdir(rt["mods_dir"]):
-                            deployment.require_current(game_closed=True)
-                            _atomic_copy(os.path.join(DEFAULT_OUT_DIR, CAMOS_WOTMOD), os.path.join(rt["mods_dir"], CAMOS_WOTMOD))
-                    subjobs.append(("Sync 4K Camouflages", "camos", _sync_camos))
-
-                map_by_key = {m["key"]: m for m in get_configured_maps(cfg)}
-                for m_key in plan["maps_build"]:
-                    m_name = map_by_key[m_key]["name"]
-                    subjobs.append((f"{m_name} Albedo", f"map:{m_key}", lambda pcb, ce, k=m_key, cw=balanced_workers: _build_map_target(k, pcb, ce, cpu_workers=cw)))
-
-                if plan["maps_deploy"] or plan["maps_build"]:
-                    def _deploy_maps(_pcb, _ce):
-                        rt = _load_runtime_cfg()
-                        deployment.require_current(game_closed=True)
-                        deploy_configured_maps(rt["game_dir"], DEFAULT_OUT_DIR, rt["cfg"])
-                    subjobs.append(("Install Maps", "maps_deploy", _deploy_maps,
-                                    {"depends_on": [f"map:{key}" for key in plan["maps_build"]]}))
-
-                label = "Apply Core & Native" if apply_native_raw is True else "Apply & Sync"
-                if not job_mgr.start(label, subjobs=subjobs, queueable=True, lock_key=cfg["game_dir"]):
-                    self._send_json(409, {"error": "Another job is already running"})
-                    return
-                self._send_json(202, {"ok": True, "started": "apply-core", "subjobs": len(subjobs)})
+                self._send_json(status_code, body)
                 return
 
             if path == "/api/actions/build":
+                explicit_mark = payload.get("mark")
                 target = str(payload.get("target", "all"))
                 with CONFIG_IO_LOCK:
                     cfg = ensure_unified_config(config_path)
@@ -1576,6 +1754,14 @@ def make_handler(config_path: str, job_mgr: JobManager):
                         cfg.pop("karelia_textures", None)
                         cfg.pop("karelia_scale", None)
                         save_config(cfg, config_path)
+
+                ops = _make_build_runtime(cfg, deployment, job_mgr, explicit_mark=explicit_mark)
+                _load_runtime_cfg = ops["load_runtime_cfg"]
+                _balanced_cpu_workers = ops["balanced_cpu_workers"]
+                _build_single_tank = ops["build_single_tank"]
+                _build_core = ops["build_core"]
+                _build_camos = ops["build_camos"]
+                _build_map_target = ops["build_map_target"]
 
                 def _run(progress_cb, cancel_event):
                     if target.startswith("map:"):
@@ -1636,15 +1822,9 @@ def make_handler(config_path: str, job_mgr: JobManager):
                 return
 
             if path == "/api/actions/verify":
-                cfg = ensure_unified_config(config_path)
-
-                def _run(progress_cb, _cancel_event):
-                    return run_unified_verification(
-                        repo_dir=REPO_ROOT, game_dir=cfg["game_dir"], config=cfg, progress_cb=progress_cb,
-                    )
-
-                if not job_mgr.start("Verify Unified", _run):
-                    self._send_json(409, {"error": "Another job is already running"})
+                ok, msg = start_verify_job(config_path, job_mgr)
+                if not ok:
+                    self._send_json(409, {"error": msg})
                     return
                 self._send_json(202, {"ok": True, "started": "verify"})
                 return
@@ -1811,35 +1991,89 @@ def start_server(
         raise
 
 
+def _open_ui(url: str, app_window: bool) -> None:
+    if app_window:
+        try:
+            import tray_gui  # noqa: PLC0415
+
+            if tray_gui.open_app_window(url):
+                return
+        except Exception:
+            pass
+    webbrowser.open(url)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="WOT G.I.M Web GUI")
     parser.add_argument("--port", type=int, default=8742, help="Port on 127.0.0.1 (default: 8742)")
     parser.add_argument("--open", dest="open_browser", action="store_true", help="Open browser automatically")
     parser.add_argument("--no-open", dest="open_browser", action="store_false", help="Do not open browser automatically")
     parser.set_defaults(open_browser=False)
+    parser.add_argument("--tray", dest="tray", action="store_true", help="Show system tray icon while running")
+    parser.add_argument("--no-tray", dest="tray", action="store_false", help="Do not show system tray icon")
+    parser.set_defaults(tray=False)
+    parser.add_argument("--app-window", dest="app_window", action="store_true", help="Open UI in chromeless desktop app window")
+    parser.add_argument("--no-app-window", dest="app_window", action="store_false", help="Open UI in standard browser tab")
+    parser.set_defaults(app_window=None)
     parser.add_argument("--auto-shutdown", dest="auto_shutdown", action="store_true", help="Exit when all browser tabs close")
     parser.add_argument("--no-auto-shutdown", dest="auto_shutdown", action="store_false", help="Keep server running after tabs close")
     parser.set_defaults(auto_shutdown=None)
-    parser.add_argument("--idle-grace", type=float, default=5.0, help="Seconds to wait after last tab closes (default: 5.0)")
+    parser.add_argument("--idle-grace", type=float, default=None, help="Seconds to wait after last tab closes")
     parser.add_argument("--config", default=DEFAULT_CONFIG_PATH, help="Path to config.json")
     args = parser.parse_args()
 
-    auto_shutdown = args.open_browser if args.auto_shutdown is None else args.auto_shutdown
+    app_window = (args.open_browser or args.tray) if args.app_window is None else args.app_window
+    auto_shutdown = (args.open_browser or args.tray) if args.auto_shutdown is None else args.auto_shutdown
+    idle_grace = (3.0 if args.tray else 5.0) if args.idle_grace is None else args.idle_grace
     try:
         server, bound_port = start_server(
             port=args.port,
             config_path=args.config,
-            auto_shutdown_grace=(args.idle_grace if auto_shutdown else None),
+            auto_shutdown_grace=(idle_grace if auto_shutdown else None),
         )
     except WorkspaceAlreadyOpen as err:
         print(f"[GUI] {err}")
-        if args.open_browser and err.port is not None:
-            webbrowser.open(f"http://127.0.0.1:{err.port}/")
+        if (args.open_browser or args.tray) and err.port is not None:
+            _open_ui(f"http://127.0.0.1:{err.port}/", app_window)
         return
+
     url = f"http://127.0.0.1:{bound_port}/"
     print(f"[GUI] WOT G.I.M Web GUI running at {url}")
+
+    if args.tray:
+        import tray_gui  # noqa: PLC0415
+
+        job_mgr = server.RequestHandlerClass.job_manager
+        tray = tray_gui.TrayController(
+            url=url,
+            on_open=lambda: _open_ui(url, app_window),
+            on_apply=lambda: start_apply_sync_job(args.config, job_mgr),
+            on_verify=lambda: start_verify_job(args.config, job_mgr),
+            on_quit=server.shutdown,
+        )
+
+        def _serve_and_stop_tray() -> None:
+            try:
+                server.serve_forever()
+            finally:
+                tray.stop()
+
+        threading.Thread(target=_serve_and_stop_tray, daemon=True).start()
+        if args.open_browser:
+            threading.Timer(0.4, lambda: _open_ui(url, app_window)).start()
+        try:
+            tray.run()
+        except KeyboardInterrupt:
+            print("\n[GUI] Shutting down...")
+            server.shutdown()
+        finally:
+            tray.stop()
+            job_mgr.shutdown()
+            server.server_close()
+        return
+
     if args.open_browser:
-        threading.Timer(0.4, lambda: webbrowser.open(url)).start()
+        threading.Timer(0.4, lambda: _open_ui(url, app_window)).start()
     try:
         server.serve_forever()
     except KeyboardInterrupt:
