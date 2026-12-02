@@ -233,6 +233,33 @@ class TestTrayAndAppWindow(unittest.TestCase):
             ):
                 web_gui.main()
 
+    def test_all_subprocess_calls_pass_creationflags(self):
+        import ast
+        from pathlib import Path
+
+        roots = [
+            Path(REPO_ROOT) / "unified",
+            Path(REPO_ROOT) / "textures" / "scripts",
+            Path(REPO_ROOT) / "shadows",
+        ]
+        missing = []
+        for root in roots:
+            for py_file in root.rglob("*.py"):
+                tree = ast.parse(py_file.read_text(encoding="utf-8"), filename=str(py_file))
+                for node in ast.walk(tree):
+                    if not isinstance(node, ast.Call):
+                        continue
+                    func = node.func
+                    is_subproc = (
+                        isinstance(func, ast.Attribute)
+                        and isinstance(func.value, ast.Name)
+                        and func.value.id == "subprocess"
+                        and func.attr in ("run", "Popen", "call", "check_call", "check_output")
+                    )
+                    if is_subproc and not any(kw.arg == "creationflags" for kw in node.keywords):
+                        missing.append(f"{py_file.relative_to(REPO_ROOT)}:{node.lineno}")
+        self.assertEqual(missing, [], f"Subprocess calls missing creationflags: {missing}")
+
 
 class TestWarmStatusLatency(unittest.TestCase):
     @unittest.skipUnless(os.path.isdir(LIVE_GAME_DIR), f"Live WoT client not found at {LIVE_GAME_DIR}")

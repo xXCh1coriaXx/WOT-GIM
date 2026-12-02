@@ -175,7 +175,13 @@ def verify_proxy_pe(proxy_dll: Path) -> None:
 
 
 def run_cmd(cmd: list[str], *, env: dict[str, str] | None = None, cwd: Path | None = None) -> None:
-    result = subprocess.run(cmd, env=env, cwd=cwd, text=True)
+    result = subprocess.run(
+        cmd,
+        env=env,
+        cwd=cwd,
+        text=True,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+    )
     if result.returncode != 0:
         raise RuntimeError(f"Command failed (exit {result.returncode}): {' '.join(cmd)}")
 
@@ -380,6 +386,7 @@ def ensure_wot_not_running() -> None:
         ["tasklist", "/FI", "IMAGENAME eq WorldOfTanks.exe", "/NH"],
         capture_output=True,
         text=True,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
     )
     if result.returncode == 0 and "WorldOfTanks.exe" in result.stdout:
         raise RuntimeError("WorldOfTanks.exe is currently running; close the game first")

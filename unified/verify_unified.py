@@ -88,6 +88,7 @@ def get_git_info(repo_dir: str = REPO_ROOT) -> Dict[str, Any]:
                 text=True,
                 timeout=3,
                 check=False,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             )
             if res.returncode == 0:
                 return res.stdout.strip()

@@ -246,6 +246,9 @@ def clear_sha256_cache(remove_disk: bool = False) -> None:
                 pass
 
 
+_SUBPROCESS_FLAGS = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+
+
 def sha256_file(path: str) -> str:
     st = os.stat(path)
     key = (os.path.normcase(os.path.abspath(path)), st.st_size, st.st_mtime_ns)
@@ -505,7 +508,7 @@ def _check_camos_wotmod(mod_dir: str, texconv_path: str = DEFAULT_TEXCONV,
                 tmp_png = os.path.join(td, f"{stem}.png")
                 with open(tmp_dds, "wb") as f:
                     f.write(dds_bytes)
-                res = subprocess.run([texconv_path, "-ft", "png", "-y", "-o", td, tmp_dds], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+                res = subprocess.run([texconv_path, "-ft", "png", "-y", "-o", td, tmp_dds], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, creationflags=_SUBPROCESS_FLAGS)
                 if res.returncode != 0 or not os.path.isfile(tmp_png):
                     print(f"    [FAIL] texconv decode failed for {vfs_entry}")
                     all_passed = False
@@ -837,8 +840,8 @@ def check_marks(
                         f.write(zf.read(sd_entry))
 
                     # Decompress via texconv to PNG
-                    res_hd = subprocess.run([texconv_path, "-ft", "png", "-y", "-o", td, hd_tmp], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-                    res_sd = subprocess.run([texconv_path, "-ft", "png", "-y", "-o", td, sd_tmp], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+                    res_hd = subprocess.run([texconv_path, "-ft", "png", "-y", "-o", td, hd_tmp], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, creationflags=_SUBPROCESS_FLAGS)
+                    res_sd = subprocess.run([texconv_path, "-ft", "png", "-y", "-o", td, sd_tmp], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, creationflags=_SUBPROCESS_FLAGS)
 
                     png_hd = os.path.join(td, f"{base_name}_hd.png")
                     png_sd = os.path.join(td, f"{base_name}.png")
@@ -933,7 +936,7 @@ def _vanilla_anm_has_cutout(
     tmp_png = os.path.join(work_dir, f"van_{stem}.png")
     with open(tmp_dds, "wb") as f:
         f.write(zf.read(entry))
-    res = subprocess.run([texconv_path, "-ft", "png", "-y", "-o", work_dir, tmp_dds], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    res = subprocess.run([texconv_path, "-ft", "png", "-y", "-o", work_dir, tmp_dds], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, creationflags=_SUBPROCESS_FLAGS)
     has_cutout = False
     if res.returncode == 0 and os.path.isfile(tmp_png):
         with Image.open(tmp_png) as im_van:
@@ -1018,6 +1021,7 @@ def check_anm_channels(
                             stdout=subprocess.PIPE,
                             stderr=subprocess.PIPE,
                             text=True,
+                            creationflags=_SUBPROCESS_FLAGS,
                         )
                         if res_hd.returncode != 0 or not os.path.isfile(png_hd):
                             print(f"    [FAIL] texconv conversion failed for {base_name}_hd.dds (exit {res_hd.returncode})")

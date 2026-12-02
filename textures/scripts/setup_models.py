@@ -397,6 +397,7 @@ def run_ncnn_upscale(
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
     )
     elapsed = time.perf_counter() - t0
     if res.returncode != 0 or not out_path.is_file():

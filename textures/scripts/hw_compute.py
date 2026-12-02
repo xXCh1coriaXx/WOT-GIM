@@ -184,7 +184,7 @@ def run_subprocess_ecore(
     text: bool = True,
 ) -> subprocess.CompletedProcess:
     """Runs a subprocess pinned to E-cores at below-normal priority on Windows hybrid CPUs."""
-    creationflags = BELOW_NORMAL_PRIORITY_CLASS if sys.platform == "win32" else 0
+    creationflags = (BELOW_NORMAL_PRIORITY_CLASS | getattr(subprocess, "CREATE_NO_WINDOW", 0)) if sys.platform == "win32" else 0
     proc = subprocess.Popen(
         cmd,
         cwd=cwd,
