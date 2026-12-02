@@ -213,6 +213,26 @@ class TestTrayAndAppWindow(unittest.TestCase):
             self.assertFalse(tray_gui.open_app_window(url))
             wb_mock.assert_called_once_with(url)
 
+    def test_web_gui_main_tray_instantiation_and_quit(self):
+        import json
+        import sys
+        import tray_gui
+        import web_gui
+
+        with tempfile.TemporaryDirectory() as td:
+            cfg_path = os.path.join(td, "config.json")
+            with open(cfg_path, "w", encoding="utf-8") as f:
+                json.dump({"game_dir": td, "tanks": [], "maps": []}, f)
+
+            def _run_and_quit(tray_self):
+                tray_self._on_quit()
+
+            with (
+                mock.patch.object(sys, "argv", ["web_gui.py", "--tray", "--no-open", "--port", "0", "--config", cfg_path]),
+                mock.patch.object(tray_gui.TrayController, "run", _run_and_quit),
+            ):
+                web_gui.main()
+
 
 class TestWarmStatusLatency(unittest.TestCase):
     @unittest.skipUnless(os.path.isdir(LIVE_GAME_DIR), f"Live WoT client not found at {LIVE_GAME_DIR}")

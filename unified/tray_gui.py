@@ -242,7 +242,6 @@ _TPM_RIGHTALIGN = 0x0008
 _TPM_BOTTOMALIGN = 0x0020
 _TPM_LEFTBUTTON = 0x0000
 
-_HWND_MESSAGE = -3
 _TRAY_CLASS_NAME = "WOT_GIM_TRAY_CLASS"
 _DEFAULT_ICON_PATH = os.path.join(
     os.path.dirname(os.path.abspath(__file__)), "gui_static", "favicon.ico"
@@ -429,9 +428,22 @@ class TrayController:
             _user32.DestroyWindow(hwnd)
             return 0
         elif msg == _WM_DESTROY:
+            self._remove_tray_icon(hwnd)
             _user32.PostQuitMessage(0)
             return 0
         return _user32.DefWindowProcW(hwnd, msg, wparam, lparam)
+
+    def _remove_tray_icon(self, hwnd: Optional[int]) -> None:
+        with self._lock:
+            tray_added = self._tray_added
+            self._tray_added = False
+            cur_hwnd = hwnd or self._hwnd
+        if os.name == "nt" and tray_added and cur_hwnd:
+            nid = NOTIFYICONDATAW()
+            nid.cbSize = ctypes.sizeof(NOTIFYICONDATAW)
+            nid.hWnd = cur_hwnd
+            nid.uID = 1
+            _shell32.Shell_NotifyIconW(_NIM_DELETE, ctypes.byref(nid))
 
     def run(self) -> None:
         """Start the Win32 message loop for the tray icon."""
@@ -459,7 +471,7 @@ class TrayController:
                 0,
                 0,
                 0,
-                ctypes.c_void_p(_HWND_MESSAGE),
+                None,
                 None,
                 hinstance,
                 None,
@@ -486,17 +498,9 @@ class TrayController:
                 _user32.TranslateMessage(ctypes.byref(msg))
                 _user32.DispatchMessageW(ctypes.byref(msg))
         finally:
+            self._remove_tray_icon(hwnd)
             with self._lock:
-                tray_added = self._tray_added
-                self._tray_added = False
-                cur_hwnd = self._hwnd
                 self._hwnd = None
-            if tray_added and cur_hwnd:
-                nid = NOTIFYICONDATAW()
-                nid.cbSize = ctypes.sizeof(NOTIFYICONDATAW)
-                nid.hWnd = cur_hwnd
-                nid.uID = 1
-                _shell32.Shell_NotifyIconW(_NIM_DELETE, ctypes.byref(nid))
             if self._hicon and self._owns_icon:
                 _user32.DestroyIcon(self._hicon)
             self._hicon = None

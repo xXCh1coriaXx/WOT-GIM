@@ -2004,6 +2004,10 @@ def _open_ui(url: str, app_window: bool) -> None:
 
 
 def main() -> None:
+    if sys.stdout is None:
+        sys.stdout = open(os.devnull, "w", encoding="utf-8")
+    if sys.stderr is None:
+        sys.stderr = open(os.devnull, "w", encoding="utf-8")
     parser = argparse.ArgumentParser(description="WOT G.I.M Web GUI")
     parser.add_argument("--port", type=int, default=8742, help="Port on 127.0.0.1 (default: 8742)")
     parser.add_argument("--open", dest="open_browser", action="store_true", help="Open browser automatically")
@@ -2045,9 +2049,8 @@ def main() -> None:
 
         job_mgr = server.RequestHandlerClass.job_manager
         tray = tray_gui.TrayController(
-            url=url,
             on_open=lambda: _open_ui(url, app_window),
-            on_apply=lambda: start_apply_sync_job(args.config, job_mgr),
+            on_apply_sync=lambda: start_apply_sync_job(args.config, job_mgr),
             on_verify=lambda: start_verify_job(args.config, job_mgr),
             on_quit=server.shutdown,
         )
