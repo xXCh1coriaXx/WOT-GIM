@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import argparse
+import queue
+import threading
 from dataclasses import dataclass, replace
 from hashlib import sha256
 from io import BytesIO
@@ -83,7 +85,7 @@ LEGACY_PROXY_SHA256 = {
     "fe7c655a2b7315cc7d3a9d1e9241580f14019d500c805f896340a5d409d82cc9",
     "141e71cc54984ebe36476d1293a9177d2afaa55b2393925dc8161d3226ef4427",
 }
-STOCK_EXE_SHA256 = "a13b2bac5f76e5399f399f8421630730da4b02ff35f9d866f0bc36d10f8cae80"
+STOCK_EXE_SHA256 = "19719934fe1a737ce6dca8a88f5f9dac3bb15cc899fa900f1683d1310a0fdcaf"
 EXE_REL_PATH = Path("win64/WorldOfTanks.exe")
 EXE_BACKUP = PROFILE_STATE / "WorldOfTanks.exe.bak"
 DLL_REL_PATH = Path("win64/d3d11.dll")
@@ -101,28 +103,28 @@ TERRAIN_RESOURCE = f"res/{TERRAIN2_PKG_MEMBER}"
 VISUAL_RESOURCES = {TEXTURE_RESOURCE, TERRAIN_RESOURCE}
 UNIVERSAL_ATLAS_SCALES = (2, 3, 4)
 
-# Verified file offsets in EU 2.4.2.0 #1007 (build 2671446) win64/WorldOfTanks.exe
-OFF_PATCH_A1 = 0x2AB1EE8  # RVA 0x2ab2ae8, 21 bytes: mov [rbp+0x20/24/28], 1.5f/1.5f/1.0f
+# Verified file offsets in EU 2.4.2.1 #1011 (build 2672068) win64/WorldOfTanks.exe
+OFF_PATCH_A1 = 0x2AC8648  # RVA 0x2ac9248, 21 bytes: mov [rbp+0x20/24/28], 1.5f/1.5f/1.0f
 STOCK_PATCH_A1 = bytes.fromhex("c745200000c03fc745240000c03fc745280000803f")
 
-OFF_LEGACY_A2 = 0x2AA8371  # RVA 0x2aa8f71 (must remain stock so ASM static shadows are untouched)
+OFF_LEGACY_A2 = 0x2ABEAD1  # RVA 0x2abf6d1 (must remain stock so ASM static shadows are untouched)
 STOCK_LEGACY_A2 = bytes.fromhex("0f28c4c3" + "cc" * 11)
 LEGACY_A2_TAIL = bytes.fromhex("660f6ec0f30f58c4c3cc")
 
-OFF_PATCH_A2_HOOK = 0x2AB1F18  # RVA 0x2ab2b18 (8 bytes: mov rbx, [rbp-0x80]; movss [rbx], xmm0)
+OFF_PATCH_A2_HOOK = 0x2AC8678  # RVA 0x2ac9278 (8 bytes: mov rbx, [rbp-0x80]; movss [rbx], xmm0)
 STOCK_PATCH_A2_HOOK = bytes.fromhex("488b5d80f30f1103")
-PATCHED_PATCH_A2_HOOK = bytes.fromhex("e9b3fad600909090")  # jmp 0x38225d0; nop; nop; nop
+PATCHED_PATCH_A2_HOOK = bytes.fromhex("e95303d700909090")  # jmp 0x38395d0; nop; nop; nop
 
-OFF_PATCH_A2_CAVE = 0x38219D0  # RVA 0x38225d0 (26 bytes in .text trailing slack)
+OFF_PATCH_A2_CAVE = 0x38389D0  # RVA 0x38395d0 (26 bytes in .text trailing slack)
 STOCK_PATCH_A2_CAVE = bytes(26)
-PATCHED_A2_CAVE_TAIL = bytes.fromhex("660f6ec8f30f58c1488b5d80f30f1103e9360529ff")
+PATCHED_A2_CAVE_TAIL = bytes.fromhex("660f6ec8f30f58c1488b5d80f30f1103e996fc28ff")
 
-OFF_PATCH_B = (0x2AAF6A9, 0x2AAF6F9, 0x2AB1D30)  # RVAs 0x2ab02a9, 0x2ab02f9, 0x2ab2930
+OFF_PATCH_B = (0x2AC5E09, 0x2AC5E59, 0x2AC8490)  # RVAs 0x2ac6a09, 0x2ac6a59, 0x2ac9090
 STOCK_PATCH_B = bytes.fromhex("480f42c8")  # cmovb rcx, rax
 PATCHED_PATCH_B = bytes.fromhex("0f1f4000")  # nop dword ptr [rax]
 
-# DynamicShadows preset table: RVA 0x3b81930 + p*0x38, +0x0c..+0x1b (16 bytes)
-OFF_PATCH_C = (0x3B80330, 0x3B80368, 0x3B803A0)
+# DynamicShadows preset table: RVA 0x3b9a910 + p*0x38, +0x0c..+0x1b (16 bytes)
+OFF_PATCH_C = (0x3B99310, 0x3B99348, 0x3B99380)
 STOCK_PATCH_C_01 = struct.pack("<4f", 70.0, 12.0, 0.6, 0.4)
 STOCK_PATCH_C_2 = struct.pack("<4f", 70.0, 0.0, 0.6, 0.4)
 PATCHED_LAMBDA0 = 0.82
@@ -139,29 +141,29 @@ TARGET_SHADOW_FOCUS_PADDING = 3.0
 # branches within the original function so its unwind information still applies.
 SHADOW_FOCUS_PATCHES = (
     # Read the camera-target cutoff directly instead of scaling it by the map cap.
-    (0x2AAF3FE, bytes.fromhex("f30f59050afdb601"), bytes.fromhex("f30f10050afdb601")),
-    (0x461E710, struct.pack("<2f", 12.0, 0.5),
+    (0x2AC5B5E, bytes.fromhex("f30f5905ca55b701"), bytes.fromhex("f30f1005ca55b701")),
+    (0x4639F30, struct.pack("<2f", 12.0, 0.5),
      struct.pack("<2f", TARGET_SHADOW_FOCUS_RANGE, TARGET_SHADOW_FOCUS_PADDING)),
     # Alternate camera path bypasses the new first-split check.
-    (0x2AAF672, bytes.fromhex("755f"), bytes.fromhex("756c")),
+    (0x2AC5DD2, bytes.fromhex("755f"), bytes.fromhex("756c")),
     # Fall through to the existing far-plane setup. On return from the split
     # calculator, enter here to check that a second split actually exists.
-    (0x2AAF684, bytes.fromhex("f30f104360488d43600f2f4324"),
+    (0x2AC5DE4, bytes.fromhex("f30f104360488d43600f2f4324"),
      bytes.fromhex("eb0b 83bb4c01000002 7243 eb43")),
     # Extend the first split only if the target plus its padding fits before
     # the second split. Keep the calculated split when it already reaches farther.
-    (0x2AAF6C6, bytes.fromhex("410f2ff2764af30f117544eb43 f30f104360488d43600f2f4324"),
+    (0x2AC5E26, bytes.fromhex("410f2ff2764af30f117544eb43 f30f104360488d43600f2f4324"),
      bytes.fromhex("ebbe f30f5f7544 f30f117544 eb42 f30f104548 0f2fc6 7638 ebe8")),
 )
 
-OFF_PATCH_D_MAIN = 0x3B80448
+OFF_PATCH_D_MAIN = 0x3B99428
 STOCK_PATCH_D_MAIN = struct.pack("<IIfIIf", 1, 256, 100.0, 0, 0, 0.0)
 PATCHED_PATCH_D_MAIN = struct.pack("<IIfIIf", 1, 256, 150.0, 1, 256, 100.0)
-OFF_PATCH_D_STEP = 0x3B80488
+OFF_PATCH_D_STEP = 0x3B99468
 STOCK_PATCH_D_STEP = struct.pack("<5I", 0, 1, 1, 3, 3)
 PATCHED_PATCH_D_STEP = struct.pack("<5I", 0, 0, 1, 3, 3)
 
-OFF_PATCH_E_ASM = 0x461E130
+OFF_PATCH_E_ASM = 0x4639950
 STOCK_PATCH_E_ASM = struct.pack(
     "<9I9I9I",
     20, 70, 8, 767, 400, 1600, 9, 65282, 0x01010102,
@@ -393,7 +395,7 @@ def inspect_exe_binary(exe_path: Path) -> BinaryInspection:
     if a1_stock and legacy_a2_stock and a2_hook_stock and a2_cave_stock and b_stock and c_stock and d_stock and e_stock:
         return BinaryInspection(
             "STOCK",
-            "All offsets (A-E) match stock EU 2.4.2.0 #1007",
+            "All offsets (A-E) match stock EU 2.4.2.1 #1011",
             dynamic_dist=70.0,
             tree_dist=12.0,
             caster_bias_scale=1.0,
@@ -662,7 +664,7 @@ def _matches_verified_exe(exe_path: Path, requested: dict[int, bytes]) -> bool:
             digest.update(chunk)
 
     if digest.hexdigest() != STOCK_EXE_SHA256:
-        raise ValueError("Universal shadow tuning requires the verified EU #1007 executable")
+        raise ValueError("Universal shadow tuning requires the verified EU #1011 executable")
     return True
 
 
@@ -697,7 +699,7 @@ def restore_stock_exe(exe_path: Path) -> str:
     if info.state in ("MISSING", "MISMATCH"):
         raise RuntimeError(f"Cannot restore {exe_path}: {info.details}")
     _write_exe_regions(exe_path, STOCK_EXE_REGIONS)
-    return "Restored WorldOfTanks.exe to exact stock EU 2.4.2.0 #1007 bytes"
+    return "Restored WorldOfTanks.exe to exact stock EU 2.4.2.1 #1011 bytes"
 
 
 def shader_resources(include_ss_shadows: bool = False, probe: bool = False) -> set[str]:
@@ -1099,7 +1101,8 @@ def stage_client_files(
 
 
 def apply_profile(client: Path, profile: str, settings: ProxySettings, *, probe: bool = False,
-                  shader_package: bytes | None = None, preview: bool = False) -> list[str]:
+                  shader_package: bytes | None = None, preview: bool = False,
+                  excluded_conflict: tuple[Path, str] | None = None) -> list[str]:
     name = PROFILE_NAMES[profile]
     client = client.resolve()
     with profile_lock(client):
@@ -1140,9 +1143,18 @@ def apply_profile(client: Path, profile: str, settings: ProxySettings, *, probe:
                 resources[VISUAL_MOD_REL_PATH.name] = {TERRAIN_RESOURCE}
             else:
                 resources[VISUAL_MOD_REL_PATH.name] = VISUAL_RESOURCES
+        conflict_index = mod_index
+        if excluded_conflict is not None:
+            excluded_path, expected_digest = excluded_conflict
+            excluded_path = excluded_path.resolve()
+            if not excluded_path.is_file() or _file_sha256(excluded_path) != expected_digest:
+                raise RuntimeError("Unified core changed before conflict inspection")
+            conflict_index = ModPackageIndex(mod_index.folder, tuple(
+                package for package in mod_index.packages if package.path.resolve() != excluded_path
+            ), mod_index.read_members)
         conflicts = scan_resource_conflicts(
             client, resources, replaced_loose=None if external_loose_tdl else client / LOOSE_TDL_REL_PATH,
-            mod_index=mod_index,
+            mod_index=conflict_index,
         )
         texture_conflicts = [conflict.message for conflict in conflicts if conflict.resource == TEXTURE_RESOURCE]
         blocking = [conflict.message for conflict in conflicts if conflict.resource != TEXTURE_RESOURCE]
@@ -1637,7 +1649,17 @@ class ShadowPatcherApp:
         self._tooltips: list[_Tooltip] = []
         self._wrap_targets: list[tuple[tk.Widget, int]] = []
 
+        self._busy = False
         self._build_ui()
+        self._editable_widgets = []
+        pending = list(self.root.winfo_children())
+        while pending:
+            widget = pending.pop()
+            pending.extend(widget.winfo_children())
+            if isinstance(widget, (ttk.Entry, ttk.Combobox, ttk.Spinbox, ttk.Checkbutton,
+                                   ttk.Radiobutton, tk.Entry, tk.Checkbutton, tk.Radiobutton, tk.Scale)):
+                self._editable_widgets.append(widget)
+        self.root.protocol("WM_DELETE_WINDOW", self._close_window)
         self.refresh_status(sync_fields=True, sync_profile=True)
         self._show_help("profile_universal")
 
@@ -1763,10 +1785,10 @@ class ShadowPatcherApp:
         ttk.Label(path_frame, text="WoT EU Folder:", font=("Segoe UI", 9, "bold")).grid(
             row=0, column=0, sticky="w"
         )
-        entry_client = ttk.Entry(path_frame, textvariable=self.var_client)
+        entry_client = self.entry_client = ttk.Entry(path_frame, textvariable=self.var_client)
         entry_client.grid(row=0, column=1, padx=(8, 6), sticky="ew")
         entry_client.bind("<Return>", lambda _e: self.refresh_status(sync_fields=True, sync_profile=True))
-        btn_browse = ttk.Button(path_frame, text="Browse...", command=self.on_browse, width=10)
+        btn_browse = self.btn_browse = ttk.Button(path_frame, text="Browse...", command=self.on_browse, width=10)
         btn_browse.grid(row=0, column=2, sticky="e")
         self._bind_help(btn_browse, "browse")
         self._add_tooltip(btn_browse, "Choose your World of Tanks EU folder (contains win64\\WorldOfTanks.exe).")
@@ -2443,9 +2465,64 @@ class ShadowPatcherApp:
         s.upgrade_depth32 = bool(self.var_upgrade_d32.get())
         return s
 
+    def _close_window(self) -> None:
+        if self._busy:
+            self.var_log_line.set("Please wait for the current operation to finish.")
+        else:
+            self.root.destroy()
+
+    def _run_background(self, task, complete, failure_title: str) -> None:
+        if self._busy:
+            return
+        self._busy = True
+        controls = list(dict.fromkeys((self.btn_enable, self.btn_preview, self.btn_recommended,
+                                       self.btn_restore, self.btn_refresh, self.btn_browse,
+                                       *self._editable_widgets)))
+        previous = ["disabled" if (widget.instate(["disabled"]) if isinstance(widget, ttk.Widget)
+                                   else str(widget.cget("state")) == "disabled") else "normal"
+                    for widget in controls]
+        for widget in controls:
+            if isinstance(widget, ttk.Widget):
+                widget.state(["disabled"])
+            else:
+                widget.configure(state="disabled")
+        self.var_log_line.set("Working...")
+        results = queue.Queue(maxsize=1)
+
+        def run():
+            try:
+                results.put((True, task()))
+            except Exception as exc:
+                results.put((False, exc))
+
+        def poll():
+            try:
+                success, value = results.get_nowait()
+            except queue.Empty:
+                self.root.after(50, poll)
+                return
+            self._busy = False
+            for widget, state in zip(controls, previous):
+                if isinstance(widget, ttk.Widget):
+                    widget.state(["disabled" if state == "disabled" else "!disabled"])
+                else:
+                    widget.configure(state=state)
+            if success:
+                complete(value)
+            else:
+                self.var_log_line.set(f"Error: {value}")
+                messagebox.showerror(failure_title, str(value))
+
+        threading.Thread(target=run, daemon=False).start()
+        self.root.after(50, poll)
+
     def refresh_status(self, *, sync_fields: bool = False, sync_profile: bool = False) -> None:
         client = self._current_client()
-        st = collect_status(client)
+        self._run_background(lambda: collect_status(client),
+                             lambda st: self._render_status(st, sync_fields=sync_fields, sync_profile=sync_profile),
+                             "Status Failed")
+
+    def _render_status(self, st, *, sync_fields: bool = False, sync_profile: bool = False) -> None:
         ini: ProxySettings = st["ini"]  # type: ignore[assignment]
         eng: dict[str, object] = st["engine_config"]  # type: ignore[assignment]
         strm: dict[str, object] = st["streaming_config"]  # type: ignore[assignment]
@@ -2751,29 +2828,29 @@ class ShadowPatcherApp:
                     streaming_mode=streaming_mode,
                     frame_pacing=streaming_mode != "stock" and self.var_frame_pacing.get(),
                 )
-            logs = apply_profile(client, profile, settings, preview=preview)
-            if preview:
-                messagebox.showinfo("Preview Changes", "\n".join(logs))
-                return
-            self.refresh_status(sync_fields=True)
-            msg = " | ".join(logs)
-            self.var_log_line.set(msg)
-            messagebox.showinfo("Profile Applied", "\n".join(logs))
         except Exception as exc:
             self.var_log_line.set(f"Error: {exc}")
             messagebox.showerror("Preview Failed" if preview else "Patch Failed", str(exc))
+            return
+
+        def complete(logs):
+            if not preview:
+                self.refresh_status(sync_fields=True)
+                self.var_log_line.set(" | ".join(logs))
+            messagebox.showinfo("Preview Changes" if preview else "Profile Applied", "\n".join(logs))
+
+        self._run_background(lambda: apply_profile(client, profile, settings, preview=preview), complete,
+                             "Preview Failed" if preview else "Patch Failed")
 
     def on_restore(self) -> None:
         client = self._current_client()
-        try:
-            logs = restore_previous(client)
+
+        def complete(logs):
             self.refresh_status(sync_fields=True, sync_profile=True)
-            msg = " | ".join(logs)
-            self.var_log_line.set(msg)
+            self.var_log_line.set(" | ".join(logs))
             messagebox.showinfo("Configuration Restored", "\n".join(logs))
-        except Exception as exc:
-            self.var_log_line.set(f"Error: {exc}")
-            messagebox.showerror("Restore Failed", str(exc))
+
+        self._run_background(lambda: restore_previous(client), complete, "Restore Failed")
 
 
 def parse_args() -> argparse.Namespace:

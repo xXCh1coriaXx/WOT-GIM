@@ -6,13 +6,19 @@ Serves unified/gui_static/ and exposes REST + SSE endpoints on 127.0.0.1.
 """
 
 import argparse
+import copy
+import hashlib
+import secrets
+import time
 import functools
 import io
 import json
+import msvcrt
 import os
 import queue
 import sys
 import threading
+import tempfile
 import webbrowser
 import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -68,12 +74,15 @@ from map_textures import (  # noqa: E402
     read_map_manifest,
 )
 from unified_core import (  # noqa: E402
+    ClientDeploymentTarget,
     CORE_WOTMOD,
     DEFAULT_SHADOWS_CONFIG,
     _any_native_enabled,
+    apply_native_profile,
+    mutation_lock,
     _atomic_copy,
-    _remove_files,
     build_unified_core_wotmod,
+    cleanup_sync_packages,
     deploy_configured_maps,
     effective_compute_mode,
     ensure_unified_config,
@@ -103,36 +112,17 @@ def _map_built_entries(map_spec: Dict[str, Any]) -> set[str]:
 
 
 def _map_package_summary(map_cfg: Dict[str, Any], status: Dict[str, Any]) -> Dict[str, Any]:
-    selection = set(map_cfg.get("textures", []))
-    scale = map_cfg.get("scale", 2)
-    archive = _map_archive(map_cfg)
-    result = {
+    return {
         **status,
         "key": map_cfg["key"],
         "map_id": map_cfg["map_id"],
         "name": map_cfg["name"],
         "wotmod": map_cfg["wotmod"],
-        "selected_count": len(selection),
-        "scale": scale,
+        "selected_count": len(set(map_cfg.get("textures", []))),
+        "scale": map_cfg.get("scale", 2),
         "enabled": bool(map_cfg.get("enabled", True)),
         "mark_badges": bool(map_cfg.get("mark_badges", False)),
-        "size": None,
     }
-    try:
-        manifest = read_map_manifest(archive)
-        result["marked"] = manifest.get("marked") is True
-        result["size"] = archive.stat().st_size
-        result["built"] = True
-        result["rebuild"] = (
-            result.get("local_ok") is False
-            or set(manifest["sources"]) != selection
-            or manifest["scale"] != scale
-            or result["marked"] != bool(map_cfg.get("mark_badges", False))
-        )
-    except (OSError, ValueError, KeyError, zipfile.BadZipFile):
-        result["built"] = False
-        result["rebuild"] = bool(selection)
-    return result
 
 
 def _map_specs(game_dir: str, map_cfg: Dict[str, Any], paths: set[str], scale: int) -> List[Dict[str, Any]]:
@@ -222,6 +212,11 @@ class JobManager:
         self._active_count = 0
         self._exclusive_running = False
         self._next_id = 1
+        self._closing = False
+        self._on_activity_change: Optional[Callable[[], None]] = None
+        self._last_outcome = None
+        self._revision = 0
+        self._lock_key = None
 
     @staticmethod
     def _public_job(job: Dict[str, Any]) -> Dict[str, Any]:
@@ -245,14 +240,6 @@ class JobManager:
             raise ValueError(f"Invalid subjob tuple length: {len(item)}")
         return {"label": s_label, "target": s_target, "fn": s_fn, "meta": dict(s_meta or {})}
 
-    @staticmethod
-    def _matches_dep(target: Optional[str], pattern: str) -> bool:
-        if not target:
-            return False
-        if pattern.endswith("*"):
-            return target.startswith(pattern[:-1])
-        return target == pattern
-
     def _can_run_locked(self, item: Dict[str, Any]) -> bool:
         if self._exclusive_running:
             return False
@@ -262,13 +249,15 @@ class JobManager:
                 return False
         elif self._active_count >= self.max_parallel:
             return False
-        deps = meta.get("depends_on") or []
-        if deps:
-            my_id = item["job"]["id"]
-            for prev in self._jobs:
-                if prev["id"] < my_id and prev["status"] in ("queued", "running"):
-                    if any(self._matches_dep(prev["target"], pat) for pat in deps):
-                        return False
+        # An exclusive job is a barrier: later jobs cannot pass it.
+        for earlier in self._pending:
+            if earlier is item:
+                break
+            if earlier["meta"].get("exclusive"):
+                return False
+        statuses = {job["id"]: job["status"] for job in self._jobs}
+        if any(statuses[dep] != "done" for dep in item["prerequisites"]):
+            return False
         return True
 
     def is_running(self) -> bool:
@@ -279,16 +268,45 @@ class JobManager:
         with self._lock:
             return [self._public_job(j) for j in self._jobs]
 
+    def state(self) -> Dict[str, Any]:
+        with self._lock:
+            return {"jobs": [self._public_job(j) for j in self._jobs],
+                    "running": self._running, "last_outcome": self._last_outcome,
+                    "revision": self._revision}
+
+    def _queue_payload_locked(self) -> Dict[str, Any]:
+        self._revision += 1
+        return {"jobs": [self._public_job(j) for j in self._jobs], "revision": self._revision}
+
+    def close_admission(self) -> None:
+        with self._cond:
+            self._closing = True
+        self.cancel()
+
+    def shutdown(self) -> None:
+        self.close_admission()
+        with self._cond:
+            while self._running:
+                self._cond.wait()
+
+    def subscriber_count(self) -> int:
+        with self._sub_lock:
+            return len(self._subscribers)
+
     def subscribe(self) -> queue.Queue:
         q: queue.Queue = queue.Queue(maxsize=256)
         with self._sub_lock:
             self._subscribers.append(q)
+        if self._on_activity_change is not None:
+            self._on_activity_change()
         return q
 
     def unsubscribe(self, q: queue.Queue) -> None:
         with self._sub_lock:
             if q in self._subscribers:
                 self._subscribers.remove(q)
+        if self._on_activity_change is not None:
+            self._on_activity_change()
 
     def emit(self, event: str, payload: Dict[str, Any]) -> None:
         msg = f"event: {event}\ndata: {json.dumps(payload)}\n\n"
@@ -298,35 +316,69 @@ class JobManager:
                 try:
                     q.put_nowait(msg)
                 except queue.Full:
+                    # Wake the stream and force a reconnect; dropped events cannot
+                    # leave a subscriber looking live with stale state.
+                    while True:
+                        try:
+                            q.get_nowait()
+                        except queue.Empty:
+                            break
+                    q.put_nowait(None)
                     dead.append(q)
             for q in dead:
                 self._subscribers.remove(q)
 
     def cancel(self) -> bool:
-        self._cancel_event.set()
         with self._cond:
+            if not self._running:
+                return False
+            self._cancel_event.set()
             for item in self._pending:
                 item["job"]["status"] = "cancelled"
                 item["job"]["detail"] = "Cancelled"
             self._pending.clear()
-            snap = [self._public_job(j) for j in self._jobs]
+            snap = self._queue_payload_locked()
             self._cond.notify_all()
         self.emit("log", {"line": "[CANCEL] Cancellation requested...", "level": "warn"})
-        self.emit("queue", {"jobs": snap})
+        self.emit("queue", snap)
         return True
 
-    def start(self, label: str, fn: Callable[[Callable[[Dict[str, Any]], None], threading.Event], Any]) -> bool:
-        subjobs = getattr(fn, "_subjobs", None)
-        queueable = bool(getattr(fn, "_queueable", False))
-        job_target = getattr(fn, "_job_target", None)
-        entries = (
-            [self._normalize_subjob(item) for item in subjobs]
-            if subjobs else [{"label": label, "target": job_target, "fn": fn, "meta": {}}]
-        )
+    def _enqueue_locked(self, entries: List[Dict[str, Any]]) -> Dict[str, Any]:
+        target_ids = {job["target"]: job["id"] for job in self._jobs if job["target"]}
+        for entry in entries:
+            job = {"id": self._next_id, "label": entry["label"], "target": entry["target"],
+                   "status": "queued", "percent": 0, "detail": "Queued"}
+            self._next_id += 1
+            prerequisites = [target_ids[target] for target in entry["meta"].get("depends_on", ())]
+            self._jobs.append(job)
+            self._pending.append({"job": job, "fn": entry["fn"], "meta": entry["meta"],
+                                  "prerequisites": prerequisites})
+            if job["target"]:
+                target_ids[job["target"]] = job["id"]
+        return self._queue_payload_locked()
+
+    def start(self, label: str, fn: Optional[Callable] = None, *, subjobs=None, queueable=False, target=None, lock_key=None) -> bool:
+        if subjobs is None and fn is None:
+            raise ValueError("A job function or explicit subjobs are required")
+        entries = ([self._normalize_subjob(item) for item in subjobs]
+                   if subjobs is not None else [{"label": label, "target": target, "fn": fn, "meta": {}}])
+        if not entries:
+            return False
+        targets = [entry["target"] for entry in entries if entry["target"]]
+        if len(targets) != len(set(targets)):
+            return False
+        earlier_targets = set()
+        for entry in entries:
+            if not earlier_targets.issuperset(entry["meta"].get("depends_on", ())):
+                raise ValueError(f"Unknown prerequisite for {entry['label']}")
+            if entry["target"]:
+                earlier_targets.add(entry["target"])
 
         with self._cond:
+            if self._closing or (self._running and self._cancel_event.is_set()):
+                return False
             if self._running:
-                if not queueable or not self._batch_queueable:
+                if not queueable or not self._batch_queueable or lock_key != self._lock_key:
                     return False
                 active_targets = {
                     j["target"] for j in self._jobs
@@ -334,45 +386,30 @@ class JobManager:
                 }
                 if any(e["target"] in active_targets for e in entries):
                     return False
-                for e in entries:
-                    job = {
-                        "id": self._next_id,
-                        "label": e["label"],
-                        "target": e["target"],
-                        "status": "queued",
-                        "percent": 0,
-                        "detail": "Queued",
-                    }
-                    self._next_id += 1
-                    self._jobs.append(job)
-                    self._pending.append({"job": job, "fn": e["fn"], "meta": e["meta"]})
-                snap = [self._public_job(j) for j in self._jobs]
+                snap = self._enqueue_locked(entries)
                 queued = True
                 self._cond.notify_all()
             else:
+                operation_lock = None
+                if lock_key is not None:
+                    operation_lock = mutation_lock(lock_key, DEFAULT_OUT_DIR)
+                    try:
+                        operation_lock.__enter__()
+                    except RuntimeError:
+                        return False
+                self._lock_key = lock_key
                 self._running = True
                 self._batch_queueable = queueable
                 self._cancel_event.clear()
                 self._jobs = []
                 self._pending = []
+                self._last_outcome = None
                 self._active_count = 0
                 self._exclusive_running = False
-                for e in entries:
-                    job = {
-                        "id": self._next_id,
-                        "label": e["label"],
-                        "target": e["target"],
-                        "status": "queued",
-                        "percent": 0,
-                        "detail": "Queued",
-                    }
-                    self._next_id += 1
-                    self._jobs.append(job)
-                    self._pending.append({"job": job, "fn": e["fn"], "meta": e["meta"]})
-                snap = [self._public_job(j) for j in self._jobs]
+                snap = self._enqueue_locked(entries)
                 queued = False
 
-        self.emit("queue", {"jobs": snap})
+        self.emit("queue", snap)
         if queued:
             self.emit("log", {"line": f"[QUEUE] Queued: {label}"})
             return True
@@ -394,19 +431,28 @@ class JobManager:
                 job = item["job"]
                 job_fn = item["fn"]
 
+                last_progress = [None, 0.0]
+
                 def _progress_cb(ev: Dict[str, Any], active_job: Dict[str, Any] = job) -> None:
                     cur = int(ev.get("current", 0))
                     tot = int(ev.get("total", 0))
                     pct = int(round((cur / tot) * 100)) if tot > 0 else 0
                     msg = str(ev.get("message", active_job["label"]))
+                    now = time.monotonic()
+                    signature = (pct, msg, ev.get("phase"))
+                    if signature == last_progress[0] or now - last_progress[1] < 0.1:
+                        return
+                    last_progress[:] = [signature, now]
                     with self._lock:
                         active_job["percent"] = pct
                         active_job["detail"] = msg
-                        snap_prog = [self._public_job(j) for j in self._jobs]
+                        self._revision += 1
+                        revision = self._revision
                     self.emit(
                         "progress",
                         {
                             "job_id": active_job["id"],
+                            "revision": revision,
                             "target": active_job["target"],
                             "current": cur,
                             "total": tot,
@@ -415,7 +461,6 @@ class JobManager:
                             "label": msg,
                         },
                     )
-                    self.emit("queue", {"jobs": snap_prog})
 
                 try:
                     self.emit("log", {"line": f"[JOB] Starting: {job['label']}"})
@@ -425,11 +470,11 @@ class JobManager:
                         job["status"] = "done"
                         job["percent"] = 100
                         job["detail"] = "Done"
-                        snap_done = [self._public_job(j) for j in self._jobs]
+                        snap_done = self._queue_payload_locked()
                     with state_lock:
                         state["last_result"] = res
                         state["completed"] += 1
-                    self.emit("queue", {"jobs": snap_done})
+                    self.emit("queue", snap_done)
                     self.emit("job_done", {"target": job["target"], "ok": True})
                 except BuildCancelled:
                     stream.flush()
@@ -442,10 +487,10 @@ class JobManager:
                             rem["job"]["status"] = "cancelled"
                             rem["job"]["detail"] = "Cancelled"
                         self._pending.clear()
-                        snap_cancel = [self._public_job(j) for j in self._jobs]
+                        snap_cancel = self._queue_payload_locked()
                         self._cond.notify_all()
                     self.emit("log", {"line": f"[CANCELLED] {job['label']} was cancelled.", "level": "warn"})
-                    self.emit("queue", {"jobs": snap_cancel})
+                    self.emit("queue", snap_cancel)
                     self.emit("job_done", {"target": job["target"], "ok": False})
                 except Exception as err:
                     stream.flush()
@@ -454,9 +499,9 @@ class JobManager:
                     with self._lock:
                         job["status"] = "error"
                         job["detail"] = str(err)
-                        snap_err = [self._public_job(j) for j in self._jobs]
+                        snap_err = self._queue_payload_locked()
                     self.emit("log", {"line": f"[ERROR] {err}", "level": "err"})
-                    self.emit("queue", {"jobs": snap_err})
+                    self.emit("queue", snap_err)
                     self.emit("job_done", {"target": job["target"], "ok": False})
                 finally:
                     with self._cond:
@@ -465,21 +510,32 @@ class JobManager:
                             self._exclusive_running = False
                         self._cond.notify_all()
 
+            outcome = {"ok": False, "message": "Job coordinator stopped unexpectedly"}
             try:
                 while True:
                     to_launch: List[Dict[str, Any]] = []
-                    snap_start: Optional[List[Dict[str, Any]]] = None
+                    snap_start: Optional[Dict[str, Any]] = None
                     with self._cond:
                         if self._cancel_event.is_set() and self._pending:
                             for rem in self._pending:
                                 rem["job"]["status"] = "cancelled"
                                 rem["job"]["detail"] = "Cancelled"
                             self._pending.clear()
-                            snap_start = [self._public_job(j) for j in self._jobs]
+                            snap_start = self._queue_payload_locked()
                         else:
                             idx = 0
                             while idx < len(self._pending):
                                 candidate = self._pending[idx]
+                                statuses = {j["id"]: j["status"] for j in self._jobs}
+                                failed = [dep for dep in candidate["prerequisites"]
+                                          if statuses[dep] in ("error", "cancelled", "skipped")]
+                                if failed:
+                                    self._pending.pop(idx)
+                                    candidate["job"]["status"] = "skipped"
+                                    candidate["job"]["detail"] = "Prerequisite failed or was cancelled"
+                                    state["had_error"] = True
+                                    snap_start = self._queue_payload_locked()
+                                    continue
                                 if self._can_run_locked(candidate):
                                     self._pending.pop(idx)
                                     candidate["job"]["status"] = "running"
@@ -492,19 +548,17 @@ class JobManager:
                                 else:
                                     idx += 1
                             if to_launch:
-                                snap_start = [self._public_job(j) for j in self._jobs]
-
-                        if snap_start is not None:
-                            # Emit outside lock below
-                            pass
+                                snap_start = self._queue_payload_locked()
 
                         done_all = not to_launch and not self._pending and self._active_count == 0
-                        if not to_launch and not done_all:
+                        if done_all:
+                            self._batch_queueable = False
+                        if not to_launch and not done_all and snap_start is None:
                             self._cond.wait()
                             continue
 
                     if snap_start is not None:
-                        self.emit("queue", {"jobs": snap_start})
+                        self.emit("queue", snap_start)
                     for item in to_launch:
                         threading.Thread(target=_run_subjob, args=(item,), daemon=True).start()
                     if done_all:
@@ -513,22 +567,17 @@ class JobManager:
                 last_result = state["last_result"]
                 completed = state["completed"]
                 if state["cancelled"] or self._cancel_event.is_set():
-                    self.emit("done", {"ok": False, "message": "Build cancelled"})
+                    outcome = {"ok": False, "message": "Build cancelled"}
                 elif isinstance(last_result, dict) and "checks" in last_result and completed == 1:
-                    self.emit("verify_result", last_result)
-                    self.emit(
-                        "done",
-                        {
-                            "ok": bool(last_result.get("ok", False)),
-                            "message": "Verification passed" if last_result.get("ok") else "Verification found issues",
-                            "checks": last_result["checks"],
-                        },
-                    )
+                    outcome = {"ok": bool(last_result.get("ok", False)),
+                               "message": "Verification passed" if last_result.get("ok") else "Verification found issues",
+                               "checks": last_result["checks"]}
                 elif state["had_error"]:
-                    self.emit("done", {"ok": False, "message": "One or more tasks failed"})
+                    failures = [job["detail"] for job in self._jobs if job["status"] == "error"]
+                    outcome = {"ok": False, "message": failures[0] if len(failures) == 1 else "One or more tasks failed"}
                 else:
                     msg = f"{completed} tasks completed" if completed > 1 else f"{label} completed"
-                    self.emit("done", {"ok": True, "message": msg})
+                    outcome = {"ok": True, "message": msg}
             finally:
                 try:
                     stream.flush()
@@ -536,9 +585,17 @@ class JobManager:
                     pass
                 sys.stdout = orig_out
                 sys.stderr = orig_err
+                if operation_lock is not None:
+                    operation_lock.__exit__(None, None, None)
                 with self._cond:
                     self._running = False
+                    self._revision += 1
+                    outcome["revision"] = self._revision
+                    self._last_outcome = outcome
+                    self.emit("done", outcome)
                     self._cond.notify_all()
+                if self._on_activity_change is not None:
+                    self._on_activity_change()
 
         threading.Thread(target=_coordinator_loop, daemon=True).start()
         return True
@@ -577,9 +634,10 @@ def _built_texture_archive(tank: Dict[str, Any]) -> Optional[Path]:
 
 
 def _encode_texture_png(image: Image.Image, thumbnail: bool = False) -> bytes:
+    if image.width * image.height > 64 * 1024 * 1024:
+        raise ValueError("Texture is too large to preview")
     buf = io.BytesIO()
-    if thumbnail:
-        image.thumbnail((112, 112), Image.Resampling.LANCZOS)
+    image.thumbnail((112, 112) if thumbnail else (2048, 2048), Image.Resampling.LANCZOS)
     preview = image if image.mode == "RGB" else image.convert("RGB")
     preview.save(buf, format="PNG", compress_level=1)
     return buf.getvalue()
@@ -599,7 +657,13 @@ def _cached_vehicle_icon_png(archive: str, entry: str, mtime_ns: int) -> bytes:
         return zf.read(entry)
 
 
+def _config_revision(config: Dict[str, Any]) -> str:
+    return hashlib.sha256(json.dumps(config, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
 def make_handler(config_path: str, job_mgr: JobManager):
+    session_token = secrets.token_urlsafe(32)
+    full_preview_slots = threading.BoundedSemaphore(2)
     class UnifiedWebGUIHandler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
 
@@ -684,23 +748,41 @@ def make_handler(config_path: str, job_mgr: JobManager):
             self._send_bytes(200, MIME_TYPES.get(ext, "application/octet-stream"), full.read_bytes())
 
         def do_GET(self) -> None:
+            host = self.headers.get("Host", "").lower()
+            if host not in (f"127.0.0.1:{self.server.server_port}", f"localhost:{self.server.server_port}"):
+                self._send_json(403, {"error": "Invalid host"})
+                return
             parsed = urlparse(self.path)
             path = parsed.path
             qs = parse_qs(parsed.query)
 
+            if path == "/api/session":
+                self._send_json(200, {"token": session_token})
+                return
+
             if path == "/api/status":
-                cfg = ensure_unified_config(config_path)
-                status = get_unified_status(cfg["game_dir"], DEFAULT_OUT_DIR, cfg)
-                configured = get_configured_maps(cfg)
-                status["maps"] = [_map_package_summary(m_cfg, m_st) for m_cfg, m_st in zip(configured, status["maps"])]
-                status["job_running"] = job_mgr.is_running()
-                status["jobs"] = job_mgr.snapshot()
+                try:
+                    cfg = ensure_unified_config(config_path)
+                    status = get_unified_status(cfg["game_dir"], DEFAULT_OUT_DIR, cfg)
+                    configured = get_configured_maps(cfg)
+                    status["maps"] = [_map_package_summary(m_cfg, m_st) for m_cfg, m_st in zip(configured, status["maps"])]
+                except (OSError, ValueError, TypeError, KeyError) as err:
+                    self._send_json(400, {"error": f"Could not load client status: {err}"})
+                    return
+                job_state = job_mgr.state()
+                status["job_running"] = job_state["running"]
+                status["jobs"] = job_state["jobs"]
+                status["job_revision"] = job_state["revision"]
                 self._send_json(200, status)
                 return
 
             if path == "/api/config":
-                cfg = ensure_unified_config(config_path)
-                self._send_json(200, {"config": cfg, "available_models": list_installed_models(DEFAULT_REALESRGAN)})
+                try:
+                    cfg = ensure_unified_config(config_path)
+                except (OSError, ValueError) as err:
+                    self._send_json(400, {"error": f"Could not read configuration: {err}"})
+                    return
+                self._send_json(200, {"config": cfg, "revision": _config_revision(cfg), "available_models": list_installed_models(DEFAULT_REALESRGAN)})
                 return
 
             if path == "/api/catalog":
@@ -892,8 +974,15 @@ def make_handler(config_path: str, job_mgr: JobManager):
                         data = _cached_thumbnail_png(str(archive), entry, mtime_ns)
                         self._send_bytes(200, "image/png", data, cache_control="private, max-age=300")
                     else:
-                        with zipfile.ZipFile(archive) as zf, zf.open(entry) as dds, Image.open(dds) as image:
-                            self._send_texture_image(image, thumbnail=False, cache_control="private, max-age=300")
+                        if not full_preview_slots.acquire(timeout=2):
+                            self._send_json(503, {"error": "Texture preview is busy. Try again."})
+                            return
+                        try:
+                            with zipfile.ZipFile(archive) as zf, zf.open(entry) as dds, Image.open(dds) as image:
+                                data = _encode_texture_png(image)
+                        finally:
+                            full_preview_slots.release()
+                        self._send_bytes(200, "image/png", data, cache_control="private, max-age=300")
                 except (FileNotFoundError, KeyError):
                     self._send_json(404, {"error": "Texture not found in archive"})
                 except (OSError, ValueError, NotImplementedError, zipfile.BadZipFile) as err:
@@ -946,11 +1035,16 @@ def make_handler(config_path: str, job_mgr: JobManager):
                 self.end_headers()
                 q = job_mgr.subscribe()
                 try:
-                    self.wfile.write(b": connected\n\n")
+                    self.wfile.write(("event: state\ndata: " + json.dumps(job_mgr.state()) + "\n\n").encode("utf-8"))
                     self.wfile.flush()
+                    monitor = getattr(self.server, "auto_shutdown_monitor", None)
+                    ping_interval = min(3.0, max(0.25, monitor._grace_sec)) if monitor is not None else 15.0
                     while True:
                         try:
-                            msg = q.get(timeout=15.0)
+                            msg = q.get(timeout=ping_interval)
+                            if msg is None:
+                                self.close_connection = True
+                                break
                             self.wfile.write(msg.encode("utf-8"))
                             self.wfile.flush()
                         except queue.Empty:
@@ -962,7 +1056,7 @@ def make_handler(config_path: str, job_mgr: JobManager):
                     job_mgr.unsubscribe(q)
                 return
 
-            if path == "/" or path in ("/index.html", "/styles.css", "/app.js") or path.startswith("/static/"):
+            if path == "/" or path in ("/index.html", "/styles.css", "/app.js", "/favicon.ico") or path.startswith("/static/"):
                 self._serve_static(path)
                 return
 
@@ -977,6 +1071,14 @@ def make_handler(config_path: str, job_mgr: JobManager):
                 pass
 
         def do_POST(self) -> None:
+            host = self.headers.get("Host", "").lower()
+            token = self.headers.get("X-Session-Token", "")
+            if (host not in (f"127.0.0.1:{self.server.server_port}", f"localhost:{self.server.server_port}")
+                    or not token.isascii() or not secrets.compare_digest(token, session_token)):
+                self.close_connection = True
+                self._drain_small_body()
+                self._send_json(403, {"error": "Invalid local session"})
+                return
             origin = self.headers.get("Origin")
             if origin is not None:
                 port = self.server.server_port
@@ -1021,7 +1123,7 @@ def make_handler(config_path: str, job_mgr: JobManager):
                         cfg["camo_textures"] = sorted(set(paths))
                         cfg["camo_scale"] = scale
                         save_config(cfg, config_path)
-                    self._send_json(200, {"camo_textures": cfg["camo_textures"], "scale": scale})
+                    self._send_json(200, {"camo_textures": cfg["camo_textures"], "scale": scale, "config": cfg, "revision": _config_revision(cfg)})
                 except (ValueError, OSError, AttributeError) as err:
                     self._send_json(400, {"error": str(err)})
                 return
@@ -1053,7 +1155,7 @@ def make_handler(config_path: str, job_mgr: JobManager):
                             cfg.pop("karelia_textures", None)
                             cfg.pop("karelia_scale", None)
                             save_config(cfg, config_path)
-                    self._send_json(200, {"map": existing, "maps": maps_list})
+                    self._send_json(200, {"map": existing, "maps": maps_list, "config": cfg, "revision": _config_revision(cfg)})
                 except (ValueError, OSError) as err:
                     self._send_json(400, {"error": str(err)})
                 return
@@ -1079,6 +1181,7 @@ def make_handler(config_path: str, job_mgr: JobManager):
                         "map": map_key,
                         "mark_badges": map_cfg["mark_badges"],
                         "enabled": map_cfg["enabled"],
+                        "config": cfg, "revision": _config_revision(cfg),
                     })
                 except (ValueError, OSError) as err:
                     self._send_json(400, {"error": str(err)})
@@ -1100,7 +1203,7 @@ def make_handler(config_path: str, job_mgr: JobManager):
                         cfg.pop("karelia_textures", None)
                         cfg.pop("karelia_scale", None)
                         save_config(cfg, config_path)
-                    self._send_json(200, {"maps": maps_list})
+                    self._send_json(200, {"maps": maps_list, "config": cfg, "revision": _config_revision(cfg)})
                 except (ValueError, OSError) as err:
                     self._send_json(400, {"error": str(err)})
                 return
@@ -1127,7 +1230,7 @@ def make_handler(config_path: str, job_mgr: JobManager):
                         cfg.pop("karelia_textures", None)
                         cfg.pop("karelia_scale", None)
                         save_config(cfg, config_path)
-                    self._send_json(200, {"map": map_key, "textures": map_cfg["textures"], "scale": scale})
+                    self._send_json(200, {"map": map_key, "textures": map_cfg["textures"], "scale": scale, "config": cfg, "revision": _config_revision(cfg)})
                 except (ValueError, OSError, AttributeError) as err:
                     self._send_json(400, {"error": str(err)})
                 return
@@ -1135,10 +1238,23 @@ def make_handler(config_path: str, job_mgr: JobManager):
             if path == "/api/config":
                 try:
                     with CONFIG_IO_LOCK:
-                        cfg_data = payload.get("config", payload)
+                        current = ensure_unified_config(config_path)
+                        if payload.get("revision") != _config_revision(current):
+                            self._send_json(409, {"error": "Configuration changed; reload settings and try again"})
+                            return
+                        cfg_data = payload.get("config")
                         if not isinstance(cfg_data, dict):
                             raise ValueError("Expected a config object")
                         tanks = cfg_data.get("tanks")
+                        if not isinstance(tanks, list) or not all(isinstance(entry, dict) for entry in tanks):
+                            raise ValueError("Tanks must be a list of objects")
+                        if not isinstance(cfg_data.get("game_dir"), str):
+                            raise ValueError("Game directory must be a string")
+                        for key in ("e_cores_only", "use_npu", "include_camos", "camo_mark_badges"):
+                            if key in cfg_data and type(cfg_data[key]) is not bool:
+                                raise ValueError(f"Invalid configuration setting: {key}")
+                        if not isinstance(cfg_data.get("shadows", {}), dict):
+                            raise ValueError("Shadows must be an object")
                         if isinstance(tanks, list):
                             seen_keys: set[str] = set()
                             for entry in tanks:
@@ -1150,26 +1266,42 @@ def make_handler(config_path: str, job_mgr: JobManager):
                         shadows = dict(DEFAULT_SHADOWS_CONFIG)
                         if isinstance(cfg_data.get("shadows"), dict):
                             shadows.update(cfg_data["shadows"])
+                        if shadows.get("profile") not in ("universal", "stock"):
+                            raise ValueError("Invalid shadow profile")
+                        if type(shadows.get("atlas_scale")) is not int or shadows["atlas_scale"] not in (2, 3, 4):
+                            raise ValueError("Atlas scale must be 2, 3, or 4")
+                        if type(shadows.get("max_frame_latency")) is not int or not 0 <= shadows["max_frame_latency"] <= 16:
+                            raise ValueError("Invalid maximum frame latency")
+                        for key, default in DEFAULT_SHADOWS_CONFIG.items():
+                            if isinstance(default, bool) and type(shadows.get(key)) is not bool:
+                                raise ValueError(f"Invalid shadow setting: {key}")
                         cfg_data["shadows"] = shadows
                         cfg_data.pop("mark_badges", None)
                         saved = save_config(cfg_data, config_path)
-                    self._send_json(200, {"config": saved, "available_models": list_installed_models(DEFAULT_REALESRGAN)})
+                    self._send_json(200, {"config": saved, "revision": _config_revision(saved), "available_models": list_installed_models(DEFAULT_REALESRGAN)})
                 except Exception as err:
                     self._send_json(400, {"error": str(err)})
                 return
 
             if path == "/api/actions/cancel":
-                job_mgr.cancel()
-                self._send_json(200, {"ok": True})
+                if job_mgr.cancel():
+                    self._send_json(200, {"ok": True})
+                else:
+                    self._send_json(409, {"error": "There is no active job to cancel"})
                 return
 
             if path == "/api/shutdown":
+                job_mgr.close_admission()
                 self._send_json(200, {"ok": True})
-                threading.Thread(target=self.server.shutdown, daemon=True).start()
+                def _shutdown():
+                    job_mgr.shutdown()
+                    self.server.shutdown()
+                threading.Thread(target=_shutdown, daemon=True).start()
                 return
 
             if path in ("/api/actions/map-install", "/api/actions/map-remove"):
                 cfg = ensure_unified_config(config_path)
+                deployment = ClientDeploymentTarget.capture(cfg["game_dir"])
                 map_key = str(payload.get("map", "")).strip()
                 map_cfg = find_map_config(cfg, map_key)
                 if map_cfg is None:
@@ -1186,7 +1318,8 @@ def make_handler(config_path: str, job_mgr: JobManager):
 
                 def _run(_progress_cb, _cancel_event):
                     action = install_map_package if install else remove_map_package
-                    result = action(cfg["game_dir"], DEFAULT_OUT_DIR, map_cfg)
+                    deployment.require_current(game_closed=True)
+                    result = action(deployment.game_dir, DEFAULT_OUT_DIR, map_cfg)
                     if not result.get("ok", False):
                         raise RuntimeError(result.get("detail") or f"{label} failed")
                     with CONFIG_IO_LOCK:
@@ -1200,7 +1333,7 @@ def make_handler(config_path: str, job_mgr: JobManager):
                         fresh_cfg.pop("karelia_scale", None)
                         save_config(fresh_cfg, config_path)
 
-                if not job_mgr.start(label, _run):
+                if not job_mgr.start(label, _run, lock_key=cfg["game_dir"]):
                     self._send_json(409, {"error": "Another job is already running"})
                     return
                 self._send_json(202, {"ok": True, "started": label})
@@ -1210,15 +1343,15 @@ def make_handler(config_path: str, job_mgr: JobManager):
                 explicit_mark = payload.get("mark") if path == "/api/actions/build" else None
 
                 def _load_runtime_cfg() -> Dict[str, Any]:
-                    with CONFIG_IO_LOCK:
-                        fresh_cfg = ensure_unified_config(config_path)
-                    gdir = fresh_cfg["game_dir"]
+                    deployment.require_current()
+                    fresh_cfg = copy.deepcopy(cfg)
+                    gdir = deployment.game_dir
                     compute_mode = str(fresh_cfg.get("compute_mode", "auto"))
                     use_npu = bool(fresh_cfg.get("use_npu", True))
                     return {
                         "cfg": fresh_cfg,
                         "game_dir": gdir,
-                        "mods_dir": detect_client_paths(gdir).get("mods_dir", ""),
+                        "mods_dir": deployment.mods_dir,
                         "am_model": fresh_cfg.get("am_model", "ultrasharp-4x"),
                         "gpu_id": int(fresh_cfg.get("gpu_id", 0)),
                         "e_cores_only": bool(fresh_cfg.get("e_cores_only", True)),
@@ -1255,12 +1388,14 @@ def make_handler(config_path: str, job_mgr: JobManager):
                         cpu_workers=cpu_workers,
                     )
                     if rt["mods_dir"] and os.path.isdir(rt["mods_dir"]):
+                        deployment.require_current(game_closed=True)
                         _sync_wotmod(t_out, spec["wotmod"], DEFAULT_OUT_DIR, False, rt["mods_dir"])
 
                 def _build_core(progress_cb, _cancel_event):
                     rt = _load_runtime_cfg()
                     res = build_unified_core_wotmod(rt["game_dir"], rt["cfg"], out_dir=DEFAULT_OUT_DIR, progress_cb=progress_cb)
                     if rt["mods_dir"] and os.path.isdir(rt["mods_dir"]):
+                        deployment.require_current(game_closed=True)
                         _sync_wotmod(res["path"], CORE_WOTMOD, DEFAULT_OUT_DIR, False, rt["mods_dir"])
 
                 def _build_camos(progress_cb, cancel_event, cpu_workers: int = 0):
@@ -1280,6 +1415,7 @@ def make_handler(config_path: str, job_mgr: JobManager):
                         cpu_workers=cpu_workers,
                     )
                     if rt["mods_dir"] and os.path.isdir(rt["mods_dir"]):
+                        deployment.require_current(game_closed=True)
                         _sync_wotmod(c_out, CAMOS_WOTMOD, DEFAULT_OUT_DIR, False, rt["mods_dir"])
 
                 def _build_map_target(m_key: str, progress_cb, cancel_event, cpu_workers: int = 0):
@@ -1309,6 +1445,7 @@ def make_handler(config_path: str, job_mgr: JobManager):
                 apply_native_raw = payload.get("apply_native")
                 with CONFIG_IO_LOCK:
                     cfg = ensure_unified_config(config_path)
+                deployment = ClientDeploymentTarget.capture(cfg["game_dir"])
                 shadows_cfg = {**DEFAULT_SHADOWS_CONFIG, **(cfg.get("shadows") or {})}
                 native_st = _inspect_native_shadow(cfg["game_dir"], shadows_cfg)
                 plan = plan_sync(cfg["game_dir"], DEFAULT_OUT_DIR, cfg, native_status=native_st)
@@ -1334,56 +1471,16 @@ def make_handler(config_path: str, job_mgr: JobManager):
                 if plan["superseded_remove"] or plan["tanks_remove"] or plan["camos_remove"]:
                     def _run_cleanup(_pcb, _ce, snap_plan=plan):
                         rt = _load_runtime_cfg()
-                        _remove_files(DEFAULT_OUT_DIR, snap_plan["superseded_remove"])
-                        targets = sorted(
-                            set(snap_plan["superseded_remove"])
-                            | set(snap_plan["tanks_remove"])
-                            | ({CAMOS_WOTMOD} if snap_plan["camos_remove"] else set())
-                        )
-                        if rt["mods_dir"]:
-                            _remove_files(rt["mods_dir"], targets)
+                        deployment.require_current(game_closed=True)
+                        cleanup_sync_packages(rt["mods_dir"], DEFAULT_OUT_DIR, snap_plan)
                     subjobs.append(("Cleanup", "cleanup", _run_cleanup, {"exclusive": True}))
 
                 if do_native:
-                    def _run_native(_pcb, _ce, explicit_native=(apply_native_raw is True)):
-                        import shadow_patcher_gui as spg
-
+                    def _run_native(_pcb, _ce):
                         rt = _load_runtime_cfg()
-                        if spg.is_wot_running():
-                            if explicit_native:
-                                raise RuntimeError("World of Tanks is currently running. Close the game before applying native EXE/proxy patches.")
-                            print("[WARN] World of Tanks is running — skipped Native EXE & Proxy patch; close the game and re-run Apply & Sync.")
-                            return
-                        if rt["mods_dir"]:
-                            _remove_files(rt["mods_dir"], [CORE_WOTMOD])
-                        sh = {**DEFAULT_SHADOWS_CONFIG, **(rt["cfg"].get("shadows") or {})}
-                        settings = spg.ProxySettings(
-                            use_wotmod=False,
-                            use_water_mod=False,
-                            use_visual_mod=False,
-                            optimize_engine_config=False,
-                            streaming_mode="stock",
-                            frame_pacing=False,
-                            universal_shadow_patch=bool(sh.get("exe_shadow_patch", False)),
-                            extend_shadow_detail=bool(sh.get("extend_shadow_detail", False)),
-                            volumetric_godrays=bool(sh.get("volumetric_godrays", False)),
-                            asm_static_shadows=bool(sh.get("asm_static_shadows", False)),
-                            universal_atlas=bool(sh.get("universal_atlas", False)),
-                            atlas_scale=int(sh.get("atlas_scale", 3)),
-                            max_frame_latency=int(sh.get("max_frame_latency", 1)),
-                        )
-                        for line in spg.apply_profile(Path(rt["game_dir"]), str(sh.get("profile", "universal")), settings):
+                        deployment.require_current(game_closed=True)
+                        for line in apply_native_profile(rt["game_dir"], rt["cfg"], DEFAULT_OUT_DIR):
                             print(f"[NATIVE] {line}")
-                        repo_core = os.path.join(DEFAULT_OUT_DIR, CORE_WOTMOD)
-                        if (
-                            not plan["core_build"]
-                            and not plan["core_sync"]
-                            and rt["mods_dir"]
-                            and os.path.isdir(rt["mods_dir"])
-                            and os.path.abspath(DEFAULT_OUT_DIR) != os.path.abspath(rt["mods_dir"])
-                            and os.path.isfile(repo_core)
-                        ):
-                            _atomic_copy(repo_core, os.path.join(rt["mods_dir"], CORE_WOTMOD))
                     subjobs.append(("Native EXE & Proxy", "native", _run_native, {"exclusive": True}))
 
                 if plan["core_build"]:
@@ -1392,6 +1489,7 @@ def make_handler(config_path: str, job_mgr: JobManager):
                     def _sync_core(_pcb, _ce):
                         rt = _load_runtime_cfg()
                         if rt["mods_dir"] and os.path.isdir(rt["mods_dir"]):
+                            deployment.require_current(game_closed=True)
                             _atomic_copy(os.path.join(DEFAULT_OUT_DIR, CORE_WOTMOD), os.path.join(rt["mods_dir"], CORE_WOTMOD))
                     subjobs.append(("Sync Unified Core", "core", _sync_core))
 
@@ -1409,14 +1507,12 @@ def make_handler(config_path: str, job_mgr: JobManager):
                 for t_key in plan["tanks_sync"]:
                     spec = all_specs[t_key]
                     t_label = f"Sync {spec.get('display_name') or t_key}"
-                    subjobs.append((
-                        t_label,
-                        t_key,
-                        lambda _pcb, _ce, w=spec["wotmod"]: _atomic_copy(
-                            os.path.join(DEFAULT_OUT_DIR, w),
-                            os.path.join(_load_runtime_cfg()["mods_dir"], w),
-                        ),
-                    ))
+
+                    def _sync_tank(_pcb, _ce, name=spec["wotmod"]):
+                        deployment.require_current(game_closed=True)
+                        _atomic_copy(os.path.join(DEFAULT_OUT_DIR, name), os.path.join(deployment.mods_dir, name))
+
+                    subjobs.append((t_label, t_key, _sync_tank))
 
                 if plan["camos_build"]:
                     subjobs.append(("4K Camouflages", "camos", lambda pcb, ce, cw=balanced_workers: _build_camos(pcb, ce, cpu_workers=cw)))
@@ -1424,6 +1520,7 @@ def make_handler(config_path: str, job_mgr: JobManager):
                     def _sync_camos(_pcb, _ce):
                         rt = _load_runtime_cfg()
                         if rt["mods_dir"] and os.path.isdir(rt["mods_dir"]):
+                            deployment.require_current(game_closed=True)
                             _atomic_copy(os.path.join(DEFAULT_OUT_DIR, CAMOS_WOTMOD), os.path.join(rt["mods_dir"], CAMOS_WOTMOD))
                     subjobs.append(("Sync 4K Camouflages", "camos", _sync_camos))
 
@@ -1435,16 +1532,13 @@ def make_handler(config_path: str, job_mgr: JobManager):
                 if plan["maps_deploy"] or plan["maps_build"]:
                     def _deploy_maps(_pcb, _ce):
                         rt = _load_runtime_cfg()
+                        deployment.require_current(game_closed=True)
                         deploy_configured_maps(rt["game_dir"], DEFAULT_OUT_DIR, rt["cfg"])
-                    subjobs.append(("Install Maps", "maps_deploy", _deploy_maps, {"depends_on": ["map:*"]}))
+                    subjobs.append(("Install Maps", "maps_deploy", _deploy_maps,
+                                    {"depends_on": [f"map:{key}" for key in plan["maps_build"]]}))
 
-                def _noop(_pcb, _ce):
-                    return None
-
-                _noop._queueable = True  # type: ignore[attr-defined]
-                _noop._subjobs = subjobs  # type: ignore[attr-defined]
                 label = "Apply Core & Native" if apply_native_raw is True else "Apply & Sync"
-                if not job_mgr.start(label, _noop):
+                if not job_mgr.start(label, subjobs=subjobs, queueable=True, lock_key=cfg["game_dir"]):
                     self._send_json(409, {"error": "Another job is already running"})
                     return
                 self._send_json(202, {"ok": True, "started": "apply-core", "subjobs": len(subjobs)})
@@ -1454,6 +1548,7 @@ def make_handler(config_path: str, job_mgr: JobManager):
                 target = str(payload.get("target", "all"))
                 with CONFIG_IO_LOCK:
                     cfg = ensure_unified_config(config_path)
+                    deployment = ClientDeploymentTarget.capture(cfg["game_dir"])
                     camo_paths = selected_camo_paths(cfg)
                     if target == "camos" and not camo_paths:
                         self._send_json(400, {"error": "Select at least one camouflage texture first"})
@@ -1500,16 +1595,17 @@ def make_handler(config_path: str, job_mgr: JobManager):
                         _build_single_tank(target, progress_cb, cancel_event)
 
                 job_label = f"Build ({target})"
-                _run._queueable = True  # type: ignore[attr-defined]
+                job_target = None
+                subjobs = None
                 if map_cfg and map_specs:
                     job_label = f"{map_cfg['name']} Albedo"
-                    _run._job_target = target  # type: ignore[attr-defined]
+                    job_target = target
                 elif target == "camos":
                     job_label = "4K Camouflages"
-                    _run._job_target = "camos"  # type: ignore[attr-defined]
+                    job_target = "camos"
                 elif target == "core":
                     job_label = "Unified Core"
-                    _run._job_target = "core"  # type: ignore[attr-defined]
+                    job_target = "core"
                 elif target == "all":
                     active_tanks = resolve_albedo_tank_specs(cfg, cfg["game_dir"])
                     balanced_workers = _balanced_cpu_workers(len(active_tanks) + (1 if camo_specs else 0))
@@ -1527,14 +1623,13 @@ def make_handler(config_path: str, job_mgr: JobManager):
                             "camos",
                             lambda pcb, ce, cw=balanced_workers: _build_camos(pcb, ce, cpu_workers=cw),
                         ))
-                    _run._subjobs = subjobs  # type: ignore[attr-defined]
                 else:
                     all_specs = resolve_albedo_tank_specs(cfg, cfg["game_dir"], include_disabled=True)
                     if target in all_specs:
                         job_label = all_specs[target].get("display_name") or target
-                    _run._job_target = target  # type: ignore[attr-defined]
+                    job_target = target
 
-                if not job_mgr.start(job_label, _run):
+                if not job_mgr.start(job_label, _run, subjobs=subjobs, queueable=True, target=job_target, lock_key=cfg["game_dir"]):
                     self._send_json(409, {"error": f"{job_label} is already queued or another task is running"})
                     return
                 self._send_json(202, {"ok": True, "started": f"build:{target}"})
@@ -1556,11 +1651,16 @@ def make_handler(config_path: str, job_mgr: JobManager):
 
             if path == "/api/actions/stock":
                 cfg = ensure_unified_config(config_path)
+                deployment = ClientDeploymentTarget.capture(cfg["game_dir"])
 
                 def _run(_progress_cb, _cancel_event):
-                    return restore_stock(cfg["game_dir"], cfg, out_dir=DEFAULT_OUT_DIR)
+                    deployment.require_current()
+                    result = restore_stock(deployment.game_dir, cfg, out_dir=DEFAULT_OUT_DIR)
+                    if isinstance(result, dict) and result.get("ok") is False:
+                        raise RuntimeError(result.get("detail") or result.get("message") or "; ".join(result.get("errors", [])) or "Restore failed")
+                    return result
 
-                if not job_mgr.start("Restore Stock", _run):
+                if not job_mgr.start("Restore Stock", _run, lock_key=cfg["game_dir"]):
                     self._send_json(409, {"error": "Another job is already running"})
                     return
                 self._send_json(202, {"ok": True, "started": "stock"})
@@ -1568,25 +1668,147 @@ def make_handler(config_path: str, job_mgr: JobManager):
 
             self._send_json(404, {"error": "Not found"})
 
+    UnifiedWebGUIHandler.job_manager = job_mgr
     return UnifiedWebGUIHandler
+
+
+class AutoShutdownMonitor:
+    """Shuts down the local server when no browser tab or active job remains."""
+
+    def __init__(
+        self,
+        server: ThreadingHTTPServer,
+        job_mgr: JobManager,
+        *,
+        grace_sec: float = 5.0,
+        initial_timeout_sec: float = 60.0,
+    ) -> None:
+        self._server = server
+        self._job_mgr = job_mgr
+        self._grace_sec = max(0.05, float(grace_sec))
+        self._initial_timeout_sec = max(0.05, float(initial_timeout_sec))
+        self._lock = threading.Lock()
+        self._timer: Optional[threading.Timer] = None
+        self._had_client = False
+        self._stopped = False
+        self._job_mgr._on_activity_change = self.refresh
+        self.refresh()
+
+    def refresh(self) -> None:
+        with self._lock:
+            if self._stopped:
+                return
+            if self._timer is not None:
+                self._timer.cancel()
+                self._timer = None
+            if self._job_mgr.subscriber_count() > 0:
+                self._had_client = True
+                return
+            if self._job_mgr.is_running():
+                return
+            delay = self._grace_sec if self._had_client else self._initial_timeout_sec
+            timer = threading.Timer(delay, self._trigger_shutdown)
+            timer.daemon = True
+            self._timer = timer
+            timer.start()
+
+    def _trigger_shutdown(self) -> None:
+        with self._lock:
+            if self._stopped:
+                return
+            if self._job_mgr.subscriber_count() > 0 or self._job_mgr.is_running():
+                return
+            self._stopped = True
+            self._timer = None
+        self._server.shutdown()
+
+    def stop(self) -> None:
+        with self._lock:
+            self._stopped = True
+            if self._timer is not None:
+                self._timer.cancel()
+                self._timer = None
 
 
 class _LocalHTTPServer(ThreadingHTTPServer):
     allow_reuse_address = os.name != "nt"
 
+    def server_close(self) -> None:
+        monitor = getattr(self, "auto_shutdown_monitor", None)
+        if monitor is not None:
+            monitor.stop()
+            self.auto_shutdown_monitor = None
+        super().server_close()
+        guard = getattr(self, "workspace_guard", None)
+        if guard is not None:
+            self.workspace_guard = None
+            guard.seek(0)
+            msvcrt.locking(guard.fileno(), msvcrt.LK_UNLCK, 1)
+            guard.close()
 
-def start_server(port: int = 8742, config_path: str = DEFAULT_CONFIG_PATH) -> tuple[ThreadingHTTPServer, int]:
+
+class WorkspaceAlreadyOpen(RuntimeError):
+    def __init__(self, port: Optional[int]) -> None:
+        self.port = port
+        address = f" at http://127.0.0.1:{port}/" if port is not None else ""
+        super().__init__(f"WOT G.I.M is already using this configuration{address}")
+
+
+def start_server(
+    port: int = 8742,
+    config_path: str = DEFAULT_CONFIG_PATH,
+    *,
+    auto_shutdown_grace: Optional[float] = None,
+    initial_timeout_sec: float = 60.0,
+) -> tuple[ThreadingHTTPServer, int]:
     """Bind ThreadingHTTPServer strictly to 127.0.0.1, auto-incrementing up to +20 if busy."""
-    job_mgr = JobManager()
-    handler_cls = make_handler(config_path, job_mgr)
-    last_err: Optional[OSError] = None
-    for candidate in range(port, port + 21):
-        try:
-            server = _LocalHTTPServer(("127.0.0.1", candidate), handler_cls)
-            return server, candidate
-        except OSError as err:
-            last_err = err
-    raise RuntimeError(f"Could not bind to 127.0.0.1:{port}..{port + 20}: {last_err}")
+    workspace = os.path.normcase(os.path.realpath(os.path.abspath(config_path)))
+    digest = hashlib.sha256(workspace.encode("utf-8")).hexdigest()
+    lock_path = os.path.join(tempfile.gettempdir(), f"wot-gim-gui-{digest}.lock")
+    guard = os.fdopen(os.open(lock_path, os.O_CREAT | os.O_RDWR | os.O_BINARY), "r+b")
+    guard.seek(0)
+    try:
+        msvcrt.locking(guard.fileno(), msvcrt.LK_NBLCK, 1)
+    except OSError as err:
+        with guard:
+            guard.seek(1)
+            try:
+                existing_port = int(guard.read(5))
+            except (OSError, ValueError):
+                existing_port = 0
+        raise WorkspaceAlreadyOpen(existing_port if 0 < existing_port <= 65535 else None) from err
+    try:
+        guard.seek(1)
+        guard.truncate()
+        job_mgr = JobManager()
+        handler_cls = make_handler(config_path, job_mgr)
+        last_err: Optional[OSError] = None
+        for candidate in range(port, min(port + 21, 65536)):
+            try:
+                server = _LocalHTTPServer(("127.0.0.1", candidate), handler_cls)
+            except OSError as err:
+                last_err = err
+                continue
+            try:
+                guard.seek(1)
+                guard.write(str(server.server_port).encode("ascii"))
+                guard.flush()
+            except OSError:
+                server.server_close()
+                raise
+            server.workspace_guard = guard
+            if auto_shutdown_grace is not None:
+                server.auto_shutdown_monitor = AutoShutdownMonitor(
+                    server,
+                    job_mgr,
+                    grace_sec=auto_shutdown_grace,
+                    initial_timeout_sec=initial_timeout_sec,
+                )
+            return server, server.server_port
+        raise RuntimeError(f"Could not bind to a loopback port starting at {port}: {last_err}")
+    except BaseException:
+        guard.close()
+        raise
 
 
 def main() -> None:
@@ -1595,10 +1817,25 @@ def main() -> None:
     parser.add_argument("--open", dest="open_browser", action="store_true", help="Open browser automatically")
     parser.add_argument("--no-open", dest="open_browser", action="store_false", help="Do not open browser automatically")
     parser.set_defaults(open_browser=False)
+    parser.add_argument("--auto-shutdown", dest="auto_shutdown", action="store_true", help="Exit when all browser tabs close")
+    parser.add_argument("--no-auto-shutdown", dest="auto_shutdown", action="store_false", help="Keep server running after tabs close")
+    parser.set_defaults(auto_shutdown=None)
+    parser.add_argument("--idle-grace", type=float, default=5.0, help="Seconds to wait after last tab closes (default: 5.0)")
     parser.add_argument("--config", default=DEFAULT_CONFIG_PATH, help="Path to config.json")
     args = parser.parse_args()
 
-    server, bound_port = start_server(port=args.port, config_path=args.config)
+    auto_shutdown = args.open_browser if args.auto_shutdown is None else args.auto_shutdown
+    try:
+        server, bound_port = start_server(
+            port=args.port,
+            config_path=args.config,
+            auto_shutdown_grace=(args.idle_grace if auto_shutdown else None),
+        )
+    except WorkspaceAlreadyOpen as err:
+        print(f"[GUI] {err}")
+        if args.open_browser and err.port is not None:
+            webbrowser.open(f"http://127.0.0.1:{err.port}/")
+        return
     url = f"http://127.0.0.1:{bound_port}/"
     print(f"[GUI] WOT G.I.M Web GUI running at {url}")
     if args.open_browser:
@@ -1608,6 +1845,7 @@ def main() -> None:
     except KeyboardInterrupt:
         print("\n[GUI] Shutting down...")
     finally:
+        server.RequestHandlerClass.job_manager.shutdown()
         server.server_close()
 
 

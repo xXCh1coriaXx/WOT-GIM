@@ -16,6 +16,8 @@ import sys
 import threading
 import zipfile
 from collections import OrderedDict
+from dataclasses import dataclass
+from functools import cached_property
 from io import BytesIO
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
@@ -62,6 +64,7 @@ from map_textures import (  # noqa: E402
     validate_map_build,
 )
 from verify_mod import sha256_file  # noqa: E402
+from wot_lock import mutation_lock  # noqa: E402
 from build_mod import (  # noqa: E402
     DEFAULT_OUT_DIR,
     build_camos_wotmod,
@@ -94,6 +97,8 @@ DEFAULT_SHADOWS_CONFIG: Dict[str, Any] = {
     "terrain_visuals": True,
     "cpu_io_tuning": False,
     "frame_pacing": False,
+    "singlepass_hiz": False,
+    "spatial_audio_low_cpu": False,
     "exe_shadow_patch": False,
     "extend_shadow_detail": False,
     "volumetric_godrays": False,
@@ -213,6 +218,10 @@ def build_unified_core_wotmod(
             raw_terrain2 = zf_misc.read("system/data/terrain2.xml")
             patched_terrain2, _ = _patch_terrain2_bytes(raw_terrain2)
             entries["res/system/data/terrain2.xml"] = patched_terrain2
+        if shadows.get("singlepass_hiz", False) and "system/data/hierarchical_depth_settings.xml" in zf_misc.namelist():
+            hiz_node = decode_packed_xml(zf_misc.read("system/data/hierarchical_depth_settings.xml"))
+            hiz_node.set_value("useOldHiZ", False, TYPE_BOOL)
+            entries["res/system/data/hierarchical_depth_settings.xml"] = encode_packed_xml(hiz_node)
         raw_tdl = zf_misc.read("system/data/texture_detail_levels.xml")
 
     _emit(progress_cb, "core", 2, 5, "Merging texture_detail_levels.xml")
@@ -279,11 +288,26 @@ def build_unified_core_wotmod(
     e_node.set_value("renderer/maxDetailDistance", 150, TYPE_INT)
 
     if cpu_io_tuning:
-        e_node.set_value("globalIBSize", 2097152, TYPE_INT)
-        e_node.set_value("globalVBSize", 67108864, TYPE_INT)
+        e_node.set_value("renderer/globalIBSize", 2097152, TYPE_INT)
+        e_node.set_value("renderer/globalVBSize", 67108864, TYPE_INT)
+        e_node.set_value("enableBalanceCPU", False, TYPE_BOOL)
+        e_node.set_value("gameface/taskSystem/maxThreads", 2, TYPE_INT)
+        e_node.set_value("gameface/taskSystem/minThreads", 1, TYPE_INT)
+        e_node.set_value("gameface/taskSystem/cpuCoresThreshold", 5, TYPE_INT)
+        e_node.set_value("logging/file/maxSizeKB", 2048, TYPE_INT)
+        e_node.set_value("logging/file/trimToKB", 512, TYPE_INT)
+        e_node.set_value("logging/file/messageLength", 8192, TYPE_INT)
         e_node.set_value("animation/streamCacheSizeKB", 131072, TYPE_INT)
         e_node.set_value("soundMgr/WWISE_adv_profile/memoryManager_64bit/IOPoolSize", 32, TYPE_INT)
         e_node.set_value("soundMgr/WWISE_adv_profile/memoryManager_64bit/IOGranularity", 64, TYPE_INT)
+
+    if shadows.get("spatial_audio_low_cpu", False):
+        e_node.set_value("soundMgr/spatialAudio/presetConfigs/default/cpuLimitPercentage", 20, TYPE_INT)
+        e_node.set_value("soundMgr/spatialAudio/presetConfigs/default/enableGeometricDiffractionAndTransmission", False, TYPE_BOOL)
+        e_node.set_value("soundMgr/spatialAudio/presetConfigs/userPresets/high/numberOfPrimaryRays", 4, TYPE_INT)
+        e_node.set_value("soundMgr/spatialAudio/presetConfigs/userPresets/high/maxDiffractionOrder", 1, TYPE_INT)
+        e_node.set_value("soundMgr/spatialAudio/presetConfigs/userPresets/medium/numberOfPrimaryRays", 4, TYPE_INT)
+        e_node.set_value("soundMgr/spatialAudio/presetConfigs/userPresets/medium/maxDiffractionOrder", 1, TYPE_INT)
 
     entries["res/engine_config.xml"] = encode_packed_xml(e_node)
 
@@ -349,6 +373,8 @@ def _core_config_signature(game_dir: str, config: Dict[str, Any]) -> str:
                 "terrain_visuals",
                 "cpu_io_tuning",
                 "frame_pacing",
+                "singlepass_hiz",
+                "spatial_audio_low_cpu",
             )
         },
         "enabled_tanks": sorted(
@@ -377,11 +403,13 @@ def _any_native_enabled(shadows: Dict[str, Any]) -> bool:
     )
 
 
-def _remove_files(directory: str, filenames: List[str]) -> List[str]:
+def _remove_files(directory: str, filenames: List[str], *, strict: bool = False) -> List[str]:
     removed: List[str] = []
     if not directory or not os.path.isdir(directory):
         return removed
     for name in filenames:
+        if os.path.basename(name) != name or not name.lower().endswith(".wotmod"):
+            raise ValueError(f"Invalid mod filename: {name}")
         path = os.path.join(directory, name)
         if os.path.isfile(path):
             try:
@@ -389,8 +417,18 @@ def _remove_files(directory: str, filenames: List[str]) -> List[str]:
                 removed.append(name)
                 print(f"[CLEANUP] Removed {name} from {directory}")
             except OSError as err:
+                if strict:
+                    raise RuntimeError(f"Could not remove {path}: {err}") from err
                 print(f"[WARN] Could not remove {path}: {err}")
     return removed
+
+
+def cleanup_sync_packages(mods_dir: str, out_dir: str, plan: Dict[str, Any]) -> List[str]:
+    _remove_files(out_dir, plan["superseded_remove"], strict=True)
+    names = set(plan["superseded_remove"]) | set(plan["tanks_remove"])
+    if plan["camos_remove"]:
+        names.add(CAMOS_WOTMOD)
+    return _remove_files(mods_dir, sorted(names), strict=True)
 
 
 def resolve_albedo_tank_specs(config: Dict[str, Any], game_dir: str,
@@ -550,7 +588,12 @@ def _packages_signature(game_dir: str) -> tuple[tuple[str, int, int], ...]:
         return ()
 
 
-def _validate_map_build_cached(game_dir: str, map_spec: Dict[str, Any], archive_path: str) -> tuple[bool, str]:
+def _validate_map_build_cached(
+    game_dir: str,
+    map_spec: Dict[str, Any],
+    archive_path: str,
+    package_stamp: Optional[tuple[tuple[str, int, int], ...]] = None,
+) -> tuple[bool, str]:
     try:
         st = os.stat(archive_path)
     except OSError:
@@ -560,7 +603,8 @@ def _validate_map_build_cached(game_dir: str, map_spec: Dict[str, Any], archive_
         st.st_size,
         st.st_mtime_ns,
         os.path.normcase(os.path.abspath(game_dir)),
-        _packages_signature(game_dir),
+        map_spec["map_id"],
+        _packages_signature(game_dir) if package_stamp is None else package_stamp,
     )
     with _MAP_VALIDATE_LOCK:
         cached = _MAP_VALIDATE_CACHE.get(key)
@@ -640,8 +684,11 @@ def _maps_game_entry(
     game_dir: str,
     out_dir: str,
     map_spec: Optional[Dict[str, Any]] = None,
+    *,
+    state: Optional[Dict[str, Any]] = None,
 ) -> tuple[Dict[str, Any], str, Dict[str, Any]]:
-    state = _maps_state(out_dir)
+    if state is None:
+        state = _maps_state(out_dir)
     game_key = _map_key(game_dir)
     game_entry = state.setdefault(game_key, {})
     if not isinstance(game_entry, dict):
@@ -864,14 +911,91 @@ def _deploy_merged_maps(
     _remove_files(mods_dir, legacy_to_remove)
 
 
-def map_package_status(game_dir: str, out_dir: str, map_spec: Dict[str, Any]) -> Dict[str, Any]:
+class _MapStatusInspection:
+    """Share filesystem observations across the maps in one status response."""
+
+    def __init__(self, game_dir: str, out_dir: str) -> None:
+        self.game_dir = game_dir
+        self.out_dir = out_dir
+
+    @cached_property
+    def package_stamp(self) -> tuple[tuple[str, int, int], ...]:
+        return _packages_signature(self.game_dir)
+
+    @cached_property
+    def state(self) -> Dict[str, Any]:
+        return _maps_state(self.out_dir)
+
+    @cached_property
+    def destination(self) -> tuple[str, bool, bool]:
+        path = _maps_destination(self.game_dir)
+        _, _, entry = _maps_game_entry(self.game_dir, self.out_dir, state=self.state)
+        return path, os.path.exists(path), _merged_maps_owned(path, entry)
+
+    @cached_property
+    def collisions(self) -> Dict[str, tuple[bool, Optional[str], Optional[OSError | zipfile.BadZipFile]]]:
+        destination = self.destination[0]
+        mods_dir = os.path.dirname(destination)
+        with zipfile.ZipFile(destination) as archive:
+            resources = {name.lower() for name in archive.namelist()
+                         if name.lower().startswith("res/") and not name.endswith("/")}
+        known_legacy = {n.lower() for names in LEGACY_MAP_WOTMODS.values() for n in names}
+        result = {}
+        for name in os.listdir(mods_dir):
+            low = name.lower()
+            if not low.endswith(".wotmod") or low == MAPS_ALBEDO_WOTMOD.lower() or low in known_legacy:
+                continue
+            try:
+                with zipfile.ZipFile(os.path.join(mods_dir, name)) as archive:
+                    overlap = resources.intersection(item.lower() for item in archive.namelist())
+                    try:
+                        legacy = _is_wotgim_map_zip(archive)
+                    except (OSError, zipfile.BadZipFile):
+                        legacy = False
+                result[name] = legacy, min(overlap) if overlap else None, None
+            except (OSError, zipfile.BadZipFile) as err:
+                result[name] = False, None, err
+        return result
+
+
+def map_package_statuses(
+    game_dir: str, out_dir: str, maps: List[Dict[str, Any]],
+) -> Dict[str, Dict[str, Any]]:
+    inspection = _MapStatusInspection(game_dir, out_dir)
+    return {spec["key"]: map_package_status(game_dir, out_dir, spec, _inspection=inspection) for spec in maps}
+
+
+def map_package_status(
+    game_dir: str,
+    out_dir: str,
+    map_spec: Dict[str, Any],
+    *,
+    _inspection: Optional[_MapStatusInspection] = None,
+) -> Dict[str, Any]:
+    inspection = _inspection if _inspection is not None else _MapStatusInspection(game_dir, out_dir)
     map_name = map_spec["name"]
     local = os.path.join(out_dir, map_spec["wotmod"])
-    local_exists = os.path.isfile(local)
+    try:
+        size = os.path.getsize(local) if os.path.isfile(local) else None
+    except OSError:
+        size = None
+    local_exists = size is not None
     local_ok, local_detail = (
-        _validate_map_build_cached(game_dir, map_spec, local)
+        _validate_map_build_cached(game_dir, map_spec, local, inspection.package_stamp)
         if local_exists else (True, f"No local {map_name} build")
     )
+    selection = set(map_spec.get("textures", []))
+    built, marked, rebuild = False, False, bool(selection)
+    if local_exists:
+        try:
+            manifest = read_map_manifest(local)
+            marked = manifest.get("marked") is True
+            rebuild = (not local_ok or set(manifest["sources"]) != selection
+                       or manifest["scale"] != map_spec.get("scale", 2)
+                       or marked != bool(map_spec.get("mark_badges", False)))
+            built = True
+        except (OSError, ValueError, KeyError, zipfile.BadZipFile):
+            pass
     result = {
         "key": map_spec["key"],
         "map_id": map_spec["map_id"],
@@ -881,17 +1005,21 @@ def map_package_status(game_dir: str, out_dir: str, map_spec: Dict[str, Any]) ->
         "local_exists": local_exists,
         "local_ok": local_ok,
         "local_detail": local_detail,
+        "built": built,
+        "marked": marked,
+        "rebuild": rebuild,
+        "size": size if built else None,
         "installed": False,
         "desired": False,
     }
     try:
-        _, _, game_entry = _maps_game_entry(game_dir, out_dir, map_spec)
+        _, _, game_entry = _maps_game_entry(game_dir, out_dir, map_spec, state=inspection.state)
         entry = game_entry.get("maps", {}).get(map_spec["key"]) or {}
         desired = result["desired"] = bool(entry.get("desired"))
-        destination = _maps_destination(game_dir)
-        installed = _merged_maps_owned(destination, game_entry) and desired
+        _, exists, owned = inspection.destination
+        installed = owned and desired
         result["installed"] = installed
-        if os.path.exists(destination) and not _merged_maps_owned(destination, game_entry):
+        if exists and not owned:
             result.update(ok=False, status="conflict", detail=f"{MAPS_ALBEDO_WOTMOD} is not owned or was modified")
         elif not desired:
             result.update(ok=True, status="removed", detail=f"{map_name} is not installed")
@@ -901,8 +1029,13 @@ def map_package_status(game_dir: str, out_dir: str, map_spec: Dict[str, Any]) ->
             if not local_ok:
                 result.update(ok=False, status="stale", detail=local_detail)
             else:
-                legacy_ignored = set(_legacy_map_archives_in_mods(os.path.dirname(destination), {map_spec["wotmod"]}))
-                _map_collisions(destination, os.path.dirname(destination), map_name, legacy_ignored)
+                for archive, (legacy, overlap, error) in inspection.collisions.items():
+                    if legacy or archive.lower() == map_spec["wotmod"].lower():
+                        continue
+                    if error is not None:
+                        raise RuntimeError(f"Cannot check VFS collisions in {archive}: {error}") from error
+                    if overlap is not None:
+                        raise RuntimeError(f"{map_name} VFS collision with {archive}: {overlap}")
                 differs = local_exists and bool(entry.get("source_sha256")) and _map_hash(local) != entry["source_sha256"]
                 result.update(
                     ok=True,
@@ -1001,24 +1134,6 @@ def _sync_map_package(game_dir: str, out_dir: str, map_spec: Dict[str, Any]) -> 
             "desired": True,
         }
 
-def map_archive_matches_config(game_dir: str, out_dir: str, map_cfg: Dict[str, Any]) -> bool:
-    archive = os.path.join(out_dir, map_cfg["wotmod"])
-    if not os.path.isfile(archive):
-        return False
-    valid, _detail = _validate_map_build_cached(game_dir, map_cfg, archive)
-    if not valid:
-        return False
-    try:
-        manifest = read_map_manifest(archive)
-        return (
-            set(manifest.get("sources", [])) == set(map_cfg.get("textures", []))
-            and manifest.get("scale") == map_cfg.get("scale", 2)
-            and (manifest.get("marked") is True) == bool(map_cfg.get("mark_badges", False))
-        )
-    except (OSError, ValueError, KeyError, zipfile.BadZipFile):
-        return False
-
-
 def deploy_configured_maps(game_dir: str, out_dir: str, config: Dict[str, Any]) -> Dict[str, Dict[str, Any]]:
     state, _, game_entry = _maps_game_entry(game_dir, out_dir)
     maps_map = game_entry.setdefault("maps", {})
@@ -1033,7 +1148,14 @@ def deploy_configured_maps(game_dir: str, out_dir: str, config: Dict[str, Any]) 
         key = map_cfg["key"]
         want = bool(map_cfg.get("enabled", True) and map_cfg.get("textures"))
         local = os.path.join(out_dir, map_cfg["wotmod"])
-        if want and os.path.isfile(local):
+        if want:
+            if not os.path.isfile(local):
+                raise ValueError(f"Build the current {map_cfg['name']} selection before installing")
+            manifest = read_map_manifest(local)
+            if (set(manifest["sources"]) != set(map_cfg.get("textures", []))
+                    or manifest["scale"] != map_cfg.get("scale", 2)
+                    or (manifest.get("marked") is True) != bool(map_cfg.get("mark_badges", False))):
+                raise ValueError(f"Build the current {map_cfg['name']} selection before installing")
             maps_map[key] = {
                 "desired": True,
                 "map_id": map_cfg["map_id"],
@@ -1045,7 +1167,18 @@ def deploy_configured_maps(game_dir: str, out_dir: str, config: Dict[str, Any]) 
             maps_map[key] = {**maps_map[key], "desired": False}
 
     _deploy_merged_maps(game_dir, out_dir, state, game_entry, label="Map Albedo")
-    return {m["key"]: map_package_status(game_dir, out_dir, m) for m in configured}
+    return map_package_statuses(game_dir, out_dir, configured)
+
+
+@dataclass(frozen=True)
+class SyncArchiveFacts:
+    client_info: Dict[str, Any]
+    matching_copies: Dict[str, bool]
+    core_matches: bool
+    tank_matches: Dict[str, bool]
+    active_specs: Dict[str, Dict[str, Any]]
+    has_camo_specs: bool
+    camos_match: bool
 
 
 def plan_sync(
@@ -1053,8 +1186,11 @@ def plan_sync(
     out_dir: str,
     config: Dict[str, Any],
     native_status: Optional[Dict[str, Any]] = None,
+    *,
+    map_statuses: Optional[Dict[str, Dict[str, Any]]] = None,
+    archive_facts: Optional[SyncArchiveFacts] = None,
 ) -> Dict[str, Any]:
-    client_info = detect_client_paths(game_dir)
+    client_info = detect_client_paths(game_dir) if archive_facts is None else archive_facts.client_info
     mods_dir = client_info.get("mods_dir", "")
     if not client_info.get("valid") or not mods_dir:
         return {
@@ -1081,6 +1217,8 @@ def plan_sync(
     def _needs_copy(name: str) -> bool:
         if same_dir:
             return False
+        if archive_facts is not None and name in archive_facts.matching_copies:
+            return not archive_facts.matching_copies[name]
         repo_file = os.path.join(out_dir, name)
         client_file = os.path.join(mods_dir, name)
         if not os.path.isfile(repo_file) or not os.path.isfile(client_file):
@@ -1088,36 +1226,48 @@ def plan_sync(
         return sha256_file(repo_file) != sha256_file(client_file)
 
     repo_core = os.path.join(out_dir, CORE_WOTMOD)
-    core_build = not (os.path.isfile(repo_core) and core_archive_matches(repo_core, game_dir, config))
+    core_matches = (os.path.isfile(repo_core) and core_archive_matches(repo_core, game_dir, config)
+                    if archive_facts is None else archive_facts.core_matches)
+    core_build = not core_matches
     core_sync = (not core_build) and _needs_copy(CORE_WOTMOD)
 
-    active_specs = resolve_albedo_tank_specs(config, game_dir)
+    active_specs = resolve_albedo_tank_specs(config, game_dir) if archive_facts is None else archive_facts.active_specs
     tank_badge_map = {t.get("key"): bool(t.get("mark_badges", False)) for t in config.get("tanks", []) if t.get("key")}
     tanks_build: List[str] = []
     tanks_sync: List[str] = []
     for t_key, spec in active_specs.items():
         w_name = spec["wotmod"]
         w_path = os.path.join(out_dir, w_name)
-        if not tank_archive_matches(w_path, spec, tank_badge_map.get(t_key, False)):
+        if archive_facts is not None and t_key in archive_facts.tank_matches:
+            matches = archive_facts.tank_matches[t_key]
+        else:
+            matches = tank_archive_matches(w_path, spec, tank_badge_map.get(t_key, False))
+        if not matches:
             tanks_build.append(t_key)
         elif _needs_copy(w_name):
             tanks_sync.append(t_key)
 
-    camo_paths = selected_camo_paths(config) if config.get("include_camos", True) else set()
-    camo_specs = []
-    if camo_paths:
-        try:
-            camo_specs = resolve_camo_specs(game_dir, camo_paths, upscale_scale(config, "camo_scale", 4))
-        except ValueError:
-            camo_specs = []
-    include_camos = bool(camo_specs)
+    if archive_facts is None:
+        camo_paths = selected_camo_paths(config) if config.get("include_camos", True) else set()
+        camo_specs = []
+        if camo_paths:
+            try:
+                camo_specs = resolve_camo_specs(game_dir, camo_paths, upscale_scale(config, "camo_scale", 4))
+            except ValueError:
+                pass
+        include_camos = bool(camo_specs)
+        c_path = os.path.join(out_dir, CAMOS_WOTMOD)
+        want_camo_badges = bool(config.get("camo_mark_badges", False))
+        camos_match = include_camos and (camo_archive_matches(c_path, camo_specs)
+                                        and archive_has_mip_badges(c_path) == want_camo_badges)
+    else:
+        include_camos = archive_facts.has_camo_specs
+        camos_match = archive_facts.camos_match
     camos_build = False
     camos_sync = False
     camos_remove = False
     if include_camos:
-        c_path = os.path.join(out_dir, CAMOS_WOTMOD)
-        want_camo_badges = bool(config.get("camo_mark_badges", False))
-        if not (camo_archive_matches(c_path, camo_specs) and archive_has_mip_badges(c_path) == want_camo_badges):
+        if not camos_match:
             camos_build = True
         elif _needs_copy(CAMOS_WOTMOD):
             camos_sync = True
@@ -1143,13 +1293,15 @@ def plan_sync(
     ]
 
     configured_maps = get_configured_maps(config)
+    if map_statuses is None:
+        map_statuses = map_package_statuses(game_dir, out_dir, configured_maps)
     maps_build: List[str] = []
     maps_deploy = False
     for map_cfg in configured_maps:
         want = bool(map_cfg.get("enabled", True) and map_cfg.get("textures"))
-        pkg_st = map_package_status(game_dir, out_dir, map_cfg)
+        pkg_st = map_statuses[map_cfg["key"]]
         if want:
-            if not map_archive_matches_config(game_dir, out_dir, map_cfg):
+            if not pkg_st["built"] or pkg_st["rebuild"]:
                 maps_build.append(map_cfg["key"])
                 maps_deploy = True
             elif not pkg_st.get("installed") or not pkg_st.get("ok") or pkg_st.get("local_differs"):
@@ -1234,6 +1386,72 @@ def plan_sync(
     }
 
 
+def _client_version_stamp(game_dir: str) -> tuple:
+    stamps = []
+    for relative in ("paths.xml", "version.xml"):
+        try:
+            st = os.stat(os.path.join(game_dir, relative))
+            stamps.append((st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns))
+        except FileNotFoundError:
+            stamps.append(None)
+    return tuple(stamps)
+
+
+@dataclass(frozen=True)
+class ClientDeploymentTarget:
+    game_dir: str
+    mods_dir: str
+    stamp: tuple
+
+    @classmethod
+    def capture(cls, game_dir: str):
+        resolved = os.path.realpath(game_dir) if game_dir else ""
+        info = detect_client_paths(resolved)
+        return cls(resolved, info.get("mods_dir", ""), _client_version_stamp(resolved))
+
+    def require_current(self, *, game_closed: bool = False) -> None:
+        if self.stamp != _client_version_stamp(self.game_dir):
+            raise RuntimeError("The game client changed since this job was accepted. Run the action again.")
+        if game_closed:
+            import shadow_patcher_gui as spg
+
+            spg.ensure_game_closed()
+
+
+def apply_native_profile(game_dir: str, config: Dict[str, Any], out_dir: str = DEFAULT_OUT_DIR) -> List[str]:
+    """Apply native settings while retaining the installed Unified core."""
+    import shadow_patcher_gui as spg
+
+    shadows = dict(DEFAULT_SHADOWS_CONFIG)
+    if isinstance(config.get("shadows"), dict):
+        shadows.update(config["shadows"])
+    if not _any_native_enabled(shadows):
+        return []
+    client_info = detect_client_paths(game_dir)
+    if not client_info.get("valid") or not client_info.get("mods_dir"):
+        raise RuntimeError(f"Invalid World of Tanks client directory: {game_dir}")
+    installed = Path(client_info["mods_dir"]) / CORE_WOTMOD
+    local = Path(out_dir) / CORE_WOTMOD
+    excluded = None
+    if installed.is_file() and local.is_file() and installed.resolve() != local.resolve():
+        digest = sha256_file(str(local))
+        if sha256_file(str(installed)) == digest:
+            excluded = (installed, digest)
+    settings = spg.ProxySettings(
+        use_wotmod=False, use_water_mod=False, use_visual_mod=False,
+        optimize_engine_config=False, streaming_mode="stock", frame_pacing=False,
+        universal_shadow_patch=bool(shadows.get("exe_shadow_patch", False)),
+        extend_shadow_detail=bool(shadows.get("extend_shadow_detail", False)),
+        volumetric_godrays=bool(shadows.get("volumetric_godrays", False)),
+        asm_static_shadows=bool(shadows.get("asm_static_shadows", False)),
+        universal_atlas=bool(shadows.get("universal_atlas", False)),
+        atlas_scale=int(shadows.get("atlas_scale", 3)),
+        max_frame_latency=int(shadows.get("max_frame_latency", 1)),
+    )
+    return spg.apply_profile(Path(game_dir), str(shadows.get("profile", "universal")), settings,
+                             excluded_conflict=excluded)
+
+
 def apply_unified(
     game_dir: str,
     config: Dict[str, Any],
@@ -1248,6 +1466,9 @@ def apply_unified(
     if not client_info.get("valid") or not client_info.get("mods_dir"):
         raise RuntimeError(f"Invalid World of Tanks client directory: {game_dir}")
 
+    deployment = ClientDeploymentTarget.capture(game_dir)
+    deployment.require_current(game_closed=True)
+
     camo_paths = selected_camo_paths(config) if config.get("include_camos", True) else set()
     camo_specs = resolve_camo_specs(game_dir, camo_paths, upscale_scale(config, "camo_scale", 4))
     include_camos = bool(camo_specs)
@@ -1256,45 +1477,15 @@ def apply_unified(
     os.makedirs(out_dir, exist_ok=True)
     os.makedirs(mods_dir, exist_ok=True)
 
-    shadows = dict(DEFAULT_SHADOWS_CONFIG)
-    if isinstance(config.get("shadows"), dict):
-        shadows.update(config["shadows"])
-
-    native_logs: List[str] = []
-    if apply_native and _any_native_enabled(shadows):
-        import shadow_patcher_gui as spg
-
-        if spg.is_wot_running():
-            raise RuntimeError("World of Tanks is currently running. Close the game before applying native EXE/proxy patches.")
-        # Remove CORE_WOTMOD temporarily so TankPort's conflict scan does not block shader/XML checks
-        _remove_files(mods_dir, [CORE_WOTMOD])
-        settings = spg.ProxySettings(
-            use_wotmod=False,
-            use_water_mod=False,
-            use_visual_mod=False,
-            optimize_engine_config=False,
-            streaming_mode="stock",
-            frame_pacing=False,
-            universal_shadow_patch=bool(shadows.get("exe_shadow_patch", False)),
-            extend_shadow_detail=bool(shadows.get("extend_shadow_detail", False)),
-            volumetric_godrays=bool(shadows.get("volumetric_godrays", False)),
-            asm_static_shadows=bool(shadows.get("asm_static_shadows", False)),
-            universal_atlas=bool(shadows.get("universal_atlas", False)),
-            atlas_scale=int(shadows.get("atlas_scale", 3)),
-            max_frame_latency=int(shadows.get("max_frame_latency", 1)),
-        )
-        native_logs = spg.apply_profile(Path(game_dir), str(shadows.get("profile", "universal")), settings)
-        for line in native_logs:
-            print(f"[NATIVE] {line}")
+    native_logs = apply_native_profile(game_dir, config, out_dir) if apply_native else []
+    for line in native_logs:
+        print(f"[NATIVE] {line}")
 
     plan = plan_sync(game_dir, out_dir, config)
     active_specs = resolve_albedo_tank_specs(config, game_dir)
 
-    _remove_files(out_dir, plan["superseded_remove"])
-    removed = _remove_files(
-        mods_dir,
-        sorted(set(plan["superseded_remove"]) | set(plan["tanks_remove"]) | ({CAMOS_WOTMOD} if plan["camos_remove"] else set())),
-    )
+    deployment.require_current(game_closed=True)
+    removed = cleanup_sync_packages(mods_dir, out_dir, plan)
 
     built: List[str] = []
     synced: List[str] = []
@@ -1311,6 +1502,7 @@ def apply_unified(
         }
 
     if (plan["core_build"] or plan["core_sync"]) and os.path.abspath(out_dir) != os.path.abspath(mods_dir) and os.path.isfile(core_path):
+        deployment.require_current(game_closed=True)
         _atomic_copy(core_path, os.path.join(mods_dir, CORE_WOTMOD))
         synced.append(CORE_WOTMOD)
         print(f"[SYNC] Synced {CORE_WOTMOD} -> {os.path.join(mods_dir, CORE_WOTMOD)}")
@@ -1347,6 +1539,7 @@ def apply_unified(
             )
             built.append(w_name)
         if os.path.isfile(w_path) and os.path.abspath(out_dir) != os.path.abspath(mods_dir):
+            deployment.require_current(game_closed=True)
             _atomic_copy(w_path, os.path.join(mods_dir, w_name))
             synced.append(w_name)
             print(f"[SYNC] Synced {w_name} -> {os.path.join(mods_dir, w_name)}")
@@ -1356,6 +1549,7 @@ def apply_unified(
         w_name = spec["wotmod"]
         w_path = os.path.join(out_dir, w_name)
         if os.path.isfile(w_path) and os.path.abspath(out_dir) != os.path.abspath(mods_dir):
+            deployment.require_current(game_closed=True)
             _atomic_copy(w_path, os.path.join(mods_dir, w_name))
             synced.append(w_name)
             print(f"[SYNC] Synced {w_name} -> {os.path.join(mods_dir, w_name)}")
@@ -1382,6 +1576,7 @@ def apply_unified(
             )
             built.append(CAMOS_WOTMOD)
         if (plan["camos_build"] or plan["camos_sync"]) and os.path.isfile(c_path) and os.path.abspath(out_dir) != os.path.abspath(mods_dir):
+            deployment.require_current(game_closed=True)
             _atomic_copy(c_path, os.path.join(mods_dir, CAMOS_WOTMOD))
             synced.append(CAMOS_WOTMOD)
             print(f"[SYNC] Synced {CAMOS_WOTMOD} -> {os.path.join(mods_dir, CAMOS_WOTMOD)}")
@@ -1422,9 +1617,10 @@ def apply_unified(
                 maps_built = True
 
     if plan["maps_deploy"] or maps_built:
+        deployment.require_current(game_closed=True)
         maps = deploy_configured_maps(game_dir, out_dir, config)
     else:
-        maps = {spec["key"]: map_package_status(game_dir, out_dir, spec) for spec in get_configured_maps(config)}
+        maps = map_package_statuses(game_dir, out_dir, get_configured_maps(config))
     for _name, status in maps.items():
         if not status["ok"]:
             print(f"[WARN] {status['name']}: {status['detail']}", flush=True)
@@ -1445,10 +1641,19 @@ def apply_unified(
 
 
 def restore_stock(game_dir: str, config: Dict[str, Any], out_dir: str = DEFAULT_OUT_DIR) -> Dict[str, Any]:
-    """Remove CORE_WOTMOD and managed 4K .wotmods from mods_dir and restore any TankPort EXE/proxy changes."""
-    client_info = detect_client_paths(game_dir)
-    mods_dir = client_info.get("mods_dir", "")
+    """Restore known-owned files and report any preserved or failed changes."""
+    import shadow_patcher_gui as spg
 
+    client_info = detect_client_paths(game_dir)
+    if not client_info.get("valid") or not client_info.get("mods_dir"):
+        return {"ok": False, "removed_mods": [], "native_logs": [], "errors": [f"Invalid World of Tanks client directory: {game_dir}"]}
+    try:
+        if spg.is_wot_running():
+            raise RuntimeError("World of Tanks is running. Close the game before restoring stock.")
+    except Exception as err:
+        return {"ok": False, "removed_mods": [], "native_logs": [], "errors": [str(err)]}
+
+    mods_dir = client_info["mods_dir"]
     managed = {CORE_WOTMOD, CAMOS_WOTMOD, *SUPERSEDED_WOTMODS, *_orphan_tank_archives(mods_dir, set())}
     for legacy_names in LEGACY_MAP_WOTMODS.values():
         managed.update(legacy_names)
@@ -1457,47 +1662,93 @@ def restore_stock(game_dir: str, config: Dict[str, Any], out_dir: str = DEFAULT_
             managed.add(entry["wotmod"])
         elif entry.get("key"):
             managed.add(f"{entry['key']}_4k.wotmod")
-
-    removed_mods = _remove_files(mods_dir, sorted(managed))
-    native_logs: List[str] = []
+    removed_mods, native_logs, errors = [], [], []
+    for name in sorted(managed):
+        if os.path.basename(name) != name or not name.lower().endswith(".wotmod"):
+            errors.append(f"Invalid mod filename: {name}")
+            continue
+        # Only a byte-identical local output is evidence of ownership.
+        installed = Path(mods_dir) / name
+        local = Path(out_dir) / name
+        if not installed.is_file():
+            continue
+        try:
+            if installed.resolve() == local.resolve() or not local.is_file() or sha256_file(str(installed)) != sha256_file(str(local)):
+                errors.append(f"Preserved unowned or modified package: {installed}")
+                continue
+            installed.unlink()
+            removed_mods.append(name)
+        except OSError as err:
+            errors.append(f"Could not remove {installed}: {err}")
     for spec in get_configured_maps(config):
         try:
             status = map_package_status(game_dir, out_dir, spec)
             if status["installed"] or status["desired"] or not status["ok"]:
-                remove_map_package(game_dir, out_dir, spec)
-                if status["installed"] and MAPS_ALBEDO_WOTMOD not in removed_mods:
+                result = remove_map_package(game_dir, out_dir, spec)
+                if not result["ok"]:
+                    errors.append(f"{spec['name']} removal: {result['detail']}")
+                elif status["installed"] and MAPS_ALBEDO_WOTMOD not in removed_mods:
                     removed_mods.append(MAPS_ALBEDO_WOTMOD)
         except (OSError, RuntimeError, ValueError) as err:
-            native_logs.append(f"[WARN] {spec['name']} removal: {err}")
+            errors.append(f"{spec['name']} removal: {err}")
     client_path = Path(game_dir)
-    if client_path.is_dir():
-        try:
-            import shadow_patcher_gui as spg
-
-            exe_path = client_path / "win64" / "WorldOfTanks.exe"
-            dll_path = client_path / "win64" / "d3d11.dll"
-            ini_path = client_path / "win64" / "eu_shadow_proxy.ini"
-            prev_zip = client_path / spg.PROFILE_STATE / "previous.zip"
-            exe_info = spg.inspect_exe_binary(exe_path) if exe_path.is_file() else None
-            needs_native_restore = prev_zip.is_file() or dll_path.is_file() or (exe_info is not None and exe_info.state != "STOCK")
-
-            if needs_native_restore:
-                if spg.is_wot_running():
-                    raise RuntimeError("World of Tanks is running. Close the game before restoring stock EXE/proxy.")
-                if prev_zip.is_file():
-                    native_logs.extend(spg.restore_previous(client_path))
+    try:
+        exe_path = client_path / "win64" / "WorldOfTanks.exe"
+        dll_path = client_path / "win64" / "d3d11.dll"
+        ini_path = client_path / "win64" / "eu_shadow_proxy.ini"
+        prev_zip = client_path / spg.PROFILE_STATE / "previous.zip"
+        exe_info = spg.inspect_exe_binary(exe_path) if exe_path.is_file() else None
+        if prev_zip.is_file():
+            native_logs.extend(spg.restore_previous(client_path))
+            remaining = []
+            if not exe_path.is_file() or spg._file_sha256(exe_path) != spg.STOCK_EXE_SHA256:
+                remaining.append("executable is not the verified stock build")
+            for path in (spg.DLL_REL_PATH, spg.INI_REL_PATH, spg.MOD_REL_PATH,
+                         spg.WATER_MOD_REL_PATH, spg.VISUAL_MOD_REL_PATH,
+                         spg.LOOSE_TDL_REL_PATH, spg.LOOSE_TDL_HASH):
+                if (client_path / path).exists():
+                    remaining.append(f"{path} remains")
+            for label, inspect in (("engine configuration", spg.inspect_engine_config),
+                                   ("streaming configuration", spg.inspect_streaming_config)):
+                if inspect(client_path).get("state") != "STOCK":
+                    remaining.append(f"{label} is not verified stock")
+            if remaining:
+                errors.append("Previous TankPort profile restored, but stock state is not verified: " + "; ".join(remaining))
+        else:
+            if exe_info is not None and exe_info.state != "STOCK":
+                original_sha256 = spg._file_sha256(exe_path)
+                fd, staged_name = tempfile.mkstemp(prefix=".stock-exe-", suffix=".tmp", dir=exe_path.parent)
+                os.close(fd)
+                staged = Path(staged_name)
+                try:
+                    shutil.copyfile(exe_path, staged)
+                    message = spg.restore_stock_exe(staged)
+                    if spg._file_sha256(staged) != spg.STOCK_EXE_SHA256:
+                        raise RuntimeError("The staged executable does not match the verified stock hash")
+                    spg.ensure_game_closed()
+                    if spg._file_sha256(exe_path) != original_sha256:
+                        raise RuntimeError("WorldOfTanks.exe changed while preparing stock restore")
+                    staged.replace(exe_path)
+                    native_logs.append(message)
+                finally:
+                    staged.unlink(missing_ok=True)
+            if dll_path.is_file():
+                if spg.proxy_artifact_status(dll_path)[1]:
+                    spg.ensure_game_closed()
+                    dll_path.unlink()
+                    native_logs.append(f"Removed {dll_path.relative_to(client_path)}")
                 else:
-                    if exe_info is not None and exe_info.state != "STOCK":
-                        native_logs.append(spg.restore_stock_exe(exe_path))
-                    for p in (dll_path, ini_path):
-                        if p.is_file():
-                            p.unlink()
-                            native_logs.append(f"Removed {p.relative_to(client_path)}")
-        except Exception as err:
-            native_logs.append(f"[WARN] Native restore note: {err}")
-            print(f"[WARN] Native restore note: {err}")
-
-    return {"ok": True, "removed_mods": removed_mods, "native_logs": native_logs}
+                    errors.append(f"Preserved unowned native file: {dll_path}")
+            if ini_path.is_file():
+                if spg.DIST_PROXY_INI.is_file() and spg._file_sha256(ini_path) == spg._file_sha256(spg.DIST_PROXY_INI):
+                    spg.ensure_game_closed()
+                    ini_path.unlink()
+                    native_logs.append(f"Removed {ini_path.relative_to(client_path)}")
+                else:
+                    errors.append(f"Preserved unowned native file: {ini_path}")
+    except Exception as err:
+        errors.append(f"Native restore: {err}")
+    return {"ok": not errors, "removed_mods": removed_mods, "native_logs": native_logs, "errors": errors}
 
 
 def main() -> None:
@@ -1517,17 +1768,25 @@ def main() -> None:
     game_dir = cfg["game_dir"]
 
     if args.stock:
-        res = restore_stock(game_dir, cfg)
+        with mutation_lock(game_dir, DEFAULT_OUT_DIR):
+            res = restore_stock(game_dir, cfg)
         print(f"[STOCK] Removed: {res['removed_mods']}")
+        for error in res["errors"]:
+            print(f"[ERROR] {error}", file=sys.stderr)
+        if not res["ok"]:
+            raise SystemExit(1)
         return
     if args.core_only:
-        build_unified_core_wotmod(game_dir, cfg, out_dir=DEFAULT_OUT_DIR)
+        with mutation_lock(game_dir, DEFAULT_OUT_DIR):
+            build_unified_core_wotmod(game_dir, cfg, out_dir=DEFAULT_OUT_DIR)
         return
     if args.apply:
-        apply_unified(game_dir, cfg, out_dir=DEFAULT_OUT_DIR, build_missing_textures=True, apply_native=True)
+        with mutation_lock(game_dir, DEFAULT_OUT_DIR):
+            apply_unified(game_dir, cfg, out_dir=DEFAULT_OUT_DIR, build_missing_textures=True, apply_native=True)
         return
     if args.patch_sync:
-        apply_unified(game_dir, cfg, out_dir=DEFAULT_OUT_DIR, build_missing_textures=True, apply_native=False)
+        with mutation_lock(game_dir, DEFAULT_OUT_DIR):
+            apply_unified(game_dir, cfg, out_dir=DEFAULT_OUT_DIR, build_missing_textures=True, apply_native=False)
         return
 
     parser.print_help()

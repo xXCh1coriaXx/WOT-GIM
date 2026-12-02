@@ -1,15 +1,17 @@
+import { openTextureComparison, bindComparisonDialog } from "/static/comparison.js";
+
 (() => {
   "use strict";
 
   const PAGE_SIZE = 60;
   const CAMO_PAGE_SIZE = 24;
   const MAX_LOG_LINES = 300;
-  let comparison;
   let refreshStatusTimer = null;
 
   const state = {
     status: null,
     config: null,
+    configRevision: null,
     availableModels: [],
     catalog: [],
     catalogPage: 1,
@@ -31,6 +33,7 @@
     shadowsDirty: false,
     settingsDirty: false,
     eventSource: null,
+    eventRevision: -1,
   };
 
   const $ = (id) => document.getElementById(id);
@@ -60,10 +63,26 @@
     setTimeout(() => el.remove(), 4000);
   }
 
-  async function apiFetch(url, options = {}) {
+  let sessionPromise;
+  async function getSession() {
+    if (!sessionPromise) {
+      const pending = fetch("/api/session").then((response) => {
+        if (!response.ok) throw new Error("Could not establish local session");
+        return response.json();
+      }).then((data) => data.token);
+      sessionPromise = pending;
+      pending.catch(() => { if (sessionPromise === pending) sessionPromise = null; });
+    }
+    return sessionPromise;
+  }
+
+  async function apiFetch(url, options = {}, retrySession = true) {
+    const mutating = (options.method || "GET").toUpperCase() !== "GET";
+    const token = mutating ? await getSession() : null;
     const res = await fetch(url, {
-      headers: { "Content-Type": "application/json", ...(options.headers || {}) },
       ...options,
+      headers: { "Content-Type": "application/json", ...(options.headers || {}),
+        ...(mutating ? { "X-Session-Token": token } : {}) },
     });
     const text = await res.text();
     let data = {};
@@ -73,9 +92,17 @@
       data = { error: text };
     }
     if (!res.ok) {
+      if (mutating && retrySession && res.status === 403 && data.error === "Invalid local session") {
+        sessionPromise = null;
+        return apiFetch(url, options, false);
+      }
       const err = new Error(data.error || data.message || `HTTP ${res.status}`);
       err.status = res.status;
       throw err;
+    }
+    if (mutating && data.config && data.revision) {
+      state.config = data.config;
+      state.configRevision = data.revision;
     }
     return data;
   }
@@ -359,6 +386,8 @@
       { label: "Terrain2 & No-Split", on: Boolean(sh.terrain_visuals) },
       { label: "CPU/I/O Tuning", on: Boolean(sh.cpu_io_tuning) },
       { label: "Frame Pacing", on: Boolean(sh.frame_pacing) },
+      { label: "Single-Pass Hi-Z", on: Boolean(sh.singlepass_hiz) },
+      { label: "Audio CPU Cap", on: Boolean(sh.spatial_audio_low_cpu) },
     ];
     const precache = state.status?.game_log_precache;
     if (precache?.checked && precache.enabled_zero === false) {
@@ -509,9 +538,10 @@
   async function saveConfigPatch(nextConfig) {
     const res = await apiFetch("/api/config", {
       method: "POST",
-      body: JSON.stringify(nextConfig),
+      body: JSON.stringify({ config: nextConfig, revision: state.configRevision }),
     });
     state.config = res.config || res;
+    state.configRevision = res.revision;
     if (res.available_models) state.availableModels = res.available_models;
     await refreshStatus();
   }
@@ -519,144 +549,6 @@
   // =========================================================================
   // Texture Inspector Modal
   // =========================================================================
-
-  async function loadTextureImage(url, alt, signal) {
-    signal.throwIfAborted();
-    const image = new Image();
-    image.alt = alt;
-    image.draggable = false;
-    const cancel = () => image.removeAttribute("src");
-    signal.addEventListener("abort", cancel, { once: true });
-    image.src = url;
-    try {
-      await image.decode();
-      return image;
-    } finally {
-      signal.removeEventListener("abort", cancel);
-    }
-  }
-
-  function updateComparisonZoom() {
-    const stage = $("comparisonStage");
-    const image = stage.firstElementChild;
-    if (!image) return;
-    const zoom = $("comparisonZoom").value;
-    const ratio = image.naturalWidth / image.naturalHeight;
-    stage.dataset.zoom = zoom;
-    stage.style.aspectRatio = ratio;
-    stage.style.width = zoom === "fit"
-      ? `min(100%, ${image.naturalWidth}px, ${58 * ratio}vh)`
-      : `${image.naturalWidth * Number(zoom)}px`;
-  }
-
-  function updateComparisonView() {
-    const stage = $("comparisonStage");
-    const view = $("comparisonView");
-    stage.dataset.view = view.disabled ? "" : view.value;
-    $("comparisonSplit").disabled = stage.dataset.view !== "split";
-  }
-
-  function openTextureComparison(textures, index) {
-    const dialog = $("textureComparison");
-    comparison = { textures, index, pan: [0, 0] };
-    $("comparisonSplit").value = 50;
-    const stage = $("comparisonStage");
-    stage.hidden = true;
-    stage.style.setProperty("--split", "50%");
-    $("comparisonZoom").value = "fit";
-    $("comparisonView").value = "split";
-    dialog.showModal();
-    renderTextureComparison();
-  }
-
-  function navigateComparison(offset) {
-    const index = comparison.index + offset;
-    if (index < 0 || index >= comparison.textures.length) return;
-    comparison.index = index;
-    renderTextureComparison();
-  }
-
-  async function renderTextureComparison() {
-    const { textures, index } = comparison;
-    const tex = textures[index];
-    comparison.controller?.abort();
-    comparison.controller = new AbortController();
-    const { signal } = comparison.controller;
-    const viewport = $("comparisonViewport");
-    const stage = $("comparisonStage");
-    const zoom = $("comparisonZoom");
-    const view = $("comparisonView");
-    const status = $("comparisonStatus");
-    const details = $("comparisonDetails");
-    if (!stage.hidden) comparison.pan = [viewport.scrollLeft, viewport.scrollTop];
-    $("comparisonPrevious").disabled = index === 0;
-    $("comparisonNext").disabled = index === textures.length - 1;
-    $("comparisonPosition").textContent = `${index + 1} / ${textures.length}`;
-    $("comparisonTitle").textContent = tex.name;
-    details.textContent = "";
-    status.textContent = "Loading full-resolution textures…";
-    status.hidden = false;
-    stage.hidden = true;
-    stage.replaceChildren();
-    zoom.disabled = true;
-    view.disabled = true;
-    updateComparisonView();
-
-    const imageUrl = (variant) => {
-      const params = new URLSearchParams({ entry: tex.entry, variant, pkg: tex.pkg });
-      if (tex.map) params.set("map", tex.map);
-      return `/api/texture-image?${params}`;
-    };
-    const loadUpscaled = async () => {
-      if (tex.built) {
-        try {
-          const image = await loadTextureImage(imageUrl("built"), "Built upscaled texture", signal);
-          return { image, source: "local build" };
-        } catch (err) {
-          if (signal.aborted || !tex.cache_file) throw err;
-        }
-      }
-      if (!tex.cache_file) return null;
-      const url = `/api/preview?${new URLSearchParams({ file: tex.cache_file, full: "1" })}`;
-      const image = await loadTextureImage(url, "Cached upscaled texture", signal);
-      return { image, source: "upscaling cache" };
-    };
-    const [vanilla, upscaled] = await Promise.allSettled([
-      loadTextureImage(imageUrl("vanilla"), "Vanilla texture", signal),
-      loadUpscaled(),
-    ]);
-    if (signal.aborted || !$("textureComparison").open) return;
-    const original = vanilla.value;
-    const result = upscaled.value;
-    const dimensions = (image) => `${image.naturalWidth}×${image.naturalHeight}`;
-    const labels = [];
-    const messages = [];
-    if (result) {
-      stage.append(result.image);
-      labels.push(`Upscaled ${dimensions(result.image)} · ${result.source}`);
-    } else {
-      messages.push(upscaled.status === "rejected"
-        ? "The upscaled image could not be loaded."
-        : tex.map ? "No built upscale is available for this texture."
-          : "No upscaled image is available. Include this texture in a build to compare it.");
-    }
-    if (original) {
-      original.className = "comparison-vanilla";
-      stage.append(original);
-      labels.unshift(`Vanilla ${dimensions(original)} · ${tex.pkg}`);
-    } else {
-      messages.push("The vanilla image could not be loaded.");
-    }
-    details.textContent = labels.join("  |  ");
-    status.textContent = messages.join(" ");
-    status.hidden = messages.length === 0;
-    view.disabled = !original || !result;
-    zoom.disabled = !original && !result;
-    stage.hidden = zoom.disabled;
-    updateComparisonView();
-    updateComparisonZoom();
-    viewport.scrollTo(...comparison.pan);
-  }
 
   async function openInspector(tank) {
     const modal = $("inspectorModal");
@@ -746,6 +638,8 @@
       $("shTerrainVisuals").checked = Boolean(sh.terrain_visuals);
       $("shCpuIoTuning").checked = Boolean(sh.cpu_io_tuning);
       $("shFramePacing").checked = Boolean(sh.frame_pacing);
+      $("shSinglepassHiz").checked = Boolean(sh.singlepass_hiz);
+      $("shSpatialAudioLowCpu").checked = Boolean(sh.spatial_audio_low_cpu);
 
       $("shProfile").value = sh.profile || "universal";
       $("shMaxFrameLatency").value = sh.max_frame_latency ?? 1;
@@ -802,6 +696,8 @@
       terrain_visuals: $("shTerrainVisuals").checked,
       cpu_io_tuning: $("shCpuIoTuning").checked,
       frame_pacing: $("shFramePacing").checked,
+      singlepass_hiz: $("shSinglepassHiz").checked,
+      spatial_audio_low_cpu: $("shSpatialAudioLowCpu").checked,
       profile: $("shProfile").value,
       max_frame_latency: Math.max(1, Number($("shMaxFrameLatency").value) || 1),
       exe_shadow_patch: $("shExePatch").checked,
@@ -1528,6 +1424,28 @@
       $("sseDot").className = "status-dot";
     };
 
+    function acceptEvent(data) {
+      if (typeof data.revision !== "number") return true;
+      if (data.revision < state.eventRevision) return false;
+      state.eventRevision = data.revision;
+      return true;
+    }
+
+    es.addEventListener("state", (ev) => {
+      const snapshot = JSON.parse(ev.data);
+      state.eventRevision = -1;
+      acceptEvent(snapshot);
+      state.jobs = snapshot.jobs || [];
+      setJobRunning(snapshot.running);
+      renderActivityQueue();
+      updateBuildingBadges();
+      if (snapshot.last_outcome?.checks) renderVerifyResults(snapshot.last_outcome.checks);
+      if (!snapshot.running && snapshot.last_outcome) {
+        $("activityStatusText").textContent = snapshot.last_outcome.message || "Finished";
+      }
+      scheduleRefreshStatus();
+    });
+
     es.addEventListener("log", (ev) => {
       try {
         const d = JSON.parse(ev.data);
@@ -1540,6 +1458,7 @@
     es.addEventListener("queue", (ev) => {
       try {
         const d = JSON.parse(ev.data);
+        if (!acceptEvent(d)) return;
         state.jobs = Array.isArray(d.jobs) ? d.jobs : [];
         const running = state.jobs.some((j) => j.status === "running" || j.status === "queued");
         renderActivityQueue();
@@ -1553,6 +1472,13 @@
     });
 
     es.addEventListener("job_done", () => {
+      const revision = state.configRevision;
+      apiFetch("/api/config").then((data) => {
+        if (state.configRevision === revision) {
+          state.config = data.config;
+          state.configRevision = data.revision;
+        }
+      }).catch(() => {});
       scheduleRefreshStatus();
       if (!$("camosCatalog").hidden && $("panel-catalog").classList.contains("active")) loadCamoCatalog();
       if (!$("mapsCatalog").hidden && $("panel-catalog").classList.contains("active")) {
@@ -1563,10 +1489,18 @@
     es.addEventListener("progress", (ev) => {
       try {
         const d = JSON.parse(ev.data);
+        if (!acceptEvent(d)) return;
         const pct = d.total > 0 ? Math.round((d.current / d.total) * 100) : (d.percent ?? 0);
         const stage = String(d.stage || "");
         const prevTarget = d.target ?? state.activeBuild?.target ?? (stage ? `map:${stage}` : null);
         state.activeBuild = { target: prevTarget, stage, percent: pct };
+        const job = state.jobs.find((item) => item.id === d.job_id);
+        if (job) {
+          job.percent = pct;
+          job.detail = d.label || job.detail;
+          renderActivityQueue();
+          updateBuildingBadges();
+        }
         setJobRunning(true);
         $("progressFill").style.width = `${Math.min(100, Math.max(0, pct))}%`;
         $("progressLabel").textContent = d.label ? `${pct}% — ${d.label}` : `${pct}%`;
@@ -1580,19 +1514,11 @@
       }
     });
 
-    es.addEventListener("verify_result", (ev) => {
-      try {
-        const d = JSON.parse(ev.data);
-        renderVerifyResults(d.checks || []);
-      } catch {
-        // ignore
-      }
-    });
-
     es.addEventListener("done", (ev) => {
-      setJobRunning(false);
       try {
         const d = JSON.parse(ev.data);
+        if (!acceptEvent(d)) return;
+        setJobRunning(false);
         if (d.checks) renderVerifyResults(d.checks);
         const ok = d.ok !== false;
         toast(d.message || (ok ? "Task completed" : "Task finished with errors"), ok ? "ok" : "err");
@@ -1622,8 +1548,11 @@
   async function refreshStatus() {
     try {
       state.status = await apiFetch("/api/status");
-      if (Array.isArray(state.status.jobs)) {
+      if (state.status.job_revision < state.eventRevision) {
+        state.status.job_running = state.jobRunning;
+      } else if (Array.isArray(state.status.jobs)) {
         state.jobs = state.status.jobs;
+        state.eventRevision = state.status.job_revision ?? state.eventRevision;
       }
       for (const pkg of state.status.maps || []) {
         getMapState(pkg.key).package = pkg;
@@ -1644,6 +1573,7 @@
     try {
       const data = await apiFetch("/api/config");
       state.config = data.config || data;
+      state.configRevision = data.revision;
       state.availableModels = data.available_models || [];
       renderMyTanks();
       renderShadows();
@@ -2097,36 +2027,10 @@
     inspectorDialog.addEventListener("click", (e) => {
       if (e.target === inspectorDialog) inspectorDialog.close();
     });
-    $("comparisonSplit").addEventListener("input", (e) => {
-      $("comparisonStage").style.setProperty("--split", `${e.target.value}%`);
-    });
-    $("comparisonZoom").addEventListener("change", updateComparisonZoom);
-    $("comparisonView").addEventListener("change", updateComparisonView);
-    $("comparisonPrevious").addEventListener("click", () => navigateComparison(-1));
-    $("comparisonNext").addEventListener("click", () => navigateComparison(1));
-    const comparisonDialog = $("textureComparison");
-    document.addEventListener("keydown", (e) => {
-      if (!comparisonDialog.open || e.altKey || e.ctrlKey || e.metaKey) return;
-      if (e.key === "[" || e.key === "]") {
-        e.preventDefault();
-        navigateComparison(e.key === "[" ? -1 : 1);
-      } else if (!e.repeat && e.key.toLowerCase() === "v") {
-        const view = $("comparisonView");
-        if (view.disabled) return;
-        e.preventDefault();
-        view.value = view.value === "vanilla" ? "upscaled" : "vanilla";
-        updateComparisonView();
-      }
-    });
-    comparisonDialog.addEventListener("close", () => {
-      if (comparisonDialog.open) return;
-      comparison.controller.abort();
-      comparison = undefined;
-      $("comparisonStage").replaceChildren();
-    });
+    bindComparisonDialog();
 
     // Drawer Controls
-    $("btnCancelJob").addEventListener("click", () => apiFetch("/api/actions/cancel", { method: "POST" }).catch(() => {}));
+    $("btnCancelJob").addEventListener("click", () => apiFetch("/api/actions/cancel", { method: "POST" }).catch((err) => toast(`Could not cancel: ${err.message}`, "err")));
     $("btnClearLog").addEventListener("click", () => {
       $("logTail").innerHTML = "";
       renderVerifyResults([]);
@@ -2144,6 +2048,12 @@
 
   // Init
   async function init() {
+    window.addEventListener("pagehide", () => {
+      if (state.eventSource) {
+        state.eventSource.close();
+        state.eventSource = null;
+      }
+    });
     bindEvents();
     connectSSE();
     await Promise.all([refreshConfig(), refreshStatus()]);

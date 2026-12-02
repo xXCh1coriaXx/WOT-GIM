@@ -36,11 +36,17 @@ import unified_core  # noqa: E402
 import verify_unified  # noqa: E402
 import wot_discovery  # noqa: E402
 
-# Load unified/web_gui.py under a unique module name so it never collides with textures/scripts/web_gui.py
+# Load the unified web GUI under a stable module name for test patches.
 _spec = importlib.util.spec_from_file_location("unified_web_gui", os.path.join(UNIFIED_DIR, "web_gui.py"))
 assert _spec and _spec.loader
 unified_web_gui = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(unified_web_gui)
+
+def _auth_headers(base):
+    with urllib.request.urlopen(f"{base}/api/session", timeout=5) as response:
+        token = json.load(response)["token"]
+    return {"Content-Type": "application/json", "X-Session-Token": token}
+
 
 GAME_DIR = os.environ.get("WOT_GAME_DIR", r"c:\Games\World_of_Tanks_EU_(2)")
 
@@ -253,6 +259,8 @@ class TestUnifiedWebGUI(unittest.TestCase):
         handler_type = unified_web_gui.make_handler("", unified_web_gui.JobManager())
         handler = handler_type.__new__(handler_type)
         handler.path = "/api/preview?file=preview.png"
+        handler.headers = {"Host": "127.0.0.1:8742"}
+        handler.server = mock.Mock(server_port=8742)
         handler.request_version = "HTTP/1.1"
         handler.send_response = mock.Mock()
         handler.end_headers = mock.Mock(side_effect=ConnectionResetError)
@@ -370,7 +378,7 @@ class TestUnifiedWebGUI(unittest.TestCase):
                                     self.assertEqual(image.size, size)
                                     self.assertIn(image.mode, ("RGB", "RGBA"))
 
-                    def run_selected_job(_self, _name, runner):
+                    def run_selected_job(_self, _name, runner, **_kwargs):
                         runner(lambda _: None, threading.Event())
                         return True
 
@@ -388,14 +396,23 @@ class TestUnifiedWebGUI(unittest.TestCase):
                         image.save(buf, format="DDS", pixel_format=fmt)
                         return buf.getvalue()[128:]
 
-                    _json_hdr = {"Content-Type": "application/json"}
+                    _json_hdr = _auth_headers(base)
                     request = urllib.request.Request(
                         f"{base}/api/camo-selection",
                         data=json.dumps({"camo_textures": [camo], "scale": 2}).encode(),
                         headers=_json_hdr,
                     )
                     with urllib.request.urlopen(request, timeout=10) as response:
-                        self.assertEqual(json.load(response), {"camo_textures": [camo], "scale": 2})
+                        camo_saved = json.load(response)
+                        self.assertEqual(camo_saved["camo_textures"], [camo])
+                        self.assertEqual(camo_saved["scale"], 2)
+                    request = urllib.request.Request(
+                        f"{base}/api/config",
+                        data=json.dumps({"config": camo_saved["config"], "revision": camo_saved["revision"]}).encode(),
+                        headers=_json_hdr,
+                    )
+                    with urllib.request.urlopen(request, timeout=10) as response:
+                        self.assertEqual(json.load(response)["config"]["camo_textures"], [camo])
 
                     request = urllib.request.Request(
                         f"{base}/api/map-selection",
@@ -403,7 +420,16 @@ class TestUnifiedWebGUI(unittest.TestCase):
                         headers=_json_hdr,
                     )
                     with urllib.request.urlopen(request, timeout=10) as response:
-                        self.assertEqual(json.load(response), {"map": "karelia", "textures": [map_hd], "scale": 4})
+                        map_saved = json.load(response)
+                        self.assertEqual((map_saved["map"], map_saved["textures"], map_saved["scale"]), ("karelia", [map_hd], 4))
+                    request = urllib.request.Request(
+                        f"{base}/api/config",
+                        data=json.dumps({"config": map_saved["config"], "revision": map_saved["revision"]}).encode(),
+                        headers=_json_hdr,
+                    )
+                    with urllib.request.urlopen(request, timeout=10) as response:
+                        saved_cfg = json.load(response)["config"]
+                        self.assertEqual(next(m for m in saved_cfg["maps"] if m["key"] == "karelia")["textures"], [map_hd])
 
                     request = urllib.request.Request(
                         f"{base}/api/map-selection",
@@ -591,13 +617,13 @@ class TestUnifiedWebGUI(unittest.TestCase):
 
                 with closing(HTTPConnection("127.0.0.1", port, timeout=5)) as conn:
                     for path, body, expected in (
-                        ("/api/actions/cancel", b"{}", 200),
+                        ("/api/actions/cancel", b"{}", 409),
                         ("/api/actions/verify", b"{}", 202),
                         ("/api/missing", b"{}", 404),
                         ("/api/actions/cancel", b"{", 400),
                     ):
                         with self.subTest(path=path, body=body), mock.patch.object(unified_web_gui.JobManager, "start", return_value=True):
-                            conn.request("POST", path, body=body, headers={"Content-Type": "application/json"})
+                            conn.request("POST", path, body=body, headers=_auth_headers(base))
                             response = conn.getresponse()
                             self.assertEqual(response.status, expected)
                             json.load(response)
@@ -611,7 +637,7 @@ class TestUnifiedWebGUI(unittest.TestCase):
                             self.assertIs(conn.sock, socket)
 
                 shut = json.loads(
-                    urllib.request.urlopen(urllib.request.Request(f"{base}/api/shutdown", method="POST")).read()
+                    urllib.request.urlopen(urllib.request.Request(f"{base}/api/shutdown", method="POST", headers=_auth_headers(base))).read()
                 )
                 self.assertTrue(shut["ok"])
             finally:
@@ -632,26 +658,20 @@ class TestUnifiedWebGUI(unittest.TestCase):
             release.wait(timeout=5)
             pcb({"phase": "karelia", "current": 1, "total": 1, "message": "done"})
 
-        first._queueable = True
-        first._job_target = "map:karelia"
 
         def second(pcb, _ce):
             order.append("second")
             pcb({"phase": "tundra", "current": 1, "total": 1, "message": "done"})
 
-        second._queueable = True
-        second._job_target = "map:tundra"
 
         def dup(_pcb, _ce):
             order.append("dup")
 
-        dup._queueable = True
-        dup._job_target = "map:tundra"
 
-        self.assertTrue(mgr.start("Karelia Albedo", first))
+        self.assertTrue(mgr.start("Karelia Albedo", first, queueable=True, target="map:karelia"))
         self.assertTrue(started.wait(timeout=2))
-        self.assertTrue(mgr.start("Tundra Albedo", second))
-        self.assertFalse(mgr.start("Tundra Albedo", dup))
+        self.assertTrue(mgr.start("Tundra Albedo", second, queueable=True, target="map:tundra"))
+        self.assertFalse(mgr.start("Tundra Albedo", dup, queueable=True, target="map:tundra"))
         snap = mgr.snapshot()
         self.assertEqual([(j["target"], j["status"]) for j in snap], [("map:karelia", "running"), ("map:tundra", "queued")])
         release.set()
@@ -677,18 +697,17 @@ class TestUnifiedWebGUI(unittest.TestCase):
         def batch(_pcb, _ce):
             pass
 
-        batch._queueable = True
-        batch._subjobs = [
+        subjobs = [
             ("Unified Core", "core", lambda _pcb, _ce: ran.append("core")),
             ("Cruiser Mk IV", "cruiser_iv", lambda _pcb, _ce: ran.append("cruiser_iv")),
         ]
-        self.assertTrue(mgr.start("Build (all)", batch))
+        self.assertTrue(mgr.start("Build (all)", batch, subjobs=subjobs, queueable=True))
         for _ in range(100):
             if not mgr.is_running():
                 break
             threading.Event().wait(0.02)
         self.assertFalse(mgr.is_running())
-        self.assertEqual(ran, ["core", "cruiser_iv"])
+        self.assertCountEqual(ran, ["core", "cruiser_iv"])
         self.assertEqual([(j["target"], j["status"]) for j in mgr.snapshot()], [("core", "done"), ("cruiser_iv", "done")])
 
     def test_upscaled_top_caches_map_png_across_mip_badge_rebuilds(self):
@@ -756,7 +775,7 @@ class TestUnifiedWebGUI(unittest.TestCase):
                     req = urllib.request.Request(
                         f"{base}/api/actions/build",
                         data=json.dumps({"target": "all"}).encode("utf-8"),
-                        headers={"Content-Type": "application/json"},
+                        headers=_auth_headers(base),
                         method="POST",
                     )
                     res = json.loads(urllib.request.urlopen(req, timeout=5).read())
@@ -769,10 +788,12 @@ class TestUnifiedWebGUI(unittest.TestCase):
 
                 self.assertEqual(recorded, {"cruiser_iv": False, "felice": True})
 
+                current = json.load(urllib.request.urlopen(f"{base}/api/config"))
+                new_config = {**current["config"], "mark_badges": True, "tanks": []}
                 save_req = urllib.request.Request(
                     f"{base}/api/config",
-                    data=json.dumps({"game_dir": tmp, "mark_badges": True, "tanks": []}).encode("utf-8"),
-                    headers={"Content-Type": "application/json"},
+                    data=json.dumps({"config": new_config, "revision": current["revision"]}).encode("utf-8"),
+                    headers=_auth_headers(base),
                     method="POST",
                 )
                 saved_res = json.loads(urllib.request.urlopen(save_req, timeout=5).read())
@@ -870,7 +891,7 @@ class TestUnifiedWebGUI(unittest.TestCase):
                 "maps": [],
             }
             with mock.patch.object(verify_unified, "camo_archive_matches", return_value=True):
-                st = verify_unified.get_unified_status(str(game_dir), str(out_dir), cfg, prefs_path=str(root / "prefs.xml"), cache_dir=str(cache_dir))
+                st = verify_unified.get_unified_status(str(game_dir), str(out_dir), cfg, prefs_path=str(root / "prefs.xml"))
             self.assertTrue(st["camos"]["marked"])
             self.assertTrue(st["camos"]["rebuild"])
             self.assertFalse(st["camos"]["synced"])
@@ -930,11 +951,17 @@ class TestUnifiedWebGUI(unittest.TestCase):
             t.start()
             try:
                 base = f"http://127.0.0.1:{port}"
+                # Missing session token -> 403
+                unauthenticated = urllib.request.Request(f"{base}/api/actions/cancel", data=b"{}", method="POST")
+                with self.assertRaises(urllib.error.HTTPError) as ctx:
+                    urllib.request.urlopen(unauthenticated, timeout=5)
+                self.assertEqual(ctx.exception.code, 403)
+
                 # Cross-origin POST -> 403
                 req_origin = urllib.request.Request(
                     f"{base}/api/config",
                     data=b"{}",
-                    headers={"Content-Type": "application/json", "Origin": "https://evil.example"},
+                    headers={**_auth_headers(base), "Origin": "https://evil.example"},
                     method="POST",
                 )
                 with self.assertRaises(urllib.error.HTTPError) as ctx:
@@ -945,7 +972,7 @@ class TestUnifiedWebGUI(unittest.TestCase):
                 req_ct = urllib.request.Request(
                     f"{base}/api/config",
                     data=b"{}",
-                    headers={"Content-Type": "text/plain"},
+                    headers={**_auth_headers(base), "Content-Type": "text/plain"},
                     method="POST",
                 )
                 with self.assertRaises(urllib.error.HTTPError) as ctx:
@@ -956,6 +983,7 @@ class TestUnifiedWebGUI(unittest.TestCase):
                 with closing(HTTPConnection("127.0.0.1", port, timeout=5)) as conn:
                     conn.putrequest("POST", "/api/config")
                     conn.putheader("Content-Type", "application/json")
+                    conn.putheader("X-Session-Token", _auth_headers(base)["X-Session-Token"])
                     conn.putheader("Content-Length", str(5 * 1024 * 1024))
                     conn.endheaders()
                     resp = conn.getresponse()
@@ -969,10 +997,11 @@ class TestUnifiedWebGUI(unittest.TestCase):
                         {"key": "dup", "vehicle_dir": "B1_Dup", "nation": "uk"},
                     ],
                 }
+                current = json.load(urllib.request.urlopen(f"{base}/api/config"))
                 req_dup = urllib.request.Request(
                     f"{base}/api/config",
-                    data=json.dumps(dup_payload).encode(),
-                    headers={"Content-Type": "application/json"},
+                    data=json.dumps({"config": dup_payload, "revision": current["revision"]}).encode(),
+                    headers=_auth_headers(base),
                     method="POST",
                 )
                 with self.assertRaises(urllib.error.HTTPError) as ctx:
@@ -1328,7 +1357,7 @@ class TestUnifiedWebGUI(unittest.TestCase):
                     req1 = urllib.request.Request(
                         f"{base}/api/actions/apply-core",
                         data=b"{}",
-                        headers={"Content-Type": "application/json"},
+                        headers=_auth_headers(base),
                         method="POST",
                     )
                     with urllib.request.urlopen(req1, timeout=5) as resp:
@@ -1342,7 +1371,7 @@ class TestUnifiedWebGUI(unittest.TestCase):
                     req2 = urllib.request.Request(
                         f"{base}/api/actions/apply-core",
                         data=b"{}",
-                        headers={"Content-Type": "application/json"},
+                        headers=_auth_headers(base),
                         method="POST",
                     )
                     with urllib.request.urlopen(req2, timeout=5) as resp:
@@ -1362,7 +1391,7 @@ class TestUnifiedWebGUI(unittest.TestCase):
                     req3 = urllib.request.Request(
                         f"{base}/api/actions/apply-core",
                         data=b"{}",
-                        headers={"Content-Type": "application/json"},
+                        headers=_auth_headers(base),
                         method="POST",
                     )
                     with urllib.request.urlopen(req3, timeout=5) as resp:
@@ -1646,15 +1675,15 @@ class TestUnifiedWebGUI(unittest.TestCase):
         def _batch(_pcb, _ce):
             return None
 
-        _batch._subjobs = [
+        subjobs = [
             ("Cleanup", "cleanup", _cleanup, {"exclusive": True}),
             ("Core", "core", _core),
             ("Map A", "map:a", _make_map("map_a")),
             ("Map B", "map:b", _make_map("map_b")),
-            ("Deploy Maps", "maps_deploy", _deploy, {"depends_on": ["map:*"]}),
+            ("Deploy Maps", "maps_deploy", _deploy, {"depends_on": ["map:a", "map:b"]}),
         ]
 
-        self.assertTrue(jm.start("Batch", _batch))
+        self.assertTrue(jm.start("Batch", _batch, subjobs=subjobs))
         deadline = time.monotonic() + 5.0
         snap = []
         while time.monotonic() < deadline:
@@ -1696,6 +1725,89 @@ class TestUnifiedWebGUI(unittest.TestCase):
             self.assertIs(out, expected_ov)
             ov_mock.assert_called_once()
             vk_mock.assert_not_called()
+
+    def test_core_engine_xml_paths_and_hiz_spatial_audio_toggles(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            game_dir, _mods_dir = self._make_synthetic_client(root)
+            hiz_node = wot_common.BWNode("hierarchical_depth_settings.xml", wot_common.TYPE_SECTION)
+            hiz_node.set_value("useOldHiZ", True, wot_common.TYPE_BOOL)
+            pkg_path = game_dir / "res" / "packages" / "misc.pkg"
+            with zipfile.ZipFile(pkg_path, "a") as zf:
+                zf.writestr("system/data/hierarchical_depth_settings.xml", wot_common.encode_packed_xml(hiz_node))
+
+            out_dir = root / "MOD"
+            out_dir.mkdir()
+            cfg = {
+                "game_dir": str(game_dir),
+                "profile": "enthusiast",
+                "tanks": [],
+                "shadows": {
+                    "dynamic_shadows": False,
+                    "water_effects": False,
+                    "terrain_visuals": False,
+                    "cpu_io_tuning": True,
+                    "singlepass_hiz": True,
+                    "spatial_audio_low_cpu": True,
+                },
+            }
+            res = unified_core.build_unified_core_wotmod(str(game_dir), cfg, out_dir=str(out_dir))
+            with zipfile.ZipFile(res["path"], "r") as zf:
+                e_node = wot_common.decode_packed_xml(zf.read("res/engine_config.xml"))
+                self.assertEqual(e_node.find_value("renderer/globalIBSize"), 2097152)
+                self.assertEqual(e_node.find_value("renderer/globalVBSize"), 67108864)
+                self.assertIs(e_node.find_value("globalIBSize"), None)
+                self.assertIs(e_node.find_value("globalVBSize"), None)
+                self.assertIs(e_node.find_value("enableBalanceCPU"), False)
+                self.assertEqual(e_node.find_value("gameface/taskSystem/maxThreads"), 2)
+                self.assertEqual(e_node.find_value("gameface/taskSystem/cpuCoresThreshold"), 5)
+                self.assertEqual(e_node.find_value("logging/file/maxSizeKB"), 2048)
+                self.assertEqual(e_node.find_value("logging/file/trimToKB"), 512)
+                self.assertEqual(e_node.find_value("soundMgr/spatialAudio/presetConfigs/default/cpuLimitPercentage"), 20)
+                self.assertIs(
+                    e_node.find_value("soundMgr/spatialAudio/presetConfigs/default/enableGeometricDiffractionAndTransmission"),
+                    False,
+                )
+                self.assertEqual(e_node.find_value("soundMgr/spatialAudio/presetConfigs/userPresets/high/numberOfPrimaryRays"), 4)
+
+                self.assertIn("res/system/data/hierarchical_depth_settings.xml", zf.namelist())
+                patched_hiz = wot_common.decode_packed_xml(zf.read("res/system/data/hierarchical_depth_settings.xml"))
+                self.assertIs(patched_hiz.find_value("useOldHiZ"), False)
+
+    def test_server_auto_shutdown_after_last_sse_client_disconnects(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg_path = os.path.join(tmp, "config.json")
+            with open(cfg_path, "w", encoding="utf-8") as f:
+                json.dump({"game_dir": tmp, "profile": "enthusiast", "tanks": []}, f)
+            srv, port = unified_web_gui.start_server(
+                port=18761,
+                config_path=cfg_path,
+                auto_shutdown_grace=0.15,
+                initial_timeout_sec=10.0,
+            )
+            t = threading.Thread(target=srv.serve_forever, daemon=True)
+            t.start()
+            try:
+                base = f"http://127.0.0.1:{port}"
+                with urllib.request.urlopen(f"{base}/favicon.ico", timeout=5) as fav:
+                    self.assertEqual(fav.status, 200)
+                    self.assertIn("image/x-icon", fav.headers.get("Content-Type", ""))
+
+                with closing(HTTPConnection("127.0.0.1", port, timeout=5)) as conn:
+                    conn.request("GET", "/api/events")
+                    with closing(conn.getresponse()) as resp:
+                        self.assertEqual(resp.status, 200)
+                        # Read initial state event before disconnecting
+                        line = resp.fp.readline()
+                        self.assertTrue(line.startswith(b"event: state"))
+
+                # After SSE client disconnects, server should auto-shutdown cleanly within 2s
+                t.join(timeout=2.5)
+                self.assertFalse(t.is_alive(), "Server did not auto-shutdown after last SSE client closed")
+            finally:
+                srv.shutdown()
+                srv.server_close()
+                t.join(timeout=2)
 
 
 if __name__ == "__main__":

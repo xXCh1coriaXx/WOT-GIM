@@ -16,7 +16,7 @@ from typing import Any, Callable, Dict, List, Optional
 REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 _TEXTURES_SCRIPTS = os.path.join(REPO_ROOT, "textures", "scripts")
 _SHADOWS_DIR = os.path.join(REPO_ROOT, "shadows")
-for _p in (_TEXTURES_SCRIPTS, _SHADOWS_DIR, os.path.dirname(os.path.abspath(__file__))):
+for _p in (_TEXTURES_SCRIPTS, _SHADOWS_DIR, REPO_ROOT, os.path.dirname(os.path.abspath(__file__))):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
@@ -35,10 +35,8 @@ from wot_discovery import (  # noqa: E402
     upscale_scale,
 )
 import hw_compute  # noqa: E402
-from build_mod import (  # noqa: E402
-    DEFAULT_CACHE_DIR,
-    DEFAULT_TEXCONV,
-)
+from build_mod import DEFAULT_TEXCONV  # noqa: E402
+from shadows.build import MOD_DIRECTORY as SHADOW_CLIENT_VERSION  # noqa: E402
 from verify_mod import (  # noqa: E402
     DEFAULT_PREFS_FILE,
     _check_game_log_precache,
@@ -51,12 +49,14 @@ from unified_core import (  # noqa: E402
     CORE_WOTMOD,
     DEFAULT_SHADOWS_CONFIG,
     SUPERSEDED_WOTMODS,
+    SyncArchiveFacts,
     _any_native_enabled,
     archive_has_mip_badges,
     core_archive_matches,
     ensure_unified_config,
     get_configured_maps,
     map_package_status,
+    map_package_statuses,
     plan_sync,
     resolve_albedo_tank_specs,
     tank_archive_is_albedo_only,
@@ -114,29 +114,32 @@ def get_git_info(repo_dir: str = REPO_ROOT) -> Dict[str, Any]:
     return dict(info)
 
 
-def _inspect_native_shadow(game_dir: str, shadows_cfg: Dict[str, Any]) -> Dict[str, Any]:
+def _inspect_native_shadow(
+    game_dir: str,
+    shadows_cfg: Dict[str, Any],
+    *,
+    client_version: Optional[str] = None,
+) -> Dict[str, Any]:
     client_path = Path(game_dir)
     exe_path = client_path / "win64" / "WorldOfTanks.exe"
     dll_path = client_path / "win64" / "d3d11.dll"
     ini_path = client_path / "win64" / "eu_shadow_proxy.ini"
-    atlas_scale = int(shadows_cfg.get("atlas_scale", 3))
-    expected_version = "2.4.2.0"
+    invalid_atlas_scale = False
     try:
-        import build as shadows_build
-
-        mod_dir = getattr(shadows_build, "MOD_DIRECTORY", None)
-        if mod_dir:
-            expected_version = str(mod_dir)
-    except Exception:
-        pass
-    client_version = str(detect_client_paths(game_dir).get("version", "") or "")
+        atlas_scale = int(shadows_cfg.get("atlas_scale", 3))
+    except (ValueError, TypeError, OverflowError):
+        atlas_scale = 3
+        invalid_atlas_scale = True
+    expected_version = SHADOW_CLIENT_VERSION
+    if client_version is None:
+        client_version = str(detect_client_paths(game_dir).get("version", "") or "")
     exe_present = exe_path.is_file()
     version_match = (not exe_present) or (client_version == expected_version)
     any_enabled = _any_native_enabled(shadows_cfg)
     exe_state = "MISSING"
     exe_matches = not any_enabled
     proxy_matches = not any_enabled
-    blocked_reason = ""
+    blocked_reason = "Invalid configured shadow atlas scale" if invalid_atlas_scale else ""
 
     universal_shadow_patch = bool(shadows_cfg.get("exe_shadow_patch", False))
     extend_shadow_detail = bool(shadows_cfg.get("extend_shadow_detail", False))
@@ -144,9 +147,9 @@ def _inspect_native_shadow(game_dir: str, shadows_cfg: Dict[str, Any]) -> Dict[s
     asm_static_shadows = bool(shadows_cfg.get("asm_static_shadows", False))
     universal_atlas = bool(shadows_cfg.get("universal_atlas", False))
 
-    if extend_shadow_detail and not universal_shadow_patch:
+    if not blocked_reason and extend_shadow_detail and not universal_shadow_patch:
         blocked_reason = "Extended detailed shadows require Extended Shadow Distances"
-    elif any_enabled and exe_present and not version_match:
+    elif not blocked_reason and any_enabled and exe_present and not version_match:
         blocked_reason = f"Client v{client_version} != verified v{expected_version}"
 
     if exe_present:
@@ -217,7 +220,6 @@ def get_unified_status(
     out_dir: str,
     config: Dict[str, Any],
     prefs_path: str = DEFAULT_PREFS_FILE,
-    cache_dir: str = DEFAULT_CACHE_DIR,
 ) -> Dict[str, Any]:
     """Return structured status JSON for the Unified Web GUI /api/status endpoint."""
     client_info = detect_client_paths(game_dir)
@@ -228,6 +230,8 @@ def get_unified_status(
     shadows_cfg = {**DEFAULT_SHADOWS_CONFIG, **(config.get("shadows") or {})}
     camo_paths = selected_camo_paths(config)
     include_camos = bool(config.get("include_camos", True) and camo_paths)
+    matching_copies = {}
+    tank_matches = {}
 
     def _inspect(w_name: str) -> Dict[str, Any]:
         repo_path = os.path.join(out_dir, w_name)
@@ -236,6 +240,7 @@ def get_unified_status(
         client_exists = bool(client_path and os.path.isfile(client_path))
         size = os.path.getsize(repo_path) if built else (os.path.getsize(client_path) if client_exists else 0)
         synced = bool(built and client_exists and sha256_file(repo_path) == sha256_file(client_path))
+        matching_copies[w_name] = synced
         return {"built": built, "synced": synced, "size": size, "client_exists": client_exists}
 
     core_insp = _inspect(CORE_WOTMOD)
@@ -255,6 +260,8 @@ def get_unified_status(
             "terrain_visuals": bool(shadows_cfg.get("terrain_visuals", True)),
             "cpu_io_tuning": bool(shadows_cfg.get("cpu_io_tuning", False)),
             "frame_pacing": bool(shadows_cfg.get("frame_pacing", False)),
+            "singlepass_hiz": bool(shadows_cfg.get("singlepass_hiz", False)),
+            "spatial_audio_low_cpu": bool(shadows_cfg.get("spatial_audio_low_cpu", False)),
         },
     }
 
@@ -272,6 +279,8 @@ def get_unified_status(
         spec = all_tank_specs.get(key)
         if insp["built"] and spec:
             matches = tank_archive_matches(w_path, spec, want_badges)
+            if w_name == spec["wotmod"]:
+                tank_matches[key] = matches
         else:
             matches = bool(insp["built"] and tank_archive_is_albedo_only(w_path) and marked == want_badges)
         rebuild = bool(insp["built"] and not matches)
@@ -295,10 +304,12 @@ def get_unified_status(
     camos_insp = _inspect(CAMOS_WOTMOD)
     c_path = os.path.join(out_dir, CAMOS_WOTMOD)
     selection_matches = False
-    if include_camos and camos_insp["built"]:
+    camo_specs = []
+    if include_camos:
         try:
-            selection_matches = camo_archive_matches(c_path,
-                                                      resolve_camo_specs(game_dir, camo_paths, upscale_scale(config, "camo_scale", 4)))
+            camo_specs = resolve_camo_specs(game_dir, camo_paths, upscale_scale(config, "camo_scale", 4))
+            if camos_insp["built"]:
+                selection_matches = camo_archive_matches(c_path, camo_specs)
         except ValueError:
             pass
     camos_marked = archive_has_mip_badges(c_path) if camos_insp["built"] else False
@@ -321,9 +332,20 @@ def get_unified_status(
         enabled_checks.append(camos_insp)
 
     configured_maps = get_configured_maps(config)
-    maps_statuses = [map_package_status(game_dir, out_dir, spec) for spec in configured_maps]
-    native_shadow = _inspect_native_shadow(game_dir, shadows_cfg)
-    sync_plan = plan_sync(game_dir, out_dir, config, native_status=native_shadow)
+    maps_by_key = map_package_statuses(game_dir, out_dir, configured_maps)
+    maps_statuses = list(maps_by_key.values())
+    native_shadow = _inspect_native_shadow(game_dir, shadows_cfg, client_version=version)
+    archive_facts = SyncArchiveFacts(
+        client_info=client_info,
+        matching_copies=matching_copies,
+        core_matches=core_sig_ok,
+        tank_matches=tank_matches,
+        active_specs={key: spec for key, spec in all_tank_specs.items() if spec.get("enabled", True)},
+        has_camo_specs=bool(camo_specs),
+        camos_match=selection_matches and camos_marked == want_camo_badges,
+    )
+    sync_plan = plan_sync(game_dir, out_dir, config, native_status=native_shadow,
+                          map_statuses=maps_by_key, archive_facts=archive_facts)
 
     if sync_plan["total_actions"] == 0:
         sync_state = "synced"

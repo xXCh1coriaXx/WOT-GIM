@@ -24,9 +24,9 @@ from validate_shader import (
 )
 
 
-CLIENT_VERSION = "v.2.4.2.0 #1007"
-CLIENT_BUILD = "2671446"
-MOD_DIRECTORY = "2.4.2.0"
+CLIENT_VERSION = "v.2.4.2.1 #1011"
+CLIENT_BUILD = "2672068"
+MOD_DIRECTORY = "2.4.2.1"
 PROFILE_STATE = Path(".shadow-port") / MOD_DIRECTORY
 MOD_NAME = "zz_eu_dynamic_tank_shadows.wotmod"
 SUPERSEDED_MOD = "zz_shadows_300m.wotmod"
