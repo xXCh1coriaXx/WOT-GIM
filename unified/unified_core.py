@@ -92,7 +92,6 @@ SUPERSEDED_WOTMODS = (
 DEFAULT_SHADOWS_CONFIG: Dict[str, Any] = {
     "profile": "universal",
     "dynamic_shadows": True,
-    "contact_shadows": False,
     "water_effects": True,
     "terrain_visuals": True,
     "cpu_io_tuning": False,
@@ -178,7 +177,7 @@ def build_unified_core_wotmod(
 
             shader_bytes = shadows_build.make_mod(
                 client_path,
-                include_ss_shadows=bool(shadows.get("contact_shadows", False)),
+                include_ss_shadows=False,
                 reuse_verified=True,
             )
             with zipfile.ZipFile(BytesIO(shader_bytes), "r") as zf_sh:
@@ -345,7 +344,6 @@ def _core_config_signature(game_dir: str, config: Dict[str, Any]) -> str:
             k: bool(shadows.get(k, DEFAULT_SHADOWS_CONFIG[k]))
             for k in (
                 "dynamic_shadows",
-                "contact_shadows",
                 "water_effects",
                 "terrain_visuals",
                 "cpu_io_tuning",

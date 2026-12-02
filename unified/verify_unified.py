@@ -297,7 +297,6 @@ def get_unified_status(
         "size": core_insp["size"],
         "features": {
             "dynamic_shadows": bool(shadows_cfg.get("dynamic_shadows", True)),
-            "contact_shadows": bool(shadows_cfg.get("contact_shadows", False)),
             "water_effects": bool(shadows_cfg.get("water_effects", True)),
             "terrain_visuals": bool(shadows_cfg.get("terrain_visuals", True)),
             "cpu_io_tuning": bool(shadows_cfg.get("cpu_io_tuning", False)),

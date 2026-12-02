@@ -381,7 +381,6 @@ import { openTextureComparison, bindComparisonDialog } from "/static/comparison.
     const features = [
       { label: `VRAM: ${cfg.profile || "enthusiast"}`, on: (cfg.profile || "enthusiast") !== "stock" },
       { label: "Dynamic & Tree Shadows", on: Boolean(sh.dynamic_shadows) },
-      { label: "Contact Shadows", on: Boolean(sh.contact_shadows) },
       { label: "Shallow Water", on: Boolean(sh.water_effects) },
       { label: "Terrain2 & No-Split", on: Boolean(sh.terrain_visuals) },
       { label: "CPU/I/O Tuning", on: Boolean(sh.cpu_io_tuning) },
@@ -631,7 +630,6 @@ import { openTextureComparison, bindComparisonDialog } from "/static/comparison.
     if (!state.shadowsDirty) {
       const sh = state.config?.shadows || {};
       $("shDynamicShadows").checked = Boolean(sh.dynamic_shadows);
-      $("shContactShadows").checked = Boolean(sh.contact_shadows);
       $("shWaterEffects").checked = Boolean(sh.water_effects);
       $("shTerrainVisuals").checked = Boolean(sh.terrain_visuals);
       $("shCpuIoTuning").checked = Boolean(sh.cpu_io_tuning);
@@ -687,7 +685,6 @@ import { openTextureComparison, bindComparisonDialog } from "/static/comparison.
     return {
       ...(state.config?.shadows || {}),
       dynamic_shadows: $("shDynamicShadows").checked,
-      contact_shadows: $("shContactShadows").checked,
       water_effects: $("shWaterEffects").checked,
       terrain_visuals: $("shTerrainVisuals").checked,
       cpu_io_tuning: $("shCpuIoTuning").checked,

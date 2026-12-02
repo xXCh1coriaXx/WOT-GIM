@@ -74,6 +74,7 @@ class TestUnifiedCore(unittest.TestCase):
                 self.assertIn("res/streaming_config.xml", names)
                 self.assertIn("res/scripts/item_defs/vehicles/common/trackSlip_effects.xml", names)
                 self.assertTrue(any(n.startswith("res/shaders/") for n in names))
+                self.assertFalse(any("ss_shadows" in n for n in names))
 
                 # Verify unified texture_detail_levels.xml has BOTH TankPort's 5 no-split rules AND 4K tank rules + map lodMode=0
                 tdl = wot_common.decode_packed_xml(zf.read("res/system/data/texture_detail_levels.xml"))
@@ -1149,7 +1150,6 @@ class TestUnifiedWebGUI(unittest.TestCase):
                 "include_camos": False,
                 "shadows": {
                     "dynamic_shadows": False,
-                    "contact_shadows": False,
                     "water_effects": False,
                     "terrain_visuals": False,
                     "cpu_io_tuning": False,
@@ -1330,7 +1330,6 @@ class TestUnifiedWebGUI(unittest.TestCase):
                 "include_camos": False,
                 "shadows": {
                     "dynamic_shadows": False,
-                    "contact_shadows": False,
                     "water_effects": False,
                     "terrain_visuals": False,
                     "cpu_io_tuning": False,
