@@ -288,15 +288,6 @@ def build_unified_core_wotmod(
     e_node.set_value("renderer/maxDetailDistance", 150, TYPE_INT)
 
     if cpu_io_tuning:
-        e_node.set_value("renderer/globalIBSize", 2097152, TYPE_INT)
-        e_node.set_value("renderer/globalVBSize", 67108864, TYPE_INT)
-        e_node.set_value("enableBalanceCPU", False, TYPE_BOOL)
-        e_node.set_value("gameface/taskSystem/maxThreads", 2, TYPE_INT)
-        e_node.set_value("gameface/taskSystem/minThreads", 1, TYPE_INT)
-        e_node.set_value("gameface/taskSystem/cpuCoresThreshold", 5, TYPE_INT)
-        e_node.set_value("logging/file/maxSizeKB", 2048, TYPE_INT)
-        e_node.set_value("logging/file/trimToKB", 512, TYPE_INT)
-        e_node.set_value("logging/file/messageLength", 8192, TYPE_INT)
         e_node.set_value("animation/streamCacheSizeKB", 131072, TYPE_INT)
         e_node.set_value("soundMgr/WWISE_adv_profile/memoryManager_64bit/IOPoolSize", 32, TYPE_INT)
         e_node.set_value("soundMgr/WWISE_adv_profile/memoryManager_64bit/IOGranularity", 64, TYPE_INT)

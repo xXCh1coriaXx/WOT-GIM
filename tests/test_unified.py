@@ -55,6 +55,7 @@ class TestUnifiedCore(unittest.TestCase):
     @unittest.skipUnless(os.path.isdir(GAME_DIR), f"WoT client not found at {GAME_DIR}")
     def test_build_unified_core_wotmod(self):
         cfg = unified_core.ensure_unified_config()
+        cfg = {**cfg, "shadows": dict(unified_core.DEFAULT_SHADOWS_CONFIG)}
         with tempfile.TemporaryDirectory() as tmp:
             res = unified_core.build_unified_core_wotmod(GAME_DIR, cfg, out_dir=tmp)
             wotmod_path = res["path"]
@@ -1754,15 +1755,14 @@ class TestUnifiedWebGUI(unittest.TestCase):
             res = unified_core.build_unified_core_wotmod(str(game_dir), cfg, out_dir=str(out_dir))
             with zipfile.ZipFile(res["path"], "r") as zf:
                 e_node = wot_common.decode_packed_xml(zf.read("res/engine_config.xml"))
-                self.assertEqual(e_node.find_value("renderer/globalIBSize"), 2097152)
-                self.assertEqual(e_node.find_value("renderer/globalVBSize"), 67108864)
+                self.assertIs(e_node.find_value("renderer/globalIBSize"), None)
+                self.assertIs(e_node.find_value("renderer/globalVBSize"), None)
                 self.assertIs(e_node.find_value("globalIBSize"), None)
                 self.assertIs(e_node.find_value("globalVBSize"), None)
-                self.assertIs(e_node.find_value("enableBalanceCPU"), False)
-                self.assertEqual(e_node.find_value("gameface/taskSystem/maxThreads"), 2)
-                self.assertEqual(e_node.find_value("gameface/taskSystem/cpuCoresThreshold"), 5)
-                self.assertEqual(e_node.find_value("logging/file/maxSizeKB"), 2048)
-                self.assertEqual(e_node.find_value("logging/file/trimToKB"), 512)
+                self.assertIs(e_node.find_value("enableBalanceCPU"), None)
+                self.assertEqual(e_node.find_value("animation/streamCacheSizeKB"), 131072)
+                self.assertEqual(e_node.find_value("soundMgr/WWISE_adv_profile/memoryManager_64bit/IOPoolSize"), 32)
+                self.assertEqual(e_node.find_value("soundMgr/WWISE_adv_profile/memoryManager_64bit/IOGranularity"), 64)
                 self.assertEqual(e_node.find_value("soundMgr/spatialAudio/presetConfigs/default/cpuLimitPercentage"), 20)
                 self.assertIs(
                     e_node.find_value("soundMgr/spatialAudio/presetConfigs/default/enableGeometricDiffractionAndTransmission"),
