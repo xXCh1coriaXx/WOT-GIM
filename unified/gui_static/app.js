@@ -386,8 +386,6 @@ import { openTextureComparison, bindComparisonDialog } from "/static/comparison.
       { label: "Terrain2 & No-Split", on: Boolean(sh.terrain_visuals) },
       { label: "CPU/I/O Tuning", on: Boolean(sh.cpu_io_tuning) },
       { label: "Frame Pacing", on: Boolean(sh.frame_pacing) },
-      { label: "Single-Pass Hi-Z", on: Boolean(sh.singlepass_hiz) },
-      { label: "Audio CPU Cap", on: Boolean(sh.spatial_audio_low_cpu) },
     ];
     const precache = state.status?.game_log_precache;
     if (precache?.checked && precache.enabled_zero === false) {
@@ -638,8 +636,6 @@ import { openTextureComparison, bindComparisonDialog } from "/static/comparison.
       $("shTerrainVisuals").checked = Boolean(sh.terrain_visuals);
       $("shCpuIoTuning").checked = Boolean(sh.cpu_io_tuning);
       $("shFramePacing").checked = Boolean(sh.frame_pacing);
-      $("shSinglepassHiz").checked = Boolean(sh.singlepass_hiz);
-      $("shSpatialAudioLowCpu").checked = Boolean(sh.spatial_audio_low_cpu);
 
       $("shProfile").value = sh.profile || "universal";
       $("shMaxFrameLatency").value = sh.max_frame_latency ?? 1;
@@ -696,8 +692,6 @@ import { openTextureComparison, bindComparisonDialog } from "/static/comparison.
       terrain_visuals: $("shTerrainVisuals").checked,
       cpu_io_tuning: $("shCpuIoTuning").checked,
       frame_pacing: $("shFramePacing").checked,
-      singlepass_hiz: $("shSinglepassHiz").checked,
-      spatial_audio_low_cpu: $("shSpatialAudioLowCpu").checked,
       profile: $("shProfile").value,
       max_frame_latency: Math.max(1, Number($("shMaxFrameLatency").value) || 1),
       exe_shadow_patch: $("shExePatch").checked,

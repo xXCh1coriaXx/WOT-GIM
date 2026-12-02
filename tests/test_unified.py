@@ -1727,15 +1727,10 @@ class TestUnifiedWebGUI(unittest.TestCase):
             ov_mock.assert_called_once()
             vk_mock.assert_not_called()
 
-    def test_core_engine_xml_paths_and_hiz_spatial_audio_toggles(self):
+    def test_core_engine_xml_cpu_io_tuning(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             game_dir, _mods_dir = self._make_synthetic_client(root)
-            hiz_node = wot_common.BWNode("hierarchical_depth_settings.xml", wot_common.TYPE_SECTION)
-            hiz_node.set_value("useOldHiZ", True, wot_common.TYPE_BOOL)
-            pkg_path = game_dir / "res" / "packages" / "misc.pkg"
-            with zipfile.ZipFile(pkg_path, "a") as zf:
-                zf.writestr("system/data/hierarchical_depth_settings.xml", wot_common.encode_packed_xml(hiz_node))
 
             out_dir = root / "MOD"
             out_dir.mkdir()
@@ -1748,8 +1743,6 @@ class TestUnifiedWebGUI(unittest.TestCase):
                     "water_effects": False,
                     "terrain_visuals": False,
                     "cpu_io_tuning": True,
-                    "singlepass_hiz": True,
-                    "spatial_audio_low_cpu": True,
                 },
             }
             res = unified_core.build_unified_core_wotmod(str(game_dir), cfg, out_dir=str(out_dir))
@@ -1763,16 +1756,7 @@ class TestUnifiedWebGUI(unittest.TestCase):
                 self.assertEqual(e_node.find_value("animation/streamCacheSizeKB"), 131072)
                 self.assertEqual(e_node.find_value("soundMgr/WWISE_adv_profile/memoryManager_64bit/IOPoolSize"), 32)
                 self.assertEqual(e_node.find_value("soundMgr/WWISE_adv_profile/memoryManager_64bit/IOGranularity"), 64)
-                self.assertEqual(e_node.find_value("soundMgr/spatialAudio/presetConfigs/default/cpuLimitPercentage"), 20)
-                self.assertIs(
-                    e_node.find_value("soundMgr/spatialAudio/presetConfigs/default/enableGeometricDiffractionAndTransmission"),
-                    False,
-                )
-                self.assertEqual(e_node.find_value("soundMgr/spatialAudio/presetConfigs/userPresets/high/numberOfPrimaryRays"), 4)
-
-                self.assertIn("res/system/data/hierarchical_depth_settings.xml", zf.namelist())
-                patched_hiz = wot_common.decode_packed_xml(zf.read("res/system/data/hierarchical_depth_settings.xml"))
-                self.assertIs(patched_hiz.find_value("useOldHiZ"), False)
+                self.assertNotIn("res/system/data/hierarchical_depth_settings.xml", zf.namelist())
 
     def test_server_auto_shutdown_after_last_sse_client_disconnects(self):
         with tempfile.TemporaryDirectory() as tmp:

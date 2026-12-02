@@ -302,8 +302,6 @@ def get_unified_status(
             "terrain_visuals": bool(shadows_cfg.get("terrain_visuals", True)),
             "cpu_io_tuning": bool(shadows_cfg.get("cpu_io_tuning", False)),
             "frame_pacing": bool(shadows_cfg.get("frame_pacing", False)),
-            "singlepass_hiz": bool(shadows_cfg.get("singlepass_hiz", False)),
-            "spatial_audio_low_cpu": bool(shadows_cfg.get("spatial_audio_low_cpu", False)),
         },
     }
 

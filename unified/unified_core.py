@@ -97,8 +97,6 @@ DEFAULT_SHADOWS_CONFIG: Dict[str, Any] = {
     "terrain_visuals": True,
     "cpu_io_tuning": False,
     "frame_pacing": False,
-    "singlepass_hiz": False,
-    "spatial_audio_low_cpu": False,
     "exe_shadow_patch": False,
     "extend_shadow_detail": False,
     "volumetric_godrays": False,
@@ -218,10 +216,6 @@ def build_unified_core_wotmod(
             raw_terrain2 = zf_misc.read("system/data/terrain2.xml")
             patched_terrain2, _ = _patch_terrain2_bytes(raw_terrain2)
             entries["res/system/data/terrain2.xml"] = patched_terrain2
-        if shadows.get("singlepass_hiz", False) and "system/data/hierarchical_depth_settings.xml" in zf_misc.namelist():
-            hiz_node = decode_packed_xml(zf_misc.read("system/data/hierarchical_depth_settings.xml"))
-            hiz_node.set_value("useOldHiZ", False, TYPE_BOOL)
-            entries["res/system/data/hierarchical_depth_settings.xml"] = encode_packed_xml(hiz_node)
         raw_tdl = zf_misc.read("system/data/texture_detail_levels.xml")
 
     _emit(progress_cb, "core", 2, 5, "Merging texture_detail_levels.xml")
@@ -292,14 +286,6 @@ def build_unified_core_wotmod(
         e_node.set_value("soundMgr/WWISE_adv_profile/memoryManager_64bit/IOPoolSize", 32, TYPE_INT)
         e_node.set_value("soundMgr/WWISE_adv_profile/memoryManager_64bit/IOGranularity", 64, TYPE_INT)
 
-    if shadows.get("spatial_audio_low_cpu", False):
-        e_node.set_value("soundMgr/spatialAudio/presetConfigs/default/cpuLimitPercentage", 20, TYPE_INT)
-        e_node.set_value("soundMgr/spatialAudio/presetConfigs/default/enableGeometricDiffractionAndTransmission", False, TYPE_BOOL)
-        e_node.set_value("soundMgr/spatialAudio/presetConfigs/userPresets/high/numberOfPrimaryRays", 4, TYPE_INT)
-        e_node.set_value("soundMgr/spatialAudio/presetConfigs/userPresets/high/maxDiffractionOrder", 1, TYPE_INT)
-        e_node.set_value("soundMgr/spatialAudio/presetConfigs/userPresets/medium/numberOfPrimaryRays", 4, TYPE_INT)
-        e_node.set_value("soundMgr/spatialAudio/presetConfigs/userPresets/medium/maxDiffractionOrder", 1, TYPE_INT)
-
     entries["res/engine_config.xml"] = encode_packed_xml(e_node)
 
     profile = config.get("profile", "enthusiast")
@@ -364,8 +350,6 @@ def _core_config_signature(game_dir: str, config: Dict[str, Any]) -> str:
                 "terrain_visuals",
                 "cpu_io_tuning",
                 "frame_pacing",
-                "singlepass_hiz",
-                "spatial_audio_low_cpu",
             )
         },
         "enabled_tanks": sorted(
