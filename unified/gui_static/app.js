@@ -549,7 +549,7 @@ import { openTextureComparison, bindComparisonDialog } from "/static/comparison.
 
   async function openInspector(tank) {
     const modal = $("inspectorModal");
-    $("inspectorTitle").textContent = `${tank.display_name || tank.vehicle_dir} — Albedo Textures`;
+    $("inspectorTitle").textContent = `${tank.display_name || tank.vehicle_dir} — Textures (AM + ANM)`;
     $("inspectorSubtitle").textContent = `${tank.nation} / ${tank.vehicle_dir} (Chassis: ${tank.include_chassis ? "Included" : "Excluded"})`;
     $("inspectorBody").innerHTML = `<p class="muted">Inspecting DDS headers from client .pkg archives...</p>`;
     if (!modal.open) modal.showModal();
@@ -1310,6 +1310,12 @@ import { openTextureComparison, bindComparisonDialog } from "/static/comparison.
         $("cfgAmModel").innerHTML = [...models]
           .map((m) => `<option value="${escapeHtml(m)}" ${m === cfg.am_model ? "selected" : ""}>${escapeHtml(m)}</option>`)
           .join("");
+        const anmModels = new Set(state.availableModels);
+        const curAnm = cfg.anm_model || "4x-Normal-RG0-DXT5nm";
+        anmModels.add(curAnm);
+        $("cfgAnmModel").innerHTML = [...anmModels]
+          .map((m) => `<option value="${escapeHtml(m)}" ${m === curAnm ? "selected" : ""}>${escapeHtml(m)}</option>`)
+          .join("");
       }
 
       const client = state.status?.client || {};
@@ -1582,6 +1588,7 @@ import { openTextureComparison, bindComparisonDialog } from "/static/comparison.
       profile: $("cfgProfile").value,
       gpu_id: Number($("cfgGpuId").value) || 0,
       am_model: $("cfgAmModel").value,
+      anm_model: $("cfgAnmModel").value,
       e_cores_only: $("cfgECoresOnly").checked,
       use_npu: $("cfgUseNpu").checked,
       compute_mode: $("cfgComputeMode").value,

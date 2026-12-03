@@ -762,6 +762,7 @@ def _make_build_runtime(
             "game_dir": gdir,
             "mods_dir": deployment.mods_dir,
             "am_model": fresh_cfg.get("am_model", "ultrasharp-4x"),
+            "anm_model": fresh_cfg.get("anm_model", "4x-Normal-RG0-DXT5nm"),
             "gpu_id": int(fresh_cfg.get("gpu_id", 0)),
             "e_cores_only": bool(fresh_cfg.get("e_cores_only", True)),
             "use_npu": use_npu,
@@ -791,7 +792,7 @@ def _make_build_runtime(
         t_out = build_texture_wotmod(
             tank_key=t_key, game_dir=rt["game_dir"], out_dir=DEFAULT_OUT_DIR,
             use_ai=True, mark_badges=tank_mark, rebuild_cache=False,
-            am_model=rt["am_model"], gpu_id=rt["gpu_id"],
+            am_model=rt["am_model"], anm_model=rt["anm_model"], gpu_id=rt["gpu_id"],
             tank_spec=spec, progress_cb=progress_cb, cancel_event=cancel_event,
             e_cores_only=rt["e_cores_only"], use_npu=rt["use_npu"], compute_mode=rt["compute_mode"],
             cpu_workers=cpu_workers,
@@ -1205,11 +1206,13 @@ def make_handler(config_path: str, job_mgr: JobManager):
                     except (OSError, zipfile.BadZipFile):
                         pass
                 items = []
-                model = cfg.get("am_model", "ultrasharp-4x")
+                am_model = cfg.get("am_model", "ultrasharp-4x")
+                anm_model = cfg.get("anm_model", "4x-Normal-RG0-DXT5nm")
                 for rel_base, pkg_name, vw, vh, tw, th, fourcc, tex_type in raw_tex:
-                    if tex_type != "AM":
+                    if tex_type not in ("AM", "ANM"):
                         continue
                     base_name = Path(rel_base).name
+                    model = anm_model if tex_type == "ANM" else am_model
                     cached_file = _find_cached_png(base_name, tw, th, model, model == "ultrasharp-4x")
                     entry = f"vehicles/{nation}/{vehicle_dir}/{rel_base}_hd.dds"
                     items.append({
@@ -1304,7 +1307,7 @@ def make_handler(config_path: str, job_mgr: JobManager):
                 is_tank = (len(parts) >= 4 and parts[0] == "vehicles"
                            and not any(part in ("", ".", "..") for part in parts)
                            and "\\" not in entry and "\0" not in entry
-                           and entry.endswith("_AM_hd.dds"))
+                           and (entry.endswith("_AM_hd.dds") or entry.endswith("_ANM_hd.dds")))
                 if variant not in ("vanilla", "built") or not (map_cfg or is_camo or is_tank):
                     self._send_json(400, {"error": "Invalid texture selection"})
                     return

@@ -66,7 +66,7 @@ def _load_discovery_disk_locked() -> None:
     try:
         with open(_DISCOVERY_CACHE_FILE, "r", encoding="utf-8") as f:
             data = json.load(f)
-        if isinstance(data, dict) and data.get("version") == 1:
+        if isinstance(data, dict) and data.get("version") == 2:
             if isinstance(data.get("tanks"), dict):
                 _DISCOVERY_DISK_DATA["tanks"] = data["tanks"]
             if isinstance(data.get("camos"), dict):
@@ -81,7 +81,7 @@ def _save_discovery_disk_locked() -> None:
         if not os.path.isdir(parent):
             return
         payload = {
-            "version": 1,
+            "version": 2,
             "tanks": dict(list(_DISCOVERY_DISK_DATA["tanks"].items())[-64:]),
             "camos": dict(list(_DISCOVERY_DISK_DATA["camos"].items())[-8:]),
         }
@@ -197,6 +197,15 @@ def detect_client_paths(game_dir: str) -> Dict[str, Any]:
     return {**cached, "packages": list(cached["packages"])}
 
 
+_EXCLUDED_TANK_TEX_TOKENS = ("crash", "_proxy_", "_damage_", "/damage/", "destroyed")
+
+
+def is_excluded_tank_texture(rel_path: str) -> bool:
+    """Returns True for destroyed, damaged, crash, or proxy vehicle textures."""
+    low = rel_path.replace("\\", "/").lower()
+    return any(tok in low for tok in _EXCLUDED_TANK_TEX_TOKENS)
+
+
 def compute_smart_4k_target(rel_base: str, vw: int, vh: int) -> Tuple[int, int]:
     """Compute target (tw, th) dimensions for a texture given its relative path and source size."""
     if max(vw, vh) <= 512:
@@ -245,7 +254,7 @@ def scan_vehicle_catalog(game_dir: str, force: bool = False) -> List[Dict[str, A
                     if not _VEHICLE_DIR_RE.match(vehicle_dir):
                         continue
                     rel_low = "/".join(parts[3:]).lower()
-                    if "crash" in rel_low or "_proxy_" in rel_low:
+                    if is_excluded_tank_texture(rel_low):
                         continue
 
                     vkey = (nation, vehicle_dir)
@@ -337,7 +346,7 @@ def _resolve_tank_textures_cached(
 
                     rel = entry[len(prefix):]
                     rel_low = rel.lower()
-                    if "crash" in rel_low or "_proxy_" in rel_low:
+                    if is_excluded_tank_texture(rel_low):
                         continue
                     if "chassis" in rel_low:
                         parts = rel.split("/")

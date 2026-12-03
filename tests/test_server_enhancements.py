@@ -301,6 +301,42 @@ class TestTrayAndAppWindow(unittest.TestCase):
             self.assertIn("-gpu", seen_cmds[0])
             self.assertNotIn("-gpu", seen_cmds[1])
 
+    def test_tank_specs_include_anm_and_exclude_destroyed(self):
+        import zipfile
+        import wot_discovery
+
+        self.assertTrue(wot_discovery.is_excluded_tank_texture("crash/Hull_AM_hd.dds"))
+        self.assertTrue(wot_discovery.is_excluded_tank_texture("Type64_SH_damage_AM_hd.dds"))
+        self.assertTrue(wot_discovery.is_excluded_tank_texture("Type64_SH_damage_ANM_hd.dds"))
+        self.assertTrue(wot_discovery.is_excluded_tank_texture("destroyed/hull_AM_hd.dds"))
+        self.assertFalse(wot_discovery.is_excluded_tank_texture("Cruiser_Mk_IV_hull_01_AM"))
+        self.assertFalse(wot_discovery.is_excluded_tank_texture("Cruiser_Mk_IV_hull_01_ANM"))
+
+        cfg = unified_core.ensure_unified_config()
+        if os.path.isdir(LIVE_GAME_DIR):
+            specs = unified_core.resolve_albedo_tank_specs(cfg, LIVE_GAME_DIR, include_disabled=True)
+            for key, spec in specs.items():
+                types = {t[-1] for t in spec["textures"]}
+                self.assertEqual(types, {"AM", "ANM"}, f"{key} should include both AM and ANM")
+                self.assertFalse(any(wot_discovery.is_excluded_tank_texture(t[0]) for t in spec["textures"]))
+
+        # Old AM-only archive must fail tank_archive_matches when spec includes ANM
+        with tempfile.TemporaryDirectory() as td:
+            old_zip = os.path.join(td, "cruiser_iv_4k.wotmod")
+            with zipfile.ZipFile(old_zip, "w", compression=zipfile.ZIP_STORED) as zf:
+                zf.writestr("meta.xml", "<root><id>local.tank4k.cruiser</id></root>")
+                zf.writestr("res/vehicles/british/GB59_Cruiser_Mk_IV/Cruiser_Mk_IV_hull_01_AM_hd.dds", b"\x00")
+                zf.writestr("res/vehicles/british/GB59_Cruiser_Mk_IV/Cruiser_Mk_IV_hull_01_AM.dds", b"\x00")
+            spec_with_anm = {
+                "nation": "british",
+                "vehicle_dir": "GB59_Cruiser_Mk_IV",
+                "textures": [
+                    ("Cruiser_Mk_IV_hull_01_AM", "pkg", 1, 1, 2, 2, "DXT1", "AM"),
+                    ("Cruiser_Mk_IV_hull_01_ANM", "pkg", 1, 1, 2, 2, "DXT5", "ANM"),
+                ],
+            }
+            self.assertFalse(unified_core.tank_archive_matches(old_zip, spec_with_anm, False))
+
 
 class TestWarmStatusLatency(unittest.TestCase):
     @unittest.skipUnless(os.path.isdir(LIVE_GAME_DIR), f"Live WoT client not found at {LIVE_GAME_DIR}")

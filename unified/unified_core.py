@@ -48,6 +48,7 @@ from wot_discovery import (  # noqa: E402
     LEGACY_MAP_WOTMODS,
     camo_archive_matches,
     detect_client_paths,
+    is_excluded_tank_texture,
     load_config,
     make_map_spec,
     resolve_camo_specs,
@@ -438,9 +439,16 @@ def cleanup_sync_packages(mods_dir: str, out_dir: str, plan: Dict[str, Any]) -> 
 
 def resolve_albedo_tank_specs(config: Dict[str, Any], game_dir: str,
                               include_disabled: bool = False) -> Dict[str, Dict[str, Any]]:
+    """Resolve active tank specs with AM + ANM textures, excluding destroyed/crash entries."""
     specs = resolve_active_tank_specs(config, game_dir, include_disabled=include_disabled)
     return {
-        key: {**spec, "textures": [item for item in spec["textures"] if item[-1] == "AM"]}
+        key: {
+            **spec,
+            "textures": [
+                item for item in spec["textures"]
+                if item[-1] in ("AM", "ANM") and not is_excluded_tank_texture(item[0])
+            ],
+        }
         for key, spec in specs.items()
     }
 
@@ -450,7 +458,14 @@ def tank_archive_is_albedo_only(path: str) -> bool:
     if meta is None:
         return False
     textures = meta[1]
-    return bool(textures) and all(name.endswith(("_am.dds", "_am_hd.dds")) for name in textures)
+    return bool(textures) and all(
+        name.endswith(("_am.dds", "_am_hd.dds", "_anm.dds", "_anm_hd.dds"))
+        and not is_excluded_tank_texture(name)
+        for name in textures
+    )
+
+
+tank_archive_is_valid_tank_pack = tank_archive_is_albedo_only
 
 
 def archive_has_mip_badges(path: str) -> bool:
@@ -1634,6 +1649,7 @@ def apply_unified(
 
     # Build missing enabled tank/camo wotmods (NEVER --rebuild-cache) and sync
     am_model = config.get("am_model", "ultrasharp-4x")
+    anm_model = config.get("anm_model", "4x-Normal-RG0-DXT5nm")
     gpu_id = int(config.get("gpu_id", 0))
     e_cores_only = bool(config.get("e_cores_only", True))
     use_npu = bool(config.get("use_npu", True))
@@ -1645,7 +1661,7 @@ def apply_unified(
         w_name = spec["wotmod"]
         w_path = os.path.join(out_dir, w_name)
         if build_missing_textures:
-            print(f"[SYNC] Building albedo-only {w_name}...")
+            print(f"[SYNC] Building {w_name} (AM+ANM)...")
             build_texture_wotmod(
                 tank_key=t_key,
                 game_dir=game_dir,
@@ -1654,6 +1670,7 @@ def apply_unified(
                 mark_badges=tank_badge_map.get(t_key, False),
                 rebuild_cache=False,
                 am_model=am_model,
+                anm_model=anm_model,
                 gpu_id=gpu_id,
                 tank_spec=spec,
                 progress_cb=progress_cb,

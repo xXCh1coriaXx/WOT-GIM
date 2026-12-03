@@ -626,10 +626,16 @@ def run_unified_verification(
     checks.append({"name": "Client Sync & Zero VFS Collisions", "ok": ok_sync, "detail": sync_detail})
 
     _step(5, "Checking tank texture overrides")
-    legacy_tanks = [spec["wotmod"] for spec in active_specs.values()
-                    if not tank_archive_is_albedo_only(os.path.join(out_dir, spec["wotmod"]))]
-    checks.append({"name": "Albedo-Only Tank Packages", "ok": not legacy_tanks,
-                   "detail": f"Rebuild needed for {', '.join(legacy_tanks)}" if legacy_tanks else "Stock normal maps"})
+    tank_badge_map = {t.get("key"): bool(t.get("mark_badges", False)) for t in cfg.get("tanks", []) if t.get("key")}
+    legacy_tanks = [
+        spec["wotmod"] for t_key, spec in active_specs.items()
+        if not tank_archive_matches(os.path.join(out_dir, spec["wotmod"]), spec, tank_badge_map.get(t_key, False))
+    ]
+    checks.append({
+        "name": "Tank Texture Packages (AM+ANM, No Destroyed)",
+        "ok": not legacy_tanks,
+        "detail": f"Rebuild needed for {', '.join(legacy_tanks)}" if legacy_tanks else "AM + ANM upscaled, no destroyed textures",
+    })
 
     _step(6, "Checking Native EXE & D3D11 Proxy")
     native = _inspect_native_shadow(gdir, shadows_cfg)
