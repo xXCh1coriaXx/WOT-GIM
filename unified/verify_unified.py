@@ -231,6 +231,7 @@ def _inspect_native_shadow(
                         and ini_cfg is not None
                         and int(ini_cfg.atlas_scale) == int(shadows_cfg.get("atlas_scale", 3))
                         and int(ini_cfg.max_frame_latency) == int(shadows_cfg.get("max_frame_latency", 1))
+                        and bool(ini_cfg.p_cores_only) == bool(shadows_cfg.get("cpu_io_tuning", False))
                     )
                 else:
                     proxy_matches = not dll_path.is_file()

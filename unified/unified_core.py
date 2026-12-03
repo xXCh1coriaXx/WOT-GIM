@@ -1587,6 +1587,7 @@ def apply_native_profile(game_dir: str, config: Dict[str, Any], out_dir: str = D
         universal_atlas=bool(shadows.get("universal_atlas", False)),
         atlas_scale=int(shadows.get("atlas_scale", 3)),
         max_frame_latency=int(shadows.get("max_frame_latency", 1)),
+        p_cores_only=bool(shadows.get("cpu_io_tuning", False)),
     )
     return spg.apply_profile(Path(game_dir), str(shadows.get("profile", "universal")), settings,
                              excluded_conflict=excluded)

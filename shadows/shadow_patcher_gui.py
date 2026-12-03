@@ -85,6 +85,7 @@ LEGACY_PROXY_SHA256 = {
     "fe7c655a2b7315cc7d3a9d1e9241580f14019d500c805f896340a5d409d82cc9",
     "141e71cc54984ebe36476d1293a9177d2afaa55b2393925dc8161d3226ef4427",
     "751475d40df46e4ec9fa3837d6c9615fe83be436d5a89462038be12d58a3c02b",
+    "23480dfe370c1cfc0f0fec5a13969bbf42b1e9dc828168023e1d311ef9d7ebe8",
 }
 STOCK_EXE_SHA256 = "19719934fe1a737ce6dca8a88f5f9dac3bb15cc899fa900f1683d1310a0fdcaf"
 EXE_REL_PATH = Path("win64/WorldOfTanks.exe")
@@ -201,6 +202,7 @@ class ProxySettings:
     streaming_mode: str | None = None
     frame_pacing: bool = False
     wrap_all_callers: bool = False
+    p_cores_only: bool = False
     log_level: int = 1
     use_wotmod: bool = True
     use_water_mod: bool = True
@@ -519,6 +521,7 @@ def load_ini(ini_path: Path) -> ProxySettings:
     s.asm_static_shadows = _bool("AsmStaticShadows", s.asm_static_shadows)
     s.upgrade_asm_depth32 = _bool("UpgradeAsmDepth32", s.upgrade_asm_depth32)
     s.wrap_all_callers = _bool("WrapAllCallers", s.wrap_all_callers)
+    s.p_cores_only = _bool("PCoresOnly", s.p_cores_only)
     s.log_level = _int("LogLevel", s.log_level, 0, 2)
     s.universal_atlas = kv.get("profile", "").casefold() == "universal"
     return s
@@ -543,6 +546,7 @@ def save_ini(ini_path: Path, s: ProxySettings) -> None:
         "AsmStaticShadows": "1" if s.asm_static_shadows else "0",
         "UpgradeAsmDepth32": "1" if s.upgrade_asm_depth32 else "0",
         "WrapAllCallers": "1" if s.wrap_all_callers else "0",
+        "PCoresOnly": "1" if s.p_cores_only else "0",
         "LogLevel": str(_clamp_int(s.log_level, 0, 2)),
     }
 
@@ -976,6 +980,7 @@ def stage_client_files(
             volumetric_godrays=settings.volumetric_godrays,
             asm_static_shadows=settings.asm_static_shadows,
             upgrade_asm_depth32=settings.upgrade_asm_depth32,
+            p_cores_only=settings.p_cores_only,
         )
         save_ini(staged_ini, proxy_settings)
         desired[INI_REL_PATH] = staged_ini.read_bytes()

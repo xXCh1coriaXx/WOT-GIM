@@ -337,6 +337,17 @@ class TestTrayAndAppWindow(unittest.TestCase):
             }
             self.assertFalse(unified_core.tank_archive_matches(old_zip, spec_with_anm, False))
 
+    def test_p_cores_only_ini_and_native_status(self):
+        import shadow_patcher_gui as spg
+
+        with tempfile.TemporaryDirectory() as td:
+            ini_path = Path(td) / "eu_shadow_proxy.ini"
+            spg.save_ini(ini_path, spg.ProxySettings(universal_atlas=True, p_cores_only=True))
+            loaded = spg.load_ini(ini_path)
+            self.assertTrue(loaded.p_cores_only)
+            spg.save_ini(ini_path, spg.ProxySettings(universal_atlas=True, p_cores_only=False))
+            self.assertFalse(spg.load_ini(ini_path).p_cores_only)
+
 
 class TestWarmStatusLatency(unittest.TestCase):
     @unittest.skipUnless(os.path.isdir(LIVE_GAME_DIR), f"Live WoT client not found at {LIVE_GAME_DIR}")

@@ -23,6 +23,7 @@ struct ProxyConfig {
     bool asmStaticShadows;
     bool upgradeAsmDepth32;
     bool wrapAllCallers;
+    bool pCoresOnly;
     int logLevel;
 };
 

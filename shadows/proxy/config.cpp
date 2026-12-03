@@ -80,6 +80,7 @@ ProxyConfig g_config = {
     true,     // asmStaticShadows
     true,     // upgradeAsmDepth32
     false,    // wrapAllCallers
+    false,    // pCoresOnly
     1         // logLevel
 };
 
@@ -196,6 +197,8 @@ void BuildSiblingPath(HMODULE selfModule, const wchar_t* filename, wchar_t* outP
     wcsncat_s(outPath, outCap, filename, _TRUNCATE);
 }
 
+void ApplyPCoreAffinityIfEnabled();
+
 BOOL CALLBACK InitOnceCallback(PINIT_ONCE /*initOnce*/, PVOID param, PVOID* /*context*/) {
     HMODULE selfModule = static_cast<HMODULE>(param);
 
@@ -228,6 +231,7 @@ BOOL CALLBACK InitOnceCallback(PINIT_ONCE /*initOnce*/, PVOID param, PVOID* /*co
         g_config.asmStaticShadows = GetPrivateProfileIntW(L"ShadowProxy", L"AsmStaticShadows", 1, iniPath) != 0;
         g_config.upgradeAsmDepth32 = GetPrivateProfileIntW(L"ShadowProxy", L"UpgradeAsmDepth32", 1, iniPath) != 0;
         g_config.wrapAllCallers = GetPrivateProfileIntW(L"ShadowProxy", L"WrapAllCallers", 0, iniPath) != 0;
+        g_config.pCoresOnly = GetPrivateProfileIntW(L"ShadowProxy", L"PCoresOnly", 0, iniPath) != 0;
         g_config.logLevel = static_cast<int>(GetPrivateProfileIntW(L"ShadowProxy", L"LogLevel", 1, iniPath));
     }
 
@@ -264,7 +268,7 @@ BOOL CALLBACK InitOnceCallback(PINIT_ONCE /*initOnce*/, PVOID param, PVOID* /*co
 
     ProxyLog(
         1,
-        "Config: Enabled=%d, BinaryPatch=%d, AtlasScale=%u, TreeAtlasScale=%u, UpgradeDepth32=%d, DepthBiasScale=%.2f, SlopeBiasScale=%.2f, CasterBiasScale=%.2f, CasterFixedBiasCancel=%.6f, DynamicShadowDistance=%.1f, TreeShadowDistance=%.1f, MaxFrameLatency=%u, VolumetricGodrays=%d, AsmStaticShadows=%d, UpgradeAsmDepth32=%d, WrapAllCallers=%d, LogLevel=%d",
+        "Config: Enabled=%d, BinaryPatch=%d, AtlasScale=%u, TreeAtlasScale=%u, UpgradeDepth32=%d, DepthBiasScale=%.2f, SlopeBiasScale=%.2f, CasterBiasScale=%.2f, CasterFixedBiasCancel=%.6f, DynamicShadowDistance=%.1f, TreeShadowDistance=%.1f, MaxFrameLatency=%u, VolumetricGodrays=%d, AsmStaticShadows=%d, UpgradeAsmDepth32=%d, WrapAllCallers=%d, PCoresOnly=%d, LogLevel=%d",
         g_config.enabled ? 1 : 0,
         g_config.binaryPatch ? 1 : 0,
         g_config.atlasScale,
@@ -281,14 +285,82 @@ BOOL CALLBACK InitOnceCallback(PINIT_ONCE /*initOnce*/, PVOID param, PVOID* /*co
         g_config.asmStaticShadows ? 1 : 0,
         g_config.upgradeAsmDepth32 ? 1 : 0,
         g_config.wrapAllCallers ? 1 : 0,
+        g_config.pCoresOnly ? 1 : 0,
         g_config.logLevel);
     if (g_isSafeMode) {
         ProxyLog(1, "Safe Mode (-safe); forwarding D3D11 without TankPort changes");
     } else if (g_isWotExe && !g_isSupportedWotBuild) {
         ProxyLog(1, "Unsupported WorldOfTanks.exe build; forwarding D3D11 without TankPort changes");
     }
+    ApplyPCoreAffinityIfEnabled();
 
     return TRUE;
+}
+
+void ApplyPCoreAffinityIfEnabled() {
+    if (!g_config.pCoresOnly || g_isSafeMode || (!g_isWotExe && !g_isTestEnv)) {
+        return;
+    }
+    DWORD bufBytes = 0;
+    if (GetLogicalProcessorInformationEx(RelationProcessorCore, nullptr, &bufBytes) ||
+        GetLastError() != ERROR_INSUFFICIENT_BUFFER || bufBytes == 0) {
+        return;
+    }
+    BYTE* buf = static_cast<BYTE*>(HeapAlloc(GetProcessHeap(), 0, bufBytes));
+    if (!buf) {
+        return;
+    }
+    if (GetLogicalProcessorInformationEx(
+            RelationProcessorCore,
+            reinterpret_cast<PSYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX>(buf),
+            &bufBytes)) {
+        BYTE minClass = 255;
+        BYTE maxClass = 0;
+        DWORD offset = 0;
+        while (offset + sizeof(DWORD) * 2 <= bufBytes) {
+            const auto* entry = reinterpret_cast<const SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX*>(buf + offset);
+            if (entry->Size == 0 || offset + entry->Size > bufBytes) {
+                break;
+            }
+            if (entry->Relationship == RelationProcessorCore) {
+                if (entry->Processor.EfficiencyClass < minClass) minClass = entry->Processor.EfficiencyClass;
+                if (entry->Processor.EfficiencyClass > maxClass) maxClass = entry->Processor.EfficiencyClass;
+            }
+            offset += entry->Size;
+        }
+        if (maxClass > minClass) {
+            DWORD_PTR pMask = 0;
+            offset = 0;
+            while (offset + sizeof(DWORD) * 2 <= bufBytes) {
+                const auto* entry = reinterpret_cast<const SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX*>(buf + offset);
+                if (entry->Size == 0 || offset + entry->Size > bufBytes) {
+                    break;
+                }
+                if (entry->Relationship == RelationProcessorCore &&
+                    entry->Processor.EfficiencyClass == maxClass) {
+                    for (WORD g = 0; g < entry->Processor.GroupCount; ++g) {
+                        if (entry->Processor.GroupMask[g].Group == 0) {
+                            pMask |= static_cast<DWORD_PTR>(entry->Processor.GroupMask[g].Mask);
+                        }
+                    }
+                }
+                offset += entry->Size;
+            }
+            DWORD_PTR procMask = 0;
+            DWORD_PTR sysMask = 0;
+            if (pMask != 0 && GetProcessAffinityMask(GetCurrentProcess(), &procMask, &sysMask)) {
+                DWORD_PTR targetMask = pMask & sysMask;
+                if (targetMask != 0 && SetProcessAffinityMask(GetCurrentProcess(), targetMask)) {
+                    ProxyLog(1, "Pinned process to P-cores only (mask=0x%llx, efficiencyClass=%u)",
+                             static_cast<unsigned long long>(targetMask),
+                             static_cast<unsigned>(maxClass));
+                }
+            }
+        } else {
+            ProxyLog(1, "PCoresOnly enabled, but non-hybrid CPU detected; affinity unchanged");
+        }
+    }
+    HeapFree(GetProcessHeap(), 0, buf);
 }
 
 }  // namespace
