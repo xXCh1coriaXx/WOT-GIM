@@ -213,6 +213,38 @@ class TestTrayAndAppWindow(unittest.TestCase):
             self.assertFalse(tray_gui.open_app_window(url))
             wb_mock.assert_called_once_with(url)
 
+    def test_open_ui_fallback_opens_browser_only_once(self):
+        import web_gui
+
+        url = "http://127.0.0.1:8742/"
+        with (
+            mock.patch.object(tray_gui, "_find_app_browser", return_value=None),
+            mock.patch.object(webbrowser, "open") as wb_mock,
+        ):
+            web_gui._open_ui(url, app_window=True)
+            wb_mock.assert_called_once_with(url)
+
+    def test_find_app_browser_detects_brave(self):
+        url = "http://127.0.0.1:8742"
+        local_app = r"C:\Users\Test\AppData\Local"
+        brave_exe = os.path.join(local_app, "BraveSoftware", "Brave-Browser", "Application", "brave.exe")
+
+        with (
+            mock.patch.object(tray_gui.shutil, "which", return_value=None),
+            mock.patch.dict(tray_gui.os.environ, {"LOCALAPPDATA": local_app, "ProgramFiles": "", "ProgramFiles(x86)": ""}, clear=False),
+            mock.patch.object(tray_gui.os.path, "isfile", side_effect=lambda p: p == brave_exe),
+            mock.patch.object(tray_gui.subprocess, "Popen") as popen_mock,
+            mock.patch.object(webbrowser, "open") as wb_mock,
+        ):
+            self.assertEqual(tray_gui._find_app_browser(), brave_exe)
+            self.assertTrue(tray_gui.open_app_window(url))
+            popen_mock.assert_called_once()
+            self.assertEqual(
+                popen_mock.call_args[0][0],
+                [brave_exe, f"--app={url}", "--window-size=1360,860"],
+            )
+            wb_mock.assert_not_called()
+
     def test_web_gui_main_tray_instantiation_and_quit(self):
         import json
         import sys

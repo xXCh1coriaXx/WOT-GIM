@@ -249,8 +249,8 @@ _DEFAULT_ICON_PATH = os.path.join(
 
 
 def _find_app_browser() -> Optional[str]:
-    """Locate Microsoft Edge or Google Chrome executable on Windows."""
-    for name in ("msedge.exe", "msedge", "chrome.exe", "chrome"):
+    """Locate Microsoft Edge, Google Chrome, or Brave Browser executable on Windows."""
+    for name in ("msedge.exe", "msedge", "chrome.exe", "chrome", "brave.exe", "brave"):
         found = shutil.which(name)
         if found and os.path.isfile(found):
             return found
@@ -265,6 +265,9 @@ def _find_app_browser() -> Optional[str]:
         os.path.join(pf, "Google", "Chrome", "Application", "chrome.exe") if pf else "",
         os.path.join(pf86, "Google", "Chrome", "Application", "chrome.exe") if pf86 else "",
         os.path.join(local, "Google", "Chrome", "Application", "chrome.exe") if local else "",
+        os.path.join(local, "BraveSoftware", "Brave-Browser", "Application", "brave.exe") if local else "",
+        os.path.join(pf, "BraveSoftware", "Brave-Browser", "Application", "brave.exe") if pf else "",
+        os.path.join(pf86, "BraveSoftware", "Brave-Browser", "Application", "brave.exe") if pf86 else "",
     ]
     for path in candidates:
         if path and os.path.isfile(path):
@@ -274,8 +277,8 @@ def _find_app_browser() -> Optional[str]:
 
 def open_app_window(url: str) -> bool:
     """
-    Launch a chromeless Edge/Chrome --app= desktop window for url.
-    Returns True if launched via Edge/Chrome app mode, False if fallen back
+    Launch a chromeless Edge/Chrome/Brave --app= desktop window for url.
+    Returns True if launched via Edge/Chrome/Brave app mode, False if fallen back
     to webbrowser.open().
     """
     exe = _find_app_browser()

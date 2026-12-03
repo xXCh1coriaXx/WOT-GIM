@@ -1999,8 +1999,8 @@ def _open_ui(url: str, app_window: bool) -> None:
         try:
             import tray_gui  # noqa: PLC0415
 
-            if tray_gui.open_app_window(url):
-                return
+            tray_gui.open_app_window(url)
+            return
         except Exception:
             pass
     webbrowser.open(url)
