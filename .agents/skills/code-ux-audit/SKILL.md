@@ -1,29 +1,18 @@
 ---
 name: code-ux-audit
-description: >-
-  Run a fresh, independent read-only audit of WOT G.I.M across UX, code
-  architecture, YAGNI, performance, security, and edge cases using a clean
-  `flash` subagent with no prior conversation context. Use after every major
-  feature or batch of changes before considering work complete.
+description: Independent read-only audit of WOT G.I.M (UX, architecture, YAGNI, performance, security, edge cases) by a fresh subagent with no prior context. Use on request or before a release.
 ---
 
-# Independent Code & UX Audit (`code-ux-audit`)
+# code-ux-audit
 
-Run a fresh, context-free review of `D:\World of Tanks MOD\wot-unified-v1` after any major feature, refactor, or batch of UI/backend changes.
+Spawn a fresh subagent with no conversation history. Prefer a different or cheaper model than the one that wrote the code, so its view is independent. Give it the brief below.
 
-## Procedure
+**Read-only.** It must not edit, create or delete files, change `config.json`, run build scripts, call `/api/shutdown` or change the running app. It may read `AGENTS.md` and the code, run `python -m unittest discover -s tests -q -b`, and send `GET http://127.0.0.1:8742/api/status`.
 
-1. **Invoke a fresh `self` subagent with `Model: "flash"`** (so it has zero prior context or bias from the implementing session) and a **strict read-only** prompt:
-   - **Prohibitions:** Do NOT edit, create, or delete files; do NOT modify `config.json`; do NOT run mod build scripts; do NOT call `/api/shutdown` or mutate the running app.
-   - **Allowed:** Read files (`AGENTS.md`, `unified/`, `unified/gui_static/`, `textures/scripts/`, `shadows/`, `tests/`), run `python -m unittest discover -s tests -q -b`, and perform read-only `GET http://127.0.0.1:8742/api/status` checks.
+**Check:**
+- **UX:** workflows, wording, loading and error states, accessibility (`<dialog>`, `aria-*`, keyboard, contrast), dead controls.
+- **Code:** module boundaries, duplication, oversized functions, dead code, error handling, locking, test gaps.
+- **Performance:** `/api/status` latency and subprocess cost, OpenVINO/NCNN/texconv throughput, DOM/SSE/image caching.
+- **Bugs and security:** races, state drift, Windows file locking (`os.replace`), localhost CSRF and path traversal, the DDS / `ZIP_STORED` / VFS invariants.
 
-2. **Audit Checklist (require concrete `file:line` citations & fixes):**
-   - **UX & Product Clarity:** Workflows, terminology, visual hierarchy, loading/error states, accessibility (`<dialog>`, `aria-*`, keyboard nav, contrast), and dead UI controls.
-   - **Code Architecture & YAGNI:** Module boundaries, duplication, oversized functions/files, dead code, error handling, concurrency/locking, and test gaps.
-   - **Performance & Optimization:** `/api/status` latency/hashing/subprocess overhead, OpenVINO/NCNN/texconv pipeline efficiency, and frontend DOM/SSE/image caching.
-   - **Bugs, Security & Edge Cases:** Race conditions, state drift, Windows path/file-locking (`os.replace`), localhost CSRF/path traversal, and DDS/`ZIP_STORED`/VFS invariants.
-
-3. **Required Output Structure:**
-   - Grouped by **High Impact**, **Medium Impact**, and **Low Impact / Polish**.
-   - A short **Top 5 Quick Wins** list.
-   - Exact file paths, symbol names, line numbers, *why* it matters, and *how* to fix it.
+**Output:** findings grouped into High, Medium and Low impact. Each finding gives `file:line`, why it matters and how to fix it. End with a Top 5 quick wins list.

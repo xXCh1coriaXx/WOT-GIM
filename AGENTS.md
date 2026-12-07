@@ -1,31 +1,63 @@
-# AGENTS.md — WOT G.I.M (`wot-unified-v1`, branch `main`)
+# AGENTS.md: WOT G.I.M
 
-Repo root: `D:\World of Tanks MOD\wot-unified-v1`. User workflows: [README.md](README.md). Windows PowerShell 5.1: chain with `;`, not `&&`.
+Windows-only Python 3.12 app that builds WoT EU texture/shadow mods. PowerShell 5.1: chain with `;`, not `&&`. Big files are 2k+ lines: `grep "def <name>"` and read line ranges. User docs: [README.md](README.md).
 
-## Map (grep `def <name>` and read line ranges; the big files are 2k+ lines)
-- `unified/unified_core.py`: builds the core, plans sync, deploys, applies native settings, restores stock (`--apply`, `--core-only`, `--patch-sync`, `--stock`). Writes take `mutation_lock()`; `ClientDeploymentTarget` checks client metadata first. `SUPERSEDED_WOTMODS` are removed from `MOD/` and `<game>/mods/<ver>/` on sync. `normalize_shadows()` migrates `p_cores_only` from `cpu_io_tuning`.
-- `unified/verify_unified.py`: dashboard status (shares archive observations with the sync plan) and the full verification suite.
-- `unified/web_gui.py`: loopback UI and API. `JobManager` owns cancellation, queued dependencies and revisioned SSE. Mutations need the session token, and config saves carry a revision. `--desktop` (pywebview, which owns the main thread) and `--tray` (Win32 loop on its own thread). `POST /api/desktop/activate` is token-less but needs a loopback `Host` and no `Origin`. `--debug` enables devtools. Without pywebview/WebView2 it falls back to `--app-window` or a browser tab.
-- `unified/gui_static/`: `app.js` (dashboard, catalogs, jobs), `comparison.js` (compare dialog).
-- `textures/scripts/`: `build_mod.py` (tank/camo upscale and `.wotmod` CLI), `map_textures.py` (map albedo 2×/4×, capped at 4096 px, manifest validation), `wot_discovery.py` (client `.pkg` scans, cached in `MOD/.discovery_cache.json`), `ov_upscaler.py` (OpenVINO `gpu+npu`/`npu`/`gpu`; `--no-npu` falls back to NCNN `realesrgan-ncnn-vulkan`), `hw_compute.py` (pins workers to the 12 E-cores at below-normal priority; `--all-cores` turns this off; OpenVINO IR models live in `tools/openvino_models/`), `verify_mod.py` (standalone verify), `build_map_pilot.py` (test packages to `scratch/map_tank_pilot/`), `wot_common.py`, `setup_models.py`, `cache_report.py`, `wot_lock.py`.
-- `shadows/`: upstream TankPort (`build.py`, `shadow_patcher_gui.py` Tk app, `patch_water_effects.py`, `patch_xml_optimizations.py`, `proxy/` D3D11 proxy). Unified owns its shadow package; standalone TankPort owns its profile packages.
-- `tests/`: unittest. Writes and recovery: `test_deployment_safety.py`, `test_map_lifecycle.py`. HTTP/jobs: `test_unified.py`, `test_web_job_regressions.py`. Desktop: `test_desktop_mode.py` (mocks pywebview).
+## Map
+- `unified/unified_core.py`: core build, sync plan, deploy, native settings, stock restore (`--apply --core-only --patch-sync --stock`). Writes take `mutation_lock()`; `ClientDeploymentTarget` checks client metadata first. `SUPERSEDED_WOTMODS` are removed from `MOD/` and `<game>/mods/<ver>/` on sync.
+- `unified/web_gui.py`: loopback HTTP UI/API (port 8742+).
+  - `JobManager`: cancellation, queued dependencies, revisioned SSE.
+  - Mutations need the session token, and config saves carry a revision.
+  - `--desktop`: pywebview owns the main thread. `--tray`: Win32 loop on its own thread. Fallback: `--app-window`, then a browser tab.
+  - `/api/restart` spawns a replacement. `/api/ui-state` + `DesktopWindowShell` persist the tab and window placement (`%LOCALAPPDATA%\WOT-GIM\gui_state.json`).
+- `unified/setup_assistant.py`: `assess(cfg)` → per-PC checklist (GPU/VRAM via DXGI, OpenVINO, tools, models, WebView2, VC++, game, disk). `run_action(tools|openvino|models)` does sha256-pinned downloads, then `pip --require-hashes -r requirements-openvino.txt`, then `setup_models`. Served at `GET /api/setup` and `POST /api/setup/run`.
+- `unified/verify_unified.py`: dashboard status and the full verification suite. `unified/running_instances.py`: the uninstaller's "app still running" check (exit 3).
+- `unified/gui_static/`: `app.js` (dashboard, catalogs, jobs, Setup Assistant), `comparison.js` (compare dialog).
+- `textures/scripts/`:
+  - `build_mod.py`: tank/camo upscale and `.wotmod` CLI.
+  - `map_textures.py`: map albedo 2×/4×, ≤4096 px.
+  - `wot_discovery.py`: `.pkg` scans and `config.json` defaults. `first_run_config()` is machine-neutral.
+  - `ov_upscaler.py`: OpenVINO. `hw_compute.py`: device detection, E-core pinning, `list_gpu_adapters()`.
+  - `setup_models.py`, `verify_mod.py`, `wot_common.py` (PackedSection, DDS, `write_wotmod_stored`).
+  - `app_paths.py`: `APP_ROOT` vs `DATA_ROOT`. `wot_locate.py`: game dir from registry Uninstall keys.
+- `shadows/`: TankPort (`build.py`, `shadow_patcher_gui.py` Tk app, `patch_water_effects.py`, `patch_xml_optimizations.py`, `proxy/` D3D11 proxy built with zig).
+- `installer/`: `build_installer.py` (embedded Python + hash-pinned `requirements.txt` + Inno Setup) and `wot-gim.iss`. `VERSION` holds the app version (0.x).
+- `tests/` (unittest):
+  - Deploy safety: `test_deployment_safety.py`, `test_map_lifecycle.py`.
+  - HTTP/jobs: `test_unified.py`, `test_web_job_regressions.py`.
+  - Desktop: `test_desktop_mode.py`, which mocks pywebview.
+  - Fresh-install and Setup Assistant: `test_fresh_install.py`, `test_setup_assistant.py`.
+- Docs: `textures/docs/ENGINE_NOTES.md` (engine RVAs and streaming rules), `textures/README.md`, `shadows/README.md`, `src_textures/README.md`.
+
+## Data vs code
+`DATA_ROOT` is resolved in this order:
+1. `WOT_GIM_DATA_DIR`
+2. `<APP_ROOT>/install.json` `data_dir` (installed copy)
+3. the repo root (checkout)
+
+`config.json`, `MOD/` and `cache_upscaled/` live under `DATA_ROOT`. `tools/`, `src_textures/` and the code live under `APP_ROOT`. Override the game folder with `WOT_GAME_DIR`.
 
 ## Invariants
-- Every `.wotmod` uses `ZIP_STORED`, because the BigWorld VFS memory-maps it.
-- Package fingerprints include source files. Editing any file listed in `_core_config_signature()` (`unified_core.py`, `wot_common.py`, `wot_discovery.py` and 7 `shadows/` modules) marks the core for rebuild. Editing `shadows/build.py`, `effect.py`, `*_kernel.py`, `validate_shader.py` or `patch_water_effects.py` changes the shadow/water package recipes. Don't touch these files for cosmetic reasons.
-- Client port: check the realm/build in `shadows/build.py`, the EXE hash and patch regions in `shadow_patcher_gui.py`, the PE guard in `proxy/config.cpp`, and the stock FXO fingerprints, then run the WARP harness.
-- `config.json`: `game_dir profile am_model anm_model gpu_id e_cores_only use_npu compute_mode include_camos camo_textures camo_mark_badges tanks[] shadows{} maps[]`. A shadow `profile: "stock"` disables all native features. `frame_pacing` needs a non-stock top-level `profile`.
+- Every `.wotmod` uses `ZIP_STORED`, because the VFS memory-maps it.
+- Package fingerprints include source files.
+  - Editing a file listed in `_core_config_signature()` (`unified_core.py`, `wot_common.py`, `wot_discovery.py`, 7 `shadows/` modules) marks the core for rebuild.
+  - Editing `shadows/build.py`, `effect.py`, `*_kernel.py`, `validate_shader.py` or `patch_water_effects.py` changes package recipes.
+  - Don't touch these files for cosmetic reasons.
+- Client port: update the realm/build in `shadows/build.py`, the EXE hash and patch regions in `shadow_patcher_gui.py`, the PE guard in `proxy/config.cpp`, and the stock FXO fingerprints, then run the WARP harness.
+- `config.json` keys: `game_dir profile am_model anm_model gpu_id e_cores_only use_npu compute_mode include_camos camo_textures camo_mark_badges tanks[] shadows{} maps[]`.
+  - A shadow `profile: "stock"` disables all native features. `frame_pacing` needs a non-stock top-level `profile`.
+  - A missing `camo_textures` falls back to the built-in camo list, so never add it to merge defaults.
 
 ## Commands (keep output small)
 ```powershell
-python -m unittest discover -s tests -q -b   # -b hides passing tests' build logs (~100 B vs ~13 KB)
-python unified/verify_unified.py             # full verification, ~1.4 KB of output
-python unified/web_gui.py --open             # UI at http://127.0.0.1:8742/ ; --desktop = native window
+python -m unittest discover -s tests -q -b   # -b hides passing tests' build logs
+python unified/verify_unified.py             # ~1.4 KB of output
+python unified/web_gui.py --open             # --desktop = native window; --port N --no-open for tests
+python installer/build_installer.py          # → dist/installer/WOT-GIM-Setup-<VERSION>.exe
 ```
-Desktop mode needs `pip install pywebview==6.2.1` and WebView2.
 
 ## Hard guards
-- Never pass `--rebuild-cache` or delete PNGs in `cache_upscaled/`.
-- Never commit `config.json`, `MOD/`, `*.wotmod`, `scratch/`, `cache_upscaled/`, `dist/`, `tools/`, `__pycache__/` or `.shadow-port/`. These are gitignored, so search with `git grep` or `rg`.
-- Optional review: on request or before a release, run the `code-ux-audit` skill ([SKILL.md](.agents/skills/code-ux-audit/SKILL.md)) in a fresh read-only subagent.
+- Never pass `--rebuild-cache`, and never delete PNGs in `cache_upscaled/`.
+- Never commit `config.json`, `MOD/`, `*.wotmod`, `scratch/`, `cache_upscaled/`, `dist/`, `tools/`, `__pycache__/`, `.shadow-port/` or `installer/{.cache,build}/`. They're gitignored, so use `git grep` or `rg`.
+- Never run `--stock`, uninstall or app actions against the user's real game. Tests use a fake game dir (`WOT_GAME_DIR`) and a scratch data dir (`WOT_GIM_DATA_DIR`).
+- Close World of Tanks only after asking the user.
+- Optional review, on request or before a release: [code-ux-audit](.agents/skills/code-ux-audit/SKILL.md) in a fresh read-only subagent.
