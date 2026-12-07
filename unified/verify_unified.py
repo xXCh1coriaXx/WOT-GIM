@@ -781,7 +781,7 @@ def _check_sync_and_collisions(
 
 
 def run_unified_verification(
-    repo_dir: str = REPO_ROOT,
+    repo_dir: Optional[str] = None,
     game_dir: Optional[str] = None,
     config: Optional[Dict[str, Any]] = None,
     progress_cb: Optional[Callable[[Dict[str, Any]], None]] = None,
@@ -789,6 +789,10 @@ def run_unified_verification(
     """Run all unified verification checks and return {"ok": bool, "checks": [...]}."""
     cfg = config if config is not None else ensure_unified_config()
     gdir = game_dir or cfg.get("game_dir", "")
+    if repo_dir is None:
+        from app_paths import DATA_ROOT  # noqa: PLC0415
+
+        repo_dir = DATA_ROOT
     out_dir = repo_dir if os.path.basename(os.path.normpath(repo_dir)) == "MOD" else os.path.join(repo_dir, "MOD")
 
     active_specs = resolve_albedo_tank_specs(cfg, gdir)
@@ -904,7 +908,7 @@ def main() -> None:
 
     cfg = ensure_unified_config(args.config)
     gdir = args.game_dir or cfg["game_dir"]
-    res = run_unified_verification(repo_dir=REPO_ROOT, game_dir=gdir, config=cfg)
+    res = run_unified_verification(game_dir=gdir, config=cfg)
     for chk in res["checks"]:
         tag = "OK" if chk["ok"] else "FAIL"
         print(f"[{tag}] {chk['name']}: {chk['detail']}")

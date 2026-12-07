@@ -66,7 +66,9 @@ from wot_discovery import (
 
 from pathlib import Path
 
-DEFAULT_GAME_DIR = os.environ.get("WOT_GAME_DIR", r"c:\Games\World_of_Tanks_EU_(2)")
+from wot_locate import default_game_dir
+
+DEFAULT_GAME_DIR = default_game_dir()
 DEFAULT_CLIENT_MODS_DIR = os.path.join(DEFAULT_GAME_DIR, "mods", detect_wot_version(DEFAULT_GAME_DIR))
 _script_path = Path(__file__).resolve()
 DEFAULT_REPO_DIR = str(
@@ -75,10 +77,12 @@ DEFAULT_REPO_DIR = str(
     and ((_script_path.parents[2] / "cache_upscaled").exists() or (_script_path.parents[2] / "textures" / "scripts").exists())
     else _script_path.parents[1]
 )
-DEFAULT_REPO_MODS_DIR = os.path.join(DEFAULT_REPO_DIR, "MOD")
-DEFAULT_CACHE_DIR = os.path.join(DEFAULT_REPO_DIR, "cache_upscaled")
+from app_paths import CACHE_DIR as _DATA_CACHE_DIR, OUT_DIR as _DATA_OUT_DIR
+
+DEFAULT_REPO_MODS_DIR = _DATA_OUT_DIR
+DEFAULT_CACHE_DIR = _DATA_CACHE_DIR
 DEFAULT_TEXCONV = os.path.join(DEFAULT_REPO_DIR, "tools", "texconv.exe")
-_APPDATA = os.environ.get("APPDATA", r"C:\Users\ADMIN\AppData\Roaming")
+_APPDATA = os.environ.get("APPDATA") or os.path.join(os.path.expanduser("~"), "AppData", "Roaming")
 DEFAULT_PREFS_FILE = os.path.join(_APPDATA, "Wargaming.net", "WorldOfTanks", "preferences.xml")
 
 

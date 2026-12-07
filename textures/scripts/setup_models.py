@@ -291,10 +291,12 @@ def download_file_if_needed(url: str, dest: Path, force: bool = False) -> bool:
     return True
 
 
-def install_preconverted_models(models_dir: Path, force: bool = False) -> None:
-    """Downloads pre-converted NCNN .param and .bin files for Albedo/Mask models."""
+def install_preconverted_models(models_dir: Path, force: bool = False,
+                                names: Optional[Sequence[str]] = None) -> None:
+    """Downloads pre-converted NCNN .param and .bin files for Albedo/Mask models (all, or just names)."""
     print("[1/3] Installing pre-converted NCNN models...")
-    for name, base_url in PRECONVERTED_MODELS.items():
+    wanted = PRECONVERTED_MODELS if names is None else {n: PRECONVERTED_MODELS[n] for n in names}
+    for name, base_url in wanted.items():
         param_path = models_dir / f"{name}.param"
         bin_path = models_dir / f"{name}.bin"
         got_p = download_file_if_needed(base_url + f"{name}.param", param_path, force=force)

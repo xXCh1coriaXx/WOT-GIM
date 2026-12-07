@@ -253,6 +253,77 @@ def _detect_compute_devices_cached() -> Dict[str, Any]:
     return info
 
 
+_GPU_VENDORS = {0x10DE: "NVIDIA", 0x1002: "AMD", 0x1022: "AMD", 0x8086: "Intel"}
+
+
+def list_gpu_adapters() -> List[Dict[str, Any]]:
+    """Hardware DXGI adapters: [{"name", "vendor", "vendor_id", "vram_bytes"}]; [] when unknown.
+
+    DedicatedVideoMemory is used instead of the registry because integrated GPUs report shared
+    system memory there (an iGPU can show 11+ GB), while their dedicated memory stays small.
+    """
+    if sys.platform != "win32":
+        return []
+
+    class _Guid(ctypes.Structure):
+        _fields_ = [("d1", ctypes.c_uint32), ("d2", ctypes.c_uint16), ("d3", ctypes.c_uint16),
+                    ("d4", ctypes.c_ubyte * 8)]
+
+    class _AdapterDesc1(ctypes.Structure):
+        _fields_ = [("Description", ctypes.c_wchar * 128), ("VendorId", ctypes.c_uint),
+                    ("DeviceId", ctypes.c_uint), ("SubSysId", ctypes.c_uint), ("Revision", ctypes.c_uint),
+                    ("DedicatedVideoMemory", ctypes.c_size_t), ("DedicatedSystemMemory", ctypes.c_size_t),
+                    ("SharedSystemMemory", ctypes.c_size_t), ("LuidLow", ctypes.c_uint32),
+                    ("LuidHigh", ctypes.c_int32), ("Flags", ctypes.c_uint)]
+
+    def _method(obj: ctypes.c_void_p, index: int, restype: Any, *argtypes: Any) -> Any:
+        vtable = ctypes.cast(obj, ctypes.POINTER(ctypes.POINTER(ctypes.c_void_p))).contents
+        return ctypes.WINFUNCTYPE(restype, ctypes.c_void_p, *argtypes)(vtable[index])
+
+    dxgi_adapter_flag_software = 2
+    # IID_IDXGIFactory1 {770aae78-f26f-4dba-a829-253c83d1b387}
+    iid = _Guid(0x770AAE78, 0xF26F, 0x4DBA, (ctypes.c_ubyte * 8)(0xA8, 0x29, 0x25, 0x3C, 0x83, 0xD1, 0xB3, 0x87))
+    try:
+        dxgi = ctypes.WinDLL("dxgi")
+        factory = ctypes.c_void_p()
+        if dxgi.CreateDXGIFactory1(ctypes.byref(iid), ctypes.byref(factory)) != 0 or not factory:
+            return []
+    except Exception:
+        return []
+    adapters: List[Dict[str, Any]] = []
+    try:
+        # vtable slots: IUnknown 0-2, IDXGIObject 3-6, IDXGIFactory 7-11, EnumAdapters1 12;
+        # IDXGIAdapter 7-9, GetDesc1 10.
+        enum_adapters1 = _method(factory, 12, ctypes.c_long, ctypes.c_uint, ctypes.POINTER(ctypes.c_void_p))
+        for index in range(16):
+            adapter = ctypes.c_void_p()
+            if enum_adapters1(factory, index, ctypes.byref(adapter)) != 0 or not adapter:
+                break  # DXGI_ERROR_NOT_FOUND: no more adapters
+            try:
+                desc = _AdapterDesc1()
+                get_desc1 = _method(adapter, 10, ctypes.c_long, ctypes.POINTER(_AdapterDesc1))
+                if get_desc1(adapter, ctypes.byref(desc)) == 0 and not desc.Flags & dxgi_adapter_flag_software:
+                    adapters.append({
+                        "name": desc.Description.strip(),
+                        "vendor": _GPU_VENDORS.get(int(desc.VendorId), "Other"),
+                        "vendor_id": int(desc.VendorId),
+                        "vram_bytes": int(desc.DedicatedVideoMemory),
+                    })
+            finally:
+                _method(adapter, 2, ctypes.c_ulong)(adapter)
+    except Exception:
+        return adapters
+    finally:
+        _method(factory, 2, ctypes.c_ulong)(factory)
+    return adapters
+
+
+def detect_dedicated_vram_bytes() -> Optional[int]:
+    """Largest dedicated VRAM of any hardware graphics adapter, or None when it can't be read."""
+    sizes = [adapter["vram_bytes"] for adapter in list_gpu_adapters()]
+    return max(sizes) if sizes else None
+
+
 def detect_compute_devices() -> Dict[str, Any]:
     """Returns CPU topology and safely probes OpenVINO NPU / iGPU device availability."""
     info = dict(_detect_compute_devices_cached())

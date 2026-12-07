@@ -437,16 +437,20 @@ class TestWotDiscovery(unittest.TestCase):
             with zipfile.ZipFile(os.path.join(pkg_dir, "misc.pkg"), "w", compression=zipfile.ZIP_STORED) as zf:
                 zf.writestr("system/data/texture_detail_levels.xml", wot_common.encode_packed_xml(tdl_root))
 
-            # Seed config.json when missing, then modify & reload
+            # A missing config.json is created with no tanks; add two, modify & reload
             cfg_path = os.path.join(tmp, "config.json")
             cfg = wot_discovery.load_config(cfg_path)
             self.assertTrue(os.path.isfile(cfg_path))
-            self.assertEqual([t["key"] for t in cfg["tanks"]], ["cruiser_iv", "felice", "e50m"])
+            self.assertEqual(cfg["tanks"], [])
 
             cfg["game_dir"] = game_dir
             cfg["include_camos"] = False
-            for t in cfg["tanks"]:
-                t["enabled"] = (t["key"] == "cruiser_iv")
+            cfg["tanks"] = [
+                {"key": "cruiser_iv", "wotmod": "cruiser_iv_4k.wotmod", "nation": "british",
+                 "vehicle_dir": "GB59_Cruiser_Mk_IV", "enabled": True},
+                {"key": "felice", "wotmod": "felice_4k.wotmod", "nation": "italy",
+                 "vehicle_dir": "It35_Felice", "enabled": False},
+            ]
             wot_discovery.save_config(cfg, cfg_path)
             reloaded = wot_discovery.load_config(cfg_path)
             self.assertEqual(reloaded["game_dir"], game_dir)

@@ -484,7 +484,7 @@ class TestUnifiedWebGUI(unittest.TestCase):
                         request = urllib.request.Request(f"{base}/api/actions/build", data=b'{"target":"map:karelia","mark":true}', headers=_json_hdr)
                         with urllib.request.urlopen(request, timeout=10) as response:
                             self.assertEqual(response.status, 202)
-                        self.assertEqual(ov_mock.call_args.kwargs["compute_mode"], "gpu+npu")
+                        self.assertEqual(ov_mock.call_args.kwargs["compute_mode"], "auto")
                         self.assertTrue(ov_mock.call_args.kwargs["e_cores_only"])
                         manifest = map_textures.read_map_manifest(map_archive)
                         self.assertEqual(manifest["scale"], 4)

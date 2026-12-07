@@ -15,7 +15,20 @@ from zipfile import ZipFile
 PROJECT_DIR = Path(__file__).resolve().parent.parent
 PROXY_DIR = PROJECT_DIR / "proxy"
 DIST_PROXY_DIR = PROJECT_DIR / "dist" / "proxy"
-DEFAULT_CLIENT = Path(r"C:\Games\World_of_Tanks_EU_(2)")
+
+def _detected_client() -> Path:
+    """WOT_GAME_DIR, a detected client, or the Game Center default (textures/scripts/wot_locate.py)."""
+    import sys  # noqa: PLC0415
+
+    scripts = str(Path(__file__).resolve().parents[2] / "textures" / "scripts")
+    if scripts not in sys.path:
+        sys.path.append(scripts)
+    from wot_locate import default_game_dir  # noqa: PLC0415
+
+    return Path(default_game_dir())
+
+
+DEFAULT_CLIENT = _detected_client()
 SYSTEM32_D3D11 = Path(r"C:\Windows\System32\d3d11.dll")
 
 STAGE7_FXO_PATH = "shaders/shadow/dynamic_shadows.11.dx11.fxo"

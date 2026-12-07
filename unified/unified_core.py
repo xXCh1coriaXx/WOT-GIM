@@ -708,7 +708,7 @@ def _map_hash(path: str) -> str:
 _MAP_VALIDATE_LOCK = threading.Lock()
 _MAP_VALIDATE_CACHE: "OrderedDict[tuple[Any, ...], tuple[bool, str]]" = OrderedDict()
 _MAP_VALIDATE_CACHE_MAX = 128
-_MAP_VALIDATE_DISK_FILE = os.path.join(REPO_ROOT, "MOD", ".map_validate_cache.json")
+_MAP_VALIDATE_DISK_FILE = os.path.join(DEFAULT_OUT_DIR, ".map_validate_cache.json")
 _MAP_VALIDATE_DISK_LOADED = False
 _MAP_VALIDATE_DISK_VERSION = f"1:{MAP_RULES_VERSION}"
 _MAP_VALIDATE_DISK_ENTRIES: "OrderedDict[str, tuple[bool, str]]" = OrderedDict()

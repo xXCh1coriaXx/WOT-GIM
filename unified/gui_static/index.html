@@ -74,6 +74,10 @@
     <main class="main-content">
       <!-- Tab 1: My 4K Tanks -->
       <section class="tab-panel active" id="panel-tanks" role="tabpanel">
+        <div class="setup-banner" id="setupBanner" hidden>
+          <span id="setupBannerText"></span>
+          <button type="button" class="btn btn-primary btn-sm" id="btnOpenSetup">Open Setup Assistant</button>
+        </div>
         <!-- Unified Core Summary Card -->
         <article class="card core-summary-card" id="coreSummaryCard">
           <div class="card-top">
@@ -415,6 +419,16 @@
 
       <!-- Tab 4: Settings & Git -->
       <section class="tab-panel" id="panel-settings" role="tabpanel">
+        <section class="card setup-card" id="setupAssistant" aria-labelledby="setupTitle">
+          <div class="setup-head">
+            <div>
+              <h2 id="setupTitle">Setup Assistant</h2>
+              <p class="muted" id="setupMeta">Checking this PC...</p>
+            </div>
+            <button type="button" class="btn btn-secondary btn-sm" id="btnSetupRecheck">Re-check</button>
+          </div>
+          <ul class="setup-list" id="setupItems"></ul>
+        </section>
         <div class="settings-layout">
           <form class="card settings-card" id="settingsForm">
             <h2>Client &amp; Build Settings</h2>

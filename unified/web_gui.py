@@ -1078,7 +1078,7 @@ def start_verify_job(config_path: str, job_mgr: JobManager) -> tuple[bool, str]:
 
     def _run(progress_cb, _cancel_event):
         return run_unified_verification(
-            repo_dir=REPO_ROOT, game_dir=cfg["game_dir"], config=cfg, progress_cb=progress_cb,
+            game_dir=cfg["game_dir"], config=cfg, progress_cb=progress_cb,
         )
 
     if not job_mgr.start("Verify Unified", _run):
@@ -1231,6 +1231,15 @@ def make_handler(config_path: str, job_mgr: JobManager):
 
             if path == "/api/session":
                 self._send_json(200, {"token": session_token})
+                return
+
+            if path == "/api/setup":
+                import setup_assistant  # noqa: PLC0415
+
+                try:
+                    self._send_json(200, setup_assistant.assess(ensure_unified_config(config_path)))
+                except (OSError, ValueError) as err:
+                    self._send_json(500, {"error": f"Could not check this PC: {err}"})
                 return
 
             if path == "/api/ui-state":
@@ -1797,6 +1806,26 @@ def make_handler(config_path: str, job_mgr: JobManager):
                     self._send_json(200, {"ok": True})
                 else:
                     self._send_json(409, {"error": "There is no active job to cancel"})
+                return
+
+            if path == "/api/setup/run":
+                import setup_assistant  # noqa: PLC0415
+
+                action = payload.get("action") if isinstance(payload, dict) else None
+                if action not in setup_assistant.ACTIONS:
+                    self._send_json(400, {"error": "Unknown setup step"})
+                    return
+                cfg = ensure_unified_config(config_path)
+                labels = {"tools": "Download upscaler tools", "openvino": "Install OpenVINO",
+                          "models": "Download upscale models"}
+
+                def _run(progress_cb, cancel_event):
+                    return setup_assistant.run_action(action, cfg, progress_cb, cancel_event)
+
+                if not job_mgr.start(labels[action], _run, target=f"setup:{action}"):
+                    self._send_json(409, {"error": "Another job is already running"})
+                    return
+                self._send_json(202, {"ok": True})
                 return
 
             if path == "/api/ui-state":

@@ -1,0 +1,8 @@
+# OpenVINO runtime, installed on demand by the Setup Assistant:
+#   python -m pip install --require-hashes --only-binary=:all: --no-deps -r requirements-openvino.txt
+# numpy is already bundled (requirements.txt). win_amd64 / cp312 wheels only.
+
+openvino==2026.4.1 \
+    --hash=sha256:4e04316abff1b99e29b8cbd38deaef9bde4739eba216d982d4b3981e456ecd87
+openvino-telemetry==2026.5.0 \
+    --hash=sha256:0ab3dcd8de32652cd909c0ce42ae0a9d2cf946deaf72e2f56b3d38e7f25f7507

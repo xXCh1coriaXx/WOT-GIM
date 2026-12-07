@@ -29,7 +29,6 @@ PACKED_SECTION_MAGIC = b"EN\xa1b\x00"
 TRACKSLIP_PKG_MEMBER = "scripts/item_defs/vehicles/common/trackSlip_effects.xml"
 TRACKSLIP_WOTMOD_MEMBER = "res/" + TRACKSLIP_PKG_MEMBER
 DEFAULT_OUT_WOTMOD = Path(__file__).resolve().parent / "dist/zz_eu_all_tanks_water_effects.wotmod"
-DEFAULT_RU_SCRIPTS_PKG = Path(r"A:\Games\Tanki_PT\res\packages\scripts.pkg")
 WATER_PACKAGE_RECIPE = package_recipe("build.py", "patch_water_effects.py")
 
 

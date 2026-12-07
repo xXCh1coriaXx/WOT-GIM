@@ -34,13 +34,16 @@ def _resolve_repo_root() -> str:
 
 
 REPO_ROOT = _resolve_repo_root()
-DEFAULT_CONFIG_PATH = os.path.join(REPO_ROOT, "config.json")
+try:
+    from .app_paths import CONFIG_PATH as DEFAULT_CONFIG_PATH, OUT_DIR as _DATA_OUT_DIR
+except ImportError:
+    from app_paths import CONFIG_PATH as DEFAULT_CONFIG_PATH, OUT_DIR as _DATA_OUT_DIR
 
 _VEHICLE_DIR_RE = re.compile(r"^[A-Z][A-Za-z]*\d+_")
 _LEVEL_PKG_RE = re.compile(r"vehicles_level_(\d+)_hd", re.IGNORECASE)
 _CATALOG_CACHE: Dict[Tuple[str, str], List[Dict[str, Any]]] = {}
 _DISCOVERY_CACHE_LOCK = threading.Lock()
-_DISCOVERY_CACHE_FILE = os.path.join(REPO_ROOT, "MOD", ".discovery_cache.json")
+_DISCOVERY_CACHE_FILE = os.path.join(_DATA_OUT_DIR, ".discovery_cache.json")
 _DISCOVERY_DISK_LOADED = False
 _DISCOVERY_DISK_DATA: Dict[str, Dict[str, Any]] = {"tanks": {}, "camos": {}, "maps": {}}
 
@@ -1013,52 +1016,55 @@ def camo_archive_matches(archive: str, specs: list[CamoTexture]) -> bool:
 
 
 def default_config(game_dir: Optional[str] = None) -> Dict[str, Any]:
-    """Return the default configuration dictionary with the 3 seeded tanks."""
-    resolved_game_dir = game_dir if game_dir is not None else r"C:\Games\World_of_Tanks_EU_(2)"
+    """Return machine-neutral defaults: no tanks, conservative VRAM profile, auto compute.
+
+    Nothing here may describe one particular PC; first_run_config() adds what is detected.
+    """
+    try:
+        from .wot_locate import FALLBACK_GAME_DIR
+    except ImportError:
+        from wot_locate import FALLBACK_GAME_DIR
     return {
-        "game_dir": resolved_game_dir,
-        "profile": "enthusiast",
+        "game_dir": game_dir or FALLBACK_GAME_DIR,
+        "profile": "stock",
         "am_model": "ultrasharp-4x",
         "anm_model": "4x-Normal-RG0-DXT5nm",
         "gpu_id": 0,
         "e_cores_only": True,
         "use_npu": True,
-        "compute_mode": "gpu+npu",
+        "compute_mode": "auto",
         "include_camos": True,
         "mark_badges": False,
-        "tanks": [
-            {
-                "key": "cruiser_iv",
-                "wotmod": "cruiser_iv_4k.wotmod",
-                "nation": "british",
-                "vehicle_dir": "GB59_Cruiser_Mk_IV",
-                "display_name": _clean_display_name("GB59_Cruiser_Mk_IV"),
-                "enabled": True,
-                "include_chassis": False,
-                "include_skins_chassis": [],
-            },
-            {
-                "key": "felice",
-                "wotmod": "felice_4k.wotmod",
-                "nation": "italy",
-                "vehicle_dir": "It35_Felice",
-                "display_name": _clean_display_name("It35_Felice"),
-                "enabled": True,
-                "include_chassis": False,
-                "include_skins_chassis": [],
-            },
-            {
-                "key": "e50m",
-                "wotmod": "e50m_4k.wotmod",
-                "nation": "german",
-                "vehicle_dir": "G73_E50_Ausf_M",
-                "display_name": _clean_display_name("G73_E50_Ausf_M"),
-                "enabled": True,
-                "include_chassis": False,
-                "include_skins_chassis": ["G73_E50_Ausf_M_BPXVI_3Dst"],
-            },
-        ],
+        "tanks": [],
     }
+
+
+def vram_streaming_profile(vram_bytes: Optional[int]) -> str:
+    """Streaming profile for this much dedicated VRAM (16 GB cards report ~15.9 GiB)."""
+    if not vram_bytes:
+        return "stock"
+    gib = vram_bytes / float(1 << 30)
+    if gib >= 15.0:
+        return "enthusiast"
+    if gib >= 7.5:
+        return "midrange"
+    return "stock"
+
+
+def first_run_config() -> Dict[str, Any]:
+    """Defaults for a brand-new install, with this PC's game folder and VRAM detected."""
+    try:
+        from .wot_locate import default_game_dir
+        from .hw_compute import detect_dedicated_vram_bytes
+    except ImportError:
+        from wot_locate import default_game_dir
+        from hw_compute import detect_dedicated_vram_bytes
+    cfg = default_config(default_game_dir())
+    cfg["profile"] = vram_streaming_profile(detect_dedicated_vram_bytes())
+    # Start with no camouflages. This key stays out of default_config(): older configs
+    # without it keep using the built-in preset list (selected_camo_paths), as before.
+    cfg["camo_textures"] = []
+    return cfg
 
 
 CONFIG_IO_LOCK = threading.RLock()
@@ -1089,11 +1095,11 @@ def save_config(cfg: Dict[str, Any], config_path: str = DEFAULT_CONFIG_PATH) -> 
 
 
 def load_config(config_path: str = DEFAULT_CONFIG_PATH) -> Dict[str, Any]:
-    """Load config.json, creating it from default_config() if missing and merging missing keys."""
+    """Load config.json, creating it from first_run_config() if missing and merging missing keys."""
     with CONFIG_IO_LOCK:
-        defaults = default_config()
         if not os.path.isfile(config_path):
-            return save_config(defaults, config_path)
+            return save_config(first_run_config(), config_path)
+        defaults = default_config()
 
         with open(config_path, "r", encoding="utf-8") as f:
             loaded = json.load(f)

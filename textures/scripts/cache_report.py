@@ -184,7 +184,9 @@ def format_summary(report: Dict[str, Any]) -> str:
 def main(argv: Optional[Iterable[str]] = None) -> int:
     root = Path(__file__).resolve().parents[2]
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--config", default=str(root / "config.json"))
+    from app_paths import CONFIG_PATH  # noqa: PLC0415
+
+    parser.add_argument("--config", default=CONFIG_PATH)
     parser.add_argument("--cache-dir", default=b.DEFAULT_CACHE_DIR)
     parser.add_argument("--esr-path", default=b.DEFAULT_REALESRGAN)
     parser.add_argument("--json", metavar="PATH", help="write the full report (incl. orphan list) as JSON")

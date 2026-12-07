@@ -11,3 +11,6 @@ dist/
 tools/
 scratch/
 .shadow-port/
+
+installer/.cache/
+installer/build/

@@ -31,7 +31,7 @@ Rather than indiscriminately upscaling all 22+ texture maps per vehicle to 8K, t
 
 ## Package Architecture
 
-The mod suite is deployed as 5 complementary `.wotmod` packages in `<WoT_Dir>/mods/2.4.2.0/` (auto-detected via `version.xml`, synced to `c:\Games\World_of_Tanks_EU_(2)\mods\2.4.2.0\`):
+The mod suite is deployed as 5 complementary `.wotmod` packages in `<WoT_Dir>/mods/2.4.2.0/` (auto-detected via `version.xml`, synced to `<WoT_Dir>\mods\<version>\`):
 
 1. **`cruiser_iv_4k.wotmod`** (6 pairs / 12 DDS entries):
    - Hull, Turret, and Gun `_AM` (DXT1) & `_ANM` (DXT5nm) maps.
@@ -134,7 +134,7 @@ python scripts/verify_mod.py --tank felice
 The mod suite is engineered for both high-end enthusiast rigs and mid-range gaming systems.
 
 ### Step 1: Copy Packages
-The build script automatically syncs `.wotmod` files to `c:\Games\World_of_Tanks_EU_(2)\mods\2.4.2.0\` (or `%WOT_GAME_DIR%\mods\<version>\`). When installing manually or transferring to a second PC, copy the `.wotmod` files from `MOD/`:
+The build script automatically syncs `.wotmod` files to `<WoT_Dir>\mods\<version>\` (or `%WOT_GAME_DIR%\mods\<version>\`). When installing manually or transferring to a second PC, copy the `.wotmod` files from `MOD/`:
 ```
 <World_of_Tanks_Dir>/mods/2.4.2.0/cruiser_iv_4k.wotmod
 <World_of_Tanks_Dir>/mods/2.4.2.0/felice_4k.wotmod

@@ -107,7 +107,9 @@ def resolve_active_tank_specs(
 
 from pathlib import Path
 
-DEFAULT_GAME_DIR = os.environ.get("WOT_GAME_DIR", r"c:\Games\World_of_Tanks_EU_(2)")
+from wot_locate import default_game_dir
+
+DEFAULT_GAME_DIR = default_game_dir()
 _script_path = Path(__file__).resolve()
 DEFAULT_MOD_REPO_DIR = str(
     _script_path.parents[2]
@@ -115,11 +117,13 @@ DEFAULT_MOD_REPO_DIR = str(
     and ((_script_path.parents[2] / "cache_upscaled").exists() or (_script_path.parents[2] / "textures" / "scripts").exists())
     else _script_path.parents[1]
 )
-DEFAULT_OUT_DIR = os.path.join(DEFAULT_MOD_REPO_DIR, "MOD")
+from app_paths import CACHE_DIR as _DATA_CACHE_DIR, OUT_DIR as _DATA_OUT_DIR
+
+DEFAULT_OUT_DIR = _DATA_OUT_DIR
 DEFAULT_SRC_TEXTURES_DIR = os.path.join(DEFAULT_MOD_REPO_DIR, "src_textures")
 DEFAULT_TEXCONV = os.path.join(DEFAULT_MOD_REPO_DIR, "tools", "texconv.exe")
 DEFAULT_REALESRGAN = os.path.join(DEFAULT_MOD_REPO_DIR, "tools", "realesrgan", "realesrgan-ncnn-vulkan.exe")
-DEFAULT_CACHE_DIR = os.path.join(DEFAULT_MOD_REPO_DIR, "cache_upscaled")
+DEFAULT_CACHE_DIR = _DATA_CACHE_DIR
 
 MIP_MARKER_REGIONS: Dict[str, List[Tuple[float, float, float, float]]] = {
     "Cruiser_Mk_IV_hull_01_AM": [

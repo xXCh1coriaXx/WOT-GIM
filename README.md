@@ -29,6 +29,8 @@ pip install pywebview==6.2.1
 ```
 From the command line, run `python unified/web_gui.py --desktop` for the desktop window, or `python unified/web_gui.py --open` for a browser tab. If pywebview or WebView2 is unavailable, the GUI prints a one-line message and opens an Edge/Chrome/Brave app window or a browser tab instead. In desktop mode, closing the window stops the server; if a build is running, you are asked first whether to cancel it. Launching the same configuration again focuses the existing window.
 
+**First run.** With no `config.json`, the GUI creates one for this PC. It finds the World of Tanks folder from the Windows install entries (falling back to `C:\Games\World_of_Tanks_EU`; change it in **Settings & Git**). It picks the streaming profile from the graphics card's dedicated VRAM (16 GB → Enthusiast, 8 GB → Midrange, otherwise Stock) and lets the upscaler choose the available GPU/NPU/CPU. No tanks, maps or camouflages are selected, and the optional shadow/EXE features start off. `config.json` stays on the PC and is never committed.
+
 Serves the Unified Web UI on loopback, starting at `http://127.0.0.1:8742/`. Launching the same configuration again opens the existing server. Close World of Tanks before deploying or restoring client files. If a browser tab loses its connection during a build, reconnecting restores the current queue and its latest result.
 
 Use the Unified Web UI for texture management. The standalone texture tools remain available through their CLI. See [the repository architecture map](AGENTS.md) for entry points and test locations.
@@ -92,3 +94,11 @@ The Maps & Terrain tab depends on in-game validation. For each environment varia
 - **Never pass `--rebuild-cache`** and never delete PNGs in `cache_upscaled/`.
 - **All `.wotmod` archives MUST use `ZIP_STORED`** (uncompressed) for World of Tanks VFS loading.
 - **Never commit large binaries or generated artifacts** (`cache_upscaled/`, `MOD/`, `dist/`, `tools/`, `scratch/`, `*.wotmod`, `config.json`, `__pycache__/`).
+
+## Installer
+
+- Build: `python installer/build_installer.py` (dev Python 3.12 with tkinter; needs Inno Setup 6, e.g. `winget install --id JRSoftware.InnoSetup -e --scope user`). Output: `dist/installer/WOT-GIM-Setup-<version>.exe`. The script stages an embedded Python 3.12 + hash-pinned `requirements.txt`, the app, local `tools/` and the prebuilt shadow proxy.
+- Per-user install (no admin) into `%LOCALAPPDATA%\Programs\WOT G.I.M`; the wizard asks for a data folder (default `%LOCALAPPDATA%\WOT-GIM`; settings, built mods and the texture cache, 10+ GB). Silent: `/VERYSILENT /DIR="..." /DATADIR="..."`.
+- Setup detects Microsoft Edge WebView2 Runtime and the Visual C++ 2015-2022 x64 runtime, asks, and downloads/installs only what is missing (silent installs skip this unless `/INSTALLPREREQS`).
+- The choice is stored in `<app>\install.json`; OpenVINO is installed later by the Setup Assistant from `requirements-openvino.txt`.
+- Uninstall first restores the stock game (`unified_core.py --stock`); if that fails (e.g. the game is running) uninstall is cancelled. It then removes the program folder and asks whether to delete the data folder (default: keep).

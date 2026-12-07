@@ -22,6 +22,7 @@ from wot_discovery import get_tank_spec_dict
 
 
 ROOT = Path(__file__).resolve().parents[2]
+from app_paths import CACHE_DIR, CONFIG_PATH  # noqa: E402
 OUTPUT = ROOT / "scratch" / "map_tank_pilot"
 ROOF = "content/Buildings/hd_bld_SU_002_Cowshed/hd_bld_SU_002_Cowshed_roof_AM"
 TERRAIN = (
@@ -110,7 +111,7 @@ def build_tanks(game_dir, config):
             if model in {"4x-Normal-RG0-DXT5nm", "ultrasharp-4x"}:
                 candidates.append(f"{stem}_{width}x{height}.png")
             for filename in candidates:
-                source = ROOT / "cache_upscaled" / filename
+                source = Path(CACHE_DIR) / filename
                 if source.is_file():
                     copyfile(source, cache / filename)
                     break
@@ -157,7 +158,7 @@ def main():
     variants.add_argument("--tundra", action="store_true", help="Only build environment variants for the Tundra replay")
     variants.add_argument("--tundra-road", action="store_true", help="Only build the Tundra road decal candidates")
     args = parser.parse_args()
-    config = json.loads((ROOT / "config.json").read_text(encoding="utf-8-sig"))
+    config = json.loads(Path(CONFIG_PATH).read_text(encoding="utf-8-sig"))
     game_dir = args.game_dir or config.get("game_dir", DEFAULT_GAME_DIR)
     OUTPUT.mkdir(parents=True, exist_ok=True)
     ov_upscaler.OV_CACHE_DIR = str(OUTPUT / "openvino_cache")

@@ -31,7 +31,20 @@ PROFILE_STATE = Path(".shadow-port") / MOD_DIRECTORY
 MOD_NAME = "zz_eu_dynamic_tank_shadows.wotmod"
 SUPERSEDED_MOD = "zz_shadows_300m.wotmod"
 PROJECT_DIR = Path(__file__).resolve().parent
-DEFAULT_CLIENT = Path(r"C:\Games\World_of_Tanks_EU_(2)")
+
+def _detected_client() -> Path:
+    """WOT_GAME_DIR, a detected client, or the Game Center default (textures/scripts/wot_locate.py)."""
+    import sys  # noqa: PLC0415
+
+    scripts = str(Path(__file__).resolve().parents[1] / "textures" / "scripts")
+    if scripts not in sys.path:
+        sys.path.append(scripts)
+    from wot_locate import default_game_dir  # noqa: PLC0415
+
+    return Path(default_game_dir())
+
+
+DEFAULT_CLIENT = _detected_client()
 
 
 def package_recipe(*source_files: str) -> bytes:

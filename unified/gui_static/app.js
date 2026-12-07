@@ -111,6 +111,14 @@ import { openTextureComparison, bindComparisonDialog } from "/static/comparison.
   // Header & Status Strip
   // =========================================================================
 
+  // True only when the status says the configured folder is not a WoT client (e.g. a new
+  // install where no game was detected); unknown validity is not treated as missing.
+  function clientMissing() {
+    const s = state.status || {};
+    const client = s.client || {};
+    return (client.valid ?? client.game_dir_valid ?? s.game_dir_valid) === false;
+  }
+
   function renderHeader() {
     const s = state.status;
     if (!s) return;
@@ -121,7 +129,8 @@ import { openTextureComparison, bindComparisonDialog } from "/static/comparison.
     const valid = client.valid ?? client.game_dir_valid ?? s.game_dir_valid;
     const tq = s.preferences?.texture_quality ?? client.texture_quality ?? s.texture_quality;
 
-    $("headerGamePath").textContent = gameDir || "Client path not configured";
+    $("headerGamePath").textContent = !gameDir ? "Client path not configured"
+      : valid === false ? `World of Tanks not found at ${gameDir}` : gameDir;
 
     const verEl = $("pillVersion");
     verEl.textContent = version ? `WoT v${version}` : "WoT v?";
@@ -129,7 +138,10 @@ import { openTextureComparison, bindComparisonDialog } from "/static/comparison.
 
     const syncEl = $("pillSync");
     const syncRaw = (s.sync_state || s.sync_status || s.sync_health || "").toLowerCase();
-    if (syncRaw === "synced" || syncRaw === "ok") {
+    if (valid === false) {
+      syncEl.textContent = "No client";
+      syncEl.className = "pill-badge pill-red";
+    } else if (syncRaw === "synced" || syncRaw === "ok") {
       syncEl.textContent = "Synced";
       syncEl.className = "pill-badge pill-green";
     } else if (syncRaw === "outdated" || syncRaw === "patch_update_needed" || syncRaw === "stale") {
@@ -197,6 +209,12 @@ import { openTextureComparison, bindComparisonDialog } from "/static/comparison.
     const btn = $("btnApplySync");
     if (!btn) return;
     if (!state.status) return;
+    if (clientMissing()) {
+      btn.textContent = "Set game folder";
+      btn.className = "btn btn-primary";
+      btn.title = "World of Tanks was not found. Choose its folder in Settings & Git.";
+      return;
+    }
     const pending = computePendingSync();
     if (pending.count > 0) {
       btn.textContent = `Apply & Sync (${pending.count})`;
@@ -320,6 +338,7 @@ import { openTextureComparison, bindComparisonDialog } from "/static/comparison.
     $("btnRebuildAll").disabled = running;
     $("btnVerifyAll").disabled = running;
     $("btnRestartGui").disabled = running || state.restarting;
+    if (state.setup) renderSetup();
     $("btnRebuildCore").disabled = !canQueueTarget("core");
     $("btnSaveApplyCore").disabled = running;
     $("btnRestoreStock").disabled = running;
@@ -1556,6 +1575,7 @@ import { openTextureComparison, bindComparisonDialog } from "/static/comparison.
     });
 
     es.addEventListener("job_done", () => {
+      loadSetup();
       const revision = state.configRevision;
       apiFetch("/api/config").then((data) => {
         if (state.configRevision === revision) {
@@ -1768,6 +1788,11 @@ import { openTextureComparison, bindComparisonDialog } from "/static/comparison.
 
     // Header & Core Actions
     $("btnApplySync").addEventListener("click", async () => {
+      if (clientMissing()) {
+        document.querySelector('[data-tab="settings"]').click();
+        $("cfgGameDir").focus();
+        return;
+      }
       try {
         if (!(await flushUnsavedEdits())) return;
         await triggerAction("/api/actions/apply-core", {}, "Apply & Sync");
@@ -1798,6 +1823,20 @@ import { openTextureComparison, bindComparisonDialog } from "/static/comparison.
       throw new Error("the new GUI did not come up; start it again manually");
     }
 
+    $("btnSetupRecheck").addEventListener("click", loadSetup);
+    $("btnOpenSetup").addEventListener("click", openSetupAssistant);
+    $("setupItems").addEventListener("click", (e) => {
+      const btn = e.target.closest("[data-setup-action]");
+      if (!btn) return;
+      const action = btn.dataset.setupAction;
+      if (action === "set-game-dir") {
+        $("cfgGameDir").scrollIntoView({ block: "center" });
+        $("cfgGameDir").focus();
+        return;
+      }
+      const item = (state.setup?.items || []).find((i) => i.action === action);
+      triggerAction("/api/setup/run", { action }, item?.action_label || "Setup");
+    });
     $("btnRestartGui").addEventListener("click", async () => {
       if (state.jobRunning) {
         toast("Wait for the running job to finish (or cancel it) before restarting.", "warn");
@@ -2191,7 +2230,86 @@ import { openTextureComparison, bindComparisonDialog } from "/static/comparison.
     });
     bindEvents();
     connectSSE();
-    await Promise.all([refreshConfig(), refreshStatus(), restoreLastTab()]);
+    await Promise.all([refreshConfig(), refreshStatus(), restoreLastTab(), loadSetup()]);
+  }
+
+  // ---- Setup Assistant ----------------------------------------------------
+  const SETUP_STATE = {
+    ok: ["OK", "pill-green"], action: ["Recommended", "pill-amber"], optional: ["Optional", "pill-neutral"],
+    warning: ["Attention", "pill-red"], info: ["Info", "pill-neutral"],
+  };
+
+  async function loadSetup() {
+    try {
+      state.setup = await apiFetch("/api/setup");
+    } catch (err) {
+      $("setupMeta").textContent = `Could not check this PC: ${err.message}`;
+      return;
+    }
+    renderSetup();
+  }
+
+  function renderSetup() {
+    const setup = state.setup;
+    if (!setup) return;
+    const where = setup.installed ? "installed copy" : "development checkout";
+    $("setupMeta").textContent = `WOT G.I.M ${setup.version} (${where}) · data folder: ${setup.data_dir}`;
+    const list = $("setupItems");
+    list.replaceChildren();
+    for (const item of setup.items) {
+      const [label, cls] = SETUP_STATE[item.state] || SETUP_STATE.info;
+      const li = document.createElement("li");
+      li.className = "setup-item";
+      const badge = document.createElement("span");
+      badge.className = `pill-badge ${cls}`;
+      badge.textContent = label;
+      const body = document.createElement("div");
+      const title = document.createElement("div");
+      title.className = "setup-item-title";
+      title.textContent = item.title;
+      const detail = document.createElement("div");
+      detail.className = "setup-item-detail";
+      detail.textContent = item.detail;
+      body.append(title, detail);
+      if (item.blocked) {
+        const blocked = document.createElement("div");
+        blocked.className = "setup-item-blocked";
+        blocked.textContent = item.blocked;
+        body.append(blocked);
+      }
+      const actions = document.createElement("div");
+      actions.className = "setup-item-actions";
+      if (item.action) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = `btn btn-sm ${item.state === "action" ? "btn-primary" : "btn-secondary"}`;
+        btn.textContent = item.action_label || "Install";
+        btn.dataset.setupAction = item.action;
+        btn.disabled = Boolean(item.blocked) || (state.jobRunning && item.action !== "set-game-dir");
+        actions.append(btn);
+      }
+      if (item.link) {
+        const a = document.createElement("a");
+        a.href = item.link;
+        a.target = "_blank";
+        a.rel = "noopener noreferrer";
+        a.className = "btn btn-sm btn-secondary";
+        a.textContent = item.link_label || "Open";
+        actions.append(a);
+      }
+      li.append(badge, body, actions);
+      list.append(li);
+    }
+    const pending = setup.items.filter((i) => i.state === "action" && !i.blocked && i.action !== "set-game-dir");
+    $("setupBanner").hidden = pending.length === 0;
+    $("setupBannerText").textContent = pending.length === 1
+      ? `Setup: 1 recommended step for this PC (${pending[0].title}).`
+      : `Setup: ${pending.length} recommended steps for this PC.`;
+  }
+
+  function openSetupAssistant() {
+    document.querySelector('[data-tab="settings"]').click();
+    $("setupAssistant").scrollIntoView({ block: "start" });
   }
 
   async function restoreLastTab() {

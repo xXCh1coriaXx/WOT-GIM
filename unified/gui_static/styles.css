@@ -1339,3 +1339,24 @@ dialog.inspector-dialog::backdrop {
 .toast.ok { border-left: 3px solid var(--green); }
 .toast.warn { border-left: 3px solid var(--amber); }
 .toast.err { border-left: 3px solid var(--red); }
+
+/* Setup Assistant */
+.setup-card { margin-bottom: 18px; }
+.setup-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; margin-bottom: 10px; }
+.setup-head h2 { margin: 0 0 4px; }
+.setup-head p { margin: 0; }
+.setup-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.setup-item { display: grid; grid-template-columns: 92px 1fr auto; gap: 12px; align-items: center;
+  padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg-elevated); }
+.setup-item .pill-badge { justify-content: center; }
+.setup-item-title { font-weight: 600; }
+.setup-item-detail { color: var(--text-muted); font-size: 13px; margin-top: 2px; overflow-wrap: anywhere; }
+.setup-item-blocked { color: #ffd07b; font-size: 12px; margin-top: 4px; }
+.setup-item-actions { display: flex; gap: 8px; align-items: center; }
+.setup-banner { display: flex; justify-content: space-between; align-items: center; gap: 12px;
+  margin-bottom: 16px; padding: 10px 14px; border: 1px solid var(--accent); border-radius: 8px;
+  background: var(--accent-soft); }
+.setup-banner[hidden] { display: none; }
+@media (max-width: 700px) {
+  .setup-item { grid-template-columns: 1fr; }
+}
