@@ -263,6 +263,8 @@ def is_wot_running() -> bool:
             ["tasklist", "/FI", "IMAGENAME eq WorldOfTanks.exe", "/NH"],
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             creationflags=creationflags,
             check=False,
         )
@@ -270,7 +272,7 @@ def is_wot_running() -> bool:
         raise RuntimeError("Could not check whether World of Tanks is running") from error
     if res.returncode:
         raise RuntimeError("Could not check whether World of Tanks is running")
-    return "worldoftanks.exe" in res.stdout.lower()
+    return "worldoftanks.exe" in (res.stdout or "").lower()
 
 
 def _file_sha256(path: Path) -> str:

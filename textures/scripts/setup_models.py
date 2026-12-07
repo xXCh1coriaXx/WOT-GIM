@@ -65,11 +65,7 @@ EXPECTED_RRDB_BIN_SIZE = 33_424_520
 EXPECTED_NORMAL_PTH_SIZE = 66_961_958
 
 PRECONVERTED_MODELS: Dict[str, str] = {
-    "ultrasharp-4x": "https://raw.githubusercontent.com/upscayl/upscayl/main/resources/models/",
-    "remacri-4x": "https://raw.githubusercontent.com/upscayl/upscayl/main/resources/models/",
-    "4xNomos8kSC": "https://raw.githubusercontent.com/upscayl/custom-models/main/models/",
-    "4x_NMKD-Siax_200k": "https://raw.githubusercontent.com/upscayl/custom-models/main/models/",
-    "4xLSDIRCompactC3": "https://raw.githubusercontent.com/upscayl/custom-models/main/models/",
+    SRVGG_MODEL_NAME: "https://raw.githubusercontent.com/upscayl/custom-models/main/models/",
 }
 
 NORMAL_PTH_SOURCES: Dict[str, Tuple[str, int]] = {
@@ -85,7 +81,7 @@ NORMAL_PTH_SOURCES: Dict[str, Tuple[str, int]] = {
 
 BLENDED_NORMAL_MODEL = "4x-Normal-RG0-DXT5nm"
 
-ALL_NEW_MODELS: List[str] = list(PRECONVERTED_MODELS.keys()) + list(NORMAL_PTH_SOURCES.keys()) + [BLENDED_NORMAL_MODEL]
+ALL_NEW_MODELS: List[str] = [SRVGG_MODEL_NAME, BLENDED_NORMAL_MODEL]
 
 
 # ==============================================================================
@@ -309,24 +305,29 @@ def install_preconverted_models(models_dir: Path, force: bool = False,
 
 
 def install_normal_models(models_dir: Path, force: bool = False) -> None:
-    """Downloads .pth normal-map models, converts to NCNN FP16, and builds 50/50 DXT5nm blend."""
-    print("[2/3] Installing & converting normal-map RRDB models (pure Python)...")
+    """Downloads .pth normal-map models in memory and writes the 50/50 DXT5nm NCNN FP16 blend."""
+    print("[2/3] Installing & converting normal-map RRDB model (pure Python)...")
     template_param = models_dir / TEMPLATE_PARAM_NAME
     if not template_param.is_file():
         raise FileNotFoundError(f"Missing template param file: {template_param}")
 
-    target_names = list(NORMAL_PTH_SOURCES.keys()) + [BLENDED_NORMAL_MODEL]
-    all_present = all(
-        (models_dir / f"{m}.param").is_file()
-        and (models_dir / f"{m}.bin").is_file()
-        and (models_dir / f"{m}.bin").stat().st_size == EXPECTED_RRDB_BIN_SIZE
-        for m in target_names
-    )
-    if not force and all_present:
-        for m in target_names:
-            p_sz = (models_dir / f"{m}.param").stat().st_size
-            b_sz = (models_dir / f"{m}.bin").stat().st_size
-            print(f"  [OK] {m:<22} (cached) param={p_sz:,}B bin={b_sz:,}B")
+    blend_param = models_dir / f"{BLENDED_NORMAL_MODEL}.param"
+    blend_bin = models_dir / f"{BLENDED_NORMAL_MODEL}.bin"
+    # Clean up any leftover intermediate BC1 / RG0 files from older setups.
+    for old_name in NORMAL_PTH_SOURCES:
+        for ext in (".param", ".bin"):
+            (models_dir / f"{old_name}{ext}").unlink(missing_ok=True)
+
+    if (
+        not force
+        and blend_param.is_file()
+        and blend_bin.is_file()
+        and blend_bin.stat().st_size == EXPECTED_RRDB_BIN_SIZE
+    ):
+        print(
+            f"  [OK] {BLENDED_NORMAL_MODEL:<22} (cached) "
+            f"param={blend_param.stat().st_size:,}B bin={blend_bin.stat().st_size:,}B"
+        )
         return
 
     conv_specs = parse_ncnn_conv_specs(template_param)
@@ -340,14 +341,7 @@ def install_normal_models(models_dir: Path, force: bool = False) -> None:
         state_dict = load_legacy_pth_state_dict(pth_bytes)
         if len(state_dict) != EXPECTED_RRDB_KEYS:
             raise ValueError(f"{name}.pth has {len(state_dict)} keys, expected {EXPECTED_RRDB_KEYS}")
-        pairs = extract_conv_pairs(state_dict, conv_specs)
-        parsed_pairs[name] = pairs
-
-        out_param = models_dir / f"{name}.param"
-        out_bin = models_dir / f"{name}.bin"
-        shutil.copy2(template_param, out_param)
-        written = write_ncnn_fp16_bin(pairs, out_bin)
-        print(f"  [OK] {name:<22} converted param={out_param.stat().st_size:,}B bin={written:,}B")
+        parsed_pairs[name] = extract_conv_pairs(state_dict, conv_specs)
 
     # 50/50 weight-space blend computed in float32 before writing FP16 weights + FP32 biases
     bc1_pairs = parsed_pairs["4x-Normal-RG0-BC1"]
@@ -359,8 +353,6 @@ def install_normal_models(models_dir: Path, force: bool = False) -> None:
         )
         for (w_bc1, b_bc1), (w_rg0, b_rg0) in zip(bc1_pairs, rg0_pairs)
     ]
-    blend_param = models_dir / f"{BLENDED_NORMAL_MODEL}.param"
-    blend_bin = models_dir / f"{BLENDED_NORMAL_MODEL}.bin"
     shutil.copy2(template_param, blend_param)
     blend_written = write_ncnn_fp16_bin(blended_pairs, blend_bin)
     print(f"  [OK] {BLENDED_NORMAL_MODEL:<22} blended (50/50 f32) param={blend_param.stat().st_size:,}B bin={blend_written:,}B")

@@ -177,7 +177,9 @@ class TestBuildMod(unittest.TestCase):
 
         self.assertEqual(build_mod._compute_mip_badge_tag((2048, 2048), 0), "2K MIP0")
         self.assertEqual(build_mod._compute_mip_badge_tag((4096, 4096), 0), "4K MIP0")
-        self.assertEqual(build_mod._compute_mip_badge_tag((2048, 1024), 1), "2K MIP1")
+        self.assertEqual(build_mod._compute_mip_badge_tag((2048, 1024), 1), "2Kx1K MIP1")
+        self.assertEqual(build_mod._compute_mip_badge_tag((4096, 2048), 0), "4Kx2K MIP0")
+        self.assertEqual(build_mod._compute_mip_badge_tag((1024, 4096), 0), "1Kx4K MIP0")
         self.assertEqual(build_mod._compute_mip_badge_tag((512, 512), 3), "512 MIP3")
 
         im_2k = Image.new("RGBA", (2048, 2048), (128, 128, 128, 255))
@@ -333,15 +335,14 @@ class TestWotDiscovery(unittest.TestCase):
             self.assertEqual(os.path.normpath(px["mods_dir"]), os.path.normpath(os.path.join(tmp, "mods", "2.4.3.0")))
             self.assertEqual([os.path.basename(p) for p in px["packages"]], ["vehicles_level_04_hd.pkg"])
 
-    def test_compute_smart_4k_target_parity_with_seeded_tanks(self):
-        for tank_key in ("cruiser_iv", "felice", "e50m"):
-            for rel_base, _pkg, vw, vh, expected_tw, expected_th, _fourcc, _ttype in wot_common.TANK_SPECS[tank_key]["textures"]:
-                tw, th = wot_discovery.compute_smart_4k_target(rel_base, vw, vh)
-                self.assertEqual(
-                    (tw, th),
-                    (expected_tw, expected_th),
-                    f"Mismatch for {tank_key}:{rel_base} ({vw}x{vh})",
-                )
+    def test_compute_tank_target_scales_and_clamping(self):
+        self.assertIsNone(wot_discovery.compute_tank_target(1024, 1024, 1))
+        self.assertEqual(wot_discovery.compute_tank_target(512, 512, 2), (1024, 1024))
+        self.assertEqual(wot_discovery.compute_tank_target(512, 512, 4), (2048, 2048))
+        self.assertEqual(wot_discovery.compute_tank_target(1024, 1024, 4), (4096, 4096))
+        self.assertEqual(wot_discovery.compute_tank_target(2048, 2048, 4), (4096, 4096))
+        with self.assertRaises(ValueError):
+            wot_discovery.compute_tank_target(1024, 1024, 3)
 
     def test_scan_vehicle_catalog_and_resolve_tank_textures_mock_pkgs(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -389,10 +390,24 @@ class TestWotDiscovery(unittest.TestCase):
                     "_skins/Test_3DSt/leafs_AM",
                 ],
             )
-            # Turret 1024x1024 -> 4096x4096, 512x512 -> 2048x2048
+            # Default am_scale=4, anm_scale=2: 1024 ANM -> 2048, 512 AM -> 2048, 2048 AM -> 4096
             by_base = {t[0]: t for t in tex_default}
-            self.assertEqual(by_base["Cruiser_Mk_IV_turret_01_ANM"][4:6], (4096, 4096))
+            self.assertEqual(by_base["Cruiser_Mk_IV_hull_01_AM"][4:6], (4096, 4096))
+            self.assertEqual(by_base["Cruiser_Mk_IV_turret_01_ANM"][4:6], (2048, 2048))
             self.assertEqual(by_base["_skins/Test_3DSt/leafs_AM"][4:6], (2048, 2048))
+
+            tex_4x_anm = wot_discovery.resolve_tank_textures(
+                tmp, "british", "GB59_Cruiser_Mk_IV", am_scale=2, anm_scale=4
+            )
+            by_base_4x = {t[0]: t for t in tex_4x_anm}
+            self.assertEqual(by_base_4x["Cruiser_Mk_IV_hull_01_AM"][4:6], (4096, 4096))
+            self.assertEqual(by_base_4x["Cruiser_Mk_IV_turret_01_ANM"][4:6], (4096, 4096))
+            self.assertEqual(by_base_4x["_skins/Test_3DSt/leafs_AM"][4:6], (1024, 1024))
+
+            tex_stock_anm = wot_discovery.resolve_tank_textures(
+                tmp, "british", "GB59_Cruiser_Mk_IV", am_scale=4, anm_scale=1
+            )
+            self.assertNotIn("Cruiser_Mk_IV_turret_01_ANM", [t[0] for t in tex_stock_anm])
 
             # include_skins_chassis includes only that skin's chassis
             tex_skin_ch = wot_discovery.resolve_tank_textures(

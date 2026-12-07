@@ -11,7 +11,7 @@ Windows-only Python 3.12 app that builds WoT EU texture/shadow mods. PowerShell 
   - `/api/restart` spawns a replacement. `/api/ui-state` + `DesktopWindowShell` persist the tab and window placement (`%LOCALAPPDATA%\WOT-GIM\gui_state.json`).
 - `unified/setup_assistant.py`: `assess(cfg)` → per-PC checklist (GPU/VRAM via DXGI, OpenVINO, tools, models, WebView2, VC++, game, disk). `run_action(tools|openvino|models)` does sha256-pinned downloads, then `pip --require-hashes -r requirements-openvino.txt`, then `setup_models`. Served at `GET /api/setup` and `POST /api/setup/run`.
 - `unified/verify_unified.py`: dashboard status and the full verification suite. `unified/running_instances.py`: the uninstaller's "app still running" check (exit 3).
-- `unified/gui_static/`: `app.js` (dashboard, catalogs, jobs, Setup Assistant), `comparison.js` (compare dialog).
+- `unified/gui_static/`: `app.js` (dashboard, Vehicles, Camouflages, Maps, Shadows, Settings, Setup Assistant), `comparison.js` (compare dialog). Read [unified/docs/GUI_DESIGN.md](unified/docs/GUI_DESIGN.md) before editing UI files.
 - `textures/scripts/`:
   - `build_mod.py`: tank/camo upscale and `.wotmod` CLI.
   - `map_textures.py`: map albedo 2×/4×, ≤4096 px.
@@ -26,7 +26,7 @@ Windows-only Python 3.12 app that builds WoT EU texture/shadow mods. PowerShell 
   - HTTP/jobs: `test_unified.py`, `test_web_job_regressions.py`.
   - Desktop: `test_desktop_mode.py`, which mocks pywebview.
   - Fresh-install and Setup Assistant: `test_fresh_install.py`, `test_setup_assistant.py`.
-- Docs: `textures/docs/ENGINE_NOTES.md` (engine RVAs and streaming rules), `textures/README.md`, `shadows/README.md`, `src_textures/README.md`.
+- Docs: [GUI Design](unified/docs/GUI_DESIGN.md) (6-tab layout, workspace pattern, global Save & live defaults), `textures/docs/ENGINE_NOTES.md` (engine RVAs and streaming rules), `textures/README.md`, `shadows/README.md`, `src_textures/README.md`.
 
 ## Data vs code
 `DATA_ROOT` is resolved in this order:
@@ -43,7 +43,9 @@ Windows-only Python 3.12 app that builds WoT EU texture/shadow mods. PowerShell 
   - Editing `shadows/build.py`, `effect.py`, `*_kernel.py`, `validate_shader.py` or `patch_water_effects.py` changes package recipes.
   - Don't touch these files for cosmetic reasons.
 - Client port: update the realm/build in `shadows/build.py`, the EXE hash and patch regions in `shadow_patcher_gui.py`, the PE guard in `proxy/config.cpp`, and the stock FXO fingerprints, then run the WARP harness.
-- `config.json` keys: `game_dir profile am_model anm_model gpu_id e_cores_only use_npu compute_mode include_camos camo_textures camo_mark_badges tanks[] shadows{} maps[]`.
+- `config.json` keys: `game_dir profile am_model anm_model gpu_id e_cores_only use_npu compute_mode include_camos camo_textures camo_scale camo_mark_badges defaults{} tanks[] shadows{} maps[]`.
+  - `am_model`/`anm_model` are locked to `4x-PBRify_UpscalerSPANV4` and `4x-Normal-RG0-DXT5nm` (`4xLSDIRCompactC3` is used internally for masks).
+  - `defaults{}` holds `tank_am_scale`, `tank_anm_scale`, `camo_scale`, `map_scale` live-inherited when per-item scales are omitted.
   - A shadow `profile: "stock"` disables all native features. `frame_pacing` needs a non-stock top-level `profile`.
   - A missing `camo_textures` falls back to the built-in camo list, so never add it to merge defaults.
 

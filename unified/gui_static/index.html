@@ -29,6 +29,9 @@
       </div>
 
       <div class="header-actions">
+        <button class="btn btn-secondary btn-saved" id="btnSaveConfig" disabled title="All configuration changes are saved">
+          Saved ✓
+        </button>
         <button class="btn btn-primary" id="btnApplySync" title="Rebuild Core, build missing or outdated enabled packages, and sync to current WoT version">
           Apply &amp; Sync
         </button>
@@ -54,16 +57,22 @@
       </div>
     </header>
 
-    <!-- 4-Tab Navigation -->
+    <!-- 6-Tab Navigation -->
     <nav class="tab-nav" role="tablist" aria-label="Main sections">
       <button class="tab-btn active" role="tab" aria-selected="true" aria-controls="panel-tanks" data-tab="tanks">
-        Dashboard <span class="tab-count" id="tabCountTanks">0</span>
+        Dashboard
+      </button>
+      <button class="tab-btn" role="tab" aria-selected="false" aria-controls="panel-vehicles" data-tab="vehicles">
+        Vehicles <span class="tab-count" id="tabCountVehicles">0</span>
+      </button>
+      <button class="tab-btn" role="tab" aria-selected="false" aria-controls="panel-camos" data-tab="camos">
+        Camouflages <span class="tab-count" id="tabCountCamos">0</span>
+      </button>
+      <button class="tab-btn" role="tab" aria-selected="false" aria-controls="panel-maps" data-tab="maps">
+        Maps <span class="tab-count" id="tabCountMaps">0</span>
       </button>
       <button class="tab-btn" role="tab" aria-selected="false" aria-controls="panel-shadows" data-tab="shadows">
         Shadows, Visuals &amp; Proxy
-      </button>
-      <button class="tab-btn" role="tab" aria-selected="false" aria-controls="panel-catalog" data-tab="catalog">
-        Browse Client
       </button>
       <button class="tab-btn" role="tab" aria-selected="false" aria-controls="panel-settings" data-tab="settings">
         Settings &amp; Git
@@ -102,8 +111,9 @@
         <div class="section-toolbar">
           <div>
             <h2>Configured 4K Vehicles</h2>
-            <p class="muted">Manage enabled tanks, chassis upscaling, texture previews, and single-tank builds.</p>
+            <p class="muted">Quick status, enable toggle, and single-vehicle builds. Open Vehicles for textures and 3D styles.</p>
           </div>
+          <button class="btn btn-secondary btn-sm" id="btnGoAddVehicle">+ Add Vehicle</button>
         </div>
 
         <div class="cards-grid" id="myTanksGrid">
@@ -120,7 +130,97 @@
 
         <div class="package-summaries">
           <div id="camosCardContainer"></div>
-          <div id="mapCardsContainer" class="package-summaries"></div>
+          <div id="mapCardsContainer"></div>
+        </div>
+      </section>
+
+      <!-- Tab 2: Maps -->
+      <section class="tab-panel" id="panel-maps" role="tabpanel">
+        <div class="card maps-workspace-bar">
+          <div class="maps-strip" id="mapsListStrip" role="tablist" aria-label="Configured maps"></div>
+          <div class="maps-add-group">
+            <select id="addMapSelect" class="select" aria-label="Choose a client map to add"></select>
+            <button class="btn btn-primary btn-sm" id="btnAddMap" disabled>+ Add Map</button>
+          </div>
+        </div>
+
+        <div class="card maps-empty-state" id="mapsEmptyState" hidden>
+          <h2>No Maps Configured Yet</h2>
+          <p class="muted">Pick a World of Tanks map above and click <strong>+ Add Map</strong>. Every eligible rock, cliff, building, tree, prop, and decal texture used by that map (including shared assets) will be selected automatically.</p>
+        </div>
+
+        <div id="mapWorkspace" hidden>
+          <article class="card map-header-card">
+            <div class="map-header-top">
+              <div>
+                <div class="core-title-row">
+                  <h2 class="card-title" id="mapHeaderTitle">Map</h2>
+                  <code id="mapHeaderId"></code>
+                  <span class="pill-badge pill-neutral" id="mapHeaderBadge" role="status">Checking…</span>
+                </div>
+                <p class="muted map-header-meta" id="mapHeaderMeta"></p>
+              </div>
+              <div class="map-header-controls">
+                <label class="map-control-field" for="mapScale" title="2× or 4× target upscale (atlases cap at 8192 px, decals at 1024 px)">
+                  <span>Resolution</span>
+                  <select id="mapScale" class="select select-sm">
+                    <option value="">Default</option>
+                    <option value="2">2×</option>
+                    <option value="4">4×</option>
+                  </select>
+                </label>
+                <label class="toggle-row" title="Include this map in Apply &amp; Sync and Build All">
+                  <input type="checkbox" id="mapOptEnabled" />
+                  <span>Enabled</span>
+                </label>
+                <label class="toggle-row" title="Stamp colored MIP0–MIP3 debug badges onto upscaled levels for in-game verification">
+                  <input type="checkbox" id="mapOptBadges" />
+                  <span>MIP Badges</span>
+                </label>
+              </div>
+            </div>
+            <div class="map-header-actions">
+              <div class="map-action-primary">
+                <button class="btn btn-primary btn-sm" id="btnBuildInstallMap" disabled>Build &amp; Install</button>
+                <button class="btn btn-secondary btn-sm" id="btnMapRescan" title="Rescan client .pkg archives for this map">Rescan</button>
+              </div>
+              <div class="map-action-danger">
+                <button class="btn btn-danger-ghost btn-sm" id="btnRemoveMap" disabled>Uninstall from Game</button>
+                <button class="btn btn-danger-ghost btn-sm" id="btnDeleteMap" disabled>Delete Map</button>
+              </div>
+            </div>
+          </article>
+
+          <div class="setup-banner map-discovery-banner" id="mapDiscoveryBanner" hidden>
+            <span id="mapDiscoveryText"></span>
+            <button type="button" class="btn btn-primary btn-sm" id="btnSelectAllEligibleMap">Select All Eligible</button>
+          </div>
+
+          <div class="map-category-bar" id="mapCategoryBar" role="tablist" aria-label="Texture categories"></div>
+
+          <div class="section-toolbar catalog-toolbar">
+            <div class="catalog-filters">
+              <input type="search" id="mapSearch" class="input" placeholder="Search texture, path, category, or atlas…" aria-label="Search map textures" />
+              <select id="mapOriginFilter" class="select" aria-label="Filter by origin">
+                <option value="all">All origins (Local + Shared)</option>
+                <option value="local">Map-local only</option>
+                <option value="shared">Shared across maps only</option>
+              </select>
+              <label class="toggle-row"><input type="checkbox" id="mapSelectedOnly" /> Selected</label>
+              <label class="toggle-row"><input type="checkbox" id="mapUnselectedOnly" /> Not selected</label>
+              <label class="toggle-row"><input type="checkbox" id="mapBuiltOnly" /> Built</label>
+            </div>
+            <span class="muted" id="mapSummary" role="status"></span>
+          </div>
+
+          <div class="camo-selection">
+            <span class="muted camo-selection-status" id="mapSelection" role="status"></span>
+            <button class="btn btn-secondary btn-sm" id="btnBulkMap" disabled>Select all results</button>
+            <button class="btn btn-secondary btn-sm" id="btnRemoveMissingMap" hidden>Remove unavailable</button>
+          </div>
+
+          <div class="catalog-grid" id="mapGrid"></div>
+          <div class="pagination" id="mapPagination"></div>
         </div>
       </section>
 
@@ -283,8 +383,7 @@
                 <span>Apply Native EXE &amp; D3D11 Proxy on Save</span>
               </label>
               <div class="action-buttons-row">
-                <span class="pill-badge pill-amber" id="shadowsDirtyPill" hidden>Unsaved changes</span>
-                <button type="button" class="btn btn-primary" id="btnSaveApplyCore">Save &amp; Apply Core</button>
+                <button type="button" class="btn btn-primary" id="btnSaveApplyCore">Apply &amp; Sync Core</button>
                 <button type="button" class="btn btn-danger-ghost" id="btnRestoreStock">Restore Stock</button>
               </div>
             </div>
@@ -292,129 +391,235 @@
         </div>
       </section>
 
-      <!-- Tab 3: Browse Client -->
-      <section class="tab-panel" id="panel-catalog" role="tabpanel">
-        <div class="catalog-subnav" role="tablist" aria-label="Client catalog">
-          <button class="tab-btn active" role="tab" id="vehiclesSubtab" data-catalog-view="vehicles" aria-selected="true" aria-controls="vehiclesCatalog">
-            Vehicles <span class="tab-count" id="tabCountCatalog">0</span>
+      <!-- Tab 2: Vehicles -->
+      <section class="tab-panel" id="panel-vehicles" role="tabpanel">
+        <div class="catalog-subnav" role="tablist" aria-label="Vehicles workspace">
+          <button class="tab-btn active" role="tab" id="myVehiclesSubtab" data-vehicle-view="mine" aria-selected="true" aria-controls="myVehiclesView">
+            My Vehicles
           </button>
-          <button class="tab-btn" role="tab" id="camosSubtab" data-catalog-view="camos" aria-selected="false" aria-controls="camosCatalog">
-            Camouflages
-          </button>
-          <button class="tab-btn" role="tab" id="mapsSubtab" data-catalog-view="maps" aria-selected="false" aria-controls="mapsCatalog">
-            Maps
+          <button class="tab-btn" role="tab" id="addVehiclesSubtab" data-vehicle-view="catalog" aria-selected="false" aria-controls="vehiclesCatalog">
+            + Add from Client <span class="tab-count" id="tabCountCatalog">0</span>
           </button>
         </div>
-        <div id="vehiclesCatalog" role="tabpanel" aria-labelledby="vehiclesSubtab">
-        <div class="section-toolbar catalog-toolbar">
-          <div class="catalog-filters">
-            <input
-              type="search"
-              id="catalogSearch"
-              class="input"
-              placeholder="Search tank name or directory (e.g. Tiger, E50, GB59)..."
-              autocomplete="off"
-            />
-            <select id="catalogNation" class="select" aria-label="Filter by nation">
-              <option value="">All Nations</option>
-            </select>
-            <select id="catalogTier" class="select" aria-label="Filter by tier">
-              <option value="">All Tiers</option>
-              <option value="11">Tier XI</option>
-              <option value="10">Tier X</option>
-              <option value="9">Tier IX</option>
-              <option value="8">Tier VIII</option>
-              <option value="7">Tier VII</option>
-              <option value="6">Tier VI</option>
-              <option value="5">Tier V</option>
-              <option value="4">Tier IV</option>
-              <option value="3">Tier III</option>
-              <option value="2">Tier II</option>
-              <option value="1">Tier I</option>
-            </select>
-            <button class="btn btn-secondary btn-sm" id="btnCatalogRescan" title="Rescan client .pkg archives">
-              Rescan
-            </button>
+
+        <div id="myVehiclesView" role="tabpanel" aria-labelledby="myVehiclesSubtab">
+          <div class="card maps-workspace-bar">
+            <div class="maps-strip" id="vehiclesListStrip" role="tablist" aria-label="Configured vehicles"></div>
+            <button class="btn btn-primary btn-sm" id="btnOpenAddVehicles">+ Add Vehicle</button>
           </div>
-          <div class="catalog-meta">
-            <span class="muted" id="catalogSummary">Loading catalog...</span>
+
+          <div class="card maps-empty-state" id="vehiclesEmptyState" hidden>
+            <h2>No 4K Vehicles Configured Yet</h2>
+            <p class="muted">Browse the World of Tanks client catalog to add tanks for 4K AM + ANM upscaling.</p>
+            <button class="btn btn-primary btn-sm" id="btnEmptyAddVehicle" style="margin-top: 14px;">+ Add from Client</button>
+          </div>
+
+          <div id="vehicleWorkspace" hidden>
+            <article class="card map-header-card">
+              <div class="map-header-top">
+                <div class="vehicle-header-left">
+                  <div id="vehHeaderIcon" class="vehicle-header-icon"></div>
+                  <div>
+                    <div class="core-title-row">
+                      <h2 class="card-title" id="vehHeaderTitle">Vehicle</h2>
+                      <code id="vehHeaderDir"></code>
+                      <span class="pill-badge pill-neutral" id="vehHeaderBadge" role="status">Checking…</span>
+                    </div>
+                    <p class="muted map-header-meta" id="vehHeaderMeta"></p>
+                  </div>
+                </div>
+                <div class="map-header-controls">
+                  <label class="map-control-field" for="vehAmScale">
+                    <span>Albedo (AM)</span>
+                    <select id="vehAmScale" class="select select-sm">
+                      <option value="">Default (4×)</option>
+                      <option value="2">2×</option>
+                      <option value="4">4×</option>
+                    </select>
+                  </label>
+                  <label class="map-control-field" for="vehAnmScale">
+                    <span>Normal (ANM)</span>
+                    <select id="vehAnmScale" class="select select-sm">
+                      <option value="">Default (2×)</option>
+                      <option value="1">1× (Stock)</option>
+                      <option value="2">2×</option>
+                      <option value="4">4×</option>
+                    </select>
+                  </label>
+                  <label class="toggle-row" title="Include this vehicle in Apply &amp; Sync and Build All">
+                    <input type="checkbox" id="vehOptEnabled" />
+                    <span>Enabled</span>
+                  </label>
+                  <label class="toggle-row" title="Upscale base chassis/track textures for this vehicle">
+                    <input type="checkbox" id="vehOptChassis" />
+                    <span>Include Chassis</span>
+                  </label>
+                  <label class="toggle-row" title="Stamp colored MIP0–MIP3 debug badges onto upscaled levels for in-game verification">
+                    <input type="checkbox" id="vehOptBadges" />
+                    <span>MIP Badges</span>
+                  </label>
+                </div>
+              </div>
+              <div class="veh-skins-row" id="vehSkinsRow" hidden>
+                <span class="muted">3D Style Chassis:</span>
+                <div class="veh-skins-toggles" id="vehSkinsToggles"></div>
+              </div>
+              <div class="veh-skins-row" id="vehGarageCamosRow" hidden>
+                <span class="muted">Equipped Camos:</span>
+                <div class="veh-skins-toggles" id="vehGarageCamosList"></div>
+                <button type="button" class="btn btn-secondary btn-xs" id="btnSelectVehCamos">Select Tank's Camos</button>
+              </div>
+              <div class="map-header-actions">
+                <div class="map-action-primary">
+                  <button class="btn btn-primary btn-sm" id="btnBuildVehicle" disabled>Build &amp; Sync</button>
+                  <button class="btn btn-secondary btn-sm" id="btnVehicleRefresh" title="Reload vehicle textures and cache status">Refresh</button>
+                </div>
+                <div class="map-action-danger">
+                  <button class="btn btn-danger-ghost btn-sm" id="btnDeleteVehicle">Delete Vehicle</button>
+                </div>
+              </div>
+            </article>
+
+            <div class="map-category-bar" id="vehCategoryBar" role="tablist" aria-label="Vehicle texture parts"></div>
+
+            <div class="section-toolbar catalog-toolbar">
+              <div class="catalog-filters">
+                <input type="search" id="vehTexSearch" class="input" placeholder="Search texture, part, or 3D style…" aria-label="Search vehicle textures" />
+                <select id="vehTexType" class="select" aria-label="Filter by texture type">
+                  <option value="all">All types (AM + ANM)</option>
+                  <option value="AM">Albedo (AM)</option>
+                  <option value="ANM">Normal (ANM)</option>
+                </select>
+                <label class="toggle-row"><input type="checkbox" id="vehTexBuiltOnly" /> Built</label>
+                <label class="toggle-row"><input type="checkbox" id="vehTexCachedOnly" /> Cached</label>
+              </div>
+              <span class="muted" id="vehTexSummary" role="status"></span>
+            </div>
+
+            <div class="catalog-grid" id="vehTexGrid"></div>
           </div>
         </div>
 
-        <div class="catalog-grid" id="catalogGrid">
-          <!-- Populated by app.js -->
-        </div>
-
-        <div class="pagination" id="catalogPagination">
-          <!-- Populated by app.js -->
-        </div>
-        </div>
-        <div id="camosCatalog" role="tabpanel" aria-labelledby="camosSubtab" hidden>
+        <div id="vehiclesCatalog" role="tabpanel" aria-labelledby="addVehiclesSubtab" hidden>
+          <div class="setup-banner" id="garageHintBanner" hidden>
+            <span>Garage Sync: Launch World of Tanks into the Hangar once with Unified Core synced to auto-detect your garage tanks, 3D styles, and equipped camos.</span>
+          </div>
           <div class="section-toolbar catalog-toolbar">
             <div class="catalog-filters">
-              <input type="search" id="camoSearch" class="input" placeholder="Search camouflage name or texture…" aria-label="Search camouflages">
-              <select id="camoNation" class="select" aria-label="Filter camouflages by nation">
+              <input
+                type="search"
+                id="catalogSearch"
+                class="input"
+                placeholder="Search tank name or directory (e.g. Tiger, E50, GB59)..."
+                autocomplete="off"
+              />
+              <select id="catalogNation" class="select" aria-label="Filter by nation">
                 <option value="">All Nations</option>
               </select>
-              <label class="toggle-row"><input type="checkbox" id="camoOnlySelected"> Selected only</label>
+              <select id="catalogTier" class="select" aria-label="Filter by tier">
+                <option value="">All Tiers</option>
+                <option value="11">Tier XI</option>
+                <option value="10">Tier X</option>
+                <option value="9">Tier IX</option>
+                <option value="8">Tier VIII</option>
+                <option value="7">Tier VII</option>
+                <option value="6">Tier VI</option>
+                <option value="5">Tier V</option>
+                <option value="4">Tier IV</option>
+                <option value="3">Tier III</option>
+                <option value="2">Tier II</option>
+                <option value="1">Tier I</option>
+              </select>
+              <button class="btn btn-secondary btn-sm" id="btnCatalogRescan" title="Rescan client .pkg archives">
+                Rescan
+              </button>
+              <label class="toggle-row" id="catalogGarageWrap" hidden>
+                <input type="checkbox" id="catalogGarageOnly" />
+                <span id="catalogGarageLabel">In My Garage</span>
+              </label>
+            </div>
+            <div class="catalog-meta">
+              <span class="muted" id="catalogSummary">Loading catalog...</span>
+            </div>
+          </div>
+
+          <div class="catalog-grid" id="catalogGrid">
+            <!-- Populated by app.js -->
+          </div>
+
+          <div class="pagination" id="catalogPagination">
+            <!-- Populated by app.js -->
+          </div>
+        </div>
+      </section>
+
+      <!-- Tab: Camouflages -->
+      <section class="tab-panel" id="panel-camos" role="tabpanel">
+        <div class="card maps-workspace-bar">
+          <div class="maps-strip" id="camoNationStrip" role="tablist" aria-label="Camouflage nations"></div>
+          <span class="muted" id="camoCatalogMeta"></span>
+        </div>
+
+        <article class="card map-header-card">
+          <div class="map-header-top">
+            <div>
+              <div class="core-title-row">
+                <h2 class="card-title">4K Camouflages &amp; Style Patterns</h2>
+                <code class="core-filename">camos_4k.wotmod</code>
+                <span class="pill-badge pill-neutral" id="camoHeaderBadge" role="status">Checking…</span>
+              </div>
+              <p class="muted map-header-meta" id="camoHeaderMeta"></p>
+            </div>
+            <div class="map-header-controls">
+              <label class="map-control-field" for="camoScale">
+                <span>Resolution</span>
+                <select id="camoScale" class="select select-sm">
+                  <option value="">Default</option>
+                  <option value="2">2×</option>
+                  <option value="4">4×</option>
+                </select>
+              </label>
+              <label class="toggle-row">
+                <input type="checkbox" id="camoOptEnabled" />
+                <span>Enabled</span>
+              </label>
+              <label class="toggle-row" title="Stamp colored MIP0–MIP3 debug badges onto upscaled levels">
+                <input type="checkbox" id="camoOptBadges" />
+                <span>MIP Badges</span>
+              </label>
+            </div>
+          </div>
+          <div class="map-header-actions">
+            <div class="map-action-primary">
+              <button class="btn btn-primary btn-sm" id="btnBuildCatalogCamos" disabled>Build &amp; Sync</button>
+              <button class="btn btn-secondary btn-sm" id="btnSelectGarageCamos" hidden>Select Equipped in Garage</button>
               <button class="btn btn-secondary btn-sm" id="btnCamoRescan">Rescan</button>
             </div>
-            <span class="muted" id="camoSummary" role="status"></span>
           </div>
-          <div class="camo-selection">
-            <span class="muted camo-selection-status" id="camoCatalogSelection" role="status"></span>
-            <label>Resolution
-              <select id="camoScale" class="select">
-                <option value="2">2×</option>
-                <option value="4" selected>4×</option>
-              </select>
-            </label>
-            <button class="btn btn-secondary btn-sm" id="btnBulkCamos" disabled>Select all results</button>
-            <button class="btn btn-secondary btn-sm" id="btnRemoveMissingCamos" hidden>Remove unavailable</button>
-            <button class="btn btn-secondary btn-sm" id="btnSaveCamos" disabled>Save Selection</button>
-            <button class="btn btn-primary btn-sm" id="btnBuildCatalogCamos" disabled>Build Selected</button>
+        </article>
+
+        <div class="map-category-bar" id="camoCategoryBar" role="tablist" aria-label="Camouflage categories"></div>
+
+        <div class="section-toolbar catalog-toolbar">
+          <div class="catalog-filters">
+            <input type="search" id="camoSearch" class="input" placeholder="Search camouflage name, nation, or texture…" aria-label="Search camouflages">
+            <label class="toggle-row"><input type="checkbox" id="camoOnlySelected"> Selected</label>
+            <label class="toggle-row"><input type="checkbox" id="camoUnselectedOnly"> Not selected</label>
+            <label class="toggle-row"><input type="checkbox" id="camoBuiltOnly"> Built</label>
+            <label class="toggle-row"><input type="checkbox" id="camoCachedOnly"> Cached</label>
+            <label class="toggle-row" id="camoGarageWrap" hidden><input type="checkbox" id="camoGarageOnly"> Equipped in Garage</label>
           </div>
-          <div class="catalog-grid" id="camoCatalogGrid"></div>
-          <div class="pagination" id="camoCatalogPagination"></div>
+          <span class="muted" id="camoSummary" role="status"></span>
         </div>
-        <div id="mapsCatalog" role="tabpanel" aria-labelledby="mapsSubtab" hidden>
-          <div class="camo-selection">
-            <label for="mapCatalogSelect"><strong>Map</strong>
-              <select id="mapCatalogSelect" class="select"></select>
-            </label>
-            <label for="addMapSelect">Add Client Map
-              <select id="addMapSelect" class="select"></select>
-            </label>
-            <button class="btn btn-secondary btn-sm" id="btnAddMap" disabled>+ Add Map</button>
-          </div>
-          <div class="section-toolbar catalog-toolbar">
-            <div class="catalog-filters">
-              <input type="search" id="mapSearch" class="input" placeholder="Search map albedo textures…" aria-label="Search map albedo textures">
-              <label class="toggle-row"><input type="checkbox" id="mapBuiltOnly"> Built only</label>
-              <label class="toggle-row"><input type="checkbox" id="mapSelectedOnly"> Selected only</label>
-              <label class="toggle-row"><input type="checkbox" id="mapLocalOnly"> Map-local only</label>
-            </div>
-            <span class="muted" id="mapSummary" role="status"></span>
-          </div>
-          <div class="camo-selection">
-            <span class="muted camo-selection-status" id="mapSelection" role="status"></span>
-            <label>Resolution
-              <select id="mapScale" class="select">
-                <option value="2">2×</option>
-                <option value="4">4×</option>
-              </select>
-            </label>
-            <button class="btn btn-secondary btn-sm" id="btnBulkMap" disabled>Select all results</button>
-            <button class="btn btn-secondary btn-sm" id="btnRemoveMissingMap" hidden>Remove unavailable</button>
-            <button class="btn btn-secondary btn-sm" id="btnSaveMap" disabled>Save Selection</button>
-            <button class="btn btn-primary btn-sm" id="btnBuildMap" title="Build the selected textures locally" disabled>Build Selected</button>
-            <button class="btn btn-primary btn-sm" id="btnInstallMap" disabled>Install</button>
-            <button class="btn btn-secondary btn-sm" id="btnRemoveMap" disabled>Remove</button>
-          </div>
-          <p class="muted" id="mapPackageStatus" role="status"></p>
-          <div class="catalog-grid" id="mapGrid"></div>
-          <div class="pagination" id="mapPagination"></div>
+
+        <div class="camo-selection">
+          <span class="muted camo-selection-status" id="camoCatalogSelection" role="status"></span>
+          <button class="btn btn-secondary btn-sm" id="btnBulkCamos" disabled>Select all results</button>
+          <button class="btn btn-secondary btn-sm" id="btnRemoveMissingCamos" hidden>Remove unavailable</button>
         </div>
+
+        <div class="catalog-grid" id="camoCatalogGrid"></div>
+        <div class="pagination" id="camoCatalogPagination"></div>
       </section>
 
       <!-- Tab 4: Settings & Git -->
@@ -455,15 +660,54 @@
               </div>
             </div>
 
-            <div class="form-group">
-              <label for="cfgAmModel">Albedo / Color Model (AM)</label>
-              <select id="cfgAmModel" class="select"></select>
-              <span class="muted">Tank builds upscale albedo (AM) + normal maps (ANM), excluding destroyed/crash textures.</span>
+            <div class="compute-section">
+              <div class="compute-header">
+                <h3>Global Upscale Defaults</h3>
+                <span class="muted">Live-inherited by items set to Default</span>
+              </div>
+
+              <div class="form-row">
+                <div class="form-group">
+                  <label for="cfgDefTankAm">Tank Albedo (AM)</label>
+                  <select id="cfgDefTankAm" class="select">
+                    <option value="2">2×</option>
+                    <option value="4">4×</option>
+                  </select>
+                </div>
+
+                <div class="form-group">
+                  <label for="cfgDefTankAnm">Tank Normal (ANM)</label>
+                  <select id="cfgDefTankAnm" class="select">
+                    <option value="1">1× (Stock)</option>
+                    <option value="2">2×</option>
+                    <option value="4">4×</option>
+                  </select>
+                </div>
+              </div>
+
+              <div class="form-row">
+                <div class="form-group">
+                  <label for="cfgDefCamoScale">Camouflages</label>
+                  <select id="cfgDefCamoScale" class="select">
+                    <option value="2">2×</option>
+                    <option value="4">4×</option>
+                  </select>
+                </div>
+
+                <div class="form-group">
+                  <label for="cfgDefMapScale">Map Albedo</label>
+                  <select id="cfgDefMapScale" class="select">
+                    <option value="2">2×</option>
+                    <option value="4">4×</option>
+                  </select>
+                </div>
+              </div>
             </div>
 
-            <div class="form-group">
-              <label for="cfgAnmModel">Normal Map Model (ANM)</label>
-              <select id="cfgAnmModel" class="select"></select>
+            <div class="model-summary-box">
+              <div><strong>AI Upscale Models (Locked Best Pair)</strong></div>
+              <div class="muted">Albedo (AM / Maps / Camos): <code>4x-PBRify_UpscalerSPANV4</code> · Normals (ANM): <code>4x-Normal-RG0-DXT5nm</code></div>
+              <div class="muted">Alpha cutouts &amp; camo masks use <code>4xLSDIRCompactC3</code> internally.</div>
             </div>
 
             <div class="compute-section">
@@ -506,8 +750,6 @@
             </div>
 
             <div class="form-actions">
-              <button type="submit" class="btn btn-primary" id="btnSaveSettings">Save Settings</button>
-              <span class="pill-badge pill-amber" id="settingsDirtyPill" hidden>Unsaved changes</span>
               <span class="muted" id="settingsSaveMsg"></span>
             </div>
           </form>
@@ -551,22 +793,6 @@
       </div>
     </section>
   </div>
-
-  <!-- Texture Inspector Modal -->
-  <dialog class="modal inspector-dialog" id="inspectorModal" aria-labelledby="inspectorTitle">
-    <div class="modal-header">
-      <div>
-        <h3 id="inspectorTitle">Texture Inspector</h3>
-        <p class="muted" id="inspectorSubtitle"></p>
-      </div>
-      <form method="dialog">
-        <button class="btn btn-ghost btn-sm" id="btnCloseInspector" aria-label="Close modal">✕</button>
-      </form>
-    </div>
-    <div class="modal-body" id="inspectorBody">
-      <!-- Populated by app.js -->
-    </div>
-  </dialog>
 
   <dialog class="modal texture-comparison" id="textureComparison" aria-labelledby="comparisonTitle">
     <div class="modal-header">

@@ -306,7 +306,7 @@ class TestUnifiedWebGUI(unittest.TestCase):
             cfg.write_text(json.dumps({"game_dir": tmp, "tanks": [tank], "camo_textures": [camo]}), encoding="utf-8")
             for archive, member, size in (
                 (packages / pkg, entry, (1024, 512)),
-                (root / "test_4k.wotmod", f"res/{entry}", (2048, 1024)),
+                (root / "test_4k.wotmod", f"res/{entry}", (4096, 2048)),
                 (packages / camo_pkg, camo, (256, 256)),
                 (packages / "new_content_hd.pkg", hd, (512, 512)),
                 (packages / "shared_content.pkg", map_color, (64, 64)),
@@ -337,11 +337,10 @@ class TestUnifiedWebGUI(unittest.TestCase):
             with zipfile.ZipFile(packages / "gui-assets.pkg", "w") as zf:
                 zf.writestr("gui/maps/icons/vehicle/uk-Test_Tank.png", icon.getvalue())
             cache_path = Path(build_mod.tank_cache_path(tmp, "british", "Test_Tank", "_skin/Test/Hull_AM", pkg,
-                                                       "ultrasharp-4x", 2048, 1024, cache_dir=tmp))
+                                                       wot_discovery.DEFAULT_AM_MODEL, 4096, 2048, cache_dir=tmp))
             cache = cache_path.name
-            preview = Image.new("RGBA", (2048, 1024), (10, 30, 200, 140))
+            preview = Image.new("RGBA", (4096, 2048), (10, 30, 200, 140))
             preview.save(cache_path)
-            preview.save(root / "Hull_AM_ultrasharp-4x_2048x1024.png")
 
             srv, port = unified_web_gui.start_server(port=18750, config_path=str(cfg))
             thread = threading.Thread(target=srv.serve_forever, daemon=True)
@@ -377,7 +376,7 @@ class TestUnifiedWebGUI(unittest.TestCase):
                         ("/api/texture-image?" + urlencode({"entry": camo, "variant": "built"}), (2048, 2048)),
                         ("/api/texture-image?" + urlencode({"map": "karelia", "entry": map_hd, "variant": "vanilla"}), (128, 128)),
                         ("/api/texture-image?" + urlencode({"map": "karelia", "entry": atlas_tile, "variant": "vanilla"}), (128, 128)),
-                        (f"/api/preview?file={cache}&full=1", (2048, 1024)),
+                        (f"/api/preview?file={cache}&full=1", (4096, 2048)),
                         (f"/api/preview?file={cache}", (112, 56)),
                     ):
                         with self.subTest(endpoint=endpoint):
@@ -1230,7 +1229,7 @@ class TestUnifiedWebGUI(unittest.TestCase):
                         "id": f"local.tank4k.{kwargs['tank_key']}",
                         "version": "1.1.0",
                         "name": spec["display_name"],
-                        "description": f"Test{' [MIP badges]' if mark else ''} [recipe:{recipe}]",
+                        "description": f"Test{' [MIP badges] ' + build_mod.BADGE_RULES_TAG if mark else ''} [recipe:{recipe}]",
                     },
                 )
                 return out_p

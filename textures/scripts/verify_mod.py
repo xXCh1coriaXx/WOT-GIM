@@ -97,7 +97,7 @@ def _resolve_tank_specs(
     for entry in config["tanks"]:
         if not include_disabled and not entry.get("enabled", True):
             continue
-        spec = get_tank_spec_dict(entry, game_dir)
+        spec = get_tank_spec_dict(entry, game_dir, config=config)
         specs[spec["key"]] = spec
     return specs
 
@@ -906,11 +906,14 @@ def check_marks(
                         except OSError:
                             pass
 
-                    if green_count >= 50 and yellow_count >= 50:
-                        print(f"    [{idx:02d}/{len(am_textures):02d}] [OK] {base_name}: MIP0 green={green_count} px, MIP1 yellow={yellow_count} px")
+                    expect_mip1 = max(target_w // max(1, vanilla_w), target_h // max(1, vanilla_h)) >= 4
+                    mip1_ok = (yellow_count >= 50) if expect_mip1 else (yellow_count < 50)
+                    if green_count >= 50 and mip1_ok:
+                        mip1_note = f"MIP1 yellow={yellow_count} px" if expect_mip1 else "MIP1 unbadged (2x)"
+                        print(f"    [{idx:02d}/{len(am_textures):02d}] [OK] {base_name}: MIP0 green={green_count} px, {mip1_note}")
                         total_am_checked += 1
                     else:
-                        print(f"    [{idx:02d}/{len(am_textures):02d}] [FAIL] {base_name}: MIP0 green={green_count} px (expected >=50), MIP1 yellow={yellow_count} px (expected >=50)")
+                        print(f"    [{idx:02d}/{len(am_textures):02d}] [FAIL] {base_name}: MIP0 green={green_count} px (expected >=50), MIP1 yellow={yellow_count} px (expect_mip1={expect_mip1})")
                         all_passed = False
 
     expected_am_total = sum(

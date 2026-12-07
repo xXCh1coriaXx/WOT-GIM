@@ -22,7 +22,7 @@ from dataclasses import dataclass
 from functools import cached_property, lru_cache
 from io import BytesIO
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Sequence
 
 REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 _TEXTURES_SCRIPTS = os.path.join(REPO_ROOT, "textures", "scripts")
@@ -42,21 +42,30 @@ from wot_common import (  # noqa: E402
     bw_path_matches,
     decode_packed_xml,
     encode_packed_xml,
+    parse_dds_header,
     write_wotmod_stored,
 )
 from wot_discovery import (  # noqa: E402
+    ATLAS_MAX_DIM,
+    DEFAULT_AM_MODEL,
+    DEFAULT_ANM_MODEL,
     DEFAULT_CONFIG_PATH,
     DEFAULT_MAP_SPECS,
     LEGACY_MAP_WOTMODS,
     camo_archive_matches,
     detect_client_paths,
+    effective_camo_scale,
+    effective_map_scale,
+    expand_map_atlas_selection,
     is_excluded_tank_texture,
     load_config,
     make_map_spec,
+    normalize_defaults,
+    parse_atlas_processed,
     resolve_camo_specs,
     save_config,
+    scale_atlas_processed,
     selected_camo_paths,
-    upscale_scale,
 )
 from map_textures import (  # noqa: E402
     MAP_RULES_VERSION,
@@ -71,6 +80,7 @@ from map_textures import (  # noqa: E402
 from verify_mod import sha256_file  # noqa: E402
 from wot_lock import mutation_lock  # noqa: E402
 from build_mod import (  # noqa: E402
+    BADGE_RULES_TAG,
     BuildCancelled,
     DEFAULT_OUT_DIR,
     build_camos_wotmod,
@@ -83,8 +93,18 @@ from patch_xml_optimizations import (  # noqa: E402
     _patch_texture_detail_levels_bytes,
 )
 
+try:
+    from garage_sync.py27_pyc import build_py27_exec_pyc  # noqa: E402
+except ImportError:
+    from unified.garage_sync.py27_pyc import build_py27_exec_pyc  # noqa: E402
+
+GARAGE_MOD_ENTRY = "res/scripts/client/gui/mods/mod_wotgim_garage.pyc"
+
 CORE_WOTMOD = "zzz_wot_unified_v1_core.wotmod"
 MAPS_ALBEDO_WOTMOD = "maps_albedo.wotmod"
+MAX_WOTMOD_PART_BYTES = 1_800_000_000
+ZIP32_MAX_BYTES = (1 << 31) - 1
+_MAPS_PART_RE = re.compile(r"^maps_albedo(?:-part(\d+))?\.wotmod$", re.IGNORECASE)
 SUPERSEDED_WOTMODS = (
     "zz_eu_dynamic_tank_shadows.wotmod",
     "zz_eu_all_tanks_water_effects.wotmod",
@@ -141,8 +161,11 @@ def effective_compute_mode(compute_mode: str, use_npu: bool) -> str:
 
 
 def ensure_unified_config(config_path: str = DEFAULT_CONFIG_PATH) -> Dict[str, Any]:
-    """Load config.json and ensure the 'shadows' section exists with all default keys."""
+    """Load config.json and ensure defaults, locked AI models, and shadows exist."""
     cfg = load_config(config_path)
+    cfg["defaults"] = normalize_defaults(cfg.get("defaults"))
+    cfg["am_model"] = DEFAULT_AM_MODEL
+    cfg["anm_model"] = DEFAULT_ANM_MODEL
     cfg["shadows"] = normalize_shadows(cfg.get("shadows"))
     return cfg
 
@@ -262,12 +285,15 @@ def build_unified_core_wotmod(
         tank_node.children.append(_make_tdl_rule(r".*_T2DA\.dds$", allow_split=False, lod_mode=0))
         nation_node.children.append(tank_node)
 
-    for dir_name in ("content", "maps"):
+    for dir_name in ("content", "maps", "vegetation"):
         target_dir = next((c for c in tdl_node.children if c.name == "directory" and bw_path_matches(c, dir_name)), None)
         if target_dir is None:
             continue
         for rule in target_dir.children:
-            if rule.name == "rule" and rule.find_value("pattern") == ".*":
+            if rule.name != "rule":
+                continue
+            pat = rule.find_value("pattern")
+            if pat == ".*" or (dir_name == "content" and pat == r".*_BAM\.dds"):
                 rule.set_value("lodMode", 0, TYPE_INT)
 
     entries["res/system/data/texture_detail_levels.xml"] = encode_packed_xml(tdl_node)
@@ -328,6 +354,13 @@ def build_unified_core_wotmod(
                 mem_prof.children = [c for c in mem_prof.children if c.name != "minScale"]
         s_node.children = [c for c in s_node.children if c.name != "minScale"]
         entries["res/streaming_config.xml"] = encode_packed_xml(s_node)
+
+    # 6. Read-only Hangar Garage Sync exporter (Python 2.7 .pyc)
+    garage_src_path = os.path.join(REPO_ROOT, "unified", "garage_sync", "mod_wotgim_garage.py")
+    if os.path.isfile(garage_src_path):
+        with open(garage_src_path, "r", encoding="utf-8") as fh:
+            garage_src = fh.read()
+        entries[GARAGE_MOD_ENTRY] = build_py27_exec_pyc(garage_src, filename="mod_wotgim_garage.py")
 
     _emit(progress_cb, "core", 4, 5, f"Writing {CORE_WOTMOD}")
     if _core_config_signature(game_dir, config) != core_sig:
@@ -394,7 +427,8 @@ def _core_config_signature(game_dir: str, config: Dict[str, Any]) -> str:
     shadows = normalize_shadows(config.get("shadows"))
     # Include both the builder recipe and current client inputs, not just settings.
     sources = {}
-    for relative in ("unified/unified_core.py", "shadows/build.py", "shadows/effect.py",
+    for relative in ("unified/unified_core.py", "unified/garage_sync/mod_wotgim_garage.py",
+                     "unified/garage_sync/py27_pyc.py", "shadows/build.py", "shadows/effect.py",
                      "shadows/shadow_kernel.py", "shadows/ss_shadows_kernel.py", "shadows/validate_shader.py",
                      "shadows/patch_water_effects.py", "shadows/patch_xml_optimizations.py",
                      "textures/scripts/wot_common.py", "textures/scripts/wot_discovery.py"):
@@ -555,6 +589,11 @@ def archive_has_mip_badges(path: str) -> bool:
     return meta is not None and "[MIP badges]" in meta[0]
 
 
+def archive_badges_current(path: str) -> bool:
+    meta = _wotmod_metadata(path)
+    return meta is not None and "[MIP badges]" in meta[0] and BADGE_RULES_TAG in meta[0]
+
+
 def tank_archive_matches(path: str, spec: Dict[str, Any], want_badges: bool,
                          game_dir: Optional[str] = None, config: Optional[Dict[str, Any]] = None) -> bool:
     nation = spec.get("nation", "")
@@ -570,13 +609,15 @@ def tank_archive_matches(path: str, spec: Dict[str, Any], want_badges: bool,
     if meta is None or not meta[0]:
         return False
     meta_xml, actual = meta
-    if actual != expected or (("[MIP badges]" in meta_xml) != want_badges):
+    badges_ok = (("[MIP badges]" in meta_xml and BADGE_RULES_TAG in meta_xml)
+                 if want_badges else ("[MIP badges]" not in meta_xml))
+    if actual != expected or not badges_ok:
         return False
     if game_dir is None or config is None:
         return False
     try:
-        digest = tank_recipe_digest(game_dir, spec, config.get("am_model", "ultrasharp-4x"),
-                                    config.get("anm_model", "4x-Normal-RG0-DXT5nm"))
+        digest = tank_recipe_digest(game_dir, spec, config.get("am_model", DEFAULT_AM_MODEL),
+                                    config.get("anm_model", DEFAULT_ANM_MODEL))
     except (OSError, KeyError, ValueError, zipfile.BadZipFile):
         return False
     return f"[recipe:{digest}]" in meta_xml
@@ -615,13 +656,15 @@ def get_configured_maps(config: Dict[str, Any]) -> List[Dict[str, Any]]:
             if spec["key"] in seen:
                 continue
             seen.add(spec["key"])
-            scale = entry.get("scale", 2)
+            raw_scale = entry.get("scale")
+            scale_override = raw_scale if type(raw_scale) is int and raw_scale in (2, 4) else None
             textures = entry.get("textures", [])
             items.append({
                 **spec,
                 "wotmod": str(entry.get("wotmod") or spec["wotmod"]),
                 "enabled": bool(entry.get("enabled", True)),
-                "scale": scale if type(scale) is int and scale in (2, 4) else 2,
+                "scale": effective_map_scale(entry, config),
+                "scale_override": scale_override,
                 "mark_badges": bool(entry.get("mark_badges", False)),
                 "textures": sorted({t for t in textures if isinstance(t, str)}) if isinstance(textures, list) else [],
             })
@@ -629,7 +672,10 @@ def get_configured_maps(config: Dict[str, Any]) -> List[Dict[str, Any]]:
             return items
 
     karelia_textures = config.get("karelia_textures", [])
-    karelia_scale = upscale_scale(config, "karelia_scale", 2)
+    raw_karelia_scale = config.get("karelia_scale")
+    karelia_override = raw_karelia_scale if type(raw_karelia_scale) is int and raw_karelia_scale in (2, 4) else None
+    karelia_scale = karelia_override if karelia_override is not None else effective_map_scale({}, config)
+    default_map_scale = effective_map_scale({}, config)
     migrated: List[Dict[str, Any]] = []
     for base in DEFAULT_MAP_SPECS:
         if base["key"] == "karelia":
@@ -637,13 +683,34 @@ def get_configured_maps(config: Dict[str, Any]) -> List[Dict[str, Any]]:
                 **base,
                 "enabled": True,
                 "scale": karelia_scale,
+                "scale_override": karelia_override,
                 "mark_badges": False,
                 "textures": sorted({t for t in karelia_textures if isinstance(t, str)})
                 if isinstance(karelia_textures, list) else [],
             })
         else:
-            migrated.append({**base, "enabled": True, "scale": 2, "mark_badges": False, "textures": []})
+            migrated.append({**base, "enabled": True, "scale": default_map_scale, "scale_override": None, "mark_badges": False, "textures": []})
     return migrated
+
+
+def serialize_maps_for_config(maps_list: Sequence[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Serialize configured maps for config.json, preserving inherited None scales by omitting 'scale'."""
+    out: List[Dict[str, Any]] = []
+    for item in maps_list:
+        entry: Dict[str, Any] = {
+            "key": item["key"],
+            "map_id": item["map_id"],
+            "name": item["name"],
+            "wotmod": item["wotmod"],
+            "enabled": bool(item.get("enabled", True)),
+            "mark_badges": bool(item.get("mark_badges", False)),
+            "textures": sorted({t for t in item.get("textures", []) if isinstance(t, str)}),
+        }
+        override = item.get("scale_override")
+        if type(override) is int and override in (2, 4):
+            entry["scale"] = override
+        out.append(entry)
+    return out
 
 
 def find_map_config(config: Dict[str, Any], map_key: str) -> Optional[Dict[str, Any]]:
@@ -866,6 +933,55 @@ def _save_maps_state(out_dir: str, state: Dict[str, Any]) -> None:
             os.unlink(staged)
 
 
+def _maps_part_filename(part_index: int) -> str:
+    return MAPS_ALBEDO_WOTMOD if part_index <= 1 else f"maps_albedo-part{part_index}.wotmod"
+
+
+def _is_maps_part_filename(name: str) -> bool:
+    return bool(_MAPS_PART_RE.match(name))
+
+
+def _archive_uses_zip64(path: str) -> bool:
+    try:
+        size = os.path.getsize(path)
+        if size > ZIP32_MAX_BYTES:
+            return True
+        with open(path, "rb") as stream:
+            stream.seek(max(0, size - 128))
+            tail = stream.read(128)
+        return b"PK\x06\x06" in tail or b"PK\x06\x07" in tail
+    except OSError:
+        return False
+
+
+def _recorded_merged_parts(game_entry: Dict[str, Any]) -> List[Dict[str, str]]:
+    raw = game_entry.get("merged_parts")
+    if isinstance(raw, list) and raw:
+        parts: List[Dict[str, str]] = []
+        for item in raw:
+            if isinstance(item, dict) and item.get("path") and item.get("sha256"):
+                parts.append({
+                    "filename": str(item.get("filename") or os.path.basename(item["path"])),
+                    "path": str(item["path"]),
+                    "sha256": str(item["sha256"]),
+                })
+        if parts:
+            return parts
+    if game_entry.get("merged_path") and game_entry.get("merged_sha256"):
+        return [{
+            "filename": os.path.basename(game_entry["merged_path"]),
+            "path": str(game_entry["merged_path"]),
+            "sha256": str(game_entry["merged_sha256"]),
+        }]
+    return []
+
+
+def _part_backup_path(out_dir: str, dest_path: str, index: int) -> Path:
+    if index == 0:
+        return Path(out_dir) / ".maps-transaction-backup"
+    return Path(out_dir) / f".maps-transaction-backup.{os.path.basename(dest_path)}"
+
+
 def _recover_map_transaction(game_dir: str, out_dir: str) -> None:
     """Roll back an interrupted map publish, preserving unexpected external edits."""
     journal_path = Path(out_dir) / ".maps-transaction.json"
@@ -881,44 +997,86 @@ def _recover_map_transaction(game_dir: str, out_dir: str) -> None:
         current_state = _maps_state(out_dir)
         if current_state != before and current_state != desired:
             raise RuntimeError("Map ownership state changed during an interrupted transaction")
-        current_hash = _map_hash(str(destination)) if destination.is_file() else None
-        if current_hash not in (journal["old_hash"], journal["new_hash"]):
-            raise RuntimeError("Map package changed during an interrupted transaction")
-        backup = Path(out_dir) / ".maps-transaction-backup"
-        if current_hash != journal["old_hash"]:
-            if journal["old_hash"] is None:
-                destination.unlink(missing_ok=True)
-            else:
-                if not backup.is_file() or _map_hash(str(backup)) != journal["old_hash"]:
-                    raise RuntimeError("Map transaction backup is missing or modified")
-                _atomic_copy(str(backup), str(destination))
+
+        parts = journal.get("parts")
+        if not isinstance(parts, list) or not parts:
+            parts = [{
+                "destination": str(destination),
+                "old_hash": journal["old_hash"],
+                "new_hash": journal["new_hash"],
+                "backup": str(Path(out_dir) / ".maps-transaction-backup"),
+            }]
+
+        for idx, part in enumerate(parts):
+            dest = Path(part["destination"])
+            old_h = part.get("old_hash")
+            new_h = part.get("new_hash")
+            backup = Path(part.get("backup") or _part_backup_path(out_dir, str(dest), idx))
+            current_hash = _map_hash(str(dest)) if dest.is_file() else None
+            if current_hash not in (old_h, new_h):
+                raise RuntimeError("Map package changed during an interrupted transaction")
+            if current_hash != old_h:
+                if old_h is None:
+                    dest.unlink(missing_ok=True)
+                else:
+                    if not backup.is_file() or _map_hash(str(backup)) != old_h:
+                        raise RuntimeError("Map transaction backup is missing or modified")
+                    _atomic_copy(str(backup), str(dest))
         if current_state != before:
             _save_maps_state(out_dir, before)
         journal_path.unlink()
-        backup.unlink(missing_ok=True)
+        for idx, part in enumerate(parts):
+            backup = Path(part.get("backup") or _part_backup_path(out_dir, part["destination"], idx))
+            backup.unlink(missing_ok=True)
     except (KeyError, TypeError, ValueError, OSError) as err:
         raise RuntimeError(f"Cannot recover pending map transaction: {err}") from err
 
 
-def _publish_maps_transaction(game_dir: str, out_dir: str, state: Dict[str, Any],
-                              destination: str, staged: Optional[str], old_hash: Optional[str]) -> None:
-    """Journal both states and the prior package before publishing a merged package."""
+def _publish_maps_transaction(
+    game_dir: str,
+    out_dir: str,
+    state: Dict[str, Any],
+    destination: str,
+    staged: Optional[str],
+    old_hash: Optional[str],
+    *,
+    parts: Optional[List[tuple[str, Optional[str], Optional[str]]]] = None,
+) -> None:
+    """Journal state and all part archives before publishing a merged map package."""
     os.makedirs(out_dir, exist_ok=True)
     journal_path = Path(out_dir) / ".maps-transaction.json"
-    backup = Path(out_dir) / ".maps-transaction-backup"
     if journal_path.exists():
         raise RuntimeError("A map transaction is already pending recovery")
     before = _maps_state(out_dir)
-    new_hash = _map_hash(staged) if staged else None
-    current_hash = _map_hash(destination) if os.path.isfile(destination) else None
-    if current_hash != old_hash:
-        raise RuntimeError("Map destination changed while preparing publication")
-    if old_hash is not None:
-        _atomic_copy(destination, str(backup))
-        if _map_hash(str(backup)) != old_hash:
-            raise RuntimeError("Map transaction backup does not match the installed package")
-    journal = {"game": _map_key(game_dir), "destination": os.path.normcase(os.path.abspath(destination)),
-               "old_hash": old_hash, "new_hash": new_hash, "before": before, "desired": state}
+    part_entries = parts if parts is not None else [(destination, staged, old_hash)]
+    journal_parts: List[Dict[str, Any]] = []
+    for idx, (dest_path, staged_path, part_old_hash) in enumerate(part_entries):
+        part_new_hash = _map_hash(staged_path) if staged_path else None
+        current_hash = _map_hash(dest_path) if os.path.isfile(dest_path) else None
+        if current_hash != part_old_hash:
+            raise RuntimeError("Map destination changed while preparing publication")
+        backup = _part_backup_path(out_dir, dest_path, idx)
+        if part_old_hash is not None:
+            _atomic_copy(dest_path, str(backup))
+            if _map_hash(str(backup)) != part_old_hash:
+                raise RuntimeError("Map transaction backup does not match the installed package")
+        journal_parts.append({
+            "destination": dest_path,
+            "old_hash": part_old_hash,
+            "new_hash": part_new_hash,
+            "backup": str(backup),
+        })
+
+    p0 = journal_parts[0]
+    journal = {
+        "game": _map_key(game_dir),
+        "destination": os.path.normcase(os.path.abspath(destination)),
+        "old_hash": p0["old_hash"],
+        "new_hash": p0["new_hash"],
+        "parts": journal_parts,
+        "before": before,
+        "desired": state,
+    }
     fd, temp = tempfile.mkstemp(prefix=".maps-journal-", dir=out_dir)
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as stream:
@@ -930,20 +1088,22 @@ def _publish_maps_transaction(game_dir: str, out_dir: str, state: Dict[str, Any]
         if os.path.exists(temp):
             os.unlink(temp)
     try:
-        # Recheck after journaling; never overwrite a change made during preparation.
-        current_hash = _map_hash(destination) if os.path.isfile(destination) else None
-        if current_hash != old_hash:
-            raise RuntimeError("Map destination changed before publication")
-        if staged:
-            os.replace(staged, destination)
-        elif os.path.exists(destination):
-            os.unlink(destination)
+        for dest_path, _staged_path, part_old_hash in part_entries:
+            current_hash = _map_hash(dest_path) if os.path.isfile(dest_path) else None
+            if current_hash != part_old_hash:
+                raise RuntimeError("Map destination changed before publication")
+        for dest_path, staged_path, _part_old_hash in part_entries:
+            if staged_path:
+                os.replace(staged_path, dest_path)
+            elif os.path.exists(dest_path):
+                os.unlink(dest_path)
         _save_maps_state(out_dir, state)
     except Exception:
         _recover_map_transaction(game_dir, out_dir)
         raise
     journal_path.unlink()
-    backup.unlink(missing_ok=True)
+    for jp in journal_parts:
+        Path(jp["backup"]).unlink(missing_ok=True)
 
 
 def _legacy_map_state_entry(out_dir: str, game_key: str, map_spec: Dict[str, Any]) -> Dict[str, Any]:
@@ -972,12 +1132,28 @@ def _maps_destination(game_dir: str) -> str:
 
 
 def _merged_maps_owned(path: str, game_entry: Dict[str, Any]) -> bool:
-    return (
-        os.path.isfile(path)
-        and os.path.normcase(os.path.abspath(path)) == game_entry.get("merged_path")
-        and bool(game_entry.get("merged_sha256"))
-        and _map_hash(path) == game_entry["merged_sha256"]
-    )
+    recorded = _recorded_merged_parts(game_entry)
+    if not recorded:
+        return False
+    mods_dir = os.path.dirname(path)
+    recorded_names = {os.path.basename(p["path"]).lower() for p in recorded}
+    if os.path.isdir(mods_dir):
+        for entry in os.listdir(mods_dir):
+            if _is_maps_part_filename(entry) and entry.lower() not in recorded_names:
+                return False
+    for part in recorded:
+        ppath = part["path"]
+        if not os.path.isfile(ppath) or _map_hash(ppath) != part["sha256"]:
+            return False
+    return os.path.isfile(path) and os.path.normcase(os.path.abspath(path)) == os.path.normcase(os.path.abspath(recorded[0]["path"]))
+
+
+def _any_merged_parts_exist(mods_dir: str, game_entry: Dict[str, Any]) -> bool:
+    if os.path.isdir(mods_dir):
+        for entry in os.listdir(mods_dir):
+            if _is_maps_part_filename(entry):
+                return True
+    return any(os.path.exists(p["path"]) for p in _recorded_merged_parts(game_entry))
 
 
 def _maps_game_entry(
@@ -1018,7 +1194,7 @@ def _is_wotgim_map_zip(archive: zipfile.ZipFile) -> bool:
         return False
     return (
         "<id>local.wotgim.map." in meta
-        or "<id>local.wotgim.maps</id>" in meta
+        or "<id>local.wotgim.maps" in meta
         or "WOT G.I.M Map build" in meta
         or "WOT G.I.M Karelia build" in meta
     )
@@ -1031,22 +1207,27 @@ def is_wotgim_map_archive(path: str) -> bool:
     meta_xml = meta[0]
     return (
         "<id>local.wotgim.map." in meta_xml
-        or "<id>local.wotgim.maps</id>" in meta_xml
+        or "<id>local.wotgim.maps" in meta_xml
         or "WOT G.I.M Map build" in meta_xml
         or "WOT G.I.M Karelia build" in meta_xml
     )
 
 
-def _legacy_map_archives_in_mods(mods_dir: str, extra_names: Optional[set[str]] = None) -> List[str]:
+def _legacy_map_archives_in_mods(
+    mods_dir: str,
+    extra_names: Optional[set[str]] = None,
+    keep_names: Optional[set[str]] = None,
+) -> List[str]:
     if not mods_dir or not os.path.isdir(mods_dir):
         return []
     known_legacy = {n.lower() for names in LEGACY_MAP_WOTMODS.values() for n in names}
     if extra_names:
         known_legacy.update(n.lower() for n in extra_names)
+    keep = {n.lower() for n in keep_names} if keep_names else {MAPS_ALBEDO_WOTMOD.lower()}
     found: List[str] = []
     for name in sorted(os.listdir(mods_dir)):
         low = name.lower()
-        if not low.endswith(".wotmod") or low == MAPS_ALBEDO_WOTMOD.lower():
+        if not low.endswith(".wotmod") or low in keep or _is_maps_part_filename(low):
             continue
         path = os.path.join(mods_dir, name)
         if low in known_legacy or is_wotgim_map_archive(path):
@@ -1055,18 +1236,22 @@ def _legacy_map_archives_in_mods(mods_dir: str, extra_names: Optional[set[str]] 
 
 
 def _map_collisions(
-    archive_path: str,
+    archive_paths: "str | List[str]",
     mods_dir: str,
     label: str,
     ignored_names: Optional[set[str]] = None,
 ) -> None:
+    paths = [archive_paths] if isinstance(archive_paths, str) else list(archive_paths)
     ignored = {MAPS_ALBEDO_WOTMOD.lower()}
     if ignored_names:
         ignored.update(n.lower() for n in ignored_names)
-    with zipfile.ZipFile(archive_path) as archive:
-        resources = {name.lower() for name in archive.namelist() if name.lower().startswith("res/") and not name.endswith("/")}
+    resources: set[str] = set()
+    for ap in paths:
+        with zipfile.ZipFile(ap) as archive:
+            resources.update(name.lower() for name in archive.namelist() if name.lower().startswith("res/") and not name.endswith("/"))
     for name in os.listdir(mods_dir):
-        if not name.lower().endswith(".wotmod") or name.lower() in ignored:
+        low = name.lower()
+        if not low.endswith(".wotmod") or low in ignored or _is_maps_part_filename(low):
             continue
         path = os.path.join(mods_dir, name)
         try:
@@ -1078,42 +1263,225 @@ def _map_collisions(
             raise RuntimeError(f"Cannot check VFS collisions in {name}: {err}") from err
 
 
-def _write_merged_maps_wotmod(staged_path: str, sources: List[tuple[str, str, Dict[str, Any]]]) -> int:
+def _unscale_atlas_processed(data: bytes, factor: int) -> bytes:
+    """Recover vanilla .atlas_processed bytes when a source archive stores a scaled copy."""
+    if factor <= 1:
+        return data
+    parsed = parse_atlas_processed(data)
+    if parsed is None:
+        return data
+    import struct as _struct
+    chunks = [_struct.pack(
+        "<4I",
+        parsed["version"],
+        max(1, parsed["width"] // factor),
+        max(1, parsed["height"] // factor),
+        parsed["atlas_type"],
+    )]
+    for slot in parsed["slots"]:
+        chunks.append(_struct.pack(
+            "<4I",
+            slot["x0"] // factor, slot["x1"] // factor,
+            slot["y0"] // factor, slot["y1"] // factor,
+        ))
+        chunks.append(slot["path"].encode("ascii") + b"\x00")
+    return b"".join(chunks)
+
+
+def _archive_atlas_factor(zf: zipfile.ZipFile, atlas_entry: str) -> int:
+    try:
+        from map_textures import _map_manifest
+        manifest = _map_manifest(zf)
+        info = (manifest.get("atlases") or {}).get(atlas_entry)
+        if isinstance(info, dict) and info.get("factor") in (1, 2, 4):
+            return int(info["factor"])
+    except Exception:
+        pass
+    return 1
+
+
+def _collect_merged_map_entries(sources: List[tuple[str, str, Dict[str, Any]]]):
     chosen: Dict[str, tuple[str, zipfile.ZipInfo]] = {}
+    atlas_candidates: Dict[str, List[tuple[str, zipfile.ZipInfo]]] = {}
+    opened: Dict[str, zipfile.ZipFile] = {}
+    for map_key, src_path, _meta in sources:
+        zf = zipfile.ZipFile(src_path, "r")
+        opened[map_key] = zf
+        for info in zf.infolist():
+            low = info.filename.lower()
+            if not low.startswith("res/") or info.is_dir() or low.endswith("/"):
+                continue
+            if low.endswith(".atlas_processed"):
+                atlas_candidates.setdefault(low, []).append((map_key, info))
+                continue
+            prev = chosen.get(low)
+            if prev is None or info.file_size > prev[1].file_size:
+                chosen[low] = (map_key, info)
+
+    merged_atlases: Dict[str, tuple[str, bytes]] = {}
+    dds_dims_cache: Dict[str, tuple[int, int]] = {}
+
+    def _chosen_dds_dims(slot_path: str) -> Optional[tuple[int, int]]:
+        base = slot_path.lower().replace("\\", "/")
+        for ext in (".dds", ".png", ".tga"):
+            if base.endswith(ext):
+                base = base[:-len(ext)]
+                break
+        base = base.removesuffix("_hd")
+        for cand in (f"res/{base}_hd.dds", f"res/{base}.dds"):
+            if cand in dds_dims_cache:
+                return dds_dims_cache[cand]
+            hit = chosen.get(cand)
+            if hit is not None:
+                mk, sinfo = hit
+                with opened[mk].open(sinfo, "r") as fp:
+                    hdr = parse_dds_header(fp.read(128))
+                dims = (hdr["width"], hdr["height"])
+                dds_dims_cache[cand] = dims
+                return dims
+        return None
+
+    for low_key, cands in sorted(atlas_candidates.items()):
+        mk0, info0 = cands[0]
+        raw0 = opened[mk0].read(info0)
+        src_factor = _archive_atlas_factor(opened[mk0], info0.filename[4:])
+        vanilla_raw = _unscale_atlas_processed(raw0, src_factor)
+        parsed = parse_atlas_processed(vanilla_raw)
+        if parsed is None:
+            continue
+        min_factor = 4
+        for slot in parsed["slots"]:
+            sw = slot["x1"] - slot["x0"]
+            sh = slot["y1"] - slot["y0"]
+            dims = _chosen_dds_dims(slot["path"])
+            if dims is None or sw <= 0 or sh <= 0:
+                min_factor = 1
+                break
+            tw, th = dims
+            if tw % sw != 0 or th % sh != 0:
+                min_factor = 1
+                break
+            min_factor = min(min_factor, tw // sw, th // sh)
+        max_edge = max(parsed["width"], parsed["height"])
+        final_factor = 1
+        for cand_f in (4, 2):
+            if min_factor >= cand_f and max_edge * cand_f <= ATLAS_MAX_DIM:
+                final_factor = cand_f
+                break
+        if final_factor >= 2:
+            merged_atlases[low_key] = (info0.filename, scale_atlas_processed(vanilla_raw, final_factor))
+
+    map_names = ", ".join(meta.get("name", map_key) for map_key, _p, meta in sources)
+    return opened, chosen, merged_atlases, map_names
+
+
+def _maps_meta_xml(map_names: str, part_index: int = 1) -> bytes:
+    suffix = "" if part_index <= 1 else f".part{part_index}"
+    part_label = "" if part_index <= 1 else f" (Part {part_index})"
+    return (
+        "<root>"
+        f"<id>local.wotgim.maps{suffix}</id>"
+        "<version>1.0.0</version>"
+        f"<name>WOT G.I.M Map Albedo{part_label}</name>"
+        f"<description>Merged AI-upscaled map albedo textures ({map_names}).</description>"
+        "</root>\n"
+    ).encode("utf-8")
+
+
+def _write_merged_maps_wotmod(staged_path: str, sources: List[tuple[str, str, Dict[str, Any]]]) -> int:
     opened: Dict[str, zipfile.ZipFile] = {}
     try:
-        for map_key, src_path, _meta in sources:
-            zf = zipfile.ZipFile(src_path, "r")
-            opened[map_key] = zf
-            for info in zf.infolist():
-                low = info.filename.lower()
-                if not low.startswith("res/") or info.is_dir() or low.endswith("/"):
-                    continue
-                prev = chosen.get(low)
-                if prev is None or info.file_size > prev[1].file_size:
-                    chosen[low] = (map_key, info)
-
-        map_names = ", ".join(meta.get("name", map_key) for map_key, _p, meta in sources)
-        meta_xml = (
-            "<root>"
-            "<id>local.wotgim.maps</id>"
-            "<version>1.0.0</version>"
-            "<name>WOT G.I.M Map Albedo</name>"
-            f"<description>Merged AI-upscaled map albedo textures ({map_names}).</description>"
-            "</root>\n"
-        ).encode("utf-8")
-
-        with zipfile.ZipFile(staged_path, "w", compression=zipfile.ZIP_STORED) as out_zf:
+        opened, chosen, merged_atlases, map_names = _collect_merged_map_entries(sources)
+        meta_xml = _maps_meta_xml(map_names, 1)
+        with zipfile.ZipFile(staged_path, "w", compression=zipfile.ZIP_STORED, allowZip64=False) as out_zf:
             mi = zipfile.ZipInfo(filename="meta.xml", date_time=(2026, 1, 1, 0, 0, 0))
             mi.compress_type = zipfile.ZIP_STORED
             out_zf.writestr(mi, meta_xml)
+            for low_key in sorted(merged_atlases):
+                filename, payload = merged_atlases[low_key]
+                zi = zipfile.ZipInfo(filename=filename, date_time=(2026, 1, 1, 0, 0, 0))
+                zi.compress_type = zipfile.ZIP_STORED
+                out_zf.writestr(zi, payload)
             for low_key in sorted(chosen):
                 map_key, src_info = chosen[low_key]
                 zi = zipfile.ZipInfo(filename=src_info.filename, date_time=(2026, 1, 1, 0, 0, 0))
                 zi.compress_type = zipfile.ZIP_STORED
                 with opened[map_key].open(src_info, "r") as src_stream, out_zf.open(zi, "w") as dst_stream:
                     shutil.copyfileobj(src_stream, dst_stream, 1024 * 1024)
-        return len(chosen)
+        return len(chosen) + len(merged_atlases)
+    finally:
+        for zf in opened.values():
+            try:
+                zf.close()
+            except Exception:
+                pass
+
+
+def _write_merged_maps_parts(
+    mods_dir: str,
+    sources: List[tuple[str, str, Dict[str, Any]]],
+    *,
+    max_part_bytes: Optional[int] = None,
+) -> List[tuple[str, str]]:
+    """Write merged map entries across one or more non-ZIP64 (<2 GiB) ZIP_STORED .wotmod parts."""
+    limit = min(ZIP32_MAX_BYTES - 1024 * 1024, max_part_bytes or MAX_WOTMOD_PART_BYTES)
+    opened: Dict[str, zipfile.ZipFile] = {}
+    staged_paths: List[str] = []
+    try:
+        opened, chosen, merged_atlases, map_names = _collect_merged_map_entries(sources)
+        items: List[tuple[str, int, Any]] = []
+        for low_key in sorted(merged_atlases):
+            filename, payload = merged_atlases[low_key]
+            items.append((filename, len(payload), payload))
+        for low_key in sorted(chosen):
+            map_key, src_info = chosen[low_key]
+            items.append((src_info.filename, src_info.file_size, (map_key, src_info)))
+
+        buckets: List[List[tuple[str, int, Any]]] = []
+        current: List[tuple[str, int, Any]] = []
+        current_bytes = 4096
+        for item in items:
+            est = item[1] + len(item[0].encode("utf-8")) * 2 + 128
+            if current and current_bytes + est > limit:
+                buckets.append(current)
+                current = [item]
+                current_bytes = 4096 + est
+            else:
+                current.append(item)
+                current_bytes += est
+        if current or not buckets:
+            buckets.append(current)
+
+        results: List[tuple[str, str]] = []
+        for idx, bucket in enumerate(buckets, 1):
+            part_name = _maps_part_filename(idx)
+            fd, staged = tempfile.mkstemp(prefix=f".{part_name}-", suffix=".tmp", dir=mods_dir)
+            os.close(fd)
+            staged_paths.append(staged)
+            meta_xml = _maps_meta_xml(map_names, idx)
+            with zipfile.ZipFile(staged, "w", compression=zipfile.ZIP_STORED, allowZip64=False) as out_zf:
+                mi = zipfile.ZipInfo(filename="meta.xml", date_time=(2026, 1, 1, 0, 0, 0))
+                mi.compress_type = zipfile.ZIP_STORED
+                out_zf.writestr(mi, meta_xml)
+                for filename, _sz, src in bucket:
+                    zi = zipfile.ZipInfo(filename=filename, date_time=(2026, 1, 1, 0, 0, 0))
+                    zi.compress_type = zipfile.ZIP_STORED
+                    if isinstance(src, bytes):
+                        out_zf.writestr(zi, src)
+                    else:
+                        map_key, src_info = src
+                        with opened[map_key].open(src_info, "r") as src_stream, out_zf.open(zi, "w") as dst_stream:
+                            shutil.copyfileobj(src_stream, dst_stream, 1024 * 1024)
+            results.append((part_name, staged))
+        return results
+    except Exception:
+        for sp in staged_paths:
+            if os.path.exists(sp):
+                try:
+                    os.unlink(sp)
+                except OSError:
+                    pass
+        raise
     finally:
         for zf in opened.values():
             try:
@@ -1133,7 +1501,7 @@ def _deploy_merged_maps(
 ) -> None:
     destination = _maps_destination(game_dir)
     mods_dir = os.path.dirname(destination)
-    if os.path.exists(destination) and not _merged_maps_owned(destination, game_entry):
+    if _any_merged_parts_exist(mods_dir, game_entry) and not _merged_maps_owned(destination, game_entry):
         raise RuntimeError(f"{label} destination already exists and is not an unchanged owned package")
 
     maps_map = game_entry.get("maps", {})
@@ -1142,13 +1510,25 @@ def _deploy_merged_maps(
         key=lambda item: item[0],
     )
     known_wotmods = {str(v.get("wotmod", "")) for v in maps_map.values() if isinstance(v, dict) and v.get("wotmod")}
-    legacy_to_remove = _legacy_map_archives_in_mods(mods_dir, known_wotmods)
+    old_parts = _recorded_merged_parts(game_entry)
+    old_hashes_by_dest = {
+        os.path.normcase(os.path.abspath(p["path"])): (p["path"], p["sha256"])
+        for p in old_parts
+        if os.path.isfile(p["path"])
+    }
 
     if not desired_items:
-        old_hash = game_entry.get("merged_sha256") if os.path.isfile(destination) else None
+        legacy_to_remove = _legacy_map_archives_in_mods(mods_dir, known_wotmods, keep_names=set())
+        parts_spec = [(orig_path, None, old_h) for orig_path, old_h in old_hashes_by_dest.values()]
+        if not parts_spec and os.path.isfile(destination):
+            parts_spec = [(destination, None, game_entry.get("merged_sha256"))]
         game_entry.pop("merged_path", None)
         game_entry.pop("merged_sha256", None)
-        _publish_maps_transaction(game_dir, out_dir, state, destination, None, old_hash)
+        game_entry.pop("merged_parts", None)
+        if parts_spec:
+            _publish_maps_transaction(game_dir, out_dir, state, destination, None, None, parts=parts_spec)
+        else:
+            _save_maps_state(out_dir, state)
         _remove_files(mods_dir, legacy_to_remove)
         return
 
@@ -1166,23 +1546,38 @@ def _deploy_merged_maps(
         sources.append((map_key, src_path, meta))
 
     os.makedirs(mods_dir, exist_ok=True)
-    fd, staged = tempfile.mkstemp(prefix=".maps_albedo-", suffix=".wotmod.tmp", dir=mods_dir)
-    os.close(fd)
+    staged_parts = _write_merged_maps_parts(mods_dir, sources)
+    staged_files = [sp for _, sp in staged_parts]
     try:
-        _write_merged_maps_wotmod(staged, sources)
-        _map_collisions(staged, mods_dir, label, set(legacy_to_remove))
-        old_hash = None
-        if os.path.exists(destination):
-            if not _merged_maps_owned(destination, game_entry):
-                raise RuntimeError(f"{label} destination changed during installation")
-            old_hash = game_entry.get("merged_sha256")
-        digest = _map_hash(staged)
-        game_entry["merged_path"] = os.path.normcase(os.path.abspath(destination))
-        game_entry["merged_sha256"] = digest
-        _publish_maps_transaction(game_dir, out_dir, state, destination, staged, old_hash)
+        keep_names = {fn for fn, _ in staged_parts}
+        legacy_to_remove = _legacy_map_archives_in_mods(mods_dir, known_wotmods, keep_names=keep_names)
+        _map_collisions(staged_files, mods_dir, label, set(legacy_to_remove) | keep_names)
+        if _any_merged_parts_exist(mods_dir, game_entry) and not _merged_maps_owned(destination, game_entry):
+            raise RuntimeError(f"{label} destination changed during installation")
+
+        new_parts_meta: List[Dict[str, str]] = []
+        parts_spec: List[tuple[str, Optional[str], Optional[str]]] = []
+        new_dest_norms: set[str] = set()
+        for part_name, staged_path in staged_parts:
+            dest_path = os.path.join(mods_dir, part_name)
+            norm = os.path.normcase(os.path.abspath(dest_path))
+            new_dest_norms.add(norm)
+            digest = _map_hash(staged_path)
+            new_parts_meta.append({"filename": part_name, "path": norm, "sha256": digest})
+            old_h = old_hashes_by_dest.get(norm, (dest_path, None))[1]
+            parts_spec.append((dest_path, staged_path, old_h))
+        for norm, (orig_path, old_h) in old_hashes_by_dest.items():
+            if norm not in new_dest_norms:
+                parts_spec.append((orig_path, None, old_h))
+
+        game_entry["merged_path"] = new_parts_meta[0]["path"]
+        game_entry["merged_sha256"] = new_parts_meta[0]["sha256"]
+        game_entry["merged_parts"] = new_parts_meta
+        _publish_maps_transaction(game_dir, out_dir, state, destination, None, None, parts=parts_spec)
     finally:
-        if os.path.exists(staged):
-            os.unlink(staged)
+        for sp in staged_files:
+            if os.path.exists(sp):
+                os.unlink(sp)
     _remove_files(mods_dir, legacy_to_remove)
 
 
@@ -1247,22 +1642,34 @@ class _MapStatusInspection:
         return _maps_state(self.out_dir)
 
     @cached_property
-    def destination(self) -> tuple[str, bool, bool]:
+    def destination(self) -> tuple[str, bool, bool, bool]:
         path = _maps_destination(self.game_dir)
+        mods_dir = os.path.dirname(path)
         _, _, entry = _maps_game_entry(self.game_dir, self.out_dir, state=self.state)
-        return path, os.path.exists(path), _merged_maps_owned(path, entry)
+        any_exists = _any_merged_parts_exist(mods_dir, entry)
+        owned = _merged_maps_owned(path, entry)
+        zip64 = owned and any(
+            _archive_uses_zip64(p["path"])
+            for p in _recorded_merged_parts(entry)
+            if os.path.isfile(p["path"])
+        )
+        return path, any_exists, owned, zip64
 
     @cached_property
     def collisions(self) -> Dict[str, tuple[bool, Optional[str], Optional[OSError | zipfile.BadZipFile]]]:
         destination = self.destination[0]
         mods_dir = os.path.dirname(destination)
-        dest_entries, _ = _mod_archive_entries_and_map_flag(destination)
-        resources = {name for name in dest_entries if name.startswith("res/") and not name.endswith("/")}
+        _, _, game_entry = _maps_game_entry(self.game_dir, self.out_dir, state=self.state)
+        part_paths = [p["path"] for p in _recorded_merged_parts(game_entry) if os.path.isfile(p["path"])] or [destination]
+        resources: set[str] = set()
+        for pp in part_paths:
+            dest_entries, _ = _mod_archive_entries_and_map_flag(pp)
+            resources.update(name for name in dest_entries if name.startswith("res/") and not name.endswith("/"))
         known_legacy = {n.lower() for names in LEGACY_MAP_WOTMODS.values() for n in names}
         result = {}
         for name in os.listdir(mods_dir):
             low = name.lower()
-            if not low.endswith(".wotmod") or low == MAPS_ALBEDO_WOTMOD.lower() or low in known_legacy:
+            if not low.endswith(".wotmod") or _is_maps_part_filename(low) or low in known_legacy:
                 continue
             try:
                 entries, legacy = _mod_archive_entries_and_map_flag(os.path.join(mods_dir, name))
@@ -1334,7 +1741,7 @@ def map_package_status(
         _, _, game_entry = _maps_game_entry(game_dir, out_dir, map_spec, state=inspection.state)
         entry = game_entry.get("maps", {}).get(map_spec["key"]) or {}
         desired = result["desired"] = bool(entry.get("desired"))
-        _, exists, owned = inspection.destination
+        _, exists, owned, zip64_issue = inspection.destination
         installed = owned and desired
         result["installed"] = installed
         if exists and not owned:
@@ -1343,6 +1750,11 @@ def map_package_status(
             result.update(ok=True, status="removed", detail=f"{map_name} is not installed")
         elif not installed:
             result.update(ok=False, status="missing", detail=f"{map_name} is not installed for this client version")
+        elif zip64_issue:
+            result.update(
+                ok=False, status="stale",
+                detail="Installed map archive exceeds 2 GiB (ZIP64); Apply & Sync to split into multi-part archives",
+            )
         else:
             if not local_ok:
                 result.update(ok=False, status="stale", detail=local_detail)
@@ -1390,7 +1802,8 @@ def remove_map_package(game_dir: str, out_dir: str, map_spec: Dict[str, Any]) ->
     _recover_map_transaction(game_dir, out_dir)
     state, _, game_entry = _maps_game_entry(game_dir, out_dir, map_spec)
     destination = _maps_destination(game_dir)
-    if os.path.exists(destination) and not _merged_maps_owned(destination, game_entry):
+    mods_dir = os.path.dirname(destination)
+    if _any_merged_parts_exist(mods_dir, game_entry) and not _merged_maps_owned(destination, game_entry):
         raise RuntimeError(f"{map_spec['name']} destination is not an unchanged owned package")
     maps_map = game_entry.setdefault("maps", {})
     existing = maps_map.get(map_spec["key"]) or {}
@@ -1416,22 +1829,45 @@ def _sync_map_package(game_dir: str, out_dir: str, map_spec: Dict[str, Any]) -> 
             and os.path.normcase(os.path.abspath(previous)) != os.path.normcase(os.path.abspath(destination))
             and _merged_maps_owned(previous, game_entry)
         ):
-            valid, detail = validate_map_build(game_dir, map_spec, previous)
-            if not valid:
-                raise ValueError(detail)
+            recorded = _recorded_merged_parts(game_entry)
+            if any(_archive_uses_zip64(p["path"]) for p in recorded if os.path.isfile(p["path"])):
+                if os.path.isfile(local) and (not entry.get("source_sha256") or local_hash == entry["source_sha256"]):
+                    _deploy_merged_maps(game_dir, out_dir, state, game_entry, label=map_spec["name"])
+                    return map_package_status(game_dir, out_dir, map_spec)
+                raise RuntimeError("Installed map archive exceeds 2 GiB (ZIP64); rebuild or Apply & Sync")
+            for part in recorded:
+                valid, detail = validate_map_build(game_dir, map_spec, part["path"])
+                if not valid:
+                    raise ValueError(detail)
             os.makedirs(mods_dir, exist_ok=True)
-            fd, staged = tempfile.mkstemp(prefix=".maps_albedo-", suffix=".wotmod.tmp", dir=mods_dir)
-            os.close(fd)
+            staged_files: List[str] = []
+            parts_spec: List[tuple[str, Optional[str], Optional[str]]] = []
+            new_parts_meta: List[Dict[str, str]] = []
             try:
-                shutil.copyfile(previous, staged)
-                _map_collisions(staged, mods_dir, map_spec["name"], set(_legacy_map_archives_in_mods(mods_dir)))
-                if os.path.exists(destination):
-                    raise RuntimeError("Map destination already exists in the new client version")
-                game_entry["merged_path"] = os.path.normcase(os.path.abspath(destination))
-                _publish_maps_transaction(game_dir, out_dir, state, destination, staged, None)
+                for part in recorded:
+                    p_name = os.path.basename(part["path"])
+                    dest_part = os.path.join(mods_dir, p_name)
+                    if os.path.exists(dest_part):
+                        raise RuntimeError("Map destination already exists in the new client version")
+                    fd, staged = tempfile.mkstemp(prefix=f".{p_name}-", suffix=".tmp", dir=mods_dir)
+                    os.close(fd)
+                    staged_files.append(staged)
+                    shutil.copyfile(part["path"], staged)
+                    parts_spec.append((dest_part, staged, None))
+                    new_parts_meta.append({
+                        "filename": p_name,
+                        "path": os.path.normcase(os.path.abspath(dest_part)),
+                        "sha256": part["sha256"],
+                    })
+                _map_collisions(staged_files, mods_dir, map_spec["name"], set(_legacy_map_archives_in_mods(mods_dir)))
+                game_entry["merged_path"] = new_parts_meta[0]["path"]
+                game_entry["merged_sha256"] = new_parts_meta[0]["sha256"]
+                game_entry["merged_parts"] = new_parts_meta
+                _publish_maps_transaction(game_dir, out_dir, state, destination, None, None, parts=parts_spec)
             finally:
-                if os.path.exists(staged):
-                    os.unlink(staged)
+                for sp in staged_files:
+                    if os.path.exists(sp):
+                        os.unlink(sp)
             return map_package_status(game_dir, out_dir, map_spec)
 
         if os.path.isfile(local) and (not entry.get("source_sha256") or local_hash == entry["source_sha256"]):
@@ -1575,14 +2011,14 @@ def plan_sync(
         camo_specs = []
         if camo_paths:
             try:
-                camo_specs = resolve_camo_specs(game_dir, camo_paths, upscale_scale(config, "camo_scale", 4))
+                camo_specs = resolve_camo_specs(game_dir, camo_paths, effective_camo_scale(config))
             except ValueError:
                 pass
         include_camos = bool(camo_specs)
         c_path = os.path.join(out_dir, CAMOS_WOTMOD)
         want_camo_badges = bool(config.get("camo_mark_badges", False))
-        camos_match = include_camos and (camo_archive_matches(c_path, camo_specs)
-                                        and archive_has_mip_badges(c_path) == want_camo_badges)
+        camos_badges_ok = archive_badges_current(c_path) if want_camo_badges else not archive_has_mip_badges(c_path)
+        camos_match = include_camos and camo_archive_matches(c_path, camo_specs) and camos_badges_ok
     else:
         include_camos = archive_facts.has_camo_specs
         camos_match = archive_facts.camos_match
@@ -1797,7 +2233,7 @@ def apply_unified(
     deployment.require_current(game_closed=True)
 
     camo_paths = selected_camo_paths(config) if config.get("include_camos", True) else set()
-    camo_specs = resolve_camo_specs(game_dir, camo_paths, upscale_scale(config, "camo_scale", 4))
+    camo_specs = resolve_camo_specs(game_dir, camo_paths, effective_camo_scale(config))
     include_camos = bool(camo_specs)
     mods_dir = client_info["mods_dir"]
     version = client_info["version"]
@@ -1840,8 +2276,8 @@ def apply_unified(
     removed = cleanup_sync_packages(mods_dir, out_dir, plan)
 
     # Build missing enabled tank/camo wotmods (NEVER --rebuild-cache) and sync
-    am_model = config.get("am_model", "ultrasharp-4x")
-    anm_model = config.get("anm_model", "4x-Normal-RG0-DXT5nm")
+    am_model = config.get("am_model", DEFAULT_AM_MODEL)
+    anm_model = config.get("anm_model", DEFAULT_ANM_MODEL)
     gpu_id = int(config.get("gpu_id", 0))
     e_cores_only = bool(config.get("e_cores_only", True))
     use_npu = bool(config.get("use_npu", True))
@@ -1913,14 +2349,15 @@ def apply_unified(
                 continue
             catalog = scan_map_albedo(game_dir, map_cfg["map_id"])
             map_specs = []
-            for entry in sorted(set(map_cfg.get("textures", []))):
+            expanded = expand_map_atlas_selection(catalog, set(map_cfg.get("textures", [])), map_cfg["map_id"])
+            for entry in sorted(expanded):
                 record = catalog.get(entry)
                 if record is None:
                     raise ValueError(f"{map_cfg['name']} texture unavailable for building: {entry}")
                 blocker = map_albedo_blocker(record, map_cfg["map_id"])
                 if blocker:
                     raise ValueError(f"{entry}: {blocker}")
-                map_scaled_dimensions(entry, record["width"], record["height"], map_cfg["scale"])
+                map_scaled_dimensions(entry, record["width"], record["height"], map_cfg["scale"], atlases=record.get("atlases"))
                 map_specs.append(record)
             if map_specs:
                 build_map_selection(
@@ -2042,7 +2479,7 @@ def stale_version_packages(game_dir: str, config: Optional[Dict[str, Any]] = Non
                 other.append(child.name)
                 continue
             meta_ok = _owned_meta_id(child.path)
-            if (low in known and meta_ok is not False) or meta_ok is True and _is_wotgim_tank_archive(child.path):
+            if ((low in known or _is_maps_part_filename(low)) and meta_ok is not False) or meta_ok is True and (_is_wotgim_tank_archive(child.path) or is_wotgim_map_archive(child.path)):
                 owned.append(child.name)
             else:
                 other.append(child.name)
@@ -2214,14 +2651,22 @@ def restore_stock(game_dir: str, config: Dict[str, Any], out_dir: str = DEFAULT_
         for spec in get_configured_maps(config):
             _maps_game_entry(game_dir, out_dir, spec, state=state)
         destination = _maps_destination(game_dir)
-        existed = os.path.isfile(destination)
+        mods_dir = os.path.dirname(destination)
+        existed_parts = [p["path"] for p in _recorded_merged_parts(map_entry) if os.path.isfile(p["path"])]
+        if os.path.isdir(mods_dir):
+            for entry in os.listdir(mods_dir):
+                if _is_maps_part_filename(entry):
+                    ep = os.path.join(mods_dir, entry)
+                    if ep not in existed_parts:
+                        existed_parts.append(ep)
         for key, entry in map_entry.get("maps", {}).items():
             if isinstance(entry, dict):
                 map_entry["maps"][key] = {**entry, "desired": False}
-        if existed or map_entry.get("merged_path") or map_entry.get("maps"):
+        if existed_parts or map_entry.get("merged_path") or map_entry.get("merged_parts") or map_entry.get("maps"):
             _deploy_merged_maps(game_dir, out_dir, state, map_entry, label="Map Albedo")
-            if existed and not os.path.exists(destination):
-                removed_mods.append(MAPS_ALBEDO_WOTMOD)
+            for ep in existed_parts:
+                if not os.path.exists(ep):
+                    removed_mods.append(os.path.basename(ep))
     except (OSError, RuntimeError, ValueError) as err:
         errors.append(f"Map removal: {err}")
     client_path = Path(game_dir)

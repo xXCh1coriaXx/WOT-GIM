@@ -97,11 +97,11 @@ class AssessTests(unittest.TestCase):
         self.assertIn("AMD Radeon RX 9070 XT", items["openvino"]["detail"])
         self.assertEqual(pending, ["openvino"])
 
-    def test_nvidia_only_makes_openvino_optional(self):
+    def test_nvidia_only_requires_openvino_for_albedo(self):
         self.mocks["list_gpu_adapters"].return_value = [NVIDIA]
         items, pending = self._items()
-        self.assertEqual(items["openvino"]["state"], "optional")
-        self.assertEqual(pending, [])
+        self.assertEqual(items["openvino"]["state"], "action")
+        self.assertEqual(pending, ["openvino"])
         self.assertNotIn("vcredist", items)
 
     def test_intel_cpu_alone_recommends_openvino(self):
@@ -148,17 +148,22 @@ class MissingModelsTests(unittest.TestCase):
             with mock.patch.object(sa, "DEFAULT_REALESRGAN", esr), mock.patch.object(sa, "OV_MODELS_DIR", ov_dir):
                 cfg = {"am_model": "4x-PBRify_UpscalerSPANV4", "anm_model": "4x-Normal-RG0-DXT5nm"}
                 self.assertEqual(sa.missing_models(cfg, openvino=False),
-                                 {"ncnn": ["4x-Normal-RG0-DXT5nm"], "openvino": ["4x-PBRify_UpscalerSPANV4"],
+                                 {"ncnn": ["4x-Normal-RG0-DXT5nm", "4xLSDIRCompactC3"],
+                                  "openvino": ["4x-PBRify_UpscalerSPANV4"],
                                   "unmanaged": []})
                 self.assertEqual(sa.missing_models(cfg, openvino=True)["openvino"],
-                                 ["4x-PBRify_UpscalerSPANV4", "4x-Normal-RG0-DXT5nm"])
+                                 ["4x-PBRify_UpscalerSPANV4", "4x-Normal-RG0-DXT5nm", "4xLSDIRCompactC3"])
                 os.makedirs(os.path.join(tmp, "realesrgan", "models"))
-                for ext in (".param", ".bin"):
-                    with open(os.path.join(tmp, "realesrgan", "models", "4x-Normal-RG0-DXT5nm" + ext), "wb") as fh:
+                for model_name in ("4x-Normal-RG0-DXT5nm", "4xLSDIRCompactC3"):
+                    for ext in (".param", ".bin"):
+                        with open(os.path.join(tmp, "realesrgan", "models", model_name + ext), "wb") as fh:
+                            fh.write(b"x")
+                os.makedirs(ov_dir)
+                for ext in (".xml", ".bin"):
+                    with open(os.path.join(ov_dir, "4x-PBRify_UpscalerSPANV4" + ext), "wb") as fh:
                         fh.write(b"x")
-                cfg = {"am_model": "my-custom", "anm_model": "4x-Normal-RG0-DXT5nm"}
                 self.assertEqual(sa.missing_models(cfg, openvino=False),
-                                 {"ncnn": [], "openvino": [], "unmanaged": ["my-custom"]})
+                                 {"ncnn": [], "openvino": [], "unmanaged": []})
 
 
 class _FakeResponse(io.BytesIO):

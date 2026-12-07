@@ -34,9 +34,11 @@ from build_mod import (
 )
 from wot_common import build_dds_header, calc_dxt_mip_size, parse_dds_header, write_wotmod_stored
 from wot_discovery import (
+    expand_map_atlas_selection,
     map_albedo_blocker,
     map_scaled_dimensions,
     map_upscale_factor,
+    scale_atlas_processed,
     scaled_dimensions,  # noqa: F401 - re-exported for unified_core/web_gui
     scan_map_albedo,
 )
@@ -48,12 +50,61 @@ MAP_MANIFEST_PREFIX = "WOT G.I.M Map build\n"
 _LEGACY_KARELIA_MANIFEST_PREFIX = "WOT G.I.M Karelia build\n"
 # Bump when build/validation rules change so cached "verified" results are discarded.
 # 2: MIP badges cover only the added levels.
-MAP_RULES_VERSION = 2
+# 3: .atlas_processed coordinate scaling + coupled atlas tiles + _BAM/_AM2/.srt discovery.
+# 4: Non-square MIP badge labels show WxH (e.g. 4Kx2K MIP0).
+MAP_RULES_VERSION = 4
 _MANIFEST_PREFIXES = (MAP_MANIFEST_PREFIX, _LEGACY_KARELIA_MANIFEST_PREFIX)
 
 
 def _resolve_map_model(model: str) -> str:
     return model if model and _has_ai_model(DEFAULT_REALESRGAN, model) else MODEL
+
+
+def index_map_cache_files(cache_dir: Optional[str] = None) -> dict[str, list[str]]:
+    """Index PNGs in DEFAULT_MAP_CACHE_DIR by lowercase filename stem prefix for fast lookup."""
+    root = Path(DEFAULT_MAP_CACHE_DIR if cache_dir is None else cache_dir)
+    if not root.is_dir():
+        return {}
+    by_suffix: dict[str, list[str]] = {}
+    for item in root.iterdir():
+        if item.is_file() and item.suffix.lower() == ".png":
+            by_suffix.setdefault(item.name.lower(), []).append(item.name)
+    return by_suffix
+
+
+def find_map_cache_file(
+    entry: str,
+    width: int,
+    height: int,
+    scale: int,
+    model: str = MODEL,
+    *,
+    atlases=None,
+    cache_files: Optional[dict[str, list[str]]] = None,
+    cache_dir: Optional[str] = None,
+) -> Optional[str]:
+    """Return a cached PNG filename in DEFAULT_MAP_CACHE_DIR matching entry, scale, and model, if present."""
+    try:
+        eff_scale = map_upscale_factor(entry, width, height, scale, atlases=atlases)
+    except ValueError:
+        return None
+    resolved_model = _resolve_map_model(model).lower()
+    stem = Path(entry).stem.lower()
+    files = index_map_cache_files(cache_dir) if cache_files is None else cache_files
+    if not files:
+        return None
+    targets = [(width * eff_scale, height * eff_scale)]
+    if eff_scale == 2 and max(width * 4, height * 4) <= 4096:
+        targets.append((width * 4, height * 4))
+    prefix = f"{stem}_"
+    for tw, th in targets:
+        suffix = f"_{resolved_model}_{tw}x{th}.png"
+        for lower_name, names in files.items():
+            if lower_name.startswith(prefix) and lower_name.endswith(suffix):
+                mid = lower_name[len(prefix):-len(suffix)]
+                if len(mid) == 12:
+                    return names[0]
+    return None
 
 
 def checked_dds(data: bytes) -> dict:
@@ -88,6 +139,7 @@ def upscaled_top(
     cancel_event: Optional[threading.Event] = None,
     max_total_mips: Optional[int] = None,
     pkg_lock: Optional[threading.Lock] = None,
+    eff_scale_override: Optional[int] = None,
 ):
     _check_cancel(cancel_event)
     if pkg_lock is not None:
@@ -96,7 +148,7 @@ def upscaled_top(
     else:
         source = packages[package].read(entry)
     info = checked_dds(source)
-    eff_scale = map_upscale_factor(entry, info["width"], info["height"], scale)
+    eff_scale = eff_scale_override if eff_scale_override is not None else map_upscale_factor(entry, info["width"], info["height"], scale)
     size = (info["width"] * eff_scale, info["height"] * eff_scale)
     extra_mips = eff_scale.bit_length() - 1
     rgba = _extract_pkg_dds_as_rgba(
@@ -277,23 +329,29 @@ def upscaled_companion(
     return source, info, encoded, result
 
 
-def _map_metadata(map_spec: dict, scale: int, sources: dict, mark_badges: bool) -> bytes:
+def _map_metadata(
+    map_spec: dict,
+    scale: int,
+    sources: dict,
+    mark_badges: bool,
+    atlases: Optional[dict] = None,
+) -> bytes:
     root = ET.Element("root")
     ET.SubElement(root, "id").text = f"local.wotgim.map.{map_spec['key']}"
     ET.SubElement(root, "version").text = "1.0.0"
     ET.SubElement(root, "name").text = f"{map_spec['name']} Albedo"
     ET.SubElement(root, "description").text = f"Upscaled {map_spec['name']} albedo textures."
-    payload = json.dumps(
-        {
-            "version": 1,
-            "map_id": map_spec["map_id"],
-            "scale": scale,
-            "sources": sources,
-            "marked": mark_badges,
-            "rules": MAP_RULES_VERSION,
-        },
-        separators=(",", ":"),
-    )
+    manifest = {
+        "version": 1,
+        "map_id": map_spec["map_id"],
+        "scale": scale,
+        "sources": sources,
+        "marked": mark_badges,
+        "rules": MAP_RULES_VERSION,
+    }
+    if atlases:
+        manifest["atlases"] = atlases
+    payload = json.dumps(manifest, separators=(",", ":"))
     root.append(ET.Comment(MAP_MANIFEST_PREFIX + payload.replace("--", r"\u002d\u002d")))
     return ET.tostring(root, encoding="utf-8") + b"\n"
 
@@ -362,6 +420,11 @@ def validate_map_build(game_dir, map_spec: dict, archive_path, *, verify_members
                 return packages[package].read(record["entry"])
 
             marked = manifest.get("marked") is True
+            manifest_atlases = manifest.get("atlases") or {}
+            catalog_atlases: dict[str, dict] = {}
+            for rec in catalog.values():
+                for atlas in rec.get("atlases") or ():
+                    catalog_atlases.setdefault(atlas["entry"], atlas)
             problems = []
             for entry, saved in manifest["sources"].items():
                 asset = catalog.get(entry)
@@ -375,7 +438,13 @@ def validate_map_build(game_dir, map_spec: dict, archive_path, *, verify_members
 
                 high = read_source(asset)
                 high_info = checked_dds(high)
-                eff_scale = map_upscale_factor(entry, high_info["width"], high_info["height"], scale)
+                eff_scale = map_upscale_factor(
+                    entry, high_info["width"], high_info["height"], scale, atlases=asset.get("atlases"),
+                )
+                for a in asset.get("atlases") or ():
+                    saved_a = manifest_atlases.get(a["entry"])
+                    if isinstance(saved_a, dict) and isinstance(saved_a.get("factor"), int):
+                        eff_scale = min(eff_scale, saved_a["factor"])
                 dimensions = (high_info["width"] * eff_scale, high_info["height"] * eff_scale)
                 extra_mips = eff_scale.bit_length() - 1
                 fourcc = high_info["fourcc"]
@@ -419,6 +488,20 @@ def validate_map_build(game_dir, map_spec: dict, archive_path, *, verify_members
                         archive, low_entry, (dimensions[0] // 2, dimensions[1] // 2),
                         low_info["mips"] + extra_mips, fourcc, expected_tail,
                     )
+            for atlas_entry, saved_atlas in manifest_atlases.items():
+                atlas_rec = catalog_atlases.get(atlas_entry)
+                if atlas_rec is None:
+                    problems.append(f"{atlas_entry}: missing from client")
+                    continue
+                atlas_raw = read_source(atlas_rec)
+                if not isinstance(saved_atlas, dict) or sha256(atlas_raw).hexdigest() != saved_atlas.get("sha256"):
+                    problems.append(f"{atlas_entry}: source content or layout changed")
+                    continue
+                members.add(f"res/{atlas_entry}")
+                if verify_members:
+                    expected_atlas = scale_atlas_processed(atlas_raw, saved_atlas["factor"])
+                    if archive.read(f"res/{atlas_entry}") != expected_atlas:
+                        raise ValueError(f"Invalid built texture atlas: {atlas_entry}")
             if problems:
                 return False, "; ".join(problems)
             files = archive.infolist()
@@ -454,12 +537,42 @@ def build_map_selection(
         blocker = map_albedo_blocker(asset, map_id)
         if blocker:
             raise ValueError(f"{asset['entry']}: {blocker}")
-        map_scaled_dimensions(asset["entry"], asset["width"], asset["height"], scale)
+        map_scaled_dimensions(asset["entry"], asset["width"], asset["height"], scale, atlases=asset.get("atlases"))
+
+    # Ensure any selected atlas tile brings all unblocked sibling tiles in its atlas(es).
+    asset_map = {a["entry"]: a for a in assets}
+    missing_siblings = any(
+        sib not in asset_map
+        for a in assets
+        for atlas in (a.get("atlases") or ())
+        for sib in (atlas.get("tiles") or ())
+    )
+    if missing_siblings:
+        catalog = scan_map_albedo(game_dir, map_id)
+        expanded = expand_map_atlas_selection(catalog, set(asset_map), map_id)
+        assets = [catalog[e] for e in sorted(expanded) if e in catalog]
+        asset_map = {a["entry"]: a for a in assets}
+
+    active_atlases: dict[str, dict] = {}
+    for a in assets:
+        for atlas in a.get("atlases") or ():
+            active_atlases.setdefault(atlas["entry"], atlas)
+    atlas_factors: dict[str, int] = {}
+    for atlas_entry, atlas in active_atlases.items():
+        factors = []
+        for tile_entry in atlas.get("tiles") or ():
+            rec = asset_map.get(tile_entry)
+            if rec is None:
+                raise ValueError(f"Atlas {atlas_entry} is missing sibling tile {tile_entry}")
+            factors.append(map_upscale_factor(tile_entry, rec["width"], rec["height"], scale, atlases=rec.get("atlases")))
+        atlas_factors[atlas_entry] = min(factors) if factors else scale
+
     output = Path(output_path)
     output.parent.mkdir(parents=True, exist_ok=True)
     workers = cpu_workers if cpu_workers > 0 else hw_compute.detect_cpu_topology()["recommended_workers"]
     workers = max(1, min(workers, len(assets)))
     sources = {}
+    atlases_manifest = {}
 
     def entries(work_dir):
         with ExitStack() as stack:
@@ -480,7 +593,9 @@ def build_map_selection(
                 hw_compute.pin_current_thread_ecores(e_cores_only)
                 _check_cancel(cancel_event)
                 package, entry = asset["package"], asset["entry"]
-                eff_scale = map_upscale_factor(entry, asset["width"], asset["height"], scale)
+                eff_scale = map_upscale_factor(entry, asset["width"], asset["height"], scale, atlases=asset.get("atlases"))
+                for a in asset.get("atlases") or ():
+                    eff_scale = min(eff_scale, atlas_factors[a["entry"]])
                 extra_mips = eff_scale.bit_length() - 1
                 source_hashes = {}
                 with pkg_lock:
@@ -501,6 +616,7 @@ def build_map_selection(
                     False, compute_mode, scale, mark_badges=mark_badges,
                     e_cores_only=e_cores_only, model=model, cancel_event=cancel_event,
                     max_total_mips=max_total_mips, pkg_lock=pkg_lock,
+                    eff_scale_override=eff_scale,
                 )
                 source_hashes[entry] = sha256(original).hexdigest()
                 count = top["mips"]
@@ -576,7 +692,14 @@ def build_map_selection(
                     for _, _, pending in in_flight:
                         pending.cancel()
                     raise
-        yield "meta.xml", _map_metadata(map_spec, scale, sources, mark_badges)
+            for atlas_entry in sorted(active_atlases):
+                atlas = active_atlases[atlas_entry]
+                with pkg_lock:
+                    atlas_raw = get_archive(atlas["package"]).read(atlas_entry)
+                factor = atlas_factors[atlas_entry]
+                atlases_manifest[atlas_entry] = {"sha256": sha256(atlas_raw).hexdigest(), "factor": factor}
+                yield f"res/{atlas_entry}", scale_atlas_processed(atlas_raw, factor)
+        yield "meta.xml", _map_metadata(map_spec, scale, sources, mark_badges, atlases=atlases_manifest)
 
     with TemporaryDirectory(dir=output.parent) as work:
         staged = Path(work) / map_spec["wotmod"]

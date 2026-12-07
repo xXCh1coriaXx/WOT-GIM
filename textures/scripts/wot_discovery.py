@@ -15,6 +15,7 @@ import struct
 import xml.etree.ElementTree as ET
 import zipfile
 from collections import OrderedDict
+from contextlib import ExitStack
 from pathlib import Path
 from dataclasses import asdict, dataclass, replace
 from functools import lru_cache
@@ -42,6 +43,17 @@ except ImportError:
 _VEHICLE_DIR_RE = re.compile(r"^[A-Z][A-Za-z]*\d+_")
 _LEVEL_PKG_RE = re.compile(r"vehicles_level_(\d+)_hd", re.IGNORECASE)
 _CATALOG_CACHE: Dict[Tuple[str, str], List[Dict[str, Any]]] = {}
+
+DEFAULT_AM_MODEL = "4x-PBRify_UpscalerSPANV4"
+DEFAULT_ANM_MODEL = "4x-Normal-RG0-DXT5nm"
+DEFAULT_MASK_MODEL = "4xLSDIRCompactC3"
+TANK_MAX_DIM = 4096
+DEFAULT_SCALES: Dict[str, int] = {
+    "tank_am_scale": 4,
+    "tank_anm_scale": 2,
+    "camo_scale": 4,
+    "map_scale": 4,
+}
 _DISCOVERY_CACHE_LOCK = threading.Lock()
 _DISCOVERY_CACHE_FILE = os.path.join(_DATA_OUT_DIR, ".discovery_cache.json")
 _DISCOVERY_DISK_LOADED = False
@@ -212,13 +224,13 @@ def is_excluded_tank_texture(rel_path: str) -> bool:
     return any(tok in low for tok in _EXCLUDED_TANK_TEX_TOKENS)
 
 
-def compute_smart_4k_target(rel_base: str, vw: int, vh: int) -> Tuple[int, int]:
-    """Compute target (tw, th) dimensions for a texture given its relative path and source size."""
-    if max(vw, vh) <= 512:
-        return (min(vw * 4, 2048), min(vh * 4, 2048))
-    if "turret" in rel_base.lower() and vw == 1024 and vh == 1024:
-        return (4096, 4096)
-    return (min(vw * 2, 4096), min(vh * 2, 4096))
+def compute_tank_target(vw: int, vh: int, scale: int) -> Optional[Tuple[int, int]]:
+    """Compute target (tw, th) dimensions for a tank texture given its scale (1=stock/skip, 2, or 4)."""
+    if scale == 1:
+        return None
+    if scale not in (2, 4):
+        raise ValueError(f"Unsupported tank scale: {scale!r}")
+    return (min(vw * scale, TANK_MAX_DIM), min(vh * scale, TANK_MAX_DIM))
 
 
 def _mounted_hd_vehicle_pkgs(game_dir: str) -> List[str]:
@@ -368,9 +380,8 @@ def _resolve_tank_textures_cached(
                         hdr = wot_common.parse_dds_header(f.read(128))
 
                     vw, vh, fourcc = hdr["width"], hdr["height"], hdr["fourcc"]
-                    tw, th = compute_smart_4k_target(rel_base, vw, vh)
                     seen_rel.add(rel_base)
-                    results.append((rel_base, pkg_name, vw, vh, tw, th, fourcc, tex_type))
+                    results.append((rel_base, pkg_name, vw, vh, vw, vh, fourcc, tex_type))
         except (zipfile.BadZipFile, OSError, ValueError):
             continue
 
@@ -390,6 +401,9 @@ def resolve_tank_textures(
     vehicle_dir: str,
     include_chassis: bool = False,
     include_skins_chassis: Sequence[str] = (),
+    am_scale: int = 4,
+    anm_scale: int = 2,
+    include_skipped: bool = False,
 ) -> List[Tuple[str, str, int, int, int, int, str, str]]:
     """Resolve all _AM_hd.dds and _ANM_hd.dds textures for a vehicle across mounted HD pkgs."""
     hd_pkgs = _mounted_hd_vehicle_pkgs(game_dir)
@@ -397,16 +411,24 @@ def resolve_tank_textures(
         return []
     norm_game_dir = os.path.normcase(os.path.abspath(game_dir))
     hd_stamps = _package_stamps(sorted(hd_pkgs))
-    return list(
-        _resolve_tank_textures_cached(
-            norm_game_dir,
-            hd_stamps,
-            nation,
-            vehicle_dir,
-            bool(include_chassis),
-            tuple(include_skins_chassis or ()),
-        )
+    raw = _resolve_tank_textures_cached(
+        norm_game_dir,
+        hd_stamps,
+        nation,
+        vehicle_dir,
+        bool(include_chassis),
+        tuple(include_skins_chassis or ()),
     )
+    resolved: List[Tuple[str, str, int, int, int, int, str, str]] = []
+    for rel_base, pkg_name, vw, vh, _cw, _ch, fourcc, tex_type in raw:
+        scale = anm_scale if tex_type == "ANM" else am_scale
+        target = compute_tank_target(vw, vh, scale)
+        if target is None:
+            if include_skipped:
+                resolved.append((rel_base, pkg_name, vw, vh, vw, vh, fourcc, tex_type))
+            continue
+        resolved.append((rel_base, pkg_name, vw, vh, target[0], target[1], fourcc, tex_type))
+    return resolved
 
 
 _CAMO_PRESETS = {spec[0]: spec for spec in wot_common.CAMO_SPECS}
@@ -638,11 +660,139 @@ _MAP_DISPLAY_NAMES: Dict[str, str] = {
 }
 DECAL_PREFIX = "maps/decals_pbs/"
 DECAL_ATLAS_MAX = 1024
+ATLAS_MAX_DIM = 8192
 DECAL_COMPANION_KINDS = ("nm", "gmm")
 _DECAL_COMPANION_SUFFIXES = tuple(f"_{kind}.dds" for kind in DECAL_COMPANION_KINDS)
-_MAP_ALBEDO = re.compile(rb"(?:maps|content|vegetation|spaces)/[a-z0-9_./-]+_AM(?:_hd)?\.dds", re.IGNORECASE)
+_MAP_ALBEDO_STEM_SUFFIXES = ("_am", "_am2", "_bam")
+_MAP_ALBEDO_SUFFIXES = tuple(f"{stem}{hd}.dds" for stem in _MAP_ALBEDO_STEM_SUFFIXES for hd in ("", "_hd"))
+_MAP_ALBEDO = re.compile(rb"(?:maps|content|vegetation|spaces)/[a-z0-9_./-]+_(?:AM|AM2|BAM)(?:_hd)?\.dds", re.IGNORECASE)
 # Same pattern for pre-lowercased data: case-sensitive matching is ~8x faster than IGNORECASE.
-_MAP_ALBEDO_LOWER = re.compile(rb"(?:maps|content|vegetation|spaces)/[a-z0-9_./-]+_am(?:_hd)?\.dds")
+_MAP_ALBEDO_LOWER = re.compile(rb"(?:maps|content|vegetation|spaces)/[a-z0-9_./-]+_(?:am|am2|bam)(?:_hd)?\.dds")
+_MAP_TEX_EXT_LOWER = re.compile(rb"(?:maps|content|vegetation|spaces)/[a-z0-9_./-]+\.(?:dds|png|tga)")
+_SRT_TEX_LOWER = re.compile(rb"[a-z0-9_./-]+\.(?:dds|png|tga)")
+_ATLAS_REF_LOWER = re.compile(rb"(?:maps|content|vegetation|spaces)/[a-z0-9_./-]+\.atlas(?:_processed)?")
+_MODEL_REF_LOWER = re.compile(rb"(?:maps|content|vegetation|spaces|objects)/[a-z0-9_./-]+\.model")
+_VISUAL_REF_LOWER = re.compile(rb"(?:maps|content|vegetation|spaces|objects)/[a-z0-9_./-]+(?:\.visual_processed)?")
+_PREFAB_REF_LOWER = re.compile(rb"(?:maps|content|vegetation|spaces|objects)/[a-z0-9_./-]+\.prefab")
+_SRT_REF_LOWER = re.compile(rb"(?:maps|content|vegetation|spaces)/[a-z0-9_./-]+\.srt")
+_ROCK_KEYWORDS = ("rock", "cliff", "stone", "mountain", "quarry", "granite", "limestone", "boulder", "crag")
+
+
+def _is_map_albedo_stem(stem_lower: str) -> bool:
+    return stem_lower.endswith(_MAP_ALBEDO_STEM_SUFFIXES)
+
+
+def _strip_tex_ext(path_lower: str) -> str:
+    for ext in (".dds", ".png", ".tga"):
+        if path_lower.endswith(ext):
+            path_lower = path_lower[:-len(ext)]
+            break
+    return path_lower.removesuffix("_hd")
+
+
+def parse_bwst_strings(data: bytes) -> List[str]:
+    """Extract the BWST string table from a compiled BigWorld space.bin (BWTB) buffer."""
+    if len(data) < 24 or data[:4] != b"BWTB":
+        return []
+    _magic, _ver, _hdr_end, _, section_count = struct.unpack_from("<4sIQII", data, 0)
+    if section_count <= 0 or 24 + section_count * 24 > len(data):
+        return []
+    for i in range(section_count):
+        tag, _sver, off, sz = struct.unpack_from("<4sIQQ", data, 24 + i * 24)
+        if tag != b"BWST":
+            continue
+        if sz < 12 or off + sz > len(data):
+            return []
+        bwst = data[off:off + sz]
+        entry_sz, count = struct.unpack_from("<II", bwst, 0)
+        if entry_sz < 12 or count == 0:
+            return []
+        blob_off = 8 + count * entry_sz
+        if blob_off + 4 > len(bwst):
+            return []
+        blob_len = struct.unpack_from("<I", bwst, blob_off)[0]
+        blob_start = blob_off + 4
+        if blob_start + blob_len > len(bwst):
+            return []
+        blob = bwst[blob_start:blob_start + blob_len]
+        out: List[str] = []
+        for j in range(count):
+            _h, soff, slen = struct.unpack_from("<III", bwst, 8 + j * entry_sz)
+            if soff + slen <= len(blob):
+                out.append(blob[soff:soff + slen].decode("utf-8", "ignore"))
+        return out
+    return []
+
+
+def parse_atlas_processed(data: bytes) -> Optional[Dict[str, Any]]:
+    """Parse a compiled .atlas_processed binary header and tile slot table."""
+    if len(data) < 33:
+        return None
+    ver, width, height, atlas_type = struct.unpack_from("<4I", data, 0)
+    if ver != 1 or width == 0 or height == 0:
+        return None
+    pos = 16
+    slots: List[Dict[str, Any]] = []
+    while pos + 16 < len(data):
+        x0, x1, y0, y1 = struct.unpack_from("<4I", data, pos)
+        pos += 16
+        nul = data.find(b"\x00", pos)
+        if nul == -1 or x1 <= x0 or y1 <= y0 or x1 > width or y1 > height:
+            return None
+        path = data[pos:nul].decode("ascii", "ignore")
+        if not path:
+            return None
+        slots.append({"x0": x0, "x1": x1, "y0": y0, "y1": y1, "path": path})
+        pos = nul + 1
+    if pos != len(data) or not slots:
+        return None
+    return {"version": ver, "width": width, "height": height, "atlas_type": atlas_type, "slots": slots}
+
+
+def scale_atlas_processed(data: bytes, factor: int) -> bytes:
+    """Return a copy of a .atlas_processed buffer with dimensions and slot coordinates scaled."""
+    if type(factor) is not int or factor not in (1, 2, 4):
+        raise ValueError(f"Atlas scale factor must be 1, 2, or 4 (got {factor!r})")
+    parsed = parse_atlas_processed(data)
+    if parsed is None:
+        raise ValueError("Invalid .atlas_processed binary layout")
+    if factor == 1:
+        return data
+    chunks = [struct.pack("<4I", parsed["version"], parsed["width"] * factor, parsed["height"] * factor, parsed["atlas_type"])]
+    for slot in parsed["slots"]:
+        chunks.append(struct.pack(
+            "<4I",
+            slot["x0"] * factor, slot["x1"] * factor,
+            slot["y0"] * factor, slot["y1"] * factor,
+        ))
+        chunks.append(slot["path"].encode("ascii") + b"\x00")
+    return b"".join(chunks)
+
+
+def classify_map_texture(entry: str, record: Dict[str, Any]) -> Tuple[str, str]:
+    """Return (category_id, category_label) for a map albedo texture."""
+    entry_cf = entry.casefold()
+    if entry_cf.startswith(DECAL_PREFIX):
+        return "decals", "Ground Decals"
+    if entry_cf.startswith("vegetation/"):
+        return "vegetation", "Trees & Vegetation"
+    atlases = record.get("atlases") or ()
+    if entry_cf.startswith(("content/environment/", "content/outland/")):
+        if any(("environment/" in a["entry"].casefold() or "outland/" in a["entry"].casefold()) for a in atlases):
+            return "rocks_cliffs", "Rocks & Cliffs"
+        if any(kw in entry_cf for kw in _ROCK_KEYWORDS):
+            return "rocks_cliffs", "Rocks & Cliffs"
+    if entry_cf.startswith((
+        "content/buildings/",
+        "content/militaryenvironment/",
+        "content/millitaryinstallations/",
+        "content/gatesandfences/",
+        "content/railway/",
+    )):
+        return "buildings", "Buildings & Structures"
+    if entry_cf.startswith(("content/environment/", "content/decor/", "content/outland/", "content/")):
+        return "environment", "Props & Environment"
+    return "other", "Terrain & Other"
 
 
 def make_map_spec(map_id: str, name: Optional[str] = None, key: Optional[str] = None) -> Dict[str, Any]:
@@ -707,8 +857,24 @@ def _package_texture_entries(path: str, _size: int, _mtime_ns: int) -> tuple[tup
     out = []
     for entry in names:
         lower = entry.lower()
-        if (lower.endswith(("_am.dds", "_am_hd.dds"))
+        if (lower.endswith(_MAP_ALBEDO_SUFFIXES)
                 or (lower.startswith(DECAL_PREFIX) and lower.endswith(_DECAL_COMPANION_SUFFIXES))):
+            out.append((entry, lower))
+    return tuple(out)
+
+
+@lru_cache(maxsize=512)
+def _package_asset_entries(path: str, _size: int, _mtime_ns: int) -> tuple[tuple[str, str], ...]:
+    """(entry, lowercase) pairs of intermediate scene assets (.atlas_processed, .srt, .model, .visual_processed, .prefab)."""
+    try:
+        with zipfile.ZipFile(path) as archive:
+            names = archive.namelist()
+    except (OSError, zipfile.BadZipFile):
+        return ()
+    out = []
+    for entry in names:
+        lower = entry.lower()
+        if lower.endswith((".atlas_processed", ".srt", ".model", ".visual_processed", ".prefab")):
             out.append((entry, lower))
     return tuple(out)
 
@@ -716,7 +882,7 @@ def _package_texture_entries(path: str, _size: int, _mtime_ns: int) -> tuple[tup
 @lru_cache(maxsize=8)
 def _scan_map_albedo(map_id: str, packages: tuple[tuple[str, int, int], ...]) -> Dict[str, Dict[str, Any]]:
     use_disk = bool(packages) and not _is_temp_dir_path(packages[0][0])
-    disk_key = _discovery_key_hash(["map-scan-v1", map_id, packages]) if use_disk else ""
+    disk_key = _discovery_key_hash(["map-scan-v2", map_id, packages]) if use_disk else ""
     if use_disk:
         with _DISCOVERY_CACHE_LOCK:
             _load_discovery_disk_locked()
@@ -734,32 +900,211 @@ def _scan_map_albedo(map_id: str, packages: tuple[tuple[str, int, int], ...]) ->
 
 def _scan_map_albedo_uncached(map_id: str, packages: tuple[tuple[str, int, int], ...]) -> Dict[str, Dict[str, Any]]:
     map_packages = {f"{map_id}.pkg", f"{map_id}_hd.pkg"}
-    refs = set()
-    located = {}
+    refs: set[str] = set()
+    ref_sources: Dict[str, str] = {}
+
+    def _add_ref(key: str, kind: str) -> None:
+        refs.add(key)
+        if key not in ref_sources or kind in ("atlas", "vegetation"):
+            ref_sources[key] = kind
+
+    # Build VFS index for intermediate scene assets (preferring map-local packages).
+    asset_vfs: Dict[str, Tuple[str, str]] = {}
+    for path, size, mtime_ns in packages:
+        local = Path(path).name in map_packages
+        for entry, lower in _package_asset_entries(path, size, mtime_ns):
+            if lower not in asset_vfs or local:
+                asset_vfs[lower] = (path, entry)
+
+    atlas_seeds: set[str] = set()
+    srt_seeds: set[str] = set()
+    model_seeds: set[str] = set()
+    prefab_seeds: set[str] = set()
+    visual_seeds: set[str] = set()
     space_root = f"spaces/{map_id}/"
-    for path, _, _ in packages:
-        if Path(path).name not in map_packages:
-            continue
-        try:
-            with zipfile.ZipFile(path) as archive:
-                for entry in archive.namelist():
-                    if ((entry.startswith(space_root) and entry.endswith(("/space.bin", ".cdata_processed")))
-                            or entry.endswith(".visual_processed")):
-                        refs.update(match.decode("ascii").removesuffix("_hd.dds").removesuffix(".dds")
-                                    for match in _MAP_ALBEDO_LOWER.findall(archive.read(entry).lower()))
-                    if _MAP_ALBEDO.fullmatch(entry.encode("utf-8")):
-                        refs.add(entry.lower().removesuffix("_hd.dds").removesuffix(".dds"))
-        except (OSError, zipfile.BadZipFile):
-            continue
+
+    def _collect_refs_from_bytes(raw_lower: bytes, kind: str = "direct") -> None:
+        norm = raw_lower.replace(b"\\", b"/")
+        for match in _MAP_ALBEDO_LOWER.findall(norm):
+            _add_ref(_strip_tex_ext(match.decode("ascii")), kind)
+        for match in _ATLAS_REF_LOWER.findall(norm):
+            atlas_seeds.add(match.decode("ascii"))
+        for match in _SRT_REF_LOWER.findall(norm):
+            srt_seeds.add(match.decode("ascii"))
+        for match in _MODEL_REF_LOWER.findall(norm):
+            model_seeds.add(match.decode("ascii"))
+        for match in _PREFAB_REF_LOWER.findall(norm):
+            prefab_seeds.add(match.decode("ascii"))
+
+    with ExitStack() as stack:
+        opened_zips: Dict[str, zipfile.ZipFile] = {}
+
+        def _get_zip(pkg_path: str) -> Optional[zipfile.ZipFile]:
+            zf = opened_zips.get(pkg_path)
+            if zf is None:
+                try:
+                    zf = stack.enter_context(zipfile.ZipFile(pkg_path))
+                except (OSError, zipfile.BadZipFile):
+                    return None
+                opened_zips[pkg_path] = zf
+            return zf
+
+        def _read_asset(lower_path: str) -> Optional[bytes]:
+            hit = asset_vfs.get(lower_path)
+            if not hit:
+                return None
+            zf = _get_zip(hit[0])
+            if zf is None:
+                return None
+            try:
+                return zf.read(hit[1])
+            except (OSError, KeyError, zipfile.BadZipFile):
+                return None
+
+        # 1. Seed from map-local packages (space.bin, cdata_processed, local visuals, direct DDS).
+        for path, _, _ in packages:
+            if Path(path).name not in map_packages:
+                continue
+            archive = _get_zip(path)
+            if archive is None:
+                continue
+            for entry in archive.namelist():
+                entry_low = entry.lower()
+                if entry.startswith(space_root) and entry.endswith("/space.bin"):
+                    try:
+                        raw = archive.read(entry)
+                    except (OSError, KeyError, zipfile.BadZipFile):
+                        continue
+                    for s in parse_bwst_strings(raw):
+                        sl = s.lower().replace("\\", "/")
+                        if sl.endswith((".dds", ".png", ".tga")):
+                            stem = _strip_tex_ext(sl)
+                            if _is_map_albedo_stem(stem) and sl.startswith(("maps/", "content/", "vegetation/", "spaces/")):
+                                _add_ref(stem, "secondary" if stem.endswith(("_bam", "_am2")) else "direct")
+                        elif sl.endswith((".atlas", ".atlas_processed")):
+                            atlas_seeds.add(sl)
+                        elif sl.endswith(".srt"):
+                            srt_seeds.add(sl)
+                        elif sl.endswith(".model"):
+                            model_seeds.add(sl)
+                        elif sl.endswith(".prefab"):
+                            prefab_seeds.add(sl)
+                        elif sl.endswith(".visual_processed"):
+                            visual_seeds.add(sl)
+                        elif sl.endswith(".visual"):
+                            visual_seeds.add(sl + "_processed")
+                    _collect_refs_from_bytes(raw.lower())
+                elif (entry.startswith(space_root) and entry.endswith(".cdata_processed")) or entry_low.endswith(".visual_processed"):
+                    try:
+                        raw = archive.read(entry)
+                    except (OSError, KeyError, zipfile.BadZipFile):
+                        continue
+                    _collect_refs_from_bytes(raw.lower())
+                if _MAP_ALBEDO.fullmatch(entry.encode("utf-8")):
+                    stem = _strip_tex_ext(entry_low)
+                    _add_ref(stem, "secondary" if stem.endswith(("_bam", "_am2")) else "direct")
+
+        # 2. Traverse prefabs -> models / visuals / atlases / srts / textures.
+        for pf in sorted(prefab_seeds):
+            raw = _read_asset(pf)
+            if raw:
+                _collect_refs_from_bytes(raw.lower())
+
+        # 3. Traverse models -> .visual_processed (across shared_content* and map pkgs).
+        checked_visuals: set[str] = set()
+        for mp in sorted(model_seeds):
+            visual_seeds.add(mp[:-6] + ".visual_processed")
+            raw_model = _read_asset(mp)
+            if raw_model:
+                for m in _VISUAL_REF_LOWER.findall(raw_model.lower().replace(b"\\", b"/")):
+                    s = m.decode("ascii")
+                    vp = s if s.endswith(".visual_processed") else f"{s}.visual_processed"
+                    if vp in asset_vfs:
+                        visual_seeds.add(vp)
+
+        for vp in sorted(visual_seeds):
+            if vp in checked_visuals:
+                continue
+            checked_visuals.add(vp)
+            raw_vis = _read_asset(vp)
+            if not raw_vis:
+                continue
+            low_vis = raw_vis.lower().replace(b"\\", b"/")
+            for match in _MAP_TEX_EXT_LOWER.findall(low_vis):
+                stem = _strip_tex_ext(match.decode("ascii"))
+                if _is_map_albedo_stem(stem):
+                    _add_ref(stem, "secondary" if stem.endswith(("_bam", "_am2")) else "direct")
+            for match in _ATLAS_REF_LOWER.findall(low_vis):
+                atlas_seeds.add(match.decode("ascii"))
+
+        # 4. Traverse SpeedTree .srt files -> vegetation/*_AM.dds.
+        for sr in sorted(srt_seeds):
+            raw_srt = _read_asset(sr)
+            if not raw_srt:
+                continue
+            sdir = os.path.dirname(sr)
+            low_srt = raw_srt.lower().replace(b"\\", b"/")
+            for match in _SRT_TEX_LOWER.findall(low_srt):
+                stem = _strip_tex_ext(match.decode("ascii"))
+                if not _is_map_albedo_stem(stem):
+                    continue
+                if sdir and "/" not in stem:
+                    _add_ref(f"{sdir}/{stem}", "vegetation")
+                elif sdir and not stem.startswith(("maps/", "content/", "vegetation/", "spaces/")):
+                    _add_ref(f"{sdir}/{stem}", "vegetation")
+                else:
+                    _add_ref(stem, "vegetation")
+
+        # 5. Traverse .atlas_processed -> coupled rock/cliff/building atlas tiles.
+        parsed_atlases: List[Dict[str, Any]] = []
+        seen_atlas_entries: set[str] = set()
+        for a in sorted(atlas_seeds):
+            cand = a if a.endswith(".atlas_processed") else f"{a}_processed"
+            hit = asset_vfs.get(cand)
+            if not hit or hit[1] in seen_atlas_entries:
+                continue
+            raw_atlas = _read_asset(cand)
+            if not raw_atlas:
+                continue
+            parsed = parse_atlas_processed(raw_atlas)
+            if parsed is None:
+                continue
+            slot_keys: List[str] = []
+            slot_dims: set[Tuple[int, int]] = set()
+            valid_albedo_atlas = True
+            for slot in parsed["slots"]:
+                base = _strip_tex_ext(slot["path"].lower().replace("\\", "/"))
+                if not _is_map_albedo_stem(base):
+                    valid_albedo_atlas = False
+                    break
+                slot_keys.append(base)
+                slot_dims.add((slot["x1"] - slot["x0"], slot["y1"] - slot["y0"]))
+            if not valid_albedo_atlas or not slot_keys:
+                continue
+            seen_atlas_entries.add(hit[1])
+            for k in slot_keys:
+                _add_ref(k, "atlas")
+            slot0 = parsed["slots"][0]
+            parsed_atlases.append({
+                "entry": hit[1],
+                "package": hit[0],
+                "width": parsed["width"],
+                "height": parsed["height"],
+                "slot_w": slot0["x1"] - slot0["x0"] if len(slot_dims) == 1 else 0,
+                "slot_h": slot0["y1"] - slot0["y0"] if len(slot_dims) == 1 else 0,
+                "slot_keys": slot_keys,
+            })
 
     if not refs:
         return {}
+
+    located: Dict[str, Dict[bool, Dict[str, Any]]] = {}
     companions: Dict[tuple[str, str], Dict[str, Any]] = {}
     for path, size, mtime_ns in packages:
         local = Path(path).name in map_packages
         candidates = [
             (entry, lower) for entry, lower in _package_texture_entries(path, size, mtime_ns)
-            if lower.removesuffix("_hd.dds").removesuffix(".dds") in refs
+            if _strip_tex_ext(lower) in refs
             or (lower.startswith(DECAL_PREFIX) and lower.rsplit("_", 1)[0] + "_am" in refs)
         ]
         if not candidates:
@@ -784,9 +1129,9 @@ def _scan_map_albedo_uncached(map_id: str, packages: tuple[tuple[str, int, int],
                             "width": dims[0], "height": dims[1], "format": dims[2], "mips": dims[3],
                         }
                         continue
-                    if not lower.endswith(("_am.dds", "_am_hd.dds")):
+                    if not lower.endswith(_MAP_ALBEDO_SUFFIXES):
                         continue
-                    key = lower.removesuffix("_hd.dds").removesuffix(".dds")
+                    key = _strip_tex_ext(lower)
                     if key not in refs:
                         continue
                     lod = lower.endswith("_hd.dds")
@@ -805,15 +1150,50 @@ def _scan_map_albedo_uncached(map_id: str, packages: tuple[tuple[str, int, int],
                     }
         except (OSError, zipfile.BadZipFile):
             continue
-    result = {}
+
+    tile_atlases: Dict[str, List[Dict[str, Any]]] = {}
+    for atlas in parsed_atlases:
+        tile_entries: List[str] = []
+        all_resolved = True
+        for k in atlas["slot_keys"]:
+            variants = located.get(k)
+            rec = (variants.get(True) or variants.get(False)) if variants else None
+            if rec is None:
+                all_resolved = False
+                break
+            tile_entries.append(rec["entry"])
+        if not all_resolved:
+            continue
+        summary = {
+            "entry": atlas["entry"],
+            "package": atlas["package"],
+            "width": atlas["width"],
+            "height": atlas["height"],
+            "slot_w": atlas["slot_w"],
+            "slot_h": atlas["slot_h"],
+            "tiles": sorted(set(tile_entries)),
+        }
+        for te in summary["tiles"]:
+            tile_atlases.setdefault(te, []).append(summary)
+
+    result: Dict[str, Dict[str, Any]] = {}
     for key, variants in located.items():
         high, low = variants.get(True), variants.get(False)
         record = high or low
         if record:
-            result[record["entry"]] = {
-                **record, "split": high is not None, "low": low if high else None,
+            entry = record["entry"]
+            enriched = {
+                **record,
+                "split": high is not None,
+                "low": low if high else None,
                 "companions": _decal_companion_list(companions, key),
+                "atlases": tile_atlases.get(entry, []),
+                "source_kind": ref_sources.get(key, "direct"),
             }
+            cat_id, cat_label = classify_map_texture(entry, enriched)
+            enriched["category"] = cat_id
+            enriched["category_label"] = cat_label
+            result[entry] = enriched
     return result
 
 
@@ -824,23 +1204,54 @@ def _decal_companion_list(companions: Dict[tuple[str, str], Dict[str, Any]], am_
     return [companions[(base, kind)] for kind in DECAL_COMPANION_KINDS if (base, kind) in companions]
 
 
-def scan_map_albedo(game_dir: str, map_id: str) -> Dict[str, Dict[str, Any]]:
-    return _scan_map_albedo(map_id, _package_stamps(detect_client_paths(game_dir)["packages"]))
+def scan_map_albedo(game_dir: str, map_id: str, *, force: bool = False) -> Dict[str, Dict[str, Any]]:
+    stamps = _package_stamps(detect_client_paths(game_dir)["packages"])
+    if force:
+        _scan_map_albedo.cache_clear()
+        use_disk = bool(stamps) and not _is_temp_dir_path(stamps[0][0])
+        if use_disk:
+            disk_key = _discovery_key_hash(["map-scan-v2", map_id, stamps])
+            with _DISCOVERY_CACHE_LOCK:
+                _load_discovery_disk_locked()
+                _DISCOVERY_DISK_DATA["maps"].pop(disk_key, None)
+                _save_discovery_disk_locked()
+    return _scan_map_albedo(map_id, stamps)
 
 
-def map_upscale_factor(entry: str, width: int, height: int, scale: int) -> int:
-    """Upscale factor for a map texture; decals are capped at the client's 1024 px atlas limit."""
-    if not entry.casefold().startswith(DECAL_PREFIX):
+def map_upscale_factor(
+    entry: str,
+    width: int,
+    height: int,
+    scale: int,
+    *,
+    atlases: Optional[List[Dict[str, Any]]] = None,
+) -> int:
+    """Upscale factor for a map texture; decals cap at 1024 px and atlases cap at 8192 px."""
+    if entry.casefold().startswith(DECAL_PREFIX):
+        edge = max(width, height)
+        for factor in ((4, 2) if scale == 4 else (2,)):
+            if edge * factor <= DECAL_ATLAS_MAX:
+                return factor
+        raise ValueError(f"Decal atlas caps decals at {DECAL_ATLAS_MAX} px")
+    if not atlases:
         return effective_upscale_factor(width, height, scale)
     edge = max(width, height)
+    atlas_edge = max(max(a["width"], a["height"]) for a in atlases)
     for factor in ((4, 2) if scale == 4 else (2,)):
-        if edge * factor <= DECAL_ATLAS_MAX:
+        if edge * factor <= 4096 and atlas_edge * factor <= ATLAS_MAX_DIM:
             return factor
-    raise ValueError(f"Decal atlas caps decals at {DECAL_ATLAS_MAX} px")
+    raise ValueError(f"Texture atlas caps tiles at {ATLAS_MAX_DIM} px")
 
 
-def map_scaled_dimensions(entry: str, width: int, height: int, scale: int) -> tuple[int, int]:
-    factor = map_upscale_factor(entry, width, height, scale)
+def map_scaled_dimensions(
+    entry: str,
+    width: int,
+    height: int,
+    scale: int,
+    *,
+    atlases: Optional[List[Dict[str, Any]]] = None,
+) -> tuple[int, int]:
+    factor = map_upscale_factor(entry, width, height, scale, atlases=atlases)
     return width * factor, height * factor
 
 
@@ -860,6 +1271,11 @@ def map_albedo_blocker(record: Dict[str, Any], map_id: Optional[str] = None) -> 
                     or (companion["width"], companion["height"], companion["mips"])
                     != (record["width"], record["height"], record["mips"])):
                 return f"Decal companion {Path(companion['entry']).name} does not match the albedo size or format"
+    for atlas in record.get("atlases") or ():
+        if max(atlas["width"], atlas["height"]) * 2 > ATLAS_MAX_DIM:
+            return f"Texture atlas caps tiles at {ATLAS_MAX_DIM} px"
+        if (atlas["slot_w"], atlas["slot_h"]) != (record["width"], record["height"]):
+            return "Atlas slot size does not match texture"
     if map_id and entry_cf.startswith(f"spaces/{map_id.casefold()}/"):
         return "Map-wide space texture (kept at original size)"
     if record["format"] not in ("DXT1", "DXT5"):
@@ -870,6 +1286,43 @@ def map_albedo_blocker(record: Dict[str, Any], map_id: Optional[str] = None) -> 
                 or (record["width"], record["height"]) != (2 * low["width"], 2 * low["height"])):
             return "Unsupported HD/SD mip layout"
     return ""
+
+
+def expand_map_atlas_selection(
+    catalog: Dict[str, Dict[str, Any]],
+    selected: set[str],
+    map_id: Optional[str] = None,
+) -> set[str]:
+    """Expand a selection so any chosen atlas tile includes all unblocked sibling tiles in its atlas(es)."""
+    expanded = set(selected)
+    changed = True
+    while changed:
+        changed = False
+        for entry in list(expanded):
+            rec = catalog.get(entry)
+            if not rec:
+                continue
+            for atlas in rec.get("atlases") or ():
+                for sibling in atlas.get("tiles") or ():
+                    if sibling not in expanded and sibling in catalog and not map_albedo_blocker(catalog[sibling], map_id):
+                        expanded.add(sibling)
+                        changed = True
+    return expanded
+
+
+def eligible_map_textures(catalog: Dict[str, Dict[str, Any]], map_id: str, scale: int) -> List[str]:
+    """Return sorted entries in catalog that are unblocked and valid at the given scale."""
+    out: List[str] = []
+    for entry, rec in catalog.items():
+        if map_albedo_blocker(rec, map_id):
+            continue
+        try:
+            map_scaled_dimensions(entry, rec["width"], rec["height"], scale, atlases=rec.get("atlases"))
+        except ValueError:
+            continue
+        out.append(entry)
+    out.sort()
+    return out
 
 def scan_camo_catalog(game_dir: str, force: bool = False) -> Dict[str, CamoTexture]:
     info = detect_client_paths(game_dir)
@@ -1015,6 +1468,57 @@ def camo_archive_matches(archive: str, specs: list[CamoTexture]) -> bool:
     return entries == expected and source_manifest == camo_source_signatures(specs)
 
 
+def normalize_defaults(raw: Any) -> Dict[str, int]:
+    """Return global default scales merged over DEFAULT_SCALES with strict int validation."""
+    out = dict(DEFAULT_SCALES)
+    if not isinstance(raw, dict):
+        return out
+    valid_choices = {
+        "tank_am_scale": (2, 4),
+        "tank_anm_scale": (1, 2, 4),
+        "camo_scale": (2, 4),
+        "map_scale": (2, 4),
+    }
+    for key, allowed in valid_choices.items():
+        val = raw.get(key)
+        if type(val) is int and val in allowed:
+            out[key] = val
+    return out
+
+
+def effective_tank_am_scale(tank_entry: Dict[str, Any], config: Optional[Dict[str, Any]] = None) -> int:
+    """Return effective AM scale (2 or 4) for a tank entry, falling back to global defaults."""
+    val = tank_entry.get("am_scale")
+    if type(val) is int and val in (2, 4):
+        return val
+    return normalize_defaults((config or {}).get("defaults"))["tank_am_scale"]
+
+
+def effective_tank_anm_scale(tank_entry: Dict[str, Any], config: Optional[Dict[str, Any]] = None) -> int:
+    """Return effective ANM scale (1, 2, or 4) for a tank entry, falling back to global defaults."""
+    val = tank_entry.get("anm_scale")
+    if type(val) is int and val in (1, 2, 4):
+        return val
+    return normalize_defaults((config or {}).get("defaults"))["tank_anm_scale"]
+
+
+def effective_camo_scale(config: Optional[Dict[str, Any]] = None) -> int:
+    """Return effective camouflage scale (2 or 4), falling back to global defaults."""
+    cfg = config or {}
+    val = cfg.get("camo_scale")
+    if type(val) is int and val in (2, 4):
+        return val
+    return normalize_defaults(cfg.get("defaults"))["camo_scale"]
+
+
+def effective_map_scale(map_entry: Dict[str, Any], config: Optional[Dict[str, Any]] = None) -> int:
+    """Return effective map scale (2 or 4) for a map entry, falling back to global defaults."""
+    val = map_entry.get("scale")
+    if type(val) is int and val in (2, 4):
+        return val
+    return normalize_defaults((config or {}).get("defaults"))["map_scale"]
+
+
 def default_config(game_dir: Optional[str] = None) -> Dict[str, Any]:
     """Return machine-neutral defaults: no tanks, conservative VRAM profile, auto compute.
 
@@ -1027,14 +1531,15 @@ def default_config(game_dir: Optional[str] = None) -> Dict[str, Any]:
     return {
         "game_dir": game_dir or FALLBACK_GAME_DIR,
         "profile": "stock",
-        "am_model": "ultrasharp-4x",
-        "anm_model": "4x-Normal-RG0-DXT5nm",
+        "am_model": DEFAULT_AM_MODEL,
+        "anm_model": DEFAULT_ANM_MODEL,
         "gpu_id": 0,
         "e_cores_only": True,
         "use_npu": True,
         "compute_mode": "auto",
         "include_camos": True,
         "mark_badges": False,
+        "defaults": dict(DEFAULT_SCALES),
         "tanks": [],
     }
 
@@ -1109,12 +1614,19 @@ def load_config(config_path: str = DEFAULT_CONFIG_PATH) -> Dict[str, Any]:
 
         merged = dict(defaults)
         merged.update(loaded)
+        merged["defaults"] = normalize_defaults(loaded.get("defaults"))
+        merged["am_model"] = DEFAULT_AM_MODEL
+        merged["anm_model"] = DEFAULT_ANM_MODEL
         if "tanks" not in loaded or not isinstance(loaded["tanks"], list):
             merged["tanks"] = defaults["tanks"]
         return merged
 
 
-def get_tank_spec_dict(tank_entry: Dict[str, Any], game_dir: str) -> Dict[str, Any]:
+def get_tank_spec_dict(
+    tank_entry: Dict[str, Any],
+    game_dir: str,
+    config: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
     """Resolve a tank config entry into a full spec dict with textures."""
     nation = tank_entry["nation"]
     vehicle_dir = tank_entry["vehicle_dir"]
@@ -1124,6 +1636,10 @@ def get_tank_spec_dict(tank_entry: Dict[str, Any], game_dir: str) -> Dict[str, A
     enabled = bool(tank_entry.get("enabled", True))
     include_chassis = bool(tank_entry.get("include_chassis", False))
     include_skins_chassis = list(tank_entry.get("include_skins_chassis") or ())
+    am_override = tank_entry.get("am_scale") if type(tank_entry.get("am_scale")) is int and tank_entry.get("am_scale") in (2, 4) else None
+    anm_override = tank_entry.get("anm_scale") if type(tank_entry.get("anm_scale")) is int and tank_entry.get("anm_scale") in (1, 2, 4) else None
+    am_scale = effective_tank_am_scale(tank_entry, config)
+    anm_scale = effective_tank_anm_scale(tank_entry, config)
 
     info = detect_client_paths(game_dir)
     if info["valid"]:
@@ -1133,6 +1649,8 @@ def get_tank_spec_dict(tank_entry: Dict[str, Any], game_dir: str) -> Dict[str, A
             vehicle_dir,
             include_chassis=include_chassis,
             include_skins_chassis=include_skins_chassis,
+            am_scale=am_scale,
+            anm_scale=anm_scale,
         )
     else:
         seed = wot_common.TANK_SPECS.get(key)
@@ -1141,7 +1659,13 @@ def get_tank_spec_dict(tank_entry: Dict[str, Any], game_dir: str) -> Dict[str, A
                 (s for s in wot_common.TANK_SPECS.values() if s["vehicle_dir"] == vehicle_dir),
                 None,
             )
-        textures = list(seed["textures"]) if seed else []
+        textures = []
+        if seed:
+            for rel_base, pkg_name, vw, vh, _tw, _th, fourcc, tex_type in seed["textures"]:
+                scale = anm_scale if tex_type == "ANM" else am_scale
+                target = compute_tank_target(vw, vh, scale)
+                if target is not None:
+                    textures.append((rel_base, pkg_name, vw, vh, target[0], target[1], fourcc, tex_type))
 
     return {
         "key": key,
@@ -1152,6 +1676,10 @@ def get_tank_spec_dict(tank_entry: Dict[str, Any], game_dir: str) -> Dict[str, A
         "enabled": enabled,
         "include_chassis": include_chassis,
         "include_skins_chassis": include_skins_chassis,
+        "am_scale": am_scale,
+        "anm_scale": anm_scale,
+        "am_scale_override": am_override,
+        "anm_scale_override": anm_override,
         "textures": textures,
     }
 

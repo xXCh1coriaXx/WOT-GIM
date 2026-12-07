@@ -26,7 +26,7 @@ Streaming, eviction and distance LOD stay active. This only bypasses the thumbna
   - Both use `flatteningFactor 4` and no `minScale`, so distant tanks fall to MIP1–3 and only nearby tanks stream MIP0.
   - Set `engine_config renderer/streaming/{MAX,HIGH,MEDIUM,LOW,MIN} = 1` so lower presets don't divide the budget.
 - **PackedSection binary XML.** Magic `b'EN\xa1b'`, version 0. Sorted, null-terminated string table with an extra `\0`. Types: 0 section, 1 string, 2 int (0, 1, 2 or 4 bytes LE), 3 float32, 4 bool, 5 blob. Write `"OFF"` as a STRING; vanilla stores `AUTO` as a 3-byte base64 BLOB. Codec: `wot_common.encode_packed_xml` / `decode_packed_xml`.
-- **`.wotmod` must be `ZIP_STORED`**, because the VFS memory-maps entries. Deflate leads to silent failure, corrupt reads or crashes. Writer: `wot_common.write_wotmod_stored`.
+- **`.wotmod` must be `ZIP_STORED` and `< 2 GiB` (no ZIP64)**, because the VFS memory-maps entries and does not support ZIP64 central directory/offset extensions (entries past 2 GiB wrap to offset `0` and crash `AtlasTexture`). Writer: `wot_common.write_wotmod_stored`; deployed map packages stay under `1.8 GB` (`allowZip64=False`) and automatically shard into `maps_albedo.wotmod`, `maps_albedo-part2.wotmod`, etc.
 - **`texture_detail_levels.xml`:**
   - Vanilla `misc.pkg` has no `vehicles/italy` directory node, so rules under it are dropped unless the node is created.
   - Rules on a vehicle dir also apply to its `_skin/` and `_skins/` 3D styles.

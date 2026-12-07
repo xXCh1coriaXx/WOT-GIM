@@ -32,9 +32,12 @@ from wot_discovery import (  # noqa: E402
     DEFAULT_CONFIG_PATH,
     camo_archive_matches,
     detect_client_paths,
+    effective_camo_scale,
+    effective_tank_am_scale,
+    effective_tank_anm_scale,
+    normalize_defaults,
     resolve_camo_specs,
     selected_camo_paths,
-    upscale_scale,
 )
 import hw_compute  # noqa: E402
 from build_mod import DEFAULT_TEXCONV  # noqa: E402
@@ -52,6 +55,7 @@ from unified_core import (  # noqa: E402
     SUPERSEDED_WOTMODS,
     SyncArchiveFacts,
     _any_native_enabled,
+    archive_badges_current,
     archive_has_mip_badges,
     core_archive_matches,
     ensure_unified_config,
@@ -530,6 +534,8 @@ def get_unified_status(
             matches = bool(insp["built"] and tank_archive_is_valid_tank_pack(w_path) and marked == want_badges)
         rebuild = bool(insp["built"] and not matches)
         insp["synced"] = bool(insp["synced"] and matches)
+        am_override = entry.get("am_scale") if type(entry.get("am_scale")) is int and entry.get("am_scale") in (2, 4) else None
+        anm_override = entry.get("anm_scale") if type(entry.get("anm_scale")) is int and entry.get("anm_scale") in (1, 2, 4) else None
         tanks_list.append({
             "key": key,
             "display_name": entry.get("display_name", entry.get("vehicle_dir", key)),
@@ -542,6 +548,10 @@ def get_unified_status(
             "size": insp["size"],
             "marked": marked,
             "rebuild": rebuild,
+            "am_scale": spec["am_scale"] if spec else effective_tank_am_scale(entry, config),
+            "anm_scale": spec["anm_scale"] if spec else effective_tank_anm_scale(entry, config),
+            "am_scale_override": am_override,
+            "anm_scale_override": anm_override,
         })
         if enabled:
             enabled_checks.append(insp)
@@ -552,14 +562,15 @@ def get_unified_status(
     camo_specs = []
     if include_camos:
         try:
-            camo_specs = resolve_camo_specs(game_dir, camo_paths, upscale_scale(config, "camo_scale", 4))
+            camo_specs = resolve_camo_specs(game_dir, camo_paths, effective_camo_scale(config))
             if camos_insp["built"]:
                 selection_matches = camo_archive_matches(c_path, camo_specs)
         except ValueError:
             pass
     camos_marked = archive_has_mip_badges(c_path) if camos_insp["built"] else False
     want_camo_badges = bool(config.get("camo_mark_badges", False))
-    camos_rebuild = bool(camos_insp["built"] and (not selection_matches or camos_marked != want_camo_badges))
+    camos_badges_ok = archive_badges_current(c_path) if want_camo_badges else not camos_marked
+    camos_rebuild = bool(camos_insp["built"] and (not selection_matches or not camos_badges_ok))
     camos_insp["synced"] = camos_insp["synced"] and selection_matches and not camos_rebuild
     camos_status = {
         "enabled": include_camos,
@@ -572,13 +583,18 @@ def get_unified_status(
         "marked": camos_marked,
         "mark_badges": want_camo_badges,
         "rebuild": camos_rebuild,
+        "scale": effective_camo_scale(config),
+        "scale_override": config.get("camo_scale") if type(config.get("camo_scale")) is int and config.get("camo_scale") in (2, 4) else None,
     }
     if include_camos:
         enabled_checks.append(camos_insp)
 
     configured_maps = get_configured_maps(config)
     maps_by_key = map_package_statuses(game_dir, out_dir, configured_maps)
-    maps_statuses = list(maps_by_key.values())
+    maps_statuses = [
+        {**maps_by_key[m["key"]], "scale_override": m.get("scale_override")}
+        for m in configured_maps
+    ]
     native_shadow, native_facts = _native_shadow_facts(game_dir, shadows_cfg, client_version=version)
     shadow_features = _shadow_feature_states(
         shadows_cfg, str(config.get("profile", "enthusiast")), bool(core_insp["synced"]), native_shadow, native_facts)
@@ -589,7 +605,7 @@ def get_unified_status(
         tank_matches=tank_matches,
         active_specs={key: spec for key, spec in all_tank_specs.items() if spec.get("enabled", True)},
         has_camo_specs=bool(camo_specs),
-        camos_match=selection_matches and camos_marked == want_camo_badges,
+        camos_match=selection_matches and camos_badges_ok,
     )
     sync_plan = plan_sync(game_dir, out_dir, config, native_status=native_shadow,
                           map_statuses=maps_by_key, archive_facts=archive_facts)
@@ -631,6 +647,7 @@ def get_unified_status(
         "native_shadow": native_shadow,
         "shadow_features": shadow_features,
         "compute": hw_compute.detect_compute_devices(),
+        "defaults": normalize_defaults(config.get("defaults")),
         "git": get_git_info(),
     }
 
@@ -820,7 +837,7 @@ def run_unified_verification(
 
     _step(3, "Checking 4K texture & camo .wotmods")
     try:
-        camo_specs = resolve_camo_specs(gdir, camo_paths, upscale_scale(cfg, "camo_scale", 4)) if include_camos else []
+        camo_specs = resolve_camo_specs(gdir, camo_paths, effective_camo_scale(cfg)) if include_camos else []
         ok_tex = check_texture_wotmods(out_dir, target_tank="all", texconv_path=DEFAULT_TEXCONV,
                                       tank_specs=active_specs, include_camos=include_camos, camo_specs=camo_specs)
         if include_camos and not camo_archive_matches(os.path.join(out_dir, CAMOS_WOTMOD), camo_specs):

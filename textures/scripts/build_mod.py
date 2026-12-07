@@ -65,7 +65,10 @@ from wot_common import (
 )
 from wot_lock import mutation_lock
 from wot_discovery import (
+    DEFAULT_AM_MODEL,
+    DEFAULT_ANM_MODEL,
     DEFAULT_CONFIG_PATH,
+    DEFAULT_MASK_MODEL,
     CamoTexture,
     camo_source_signatures,
     detect_client_paths,
@@ -101,7 +104,7 @@ def resolve_active_tank_specs(
     for entry in config["tanks"]:
         if not include_disabled and not entry.get("enabled", True):
             continue
-        spec = get_tank_spec_dict(entry, game_dir)
+        spec = get_tank_spec_dict(entry, game_dir, config=config)
         specs[spec["key"]] = spec
     return specs
 
@@ -165,6 +168,8 @@ MIP_BADGE_STYLES = {
     2: {"bg": (255, 59, 48, 255), "fg": (255, 255, 255, 255), "border": (255, 255, 255, 255)},
     3: {"bg": (213, 0, 249, 255), "fg": (255, 255, 255, 255), "border": (255, 255, 255, 255)},
 }
+
+BADGE_RULES_TAG = "[badge-rules:2]"
 
 # ==============================================================================
 # Streaming WOTMOD Builder
@@ -356,11 +361,16 @@ def _find_bold_font(size: int) -> ImageFont.ImageFont:
     return ImageFont.load_default()
 
 
+def _format_dim_token(edge: int) -> str:
+    return f"{edge // 1024}K" if edge >= 1024 and edge % 1024 == 0 else str(edge)
+
+
 def _compute_mip_badge_tag(size: Tuple[int, int], mip_level: int) -> str:
-    """Computes size-correct badge label (e.g. '4K MIP0', '2K MIP0', '512 MIP3')."""
-    s = max(size)
-    label = f"{s // 1024}K" if s >= 1024 else str(s)
-    return f"{label} MIP{mip_level}"
+    """Computes size-correct badge label (e.g. '4K MIP0', '4Kx2K MIP0', '512 MIP3')."""
+    w, h = size
+    if w == h:
+        return f"{_format_dim_token(w)} MIP{mip_level}"
+    return f"{_format_dim_token(w)}x{_format_dim_token(h)} MIP{mip_level}"
 
 
 def stamp_mip_badges(im: Image.Image, tex_name: str, mip_level: int, *, label: str = "") -> Image.Image:
@@ -391,12 +401,12 @@ def stamp_mip_badges(im: Image.Image, tex_name: str, mip_level: int, *, label: s
 
         draw.rectangle([x0, y0, x1 - 1, y1 - 1], fill=style["bg"], outline=style["border"], width=border_w)
 
-        font_size = max(10, int(bh * 0.55))
+        font_size = max(8, int(bh * 0.55))
         font = _find_bold_font(font_size)
         bbox = draw.textbbox((0, 0), tag, font=font)
         tw, th = bbox[2] - bbox[0], bbox[3] - bbox[1]
-        while (tw > bw * 0.86 or th > bh * 0.72) and font_size > 10:
-            font_size = max(10, int(font_size * 0.82))
+        while (tw > bw * 0.86 or th > bh * 0.72) and font_size > 8:
+            font_size = max(8, int(font_size * 0.82))
             font = _find_bold_font(font_size)
             bbox = draw.textbbox((0, 0), tag, font=font)
             tw, th = bbox[2] - bbox[0], bbox[3] - bbox[1]
@@ -440,12 +450,12 @@ def stamp_camo_mip_badges(im: Image.Image, tex_type: str, mip_level: int) -> Ima
 
         text_im = Image.new("L", (bw, bh), 0)
         tdraw = ImageDraw.Draw(text_im)
-        font_size = max(10, int(bh * 0.55))
+        font_size = max(8, int(bh * 0.55))
         font = _find_bold_font(font_size)
         bbox = tdraw.textbbox((0, 0), tag, font=font)
         tw, th = bbox[2] - bbox[0], bbox[3] - bbox[1]
-        while (tw > bw * 0.86 or th > bh * 0.72) and font_size > 10:
-            font_size = max(10, int(font_size * 0.82))
+        while (tw > bw * 0.86 or th > bh * 0.72) and font_size > 8:
+            font_size = max(8, int(font_size * 0.82))
             font = _find_bold_font(font_size)
             bbox = tdraw.textbbox((0, 0), tag, font=font)
             tw, th = bbox[2] - bbox[0], bbox[3] - bbox[1]
@@ -1149,7 +1159,7 @@ def tank_recipe_digest(game_dir: str, spec: Dict[str, Any], am_model: str, anm_m
                         override = (ext, hashlib.sha256(path.read_bytes()).hexdigest())
                         break
         sources.append((list(item), source, override))
-    models = (am_model, anm_model, "realesrgan-x4plus", "realesr-animevideov3", "realesr-animevideov3-x2", "4xLSDIRCompactC3")
+    models = (am_model, anm_model, DEFAULT_MASK_MODEL)
     payload = {"version": 7, "nation": nation, "vehicle": vehicle, "am": am_model,
                "anm": anm_model, "model_artifacts": [_tank_model_identity(m, esr_path) for m in models], "sources": sources}
     return hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
@@ -1182,8 +1192,8 @@ def get_source_rgba(
     use_ai: bool,
     rebuild_cache: bool,
     work_dir: str,
-    am_model: str = "ultrasharp-4x",
-    anm_model: str = "4x-Normal-RG0-DXT5nm",
+    am_model: str = DEFAULT_AM_MODEL,
+    anm_model: str = DEFAULT_ANM_MODEL,
     gpu_id: int = 0,
     src_textures_dir: Optional[str] = DEFAULT_SRC_TEXTURES_DIR,
     fourcc: str = "DXT5",
@@ -1213,11 +1223,8 @@ def get_source_rgba(
         return im
 
     requested_model = anm_model if tex_type == "ANM" else am_model
-    has_ncnn = bool(esr_path and os.path.isfile(esr_path))
-    has_ov = bool(ov_upscaler is not None and ov_upscaler.has_openvino_model(requested_model))
-    model_token = "lanczos" if not use_ai or (not has_ncnn and not has_ov) else requested_model
-    if model_token != "lanczos" and not _has_ai_model(esr_path, requested_model, use_npu=use_npu):
-        model_token = "fallback-anm" if tex_type == "ANM" else "realesrgan-x4plus"
+    has_ai = use_ai and _has_ai_model(esr_path, requested_model, use_npu=use_npu)
+    model_token = requested_model if has_ai else "lanczos"
     cached_png = tank_cache_path(game_dir, nation, vehicle_dir, rel_base_no_ext, pkg_name,
                                  model_token, target_w, target_h, cache_dir, esr_path=esr_path)
     if not rebuild_cache and migrate_legacy_tank_cache(
@@ -1245,7 +1252,7 @@ def get_source_rgba(
 
     src_w, src_h = src_im.size
     # 4. Upscaling (Fallback or AI)
-    if not use_ai or (not has_ncnn and not has_ov):
+    if not has_ai:
         print(f"    [LANCZOS] Upscaling {base_name} ({src_w}x{src_h} -> {target_w}x{target_h})...")
         out = _resize_rgba_unpremultiplied(src_im, (target_w, target_h))
         if tex_type == "ANM":
@@ -1264,12 +1271,8 @@ def get_source_rgba(
             axis=2,
         )
         packed_im = Image.fromarray(packed_rgb, "RGB")
-        if _has_ai_model(esr_path, anm_model, use_npu=use_npu):
-            selected_anm_model = anm_model
-            s_arg = "4"
-        else:
-            selected_anm_model = "realesr-animevideov3-x2" if scale_factor == 2 else "realesr-animevideov3"
-            s_arg = str(scale_factor if scale_factor in (2, 4) else 4)
+        selected_anm_model = anm_model
+        s_arg = "4"
 
         try:
             up_rgb = _upscale_rgb(
@@ -1298,12 +1301,11 @@ def get_source_rgba(
         r_chan = src_arr[:, :, 0]
         if r_chan.min() == r_chan.max():
             res_arr[:, :, 0] = r_chan[0, 0]
-        else:
-            r_model = "4xLSDIRCompactC3" if _has_ai_model(esr_path, "4xLSDIRCompactC3", use_npu=use_npu) else "realesr-animevideov3"
+        elif _has_ai_model(esr_path, DEFAULT_MASK_MODEL, use_npu=use_npu):
             up_r = _upscale_rgb(
                 Image.fromarray(r_chan).convert("RGB"),
                 esr_path,
-                r_model,
+                DEFAULT_MASK_MODEL,
                 "4",
                 256,
                 work_dir,
@@ -1317,6 +1319,9 @@ def get_source_rgba(
             if up_r.size != (up_arr.shape[1], up_arr.shape[0]):
                 up_r = up_r.resize((up_arr.shape[1], up_arr.shape[0]), Image.Resampling.LANCZOS)
             res_arr[:, :, 0] = np.asarray(up_r)[:, :, 0]
+        else:
+            up_r = Image.fromarray(r_chan).resize((up_arr.shape[1], up_arr.shape[0]), Image.Resampling.LANCZOS)
+            res_arr[:, :, 0] = np.asarray(up_r)
 
         out = Image.fromarray(res_arr, "RGBA")
         if out.size != (target_w, target_h):
@@ -1324,11 +1329,10 @@ def get_source_rgba(
         im = _normalize_dxt5nm(out)
     else:
         # AM Albedo / Metallicity
-        selected_am_model = am_model if _has_ai_model(esr_path, am_model, use_npu=use_npu) else "realesrgan-x4plus"
         out_rgb = _upscale_rgb(
             src_im.convert("RGB"),
             esr_path,
-            selected_am_model,
+            am_model,
             "4",
             256,
             work_dir,
@@ -1342,13 +1346,12 @@ def get_source_rgba(
 
         # Preserve alpha channel if present (skip AI alpha pass for DXT1)
         src_alpha = np.asarray(src_im)[:, :, 3]
-        if fourcc == "DXT5" and src_alpha.min() < 250:
-            a_model = "4xLSDIRCompactC3" if _has_ai_model(esr_path, "4xLSDIRCompactC3", use_npu=use_npu) else "realesr-animevideov3"
+        if fourcc == "DXT5" and src_alpha.min() < 250 and _has_ai_model(esr_path, DEFAULT_MASK_MODEL, use_npu=use_npu):
             a_im = Image.fromarray(src_alpha).convert("RGB")
             up_a = _upscale_rgb(
                 a_im,
                 esr_path,
-                a_model,
+                DEFAULT_MASK_MODEL,
                 "4",
                 256,
                 work_dir,
@@ -1376,16 +1379,19 @@ def get_source_rgba(
     return im
 
 
-def _camo_mask_model(esr_path: str, use_npu: bool) -> str:
-    if _has_ai_model(esr_path, "4xLSDIRCompactC3", use_npu=use_npu):
-        return "4xLSDIRCompactC3"
-    return "realesr-animevideov3"
+def _camo_mask_model(esr_path: str, use_npu: bool) -> Optional[str]:
+    if _has_ai_model(esr_path, DEFAULT_MASK_MODEL, use_npu=use_npu):
+        return DEFAULT_MASK_MODEL
+    return None
 
 
 def camo_cache_model(tex_type: str, am_model: str, esr_path: str, use_npu: bool) -> Tuple[str, bool]:
     if tex_type == "CAMO_MASK":
-        return _camo_mask_model(esr_path, use_npu), True
-    return am_model, am_model == "ultrasharp-4x"
+        mask_model = _camo_mask_model(esr_path, use_npu)
+        return (mask_model, True) if mask_model else ("lanczos", False)
+    if _has_ai_model(esr_path, am_model, use_npu=use_npu):
+        return am_model, False
+    return "lanczos", False
 
 def get_camo_rgba(
     vfs_rel_dds: str,
@@ -1401,7 +1407,7 @@ def get_camo_rgba(
     use_ai: bool,
     rebuild_cache: bool,
     work_dir: str,
-    am_model: str = "ultrasharp-4x",
+    am_model: str = DEFAULT_AM_MODEL,
     gpu_id: int = 0,
     src_textures_dir: Optional[str] = DEFAULT_SRC_TEXTURES_DIR,
     e_cores_only: bool = True,
@@ -1455,12 +1461,7 @@ def get_camo_rgba(
         e_cores_only=e_cores_only,
     )
     src_w, src_h = src_im.size
-    # Same availability rule as tanks: the selected model must exist on OpenVINO or NCNN.
-    # CAMO_RGB falls back to realesrgan-x4plus below when the selected model is missing.
-    ai_available = use_ai and model_token != "lanczos" and (
-        _has_ai_model(esr_path, model_token, use_npu=use_npu)
-        or (tex_type != "CAMO_MASK" and _has_ai_model(esr_path, "realesrgan-x4plus", use_npu=use_npu))
-    )
+    ai_available = use_ai and model_token != "lanczos" and _has_ai_model(esr_path, model_token, use_npu=use_npu)
 
     if not ai_available:
         print(f"    [LANCZOS] Upscaling camo {base_name} ({src_w}x{src_h} -> {target_w}x{target_h})...")
@@ -1499,11 +1500,10 @@ def get_camo_rgba(
                 res_arr[:, :, ch_idx] = np.asarray(up_ch)[:, :, 0]
         im = Image.fromarray(res_arr, "RGBA")
     else:
-        selected_am_model = am_model if _has_ai_model(esr_path, am_model, use_npu=use_npu) else "realesrgan-x4plus"
         out_rgb = _upscale_rgb(
             src_im.convert("RGB"),
             esr_path,
-            selected_am_model,
+            am_model,
             "4",
             tile_size=256,
             work_dir=work_dir,
@@ -1517,14 +1517,15 @@ def get_camo_rgba(
             cancel_event=cancel_event,
         )
         src_alpha = np.asarray(src_im)[:, :, 3]
+        mask_model = _camo_mask_model(esr_path, use_npu)
         if src_alpha.min() == src_alpha.max():
             alpha_im = Image.new("L", out_rgb.size, int(src_alpha[0, 0]))
             out_rgba = Image.merge("RGBA", (*out_rgb.split(), alpha_im))
-        elif src_alpha.min() < 250:
+        elif src_alpha.min() < 250 and mask_model:
             up_a = _upscale_rgb(
                 Image.fromarray(src_alpha).convert("RGB"),
                 esr_path,
-                _camo_mask_model(esr_path, use_npu),
+                mask_model,
                 "4",
                 tile_size=256,
                 work_dir=work_dir,
@@ -1540,6 +1541,9 @@ def get_camo_rgba(
             if up_a.size != out_rgb.size:
                 up_a = up_a.resize(out_rgb.size, Image.Resampling.LANCZOS)
             out_rgba = Image.merge("RGBA", (*out_rgb.split(), up_a.split()[0]))
+        elif src_alpha.min() < 250:
+            up_a = src_im.getchannel("A").resize(out_rgb.size, Image.Resampling.LANCZOS)
+            out_rgba = Image.merge("RGBA", (*out_rgb.split(), up_a))
         else:
             out_rgba = out_rgb.convert("RGBA")
 
@@ -1629,8 +1633,8 @@ def build_texture_wotmod(
     use_ai: bool = True,
     mark_badges: bool = False,
     rebuild_cache: bool = False,
-    am_model: str = "ultrasharp-4x",
-    anm_model: str = "4x-Normal-RG0-DXT5nm",
+    am_model: str = DEFAULT_AM_MODEL,
+    anm_model: str = DEFAULT_ANM_MODEL,
     gpu_id: int = 0,
     src_textures_dir: Optional[str] = DEFAULT_SRC_TEXTURES_DIR,
     tank_spec: Optional[Dict[str, Any]] = None,
@@ -1675,7 +1679,7 @@ def build_texture_wotmod(
         nonlocal completed_count
         _check_cancel(cancel_event)
         pin_current_thread_ecores(e_cores_only)
-        rel_base_no_ext, pkg_name, _vw, _vh, target_w, target_h, fourcc, tex_type = item
+        rel_base_no_ext, pkg_name, vw, vh, target_w, target_h, fourcc, tex_type = item
         base_name = Path(rel_base_no_ext).name
         work_tag = f"{idx:03d}_{base_name}"
         print(f"  [{idx:02d}/{len(textures):02d}] Processing {rel_base_no_ext} ({target_w}x{target_h}, {fourcc})...")
@@ -1729,15 +1733,19 @@ def build_texture_wotmod(
             return _texconv_encode(image, fourcc, mips, texconv_path, work_dir, f"{work_tag}_{suffix}",
                                    e_cores_only=e_cores_only, uniform=tex_type == "ANM")
 
-        def _badged_level(level):
+        def _level_image(level, badged: bool):
             lw, lh = max(1, target_w >> level), max(1, target_h >> level)
             base = im if level == 0 else _resize_rgba_unpremultiplied(im, (lw, lh))
-            return stamp_mip_badges(base, base_name, level)
+            return stamp_mip_badges(base, base_name, level) if badged else base
+
+        scale_x = max(1, target_w // max(1, vw))
+        scale_y = max(1, target_h // max(1, vh))
+        extra_mips = max(scale_x, scale_y).bit_length() - 1
 
         if added_sd is not None and mark_badges and tex_type == "AM":
-            # Badges mark only the upscaled levels above vanilla (HD mip0 + added SD levels).
-            # A visible badge means high-res is loaded; no badge means vanilla-resolution detail.
-            levels = [_enc(_badged_level(i), "1", f"m{i}") for i in range(added_sd + 1)]
+            # Badges mark ONLY strictly upscaled levels above vanilla HD (0 <= i < extra_mips).
+            # Levels at or below vanilla HD resolution stay unbadged.
+            levels = [_enc(_level_image(i, i < extra_mips), "1", f"m{i}") for i in range(added_sd + 1)]
             mip0_payload = levels[0]
             sd_payload = b"".join(levels[1:]) + vanilla_sd[128:]
         elif added_sd is not None:
@@ -1746,13 +1754,11 @@ def build_texture_wotmod(
             mip0_payload = full_payload[: mip_sizes[0]]
             new_end = mip_sizes[0] + sum(mip_sizes[1:1 + added_sd])
             sd_payload = full_payload[mip_sizes[0]:new_end] + vanilla_sd[128:]
-        elif mark_badges and tex_type == "AM" and total_mips >= 4:
-            m0_payload = _enc(_badged_level(0), "1", "m0")
-            m1_payload = _enc(_badged_level(1), "1", "m1")
-            m2_payload = _enc(_badged_level(2), "1", "m2")
-            m3_tail = _enc(_badged_level(3), "0", "m3")
-            mip0_payload = m0_payload
-            sd_payload = m1_payload + m2_payload + m3_tail
+        elif mark_badges and tex_type == "AM" and extra_mips > 0 and total_mips > extra_mips:
+            badged_levels = [_enc(_level_image(i, True), "1", f"m{i}") for i in range(extra_mips)]
+            tail = _enc(_level_image(extra_mips, False), "0", f"m{extra_mips}")
+            mip0_payload = badged_levels[0]
+            sd_payload = b"".join(badged_levels[1:]) + tail
         else:
             full_payload = _texconv_encode(im, fourcc, "0", texconv_path, work_dir, work_tag,
                                            e_cores_only=e_cores_only, uniform=tex_type == "ANM")
@@ -1807,7 +1813,7 @@ def build_texture_wotmod(
                     "id": f"local.tank4k.{tank_key}",
                     "version": "1.1.0",
                     "name": f"4K Textures - {vehicle_dir}",
-                    "description": f"4K AI-upscaled HD/SD textures for {nation}/{vehicle_dir}.{' [MIP badges]' if mark_badges else ''} [recipe:{recipe_digest}]",
+                    "description": f"4K AI-upscaled HD/SD textures for {nation}/{vehicle_dir}.{' [MIP badges] ' + BADGE_RULES_TAG if mark_badges else ''} [recipe:{recipe_digest}]",
                 },
             )
         _check_cancel(cancel_event)
@@ -1848,7 +1854,7 @@ def build_camos_wotmod(
     esr_path: str = DEFAULT_REALESRGAN,
     use_ai: bool = True,
     rebuild_cache: bool = False,
-    am_model: str = "ultrasharp-4x",
+    am_model: str = DEFAULT_AM_MODEL,
     gpu_id: int = 0,
     src_textures_dir: Optional[str] = DEFAULT_SRC_TEXTURES_DIR,
     camo_specs: Optional[List[CamoTexture]] = None,
@@ -1923,30 +1929,35 @@ def build_camos_wotmod(
         total_mips = int(math.log2(max(target_w, target_h))) + 1
         dx10 = encoding.startswith("BC7_")
         fourcc = "DX10" if dx10 else encoding
-        if mark_badges and total_mips >= 4:
-            im_m0 = stamp_camo_mip_badges(im, tex_type, 0)
-            enc0 = _texconv_encode(im_m0, encoding, "1", texconv_path, work_dir, f"{work_tag}_m0",
-                                   wrap=True, e_cores_only=e_cores_only, include_header=True,
-                                   uniform=tex_type == "CAMO_MASK")
-            ext = enc0[128:148] if dx10 else b""
-            hdr_len = 128 + len(ext)
-            p0 = enc0[hdr_len:]
-
-            im_m1 = stamp_camo_mip_badges(_resize_rgba_unpremultiplied(im, (max(1, target_w // 2), max(1, target_h // 2))), tex_type, 1)
-            p1 = _texconv_encode(im_m1, encoding, "1", texconv_path, work_dir, f"{work_tag}_m1",
-                                 wrap=True, e_cores_only=e_cores_only, include_header=True,
-                                 uniform=tex_type == "CAMO_MASK")[hdr_len:]
-
-            im_m2 = stamp_camo_mip_badges(_resize_rgba_unpremultiplied(im, (max(1, target_w // 4), max(1, target_h // 4))), tex_type, 2)
-            p2 = _texconv_encode(im_m2, encoding, "1", texconv_path, work_dir, f"{work_tag}_m2",
-                                 wrap=True, e_cores_only=e_cores_only, include_header=True,
-                                 uniform=tex_type == "CAMO_MASK")[hdr_len:]
-
-            im_m3 = stamp_camo_mip_badges(_resize_rgba_unpremultiplied(im, (max(1, target_w // 8), max(1, target_h // 8))), tex_type, 3)
-            p3_tail = _texconv_encode(im_m3, encoding, "0", texconv_path, work_dir, f"{work_tag}_m3",
-                                      wrap=True, e_cores_only=e_cores_only, include_header=True,
-                                      uniform=tex_type == "CAMO_MASK")[hdr_len:]
-            payload = p0 + p1 + p2 + p3_tail
+        extra_mips = max(
+            max(1, target_w // max(1, item.width)),
+            max(1, target_h // max(1, item.height)),
+        ).bit_length() - 1
+        if mark_badges and extra_mips > 0 and total_mips > extra_mips:
+            ext = b""
+            hdr_len = 128
+            badged_payloads: List[bytes] = []
+            for level in range(extra_mips):
+                lw, lh = max(1, target_w >> level), max(1, target_h >> level)
+                lvl_im = im if level == 0 else _resize_rgba_unpremultiplied(im, (lw, lh))
+                stamped = stamp_camo_mip_badges(lvl_im, tex_type, level)
+                enc = _texconv_encode(
+                    stamped, encoding, "1", texconv_path, work_dir, f"{work_tag}_m{level}",
+                    wrap=True, e_cores_only=e_cores_only, include_header=True,
+                    uniform=tex_type == "CAMO_MASK",
+                )
+                if level == 0:
+                    ext = enc[128:148] if dx10 else b""
+                    hdr_len = 128 + len(ext)
+                badged_payloads.append(enc[hdr_len:])
+            tail_w, tail_h = max(1, target_w >> extra_mips), max(1, target_h >> extra_mips)
+            tail_im = _resize_rgba_unpremultiplied(im, (tail_w, tail_h))
+            tail_payload = _texconv_encode(
+                tail_im, encoding, "0", texconv_path, work_dir, f"{work_tag}_m{extra_mips}",
+                wrap=True, e_cores_only=e_cores_only, include_header=True,
+                uniform=tex_type == "CAMO_MASK",
+            )[hdr_len:]
+            payload = b"".join(badged_payloads) + tail_payload
         else:
             encoded = _texconv_encode(im, encoding, "0", texconv_path, work_dir, work_tag,
                                       wrap=True, e_cores_only=e_cores_only, include_header=True,
@@ -2008,7 +2019,7 @@ def build_camos_wotmod(
                 "id": "local.tank4k.camos",
                 "version": "1.1.0",
                 "name": "4K Camouflages",
-                "description": f"Seamless AI-upscaled camouflage textures.{' [MIP badges]' if mark_badges else ''}",
+                "description": f"Seamless AI-upscaled camouflage textures.{' [MIP badges] ' + BADGE_RULES_TAG if mark_badges else ''}",
             })
             _check_cancel(cancel_event)
             os.replace(temp_archive, out_path)
@@ -2086,8 +2097,8 @@ def patch_sync(
 
     active_specs = resolve_active_tank_specs(config, game_dir, include_disabled=False)
     profile = config.get("profile", "enthusiast")
-    am_model = config.get("am_model", "ultrasharp-4x")
-    anm_model = config.get("anm_model", "4x-Normal-RG0-DXT5nm")
+    am_model = config.get("am_model", DEFAULT_AM_MODEL)
+    anm_model = config.get("anm_model", DEFAULT_ANM_MODEL)
     gpu_id = int(config.get("gpu_id", 0))
     include_camos = bool(config.get("include_camos", True))
     mark_badges = bool(config.get("mark_badges", False))
@@ -2214,8 +2225,8 @@ def main():
     parser.add_argument("--mark", action="store_true", help="Stamp MIP level resolution badges (default: clean unmarked)")
     parser.add_argument("--no-ai", action="store_true", help="Disable Real-ESRGAN and fall back to Lanczos")
     parser.add_argument("--rebuild-cache", action="store_true", help="Ignore existing AI upscaled PNG cache")
-    parser.add_argument("--am-model", default=None, help="Real-ESRGAN model for _AM albedo textures (default: from config or ultrasharp-4x)")
-    parser.add_argument("--anm-model", default=None, help="Real-ESRGAN model for _ANM normal textures (default: from config or 4x-Normal-RG0-DXT5nm)")
+    parser.add_argument("--am-model", default=None, help=f"Upscale model for _AM albedo textures (default: {DEFAULT_AM_MODEL})")
+    parser.add_argument("--anm-model", default=None, help=f"Upscale model for _ANM normal textures (default: {DEFAULT_ANM_MODEL})")
     parser.add_argument("--gpu-id", type=int, default=None, help="Vulkan GPU device index for Real-ESRGAN (default: from config or 0)")
     parser.add_argument("--game-dir", default=None, help="World of Tanks game installation directory")
     parser.add_argument("--out-dir", default=DEFAULT_OUT_DIR, help="Directory to save generated .wotmod files")
@@ -2251,8 +2262,8 @@ def main():
 
     game_dir = args.game_dir or (config.get("game_dir") if config else None) or DEFAULT_GAME_DIR
     profile = args.profile or (config.get("profile") if config else None) or "enthusiast"
-    am_model = args.am_model or (config.get("am_model") if config else None) or "ultrasharp-4x"
-    anm_model = args.anm_model or (config.get("anm_model") if config else None) or "4x-Normal-RG0-DXT5nm"
+    am_model = args.am_model or (config.get("am_model") if config else None) or DEFAULT_AM_MODEL
+    anm_model = args.anm_model or (config.get("anm_model") if config else None) or DEFAULT_ANM_MODEL
     gpu_id = args.gpu_id if args.gpu_id is not None else int(config.get("gpu_id", 0) if config else 0)
     mark_badges = args.mark or (bool(config.get("mark_badges", False)) if config and not args.mark else False)
 

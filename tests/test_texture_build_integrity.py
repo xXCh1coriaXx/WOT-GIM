@@ -80,7 +80,7 @@ class TextureIntegrityTests(unittest.TestCase):
              mock.patch.object(b, '_texconv_encode', side_effect=encode):
             result = b.build_texture_wotmod('test', game_dir=str(self.root), out_dir=str(self.out),
                                             cache_dir=str(self.out), tank_spec=self.spec, src_textures_dir=None)
-        recipe = b.tank_recipe_digest(str(self.root), self.spec, 'ultrasharp-4x', '4x-Normal-RG0-DXT5nm', None)
+        recipe = b.tank_recipe_digest(str(self.root), self.spec, b.DEFAULT_AM_MODEL, b.DEFAULT_ANM_MODEL, None)
         with zipfile.ZipFile(result) as archive:
             self.assertIn(f'[recipe:{recipe}]', archive.read('meta.xml').decode())
             self.assertTrue(all(info.compress_type == zipfile.ZIP_STORED for info in archive.infolist()))

@@ -124,28 +124,23 @@ def _pair_missing(base: str, exts: tuple) -> bool:
 
 
 def missing_models(cfg: Dict[str, Any], *, openvino: bool) -> Dict[str, List[str]]:
-    """Models the current settings need, by kind: {"ncnn": [...], "openvino": [...], "unmanaged": [...]}."""
+    """Fixed 3-model inventory needed by WOT G.I.M: {"ncnn": [...], "openvino": [...], "unmanaged": []}."""
     import setup_models  # noqa: PLC0415
 
+    del cfg
     ncnn_dir = os.path.join(_realesrgan_dir(), "models")
     out: Dict[str, List[str]] = {"ncnn": [], "openvino": [], "unmanaged": []}
-    am = str(cfg.get("am_model") or "")
-    anm = str(cfg.get("anm_model") or "")
-    if am in setup_models.PRECONVERTED_MODELS:
-        if _pair_missing(os.path.join(ncnn_dir, am), (".param", ".bin")):
-            out["ncnn"].append(am)
-    elif am == setup_models.SPAN_MODEL_NAME:
-        if _pair_missing(os.path.join(OV_MODELS_DIR, am), (".xml", ".bin")):
-            out["openvino"].append(am)
-    elif am:
-        out["unmanaged"].append(am)
-    if anm == setup_models.BLENDED_NORMAL_MODEL:
-        if _pair_missing(os.path.join(ncnn_dir, anm), (".param", ".bin")):
-            out["ncnn"].append(anm)
-        if openvino and _pair_missing(os.path.join(OV_MODELS_DIR, anm), (".xml", ".bin")):
-            out["openvino"].append(anm)
-    elif anm:
-        out["unmanaged"].append(anm)
+
+    span = setup_models.SPAN_MODEL_NAME
+    if _pair_missing(os.path.join(OV_MODELS_DIR, span), (".xml", ".bin")):
+        out["openvino"].append(span)
+
+    for model_name in (setup_models.BLENDED_NORMAL_MODEL, setup_models.SRVGG_MODEL_NAME):
+        if _pair_missing(os.path.join(ncnn_dir, model_name), (".param", ".bin")):
+            out["ncnn"].append(model_name)
+        if openvino and _pair_missing(os.path.join(OV_MODELS_DIR, model_name), (".xml", ".bin")):
+            out["openvino"].append(model_name)
+
     return out
 
 
@@ -187,17 +182,12 @@ def assess(cfg: Dict[str, Any]) -> Dict[str, Any]:
         detail = f"OpenVINO {ov}" + (f" — devices: {', '.join(devices)}" if devices else "")
         items.append(_item("openvino", "OpenVINO acceleration", "ok", detail))
     else:
-        if openvino_helps:
-            users = [a["name"] for a in adapters if a["vendor"] in ("AMD", "Intel")]
-            if intel_cpu:
-                users.append("your Intel CPU/NPU")
-            detail = f"Recommended: lets the upscaler use {' and '.join(users)}. About 250 MB."
-            state = "action"
-        else:
-            detail = ("Not needed: your graphics card runs the upscaler through Vulkan. "
-                      "Optional CPU acceleration, about 250 MB.")
-            state = "optional"
-        items.append(_item("openvino", "OpenVINO acceleration", state, detail,
+        users = [a["name"] for a in adapters if a["vendor"] in ("AMD", "Intel")]
+        if intel_cpu:
+            users.append("your Intel CPU/NPU")
+        via = f" ({' and '.join(users)})" if users else ""
+        detail = f"Required for the Albedo upscaler{via}. About 250 MB."
+        items.append(_item("openvino", "OpenVINO acceleration", "action", detail,
                            action="openvino" if reqs_present else None,
                            action_label="Install OpenVINO", blocked=None if reqs_present else
                            "requirements-openvino.txt is missing from this copy"))
@@ -219,15 +209,15 @@ def assess(cfg: Dict[str, Any]) -> Dict[str, Any]:
     if wanted:
         names = ", ".join(dict.fromkeys(wanted))
         blocked = "Download the upscaler tools first." if tools_missing else None
-        if needed["openvino"] and not ov and cfg.get("am_model") in needed["openvino"]:
-            blocked = blocked or "Install OpenVINO first (the selected albedo model runs on OpenVINO)."
+        if needed["openvino"] and not ov:
+            blocked = blocked or "Install OpenVINO first (the Albedo model runs on OpenVINO)."
         items.append(_item("models", "Upscale models", "action",
                            f"Needed for your settings: {names}. Downloaded from the model authors (about 70-200 MB).",
                            action="models", action_label="Download models", blocked=blocked))
     else:
-        detail = f"Ready: {cfg.get('am_model')} (albedo), {cfg.get('anm_model')} (normals)."
-        if needed["unmanaged"]:
-            detail += f" Not managed here: {', '.join(needed['unmanaged'])}."
+        import setup_models  # noqa: PLC0415
+
+        detail = f"Ready: {setup_models.SPAN_MODEL_NAME} (albedo), {setup_models.BLENDED_NORMAL_MODEL} (normals)."
         items.append(_item("models", "Upscale models", "ok", detail))
 
     webview = webview2_version()

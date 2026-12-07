@@ -48,6 +48,7 @@ class TankBuildFixture(unittest.TestCase):
             archive.writestr('vehicles/british/GB01_Test/hull_AM.dds', self.vanilla_sd)
 
     def build(self, spec=None, **kwargs):
+        src_size = (spec["textures"][0][4], spec["textures"][0][5]) if spec else (16, 16)
         def chain(w, h):
             # Full mip chain size for a w x h image, like texconv -m 0.
             total = 0
@@ -57,7 +58,7 @@ class TankBuildFixture(unittest.TestCase):
                     return total
                 w, h = max(1, w // 2), max(1, h // 2)
 
-        with mock.patch.object(b, 'get_source_rgba', return_value=Image.new('RGBA', (16, 16))), \
+        with mock.patch.object(b, 'get_source_rgba', return_value=Image.new('RGBA', src_size)), \
              mock.patch.object(b, '_texconv_encode', side_effect=lambda *a, **k: bytes([0x11]) * (
                  calc_dxt_mip_size(*a[0].size, 'DXT1') if a[2] == '1' else chain(*a[0].size))):
             return b.build_texture_wotmod('test', game_dir=str(self.root), out_dir=str(self.out),
@@ -77,11 +78,23 @@ class TankBuildTests(TankBuildFixture):
         self.assertEqual(len(sd), info['expected_size'])
 
     def test_badges_mark_only_upscaled_levels_over_vanilla(self):
-        # Badges mark only the levels above vanilla; the stock SD mips stay byte-identical.
+        # 2x upscale (8x8 -> 16x16): only MIP0 (16x16) is strictly upscaled; MIP1 (8x8) is vanilla HD.
         calls = []
         real = b.stamp_mip_badges
         with mock.patch.object(b, 'stamp_mip_badges', side_effect=lambda im, n, lvl, **k: calls.append(lvl) or real(im, n, lvl, **k)):
             with zipfile.ZipFile(self.build(mark_badges=True)) as archive:
+                sd = archive.read('res/vehicles/british/GB01_Test/hull_AM.dds')
+        self.assertEqual(calls, [0])
+        self.assertEqual(sd[-len(self.vanilla_sd[128:]):], self.vanilla_sd[128:])
+        self.assertEqual(len(sd), parse_dds_header(sd[:128])['expected_size'])
+
+    def test_badges_mark_mip0_and_mip1_on_4x_upscale(self):
+        # 4x upscale (8x8 -> 32x32): MIP0 (32) + MIP1 (16) are strictly upscaled; MIP2 (8) is vanilla HD.
+        spec_4x = dict(self.spec, textures=[('hull_AM', 'src_hd.pkg', 8, 8, 32, 32, 'DXT1', 'AM')])
+        calls = []
+        real = b.stamp_mip_badges
+        with mock.patch.object(b, 'stamp_mip_badges', side_effect=lambda im, n, lvl, **k: calls.append(lvl) or real(im, n, lvl, **k)):
+            with zipfile.ZipFile(self.build(spec_4x, mark_badges=True)) as archive:
                 sd = archive.read('res/vehicles/british/GB01_Test/hull_AM.dds')
         self.assertEqual(sorted(calls), [0, 1])
         self.assertEqual(sd[-len(self.vanilla_sd[128:]):], self.vanilla_sd[128:])
