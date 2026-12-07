@@ -561,3 +561,5 @@ private:
 };
 
 void WrapD3D11Device(ID3D11Device** ppDevice, ID3D11DeviceContext** ppImmediateContext);
+// Enabled=0 path: apply MaxFrameLatency to the real device without wrapping it.
+void ApplyFrameLatencyOnly(ID3D11Device* realDevice);

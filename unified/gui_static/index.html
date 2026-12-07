@@ -32,13 +32,19 @@
         <button class="btn btn-primary" id="btnApplySync" title="Rebuild Core, build missing or outdated enabled packages, and sync to current WoT version">
           Apply &amp; Sync
         </button>
-        <button class="btn btn-secondary" id="btnRebuildAll" title="Force-rebuild Core, all enabled 4K tank mods, and camos">
+        <button class="btn btn-secondary" id="btnRebuildAll" title="Force-rebuild Core, all enabled 4K tank mods, camos, and map textures">
           Rebuild All
         </button>
         <button class="btn btn-secondary" id="btnVerifyAll" title="Verify installed .wotmod archives, core features, and client state">
           Verify
         </button>
         <span class="header-divider" aria-hidden="true"></span>
+        <button class="btn btn-icon" id="btnRestartGui" title="Restart the GUI to load code updates" aria-label="Restart the GUI">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 12a9 9 0 1 1-3.1-6.8" />
+            <polyline points="21 3 21 9 15 9" />
+          </svg>
+        </button>
         <button class="btn btn-icon btn-danger-ghost" id="btnShutdown" title="Stop the local Web GUI server" aria-label="Stop the local Web GUI server">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M18.36 6.64a9 9 0 1 1-12.73 0" />
@@ -129,40 +135,49 @@
                 <input type="checkbox" id="shDynamicShadows" />
                 <div>
                   <strong>Dynamic &amp; Tree Shadows</strong>
-                  <span>Enhanced foliage and dynamic shadow cascades.</span>
+                  <span>Replaces the two dynamic-shadow shaders with patched versions (enhanced dynamic and tree shadows).</span>
+                </div>
+                <div class="sh-state" data-sh-state="dynamic_shadows"></div>
+              </label>
+              <label class="toggle-card">
+                <input type="checkbox" id="shContactShadows" />
+                <div>
+                  <strong>Live-Vehicle Contact Shadows</strong>
+                  <span>Soft screen-space contact shadows on tanks (hull, tracks, barrel). Needs Dynamic &amp; Tree Shadows.</span>
                 </div>
               </label>
-
               <label class="toggle-card">
                 <input type="checkbox" id="shWaterEffects" />
                 <div>
                   <strong>Shallow Water Effects</strong>
-                  <span>Improved water refraction, caustics, and shoreline detail.</span>
+                  <span>Lets all tanks, not only yours, emit shallow-water wake and foam particles.</span>
                 </div>
+                <div class="sh-state" data-sh-state="water_effects"></div>
               </label>
-
               <label class="toggle-card">
                 <input type="checkbox" id="shTerrainVisuals" />
                 <div>
                   <strong>Terrain2 &amp; Texture No-Split</strong>
-                  <span>Higher terrain tessellation and reduced texture splitting.</span>
+                  <span>Raises the terrain2 blend threshold and adds no-split texture rules. No tessellation change.</span>
                 </div>
+                <div class="sh-state" data-sh-state="terrain_visuals"></div>
               </label>
-
               <label class="toggle-card">
                 <input type="checkbox" id="shCpuIoTuning" />
                 <div>
                   <strong>CPU / I/O Tuning</strong>
-                  <span>Pins WorldOfTanks.exe to P-cores only (hybrid CPUs) and optimizes animation/Wwise I/O buffers.</span>
+                  <span>Enlarges the animation stream cache and Wwise I/O pools.</span>
                 </div>
+                <div class="sh-state" data-sh-state="cpu_io_tuning"></div>
               </label>
-
               <label class="toggle-card">
                 <input type="checkbox" id="shFramePacing" />
                 <div>
                   <strong>Smooth Combat Streaming / Frame Pacing</strong>
-                  <span>Reduces micro-stutters during asset streaming in combat.</span>
+                  <span>Automatic engine texture precache and streaming load rate 60. Only active when the VRAM profile is not stock.</span>
+                  <small class="field-hint warn" id="shFramePacingHint" hidden></small>
                 </div>
+                <div class="sh-state" data-sh-state="frame_pacing"></div>
               </label>
             </div>
           </section>
@@ -171,7 +186,7 @@
           <section class="card">
             <div class="section-head">
               <h2>Native EXE &amp; D3D11 Proxy</h2>
-              <p class="muted">Low-level D3D11 proxy &amp; <code>WorldOfTanks.exe</code> shadow pipeline patches.</p>
+              <p class="muted">Low-level D3D11 proxy, core pinning and <code>WorldOfTanks.exe</code> shadow pipeline patches.</p>
             </div>
 
             <div class="native-status-strip" id="nativeStatusStrip">
@@ -186,54 +201,69 @@
                   <option value="universal">Universal (Enhanced Shadows &amp; Proxy)</option>
                   <option value="stock">Stock (Vanilla Pipeline)</option>
                 </select>
+                <small class="field-hint muted" id="shVramLine"></small>
+                <small class="field-hint warn" id="shProfileHint" hidden></small>
               </div>
 
               <div class="form-group">
                 <label for="shMaxFrameLatency">Max Frame Latency</label>
-                <input type="number" id="shMaxFrameLatency" class="input" min="1" max="8" step="1" value="1" />
+                <input type="number" id="shMaxFrameLatency" class="input" min="0" max="16" step="1" value="1" />
+                <div class="sh-state" data-sh-state="max_frame_latency"></div>
+                <small class="field-hint warn" id="shMaxFrameLatencyHint" hidden></small>
               </div>
             </div>
 
             <div class="toggle-grid">
               <label class="toggle-card">
+                <input type="checkbox" id="shPCoresOnly" />
+                <div>
+                  <strong>P-core Pinning</strong>
+                  <span>Pins WorldOfTanks.exe to performance cores on hybrid CPUs (via the D3D11 proxy).</span>
+                </div>
+                <div class="sh-state" data-sh-state="p_cores_only"></div>
+              </label>
+              <label class="toggle-card">
                 <input type="checkbox" id="shExePatch" />
                 <div>
                   <strong>EXE Shadow Patch</strong>
-                  <span>Apply shadow range &amp; bias patch to client executable.</span>
+                  <span>Extends dynamic and tree shadow draw ranges in WorldOfTanks.exe. No bias change.</span>
                 </div>
+                <div class="sh-state" data-sh-state="exe_shadow_patch"></div>
               </label>
-
               <label class="toggle-card">
                 <input type="checkbox" id="shExtendDetail" />
                 <div>
                   <strong>Extended Shadow Detail</strong>
-                  <span>Increase shadow draw distance and LOD retention.</span>
+                  <span>Tighter shadow cascade splits and a 28 m camera-target focus. Needs EXE Shadow Patch.</span>
+                  <small class="field-hint warn" id="shExtendDetailHint" hidden></small>
                 </div>
+                <div class="sh-state" data-sh-state="extend_shadow_detail"></div>
               </label>
-
               <label class="toggle-card">
                 <input type="checkbox" id="shGodrays" />
                 <div>
                   <strong>Volumetric Godrays</strong>
-                  <span>Enable enhanced atmospheric sun shafts.</span>
+                  <span>Longer-range volumetric sun shafts (godray table 100 to 150 m).</span>
                 </div>
+                <div class="sh-state" data-sh-state="volumetric_godrays"></div>
               </label>
-
               <label class="toggle-card">
                 <input type="checkbox" id="shAsmStatic" />
                 <div>
                   <strong>ASM Static Shadows</strong>
-                  <span>High-precision static geometry shadow pass.</span>
+                  <span>Higher-resolution static (ASM) shadow map; 32-bit depth when the proxy is installed.</span>
                 </div>
+                <div class="sh-state" data-sh-state="asm_static_shadows"></div>
               </label>
             </div>
 
             <div class="atlas-row">
               <label class="toggle-row">
                 <input type="checkbox" id="shUniversalAtlas" />
-                <span><strong>D32 Shadow Atlas</strong> (Universal high-precision depth atlas)</span>
+                <span><strong>D32 Shadow Atlas</strong> (32-bit depth atlas via the D3D11 proxy; also adjusts the EXE caster bias)</span>
               </label>
               <div class="atlas-scale-wrap">
+                <div class="sh-state" data-sh-state="universal_atlas"></div>
                 <label for="shAtlasScale">Atlas Scale</label>
                 <select id="shAtlasScale" class="select select-sm">
                   <option value="2">2×</option>

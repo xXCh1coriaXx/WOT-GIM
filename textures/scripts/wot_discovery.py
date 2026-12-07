@@ -42,7 +42,7 @@ _CATALOG_CACHE: Dict[Tuple[str, str], List[Dict[str, Any]]] = {}
 _DISCOVERY_CACHE_LOCK = threading.Lock()
 _DISCOVERY_CACHE_FILE = os.path.join(REPO_ROOT, "MOD", ".discovery_cache.json")
 _DISCOVERY_DISK_LOADED = False
-_DISCOVERY_DISK_DATA: Dict[str, Dict[str, Any]] = {"tanks": {}, "camos": {}}
+_DISCOVERY_DISK_DATA: Dict[str, Dict[str, Any]] = {"tanks": {}, "camos": {}, "maps": {}}
 
 
 def _is_temp_dir_path(path: str) -> bool:
@@ -71,6 +71,8 @@ def _load_discovery_disk_locked() -> None:
                 _DISCOVERY_DISK_DATA["tanks"] = data["tanks"]
             if isinstance(data.get("camos"), dict):
                 _DISCOVERY_DISK_DATA["camos"] = data["camos"]
+            if isinstance(data.get("maps"), dict):
+                _DISCOVERY_DISK_DATA["maps"] = data["maps"]
     except Exception:
         pass
 
@@ -84,6 +86,7 @@ def _save_discovery_disk_locked() -> None:
             "version": 2,
             "tanks": dict(list(_DISCOVERY_DISK_DATA["tanks"].items())[-64:]),
             "camos": dict(list(_DISCOVERY_DISK_DATA["camos"].items())[-8:]),
+            "maps": dict(list(_DISCOVERY_DISK_DATA["maps"].items())[-16:]),
         }
         fd, tmp_path = tempfile.mkstemp(prefix=".disc_cache_", suffix=".tmp", dir=parent)
         try:
@@ -630,7 +633,13 @@ _MAP_DISPLAY_NAMES: Dict[str, str] = {
     "121_lost_paradise_v": "Oyster Bay",
     "128_last_frontier_v": "Outpost",
 }
+DECAL_PREFIX = "maps/decals_pbs/"
+DECAL_ATLAS_MAX = 1024
+DECAL_COMPANION_KINDS = ("nm", "gmm")
+_DECAL_COMPANION_SUFFIXES = tuple(f"_{kind}.dds" for kind in DECAL_COMPANION_KINDS)
 _MAP_ALBEDO = re.compile(rb"(?:maps|content|vegetation|spaces)/[a-z0-9_./-]+_AM(?:_hd)?\.dds", re.IGNORECASE)
+# Same pattern for pre-lowercased data: case-sensitive matching is ~8x faster than IGNORECASE.
+_MAP_ALBEDO_LOWER = re.compile(rb"(?:maps|content|vegetation|spaces)/[a-z0-9_./-]+_am(?:_hd)?\.dds")
 
 
 def make_map_spec(map_id: str, name: Optional[str] = None, key: Optional[str] = None) -> Dict[str, Any]:
@@ -684,8 +693,43 @@ def scan_client_maps(game_dir: str) -> List[Dict[str, Any]]:
     return results
 
 
+@lru_cache(maxsize=512)
+def _package_texture_entries(path: str, _size: int, _mtime_ns: int) -> tuple[tuple[str, str], ...]:
+    """(entry, lowercase) pairs of map-albedo candidates and decal companions in one package."""
+    try:
+        with zipfile.ZipFile(path) as archive:
+            names = archive.namelist()
+    except (OSError, zipfile.BadZipFile):
+        return ()
+    out = []
+    for entry in names:
+        lower = entry.lower()
+        if (lower.endswith(("_am.dds", "_am_hd.dds"))
+                or (lower.startswith(DECAL_PREFIX) and lower.endswith(_DECAL_COMPANION_SUFFIXES))):
+            out.append((entry, lower))
+    return tuple(out)
+
+
 @lru_cache(maxsize=8)
 def _scan_map_albedo(map_id: str, packages: tuple[tuple[str, int, int], ...]) -> Dict[str, Dict[str, Any]]:
+    use_disk = bool(packages) and not _is_temp_dir_path(packages[0][0])
+    disk_key = _discovery_key_hash(["map-scan-v1", map_id, packages]) if use_disk else ""
+    if use_disk:
+        with _DISCOVERY_CACHE_LOCK:
+            _load_discovery_disk_locked()
+            cached = _DISCOVERY_DISK_DATA["maps"].get(disk_key)
+        if isinstance(cached, dict):
+            return cached
+    result = _scan_map_albedo_uncached(map_id, packages)
+    if use_disk:
+        with _DISCOVERY_CACHE_LOCK:
+            _load_discovery_disk_locked()
+            _DISCOVERY_DISK_DATA["maps"][disk_key] = result
+            _save_discovery_disk_locked()
+    return result
+
+
+def _scan_map_albedo_uncached(map_id: str, packages: tuple[tuple[str, int, int], ...]) -> Dict[str, Dict[str, Any]]:
     map_packages = {f"{map_id}.pkg", f"{map_id}_hd.pkg"}
     refs = set()
     located = {}
@@ -698,8 +742,8 @@ def _scan_map_albedo(map_id: str, packages: tuple[tuple[str, int, int], ...]) ->
                 for entry in archive.namelist():
                     if ((entry.startswith(space_root) and entry.endswith(("/space.bin", ".cdata_processed")))
                             or entry.endswith(".visual_processed")):
-                        refs.update(match.group().decode("ascii").lower().removesuffix("_hd.dds").removesuffix(".dds")
-                                    for match in _MAP_ALBEDO.finditer(archive.read(entry)))
+                        refs.update(match.decode("ascii").removesuffix("_hd.dds").removesuffix(".dds")
+                                    for match in _MAP_ALBEDO_LOWER.findall(archive.read(entry).lower()))
                     if _MAP_ALBEDO.fullmatch(entry.encode("utf-8")):
                         refs.add(entry.lower().removesuffix("_hd.dds").removesuffix(".dds"))
         except (OSError, zipfile.BadZipFile):
@@ -707,12 +751,36 @@ def _scan_map_albedo(map_id: str, packages: tuple[tuple[str, int, int], ...]) ->
 
     if not refs:
         return {}
-    for path, _, _ in packages:
+    companions: Dict[tuple[str, str], Dict[str, Any]] = {}
+    for path, size, mtime_ns in packages:
         local = Path(path).name in map_packages
+        candidates = [
+            (entry, lower) for entry, lower in _package_texture_entries(path, size, mtime_ns)
+            if lower.removesuffix("_hd.dds").removesuffix(".dds") in refs
+            or (lower.startswith(DECAL_PREFIX) and lower.rsplit("_", 1)[0] + "_am" in refs)
+        ]
+        if not candidates:
+            continue
         try:
             with zipfile.ZipFile(path) as archive:
-                for entry in archive.namelist():
-                    lower = entry.lower()
+                for entry, lower in candidates:
+                    if lower.startswith(DECAL_PREFIX) and lower.endswith(_DECAL_COMPANION_SUFFIXES):
+                        kind = next(k for k in DECAL_COMPANION_KINDS if lower.endswith(f"_{k}.dds"))
+                        base = lower[:-len(f"_{kind}.dds")]
+                        if f"{base}_am" not in refs or ((base, kind) in companions
+                                                        and (companions[(base, kind)]["local"] or not local)):
+                            continue
+                        try:
+                            with archive.open(entry) as f:
+                                header = wot_common.parse_dds_header(f.read(128))
+                            dims = (header["width"], header["height"], header["fourcc"], header["mips"])
+                        except (OSError, ValueError, zipfile.BadZipFile):
+                            dims = (0, 0, "INVALID", 0)
+                        companions[(base, kind)] = {
+                            "kind": kind, "entry": entry, "package": path, "local": local,
+                            "width": dims[0], "height": dims[1], "format": dims[2], "mips": dims[3],
+                        }
+                        continue
                     if not lower.endswith(("_am.dds", "_am_hd.dds")):
                         continue
                     key = lower.removesuffix("_hd.dds").removesuffix(".dds")
@@ -735,26 +803,60 @@ def _scan_map_albedo(map_id: str, packages: tuple[tuple[str, int, int], ...]) ->
         except (OSError, zipfile.BadZipFile):
             continue
     result = {}
-    for variants in located.values():
+    for key, variants in located.items():
         high, low = variants.get(True), variants.get(False)
         record = high or low
         if record:
-            result[record["entry"]] = {**record, "split": high is not None, "low": low if high else None}
+            result[record["entry"]] = {
+                **record, "split": high is not None, "low": low if high else None,
+                "companions": _decal_companion_list(companions, key),
+            }
     return result
 
 
-def scan_karelia_albedo(game_dir: str) -> Dict[str, Dict[str, Any]]:
-    return scan_map_albedo(game_dir, KARELIA_MAP)
+def _decal_companion_list(companions: Dict[tuple[str, str], Dict[str, Any]], am_key: str) -> List[Dict[str, Any]]:
+    base = am_key.removesuffix("_am")
+    if not am_key.startswith(DECAL_PREFIX) or base == am_key:
+        return []
+    return [companions[(base, kind)] for kind in DECAL_COMPANION_KINDS if (base, kind) in companions]
 
 
 def scan_map_albedo(game_dir: str, map_id: str) -> Dict[str, Dict[str, Any]]:
     return _scan_map_albedo(map_id, _package_stamps(detect_client_paths(game_dir)["packages"]))
 
 
+def map_upscale_factor(entry: str, width: int, height: int, scale: int) -> int:
+    """Upscale factor for a map texture; decals are capped at the client's 1024 px atlas limit."""
+    if not entry.casefold().startswith(DECAL_PREFIX):
+        return effective_upscale_factor(width, height, scale)
+    edge = max(width, height)
+    for factor in ((4, 2) if scale == 4 else (2,)):
+        if edge * factor <= DECAL_ATLAS_MAX:
+            return factor
+    raise ValueError(f"Decal atlas caps decals at {DECAL_ATLAS_MAX} px")
+
+
+def map_scaled_dimensions(entry: str, width: int, height: int, scale: int) -> tuple[int, int]:
+    factor = map_upscale_factor(entry, width, height, scale)
+    return width * factor, height * factor
+
+
 def map_albedo_blocker(record: Dict[str, Any], map_id: Optional[str] = None) -> str:
     entry_cf = record["entry"].casefold()
     if entry_cf.startswith("maps/landscape/"):
         return "Terrain atlas requires the original size"
+    if entry_cf.startswith(DECAL_PREFIX):
+        # The client's decal atlas rejects entries above 1024 px and requires AM/NM/GMM to share one size,
+        # so a decal is upscaled only together with every companion it has.
+        if max(record["width"], record["height"]) * 2 > DECAL_ATLAS_MAX:
+            return f"Decal atlas caps decals at {DECAL_ATLAS_MAX} px"
+        if record["split"]:
+            return "Decal HD/SD split is unsupported"
+        for companion in record.get("companions") or ():
+            if (companion["format"] != record["format"]
+                    or (companion["width"], companion["height"], companion["mips"])
+                    != (record["width"], record["height"], record["mips"])):
+                return f"Decal companion {Path(companion['entry']).name} does not match the albedo size or format"
     if map_id and entry_cf.startswith(f"spaces/{map_id.casefold()}/"):
         return "Map-wide space texture (kept at original size)"
     if record["format"] not in ("DXT1", "DXT5"):
@@ -858,8 +960,16 @@ def resolve_camo_specs(game_dir: str, paths: Optional[set[str]] = None, scale: O
     )
 
 
+# Bump when camo encoding changes so Patch Sync rebuilds archives made by older recipes.
+# 2: uniform BC weighting for CAMO_MASK textures.
+CAMO_RECIPE_VERSION = 2
+
+
 def camo_source_signatures(specs: list[CamoTexture]) -> dict[str, str]:
-    return {item.entry: f"{item.cache_key}:{item.target_width}x{item.target_height}:{item.encoding}" for item in specs}
+    return {
+        item.entry: f"{item.cache_key}:{item.target_width}x{item.target_height}:{item.encoding}:r{CAMO_RECIPE_VERSION}"
+        for item in specs
+    }
 
 
 _CAMO_ARCHIVE_LOCK = threading.Lock()

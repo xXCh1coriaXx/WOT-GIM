@@ -87,6 +87,9 @@ extern "C" HRESULT WINAPI proxy_D3D11CreateDevice(
             ProxyLog(1, "Wrapped D3D11CreateDevice (atlasScale=%u, treeAtlasScale=%u, driverType=%u)",
                      cfg.atlasScale, cfg.treeAtlasScale, static_cast<unsigned>(DriverType));
         }
+        else if (ShouldApplyLatencyOnly(retAddr)) {
+            ApplyFrameLatencyOnly(*ppDevice);
+        }
     }
 
     return hr;
@@ -123,6 +126,9 @@ extern "C" HRESULT WINAPI proxy_D3D11CreateDeviceAndSwapChain(
             const ProxyConfig& cfg = GetProxyConfig();
             ProxyLog(1, "Wrapped D3D11CreateDeviceAndSwapChain (atlasScale=%u, treeAtlasScale=%u, driverType=%u)",
                      cfg.atlasScale, cfg.treeAtlasScale, static_cast<unsigned>(DriverType));
+        }
+        else if (ShouldApplyLatencyOnly(retAddr)) {
+            ApplyFrameLatencyOnly(*ppDevice);
         }
     }
 

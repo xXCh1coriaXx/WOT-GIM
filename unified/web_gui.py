@@ -7,8 +7,10 @@ Serves unified/gui_static/ and exposes REST + SSE endpoints on 127.0.0.1.
 
 import argparse
 import copy
+import ctypes
 import gzip
 import hashlib
+import http.client
 import secrets
 import time
 import functools
@@ -17,6 +19,7 @@ import json
 import msvcrt
 import os
 import queue
+import subprocess
 import sys
 import threading
 import tempfile
@@ -66,6 +69,7 @@ from wot_discovery import (  # noqa: E402
     scan_map_albedo,
     selected_camo_paths,
     scaled_dimensions,
+    map_scaled_dimensions,
     upscale_scale,
     vehicle_icon,
 )
@@ -78,6 +82,7 @@ from build_mod import (  # noqa: E402
     build_camos_wotmod,
     build_texture_wotmod,
     camo_cache_model,
+    find_tank_cache_path,
 )
 from map_textures import (  # noqa: E402
     build_map_selection,
@@ -100,6 +105,7 @@ from unified_core import (  # noqa: E402
     get_configured_maps,
     install_map_package,
     map_package_status,
+    normalize_shadows,
     plan_sync,
     remove_map_package,
     resolve_albedo_tank_specs,
@@ -108,6 +114,94 @@ from unified_core import (  # noqa: E402
 from verify_unified import _inspect_native_shadow, get_unified_status, run_unified_verification  # noqa: E402
 
 STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "gui_static")
+DESKTOP_ACTIVATE_PATH = "/api/desktop/activate"
+# Set on the replacement process started by /api/restart: the PID it must outlive before binding.
+RESTART_WAIT_ENV = "WOT_GIM_RESTART_WAIT_PID"
+_RESTART_WAIT_TIMEOUT_SEC = 60.0
+# Per-user GUI state that outlives the process: desktop window placement and the last open tab.
+GUI_STATE_PATH = os.path.join(os.environ.get("LOCALAPPDATA") or os.path.expanduser("~"), "WOT-GIM", "gui_state.json")
+_GUI_STATE_LOCK = threading.Lock()
+_UI_TAB_CHARS = frozenset("abcdefghijklmnopqrstuvwxyz0123456789-")
+
+
+def _load_gui_state() -> Dict[str, Any]:
+    try:
+        with open(GUI_STATE_PATH, "r", encoding="utf-8") as fh:
+            data = json.load(fh)
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _update_gui_state(**changes: Any) -> None:
+    """Merge changes into the state file, written atomically. Failures are logged, never raised."""
+    with _GUI_STATE_LOCK:
+        data = _load_gui_state()
+        data.update(changes)
+        tmp = f"{GUI_STATE_PATH}.{os.getpid()}.tmp"
+        try:
+            os.makedirs(os.path.dirname(GUI_STATE_PATH), exist_ok=True)
+            with open(tmp, "w", encoding="utf-8") as fh:
+                json.dump(data, fh, indent=2)
+            os.replace(tmp, GUI_STATE_PATH)
+        except OSError as err:
+            print(f"[GUI] Could not save GUI state: {err}")
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+
+
+def _valid_ui_tab(tab: Any) -> bool:
+    return isinstance(tab, str) and 0 < len(tab) <= 32 and set(tab) <= _UI_TAB_CHARS
+
+
+def _spawn_replacement_gui() -> None:
+    """Start a detached copy of this GUI with the same arguments; it waits for this process to exit."""
+    env = dict(os.environ)
+    env[RESTART_WAIT_ENV] = str(os.getpid())
+    flags = 0
+    if os.name == "nt":
+        flags = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
+    subprocess.Popen(
+        [sys.executable, os.path.abspath(__file__), *sys.argv[1:]],
+        cwd=os.getcwd(),
+        env=env,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        close_fds=True,
+        creationflags=flags,
+    )
+
+
+def _wait_for_process_exit(pid: int, timeout: float) -> bool:
+    """Block until pid exits. True if it exited (or never existed), False on timeout."""
+    if pid <= 0 or pid == os.getpid():
+        return True
+    if os.name == "nt":
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.OpenProcess.restype = ctypes.c_void_p
+        kernel32.OpenProcess.argtypes = (ctypes.c_uint32, ctypes.c_int, ctypes.c_uint32)
+        kernel32.WaitForSingleObject.argtypes = (ctypes.c_void_p, ctypes.c_uint32)
+        kernel32.WaitForSingleObject.restype = ctypes.c_uint32
+        kernel32.CloseHandle.argtypes = (ctypes.c_void_p,)
+        synchronize = 0x00100000
+        handle = kernel32.OpenProcess(synchronize, False, pid)
+        if not handle:
+            return True  # Already gone (or not ours to wait on).
+        try:
+            return kernel32.WaitForSingleObject(handle, int(max(0.0, timeout) * 1000)) == 0
+        finally:
+            kernel32.CloseHandle(handle)
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        try:
+            os.kill(pid, 0)
+        except OSError:
+            return True
+        time.sleep(0.1)
+    return False
 
 
 def _map_archive(map_spec: Dict[str, Any]) -> Path:
@@ -145,7 +239,7 @@ def _map_specs(game_dir: str, map_cfg: Dict[str, Any], paths: set[str], scale: i
         blocker = map_albedo_blocker(record, map_cfg["map_id"])
         if blocker:
             raise ValueError(f"{entry}: {blocker}")
-        scaled_dimensions(record["width"], record["height"], scale)
+        map_scaled_dimensions(entry, record["width"], record["height"], scale)
         results.append(record)
     return results
 
@@ -684,17 +778,6 @@ class JobManager:
         return True
 
 
-def _find_cached_png(base_name: str, tw: int, th: int, model_token: str, allow_legacy: bool) -> Optional[str]:
-    model_file = f"{base_name}_{model_token}_{tw}x{th}.png"
-    if os.path.isfile(os.path.join(DEFAULT_CACHE_DIR, model_file)):
-        return model_file
-    if allow_legacy:
-        legacy_file = f"{base_name}_{tw}x{th}.png"
-        if os.path.isfile(os.path.join(DEFAULT_CACHE_DIR, legacy_file)):
-            return legacy_file
-    return None
-
-
 def _configured_tank(config: Dict[str, Any], nation: str, vehicle_dir: str) -> Dict[str, Any]:
     return next((tank for tank in config.get("tanks", [])
                  if tank.get("nation") == nation and tank.get("vehicle_dir") == vehicle_dir), {})
@@ -799,14 +882,16 @@ def _make_build_runtime(
         )
         if rt["mods_dir"] and os.path.isdir(rt["mods_dir"]):
             deployment.require_current(game_closed=True)
-            _sync_wotmod(t_out, spec["wotmod"], DEFAULT_OUT_DIR, False, rt["mods_dir"])
+            _sync_wotmod(t_out, spec["wotmod"], DEFAULT_OUT_DIR, False, rt["mods_dir"], cancel_event=cancel_event)
 
-    def _build_core(progress_cb, _cancel_event):
+    def _build_core(progress_cb, cancel_event):
         rt = _load_runtime_cfg()
-        res = build_unified_core_wotmod(rt["game_dir"], rt["cfg"], out_dir=DEFAULT_OUT_DIR, progress_cb=progress_cb)
-        if rt["mods_dir"] and os.path.isdir(rt["mods_dir"]):
+        res = build_unified_core_wotmod(rt["game_dir"], rt["cfg"], out_dir=DEFAULT_OUT_DIR,
+                                       progress_cb=progress_cb, cancel_event=cancel_event)
+        if rt["mods_dir"]:
             deployment.require_current(game_closed=True)
-            _sync_wotmod(res["path"], CORE_WOTMOD, DEFAULT_OUT_DIR, False, rt["mods_dir"])
+            os.makedirs(rt["mods_dir"], exist_ok=True)
+            _sync_wotmod(res["path"], CORE_WOTMOD, DEFAULT_OUT_DIR, False, rt["mods_dir"], cancel_event=cancel_event)
 
     def _build_camos(progress_cb, cancel_event, cpu_workers: int = 0):
         rt = _load_runtime_cfg()
@@ -826,7 +911,7 @@ def _make_build_runtime(
         )
         if rt["mods_dir"] and os.path.isdir(rt["mods_dir"]):
             deployment.require_current(game_closed=True)
-            _sync_wotmod(c_out, CAMOS_WOTMOD, DEFAULT_OUT_DIR, False, rt["mods_dir"])
+            _sync_wotmod(c_out, CAMOS_WOTMOD, DEFAULT_OUT_DIR, False, rt["mods_dir"], cancel_event=cancel_event)
 
     def _build_map_target(m_key: str, progress_cb, cancel_event, cpu_workers: int = 0):
         rt = _load_runtime_cfg()
@@ -870,7 +955,7 @@ def _dispatch_apply_sync(
     with CONFIG_IO_LOCK:
         cfg = ensure_unified_config(config_path)
     deployment = ClientDeploymentTarget.capture(cfg["game_dir"])
-    shadows_cfg = {**DEFAULT_SHADOWS_CONFIG, **(cfg.get("shadows") or {})}
+    shadows_cfg = normalize_shadows(cfg.get("shadows"))
     native_st = _inspect_native_shadow(cfg["game_dir"], shadows_cfg)
     plan = plan_sync(cfg["game_dir"], DEFAULT_OUT_DIR, cfg, native_status=native_st)
     if not plan["valid"]:
@@ -879,9 +964,9 @@ def _dispatch_apply_sync(
     if apply_native_raw is None:
         do_native = bool(plan["native_apply"])
     elif bool(apply_native_raw):
-        if _any_native_enabled(shadows_cfg) and native_st.get("blocked_reason"):
+        do_native = bool(native_st.get("needs_apply"))
+        if (do_native or _any_native_enabled(shadows_cfg)) and native_st.get("blocked_reason"):
             return 400, {"error": native_st["blocked_reason"]}
-        do_native = bool(_any_native_enabled(shadows_cfg) and native_st.get("needs_apply", True))
     else:
         do_native = False
 
@@ -897,12 +982,26 @@ def _dispatch_apply_sync(
     _build_map_target = ops["build_map_target"]
 
     subjobs: List[Any] = []
+    if plan["core_build"]:
+        subjobs.append(("Unified Core", "core", _build_core))
+    elif plan["core_sync"]:
+        def _sync_core(_pcb, cancel_event):
+            rt = _load_runtime_cfg()
+            deployment.require_current(game_closed=True)
+            os.makedirs(rt["mods_dir"], exist_ok=True)
+            _sync_wotmod(os.path.join(DEFAULT_OUT_DIR, CORE_WOTMOD), CORE_WOTMOD, DEFAULT_OUT_DIR,
+                        False, rt["mods_dir"], cancel_event=cancel_event)
+        subjobs.append(("Sync Unified Core", "core", _sync_core))
+
+    # The current package must be published before removing a working predecessor.
+    core_prerequisites = ["core"] if subjobs else []
     if plan["superseded_remove"] or plan["tanks_remove"] or plan["camos_remove"]:
         def _run_cleanup(_pcb, _ce, snap_plan=plan):
             rt = _load_runtime_cfg()
             deployment.require_current(game_closed=True)
             cleanup_sync_packages(rt["mods_dir"], DEFAULT_OUT_DIR, snap_plan)
-        subjobs.append(("Cleanup", "cleanup", _run_cleanup, {"exclusive": True}))
+        subjobs.append(("Cleanup", "cleanup", _run_cleanup,
+                        {"exclusive": True, "depends_on": core_prerequisites}))
 
     if do_native:
         def _run_native(_pcb, _ce):
@@ -910,17 +1009,8 @@ def _dispatch_apply_sync(
             deployment.require_current(game_closed=True)
             for line in apply_native_profile(rt["game_dir"], rt["cfg"], DEFAULT_OUT_DIR):
                 print(f"[NATIVE] {line}")
-        subjobs.append(("Native EXE & Proxy", "native", _run_native, {"exclusive": True}))
-
-    if plan["core_build"]:
-        subjobs.append(("Unified Core", "core", _build_core))
-    elif plan["core_sync"]:
-        def _sync_core(_pcb, _ce):
-            rt = _load_runtime_cfg()
-            if rt["mods_dir"] and os.path.isdir(rt["mods_dir"]):
-                deployment.require_current(game_closed=True)
-                _atomic_copy(os.path.join(DEFAULT_OUT_DIR, CORE_WOTMOD), os.path.join(rt["mods_dir"], CORE_WOTMOD))
-        subjobs.append(("Sync Unified Core", "core", _sync_core))
+        subjobs.append(("Native EXE & Proxy", "native", _run_native,
+                        {"exclusive": True, "depends_on": core_prerequisites}))
 
     parallel_targets = (
         len(plan["tanks_build"])
@@ -1010,6 +1100,13 @@ def make_handler(config_path: str, job_mgr: JobManager):
                 super().handle()
             except ConnectionError:
                 self.close_connection = True
+
+        def end_headers(self) -> None:
+            # Central choke point: every response (JSON, static, images, SSE, 304) is
+            # protected against clickjacking from other origins.
+            self.send_header("X-Frame-Options", "DENY")
+            self.send_header("Content-Security-Policy", "frame-ancestors 'none'")
+            super().end_headers()
 
         def _send_json(self, code: int, data: Any) -> None:
             body = json.dumps(data).encode("utf-8")
@@ -1136,6 +1233,11 @@ def make_handler(config_path: str, job_mgr: JobManager):
                 self._send_json(200, {"token": session_token})
                 return
 
+            if path == "/api/ui-state":
+                tab = _load_gui_state().get("tab")
+                self._send_json(200, {"tab": tab if _valid_ui_tab(tab) else None})
+                return
+
             if path == "/api/status":
                 try:
                     cfg = ensure_unified_config(config_path)
@@ -1208,12 +1310,20 @@ def make_handler(config_path: str, job_mgr: JobManager):
                 items = []
                 am_model = cfg.get("am_model", "ultrasharp-4x")
                 anm_model = cfg.get("anm_model", "4x-Normal-RG0-DXT5nm")
+                cached_names = {item.name for item in Path(DEFAULT_CACHE_DIR).glob("*.png")}
                 for rel_base, pkg_name, vw, vh, tw, th, fourcc, tex_type in raw_tex:
                     if tex_type not in ("AM", "ANM"):
                         continue
                     base_name = Path(rel_base).name
                     model = anm_model if tex_type == "ANM" else am_model
-                    cached_file = _find_cached_png(base_name, tw, th, model, model == "ultrasharp-4x")
+                    try:
+                        cached_path = find_tank_cache_path(cfg["game_dir"], nation, vehicle_dir, rel_base,
+                                                          pkg_name, model, tw, th, cached_names=cached_names,
+                                                          cache_dir=DEFAULT_CACHE_DIR)
+                        cached_file = os.path.basename(cached_path) if cached_path else None
+                    except (OSError, KeyError, zipfile.BadZipFile):
+                        # The built archive and vanilla entry are still useful without this cache.
+                        cached_file = None
                     entry = f"vehicles/{nation}/{vehicle_dir}/{rel_base}_hd.dds"
                     items.append({
                         "rel_base": rel_base,
@@ -1440,6 +1550,26 @@ def make_handler(config_path: str, job_mgr: JobManager):
 
             self._send_json(404, {"error": "Not found"})
 
+        def _handle_desktop_activate(self, host: str) -> None:
+            # A second launcher cannot know this process's session token, so this one
+            # action skips it. It only focuses the existing window. Browsers always
+            # send Origin on POST, so any page (cross-site or not) is rejected, and
+            # the Host check blocks DNS rebinding.
+            self.close_connection = True
+            self._drain_small_body()
+            port = self.server.server_port
+            if host not in (f"127.0.0.1:{port}", f"localhost:{port}") or self.headers.get("Origin") is not None:
+                self._send_json(403, {"error": "Activation is only accepted from a local launcher"})
+                return
+            activate = getattr(self.server, "desktop_activate", None)
+            if activate is None:
+                self._send_json(404, {"error": "No desktop window"})
+                return
+            if not activate():
+                self._send_json(409, {"error": "The desktop window is closing"})
+                return
+            self._send_json(200, {"ok": True})
+
         def _drain_small_body(self) -> None:
             try:
                 length = int(self.headers.get("Content-Length", "0"))
@@ -1450,6 +1580,9 @@ def make_handler(config_path: str, job_mgr: JobManager):
 
         def do_POST(self) -> None:
             host = self.headers.get("Host", "").lower()
+            if urlparse(self.path).path == DESKTOP_ACTIVATE_PATH:
+                self._handle_desktop_activate(host)
+                return
             token = self.headers.get("X-Session-Token", "")
             if (host not in (f"127.0.0.1:{self.server.server_port}", f"localhost:{self.server.server_port}")
                     or not token.isascii() or not secrets.compare_digest(token, session_token)):
@@ -1641,9 +1774,7 @@ def make_handler(config_path: str, job_mgr: JobManager):
                                     if k in seen_keys:
                                         raise ValueError(f"Duplicate tank key: {k}")
                                     seen_keys.add(k)
-                        shadows = dict(DEFAULT_SHADOWS_CONFIG)
-                        if isinstance(cfg_data.get("shadows"), dict):
-                            shadows.update(cfg_data["shadows"])
+                        shadows = normalize_shadows(cfg_data.get("shadows"))
                         if shadows.get("profile") not in ("universal", "stock"):
                             raise ValueError("Invalid shadow profile")
                         if type(shadows.get("atlas_scale")) is not int or shadows["atlas_scale"] not in (2, 3, 4):
@@ -1668,7 +1799,31 @@ def make_handler(config_path: str, job_mgr: JobManager):
                     self._send_json(409, {"error": "There is no active job to cancel"})
                 return
 
-            if path == "/api/shutdown":
+            if path == "/api/ui-state":
+                tab = payload.get("tab") if isinstance(payload, dict) else None
+                if not _valid_ui_tab(tab):
+                    self._send_json(400, {"error": "Invalid tab"})
+                    return
+                _update_gui_state(tab=tab)
+                self._send_json(200, {"ok": True})
+                return
+
+            if path in ("/api/shutdown", "/api/restart"):
+                if path == "/api/restart":
+                    if job_mgr.is_running():
+                        self._send_json(409, {"error": "Wait for the running job to finish (or cancel it) before restarting"})
+                        return
+                    try:
+                        _spawn_replacement_gui()
+                    except OSError as err:
+                        self._send_json(500, {"error": f"Could not start a new GUI process: {err}"})
+                        return
+                desktop_quit = getattr(self.server, "desktop_quit", None)
+                if desktop_quit is not None:
+                    # Close the window instead; its closing handler confirms a running job.
+                    self._send_json(200, {"ok": True})
+                    threading.Thread(target=desktop_quit, daemon=True).start()
+                    return
                 job_mgr.close_admission()
                 self._send_json(200, {"ok": True})
                 def _shutdown():
@@ -1766,6 +1921,14 @@ def make_handler(config_path: str, job_mgr: JobManager):
                 _build_camos = ops["build_camos"]
                 _build_map_target = ops["build_map_target"]
 
+                def _wanted_maps(config: Dict[str, Any]) -> List[Dict[str, Any]]:
+                    return [m for m in get_configured_maps(config) if m.get("enabled", True) and m.get("textures")]
+
+                def _install_maps(_pcb, _ce):
+                    rt = _load_runtime_cfg()
+                    deployment.require_current(game_closed=True)
+                    deploy_configured_maps(rt["game_dir"], DEFAULT_OUT_DIR, rt["cfg"])
+
                 def _run(progress_cb, cancel_event):
                     if target.startswith("map:"):
                         _build_map_target(target.removeprefix("map:"), progress_cb, cancel_event)
@@ -1778,6 +1941,11 @@ def make_handler(config_path: str, job_mgr: JobManager):
                             _build_single_tank(t_key, progress_cb, cancel_event)
                         if rt["cfg"].get("include_camos", True) and selected_camo_paths(rt["cfg"]):
                             _build_camos(progress_cb, cancel_event)
+                        wanted = _wanted_maps(rt["cfg"])
+                        for m in wanted:
+                            _build_map_target(m["key"], progress_cb, cancel_event)
+                        if wanted:
+                            _install_maps(progress_cb, cancel_event)
                     elif target == "camos":
                         _build_camos(progress_cb, cancel_event)
                     elif target != "core":
@@ -1797,7 +1965,8 @@ def make_handler(config_path: str, job_mgr: JobManager):
                     job_target = "core"
                 elif target == "all":
                     active_tanks = resolve_albedo_tank_specs(cfg, cfg["game_dir"])
-                    balanced_workers = _balanced_cpu_workers(len(active_tanks) + (1 if camo_specs else 0))
+                    wanted_maps = _wanted_maps(cfg)
+                    balanced_workers = _balanced_cpu_workers(len(active_tanks) + (1 if camo_specs else 0) + len(wanted_maps))
                     subjobs: List[Any] = [("Unified Core", "core", _build_core)]
                     for t_key, spec in active_tanks.items():
                         t_label = spec.get("display_name") or t_key
@@ -1812,6 +1981,15 @@ def make_handler(config_path: str, job_mgr: JobManager):
                             "camos",
                             lambda pcb, ce, cw=balanced_workers: _build_camos(pcb, ce, cpu_workers=cw),
                         ))
+                    for m in wanted_maps:
+                        subjobs.append((
+                            f"{m['name']} Albedo",
+                            f"map:{m['key']}",
+                            lambda pcb, ce, k=m["key"], cw=balanced_workers: _build_map_target(k, pcb, ce, cpu_workers=cw),
+                        ))
+                    if wanted_maps:
+                        subjobs.append(("Install Maps", "maps_deploy", _install_maps,
+                                        {"depends_on": [f"map:{m['key']}" for m in wanted_maps]}))
                 else:
                     all_specs = resolve_albedo_tank_specs(cfg, cfg["game_dir"], include_disabled=True)
                     if target in all_specs:
@@ -1915,6 +2093,10 @@ class AutoShutdownMonitor:
 
 class _LocalHTTPServer(ThreadingHTTPServer):
     allow_reuse_address = os.name != "nt"
+    # Set by desktop mode to the window's focus callback; served at DESKTOP_ACTIVATE_PATH.
+    desktop_activate: Optional[Callable[[], bool]] = None
+    # Set by desktop mode so /api/shutdown closes the window instead of leaving it on a dead server.
+    desktop_quit: Optional[Callable[[], None]] = None
 
     def server_close(self) -> None:
         monitor = getattr(self, "auto_shutdown_monitor", None)
@@ -2006,6 +2188,350 @@ def _open_ui(url: str, app_window: bool) -> None:
     webbrowser.open(url)
 
 
+def _attach_auto_shutdown(server: ThreadingHTTPServer, grace_sec: float) -> None:
+    server.auto_shutdown_monitor = AutoShutdownMonitor(
+        server, server.RequestHandlerClass.job_manager, grace_sec=grace_sec
+    )
+
+
+# --- Desktop mode (pywebview + Microsoft Edge WebView2) -----------------------
+
+_DESKTOP_TITLE = "WOT G.I.M"
+_DESKTOP_APP_ID = "WOT.GIM.Desktop"
+_DESKTOP_ICON = os.path.join(STATIC_DIR, "favicon.ico")
+_CLOSE_WHILE_JOB_PROMPT = (
+    "A build or deploy is still running.\n\n"
+    "Cancel it and close WOT G.I.M? The current step finishes writing before the app exits."
+)
+_SW_SHOW = 5
+_SW_RESTORE = 9
+_MB_YESNO = 0x04
+_MB_ICONWARNING = 0x30
+_MB_DEFBUTTON2 = 0x100
+_IDYES = 6
+_ASFW_ANY = 0xFFFFFFFF
+
+
+@functools.lru_cache(maxsize=None)
+class _WindowPlacement(ctypes.Structure):
+    _fields_ = [("length", ctypes.c_uint), ("flags", ctypes.c_uint), ("showCmd", ctypes.c_uint),
+                ("ptMinPosition", ctypes.c_long * 2), ("ptMaxPosition", ctypes.c_long * 2),
+                ("rcNormalPosition", ctypes.c_long * 4)]
+
+
+def _restores_to_maximized(hwnd: Optional[int]) -> bool:
+    """For a minimized window: True if restoring it would maximize it (WPF_RESTORETOMAXIMIZED)."""
+    if not hwnd:
+        return False
+    placement = _WindowPlacement()
+    placement.length = ctypes.sizeof(_WindowPlacement)
+    try:
+        if not _win_user32().GetWindowPlacement(ctypes.c_void_p(hwnd), ctypes.byref(placement)):
+            return False
+    except Exception:
+        return False
+    return bool(placement.flags & 0x2)
+
+
+def _win_user32() -> Any:
+    from ctypes import wintypes  # noqa: PLC0415
+
+    user32 = ctypes.WinDLL("user32", use_last_error=True)
+    user32.IsIconic.argtypes = [ctypes.c_void_p]
+    user32.IsIconic.restype = wintypes.BOOL
+    user32.ShowWindow.argtypes = [ctypes.c_void_p, ctypes.c_int]
+    user32.ShowWindow.restype = wintypes.BOOL
+    user32.SetForegroundWindow.argtypes = [ctypes.c_void_p]
+    user32.SetForegroundWindow.restype = wintypes.BOOL
+    user32.AllowSetForegroundWindow.argtypes = [wintypes.DWORD]
+    user32.AllowSetForegroundWindow.restype = wintypes.BOOL
+    user32.MessageBoxW.argtypes = [ctypes.c_void_p, wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.UINT]
+    user32.MessageBoxW.restype = ctypes.c_int
+    return user32
+
+
+def _load_desktop_backend() -> Optional[Any]:
+    """Return the pywebview module if a WebView2 desktop window can run, else None."""
+    try:
+        import webview  # noqa: PLC0415
+        from webview.platforms import winforms  # noqa: PLC0415
+    except Exception as err:  # ImportError, or pythonnet/.NET failing to load
+        print(f"[GUI] Desktop window unavailable ({type(err).__name__}: {err}); using a browser window instead")
+        return None
+    # Without WebView2, pywebview silently falls back to MSHTML (IE), which cannot run the UI.
+    if getattr(winforms, "renderer", None) != "edgechromium":
+        print("[GUI] Desktop window unavailable (Microsoft Edge WebView2 runtime not found); using a browser window instead")
+        return None
+    return webview
+
+
+def _confirm_close_while_job_running(hwnd: Optional[int]) -> bool:
+    flags = _MB_YESNO | _MB_ICONWARNING | _MB_DEFBUTTON2
+    return _win_user32().MessageBoxW(hwnd, _CLOSE_WHILE_JOB_PROMPT, _DESKTOP_TITLE, flags) == _IDYES
+
+
+class DesktopWindowShell:
+    """Owns the pywebview window: focus requests, close confirmation and tray actions.
+
+    In desktop mode the process lives until this window closes, which replaces
+    AutoShutdownMonitor, so an SSE reconnect (e.g. a page reload) cannot stop the server.
+    """
+
+    def __init__(
+        self,
+        job_mgr: JobManager,
+        *,
+        fallback_open: Callable[[], None],
+        fallback_quit: Callable[[], None],
+        confirm: Callable[[Optional[int]], bool] = _confirm_close_while_job_running,
+    ) -> None:
+        self._job_mgr = job_mgr
+        self._fallback_open = fallback_open
+        self._fallback_quit = fallback_quit
+        self._confirm = confirm
+        self._lock = threading.Lock()
+        self._window: Any = None
+        self._hwnd: Optional[int] = None
+        self._closing = False
+
+    def attach(self, window: Any) -> None:
+        with self._lock:
+            self._window = window
+        window.events.before_show += self._capture_hwnd
+        window.events.before_show += self._restore_placement
+        window.events.closing += self.on_closing
+
+    def detach(self) -> None:
+        with self._lock:
+            self._window = None
+            self._hwnd = None
+
+    def _capture_hwnd(self, window: Any) -> None:
+        # before_show runs on the GUI thread, where WinForms allows reading Handle.
+        try:
+            hwnd = int(window.native.Handle.ToInt64())
+        except Exception:
+            return
+        with self._lock:
+            self._hwnd = hwnd
+
+    @staticmethod
+    def _restore_placement(window: Any) -> None:
+        """before_show handler (GUI thread): reopen where the window was last closed.
+
+        WinForms bounds are physical pixels, so they round-trip exactly. A rectangle that no
+        longer overlaps a connected screen enough to grab the title bar is ignored.
+        """
+        saved = _load_gui_state().get("window")
+        if not isinstance(saved, dict):
+            return
+        try:
+            x, y, width, height = (int(saved[key]) for key in ("x", "y", "width", "height"))
+        except (KeyError, TypeError, ValueError):
+            return
+        if width < 200 or height < 150:
+            return
+        try:
+            from System.Drawing import Rectangle  # noqa: PLC0415 - loaded by pywebview's WinForms backend
+            from System.Windows.Forms import FormStartPosition, FormWindowState, Screen  # noqa: PLC0415
+
+            form = window.native
+            rect = Rectangle(x, y, width, height)
+            title_bar = Rectangle(x, y, width, 40)
+            visible = (Rectangle.Intersect(screen.WorkingArea, title_bar) for screen in Screen.AllScreens)
+            if not any(part.Width >= 120 and part.Height >= 20 for part in visible):
+                return
+            form.StartPosition = FormStartPosition.Manual
+            form.Bounds = rect
+            if saved.get("maximized") is True:
+                form.WindowState = FormWindowState.Maximized
+        except Exception as err:
+            print(f"[GUI] Could not restore the window position: {err}")
+
+    def _save_placement(self, window: Any) -> None:
+        """Record the restored (un-maximized) bounds and whether the window was maximized."""
+        try:
+            from System.Windows.Forms import FormWindowState  # noqa: PLC0415
+
+            form = window.native
+            state = form.WindowState
+            bounds = form.Bounds if state == FormWindowState.Normal else form.RestoreBounds
+            maximized = state == FormWindowState.Maximized
+            if state == FormWindowState.Minimized:
+                maximized = _restores_to_maximized(self._hwnd)
+            placement = {"x": int(bounds.X), "y": int(bounds.Y), "width": int(bounds.Width),
+                         "height": int(bounds.Height), "maximized": bool(maximized)}
+        except Exception as err:
+            print(f"[GUI] Could not read the window position: {err}")
+            return
+        if placement["width"] > 0 and placement["height"] > 0:
+            _update_gui_state(window=placement)
+
+    def on_closing(self, window: Any = None) -> bool:
+        """pywebview closing handler, run on the GUI thread. False keeps the window open."""
+        if self._job_mgr.is_running():
+            with self._lock:
+                hwnd = self._hwnd
+            if not self._confirm(hwnd):
+                return False
+        with self._lock:
+            self._closing = True
+            current = window if window is not None else self._window
+        if current is not None:
+            self._save_placement(current)
+        # Refuse new jobs and cancel a running one. The caller of webview.start()
+        # then waits in JobManager.shutdown() until the job stops at a safe point.
+        self._job_mgr.close_admission()
+        return True
+
+    def activate(self) -> bool:
+        """Bring the window to the front from any thread. False once closing has begun.
+
+        Before the window exists there is nothing to focus: the new window takes focus itself.
+        """
+        with self._lock:
+            if self._closing:
+                return False
+            if self._window is None:
+                return True
+        threading.Thread(target=self._bring_to_front, name="gui-activate", daemon=True).start()
+        return True
+
+    def _bring_to_front(self) -> None:
+        with self._lock:
+            window, hwnd = self._window, self._hwnd
+        if window is None:
+            return
+        try:
+            if hwnd:
+                user32 = _win_user32()
+                user32.ShowWindow(hwnd, _SW_RESTORE if user32.IsIconic(hwnd) else _SW_SHOW)
+                user32.SetForegroundWindow(hwnd)
+            else:
+                window.restore()
+                window.show()
+        except Exception as err:
+            print(f"[GUI] Could not focus the desktop window: {err}")
+
+    def open_ui(self) -> None:
+        """Tray "Open": focus the window, or open a browser window after a fallback."""
+        with self._lock:
+            has_window = self._window is not None
+        if has_window:
+            self.activate()
+        else:
+            self._fallback_open()
+
+    def quit(self) -> None:
+        """Tray "Quit": close the window through on_closing, so a running job still asks first."""
+        with self._lock:
+            window = self._window
+        if window is None:
+            self._fallback_quit()
+        else:
+            window.destroy()
+
+
+def _activate_running_window(port: int, timeout: float = 3.0) -> Optional[int]:
+    """Ask the instance on port to focus its desktop window. Returns the HTTP status or None."""
+    if os.name == "nt":
+        try:
+            # This launcher holds the user's foreground right; hand it to the running instance.
+            _win_user32().AllowSetForegroundWindow(_ASFW_ANY)
+        except Exception:
+            pass
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=timeout)
+    try:
+        conn.request("POST", DESKTOP_ACTIVATE_PATH, body=b"{}", headers={"Content-Type": "application/json"})
+        return conn.getresponse().status
+    except (OSError, http.client.HTTPException):
+        return None
+    finally:
+        conn.close()
+
+
+def _run_desktop(
+    webview: Any,
+    server: ThreadingHTTPServer,
+    url: str,
+    *,
+    config_path: str,
+    tray_enabled: bool,
+    debug: bool,
+    idle_grace: Optional[float],
+) -> None:
+    """Serve on a background thread and run the WebView2 window on the main thread.
+
+    pywebview must own the main thread. The tray keeps its own Win32 message loop on
+    a separate thread: TrayController.run() creates its hidden window on the calling
+    thread, and Win32 message queues are per-thread, so the two loops never compete.
+    If the window cannot start, the browser fallback (with AutoShutdownMonitor when
+    idle_grace is set) takes over.
+    """
+    job_mgr = server.RequestHandlerClass.job_manager
+    shell = DesktopWindowShell(job_mgr, fallback_open=lambda: _open_ui(url, True), fallback_quit=server.shutdown)
+    # Hooks go in before serving, so a second launch never sees a desktop instance as a browser one.
+    server.desktop_activate = shell.activate
+    server.desktop_quit = shell.quit
+    server_thread = threading.Thread(target=server.serve_forever, name="gui-http", daemon=True)
+    server_thread.start()
+    tray = tray_thread = None
+    if tray_enabled:
+        import tray_gui  # noqa: PLC0415
+
+        tray = tray_gui.TrayController(
+            on_open=shell.open_ui,
+            on_apply_sync=lambda: start_apply_sync_job(config_path, job_mgr),
+            on_verify=lambda: start_verify_job(config_path, job_mgr),
+            on_quit=shell.quit,
+        )
+        tray_thread = threading.Thread(target=tray.run, name="gui-tray", daemon=True)
+        tray_thread.start()
+    try:
+        try:
+            try:
+                # Own taskbar identity, so the button shows our icon instead of pythonw's.
+                ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(_DESKTOP_APP_ID)
+            except Exception:
+                pass
+            window = webview.create_window(
+                _DESKTOP_TITLE,
+                url,
+                width=1360,
+                height=860,
+                min_size=(1024, 640),
+                text_select=True,
+                background_color="#100f0d",
+            )
+            shell.attach(window)
+            webview.start(
+                gui="edgechromium",
+                debug=debug,
+                icon=_DESKTOP_ICON if os.path.isfile(_DESKTOP_ICON) else None,
+            )
+        except Exception as err:
+            server.desktop_activate = server.desktop_quit = None
+            shell.detach()
+            print(f"[GUI] Desktop window failed to start ({type(err).__name__}: {err}); using a browser window instead")
+            if idle_grace is not None:
+                _attach_auto_shutdown(server, idle_grace)
+            _open_ui(url, True)
+            while server_thread.is_alive():
+                server_thread.join(0.5)
+    except KeyboardInterrupt:
+        print("\n[GUI] Shutting down...")
+    finally:
+        server.desktop_activate = server.desktop_quit = None
+        # Keep the tray icon while a cancelled job reaches a safe stopping point.
+        job_mgr.shutdown()
+        if tray is not None:
+            tray.stop()
+        server.shutdown()
+        server.server_close()
+        if tray_thread is not None:
+            tray_thread.join(2.0)
+
+
 def main() -> None:
     if sys.stdout is None:
         sys.stdout = open(os.devnull, "w", encoding="utf-8")
@@ -2026,26 +2552,65 @@ def main() -> None:
     parser.add_argument("--no-auto-shutdown", dest="auto_shutdown", action="store_false", help="Keep server running after tabs close")
     parser.set_defaults(auto_shutdown=None)
     parser.add_argument("--idle-grace", type=float, default=None, help="Seconds to wait after last tab closes")
+    parser.add_argument("--desktop", dest="desktop", action="store_true",
+                        help="Open the UI in a native desktop window (pywebview + WebView2); "
+                             "falls back to --app-window if unavailable")
+    parser.add_argument("--no-desktop", dest="desktop", action="store_false", help="Use a browser window or tab")
+    parser.set_defaults(desktop=False)
+    parser.add_argument("--debug", action="store_true", help="Enable developer tools in the desktop window")
     parser.add_argument("--config", default=DEFAULT_CONFIG_PATH, help="Path to config.json")
     args = parser.parse_args()
 
-    app_window = (args.open_browser or args.tray) if args.app_window is None else args.app_window
-    auto_shutdown = (args.open_browser or args.tray) if args.auto_shutdown is None else args.auto_shutdown
+    # A restart: the old instance still holds the workspace lock until it exits.
+    restart_pid = os.environ.pop(RESTART_WAIT_ENV, "")
+    restarted = restart_pid.isdigit()
+    if restarted and not _wait_for_process_exit(int(restart_pid), _RESTART_WAIT_TIMEOUT_SEC):
+        print(f"[GUI] Previous instance (PID {restart_pid}) is still running")
+
+    wants_ui = args.open_browser or args.tray or args.desktop
+    open_ui = args.open_browser or args.desktop
+    app_window = wants_ui if args.app_window is None else args.app_window
+    auto_shutdown = wants_ui if args.auto_shutdown is None else args.auto_shutdown
     idle_grace = (3.0 if args.tray else 5.0) if args.idle_grace is None else args.idle_grace
     try:
+        # Desktop mode closes with its window; the tab monitor is attached only on fallback.
         server, bound_port = start_server(
             port=args.port,
             config_path=args.config,
-            auto_shutdown_grace=(idle_grace if auto_shutdown else None),
+            auto_shutdown_grace=(idle_grace if auto_shutdown and not args.desktop else None),
         )
     except WorkspaceAlreadyOpen as err:
         print(f"[GUI] {err}")
-        if (args.open_browser or args.tray) and err.port is not None:
+        if wants_ui and err.port is not None:
+            if args.desktop:
+                status = _activate_running_window(err.port)
+                if status == 200:
+                    print("[GUI] Focused the running desktop window")
+                    return
+                if status == 409:
+                    print("[GUI] The running window is closing; launch again once it has exited")
+                    return
             _open_ui(f"http://127.0.0.1:{err.port}/", app_window)
         return
 
     url = f"http://127.0.0.1:{bound_port}/"
     print(f"[GUI] WOT G.I.M Web GUI running at {url}")
+
+    if args.desktop:
+        webview = _load_desktop_backend()
+        if webview is not None:
+            _run_desktop(
+                webview,
+                server,
+                url,
+                config_path=args.config,
+                tray_enabled=args.tray,
+                debug=args.debug,
+                idle_grace=(idle_grace if auto_shutdown else None),
+            )
+            return
+        if auto_shutdown:
+            _attach_auto_shutdown(server, idle_grace)
 
     if args.tray:
         import tray_gui  # noqa: PLC0415
@@ -2065,7 +2630,7 @@ def main() -> None:
                 tray.stop()
 
         threading.Thread(target=_serve_and_stop_tray, daemon=True).start()
-        if args.open_browser:
+        if open_ui and not restarted:
             threading.Timer(0.4, lambda: _open_ui(url, app_window)).start()
         try:
             tray.run()
@@ -2078,7 +2643,7 @@ def main() -> None:
             server.server_close()
         return
 
-    if args.open_browser:
+    if open_ui and not restarted:
         threading.Timer(0.4, lambda: _open_ui(url, app_window)).start()
     try:
         server.serve_forever()

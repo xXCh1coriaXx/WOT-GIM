@@ -66,17 +66,18 @@ float CompactShadow5(float3 receiver, float2 kernelSize, float4 tileBounds)
 
 float CompactShadow9(float3 receiver, float2 kernelSize, float4 tileBounds)
 {
-    // Exact Lesta RU dynamic_shadows.11 blob 6 9-tap Gaussian offsets and weights.
+    // Offsets and weights derived from the Lesta RU dynamic_shadows.11 blob 6 9-tap Gaussian;
+    // the RU weights sum to ~1.0085, so they are normalized here (divided by the sum) to 1.0.
     static const float3 taps[9] = {
-        float3( 0.00,  0.00, 0.120892),
-        float3( 1.20,  0.00, 0.110858),
-        float3(-1.20,  0.00, 0.110858),
-        float3( 0.00,  1.20, 0.110858),
-        float3( 0.00, -1.20, 0.110858),
-        float3( 0.84,  0.84, 0.111050),
-        float3(-0.84,  0.84, 0.111050),
-        float3(-0.84, -0.84, 0.111050),
-        float3( 0.84, -0.84, 0.111050),
+        float3( 0.00,  0.00, 0.119872),
+        float3( 1.20,  0.00, 0.109921),
+        float3(-1.20,  0.00, 0.109921),
+        float3( 0.00,  1.20, 0.109921),
+        float3( 0.00, -1.20, 0.109921),
+        float3( 0.84,  0.84, 0.110111),
+        float3(-0.84,  0.84, 0.110111),
+        float3(-0.84, -0.84, 0.110111),
+        float3( 0.84, -0.84, 0.110111),
     };
     float visibility = 0.0;
     [unroll]

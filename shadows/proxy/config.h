@@ -36,5 +36,6 @@ void InitProxyConfigAndLog(HMODULE selfModule);
 const ProxyConfig& GetProxyConfig();
 bool IsSupportedWotBuild();
 bool ShouldWrapCaller(HMODULE selfModule, void* returnAddress);
+bool ShouldApplyLatencyOnly(void* returnAddress);
 void ProxyLog(int level, const char* fmt, ...);
 void ShutdownProxyLog();

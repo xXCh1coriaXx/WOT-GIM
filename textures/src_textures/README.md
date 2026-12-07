@@ -4,7 +4,7 @@ This directory allows you to place custom high-resolution source textures (`.png
 
 ## Custom Override Behavior (`src_textures/`)
 
-- **Precedence**: If a matching texture exists under `src_textures/`, `build_mod.py` uses it **instead of** `cache_upscaled/` and skips AI upscaling for that asset.
+- **Precedence**: Tank overrides go in `src_textures/<nation>/<vehicle>/<texture-relative-path>`, using a `.png`, `.tga`, or `.dds` extension. For example, use `src_textures/british/GB59_Cruiser_Mk_IV/_skin/MySkin/hull_AM.png` for that skin's hull. The qualified override takes precedence over the cache and AI upscaling. Move older basename-only tank overrides to the matching vehicle or skin path.
 - **Resizing & Channel Normalization**:
   - Images are resized using unpremultiplied Lanczos (`_resize_rgba_unpremultiplied`) if dimensions differ from the target.
   - For `_ANM` normal maps, `(X, Y)` normals are clamped to the unit circle and the Blue channel is zeroed (`B = 0`), while the Red cutout mask (`_ANM.r`) is preserved intact.
@@ -14,11 +14,11 @@ This directory allows you to place custom high-resolution source textures (`.png
 
 ## 1. Upscaled Cache Structure (`cache_upscaled/`)
 
-To enable fast subsequent builds, the build pipeline caches upscaled intermediate images in `cache_upscaled\` with the model-keyed naming convention:
+Tank cache entries identify the full source member, its content, the model, and the output dimensions:
 ```
-cache_upscaled/{base_name}_{model}_{target_w}x{target_h}.png
+cache_upscaled/{member_id}_{source_digest}_{model}_{target_w}x{target_h}.png
 ```
-*(When using default models—`ultrasharp-4x` for `_AM`/`CAMO_RGB`, `4x-Normal-RG0-DXT5nm` for `_ANM`, or any for `CAMO_MASK`—`build_mod.py` also falls back to legacy `{base_name}_{target_w}x{target_h}.png` cache files if present. Lanczos fallback outputs use `model="lanczos"`.)*
+Legacy basename-only tank entries remain on disk. A qualified entry is generated on demand for the current source. Lanczos outputs use `model="lanczos"` so later AI builds use their own cache entry.
 
 ---
 

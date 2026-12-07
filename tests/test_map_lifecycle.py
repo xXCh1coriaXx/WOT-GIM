@@ -112,6 +112,43 @@ class TestMapLifecycle(unittest.TestCase):
                 core.install_map_package(str(self.game), str(self.out), self.karelia)
         assert not (self.mods / core.MAPS_ALBEDO_WOTMOD).exists()
 
+    def test_interrupted_publish_recovers_prior_owned_package(self):
+        core.install_map_package(str(self.game), str(self.out), self.karelia)
+        target = self.mods / core.MAPS_ALBEDO_WOTMOD
+        old = target.read_bytes()
+        with zipfile.ZipFile(self.out / self.karelia["wotmod"], "w") as archive:
+            archive.writestr("res/maps/example.dds", b"new build")
+        with mock.patch.object(core, "_save_maps_state", side_effect=SystemExit("interrupted")):
+            with self.assertRaises(SystemExit):
+                core.install_map_package(str(self.game), str(self.out), self.karelia)
+        self.assertNotEqual(target.read_bytes(), old)
+        core._recover_map_transaction(str(self.game), str(self.out))
+        self.assertEqual(target.read_bytes(), old)
+        self.assertFalse((self.out / ".maps-transaction.json").exists())
+        with zipfile.ZipFile(target) as archive:
+            self.assertTrue(all(item.compress_type == zipfile.ZIP_STORED for item in archive.infolist()))
+
+    def test_recovery_preserves_external_edit(self):
+        core.install_map_package(str(self.game), str(self.out), self.karelia)
+        target = self.mods / core.MAPS_ALBEDO_WOTMOD
+        with mock.patch.object(core, "_save_maps_state", side_effect=SystemExit("interrupted")):
+            with self.assertRaises(SystemExit):
+                core.remove_map_package(str(self.game), str(self.out), self.karelia)
+        target.write_bytes(b"external edit")
+        with self.assertRaisesRegex(RuntimeError, "changed during"):
+            core._recover_map_transaction(str(self.game), str(self.out))
+        self.assertEqual(target.read_bytes(), b"external edit")
+        self.assertTrue((self.out / ".maps-transaction.json").exists())
+
+    def test_stock_restore_removes_recorded_map_without_configuration(self):
+        import shadow_patcher_gui as spg
+        core.install_map_package(str(self.game), str(self.out), self.karelia)
+        with mock.patch.object(spg, "is_wot_running", return_value=False):
+            result = core.restore_stock(str(self.game), {"maps": []}, str(self.out))
+        self.assertTrue(result["ok"], result["errors"])
+        self.assertFalse((self.mods / core.MAPS_ALBEDO_WOTMOD).exists())
+        self.assertTrue((self.out / self.karelia["wotmod"]).exists())
+
     def test_installing_tundra_removes_legacy_tundra_2k_package(self):
         legacy = self.mods / "tundra_albedo_2k.wotmod"
         with zipfile.ZipFile(legacy, "w") as archive:

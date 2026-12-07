@@ -1,276 +1,201 @@
 """Tank-only screen-space contact shadows for the verified World of Tanks EU shaders.
 
-Patches the four pixel-shader stages (1-4) of ``ss_shadows.{10,11}.dx11.fxo``:
-- Replaces the 2x2 screen-space checkerboard jitter in stages 1 and 3 with
-  temporal interleaved gradient noise (IGN) in [0, 1) and adjusts the initial
-  ray offset so the first step lands at ``origin + (1 - IGN) * fullStep``.
-- Gates contact shadows strictly on the 5-bit G-buffer ``dynamicObject == true``
-  live-vehicle material ID (``id == 5``, covering ``PBS_tank*``,
-  ``PBS_wheel_skinned*``, ``PBS_tank_tracks*``, ``PBS_flag_skinned*``, and
-  ``PBS_ext_skinned*``) without modulo-8 folding, excluding ``id == 4``
-  (static props/wrecks), buildings, rocks, terrain, and foliage.
-- Extends ray-march precision from 8/16 steps to 32 steps, tunes the world-space
-  ray length from 0.10 to 0.08 for tight tank contact details, tightens the
-  thickness tolerance from 0.02 to 0.015 capped at 0.35, and replaces the
-  power-curve fade with a solid-to-70% cubic smoothstep.
+Replaces the program of pixel-shader stages 1-4 of ``ss_shadows.{10,11}.dx11.fxo``
+with HLSL compiled by ``d3dcompiler_47``. The stock reflection and signature
+chunks are kept, so the effect binds exactly the stock resources:
+t0 low-precision depth, t1/t2 G-buffer 0/1, t3 hierarchical Z, cb0-cb2, s0/s1.
+
+Compared with the stock pass and the earlier 32-step patch:
+- Receivers are live vehicles only (5-bit G-buffer material ``id == 5``).
+- Halos: a slope-scaled self-hit bias from the low-precision depth texel
+  footprint, soft occlusion ramps instead of a binary depth test, and an exit
+  for surfaces facing away from the sun (the shadow map already darkens them).
+- Shimmer: 12 quadratic-distributed steps. The unjittered stages use a fixed
+  mid-step offset (no noise). The TAA-jittered stages use interleaved gradient
+  noise with the engine's temporal offset.
+- Fades: by distance (70-120 m), by screen edge, and near the light terminator.
 """
 
-from collections import Counter
+import ctypes
 from hashlib import sha256
-from struct import pack, unpack
+from struct import unpack_from
 
-from shadow_kernel import (
-    ADD,
-    AND,
-    DCL_TEMPS,
-    DIV,
-    FTOI,
-    GE,
-    IADD,
-    IEQ,
-    IF,
-    IMAD,
-    LT,
-    MAD,
-    MAX,
-    MIN,
-    MOV,
-    MOVC,
-    MUL,
-    RET,
-    ROUND_NI,
-    _checker_bounds,
-    _checker_opacity,
-    _constant,
-    _dest,
-    _float_literal,
-    _instruction,
-    _neg,
-    _opcode,
-    _parse_program,
-    _read_chunks,
-    _swizzle,
-    _temp,
-    _write_chunks,
-    _write_program,
-)
-
-DP2 = 0x0F
-DP3 = 0x10
-ENDIF = 0x15
-EXP = 0x19
-FRC = 0x1A
-IGE = 0x21
-INE = 0x27
-LOG = 0x2F
-OR = 0x3C
-RSQ = 0x44
-SQRT = 0x4B
+from shadow_kernel import _read_chunks, _write_chunks
 
 SS_PATCHED_STAGE_INDICES = frozenset((1, 2, 3, 4))
-
 JITTERED_STAGE_INDICES = frozenset((1, 3))
 UNJITTERED_STAGE_INDICES = frozenset((2, 4))
 
 JITTERED_PROGRAM_SHA256 = "02e4dc7e4f3d60aa5cd6d2c97fac88bf0057dd4a6f573ffb401e70972288e934"
 UNJITTERED_PROGRAM_SHA256 = "64e08526a3f28a80c97bb89ec5fb3a593d2fe5910ddb331835ba1bf6eb92ddc8"
 
-JITTERED_TEMP_INDEX = 12
-UNJITTERED_TEMP_INDEX = 11
+# Register layout of the stock reflection (see RDEF): $Globals.g_ssShadowsParams = cb0[1];
+# PerFrame.g_DRRParams = cb1[8], g_sunLight.m_dir = cb1[37]; PerView.g_viewMat = cb2[0..2],
+# g_jitteredProjMat = cb2[28..29], g_cameraDirsVS = cb2[40..41], g_farPlane = cb2[70].
+HLSL_SOURCE = r"""
+cbuffer Globals  : register(b0) { float4 g_pad0; float4 g_ssShadowsParams; };
+cbuffer PerFrame : register(b1) { float4 g_pf[38]; };
+cbuffer PerView  : register(b2) { float4 g_pv[71]; };
+SamplerState s_clamp : register(s0);
+SamplerState s_depth : register(s1);
+Texture2D t_depth : register(t0);
+Texture2D t_gb0   : register(t1);
+Texture2D t_gb1   : register(t2);
+Texture2D t_hiz   : register(t3);
 
-OUTPUT_O0 = (0x001020F2, 0)
+static const uint  STEPS      = 12;
+static const float RAY_SCREEN = 0.08;   // ray length as a fraction of the screen width
+static const float THICKNESS  = 0.02;   // occluder thickness relative to view depth
+static const float FADE_NEAR  = 70.0, FADE_FAR = 120.0;
+
+float3 ToView(float2 uvn, float depth)
+{
+    float4 r = lerp(g_pv[40], g_pv[41], uvn.y);
+    return abs(depth) * float3(lerp(r.xy, r.zw, uvn.x), g_pv[70].x);
+}
+
+float3 RotateToView(float3 v)
+{
+    return v.x * g_pv[0].xyz + v.y * g_pv[1].xyz + v.z * g_pv[2].xyz;
+}
+
+float4 main(float4 pos : SV_Position, float3 tc0 : TEXCOORD0, float2 tc1 : TEXCOORD1) : SV_Target
+{
+    float2 drr = g_pf[8].xy;
+    float2 uv = saturate(tc1) * drr;
+    float2 uvn = uv / drr;
+#ifdef PROBE_CELLS
+    float2 cell = (tc1 - float2(0.02, 0.08)) * (PROBE_CELLS / 0.06);
+    if (all(cell >= 0.0) && all(cell < PROBE_CELLS))
+        return (float)(((uint)cell.x + (uint)cell.y) & 1u);
+#endif
+    float hiz = t_hiz.SampleLevel(s_clamp, uv, 0).x;
+    if (abs(hiz) <= 1.0 / g_pv[70].x)
+        return 1.0;
+    if (((uint)ceil(t_gb0.SampleLevel(s_clamp, uv, 0).w * 255.0) & 31u) != 5u)
+        return 1.0;
+
+    float3 P = ToView(uvn, hiz);
+    float fadeDist = 1.0 - smoothstep(FADE_NEAR, FADE_FAR, P.z);
+    float3 L = -RotateToView(g_pf[37].xyz);
+    float3 N = normalize(RotateToView(t_gb1.SampleLevel(s_clamp, uv, 0).xyz * 2.0 - 1.0));
+    float NoL = dot(N, L);
+    if (fadeDist <= 0.0 || NoL <= 0.0)
+        return 1.0;
+
+    float2 edge = min(uvn, 1.0 - uvn);
+    float weight = fadeDist * saturate(NoL * 10.0) * saturate(min(edge.x, edge.y) * 40.0);
+
+    float w, h;
+    t_depth.GetDimensions(w, h);
+    float2 proj = float2(g_pv[28].x, -g_pv[29].y) * 0.5;
+    float texelPerZ = 2.0 / (g_pv[28].x * w);        // view-space texel size per metre of depth
+    float NoV = saturate(dot(N, -normalize(P)));
+    float slope = sqrt(1.0 - NoV * NoV) / max(NoV, 0.15);
+    float rayLen = P.z * RAY_SCREEN * 2.0 / g_pv[28].x;
+    float minS = 1.5 * texelPerZ * P.z / rayLen;     // minimum step as a fraction of the ray
+    float invBias = 1.0 / (0.0015 + texelPerZ * slope);  // self-hit bias relative to depth
+    float3 origin = P + N * (0.0015 * P.z);
+
+#ifdef JITTERED
+    float jitter = frac(frac(dot(pos.xy, float2(0.06711056, 0.00583715))) * 52.9829189 + g_ssShadowsParams.y);
+#else
+    float jitter = 0.5;
+#endif
+    float power = g_ssShadowsParams.x * 2.0;
+    float shade = 1.0;
+    [loop] for (uint i = 0; i < STEPS; ++i)
+    {
+        float s = (i + jitter) * (1.0 / STEPS);
+        float f = max(s * s, minS);                      // fraction of the ray
+        float3 Q = origin + L * (f * rayLen);
+        float invZ = 1.0 / Q.z;
+        float2 quv = Q.xy * invZ * proj + 0.5;
+        if (any(quv != saturate(quv)))
+            break;
+        float r = 1.0 - t_depth.SampleLevel(s_depth, quv * drr, 0).x * g_pv[70].x * invZ;  // dz / Q.z
+        float occ = saturate(r * invBias - 1.0) * saturate(4.0 - r * (4.0 / THICKNESS));
+        shade = min(shade, lerp(1.0, pow(saturate(f), power), occ));
+        if (occ >= 0.999)
+            break;
+    }
+    return lerp(1.0, shade, weight);
+}
+"""
+
+_D3DCOMPILE_OPTIMIZATION_LEVEL3 = 1 << 15
+_D3DCOMPILE_WARNINGS_ARE_ERRORS = 1 << 18
 
 
-def _verify_opcodes(instructions, checks):
-    for index, expected_op in checks:
-        if _opcode(instructions[index]) != expected_op:
-            raise ValueError(
-                f"Unexpected opcode at instruction {index}: "
-                f"expected 0x{expected_op:02x}, got 0x{_opcode(instructions[index]):02x}"
-            )
+class _Define(ctypes.Structure):
+    _fields_ = (("name", ctypes.c_char_p), ("value", ctypes.c_char_p))
 
 
-def _smoothstep_fade(target_reg, target_comp, square_comp):
-    """Replace exp(log(t) * fade) with solid-to-70% cubic smoothstep."""
-    inv_range = 1.0 / 0.30
-    bias = -0.70 / 0.30
-    return (
-        _instruction(MAD, _dest(target_reg, target_comp), _temp(target_reg, target_comp),
-                     _float_literal(inv_range), _float_literal(bias)),
-        _instruction(MAX, _dest(target_reg, target_comp), _temp(target_reg, target_comp),
-                     _float_literal(0.0)),
-        _instruction(MIN, _dest(target_reg, target_comp), _temp(target_reg, target_comp),
-                     _float_literal(1.0)),
-        _instruction(MUL, _dest(target_reg, square_comp), _temp(target_reg, target_comp),
-                     _temp(target_reg, target_comp)),
-        _instruction(MAD, _dest(target_reg, target_comp), _temp(target_reg, target_comp),
-                     _float_literal(-2.0), _float_literal(3.0)),
-        _instruction(MUL, _dest(target_reg, target_comp), _temp(target_reg, square_comp),
-                     _temp(target_reg, target_comp)),
+def _blob_bytes(blob: ctypes.c_void_p) -> bytes:
+    vtable = ctypes.cast(blob, ctypes.POINTER(ctypes.POINTER(ctypes.c_void_p))).contents
+    pointer = ctypes.WINFUNCTYPE(ctypes.c_void_p, ctypes.c_void_p)(vtable[3])(blob)
+    size = ctypes.WINFUNCTYPE(ctypes.c_size_t, ctypes.c_void_p)(vtable[4])(blob)
+    data = ctypes.string_at(pointer, size)
+    ctypes.WINFUNCTYPE(ctypes.c_ulong, ctypes.c_void_p)(vtable[2])(blob)
+    return data
+
+
+def compile_stage(jittered: bool, probe_cells: int = 0) -> bytes:
+    """Compile the contact-shadow program to a ps_4_0 DXBC container."""
+    compiler = ctypes.WinDLL("d3dcompiler_47.dll").D3DCompile
+    compiler.restype = ctypes.c_long
+    pairs = ([(b"JITTERED", b"1")] if jittered else []) + (
+        [(b"PROBE_CELLS", str(probe_cells).encode())] if probe_cells else [])
+    defines = (_Define * (len(pairs) + 1))(*pairs, (None, None))
+    source = HLSL_SOURCE.encode()
+    code, errors = ctypes.c_void_p(), ctypes.c_void_p()
+    result = compiler(
+        source, len(source), b"ss_shadows", defines, None, b"main", b"ps_4_0",
+        _D3DCOMPILE_OPTIMIZATION_LEVEL3 | _D3DCOMPILE_WARNINGS_ARE_ERRORS, 0,
+        ctypes.byref(code), ctypes.byref(errors),
     )
+    message = _blob_bytes(errors).decode(errors="replace") if errors else ""
+    if result != 0 or not code:
+        raise ValueError(f"ss_shadows HLSL failed to compile: {message.strip()}")
+    return _blob_bytes(code)
 
 
-def _ign_jitter():
-    """Compute temporal interleaved gradient noise in r0.z in [0, 1)."""
-    v0 = (0x00101000 | _swizzle("xyxx"), 0)
-    return (
-        _instruction(DP2, _dest(0, "z"), v0, _float_literal(0.06711056, 0.00583715, 0.0, 0.0)),
-        _instruction(FRC, _dest(0, "z"), _temp(0, "z")),
-        _instruction(MUL, _dest(0, "z"), _temp(0, "z"), _float_literal(52.9829189)),
-        _instruction(FRC, _dest(0, "z"), _temp(0, "z")),
-        _instruction(MAD, _dest(0, "z"), _constant(0, 1, "y"), _float_literal(0.5), _temp(0, "z")),
-        _instruction(FRC, _dest(0, "z"), _temp(0, "z")),
-    )
+def _compiled_chunks(blob: bytes) -> dict[bytes, bytes]:
+    count = unpack_from("<I", blob, 28)[0]
+    chunks = {}
+    for index in range(count):
+        offset = unpack_from("<I", blob, 32 + 4 * index)[0]
+        name, size = unpack_from("<4sI", blob, offset)
+        chunks[name] = blob[offset + 8:offset + 8 + size]
+    return chunks
 
 
-def _patch_jittered(original):
-    if len(original) != 147 or _opcode(original[JITTERED_TEMP_INDEX]) != DCL_TEMPS:
-        raise ValueError("Unexpected jittered ss_shadows program layout")
-    _verify_opcodes(original, (
-        (22, ADD), (23, MUL), (24, FRC), (25, LT),
-        (46, MAD), (47, FTOI), (48, INE), (49, IF), (50, INE), (51, IF),
-        (60, MUL), (61, DIV), (64, MUL),
-        (79, AND), (80, ADD), (81, MAD), (82, ADD),
-        (92, IGE),
-        (133, LOG), (134, MUL), (135, EXP),
-    ))
-    return [
-        *original[:22],
-        *_ign_jitter(),
-        *original[26:46],
-        _instruction(MAD, _dest(0, "w"), _neg(_temp(1, "y")), _float_literal(0.0), _temp(0, "w")),
-        original[47],
-        _instruction(IEQ, _dest(1, "y"), _temp(0, "w"), (0x4001, 5)),
-        original[49],
-        _instruction(IEQ, _dest(0, "w"), _temp(0, "w"), (0x4001, 5)),
-        original[51],
-        *original[52:60],
-        _instruction(MUL, _dest(1, "w"), _temp(1, "z"), _float_literal(0.015)),
-        _instruction(MIN, _dest(1, "w"), _temp(1, "w"), _float_literal(0.35)),
-        _instruction(DIV, _dest(3, "x"), _float_literal(0.08), _constant(2, 28, "x")),
-        *original[62:64],
-        _instruction(MUL, _dest(3, "y"), _temp(3, "x"), _float_literal(0.03125)),
-        *original[65:79],
-        _instruction(MAD, _dest(0, "xyz"), _neg(_temp(0, "z")), _temp(3, "yzwy"), _temp(1, "xyzx")),
-        _instruction(MOV, _dest(1, "xyz"), _temp(3, "yzwy")),
-        *original[83:92],
-        _instruction(IGE, _dest(6, "w"), _temp(4, "w"), (0x4001, 32)),
-        *original[93:133],
-        *_smoothstep_fade(0, "x", "w"),
-        *original[136:],
-    ]
+def _build(stock: bytes, stage_index: int, probe_cells: int) -> bytes:
+    if stage_index not in SS_PATCHED_STAGE_INDICES:
+        raise ValueError(f"Stage {stage_index} is not a patched ss_shadows stage")
+    chunks = _read_chunks(stock)
+    jittered = stage_index in JITTERED_STAGE_INDICES
+    expected = JITTERED_PROGRAM_SHA256 if jittered else UNJITTERED_PROGRAM_SHA256
+    if sha256(chunks[b"SHDR"]).hexdigest() != expected:
+        raise ValueError(f"Stock ss_shadows stage {stage_index} SHDR digest mismatch")
 
-
-def _patch_unjittered(original):
-    if len(original) != 139 or _opcode(original[UNJITTERED_TEMP_INDEX]) != DCL_TEMPS:
-        raise ValueError("Unexpected unjittered ss_shadows program layout")
-    _verify_opcodes(original, (
-        (41, MAD), (42, FTOI), (43, INE), (44, IF), (45, INE), (46, IF),
-        (55, MUL), (56, DIV), (59, MUL),
-        (84, IGE),
-        (125, LOG), (126, MUL), (127, EXP),
-    ))
-    return [
-        *original[:41],
-        _instruction(MAD, _dest(0, "z"), _neg(_temp(0, "w")), _float_literal(0.0), _temp(0, "z")),
-        original[42],
-        _instruction(IEQ, _dest(0, "w"), _temp(0, "z"), (0x4001, 5)),
-        original[44],
-        _instruction(IEQ, _dest(0, "z"), _temp(0, "z"), (0x4001, 5)),
-        original[46],
-        *original[47:55],
-        _instruction(MUL, _dest(0, "w"), _temp(1, "z"), _float_literal(0.015)),
-        _instruction(MIN, _dest(0, "w"), _temp(0, "w"), _float_literal(0.35)),
-        _instruction(DIV, _dest(1, "w"), _float_literal(0.08), _constant(2, 28, "x")),
-        *original[57:59],
-        _instruction(MUL, _dest(3, "x"), _temp(1, "w"), _float_literal(0.03125)),
-        *original[60:84],
-        _instruction(IGE, _dest(6, "w"), _temp(4, "w"), (0x4001, 32)),
-        *original[85:125],
-        *_smoothstep_fade(0, "y", "z"),
-        *original[128:],
-    ]
-
-
-def _update_ss_stats(stock_stats, original, patched, temp_count):
-    stats = list(unpack("<29I", stock_stats))
-    changes = Counter(map(_opcode, patched))
-    changes.subtract(map(_opcode, original))
-
-    stats[0] += len(patched) - len(original)
-    stats[1] = temp_count
-    stats[4] += sum(changes[op] for op in (
-        ADD, DIV, DP2, DP3, EXP, FRC, GE, LOG, LT, MAD, MAX, MIN, MUL, ROUND_NI, RSQ, SQRT
-    ))
-    stats[5] += changes[IADD] + changes[IEQ] + changes[IGE] + changes[IMAD] + changes[INE]
-    stats[6] += changes[AND] + changes[OR]
-    stats[7] += changes[IF] + changes[RET]
-    stats[8] += changes[IF]
-    stats[19] += changes[MOV]
-    stats[20] += changes[MOVC]
-    stats[21] += changes[FTOI] + changes[FRC]
-    return pack("<29I", *stats)
+    compiled = _compiled_chunks(compile_stage(jittered, probe_cells))
+    program = compiled[b"SHDR"]
+    if unpack_from("<I", program, 0)[0] != 0x40:
+        raise ValueError("Compiled ss_shadows program is not ps_4_0")
+    chunks[b"SHDR"] = program
+    chunks[b"STAT"] = compiled.get(b"STAT", chunks[b"STAT"])
+    return _write_chunks(chunks)
 
 
 def patch_ss_dxbc(stock: bytes, stage_index: int) -> bytes:
-    """Patch a stock ss_shadows pixel shader stage (1..4)."""
-    if stage_index not in SS_PATCHED_STAGE_INDICES:
-        raise ValueError(f"Stage {stage_index} is not a patched ss_shadows stage")
-
-    chunks = _read_chunks(stock)
-    program = chunks[b"SHDR"]
-    digest = sha256(program).hexdigest()
-    version, original = _parse_program(program)
-
-    if stage_index in JITTERED_STAGE_INDICES:
-        if digest != JITTERED_PROGRAM_SHA256:
-            raise ValueError(f"Stock ss_shadows stage {stage_index} SHDR digest mismatch")
-        temp_count = original[JITTERED_TEMP_INDEX][1]
-        patched = _patch_jittered(original)
-    else:
-        if digest != UNJITTERED_PROGRAM_SHA256:
-            raise ValueError(f"Stock ss_shadows stage {stage_index} SHDR digest mismatch")
-        temp_count = original[UNJITTERED_TEMP_INDEX][1]
-        patched = _patch_unjittered(original)
-
-    chunks[b"SHDR"] = _write_program(version, patched)
-    chunks[b"STAT"] = _update_ss_stats(chunks[b"STAT"], original, patched, temp_count)
-    return _write_chunks(chunks)
-
-
-def _ss_probe(cell, masks, out_reg, cell_count):
-    """Draw a top-left corner checkerboard marker in v2.xy over [0.02, 0.08) x [0.08, 0.14)."""
-    scale = cell_count / 0.06
-    yield from _checker_bounds(cell, masks, (scale, scale), (-0.02 * scale, -0.08 * scale), cell_count)
-    yield _instruction(IF | 0x00040000, _temp(masks, "x"))
-    yield from _checker_opacity(cell)
-    yield _instruction(MOV, out_reg, _temp(cell, "x"))
-    yield _instruction(RET)
-    yield _instruction(ENDIF)
+    """Replace a stock ss_shadows pixel shader stage (1..4) program."""
+    return _build(stock, stage_index, 0)
 
 
 def probe_ss_stage(stock: bytes, stage_index: int) -> bytes:
-    """Insert a top-left corner coverage probe into a patched ss_shadows stage."""
-    base = patch_ss_dxbc(stock, stage_index)
-    chunks = _read_chunks(base)
-    version, original = _parse_program(chunks[b"SHDR"])
+    """Patched stage plus a top-left 2x2 (jittered) or 4x4 (unjittered) checker marker."""
+    return _build(stock, stage_index, 2 if stage_index in JITTERED_STAGE_INDICES else 4)
 
-    temp_index = JITTERED_TEMP_INDEX if stage_index in JITTERED_STAGE_INDICES else UNJITTERED_TEMP_INDEX
-    if _opcode(original[temp_index]) != DCL_TEMPS:
-        raise ValueError("Unexpected dcl_temps position in patched ss_shadows program")
-    if _opcode(original[-4]) != MOV or original[-4][1:3] != OUTPUT_O0:
-        raise ValueError("Unexpected output instruction in patched ss_shadows program")
 
-    base_temps = original[temp_index][1]
-    temp_count = base_temps + 2
-    insert_at = temp_index + 1
-    cell_count = 2 if stage_index in JITTERED_STAGE_INDICES else 4
-
-    patched = original[:insert_at]
-    patched[temp_index] = _instruction(DCL_TEMPS, (temp_count,))
-    patched.extend(_ss_probe(base_temps, base_temps + 1, original[-4][1:3], cell_count))
-    patched.extend(original[insert_at:])
-
-    chunks[b"SHDR"] = _write_program(version, patched)
-    chunks[b"STAT"] = _update_ss_stats(chunks[b"STAT"], original, patched, temp_count)
-    return _write_chunks(chunks)
+__all__ = ("SS_PATCHED_STAGE_INDICES", "patch_ss_dxbc", "probe_ss_stage", "compile_stage")

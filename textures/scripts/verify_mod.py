@@ -34,6 +34,7 @@ import argparse
 import tempfile
 import subprocess
 from collections import OrderedDict
+from concurrent.futures import ThreadPoolExecutor
 from functools import lru_cache
 from pathlib import Path
 import xml.etree.ElementTree as ET
@@ -429,6 +430,103 @@ def check_streaming_wotmod(
     return True
 
 
+def _check_camo_dds(spec, dds_bytes: bytes, td: str, texconv_path: str, presets) -> Tuple[List[str], bool, int]:
+    """Validate one camo DDS; returns (report lines, passed, counted)."""
+    vfs_rel_dds, target_w, target_h, encoding, mip0_only = spec
+    out: List[str] = []
+    ok = True
+    vfs_entry = f"res/{vfs_rel_dds}"
+    hdr = parse_dds_header(dds_bytes)
+    dx10 = encoding.startswith("BC7_")
+    fourcc = "DX10" if dx10 else encoding
+    header_size = 148 if dx10 else 128
+    exp_mips = 1 if mip0_only else int(math.log2(max(target_w, target_h))) + 1
+    exp_caps = 0x1000 if exp_mips == 1 else 0x00401008
+
+    if hdr["width"] != target_w or hdr["height"] != target_h:
+        out.append(f"    [FAIL] {vfs_entry} dims {hdr['width']}x{hdr['height']} != {target_w}x{target_h}")
+        ok = False
+    if hdr["mips"] != exp_mips:
+        out.append(f"    [FAIL] {vfs_entry} mips {hdr['mips']} != {exp_mips}")
+        ok = False
+    if hdr["fourcc"] != fourcc:
+        out.append(f"    [FAIL] {vfs_entry} fourcc {hdr['fourcc']} != {fourcc}")
+        ok = False
+    if dx10 and int.from_bytes(dds_bytes[128:132], "little") != (99 if encoding.endswith("_SRGB") else 98):
+        out.append(f"    [FAIL] {vfs_entry} DXGI format differs from {encoding}")
+        ok = False
+    if hdr["caps"] != exp_caps:
+        out.append(f"    [FAIL] {vfs_entry} caps 0x{hdr['caps']:08X} != 0x{exp_caps:08X}")
+        ok = False
+    expected_size = hdr["expected_size"] + (header_size - 128)
+    if hdr["actual_size"] != expected_size:
+        out.append(f"    [FAIL] {vfs_entry} size {hdr['actual_size']} != {expected_size}")
+        ok = False
+
+    stem = Path(vfs_rel_dds).stem
+    tmp_dds = os.path.join(td, f"{stem}.dds")
+    tmp_png = os.path.join(td, f"{stem}.tga")  # TGA decodes pixel-identical to PNG, ~4x faster
+    with open(tmp_dds, "wb") as f:
+        f.write(dds_bytes)
+    res = subprocess.run([texconv_path, "-ft", "tga", "-y", "-o", td, tmp_dds], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, creationflags=_SUBPROCESS_FLAGS)
+    if res.returncode != 0 or not os.path.isfile(tmp_png):
+        out.append(f"    [FAIL] texconv decode failed for {vfs_entry}")
+        return out, False, 0
+
+    with Image.open(tmp_png) as im_dec:
+        arr = np.asarray(im_dec.convert("RGBA"))
+
+    # Verify mip1 preserves RGB independently of alpha (catches alpha-premultiplied mip corruption)
+    if hdr["mips"] >= 2:
+        import io as _io
+        import struct as _st
+        cw0, ch0 = target_w, target_h
+        mip0_sz = calc_dxt_mip_size(cw0, ch0, fourcc)
+        cw1, ch1 = max(1, cw0 // 2), max(1, ch0 // 2)
+        mip1_sz = calc_dxt_mip_size(cw1, ch1, fourcc)
+        m1_hdr = bytearray(dds_bytes[:header_size])
+        _st.pack_into("<I", m1_hdr, 12, ch1)
+        _st.pack_into("<I", m1_hdr, 16, cw1)
+        _st.pack_into("<I", m1_hdr, 20, mip1_sz)
+        _st.pack_into("<I", m1_hdr, 28, 1)
+        mip_start = header_size + mip0_sz
+        m1_arr = np.asarray(Image.open(_io.BytesIO(bytes(m1_hdr) + dds_bytes[mip_start : mip_start + mip1_sz])).convert("RGBA"))
+        for ch_i in range(4):
+            drift = abs(float(m1_arr[:, :, ch_i].mean()) - float(arr[:, :, ch_i].mean()))
+            if drift > 6.0:
+                out.append(f"    [FAIL] {stem} mip1 channel {'RGBA'[ch_i]} drifted from mip0 by {drift:.1f}")
+                ok = False
+
+    for fp in (tmp_dds, tmp_png):
+        try:
+            os.remove(fp)
+        except OSError:
+            pass
+
+    tex_type = presets.get(vfs_rel_dds)
+    if tex_type == "CAMO_MASK":
+        active_chs = [0, 1, 2] if stem == "Bovington_camo" else [0, 1, 2, 3]
+        for ch_i in active_chs:
+            ch_arr = arr[:, :, ch_i]
+            if float(ch_arr.std()) <= 5.0 or int(ch_arr.max()) < 200:
+                out.append(f"    [FAIL] {stem} channel {'RGBA'[ch_i]} degraded (std={ch_arr.std():.1f}, max={ch_arr.max()})")
+                ok = False
+        if stem == "Bovington_camo" and int(arr[:, :, 3].min()) != 255:
+            out.append(f"    [FAIL] {stem} constant A channel altered (min={arr[:,:,3].min()})")
+            ok = False
+    elif tex_type == "CAMO_RGB":
+        for ch_i in (0, 1, 2):
+            ch_arr = arr[:, :, ch_i]
+            if float(ch_arr.std()) <= 5.0 or int(ch_arr.max()) < 150:
+                out.append(f"    [FAIL] {stem} channel {'RGB'[ch_i]} degraded (std={ch_arr.std():.1f}, max={ch_arr.max()})")
+                ok = False
+        if int(arr[:, :, 3].max()) < 230:
+            out.append(f"    [FAIL] {stem} Alpha channel unexpectedly low (max={arr[:,:,3].max()})")
+            ok = False
+
+    return out, ok, 1
+
+
 def _check_camos_wotmod(mod_dir: str, texconv_path: str = DEFAULT_TEXCONV,
                         camo_specs: Optional[list[CamoTexture]] = None) -> Tuple[bool, int]:
     """Validates camos_4k.wotmod headers, full mip chain, byte sizes, and non-empty channels."""
@@ -467,105 +565,31 @@ def _check_camos_wotmod(mod_dir: str, texconv_path: str = DEFAULT_TEXCONV,
                 print(f"    [FAIL] {info.filename} is compressed (type={info.compress_type}), must be ZIP_STORED (0)")
                 return False, checked
 
-        with tempfile.TemporaryDirectory() as td:
-            for vfs_rel_dds, target_w, target_h, encoding, mip0_only in specs:
-                vfs_entry = f"res/{vfs_rel_dds}"
-                if vfs_entry not in namelist:
-                    print(f"    [FAIL] Missing camo entry in {CAMOS_WOTMOD}: {vfs_entry}")
-                    all_passed = False
-                    continue
+        jobs = []
+        for spec in specs:
+            vfs_entry = f"res/{spec[0]}"
+            if vfs_entry not in namelist:
+                print(f"    [FAIL] Missing camo entry in {CAMOS_WOTMOD}: {vfs_entry}")
+                all_passed = False
+                continue
+            jobs.append((spec, zf.read(vfs_entry)))
 
-                dds_bytes = zf.read(vfs_entry)
-                hdr = parse_dds_header(dds_bytes)
-                dx10 = encoding.startswith("BC7_")
-                fourcc = "DX10" if dx10 else encoding
-                header_size = 148 if dx10 else 128
-                exp_mips = 1 if mip0_only else int(math.log2(max(target_w, target_h))) + 1
-                exp_caps = 0x1000 if exp_mips == 1 else 0x00401008
+    # texconv decodes are independent subprocesses: run them concurrently (one work dir each, since
+    # stems can repeat across folders) and report in spec order.
+    with tempfile.TemporaryDirectory() as td:
+        def run(indexed):
+            index, (spec, data) = indexed
+            job_dir = os.path.join(td, str(index))
+            os.mkdir(job_dir)
+            return _check_camo_dds(spec, data, job_dir, texconv_path, presets)
 
-                if hdr["width"] != target_w or hdr["height"] != target_h:
-                    print(f"    [FAIL] {vfs_entry} dims {hdr['width']}x{hdr['height']} != {target_w}x{target_h}")
-                    all_passed = False
-                if hdr["mips"] != exp_mips:
-                    print(f"    [FAIL] {vfs_entry} mips {hdr['mips']} != {exp_mips}")
-                    all_passed = False
-                if hdr["fourcc"] != fourcc:
-                    print(f"    [FAIL] {vfs_entry} fourcc {hdr['fourcc']} != {fourcc}")
-                    all_passed = False
-                if dx10 and int.from_bytes(dds_bytes[128:132], "little") != (99 if encoding.endswith("_SRGB") else 98):
-                    print(f"    [FAIL] {vfs_entry} DXGI format differs from {encoding}")
-                    all_passed = False
-                if hdr["caps"] != exp_caps:
-                    print(f"    [FAIL] {vfs_entry} caps 0x{hdr['caps']:08X} != 0x{exp_caps:08X}")
-                    all_passed = False
-                expected_size = hdr["expected_size"] + (header_size - 128)
-                if hdr["actual_size"] != expected_size:
-                    print(f"    [FAIL] {vfs_entry} size {hdr['actual_size']} != {expected_size}")
-                    all_passed = False
-
-                stem = Path(vfs_rel_dds).stem
-                tmp_dds = os.path.join(td, f"{stem}.dds")
-                tmp_png = os.path.join(td, f"{stem}.png")
-                with open(tmp_dds, "wb") as f:
-                    f.write(dds_bytes)
-                res = subprocess.run([texconv_path, "-ft", "png", "-y", "-o", td, tmp_dds], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, creationflags=_SUBPROCESS_FLAGS)
-                if res.returncode != 0 or not os.path.isfile(tmp_png):
-                    print(f"    [FAIL] texconv decode failed for {vfs_entry}")
-                    all_passed = False
-                    continue
-
-                with Image.open(tmp_png) as im_dec:
-                    arr = np.asarray(im_dec.convert("RGBA"))
-
-                # Verify mip1 preserves RGB independently of alpha (catches alpha-premultiplied mip corruption)
-                if hdr["mips"] >= 2:
-                    import io as _io
-                    import struct as _st
-                    cw0, ch0 = target_w, target_h
-                    mip0_sz = calc_dxt_mip_size(cw0, ch0, fourcc)
-                    cw1, ch1 = max(1, cw0 // 2), max(1, ch0 // 2)
-                    mip1_sz = calc_dxt_mip_size(cw1, ch1, fourcc)
-                    m1_hdr = bytearray(dds_bytes[:header_size])
-                    _st.pack_into("<I", m1_hdr, 12, ch1)
-                    _st.pack_into("<I", m1_hdr, 16, cw1)
-                    _st.pack_into("<I", m1_hdr, 20, mip1_sz)
-                    _st.pack_into("<I", m1_hdr, 28, 1)
-                    mip_start = header_size + mip0_sz
-                    m1_arr = np.asarray(Image.open(_io.BytesIO(bytes(m1_hdr) + dds_bytes[mip_start : mip_start + mip1_sz])).convert("RGBA"))
-                    for ch_i in range(4):
-                        drift = abs(float(m1_arr[:, :, ch_i].mean()) - float(arr[:, :, ch_i].mean()))
-                        if drift > 6.0:
-                            print(f"    [FAIL] {stem} mip1 channel {'RGBA'[ch_i]} drifted from mip0 by {drift:.1f}")
-                            all_passed = False
-
-                for fp in (tmp_dds, tmp_png):
-                    try:
-                        os.remove(fp)
-                    except OSError:
-                        pass
-
-                tex_type = presets.get(vfs_rel_dds)
-                if tex_type == "CAMO_MASK":
-                    active_chs = [0, 1, 2] if stem == "Bovington_camo" else [0, 1, 2, 3]
-                    for ch_i in active_chs:
-                        ch_arr = arr[:, :, ch_i]
-                        if float(ch_arr.std()) <= 5.0 or int(ch_arr.max()) < 200:
-                            print(f"    [FAIL] {stem} channel {'RGBA'[ch_i]} degraded (std={ch_arr.std():.1f}, max={ch_arr.max()})")
-                            all_passed = False
-                    if stem == "Bovington_camo" and int(arr[:, :, 3].min()) != 255:
-                        print(f"    [FAIL] {stem} constant A channel altered (min={arr[:,:,3].min()})")
-                        all_passed = False
-                elif tex_type == "CAMO_RGB":
-                    for ch_i in (0, 1, 2):
-                        ch_arr = arr[:, :, ch_i]
-                        if float(ch_arr.std()) <= 5.0 or int(ch_arr.max()) < 150:
-                            print(f"    [FAIL] {stem} channel {'RGB'[ch_i]} degraded (std={ch_arr.std():.1f}, max={ch_arr.max()})")
-                            all_passed = False
-                    if int(arr[:, :, 3].max()) < 230:
-                        print(f"    [FAIL] {stem} Alpha channel unexpectedly low (max={arr[:,:,3].max()})")
-                        all_passed = False
-
-                checked += 1
+        with ThreadPoolExecutor(max_workers=max(1, min(len(jobs), os.cpu_count() or 1, 8))) as pool:
+            results = list(pool.map(run, enumerate(jobs)))
+    for lines, ok, counted in results:
+        for line in lines:
+            print(line)
+        all_passed = all_passed and ok
+        checked += counted
 
     print(f"    Verified {checked}/{len(specs)} camos in {CAMOS_WOTMOD}")
     return all_passed and checked == len(specs), checked
@@ -840,11 +864,11 @@ def check_marks(
                         f.write(zf.read(sd_entry))
 
                     # Decompress via texconv to PNG
-                    res_hd = subprocess.run([texconv_path, "-ft", "png", "-y", "-o", td, hd_tmp], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, creationflags=_SUBPROCESS_FLAGS)
-                    res_sd = subprocess.run([texconv_path, "-ft", "png", "-y", "-o", td, sd_tmp], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, creationflags=_SUBPROCESS_FLAGS)
+                    res_hd = subprocess.run([texconv_path, "-ft", "tga", "-y", "-o", td, hd_tmp], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, creationflags=_SUBPROCESS_FLAGS)
+                    res_sd = subprocess.run([texconv_path, "-ft", "tga", "-y", "-o", td, sd_tmp], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, creationflags=_SUBPROCESS_FLAGS)
 
-                    png_hd = os.path.join(td, f"{base_name}_hd.png")
-                    png_sd = os.path.join(td, f"{base_name}.png")
+                    png_hd = os.path.join(td, f"{base_name}_hd.tga")
+                    png_sd = os.path.join(td, f"{base_name}.tga")
 
                     if not os.path.isfile(png_hd) or not os.path.isfile(png_sd):
                         print(f"    [FAIL] texconv conversion failed for {base_name}: HD={os.path.isfile(png_hd)}, SD={os.path.isfile(png_sd)}")
@@ -933,10 +957,10 @@ def _vanilla_anm_has_cutout(
 
     stem = Path(rel_base_no_ext).name
     tmp_dds = os.path.join(work_dir, f"van_{stem}.dds")
-    tmp_png = os.path.join(work_dir, f"van_{stem}.png")
+    tmp_png = os.path.join(work_dir, f"van_{stem}.tga")
     with open(tmp_dds, "wb") as f:
         f.write(zf.read(entry))
-    res = subprocess.run([texconv_path, "-ft", "png", "-y", "-o", work_dir, tmp_dds], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, creationflags=_SUBPROCESS_FLAGS)
+    res = subprocess.run([texconv_path, "-ft", "tga", "-y", "-o", work_dir, tmp_dds], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, creationflags=_SUBPROCESS_FLAGS)
     has_cutout = False
     if res.returncode == 0 and os.path.isfile(tmp_png):
         with Image.open(tmp_png) as im_van:
@@ -1012,12 +1036,12 @@ def check_anm_channels(
                             continue
 
                         hd_tmp = os.path.join(td, f"{base_name}_hd.dds")
-                        png_hd = os.path.join(td, f"{base_name}_hd.png")
+                        png_hd = os.path.join(td, f"{base_name}_hd.tga")
                         with open(hd_tmp, "wb") as f:
                             f.write(zf.read(hd_entry))
 
                         res_hd = subprocess.run(
-                            [texconv_path, "-ft", "png", "-y", "-o", td, hd_tmp],
+                            [texconv_path, "-ft", "tga", "-y", "-o", td, hd_tmp],
                             stdout=subprocess.PIPE,
                             stderr=subprocess.PIPE,
                             text=True,
@@ -1121,132 +1145,6 @@ def _check_game_log_precache(game_dir: str) -> Dict[str, Any]:
         token in line.lower() for token in ("enabled = 0", "enabled=0", "mode = off", "mode=off")
     )
     return {"enabled_zero": enabled_zero, "line": line}
-
-
-def get_health_status(
-    game_dir: str,
-    out_dir: str,
-    config: Dict[str, Any],
-    prefs_path: str = DEFAULT_PREFS_FILE,
-    cache_dir: str = DEFAULT_CACHE_DIR,
-) -> Dict[str, Any]:
-    """Returns structured health/sync status JSON for the Web GUI /api/status endpoint."""
-    client_info = detect_client_paths(game_dir)
-    mods_dir = client_info.get("mods_dir", "")
-    version = client_info.get("version", "")
-    valid_client = bool(client_info.get("valid", False))
-
-    include_camos = bool(config.get("include_camos", True))
-    tanks_cfg = config.get("tanks", [])
-
-    def _inspect_wotmod(w_name: str) -> Dict[str, Any]:
-        repo_path = os.path.join(out_dir, w_name)
-        client_path = os.path.join(mods_dir, w_name) if mods_dir else ""
-        repo_exists = os.path.isfile(repo_path)
-        client_exists = bool(client_path and os.path.isfile(client_path))
-        repo_size = os.path.getsize(repo_path) if repo_exists else 0
-        client_size = os.path.getsize(client_path) if client_exists else 0
-        repo_sha = sha256_file(repo_path) if repo_exists else None
-        client_sha = sha256_file(client_path) if client_exists else None
-        synced = bool(repo_exists and client_exists and repo_sha == client_sha)
-        return {
-            "name": w_name,
-            "filename": w_name,
-            "exists": repo_exists or client_exists,
-            "repo_exists": repo_exists,
-            "client_exists": client_exists,
-            "size": repo_size or client_size,
-            "repo_size": repo_size,
-            "client_size": client_size,
-            "synced": synced,
-            "repo_sha256": repo_sha,
-            "client_sha256": client_sha,
-        }
-
-    streaming_info = _inspect_wotmod(STREAMING_WOTMOD)
-    camos_info = _inspect_wotmod(CAMOS_WOTMOD)
-    tanks_status: Dict[str, Dict[str, Any]] = {}
-    wotmods_list: List[Dict[str, Any]] = [streaming_info]
-
-    managed_names = {STREAMING_WOTMOD, CAMOS_WOTMOD, *LEGACY_WOTMODS}
-    enabled_checks: List[Dict[str, Any]] = [streaming_info]
-
-    for t in tanks_cfg:
-        w_name = t.get("wotmod") or f"{t['key']}_4k.wotmod"
-        managed_names.add(w_name)
-        info = _inspect_wotmod(w_name)
-        tanks_status[t["key"]] = info
-        if t.get("enabled", True):
-            wotmods_list.append(info)
-            enabled_checks.append(info)
-
-    if include_camos:
-        wotmods_list.append(camos_info)
-        enabled_checks.append(camos_info)
-
-    if all(w["synced"] for w in enabled_checks) and enabled_checks:
-        sync_state = "synced"
-    elif any(not w["repo_exists"] for w in enabled_checks):
-        sync_state = "missing"
-    else:
-        sync_state = "outdated"
-
-    prefs_ok, tq_val, prefs_detail = _read_preferences_tq(prefs_path)
-    precache_info = _check_game_log_precache(game_dir)
-
-    companion_mods: List[Dict[str, Any]] = []
-    if mods_dir and os.path.isdir(mods_dir):
-        for fname in sorted(os.listdir(mods_dir)):
-            if not fname.lower().endswith(".wotmod") or fname in managed_names:
-                continue
-            fpath = os.path.join(mods_dir, fname)
-            if not os.path.isfile(fpath):
-                continue
-            has_tdl = False
-            try:
-                with zipfile.ZipFile(fpath, "r") as zf:
-                    has_tdl = "res/system/data/texture_detail_levels.xml" in zf.namelist()
-            except (zipfile.BadZipFile, OSError):
-                pass
-            companion_mods.append({
-                "name": fname,
-                "has_texture_detail_levels": has_tdl,
-                "note": "Auto-merged into zzz_tank_4k_streaming.wotmod (loads last)" if has_tdl else "",
-            })
-
-    file_count = 0
-    total_bytes = 0
-    if os.path.isdir(cache_dir):
-        for entry in os.scandir(cache_dir):
-            if entry.is_file() and entry.name.lower().endswith(".png"):
-                file_count += 1
-                total_bytes += entry.stat().st_size
-
-    return {
-        "client": {
-            "valid": valid_client,
-            "version": version,
-            "mods_dir": mods_dir,
-            "game_dir": game_dir,
-            "source": client_info.get("source", ""),
-        },
-        "game_dir": game_dir,
-        "game_dir_valid": valid_client,
-        "version": version,
-        "mods_dir": mods_dir,
-        "sync_state": sync_state,
-        "sync_status": sync_state,
-        "wotmods": wotmods_list,
-        "streaming_wotmod": streaming_info,
-        "tanks": tanks_status,
-        "camos": camos_info,
-        "preferences": {"ok": prefs_ok, "texture_quality": tq_val, "detail": prefs_detail, "path": prefs_path},
-        "texture_quality": tq_val,
-        "game_log_precache": precache_info,
-        "precache_ok": precache_info["enabled_zero"],
-        "companion_mods": companion_mods,
-        "cache_stats": {"file_count": file_count, "total_bytes": total_bytes},
-    }
 
 
 def run_full_verification(

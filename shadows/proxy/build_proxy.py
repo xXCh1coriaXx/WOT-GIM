@@ -354,6 +354,7 @@ def run_warp_tests(out_dll: Path, out_test: Path, client: Path) -> None:
                     str(expect_asm_d32),
                     "--expect-max-latency",
                     str(expect_max_latency),
+                    *(["--expect-latency-only", str(max_latency)] if not enabled and max_latency > 0 else []),
                     "--stage7-dxbc",
                     str(dxbc_path),
                 ],
@@ -368,8 +369,10 @@ def run_warp_tests(out_dll: Path, out_test: Path, client: Path) -> None:
             if enabled and atlas_scale == 3:
                 run_cmd([str(tmp / "test_proxy.exe"), "--check-atlas-fallback"], env=env, cwd=tmp)
             if not enabled:
-                (tmp / "eu_shadow_proxy.ini").write_text(ini_text.replace("Enabled=0", "Enabled=1"), encoding="ascii")
-                passthrough = ["--expected-scale", "1", "--expect-max-latency", "0"]
+                (tmp / "eu_shadow_proxy.ini").write_text(
+                    ini_text.replace("Enabled=0", "Enabled=1") + "PCoresOnly=1\n", encoding="ascii",
+                )
+                passthrough = ["--expected-scale", "1", "--expect-max-latency", "0", "--expect-affinity-unchanged"]
                 run_cmd([str(tmp / "test_proxy.exe"), "-safe", *passthrough], env=env, cwd=tmp)
                 if "Safe Mode (-safe)" not in log_path.read_text(encoding="ascii"):
                     raise RuntimeError("Proxy did not report Safe Mode passthrough")
@@ -392,6 +395,25 @@ def ensure_wot_not_running() -> None:
         raise RuntimeError("WorldOfTanks.exe is currently running; close the game first")
 
 
+def ensure_dll_is_ours(dll: Path, action: str) -> None:
+    r"""Refuse to touch a win64\d3d11.dll that this project did not install (ReShade, DXVK, ...)."""
+    if not dll.exists():
+        return
+    sys.path.insert(0, str(PROJECT_DIR))
+    from shadow_patcher_gui import proxy_artifact_status
+
+    if proxy_artifact_status(dll)[1]:
+        return
+    # A previous local build is no longer in dist/ once rebuilt, so also accept any DLL that
+    # carries this proxy's own INI name (UTF-16 literal); third-party wrappers do not.
+    if "eu_shadow_proxy.ini".encode("utf-16-le") in dll.read_bytes():
+        return
+    raise ValueError(
+        f"Refusing to {action} {dll}: it is not this project's proxy (ReShade/DXVK/other mod?). "
+        "Move it out of win64 first."
+    )
+
+
 def install_proxy(client: Path, out_dll: Path, out_ini: Path, *, overwrite_ini: bool) -> None:
     ensure_wot_not_running()
     win64 = client / "win64"
@@ -399,6 +421,7 @@ def install_proxy(client: Path, out_dll: Path, out_ini: Path, *, overwrite_ini: 
         raise FileNotFoundError(f"Missing client win64 directory: {win64}")
 
     dst_dll = win64 / "d3d11.dll"
+    ensure_dll_is_ours(dst_dll, "overwrite")
     dll_bytes = out_dll.read_bytes()
     write_atomic(dst_dll, dll_bytes)
     if dst_dll.read_bytes() != dll_bytes:
@@ -419,6 +442,7 @@ def install_proxy(client: Path, out_dll: Path, out_ini: Path, *, overwrite_ini: 
 def uninstall_proxy(client: Path) -> None:
     ensure_wot_not_running()
     win64 = client / "win64"
+    ensure_dll_is_ours(win64 / "d3d11.dll", "delete")
     for filename in ("d3d11.dll", "eu_shadow_proxy.ini", "eu_shadow_proxy.log"):
         target = win64 / filename
         if target.exists():

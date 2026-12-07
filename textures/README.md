@@ -80,23 +80,12 @@ All custom NCNN models are installed and converted into `tools\realesrgan\models
 
 ---
 
-## Quick-Start Commands (`scripts/` & Web GUI)
+## Quick-Start Commands (`scripts/`)
 
-### Localhost Web GUI (`launch_gui.bat` / `scripts/web_gui.py`)
-Double-click `launch_gui.bat` (or run `python scripts/web_gui.py --open`) to launch the **WoT 4K Texture Manager** on `http://127.0.0.1:8742`:
-- **My 4K Tanks**: Enable/disable configured tanks, toggle chassis upscaling, preview cached upscaled PNGs, and build individual `.wotmod` packages.
-- **Browse All Client Tanks**: Dynamically scans mounted `vehicles_level_*_hd*.pkg` and `particles_hd.pkg` via `scripts/wot_discovery.py` so any vehicle in the client can be added to `config.json` with smart 4K target sizing (`compute_smart_4k_target`).
-- **1-Click Patch Sync**: Re-reads `paths.xml` after a World of Tanks client update, rebuilds `zzz_tank_4k_streaming.wotmod` against the new patch's companion mods, and syncs all enabled `.wotmod` packages into `mods/<version>/` without re-upscaling textures.
-- **Settings & Verification**: Configure `game_dir`, `--profile`, `--am-model`, `--anm-model`, `--gpu-id`, and run live 5-stage verification with SSE progress logs.
-
-### CLI Operations
-All CLI operations are orchestrated by `scripts/setup_models.py`, `scripts/build_mod.py`, `scripts/verify_mod.py`, and `scripts/web_gui.py` (persisting defaults in `config.json`):
+The supported graphical interface is the project's Unified Web UI. The texture tools remain available from the command line; run these commands from the `textures` directory. The scripts use `config.json` for defaults.
 
 ```powershell
-# 0. Launch the Web GUI (or double-click launch_gui.bat):
-python scripts/web_gui.py --open
-
-# 0b. Sync mods to a new WoT patch without re-running AI upscaling:
+# 0. Sync mods to a new WoT patch without re-running AI upscaling:
 python scripts/build_mod.py --patch-sync
 
 # 1. Download, convert, and smoke-test all 8 custom NCNN models:
@@ -215,8 +204,7 @@ To verify that 4K Mip 0 is active in-game:
 ## Repository Structure
 
 ```
-a:\World of Tanksm MODS\texture_mod\
-  ├── launch_gui.bat                    # Windows launcher for localhost Web GUI
+textures\
   ├── config.json                       # Persistent user config (game_dir, profile, models, tanks[])
   ├── docs\
   │   └── WOT_8K_TEXTURES_GUIDE.md      # Comprehensive reverse-engineering guide
@@ -229,7 +217,6 @@ a:\World of Tanksm MODS\texture_mod\
   ├── scripts\
   │   ├── wot_common.py                 # Core codec: PackedSection XML, DDS math, TANK_SPECS
   │   ├── wot_discovery.py              # Dynamic paths.xml, any-tank catalog & texture discovery, config.json
-  │   ├── web_gui.py                    # Localhost HTTP/SSE Web GUI server + gui_static/
   │   ├── setup_models.py               # Downloads, converts (.pth->NCNN), & smoke-tests 8 models
   │   ├── build_mod.py                  # Unified builder (--all, --patch-sync, --streaming, --textures, --profile, --mark)
   │   └── verify_mod.py                 # Automated 5-stage verification suite (incl. dynamic _ANM.r & XY normals)

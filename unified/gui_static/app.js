@@ -319,6 +319,7 @@ import { openTextureComparison, bindComparisonDialog } from "/static/comparison.
     $("btnApplySync").disabled = running;
     $("btnRebuildAll").disabled = running;
     $("btnVerifyAll").disabled = running;
+    $("btnRestartGui").disabled = running || state.restarting;
     $("btnRebuildCore").disabled = !canQueueTarget("core");
     $("btnSaveApplyCore").disabled = running;
     $("btnRestoreStock").disabled = running;
@@ -381,9 +382,11 @@ import { openTextureComparison, bindComparisonDialog } from "/static/comparison.
     const features = [
       { label: `VRAM: ${cfg.profile || "enthusiast"}`, on: (cfg.profile || "enthusiast") !== "stock" },
       { label: "Dynamic & Tree Shadows", on: Boolean(sh.dynamic_shadows) },
-      { label: "Shallow Water", on: Boolean(sh.water_effects) },
-      { label: "Terrain2 & No-Split", on: Boolean(sh.terrain_visuals) },
-      { label: "CPU/I/O Tuning", on: Boolean(sh.cpu_io_tuning) },
+      { label: "Contact Shadows", on: Boolean(sh.dynamic_shadows && sh.contact_shadows) },
+      { label: "Shallow Water Effects", on: Boolean(sh.water_effects) },
+      { label: "Terrain2 & Texture No-Split", on: Boolean(sh.terrain_visuals) },
+      { label: "CPU / I/O Tuning", on: Boolean(sh.cpu_io_tuning) },
+      { label: "P-core Pinning", on: Boolean(sh.p_cores_only ?? sh.cpu_io_tuning) },
       { label: "Frame Pacing", on: Boolean(sh.frame_pacing) },
     ];
     const precache = state.status?.game_log_precache;
@@ -630,9 +633,11 @@ import { openTextureComparison, bindComparisonDialog } from "/static/comparison.
     if (!state.shadowsDirty) {
       const sh = state.config?.shadows || {};
       $("shDynamicShadows").checked = Boolean(sh.dynamic_shadows);
+      $("shContactShadows").checked = Boolean(sh.contact_shadows ?? true);
       $("shWaterEffects").checked = Boolean(sh.water_effects);
       $("shTerrainVisuals").checked = Boolean(sh.terrain_visuals);
       $("shCpuIoTuning").checked = Boolean(sh.cpu_io_tuning);
+      $("shPCoresOnly").checked = Boolean(sh.p_cores_only ?? sh.cpu_io_tuning);
       $("shFramePacing").checked = Boolean(sh.frame_pacing);
 
       $("shProfile").value = sh.profile || "universal";
@@ -657,7 +662,16 @@ import { openTextureComparison, bindComparisonDialog } from "/static/comparison.
             : "pill-amber";
       pills.push(`<span class="pill-badge ${exeCls}">EXE: ${escapeHtml(ns.exe_state)}</span>`);
     }
-    if (ns.proxy_installed != null) {
+    const proxyStates = {
+      current: ["pill-green", "Current"],
+      outdated: ["pill-amber", "Outdated"],
+      unrecognized: ["pill-red", "Unrecognized"],
+      absent: ["pill-neutral", "Not installed"],
+    };
+    if (proxyStates[ns.proxy_state]) {
+      const [cls, text] = proxyStates[ns.proxy_state];
+      pills.push(`<span class="pill-badge ${cls}">D3D11 Proxy: ${text}</span>`);
+    } else if (ns.proxy_installed != null) {
       pills.push(`<span class="pill-badge ${ns.proxy_installed ? "pill-green" : "pill-neutral"}">D3D11 Proxy: ${ns.proxy_installed ? "Installed" : "Not Installed"}</span>`);
     }
     if (ns.atlas_scale != null) {
@@ -679,18 +693,84 @@ import { openTextureComparison, bindComparisonDialog } from "/static/comparison.
         warnEl.hidden = true;
       }
     }
+
+    const vramLine = $("shVramLine");
+    if (vramLine) {
+      vramLine.innerHTML = `VRAM streaming profile: ${escapeHtml(state.config?.profile || "enthusiast")} — change in <a href="#" data-goto-tab="settings">Settings</a>`;
+    }
+    applyShadowDeps(false);
+    renderShadowFeatureChips();
+  }
+
+  const SHADOW_CHIPS = {
+    applied: ["pill-green", "Applied"],
+    pending: ["pill-amber", "Pending apply"],
+    blocked: ["pill-red", "Blocked"],
+    inactive: ["pill-neutral", "Inactive"],
+  };
+
+  function renderShadowFeatureChips() {
+    const features = state.status?.shadow_features;
+    document.querySelectorAll("#panel-shadows [data-sh-state]").forEach((el) => {
+      const info = features?.[el.dataset.shState];
+      const chip = info && SHADOW_CHIPS[info.state];
+      el.innerHTML = chip
+        ? `<span class="pill-badge ${chip[0]}"${info.detail ? ` title="${escapeHtml(info.detail)}"` : ""}>${chip[1]}</span>`
+        : "";
+    });
+  }
+
+  // Keeps dependent controls consistent. Only a user edit changes values; a render
+  // shows the saved config as-is (greyed out with a hint if it is inconsistent).
+  function applyShadowDeps(fromUser) {
+    const stock = $("shProfile").value === "stock";
+    const exe = $("shExePatch");
+    const extend = $("shExtendDetail");
+    const atlas = $("shUniversalAtlas");
+    if (fromUser && !exe.checked && extend.checked) {
+      extend.checked = false;
+    }
+    const setOff = (el, off, wrapSel) => {
+      el.disabled = off;
+      el.closest(wrapSel)?.classList.toggle("is-disabled", off);
+    };
+    for (const id of ["shPCoresOnly", "shExePatch", "shGodrays", "shAsmStatic"]) {
+      setOff($(id), stock, ".toggle-card");
+    }
+    setOff(extend, stock || !exe.checked, ".toggle-card");
+    setOff(atlas, stock, ".toggle-row");
+    setOff($("shAtlasScale"), stock || !atlas.checked, ".atlas-scale-wrap");
+    const needsProxy = !atlas.checked && !$("shPCoresOnly").checked;
+    setOff($("shMaxFrameLatency"), stock || needsProxy, ".form-group");
+    const noVram = state.config?.profile === "stock";
+    setOff($("shFramePacing"), noVram, ".toggle-card");
+
+    const showHint = (id, text) => {
+      const el = $(id);
+      el.textContent = text || "";
+      el.hidden = !text;
+    };
+    showHint("shProfileHint", stock ? "Stock: Save & Apply removes all native patches" : "");
+    showHint("shExtendDetailHint", !stock && !exe.checked ? "Needs EXE Shadow Patch" : "");
+    showHint("shMaxFrameLatencyHint", !stock && needsProxy ? "Needs D32 Shadow Atlas or P-core Pinning (D3D11 proxy)" : "");
+    showHint("shFramePacingHint", noVram ? "Needs a VRAM streaming profile other than stock" : "");
   }
 
   function collectShadowsConfig() {
     return {
       ...(state.config?.shadows || {}),
       dynamic_shadows: $("shDynamicShadows").checked,
+      contact_shadows: $("shContactShadows").checked,
       water_effects: $("shWaterEffects").checked,
       terrain_visuals: $("shTerrainVisuals").checked,
       cpu_io_tuning: $("shCpuIoTuning").checked,
+      p_cores_only: $("shPCoresOnly").checked,
       frame_pacing: $("shFramePacing").checked,
       profile: $("shProfile").value,
-      max_frame_latency: Math.max(1, Number($("shMaxFrameLatency").value) || 1),
+      max_frame_latency: (() => {
+        const v = parseInt($("shMaxFrameLatency").value, 10);
+        return Number.isFinite(v) ? Math.min(16, Math.max(0, v)) : 1;
+      })(),
       exe_shadow_patch: $("shExePatch").checked,
       extend_shadow_detail: $("shExtendDetail").checked,
       volumetric_godrays: $("shGodrays").checked,
@@ -968,16 +1048,22 @@ import { openTextureComparison, bindComparisonDialog } from "/static/comparison.
     return new Set([...data.missing, ...data.textures.filter((tex) => tex.selected).map((tex) => tex.entry)]);
   }
 
+  // Decals share a client atlas capped at 1024 px; other map textures cap at 4096 px.
+  const isDecal = (tex) => String(tex.entry || "").toLowerCase().startsWith("maps/decals_pbs/");
+  const sizeCap = (tex) => (isDecal(tex) ? 1024 : 4096);
+
   function effectiveScale(tex, scale) {
     const longest = Math.max(tex.vw, tex.vh);
-    if (scale === 4 && longest * 4 > 4096 && longest * 2 <= 4096) return 2;
+    const cap = sizeCap(tex);
+    if (scale === 4 && longest * 4 > cap && longest * 2 <= cap) return 2;
     return scale;
   }
 
   function textureBuildLimit(tex, scale) {
     if (tex.blocker) return tex.blocker;
     if (tex.supported === false) return "Unsupported layout";
-    return Math.max(tex.vw, tex.vh) * effectiveScale(tex, scale) > 4096 ? "Exceeds 4096 px" : "";
+    const cap = sizeCap(tex);
+    return Math.max(tex.vw, tex.vh) * effectiveScale(tex, scale) > cap ? `Exceeds ${cap} px` : "";
   }
 
   function bindBulkTextureSelection(button, results, chosen, scale, render) {
@@ -1343,11 +1429,12 @@ import { openTextureComparison, bindComparisonDialog } from "/static/comparison.
           : `${compute.total_cores ?? "?"} CPU cores`;
         const cpuCls = compute.hybrid ? "pill-blue" : "pill-neutral";
         const npuCls = compute.npu_available ? "pill-green" : "pill-neutral";
-        const gpuCls = compute.igpu_available ? "pill-green" : "pill-neutral";
+        const gpuReady = compute.igpu_available || Boolean(compute.dgpu_name);
+        const gpuCls = gpuReady ? "pill-green" : "pill-neutral";
         badgesEl.innerHTML = [
           `<span class="pill-badge ${cpuCls}">${escapeHtml(cpuLabel)}</span>`,
           `<span class="pill-badge ${npuCls}">NPU: ${compute.npu_available ? "Ready" : "Unavailable"}</span>`,
-          `<span class="pill-badge ${gpuCls}">GPU: ${compute.igpu_available ? "Ready" : "Unavailable"}</span>`,
+          `<span class="pill-badge ${gpuCls}">GPU: ${gpuReady ? "Ready" : "Unavailable"}</span>`,
         ].join("");
       } else {
         badgesEl.innerHTML = `<span class="pill-badge pill-neutral">Detecting hardware...</span>`;
@@ -1662,6 +1749,10 @@ import { openTextureComparison, bindComparisonDialog } from "/static/comparison.
           p.classList.toggle("active", p.id === `panel-${tab}`);
         });
         if (tab === "catalog") switchCatalogView(state.catalogView);
+        // Remember the tab so the next launch (or a GUI restart) reopens it.
+        if (!state.restoringTab) {
+          apiFetch("/api/ui-state", { method: "POST", body: JSON.stringify({ tab }) }).catch(() => {});
+        }
       });
     });
     document.querySelectorAll("[data-catalog-view]").forEach((button) => {
@@ -1689,6 +1780,43 @@ import { openTextureComparison, bindComparisonDialog } from "/static/comparison.
       triggerAction("/api/actions/build", { target: "all" }, "Rebuilding All")
     );
     $("btnVerifyAll").addEventListener("click", () => triggerAction("/api/actions/verify", {}, "Verifying"));
+    // The new server issues a new session token; reload once it answers with one.
+    async function reloadWhenRestarted(oldToken) {
+      const deadline = Date.now() + 90000;
+      while (Date.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, 750));
+        try {
+          const res = await fetch("/api/session", { cache: "no-store" });
+          if (res.ok && (await res.json()).token !== oldToken) {
+            window.location.reload();
+            return;
+          }
+        } catch {
+          // Old server gone, new one not listening yet.
+        }
+      }
+      throw new Error("the new GUI did not come up; start it again manually");
+    }
+
+    $("btnRestartGui").addEventListener("click", async () => {
+      if (state.jobRunning) {
+        toast("Wait for the running job to finish (or cancel it) before restarting.", "warn");
+        return;
+      }
+      state.restarting = true;
+      $("btnRestartGui").disabled = true;
+      try {
+        if (!(await flushUnsavedEdits())) throw new Error("unsaved changes could not be saved");
+        const oldToken = await getSession();
+        await apiFetch("/api/restart", { method: "POST" });
+        toast("Restarting the GUI...", "warn");
+        await reloadWhenRestarted(oldToken);
+      } catch (err) {
+        state.restarting = false;
+        $("btnRestartGui").disabled = state.jobRunning;
+        toast(`Restart failed: ${err.message}`, "err");
+      }
+    });
     $("btnShutdown").addEventListener("click", async () => {
       try {
         await apiFetch("/api/shutdown", { method: "POST" });
@@ -1771,8 +1899,17 @@ import { openTextureComparison, bindComparisonDialog } from "/static/comparison.
 
     // Shadows, Visuals & Proxy
     const onShadowsEdit = (e) => {
-      if (e.target.matches("input, select")) setShadowsDirty(true);
+      if (e.target.matches("input, select")) {
+        setShadowsDirty(true);
+        applyShadowDeps(true);
+      }
     };
+    $("panel-shadows").addEventListener("click", (e) => {
+      if (e.target.closest("[data-goto-tab]")) {
+        e.preventDefault();
+        document.querySelector(`[data-tab="${e.target.closest("[data-goto-tab]").dataset.gotoTab}"]`)?.click();
+      }
+    });
     $("panel-shadows").addEventListener("input", onShadowsEdit);
     $("panel-shadows").addEventListener("change", onShadowsEdit);
 
@@ -2054,7 +2191,23 @@ import { openTextureComparison, bindComparisonDialog } from "/static/comparison.
     });
     bindEvents();
     connectSSE();
-    await Promise.all([refreshConfig(), refreshStatus()]);
+    await Promise.all([refreshConfig(), refreshStatus(), restoreLastTab()]);
+  }
+
+  async function restoreLastTab() {
+    try {
+      const { tab } = await apiFetch("/api/ui-state");
+      const button = tab ? document.querySelector(`[data-tab="${CSS.escape(tab)}"]`) : null;
+      if (!button || button.classList.contains("active")) return;
+      state.restoringTab = true;
+      try {
+        button.click();
+      } finally {
+        state.restoringTab = false;
+      }
+    } catch {
+      // Not critical: stay on the default tab.
+    }
   }
 
   init();

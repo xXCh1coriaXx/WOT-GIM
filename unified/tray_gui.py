@@ -224,7 +224,6 @@ _WM_RBUTTONUP = 0x0205
 _WM_CONTEXTMENU = 0x007B
 
 _NIM_ADD = 0x00000000
-_NIM_MODIFY = 0x00000001
 _NIM_DELETE = 0x00000002
 
 _NIF_MESSAGE = 0x00000001
@@ -340,15 +339,6 @@ class TrayController:
         if cb is not None:
             threading.Thread(target=cb, daemon=True).start()
         return True
-
-    def update_tooltip(self, text: str) -> None:
-        """Update the tray icon tooltip text."""
-        with self._lock:
-            self._tooltip = (text or "WOT G.I.M")[:127]
-            if os.name != "nt" or not self._hwnd or not self._tray_added:
-                return
-            nid = self._make_nid(_NIF_TIP)
-            _shell32.Shell_NotifyIconW(_NIM_MODIFY, ctypes.byref(nid))
 
     def stop(self) -> None:
         """Thread-safe request to exit the Win32 message loop."""

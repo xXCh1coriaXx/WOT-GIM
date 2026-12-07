@@ -2,7 +2,7 @@
 
 Graphics Improvement Mod for World of Tanks.
 
-Unified World of Tanks EU mod suite combining **TankPort** (dynamic/contact shadows, all-tanks shallow-water effects, terrain/TDL fixes, CPU/I/O tuning, frame pacing, and optional native EXE/D3D11 proxy) with the **WoT 4K Texture Pipeline** (4K tank textures, 3D styles, seamless 4K/2K camouflages, and VRAM-aware streaming).
+Unified World of Tanks EU mod suite combining **TankPort** dynamic shadows, shallow-water effects, terrain and texture rules, and optional native tuning with the **WoT 4K Texture Pipeline** for tanks, 3D styles, camouflages, and map albedo.
 
 ## Repository & Branch Architecture
 
@@ -23,13 +23,17 @@ Unified World of Tanks EU mod suite combining **TankPort** (dynamic/contact shad
 ## Quick Start
 
 ### Web GUI
-Double-click `launch_unified.bat` or run:
+Double-click `launch_unified.bat` to open the GUI in a desktop window (no console window). The window needs the Microsoft Edge WebView2 runtime (preinstalled on Windows 11) and one optional package:
 ```bash
-python unified/web_gui.py --open
+pip install pywebview==6.2.1
 ```
-Serves the Unified Web UI on `http://127.0.0.1:8742/`.
+From the command line, run `python unified/web_gui.py --desktop` for the desktop window, or `python unified/web_gui.py --open` for a browser tab. If pywebview or WebView2 is unavailable, the GUI prints a one-line message and opens an Edge/Chrome/Brave app window or a browser tab instead. In desktop mode, closing the window stops the server; if a build is running, you are asked first whether to cancel it. Launching the same configuration again focuses the existing window.
 
-Unified tank builds upscale albedo (AM) and use the client's stock normal maps. Build Single, Build All, and 1-Click Patch Sync replace older Unified tank packages containing normal-map overrides. The standalone texture tools and pilot retain the normal-map pipeline for comparisons.
+Serves the Unified Web UI on loopback, starting at `http://127.0.0.1:8742/`. Launching the same configuration again opens the existing server. Close World of Tanks before deploying or restoring client files. If a browser tab loses its connection during a build, reconnecting restores the current queue and its latest result.
+
+Use the Unified Web UI for texture management. The standalone texture tools remain available through their CLI. See [the repository architecture map](AGENTS.md) for entry points and test locations.
+
+Unified tank builds upscale albedo (AM) and packed normal maps (ANM) for eligible textures. Destroyed-vehicle textures are excluded. The standalone comparison pilot can build the AM and ANM variants separately.
 
 In **Dashboard**, open **Inspect / Preview** and click a texture thumbnail or **Compare**. Move the slider to reveal the vanilla texture on the left and the upscaled texture on the right. Choose **Fit**, **100%**, or **200%** and scroll to pan. Use **Previous** and **Next** or the `[` and `]` keys to move between textures with the same zoom and split.
 

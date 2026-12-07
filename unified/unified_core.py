@@ -11,13 +11,15 @@ import hashlib
 import json
 import tempfile
 import os
+import re
 import shutil
 import sys
 import threading
+import time
 import zipfile
 from collections import OrderedDict
 from dataclasses import dataclass
-from functools import cached_property
+from functools import cached_property, lru_cache
 from io import BytesIO
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
@@ -57,19 +59,23 @@ from wot_discovery import (  # noqa: E402
     upscale_scale,
 )
 from map_textures import (  # noqa: E402
+    MAP_RULES_VERSION,
     build_map_selection,
     map_albedo_blocker,
     read_map_manifest,
     scaled_dimensions,
+    map_scaled_dimensions,
     scan_map_albedo,
     validate_map_build,
 )
 from verify_mod import sha256_file  # noqa: E402
 from wot_lock import mutation_lock  # noqa: E402
 from build_mod import (  # noqa: E402
+    BuildCancelled,
     DEFAULT_OUT_DIR,
     build_camos_wotmod,
     build_texture_wotmod,
+    tank_recipe_digest,
     resolve_active_tank_specs,
 )
 from patch_xml_optimizations import (  # noqa: E402
@@ -93,6 +99,7 @@ SUPERSEDED_WOTMODS = (
 DEFAULT_SHADOWS_CONFIG: Dict[str, Any] = {
     "profile": "universal",
     "dynamic_shadows": True,
+    "contact_shadows": True,
     "water_effects": True,
     "terrain_visuals": True,
     "cpu_io_tuning": False,
@@ -102,9 +109,22 @@ DEFAULT_SHADOWS_CONFIG: Dict[str, Any] = {
     "volumetric_godrays": False,
     "asm_static_shadows": False,
     "universal_atlas": False,
+    # Native (D3D11 proxy) P-core pinning. Older configs only had cpu_io_tuning, which
+    # covered both this and the core's I/O pools; normalize_shadows() migrates them.
+    "p_cores_only": False,
     "atlas_scale": 3,
     "max_frame_latency": 1,
 }
+
+
+def normalize_shadows(raw: Any) -> Dict[str, Any]:
+    """Return the shadows section merged over defaults, migrating pre-p_cores_only configs."""
+    shadows = dict(DEFAULT_SHADOWS_CONFIG)
+    if isinstance(raw, dict):
+        shadows.update(raw)
+        if "p_cores_only" not in raw:
+            shadows["p_cores_only"] = bool(raw.get("cpu_io_tuning", False))
+    return shadows
 
 
 def effective_compute_mode(compute_mode: str, use_npu: bool) -> str:
@@ -123,11 +143,7 @@ def effective_compute_mode(compute_mode: str, use_npu: bool) -> str:
 def ensure_unified_config(config_path: str = DEFAULT_CONFIG_PATH) -> Dict[str, Any]:
     """Load config.json and ensure the 'shadows' section exists with all default keys."""
     cfg = load_config(config_path)
-    raw_shadows = cfg.get("shadows")
-    shadows = dict(DEFAULT_SHADOWS_CONFIG)
-    if isinstance(raw_shadows, dict):
-        shadows.update(raw_shadows)
-    cfg["shadows"] = shadows
+    cfg["shadows"] = normalize_shadows(cfg.get("shadows"))
     return cfg
 
 
@@ -159,15 +175,15 @@ def build_unified_core_wotmod(
     config: Dict[str, Any],
     out_dir: str = DEFAULT_OUT_DIR,
     progress_cb: Optional[Callable[[Dict[str, Any]], None]] = None,
+    cancel_event: Optional[threading.Event] = None,
 ) -> Dict[str, Any]:
     """Build ONE ZIP_STORED archive zzz_wot_unified_v1_core.wotmod combining shadows, water, terrain, TDL, and streaming."""
-    shadows = dict(DEFAULT_SHADOWS_CONFIG)
-    if isinstance(config.get("shadows"), dict):
-        shadows.update(config["shadows"])
+    shadows = normalize_shadows(config.get("shadows"))
 
     client_path = Path(game_dir)
     entries: Dict[str, bytes] = {}
     warnings: List[str] = []
+    core_sig = _core_config_signature(game_dir, config)
 
     _emit(progress_cb, "core", 0, 5, f"Building {CORE_WOTMOD}")
 
@@ -178,17 +194,17 @@ def build_unified_core_wotmod(
 
             shader_bytes = shadows_build.make_mod(
                 client_path,
-                include_ss_shadows=False,
+                include_ss_shadows=bool(shadows.get("contact_shadows", True)),
                 reuse_verified=True,
             )
             with zipfile.ZipFile(BytesIO(shader_bytes), "r") as zf_sh:
                 for name in zf_sh.namelist():
                     if name.startswith("res/shaders/"):
                         entries[name] = zf_sh.read(name)
+            if not any(name.startswith("res/shaders/") for name in entries):
+                raise ValueError("Generated shader package contains no shaders")
         except (ValueError, FileNotFoundError, RuntimeError) as err:
-            msg = f"Shadow shaders skipped: {err}"
-            warnings.append(msg)
-            print(f"[WARN] {msg}")
+            raise RuntimeError(f"Cannot build enabled shadow shaders: {err}") from err
 
     _emit(progress_cb, "core", 1, 5, "Water effects & terrain visuals")
 
@@ -199,12 +215,9 @@ def build_unified_core_wotmod(
 
             water_bytes = verified_water_package(client_path)
             with zipfile.ZipFile(BytesIO(water_bytes), "r") as zf_w:
-                if TRACKSLIP_WOTMOD_MEMBER in zf_w.namelist():
-                    entries[TRACKSLIP_WOTMOD_MEMBER] = zf_w.read(TRACKSLIP_WOTMOD_MEMBER)
+                entries[TRACKSLIP_WOTMOD_MEMBER] = zf_w.read(TRACKSLIP_WOTMOD_MEMBER)
         except (ValueError, FileNotFoundError, RuntimeError) as err:
-            msg = f"Water effects skipped: {err}"
-            warnings.append(msg)
-            print(f"[WARN] {msg}")
+            raise RuntimeError(f"Cannot build enabled water effects: {err}") from err
 
     # 3. Terrain visuals (terrain2.xml) & base texture_detail_levels.xml from misc.pkg
     misc_pkg = os.path.join(game_dir, "res", "packages", "misc.pkg")
@@ -278,7 +291,10 @@ def build_unified_core_wotmod(
         for tier in ("MAX", "HIGH", "MEDIUM", "LOW", "MIN"):
             e_node.set_value(f"renderer/streaming/{tier}", 1, TYPE_INT)
 
-    e_node.set_value("renderer/StreamedTexturePrecache/Mode", "OFF", TYPE_STRING)
+    # Frame pacing mirrors standalone TankPort: precache AUTO plus loadrate 60, and only
+    # with an active VRAM streaming profile (streaming_config is left stock otherwise).
+    pacing_active = frame_pacing and config.get("profile", "enthusiast") != "stock"
+    e_node.set_value("renderer/StreamedTexturePrecache/Mode", "AUTO" if pacing_active else "OFF", TYPE_STRING)
     e_node.set_value("renderer/maxDetailDistance", 150, TYPE_INT)
 
     if cpu_io_tuning:
@@ -300,7 +316,7 @@ def build_unified_core_wotmod(
         s_node.set_value("enabled", True, TYPE_BOOL)
         s_node.set_value("flatteningFactor", vram["flatteningFactor"], TYPE_INT)
         s_node.set_value("nolimits", vram["nolimits"], TYPE_INT)
-        s_node.set_value("loadrate", 60 if frame_pacing else vram["loadrate"], TYPE_INT)
+        s_node.set_value("loadrate", 60 if pacing_active else vram["loadrate"], TYPE_INT)
         s_node.set_value("textures/content", vram["textures_content"], TYPE_INT)
         s_node.set_value("textures/buildingTiles", 0, TYPE_INT)
         s_node.set_value("textures/tanks", vram["textures_tanks"], TYPE_INT)
@@ -314,18 +330,31 @@ def build_unified_core_wotmod(
         entries["res/streaming_config.xml"] = encode_packed_xml(s_node)
 
     _emit(progress_cb, "core", 4, 5, f"Writing {CORE_WOTMOD}")
-    core_sig = _core_config_signature(game_dir, config)
+    if _core_config_signature(game_dir, config) != core_sig:
+        raise RuntimeError("Core inputs changed during the build")
     out_path = os.path.join(out_dir, CORE_WOTMOD)
-    size = write_wotmod_stored(
-        out_path,
-        entries,
-        meta={
+    os.makedirs(out_dir, exist_ok=True)
+    fd, staged = tempfile.mkstemp(prefix=".unified-core-", suffix=".tmp", dir=out_dir)
+    os.close(fd)
+    try:
+        size = write_wotmod_stored(
+        staged, entries, meta={
             "id": "local.wotunified.v1.core",
             "version": "1.0.0",
             "name": "WoT Unified V1 Core",
             "description": f"Unified TankPort shadows/water/visuals + 4K texture streaming core. [core-sig:{core_sig}]",
-        },
-    )
+        })
+        with zipfile.ZipFile(staged) as archive:
+            if (archive.testzip() is not None
+                    or any(item.compress_type != zipfile.ZIP_STORED for item in archive.infolist())
+                    or set(archive.namelist()) != set(entries) | {"meta.xml"}):
+                raise RuntimeError("Staged unified core failed archive validation")
+        if cancel_event is not None and cancel_event.is_set():
+            raise BuildCancelled()
+        os.replace(staged, out_path)
+    finally:
+        if os.path.exists(staged):
+            os.unlink(staged)
     _emit(progress_cb, "core", 5, 5, f"Built {CORE_WOTMOD} ({size} bytes)")
     print(f"[OK] Built {out_path} ({size} bytes, {len(entries)} entries, ZIP_STORED)")
     return {
@@ -337,14 +366,64 @@ def build_unified_core_wotmod(
     }
 
 
+@lru_cache(maxsize=128)
+def _core_source_fingerprint(path: str, size: int, mtime_ns: int, members: tuple[str, ...]) -> Any:
+    del size, mtime_ns
+    if members:
+        with zipfile.ZipFile(path) as archive:
+            records = []
+            for name in members:
+                try:
+                    info = archive.getinfo(name)
+                    records.append((name, info.CRC, info.file_size))
+                except KeyError:
+                    records.append((name, None, None))
+        return hashlib.sha256(json.dumps(records).encode("utf-8")).hexdigest()
+    return sha256_file(path)
+
+
+def _core_source(path: str, members: tuple[str, ...] = ()) -> Any:
+    try:
+        st = os.stat(path)
+        return _core_source_fingerprint(path, st.st_size, st.st_mtime_ns, members)
+    except (OSError, zipfile.BadZipFile):
+        return None
+
+
 def _core_config_signature(game_dir: str, config: Dict[str, Any]) -> str:
-    shadows = {**DEFAULT_SHADOWS_CONFIG, **(config.get("shadows") or {})}
+    shadows = normalize_shadows(config.get("shadows"))
+    # Include both the builder recipe and current client inputs, not just settings.
+    sources = {}
+    for relative in ("unified/unified_core.py", "shadows/build.py", "shadows/effect.py",
+                     "shadows/shadow_kernel.py", "shadows/ss_shadows_kernel.py", "shadows/validate_shader.py",
+                     "shadows/patch_water_effects.py", "shadows/patch_xml_optimizations.py",
+                     "textures/scripts/wot_common.py", "textures/scripts/wot_discovery.py"):
+        path = os.path.join(REPO_ROOT, relative)
+        sources[relative] = _core_source(path)
+    client_files = ["res/engine_config.xml"]
+    if config.get("profile", "enthusiast") != "stock":
+        client_files.append("res/streaming_config.xml")
+    for relative in client_files:
+        path = os.path.join(game_dir, relative)
+        sources[relative] = _core_source(path)
+    misc_members = ["system/data/texture_detail_levels.xml"]
+    if shadows.get("terrain_visuals"):
+        misc_members.append("system/data/terrain2.xml")
+    packages = {"misc.pkg": tuple(misc_members)}
+    if shadows.get("dynamic_shadows"):
+        packages["shaders.pkg"] = ("shaders/shadow/dynamic_shadows.10.dx11.fxo", "shaders/shadow/dynamic_shadows.11.dx11.fxo")
+    if shadows.get("water_effects"):
+        packages["scripts.pkg"] = ("scripts/item_defs/vehicles/common/trackSlip_effects.xml",)
+    for name, members in packages.items():
+        path = os.path.join(game_dir, "res", "packages", name)
+        sources[name] = _core_source(path, members)
     payload = {
         "profile": str(config.get("profile", "enthusiast")),
         "shadows": {
             k: bool(shadows.get(k, DEFAULT_SHADOWS_CONFIG[k]))
             for k in (
                 "dynamic_shadows",
+                "contact_shadows",
                 "water_effects",
                 "terrain_visuals",
                 "cpu_io_tuning",
@@ -357,6 +436,7 @@ def _core_config_signature(game_dir: str, config: Dict[str, Any]) -> str:
             if t.get("enabled", True) and t.get("nation") and t.get("vehicle_dir")
         ),
         "version": str(detect_client_paths(game_dir).get("version", "") or ""),
+        "sources": sources,
     }
     return hashlib.sha256(json.dumps(payload, sort_keys=True).encode("utf-8")).hexdigest()[:16]
 
@@ -402,11 +482,16 @@ def core_archive_matches(path: str, game_dir: str, config: Dict[str, Any]) -> bo
     return f"[core-sig:{_core_config_signature(game_dir, config)}]" in meta[0]
 
 
+NATIVE_FEATURE_KEYS = ("exe_shadow_patch", "extend_shadow_detail", "volumetric_godrays",
+                       "asm_static_shadows", "universal_atlas", "p_cores_only")
+
+
 def _any_native_enabled(shadows: Dict[str, Any]) -> bool:
-    return any(
-        bool(shadows.get(k, False))
-        for k in ("exe_shadow_patch", "extend_shadow_detail", "volumetric_godrays", "asm_static_shadows", "universal_atlas")
-    )
+    """True when the native step should install something. Shadow profile "stock" means none."""
+    shadows = normalize_shadows(shadows)
+    if shadows.get("profile", "universal") == "stock":
+        return False
+    return any(bool(shadows.get(k, False)) for k in NATIVE_FEATURE_KEYS)
 
 
 def _remove_files(directory: str, filenames: List[str], *, strict: bool = False) -> List[str]:
@@ -453,7 +538,7 @@ def resolve_albedo_tank_specs(config: Dict[str, Any], game_dir: str,
     }
 
 
-def tank_archive_is_albedo_only(path: str) -> bool:
+def tank_archive_is_valid_tank_pack(path: str) -> bool:
     meta = _wotmod_metadata(path)
     if meta is None:
         return False
@@ -465,15 +550,13 @@ def tank_archive_is_albedo_only(path: str) -> bool:
     )
 
 
-tank_archive_is_valid_tank_pack = tank_archive_is_albedo_only
-
-
 def archive_has_mip_badges(path: str) -> bool:
     meta = _wotmod_metadata(path)
     return meta is not None and "[MIP badges]" in meta[0]
 
 
-def tank_archive_matches(path: str, spec: Dict[str, Any], want_badges: bool) -> bool:
+def tank_archive_matches(path: str, spec: Dict[str, Any], want_badges: bool,
+                         game_dir: Optional[str] = None, config: Optional[Dict[str, Any]] = None) -> bool:
     nation = spec.get("nation", "")
     vdir = spec.get("vehicle_dir", "")
     expected: set[str] = set()
@@ -487,7 +570,16 @@ def tank_archive_matches(path: str, spec: Dict[str, Any], want_badges: bool) -> 
     if meta is None or not meta[0]:
         return False
     meta_xml, actual = meta
-    return actual == expected and (("[MIP badges]" in meta_xml) == want_badges)
+    if actual != expected or (("[MIP badges]" in meta_xml) != want_badges):
+        return False
+    if game_dir is None or config is None:
+        return False
+    try:
+        digest = tank_recipe_digest(game_dir, spec, config.get("am_model", "ultrasharp-4x"),
+                                    config.get("anm_model", "4x-Normal-RG0-DXT5nm"))
+    except (OSError, KeyError, ValueError, zipfile.BadZipFile):
+        return False
+    return f"[recipe:{digest}]" in meta_xml
 
 
 def _is_wotgim_tank_archive(path: str) -> bool:
@@ -558,6 +650,9 @@ def find_map_config(config: Dict[str, Any], map_key: str) -> Optional[Dict[str, 
     return next((item for item in get_configured_maps(config) if item["key"] == map_key), None)
 
 
+_STALE_TMP_AGE_SEC = 3600.0
+
+
 def _atomic_copy(src: str, dst: str) -> None:
     dst_dir = os.path.dirname(os.path.abspath(dst))
     os.makedirs(dst_dir, exist_ok=True)
@@ -565,6 +660,11 @@ def _atomic_copy(src: str, dst: str) -> None:
     os.close(fd)
     try:
         shutil.copyfile(src, tmp_dst)
+        # Flush file contents to disk before the rename so a crash cannot leave a
+        # renamed-but-empty/truncated package.
+        with open(tmp_dst, "rb+") as handle:
+            handle.flush()
+            os.fsync(handle.fileno())
         os.replace(tmp_dst, dst)
     finally:
         if os.path.exists(tmp_dst):
@@ -572,6 +672,33 @@ def _atomic_copy(src: str, dst: str) -> None:
                 os.unlink(tmp_dst)
             except OSError:
                 pass
+
+
+def sweep_stale_sync_temps(directory: str, max_age_sec: float = _STALE_TMP_AGE_SEC) -> List[str]:
+    """Remove leftover `.sync_*.tmp` files (from interrupted _atomic_copy) older than max_age_sec."""
+    removed: List[str] = []
+    if not directory or not os.path.isdir(directory):
+        return removed
+    cutoff = time.time() - max_age_sec
+    try:
+        entries = list(os.scandir(directory))
+    except OSError:
+        return removed
+    for entry in entries:
+        name = entry.name
+        if not (name.startswith(".sync_") and name.endswith(".tmp")):
+            continue
+        try:
+            if entry.is_symlink() or not entry.is_file():
+                continue
+            if entry.stat().st_mtime > cutoff:
+                continue
+            os.unlink(entry.path)
+            removed.append(name)
+            print(f"[CLEANUP] Removed stale temp file {entry.path}")
+        except OSError:
+            pass
+    return removed
 
 
 def _map_hash(path: str) -> str:
@@ -583,6 +710,7 @@ _MAP_VALIDATE_CACHE: "OrderedDict[tuple[Any, ...], tuple[bool, str]]" = OrderedD
 _MAP_VALIDATE_CACHE_MAX = 128
 _MAP_VALIDATE_DISK_FILE = os.path.join(REPO_ROOT, "MOD", ".map_validate_cache.json")
 _MAP_VALIDATE_DISK_LOADED = False
+_MAP_VALIDATE_DISK_VERSION = f"1:{MAP_RULES_VERSION}"
 _MAP_VALIDATE_DISK_ENTRIES: "OrderedDict[str, tuple[bool, str]]" = OrderedDict()
 
 
@@ -607,7 +735,7 @@ def _load_map_validate_disk_locked() -> None:
     try:
         with open(_MAP_VALIDATE_DISK_FILE, "r", encoding="utf-8") as f:
             data = json.load(f)
-        if isinstance(data, dict) and data.get("version") == 1 and isinstance(data.get("entries"), dict):
+        if isinstance(data, dict) and data.get("version") == _MAP_VALIDATE_DISK_VERSION and isinstance(data.get("entries"), dict):
             for k, v in list(data["entries"].items())[-_MAP_VALIDATE_CACHE_MAX:]:
                 if isinstance(k, str) and isinstance(v, list) and len(v) == 2:
                     _MAP_VALIDATE_DISK_ENTRIES[k] = (bool(v[0]), str(v[1]))
@@ -621,7 +749,7 @@ def _save_map_validate_disk_locked() -> None:
         if not os.path.isdir(parent):
             return
         payload = {
-            "version": 1,
+            "version": _MAP_VALIDATE_DISK_VERSION,
             "entries": {
                 k: [v[0], v[1]]
                 for k, v in list(_MAP_VALIDATE_DISK_ENTRIES.items())[-_MAP_VALIDATE_CACHE_MAX:]
@@ -736,6 +864,86 @@ def _save_maps_state(out_dir: str, state: Dict[str, Any]) -> None:
     finally:
         if os.path.exists(staged):
             os.unlink(staged)
+
+
+def _recover_map_transaction(game_dir: str, out_dir: str) -> None:
+    """Roll back an interrupted map publish, preserving unexpected external edits."""
+    journal_path = Path(out_dir) / ".maps-transaction.json"
+    if not journal_path.exists():
+        return
+    try:
+        journal = json.loads(journal_path.read_text(encoding="utf-8"))
+        destination = Path(_maps_destination(game_dir))
+        if (journal["game"] != _map_key(game_dir)
+                or journal["destination"] != os.path.normcase(os.path.abspath(destination))):
+            raise RuntimeError("Pending map transaction belongs to a different client or version")
+        before, desired = journal["before"], journal["desired"]
+        current_state = _maps_state(out_dir)
+        if current_state != before and current_state != desired:
+            raise RuntimeError("Map ownership state changed during an interrupted transaction")
+        current_hash = _map_hash(str(destination)) if destination.is_file() else None
+        if current_hash not in (journal["old_hash"], journal["new_hash"]):
+            raise RuntimeError("Map package changed during an interrupted transaction")
+        backup = Path(out_dir) / ".maps-transaction-backup"
+        if current_hash != journal["old_hash"]:
+            if journal["old_hash"] is None:
+                destination.unlink(missing_ok=True)
+            else:
+                if not backup.is_file() or _map_hash(str(backup)) != journal["old_hash"]:
+                    raise RuntimeError("Map transaction backup is missing or modified")
+                _atomic_copy(str(backup), str(destination))
+        if current_state != before:
+            _save_maps_state(out_dir, before)
+        journal_path.unlink()
+        backup.unlink(missing_ok=True)
+    except (KeyError, TypeError, ValueError, OSError) as err:
+        raise RuntimeError(f"Cannot recover pending map transaction: {err}") from err
+
+
+def _publish_maps_transaction(game_dir: str, out_dir: str, state: Dict[str, Any],
+                              destination: str, staged: Optional[str], old_hash: Optional[str]) -> None:
+    """Journal both states and the prior package before publishing a merged package."""
+    os.makedirs(out_dir, exist_ok=True)
+    journal_path = Path(out_dir) / ".maps-transaction.json"
+    backup = Path(out_dir) / ".maps-transaction-backup"
+    if journal_path.exists():
+        raise RuntimeError("A map transaction is already pending recovery")
+    before = _maps_state(out_dir)
+    new_hash = _map_hash(staged) if staged else None
+    current_hash = _map_hash(destination) if os.path.isfile(destination) else None
+    if current_hash != old_hash:
+        raise RuntimeError("Map destination changed while preparing publication")
+    if old_hash is not None:
+        _atomic_copy(destination, str(backup))
+        if _map_hash(str(backup)) != old_hash:
+            raise RuntimeError("Map transaction backup does not match the installed package")
+    journal = {"game": _map_key(game_dir), "destination": os.path.normcase(os.path.abspath(destination)),
+               "old_hash": old_hash, "new_hash": new_hash, "before": before, "desired": state}
+    fd, temp = tempfile.mkstemp(prefix=".maps-journal-", dir=out_dir)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as stream:
+            json.dump(journal, stream)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temp, journal_path)
+    finally:
+        if os.path.exists(temp):
+            os.unlink(temp)
+    try:
+        # Recheck after journaling; never overwrite a change made during preparation.
+        current_hash = _map_hash(destination) if os.path.isfile(destination) else None
+        if current_hash != old_hash:
+            raise RuntimeError("Map destination changed before publication")
+        if staged:
+            os.replace(staged, destination)
+        elif os.path.exists(destination):
+            os.unlink(destination)
+        _save_maps_state(out_dir, state)
+    except Exception:
+        _recover_map_transaction(game_dir, out_dir)
+        raise
+    journal_path.unlink()
+    backup.unlink(missing_ok=True)
 
 
 def _legacy_map_state_entry(out_dir: str, game_key: str, map_spec: Dict[str, Any]) -> Dict[str, Any]:
@@ -937,26 +1145,10 @@ def _deploy_merged_maps(
     legacy_to_remove = _legacy_map_archives_in_mods(mods_dir, known_wotmods)
 
     if not desired_items:
-        backup = None
-        existed = os.path.exists(destination)
-        try:
-            if existed:
-                fd, backup = tempfile.mkstemp(prefix=".maps-backup-", dir=mods_dir)
-                os.close(fd)
-                shutil.copyfile(destination, backup)
-                os.unlink(destination)
-            game_entry.pop("merged_path", None)
-            game_entry.pop("merged_sha256", None)
-            _save_maps_state(out_dir, state)
-        except Exception:
-            if backup and os.path.exists(backup):
-                restore = backup
-                backup = None
-                os.replace(restore, destination)
-            raise
-        finally:
-            if backup and os.path.exists(backup):
-                os.unlink(backup)
+        old_hash = game_entry.get("merged_sha256") if os.path.isfile(destination) else None
+        game_entry.pop("merged_path", None)
+        game_entry.pop("merged_sha256", None)
+        _publish_maps_transaction(game_dir, out_dir, state, destination, None, old_hash)
         _remove_files(mods_dir, legacy_to_remove)
         return
 
@@ -976,35 +1168,21 @@ def _deploy_merged_maps(
     os.makedirs(mods_dir, exist_ok=True)
     fd, staged = tempfile.mkstemp(prefix=".maps_albedo-", suffix=".wotmod.tmp", dir=mods_dir)
     os.close(fd)
-    backup = None
     try:
         _write_merged_maps_wotmod(staged, sources)
         _map_collisions(staged, mods_dir, label, set(legacy_to_remove))
+        old_hash = None
         if os.path.exists(destination):
             if not _merged_maps_owned(destination, game_entry):
                 raise RuntimeError(f"{label} destination changed during installation")
-            fd, backup = tempfile.mkstemp(prefix=".maps-backup-", dir=mods_dir)
-            os.close(fd)
-            shutil.copyfile(destination, backup)
-        os.replace(staged, destination)
-        digest = _map_hash(destination)
+            old_hash = game_entry.get("merged_sha256")
+        digest = _map_hash(staged)
         game_entry["merged_path"] = os.path.normcase(os.path.abspath(destination))
         game_entry["merged_sha256"] = digest
-        try:
-            _save_maps_state(out_dir, state)
-        except Exception:
-            if backup:
-                restore = backup
-                backup = None
-                os.replace(restore, destination)
-            elif os.path.exists(destination):
-                os.unlink(destination)
-            raise
+        _publish_maps_transaction(game_dir, out_dir, state, destination, staged, old_hash)
     finally:
         if os.path.exists(staged):
             os.unlink(staged)
-        if backup and os.path.exists(backup):
-            os.unlink(backup)
     _remove_files(mods_dir, legacy_to_remove)
 
 
@@ -1189,6 +1367,7 @@ def map_package_status(
 
 
 def install_map_package(game_dir: str, out_dir: str, map_spec: Dict[str, Any]) -> Dict[str, Any]:
+    _recover_map_transaction(game_dir, out_dir)
     local = os.path.join(out_dir, map_spec["wotmod"])
     if not os.path.isfile(local):
         raise FileNotFoundError(f"Built package for {map_spec['name']} not found: {local}")
@@ -1208,6 +1387,7 @@ def install_map_package(game_dir: str, out_dir: str, map_spec: Dict[str, Any]) -
 
 
 def remove_map_package(game_dir: str, out_dir: str, map_spec: Dict[str, Any]) -> Dict[str, Any]:
+    _recover_map_transaction(game_dir, out_dir)
     state, _, game_entry = _maps_game_entry(game_dir, out_dir, map_spec)
     destination = _maps_destination(game_dir)
     if os.path.exists(destination) and not _merged_maps_owned(destination, game_entry):
@@ -1220,6 +1400,7 @@ def remove_map_package(game_dir: str, out_dir: str, map_spec: Dict[str, Any]) ->
 
 
 def _sync_map_package(game_dir: str, out_dir: str, map_spec: Dict[str, Any]) -> Dict[str, Any]:
+    _recover_map_transaction(game_dir, out_dir)
     state, _, game_entry = _maps_game_entry(game_dir, out_dir, map_spec)
     entry = game_entry.get("maps", {}).get(map_spec["key"]) or {}
     if not entry.get("desired"):
@@ -1244,9 +1425,10 @@ def _sync_map_package(game_dir: str, out_dir: str, map_spec: Dict[str, Any]) -> 
             try:
                 shutil.copyfile(previous, staged)
                 _map_collisions(staged, mods_dir, map_spec["name"], set(_legacy_map_archives_in_mods(mods_dir)))
-                os.replace(staged, destination)
+                if os.path.exists(destination):
+                    raise RuntimeError("Map destination already exists in the new client version")
                 game_entry["merged_path"] = os.path.normcase(os.path.abspath(destination))
-                _save_maps_state(out_dir, state)
+                _publish_maps_transaction(game_dir, out_dir, state, destination, staged, None)
             finally:
                 if os.path.exists(staged):
                     os.unlink(staged)
@@ -1260,7 +1442,7 @@ def _sync_map_package(game_dir: str, out_dir: str, map_spec: Dict[str, Any]) -> 
         destination = _maps_destination(game_dir)
         owned = _merged_maps_owned(destination, game_entry)
         if isinstance(err, ValueError) and owned:
-            os.unlink(destination)
+            _publish_maps_transaction(game_dir, out_dir, state, destination, None, game_entry["merged_sha256"])
             owned = False
         return {
             "key": map_spec["key"],
@@ -1275,6 +1457,7 @@ def _sync_map_package(game_dir: str, out_dir: str, map_spec: Dict[str, Any]) -> 
         }
 
 def deploy_configured_maps(game_dir: str, out_dir: str, config: Dict[str, Any]) -> Dict[str, Dict[str, Any]]:
+    _recover_map_transaction(game_dir, out_dir)
     state, _, game_entry = _maps_game_entry(game_dir, out_dir)
     maps_map = game_entry.setdefault("maps", {})
     configured = get_configured_maps(config)
@@ -1381,7 +1564,7 @@ def plan_sync(
         if archive_facts is not None and t_key in archive_facts.tank_matches:
             matches = archive_facts.tank_matches[t_key]
         else:
-            matches = tank_archive_matches(w_path, spec, tank_badge_map.get(t_key, False))
+            matches = tank_archive_matches(w_path, spec, tank_badge_map.get(t_key, False), game_dir, config)
         if not matches:
             tanks_build.append(t_key)
         elif _needs_copy(w_name):
@@ -1562,14 +1745,17 @@ def apply_native_profile(game_dir: str, config: Dict[str, Any], out_dir: str = D
     """Apply native settings while retaining the installed Unified core."""
     import shadow_patcher_gui as spg
 
-    shadows = dict(DEFAULT_SHADOWS_CONFIG)
-    if isinstance(config.get("shadows"), dict):
-        shadows.update(config["shadows"])
-    if not _any_native_enabled(shadows):
-        return []
+    shadows = normalize_shadows(config.get("shadows"))
     client_info = detect_client_paths(game_dir)
     if not client_info.get("valid") or not client_info.get("mods_dir"):
         raise RuntimeError(f"Invalid World of Tanks client directory: {game_dir}")
+    if not _any_native_enabled(shadows):
+        dll = Path(game_dir) / spg.DLL_REL_PATH
+        exe = Path(game_dir) / spg.EXE_REL_PATH
+        known_patch = exe.is_file() and spg.inspect_exe_binary(exe).state in (
+            "PATCHED", "SHADOWS_ONLY", "CASTER_ONLY", "VISUALS_ONLY")
+        if not known_patch and not (dll.is_file() and spg.proxy_artifact_status(dll)[1]):
+            return []
     installed = Path(client_info["mods_dir"]) / CORE_WOTMOD
     local = Path(out_dir) / CORE_WOTMOD
     excluded = None
@@ -1587,7 +1773,7 @@ def apply_native_profile(game_dir: str, config: Dict[str, Any], out_dir: str = D
         universal_atlas=bool(shadows.get("universal_atlas", False)),
         atlas_scale=int(shadows.get("atlas_scale", 3)),
         max_frame_latency=int(shadows.get("max_frame_latency", 1)),
-        p_cores_only=bool(shadows.get("cpu_io_tuning", False)),
+        p_cores_only=bool(shadows.get("p_cores_only", False)),
     )
     return spg.apply_profile(Path(game_dir), str(shadows.get("profile", "universal")), settings,
                              excluded_conflict=excluded)
@@ -1617,22 +1803,25 @@ def apply_unified(
     version = client_info["version"]
     os.makedirs(out_dir, exist_ok=True)
     os.makedirs(mods_dir, exist_ok=True)
+    sweep_stale_sync_temps(mods_dir)
+    sweep_stale_sync_temps(out_dir)
 
-    native_logs = apply_native_profile(game_dir, config, out_dir) if apply_native else []
-    for line in native_logs:
-        print(f"[NATIVE] {line}")
+    def sync_to_mods(name: str, path: str) -> None:
+        if os.path.isfile(path) and os.path.abspath(out_dir) != os.path.abspath(mods_dir):
+            deployment.require_current(game_closed=True)
+            _atomic_copy(path, os.path.join(mods_dir, name))
+            synced.append(name)
+            print(f"[SYNC] Synced {name} -> {os.path.join(mods_dir, name)}")
 
     plan = plan_sync(game_dir, out_dir, config)
     active_specs = resolve_albedo_tank_specs(config, game_dir)
-
-    deployment.require_current(game_closed=True)
-    removed = cleanup_sync_packages(mods_dir, out_dir, plan)
 
     built: List[str] = []
     synced: List[str] = []
     core_path = os.path.join(out_dir, CORE_WOTMOD)
     if plan["core_build"]:
-        core_res = build_unified_core_wotmod(game_dir, config, out_dir=out_dir, progress_cb=progress_cb)
+        core_res = build_unified_core_wotmod(game_dir, config, out_dir=out_dir, progress_cb=progress_cb,
+                                               cancel_event=cancel_event)
         built.append(CORE_WOTMOD)
     else:
         core_res = {
@@ -1642,11 +1831,13 @@ def apply_unified(
             "skipped": True,
         }
 
-    if (plan["core_build"] or plan["core_sync"]) and os.path.abspath(out_dir) != os.path.abspath(mods_dir) and os.path.isfile(core_path):
-        deployment.require_current(game_closed=True)
-        _atomic_copy(core_path, os.path.join(mods_dir, CORE_WOTMOD))
-        synced.append(CORE_WOTMOD)
-        print(f"[SYNC] Synced {CORE_WOTMOD} -> {os.path.join(mods_dir, CORE_WOTMOD)}")
+    if plan["core_build"] or plan["core_sync"]:
+        sync_to_mods(CORE_WOTMOD, core_path)
+
+    if cancel_event is not None and cancel_event.is_set():
+        raise BuildCancelled()
+    deployment.require_current(game_closed=True)
+    removed = cleanup_sync_packages(mods_dir, out_dir, plan)
 
     # Build missing enabled tank/camo wotmods (NEVER --rebuild-cache) and sync
     am_model = config.get("am_model", "ultrasharp-4x")
@@ -1681,21 +1872,13 @@ def apply_unified(
                 compute_mode=compute_mode,
             )
             built.append(w_name)
-        if os.path.isfile(w_path) and os.path.abspath(out_dir) != os.path.abspath(mods_dir):
-            deployment.require_current(game_closed=True)
-            _atomic_copy(w_path, os.path.join(mods_dir, w_name))
-            synced.append(w_name)
-            print(f"[SYNC] Synced {w_name} -> {os.path.join(mods_dir, w_name)}")
+        sync_to_mods(w_name, w_path)
 
     for t_key in plan["tanks_sync"]:
         spec = active_specs[t_key]
         w_name = spec["wotmod"]
         w_path = os.path.join(out_dir, w_name)
-        if os.path.isfile(w_path) and os.path.abspath(out_dir) != os.path.abspath(mods_dir):
-            deployment.require_current(game_closed=True)
-            _atomic_copy(w_path, os.path.join(mods_dir, w_name))
-            synced.append(w_name)
-            print(f"[SYNC] Synced {w_name} -> {os.path.join(mods_dir, w_name)}")
+        sync_to_mods(w_name, w_path)
 
     if include_camos:
         c_path = os.path.join(out_dir, CAMOS_WOTMOD)
@@ -1718,11 +1901,8 @@ def apply_unified(
                 mark_badges=want_camo_badges,
             )
             built.append(CAMOS_WOTMOD)
-        if (plan["camos_build"] or plan["camos_sync"]) and os.path.isfile(c_path) and os.path.abspath(out_dir) != os.path.abspath(mods_dir):
-            deployment.require_current(game_closed=True)
-            _atomic_copy(c_path, os.path.join(mods_dir, CAMOS_WOTMOD))
-            synced.append(CAMOS_WOTMOD)
-            print(f"[SYNC] Synced {CAMOS_WOTMOD} -> {os.path.join(mods_dir, CAMOS_WOTMOD)}")
+        if plan["camos_build"] or plan["camos_sync"]:
+            sync_to_mods(CAMOS_WOTMOD, c_path)
 
     maps_built = False
     if build_missing_textures and plan["maps_build"]:
@@ -1740,7 +1920,7 @@ def apply_unified(
                 blocker = map_albedo_blocker(record, map_cfg["map_id"])
                 if blocker:
                     raise ValueError(f"{entry}: {blocker}")
-                scaled_dimensions(record["width"], record["height"], map_cfg["scale"])
+                map_scaled_dimensions(entry, record["width"], record["height"], map_cfg["scale"])
                 map_specs.append(record)
             if map_specs:
                 build_map_selection(
@@ -1770,6 +1950,17 @@ def apply_unified(
         elif status["installed"]:
             print(f"[SYNC] {status['detail']}", flush=True)
 
+    # Native EXE/proxy changes go last so a failure above never leaves them applied
+    # without the packages they accompany.
+    native_logs: List[str] = []
+    if apply_native:
+        if cancel_event is not None and cancel_event.is_set():
+            raise BuildCancelled()
+        deployment.require_current(game_closed=True)
+        native_logs = apply_native_profile(game_dir, config, out_dir)
+        for line in native_logs:
+            print(f"[NATIVE] {line}")
+
     return {
         "ok": True,
         "maps": maps,
@@ -1781,6 +1972,195 @@ def apply_unified(
         "removed": removed,
         "native_logs": native_logs,
     }
+
+
+_OWNED_META_ID_PREFIXES = ("local.tank4k.", "local.wotgim.", "local.wotunified.")
+_VERSION_DIR_CHARS = set("0123456789.")
+
+
+def _owned_meta_id(path: str) -> Optional[bool]:
+    """True/False if meta.xml has an id that is/is not ours; None when there is no meta.xml id."""
+    meta = _wotmod_metadata(path)
+    if meta is None:
+        return False  # unreadable archive: not provably ours
+    match = re.search(r"<id>\s*([^<]*?)\s*</id>", meta[0])
+    if not match:
+        return None
+    return match.group(1).startswith(_OWNED_META_ID_PREFIXES)
+
+
+def _known_owned_names(config: Dict[str, Any]) -> set[str]:
+    names = {CORE_WOTMOD, CAMOS_WOTMOD, MAPS_ALBEDO_WOTMOD, *SUPERSEDED_WOTMODS}
+    for legacy in LEGACY_MAP_WOTMODS.values():
+        names.update(legacy)
+    for entry in config.get("tanks", []) or []:
+        if not isinstance(entry, dict):
+            continue
+        if entry.get("wotmod"):
+            names.add(str(entry["wotmod"]))
+        elif entry.get("key"):
+            names.add(f"{entry['key']}_4k.wotmod")
+    try:
+        for spec in get_configured_maps(config):
+            if spec.get("wotmod"):
+                names.add(str(spec["wotmod"]))
+    except Exception:
+        pass
+    return {n.lower() for n in names}
+
+
+def stale_version_packages(game_dir: str, config: Optional[Dict[str, Any]] = None) -> List[Dict[str, Any]]:
+    """List WOT G.I.M-owned .wotmod files left in sibling version folders of mods/ (not the current one).
+
+    Returns [{"version", "dir", "files": [names], "other_files": [names]}] sorted by version.
+    A file is owned when its name is known (core, configured tanks, camos, maps, superseded)
+    or it carries our tank meta id, and, when it has a meta.xml id, that id is ours.
+    """
+    info = detect_client_paths(game_dir)
+    mods_dir = info.get("mods_dir") or ""
+    if not info.get("valid") or not mods_dir:
+        return []
+    current = os.path.normcase(os.path.abspath(mods_dir))
+    root = os.path.dirname(current)
+    if os.path.basename(root).lower() != "mods" or not os.path.isdir(root):
+        return []
+    known = _known_owned_names(config or {})
+    result: List[Dict[str, Any]] = []
+    for entry in sorted(os.scandir(root), key=lambda e: e.name):
+        if not entry.is_dir(follow_symlinks=False) or os.path.normcase(os.path.abspath(entry.path)) == current:
+            continue
+        if not entry.name or not set(entry.name) <= _VERSION_DIR_CHARS:
+            continue
+        owned: List[str] = []
+        other: List[str] = []
+        for child in sorted(os.scandir(entry.path), key=lambda e: e.name):
+            if not child.is_file(follow_symlinks=False):
+                other.append(child.name)
+                continue
+            low = child.name.lower()
+            if not low.endswith(".wotmod"):
+                other.append(child.name)
+                continue
+            meta_ok = _owned_meta_id(child.path)
+            if (low in known and meta_ok is not False) or meta_ok is True and _is_wotgim_tank_archive(child.path):
+                owned.append(child.name)
+            else:
+                other.append(child.name)
+        if owned:
+            result.append({"version": entry.name, "dir": entry.path, "files": owned, "other_files": other})
+    return result
+
+
+def clean_stale_version_packages(game_dir: str, config: Optional[Dict[str, Any]] = None,
+                                 dry_run: bool = True) -> Dict[str, Any]:
+    """Remove owned packages from old version folders; drop a folder only if it ends up empty.
+
+    A folder that still holds anything else (including readme.txt) is kept.
+    """
+    removed: List[str] = []
+    removed_dirs: List[str] = []
+    errors: List[str] = []
+    groups = stale_version_packages(game_dir, config)
+    if not dry_run and groups:
+        import shadow_patcher_gui as spg
+
+        spg.ensure_game_closed()
+    for group in groups:
+        for name in group["files"]:
+            path = os.path.join(group["dir"], name)
+            if dry_run:
+                removed.append(path)
+                continue
+            try:
+                os.remove(path)
+                removed.append(path)
+            except OSError as err:
+                errors.append(f"Could not remove {path}: {err}")
+        if not dry_run and not group["other_files"]:
+            try:
+                os.rmdir(group["dir"])  # only succeeds when empty
+                removed_dirs.append(group["dir"])
+            except OSError:
+                pass
+    return {"dry_run": dry_run, "groups": groups, "removed": removed, "removed_dirs": removed_dirs, "errors": errors}
+
+
+def _proxy_ini_is_generated(spg: Any, ini_path: Path) -> bool:
+    """True when the ini only holds our proxy's [ShadowProxy] keys.
+
+    Comments, key order and values are ignored: inis written by older proxy templates
+    differ in comments and key placement but are still ours. A foreign section or key
+    means someone else's file, which is preserved.
+    """
+    def _structure(text: str) -> tuple[set[str], set[str]]:
+        sections, keys = set(), set()
+        for line in text.splitlines():
+            stripped = line.strip()
+            if not stripped or stripped.startswith((";", "#")):
+                continue
+            if stripped.startswith("[") and stripped.endswith("]"):
+                sections.add(stripped[1:-1].strip().lower())
+            elif "=" in stripped:
+                keys.add(stripped.split("=", 1)[0].strip().lower())
+            else:
+                keys.add(stripped.lower())  # unparseable line: never one of ours
+        return sections, keys
+
+    try:
+        with tempfile.TemporaryDirectory(prefix="wotgim-ini-") as tmp:
+            reference = Path(tmp) / "eu_shadow_proxy.ini"
+            spg.save_ini(reference, spg.ProxySettings())
+            _, known_keys = _structure(reference.read_text(encoding="utf-8"))
+        sections, keys = _structure(ini_path.read_text(encoding="utf-8"))
+    except Exception:
+        return False
+    return sections == {"shadowproxy"} and bool(keys) and keys <= known_keys
+
+
+def _restore_stock_native_files(spg: Any, client_path: Path, native_logs: List[str], errors: List[str]) -> None:
+    """Return WorldOfTanks.exe to verified stock bytes and remove our own proxy files.
+
+    The EXE is restored on a staged copy and only swapped in once it hashes to stock.
+    Proxy files are removed only when they are verifiably ours.
+    """
+    exe_path = client_path / "win64" / "WorldOfTanks.exe"
+    dll_path = client_path / "win64" / "d3d11.dll"
+    ini_path = client_path / "win64" / "eu_shadow_proxy.ini"
+    try:
+        if (exe_path.is_file() and spg._file_sha256(exe_path) != spg.STOCK_EXE_SHA256
+                and spg.inspect_exe_binary(exe_path).state != "STOCK"):
+            original_sha256 = spg._file_sha256(exe_path)
+            fd, staged_name = tempfile.mkstemp(prefix=".stock-exe-", suffix=".tmp", dir=exe_path.parent)
+            os.close(fd)
+            staged = Path(staged_name)
+            try:
+                shutil.copyfile(exe_path, staged)
+                message = spg.restore_stock_exe(staged)
+                if spg._file_sha256(staged) != spg.STOCK_EXE_SHA256:
+                    raise RuntimeError("The staged executable does not match the verified stock hash")
+                spg.ensure_game_closed()
+                if spg._file_sha256(exe_path) != original_sha256:
+                    raise RuntimeError("WorldOfTanks.exe changed while preparing stock restore")
+                staged.replace(exe_path)
+                native_logs.append(message)
+            finally:
+                staged.unlink(missing_ok=True)
+        if dll_path.is_file():
+            if spg.proxy_artifact_status(dll_path)[1]:
+                spg.ensure_game_closed()
+                dll_path.unlink()
+                native_logs.append(f"Removed {dll_path.relative_to(client_path)}")
+            else:
+                errors.append(f"Preserved unowned native file: {dll_path}")
+        if ini_path.is_file():
+            if _proxy_ini_is_generated(spg, ini_path):
+                spg.ensure_game_closed()
+                ini_path.unlink()
+                native_logs.append(f"Removed {ini_path.relative_to(client_path)}")
+            else:
+                errors.append(f"Preserved unowned native file: {ini_path}")
+    except Exception as err:
+        errors.append(f"Native restore: {err}")
 
 
 def restore_stock(game_dir: str, config: Dict[str, Any], out_dir: str = DEFAULT_OUT_DIR) -> Dict[str, Any]:
@@ -1810,12 +2190,17 @@ def restore_stock(game_dir: str, config: Dict[str, Any], out_dir: str = DEFAULT_
         if os.path.basename(name) != name or not name.lower().endswith(".wotmod"):
             errors.append(f"Invalid mod filename: {name}")
             continue
-        # Only a byte-identical local output is evidence of ownership.
+        # Ownership evidence: a byte-identical local output, or our tank archive meta id
+        # (the same rule sync cleanup uses for orphan tank archives).
         installed = Path(mods_dir) / name
         local = Path(out_dir) / name
         if not installed.is_file():
             continue
         try:
+            if _is_wotgim_tank_archive(str(installed)):
+                installed.unlink()
+                removed_mods.append(name)
+                continue
             if installed.resolve() == local.resolve() or not local.is_file() or sha256_file(str(installed)) != sha256_file(str(local)):
                 errors.append(f"Preserved unowned or modified package: {installed}")
                 continue
@@ -1823,26 +2208,33 @@ def restore_stock(game_dir: str, config: Dict[str, Any], out_dir: str = DEFAULT_
             removed_mods.append(name)
         except OSError as err:
             errors.append(f"Could not remove {installed}: {err}")
-    for spec in get_configured_maps(config):
-        try:
-            status = map_package_status(game_dir, out_dir, spec)
-            if status["installed"] or status["desired"] or not status["ok"]:
-                result = remove_map_package(game_dir, out_dir, spec)
-                if not result["ok"]:
-                    errors.append(f"{spec['name']} removal: {result['detail']}")
-                elif status["installed"] and MAPS_ALBEDO_WOTMOD not in removed_mods:
-                    removed_mods.append(MAPS_ALBEDO_WOTMOD)
-        except (OSError, RuntimeError, ValueError) as err:
-            errors.append(f"{spec['name']} removal: {err}")
+    try:
+        _recover_map_transaction(game_dir, out_dir)
+        state, _, map_entry = _maps_game_entry(game_dir, out_dir)
+        for spec in get_configured_maps(config):
+            _maps_game_entry(game_dir, out_dir, spec, state=state)
+        destination = _maps_destination(game_dir)
+        existed = os.path.isfile(destination)
+        for key, entry in map_entry.get("maps", {}).items():
+            if isinstance(entry, dict):
+                map_entry["maps"][key] = {**entry, "desired": False}
+        if existed or map_entry.get("merged_path") or map_entry.get("maps"):
+            _deploy_merged_maps(game_dir, out_dir, state, map_entry, label="Map Albedo")
+            if existed and not os.path.exists(destination):
+                removed_mods.append(MAPS_ALBEDO_WOTMOD)
+    except (OSError, RuntimeError, ValueError) as err:
+        errors.append(f"Map removal: {err}")
     client_path = Path(game_dir)
     try:
         exe_path = client_path / "win64" / "WorldOfTanks.exe"
-        dll_path = client_path / "win64" / "d3d11.dll"
-        ini_path = client_path / "win64" / "eu_shadow_proxy.ini"
         prev_zip = client_path / spg.PROFILE_STATE / "previous.zip"
-        exe_info = spg.inspect_exe_binary(exe_path) if exe_path.is_file() else None
-        if prev_zip.is_file():
+        had_previous = prev_zip.is_file()
+        if had_previous:
             native_logs.extend(spg.restore_previous(client_path))
+        # The previous profile is not necessarily stock (e.g. a snapshot holding only an
+        # older proxy), so always finish with the verified stock EXE and proxy cleanup.
+        _restore_stock_native_files(spg, client_path, native_logs, errors)
+        if had_previous:
             remaining = []
             if not exe_path.is_file() or spg._file_sha256(exe_path) != spg.STOCK_EXE_SHA256:
                 remaining.append("executable is not the verified stock build")
@@ -1857,38 +2249,6 @@ def restore_stock(game_dir: str, config: Dict[str, Any], out_dir: str = DEFAULT_
                     remaining.append(f"{label} is not verified stock")
             if remaining:
                 errors.append("Previous TankPort profile restored, but stock state is not verified: " + "; ".join(remaining))
-        else:
-            if exe_info is not None and exe_info.state != "STOCK":
-                original_sha256 = spg._file_sha256(exe_path)
-                fd, staged_name = tempfile.mkstemp(prefix=".stock-exe-", suffix=".tmp", dir=exe_path.parent)
-                os.close(fd)
-                staged = Path(staged_name)
-                try:
-                    shutil.copyfile(exe_path, staged)
-                    message = spg.restore_stock_exe(staged)
-                    if spg._file_sha256(staged) != spg.STOCK_EXE_SHA256:
-                        raise RuntimeError("The staged executable does not match the verified stock hash")
-                    spg.ensure_game_closed()
-                    if spg._file_sha256(exe_path) != original_sha256:
-                        raise RuntimeError("WorldOfTanks.exe changed while preparing stock restore")
-                    staged.replace(exe_path)
-                    native_logs.append(message)
-                finally:
-                    staged.unlink(missing_ok=True)
-            if dll_path.is_file():
-                if spg.proxy_artifact_status(dll_path)[1]:
-                    spg.ensure_game_closed()
-                    dll_path.unlink()
-                    native_logs.append(f"Removed {dll_path.relative_to(client_path)}")
-                else:
-                    errors.append(f"Preserved unowned native file: {dll_path}")
-            if ini_path.is_file():
-                if spg.DIST_PROXY_INI.is_file() and spg._file_sha256(ini_path) == spg._file_sha256(spg.DIST_PROXY_INI):
-                    spg.ensure_game_closed()
-                    ini_path.unlink()
-                    native_logs.append(f"Removed {ini_path.relative_to(client_path)}")
-                else:
-                    errors.append(f"Preserved unowned native file: {ini_path}")
     except Exception as err:
         errors.append(f"Native restore: {err}")
     return {"ok": not errors, "removed_mods": removed_mods, "native_logs": native_logs, "errors": errors}
@@ -1900,6 +2260,10 @@ def main() -> None:
     parser.add_argument("--core-only", action="store_true", help="Build zzz_wot_unified_v1_core.wotmod only")
     parser.add_argument("--patch-sync", action="store_true", help="Build core + missing 4K mods and sync to client")
     parser.add_argument("--stock", action="store_true", help="Remove unified & 4K mods and restore stock EXE/proxy")
+    parser.add_argument("--clean-stale-versions", action="store_true",
+                        help="List WOT G.I.M packages left in old mods/<version> folders (preview only unless --yes is given)")
+    parser.add_argument("--dry-run", action="store_true", help="With --clean-stale-versions: explicitly preview only (the default)")
+    parser.add_argument("--yes", action="store_true", help="With --clean-stale-versions: actually remove the listed packages")
     parser.add_argument("--game-dir", default=None, help="Override World of Tanks game directory")
     parser.add_argument("--config", default=DEFAULT_CONFIG_PATH, help="Path to config.json")
     args = parser.parse_args()
@@ -1910,6 +2274,29 @@ def main() -> None:
         save_config(cfg, args.config)
     game_dir = cfg["game_dir"]
 
+    if args.clean_stale_versions:
+        # Preview by default; deleting requires --yes (and --dry-run always wins).
+        dry = bool(args.dry_run) or not args.yes
+        if dry:
+            res = clean_stale_version_packages(game_dir, cfg, dry_run=True)
+        else:
+            with mutation_lock(game_dir, DEFAULT_OUT_DIR):
+                res = clean_stale_version_packages(game_dir, cfg, dry_run=False)
+        verb = "Would remove" if dry else "Removed"
+        if not res["groups"]:
+            print("[STALE] No WOT G.I.M packages found in old version folders.")
+        for group in res["groups"]:
+            print(f"[STALE] {group['dir']}: {len(group['files'])} owned package(s); "
+                  f"{'keeps ' + ', '.join(group['other_files']) if group['other_files'] else 'folder would be empty'}")
+        for path in res["removed"]:
+            print(f"[STALE] {verb} {path}")
+        for path in res["removed_dirs"]:
+            print(f"[STALE] Removed empty folder {path}")
+        for error in res["errors"]:
+            print(f"[ERROR] {error}", file=sys.stderr)
+        if res["errors"]:
+            raise SystemExit(1)
+        return
     if args.stock:
         with mutation_lock(game_dir, DEFAULT_OUT_DIR):
             res = restore_stock(game_dir, cfg)

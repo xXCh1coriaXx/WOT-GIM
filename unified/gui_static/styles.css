@@ -32,6 +32,11 @@
   box-sizing: border-box;
 }
 
+/* Class display rules (e.g. .pill-badge inline-flex) must not override the hidden attribute. */
+[hidden] {
+  display: none !important;
+}
+
 html, body {
   margin: 0;
   padding: 0;
@@ -576,6 +581,7 @@ code {
 
 .toggle-card input[type="checkbox"] {
   accent-color: var(--accent);
+  flex-shrink: 0;
   width: 16px;
   height: 16px;
   margin-top: 2px;
@@ -632,6 +638,58 @@ code {
 .select-sm {
   padding: 5px 8px;
   font-size: 12px;
+}
+
+.sh-state {
+  margin-left: auto;
+  flex-shrink: 0;
+}
+
+.sh-state:empty {
+  display: none;
+}
+
+.form-group .sh-state {
+  margin-left: 0;
+}
+
+.toggle-card .sh-state .pill-badge {
+  display: inline-flex;
+  margin: 0;
+  font-size: 11px;
+  padding: 2px 8px;
+  color: var(--text-main);
+}
+
+.toggle-card small.field-hint {
+  display: block;
+  margin-top: 2px;
+}
+
+.field-hint.muted { color: var(--text-muted); }
+
+.field-hint a {
+  color: var(--accent);
+  cursor: pointer;
+  text-decoration: underline;
+}
+
+.toggle-card.is-disabled,
+.atlas-scale-wrap.is-disabled,
+.toggle-row.is-disabled,
+.form-group.is-disabled > :is(input, label) {
+  opacity: 0.5;
+}
+
+.toggle-card.is-disabled,
+.toggle-card.is-disabled input[type="checkbox"],
+.toggle-row.is-disabled,
+.toggle-row.is-disabled input[type="checkbox"] {
+  cursor: not-allowed;
+}
+
+.toggle-card.is-disabled:hover {
+  border-color: var(--border);
 }
 
 .shadows-actions {

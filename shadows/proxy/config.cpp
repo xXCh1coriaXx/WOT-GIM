@@ -73,8 +73,8 @@ ProxyConfig g_config = {
     0.20f,    // slopeBiasScale
     0.20f,    // casterBiasScale
     0.0001f,  // casterFixedBiasCancel
-    240.0f,   // dynamicShadowDistance
-    35.0f,    // treeShadowDistance
+    300.0f,   // dynamicShadowDistance
+    50.0f,    // treeShadowDistance
     1,        // maxFrameLatency
     true,     // volumetricGodrays
     true,     // asmStaticShadows
@@ -215,18 +215,20 @@ BOOL CALLBACK InitOnceCallback(PINIT_ONCE /*initOnce*/, PVOID param, PVOID* /*co
         g_config.atlasScale = ClampScale(GetPrivateProfileIntW(L"ShadowProxy", L"AtlasScale", 3, iniPath));
         g_config.treeAtlasScale = ClampScale(GetPrivateProfileIntW(L"ShadowProxy", L"TreeAtlasScale", 2, iniPath));
         g_config.upgradeDepth32 = GetPrivateProfileIntW(L"ShadowProxy", L"UpgradeDepth32", 1, iniPath) != 0;
-        g_config.depthBiasScale = ReadIniFloat(iniPath, L"DepthBiasScale", -1.0f);
-        g_config.slopeBiasScale = ReadIniFloat(iniPath, L"SlopeBiasScale", 0.20f);
+        g_config.depthBiasScale = ClampFloat(
+            ReadIniFloat(iniPath, L"DepthBiasScale", -1.0f), -1.0f, 10.0f, -1.0f);
+        g_config.slopeBiasScale = ClampFloat(
+            ReadIniFloat(iniPath, L"SlopeBiasScale", 0.20f), -1.0f, 10.0f, 0.20f);
         g_config.casterBiasScale = ClampFloat(
             ReadIniFloat(iniPath, L"CasterBiasScale", 0.20f), 0.0f, 2.0f, 0.20f);
         g_config.casterFixedBiasCancel = ClampFloat(
             ReadIniFloat(iniPath, L"CasterFixedBiasCancel", 0.0001f), 0.0f, 0.01f, 0.0001f);
         g_config.dynamicShadowDistance = ClampFloat(
-            ReadIniFloat(iniPath, L"DynamicShadowDistance", 240.0f), 70.0f, 600.0f, 240.0f);
+            ReadIniFloat(iniPath, L"DynamicShadowDistance", 300.0f), 70.0f, 600.0f, 300.0f);
         g_config.treeShadowDistance = ClampFloat(
-            ReadIniFloat(iniPath, L"TreeShadowDistance", 35.0f), 12.0f, 150.0f, 35.0f);
-        uint32_t maxLat = GetPrivateProfileIntW(L"ShadowProxy", L"MaxFrameLatency", 1, iniPath);
-        g_config.maxFrameLatency = (maxLat > 16u) ? 16u : maxLat;
+            ReadIniFloat(iniPath, L"TreeShadowDistance", 50.0f), 12.0f, 150.0f, 50.0f);
+        const int maxLat = static_cast<int>(GetPrivateProfileIntW(L"ShadowProxy", L"MaxFrameLatency", 1, iniPath));
+        g_config.maxFrameLatency = (maxLat < 0) ? 0u : (maxLat > 16 ? 16u : static_cast<uint32_t>(maxLat));
         g_config.volumetricGodrays = GetPrivateProfileIntW(L"ShadowProxy", L"VolumetricGodrays", 1, iniPath) != 0;
         g_config.asmStaticShadows = GetPrivateProfileIntW(L"ShadowProxy", L"AsmStaticShadows", 1, iniPath) != 0;
         g_config.upgradeAsmDepth32 = GetPrivateProfileIntW(L"ShadowProxy", L"UpgradeAsmDepth32", 1, iniPath) != 0;
@@ -298,16 +300,23 @@ BOOL CALLBACK InitOnceCallback(PINIT_ONCE /*initOnce*/, PVOID param, PVOID* /*co
 }
 
 void ApplyPCoreAffinityIfEnabled() {
-    if (!g_config.pCoresOnly || g_isSafeMode || (!g_isWotExe && !g_isTestEnv)) {
+    const bool eligible = g_isWotExe ? g_isSupportedWotBuild : g_isTestEnv;
+    if (!g_config.pCoresOnly || g_isSafeMode || !eligible) {
+        return;
+    }
+    if (GetActiveProcessorGroupCount() != 1) {
+        ProxyLog(1, "PCoresOnly skipped on a multi-group system; affinity unchanged");
         return;
     }
     DWORD bufBytes = 0;
     if (GetLogicalProcessorInformationEx(RelationProcessorCore, nullptr, &bufBytes) ||
         GetLastError() != ERROR_INSUFFICIENT_BUFFER || bufBytes == 0) {
+        ProxyLog(1, "PCoresOnly could not size the core topology; affinity unchanged");
         return;
     }
     BYTE* buf = static_cast<BYTE*>(HeapAlloc(GetProcessHeap(), 0, bufBytes));
     if (!buf) {
+        ProxyLog(1, "PCoresOnly could not allocate the core topology; affinity unchanged");
         return;
     }
     if (GetLogicalProcessorInformationEx(
@@ -348,17 +357,29 @@ void ApplyPCoreAffinityIfEnabled() {
             }
             DWORD_PTR procMask = 0;
             DWORD_PTR sysMask = 0;
-            if (pMask != 0 && GetProcessAffinityMask(GetCurrentProcess(), &procMask, &sysMask)) {
-                DWORD_PTR targetMask = pMask & sysMask;
-                if (targetMask != 0 && SetProcessAffinityMask(GetCurrentProcess(), targetMask)) {
-                    ProxyLog(1, "Pinned process to P-cores only (mask=0x%llx, efficiencyClass=%u)",
-                             static_cast<unsigned long long>(targetMask),
-                             static_cast<unsigned>(maxClass));
+            if (GetProcessAffinityMask(GetCurrentProcess(), &procMask, &sysMask)) {
+                const DWORD_PTR targetMask = pMask & procMask & sysMask;
+                if (targetMask == 0) {
+                    ProxyLog(1, "PCoresOnly found no P-cores in the existing affinity mask; affinity unchanged");
+                } else if (targetMask != procMask) {
+                    if (SetProcessAffinityMask(GetCurrentProcess(), targetMask)) {
+                        ProxyLog(1, "Pinned process to P-cores only (mask=0x%llx, efficiencyClass=%u)",
+                                 static_cast<unsigned long long>(targetMask), static_cast<unsigned>(maxClass));
+                    } else {
+                        ProxyLog(1, "PCoresOnly could not apply the requested mask (error=%lu)",
+                                 static_cast<unsigned long>(GetLastError()));
+                    }
                 }
+            } else {
+                ProxyLog(1, "PCoresOnly could not read the process affinity (error=%lu)",
+                         static_cast<unsigned long>(GetLastError()));
             }
         } else {
             ProxyLog(1, "PCoresOnly enabled, but non-hybrid CPU detected; affinity unchanged");
         }
+    } else {
+        ProxyLog(1, "PCoresOnly could not read the core topology (error=%lu)",
+                 static_cast<unsigned long>(GetLastError()));
     }
     HeapFree(GetProcessHeap(), 0, buf);
 }
@@ -377,8 +398,8 @@ bool IsSupportedWotBuild() {
     return g_isSupportedWotBuild;
 }
 
-bool ShouldWrapCaller(HMODULE /*selfModule*/, void* returnAddress) {
-    if (!g_config.enabled || g_isSafeMode || (g_isWotExe && !g_isSupportedWotBuild)) {
+static bool IsEligibleCaller(void* returnAddress) {
+    if (g_isSafeMode || (g_isWotExe && !g_isSupportedWotBuild)) {
         return false;
     }
     if (g_config.wrapAllCallers || g_isTestEnv) {
@@ -395,6 +416,14 @@ bool ShouldWrapCaller(HMODULE /*selfModule*/, void* returnAddress) {
         return false;
     }
     return callerMod == GetModuleHandleW(nullptr);
+}
+
+bool ShouldWrapCaller(HMODULE /*selfModule*/, void* returnAddress) {
+    return g_config.enabled && IsEligibleCaller(returnAddress);
+}
+
+bool ShouldApplyLatencyOnly(void* returnAddress) {
+    return !g_config.enabled && g_config.maxFrameLatency > 0 && IsEligibleCaller(returnAddress);
 }
 
 void ProxyLog(int level, const char* fmt, ...) {

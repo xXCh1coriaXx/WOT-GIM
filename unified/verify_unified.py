@@ -11,6 +11,7 @@ import threading
 import time
 import zipfile
 from collections import OrderedDict
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
@@ -48,7 +49,6 @@ from verify_mod import (  # noqa: E402
 from map_textures import validate_map_build  # noqa: E402
 from unified_core import (  # noqa: E402
     CORE_WOTMOD,
-    DEFAULT_SHADOWS_CONFIG,
     SUPERSEDED_WOTMODS,
     SyncArchiveFacts,
     _any_native_enabled,
@@ -58,9 +58,11 @@ from unified_core import (  # noqa: E402
     get_configured_maps,
     map_package_status,
     map_package_statuses,
+    normalize_shadows,
     plan_sync,
     resolve_albedo_tank_specs,
-    tank_archive_is_albedo_only,
+    stale_version_packages,
+    tank_archive_is_valid_tank_pack,
     tank_archive_matches,
 )
 
@@ -96,13 +98,17 @@ def get_git_info(repo_dir: str = REPO_ROOT) -> Dict[str, Any]:
             pass
         return None
 
-    branch = _run(["rev-parse", "--abbrev-ref", "HEAD"])
-    commit = _run(["rev-parse", "--short", "HEAD"])
+    # The four git processes are independent; running them together costs one process start, not four.
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        branch, commit, tag, porcelain = pool.map(_run, (
+            ["rev-parse", "--abbrev-ref", "HEAD"],
+            ["rev-parse", "--short", "HEAD"],
+            ["describe", "--tags", "--always"],
+            ["status", "--porcelain"],
+        ))
     if branch is None and commit is None:
         info: Dict[str, Any] = {"available": False, "branch": None, "commit": None, "tag": None, "dirty": False}
     else:
-        tag = _run(["describe", "--tags", "--always"])
-        porcelain = _run(["status", "--porcelain"])
         info = {
             "available": True,
             "branch": branch or "HEAD",
@@ -156,12 +162,52 @@ def _load_ini_cached(spg: Any, ini_path: Path) -> Any:
     return cfg
 
 
+_NATIVE_PROXY_CACHE: "OrderedDict[tuple, tuple[bool, bool]]" = OrderedDict()
+
+
+def _proxy_status_cached(spg: Any, dll_path: Path) -> tuple[bool, bool]:
+    """proxy_artifact_status hashes the DLL; cache by file identity (and the built proxy's identity)."""
+    try:
+        st = dll_path.stat()
+    except OSError:
+        return False, False
+    try:
+        dist = getattr(spg, "DIST_PROXY_DLL", None)
+        dist_st = dist.stat() if dist is not None and dist.is_file() else None
+        dist_key = (dist_st.st_size, dist_st.st_mtime_ns) if dist_st else None
+    except (OSError, AttributeError):
+        dist_key = None
+    key = (os.path.normcase(os.path.abspath(str(dll_path))), st.st_size, st.st_mtime_ns, dist_key)
+    with _NATIVE_CACHE_LOCK:
+        cached = _NATIVE_PROXY_CACHE.get(key)
+        if cached is not None:
+            _NATIVE_PROXY_CACHE.move_to_end(key)
+            return cached
+    status = spg.proxy_artifact_status(dll_path)
+    with _NATIVE_CACHE_LOCK:
+        _NATIVE_PROXY_CACHE[key] = status
+        _NATIVE_PROXY_CACHE.move_to_end(key)
+        while len(_NATIVE_PROXY_CACHE) > _NATIVE_CACHE_MAX:
+            _NATIVE_PROXY_CACHE.popitem(last=False)
+    return status
+
+
 def _inspect_native_shadow(
     game_dir: str,
     shadows_cfg: Dict[str, Any],
     *,
     client_version: Optional[str] = None,
 ) -> Dict[str, Any]:
+    return _native_shadow_facts(game_dir, shadows_cfg, client_version=client_version)[0]
+
+
+def _native_shadow_facts(
+    game_dir: str,
+    shadows_cfg: Dict[str, Any],
+    *,
+    client_version: Optional[str] = None,
+) -> tuple[Dict[str, Any], Dict[str, Any]]:
+    """Return (native_shadow status, raw cached inspection facts used for per-feature state)."""
     client_path = Path(game_dir)
     exe_path = client_path / "win64" / "WorldOfTanks.exe"
     dll_path = client_path / "win64" / "d3d11.dll"
@@ -188,8 +234,15 @@ def _inspect_native_shadow(
     volumetric_godrays = bool(shadows_cfg.get("volumetric_godrays", False))
     asm_static_shadows = bool(shadows_cfg.get("asm_static_shadows", False))
     universal_atlas = bool(shadows_cfg.get("universal_atlas", False))
+    cpu_only = bool(shadows_cfg.get("p_cores_only", False))
+    recognized_proxy = False
+    current_proxy = False
+    recognized_patch = False
+    exe_info = None
+    ini_cfg = None
+    inspect_failed = False
 
-    if not blocked_reason and extend_shadow_detail and not universal_shadow_patch:
+    if not blocked_reason and any_enabled and extend_shadow_detail and not universal_shadow_patch:
         blocked_reason = "Extended detailed shadows require Extended Shadow Distances"
     elif not blocked_reason and any_enabled and exe_present and not version_match:
         blocked_reason = f"Client v{client_version} != verified v{expected_version}"
@@ -200,11 +253,15 @@ def _inspect_native_shadow(
 
             exe_info = _inspect_exe_cached(spg, exe_path)
             exe_state = exe_info.state
+            recognized_patch = exe_state in ("PATCHED", "SHADOWS_ONLY", "CASTER_ONLY", "VISUALS_ONLY")
+            if recognized_patch and not version_match and not blocked_reason:
+                blocked_reason = f"Client v{client_version} != verified v{expected_version}"
             if exe_state in ("MISMATCH", "UNKNOWN"):
                 version_match = False
                 if any_enabled and not blocked_reason:
                     blocked_reason = f"WorldOfTanks.exe build does not match verified {expected_version} offsets ({exe_state})"
             ini_cfg = _load_ini_cached(spg, ini_path) if ini_path.is_file() else None
+            current_proxy, recognized_proxy = _proxy_status_cached(spg, dll_path)
             if ini_cfg is not None:
                 atlas_scale = int(ini_cfg.atlas_scale)
 
@@ -215,7 +272,7 @@ def _inspect_native_shadow(
                 elif universal_atlas:
                     expected_state = "PATCHED" if has_visuals else "CASTER_ONLY"
                 else:
-                    expected_state = "VISUALS_ONLY"
+                    expected_state = "VISUALS_ONLY" if has_visuals else "STOCK"
                 exe_matches = (
                     exe_info.state == expected_state
                     and exe_info.godrays_patched == volumetric_godrays
@@ -225,22 +282,43 @@ def _inspect_native_shadow(
                     and (exe_info.caster_bias_scale, exe_info.caster_fixed_cancel)
                     == ((0.2, 0.0001) if universal_atlas else (1.0, 0.0))
                 )
-                if universal_atlas:
+                if universal_atlas or cpu_only:
                     proxy_matches = (
-                        dll_path.is_file()
+                        current_proxy
                         and ini_cfg is not None
-                        and int(ini_cfg.atlas_scale) == int(shadows_cfg.get("atlas_scale", 3))
-                        and int(ini_cfg.max_frame_latency) == int(shadows_cfg.get("max_frame_latency", 1))
-                        and bool(ini_cfg.p_cores_only) == bool(shadows_cfg.get("cpu_io_tuning", False))
+                        and bool(ini_cfg.enabled) == universal_atlas
+                        and (not universal_atlas or int(ini_cfg.atlas_scale) == int(shadows_cfg.get("atlas_scale", 3)))
+                        and (not universal_atlas or int(ini_cfg.max_frame_latency) == int(shadows_cfg.get("max_frame_latency", 1)))
+                        and bool(ini_cfg.p_cores_only) == cpu_only
                     )
                 else:
                     proxy_matches = not dll_path.is_file()
+            elif recognized_proxy:
+                proxy_matches = False
         except Exception:
             exe_state = "UNKNOWN"
             exe_matches = False
             proxy_matches = False
+            inspect_failed = True
+    elif dll_path.is_file():
+        try:
+            import shadow_patcher_gui as spg
 
-    needs_apply = bool(any_enabled and exe_present and (not exe_matches or not proxy_matches))
+            current_proxy, recognized_proxy = _proxy_status_cached(spg, dll_path)
+        except Exception:
+            inspect_failed = True
+
+    if not dll_path.is_file():
+        proxy_state = "absent"
+    elif current_proxy:
+        proxy_state = "current"
+    elif recognized_proxy:
+        proxy_state = "outdated"
+    else:
+        proxy_state = "unrecognized"
+
+    needs_apply = bool(exe_present and ((any_enabled and (not exe_matches or not proxy_matches))
+                                       or (not any_enabled and (recognized_proxy or recognized_patch))))
     return {
         "exe_state": exe_state,
         "proxy_installed": dll_path.is_file(),
@@ -252,10 +330,135 @@ def _inspect_native_shadow(
         "proxy_matches": proxy_matches,
         "needs_apply": needs_apply,
         "blocked_reason": blocked_reason,
+        "proxy_state": proxy_state,
+    }, {
+        "exe_present": exe_present,
+        "exe_info": exe_info,
+        "ini": ini_cfg,
+        "current_proxy": current_proxy,
+        "recognized_proxy": recognized_proxy,
+        "inspect_failed": inspect_failed,
     }
 
 
-tank_archive_marked = archive_has_mip_badges
+_VFS_FEATURE_KEYS = ("dynamic_shadows", "water_effects", "terrain_visuals", "cpu_io_tuning", "frame_pacing")
+_NATIVE_FEATURE_ORDER = ("exe_shadow_patch", "extend_shadow_detail", "volumetric_godrays",
+                         "asm_static_shadows", "universal_atlas", "p_cores_only")
+_CASTER_ATLAS_VALUES = (0.2, 0.0001)
+_REMOVAL_PENDING = "Removal pending until the next apply"
+
+
+def _native_feature_presence(
+    key: str, shadows_cfg: Dict[str, Any], facts: Dict[str, Any],
+) -> tuple[bool, bool]:
+    """Return (fully_present, any_effect_present) for one native feature from cached facts."""
+    exe = facts.get("exe_info")
+    ini = facts.get("ini")
+    current = bool(facts.get("current_proxy"))
+    recognized = bool(facts.get("recognized_proxy"))
+    ini_usable = current and ini is not None
+    if exe is None:
+        return False, False
+    dyn = getattr(exe, "dynamic_dist", None)
+    caster = (getattr(exe, "caster_bias_scale", None), getattr(exe, "caster_fixed_cancel", None))
+    if key == "exe_shadow_patch":
+        present = dyn is not None and dyn > 70.0
+        return present, present
+    if key == "extend_shadow_detail":
+        present = bool(getattr(exe, "extended_shadow_detail", False)) and bool(getattr(exe, "target_shadow_focus", False))
+        return present, present
+    if key in ("volumetric_godrays", "asm_static_shadows"):
+        exe_flag = bool(getattr(exe, "godrays_patched" if key == "volumetric_godrays" else "asm_patched", False))
+        return exe_flag and (not ini_usable or bool(getattr(ini, key, False))), exe_flag
+    if key == "universal_atlas":
+        try:
+            scale_ok = ini is not None and int(ini.atlas_scale) == int(shadows_cfg.get("atlas_scale", 3))
+        except (ValueError, TypeError, OverflowError):
+            scale_ok = False
+        full = bool(ini_usable and ini.enabled and scale_ok and caster == _CASTER_ATLAS_VALUES)
+        effect = bool(
+            (recognized and ini is not None and ini.enabled)
+            or (caster[0] is not None and caster != (1.0, 0.0))
+        )
+        return full, effect or full
+    if key == "p_cores_only":
+        return (bool(ini_usable and ini.p_cores_only),
+                bool(recognized and ini is not None and ini.p_cores_only))
+    return False, False
+
+
+def _shadow_feature_states(
+    shadows_cfg: Dict[str, Any],
+    vram_profile: str,
+    core_synced: bool,
+    native: Dict[str, Any],
+    facts: Dict[str, Any],
+) -> Dict[str, Dict[str, str]]:
+    """Per-control applied state, derived from already-collected status data (no extra I/O)."""
+    out: Dict[str, Dict[str, str]] = {}
+
+    def put(key: str, state: str, detail: str) -> None:
+        out[key] = {"state": state, "detail": detail}
+
+    for key in _VFS_FEATURE_KEYS:
+        want = bool(shadows_cfg.get(key, False))
+        if key == "frame_pacing" and want and vram_profile == "stock":
+            put(key, "inactive", "Needs a VRAM streaming profile")
+        elif want:
+            put(key, "applied" if core_synced else "pending",
+                "Deployed in the core" if core_synced else "Save & Apply to deploy")
+        else:
+            put(key, "off" if core_synced else "pending",
+                "Not included in the deployed core" if core_synced else _REMOVAL_PENDING)
+
+    stock = str(shadows_cfg.get("profile", "universal")) == "stock"
+    blocked = str(native.get("blocked_reason") or "")
+    failed = bool(facts.get("inspect_failed"))
+    desired = {k: (not stock) and bool(shadows_cfg.get(k, False)) for k in _NATIVE_FEATURE_ORDER}
+    for key in _NATIVE_FEATURE_ORDER:
+        want = desired[key]
+        try:
+            if want and blocked:
+                put(key, "blocked", blocked)
+                continue
+            if failed:
+                put(key, "pending", "Could not inspect client")
+                continue
+            if not facts.get("exe_present"):
+                if want:
+                    put(key, "pending", "WorldOfTanks.exe not found")
+                else:
+                    put(key, "off", "Not enabled")
+                continue
+            full, effect = _native_feature_presence(key, shadows_cfg, facts)
+            if want:
+                put(key, "applied" if full else "pending",
+                    "Active in the client" if full else "Save & Apply to deploy")
+            elif effect:
+                put(key, "pending", _REMOVAL_PENDING)
+            else:
+                put(key, "off", "Not enabled")
+        except Exception:
+            put(key, "pending", "Could not inspect client")
+
+    if not (desired["universal_atlas"] or desired["p_cores_only"]):
+        put("max_frame_latency", "inactive",
+            "Takes effect only with the D32 atlas or P-core pinning, which install the D3D11 proxy")
+    else:
+        ini = facts.get("ini")
+        try:
+            ok = (bool(facts.get("current_proxy")) and ini is not None
+                  and int(ini.max_frame_latency) == int(shadows_cfg.get("max_frame_latency", 1)))
+        except (ValueError, TypeError, OverflowError):
+            ok = False
+        if failed:
+            put("max_frame_latency", "pending", "Could not inspect client")
+        elif ok:
+            put("max_frame_latency", "applied", "Active in the D3D11 proxy")
+        else:
+            put("max_frame_latency", "pending", "Save & Apply to deploy")
+
+    return {key: out[key] for key in (*_VFS_FEATURE_KEYS, *_NATIVE_FEATURE_ORDER, "max_frame_latency")}
 
 
 def get_unified_status(
@@ -270,7 +473,7 @@ def get_unified_status(
     version = client_info.get("version", "")
     valid_client = bool(client_info.get("valid", False))
 
-    shadows_cfg = {**DEFAULT_SHADOWS_CONFIG, **(config.get("shadows") or {})}
+    shadows_cfg = normalize_shadows(config.get("shadows"))
     camo_paths = selected_camo_paths(config)
     include_camos = bool(config.get("include_camos", True) and camo_paths)
     matching_copies = {}
@@ -298,9 +501,11 @@ def get_unified_status(
         "size": core_insp["size"],
         "features": {
             "dynamic_shadows": bool(shadows_cfg.get("dynamic_shadows", True)),
+            "contact_shadows": bool(shadows_cfg.get("contact_shadows", True)),
             "water_effects": bool(shadows_cfg.get("water_effects", True)),
             "terrain_visuals": bool(shadows_cfg.get("terrain_visuals", True)),
             "cpu_io_tuning": bool(shadows_cfg.get("cpu_io_tuning", False)),
+            "p_cores_only": bool(shadows_cfg.get("p_cores_only", False)),
             "frame_pacing": bool(shadows_cfg.get("frame_pacing", False)),
         },
     }
@@ -318,11 +523,11 @@ def get_unified_status(
         want_badges = bool(entry.get("mark_badges", False))
         spec = all_tank_specs.get(key)
         if insp["built"] and spec:
-            matches = tank_archive_matches(w_path, spec, want_badges)
+            matches = tank_archive_matches(w_path, spec, want_badges, game_dir, config)
             if w_name == spec["wotmod"]:
                 tank_matches[key] = matches
         else:
-            matches = bool(insp["built"] and tank_archive_is_albedo_only(w_path) and marked == want_badges)
+            matches = bool(insp["built"] and tank_archive_is_valid_tank_pack(w_path) and marked == want_badges)
         rebuild = bool(insp["built"] and not matches)
         insp["synced"] = bool(insp["synced"] and matches)
         tanks_list.append({
@@ -374,7 +579,9 @@ def get_unified_status(
     configured_maps = get_configured_maps(config)
     maps_by_key = map_package_statuses(game_dir, out_dir, configured_maps)
     maps_statuses = list(maps_by_key.values())
-    native_shadow = _inspect_native_shadow(game_dir, shadows_cfg, client_version=version)
+    native_shadow, native_facts = _native_shadow_facts(game_dir, shadows_cfg, client_version=version)
+    shadow_features = _shadow_feature_states(
+        shadows_cfg, str(config.get("profile", "enthusiast")), bool(core_insp["synced"]), native_shadow, native_facts)
     archive_facts = SyncArchiveFacts(
         client_info=client_info,
         matching_copies=matching_copies,
@@ -422,6 +629,7 @@ def get_unified_status(
         "preferences": {"ok": prefs_ok, "texture_quality": tq_val},
         "game_log_precache": game_log_precache,
         "native_shadow": native_shadow,
+        "shadow_features": shadow_features,
         "compute": hw_compute.detect_compute_devices(),
         "git": get_git_info(),
     }
@@ -436,9 +644,10 @@ def _check_unified_core(
     if not os.path.isfile(core_path):
         return False, f"Missing {core_path}"
 
-    shadows = {**DEFAULT_SHADOWS_CONFIG, **(config.get("shadows") or {})}
+    shadows = normalize_shadows(config.get("shadows"))
     profile = config.get("profile", "enthusiast")
-    frame_pacing = bool(shadows.get("frame_pacing", False))
+    # Frame pacing needs a VRAM streaming profile; with "stock" it is inert.
+    frame_pacing = bool(shadows.get("frame_pacing", False)) and profile != "stock"
 
     try:
         with zipfile.ZipFile(core_path, "r") as zf:
@@ -466,7 +675,7 @@ def _check_unified_core(
 
             # engine_config.xml
             e_node = decode_packed_xml(zf.read("res/engine_config.xml"))
-            expected_mode = "OFF"
+            expected_mode = "AUTO" if frame_pacing else "OFF"
             actual_mode = e_node.find_value("renderer/StreamedTexturePrecache/Mode")
             if actual_mode != expected_mode:
                 return False, f"StreamedTexturePrecache/Mode={actual_mode!r}, expected {expected_mode!r}"
@@ -589,7 +798,7 @@ def run_unified_verification(
     total_steps = 6 + len(configured_maps)
     client_info = detect_client_paths(gdir)
     mods_dir = client_info.get("mods_dir", "")
-    shadows_cfg = {**DEFAULT_SHADOWS_CONFIG, **(cfg.get("shadows") or {})}
+    shadows_cfg = normalize_shadows(cfg.get("shadows"))
 
     checks: List[Dict[str, Any]] = []
 
@@ -630,7 +839,7 @@ def run_unified_verification(
     tank_badge_map = {t.get("key"): bool(t.get("mark_badges", False)) for t in cfg.get("tanks", []) if t.get("key")}
     legacy_tanks = [
         spec["wotmod"] for t_key, spec in active_specs.items()
-        if not tank_archive_matches(os.path.join(out_dir, spec["wotmod"]), spec, tank_badge_map.get(t_key, False))
+        if not tank_archive_matches(os.path.join(out_dir, spec["wotmod"]), spec, tank_badge_map.get(t_key, False), game_dir, config)
     ]
     checks.append({
         "name": "Tank Texture Packages (AM+ANM, No Destroyed)",
@@ -669,6 +878,20 @@ def run_unified_verification(
             "ok": status["ok"] and local_ok and active_ok,
             "detail": f"{active_detail}; local: {local_detail}",
         })
+
+    # Read-only informational check: never fails verification.
+    try:
+        stale = stale_version_packages(gdir, cfg)
+    except OSError as err:
+        stale = []
+        print(f"[INFO] Could not scan old version folders: {err}")
+    if stale:
+        count = sum(len(g["files"]) for g in stale)
+        folders = ", ".join(g["version"] for g in stale)
+        detail = (f"[INFO] {count} WOT G.I.M package(s) remain in old version folder(s) {folders}; "
+                  "run unified_core.py --clean-stale-versions to review")
+        print(detail)
+        checks.append({"name": "Stale Version Folders (info)", "ok": True, "detail": detail})
 
     return {"ok": all(c["ok"] for c in checks), "checks": checks}
 

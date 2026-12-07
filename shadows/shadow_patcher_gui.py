@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import math
 import queue
 import threading
 from dataclasses import dataclass, replace
@@ -79,6 +80,7 @@ DIST_VISUAL_WOTMOD = PROJECT_DIR / "dist" / VISUAL_MOD_REL_PATH.name
 DIST_PROXY_DLL = PROJECT_DIR / "dist/proxy/d3d11.dll"
 DIST_PROXY_INI = PROJECT_DIR / "dist/proxy/eu_shadow_proxy.ini"
 LEGACY_PROXY_SHA256 = {
+    "8555786bccb30ed5d490b44fc1e853e3251e46166301e1aaea47ee545858311d",
     "be4bbbe7aa3ef8e4e76658857996d401ac1e545d6c2e27b424d581a991932c0c",
     "5bbd662ed3220f4b4c9d654aa2b2036a95b113f15b9f36964a7ceee1960678aa",
     "e7edcd1506daa8a6d8d09d25617c78bd93ab3c694f7820ce061f652d749b059f",
@@ -135,10 +137,29 @@ PATCHED_LAMBDA1 = 0.68
 # Lower weights move the calculated interior splits away from the camera.
 EXTENDED_DETAIL_LAMBDAS = (PATCHED_LAMBDA0, 0.56)
 PREVIOUS_DETAIL_LAMBDAS = (0.70, 0.56)
+# The lambdas above were tuned at this far plane. Farther distances re-solve them
+# so the first split stays at the same metres: only the outer cascades stretch.
+SPLIT_REFERENCE_DISTANCE = 240.0
+_SPLIT_NEAR, _SPLIT_CASCADES = 0.5, 4  # result varies < 0.005 over near 0.1-2 m, 3-4 cascades
+
+
+def split_lambdas(distance: float, extended: bool) -> tuple[float, float]:
+    """Patch C lambdas that keep the 240 m split-1 distance (split_i = l*log + (1-l)*lin)."""
+    def splits(far: float) -> tuple[float, float]:
+        return (_SPLIT_NEAR * (far / _SPLIT_NEAR) ** (1.0 / _SPLIT_CASCADES),
+                _SPLIT_NEAR + (far - _SPLIT_NEAR) / _SPLIT_CASCADES)
+
+    ref_log, ref_lin = splits(SPLIT_REFERENCE_DISTANCE)
+    log_s, lin_s = splits(distance)
+    pair = EXTENDED_DETAIL_LAMBDAS if extended else (PATCHED_LAMBDA0, PATCHED_LAMBDA1)
+    return tuple(  # type: ignore[return-value]
+        round(min(max((lam * ref_log + (1.0 - lam) * ref_lin - lin_s) / (log_s - lin_s), 0.0), 0.99), 4)
+        for lam in pair
+    )
 
 TARGET_SHADOW_FOCUS_RANGE = 28.0
 TARGET_SHADOW_FOCUS_PADDING = 3.0
-# With Patch B active, both calls already use the configured 240 m distance.
+# With Patch B active, both calls already use the configured dynamic shadow distance.
 # Reuse their unused environment-cap setup for the first-split check. Keep all
 # branches within the original function so its unwind information still applies.
 SHADOW_FOCUS_PATCHES = (
@@ -192,9 +213,9 @@ class ProxySettings:
     slope_bias_scale: float = 0.20
     caster_bias_scale: float = 0.20
     caster_fixed_bias_cancel: float = 0.0001
-    dynamic_shadow_distance: float = 240.0
-    tree_shadow_distance: float = 35.0
-    max_frame_latency: int = 1
+    dynamic_shadow_distance: float = 300.0
+    tree_shadow_distance: float = 50.0
+    max_frame_latency: int = 2
     volumetric_godrays: bool = True
     asm_static_shadows: bool = True
     upgrade_asm_depth32: bool = True
@@ -341,10 +362,14 @@ def inspect_exe_binary(exe_path: Path) -> BinaryInspection:
         and cs[2][0x0C:0x1C] == STOCK_PATCH_C_2
     )
     extended_shadow_detail = cs[0][0x14:0x1C] in (
+        struct.pack("<2f", *split_lambdas(c0_vals[0], True)),
         struct.pack("<2f", *EXTENDED_DETAIL_LAMBDAS),
         struct.pack("<2f", *PREVIOUS_DETAIL_LAMBDAS),
     )
-    standard_splits = abs(c0_vals[2] - PATCHED_LAMBDA0) < 0.01 and abs(c0_vals[3] - PATCHED_LAMBDA1) < 0.01
+    standard_splits = any(
+        abs(c0_vals[2] - l0) < 0.01 and abs(c0_vals[3] - l1) < 0.01
+        for l0, l1 in (split_lambdas(c0_vals[0], False), (PATCHED_LAMBDA0, PATCHED_LAMBDA1))
+    )
     c_patched = (
         not c_stock
         and 70.0 <= c0_vals[0] <= 600.0
@@ -501,17 +526,18 @@ def load_ini(ini_path: Path) -> ProxySettings:
         if val is None:
             return default
         try:
-            return _clamp_float(float(val), lo, hi)
+            parsed = float(val)
         except ValueError:
             return default
+        return _clamp_float(parsed, lo, hi) if math.isfinite(parsed) else default
 
     s.enabled = _bool("Enabled", s.enabled)
     s.binary_patch = _bool("BinaryPatch", s.binary_patch)
     s.atlas_scale = _int("AtlasScale", s.atlas_scale, 1, 4)
     s.tree_atlas_scale = _int("TreeAtlasScale", s.tree_atlas_scale, 1, 4)
     s.upgrade_depth32 = _bool("UpgradeDepth32", s.upgrade_depth32)
-    s.depth_bias_scale = _float("DepthBiasScale", s.depth_bias_scale, -10.0, 10.0)
-    s.slope_bias_scale = _float("SlopeBiasScale", s.slope_bias_scale, -10.0, 10.0)
+    s.depth_bias_scale = _float("DepthBiasScale", s.depth_bias_scale, -1.0, 10.0)
+    s.slope_bias_scale = _float("SlopeBiasScale", s.slope_bias_scale, -1.0, 10.0)
     s.caster_bias_scale = _float("CasterBiasScale", s.caster_bias_scale, 0.0, 2.0)
     s.caster_fixed_bias_cancel = _float("CasterFixedBiasCancel", s.caster_fixed_bias_cancel, 0.0, 0.01)
     s.dynamic_shadow_distance = _float("DynamicShadowDistance", s.dynamic_shadow_distance, 70.0, 600.0)
@@ -535,8 +561,8 @@ def save_ini(ini_path: Path, s: ProxySettings) -> None:
         "AtlasScale": str(_clamp_int(s.atlas_scale, 1, 4)),
         "TreeAtlasScale": str(_clamp_int(s.tree_atlas_scale, 1, 4)),
         "UpgradeDepth32": "1" if s.upgrade_depth32 else "0",
-        "DepthBiasScale": f"{s.depth_bias_scale:.2f}",
-        "SlopeBiasScale": f"{s.slope_bias_scale:.2f}",
+        "DepthBiasScale": f"{_clamp_float(s.depth_bias_scale, -1.0, 10.0):.2f}",
+        "SlopeBiasScale": f"{_clamp_float(s.slope_bias_scale, -1.0, 10.0):.2f}",
         "CasterBiasScale": f"{_clamp_float(s.caster_bias_scale, 0.0, 2.0):.2f}",
         "CasterFixedBiasCancel": f"{_clamp_float(s.caster_fixed_bias_cancel, 0.0, 0.01):.4f}",
         "DynamicShadowDistance": f"{_clamp_float(s.dynamic_shadow_distance, 70.0, 600.0):.1f}",
@@ -623,7 +649,7 @@ def _exe_patch_regions(
     if settings.binary_patch and not keep_stock_distances:
         dyn_dist = _clamp_float(settings.dynamic_shadow_distance, 70.0, 600.0)
         tree_dist = _clamp_float(settings.tree_shadow_distance, 12.0, 150.0)
-        splits = EXTENDED_DETAIL_LAMBDAS if settings.extend_shadow_detail else (PATCHED_LAMBDA0, PATCHED_LAMBDA1)
+        splits = split_lambdas(dyn_dist, settings.extend_shadow_detail)
         for offset in OFF_PATCH_B:
             regions[offset] = PATCHED_PATCH_B
         for offset, distance in zip(OFF_PATCH_C, (tree_dist, tree_dist, 0.0), strict=True):
@@ -739,12 +765,17 @@ def visual_package_resources(contents: bytes) -> set[str]:
     return resources
 
 
+PROXY_INI_MARKER = "eu_shadow_proxy.ini".encode("utf-16-le")
+
+
 def proxy_artifact_status(path: Path) -> tuple[bool, bool]:
     if not path.is_file():
         return False, False
     installed = _file_sha256(path)
     current = DIST_PROXY_DLL.is_file() and installed == _file_sha256(DIST_PROXY_DLL)
-    return current, current or installed in LEGACY_PROXY_SHA256
+    # An earlier local build leaves dist/ once rebuilt; it still embeds this proxy's INI name.
+    ours = current or installed in LEGACY_PROXY_SHA256 or PROXY_INI_MARKER in path.read_bytes()
+    return current, ours
 
 
 def _loose_tdl_digest(contents: bytes) -> bytes:
@@ -960,7 +991,7 @@ def stage_client_files(
     universal_atlas = universal and settings.universal_atlas
     if universal_atlas and settings.atlas_scale not in UNIVERSAL_ATLAS_SCALES:
         raise ValueError("Choose a 2×, 3×, or 4× atlas for Universal.")
-    if replay or universal_atlas:
+    if replay or universal_atlas or (universal and settings.p_cores_only):
         try:
             verify_proxy_pe(DIST_PROXY_DLL)
         except (struct.error, IndexError, UnicodeError) as error:
@@ -971,7 +1002,8 @@ def stage_client_files(
             staged_ini.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(client / INI_REL_PATH, staged_ini)
         proxy_settings = replace(settings, enabled=True, universal_atlas=False) if replay else ProxySettings(
-            universal_atlas=True,
+            enabled=universal_atlas,
+            universal_atlas=universal_atlas,
             binary_patch=False,
             atlas_scale=settings.atlas_scale,
             caster_bias_scale=1.0,
@@ -1131,7 +1163,7 @@ def apply_profile(client: Path, profile: str, settings: ProxySettings, *, probe:
         frame_pacing = enabled and settings.frame_pacing
         if frame_pacing and eff_streaming_mode == "stock":
             raise ValueError("Select Midrange or Enthusiast texture streaming to use the frame-pacing preset.")
-        use_shader = enabled and (settings.use_wotmod or profile == "universal")
+        use_shader = enabled and settings.use_wotmod
         use_water = enabled and settings.use_water_mod
         use_visual = enabled and settings.use_visual_mod
         loose_tdl = read_file(client / LOOSE_TDL_REL_PATH)
@@ -1232,7 +1264,7 @@ def apply_profile(client: Path, profile: str, settings: ProxySettings, *, probe:
     else:
         logs.append(f"{name} active" if changes else f"{name} already active")
     if profile == "universal" and settings.universal_shadow_patch:
-        logs.append("Extended shadow distances (240 m dynamic, 35 m trees).")
+        logs.append(f"Extended shadow distances ({settings.dynamic_shadow_distance:g} m dynamic, {settings.tree_shadow_distance:g} m trees).")
         if settings.extend_shadow_detail:
             logs.append("Tighter near shadow cascade with extended second cascade.")
             logs.append(f"Camera-target shadow focus up to {TARGET_SHADOW_FOCUS_RANGE:g} m.")
@@ -1367,8 +1399,8 @@ OPTION_HELP: dict[str, tuple[str, str, str, str]] = {
         "win64\\WorldOfTanks.exe (.bak created) and win64\\eu_shadow_proxy.ini (if proxy active)",
     ),
     "universal_shadow_patch": (
-        "Tune executable shadows (240 m dynamic, 35 m trees)",
-        "Extends dynamic shadow draw distance from 70 m (100 m cap) to 240 m and tree shadows from 12 m to 35 m.",
+        "Tune executable shadows (300 m dynamic, 50 m trees)",
+        "Extends dynamic shadow draw distance from 70 m (100 m cap) to 300 m and tree shadows from 12 m to 50 m.",
         "Low GPU cost; eliminates close-range shadow pop-in.",
         "win64\\WorldOfTanks.exe (automatic .exe.bak backup created before patching)",
     ),
@@ -1403,7 +1435,7 @@ OPTION_HELP: dict[str, tuple[str, str, str, str]] = {
         "res\\streaming_config.xml (.bak created) and precache flags in res\\engine_config.xml",
     ),
     "binary_patch": (
-        "Apply Binary Patch (Caster VS Alignment + 240m Distance Unlock)",
+        "Apply Binary Patch (Caster VS Alignment + 300m Distance Unlock)",
         "Applies shadow distance unlock and vertex-shader caster bias alignment (either on disk or in-memory via the Direct3D proxy).",
         "Low GPU cost; prevents detached or floating tank shadows.",
         "win64\\WorldOfTanks.exe (.bak) or in-memory via win64\\d3d11.dll",
@@ -1422,14 +1454,14 @@ OPTION_HELP: dict[str, tuple[str, str, str, str]] = {
     ),
     "dyn_dist": (
         "Dynamic Shadow Distance (m)",
-        "Maximum distance in meters where vehicles and dynamic objects cast real-time shadows (stock: 70–100 m, recommended: 240.0 m).",
-        "Slight GPU cost at extreme distances (240 m is well balanced).",
+        "Maximum distance in meters where vehicles and dynamic objects cast real-time shadows (stock: 70–100 m, recommended: 300.0 m).",
+        "Slight GPU cost at extreme distances (300 m keeps near cascades unchanged).",
         "win64\\WorldOfTanks.exe / win64\\eu_shadow_proxy.ini",
     ),
     "tree_dist": (
         "Tree Shadow Distance (m)",
-        "Distance in meters where foliage and trees cast dynamic shadows (stock: 12.0 m, recommended: 35.0 m).",
-        "Low GPU cost; 35 m blends naturally without heavy foliage overhead.",
+        "Distance in meters where foliage and trees cast dynamic shadows (stock: 12.0 m, recommended: 50.0 m).",
+        "Low GPU cost; 50 m blends naturally; near cascades stay unchanged.",
         "win64\\WorldOfTanks.exe / win64\\eu_shadow_proxy.ini",
     ),
     "caster_scale": (
@@ -1470,7 +1502,7 @@ OPTION_HELP: dict[str, tuple[str, str, str, str]] = {
     ),
     "recommended": (
         "Recommended Setup (Preview TankPort 2.0 Sweet Spot)",
-        "Pre-selects Universal with 3× D32 Atlas, 240 m/35 m shadows, Water, Terrain & Textures, Godrays, ASM Static Shadows, Engine CPU, Low Latency, Contact Shadows OFF, and auto-detected 4K Streaming.",
+        "Pre-selects Universal with 3× D32 Atlas, 300 m/50 m shadows, Water, Terrain & Textures, Godrays, ASM Static Shadows, Engine CPU, Low Latency, Contact Shadows OFF, and auto-detected 4K Streaming.",
         "Balanced TankPort 2.0 sweet spot; nothing is written to disk until you click Apply Profile.",
         "Preview only — click Apply Profile to write changes",
     ),
@@ -1641,8 +1673,8 @@ class ShadowPatcherApp:
         self.var_universal_atlas = tk.BooleanVar(value=False)
         self.var_universal_atlas_scale = tk.StringVar(value="3")
         self.var_extend_shadow_detail = tk.BooleanVar(value=False)
-        self.var_dyn_dist = tk.StringVar(value="240.0")
-        self.var_tree_dist = tk.StringVar(value="35.0")
+        self.var_dyn_dist = tk.StringVar(value="300.0")
+        self.var_tree_dist = tk.StringVar(value="50.0")
         self.var_caster_scale = tk.StringVar(value="0.20")
         self.var_fixed_cancel = tk.StringVar(value="0.0001")
         self.var_slope_scale = tk.StringVar(value="0.20")
@@ -2035,14 +2067,14 @@ class ShadowPatcherApp:
 
         self.universal_shadow_control = ttk.Checkbutton(
             options,
-            text="Tune executable shadows (240 m dynamic, 35 m trees)",
+            text="Tune executable shadows (300 m dynamic, 50 m trees)",
             variable=self.var_universal_shadow_patch,
             command=self._update_shadow_quality_controls,
         )
         self.universal_shadow_control.grid(row=row_cursor, column=0, sticky="w", pady=(1, 0))
         sub_ushadow = ttk.Label(
             options,
-            text="Extends tank shadow reach from 70 m to 240 m and tree shadows from 12 m to 35 m.",
+            text="Extends tank shadow reach from 70 m to 300 m and tree shadows from 12 m to 50 m.",
             foreground="#57606a",
             font=("Segoe UI", 8),
         )
@@ -2171,7 +2203,7 @@ class ShadowPatcherApp:
         ).grid(row=0, column=0, columnspan=3, sticky="w", pady=(0, 4))
 
         toggles = [
-            ("Apply Binary Patch (Caster VS Alignment + 240m Distance Unlock)", self.var_binary_patch, "binary_patch"),
+            ("Apply Binary Patch (Caster VS Alignment + 300m Distance Unlock)", self.var_binary_patch, "binary_patch"),
             ("Patch WorldOfTanks.exe Directly on Disk (creates .bak backup)", self.var_patch_disk, "patch_disk"),
             ("Install dynamic-shadow shader package", self.var_use_wotmod, "use_wotmod"),
         ]
@@ -2181,8 +2213,8 @@ class ShadowPatcherApp:
             self._bind_help(chk, help_key)
 
         rows = [
-            ("Dynamic Shadow Distance (m):", self.var_dyn_dist, "(stock: 70.0 / 100m cap, recommended: 240.0)", "dyn_dist"),
-            ("Tree Shadow Distance (m):", self.var_tree_dist, "(stock: 12.0, recommended: 35.0)", "tree_dist"),
+            ("Dynamic Shadow Distance (m):", self.var_dyn_dist, "(stock: 70.0 / 100m cap, recommended: 300.0)", "dyn_dist"),
+            ("Tree Shadow Distance (m):", self.var_tree_dist, "(stock: 12.0, recommended: 50.0)", "tree_dist"),
             ("Caster VS Bias Scale:", self.var_caster_scale, "(stock: 1.00, recommended: 0.20)", "caster_scale"),
             ("Cancel Hardcoded +0.0001 VS Bias:", self.var_fixed_cancel, "(stock: 0.0000, removes 60mm offset: 0.0001)", "fixed_cancel"),
             ("Rasterizer Slope Bias Scale:", self.var_slope_scale, "(stock: 1.00, recommended: 0.20)", "slope_scale"),
@@ -2428,8 +2460,8 @@ class ShadowPatcherApp:
         self.var_binary_patch.set(True)
         self.var_patch_disk.set(True)
         self.var_use_wotmod.set(True)
-        self.var_dyn_dist.set("240.0")
-        self.var_tree_dist.set("35.0")
+        self.var_dyn_dist.set("300.0")
+        self.var_tree_dist.set("50.0")
         self.var_caster_scale.set("0.20")
         self.var_fixed_cancel.set("0.0001")
         self.var_slope_scale.set("0.20")

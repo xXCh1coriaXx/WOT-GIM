@@ -292,7 +292,7 @@ class TestTrayAndAppWindow(unittest.TestCase):
                         missing.append(f"{py_file.relative_to(REPO_ROOT)}:{node.lineno}")
         self.assertEqual(missing, [], f"Subprocess calls missing creationflags: {missing}")
 
-    def test_openvino_rejects_amd_nvidia_gpu_and_texconv_uses_gpu_for_bc7(self):
+    def test_openvino_uses_intel_amd_gpu_rejects_nvidia_and_texconv_uses_gpu_for_bc7(self):
         import tempfile
         from PIL import Image
         import ov_upscaler
@@ -309,10 +309,13 @@ class TestTrayAndAppWindow(unittest.TestCase):
         nv_core = _FakeCore({("GPU", "DEVICE_ARCHITECTURE"): "GPU: vendor=0x10de", ("GPU", "FULL_DEVICE_NAME"): "NVIDIA GeForce RTX 4080"})
         intel_core = _FakeCore({("GPU", "DEVICE_ARCHITECTURE"): "GPU: vendor=0x8086", ("GPU", "FULL_DEVICE_NAME"): "Intel(R) Arc(TM) Graphics"})
 
-        self.assertFalse(ov_upscaler._is_openvino_gpu_supported(amd_core, "GPU"))
+        self.assertTrue(ov_upscaler._is_openvino_gpu_supported(amd_core, "GPU"))
         self.assertFalse(ov_upscaler._is_openvino_gpu_supported(nv_core, "GPU"))
         self.assertTrue(ov_upscaler._is_openvino_gpu_supported(intel_core, "GPU"))
-        self.assertEqual(ov_upscaler._expand_device_token("GPU", ["CPU", "GPU", "NPU"], amd_core), [])
+        self.assertEqual(ov_upscaler._expand_device_token("GPU", ["CPU", "GPU", "NPU"], amd_core), ["GPU"])
+        self.assertEqual(ov_upscaler._expand_device_token("GPU", ["CPU", "GPU", "NPU"], nv_core), [])
+        self.assertFalse(ov_upscaler._is_intel_gpu(amd_core, "GPU"))
+        self.assertTrue(ov_upscaler._is_intel_gpu(intel_core, "GPU"))
         self.assertEqual(ov_upscaler._expand_device_token("GPU", ["CPU", "GPU", "NPU"], intel_core), ["GPU"])
 
         with tempfile.TemporaryDirectory() as td:

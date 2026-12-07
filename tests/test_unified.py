@@ -74,7 +74,7 @@ class TestUnifiedCore(unittest.TestCase):
                 self.assertIn("res/streaming_config.xml", names)
                 self.assertIn("res/scripts/item_defs/vehicles/common/trackSlip_effects.xml", names)
                 self.assertTrue(any(n.startswith("res/shaders/") for n in names))
-                self.assertFalse(any("ss_shadows" in n for n in names))
+                self.assertIn("res/shaders/std_effects/ss_shadows.11.dx11.fxo", names)
 
                 # Verify unified texture_detail_levels.xml has BOTH TankPort's 5 no-split rules AND 4K tank rules + map lodMode=0
                 tdl = wot_common.decode_packed_xml(zf.read("res/system/data/texture_detail_levels.xml"))
@@ -140,7 +140,7 @@ class TestUnifiedCore(unittest.TestCase):
                 "shadows": dict(unified_core.DEFAULT_SHADOWS_CONFIG),
             }
 
-            def _fake_core(game_dir, config, out_dir, progress_cb=None):
+            def _fake_core(game_dir, config, out_dir, progress_cb=None, cancel_event=None):
                 p = os.path.join(out_dir, unified_core.CORE_WOTMOD)
                 wot_common.write_wotmod_stored(p, {"res/engine_config.xml": b"eng"})
                 return {"wotmod": unified_core.CORE_WOTMOD, "path": p, "size": 100, "entries": ["res/engine_config.xml"], "warnings": []}
@@ -150,8 +150,8 @@ class TestUnifiedCore(unittest.TestCase):
                                  ("hull_ANM", "", 1, 1, 2, 2, "DXT5", "ANM")]}
 
             def _fake_tank(**kwargs):
-                self.assertEqual([tex[-1] for tex in kwargs["tank_spec"]["textures"]], ["AM"])
-                wot_common.write_wotmod_stored(tank_archive, {am: b"1"})
+                self.assertEqual([tex[-1] for tex in kwargs["tank_spec"]["textures"]], ["AM", "ANM"])
+                wot_common.write_wotmod_stored(tank_archive, {am: b"1", anm: b"2"})
                 return tank_archive
 
             with (
@@ -163,7 +163,7 @@ class TestUnifiedCore(unittest.TestCase):
                 res = unified_core.apply_unified(client_dir, cfg, out_dir=out_dir, apply_native=False)
             build.assert_called_once()
             with zipfile.ZipFile(os.path.join(mods_dir, "cruiser_iv_4k.wotmod")) as deployed:
-                self.assertEqual(deployed.namelist(), [am])
+                self.assertEqual(set(deployed.namelist()), {am, anm})
 
             self.assertTrue(res["ok"])
             self.assertIn(unified_core.CORE_WOTMOD, res["synced"])
@@ -191,7 +191,7 @@ class TestUnifiedWebGUI(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             package = root / "63_tundra.pkg"
-            decal = "maps/decals_pbs/small_256_AM.dds"
+            decal = "content/Environment/small_256_AM.dds"
             atlas = "maps/landscape/00_AllTerrain3_tiles/ground_AM.dds"
             space_tex = "spaces/63_tundra/mmap.dds"
             original = dds(256, 256, 9, 18)
@@ -205,6 +205,8 @@ class TestUnifiedWebGUI(unittest.TestCase):
             self.assertEqual(wot_discovery.map_albedo_blocker(catalog[decal], "63_tundra"), "")
             self.assertIn("Terrain atlas", wot_discovery.map_albedo_blocker(catalog[atlas], "63_tundra"))
             self.assertIn("Map-wide", wot_discovery.map_albedo_blocker(catalog[space_tex], "63_tundra"))
+            decal_record = dict(catalog[decal], entry="maps/decals_pbs/road_AM.dds", width=1024, height=1024)
+            self.assertIn("Decal atlas", wot_discovery.map_albedo_blocker(decal_record, "63_tundra"))
 
             tundra_spec = wot_discovery.make_map_spec("63_tundra")
             for scale, expected_edge in ((2, 512), (4, 1024)):
@@ -237,7 +239,7 @@ class TestUnifiedWebGUI(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             package = root / "01_karelia.pkg"
-            entry = "maps/decals_pbs/sample_AM.dds"
+            entry = "content/Environment/sample_AM.dds"
             header = wot_common.build_dds_header(128, 128, 1, "DXT5")
             stock = header + b"\x11" * (wot_common.parse_dds_header(header)["expected_size"] - 128)
             with zipfile.ZipFile(package, "w") as archive:
@@ -293,12 +295,11 @@ class TestUnifiedWebGUI(unittest.TestCase):
             packages.mkdir(parents=True)
             pkg = "vehicles_level_04_hd.pkg"
             entry = "vehicles/british/Test_Tank/_skin/Test/Hull_AM_hd.dds"
-            cache = "Hull_AM_ultrasharp-4x_2048x1024.png"
             tank = {"key": "test", "nation": "british", "vehicle_dir": "Test_Tank"}
             cfg = root / "config.json"
             camo, camo_pkg = "vehicles/russian/Camouflage/patch_added.dds", "new_content.pkg"
             hd = camo.replace(".dds", "_hd.dds")
-            map_color = "maps/decals_pbs/sample_AM.dds"
+            map_color = "content/Environment/sample_AM.dds"
             map_hd = map_color.replace(".dds", "_hd.dds")
             atlas_tile = "maps/landscape/00_AllTerrain3_tiles/Atlas_sample_AM.dds"
             map_archive = root / "karelia_albedo.wotmod"
@@ -318,7 +319,7 @@ class TestUnifiedWebGUI(unittest.TestCase):
             with zipfile.ZipFile(packages / "01_karelia.pkg", "w") as zf:
                 zf.writestr("spaces/01_karelia/space.bin", map_color.encode())
                 zf.writestr("content/Buildings/sample/sample.visual_processed", b"content/Buildings/sample/visual_only_AM.dds")
-                zf.writestr("maps/decals_pbs/sample_ANM.dds", data.getvalue())
+                zf.writestr("content/Environment/sample_ANM.dds", data.getvalue())
                 zf.writestr(atlas_tile, data.getvalue())
             visual_only = "content/Buildings/sample/visual_only_AM.dds"
             with zipfile.ZipFile(packages / "shared_content.pkg", "a") as zf:
@@ -335,7 +336,12 @@ class TestUnifiedWebGUI(unittest.TestCase):
             Image.new("RGBA", (160, 100)).save(icon, format="PNG")
             with zipfile.ZipFile(packages / "gui-assets.pkg", "w") as zf:
                 zf.writestr("gui/maps/icons/vehicle/uk-Test_Tank.png", icon.getvalue())
-            Image.new("RGBA", (2048, 1024), (10, 30, 200, 140)).save(root / cache)
+            cache_path = Path(build_mod.tank_cache_path(tmp, "british", "Test_Tank", "_skin/Test/Hull_AM", pkg,
+                                                       "ultrasharp-4x", 2048, 1024, cache_dir=tmp))
+            cache = cache_path.name
+            preview = Image.new("RGBA", (2048, 1024), (10, 30, 200, 140))
+            preview.save(cache_path)
+            preview.save(root / "Hull_AM_ultrasharp-4x_2048x1024.png")
 
             srv, port = unified_web_gui.start_server(port=18750, config_path=str(cfg))
             thread = threading.Thread(target=srv.serve_forever, daemon=True)
@@ -456,7 +462,7 @@ class TestUnifiedWebGUI(unittest.TestCase):
                         mock.patch.object(unified_web_gui, "build_camos_wotmod") as build,
                         mock.patch.object(map_textures, "DEFAULT_MAP_CACHE_DIR", str(root / "map_cache")),
                         mock.patch.object(map_textures, "_extract_pkg_dds_as_rgba", side_effect=extract_map_source),
-                        mock.patch.object(map_textures.ov_upscaler, "upscale_rgb_openvino", side_effect=lambda rgb, *_args, **_kwargs: rgb) as ov_mock,
+                        mock.patch.object(map_textures, "_upscale_rgb", side_effect=lambda rgb, *_args, **_kwargs: rgb) as ov_mock,
                         mock.patch.object(map_textures, "_texconv_encode", side_effect=encode_map_mip),
                     ):
                         request = urllib.request.Request(f"{base}/api/actions/build", data=b'{"target":"camos"}', headers=_json_hdr)
@@ -483,9 +489,8 @@ class TestUnifiedWebGUI(unittest.TestCase):
                         manifest = map_textures.read_map_manifest(map_archive)
                         self.assertEqual(manifest["scale"], 4)
                         self.assertTrue(manifest["marked"])
-                        self.assertEqual(encoded_mips[:3], [((512, 512), (0, 230, 118, 96)), ((256, 256), (255, 214, 0, 96)), ((128, 128), (255, 59, 48, 96))])
-                        self.assertEqual(encoded_mips[3][0], (64, 64))
-                        self.assertIn(encoded_mips[3][1], ((213, 0, 249, 96), (255, 255, 255, 96)))
+                        # 4x adds two levels above stock; only those carry badges.
+                        self.assertEqual(encoded_mips, [((512, 512), (0, 230, 118, 96)), ((256, 256), (255, 214, 0, 96))])
                         self.assertEqual(set(manifest["sources"][map_hd]), {map_hd, map_color})
                         with zipfile.ZipFile(map_archive) as archive:
                             self.assertFalse(archive.comment)
@@ -606,6 +611,9 @@ class TestUnifiedWebGUI(unittest.TestCase):
                 self.assertIn("git", st)
                 self.assertIn("job_running", st)
 
+                with urllib.request.urlopen(f"{base}/static/comparison.js", timeout=5) as response:
+                    self.assertIn(b"export function openTextureComparison", response.read())
+
                 cfg_res = json.loads(urllib.request.urlopen(f"{base}/api/config").read())
                 self.assertIn("shadows", cfg_res["config"])
                 self.assertIn("available_models", cfg_res)
@@ -716,7 +724,7 @@ class TestUnifiedWebGUI(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             pkg = root / "01_karelia.pkg"
-            entry = "maps/decals_pbs/cached_AM.dds"
+            entry = "content/Environment/cached_AM.dds"
             buf = io.BytesIO()
             Image.new("RGBA", (64, 64), (40, 120, 200, 180)).save(buf, format="DDS", pixel_format="DXT5")
             with zipfile.ZipFile(pkg, "w") as zf:
@@ -728,7 +736,7 @@ class TestUnifiedWebGUI(unittest.TestCase):
                     mock.patch.object(map_textures, "DEFAULT_MAP_CACHE_DIR", str(cache_dir)),
                     mock.patch.object(map_textures, "_extract_pkg_dds_as_rgba",
                                       return_value=Image.new("RGBA", (64, 64), (40, 120, 200, 180))),
-                    mock.patch.object(map_textures.ov_upscaler, "upscale_rgb_openvino",
+                    mock.patch.object(map_textures, "_upscale_rgb",
                                       side_effect=lambda rgb, *_a, **_kw: rgb.resize((128, 128))) as ov_mock,
                     mock.patch.object(map_textures, "_texconv_encode",
                                       side_effect=lambda im, fmt, *_a, **_kw: (
@@ -800,6 +808,41 @@ class TestUnifiedWebGUI(unittest.TestCase):
                 )
                 saved_res = json.loads(urllib.request.urlopen(save_req, timeout=5).read())
                 self.assertNotIn("mark_badges", saved_res["config"])
+            finally:
+                srv.shutdown()
+                srv.server_close()
+                t.join(timeout=2)
+
+    def test_build_all_rebuilds_and_installs_every_wanted_map(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg_path = os.path.join(tmp, "config.json")
+            with open(cfg_path, "w", encoding="utf-8") as f:
+                json.dump({
+                    "game_dir": tmp, "profile": "enthusiast", "include_camos": False, "tanks": [],
+                    "maps": [
+                        {"key": "tundra", "map_id": "63_tundra", "name": "Tundra", "scale": 2, "textures": ["a_AM_hd.dds"]},
+                        {"key": "ensk_big", "map_id": "06_ensk_big", "name": "Ensk Big", "scale": 2, "textures": ["b_AM_hd.dds"], "enabled": False},
+                        {"key": "karelia", "map_id": "04_karelia", "name": "Karelia", "scale": 2, "textures": []},
+                    ],
+                }, f)
+
+            srv, port = unified_web_gui.start_server(port=18762, config_path=cfg_path)
+            t = threading.Thread(target=srv.serve_forever, daemon=True)
+            t.start()
+            events = []
+            try:
+                base = f"http://127.0.0.1:{port}"
+                with mock.patch.object(unified_web_gui, "build_unified_core_wotmod", return_value={"path": os.path.join(tmp, "core.wotmod")}),                      mock.patch.object(unified_web_gui, "_sync_wotmod", return_value=None),                      mock.patch.object(unified_web_gui, "_map_specs", return_value=[{"entry": "x"}]),                      mock.patch.object(unified_web_gui, "build_map_selection",
+                                       side_effect=lambda _g, map_cfg, *_a, **_k: events.append(("build", map_cfg["key"]))),                      mock.patch.object(unified_web_gui, "deploy_configured_maps",
+                                       side_effect=lambda *_a, **_k: events.append(("install", None))),                      mock.patch.object(unified_web_gui.ClientDeploymentTarget, "require_current", return_value=None):
+                    req = urllib.request.Request(f"{base}/api/actions/build", data=json.dumps({"target": "all"}).encode("utf-8"),
+                                                 headers=_auth_headers(base), method="POST")
+                    self.assertTrue(json.loads(urllib.request.urlopen(req, timeout=5).read())["ok"])
+                    for _ in range(100):
+                        if not json.loads(urllib.request.urlopen(f"{base}/api/status", timeout=5).read()).get("job_running"):
+                            break
+                        threading.Event().wait(0.05)
+                self.assertEqual(events, [("build", "tundra"), ("install", None)])
             finally:
                 srv.shutdown()
                 srv.server_close()
@@ -1047,8 +1090,8 @@ class TestUnifiedWebGUI(unittest.TestCase):
             root = Path(tmp)
             pkg = root / "res" / "packages" / "01_karelia.pkg"
             pkg.parent.mkdir(parents=True)
-            wide_entry = "maps/decals_pbs/wide_AM.dds"
-            small_entry = "maps/decals_pbs/small_AM.dds"
+            wide_entry = "content/Environment/wide_AM.dds"
+            small_entry = "content/Environment/small_AM.dds"
 
             def make_dds(w, h):
                 buf = io.BytesIO()
@@ -1074,7 +1117,7 @@ class TestUnifiedWebGUI(unittest.TestCase):
 
             with mock.patch.object(map_textures, "DEFAULT_MAP_CACHE_DIR", str(root / "cache")), \
                  mock.patch.object(map_textures, "_extract_pkg_dds_as_rgba", side_effect=lambda *_a, **_k: Image.new("RGBA", (64, 64), (90, 120, 60, 255))), \
-                 mock.patch.object(map_textures.ov_upscaler, "upscale_rgb_openvino", side_effect=lambda rgb, *_a, **_k: rgb), \
+                 mock.patch.object(map_textures, "_upscale_rgb", side_effect=lambda rgb, *_a, **_k: rgb), \
                  mock.patch.object(map_textures, "_texconv_encode", side_effect=fake_encode):
                 map_textures.build_map_selection(tmp, map_spec, assets, 4, None, None, output_path=out_wotmod, mark_badges=False)
 
@@ -1143,6 +1186,9 @@ class TestUnifiedWebGUI(unittest.TestCase):
                     ("Chassis_01_AM", "vehicles.pkg", 512, 512, 2048, 2048, "DXT1", "AM"),
                 ],
             }
+            with zipfile.ZipFile(game_dir / "res" / "packages" / "vehicles.pkg", "w") as archive:
+                for rel_base, *_ in tank_spec_with_chassis["textures"]:
+                    archive.writestr(f"vehicles/british/GB59_Cruiser_Mk_IV/{rel_base}_hd.dds", b"DDS " + rel_base.encode())
 
             cfg = {
                 "game_dir": str(game_dir),
@@ -1176,6 +1222,7 @@ class TestUnifiedWebGUI(unittest.TestCase):
                     entries[f"res/vehicles/{spec['nation']}/{spec['vehicle_dir']}/{rel_base}_hd.dds"] = b"DDS "
                     entries[f"res/vehicles/{spec['nation']}/{spec['vehicle_dir']}/{rel_base}.dds"] = b"DDS "
                 out_p = str(out_dir / spec["wotmod"])
+                recipe = build_mod.tank_recipe_digest(str(game_dir), spec, kwargs["am_model"], kwargs["anm_model"])
                 wot_common.write_wotmod_stored(
                     out_p,
                     entries,
@@ -1183,7 +1230,7 @@ class TestUnifiedWebGUI(unittest.TestCase):
                         "id": f"local.tank4k.{kwargs['tank_key']}",
                         "version": "1.1.0",
                         "name": spec["display_name"],
-                        "description": f"Test{' [MIP badges]' if mark else ''}",
+                        "description": f"Test{' [MIP badges]' if mark else ''} [recipe:{recipe}]",
                     },
                 )
                 return out_p
@@ -1204,6 +1251,10 @@ class TestUnifiedWebGUI(unittest.TestCase):
                 unified_core.apply_unified(str(game_dir), cfg, out_dir=str(out_dir), apply_native=False)
                 p1 = unified_core.plan_sync(str(game_dir), str(out_dir), cfg)
                 self.assertEqual(p1["total_actions"], 0, p1)
+
+                cfg["am_model"] = "different-model"
+                self.assertEqual(unified_core.plan_sync(str(game_dir), str(out_dir), cfg)["tanks_build"], ["cruiser_iv"])
+                del cfg["am_model"]
 
                 # Core-only change should NOT rebuild tanks
                 cfg["shadows"]["cpu_io_tuning"] = True
@@ -1228,7 +1279,8 @@ class TestUnifiedWebGUI(unittest.TestCase):
                 self.assertFalse(p4["core_build"])
                 self.assertEqual(p4["tanks_build"], ["cruiser_iv"])
                 unified_core.apply_unified(str(game_dir), cfg, out_dir=str(out_dir), apply_native=False)
-                self.assertEqual(unified_core.plan_sync(str(game_dir), str(out_dir), cfg)["total_actions"], 0)
+                p4_complete = unified_core.plan_sync(str(game_dir), str(out_dir), cfg)
+                self.assertEqual(p4_complete["total_actions"], 0, p4_complete)
 
                 # Orphan removed tank archive + unrelated user mod
                 wot_common.write_wotmod_stored(
@@ -1403,6 +1455,40 @@ class TestUnifiedWebGUI(unittest.TestCase):
                     srv.server_close()
                     t.join(timeout=2)
 
+    def test_failed_web_core_keeps_existing_shadow_before_cleanup_and_native_apply(self):
+        import time
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            game_dir, mods_dir = self._make_synthetic_client(root)
+            out_dir = root / "MOD"
+            out_dir.mkdir()
+            predecessor = mods_dir / "zz_eu_dynamic_tank_shadows.wotmod"
+            wot_common.write_wotmod_stored(str(predecessor), {"res/shadow": b"working"})
+            expected = predecessor.read_bytes()
+            config_path = root / "config.json"
+            config_path.write_text(json.dumps({"game_dir": str(game_dir), "tanks": [], "maps": [],
+                                               "include_camos": False}), encoding="utf-8")
+            manager = unified_web_gui.JobManager(max_parallel=2)
+            with (
+                mock.patch.object(unified_web_gui, "DEFAULT_OUT_DIR", str(out_dir)),
+                mock.patch.object(unified_web_gui, "_inspect_native_shadow",
+                                  return_value={"needs_apply": True, "version_match": True}),
+                mock.patch.object(unified_web_gui, "build_unified_core_wotmod",
+                                  side_effect=RuntimeError("Unexpected stock FXO hash")),
+                mock.patch.object(unified_web_gui, "apply_native_profile") as native,
+            ):
+                status, _ = unified_web_gui._dispatch_apply_sync(str(config_path), manager)
+                self.assertEqual(status, 202)
+                deadline = time.monotonic() + 5
+                while manager.is_running() and time.monotonic() < deadline:
+                    threading.Event().wait(0.01)
+                self.assertFalse(manager.is_running())
+                native.assert_not_called()
+            self.assertEqual(predecessor.read_bytes(), expected)
+            self.assertEqual({job["target"]: job["status"] for job in manager.snapshot()},
+                             {"core": "error", "cleanup": "skipped", "native": "skipped"})
+
     def test_ov_upscaler_shared_pool_concurrent_callers_and_cancel(self):
         ov_upscaler.reset_tile_pools()
         try:
@@ -1517,7 +1603,7 @@ class TestUnifiedWebGUI(unittest.TestCase):
             with (
                 mock.patch.object(map_textures, "DEFAULT_MAP_CACHE_DIR", str(root / "map_cache")),
                 mock.patch.object(map_textures, "_extract_pkg_dds_as_rgba", side_effect=fake_extract),
-                mock.patch.object(map_textures.ov_upscaler, "upscale_rgb_openvino", side_effect=lambda rgb, *_a, **_k: rgb.resize((rgb.width * 2, rgb.height * 2), Image.Resampling.NEAREST)),
+                mock.patch.object(map_textures, "_upscale_rgb", side_effect=lambda rgb, *_a, **_k: rgb.resize((rgb.width * 2, rgb.height * 2), Image.Resampling.NEAREST)),
                 mock.patch.object(map_textures, "_texconv_encode", side_effect=fake_encode),
             ):
                 map_textures.build_map_selection(

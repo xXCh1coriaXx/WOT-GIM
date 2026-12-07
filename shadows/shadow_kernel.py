@@ -180,8 +180,9 @@ COMPACT_KERNEL = (
     (COMPACT_DIAGONAL, -COMPACT_DIAGONAL, 0.18),
     (-COMPACT_DIAGONAL, COMPACT_DIAGONAL, 0.18),
 )
-# Exact Lesta RU dynamic_shadows.11 blob 6 9-tap Gaussian offsets and weights.
-DETAILED_KERNEL = (
+# Offsets and weights derived from the Lesta RU dynamic_shadows.11 blob 6 9-tap Gaussian.
+# The RU weights sum to ~1.0085, so each is divided by the sum (normalized to 1.0).
+_RU_DETAILED_KERNEL = (
     (0.0, 0.0, 0.120892),
     (1.2, 0.0, 0.110858),
     (-1.2, 0.0, 0.110858),
@@ -191,6 +192,10 @@ DETAILED_KERNEL = (
     (-0.84, 0.84, 0.111050),
     (-0.84, -0.84, 0.111050),
     (0.84, -0.84, 0.111050),
+)
+_RU_DETAILED_WEIGHT_SUM = sum(weight for _, _, weight in _RU_DETAILED_KERNEL)
+DETAILED_KERNEL = tuple(
+    (x, y, weight / _RU_DETAILED_WEIGHT_SUM) for x, y, weight in _RU_DETAILED_KERNEL
 )
 
 ADD = 0x00

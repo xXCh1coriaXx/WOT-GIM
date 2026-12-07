@@ -18,10 +18,13 @@ import numpy as np
 from PIL import Image
 
 import hw_compute
-import ov_upscaler
 from build_mod import (
     DEFAULT_CACHE_DIR,
     DEFAULT_TEXCONV,
+    DEFAULT_REALESRGAN,
+    _normalize_dxt5nm,
+    _upscale_rgb,
+    _has_ai_model,
     BuildCancelled,
     _check_cancel,
     _extract_pkg_dds_as_rgba,
@@ -31,21 +34,26 @@ from build_mod import (
 )
 from wot_common import build_dds_header, calc_dxt_mip_size, parse_dds_header, write_wotmod_stored
 from wot_discovery import (
-    effective_upscale_factor,
     map_albedo_blocker,
-    scaled_dimensions,
+    map_scaled_dimensions,
+    map_upscale_factor,
+    scaled_dimensions,  # noqa: F401 - re-exported for unified_core/web_gui
     scan_map_albedo,
 )
 
 MODEL = "4x-PBRify_UpscalerSPANV4"
+NORMAL_MODEL = "4x-Normal-RG0-DXT5nm"
 DEFAULT_MAP_CACHE_DIR = os.path.join(DEFAULT_CACHE_DIR, "maps")
 MAP_MANIFEST_PREFIX = "WOT G.I.M Map build\n"
 _LEGACY_KARELIA_MANIFEST_PREFIX = "WOT G.I.M Karelia build\n"
+# Bump when build/validation rules change so cached "verified" results are discarded.
+# 2: MIP badges cover only the added levels.
+MAP_RULES_VERSION = 2
 _MANIFEST_PREFIXES = (MAP_MANIFEST_PREFIX, _LEGACY_KARELIA_MANIFEST_PREFIX)
 
 
 def _resolve_map_model(model: str) -> str:
-    return model if model and ov_upscaler.has_openvino_model(model) else MODEL
+    return model if model and _has_ai_model(DEFAULT_REALESRGAN, model) else MODEL
 
 
 def checked_dds(data: bytes) -> dict:
@@ -88,7 +96,7 @@ def upscaled_top(
     else:
         source = packages[package].read(entry)
     info = checked_dds(source)
-    eff_scale = effective_upscale_factor(info["width"], info["height"], scale)
+    eff_scale = map_upscale_factor(entry, info["width"], info["height"], scale)
     size = (info["width"] * eff_scale, info["height"] * eff_scale)
     extra_mips = eff_scale.bit_length() - 1
     rgba = _extract_pkg_dds_as_rgba(
@@ -120,12 +128,9 @@ def upscaled_top(
                 target = None
     if target is None:
         try:
-            rgb = ov_upscaler.upscale_rgb_openvino(
-                rgba.convert("RGB"),
-                resolved_model,
-                compute_mode=compute_mode,
-                wrap=wrap,
-                e_cores_only=e_cores_only,
+            rgb = _upscale_rgb(
+                rgba.convert("RGB"), DEFAULT_REALESRGAN, resolved_model,
+                compute_mode=compute_mode, wrap=wrap, e_cores_only=e_cores_only,
                 cancel_event=cancel_event,
             )
         except InterruptedError as exc:
@@ -141,7 +146,9 @@ def upscaled_top(
     fourcc = info["fourcc"]
     total_mips = max_total_mips if max_total_mips is not None else (info["mips"] + extra_mips)
     if mark_badges:
-        encode_mips = max(extra_mips, min(4, total_mips))
+        # Badge only the added higher-resolution levels; stock mips stay byte-identical, so
+        # a visible badge means upscaled detail is loaded and no badge means vanilla resolution.
+        encode_mips = extra_mips
         mips = [build_dds_header(*size, encode_mips, fourcc)]
         for level in range(encode_mips):
             dimensions = tuple(max(1, edge >> level) for edge in size)
@@ -173,6 +180,103 @@ def upscaled_top(
     return source, info, encoded, result
 
 
+def _upscale_dxt5nm(src: Image.Image, size, model, work, tag, compute_mode, e_cores_only, cancel_event) -> Image.Image:
+    """AI-upscale a WoT DXT5nm normal (X in alpha, Y in green, red mask) the way tank ANMs are."""
+    arr = np.asarray(src.convert("RGBA"))
+    packed = np.stack([arr[:, :, 3], arr[:, :, 1], np.zeros(arr.shape[:2], dtype=np.uint8)], axis=2)
+    try:
+        up = np.asarray(_upscale_rgb(
+            Image.fromarray(packed, "RGB"), DEFAULT_REALESRGAN, model, "4", 256, work, tag,
+            compute_mode=compute_mode, e_cores_only=e_cores_only, cancel_event=cancel_event,
+        ).resize(size, Image.Resampling.LANCZOS))
+    except InterruptedError as exc:
+        raise BuildCancelled(str(exc)) from exc
+    if np.any(packed != packed[0, 0]) and bool(np.all(up == up[0, 0])):
+        raise RuntimeError("Refusing to use flat degenerate normal-map output")
+    out = np.zeros((size[1], size[0], 4), dtype=np.uint8)
+    out[:, :, 3], out[:, :, 1] = up[:, :, 0], up[:, :, 1]
+    red = arr[:, :, 0]
+    if red.min() == red.max():
+        out[:, :, 0] = red[0, 0]
+    else:
+        out[:, :, 0] = np.asarray(Image.fromarray(red).resize(size, Image.Resampling.LANCZOS))
+    return Image.fromarray(out, "RGBA")
+
+
+def upscaled_companion(
+    packages,
+    package,
+    entry,
+    kind,
+    game_dir,
+    work,
+    tag,
+    compute_mode="auto",
+    scale=2,
+    *,
+    e_cores_only=True,
+    cache_dir=None,
+    cancel_event: Optional[threading.Event] = None,
+    pkg_lock: Optional[threading.Lock] = None,
+):
+    """Upscale a decal companion (``nm`` DXT5nm normal or ``gmm`` data map); returns the new top mips.
+
+    Normals use the tank ANM model when installed and Lanczos otherwise; GMM is always Lanczos
+    because its channels are packed material data. Both encode with uniform block weighting.
+    """
+    _check_cancel(cancel_event)
+    if pkg_lock is not None:
+        with pkg_lock:
+            source = packages[package].read(entry)
+    else:
+        source = packages[package].read(entry)
+    info = checked_dds(source)
+    eff_scale = map_upscale_factor(entry, info["width"], info["height"], scale)
+    size = (info["width"] * eff_scale, info["height"] * eff_scale)
+    extra_mips = eff_scale.bit_length() - 1
+    model = NORMAL_MODEL if kind == "nm" and _has_ai_model(DEFAULT_REALESRGAN, NORMAL_MODEL) else "lanczos"
+    active_cache = DEFAULT_MAP_CACHE_DIR if cache_dir is None else cache_dir
+    cache_path = (Path(active_cache) / f"{Path(entry).stem}_{sha256(source).hexdigest()[:12]}_{model}_{size[0]}x{size[1]}.png"
+                  if active_cache else None)
+    target = None
+    if cache_path is not None and cache_path.is_file():
+        try:
+            with Image.open(cache_path) as cached:
+                target = cached.convert("RGBA")
+            if target.size != size:
+                target = None
+            else:
+                print(f"[CACHE HIT] {cache_path.name}", flush=True)
+        except Exception:
+            target = None
+    if target is None:
+        rgba = _extract_pkg_dds_as_rgba(
+            packages, package, [entry], game_dir, DEFAULT_TEXCONV, work, tag,
+            e_cores_only=e_cores_only, pkg_lock=pkg_lock,
+        )
+        if model == "lanczos":
+            target = _resize_rgba_unpremultiplied(rgba, size)
+        else:
+            target = _upscale_dxt5nm(rgba, size, model, work, tag, compute_mode, e_cores_only, cancel_event)
+        if kind == "nm":
+            target = _normalize_dxt5nm(target)
+        if cache_path is not None:
+            cache_path.parent.mkdir(parents=True, exist_ok=True)
+            tmp_cache = cache_path.with_name(f"{cache_path.stem}.{threading.get_ident()}.tmp.png")
+            target.save(tmp_cache, format="PNG", compress_level=1)
+            os.replace(tmp_cache, cache_path)
+    fourcc = info["fourcc"]
+    encoded = _texconv_encode(
+        target, fourcc, str(extra_mips), DEFAULT_TEXCONV, work, tag,
+        wrap=False, e_cores_only=e_cores_only, include_header=True, uniform=True,
+    )
+    result = checked_dds(encoded)
+    if (result["width"], result["height"], result["mips"], result["fourcc"]) != (*size, extra_mips, fourcc):
+        raise ValueError(f"Unexpected encoded top mip for {entry}: {result}")
+    print(f"{entry}: {info['width']}x{info['height']} -> {size[0]}x{size[1]} {fourcc} ({model})", flush=True)
+    return source, info, encoded, result
+
+
 def _map_metadata(map_spec: dict, scale: int, sources: dict, mark_badges: bool) -> bytes:
     root = ET.Element("root")
     ET.SubElement(root, "id").text = f"local.wotgim.map.{map_spec['key']}"
@@ -186,6 +290,7 @@ def _map_metadata(map_spec: dict, scale: int, sources: dict, mark_badges: bool) 
             "scale": scale,
             "sources": sources,
             "marked": mark_badges,
+            "rules": MAP_RULES_VERSION,
         },
         separators=(",", ":"),
     )
@@ -242,6 +347,9 @@ def validate_map_build(game_dir, map_spec: dict, archive_path, *, verify_members
             manifest = _map_manifest(archive)
             if manifest.get("map_id") and manifest["map_id"] != map_id:
                 raise ValueError(f"Archive targets {manifest['map_id']}, expected {map_id}")
+            if manifest.get("marked") is True and manifest.get("rules", 1) != MAP_RULES_VERSION:
+                # Badge layout changed (rules 2: only added levels are badged); unmarked builds are unaffected.
+                raise ValueError("Built with older MIP badge rules; rebuild needed")
             scale = manifest["scale"]
             catalog = scan_map_albedo(game_dir, map_id)
             members = {"meta.xml"}
@@ -267,7 +375,7 @@ def validate_map_build(game_dir, map_spec: dict, archive_path, *, verify_members
 
                 high = read_source(asset)
                 high_info = checked_dds(high)
-                eff_scale = effective_upscale_factor(high_info["width"], high_info["height"], scale)
+                eff_scale = map_upscale_factor(entry, high_info["width"], high_info["height"], scale)
                 dimensions = (high_info["width"] * eff_scale, high_info["height"] * eff_scale)
                 extra_mips = eff_scale.bit_length() - 1
                 fourcc = high_info["fourcc"]
@@ -277,6 +385,11 @@ def validate_map_build(game_dir, map_spec: dict, archive_path, *, verify_members
                     low_entry = low["entry"]
                     low_data = read_source(low)
                     current[low_entry] = sha256(low_data).hexdigest()
+                companion_data = []
+                for companion in asset.get("companions") or ():
+                    data = read_source(companion)
+                    current[companion["entry"]] = sha256(data).hexdigest()
+                    companion_data.append((companion["entry"], data))
                 if current != saved:
                     problems.append(f"{entry}: source content or layout changed")
                     continue
@@ -287,15 +400,19 @@ def validate_map_build(game_dir, map_spec: dict, archive_path, *, verify_members
                 members.update(outputs)
                 if not verify_members:
                     continue
+                for companion_entry, data in companion_data:
+                    comp_info = checked_dds(data)
+                    _validate_map_dds(archive, companion_entry, dimensions, comp_info["mips"] + extra_mips,
+                                      comp_info["fourcc"], data[128:])
                 if low is None:
                     total_mips = high_info["mips"] + extra_mips
-                    skip_stock = max(0, min(4, total_mips) - extra_mips) if marked else 0
+                    skip_stock = 0  # badges cover only added levels; stock tail is intact
                     expected_tail = high[128:][_stock_mip_skip_bytes(high_info["width"], high_info["height"], fourcc, skip_stock):]
                     _validate_map_dds(archive, entry, dimensions, total_mips, fourcc, expected_tail)
                 else:
                     low_info = checked_dds(low_data)
                     total_mips = 1 + low_info["mips"] + extra_mips
-                    skip_stock = max(0, min(4, total_mips) - extra_mips) if marked else 0
+                    skip_stock = 0  # badges cover only added levels; stock tail is intact
                     expected_tail = (high[128:] + low_data[128:])[_stock_mip_skip_bytes(high_info["width"], high_info["height"], fourcc, skip_stock):]
                     _validate_map_dds(archive, entry, dimensions, 1, fourcc, b"")
                     _validate_map_dds(
@@ -337,7 +454,7 @@ def build_map_selection(
         blocker = map_albedo_blocker(asset, map_id)
         if blocker:
             raise ValueError(f"{asset['entry']}: {blocker}")
-        scaled_dimensions(asset["width"], asset["height"], scale)
+        map_scaled_dimensions(asset["entry"], asset["width"], asset["height"], scale)
     output = Path(output_path)
     output.parent.mkdir(parents=True, exist_ok=True)
     workers = cpu_workers if cpu_workers > 0 else hw_compute.detect_cpu_topology()["recommended_workers"]
@@ -363,7 +480,7 @@ def build_map_selection(
                 hw_compute.pin_current_thread_ecores(e_cores_only)
                 _check_cancel(cancel_event)
                 package, entry = asset["package"], asset["entry"]
-                eff_scale = effective_upscale_factor(asset["width"], asset["height"], scale)
+                eff_scale = map_upscale_factor(entry, asset["width"], asset["height"], scale)
                 extra_mips = eff_scale.bit_length() - 1
                 source_hashes = {}
                 with pkg_lock:
@@ -409,6 +526,23 @@ def build_map_selection(
                             + upscaled[128:] + original[128:][skip_bytes:])
                     checked_dds(data)
                     output_items.append((f"res/{entry}", data))
+                for companion in asset.get("companions") or ():
+                    comp_entry = companion["entry"]
+                    with pkg_lock:
+                        get_archive(companion["package"])
+                    comp_source, comp_info, comp_top, comp_result = upscaled_companion(
+                        archives, companion["package"], comp_entry, companion["kind"], game_dir, work_dir,
+                        f"{map_spec['key']}_{index}_{companion['kind']}", compute_mode, scale,
+                        e_cores_only=e_cores_only, cancel_event=cancel_event, pkg_lock=pkg_lock,
+                    )
+                    if (comp_info["width"], comp_info["height"], comp_info["mips"], comp_info["fourcc"]) != (
+                            info["width"], info["height"], info["mips"], info["fourcc"]):
+                        raise ValueError(f"Decal companion {comp_entry} no longer matches {entry}")
+                    source_hashes[comp_entry] = sha256(comp_source).hexdigest()
+                    comp_data = (build_dds_header(width, height, comp_info["mips"] + extra_mips, comp_info["fourcc"])
+                                 + comp_top[128:] + comp_source[128:])
+                    checked_dds(comp_data)
+                    output_items.append((f"res/{comp_entry}", comp_data))
                 if progress_cb:
                     with progress_lock:
                         completed += 1

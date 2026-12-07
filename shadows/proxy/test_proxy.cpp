@@ -146,10 +146,12 @@ int main(int argc, char** argv) {
     bool hasExpectAsmD32 = false;
     UINT expectMaxLatency = 0;
     bool checkLatencyDisabled = false;
+    UINT expectLatencyOnly = 0;
     wchar_t stage7PathBuf[MAX_PATH]{};
     const wchar_t* stage7Path = nullptr;
 
     bool checkAtlasFallback = false;
+    bool expectAffinityUnchanged = false;
     for (int i = 1; i < argc; ++i) {
         if (std::strcmp(argv[i], "--expected-scale") == 0 && i + 1 < argc) {
             expectedScale = static_cast<UINT>(std::strtoul(argv[++i], nullptr, 10));
@@ -166,8 +168,12 @@ int main(int argc, char** argv) {
             if (expectMaxLatency == 0) {
                 checkLatencyDisabled = true;
             }
+        } else if (std::strcmp(argv[i], "--expect-latency-only") == 0 && i + 1 < argc) {
+            expectLatencyOnly = static_cast<UINT>(std::strtoul(argv[++i], nullptr, 10));
         } else if (std::strcmp(argv[i], "--check-atlas-fallback") == 0) {
             checkAtlasFallback = true;
+        } else if (std::strcmp(argv[i], "--expect-affinity-unchanged") == 0) {
+            expectAffinityUnchanged = true;
         } else if (std::strcmp(argv[i], "--stage7-dxbc") == 0 && i + 1 < argc) {
             int n = MultiByteToWideChar(CP_UTF8, 0, argv[++i], -1, stage7PathBuf, MAX_PATH);
             CHECK(n > 0, "Invalid --stage7-dxbc path");
@@ -186,6 +192,13 @@ int main(int argc, char** argv) {
     CHECK(expectAsmD32 <= 1, "expectAsmD32 must be 0 or 1");
 
     SetEnvironmentVariableW(L"EU_SHADOW_PROXY_TEST", L"1");
+
+    DWORD_PTR originalProcessMask = 0;
+    DWORD_PTR systemMask = 0;
+    if (expectAffinityUnchanged) {
+        CHECK(GetProcessAffinityMask(GetCurrentProcess(), &originalProcessMask, &systemMask),
+              "could not read original test process affinity");
+    }
 
     wchar_t exePath[MAX_PATH]{};
     DWORD exeLen = GetModuleFileNameW(nullptr, exePath, MAX_PATH);
@@ -295,6 +308,9 @@ int main(int argc, char** argv) {
             CHECK_HR(dxgiDev1->GetMaximumFrameLatency(&gotLat), "GetMaximumFrameLatency after override failed");
             CHECK(gotLat == expectMaxLatency, "SetMaximumFrameLatency(3) was not clamped to expectMaxLatency");
         } else {
+            if (expectLatencyOnly > 0) {
+                CHECK(gotLat == expectLatencyOnly, "Enabled=0 did not apply MaxFrameLatency (latency-only path)");
+            }
             CHECK_HR(dxgiDev1->SetMaximumFrameLatency(3), "SetMaximumFrameLatency(3) in disabled mode failed");
             gotLat = 0;
             CHECK_HR(dxgiDev1->GetMaximumFrameLatency(&gotLat), "GetMaximumFrameLatency in disabled mode failed");
@@ -1189,6 +1205,13 @@ int main(int argc, char** argv) {
     UnregisterClassW(wc.lpszClassName, wc.hInstance);
     FreeLibrary(compilerMod);
     FreeLibrary(d3d11Mod);
+
+    if (expectAffinityUnchanged) {
+        DWORD_PTR finalProcessMask = 0;
+        CHECK(GetProcessAffinityMask(GetCurrentProcess(), &finalProcessMask, &systemMask),
+              "could not read final test process affinity");
+        CHECK(originalProcessMask == finalProcessMask, "passthrough changed test process affinity");
+    }
 
     std::printf(
         "[PASS] scale=%u treeScale=%u d32=%u (immDepth=%.6f, defDepth=%.6f, nonShadow=%.6f, d16Or32Depth=%.6f)\n",

@@ -14,15 +14,19 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import io
 import math
+import re
 import json
 import shutil
 import argparse
+import hashlib
 import tempfile
 import threading
+import time
 from collections import deque
+from functools import lru_cache
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
-from typing import Callable, Dict, List, Optional, Tuple, Any
+from typing import Callable, Collection, Dict, List, Optional, Tuple, Any
 
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
@@ -53,6 +57,7 @@ from wot_common import (
     bw_path_matches,
     calc_dxt_mip_size,
     build_dds_header,
+    parse_dds_header,
     decode_packed_xml,
     encode_packed_xml,
     write_wotmod_stored,
@@ -533,7 +538,7 @@ def _has_realesrgan_model(esr_path: str, model_name: str) -> bool:
 
 def _has_ai_model(esr_path: str, model_name: str, use_npu: bool = True) -> bool:
     """Returns True if model_name is available via OpenVINO or NCNN."""
-    if use_npu and ov_upscaler is not None:
+    if ov_upscaler is not None:
         try:
             if ov_upscaler.has_openvino_model(model_name):
                 return True
@@ -562,7 +567,7 @@ def _run_realesrgan_rgb(
         actual_work_dir = work_dir
 
     in_arr = np.asarray(rgb_im.convert("RGB"))
-    in_is_nonflat = bool(in_arr.min() != in_arr.max())
+    in_is_nonflat = bool(np.any(in_arr != in_arr[0, 0]))
     in_png = os.path.join(actual_work_dir, f"{tag}_in.png")
     out_png = os.path.join(actual_work_dir, f"{tag}_out.png")
     rgb_im.save(in_png, format="PNG", compress_level=1)
@@ -656,13 +661,23 @@ def _run_realesrgan_rgb_tileable(
     return up_padded.crop((crop_px, crop_px, up_padded.width - crop_px, up_padded.height - crop_px))
 
 
-def _has_openvino_intel_gpu() -> bool:
+def _has_openvino_gpu() -> bool:
+    """True when OpenVINO drives a GPU (Intel iGPU/Arc or AMD dGPU), so NCNN is not needed for it."""
     if ov_upscaler is None:
         return False
     try:
         return any(d.startswith("GPU") for d in ov_upscaler.discover_accelerators(include_cpu=False))
     except Exception:
         return False
+
+
+def effective_texture_compute_mode(compute_mode: str, use_npu: bool) -> str:
+    mode = "+".join(part.strip().lower() for part in (compute_mode or "auto").split("+") if part.strip()) or "auto"
+    if use_npu:
+        return mode
+    if mode == "auto":
+        return "auto-no-npu"
+    return "+".join(part for part in mode.split("+") if part != "npu") or "gpu"
 
 
 def _should_use_openvino(model: str, esr_path: str, use_npu: bool, compute_mode: str) -> bool:
@@ -674,7 +689,7 @@ def _should_use_openvino(model: str, esr_path: str, use_npu: bool, compute_mode:
         return False
     if mode in ("cpu", "npu", "npu+cpu", "cpu+npu"):
         return True
-    if mode == "gpu" and not _has_openvino_intel_gpu():
+    if mode in ("gpu", "auto-no-npu") and not _has_openvino_gpu():
         if esr_path and os.path.isfile(esr_path) and _has_realesrgan_model(esr_path, model):
             return False
     if ov_upscaler.has_hardware_accelerator():
@@ -723,6 +738,10 @@ def _run_ncnn_locked(
     )
 
 
+# Per-tile context for OpenVINO tiles. 16 px is below the receptive field of SPAN/Compact
+# models and can leave faint grid seams every tile step; 24 px costs ~16% more tiles.
+OV_TILE_PAD = 24
+
 _OV_INFLIGHT_LOCK = threading.Lock()
 _OV_INFLIGHT = 0
 
@@ -746,12 +765,15 @@ def _upscale_rgb(
     """Routes RGB AI upscaling across Intel NPU (OpenVINO) and dGPU (Vulkan NCNN) in parallel."""
     global _OV_INFLIGHT
     _check_cancel(cancel_event)
-    mode = (compute_mode or "auto").strip().lower()
+    compute_mode = effective_texture_compute_mode(compute_mode, use_npu)
+    mode = compute_mode
     use_ov = _should_use_openvino(model, esr_path, use_npu, compute_mode)
     has_ncnn = bool(esr_path and os.path.isfile(esr_path) and _has_realesrgan_model(esr_path, model))
+    if not use_ov and mode in ("cpu", "npu", "npu+cpu", "cpu+npu"):
+        raise RuntimeError(f"Model {model} is unavailable for compute mode {mode}")
 
-    # Dual-accelerator fan-out: when OpenVINO NPU is already busy with another texture,
-    # opportunistically offload a concurrent texture to the dGPU (e.g. RX 9070 XT) via Vulkan NCNN.
+    # Dual-accelerator fan-out: when OpenVINO NPU is already busy with another texture and has no GPU
+    # of its own, opportunistically offload a concurrent texture to the dGPU via Vulkan NCNN.
     with _OV_INFLIGHT_LOCK:
         ov_busy = _OV_INFLIGHT > 0
     if (
@@ -759,7 +781,7 @@ def _upscale_rgb(
         and ov_busy
         and has_ncnn
         and mode in ("auto", "gpu+npu", "npu+gpu", "gpu+npu+cpu", "cpu+gpu+npu")
-        and not _has_openvino_intel_gpu()
+        and not _has_openvino_gpu()
         and _NCNN_LOCK.acquire(blocking=False)
     ):
         try:
@@ -787,7 +809,7 @@ def _upscale_rgb(
                 model_name=model,
                 compute_mode=compute_mode,
                 tile_size=tile_size,
-                pad=pad_px,
+                pad=max(pad_px, OV_TILE_PAD),
                 wrap=wrap,
                 e_cores_only=e_cores_only,
                 cancel_event=cancel_event,
@@ -857,9 +879,9 @@ def _extract_pkg_dds_as_rgba(
     with open(temp_dds, "wb") as f:
         f.write(raw_dds)
 
-    cmd = [texconv_path, "-ft", "png", "-y", "-o", work_dir, temp_dds]
+    cmd = [texconv_path, "-ft", "tga", "-y", "-o", work_dir, temp_dds]
     run_subprocess_ecore(cmd, e_cores_only=e_cores_only, check=True)
-    temp_png = os.path.join(work_dir, f"{base_name}_vanilla.png")
+    temp_png = os.path.join(work_dir, f"{base_name}_vanilla.tga")
     with Image.open(temp_png) as f:
         src_im = f.convert("RGBA")
     for p in (temp_dds, temp_png):
@@ -876,6 +898,7 @@ def _find_custom_override(
     texconv_path: str,
     work_dir: str,
     e_cores_only: bool = True,
+    identity: Optional[str] = None,
 ) -> Optional[Tuple[str, Image.Image]]:
     """Checks src_textures/ for a user-supplied custom override texture."""
     if not src_textures_dir or not os.path.isdir(src_textures_dir):
@@ -889,15 +912,15 @@ def _find_custom_override(
         f"{base_name}_hd.dds",
     ]
     for fname in candidates:
-        path = os.path.join(src_textures_dir, fname)
+        path = os.path.join(src_textures_dir, *(identity.split("/") if identity else []), fname)
         if not os.path.isfile(path):
             continue
         ext = Path(fname).suffix.lower()
         if ext == ".dds":
             with tempfile.TemporaryDirectory(dir=work_dir) as tmp_sub:
-                cmd = [texconv_path, "-ft", "png", "-y", "-o", tmp_sub, path]
+                cmd = [texconv_path, "-ft", "tga", "-y", "-o", tmp_sub, path]
                 res = run_subprocess_ecore(cmd, e_cores_only=e_cores_only, text=True)
-                out_png = os.path.join(tmp_sub, f"{Path(fname).stem}.png")
+                out_png = os.path.join(tmp_sub, f"{Path(fname).stem}.tga")
                 if res.returncode != 0 or not os.path.isfile(out_png):
                     raise RuntimeError(f"texconv decode failed on custom override {path}: {res.stderr}\n{res.stdout}")
                 with Image.open(out_png) as opened:
@@ -920,16 +943,28 @@ def _texconv_encode(
     e_cores_only: bool = True,
     include_header: bool = False,
     gpu_id: int = 0,
+    uniform: bool = False,
 ) -> bytes:
-    """Encode a PIL image to DDS, returning the payload by default."""
-    in_png = os.path.join(work_dir, f"{tag}_tc_in.png")
+    """Encode a PIL image to DDS, returning the payload by default.
+
+    ``uniform`` disables texconv's perceptual (luminance) channel weighting for BC1-3; use it
+    for data textures (packed normals, camo masks) whose channels are not colour.
+    """
+    # Uncompressed TGA feeds texconv byte-identical pixels ~10x faster than writing a PNG.
+    if im.mode in ("RGB", "RGBA"):
+        in_png = os.path.join(work_dir, f"{tag}_tc_in.tga")
+        im.save(in_png, format="TGA")
+    else:
+        in_png = os.path.join(work_dir, f"{tag}_tc_in.png")
+        im.save(in_png, format="PNG", compress_level=1)
     out_dds = os.path.join(work_dir, f"{tag}_tc_in.dds")
-    im.save(in_png, format="PNG", compress_level=1)
     cmd = [texconv_path, "-f", fourcc, "-m", mips_arg, "-sepalpha"]
     if fourcc.upper().startswith(("BC7", "BC6H")):
         cmd.extend(["-gpu", str(gpu_id)])
     if wrap:
         cmd.append("-wrap")
+    if uniform:
+        cmd.extend(["-bc", "u"])
     cmd.extend(["-y", "-o", work_dir, in_png])
     res = run_subprocess_ecore(cmd, e_cores_only=e_cores_only, text=True)
     if res.returncode != 0 or not os.path.isfile(out_dds):
@@ -942,6 +977,189 @@ def _texconv_encode(
     except OSError:
         pass
     return data if include_header else data[128:]
+
+
+@lru_cache(maxsize=2048)
+def _tank_source_digest(pkg_path: str, stamp: tuple, member: str, crc: int, size: int):
+    import zipfile
+    with zipfile.ZipFile(pkg_path) as archive:
+        return hashlib.sha256(archive.read(member)).hexdigest()
+
+
+def _model_artifact_identity(models, esr_path: str = DEFAULT_REALESRGAN) -> str:
+    """Fingerprint model availability and file metadata without reading model weights."""
+    ncnn_dir = os.path.join(os.path.dirname(esr_path), "models") if esr_path else ""
+    ov_dir = ov_upscaler.OV_MODELS_DIR if ov_upscaler is not None else ""
+    records = []
+    for model in sorted(set(models)):
+        for backend, directory, extensions in (("ncnn", ncnn_dir, (".param", ".bin")),
+                                               ("openvino", ov_dir, (".xml", ".bin"))):
+            for ext in extensions:
+                path = os.path.join(directory, model + ext) if directory else ""
+                try:
+                    stat = os.stat(path)
+                    stamp = (stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns)
+                except OSError:
+                    stamp = None
+                records.append((model, backend, ext, stamp))
+    return hashlib.sha256(json.dumps(records, separators=(",", ":")).encode()).hexdigest()[:16]
+
+
+def _legacy_tank_model_identity(model: str, esr_path: str = DEFAULT_REALESRGAN) -> str:
+    """Pre-content-hash cache identity (stat of the model plus four unrelated models). Migration only."""
+    if model == "lanczos":
+        return "lanczos"
+    dependencies = (model, "realesrgan-x4plus", "realesr-animevideov3", "realesr-animevideov3-x2", "4xLSDIRCompactC3")
+    return f"{model}~{_model_artifact_identity(dependencies, esr_path)}"
+
+
+@lru_cache(maxsize=256)
+def _model_file_sha256(path: str, size: int, mtime_ns: int) -> str:
+    digest = hashlib.sha256()
+    with open(path, "rb") as handle:
+        for chunk in iter(lambda: handle.read(1 << 20), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _tank_model_identity(model: str, esr_path: str = DEFAULT_REALESRGAN) -> str:
+    """Identity of only the selected model, by content hash of whichever backend files exist."""
+    if model == "lanczos":
+        return "lanczos"
+    ncnn_dir = os.path.join(os.path.dirname(esr_path), "models") if esr_path else ""
+    ov_dir = ov_upscaler.OV_MODELS_DIR if ov_upscaler is not None else ""
+    records = []
+    for backend, directory, extensions in (("ncnn", ncnn_dir, (".param", ".bin")),
+                                           ("openvino", ov_dir, (".xml", ".bin"))):
+        for ext in extensions:
+            if not directory:
+                continue
+            path = os.path.join(directory, model + ext)
+            try:
+                stat = os.stat(path)
+                records.append((backend, ext, _model_file_sha256(path, stat.st_size, stat.st_mtime_ns)))
+            except OSError:
+                continue
+    return f"{model}~{hashlib.sha256(json.dumps(records, separators=(',', ':')).encode()).hexdigest()[:16]}"
+
+
+def tank_cache_path(game_dir: str, nation: str, vehicle_dir: str, rel_base_no_ext: str,
+                    pkg_name: str, model: str, target_w: int, target_h: int,
+                    cache_dir: str = DEFAULT_CACHE_DIR, *, esr_path: str = DEFAULT_REALESRGAN,
+                    legacy: bool = False) -> str:
+    import zipfile
+    pkg_path = os.path.abspath(os.path.join(game_dir, "res", "packages", pkg_name))
+    st = os.stat(pkg_path)
+    names = (f"vehicles/{nation}/{vehicle_dir}/{rel_base_no_ext}_hd.dds",
+             f"vehicles/{nation}/{vehicle_dir}/{rel_base_no_ext}.dds")
+    with zipfile.ZipFile(pkg_path) as archive:
+        info = next((archive.getinfo(name) for name in names if name in archive.NameToInfo), None)
+        if info is None:
+            raise FileNotFoundError(f"None of {names} found in {pkg_path}")
+        member, crc, size = info.filename, info.CRC, info.file_size
+    digest = _tank_source_digest(pkg_path, (st.st_size, st.st_mtime_ns, st.st_ctime_ns), member, crc, size)
+    identity = hashlib.sha256(member.casefold().encode("utf-8")).hexdigest()[:16]
+    model_id = (_legacy_tank_model_identity if legacy else _tank_model_identity)(model, esr_path)
+    return os.path.join(cache_dir, f"{identity}_{digest[:20]}_{model_id}_{target_w}x{target_h}.png")
+
+
+def migrate_legacy_tank_cache(path: str, *legacy_args, **legacy_kwargs) -> bool:
+    """If `path` is missing but its legacy-keyed twin exists, rename it into place (no re-upscaling)."""
+    if os.path.isfile(path):
+        return True
+    try:
+        legacy_path = tank_cache_path(*legacy_args, **legacy_kwargs, legacy=True)
+        if legacy_path == path or not os.path.isfile(legacy_path):
+            return False
+        os.replace(legacy_path, path)
+    except OSError:
+        return os.path.isfile(path)
+    print(f"    [CACHE MIGRATE] {os.path.basename(legacy_path)} -> {os.path.basename(path)}")
+    return True
+
+
+def find_tank_cache_path(game_dir: str, nation: str, vehicle_dir: str, rel_base_no_ext: str,
+                         pkg_name: str, model: str, target_w: int, target_h: int,
+                         *, cached_names: Collection[str], cache_dir: str = DEFAULT_CACHE_DIR,
+                         esr_path: str = DEFAULT_REALESRGAN) -> Optional[str]:
+    prefix = f"vehicles/{nation}/{vehicle_dir}/{rel_base_no_ext}"
+    suffixes = tuple(f"_{identity}_{target_w}x{target_h}.png"
+                     for identity in {_tank_model_identity(model, esr_path), _legacy_tank_model_identity(model, esr_path)})
+    identities = {hashlib.sha256((prefix + ext).casefold().encode("utf-8")).hexdigest()[:16]
+                  for ext in ("_hd.dds", ".dds")}
+    if not any(name[:16] in identities and name.endswith(suffixes) for name in cached_names):
+        return None
+    args = (game_dir, nation, vehicle_dir, rel_base_no_ext, pkg_name, model, target_w, target_h, cache_dir)
+    for legacy in (False, True):
+        path = tank_cache_path(*args, esr_path=esr_path, legacy=legacy)
+        if os.path.isfile(path):
+            return path
+    return None
+
+
+@lru_cache(maxsize=16)
+def _tank_package_index(pkg_path: str, stamp: tuple) -> Dict[str, tuple[int, int]]:
+    import zipfile
+    with zipfile.ZipFile(pkg_path) as archive:
+        return {info.filename: (info.CRC, info.file_size) for info in archive.infolist()}
+
+
+def tank_recipe_digest(game_dir: str, spec: Dict[str, Any], am_model: str, anm_model: str,
+                       src_textures_dir: Optional[str] = DEFAULT_SRC_TEXTURES_DIR, *,
+                       esr_path: str = DEFAULT_REALESRGAN) -> str:
+    import zipfile
+    nation, vehicle = spec["nation"], spec["vehicle_dir"]
+    sources = []
+    archives = {}
+    override_root = Path(src_textures_dir) if src_textures_dir and Path(src_textures_dir).is_dir() else None
+    override_dirs = {}
+    for item in spec["textures"]:
+        rel, package = item[:2]
+        names = [f"vehicles/{nation}/{vehicle}/{rel}_hd.dds", f"vehicles/{nation}/{vehicle}/{rel}.dds"]
+        if package not in archives:
+            pkg_path = os.path.abspath(os.path.join(game_dir, "res", "packages", package))
+            st = os.stat(pkg_path)
+            stamp = (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
+            # Very recent writes can share Windows timestamp granularity; inspect them freshly.
+            if time.time_ns() - st.st_mtime_ns < 2_000_000_000:
+                with zipfile.ZipFile(pkg_path) as archive:
+                    archives[package] = {info.filename: (info.CRC, info.file_size) for info in archive.infolist()}
+            else:
+                archives[package] = _tank_package_index(pkg_path, stamp)
+        index = archives[package]
+        name = next((name for name in names if name in index), None)
+        if name is None:
+            raise FileNotFoundError(f"No source member for {rel} in {package}")
+        source = (name.casefold(), *index[name])
+        base = Path(rel).name
+        identity = "/".join((nation, vehicle, *rel.replace("\\", "/").split("/")[:-1]))
+        override = None
+        if override_root is not None:
+            directory = override_root.joinpath(*identity.split("/"))
+            if directory not in override_dirs:
+                override_dirs[directory] = directory.is_dir()
+            if override_dirs[directory]:
+                for ext in (".png", ".tga", ".dds", "_hd.png", "_hd.tga", "_hd.dds"):
+                    path = directory / (base + ext)
+                    if path.is_file():
+                        override = (ext, hashlib.sha256(path.read_bytes()).hexdigest())
+                        break
+        sources.append((list(item), source, override))
+    models = (am_model, anm_model, "realesrgan-x4plus", "realesr-animevideov3", "realesr-animevideov3-x2", "4xLSDIRCompactC3")
+    payload = {"version": 7, "nation": nation, "vehicle": vehicle, "am": am_model,
+               "anm": anm_model, "model_artifacts": [_tank_model_identity(m, esr_path) for m in models], "sources": sources}
+    return hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
+def _save_cache_png(image: Image.Image, path: str) -> None:
+    fd, staged = tempfile.mkstemp(prefix=".texture-cache-", suffix=".png", dir=os.path.dirname(path))
+    os.close(fd)
+    try:
+        image.save(staged, format="PNG", compress_level=1)
+        os.replace(staged, path)
+    finally:
+        if os.path.exists(staged):
+            os.unlink(staged)
 
 
 def get_source_rgba(
@@ -975,11 +1193,12 @@ def get_source_rgba(
 ) -> Image.Image:
     """
     Retrieves or generates target RGBA image for texture.
-    Checks src_textures/ custom override -> model-keyed cache -> legacy cache (default models) -> upscales from vanilla .pkg.
+    Checks qualified custom override and source-aware cache before upscaling vanilla textures.
     """
     base_name = Path(rel_base_no_ext).name
     tag = work_tag or base_name
-    override = _find_custom_override(src_textures_dir, base_name, texconv_path, work_dir, e_cores_only=e_cores_only)
+    override_dir = "/".join((nation, vehicle_dir, *rel_base_no_ext.replace("\\", "/").split("/")[:-1]))
+    override = _find_custom_override(src_textures_dir, base_name, texconv_path, work_dir, e_cores_only=e_cores_only, identity=override_dir)
     if override is not None:
         override_path, im = override
         if im.size != (target_w, target_h):
@@ -989,27 +1208,19 @@ def get_source_rgba(
         print(f"    [CUSTOM OVERRIDE] Using {os.path.basename(override_path)} ({target_w}x{target_h})")
         return im
 
-    if not use_ai:
-        model_token = "lanczos"
-        allow_legacy_fallback = False
-    elif tex_type == "ANM":
-        model_token = anm_model
-        allow_legacy_fallback = (anm_model == "4x-Normal-RG0-DXT5nm")
-    else:
-        model_token = am_model
-        allow_legacy_fallback = (am_model == "ultrasharp-4x")
-
-    cached_png = os.path.join(cache_dir, f"{base_name}_{model_token}_{target_w}x{target_h}.png")
-    legacy_cached_png = os.path.join(cache_dir, f"{base_name}_{target_w}x{target_h}.png")
-
-    # 1. Direct Cache Hit (new model-keyed name, then legacy fallback for default model)
-    if not rebuild_cache and os.path.isfile(cached_png):
+    requested_model = anm_model if tex_type == "ANM" else am_model
+    has_ncnn = bool(esr_path and os.path.isfile(esr_path))
+    has_ov = bool(ov_upscaler is not None and ov_upscaler.has_openvino_model(requested_model))
+    model_token = "lanczos" if not use_ai or (not has_ncnn and not has_ov) else requested_model
+    if model_token != "lanczos" and not _has_ai_model(esr_path, requested_model, use_npu=use_npu):
+        model_token = "fallback-anm" if tex_type == "ANM" else "realesrgan-x4plus"
+    cached_png = tank_cache_path(game_dir, nation, vehicle_dir, rel_base_no_ext, pkg_name,
+                                 model_token, target_w, target_h, cache_dir, esr_path=esr_path)
+    if not rebuild_cache and migrate_legacy_tank_cache(
+            cached_png, game_dir, nation, vehicle_dir, rel_base_no_ext, pkg_name,
+            model_token, target_w, target_h, cache_dir, esr_path=esr_path):
         print(f"    [CACHE HIT] Loaded {os.path.basename(cached_png)}")
         with Image.open(cached_png) as f:
-            return f.convert("RGBA")
-    if not rebuild_cache and allow_legacy_fallback and os.path.isfile(legacy_cached_png):
-        print(f"    [CACHE HIT LEGACY] Loaded {os.path.basename(legacy_cached_png)}")
-        with Image.open(legacy_cached_png) as f:
             return f.convert("RGBA")
 
     # 3. Extract vanilla source from .pkg
@@ -1029,17 +1240,13 @@ def get_source_rgba(
     )
 
     src_w, src_h = src_im.size
-    has_ncnn = bool(esr_path and os.path.isfile(esr_path))
-    has_ov = bool(use_npu and ov_upscaler is not None)
-
     # 4. Upscaling (Fallback or AI)
     if not use_ai or (not has_ncnn and not has_ov):
         print(f"    [LANCZOS] Upscaling {base_name} ({src_w}x{src_h} -> {target_w}x{target_h})...")
         out = _resize_rgba_unpremultiplied(src_im, (target_w, target_h))
         if tex_type == "ANM":
             out = _normalize_dxt5nm(out)
-        lanczos_png = os.path.join(cache_dir, f"{base_name}_lanczos_{target_w}x{target_h}.png")
-        out.save(lanczos_png, format="PNG", compress_level=1)
+        _save_cache_png(out, cached_png)
         return out
 
     scale_factor = max(target_w // src_w, target_h // src_h)
@@ -1060,58 +1267,23 @@ def get_source_rgba(
             selected_anm_model = "realesr-animevideov3-x2" if scale_factor == 2 else "realesr-animevideov3"
             s_arg = str(scale_factor if scale_factor in (2, 4) else 4)
 
-        if _should_use_openvino(selected_anm_model, esr_path, use_npu, compute_mode):
-            _check_cancel(cancel_event)
-            try:
-                up_rgb = ov_upscaler.upscale_rgb_openvino(
-                    packed_im,
-                    model_name=selected_anm_model,
-                    compute_mode=compute_mode,
-                    tile_size=256,
-                    pad=16,
-                    e_cores_only=e_cores_only,
-                    cancel_event=cancel_event,
-                )
-            except InterruptedError as exc:
-                raise BuildCancelled(str(exc)) from exc
-        else:
-            try:
-                up_rgb = _upscale_rgb(
-                    packed_im,
-                    esr_path,
-                    selected_anm_model,
-                    s_arg,
-                    256,
-                    work_dir,
-                    f"{tag}_anm",
-                    gpu_id=gpu_id,
-                    e_cores_only=e_cores_only,
-                    use_npu=use_npu,
-                    compute_mode=compute_mode,
-                    cancel_event=cancel_event,
-                )
-            except RuntimeError as exc:
-                if "flat degenerate output" in str(exc) and gpu_id != -1:
-                    print(f"      [WARN] Flat NCNN output on {base_name}; retrying with gpu_id=-1 (CPU E-cores)...")
-                    up_rgb = _upscale_rgb(
-                        packed_im,
-                        esr_path,
-                        selected_anm_model,
-                        s_arg,
-                        256,
-                        work_dir,
-                        f"{tag}_anm_cpu",
-                        gpu_id=-1,
-                        e_cores_only=e_cores_only,
-                        use_npu=False,
-                        compute_mode=compute_mode,
-                        cancel_event=cancel_event,
-                    )
-                else:
-                    raise
+        try:
+            up_rgb = _upscale_rgb(
+                packed_im, esr_path, selected_anm_model, s_arg, 256, work_dir, f"{tag}_anm",
+                gpu_id=gpu_id, e_cores_only=e_cores_only, use_npu=use_npu,
+                compute_mode=compute_mode, cancel_event=cancel_event,
+            )
+        except RuntimeError as exc:
+            if "flat degenerate output" not in str(exc) or gpu_id == -1:
+                raise
+            up_rgb = _upscale_rgb(
+                packed_im, esr_path, selected_anm_model, s_arg, 256, work_dir, f"{tag}_anm_cpu",
+                gpu_id=-1, e_cores_only=e_cores_only, use_npu=False,
+                compute_mode="gpu", cancel_event=cancel_event,
+            )
 
         up_arr = np.asarray(up_rgb)
-        if packed_rgb.min() != packed_rgb.max() and bool(np.all(up_arr == up_arr[0, 0])):
+        if np.any(packed_rgb != packed_rgb[0, 0]) and bool(np.all(up_arr == up_arr[0, 0])):
             raise RuntimeError(f"Refusing to cache flat degenerate ANM output for {base_name}")
         res_arr = np.zeros((up_arr.shape[0], up_arr.shape[1], 4), dtype=np.uint8)
         res_arr[:, :, 3] = up_arr[:, :, 0]  # X
@@ -1196,7 +1368,7 @@ def get_source_rgba(
             out_rgba = _resize_rgba_unpremultiplied(out_rgba, (target_w, target_h))
         im = out_rgba
 
-    im.save(cached_png, format="PNG", compress_level=1)
+    _save_cache_png(im, cached_png)
     return im
 
 
@@ -1210,7 +1382,6 @@ def camo_cache_model(tex_type: str, am_model: str, esr_path: str, use_npu: bool)
     if tex_type == "CAMO_MASK":
         return _camo_mask_model(esr_path, use_npu), True
     return am_model, am_model == "ultrasharp-4x"
-
 
 def get_camo_rgba(
     vfs_rel_dds: str,
@@ -1262,6 +1433,7 @@ def get_camo_rgba(
         print(f"    [CACHE HIT] Loaded {os.path.basename(cached_png)}")
         with Image.open(cached_png) as f:
             return f.convert("RGBA")
+
     if not rebuild_cache and allow_legacy_fallback and os.path.isfile(legacy_cached_png):
         print(f"    [CACHE HIT LEGACY] Loaded {os.path.basename(legacy_cached_png)}")
         with Image.open(legacy_cached_png) as f:
@@ -1279,14 +1451,17 @@ def get_camo_rgba(
         e_cores_only=e_cores_only,
     )
     src_w, src_h = src_im.size
-    has_ncnn = bool(esr_path and os.path.isfile(esr_path))
-    has_ov = bool(use_npu and ov_upscaler is not None)
+    # Same availability rule as tanks: the selected model must exist on OpenVINO or NCNN.
+    # CAMO_RGB falls back to realesrgan-x4plus below when the selected model is missing.
+    ai_available = use_ai and model_token != "lanczos" and (
+        _has_ai_model(esr_path, model_token, use_npu=use_npu)
+        or (tex_type != "CAMO_MASK" and _has_ai_model(esr_path, "realesrgan-x4plus", use_npu=use_npu))
+    )
 
-    if not use_ai or (not has_ncnn and not has_ov):
+    if not ai_available:
         print(f"    [LANCZOS] Upscaling camo {base_name} ({src_w}x{src_h} -> {target_w}x{target_h})...")
         im = _resize_rgba_unpremultiplied(src_im, (target_w, target_h))
-        lanczos_png = os.path.join(cache_dir, f"{cache_key}_lanczos_{target_w}x{target_h}.png")
-        im.save(lanczos_png, format="PNG", compress_level=1)
+        _save_cache_png(im, os.path.join(cache_dir, f"{cache_key}_lanczos_{target_w}x{target_h}.png"))
         return im
 
     print(f"    [AI UPSCALE CAMO] {base_name} ({src_w}x{src_h} -> {target_w}x{target_h}, type={tex_type})...")
@@ -1368,7 +1543,7 @@ def get_camo_rgba(
             out_rgba = _resize_rgba_unpremultiplied(out_rgba, (target_w, target_h))
         im = out_rgba
 
-    im.save(cached_png, format="PNG", compress_level=1)
+    _save_cache_png(im, cached_png)
     return im
 
 # ==============================================================================
@@ -1383,6 +1558,61 @@ def _resolve_worker_count(cpu_workers: int, e_cores_only: bool, item_count: int)
     topo = detect_cpu_topology()
     workers = topo["recommended_workers"] if e_cores_only else max(2, min(16, topo["total_cores"]))
     return max(1, min(workers, item_count))
+
+
+def plan_vanilla_sd_reuse(vanilla_sd: bytes, sd_w: int, sd_h: int, sd_mips: int,
+                          fourcc: str) -> Tuple[Optional[int], str]:
+    """Decide whether vanilla SD mips can be reused as the tail of our SD chain.
+
+    Returns (added_levels, reason). added_levels is the number of leading SD levels that
+    must be newly encoded; the remaining levels are the vanilla payload byte for byte.
+    None means fall back to full regeneration (reason says why).
+    """
+    try:
+        info = parse_dds_header(vanilla_sd[:128])
+    except ValueError as exc:
+        return None, f"bad vanilla SD header ({exc})"
+    if info["fourcc"] != fourcc:
+        return None, f"fourcc {info['fourcc']} != {fourcc}"
+    if info["expected_size"] != len(vanilla_sd):
+        return None, "vanilla SD size does not match its header"
+    for added in range(sd_mips):
+        if (max(1, sd_w >> added), max(1, sd_h >> added)) == (info["width"], info["height"]):
+            if sd_mips - added == info["mips"]:
+                return added, ""
+            break
+    return None, f"dims {info['width']}x{info['height']}x{info['mips']} do not line up with {sd_w}x{sd_h}x{sd_mips}"
+
+
+def _read_vanilla_sd(pkg_zips: Dict[str, Any], pkg_lock: Optional[threading.Lock], game_dir: str,
+                     pkg_name: str, nation: str, vehicle_dir: str, rel_base_no_ext: str) -> Optional[bytes]:
+    """Reads the stock SD (full mip chain) DDS; the SD lives in the sibling package without `_hd`."""
+    import zipfile
+    member = f"vehicles/{nation}/{vehicle_dir}/{rel_base_no_ext}.dds"
+    # SD lives in the non-HD sibling; split packages don't share part numbers
+    # (e.g. vehicles_level_09_hd-part2.pkg -> vehicles_level_09-part1/-part2.pkg).
+    level = re.sub(r"(_hd)?(-part\d+)?\.pkg$", "", pkg_name)
+    pkg_dir = os.path.join(game_dir, "res", "packages")
+    try:
+        siblings = sorted(
+            name for name in os.listdir(pkg_dir)
+            if re.fullmatch(re.escape(level) + r"(-part\d+)?\.pkg", name)
+        )
+    except OSError:
+        siblings = []
+    candidates = siblings + [pkg_name]
+    for name in candidates:
+        with (pkg_lock or threading.Lock()):
+            if name not in pkg_zips:
+                path = os.path.join(game_dir, "res", "packages", name)
+                if not os.path.isfile(path):
+                    continue
+                pkg_zips[name] = zipfile.ZipFile(path, "r")
+            try:
+                return pkg_zips[name].read(member)
+            except KeyError:
+                continue
+    return None
 
 
 def build_texture_wotmod(
@@ -1431,7 +1661,7 @@ def build_texture_wotmod(
     os.makedirs(cache_dir, exist_ok=True)
     os.makedirs(out_dir, exist_ok=True)
 
-    entries: Dict[str, bytes] = {}
+    recipe_digest = tank_recipe_digest(game_dir, spec, am_model, anm_model, src_textures_dir, esr_path=esr_path)
     pkg_zips: Dict[str, zipfile.ZipFile] = {}
     pkg_lock = threading.Lock()
     progress_lock = threading.Lock()
@@ -1480,31 +1710,54 @@ def build_texture_wotmod(
         total_mips = int(math.log2(max(target_w, target_h))) + 1
         mip_sizes = [calc_dxt_mip_size(max(1, target_w >> i), max(1, target_h >> i), fourcc) for i in range(total_mips)]
 
-        if mark_badges and tex_type == "AM" and total_mips >= 4:
-            im_m0 = stamp_mip_badges(im, base_name, 0)
-            m0_payload = _texconv_encode(im_m0, fourcc, "1", texconv_path, work_dir, f"{work_tag}_m0", e_cores_only=e_cores_only)
+        # Reuse stock SD mips (byte for byte) for every level at or below vanilla SD size.
+        sd_w = max(1, target_w // 2)
+        sd_h = max(1, target_h // 2)
+        vanilla_sd = _read_vanilla_sd(pkg_zips, pkg_lock, game_dir, pkg_name, nation, vehicle_dir, rel_base_no_ext)
+        added_sd, why = (None, "no vanilla SD found") if vanilla_sd is None else plan_vanilla_sd_reuse(
+            vanilla_sd, sd_w, sd_h, total_mips - 1, fourcc)
+        if added_sd is None:
+            print(f"    [SD REGEN] {base_name}: {why}; regenerating all SD mips")
+        else:
+            print(f"    [SD VANILLA] {base_name}: reusing {total_mips - 1 - added_sd} stock SD mips, encoding {added_sd} new")
 
-            im_m1 = stamp_mip_badges(_resize_rgba_unpremultiplied(im, (max(1, target_w // 2), max(1, target_h // 2))), base_name, 1)
-            m1_payload = _texconv_encode(im_m1, fourcc, "1", texconv_path, work_dir, f"{work_tag}_m1", e_cores_only=e_cores_only)
+        def _enc(image, mips, suffix):
+            return _texconv_encode(image, fourcc, mips, texconv_path, work_dir, f"{work_tag}_{suffix}",
+                                   e_cores_only=e_cores_only, uniform=tex_type == "ANM")
 
-            im_m2 = stamp_mip_badges(_resize_rgba_unpremultiplied(im, (max(1, target_w // 4), max(1, target_h // 4))), base_name, 2)
-            m2_payload = _texconv_encode(im_m2, fourcc, "1", texconv_path, work_dir, f"{work_tag}_m2", e_cores_only=e_cores_only)
+        def _badged_level(level):
+            lw, lh = max(1, target_w >> level), max(1, target_h >> level)
+            base = im if level == 0 else _resize_rgba_unpremultiplied(im, (lw, lh))
+            return stamp_mip_badges(base, base_name, level)
 
-            im_m3 = stamp_mip_badges(_resize_rgba_unpremultiplied(im, (max(1, target_w // 8), max(1, target_h // 8))), base_name, 3)
-            m3_tail = _texconv_encode(im_m3, fourcc, "0", texconv_path, work_dir, f"{work_tag}_m3", e_cores_only=e_cores_only)
-
+        if added_sd is not None and mark_badges and tex_type == "AM":
+            # Badges mark only the upscaled levels above vanilla (HD mip0 + added SD levels).
+            # A visible badge means high-res is loaded; no badge means vanilla-resolution detail.
+            levels = [_enc(_badged_level(i), "1", f"m{i}") for i in range(added_sd + 1)]
+            mip0_payload = levels[0]
+            sd_payload = b"".join(levels[1:]) + vanilla_sd[128:]
+        elif added_sd is not None:
+            full_payload = _texconv_encode(im, fourcc, "0", texconv_path, work_dir, work_tag,
+                                           e_cores_only=e_cores_only, uniform=tex_type == "ANM")
+            mip0_payload = full_payload[: mip_sizes[0]]
+            new_end = mip_sizes[0] + sum(mip_sizes[1:1 + added_sd])
+            sd_payload = full_payload[mip_sizes[0]:new_end] + vanilla_sd[128:]
+        elif mark_badges and tex_type == "AM" and total_mips >= 4:
+            m0_payload = _enc(_badged_level(0), "1", "m0")
+            m1_payload = _enc(_badged_level(1), "1", "m1")
+            m2_payload = _enc(_badged_level(2), "1", "m2")
+            m3_tail = _enc(_badged_level(3), "0", "m3")
             mip0_payload = m0_payload
             sd_payload = m1_payload + m2_payload + m3_tail
         else:
-            full_payload = _texconv_encode(im, fourcc, "0", texconv_path, work_dir, work_tag, e_cores_only=e_cores_only)
+            full_payload = _texconv_encode(im, fourcc, "0", texconv_path, work_dir, work_tag,
+                                           e_cores_only=e_cores_only, uniform=tex_type == "ANM")
             mip0_payload = full_payload[: mip_sizes[0]]
             sd_payload = full_payload[mip_sizes[0] :]
 
         hd_hdr = build_dds_header(target_w, target_h, 1, fourcc, pitch_or_linear=mip_sizes[0], is_hd=True)
         vfs_hd = f"res/vehicles/{nation}/{vehicle_dir}/{rel_base_no_ext}_hd.dds"
 
-        sd_w = max(1, target_w // 2)
-        sd_h = max(1, target_h // 2)
         sd_hdr = build_dds_header(sd_w, sd_h, total_mips - 1, fourcc, pitch_or_linear=mip_sizes[1], is_hd=False)
         vfs_sd = f"res/vehicles/{nation}/{vehicle_dir}/{rel_base_no_ext}.dds"
 
@@ -1522,48 +1775,65 @@ def build_texture_wotmod(
             )
         return idx, vfs_hd, hd_hdr + mip0_payload, vfs_sd, sd_hdr + sd_payload
 
-    ordered_results: List[Optional[Tuple[str, bytes, str, bytes]]] = [None] * len(textures)
+    def ordered_entries(work_dir):
+        with ThreadPoolExecutor(max_workers=workers) as executor:
+            items = iter(enumerate(textures, start=1))
+            pending = deque()
+            for _ in range(workers):
+                item = next(items, None)
+                if item is not None:
+                    pending.append(executor.submit(_process_one, *item, work_dir))
+            while pending:
+                _check_cancel(cancel_event)
+                _idx, hd_name, hd, sd_name, sd = pending.popleft().result()
+                _check_cancel(cancel_event)
+                yield hd_name, hd
+                yield sd_name, sd
+                item = next(items, None)
+                if item is not None:
+                    pending.append(executor.submit(_process_one, *item, work_dir))
+
+    fd, staged = tempfile.mkstemp(prefix=".tank-", suffix=".wotmod.tmp", dir=out_dir)
+    os.close(fd)
     try:
         with tempfile.TemporaryDirectory() as work_dir:
-            with ThreadPoolExecutor(max_workers=workers) as executor:
-                futures = {
-                    executor.submit(_process_one, idx, item, work_dir): idx - 1
-                    for idx, item in enumerate(textures, start=1)
-                }
-                for fut in as_completed(futures):
-                    pos = futures[fut]
-                    try:
-                        _idx, vfs_hd, hd_bytes, vfs_sd, sd_bytes = fut.result()
-                    except BuildCancelled:
-                        for pending in futures:
-                            pending.cancel()
-                        raise
-                    ordered_results[pos] = (vfs_hd, hd_bytes, vfs_sd, sd_bytes)
+            sz = write_wotmod_stored(
+                staged, ordered_entries(work_dir),
+                meta={
+                    "id": f"local.tank4k.{tank_key}",
+                    "version": "1.1.0",
+                    "name": f"4K Textures - {vehicle_dir}",
+                    "description": f"4K AI-upscaled HD/SD textures for {nation}/{vehicle_dir}.{' [MIP badges]' if mark_badges else ''} [recipe:{recipe_digest}]",
+                },
+            )
+        _check_cancel(cancel_event)
+        with zipfile.ZipFile(staged) as archive:
+            expected = {f"res/vehicles/{nation}/{vehicle_dir}/{item[0]}{suffix}.dds"
+                        for item in textures for suffix in ("", "_hd")}
+            if len(archive.infolist()) != len(expected) + 1 or set(archive.namelist()) != expected | {"meta.xml"} or any(
+                info.compress_type != zipfile.ZIP_STORED for info in archive.infolist()
+            ) or archive.testzip() is not None:
+                raise ValueError("Staged tank archive failed validation")
+            for item in textures:
+                rel, _package, _vw, _vh, width, height, fourcc, _kind = item
+                mips = int(math.log2(max(width, height))) + 1
+                for suffix, dims, levels in (("_hd", (width, height), 1),
+                                              ("", (max(1, width // 2), max(1, height // 2)), mips - 1)):
+                    name = f"res/vehicles/{nation}/{vehicle_dir}/{rel}{suffix}.dds"
+                    with archive.open(name) as stream:
+                        header = parse_dds_header(stream.read(128))
+                    if (header["width"], header["height"], header["mips"], header["fourcc"]) != (*dims, levels, fourcc) or archive.getinfo(name).file_size != header["expected_size"]:
+                        raise ValueError(f"Invalid staged tank texture: {name}")
+        _check_cancel(cancel_event)
+        os.replace(staged, out_path)
     finally:
         for zf in pkg_zips.values():
-            try:
-                zf.close()
-            except Exception:
-                pass
-
-    for res in ordered_results:
-        if res is not None:
-            vfs_hd, hd_bytes, vfs_sd, sd_bytes = res
-            entries[vfs_hd] = hd_bytes
-            entries[vfs_sd] = sd_bytes
-
-    sz = write_wotmod_stored(
-        out_path,
-        entries,
-        meta={
-            "id": f"local.tank4k.{tank_key}",
-            "version": "1.1.0",
-            "name": f"4K Textures - {vehicle_dir}",
-            "description": f"4K AI-upscaled HD/SD textures for {nation}/{vehicle_dir}.{' [MIP badges]' if mark_badges else ''}",
-        },
-    )
-    print(f"[OK] Wrote {out_path} ({sz} bytes, {len(entries)} DDS files, ZIP_STORED)")
+            zf.close()
+        if os.path.exists(staged):
+            os.unlink(staged)
+    print(f"[OK] Wrote {out_path} ({sz} bytes, {len(textures) * 2} DDS files, ZIP_STORED)")
     return out_path
+
 
 
 def build_camos_wotmod(
@@ -1652,26 +1922,31 @@ def build_camos_wotmod(
         if mark_badges and total_mips >= 4:
             im_m0 = stamp_camo_mip_badges(im, tex_type, 0)
             enc0 = _texconv_encode(im_m0, encoding, "1", texconv_path, work_dir, f"{work_tag}_m0",
-                                   wrap=True, e_cores_only=e_cores_only, include_header=True)
+                                   wrap=True, e_cores_only=e_cores_only, include_header=True,
+                                   uniform=tex_type == "CAMO_MASK")
             ext = enc0[128:148] if dx10 else b""
             hdr_len = 128 + len(ext)
             p0 = enc0[hdr_len:]
 
             im_m1 = stamp_camo_mip_badges(_resize_rgba_unpremultiplied(im, (max(1, target_w // 2), max(1, target_h // 2))), tex_type, 1)
             p1 = _texconv_encode(im_m1, encoding, "1", texconv_path, work_dir, f"{work_tag}_m1",
-                                 wrap=True, e_cores_only=e_cores_only, include_header=True)[hdr_len:]
+                                 wrap=True, e_cores_only=e_cores_only, include_header=True,
+                                 uniform=tex_type == "CAMO_MASK")[hdr_len:]
 
             im_m2 = stamp_camo_mip_badges(_resize_rgba_unpremultiplied(im, (max(1, target_w // 4), max(1, target_h // 4))), tex_type, 2)
             p2 = _texconv_encode(im_m2, encoding, "1", texconv_path, work_dir, f"{work_tag}_m2",
-                                 wrap=True, e_cores_only=e_cores_only, include_header=True)[hdr_len:]
+                                 wrap=True, e_cores_only=e_cores_only, include_header=True,
+                                 uniform=tex_type == "CAMO_MASK")[hdr_len:]
 
             im_m3 = stamp_camo_mip_badges(_resize_rgba_unpremultiplied(im, (max(1, target_w // 8), max(1, target_h // 8))), tex_type, 3)
             p3_tail = _texconv_encode(im_m3, encoding, "0", texconv_path, work_dir, f"{work_tag}_m3",
-                                      wrap=True, e_cores_only=e_cores_only, include_header=True)[hdr_len:]
+                                      wrap=True, e_cores_only=e_cores_only, include_header=True,
+                                      uniform=tex_type == "CAMO_MASK")[hdr_len:]
             payload = p0 + p1 + p2 + p3_tail
         else:
             encoded = _texconv_encode(im, encoding, "0", texconv_path, work_dir, work_tag,
-                                      wrap=True, e_cores_only=e_cores_only, include_header=True)
+                                      wrap=True, e_cores_only=e_cores_only, include_header=True,
+                                      uniform=tex_type == "CAMO_MASK")
             ext = encoded[128:148] if dx10 else b""
             payload = encoded[128 + len(ext):]
         mip0_size = calc_dxt_mip_size(target_w, target_h, fourcc)
@@ -1764,16 +2039,19 @@ def _sync_wotmod(
     out_dir: str,
     no_sync: bool,
     mods_dir: str,
+    cancel_event: Optional[threading.Event] = None,
 ):
     """Copies a built .wotmod to the game client's mods directory unless disabled."""
     if not no_sync and os.path.isdir(mods_dir) and os.path.abspath(out_dir) != os.path.abspath(mods_dir):
-        clean_legacy_wotmods(mods_dir)
+        _check_cancel(cancel_event)
         dest = os.path.join(mods_dir, wotmod_name)
         fd, tmp_dst = tempfile.mkstemp(prefix=f".{wotmod_name}.", suffix=".tmp", dir=mods_dir)
         os.close(fd)
         try:
             shutil.copyfile(src_path, tmp_dst)
+            _check_cancel(cancel_event)
             os.replace(tmp_dst, dest)
+            clean_legacy_wotmods(mods_dir)
         finally:
             if os.path.exists(tmp_dst):
                 try:

@@ -23,6 +23,24 @@ static const GUID kIID_IDXGIDevice = {
 static const GUID kIID_IDXGIDevice1 = {
     0x77db970f, 0x6276, 0x48ba, {0xba, 0x28, 0x07, 0x01, 0x43, 0xb4, 0x39, 0x2c}
 };
+struct ExtIfaceIid {
+    GUID iid;
+    const char* name;
+    volatile LONG logged;
+};
+// Real extended interfaces are forwarded unwrapped; log the first request of each so
+// in-game logs show whether the client uses them.
+static ExtIfaceIid g_extIfaces[] = {
+    {{0xa04bfb29, 0x08ef, 0x43d6, {0xa4, 0x9c, 0xa9, 0xbd, 0xbd, 0xcb, 0xe6, 0x86}}, "ID3D11Device1", 0},
+    {{0x9d06dffa, 0xd1e5, 0x4d07, {0x83, 0xa8, 0x1b, 0xb1, 0x23, 0xf2, 0xf8, 0x41}}, "ID3D11Device2", 0},
+    {{0xa05c8c37, 0xd2c6, 0x4732, {0xb3, 0xa0, 0x9c, 0xe0, 0xb0, 0xdc, 0x9a, 0xe6}}, "ID3D11Device3", 0},
+    {{0x8992ab71, 0x02e6, 0x4b8d, {0xba, 0x48, 0xb0, 0x56, 0xdc, 0xda, 0x42, 0xc4}}, "ID3D11Device4", 0},
+    {{0xbb2c6faa, 0xb5fb, 0x4082, {0x8e, 0x6b, 0x38, 0x8b, 0x8c, 0xfa, 0x90, 0xe1}}, "ID3D11DeviceContext1", 0},
+    {{0x420d5b32, 0xb90c, 0x4da4, {0xbe, 0xf0, 0x35, 0x9f, 0x6a, 0x24, 0xa8, 0x3a}}, "ID3D11DeviceContext2", 0},
+    {{0xb4e3c01d, 0xe79e, 0x4637, {0x91, 0xb2, 0x51, 0x0e, 0x9f, 0x4c, 0x9b, 0x8f}}, "ID3D11DeviceContext3", 0},
+    {{0x917600da, 0xf58c, 0x4c33, {0x98, 0xd8, 0x3e, 0x15, 0xb3, 0x90, 0xfa, 0x24}}, "ID3D11DeviceContext4", 0},
+};
+
 static const GUID GUID_EU_SHADOW_ATLAS = {
     0x7a4e8c12, 0x3b5d, 0x4f91, {0xa2, 0x6e, 0x91, 0x4c, 0x80, 0x5f, 0xd3, 0x2b}
 };
@@ -66,6 +84,17 @@ static bool QueryShadowTag(ID3D11DepthStencilView* pDSV, ShadowAtlasTag* outTag)
         return true;
     }
     return false;
+}
+
+static void LogExtendedIfaceRequest(REFIID riid) {
+    for (ExtIfaceIid& e : g_extIfaces) {
+        if (memcmp(&e.iid, &riid, sizeof(GUID)) == 0) {
+            if (InterlockedCompareExchange(&e.logged, 1, 0) == 0) {
+                ProxyLog(1, "Client requested %s via QueryInterface (forwarded to the real object, not wrapped)", e.name);
+            }
+            return;
+        }
+    }
 }
 
 static bool IsPerViewConstantBuffer(ID3D11Resource* res) {
@@ -181,40 +210,52 @@ static void ApplyWotBinaryPatches() {
          memcmp(caveBytes + 5, kPatchedCaveTail, sizeof(kPatchedCaveTail)) == 0);
 
     if (callerMatches && hookMatches && caveMatches) {
-        DWORD oldProt1 = 0;
-        if (VirtualProtect(base + 0x2ac9248, 21, PAGE_EXECUTE_READWRITE, &oldProt1)) {
+        // Make every region writable first; write only if all succeeded so Patch A
+        // can never end up half-applied.
+        uint8_t* callerRw = base + 0x2ac9248;
+        struct Region { uint8_t* p; SIZE_T n; DWORD old; bool ok; };
+        Region regions[3] = {
+            { callerRw, 21, 0, false },
+            { caveBytes, sizeof(kZeroCave), 0, false },
+            { hookBytes, sizeof(kPatchedHook), 0, false },
+        };
+        bool allWritable = true;
+        for (Region& r : regions) {
+            r.ok = VirtualProtect(r.p, r.n, PAGE_EXECUTE_READWRITE, &r.old) != 0;
+            allWritable = allWritable && r.ok;
+        }
+        if (allWritable) {
             float scaled15 = 1.5f * cfg.casterBiasScale;
             float scaled10 = 1.0f * cfg.casterBiasScale;
-            memcpy(base + 0x2ac9248 + 3, &scaled15, sizeof(float));
-            memcpy(base + 0x2ac9248 + 10, &scaled15, sizeof(float));
-            memcpy(base + 0x2ac9248 + 17, &scaled10, sizeof(float));
-            DWORD dummy = 0;
-            VirtualProtect(base + 0x2ac9248, 21, oldProt1, &dummy);
-            FlushInstructionCache(GetCurrentProcess(), base + 0x2ac9248, 21);
+            memcpy(callerRw + 3, &scaled15, sizeof(float));
+            memcpy(callerRw + 10, &scaled15, sizeof(float));
+            memcpy(callerRw + 17, &scaled10, sizeof(float));
 
-            DWORD oldProtCave = 0;
-            if (VirtualProtect(caveBytes, sizeof(kZeroCave), PAGE_EXECUTE_READWRITE, &oldProtCave)) {
-                float negCancel = -cfg.casterFixedBiasCancel;
-                uint8_t cave[26] = {};
-                cave[0] = 0xB8;
-                memcpy(cave + 1, &negCancel, sizeof(float));
-                memcpy(cave + 5, kPatchedCaveTail, sizeof(kPatchedCaveTail));
-                memcpy(caveBytes, cave, sizeof(cave));
-                VirtualProtect(caveBytes, sizeof(kZeroCave), oldProtCave, &dummy);
-                FlushInstructionCache(GetCurrentProcess(), caveBytes, sizeof(kZeroCave));
+            float negCancel = -cfg.casterFixedBiasCancel;
+            uint8_t cave[26] = {};
+            cave[0] = 0xB8;
+            memcpy(cave + 1, &negCancel, sizeof(float));
+            memcpy(cave + 5, kPatchedCaveTail, sizeof(kPatchedCaveTail));
+            memcpy(caveBytes, cave, sizeof(cave));
 
-                DWORD oldProtHook = 0;
-                if (VirtualProtect(hookBytes, sizeof(kPatchedHook), PAGE_EXECUTE_READWRITE, &oldProtHook)) {
-                    memcpy(hookBytes, kPatchedHook, sizeof(kPatchedHook));
-                    VirtualProtect(hookBytes, sizeof(kPatchedHook), oldProtHook, &dummy);
-                    FlushInstructionCache(GetCurrentProcess(), hookBytes, sizeof(kPatchedHook));
-
-                    g_binaryPatchAActive = true;
-                    ProxyLog(1, "Binary patch A applied: DynamicShadows-only trampoline 0x2ac9278->0x38395d0 (scale=%.2f, offset=-%.6f, ASM 0x2abf6c0 kept stock)",
-                             static_cast<double>(cfg.casterBiasScale),
-                             static_cast<double>(cfg.casterFixedBiasCancel));
+            memcpy(hookBytes, kPatchedHook, sizeof(kPatchedHook));
+            g_binaryPatchAActive = true;
+        }
+        for (Region& r : regions) {
+            if (r.ok) {
+                DWORD dummy = 0;
+                VirtualProtect(r.p, r.n, r.old, &dummy);
+                if (allWritable) {
+                    FlushInstructionCache(GetCurrentProcess(), r.p, r.n);
                 }
             }
+        }
+        if (allWritable) {
+            ProxyLog(1, "Binary patch A applied: DynamicShadows-only trampoline 0x2ac9278->0x38395d0 (scale=%.2f, offset=-%.6f, ASM 0x2abf6c0 kept stock)",
+                     static_cast<double>(cfg.casterBiasScale),
+                     static_cast<double>(cfg.casterFixedBiasCancel));
+        } else {
+            ProxyLog(1, "Binary patch A skipped: VirtualProtect failed (error=%lu)", GetLastError());
         }
     } else {
         ProxyLog(1, "Binary patch A skipped: stock/patched byte signature mismatch");
@@ -269,8 +310,18 @@ static void ApplyWotBinaryPatches() {
     }
     if (allPresetsValid) {
         bool patchedAny = true;
-        const float lambda0 = 0.82f;
-        const float lambda1 = 0.68f;
+        // Re-solve the 240 m-tuned split lambdas so the first cascade keeps its distance
+        // (matches split_lambdas() in shadow_patcher_gui.py).
+        auto solveLambda = [](float lam, float farDist) {
+            const auto logS = [](float f) { return 0.5f * powf(f / 0.5f, 0.25f); };
+            const auto linS = [](float f) { return 0.5f + (f - 0.5f) * 0.25f; };
+            const float target = lam * logS(240.0f) + (1.0f - lam) * linS(240.0f);
+            const float denom = logS(farDist) - linS(farDist);
+            const float v = fabsf(denom) > 1e-6f ? (target - linS(farDist)) / denom : lam;
+            return v < 0.0f ? 0.0f : (v > 0.99f ? 0.99f : v);
+        };
+        const float lambda0 = solveLambda(0.82f, cfg.dynamicShadowDistance);
+        const float lambda1 = solveLambda(0.68f, cfg.dynamicShadowDistance);
         for (uint32_t p = 0; p < 3; ++p) {
             uint8_t* entry = base + 0x3b9a910u + (p * 0x38u);
             DWORD oldProt = 0;
@@ -290,9 +341,10 @@ static void ApplyWotBinaryPatches() {
             }
         }
         if (patchedAny) {
-            ProxyLog(1, "Binary patch C applied: DynamicShadows presets 0..2 maxDist->%.1fm, treeDist->%.1fm, lambda=0.82/0.68 at RVA 0x3b9a910",
+            ProxyLog(1, "Binary patch C applied: DynamicShadows presets 0..2 maxDist->%.1fm, treeDist->%.1fm, lambda=%.4f/%.4f at RVA 0x3b9a910",
                      static_cast<double>(cfg.dynamicShadowDistance),
-                     static_cast<double>(cfg.treeShadowDistance));
+                     static_cast<double>(cfg.treeShadowDistance),
+                     static_cast<double>(lambda0), static_cast<double>(lambda1));
         }
     } else {
         ProxyLog(1, "Binary patch C skipped: stock/patched preset signature mismatch");
@@ -449,7 +501,7 @@ HRESULT STDMETHODCALLTYPE ProxyDXGIDevice::SetMaximumFrameLatency(UINT MaxLatenc
         return E_NOINTERFACE;
     }
     const ProxyConfig& cfg = GetProxyConfig();
-    if (cfg.enabled && cfg.maxFrameLatency > 0) {
+    if (cfg.maxFrameLatency > 0) {
         MaxLatency = cfg.maxFrameLatency;
     }
     return m_realDxgi1->SetMaximumFrameLatency(MaxLatency);
@@ -491,7 +543,7 @@ ProxyDevice::ProxyDevice(ID3D11Device* realDevice, ID3D11DeviceContext* realImme
             m_dxgiDev = new ProxyDXGIDevice(this, realDxgi, realDxgi1);
         }
         const ProxyConfig& cfg = GetProxyConfig();
-        if (realDxgi1 && cfg.enabled && cfg.maxFrameLatency > 0) {
+        if (realDxgi1 && cfg.maxFrameLatency > 0) {
             HRESULT hrLat = realDxgi1->SetMaximumFrameLatency(cfg.maxFrameLatency);
             ProxyLog(1, "DXGI SetMaximumFrameLatency(%u) -> 0x%08lX",
                      cfg.maxFrameLatency, static_cast<unsigned long>(hrLat));
@@ -649,6 +701,7 @@ HRESULT STDMETHODCALLTYPE ProxyDevice::QueryInterface(REFIID riid, void** ppvObj
         *ppvObject = static_cast<IDXGIDevice1*>(m_dxgiDev);
         return S_OK;
     }
+    LogExtendedIfaceRequest(riid);
     return m_real->QueryInterface(riid, ppvObject);
 }
 
@@ -1292,6 +1345,7 @@ HRESULT STDMETHODCALLTYPE ProxyContext::QueryInterface(REFIID riid, void** ppvOb
         *ppvObject = static_cast<ID3D11DeviceContext*>(this);
         return S_OK;
     }
+    LogExtendedIfaceRequest(riid);
     return m_real->QueryInterface(riid, ppvObject);
 }
 
@@ -1371,7 +1425,10 @@ HRESULT STDMETHODCALLTYPE ProxyContext::Map(
     ID3D11Resource* pResource, UINT Subresource, D3D11_MAP MapType, UINT MapFlags,
     D3D11_MAPPED_SUBRESOURCE* pMappedResource) {
     HRESULT hr = m_real->Map(pResource, Subresource, MapType, MapFlags, pMappedResource);
-    if (!g_binaryPatchAActive && SUCCEEDED(hr) && Subresource == 0 && MapType != D3D11_MAP_READ &&
+    // Per-view CBs are dynamic: only DISCARD/NO_OVERWRITE maps can target them. The
+    // GetPrivateData lookup is last because it is the only non-trivial check.
+    if (!g_binaryPatchAActive && SUCCEEDED(hr) && Subresource == 0 &&
+        (MapType == D3D11_MAP_WRITE_DISCARD || MapType == D3D11_MAP_WRITE_NO_OVERWRITE) &&
         pMappedResource && pMappedResource->pData && IsPerViewConstantBuffer(pResource)) {
         m_mappedPerViewRes = pResource;
         m_mappedPerViewData = pMappedResource->pData;
@@ -2037,6 +2094,20 @@ HRESULT STDMETHODCALLTYPE ProxyContext::FinishCommandList(
 // ============================================================================
 // Device wrapping helper
 // ============================================================================
+
+void ApplyFrameLatencyOnly(ID3D11Device* realDevice) {
+    const ProxyConfig& cfg = GetProxyConfig();
+    if (!realDevice || cfg.maxFrameLatency == 0) {
+        return;
+    }
+    IDXGIDevice1* dxgi1 = nullptr;
+    if (SUCCEEDED(realDevice->QueryInterface(kIID_IDXGIDevice1, reinterpret_cast<void**>(&dxgi1))) && dxgi1) {
+        HRESULT hr = dxgi1->SetMaximumFrameLatency(cfg.maxFrameLatency);
+        ProxyLog(1, "Proxy disabled; DXGI SetMaximumFrameLatency(%u) -> 0x%08lX (latency only, device not wrapped)",
+                 cfg.maxFrameLatency, static_cast<unsigned long>(hr));
+        dxgi1->Release();
+    }
+}
 
 void WrapD3D11Device(ID3D11Device** ppDevice, ID3D11DeviceContext** ppImmediateContext) {
     if (!ppDevice || !*ppDevice) {

@@ -1,83 +1,31 @@
-# AGENTS.md — WOT G.I.M (`wot-unified-v1`)
+# AGENTS.md — WOT G.I.M (`wot-unified-v1`, branch `main`)
 
-Instructions for coding agents (Codex, Claude, Antigravity) working in `D:\World of Tanks MOD\wot-unified-v1` (branch `main`).
+Repo root: `D:\World of Tanks MOD\wot-unified-v1`. User workflows: [README.md](README.md). Windows PowerShell 5.1: chain with `;`, not `&&`.
 
-## Repository Layout & Module Dependency Map
+## Map (grep `def <name>` and read line ranges; the big files are 2k+ lines)
+- `unified/unified_core.py`: builds the core, plans sync, deploys, applies native settings, restores stock (`--apply`, `--core-only`, `--patch-sync`, `--stock`). Writes take `mutation_lock()`; `ClientDeploymentTarget` checks client metadata first. `SUPERSEDED_WOTMODS` are removed from `MOD/` and `<game>/mods/<ver>/` on sync. `normalize_shadows()` migrates `p_cores_only` from `cpu_io_tuning`.
+- `unified/verify_unified.py`: dashboard status (shares archive observations with the sync plan) and the full verification suite.
+- `unified/web_gui.py`: loopback UI and API. `JobManager` owns cancellation, queued dependencies and revisioned SSE. Mutations need the session token, and config saves carry a revision. `--desktop` (pywebview, which owns the main thread) and `--tray` (Win32 loop on its own thread). `POST /api/desktop/activate` is token-less but needs a loopback `Host` and no `Origin`. `--debug` enables devtools. Without pywebview/WebView2 it falls back to `--app-window` or a browser tab.
+- `unified/gui_static/`: `app.js` (dashboard, catalogs, jobs), `comparison.js` (compare dialog).
+- `textures/scripts/`: `build_mod.py` (tank/camo upscale and `.wotmod` CLI), `map_textures.py` (map albedo 2×/4×, capped at 4096 px, manifest validation), `wot_discovery.py` (client `.pkg` scans, cached in `MOD/.discovery_cache.json`), `ov_upscaler.py` (OpenVINO `gpu+npu`/`npu`/`gpu`; `--no-npu` falls back to NCNN `realesrgan-ncnn-vulkan`), `hw_compute.py` (pins workers to the 12 E-cores at below-normal priority; `--all-cores` turns this off; OpenVINO IR models live in `tools/openvino_models/`), `verify_mod.py` (standalone verify), `build_map_pilot.py` (test packages to `scratch/map_tank_pilot/`), `wot_common.py`, `setup_models.py`, `cache_report.py`, `wot_lock.py`.
+- `shadows/`: upstream TankPort (`build.py`, `shadow_patcher_gui.py` Tk app, `patch_water_effects.py`, `patch_xml_optimizations.py`, `proxy/` D3D11 proxy). Unified owns its shadow package; standalone TankPort owns its profile packages.
+- `tests/`: unittest. Writes and recovery: `test_deployment_safety.py`, `test_map_lifecycle.py`. HTTP/jobs: `test_unified.py`, `test_web_job_regressions.py`. Desktop: `test_desktop_mode.py` (mocks pywebview).
 
-- **`unified/`** — Unified core builder, verification suite, and Web GUI:
-  - `unified/unified_core.py`: Builds `MOD/zzz_wot_unified_v1_core.wotmod`, cleans `SUPERSEDED_WOTMODS`, syncs enabled tank/camo/map `.wotmod`s to `<game_dir>/mods/<version>/`, and manages native EXE/D3D11 proxy state.
-  - `unified/verify_unified.py`: Unified verification suite (`Preferences XML`, `Unified Core WOTMOD`, `4K Textures & Camos WOTMODs`, `Client Sync & Zero VFS Collisions`, `Albedo-Only Tank Packages`, `Native EXE & D3D11 Proxy`, plus configured map packages), `get_unified_status()`, and `get_git_info()`.
-  - `unified/web_gui.py`: Localhost `127.0.0.1:8742` REST + SSE server serving `unified/gui_static/`.
-- **`textures/scripts/`** — 4K tank, camo, and map albedo texture pipeline:
-  - `textures/scripts/hw_compute.py`: Hybrid CPU E-core affinity pinning (`e_cores_only`, `--all-cores`) and below-normal worker priority.
-  - `textures/scripts/ov_upscaler.py`: Intel AI Boost NPU + OpenVINO GPU FP16 tiled upscaling (`gpu+npu`, `npu`, `gpu`) using static IR models in `tools/openvino_models/` (e.g., `4x-PBRify_UpscalerSPANV4`, `4xLSDIRCompactC3`).
-  - `textures/scripts/build_mod.py`: Tank/camo upscaling & `.wotmod` packaging CLI (`--all`, `--streaming`, `--textures`, `--tank`, `--patch-sync`, `--all-cores`, `--no-npu`, `--compute-mode`, `--workers`, `--mark`, `--no-ai`, `--no-sync`).
-  - `textures/scripts/map_textures.py`: Production multi-map 2×/4× albedo upscaling (capped at 4096 px), `<map>_albedo.wotmod` packaging, and manifest validation.
-  - `textures/scripts/wot_discovery.py`: Dynamic client `.pkg` scanner for vehicles, camouflages, and maps (`compute_smart_4k_target`).
-  - `textures/scripts/build_map_pilot.py`: Standalone map/terrain pilot builder writing test packages to `scratch/map_tank_pilot/`.
-  - `textures/scripts/wot_common.py`, `setup_models.py`, `verify_mod.py`, `web_gui.py`: Shared helpers, model setup, standalone verification, and standalone texture GUI.
-- **`shadows/`** — Upstream TankPort shadow, water, visual, and D3D11 proxy modules (`build.py`, `shadow_patcher_gui.py`, `patch_water_effects.py`, `patch_xml_optimizations.py`, `proxy/build_proxy.py`).
-- **`tests/`** — `unittest` suite (`test_unified.py`, `test_texture_mod.py`, `test_map_lifecycle.py`).
+## Invariants
+- Every `.wotmod` uses `ZIP_STORED`, because the BigWorld VFS memory-maps it.
+- Package fingerprints include source files. Editing any file listed in `_core_config_signature()` (`unified_core.py`, `wot_common.py`, `wot_discovery.py` and 7 `shadows/` modules) marks the core for rebuild. Editing `shadows/build.py`, `effect.py`, `*_kernel.py`, `validate_shader.py` or `patch_water_effects.py` changes the shadow/water package recipes. Don't touch these files for cosmetic reasons.
+- Client port: check the realm/build in `shadows/build.py`, the EXE hash and patch regions in `shadow_patcher_gui.py`, the PE guard in `proxy/config.cpp`, and the stock FXO fingerprints, then run the WARP harness.
+- `config.json`: `game_dir profile am_model anm_model gpu_id e_cores_only use_npu compute_mode include_camos camo_textures camo_mark_badges tanks[] shadows{} maps[]`. A shadow `profile: "stock"` disables all native features. `frame_pacing` needs a non-stock top-level `profile`.
 
-## VFS & `ZIP_STORED` Invariants + `SUPERSEDED_WOTMODS`
-
-- All `.wotmod` archives **MUST** be written with `ZIP_STORED` (uncompressed, `compress_type=0`) for BigWorld VFS memory-mapped streaming.
-- `unified/unified_core.py` defines `SUPERSEDED_WOTMODS` and removes them from both `MOD/` and `<game_dir>/mods/<version>/` during `--apply` / sync to prevent VFS collisions:
-  - `zz_eu_dynamic_tank_shadows.wotmod`
-  - `zz_eu_all_tanks_water_effects.wotmod`
-  - `zz_eu_visual_optimizations.wotmod`
-  - `zzz_tank_4k_streaming.wotmod`
-  - `z_tank_4k_streaming.wotmod`
-  - `zz_shadows_300m.wotmod`
-  - `cruiser_iv_8k_textures.wotmod`
-  - `z_cruiser_iv_8k_streaming.wotmod`
-
-## Hardware Compute Stack
-
-- **CPU E-core pinning (`textures/scripts/hw_compute.py`)**: On Intel hybrid CPUs, worker threads and `texconv`/`realesrgan` subprocesses are pinned to 12 E-cores (keeping 6 P-cores free) at below-normal priority by default (`e_cores_only: true`). Override with `--all-cores`.
-- **Intel AI Boost NPU + OpenVINO GPU (`textures/scripts/ov_upscaler.py`)**: Static FP16 OpenVINO IR models in `tools/openvino_models/` run with tiled reflection/wrap padding across `gpu+npu` (default), `npu`, or `gpu`.
-- **NCNN Vulkan fallback**: Pass `--no-npu` (or set `use_npu: false`) to disable OpenVINO NPU/iGPU and fall back to `realesrgan-ncnn-vulkan.exe`.
-
-## Multi-Map 2×/4× Albedo Pipeline
-
-- `textures/scripts/map_textures.py` handles production multi-map albedo-only upscaling (2× or 4×, longest edge capped at 4096 px), `<map>_albedo.wotmod` packaging, and manifest validation.
-- `textures/scripts/wot_discovery.py` scans mounted client `.pkg` archives for map-local and shared textures.
-- `textures/scripts/build_map_pilot.py` builds isolated test packages in `scratch/map_tank_pilot/` (supports `--tundra`, `--tundra-road`) without touching the installed client.
-
-## `config.json` Schema
-
-Top-level keys in `config.json`:
-- `game_dir`, `profile`, `am_model`, `anm_model`, `gpu_id`
-- `e_cores_only` (bool), `use_npu` (bool), `compute_mode` (`"gpu+npu"`, `"npu"`, `"gpu"`)
-- `include_camos` (bool), `camo_textures` (list of selected camo texture paths, written by Web GUI), `camo_mark_badges` (bool, camo-blended MIP debug badges)
-- `tanks` (list of enabled/configured tank entries, with per-tank `mark_badges` bool)
-- `shadows` (TankPort shadow/water/proxy/engine options)
-- `maps` (configured map albedo packages, selections, and per-map `mark_badges` bool)
-
-## Post-Change Independent Audit
-
-After every major feature or batch of changes, run the **`code-ux-audit`** skill ([SKILL.md](.agents/skills/code-ux-audit/SKILL.md)) using a fresh, read-only `self` subagent (`Model: "flash"`) to review UX, code quality/YAGNI, performance, security, and edge cases before finalizing.
-
-## Test & Verification Commands
-
-Run from the repository root (`D:\World of Tanks MOD\wot-unified-v1`):
-
+## Commands (keep output small)
 ```powershell
-# Unit tests
-python -m unittest discover -s tests -q
-
-# Unified 8-point verification suite
-python unified/verify_unified.py
-
-# Launch Web GUI (http://127.0.0.1:8742/)
-python unified/web_gui.py --open
+python -m unittest discover -s tests -q -b   # -b hides passing tests' build logs (~100 B vs ~13 KB)
+python unified/verify_unified.py             # full verification, ~1.4 KB of output
+python unified/web_gui.py --open             # UI at http://127.0.0.1:8742/ ; --desktop = native window
 ```
+Desktop mode needs `pip install pywebview==6.2.1` and WebView2.
 
-> [!NOTE]
-> **PowerShell 5.1:** Use `;` instead of `&&` to chain commands in Windows PowerShell 5.1.
-
-## Hard Guards
-
-- **NEVER** pass `--rebuild-cache` or delete PNGs in `cache_upscaled/`.
-- **NEVER** commit `config.json`, `MOD/`, `*.wotmod`, `scratch/`, `cache_upscaled/`, `dist/`, `tools/`, `__pycache__/`, or `.shadow-port/`.
-- **All `.wotmod` archives MUST use `ZIP_STORED`** (uncompressed).
+## Hard guards
+- Never pass `--rebuild-cache` or delete PNGs in `cache_upscaled/`.
+- Never commit `config.json`, `MOD/`, `*.wotmod`, `scratch/`, `cache_upscaled/`, `dist/`, `tools/`, `__pycache__/` or `.shadow-port/`. These are gitignored, so search with `git grep` or `rg`.
+- Optional review: on request or before a release, run the `code-ux-audit` skill ([SKILL.md](.agents/skills/code-ux-audit/SKILL.md)) in a fresh read-only subagent.

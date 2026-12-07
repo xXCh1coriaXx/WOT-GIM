@@ -1,14 +1,10 @@
 """Unit tests for texture_mod."""
 
 import hashlib
-import json
 import os
 import sys
 import tempfile
-import threading
 import unittest
-import urllib.error
-import urllib.request
 import zipfile
 from unittest import mock
 
@@ -23,7 +19,6 @@ import wot_discovery  # noqa: E402
 import build_mod  # noqa: E402
 import hw_compute  # noqa: E402
 import ov_upscaler  # noqa: E402
-import web_gui  # noqa: E402
 
 
 class TestWotCommon(unittest.TestCase):
@@ -192,62 +187,18 @@ class TestBuildMod(unittest.TestCase):
         self.assertEqual(stamped_2k.size, (2048, 2048))
         self.assertEqual(stamped_4k.size, (4096, 4096))
 
-    def test_cache_name_legacy_fallback(self):
+    def test_unqualified_legacy_cache_is_preserved_but_not_reused(self):
         from PIL import Image
-
         with tempfile.TemporaryDirectory() as tmp:
-            cache_dir = os.path.join(tmp, "cache")
-            work_dir = os.path.join(tmp, "work")
-            os.makedirs(cache_dir, exist_ok=True)
-            os.makedirs(work_dir, exist_ok=True)
-
-            base_name = "Test_hull_01_AM"
-            legacy_png = os.path.join(cache_dir, f"{base_name}_16x16.png")
-            Image.new("RGBA", (16, 16), (11, 22, 33, 255)).save(legacy_png)
-
-            # Default model ("ultrasharp-4x") should hit legacy cache
-            im_default = build_mod.get_source_rgba(
-                rel_base_no_ext=base_name,
-                pkg_name="dummy.pkg",
-                nation="british",
-                vehicle_dir="GB59_Cruiser_Mk_IV",
-                target_w=16,
-                target_h=16,
-                tex_type="AM",
-                cache_dir=cache_dir,
-                game_dir=tmp,
-                pkg_zips={},
-                texconv_path="texconv.exe",
-                esr_path="realesrgan.exe",
-                use_ai=True,
-                rebuild_cache=False,
-                work_dir=work_dir,
-                am_model="ultrasharp-4x",
-                src_textures_dir=None,
-            )
-            self.assertEqual(im_default.getpixel((0, 0)), (11, 22, 33, 255))
-
-            # Non-default model should ignore legacy cache and attempt extraction (FileNotFoundError on dummy.pkg)
+            legacy = os.path.join(tmp, "Test_hull_01_AM_16x16.png")
+            Image.new("RGBA", (16, 16), (11, 22, 33, 255)).save(legacy)
             with self.assertRaises(FileNotFoundError):
                 build_mod.get_source_rgba(
-                    rel_base_no_ext=base_name,
-                    pkg_name="dummy.pkg",
-                    nation="british",
-                    vehicle_dir="GB59_Cruiser_Mk_IV",
-                    target_w=16,
-                    target_h=16,
-                    tex_type="AM",
-                    cache_dir=cache_dir,
-                    game_dir=tmp,
-                    pkg_zips={},
-                    texconv_path="texconv.exe",
-                    esr_path="realesrgan.exe",
-                    use_ai=True,
-                    rebuild_cache=False,
-                    work_dir=work_dir,
-                    am_model="custom-other-model",
-                    src_textures_dir=None,
+                    "Test_hull_01_AM", "dummy.pkg", "british", "GB59_Cruiser_Mk_IV",
+                    16, 16, "AM", tmp, tmp, {}, "texconv.exe", "realesrgan.exe",
+                    True, False, tmp, src_textures_dir=None,
                 )
+            self.assertTrue(os.path.isfile(legacy))
 
     def test_write_wotmod_stored_with_meta_xml(self):
         entries = {"res/test.txt": b"hello"}
@@ -320,6 +271,28 @@ class TestBuildMod(unittest.TestCase):
             self.assertIn("british", nation_paths)
             self.assertIn("italy", nation_paths)
             self.assertIn("german", nation_paths)
+
+
+class TestTexconvEncode(unittest.TestCase):
+    def _command(self, **kwargs):
+        from PIL import Image
+        calls = []
+
+        def fake_run(cmd, **_):
+            calls.append(cmd)
+            out_dir = cmd[cmd.index("-o") + 1]
+            with open(os.path.join(out_dir, "t_tc_in.dds"), "wb") as f:
+                f.write(bytes(160))
+            return mock.Mock(returncode=0, stdout="", stderr="")
+
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(build_mod, "run_subprocess_ecore", fake_run):
+            build_mod._texconv_encode(Image.new("RGBA", (8, 8)), "DXT5", "1", "texconv.exe", tmp, "t", **kwargs)
+        return calls[0]
+
+    def test_uniform_weighting_only_for_data_textures(self):
+        self.assertNotIn("-bc", self._command())
+        cmd = self._command(uniform=True)
+        self.assertEqual(cmd[cmd.index("-bc") + 1], "u")
 
 
 class TestWotDiscovery(unittest.TestCase):
@@ -490,35 +463,6 @@ class TestWotDiscovery(unittest.TestCase):
             self.assertFalse(os.path.isfile(os.path.join(mods_243, "felice_4k.wotmod")))
 
 
-class TestWebGui(unittest.TestCase):
-    def test_rest_endpoints_and_preview_path_traversal(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            cfg_path = os.path.join(tmp, "config.json")
-            cfg = wot_discovery.default_config(game_dir=os.path.join(tmp, "missing_game"))
-            wot_discovery.save_config(cfg, cfg_path)
-
-            server, _ = web_gui.start_server(port=0, config_path=cfg_path)
-            port = server.server_address[1]
-            t = threading.Thread(target=server.serve_forever, daemon=True)
-            t.start()
-            base = f"http://127.0.0.1:{port}"
-            try:
-                for ep in ("/api/status", "/api/config", "/api/catalog"):
-                    with urllib.request.urlopen(base + ep, timeout=5) as resp:
-                        self.assertEqual(resp.status, 200)
-                        data = json.loads(resp.read().decode("utf-8"))
-                        self.assertIsInstance(data, dict)
-
-                with self.assertRaises(urllib.error.HTTPError) as ctx:
-                    urllib.request.urlopen(base + "/api/preview?file=../README.md", timeout=5)
-                self.assertEqual(ctx.exception.code, 400)
-                ctx.exception.close()
-            finally:
-                server.shutdown()
-                server.server_close()
-                t.join(timeout=3)
-
-
 class TestHwCompute(unittest.TestCase):
     def test_detect_cpu_topology_and_e_core_mask(self):
         topo = hw_compute.detect_cpu_topology()
@@ -613,12 +557,17 @@ class TestModelMergingAndParallelBuild(unittest.TestCase):
                     ("Mock_turret_01_ANM", "dummy.pkg", 8, 8, 16, 16, "DXT5", "ANM"),
                 ],
             }
+            package_dir = os.path.join(tmp, "res", "packages")
+            os.makedirs(package_dir)
+            with zipfile.ZipFile(os.path.join(package_dir, "dummy.pkg"), "w") as archive:
+                for item in spec["textures"]:
+                    archive.writestr(f"vehicles/british/GB99_Mock/{item[0]}_hd.dds", b"fixture")
             events = []
 
             def fake_get_source(**kwargs):
                 return Image.new("RGBA", (kwargs["target_w"], kwargs["target_h"]), (100, 150, 200, 255))
 
-            def fake_texconv(im, fourcc, mips_arg, texconv_path, work_dir, tag, wrap=False, e_cores_only=True):
+            def fake_texconv(im, fourcc, mips_arg, texconv_path, work_dir, tag, wrap=False, e_cores_only=True, uniform=False):
                 w, h = im.size
                 mips = 5  # 16 -> 8 -> 4 -> 2 -> 1
                 total = sum(wot_common.calc_dxt_mip_size(max(1, w >> i), max(1, h >> i), fourcc) for i in range(mips))

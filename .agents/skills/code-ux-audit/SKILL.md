@@ -15,7 +15,7 @@ Run a fresh, context-free review of `D:\World of Tanks MOD\wot-unified-v1` after
 
 1. **Invoke a fresh `self` subagent with `Model: "flash"`** (so it has zero prior context or bias from the implementing session) and a **strict read-only** prompt:
    - **Prohibitions:** Do NOT edit, create, or delete files; do NOT modify `config.json`; do NOT run mod build scripts; do NOT call `/api/shutdown` or mutate the running app.
-   - **Allowed:** Read files (`AGENTS.md`, `unified/`, `unified/gui_static/`, `textures/scripts/`, `shadows/`, `tests/`), run `python -m unittest discover -s tests -q`, and perform read-only `GET http://127.0.0.1:8742/api/status` checks.
+   - **Allowed:** Read files (`AGENTS.md`, `unified/`, `unified/gui_static/`, `textures/scripts/`, `shadows/`, `tests/`), run `python -m unittest discover -s tests -q -b`, and perform read-only `GET http://127.0.0.1:8742/api/status` checks.
 
 2. **Audit Checklist (require concrete `file:line` citations & fixes):**
    - **UX & Product Clarity:** Workflows, terminology, visual hierarchy, loading/error states, accessibility (`<dialog>`, `aria-*`, keyboard nav, contrast), and dead UI controls.

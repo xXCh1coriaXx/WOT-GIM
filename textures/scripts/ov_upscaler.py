@@ -35,7 +35,7 @@ EWMA_DEFAULT_CPU_S = 0.40
 
 _CORE: Any = None
 _CORE_LOCK = threading.RLock()
-_COMPILED_CACHE: Dict[Tuple[str, str, str], Any] = {}
+_COMPILED_CACHE: Dict[Tuple[Any, ...], Any] = {}
 _GLOBAL_SCHEDULER: Optional["_GlobalDeviceScheduler"] = None
 
 _COMBO_DEVICE_ORDER: Dict[str, Tuple[str, ...]] = {
@@ -85,8 +85,19 @@ def has_openvino_model(model_name: str, models_dir: str = OV_MODELS_DIR) -> bool
     )
 
 
+def _model_stamp(models_dir: str, model_name: str) -> tuple:
+    stamps = []
+    for suffix in (".xml", ".bin"):
+        try:
+            info = os.stat(os.path.join(models_dir, model_name + suffix))
+            stamps.append((info.st_size, info.st_mtime_ns, info.st_ctime_ns))
+        except OSError:
+            stamps.append(None)
+    return tuple(stamps)
+
+
 def _get_compiled_model(model_name: str, device: str, models_dir: str = OV_MODELS_DIR) -> Any:
-    key = (os.path.abspath(models_dir), model_name, device)
+    key = (os.path.abspath(models_dir), model_name, device, _model_stamp(models_dir, model_name))
     with _CORE_LOCK:
         if key in _COMPILED_CACHE:
             return _COMPILED_CACHE[key]
@@ -94,36 +105,52 @@ def _get_compiled_model(model_name: str, device: str, models_dir: str = OV_MODEL
     xml_path = os.path.join(models_dir, f"{model_name}.xml")
     if not os.path.isfile(xml_path):
         raise FileNotFoundError(f"OpenVINO model not found: {xml_path}")
-    config: Dict[str, Any] = {"CACHE_DIR": OV_CACHE_DIR}
-    if device == "GPU" or device.startswith("GPU.") or device == "NPU" or device.startswith("NPU."):
+    is_gpu = device == "GPU" or device.startswith("GPU.")
+    foreign_gpu = is_gpu and not _is_intel_gpu(core, device)
+    # The GPU plugin's blob cache crashes the process on AMD OpenCL, so those compile fresh (0.6-6 s);
+    # "" overrides the core-wide CACHE_DIR set in _get_core().
+    config: Dict[str, Any] = {"CACHE_DIR": "" if foreign_gpu else OV_CACHE_DIR}
+    if is_gpu or device == "NPU" or device.startswith("NPU."):
         config["PERFORMANCE_HINT"] = "LATENCY"
-    if (device == "GPU" or device.startswith("GPU.")) and model_name.startswith("4x-Normal"):
+    if is_gpu and (model_name.startswith("4x-Normal") or foreign_gpu):
+        # Non-Intel GPUs (AMD via OpenCL) are bit-exact only in f32; their f16 path is off by up to 13/255.
         config["INFERENCE_PRECISION_HINT"] = "f32"
     compiled = core.compile_model(xml_path, device, config)
     with _CORE_LOCK:
+        for old_key in list(_COMPILED_CACHE):
+            if old_key[:3] == key[:3] and old_key != key:
+                del _COMPILED_CACHE[old_key]
         _COMPILED_CACHE[key] = compiled
     return compiled
 
 
-_UNSUPPORTED_OV_GPU_TOKENS = ("1002", "10de", "amd", "radeon", "nvidia", "geforce", "gfx")
+# AMD GPUs (OpenCL) run every model bit-exact in f32 (verified on an RX 9070 XT); NVIDIA is untested.
+_UNSUPPORTED_OV_GPU_TOKENS = ("10de", "nvidia", "geforce")
 
 
-def _is_openvino_gpu_supported(core: Any, device: str) -> bool:
-    """Returns False when an OpenVINO GPU device is a non-Intel GPU (e.g. AMD/NVIDIA)."""
-    if not (device == "GPU" or device.startswith("GPU.")):
-        return True
+def _gpu_identity(core: Any, device: str) -> str:
     if core is None or not hasattr(core, "get_property"):
-        return True
+        return ""
     parts: List[str] = []
     for prop in ("DEVICE_ARCHITECTURE", "FULL_DEVICE_NAME"):
         try:
             parts.append(str(core.get_property(device, prop) or "").lower())
         except Exception:
             pass
-    combined = " ".join(parts)
-    if not combined.strip():
+    return " ".join(parts).strip()
+
+
+def _is_intel_gpu(core: Any, device: str) -> bool:
+    combined = _gpu_identity(core, device)
+    return "intel" in combined or "0x8086" in combined
+
+
+def _is_openvino_gpu_supported(core: Any, device: str) -> bool:
+    """Returns False when an OpenVINO GPU device is an unsupported (NVIDIA) GPU; Intel and AMD are used."""
+    if not (device == "GPU" or device.startswith("GPU.")):
         return True
-    if "intel" in combined or "0x8086" in combined:
+    combined = _gpu_identity(core, device)
+    if not combined or _is_intel_gpu(core, device):
         return True
     return not any(tok in combined for tok in _UNSUPPORTED_OV_GPU_TOKENS)
 
@@ -143,7 +170,7 @@ def _expand_device_token(token: str, avail: List[str], core: Any = None) -> List
 
 
 def discover_accelerators(include_cpu: bool = False) -> List[str]:
-    """Returns concrete OpenVINO accelerator devices (Intel GPU.*/GPU, NPU*), optionally with CPU."""
+    """Returns concrete OpenVINO accelerator devices (Intel/AMD GPU.*/GPU, NPU*), optionally with CPU."""
     core = _get_core()
     avail = list(core.available_devices)
     devs: List[str] = []
@@ -225,6 +252,29 @@ def _pin_ecores_if_available(e_cores_only: bool) -> None:
         pass
 
 
+def _set_worker_affinity(e_cores_only: bool) -> None:
+    if e_cores_only:
+        _pin_ecores_if_available(True)
+        return
+    if os.name != "nt":
+        return
+    try:
+        import ctypes
+        from ctypes import wintypes
+        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel.GetCurrentProcess.restype = wintypes.HANDLE
+        kernel.GetCurrentThread.restype = wintypes.HANDLE
+        kernel.GetProcessAffinityMask.argtypes = [wintypes.HANDLE, ctypes.POINTER(ctypes.c_size_t), ctypes.POINTER(ctypes.c_size_t)]
+        kernel.SetThreadAffinityMask.argtypes = [wintypes.HANDLE, ctypes.c_size_t]
+        kernel.SetThreadPriority.argtypes = [wintypes.HANDLE, ctypes.c_int]
+        process_mask, system_mask = ctypes.c_size_t(), ctypes.c_size_t()
+        if kernel.GetProcessAffinityMask(kernel.GetCurrentProcess(), ctypes.byref(process_mask), ctypes.byref(system_mask)):
+            kernel.SetThreadAffinityMask(kernel.GetCurrentThread(), process_mask.value)
+            kernel.SetThreadPriority(kernel.GetCurrentThread(), 0)
+    except (OSError, AttributeError):
+        pass
+
+
 class _ImageJob:
     """Tracks a single image's tiled inference state inside a shared _ModelTilePool."""
 
@@ -239,9 +289,12 @@ class _ImageJob:
         scale: int,
         remaining: int,
         cancel_event: Optional[threading.Event] = None,
+        e_cores_only: bool = True,
     ) -> None:
+        self.e_cores_only = e_cores_only
         self.model_name = model_name
         self.models_dir = models_dir
+        self.model_stamp = _model_stamp(models_dir, model_name)
         self.padded = padded
         self.out_arr = out_arr
         self.tile_size = tile_size
@@ -350,8 +403,8 @@ class _GlobalDeviceScheduler:
         return None
 
     def _worker_loop(self, dev: str) -> None:
-        _pin_ecores_if_available(True)
-        infer_requests: Dict[Tuple[str, str], Any] = {}
+        affinity = None
+        infer_requests: Dict[Tuple[Any, ...], Any] = {}
         while True:
             with self._cond:
                 while not self._stopped:
@@ -372,11 +425,17 @@ class _GlobalDeviceScheduler:
                     continue
 
             try:
-                req_key = (m_dir, m_name)
+                if affinity != job.e_cores_only:
+                    _set_worker_affinity(job.e_cores_only)
+                    affinity = job.e_cores_only
+                req_key = (m_dir, m_name, job.model_stamp)
                 infer_req = infer_requests.get(req_key)
                 if infer_req is None:
                     compiled = _get_compiled_model(m_name, dev, models_dir=m_dir)
                     infer_req = compiled.create_infer_request()
+                    for old_key in list(infer_requests):
+                        if old_key[:2] == req_key[:2] and old_key != req_key:
+                            del infer_requests[old_key]
                     infer_requests[req_key] = infer_req
                 t0 = time.perf_counter()
                 _run_tile(dev, infer_req, job, task)
@@ -516,6 +575,7 @@ def upscale_rgb_openvino(
         scale=scale,
         remaining=len(tasks),
         cancel_event=cancel_event,
+        e_cores_only=e_cores_only,
     )
     scheduler.submit(models_dir, model_name, devices, job, tasks)
 

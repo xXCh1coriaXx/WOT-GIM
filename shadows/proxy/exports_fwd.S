@@ -45,7 +45,7 @@ proxy_fwd_\name:
     jz 2f
     jmp *%rax
 2:
-    xorl %eax, %eax
+    movl $0x80004001, %eax    # E_NOTIMPL (unresolved export)
     ret
 .endm
 
