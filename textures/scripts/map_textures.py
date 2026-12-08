@@ -1,4 +1,4 @@
-"""Production map albedo upscaling, packaging, and validation for WOT G.I.M."""
+"""Production map texture upscaling, packaging, and validation for WOT G.I.M."""
 
 import json
 import os
@@ -35,7 +35,9 @@ from build_mod import (
 from wot_common import build_dds_header, calc_dxt_mip_size, parse_dds_header, write_wotmod_stored
 from wot_discovery import (
     expand_map_atlas_selection,
+    is_map_normal,
     map_albedo_blocker,
+    map_asset_scale,
     map_scaled_dimensions,
     map_upscale_factor,
     scale_atlas_processed,
@@ -88,13 +90,14 @@ def find_map_cache_file(
         eff_scale = map_upscale_factor(entry, width, height, scale, atlases=atlases)
     except ValueError:
         return None
-    resolved_model = _resolve_map_model(model).lower()
+    normal = is_map_normal(entry)
+    resolved_model = (_normal_map_model() if normal else _resolve_map_model(model)).lower()
     stem = Path(entry).stem.lower()
     files = index_map_cache_files(cache_dir) if cache_files is None else cache_files
     if not files:
         return None
     targets = [(width * eff_scale, height * eff_scale)]
-    if eff_scale == 2 and max(width * 4, height * 4) <= 4096:
+    if not normal and eff_scale == 2 and max(width * 4, height * 4) <= 4096:
         targets.append((width * 4, height * 4))
     prefix = f"{stem}_"
     for tw, th in targets:
@@ -255,6 +258,10 @@ def _upscale_dxt5nm(src: Image.Image, size, model, work, tag, compute_mode, e_co
     return Image.fromarray(out, "RGBA")
 
 
+def _normal_map_model() -> str:
+    return NORMAL_MODEL if _has_ai_model(DEFAULT_REALESRGAN, NORMAL_MODEL) else "lanczos"
+
+
 def upscaled_companion(
     packages,
     package,
@@ -270,8 +277,9 @@ def upscaled_companion(
     cache_dir=None,
     cancel_event: Optional[threading.Event] = None,
     pkg_lock: Optional[threading.Lock] = None,
+    eff_scale_override: Optional[int] = None,
 ):
-    """Upscale a decal companion (``nm`` DXT5nm normal or ``gmm`` data map); returns the new top mips.
+    """Upscale a normal texture or decal companion (``nm`` DXT5nm normal or ``gmm`` data map); returns the new top mips.
 
     Normals use the tank ANM model when installed and Lanczos otherwise; GMM is always Lanczos
     because its channels are packed material data. Both encode with uniform block weighting.
@@ -283,10 +291,12 @@ def upscaled_companion(
     else:
         source = packages[package].read(entry)
     info = checked_dds(source)
-    eff_scale = map_upscale_factor(entry, info["width"], info["height"], scale)
+    eff_scale = eff_scale_override if eff_scale_override is not None else map_upscale_factor(
+        entry, info["width"], info["height"], scale,
+    )
     size = (info["width"] * eff_scale, info["height"] * eff_scale)
     extra_mips = eff_scale.bit_length() - 1
-    model = NORMAL_MODEL if kind == "nm" and _has_ai_model(DEFAULT_REALESRGAN, NORMAL_MODEL) else "lanczos"
+    model = _normal_map_model() if kind == "nm" else "lanczos"
     active_cache = DEFAULT_MAP_CACHE_DIR if cache_dir is None else cache_dir
     cache_path = (Path(active_cache) / f"{Path(entry).stem}_{sha256(source).hexdigest()[:12]}_{model}_{size[0]}x{size[1]}.png"
                   if active_cache else None)
@@ -339,8 +349,8 @@ def _map_metadata(
     root = ET.Element("root")
     ET.SubElement(root, "id").text = f"local.wotgim.map.{map_spec['key']}"
     ET.SubElement(root, "version").text = "1.0.0"
-    ET.SubElement(root, "name").text = f"{map_spec['name']} Albedo"
-    ET.SubElement(root, "description").text = f"Upscaled {map_spec['name']} albedo textures."
+    ET.SubElement(root, "name").text = f"{map_spec['name']} Textures"
+    ET.SubElement(root, "description").text = f"Upscaled {map_spec['name']} textures."
     manifest = {
         "version": 1,
         "map_id": map_spec["map_id"],
@@ -349,6 +359,8 @@ def _map_metadata(
         "marked": mark_badges,
         "rules": MAP_RULES_VERSION,
     }
+    if any(is_map_normal(entry) for entry in sources):
+        manifest["normal_scale"] = map_spec.get("normal_scale", 2)
     if atlases:
         manifest["atlases"] = atlases
     payload = json.dumps(manifest, separators=(",", ":"))
@@ -378,6 +390,7 @@ def _map_manifest(archive: ZipFile) -> dict:
     manifest = json.loads(data)
     if (not isinstance(manifest, dict) or manifest.get("version") != 1
             or type(manifest.get("scale")) is not int or manifest["scale"] not in (2, 4)
+            or type(manifest.get("normal_scale", 2)) is not int or manifest.get("normal_scale", 2) not in (2, 4)
             or not isinstance(manifest.get("sources"), dict) or not manifest["sources"]):
         raise ValueError("Invalid map build manifest")
     return manifest
@@ -397,7 +410,7 @@ def _validate_map_dds(archive, entry, dimensions, mips, fourcc, stock_mips):
 
 
 def validate_map_build(game_dir, map_spec: dict, archive_path, *, verify_members=True):
-    """Verify a map albedo archive against the sources mounted by the current client."""
+    """Verify a map texture archive against the sources mounted by the current client."""
     map_id = map_spec["map_id"]
     map_name = map_spec["name"]
     try:
@@ -439,7 +452,8 @@ def validate_map_build(game_dir, map_spec: dict, archive_path, *, verify_members
                 high = read_source(asset)
                 high_info = checked_dds(high)
                 eff_scale = map_upscale_factor(
-                    entry, high_info["width"], high_info["height"], scale, atlases=asset.get("atlases"),
+                    entry, high_info["width"], high_info["height"],
+                    map_asset_scale(entry, scale, manifest.get("normal_scale", 2)), atlases=asset.get("atlases"),
                 )
                 for a in asset.get("atlases") or ():
                     saved_a = manifest_atlases.get(a["entry"])
@@ -510,7 +524,7 @@ def validate_map_build(game_dir, map_spec: dict, archive_path, *, verify_members
                 raise ValueError(f"{map_name} archive members or compression do not match the build")
     except (OSError, ValueError, BadZipFile, KeyError, NotImplementedError) as err:
         return False, f"{map_name} build verification failed: {err}"
-    return True, f"Verified {len(manifest['sources'])} {map_name} textures at {scale}×"
+    return True, f"Verified {len(manifest['sources'])} {map_name} textures"
 
 
 def build_map_selection(
@@ -531,13 +545,17 @@ def build_map_selection(
     map_id = map_spec["map_id"]
     map_name = map_spec["name"]
     hw_compute.pin_current_thread_ecores(e_cores_only)
+    normal_scale = map_spec.get("normal_scale", 2)
     if not assets or type(scale) is not int or scale not in (2, 4):
-        raise ValueError(f"Select {map_name} albedo textures and a scale of 2× or 4×")
+        raise ValueError(f"Select {map_name} textures and a scale of 2× or 4×")
+    if type(normal_scale) is not int or normal_scale not in (2, 4):
+        raise ValueError("Normal scale must be 2× or 4×")
     for asset in assets:
         blocker = map_albedo_blocker(asset, map_id)
         if blocker:
             raise ValueError(f"{asset['entry']}: {blocker}")
-        map_scaled_dimensions(asset["entry"], asset["width"], asset["height"], scale, atlases=asset.get("atlases"))
+        map_scaled_dimensions(asset["entry"], asset["width"], asset["height"],
+                              map_asset_scale(asset["entry"], scale, normal_scale), atlases=asset.get("atlases"))
 
     # Ensure any selected atlas tile brings all unblocked sibling tiles in its atlas(es).
     asset_map = {a["entry"]: a for a in assets}
@@ -564,7 +582,8 @@ def build_map_selection(
             rec = asset_map.get(tile_entry)
             if rec is None:
                 raise ValueError(f"Atlas {atlas_entry} is missing sibling tile {tile_entry}")
-            factors.append(map_upscale_factor(tile_entry, rec["width"], rec["height"], scale, atlases=rec.get("atlases")))
+            factors.append(map_upscale_factor(tile_entry, rec["width"], rec["height"],
+                                              map_asset_scale(tile_entry, scale, normal_scale), atlases=rec.get("atlases")))
         atlas_factors[atlas_entry] = min(factors) if factors else scale
 
     output = Path(output_path)
@@ -593,7 +612,8 @@ def build_map_selection(
                 hw_compute.pin_current_thread_ecores(e_cores_only)
                 _check_cancel(cancel_event)
                 package, entry = asset["package"], asset["entry"]
-                eff_scale = map_upscale_factor(entry, asset["width"], asset["height"], scale, atlases=asset.get("atlases"))
+                eff_scale = map_upscale_factor(entry, asset["width"], asset["height"],
+                                               map_asset_scale(entry, scale, normal_scale), atlases=asset.get("atlases"))
                 for a in asset.get("atlases") or ():
                     eff_scale = min(eff_scale, atlas_factors[a["entry"]])
                 extra_mips = eff_scale.bit_length() - 1
@@ -611,13 +631,21 @@ def build_map_selection(
                     source_hashes[low["entry"]] = sha256(vanilla_low).hexdigest()
                     low_info = checked_dds(vanilla_low)
                     max_total_mips = extra_mips + 1 + low_info["mips"]
-                original, info, upscaled, top = upscaled_top(
-                    archives, package, entry, game_dir, work_dir, f"{map_spec['key']}_{index}",
-                    False, compute_mode, scale, mark_badges=mark_badges,
-                    e_cores_only=e_cores_only, model=model, cancel_event=cancel_event,
-                    max_total_mips=max_total_mips, pkg_lock=pkg_lock,
-                    eff_scale_override=eff_scale,
-                )
+                tag = f"{map_spec['key']}_{index}"
+                if is_map_normal(entry):
+                    original, info, upscaled, top = upscaled_companion(
+                        archives, package, entry, "nm", game_dir, work_dir, tag, compute_mode, normal_scale,
+                        e_cores_only=e_cores_only, cancel_event=cancel_event, pkg_lock=pkg_lock,
+                        eff_scale_override=eff_scale,
+                    )
+                else:
+                    original, info, upscaled, top = upscaled_top(
+                        archives, package, entry, game_dir, work_dir, tag,
+                        False, compute_mode, scale, mark_badges=mark_badges,
+                        e_cores_only=e_cores_only, model=model, cancel_event=cancel_event,
+                        max_total_mips=max_total_mips, pkg_lock=pkg_lock,
+                        eff_scale_override=eff_scale,
+                    )
                 source_hashes[entry] = sha256(original).hexdigest()
                 count = top["mips"]
                 width, height, fmt = top["width"], top["height"], info["fourcc"]

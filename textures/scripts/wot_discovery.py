@@ -53,6 +53,7 @@ DEFAULT_SCALES: Dict[str, int] = {
     "tank_anm_scale": 2,
     "camo_scale": 4,
     "map_scale": 4,
+    "map_normal_scale": 2,
 }
 _DISCOVERY_CACHE_LOCK = threading.Lock()
 _DISCOVERY_CACHE_FILE = os.path.join(_DATA_OUT_DIR, ".discovery_cache.json")
@@ -663,11 +664,12 @@ DECAL_ATLAS_MAX = 1024
 ATLAS_MAX_DIM = 8192
 DECAL_COMPANION_KINDS = ("nm", "gmm")
 _DECAL_COMPANION_SUFFIXES = tuple(f"_{kind}.dds" for kind in DECAL_COMPANION_KINDS)
-_MAP_ALBEDO_STEM_SUFFIXES = ("_am", "_am2", "_bam")
-_MAP_ALBEDO_SUFFIXES = tuple(f"{stem}{hd}.dds" for stem in _MAP_ALBEDO_STEM_SUFFIXES for hd in ("", "_hd"))
-_MAP_ALBEDO = re.compile(rb"(?:maps|content|vegetation|spaces)/[a-z0-9_./-]+_(?:AM|AM2|BAM)(?:_hd)?\.dds", re.IGNORECASE)
+_MAP_NORMAL_STEM_SUFFIXES = ("_nm", "_anm")
+_MAP_TEXTURE_STEM_SUFFIXES = ("_am", "_am2", "_bam") + _MAP_NORMAL_STEM_SUFFIXES
+_MAP_TEXTURE_SUFFIXES = tuple(f"{stem}{hd}.dds" for stem in _MAP_TEXTURE_STEM_SUFFIXES for hd in ("", "_hd"))
+_MAP_TEXTURE = re.compile(rb"(?:maps|content|vegetation|spaces)/[a-z0-9_./-]+_(?:AM|AM2|BAM|NM|ANM)(?:_hd)?\.dds", re.IGNORECASE)
 # Same pattern for pre-lowercased data: case-sensitive matching is ~8x faster than IGNORECASE.
-_MAP_ALBEDO_LOWER = re.compile(rb"(?:maps|content|vegetation|spaces)/[a-z0-9_./-]+_(?:am|am2|bam)(?:_hd)?\.dds")
+_MAP_TEXTURE_LOWER = re.compile(rb"(?:maps|content|vegetation|spaces)/[a-z0-9_./-]+_(?:am|am2|bam|nm|anm)(?:_hd)?\.dds")
 _MAP_TEX_EXT_LOWER = re.compile(rb"(?:maps|content|vegetation|spaces)/[a-z0-9_./-]+\.(?:dds|png|tga)")
 _SRT_TEX_LOWER = re.compile(rb"[a-z0-9_./-]+\.(?:dds|png|tga)")
 _ATLAS_REF_LOWER = re.compile(rb"(?:maps|content|vegetation|spaces)/[a-z0-9_./-]+\.atlas(?:_processed)?")
@@ -678,8 +680,8 @@ _SRT_REF_LOWER = re.compile(rb"(?:maps|content|vegetation|spaces)/[a-z0-9_./-]+\
 _ROCK_KEYWORDS = ("rock", "cliff", "stone", "mountain", "quarry", "granite", "limestone", "boulder", "crag")
 
 
-def _is_map_albedo_stem(stem_lower: str) -> bool:
-    return stem_lower.endswith(_MAP_ALBEDO_STEM_SUFFIXES)
+def _is_map_texture_stem(stem_lower: str) -> bool:
+    return stem_lower.endswith(_MAP_TEXTURE_STEM_SUFFIXES)
 
 
 def _strip_tex_ext(path_lower: str) -> str:
@@ -770,12 +772,12 @@ def scale_atlas_processed(data: bytes, factor: int) -> bytes:
 
 
 def classify_map_texture(entry: str, record: Dict[str, Any]) -> Tuple[str, str]:
-    """Return (category_id, category_label) for a map albedo texture."""
+    """Return (category_id, category_label) for a map texture."""
     entry_cf = entry.casefold()
     if entry_cf.startswith(DECAL_PREFIX):
         return "decals", "Ground Decals"
     if entry_cf.startswith("vegetation/"):
-        return "vegetation", "Trees & Vegetation"
+        return "vegetation", "Tree Trunks & Bark"
     atlases = record.get("atlases") or ()
     if entry_cf.startswith(("content/environment/", "content/outland/")):
         if any(("environment/" in a["entry"].casefold() or "outland/" in a["entry"].casefold()) for a in atlases):
@@ -848,7 +850,7 @@ def scan_client_maps(game_dir: str) -> List[Dict[str, Any]]:
 
 @lru_cache(maxsize=512)
 def _package_texture_entries(path: str, _size: int, _mtime_ns: int) -> tuple[tuple[str, str], ...]:
-    """(entry, lowercase) pairs of map-albedo candidates and decal companions in one package."""
+    """(entry, lowercase) pairs of map texture candidates and decal companions in one package."""
     try:
         with zipfile.ZipFile(path) as archive:
             names = archive.namelist()
@@ -857,7 +859,7 @@ def _package_texture_entries(path: str, _size: int, _mtime_ns: int) -> tuple[tup
     out = []
     for entry in names:
         lower = entry.lower()
-        if (lower.endswith(_MAP_ALBEDO_SUFFIXES)
+        if (lower.endswith(_MAP_TEXTURE_SUFFIXES)
                 or (lower.startswith(DECAL_PREFIX) and lower.endswith(_DECAL_COMPANION_SUFFIXES))):
             out.append((entry, lower))
     return tuple(out)
@@ -882,7 +884,7 @@ def _package_asset_entries(path: str, _size: int, _mtime_ns: int) -> tuple[tuple
 @lru_cache(maxsize=8)
 def _scan_map_albedo(map_id: str, packages: tuple[tuple[str, int, int], ...]) -> Dict[str, Dict[str, Any]]:
     use_disk = bool(packages) and not _is_temp_dir_path(packages[0][0])
-    disk_key = _discovery_key_hash(["map-scan-v2", map_id, packages]) if use_disk else ""
+    disk_key = _discovery_key_hash(["map-scan-v4", map_id, packages]) if use_disk else ""
     if use_disk:
         with _DISCOVERY_CACHE_LOCK:
             _load_discovery_disk_locked()
@@ -925,7 +927,7 @@ def _scan_map_albedo_uncached(map_id: str, packages: tuple[tuple[str, int, int],
 
     def _collect_refs_from_bytes(raw_lower: bytes, kind: str = "direct") -> None:
         norm = raw_lower.replace(b"\\", b"/")
-        for match in _MAP_ALBEDO_LOWER.findall(norm):
+        for match in _MAP_TEXTURE_LOWER.findall(norm):
             _add_ref(_strip_tex_ext(match.decode("ascii")), kind)
         for match in _ATLAS_REF_LOWER.findall(norm):
             atlas_seeds.add(match.decode("ascii"))
@@ -979,7 +981,7 @@ def _scan_map_albedo_uncached(map_id: str, packages: tuple[tuple[str, int, int],
                         sl = s.lower().replace("\\", "/")
                         if sl.endswith((".dds", ".png", ".tga")):
                             stem = _strip_tex_ext(sl)
-                            if _is_map_albedo_stem(stem) and sl.startswith(("maps/", "content/", "vegetation/", "spaces/")):
+                            if _is_map_texture_stem(stem) and sl.startswith(("maps/", "content/", "vegetation/", "spaces/")):
                                 _add_ref(stem, "secondary" if stem.endswith(("_bam", "_am2")) else "direct")
                         elif sl.endswith((".atlas", ".atlas_processed")):
                             atlas_seeds.add(sl)
@@ -1000,7 +1002,7 @@ def _scan_map_albedo_uncached(map_id: str, packages: tuple[tuple[str, int, int],
                     except (OSError, KeyError, zipfile.BadZipFile):
                         continue
                     _collect_refs_from_bytes(raw.lower())
-                if _MAP_ALBEDO.fullmatch(entry.encode("utf-8")):
+                if _MAP_TEXTURE.fullmatch(entry.encode("utf-8")):
                     stem = _strip_tex_ext(entry_low)
                     _add_ref(stem, "secondary" if stem.endswith(("_bam", "_am2")) else "direct")
 
@@ -1032,7 +1034,7 @@ def _scan_map_albedo_uncached(map_id: str, packages: tuple[tuple[str, int, int],
             low_vis = raw_vis.lower().replace(b"\\", b"/")
             for match in _MAP_TEX_EXT_LOWER.findall(low_vis):
                 stem = _strip_tex_ext(match.decode("ascii"))
-                if _is_map_albedo_stem(stem):
+                if _is_map_texture_stem(stem):
                     _add_ref(stem, "secondary" if stem.endswith(("_bam", "_am2")) else "direct")
             for match in _ATLAS_REF_LOWER.findall(low_vis):
                 atlas_seeds.add(match.decode("ascii"))
@@ -1046,7 +1048,7 @@ def _scan_map_albedo_uncached(map_id: str, packages: tuple[tuple[str, int, int],
             low_srt = raw_srt.lower().replace(b"\\", b"/")
             for match in _SRT_TEX_LOWER.findall(low_srt):
                 stem = _strip_tex_ext(match.decode("ascii"))
-                if not _is_map_albedo_stem(stem):
+                if not _is_map_texture_stem(stem):
                     continue
                 if sdir and "/" not in stem:
                     _add_ref(f"{sdir}/{stem}", "vegetation")
@@ -1057,6 +1059,7 @@ def _scan_map_albedo_uncached(map_id: str, packages: tuple[tuple[str, int, int],
 
         # 5. Traverse .atlas_processed -> coupled rock/cliff/building atlas tiles.
         parsed_atlases: List[Dict[str, Any]] = []
+        unresolved_normal_tiles: set[str] = set()
         seen_atlas_entries: set[str] = set()
         for a in sorted(atlas_seeds):
             cand = a if a.endswith(".atlas_processed") else f"{a}_processed"
@@ -1071,15 +1074,15 @@ def _scan_map_albedo_uncached(map_id: str, packages: tuple[tuple[str, int, int],
                 continue
             slot_keys: List[str] = []
             slot_dims: set[Tuple[int, int]] = set()
-            valid_albedo_atlas = True
+            valid_texture_atlas = True
             for slot in parsed["slots"]:
                 base = _strip_tex_ext(slot["path"].lower().replace("\\", "/"))
-                if not _is_map_albedo_stem(base):
-                    valid_albedo_atlas = False
-                    break
+                if not _is_map_texture_stem(base):
+                    valid_texture_atlas = False
                 slot_keys.append(base)
                 slot_dims.add((slot["x1"] - slot["x0"], slot["y1"] - slot["y0"]))
-            if not valid_albedo_atlas or not slot_keys:
+            if not valid_texture_atlas or not slot_keys:
+                unresolved_normal_tiles.update(key for key in slot_keys if is_map_normal(key))
                 continue
             seen_atlas_entries.add(hit[1])
             for k in slot_keys:
@@ -1129,7 +1132,8 @@ def _scan_map_albedo_uncached(map_id: str, packages: tuple[tuple[str, int, int],
                             "width": dims[0], "height": dims[1], "format": dims[2], "mips": dims[3],
                         }
                         continue
-                    if not lower.endswith(_MAP_ALBEDO_SUFFIXES):
+                    if (not lower.endswith(_MAP_TEXTURE_SUFFIXES)
+                            or (lower.startswith(DECAL_PREFIX) and _strip_tex_ext(lower).endswith(_MAP_NORMAL_STEM_SUFFIXES))):
                         continue
                     key = _strip_tex_ext(lower)
                     if key not in refs:
@@ -1163,6 +1167,7 @@ def _scan_map_albedo_uncached(map_id: str, packages: tuple[tuple[str, int, int],
                 break
             tile_entries.append(rec["entry"])
         if not all_resolved:
+            unresolved_normal_tiles.update(key for key in atlas["slot_keys"] if is_map_normal(key))
             continue
         summary = {
             "entry": atlas["entry"],
@@ -1190,6 +1195,8 @@ def _scan_map_albedo_uncached(map_id: str, packages: tuple[tuple[str, int, int],
                 "atlases": tile_atlases.get(entry, []),
                 "source_kind": ref_sources.get(key, "direct"),
             }
+            if key in unresolved_normal_tiles:
+                enriched["unresolved_atlas"] = True
             cat_id, cat_label = classify_map_texture(entry, enriched)
             enriched["category"] = cat_id
             enriched["category_label"] = cat_label
@@ -1210,12 +1217,21 @@ def scan_map_albedo(game_dir: str, map_id: str, *, force: bool = False) -> Dict[
         _scan_map_albedo.cache_clear()
         use_disk = bool(stamps) and not _is_temp_dir_path(stamps[0][0])
         if use_disk:
-            disk_key = _discovery_key_hash(["map-scan-v2", map_id, stamps])
+            disk_key = _discovery_key_hash(["map-scan-v4", map_id, stamps])
             with _DISCOVERY_CACHE_LOCK:
                 _load_discovery_disk_locked()
                 _DISCOVERY_DISK_DATA["maps"].pop(disk_key, None)
                 _save_discovery_disk_locked()
     return _scan_map_albedo(map_id, stamps)
+
+
+def is_map_normal(entry: str) -> bool:
+    lower = entry.casefold()
+    return not lower.startswith(DECAL_PREFIX) and _strip_tex_ext(lower).endswith(_MAP_NORMAL_STEM_SUFFIXES)
+
+
+def map_asset_scale(entry: str, albedo_scale: int, normal_scale: int) -> int:
+    return normal_scale if is_map_normal(entry) else albedo_scale
 
 
 def map_upscale_factor(
@@ -1255,8 +1271,23 @@ def map_scaled_dimensions(
     return width * factor, height * factor
 
 
+def is_excluded_map_vegetation(entry: str) -> bool:
+    parts = entry.casefold().split("/")
+    if parts[0] != "vegetation":
+        return False
+    if len(parts) < 3 or parts[1] not in {"broadleaves", "conifers", "palms_cacti"}:
+        return True
+    if any(re.search(r"(?:^|_)(?:bush|bushes|shrub|shrubs|cactus|cacti)(?:_|$)", part) for part in parts[2:-1]):
+        return True
+    return re.search(r"_(?:bark|trunk)_(?:am|am2|bam|nm|anm)$", _strip_tex_ext(parts[-1])) is None
+
+
 def map_albedo_blocker(record: Dict[str, Any], map_id: Optional[str] = None) -> str:
     entry_cf = record["entry"].casefold()
+    if is_excluded_map_vegetation(entry_cf):
+        return "Foliage and small vegetation stay at their original size"
+    if record.get("unresolved_atlas"):
+        return "Normal atlas has unsupported or missing tiles"
     if entry_cf.startswith("maps/landscape/"):
         return "Terrain atlas requires the original size"
     if entry_cf.startswith(DECAL_PREFIX):
@@ -1272,12 +1303,16 @@ def map_albedo_blocker(record: Dict[str, Any], map_id: Optional[str] = None) -> 
                     != (record["width"], record["height"], record["mips"])):
                 return f"Decal companion {Path(companion['entry']).name} does not match the albedo size or format"
     for atlas in record.get("atlases") or ():
+        if any(is_excluded_map_vegetation(tile) for tile in atlas.get("tiles", ())):
+            return "Atlas includes foliage or small vegetation"
         if max(atlas["width"], atlas["height"]) * 2 > ATLAS_MAX_DIM:
             return f"Texture atlas caps tiles at {ATLAS_MAX_DIM} px"
         if (atlas["slot_w"], atlas["slot_h"]) != (record["width"], record["height"]):
             return "Atlas slot size does not match texture"
     if map_id and entry_cf.startswith(f"spaces/{map_id.casefold()}/"):
         return "Map-wide space texture (kept at original size)"
+    if is_map_normal(entry_cf) and record["format"] != "DXT5":
+        return "Normal textures require DXT5nm"
     if record["format"] not in ("DXT1", "DXT5"):
         return "Unsupported DDS format"
     if record["split"]:
@@ -1310,19 +1345,46 @@ def expand_map_atlas_selection(
     return expanded
 
 
-def eligible_map_textures(catalog: Dict[str, Dict[str, Any]], map_id: str, scale: int) -> List[str]:
+def eligible_map_textures(catalog: Dict[str, Dict[str, Any]], map_id: str, scale: int, normal_scale: int = 2) -> List[str]:
     """Return sorted entries in catalog that are unblocked and valid at the given scale."""
     out: List[str] = []
     for entry, rec in catalog.items():
         if map_albedo_blocker(rec, map_id):
             continue
         try:
-            map_scaled_dimensions(entry, rec["width"], rec["height"], scale, atlases=rec.get("atlases"))
+            map_scaled_dimensions(entry, rec["width"], rec["height"], map_asset_scale(entry, scale, normal_scale),
+                                  atlases=rec.get("atlases"))
         except ValueError:
             continue
         out.append(entry)
     out.sort()
     return out
+
+def rescan_client_catalogs(game_dir: str, map_ids: Sequence[str]) -> None:
+    """Refresh client catalogs and discard cached discovery for maps opened later."""
+    _detect_client_paths_cached.cache_clear()
+    if not detect_client_paths(game_dir)["valid"]:
+        return
+
+    _CATALOG_CACHE.clear()
+    _resolve_tank_textures_cached.cache_clear()
+    _resolve_camo_specs_cached.cache_clear()
+    _scan_camos.cache_clear()
+    _scan_map_albedo.cache_clear()
+    _package_texture_entries.cache_clear()
+    _package_asset_entries.cache_clear()
+    _vehicle_icon_index.cache_clear()
+    with _DISCOVERY_CACHE_LOCK:
+        _load_discovery_disk_locked()
+        for entries in _DISCOVERY_DISK_DATA.values():
+            entries.clear()
+        _save_discovery_disk_locked()
+
+    scan_vehicle_catalog(game_dir)
+    scan_camo_catalog(game_dir)
+    for map_id in map_ids:
+        scan_map_albedo(game_dir, map_id)
+
 
 def scan_camo_catalog(game_dir: str, force: bool = False) -> Dict[str, CamoTexture]:
     info = detect_client_paths(game_dir)
@@ -1478,6 +1540,7 @@ def normalize_defaults(raw: Any) -> Dict[str, int]:
         "tank_anm_scale": (1, 2, 4),
         "camo_scale": (2, 4),
         "map_scale": (2, 4),
+        "map_normal_scale": (2, 4),
     }
     for key, allowed in valid_choices.items():
         val = raw.get(key)
@@ -1517,6 +1580,13 @@ def effective_map_scale(map_entry: Dict[str, Any], config: Optional[Dict[str, An
     if type(val) is int and val in (2, 4):
         return val
     return normalize_defaults((config or {}).get("defaults"))["map_scale"]
+
+
+def effective_map_normal_scale(map_entry: Dict[str, Any], config: Optional[Dict[str, Any]] = None) -> int:
+    val = map_entry.get("normal_scale")
+    if type(val) is int and val in (2, 4):
+        return val
+    return normalize_defaults((config or {}).get("defaults"))["map_normal_scale"]
 
 
 def default_config(game_dir: Optional[str] = None) -> Dict[str, Any]:

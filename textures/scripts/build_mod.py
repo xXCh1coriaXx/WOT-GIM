@@ -575,7 +575,8 @@ def _run_realesrgan_rgb(
     """Runs realesrgan-ncnn-vulkan.exe on an RGB image with explicit GPU ID and tile-size fallback."""
     owned_tmp: Optional[tempfile.TemporaryDirectory] = None
     if work_dir is None:
-        owned_tmp = tempfile.TemporaryDirectory()
+        os.makedirs(DEFAULT_CACHE_DIR, exist_ok=True)
+        owned_tmp = tempfile.TemporaryDirectory(dir=DEFAULT_CACHE_DIR)
         actual_work_dir = owned_tmp.name
     else:
         actual_work_dir = work_dir
@@ -1806,7 +1807,7 @@ def build_texture_wotmod(
     fd, staged = tempfile.mkstemp(prefix=".tank-", suffix=".wotmod.tmp", dir=out_dir)
     os.close(fd)
     try:
-        with tempfile.TemporaryDirectory() as work_dir:
+        with tempfile.TemporaryDirectory(dir=out_dir) as work_dir:
             sz = write_wotmod_stored(
                 staged, ordered_entries(work_dir),
                 meta={

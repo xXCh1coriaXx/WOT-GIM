@@ -246,7 +246,7 @@ class DeploymentSafetyTests(unittest.TestCase):
         cfg = {'game_dir': str(self.game), 'tanks': [], 'include_camos': False,
                'shadows': {'dynamic_shadows': True}}
         with mock.patch.object(core.ClientDeploymentTarget, 'capture', return_value=deployment), \
-             mock.patch.object(core, 'plan_sync', return_value={'core_build': True}), \
+             mock.patch.object(core, 'plan_sync', return_value={'core_build': True, 'attachments_error': ''}), \
              mock.patch.object(core, 'resolve_albedo_tank_specs', return_value={}), \
              mock.patch.object(core, 'build_unified_core_wotmod', side_effect=RuntimeError('build failed')), \
              mock.patch.object(core, 'apply_native_profile') as native, \
@@ -268,7 +268,7 @@ class DeploymentSafetyTests(unittest.TestCase):
             self.assertEqual((self.mods / core.CORE_WOTMOD).read_bytes(), b'new core')
             raise RuntimeError('cleanup reached')
         with mock.patch.object(core.ClientDeploymentTarget, 'capture', return_value=mock.Mock()), \
-             mock.patch.object(core, 'plan_sync', return_value={'core_build': True, 'core_sync': False}), \
+             mock.patch.object(core, 'plan_sync', return_value={'core_build': True, 'core_sync': False, 'attachments_error': ''}), \
              mock.patch.object(core, 'resolve_albedo_tank_specs', return_value={}), \
              mock.patch.object(core, 'build_unified_core_wotmod', side_effect=build), \
              mock.patch.object(core, 'cleanup_sync_packages', side_effect=cleanup):

@@ -51,12 +51,14 @@ from verify_mod import (  # noqa: E402
 )
 from map_textures import validate_map_build  # noqa: E402
 from unified_core import (  # noqa: E402
+    ATTACHMENT_WOTMOD,
     CORE_WOTMOD,
     SUPERSEDED_WOTMODS,
     SyncArchiveFacts,
     _any_native_enabled,
     archive_badges_current,
     archive_has_mip_badges,
+    attachment_package_status,
     core_archive_matches,
     ensure_unified_config,
     get_configured_maps,
@@ -559,14 +561,14 @@ def get_unified_status(
     camos_insp = _inspect(CAMOS_WOTMOD)
     c_path = os.path.join(out_dir, CAMOS_WOTMOD)
     selection_matches = False
-    camo_specs = []
+    camos_error = ""
     if include_camos:
         try:
             camo_specs = resolve_camo_specs(game_dir, camo_paths, effective_camo_scale(config))
             if camos_insp["built"]:
                 selection_matches = camo_archive_matches(c_path, camo_specs)
-        except ValueError:
-            pass
+        except ValueError as err:
+            camos_error = str(err)
     camos_marked = archive_has_mip_badges(c_path) if camos_insp["built"] else False
     want_camo_badges = bool(config.get("camo_mark_badges", False))
     camos_badges_ok = archive_badges_current(c_path) if want_camo_badges else not camos_marked
@@ -580,6 +582,7 @@ def get_unified_status(
         "size": camos_insp["size"],
         "selected_count": len(camo_paths),
         "selection_matches": selection_matches,
+        "error": camos_error,
         "marked": camos_marked,
         "mark_badges": want_camo_badges,
         "rebuild": camos_rebuild,
@@ -604,13 +607,16 @@ def get_unified_status(
         core_matches=core_sig_ok,
         tank_matches=tank_matches,
         active_specs={key: spec for key, spec in all_tank_specs.items() if spec.get("enabled", True)},
-        has_camo_specs=bool(camo_specs),
+        camos_error=camos_error,
         camos_match=selection_matches and camos_badges_ok,
     )
+    attachments = attachment_package_status(game_dir, out_dir, mods_dir, config)
     sync_plan = plan_sync(game_dir, out_dir, config, native_status=native_shadow,
-                          map_statuses=maps_by_key, archive_facts=archive_facts)
+                          map_statuses=maps_by_key, attachments_status=attachments, archive_facts=archive_facts)
 
-    if sync_plan["total_actions"] == 0:
+    if camos_error or attachments["error"]:
+        sync_state = "outdated"
+    elif sync_plan["total_actions"] == 0:
         sync_state = "synced"
     elif any(not w["built"] for w in enabled_checks) or any(
         not m_st.get("local_exists")
@@ -641,6 +647,7 @@ def get_unified_status(
         "core": core_status,
         "tanks": tanks_list,
         "camos": camos_status,
+        "attachments": attachments,
         "maps": maps_statuses,
         "preferences": {"ok": prefs_ok, "texture_quality": tq_val},
         "game_log_precache": game_log_precache,
@@ -749,6 +756,7 @@ def _check_sync_and_collisions(
     mods_dir: str,
     active_specs: Dict[str, Dict[str, Any]],
     include_camos: bool,
+    include_attachments: bool = False,
 ) -> tuple[bool, str]:
     if not mods_dir or not os.path.isdir(mods_dir):
         return False, f"Client mods dir not found: {mods_dir}"
@@ -756,6 +764,8 @@ def _check_sync_and_collisions(
     expected_mods = [CORE_WOTMOD] + [spec["wotmod"] for spec in active_specs.values()]
     if include_camos:
         expected_mods.append(CAMOS_WOTMOD)
+    if include_attachments:
+        expected_mods.append(ATTACHMENT_WOTMOD)
 
     for w_name in expected_mods:
         src = os.path.join(out_dir, w_name)
@@ -852,8 +862,20 @@ def run_unified_verification(
         "detail": f"ZIP_STORED, HD==2*SD, full-mip camos ({len(active_specs)} tanks)",
     })
 
+    attachments = attachment_package_status(gdir, out_dir, mods_dir, cfg, verify_members=True)
+    if attachments["selected_count"] or attachments["installed"]:
+        checks.append({
+            "name": "3D Attachment WOTMOD",
+            "ok": not attachments["error"] and not attachments["action"],
+            "detail": attachments["error"] or (
+                f"Pending {attachments['action']}" if attachments["action"] else "Current sources and installed package match"
+            ),
+        })
+
     _step(4, "Checking client sync & VFS collisions")
-    ok_sync, sync_detail = _check_sync_and_collisions(out_dir, mods_dir, active_specs, include_camos)
+    ok_sync, sync_detail = _check_sync_and_collisions(
+        out_dir, mods_dir, active_specs, include_camos, bool(attachments["selected_count"]),
+    )
     checks.append({"name": "Client Sync & Zero VFS Collisions", "ok": ok_sync, "detail": sync_detail})
 
     _step(5, "Checking tank texture overrides")

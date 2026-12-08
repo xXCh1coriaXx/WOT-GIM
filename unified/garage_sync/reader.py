@@ -12,6 +12,7 @@ if _TEXTURES_SCRIPTS not in sys.path:
     sys.path.insert(0, _TEXTURES_SCRIPTS)
 
 from wot_discovery import detect_client_paths, scan_camo_catalog  # noqa: E402
+from .attachments import resolve_attachment_assets
 
 DEFAULT_GARAGE_SNAPSHOT_PATH = os.path.join(
     os.environ.get("LOCALAPPDATA") or os.path.expanduser("~"),
@@ -69,6 +70,7 @@ def match_garage_snapshot(game_dir: str, snapshot_path: Optional[str] = None) ->
     if snap is None:
         return {
             "available": False,
+            "attachments_available": False,
             "updated_at": None,
             "vehicle_count": 0,
             "vehicles": {},
@@ -78,11 +80,22 @@ def match_garage_snapshot(game_dir: str, snapshot_path: Optional[str] = None) ->
         }
 
     camo_map = _camo_lookup(game_dir)
+    def attachments_for(vehicle):
+        raw = vehicle.get("attachments")
+        if not isinstance(raw, list):
+            return {}
+        return {_attachment_id(item.get("id")): item for item in raw if isinstance(item, dict)}
+
+    vehicle_attachments = {index: attachments_for(vehicle) for index, vehicle in enumerate(snap["vehicles"])
+                           if isinstance(vehicle, dict)}
+    attachment_catalog = resolve_attachment_assets(
+        game_dir, {item_id for attached in vehicle_attachments.values() for item_id in attached if item_id},
+    )
     vehicles_out: Dict[str, Dict[str, Any]] = {}
     equipped_camos: Dict[str, set[str]] = {}
     missing_camos: set[str] = set()
 
-    for raw in snap["vehicles"]:
+    for index, raw in enumerate(snap["vehicles"]):
         if not isinstance(raw, dict):
             continue
         vdir = str(raw.get("vehicle_dir") or "").strip()
@@ -136,10 +149,15 @@ def match_garage_snapshot(game_dir: str, snapshot_path: Optional[str] = None) ->
             "styles": styles,
             "skin_dirs": skin_dirs,
             "camos": veh_camos,
+            "attachments": [
+                {**attachment_catalog[item_id], "name": str(item.get("name") or attachment_catalog[item_id]["name"])}
+                for item_id, item in vehicle_attachments[index].items() if item_id in attachment_catalog
+            ],
         }
 
     return {
         "available": True,
+        "attachments_available": snap.get('attachments_available') is True,
         "updated_at": snap.get("updated_at"),
         "vehicle_count": len(vehicles_out),
         "vehicles": vehicles_out,
@@ -147,3 +165,10 @@ def match_garage_snapshot(game_dir: str, snapshot_path: Optional[str] = None) ->
         "equipped_camo_entries": sorted(equipped_camos.keys()),
         "missing_equipped_camos": sorted(missing_camos),
     }
+
+
+def _attachment_id(value):
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return 0

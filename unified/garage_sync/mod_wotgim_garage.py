@@ -42,6 +42,7 @@ def _collect_outfit_camos(outfit, items_cache, season, veh_int_cd, camos_by_tex)
             cds.add(int_cd)
     except Exception:
         pass
+    style_outfit = None
     style_id = getattr(outfit, 'id', 0)
     if style_id:
         try:
@@ -69,6 +70,26 @@ def _collect_outfit_camos(outfit, items_cache, season, veh_int_cd, camos_by_tex)
             'texture': tex,
             'name': getattr(item, 'userName', '') or '',
         }
+    return style_outfit
+
+
+def _collect_outfit_attachments(outfit, items_cache, attachments):
+    if outfit is None:
+        return
+    try:
+        cds = list(outfit.items())
+    except Exception:
+        return
+    for int_cd in cds:
+        try:
+            item = items_cache.items.getItemByCD(int_cd)
+            if item is None or item.itemTypeID != GUI_ITEM_TYPE.ATTACHMENT:
+                continue
+            item_id = int(item.id)
+            if item_id > 0:
+                attachments[item_id] = {'id': item_id, 'name': item.userName or str(item_id)}
+        except Exception:
+            continue
 
 
 def _collect_vehicle_record(veh, items_cache):
@@ -83,6 +104,7 @@ def _collect_vehicle_record(veh, items_cache):
     seasons = getattr(SeasonType, 'COMMON_SEASONS', (1, 2, 4))
     styles_by_key = {}
     camos_by_tex = {}
+    attachments = {}
     veh_int_cd = getattr(veh, 'intCD', 0)
 
     for season in seasons:
@@ -120,7 +142,10 @@ def _collect_vehicle_record(veh, items_cache):
                     'models_set': models_set,
                 }
 
-        _collect_outfit_camos(outfit, items_cache, season, veh_int_cd, camos_by_tex)
+        style_outfit = _collect_outfit_camos(outfit, items_cache, season, veh_int_cd, camos_by_tex)
+        _collect_outfit_attachments(outfit, items_cache, attachments)
+        if style_outfit is not outfit:
+            _collect_outfit_attachments(style_outfit, items_cache, attachments)
 
     return {
         'nation_tag': nation_tag,
@@ -129,6 +154,7 @@ def _collect_vehicle_record(veh, items_cache):
         'tier': int(getattr(veh, 'level', 0) or 0),
         'styles': list(styles_by_key.values()),
         'camos': list(camos_by_tex.values()),
+        'attachments': list(attachments.values()),
     }
 
 
@@ -149,6 +175,7 @@ def _export_garage():
         records.sort(key=lambda r: (r['tier'], r['vehicle_dir']))
         payload = {
             'version': 1,
+            'attachments_available': True,
             'updated_at': int(time.time()),
             'vehicles': records,
         }

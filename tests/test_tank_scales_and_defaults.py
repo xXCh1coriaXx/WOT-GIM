@@ -51,6 +51,7 @@ class TestTankScalesAndDefaults(unittest.TestCase):
             "tank_anm_scale": 1,
             "camo_scale": 2,
             "map_scale": 4,
+            "map_normal_scale": 2,
         })
 
     def test_legacy_model_migration_on_load_config(self):
@@ -225,12 +226,11 @@ class TestTankScalesAndDefaults(unittest.TestCase):
             self.assertEqual(calls, [0])
             self.assertTrue(unified_core.archive_badges_current(out_wotmod))
 
-    def test_camos_tab_and_gui_design_docs_contract(self):
+    def test_camo_manager_and_gui_design_docs_contract(self):
         html = (REPO_ROOT / "unified" / "gui_static" / "index.html").read_text(encoding="utf-8")
-        self.assertIn('data-tab="camos"', html)
-        self.assertIn('id="panel-camos"', html)
-        self.assertIn('id="camoNationStrip"', html)
-        self.assertIn('id="camoCategoryBar"', html)
+        self.assertNotIn('data-tab="camos"', html)
+        self.assertIn('id="camoManager"', html)
+        self.assertIn('id="vehGarageCamosList"', html)
         self.assertNotIn('id="camosSubtab"', html)
         self.assertNotIn('id="camoNation"', html)
 

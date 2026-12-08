@@ -86,6 +86,7 @@ async function renderTextureComparison() {
   const imageUrl = (variant) => {
     const params = new URLSearchParams({ entry: tex.entry, variant, pkg: tex.pkg });
     if (tex.map) params.set("map", tex.map);
+    if (tex.attachment) params.set("attachment", tex.attachment);
     return `/api/texture-image?${params}`;
   };
   const loadUpscaled = async () => {

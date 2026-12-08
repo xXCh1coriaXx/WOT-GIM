@@ -209,15 +209,6 @@ code {
   margin: 0 2px;
 }
 
-.btn-icon {
-  padding: 0;
-  width: 34px;
-  height: 34px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-}
-
 /* Buttons */
 .btn {
   appearance: none;
@@ -230,6 +221,15 @@ code {
   font-weight: 600;
   cursor: pointer;
   transition: background 0.15s, border-color 0.15s, opacity 0.15s;
+}
+
+.btn-icon {
+  width: 38px;
+  height: 36px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
 }
 
 .btn:hover:not(:disabled) {
@@ -533,6 +533,24 @@ code {
   width: 15px;
   height: 15px;
   cursor: pointer;
+}
+
+.toggle-row input.texture-ineligible[type="checkbox"] {
+  accent-color: var(--red);
+  flex-shrink: 0;
+}
+
+.toggle-row input.texture-ineligible[type="checkbox"]:disabled {
+  appearance: none;
+  background: var(--red);
+  border-radius: 3px;
+  cursor: not-allowed;
+}
+
+@media (forced-colors: active) {
+  .toggle-row input.texture-ineligible[type="checkbox"]:disabled {
+    appearance: auto;
+  }
 }
 
 .card-actions {
@@ -1418,8 +1436,8 @@ code {
 }
 
 .vehicle-header-icon {
-  width: 88px;
-  height: 54px;
+  width: 104px;
+  height: 64px;
   flex-shrink: 0;
   display: flex;
   align-items: center;
@@ -1449,6 +1467,22 @@ code {
 
 .veh-skins-row[hidden] {
   display: none;
+}
+
+.vehicle-equipment {
+  margin-top: 24px;
+}
+
+.vehicle-equipment .catalog-grid {
+  max-width: 46rem;
+  margin-top: 10px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+@media (max-width: 600px) {
+  .vehicle-equipment .catalog-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 .veh-skins-toggles {

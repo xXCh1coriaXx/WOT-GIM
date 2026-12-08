@@ -423,7 +423,7 @@ class TestUnifiedWebGUI(unittest.TestCase):
 
                     request = urllib.request.Request(
                         f"{base}/api/map-selection",
-                        data=json.dumps({"map": "karelia", "textures": [map_hd], "scale": 4}).encode(),
+                        data=json.dumps({"map": "karelia", "textures": [map_hd], "scale": 4, "normal_scale": 2}).encode(),
                         headers=_json_hdr,
                     )
                     with urllib.request.urlopen(request, timeout=10) as response:
@@ -436,7 +436,8 @@ class TestUnifiedWebGUI(unittest.TestCase):
                     )
                     with urllib.request.urlopen(request, timeout=10) as response:
                         saved_cfg = json.load(response)["config"]
-                        self.assertEqual(next(m for m in saved_cfg["maps"] if m["key"] == "karelia")["textures"], [map_hd])
+                        saved_map = next(m for m in saved_cfg["maps"] if m["key"] == "karelia")
+                        self.assertEqual((saved_map["textures"], saved_map["scale"], saved_map["normal_scale"]), ([map_hd], 4, 2))
 
                     request = urllib.request.Request(
                         f"{base}/api/map-selection",
@@ -589,6 +590,127 @@ class TestUnifiedWebGUI(unittest.TestCase):
                     with self.assertRaises(urllib.error.HTTPError) as ctx:
                         urllib.request.urlopen(f"{base}/api/texture-image?{query}", timeout=10)
                     self.assertEqual(ctx.exception.code, 400)
+            finally:
+                srv.shutdown()
+                srv.server_close()
+                thread.join(timeout=2)
+
+    def test_attachment_apply_builds_shared_archive_once_and_preserves_foreign_file(self):
+        import attachment_textures
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            game, _ = self._make_synthetic_client(root / "client")
+            out = root / "out"
+            out.mkdir()
+            mods = Path(wot_discovery.detect_client_paths(str(game))["mods_dir"])
+            mods.mkdir(parents=True, exist_ok=True)
+            config = {"game_dir": str(game), "tanks": [], "include_camos": False, "attachment_ids": [25, 30]}
+            config_path = root / "config.json"
+            config_path.write_text(json.dumps(config), encoding="utf-8")
+            entry = "content/3D_Customization/Test_AM.dds"
+
+            def dds(width, height, mips):
+                return wot_common.build_dds_header(width, height, mips, "DXT5") + bytes(sum(
+                    wot_common.calc_dxt_mip_size(max(1, width >> level), max(1, height >> level), "DXT5")
+                    for level in range(mips)
+                ))
+
+            source = root / "source.pkg"
+            with zipfile.ZipFile(source, "w") as archive:
+                archive.writestr(entry, dds(8, 8, 4))
+            asset = {"entry": entry, "package": str(source), "width": 8, "height": 8, "split": False, "low": None}
+            resolved = {item_id: {"name": str(item_id), "textures": [asset]} for item_id in (25, 30)}
+
+            def upscale(packages, pkg, member, *_args, **_kwargs):
+                original = packages[pkg].read(member)
+                top = dds(16, 16, 1)
+                return original, attachment_textures.checked_dds(original), top, attachment_textures.checked_dds(top)
+
+            with (
+                mock.patch.object(unified_core, "resolve_attachment_assets", return_value=resolved),
+                mock.patch.object(unified_web_gui, "DEFAULT_OUT_DIR", str(out)),
+                mock.patch.object(unified_web_gui.ClientDeploymentTarget, "require_current"),
+                mock.patch.object(unified_web_gui, "_inspect_native_shadow", return_value={}),
+                mock.patch.object(attachment_textures, "upscaled_top", side_effect=upscale) as encode,
+            ):
+                manager = mock.Mock()
+                status, _ = unified_web_gui._dispatch_apply_sync(str(config_path), manager, apply_native_raw=False)
+                self.assertEqual(status, 202)
+                jobs = manager.start.call_args.kwargs["subjobs"]
+                attachments = [job for job in jobs if job[1] == "attachments"]
+                self.assertEqual(len(attachments), 1)
+                attachments[0][2](None, threading.Event())
+                encode.assert_called_once()
+                installed = mods / attachment_textures.ATTACHMENT_WOTMOD
+                self.assertTrue(attachment_textures.is_attachment_archive(installed))
+                self.assertEqual(unified_core.attachment_package_status(str(game), str(out), str(mods), config)["action"], "")
+                deselected = {**config, "attachment_ids": []}
+                plan = unified_core.plan_sync(str(game), str(out), deselected)
+                self.assertEqual(plan["attachments_action"], "remove")
+                unified_core.cleanup_sync_packages(str(mods), str(out), plan)
+                self.assertFalse(installed.exists())
+                installed.write_bytes(b"foreign")
+                self.assertEqual(unified_core.plan_sync(str(game), str(out), deselected)["attachments_action"], "")
+                self.assertIn("unowned", unified_core.attachment_package_status(str(game), str(out), str(mods), config)["error"])
+                self.assertEqual(installed.read_bytes(), b"foreign")
+
+    def test_missing_selected_camo_does_not_schedule_package_removal(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            game, _ = self._make_synthetic_client(root / "client")
+            out = root / "out"
+            out.mkdir()
+            mods = Path(wot_discovery.detect_client_paths(str(game))["mods_dir"])
+            mods.mkdir(parents=True, exist_ok=True)
+            (mods / wot_common.CAMOS_WOTMOD).write_bytes(b"installed selection")
+            config = {"game_dir": str(game), "tanks": [], "include_camos": True,
+                      "camo_textures": ["vehicles/skins/camouflage/removed.dds"]}
+            plan = unified_core.plan_sync(str(game), str(out), config)
+            self.assertIn("removed.dds", plan["camos_error"])
+            self.assertFalse(plan["camos_remove"])
+            self.assertFalse(plan["camos_build"])
+            self.assertFalse(plan["camos_sync"])
+            self.assertTrue(unified_core.plan_sync(str(game), str(out), {**config, "camo_textures": []})["camos_remove"])
+
+    def test_reload_status_rescans_client_catalogs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            packages = root / "res" / "packages"
+            packages.mkdir(parents=True)
+            vehicle_pkg = packages / "vehicles_level_04_hd.pkg"
+            with zipfile.ZipFile(vehicle_pkg, "w") as archive:
+                archive.writestr("vehicles/british/GB01_Test/Hull_AM_hd.dds", b"")
+            cfg_path = root / "config.json"
+            cfg_path.write_text(json.dumps({"game_dir": tmp, "tanks": []}), encoding="utf-8")
+
+            srv, port = unified_web_gui.start_server(port=0, config_path=str(cfg_path))
+            thread = threading.Thread(target=srv.serve_forever, daemon=True)
+            thread.start()
+            try:
+                base = f"http://127.0.0.1:{port}"
+                with urllib.request.urlopen(f"{base}/api/catalog", timeout=5) as response:
+                    self.assertEqual(json.load(response)["total"], 1)
+                with zipfile.ZipFile(vehicle_pkg, "a") as archive:
+                    archive.writestr("vehicles/british/GB02_Test/Hull_AM_hd.dds", b"")
+
+                with (
+                    mock.patch.object(wot_discovery, "_save_discovery_disk_locked"),
+                    mock.patch.object(unified_core, "_save_map_validate_disk_locked"),
+                    mock.patch.object(wot_discovery, "scan_camo_catalog", wraps=wot_discovery.scan_camo_catalog) as camos,
+                    mock.patch.object(wot_discovery, "scan_map_albedo", wraps=wot_discovery.scan_map_albedo) as maps,
+                ):
+                    with urllib.request.urlopen(f"{base}/api/status", timeout=5) as response:
+                        self.assertIn("maps", json.load(response))
+                    camos.assert_not_called()
+                    maps.assert_not_called()
+                    with urllib.request.urlopen(f"{base}/api/status?rescan=1", timeout=5) as response:
+                        self.assertIn("maps", json.load(response))
+                    camos.assert_called_once()
+                    self.assertEqual({call.args[1] for call in maps.call_args_list}, {"01_karelia", "63_tundra"})
+
+                with urllib.request.urlopen(f"{base}/api/catalog", timeout=5) as response:
+                    self.assertEqual(json.load(response)["total"], 2)
             finally:
                 srv.shutdown()
                 srv.server_close()

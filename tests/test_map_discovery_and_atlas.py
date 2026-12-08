@@ -101,6 +101,10 @@ class TestMapDiscoveryAndAtlas(unittest.TestCase):
             rock2_sd = "content/Environment/00_Tiles/Rock_02_AM.dds"
             birch_hd = "vegetation/Broadleaves/Birch/Birch_AM_hd.dds"
             birch_sd = "vegetation/Broadleaves/Birch/Birch_AM.dds"
+            bark = "vegetation/Broadleaves/Birch/Birch_Bark_AM.dds"
+            bark_normal = "vegetation/Broadleaves/Birch/Birch_Bark_NM.dds"
+            shrub_bark = "vegetation/Broadleaves/Shrubs/Bush_Wild/Bush_Wild_Bark_AM.dds"
+            grass = "vegetation/Grass/Tundra/Tundra_AM.dds"
             prop_bam = "content/Buildings/Prop/Prop_BAM.dds"
             bld_am2 = "content/Buildings/House/House_AM2.dds"
             prefab_am = "content/Decor/Flag/Flag_AM.dds"
@@ -114,13 +118,18 @@ class TestMapDiscoveryAndAtlas(unittest.TestCase):
                 zf.writestr("spaces/63_tundra/space.bin", _make_bwst([
                     "content/Environment/00_Atlases/hd_env_rock_atlas_AM.atlas",
                     "vegetation/Broadleaves/Birch/Birch.srt",
+                    shrub_bark,
+                    grass,
                     "content/Buildings/Prop/Prop.model",
                     "content/CGFPrefabs/Flag.prefab",
                 ]))
 
             with zipfile.ZipFile(pkgs / "shared_content-part1.pkg", "w", compression=zipfile.ZIP_STORED) as zf:
                 zf.writestr(atlas_entry, atlas_bin)
-                zf.writestr("vegetation/Broadleaves/Birch/Birch.srt", b"header\x00Birch_AM.tga\x00")
+                zf.writestr("vegetation/Broadleaves/Birch/Birch.srt",
+                            b"header\x00Birch_AM.tga\x00Birch_Bark_AM.tga\x00Birch_Bark_NM.tga\x00")
+                for entry in (bark, bark_normal, shrub_bark, grass):
+                    zf.writestr(entry, _dds_bytes(128, 128, 8))
                 zf.writestr("content/Buildings/Prop/Prop.model", b"<nodefullVisual>content/Buildings/Prop/Prop</nodefullVisual>")
                 zf.writestr("content/Buildings/Prop/Prop.visual_processed",
                             b"content/Buildings/Prop/Prop_BAM.dds\x00content/Buildings/House/House_AM2.dds\x00")
@@ -150,7 +159,14 @@ class TestMapDiscoveryAndAtlas(unittest.TestCase):
             self.assertEqual(expanded, {rock1_hd, rock2_hd})
 
             eligible = wot_discovery.eligible_map_textures(catalog, "63_tundra", 2)
-            self.assertEqual(set(eligible), {rock1_hd, rock2_hd, birch_hd, prop_bam, bld_am2, prefab_am})
+            self.assertEqual(set(eligible), {rock1_hd, rock2_hd, bark, bark_normal, prop_bam, bld_am2, prefab_am})
+            for entry in (birch_hd, shrub_bark, grass):
+                self.assertIn("small vegetation", wot_discovery.map_albedo_blocker(catalog[entry]))
+            old_selection = [grass, birch_hd, bark, bark_normal, shrub_bark]
+            configured = core.get_configured_maps({"maps": [{"map_id": "63_tundra", "textures": old_selection}]})
+            self.assertEqual(configured[0]["textures"], [bark, bark_normal])
+            legacy = core.get_configured_maps({"karelia_textures": old_selection})
+            self.assertEqual(legacy[0]["textures"], [bark, bark_normal])
 
             # Build with only rock1_hd passed — build_map_selection auto-expands rock2_hd and patches .atlas_processed.
             out_wotmod = root / "out" / "tundra_albedo.wotmod"
@@ -183,6 +199,59 @@ class TestMapDiscoveryAndAtlas(unittest.TestCase):
             with zipfile.ZipFile(out_wotmod) as zf:
                 built_atlas = wot_discovery.parse_atlas_processed(zf.read(f"res/{atlas_entry}"))
                 self.assertEqual((built_atlas["width"], built_atlas["height"]), (2048, 1024))
+
+    def test_map_build_uses_independent_normal_scale(self):
+        map_id = "63_tundra"
+        albedo = "content/Buildings/Wall_AM.dds"
+        normal_sd = "content/Buildings/Wall_ANM.dds"
+        normal_hd = "content/Buildings/Wall_ANM_hd.dds"
+        config = {"maps": [{"map_id": map_id, "scale": 2}], "defaults": {"map_normal_scale": 4}}
+        spec = core.get_configured_maps(config)[0]
+        self.assertEqual((spec["scale"], spec["normal_scale"]), (2, 4))
+        self.assertNotIn("normal_scale", core.serialize_maps_for_config([spec])[0])
+        self.assertEqual(core.serialize_maps_for_config([{**spec, "normal_scale_override": 2}])[0]["normal_scale"], 2)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            packages = root / "res" / "packages"
+            packages.mkdir(parents=True)
+            out = root / spec["wotmod"]
+            with zipfile.ZipFile(packages / f"{map_id}.pkg", "w") as archive:
+                archive.writestr(albedo, _dds_bytes(32, 32, 6))
+                archive.writestr(normal_sd, _dds_bytes(16, 16, 5))
+                archive.writestr(normal_hd, _dds_bytes(32, 32))
+
+            catalog = wot_discovery.scan_map_albedo(tmp, map_id)
+            spec["textures"] = [albedo, normal_hd]
+            self.assertEqual(set(catalog), set(spec["textures"]))
+            self.assertTrue(wot_discovery.is_map_normal(normal_hd))
+            self.assertFalse(wot_discovery.is_map_normal("maps/decals_pbs/wall_nm.dds"))
+
+            def encode(image, fmt, mips, *_args, uniform=False, **_kwargs):
+                if uniform:
+                    return _dds_bytes(*image.size, int(mips), fmt)
+                output = io.BytesIO()
+                image.save(output, format="DDS", pixel_format=fmt)
+                return output.getvalue()
+
+            with (
+                mock.patch.object(map_textures, "DEFAULT_MAP_CACHE_DIR", str(root / "cache")),
+                mock.patch.object(map_textures, "_extract_pkg_dds_as_rgba",
+                                  return_value=Image.new("RGBA", (32, 32), (0, 128, 0, 255))),
+                mock.patch.object(map_textures, "_upscale_rgb", side_effect=lambda rgb, *_a, **_kw: rgb),
+                mock.patch.object(map_textures, "_normal_map_model", return_value="lanczos"),
+                mock.patch.object(map_textures, "_texconv_encode", side_effect=encode),
+            ):
+                map_textures.build_map_selection(tmp, spec, list(catalog.values()), 2, None, None, output_path=out)
+
+            self.assertEqual(map_textures.read_map_manifest(out)["normal_scale"], 4)
+            ok, detail = map_textures.validate_map_build(tmp, spec, out, verify_members=True)
+            self.assertTrue(ok, detail)
+            with zipfile.ZipFile(out) as archive:
+                for entry, size in ((albedo, 64), (normal_hd, 128), (normal_sd, 64)):
+                    with self.subTest(entry=entry):
+                        info = map_textures.checked_dds(archive.read(f"res/{entry}"))
+                        self.assertEqual((info["width"], info["height"]), (size, size))
 
     def test_merged_maps_atlas_factor_safety(self):
         with tempfile.TemporaryDirectory() as tmp:

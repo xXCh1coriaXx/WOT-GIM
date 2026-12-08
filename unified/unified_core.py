@@ -55,6 +55,8 @@ from wot_discovery import (  # noqa: E402
     camo_archive_matches,
     detect_client_paths,
     effective_camo_scale,
+    effective_map_normal_scale,
+    is_excluded_map_vegetation,
     effective_map_scale,
     expand_map_atlas_selection,
     is_excluded_tank_texture,
@@ -70,12 +72,20 @@ from wot_discovery import (  # noqa: E402
 from map_textures import (  # noqa: E402
     MAP_RULES_VERSION,
     build_map_selection,
+    is_map_normal,
     map_albedo_blocker,
+    map_asset_scale,
     read_map_manifest,
     scaled_dimensions,
     map_scaled_dimensions,
     scan_map_albedo,
     validate_map_build,
+)
+from attachment_textures import (  # noqa: E402
+    ATTACHMENT_WOTMOD,
+    attachment_archive_matches,
+    build_attachment_wotmod,
+    is_attachment_archive,
 )
 from verify_mod import sha256_file  # noqa: E402
 from wot_lock import mutation_lock  # noqa: E402
@@ -94,8 +104,10 @@ from patch_xml_optimizations import (  # noqa: E402
 )
 
 try:
+    from garage_sync.attachments import resolve_attachment_assets  # noqa: E402
     from garage_sync.py27_pyc import build_py27_exec_pyc  # noqa: E402
 except ImportError:
+    from unified.garage_sync.attachments import resolve_attachment_assets  # noqa: E402
     from unified.garage_sync.py27_pyc import build_py27_exec_pyc  # noqa: E402
 
 GARAGE_MOD_ENTRY = "res/scripts/client/gui/mods/mod_wotgim_garage.pyc"
@@ -553,6 +565,8 @@ def cleanup_sync_packages(mods_dir: str, out_dir: str, plan: Dict[str, Any]) -> 
     names = set(plan["superseded_remove"]) | set(plan["tanks_remove"])
     if plan["camos_remove"]:
         names.add(CAMOS_WOTMOD)
+    if plan.get("attachments_action") == "remove" and is_attachment_archive(Path(mods_dir) / ATTACHMENT_WOTMOD):
+        names.add(ATTACHMENT_WOTMOD)
     return _remove_files(mods_dir, sorted(names), strict=True)
 
 
@@ -643,6 +657,12 @@ def _orphan_tank_archives(mods_dir: str, enabled_names: set[str]) -> List[str]:
 
 
 
+def _configured_map_textures(paths: Any) -> List[str]:
+    if not isinstance(paths, list):
+        return []
+    return sorted({path for path in paths if isinstance(path, str) and not is_excluded_map_vegetation(path)})
+
+
 def get_configured_maps(config: Dict[str, Any]) -> List[Dict[str, Any]]:
     """Return normalized map specs from config, migrating legacy karelia_* keys if needed."""
     raw = config.get("maps")
@@ -658,15 +678,17 @@ def get_configured_maps(config: Dict[str, Any]) -> List[Dict[str, Any]]:
             seen.add(spec["key"])
             raw_scale = entry.get("scale")
             scale_override = raw_scale if type(raw_scale) is int and raw_scale in (2, 4) else None
-            textures = entry.get("textures", [])
+            normal_override = entry.get("normal_scale")
             items.append({
                 **spec,
                 "wotmod": str(entry.get("wotmod") or spec["wotmod"]),
                 "enabled": bool(entry.get("enabled", True)),
                 "scale": effective_map_scale(entry, config),
                 "scale_override": scale_override,
+                "normal_scale": effective_map_normal_scale(entry, config),
+                "normal_scale_override": normal_override if type(normal_override) is int and normal_override in (2, 4) else None,
                 "mark_badges": bool(entry.get("mark_badges", False)),
-                "textures": sorted({t for t in textures if isinstance(t, str)}) if isinstance(textures, list) else [],
+                "textures": _configured_map_textures(entry.get("textures")),
             })
         if items:
             return items
@@ -685,11 +707,13 @@ def get_configured_maps(config: Dict[str, Any]) -> List[Dict[str, Any]]:
                 "scale": karelia_scale,
                 "scale_override": karelia_override,
                 "mark_badges": False,
-                "textures": sorted({t for t in karelia_textures if isinstance(t, str)})
-                if isinstance(karelia_textures, list) else [],
+                "textures": _configured_map_textures(karelia_textures),
             })
         else:
             migrated.append({**base, "enabled": True, "scale": default_map_scale, "scale_override": None, "mark_badges": False, "textures": []})
+    for item in migrated:
+        item["normal_scale"] = effective_map_normal_scale({}, config)
+        item["normal_scale_override"] = None
     return migrated
 
 
@@ -704,11 +728,14 @@ def serialize_maps_for_config(maps_list: Sequence[Dict[str, Any]]) -> List[Dict[
             "wotmod": item["wotmod"],
             "enabled": bool(item.get("enabled", True)),
             "mark_badges": bool(item.get("mark_badges", False)),
-            "textures": sorted({t for t in item.get("textures", []) if isinstance(t, str)}),
+            "textures": _configured_map_textures(item.get("textures")),
         }
         override = item.get("scale_override")
         if type(override) is int and override in (2, 4):
             entry["scale"] = override
+        normal_override = item.get("normal_scale_override")
+        if type(normal_override) is int and normal_override in (2, 4):
+            entry["normal_scale"] = normal_override
         out.append(entry)
     return out
 
@@ -720,7 +747,7 @@ def find_map_config(config: Dict[str, Any], map_key: str) -> Optional[Dict[str, 
 _STALE_TMP_AGE_SEC = 3600.0
 
 
-def _atomic_copy(src: str, dst: str) -> None:
+def _atomic_copy(src: str, dst: str, *, cancel_event: Optional[threading.Event] = None) -> None:
     dst_dir = os.path.dirname(os.path.abspath(dst))
     os.makedirs(dst_dir, exist_ok=True)
     fd, tmp_dst = tempfile.mkstemp(prefix=".sync_", suffix=".tmp", dir=dst_dir)
@@ -732,6 +759,8 @@ def _atomic_copy(src: str, dst: str) -> None:
         with open(tmp_dst, "rb+") as handle:
             handle.flush()
             os.fsync(handle.fileno())
+        if cancel_event is not None and cancel_event.is_set():
+            raise BuildCancelled()
         os.replace(tmp_dst, dst)
     finally:
         if os.path.exists(tmp_dst):
@@ -850,6 +879,14 @@ def _packages_signature(game_dir: str) -> tuple[tuple[str, int, int], ...]:
         return tuple(entries)
     except OSError:
         return ()
+
+
+def clear_map_validation_cache() -> None:
+    with _MAP_VALIDATE_LOCK:
+        _load_map_validate_disk_locked()
+        _MAP_VALIDATE_CACHE.clear()
+        _MAP_VALIDATE_DISK_ENTRIES.clear()
+        _save_map_validate_disk_locked()
 
 
 def _validate_map_build_cached(
@@ -1094,7 +1131,10 @@ def _publish_maps_transaction(
                 raise RuntimeError("Map destination changed before publication")
         for dest_path, staged_path, _part_old_hash in part_entries:
             if staged_path:
-                os.replace(staged_path, dest_path)
+                if os.stat(staged_path).st_dev == os.stat(os.path.dirname(dest_path)).st_dev:
+                    os.replace(staged_path, dest_path)
+                else:
+                    _atomic_copy(staged_path, dest_path)
             elif os.path.exists(dest_path):
                 os.unlink(dest_path)
         _save_maps_state(out_dir, state)
@@ -1382,8 +1422,8 @@ def _maps_meta_xml(map_names: str, part_index: int = 1) -> bytes:
         "<root>"
         f"<id>local.wotgim.maps{suffix}</id>"
         "<version>1.0.0</version>"
-        f"<name>WOT G.I.M Map Albedo{part_label}</name>"
-        f"<description>Merged AI-upscaled map albedo textures ({map_names}).</description>"
+        f"<name>WOT G.I.M Map Textures{part_label}</name>"
+        f"<description>Merged AI-upscaled map textures ({map_names}).</description>"
         "</root>\n"
     ).encode("utf-8")
 
@@ -1418,7 +1458,7 @@ def _write_merged_maps_wotmod(staged_path: str, sources: List[tuple[str, str, Di
 
 
 def _write_merged_maps_parts(
-    mods_dir: str,
+    staging_dir: str,
     sources: List[tuple[str, str, Dict[str, Any]]],
     *,
     max_part_bytes: Optional[int] = None,
@@ -1455,7 +1495,7 @@ def _write_merged_maps_parts(
         results: List[tuple[str, str]] = []
         for idx, bucket in enumerate(buckets, 1):
             part_name = _maps_part_filename(idx)
-            fd, staged = tempfile.mkstemp(prefix=f".{part_name}-", suffix=".tmp", dir=mods_dir)
+            fd, staged = tempfile.mkstemp(prefix=f".{part_name}-", suffix=".tmp", dir=staging_dir)
             os.close(fd)
             staged_paths.append(staged)
             meta_xml = _maps_meta_xml(map_names, idx)
@@ -1546,7 +1586,7 @@ def _deploy_merged_maps(
         sources.append((map_key, src_path, meta))
 
     os.makedirs(mods_dir, exist_ok=True)
-    staged_parts = _write_merged_maps_parts(mods_dir, sources)
+    staged_parts = _write_merged_maps_parts(out_dir, sources)
     staged_files = [sp for _, sp in staged_parts]
     try:
         keep_names = {fn for fn, _ in staged_parts}
@@ -1717,6 +1757,8 @@ def map_package_status(
             marked = manifest.get("marked") is True
             rebuild = (not local_ok or set(manifest["sources"]) != selection
                        or manifest["scale"] != map_spec.get("scale", 2)
+                       or (any(is_map_normal(entry) for entry in selection)
+                           and manifest.get("normal_scale") != map_spec.get("normal_scale", 2))
                        or marked != bool(map_spec.get("mark_badges", False)))
             built = True
         except (OSError, ValueError, KeyError, zipfile.BadZipFile):
@@ -1913,6 +1955,8 @@ def deploy_configured_maps(game_dir: str, out_dir: str, config: Dict[str, Any]) 
             manifest = read_map_manifest(local)
             if (set(manifest["sources"]) != set(map_cfg.get("textures", []))
                     or manifest["scale"] != map_cfg.get("scale", 2)
+                    or (any(is_map_normal(entry) for entry in manifest["sources"])
+                        and manifest.get("normal_scale") != map_cfg.get("normal_scale", 2))
                     or (manifest.get("marked") is True) != bool(map_cfg.get("mark_badges", False))):
                 raise ValueError(f"Build the current {map_cfg['name']} selection before installing")
             maps_map[key] = {
@@ -1925,8 +1969,74 @@ def deploy_configured_maps(game_dir: str, out_dir: str, config: Dict[str, Any]) 
         elif key in maps_map and isinstance(maps_map[key], dict):
             maps_map[key] = {**maps_map[key], "desired": False}
 
-    _deploy_merged_maps(game_dir, out_dir, state, game_entry, label="Map Albedo")
+    _deploy_merged_maps(game_dir, out_dir, state, game_entry, label="Map Textures")
     return map_package_statuses(game_dir, out_dir, configured)
+
+
+def selected_attachment_ids(config: Dict[str, Any]) -> list[int]:
+    raw = config.get("attachment_ids")
+    return sorted({value for value in raw if type(value) is int and value > 0}) if isinstance(raw, list) else []
+
+
+def _selected_attachment_textures(ids: Sequence[int], items: dict) -> list[dict]:
+    unresolved = [item_id for item_id in ids if not items.get(item_id, {}).get("textures")]
+    if unresolved:
+        details = "; ".join(
+            f"{item_id}: {items.get(item_id, {}).get('blocked_reason') or 'no supported textures'}"
+            for item_id in unresolved
+        )
+        raise ValueError(f"3D attachment selection unavailable ({details})")
+    unique = {asset["entry"].casefold(): asset for item_id in ids for asset in items[item_id]["textures"]}
+    return [unique[key] for key in sorted(unique)]
+
+
+def resolve_selected_attachment_textures(game_dir: str, ids: Sequence[int]) -> list[dict]:
+    return _selected_attachment_textures(ids, resolve_attachment_assets(game_dir, ids))
+
+
+def attachment_package_status(game_dir: str, out_dir: str, mods_dir: str, config: Dict[str, Any],
+                              *, verify_members: bool = False) -> dict:
+    ids = selected_attachment_ids(config)
+    local = Path(out_dir) / ATTACHMENT_WOTMOD
+    installed = Path(mods_dir) / ATTACHMENT_WOTMOD if mods_dir else None
+    status = {"selected_count": len(ids), "items": [], "built": False, "installed": False, "action": "", "error": ""}
+    if installed and installed.is_file():
+        status["installed"] = is_attachment_archive(installed)
+        if not status["installed"]:
+            if ids:
+                status["error"] = f"An unowned package uses the name {ATTACHMENT_WOTMOD}"
+            return status
+    if not ids:
+        if status["installed"]:
+            status["action"] = "remove"
+        return status
+    if local.is_file() and not is_attachment_archive(local):
+        status["error"] = f"An unowned local package uses the name {ATTACHMENT_WOTMOD}"
+        return status
+    try:
+        selected = resolve_attachment_assets(game_dir, ids)
+        status["items"] = [{"id": item_id, "name": item["name"]} for item_id, item in selected.items()]
+        assets = _selected_attachment_textures(ids, selected)
+        status["built"] = local.is_file() and attachment_archive_matches(local, assets, verify_members=verify_members)[0]
+        if not status["built"]:
+            status["action"] = "build"
+        elif not status["installed"] or sha256_file(str(local)) != sha256_file(str(installed)):
+            status["action"] = "sync"
+    except (OSError, ValueError, zipfile.BadZipFile) as err:
+        status["error"] = str(err)
+    return status
+
+
+def sync_attachment_package(source: str | Path, mods_dir: str, cancel_event=None) -> None:
+    if cancel_event is not None and cancel_event.is_set():
+        raise BuildCancelled()
+    target = Path(mods_dir) / ATTACHMENT_WOTMOD
+    if target.is_file() and not is_attachment_archive(target):
+        raise ValueError(f"An unowned package uses the name {ATTACHMENT_WOTMOD}")
+    if not is_attachment_archive(source):
+        raise ValueError(f"Attachment archive is missing or unrecognized: {source}")
+    if Path(source).resolve() != target.resolve():
+        _atomic_copy(str(source), str(target), cancel_event=cancel_event)
 
 
 @dataclass(frozen=True)
@@ -1936,7 +2046,7 @@ class SyncArchiveFacts:
     core_matches: bool
     tank_matches: Dict[str, bool]
     active_specs: Dict[str, Dict[str, Any]]
-    has_camo_specs: bool
+    camos_error: str
     camos_match: bool
 
 
@@ -1947,6 +2057,7 @@ def plan_sync(
     native_status: Optional[Dict[str, Any]] = None,
     *,
     map_statuses: Optional[Dict[str, Dict[str, Any]]] = None,
+    attachments_status: Optional[dict] = None,
     archive_facts: Optional[SyncArchiveFacts] = None,
 ) -> Dict[str, Any]:
     client_info = detect_client_paths(game_dir) if archive_facts is None else archive_facts.client_info
@@ -1964,6 +2075,9 @@ def plan_sync(
             "camos_build": False,
             "camos_sync": False,
             "camos_remove": False,
+            "camos_error": "",
+            "attachments_action": "",
+            "attachments_error": "",
             "maps_build": [],
             "maps_deploy": False,
             "native_apply": False,
@@ -2006,32 +2120,27 @@ def plan_sync(
         elif _needs_copy(w_name):
             tanks_sync.append(t_key)
 
-    if archive_facts is None:
-        camo_paths = selected_camo_paths(config) if config.get("include_camos", True) else set()
-        camo_specs = []
-        if camo_paths:
+    camo_paths = selected_camo_paths(config) if config.get("include_camos", True) else set()
+    include_camos = bool(camo_paths)
+    camos_match, camos_error = False, ""
+    if include_camos:
+        if archive_facts is None:
             try:
                 camo_specs = resolve_camo_specs(game_dir, camo_paths, effective_camo_scale(config))
-            except ValueError:
-                pass
-        include_camos = bool(camo_specs)
-        c_path = os.path.join(out_dir, CAMOS_WOTMOD)
-        want_camo_badges = bool(config.get("camo_mark_badges", False))
-        camos_badges_ok = archive_badges_current(c_path) if want_camo_badges else not archive_has_mip_badges(c_path)
-        camos_match = include_camos and camo_archive_matches(c_path, camo_specs) and camos_badges_ok
-    else:
-        include_camos = archive_facts.has_camo_specs
-        camos_match = archive_facts.camos_match
-    camos_build = False
-    camos_sync = False
-    camos_remove = False
-    if include_camos:
-        if not camos_match:
-            camos_build = True
-        elif _needs_copy(CAMOS_WOTMOD):
-            camos_sync = True
-    elif os.path.isfile(os.path.join(mods_dir, CAMOS_WOTMOD)):
-        camos_remove = True
+                c_path = os.path.join(out_dir, CAMOS_WOTMOD)
+                want_badges = bool(config.get("camo_mark_badges", False))
+                badges_ok = archive_badges_current(c_path) if want_badges else not archive_has_mip_badges(c_path)
+                camos_match = camo_archive_matches(c_path, camo_specs) and badges_ok
+            except ValueError as err:
+                camos_error = str(err)
+        else:
+            camos_error, camos_match = archive_facts.camos_error, archive_facts.camos_match
+    camos_build = include_camos and not camos_error and not camos_match
+    camos_sync = include_camos and not camos_error and camos_match and _needs_copy(CAMOS_WOTMOD)
+    camos_remove = not include_camos and os.path.isfile(os.path.join(mods_dir, CAMOS_WOTMOD))
+    attachments = attachments_status if attachments_status is not None else attachment_package_status(
+        game_dir, out_dir, mods_dir, config,
+    )
 
     enabled_names = {CORE_WOTMOD} | {spec["wotmod"] for spec in active_specs.values()}
     if include_camos:
@@ -2117,9 +2226,12 @@ def plan_sync(
         summary.append(f"Build & sync {CAMOS_WOTMOD}")
     elif camos_sync:
         summary.append(f"Sync {CAMOS_WOTMOD}")
+    if attachments["action"]:
+        label = {"build": "Build & sync", "sync": "Sync", "remove": "Remove"}[attachments["action"]]
+        summary.append(f"{label} 3D Attachments")
     map_by_key = {m["key"]: m for m in configured_maps}
     for m_key in maps_build:
-        summary.append(f"Build {map_by_key[m_key]['name']} albedo")
+        summary.append(f"Build {map_by_key[m_key]['name']} textures")
     if maps_deploy:
         summary.append(f"Update {MAPS_ALBEDO_WOTMOD}")
     if native_apply:
@@ -2137,6 +2249,9 @@ def plan_sync(
         "camos_build": camos_build,
         "camos_sync": camos_sync,
         "camos_remove": camos_remove,
+        "camos_error": camos_error,
+        "attachments_action": attachments["action"],
+        "attachments_error": attachments["error"],
         "maps_build": maps_build,
         "maps_deploy": maps_deploy,
         "native_apply": native_apply,
@@ -2250,6 +2365,8 @@ def apply_unified(
             print(f"[SYNC] Synced {name} -> {os.path.join(mods_dir, name)}")
 
     plan = plan_sync(game_dir, out_dir, config)
+    if plan["attachments_error"]:
+        raise ValueError(plan["attachments_error"])
     active_specs = resolve_albedo_tank_specs(config, game_dir)
 
     built: List[str] = []
@@ -2340,6 +2457,20 @@ def apply_unified(
         if plan["camos_build"] or plan["camos_sync"]:
             sync_to_mods(CAMOS_WOTMOD, c_path)
 
+    if plan["attachments_action"] in ("build", "sync"):
+        attachment_path = Path(out_dir) / ATTACHMENT_WOTMOD
+        if plan["attachments_action"] == "build" and build_missing_textures:
+            assets = resolve_selected_attachment_textures(game_dir, selected_attachment_ids(config))
+            attachment_path = build_attachment_wotmod(
+                game_dir, out_dir, assets, compute_mode=effective_compute_mode(compute_mode, use_npu),
+                e_cores_only=e_cores_only, progress_cb=progress_cb, cancel_event=cancel_event,
+            )
+            built.append(ATTACHMENT_WOTMOD)
+        if plan["attachments_action"] == "sync" or ATTACHMENT_WOTMOD in built:
+            deployment.require_current(game_closed=True)
+            sync_attachment_package(attachment_path, mods_dir, cancel_event)
+            synced.append(ATTACHMENT_WOTMOD)
+
     maps_built = False
     if build_missing_textures and plan["maps_build"]:
         map_compute_mode = effective_compute_mode(compute_mode, use_npu)
@@ -2357,7 +2488,9 @@ def apply_unified(
                 blocker = map_albedo_blocker(record, map_cfg["map_id"])
                 if blocker:
                     raise ValueError(f"{entry}: {blocker}")
-                map_scaled_dimensions(entry, record["width"], record["height"], map_cfg["scale"], atlases=record.get("atlases"))
+                map_scaled_dimensions(entry, record["width"], record["height"],
+                                      map_asset_scale(entry, map_cfg["scale"], map_cfg["normal_scale"]),
+                                      atlases=record.get("atlases"))
                 map_specs.append(record)
             if map_specs:
                 build_map_selection(
@@ -2427,7 +2560,7 @@ def _owned_meta_id(path: str) -> Optional[bool]:
 
 
 def _known_owned_names(config: Dict[str, Any]) -> set[str]:
-    names = {CORE_WOTMOD, CAMOS_WOTMOD, MAPS_ALBEDO_WOTMOD, *SUPERSEDED_WOTMODS}
+    names = {CORE_WOTMOD, CAMOS_WOTMOD, ATTACHMENT_WOTMOD, MAPS_ALBEDO_WOTMOD, *SUPERSEDED_WOTMODS}
     for legacy in LEGACY_MAP_WOTMODS.values():
         names.update(legacy)
     for entry in config.get("tanks", []) or []:
@@ -2615,6 +2748,8 @@ def restore_stock(game_dir: str, config: Dict[str, Any], out_dir: str = DEFAULT_
 
     mods_dir = client_info["mods_dir"]
     managed = {CORE_WOTMOD, CAMOS_WOTMOD, *SUPERSEDED_WOTMODS, *_orphan_tank_archives(mods_dir, set())}
+    if is_attachment_archive(Path(mods_dir) / ATTACHMENT_WOTMOD):
+        managed.add(ATTACHMENT_WOTMOD)
     for legacy_names in LEGACY_MAP_WOTMODS.values():
         managed.update(legacy_names)
     for entry in config.get("tanks", []):
@@ -2634,7 +2769,7 @@ def restore_stock(game_dir: str, config: Dict[str, Any], out_dir: str = DEFAULT_
         if not installed.is_file():
             continue
         try:
-            if _is_wotgim_tank_archive(str(installed)):
+            if (name == ATTACHMENT_WOTMOD and is_attachment_archive(installed)) or _is_wotgim_tank_archive(str(installed)):
                 installed.unlink()
                 removed_mods.append(name)
                 continue
@@ -2663,7 +2798,7 @@ def restore_stock(game_dir: str, config: Dict[str, Any], out_dir: str = DEFAULT_
             if isinstance(entry, dict):
                 map_entry["maps"][key] = {**entry, "desired": False}
         if existed_parts or map_entry.get("merged_path") or map_entry.get("merged_parts") or map_entry.get("maps"):
-            _deploy_merged_maps(game_dir, out_dir, state, map_entry, label="Map Albedo")
+            _deploy_merged_maps(game_dir, out_dir, state, map_entry, label="Map Textures")
             for ep in existed_parts:
                 if not os.path.exists(ep):
                     removed_mods.append(os.path.basename(ep))
