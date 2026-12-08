@@ -12,6 +12,7 @@ import xml.etree.ElementTree as ET
 from zipfile import BadZipFile, ZIP_STORED, ZipFile, ZipInfo
 from zlib import crc32
 
+from ao_kernel import AO_PATCHED_STAGE_INDICES, patch_ao_dxbc
 from effect import extract_stages, replace_stages
 from resource_probe import MOD_RESOURCE, compile_resource_probe
 from shadow_kernel import COVERAGE_STAGE_INDICES, PATCHED_STAGE_INDICES, patch_dxbc, probe_stage
@@ -52,9 +53,10 @@ def package_recipe(*source_files: str) -> bytes:
     return b"".join(sha256((PROJECT_DIR / source).read_bytes()).digest() for source in source_files)
 
 
-SHADOW_PACKAGE_RECIPE = package_recipe(
-    "build.py", "effect.py", "shadow_kernel.py", "ss_shadows_kernel.py", "validate_shader.py",
+SHADOW_RECIPE_SOURCES = (
+    "ao_kernel.py", "build.py", "effect.py", "shadow_kernel.py", "ss_shadows_kernel.py", "validate_shader.py",
 )
+SHADOW_PACKAGE_RECIPE = package_recipe(*SHADOW_RECIPE_SOURCES)
 
 
 @dataclass(frozen=True)
@@ -87,6 +89,24 @@ EFFECT_SPECS: tuple[EffectSpec, ...] = (
         probe_indices=COVERAGE_STAGE_INDICES,
         patch_fn=patch_dxbc,
         probe_fn=probe_stage,
+    ),
+    EffectSpec(
+        path="shaders/ssao/ao.10.dx11.fxo",
+        sha256="b0af452304f81ab2027f5cc6b83afd4c21849f29c820f7615908745a30d03d18",
+        stage_count=14,
+        patched_indices=AO_PATCHED_STAGE_INDICES,
+        probe_indices=AO_PATCHED_STAGE_INDICES,
+        patch_fn=patch_ao_dxbc,
+        probe_fn=patch_ao_dxbc,
+    ),
+    EffectSpec(
+        path="shaders/ssao/ao.11.dx11.fxo",
+        sha256="248e0eaf4e442d88d259f087f49d962f7577df2e95b2ad1e7cd9eed2c8d90bb0",
+        stage_count=14,
+        patched_indices=AO_PATCHED_STAGE_INDICES,
+        probe_indices=AO_PATCHED_STAGE_INDICES,
+        patch_fn=patch_ao_dxbc,
+        probe_fn=patch_ao_dxbc,
     ),
     EffectSpec(
         path="shaders/std_effects/ss_shadows.10.dx11.fxo",
@@ -209,6 +229,10 @@ def make_mod(
         return output.getvalue()
 
     if reuse_verified and not probe:
+        # A long-running app keeps the recipe of the code it imported; callers fingerprint the
+        # files on disk, so refuse rather than return old shaders under a new signature.
+        if package_recipe(*SHADOW_RECIPE_SOURCES) != SHADOW_PACKAGE_RECIPE:
+            raise RuntimeError("TankPort shader sources changed since this process started; restart WOT G.I.M")
         variant = "contact" if include_ss_shadows else "dynamic"
         return reuse_mod_package(
             f"shadows-{variant}", inputs, expected_members, SHADOW_PACKAGE_RECIPE, build_package,

@@ -32,7 +32,7 @@ DEFAULT_UI_PREFS: Dict[str, Any] = {
     "remember_window": True,
     "startup_tab": "tanks",
 }
-_VALID_STARTUP_TABS = ("tanks", "vehicles", "maps", "shadows")
+_VALID_STARTUP_TABS = ("tanks", "vehicles", "shadows")
 
 
 def _read_install_marker() -> dict:
@@ -143,7 +143,7 @@ def resolve_storage_paths(
         "storage_root": root,
         "custom_folders": custom,
         "cache_dir": cache_dir,
-        "map_cache_dir": os.path.join(cache_dir, "maps"),
+        "attachment_cache_dir": os.path.join(cache_dir, "attachments"),
         "out_dir": out_dir,
         "ov_cache_dir": ov_cache_dir,
     }

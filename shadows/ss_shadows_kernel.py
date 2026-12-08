@@ -7,13 +7,18 @@ t0 low-precision depth, t1/t2 G-buffer 0/1, t3 hierarchical Z, cb0-cb2, s0/s1.
 
 Compared with the stock pass and the earlier 32-step patch:
 - Receivers are live vehicles only (5-bit G-buffer material ``id == 5``).
-- Halos: a slope-scaled self-hit bias from the low-precision depth texel
-  footprint, soft occlusion ramps instead of a binary depth test, and an exit
-  for surfaces facing away from the sun (the shadow map already darkens them).
-- Shimmer: 12 quadratic-distributed steps. The unjittered stages use a fixed
+- Halos: ray taps read the R32F hierarchical Z (t3), not the R16F t0 copy whose
+  11-bit depths form terraces on distant, zoomed-in tanks; a slope-scaled self-hit
+  bias from the half-resolution texel footprint, soft occlusion ramps instead of a
+  binary depth test, and an exit for surfaces facing away from the sun (the shadow
+  map already darkens them).
+- Shimmer: 20 steps (s^1.5 spacing). The unjittered stages use a fixed
   mid-step offset (no noise). The TAA-jittered stages use interleaved gradient
   noise with the engine's temporal offset.
-- Fades: by distance (70-120 m), by screen edge, and near the light terminator.
+- Strength: full shadow over the first 70% of the ray, fading to none at its end.
+- Fades: by on-screen size (the view width at the receiver, so sniper zoom keeps
+  distant tanks shadowed; matches 70-120 m at the default FOV), by screen edge,
+  and near the light terminator. Occluder thickness is capped at 1.5 m.
 """
 
 import ctypes
@@ -43,10 +48,13 @@ Texture2D t_gb0   : register(t1);
 Texture2D t_gb1   : register(t2);
 Texture2D t_hiz   : register(t3);
 
-static const uint  STEPS      = 12;
+static const uint  STEPS      = 20;
 static const float RAY_SCREEN = 0.08;   // ray length as a fraction of the screen width
 static const float THICKNESS  = 0.02;   // occluder thickness relative to view depth
-static const float FADE_NEAR  = 70.0, FADE_FAR = 120.0;
+static const float MAX_THICKNESS_M = 1.5;  // ...capped in metres for distant (zoomed) receivers
+static const float RAY_FADE   = 0.7;    // fraction of the ray with full shadow strength
+// View width (m) at the receiver: 108-185 m equals the old 70-120 m fade at proj 1.3.
+static const float FADE_NEAR  = 108.0, FADE_FAR = 185.0;
 
 float3 ToView(float2 uvn, float depth)
 {
@@ -76,11 +84,11 @@ float4 main(float4 pos : SV_Position, float3 tc0 : TEXCOORD0, float2 tc1 : TEXCO
         return 1.0;
 
     float3 P = ToView(uvn, hiz);
-    float fadeDist = 1.0 - smoothstep(FADE_NEAR, FADE_FAR, P.z);
+    float fadeDist = 1.0 - smoothstep(FADE_NEAR, FADE_FAR, P.z * 2.0 / g_pv[28].x);
     float3 L = -RotateToView(g_pf[37].xyz);
     float3 N = normalize(RotateToView(t_gb1.SampleLevel(s_clamp, uv, 0).xyz * 2.0 - 1.0));
     float NoL = dot(N, L);
-    if (fadeDist <= 0.0 || NoL <= 0.0)
+    if (fadeDist <= 0.0 || NoL <= 0.0 || g_ssShadowsParams.x <= 0.0)  // .x = engine shadow power
         return 1.0;
 
     float2 edge = min(uvn, 1.0 - uvn);
@@ -102,20 +110,21 @@ float4 main(float4 pos : SV_Position, float3 tc0 : TEXCOORD0, float2 tc1 : TEXCO
 #else
     float jitter = 0.5;
 #endif
-    float power = g_ssShadowsParams.x * 2.0;
+    float thick = min(THICKNESS, MAX_THICKNESS_M / P.z);
     float shade = 1.0;
     [loop] for (uint i = 0; i < STEPS; ++i)
     {
         float s = (i + jitter) * (1.0 / STEPS);
-        float f = max(s * s, minS);                      // fraction of the ray
+        float f = max(s * sqrt(s), minS);                // fraction of the ray
         float3 Q = origin + L * (f * rayLen);
         float invZ = 1.0 / Q.z;
         float2 quv = Q.xy * invZ * proj + 0.5;
         if (any(quv != saturate(quv)))
             break;
-        float r = 1.0 - t_depth.SampleLevel(s_depth, quv * drr, 0).x * g_pv[70].x * invZ;  // dz / Q.z
-        float occ = saturate(r * invBias - 1.0) * saturate(4.0 - r * (4.0 / THICKNESS));
-        shade = min(shade, lerp(1.0, pow(saturate(f), power), occ));
+        // R32F hierarchical Z: the R16F t0 copy terraces distant depth into false occluders.
+        float r = 1.0 - t_hiz.SampleLevel(s_depth, quv * drr, 0).x * g_pv[70].x * invZ;  // dz / Q.z
+        float occ = saturate(r * invBias - 1.0) * saturate(4.0 - r * (4.0 / thick));
+        shade = min(shade, 1.0 - occ * saturate((1.0 - f) / (1.0 - RAY_FADE)));
         if (occ >= 0.999)
             break;
     }

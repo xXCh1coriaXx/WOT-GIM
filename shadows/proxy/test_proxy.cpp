@@ -131,6 +131,26 @@ bool ReadDepth24TwoPixels(ID3D11DeviceContext* ctx,
     return true;
 }
 
+// Front-facing (clockwise) full-viewport quad at depth 0.5; FrontCullCasterVS lists its hash.
+const char* const kVsCullSrc =
+    "float4 main(uint vid : SV_VertexID) : SV_Position {\n"
+    "    float2 pos[6] = {\n"
+    "        float2(-1.0, -1.0), float2(-1.0,  1.0), float2( 1.0,  1.0),\n"
+    "        float2(-1.0, -1.0), float2( 1.0,  1.0), float2( 1.0, -1.0)\n"
+    "    };\n"
+    "    return float4(pos[vid], 0.5, 1.0);\n"
+    "}\n";
+
+uint64_t Fnv1a64(const void* data, size_t length) {
+    const uint8_t* p = static_cast<const uint8_t*>(data);
+    uint64_t h = 0xcbf29ce484222325ull;
+    for (size_t i = 0; i < length; ++i) {
+        h ^= p[i];
+        h *= 0x100000001b3ull;
+    }
+    return h;
+}
+
 LRESULT CALLBACK DummyWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     return DefWindowProcW(hwnd, msg, wParam, lParam);
 }
@@ -151,6 +171,8 @@ int main(int argc, char** argv) {
     const wchar_t* stage7Path = nullptr;
 
     bool checkAtlasFallback = false;
+    bool printFrontCullHash = false;
+    bool expectFrontCull = false;
     bool expectAffinityUnchanged = false;
     for (int i = 1; i < argc; ++i) {
         if (std::strcmp(argv[i], "--expected-scale") == 0 && i + 1 < argc) {
@@ -170,6 +192,10 @@ int main(int argc, char** argv) {
             }
         } else if (std::strcmp(argv[i], "--expect-latency-only") == 0 && i + 1 < argc) {
             expectLatencyOnly = static_cast<UINT>(std::strtoul(argv[++i], nullptr, 10));
+        } else if (std::strcmp(argv[i], "--print-front-cull-vs-hash") == 0) {
+            printFrontCullHash = true;
+        } else if (std::strcmp(argv[i], "--expect-front-cull") == 0) {
+            expectFrontCull = true;
         } else if (std::strcmp(argv[i], "--check-atlas-fallback") == 0) {
             checkAtlasFallback = true;
         } else if (std::strcmp(argv[i], "--expect-affinity-unchanged") == 0) {
@@ -222,6 +248,18 @@ int main(int argc, char** argv) {
     auto pD3DCompile = reinterpret_cast<PFN_D3DCompile>(
         GetProcAddress(compilerMod, "D3DCompile"));
     CHECK(pD3DCompile != nullptr, "Missing D3DCompile");
+
+    if (printFrontCullHash) {
+        ID3DBlob* blob = nullptr;
+        ID3DBlob* err = nullptr;
+        CHECK_HR(pD3DCompile(kVsCullSrc, std::strlen(kVsCullSrc), "vsCull", nullptr, nullptr,
+                             "main", "vs_5_0", 0, 0, &blob, &err),
+                 "D3DCompile(vsCull) failed");
+        SafeRelease(err);
+        std::printf("%016llx\n", static_cast<unsigned long long>(Fnv1a64(blob->GetBufferPointer(), blob->GetBufferSize())));
+        SafeRelease(blob);
+        return 0;
+    }
 
     // 1) Export forwarding check.
     auto pGetStatus = reinterpret_cast<PFN_D3DPerformance_GetStatus>(
@@ -659,6 +697,59 @@ int main(int argc, char** argv) {
           "Immediate context scaled quadrant depth mismatch");
     CHECK(outsideImm > 0.999f,
           "Immediate context outside pixel did not remain cleared 1.0f");
+
+    // 5a') FrontCullCasterVS: a listed VS draws with front faces culled in the shadow pass only.
+    {
+        ID3DBlob* cullBlob = nullptr;
+        ID3DBlob* cullErr = nullptr;
+        CHECK_HR(pD3DCompile(kVsCullSrc, std::strlen(kVsCullSrc), "vsCull", nullptr, nullptr,
+                             "main", "vs_5_0", 0, 0, &cullBlob, &cullErr),
+                 "D3DCompile(vsCull) failed");
+        SafeRelease(cullErr);
+        ID3D11VertexShader* vsCull = nullptr;
+        CHECK_HR(device->CreateVertexShader(cullBlob->GetBufferPointer(), cullBlob->GetBufferSize(),
+                                            nullptr, &vsCull),
+                 "CreateVertexShader(vsCull) failed");
+        SafeRelease(cullBlob);
+        D3D11_RASTERIZER_DESC backDesc = rsDesc;
+        backDesc.CullMode = D3D11_CULL_BACK;
+        ID3D11RasterizerState* backRs = nullptr;
+        CHECK_HR(device->CreateRasterizerState(&backDesc, &backRs), "CreateRasterizerState(backRs) failed");
+
+        immCtx->ClearDepthStencilView(atlasDsv, D3D11_CLEAR_DEPTH, 1.0f, 0);
+        immCtx->OMSetRenderTargets(0, nullptr, atlasDsv);
+        immCtx->RSSetViewports(1, &quadVp);
+        immCtx->RSSetScissorRects(1, &quadScissor);
+        immCtx->VSSetShader(vsCull, nullptr, 0);  // VS before RS: the RS bind must still flip
+        immCtx->RSSetState(backRs);
+        immCtx->Draw(6, 0);
+        float cullDepth = 0.0f;
+        float unused = 0.0f;
+        CHECK(ReadDepth24TwoPixels(immCtx, mainAtlas, atlasStaging, 1024 * expectedScale + 16, 16, &cullDepth,
+                                   16, 16, &unused),
+              "ReadDepth24TwoPixels(front cull) failed");
+        CHECK(expectFrontCull ? cullDepth > 0.999f : (cullDepth > 0.49f && cullDepth < 0.51f),
+              expectFrontCull ? "Listed VS was not front-face culled in the shadow pass"
+                              : "Unlisted VS changed culling in the shadow pass");
+
+        // Switching to an unlisted VS mid-pass restores the game's cull mode.
+        immCtx->VSSetShader(vsQuad, nullptr, 0);
+        immCtx->Draw(6, 0);
+        CHECK(ReadDepth24TwoPixels(immCtx, mainAtlas, atlasStaging, 1024 * expectedScale + 16, 16, &cullDepth,
+                                   16, 16, &unused),
+              "ReadDepth24TwoPixels(restore cull) failed");
+        CHECK(cullDepth < 0.3f, "Unlisted VS after a listed one kept the flipped cull mode");
+
+        ID3D11RasterizerState* logical = nullptr;
+        immCtx->RSGetState(&logical);
+        CHECK(logical == backRs, "RSGetState did not return the logical RS");
+        SafeRelease(logical);
+        immCtx->OMSetRenderTargets(0, nullptr, nullptr);
+        immCtx->RSSetState(biasRs);
+        SafeRelease(backRs);
+        SafeRelease(vsCull);
+        std::printf("[PASS] FrontCullCasterVS %s\n", expectFrontCull ? "flips culling" : "unlisted: unchanged");
+    }
 
     if (expectedScale > 1) {
         ID3D11DeviceContext1* realCtx = nullptr;

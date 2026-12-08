@@ -9,7 +9,6 @@ The command-line tools behind the GUI's texture features. Most people should use
 | `wotgim_tank_<tank>.wotmod` | One per tank in `config.json`. Every HD albedo (`_AM`) and normal (`_ANM`) map of the tank and its 3D styles. Chassis are included only if enabled; destroyed and damaged textures are skipped. |
 | `wotgim_camos.wotmod` | The selected camouflage patterns, upscaled seamlessly. |
 | `zzz_wotgim_streaming.wotmod` | Streaming settings so the game actually loads the upscaled versions (see [ENGINE_NOTES.md](docs/ENGINE_NOTES.md)). Unified GUI packs these into `zzz_wotgim_core.wotmod`. |
-| Map packages | Built from the GUI (**Browse Client → Maps**). Choose 2× or 4× independently for albedo and DXT5nm normals. Tree trunks and bark are selectable. Decal companions follow the albedo scale to stay the same size. |
 
 Packages go to `MOD/` and are copied to `<game>\mods\<version>\` unless you pass `--no-sync`.
 
@@ -53,9 +52,3 @@ A model runs on OpenVINO when an OpenVINO copy of it is installed (`tools/openvi
 
 - Upscaled images are cached as `cache_upscaled/<texture>_<source hash>_<model>_<w>x<h>.png`. A changed game texture or a different model gets a new entry; old entries stay.
 - To use your own art instead, see [src_textures/README.md](../src_textures/README.md).
-
-## Testing map changes
-
-`python textures/scripts/build_map_pilot.py` writes separate test packages to `scratch/map_tank_pilot/` without touching the game (`--tundra`, `--tundra-road` for those test sets). Test one package at a time. A change passes if it's visibly better, adds no seams or stutter, and adds at most 5% to the 95th-percentile frame time (median of 3 runs on a fixed camera route).
-
-Terrain atlas tiles are never resized; the game shows blue ground if they are.

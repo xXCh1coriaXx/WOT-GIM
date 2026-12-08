@@ -1450,7 +1450,7 @@ OPTION_HELP: dict[str, tuple[str, str, str, str]] = {
     ),
     "use_wotmod": (
         "Install dynamic-shadow shader package",
-        "Installs TankPort's custom DX11 shadow filtering shaders (tightened PCF kernel + smoothstep + auto atlas scaling).",
+        "Installs TankPort's custom DX11 shadow filtering shaders (smooth 6x6-tap PCF sized to the shadow atlas).",
         "Negligible GPU cost; fixes shadow acne and softens edges.",
         f"mods\\{MOD_DIRECTORY}\\{MOD_NAME}",
     ),

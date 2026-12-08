@@ -209,6 +209,7 @@ def build_artifacts(zig: Path) -> tuple[Path, Path, Path]:
         PROXY_DIR / "dllmain.cpp",
         PROXY_DIR / "proxy_d3d11.cpp",
         PROXY_DIR / "config.cpp",
+        PROXY_DIR / "trace.cpp",
         PROXY_DIR / "exports_fwd.S",
         PROXY_DIR / "d3d11.def",
     ]
@@ -381,6 +382,28 @@ def run_warp_tests(out_dll: Path, out_test: Path, client: Path) -> None:
                 print(f"[PASS] Startup log rotation verified (524288 -> {rotated_size} bytes)")
             if enabled and atlas_scale == 3:
                 run_cmd([str(tmp / "test_proxy.exe"), "--check-atlas-fallback"], env=env, cwd=tmp)
+                vs_hash = subprocess.run(
+                    [str(tmp / "test_proxy.exe"), "--print-front-cull-vs-hash"],
+                    env=env, cwd=tmp, check=True, capture_output=True, text=True,
+                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                ).stdout.strip()
+                (tmp / "eu_shadow_proxy.ini").write_text(
+                    ini_text + f"FrontCullCasterVS=0123456789abcdef, {vs_hash}\n", encoding="ascii",
+                )
+                print(f"--- Running WARP test scenario: {label} + FrontCullCasterVS={vs_hash} ---")
+                run_cmd(
+                    [
+                        str(tmp / "test_proxy.exe"), "--expected-scale", str(expected_scale),
+                        "--expected-tree-scale", str(expected_tree_scale), "--expect-d32", str(expect_d32),
+                        "--expect-asm-d32", str(expect_asm_d32), "--expect-max-latency", str(expect_max_latency),
+                        "--stage7-dxbc", str(dxbc_path), "--expect-front-cull",
+                    ],
+                    env=env,
+                    cwd=tmp,
+                )
+                if f"FrontCullCasterVS[1]={vs_hash}" not in log_path.read_text(encoding="ascii"):
+                    raise RuntimeError("Proxy did not parse FrontCullCasterVS")
+                (tmp / "eu_shadow_proxy.ini").write_text(ini_text, encoding="ascii")
             if not enabled:
                 (tmp / "eu_shadow_proxy.ini").write_text(
                     ini_text.replace("Enabled=0", "Enabled=1") + "PCoresOnly=1\n", encoding="ascii",
@@ -389,6 +412,24 @@ def run_warp_tests(out_dll: Path, out_test: Path, client: Path) -> None:
                 run_cmd([str(tmp / "test_proxy.exe"), "-safe", *passthrough], env=env, cwd=tmp)
                 if "Safe Mode (-safe)" not in log_path.read_text(encoding="ascii"):
                     raise RuntimeError("Proxy did not report Safe Mode passthrough")
+
+                # Trace=1 observes only: Enabled=0 stays a passthrough and the capture lands on disk.
+                (tmp / "eu_shadow_proxy.ini").write_text(
+                    ini_text + "Trace=1\nTraceDraws=100\n", encoding="ascii",
+                )
+                trace_env = {**env, "EU_SHADOW_PROXY_TRACE_NOW": "1"}
+                run_cmd([str(tmp / "test_proxy.exe"), *passthrough], env=trace_env, cwd=tmp)
+                captures = list((tmp / "shadow_trace").glob("cap_*/draws.csv"))
+                if len(captures) != 1 or captures[0].read_text(encoding="ascii").count("\n") < 3:
+                    raise RuntimeError(f"Trace capture missing or empty: {captures}")
+                dumps = sorted(p.name for p in captures[0].parent.glob("*.wtrc"))
+                if not any(name.startswith("depth_") for name in dumps):
+                    raise RuntimeError(f"Trace capture has no depth dump: {dumps}")
+                print(f"[PASS] Trace capture: {len(dumps)} texture dumps, "
+                      f"{captures[0].read_text(encoding='ascii').count(chr(10)) - 1} draws")
+                (tmp / "eu_shadow_proxy.ini").write_text(
+                    ini_text.replace("Enabled=0", "Enabled=1") + "PCoresOnly=1\n", encoding="ascii",
+                )
 
                 unsupported = tmp / "WorldOfTanks.exe"
                 unsupported.write_bytes(test_bytes)

@@ -1,4 +1,5 @@
 #include "config.h"
+#include "trace.h"
 
 #include <math.h>
 #include <shellapi.h>
@@ -81,13 +82,18 @@ ProxyConfig g_config = {
     true,     // upgradeAsmDepth32
     false,    // wrapAllCallers
     false,    // pCoresOnly
-    1         // logLevel
+    1,        // logLevel
+    false,    // trace
+    8000,     // traceDraws
+    0,        // frontCullVsCount
+    {}        // frontCullVs
 };
 
 INIT_ONCE g_initOnce = INIT_ONCE_STATIC_INIT;
 SRWLOCK g_logLock = SRWLOCK_INIT;
 HANDLE g_logFile = INVALID_HANDLE_VALUE;
 bool g_isWotExe = false;
+bool g_isTankiExe = false;  // RU client: wrapped only for Trace=1, with every change off
 bool g_isSupportedWotBuild = false;
 bool g_isSafeMode = false;
 bool g_isTestEnv = false;
@@ -119,7 +125,7 @@ float ReadIniFloat(const wchar_t* iniPath, const wchar_t* key, float defVal) {
     return parsed;
 }
 
-bool CheckIsWotExe() {
+bool CheckExeName(const wchar_t* name) {
     wchar_t exePath[MAX_PATH] = {};
     DWORD len = GetModuleFileNameW(nullptr, exePath, MAX_PATH);
     if (len == 0 || len >= MAX_PATH) {
@@ -131,7 +137,7 @@ bool CheckIsWotExe() {
             base = p + 1;
         }
     }
-    return _wcsicmp(base, L"WorldOfTanks.exe") == 0;
+    return _wcsicmp(base, name) == 0;
 }
 
 bool CheckSupportedWotBuild() {
@@ -202,7 +208,8 @@ void ApplyPCoreAffinityIfEnabled();
 BOOL CALLBACK InitOnceCallback(PINIT_ONCE /*initOnce*/, PVOID param, PVOID* /*context*/) {
     HMODULE selfModule = static_cast<HMODULE>(param);
 
-    g_isWotExe = CheckIsWotExe();
+    g_isWotExe = CheckExeName(L"WorldOfTanks.exe");
+    g_isTankiExe = CheckExeName(L"Tanki.exe");
     g_isSupportedWotBuild = g_isWotExe && CheckSupportedWotBuild();
     g_isSafeMode = CheckSafeModeLaunch();
     g_isTestEnv = CheckIsTestEnv();
@@ -235,9 +242,45 @@ BOOL CALLBACK InitOnceCallback(PINIT_ONCE /*initOnce*/, PVOID param, PVOID* /*co
         g_config.wrapAllCallers = GetPrivateProfileIntW(L"ShadowProxy", L"WrapAllCallers", 0, iniPath) != 0;
         g_config.pCoresOnly = GetPrivateProfileIntW(L"ShadowProxy", L"PCoresOnly", 0, iniPath) != 0;
         g_config.logLevel = static_cast<int>(GetPrivateProfileIntW(L"ShadowProxy", L"LogLevel", 1, iniPath));
+        g_config.trace = GetPrivateProfileIntW(L"ShadowProxy", L"Trace", 0, iniPath) != 0;
+        const UINT draws = GetPrivateProfileIntW(L"ShadowProxy", L"TraceDraws", 8000, iniPath);
+        g_config.traceDraws = draws < 100 ? 100u : (draws > 200000 ? 200000u : draws);
+        wchar_t list[512] = {};
+        GetPrivateProfileStringW(L"ShadowProxy", L"FrontCullCasterVS", L"", list, 512, iniPath);
+        for (wchar_t* p = list; *p && g_config.frontCullVsCount < 16;) {
+            wchar_t* end = nullptr;
+            const unsigned long long h = wcstoull(p, &end, 16);
+            if (end == p) {
+                ++p;  // separator
+                continue;
+            }
+            if (h != 0) {
+                g_config.frontCullVs[g_config.frontCullVsCount++] = h;
+            }
+            p = end;
+        }
+    }
+    if (!g_config.trace && g_isTankiExe) {
+        g_isTankiExe = false;  // never touch the RU client outside a trace
+    }
+    if (g_config.trace && (g_isTankiExe || !g_config.enabled)) {
+        // Observe-only: wrap the device but change nothing the game renders.
+        g_config.enabled = true;
+        g_config.binaryPatch = false;
+        g_config.atlasScale = 1;
+        g_config.treeAtlasScale = 1;
+        g_config.upgradeDepth32 = false;
+        g_config.upgradeAsmDepth32 = false;
+        g_config.volumetricGodrays = false;
+        g_config.asmStaticShadows = false;
+        g_config.maxFrameLatency = 0;
+        g_config.pCoresOnly = false;
+        if (g_config.logLevel < 1) {
+            g_config.logLevel = 1;
+        }
     }
 
-    if (g_config.logLevel > 0 && (g_isWotExe || g_config.wrapAllCallers || g_isTestEnv)) {
+    if (g_config.logLevel > 0 && (g_isWotExe || g_isTankiExe || g_config.wrapAllCallers || g_isTestEnv)) {
         wchar_t logPath[MAX_PATH] = {};
         BuildSiblingPath(selfModule, L"eu_shadow_proxy.log", logPath, MAX_PATH);
         if (logPath[0] != L'\0') {
@@ -289,12 +332,21 @@ BOOL CALLBACK InitOnceCallback(PINIT_ONCE /*initOnce*/, PVOID param, PVOID* /*co
         g_config.wrapAllCallers ? 1 : 0,
         g_config.pCoresOnly ? 1 : 0,
         g_config.logLevel);
+    for (uint32_t i = 0; i < g_config.frontCullVsCount; ++i) {
+        ProxyLog(1, "FrontCullCasterVS[%u]=%016llx", i, static_cast<unsigned long long>(g_config.frontCullVs[i]));
+    }
+    if (g_config.trace) {
+        ProxyLog(1, "Trace mode (%ls client)", g_isTankiExe ? L"RU Tanki.exe" : L"EU");
+    }
     if (g_isSafeMode) {
         ProxyLog(1, "Safe Mode (-safe); forwarding D3D11 without TankPort changes");
     } else if (g_isWotExe && !g_isSupportedWotBuild) {
         ProxyLog(1, "Unsupported WorldOfTanks.exe build; forwarding D3D11 without TankPort changes");
     }
     ApplyPCoreAffinityIfEnabled();
+    if (g_config.trace && !g_isSafeMode && (g_isTankiExe || g_isSupportedWotBuild || g_isTestEnv)) {
+        TraceInit(selfModule);
+    }
 
     return TRUE;
 }
@@ -402,7 +454,7 @@ static bool IsEligibleCaller(void* returnAddress) {
     if (g_isSafeMode || (g_isWotExe && !g_isSupportedWotBuild)) {
         return false;
     }
-    if (g_config.wrapAllCallers || g_isTestEnv) {
+    if (g_config.wrapAllCallers || g_isTestEnv || g_isTankiExe) {
         return true;
     }
     if (!g_isWotExe) {

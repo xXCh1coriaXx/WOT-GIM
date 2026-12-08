@@ -35,7 +35,7 @@
         <button class="btn btn-primary" id="btnApplySync" title="Rebuild Core, build missing or outdated enabled packages, and sync to current WoT version">
           Apply &amp; Sync
         </button>
-        <button class="btn btn-secondary" id="btnRebuildAll" title="Force-rebuild Core, all enabled 4K tank mods, camos, and map textures">
+        <button class="btn btn-secondary" id="btnRebuildAll" title="Force-rebuild Core, all enabled 4K tank mods, and camos">
           Rebuild All
         </button>
         <button class="btn btn-secondary" id="btnVerifyAll" title="Verify installed .wotmod archives, core features, and client state">
@@ -57,16 +57,13 @@
       </div>
     </header>
 
-    <!-- 5-Tab Navigation -->
+    <!-- 4-Tab Navigation -->
     <nav class="tab-nav" role="tablist" aria-label="Main sections">
       <button class="tab-btn active" role="tab" aria-selected="true" aria-controls="panel-tanks" data-tab="tanks">
         Dashboard
       </button>
       <button class="tab-btn" role="tab" aria-selected="false" aria-controls="panel-vehicles" data-tab="vehicles">
         Vehicles <span class="tab-count" id="tabCountVehicles">0</span><span class="tab-dot" id="tabDotVehicles" hidden aria-hidden="true"></span>
-      </button>
-      <button class="tab-btn" role="tab" aria-selected="false" aria-controls="panel-maps" data-tab="maps">
-        Maps <span class="tab-count" id="tabCountMaps">0</span><span class="tab-dot" id="tabDotMaps" hidden aria-hidden="true"></span>
       </button>
       <button class="tab-btn" role="tab" aria-selected="false" aria-controls="panel-shadows" data-tab="shadows">
         Shadows, Visuals &amp; Proxy<span class="tab-dot" id="tabDotShadows" hidden aria-hidden="true"></span>
@@ -129,10 +126,9 @@
 
         <div class="section-toolbar">
           <div>
-            <h2>Camouflages, 3D Attachments &amp; Maps</h2>
-            <p class="muted">Manage upscaled camouflage patterns, 3D attachments, and map texture packages.</p>
+            <h2>Camouflages &amp; 3D Attachments</h2>
+            <p class="muted">Manage upscaled camouflage patterns and 3D attachments.</p>
           </div>
-          <button class="btn btn-secondary btn-sm" id="btnGoAddMap">+ Add Map</button>
         </div>
 
         <div class="package-summaries">
@@ -164,117 +160,6 @@
               <div class="veh-skins-toggles" id="attachmentPackageItems"></div>
             </div>
           </details>
-          <div id="mapCardsContainer"></div>
-        </div>
-      </section>
-
-      <!-- Tab 2: Maps -->
-      <section class="tab-panel" id="panel-maps" role="tabpanel">
-        <div class="card maps-workspace-bar">
-          <div class="maps-strip" id="mapsListStrip" role="tablist" aria-label="Configured maps"></div>
-          <div class="maps-add-group">
-            <select id="addMapSelect" class="select" aria-label="Choose a client map to add"></select>
-            <button class="btn btn-primary btn-sm" id="btnAddMap" disabled>+ Add Map</button>
-          </div>
-        </div>
-
-        <div class="card maps-empty-state" id="mapsEmptyState" hidden>
-          <h2>No Maps Configured Yet</h2>
-          <p class="muted">Pick a World of Tanks map above and click <strong>+ Add Map</strong>. Every eligible rock, cliff, building, tree, prop, and decal texture used by that map (including shared assets) will be selected automatically.</p>
-        </div>
-
-        <div id="mapWorkspace" hidden>
-          <article class="card map-header-card">
-            <div class="map-header-top">
-              <div>
-                <div class="core-title-row">
-                  <h2 class="card-title" id="mapHeaderTitle">Map</h2>
-                  <code id="mapHeaderId"></code>
-                  <span class="pill-badge pill-neutral" id="mapHeaderBadge" role="status">Checking…</span>
-                </div>
-                <p class="muted map-header-meta" id="mapHeaderMeta"></p>
-                <div class="map-detail-notice" id="mapHeaderNotice" hidden>
-                  <div class="map-detail-notice-row">
-                    <span class="map-detail-notice-summary" id="mapHeaderNoticeSummary"></span>
-                    <button type="button" class="btn btn-ghost btn-xs" id="btnMapHeaderDetails" hidden>Show details</button>
-                  </div>
-                  <ul class="map-detail-list" id="mapHeaderDetailList" hidden></ul>
-                </div>
-              </div>
-              <div class="map-header-controls">
-                <label class="map-control-field" for="mapScale" title="2× or 4× target upscale (atlases cap at 8192 px, decals at 1024 px)">
-                  <span>Albedo</span>
-                  <select id="mapScale" class="select select-sm">
-                    <option value="">Default</option>
-                    <option value="2">2×</option>
-                    <option value="4">4×</option>
-                  </select>
-                </label>
-                <label class="map-control-field" for="mapNormalScale" title="Decal normals follow the albedo scale to match the decal atlas">
-                  <span>Normals</span>
-                  <select id="mapNormalScale" class="select select-sm">
-                    <option value="">Default</option>
-                    <option value="2">2×</option>
-                    <option value="4">4×</option>
-                  </select>
-                </label>
-                <label class="toggle-row" title="Include this map in Apply &amp; Sync and Build All">
-                  <input type="checkbox" id="mapOptEnabled" />
-                  <span>Enabled</span>
-                </label>
-                <label class="toggle-row" title="Stamp colored MIP0–MIP3 debug badges onto upscaled levels for in-game verification">
-                  <input type="checkbox" id="mapOptBadges" />
-                  <span>MIP Badges</span>
-                </label>
-              </div>
-            </div>
-            <div class="map-header-actions">
-              <div class="map-action-primary">
-                <button class="btn btn-primary btn-sm" id="btnBuildInstallMap" disabled>Build &amp; Install</button>
-                <button class="btn btn-secondary btn-sm" id="btnMapRescan" title="Rescan client .pkg archives for this map">Rescan</button>
-              </div>
-              <div class="map-action-danger">
-                <button class="btn btn-danger-ghost btn-sm" id="btnRemoveMap" disabled>Uninstall from Game</button>
-                <button class="btn btn-danger-ghost btn-sm" id="btnDeleteMap" disabled>Delete Map</button>
-              </div>
-            </div>
-          </article>
-
-          <div class="setup-banner map-discovery-banner" id="mapDiscoveryBanner" hidden>
-            <span id="mapDiscoveryText"></span>
-            <button type="button" class="btn btn-primary btn-sm" id="btnSelectAllEligibleMap">Select All Eligible</button>
-          </div>
-
-          <div class="map-category-bar" id="mapCategoryBar" role="tablist" aria-label="Texture categories"></div>
-
-          <div class="section-toolbar catalog-toolbar">
-            <div class="catalog-filters">
-              <input type="search" id="mapSearch" class="input" placeholder="Search texture, path, category, or atlas…" aria-label="Search map textures" />
-              <select id="mapOriginFilter" class="select" aria-label="Filter by origin">
-                <option value="all">All origins (Local + Shared)</option>
-                <option value="local">Map-local only</option>
-                <option value="shared">Shared across maps only</option>
-              </select>
-              <select id="mapTypeFilter" class="select" aria-label="Filter by texture type">
-                <option value="all">All types (AM + NM)</option>
-                <option value="albedo">Albedo (AM)</option>
-                <option value="normal">Normal (NM)</option>
-              </select>
-              <label class="toggle-row"><input type="checkbox" id="mapSelectedOnly" /> Selected</label>
-              <label class="toggle-row"><input type="checkbox" id="mapUnselectedOnly" /> Not selected</label>
-              <label class="toggle-row"><input type="checkbox" id="mapBuiltOnly" /> Built</label>
-            </div>
-            <span class="muted" id="mapSummary" role="status"></span>
-          </div>
-
-          <div class="camo-selection">
-            <span class="muted camo-selection-status" id="mapSelection" role="status"></span>
-            <button class="btn btn-secondary btn-sm" id="btnBulkMap" disabled>Select all results</button>
-            <button class="btn btn-secondary btn-sm" id="btnRemoveMissingMap" hidden>Remove unavailable</button>
-          </div>
-
-          <div class="catalog-grid" id="mapGrid"></div>
-          <div class="pagination" id="mapPagination"></div>
         </div>
       </section>
 
@@ -684,24 +569,6 @@
 
               <div class="form-row">
                 <div class="form-group">
-                  <label for="cfgDefMapScale">Map Albedo (AM)</label>
-                  <select id="cfgDefMapScale" class="select">
-                    <option value="2">2×</option>
-                    <option value="4">4×</option>
-                  </select>
-                </div>
-
-                <div class="form-group">
-                  <label for="cfgDefMapNormalScale">Map Normals (NM)</label>
-                  <select id="cfgDefMapNormalScale" class="select">
-                    <option value="2">2×</option>
-                    <option value="4">4×</option>
-                  </select>
-                </div>
-              </div>
-
-              <div class="form-row">
-                <div class="form-group">
                   <label for="cfgDefCamoScale">Camouflages</label>
                   <select id="cfgDefCamoScale" class="select">
                     <option value="2">2×</option>
@@ -718,7 +585,7 @@
 
             <div class="model-summary-box">
               <div><strong>AI Upscale Models (Locked Best Pair)</strong></div>
-              <div class="muted">Albedo (AM / Maps / Camos): <code>4x-PBRify_UpscalerSPANV4</code> · Normals (ANM): <code>4x-Normal-RG0-DXT5nm</code></div>
+              <div class="muted">Albedo (AM / Camos): <code>4x-PBRify_UpscalerSPANV4</code> · Normals (ANM): <code>4x-Normal-RG0-DXT5nm</code></div>
               <div class="muted">Alpha cutouts &amp; camo masks use <code>4xLSDIRCompactC3</code> internally.</div>
             </div>
 
@@ -831,7 +698,6 @@
                   <select id="cfgStartupTab" class="select">
                     <option value="tanks">Dashboard</option>
                     <option value="vehicles">Vehicles</option>
-                    <option value="maps">Maps</option>
                     <option value="shadows">Shadows, Visuals &amp; Proxy</option>
                   </select>
                 </div>

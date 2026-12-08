@@ -1,5 +1,6 @@
 #include "proxy_d3d11.h"
 #include "config.h"
+#include "trace.h"
 
 #include <math.h>
 #include <string.h>
@@ -528,7 +529,10 @@ ProxyDevice::ProxyDevice(ID3D11Device* realDevice, ID3D11DeviceContext* realImme
       m_rsLock(SRWLOCK_INIT),
       m_rsCache(nullptr),
       m_rsCacheCount(0),
-      m_rsCacheCap(0) {
+      m_rsCacheCap(0),
+      m_frontCullLock(SRWLOCK_INIT),
+      m_frontCullVsCount(0),
+      m_frontCullVs() {
     if (m_real) {
         IDXGIDevice1* realDxgi1 = nullptr;
         IDXGIDevice* realDxgi = nullptr;
@@ -556,6 +560,11 @@ ProxyDevice::ProxyDevice(ID3D11Device* realDevice, ID3D11DeviceContext* realImme
 }
 
 ProxyDevice::~ProxyDevice() {
+    for (LONG i = 0; i < m_frontCullVsCount; ++i) {
+        m_frontCullVs[i]->Release();
+    }
+    m_frontCullVsCount = 0;
+
     if (m_rsCache) {
         for (size_t i = 0; i < m_rsCacheCount; ++i) {
             if (m_rsCache[i].state) {
@@ -589,30 +598,32 @@ ID3D11DeviceContext* ProxyDevice::GetProxyImmediateContextNoAddRef() const {
 }
 
 ID3D11RasterizerState* ProxyDevice::GetBiasAdjustedRS(
-    ID3D11RasterizerState* stockRS, uint32_t scale, bool upgraded32) {
-    if (!stockRS || scale <= 1) {
+    ID3D11RasterizerState* stockRS, uint32_t scale, bool upgraded32, bool frontCull) {
+    if (!stockRS || (scale <= 1 && !frontCull)) {
         return stockRS;
     }
 
     D3D11_RASTERIZER_DESC desc = {};
     stockRS->GetDesc(&desc);
-    if (desc.DepthBias == 0 && desc.SlopeScaledDepthBias == 0.0f) {
-        return stockRS;
-    }
-
+    const D3D11_CULL_MODE origCull = desc.CullMode;
     const INT origDepthBias = desc.DepthBias;
     const FLOAT origSlopeBias = desc.SlopeScaledDepthBias;
 
-    const ProxyConfig& cfg = GetProxyConfig();
-    const float invScale = 1.0f / static_cast<float>(scale > 0 ? scale : 1u);
-    const float autoSlopeMul = upgraded32 ? (0.5f * invScale) : invScale;
-    const float dbMul = (cfg.depthBiasScale >= 0.0f) ? cfg.depthBiasScale : invScale;
-    const float sbMul = (cfg.slopeBiasScale >= 0.0f) ? cfg.slopeBiasScale : autoSlopeMul;
+    if (scale > 1 && (origDepthBias != 0 || origSlopeBias != 0.0f)) {
+        const ProxyConfig& cfg = GetProxyConfig();
+        const float invScale = 1.0f / static_cast<float>(scale);
+        const float autoSlopeMul = upgraded32 ? (0.5f * invScale) : invScale;
+        const float dbMul = (cfg.depthBiasScale >= 0.0f) ? cfg.depthBiasScale : invScale;
+        const float sbMul = (cfg.slopeBiasScale >= 0.0f) ? cfg.slopeBiasScale : autoSlopeMul;
+        desc.DepthBias = static_cast<INT>(lroundf(static_cast<float>(origDepthBias) * dbMul));
+        desc.SlopeScaledDepthBias = origSlopeBias * sbMul;
+    }
+    if (frontCull) {
+        desc.CullMode = D3D11_CULL_FRONT;  // back faces cast: lit faces cannot self-shadow
+    }
 
-    desc.DepthBias = static_cast<INT>(lroundf(static_cast<float>(origDepthBias) * dbMul));
-    desc.SlopeScaledDepthBias = origSlopeBias * sbMul;
-
-    if (desc.DepthBias == origDepthBias && desc.SlopeScaledDepthBias == origSlopeBias) {
+    if (desc.DepthBias == origDepthBias && desc.SlopeScaledDepthBias == origSlopeBias &&
+        desc.CullMode == origCull) {
         return stockRS;
     }
 
@@ -666,9 +677,9 @@ ID3D11RasterizerState* ProxyDevice::GetBiasAdjustedRS(
     ++m_rsCacheCount;
     ReleaseSRWLockExclusive(&m_rsLock);
 
-    ProxyLog(1, "Cached bias-adjusted RS (scale=%u, d32=%u, Cull=%u, FrontCCW=%u, DepthBias=%d->%d, SlopeBias=%.4f->%.4f, Clamp=%.4f)",
+    ProxyLog(1, "Cached bias-adjusted RS (scale=%u, d32=%u, Cull=%u->%u, FrontCCW=%u, DepthBias=%d->%d, SlopeBias=%.4f->%.4f, Clamp=%.4f)",
              scale, upgraded32 ? 1u : 0u,
-             static_cast<unsigned>(desc.CullMode),
+             static_cast<unsigned>(origCull), static_cast<unsigned>(desc.CullMode),
              static_cast<unsigned>(desc.FrontCounterClockwise),
              static_cast<int>(origDepthBias), static_cast<int>(desc.DepthBias),
              static_cast<double>(origSlopeBias), static_cast<double>(desc.SlopeScaledDepthBias),
@@ -963,7 +974,35 @@ HRESULT STDMETHODCALLTYPE ProxyDevice::CreateVertexShader(
     SIZE_T BytecodeLength,
     ID3D11ClassLinkage* pClassLinkage,
     ID3D11VertexShader** ppVertexShader) {
-    return m_real->CreateVertexShader(pShaderBytecode, BytecodeLength, pClassLinkage, ppVertexShader);
+    HRESULT hr = m_real->CreateVertexShader(pShaderBytecode, BytecodeLength, pClassLinkage, ppVertexShader);
+    if (FAILED(hr) || !ppVertexShader || !*ppVertexShader || !pShaderBytecode) {
+        return hr;
+    }
+    if (TraceEnabled()) {
+        TraceOnCreateVertexShader(pShaderBytecode, BytecodeLength, *ppVertexShader);
+    }
+    const ProxyConfig& cfg = GetProxyConfig();
+    if (cfg.frontCullVsCount == 0 || !cfg.enabled) {
+        return hr;
+    }
+    const uint64_t hash = ShaderBytecodeHash(pShaderBytecode, BytecodeLength);
+    for (uint32_t i = 0; i < cfg.frontCullVsCount; ++i) {
+        if (cfg.frontCullVs[i] != hash) {
+            continue;
+        }
+        AcquireSRWLockExclusive(&m_frontCullLock);
+        const LONG n = m_frontCullVsCount;
+        if (n < kMaxFrontCullVs) {
+            (*ppVertexShader)->AddRef();
+            m_frontCullVs[n] = *ppVertexShader;
+            InterlockedExchange(&m_frontCullVsCount, n + 1);
+        }
+        ReleaseSRWLockExclusive(&m_frontCullLock);
+        ProxyLog(1, "Front-cull caster VS %016llx registered (%ld)", static_cast<unsigned long long>(hash),
+                 static_cast<long>(n + 1));
+        break;
+    }
+    return hr;
 }
 
 HRESULT STDMETHODCALLTYPE ProxyDevice::CreateGeometryShader(
@@ -994,7 +1033,11 @@ HRESULT STDMETHODCALLTYPE ProxyDevice::CreatePixelShader(
     SIZE_T BytecodeLength,
     ID3D11ClassLinkage* pClassLinkage,
     ID3D11PixelShader** ppPixelShader) {
-    return m_real->CreatePixelShader(pShaderBytecode, BytecodeLength, pClassLinkage, ppPixelShader);
+    HRESULT hr = m_real->CreatePixelShader(pShaderBytecode, BytecodeLength, pClassLinkage, ppPixelShader);
+    if (SUCCEEDED(hr) && ppPixelShader && TraceEnabled()) {
+        TraceOnCreatePixelShader(pShaderBytecode, BytecodeLength, *ppPixelShader);
+    }
+    return hr;
 }
 
 HRESULT STDMETHODCALLTYPE ProxyDevice::CreateHullShader(
@@ -1194,6 +1237,7 @@ ProxyContext::ProxyContext(ProxyDevice* device, ID3D11DeviceContext* realContext
       m_activeAtlasHeight(0),
       m_inShadowPass(false),
       m_activeShadowUpgraded32(false),
+      m_frontCull(false),
       m_lastDsv(nullptr),
       m_lastDsvValid(false),
       m_loggedFirstShadowBind(false),
@@ -1311,7 +1355,7 @@ void ProxyContext::ApplyScaledRS() {
     }
     if (m_inShadowPass) {
         ID3D11RasterizerState* adj =
-            m_device->GetBiasAdjustedRS(m_rawRS, m_activeShadowScale, m_activeShadowUpgraded32);
+            m_device->GetBiasAdjustedRS(m_rawRS, m_activeShadowScale, m_activeShadowUpgraded32, m_frontCull);
         m_real->RSSetState(adj ? adj : m_rawRS);
     } else {
         m_real->RSSetState(m_rawRS);
@@ -1324,6 +1368,7 @@ void ProxyContext::ResetTrackedState() {
     m_activeAtlasHeight = 0;
     m_inShadowPass = false;
     m_activeShadowUpgraded32 = false;
+    m_frontCull = false;
     m_lastDsv = nullptr;
     m_lastDsvValid = false;
     m_numViewports = 0;
@@ -1410,14 +1455,23 @@ void STDMETHODCALLTYPE ProxyContext::PSSetSamplers(
 void STDMETHODCALLTYPE ProxyContext::VSSetShader(
     ID3D11VertexShader* pVertexShader, ID3D11ClassInstance* const* ppClassInstances, UINT NumClassInstances) {
     m_real->VSSetShader(pVertexShader, ppClassInstances, NumClassInstances);
+    const bool frontCull = m_device->IsFrontCullVS(pVertexShader);
+    if (frontCull != m_frontCull) {
+        m_frontCull = frontCull;
+        if (m_inShadowPass) {
+            ApplyScaledRS();
+        }
+    }
 }
 
 void STDMETHODCALLTYPE ProxyContext::DrawIndexed(
     UINT IndexCount, UINT StartIndexLocation, INT BaseVertexLocation) {
+    TraceOnDraw(m_real, m_isImmediate, "DI", IndexCount);
     m_real->DrawIndexed(IndexCount, StartIndexLocation, BaseVertexLocation);
 }
 
 void STDMETHODCALLTYPE ProxyContext::Draw(UINT VertexCount, UINT StartVertexLocation) {
+    TraceOnDraw(m_real, m_isImmediate, "D", VertexCount);
     m_real->Draw(VertexCount, StartVertexLocation);
 }
 
@@ -1470,12 +1524,14 @@ void STDMETHODCALLTYPE ProxyContext::IASetIndexBuffer(
 void STDMETHODCALLTYPE ProxyContext::DrawIndexedInstanced(
     UINT IndexCountPerInstance, UINT InstanceCount, UINT StartIndexLocation,
     INT BaseVertexLocation, UINT StartInstanceLocation) {
+    TraceOnDraw(m_real, m_isImmediate, "DII", IndexCountPerInstance * InstanceCount);
     m_real->DrawIndexedInstanced(
         IndexCountPerInstance, InstanceCount, StartIndexLocation, BaseVertexLocation, StartInstanceLocation);
 }
 
 void STDMETHODCALLTYPE ProxyContext::DrawInstanced(
     UINT VertexCountPerInstance, UINT InstanceCount, UINT StartVertexLocation, UINT StartInstanceLocation) {
+    TraceOnDraw(m_real, m_isImmediate, "DIn", VertexCountPerInstance * InstanceCount);
     m_real->DrawInstanced(VertexCountPerInstance, InstanceCount, StartVertexLocation, StartInstanceLocation);
 }
 
@@ -1562,6 +1618,7 @@ bool ProxyContext::UpdateShadowPassState(ID3D11DepthStencilView* pDepthStencilVi
 
 void STDMETHODCALLTYPE ProxyContext::OMSetRenderTargets(
     UINT NumViews, ID3D11RenderTargetView* const* ppRenderTargetViews, ID3D11DepthStencilView* pDepthStencilView) {
+    TraceOnRenderTargetsChange(m_real, m_isImmediate);
     bool changed = UpdateShadowPassState(pDepthStencilView);
 
     m_real->OMSetRenderTargets(NumViews, ppRenderTargetViews, pDepthStencilView);
@@ -1578,6 +1635,7 @@ void STDMETHODCALLTYPE ProxyContext::OMSetRenderTargetsAndUnorderedAccessViews(
     UINT UAVStartSlot, UINT NumUAVs, ID3D11UnorderedAccessView* const* ppUnorderedAccessViews,
     const UINT* pUAVInitialCounts) {
     if (NumRTVs != D3D11_KEEP_RENDER_TARGETS_AND_DEPTH_STENCIL) {
+        TraceOnRenderTargetsChange(m_real, m_isImmediate);
         bool changed = UpdateShadowPassState(pDepthStencilView);
 
         m_real->OMSetRenderTargetsAndUnorderedAccessViews(
@@ -1613,16 +1671,19 @@ void STDMETHODCALLTYPE ProxyContext::SOSetTargets(
 }
 
 void STDMETHODCALLTYPE ProxyContext::DrawAuto() {
+    TraceOnDraw(m_real, m_isImmediate, "DA", 0);
     m_real->DrawAuto();
 }
 
 void STDMETHODCALLTYPE ProxyContext::DrawIndexedInstancedIndirect(
     ID3D11Buffer* pBufferForArgs, UINT AlignedByteOffsetForArgs) {
+    TraceOnDraw(m_real, m_isImmediate, "DIIi", 0);
     m_real->DrawIndexedInstancedIndirect(pBufferForArgs, AlignedByteOffsetForArgs);
 }
 
 void STDMETHODCALLTYPE ProxyContext::DrawInstancedIndirect(
     ID3D11Buffer* pBufferForArgs, UINT AlignedByteOffsetForArgs) {
+    TraceOnDraw(m_real, m_isImmediate, "DIni", 0);
     m_real->DrawInstancedIndirect(pBufferForArgs, AlignedByteOffsetForArgs);
 }
 
@@ -1649,7 +1710,7 @@ void STDMETHODCALLTYPE ProxyContext::RSSetState(ID3D11RasterizerState* pRasteriz
 
     if (m_inShadowPass && pRasterizerState) {
         ID3D11RasterizerState* adj =
-            m_device->GetBiasAdjustedRS(pRasterizerState, m_activeShadowScale, m_activeShadowUpgraded32);
+            m_device->GetBiasAdjustedRS(pRasterizerState, m_activeShadowScale, m_activeShadowUpgraded32, m_frontCull);
         m_real->RSSetState(adj ? adj : pRasterizerState);
     } else {
         m_real->RSSetState(pRasterizerState);
@@ -1768,6 +1829,7 @@ void STDMETHODCALLTYPE ProxyContext::ResolveSubresource(
 
 void STDMETHODCALLTYPE ProxyContext::ExecuteCommandList(
     ID3D11CommandList* pCommandList, WINBOOL RestoreContextState) {
+    TraceOnExecuteCommandList();
     m_real->ExecuteCommandList(pCommandList, RestoreContextState);
     if (!RestoreContextState) {
         ResetTrackedState();

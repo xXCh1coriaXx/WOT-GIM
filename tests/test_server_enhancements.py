@@ -99,7 +99,7 @@ class TestServerCompressionAndEtag(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             cfg_path = os.path.join(tmp, "config.json")
             with open(cfg_path, "w", encoding="utf-8") as f:
-                f.write('{"game_dir": "", "profile": "enthusiast", "tanks": [], "maps": [], "note": "' + ("x" * 256) + '"}')
+                f.write('{"game_dir": "", "profile": "enthusiast", "tanks": [], "note": "' + ("x" * 256) + '"}')
 
             srv, port = unified_web_gui.start_server(port=0, config_path=cfg_path)
             t = threading.Thread(target=srv.serve_forever, daemon=True)
@@ -254,7 +254,7 @@ class TestTrayAndAppWindow(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             cfg_path = os.path.join(td, "config.json")
             with open(cfg_path, "w", encoding="utf-8") as f:
-                json.dump({"game_dir": td, "tanks": [], "maps": []}, f)
+                json.dump({"game_dir": td, "tanks": []}, f)
 
             def _run_and_quit(tray_self):
                 tray_self._on_quit()

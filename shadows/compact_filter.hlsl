@@ -1,36 +1,11 @@
 // Shader-level reference for the filters injected by shadow_kernel.py and ss_shadows_kernel.py.
 // The EU effect supplies receiver coordinates, cascade transforms, and tile bounds.
-// At runtime, resinfo scales g_kernelSize inversely with atlas width above 2048 pixels
-// (512 pixels for treeDepthAtlas stages 17-18).
+// The dynamic and tree filters size their taps from the bound atlas (resinfo), so any proxy scale works.
 
 // PCSS stages (1-4, 9-12) bind g_depthAtlas at t2;
 // non-PCSS PCF stages (5-8, 13-16) and tree stages (17-18) bind g_depthAtlas / treeDepthAtlas at t1.
 Texture2D<float> ShadowAtlas : register(t2);
 SamplerComparisonState ShadowComparison : register(s1);
-
-float2 ScaleKernelForAtlas(float2 kernelSize)
-{
-    uint width, height;
-    ShadowAtlas.GetDimensions(width, height);
-    return kernelSize * (2048.0 / max(float(width), 2048.0));
-}
-
-// Stage 18 (treeDepthAtlas, stock 512x1024) scales g_kernelSize against a 512.0 base width.
-float2 ScaleKernelForTreeAtlas(float2 kernelSize)
-{
-    uint width, height;
-    ShadowAtlas.GetDimensions(width, height);
-    return kernelSize * (512.0 / max(float(width), 512.0));
-}
-
-// Stage 17 leaves cb0[5] (g_kernelSize) unused in RDEF, so shadow_kernel.py computes a
-// 1.25-texel kernel scale directly from resinfo on t1 (floored at stock 512x1024).
-float2 TreeStage17KernelScale()
-{
-    uint width, height;
-    ShadowAtlas.GetDimensions(width, height);
-    return 1.25 / max(float2(width, height), float2(512.0, 1024.0));
-}
 
 float CompareTap(float3 receiver, float2 uv, float4 tileBounds)
 {
@@ -48,43 +23,45 @@ float CompareTapUnit(float3 receiver, float2 uv)
 // ss_shadows_kernel.py reference (stages 1-4 of ss_shadows.{10,11}.dx11.fxo):
 // - Material gate: id == 5 (dynamicObject == true live vehicles: PBS_tank*, PBS_wheel_skinned*,
 //   PBS_tank_tracks*, PBS_flag_skinned*, PBS_ext_skinned*), excluding id == 4 (static props/wrecks).
-// - Jitter/march: temporal IGN in [0, 1), 32 ray-march steps, 0.08 world-space ray length,
-//   0.015 thickness tolerance (capped at 0.35), and solid-to-70% cubic smoothstep fade.
+// - March: 20 steps (s^1.5 spacing, temporal IGN jitter on stages 1/3), ray = 8% of the view
+//   width, thickness 2% of depth capped at 1.5 m, full strength to 70% of the ray then a linear fade.
+// - Fade by view width at the receiver (108-185 m), so sniper zoom keeps distant tanks shadowed.
 
-float CompactShadow5(float3 receiver, float2 kernelSize, float4 tileBounds)
+// Stages 1-16 (not trees): receiver slope-scaled bias. The receiver plane's depth slope per
+// atlas texel comes from screen derivatives of (texel u, texel v, depth); the comparison depth
+// moves toward the light by 3 texels of it, capped at 8.5e-6 (~0.5 cm) so contact shadows such as
+// a fender on its tracks survive grazing angles. For the blended secondary cascade the slope is
+// taken before the blend branch (uniform control flow).
+float ReceiverSlope(float3 receiver, float2 texel)
 {
-    const float diagonal = 0.530330086;
-    const float2 sameSign = float2(diagonal, diagonal);
-    const float2 oppositeSigns = float2(diagonal, -diagonal);
-    float visibility = 0.28 * CompareTap(receiver, receiver.xy, tileBounds);
-    visibility += 0.18 * CompareTap(receiver, mad(kernelSize, sameSign, receiver.xy), tileBounds);
-    visibility += 0.18 * CompareTap(receiver, mad(kernelSize, -sameSign, receiver.xy), tileBounds);
-    visibility += 0.18 * CompareTap(receiver, mad(kernelSize, oppositeSigns, receiver.xy), tileBounds);
-    visibility += 0.18 * CompareTap(receiver, mad(kernelSize, -oppositeSigns, receiver.xy), tileBounds);
-    return min(visibility, 1.0);
+    float3 p = float3(receiver.xy / texel, receiver.z);
+    float3 dx = ddx(p), dy = ddy(p);
+    float2 g = float2(dx.z * dy.y - dx.y * dy.z, dx.x * dy.z - dx.z * dy.x) / (dx.x * dy.y - dx.y * dy.x);
+    return min(3.0 * (abs(g.x) + abs(g.y)), 8.5e-6);
 }
 
-float CompactShadow9(float3 receiver, float2 kernelSize, float4 tileBounds)
+// Stages 1-18: 5-texel box convolved with bilinear weights (Castano-style tent).
+// Taps land on texel centres, so point and linear comparison samplers give the same result.
+// Stages 1-16 call it with receiver.z -= ReceiverSlope(receiver, texel).
+float TentShadow36(float3 receiver, float4 tileBounds)
 {
-    // Offsets and weights derived from the Lesta RU dynamic_shadows.11 blob 6 9-tap Gaussian;
-    // the RU weights sum to ~1.0085, so they are normalized here (divided by the sum) to 1.0.
-    static const float3 taps[9] = {
-        float3( 0.00,  0.00, 0.119872),
-        float3( 1.20,  0.00, 0.109921),
-        float3(-1.20,  0.00, 0.109921),
-        float3( 0.00,  1.20, 0.109921),
-        float3( 0.00, -1.20, 0.109921),
-        float3( 0.84,  0.84, 0.110111),
-        float3(-0.84,  0.84, 0.110111),
-        float3(-0.84, -0.84, 0.110111),
-        float3( 0.84, -0.84, 0.110111),
-    };
+    uint width, height;
+    ShadowAtlas.GetDimensions(width, height);
+    float2 texel = 1.0 / float2(width, height);
+    float2 t = receiver.xy / texel - 0.5;
+    float2 f = t - floor(t);
+    float2 firstTap = (floor(t) - 1.5) * texel;
+    float wx[6] = { 1.0 - f.x, 1.0, 1.0, 1.0, 1.0, f.x };
+    float wy[6] = { 1.0 - f.y, 1.0, 1.0, 1.0, 1.0, f.y };
     float visibility = 0.0;
     [unroll]
-    for (int i = 0; i < 9; ++i)
+    for (int y = 0; y < 6; ++y)
     {
-        float2 uv = mad(kernelSize, taps[i].xy, receiver.xy);
-        visibility += taps[i].z * CompareTap(receiver, uv, tileBounds);
+        float row = 0.0;
+        [unroll]
+        for (int x = 0; x < 6; ++x)
+            row += wx[x] * CompareTap(receiver, mad(texel, float2(x, y), firstTap), tileBounds);
+        visibility += wy[y] * row;
     }
-    return smoothstep(0.0, 1.0, min(visibility, 1.0));
+    return min(visibility / 25.0, 1.0);   // tree stages 17-18 use CompareTapUnit
 }

@@ -11,11 +11,10 @@ Windows-only Python 3.12 app that builds WoT EU texture/shadow mods. PowerShell 
   - `/api/restart` spawns a replacement. `/api/ui-state` + `DesktopWindowShell` persist the tab and window placement (`%LOCALAPPDATA%\WOT-GIM\gui_state.json`).
 - `unified/setup_assistant.py`: `assess(cfg)` → per-PC checklist (GPU/VRAM via DXGI, OpenVINO, tools, models, WebView2, VC++, game, disk). `run_action(tools|openvino|models)` does sha256-pinned downloads, then `pip --require-hashes -r requirements-openvino.txt`, then `setup_models`. Served at `GET /api/setup` and `POST /api/setup/run`.
 - `unified/verify_unified.py`: dashboard status and the full verification suite. `unified/running_instances.py`: the uninstaller's "app still running" check (exit 3).
-- `unified/gui_static/`: `app.js` (Dashboard, Vehicles, Maps, Shadows, Settings, Setup Assistant), `comparison.js` (compare dialog). Read [unified/docs/GUI_DESIGN.md](unified/docs/GUI_DESIGN.md) before editing UI files.
+- `unified/gui_static/`: `app.js` (Dashboard, Vehicles, Shadows, Settings, Setup Assistant), `comparison.js` (compare dialog). Read [unified/docs/GUI_DESIGN.md](unified/docs/GUI_DESIGN.md) before editing UI files.
 - `textures/scripts/`:
   - `build_mod.py`: tank/camo upscale and `.wotmod` CLI.
-  - `map_textures.py`: map albedo and normal textures at separate 2×/4× scales. Decal companions follow the albedo scale.
-  - `attachment_textures.py`: selected 3D accessory AM/ANM at 2× in one shared package. Garage Sync resolves attachment IDs to mounted sources.
+  - `attachment_textures.py`: selected 3D accessory AM/ANM at 2× in one shared package, with its own upscale helpers and cache dir (`cache_upscaled/attachments`). Garage Sync resolves attachment IDs to mounted sources.
   - `wot_discovery.py`: `.pkg` scans and `config.json` defaults. `first_run_config()` is machine-neutral.
   - `ov_upscaler.py`: OpenVINO. `hw_compute.py`: device detection, E-core pinning, `list_gpu_adapters()`.
   - `setup_models.py`, `verify_mod.py`, `wot_common.py` (PackedSection, DDS, `write_wotmod_stored`).
@@ -23,11 +22,12 @@ Windows-only Python 3.12 app that builds WoT EU texture/shadow mods. PowerShell 
 - `shadows/`: TankPort (`build.py`, `shadow_patcher_gui.py` Tk app, `patch_water_effects.py`, `patch_xml_optimizations.py`, `proxy/` D3D11 proxy built with zig).
 - `installer/`: `build_installer.py` (embedded Python + hash-pinned `requirements.txt` + Inno Setup) and `wot-gim.iss`. `VERSION` holds the app version (0.x).
 - `tests/` (unittest):
-  - Deploy safety: `test_deployment_safety.py`, `test_map_lifecycle.py`.
+  - Deploy safety: `test_deployment_safety.py`, `test_deploy_hardening.py`.
   - HTTP/jobs: `test_unified.py`, `test_web_job_regressions.py`.
   - Desktop: `test_desktop_mode.py`, which mocks pywebview.
   - Fresh-install and Setup Assistant: `test_fresh_install.py`, `test_setup_assistant.py`.
 - Docs: [GUI Design](unified/docs/GUI_DESIGN.md) (5-tab layout, visual tokens, workspace pattern, global Save & live defaults, agent guardrails), `textures/docs/ENGINE_NOTES.md` (engine RVAs and streaming rules), `textures/README.md`, `shadows/README.md`, `src_textures/README.md`.
+- Frame tracer (proxy `Trace=1`, F10) and the archived EU captures: [shadows/docs/TRACE_CAPTURES.md](shadows/docs/TRACE_CAPTURES.md). Read it before you guess at what a shader or pass does.
 
 ## Data vs code
 `DATA_ROOT` is resolved in this order:
@@ -46,9 +46,9 @@ Windows-only Python 3.12 app that builds WoT EU texture/shadow mods. PowerShell 
   - Editing `shadows/build.py`, `effect.py`, `*_kernel.py`, `validate_shader.py` or `patch_water_effects.py` changes package recipes.
   - Don't touch these files for cosmetic reasons.
 - Client port: update the realm/build in `shadows/build.py`, the EXE hash and patch regions in `shadow_patcher_gui.py`, the PE guard in `proxy/config.cpp`, and the stock FXO fingerprints, then run the WARP harness.
-- `config.json` keys: `game_dir profile am_model anm_model gpu_id e_cores_only use_npu compute_mode include_camos camo_textures camo_scale camo_mark_badges defaults{} tanks[] shadows{} maps[] attachment_ids[]`.
+- `config.json` keys: `game_dir profile am_model anm_model gpu_id e_cores_only use_npu compute_mode include_camos camo_textures camo_scale camo_mark_badges defaults{} tanks[] shadows{} attachment_ids[]`.
   - `am_model`/`anm_model` are locked to `4x-PBRify_UpscalerSPANV4` and `4x-Normal-RG0-DXT5nm` (`4xLSDIRCompactC3` is used internally for masks).
-  - `defaults{}` holds `tank_am_scale`, `tank_anm_scale`, `camo_scale`, `map_scale` and `map_normal_scale` live-inherited when per-item scales are omitted.
+  - `defaults{}` holds `tank_am_scale`, `tank_anm_scale` and `camo_scale` live-inherited when per-item scales are omitted.
   - A shadow `profile: "stock"` disables all native features. `frame_pacing` needs a non-stock top-level `profile`.
   - A missing `camo_textures` falls back to the built-in camo list, so never add it to merge defaults.
 

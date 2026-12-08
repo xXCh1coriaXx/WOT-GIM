@@ -172,19 +172,19 @@ class TankCacheIdentityTests(TankBuildFixture):
 
 
 class CacheReportTests(unittest.TestCase):
-    def test_map_stem_normalisation_and_safe_move(self):
+    def test_stem_normalisation_and_safe_move(self):
         import cache_report as cr
-        self.assertEqual(cr._map_stem_key('Foo_01_AM_hd'), cr._map_stem_key('foo_01_am'))
-        self.assertEqual(cr._map_stem_key('Foo_01_NM'), cr._map_stem_key('Foo_01_AM_hd'))
+        self.assertEqual(cr._stem_key('Foo_01_AM_hd'), cr._stem_key('foo_01_am'))
+        self.assertEqual(cr._stem_key('Foo_01_NM'), cr._stem_key('Foo_01_AM_hd'))
         with tempfile.TemporaryDirectory() as tmp:
             cache = Path(tmp) / 'cache'
-            (cache / 'maps').mkdir(parents=True)
-            (cache / 'maps' / 'a.png').write_bytes(b'x')
-            report = {'cache_dir': str(cache), 'orphans': [{'path': 'maps/a.png'}]}
+            (cache / 'attachments').mkdir(parents=True)
+            (cache / 'attachments' / 'a.png').write_bytes(b'x')
+            report = {'cache_dir': str(cache), 'orphans': [{'path': 'attachments/a.png'}]}
             with self.assertRaises(ValueError):
                 cr.move_orphans(report, str(cache / 'inside'))
             self.assertEqual(cr.move_orphans(report, str(Path(tmp) / 'out')), 1)
-            self.assertTrue((Path(tmp) / 'out' / 'maps' / 'a.png').is_file())
+            self.assertTrue((Path(tmp) / 'out' / 'attachments' / 'a.png').is_file())
 
 
 if __name__ == '__main__':

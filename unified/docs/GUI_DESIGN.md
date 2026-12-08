@@ -1,36 +1,35 @@
 # WOT G.I.M GUI Design & Architecture Philosophy
 
-This document defines the UI layout, interaction patterns, state management, and visual conventions for `unified/gui_static/` (`index.html`, `app.js`, `comparison.js`, `styles.css`). All future GUI work must follow these principles so `Vehicles`, `Maps`, `Shadows`, and `Settings` feel like one cohesive application.
+This document defines the UI layout, interaction patterns, state management, and visual conventions for `unified/gui_static/` (`index.html`, `app.js`, `comparison.js`, `styles.css`). All future GUI work must follow these principles so `Dashboard`, `Vehicles`, `Shadows`, and `Settings` feel like one cohesive application.
 
 ---
 
-## 1. Top-Level Information Architecture (5 Tabs)
+## 1. Top-Level Information Architecture (4 Tabs)
 
 1. **Dashboard** (`#panel-tanks`, `data-tab="tanks"`): Summary & quick-sync overview only.
-   - Displays the **Pending Sync** strip (`#syncPlanCard` when edits or sync actions are pending), **Unified Core Package** summary card, **Configured 4K Vehicles** quick cards (`Enabled` toggle, `Manage` -> jumps to `Vehicles`, `Build & Sync`), and **Camouflages, 3D Attachments & Maps** summary cards. Camouflage `Manage` opens the selected-pattern manager on the Dashboard; map `Manage` opens `Maps`.
+   - Displays the **Pending Sync** strip (`#syncPlanCard` when edits or sync actions are pending), **Unified Core Package** summary card, **Configured 4K Vehicles** quick cards (`Enabled` toggle, `Manage` -> jumps to `Vehicles`, `Build & Sync`), and **Camouflages & 3D Attachments** summary cards. Camouflage `Manage` opens the selected-pattern manager on the Dashboard.
    - **Rule:** Never place deep texture galleries, catalogs, or nested inspector modals on the Dashboard.
 2. **Vehicles** (`#panel-vehicles`, `data-tab="vehicles"`): Two sub-views (`My Vehicles` and `+ Add from Client`).
-3. **Maps** (`#panel-maps`, `data-tab="maps"`): Dedicated top-level workspace for per-map texture packages (`wotgim_map_*.wotmod`, merged into `wotgim_maps*.wotmod` on deploy).
-4. **Shadows, Visuals & Proxy** (`#panel-shadows`, `data-tab="shadows"`): VFS Core toggles + Native EXE / D3D11 proxy settings.
-5. **Settings & Git** (`#panel-settings`, `data-tab="settings"`): Setup Assistant, client folder (`Browse…`, `Open`, `Auto-Detect`), VRAM profile, Global Upscale Defaults, hardware compute, locked AI model summary, **Storage & Cache Locations** (configurable `storage_root` or per-folder `cache_dir` / `out_dir` / `ov_cache_dir` overrides with live migration banner & move-on-Save workflow), **App & Window Preferences** (`startup_tab`, `minimize_to_tray`, `remember_window`), right-column **Storage & Maintenance** card (disk usage breakdown, stale WoT version mod cleanup, unused texture cache pruning), and Git info.
+3. **Shadows, Visuals & Proxy** (`#panel-shadows`, `data-tab="shadows"`): VFS Core toggles + Native EXE / D3D11 proxy settings.
+4. **Settings & Git** (`#panel-settings`, `data-tab="settings"`): Setup Assistant, client folder (`Browse…`, `Open`, `Auto-Detect`), VRAM profile, Global Upscale Defaults, hardware compute, locked AI model summary, **Storage & Cache Locations** (configurable `storage_root` or per-folder `cache_dir` / `out_dir` / `ov_cache_dir` overrides with live migration banner & move-on-Save workflow), **App & Window Preferences** (`startup_tab`, `minimize_to_tray`, `remember_window`), right-column **Storage & Maintenance** card (disk usage breakdown, stale WoT version mod cleanup, unused texture cache pruning), and Git info.
 
 ---
 
-## 2. Unified Domain Workspace Pattern (`Vehicles`, `Maps`)
+## 2. Vehicle Workspace Pattern (`Vehicles`)
 
-Every texture domain workspace follows the exact same 6-layer vertical flow:
+The Vehicles texture workspace follows this 6-layer vertical flow (the `map-*` / `maps-*` CSS class names are legacy generic names for these shared components):
 
 1. **Top Horizontal Chip Strip** (`.maps-workspace-bar` + `.maps-strip`):
-   - Scrollable chips (`.map-chip` with `.map-chip-dot` status indicator and `.map-chip-meta` count/scale summary) to switch the active vehicle or map.
-   - Right side holds a domain-specific action if needed (e.g. `+ Add Vehicle`, `+ Add Map`, or catalog meta).
+   - Scrollable chips (`.map-chip` with `.map-chip-dot` status indicator and `.map-chip-meta` count/scale summary) to switch the active vehicle.
+   - Right side holds a domain-specific action if needed (e.g. `+ Add Vehicle` or catalog meta).
 2. **Unified Header Card** (`.map-header-card`):
-   - **Left:** Icon/title (`.core-title-row`), `<code>` identifier (vehicle dir or `map_id`), live status pill (`pill-green` / `pill-amber` / `pill-neutral`), concise `.map-header-meta` line, and a collapsible `.map-detail-notice` summary bar (`Show details (N)`) for multi-item validation messages.
+   - **Left:** Icon/title (`.core-title-row`), `<code>` identifier (vehicle dir), live status pill (`pill-green` / `pill-amber` / `pill-neutral`), concise `.map-header-meta` line.
    - **Right (`.map-header-controls`):** Scale `<select>`s (`.map-control-field` with `Default (N×)` + explicit overrides) and toggles (`Enabled`, `Include Chassis`, `MIP Badges`).
-   - **Bottom (`.map-header-actions`):** Primary actions on the left (`Build & Sync` / `Build & Install`, `Rescan` / `Refresh`); destructive actions on the right (`Uninstall from Game`, `Delete`).
+   - **Bottom (`.map-header-actions`):** Primary actions on the left (`Build & Sync`, `Rescan` / `Refresh`); destructive actions on the right (`Uninstall from Game`, `Delete`).
 3. **Category Pill Bar** (`.map-category-bar`):
-   - Clickable `.map-cat-pill` tabs (`role="tab"`, `aria-selected`) with `.map-cat-count` showing live `selected/eligible` or item counts (e.g. `All`, `Hull` / `Turret` / `Gun` / `Chassis` / `3D Styles` for Vehicles; `All`, `Rocks & Cliffs`, `Buildings`, `Tree Trunks & Bark`, `Environment`, `Decals`, `Blocked` for Maps).
+   - Clickable `.map-cat-pill` tabs (`role="tab"`, `aria-selected`) with `.map-cat-count` showing live `selected/eligible` or item counts (e.g. `All`, `Hull` / `Turret` / `Gun` / `Chassis` / `3D Styles`).
 4. **Filter Toolbar** (`.section-toolbar.catalog-toolbar`):
-   - Search `<input type="search">` + focused `<select>`s (`All origins`, `All types (AM + NM)` on both Vehicles & Maps) + boolean filter checkboxes (`Selected`, `Not selected`, `Built`, `Cached`) + right-aligned `role="status"` summary.
+   - Search `<input type="search">` + focused `<select>`s (`All origins`, `All types (AM + NM)`) + boolean filter checkboxes (`Selected`, `Not selected`, `Built`, `Cached`) + right-aligned `role="status"` summary.
 5. **Contextual Bulk Action Bar** (`.camo-selection`, for selectable catalogs):
    - Live selection count (`N selected · M unavailable`), contextual bulk toggle button (`Select all <active category/results>` / `Clear <...>`), and `Remove unavailable` button when needed.
 6. **Inline Visual Texture Gallery** (`.catalog-grid` + `.camo-card`):
@@ -45,22 +44,22 @@ Every texture domain workspace follows the exact same 6-layer vertical flow:
 - **Sticky compact `.top-header`**:
   - Status pills: `WoT v…`, sync state (`#pillSync`), `TQ`, `git` (with full details on hover).
   - Tab buttons show `.tab-dot` amber indicators when a domain has unsaved edits or pending sync actions.
-  - **Global `#btnSaveConfig` button**: Visible on every screen. Shows `Saved ✓` (`.btn-saved`, disabled) when clean, or `Save Config (N)` (`.btn-save-dirty`, amber) when any tab has unsaved edits. Clicking it calls `flushUnsavedEdits()` across Settings, Shadows, Vehicles, camouflage selection, and Maps.
+  - **Global `#btnSaveConfig` button**: Visible on every screen. Shows `Saved ✓` (`.btn-saved`, disabled) when clean, or `Save Config (N)` (`.btn-save-dirty`, amber) when any tab has unsaved edits. Clicking it calls `flushUnsavedEdits()` across Settings, Shadows, Vehicles, and camouflage selection.
   - **No scattered local Save buttons** inside individual tabs.
   - **Global `#btnApplySync` button**: Flushes unsaved edits first, then builds/syncs everything pending.
 - **Global Upscale Defaults & Live Inheritance**:
-  - `config.json` stores `defaults: { tank_am_scale, tank_anm_scale, camo_scale, map_scale, map_normal_scale }`.
+  - `config.json` stores `defaults: { tank_am_scale, tank_anm_scale, camo_scale }`.
   - Items set to `Default` omit their per-item scale key (`null` override) so changing a Global Default in Settings updates them live without rewriting per-item config entries.
   - **Never** serialize resolved default scales back into per-item config keys when saving other toggles (`enabled`, `mark_badges`, `textures`).
 - **Locked AI Models**:
-  - `4x-PBRify_UpscalerSPANV4` (Albedo/Maps/Camos), `4x-Normal-RG0-DXT5nm` (Tank/Map Normals), `4xLSDIRCompactC3` (hidden internal alpha/camo masks). Settings shows a read-only summary box instead of model dropdowns.
+  - `4x-PBRify_UpscalerSPANV4` (Albedo/Camos), `4x-Normal-RG0-DXT5nm` (Tank Normals), `4xLSDIRCompactC3` (hidden internal alpha/camo masks). Settings shows a read-only summary box instead of model dropdowns.
 
 ---
 
 ## 4. Truthful Status & Visual Tokens
 
-- **Built status accuracy**: `/api/tank-textures`, `/api/camo-textures`, and `/api/map-albedo` must verify that the DDS dimensions inside the built `.wotmod` match the current target `(tw, th)` (`_archive_dds_dims`) before reporting `built: true`.
-- **MIP badge rules**: Badges (`stamp_mip_badges`, `stamp_camo_mip_badges`) only stamp strictly upscaled levels (`0 <= level < extra_mips`), show explicit `WxH` on non-square textures (e.g. `4Kx2K MIP0`), and carry `MAP_RULES_VERSION` / `BADGE_RULES_TAG` so stale marked archives trigger rebuilds.
+- **Built status accuracy**: `/api/tank-textures` and `/api/camo-textures` must verify that the DDS dimensions inside the built `.wotmod` match the current target `(tw, th)` (`_archive_dds_dims`) before reporting `built: true`.
+- **MIP badge rules**: Badges (`stamp_mip_badges`, `stamp_camo_mip_badges`) only stamp strictly upscaled levels (`0 <= level < extra_mips`), show explicit `WxH` on non-square textures (e.g. `4Kx2K MIP0`), and carry `BADGE_RULES_TAG` so stale marked archives trigger rebuilds.
 - **Pill semantics**: `pill-green` = synced/installed/built; `pill-amber` = rebuild needed / warning / unsaved; `pill-accent` = coupled atlas / highlight; `pill-neutral` = pending / informational.
 - **Accessibility**: Keep `role="tablist"`, `role="tab"`, `aria-selected`, `role="tabpanel"`, `role="status"`, and `hidden` attributes in sync on every tab/subview switch.
 
@@ -89,10 +88,10 @@ Every texture domain workspace follows the exact same 6-layer vertical flow:
 
 ## 7. Hard Rules & Anti-Patterns for Agents
 
-- **No raw error walls**: Never concatenate semicolon-separated backend validation strings into headers or cards; always summarize to 1 line with a collapsible `Show details (N)` list (`parseStatusDetail`).
+- **No raw error walls**: Never concatenate semicolon-separated backend validation strings into headers or cards; summarize them to 1 line.
 - **Readable normal previews**: Always render WoT DXT5nm (`_ANM`/`_NM`/`_BANM`) previews via tangent-space reconstruction (`_reconstruct_dxt5nm_preview` in `unified/web_gui.py`), never raw RG0/blue channels.
 - **Layout discipline**: Keep `.maps-workspace-bar` horizontal (`flex-direction: row`), keep search inputs wide (`min-width: 240px`), and keep `.form-row` in Settings strictly 2 columns per row.
-- **Navigation & saving**: Keep the 5-tab IA, sticky `.top-header`, global `#btnSaveConfig` (never add local per-tab Save buttons), and `.tab-dot` attention indicators.
+- **Navigation & saving**: Keep the 4-tab IA, sticky `.top-header`, global `#btnSaveConfig` (never add local per-tab Save buttons), and `.tab-dot` attention indicators.
 - **Test contract preservation**: Preserve existing DOM IDs referenced by `app.js` and keep `  init();`, `loadCamoCatalog`, `saveCamoCatalogSelection`, and `camoGeneration` intact for `tests/test_camo_ui_races.js`.
 
 ---

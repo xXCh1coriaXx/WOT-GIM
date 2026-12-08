@@ -2,22 +2,207 @@
 
 import json
 import os
+import threading
 import xml.etree.ElementTree as ET
 from contextlib import ExitStack
+from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from typing import Optional
 from zipfile import BadZipFile, ZIP_STORED, ZipFile
 
-from build_mod import _check_cancel
-from map_textures import (
-    MODEL, _normal_map_model, _resolve_map_model, checked_dds,
-    upscaled_companion, upscaled_top,
+import numpy as np
+from PIL import Image
+
+from build_mod import (
+    DEFAULT_CACHE_DIR, DEFAULT_REALESRGAN, DEFAULT_TEXCONV, BuildCancelled, _check_cancel,
+    _extract_pkg_dds_as_rgba, _has_ai_model, _normalize_dxt5nm, _resize_rgba_unpremultiplied,
+    _texconv_encode, _upscale_rgb,
 )
 from wot_common import build_dds_header, calc_dxt_mip_size, parse_dds_header, write_wotmod_stored
-from wot_discovery import is_map_normal, map_upscale_factor
+from wot_discovery import effective_upscale_factor
+
+MODEL = "4x-PBRify_UpscalerSPANV4"
+NORMAL_MODEL = "4x-Normal-RG0-DXT5nm"
+DEFAULT_ATTACHMENT_CACHE_DIR = os.path.join(DEFAULT_CACHE_DIR, "attachments")
 
 ATTACHMENT_WOTMOD = "wotgim_attachments.wotmod"
 _PREFIX = "WOT G.I.M attachment build\n"
+
+
+def _is_normal(entry: str) -> bool:
+    stem = entry.casefold().removesuffix(".dds").removesuffix("_hd")
+    return stem.endswith(("_nm", "_anm"))
+
+
+def _resolve_model(model: str) -> str:
+    return model if model and _has_ai_model(DEFAULT_REALESRGAN, model) else MODEL
+
+
+def _normal_model() -> str:
+    return NORMAL_MODEL if _has_ai_model(DEFAULT_REALESRGAN, NORMAL_MODEL) else "lanczos"
+
+
+_CACHE_LOCKS_GUARD = threading.Lock()
+_CACHE_LOCKS: dict[str, threading.Lock] = {}
+
+
+def _cache_lock_for(path: Path) -> threading.Lock:
+    """Per-cache-file lock so concurrent builds share one AI upscale."""
+    key = os.path.normcase(os.path.abspath(str(path)))
+    with _CACHE_LOCKS_GUARD:
+        return _CACHE_LOCKS.setdefault(key, threading.Lock())
+
+
+def checked_dds(data: bytes) -> dict:
+    info = parse_dds_header(data)
+    if info["fourcc"] not in {"DXT1", "DXT5"} or info["expected_size"] != len(data):
+        raise ValueError(f"Unsupported or invalid DDS layout: {info}")
+    return info
+
+
+def _cached_png(cache_dir, stem, src_hash, model, info, scale):
+    """Return (exact cache path, existing candidates); a 4x PNG also serves a 2x target."""
+    size = (info["width"] * scale, info["height"] * scale)
+    path = Path(cache_dir) / f"{stem}_{src_hash}_{model}_{size[0]}x{size[1]}.png"
+    candidates = [path]
+    w4, h4 = info["width"] * 4, info["height"] * 4
+    if scale == 2 and max(w4, h4) <= 4096:
+        candidates.append(Path(cache_dir) / f"{stem}_{src_hash}_{model}_{w4}x{h4}.png")
+    return path, [c for c in candidates if c.is_file()]
+
+
+def _save_png(image: Image.Image, path: Path) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f"{path.stem}.{threading.get_ident()}.tmp.png")
+    image.save(tmp, format="PNG", compress_level=1)
+    os.replace(tmp, path)
+
+
+def upscaled_top(packages, package, entry, game_dir, work, tag, wrap, compute_mode="auto", scale=2, *,
+                 e_cores_only=True, model=MODEL, cache_dir=None, cancel_event: Optional[threading.Event] = None,
+                 eff_scale_override: Optional[int] = None):
+    """Upscale an albedo texture; returns (source, info, encoded top mips, encoded info)."""
+    _check_cancel(cancel_event)
+    source = packages[package].read(entry)
+    info = checked_dds(source)
+    eff_scale = eff_scale_override or effective_upscale_factor(info["width"], info["height"], scale)
+    size = (info["width"] * eff_scale, info["height"] * eff_scale)
+    extra_mips = eff_scale.bit_length() - 1
+    fourcc = info["fourcc"]
+    resolved_model = _resolve_model(model)
+    cache_path, candidates = _cached_png(cache_dir or DEFAULT_ATTACHMENT_CACHE_DIR, Path(entry).stem,
+                                         sha256(source).hexdigest()[:12], resolved_model, info, eff_scale)
+    target = rgba = None
+    with _cache_lock_for(cache_path):
+        for cand in candidates:
+            try:
+                with Image.open(cand) as cached:
+                    rgb = cached.convert("RGB")
+                target = rgb if rgb.size == size else rgb.resize(size, Image.Resampling.LANCZOS)
+                print(f"[CACHE HIT] {cand.name}", flush=True)
+                break
+            except Exception:
+                target = None
+        if target is None:
+            rgba = _extract_pkg_dds_as_rgba(packages, package, [entry], game_dir, DEFAULT_TEXCONV, work, tag,
+                                            e_cores_only=e_cores_only)
+            try:
+                rgb = _upscale_rgb(rgba.convert("RGB"), DEFAULT_REALESRGAN, resolved_model, compute_mode=compute_mode,
+                                   wrap=wrap, e_cores_only=e_cores_only, cancel_event=cancel_event)
+            except InterruptedError as exc:
+                raise BuildCancelled(str(exc)) from exc
+            target = rgb if rgb.size == size else rgb.resize(size, Image.Resampling.LANCZOS)
+            _save_png(target, cache_path)
+    if fourcc == "DXT5":
+        if rgba is None:
+            rgba = _extract_pkg_dds_as_rgba(packages, package, [entry], game_dir, DEFAULT_TEXCONV, work, tag,
+                                            e_cores_only=e_cores_only)
+        target.putalpha(rgba.getchannel("A").resize(size, Image.Resampling.LANCZOS))
+    encoded = _texconv_encode(target, fourcc, str(extra_mips), DEFAULT_TEXCONV, work, tag,
+                              wrap=wrap, e_cores_only=e_cores_only, include_header=True)
+    result = checked_dds(encoded)
+    if (result["width"], result["height"], result["mips"], result["fourcc"]) != (*size, extra_mips, fourcc):
+        raise ValueError(f"Unexpected encoded top mip for {entry}: {result}")
+    print(f"{entry}: {info['width']}x{info['height']} -> {size[0]}x{size[1]} {fourcc}", flush=True)
+    return source, info, encoded, result
+
+
+def _upscale_dxt5nm(src: Image.Image, size, model, work, tag, compute_mode, e_cores_only, cancel_event) -> Image.Image:
+    """AI-upscale a WoT DXT5nm normal (X in alpha, Y in green, red mask) the way tank ANMs are."""
+    arr = np.asarray(src.convert("RGBA"))
+    packed = np.stack([arr[:, :, 3], arr[:, :, 1], np.zeros(arr.shape[:2], dtype=np.uint8)], axis=2)
+    try:
+        up = np.asarray(_upscale_rgb(
+            Image.fromarray(packed, "RGB"), DEFAULT_REALESRGAN, model, "4", 256, work, tag,
+            compute_mode=compute_mode, e_cores_only=e_cores_only, cancel_event=cancel_event,
+        ).resize(size, Image.Resampling.LANCZOS))
+    except InterruptedError as exc:
+        raise BuildCancelled(str(exc)) from exc
+    if np.any(packed != packed[0, 0]) and bool(np.all(up == up[0, 0])):
+        raise RuntimeError("Refusing to use flat degenerate normal-map output")
+    out = np.zeros((size[1], size[0], 4), dtype=np.uint8)
+    out[:, :, 3], out[:, :, 1] = up[:, :, 0], up[:, :, 1]
+    red = arr[:, :, 0]
+    if red.min() == red.max():
+        out[:, :, 0] = red[0, 0]
+    else:
+        out[:, :, 0] = np.asarray(Image.fromarray(red).resize(size, Image.Resampling.LANCZOS))
+    return Image.fromarray(out, "RGBA")
+
+
+def _with_source_blue(target: Image.Image, source: Image.Image) -> Image.Image:
+    """Put the source's blue channel back into an upscaled DXT5nm normal (the AI pass zeroes it)."""
+    blue = source.convert("RGBA").getchannel("B")
+    lo, hi = blue.getextrema()
+    blue = Image.new("L", target.size, lo) if lo == hi else blue.resize(target.size, Image.Resampling.LANCZOS)
+    r, g, _b, a = target.convert("RGBA").split()
+    return Image.merge("RGBA", (r, g, blue, a))
+
+
+def upscaled_companion(packages, package, entry, game_dir, work, tag, compute_mode="auto", scale=2, *,
+                       e_cores_only=True, cache_dir=None, cancel_event: Optional[threading.Event] = None,
+                       eff_scale_override: Optional[int] = None):
+    """Upscale a DXT5nm normal with the tank ANM model (Lanczos when it is not installed)."""
+    _check_cancel(cancel_event)
+    source = packages[package].read(entry)
+    info = checked_dds(source)
+    eff_scale = eff_scale_override or effective_upscale_factor(info["width"], info["height"], scale)
+    size = (info["width"] * eff_scale, info["height"] * eff_scale)
+    extra_mips = eff_scale.bit_length() - 1
+    model = _normal_model()
+    cache_path, candidates = _cached_png(cache_dir or DEFAULT_ATTACHMENT_CACHE_DIR, Path(entry).stem,
+                                         sha256(source).hexdigest()[:12], model, info, eff_scale)
+    target = None
+    rgba = _extract_pkg_dds_as_rgba(packages, package, [entry], game_dir, DEFAULT_TEXCONV, work, tag,
+                                    e_cores_only=e_cores_only)
+    with _cache_lock_for(cache_path):
+        for cand in candidates:
+            try:
+                with Image.open(cand) as cached:
+                    target = cached.convert("RGBA")
+                if target.size != size:
+                    target = _normalize_dxt5nm(_resize_rgba_unpremultiplied(target, size))
+                print(f"[CACHE HIT] {cand.name}", flush=True)
+                break
+            except Exception:
+                target = None
+        if target is None:
+            if model == "lanczos":
+                target = _resize_rgba_unpremultiplied(rgba, size)
+            else:
+                target = _upscale_dxt5nm(rgba, size, model, work, tag, compute_mode, e_cores_only, cancel_event)
+            target = _normalize_dxt5nm(target)
+            _save_png(target, cache_path)
+    target = _with_source_blue(target, rgba)
+    fourcc = info["fourcc"]
+    encoded = _texconv_encode(target, fourcc, str(extra_mips), DEFAULT_TEXCONV, work, tag,
+                              wrap=False, e_cores_only=e_cores_only, include_header=True, uniform=True)
+    result = checked_dds(encoded)
+    if (result["width"], result["height"], result["mips"], result["fourcc"]) != (*size, extra_mips, fourcc):
+        raise ValueError(f"Unexpected encoded top mip for {entry}: {result}")
+    print(f"{entry}: {info['width']}x{info['height']} -> {size[0]}x{size[1]} {fourcc} ({model})", flush=True)
+    return source, info, encoded, result
 
 
 def _dds_header(archive, member):
@@ -46,8 +231,8 @@ def _assets_and_recipe(assets, scale, model, *, verify_members=True):
         records[entry] = asset
     if not records:
         raise ValueError("Select attachment textures to build")
-    recipe = {"version": 1, "scale": scale, "model": _resolve_map_model(model),
-              "normal_model": _normal_map_model(), "sources": {}}
+    recipe = {"version": 1, "scale": scale, "model": _resolve_model(model),
+              "normal_model": _normal_model(), "sources": {}}
     members = set()
     with ExitStack() as stack:
         packages = {}
@@ -69,11 +254,11 @@ def _assets_and_recipe(assets, scale, model, *, verify_members=True):
                     "mips": dds["mips"], "fourcc": dds["fourcc"]}
         for entry, asset in sorted(records.items()):
             high = source(asset)
-            if is_map_normal(entry) and high["fourcc"] != "DXT5":
+            if _is_normal(entry) and high["fourcc"] != "DXT5":
                 raise ValueError(f"Normal texture requires DXT5: {entry}")
             if (high["width"], high["height"]) != (asset["width"], asset["height"]):
                 raise ValueError(f"Source dimensions changed: {entry}")
-            factor = map_upscale_factor(entry, high["width"], high["height"], scale)
+            factor = effective_upscale_factor(high["width"], high["height"], scale)
             low = asset.get("low")
             if bool(asset.get("split")) != bool(low):
                 raise ValueError(f"Invalid split source: {entry}")
@@ -181,9 +366,9 @@ def build_attachment_wotmod(game_dir, out_dir, assets, *, compute_mode="auto", e
                 low = asset.get("low")
                 low_data = package(low["package"]).read(low["entry"]) if low else b""
                 tag = f"attachment_{index}"
-                if is_map_normal(entry):
+                if _is_normal(entry):
                     original, info, top_data, top = upscaled_companion(
-                        packages, asset["package"], entry, "nm", game_dir, work, tag, compute_mode, scale,
+                        packages, asset["package"], entry, game_dir, work, tag, compute_mode, scale,
                         e_cores_only=e_cores_only, cancel_event=cancel_event, eff_scale_override=factor,
                         cache_dir=cache_dir)
                 else:

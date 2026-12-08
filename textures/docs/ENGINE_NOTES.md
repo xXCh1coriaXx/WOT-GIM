@@ -26,7 +26,7 @@ Streaming, eviction and distance LOD stay active. This only bypasses the thumbna
   - Both use `flatteningFactor 4` and no `minScale`, so distant tanks fall to MIP1–3 and only nearby tanks stream MIP0.
   - Set `engine_config renderer/streaming/{MAX,HIGH,MEDIUM,LOW,MIN} = 1` so lower presets don't divide the budget.
 - **PackedSection binary XML.** Magic `b'EN\xa1b'`, version 0. Sorted, null-terminated string table with an extra `\0`. Types: 0 section, 1 string, 2 int (0, 1, 2 or 4 bytes LE), 3 float32, 4 bool, 5 blob. Write `"OFF"` as a STRING; vanilla stores `AUTO` as a 3-byte base64 BLOB. Codec: `wot_common.encode_packed_xml` / `decode_packed_xml`.
-- **`.wotmod` must be `ZIP_STORED` and `< 2 GiB` (no ZIP64)**, because the VFS memory-maps entries and does not support ZIP64 central directory/offset extensions (entries past 2 GiB wrap to offset `0` and crash `AtlasTexture`). Writer: `wot_common.write_wotmod_stored`; deployed map packages stay under `1.8 GB` (`allowZip64=False`) and automatically shard into `wotgim_maps.wotmod`, `wotgim_maps-part2.wotmod`, etc.
+- **`.wotmod` must be `ZIP_STORED` and `< 2 GiB` (no ZIP64)**, because the VFS memory-maps entries and does not support ZIP64 central directory/offset extensions (entries past 2 GiB wrap to offset `0` and crash `AtlasTexture`). Writer: `wot_common.write_wotmod_stored`.
 - **`texture_detail_levels.xml`:**
   - Vanilla `misc.pkg` has no `vehicles/italy` directory node, so rules under it are dropped unless the node is created.
   - Rules on a vehicle dir also apply to its `_skin/` and `_skins/` 3D styles.
@@ -52,3 +52,33 @@ Target size: `wot_discovery.compute_smart_4k_target`. Up to 512 px → ×4 (max 
 - DXT5nm stores X in alpha and Y in green. The RG0 models expect `[X, Y, 0]`. `build_mod` packs it that way, upscales, unpacks and renormalises (`_normalize_dxt5nm`, unit-circle clamp, B=0).
 - Some `_ANM` maps (for example E 50 M hulls) keep an alpha-test cut-out mask in **red**. A constant red channel is copied; a varying one is upscaled separately with `4xLSDIRCompactC3`. Red is never zeroed.
 - `_AM` alpha with `min < 250` is upscaled separately with `4xLSDIRCompactC3`.
+
+## 6. Map `_NM` blue channel is an albedo multiplier (PBS_tiled shaders)
+
+> Map textures were removed from the mod in Dec 2026. This section and the tiled rock atlas notes below are kept as engine reference only; `map_textures.py`, `MAP_RULES_VERSION` and the map tests no longer exist.
+
+**Symptom:** rocks turned black or patchy up close, in UV-island (triangle-bounded) patches.
+
+**Cause:** `PBS_tiled_atlas_global.10.dx11.fxo#2` binds t0 `g_atlasAH` (runtime atlas), t1 blend, t2 GBMT, t3 MAO, t4 dirt and t5 `g_globalTex` (the object's `_NM`). It samples t5 at `v1.zw`. The normal comes from `.wy`, and the albedo is multiplied by `2 * t5.z` (blue), applied as `mul o2.xyz`. `_hd` textures stream only near the camera, so the damage showed up only close. `map_textures.py` zeroed the blue channel of `_NM_hd` maps (the DXT5nm convention used for tank `_ANM`), so albedo went black.
+- Black share of the rock material (albedo < 6/255): far 0%, mid 0%, closer 3%, close 53%. A 2x atlas test still gave 7% mid and 29% close, so atlas size was not the cause.
+
+**Fix:** `MAP_RULES_VERSION = 5`. The map `_NM` keeps its blue channel from the source (`_with_source_blue` in `map_textures.py`). Test: `tests/test_decal_maps.py` `CompanionEncodeTests.test_map_normal_keeps_source_blue`. Verified on the installed maps mod: all 28 `_NM_hd` have stock-matching blue (e.g. Cliff_01_02 114, Cliff_Stones_05 135, Mountain_02 139). Confirmed in game.
+- The tank `_normalize_dxt5nm` in `build_mod.py` (B=0) is unchanged on purpose: tank shaders don't use blue this way.
+- Cliff_Rock's atlas stays 4096x4096 (4x).
+
+### `.atlas_processed` format
+Four uint32 header values (version, width, height, type), then per slot four uint32 (x0, x1, y0, y1) and a NUL-terminated path. `wot_discovery.scale_atlas_processed` rewrites it for scaled atlases.
+
+### Debug MIP badges
+`mark_badges: true` in `config.json` stamps the MIP badges ("1K MIP1" yellow, "2K MIP0" green). It is an intentional debug aid.
+
+### Tiled rock atlases: AM + GBMT + MAO (MAP_RULES_VERSION 6)
+`PBS_tiled_atlas_global` blends tiles from three runtime atlases: `*_atlas_AM` (t0, albedo),
+`*_atlas_GBMT` (t2: R gloss, G/A tile detail normal Y/X in DXT5nm layout, B unused) and `*_atlas_MAO`
+(t3: R metal, G AO; DXT1, half the AM size). Up to v5 only AM tiles were upscaled, so rocks had 4x
+albedo lit by stock-resolution bump detail ("sharp in places, muddy in others", captures
+cap_20261208_214429/34/40). v6 pairs each AM tile with its GBMT/MAO tile as companions
+(`_tile_companions` / `_sibling_atlas` in wot_discovery.py), upscales them at the AM tile's factor
+(GBMT like `_NM`: AI normal on A/G, source R/B kept; MAO Lanczos), and scales the sibling
+`.atlas_processed` files by the same factor. An atlas whose siblings don't map 1:1 stays AM-only.
+Tundra: 38 GBMT + 38 MAO tiles in 4 atlases; Cliff_Stone/Cliff_Rock_01 now AM 4096, GBMT 4096, MAO 2048.

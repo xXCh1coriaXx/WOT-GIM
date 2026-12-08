@@ -59,7 +59,7 @@ python -B patch_xml_optimizations.py  # dist/zz_eu_visual_optimizations.wotmod (
 python -B proxy\build_proxy.py        # dist\proxy\d3d11.dll via zig c++, then WARP tests (--install, --uninstall)
 ```
 
-- **Shader package:** patches dynamic receiver stages 1–16 and tree receiver stages 17–18. Compact variants use 5 taps per cascade, detailed variants 9 weighted taps. The build checks stock fingerprints, byte-exact restore, reflection bindings and Direct3D WARP shader creation.
+- **Shader package:** patches dynamic receiver stages 1–16 and tree receiver stages 17–18. Every stage uses a 6×6-tap filter (a 5-texel box with bilinear weights at texel centres), so shadow edges stay smooth instead of stair-stepped when zoomed in. The build checks stock fingerprints, byte-exact restore, reflection bindings and Direct3D WARP shader creation.
 - **Proxy build:** checks that all 51 exports match `System32\d3d11.dll`, then runs WARP tests for every atlas scale, the fallbacks and log rotation.
 
 ### Proxy settings (`<game>\win64\eu_shadow_proxy.ini`)
@@ -72,6 +72,7 @@ python -B proxy\build_proxy.py        # dist\proxy\d3d11.dll via zig c++, then W
 | `AtlasScale` / `TreeAtlasScale` | `3` / `2` | Shadow atlas scale, 1–4 |
 | `UpgradeDepth32` | `1` | Promote 16-bit shadow depth to 32-bit |
 | `DepthBiasScale` | `-1.0` | Depth bias multiplier (`<0` = automatic `1/scale`, `1.0` = stock) |
+| `FrontCullCasterVS` | empty | Hex FNV-1a-64 hashes of vertex-shader bytecode (list, up to 16). Draws using a matching VS are front-face culled in the shadow pass only; `RSGetState` still reports the game's state. Empty = off. Use `b3a74bec86f9cb71`, `be04eb514ea30424` for rigid tank casters (see `docs/TRACE_CAPTURES.md`) |
 | `SlopeBiasScale` | `0.20` | Slope bias multiplier (`<0` = automatic, `1.0` = stock) |
 | `CasterBiasScale` | `0.20` | Scales the shadow-caster bias during shadow passes |
 | `CasterFixedBiasCancel` | `0.0001` | Cancels the game's fixed caster bias in the tank shaders |
@@ -82,6 +83,8 @@ python -B proxy\build_proxy.py        # dist\proxy\d3d11.dll via zig c++, then W
 | `AsmStaticShadows` / `UpgradeAsmDepth32` | `1` / `1` | Sharper static shadows / 32-bit depth for them |
 | `WrapAllCallers` | `0` | `0` = only wrap `WorldOfTanks.exe` (not the browser or overlays) |
 | `PCoresOnly` | `0` | Keep the game on performance cores (hybrid Intel CPUs) |
+| `Trace` | `0` | Diagnostics. `1` = F10 captures one frame (draw list, shader hashes, bias, constant buffers, depth/RT dumps) to `win64\shadow_trace\`; read it with `trace_analyze.py`. With `Enabled=0`, or in the RU `Tanki.exe` (the only case where that exe is wrapped), the proxy only observes |
+| `TraceDraws` | `8000` | Draws recorded per capture |
 | `LogLevel` | `1` | `0` off, `1` info, `2` verbose. Log: `win64\eu_shadow_proxy.log`, rotated at 512 KB |
 
 In Wargaming Safe Mode the proxy passes everything through.

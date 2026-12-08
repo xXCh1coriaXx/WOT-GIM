@@ -11,7 +11,6 @@ import ctypes
 import gzip
 import hashlib
 import http.client
-import inspect
 import secrets
 import time
 import functools
@@ -53,7 +52,6 @@ for _p in (_TEXTURES_SCRIPTS, _SHADOWS_DIR, os.path.dirname(os.path.abspath(__fi
 import app_paths  # noqa: E402
 import cache_report  # noqa: E402
 import hw_compute  # noqa: E402
-import map_textures  # noqa: E402
 import ov_upscaler  # noqa: E402
 import wot_locate  # noqa: E402
 
@@ -66,22 +64,13 @@ from wot_discovery import (  # noqa: E402
     DEFAULT_MASK_MODEL,
     CAMO_ENCODINGS,
     _mounted_hd_vehicle_pkgs,
-    classify_map_texture,
     detect_client_paths,
     effective_camo_scale,
-    effective_map_normal_scale,
-    effective_map_scale,
     effective_tank_am_scale,
     effective_tank_anm_scale,
-    eligible_map_textures,
-    expand_map_atlas_selection,
     list_installed_models,
     is_camo_entry,
-    is_excluded_map_vegetation,
-    is_map_normal,
     load_config,
-    map_albedo_blocker,
-    map_asset_scale,
     normalize_defaults,
     normalize_paths,
     normalize_ui_prefs,
@@ -91,14 +80,11 @@ from wot_discovery import (  # noqa: E402
     save_config,
     scan_vehicle_catalog,
     scan_camo_catalog,
-    scan_client_maps,
-    scan_map_albedo,
     selected_camo_paths,
     scaled_dimensions,
-    map_scaled_dimensions,
     vehicle_icon,
 )
-from attachment_textures import ATTACHMENT_WOTMOD, build_attachment_wotmod  # noqa: E402
+from attachment_textures import ATTACHMENT_WOTMOD, DEFAULT_ATTACHMENT_CACHE_DIR, build_attachment_wotmod  # noqa: E402
 from build_mod import (  # noqa: E402
     BuildCancelled,
     DEFAULT_CACHE_DIR,
@@ -109,14 +95,6 @@ from build_mod import (  # noqa: E402
     build_texture_wotmod,
     camo_cache_model,
     find_tank_cache_path,
-)
-from map_textures import (  # noqa: E402
-    DEFAULT_MAP_CACHE_DIR,
-    MODEL as DEFAULT_MAP_MODEL,
-    build_map_selection,
-    find_map_cache_file,
-    index_map_cache_files,
-    read_map_manifest,
 )
 from unified_core import (  # noqa: E402
     ClientDeploymentTarget,
@@ -129,26 +107,18 @@ from unified_core import (  # noqa: E402
     build_unified_core_wotmod,
     clean_stale_version_packages,
     cleanup_sync_packages,
-    clear_map_validation_cache,
-    deploy_configured_maps,
     effective_compute_mode,
     ensure_unified_config,
     finalize_storage_migration_cleanup,
-    find_map_config,
-    get_configured_maps,
-    install_map_package,
-    map_package_status,
     migrate_storage_folders,
     normalize_shadows,
     plan_sync,
-    remove_map_package,
     resolve_albedo_tank_specs,
     resolve_selected_attachment_textures,
     restore_stock,
     selected_attachment_ids,
     stale_version_packages,
     sync_attachment_package,
-    serialize_maps_for_config,
 )
 from verify_unified import _inspect_native_shadow, get_unified_status, run_unified_verification  # noqa: E402
 from garage_sync.attachments import clear_attachment_discovery_cache, resolve_attachment_assets  # noqa: E402
@@ -274,7 +244,7 @@ def _runtime_paths(cfg: Optional[Dict[str, Any]]) -> Dict[str, Any]:
         default_ov_cache_dir=default_ov,
     )
     if os.path.normcase(os.path.abspath(resolved["cache_dir"])) == os.path.normcase(os.path.abspath(DEFAULT_CACHE_DIR)):
-        resolved["map_cache_dir"] = DEFAULT_MAP_CACHE_DIR
+        resolved["attachment_cache_dir"] = DEFAULT_ATTACHMENT_CACHE_DIR
     return resolved
 
 
@@ -298,17 +268,6 @@ def _tk_browse_folder(initial_dir: str = "", title: str = "Select Folder") -> st
         root.destroy()
 
 
-def _map_archive(map_spec: Dict[str, Any], out_dir: str = DEFAULT_OUT_DIR) -> Path:
-    return Path(out_dir) / map_spec["wotmod"]
-
-
-def _map_built_entries(map_spec: Dict[str, Any], out_dir: str = DEFAULT_OUT_DIR) -> set[str]:
-    try:
-        return set(read_map_manifest(_map_archive(map_spec, out_dir))["sources"])
-    except (OSError, ValueError, KeyError, zipfile.BadZipFile):
-        return set()
-
-
 def _archive_dds_dims(archive_path: Optional[Path]) -> Dict[str, tuple[int, int]]:
     """Return {member_name: (width, height)} for DDS entries inside a .wotmod archive."""
     dims: Dict[str, tuple[int, int]] = {}
@@ -329,37 +288,6 @@ def _archive_dds_dims(archive_path: Optional[Path]) -> Dict[str, tuple[int, int]
         pass
     return dims
 
-
-def _map_package_summary(map_cfg: Dict[str, Any], status: Dict[str, Any]) -> Dict[str, Any]:
-    return {
-        **status,
-        "key": map_cfg["key"],
-        "map_id": map_cfg["map_id"],
-        "name": map_cfg["name"],
-        "wotmod": map_cfg["wotmod"],
-        "selected_count": len(set(map_cfg.get("textures", []))),
-        "scale": map_cfg.get("scale", 2),
-        "normal_scale": map_cfg["normal_scale"],
-        "enabled": bool(map_cfg.get("enabled", True)),
-        "mark_badges": bool(map_cfg.get("mark_badges", False)),
-    }
-
-
-def _map_specs(game_dir: str, map_cfg: Dict[str, Any], paths: set[str], scale: int) -> List[Dict[str, Any]]:
-    catalog = scan_map_albedo(game_dir, map_cfg["map_id"])
-    expanded = expand_map_atlas_selection(catalog, paths, map_cfg["map_id"])
-    results = []
-    for entry in sorted(expanded):
-        record = catalog.get(entry)
-        if record is None:
-            raise ValueError(f"{map_cfg['name']} texture unavailable for building: {entry}")
-        blocker = map_albedo_blocker(record, map_cfg["map_id"])
-        if blocker:
-            raise ValueError(f"{entry}: {blocker}")
-        map_scaled_dimensions(entry, record["width"], record["height"],
-                              map_asset_scale(entry, scale, map_cfg["normal_scale"]), atlases=record.get("atlases"))
-        results.append(record)
-    return results
 
 MIME_TYPES = {
     ".html": "text/html; charset=utf-8",
@@ -1004,7 +932,7 @@ def _make_build_runtime(
             "e_cores_only": bool(fresh_cfg.get("e_cores_only", True)),
             "use_npu": use_npu,
             "compute_mode": compute_mode,
-            "map_compute_mode": effective_compute_mode(compute_mode, use_npu),
+            "attachment_compute_mode": effective_compute_mode(compute_mode, use_npu),
             "tank_badge_map": {
                 t.get("key"): bool(t.get("mark_badges", False))
                 for t in fresh_cfg.get("tanks", [])
@@ -1081,56 +1009,12 @@ def _make_build_runtime(
             raise ValueError("Select at least one 3D attachment first")
         assets = resolve_selected_attachment_textures(rt["game_dir"], ids)
         output = build_attachment_wotmod(
-            rt["game_dir"], paths["out_dir"], assets, compute_mode=rt["map_compute_mode"],
+            rt["game_dir"], paths["out_dir"], assets, compute_mode=rt["attachment_compute_mode"],
             e_cores_only=rt["e_cores_only"], progress_cb=progress_cb, cancel_event=cancel_event,
-            cache_dir=paths["map_cache_dir"],
+            cache_dir=paths["attachment_cache_dir"],
         )
         deployment.require_current(game_closed=True)
         sync_attachment_package(output, deployment.mods_dir, cancel_event)
-
-    def _build_map_target(m_key: str, progress_cb, cancel_event, cpu_workers: int = 0):
-        rt = _load_runtime_cfg()
-        paths = rt["paths"]
-        ov_upscaler.set_ov_cache_dir(paths["ov_cache_dir"])
-        fresh_map_cfg = find_map_config(rt["cfg"], m_key)
-        if fresh_map_cfg is None:
-            raise ValueError(f"Unknown map: {m_key}")
-        fresh_map_scale = fresh_map_cfg["scale"]
-        fresh_map_specs = _map_specs(
-            rt["game_dir"], fresh_map_cfg, set(fresh_map_cfg.get("textures", [])), fresh_map_scale
-        )
-        if not fresh_map_specs:
-            raise ValueError(f"Select at least one {fresh_map_cfg['name']} texture first")
-        fresh_map_mark = (
-            bool(explicit_mark)
-            if explicit_mark is not None
-            else bool(fresh_map_cfg.get("mark_badges", False))
-        )
-        map_kwargs: Dict[str, Any] = {
-            "output_path": _map_archive(fresh_map_cfg, paths["out_dir"]),
-            "mark_badges": fresh_map_mark,
-            "compute_mode": rt["map_compute_mode"],
-            "e_cores_only": rt["e_cores_only"],
-            "model": rt["am_model"],
-            "cpu_workers": cpu_workers,
-        }
-        if "cache_dir" in inspect.signature(build_map_selection).parameters:
-            map_kwargs["cache_dir"] = paths["map_cache_dir"]
-            build_map_selection(
-                rt["game_dir"], fresh_map_cfg, fresh_map_specs, fresh_map_scale, progress_cb, cancel_event,
-                **map_kwargs,
-            )
-        else:
-            prev_map_cache = map_textures.DEFAULT_MAP_CACHE_DIR
-            if paths["cache_dir"] != DEFAULT_CACHE_DIR:
-                map_textures.DEFAULT_MAP_CACHE_DIR = paths["map_cache_dir"]
-            try:
-                build_map_selection(
-                    rt["game_dir"], fresh_map_cfg, fresh_map_specs, fresh_map_scale, progress_cb, cancel_event,
-                    **map_kwargs,
-                )
-            finally:
-                map_textures.DEFAULT_MAP_CACHE_DIR = prev_map_cache
 
     return {
         "load_runtime_cfg": _load_runtime_cfg,
@@ -1139,7 +1023,6 @@ def _make_build_runtime(
         "build_core": _build_core,
         "build_camos": _build_camos,
         "build_attachments": _build_attachments,
-        "build_map_target": _build_map_target,
     }
 
 
@@ -1181,7 +1064,6 @@ def _dispatch_apply_sync(
     _build_single_tank = ops["build_single_tank"]
     _build_core = ops["build_core"]
     _build_camos = ops["build_camos"]
-    _build_map_target = ops["build_map_target"]
 
     subjobs: List[Any] = []
     if plan["core_build"]:
@@ -1218,7 +1100,6 @@ def _dispatch_apply_sync(
     parallel_targets = (
         len(plan["tanks_build"])
         + (1 if plan["camos_build"] else 0)
-        + len(plan["maps_build"])
     )
     balanced_workers = _balanced_cpu_workers(parallel_targets)
 
@@ -1254,19 +1135,6 @@ def _dispatch_apply_sync(
             sync_attachment_package(Path(out_dir) / ATTACHMENT_WOTMOD, deployment.mods_dir, cancel_event)
 
         subjobs.append(("Sync 3D Attachments", "attachments", _sync_attachments))
-
-    map_by_key = {m["key"]: m for m in get_configured_maps(cfg)}
-    for m_key in plan["maps_build"]:
-        m_name = map_by_key[m_key]["name"]
-        subjobs.append((f"{m_name} Albedo", f"map:{m_key}", lambda pcb, ce, k=m_key, cw=balanced_workers: _build_map_target(k, pcb, ce, cpu_workers=cw)))
-
-    if plan["maps_deploy"] or plan["maps_build"]:
-        def _deploy_maps(_pcb, _ce):
-            rt = _load_runtime_cfg()
-            deployment.require_current(game_closed=True)
-            deploy_configured_maps(rt["game_dir"], rt["paths"]["out_dir"], rt["cfg"])
-        subjobs.append(("Install Maps", "maps_deploy", _deploy_maps,
-                        {"depends_on": [f"map:{key}" for key in plan["maps_build"]]}))
 
     label = "Apply Core & Native" if apply_native_raw is True else "Apply & Sync"
     if not job_mgr.start(label, subjobs=subjobs, queueable=True, lock_key=cfg["game_dir"], lock_out_dir=out_dir):
@@ -1464,13 +1332,10 @@ def make_handler(config_path: str, job_mgr: JobManager):
                 try:
                     cfg = ensure_unified_config(config_path)
                     paths = _runtime_paths(cfg)
-                    configured = get_configured_maps(cfg)
                     if qs.get("rescan") == ["1"]:
-                        rescan_client_catalogs(cfg["game_dir"], [item["map_id"] for item in configured])
-                        clear_map_validation_cache()
+                        rescan_client_catalogs(cfg["game_dir"])
                         clear_attachment_discovery_cache()
                     status = get_unified_status(cfg["game_dir"], paths["out_dir"], cfg)
-                    status["maps"] = [_map_package_summary(m_cfg, m_st) for m_cfg, m_st in zip(configured, status["maps"])]
                 except (OSError, ValueError, TypeError, KeyError) as err:
                     self._send_json(400, {"error": f"Could not load client status: {err}"})
                     return
@@ -1698,145 +1563,19 @@ def make_handler(config_path: str, job_mgr: JobManager):
                 self._send_json(200, match_garage_snapshot(cfg["game_dir"]))
                 return
 
-            if path == "/api/maps/catalog":
-                cfg = ensure_unified_config(config_path)
-                configured_ids = {m["map_id"] for m in get_configured_maps(cfg)}
-                maps = [{**m, "configured": m["map_id"] in configured_ids} for m in scan_client_maps(cfg["game_dir"])]
-                self._send_json(200, {"maps": maps})
-                return
-
-            if path == "/api/map-albedo":
-                cfg = ensure_unified_config(config_path)
-                paths = _runtime_paths(cfg)
-                map_key = (qs.get("map", ["karelia"])[0] or "karelia").strip()
-                map_cfg = find_map_config(cfg, map_key)
-                if map_cfg is None:
-                    self._send_json(404, {"error": f"Unknown map: {map_key}"})
-                    return
-                rescan = qs.get("rescan") == ["1"]
-                textures = scan_map_albedo(cfg["game_dir"], map_cfg["map_id"], force=rescan)
-                selected = set(map_cfg.get("textures", []))
-                built_entries = _map_built_entries(map_cfg, paths["out_dir"])
-                built_dims = _archive_dds_dims(_map_archive(map_cfg, paths["out_dir"]))
-                scale = map_cfg["scale"]
-                normal_scale = map_cfg["normal_scale"]
-                am_model = cfg.get("am_model") or DEFAULT_MAP_MODEL
-                cache_files = index_map_cache_files(paths["map_cache_dir"])
-                other_usage: Dict[str, List[str]] = {}
-                for other_map in get_configured_maps(cfg):
-                    if other_map["key"] == map_cfg["key"]:
-                        continue
-                    for tex_entry in other_map.get("textures", []):
-                        other_usage.setdefault(tex_entry, []).append(other_map["name"])
-                cat_stats: Dict[str, Dict[str, Any]] = {}
-                eligible_count = 0
-                unselected_eligible_count = 0
-                items = []
-                for entry, record in sorted(textures.items(), key=lambda pair: Path(pair[0]).name.lower()):
-                    if is_excluded_map_vegetation(entry):
-                        continue
-                    blocker = map_albedo_blocker(record, map_cfg["map_id"])
-                    atlases = record.get("atlases") or ()
-                    cat_id = record.get("category")
-                    cat_label = record.get("category_label")
-                    if not cat_id or not cat_label:
-                        cat_id, cat_label = classify_map_texture(entry, record)
-                    is_selected = entry in selected
-                    is_eligible = not blocker
-                    if is_eligible:
-                        eligible_count += 1
-                        if not is_selected:
-                            unselected_eligible_count += 1
-                    st = cat_stats.setdefault(cat_id, {
-                        "id": cat_id, "label": cat_label, "total": 0, "eligible": 0, "selected": 0, "blocked": 0,
-                    })
-                    st["total"] += 1
-                    if is_eligible:
-                        st["eligible"] += 1
-                    else:
-                        st["blocked"] += 1
-                    if is_selected:
-                        st["selected"] += 1
-                    atlas_tiles = sorted({t for a in atlases for t in (a.get("tiles") or ())})
-                    normal = is_map_normal(entry)
-                    coupled_scales = any(is_map_normal(tile) != normal for tile in atlas_tiles)
-                    asset_scale = min(scale, normal_scale) if coupled_scales else map_asset_scale(entry, scale, normal_scale)
-                    atlas_max_dim = max((max(a["width"], a["height"]) for a in atlases), default=0)
-                    primary_atlas = Path(atlases[0]["entry"]).stem if atlases else None
-                    cache_file = (
-                        find_map_cache_file(
-                            entry, record["width"], record["height"], asset_scale, am_model,
-                            atlases=atlases, cache_files=cache_files,
-                        )
-                        if is_eligible and cache_files
-                        else None
-                    )
-                    expected_dims = None
-                    if is_eligible:
-                        try:
-                            expected_dims = map_scaled_dimensions(
-                                entry, record["width"], record["height"], asset_scale, atlases=atlases
-                            )
-                        except ValueError:
-                            expected_dims = None
-                    is_built = (
-                        entry in built_entries
-                        and expected_dims is not None
-                        and built_dims.get(f"res/{entry}") == expected_dims
-                    )
-                    items.append({
-                        "entry": entry, "name": Path(entry).stem.removesuffix("_hd"),
-                        "pkg": Path(record["package"]).name, "map": map_cfg["key"], "local": record["local"],
-                        "vw": record["width"], "vh": record["height"], "fourcc": record["format"],
-                        "built": is_built,
-                        "cache_file": cache_file,
-                        "normal": normal,
-                        "coupled_scales": coupled_scales,
-                        "blocker": blocker, "supported": not blocker, "selected": is_selected,
-                        "category": cat_id, "category_label": cat_label,
-                        "source_kind": record.get("source_kind", "direct"),
-                        "shared_maps": other_usage.get(entry, []),
-                        "atlas": primary_atlas,
-                        "atlas_tiles": atlas_tiles,
-                        "atlas_max_dim": atlas_max_dim,
-                    })
-                pkg_status = map_package_status(cfg["game_dir"], paths["out_dir"], map_cfg)
-                cat_order = ("rocks_cliffs", "buildings", "vegetation", "environment", "decals", "other")
-                categories = [cat_stats[c] for c in cat_order if c in cat_stats]
-                self._send_json(200, {
-                    "map": map_cfg["key"],
-                    "map_id": map_cfg["map_id"],
-                    "name": map_cfg["name"],
-                    "textures": items,
-                    "categories": categories,
-                    "eligible_count": eligible_count,
-                    "unselected_eligible_count": unselected_eligible_count,
-                    "scale": scale,
-                    "scale_override": map_cfg.get("scale_override"),
-                    "normal_scale": normal_scale,
-                    "normal_scale_override": map_cfg.get("normal_scale_override"),
-                    "enabled": bool(map_cfg.get("enabled", True)),
-                    "mark_badges": bool(map_cfg.get("mark_badges", False)),
-                    "missing": sorted(selected - textures.keys()),
-                    "package": _map_package_summary(map_cfg, pkg_status),
-                })
-                return
-
             if path == "/api/texture-image":
                 cfg = ensure_unified_config(config_path)
                 paths = _runtime_paths(cfg)
                 entry = qs.get("entry", [""])[0]
                 variant = qs.get("variant", [""])[0]
                 parts = entry.split("/")
-                map_key = (qs.get("map", [""])[0] or "").strip()
-                map_cfg = find_map_config(cfg, map_key) if map_key else None
                 attachment_id = (qs.get("attachment", [""])[0] or "").strip()
                 is_camo = is_camo_entry(entry)
                 is_tank = (len(parts) >= 4 and parts[0] == "vehicles"
                            and not any(part in ("", ".", "..") for part in parts)
                            and "\\" not in entry and "\0" not in entry
                            and (entry.endswith("_AM_hd.dds") or entry.endswith("_ANM_hd.dds")))
-                if variant not in ("vanilla", "built") or not (map_cfg or is_camo or is_tank or attachment_id.isdecimal()):
+                if variant not in ("vanilla", "built") or not (is_camo or is_tank or attachment_id.isdecimal()):
                     self._send_json(400, {"error": "Invalid texture selection"})
                     return
 
@@ -1854,17 +1593,6 @@ def make_handler(config_path: str, job_mgr: JobManager):
                         archive = record["package"]
                     else:
                         archive = Path(paths["out_dir"]) / ATTACHMENT_WOTMOD
-                        entry = f"res/{entry}"
-                elif map_cfg:
-                    records = scan_map_albedo(cfg["game_dir"], map_cfg["map_id"])
-                    record = records.get(entry)
-                    if record is None:
-                        self._send_json(404, {"error": f"{map_cfg['name']} texture not found"})
-                        return
-                    if variant == "vanilla":
-                        archive = record["package"]
-                    else:
-                        archive = _map_archive(map_cfg, paths["out_dir"]) if entry in _map_built_entries(map_cfg, paths["out_dir"]) else None
                         entry = f"res/{entry}"
                 elif is_camo:
                     camo = scan_camo_catalog(cfg["game_dir"]).get(entry)
@@ -1932,7 +1660,7 @@ def make_handler(config_path: str, job_mgr: JobManager):
                 paths = _runtime_paths(cfg)
                 fname = (qs.get("file", [""])[0] or "").strip()
                 scope = (qs.get("scope", [""])[0] or "").strip().lower()
-                preview_root = paths["map_cache_dir"] if scope == "maps" else paths["cache_dir"]
+                preview_root = paths["attachment_cache_dir"] if scope == "attachments" else paths["cache_dir"]
                 full = _local_file(preview_root, fname, ".png")
                 if full is None:
                     self._send_json(400, {"error": "Invalid preview filename"})
@@ -2092,158 +1820,6 @@ def make_handler(config_path: str, job_mgr: JobManager):
                     self._send_json(400, {"error": str(err)})
                 return
 
-            if path == "/api/maps/add":
-                try:
-                    map_id = str(payload.get("map_id", "")).strip()
-                    raw_scale = payload.get("scale")
-                    if raw_scale not in (None, "", "default") and (type(raw_scale) is not int or raw_scale not in (2, 4)):
-                        raise ValueError("Upscale factor must be 2× or 4×")
-                    auto_select = bool(payload.get("auto_select", True))
-                    with CONFIG_IO_LOCK:
-                        cfg = ensure_unified_config(config_path)
-                        scale_override = raw_scale if type(raw_scale) is int and raw_scale in (2, 4) else None
-                        eff_scale = scale_override if scale_override is not None else effective_map_scale({}, cfg)
-                        normal_scale = effective_map_normal_scale({}, cfg)
-                        available = {m["map_id"]: m for m in scan_client_maps(cfg["game_dir"])}
-                        if map_id not in available:
-                            raise ValueError(f"Map package not found in client: {map_id}")
-                        maps_list = get_configured_maps(cfg)
-                        existing = next((m for m in maps_list if m["map_id"] == map_id), None)
-                        if existing is None:
-                            spec = available[map_id]
-                            initial_textures: List[str] = []
-                            if auto_select:
-                                catalog = scan_map_albedo(cfg["game_dir"], map_id)
-                                initial_textures = eligible_map_textures(catalog, map_id, eff_scale, normal_scale)
-                            existing = {
-                                "key": spec["key"],
-                                "map_id": spec["map_id"],
-                                "name": spec["name"],
-                                "wotmod": spec["wotmod"],
-                                "enabled": True,
-                                "scale": eff_scale,
-                                "normal_scale": normal_scale,
-                                "normal_scale_override": None,
-                                "scale_override": scale_override,
-                                "mark_badges": False,
-                                "textures": initial_textures,
-                            }
-                            maps_list.append(existing)
-                            cfg["maps"] = serialize_maps_for_config(maps_list)
-                            cfg.pop("karelia_textures", None)
-                            cfg.pop("karelia_scale", None)
-                            save_config(cfg, config_path)
-                    self._send_json(200, {"map": existing, "maps": maps_list, "config": cfg, "revision": _config_revision(cfg)})
-                except (ValueError, OSError) as err:
-                    self._send_json(400, {"error": str(err)})
-                return
-
-            if path == "/api/maps/options":
-                try:
-                    map_key = str(payload.get("map", "")).strip()
-                    with CONFIG_IO_LOCK:
-                        cfg = ensure_unified_config(config_path)
-                        maps_list = get_configured_maps(cfg)
-                        map_cfg = next((m for m in maps_list if m["key"] == map_key), None)
-                        if map_cfg is None:
-                            raise ValueError(f"Unknown map: {map_key}")
-                        if "mark_badges" in payload:
-                            map_cfg["mark_badges"] = bool(payload["mark_badges"])
-                        if "enabled" in payload:
-                            map_cfg["enabled"] = bool(payload["enabled"])
-                        cfg["maps"] = serialize_maps_for_config(maps_list)
-                        cfg.pop("karelia_textures", None)
-                        cfg.pop("karelia_scale", None)
-                        save_config(cfg, config_path)
-                    self._send_json(200, {
-                        "map": map_key,
-                        "mark_badges": map_cfg["mark_badges"],
-                        "enabled": map_cfg["enabled"],
-                        "config": cfg, "revision": _config_revision(cfg),
-                    })
-                except (ValueError, OSError) as err:
-                    self._send_json(400, {"error": str(err)})
-                return
-
-            if path == "/api/maps/remove":
-                try:
-                    map_key = str(payload.get("map", "")).strip()
-                    with CONFIG_IO_LOCK:
-                        cfg = ensure_unified_config(config_path)
-                        paths = _runtime_paths(cfg)
-                        map_cfg = find_map_config(cfg, map_key)
-                        if map_cfg is None:
-                            raise ValueError(f"Unknown map: {map_key}")
-                        pkg_status = map_package_status(cfg["game_dir"], paths["out_dir"], map_cfg)
-                        if pkg_status.get("installed"):
-                            raise ValueError(f"Remove the installed {map_cfg['name']} package from the client first")
-                        maps_list = [m for m in get_configured_maps(cfg) if m["key"] != map_key]
-                        cfg["maps"] = serialize_maps_for_config(maps_list)
-                        cfg.pop("karelia_textures", None)
-                        cfg.pop("karelia_scale", None)
-                        save_config(cfg, config_path)
-                    self._send_json(200, {"maps": maps_list, "config": cfg, "revision": _config_revision(cfg)})
-                except (ValueError, OSError) as err:
-                    self._send_json(400, {"error": str(err)})
-                return
-
-            if path == "/api/map-selection":
-                try:
-                    map_key = str(payload.get("map", "")).strip()
-                    paths = payload.get("textures")
-                    if not isinstance(paths, list) or not all(isinstance(entry, str) for entry in paths):
-                        raise ValueError("A list of texture paths is required")
-                    with CONFIG_IO_LOCK:
-                        cfg = ensure_unified_config(config_path)
-                        maps_list = get_configured_maps(cfg)
-                        map_cfg = next((m for m in maps_list if m["key"] == map_key), None)
-                        if map_cfg is None:
-                            raise ValueError(f"Unknown map: {map_key}")
-                        if "scale" in payload:
-                            raw_scale = payload.get("scale")
-                            if raw_scale in (None, "", "default"):
-                                scale_override = None
-                                scale = effective_map_scale({}, cfg)
-                            elif type(raw_scale) is int and raw_scale in (2, 4):
-                                scale_override = raw_scale
-                                scale = raw_scale
-                            else:
-                                raise ValueError("Upscale factor must be Default, 2×, or 4×")
-                        else:
-                            scale_override = map_cfg.get("scale_override")
-                            scale = map_cfg.get("scale", effective_map_scale({}, cfg))
-                        if "normal_scale" in payload:
-                            raw_normal = payload["normal_scale"]
-                            if raw_normal in (None, "", "default"):
-                                map_cfg["normal_scale_override"] = None
-                                map_cfg["normal_scale"] = effective_map_normal_scale({}, cfg)
-                            elif type(raw_normal) is int and raw_normal in (2, 4):
-                                map_cfg["normal_scale_override"] = raw_normal
-                                map_cfg["normal_scale"] = raw_normal
-                            else:
-                                raise ValueError("Normal scale must be Default, 2×, or 4×")
-                        specs = _map_specs(cfg["game_dir"], map_cfg, set(paths), scale)
-                        map_cfg["textures"] = sorted({rec["entry"] for rec in specs})
-                        map_cfg["scale"] = scale
-                        map_cfg["scale_override"] = scale_override
-                        cfg["maps"] = serialize_maps_for_config(maps_list)
-                        cfg.pop("karelia_textures", None)
-                        cfg.pop("karelia_scale", None)
-                        save_config(cfg, config_path)
-                    self._send_json(200, {
-                        "map": map_key,
-                        "textures": map_cfg["textures"],
-                        "scale": scale,
-                        "scale_override": scale_override,
-                        "normal_scale": map_cfg["normal_scale"],
-                        "normal_scale_override": map_cfg.get("normal_scale_override"),
-                        "config": cfg,
-                        "revision": _config_revision(cfg),
-                    })
-                except (ValueError, OSError, AttributeError) as err:
-                    self._send_json(400, {"error": str(err)})
-                return
-
             if path == "/api/config":
                 try:
                     with CONFIG_IO_LOCK:
@@ -2291,8 +1867,6 @@ def make_handler(config_path: str, job_mgr: JobManager):
                                 ("tank_am_scale", (2, 4)),
                                 ("tank_anm_scale", (1, 2, 4)),
                                 ("camo_scale", (2, 4)),
-                                ("map_scale", (2, 4)),
-                                ("map_normal_scale", (2, 4)),
                             ):
                                 if d_key in raw_defs:
                                     d_val = raw_defs.get(d_key)
@@ -2542,47 +2116,6 @@ def make_handler(config_path: str, job_mgr: JobManager):
                     self._send_json(500, {"error": str(err)})
                 return
 
-            if path in ("/api/actions/map-install", "/api/actions/map-remove"):
-                cfg = ensure_unified_config(config_path)
-                paths = _runtime_paths(cfg)
-                deployment = ClientDeploymentTarget.capture(cfg["game_dir"])
-                map_key = str(payload.get("map", "")).strip()
-                map_cfg = find_map_config(cfg, map_key)
-                if map_cfg is None:
-                    self._send_json(404, {"error": f"Unknown map: {map_key}"})
-                    return
-                install = path == "/api/actions/map-install"
-                action_word = "Install" if install else "Remove"
-                label = f"{action_word} {map_cfg['name']}"
-                if install:
-                    package = _map_package_summary(map_cfg, map_package_status(cfg["game_dir"], paths["out_dir"], map_cfg))
-                    if not package["built"] or package["rebuild"]:
-                        self._send_json(400, {"error": f"Build the current {map_cfg['name']} selection before installing"})
-                        return
-
-                def _run(_progress_cb, _cancel_event):
-                    action = install_map_package if install else remove_map_package
-                    deployment.require_current(game_closed=True)
-                    result = action(deployment.game_dir, paths["out_dir"], map_cfg)
-                    if not result.get("ok", False):
-                        raise RuntimeError(result.get("detail") or f"{label} failed")
-                    with CONFIG_IO_LOCK:
-                        fresh_cfg = ensure_unified_config(config_path)
-                        maps_list = get_configured_maps(fresh_cfg)
-                        for item in maps_list:
-                            if item["key"] == map_key:
-                                item["enabled"] = install
-                        fresh_cfg["maps"] = serialize_maps_for_config(maps_list)
-                        fresh_cfg.pop("karelia_textures", None)
-                        fresh_cfg.pop("karelia_scale", None)
-                        save_config(fresh_cfg, config_path)
-
-                if not job_mgr.start(label, _run, lock_key=cfg["game_dir"], lock_out_dir=paths["out_dir"]):
-                    self._send_json(409, {"error": "Another job is already running"})
-                    return
-                self._send_json(202, {"ok": True, "started": label})
-                return
-
             if path == "/api/actions/apply-core":
                 status_code, body = _dispatch_apply_sync(
                     config_path, job_mgr, apply_native_raw=payload.get("apply_native"),
@@ -2592,7 +2125,6 @@ def make_handler(config_path: str, job_mgr: JobManager):
 
             if path == "/api/actions/build":
                 explicit_mark = payload.get("mark")
-                install_after = bool(payload.get("install", False))
                 target = str(payload.get("target", "all"))
                 with CONFIG_IO_LOCK:
                     cfg = ensure_unified_config(config_path)
@@ -2604,26 +2136,9 @@ def make_handler(config_path: str, job_mgr: JobManager):
                     try:
                         should_build_camos = target == "camos" or (target == "all" and cfg.get("include_camos", True) and camo_paths)
                         camo_specs = resolve_camo_specs(cfg["game_dir"], camo_paths, effective_camo_scale(cfg)) if should_build_camos else []
-                        map_cfg = find_map_config(cfg, target.removeprefix("map:")) if target.startswith("map:") else None
-                        if target.startswith("map:") and map_cfg is None:
-                            raise ValueError(f"Unknown map: {target.removeprefix('map:')}")
-                        map_scale = map_cfg["scale"] if map_cfg else 2
-                        map_specs = _map_specs(cfg["game_dir"], map_cfg, set(map_cfg.get("textures", [])), map_scale) if map_cfg else []
-                        if map_cfg and not map_specs:
-                            raise ValueError(f"Select at least one {map_cfg['name']} texture first")
                     except ValueError as err:
                         self._send_json(400, {"error": str(err)})
                         return
-
-                    if map_cfg and explicit_mark is not None and bool(map_cfg.get("mark_badges", False)) != bool(explicit_mark):
-                        maps_list = get_configured_maps(cfg)
-                        for item in maps_list:
-                            if item["key"] == map_cfg["key"]:
-                                item["mark_badges"] = bool(explicit_mark)
-                        cfg["maps"] = serialize_maps_for_config(maps_list)
-                        cfg.pop("karelia_textures", None)
-                        cfg.pop("karelia_scale", None)
-                        save_config(cfg, config_path)
 
                 ops = _make_build_runtime(cfg, deployment, job_mgr, explicit_mark=explicit_mark)
                 _load_runtime_cfg = ops["load_runtime_cfg"]
@@ -2631,43 +2146,8 @@ def make_handler(config_path: str, job_mgr: JobManager):
                 _build_single_tank = ops["build_single_tank"]
                 _build_core = ops["build_core"]
                 _build_camos = ops["build_camos"]
-                _build_map_target = ops["build_map_target"]
-
-                def _wanted_maps(config: Dict[str, Any]) -> List[Dict[str, Any]]:
-                    return [m for m in get_configured_maps(config) if m.get("enabled", True) and m.get("textures")]
-
-                def _install_maps(_pcb, _ce):
-                    rt = _load_runtime_cfg()
-                    deployment.require_current(game_closed=True)
-                    deploy_configured_maps(rt["game_dir"], rt["paths"]["out_dir"], rt["cfg"])
-
-                def _install_single_map(m_key: str, _pcb, _ce):
-                    rt = _load_runtime_cfg()
-                    fresh_map_cfg = find_map_config(rt["cfg"], m_key)
-                    if fresh_map_cfg is None:
-                        raise ValueError(f"Unknown map: {m_key}")
-                    deployment.require_current(game_closed=True)
-                    result = install_map_package(deployment.game_dir, rt["paths"]["out_dir"], fresh_map_cfg)
-                    if not result.get("ok", False):
-                        raise RuntimeError(result.get("detail") or f"Install {fresh_map_cfg['name']} failed")
-                    with CONFIG_IO_LOCK:
-                        fresh_cfg = ensure_unified_config(config_path)
-                        maps_list = get_configured_maps(fresh_cfg)
-                        for item in maps_list:
-                            if item["key"] == m_key:
-                                item["enabled"] = True
-                        fresh_cfg["maps"] = serialize_maps_for_config(maps_list)
-                        fresh_cfg.pop("karelia_textures", None)
-                        fresh_cfg.pop("karelia_scale", None)
-                        save_config(fresh_cfg, config_path)
 
                 def _run(progress_cb, cancel_event):
-                    if target.startswith("map:"):
-                        m_key = target.removeprefix("map:")
-                        _build_map_target(m_key, progress_cb, cancel_event)
-                        if install_after:
-                            _install_single_map(m_key, progress_cb, cancel_event)
-                        return
                     if target in ("all", "core"):
                         _build_core(progress_cb, cancel_event)
                     if target == "all":
@@ -2676,11 +2156,6 @@ def make_handler(config_path: str, job_mgr: JobManager):
                             _build_single_tank(t_key, progress_cb, cancel_event)
                         if rt["cfg"].get("include_camos", True) and selected_camo_paths(rt["cfg"]):
                             _build_camos(progress_cb, cancel_event)
-                        wanted = _wanted_maps(rt["cfg"])
-                        for m in wanted:
-                            _build_map_target(m["key"], progress_cb, cancel_event)
-                        if wanted:
-                            _install_maps(progress_cb, cancel_event)
                     elif target == "camos":
                         _build_camos(progress_cb, cancel_event)
                     elif target != "core":
@@ -2689,19 +2164,7 @@ def make_handler(config_path: str, job_mgr: JobManager):
                 job_label = f"Build ({target})"
                 job_target = None
                 subjobs = None
-                if map_cfg and map_specs:
-                    job_label = f"{map_cfg['name']} Albedo"
-                    job_target = target
-                    if install_after:
-                        subjobs = [
-                            (f"{map_cfg['name']} Albedo", target,
-                             lambda pcb, ce, k=map_cfg["key"]: _build_map_target(k, pcb, ce)),
-                            (f"Install {map_cfg['name']}", "maps_deploy",
-                             lambda pcb, ce, k=map_cfg["key"]: _install_single_map(k, pcb, ce),
-                             {"depends_on": [target]}),
-                        ]
-                        job_target = None
-                elif target == "camos":
+                if target == "camos":
                     job_label = "Camouflages"
                     job_target = "camos"
                 elif target == "core":
@@ -2709,8 +2172,7 @@ def make_handler(config_path: str, job_mgr: JobManager):
                     job_target = "core"
                 elif target == "all":
                     active_tanks = resolve_albedo_tank_specs(cfg, cfg["game_dir"])
-                    wanted_maps = _wanted_maps(cfg)
-                    balanced_workers = _balanced_cpu_workers(len(active_tanks) + (1 if camo_specs else 0) + len(wanted_maps))
+                    balanced_workers = _balanced_cpu_workers(len(active_tanks) + (1 if camo_specs else 0))
                     subjobs: List[Any] = [("Unified Core", "core", _build_core)]
                     for t_key, spec in active_tanks.items():
                         t_label = spec.get("display_name") or t_key
@@ -2727,15 +2189,6 @@ def make_handler(config_path: str, job_mgr: JobManager):
                         ))
                     if selected_attachment_ids(cfg):
                         subjobs.append(("3D Attachments", "attachments", ops["build_attachments"], {"exclusive": True}))
-                    for m in wanted_maps:
-                        subjobs.append((
-                            f"{m['name']} Albedo",
-                            f"map:{m['key']}",
-                            lambda pcb, ce, k=m["key"], cw=balanced_workers: _build_map_target(k, pcb, ce, cpu_workers=cw),
-                        ))
-                    if wanted_maps:
-                        subjobs.append(("Install Maps", "maps_deploy", _install_maps,
-                                        {"depends_on": [f"map:{m['key']}" for m in wanted_maps]}))
                 else:
                     all_specs = resolve_albedo_tank_specs(cfg, cfg["game_dir"], include_disabled=True)
                     if target in all_specs:

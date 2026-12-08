@@ -50,7 +50,6 @@ from verify_mod import (  # noqa: E402
     check_texture_wotmods,
     sha256_file,
 )
-from map_textures import validate_map_build  # noqa: E402
 from unified_core import (  # noqa: E402
     ATTACHMENT_WOTMOD,
     CORE_WOTMOD,
@@ -62,9 +61,6 @@ from unified_core import (  # noqa: E402
     attachment_package_status,
     core_archive_matches,
     ensure_unified_config,
-    get_configured_maps,
-    map_package_status,
-    map_package_statuses,
     normalize_shadows,
     plan_sync,
     resolve_albedo_tank_specs,
@@ -593,12 +589,6 @@ def get_unified_status(
     if include_camos:
         enabled_checks.append(camos_insp)
 
-    configured_maps = get_configured_maps(config)
-    maps_by_key = map_package_statuses(game_dir, out_dir, configured_maps)
-    maps_statuses = [
-        {**maps_by_key[m["key"]], "scale_override": m.get("scale_override")}
-        for m in configured_maps
-    ]
     native_shadow, native_facts = _native_shadow_facts(game_dir, shadows_cfg, client_version=version)
     shadow_features = _shadow_feature_states(
         shadows_cfg, str(config.get("profile", "enthusiast")), bool(core_insp["synced"]), native_shadow, native_facts)
@@ -613,17 +603,13 @@ def get_unified_status(
     )
     attachments = attachment_package_status(game_dir, out_dir, mods_dir, config)
     sync_plan = plan_sync(game_dir, out_dir, config, native_status=native_shadow,
-                          map_statuses=maps_by_key, attachments_status=attachments, archive_facts=archive_facts)
+                          attachments_status=attachments, archive_facts=archive_facts)
 
     if camos_error or attachments["error"]:
         sync_state = "outdated"
     elif sync_plan["total_actions"] == 0:
         sync_state = "synced"
-    elif any(not w["built"] for w in enabled_checks) or any(
-        not m_st.get("local_exists")
-        for m_cfg, m_st in zip(configured_maps, maps_statuses)
-        if m_cfg.get("enabled", True) and m_cfg.get("textures")
-    ):
+    elif any(not w["built"] for w in enabled_checks):
         sync_state = "missing"
     else:
         sync_state = "outdated"
@@ -649,7 +635,6 @@ def get_unified_status(
         "tanks": tanks_list,
         "camos": camos_status,
         "attachments": attachments,
-        "maps": maps_statuses,
         "preferences": {"ok": prefs_ok, "texture_quality": tq_val},
         "game_log_precache": game_log_precache,
         "native_shadow": native_shadow,
@@ -826,8 +811,7 @@ def run_unified_verification(
     active_specs = resolve_albedo_tank_specs(cfg, gdir)
     camo_paths = selected_camo_paths(cfg)
     include_camos = bool(cfg.get("include_camos", True) and camo_paths)
-    configured_maps = get_configured_maps(cfg)
-    total_steps = 6 + len(configured_maps)
+    total_steps = 6
     client_info = detect_client_paths(gdir)
     mods_dir = client_info.get("mods_dir", "")
     shadows_cfg = normalize_shadows(cfg.get("shadows"))
@@ -899,29 +883,6 @@ def run_unified_verification(
         "ok": ok_native,
         "detail": f"EXE={native['exe_state']}, Proxy={'installed' if native['proxy_installed'] else 'not installed'}, Atlas={native['atlas_scale']}x",
     })
-
-    for index, map_spec in enumerate(configured_maps, 7):
-        label = map_spec["name"]
-        _step(index, f"Checking {label} installation")
-        status = map_package_status(gdir, out_dir, map_spec)
-        local_path = os.path.join(out_dir, map_spec["wotmod"])
-        local_ok, local_detail = (
-            validate_map_build(gdir, map_spec, local_path) if os.path.isfile(local_path)
-            else (True, f"No local {label} build")
-        )
-        if status["installed"]:
-            active_ok, active_detail = (
-                (status["ok"], status["detail"])
-                if status.get("local_differs") or not os.path.isfile(local_path)
-                else (local_ok, local_detail)
-            )
-        else:
-            active_ok, active_detail = True, status["detail"]
-        checks.append({
-            "name": label,
-            "ok": status["ok"] and local_ok and active_ok,
-            "detail": f"{active_detail}; local: {local_detail}",
-        })
 
     # Read-only informational check: never fails verification.
     try:

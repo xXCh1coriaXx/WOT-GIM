@@ -1,13 +1,13 @@
 # WOT G.I.M
 
-**Graphics Improvement Mod for World of Tanks (EU).** It makes tanks, camouflages and maps sharper with AI upscaling, and can improve shadows, water and texture streaming.
+**Graphics Improvement Mod for World of Tanks (EU).** It makes tanks and camouflages sharper with AI upscaling, and can improve shadows, water and texture streaming.
 
 > Early version (0.x). Expect rough edges, and back up anything you care about.
 
 ## What it does
 
 - **Sharper tanks.** Upscales the paint (albedo) and surface detail (normal maps) of the tanks you choose, up to 4K.
-- **Camouflages, 3D attachments, and maps.** Upscales the appearance textures you choose.
+- **Camouflages and 3D attachments.** Upscales the appearance textures you choose.
 - **Better graphics options.** Longer and sharper shadows, contact shadows under tanks, water wakes for every tank, longer volumetric light rays, and texture streaming tuned to your graphics card.
 - **Safe to undo.** One click restores the stock game, and uninstalling does it for you.
 
@@ -35,7 +35,6 @@
    - **Vehicles:** search for a tank and click **+ Add to 4K**.
    - **Camouflages:** in **Vehicles**, select a vehicle and tick **Upscale** on its equipped patterns. The Dashboard camouflage card's **Manage** button shows all selected patterns and their shared resolution.
    - **3D attachments:** build and sync the core mod, then open the in-game hangar once to export your equipped accessories. Back in **Vehicles**, select eligible attachments for shared 2× albedo and normal upscaling. The Dashboard lists selected accessories so you can remove one after unequipping it.
-   - **Maps:** pick a map, select textures, then **Build Selected** and **Install**.
 2. **Choose graphics options** on **Shadows, Visuals & Proxy** (see below).
 3. **Click Apply & Sync.** It builds anything new or out of date and installs it into the game. Progress shows in **Live Activity** at the bottom. The first build of a tank takes a while; later builds reuse the cache.
 4. **Start the game** and set **Texture Quality** to **Maximum**.
@@ -48,7 +47,7 @@ Other buttons:
 | **Rebuild All** | Rebuilds everything from the cache. Use it if something looks wrong. |
 | **Verify** | Checks the installed mods and game settings. |
 | **Restore Stock** | Removes all mods and patches from the game. You find it on **Shadows, Visuals & Proxy**. |
-| ↻ (top right) | Restarts the app and rescans the client. A window reload also refreshes vehicle and camouflage catalogs, configured maps, garage data, and installed mod status. |
+| ↻ (top right) | Restarts the app and rescans the client. A window reload also refreshes vehicle and camouflage catalogs, garage data, and installed mod status. |
 
 **Compare before and after.** On **Dashboard**, open **Inspect / Preview** on a tank and click a texture. Drag the slider to compare, press **V** to flip between vanilla and upscaled, and use `[` and `]` to move between textures.
 

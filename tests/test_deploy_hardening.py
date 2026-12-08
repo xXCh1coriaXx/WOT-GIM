@@ -129,7 +129,7 @@ class ApplyOrderTests(unittest.TestCase):
     def test_native_runs_after_packages(self):
         import inspect
         src = inspect.getsource(core.apply_unified)
-        self.assertGreater(src.index('apply_native_profile('), src.index('deploy_configured_maps('))
+        self.assertGreater(src.index('apply_native_profile('), src.index('sync_attachment_package('))
 
 
 if __name__ == '__main__':

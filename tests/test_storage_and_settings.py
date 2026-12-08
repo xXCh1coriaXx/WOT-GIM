@@ -95,7 +95,7 @@ class AppPathsTests(unittest.TestCase):
         self.assertEqual(app_paths.normalize_ui_prefs(None), app_paths.DEFAULT_UI_PREFS)
         self.assertEqual(app_paths.normalize_ui_prefs("invalid"), app_paths.DEFAULT_UI_PREFS)
 
-        for tab in ("tanks", "vehicles", "maps", "shadows"):
+        for tab in ("tanks", "vehicles", "shadows"):
             prefs = app_paths.normalize_ui_prefs({"startup_tab": tab, "minimize_to_tray": 1, "remember_window": 0})
             self.assertEqual(prefs, {"minimize_to_tray": True, "remember_window": False, "startup_tab": tab})
 
@@ -120,7 +120,7 @@ class AppPathsTests(unittest.TestCase):
                 "storage_root": "",
                 "custom_folders": False,
                 "cache_dir": os.path.abspath(def_cache),
-                "map_cache_dir": os.path.join(os.path.abspath(def_cache), "maps"),
+                "attachment_cache_dir": os.path.join(os.path.abspath(def_cache), "attachments"),
                 "out_dir": os.path.abspath(def_out),
                 "ov_cache_dir": os.path.abspath(def_ov),
             })
@@ -138,7 +138,7 @@ class AppPathsTests(unittest.TestCase):
                 "storage_root": os.path.abspath(root_dir),
                 "custom_folders": False,
                 "cache_dir": os.path.join(os.path.abspath(root_dir), "cache_upscaled"),
-                "map_cache_dir": os.path.join(os.path.abspath(root_dir), "cache_upscaled", "maps"),
+                "attachment_cache_dir": os.path.join(os.path.abspath(root_dir), "cache_upscaled", "attachments"),
                 "out_dir": os.path.join(os.path.abspath(root_dir), "MOD"),
                 "ov_cache_dir": os.path.join(os.path.abspath(root_dir), "openvino_cache"),
             })
@@ -161,7 +161,7 @@ class AppPathsTests(unittest.TestCase):
                     default_ov_cache_dir=def_ov,
                 )
             self.assertEqual(res_custom["cache_dir"], os.path.abspath(custom_cache))
-            self.assertEqual(res_custom["map_cache_dir"], os.path.join(os.path.abspath(custom_cache), "maps"))
+            self.assertEqual(res_custom["attachment_cache_dir"], os.path.join(os.path.abspath(custom_cache), "attachments"))
             self.assertEqual(res_custom["out_dir"], os.path.join(os.path.abspath(root_dir), "MOD"))
             self.assertEqual(res_custom["ov_cache_dir"], os.path.abspath(custom_ov))
 
@@ -263,11 +263,13 @@ class OvUpscalerCacheDirTests(unittest.TestCase):
 
 
 class CacheReportTests(unittest.TestCase):
-    def test_classify_tank_map_and_camo_entries(self):
+    def test_classify_tank_attachment_and_camo_entries(self):
         with tempfile.TemporaryDirectory() as tmp:
             cache_dir = os.path.join(tmp, "cache_upscaled")
-            maps_dir = os.path.join(cache_dir, "maps")
-            os.makedirs(maps_dir, exist_ok=True)
+            att_dir = os.path.join(cache_dir, "attachments")
+            other_dir = os.path.join(cache_dir, "maps")
+            os.makedirs(att_dir, exist_ok=True)
+            os.makedirs(other_dir, exist_ok=True)
 
             live_tank = f"{'a' * 16}_{'b' * 20}_ultrasharp-4x_2048x2048.png"
             uncertain_tank = f"{'c' * 16}_{'d' * 20}_ultrasharp-4x_2048x2048.png"
@@ -278,10 +280,11 @@ class CacheReportTests(unittest.TestCase):
             staging_file = ".texture-cache-tmp123.png"
             non_png_root = "notes.txt"
 
-            live_map = f"rock_cliff_01_AM_{'1' * 12}_realesrgan_2048x2048.png"
-            orphan_map = f"unused_bush_AM_{'2' * 12}_realesrgan_1024x1024.png"
-            unknown_map = "manifest_or_misc.png"
-            non_png_map = "readme.txt"
+            live_att = f"hull_box_01_AM_{'1' * 12}_realesrgan_2048x2048.png"
+            orphan_att = f"unused_box_AM_{'2' * 12}_realesrgan_1024x1024.png"
+            unknown_att = "manifest_or_misc.png"
+            non_png_att = "readme.txt"
+            unmanaged = f"old_rock_AM_{'3' * 12}_realesrgan_1024x1024.png"
 
             files_data = {
                 os.path.join(cache_dir, live_tank): b"111",
@@ -291,10 +294,11 @@ class CacheReportTests(unittest.TestCase):
                 os.path.join(cache_dir, orphan_camo): b"555555",
                 os.path.join(cache_dir, staging_file): b"6666666",
                 os.path.join(cache_dir, non_png_root): b"7",
-                os.path.join(maps_dir, live_map): b"8888",
-                os.path.join(maps_dir, orphan_map): b"99999999",
-                os.path.join(maps_dir, unknown_map): b"aa",
-                os.path.join(maps_dir, non_png_map): b"b",
+                os.path.join(att_dir, live_att): b"8888",
+                os.path.join(att_dir, orphan_att): b"99999999",
+                os.path.join(att_dir, unknown_att): b"aa",
+                os.path.join(att_dir, non_png_att): b"b",
+                os.path.join(other_dir, unmanaged): b"ccc",
             }
             for fpath, content in files_data.items():
                 with open(fpath, "wb") as fh:
@@ -302,18 +306,17 @@ class CacheReportTests(unittest.TestCase):
 
             cfg = {
                 "game_dir": tmp,
-                "maps": [{"key": "m1", "textures": ["content/Environment/rock_cliff_01_AM_hd.dds"]}],
-                "attachment_ids": [],
+                "attachment_ids": [7],
             }
             with mock.patch.object(cache_report, "live_tank_keys", return_value=({live_tank}, {"c" * 16}, ["warn1"])), \
                     mock.patch.object(cache_report, "live_camo_names", return_value=({live_camo}, None)), \
-                    mock.patch.object(cache_report, "_attachment_map_stems", return_value=(set(), None)):
+                    mock.patch.object(cache_report, "_attachment_stems", return_value=({"hull_box_01"}, None)):
                 report = cache_report.classify(cfg, cache_dir)
 
             self.assertEqual(report["cache_dir"], cache_dir)
             self.assertEqual(report["warnings"], ["warn1"])
             orphan_paths = {item["path"] for item in report["orphans"]}
-            self.assertEqual(orphan_paths, {orphan_tank, orphan_camo, staging_file, f"maps/{orphan_map}"})
+            self.assertEqual(orphan_paths, {orphan_tank, orphan_camo, staging_file, f"attachments/{orphan_att}"})
             self.assertEqual(report["totals"]["tank"], {
                 "live_files": 2,
                 "live_bytes": 7,
@@ -326,17 +329,24 @@ class CacheReportTests(unittest.TestCase):
                 "orphan_files": 2,
                 "orphan_bytes": 13,
             })
-            self.assertEqual(report["totals"]["maps"], {
+            self.assertEqual(report["totals"]["attachments"], {
                 "live_files": 3,
                 "live_bytes": 7,
                 "orphan_files": 1,
                 "orphan_bytes": 8,
             })
+            # Unmanaged subfolders (e.g. a retired feature's cache) are never pruned.
+            self.assertEqual(report["totals"]["other"], {
+                "live_files": 1,
+                "live_bytes": 3,
+                "orphan_files": 0,
+                "orphan_bytes": 0,
+            })
 
-            # Unresolved camo/attachments conservatively keeps all camo/maps live
+            # Unresolved camo/attachments conservatively keeps all camo/attachment files live
             with mock.patch.object(cache_report, "live_tank_keys", return_value=({live_tank}, set(), [])), \
                     mock.patch.object(cache_report, "live_camo_names", return_value=(None, "no client")), \
-                    mock.patch.object(cache_report, "_attachment_map_stems", return_value=(set(), "att unresolved")):
+                    mock.patch.object(cache_report, "_attachment_stems", return_value=(set(), "att unresolved")):
                 conservative = cache_report.classify(cfg, cache_dir)
             cons_orphans = {item["path"] for item in conservative["orphans"]}
             self.assertEqual(cons_orphans, {uncertain_tank, orphan_tank, staging_file})
@@ -345,15 +355,15 @@ class CacheReportTests(unittest.TestCase):
     def test_prune_unused_cache_deletes_only_orphans_and_prunes_empty_dirs(self):
         with tempfile.TemporaryDirectory() as tmp:
             cache_dir = os.path.join(tmp, "cache_upscaled")
-            empty_sub = os.path.join(cache_dir, "maps", "sub_empty")
-            keep_sub = os.path.join(cache_dir, "maps", "sub_keep")
+            empty_sub = os.path.join(cache_dir, "attachments", "sub_empty")
+            keep_sub = os.path.join(cache_dir, "attachments", "sub_keep")
             outside_file = os.path.join(tmp, "outside.png")
             os.makedirs(empty_sub, exist_ok=True)
             os.makedirs(keep_sub, exist_ok=True)
 
             live_file = os.path.join(keep_sub, "rock_live.png")
             orphan_1 = os.path.join(cache_dir, "old_camo_1024x1024.png")
-            orphan_2 = os.path.join(empty_sub, "unused_map_111111111111_realesrgan_1024x1024.png")
+            orphan_2 = os.path.join(empty_sub, "unused_box_111111111111_realesrgan_1024x1024.png")
             escaped_target = os.path.join(cache_dir, "escaped.png")
             with open(live_file, "wb") as fh:
                 fh.write(b"live")
@@ -371,8 +381,8 @@ class CacheReportTests(unittest.TestCase):
                 "warnings": ["sample warning"],
                 "orphans": [
                     {"path": "old_camo_1024x1024.png", "live": False, "size": 5},
-                    {"path": "maps/sub_empty/unused_map_111111111111_realesrgan_1024x1024.png", "live": False, "size": 6},
-                    {"path": "maps/sub_keep/rock_live.png", "live": True, "size": 4},
+                    {"path": "attachments/sub_empty/unused_box_111111111111_realesrgan_1024x1024.png", "live": False, "size": 6},
+                    {"path": "attachments/sub_keep/rock_live.png", "live": True, "size": 4},
                     {"path": "escaped.png", "live": False, "size": 4},
                 ],
             }
@@ -489,15 +499,15 @@ class StorageMigrationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             old_p = self._paths(os.path.join(tmp, "old"))
             new_p = self._paths(os.path.join(tmp, "new"))
-            os.makedirs(os.path.join(old_p["cache_dir"], "maps"), exist_ok=True)
+            os.makedirs(os.path.join(old_p["cache_dir"], "attachments"), exist_ok=True)
             os.makedirs(old_p["out_dir"], exist_ok=True)
             os.makedirs(new_p["out_dir"], exist_ok=True)
 
-            src1 = os.path.join(old_p["cache_dir"], "maps", "m1.png")
+            src1 = os.path.join(old_p["cache_dir"], "attachments", "m1.png")
             src2 = os.path.join(old_p["out_dir"], "already.wotmod")
             dst2 = os.path.join(new_p["out_dir"], "already.wotmod")
             with open(src1, "wb") as fh:
-                fh.write(b"mapbytes")
+                fh.write(b"pngbytes")
             with open(src2, "wb") as fh:
                 fh.write(b"modbytes")
             with open(dst2, "wb") as fh:
@@ -513,7 +523,7 @@ class StorageMigrationTests(unittest.TestCase):
             self.assertEqual(res["copied_count"], 1)
             self.assertEqual(res["skipped_count"], 1)
             self.assertEqual(res["copied_bytes"], 8)
-            self.assertTrue(os.path.isfile(os.path.join(new_p["cache_dir"], "maps", "m1.png")))
+            self.assertTrue(os.path.isfile(os.path.join(new_p["cache_dir"], "attachments", "m1.png")))
             # Source files remain untouched until finalize_storage_migration_cleanup is called
             self.assertTrue(os.path.isfile(src1))
             self.assertTrue(os.path.isfile(src2))
@@ -660,7 +670,6 @@ class WebGuiStorageAndMaintenanceApiTests(unittest.TestCase):
             _write_json(cfg_path, {
                 "game_dir": game_dir,
                 "tanks": [],
-                "maps": [],
                 "paths": {"storage_root": old_root, "custom_folders": False},
             })
 
@@ -750,22 +759,21 @@ class WebGuiStorageAndMaintenanceApiTests(unittest.TestCase):
 
             storage_root = os.path.join(tmp, "storage")
             cache_dir = os.path.join(storage_root, "cache_upscaled")
-            os.makedirs(os.path.join(cache_dir, "maps"), exist_ok=True)
+            os.makedirs(os.path.join(cache_dir, "attachments"), exist_ok=True)
             live_camo = "camo_keep_1024x1024.png"
             orphan_camo = "camo_drop_1024x1024.png"
-            orphan_map = f"old_map_AM_{'1' * 12}_realesrgan_1024x1024.png"
+            orphan_att = f"old_box_AM_{'1' * 12}_realesrgan_1024x1024.png"
             with open(os.path.join(cache_dir, live_camo), "wb") as fh:
                 fh.write(b"123")
             with open(os.path.join(cache_dir, orphan_camo), "wb") as fh:
                 fh.write(b"123456")
-            with open(os.path.join(cache_dir, "maps", orphan_map), "wb") as fh:
+            with open(os.path.join(cache_dir, "attachments", orphan_att), "wb") as fh:
                 fh.write(b"1234")
 
             cfg_path = os.path.join(tmp, "config.json")
             _write_json(cfg_path, {
                 "game_dir": game_dir,
                 "tanks": [],
-                "maps": [],
                 "paths": {"storage_root": storage_root, "custom_folders": False},
             })
 
@@ -792,7 +800,7 @@ class WebGuiStorageAndMaintenanceApiTests(unittest.TestCase):
                 # 3. GET /api/maintenance/unused-cache
                 with mock.patch.object(cache_report, "live_tank_keys", return_value=(set(), set(), [])), \
                         mock.patch.object(cache_report, "live_camo_names", return_value=({live_camo}, None)), \
-                        mock.patch.object(cache_report, "_attachment_map_stems", return_value=(set(), None)):
+                        mock.patch.object(cache_report, "_attachment_stems", return_value=(set(), None)):
                     st_unused, unused_data = self._req(port, "GET", "/api/maintenance/unused-cache")
                 self.assertEqual(st_unused, 200)
                 self.assertEqual(unused_data["cache_dir"], os.path.abspath(cache_dir))
@@ -804,7 +812,7 @@ class WebGuiStorageAndMaintenanceApiTests(unittest.TestCase):
                 # 4. POST /api/maintenance/prune-unused-cache
                 with mock.patch.object(cache_report, "live_tank_keys", return_value=(set(), set(), [])), \
                         mock.patch.object(cache_report, "live_camo_names", return_value=({live_camo}, None)), \
-                        mock.patch.object(cache_report, "_attachment_map_stems", return_value=(set(), None)):
+                        mock.patch.object(cache_report, "_attachment_stems", return_value=(set(), None)):
                     st_prune, prune_data = self._req(port, "POST", "/api/maintenance/prune-unused-cache", {}, token=token)
                 self.assertEqual(st_prune, 200)
                 self.assertEqual(prune_data["removed_count"], 2)
@@ -812,7 +820,7 @@ class WebGuiStorageAndMaintenanceApiTests(unittest.TestCase):
                 self.assertEqual(prune_data["errors"], [])
                 self.assertTrue(os.path.isfile(os.path.join(cache_dir, live_camo)))
                 self.assertFalse(os.path.exists(os.path.join(cache_dir, orphan_camo)))
-                self.assertFalse(os.path.exists(os.path.join(cache_dir, "maps")))
+                self.assertFalse(os.path.exists(os.path.join(cache_dir, "attachments")))
 
 
 class DesktopWindowShellPrefsTests(unittest.TestCase):

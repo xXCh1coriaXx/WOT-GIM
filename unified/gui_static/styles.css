@@ -797,7 +797,6 @@ code {
 }
 
 #catalogSearch,
-#mapSearch,
 #vehTexSearch {
   min-width: 240px;
   flex: 1 1 240px;
@@ -1541,7 +1540,7 @@ code {
   .setup-item { grid-template-columns: 1fr; }
 }
 
-/* Maps Workspace */
+/* Vehicle Workspace (chips, header card, category pills) */
 .maps-workspace-bar {
   display: flex;
   flex-direction: row;
@@ -1667,12 +1666,6 @@ code {
   gap: 12px;
 }
 
-.maps-add-group {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
 .maps-empty-state {
   text-align: center;
   padding: 36px 24px;
@@ -1781,10 +1774,6 @@ code {
   color: var(--text-main);
 }
 
-.map-discovery-banner {
-  margin-bottom: 14px;
-}
-
 .pill-accent {
   border-color: var(--accent);
   color: #ffb895;
@@ -1825,52 +1814,6 @@ code {
   background: var(--bg-base);
   border: 1px solid var(--border);
   color: var(--text-muted);
-}
-
-/* Collapsible Map Validation Notice */
-.map-detail-notice {
-  margin-top: 8px;
-  padding: 8px 11px;
-  border-left: 3px solid var(--amber);
-  border-radius: var(--radius-sm);
-  background: rgba(245, 166, 35, 0.08);
-  font-size: 12.5px;
-  color: #ffd07b;
-  max-width: 780px;
-}
-
-.map-detail-notice-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.map-detail-notice-summary {
-  flex: 1;
-  min-width: 200px;
-}
-
-.map-detail-list {
-  margin: 8px 0 0;
-  padding: 8px 0 0;
-  list-style: none;
-  border-top: 1px solid rgba(245, 166, 35, 0.22);
-  max-height: 150px;
-  overflow-y: auto;
-  font-family: var(--font-mono);
-  font-size: 11.5px;
-  color: var(--text-muted);
-}
-
-.map-detail-list li {
-  padding: 2px 0;
-  overflow-wrap: anywhere;
-}
-
-.map-detail-list li + li {
-  border-top: 1px solid rgba(255, 255, 255, 0.04);
 }
 
 /* Dashboard 3D Attachments Card */

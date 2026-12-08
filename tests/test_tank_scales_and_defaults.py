@@ -44,14 +44,11 @@ class TestTankScalesAndDefaults(unittest.TestCase):
             "tank_am_scale": True,
             "tank_anm_scale": 1,
             "camo_scale": 2,
-            "map_scale": 8,
         })
         self.assertEqual(defs, {
             "tank_am_scale": 4,
             "tank_anm_scale": 1,
             "camo_scale": 2,
-            "map_scale": 4,
-            "map_normal_scale": 2,
         })
 
     def test_legacy_model_migration_on_load_config(self):
@@ -70,11 +67,7 @@ class TestTankScalesAndDefaults(unittest.TestCase):
 
     def test_live_inheritance_vs_per_item_override(self):
         cfg = {
-            "defaults": {"tank_am_scale": 2, "tank_anm_scale": 1, "camo_scale": 2, "map_scale": 2},
-            "maps": [
-                {"key": "tundra", "map_id": "63_tundra", "name": "Tundra", "wotmod": "wotgim_map_tundra.wotmod", "textures": []},
-                {"key": "karelia", "map_id": "01_karelia", "name": "Karelia", "wotmod": "wotgim_map_karelia.wotmod", "scale": 4, "textures": []},
-            ],
+            "defaults": {"tank_am_scale": 2, "tank_anm_scale": 1, "camo_scale": 2},
         }
         tank_inherit = {"key": "t1", "nation": "british", "vehicle_dir": "GB01_Test"}
         tank_override = {"key": "t2", "nation": "british", "vehicle_dir": "GB01_Test", "am_scale": 4, "anm_scale": 4}
@@ -84,18 +77,6 @@ class TestTankScalesAndDefaults(unittest.TestCase):
         self.assertEqual(wot_discovery.effective_tank_anm_scale(tank_override, cfg), 4)
         self.assertEqual(wot_discovery.effective_camo_scale(cfg), 2)
 
-        maps = unified_core.get_configured_maps(cfg)
-        by_key = {m["key"]: m for m in maps}
-        self.assertEqual(by_key["tundra"]["scale"], 2)
-        self.assertIsNone(by_key["tundra"]["scale_override"])
-        self.assertEqual(by_key["karelia"]["scale"], 4)
-        self.assertEqual(by_key["karelia"]["scale_override"], 4)
-
-        serialized = unified_core.serialize_maps_for_config(maps)
-        ser_by_key = {m["key"]: m for m in serialized}
-        self.assertNotIn("scale", ser_by_key["tundra"])
-        self.assertEqual(ser_by_key["karelia"]["scale"], 4)
-
     def test_tank_build_and_verify_with_anm_scale_1_stock(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -104,7 +85,7 @@ class TestTankScalesAndDefaults(unittest.TestCase):
             out_dir.mkdir()
             cfg = {
                 "game_dir": str(root),
-                "defaults": {"tank_am_scale": 2, "tank_anm_scale": 1, "camo_scale": 4, "map_scale": 4},
+                "defaults": {"tank_am_scale": 2, "tank_anm_scale": 1, "camo_scale": 4},
                 "tanks": [{"key": "gb01_test", "wotmod": "wotgim_tank_gb01_test.wotmod", "nation": "british", "vehicle_dir": "GB01_Test"}],
             }
             spec = wot_discovery.get_tank_spec_dict(cfg["tanks"][0], str(root), config=cfg)

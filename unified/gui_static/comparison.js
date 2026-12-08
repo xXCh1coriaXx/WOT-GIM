@@ -85,7 +85,6 @@ async function renderTextureComparison() {
 
   const imageUrl = (variant) => {
     const params = new URLSearchParams({ entry: tex.entry, variant, pkg: tex.pkg });
-    if (tex.map) params.set("map", tex.map);
     if (tex.attachment) params.set("attachment", tex.attachment);
     return `/api/texture-image?${params}`;
   };
@@ -99,9 +98,7 @@ async function renderTextureComparison() {
       }
     }
     if (!tex.cache_file) return null;
-    const previewParams = new URLSearchParams({ file: tex.cache_file, full: "1" });
-    if (tex.map) previewParams.set("scope", "maps");
-    const url = `/api/preview?${previewParams}`;
+    const url = `/api/preview?${new URLSearchParams({ file: tex.cache_file, full: "1" })}`;
     const image = await loadTextureImage(url, "Cached upscaled texture", signal);
     return { image, source: "upscaling cache" };
   };
@@ -121,8 +118,7 @@ async function renderTextureComparison() {
   } else {
     messages.push(upscaled.status === "rejected"
       ? "The upscaled image could not be loaded."
-      : tex.map ? "No built or cached upscale is available for this texture yet."
-        : "No upscaled image is available. Include this texture in a build to compare it.");
+      : "No upscaled image is available. Include this texture in a build to compare it.");
   }
   if (original) {
     original.className = "comparison-vanilla";

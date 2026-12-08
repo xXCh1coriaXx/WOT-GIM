@@ -33,7 +33,17 @@ public:
     ProxyDevice& operator=(const ProxyDevice&) = delete;
 
     ID3D11DeviceContext* GetProxyImmediateContextNoAddRef() const;
-    ID3D11RasterizerState* GetBiasAdjustedRS(ID3D11RasterizerState* stockRS, uint32_t scale, bool upgraded32);
+    ID3D11RasterizerState* GetBiasAdjustedRS(ID3D11RasterizerState* stockRS, uint32_t scale, bool upgraded32,
+                                             bool frontCull);
+    bool IsFrontCullVS(ID3D11VertexShader* vs) const {
+        const LONG n = m_frontCullVsCount;  // published after its slot is written
+        for (LONG i = 0; i < n; ++i) {
+            if (m_frontCullVs[i] == vs) {
+                return true;
+            }
+        }
+        return false;
+    }
 
     // IUnknown (3 methods)
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** ppvObject) override;
@@ -244,6 +254,13 @@ private:
     CachedRS* m_rsCache;
     size_t m_rsCacheCount;
     size_t m_rsCacheCap;
+
+    // Vertex shaders matching ProxyConfig::frontCullVs. Each holds a reference so
+    // a pointer can never be reused by another shader; append-only.
+    static constexpr LONG kMaxFrontCullVs = 64;
+    SRWLOCK m_frontCullLock;
+    volatile LONG m_frontCullVsCount;
+    ID3D11VertexShader* m_frontCullVs[kMaxFrontCullVs];
 };
 
 class ProxyDXGIDevice final : public IDXGIDevice1 {
@@ -546,6 +563,7 @@ private:
     uint32_t m_activeAtlasHeight;
     bool m_inShadowPass;
     bool m_activeShadowUpgraded32;
+    bool m_frontCull;  // bound VS is a FrontCullCasterVS
     ID3D11DepthStencilView* m_lastDsv;
     bool m_lastDsvValid;
     bool m_loggedFirstShadowBind;

@@ -1,16 +1,26 @@
-"""Lesta-aligned PCF for the verified World of Tanks EU dynamic-shadow pixel shaders.
+"""Smooth 6x6-tap PCF for the verified World of Tanks EU dynamic-shadow pixel shaders.
 
 The stock projection, atlas bindings, cascade selection, blend and final fade
-remain in the shader. Runtime resinfo scales g_kernelSize inversely with atlas
-width above 2048 pixels (512 pixels for treeDepthAtlas stages 17-18, with stage
-17 deriving a 1.25-texel scale directly from t1). Signatures and reflection data
-are retained.
+remain in the shader. The filter is a 5-texel box convolved with bilinear
+weights, sampled at texel centres sized from resinfo on the bound atlas. Taps
+sit on texel centres, so the result is the same with point or linear comparison
+samplers, and shadow edges ramp smoothly instead of stair-stepping when a
+cascade is magnified. Signatures and reflection data are retained.
+
+Dynamic-shadow stages (not trees) also take a receiver slope-scaled bias: the
+receiver's depth slope per atlas texel comes from screen derivatives of its
+shadow coordinates, and the comparison depth moves toward the light by
+RECEIVER_SLOPE_BIAS texels of that slope (capped near 2 cm). The caster pass bias is
+too small for the 6x6 footprint, so lit armour shadowed itself in a
+per-triangle pattern (EU captures 135158, 140209-140216). The secondary
+cascade's slope is taken before its branch, so derivatives stay in uniform
+control flow.
 """
 
 from collections import Counter
 from dataclasses import dataclass
 from hashlib import sha256
-from math import sin, sqrt
+from math import sin
 from struct import pack, unpack, unpack_from
 
 
@@ -41,10 +51,6 @@ PCF_BLEND_SECONDARY_9 = FilterRegisters(2, "z", (1, "x"), 4, (1, "z"), (1, "w"),
 PCF_SINGLE_CASCADE = FilterRegisters(0, "z", (1, "y"), 2, (1, "z"), (1, "w"), (0, "x"))
 
 
-STOCK_ATLAS_WIDTH = 2048.0
-STOCK_TREE_ATLAS_WIDTH = 512.0
-
-
 @dataclass(frozen=True)
 class StockLayout:
     program_sha256: str
@@ -58,9 +64,8 @@ class StockLayout:
     primary_registers: FilterRegisters = SINGLE_CASCADE
     secondary_registers: FilterRegisters | None = None
     tail_fix: str = ""
-    base_width: float = STOCK_ATLAS_WIDTH
-    uses_kernel_size: bool = True
     clamp_unit_uv: bool = False
+    receiver_bias: bool = True
 
 
 # Instruction indices in the stock SHDR token streams. The two EU effects
@@ -150,9 +155,8 @@ STOCK_LAYOUTS = {
                     temp_declaration_index=PCF_TEMP_DECLARATION_INDEX,
                     camera_reconstruction_index=PCF_CAMERA_RECONSTRUCTION_INDEX,
                     primary_registers=PCF_SINGLE_CASCADE,
-                    base_width=STOCK_TREE_ATLAS_WIDTH,
-                    uses_kernel_size=False,
-                    clamp_unit_uv=True),
+                    clamp_unit_uv=True,
+                    receiver_bias=False),
     18: StockLayout("e7ac8023aeb58b6df15811f20cab8c7d2f777cf0129cb6ebbb16ea805cc29061",
                     60, 70,
                     atlas_slot=1,
@@ -160,43 +164,20 @@ STOCK_LAYOUTS = {
                     camera_reconstruction_index=PCF_CAMERA_RECONSTRUCTION_INDEX,
                     primary_registers=PCF_SINGLE_CASCADE,
                     tail_fix="tree_fade",
-                    base_width=STOCK_TREE_ATLAS_WIDTH,
-                    clamp_unit_uv=True),
+                    clamp_unit_uv=True,
+                    receiver_bias=False),
 }
 PATCHED_STAGE_INDICES = frozenset(STOCK_LAYOUTS)
-DETAILED_STAGE_INDICES = frozenset((3, 4, 7, 8, 11, 12, 15, 16, 18))
 TREE_STAGE_INDICES = frozenset((17, 18))
 COVERAGE_STAGE_INDICES = PATCHED_STAGE_INDICES
 
 
-# Offsets scale with the engine's existing g_kernelSize.xy (scaled down at
-# runtime via resinfo on upscaled atlases). With no temporal rotation, the
-# footprint is centered on the receiver in every frame.
-COMPACT_DIAGONAL = 0.75 / sqrt(2)
-COMPACT_KERNEL = (
-    (0.0, 0.0, 0.28),
-    (COMPACT_DIAGONAL, COMPACT_DIAGONAL, 0.18),
-    (-COMPACT_DIAGONAL, -COMPACT_DIAGONAL, 0.18),
-    (COMPACT_DIAGONAL, -COMPACT_DIAGONAL, 0.18),
-    (-COMPACT_DIAGONAL, COMPACT_DIAGONAL, 0.18),
-)
-# Offsets and weights derived from the Lesta RU dynamic_shadows.11 blob 6 9-tap Gaussian.
-# The RU weights sum to ~1.0085, so each is divided by the sum (normalized to 1.0).
-_RU_DETAILED_KERNEL = (
-    (0.0, 0.0, 0.120892),
-    (1.2, 0.0, 0.110858),
-    (-1.2, 0.0, 0.110858),
-    (0.0, 1.2, 0.110858),
-    (0.0, -1.2, 0.110858),
-    (0.84, 0.84, 0.111050),
-    (-0.84, 0.84, 0.111050),
-    (-0.84, -0.84, 0.111050),
-    (0.84, -0.84, 0.111050),
-)
-_RU_DETAILED_WEIGHT_SUM = sum(weight for _, _, weight in _RU_DETAILED_KERNEL)
-DETAILED_KERNEL = tuple(
-    (x, y, weight / _RU_DETAILED_WEIGHT_SUM) for x, y, weight in _RU_DETAILED_KERNEL
-)
+# Taps per axis (even). Weights per axis are (1 - f, 1, ..., 1, f) / (TENT_TAPS - 1) on
+# texels floor(t) - TENT_TAPS / 2 + 1 .. floor(t) + TENT_TAPS / 2, where t is the receiver
+# in texel-centre units, so the footprint stays centred on the receiver.
+TENT_TAPS = 6
+TENT_NORMALIZE = 1.0 / (TENT_TAPS - 1) ** 2
+TENT_FIRST_TAP = 1.5 - TENT_TAPS / 2  # first tap centre relative to floor(t), in texels
 
 ADD = 0x00
 AND = 0x01
@@ -228,11 +209,24 @@ SAMPLE_L = 0x48
 DCL_TEMPS = 0x68
 COMPONENTS = "xyzw"
 
-# The stock programs use r0 to r6. The atlas calculation shares scratch space
-# with the visibility curve, and the kernel scale lives across both cascades.
+# The stock programs use r0 to r6. SCRATCH holds the bilinear fraction (xy) and
+# first-tap UV (zw) per cascade; TEXEL.xy keeps the atlas texel size across both
+# cascades and TEXEL.z accumulates one tap row.
 SCRATCH = 7
-KERNEL_SCALE = 8
-TEMP_COUNT = KERNEL_SCALE + 1
+TEXEL = 8
+# Receiver bias: GRADIENT.x carries |dz/du| + |dz/dv| (per texel) from _receiver_slope
+# to its filter, DERIVATIVE is scratch, SECONDARY holds a copy of the secondary
+# cascade projection fetched before its branch. TEXEL.w is the biased comparison depth.
+GRADIENT = 9
+DERIVATIVE = 10
+SECONDARY = 11
+
+# Comparison depth moves toward the light by this many texels of receiver depth slope.
+RECEIVER_SLOPE_BIAS = 3.0
+# Largest total bias in depth units (EU cascades: ~0.0017 per metre). Grazing receivers and
+# silhouettes would otherwise push it far enough to erase contact shadows (fender on tracks).
+# Rigid tank casters are now front-culled by the proxy (FrontCullCasterVS), so the cap can be tight.
+RECEIVER_BIAS_LIMIT = 8.5e-6  # about 0.5 cm
 
 
 def _instruction(opcode, *operands):
@@ -275,69 +269,122 @@ def _relative_constant(row, index, components):
     return 0x06208000 | _swizzle(components), 0, row, *_temp(*index)
 
 
-def _atlas_kernel_scale(atlas_slot, base_width=STOCK_ATLAS_WIDTH, uses_kernel_size=True):
-    """Shrink the PCF footprint when the receiver binds a wider atlas."""
-    if not uses_kernel_size:
-        # Stage 17 marks cb0[5] (g_kernelSize) unused; derive a 1.25-texel scale directly from t1.
-        yield _instruction(RESINFO, _dest(SCRATCH, "xy"), (0x4001, 0),
-                           (0x00107000 | _swizzle("xyzw"), atlas_slot))
-        yield _instruction(MAX, _dest(SCRATCH, "xy"),
-                           _temp(SCRATCH, "xyxx"), _float_literal(base_width, 1024.0, 0.0, 0.0))
-        yield _instruction(DIV, _dest(KERNEL_SCALE, "xyzw"),
-                           _float_literal(1.25, 1.25, 1.25, 1.25), _temp(SCRATCH, "xyxy"))
-        return
-    yield _instruction(RESINFO, _dest(SCRATCH, "x"), (0x4001, 0),
+def _atlas_texel_size(atlas_slot):
+    """TEXEL.xy = 1 / atlas size, read from the bound atlas (any proxy scale)."""
+    yield _instruction(RESINFO, _dest(SCRATCH, "xy"), (0x4001, 0),
                        (0x00107000 | _swizzle("xyzw"), atlas_slot))
-    yield _instruction(MAX, _dest(SCRATCH, "x"),
-                       _temp(SCRATCH, "x"), _float_literal(base_width))
-    yield _instruction(DIV, _dest(SCRATCH, "x"),
-                       _float_literal(base_width), _temp(SCRATCH, "x"))
-    yield _instruction(MUL, _dest(KERNEL_SCALE, "xyzw"),
-                       _constant(0, 5, "xyxy"), _temp(SCRATCH, "xxxx"))
+    yield _instruction(DIV, _dest(TEXEL, "xy"),
+                       _float_literal(1.0, 1.0, 1.0, 1.0), _temp(SCRATCH, "xyxx"))
 
 
-def _pcf(kernel, registers, atlas_slot=2, smoothstep=True, clamp_unit_uv=False):
-    """Filter atlas visibility with direct weighted PCF and optional Lesta smoothstep."""
+def _abs(operand):
+    return operand[0] | 0x80000000, 0x81, *operand[1:]
+
+
+def _receiver_slope(projection, depth_component):
+    """GRADIENT.x = min(RECEIVER_SLOPE_BIAS * (|dz/du| + |dz/dv|), RECEIVER_BIAS_LIMIT).
+
+    Solves the screen Jacobian of (texel u, texel v, depth) for the receiver plane.
+    Must run in uniform control flow (screen derivatives).
+    """
+    a, b = DERIVATIVE, GRADIENT
+    depth = _temp(projection, depth_component)
+    yield _instruction(DIV, _dest(a, "xy"), _temp(projection, "xyxx"), _temp(TEXEL, "xyxx"))
+    yield _instruction(DERIV_RTX, _dest(b, "xy"), _temp(a, "xyxx"))   # du/dx, dv/dx
+    yield _instruction(DERIV_RTY, _dest(a, "zw"), _temp(a, "xxxy"))   # du/dy, dv/dy
+    yield _instruction(DERIV_RTX, _dest(b, "z"), depth)                # dz/dx
+    yield _instruction(DERIV_RTY, _dest(b, "w"), depth)                # dz/dy
+    yield _instruction(MUL, _dest(a, "x"), _temp(b, "x"), _temp(a, "w"))
+    yield _instruction(MAD, _dest(a, "x"), _neg(_temp(b, "y")), _temp(a, "z"), _temp(a, "x"))  # det
+    yield _instruction(MUL, _dest(a, "y"), _temp(b, "z"), _temp(a, "w"))
+    yield _instruction(MAD, _dest(a, "y"), _neg(_temp(b, "y")), _temp(b, "w"), _temp(a, "y"))  # dz/du * det
+    yield _instruction(MUL, _dest(a, "w"), _temp(b, "x"), _temp(b, "w"))
+    yield _instruction(MAD, _dest(a, "w"), _neg(_temp(b, "z")), _temp(a, "z"), _temp(a, "w"))  # dz/dv * det
+    yield _instruction(DIV, _dest(b, "xy"), _temp(a, "ywyy"), _temp(a, "xxxx"))
+    yield _instruction(ADD, _dest(b, "x"), _abs(_temp(b, "x")), _abs(_temp(b, "y")))
+    yield _instruction(MUL, _dest(b, "x"), _temp(b, "x"), _float_literal(RECEIVER_SLOPE_BIAS))
+    # min returns the non-NaN operand, so a degenerate Jacobian ends at the limit.
+    yield _instruction(MIN, _dest(b, "x"), _temp(b, "x"), _float_literal(RECEIVER_BIAS_LIMIT))
+
+
+def _copy_projection(fetch):
+    """The stock secondary projection fetch, retargeted to SECONDARY (same mask and swizzle)."""
+    words = list(fetch)
+    token = words[1]
+    if (_opcode(words) != MOV or words[0] >> 31 or (token >> 12) & 0xFF != 0
+            or (token >> 20) & 3 != 1 or (token >> 22) & 7 != 0 or token >> 31):
+        raise ValueError("Unexpected secondary projection fetch in stock shader program")
+    words[2] = SECONDARY
+    return tuple(words)
+
+
+def _pcf(registers, atlas_slot=2, clamp_unit_uv=False, receiver_bias="none"):
+    """Filter atlas visibility with a TENT_TAPS x TENT_TAPS bilinear-weighted box at texel centres.
+
+    receiver_bias: "none", "compute" (slope from this projection) or "precomputed"
+    (GRADIENT.x already holds the slope of this projection).
+    """
     coords = registers.coordinates
-    uv = _temp(registers.projection, "xyxy")
     depth = _temp(registers.projection, registers.depth_component)
-    scale = _temp(KERNEL_SCALE, "xyzw")
+    if receiver_bias != "none":
+        if receiver_bias == "compute":
+            yield from _receiver_slope(registers.projection, registers.depth_component)
+        elif receiver_bias != "precomputed":
+            raise ValueError(f"Unsupported receiver_bias {receiver_bias!r}")
+        yield _instruction(ADD, _dest(TEXEL, "w"), _neg(_temp(GRADIENT, "x")), depth)
+        depth = _temp(TEXEL, "w")
     depth_atlas = 0x00107000 | _swizzle("xxxx"), atlas_slot
     comparison_sampler = 0x00106000, 1
     visibility = _temp(*registers.visibility)
+    sample = _temp(*registers.sample)
+    row = _temp(TEXEL, "z")
+    fx, fy = _temp(SCRATCH, "x"), _temp(SCRATCH, "y")
+
+    # t = uv * size - 0.5; f = frac(t); first tap UV = (floor(t) + TENT_FIRST_TAP) * texel.
+    yield _instruction(DIV, _dest(SCRATCH, "xy"),
+                       _temp(registers.projection, "xyxx"), _temp(TEXEL, "xyxx"))
+    yield _instruction(ADD, _dest(SCRATCH, "xy"),
+                       _temp(SCRATCH, "xyxx"), _float_literal(-0.5, -0.5, 0.0, 0.0))
+    yield _instruction(ROUND_NI, _dest(SCRATCH, "zw"), _temp(SCRATCH, "xxxy"))
+    yield _instruction(ADD, _dest(SCRATCH, "xy"),
+                       _temp(SCRATCH, "xyxx"), _neg(_temp(SCRATCH, "zwzz")))
+    yield _instruction(ADD, _dest(SCRATCH, "zw"),
+                       _temp(SCRATCH, "zzzw"), _float_literal(0.0, 0.0, TENT_FIRST_TAP, TENT_FIRST_TAP))
+    yield _instruction(MUL, _dest(SCRATCH, "zw"), _temp(SCRATCH, "zzzw"), _temp(TEXEL, "xxxy"))
 
     # Pack pairs of UVs in a single vector and clamp both with the same bounds.
     # Tree stages (CB0[23] only) clamp to [0, 1] rather than reading cb0[49 + cascade].
     min_uv = _float_literal(0.0) if clamp_unit_uv else _relative_constant(49, registers.cascade, "xyxy")
     max_uv = _float_literal(1.0) if clamp_unit_uv else _relative_constant(49, registers.cascade, "zwzw")
-    for index in range(0, len(kernel), 2):
-        taps = kernel[index:index + 2]
-        offsets = (*taps[0][:2], *taps[-1][:2])
-        yield _instruction(MAD, _dest(coords, "xyzw"), scale, _float_literal(*offsets), uv)
-        yield _instruction(MAX, _dest(coords, "xyzw"), _temp(coords, "xyzw"), min_uv)
-        yield _instruction(MIN, _dest(coords, "xyzw"), _temp(coords, "xyzw"), max_uv)
-        for pair_index, (_, _, weight) in enumerate(taps):
-            first_tap = index == 0 and pair_index == 0
-            sample_uv = _temp(coords, "xyxx" if pair_index == 0 else "zwzz")
-            if first_tap:
-                yield _instruction(SAMPLE_C_LZ, _dest(*registers.visibility), sample_uv,
+    last = TENT_TAPS - 1
+    for y in range(TENT_TAPS):
+        for x in range(0, TENT_TAPS, 2):
+            yield _instruction(MAD, _dest(coords, "xyzw"), _temp(TEXEL, "xyxy"),
+                               _float_literal(x, y, x + 1, y), _temp(SCRATCH, "zwzw"))
+            yield _instruction(MAX, _dest(coords, "xyzw"), _temp(coords, "xyzw"), min_uv)
+            yield _instruction(MIN, _dest(coords, "xyzw"), _temp(coords, "xyzw"), max_uv)
+            for tap_x, swizzle in ((x, "xyxx"), (x + 1, "zwzz")):
+                uv = _temp(coords, swizzle)
+                if tap_x == 0:
+                    yield _instruction(SAMPLE_C_LZ, _dest(TEXEL, "z"), uv,
+                                       depth_atlas, comparison_sampler, depth)
+                    yield _instruction(MAD, _dest(TEXEL, "z"), _neg(row), fx, row)
+                    continue
+                yield _instruction(SAMPLE_C_LZ, _dest(*registers.sample), uv,
                                    depth_atlas, comparison_sampler, depth)
-                yield _instruction(MUL, _dest(*registers.visibility),
-                                   visibility, _float_literal(weight))
-            else:
-                yield _instruction(SAMPLE_C_LZ, _dest(*registers.sample), sample_uv,
-                                   depth_atlas, comparison_sampler, depth)
-                yield _instruction(MAD, _dest(*registers.visibility),
-                                   _temp(*registers.sample), _float_literal(weight), visibility)
+                if tap_x == last:
+                    yield _instruction(MAD, _dest(TEXEL, "z"), sample, fx, row)
+                else:
+                    yield _instruction(ADD, _dest(TEXEL, "z"), row, sample)
+        if y == 0:
+            yield _instruction(MAD, _dest(*registers.visibility), _neg(row), fy, row)
+        elif y == last:
+            yield _instruction(MAD, _dest(*registers.visibility), row, fy, visibility)
+        else:
+            yield _instruction(ADD, _dest(*registers.visibility), visibility, row)
 
-    if smoothstep:
-        yield _instruction(MIN, _dest(SCRATCH, "x"), visibility, _float_literal(1.0))
-        yield _instruction(MUL, _dest(SCRATCH, "y"), _temp(SCRATCH, "x"), _temp(SCRATCH, "x"))
-        yield _instruction(MAD, _dest(SCRATCH, "z"),
-                           _temp(SCRATCH, "x"), _float_literal(-2.0), _float_literal(3.0))
-        yield _instruction(MUL, _dest(*registers.result), _temp(SCRATCH, "y"), _temp(SCRATCH, "z"))
-    else:
-        yield _instruction(MIN, _dest(*registers.result), visibility, _float_literal(1.0))
+    yield _instruction(MUL, _dest(*registers.visibility), visibility, _float_literal(TENT_NORMALIZE))
+    yield _instruction(MIN, _dest(*registers.result), visibility, _float_literal(1.0))
 
 
 def _checker_bounds(cell, masks, uv_scale, uv_offset, cell_count):
@@ -396,7 +443,7 @@ def _opcode(instruction):
     return instruction[0] & 0x7FF
 
 
-def _update_stats(stock_stats, original, patched, temp_count=TEMP_COUNT):
+def _update_stats(stock_stats, original, patched, temp_count):
     stats = list(unpack("<29I", stock_stats))
     changes = Counter(map(_opcode, patched))
     changes.subtract(map(_opcode, original))
@@ -424,7 +471,7 @@ def _write_program(version, instructions):
     return pack("<II", version, len(payload) // 4 + 2) + payload
 
 
-def _patch_program(program, stock_stats, config, kernel):
+def _patch_program(program, stock_stats, config):
     if sha256(program).hexdigest() != config.program_sha256:
         raise ValueError("Stock shader program does not match the verified EU shader")
 
@@ -433,22 +480,32 @@ def _patch_program(program, stock_stats, config, kernel):
         raise ValueError("Unexpected dcl_temps position in stock shader program")
     if _opcode(original[config.camera_reconstruction_index]) != MAD:
         raise ValueError("Unexpected camera reconstruction instruction in stock shader program")
+    if not config.receiver_bias:
+        temp_count = TEXEL + 1
+    elif config.blend_start:
+        temp_count = SECONDARY + 1
+    else:
+        temp_count = DERIVATIVE + 1
     patched = original[:config.filter_start]
-    patched[config.temp_declaration_index] = _instruction(DCL_TEMPS, (TEMP_COUNT,))
-    patched.extend(_atlas_kernel_scale(config.atlas_slot, config.base_width, config.uses_kernel_size))
-    smoothstep = kernel is DETAILED_KERNEL
+    patched[config.temp_declaration_index] = _instruction(DCL_TEMPS, (temp_count,))
+    patched.extend(_atlas_texel_size(config.atlas_slot))
+    bias = "compute" if config.receiver_bias else "none"
+    patched.extend(_pcf(config.primary_registers, config.atlas_slot, config.clamp_unit_uv, bias))
     if config.blend_start:
         if config.secondary_registers is None:
             raise ValueError("Blended shader layout requires secondary registers")
-        patched.extend(_pcf(kernel, config.primary_registers, config.atlas_slot,
-                            smoothstep=smoothstep, clamp_unit_uv=config.clamp_unit_uv))
-        patched.extend(original[config.blend_start:config.blend_start + 3])
-        patched.extend(_pcf(kernel, config.secondary_registers, config.atlas_slot,
-                            smoothstep=smoothstep, clamp_unit_uv=config.clamp_unit_uv))
+        test_if_fetch = original[config.blend_start:config.blend_start + 3]
+        secondary_bias = "none"
+        if config.receiver_bias:
+            # Same projection as the fetch inside the branch, but in uniform control flow.
+            secondary = config.secondary_registers
+            patched.append(_copy_projection(test_if_fetch[2]))
+            patched.extend(_receiver_slope(SECONDARY, secondary.depth_component))
+            secondary_bias = "precomputed"
+        patched.extend(test_if_fetch)
+        patched.extend(_pcf(config.secondary_registers, config.atlas_slot, config.clamp_unit_uv,
+                            secondary_bias))
         patched.extend(original[config.blend_else:config.blend_else + 3])
-    else:
-        patched.extend(_pcf(kernel, config.primary_registers, config.atlas_slot,
-                            smoothstep=smoothstep, clamp_unit_uv=config.clamp_unit_uv))
     if config.tail_fix == "blend_diff":
         patched.append(_instruction(ADD, _dest(0, "x"), _neg(_temp(0, "y")), _temp(0, "z")))
     elif config.tail_fix == "single_fade":
@@ -462,7 +519,7 @@ def _patch_program(program, stock_stats, config, kernel):
         raise ValueError(f"Unsupported tail_fix {config.tail_fix!r}")
     patched.extend(original[config.filter_end:])
 
-    return _write_program(version, patched), _update_stats(stock_stats, original, patched)
+    return _write_program(version, patched), _update_stats(stock_stats, original, patched, temp_count)
 
 
 MD5_MASK = 0xFFFFFFFF
@@ -565,10 +622,9 @@ def patch_dxbc(stock: bytes, stage_index: int) -> bytes:
     config = STOCK_LAYOUTS.get(stage_index)
     if config is None:
         raise ValueError(f"Stage {stage_index} has no compact shadow filter")
-    kernel = DETAILED_KERNEL if stage_index in DETAILED_STAGE_INDICES else COMPACT_KERNEL
     chunks = _read_chunks(stock)
     chunks[b"SHDR"], chunks[b"STAT"] = _patch_program(
-        chunks[b"SHDR"], chunks[b"STAT"], config, kernel
+        chunks[b"SHDR"], chunks[b"STAT"], config
     )
     return _write_chunks(chunks)
 

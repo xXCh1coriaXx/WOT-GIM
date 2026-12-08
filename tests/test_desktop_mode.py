@@ -620,7 +620,7 @@ class GuiStateTests(unittest.TestCase):
         self.assertEqual(web_gui._load_gui_state(), {"tab": "tanks"})
 
     def test_valid_ui_tab(self):
-        for tab in ("tanks", "vehicles", "maps", "shadows", "catalog", "settings"):
+        for tab in ("tanks", "vehicles", "shadows", "catalog", "settings"):
             self.assertTrue(web_gui._valid_ui_tab(tab))
         for tab in ("", "x" * 33, "Tanks", "a\"b", None, 3, "../x"):
             self.assertFalse(web_gui._valid_ui_tab(tab))

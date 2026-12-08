@@ -22,12 +22,12 @@ import build_mod as b  # noqa: E402
 from wot_discovery import resolve_camo_specs, selected_camo_paths, upscale_scale  # noqa: E402
 
 _TANK_RE = re.compile(r"^([0-9a-f]{16})_[0-9a-f]{20}_.+_\d+x\d+\.png$")
-_MAP_RE = re.compile(r"^(.*)_[0-9a-f]{12}_.+_\d+x\d+\.png$")
+_STEM_RE = re.compile(r"^(.*)_[0-9a-f]{12}_.+_\d+x\d+\.png$")
 _MODEL_TOKENS = ("lanczos", "realesrgan-x4plus", "realesr-animevideov3", "realesr-animevideov3-x2",
                  "4xLSDIRCompactC3", "fallback-anm")
 
 
-def _map_stem_key(stem: str) -> str:
+def _stem_key(stem: str) -> str:
     stem = re.sub(r"_hd$", "", stem, flags=re.IGNORECASE)
     return re.sub(r"_(AM|NM|GMM|ANM)$", "", stem, flags=re.IGNORECASE).casefold()
 
@@ -74,18 +74,12 @@ def live_camo_names(config: Dict[str, Any], game_dir: str):
     return names, None
 
 
-def live_map_stems(config: Dict[str, Any]) -> Set[str]:
-    return {_map_stem_key(Path(str(tex).replace("\\", "/")).stem)
-            for entry in config.get("maps") or [] if isinstance(entry, dict)
-            for tex in entry.get("textures") or []}
-
-
 def _selected_attachment_ids(config: Dict[str, Any]) -> list[int]:
     raw = config.get("attachment_ids")
     return sorted({v for v in raw if type(v) is int and v > 0}) if isinstance(raw, list) else []
 
 
-def _attachment_map_stems(config: Dict[str, Any], game_dir: str) -> tuple[Set[str], Optional[str]]:
+def _attachment_stems(config: Dict[str, Any], game_dir: str) -> tuple[Set[str], Optional[str]]:
     """Return (attachment texture stem keys, error/warning or None) for selected attachment_ids."""
     ids = _selected_attachment_ids(config)
     if not ids:
@@ -113,7 +107,7 @@ def _attachment_map_stems(config: Dict[str, Any], game_dir: str) -> tuple[Set[st
             for tex in textures:
                 entry = tex.get("entry")
                 if entry:
-                    stems.add(_map_stem_key(Path(str(entry).replace("\\", "/")).stem))
+                    stems.add(_stem_key(Path(str(entry).replace("\\", "/")).stem))
         if unresolved:
             return stems, "; ".join(unresolved)
         return stems, None
@@ -129,34 +123,33 @@ def classify(config: Dict[str, Any], cache_dir: str, esr_path: str = b.DEFAULT_R
     camo_names, camo_error = live_camo_names(config, game_dir)
     if camo_error:
         warnings.append(f"camo selection unresolved, all non-tank root files kept live: {camo_error}")
-    map_stems = live_map_stems(config)
-    att_stems, att_error = _attachment_map_stems(config, game_dir)
-    map_stems |= att_stems
-    keep_all_maps_live = bool(att_error)
+    att_stems, att_error = _attachment_stems(config, game_dir)
     if att_error:
-        warnings.append(f"attachment selection unresolved, map cache files kept live: {att_error}")
-    maps_dir = os.path.normcase(os.path.join(cache_dir, "maps"))
+        warnings.append(f"attachment selection unresolved, attachment cache files kept live: {att_error}")
+    att_dir = os.path.normcase(os.path.join(cache_dir, "attachments"))
 
     files = []
     for root, _dirs, filenames in os.walk(cache_dir):
         for name in filenames:
             path = os.path.join(root, name)
             rel = os.path.relpath(path, cache_dir)
-            in_maps = os.path.normcase(root) == maps_dir or os.path.normcase(root).startswith(maps_dir + os.sep)
-            tank = _TANK_RE.match(name) if root == cache_dir else None
-            if in_maps:
-                category = "maps"
-                match = _MAP_RE.match(name)
+            in_root = os.path.normcase(root) == os.path.normcase(cache_dir)
+            tank = _TANK_RE.match(name) if in_root else None
+            if os.path.normcase(root) == att_dir:
+                category = "attachments"
+                match = _STEM_RE.match(name)
                 if not name.lower().endswith(".png"):
                     live, reason = True, "not a cache png"
-                elif keep_all_maps_live:
+                elif att_error:
                     live, reason = True, "attachment selection unresolved"
                 elif match is None:
-                    live, reason = True, "unrecognised map name"
-                elif _map_stem_key(match.group(1)) in map_stems:
-                    live, reason = True, "stem selected in config maps or attachments"
+                    live, reason = True, "unrecognised attachment name"
+                elif _stem_key(match.group(1)) in att_stems:
+                    live, reason = True, "stem selected in attachments"
                 else:
-                    live, reason = False, "texture not selected in any configured map"
+                    live, reason = False, "texture not selected in any attachment"
+            elif not in_root:
+                category, live, reason = "other", True, "outside managed cache folders"
             elif tank:
                 category = "tank"
                 if name in tank_names:

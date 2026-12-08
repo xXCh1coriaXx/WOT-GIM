@@ -25,7 +25,6 @@ import { openTextureComparison, bindComparisonDialog } from "/static/comparison.
     vehicleEdits: {},
     attachmentEdits: null,
     attachmentSaving: false,
-    activeMap: "",
     camoCatalog: [],
     camoSelection: new Set(),
     savedCamoSelection: null,
@@ -35,8 +34,6 @@ import { openTextureComparison, bindComparisonDialog } from "/static/comparison.
     savedCamoScaleOverride: null,
     camoSaving: false,
     savingAll: false,
-    maps: {},
-    clientMaps: [],
     jobRunning: false,
     jobs: [],
     activeBuild: null,
@@ -210,8 +207,6 @@ import { openTextureComparison, bindComparisonDialog } from "/static/comparison.
       tank_am_scale: Number(d.tank_am_scale) || 4,
       tank_anm_scale: Number(d.tank_anm_scale) || 2,
       camo_scale: Number(d.camo_scale) || 4,
-      map_scale: Number(d.map_scale) || 4,
-      map_normal_scale: Number(d.map_normal_scale) || 2,
     };
   }
 
@@ -249,9 +244,6 @@ import { openTextureComparison, bindComparisonDialog } from "/static/comparison.
     }
     if (camoSelectionChanged()) items.push("Save Camouflage selection");
     if (state.attachmentEdits) items.push("Save 3D attachment selection");
-    for (const key of Object.keys(state.maps || {})) {
-      if (mapSelectionChanged(key)) items.push(`Save ${key} map selection`);
-    }
     return items;
   }
 
@@ -315,10 +307,6 @@ import { openTextureComparison, bindComparisonDialog } from "/static/comparison.
     );
     if ($("tabDotVehicles")) $("tabDotVehicles").hidden = !(tanksDirty || tanksPending);
 
-    const mapsDirty = Object.keys(state.maps || {}).some((k) => mapSelectionChanged(k));
-    const mapsPending = Boolean(plan && ((plan.maps_build || []).length || plan.maps_deploy));
-    if ($("tabDotMaps")) $("tabDotMaps").hidden = !(mapsDirty || mapsPending);
-
     if ($("tabDotShadows")) $("tabDotShadows").hidden = !(state.shadowsDirty || Boolean(plan?.native_apply));
 
     const setupPending = Boolean(
@@ -373,8 +361,7 @@ import { openTextureComparison, bindComparisonDialog } from "/static/comparison.
     );
     if (found) return found;
     if (state.jobRunning && state.activeBuild) {
-      if (state.activeBuild.target === target || state.activeBuild.stage === target
-          || (target.startsWith("map:") && state.activeBuild.stage === target.slice(4))) {
+      if (state.activeBuild.target === target || state.activeBuild.stage === target) {
         return { status: "running", percent: state.activeBuild.percent ?? null, target };
       }
     }
@@ -427,19 +414,6 @@ import { openTextureComparison, bindComparisonDialog } from "/static/comparison.
   }
 
   function updateBuildingBadges() {
-    for (const pkg of state.status?.maps || []) {
-      const badge = document.querySelector(`[data-map-badge="${pkg.key}"]`);
-      if (!badge) continue;
-      const active = targetBadgeState(`map:${pkg.key}`);
-      if (active) {
-        badge.textContent = active.text;
-        badge.className = `pill-badge ${active.cls}`;
-      } else {
-        const info = mapPackageBadge(pkg);
-        badge.textContent = info.text;
-        badge.className = `pill-badge ${info.cls}`;
-      }
-    }
     const corePill = $("coreSyncPill");
     const activeCore = corePill && targetBadgeState("core");
     if (corePill && activeCore) {
@@ -494,12 +468,10 @@ import { openTextureComparison, bindComparisonDialog } from "/static/comparison.
     $("btnCancelJob").hidden = !running;
     $("progressWrap").hidden = !running;
     updateCamoControls();
-    updateMapControls();
     if (state.activeVehicle) {
       const tank = (state.config?.tanks || []).find((t) => t.key === state.activeVehicle);
       if (tank) renderVehicleHeader(tank);
     }
-    if ($("btnAddMap")) $("btnAddMap").disabled = running || !$("addMapSelect")?.value;
     if ($("btnBuildCamos")) {
       $("btnBuildCamos").disabled = !canQueueTarget("camos") || !(state.status?.camos?.selected_count);
     }
@@ -1374,13 +1346,6 @@ import { openTextureComparison, bindComparisonDialog } from "/static/comparison.
         : "";
   }
 
-  function renderPagination(el, page, pages, dataAttr) {
-    el.innerHTML = pages > 1 ? `
-      <button class="btn btn-secondary btn-sm" ${dataAttr}="-1" ${page <= 1 ? "disabled" : ""}>Previous</button>
-      <span class="muted">Page ${page} / ${pages}</span>
-      <button class="btn btn-secondary btn-sm" ${dataAttr}="1" ${page >= pages ? "disabled" : ""}>Next</button>` : "";
-  }
-
   function switchVehicleView(view) {
     state.vehicleView = view === "catalog" ? "catalog" : "mine";
     document.querySelectorAll("[data-vehicle-view]").forEach((button) => {
@@ -1397,295 +1362,12 @@ import { openTextureComparison, bindComparisonDialog } from "/static/comparison.
     }
   }
 
-  function getMapState(mapKey) {
-    if (!state.maps[mapKey]) {
-      state.maps[mapKey] = {
-        textures: [],
-        categories: [],
-        category: "all",
-        chosen: new Set(),
-        saved: null,
-        scale: 4,
-        savedScale: 4,
-        scaleOverride: null,
-        savedScaleOverride: null,
-        normalScale: 2,
-        savedNormalScale: 2,
-        normalScaleOverride: null,
-        savedNormalScaleOverride: null,
-        saving: false,
-        detailsOpen: false,
-        page: 1,
-        package: null,
-      };
-    }
-    return state.maps[mapKey];
-  }
-
-  function syncMapSelectors() {
-    const maps = state.status?.maps || [];
-    $("tabCountMaps").textContent = String(maps.length);
-    if (maps.length && !maps.some((m) => m.key === state.activeMap)) {
-      state.activeMap = maps[0].key;
-    } else if (!maps.length) {
-      state.activeMap = "";
-    }
-    const emptyEl = $("mapsEmptyState");
-    const wsEl = $("mapWorkspace");
-    if (emptyEl) emptyEl.hidden = maps.length > 0;
-    if (wsEl) wsEl.hidden = maps.length === 0;
-    const strip = $("mapsListStrip");
-    if (strip) {
-      strip.innerHTML = maps.map((pkg) => {
-        const { cls, installed, conflict } = mapPackageBadge(pkg);
-        const dotCls = conflict ? "dot-amber" : installed ? "dot-green" : cls === "pill-amber" ? "dot-amber" : "";
-        const active = pkg.key === state.activeMap;
-        return `<button type="button" class="map-chip ${active ? "active" : ""} ${pkg.enabled === false ? "disabled-chip" : ""}" role="tab" aria-selected="${active}" data-select-active-map="${escapeHtml(pkg.key)}">
-          <span class="map-chip-dot ${dotCls}"></span>
-          <span>${escapeHtml(pkg.name)}</span>
-          <span class="map-chip-meta">${pkg.selected_count} · AM ${pkg.scale}× · NM ${pkg.normal_scale}×</span>
-        </button>`;
-      }).join("");
-    }
-  }
-
-  async function loadClientMapList() {
-    const sel = $("addMapSelect");
-    const btn = $("btnAddMap");
-    if (!sel || !btn) return;
-    try {
-      const data = await apiFetch("/api/maps/catalog");
-      state.clientMaps = data.maps || [];
-      const available = state.clientMaps.filter((m) => !m.configured);
-      sel.replaceChildren(
-        ...(available.length
-          ? available.map((m) => new Option(`${m.name} (${m.map_id})`, m.map_id))
-          : [new Option("All client maps added", "")])
-      );
-      btn.disabled = !available.length || state.jobRunning;
-    } catch {
-      sel.replaceChildren(new Option("Unavailable", ""));
-      btn.disabled = true;
-    }
-  }
-
-  function shortTexFolder(entry) {
-    const parts = String(entry || "").split("/");
-    if (parts.length <= 2) return entry;
-    return parts.slice(Math.max(0, parts.length - 3), -1).join("/");
-  }
-
-  function mapTextureCard(tex, index, dimensions, control = "") {
-    const params = new URLSearchParams({ map: tex.map, entry: tex.entry, variant: "vanilla", thumb: "1" });
-    const sharedCount = Array.isArray(tex.shared_maps) ? tex.shared_maps.length : 0;
-    const originText = tex.local
-      ? "Map-local"
-      : sharedCount > 0
-        ? `Shared · ${sharedCount} map${sharedCount === 1 ? "" : "s"}`
-        : "Shared";
-    const originTitle = tex.local
-      ? `Stored in ${tex.pkg}`
-      : sharedCount > 0
-        ? `Shared across ${tex.shared_maps.join(", ")} (${tex.pkg})`
-        : `Shared package (${tex.pkg})`;
-    const folder = shortTexFolder(tex.entry);
-    const textureKind = tex.normal ? "NM" : "AM";
-    const typeCls = tex.normal ? "pill-type-nm" : "pill-type-am";
-    const subLabel = tex.category_label ? `${tex.category_label} · ${folder}` : folder;
-    const statusPill = tex.built
-      ? '<span class="pill pill-green">Built</span>'
-      : tex.cache_file
-        ? '<span class="pill">Cached</span>'
-        : "";
-    const atlasPill = tex.atlas
-      ? `<span class="pill pill-accent" title="Coupled atlas: ${escapeHtml(tex.atlas)} (${(tex.atlas_tiles || []).length} tiles)">Atlas</span>`
-      : "";
-    return `<article class="catalog-card camo-card">
-      <button class="camo-card-preview" type="button" data-map-texture="${index}" aria-label="Inspect ${escapeHtml(tex.name)}">
-        <img class="catalog-preview-image" src="/api/texture-image?${escapeHtml(params)}" alt="" loading="lazy" decoding="async">
-      </button>
-      <div class="catalog-card-name">${escapeHtml(tex.name)}</div>
-      <div class="catalog-card-dir" title="${escapeHtml(`${tex.entry} (${tex.pkg})`)}">${escapeHtml(subLabel)}</div>
-      <div class="catalog-stats">
-        <span class="pill ${typeCls}">${textureKind}</span>
-        <span class="pill">${escapeHtml(dimensions)}</span>
-        <span class="pill" title="${escapeHtml(originTitle)}">${escapeHtml(originText)}</span>
-        ${atlasPill}
-        ${statusPill}
-      </div>
-      ${control}
-    </article>`;
-  }
-
-  function mapShownTextures(mapKey, ignoreCategory = false) {
-    const map = getMapState(mapKey);
-    const q = ($("mapSearch")?.value || "").trim().toLowerCase();
-    const builtOnly = Boolean($("mapBuiltOnly")?.checked);
-    const selectedOnly = Boolean($("mapSelectedOnly")?.checked);
-    const unselectedOnly = Boolean($("mapUnselectedOnly")?.checked);
-    const origin = $("mapOriginFilter")?.value || "all";
-    const texType = $("mapTypeFilter")?.value || "all";
-    return map.textures.filter((tex) => {
-      if (q) {
-        const hay = `${tex.name} ${tex.entry} ${tex.category_label || ""} ${tex.pkg} ${tex.atlas || ""}`.toLowerCase();
-        if (!hay.includes(q)) return false;
-      }
-      if (!ignoreCategory) {
-        if (map.category === "blocked") {
-          if (!textureBuildLimit(tex, map)) return false;
-        } else if (map.category !== "all" && tex.category !== map.category) {
-          return false;
-        }
-      }
-      if (builtOnly && !tex.built) return false;
-      const isChosen = map.chosen.has(tex.entry);
-      if (selectedOnly && !isChosen) return false;
-      if (unselectedOnly && isChosen) return false;
-      if (origin === "local" && !tex.local) return false;
-      if (origin === "shared" && tex.local) return false;
-      if (texType === "albedo" && tex.normal) return false;
-      if (texType === "normal" && !tex.normal) return false;
-      return true;
-    });
-  }
-
-  function renderMapCategories(mapKey) {
-    const bar = $("mapCategoryBar");
-    if (!bar) return;
-    const map = getMapState(mapKey);
-    const counts = {};
-    let totalElig = 0;
-    let totalSel = 0;
-    let totalBlocked = 0;
-    for (const tex of map.textures) {
-      const blocked = Boolean(textureBuildLimit(tex, map));
-      const selected = map.chosen.has(tex.entry);
-      if (blocked) totalBlocked += 1;
-      else totalElig += 1;
-      if (selected) totalSel += 1;
-      const cid = tex.category || "other";
-      const c = counts[cid] || (counts[cid] = { eligible: 0, selected: 0 });
-      if (!blocked) c.eligible += 1;
-      if (selected) c.selected += 1;
-    }
-    const pills = [
-      { id: "all", label: "All", count: `${totalSel}/${totalElig}` },
-      ...(map.categories || []).map((cat) => {
-        const c = counts[cat.id] || { eligible: 0, selected: 0 };
-        return { id: cat.id, label: cat.label, count: `${c.selected}/${c.eligible}` };
-      }),
-    ];
-    if (totalBlocked > 0) {
-      pills.push({ id: "blocked", label: "Blocked", count: String(totalBlocked) });
-    }
-    if (!pills.some((p) => p.id === map.category)) map.category = "all";
-    bar.innerHTML = pills.map((p) =>
-      `<button type="button" class="map-cat-pill ${map.category === p.id ? "active" : ""}" role="tab" aria-selected="${map.category === p.id}" data-map-cat="${escapeHtml(p.id)}">
-        <span>${escapeHtml(p.label)}</span>
-        <span class="map-cat-count">${escapeHtml(p.count)}</span>
-      </button>`
-    ).join("");
-  }
-
-  function renderActiveMapCatalog() {
-    const mapKey = state.activeMap;
-    if (!mapKey) {
-      syncMapSelectors();
-      updateMapControls();
-      return;
-    }
-    const map = getMapState(mapKey);
-    renderMapCategories(mapKey);
-    const grid = $("mapGrid");
-    const summary = $("mapSummary");
-    const shown = mapShownTextures(mapKey);
-    const pages = Math.max(1, Math.ceil(shown.length / PAGE_SIZE));
-    map.page = Math.max(1, Math.min(map.page, pages));
-    const start = (map.page - 1) * PAGE_SIZE;
-    const page = shown.slice(start, start + PAGE_SIZE);
-    summary.textContent = `${shown.length} of ${map.textures.length} textures · Page ${map.page} of ${pages}`;
-    grid.innerHTML = page.map((tex, i) => {
-      const idx = start + i;
-      const disabledReason = textureBuildLimit(tex, map);
-      return mapTextureCard(tex, idx, textureTargetLabel(tex, map, disabledReason),
-        `<label class="toggle-row"><input type="checkbox" data-select-map="${idx}" ${disabledReason ? 'class="texture-ineligible"' : ""}
-          ${map.chosen.has(tex.entry) ? "checked" : disabledReason ? "disabled" : ""}>
-          ${escapeHtml(disabledReason || "Upscale")}</label>`);
-    }).join("") || '<p class="muted">No matching map textures.</p>';
-    renderPagination($("mapPagination"), map.page, pages, "data-map-page");
-    grid.onclick = (event) => {
-      const button = event.target.closest("[data-map-texture]");
-      if (button) openTextureComparison(shown, Number(button.dataset.mapTexture));
-    };
-    grid.onchange = (event) => {
-      const idx = event.target.dataset.selectMap;
-      if (idx === undefined) return;
-      const tex = shown[Number(idx)];
-      if (!tex) return;
-      const checked = event.target.checked;
-      const coupled = Array.isArray(tex.atlas_tiles) && tex.atlas_tiles.length > 1
-        ? tex.atlas_tiles.filter((entry) => {
-            const rec = map.textures.find((item) => item.entry === entry);
-            return rec && !textureBuildLimit(rec, map);
-          })
-        : [tex.entry];
-      for (const entry of coupled) {
-        if (checked) map.chosen.add(entry);
-        else map.chosen.delete(entry);
-      }
-      if (coupled.length > 1) {
-        toast(`${checked ? "Selected" : "Cleared"} ${coupled.length} coupled tiles in ${tex.atlas}`, "ok");
-        renderActiveMapCatalog();
-        return;
-      }
-      if ($("mapSelectedOnly").checked || $("mapUnselectedOnly").checked) renderActiveMapCatalog();
-      else updateMapControls();
-    };
-    updateMapControls();
-  }
-
-  async function loadMapCatalog(mapKey = state.activeMap, { rescan = false } = {}) {
-    syncMapSelectors();
-    if (!mapKey) {
-      updateMapControls();
-      return;
-    }
-    state.activeMap = mapKey;
-    const map = getMapState(mapKey);
-    $("mapSummary").textContent = rescan ? "Rescanning client packages for map textures…" : "Scanning map textures…";
-    try {
-      const qs = new URLSearchParams({ map: mapKey });
-      if (rescan) qs.set("rescan", "1");
-      const data = await apiFetch(`/api/map-albedo?${qs}`);
-      const dirty = mapSelectionChanged(mapKey);
-      map.textures = data.textures || [];
-      map.categories = data.categories || [];
-      map.package = data.package;
-      map.saved = savedTexturePaths(data);
-      map.savedScale = data.scale;
-      map.savedScaleOverride = data.scale_override ?? null;
-      map.savedNormalScale = data.normal_scale;
-      map.savedNormalScaleOverride = data.normal_scale_override ?? null;
-      if (!dirty) {
-        map.chosen = new Set(map.saved);
-        map.scale = map.savedScale;
-        map.scaleOverride = map.savedScaleOverride;
-        map.normalScale = map.savedNormalScale;
-        map.normalScaleOverride = map.savedNormalScaleOverride;
-      }
-      renderActiveMapCatalog();
-    } catch (err) {
-      $("mapSummary").textContent = `Map catalog error: ${err.message}`;
-    }
-  }
-
   function savedTexturePaths(data) {
     return new Set([...data.missing, ...data.textures.filter((tex) => tex.selected).map((tex) => tex.entry)]);
   }
 
-  // Decals share a client atlas capped at 1024 px; other map textures cap at 4096 px (and atlases at 8192 px).
-  const isDecal = (tex) => String(tex.entry || "").toLowerCase().startsWith("maps/decals_pbs/");
-  const sizeCap = (tex) => (isDecal(tex) ? 1024 : 4096);
+  // Textures cap at 4096 px (and atlases at 8192 px).
+  const TEXTURE_CAP = 4096;
   const ATLAS_MAX_DIM = 8192;
 
   function requestedTextureScale(tex, scale) {
@@ -1697,7 +1379,7 @@ import { openTextureComparison, bindComparisonDialog } from "/static/comparison.
   function effectiveScale(tex, scale) {
     scale = requestedTextureScale(tex, scale);
     const longest = Math.max(tex.vw, tex.vh);
-    const cap = sizeCap(tex);
+    const cap = TEXTURE_CAP;
     const atlasDim = Number(tex.atlas_max_dim || 0);
     const fits = (f) => longest * f <= cap && (!atlasDim || atlasDim * f <= ATLAS_MAX_DIM);
     if (scale === 4 && !fits(4) && fits(2)) return 2;
@@ -1707,24 +1389,11 @@ import { openTextureComparison, bindComparisonDialog } from "/static/comparison.
   function textureBuildLimit(tex, scale) {
     if (tex.blocker) return tex.blocker;
     if (tex.supported === false) return "Unsupported layout";
-    const cap = sizeCap(tex);
+    const cap = TEXTURE_CAP;
     const eff = effectiveScale(tex, scale);
     if (Math.max(tex.vw, tex.vh) * eff > cap) return `Exceeds ${cap} px`;
     if (tex.atlas_max_dim && tex.atlas_max_dim * eff > ATLAS_MAX_DIM) return `Exceeds ${ATLAS_MAX_DIM} px atlas`;
     return "";
-  }
-
-  function bindBulkTextureSelection(button, results, chosen, scale, render, label = "results") {
-    const eligible = results.filter((tex) => !textureBuildLimit(tex, scale));
-    const allSelected = eligible.length > 0 && eligible.every((tex) => chosen.has(tex.entry));
-    button.textContent = allSelected ? `Clear ${label}` : `Select all ${label} (${eligible.length})`;
-    button.onclick = eligible.length ? () => {
-      for (const tex of eligible) {
-        if (allSelected) chosen.delete(tex.entry);
-        else chosen.add(tex.entry);
-      }
-      render();
-    } : null;
   }
 
   function textureTargetLabel(tex, scale, limited) {
@@ -1743,248 +1412,6 @@ import { openTextureComparison, bindComparisonDialog } from "/static/comparison.
 
   function selectionChanged(saved, chosen, savedScale, scale) {
     return saved !== null && (savedScale !== scale || saved.size !== chosen.size || [...chosen].some((entry) => !saved.has(entry)));
-  }
-
-  function mapSelectionChanged(mapKey = state.activeMap) {
-    const map = getMapState(mapKey);
-    return selectionChanged(map.saved, map.chosen, map.savedScaleOverride, map.scaleOverride)
-      || map.savedScale !== map.scale
-      || map.savedNormalScaleOverride !== map.normalScaleOverride
-      || map.savedNormalScale !== map.normalScale;
-  }
-
-  function mapPackageBadge(pkg) {
-    const active = pkg && targetBadgeState(`map:${pkg.key}`);
-    if (active) {
-      return {
-        text: active.text,
-        cls: active.cls,
-        installed: Boolean(pkg.installed && pkg.ok && !pkg.local_differs),
-        conflict: pkg.status === "conflict" || pkg.status === "error",
-      };
-    }
-    const conflict = pkg?.status === "conflict" || pkg?.status === "error";
-    const installed = Boolean(pkg?.installed && pkg.ok && !pkg.local_differs);
-    const text = !pkg ? "Checking…"
-      : conflict ? "Install issue"
-      : pkg.built && pkg.rebuild ? "Rebuild needed"
-      : pkg.installed && !pkg.ok ? "Installed package needs attention"
-      : installed ? "Installed"
-      : pkg.local_differs ? "Earlier build installed"
-      : pkg.desired && !pkg.installed ? "Needs sync"
-      : pkg.built ? "Ready to install"
-      : pkg.selected_count ? "Not built" : "None selected";
-    const cls = conflict || pkg?.rebuild || pkg?.ok === false || pkg?.local_differs
-      ? "pill-amber" : installed ? "pill-green" : "pill-neutral";
-    return { text, cls, installed, conflict };
-  }
-
-  function parseStatusDetail(raw) {
-    const text = String(raw || "").trim();
-    if (!text) return { summary: "", items: [] };
-    const parts = text.split(/;\s+/).map((s) => s.trim()).filter(Boolean);
-    if (parts.length <= 1) return { summary: parts[0] || "", items: [] };
-    const reasonCounts = new Map();
-    for (const part of parts) {
-      const idx = part.indexOf(": ");
-      const reason = idx > 0 ? part.slice(idx + 2).trim() : part;
-      reasonCounts.set(reason, (reasonCounts.get(reason) || 0) + 1);
-    }
-    const topReason = [...reasonCounts.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] || "";
-    const summary = topReason
-      ? `Previous build has ${parts.length} outdated entries (${topReason})`
-      : `Previous build has ${parts.length} items requiring rebuild`;
-    return { summary, items: parts };
-  }
-
-  function renderMapSummaries() {
-    const container = $("mapCardsContainer");
-    const maps = state.status?.maps || [];
-    const tabCountMaps = $("tabCountMaps");
-    if (tabCountMaps) tabCountMaps.textContent = String(maps.length);
-    if (!container) return;
-    container.innerHTML = maps.map((pkg) => {
-      const { text, cls, installed, conflict } = mapPackageBadge(pkg);
-      const mapState = getMapState(pkg.key);
-      mapState.package = pkg;
-      const busy = state.jobRunning || mapState.saving;
-      const buildBlocked = mapState.saving || !canQueueTarget(`map:${pkg.key}`) || !pkg.selected_count;
-      const readyToInstallOnly = Boolean(pkg.built && !pkg.rebuild && !conflict && !installed);
-      const primaryAction = readyToInstallOnly ? "install" : "build-install";
-      const primaryLabel = readyToInstallOnly
-        ? (pkg.installed && pkg.local_differs ? "Reinstall" : "Install")
-        : (pkg.built && pkg.rebuild ? "Rebuild & Install" : "Build & Install");
-      const primaryDisabled = readyToInstallOnly ? busy : (buildBlocked || (installed && !pkg.rebuild));
-      const rawTitle = pkg.local_ok === false ? pkg.local_detail : (pkg.ok === false ? pkg.detail : "");
-      const titleAttr = parseStatusDetail(rawTitle).summary;
-      return `
-        <article class="card package-summary ${pkg.enabled === false ? "disabled-card" : ""}" data-map-key="${escapeHtml(pkg.key)}">
-          <div>
-            <div class="core-title-row">
-              <h2 class="card-title">${escapeHtml(pkg.name)} Map Textures</h2>
-              <span class="pill-badge ${cls}" data-map-badge="${escapeHtml(pkg.key)}" title="${escapeHtml(titleAttr)}" role="status">${escapeHtml(text)}</span>
-            </div>
-            <div class="card-meta">
-              <span>${pkg.selected_count} selected · AM ${pkg.scale}× · NM ${pkg.normal_scale}×</span>
-              <code>${escapeHtml(pkg.wotmod)}</code>
-              <span>${pkg.built ? `${formatBytes(pkg.size)}${pkg.marked ? " · MIP badges" : ""}` : ""}</span>
-            </div>
-          </div>
-          <div class="card-actions">
-            <label class="toggle-row">
-              <input type="checkbox" class="chk-map-enabled" data-map-enabled="${escapeHtml(pkg.key)}" ${pkg.enabled !== false ? "checked" : ""} ${mapState.saving ? "disabled" : ""} />
-              <span>Enabled</span>
-            </label>
-            <button class="btn btn-secondary btn-sm" data-browse-map="${escapeHtml(pkg.key)}">Manage</button>
-            <button class="btn btn-primary btn-sm" data-map-primary="${primaryAction}" data-map-target="${escapeHtml(pkg.key)}" ${primaryDisabled ? "disabled" : ""}>${primaryLabel}</button>
-          </div>
-        </article>`;
-    }).join("") || '<p class="muted">No map packages configured. Click + Add Map to open the Maps workspace.</p>';
-  }
-
-  function updateMapControls() {
-    const mapKey = state.activeMap;
-    syncMapSelectors();
-    if (!mapKey) {
-      renderMapSummaries();
-      updateApplySyncButton();
-      return;
-    }
-    const map = getMapState(mapKey);
-    const { textures, chosen, saving } = map;
-    const bulk = $("btnBulkMap");
-    const catLabel = map.category === "all"
-      ? "results"
-      : (map.categories || []).find((c) => c.id === map.category)?.label || "results";
-    bindBulkTextureSelection(bulk, mapShownTextures(mapKey), chosen, map, renderActiveMapCatalog, catLabel);
-    const unavailable = unavailableTextures(textures, chosen, map).length;
-    $("mapSelection").textContent = `${chosen.size} selected${unavailable ? ` · ${unavailable} unavailable` : ""}`;
-    $("btnRemoveMissingMap").hidden = !unavailable;
-    $("btnRemoveMissingMap").disabled = saving;
-    bulk.disabled = saving || !bulk.onclick;
-
-    const pkg = map.package || (state.status?.maps || []).find((m) => m.key === mapKey);
-    const changed = mapSelectionChanged(mapKey);
-    const defaults = defaultScales();
-    $("mapScale").options[0].textContent = `Default (${defaults.map_scale}×)`;
-    $("mapScale").value = map.scaleOverride ?? "";
-    $("mapNormalScale").options[0].textContent = `Default (${defaults.map_normal_scale}×)`;
-    $("mapNormalScale").value = map.normalScaleOverride ?? "";
-
-    const eligible = textures.filter((tex) => !textureBuildLimit(tex, map));
-    const unselectedEligible = eligible.filter((tex) => !chosen.has(tex.entry));
-    const banner = $("mapDiscoveryBanner");
-    if (banner) {
-      if (unselectedEligible.length > 0 && eligible.length > 0) {
-        const missingCats = [...new Set(unselectedEligible.map((t) => t.category_label).filter(Boolean))].slice(0, 3);
-        $("mapDiscoveryText").textContent = `${unselectedEligible.length} more eligible texture${unselectedEligible.length === 1 ? "" : "s"} available on ${pkg?.name || mapKey}${missingCats.length ? ` (${missingCats.join(", ")})` : ""}.`;
-        $("btnSelectAllEligibleMap").textContent = `Select All Eligible (${eligible.length})`;
-        $("btnSelectAllEligibleMap").disabled = saving;
-        banner.hidden = false;
-      } else {
-        banner.hidden = true;
-      }
-    }
-
-    const { text: badgeText, cls: badgeCls, installed, conflict } = mapPackageBadge(pkg);
-    $("mapHeaderTitle").textContent = pkg?.name || mapKey;
-    $("mapHeaderId").textContent = pkg?.map_id || "";
-    const badgeEl = $("mapHeaderBadge");
-    badgeEl.textContent = badgeText;
-    badgeEl.className = `pill-badge ${badgeCls}`;
-
-    const detail = pkg?.local_exists && pkg.local_ok === false ? pkg.local_detail : (pkg?.ok === false ? pkg.detail : "");
-    const metaParts = [
-      `${chosen.size} of ${eligible.length} eligible selected`,
-      pkg?.built ? `Local archive: ${formatBytes(pkg.size)}` : "Not built yet",
-      pkg?.marked ? "MIP badges on" : "",
-    ].filter(Boolean);
-    $("mapHeaderMeta").textContent = metaParts.join(" · ");
-
-    const parsedDetail = parseStatusDetail(detail);
-    const noticeEl = $("mapHeaderNotice");
-    if (noticeEl) {
-      if (!parsedDetail.summary) {
-        noticeEl.hidden = true;
-      } else {
-        noticeEl.hidden = false;
-        $("mapHeaderNoticeSummary").textContent = parsedDetail.summary;
-        const detBtn = $("btnMapHeaderDetails");
-        const detList = $("mapHeaderDetailList");
-        if (parsedDetail.items.length > 0) {
-          detBtn.hidden = false;
-          detList.innerHTML = parsedDetail.items.map((item) => `<li>${escapeHtml(item)}</li>`).join("");
-          detList.hidden = !map.detailsOpen;
-          detBtn.textContent = map.detailsOpen ? "Hide details" : `Show details (${parsedDetail.items.length})`;
-        } else {
-          detBtn.hidden = true;
-          detList.hidden = true;
-          detList.innerHTML = "";
-        }
-      }
-    }
-
-    $("mapOptEnabled").checked = pkg ? pkg.enabled !== false : true;
-    $("mapOptEnabled").disabled = saving || !pkg;
-    $("mapOptBadges").checked = pkg ? Boolean(pkg.mark_badges) : false;
-    $("mapOptBadges").disabled = saving || !pkg;
-
-    const cta = $("btnBuildInstallMap");
-    const readyToInstallOnly = Boolean(pkg?.built && !pkg.rebuild && !changed && !conflict && !installed);
-    if (readyToInstallOnly) {
-      cta.textContent = pkg?.installed && pkg.local_differs ? "Reinstall" : "Install";
-      cta.disabled = saving || state.jobRunning || !chosen.size || !!unavailable;
-    } else if (installed && !pkg?.rebuild && !changed) {
-      cta.textContent = "Installed ✓";
-      cta.disabled = true;
-    } else {
-      cta.textContent = pkg?.built && (pkg.rebuild || changed) ? "Rebuild & Install" : "Build & Install";
-      cta.disabled = saving || !canQueueTarget(`map:${mapKey}`) || !chosen.size || !!unavailable;
-    }
-
-    $("btnMapRescan").disabled = saving || state.jobRunning;
-    $("btnRemoveMap").disabled = saving || state.jobRunning || !(pkg?.installed || pkg?.desired);
-    $("btnDeleteMap").disabled = saving || state.jobRunning || Boolean(pkg?.installed);
-    $("btnDeleteMap").title = pkg?.installed ? "Uninstall from game first before deleting" : "Remove map from configured list";
-
-    renderMapSummaries();
-    updateApplySyncButton();
-  }
-
-  async function saveMapSelection(mapKey = state.activeMap) {
-    if (!mapSelectionChanged(mapKey)) return true;
-    const map = getMapState(mapKey);
-    const chosen = new Set(map.chosen);
-    const scalePayload = map.scaleOverride;
-    const normalScalePayload = map.normalScaleOverride;
-    map.saving = true;
-    updateMapControls();
-    try {
-      const data = await apiFetch("/api/map-selection", {
-        method: "POST", body: JSON.stringify({ map: mapKey, textures: [...chosen], scale: scalePayload, normal_scale: normalScalePayload }),
-      });
-      const normalized = new Set(Array.isArray(data.textures) ? data.textures : [...chosen]);
-      map.saved = normalized;
-      map.chosen = new Set(normalized);
-      map.savedScale = data.scale;
-      map.scale = data.scale;
-      map.savedScaleOverride = data.scale_override ?? null;
-      map.savedNormalScale = data.normal_scale;
-      map.savedNormalScaleOverride = data.normal_scale_override ?? null;
-      map.scaleOverride = map.savedScaleOverride;
-      map.normalScale = map.savedNormalScale;
-      map.normalScaleOverride = map.savedNormalScaleOverride;
-      await refreshStatus();
-      if (state.activeMap === mapKey) await loadMapCatalog(mapKey);
-      toast("Map selection saved");
-      return true;
-    } catch (err) {
-      toast(`Could not save map selection: ${err.message}`, "err");
-      return false;
-    } finally {
-      map.saving = false;
-      updateMapControls();
-    }
   }
 
   function camoSelectionChanged() {
@@ -2184,8 +1611,6 @@ import { openTextureComparison, bindComparisonDialog } from "/static/comparison.
         if ($("cfgDefTankAm")) $("cfgDefTankAm").value = String(defs.tank_am_scale);
         if ($("cfgDefTankAnm")) $("cfgDefTankAnm").value = String(defs.tank_anm_scale);
         if ($("cfgDefCamoScale")) $("cfgDefCamoScale").value = String(defs.camo_scale);
-        if ($("cfgDefMapScale")) $("cfgDefMapScale").value = String(defs.map_scale);
-        $("cfgDefMapNormalScale").value = String(defs.map_normal_scale);
 
         const paths = cfg.paths || state.storage?.config_paths || {};
         if ($("cfgStorageRoot")) $("cfgStorageRoot").value = paths.storage_root || "";
@@ -2199,7 +1624,7 @@ import { openTextureComparison, bindComparisonDialog } from "/static/comparison.
         const ui = cfg.ui || {};
         const startupSel = $("cfgStartupTab");
         if (startupSel) {
-          startupSel.value = ["tanks", "vehicles", "maps", "shadows"].includes(ui.startup_tab) ? ui.startup_tab : "tanks";
+          startupSel.value = ["tanks", "vehicles", "shadows"].includes(ui.startup_tab) ? ui.startup_tab : "tanks";
         }
         if ($("cfgMinimizeToTray")) $("cfgMinimizeToTray").checked = Boolean(ui.minimize_to_tray);
         if ($("cfgRememberWindow")) $("cfgRememberWindow").checked = ui.remember_window !== false;
@@ -2573,7 +1998,7 @@ import { openTextureComparison, bindComparisonDialog } from "/static/comparison.
     const unusedCount = Number(state.unusedCache?.unused_count || 0);
     const unusedBytes = Number(state.unusedCache?.unused_bytes || 0);
     if (!unusedCount) return;
-    if (!window.confirm(`Delete ${unusedCount} unused cached texture file(s) (${formatBytes(unusedBytes)}) from disk? Active caches for configured tanks, camos, attachments, and maps will be kept.`)) {
+    if (!window.confirm(`Delete ${unusedCount} unused cached texture file(s) (${formatBytes(unusedBytes)}) from disk? Active caches for configured tanks, camos, and attachments will be kept.`)) {
       return;
     }
     const pruneBtn = $("btnPruneUnusedCache");
@@ -2700,8 +2125,6 @@ import { openTextureComparison, bindComparisonDialog } from "/static/comparison.
         const running = state.jobs.some((j) => j.status === "running" || j.status === "queued");
         renderActivityQueue();
         updateBuildingBadges();
-        renderMapSummaries();
-        updateMapControls();
         if (running !== state.jobRunning) setJobRunning(running);
       } catch {
         // ignore malformed queue event
@@ -2725,9 +2148,6 @@ import { openTextureComparison, bindComparisonDialog } from "/static/comparison.
       if (!$("camoManager").hidden && state.savedCamoSelection !== null) {
         loadCamoCatalog(true);
       }
-      if ($("panel-maps").classList.contains("active")) {
-        loadMapCatalog(state.activeMap);
-      }
     });
 
     es.addEventListener("progress", (ev) => {
@@ -2736,7 +2156,7 @@ import { openTextureComparison, bindComparisonDialog } from "/static/comparison.
         if (!acceptEvent(d)) return;
         const pct = d.total > 0 ? Math.round((d.current / d.total) * 100) : (d.percent ?? 0);
         const stage = String(d.stage || "");
-        const prevTarget = d.target ?? state.activeBuild?.target ?? (stage ? `map:${stage}` : null);
+        const prevTarget = d.target ?? state.activeBuild?.target ?? null;
         state.activeBuild = { target: prevTarget, stage, percent: pct };
         const job = state.jobs.find((item) => item.id === d.job_id);
         if (job) {
@@ -2776,9 +2196,6 @@ import { openTextureComparison, bindComparisonDialog } from "/static/comparison.
       }
       if (!$("camoManager").hidden && state.savedCamoSelection !== null) {
         loadCamoCatalog(true);
-      }
-      if ($("panel-maps").classList.contains("active")) {
-        loadMapCatalog(state.activeMap);
       }
     });
   }
@@ -2823,13 +2240,7 @@ import { openTextureComparison, bindComparisonDialog } from "/static/comparison.
         state.jobs = state.status.jobs;
         state.eventRevision = state.status.job_revision ?? state.eventRevision;
       }
-      for (const pkg of state.status.maps || []) {
-        getMapState(pkg.key).package = pkg;
-      }
-      syncMapSelectors();
       renderAttachmentPackage();
-      renderMapSummaries();
-      updateMapControls();
       renderHeader();
       renderMyTanks();
       renderShadows();
@@ -2861,8 +2272,6 @@ import { openTextureComparison, bindComparisonDialog } from "/static/comparison.
       tank_am_scale: Number($("cfgDefTankAm")?.value) || 4,
       tank_anm_scale: Number($("cfgDefTankAnm")?.value) || 2,
       camo_scale: Number($("cfgDefCamoScale")?.value) || 4,
-      map_scale: Number($("cfgDefMapScale")?.value) || 4,
-      map_normal_scale: Number($("cfgDefMapNormalScale").value) || 2,
     };
     const nextPaths = collectStoragePaths();
     const pathsChanged = storagePathsChanged();
@@ -2915,14 +2324,6 @@ import { openTextureComparison, bindComparisonDialog } from "/static/comparison.
       camoGeneration += 1;
       if (state.savedCamoSelection !== null || camoLoadPromise) await loadCamoCatalog(true);
     }
-    for (const map of Object.values(state.maps || {})) {
-      if (map.scaleOverride == null) {
-        map.scale = nextDefs.map_scale;
-      }
-      if (map.savedScaleOverride == null) map.savedScale = nextDefs.map_scale;
-      if (map.normalScaleOverride == null) map.normalScale = nextDefs.map_normal_scale;
-      if (map.savedNormalScaleOverride == null) map.savedNormalScale = nextDefs.map_normal_scale;
-    }
     if (state.camoScaleOverride == null) {
       state.camoScale = nextDefs.camo_scale;
       state.savedCamoScale = nextDefs.camo_scale;
@@ -2936,10 +2337,6 @@ import { openTextureComparison, bindComparisonDialog } from "/static/comparison.
     }
     renderMyTanks();
     if (state.activeVehicle) renderActiveVehicleTextures();
-    if (state.maps[state.activeMap]?.saved && (prevDefs.map_scale !== nextDefs.map_scale
-        || prevDefs.map_normal_scale !== nextDefs.map_normal_scale)) {
-      await loadMapCatalog(state.activeMap);
-    }
     updateCamoControls();
     return true;
   }
@@ -2994,11 +2391,6 @@ import { openTextureComparison, bindComparisonDialog } from "/static/comparison.
         renderCurrentAttachmentSelections();
       }
     }
-    for (const key of Object.keys(state.maps || {})) {
-      if (mapSelectionChanged(key)) {
-        if (!(await saveMapSelection(key))) return false;
-      }
-    }
     updateApplySyncButton();
     return true;
   }
@@ -3048,11 +2440,6 @@ import { openTextureComparison, bindComparisonDialog } from "/static/comparison.
           p.classList.toggle("active", p.id === `panel-${tab}`);
         });
         if (tab === "vehicles") switchVehicleView(state.vehicleView);
-        if (tab === "maps") {
-          syncMapSelectors();
-          loadClientMapList();
-          loadMapCatalog(state.activeMap);
-        }
         if (tab === "settings") {
           loadStorage();
         }
@@ -3471,197 +2858,6 @@ import { openTextureComparison, bindComparisonDialog } from "/static/comparison.
         triggerAction("/api/actions/build", { target: "camos" }, "Building Selected Camouflages");
       }
     });
-    const buildAndInstallMap = (key) => {
-      const pkg = (state.status?.maps || []).find((m) => m.key === key);
-      return triggerAction("/api/actions/build",
-        { target: `map:${key}`, mark: Boolean(pkg?.mark_badges), install: true },
-        `Building & Installing ${pkg?.name || key}`);
-    };
-    const installMap = (key) => {
-      const pkg = (state.status?.maps || []).find((m) => m.key === key);
-      return triggerAction("/api/actions/map-install", { map: key }, `Installing ${pkg?.name || key}`);
-    };
-    const removeMap = (key) => {
-      const pkg = (state.status?.maps || []).find((m) => m.key === key);
-      return triggerAction("/api/actions/map-remove", { map: key }, `Uninstalling ${pkg?.name || key}`);
-    };
-    const updateMapOption = async (key, field, checked, onRevert) => {
-      const pkg = (state.status?.maps || []).find((m) => m.key === key);
-      if (pkg) {
-        pkg[field] = checked;
-        if (field === "mark_badges" && pkg.built && pkg.marked != null) {
-          pkg.rebuild = Boolean(pkg.marked) !== checked;
-        }
-        renderMapSummaries();
-        updateMapControls();
-      }
-      try {
-        await apiFetch("/api/maps/options", {
-          method: "POST",
-          body: JSON.stringify({ map: key, [field]: checked }),
-        });
-        await refreshStatus();
-      } catch (err) {
-        if (pkg) pkg[field] = !checked;
-        if (onRevert) onRevert();
-        renderMapSummaries();
-        updateMapControls();
-        toast(`Could not update map option: ${err.message}`, "err");
-      }
-    };
-    const deleteConfiguredMap = async (key) => {
-      try {
-        await apiFetch("/api/maps/remove", { method: "POST", body: JSON.stringify({ map: key }) });
-        delete state.maps[key];
-        if (state.activeMap === key) state.activeMap = "";
-        await refreshStatus();
-        await loadClientMapList();
-        await loadMapCatalog(state.activeMap);
-        toast("Map deleted from list", "ok");
-      } catch (err) {
-        toast(`Could not delete map: ${err.message}`, "err");
-      }
-    };
-
-    $("btnGoAddMap").addEventListener("click", () => {
-      document.querySelector('[data-tab="maps"]').click();
-      $("addMapSelect")?.focus();
-    });
-
-    $("mapCardsContainer").addEventListener("click", async (event) => {
-      const browse = event.target.closest("[data-browse-map]");
-      if (browse) {
-        state.activeMap = browse.dataset.browseMap;
-        document.querySelector('[data-tab="maps"]').click();
-        return;
-      }
-      const primary = event.target.closest("[data-map-primary]");
-      if (primary) {
-        const key = primary.dataset.mapTarget;
-        if (primary.dataset.mapPrimary === "install") installMap(key);
-        else buildAndInstallMap(key);
-      }
-    });
-
-    $("mapCardsContainer").addEventListener("change", async (event) => {
-      const enabledToggle = event.target.closest(".chk-map-enabled");
-      if (!enabledToggle) return;
-      const key = enabledToggle.dataset.mapEnabled;
-      await updateMapOption(key, "enabled", enabledToggle.checked, () => {
-        enabledToggle.checked = !enabledToggle.checked;
-      });
-    });
-
-    $("mapsListStrip").addEventListener("click", (event) => {
-      const chip = event.target.closest("[data-select-active-map]");
-      if (!chip) return;
-      const key = chip.dataset.selectActiveMap;
-      if (key && key !== state.activeMap) loadMapCatalog(key);
-    });
-
-    $("mapCategoryBar").addEventListener("click", (event) => {
-      const pill = event.target.closest("[data-map-cat]");
-      if (!pill || !state.activeMap) return;
-      const map = getMapState(state.activeMap);
-      map.category = pill.dataset.mapCat;
-      map.page = 1;
-      renderActiveMapCatalog();
-    });
-
-    $("btnAddMap").addEventListener("click", async () => {
-      const mapId = $("addMapSelect").value;
-      if (!mapId) return;
-      try {
-        const data = await apiFetch("/api/maps/add", {
-          method: "POST",
-          body: JSON.stringify({ map_id: mapId, auto_select: true }),
-        });
-        state.activeMap = data.map.key;
-        await refreshStatus();
-        await loadClientMapList();
-        await loadMapCatalog(state.activeMap);
-        const cnt = (data.map.textures || []).length;
-        toast(`Added ${data.map.name} (${cnt} eligible textures selected)`, "ok");
-      } catch (err) {
-        toast(`Could not add map: ${err.message}`, "err");
-      }
-    });
-
-    $("mapOptEnabled").addEventListener("change", (event) => {
-      if (!state.activeMap) return;
-      updateMapOption(state.activeMap, "enabled", event.target.checked, () => {
-        event.target.checked = !event.target.checked;
-      });
-    });
-    $("mapOptBadges").addEventListener("change", (event) => {
-      if (!state.activeMap) return;
-      updateMapOption(state.activeMap, "mark_badges", event.target.checked, () => {
-        event.target.checked = !event.target.checked;
-      });
-    });
-
-    $("mapSearch").addEventListener("input", () => { getMapState(state.activeMap).page = 1; renderActiveMapCatalog(); });
-    $("mapOriginFilter").addEventListener("change", () => { getMapState(state.activeMap).page = 1; renderActiveMapCatalog(); });
-    $("mapTypeFilter").addEventListener("change", () => { getMapState(state.activeMap).page = 1; renderActiveMapCatalog(); });
-    $("mapBuiltOnly").addEventListener("change", () => { getMapState(state.activeMap).page = 1; renderActiveMapCatalog(); });
-    $("btnMapHeaderDetails").addEventListener("click", () => {
-      if (!state.activeMap) return;
-      const map = getMapState(state.activeMap);
-      map.detailsOpen = !map.detailsOpen;
-      updateMapControls();
-    });
-    $("btnDashboardApplySync").addEventListener("click", () => $("btnApplySync").click());
-    $("mapSelectedOnly").addEventListener("change", () => { getMapState(state.activeMap).page = 1; renderActiveMapCatalog(); });
-    $("mapUnselectedOnly").addEventListener("change", () => { getMapState(state.activeMap).page = 1; renderActiveMapCatalog(); });
-    $("mapScale").addEventListener("change", (event) => {
-      const map = getMapState(state.activeMap);
-      const val = event.target.value;
-      map.scaleOverride = val ? Number(val) : null;
-      map.scale = map.scaleOverride ?? defaultScales().map_scale;
-      renderActiveMapCatalog();
-    });
-    $("mapNormalScale").addEventListener("change", (event) => {
-      const map = getMapState(state.activeMap);
-      const val = event.target.value;
-      map.normalScaleOverride = val ? Number(val) : null;
-      map.normalScale = map.normalScaleOverride ?? defaultScales().map_normal_scale;
-      renderActiveMapCatalog();
-    });
-    $("mapPagination").addEventListener("click", (event) => {
-      const button = event.target.closest("[data-map-page]");
-      if (!button) return;
-      const map = getMapState(state.activeMap);
-      map.page += Number(button.dataset.mapPage);
-      renderActiveMapCatalog();
-      $("mapSummary").scrollIntoView({ block: "nearest" });
-    });
-    $("btnSelectAllEligibleMap").addEventListener("click", () => {
-      const map = getMapState(state.activeMap);
-      for (const tex of map.textures) {
-        if (!textureBuildLimit(tex, map)) map.chosen.add(tex.entry);
-      }
-      renderActiveMapCatalog();
-    });
-    $("btnRemoveMissingMap").addEventListener("click", () => {
-      const map = getMapState(state.activeMap);
-      for (const entry of unavailableTextures(map.textures, map.chosen, map)) map.chosen.delete(entry);
-      renderActiveMapCatalog();
-    });
-    $("btnMapRescan").addEventListener("click", () => loadMapCatalog(state.activeMap, { rescan: true }));
-    $("btnBuildInstallMap").addEventListener("click", async () => {
-      const key = state.activeMap;
-      if (!key) return;
-      const pkg = getMapState(key).package || (state.status?.maps || []).find((m) => m.key === key);
-      const changed = mapSelectionChanged(key);
-      if (pkg?.built && !pkg.rebuild && !changed && !pkg.installed) {
-        installMap(key);
-        return;
-      }
-      if (await saveMapSelection(key)) buildAndInstallMap(key);
-    });
-    $("btnRemoveMap").addEventListener("click", () => removeMap(state.activeMap));
-    $("btnDeleteMap").addEventListener("click", () => deleteConfiguredMap(state.activeMap));
-
     $("catalogGrid").addEventListener("click", async (e) => {
       const manageBtn = e.target.closest("[data-manage-added-tank]");
       if (manageBtn) {
