@@ -57,22 +57,22 @@
       </div>
     </header>
 
-    <!-- 6-Tab Navigation -->
+    <!-- 5-Tab Navigation -->
     <nav class="tab-nav" role="tablist" aria-label="Main sections">
       <button class="tab-btn active" role="tab" aria-selected="true" aria-controls="panel-tanks" data-tab="tanks">
         Dashboard
       </button>
       <button class="tab-btn" role="tab" aria-selected="false" aria-controls="panel-vehicles" data-tab="vehicles">
-        Vehicles <span class="tab-count" id="tabCountVehicles">0</span>
+        Vehicles <span class="tab-count" id="tabCountVehicles">0</span><span class="tab-dot" id="tabDotVehicles" hidden aria-hidden="true"></span>
       </button>
       <button class="tab-btn" role="tab" aria-selected="false" aria-controls="panel-maps" data-tab="maps">
-        Maps <span class="tab-count" id="tabCountMaps">0</span>
+        Maps <span class="tab-count" id="tabCountMaps">0</span><span class="tab-dot" id="tabDotMaps" hidden aria-hidden="true"></span>
       </button>
       <button class="tab-btn" role="tab" aria-selected="false" aria-controls="panel-shadows" data-tab="shadows">
-        Shadows, Visuals &amp; Proxy
+        Shadows, Visuals &amp; Proxy<span class="tab-dot" id="tabDotShadows" hidden aria-hidden="true"></span>
       </button>
       <button class="tab-btn" role="tab" aria-selected="false" aria-controls="panel-settings" data-tab="settings">
-        Settings &amp; Git
+        Settings &amp; Git<span class="tab-dot" id="tabDotSettings" hidden aria-hidden="true"></span>
       </button>
     </nav>
 
@@ -84,6 +84,16 @@
           <span id="setupBannerText"></span>
           <button type="button" class="btn btn-primary btn-sm" id="btnOpenSetup">Open Setup Assistant</button>
         </div>
+        <section class="card sync-plan-card" id="syncPlanCard" hidden aria-label="Pending sync actions">
+          <div class="sync-plan-head">
+            <div class="core-title-row">
+              <span class="pill-badge pill-amber" id="syncPlanCount">0 Pending</span>
+              <strong class="sync-plan-title">Ready to Apply &amp; Sync</strong>
+            </div>
+            <button type="button" class="btn btn-primary btn-sm" id="btnDashboardApplySync">Apply &amp; Sync</button>
+          </div>
+          <div class="sync-plan-chips" id="syncPlanList"></div>
+        </section>
         <!-- Unified Core Summary Card -->
         <article class="card core-summary-card" id="coreSummaryCard">
           <div class="card-top">
@@ -142,10 +152,17 @@
             </article>
             <div class="catalog-grid" id="camoCatalogGrid"></div>
           </section>
-          <details class="card" id="attachmentPackage" hidden>
-            <summary>Selected 3D attachments</summary>
-            <p class="muted" id="attachmentPackageStatus"></p>
-            <div class="veh-skins-toggles" id="attachmentPackageItems"></div>
+          <details class="card attachment-package-card" id="attachmentPackage" hidden>
+            <summary class="attachment-summary-head">
+              <div class="core-title-row">
+                <h2 class="card-title">3D Attachments</h2>
+                <span class="pill-badge pill-neutral" id="attachmentPackageBadge">Checking…</span>
+              </div>
+              <span class="muted" id="attachmentPackageStatus"></span>
+            </summary>
+            <div class="attachment-package-body">
+              <div class="veh-skins-toggles" id="attachmentPackageItems"></div>
+            </div>
           </details>
           <div id="mapCardsContainer"></div>
         </div>
@@ -176,6 +193,13 @@
                   <span class="pill-badge pill-neutral" id="mapHeaderBadge" role="status">Checking…</span>
                 </div>
                 <p class="muted map-header-meta" id="mapHeaderMeta"></p>
+                <div class="map-detail-notice" id="mapHeaderNotice" hidden>
+                  <div class="map-detail-notice-row">
+                    <span class="map-detail-notice-summary" id="mapHeaderNoticeSummary"></span>
+                    <button type="button" class="btn btn-ghost btn-xs" id="btnMapHeaderDetails" hidden>Show details</button>
+                  </div>
+                  <ul class="map-detail-list" id="mapHeaderDetailList" hidden></ul>
+                </div>
               </div>
               <div class="map-header-controls">
                 <label class="map-control-field" for="mapScale" title="2× or 4× target upscale (atlases cap at 8192 px, decals at 1024 px)">
@@ -230,6 +254,11 @@
                 <option value="all">All origins (Local + Shared)</option>
                 <option value="local">Map-local only</option>
                 <option value="shared">Shared across maps only</option>
+              </select>
+              <select id="mapTypeFilter" class="select" aria-label="Filter by texture type">
+                <option value="all">All types (AM + NM)</option>
+                <option value="albedo">Albedo (AM)</option>
+                <option value="normal">Normal (NM)</option>
               </select>
               <label class="toggle-row"><input type="checkbox" id="mapSelectedOnly" /> Selected</label>
               <label class="toggle-row"><input type="checkbox" id="mapUnselectedOnly" /> Not selected</label>
@@ -649,6 +678,24 @@
 
               <div class="form-row">
                 <div class="form-group">
+                  <label for="cfgDefMapScale">Map Albedo (AM)</label>
+                  <select id="cfgDefMapScale" class="select">
+                    <option value="2">2×</option>
+                    <option value="4">4×</option>
+                  </select>
+                </div>
+
+                <div class="form-group">
+                  <label for="cfgDefMapNormalScale">Map Normals (NM)</label>
+                  <select id="cfgDefMapNormalScale" class="select">
+                    <option value="2">2×</option>
+                    <option value="4">4×</option>
+                  </select>
+                </div>
+              </div>
+
+              <div class="form-row">
+                <div class="form-group">
                   <label for="cfgDefCamoScale">Camouflages</label>
                   <select id="cfgDefCamoScale" class="select">
                     <option value="2">2×</option>
@@ -657,18 +704,8 @@
                 </div>
 
                 <div class="form-group">
-                  <label for="cfgDefMapScale">Map Albedo</label>
-                  <select id="cfgDefMapScale" class="select">
-                    <option value="2">2×</option>
-                    <option value="4">4×</option>
-                  </select>
-                </div>
-                <div class="form-group">
-                  <label for="cfgDefMapNormalScale">Map Normals</label>
-                  <select id="cfgDefMapNormalScale" class="select">
-                    <option value="2">2×</option>
-                    <option value="4">4×</option>
-                  </select>
+                  <label>3D Attachments</label>
+                  <div class="defaults-static-val">2× (fixed safe cap)</div>
                 </div>
               </div>
             </div>
@@ -690,8 +727,8 @@
                   <label for="cfgComputeMode">Compute Mode</label>
                   <select id="cfgComputeMode" class="select">
                     <option value="auto">Auto — Best Available (Recommended)</option>
-                    <option value="gpu+npu">GPU + NPU</option>
-                    <option value="gpu+npu+cpu">GPU + NPU + CPU (E-cores)</option>
+                    <option value="gpu+npu">GPU + NPU (Best for AMD dGPU + Intel NPU)</option>
+                    <option value="gpu+npu+cpu">GPU + NPU + CPU</option>
                     <option value="gpu">GPU</option>
                     <option value="npu">Intel NPU</option>
                     <option value="cpu">CPU (E-cores)</option>

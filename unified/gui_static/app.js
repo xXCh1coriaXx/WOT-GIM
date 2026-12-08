@@ -166,15 +166,15 @@ import { openTextureComparison, bindComparisonDialog } from "/static/comparison.
 
     const tqEl = $("pillTexQuality");
     if (tq === 0 || tq === "0") {
-      tqEl.textContent = "TEXTURE_QUALITY: 0";
+      tqEl.textContent = "TQ: Max";
       tqEl.className = "pill-badge pill-green";
-      tqEl.title = "preferences.xml TEXTURE_QUALITY";
+      tqEl.title = "preferences.xml TEXTURE_QUALITY: 0 (Maximum)";
     } else if (tq != null) {
-      tqEl.textContent = `TEXTURE_QUALITY: ${tq}`;
+      tqEl.textContent = `TQ: Low (${tq})`;
       tqEl.className = "pill-badge pill-amber";
-      tqEl.title = "Set Graphics -> Texture Quality to Maximum in World of Tanks settings";
+      tqEl.title = `preferences.xml TEXTURE_QUALITY: ${tq} — Set Graphics -> Texture Quality to Maximum in World of Tanks`;
     } else {
-      tqEl.textContent = "TEXTURE_QUALITY: —";
+      tqEl.textContent = "TQ: —";
       tqEl.className = "pill-badge pill-neutral";
       tqEl.title = "Set Graphics -> Texture Quality to Maximum in World of Tanks settings";
     }
@@ -183,12 +183,15 @@ import { openTextureComparison, bindComparisonDialog } from "/static/comparison.
     const gitEl = $("pillGit");
     if (git.branch || git.tag || git.commit) {
       const ref = git.tag || git.branch || "HEAD";
+      const shortRef = String(ref).replace(/-\d+-g[0-9a-f]+$/i, "");
       const sha = git.commit ? ` @ ${git.commit}` : "";
       const dirty = git.dirty ? " *" : "";
-      gitEl.textContent = `${ref}${sha}${dirty}`;
+      gitEl.textContent = `${shortRef}${dirty}`;
+      gitEl.title = `${ref}${sha}${dirty}`;
       gitEl.className = `pill-badge ${git.dirty ? "pill-amber" : "pill-blue"}`;
     } else {
       gitEl.textContent = "git: —";
+      gitEl.title = "Git Repository Status";
       gitEl.className = "pill-badge pill-neutral";
     }
 
@@ -277,6 +280,48 @@ import { openTextureComparison, bindComparisonDialog } from "/static/comparison.
     };
   }
 
+  function renderSyncPlanAndTabDots() {
+    const plan = state.status?.sync_plan;
+    const unsaved = computeUnsavedEdits();
+    const summaryItems = [...unsaved, ...((plan && Array.isArray(plan.summary)) ? plan.summary : [])];
+    const card = $("syncPlanCard");
+    if (card) {
+      const show = !clientMissing() && summaryItems.length > 0;
+      card.hidden = !show;
+      if (show) {
+        if ($("syncPlanCount")) $("syncPlanCount").textContent = `${summaryItems.length} Pending`;
+        if ($("syncPlanList")) {
+          $("syncPlanList").innerHTML = summaryItems
+            .map((item) => `<span class="sync-plan-chip">${escapeHtml(item)}</span>`)
+            .join("");
+        }
+        const dashBtn = $("btnDashboardApplySync");
+        const topBtn = $("btnApplySync");
+        if (dashBtn && topBtn) {
+          dashBtn.disabled = topBtn.disabled;
+          dashBtn.textContent = topBtn.textContent;
+        }
+      }
+    }
+
+    const tanksDirty = (state.config?.tanks || []).some((t) => vehicleSelectionChanged(t.key));
+    const tanksPending = Boolean(
+      plan && ((plan.tanks_build || []).length || (plan.tanks_sync || []).length || (plan.tanks_remove || []).length)
+    );
+    if ($("tabDotVehicles")) $("tabDotVehicles").hidden = !(tanksDirty || tanksPending);
+
+    const mapsDirty = Object.keys(state.maps || {}).some((k) => mapSelectionChanged(k));
+    const mapsPending = Boolean(plan && ((plan.maps_build || []).length || plan.maps_deploy));
+    if ($("tabDotMaps")) $("tabDotMaps").hidden = !(mapsDirty || mapsPending);
+
+    if ($("tabDotShadows")) $("tabDotShadows").hidden = !(state.shadowsDirty || Boolean(plan?.native_apply));
+
+    const setupPending = Boolean(
+      state.setup?.items?.some((i) => i.state === "action" && !i.blocked && i.action !== "set-game-dir")
+    );
+    if ($("tabDotSettings")) $("tabDotSettings").hidden = !(state.settingsDirty || setupPending);
+  }
+
   function updateApplySyncButton() {
     updateSaveConfigButton();
     const btn = $("btnApplySync");
@@ -286,6 +331,7 @@ import { openTextureComparison, bindComparisonDialog } from "/static/comparison.
       btn.textContent = "Set game folder";
       btn.className = "btn btn-primary";
       btn.title = "World of Tanks was not found. Choose its folder in Settings & Git.";
+      renderSyncPlanAndTabDots();
       return;
     }
     const pending = computePendingSync();
@@ -300,6 +346,7 @@ import { openTextureComparison, bindComparisonDialog } from "/static/comparison.
         btn.textContent = "Check texture selections";
         btn.className = "btn btn-secondary";
         btn.title = problem;
+        renderSyncPlanAndTabDots();
         return;
       }
       btn.textContent = "Synced ✓";
@@ -308,6 +355,7 @@ import { openTextureComparison, bindComparisonDialog } from "/static/comparison.
         ? `VFS synced · Native skipped: ${pending.nativeBlocked}`
         : "Everything is built and synced to World of Tanks";
     }
+    renderSyncPlanAndTabDots();
   }
 
   function buildingLabel(pct) {
@@ -877,6 +925,20 @@ import { openTextureComparison, bindComparisonDialog } from "/static/comparison.
     const messages = { build: "Build pending", sync: "Install pending", remove: "Removal pending" };
     $("attachmentPackageStatus").textContent = status?.error || messages[status?.action]
       || (status?.installed ? "Synced" : "Use Apply & Sync to build selected attachments");
+    const badge = $("attachmentPackageBadge");
+    if (badge) {
+      badge.textContent = status?.error ? "Issue"
+        : status?.action === "build" ? "Not built"
+        : status?.action === "sync" ? "Needs sync"
+        : status?.action === "remove" ? "Removal pending"
+        : status?.installed ? `Synced · ${selected.size}` : `${selected.size} selected`;
+      badge.className = `pill-badge ${
+        status?.error ? "pill-red"
+        : status?.action ? "pill-amber"
+        : status?.installed ? "pill-green"
+        : "pill-neutral"
+      }`;
+    }
     const names = new Map((status?.items || []).map((item) => [item.id, item.name]));
     $("attachmentPackageItems").innerHTML = [...selected].map((id) =>
       `<label class="toggle-row"><input type="checkbox" data-attachment-id="${id}" checked ${state.attachmentSaving ? "disabled" : ""}> ${escapeHtml(names.get(id) || `Attachment ${id}`)}</label>`
@@ -1346,6 +1408,7 @@ import { openTextureComparison, bindComparisonDialog } from "/static/comparison.
         normalScaleOverride: null,
         savedNormalScaleOverride: null,
         saving: false,
+        detailsOpen: false,
         page: 1,
         package: null,
       };
@@ -1420,7 +1483,8 @@ import { openTextureComparison, bindComparisonDialog } from "/static/comparison.
         ? `Shared across ${tex.shared_maps.join(", ")} (${tex.pkg})`
         : `Shared package (${tex.pkg})`;
     const folder = shortTexFolder(tex.entry);
-    const textureKind = tex.normal ? "Normal" : "Albedo";
+    const textureKind = tex.normal ? "NM" : "AM";
+    const typeCls = tex.normal ? "pill-type-nm" : "pill-type-am";
     const subLabel = tex.category_label ? `${tex.category_label} · ${folder}` : folder;
     const statusPill = tex.built
       ? '<span class="pill pill-green">Built</span>'
@@ -1435,8 +1499,9 @@ import { openTextureComparison, bindComparisonDialog } from "/static/comparison.
         <img class="catalog-preview-image" src="/api/texture-image?${escapeHtml(params)}" alt="" loading="lazy" decoding="async">
       </button>
       <div class="catalog-card-name">${escapeHtml(tex.name)}</div>
-      <div class="catalog-card-dir" title="${escapeHtml(`${tex.entry} (${tex.pkg})`)}">${escapeHtml(`${textureKind} · ${subLabel}`)}</div>
+      <div class="catalog-card-dir" title="${escapeHtml(`${tex.entry} (${tex.pkg})`)}">${escapeHtml(subLabel)}</div>
       <div class="catalog-stats">
+        <span class="pill ${typeCls}">${textureKind}</span>
         <span class="pill">${escapeHtml(dimensions)}</span>
         <span class="pill" title="${escapeHtml(originTitle)}">${escapeHtml(originText)}</span>
         ${atlasPill}
@@ -1453,6 +1518,7 @@ import { openTextureComparison, bindComparisonDialog } from "/static/comparison.
     const selectedOnly = Boolean($("mapSelectedOnly")?.checked);
     const unselectedOnly = Boolean($("mapUnselectedOnly")?.checked);
     const origin = $("mapOriginFilter")?.value || "all";
+    const texType = $("mapTypeFilter")?.value || "all";
     return map.textures.filter((tex) => {
       if (q) {
         const hay = `${tex.name} ${tex.entry} ${tex.category_label || ""} ${tex.pkg} ${tex.atlas || ""}`.toLowerCase();
@@ -1471,6 +1537,8 @@ import { openTextureComparison, bindComparisonDialog } from "/static/comparison.
       if (unselectedOnly && isChosen) return false;
       if (origin === "local" && !tex.local) return false;
       if (origin === "shared" && tex.local) return false;
+      if (texType === "albedo" && tex.normal) return false;
+      if (texType === "normal" && !tex.normal) return false;
       return true;
     });
   }
@@ -1705,6 +1773,24 @@ import { openTextureComparison, bindComparisonDialog } from "/static/comparison.
     return { text, cls, installed, conflict };
   }
 
+  function parseStatusDetail(raw) {
+    const text = String(raw || "").trim();
+    if (!text) return { summary: "", items: [] };
+    const parts = text.split(/;\s+/).map((s) => s.trim()).filter(Boolean);
+    if (parts.length <= 1) return { summary: parts[0] || "", items: [] };
+    const reasonCounts = new Map();
+    for (const part of parts) {
+      const idx = part.indexOf(": ");
+      const reason = idx > 0 ? part.slice(idx + 2).trim() : part;
+      reasonCounts.set(reason, (reasonCounts.get(reason) || 0) + 1);
+    }
+    const topReason = [...reasonCounts.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] || "";
+    const summary = topReason
+      ? `Previous build has ${parts.length} outdated entries (${topReason})`
+      : `Previous build has ${parts.length} items requiring rebuild`;
+    return { summary, items: parts };
+  }
+
   function renderMapSummaries() {
     const container = $("mapCardsContainer");
     const maps = state.status?.maps || [];
@@ -1723,7 +1809,8 @@ import { openTextureComparison, bindComparisonDialog } from "/static/comparison.
         ? (pkg.installed && pkg.local_differs ? "Reinstall" : "Install")
         : (pkg.built && pkg.rebuild ? "Rebuild & Install" : "Build & Install");
       const primaryDisabled = readyToInstallOnly ? busy : (buildBlocked || (installed && !pkg.rebuild));
-      const titleAttr = pkg.local_ok === false ? pkg.local_detail : (pkg.ok === false ? pkg.detail : "");
+      const rawTitle = pkg.local_ok === false ? pkg.local_detail : (pkg.ok === false ? pkg.detail : "");
+      const titleAttr = parseStatusDetail(rawTitle).summary;
       return `
         <article class="card package-summary ${pkg.enabled === false ? "disabled-card" : ""}" data-map-key="${escapeHtml(pkg.key)}">
           <div>
@@ -1805,9 +1892,31 @@ import { openTextureComparison, bindComparisonDialog } from "/static/comparison.
       `${chosen.size} of ${eligible.length} eligible selected`,
       pkg?.built ? `Local archive: ${formatBytes(pkg.size)}` : "Not built yet",
       pkg?.marked ? "MIP badges on" : "",
-      detail,
     ].filter(Boolean);
     $("mapHeaderMeta").textContent = metaParts.join(" · ");
+
+    const parsedDetail = parseStatusDetail(detail);
+    const noticeEl = $("mapHeaderNotice");
+    if (noticeEl) {
+      if (!parsedDetail.summary) {
+        noticeEl.hidden = true;
+      } else {
+        noticeEl.hidden = false;
+        $("mapHeaderNoticeSummary").textContent = parsedDetail.summary;
+        const detBtn = $("btnMapHeaderDetails");
+        const detList = $("mapHeaderDetailList");
+        if (parsedDetail.items.length > 0) {
+          detBtn.hidden = false;
+          detList.innerHTML = parsedDetail.items.map((item) => `<li>${escapeHtml(item)}</li>`).join("");
+          detList.hidden = !map.detailsOpen;
+          detBtn.textContent = map.detailsOpen ? "Hide details" : `Show details (${parsedDetail.items.length})`;
+        } else {
+          detBtn.hidden = true;
+          detList.hidden = true;
+          detList.innerHTML = "";
+        }
+      }
+    }
 
     $("mapOptEnabled").checked = pkg ? pkg.enabled !== false : true;
     $("mapOptEnabled").disabled = saving || !pkg;
@@ -3052,7 +3161,15 @@ import { openTextureComparison, bindComparisonDialog } from "/static/comparison.
 
     $("mapSearch").addEventListener("input", () => { getMapState(state.activeMap).page = 1; renderActiveMapCatalog(); });
     $("mapOriginFilter").addEventListener("change", () => { getMapState(state.activeMap).page = 1; renderActiveMapCatalog(); });
+    $("mapTypeFilter").addEventListener("change", () => { getMapState(state.activeMap).page = 1; renderActiveMapCatalog(); });
     $("mapBuiltOnly").addEventListener("change", () => { getMapState(state.activeMap).page = 1; renderActiveMapCatalog(); });
+    $("btnMapHeaderDetails").addEventListener("click", () => {
+      if (!state.activeMap) return;
+      const map = getMapState(state.activeMap);
+      map.detailsOpen = !map.detailsOpen;
+      updateMapControls();
+    });
+    $("btnDashboardApplySync").addEventListener("click", () => $("btnApplySync").click());
     $("mapSelectedOnly").addEventListener("change", () => { getMapState(state.activeMap).page = 1; renderActiveMapCatalog(); });
     $("mapUnselectedOnly").addEventListener("change", () => { getMapState(state.activeMap).page = 1; renderActiveMapCatalog(); });
     $("mapScale").addEventListener("change", (event) => {
@@ -3161,7 +3278,11 @@ import { openTextureComparison, bindComparisonDialog } from "/static/comparison.
     $("btnToggleDrawer").addEventListener("click", () => {
       state.drawerCollapsed = !state.drawerCollapsed;
       $("activityDrawer").classList.toggle("collapsed", state.drawerCollapsed);
-      $("btnToggleDrawer").textContent = state.drawerCollapsed ? "Expand" : "Collapse";
+      $("btnToggleDrawer").textContent = state.drawerCollapsed ? "Expand ▲" : "Collapse ▼";
+    });
+    $("drawerHeader").addEventListener("click", (event) => {
+      if (event.target.closest("button")) return;
+      $("btnToggleDrawer").click();
     });
   }
 
@@ -3251,6 +3372,7 @@ import { openTextureComparison, bindComparisonDialog } from "/static/comparison.
     $("setupBannerText").textContent = pending.length === 1
       ? `Setup: 1 recommended step for this PC (${pending[0].title}).`
       : `Setup: ${pending.length} recommended steps for this PC.`;
+    renderSyncPlanAndTabDots();
   }
 
   function openSetupAssistant() {

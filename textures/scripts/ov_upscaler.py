@@ -191,6 +191,23 @@ def has_hardware_accelerator() -> bool:
         return False
 
 
+def has_non_intel_openvino_gpu() -> bool:
+    """Returns True when OpenVINO exposes a non-Intel GPU (e.g. AMD via OpenCL)."""
+    try:
+        core = _get_core()
+        return any(d.startswith("GPU") and not _is_intel_gpu(core, d) for d in discover_accelerators(include_cpu=False))
+    except Exception:
+        return False
+
+
+def has_openvino_npu() -> bool:
+    """Returns True when an Intel NPU accelerator is available to OpenVINO."""
+    try:
+        return any(d == "NPU" or d.startswith("NPU.") for d in discover_accelerators(include_cpu=False))
+    except Exception:
+        return False
+
+
 def _resolve_devices(compute_mode: str) -> List[str]:
     core = _get_core()
     avail = list(core.available_devices)

@@ -686,6 +686,26 @@ def _has_openvino_gpu() -> bool:
         return False
 
 
+def _has_non_intel_openvino_gpu() -> bool:
+    """True when OpenVINO's GPU is non-Intel (e.g. AMD OpenCL where Vulkan NCNN FP16 is faster on heavy models)."""
+    if ov_upscaler is None:
+        return False
+    try:
+        return bool(ov_upscaler.has_non_intel_openvino_gpu())
+    except Exception:
+        return False
+
+
+def _has_openvino_npu() -> bool:
+    """True when OpenVINO exposes an Intel NPU device."""
+    if ov_upscaler is None:
+        return False
+    try:
+        return bool(ov_upscaler.has_openvino_npu())
+    except Exception:
+        return False
+
+
 def effective_texture_compute_mode(compute_mode: str, use_npu: bool) -> str:
     mode = "+".join(part.strip().lower() for part in (compute_mode or "auto").split("+") if part.strip()) or "auto"
     if use_npu:
@@ -786,6 +806,62 @@ def _upscale_rgb(
     has_ncnn = bool(esr_path and os.path.isfile(esr_path) and _has_realesrgan_model(esr_path, model))
     if not use_ov and mode in ("cpu", "npu", "npu+cpu", "cpu+npu"):
         raise RuntimeError(f"Model {model} is unavailable for compute mode {mode}")
+
+    # Heavy normal-map RRDB models run ~2x faster on AMD dGPU via Vulkan NCNN FP16 than AMD OpenCL FP32;
+    # when NPU is also active, overflow concurrent textures onto NPU/CPU while Vulkan owns the dGPU.
+    if model.startswith("4x-Normal") and has_ncnn and _has_non_intel_openvino_gpu():
+        has_npu = _has_openvino_npu()
+        multi_modes = ("auto", "gpu+npu", "npu+gpu", "gpu+npu+cpu", "cpu+gpu+npu")
+        if mode in ("gpu", "auto-no-npu") or (mode in multi_modes and not has_npu):
+            with _NCNN_LOCK:
+                return _run_ncnn_locked(
+                    rgb_im,
+                    esr_path,
+                    model,
+                    scale=scale,
+                    pad_px=(pad_px if wrap else 0),
+                    tile_size=tile_size,
+                    work_dir=work_dir,
+                    tag=tag,
+                    gpu_id=gpu_id,
+                    e_cores_only=e_cores_only,
+                )
+        if mode in multi_modes and has_npu:
+            if _NCNN_LOCK.acquire(blocking=False):
+                try:
+                    return _run_ncnn_locked(
+                        rgb_im,
+                        esr_path,
+                        model,
+                        scale=scale,
+                        pad_px=(pad_px if wrap else 0),
+                        tile_size=tile_size,
+                        work_dir=work_dir,
+                        tag=tag,
+                        gpu_id=gpu_id,
+                        e_cores_only=e_cores_only,
+                    )
+                finally:
+                    _NCNN_LOCK.release()
+            ov_mode = "npu+cpu" if "cpu" in mode else "npu"
+            with _OV_INFLIGHT_LOCK:
+                _OV_INFLIGHT += 1
+            try:
+                return ov_upscaler.upscale_rgb_openvino(
+                    rgb_im,
+                    model_name=model,
+                    compute_mode=ov_mode,
+                    tile_size=tile_size,
+                    pad=max(pad_px, OV_TILE_PAD),
+                    wrap=wrap,
+                    e_cores_only=e_cores_only,
+                    cancel_event=cancel_event,
+                )
+            except InterruptedError as exc:
+                raise BuildCancelled(str(exc)) from exc
+            finally:
+                with _OV_INFLIGHT_LOCK:
+                    _OV_INFLIGHT -= 1
 
     # Dual-accelerator fan-out: when OpenVINO NPU is already busy with another texture and has no GPU
     # of its own, opportunistically offload a concurrent texture to the dGPU via Vulkan NCNN.

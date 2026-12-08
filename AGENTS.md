@@ -11,7 +11,7 @@ Windows-only Python 3.12 app that builds WoT EU texture/shadow mods. PowerShell 
   - `/api/restart` spawns a replacement. `/api/ui-state` + `DesktopWindowShell` persist the tab and window placement (`%LOCALAPPDATA%\WOT-GIM\gui_state.json`).
 - `unified/setup_assistant.py`: `assess(cfg)` → per-PC checklist (GPU/VRAM via DXGI, OpenVINO, tools, models, WebView2, VC++, game, disk). `run_action(tools|openvino|models)` does sha256-pinned downloads, then `pip --require-hashes -r requirements-openvino.txt`, then `setup_models`. Served at `GET /api/setup` and `POST /api/setup/run`.
 - `unified/verify_unified.py`: dashboard status and the full verification suite. `unified/running_instances.py`: the uninstaller's "app still running" check (exit 3).
-- `unified/gui_static/`: `app.js` (dashboard, Vehicles, Camouflages, Maps, Shadows, Settings, Setup Assistant), `comparison.js` (compare dialog). Read [unified/docs/GUI_DESIGN.md](unified/docs/GUI_DESIGN.md) before editing UI files.
+- `unified/gui_static/`: `app.js` (Dashboard, Vehicles, Maps, Shadows, Settings, Setup Assistant), `comparison.js` (compare dialog). Read [unified/docs/GUI_DESIGN.md](unified/docs/GUI_DESIGN.md) before editing UI files.
 - `textures/scripts/`:
   - `build_mod.py`: tank/camo upscale and `.wotmod` CLI.
   - `map_textures.py`: map albedo and normal textures at separate 2×/4× scales. Decal companions follow the albedo scale.
@@ -27,7 +27,7 @@ Windows-only Python 3.12 app that builds WoT EU texture/shadow mods. PowerShell 
   - HTTP/jobs: `test_unified.py`, `test_web_job_regressions.py`.
   - Desktop: `test_desktop_mode.py`, which mocks pywebview.
   - Fresh-install and Setup Assistant: `test_fresh_install.py`, `test_setup_assistant.py`.
-- Docs: [GUI Design](unified/docs/GUI_DESIGN.md) (6-tab layout, workspace pattern, global Save & live defaults), `textures/docs/ENGINE_NOTES.md` (engine RVAs and streaming rules), `textures/README.md`, `shadows/README.md`, `src_textures/README.md`.
+- Docs: [GUI Design](unified/docs/GUI_DESIGN.md) (5-tab layout, visual tokens, workspace pattern, global Save & live defaults, agent guardrails), `textures/docs/ENGINE_NOTES.md` (engine RVAs and streaming rules), `textures/README.md`, `shadows/README.md`, `src_textures/README.md`.
 
 ## Data vs code
 `DATA_ROOT` is resolved in this order:

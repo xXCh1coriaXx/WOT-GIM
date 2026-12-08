@@ -6,7 +6,7 @@ import threading
 import xml.etree.ElementTree as ET
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import ExitStack
+from contextlib import ExitStack, nullcontext
 from hashlib import sha256
 from io import BytesIO
 from pathlib import Path
@@ -60,6 +60,23 @@ _MANIFEST_PREFIXES = (MAP_MANIFEST_PREFIX, _LEGACY_KARELIA_MANIFEST_PREFIX)
 
 def _resolve_map_model(model: str) -> str:
     return model if model and _has_ai_model(DEFAULT_REALESRGAN, model) else MODEL
+
+
+_CACHE_LOCKS_GUARD = threading.Lock()
+_CACHE_LOCKS: dict[str, threading.Lock] = {}
+
+
+def _cache_lock_for(path: Optional[Path]):
+    """Return a per-cache-file lock so concurrent map builds share one AI upscale."""
+    if path is None:
+        return nullcontext()
+    key = os.path.normcase(os.path.abspath(str(path)))
+    with _CACHE_LOCKS_GUARD:
+        lock = _CACHE_LOCKS.get(key)
+        if lock is None:
+            lock = threading.Lock()
+            _CACHE_LOCKS[key] = lock
+        return lock
 
 
 def index_map_cache_files(cache_dir: Optional[str] = None) -> dict[str, list[str]]:
@@ -154,52 +171,60 @@ def upscaled_top(
     eff_scale = eff_scale_override if eff_scale_override is not None else map_upscale_factor(entry, info["width"], info["height"], scale)
     size = (info["width"] * eff_scale, info["height"] * eff_scale)
     extra_mips = eff_scale.bit_length() - 1
-    rgba = _extract_pkg_dds_as_rgba(
-        packages, package, [entry], game_dir, DEFAULT_TEXCONV, work, tag,
-        e_cores_only=e_cores_only, pkg_lock=pkg_lock,
-    )
+    fourcc = info["fourcc"]
     resolved_model = _resolve_map_model(model)
     target = None
+    rgba = None
     active_cache = DEFAULT_MAP_CACHE_DIR if cache_dir is None else cache_dir
     src_hash = sha256(source).hexdigest()[:12]
     stem = Path(entry).stem
     cache_path = Path(active_cache) / f"{stem}_{src_hash}_{resolved_model}_{size[0]}x{size[1]}.png" if active_cache else None
-    if cache_path is not None:
-        candidates = [cache_path]
-        if eff_scale == 2:
-            w4, h4 = info["width"] * 4, info["height"] * 4
-            if max(w4, h4) <= 4096:
-                candidates.append(Path(active_cache) / f"{stem}_{src_hash}_{resolved_model}_{w4}x{h4}.png")
-        for cand in candidates:
-            if not cand.is_file():
-                continue
-            try:
-                with Image.open(cand) as cached_im:
-                    rgb_cached = cached_im.convert("RGB")
-                target = rgb_cached if rgb_cached.size == size else rgb_cached.resize(size, Image.Resampling.LANCZOS)
-                print(f"[CACHE HIT] {cand.name}", flush=True)
-                break
-            except Exception:
-                target = None
-    if target is None:
-        try:
-            rgb = _upscale_rgb(
-                rgba.convert("RGB"), DEFAULT_REALESRGAN, resolved_model,
-                compute_mode=compute_mode, wrap=wrap, e_cores_only=e_cores_only,
-                cancel_event=cancel_event,
-            )
-        except InterruptedError as exc:
-            raise BuildCancelled(str(exc)) from exc
-        target = rgb if rgb.size == size else rgb.resize(size, Image.Resampling.LANCZOS)
+    with _cache_lock_for(cache_path):
         if cache_path is not None:
-            cache_path.parent.mkdir(parents=True, exist_ok=True)
-            tmp_cache = cache_path.with_name(f"{cache_path.stem}.{threading.get_ident()}.tmp.png")
-            target.save(tmp_cache, format="PNG", compress_level=1)
-            os.replace(tmp_cache, cache_path)
-    alpha = rgba.getchannel("A").resize(size, Image.Resampling.LANCZOS)
-    target.putalpha(alpha)
-    fourcc = info["fourcc"]
-    total_mips = max_total_mips if max_total_mips is not None else (info["mips"] + extra_mips)
+            candidates = [cache_path]
+            if eff_scale == 2:
+                w4, h4 = info["width"] * 4, info["height"] * 4
+                if max(w4, h4) <= 4096:
+                    candidates.append(Path(active_cache) / f"{stem}_{src_hash}_{resolved_model}_{w4}x{h4}.png")
+            for cand in candidates:
+                if not cand.is_file():
+                    continue
+                try:
+                    with Image.open(cand) as cached_im:
+                        rgb_cached = cached_im.convert("RGB")
+                    target = rgb_cached if rgb_cached.size == size else rgb_cached.resize(size, Image.Resampling.LANCZOS)
+                    print(f"[CACHE HIT] {cand.name}", flush=True)
+                    break
+                except Exception:
+                    target = None
+        if target is None:
+            rgba = _extract_pkg_dds_as_rgba(
+                packages, package, [entry], game_dir, DEFAULT_TEXCONV, work, tag,
+                e_cores_only=e_cores_only, pkg_lock=pkg_lock,
+            )
+            try:
+                rgb = _upscale_rgb(
+                    rgba.convert("RGB"), DEFAULT_REALESRGAN, resolved_model,
+                    compute_mode=compute_mode, wrap=wrap, e_cores_only=e_cores_only,
+                    cancel_event=cancel_event,
+                )
+            except InterruptedError as exc:
+                raise BuildCancelled(str(exc)) from exc
+            target = rgb if rgb.size == size else rgb.resize(size, Image.Resampling.LANCZOS)
+            if cache_path is not None:
+                cache_path.parent.mkdir(parents=True, exist_ok=True)
+                tmp_cache = cache_path.with_name(f"{cache_path.stem}.{threading.get_ident()}.tmp.png")
+                target.save(tmp_cache, format="PNG", compress_level=1)
+                os.replace(tmp_cache, cache_path)
+    alpha = None
+    if fourcc == "DXT5":
+        if rgba is None:
+            rgba = _extract_pkg_dds_as_rgba(
+                packages, package, [entry], game_dir, DEFAULT_TEXCONV, work, tag,
+                e_cores_only=e_cores_only, pkg_lock=pkg_lock,
+            )
+        alpha = rgba.getchannel("A").resize(size, Image.Resampling.LANCZOS)
+        target.putalpha(alpha)
     if mark_badges:
         # Badge only the added higher-resolution levels; stock mips stay byte-identical, so
         # a visible badge means upscaled detail is loaded and no badge means vanilla resolution.
@@ -207,9 +232,13 @@ def upscaled_top(
         mips = [build_dds_header(*size, encode_mips, fourcc)]
         for level in range(encode_mips):
             dimensions = tuple(max(1, edge >> level) for edge in size)
-            mip = _resize_rgba_unpremultiplied(target, dimensions)
-            marked = stamp_mip_badges(mip, Path(entry).stem, level)
-            marked.putalpha(mip.getchannel("A"))
+            if target.mode == "RGBA":
+                mip = _resize_rgba_unpremultiplied(target, dimensions)
+                marked = stamp_mip_badges(mip, Path(entry).stem, level)
+                marked.putalpha(mip.getchannel("A"))
+            else:
+                mip = target if target.size == dimensions else target.resize(dimensions, Image.Resampling.LANCZOS)
+                marked = stamp_mip_badges(mip, Path(entry).stem, level)
             mips.append(_texconv_encode(
                 marked, fourcc, "1", DEFAULT_TEXCONV, work, f"{tag}_mip{level}",
                 wrap=wrap, e_cores_only=e_cores_only,
@@ -225,13 +254,16 @@ def upscaled_top(
     expected = (*size, encode_mips, fourcc)
     if (result["width"], result["height"], result["mips"], result["fourcc"]) != expected:
         raise ValueError(f"Unexpected encoded top mip for {entry}: {result}")
-    with Image.open(BytesIO(encoded)) as dds:
-        actual_alpha = dds.convert("RGBA").getchannel("A")
-        alpha_error = np.abs(np.asarray(actual_alpha, dtype=np.int16) - np.asarray(alpha, dtype=np.int16))
-    if alpha_error.mean() > 8 or (alpha.getextrema() == (255, 255) and alpha_error.max() != 0):
-        raise ValueError(f"Unexpected encoded alpha error for {entry}: MAE {alpha_error.mean():.2f}")
-    print(f"{entry}: {info['width']}x{info['height']} -> {size[0]}x{size[1]} {info['fourcc']}; "
-          f"top alpha MAE {alpha_error.mean():.2f}", flush=True)
+    if alpha is not None:
+        with Image.open(BytesIO(encoded)) as dds:
+            actual_alpha = dds.convert("RGBA").getchannel("A")
+            alpha_error = np.abs(np.asarray(actual_alpha, dtype=np.int16) - np.asarray(alpha, dtype=np.int16))
+        if alpha_error.mean() > 8 or (alpha.getextrema() == (255, 255) and alpha_error.max() != 0):
+            raise ValueError(f"Unexpected encoded alpha error for {entry}: MAE {alpha_error.mean():.2f}")
+        print(f"{entry}: {info['width']}x{info['height']} -> {size[0]}x{size[1]} {fourcc}; "
+              f"top alpha MAE {alpha_error.mean():.2f}", flush=True)
+    else:
+        print(f"{entry}: {info['width']}x{info['height']} -> {size[0]}x{size[1]} {fourcc}", flush=True)
     return source, info, encoded, result
 
 
@@ -298,35 +330,47 @@ def upscaled_companion(
     extra_mips = eff_scale.bit_length() - 1
     model = _normal_map_model() if kind == "nm" else "lanczos"
     active_cache = DEFAULT_MAP_CACHE_DIR if cache_dir is None else cache_dir
-    cache_path = (Path(active_cache) / f"{Path(entry).stem}_{sha256(source).hexdigest()[:12]}_{model}_{size[0]}x{size[1]}.png"
-                  if active_cache else None)
+    src_hash = sha256(source).hexdigest()[:12]
+    stem = Path(entry).stem
+    cache_path = Path(active_cache) / f"{stem}_{src_hash}_{model}_{size[0]}x{size[1]}.png" if active_cache else None
     target = None
-    if cache_path is not None and cache_path.is_file():
-        try:
-            with Image.open(cache_path) as cached:
-                target = cached.convert("RGBA")
-            if target.size != size:
-                target = None
-            else:
-                print(f"[CACHE HIT] {cache_path.name}", flush=True)
-        except Exception:
-            target = None
-    if target is None:
-        rgba = _extract_pkg_dds_as_rgba(
-            packages, package, [entry], game_dir, DEFAULT_TEXCONV, work, tag,
-            e_cores_only=e_cores_only, pkg_lock=pkg_lock,
-        )
-        if model == "lanczos":
-            target = _resize_rgba_unpremultiplied(rgba, size)
-        else:
-            target = _upscale_dxt5nm(rgba, size, model, work, tag, compute_mode, e_cores_only, cancel_event)
-        if kind == "nm":
-            target = _normalize_dxt5nm(target)
+    with _cache_lock_for(cache_path):
         if cache_path is not None:
-            cache_path.parent.mkdir(parents=True, exist_ok=True)
-            tmp_cache = cache_path.with_name(f"{cache_path.stem}.{threading.get_ident()}.tmp.png")
-            target.save(tmp_cache, format="PNG", compress_level=1)
-            os.replace(tmp_cache, cache_path)
+            candidates = [cache_path]
+            if eff_scale == 2:
+                w4, h4 = info["width"] * 4, info["height"] * 4
+                if max(w4, h4) <= 4096:
+                    candidates.append(Path(active_cache) / f"{stem}_{src_hash}_{model}_{w4}x{h4}.png")
+            for cand in candidates:
+                if not cand.is_file():
+                    continue
+                try:
+                    with Image.open(cand) as cached:
+                        target = cached.convert("RGBA")
+                    if target.size != size:
+                        target = _resize_rgba_unpremultiplied(target, size)
+                        if kind == "nm":
+                            target = _normalize_dxt5nm(target)
+                    print(f"[CACHE HIT] {cand.name}", flush=True)
+                    break
+                except Exception:
+                    target = None
+        if target is None:
+            rgba = _extract_pkg_dds_as_rgba(
+                packages, package, [entry], game_dir, DEFAULT_TEXCONV, work, tag,
+                e_cores_only=e_cores_only, pkg_lock=pkg_lock,
+            )
+            if model == "lanczos":
+                target = _resize_rgba_unpremultiplied(rgba, size)
+            else:
+                target = _upscale_dxt5nm(rgba, size, model, work, tag, compute_mode, e_cores_only, cancel_event)
+            if kind == "nm":
+                target = _normalize_dxt5nm(target)
+            if cache_path is not None:
+                cache_path.parent.mkdir(parents=True, exist_ok=True)
+                tmp_cache = cache_path.with_name(f"{cache_path.stem}.{threading.get_ident()}.tmp.png")
+                target.save(tmp_cache, format="PNG", compress_level=1)
+                os.replace(tmp_cache, cache_path)
     fourcc = info["fourcc"]
     encoded = _texconv_encode(
         target, fourcc, str(extra_mips), DEFAULT_TEXCONV, work, tag,
@@ -597,8 +641,24 @@ def build_map_selection(
         with ExitStack() as stack:
             archives: dict[str, ZipFile] = {}
             pkg_lock = threading.Lock()
+            prev_lock = threading.Lock()
             progress_lock = threading.Lock()
             completed = 0
+
+            prev_archive = None
+            prev_sources: dict[str, dict] = {}
+            if output.is_file():
+                try:
+                    cand_prev = stack.enter_context(ZipFile(output, "r"))
+                    cand_manifest = _map_manifest(cand_prev)
+                    if (cand_manifest.get("rules") == MAP_RULES_VERSION
+                            and (cand_manifest.get("marked") is True) == bool(mark_badges)
+                            and cand_manifest.get("map_id") in (None, map_id)):
+                        prev_archive = cand_prev
+                        prev_sources = cand_manifest["sources"]
+                except (OSError, ValueError, KeyError, BadZipFile):
+                    prev_archive = None
+                    prev_sources = {}
 
             def get_archive(pkg_path: str) -> ZipFile:
                 archive = archives.get(pkg_path)
@@ -606,6 +666,72 @@ def build_map_selection(
                     archive = stack.enter_context(ZipFile(pkg_path))
                     archives[pkg_path] = archive
                 return archive
+
+            def _try_reuse_previous(asset: dict, eff_scale: int, extra_mips: int) -> Optional[tuple[dict, list]]:
+                entry = asset["entry"]
+                saved_hashes = prev_sources.get(entry)
+                if prev_archive is None or not isinstance(saved_hashes, dict):
+                    return None
+                try:
+                    with pkg_lock:
+                        high_bytes = get_archive(asset["package"]).read(entry)
+                        low_bytes = b""
+                        if asset["split"]:
+                            assert asset["low"] is not None
+                            low_bytes = get_archive(asset["low"]["package"]).read(asset["low"]["entry"])
+                        comp_pairs = [
+                            (comp["entry"], get_archive(comp["package"]).read(comp["entry"]))
+                            for comp in (asset.get("companions") or ())
+                        ]
+                except (OSError, KeyError, BadZipFile):
+                    return None
+
+                cur_hashes = {entry: sha256(high_bytes).hexdigest()}
+                if asset["split"]:
+                    cur_hashes[asset["low"]["entry"]] = sha256(low_bytes).hexdigest()
+                for comp_entry, comp_bytes in comp_pairs:
+                    cur_hashes[comp_entry] = sha256(comp_bytes).hexdigest()
+                if cur_hashes != saved_hashes:
+                    return None
+
+                try:
+                    high_info = checked_dds(high_bytes)
+                    exp_w = high_info["width"] * eff_scale
+                    exp_h = high_info["height"] * eff_scale
+                    fmt = high_info["fourcc"]
+                    reused: list[tuple[str, bytes]] = []
+                    with prev_lock:
+                        if asset["split"]:
+                            low_info = checked_dds(low_bytes)
+                            high_built = prev_archive.read(f"res/{entry}")
+                            low_built = prev_archive.read(f"res/{asset['low']['entry']}")
+                            hb_info = checked_dds(high_built)
+                            lb_info = checked_dds(low_built)
+                            exp_tail = high_bytes[128:] + low_bytes[128:]
+                            if ((hb_info["width"], hb_info["height"], hb_info["mips"], hb_info["fourcc"]) != (exp_w, exp_h, 1, fmt)
+                                    or (lb_info["width"], lb_info["height"], lb_info["mips"], lb_info["fourcc"]) != (exp_w // 2, exp_h // 2, low_info["mips"] + extra_mips, fmt)
+                                    or not low_built[128:].endswith(exp_tail)):
+                                return None
+                            reused.append((f"res/{entry}", high_built))
+                            reused.append((f"res/{asset['low']['entry']}", low_built))
+                        else:
+                            built = prev_archive.read(f"res/{entry}")
+                            b_info = checked_dds(built)
+                            if ((b_info["width"], b_info["height"], b_info["mips"], b_info["fourcc"]) != (exp_w, exp_h, high_info["mips"] + extra_mips, fmt)
+                                    or not built[128:].endswith(high_bytes[128:])):
+                                return None
+                            reused.append((f"res/{entry}", built))
+                        for comp_entry, comp_bytes in comp_pairs:
+                            comp_info = checked_dds(comp_bytes)
+                            c_built = prev_archive.read(f"res/{comp_entry}")
+                            cb_info = checked_dds(c_built)
+                            if ((cb_info["width"], cb_info["height"], cb_info["mips"], cb_info["fourcc"]) != (exp_w, exp_h, comp_info["mips"] + extra_mips, comp_info["fourcc"])
+                                    or not c_built[128:].endswith(comp_bytes[128:])):
+                                return None
+                            reused.append((f"res/{comp_entry}", c_built))
+                    return cur_hashes, reused
+                except (OSError, ValueError, KeyError, BadZipFile):
+                    return None
 
             def _process_asset(index: int, asset: dict):
                 nonlocal completed
@@ -617,6 +743,17 @@ def build_map_selection(
                 for a in asset.get("atlases") or ():
                     eff_scale = min(eff_scale, atlas_factors[a["entry"]])
                 extra_mips = eff_scale.bit_length() - 1
+                reused = _try_reuse_previous(asset, eff_scale, extra_mips)
+                if reused is not None:
+                    source_hashes, output_items = reused
+                    width, height = asset["width"] * eff_scale, asset["height"] * eff_scale
+                    print(f"[REUSE] {entry}", flush=True)
+                    if progress_cb:
+                        with progress_lock:
+                            completed += 1
+                            progress_cb({"phase": map_spec["key"], "current": completed, "total": len(assets),
+                                         "message": f"{Path(entry).stem} ({width}×{height})"})
+                    return entry, source_hashes, output_items
                 source_hashes = {}
                 with pkg_lock:
                     get_archive(package)

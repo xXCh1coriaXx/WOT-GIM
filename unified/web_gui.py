@@ -39,6 +39,7 @@ except ImportError:
     except ImportError:
         _BROTLI_MOD = None
 
+import numpy as np
 from PIL import Image
 
 REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
@@ -866,21 +867,53 @@ def _built_texture_archive(tank: Dict[str, Any]) -> Optional[Path]:
     return _local_file(DEFAULT_OUT_DIR, tank.get("wotmod") or f"{key}_4k.wotmod", ".wotmod")
 
 
-def _encode_texture_png(image: Image.Image, thumbnail: bool = False) -> bytes:
+_NORMAL_PREVIEW_SUFFIXES = (
+    "_anm_hd.dds", "_anm.dds",
+    "_nm_hd.dds", "_nm.dds",
+    "_banm_hd.dds", "_banm.dds",
+    "_bnm_hd.dds", "_bnm.dds",
+)
+
+
+def _is_normal_preview_entry(entry: str) -> bool:
+    return entry.lower().endswith(_NORMAL_PREVIEW_SUFFIXES)
+
+
+def _reconstruct_dxt5nm_preview(image: Image.Image) -> Image.Image:
+    """Reconstruct a standard tangent-space RGB normal preview from WoT DXT5nm (X=Alpha, Y=Green)."""
+    arr = np.asarray(image.convert("RGBA"), dtype=np.float32)
+    nx = (arr[:, :, 3] / 255.0) * 2.0 - 1.0
+    ny = (arr[:, :, 1] / 255.0) * 2.0 - 1.0
+    nz = np.sqrt(np.clip(1.0 - nx * nx - ny * ny, 0.0, 1.0))
+    rgb = np.stack(
+        [
+            np.clip((nx * 0.5 + 0.5) * 255.0 + 0.5, 0.0, 255.0),
+            np.clip((ny * 0.5 + 0.5) * 255.0 + 0.5, 0.0, 255.0),
+            np.clip((nz * 0.5 + 0.5) * 255.0 + 0.5, 0.0, 255.0),
+        ],
+        axis=2,
+    ).astype(np.uint8)
+    return Image.fromarray(rgb, mode="RGB")
+
+
+def _encode_texture_png(image: Image.Image, thumbnail: bool = False, normal_map: bool = False) -> bytes:
     if image.width * image.height > 64 * 1024 * 1024:
         raise ValueError("Texture is too large to preview")
     buf = io.BytesIO()
     image.thumbnail((112, 112) if thumbnail else (2048, 2048), Image.Resampling.LANCZOS)
-    preview = image if image.mode == "RGB" else image.convert("RGB")
+    if normal_map:
+        preview = _reconstruct_dxt5nm_preview(image)
+    else:
+        preview = image if image.mode == "RGB" else image.convert("RGB")
     preview.save(buf, format="PNG", compress_level=1)
     return buf.getvalue()
 
 
 @functools.lru_cache(maxsize=256)
-def _cached_thumbnail_png(archive: str, entry: str, mtime_ns: int) -> bytes:
+def _cached_thumbnail_png(archive: str, entry: str, mtime_ns: int, normal_map: bool = False) -> bytes:
     del mtime_ns
     with zipfile.ZipFile(archive) as zf, zf.open(entry) as dds, Image.open(dds) as image:
-        return _encode_texture_png(image, thumbnail=True)
+        return _encode_texture_png(image, thumbnail=True, normal_map=normal_map)
 
 
 @functools.lru_cache(maxsize=256)
@@ -1712,9 +1745,10 @@ def make_handler(config_path: str, job_mgr: JobManager):
 
                 try:
                     thumb = qs.get("thumb") == ["1"]
+                    is_normal = _is_normal_preview_entry(entry)
                     if thumb:
                         mtime_ns = os.stat(archive).st_mtime_ns
-                        data = _cached_thumbnail_png(str(archive), entry, mtime_ns)
+                        data = _cached_thumbnail_png(str(archive), entry, mtime_ns, normal_map=is_normal)
                         self._send_bytes(200, "image/png", data, cache_control="private, max-age=300")
                     else:
                         if not full_preview_slots.acquire(timeout=2):
@@ -1722,7 +1756,7 @@ def make_handler(config_path: str, job_mgr: JobManager):
                             return
                         try:
                             with zipfile.ZipFile(archive) as zf, zf.open(entry) as dds, Image.open(dds) as image:
-                                data = _encode_texture_png(image)
+                                data = _encode_texture_png(image, normal_map=is_normal)
                         finally:
                             full_preview_slots.release()
                         self._send_bytes(200, "image/png", data, cache_control="private, max-age=300")

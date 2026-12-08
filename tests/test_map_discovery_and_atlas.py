@@ -5,6 +5,7 @@ import struct
 import sys
 import tempfile
 import threading
+import time
 import unittest
 import urllib.request
 import zipfile
@@ -18,6 +19,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "textures" / "scripts"))
 sys.path.insert(0, str(ROOT / "unified"))
 
+import build_mod  # noqa: E402
 import map_textures  # noqa: E402
 import unified_core as core  # noqa: E402
 import web_gui  # noqa: E402
@@ -564,6 +566,159 @@ class TestMapDiscoveryAndAtlas(unittest.TestCase):
                     res = core.restore_stock(str(game), {"maps": []}, str(out))
                 self.assertIn(core.MAPS_ALBEDO_WOTMOD, res["removed_mods"])
                 self.assertFalse(part1.exists())
+
+    def test_hybrid_amd_vulkan_and_npu_routing_for_normals(self):
+        im = Image.new("RGB", (32, 32), (10, 20, 30))
+        vk_out = Image.new("RGB", (128, 128), (11, 22, 33))
+        ov_out = Image.new("RGB", (128, 128), (44, 55, 66))
+        with (
+            mock.patch.object(build_mod, "_should_use_openvino", return_value=True),
+            mock.patch.object(build_mod, "_has_realesrgan_model", return_value=True),
+            mock.patch.object(build_mod, "_has_non_intel_openvino_gpu", return_value=True),
+            mock.patch.object(build_mod, "_has_openvino_npu", return_value=True),
+            mock.patch.object(build_mod, "_run_ncnn_locked", return_value=vk_out) as ncnn_mock,
+            mock.patch.object(build_mod.ov_upscaler, "upscale_rgb_openvino", return_value=ov_out) as ov_mock,
+        ):
+            out1 = build_mod._upscale_rgb(im, __file__, "4x-Normal-RG0-DXT5nm", compute_mode="gpu+npu")
+            self.assertIs(out1, vk_out)
+            ncnn_mock.assert_called_once()
+            ov_mock.assert_not_called()
+
+            # When Vulkan lock is busy, concurrent normal overflows to NPU-only (never OpenCL GPU)
+            build_mod._NCNN_LOCK.acquire()
+            try:
+                out2 = build_mod._upscale_rgb(im, __file__, "4x-Normal-RG0-DXT5nm", compute_mode="gpu+npu")
+            finally:
+                build_mod._NCNN_LOCK.release()
+            self.assertIs(out2, ov_out)
+            self.assertEqual(ov_mock.call_args.kwargs["compute_mode"], "npu")
+
+            # Lightweight albedo model continues using OpenVINO gpu+npu directly
+            ncnn_mock.reset_mock()
+            ov_mock.reset_mock()
+            out3 = build_mod._upscale_rgb(im, __file__, "4x-PBRify_UpscalerSPANV4", compute_mode="gpu+npu")
+            self.assertIs(out3, ov_out)
+            ncnn_mock.assert_not_called()
+            self.assertEqual(ov_mock.call_args.kwargs["compute_mode"], "gpu+npu")
+
+    def test_upscaled_top_single_flight_deduplication_and_dxt1_cache_skip(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            pkg_path = root / "test.pkg"
+            entry = "content/Buildings/Wall_AM.dds"
+            with zipfile.ZipFile(pkg_path, "w", compression=zipfile.ZIP_STORED) as zf:
+                zf.writestr(entry, _dds_bytes(8, 8, 4, "DXT1"))
+
+            cache_dir = root / "cache"
+            work_a = root / "work_a"
+            work_b = root / "work_b"
+            work_a.mkdir()
+            work_b.mkdir()
+            upscale_calls = 0
+            calls_lock = threading.Lock()
+
+            def _slow_upscale(rgb_im, *_a, **_kw):
+                nonlocal upscale_calls
+                with calls_lock:
+                    upscale_calls += 1
+                time.sleep(0.05)
+                return Image.new("RGB", (rgb_im.width * 4, rgb_im.height * 4), (90, 120, 150))
+
+            def _fake_texconv(im, fourcc, mips_arg, *_a, include_header=False, **_kw):
+                data = _dds_bytes(im.width, im.height, int(mips_arg), fourcc)
+                return data if include_header else data[128:]
+
+            with (
+                mock.patch.object(map_textures, "_extract_pkg_dds_as_rgba",
+                                  return_value=Image.new("RGBA", (8, 8), (10, 20, 30, 255))) as ext_mock,
+                mock.patch.object(map_textures, "_upscale_rgb", side_effect=_slow_upscale),
+                mock.patch.object(map_textures, "_texconv_encode", side_effect=_fake_texconv),
+            ):
+                results = []
+                with zipfile.ZipFile(pkg_path) as zf1, zipfile.ZipFile(pkg_path) as zf2:
+                    t1 = threading.Thread(target=lambda: results.append(
+                        map_textures.upscaled_top({"p": zf1}, "p", entry, tmp, str(work_a), "t1", False, scale=2, cache_dir=str(cache_dir))
+                    ))
+                    t2 = threading.Thread(target=lambda: results.append(
+                        map_textures.upscaled_top({"p": zf2}, "p", entry, tmp, str(work_b), "t2", False, scale=2, cache_dir=str(cache_dir))
+                    ))
+                    t1.start()
+                    t2.start()
+                    t1.join(timeout=5)
+                    t2.join(timeout=5)
+                self.assertEqual(len(results), 2)
+                self.assertEqual(upscale_calls, 1)
+                self.assertEqual(ext_mock.call_count, 1)
+
+            # Subsequent DXT1 cache hit must not decode vanilla DDS at all
+            with (
+                mock.patch.object(map_textures, "_extract_pkg_dds_as_rgba",
+                                  side_effect=AssertionError("DXT1 cache hit should skip vanilla decode")),
+                mock.patch.object(map_textures, "_texconv_encode", side_effect=_fake_texconv),
+            ):
+                with zipfile.ZipFile(pkg_path) as zf:
+                    _src, _info, enc, res = map_textures.upscaled_top(
+                        {"p": zf}, "p", entry, tmp, str(work_a), "t3", False, scale=2, cache_dir=str(cache_dir)
+                    )
+                self.assertEqual((res["width"], res["height"]), (16, 16))
+                self.assertGreater(len(enc), 128)
+
+    def test_build_map_selection_reuses_unchanged_dds_from_previous_archive(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            game = root / "game"
+            pkgs = game / "res" / "packages"
+            pkgs.mkdir(parents=True)
+            t1 = "content/Buildings/A_AM.dds"
+            t2 = "content/Buildings/B_AM.dds"
+            with zipfile.ZipFile(pkgs / "02_malinovka.pkg", "w", compression=zipfile.ZIP_STORED) as zf:
+                zf.writestr("spaces/02_malinovka/space.bin", _make_bwst([t1, t2]))
+                zf.writestr(t1, _dds_bytes(8, 8, 4, "DXT1"))
+                zf.writestr(t2, _dds_bytes(8, 8, 4, "DXT1"))
+
+            wot_discovery.scan_map_albedo(str(game), "02_malinovka", force=True)
+            catalog = wot_discovery.scan_map_albedo(str(game), "02_malinovka")
+            map_spec = wot_discovery.make_map_spec("02_malinovka")
+            out_path = root / "out" / map_spec["wotmod"]
+
+            built_entries = []
+
+            def _fake_upscaled_top(archives, pkg, entry, *_a, **_kw):
+                built_entries.append(entry)
+                src = archives[pkg].read(entry)
+                info = map_textures.checked_dds(src)
+                enc = _dds_bytes(16, 16, 1, "DXT1")
+                return src, info, enc, map_textures.checked_dds(enc)
+
+            with mock.patch.object(map_textures, "upscaled_top", side_effect=_fake_upscaled_top):
+                map_textures.build_map_selection(
+                    str(game), map_spec, [catalog[t1]], 2, None, None, output_path=out_path,
+                )
+                self.assertEqual(built_entries, [t1])
+                built_entries.clear()
+
+                # Add t2 and rebuild: t1 must be reused from out_path without calling upscaled_top!
+                map_textures.build_map_selection(
+                    str(game), map_spec, [catalog[t1], catalog[t2]], 2, None, None, output_path=out_path,
+                )
+                self.assertEqual(built_entries, [t2])
+
+            ok, detail = map_textures.validate_map_build(str(game), map_spec, out_path, verify_members=True)
+            self.assertTrue(ok, detail)
+
+    def test_reconstruct_dxt5nm_preview_handles_standard_and_birch_blue_channels(self):
+        self.assertTrue(web_gui._is_normal_preview_entry("content/Buildings/Wall_ANM_hd.dds"))
+        self.assertTrue(web_gui._is_normal_preview_entry("res/vegetation/Birch_Bold_Bark_NM_hd.dds"))
+        self.assertFalse(web_gui._is_normal_preview_entry("content/Buildings/Wall_AM_hd.dds"))
+
+        for blue_val in (0, 255):
+            im = Image.new("RGBA", (8, 8), (0, 128, blue_val, 128))
+            out = web_gui._reconstruct_dxt5nm_preview(im)
+            self.assertEqual(out.mode, "RGB")
+            r, g, b = out.getpixel((4, 4))
+            self.assertAlmostEqual(r, 128, delta=2)
+            self.assertAlmostEqual(g, 128, delta=2)
+            self.assertGreaterEqual(b, 250)
 
 
 if __name__ == "__main__":
