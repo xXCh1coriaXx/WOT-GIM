@@ -26,12 +26,12 @@ Streaming, eviction and distance LOD stay active. This only bypasses the thumbna
   - Both use `flatteningFactor 4` and no `minScale`, so distant tanks fall to MIP1–3 and only nearby tanks stream MIP0.
   - Set `engine_config renderer/streaming/{MAX,HIGH,MEDIUM,LOW,MIN} = 1` so lower presets don't divide the budget.
 - **PackedSection binary XML.** Magic `b'EN\xa1b'`, version 0. Sorted, null-terminated string table with an extra `\0`. Types: 0 section, 1 string, 2 int (0, 1, 2 or 4 bytes LE), 3 float32, 4 bool, 5 blob. Write `"OFF"` as a STRING; vanilla stores `AUTO` as a 3-byte base64 BLOB. Codec: `wot_common.encode_packed_xml` / `decode_packed_xml`.
-- **`.wotmod` must be `ZIP_STORED` and `< 2 GiB` (no ZIP64)**, because the VFS memory-maps entries and does not support ZIP64 central directory/offset extensions (entries past 2 GiB wrap to offset `0` and crash `AtlasTexture`). Writer: `wot_common.write_wotmod_stored`; deployed map packages stay under `1.8 GB` (`allowZip64=False`) and automatically shard into `maps_albedo.wotmod`, `maps_albedo-part2.wotmod`, etc.
+- **`.wotmod` must be `ZIP_STORED` and `< 2 GiB` (no ZIP64)**, because the VFS memory-maps entries and does not support ZIP64 central directory/offset extensions (entries past 2 GiB wrap to offset `0` and crash `AtlasTexture`). Writer: `wot_common.write_wotmod_stored`; deployed map packages stay under `1.8 GB` (`allowZip64=False`) and automatically shard into `wotgim_maps.wotmod`, `wotgim_maps-part2.wotmod`, etc.
 - **`texture_detail_levels.xml`:**
   - Vanilla `misc.pkg` has no `vehicles/italy` directory node, so rules under it are dropped unless the node is created.
   - Rules on a vehicle dir also apply to its `_skin/` and `_skins/` 3D styles.
   - Keep `allowSplit=False` exclusions for `_HangarShadowMap.dds`, `_ID.dds` and `_T2DA.dds`.
-- **Load order:** `zzz_tank_4k_streaming.wotmod` must sort after `zz_eu_visual_optimizations.wotmod`. It merges the `texture_detail_levels.xml` already present (from installed mods or `misc.pkg`) instead of replacing it.
+- **Load order:** `zzz_wotgim_core.wotmod` (and standalone `zzz_wotgim_streaming.wotmod`) must sort after `zz_eu_visual_optimizations.wotmod`. It merges the `texture_detail_levels.xml` already present (from installed mods or `misc.pkg`) instead of replacing it.
 - **Terrain atlas layers must keep their size.** A resized layer renders blue ground.
 
 ## 3. Verifying MIP0 in game

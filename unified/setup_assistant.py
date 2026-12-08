@@ -252,18 +252,19 @@ def assess(cfg: Dict[str, Any]) -> Dict[str, Any]:
         note += f" (your setting: {current})"
     items.append(_item("vram", "Texture streaming", "info", note + "."))
 
+    cache_dir = app_paths.resolve_storage_paths(cfg)["cache_dir"]
     try:
-        os.makedirs(app_paths.DATA_ROOT, exist_ok=True)
-        free = shutil.disk_usage(app_paths.DATA_ROOT).free
+        os.makedirs(cache_dir, exist_ok=True)
+        free = shutil.disk_usage(cache_dir).free
     except OSError:
         free = None
     if free is None:
-        items.append(_item("disk", "Disk space", "warning", f"Could not read free space for {app_paths.DATA_ROOT}."))
+        items.append(_item("disk", "Disk space", "warning", f"Could not read free space for {cache_dir}."))
     elif free < MIN_FREE_BYTES:
         items.append(_item("disk", "Disk space", "warning",
-                           f"Only {_gib(free)} free at {app_paths.DATA_ROOT}; the texture cache can grow to 10+ GB."))
+                           f"Only {_gib(free)} free at {cache_dir}; the texture cache can grow to 10+ GB."))
     else:
-        items.append(_item("disk", "Disk space", "ok", f"{_gib(free)} free at {app_paths.DATA_ROOT}."))
+        items.append(_item("disk", "Disk space", "ok", f"{_gib(free)} free at {cache_dir}."))
 
     pending = [i["id"] for i in items if i["state"] == "action" and i.get("action") in ACTIONS and not i.get("blocked")]
     return {"items": items, "pending": pending, "data_dir": app_paths.DATA_ROOT,

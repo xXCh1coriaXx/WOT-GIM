@@ -17,13 +17,25 @@ from xml.sax.saxutils import escape as _xml_escape
 # 1. Canonical Mod Names and Multi-Tank Specifications
 # ==============================================================================
 
-STREAMING_WOTMOD = "zzz_tank_4k_streaming.wotmod"
-CAMOS_WOTMOD = "camos_4k.wotmod"
+STREAMING_WOTMOD = "zzz_wotgim_streaming.wotmod"
+CAMOS_WOTMOD = "wotgim_camos.wotmod"
 LEGACY_WOTMODS = (
     "cruiser_iv_8k_textures.wotmod",
     "z_cruiser_iv_8k_streaming.wotmod",
     "z_tank_4k_streaming.wotmod",
+    "zzz_tank_4k_streaming.wotmod",
+    "camos_4k.wotmod",
 )
+
+
+def tank_wotmod_name(key: str) -> str:
+    return f"wotgim_tank_{key}.wotmod"
+
+
+def normalize_tank_wotmod(key: str, raw: Optional[str]) -> str:
+    if not raw or str(raw).lower() == f"{key}_4k.wotmod".lower():
+        return tank_wotmod_name(key)
+    return str(raw)
 
 VRAM_PROFILES: Dict[str, Dict[str, int]] = {
     "enthusiast": {
@@ -94,7 +106,7 @@ CAMO_SPECS: List[Tuple[str, str, int, int, int, int, str, str]] = [
 
 TANK_SPECS: Dict[str, Dict[str, Any]] = {
     "cruiser_iv": {
-        "wotmod": "cruiser_iv_4k.wotmod",
+        "wotmod": "wotgim_tank_cruiser_iv.wotmod",
         "nation": "british",
         "vehicle_dir": "GB59_Cruiser_Mk_IV",
         "textures": [
@@ -107,7 +119,7 @@ TANK_SPECS: Dict[str, Dict[str, Any]] = {
         ],
     },
     "felice": {
-        "wotmod": "felice_4k.wotmod",
+        "wotmod": "wotgim_tank_felice.wotmod",
         "nation": "italy",
         "vehicle_dir": "It35_Felice",
         "textures": [
@@ -128,7 +140,7 @@ TANK_SPECS: Dict[str, Dict[str, Any]] = {
         ],
     },
     "e50m": {
-        "wotmod": "e50m_4k.wotmod",
+        "wotmod": "wotgim_tank_e50m.wotmod",
         "nation": "german",
         "vehicle_dir": "G73_E50_Ausf_M",
         "textures": [

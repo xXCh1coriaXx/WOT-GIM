@@ -100,14 +100,14 @@
             <div>
               <div class="core-title-row">
                 <h2 class="card-title">Unified Core Package</h2>
-                <code class="core-filename">zzz_wot_unified_v1_core.wotmod</code>
+                <code class="core-filename">zzz_wotgim_core.wotmod</code>
               </div>
               <p class="muted">Single VFS-priority core combining 4K streaming budgets, shadows, water, terrain &amp; frame pacing.</p>
             </div>
             <div class="core-meta-right">
               <span class="pill-badge pill-neutral" id="coreSizePill">—</span>
               <span class="pill-badge pill-neutral" id="coreSyncPill">Checking...</span>
-              <button class="btn btn-secondary btn-sm" id="btnRebuildCore" title="Rebuild zzz_wot_unified_v1_core.wotmod">Rebuild</button>
+              <button class="btn btn-secondary btn-sm" id="btnRebuildCore" title="Rebuild zzz_wotgim_core.wotmod">Rebuild</button>
             </div>
           </div>
           <div class="core-features" id="coreFeaturesList">
@@ -130,7 +130,7 @@
         <div class="section-toolbar">
           <div>
             <h2>Camouflages, 3D Attachments &amp; Maps</h2>
-            <p class="muted">Manage 4K camouflage patterns and 2×/4× upscaled map texture packages.</p>
+            <p class="muted">Manage upscaled camouflage patterns, 3D attachments, and map texture packages.</p>
           </div>
           <button class="btn btn-secondary btn-sm" id="btnGoAddMap">+ Add Map</button>
         </div>
@@ -285,7 +285,7 @@
           <section class="card">
             <div class="section-head">
               <h2>VFS Core Toggles</h2>
-              <p class="muted">Packed into <code>zzz_wot_unified_v1_core.wotmod</code> without modifying stock client files.</p>
+              <p class="muted">Packed into <code>zzz_wotgim_core.wotmod</code> without modifying stock client files.</p>
             </div>
 
             <div class="toggle-grid">
@@ -631,7 +631,13 @@
 
             <div class="form-group">
               <label for="cfgGameDir">World of Tanks Client Folder</label>
-              <input type="text" id="cfgGameDir" class="input" placeholder="C:\Games\World_of_Tanks_EU" />
+              <div class="path-input-row">
+                <input type="text" id="cfgGameDir" class="input" placeholder="C:\Games\World_of_Tanks_EU" />
+                <button type="button" class="btn btn-secondary btn-sm" id="btnBrowseGameDir">Browse…</button>
+                <button type="button" class="btn btn-secondary btn-sm" id="btnOpenGameDir">Open</button>
+                <button type="button" class="btn btn-secondary btn-sm" id="btnDetectGameDirs">Auto-Detect</button>
+              </div>
+              <div class="detected-dirs-row" id="detectedGameDirs" hidden></div>
               <div class="field-hint" id="cfgGameDirStatus">Checking path...</div>
             </div>
 
@@ -748,10 +754,105 @@
               </div>
             </div>
 
+            <div class="compute-section">
+              <div class="compute-header">
+                <h3>Storage &amp; Cache Locations</h3>
+                <span class="muted">Store upscaled caches &amp; built packages on any drive</span>
+              </div>
+
+              <div class="form-group">
+                <label for="cfgStorageRoot">Storage Root Folder</label>
+                <div class="path-input-row">
+                  <input type="text" id="cfgStorageRoot" class="input" placeholder="Default (%LOCALAPPDATA%\WOT-GIM)" />
+                  <button type="button" class="btn btn-secondary btn-sm" id="btnBrowseStorageRoot">Browse…</button>
+                  <button type="button" class="btn btn-secondary btn-sm" id="btnOpenStorageRoot">Open</button>
+                  <button type="button" class="btn btn-ghost btn-sm" id="btnResetStoragePaths" title="Reset storage locations to defaults">Reset</button>
+                </div>
+                <div class="path-meta" id="storageRootMeta"></div>
+              </div>
+
+              <div class="form-toggles">
+                <label class="toggle-row">
+                  <input type="checkbox" id="cfgCustomFolders" />
+                  <span>Customize individual folders</span>
+                </label>
+              </div>
+
+              <div class="custom-folders-group" id="customFoldersGroup" hidden>
+                <div class="form-group">
+                  <label for="cfgCacheDir">Upscaled Texture Cache</label>
+                  <div class="path-input-row">
+                    <input type="text" id="cfgCacheDir" class="input" placeholder="Default (under Storage Root)" />
+                    <button type="button" class="btn btn-secondary btn-sm" id="btnBrowseCacheDir">Browse…</button>
+                    <button type="button" class="btn btn-secondary btn-sm" id="btnOpenCacheDir">Open</button>
+                  </div>
+                  <div class="path-meta" id="cfgCacheDirMeta"></div>
+                </div>
+
+                <div class="form-group">
+                  <label for="cfgOutDir">Built Packages Output (.wotmod)</label>
+                  <div class="path-input-row">
+                    <input type="text" id="cfgOutDir" class="input" placeholder="Default (under Storage Root)" />
+                    <button type="button" class="btn btn-secondary btn-sm" id="btnBrowseOutDir">Browse…</button>
+                    <button type="button" class="btn btn-secondary btn-sm" id="btnOpenOutDir">Open</button>
+                  </div>
+                  <div class="path-meta" id="cfgOutDirMeta"></div>
+                </div>
+
+                <div class="form-group">
+                  <label for="cfgOvCacheDir">OpenVINO Model Cache</label>
+                  <div class="path-input-row">
+                    <input type="text" id="cfgOvCacheDir" class="input" placeholder="Default (under Storage Root)" />
+                    <button type="button" class="btn btn-secondary btn-sm" id="btnBrowseOvCacheDir">Browse…</button>
+                    <button type="button" class="btn btn-secondary btn-sm" id="btnOpenOvCacheDir">Open</button>
+                  </div>
+                  <div class="path-meta" id="cfgOvCacheDirMeta"></div>
+                </div>
+              </div>
+
+              <div class="storage-migration-banner" id="storageMigrationBanner" hidden>
+                <label class="toggle-row">
+                  <input type="checkbox" id="cfgMoveStorageFiles" checked />
+                  <span>Move existing caches &amp; built packages to the new location on Save</span>
+                </label>
+                <div class="muted" id="storageMigrationHint"></div>
+              </div>
+            </div>
+
+            <div class="compute-section">
+              <div class="compute-header">
+                <h3>App &amp; Window Preferences</h3>
+                <span class="muted">Startup tab &amp; desktop tray behavior</span>
+              </div>
+
+              <div class="form-row">
+                <div class="form-group">
+                  <label for="cfgStartupTab">Startup Tab</label>
+                  <select id="cfgStartupTab" class="select">
+                    <option value="tanks">Dashboard</option>
+                    <option value="vehicles">Vehicles</option>
+                    <option value="maps">Maps</option>
+                    <option value="shadows">Shadows, Visuals &amp; Proxy</option>
+                  </select>
+                </div>
+              </div>
+
+              <div class="form-toggles">
+                <label class="toggle-row">
+                  <input type="checkbox" id="cfgMinimizeToTray" />
+                  <span>Minimize to tray on close (Desktop + Tray mode)</span>
+                </label>
+                <label class="toggle-row">
+                  <input type="checkbox" id="cfgRememberWindow" />
+                  <span>Remember window size &amp; position</span>
+                </label>
+              </div>
+            </div>
+
             <div class="form-toggles">
               <label class="toggle-row">
                 <input type="checkbox" id="cfgIncludeCamos" />
-                <span>Include 4K Camouflages (<code>camos_4k.wotmod</code>)</span>
+                <span>Include Camouflages (<code>wotgim_camos.wotmod</code>)</span>
               </label>
             </div>
 
@@ -760,11 +861,45 @@
             </div>
           </form>
 
-          <aside class="card info-card">
-            <h3>Git Repository</h3>
-            <div class="git-grid" id="gitInfoGrid">
-              <!-- Populated by app.js -->
-            </div>
+          <aside class="settings-aside">
+            <section class="card info-card" id="maintenanceCard">
+              <div class="compute-header">
+                <h3>Storage &amp; Maintenance</h3>
+                <button type="button" class="btn btn-secondary btn-xs" id="btnRefreshStorage">Refresh</button>
+              </div>
+              <div class="storage-usage-list" id="storageUsageList">
+                <p class="muted">Loading storage usage…</p>
+              </div>
+
+              <div class="maintenance-section">
+                <div class="maintenance-row">
+                  <strong>Stale WoT Version Mods</strong>
+                  <div class="action-buttons-row">
+                    <button type="button" class="btn btn-secondary btn-xs" id="btnScanStaleVersions">Scan</button>
+                    <button type="button" class="btn btn-danger-ghost btn-xs" id="btnCleanStaleVersions" disabled>Clean Stale</button>
+                  </div>
+                </div>
+                <p class="muted" id="staleVersionsSummary">Scan to check for leftover WOT-GIM mods in older WoT version folders.</p>
+              </div>
+
+              <div class="maintenance-section">
+                <div class="maintenance-row">
+                  <strong>Unused Texture Cache</strong>
+                  <div class="action-buttons-row">
+                    <button type="button" class="btn btn-secondary btn-xs" id="btnScanUnusedCache">Scan</button>
+                    <button type="button" class="btn btn-danger-ghost btn-xs" id="btnPruneUnusedCache" disabled>Prune Unused</button>
+                  </div>
+                </div>
+                <p class="muted" id="unusedCacheSummary">Scan to find cached textures no longer referenced by your configuration.</p>
+              </div>
+            </section>
+
+            <section class="card info-card">
+              <h3>Git Repository</h3>
+              <div class="git-grid" id="gitInfoGrid">
+                <!-- Populated by app.js -->
+              </div>
+            </section>
           </aside>
         </div>
       </section>

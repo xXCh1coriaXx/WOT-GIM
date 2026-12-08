@@ -23,12 +23,12 @@ class StatusEfficiencyTests(unittest.TestCase):
             packages.mkdir(parents=True)
             out.mkdir()
             (packages / "base.pkg").touch()
-            maps = [{"key": key, "map_id": key, "name": key, "wotmod": f"{key}_albedo.wotmod",
+            maps = [{"key": key, "map_id": key, "name": key, "wotmod": f"wotgim_map_{key}.wotmod",
                      "textures": ["res/texture.dds"]} for key in ("first", "second")]
             for spec in maps:
                 (out / spec["wotmod"]).touch()
 
-            merged = mods / core.MAPS_ALBEDO_WOTMOD
+            merged = mods / core.MAPS_WOTMOD
             external = mods / "external.wotmod"
             for path, resource in ((merged, "res/texture.dds"), (external, "res/other.dds")):
                 with zipfile.ZipFile(path, "w") as archive:

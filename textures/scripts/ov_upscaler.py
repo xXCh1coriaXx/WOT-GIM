@@ -37,6 +37,22 @@ _CORE: Any = None
 _CORE_LOCK = threading.RLock()
 _COMPILED_CACHE: Dict[Tuple[Any, ...], Any] = {}
 _GLOBAL_SCHEDULER: Optional["_GlobalDeviceScheduler"] = None
+_OV_CACHE_DIR_SET = False
+
+
+def set_ov_cache_dir(path: str) -> str:
+    """Update OV_CACHE_DIR and reset OpenVINO Core/compiled model cache if the path changed."""
+    global OV_CACHE_DIR, _CORE, _OV_CACHE_DIR_SET
+    if not path or not str(path).strip():
+        return OV_CACHE_DIR
+    normalized = os.path.abspath(os.path.expandvars(str(path).strip()))
+    with _CORE_LOCK:
+        _OV_CACHE_DIR_SET = True
+        if os.path.normcase(normalized) != os.path.normcase(os.path.abspath(OV_CACHE_DIR)):
+            OV_CACHE_DIR = normalized
+            _CORE = None
+            _COMPILED_CACHE.clear()
+        return OV_CACHE_DIR
 
 _COMBO_DEVICE_ORDER: Dict[str, Tuple[str, ...]] = {
     "gpu+npu": ("GPU", "NPU"),

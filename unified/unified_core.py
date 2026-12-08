@@ -3,7 +3,7 @@
 unified_core.py - WOT G.I.M core builder, syncer, and stock restorer.
 
 Combines TankPort shadows/water/terrain/CPU/frame-pacing optimizations with
-4K tank texture streaming rules into a single uncompressed zzz_wot_unified_v1_core.wotmod.
+4K tank texture streaming rules into a single uncompressed zzz_wotgim_core.wotmod.
 """
 
 import argparse
@@ -42,7 +42,9 @@ from wot_common import (  # noqa: E402
     bw_path_matches,
     decode_packed_xml,
     encode_packed_xml,
+    normalize_tank_wotmod,
     parse_dds_header,
+    tank_wotmod_name,
     write_wotmod_stored,
 )
 from wot_discovery import (  # noqa: E402
@@ -62,7 +64,9 @@ from wot_discovery import (  # noqa: E402
     is_excluded_tank_texture,
     load_config,
     make_map_spec,
+    map_wotmod_name,
     normalize_defaults,
+    normalize_map_wotmod,
     parse_atlas_processed,
     resolve_camo_specs,
     save_config,
@@ -112,20 +116,24 @@ except ImportError:
 
 GARAGE_MOD_ENTRY = "res/scripts/client/gui/mods/mod_wotgim_garage.pyc"
 
-CORE_WOTMOD = "zzz_wot_unified_v1_core.wotmod"
-MAPS_ALBEDO_WOTMOD = "maps_albedo.wotmod"
+CORE_WOTMOD = "zzz_wotgim_core.wotmod"
+MAPS_WOTMOD = "wotgim_maps.wotmod"
 MAX_WOTMOD_PART_BYTES = 1_800_000_000
 ZIP32_MAX_BYTES = (1 << 31) - 1
-_MAPS_PART_RE = re.compile(r"^maps_albedo(?:-part(\d+))?\.wotmod$", re.IGNORECASE)
+_MAPS_PART_RE = re.compile(r"^wotgim_maps(?:-part(\d+))?\.wotmod$", re.IGNORECASE)
+_LEGACY_MAPS_PART_RE = re.compile(r"^maps_albedo(?:-part(\d+))?\.wotmod$", re.IGNORECASE)
 SUPERSEDED_WOTMODS = (
+    "zzz_wot_unified_v1_core.wotmod",
     "zz_eu_dynamic_tank_shadows.wotmod",
     "zz_eu_all_tanks_water_effects.wotmod",
     "zz_eu_visual_optimizations.wotmod",
     "zzz_tank_4k_streaming.wotmod",
+    "zzz_wotgim_streaming.wotmod",
     "z_tank_4k_streaming.wotmod",
     "zz_shadows_300m.wotmod",
     "cruiser_iv_8k_textures.wotmod",
     "z_cruiser_iv_8k_streaming.wotmod",
+    "camos_4k.wotmod",
 )
 
 DEFAULT_SHADOWS_CONFIG: Dict[str, Any] = {
@@ -212,7 +220,7 @@ def build_unified_core_wotmod(
     progress_cb: Optional[Callable[[Dict[str, Any]], None]] = None,
     cancel_event: Optional[threading.Event] = None,
 ) -> Dict[str, Any]:
-    """Build ONE ZIP_STORED archive zzz_wot_unified_v1_core.wotmod combining shadows, water, terrain, TDL, and streaming."""
+    """Build ONE ZIP_STORED archive zzz_wotgim_core.wotmod combining shadows, water, terrain, TDL, and streaming."""
     shadows = normalize_shadows(config.get("shadows"))
 
     client_path = Path(game_dir)
@@ -681,7 +689,7 @@ def get_configured_maps(config: Dict[str, Any]) -> List[Dict[str, Any]]:
             normal_override = entry.get("normal_scale")
             items.append({
                 **spec,
-                "wotmod": str(entry.get("wotmod") or spec["wotmod"]),
+                "wotmod": normalize_map_wotmod(spec["key"], entry.get("wotmod")),
                 "enabled": bool(entry.get("enabled", True)),
                 "scale": effective_map_scale(entry, config),
                 "scale_override": scale_override,
@@ -971,11 +979,15 @@ def _save_maps_state(out_dir: str, state: Dict[str, Any]) -> None:
 
 
 def _maps_part_filename(part_index: int) -> str:
-    return MAPS_ALBEDO_WOTMOD if part_index <= 1 else f"maps_albedo-part{part_index}.wotmod"
+    return MAPS_WOTMOD if part_index <= 1 else f"wotgim_maps-part{part_index}.wotmod"
 
 
 def _is_maps_part_filename(name: str) -> bool:
     return bool(_MAPS_PART_RE.match(name))
+
+
+def _is_legacy_maps_part_filename(name: str) -> bool:
+    return bool(_LEGACY_MAPS_PART_RE.match(name))
 
 
 def _archive_uses_zip64(path: str) -> bool:
@@ -1168,7 +1180,27 @@ def _maps_destination(game_dir: str) -> str:
     info = detect_client_paths(game_dir)
     if not info.get("valid") or not info.get("mods_dir"):
         raise RuntimeError(f"Invalid World of Tanks client directory: {game_dir}")
-    return os.path.join(info["mods_dir"], MAPS_ALBEDO_WOTMOD)
+    return os.path.join(info["mods_dir"], MAPS_WOTMOD)
+
+
+def _legacy_merged_maps_owned(path: str, game_entry: Dict[str, Any]) -> bool:
+    recorded = _recorded_merged_parts(game_entry)
+    if not recorded:
+        return False
+    mods_dir = os.path.dirname(path)
+    if os.path.normcase(os.path.abspath(mods_dir)) != os.path.normcase(os.path.abspath(os.path.dirname(recorded[0]["path"]))):
+        return False
+    if os.path.isdir(mods_dir):
+        for entry in os.listdir(mods_dir):
+            if _is_maps_part_filename(entry):
+                return False
+    for part in recorded:
+        ppath = part["path"]
+        if not _is_legacy_maps_part_filename(os.path.basename(ppath)):
+            return False
+        if not os.path.isfile(ppath) or _map_hash(ppath) != part["sha256"]:
+            return False
+    return True
 
 
 def _merged_maps_owned(path: str, game_entry: Dict[str, Any]) -> bool:
@@ -1263,7 +1295,7 @@ def _legacy_map_archives_in_mods(
     known_legacy = {n.lower() for names in LEGACY_MAP_WOTMODS.values() for n in names}
     if extra_names:
         known_legacy.update(n.lower() for n in extra_names)
-    keep = {n.lower() for n in keep_names} if keep_names else {MAPS_ALBEDO_WOTMOD.lower()}
+    keep = {n.lower() for n in keep_names} if keep_names else {MAPS_WOTMOD.lower()}
     found: List[str] = []
     for name in sorted(os.listdir(mods_dir)):
         low = name.lower()
@@ -1282,7 +1314,7 @@ def _map_collisions(
     ignored_names: Optional[set[str]] = None,
 ) -> None:
     paths = [archive_paths] if isinstance(archive_paths, str) else list(archive_paths)
-    ignored = {MAPS_ALBEDO_WOTMOD.lower()}
+    ignored = {MAPS_WOTMOD.lower()}
     if ignored_names:
         ignored.update(n.lower() for n in ignored_names)
     resources: set[str] = set()
@@ -1541,7 +1573,9 @@ def _deploy_merged_maps(
 ) -> None:
     destination = _maps_destination(game_dir)
     mods_dir = os.path.dirname(destination)
-    if _any_merged_parts_exist(mods_dir, game_entry) and not _merged_maps_owned(destination, game_entry):
+    if _any_merged_parts_exist(mods_dir, game_entry) and not (
+        _merged_maps_owned(destination, game_entry) or _legacy_merged_maps_owned(destination, game_entry)
+    ):
         raise RuntimeError(f"{label} destination already exists and is not an unchanged owned package")
 
     maps_map = game_entry.get("maps", {})
@@ -1574,8 +1608,13 @@ def _deploy_merged_maps(
 
     sources: List[tuple[str, str, Dict[str, Any]]] = []
     for map_key, meta in desired_items:
-        src_name = meta.get("wotmod") or f"{map_key}_albedo.wotmod"
+        src_name = normalize_map_wotmod(map_key, meta.get("wotmod"))
         src_path = os.path.join(out_dir, src_name)
+        if not os.path.isfile(src_path) and meta.get("wotmod") and meta["wotmod"] != src_name:
+            fallback = os.path.join(out_dir, meta["wotmod"])
+            if os.path.isfile(fallback):
+                src_name = meta["wotmod"]
+                src_path = fallback
         if not os.path.isfile(src_path):
             raise FileNotFoundError(f"Built package for {meta.get('name', map_key)} not found: {src_path}")
         if validate_sources:
@@ -1592,7 +1631,9 @@ def _deploy_merged_maps(
         keep_names = {fn for fn, _ in staged_parts}
         legacy_to_remove = _legacy_map_archives_in_mods(mods_dir, known_wotmods, keep_names=keep_names)
         _map_collisions(staged_files, mods_dir, label, set(legacy_to_remove) | keep_names)
-        if _any_merged_parts_exist(mods_dir, game_entry) and not _merged_maps_owned(destination, game_entry):
+        if _any_merged_parts_exist(mods_dir, game_entry) and not (
+            _merged_maps_owned(destination, game_entry) or _legacy_merged_maps_owned(destination, game_entry)
+        ):
             raise RuntimeError(f"{label} destination changed during installation")
 
         new_parts_meta: List[Dict[str, str]] = []
@@ -1682,18 +1723,19 @@ class _MapStatusInspection:
         return _maps_state(self.out_dir)
 
     @cached_property
-    def destination(self) -> tuple[str, bool, bool, bool]:
+    def destination(self) -> tuple[str, bool, bool, bool, bool]:
         path = _maps_destination(self.game_dir)
         mods_dir = os.path.dirname(path)
         _, _, entry = _maps_game_entry(self.game_dir, self.out_dir, state=self.state)
         any_exists = _any_merged_parts_exist(mods_dir, entry)
         owned = _merged_maps_owned(path, entry)
+        legacy_owned = (not owned) and _legacy_merged_maps_owned(path, entry)
         zip64 = owned and any(
             _archive_uses_zip64(p["path"])
             for p in _recorded_merged_parts(entry)
             if os.path.isfile(p["path"])
         )
-        return path, any_exists, owned, zip64
+        return path, any_exists, owned, zip64, legacy_owned
 
     @cached_property
     def collisions(self) -> Dict[str, tuple[bool, Optional[str], Optional[OSError | zipfile.BadZipFile]]]:
@@ -1768,7 +1810,7 @@ def map_package_status(
         "map_id": map_spec["map_id"],
         "name": map_name,
         "wotmod": map_spec["wotmod"],
-        "deployed_wotmod": MAPS_ALBEDO_WOTMOD,
+        "deployed_wotmod": MAPS_WOTMOD,
         "local_exists": local_exists,
         "local_ok": local_ok,
         "local_detail": local_detail,
@@ -1783,11 +1825,21 @@ def map_package_status(
         _, _, game_entry = _maps_game_entry(game_dir, out_dir, map_spec, state=inspection.state)
         entry = game_entry.get("maps", {}).get(map_spec["key"]) or {}
         desired = result["desired"] = bool(entry.get("desired"))
-        _, exists, owned, zip64_issue = inspection.destination
+        _, exists, owned, zip64_issue, legacy_owned = inspection.destination
         installed = owned and desired
         result["installed"] = installed
         if exists and not owned:
-            result.update(ok=False, status="conflict", detail=f"{MAPS_ALBEDO_WOTMOD} is not owned or was modified")
+            if legacy_owned:
+                if not desired:
+                    result.update(ok=True, status="removed", detail=f"{map_name} is not installed")
+                else:
+                    result.update(
+                        ok=False,
+                        status="missing",
+                        detail=f"{map_name} uses legacy archive name; Apply & Sync to migrate to {MAPS_WOTMOD}",
+                    )
+            else:
+                result.update(ok=False, status="conflict", detail=f"{MAPS_WOTMOD} is not owned or was modified")
         elif not desired:
             result.update(ok=True, status="removed", detail=f"{map_name} is not installed")
         elif not installed:
@@ -1812,7 +1864,7 @@ def map_package_status(
                 result.update(
                     ok=True,
                     status="installed",
-                    detail=(f"{map_name} installed in {MAPS_ALBEDO_WOTMOD}; local build differs" if differs else f"{map_name} installed and verified"),
+                    detail=(f"{map_name} installed in {MAPS_WOTMOD}; local build differs" if differs else f"{map_name} installed and verified"),
                     local_differs=differs,
                 )
     except (OSError, RuntimeError, ValueError, zipfile.BadZipFile) as err:
@@ -1845,7 +1897,9 @@ def remove_map_package(game_dir: str, out_dir: str, map_spec: Dict[str, Any]) ->
     state, _, game_entry = _maps_game_entry(game_dir, out_dir, map_spec)
     destination = _maps_destination(game_dir)
     mods_dir = os.path.dirname(destination)
-    if _any_merged_parts_exist(mods_dir, game_entry) and not _merged_maps_owned(destination, game_entry):
+    if _any_merged_parts_exist(mods_dir, game_entry) and not (
+        _merged_maps_owned(destination, game_entry) or _legacy_merged_maps_owned(destination, game_entry)
+    ):
         raise RuntimeError(f"{map_spec['name']} destination is not an unchanged owned package")
     maps_map = game_entry.setdefault("maps", {})
     existing = maps_map.get(map_spec["key"]) or {}
@@ -1886,8 +1940,8 @@ def _sync_map_package(game_dir: str, out_dir: str, map_spec: Dict[str, Any]) -> 
             parts_spec: List[tuple[str, Optional[str], Optional[str]]] = []
             new_parts_meta: List[Dict[str, str]] = []
             try:
-                for part in recorded:
-                    p_name = os.path.basename(part["path"])
+                for idx, part in enumerate(recorded, 1):
+                    p_name = _maps_part_filename(idx)
                     dest_part = os.path.join(mods_dir, p_name)
                     if os.path.exists(dest_part):
                         raise RuntimeError("Map destination already exists in the new client version")
@@ -2233,7 +2287,7 @@ def plan_sync(
     for m_key in maps_build:
         summary.append(f"Build {map_by_key[m_key]['name']} textures")
     if maps_deploy:
-        summary.append(f"Update {MAPS_ALBEDO_WOTMOD}")
+        summary.append(f"Update {MAPS_WOTMOD}")
     if native_apply:
         summary.append("Apply Native EXE & D3D11 Proxy")
 
@@ -2560,7 +2614,7 @@ def _owned_meta_id(path: str) -> Optional[bool]:
 
 
 def _known_owned_names(config: Dict[str, Any]) -> set[str]:
-    names = {CORE_WOTMOD, CAMOS_WOTMOD, ATTACHMENT_WOTMOD, MAPS_ALBEDO_WOTMOD, *SUPERSEDED_WOTMODS}
+    names = {CORE_WOTMOD, CAMOS_WOTMOD, ATTACHMENT_WOTMOD, MAPS_WOTMOD, "maps_albedo.wotmod", *SUPERSEDED_WOTMODS}
     for legacy in LEGACY_MAP_WOTMODS.values():
         names.update(legacy)
     for entry in config.get("tanks", []) or []:
@@ -2568,12 +2622,16 @@ def _known_owned_names(config: Dict[str, Any]) -> set[str]:
             continue
         if entry.get("wotmod"):
             names.add(str(entry["wotmod"]))
-        elif entry.get("key"):
+        if entry.get("key"):
+            names.add(tank_wotmod_name(entry["key"]))
             names.add(f"{entry['key']}_4k.wotmod")
     try:
         for spec in get_configured_maps(config):
             if spec.get("wotmod"):
                 names.add(str(spec["wotmod"]))
+            if spec.get("key"):
+                names.add(map_wotmod_name(spec["key"]))
+                names.add(f"{spec['key']}_albedo.wotmod")
     except Exception:
         pass
     return {n.lower() for n in names}
@@ -2612,7 +2670,7 @@ def stale_version_packages(game_dir: str, config: Optional[Dict[str, Any]] = Non
                 other.append(child.name)
                 continue
             meta_ok = _owned_meta_id(child.path)
-            if ((low in known or _is_maps_part_filename(low)) and meta_ok is not False) or meta_ok is True and (_is_wotgim_tank_archive(child.path) or is_wotgim_map_archive(child.path)):
+            if ((low in known or _is_maps_part_filename(low) or _is_legacy_maps_part_filename(low)) and meta_ok is not False) or meta_ok is True and (_is_wotgim_tank_archive(child.path) or is_wotgim_map_archive(child.path)):
                 owned.append(child.name)
             else:
                 other.append(child.name)
@@ -2755,7 +2813,8 @@ def restore_stock(game_dir: str, config: Dict[str, Any], out_dir: str = DEFAULT_
     for entry in config.get("tanks", []):
         if entry.get("wotmod"):
             managed.add(entry["wotmod"])
-        elif entry.get("key"):
+        if entry.get("key"):
+            managed.add(tank_wotmod_name(entry["key"]))
             managed.add(f"{entry['key']}_4k.wotmod")
     removed_mods, native_logs, errors = [], [], []
     for name in sorted(managed):
@@ -2790,7 +2849,7 @@ def restore_stock(game_dir: str, config: Dict[str, Any], out_dir: str = DEFAULT_
         existed_parts = [p["path"] for p in _recorded_merged_parts(map_entry) if os.path.isfile(p["path"])]
         if os.path.isdir(mods_dir):
             for entry in os.listdir(mods_dir):
-                if _is_maps_part_filename(entry):
+                if _is_maps_part_filename(entry) or _is_legacy_maps_part_filename(entry):
                     ep = os.path.join(mods_dir, entry)
                     if ep not in existed_parts:
                         existed_parts.append(ep)
@@ -2834,10 +2893,221 @@ def restore_stock(game_dir: str, config: Dict[str, Any], out_dir: str = DEFAULT_
     return {"ok": not errors, "removed_mods": removed_mods, "native_logs": native_logs, "errors": errors}
 
 
+_STORAGE_MIGRATE_KEYS = ("cache_dir", "out_dir", "ov_cache_dir")
+_MIGRATION_FREE_MARGIN_BYTES = 512 * 1024 * 1024
+
+
+def _is_link_or_junction(path: str) -> bool:
+    if not path:
+        return False
+    abs_p = os.path.abspath(path)
+    return os.path.islink(abs_p) or (
+        os.path.exists(abs_p) and os.path.normcase(os.path.realpath(abs_p)) != os.path.normcase(abs_p)
+    )
+
+
+def _nearest_existing_parent(path: str) -> str:
+    probe = os.path.abspath(path)
+    while probe and not os.path.exists(probe):
+        parent = os.path.dirname(probe)
+        if parent == probe:
+            return ""
+        probe = parent
+    return probe
+
+
+def migrate_storage_folders(
+    old_paths: Dict[str, Any],
+    new_paths: Dict[str, Any],
+    *,
+    move_files: bool = True,
+    progress_cb: Optional[Callable[[Dict[str, Any]], None]] = None,
+    cancel_event: Optional[threading.Event] = None,
+) -> Dict[str, Any]:
+    """Validate and optionally copy files from changed storage folders without deleting sources."""
+    if cancel_event is not None and cancel_event.is_set():
+        raise BuildCancelled()
+
+    changed: List[tuple[str, str, str]] = []
+    new_norms: Dict[str, tuple[str, str]] = {}
+    for key in _STORAGE_MIGRATE_KEYS:
+        old_raw = str(old_paths.get(key) or "").strip()
+        new_raw = str(new_paths.get(key) or "").strip()
+        if not new_raw:
+            raise ValueError(f"Destination path for {key} cannot be empty")
+        new_abs = os.path.abspath(new_raw)
+        if os.path.exists(new_abs) and not os.path.isdir(new_abs):
+            raise ValueError(f"Destination for {key} is not a directory: {new_abs}")
+        new_real_norm = os.path.normcase(os.path.realpath(new_abs))
+        for prev_key, (prev_abs, prev_norm) in new_norms.items():
+            if new_real_norm == prev_norm or new_real_norm.startswith(prev_norm + os.sep) or prev_norm.startswith(new_real_norm + os.sep):
+                raise ValueError(f"Storage folders {prev_key} and {key} cannot overlap or nest ({prev_abs} <-> {new_abs})")
+        new_norms[key] = (new_abs, new_real_norm)
+
+        if not old_raw:
+            continue
+        old_abs = os.path.abspath(old_raw)
+        old_real_norm = os.path.normcase(os.path.realpath(old_abs))
+        if old_real_norm == new_real_norm:
+            continue
+        old_abs_norm = os.path.normcase(old_abs)
+        new_abs_norm = os.path.normcase(new_abs)
+        if (
+            new_real_norm.startswith(old_real_norm + os.sep)
+            or old_real_norm.startswith(new_real_norm + os.sep)
+            or new_abs_norm.startswith(old_abs_norm + os.sep)
+            or old_abs_norm.startswith(new_abs_norm + os.sep)
+        ):
+            raise ValueError(f"Destination and source cannot be nested for {key}: {old_abs} <-> {new_abs}")
+        changed.append((key, old_abs, new_abs))
+
+    changed_keys = [k for k, _, _ in changed]
+    if not move_files or not changed:
+        return {
+            "moved": False,
+            "changed_keys": changed_keys,
+            "copied_count": 0,
+            "skipped_count": 0,
+            "copied_bytes": 0,
+            "copied_sources": [],
+        }
+
+    plan_groups: List[Dict[str, Any]] = []
+    copy_queue: List[tuple[Dict[str, Any], str, str, str, int]] = []
+    needed_by_mount: Dict[str, tuple[str, int]] = {}
+    skipped_count = 0
+
+    for key, old_dir, new_dir in changed:
+        group: Dict[str, Any] = {"key": key, "src_root": old_dir, "dst_root": new_dir, "files": []}
+        plan_groups.append(group)
+        if not os.path.isdir(old_dir):
+            continue
+        for root, _dirs, filenames in os.walk(old_dir, followlinks=False):
+            if cancel_event is not None and cancel_event.is_set():
+                raise BuildCancelled()
+            for fname in filenames:
+                src_file = os.path.join(root, fname)
+                if os.path.islink(src_file):
+                    continue
+                rel = os.path.relpath(src_file, old_dir)
+                dst_file = os.path.join(new_dir, rel)
+                src_size = os.path.getsize(src_file)
+                if os.path.isfile(dst_file) and not os.path.islink(dst_file) and os.path.getsize(dst_file) == src_size:
+                    skipped_count += 1
+                    group["files"].append((src_file, dst_file, src_size))
+                    continue
+                copy_queue.append((group, rel, src_file, dst_file, src_size))
+                probe = _nearest_existing_parent(new_dir)
+                if probe:
+                    drive = os.path.splitdrive(probe)[0]
+                    mount_key = os.path.normcase(drive) if drive else os.path.normcase(probe)
+                    prev_probe, prev_need = needed_by_mount.get(mount_key, (probe, 0))
+                    needed_by_mount[mount_key] = (prev_probe, prev_need + src_size)
+
+    for _mount_key, (probe, needed) in needed_by_mount.items():
+        if needed <= 0:
+            continue
+        free_bytes = shutil.disk_usage(probe).free
+        required = needed + _MIGRATION_FREE_MARGIN_BYTES
+        if free_bytes < required:
+            raise RuntimeError(
+                f"Insufficient free space at {probe}: need {required} bytes "
+                f"(including 512 MiB buffer), only {free_bytes} bytes available"
+            )
+
+    total_files = len(copy_queue)
+    copied_count = 0
+    copied_bytes = 0
+    _emit(progress_cb, "migrate", 0, max(1, total_files), "Preparing storage migration")
+
+    for idx, (group, rel, src_file, dst_file, src_size) in enumerate(copy_queue, 1):
+        if cancel_event is not None and cancel_event.is_set():
+            raise BuildCancelled()
+        dst_parent = os.path.dirname(dst_file)
+        os.makedirs(dst_parent, exist_ok=True)
+        fd, tmp_dst = tempfile.mkstemp(prefix=".mig_", suffix=".tmp", dir=dst_parent)
+        os.close(fd)
+        try:
+            shutil.copy2(src_file, tmp_dst)
+            if cancel_event is not None and cancel_event.is_set():
+                raise BuildCancelled()
+            os.replace(tmp_dst, dst_file)
+        finally:
+            if os.path.exists(tmp_dst):
+                try:
+                    os.unlink(tmp_dst)
+                except OSError:
+                    pass
+        if not os.path.isfile(dst_file) or os.path.getsize(dst_file) != src_size:
+            raise RuntimeError(f"Copied file verification failed for {dst_file}")
+        group["files"].append((src_file, dst_file, src_size))
+        copied_count += 1
+        copied_bytes += src_size
+        _emit(progress_cb, "migrate", idx, total_files, f"Copied {rel}")
+
+    if total_files == 0:
+        _emit(progress_cb, "migrate", 1, 1, "No files needed copying")
+
+    copied_sources = [g for g in plan_groups if g["files"]]
+    return {
+        "moved": True,
+        "changed_keys": changed_keys,
+        "copied_count": copied_count,
+        "skipped_count": skipped_count,
+        "copied_bytes": copied_bytes,
+        "copied_sources": copied_sources,
+    }
+
+
+def finalize_storage_migration_cleanup(copied_sources: Sequence[Dict[str, Any]]) -> Dict[str, Any]:
+    """Delete verified source files after migration, skipping symlink/junction source roots."""
+    removed_count = 0
+    removed_bytes = 0
+    skipped_junctions: List[str] = []
+    errors: List[str] = []
+
+    for group in copied_sources or ():
+        src_root = str(group.get("src_root") or "")
+        if not src_root:
+            continue
+        if _is_link_or_junction(src_root):
+            print(f"[MIGRATE] Skipping cleanup for symlink/junction source root: {src_root}")
+            skipped_junctions.append(src_root)
+            continue
+        for src_file, dst_file, expected_size in group.get("files") or ():
+            try:
+                if not os.path.isfile(dst_file) or os.path.getsize(dst_file) != expected_size:
+                    errors.append(f"Destination verification failed before cleanup: {dst_file}")
+                    continue
+                if os.path.isfile(src_file) and not os.path.islink(src_file):
+                    os.unlink(src_file)
+                    removed_count += 1
+                    removed_bytes += expected_size
+            except OSError as err:
+                errors.append(f"Could not remove {src_file}: {err}")
+
+        if os.path.isdir(src_root) and not _is_link_or_junction(src_root):
+            for root, _dirs, _files in os.walk(src_root, topdown=False, followlinks=False):
+                if os.path.islink(root):
+                    continue
+                try:
+                    if not os.listdir(root):
+                        os.rmdir(root)
+                except OSError:
+                    pass
+
+    return {
+        "removed_count": removed_count,
+        "removed_bytes": removed_bytes,
+        "skipped_junctions": skipped_junctions,
+        "errors": errors,
+    }
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="WOT G.I.M Core Builder & Syncer")
     parser.add_argument("--apply", action="store_true", help="Build core, sync enabled 4K mods, and apply native if enabled")
-    parser.add_argument("--core-only", action="store_true", help="Build zzz_wot_unified_v1_core.wotmod only")
+    parser.add_argument("--core-only", action="store_true", help="Build zzz_wotgim_core.wotmod only")
     parser.add_argument("--patch-sync", action="store_true", help="Build core + missing 4K mods and sync to client")
     parser.add_argument("--stock", action="store_true", help="Remove unified & 4K mods and restore stock EXE/proxy")
     parser.add_argument("--clean-stale-versions", action="store_true",

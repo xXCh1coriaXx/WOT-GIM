@@ -119,7 +119,7 @@ class DecalBuildTests(unittest.TestCase):
     def build(self, scale=2, catalog=None):
         catalog = catalog or self.catalog
         am_entry = f"{self.base}_AM.dds"
-        out = self.root / "tundra_albedo.wotmod"
+        out = self.root / "wotgim_map_tundra.wotmod"
         factor = wot_discovery.map_upscale_factor(am_entry, 256, 128, scale)
 
         def top(packages, package, entry, *args, **kwargs):

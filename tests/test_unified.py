@@ -111,12 +111,12 @@ class TestUnifiedCore(unittest.TestCase):
             os.makedirs(out_dir, exist_ok=True)
 
             # Seed superseded .wotmods in client mods_dir and out_dir
-            for legacy in ("zz_eu_dynamic_tank_shadows.wotmod", "zz_eu_visual_optimizations.wotmod", "zzz_tank_4k_streaming.wotmod"):
+            for legacy in ("zzz_wot_unified_v1_core.wotmod", "zz_eu_dynamic_tank_shadows.wotmod", "zz_eu_visual_optimizations.wotmod", "zzz_tank_4k_streaming.wotmod", "camos_4k.wotmod"):
                 wot_common.write_wotmod_stored(os.path.join(mods_dir, legacy), {"res/dummy.txt": b"old"})
                 wot_common.write_wotmod_stored(os.path.join(out_dir, legacy), {"res/dummy.txt": b"old"})
 
-            # Seed one pre-built tank wotmod & camos_4k.wotmod in out_dir
-            tank_archive = os.path.join(out_dir, "cruiser_iv_4k.wotmod")
+            # Seed one pre-built tank wotmod & wotgim_camos.wotmod in out_dir
+            tank_archive = os.path.join(out_dir, "wotgim_tank_cruiser_iv.wotmod")
             am = "res/vehicles/british/GB59_Cruiser_Mk_IV/hull_AM_hd.dds"
             anm = am.replace("_AM_", "_ANM_")
             wot_common.write_wotmod_stored(tank_archive, {am: b"1", anm: b"old"})
@@ -126,7 +126,7 @@ class TestUnifiedCore(unittest.TestCase):
             with zipfile.ZipFile(packages / "shared_content.pkg", "w") as zf:
                 zf.writestr(camo, wot_common.build_dds_header(512, 512, 1, "DXT5"))
             signatures = wot_discovery.camo_source_signatures(wot_discovery.resolve_camo_specs(client_dir, {camo}))
-            wot_common.write_wotmod_stored(os.path.join(out_dir, "camos_4k.wotmod"), {
+            wot_common.write_wotmod_stored(os.path.join(out_dir, wot_common.CAMOS_WOTMOD), {
                 f"res/{camo}": b"2",
                 "camos-source.json": json.dumps(signatures).encode(),
             })
@@ -136,7 +136,7 @@ class TestUnifiedCore(unittest.TestCase):
                 "profile": "enthusiast",
                 "include_camos": True,
                 "camo_textures": [camo],
-                "tanks": [{"key": "cruiser_iv", "wotmod": "cruiser_iv_4k.wotmod", "nation": "british", "vehicle_dir": "GB59_Cruiser_Mk_IV", "enabled": True}],
+                "tanks": [{"key": "cruiser_iv", "wotmod": "wotgim_tank_cruiser_iv.wotmod", "nation": "british", "vehicle_dir": "GB59_Cruiser_Mk_IV", "enabled": True}],
                 "shadows": dict(unified_core.DEFAULT_SHADOWS_CONFIG),
             }
 
@@ -145,7 +145,7 @@ class TestUnifiedCore(unittest.TestCase):
                 wot_common.write_wotmod_stored(p, {"res/engine_config.xml": b"eng"})
                 return {"wotmod": unified_core.CORE_WOTMOD, "path": p, "size": 100, "entries": ["res/engine_config.xml"], "warnings": []}
 
-            spec = {"wotmod": "cruiser_iv_4k.wotmod", "nation": "british", "vehicle_dir": "GB59_Cruiser_Mk_IV",
+            spec = {"wotmod": "wotgim_tank_cruiser_iv.wotmod", "nation": "british", "vehicle_dir": "GB59_Cruiser_Mk_IV",
                     "textures": [("hull_AM", "", 1, 1, 2, 2, "DXT1", "AM"),
                                  ("hull_ANM", "", 1, 1, 2, 2, "DXT5", "ANM")]}
 
@@ -162,20 +162,20 @@ class TestUnifiedCore(unittest.TestCase):
             ):
                 res = unified_core.apply_unified(client_dir, cfg, out_dir=out_dir, apply_native=False)
             build.assert_called_once()
-            with zipfile.ZipFile(os.path.join(mods_dir, "cruiser_iv_4k.wotmod")) as deployed:
+            with zipfile.ZipFile(os.path.join(mods_dir, "wotgim_tank_cruiser_iv.wotmod")) as deployed:
                 self.assertEqual(set(deployed.namelist()), {am, anm})
 
             self.assertTrue(res["ok"])
             self.assertIn(unified_core.CORE_WOTMOD, res["synced"])
             self.assertTrue(os.path.isfile(os.path.join(mods_dir, unified_core.CORE_WOTMOD)))
-            for legacy in ("zz_eu_dynamic_tank_shadows.wotmod", "zz_eu_visual_optimizations.wotmod", "zzz_tank_4k_streaming.wotmod"):
+            for legacy in ("zzz_wot_unified_v1_core.wotmod", "zz_eu_dynamic_tank_shadows.wotmod", "zz_eu_visual_optimizations.wotmod", "zzz_tank_4k_streaming.wotmod", "camos_4k.wotmod"):
                 self.assertFalse(os.path.isfile(os.path.join(mods_dir, legacy)))
                 self.assertFalse(os.path.isfile(os.path.join(out_dir, legacy)))
 
             ok_sync, detail = verify_unified._check_sync_and_collisions(
                 out_dir,
                 mods_dir,
-                {"cruiser_iv": {"wotmod": "cruiser_iv_4k.wotmod"}},
+                {"cruiser_iv": {"wotmod": "wotgim_tank_cruiser_iv.wotmod"}},
                 include_camos=True,
             )
             self.assertTrue(ok_sync, detail)
@@ -249,7 +249,7 @@ class TestUnifiedWebGUI(unittest.TestCase):
             import hashlib
             payload = json.dumps({"version": 1, "scale": 2, "sources": {entry: {entry: hashlib.sha256(stock).hexdigest()}}, "marked": False})
             meta = f'<root><id>local.wotgim.karelia</id><!--WOT G.I.M Karelia build\n{payload}--></root>'.encode("utf-8")
-            archive_path = root / "karelia_albedo.wotmod"
+            archive_path = root / "wotgim_map_karelia.wotmod"
             with zipfile.ZipFile(archive_path, "w", compression=zipfile.ZIP_STORED) as archive:
                 archive.writestr(f"res/{entry}", out_dds)
                 archive.writestr("meta.xml", meta)
@@ -302,11 +302,11 @@ class TestUnifiedWebGUI(unittest.TestCase):
             map_color = "content/Environment/sample_AM.dds"
             map_hd = map_color.replace(".dds", "_hd.dds")
             atlas_tile = "maps/landscape/00_AllTerrain3_tiles/Atlas_sample_AM.dds"
-            map_archive = root / "karelia_albedo.wotmod"
+            map_archive = root / "wotgim_map_karelia.wotmod"
             cfg.write_text(json.dumps({"game_dir": tmp, "tanks": [tank], "camo_textures": [camo]}), encoding="utf-8")
             for archive, member, size in (
                 (packages / pkg, entry, (1024, 512)),
-                (root / "test_4k.wotmod", f"res/{entry}", (4096, 2048)),
+                (root / "wotgim_tank_test.wotmod", f"res/{entry}", (4096, 2048)),
                 (packages / camo_pkg, camo, (256, 256)),
                 (packages / "new_content_hd.pkg", hd, (512, 512)),
                 (packages / "shared_content.pkg", map_color, (64, 64)),
@@ -498,7 +498,7 @@ class TestUnifiedWebGUI(unittest.TestCase):
                         with urllib.request.urlopen(f"{base}/api/texture-image?{query}", timeout=10) as response:
                             with Image.open(io.BytesIO(response.read())) as image:
                                 self.assertEqual(image.size, (512, 512))
-                        installed = Path(wot_discovery.detect_client_paths(tmp)["mods_dir"]) / unified_core.MAPS_ALBEDO_WOTMOD
+                        installed = Path(wot_discovery.detect_client_paths(tmp)["mods_dir"]) / unified_core.MAPS_WOTMOD
                         for action, present in (("install", True), ("remove", False)):
                             request = urllib.request.Request(
                                 f"{base}/api/actions/map-{action}",
@@ -776,6 +776,45 @@ class TestUnifiedWebGUI(unittest.TestCase):
                 srv.server_close()
                 t.join(timeout=2)
 
+    def test_legacy_config_wotmod_normalization_and_xml_detection(self):
+        import patch_xml_optimizations as pxo
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cfg_path = root / "config.json"
+            cfg_path.write_text(json.dumps({
+                "game_dir": str(root),
+                "tanks": [
+                    {"key": "e50m", "wotmod": "e50m_4k.wotmod", "nation": "german", "vehicle_dir": "G73_E50_Ausf_M"},
+                    {"key": "custom", "wotmod": "my_custom_pack.wotmod", "nation": "german", "vehicle_dir": "G01_Custom"},
+                ],
+                "maps": [
+                    {"key": "tundra", "map_id": "63_tundra", "wotmod": "tundra_albedo.wotmod"},
+                    {"key": "ensk_big", "map_id": "06_ensk_big", "wotmod": "custom_ensk.wotmod"},
+                ],
+            }), encoding="utf-8")
+            loaded = wot_discovery.load_config(str(cfg_path))
+            self.assertEqual(loaded["tanks"][0]["wotmod"], "wotgim_tank_e50m.wotmod")
+            self.assertEqual(loaded["tanks"][1]["wotmod"], "my_custom_pack.wotmod")
+            self.assertEqual(loaded["maps"][0]["wotmod"], "wotgim_map_tundra.wotmod")
+            self.assertEqual(loaded["maps"][1]["wotmod"], "custom_ensk.wotmod")
+            self.assertEqual(
+                wot_discovery.get_tank_spec_dict({"key": "felice", "wotmod": "felice_4k.wotmod", "nation": "italy", "vehicle_dir": "It35_Felice"}, str(root))["wotmod"],
+                "wotgim_tank_felice.wotmod",
+            )
+            self.assertEqual(
+                unified_core.get_configured_maps(loaded)[0]["wotmod"],
+                "wotgim_map_tundra.wotmod",
+            )
+
+            mods_dir = root / "mods" / pxo.MOD_DIRECTORY
+            mods_dir.mkdir(parents=True)
+            (mods_dir / "wotgim_tank_e50m.wotmod").write_bytes(b"")
+            self.assertTrue(pxo.has_4k_texture_mods(root))
+            (mods_dir / "wotgim_tank_e50m.wotmod").unlink()
+            (mods_dir / "zzz_wotgim_streaming.wotmod").write_bytes(b"")
+            self.assertTrue(pxo.has_4k_texture_mods(root))
+
     def test_job_manager_queues_and_dedups_targets(self):
         mgr = unified_web_gui.JobManager()
         q = mgr.subscribe()
@@ -883,8 +922,8 @@ class TestUnifiedWebGUI(unittest.TestCase):
                         "include_camos": False,
                         "maps": [],
                         "tanks": [
-                            {"key": "cruiser_iv", "name": "Cruiser Mk IV", "vehicle_id": "GB59_Cruiser_Mk_IV", "nation": "british", "vehicle_dir": "vehicles/british/GB59_Cruiser_Mk_IV", "wotmod": "cruiser_iv_4k.wotmod", "enabled": True},
-                            {"key": "felice", "name": "Felice", "vehicle_id": "It35_Felice", "nation": "italy", "vehicle_dir": "vehicles/italy/It35_Felice", "wotmod": "felice_4k.wotmod", "enabled": True, "mark_badges": True},
+                            {"key": "cruiser_iv", "name": "Cruiser Mk IV", "vehicle_id": "GB59_Cruiser_Mk_IV", "nation": "british", "vehicle_dir": "vehicles/british/GB59_Cruiser_Mk_IV", "wotmod": "wotgim_tank_cruiser_iv.wotmod", "enabled": True},
+                            {"key": "felice", "name": "Felice", "vehicle_id": "It35_Felice", "nation": "italy", "vehicle_dir": "vehicles/italy/It35_Felice", "wotmod": "wotgim_tank_felice.wotmod", "enabled": True, "mark_badges": True},
                         ],
                     },
                     f,
@@ -934,6 +973,45 @@ class TestUnifiedWebGUI(unittest.TestCase):
                 srv.server_close()
                 t.join(timeout=2)
 
+    def test_legacy_config_wotmod_normalization_and_xml_detection(self):
+        import patch_xml_optimizations as pxo
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cfg_path = root / "config.json"
+            cfg_path.write_text(json.dumps({
+                "game_dir": str(root),
+                "tanks": [
+                    {"key": "e50m", "wotmod": "e50m_4k.wotmod", "nation": "german", "vehicle_dir": "G73_E50_Ausf_M"},
+                    {"key": "custom", "wotmod": "my_custom_pack.wotmod", "nation": "german", "vehicle_dir": "G01_Custom"},
+                ],
+                "maps": [
+                    {"key": "tundra", "map_id": "63_tundra", "wotmod": "tundra_albedo.wotmod"},
+                    {"key": "ensk_big", "map_id": "06_ensk_big", "wotmod": "custom_ensk.wotmod"},
+                ],
+            }), encoding="utf-8")
+            loaded = wot_discovery.load_config(str(cfg_path))
+            self.assertEqual(loaded["tanks"][0]["wotmod"], "wotgim_tank_e50m.wotmod")
+            self.assertEqual(loaded["tanks"][1]["wotmod"], "my_custom_pack.wotmod")
+            self.assertEqual(loaded["maps"][0]["wotmod"], "wotgim_map_tundra.wotmod")
+            self.assertEqual(loaded["maps"][1]["wotmod"], "custom_ensk.wotmod")
+            self.assertEqual(
+                wot_discovery.get_tank_spec_dict({"key": "felice", "wotmod": "felice_4k.wotmod", "nation": "italy", "vehicle_dir": "It35_Felice"}, str(root))["wotmod"],
+                "wotgim_tank_felice.wotmod",
+            )
+            self.assertEqual(
+                unified_core.get_configured_maps(loaded)[0]["wotmod"],
+                "wotgim_map_tundra.wotmod",
+            )
+
+            mods_dir = root / "mods" / pxo.MOD_DIRECTORY
+            mods_dir.mkdir(parents=True)
+            (mods_dir / "wotgim_tank_e50m.wotmod").write_bytes(b"")
+            self.assertTrue(pxo.has_4k_texture_mods(root))
+            (mods_dir / "wotgim_tank_e50m.wotmod").unlink()
+            (mods_dir / "zzz_wotgim_streaming.wotmod").write_bytes(b"")
+            self.assertTrue(pxo.has_4k_texture_mods(root))
+
     def test_build_all_rebuilds_and_installs_every_wanted_map(self):
         with tempfile.TemporaryDirectory() as tmp:
             cfg_path = os.path.join(tmp, "config.json")
@@ -968,6 +1046,45 @@ class TestUnifiedWebGUI(unittest.TestCase):
                 srv.shutdown()
                 srv.server_close()
                 t.join(timeout=2)
+
+    def test_legacy_config_wotmod_normalization_and_xml_detection(self):
+        import patch_xml_optimizations as pxo
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cfg_path = root / "config.json"
+            cfg_path.write_text(json.dumps({
+                "game_dir": str(root),
+                "tanks": [
+                    {"key": "e50m", "wotmod": "e50m_4k.wotmod", "nation": "german", "vehicle_dir": "G73_E50_Ausf_M"},
+                    {"key": "custom", "wotmod": "my_custom_pack.wotmod", "nation": "german", "vehicle_dir": "G01_Custom"},
+                ],
+                "maps": [
+                    {"key": "tundra", "map_id": "63_tundra", "wotmod": "tundra_albedo.wotmod"},
+                    {"key": "ensk_big", "map_id": "06_ensk_big", "wotmod": "custom_ensk.wotmod"},
+                ],
+            }), encoding="utf-8")
+            loaded = wot_discovery.load_config(str(cfg_path))
+            self.assertEqual(loaded["tanks"][0]["wotmod"], "wotgim_tank_e50m.wotmod")
+            self.assertEqual(loaded["tanks"][1]["wotmod"], "my_custom_pack.wotmod")
+            self.assertEqual(loaded["maps"][0]["wotmod"], "wotgim_map_tundra.wotmod")
+            self.assertEqual(loaded["maps"][1]["wotmod"], "custom_ensk.wotmod")
+            self.assertEqual(
+                wot_discovery.get_tank_spec_dict({"key": "felice", "wotmod": "felice_4k.wotmod", "nation": "italy", "vehicle_dir": "It35_Felice"}, str(root))["wotmod"],
+                "wotgim_tank_felice.wotmod",
+            )
+            self.assertEqual(
+                unified_core.get_configured_maps(loaded)[0]["wotmod"],
+                "wotgim_map_tundra.wotmod",
+            )
+
+            mods_dir = root / "mods" / pxo.MOD_DIRECTORY
+            mods_dir.mkdir(parents=True)
+            (mods_dir / "wotgim_tank_e50m.wotmod").write_bytes(b"")
+            self.assertTrue(pxo.has_4k_texture_mods(root))
+            (mods_dir / "wotgim_tank_e50m.wotmod").unlink()
+            (mods_dir / "zzz_wotgim_streaming.wotmod").write_bytes(b"")
+            self.assertTrue(pxo.has_4k_texture_mods(root))
 
     def test_stamp_camo_mip_badges_blends_rgb_and_mask(self):
         # CAMO_RGB: olive-tan palette with non-trivial alpha; alpha must be preserved 100%, no neon (0,230,118) blast
@@ -1194,6 +1311,45 @@ class TestUnifiedWebGUI(unittest.TestCase):
                 srv.shutdown()
                 srv.server_close()
                 t.join(timeout=2)
+
+    def test_legacy_config_wotmod_normalization_and_xml_detection(self):
+        import patch_xml_optimizations as pxo
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cfg_path = root / "config.json"
+            cfg_path.write_text(json.dumps({
+                "game_dir": str(root),
+                "tanks": [
+                    {"key": "e50m", "wotmod": "e50m_4k.wotmod", "nation": "german", "vehicle_dir": "G73_E50_Ausf_M"},
+                    {"key": "custom", "wotmod": "my_custom_pack.wotmod", "nation": "german", "vehicle_dir": "G01_Custom"},
+                ],
+                "maps": [
+                    {"key": "tundra", "map_id": "63_tundra", "wotmod": "tundra_albedo.wotmod"},
+                    {"key": "ensk_big", "map_id": "06_ensk_big", "wotmod": "custom_ensk.wotmod"},
+                ],
+            }), encoding="utf-8")
+            loaded = wot_discovery.load_config(str(cfg_path))
+            self.assertEqual(loaded["tanks"][0]["wotmod"], "wotgim_tank_e50m.wotmod")
+            self.assertEqual(loaded["tanks"][1]["wotmod"], "my_custom_pack.wotmod")
+            self.assertEqual(loaded["maps"][0]["wotmod"], "wotgim_map_tundra.wotmod")
+            self.assertEqual(loaded["maps"][1]["wotmod"], "custom_ensk.wotmod")
+            self.assertEqual(
+                wot_discovery.get_tank_spec_dict({"key": "felice", "wotmod": "felice_4k.wotmod", "nation": "italy", "vehicle_dir": "It35_Felice"}, str(root))["wotmod"],
+                "wotgim_tank_felice.wotmod",
+            )
+            self.assertEqual(
+                unified_core.get_configured_maps(loaded)[0]["wotmod"],
+                "wotgim_map_tundra.wotmod",
+            )
+
+            mods_dir = root / "mods" / pxo.MOD_DIRECTORY
+            mods_dir.mkdir(parents=True)
+            (mods_dir / "wotgim_tank_e50m.wotmod").write_bytes(b"")
+            self.assertTrue(pxo.has_4k_texture_mods(root))
+            (mods_dir / "wotgim_tank_e50m.wotmod").unlink()
+            (mods_dir / "zzz_wotgim_streaming.wotmod").write_bytes(b"")
+            self.assertTrue(pxo.has_4k_texture_mods(root))
 
     def test_4x_falls_back_to_2x_when_exceeding_4096_and_validates_mixed_map(self):
         self.assertEqual(wot_discovery.effective_upscale_factor(512, 2048, 4), 2)
@@ -1454,8 +1610,8 @@ class TestUnifiedWebGUI(unittest.TestCase):
                     },
                 )
 
-            _make_map("01_karelia", "karelia_albedo.wotmod", "maps/karelia_AM.dds")
-            _make_map("04_himmelsdorf", "himmelsdorf_albedo.wotmod", "maps/himmel_AM.dds")
+            _make_map("01_karelia", "wotgim_map_karelia.wotmod", "maps/karelia_AM.dds")
+            _make_map("04_himmelsdorf", "wotgim_map_himmelsdorf.wotmod", "maps/himmel_AM.dds")
 
             cfg = {
                 "game_dir": str(game_dir),
@@ -1464,14 +1620,14 @@ class TestUnifiedWebGUI(unittest.TestCase):
                 "shadows": {k: False for k in unified_core.DEFAULT_SHADOWS_CONFIG if isinstance(unified_core.DEFAULT_SHADOWS_CONFIG[k], bool)},
                 "tanks": [],
                 "maps": [
-                    {"key": "karelia", "map_id": "01_karelia", "name": "Karelia", "wotmod": "karelia_albedo.wotmod", "enabled": True, "scale": 2, "mark_badges": False, "textures": ["maps/karelia_AM.dds"]},
-                    {"key": "himmelsdorf", "map_id": "04_himmelsdorf", "name": "Himmelsdorf", "wotmod": "himmelsdorf_albedo.wotmod", "enabled": True, "scale": 2, "mark_badges": False, "textures": ["maps/himmel_AM.dds"]},
+                    {"key": "karelia", "map_id": "01_karelia", "name": "Karelia", "wotmod": "wotgim_map_karelia.wotmod", "enabled": True, "scale": 2, "mark_badges": False, "textures": ["maps/karelia_AM.dds"]},
+                    {"key": "himmelsdorf", "map_id": "04_himmelsdorf", "name": "Himmelsdorf", "wotmod": "wotgim_map_himmelsdorf.wotmod", "enabled": True, "scale": 2, "mark_badges": False, "textures": ["maps/himmel_AM.dds"]},
                 ],
             }
 
             with mock.patch.object(unified_core, "validate_map_build", return_value=(True, "ok")):
                 unified_core.apply_unified(str(game_dir), cfg, out_dir=str(out_dir), apply_native=False)
-                merged = mods_dir / unified_core.MAPS_ALBEDO_WOTMOD
+                merged = mods_dir / unified_core.MAPS_WOTMOD
                 self.assertTrue(merged.is_file())
                 with zipfile.ZipFile(merged, "r") as zf:
                     self.assertIn("res/maps/karelia_AM.dds", zf.namelist())
@@ -1487,7 +1643,7 @@ class TestUnifiedWebGUI(unittest.TestCase):
                 with zipfile.ZipFile(merged, "r") as zf:
                     self.assertIn("res/maps/karelia_AM.dds", zf.namelist())
                     self.assertNotIn("res/maps/himmel_AM.dds", zf.namelist())
-                self.assertTrue((out_dir / "himmelsdorf_albedo.wotmod").is_file())
+                self.assertTrue((out_dir / "wotgim_map_himmelsdorf.wotmod").is_file())
                 self.assertEqual(unified_core.plan_sync(str(game_dir), str(out_dir), cfg)["total_actions"], 0)
 
     def test_apply_sync_endpoint_dispatches_only_needed_subjobs_and_short_circuits(self):
@@ -1998,6 +2154,45 @@ class TestUnifiedWebGUI(unittest.TestCase):
                 srv.shutdown()
                 srv.server_close()
                 t.join(timeout=2)
+
+    def test_legacy_config_wotmod_normalization_and_xml_detection(self):
+        import patch_xml_optimizations as pxo
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cfg_path = root / "config.json"
+            cfg_path.write_text(json.dumps({
+                "game_dir": str(root),
+                "tanks": [
+                    {"key": "e50m", "wotmod": "e50m_4k.wotmod", "nation": "german", "vehicle_dir": "G73_E50_Ausf_M"},
+                    {"key": "custom", "wotmod": "my_custom_pack.wotmod", "nation": "german", "vehicle_dir": "G01_Custom"},
+                ],
+                "maps": [
+                    {"key": "tundra", "map_id": "63_tundra", "wotmod": "tundra_albedo.wotmod"},
+                    {"key": "ensk_big", "map_id": "06_ensk_big", "wotmod": "custom_ensk.wotmod"},
+                ],
+            }), encoding="utf-8")
+            loaded = wot_discovery.load_config(str(cfg_path))
+            self.assertEqual(loaded["tanks"][0]["wotmod"], "wotgim_tank_e50m.wotmod")
+            self.assertEqual(loaded["tanks"][1]["wotmod"], "my_custom_pack.wotmod")
+            self.assertEqual(loaded["maps"][0]["wotmod"], "wotgim_map_tundra.wotmod")
+            self.assertEqual(loaded["maps"][1]["wotmod"], "custom_ensk.wotmod")
+            self.assertEqual(
+                wot_discovery.get_tank_spec_dict({"key": "felice", "wotmod": "felice_4k.wotmod", "nation": "italy", "vehicle_dir": "It35_Felice"}, str(root))["wotmod"],
+                "wotgim_tank_felice.wotmod",
+            )
+            self.assertEqual(
+                unified_core.get_configured_maps(loaded)[0]["wotmod"],
+                "wotgim_map_tundra.wotmod",
+            )
+
+            mods_dir = root / "mods" / pxo.MOD_DIRECTORY
+            mods_dir.mkdir(parents=True)
+            (mods_dir / "wotgim_tank_e50m.wotmod").write_bytes(b"")
+            self.assertTrue(pxo.has_4k_texture_mods(root))
+            (mods_dir / "wotgim_tank_e50m.wotmod").unlink()
+            (mods_dir / "zzz_wotgim_streaming.wotmod").write_bytes(b"")
+            self.assertTrue(pxo.has_4k_texture_mods(root))
 
 
 if __name__ == "__main__":

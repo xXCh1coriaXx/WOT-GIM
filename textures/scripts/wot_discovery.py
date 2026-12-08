@@ -36,9 +36,19 @@ def _resolve_repo_root() -> str:
 
 REPO_ROOT = _resolve_repo_root()
 try:
-    from .app_paths import CONFIG_PATH as DEFAULT_CONFIG_PATH, OUT_DIR as _DATA_OUT_DIR
+    from .app_paths import (
+        CONFIG_PATH as DEFAULT_CONFIG_PATH,
+        OUT_DIR as _DATA_OUT_DIR,
+        normalize_paths,
+        normalize_ui_prefs,
+    )
 except ImportError:
-    from app_paths import CONFIG_PATH as DEFAULT_CONFIG_PATH, OUT_DIR as _DATA_OUT_DIR
+    from app_paths import (
+        CONFIG_PATH as DEFAULT_CONFIG_PATH,
+        OUT_DIR as _DATA_OUT_DIR,
+        normalize_paths,
+        normalize_ui_prefs,
+    )
 
 _VEHICLE_DIR_RE = re.compile(r"^[A-Z][A-Za-z]*\d+_")
 _LEVEL_PKG_RE = re.compile(r"vehicles_level_(\d+)_hd", re.IGNORECASE)
@@ -607,11 +617,21 @@ def _package_stamps(paths: Sequence[str]) -> tuple[tuple[str, int, int], ...]:
     return tuple(packages)
 
 
+def map_wotmod_name(key: str) -> str:
+    return f"wotgim_map_{key}.wotmod"
+
+
+def normalize_map_wotmod(key: str, raw: Optional[str]) -> str:
+    if not raw or str(raw).lower() == f"{key}_albedo.wotmod".lower():
+        return map_wotmod_name(key)
+    return str(raw)
+
+
 KARELIA_MAP = "01_karelia"
 TUNDRA_MAP = "63_tundra"
 DEFAULT_MAP_SPECS: tuple[Dict[str, Any], ...] = (
-    {"key": "karelia", "map_id": KARELIA_MAP, "name": "Karelia", "wotmod": "karelia_albedo.wotmod"},
-    {"key": "tundra", "map_id": TUNDRA_MAP, "name": "Tundra", "wotmod": "tundra_albedo.wotmod"},
+    {"key": "karelia", "map_id": KARELIA_MAP, "name": "Karelia", "wotmod": "wotgim_map_karelia.wotmod"},
+    {"key": "tundra", "map_id": TUNDRA_MAP, "name": "Tundra", "wotmod": "wotgim_map_tundra.wotmod"},
 )
 LEGACY_MAP_WOTMODS: Dict[str, tuple[str, ...]] = {
     "tundra": ("tundra_albedo_2k.wotmod",),
@@ -805,7 +825,7 @@ def make_map_spec(map_id: str, name: Optional[str] = None, key: Optional[str] = 
             "key": key or default["key"],
             "map_id": map_id,
             "name": name or default["name"],
-            "wotmod": f"{key or default['key']}_albedo.wotmod",
+            "wotmod": map_wotmod_name(key or default["key"]),
         }
     match = _MAP_BASE_PKG.match(f"{map_id}.pkg")
     slug = (match.group(2) if match else map_id).lower()
@@ -815,7 +835,7 @@ def make_map_spec(map_id: str, name: Optional[str] = None, key: Optional[str] = 
         "key": norm_key,
         "map_id": map_id,
         "name": display,
-        "wotmod": f"{norm_key}_albedo.wotmod",
+        "wotmod": map_wotmod_name(norm_key),
     }
 
 
@@ -1689,6 +1709,25 @@ def load_config(config_path: str = DEFAULT_CONFIG_PATH) -> Dict[str, Any]:
         merged["anm_model"] = DEFAULT_ANM_MODEL
         if "tanks" not in loaded or not isinstance(loaded["tanks"], list):
             merged["tanks"] = defaults["tanks"]
+        else:
+            merged["tanks"] = [
+                {**t, "wotmod": wot_common.normalize_tank_wotmod(t["key"], t.get("wotmod"))}
+                if isinstance(t, dict) and t.get("key") and "wotmod" in t else t
+                for t in loaded["tanks"]
+            ]
+        if isinstance(loaded.get("maps"), list):
+            norm_maps = []
+            for m in loaded["maps"]:
+                if isinstance(m, dict) and m.get("map_id") and "wotmod" in m:
+                    spec = make_map_spec(str(m["map_id"]), name=m.get("name"), key=m.get("key"))
+                    norm_maps.append({**m, "wotmod": normalize_map_wotmod(spec["key"], m.get("wotmod"))})
+                else:
+                    norm_maps.append(m)
+            merged["maps"] = norm_maps
+        if "paths" in loaded:
+            merged["paths"] = normalize_paths(loaded.get("paths"))
+        if "ui" in loaded:
+            merged["ui"] = normalize_ui_prefs(loaded.get("ui"))
         return merged
 
 
@@ -1701,7 +1740,7 @@ def get_tank_spec_dict(
     nation = tank_entry["nation"]
     vehicle_dir = tank_entry["vehicle_dir"]
     key = tank_entry.get("key") or _clean_display_name(vehicle_dir).lower().replace(" ", "_")
-    wotmod = tank_entry.get("wotmod") or f"{key}_4k.wotmod"
+    wotmod = wot_common.normalize_tank_wotmod(key, tank_entry.get("wotmod"))
     display_name = tank_entry.get("display_name") or _clean_display_name(vehicle_dir)
     enabled = bool(tank_entry.get("enabled", True))
     include_chassis = bool(tank_entry.get("include_chassis", False))

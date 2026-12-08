@@ -159,7 +159,7 @@ def attachment_archive_matches(path, assets, *, scale=2, model=MODEL, verify_mem
 
 
 def build_attachment_wotmod(game_dir, out_dir, assets, *, compute_mode="auto", e_cores_only=True,
-                            progress_cb=None, cancel_event=None, scale=2, model=MODEL):
+                            progress_cb=None, cancel_event=None, scale=2, model=MODEL, cache_dir=None):
     """Build one shared archive and atomically replace it only after validation."""
     records, recipe = _assets_and_recipe(assets, scale, model)
     output = Path(out_dir) / ATTACHMENT_WOTMOD
@@ -184,11 +184,13 @@ def build_attachment_wotmod(game_dir, out_dir, assets, *, compute_mode="auto", e
                 if is_map_normal(entry):
                     original, info, top_data, top = upscaled_companion(
                         packages, asset["package"], entry, "nm", game_dir, work, tag, compute_mode, scale,
-                        e_cores_only=e_cores_only, cancel_event=cancel_event, eff_scale_override=factor)
+                        e_cores_only=e_cores_only, cancel_event=cancel_event, eff_scale_override=factor,
+                        cache_dir=cache_dir)
                 else:
                     original, info, top_data, top = upscaled_top(
                         packages, asset["package"], entry, game_dir, work, tag, False, compute_mode, scale,
-                        e_cores_only=e_cores_only, cancel_event=cancel_event, model=model, eff_scale_override=factor)
+                        e_cores_only=e_cores_only, cancel_event=cancel_event, model=model, eff_scale_override=factor,
+                        cache_dir=cache_dir)
                 extra = factor.bit_length() - 1
                 width, height, fourcc = top["width"], top["height"], info["fourcc"]
                 payload = top_data[128:] + original[128:] + low_data[128:]

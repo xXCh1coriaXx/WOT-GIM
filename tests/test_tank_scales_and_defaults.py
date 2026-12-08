@@ -72,8 +72,8 @@ class TestTankScalesAndDefaults(unittest.TestCase):
         cfg = {
             "defaults": {"tank_am_scale": 2, "tank_anm_scale": 1, "camo_scale": 2, "map_scale": 2},
             "maps": [
-                {"key": "tundra", "map_id": "63_tundra", "name": "Tundra", "wotmod": "tundra_albedo.wotmod", "textures": []},
-                {"key": "karelia", "map_id": "01_karelia", "name": "Karelia", "wotmod": "karelia_albedo.wotmod", "scale": 4, "textures": []},
+                {"key": "tundra", "map_id": "63_tundra", "name": "Tundra", "wotmod": "wotgim_map_tundra.wotmod", "textures": []},
+                {"key": "karelia", "map_id": "01_karelia", "name": "Karelia", "wotmod": "wotgim_map_karelia.wotmod", "scale": 4, "textures": []},
             ],
         }
         tank_inherit = {"key": "t1", "nation": "british", "vehicle_dir": "GB01_Test"}
@@ -105,7 +105,7 @@ class TestTankScalesAndDefaults(unittest.TestCase):
             cfg = {
                 "game_dir": str(root),
                 "defaults": {"tank_am_scale": 2, "tank_anm_scale": 1, "camo_scale": 4, "map_scale": 4},
-                "tanks": [{"key": "gb01_test", "wotmod": "gb01_test_4k.wotmod", "nation": "british", "vehicle_dir": "GB01_Test"}],
+                "tanks": [{"key": "gb01_test", "wotmod": "wotgim_tank_gb01_test.wotmod", "nation": "british", "vehicle_dir": "GB01_Test"}],
             }
             spec = wot_discovery.get_tank_spec_dict(cfg["tanks"][0], str(root), config=cfg)
             self.assertEqual([t[7] for t in spec["textures"]], ["AM"])
@@ -165,7 +165,7 @@ class TestTankScalesAndDefaults(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             _make_fake_tank_client(root)
-            cfg = {"game_dir": str(root), "tanks": [{"key": "gb01_test", "wotmod": "gb01_test_4k.wotmod", "nation": "british", "vehicle_dir": "GB01_Test"}]}
+            cfg = {"game_dir": str(root), "tanks": [{"key": "gb01_test", "wotmod": "wotgim_tank_gb01_test.wotmod", "nation": "british", "vehicle_dir": "GB01_Test"}]}
             spec = wot_discovery.get_tank_spec_dict(cfg["tanks"][0], str(root), config=cfg)
             recipe = build_mod.tank_recipe_digest(str(root), spec, wot_discovery.DEFAULT_AM_MODEL, wot_discovery.DEFAULT_ANM_MODEL)
             entries = {}

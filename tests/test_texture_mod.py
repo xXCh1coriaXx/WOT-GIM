@@ -461,9 +461,9 @@ class TestWotDiscovery(unittest.TestCase):
             cfg["game_dir"] = game_dir
             cfg["include_camos"] = False
             cfg["tanks"] = [
-                {"key": "cruiser_iv", "wotmod": "cruiser_iv_4k.wotmod", "nation": "british",
+                {"key": "cruiser_iv", "wotmod": "wotgim_tank_cruiser_iv.wotmod", "nation": "british",
                  "vehicle_dir": "GB59_Cruiser_Mk_IV", "enabled": True},
-                {"key": "felice", "wotmod": "felice_4k.wotmod", "nation": "italy",
+                {"key": "felice", "wotmod": "wotgim_tank_felice.wotmod", "nation": "italy",
                  "vehicle_dir": "It35_Felice", "enabled": False},
             ]
             wot_discovery.save_config(cfg, cfg_path)
@@ -471,15 +471,15 @@ class TestWotDiscovery(unittest.TestCase):
             self.assertEqual(reloaded["game_dir"], game_dir)
             self.assertFalse(reloaded["include_camos"])
 
-            # Pre-create cruiser_iv_4k.wotmod in out_dir and a stale disabled mod in mods/2.4.3.0
-            wot_common.write_wotmod_stored(os.path.join(out_dir, "cruiser_iv_4k.wotmod"), {"res/a.txt": b"ok"})
-            wot_common.write_wotmod_stored(os.path.join(mods_243, "felice_4k.wotmod"), {"res/old.txt": b"old"})
+            # Pre-create wotgim_tank_cruiser_iv.wotmod in out_dir and a stale disabled mod in mods/2.4.3.0
+            wot_common.write_wotmod_stored(os.path.join(out_dir, "wotgim_tank_cruiser_iv.wotmod"), {"res/a.txt": b"ok"})
+            wot_common.write_wotmod_stored(os.path.join(mods_243, "wotgim_tank_felice.wotmod"), {"res/old.txt": b"old"})
 
             res = build_mod.patch_sync(game_dir=game_dir, config=reloaded, out_dir=out_dir)
             self.assertEqual(res["version"], "2.4.3.0")
             self.assertTrue(os.path.isfile(os.path.join(mods_243, wot_common.STREAMING_WOTMOD)))
-            self.assertTrue(os.path.isfile(os.path.join(mods_243, "cruiser_iv_4k.wotmod")))
-            self.assertFalse(os.path.isfile(os.path.join(mods_243, "felice_4k.wotmod")))
+            self.assertTrue(os.path.isfile(os.path.join(mods_243, "wotgim_tank_cruiser_iv.wotmod")))
+            self.assertFalse(os.path.isfile(os.path.join(mods_243, "wotgim_tank_felice.wotmod")))
 
 
 class TestHwCompute(unittest.TestCase):
@@ -568,7 +568,7 @@ class TestModelMergingAndParallelBuild(unittest.TestCase):
 
             spec = {
                 "key": "mock_tank",
-                "wotmod": "mock_tank_4k.wotmod",
+                "wotmod": "wotgim_tank_mock_tank.wotmod",
                 "nation": "british",
                 "vehicle_dir": "GB99_Mock",
                 "textures": [

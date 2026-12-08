@@ -193,7 +193,7 @@ def _mods_dir(client: Path) -> Path:
 
 
 def has_4k_texture_mods(client: Path, *, mod_index: ModPackageIndex | None = None) -> bool:
-    """Return True if z_tank_4k_streaming.wotmod or *_4k.wotmod exists under mods/<MOD_DIRECTORY>/."""
+    """Return True if WOT G.I.M tank/streaming texture archives exist under mods/<MOD_DIRECTORY>/."""
     mods_dir = _mods_dir(client)
     if not mods_dir.is_dir():
         return False
@@ -203,7 +203,11 @@ def has_4k_texture_mods(client: Path, *, mod_index: ModPackageIndex | None = Non
     )
     for path in paths:
         low = path.name.casefold()
-        if low == "z_tank_4k_streaming.wotmod" or low.endswith("_4k.wotmod"):
+        if (
+            low in ("z_tank_4k_streaming.wotmod", "zzz_tank_4k_streaming.wotmod", "zzz_wotgim_streaming.wotmod")
+            or low.endswith("_4k.wotmod")
+            or low.startswith("wotgim_tank_")
+        ):
             return True
     return False
 

@@ -10,9 +10,9 @@ This document defines the UI layout, interaction patterns, state management, and
    - Displays the **Pending Sync** strip (`#syncPlanCard` when edits or sync actions are pending), **Unified Core Package** summary card, **Configured 4K Vehicles** quick cards (`Enabled` toggle, `Manage` -> jumps to `Vehicles`, `Build & Sync`), and **Camouflages, 3D Attachments & Maps** summary cards. Camouflage `Manage` opens the selected-pattern manager on the Dashboard; map `Manage` opens `Maps`.
    - **Rule:** Never place deep texture galleries, catalogs, or nested inspector modals on the Dashboard.
 2. **Vehicles** (`#panel-vehicles`, `data-tab="vehicles"`): Two sub-views (`My Vehicles` and `+ Add from Client`).
-3. **Maps** (`#panel-maps`, `data-tab="maps"`): Dedicated top-level workspace for per-map texture packages (`*_albedo.wotmod`, merged into `maps_albedo*.wotmod` on deploy).
+3. **Maps** (`#panel-maps`, `data-tab="maps"`): Dedicated top-level workspace for per-map texture packages (`wotgim_map_*.wotmod`, merged into `wotgim_maps*.wotmod` on deploy).
 4. **Shadows, Visuals & Proxy** (`#panel-shadows`, `data-tab="shadows"`): VFS Core toggles + Native EXE / D3D11 proxy settings.
-5. **Settings & Git** (`#panel-settings`, `data-tab="settings"`): Setup Assistant, client folder, VRAM profile, Global Upscale Defaults, hardware compute, locked AI model summary, and Git info.
+5. **Settings & Git** (`#panel-settings`, `data-tab="settings"`): Setup Assistant, client folder (`Browse…`, `Open`, `Auto-Detect`), VRAM profile, Global Upscale Defaults, hardware compute, locked AI model summary, **Storage & Cache Locations** (configurable `storage_root` or per-folder `cache_dir` / `out_dir` / `ov_cache_dir` overrides with live migration banner & move-on-Save workflow), **App & Window Preferences** (`startup_tab`, `minimize_to_tray`, `remember_window`), right-column **Storage & Maintenance** card (disk usage breakdown, stale WoT version mod cleanup, unused texture cache pruning), and Git info.
 
 ---
 
@@ -68,7 +68,7 @@ Every texture domain workspace follows the exact same 6-layer vertical flow:
 
 ## 5. Garage Sync Integration (`unified/garage_sync/`)
 
-- A read-only Python 2.7 Hangar exporter (`mod_wotgim_garage.pyc`, packed into `zzz_wot_unified_v1_core.wotmod`) writes `%LOCALAPPDATA%\WOT-GIM\garage_snapshot.json`.
+- A read-only Python 2.7 Hangar exporter (`mod_wotgim_garage.pyc`, packed into `zzz_wotgim_core.wotmod`) writes `%LOCALAPPDATA%\WOT-GIM\garage_snapshot.json`.
 - `GET /api/garage` surfaces matched vehicles, full 3D styles, equipped camouflages, and individually mounted 3D attachments.
   - **Vehicles → `+ Add from Client`**: `In My Garage` filter toggle (`#catalogGarageOnly`), `In Garage` + `3D: <Style>` pills on cards, auto-enables equipped 3D style chassis when added, and shows `#garageHintBanner` when no snapshot exists yet.
   - **Vehicles → `My Vehicles`**: equipped 3D styles and per-pattern previews and Upscale toggles in `#vehGarageCamosRow`. Pattern selection is shared by all vehicles using the texture.

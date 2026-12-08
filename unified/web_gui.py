@@ -11,6 +11,7 @@ import ctypes
 import gzip
 import hashlib
 import http.client
+import inspect
 import secrets
 import time
 import functools
@@ -49,9 +50,14 @@ for _p in (_TEXTURES_SCRIPTS, _SHADOWS_DIR, os.path.dirname(os.path.abspath(__fi
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
+import app_paths  # noqa: E402
+import cache_report  # noqa: E402
 import hw_compute  # noqa: E402
+import map_textures  # noqa: E402
+import ov_upscaler  # noqa: E402
+import wot_locate  # noqa: E402
 
-from wot_common import CAMOS_WOTMOD, camo_archive_paths, parse_dds_header  # noqa: E402
+from wot_common import CAMOS_WOTMOD, camo_archive_paths, normalize_tank_wotmod, parse_dds_header  # noqa: E402
 from wot_discovery import (  # noqa: E402
     CONFIG_IO_LOCK,
     DEFAULT_AM_MODEL,
@@ -73,9 +79,12 @@ from wot_discovery import (  # noqa: E402
     is_camo_entry,
     is_excluded_map_vegetation,
     is_map_normal,
+    load_config,
     map_albedo_blocker,
     map_asset_scale,
     normalize_defaults,
+    normalize_paths,
+    normalize_ui_prefs,
     rescan_client_catalogs,
     resolve_camo_specs,
     resolve_tank_textures,
@@ -118,15 +127,18 @@ from unified_core import (  # noqa: E402
     mutation_lock,
     _atomic_copy,
     build_unified_core_wotmod,
+    clean_stale_version_packages,
     cleanup_sync_packages,
     clear_map_validation_cache,
     deploy_configured_maps,
     effective_compute_mode,
     ensure_unified_config,
+    finalize_storage_migration_cleanup,
     find_map_config,
     get_configured_maps,
     install_map_package,
     map_package_status,
+    migrate_storage_folders,
     normalize_shadows,
     plan_sync,
     remove_map_package,
@@ -134,6 +146,7 @@ from unified_core import (  # noqa: E402
     resolve_selected_attachment_textures,
     restore_stock,
     selected_attachment_ids,
+    stale_version_packages,
     sync_attachment_package,
     serialize_maps_for_config,
 )
@@ -248,13 +261,50 @@ def _classify_tank_texture(rel_base: str) -> tuple[str, str, Optional[str]]:
     return "other", "Other", skin_name
 
 
-def _map_archive(map_spec: Dict[str, Any]) -> Path:
-    return Path(DEFAULT_OUT_DIR) / map_spec["wotmod"]
+def _runtime_paths(cfg: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    default_ov = (
+        app_paths.OV_CACHE_DIR
+        if getattr(ov_upscaler, "_OV_CACHE_DIR_SET", False)
+        else ov_upscaler.OV_CACHE_DIR
+    )
+    resolved = app_paths.resolve_storage_paths(
+        cfg,
+        default_out_dir=DEFAULT_OUT_DIR,
+        default_cache_dir=DEFAULT_CACHE_DIR,
+        default_ov_cache_dir=default_ov,
+    )
+    if os.path.normcase(os.path.abspath(resolved["cache_dir"])) == os.path.normcase(os.path.abspath(DEFAULT_CACHE_DIR)):
+        resolved["map_cache_dir"] = DEFAULT_MAP_CACHE_DIR
+    return resolved
 
 
-def _map_built_entries(map_spec: Dict[str, Any]) -> set[str]:
+def _tk_browse_folder(initial_dir: str = "", title: str = "Select Folder") -> str:
     try:
-        return set(read_map_manifest(_map_archive(map_spec))["sources"])
+        import tkinter as tk  # noqa: PLC0415
+        from tkinter import filedialog  # noqa: PLC0415
+    except ImportError as err:
+        raise RuntimeError("Folder picker is unavailable in this environment") from err
+    root = tk.Tk()
+    try:
+        root.withdraw()
+        root.attributes("-topmost", True)
+        kwargs: Dict[str, Any] = {"title": title or "Select Folder"}
+        expanded = os.path.expandvars(initial_dir.strip()) if isinstance(initial_dir, str) and initial_dir.strip() else ""
+        if expanded and os.path.isdir(expanded):
+            kwargs["initialdir"] = expanded
+        selected = filedialog.askdirectory(**kwargs)
+        return os.path.normpath(selected) if selected else ""
+    finally:
+        root.destroy()
+
+
+def _map_archive(map_spec: Dict[str, Any], out_dir: str = DEFAULT_OUT_DIR) -> Path:
+    return Path(out_dir) / map_spec["wotmod"]
+
+
+def _map_built_entries(map_spec: Dict[str, Any], out_dir: str = DEFAULT_OUT_DIR) -> set[str]:
+    try:
+        return set(read_map_manifest(_map_archive(map_spec, out_dir))["sources"])
     except (OSError, ValueError, KeyError, zipfile.BadZipFile):
         return set()
 
@@ -602,7 +652,7 @@ class JobManager:
                 target_ids[job["target"]] = job["id"]
         return self._queue_payload_locked()
 
-    def start(self, label: str, fn: Optional[Callable] = None, *, subjobs=None, queueable=False, target=None, lock_key=None) -> bool:
+    def start(self, label: str, fn: Optional[Callable] = None, *, subjobs=None, queueable=False, target=None, lock_key=None, lock_out_dir=None) -> bool:
         if subjobs is None and fn is None:
             raise ValueError("A job function or explicit subjobs are required")
         entries = ([self._normalize_subjob(item) for item in subjobs]
@@ -619,11 +669,14 @@ class JobManager:
             if entry["target"]:
                 earlier_targets.add(entry["target"])
 
+        lock_out = DEFAULT_OUT_DIR if lock_out_dir is None else lock_out_dir
+        effective_lock_key = (lock_key, lock_out) if lock_out_dir is not None else lock_key
+
         with self._cond:
             if self._closing or (self._running and self._cancel_event.is_set()):
                 return False
             if self._running:
-                if not queueable or not self._batch_queueable or lock_key != self._lock_key:
+                if not queueable or not self._batch_queueable or effective_lock_key != self._lock_key:
                     return False
                 active_targets = {
                     j["target"] for j in self._jobs
@@ -637,12 +690,12 @@ class JobManager:
             else:
                 operation_lock = None
                 if lock_key is not None:
-                    operation_lock = mutation_lock(lock_key, DEFAULT_OUT_DIR)
+                    operation_lock = mutation_lock(lock_key, lock_out)
                     try:
                         operation_lock.__enter__()
                     except RuntimeError:
                         return False
-                self._lock_key = lock_key
+                self._lock_key = effective_lock_key
                 self._running = True
                 self._batch_queueable = queueable
                 self._cancel_event.clear()
@@ -860,11 +913,11 @@ def _local_file(directory: str, filename: str, suffix: str) -> Optional[Path]:
     return path if path.parent == root else None
 
 
-def _built_texture_archive(tank: Dict[str, Any]) -> Optional[Path]:
+def _built_texture_archive(tank: Dict[str, Any], out_dir: str = DEFAULT_OUT_DIR) -> Optional[Path]:
     key = tank.get("key")
     if not key:
         return None
-    return _local_file(DEFAULT_OUT_DIR, tank.get("wotmod") or f"{key}_4k.wotmod", ".wotmod")
+    return _local_file(out_dir, normalize_tank_wotmod(key, tank.get("wotmod")), ".wotmod")
 
 
 _NORMAL_PREVIEW_SUFFIXES = (
@@ -942,6 +995,7 @@ def _make_build_runtime(
         use_npu = bool(fresh_cfg.get("use_npu", True))
         return {
             "cfg": fresh_cfg,
+            "paths": _runtime_paths(fresh_cfg),
             "game_dir": gdir,
             "mods_dir": deployment.mods_dir,
             "am_model": fresh_cfg.get("am_model", DEFAULT_AM_MODEL),
@@ -967,13 +1021,15 @@ def _make_build_runtime(
 
     def _build_single_tank(t_key: str, progress_cb, cancel_event, cpu_workers: int = 0):
         rt = _load_runtime_cfg()
+        paths = rt["paths"]
+        ov_upscaler.set_ov_cache_dir(paths["ov_cache_dir"])
         all_specs = resolve_albedo_tank_specs(rt["cfg"], rt["game_dir"], include_disabled=True)
         if t_key not in all_specs:
             raise ValueError(f"Unknown build target: {t_key}")
         spec = all_specs[t_key]
         tank_mark = bool(explicit_mark) if explicit_mark is not None else rt["tank_badge_map"].get(t_key, False)
         t_out = build_texture_wotmod(
-            tank_key=t_key, game_dir=rt["game_dir"], out_dir=DEFAULT_OUT_DIR,
+            tank_key=t_key, game_dir=rt["game_dir"], out_dir=paths["out_dir"], cache_dir=paths["cache_dir"],
             use_ai=True, mark_badges=tank_mark, rebuild_cache=False,
             am_model=rt["am_model"], anm_model=rt["anm_model"], gpu_id=rt["gpu_id"],
             tank_spec=spec, progress_cb=progress_cb, cancel_event=cancel_event,
@@ -982,19 +1038,22 @@ def _make_build_runtime(
         )
         if rt["mods_dir"] and os.path.isdir(rt["mods_dir"]):
             deployment.require_current(game_closed=True)
-            _sync_wotmod(t_out, spec["wotmod"], DEFAULT_OUT_DIR, False, rt["mods_dir"], cancel_event=cancel_event)
+            _sync_wotmod(t_out, spec["wotmod"], paths["out_dir"], False, rt["mods_dir"], cancel_event=cancel_event)
 
     def _build_core(progress_cb, cancel_event):
         rt = _load_runtime_cfg()
-        res = build_unified_core_wotmod(rt["game_dir"], rt["cfg"], out_dir=DEFAULT_OUT_DIR,
-                                       progress_cb=progress_cb, cancel_event=cancel_event)
+        paths = rt["paths"]
+        res = build_unified_core_wotmod(rt["game_dir"], rt["cfg"], out_dir=paths["out_dir"],
+                                        progress_cb=progress_cb, cancel_event=cancel_event)
         if rt["mods_dir"]:
             deployment.require_current(game_closed=True)
             os.makedirs(rt["mods_dir"], exist_ok=True)
-            _sync_wotmod(res["path"], CORE_WOTMOD, DEFAULT_OUT_DIR, False, rt["mods_dir"], cancel_event=cancel_event)
+            _sync_wotmod(res["path"], CORE_WOTMOD, paths["out_dir"], False, rt["mods_dir"], cancel_event=cancel_event)
 
     def _build_camos(progress_cb, cancel_event, cpu_workers: int = 0):
         rt = _load_runtime_cfg()
+        paths = rt["paths"]
+        ov_upscaler.set_ov_cache_dir(paths["ov_cache_dir"])
         fresh_camo_paths = selected_camo_paths(rt["cfg"])
         fresh_camo_specs = resolve_camo_specs(
             rt["game_dir"], fresh_camo_paths, effective_camo_scale(rt["cfg"])
@@ -1002,7 +1061,7 @@ def _make_build_runtime(
         if not fresh_camo_specs:
             raise ValueError("Select at least one camouflage texture first")
         c_out = build_camos_wotmod(
-            game_dir=rt["game_dir"], out_dir=DEFAULT_OUT_DIR,
+            game_dir=rt["game_dir"], out_dir=paths["out_dir"], cache_dir=paths["cache_dir"],
             use_ai=True, rebuild_cache=False, am_model=rt["am_model"], gpu_id=rt["gpu_id"],
             progress_cb=progress_cb, cancel_event=cancel_event,
             e_cores_only=rt["e_cores_only"], use_npu=rt["use_npu"], compute_mode=rt["compute_mode"],
@@ -1011,23 +1070,28 @@ def _make_build_runtime(
         )
         if rt["mods_dir"] and os.path.isdir(rt["mods_dir"]):
             deployment.require_current(game_closed=True)
-            _sync_wotmod(c_out, CAMOS_WOTMOD, DEFAULT_OUT_DIR, False, rt["mods_dir"], cancel_event=cancel_event)
+            _sync_wotmod(c_out, CAMOS_WOTMOD, paths["out_dir"], False, rt["mods_dir"], cancel_event=cancel_event)
 
     def _build_attachments(progress_cb, cancel_event):
         rt = _load_runtime_cfg()
+        paths = rt["paths"]
+        ov_upscaler.set_ov_cache_dir(paths["ov_cache_dir"])
         ids = selected_attachment_ids(rt["cfg"])
         if not ids:
             raise ValueError("Select at least one 3D attachment first")
         assets = resolve_selected_attachment_textures(rt["game_dir"], ids)
         output = build_attachment_wotmod(
-            rt["game_dir"], DEFAULT_OUT_DIR, assets, compute_mode=rt["map_compute_mode"],
+            rt["game_dir"], paths["out_dir"], assets, compute_mode=rt["map_compute_mode"],
             e_cores_only=rt["e_cores_only"], progress_cb=progress_cb, cancel_event=cancel_event,
+            cache_dir=paths["map_cache_dir"],
         )
         deployment.require_current(game_closed=True)
         sync_attachment_package(output, deployment.mods_dir, cancel_event)
 
     def _build_map_target(m_key: str, progress_cb, cancel_event, cpu_workers: int = 0):
         rt = _load_runtime_cfg()
+        paths = rt["paths"]
+        ov_upscaler.set_ov_cache_dir(paths["ov_cache_dir"])
         fresh_map_cfg = find_map_config(rt["cfg"], m_key)
         if fresh_map_cfg is None:
             raise ValueError(f"Unknown map: {m_key}")
@@ -1042,12 +1106,31 @@ def _make_build_runtime(
             if explicit_mark is not None
             else bool(fresh_map_cfg.get("mark_badges", False))
         )
-        build_map_selection(
-            rt["game_dir"], fresh_map_cfg, fresh_map_specs, fresh_map_scale, progress_cb, cancel_event,
-            output_path=_map_archive(fresh_map_cfg), mark_badges=fresh_map_mark,
-            compute_mode=rt["map_compute_mode"], e_cores_only=rt["e_cores_only"], model=rt["am_model"],
-            cpu_workers=cpu_workers,
-        )
+        map_kwargs: Dict[str, Any] = {
+            "output_path": _map_archive(fresh_map_cfg, paths["out_dir"]),
+            "mark_badges": fresh_map_mark,
+            "compute_mode": rt["map_compute_mode"],
+            "e_cores_only": rt["e_cores_only"],
+            "model": rt["am_model"],
+            "cpu_workers": cpu_workers,
+        }
+        if "cache_dir" in inspect.signature(build_map_selection).parameters:
+            map_kwargs["cache_dir"] = paths["map_cache_dir"]
+            build_map_selection(
+                rt["game_dir"], fresh_map_cfg, fresh_map_specs, fresh_map_scale, progress_cb, cancel_event,
+                **map_kwargs,
+            )
+        else:
+            prev_map_cache = map_textures.DEFAULT_MAP_CACHE_DIR
+            if paths["cache_dir"] != DEFAULT_CACHE_DIR:
+                map_textures.DEFAULT_MAP_CACHE_DIR = paths["map_cache_dir"]
+            try:
+                build_map_selection(
+                    rt["game_dir"], fresh_map_cfg, fresh_map_specs, fresh_map_scale, progress_cb, cancel_event,
+                    **map_kwargs,
+                )
+            finally:
+                map_textures.DEFAULT_MAP_CACHE_DIR = prev_map_cache
 
     return {
         "load_runtime_cfg": _load_runtime_cfg,
@@ -1068,10 +1151,12 @@ def _dispatch_apply_sync(
 ) -> tuple[int, Dict[str, Any]]:
     with CONFIG_IO_LOCK:
         cfg = ensure_unified_config(config_path)
+    paths = _runtime_paths(cfg)
+    out_dir = paths["out_dir"]
     deployment = ClientDeploymentTarget.capture(cfg["game_dir"])
     shadows_cfg = normalize_shadows(cfg.get("shadows"))
     native_st = _inspect_native_shadow(cfg["game_dir"], shadows_cfg)
-    plan = plan_sync(cfg["game_dir"], DEFAULT_OUT_DIR, cfg, native_status=native_st)
+    plan = plan_sync(cfg["game_dir"], out_dir, cfg, native_status=native_st)
     if not plan["valid"]:
         return 400, {"error": f"Invalid World of Tanks client directory: {cfg['game_dir']}"}
 
@@ -1104,10 +1189,11 @@ def _dispatch_apply_sync(
     elif plan["core_sync"]:
         def _sync_core(_pcb, cancel_event):
             rt = _load_runtime_cfg()
+            rt_out = rt["paths"]["out_dir"]
             deployment.require_current(game_closed=True)
             os.makedirs(rt["mods_dir"], exist_ok=True)
-            _sync_wotmod(os.path.join(DEFAULT_OUT_DIR, CORE_WOTMOD), CORE_WOTMOD, DEFAULT_OUT_DIR,
-                        False, rt["mods_dir"], cancel_event=cancel_event)
+            _sync_wotmod(os.path.join(rt_out, CORE_WOTMOD), CORE_WOTMOD, rt_out,
+                         False, rt["mods_dir"], cancel_event=cancel_event)
         subjobs.append(("Sync Unified Core", "core", _sync_core))
 
     # The current package must be published before removing a working predecessor.
@@ -1116,7 +1202,7 @@ def _dispatch_apply_sync(
         def _run_cleanup(_pcb, _ce, snap_plan=plan):
             rt = _load_runtime_cfg()
             deployment.require_current(game_closed=True)
-            cleanup_sync_packages(rt["mods_dir"], DEFAULT_OUT_DIR, snap_plan)
+            cleanup_sync_packages(rt["mods_dir"], rt["paths"]["out_dir"], snap_plan)
         subjobs.append(("Cleanup", "cleanup", _run_cleanup,
                         {"exclusive": True, "depends_on": core_prerequisites}))
 
@@ -1124,7 +1210,7 @@ def _dispatch_apply_sync(
         def _run_native(_pcb, _ce):
             rt = _load_runtime_cfg()
             deployment.require_current(game_closed=True)
-            for line in apply_native_profile(rt["game_dir"], rt["cfg"], DEFAULT_OUT_DIR):
+            for line in apply_native_profile(rt["game_dir"], rt["cfg"], rt["paths"]["out_dir"]):
                 print(f"[NATIVE] {line}")
         subjobs.append(("Native EXE & Proxy", "native", _run_native,
                         {"exclusive": True, "depends_on": core_prerequisites}))
@@ -1146,26 +1232,26 @@ def _dispatch_apply_sync(
 
         def _sync_tank(_pcb, _ce, name=spec["wotmod"]):
             deployment.require_current(game_closed=True)
-            _atomic_copy(os.path.join(DEFAULT_OUT_DIR, name), os.path.join(deployment.mods_dir, name))
+            _atomic_copy(os.path.join(out_dir, name), os.path.join(deployment.mods_dir, name))
 
         subjobs.append((t_label, t_key, _sync_tank))
 
     if plan["camos_build"]:
-        subjobs.append(("4K Camouflages", "camos", lambda pcb, ce, cw=balanced_workers: _build_camos(pcb, ce, cpu_workers=cw)))
+        subjobs.append(("Camouflages", "camos", lambda pcb, ce, cw=balanced_workers: _build_camos(pcb, ce, cpu_workers=cw)))
     elif plan["camos_sync"]:
         def _sync_camos(_pcb, _ce):
             rt = _load_runtime_cfg()
             if rt["mods_dir"] and os.path.isdir(rt["mods_dir"]):
                 deployment.require_current(game_closed=True)
-                _atomic_copy(os.path.join(DEFAULT_OUT_DIR, CAMOS_WOTMOD), os.path.join(rt["mods_dir"], CAMOS_WOTMOD))
-        subjobs.append(("Sync 4K Camouflages", "camos", _sync_camos))
+                _atomic_copy(os.path.join(rt["paths"]["out_dir"], CAMOS_WOTMOD), os.path.join(rt["mods_dir"], CAMOS_WOTMOD))
+        subjobs.append(("Sync Camouflages", "camos", _sync_camos))
 
     if plan.get("attachments_action") == "build":
         subjobs.append(("3D Attachments", "attachments", ops["build_attachments"], {"exclusive": True}))
     elif plan.get("attachments_action") == "sync":
         def _sync_attachments(_pcb, cancel_event):
             deployment.require_current(game_closed=True)
-            sync_attachment_package(Path(DEFAULT_OUT_DIR) / ATTACHMENT_WOTMOD, deployment.mods_dir, cancel_event)
+            sync_attachment_package(Path(out_dir) / ATTACHMENT_WOTMOD, deployment.mods_dir, cancel_event)
 
         subjobs.append(("Sync 3D Attachments", "attachments", _sync_attachments))
 
@@ -1178,12 +1264,12 @@ def _dispatch_apply_sync(
         def _deploy_maps(_pcb, _ce):
             rt = _load_runtime_cfg()
             deployment.require_current(game_closed=True)
-            deploy_configured_maps(rt["game_dir"], DEFAULT_OUT_DIR, rt["cfg"])
+            deploy_configured_maps(rt["game_dir"], rt["paths"]["out_dir"], rt["cfg"])
         subjobs.append(("Install Maps", "maps_deploy", _deploy_maps,
                         {"depends_on": [f"map:{key}" for key in plan["maps_build"]]}))
 
     label = "Apply Core & Native" if apply_native_raw is True else "Apply & Sync"
-    if not job_mgr.start(label, subjobs=subjobs, queueable=True, lock_key=cfg["game_dir"]):
+    if not job_mgr.start(label, subjobs=subjobs, queueable=True, lock_key=cfg["game_dir"], lock_out_dir=out_dir):
         return 409, {"error": "Another job is already running"}
     return 202, {"ok": True, "started": "apply-core", "subjobs": len(subjobs)}
 
@@ -1201,10 +1287,11 @@ def start_apply_sync_job(config_path: str, job_mgr: JobManager) -> tuple[bool, s
 def start_verify_job(config_path: str, job_mgr: JobManager) -> tuple[bool, str]:
     """In-process helper to trigger Unified Verification (shared by HTTP API and tray menu)."""
     cfg = ensure_unified_config(config_path)
+    paths = _runtime_paths(cfg)
 
     def _run(progress_cb, _cancel_event):
         return run_unified_verification(
-            game_dir=cfg["game_dir"], config=cfg, progress_cb=progress_cb,
+            repo_dir=paths["out_dir"], game_dir=cfg["game_dir"], config=cfg, progress_cb=progress_cb,
         )
 
     if not job_mgr.start("Verify Unified", _run):
@@ -1376,12 +1463,13 @@ def make_handler(config_path: str, job_mgr: JobManager):
             if path == "/api/status":
                 try:
                     cfg = ensure_unified_config(config_path)
+                    paths = _runtime_paths(cfg)
                     configured = get_configured_maps(cfg)
                     if qs.get("rescan") == ["1"]:
                         rescan_client_catalogs(cfg["game_dir"], [item["map_id"] for item in configured])
                         clear_map_validation_cache()
                         clear_attachment_discovery_cache()
-                    status = get_unified_status(cfg["game_dir"], DEFAULT_OUT_DIR, cfg)
+                    status = get_unified_status(cfg["game_dir"], paths["out_dir"], cfg)
                     status["maps"] = [_map_package_summary(m_cfg, m_st) for m_cfg, m_st in zip(configured, status["maps"])]
                 except (OSError, ValueError, TypeError, KeyError) as err:
                     self._send_json(400, {"error": f"Could not load client status: {err}"})
@@ -1391,6 +1479,57 @@ def make_handler(config_path: str, job_mgr: JobManager):
                 status["jobs"] = job_state["jobs"]
                 status["job_revision"] = job_state["revision"]
                 self._send_json(200, status)
+                return
+
+            if path == "/api/storage":
+                try:
+                    cfg = ensure_unified_config(config_path)
+                    resolved = _runtime_paths(cfg)
+                    self._send_json(200, {
+                        "paths": resolved,
+                        "config_paths": normalize_paths(cfg.get("paths")),
+                        "defaults": {
+                            "out_dir": DEFAULT_OUT_DIR,
+                            "cache_dir": DEFAULT_CACHE_DIR,
+                            "ov_cache_dir": app_paths.OV_CACHE_DIR,
+                        },
+                        "usage": {
+                            "cache_dir": app_paths.dir_size_and_free(resolved["cache_dir"]),
+                            "out_dir": app_paths.dir_size_and_free(resolved["out_dir"]),
+                            "ov_cache_dir": app_paths.dir_size_and_free(resolved["ov_cache_dir"]),
+                            "storage_root": app_paths.dir_size_and_free(resolved["storage_root"]),
+                        },
+                        "detected_game_dirs": wot_locate.find_game_dirs(),
+                    })
+                except (OSError, ValueError) as err:
+                    self._send_json(500, {"error": f"Could not inspect storage: {err}"})
+                return
+
+            if path == "/api/maintenance/stale-versions":
+                try:
+                    cfg = ensure_unified_config(config_path)
+                    self._send_json(200, {"groups": stale_version_packages(cfg["game_dir"], cfg)})
+                except (OSError, ValueError) as err:
+                    self._send_json(500, {"error": f"Could not inspect old version folders: {err}"})
+                return
+
+            if path == "/api/maintenance/unused-cache":
+                try:
+                    cfg = ensure_unified_config(config_path)
+                    paths = _runtime_paths(cfg)
+                    report = cache_report.classify(cfg, paths["cache_dir"])
+                    totals = report.get("totals", {})
+                    self._send_json(200, {
+                        "cache_dir": paths["cache_dir"],
+                        "unused_count": sum(t.get("orphan_files", 0) for t in totals.values()),
+                        "unused_bytes": sum(t.get("orphan_bytes", 0) for t in totals.values()),
+                        "live_count": sum(t.get("live_files", 0) for t in totals.values()),
+                        "live_bytes": sum(t.get("live_bytes", 0) for t in totals.values()),
+                        "by_category": totals,
+                        "warnings": report.get("warnings", []),
+                    })
+                except (OSError, ValueError) as err:
+                    self._send_json(500, {"error": f"Could not inspect unused cache: {err}"})
                 return
 
             if path == "/api/config":
@@ -1432,6 +1571,7 @@ def make_handler(config_path: str, job_mgr: JobManager):
 
             if path == "/api/tank-textures":
                 cfg = ensure_unified_config(config_path)
+                paths = _runtime_paths(cfg)
                 nation = (qs.get("nation", [""])[0] or "").strip()
                 vehicle_dir = (qs.get("vehicle_dir", [""])[0] or "").strip()
                 include_chassis = (qs.get("include_chassis", ["0"])[0] or "0") in ("1", "true", "True")
@@ -1454,12 +1594,13 @@ def make_handler(config_path: str, job_mgr: JobManager):
                     include_chassis=include_chassis, include_skins_chassis=tank.get("include_skins_chassis", []),
                     am_scale=am_scale, anm_scale=anm_scale, include_skipped=True,
                 )
-                archive = _built_texture_archive(tank)
+                archive = _built_texture_archive(tank, paths["out_dir"])
                 built_dims = _archive_dds_dims(archive)
                 items = []
                 am_model = cfg.get("am_model", DEFAULT_AM_MODEL)
                 anm_model = cfg.get("anm_model", DEFAULT_ANM_MODEL)
-                cached_names = {item.name for item in Path(DEFAULT_CACHE_DIR).glob("*.png")}
+                cache_path_obj = Path(paths["cache_dir"])
+                cached_names = {item.name for item in cache_path_obj.glob("*.png")} if cache_path_obj.is_dir() else set()
                 for rel_base, pkg_name, vw, vh, tw, th, fourcc, tex_type in raw_tex:
                     if tex_type not in ("AM", "ANM"):
                         continue
@@ -1472,7 +1613,7 @@ def make_handler(config_path: str, job_mgr: JobManager):
                         try:
                             cached_path = find_tank_cache_path(cfg["game_dir"], nation, vehicle_dir, rel_base,
                                                               pkg_name, model, tw, th, cached_names=cached_names,
-                                                              cache_dir=DEFAULT_CACHE_DIR)
+                                                              cache_dir=paths["cache_dir"])
                             cached_file = os.path.basename(cached_path) if cached_path else None
                         except (OSError, KeyError, zipfile.BadZipFile):
                             # The built archive and vanilla entry are still useful without this cache.
@@ -1518,10 +1659,11 @@ def make_handler(config_path: str, job_mgr: JobManager):
 
             if path == "/api/camo-textures":
                 cfg = ensure_unified_config(config_path)
+                paths = _runtime_paths(cfg)
                 selected = selected_camo_paths(cfg)
                 scale = effective_camo_scale(cfg)
                 scale_override = cfg.get("camo_scale") if type(cfg.get("camo_scale")) is int and cfg.get("camo_scale") in (2, 4) else None
-                camos_path = Path(DEFAULT_OUT_DIR) / CAMOS_WOTMOD
+                camos_path = Path(paths["out_dir"]) / CAMOS_WOTMOD
                 built = camo_archive_paths(str(camos_path)) or set()
                 built_dims = _archive_dds_dims(camos_path)
                 am_model = cfg.get("am_model", DEFAULT_AM_MODEL)
@@ -1530,7 +1672,8 @@ def make_handler(config_path: str, job_mgr: JobManager):
                 items = []
                 models = {kind: camo_cache_model(kind, am_model, DEFAULT_REALESRGAN, use_npu)
                           for kind in ("CAMO_MASK", "CAMO_RGB")}
-                cached_names = {item.name for item in Path(DEFAULT_CACHE_DIR).glob("*.png")}
+                cache_path_obj = Path(paths["cache_dir"])
+                cached_names = {item.name for item in cache_path_obj.glob("*.png")} if cache_path_obj.is_dir() else set()
                 for item in sorted(catalog.values(), key=lambda camo: (camo.name.casefold(), camo.entry)):
                     model, _ = models[item.texture_type]
                     tw, th = item.width * scale, item.height * scale
@@ -1564,6 +1707,7 @@ def make_handler(config_path: str, job_mgr: JobManager):
 
             if path == "/api/map-albedo":
                 cfg = ensure_unified_config(config_path)
+                paths = _runtime_paths(cfg)
                 map_key = (qs.get("map", ["karelia"])[0] or "karelia").strip()
                 map_cfg = find_map_config(cfg, map_key)
                 if map_cfg is None:
@@ -1572,12 +1716,12 @@ def make_handler(config_path: str, job_mgr: JobManager):
                 rescan = qs.get("rescan") == ["1"]
                 textures = scan_map_albedo(cfg["game_dir"], map_cfg["map_id"], force=rescan)
                 selected = set(map_cfg.get("textures", []))
-                built_entries = _map_built_entries(map_cfg)
-                built_dims = _archive_dds_dims(_map_archive(map_cfg))
+                built_entries = _map_built_entries(map_cfg, paths["out_dir"])
+                built_dims = _archive_dds_dims(_map_archive(map_cfg, paths["out_dir"]))
                 scale = map_cfg["scale"]
                 normal_scale = map_cfg["normal_scale"]
                 am_model = cfg.get("am_model") or DEFAULT_MAP_MODEL
-                cache_files = index_map_cache_files(DEFAULT_MAP_CACHE_DIR)
+                cache_files = index_map_cache_files(paths["map_cache_dir"])
                 other_usage: Dict[str, List[str]] = {}
                 for other_map in get_configured_maps(cfg):
                     if other_map["key"] == map_cfg["key"]:
@@ -1656,7 +1800,7 @@ def make_handler(config_path: str, job_mgr: JobManager):
                         "atlas_tiles": atlas_tiles,
                         "atlas_max_dim": atlas_max_dim,
                     })
-                pkg_status = map_package_status(cfg["game_dir"], DEFAULT_OUT_DIR, map_cfg)
+                pkg_status = map_package_status(cfg["game_dir"], paths["out_dir"], map_cfg)
                 cat_order = ("rocks_cliffs", "buildings", "vegetation", "environment", "decals", "other")
                 categories = [cat_stats[c] for c in cat_order if c in cat_stats]
                 self._send_json(200, {
@@ -1680,6 +1824,7 @@ def make_handler(config_path: str, job_mgr: JobManager):
 
             if path == "/api/texture-image":
                 cfg = ensure_unified_config(config_path)
+                paths = _runtime_paths(cfg)
                 entry = qs.get("entry", [""])[0]
                 variant = qs.get("variant", [""])[0]
                 parts = entry.split("/")
@@ -1708,7 +1853,7 @@ def make_handler(config_path: str, job_mgr: JobManager):
                     if variant == "vanilla":
                         archive = record["package"]
                     else:
-                        archive = Path(DEFAULT_OUT_DIR) / ATTACHMENT_WOTMOD
+                        archive = Path(paths["out_dir"]) / ATTACHMENT_WOTMOD
                         entry = f"res/{entry}"
                 elif map_cfg:
                     records = scan_map_albedo(cfg["game_dir"], map_cfg["map_id"])
@@ -1719,7 +1864,7 @@ def make_handler(config_path: str, job_mgr: JobManager):
                     if variant == "vanilla":
                         archive = record["package"]
                     else:
-                        archive = _map_archive(map_cfg) if entry in _map_built_entries(map_cfg) else None
+                        archive = _map_archive(map_cfg, paths["out_dir"]) if entry in _map_built_entries(map_cfg, paths["out_dir"]) else None
                         entry = f"res/{entry}"
                 elif is_camo:
                     camo = scan_camo_catalog(cfg["game_dir"]).get(entry)
@@ -1729,7 +1874,7 @@ def make_handler(config_path: str, job_mgr: JobManager):
                     if variant == "vanilla":
                         archive, entry = camo.package, camo.source
                     else:
-                        archive = Path(DEFAULT_OUT_DIR) / CAMOS_WOTMOD
+                        archive = Path(paths["out_dir"]) / CAMOS_WOTMOD
                         entry = f"res/{camo.source}"
                 elif variant == "vanilla":
                     pkg_name = qs.get("pkg", [""])[0]
@@ -1737,7 +1882,7 @@ def make_handler(config_path: str, job_mgr: JobManager):
                     archive = next((p for p in sorted(packages)
                                     if os.path.basename(p) == pkg_name), None)
                 else:
-                    archive = _built_texture_archive(_configured_tank(cfg, parts[1], parts[2]))
+                    archive = _built_texture_archive(_configured_tank(cfg, parts[1], parts[2]), paths["out_dir"])
                     entry = f"res/{entry}"
                 if not archive:
                     self._send_json(404, {"error": "Texture archive not found"})
@@ -1783,9 +1928,11 @@ def make_handler(config_path: str, job_mgr: JobManager):
                 return
 
             if path == "/api/preview":
+                cfg = ensure_unified_config(config_path) if config_path and os.path.isfile(config_path) else {}
+                paths = _runtime_paths(cfg)
                 fname = (qs.get("file", [""])[0] or "").strip()
                 scope = (qs.get("scope", [""])[0] or "").strip().lower()
-                preview_root = DEFAULT_MAP_CACHE_DIR if scope == "maps" else DEFAULT_CACHE_DIR
+                preview_root = paths["map_cache_dir"] if scope == "maps" else paths["cache_dir"]
                 full = _local_file(preview_root, fname, ".png")
                 if full is None:
                     self._send_json(400, {"error": "Invalid preview filename"})
@@ -2023,10 +2170,11 @@ def make_handler(config_path: str, job_mgr: JobManager):
                     map_key = str(payload.get("map", "")).strip()
                     with CONFIG_IO_LOCK:
                         cfg = ensure_unified_config(config_path)
+                        paths = _runtime_paths(cfg)
                         map_cfg = find_map_config(cfg, map_key)
                         if map_cfg is None:
                             raise ValueError(f"Unknown map: {map_key}")
-                        pkg_status = map_package_status(cfg["game_dir"], DEFAULT_OUT_DIR, map_cfg)
+                        pkg_status = map_package_status(cfg["game_dir"], paths["out_dir"], map_cfg)
                         if pkg_status.get("installed"):
                             raise ValueError(f"Remove the installed {map_cfg['name']} package from the client first")
                         maps_list = [m for m in get_configured_maps(cfg) if m["key"] != map_key]
@@ -2177,6 +2325,18 @@ def make_handler(config_path: str, job_mgr: JobManager):
                             if isinstance(default, bool) and type(shadows.get(key)) is not bool:
                                 raise ValueError(f"Invalid shadow setting: {key}")
                         cfg_data["shadows"] = shadows
+                        if "paths" in cfg_data:
+                            if not isinstance(cfg_data["paths"], dict):
+                                raise ValueError("Paths must be an object")
+                            cfg_data["paths"] = normalize_paths(cfg_data["paths"])
+                        elif "paths" in current:
+                            cfg_data["paths"] = normalize_paths(current["paths"])
+                        if "ui" in cfg_data:
+                            if not isinstance(cfg_data["ui"], dict):
+                                raise ValueError("UI preferences must be an object")
+                            cfg_data["ui"] = normalize_ui_prefs(cfg_data["ui"])
+                        elif "ui" in current:
+                            cfg_data["ui"] = normalize_ui_prefs(current["ui"])
                         cfg_data.pop("mark_badges", None)
                         saved = save_config(cfg_data, config_path)
                     self._send_json(200, {
@@ -2249,8 +2409,142 @@ def make_handler(config_path: str, job_mgr: JobManager):
                 threading.Thread(target=_shutdown, daemon=True).start()
                 return
 
+            if path == "/api/browse-folder":
+                try:
+                    initial_dir = str(payload.get("initial_dir") or "").strip()
+                    title = str(payload.get("title") or "Select Folder").strip() or "Select Folder"
+                    browse_fn = getattr(self.server, "desktop_browse_folder", None) or _tk_browse_folder
+                    selected = browse_fn(initial_dir, title) or ""
+                    self._send_json(200, {"ok": True, "path": selected, "cancelled": not bool(selected)})
+                except (RuntimeError, OSError) as err:
+                    self._send_json(500, {"error": str(err)})
+                return
+
+            if path == "/api/open-folder":
+                raw_folder = payload.get("path")
+                if not isinstance(raw_folder, str) or not raw_folder.strip():
+                    self._send_json(400, {"error": "Folder path is required"})
+                    return
+                target = os.path.abspath(os.path.expandvars(raw_folder.strip()))
+                if not os.path.isdir(target):
+                    self._send_json(400, {"error": f"Folder does not exist: {target}"})
+                    return
+                try:
+                    if hasattr(os, "startfile"):
+                        os.startfile(os.path.realpath(target))
+                    self._send_json(200, {"ok": True})
+                except OSError as err:
+                    self._send_json(500, {"error": f"Could not open folder: {err}"})
+                return
+
+            if path == "/api/storage/migrate":
+                raw_paths = payload.get("paths")
+                if not isinstance(raw_paths, dict):
+                    self._send_json(400, {"error": "paths object is required"})
+                    return
+                move_files = bool(payload.get("move_files", True))
+                with CONFIG_IO_LOCK:
+                    cfg = ensure_unified_config(config_path)
+                    old_paths = _runtime_paths(cfg)
+                    norm_paths = normalize_paths(raw_paths)
+                    new_cfg = {**cfg, "paths": norm_paths}
+                    new_paths = _runtime_paths(new_cfg)
+                try:
+                    migrate_storage_folders(old_paths, new_paths, move_files=False)
+                except ValueError as err:
+                    self._send_json(400, {"error": str(err)})
+                    return
+
+                needs_physical_move = move_files and any(
+                    os.path.normcase(os.path.realpath(old_paths[k])) != os.path.normcase(os.path.realpath(new_paths[k]))
+                    and os.path.isdir(old_paths[k])
+                    for k in ("cache_dir", "out_dir", "ov_cache_dir")
+                )
+
+                if not needs_physical_move:
+                    if job_mgr.is_running():
+                        self._send_json(409, {"error": "Another job is already running"})
+                        return
+                    try:
+                        with mutation_lock(old_paths["out_dir"], new_paths["out_dir"]), CONFIG_IO_LOCK:
+                            fresh_cfg = ensure_unified_config(config_path)
+                            fresh_cfg["paths"] = norm_paths
+                            saved = save_config(fresh_cfg, config_path)
+                        ov_upscaler.set_ov_cache_dir(new_paths["ov_cache_dir"])
+                        self._send_json(200, {
+                            "ok": True,
+                            "moved": False,
+                            "paths": new_paths,
+                            "config": saved,
+                            "revision": _config_revision(saved),
+                        })
+                    except RuntimeError as err:
+                        self._send_json(409, {"error": str(err)})
+                    except OSError as err:
+                        self._send_json(500, {"error": str(err)})
+                    return
+
+                def _run_migrate(progress_cb, cancel_event):
+                    res = migrate_storage_folders(
+                        old_paths,
+                        new_paths,
+                        move_files=True,
+                        progress_cb=progress_cb,
+                        cancel_event=cancel_event,
+                    )
+                    with CONFIG_IO_LOCK:
+                        fresh_cfg = ensure_unified_config(config_path)
+                        fresh_cfg["paths"] = norm_paths
+                        save_config(fresh_cfg, config_path)
+                    cleanup_res = finalize_storage_migration_cleanup(res["copied_sources"])
+                    for junc in cleanup_res.get("skipped_junctions", []):
+                        print(f"[MIGRATE] Preserved symlink/junction folder: {junc}")
+                    for err_msg in cleanup_res.get("errors", []):
+                        print(f"[WARN] {err_msg}")
+                    ov_upscaler.set_ov_cache_dir(new_paths["ov_cache_dir"])
+                    return {**res, "cleanup": cleanup_res, "paths": new_paths}
+
+                if not job_mgr.start(
+                    "Move Storage Folders",
+                    _run_migrate,
+                    target="storage:migrate",
+                    lock_key=old_paths["out_dir"],
+                    lock_out_dir=new_paths["out_dir"],
+                ):
+                    self._send_json(409, {"error": "Another job is already running"})
+                    return
+                self._send_json(202, {"ok": True, "started": "storage:migrate"})
+                return
+
+            if path == "/api/maintenance/clean-stale-versions":
+                cfg = ensure_unified_config(config_path)
+                paths = _runtime_paths(cfg)
+                try:
+                    with mutation_lock(cfg["game_dir"], paths["out_dir"]):
+                        res = clean_stale_version_packages(cfg["game_dir"], cfg, dry_run=False)
+                    self._send_json(200, res)
+                except RuntimeError as err:
+                    self._send_json(409, {"error": str(err)})
+                except OSError as err:
+                    self._send_json(500, {"error": str(err)})
+                return
+
+            if path == "/api/maintenance/prune-unused-cache":
+                cfg = ensure_unified_config(config_path)
+                paths = _runtime_paths(cfg)
+                try:
+                    with mutation_lock(cfg["game_dir"], paths["out_dir"]):
+                        res = cache_report.prune_unused_cache(cfg, paths["cache_dir"])
+                    self._send_json(200, res)
+                except RuntimeError as err:
+                    self._send_json(409, {"error": str(err)})
+                except OSError as err:
+                    self._send_json(500, {"error": str(err)})
+                return
+
             if path in ("/api/actions/map-install", "/api/actions/map-remove"):
                 cfg = ensure_unified_config(config_path)
+                paths = _runtime_paths(cfg)
                 deployment = ClientDeploymentTarget.capture(cfg["game_dir"])
                 map_key = str(payload.get("map", "")).strip()
                 map_cfg = find_map_config(cfg, map_key)
@@ -2261,7 +2555,7 @@ def make_handler(config_path: str, job_mgr: JobManager):
                 action_word = "Install" if install else "Remove"
                 label = f"{action_word} {map_cfg['name']}"
                 if install:
-                    package = _map_package_summary(map_cfg, map_package_status(cfg["game_dir"], DEFAULT_OUT_DIR, map_cfg))
+                    package = _map_package_summary(map_cfg, map_package_status(cfg["game_dir"], paths["out_dir"], map_cfg))
                     if not package["built"] or package["rebuild"]:
                         self._send_json(400, {"error": f"Build the current {map_cfg['name']} selection before installing"})
                         return
@@ -2269,7 +2563,7 @@ def make_handler(config_path: str, job_mgr: JobManager):
                 def _run(_progress_cb, _cancel_event):
                     action = install_map_package if install else remove_map_package
                     deployment.require_current(game_closed=True)
-                    result = action(deployment.game_dir, DEFAULT_OUT_DIR, map_cfg)
+                    result = action(deployment.game_dir, paths["out_dir"], map_cfg)
                     if not result.get("ok", False):
                         raise RuntimeError(result.get("detail") or f"{label} failed")
                     with CONFIG_IO_LOCK:
@@ -2283,7 +2577,7 @@ def make_handler(config_path: str, job_mgr: JobManager):
                         fresh_cfg.pop("karelia_scale", None)
                         save_config(fresh_cfg, config_path)
 
-                if not job_mgr.start(label, _run, lock_key=cfg["game_dir"]):
+                if not job_mgr.start(label, _run, lock_key=cfg["game_dir"], lock_out_dir=paths["out_dir"]):
                     self._send_json(409, {"error": "Another job is already running"})
                     return
                 self._send_json(202, {"ok": True, "started": label})
@@ -2345,7 +2639,7 @@ def make_handler(config_path: str, job_mgr: JobManager):
                 def _install_maps(_pcb, _ce):
                     rt = _load_runtime_cfg()
                     deployment.require_current(game_closed=True)
-                    deploy_configured_maps(rt["game_dir"], DEFAULT_OUT_DIR, rt["cfg"])
+                    deploy_configured_maps(rt["game_dir"], rt["paths"]["out_dir"], rt["cfg"])
 
                 def _install_single_map(m_key: str, _pcb, _ce):
                     rt = _load_runtime_cfg()
@@ -2353,7 +2647,7 @@ def make_handler(config_path: str, job_mgr: JobManager):
                     if fresh_map_cfg is None:
                         raise ValueError(f"Unknown map: {m_key}")
                     deployment.require_current(game_closed=True)
-                    result = install_map_package(deployment.game_dir, DEFAULT_OUT_DIR, fresh_map_cfg)
+                    result = install_map_package(deployment.game_dir, rt["paths"]["out_dir"], fresh_map_cfg)
                     if not result.get("ok", False):
                         raise RuntimeError(result.get("detail") or f"Install {fresh_map_cfg['name']} failed")
                     with CONFIG_IO_LOCK:
@@ -2408,7 +2702,7 @@ def make_handler(config_path: str, job_mgr: JobManager):
                         ]
                         job_target = None
                 elif target == "camos":
-                    job_label = "4K Camouflages"
+                    job_label = "Camouflages"
                     job_target = "camos"
                 elif target == "core":
                     job_label = "Unified Core"
@@ -2427,7 +2721,7 @@ def make_handler(config_path: str, job_mgr: JobManager):
                         ))
                     if camo_specs:
                         subjobs.append((
-                            "4K Camouflages",
+                            "Camouflages",
                             "camos",
                             lambda pcb, ce, cw=balanced_workers: _build_camos(pcb, ce, cpu_workers=cw),
                         ))
@@ -2448,7 +2742,9 @@ def make_handler(config_path: str, job_mgr: JobManager):
                         job_label = all_specs[target].get("display_name") or target
                     job_target = target
 
-                if not job_mgr.start(job_label, _run, subjobs=subjobs, queueable=True, target=job_target, lock_key=cfg["game_dir"]):
+                paths = _runtime_paths(cfg)
+                if not job_mgr.start(job_label, _run, subjobs=subjobs, queueable=True, target=job_target,
+                                     lock_key=cfg["game_dir"], lock_out_dir=paths["out_dir"]):
                     self._send_json(409, {"error": f"{job_label} is already queued or another task is running"})
                     return
                 self._send_json(202, {"ok": True, "started": f"build:{target}"})
@@ -2464,16 +2760,17 @@ def make_handler(config_path: str, job_mgr: JobManager):
 
             if path == "/api/actions/stock":
                 cfg = ensure_unified_config(config_path)
+                paths = _runtime_paths(cfg)
                 deployment = ClientDeploymentTarget.capture(cfg["game_dir"])
 
                 def _run(_progress_cb, _cancel_event):
                     deployment.require_current()
-                    result = restore_stock(deployment.game_dir, cfg, out_dir=DEFAULT_OUT_DIR)
+                    result = restore_stock(deployment.game_dir, cfg, out_dir=paths["out_dir"])
                     if isinstance(result, dict) and result.get("ok") is False:
                         raise RuntimeError(result.get("detail") or result.get("message") or "; ".join(result.get("errors", [])) or "Restore failed")
                     return result
 
-                if not job_mgr.start("Restore Stock", _run, lock_key=cfg["game_dir"]):
+                if not job_mgr.start("Restore Stock", _run, lock_key=cfg["game_dir"], lock_out_dir=paths["out_dir"]):
                     self._send_json(409, {"error": "Another job is already running"})
                     return
                 self._send_json(202, {"ok": True, "started": "stock"})
@@ -2549,6 +2846,8 @@ class _LocalHTTPServer(ThreadingHTTPServer):
     desktop_activate: Optional[Callable[[], bool]] = None
     # Set by desktop mode so /api/shutdown closes the window instead of leaving it on a dead server.
     desktop_quit: Optional[Callable[[], None]] = None
+    # Set by desktop mode so /api/browse-folder uses pywebview's folder dialog.
+    desktop_browse_folder: Optional[Callable[[str, str], str]] = None
 
     def server_close(self) -> None:
         monitor = getattr(self, "auto_shutdown_monitor", None)
@@ -2736,21 +3035,34 @@ class DesktopWindowShell:
         fallback_open: Callable[[], None],
         fallback_quit: Callable[[], None],
         confirm: Callable[[Optional[int]], bool] = _confirm_close_while_job_running,
+        config_path: str = DEFAULT_CONFIG_PATH,
+        tray_enabled: bool = False,
     ) -> None:
         self._job_mgr = job_mgr
         self._fallback_open = fallback_open
         self._fallback_quit = fallback_quit
         self._confirm = confirm
+        self._config_path = config_path
+        self._tray_enabled = bool(tray_enabled)
+        self._force_quit = False
         self._lock = threading.Lock()
         self._window: Any = None
         self._hwnd: Optional[int] = None
         self._closing = False
 
+    def _read_ui_prefs(self) -> Dict[str, Any]:
+        if not self._config_path or not os.path.isfile(self._config_path):
+            return normalize_ui_prefs(None)
+        try:
+            return normalize_ui_prefs(load_config(self._config_path).get("ui"))
+        except Exception:
+            return normalize_ui_prefs(None)
+
     def attach(self, window: Any) -> None:
         with self._lock:
             self._window = window
         window.events.before_show += self._capture_hwnd
-        window.events.before_show += self._restore_placement
+        window.events.before_show += self._maybe_restore_placement
         window.events.closing += self.on_closing
 
     def detach(self) -> None:
@@ -2766,6 +3078,11 @@ class DesktopWindowShell:
             return
         with self._lock:
             self._hwnd = hwnd
+
+    def _maybe_restore_placement(self, window: Any) -> None:
+        if not self._read_ui_prefs().get("remember_window", True):
+            return
+        self._restore_placement(window)
 
     @staticmethod
     def _restore_placement(window: Any) -> None:
@@ -2802,6 +3119,8 @@ class DesktopWindowShell:
 
     def _save_placement(self, window: Any) -> None:
         """Record the restored (un-maximized) bounds and whether the window was maximized."""
+        if not self._read_ui_prefs().get("remember_window", True):
+            return
         try:
             from System.Windows.Forms import FormWindowState  # noqa: PLC0415
 
@@ -2821,20 +3140,55 @@ class DesktopWindowShell:
 
     def on_closing(self, window: Any = None) -> bool:
         """pywebview closing handler, run on the GUI thread. False keeps the window open."""
+        ui = self._read_ui_prefs()
+        if not self._force_quit and self._tray_enabled and ui.get("minimize_to_tray"):
+            with self._lock:
+                current = window if window is not None else self._window
+            if current is not None:
+                if ui.get("remember_window", True):
+                    self._save_placement(current)
+                try:
+                    current.hide()
+                except Exception as err:
+                    print(f"[GUI] Could not hide the desktop window: {err}")
+            return False
         if self._job_mgr.is_running():
             with self._lock:
                 hwnd = self._hwnd
             if not self._confirm(hwnd):
+                with self._lock:
+                    self._force_quit = False
                 return False
         with self._lock:
             self._closing = True
             current = window if window is not None else self._window
-        if current is not None:
+        if current is not None and ui.get("remember_window", True):
             self._save_placement(current)
         # Refuse new jobs and cancel a running one. The caller of webview.start()
         # then waits in JobManager.shutdown() until the job stops at a safe point.
         self._job_mgr.close_admission()
         return True
+
+    def browse_folder(self, initial_dir: str = "", title: str = "Select Folder") -> str:
+        """Open pywebview folder picker dialog on the attached window."""
+        del title
+        with self._lock:
+            window = self._window
+        if window is None:
+            return _tk_browse_folder(initial_dir)
+        import webview  # noqa: PLC0415
+
+        dialog_type = getattr(webview, "FOLDER_DIALOG", None)
+        if dialog_type is None and hasattr(webview, "FileDialog"):
+            dialog_type = webview.FileDialog.FOLDER
+        expanded = os.path.expandvars(initial_dir.strip()) if isinstance(initial_dir, str) and initial_dir.strip() else ""
+        directory = expanded if (expanded and os.path.isdir(expanded)) else ""
+        result = window.create_file_dialog(dialog_type, directory=directory)
+        if isinstance(result, (list, tuple)) and result:
+            return str(result[0])
+        if isinstance(result, str):
+            return result
+        return ""
 
     def activate(self) -> bool:
         """Bring the window to the front from any thread. False once closing has begun.
@@ -2877,6 +3231,7 @@ class DesktopWindowShell:
     def quit(self) -> None:
         """Tray "Quit": close the window through on_closing, so a running job still asks first."""
         with self._lock:
+            self._force_quit = True
             window = self._window
         if window is None:
             self._fallback_quit()
@@ -2921,10 +3276,17 @@ def _run_desktop(
     idle_grace is set) takes over.
     """
     job_mgr = server.RequestHandlerClass.job_manager
-    shell = DesktopWindowShell(job_mgr, fallback_open=lambda: _open_ui(url, True), fallback_quit=server.shutdown)
+    shell = DesktopWindowShell(
+        job_mgr,
+        fallback_open=lambda: _open_ui(url, True),
+        fallback_quit=server.shutdown,
+        config_path=config_path,
+        tray_enabled=tray_enabled,
+    )
     # Hooks go in before serving, so a second launch never sees a desktop instance as a browser one.
     server.desktop_activate = shell.activate
     server.desktop_quit = shell.quit
+    server.desktop_browse_folder = shell.browse_folder
     server_thread = threading.Thread(target=server.serve_forever, name="gui-http", daemon=True)
     server_thread.start()
     tray = tray_thread = None
@@ -2962,7 +3324,7 @@ def _run_desktop(
                 icon=_DESKTOP_ICON if os.path.isfile(_DESKTOP_ICON) else None,
             )
         except Exception as err:
-            server.desktop_activate = server.desktop_quit = None
+            server.desktop_activate = server.desktop_quit = server.desktop_browse_folder = None
             shell.detach()
             print(f"[GUI] Desktop window failed to start ({type(err).__name__}: {err}); using a browser window instead")
             if idle_grace is not None:
@@ -2973,7 +3335,7 @@ def _run_desktop(
     except KeyboardInterrupt:
         print("\n[GUI] Shutting down...")
     finally:
-        server.desktop_activate = server.desktop_quit = None
+        server.desktop_activate = server.desktop_quit = server.desktop_browse_folder = None
         # Keep the tray icon while a cancelled job reaches a safe stopping point.
         job_mgr.shutdown()
         if tray is not None:

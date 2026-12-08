@@ -171,7 +171,7 @@ class TestMapDiscoveryAndAtlas(unittest.TestCase):
             self.assertEqual(legacy[0]["textures"], [bark, bark_normal])
 
             # Build with only rock1_hd passed — build_map_selection auto-expands rock2_hd and patches .atlas_processed.
-            out_wotmod = root / "out" / "tundra_albedo.wotmod"
+            out_wotmod = root / "out" / "wotgim_map_tundra.wotmod"
             tundra_spec = wot_discovery.make_map_spec("63_tundra")
 
             def _fake_extract(_pkgs, _pkg, entries, *_a, **_kw):
@@ -507,15 +507,15 @@ class TestMapDiscoveryAndAtlas(unittest.TestCase):
                 # Installing Karelia alone fits in 1 part
                 st_k = core.install_map_package(str(game), str(out), karelia)
                 self.assertTrue(st_k["installed"])
-                self.assertTrue((mods / core.MAPS_ALBEDO_WOTMOD).is_file())
-                self.assertFalse((mods / "maps_albedo-part2.wotmod").exists())
+                self.assertTrue((mods / core.MAPS_WOTMOD).is_file())
+                self.assertFalse((mods / "wotgim_maps-part2.wotmod").exists())
 
                 # Adding Tundra pushes merged size over 8000 bytes -> shards into multiple parts!
                 st_t = core.install_map_package(str(game), str(out), tundra)
                 self.assertTrue(st_t["installed"])
                 self.assertTrue(st_t["ok"])
-                part1 = mods / core.MAPS_ALBEDO_WOTMOD
-                part2 = mods / "maps_albedo-part2.wotmod"
+                part1 = mods / core.MAPS_WOTMOD
+                part2 = mods / "wotgim_maps-part2.wotmod"
                 self.assertTrue(part1.is_file())
                 self.assertTrue(part2.is_file())
                 self.assertFalse(core._archive_uses_zip64(str(part1)))
@@ -523,7 +523,7 @@ class TestMapDiscoveryAndAtlas(unittest.TestCase):
 
                 # Atlas must live in Part 1 and all parts must be ZIP_STORED with disjoint res/ entries
                 part_entries = []
-                for pp in sorted(mods.glob("maps_albedo*.wotmod")):
+                for pp in sorted(mods.glob("wotgim_maps*.wotmod")):
                     with zipfile.ZipFile(pp) as zf:
                         self.assertTrue(all(i.compress_type == zipfile.ZIP_STORED for i in zf.infolist()))
                         names = {n for n in zf.namelist() if n.startswith("res/")}
@@ -564,7 +564,7 @@ class TestMapDiscoveryAndAtlas(unittest.TestCase):
                 # Stock restore removes all remaining parts
                 with mock.patch.object(core, "_restore_stock_native_files"):
                     res = core.restore_stock(str(game), {"maps": []}, str(out))
-                self.assertIn(core.MAPS_ALBEDO_WOTMOD, res["removed_mods"])
+                self.assertIn(core.MAPS_WOTMOD, res["removed_mods"])
                 self.assertFalse(part1.exists())
 
     def test_hybrid_amd_vulkan_and_npu_routing_for_normals(self):

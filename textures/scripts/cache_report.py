@@ -80,6 +80,47 @@ def live_map_stems(config: Dict[str, Any]) -> Set[str]:
             for tex in entry.get("textures") or []}
 
 
+def _selected_attachment_ids(config: Dict[str, Any]) -> list[int]:
+    raw = config.get("attachment_ids")
+    return sorted({v for v in raw if type(v) is int and v > 0}) if isinstance(raw, list) else []
+
+
+def _attachment_map_stems(config: Dict[str, Any], game_dir: str) -> tuple[Set[str], Optional[str]]:
+    """Return (attachment texture stem keys, error/warning or None) for selected attachment_ids."""
+    ids = _selected_attachment_ids(config)
+    if not ids:
+        return set(), None
+    try:
+        try:
+            from unified.garage_sync.attachments import resolve_attachment_assets  # noqa: PLC0415
+        except ImportError:
+            try:
+                from garage_sync.attachments import resolve_attachment_assets  # noqa: PLC0415
+            except ImportError:
+                repo_root = str(Path(__file__).resolve().parents[2])
+                if repo_root not in sys.path:
+                    sys.path.insert(0, repo_root)
+                from unified.garage_sync.attachments import resolve_attachment_assets  # noqa: PLC0415
+        resolved = resolve_attachment_assets(game_dir, ids)
+        stems: Set[str] = set()
+        unresolved = []
+        for item_id in ids:
+            item = resolved.get(item_id) if isinstance(resolved, dict) else None
+            textures = (item or {}).get("textures") or ()
+            if not textures or (item or {}).get("blocked_reason"):
+                unresolved.append(f"{item_id}: {(item or {}).get('blocked_reason') or 'no textures'}")
+                continue
+            for tex in textures:
+                entry = tex.get("entry")
+                if entry:
+                    stems.add(_map_stem_key(Path(str(entry).replace("\\", "/")).stem))
+        if unresolved:
+            return stems, "; ".join(unresolved)
+        return stems, None
+    except Exception as exc:
+        return set(), f"{type(exc).__name__}: {exc}"
+
+
 def classify(config: Dict[str, Any], cache_dir: str, esr_path: str = b.DEFAULT_REALESRGAN) -> Dict[str, Any]:
     game_dir = config.get("game_dir") or b.DEFAULT_GAME_DIR
     warnings = []
@@ -89,6 +130,11 @@ def classify(config: Dict[str, Any], cache_dir: str, esr_path: str = b.DEFAULT_R
     if camo_error:
         warnings.append(f"camo selection unresolved, all non-tank root files kept live: {camo_error}")
     map_stems = live_map_stems(config)
+    att_stems, att_error = _attachment_map_stems(config, game_dir)
+    map_stems |= att_stems
+    keep_all_maps_live = bool(att_error)
+    if att_error:
+        warnings.append(f"attachment selection unresolved, map cache files kept live: {att_error}")
     maps_dir = os.path.normcase(os.path.join(cache_dir, "maps"))
 
     files = []
@@ -103,10 +149,12 @@ def classify(config: Dict[str, Any], cache_dir: str, esr_path: str = b.DEFAULT_R
                 match = _MAP_RE.match(name)
                 if not name.lower().endswith(".png"):
                     live, reason = True, "not a cache png"
+                elif keep_all_maps_live:
+                    live, reason = True, "attachment selection unresolved"
                 elif match is None:
                     live, reason = True, "unrecognised map name"
                 elif _map_stem_key(match.group(1)) in map_stems:
-                    live, reason = True, "stem selected in config maps"
+                    live, reason = True, "stem selected in config maps or attachments"
                 else:
                     live, reason = False, "texture not selected in any configured map"
             elif tank:
@@ -162,6 +210,63 @@ def move_orphans(report: Dict[str, Any], dest: str) -> int:
         os.replace(src, target)
         moved += 1
     return moved
+
+
+def prune_unused_cache(
+    config: Dict[str, Any],
+    cache_dir: str,
+    *,
+    esr_path: str = b.DEFAULT_REALESRGAN,
+) -> Dict[str, Any]:
+    """Delete only provably orphaned cache files strictly inside cache_dir and prune empty subdirs."""
+    report = classify(config, cache_dir, esr_path)
+    real_cache = os.path.realpath(cache_dir)
+    real_cache_norm = os.path.normcase(real_cache)
+    removed_count = 0
+    removed_bytes = 0
+    errors = []
+
+    for entry in report.get("orphans", []):
+        if entry.get("live", True) is not False:
+            continue
+        target = os.path.join(cache_dir, *str(entry["path"]).split("/"))
+        if os.path.islink(target):
+            continue
+        real_target = os.path.realpath(target)
+        real_target_norm = os.path.normcase(real_target)
+        if not real_target_norm.startswith(real_cache_norm + os.sep):
+            errors.append(f"Refusing to delete outside cache_dir: {target}")
+            continue
+        if not os.path.isfile(real_target):
+            continue
+        try:
+            size = os.path.getsize(real_target)
+            os.unlink(real_target)
+            removed_count += 1
+            removed_bytes += size
+        except OSError as exc:
+            errors.append(f"Could not remove {target}: {exc}")
+
+    if os.path.isdir(real_cache):
+        for root, _dirs, _files in os.walk(real_cache, topdown=False, followlinks=False):
+            real_root = os.path.realpath(root)
+            real_root_norm = os.path.normcase(real_root)
+            if real_root_norm == real_cache_norm or not real_root_norm.startswith(real_cache_norm + os.sep):
+                continue
+            if os.path.islink(root):
+                continue
+            try:
+                if not os.listdir(real_root):
+                    os.rmdir(real_root)
+            except OSError:
+                pass
+
+    return {
+        "removed_count": removed_count,
+        "removed_bytes": removed_bytes,
+        "errors": errors,
+        "warnings": list(report.get("warnings", [])),
+    }
 
 
 def _gb(n: int) -> str:

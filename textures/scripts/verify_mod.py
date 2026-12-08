@@ -4,12 +4,12 @@ verify_mod.py - Verification suite for World of Tanks 4K Texture Mod suite (Crui
 
 Validates:
 1. preferences.xml: TEXTURE_QUALITY activeOption == 0.
-2. zzz_tank_4k_streaming.wotmod:
+2. zzz_wotgim_streaming.wotmod:
    - ZIP_STORED (compress_type == 0), 3 PackedSection XMLs.
    - engine_config.xml: renderer/StreamedTexturePrecache/Mode == 'OFF', renderer/streaming/{MAX..MIN} == 1, maxDetailDistance == 150.
    - streaming_config.xml: flatteningFactor=4, minScale absent, enthusiast defaults (nolimits=8192, textures/tanks=4096).
    - texture_detail_levels.xml: valid rules for all 3 tanks (GB59_Cruiser_Mk_IV, It35_Felice, G73_E50_Ausf_M).
-3. Texture .wotmods (cruiser_iv_4k.wotmod, felice_4k.wotmod, e50m_4k.wotmod, camos_4k.wotmod):
+3. Texture .wotmods (wotgim_tank_cruiser_iv.wotmod, wotgim_tank_felice.wotmod, wotgim_tank_e50m.wotmod, wotgim_camos.wotmod):
    - ZIP_STORED (compress_type == 0).
    - HD: dims == 2 * SD, mips == 1, FourCC match, exact byte size.
    - SD / camos: full mip chain down to 1x1, FourCC match, exact byte size.
@@ -295,7 +295,7 @@ def check_streaming_wotmod(
     tank_specs: Optional[Dict[str, Dict[str, Any]]] = None,
 ) -> bool:
     """
-    2. check_streaming_wotmod(mod_dir, profile): verify zzz_tank_4k_streaming.wotmod
+    2. check_streaming_wotmod(mod_dir, profile): verify zzz_wotgim_streaming.wotmod
     (ZIP_STORED, 3 XMLs, Mode == 'OFF', renderer/streaming/* == 1, maxDetailDistance == 150,
     streaming_config profile, and texture_detail_levels.xml rules for all active tanks).
     """
@@ -533,7 +533,7 @@ def _check_camo_dds(spec, dds_bytes: bytes, td: str, texconv_path: str, presets)
 
 def _check_camos_wotmod(mod_dir: str, texconv_path: str = DEFAULT_TEXCONV,
                         camo_specs: Optional[list[CamoTexture]] = None) -> Tuple[bool, int]:
-    """Validates camos_4k.wotmod headers, full mip chain, byte sizes, and non-empty channels."""
+    """Validates wotgim_camos.wotmod headers, full mip chain, byte sizes, and non-empty channels."""
     wotmod_path = os.path.join(mod_dir, CAMOS_WOTMOD)
     if not os.path.isfile(wotmod_path):
         print(f"  [FAIL] Required camo mod file not found: {wotmod_path}")

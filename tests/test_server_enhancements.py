@@ -357,7 +357,7 @@ class TestTrayAndAppWindow(unittest.TestCase):
 
         # Old AM-only archive must fail tank_archive_matches when spec includes ANM
         with tempfile.TemporaryDirectory() as td:
-            old_zip = os.path.join(td, "cruiser_iv_4k.wotmod")
+            old_zip = os.path.join(td, "wotgim_tank_cruiser_iv.wotmod")
             with zipfile.ZipFile(old_zip, "w", compression=zipfile.ZIP_STORED) as zf:
                 zf.writestr("meta.xml", "<root><id>local.tank4k.cruiser</id></root>")
                 zf.writestr("res/vehicles/british/GB59_Cruiser_Mk_IV/Cruiser_Mk_IV_hull_01_AM_hd.dds", b"\x00")

@@ -3,9 +3,9 @@
 build_mod.py - Unified builder for World of Tanks 4K Texture Mod suite (Cruiser IV, Felice, E 50 Ausf. M, and Camos).
 
 Builds:
-1. zzz_tank_4k_streaming.wotmod (PackedSection binary XMLs for streaming & precache bypass across all 3 tanks).
-2. cruiser_iv_4k.wotmod, felice_4k.wotmod, e50m_4k.wotmod (4K textures, split into paired *_hd.dds and *.dds).
-3. camos_4k.wotmod (4K/2K seamless unsplit camouflage textures with full mip chains).
+1. zzz_wotgim_streaming.wotmod (PackedSection binary XMLs for streaming & precache bypass across all 3 tanks).
+2. wotgim_tank_cruiser_iv.wotmod, wotgim_tank_felice.wotmod, wotgim_tank_e50m.wotmod (4K textures, split into paired *_hd.dds and *.dds).
+3. wotgim_camos.wotmod (4K/2K seamless unsplit camouflage textures with full mip chains).
 """
 
 import os
@@ -184,7 +184,7 @@ def build_streaming_wotmod(
     progress_cb: Optional[Callable[[Dict[str, Any]], None]] = None,
     cancel_event: Optional[threading.Event] = None,
 ) -> str:
-    """Builds zzz_tank_4k_streaming.wotmod with PackedSection binary XMLs for active tanks.
+    """Builds zzz_wotgim_streaming.wotmod with PackedSection binary XMLs for active tanks.
 
     Packages res/system/data/texture_detail_levels.xml (auto-merged with any installed .wotmod
     such as zz_eu_visual_optimizations.wotmod), res/streaming_config.xml, and res/engine_config.xml.
@@ -1943,7 +1943,7 @@ def build_camos_wotmod(
     cpu_workers: int = 0,
     mark_badges: bool = False,
 ) -> str:
-    """Builds camos_4k.wotmod containing seamless, unsplit, full-mip camouflage DDS textures."""
+    """Builds wotgim_camos.wotmod containing seamless, unsplit, full-mip camouflage DDS textures."""
     import zipfile
 
     camos = camo_specs if camo_specs is not None else resolve_camo_specs(game_dir)

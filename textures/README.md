@@ -6,9 +6,9 @@ The command-line tools behind the GUI's texture features. Most people should use
 
 | Package | Contents |
 |---|---|
-| `<tank>_4k.wotmod` | One per tank in `config.json`. Every HD albedo (`_AM`) and normal (`_ANM`) map of the tank and its 3D styles. Chassis are included only if enabled; destroyed and damaged textures are skipped. |
-| `camos_4k.wotmod` | The selected camouflage patterns, upscaled seamlessly. |
-| `zzz_tank_4k_streaming.wotmod` | Streaming settings so the game actually loads the 4K versions (see [ENGINE_NOTES.md](docs/ENGINE_NOTES.md)). |
+| `wotgim_tank_<tank>.wotmod` | One per tank in `config.json`. Every HD albedo (`_AM`) and normal (`_ANM`) map of the tank and its 3D styles. Chassis are included only if enabled; destroyed and damaged textures are skipped. |
+| `wotgim_camos.wotmod` | The selected camouflage patterns, upscaled seamlessly. |
+| `zzz_wotgim_streaming.wotmod` | Streaming settings so the game actually loads the upscaled versions (see [ENGINE_NOTES.md](docs/ENGINE_NOTES.md)). Unified GUI packs these into `zzz_wotgim_core.wotmod`. |
 | Map packages | Built from the GUI (**Browse Client → Maps**). Choose 2× or 4× independently for albedo and DXT5nm normals. Tree trunks and bark are selectable. Decal companions follow the albedo scale to stay the same size. |
 
 Packages go to `MOD/` and are copied to `<game>\mods\<version>\` unless you pass `--no-sync`.

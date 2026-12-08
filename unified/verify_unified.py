@@ -27,6 +27,7 @@ from wot_common import (  # noqa: E402
     VRAM_PROFILES,
     bw_path_matches,
     decode_packed_xml,
+    normalize_tank_wotmod,
 )
 from wot_discovery import (  # noqa: E402
     DEFAULT_CONFIG_PATH,
@@ -521,7 +522,7 @@ def get_unified_status(
     all_tank_specs = resolve_albedo_tank_specs(config, game_dir, include_disabled=True)
     for entry in config.get("tanks", []):
         key = entry.get("key") or entry.get("vehicle_dir", "")
-        w_name = entry.get("wotmod") or f"{key}_4k.wotmod"
+        w_name = normalize_tank_wotmod(key, entry.get("wotmod"))
         enabled = bool(entry.get("enabled", True))
         insp = _inspect(w_name)
         w_path = os.path.join(out_dir, w_name)
@@ -845,7 +846,7 @@ def run_unified_verification(
     ok_core, core_detail = _check_unified_core(out_dir, cfg, active_specs)
     checks.append({"name": "Unified Core WOTMOD", "ok": ok_core, "detail": core_detail})
 
-    _step(3, "Checking 4K texture & camo .wotmods")
+    _step(3, "Checking texture & camo .wotmods")
     try:
         camo_specs = resolve_camo_specs(gdir, camo_paths, effective_camo_scale(cfg)) if include_camos else []
         ok_tex = check_texture_wotmods(out_dir, target_tank="all", texconv_path=DEFAULT_TEXCONV,
