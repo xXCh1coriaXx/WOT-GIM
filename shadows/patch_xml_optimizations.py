@@ -1,11 +1,8 @@
-"""Patch WoT EU PackedSection XML files for CPU stutter hygiene and visual upgrades.
+"""Patch WoT EU PackedSection XML files for 4K texture streaming and visual upgrades.
 
-Bundle 1 (engine_config.xml on disk with a build-specific stock backup):
-- enableBalanceCPU: true -> false (stops legacy CPU affinity thread pinning)
-- gameface/taskSystem: maxThreads=2, minThreads=1, cpuCoresThreshold=5
-- logging/file: maxSizeKB=2048, trimToKB=512, messageLength=8192
+Streaming (engine_config.xml and streaming_config.xml on disk with build-specific stock backups).
 
-Bundle 2 (zz_eu_visual_optimizations.wotmod via VFS override):
+Visuals (zz_eu_visual_optimizations.wotmod via VFS override):
 - system/data/texture_detail_levels.xml: protect _LM.dds, _(POS|ROT)_VAT.dds, and
   _(GRAD|RAMP).dds with <allowSplit>false</allowSplit> (keeps EU DXT1/DXT5 formats)
 - system/data/terrain2.xml: <blendGlobalThreshold> 0.5 -> 1.0
@@ -43,8 +40,6 @@ STOCK_ENGINE_SHA256 = "3c17faff73370936db1caef05adf01a5915e516101fe2812d891e0439
 STOCK_STREAMING_SHA256 = "2efc2270258a170522e3853017ad1bb589c9552ed67437014c99d72de6f43553"
 
 STREAMING_MODES = ("stock", "midrange", "enthusiast")
-FRAME_PACING_PRECACHE = "AUTO"
-FRAME_PACING_LOADRATE = 60
 STREAMING_PRECACHE_DEFAULT = "OFF"
 
 STREAMING_TARGETS = {
@@ -80,7 +75,8 @@ ENGINE_STOCK = {
     "log_messageLength": 16384,
 }
 
-ENGINE_TARGET = {
+# CPU values written by earlier versions. Only recognised, so they can be restored to stock.
+LEGACY_ENGINE_CPU = {
     "enableBalanceCPU": False,
     "gameface_maxThreads": 2,
     "gameface_minThreads": 1,
@@ -92,7 +88,6 @@ ENGINE_TARGET = {
 
 ENGINE_STREAMING_INTS = {
     ("renderer", "maxDetailDistance"): 150,
-    ("animation", "streamCacheSizeKB"): 131072,
     ("webBrowser", "maxFrameRate"): 30,
 }
 
@@ -231,8 +226,8 @@ def _has_engine_streaming_tuning(root: PackedNode, str_names: list[str]) -> bool
     return bool(leaves) and all(child.ctype == 2 and child.own_data == _encode_int(1) for child in leaves)
 
 
-def _apply_engine_streaming_tuning(root: PackedNode, str_names: list[str], precache_mode: str) -> None:
-    _set_leaf_str(root, str_names, ("renderer", "StreamedTexturePrecache", "Mode"), precache_mode)
+def _apply_engine_streaming_tuning(root: PackedNode, str_names: list[str]) -> None:
+    _set_leaf_str(root, str_names, ("renderer", "StreamedTexturePrecache", "Mode"), STREAMING_PRECACHE_DEFAULT)
     for path, value in ENGINE_STREAMING_INTS.items():
         _set_leaf_int(root, str_names, path, value)
 
@@ -244,13 +239,6 @@ def _apply_engine_streaming_tuning(root: PackedNode, str_names: list[str], preca
             child.ctype = 2
             child.own_type = 2
             child.own_data = _encode_int(1)
-
-    wwise_64 = _get_leaf_by_path(root, str_names, ("soundMgr", "WWISE_adv_profile", "memoryManager_64bit"))
-    if wwise_64 is not None and wwise_64.is_section:
-        if _find_child(wwise_64, str_names, "IOPoolSize") is not None:
-            _set_leaf_int(root, str_names, ("soundMgr", "WWISE_adv_profile", "memoryManager_64bit", "IOPoolSize"), 32)
-        if _find_child(wwise_64, str_names, "IOGranularity") is not None:
-            _set_leaf_int(root, str_names, ("soundMgr", "WWISE_adv_profile", "memoryManager_64bit", "IOGranularity"), 64)
 
 
 def _read_engine_values(root: PackedNode, str_names: list[str]) -> dict[str, object]:
@@ -275,18 +263,6 @@ def _read_engine_values(root: PackedNode, str_names: list[str]) -> dict[str, obj
         "log_trimToKB": _read_int(("logging", "file", "trimToKB")),
         "log_messageLength": _read_int(("logging", "file", "messageLength")),
     }
-
-
-def _apply_engine_values(root: PackedNode, str_names: list[str], vals: dict[str, object]) -> None:
-    _set_leaf_bool(root, str_names, ("enableBalanceCPU",), bool(vals["enableBalanceCPU"]))
-    _set_leaf_int(root, str_names, ("gameface", "taskSystem", "maxThreads"), int(vals["gameface_maxThreads"]))
-    _set_leaf_int(root, str_names, ("gameface", "taskSystem", "minThreads"), int(vals["gameface_minThreads"]))
-    _set_leaf_int(
-        root, str_names, ("gameface", "taskSystem", "cpuCoresThreshold"), int(vals["gameface_cpuCoresThreshold"])
-    )
-    _set_leaf_int(root, str_names, ("logging", "file", "maxSizeKB"), int(vals["log_maxSizeKB"]))
-    _set_leaf_int(root, str_names, ("logging", "file", "trimToKB"), int(vals["log_trimToKB"]))
-    _set_leaf_int(root, str_names, ("logging", "file", "messageLength"), int(vals["log_messageLength"]))
 
 
 def inspect_engine_config(client: Path) -> dict[str, object]:
@@ -318,7 +294,7 @@ def inspect_engine_config(client: Path) -> dict[str, object]:
             "precache_off": False,
         }
 
-    cpu_optimized = vals == ENGINE_TARGET
+    cpu_optimized = vals == LEGACY_ENGINE_CPU
     precache_off = precache_mode == STREAMING_PRECACHE_DEFAULT
 
     if cpu_optimized:
@@ -371,16 +347,11 @@ def _restore_config(config: Path, backup: Path, stock_sha256: str) -> str:
     return f"Restored {config.name} from its verified {CLIENT_VERSION} backup"
 
 
-def patch_engine_config(
-    client: Path, *, optimize_cpu: bool = True, streaming_mode: str = "stock",
-    precache_mode: str = STREAMING_PRECACHE_DEFAULT,
-) -> str:
-    """Apply Bundle 1 CPU/stutter and/or 4K streaming precache edits to res/engine_config.xml."""
+def patch_engine_config(client: Path, *, streaming_mode: str = "stock") -> str:
+    """Apply the 4K streaming edits to res/engine_config.xml (or restore when streaming_mode=='stock')."""
     if streaming_mode not in STREAMING_MODES:
         raise ValueError(f"Unsupported streaming_mode: {streaming_mode!r}")
-    if precache_mode not in (STREAMING_PRECACHE_DEFAULT, FRAME_PACING_PRECACHE):
-        raise ValueError(f"Unsupported precache mode: {precache_mode!r}")
-    if not optimize_cpu and streaming_mode == "stock":
+    if streaming_mode == "stock":
         return restore_engine_config(client)
 
     cfg_path = client / "res/engine_config.xml"
@@ -391,10 +362,7 @@ def patch_engine_config(
         raise RuntimeError("engine_config.xml PackedSection round-trip mismatch")
 
     str_names = [s.decode("latin1", errors="replace") for s in strings]
-    if optimize_cpu:
-        _apply_engine_values(root, str_names, ENGINE_TARGET)
-    if streaming_mode != "stock":
-        _apply_engine_streaming_tuning(root, str_names, precache_mode)
+    _apply_engine_streaming_tuning(root, str_names)
 
     patched = encode_packed_xml(magic, strings, root)
 
@@ -402,22 +370,16 @@ def patch_engine_config(
     if encode_packed_xml(v_magic, v_strings, v_root) != patched:
         raise RuntimeError("Patched engine_config.xml round-trip check failed")
     v_names = [s.decode("latin1", errors="replace") for s in v_strings]
-    if optimize_cpu and _read_engine_values(v_root, v_names) != ENGINE_TARGET:
-        raise RuntimeError("Patched engine_config.xml CPU values did not verify")
-    if streaming_mode != "stock" and (
-        _read_precache_mode(v_root, v_names) != precache_mode or not _has_engine_streaming_tuning(v_root, v_names)
+    if (
+        _read_precache_mode(v_root, v_names) != STREAMING_PRECACHE_DEFAULT
+        or not _has_engine_streaming_tuning(v_root, v_names)
     ):
         raise RuntimeError("Patched engine_config.xml streaming values did not verify")
 
     if not bak_path.is_file():
         write_atomic(bak_path, raw)
     write_atomic(cfg_path, patched)
-    summary_parts = []
-    if optimize_cpu:
-        summary_parts.append("BalanceCPU=false, Gameface=1..2/thr=5, Log=512/2048KB")
-    if streaming_mode != "stock":
-        summary_parts.append(f"Streaming={streaming_mode}, Precache={precache_mode}")
-    return f"Optimized res/engine_config.xml ({'; '.join(summary_parts)})"
+    return f"Patched res/engine_config.xml (Streaming={streaming_mode}, Precache={STREAMING_PRECACHE_DEFAULT})"
 
 
 def restore_engine_config(client: Path) -> str:
@@ -527,16 +489,7 @@ def inspect_streaming_config(client: Path) -> dict[str, object]:
     }
 
 
-def frame_pacing_is_active(engine: dict[str, object], streaming: dict[str, object]) -> bool:
-    return (
-        engine.get("streaming_tuned") is True
-        and engine.get("precache_mode") == FRAME_PACING_PRECACHE
-        and streaming.get("mode") in STREAMING_TARGETS
-        and streaming.get("loadrate") == FRAME_PACING_LOADRATE
-    )
-
-
-def patch_streaming_config(client: Path, mode: str = "enthusiast", *, loadrate: int | None = None) -> str:
+def patch_streaming_config(client: Path, mode: str = "enthusiast") -> str:
     """Patch res/streaming_config.xml for 4K streaming budgets (or restore when mode=='stock')."""
     if mode not in STREAMING_MODES:
         raise ValueError(f"Unsupported streaming mode: {mode!r}")
@@ -552,9 +505,7 @@ def patch_streaming_config(client: Path, mode: str = "enthusiast", *, loadrate: 
 
     str_names = [s.decode("latin1", errors="replace") for s in strings]
     _strip_children_named(root, str_names, "minScale")
-    target = dict(STREAMING_TARGETS[mode])
-    if loadrate is not None:
-        target["loadrate"] = loadrate
+    target = STREAMING_TARGETS[mode]
     _apply_streaming_values(root, str_names, target)
     patched = encode_packed_xml(magic, strings, root)
 
@@ -877,7 +828,6 @@ def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--client", type=Path, default=DEFAULT_CLIENT, help="WoT EU client directory")
     parser.add_argument("--out", type=Path, default=DEFAULT_VISUAL_WOTMOD, help="Output visual .wotmod path")
-    parser.add_argument("--patch-engine", action="store_true", help="Apply Bundle 1 edits to res/engine_config.xml")
     parser.add_argument("--restore-engine", action="store_true", help="Restore res/engine_config.xml to stock")
     parser.add_argument(
         "--streaming-mode",
@@ -896,16 +846,9 @@ def main() -> int:
         f"rules_added={summary['rules_added']}, blendGlobalThreshold={summary['blend_threshold']}, "
         f"merged_from={summary['merged_from']})"
     )
-    if args.patch_engine or args.streaming_mode != "stock":
-        print(
-            patch_engine_config(
-                args.client,
-                optimize_cpu=args.patch_engine,
-                streaming_mode=args.streaming_mode,
-            )
-        )
-        if args.streaming_mode != "stock":
-            print(patch_streaming_config(args.client, mode=args.streaming_mode))
+    if args.streaming_mode != "stock":
+        print(patch_engine_config(args.client, streaming_mode=args.streaming_mode))
+        print(patch_streaming_config(args.client, mode=args.streaming_mode))
     elif args.restore_engine:
         print(restore_engine_config(args.client))
     ec = inspect_engine_config(args.client)

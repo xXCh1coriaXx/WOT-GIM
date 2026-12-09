@@ -102,7 +102,7 @@ def match_garage_snapshot(game_dir: str, snapshot_path: Optional[str] = None) ->
         if not vdir:
             continue
         display_name = str(raw.get("display_name") or vdir).strip()
-        tier = int(raw.get("tier") or 0)
+        tier = _attachment_id(raw.get("tier"))
 
         styles: List[Dict[str, Any]] = []
         skin_dirs: List[str] = []
@@ -113,7 +113,7 @@ def match_garage_snapshot(game_dir: str, snapshot_path: Optional[str] = None) ->
             models_set = str(st.get("models_set") or "").strip()
             is_3d = bool(st.get("is_3d", False) or models_set)
             styles.append({
-                "id": int(st.get("id") or 0),
+                "id": _attachment_id(st.get("id")),
                 "name": str(st.get("name") or models_set or "Style"),
                 "is_3d": is_3d,
                 "models_set": models_set,

@@ -3,7 +3,9 @@
 import os
 import re
 import struct
+import threading
 import zipfile
+from contextlib import contextmanager
 from copy import deepcopy
 from functools import lru_cache
 
@@ -14,12 +16,39 @@ _DEFINITIONS = "scripts/item_defs/customization/attachments/list.xml"
 _REFERENCE = re.compile(rb"(?:content|vehicles|objects|particles)/[a-z0-9_./-]+\.(?:model|visual_processed|prefab|dds)", re.I)
 
 
+_POOL = threading.local()
+
+
+@contextmanager
+def _shared_archives():
+    """Keep each package open for one lookup: parsing a package's directory again per read took ~10 s."""
+    _POOL.archives = {}
+    try:
+        yield
+    finally:
+        archives, _POOL.archives = _POOL.archives, None
+        for archive in archives.values():
+            archive.close()
+
+
+@contextmanager
+def _archive(path):
+    archives = getattr(_POOL, "archives", None)
+    if archives is None:
+        with zipfile.ZipFile(path) as archive:
+            yield archive
+        return
+    if path not in archives:
+        archives[path] = zipfile.ZipFile(path)
+    yield archives[path]
+
+
 @lru_cache(maxsize=4)
 def _index(stamps):
     entries = {}
     for path, _size, _mtime in stamps:
         try:
-            with zipfile.ZipFile(path) as archive:
+            with _archive(path) as archive:
                 for member in archive.infolist():
                     key = member.filename.lower()
                     if key == _DEFINITIONS or key.endswith(('.prefab', '.model', '.visual_processed', '.dds')):
@@ -34,7 +63,7 @@ def _read(index, name):
     if not found:
         return None
     try:
-        with zipfile.ZipFile(found[0]) as archive:
+        with _archive(found[0]) as archive:
             return archive.read(found[1])
     except (OSError, KeyError, zipfile.BadZipFile):
         return None
@@ -81,7 +110,7 @@ def _texture(index, entry):
     if not found:
         return None
     try:
-        with zipfile.ZipFile(found[0]) as archive:
+        with _archive(found[0]) as archive:
             with archive.open(found[1]) as source:
                 header = parse_dds_header(source.read(128))
         return {'entry': found[1], 'package': found[0], 'crc': found[2],
@@ -98,8 +127,8 @@ def _resolve_models(index, models):
     textures = {}
     blocked = ''
     while pending:
-        name = pending.pop()
-        key = name.lower().lstrip('/')
+        name = pending.pop().replace("\\", "/").lstrip("/")
+        key = name.lower()
         if key in visited:
             continue
         visited.add(key)
@@ -193,6 +222,7 @@ def resolve_attachment_assets(game_dir, ids):
             continue
     stamps = tuple(stamps)
     result = {}
-    for item_id in sorted(requested):
-        result[item_id] = deepcopy(_resolve_item(stamps, item_id))
+    with _shared_archives():
+        for item_id in sorted(requested):
+            result[item_id] = deepcopy(_resolve_item(stamps, item_id))
     return result

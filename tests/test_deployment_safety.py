@@ -217,14 +217,6 @@ class DeploymentSafetyTests(unittest.TestCase):
             core.apply_native_profile(str(self.game), {'shadows': {}}, str(self.out))
         self.assertFalse(apply.call_args.args[2].universal_shadow_patch)
 
-    def test_cpu_only_option_invokes_native_without_atlas(self):
-        with mock.patch.object(spg, 'apply_profile', return_value=[]) as apply:
-            core.apply_native_profile(str(self.game), {'shadows': {'cpu_io_tuning': True}}, str(self.out))
-        settings = apply.call_args.args[2]
-        self.assertTrue(settings.p_cores_only)
-        self.assertFalse(settings.universal_atlas)
-        self.assertFalse(settings.use_wotmod)
-
     def test_core_cancel_keeps_previous_archive(self):
         import threading
         from test_unified import TestUnifiedWebGUI

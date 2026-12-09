@@ -81,7 +81,7 @@ class ProfileTransaction:
         return contents, {Path(name): digest for name, digest in guards.items()}
 
     def _save_pending(self, files: dict[Path, bytes | None], guards: dict[Path, str | None]) -> None:
-        self.pending.parent.mkdir(exist_ok=True)
+        self.pending.parent.mkdir(parents=True, exist_ok=True)
         with NamedTemporaryFile(dir=self.pending.parent, delete=False, suffix=".tmp") as handle:
             temp = Path(handle.name)
         try:

@@ -248,7 +248,7 @@ class TestUnifiedWebGUI(unittest.TestCase):
             preview.save(cache_path)
 
             srv, port = unified_web_gui.start_server(port=18750, config_path=str(cfg))
-            thread = threading.Thread(target=srv.serve_forever, daemon=True)
+            thread = threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True)
             thread.start()
             try:
                 base = f"http://127.0.0.1:{port}"
@@ -431,7 +431,7 @@ class TestUnifiedWebGUI(unittest.TestCase):
             cfg_path.write_text(json.dumps({"game_dir": tmp, "tanks": []}), encoding="utf-8")
 
             srv, port = unified_web_gui.start_server(port=0, config_path=str(cfg_path))
-            thread = threading.Thread(target=srv.serve_forever, daemon=True)
+            thread = threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True)
             thread.start()
             try:
                 base = f"http://127.0.0.1:{port}"
@@ -465,7 +465,7 @@ class TestUnifiedWebGUI(unittest.TestCase):
                 json.dump({"game_dir": tmp, "profile": "enthusiast", "tanks": []}, f)
 
             srv, port = unified_web_gui.start_server(port=18750, config_path=cfg_path)
-            t = threading.Thread(target=srv.serve_forever, daemon=True)
+            t = threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True)
             t.start()
             try:
                 base = f"http://127.0.0.1:{port}"
@@ -631,7 +631,7 @@ class TestUnifiedWebGUI(unittest.TestCase):
                 )
 
             srv, port = unified_web_gui.start_server(port=18751, config_path=cfg_path)
-            t = threading.Thread(target=srv.serve_forever, daemon=True)
+            t = threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True)
             t.start()
             recorded = {}
             try:
@@ -875,7 +875,7 @@ class TestUnifiedWebGUI(unittest.TestCase):
             Image.new("RGBA", (64, 64), (1, 2, 3, 200)).save(png_path, format="PNG")
 
             srv, port = unified_web_gui.start_server(port=18752, config_path=cfg_path)
-            t = threading.Thread(target=srv.serve_forever, daemon=True)
+            t = threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True)
             t.start()
             try:
                 base = f"http://127.0.0.1:{port}"
@@ -1067,8 +1067,6 @@ class TestUnifiedWebGUI(unittest.TestCase):
                     "dynamic_shadows": False,
                     "water_effects": False,
                     "terrain_visuals": False,
-                    "cpu_io_tuning": False,
-                    "frame_pacing": False,
                 },
                 "tanks": [{
                     "key": "cruiser_iv",
@@ -1125,7 +1123,7 @@ class TestUnifiedWebGUI(unittest.TestCase):
                 del cfg["am_model"]
 
                 # Core-only change should NOT rebuild tanks
-                cfg["shadows"]["cpu_io_tuning"] = True
+                cfg["profile"] = "midrange"
                 p2 = unified_core.plan_sync(str(game_dir), str(out_dir), cfg)
                 self.assertTrue(p2["core_build"])
                 self.assertEqual(p2["tanks_build"], [])
@@ -1193,12 +1191,8 @@ class TestUnifiedWebGUI(unittest.TestCase):
                     "dynamic_shadows": False,
                     "water_effects": False,
                     "terrain_visuals": False,
-                    "cpu_io_tuning": False,
-                    "frame_pacing": False,
                     "exe_shadow_patch": False,
                     "extend_shadow_detail": False,
-                    "volumetric_godrays": False,
-                    "asm_static_shadows": False,
                     "universal_atlas": False,
                 },
                 "tanks": [],
@@ -1210,7 +1204,7 @@ class TestUnifiedWebGUI(unittest.TestCase):
                 unified_core.apply_unified(str(game_dir), cfg, out_dir=str(out_dir), apply_native=False)
 
                 srv, port = unified_web_gui.start_server(port=18753, config_path=str(cfg_path))
-                t = threading.Thread(target=srv.serve_forever, daemon=True)
+                t = threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True)
                 t.start()
                 try:
                     base = f"http://127.0.0.1:{port}"
@@ -1226,7 +1220,7 @@ class TestUnifiedWebGUI(unittest.TestCase):
                         self.assertTrue(body1.get("already_synced"))
 
                     # Mutate Core-only setting -> should dispatch exactly 1 subjob (Unified Core)
-                    cfg["shadows"]["cpu_io_tuning"] = True
+                    cfg["profile"] = "midrange"
                     cfg_path.write_text(json.dumps(cfg), encoding="utf-8")
                     req2 = urllib.request.Request(
                         f"{base}/api/actions/apply-core",
@@ -1557,7 +1551,7 @@ class TestUnifiedWebGUI(unittest.TestCase):
             ov_mock.assert_called_once()
             vk_mock.assert_not_called()
 
-    def test_core_engine_xml_cpu_io_tuning(self):
+    def test_core_engine_xml_leaves_cpu_and_io_stock(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             game_dir, _mods_dir = self._make_synthetic_client(root)
@@ -1572,7 +1566,6 @@ class TestUnifiedWebGUI(unittest.TestCase):
                     "dynamic_shadows": False,
                     "water_effects": False,
                     "terrain_visuals": False,
-                    "cpu_io_tuning": True,
                 },
             }
             res = unified_core.build_unified_core_wotmod(str(game_dir), cfg, out_dir=str(out_dir))
@@ -1583,9 +1576,9 @@ class TestUnifiedWebGUI(unittest.TestCase):
                 self.assertIs(e_node.find_value("globalIBSize"), None)
                 self.assertIs(e_node.find_value("globalVBSize"), None)
                 self.assertIs(e_node.find_value("enableBalanceCPU"), None)
-                self.assertEqual(e_node.find_value("animation/streamCacheSizeKB"), 131072)
-                self.assertEqual(e_node.find_value("soundMgr/WWISE_adv_profile/memoryManager_64bit/IOPoolSize"), 32)
-                self.assertEqual(e_node.find_value("soundMgr/WWISE_adv_profile/memoryManager_64bit/IOGranularity"), 64)
+                self.assertEqual(e_node.find_value("animation/streamCacheSizeKB"), None)
+                self.assertEqual(e_node.find_value("soundMgr/WWISE_adv_profile/memoryManager_64bit/IOPoolSize"), None)
+                self.assertEqual(e_node.find_value("soundMgr/WWISE_adv_profile/memoryManager_64bit/IOGranularity"), None)
                 self.assertNotIn("res/system/data/hierarchical_depth_settings.xml", zf.namelist())
 
     def test_server_auto_shutdown_after_last_sse_client_disconnects(self):
@@ -1596,10 +1589,10 @@ class TestUnifiedWebGUI(unittest.TestCase):
             srv, port = unified_web_gui.start_server(
                 port=18761,
                 config_path=cfg_path,
-                auto_shutdown_grace=0.15,
+                auto_shutdown_grace=0.05,
                 initial_timeout_sec=10.0,
             )
-            t = threading.Thread(target=srv.serve_forever, daemon=True)
+            t = threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True)
             t.start()
             try:
                 base = f"http://127.0.0.1:{port}"

@@ -354,70 +354,6 @@ static void ApplyWotBinaryPatches() {
         g_binaryPatchAActive = true;
         ProxyLog(1, "Detected on-disk Patch A trampoline at RVA 0x2ac9278; PerView CB fast-path active");
     }  // if (cfg.binaryPatch)
-
-    // Patch D: Volumetric Godrays Expansion (main table RVA 0x3b9aa28, step table RVA 0x3b9aa68)
-    if (cfg.volumetricGodrays) {
-        static const uint32_t kStockGodraysMain[6] = { 1u, 256u, 0x42c80000u, 0u, 0u, 0u };
-        static const uint32_t kPatchedGodraysMain[6] = { 1u, 256u, 0x43160000u, 1u, 256u, 0x42c80000u };
-        static const uint32_t kStockGodraysStep[5] = { 0u, 1u, 1u, 3u, 3u };
-        static const uint32_t kPatchedGodraysStep[5] = { 0u, 0u, 1u, 3u, 3u };
-
-        uint8_t* grMain = base + 0x3b9aa28u;
-        uint8_t* grStep = base + 0x3b9aa68u;
-        const bool mainValid =
-            (memcmp(grMain, kStockGodraysMain, sizeof(kStockGodraysMain)) == 0) ||
-            (memcmp(grMain, kPatchedGodraysMain, sizeof(kPatchedGodraysMain)) == 0);
-        const bool stepValid =
-            (memcmp(grStep, kStockGodraysStep, sizeof(kStockGodraysStep)) == 0) ||
-            (memcmp(grStep, kPatchedGodraysStep, sizeof(kPatchedGodraysStep)) == 0);
-
-        if (mainValid && stepValid) {
-            DWORD oldProtM = 0;
-            DWORD oldProtS = 0;
-            DWORD dummy = 0;
-            if (VirtualProtect(grMain, sizeof(kPatchedGodraysMain), PAGE_READWRITE, &oldProtM)) {
-                memcpy(grMain, kPatchedGodraysMain, sizeof(kPatchedGodraysMain));
-                VirtualProtect(grMain, sizeof(kPatchedGodraysMain), oldProtM, &dummy);
-                if (VirtualProtect(grStep, sizeof(kPatchedGodraysStep), PAGE_READWRITE, &oldProtS)) {
-                    memcpy(grStep, kPatchedGodraysStep, sizeof(kPatchedGodraysStep));
-                    VirtualProtect(grStep, sizeof(kPatchedGodraysStep), oldProtS, &dummy);
-                    ProxyLog(1, "Binary patch D applied: Volumetric Godrays Ultra=150m, High/Max=100m step=0 (RVA 0x3b9aa28)");
-                }
-            }
-        } else {
-            ProxyLog(1, "Binary patch D skipped: stock/patched Godrays signature mismatch");
-        }
-    }
-
-    // Patch E: ASM Static Shadows Upgrade (RVA 0x463b750, presets 0..2, 108 bytes)
-    if (cfg.asmStaticShadows) {
-        static const uint32_t kStockAsm[27] = {
-            20u, 70u, 8u, 767u, 400u, 1600u, 9u, 65282u, 0x01010102u,
-            20u, 70u, 8u, 65535u, 400u, 1600u, 9u, 65282u, 0x01000101u,
-            20u, 70u, 8u, 65281u, 400u, 1600u, 9u, 65282u, 0x01000101u
-        };
-        static const uint32_t kPatchedAsm[27] = {
-            20u, 70u, 8u, 767u, 400u, 1600u, 9u, 65282u, 0x01010104u,
-            20u, 70u, 8u, 767u, 400u, 1600u, 9u, 65282u, 0x01010102u,
-            20u, 70u, 8u, 767u, 400u, 1600u, 9u, 65282u, 0x01010102u
-        };
-
-        uint8_t* asmTable = base + 0x463b750u;
-        const bool asmValid =
-            (memcmp(asmTable, kStockAsm, sizeof(kStockAsm)) == 0) ||
-            (memcmp(asmTable, kPatchedAsm, sizeof(kPatchedAsm)) == 0);
-        if (asmValid) {
-            DWORD oldProtAsm = 0;
-            DWORD dummy = 0;
-            if (VirtualProtect(asmTable, sizeof(kPatchedAsm), PAGE_READWRITE, &oldProtAsm)) {
-                memcpy(asmTable, kPatchedAsm, sizeof(kPatchedAsm));
-                VirtualProtect(asmTable, sizeof(kPatchedAsm), oldProtAsm, &dummy);
-                ProxyLog(1, "Binary patch E applied: ASM static shadows P0=DEM+8192x4096+distantIndex, P1..P2=6144x4096 (RVA 0x463b750)");
-            }
-        } else {
-            ProxyLog(1, "Binary patch E skipped: stock/patched ASM table signature mismatch");
-        }
-    }
 }
 
 } // namespace
@@ -784,10 +720,6 @@ HRESULT STDMETHODCALLTYPE ProxyDevice::CreateTexture2D(
         } else if (pDesc->Width == 512 && pDesc->Height == 1024) {
             scale = cfg.treeAtlasScale;
             kind = 2;
-        } else if (cfg.upgradeAsmDepth32 && pDesc->Height == 4096 &&
-                   (pDesc->Width == 4096 || pDesc->Width == 6144 || pDesc->Width == 8192)) {
-            scale = 1;
-            kind = 3;
         }
 
         if (kind != 0) {

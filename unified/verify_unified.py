@@ -53,6 +53,8 @@ from verify_mod import (  # noqa: E402
 from unified_core import (  # noqa: E402
     ATTACHMENT_WOTMOD,
     CORE_WOTMOD,
+    NATIVE_FEATURE_KEYS,
+    REPLAY_CAM_MOD_ENTRY,
     SUPERSEDED_WOTMODS,
     SyncArchiveFacts,
     _any_native_enabled,
@@ -67,6 +69,7 @@ from unified_core import (  # noqa: E402
     stale_version_packages,
     tank_archive_is_valid_tank_pack,
     tank_archive_matches,
+    wotmod_has_entry,
 )
 
 
@@ -234,10 +237,7 @@ def _native_shadow_facts(
 
     universal_shadow_patch = bool(shadows_cfg.get("exe_shadow_patch", False))
     extend_shadow_detail = bool(shadows_cfg.get("extend_shadow_detail", False))
-    volumetric_godrays = bool(shadows_cfg.get("volumetric_godrays", False))
-    asm_static_shadows = bool(shadows_cfg.get("asm_static_shadows", False))
     universal_atlas = bool(shadows_cfg.get("universal_atlas", False))
-    cpu_only = bool(shadows_cfg.get("p_cores_only", False))
     recognized_proxy = False
     current_proxy = False
     recognized_patch = False
@@ -269,30 +269,24 @@ def _native_shadow_facts(
                 atlas_scale = int(ini_cfg.atlas_scale)
 
             if any_enabled:
-                has_visuals = volumetric_godrays or asm_static_shadows
                 if universal_shadow_patch:
-                    expected_state = "PATCHED" if has_visuals else "SHADOWS_ONLY"
-                elif universal_atlas:
-                    expected_state = "PATCHED" if has_visuals else "CASTER_ONLY"
+                    expected_state = "SHADOWS_ONLY"
                 else:
-                    expected_state = "VISUALS_ONLY" if has_visuals else "STOCK"
+                    expected_state = "CASTER_ONLY" if universal_atlas else "STOCK"
                 exe_matches = (
                     exe_info.state == expected_state
-                    and exe_info.godrays_patched == volumetric_godrays
-                    and exe_info.asm_patched == asm_static_shadows
                     and exe_info.extended_shadow_detail == extend_shadow_detail
                     and exe_info.target_shadow_focus == extend_shadow_detail
                     and (exe_info.caster_bias_scale, exe_info.caster_fixed_cancel)
                     == ((0.2, 0.0001) if universal_atlas else (1.0, 0.0))
                 )
-                if universal_atlas or cpu_only:
+                if universal_atlas:
                     proxy_matches = (
                         current_proxy
                         and ini_cfg is not None
-                        and bool(ini_cfg.enabled) == universal_atlas
-                        and (not universal_atlas or int(ini_cfg.atlas_scale) == int(shadows_cfg.get("atlas_scale", 3)))
-                        and (not universal_atlas or int(ini_cfg.max_frame_latency) == int(shadows_cfg.get("max_frame_latency", 1)))
-                        and bool(ini_cfg.p_cores_only) == cpu_only
+                        and bool(ini_cfg.enabled)
+                        and int(ini_cfg.atlas_scale) == int(shadows_cfg.get("atlas_scale", 3))
+                        and int(ini_cfg.max_frame_latency) == int(shadows_cfg.get("max_frame_latency", 1))
                     )
                 else:
                     proxy_matches = not dll_path.is_file()
@@ -344,9 +338,7 @@ def _native_shadow_facts(
     }
 
 
-_VFS_FEATURE_KEYS = ("dynamic_shadows", "water_effects", "terrain_visuals", "cpu_io_tuning", "frame_pacing")
-_NATIVE_FEATURE_ORDER = ("exe_shadow_patch", "extend_shadow_detail", "volumetric_godrays",
-                         "asm_static_shadows", "universal_atlas", "p_cores_only")
+_VFS_FEATURE_KEYS = ("dynamic_shadows", "water_effects", "terrain_visuals")
 _CASTER_ATLAS_VALUES = (0.2, 0.0001)
 _REMOVAL_PENDING = "Removal pending until the next apply"
 
@@ -370,9 +362,6 @@ def _native_feature_presence(
     if key == "extend_shadow_detail":
         present = bool(getattr(exe, "extended_shadow_detail", False)) and bool(getattr(exe, "target_shadow_focus", False))
         return present, present
-    if key in ("volumetric_godrays", "asm_static_shadows"):
-        exe_flag = bool(getattr(exe, "godrays_patched" if key == "volumetric_godrays" else "asm_patched", False))
-        return exe_flag and (not ini_usable or bool(getattr(ini, key, False))), exe_flag
     if key == "universal_atlas":
         try:
             scale_ok = ini is not None and int(ini.atlas_scale) == int(shadows_cfg.get("atlas_scale", 3))
@@ -384,15 +373,11 @@ def _native_feature_presence(
             or (caster[0] is not None and caster != (1.0, 0.0))
         )
         return full, effect or full
-    if key == "p_cores_only":
-        return (bool(ini_usable and ini.p_cores_only),
-                bool(recognized and ini is not None and ini.p_cores_only))
     return False, False
 
 
 def _shadow_feature_states(
     shadows_cfg: Dict[str, Any],
-    vram_profile: str,
     core_synced: bool,
     native: Dict[str, Any],
     facts: Dict[str, Any],
@@ -405,20 +390,17 @@ def _shadow_feature_states(
 
     for key in _VFS_FEATURE_KEYS:
         want = bool(shadows_cfg.get(key, False))
-        if key == "frame_pacing" and want and vram_profile == "stock":
-            put(key, "inactive", "Needs a VRAM streaming profile")
-        elif want:
+        if want:
             put(key, "applied" if core_synced else "pending",
                 "Deployed in the core" if core_synced else "Save & Apply to deploy")
         else:
             put(key, "off" if core_synced else "pending",
                 "Not included in the deployed core" if core_synced else _REMOVAL_PENDING)
 
-    stock = str(shadows_cfg.get("profile", "universal")) == "stock"
     blocked = str(native.get("blocked_reason") or "")
     failed = bool(facts.get("inspect_failed"))
-    desired = {k: (not stock) and bool(shadows_cfg.get(k, False)) for k in _NATIVE_FEATURE_ORDER}
-    for key in _NATIVE_FEATURE_ORDER:
+    desired = {k: bool(shadows_cfg.get(k, False)) for k in NATIVE_FEATURE_KEYS}
+    for key in NATIVE_FEATURE_KEYS:
         want = desired[key]
         try:
             if want and blocked:
@@ -444,9 +426,9 @@ def _shadow_feature_states(
         except Exception:
             put(key, "pending", "Could not inspect client")
 
-    if not (desired["universal_atlas"] or desired["p_cores_only"]):
+    if not desired["universal_atlas"]:
         put("max_frame_latency", "inactive",
-            "Takes effect only with the D32 atlas or P-core pinning, which install the D3D11 proxy")
+            "Takes effect only with the D32 atlas, which installs the D3D11 proxy")
     else:
         ini = facts.get("ini")
         try:
@@ -461,7 +443,7 @@ def _shadow_feature_states(
         else:
             put("max_frame_latency", "pending", "Save & Apply to deploy")
 
-    return {key: out[key] for key in (*_VFS_FEATURE_KEYS, *_NATIVE_FEATURE_ORDER, "max_frame_latency")}
+    return {key: out[key] for key in (*_VFS_FEATURE_KEYS, *NATIVE_FEATURE_KEYS, "max_frame_latency")}
 
 
 def get_unified_status(
@@ -496,20 +478,22 @@ def get_unified_status(
     core_sig_ok = core_archive_matches(os.path.join(out_dir, CORE_WOTMOD), game_dir, config) if core_insp["built"] else False
     core_rebuild = bool(core_insp["built"] and not core_sig_ok)
     core_insp["synced"] = bool(core_insp["synced"] and core_sig_ok)
+    client_core_path = os.path.join(mods_dir, CORE_WOTMOD) if mods_dir else ""
+    replay_cam_installed = bool(
+        core_insp["client_exists"] and wotmod_has_entry(client_core_path, REPLAY_CAM_MOD_ENTRY)
+    )
     core_status = {
         "wotmod": CORE_WOTMOD,
         "built": core_insp["built"],
         "synced": core_insp["synced"],
         "rebuild": core_rebuild,
         "size": core_insp["size"],
+        "replay_cam_installed": replay_cam_installed,
         "features": {
             "dynamic_shadows": bool(shadows_cfg.get("dynamic_shadows", True)),
             "contact_shadows": bool(shadows_cfg.get("contact_shadows", True)),
             "water_effects": bool(shadows_cfg.get("water_effects", True)),
             "terrain_visuals": bool(shadows_cfg.get("terrain_visuals", True)),
-            "cpu_io_tuning": bool(shadows_cfg.get("cpu_io_tuning", False)),
-            "p_cores_only": bool(shadows_cfg.get("p_cores_only", False)),
-            "frame_pacing": bool(shadows_cfg.get("frame_pacing", False)),
         },
     }
 
@@ -591,7 +575,7 @@ def get_unified_status(
 
     native_shadow, native_facts = _native_shadow_facts(game_dir, shadows_cfg, client_version=version)
     shadow_features = _shadow_feature_states(
-        shadows_cfg, str(config.get("profile", "enthusiast")), bool(core_insp["synced"]), native_shadow, native_facts)
+        shadows_cfg, bool(core_insp["synced"]), native_shadow, native_facts)
     archive_facts = SyncArchiveFacts(
         client_info=client_info,
         matching_copies=matching_copies,
@@ -656,8 +640,6 @@ def _check_unified_core(
 
     shadows = normalize_shadows(config.get("shadows"))
     profile = config.get("profile", "enthusiast")
-    # Frame pacing needs a VRAM streaming profile; with "stock" it is inert.
-    frame_pacing = bool(shadows.get("frame_pacing", False)) and profile != "stock"
 
     try:
         with zipfile.ZipFile(core_path, "r") as zf:
@@ -685,10 +667,9 @@ def _check_unified_core(
 
             # engine_config.xml
             e_node = decode_packed_xml(zf.read("res/engine_config.xml"))
-            expected_mode = "AUTO" if frame_pacing else "OFF"
             actual_mode = e_node.find_value("renderer/StreamedTexturePrecache/Mode")
-            if actual_mode != expected_mode:
-                return False, f"StreamedTexturePrecache/Mode={actual_mode!r}, expected {expected_mode!r}"
+            if actual_mode != "OFF":
+                return False, f"StreamedTexturePrecache/Mode={actual_mode!r}, expected 'OFF'"
             if e_node.find_value("renderer/maxDetailDistance") != 150:
                 return False, "renderer/maxDetailDistance != 150"
 
@@ -698,7 +679,7 @@ def _check_unified_core(
                 s_node = decode_packed_xml(zf.read("res/streaming_config.xml"))
                 if s_node.find("minScale") is not None:
                     return False, "minScale present in streaming_config.xml"
-                expected_lr = 60 if frame_pacing else vram["loadrate"]
+                expected_lr = vram["loadrate"]
                 if int(s_node.find_value("loadrate") or 0) != expected_lr:
                     return False, f"streaming loadrate != {expected_lr}"
                 if int(s_node.find_value("textures/tanks") or 0) != vram["textures_tanks"]:
@@ -713,12 +694,13 @@ def _check_unified_core(
 
             c_patterns = {r.find_value("pattern") for r in c_dir.children if r.name == "rule"}
             v_patterns = {r.find_value("pattern") for r in v_dir.children if r.name == "rule"}
-            for pat in (r".*_LM\.dds", r".*_(POS|ROT)_VAT\.dds", r".*_(GRAD|RAMP)\.dds"):
-                if pat not in c_patterns:
-                    return False, f"Missing TankPort content no-split rule: {pat}"
-            for pat in (r".*_(POS|ROT)_VAT\.dds", r".*_(GRAD|RAMP)\.dds"):
-                if pat not in v_patterns:
-                    return False, f"Missing TankPort vehicles no-split rule: {pat}"
+            if shadows.get("terrain_visuals", True):
+                for pat in (r".*_LM\.dds", r".*_(POS|ROT)_VAT\.dds", r".*_(GRAD|RAMP)\.dds"):
+                    if pat not in c_patterns:
+                        return False, f"Missing TankPort content no-split rule: {pat}"
+                for pat in (r".*_(POS|ROT)_VAT\.dds", r".*_(GRAD|RAMP)\.dds"):
+                    if pat not in v_patterns:
+                        return False, f"Missing TankPort vehicles no-split rule: {pat}"
 
             for spec in active_specs.values():
                 nation_node = next((c for c in v_dir.children if c.name == "directory" and bw_path_matches(c, spec["nation"])), None)
@@ -867,7 +849,7 @@ def run_unified_verification(
     tank_badge_map = {t.get("key"): bool(t.get("mark_badges", False)) for t in cfg.get("tanks", []) if t.get("key")}
     legacy_tanks = [
         spec["wotmod"] for t_key, spec in active_specs.items()
-        if not tank_archive_matches(os.path.join(out_dir, spec["wotmod"]), spec, tank_badge_map.get(t_key, False), game_dir, config)
+        if not tank_archive_matches(os.path.join(out_dir, spec["wotmod"]), spec, tank_badge_map.get(t_key, False), gdir, cfg)
     ]
     checks.append({
         "name": "Tank Texture Packages (AM+ANM, No Destroyed)",

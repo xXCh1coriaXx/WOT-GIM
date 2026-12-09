@@ -102,7 +102,7 @@ class TestServerCompressionAndEtag(unittest.TestCase):
                 f.write('{"game_dir": "", "profile": "enthusiast", "tanks": [], "note": "' + ("x" * 256) + '"}')
 
             srv, port = unified_web_gui.start_server(port=0, config_path=cfg_path)
-            t = threading.Thread(target=srv.serve_forever, daemon=True)
+            t = threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True)
             t.start()
             try:
                 # 1. /app.js, /api/status, /api/config with gzip vs identity
@@ -371,17 +371,6 @@ class TestTrayAndAppWindow(unittest.TestCase):
                 ],
             }
             self.assertFalse(unified_core.tank_archive_matches(old_zip, spec_with_anm, False))
-
-    def test_p_cores_only_ini_and_native_status(self):
-        import shadow_patcher_gui as spg
-
-        with tempfile.TemporaryDirectory() as td:
-            ini_path = Path(td) / "eu_shadow_proxy.ini"
-            spg.save_ini(ini_path, spg.ProxySettings(universal_atlas=True, p_cores_only=True))
-            loaded = spg.load_ini(ini_path)
-            self.assertTrue(loaded.p_cores_only)
-            spg.save_ini(ini_path, spg.ProxySettings(universal_atlas=True, p_cores_only=False))
-            self.assertFalse(spg.load_ini(ini_path).p_cores_only)
 
 
 class TestWarmStatusLatency(unittest.TestCase):

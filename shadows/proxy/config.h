@@ -19,11 +19,7 @@ struct ProxyConfig {
     float dynamicShadowDistance;
     float treeShadowDistance;
     uint32_t maxFrameLatency;
-    bool volumetricGodrays;
-    bool asmStaticShadows;
-    bool upgradeAsmDepth32;
     bool wrapAllCallers;
-    bool pCoresOnly;
     int logLevel;
     bool trace;           // diagnostics: F10 frame capture (see trace.h)
     uint32_t traceDraws;  // draws per capture

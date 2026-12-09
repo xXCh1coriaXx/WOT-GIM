@@ -91,10 +91,13 @@ def upscaled_top(packages, package, entry, game_dir, work, tag, wrap, compute_mo
     extra_mips = eff_scale.bit_length() - 1
     fourcc = info["fourcc"]
     resolved_model = _resolve_model(model)
-    cache_path, candidates = _cached_png(cache_dir or DEFAULT_ATTACHMENT_CACHE_DIR, Path(entry).stem,
-                                         sha256(source).hexdigest()[:12], resolved_model, info, eff_scale)
+    digest = sha256(source).hexdigest()[:12]
+    cdir = cache_dir or DEFAULT_ATTACHMENT_CACHE_DIR
+    stem = Path(entry).stem
+    cache_path, _ = _cached_png(cdir, stem, digest, resolved_model, info, eff_scale)
     target = rgba = None
     with _cache_lock_for(cache_path):
+        _, candidates = _cached_png(cdir, stem, digest, resolved_model, info, eff_scale)
         for cand in candidates:
             try:
                 with Image.open(cand) as cached:
@@ -171,12 +174,15 @@ def upscaled_companion(packages, package, entry, game_dir, work, tag, compute_mo
     size = (info["width"] * eff_scale, info["height"] * eff_scale)
     extra_mips = eff_scale.bit_length() - 1
     model = _normal_model()
-    cache_path, candidates = _cached_png(cache_dir or DEFAULT_ATTACHMENT_CACHE_DIR, Path(entry).stem,
-                                         sha256(source).hexdigest()[:12], model, info, eff_scale)
+    digest = sha256(source).hexdigest()[:12]
+    cdir = cache_dir or DEFAULT_ATTACHMENT_CACHE_DIR
+    stem = Path(entry).stem
+    cache_path, _ = _cached_png(cdir, stem, digest, model, info, eff_scale)
     target = None
     rgba = _extract_pkg_dds_as_rgba(packages, package, [entry], game_dir, DEFAULT_TEXCONV, work, tag,
                                     e_cores_only=e_cores_only)
     with _cache_lock_for(cache_path):
+        _, candidates = _cached_png(cdir, stem, digest, model, info, eff_scale)
         for cand in candidates:
             try:
                 with Image.open(cand) as cached:
@@ -214,6 +220,28 @@ def _dds_header(archive, member):
     return info, dds
 
 
+_PKG_DDS_LOCK = threading.Lock()
+_PKG_DDS_HEADER_CACHE: dict[tuple[str, int, int, str], tuple[int, int, dict]] = {}
+
+
+def _cached_dds_header(package: str, member: str, archive_map: dict, stack: ExitStack):
+    st = os.stat(package)
+    key = (package, st.st_mtime_ns, st.st_size, member)
+    with _PKG_DDS_LOCK:
+        cached = _PKG_DDS_HEADER_CACHE.get(key)
+    if cached is not None:
+        return cached
+    archive = archive_map.get(package)
+    if archive is None:
+        archive = stack.enter_context(ZipFile(package))
+        archive_map[package] = archive
+    info, dds = _dds_header(archive, member)
+    val = (info.CRC, info.file_size, dds)
+    with _PKG_DDS_LOCK:
+        _PKG_DDS_HEADER_CACHE[key] = val
+    return val
+
+
 def _assets_and_recipe(assets, scale, model, *, verify_members=True):
     if type(scale) is not int or scale not in (2, 4):
         raise ValueError("Attachment scale must be 2× or 4×")
@@ -238,19 +266,22 @@ def _assets_and_recipe(assets, scale, model, *, verify_members=True):
         packages = {}
         def source(record):
             package = os.path.normcase(os.path.abspath(os.fspath(record["package"])))
-            archive = packages.get(package)
-            if archive is None:
-                archive = stack.enter_context(ZipFile(package))
-                packages[package] = archive
             member = record["entry"]
-            info, dds = _dds_header(archive, member)
-            if verify_members:
+            if not verify_members:
+                crc, file_size, dds = _cached_dds_header(package, member, packages, stack)
+            else:
+                archive = packages.get(package)
+                if archive is None:
+                    archive = stack.enter_context(ZipFile(package))
+                    packages[package] = archive
+                info, dds = _dds_header(archive, member)
                 checked_dds(archive.read(info))
+                crc, file_size = info.CRC, info.file_size
             if member in members:
                 raise ValueError(f"Duplicate attachment output: {member}")
             members.add(member)
-            return {"package": package, "entry": member, "crc": info.CRC,
-                    "size": info.file_size, "width": dds["width"], "height": dds["height"],
+            return {"package": package, "entry": member, "crc": crc,
+                    "size": file_size, "width": dds["width"], "height": dds["height"],
                     "mips": dds["mips"], "fourcc": dds["fourcc"]}
         for entry, asset in sorted(records.items()):
             high = source(asset)
