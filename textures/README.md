@@ -1,54 +1,59 @@
 # Texture tools
 
-The command-line tools behind the GUI's texture features. Most people should use the GUI instead (see the [main README](../README.md)). Run these from the repo root; they read `config.json` for the game folder, tanks and models.
+These are the commands behind the app's texture features. Most people should just use the app ([main README](../README.md)).
+
+Run them from the main project folder. They read your game folder and tank list from `config.json`.
+
+## Common commands
+
+```powershell
+python textures/scripts/setup_models.py                             # download the AI models
+python textures/scripts/build_mod.py --all                          # build everything
+python textures/scripts/build_mod.py --textures --tank cruiser_iv   # build one tank (its key in config.json)
+python textures/scripts/build_mod.py --textures --tank camos        # build the camouflages
+python textures/scripts/build_mod.py --patch-sync                   # after a game update
+python textures/scripts/verify_mod.py                               # check the results
+python textures/scripts/cache_report.py                             # find cached files nothing uses any more
+```
+
+Built mods go to `MOD/` and are then copied into the game.
+
+> **Never use `--rebuild-cache`.** It throws away saved upscales that can take hours to make again.
+
+## Handy options for `build_mod.py`
+
+| Option | What it does |
+|---|---|
+| `--no-sync` | Build only. Don't copy anything into the game. |
+| `--mark` | Put coloured size labels on the textures, to check what the game loads. |
+| `--no-ai` | Plain resize without AI. Quick, for testing. |
+| `--profile enthusiast` or `midrange` | Texture memory budget: 16 GB cards, or 8–12 GB. |
+| `--compute-mode gpu+npu`, `gpu` or `npu` | Which hardware OpenVINO uses. |
+| `--no-npu` | Use the Vulkan upscaler instead of OpenVINO. |
+| `--all-cores`, `--workers N` | Use more of the CPU. By default only the efficiency cores are used. |
 
 ## What gets built
 
-| Package | Contents |
+| File | What's inside |
 |---|---|
-| `wotgim_tank_<tank>.wotmod` | One per tank in `config.json`. Every HD albedo (`_AM`) and normal (`_ANM`) map of the tank and its 3D styles. Chassis are included only if enabled; destroyed and damaged textures are skipped. |
-| `wotgim_camos.wotmod` | The selected camouflage patterns, upscaled seamlessly. |
-| `zzz_wotgim_streaming.wotmod` | Streaming settings so the game actually loads the upscaled versions (see [ENGINE_NOTES.md](docs/ENGINE_NOTES.md)). Unified GUI packs these into `zzz_wotgim_core.wotmod`. |
+| `wotgim_tank_<tank>.wotmod` | One tank, including its 3D styles. Chassis only if you turned them on. Wreck textures are skipped. |
+| `wotgim_camos.wotmod` | Your chosen camouflages. |
+| `zzz_wotgim_streaming.wotmod` | Settings that let the game load the bigger textures. The app puts these in `zzz_wotgim_core.wotmod` instead. |
 
-Packages go to `MOD/` and are copied to `<game>\mods\<version>\` unless you pass `--no-sync`.
+## AI models
 
-## Commands
-
-```powershell
-python textures/scripts/setup_models.py                 # download/convert the AI models (--openvino: OpenVINO models only)
-python textures/scripts/build_mod.py --all              # streaming config + all tanks + camouflages
-python textures/scripts/build_mod.py --textures --tank cruiser_iv   # one tank (key from config.json), or --tank camos
-python textures/scripts/build_mod.py --patch-sync       # after a game update: carry packages over, build what's missing
-python textures/scripts/verify_mod.py                   # check packages and the client (--tank, --check-marks)
-python textures/scripts/cache_report.py                 # find cache files no tank uses any more
-```
-
-Useful `build_mod.py` options:
-
-| Option | Effect |
+| Used for | Model |
 |---|---|
-| `--mark` | Stamp coloured MIP badges (green 4K MIP0, yellow 2K MIP1, red 1K MIP2, purple 512 MIP3). Build again without it for clean textures. |
-| `--profile enthusiast\|midrange` | Streaming budget. Enthusiast is for 16 GB cards, Midrange for 8–12 GB. |
-| `--am-model`, `--anm-model` | Upscale model for albedo and normal maps. |
-| `--compute-mode gpu+npu\|gpu\|npu` | Where OpenVINO runs. The GUI also offers `auto` and CPU modes. |
-| `--no-npu` | Use the NCNN Vulkan upscaler (`realesrgan-ncnn-vulkan`) instead of OpenVINO. |
-| `--all-cores`, `--workers N` | By default, worker threads stay on the CPU's efficiency cores at low priority. |
-| `--no-ai` | Plain resize, no AI. Fast, for testing. |
-| `--no-sync` | Build into `MOD/` only. |
+| Colour textures (`_AM`) and camouflages | `4x-PBRify_UpscalerSPANV4` |
+| Normal maps (`_ANM`, surface detail) | `4x-Normal-RG0-DXT5nm` |
+| Transparency and camouflage masks | `4xLSDIRCompactC3` |
 
-**Never use `--rebuild-cache`.** The upscale cache (`cache_upscaled/`) takes hours to recreate.
+The app always uses this set. On the command line you can try others with `--am-model` and `--anm-model`.
 
-## Models
+A model runs on OpenVINO if an OpenVINO copy is in `tools/openvino_models/`, and on Vulkan otherwise.
 
-| Texture | Default | Alternatives |
-|---|---|---|
-| Albedo `_AM` | `ultrasharp-4x` | `4x-PBRify_UpscalerSPANV4` (OpenVINO only), `4xNomos8kSC`, `4x_NMKD-Siax_200k`, `remacri-4x`, `4xLSDIRCompactC3` |
-| Normals `_ANM` | `4x-Normal-RG0-DXT5nm` | `4x-Normal-RG0-BC1`, `4x-Normal-RG0` |
-| Alpha masks, camouflage masks | `4xLSDIRCompactC3` | — |
+## Saved upscales
 
-A model runs on OpenVINO when an OpenVINO copy of it is installed (`tools/openvino_models/`); otherwise it runs on NCNN Vulkan. Normal maps are upscaled as `[X, Y, 0]`, the format the RG0 models were trained on, then renormalised. A cut-out mask in the red channel is kept.
+Finished upscales are kept in `cache_upscaled/`. If the game's texture or the model changes, a new one is made and the old one stays.
 
-## Cache and overrides
-
-- Upscaled images are cached as `cache_upscaled/<texture>_<source hash>_<model>_<w>x<h>.png`. A changed game texture or a different model gets a new entry; old entries stay.
-- To use your own art instead, see [src_textures/README.md](../src_textures/README.md).
+To use your own art, see [Use your own textures](../src_textures/README.md). For the technical details, see [ENGINE_NOTES.md](docs/ENGINE_NOTES.md).

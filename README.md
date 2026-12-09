@@ -1,115 +1,126 @@
 # WOT G.I.M
 
-**Graphics Improvement Mod for World of Tanks (EU).** It makes tanks and camouflages sharper with AI upscaling, and can improve shadows, water and texture streaming.
+**Graphics Improvement Mod for World of Tanks (EU).** Sharper tanks, better shadows, nicer water.
 
-> Early version (0.x). Expect rough edges, and back up anything you care about.
+It uses AI to add detail to tank and camouflage textures, and gives you extra graphics options the game doesn't have. Don't like the result? One click puts the game back to normal.
 
-## What it does
+> This is an early version (0.x), so expect a few rough edges.
 
-- **Sharper tanks.** Upscales the paint (albedo) and surface detail (normal maps) of the tanks you choose, up to 4K.
-- **Camouflages and 3D attachments.** Upscales the appearance textures you choose.
-- **Better graphics options.** Longer and sharper shadows, contact shadows under tanks, water wakes for every tank, longer volumetric light rays, and texture streaming tuned to your graphics card.
-- **Safe to undo.** One click restores the stock game, and uninstalling does it for you.
+## What you get
+
+- **Sharper tanks.** Pick the tanks you want, and their textures are upscaled by up to 4× (8K at most).
+- **Sharper camouflages and 3D attachments.**
+- **Better graphics.** Smoother shadows that reach further, soft shadows under tanks, and water wakes for every tank.
+- **Replay Lab.** Fly a free camera through replays, save your favourite shots and compare screenshots side by side.
 
 ## Install
 
-1. Download `WOT-GIM-Setup-<version>.exe` from **Releases**.
-2. Run it. Windows SmartScreen may warn that the app is unrecognized, because the installer isn't code-signed; click **More info → Run anyway**. No administrator rights are needed.
-3. Choose a **data folder**. It holds your settings, built mods and the texture cache, which can grow past 10 GB, so pick a drive with space.
-4. If Microsoft Edge WebView2 or the Visual C++ runtime is missing, the installer offers to install it.
+1. Download `WOT-GIM-Setup-<version>.exe` from **Releases** and run it. You don't need administrator rights.
+2. Windows may say the app is unrecognized, because the installer isn't signed. Click **More info → Run anyway**.
+3. Choose a **data folder** on a drive with plenty of space. It can grow past 10 GB.
+4. If the installer offers to add something missing (WebView2 or Visual C++), say yes.
 
-## First run
+## Set it up (once)
 
-1. Start **WOT G.I.M** from the Start menu.
-2. Open **Settings & Git**. The **Setup Assistant** checks your PC and lists only what's missing. Click each button:
-   - **Download tools**: the upscaler and texture converter.
-   - **Install OpenVINO**: recommended for AMD and Intel GPUs and Intel CPUs/NPUs. It makes upscaling faster.
-   - **Download models**: the AI models your settings use.
-3. Check that the game folder is right. It's detected automatically. If it isn't found, set it in **Settings & Git**.
+1. Start **WOT G.I.M** from the Start menu and open **Settings & Git**.
+2. The **Setup Assistant** lists anything your PC still needs. Click the buttons it shows:
+   - **Download tools**
+   - **Install OpenVINO**, which makes upscaling faster on AMD and Intel hardware
+   - **Download models**
+3. Check the game folder. It's usually found for you. If not, click **Auto-Detect** or **Browse…**.
 
-## Using it
+## Improve your first tank
 
-**Close World of Tanks before building or installing anything.**
+1. **Close World of Tanks.**
+2. Go to **Vehicles → + Add from Client**, find your tank and click **+ Add to 4K**.
+3. Click **Apply & Sync** at the top. The first build of a tank takes a while. Later builds are much quicker.
+4. Start the game and set **Texture Quality** to **Maximum**.
 
-1. **Pick what to upscale.** Go to **Browse Client**:
-   - **Vehicles:** search for a tank and click **+ Add to 4K**.
-   - **Camouflages:** in **Vehicles**, select a vehicle and tick **Upscale** on its equipped patterns. The Dashboard camouflage card's **Manage** button shows all selected patterns and their shared resolution.
-   - **3D attachments:** build and sync the core mod, then open the in-game hangar once to export your equipped accessories. Back in **Vehicles**, select eligible attachments for shared 2× albedo and normal upscaling. The Dashboard lists selected accessories so you can remove one after unequipping it.
-2. **Choose graphics options** on **Shadows, Visuals & Proxy** (see below).
-3. **Click Apply & Sync.** It builds anything new or out of date and installs it into the game. Progress shows in **Live Activity** at the bottom. The first build of a tank takes a while; later builds reuse the cache.
-4. **Start the game** and set **Texture Quality** to **Maximum**.
+That's it. Get close to your tank to see the difference.
 
-Other buttons:
+## More you can do
 
-| Button | What it does |
-|---|---|
-| **Apply & Sync** | Builds what's missing or outdated and installs it. Run it after every game update. |
-| **Rebuild All** | Rebuilds everything from the cache. Use it if something looks wrong. |
-| **Verify** | Checks the installed mods and game settings. |
-| **Restore Stock** | Removes all mods and patches from the game. You find it on **Shadows, Visuals & Proxy**. |
-| ↻ (top right) | Restarts the app and rescans the client. A window reload also refreshes vehicle and camouflage catalogs, garage data, and installed mod status. |
+**Camouflages.** In **Vehicles**, select a tank and turn on **Upscale** for the patterns it has equipped.
 
-**Compare before and after.** On **Dashboard**, open **Inspect / Preview** on a tank and click a texture. Drag the slider to compare, press **V** to flip between vanilla and upscaled, and use `[` and `]` to move between textures.
+**3D attachments.** Click **Apply & Sync** once, start the game and wait for the Garage to load. The app then knows what your tanks have equipped, and you can turn on upscaling for each attachment in **Vehicles**.
 
-**MIP Badges** (on each Dashboard card) stamp coloured labels into the texture so you can see in game which resolution is loaded. Turn them off and rebuild before playing normally.
+**Compare before and after.** Click any texture in **Vehicles**. Drag the slider, press **V** to switch between the original and upscaled version, and use **[** and **]** to change texture.
+
+**Replay Lab.** Open a replay from the **Replay Lab** tab. In the replay, press **F3** for the free camera, **Ctrl+F8** to save the scene and **Ctrl+F9** to take a screenshot. The tab lists all the controls.
 
 ### Graphics options
 
-| Option | Effect |
-|---|---|
-| Dynamic & Tree Shadows | Smoother, more detailed shadow edges. |
-| Live-Vehicle Contact Shadows | Soft shadows where tanks touch the ground and under barrels. |
-| Shallow Water Effects | All tanks leave wakes and foam in shallow water, not only yours. |
-| Terrain2 & Texture No-Split | Better terrain blending and texture loading rules. |
-| VRAM profile (Settings & Git) | **Enthusiast** for 16 GB cards, **Midrange** for 8–12 GB, **Stock** otherwise. Picked for you on first run. |
-| EXE Shadow Patch, Extended Shadow Detail | Shadows drawn further (300 m, trees 50 m) with sharper close-up detail. |
-| Volumetric Godrays, ASM Static Shadows | Longer light rays and sharper static shadows. |
-| D3D11 proxy options | Larger shadow maps, lower input latency (Max Frame Latency), P-core pinning on hybrid Intel CPUs. |
+These are on the **Shadows, Visuals & Proxy** tab, except the last one. Click **Apply & Sync** after changing them.
 
-The EXE and proxy options only work on **EU client 2.4.2.1 #1011**. On any other version they switch themselves off until an update supports it. The texture features work on any version.
+| Option | What it does |
+|---|---|
+| Dynamic & Tree Shadows | Smoother shadow edges. |
+| Live-Vehicle Contact Shadows | Soft shadows where tanks touch the ground and under gun barrels. |
+| Shallow Water Effects | Every tank leaves wakes in shallow water, not only yours. |
+| Terrain2 & Texture No-Split | Better ground blending and texture loading. |
+| EXE Shadow Patch | Shadows reach further: 300 m for tanks, 50 m for trees. |
+| Extended Shadow Detail | Keeps shadows sharp further away. Needs EXE Shadow Patch. |
+| D32 Shadow Atlas | Higher-resolution shadows. 3× is a good start; 4× needs a strong card. |
+| Max Frame Latency | `1` responds fastest, `0` keeps the game's own setting. Needs the D32 Shadow Atlas. |
+| VRAM Streaming Profile (in **Settings & Git**) | Picked for you. **Enthusiast** for 16 GB cards, **Midrange** for 8–12 GB, **Stock** for less. |
+
+The EXE and D32 options only work on **EU client 2.4.2.1 #1011**. On other versions they stay off until the mod is updated. The texture features work on any version.
+
+### The buttons
+
+| Button | Use it to |
+|---|---|
+| **Apply & Sync** | Build what's new or changed and put it in the game. |
+| **Rebuild All** | Build everything again if something looks wrong. |
+| **Verify** | Check that everything is installed correctly. |
+| **Restore Stock** | Remove every mod and patch from the game (on the Shadows tab). |
+| **↻** | Reload the app. |
 
 ## After a game update
 
-Close the game, open WOT G.I.M and click **Apply & Sync**. Textures are carried over to the new version. Anything that changed in the game is rebuilt, and the log tells you about it.
+Close the game, open the app and click **Apply & Sync**. That's all.
 
 ## Uninstall
 
-Close the game and WOT G.I.M, then uninstall from **Windows Settings → Apps**. Uninstalling restores the stock game first, then removes the program. You're asked whether to keep your data folder.
+Close the game and the app, then uninstall from **Windows Settings → Apps**. The game is put back to normal first, and you can choose whether to keep your data folder.
 
-## Troubleshooting
+## Something not right?
 
-- **"World of Tanks not found".** Set the game folder in **Settings & Git** (the folder that contains `WorldOfTanks.exe`).
-- **A build or install fails because a file is in use.** Close the game and its launcher completely, then try again.
-- **Textures don't look sharper.** Check that Texture Quality is **Maximum**, and get close to the tank: from far away the game uses lower-resolution versions on purpose. MIP Badges show what's loaded.
-- **Uninstall says the app is still running.** Close WOT G.I.M, including its tray icon, and run the uninstaller again.
-- **The window doesn't open.** Install Microsoft Edge WebView2. Without it the app opens in your browser instead.
+| Problem | Try this |
+|---|---|
+| The game isn't found | In **Settings & Git**, choose the main World of Tanks folder. |
+| "File is in use" | Close the game and the Wargaming launcher, then try again. |
+| Textures don't look sharper | Set Texture Quality to **Maximum** and get close to the tank. The game uses smaller textures at a distance on purpose. |
+| I want proof it's working | Turn on **MIP Badges** for the tank and click **Apply & Sync**. Coloured labels on the tank show which texture size is loaded. Turn them off when you're done. |
+| The uninstaller says the app is running | Close it from the tray icon too. |
+| The app opens in a browser | Install Microsoft Edge WebView2 to get the normal window. |
 
-## Good to know
+## Before you use it
 
-- Patching the game EXE and loading a D3D11 proxy goes beyond the mods Wargaming permits. You use those options at your own risk. The texture mods are ordinary `.wotmod` packages.
-- Some antivirus tools may flag the proxy DLL (`d3d11.dll`).
+- Texture mods are ordinary `.wotmod` files. **Patching the game EXE and using the D3D11 proxy go beyond what Wargaming allows for mods, so you use those options at your own risk.**
+- Some antivirus programs may flag the proxy file, `d3d11.dll`.
 
 ---
 
 ## For developers
 
-Needs Windows, Python 3.12 and a World of Tanks EU client.
+You need Windows, Python 3.12 and the EU client.
 
 ```powershell
-pip install numpy pillow pywebview==6.2.1   # pinned versions: requirements.txt
-python unified/web_gui.py --desktop         # or --open for a browser tab
-python -m unittest discover -s tests -q -b  # tests
-python unified/verify_unified.py            # checks the installed game state
-python installer/build_installer.py         # builds dist/installer/WOT-GIM-Setup-<version>.exe (needs Inno Setup 6)
+pip install numpy pillow pywebview==6.2.1   # exact versions are in requirements.txt
+python unified/web_gui.py --desktop         # run the app (--open uses a browser tab)
+python -m unittest discover -s tests -q -b  # run the tests
+python installer/build_installer.py         # build the installer (needs Inno Setup 6)
 ```
 
-Command-line equivalents of the GUI: `python unified/unified_core.py --apply` (Apply & Sync), `--core-only` (build the core package only) and `--stock` (Restore Stock).
+You can also skip the window: `python unified/unified_core.py --apply` does the same as **Apply & Sync**, and `--stock` the same as **Restore Stock**.
 
-A checkout keeps its data (`config.json`, `MOD/`, `cache_upscaled/`) in the repo folder. An installed copy keeps it in the data folder chosen during setup.
+When you run from source, your settings, cache and built mods stay in this folder.
 
-**More docs**
-- [AGENTS.md](AGENTS.md): code map, invariants and guard rails (written for AI agents, useful for people too)
-- [textures/README.md](textures/README.md): texture build tools
-- [shadows/README.md](shadows/README.md): shadow, water and proxy tools
-- [src_textures/README.md](src_textures/README.md): replacing textures with your own art
-- [textures/docs/ENGINE_NOTES.md](textures/docs/ENGINE_NOTES.md): how the game loads and streams textures
+**More to read**
+
+- [Texture tools](textures/README.md)
+- [Shadow, water and proxy tools](shadows/README.md)
+- [Use your own textures](src_textures/README.md)
+- [How the game loads textures](textures/docs/ENGINE_NOTES.md)
+- [AGENTS.md](AGENTS.md): how the code is organised, and the rules for changing it
