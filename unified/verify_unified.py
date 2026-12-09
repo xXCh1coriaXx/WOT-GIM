@@ -53,6 +53,7 @@ from verify_mod import (  # noqa: E402
 from unified_core import (  # noqa: E402
     ATTACHMENT_WOTMOD,
     CORE_WOTMOD,
+    GROUND_RELIEF_MEMBER,
     NATIVE_FEATURE_KEYS,
     REPLAY_CAM_MOD_ENTRY,
     SUPERSEDED_WOTMODS,
@@ -338,7 +339,7 @@ def _native_shadow_facts(
     }
 
 
-_VFS_FEATURE_KEYS = ("dynamic_shadows", "water_effects", "terrain_visuals")
+_VFS_FEATURE_KEYS = ("dynamic_shadows", "water_effects", "terrain_visuals", "ground_relief")
 _CASTER_ATLAS_VALUES = (0.2, 0.0001)
 _REMOVAL_PENDING = "Removal pending until the next apply"
 
@@ -494,6 +495,7 @@ def get_unified_status(
             "contact_shadows": bool(shadows_cfg.get("contact_shadows", True)),
             "water_effects": bool(shadows_cfg.get("water_effects", True)),
             "terrain_visuals": bool(shadows_cfg.get("terrain_visuals", True)),
+            "ground_relief": bool(shadows_cfg.get("ground_relief", False)),
         },
     }
 
@@ -655,15 +657,17 @@ def _check_unified_core(
                 required.add("res/system/data/terrain2.xml")
             if shadows.get("water_effects", True):
                 required.add("res/scripts/item_defs/vehicles/common/trackSlip_effects.xml")
+            if shadows.get("ground_relief", False):
+                required.add(f"res/{GROUND_RELIEF_MEMBER}")
 
             missing = sorted(required - names)
             if missing:
                 return False, f"Missing entries in {CORE_WOTMOD}: {missing}"
 
             if shadows.get("dynamic_shadows", True):
-                shader_entries = [n for n in names if n.startswith("res/shaders/")]
+                shader_entries = [n for n in names if n.startswith("res/shaders/shadow/")]
                 if not shader_entries:
-                    return False, "dynamic_shadows enabled but no res/shaders/* entries in core"
+                    return False, "dynamic_shadows enabled but no res/shaders/shadow/* entries in core"
 
             # engine_config.xml
             e_node = decode_packed_xml(zf.read("res/engine_config.xml"))
@@ -685,22 +689,12 @@ def _check_unified_core(
                 if int(s_node.find_value("textures/tanks") or 0) != vram["textures_tanks"]:
                     return False, f"streaming textures/tanks != {vram['textures_tanks']}"
 
-            # texture_detail_levels.xml (TankPort 5 patterns + all enabled 4K tank rules)
+            # texture_detail_levels.xml (all enabled 4K tank rules)
             t_node = decode_packed_xml(zf.read("res/system/data/texture_detail_levels.xml"))
             c_dir = next((c for c in t_node.children if c.name == "directory" and bw_path_matches(c, "content")), None)
             v_dir = next((c for c in t_node.children if c.name == "directory" and bw_path_matches(c, "vehicles")), None)
             if not c_dir or not v_dir:
                 return False, "Missing content or vehicles directory in texture_detail_levels.xml"
-
-            c_patterns = {r.find_value("pattern") for r in c_dir.children if r.name == "rule"}
-            v_patterns = {r.find_value("pattern") for r in v_dir.children if r.name == "rule"}
-            if shadows.get("terrain_visuals", True):
-                for pat in (r".*_LM\.dds", r".*_(POS|ROT)_VAT\.dds", r".*_(GRAD|RAMP)\.dds"):
-                    if pat not in c_patterns:
-                        return False, f"Missing TankPort content no-split rule: {pat}"
-                for pat in (r".*_(POS|ROT)_VAT\.dds", r".*_(GRAD|RAMP)\.dds"):
-                    if pat not in v_patterns:
-                        return False, f"Missing TankPort vehicles no-split rule: {pat}"
 
             for spec in active_specs.values():
                 nation_node = next((c for c in v_dir.children if c.name == "directory" and bw_path_matches(c, spec["nation"])), None)

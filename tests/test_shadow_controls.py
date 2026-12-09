@@ -171,6 +171,60 @@ class CoreBuildToggleTests(unittest.TestCase):
         self.assertIn(TERRAIN, names)
         self.assertNotIn(TRACKSLIP, names)
 
+    def test_ground_relief_is_off_by_default_and_changes_the_signature(self):
+        self.assertFalse(core.normalize_shadows({})["ground_relief"])
+        member = f"res/{core.GROUND_RELIEF_MEMBER}"
+        sys.modules["build"].make_ground_relief = lambda client: {member: b"fxo"}
+        self.assertNotIn(member, self._build()[0])
+        self.assertIn(member, self._build(ground_relief=True)[0])
+        cfg = {"shadows": {"ground_relief": False}}
+        off = core._core_config_signature(str(self.game), cfg)
+        self.assertNotEqual(off, core._core_config_signature(str(self.game), {"shadows": {"ground_relief": True}}))
+
+    def test_ground_relief_build_error_names_the_option(self):
+        def fail(client):
+            raise ValueError("unexpected SHA-256")
+
+        sys.modules["build"].make_ground_relief = fail
+        with self.assertRaisesRegex(RuntimeError, "Detailed Ground Relief.*SHA-256"):
+            self._build(ground_relief=True)
+
+
+class GroundReliefPatchTests(unittest.TestCase):
+    def _stage(self, size, literals):
+        import struct
+        from shadow_kernel import dxbc_checksum
+
+        blob = bytearray(b"DXBC" + bytes(4 * size - 4))
+        for position, value in literals.items():
+            struct.pack_into("<f", blob, 4 * position, value)
+        blob[4:20] = dxbc_checksum(bytes(blob))
+        return bytes(blob)
+
+    def test_only_the_expected_literals_change(self):
+        import struct
+        from shadow_kernel import dxbc_checksum
+        from terrain_kernel import TERRAIN_LITERALS, patch_terrain_dxbc
+
+        for stage, (old, new, positions) in TERRAIN_LITERALS.items():
+            stock = self._stage(4700, dict.fromkeys(positions, old))
+            patched = patch_terrain_dxbc(stock, stage)
+            changed = [i for i in range(5, 4700) if stock[4 * i:4 * i + 4] != patched[4 * i:4 * i + 4]]
+            self.assertEqual(changed, list(positions))
+            for position in positions:
+                self.assertEqual(struct.unpack_from("<f", patched, 4 * position)[0], new)
+            self.assertEqual(patched[4:20], dxbc_checksum(patched))
+
+    def test_a_changed_shader_is_refused(self):
+        from terrain_kernel import patch_terrain_dxbc
+
+        with self.assertRaisesRegex(ValueError, "Unexpected literal"):
+            patch_terrain_dxbc(self._stage(4700, {}), 0)
+        with self.assertRaisesRegex(ValueError, "checksum"):
+            patch_terrain_dxbc(b"DXBC" + bytes(20000), 0)
+        with self.assertRaisesRegex(ValueError, "no ground relief patch"):
+            patch_terrain_dxbc(b"", 5)
+
 
 class ApplyNativeProfileTests(unittest.TestCase):
     def setUp(self):

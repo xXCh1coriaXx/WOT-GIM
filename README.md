@@ -57,7 +57,8 @@ These are on the **Shadows, Visuals & Proxy** tab, except the last one. Click **
 | Dynamic & Tree Shadows | Smoother shadow edges. |
 | Live-Vehicle Contact Shadows | Soft shadows where tanks touch the ground and under gun barrels. |
 | Shallow Water Effects | Every tank leaves wakes in shallow water, not only yours. |
-| Terrain2 & Texture No-Split | Better ground blending and texture loading. |
+| Terrain Blending | Uses the RU client's setting for how ground textures mix where they meet. |
+| Detailed Ground Relief (test) | Adds finer bumps to the ground within about 60 m, not only on track marks. Off by default and may lower FPS. Needs Terrain Tessellation on in the game's graphics settings. |
 | EXE Shadow Patch | Shadows reach further: 300 m for tanks, 50 m for trees. |
 | Extended Shadow Detail | Keeps shadows sharp further away. Needs EXE Shadow Patch. |
 | D32 Shadow Atlas | Higher-resolution shadows. 3× is a good start; 4× needs a strong card. |

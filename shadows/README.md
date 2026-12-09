@@ -54,7 +54,7 @@ You need Python 3.12 on Windows, plus zig for the proxy. Results go to `dist/`.
 ```powershell
 python -B build.py                    # shadow shaders (--probe, --with-ss-shadows)
 python -B patch_water_effects.py      # water
-python -B patch_xml_optimizations.py  # terrain and texture rules
+python -B patch_xml_optimizations.py  # terrain blending
 python -B proxy\build_proxy.py        # d3d11.dll, then its tests (--install, --uninstall)
 ```
 

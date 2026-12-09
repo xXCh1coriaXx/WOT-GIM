@@ -218,10 +218,18 @@
               <label class="toggle-card">
                 <input type="checkbox" id="shTerrainVisuals" />
                 <div>
-                  <strong>Terrain2 &amp; Texture No-Split</strong>
-                  <span>Raises the terrain2 blend threshold and adds no-split texture rules. No tessellation change.</span>
+                  <strong>Terrain Blending</strong>
+                  <span>Uses the RU client's setting for how ground textures mix where they meet.</span>
                 </div>
                 <div class="sh-state" data-sh-state="terrain_visuals"></div>
+              </label>
+              <label class="toggle-card">
+                <input type="checkbox" id="shGroundRelief" />
+                <div>
+                  <strong>Detailed Ground Relief (test)</strong>
+                  <span>Adds finer bumps to the ground around you, not only on track marks. May lower FPS. Needs Terrain Tessellation on in the game's graphics settings.</span>
+                </div>
+                <div class="sh-state" data-sh-state="ground_relief"></div>
               </label>
             </div>
           </section>

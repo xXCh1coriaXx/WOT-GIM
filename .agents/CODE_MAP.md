@@ -12,8 +12,8 @@ replay_lab/store.py: replay_lab_dir:22,parse_wotreplay_metadata:71,load_scenes:2
 running_instances.py: processes_under:47,main:60
 setup_assistant.py: openvino_version:65,webview2_version:87,vcredist_installed:97,cpu_name:106,missing_tools:116,missing_models:127,+2
 tray_gui.py: open_app_window:277,TrayController:301
-unified_core.py: normalize_shadows:127,effective_compute_mode:137,ensure_unified_config:150,build_unified_core_wotmod:183,core_archive_matches:499,wotmod_has_entry:509,+22
-verify_unified.py: get_git_info:81,get_unified_status:449,run_unified_verification:778,main:886
+unified_core.py: normalize_shadows:128,effective_compute_mode:138,ensure_unified_config:151,build_unified_core_wotmod:184,core_archive_matches:512,wotmod_has_entry:522,+22
+verify_unified.py: get_git_info:82,get_unified_status:450,run_unified_verification:772,main:880
 web/__init__.py: (none)
 web/config_api.py: (none)
 web/desktop_shell.py: AutoShutdownMonitor:205,WorkspaceAlreadyOpen:294,start_server:301,DesktopWindowShell:439
@@ -42,17 +42,18 @@ wot_lock.py: mutation_lock:11
 
 ## shadows/
 ao_kernel.py: patch_ao_dxbc:55
-build.py: package_recipe:51,EffectSpec:63,active_effects:134,check_client:138,build_effect:147,resource_fingerprints:196,+12
+build.py: package_recipe:55,EffectSpec:68,active_effects:152,check_client:156,build_effect:165,resource_fingerprints:216,+13
 effect.py: extract_stages:87,replace_stages:92
 patch_water_effects.py: PackedNode:36,parse_packed_xml:128,encode_packed_xml:147,count_water_delta_selectors:193,patch_trackslip_bytes:267,verified_water_package:313,+4
-patch_xml_optimizations.py: has_4k_texture_mods:190,inspect_engine_config:268,patch_engine_config:350,restore_engine_config:385,inspect_streaming_config:443,patch_streaming_config:492,+8
+patch_xml_optimizations.py: has_4k_texture_mods:167,inspect_engine_config:245,patch_engine_config:327,restore_engine_config:362,inspect_streaming_config:420,patch_streaming_config:469,+5
 profile_transaction.py: profile_lock:18,read_file:34,ProfileTransaction:45
 resource_probe.py: compile_resource_probe:43
 shadow_kernel.py: FilterRegisters:34,StockLayout:55,dxbc_checksum:554,patch_dxbc:620,probe_stage:632
-shadow_patcher_gui.py: split_lambdas:141,ProxySettings:202,BinaryInspection:229,is_wot_running:250,inspect_exe_binary:277,load_ini:482,+17
+shadow_patcher_gui.py: split_lambdas:138,ProxySettings:199,BinaryInspection:226,is_wot_running:247,inspect_exe_binary:274,load_ini:479,+17
 ss_shadows_kernel.py: compile_stage:152,patch_ss_dxbc:200,probe_ss_stage:205
+terrain_kernel.py: patch_terrain_dxbc:27
 trace_analyze.py: fnv1a64:29,dxbc_blobs:36,build_index:61,read_wtrc:74,to_preview:84,load_index:109,+5
-validate_shader.py: check_bindings:31,pixel_shader_validator:37
+validate_shader.py: check_bindings:33,shader_validator:39
 
 ## unified/gui_static/
 app.js: (none)

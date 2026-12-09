@@ -80,7 +80,6 @@ from build_mod import (  # noqa: E402
 )
 from patch_xml_optimizations import (  # noqa: E402
     _patch_terrain2_bytes,
-    _patch_texture_detail_levels_bytes,
 )
 
 try:
@@ -113,6 +112,7 @@ DEFAULT_SHADOWS_CONFIG: Dict[str, Any] = {
     "contact_shadows": True,
     "water_effects": True,
     "terrain_visuals": True,
+    "ground_relief": False,
     "exe_shadow_patch": False,
     "extend_shadow_detail": False,
     "universal_atlas": False,
@@ -121,6 +121,7 @@ DEFAULT_SHADOWS_CONFIG: Dict[str, Any] = {
 }
 
 
+GROUND_RELIEF_MEMBER = "shaders/terrain/terrain2_5_adaptive_mesh.10.dx11.fxo"
 NATIVE_FEATURE_KEYS = ("exe_shadow_patch", "extend_shadow_detail", "universal_atlas")
 
 
@@ -243,10 +244,15 @@ def build_unified_core_wotmod(
 
     _emit(progress_cb, "core", 2, 5, "Merging texture_detail_levels.xml")
 
-    # 4. Unified res/system/data/texture_detail_levels.xml
-    if shadows.get("terrain_visuals", True):
-        raw_tdl, _ = _patch_texture_detail_levels_bytes(raw_tdl)
+    if shadows.get("ground_relief", False):
+        try:
+            import build as shadows_build
 
+            entries.update(shadows_build.make_ground_relief(client_path))
+        except (KeyError, ValueError, FileNotFoundError, RuntimeError) as err:
+            raise RuntimeError(f"Cannot build Detailed Ground Relief: {err}") from err
+
+    # 4. Unified res/system/data/texture_detail_levels.xml
     tdl_node = decode_packed_xml(raw_tdl)
     v_dir = next((c for c in tdl_node.children if c.name == "directory" and bw_path_matches(c, "vehicles")), None)
     if not v_dir:
@@ -416,7 +422,8 @@ def _core_config_signature(game_dir: str, config: Dict[str, Any]) -> str:
     for relative in ("unified/unified_core.py", "unified/garage_sync/mod_wotgim_garage.py",
                      "unified/garage_sync/py27_pyc.py", "unified/replay_lab/mod_wotgim_replay_cam.py",
                      "shadows/ao_kernel.py", "shadows/build.py", "shadows/effect.py",
-                     "shadows/shadow_kernel.py", "shadows/ss_shadows_kernel.py", "shadows/validate_shader.py",
+                     "shadows/shadow_kernel.py", "shadows/ss_shadows_kernel.py", "shadows/terrain_kernel.py",
+                     "shadows/validate_shader.py",
                      "shadows/patch_water_effects.py", "shadows/patch_xml_optimizations.py",
                      "textures/scripts/wot_common.py", "textures/scripts/wot_discovery.py"):
         path = os.path.join(REPO_ROOT, relative)
@@ -431,9 +438,14 @@ def _core_config_signature(game_dir: str, config: Dict[str, Any]) -> str:
     if shadows.get("terrain_visuals"):
         misc_members.append("system/data/terrain2.xml")
     packages = {"misc.pkg": tuple(misc_members)}
+    shader_members = []
     if shadows.get("dynamic_shadows"):
-        packages["shaders.pkg"] = ("shaders/shadow/dynamic_shadows.10.dx11.fxo", "shaders/shadow/dynamic_shadows.11.dx11.fxo",
-                                  "shaders/ssao/ao.10.dx11.fxo", "shaders/ssao/ao.11.dx11.fxo")
+        shader_members += ["shaders/shadow/dynamic_shadows.10.dx11.fxo", "shaders/shadow/dynamic_shadows.11.dx11.fxo",
+                           "shaders/ssao/ao.10.dx11.fxo", "shaders/ssao/ao.11.dx11.fxo"]
+    if shadows.get("ground_relief"):
+        shader_members.append(GROUND_RELIEF_MEMBER)
+    if shader_members:
+        packages["shaders.pkg"] = tuple(shader_members)
     if shadows.get("water_effects"):
         packages["scripts.pkg"] = ("scripts/item_defs/vehicles/common/trackSlip_effects.xml",)
     for name, members in packages.items():
@@ -448,6 +460,7 @@ def _core_config_signature(game_dir: str, config: Dict[str, Any]) -> str:
                 "contact_shadows",
                 "water_effects",
                 "terrain_visuals",
+                "ground_relief",
             )
         },
         "enabled_tanks": sorted(
