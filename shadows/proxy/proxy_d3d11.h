@@ -551,6 +551,7 @@ private:
     void ApplyScaledViewports();
     void ApplyScaledScissors();
     void ApplyScaledRS();
+    ID3D11RasterizerState* ShadowRS(ID3D11RasterizerState* stockRS);
     void ResetTrackedState();
 
     volatile LONG m_refCount;
@@ -573,6 +574,18 @@ private:
     UINT m_numScissors;
     D3D11_RECT m_rawScissors[D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE];
     ID3D11RasterizerState* m_rawRS;
+
+    // Recent GetBiasAdjustedRS results. Each holds a reference to its stock state, so the
+    // pointer cannot be reused; the adjusted state is owned by the device. Filled once, never evicted.
+    struct ShadowRSEntry {
+        ID3D11RasterizerState* stock;
+        ID3D11RasterizerState* adjusted;
+        uint32_t key;
+    };
+    static constexpr uint32_t kMaxShadowRS = 16;
+    uint32_t m_shadowRSCount;
+    ShadowRSEntry m_shadowRS[kMaxShadowRS];
+
     ID3D11Resource* m_mappedPerViewRes;
     void* m_mappedPerViewData;
     uint32_t m_loggedPerViewBiasCount;

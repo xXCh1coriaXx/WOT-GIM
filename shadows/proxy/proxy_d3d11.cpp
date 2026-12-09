@@ -111,9 +111,11 @@ static bool IsPerViewConstantBuffer(ID3D11Resource* res) {
 
 static LONG g_appliedBinaryPatches = 0;
 static bool g_binaryPatchAActive = false;
+// False when the EXE already applies the caster bias, or the configured bias changes nothing.
+static bool g_patchPerViewCb = true;
 
 static void PatchPerViewShadowBias(void* data, uint32_t scale, uint32_t* loggedCount) {
-    if (!data || g_binaryPatchAActive) {
+    if (!data || !g_patchPerViewCb) {
         return;
     }
     float* algo = reinterpret_cast<float*>(static_cast<uint8_t*>(data) + kPerViewShadowAlgoOffset);
@@ -493,6 +495,9 @@ ProxyDevice::ProxyDevice(ID3D11Device* realDevice, ID3D11DeviceContext* realImme
     if (GetProxyConfig().enabled) {
         ApplyWotBinaryPatches();
     }
+    const ProxyConfig& biasCfg = GetProxyConfig();
+    g_patchPerViewCb = !g_binaryPatchAActive &&
+                       (biasCfg.casterBiasScale != 1.0f || biasCfg.casterFixedBiasCancel != 0.0f);
 }
 
 ProxyDevice::~ProxyDevice() {
@@ -669,7 +674,7 @@ HRESULT STDMETHODCALLTYPE ProxyDevice::CreateBuffer(
     const D3D11_SUBRESOURCE_DATA* pInitialData,
     ID3D11Buffer** ppBuffer) {
     HRESULT hr = m_real->CreateBuffer(pDesc, pInitialData, ppBuffer);
-    if (!g_binaryPatchAActive && SUCCEEDED(hr) && pDesc &&
+    if (g_patchPerViewCb && SUCCEEDED(hr) && pDesc &&
         (pDesc->BindFlags & D3D11_BIND_CONSTANT_BUFFER) &&
         pDesc->ByteWidth == kPerViewCbSize &&
         ppBuffer && *ppBuffer) {
@@ -1179,6 +1184,8 @@ ProxyContext::ProxyContext(ProxyDevice* device, ID3D11DeviceContext* realContext
       m_numScissors(0),
       m_rawScissors{},
       m_rawRS(nullptr),
+      m_shadowRSCount(0),
+      m_shadowRS{},
       m_mappedPerViewRes(nullptr),
       m_mappedPerViewData(nullptr),
       m_loggedPerViewBiasCount(0) {
@@ -1191,6 +1198,9 @@ ProxyContext::~ProxyContext() {
     if (m_rawRS) {
         m_rawRS->Release();
         m_rawRS = nullptr;
+    }
+    for (uint32_t i = 0; i < m_shadowRSCount; ++i) {
+        m_shadowRS[i].stock->Release();
     }
     if (m_real) {
         m_real->Release();
@@ -1281,14 +1291,29 @@ void ProxyContext::ApplyScaledScissors() {
     }
 }
 
+// Same result as GetBiasAdjustedRS without GetDesc, the lock and the description search.
+ID3D11RasterizerState* ProxyContext::ShadowRS(ID3D11RasterizerState* stockRS) {
+    const uint32_t key = (m_activeShadowScale << 2) | (m_activeShadowUpgraded32 ? 2u : 0u) | (m_frontCull ? 1u : 0u);
+    for (uint32_t i = 0; i < m_shadowRSCount; ++i) {
+        if (m_shadowRS[i].stock == stockRS && m_shadowRS[i].key == key) {
+            return m_shadowRS[i].adjusted;
+        }
+    }
+    ID3D11RasterizerState* adjusted =
+        m_device->GetBiasAdjustedRS(stockRS, m_activeShadowScale, m_activeShadowUpgraded32, m_frontCull);
+    if (m_shadowRSCount < kMaxShadowRS) {
+        stockRS->AddRef();
+        m_shadowRS[m_shadowRSCount++] = {stockRS, adjusted, key};
+    }
+    return adjusted;
+}
+
 void ProxyContext::ApplyScaledRS() {
     if (!m_rawRS) {
         return;
     }
     if (m_inShadowPass) {
-        ID3D11RasterizerState* adj =
-            m_device->GetBiasAdjustedRS(m_rawRS, m_activeShadowScale, m_activeShadowUpgraded32, m_frontCull);
-        m_real->RSSetState(adj ? adj : m_rawRS);
+        m_real->RSSetState(ShadowRS(m_rawRS));
     } else {
         m_real->RSSetState(m_rawRS);
     }
@@ -1413,7 +1438,7 @@ HRESULT STDMETHODCALLTYPE ProxyContext::Map(
     HRESULT hr = m_real->Map(pResource, Subresource, MapType, MapFlags, pMappedResource);
     // Per-view CBs are dynamic: only DISCARD/NO_OVERWRITE maps can target them. The
     // GetPrivateData lookup is last because it is the only non-trivial check.
-    if (!g_binaryPatchAActive && SUCCEEDED(hr) && Subresource == 0 &&
+    if (g_patchPerViewCb && SUCCEEDED(hr) && Subresource == 0 &&
         (MapType == D3D11_MAP_WRITE_DISCARD || MapType == D3D11_MAP_WRITE_NO_OVERWRITE) &&
         pMappedResource && pMappedResource->pData && IsPerViewConstantBuffer(pResource)) {
         m_mappedPerViewRes = pResource;
@@ -1641,9 +1666,7 @@ void STDMETHODCALLTYPE ProxyContext::RSSetState(ID3D11RasterizerState* pRasteriz
     }
 
     if (m_inShadowPass && pRasterizerState) {
-        ID3D11RasterizerState* adj =
-            m_device->GetBiasAdjustedRS(pRasterizerState, m_activeShadowScale, m_activeShadowUpgraded32, m_frontCull);
-        m_real->RSSetState(adj ? adj : pRasterizerState);
+        m_real->RSSetState(ShadowRS(pRasterizerState));
     } else {
         m_real->RSSetState(pRasterizerState);
     }
@@ -1705,7 +1728,7 @@ void STDMETHODCALLTYPE ProxyContext::CopyResource(ID3D11Resource* pDstResource, 
 void STDMETHODCALLTYPE ProxyContext::UpdateSubresource(
     ID3D11Resource* pDstResource, UINT DstSubresource, const D3D11_BOX* pDstBox,
     const void* pSrcData, UINT SrcRowPitch, UINT SrcDepthPitch) {
-    if (!g_binaryPatchAActive && m_inShadowPass && DstSubresource == 0 && !pDstBox && pSrcData &&
+    if (g_patchPerViewCb && m_inShadowPass && DstSubresource == 0 && !pDstBox && pSrcData &&
         IsPerViewConstantBuffer(pDstResource)) {
         alignas(16) uint8_t tempBuf[kPerViewCbSize];
         memcpy(tempBuf, pSrcData, kPerViewCbSize);
