@@ -1,68 +1,98 @@
-# AGENTS.md: WOT G.I.M
+# Guide for agents
 
-Windows-only Python 3.12 app that builds WoT EU texture/shadow mods. PowerShell 5.1: chain with `;`, not `&&`. Big files are 2k+ lines: `grep "def <name>"` and read line ranges. User docs: [README.md](README.md).
+WOT G.I.M is a Windows-only Python 3.12 app that builds texture and shadow mods for World of Tanks EU. This page covers what you need before changing it. User docs are in [README.md](README.md).
 
-## Map
-- `unified/unified_core.py`: core build, sync plan, deploy, native settings, stock restore (`--apply --core-only --patch-sync --stock`). Writes take `mutation_lock()`; `ClientDeploymentTarget` checks client metadata first. `SUPERSEDED_WOTMODS` are removed from `MOD/` and `<game>/mods/<ver>/` on sync.
-- `unified/web_gui.py`: loopback HTTP UI/API (port 8742+).
-  - `JobManager`: cancellation, queued dependencies, revisioned SSE.
-  - Mutations need the session token, and config saves carry a revision.
-  - `--desktop`: pywebview owns the main thread. `--tray`: Win32 loop on its own thread. Fallback: `--app-window`, then a browser tab.
-  - `/api/restart` spawns a replacement. `/api/ui-state` + `DesktopWindowShell` persist the tab and window placement (`%LOCALAPPDATA%\WOT-GIM\gui_state.json`).
-- `unified/setup_assistant.py`: `assess(cfg)` → per-PC checklist (GPU/VRAM via DXGI, OpenVINO, tools, models, WebView2, VC++, game, disk). `run_action(tools|openvino|models)` does sha256-pinned downloads, then `pip --require-hashes -r requirements-openvino.txt`, then `setup_models`. Served at `GET /api/setup` and `POST /api/setup/run`.
-- `unified/verify_unified.py`: dashboard status and the full verification suite. `unified/running_instances.py`: the uninstaller's "app still running" check (exit 3).
-- `unified/gui_static/`: `app.js` (Dashboard, Vehicles, Shadows, Settings, Setup Assistant), `comparison.js` (compare dialog). Read [unified/docs/GUI_DESIGN.md](unified/docs/GUI_DESIGN.md) before editing UI files.
-- `textures/scripts/`:
-  - `build_mod.py`: tank/camo upscale and `.wotmod` CLI.
-  - `attachment_textures.py`: selected 3D accessory AM/ANM at 2× in one shared package, with its own upscale helpers and cache dir (`cache_upscaled/attachments`). Garage Sync resolves attachment IDs to mounted sources.
-  - `wot_discovery.py`: `.pkg` scans and `config.json` defaults. `first_run_config()` is machine-neutral.
-  - `ov_upscaler.py`: OpenVINO. `hw_compute.py`: device detection, E-core pinning, `list_gpu_adapters()`.
-  - `setup_models.py`, `verify_mod.py`, `wot_common.py` (PackedSection, DDS, `write_wotmod_stored`).
-  - `app_paths.py`: `APP_ROOT` vs `DATA_ROOT`. `wot_locate.py`: game dir from registry Uninstall keys.
-- `shadows/`: TankPort (`build.py`, `shadow_patcher_gui.py` Tk app, `patch_water_effects.py`, `patch_xml_optimizations.py`, `proxy/` D3D11 proxy built with zig).
-- `installer/`: `build_installer.py` (embedded Python + hash-pinned `requirements.txt` + Inno Setup) and `wot-gim.iss`. `VERSION` holds the app version (0.x).
-- `tests/` (unittest):
-  - Deploy safety: `test_deployment_safety.py`, `test_deploy_hardening.py`.
-  - HTTP/jobs: `test_unified.py`, `test_web_job_regressions.py`.
-  - Desktop: `test_desktop_mode.py`, which mocks pywebview.
-  - Fresh-install and Setup Assistant: `test_fresh_install.py`, `test_setup_assistant.py`.
-- Docs: [GUI Design](unified/docs/GUI_DESIGN.md) (5-tab layout, visual tokens, workspace pattern, global Save & live defaults, agent guardrails), `textures/docs/ENGINE_NOTES.md` (engine RVAs and streaming rules), `textures/README.md`, `shadows/README.md`, `src_textures/README.md`.
-- Frame tracer (proxy `Trace=1`, F10) and the archived EU captures: [shadows/docs/TRACE_CAPTURES.md](shadows/docs/TRACE_CAPTURES.md). Read it before you guess at what a shader or pass does.
+The shell is PowerShell 5.1, so chain commands with `;`, not `&&`.
 
-## Data vs code
-`DATA_ROOT` is resolved in this order:
-1. `WOT_GIM_DATA_DIR`
-2. `<APP_ROOT>/install.json` `data_dir` (installed copy)
-3. the repo root (checkout)
+## Never do these
 
-`config.json`, `MOD/` and `cache_upscaled/` live under `DATA_ROOT`. `tools/`, `src_textures/` and the code live under `APP_ROOT`. Override the game folder with `WOT_GAME_DIR`.
+- **Never touch the user's real game from tests or experiments.** No `--stock`, uninstall or app actions. Use a fake game folder (`WOT_GAME_DIR`) and a scratch data folder (`WOT_GIM_DATA_DIR`).
+- **Never use `--rebuild-cache` or delete PNGs in `cache_upscaled/`.** They take hours to make again.
+- **Never close World of Tanks without asking.** Check if `WorldOfTanks.exe` is running before any EXE, proxy or apply step.
+- **Never commit** `config.json`, `MOD/`, `*.wotmod`, `scratch/`, `cache_upscaled/`, `dist/`, `tools/`, `__pycache__/`, `.shadow-port/`, `installer/.cache/` or `installer/build/`. They're in `.gitignore`.
 
-`MOD/`, `cache_upscaled/` and `tools/openvino_models/cache/` can be junctions to another drive. Stage texture builds under their output or cache directory and use a destination-volume temporary file for atomic cross-volume installs.
+## Check your work
 
-## Invariants
-- Every `.wotmod` uses `ZIP_STORED`, because the VFS memory-maps it.
-- Package fingerprints include source files.
-  - Editing a file listed in `_core_config_signature()` (`unified_core.py`, `wot_common.py`, `wot_discovery.py`, 7 `shadows/` modules) marks the core for rebuild.
-  - Editing `shadows/build.py`, `effect.py`, `*_kernel.py`, `validate_shader.py` or `patch_water_effects.py` changes package recipes.
-  - Don't touch these files for cosmetic reasons.
-- Client port: update the realm/build in `shadows/build.py`, the EXE hash and patch regions in `shadow_patcher_gui.py`, the PE guard in `proxy/config.cpp`, and the stock FXO fingerprints, then run the WARP harness.
-- `config.json` keys: `game_dir profile am_model anm_model gpu_id e_cores_only use_npu compute_mode include_camos camo_textures camo_scale camo_mark_badges defaults{} tanks[] shadows{} attachment_ids[]`.
-  - `am_model`/`anm_model` are locked to `4x-PBRify_UpscalerSPANV4` and `4x-Normal-RG0-DXT5nm` (`4xLSDIRCompactC3` is used internally for masks).
-  - `defaults{}` holds `tank_am_scale`, `tank_anm_scale` and `camo_scale` live-inherited when per-item scales are omitted.
-  - A shadow `profile: "stock"` disables all native features. `frame_pacing` needs a non-stock top-level `profile`.
-  - A missing `camo_textures` falls back to the built-in camo list, so never add it to merge defaults.
-
-## Commands (keep output small)
 ```powershell
-python -m unittest discover -s tests -q -b   # -b hides passing tests' build logs
-python unified/verify_unified.py             # ~1.4 KB of output
-python unified/web_gui.py --open             # --desktop = native window; --port N --no-open for tests
-python installer/build_installer.py          # → dist/installer/WOT-GIM-Setup-<VERSION>.exe
+python -m unittest discover -s tests -q -b   # all tests; -b hides build logs
+python tools/quick_check.py                  # syntax, DOM IDs, tests and speed in one go
+python unified/verify_unified.py             # reads the installed game state, changes nothing
+python unified/web_gui.py --open             # run the app in a browser (--desktop for its own window)
+python -B shadows/proxy/build_proxy.py       # after changing the proxy: build it and run its tests
 ```
 
-## Hard guards
-- Never pass `--rebuild-cache`, and never delete PNGs in `cache_upscaled/`.
-- Never commit `config.json`, `MOD/`, `*.wotmod`, `scratch/`, `cache_upscaled/`, `dist/`, `tools/`, `__pycache__/`, `.shadow-port/` or `installer/{.cache,build}/`. They're gitignored, so use `git grep` or `rg`.
-- Never run `--stock`, uninstall or app actions against the user's real game. Tests use a fake game dir (`WOT_GAME_DIR`) and a scratch data dir (`WOT_GIM_DATA_DIR`).
-- Close World of Tanks only after asking the user.
-- Optional review, on request or before a release: [code-ux-audit](.agents/skills/code-ux-audit/SKILL.md) in a fresh read-only subagent.
+`tools/` isn't in git, so `quick_check.py` only exists on the main development PC. `test_warm_api_status_latency_under_10ms` depends on machine speed and is known to fail by a millisecond or so.
+
+## Where things are
+
+[.agents/CODE_MAP.md](.agents/CODE_MAP.md) lists functions by file. Refresh it with `python tools/code_map.py`.
+
+**`unified/`: the app**
+
+| File | What it does |
+|---|---|
+| `unified_core.py` | Builds the core mod, plans and runs Apply & Sync, restores stock. Anything that writes to the game takes `mutation_lock()`. |
+| `verify_unified.py` | Dashboard status and the Verify checks. |
+| `web_gui.py`, `web/` | Local web server and API. `handler.py` has the routes, `jobs.py` runs builds, `config_api.py` checks settings, `hot_reload.py` powers the ↻ button. Changes need an `X-Session-Token`, and config saves need a `revision`. |
+| `gui_static/` | The interface: `index.html`, `app.js`, `js/`, `comparison.js`. **Read [unified/docs/GUI_DESIGN.md](unified/docs/GUI_DESIGN.md) first.** |
+| `setup_assistant.py` | Checks the PC and installs tools, OpenVINO and models. Downloads are checked against known hashes. |
+| `garage_sync/` | Small in-game script that exports the player's garage. |
+| `replay_lab/` | In-game free camera, saved scenes and screenshots. |
+
+**`textures/scripts/`: textures**
+
+| File | What it does |
+|---|---|
+| `build_mod.py` | Upscales tanks and camouflages and packs them. |
+| `attachment_textures.py` | The same for 3D attachments, with its own cache folder. |
+| `wot_discovery.py` | Reads game packages, `config.json` defaults and target sizes. |
+| `ov_upscaler.py`, `hw_compute.py` | OpenVINO upscaling and hardware detection. |
+| `wot_common.py` | File formats: packed XML, DDS, `.wotmod`. |
+| `app_paths.py`, `wot_locate.py` | Where our data lives, and where the game is. |
+
+**`shadows/`: TankPort**
+
+| File | What it does |
+|---|---|
+| `build.py`, `*_kernel.py`, `effect.py` | Shader patches. |
+| `shadow_patcher_gui.py` | EXE patches, proxy settings and the standalone app. |
+| `profile_transaction.py` | Snapshots and undo. |
+| `proxy/` | The D3D11 proxy (C++, built with zig). |
+
+**`installer/`** builds the setup program, and `VERSION` holds the version number.
+
+## Where data lives
+
+The data folder is the first of these that's set:
+
+1. `WOT_GIM_DATA_DIR`
+2. `data_dir` in `install.json` (installed copies)
+3. the repo folder (running from source)
+
+It holds `config.json`, `MOD/` and `cache_upscaled/`. Those last two, and the OpenVINO cache, can be links to another drive. So write temporary files next to their destination, or the final move may fail.
+
+## Rules that are easy to break
+
+- **`.wotmod` files must be uncompressed** (`ZIP_STORED`). The game can't read them otherwise.
+- **Editing some files makes users rebuild.** The core mod's fingerprint includes `unified_core.py`, `wot_common.py`, `wot_discovery.py`, the in-game scripts and most shader code in `shadows/`. `_core_config_signature()` has the list. Don't make cosmetic edits there.
+- **The AI models are fixed:** `4x-PBRify_UpscalerSPANV4` for colour, `4x-Normal-RG0-DXT5nm` for normals, `4xLSDIRCompactC3` for masks.
+- **"Default" means no value.** A tank set to Default has no scale of its own in `config.json`, so it follows `defaults{}`. Never write the resolved number back.
+- **Don't add `camo_textures` to the default config.** When it's missing, the built-in list is used.
+- **Old configs must keep loading.** `normalize_shadows()` drops settings that no longer exist. An old `shadows.profile: "stock"` turns the EXE and proxy options off.
+- **Godray and static-shadow byte tables** in `shadow_patcher_gui.py` are there only to restore EXEs patched by older versions.
+
+## Supporting a new game version
+
+1. Update the version in `shadows/build.py`.
+2. Update the EXE hash and patch locations in `shadow_patcher_gui.py`.
+3. Update the build check in `shadows/proxy/config.cpp`.
+4. Update the stock shader fingerprints.
+5. Build the proxy and run all tests.
+
+## Read more when you need it
+
+- [GUI design](unified/docs/GUI_DESIGN.md): before editing the interface
+- [Engine notes](textures/docs/ENGINE_NOTES.md): how the game loads textures
+- [Frame captures](shadows/docs/TRACE_CAPTURES.md): before guessing what a shader does
+- [Graphics findings](shadows/docs/HANDOFF_capture_analysis.md): what was tried, and what's still open
+- [Code and UX audit](.agents/skills/code-ux-audit/SKILL.md): a review to run on request or before a release

@@ -1,103 +1,90 @@
-# WOT G.I.M GUI Design & Architecture Philosophy
+# Interface guide
 
-This document defines the UI layout, interaction patterns, state management, and visual conventions for `unified/gui_static/` (`index.html`, `app.js`, `comparison.js`, `styles.css`). All future GUI work must follow these principles so `Dashboard`, `Vehicles`, `Shadows`, and `Settings` feel like one cohesive application.
+Read this before changing anything in `unified/gui_static/`. It keeps the five tabs feeling like one app.
 
----
+## The basics
 
-## 1. Top-Level Information Architecture (4 Tabs)
+- **Nothing saves by itself.** Every change goes into a draft. The user saves with one button at the top.
+- **Show the truth.** Only say "Built" or "Applied" after checking the real file.
+- **Keep the Dashboard simple.** Details belong in their own tab.
+- **Explain errors in one line.** Never show a wall of backend messages.
 
-1. **Dashboard** (`#panel-tanks`, `data-tab="tanks"`): Summary & quick-sync overview only.
-   - Displays the **Pending Sync** strip (`#syncPlanCard` when edits or sync actions are pending), **Unified Core Package** summary card, **Configured 4K Vehicles** quick cards (`Enabled` toggle, `Manage` -> jumps to `Vehicles`, `Build & Sync`), and **Camouflages & 3D Attachments** summary cards. Camouflage `Manage` opens the selected-pattern manager on the Dashboard.
-   - **Rule:** Never place deep texture galleries, catalogs, or nested inspector modals on the Dashboard.
-2. **Vehicles** (`#panel-vehicles`, `data-tab="vehicles"`): Two sub-views (`My Vehicles` and `+ Add from Client`).
-3. **Shadows, Visuals & Proxy** (`#panel-shadows`, `data-tab="shadows"`): VFS Core toggles + Native EXE / D3D11 proxy settings.
-4. **Settings & Git** (`#panel-settings`, `data-tab="settings"`): Setup Assistant, client folder (`Browse…`, `Open`, `Auto-Detect`), VRAM profile, Global Upscale Defaults, hardware compute, locked AI model summary, **Storage & Cache Locations** (configurable `storage_root` or per-folder `cache_dir` / `out_dir` / `ov_cache_dir` overrides with live migration banner & move-on-Save workflow), **App & Window Preferences** (`startup_tab`, `minimize_to_tray`, `remember_window`), right-column **Storage & Maintenance** card (disk usage breakdown, stale WoT version mod cleanup, unused texture cache pruning), and Git info.
+## The five tabs
 
----
+| Tab | `data-tab` | What belongs there |
+|---|---|---|
+| **Dashboard** | `tanks` | What's pending, and summary cards for the core mod, vehicles, camouflages and attachments. No texture galleries or catalogs. The camouflage **Manage** button opens the list of selected patterns here. |
+| **Vehicles** | `vehicles` | **My Vehicles** (textures, camouflages and attachments per tank) and **+ Add from Client**. |
+| **Shadows, Visuals & Proxy** | `shadows` | Graphics options. |
+| **Replay Lab** | `replays` | Free camera, saved scenes, screenshots and comparisons. |
+| **Settings & Git** | `settings` | Setup Assistant, game folder, defaults, hardware, storage, window options and Git info. |
 
-## 2. Vehicle Workspace Pattern (`Vehicles`)
+## Saving
 
-The Vehicles texture workspace follows this 6-layer vertical flow (the `map-*` / `maps-*` CSS class names are legacy generic names for these shared components):
+- Every control updates `state.draft`. Changing it back to the saved value clears the unsaved mark.
+- **Save** (`#btnSaveConfig`) is always visible: `Saved ✓` when there's nothing to save, `Save Config (N)` when there is. **Discard** (`#btnDiscardConfig`) appears next to it.
+- **Never add a save button inside a tab.**
+- **Apply & Sync** (`#btnApplySync`) saves first, then builds.
+- Saving sends only the changed fields (`flushUnsavedEdits()`, `PATCH /api/config`). If the file changed on disk too, the edits are merged. If both changed the same setting, `#configConflictDialog` asks the user what to do.
+- An orange dot (`.tab-dot`) marks tabs with unsaved or pending changes.
 
-1. **Top Horizontal Chip Strip** (`.maps-workspace-bar` + `.maps-strip`):
-   - Scrollable chips (`.map-chip` with `.map-chip-dot` status indicator and `.map-chip-meta` count/scale summary) to switch the active vehicle.
-   - Right side holds a domain-specific action if needed (e.g. `+ Add Vehicle` or catalog meta).
-2. **Unified Header Card** (`.map-header-card`):
-   - **Left:** Icon/title (`.core-title-row`), `<code>` identifier (vehicle dir), live status pill (`pill-green` / `pill-amber` / `pill-neutral`), concise `.map-header-meta` line.
-   - **Right (`.map-header-controls`):** Scale `<select>`s (`.map-control-field` with `Default (N×)` + explicit overrides) and toggles (`Enabled`, `Include Chassis`, `MIP Badges`).
-   - **Bottom (`.map-header-actions`):** Primary actions on the left (`Build & Sync`, `Rescan` / `Refresh`); destructive actions on the right (`Uninstall from Game`, `Delete`).
-3. **Category Pill Bar** (`.map-category-bar`):
-   - Clickable `.map-cat-pill` tabs (`role="tab"`, `aria-selected`) with `.map-cat-count` showing live `selected/eligible` or item counts (e.g. `All`, `Hull` / `Turret` / `Gun` / `Chassis` / `3D Styles`).
-4. **Filter Toolbar** (`.section-toolbar.catalog-toolbar`):
-   - Search `<input type="search">` + focused `<select>`s (`All origins`, `All types (AM + NM)`) + boolean filter checkboxes (`Selected`, `Not selected`, `Built`, `Cached`) + right-aligned `role="status"` summary.
-5. **Contextual Bulk Action Bar** (`.camo-selection`, for selectable catalogs):
-   - Live selection count (`N selected · M unavailable`), contextual bulk toggle button (`Select all <active category/results>` / `Clear <...>`), and `Remove unavailable` button when needed.
-6. **Inline Visual Texture Gallery** (`.catalog-grid` + `.camo-card`):
-   - Lazy-loaded DDS thumbnails (`/api/texture-image?...&thumb=1`, with tangent-space normal reconstruction for DXT5nm normal maps so `_ANM`/`_NM` textures preview as readable purple/blue normals), concise title/subpath, `AM`/`NM` + status/dimension pills, and selection toggle.
-   - Vehicles shows equipped camouflages and then equipped 3D attachments below the tank texture gallery.
-   - Clicking any card preview opens the shared `#textureComparison` dialog (`comparison.js`: `Split` / `Vanilla` / `Upscaled`, `Fit` / `100%` / `200%`, `[`/`]`/`V` keyboard shortcuts) scoped to the **currently filtered list**.
+**Default values stay live.** An item set to **Default** has no scale of its own, so it follows the global default in Settings. Never save the resolved number into the item.
 
----
+**AI models aren't a choice.** Settings shows which ones are used, with no dropdowns.
 
-## 3. Global Header, Save Config, & Live Inheritance
+## The Vehicles layout
 
-- **Sticky compact `.top-header`**:
-  - Status pills: `WoT v…`, sync state (`#pillSync`), `TQ`, `git` (with full details on hover).
-  - Tab buttons show `.tab-dot` amber indicators when a domain has unsaved edits or pending sync actions.
-  - **Global `#btnSaveConfig` button**: Visible on every screen. Shows `Saved ✓` (`.btn-saved`, disabled) when clean, or `Save Config (N)` (`.btn-save-dirty`, amber) when any tab has unsaved edits. Clicking it calls `flushUnsavedEdits()` across Settings, Shadows, Vehicles, and camouflage selection.
-  - **No scattered local Save buttons** inside individual tabs.
-  - **Global `#btnApplySync` button**: Flushes unsaved edits first, then builds/syncs everything pending.
-- **Global Upscale Defaults & Live Inheritance**:
-  - `config.json` stores `defaults: { tank_am_scale, tank_anm_scale, camo_scale }`.
-  - Items set to `Default` omit their per-item scale key (`null` override) so changing a Global Default in Settings updates them live without rewriting per-item config entries.
-  - **Never** serialize resolved default scales back into per-item config keys when saving other toggles (`enabled`, `mark_badges`, `textures`).
-- **Locked AI Models**:
-  - `4x-PBRify_UpscalerSPANV4` (Albedo/Camos), `4x-Normal-RG0-DXT5nm` (Tank Normals), `4xLSDIRCompactC3` (hidden internal alpha/camo masks). Settings shows a read-only summary box instead of model dropdowns.
+From top to bottom:
 
----
+1. **Vehicle chips** to switch tank (`.maps-workspace-bar`, always horizontal).
+2. **Header card:** name, status, scales and toggles. Build buttons go on the left, delete and uninstall on the right.
+3. **Part tabs:** All, Hull, Turret, Gun and so on, with counts.
+4. **Filters:** a wide search box (at least 240px), dropdowns and checkboxes.
+5. **Bulk actions,** when there's something to select.
+6. **Texture gallery,** then equipped camouflages and 3D attachments.
 
-## 4. Truthful Status & Visual Tokens
+Clicking a texture opens the comparison window (`comparison.js`), limited to the textures that match the current filter.
 
-- **Built status accuracy**: `/api/tank-textures` and `/api/camo-textures` must verify that the DDS dimensions inside the built `.wotmod` match the current target `(tw, th)` (`_archive_dds_dims`) before reporting `built: true`.
-- **MIP badge rules**: Badges (`stamp_mip_badges`, `stamp_camo_mip_badges`) only stamp strictly upscaled levels (`0 <= level < extra_mips`), show explicit `WxH` on non-square textures (e.g. `4Kx2K MIP0`), and carry `BADGE_RULES_TAG` so stale marked archives trigger rebuilds.
-- **Pill semantics**: `pill-green` = synced/installed/built; `pill-amber` = rebuild needed / warning / unsaved; `pill-accent` = coupled atlas / highlight; `pill-neutral` = pending / informational.
-- **Accessibility**: Keep `role="tablist"`, `role="tab"`, `aria-selected`, `role="tabpanel"`, `role="status"`, and `hidden` attributes in sync on every tab/subview switch.
+`map-*` and `maps-*` in class names are left over from an old feature. They're now shared styles.
 
----
+## Garage Sync
 
-## 5. Garage Sync Integration (`unified/garage_sync/`)
+A small script inside the game writes `%LOCALAPPDATA%\WOT-GIM\garage_snapshot.json` when the Garage loads. `GET /api/garage` matches it to the player's tanks, styles, camouflages and attachments.
 
-- A read-only Python 2.7 Hangar exporter (`mod_wotgim_garage.pyc`, packed into `zzz_wotgim_core.wotmod`) writes `%LOCALAPPDATA%\WOT-GIM\garage_snapshot.json`.
-- `GET /api/garage` surfaces matched vehicles, full 3D styles, equipped camouflages, and individually mounted 3D attachments.
-  - **Vehicles → `+ Add from Client`**: `In My Garage` filter toggle (`#catalogGarageOnly`), `In Garage` + `3D: <Style>` pills on cards, auto-enables equipped 3D style chassis when added, and shows `#garageHintBanner` when no snapshot exists yet.
-  - **Vehicles → `My Vehicles`**: equipped 3D styles and per-pattern previews and Upscale toggles in `#vehGarageCamosRow`. Pattern selection is shared by all vehicles using the texture.
-  - **Vehicles → My Vehicles**: equipped attachments offer a 2× upscale toggle and lazy AM/ANM previews. Snapshot records without accessory data prompt for a fresh hangar export.
-  - **Dashboard**: the camouflage card opens a lazy selected-pattern manager. The selected attachment list keeps saved IDs removable after unequipping an accessory. Each asset group uses one shared package across vehicles.
-  - **Dashboard**: Shows unselected equipped garage camo count on `#camosCardContainer`.
+- No snapshot yet? Show a hint asking the user to open the Garage once.
+- A camouflage choice applies to every tank that uses the pattern. The interface must say so.
+- Attachments always upscale 2×.
+- The Dashboard must still let users remove an attachment after they unequip it.
 
----
+## Reloading
 
-## 6. Visual Identity & Design Tokens
+The ↻ button covers the page with `#reloadOverlay` until the new code has loaded. **Every error path must call `setReloading(false)`**, or the user is stuck behind it.
 
-- **Palette**: Tactical dark/orange WoT industrial theme defined in `styles.css` (`--bg-base: #100f0d`, `--bg-surface: #1b1b19`, `--bg-elevated: #282824`, `--accent: #fd5102`, `--accent-hover: #ff7537`, `--text-main: #f9f5e1`, `--text-muted: #b8b5a8`).
-- **Typography**: `--font-heading` (`Bahnschrift Condensed`, uppercase headings and tab buttons), `--font-sans` (`Segoe UI`), and `--font-mono` (`Cascadia Code` / `Consolas` — never `--mono`).
-- **Geometry & Surfaces**: Sharp industrial `--radius: 4px` and `--radius-sm: 3px`, subtle inner card top highlight, and a dark checkerboard backdrop on `.camo-card-preview`.
-- **Texture Type Pills**: `.pill-type-am` (amber/orange) for Albedo (`AM`) and `.pill-type-nm` (lavender/blue) for Normals (`NM`).
+## Look and feel
 
----
+All colours and fonts are variables in `styles.css`. Use those, not new values.
 
-## 7. Hard Rules & Anti-Patterns for Agents
+- **Colours:** dark background (`--bg-base`), orange accent (`--accent`), cream text (`--text-main`).
+- **Fonts:** `--font-heading`, `--font-sans` and `--font-mono`.
+- **Corners:** nearly square (`--radius`, 4px).
+- **Settings forms:** two columns per row.
 
-- **No raw error walls**: Never concatenate semicolon-separated backend validation strings into headers or cards; summarize them to 1 line.
-- **Readable normal previews**: Always render WoT DXT5nm (`_ANM`/`_NM`/`_BANM`) previews via tangent-space reconstruction (`_reconstruct_dxt5nm_preview` in `unified/web_gui.py`), never raw RG0/blue channels.
-- **Layout discipline**: Keep `.maps-workspace-bar` horizontal (`flex-direction: row`), keep search inputs wide (`min-width: 240px`), and keep `.form-row` in Settings strictly 2 columns per row.
-- **Navigation & saving**: Keep the 4-tab IA, sticky `.top-header`, global `#btnSaveConfig` (never add local per-tab Save buttons), and `.tab-dot` attention indicators.
-- **Test contract preservation**: Preserve existing DOM IDs referenced by `app.js` and keep `  init();`, `loadCamoCatalog`, `saveCamoCatalogSelection`, and `camoGeneration` intact for `tests/test_camo_ui_races.js`.
+| Status colour | Meaning |
+|---|---|
+| Green | Installed and up to date |
+| Amber | Needs a rebuild, unsaved, or a warning |
+| Red | Blocked, or an error |
+| Neutral | For information, or waiting |
 
----
+**Normal maps** must look like normal purple-blue ones in previews. Use `_reconstruct_dxt5nm_preview`, never the raw channels.
 
-## 8. Mandatory Pre-Finish UI Verification Checklist
+**MIP badges** go only on texture levels larger than the game's own, and show both sizes when the texture isn't square (`4Kx2K MIP0`). If you change the rules, change `BADGE_RULES_TAG` too, so old builds are redone.
 
-1. Verify every `$("...")` DOM ID in `unified/gui_static/app.js` exists in `unified/gui_static/index.html` or dynamic templates.
-2. Run `python -m unittest discover -s tests -q -b` (all tests passing).
-3. Run `node --test tests/test_camo_ui_races.js` when Node.js is available.
+**Accessibility:** when a tab or view changes, update `aria-selected`, `hidden` and the roles with it.
+
+## Before you finish
+
+1. Every `$("...")` ID in the JavaScript exists in `index.html` or in a template.
+2. `python -m unittest discover -s tests -q -b` passes.
+3. If Node is installed, `node --test tests/test_camo_ui_races.js` passes. It needs `  init();`, `loadCamoCatalog`, `saveCamoCatalogSelection` and `camoGeneration` to keep their names in `app.js`.
+4. You've opened the app and looked at it.

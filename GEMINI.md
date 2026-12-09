@@ -1,3 +1,3 @@
-# WOT G.I.M. context
+# WOT G.I.M
 
-See [AGENTS.md](AGENTS.md) for architecture, commands, ownership rules, and verification. Use [README.md](README.md) for user workflows.
+Start with [AGENTS.md](AGENTS.md): the rules, the code layout and how to check your work. For what the app does for users, see [README.md](README.md).

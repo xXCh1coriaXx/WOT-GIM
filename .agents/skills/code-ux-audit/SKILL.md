@@ -3,16 +3,27 @@ name: code-ux-audit
 description: Independent read-only audit of WOT G.I.M (UX, architecture, YAGNI, performance, security, edge cases) by a fresh subagent with no prior context. Use on request or before a release.
 ---
 
-# code-ux-audit
+# Code and UX audit
 
-Spawn a fresh subagent with no conversation history. Prefer a different or cheaper model than the one that wrote the code, so its view is independent. Give it the brief below.
+Get a second opinion from a fresh subagent that hasn't seen the conversation. A different or cheaper model than the one that wrote the code works best. Give it everything below.
 
-**Read-only.** It must not edit, create or delete files, change `config.json`, run build scripts, call `/api/shutdown` or change the running app. It may read `AGENTS.md` and the code, run `python -m unittest discover -s tests -q -b`, and send `GET http://127.0.0.1:8742/api/status`.
+## The rules
 
-**Check:**
-- **UX:** workflows, wording, loading and error states, accessibility (`<dialog>`, `aria-*`, keyboard, contrast), dead controls.
-- **Code:** module boundaries, duplication, oversized functions, dead code, error handling, locking, test gaps.
-- **Performance:** `/api/status` latency and subprocess cost, OpenVINO/NCNN/texconv throughput, DOM/SSE/image caching.
-- **Bugs and security:** races, state drift, Windows file locking (`os.replace`), localhost CSRF and path traversal, the DDS / `ZIP_STORED` / VFS invariants.
+This is **read-only**. You may:
 
-**Output:** findings grouped into High, Medium and Low impact. Each finding gives `file:line`, why it matters and how to fix it. End with a Top 5 quick wins list.
+- read the code and `AGENTS.md`
+- run `python -m unittest discover -s tests -q -b`
+- open `http://127.0.0.1:8742/api/status`
+
+Don't edit, create or delete files, change `config.json`, run builds, or stop or change the running app.
+
+## What to look at
+
+- **Using it:** Is the wording clear? Do loading and errors make sense? Does it work by keyboard, with good contrast and screen-reader labels? Are there buttons that do nothing?
+- **Code:** Duplicates, dead code, oversized functions, unclear boundaries, weak error handling, missing locks, missing tests.
+- **Speed:** How fast is `/api/status`? Are upscaling, page updates and image caching efficient?
+- **Safety:** Race conditions, Windows file locks, requests from other sites, unsafe file paths, and the DDS and `.wotmod` format rules.
+
+## What to report
+
+Group findings into High, Medium and Low impact. For each one, give the `file:line`, why it matters and how to fix it. Finish with the five best quick wins.
