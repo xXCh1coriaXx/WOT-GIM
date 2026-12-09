@@ -1,6 +1,6 @@
 # Interface guide
 
-Read this before changing anything in `unified/gui_static/`. It keeps the five tabs feeling like one app.
+Read this before changing anything in `unified/gui_static/`. It keeps the six tabs feeling like one app.
 
 ## The basics
 
@@ -9,7 +9,7 @@ Read this before changing anything in `unified/gui_static/`. It keeps the five t
 - **Keep the Dashboard simple.** Details belong in their own tab.
 - **Explain errors in one line.** Never show a wall of backend messages.
 
-## The five tabs
+## The six tabs
 
 | Tab | `data-tab` | What belongs there |
 |---|---|---|
@@ -17,6 +17,7 @@ Read this before changing anything in `unified/gui_static/`. It keeps the five t
 | **Vehicles** | `vehicles` | **My Vehicles** (textures, camouflages and attachments per tank) and **+ Add from Client**. |
 | **Shadows, Visuals & Proxy** | `shadows` | Graphics options. |
 | **Replay Lab** | `replays` | Free camera, saved scenes, screenshots and comparisons. |
+| **Performance** | `performance` | The battle recorder and its reports. Its buttons act at once and change no settings. |
 | **Settings & Git** | `settings` | Setup Assistant, game folder, defaults, hardware, storage, window options and Git info. |
 
 ## Saving

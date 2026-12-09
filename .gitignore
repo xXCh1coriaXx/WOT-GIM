@@ -11,6 +11,7 @@ dist/
 tools/
 scratch/
 .shadow-port/
+perf_captures/
 
 installer/.cache/
 installer/build/

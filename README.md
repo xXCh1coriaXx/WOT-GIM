@@ -12,6 +12,7 @@ It uses AI to add detail to tank and camouflage textures, and gives you extra gr
 - **Sharper camouflages and 3D attachments.**
 - **Better graphics.** Smoother shadows that reach further, soft shadows under tanks, and water wakes for every tank.
 - **Replay Lab.** Fly a free camera through replays, save your favourite shots and compare screenshots side by side.
+- **Performance.** Record a battle and see what held the frame rate back.
 
 ## Install
 
@@ -47,6 +48,8 @@ That's it. Get close to your tank to see the difference.
 **Compare before and after.** Click any texture in **Vehicles**. Drag the slider, press **V** to switch between the original and upscaled version, and use **[** and **]** to change texture.
 
 **Replay Lab.** Open a replay from the **Replay Lab** tab. In the replay, press **F3** for the free camera, **Ctrl+F8** to save the scene and **Ctrl+F9** to take a screenshot. The tab lists all the controls.
+
+**Performance.** Open the **Performance** tab and click **Turn on F11**. Press **F11** in battle to start recording and again to stop. The report then shows what limited your FPS and what caused the stutters. It needs RivaTuner Statistics Server, which includes the measuring tool. More: [battle recordings](perf/BATTLE_CAPTURES.md).
 
 ### Graphics options
 

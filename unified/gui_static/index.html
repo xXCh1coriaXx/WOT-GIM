@@ -72,7 +72,7 @@
       </div>
     </header>
 
-    <!-- 5-Tab Navigation -->
+    <!-- 6-Tab Navigation -->
     <nav class="tab-nav" role="tablist" aria-label="Main sections">
       <button class="tab-btn active" role="tab" aria-selected="true" aria-controls="panel-tanks" data-tab="tanks">
         Dashboard
@@ -85,6 +85,9 @@
       </button>
       <button class="tab-btn" role="tab" aria-selected="false" aria-controls="panel-replays" data-tab="replays">
         Replay Lab <span class="tab-count" id="tabCountReplays">0</span><span class="tab-dot" id="tabDotReplays" hidden aria-hidden="true"></span>
+      </button>
+      <button class="tab-btn" role="tab" aria-selected="false" aria-controls="panel-performance" data-tab="performance">
+        Performance
       </button>
       <button class="tab-btn" role="tab" aria-selected="false" aria-controls="panel-settings" data-tab="settings">
         Settings &amp; Git<span class="tab-dot" id="tabDotSettings" hidden aria-hidden="true"></span>
@@ -647,6 +650,48 @@
       </section>
 
       <!-- Tab 4: Settings & Git -->
+      <section class="tab-panel" id="panel-performance" role="tabpanel">
+        <article class="card map-header-card">
+          <div class="map-header-top">
+            <div>
+              <div class="core-title-row">
+                <h2 class="card-title">Battle Recorder</h2>
+                <span class="pill-badge pill-neutral" id="perfStateBadge">Off</span>
+              </div>
+              <p class="muted">Records frame times, CPU, GPU and disk use during a battle, then shows what held the frame rate back. It only measures from outside: the game is never touched.</p>
+            </div>
+          </div>
+          <div class="map-header-actions">
+            <div class="map-action-primary">
+              <button type="button" class="btn btn-primary btn-sm" id="btnPerfHotkey" title="While this is on, the key doesn't work in other programs">Turn on F11</button>
+              <button type="button" class="btn btn-secondary btn-sm" id="btnPerfRecord" title="Record the running game right away">Start Now</button>
+              <span class="perf-message" id="perfMessage" role="status"></span>
+            </div>
+          </div>
+          <p class="muted">Two rising beeps: recording started. Three falling beeps: stopped. One low tone: it didn't start. Recordings stay on this PC.</p>
+        </article>
+
+        <div class="card maps-workspace-bar" id="perfRecordingsBar" hidden>
+          <div class="maps-strip" id="perfRecordings" role="group" aria-label="Recordings"></div>
+        </div>
+
+        <div class="card maps-empty-state" id="perfEmpty" hidden>
+          <h2>No Recordings Yet</h2>
+          <p class="muted">Turn on F11, join a battle and press it once loading is done. Press it again to stop. The report shows up here.</p>
+        </div>
+
+        <article class="card" id="perfReport" hidden>
+          <div class="card-top">
+            <h2 class="card-title" id="perfReportTitle">Report</h2>
+            <div class="map-action-primary">
+              <button type="button" class="btn btn-secondary btn-sm" id="btnPerfCopyPath" title="Copy the recording's folder path, to give to an agent">Copy Path</button>
+              <button type="button" class="btn btn-secondary btn-sm" id="btnPerfOpenFolder">Open Folder</button>
+            </div>
+          </div>
+          <div id="perfReportBody"></div>
+        </article>
+      </section>
+
       <section class="tab-panel" id="panel-settings" role="tabpanel">
         <section class="card setup-card" id="setupAssistant" aria-labelledby="setupTitle">
           <div class="setup-head">
@@ -1021,6 +1066,7 @@
   <script defer src="/static/js/vehicles.js"></script>
   <script defer src="/static/js/shadows.js"></script>
   <script defer src="/static/js/replays.js"></script>
+  <script defer src="/static/js/performance.js"></script>
   <script defer src="/static/js/settings.js"></script>
   <script defer src="/static/js/events.js"></script>
   <script type="module" src="/app.js"></script>

@@ -59,6 +59,8 @@ python -B shadows/proxy/build_proxy.py       # after changing the proxy: build i
 | `profile_transaction.py` | Snapshots and undo. |
 | `proxy/` | The D3D11 proxy (C++, built with zig). |
 
+**`perf/`** records FPS, frame times and PC load during a real battle (`record_battle.py`) and explains the result (`analyze_battle.py`). The **Performance** tab runs it as a helper process (`unified/web/perf_api.py`). It runs outside the game and is off until started. Read [BATTLE_CAPTURES.md](perf/BATTLE_CAPTURES.md).
+
 **`installer/`** builds the setup program, and `VERSION` holds the version number.
 
 ## Where data lives
@@ -94,5 +96,6 @@ It holds `config.json`, `MOD/` and `cache_upscaled/`. Those last two, and the Op
 - [GUI design](unified/docs/GUI_DESIGN.md): before editing the interface
 - [Engine notes](textures/docs/ENGINE_NOTES.md): how the game loads textures
 - [Frame captures](shadows/docs/TRACE_CAPTURES.md): before guessing what a shader does
+- [Battle recordings](perf/BATTLE_CAPTURES.md): before guessing what costs FPS or causes stutter
 - [Graphics findings](shadows/docs/HANDOFF_capture_analysis.md): what was tried, and what's still open
 - [Code and UX audit](.agents/skills/code-ux-audit/SKILL.md): a review to run on request or before a release

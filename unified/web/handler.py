@@ -116,6 +116,7 @@ from unified.web.http_utils import (
     _negotiate_encoding,
 )
 from unified.web.jobs import JobManager
+from unified.web.perf_api import list_recordings, read_recording, recorder_for
 from unified.web.shadows_api import _dispatch_apply_sync, _make_build_runtime, start_apply_sync_job, start_verify_job
 from unified.web.textures_api import (
     _archive_dds_dims,
@@ -695,6 +696,29 @@ def make_handler(config_path: str, job_mgr: JobManager):
                     self._send_json(500, {"error": f"Failed to render preview: {err}"})
                 return
 
+            if path == "/api/performance":
+                self._send_json(200, recorder_for(self.server, config_path).status())
+                return
+
+            if path == "/api/performance/recordings":
+                try:
+                    folder = app_paths.perf_captures_dir(_load_canonical_config(config_path))
+                except (OSError, ValueError) as err:
+                    self._send_json(400, {"error": f"Could not find the recordings folder: {err}"})
+                    return
+                self._send_json(200, {"folder": folder, "recordings": list_recordings(folder)})
+                return
+
+            if path == "/api/performance/recording":
+                try:
+                    folder = app_paths.perf_captures_dir(_load_canonical_config(config_path))
+                    self._send_json(200, read_recording(folder, (qs.get("name", [""])[0] or "").strip()))
+                except FileNotFoundError:
+                    self._send_json(404, {"error": "This recording has no report"})
+                except (OSError, ValueError) as err:
+                    self._send_json(400, {"error": f"Could not read the recording: {err}"})
+                return
+
             if path == "/api/replay-lab":
                 try:
                     cfg = _load_canonical_config(config_path)
@@ -928,6 +952,15 @@ def make_handler(config_path: str, job_mgr: JobManager):
                     self._send_json(400, {"error": str(err)})
                 return
 
+            if path == "/api/performance/recorder":
+                try:
+                    recorder = recorder_for(self.server, config_path)
+                    recorder.send(payload.get("action"))
+                    self._send_json(200, recorder.status())
+                except (OSError, ValueError) as err:
+                    self._send_json(400, {"error": f"Could not control the recorder: {err}"})
+                return
+
             if path == "/api/actions/cancel":
                 if job_mgr.cancel():
                     self._send_json(200, {"ok": True})
@@ -992,6 +1025,9 @@ def make_handler(config_path: str, job_mgr: JobManager):
                         if reloaded:
                             self._send_json(200, {"ok": True, "reloaded": True})
                             return
+                    if recorder_for(self.server, config_path).busy:
+                        self._send_json(409, {"error": "Stop the battle recording before restarting"})
+                        return
                     try:
                         _wg("_spawn_replacement_gui", _spawn_replacement_gui)()
                     except OSError as err:

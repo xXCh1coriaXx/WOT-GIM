@@ -13,6 +13,7 @@
         });
         if (tab === "vehicles") switchVehicleView(state.vehicleView);
         if (tab === "replays") loadReplayLab();
+        if (tab === "performance") loadPerformance();
         if (tab === "settings") {
           loadStorage();
         }
@@ -33,6 +34,8 @@
       fallback.textContent = "Preview unavailable";
       event.target.replaceWith(fallback);
     }, true);
+
+    bindPerformanceEvents();
 
     // Header & Core Actions
     $("btnDiscardConfig")?.addEventListener("click", discardUnsavedEdits);
