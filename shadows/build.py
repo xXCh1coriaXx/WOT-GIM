@@ -433,8 +433,6 @@ def main() -> None:
         if args.install:
             from patch_xml_optimizations import (
                 STREAMING_MODES,
-                frame_pacing_is_active,
-                inspect_engine_config,
                 inspect_streaming_config,
             )
             from shadow_patcher_gui import (
@@ -453,22 +451,12 @@ def main() -> None:
             ini_path = client / INI_REL_PATH
             installed_ini = load_ini(ini_path)
             exe_info = inspect_exe_binary(client / EXE_REL_PATH)
-            eng_info = inspect_engine_config(client)
             strm_info = inspect_streaming_config(client)
             has_existing_install = (
                 (client / MOD_REL_PATH).is_file()
                 or exe_info.state != "STOCK"
                 or ini_path.is_file()
             )
-            if exe_info.state != "STOCK":
-                godrays = exe_info.godrays_patched
-                asm = exe_info.asm_patched
-            elif ini_path.is_file():
-                godrays = installed_ini.volumetric_godrays
-                asm = installed_ini.asm_static_shadows
-            else:
-                godrays = not (client / MOD_REL_PATH).is_file()
-                asm = not (client / MOD_REL_PATH).is_file()
             strm_mode = str(strm_info.get("mode", "stock"))
             streaming_mode = strm_mode if (has_existing_install and strm_mode in STREAMING_MODES) else None
 
@@ -482,13 +470,8 @@ def main() -> None:
                     if installed_ini.universal_atlas and installed_ini.atlas_scale in UNIVERSAL_ATLAS_SCALES
                     else ProxySettings().atlas_scale
                 ),
-                volumetric_godrays=godrays,
-                asm_static_shadows=asm,
                 max_frame_latency=installed_ini.max_frame_latency if ini_path.is_file() else ProxySettings().max_frame_latency,
-                upgrade_asm_depth32=installed_ini.upgrade_asm_depth32 if ini_path.is_file() else ProxySettings().upgrade_asm_depth32,
-                optimize_engine_config=bool(eng_info.get("cpu_optimized")),
                 streaming_mode=streaming_mode,
-                frame_pacing=has_existing_install and frame_pacing_is_active(eng_info, strm_info),
                 use_water_mod=(client / WATER_MOD_REL_PATH).is_file(),
                 use_visual_mod=(client / VISUAL_MOD_REL_PATH).is_file(),
             )

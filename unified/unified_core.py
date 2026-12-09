@@ -2,7 +2,7 @@
 """
 unified_core.py - WOT G.I.M core builder, syncer, and stock restorer.
 
-Combines TankPort shadows/water/terrain/CPU/frame-pacing optimizations with
+Combines TankPort shadows/water/terrain optimizations with
 4K tank texture streaming rules into a single uncompressed zzz_wotgim_core.wotmod.
 """
 
@@ -31,6 +31,7 @@ for _p in (_TEXTURES_SCRIPTS, _SHADOWS_DIR):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
+import app_paths  # noqa: E402
 from wot_common import (  # noqa: E402
     CAMOS_WOTMOD,
     TYPE_BOOL,
@@ -90,6 +91,7 @@ except ImportError:
     from unified.garage_sync.py27_pyc import build_py27_exec_pyc  # noqa: E402
 
 GARAGE_MOD_ENTRY = "res/scripts/client/gui/mods/mod_wotgim_garage.pyc"
+REPLAY_CAM_MOD_ENTRY = "res/scripts/client/gui/mods/mod_wotgim_replay_cam.pyc"
 
 CORE_WOTMOD = "zzz_wotgim_core.wotmod"
 SUPERSEDED_WOTMODS = (
@@ -107,33 +109,28 @@ SUPERSEDED_WOTMODS = (
 )
 
 DEFAULT_SHADOWS_CONFIG: Dict[str, Any] = {
-    "profile": "universal",
     "dynamic_shadows": True,
     "contact_shadows": True,
     "water_effects": True,
     "terrain_visuals": True,
-    "cpu_io_tuning": False,
-    "frame_pacing": False,
     "exe_shadow_patch": False,
     "extend_shadow_detail": False,
-    "volumetric_godrays": False,
-    "asm_static_shadows": False,
     "universal_atlas": False,
-    # Native (D3D11 proxy) P-core pinning. Older configs only had cpu_io_tuning, which
-    # covered both this and the core's I/O pools; normalize_shadows() migrates them.
-    "p_cores_only": False,
     "atlas_scale": 3,
     "max_frame_latency": 1,
 }
 
 
+NATIVE_FEATURE_KEYS = ("exe_shadow_patch", "extend_shadow_detail", "universal_atlas")
+
+
 def normalize_shadows(raw: Any) -> Dict[str, Any]:
-    """Return the shadows section merged over defaults, migrating pre-p_cores_only configs."""
+    """Return the known shadow settings merged over defaults; settings from removed features are dropped."""
     shadows = dict(DEFAULT_SHADOWS_CONFIG)
     if isinstance(raw, dict):
-        shadows.update(raw)
-        if "p_cores_only" not in raw:
-            shadows["p_cores_only"] = bool(raw.get("cpu_io_tuning", False))
+        shadows.update((key, raw[key]) for key in DEFAULT_SHADOWS_CONFIG if key in raw)
+        if raw.get("profile") == "stock":  # removed setting: it meant "no native features"
+            shadows.update(dict.fromkeys(NATIVE_FEATURE_KEYS, False))
     return shadows
 
 
@@ -291,9 +288,6 @@ def build_unified_core_wotmod(
     _emit(progress_cb, "core", 3, 5, "Patching engine_config.xml & streaming_config.xml")
 
     # 5. Unified res/engine_config.xml & res/streaming_config.xml
-    frame_pacing = bool(shadows.get("frame_pacing", False))
-    cpu_io_tuning = bool(shadows.get("cpu_io_tuning", False))
-
     orig_engine = os.path.join(game_dir, "res", "engine_config.xml")
     with open(orig_engine, "rb") as f:
         e_node = decode_packed_xml(f.read())
@@ -307,16 +301,8 @@ def build_unified_core_wotmod(
         for tier in ("MAX", "HIGH", "MEDIUM", "LOW", "MIN"):
             e_node.set_value(f"renderer/streaming/{tier}", 1, TYPE_INT)
 
-    # Frame pacing mirrors standalone TankPort: precache AUTO plus loadrate 60, and only
-    # with an active VRAM streaming profile (streaming_config is left stock otherwise).
-    pacing_active = frame_pacing and config.get("profile", "enthusiast") != "stock"
-    e_node.set_value("renderer/StreamedTexturePrecache/Mode", "AUTO" if pacing_active else "OFF", TYPE_STRING)
+    e_node.set_value("renderer/StreamedTexturePrecache/Mode", "OFF", TYPE_STRING)
     e_node.set_value("renderer/maxDetailDistance", 150, TYPE_INT)
-
-    if cpu_io_tuning:
-        e_node.set_value("animation/streamCacheSizeKB", 131072, TYPE_INT)
-        e_node.set_value("soundMgr/WWISE_adv_profile/memoryManager_64bit/IOPoolSize", 32, TYPE_INT)
-        e_node.set_value("soundMgr/WWISE_adv_profile/memoryManager_64bit/IOGranularity", 64, TYPE_INT)
 
     entries["res/engine_config.xml"] = encode_packed_xml(e_node)
 
@@ -332,7 +318,7 @@ def build_unified_core_wotmod(
         s_node.set_value("enabled", True, TYPE_BOOL)
         s_node.set_value("flatteningFactor", vram["flatteningFactor"], TYPE_INT)
         s_node.set_value("nolimits", vram["nolimits"], TYPE_INT)
-        s_node.set_value("loadrate", 60 if pacing_active else vram["loadrate"], TYPE_INT)
+        s_node.set_value("loadrate", vram["loadrate"], TYPE_INT)
         s_node.set_value("textures/content", vram["textures_content"], TYPE_INT)
         s_node.set_value("textures/buildingTiles", 0, TYPE_INT)
         s_node.set_value("textures/tanks", vram["textures_tanks"], TYPE_INT)
@@ -351,6 +337,16 @@ def build_unified_core_wotmod(
         with open(garage_src_path, "r", encoding="utf-8") as fh:
             garage_src = fh.read()
         entries[GARAGE_MOD_ENTRY] = build_py27_exec_pyc(garage_src, filename="mod_wotgim_garage.py")
+
+    # 7. Replay Lab free-cam & deterministic scene runner (Python 2.7 .pyc)
+    if config.get("replay_cam_enabled", True):
+        replay_cam_src_path = os.path.join(REPO_ROOT, "unified", "replay_lab", "mod_wotgim_replay_cam.py")
+        if os.path.isfile(replay_cam_src_path):
+            with open(replay_cam_src_path, "r", encoding="utf-8") as fh:
+                replay_cam_src = fh.read()
+            entries[REPLAY_CAM_MOD_ENTRY] = build_py27_exec_pyc(
+                replay_cam_src, filename="mod_wotgim_replay_cam.py"
+            )
 
     _emit(progress_cb, "core", 4, 5, f"Writing {CORE_WOTMOD}")
     if _core_config_signature(game_dir, config) != core_sig:
@@ -418,7 +414,8 @@ def _core_config_signature(game_dir: str, config: Dict[str, Any]) -> str:
     # Include both the builder recipe and current client inputs, not just settings.
     sources = {}
     for relative in ("unified/unified_core.py", "unified/garage_sync/mod_wotgim_garage.py",
-                     "unified/garage_sync/py27_pyc.py", "shadows/ao_kernel.py", "shadows/build.py", "shadows/effect.py",
+                     "unified/garage_sync/py27_pyc.py", "unified/replay_lab/mod_wotgim_replay_cam.py",
+                     "shadows/ao_kernel.py", "shadows/build.py", "shadows/effect.py",
                      "shadows/shadow_kernel.py", "shadows/ss_shadows_kernel.py", "shadows/validate_shader.py",
                      "shadows/patch_water_effects.py", "shadows/patch_xml_optimizations.py",
                      "textures/scripts/wot_common.py", "textures/scripts/wot_discovery.py"):
@@ -451,8 +448,6 @@ def _core_config_signature(game_dir: str, config: Dict[str, Any]) -> str:
                 "contact_shadows",
                 "water_effects",
                 "terrain_visuals",
-                "cpu_io_tuning",
-                "frame_pacing",
             )
         },
         "enabled_tanks": sorted(
@@ -461,6 +456,7 @@ def _core_config_signature(game_dir: str, config: Dict[str, Any]) -> str:
             if t.get("enabled", True) and t.get("nation") and t.get("vehicle_dir")
         ),
         "version": str(detect_client_paths(game_dir).get("version", "") or ""),
+        "replay_cam_enabled": bool(config.get("replay_cam_enabled", True)),
         "sources": sources,
     }
     return hashlib.sha256(json.dumps(payload, sort_keys=True).encode("utf-8")).hexdigest()[:16]
@@ -507,15 +503,43 @@ def core_archive_matches(path: str, game_dir: str, config: Dict[str, Any]) -> bo
     return f"[core-sig:{_core_config_signature(game_dir, config)}]" in meta[0]
 
 
-NATIVE_FEATURE_KEYS = ("exe_shadow_patch", "extend_shadow_detail", "volumetric_godrays",
-                       "asm_static_shadows", "universal_atlas", "p_cores_only")
+_WOTMOD_ENTRY_CACHE: "OrderedDict[tuple[str, int, int, str], bool]" = OrderedDict()
+
+
+def wotmod_has_entry(path: str, entry: str) -> bool:
+    """Return True if a .wotmod archive contains the given member path (cached by stat)."""
+    if not path:
+        return False
+    try:
+        st = os.stat(path)
+    except OSError:
+        return False
+    key = (os.path.normcase(os.path.abspath(path)), st.st_size, st.st_mtime_ns, entry)
+    with _WOTMOD_META_LOCK:
+        cached = _WOTMOD_ENTRY_CACHE.get(key)
+        if cached is not None:
+            _WOTMOD_ENTRY_CACHE.move_to_end(key)
+            return cached
+    try:
+        with zipfile.ZipFile(path, "r") as zf:
+            try:
+                zf.getinfo(entry)
+                present = True
+            except KeyError:
+                present = False
+    except (OSError, zipfile.BadZipFile):
+        return False
+    with _WOTMOD_META_LOCK:
+        _WOTMOD_ENTRY_CACHE[key] = present
+        _WOTMOD_ENTRY_CACHE.move_to_end(key)
+        while len(_WOTMOD_ENTRY_CACHE) > _WOTMOD_META_CACHE_MAX:
+            _WOTMOD_ENTRY_CACHE.popitem(last=False)
+    return present
 
 
 def _any_native_enabled(shadows: Dict[str, Any]) -> bool:
-    """True when the native step should install something. Shadow profile "stock" means none."""
+    """True when the native step should install something."""
     shadows = normalize_shadows(shadows)
-    if shadows.get("profile", "universal") == "stock":
-        return False
     return any(bool(shadows.get(k, False)) for k in NATIVE_FEATURE_KEYS)
 
 
@@ -798,7 +822,7 @@ def plan_sync(
             "superseded_remove": [],
         }
 
-    same_dir = os.path.abspath(out_dir) == os.path.abspath(mods_dir)
+    same_dir = os.path.normcase(os.path.abspath(out_dir)) == os.path.normcase(os.path.abspath(mods_dir))
 
     def _needs_copy(name: str) -> bool:
         if same_dir:
@@ -988,17 +1012,14 @@ def apply_native_profile(game_dir: str, config: Dict[str, Any], out_dir: str = D
             excluded = (installed, digest)
     settings = spg.ProxySettings(
         use_wotmod=False, use_water_mod=False, use_visual_mod=False,
-        optimize_engine_config=False, streaming_mode="stock", frame_pacing=False,
+        streaming_mode="stock",
         universal_shadow_patch=bool(shadows.get("exe_shadow_patch", False)),
         extend_shadow_detail=bool(shadows.get("extend_shadow_detail", False)),
-        volumetric_godrays=bool(shadows.get("volumetric_godrays", False)),
-        asm_static_shadows=bool(shadows.get("asm_static_shadows", False)),
         universal_atlas=bool(shadows.get("universal_atlas", False)),
         atlas_scale=int(shadows.get("atlas_scale", 3)),
         max_frame_latency=int(shadows.get("max_frame_latency", 1)),
-        p_cores_only=bool(shadows.get("p_cores_only", False)),
     )
-    return spg.apply_profile(Path(game_dir), str(shadows.get("profile", "universal")), settings,
+    return spg.apply_profile(Path(game_dir), "universal", settings,
                              excluded_conflict=excluded)
 
 
@@ -1030,9 +1051,9 @@ def apply_unified(
     sweep_stale_sync_temps(out_dir)
 
     def sync_to_mods(name: str, path: str) -> None:
-        if os.path.isfile(path) and os.path.abspath(out_dir) != os.path.abspath(mods_dir):
+        if os.path.isfile(path) and os.path.normcase(os.path.abspath(out_dir)) != os.path.normcase(os.path.abspath(mods_dir)):
             deployment.require_current(game_closed=True)
-            _atomic_copy(path, os.path.join(mods_dir, name))
+            _atomic_copy(path, os.path.join(mods_dir, name), cancel_event=cancel_event)
             synced.append(name)
             print(f"[SYNC] Synced {name} -> {os.path.join(mods_dir, name)}")
 
@@ -1097,7 +1118,8 @@ def apply_unified(
                 compute_mode=compute_mode,
             )
             built.append(w_name)
-        sync_to_mods(w_name, w_path)
+        if w_name in built:
+            sync_to_mods(w_name, w_path)
 
     for t_key in plan["tanks_sync"]:
         spec = active_specs[t_key]
@@ -1126,7 +1148,7 @@ def apply_unified(
                 mark_badges=want_camo_badges,
             )
             built.append(CAMOS_WOTMOD)
-        if plan["camos_build"] or plan["camos_sync"]:
+        if plan["camos_sync"] or CAMOS_WOTMOD in built:
             sync_to_mods(CAMOS_WOTMOD, c_path)
 
     if plan["attachments_action"] in ("build", "sync"):
@@ -1299,7 +1321,7 @@ def _proxy_ini_is_generated(spg: Any, ini_path: Path) -> bool:
         sections, keys = _structure(ini_path.read_text(encoding="utf-8"))
     except Exception:
         return False
-    return sections == {"shadowproxy"} and bool(keys) and keys <= known_keys
+    return sections == {"shadowproxy"} and bool(keys) and keys <= known_keys | spg.RETIRED_INI_KEYS
 
 
 def _restore_stock_native_files(spg: Any, client_path: Path, native_logs: List[str], errors: List[str]) -> None:
@@ -1678,8 +1700,9 @@ def main() -> None:
         if res["errors"]:
             raise SystemExit(1)
         return
+    out_dir = app_paths.resolve_storage_paths(cfg, default_out_dir=DEFAULT_OUT_DIR)["out_dir"]
     if args.stock:
-        with mutation_lock(game_dir, DEFAULT_OUT_DIR):
+        with mutation_lock(game_dir, out_dir):
             res = restore_stock(game_dir, cfg)
         print(f"[STOCK] Removed: {res['removed_mods']}")
         for error in res["errors"]:
@@ -1688,16 +1711,16 @@ def main() -> None:
             raise SystemExit(1)
         return
     if args.core_only:
-        with mutation_lock(game_dir, DEFAULT_OUT_DIR):
-            build_unified_core_wotmod(game_dir, cfg, out_dir=DEFAULT_OUT_DIR)
+        with mutation_lock(game_dir, out_dir):
+            build_unified_core_wotmod(game_dir, cfg, out_dir=out_dir)
         return
     if args.apply:
-        with mutation_lock(game_dir, DEFAULT_OUT_DIR):
-            apply_unified(game_dir, cfg, out_dir=DEFAULT_OUT_DIR, build_missing_textures=True, apply_native=True)
+        with mutation_lock(game_dir, out_dir):
+            apply_unified(game_dir, cfg, out_dir=out_dir, build_missing_textures=True, apply_native=True)
         return
     if args.patch_sync:
-        with mutation_lock(game_dir, DEFAULT_OUT_DIR):
-            apply_unified(game_dir, cfg, out_dir=DEFAULT_OUT_DIR, build_missing_textures=True, apply_native=False)
+        with mutation_lock(game_dir, out_dir):
+            apply_unified(game_dir, cfg, out_dir=out_dir, build_missing_textures=True, apply_native=False)
         return
 
     parser.print_help()

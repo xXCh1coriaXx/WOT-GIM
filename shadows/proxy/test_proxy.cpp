@@ -162,8 +162,6 @@ int main(int argc, char** argv) {
     UINT expectedTreeScale = 0;
     bool hasTreeScale = false;
     UINT expectD32 = 0;
-    UINT expectAsmD32 = 0;
-    bool hasExpectAsmD32 = false;
     UINT expectMaxLatency = 0;
     bool checkLatencyDisabled = false;
     UINT expectLatencyOnly = 0;
@@ -173,7 +171,6 @@ int main(int argc, char** argv) {
     bool checkAtlasFallback = false;
     bool printFrontCullHash = false;
     bool expectFrontCull = false;
-    bool expectAffinityUnchanged = false;
     for (int i = 1; i < argc; ++i) {
         if (std::strcmp(argv[i], "--expected-scale") == 0 && i + 1 < argc) {
             expectedScale = static_cast<UINT>(std::strtoul(argv[++i], nullptr, 10));
@@ -182,9 +179,6 @@ int main(int argc, char** argv) {
             hasTreeScale = true;
         } else if (std::strcmp(argv[i], "--expect-d32") == 0 && i + 1 < argc) {
             expectD32 = static_cast<UINT>(std::strtoul(argv[++i], nullptr, 10));
-        } else if (std::strcmp(argv[i], "--expect-asm-d32") == 0 && i + 1 < argc) {
-            expectAsmD32 = static_cast<UINT>(std::strtoul(argv[++i], nullptr, 10));
-            hasExpectAsmD32 = true;
         } else if (std::strcmp(argv[i], "--expect-max-latency") == 0 && i + 1 < argc) {
             expectMaxLatency = static_cast<UINT>(std::strtoul(argv[++i], nullptr, 10));
             if (expectMaxLatency == 0) {
@@ -198,8 +192,6 @@ int main(int argc, char** argv) {
             expectFrontCull = true;
         } else if (std::strcmp(argv[i], "--check-atlas-fallback") == 0) {
             checkAtlasFallback = true;
-        } else if (std::strcmp(argv[i], "--expect-affinity-unchanged") == 0) {
-            expectAffinityUnchanged = true;
         } else if (std::strcmp(argv[i], "--stage7-dxbc") == 0 && i + 1 < argc) {
             int n = MultiByteToWideChar(CP_UTF8, 0, argv[++i], -1, stage7PathBuf, MAX_PATH);
             CHECK(n > 0, "Invalid --stage7-dxbc path");
@@ -212,19 +204,8 @@ int main(int argc, char** argv) {
     }
     CHECK(expectedTreeScale >= 1 && expectedTreeScale <= 4, "expectedTreeScale must be 1..4");
     CHECK(expectD32 <= 1, "expectD32 must be 0 or 1");
-    if (!hasExpectAsmD32) {
-        expectAsmD32 = expectD32;
-    }
-    CHECK(expectAsmD32 <= 1, "expectAsmD32 must be 0 or 1");
 
     SetEnvironmentVariableW(L"EU_SHADOW_PROXY_TEST", L"1");
-
-    DWORD_PTR originalProcessMask = 0;
-    DWORD_PTR systemMask = 0;
-    if (expectAffinityUnchanged) {
-        CHECK(GetProcessAffinityMask(GetCurrentProcess(), &originalProcessMask, &systemMask),
-              "could not read original test process affinity");
-    }
 
     wchar_t exePath[MAX_PATH]{};
     DWORD exeLen = GetModuleFileNameW(nullptr, exePath, MAX_PATH);
@@ -1106,169 +1087,16 @@ int main(int argc, char** argv) {
         SafeRelease(dynamicPerViewBuf);
     }
 
-    // 5f) ASM static shadow atlas (kind=3: 4096x4096, 6144x4096, 8192x4096) D32 promotion + 1x viewport check.
-    {
-        auto verifyAsmAtlas = [&](UINT w, UINT h, bool testDraw) -> bool {
-            ID3D11Texture2D* asmTex = makeTex2D(
-                w, h, DXGI_FORMAT_R16_TYPELESS,
-                D3D11_BIND_DEPTH_STENCIL | D3D11_BIND_SHADER_RESOURCE);
-            if (!asmTex) {
-                std::fprintf(stderr, "[FAIL] CreateTexture2D(%ux%u R16_TYPELESS) failed\n", w, h);
-                return false;
-            }
-            D3D11_TEXTURE2D_DESC asmDesc{};
-            asmTex->GetDesc(&asmDesc);
-            if (asmDesc.Width != w || asmDesc.Height != h) {
-                std::fprintf(stderr, "[FAIL] ASM atlas %ux%u scaled unexpectedly to %ux%u\n",
-                             w, h, asmDesc.Width, asmDesc.Height);
-                SafeRelease(asmTex);
-                return false;
-            }
-            DXGI_FORMAT expectedTexFmt = expectAsmD32 ? DXGI_FORMAT_R32_TYPELESS : DXGI_FORMAT_R16_TYPELESS;
-            if (asmDesc.Format != expectedTexFmt) {
-                std::fprintf(stderr, "[FAIL] ASM atlas %ux%u format=%u expected=%u\n",
-                             w, h, static_cast<unsigned>(asmDesc.Format), static_cast<unsigned>(expectedTexFmt));
-                SafeRelease(asmTex);
-                return false;
-            }
-
-            D3D11_DEPTH_STENCIL_VIEW_DESC asmDsvDesc{};
-            asmDsvDesc.Format = DXGI_FORMAT_D16_UNORM;
-            asmDsvDesc.ViewDimension = D3D11_DSV_DIMENSION_TEXTURE2D;
-            ID3D11DepthStencilView* asmDsv = nullptr;
-            if (FAILED(device->CreateDepthStencilView(asmTex, &asmDsvDesc, &asmDsv)) || !asmDsv) {
-                std::fprintf(stderr, "[FAIL] CreateDepthStencilView(%ux%u ASM) failed\n", w, h);
-                SafeRelease(asmTex);
-                return false;
-            }
-            D3D11_DEPTH_STENCIL_VIEW_DESC gotAsmDsv{};
-            asmDsv->GetDesc(&gotAsmDsv);
-            DXGI_FORMAT expectedDsvFmt = expectAsmD32 ? DXGI_FORMAT_D32_FLOAT : DXGI_FORMAT_D16_UNORM;
-            if (gotAsmDsv.Format != expectedDsvFmt) {
-                std::fprintf(stderr, "[FAIL] ASM DSV %ux%u format=%u expected=%u\n",
-                             w, h, static_cast<unsigned>(gotAsmDsv.Format), static_cast<unsigned>(expectedDsvFmt));
-                SafeRelease(asmDsv);
-                SafeRelease(asmTex);
-                return false;
-            }
-
-            D3D11_SHADER_RESOURCE_VIEW_DESC asmSrvDesc{};
-            asmSrvDesc.Format = DXGI_FORMAT_R16_UNORM;
-            asmSrvDesc.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
-            asmSrvDesc.Texture2D.MipLevels = 1;
-            ID3D11ShaderResourceView* asmSrv = nullptr;
-            if (FAILED(device->CreateShaderResourceView(asmTex, &asmSrvDesc, &asmSrv)) || !asmSrv) {
-                std::fprintf(stderr, "[FAIL] CreateShaderResourceView(%ux%u ASM) failed\n", w, h);
-                SafeRelease(asmDsv);
-                SafeRelease(asmTex);
-                return false;
-            }
-            D3D11_SHADER_RESOURCE_VIEW_DESC gotAsmSrv{};
-            asmSrv->GetDesc(&gotAsmSrv);
-            DXGI_FORMAT expectedSrvFmt = expectAsmD32 ? DXGI_FORMAT_R32_FLOAT : DXGI_FORMAT_R16_UNORM;
-            if (gotAsmSrv.Format != expectedSrvFmt) {
-                std::fprintf(stderr, "[FAIL] ASM SRV %ux%u format=%u expected=%u\n",
-                             w, h, static_cast<unsigned>(gotAsmSrv.Format), static_cast<unsigned>(expectedSrvFmt));
-                SafeRelease(asmSrv);
-                SafeRelease(asmDsv);
-                SafeRelease(asmTex);
-                return false;
-            }
-
-            if (testDraw) {
-                D3D11_VIEWPORT asmVp{1024.0f, 512.0f, 2048.0f, 2048.0f, 0.0f, 1.0f};
-                D3D11_RECT asmSc{1024, 512, 3072, 2560};
-                immCtx->ClearDepthStencilView(asmDsv, D3D11_CLEAR_DEPTH, 1.0f, 0);
-                immCtx->OMSetRenderTargets(0, nullptr, asmDsv);
-                immCtx->RSSetViewports(1, &asmVp);
-                immCtx->RSSetScissorRects(1, &asmSc);
-                immCtx->RSSetState(biasRs);
-                immCtx->OMSetDepthStencilState(dsState, 0);
-                immCtx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-                immCtx->VSSetShader(vsQuad, nullptr, 0);
-                immCtx->PSSetShader(nullptr, nullptr, 0);
-
-                UINT gotAsmNumVp = 1;
-                D3D11_VIEWPORT gotAsmVp{};
-                immCtx->RSGetViewports(&gotAsmNumVp, &gotAsmVp);
-                if (gotAsmNumVp != 1 || gotAsmVp.TopLeftX != 1024.0f || gotAsmVp.TopLeftY != 512.0f ||
-                    gotAsmVp.Width != 2048.0f || gotAsmVp.Height != 2048.0f) {
-                    std::fprintf(stderr, "[FAIL] RSGetViewports on ASM DSV %ux%u did not stay 1x\n", w, h);
-                    immCtx->OMSetRenderTargets(0, nullptr, nullptr);
-                    SafeRelease(asmSrv);
-                    SafeRelease(asmDsv);
-                    SafeRelease(asmTex);
-                    return false;
-                }
-
-                immCtx->Draw(6, 0);
-                immCtx->OMSetRenderTargets(0, nullptr, nullptr);
-
-                ID3D11Texture2D* asmStaging = makeTex2D(
-                    w, h, expectedTexFmt, 0, D3D11_USAGE_STAGING, D3D11_CPU_ACCESS_READ);
-                if (!asmStaging) {
-                    std::fprintf(stderr, "[FAIL] Failed to create ASM staging texture\n");
-                    SafeRelease(asmSrv);
-                    SafeRelease(asmDsv);
-                    SafeRelease(asmTex);
-                    return false;
-                }
-                immCtx->CopyResource(asmStaging, asmTex);
-
-                D3D11_MAPPED_SUBRESOURCE mappedAsm{};
-                if (FAILED(immCtx->Map(asmStaging, 0, D3D11_MAP_READ, 0, &mappedAsm))) {
-                    std::fprintf(stderr, "[FAIL] Map(asmStaging) failed\n");
-                    SafeRelease(asmStaging);
-                    SafeRelease(asmSrv);
-                    SafeRelease(asmDsv);
-                    SafeRelease(asmTex);
-                    return false;
-                }
-                const uint8_t* baseAsm = static_cast<const uint8_t*>(mappedAsm.pData);
-                const UINT inX = 1024 + 16;
-                const UINT inY = 512 + 16;
-                const UINT outX = 16;
-                const UINT outY = 16;
-                float asmIn = 0.0f;
-                float asmOut = 0.0f;
-                if (expectAsmD32) {
-                    asmIn = *reinterpret_cast<const float*>(
-                        baseAsm + static_cast<size_t>(inY) * mappedAsm.RowPitch + static_cast<size_t>(inX) * 4);
-                    asmOut = *reinterpret_cast<const float*>(
-                        baseAsm + static_cast<size_t>(outY) * mappedAsm.RowPitch + static_cast<size_t>(outX) * 4);
-                } else {
-                    uint16_t rawIn = *reinterpret_cast<const uint16_t*>(
-                        baseAsm + static_cast<size_t>(inY) * mappedAsm.RowPitch + static_cast<size_t>(inX) * 2);
-                    uint16_t rawOut = *reinterpret_cast<const uint16_t*>(
-                        baseAsm + static_cast<size_t>(outY) * mappedAsm.RowPitch + static_cast<size_t>(outX) * 2);
-                    asmIn = static_cast<float>(rawIn) / 65535.0f;
-                    asmOut = static_cast<float>(rawOut) / 65535.0f;
-                }
-                immCtx->Unmap(asmStaging, 0);
-                SafeRelease(asmStaging);
-
-                bool depthOk = expectAsmD32
-                    ? (std::fabs(asmIn - 0.25f) < 1e-5f)
-                    : (asmIn >= 0.249f && asmIn <= 0.255f);
-                if (!depthOk || asmOut <= 0.999f) {
-                    std::fprintf(stderr, "[FAIL] ASM %ux%u draw depth mismatch: in=%.6f out=%.6f\n",
-                                 w, h, asmIn, asmOut);
-                    SafeRelease(asmSrv);
-                    SafeRelease(asmDsv);
-                    SafeRelease(asmTex);
-                    return false;
-                }
-            }
-
-            SafeRelease(asmSrv);
-            SafeRelease(asmDsv);
-            SafeRelease(asmTex);
-            return true;
-        };
-
-        CHECK(verifyAsmAtlas(6144, 4096, true), "ASM 6144x4096 atlas verification failed");
-        CHECK(verifyAsmAtlas(4096, 4096, true), "ASM 4096x4096 atlas verification failed");
-        CHECK(verifyAsmAtlas(8192, 4096, false), "ASM 8192x4096 atlas verification failed");
+    // 5f) The static shadow map must reach the driver exactly as the game asked for it.
+    for (UINT w = 4096; w <= 8192; w += 2048) {
+        ID3D11Texture2D* asmTex = makeTex2D(
+            w, 4096, DXGI_FORMAT_R16_TYPELESS, D3D11_BIND_DEPTH_STENCIL | D3D11_BIND_SHADER_RESOURCE);
+        CHECK(asmTex, "static shadow map creation failed");
+        D3D11_TEXTURE2D_DESC asmDesc{};
+        asmTex->GetDesc(&asmDesc);
+        SafeRelease(asmTex);
+        CHECK(asmDesc.Width == w && asmDesc.Height == 4096 && asmDesc.Format == DXGI_FORMAT_R16_TYPELESS,
+              "static shadow map was modified");
     }
 
     // 6) Clean COM Release lifecycle down to refcount 0.
@@ -1296,13 +1124,6 @@ int main(int argc, char** argv) {
     UnregisterClassW(wc.lpszClassName, wc.hInstance);
     FreeLibrary(compilerMod);
     FreeLibrary(d3d11Mod);
-
-    if (expectAffinityUnchanged) {
-        DWORD_PTR finalProcessMask = 0;
-        CHECK(GetProcessAffinityMask(GetCurrentProcess(), &finalProcessMask, &systemMask),
-              "could not read final test process affinity");
-        CHECK(originalProcessMask == finalProcessMask, "passthrough changed test process affinity");
-    }
 
     std::printf(
         "[PASS] scale=%u treeScale=%u d32=%u (immDepth=%.6f, defDepth=%.6f, nonShadow=%.6f, d16Or32Depth=%.6f)\n",

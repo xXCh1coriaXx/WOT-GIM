@@ -1,0 +1,312 @@
+"""Build runtime, apply/sync dispatch, and verification job helpers."""
+
+import copy
+import os
+from pathlib import Path
+import hw_compute
+import ov_upscaler
+from typing import Any, Dict, List, Optional
+
+from wot_common import CAMOS_WOTMOD
+from wot_discovery import (
+    CONFIG_IO_LOCK,
+    DEFAULT_AM_MODEL,
+    DEFAULT_ANM_MODEL,
+    DEFAULT_CONFIG_PATH,
+    DEFAULT_MASK_MODEL,
+    effective_camo_scale,
+    effective_tank_am_scale,
+    effective_tank_anm_scale,
+    resolve_camo_specs,
+    resolve_tank_textures,
+    selected_camo_paths,
+)
+from attachment_textures import ATTACHMENT_WOTMOD, DEFAULT_ATTACHMENT_CACHE_DIR, build_attachment_wotmod
+from build_mod import (
+    DEFAULT_CACHE_DIR,
+    DEFAULT_OUT_DIR,
+    _sync_wotmod,
+    build_camos_wotmod,
+    build_texture_wotmod,
+)
+from unified_core import (
+    ClientDeploymentTarget,
+    CORE_WOTMOD,
+    _atomic_copy,
+    _any_native_enabled,
+    apply_native_profile,
+    build_unified_core_wotmod,
+    clean_stale_version_packages,
+    cleanup_sync_packages,
+    effective_compute_mode,
+    ensure_unified_config,
+    mutation_lock,
+    normalize_shadows,
+    plan_sync,
+    resolve_albedo_tank_specs,
+    resolve_selected_attachment_textures,
+    selected_attachment_ids,
+    sync_attachment_package,
+)
+from verify_unified import _inspect_native_shadow, run_unified_verification
+from unified.web.desktop_shell import _runtime_paths, _wg
+from unified.web.jobs import JobManager
+
+
+def _make_build_runtime(
+    cfg: Dict[str, Any],
+    deployment: ClientDeploymentTarget,
+    job_mgr: JobManager,
+    explicit_mark: Any = None,
+) -> Dict[str, Any]:
+    """Create shared runtime/build callables for /api/actions/apply-core, /build, and tray actions."""
+    def _load_runtime_cfg() -> Dict[str, Any]:
+        deployment.require_current()
+        fresh_cfg = copy.deepcopy(cfg)
+        gdir = deployment.game_dir
+        compute_mode = str(fresh_cfg.get("compute_mode", "auto"))
+        use_npu = bool(fresh_cfg.get("use_npu", True))
+        return {
+            "cfg": fresh_cfg,
+            "paths": _runtime_paths(fresh_cfg),
+            "game_dir": gdir,
+            "mods_dir": deployment.mods_dir,
+            "am_model": fresh_cfg.get("am_model", DEFAULT_AM_MODEL),
+            "anm_model": fresh_cfg.get("anm_model", DEFAULT_ANM_MODEL),
+            "gpu_id": int(fresh_cfg.get("gpu_id", 0)),
+            "e_cores_only": bool(fresh_cfg.get("e_cores_only", True)),
+            "use_npu": use_npu,
+            "compute_mode": compute_mode,
+            "attachment_compute_mode": effective_compute_mode(compute_mode, use_npu),
+            "tank_badge_map": {
+                t.get("key"): bool(t.get("mark_badges", False))
+                for t in fresh_cfg.get("tanks", [])
+                if t.get("key")
+            },
+            "camo_mark": bool(explicit_mark) if explicit_mark is not None else bool(fresh_cfg.get("camo_mark_badges", False)),
+        }
+
+    def _balanced_cpu_workers(parallel_targets: int) -> int:
+        if parallel_targets <= 1:
+            return 0
+        recommended = hw_compute.detect_cpu_topology()["recommended_workers"]
+        return max(2, recommended // min(job_mgr.max_parallel, parallel_targets))
+
+    def _build_single_tank(t_key: str, progress_cb, cancel_event, cpu_workers: int = 0):
+        rt = _load_runtime_cfg()
+        paths = rt["paths"]
+        ov_upscaler.set_ov_cache_dir(paths["ov_cache_dir"])
+        all_specs = resolve_albedo_tank_specs(rt["cfg"], rt["game_dir"], include_disabled=True)
+        if t_key not in all_specs:
+            raise ValueError(f"Unknown build target: {t_key}")
+        spec = all_specs[t_key]
+        tank_mark = bool(explicit_mark) if explicit_mark is not None else rt["tank_badge_map"].get(t_key, False)
+        t_out = _wg("build_texture_wotmod", build_texture_wotmod)(
+            tank_key=t_key, game_dir=rt["game_dir"], out_dir=paths["out_dir"], cache_dir=paths["cache_dir"],
+            use_ai=True, mark_badges=tank_mark, rebuild_cache=False,
+            am_model=rt["am_model"], anm_model=rt["anm_model"], gpu_id=rt["gpu_id"],
+            tank_spec=spec, progress_cb=progress_cb, cancel_event=cancel_event,
+            e_cores_only=rt["e_cores_only"], use_npu=rt["use_npu"], compute_mode=rt["compute_mode"],
+            cpu_workers=cpu_workers,
+        )
+        if rt["mods_dir"] and os.path.isdir(rt["mods_dir"]):
+            deployment.require_current(game_closed=True)
+            _wg("_sync_wotmod", _sync_wotmod)(t_out, spec["wotmod"], paths["out_dir"], False, rt["mods_dir"], cancel_event=cancel_event)
+
+    def _build_core(progress_cb, cancel_event):
+        rt = _load_runtime_cfg()
+        paths = rt["paths"]
+        res = _wg("build_unified_core_wotmod", build_unified_core_wotmod)(rt["game_dir"], rt["cfg"], out_dir=paths["out_dir"],
+                                        progress_cb=progress_cb, cancel_event=cancel_event)
+        if rt["mods_dir"]:
+            deployment.require_current(game_closed=True)
+            os.makedirs(rt["mods_dir"], exist_ok=True)
+            _wg("_sync_wotmod", _sync_wotmod)(res["path"], CORE_WOTMOD, paths["out_dir"], False, rt["mods_dir"], cancel_event=cancel_event)
+
+    def _build_camos(progress_cb, cancel_event, cpu_workers: int = 0):
+        rt = _load_runtime_cfg()
+        paths = rt["paths"]
+        ov_upscaler.set_ov_cache_dir(paths["ov_cache_dir"])
+        fresh_camo_paths = selected_camo_paths(rt["cfg"])
+        fresh_camo_specs = resolve_camo_specs(
+            rt["game_dir"], fresh_camo_paths, effective_camo_scale(rt["cfg"])
+        )
+        if not fresh_camo_specs:
+            raise ValueError("Select at least one camouflage texture first")
+        c_out = _wg("build_camos_wotmod", build_camos_wotmod)(
+            game_dir=rt["game_dir"], out_dir=paths["out_dir"], cache_dir=paths["cache_dir"],
+            use_ai=True, rebuild_cache=False, am_model=rt["am_model"], gpu_id=rt["gpu_id"],
+            progress_cb=progress_cb, cancel_event=cancel_event,
+            e_cores_only=rt["e_cores_only"], use_npu=rt["use_npu"], compute_mode=rt["compute_mode"],
+            camo_specs=fresh_camo_specs, mark_badges=rt["camo_mark"],
+            cpu_workers=cpu_workers,
+        )
+        if rt["mods_dir"] and os.path.isdir(rt["mods_dir"]):
+            deployment.require_current(game_closed=True)
+            _wg("_sync_wotmod", _sync_wotmod)(c_out, CAMOS_WOTMOD, paths["out_dir"], False, rt["mods_dir"], cancel_event=cancel_event)
+
+    def _build_attachments(progress_cb, cancel_event):
+        rt = _load_runtime_cfg()
+        paths = rt["paths"]
+        ov_upscaler.set_ov_cache_dir(paths["ov_cache_dir"])
+        ids = selected_attachment_ids(rt["cfg"])
+        if not ids:
+            raise ValueError("Select at least one 3D attachment first")
+        assets = resolve_selected_attachment_textures(rt["game_dir"], ids)
+        output = build_attachment_wotmod(
+            rt["game_dir"], paths["out_dir"], assets, compute_mode=rt["attachment_compute_mode"],
+            e_cores_only=rt["e_cores_only"], progress_cb=progress_cb, cancel_event=cancel_event,
+            cache_dir=paths["attachment_cache_dir"],
+        )
+        deployment.require_current(game_closed=True)
+        sync_attachment_package(output, deployment.mods_dir, cancel_event)
+
+    return {
+        "load_runtime_cfg": _load_runtime_cfg,
+        "balanced_cpu_workers": _balanced_cpu_workers,
+        "build_single_tank": _build_single_tank,
+        "build_core": _build_core,
+        "build_camos": _build_camos,
+        "build_attachments": _build_attachments,
+    }
+
+
+def _dispatch_apply_sync(
+    config_path: str,
+    job_mgr: JobManager,
+    *,
+    apply_native_raw: Any = None,
+) -> tuple[int, Dict[str, Any]]:
+    with CONFIG_IO_LOCK:
+        cfg = ensure_unified_config(config_path)
+    paths = _runtime_paths(cfg)
+    out_dir = paths["out_dir"]
+    deployment = ClientDeploymentTarget.capture(cfg["game_dir"])
+    shadows_cfg = normalize_shadows(cfg.get("shadows"))
+    native_st = _wg("_inspect_native_shadow", _inspect_native_shadow)(cfg["game_dir"], shadows_cfg)
+    plan = plan_sync(cfg["game_dir"], out_dir, cfg, native_status=native_st)
+    if not plan["valid"]:
+        return 400, {"error": f"Invalid World of Tanks client directory: {cfg['game_dir']}"}
+
+    if apply_native_raw is None:
+        do_native = bool(plan["native_apply"])
+    elif bool(apply_native_raw):
+        do_native = bool(native_st.get("needs_apply"))
+        if (do_native or _any_native_enabled(shadows_cfg)) and native_st.get("blocked_reason"):
+            return 400, {"error": native_st["blocked_reason"]}
+    else:
+        do_native = False
+
+    if plan["total_actions"] == 0 and not do_native:
+        blocked = plan.get("camos_error") or plan.get("attachments_error")
+        if blocked:
+            return 400, {"error": blocked}
+        return 200, {"ok": True, "already_synced": True, "message": "Everything is already up to date"}
+
+    ops = _make_build_runtime(cfg, deployment, job_mgr)
+    _load_runtime_cfg = ops["load_runtime_cfg"]
+    _balanced_cpu_workers = ops["balanced_cpu_workers"]
+    _build_single_tank = ops["build_single_tank"]
+    _build_core = ops["build_core"]
+    _build_camos = ops["build_camos"]
+
+    subjobs: List[Any] = []
+    if plan["core_build"]:
+        subjobs.append(("Unified Core", "core", _build_core))
+    elif plan["core_sync"]:
+        def _sync_core(_pcb, cancel_event):
+            rt = _load_runtime_cfg()
+            rt_out = rt["paths"]["out_dir"]
+            deployment.require_current(game_closed=True)
+            os.makedirs(rt["mods_dir"], exist_ok=True)
+            _wg("_sync_wotmod", _sync_wotmod)(os.path.join(rt_out, CORE_WOTMOD), CORE_WOTMOD, rt_out,
+                         False, rt["mods_dir"], cancel_event=cancel_event)
+        subjobs.append(("Sync Unified Core", "core", _sync_core))
+
+    # The current package must be published before removing a working predecessor.
+    core_prerequisites = ["core"] if subjobs else []
+    if plan["superseded_remove"] or plan["tanks_remove"] or plan["camos_remove"] or plan.get("attachments_action") == "remove":
+        def _run_cleanup(_pcb, _ce, snap_plan=plan):
+            rt = _load_runtime_cfg()
+            deployment.require_current(game_closed=True)
+            cleanup_sync_packages(rt["mods_dir"], rt["paths"]["out_dir"], snap_plan)
+        subjobs.append(("Cleanup", "cleanup", _run_cleanup,
+                        {"exclusive": True, "depends_on": core_prerequisites}))
+
+    if do_native:
+        def _run_native(_pcb, _ce):
+            rt = _load_runtime_cfg()
+            deployment.require_current(game_closed=True)
+            for line in _wg("apply_native_profile", apply_native_profile)(rt["game_dir"], rt["cfg"], rt["paths"]["out_dir"]):
+                print(f"[NATIVE] {line}")
+        subjobs.append(("Native EXE & Proxy", "native", _run_native,
+                        {"exclusive": True, "depends_on": core_prerequisites}))
+
+    parallel_targets = (
+        len(plan["tanks_build"])
+        + (1 if plan["camos_build"] else 0)
+    )
+    balanced_workers = _balanced_cpu_workers(parallel_targets)
+
+    all_specs = resolve_albedo_tank_specs(cfg, cfg["game_dir"])
+    for t_key in plan["tanks_build"]:
+        t_label = all_specs[t_key].get("display_name") or t_key
+        subjobs.append((t_label, t_key, lambda pcb, ce, k=t_key, cw=balanced_workers: _build_single_tank(k, pcb, ce, cpu_workers=cw)))
+    for t_key in plan["tanks_sync"]:
+        spec = all_specs[t_key]
+        t_label = f"Sync {spec.get('display_name') or t_key}"
+
+        def _sync_tank(_pcb, _ce, name=spec["wotmod"]):
+            deployment.require_current(game_closed=True)
+            _atomic_copy(os.path.join(out_dir, name), os.path.join(deployment.mods_dir, name))
+
+        subjobs.append((t_label, t_key, _sync_tank))
+
+    if plan["camos_build"]:
+        subjobs.append(("Camouflages", "camos", lambda pcb, ce, cw=balanced_workers: _build_camos(pcb, ce, cpu_workers=cw)))
+    elif plan["camos_sync"]:
+        def _sync_camos(_pcb, _ce):
+            rt = _load_runtime_cfg()
+            if rt["mods_dir"] and os.path.isdir(rt["mods_dir"]):
+                deployment.require_current(game_closed=True)
+                _atomic_copy(os.path.join(rt["paths"]["out_dir"], CAMOS_WOTMOD), os.path.join(rt["mods_dir"], CAMOS_WOTMOD))
+        subjobs.append(("Sync Camouflages", "camos", _sync_camos))
+
+    if plan.get("attachments_action") == "build":
+        subjobs.append(("3D Attachments", "attachments", ops["build_attachments"], {"exclusive": True}))
+    elif plan.get("attachments_action") == "sync":
+        def _sync_attachments(_pcb, cancel_event):
+            deployment.require_current(game_closed=True)
+            sync_attachment_package(Path(out_dir) / ATTACHMENT_WOTMOD, deployment.mods_dir, cancel_event)
+
+        subjobs.append(("Sync 3D Attachments", "attachments", _sync_attachments))
+
+    label = "Apply Core & Native" if apply_native_raw is True else "Apply & Sync"
+    if not job_mgr.start(label, subjobs=subjobs, queueable=True, lock_key=cfg["game_dir"], lock_out_dir=out_dir):
+        return 409, {"error": "Another job is already running"}
+    return 202, {"ok": True, "started": "apply-core", "subjobs": len(subjobs)}
+
+
+def start_apply_sync_job(config_path: str, job_mgr: JobManager) -> tuple[bool, str]:
+    """In-process helper to trigger Apply & Sync (shared by HTTP API and tray menu)."""
+    status, body = _dispatch_apply_sync(config_path, job_mgr, apply_native_raw=None)
+    if status == 202:
+        return True, f"Apply & Sync started ({body.get('subjobs', 0)} tasks)"
+    if status == 200:
+        return True, str(body.get("message", "Everything is already up to date"))
+    return False, str(body.get("error", "Apply & Sync failed"))
+
+
+def start_verify_job(config_path: str, job_mgr: JobManager) -> tuple[bool, str]:
+    """In-process helper to trigger Unified Verification (shared by HTTP API and tray menu)."""
+    cfg = ensure_unified_config(config_path)
+    paths = _runtime_paths(cfg)
+
+    def _run(progress_cb, _cancel_event):
+        return run_unified_verification(
+            repo_dir=paths["out_dir"], game_dir=cfg["game_dir"], config=cfg, progress_cb=progress_cb,
+        )
+
+    if not job_mgr.start("Verify Unified", _run):
+        return False, "Another job is already running"
+    return True, "Verification started"

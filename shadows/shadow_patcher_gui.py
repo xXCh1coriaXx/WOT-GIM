@@ -47,23 +47,18 @@ from patch_water_effects import (
 )
 from patch_xml_optimizations import (
     ENGINE_BACKUP,
-    FRAME_PACING_LOADRATE,
-    FRAME_PACING_PRECACHE,
     STREAMING_MODES,
     STREAMING_BACKUP,
-    STREAMING_PRECACHE_DEFAULT,
     TDL_PKG_MEMBER,
     TERRAIN2_PKG_MEMBER,
     build_layered_tdl_bytes,
     build_visual_xml_wotmod,
-    frame_pacing_is_active,
     has_4k_texture_mods,
     has_tankport_tdl_rules,
     inspect_engine_config,
     inspect_streaming_config,
     patch_engine_config,
     patch_streaming_config,
-    restore_engine_config,
     restore_streaming_config,
     verify_visual_wotmod_bytes,
 )
@@ -179,6 +174,8 @@ SHADOW_FOCUS_PATCHES = (
      bytes.fromhex("ebbe f30f5f7544 f30f117544 eb42 f30f104548 0f2fc6 7638 ebe8")),
 )
 
+# D (godrays) and E (static shadow map) were patched by earlier versions. The patched bytes are
+# kept only so such an executable is recognised and returned to stock.
 OFF_PATCH_D_MAIN = 0x3B99428
 STOCK_PATCH_D_MAIN = struct.pack("<IIfIIf", 1, 256, 100.0, 0, 0, 0.0)
 PATCHED_PATCH_D_MAIN = struct.pack("<IIfIIf", 1, 256, 150.0, 1, 256, 100.0)
@@ -216,14 +213,8 @@ class ProxySettings:
     dynamic_shadow_distance: float = 300.0
     tree_shadow_distance: float = 50.0
     max_frame_latency: int = 2
-    volumetric_godrays: bool = True
-    asm_static_shadows: bool = True
-    upgrade_asm_depth32: bool = True
-    optimize_engine_config: bool | None = None
     streaming_mode: str | None = None
-    frame_pacing: bool = False
     wrap_all_callers: bool = False
-    p_cores_only: bool = False
     log_level: int = 1
     use_wotmod: bool = True
     use_water_mod: bool = True
@@ -545,14 +536,14 @@ def load_ini(ini_path: Path) -> ProxySettings:
     s.dynamic_shadow_distance = _float("DynamicShadowDistance", s.dynamic_shadow_distance, 70.0, 600.0)
     s.tree_shadow_distance = _float("TreeShadowDistance", s.tree_shadow_distance, 12.0, 150.0)
     s.max_frame_latency = _int("MaxFrameLatency", s.max_frame_latency, 0, 16)
-    s.volumetric_godrays = _bool("VolumetricGodrays", s.volumetric_godrays)
-    s.asm_static_shadows = _bool("AsmStaticShadows", s.asm_static_shadows)
-    s.upgrade_asm_depth32 = _bool("UpgradeAsmDepth32", s.upgrade_asm_depth32)
     s.wrap_all_callers = _bool("WrapAllCallers", s.wrap_all_callers)
-    s.p_cores_only = _bool("PCoresOnly", s.p_cores_only)
     s.log_level = _int("LogLevel", s.log_level, 0, 2)
     s.universal_atlas = kv.get("profile", "").casefold() == "universal"
     return s
+
+
+# Keys written by earlier versions; dropped on save and still recognised as ours.
+RETIRED_INI_KEYS = frozenset({"volumetricgodrays", "asmstaticshadows", "upgradeasmdepth32", "pcoresonly"})
 
 
 def save_ini(ini_path: Path, s: ProxySettings) -> None:
@@ -570,11 +561,7 @@ def save_ini(ini_path: Path, s: ProxySettings) -> None:
         "DynamicShadowDistance": f"{_clamp_float(s.dynamic_shadow_distance, 70.0, 600.0):.1f}",
         "TreeShadowDistance": f"{_clamp_float(s.tree_shadow_distance, 12.0, 150.0):.1f}",
         "MaxFrameLatency": str(_clamp_int(s.max_frame_latency, 0, 16)),
-        "VolumetricGodrays": "1" if s.volumetric_godrays else "0",
-        "AsmStaticShadows": "1" if s.asm_static_shadows else "0",
-        "UpgradeAsmDepth32": "1" if s.upgrade_asm_depth32 else "0",
         "WrapAllCallers": "1" if s.wrap_all_callers else "0",
-        "PCoresOnly": "1" if s.p_cores_only else "0",
         "LogLevel": str(_clamp_int(s.log_level, 0, 2)),
     }
 
@@ -601,6 +588,10 @@ def save_ini(ini_path: Path, s: ProxySettings) -> None:
             m = kv_re.match(stripped)
             if m:
                 raw_key = m.group(1)
+                if raw_key.lower() in RETIRED_INI_KEYS:
+                    while out_lines and out_lines[-1].lstrip().startswith((";", "#")):
+                        out_lines.pop()
+                    continue
                 match_key = next((k for k in updates if k.lower() == raw_key.lower()), None)
                 if match_key is not None:
                     out_lines.append(f"{match_key}={updates[match_key]}")
@@ -658,10 +649,6 @@ def _exe_patch_regions(
             regions[offset + 0x0C] = struct.pack("<4f", dyn_dist, distance, *splits)
         if settings.extend_shadow_detail:
             regions.update({offset: tuned for offset, _, tuned in SHADOW_FOCUS_PATCHES})
-    if settings.volumetric_godrays:
-        regions.update({OFF_PATCH_D_MAIN: PATCHED_PATCH_D_MAIN, OFF_PATCH_D_STEP: PATCHED_PATCH_D_STEP})
-    if settings.asm_static_shadows:
-        regions[OFF_PATCH_E_ASM] = PATCHED_PATCH_E_ASM
     return regions
 
 
@@ -721,9 +708,7 @@ def patch_exe_on_disk(
     return (
         f"Patched WorldOfTanks.exe on disk "
         f"(DynDist={dyn_dist:.1f}m, TreeDist={tree_dist:.1f}m, "
-        f"{caster_description}, "
-        f"Godrays={'RU' if s.volumetric_godrays else 'Stock'}, "
-        f"ASM={'RU' if s.asm_static_shadows else 'Stock'})"
+        f"{caster_description})"
     )
 
 
@@ -927,7 +912,6 @@ def collect_status(client: Path) -> dict[str, object]:
         "visual_variant": visual_variant,
         "engine_config": engine_cfg,
         "streaming_config": streaming_cfg,
-        "frame_pacing": frame_pacing_is_active(engine_cfg, streaming_cfg),
         "has_4k_mods": has_4k,
     }
 
@@ -970,7 +954,6 @@ def stage_client_files(
     settings: ProxySettings,
     *,
     profile: str,
-    optimize_engine: bool,
     streaming_mode: str,
 ) -> dict[Path, bytes | None]:
     exe_info = inspect_exe_binary(client / EXE_REL_PATH)
@@ -983,17 +966,13 @@ def stage_client_files(
     if streaming["state"] in ("MISSING", "MISMATCH"):
         raise ValueError(f"Cannot validate streaming_config.xml: {streaming['details']}")
 
-    frame_pacing = streaming_mode != "stock" and settings.frame_pacing
-    precache = FRAME_PACING_PRECACHE if frame_pacing else STREAMING_PRECACHE_DEFAULT
-    loadrate = FRAME_PACING_LOADRATE if frame_pacing else None
-
     desired = {DLL_REL_PATH: None, INI_REL_PATH: None}
     replay = profile == "replay"
     universal = profile == "universal"
     universal_atlas = universal and settings.universal_atlas
     if universal_atlas and settings.atlas_scale not in UNIVERSAL_ATLAS_SCALES:
         raise ValueError("Choose a 2×, 3×, or 4× atlas for Universal.")
-    if replay or universal_atlas or (universal and settings.p_cores_only):
+    if replay or universal_atlas:
         try:
             verify_proxy_pe(DIST_PROXY_DLL)
         except (struct.error, IndexError, UnicodeError) as error:
@@ -1004,17 +983,12 @@ def stage_client_files(
             staged_ini.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(client / INI_REL_PATH, staged_ini)
         proxy_settings = replace(settings, enabled=True, universal_atlas=False) if replay else ProxySettings(
-            enabled=universal_atlas,
-            universal_atlas=universal_atlas,
+            universal_atlas=True,
             binary_patch=False,
             atlas_scale=settings.atlas_scale,
             caster_bias_scale=1.0,
             caster_fixed_bias_cancel=0.0,
             max_frame_latency=settings.max_frame_latency,
-            volumetric_godrays=settings.volumetric_godrays,
-            asm_static_shadows=settings.asm_static_shadows,
-            upgrade_asm_depth32=settings.upgrade_asm_depth32,
-            p_cores_only=settings.p_cores_only,
         )
         save_ini(staged_ini, proxy_settings)
         desired[INI_REL_PATH] = staged_ini.read_bytes()
@@ -1023,18 +997,9 @@ def stage_client_files(
     if settings.extend_shadow_detail and not universal_shadow_patch:
         raise ValueError("Extended detailed shadows require Universal's extended shadow distances.")
     patch_replay_exe = replay and settings.patch_disk
-    any_uni_exe = universal and (
-        universal_shadow_patch
-        or universal_atlas
-        or settings.volumetric_godrays
-        or settings.asm_static_shadows
-    )
+    any_uni_exe = universal_shadow_patch or universal_atlas
     patch_exe = any_uni_exe or patch_replay_exe
-    shadow_settings = ProxySettings(
-        volumetric_godrays=settings.volumetric_godrays,
-        asm_static_shadows=settings.asm_static_shadows,
-        extend_shadow_detail=settings.extend_shadow_detail,
-    )
+    shadow_settings = ProxySettings(extend_shadow_detail=settings.extend_shadow_detail)
     exe_matches = any_uni_exe and _matches_verified_exe(
         client / EXE_REL_PATH,
         _exe_patch_regions(
@@ -1058,13 +1023,7 @@ def stage_client_files(
                 keep_stock_caster=not universal_atlas,
                 keep_stock_distances=not universal_shadow_patch,
             )
-            has_visuals = settings.volumetric_godrays or settings.asm_static_shadows
-            if universal_shadow_patch:
-                expected = ("PATCHED",) if has_visuals else ("SHADOWS_ONLY",)
-            elif universal_atlas:
-                expected = ("PATCHED",) if has_visuals else ("CASTER_ONLY",)
-            else:
-                expected = ("VISUALS_ONLY",)
+            expected = ("SHADOWS_ONLY",) if universal_shadow_patch else ("CASTER_ONLY",)
         elif patch_replay_exe:
             patch_exe_on_disk(staged_exe, settings)
             expected = ("STOCK", "SHADOWS_ONLY", "VISUALS_ONLY", "PARTIAL", "PATCHED")
@@ -1076,8 +1035,8 @@ def stage_client_files(
             and (
                 (staged_info.caster_bias_scale, staged_info.caster_fixed_cancel)
                 != ((0.2, 0.0001) if universal_atlas else (1.0, 0.0))
-                or staged_info.godrays_patched != settings.volumetric_godrays
-                or staged_info.asm_patched != settings.asm_static_shadows
+                or staged_info.godrays_patched
+                or staged_info.asm_patched
                 or staged_info.extended_shadow_detail != settings.extend_shadow_detail
                 or staged_info.target_shadow_focus != settings.extend_shadow_detail
             )
@@ -1087,29 +1046,19 @@ def stage_client_files(
         if patch_exe and exe_info.state == "STOCK" and (not (client / EXE_BACKUP).exists() or _file_sha256(client / EXE_BACKUP) != STOCK_EXE_SHA256):
             desired[EXE_BACKUP] = (client / EXE_REL_PATH).read_bytes()
 
-    if optimize_engine or streaming_mode != "stock" or engine["state"] in ("OPTIMIZED", "STREAMING_ONLY"):
+    if streaming_mode != "stock" or engine["state"] in ("OPTIMIZED", "STREAMING_ONLY"):
         staged_engine = stage / ENGINE_REL_PATH
         staged_engine.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(client / ENGINE_REL_PATH, staged_engine)
         if (client / ENGINE_BACKUP).is_file():
             (stage / ENGINE_BACKUP).parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(client / ENGINE_BACKUP, stage / ENGINE_BACKUP)
-        if optimize_engine or streaming_mode != "stock":
-            patch_engine_config(
-                stage, optimize_cpu=optimize_engine, streaming_mode=streaming_mode, precache_mode=precache,
-            )
-        else:
-            restore_engine_config(stage)
-        if optimize_engine:
-            expected_eng = ("OPTIMIZED",)
-        elif streaming_mode != "stock":
-            expected_eng = ("STREAMING_ONLY",)
-        else:
-            expected_eng = ("STOCK", "CUSTOM")
+        patch_engine_config(stage, streaming_mode=streaming_mode)
+        expected_eng = ("STREAMING_ONLY",) if streaming_mode != "stock" else ("STOCK", "CUSTOM")
         staged_eng = inspect_engine_config(stage)
         if staged_eng["state"] not in expected_eng or (
             streaming_mode != "stock"
-            and (staged_eng["precache_mode"] != precache or not staged_eng["streaming_tuned"])
+            and (not staged_eng["precache_off"] or not staged_eng["streaming_tuned"])
         ):
             raise ValueError("Staged engine configuration did not verify")
         desired[ENGINE_REL_PATH] = staged_engine.read_bytes()
@@ -1124,14 +1073,12 @@ def stage_client_files(
             (stage / STREAMING_BACKUP).parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(client / STREAMING_BACKUP, stage / STREAMING_BACKUP)
         if streaming_mode != "stock":
-            patch_streaming_config(stage, streaming_mode, loadrate=loadrate)
+            patch_streaming_config(stage, streaming_mode)
         else:
             restore_streaming_config(stage)
         expected_strm = (streaming_mode.upper(),) if streaming_mode != "stock" else ("STOCK", "CUSTOM")
         staged_strm = inspect_streaming_config(stage)
-        if staged_strm["state"] not in expected_strm or (
-            loadrate is not None and staged_strm["loadrate"] != loadrate
-        ):
+        if staged_strm["state"] not in expected_strm:
             raise ValueError("Staged streaming configuration did not verify")
         desired[STREAMING_REL_PATH] = staged_streaming.read_bytes()
         if (stage / STREAMING_BACKUP).is_file() and not (client / STREAMING_BACKUP).is_file():
@@ -1157,14 +1104,8 @@ def apply_profile(client: Path, profile: str, settings: ProxySettings, *, probe:
             raise ValueError(f"Missing EU mod folder: {client / MOD_FOLDER}")
         replay = profile == "replay"
         enabled = profile != "stock"
-        optimize_engine = enabled and (
-            replay if settings.optimize_engine_config is None else settings.optimize_engine_config
-        )
         mod_index = index_mod_packages(client / MOD_FOLDER, read_members={TEXTURE_RESOURCE}) if enabled else None
         eff_streaming_mode = _effective_streaming_mode(client, profile, settings, mod_index=mod_index)
-        frame_pacing = enabled and settings.frame_pacing
-        if frame_pacing and eff_streaming_mode == "stock":
-            raise ValueError("Select Midrange or Enthusiast texture streaming to use the frame-pacing preset.")
         use_shader = enabled and settings.use_wotmod
         use_water = enabled and settings.use_water_mod
         use_visual = enabled and settings.use_visual_mod
@@ -1209,7 +1150,6 @@ def apply_profile(client: Path, profile: str, settings: ProxySettings, *, probe:
                 stage,
                 settings,
                 profile=profile,
-                optimize_engine=optimize_engine,
                 streaming_mode=eff_streaming_mode,
             )
             if preview:
@@ -1274,8 +1214,6 @@ def apply_profile(client: Path, profile: str, settings: ProxySettings, *, probe:
         logs.append(f"Universal atlas proxy ({settings.atlas_scale}× D32 requested) with executable caster alignment.")
     if enabled and eff_streaming_mode != "stock":
         logs.append(f"4K texture streaming profile ({eff_streaming_mode}).")
-    if frame_pacing:
-        logs.append(f"Frame-pacing preset (precache {FRAME_PACING_PRECACHE}, loadrate {FRAME_PACING_LOADRATE}).")
     logs.extend(tuning_changes)
     if layered is not None:
         logs.append(f"Texture rules from {layered[1]} with TankPort rules layered in res_mods.")
@@ -1335,7 +1273,7 @@ PROFILE_DESCRIPTIONS = {
     "universal": (
         "Recommended",
         "green",
-        "Recommended for normal play: Safe everyday setup combining visual, shadow, and engine "
+        "Recommended for normal play: Safe everyday setup combining visual, shadow, and streaming "
         "improvements with automatic backup and one-click rollback.",
     ),
     "replay": (
@@ -1354,7 +1292,7 @@ PROFILE_DESCRIPTIONS = {
 OPTION_HELP: dict[str, tuple[str, str, str, str]] = {
     "profile_universal": (
         "Universal Profile (Recommended for normal play)",
-        "Applies safe everyday shadow, water, terrain, godray, and engine improvements with automatic backups and one-click rollback.",
+        "Applies safe everyday shadow, water, terrain, and texture streaming improvements with automatic backups and one-click rollback.",
         "GPU cost depends on the selected D32 atlas scale.",
         f"mods\\{MOD_DIRECTORY}\\*.wotmod, WorldOfTanks.exe (.bak created), res\\*.xml, win64\\d3d11.dll (if atlas/latency enabled)",
     ),
@@ -1388,18 +1326,6 @@ OPTION_HELP: dict[str, tuple[str, str, str, str]] = {
         "Low–moderate GPU cost; experimental visual tradeoff.",
         f"mods\\{MOD_DIRECTORY}\\{MOD_NAME} (includes ss_shadows shaders)",
     ),
-    "godrays": (
-        "Volumetric godrays (150 m Ultra + High/Max unlock)",
-        "Extends volumetric sunbeam range to 150 m on Ultra and unlocks godray quality on High/Max graphics presets.",
-        "Low GPU cost on modern GPUs.",
-        "win64\\WorldOfTanks.exe (.bak created) or in-memory via win64\\d3d11.dll",
-    ),
-    "asm_shadows": (
-        "ASM static shadows upgrade (+ 32-bit D32 with atlas proxy)",
-        "Upgrades static terrain and building shadow maps across presets (and uses 32-bit D32 precision when the Direct3D proxy is active).",
-        "Negligible–low GPU cost; sharper distant static shadows.",
-        "win64\\WorldOfTanks.exe (.bak created) and win64\\eu_shadow_proxy.ini (if proxy active)",
-    ),
     "universal_shadow_patch": (
         "Tune executable shadows (300 m dynamic, 50 m trees)",
         "Extends dynamic shadow draw distance from 70 m (100 m cap) to 300 m and tree shadows from 12 m to 50 m.",
@@ -1418,12 +1344,6 @@ OPTION_HELP: dict[str, tuple[str, str, str, str]] = {
         "A larger near cascade covers more ground and may slightly soften close-up shadow edges.",
         "win64\\WorldOfTanks.exe (uses the existing shadow preset table)",
     ),
-    "optimize_engine": (
-        "Optimize engine CPU and I/O settings",
-        "Balances CPU thread scheduling, optimizes Gameface UI worker threads, and trims excessive log growth for smoother frame pacing.",
-        "Improves CPU smoothness & reduces micro-stutters.",
-        "res\\engine_config.xml (res\\engine_config.xml.bak backup created automatically)",
-    ),
     "max_latency": (
         "Low-latency present queue (MaxFrameLatency=1, with Direct3D proxy)",
         "Caps DXGI swap-chain frame queueing to 1 frame ahead for snappier mouse/turret responsiveness (requires Direct3D proxy enabled).",
@@ -1431,8 +1351,8 @@ OPTION_HELP: dict[str, tuple[str, str, str, str]] = {
         "win64\\d3d11.dll, win64\\eu_shadow_proxy.ini",
     ),
     "streaming_mode": (
-        "Texture streaming & 4K precache profile",
-        "Raises texture streaming budgets and disables slow precache bottlenecks so 4K tank skins load rapidly without blurry pop-in.",
+        "4K texture streaming profile",
+        "Raises texture streaming budgets and turns off texture precache so 4K tank skins load rapidly without blurry pop-in.",
         "Stock: baseline | Midrange: 8 GB VRAM | Enthusiast: needs 16 GB+ VRAM.",
         "res\\streaming_config.xml (.bak created) and precache flags in res\\engine_config.xml",
     ),
@@ -1444,7 +1364,7 @@ OPTION_HELP: dict[str, tuple[str, str, str, str]] = {
     ),
     "patch_disk": (
         "Patch WorldOfTanks.exe Directly on Disk",
-        "Writes binary shadow/godray/ASM edits directly into WorldOfTanks.exe instead of patching only in memory at startup.",
+        "Writes binary shadow edits directly into WorldOfTanks.exe instead of patching only in memory at startup.",
         "No FPS difference vs in-memory; creates WorldOfTanks.exe.bak first.",
         "win64\\WorldOfTanks.exe and win64\\WorldOfTanks.exe.bak",
     ),
@@ -1504,7 +1424,7 @@ OPTION_HELP: dict[str, tuple[str, str, str, str]] = {
     ),
     "recommended": (
         "Recommended Setup (Preview TankPort 2.0 Sweet Spot)",
-        "Pre-selects Universal with 3× D32 Atlas, 300 m/50 m shadows, Water, Terrain & Textures, Godrays, ASM Static Shadows, Engine CPU, Low Latency, Contact Shadows OFF, and auto-detected 4K Streaming.",
+        "Pre-selects Universal with 3× D32 Atlas, 300 m/50 m shadows, Water, Terrain & Textures, Low Latency, Contact Shadows OFF, and auto-detected 4K Streaming.",
         "Balanced TankPort 2.0 sweet spot; nothing is written to disk until you click Apply Profile.",
         "Preview only — click Apply Profile to write changes",
     ),
@@ -1662,11 +1582,7 @@ class ShadowPatcherApp:
         self.var_binary_patch = tk.BooleanVar(value=True)
         self.var_patch_disk = tk.BooleanVar(value=True)
         self.var_max_latency_1 = tk.BooleanVar(value=True)
-        self.var_optimize_engine = tk.BooleanVar(value=True)
         self.var_streaming_mode = tk.StringVar(value=STREAMING_LABELS["stock"])
-        self.var_frame_pacing = tk.BooleanVar(value=False)
-        self.var_godrays = tk.BooleanVar(value=True)
-        self.var_asm_shadows = tk.BooleanVar(value=True)
         self.var_use_visual_mod = tk.BooleanVar(value=True)
         self.var_use_wotmod = tk.BooleanVar(value=True)
         self.var_use_water_mod = tk.BooleanVar(value=True)
@@ -1841,7 +1757,7 @@ class ShadowPatcherApp:
         status_rows = (
             ("exe", "Game Executable", self.var_exe_status),
             ("proxy", "Direct3D Proxy", self.var_proxy_status),
-            ("engine", "Engine CPU & I/O", self.var_engine_status),
+            ("engine", "Engine config", self.var_engine_status),
             ("streaming", "4K Texture Streaming", self.var_streaming_status),
             ("mod", "Shadow Shaders", self.var_mod_status),
             ("water", "Shallow Water Effects", self.var_water_mod_status),
@@ -2040,20 +1956,6 @@ class ShadowPatcherApp:
                 "ss_shadows",
                 False,
             ),
-            (
-                "Volumetric godrays (150 m Ultra + High/Max unlock)",
-                "Extends volumetric sunbeam range to 150 m and unlocks godrays on High/Max presets.",
-                self.var_godrays,
-                "godrays",
-                False,
-            ),
-            (
-                "ASM static shadows upgrade (+ 32-bit D32 with atlas proxy)",
-                "Sharpens distant terrain & building static shadows (uses 32-bit depth when proxy is enabled).",
-                self.var_asm_shadows,
-                "asm_shadows",
-                False,
-            ),
         )
         row_cursor = 0
         for label, subtitle, variable, help_key, _ in visual_items:
@@ -2122,23 +2024,6 @@ class ShadowPatcherApp:
         self._bind_help(sub_uatlas, "universal_atlas")
 
         # Engine Tab
-        self.engine_control = ttk.Checkbutton(
-            engine,
-            text="Optimize engine CPU and I/O settings",
-            variable=self.var_optimize_engine,
-        )
-        self.engine_control.grid(row=0, column=0, sticky="w", pady=(2, 0))
-        sub_eng = ttk.Label(
-            engine,
-            text="Tunes CPU thread balancing, Gameface UI worker threads, and log limits to reduce stutters.",
-            foreground="#57606a",
-            font=("Segoe UI", 8),
-        )
-        sub_eng.grid(row=1, column=0, sticky="w", padx=(20, 0), pady=(0, 6))
-        self._wrap_targets.append((sub_eng, 80))
-        self._bind_help(self.engine_control, "optimize_engine")
-        self._bind_help(sub_eng, "optimize_engine")
-
         self.latency_control = ttk.Checkbutton(
             engine,
             text="Low-latency present queue (MaxFrameLatency=1, with Direct3D proxy)",
@@ -2158,7 +2043,7 @@ class ShadowPatcherApp:
 
         streaming_row = ttk.Frame(engine)
         streaming_row.grid(row=4, column=0, sticky="w", pady=(2, 0))
-        lbl_strm = ttk.Label(streaming_row, text="Texture streaming & 4K precache profile:", font=("Segoe UI", 9, "bold"))
+        lbl_strm = ttk.Label(streaming_row, text="4K texture streaming profile:", font=("Segoe UI", 9, "bold"))
         lbl_strm.grid(row=0, column=0, sticky="w", padx=(0, 8))
         self.streaming_combo = ttk.Combobox(
             streaming_row,
@@ -2168,7 +2053,6 @@ class ShadowPatcherApp:
             width=26,
         )
         self.streaming_combo.grid(row=0, column=1, sticky="w")
-        self.streaming_combo.bind("<<ComboboxSelected>>", self._update_frame_pacing_control)
         sub_strm = ttk.Label(
             engine,
             text="Sets the texture and geometry streaming budgets.",
@@ -2179,22 +2063,6 @@ class ShadowPatcherApp:
         self._wrap_targets.append((sub_strm, 80))
         for w in (lbl_strm, self.streaming_combo, sub_strm):
             self._bind_help(w, "streaming_mode")
-
-        self.frame_pacing_control = ttk.Checkbutton(
-            engine, text="Smooth combat streaming", variable=self.var_frame_pacing,
-        )
-        self.frame_pacing_control.grid(row=6, column=0, sticky="w", pady=(2, 0))
-        pacing_note = ttk.Label(
-            engine,
-            text=(
-                f"Uses {FRAME_PACING_PRECACHE} texture precache and streaming rate "
-                f"{FRAME_PACING_LOADRATE}. Battle loading may take longer."
-            ),
-            foreground="#57606a",
-            font=("Segoe UI", 8),
-        )
-        pacing_note.grid(row=7, column=0, sticky="w", padx=(20, 0), pady=(0, 4))
-        self._wrap_targets.append((pacing_note, 80))
 
         # Offline Replay Tab
         ttk.Label(
@@ -2410,12 +2278,11 @@ class ShadowPatcherApp:
 
         for widget in self.replay_controls:
             widget.state(["!disabled"] if profile == PROFILE_NAMES["replay"] else ["disabled"])
-        for widget in (*self.optional_controls, self.engine_control, self.latency_control, self.streaming_combo):
+        for widget in (*self.optional_controls, self.latency_control, self.streaming_combo):
             widget.state(["disabled"] if profile == PROFILE_NAMES["stock"] else ["!disabled"])
         for widget in (self.universal_shadow_control, self.universal_atlas_control):
             widget.state(["!disabled"] if profile == PROFILE_NAMES["universal"] else ["disabled"])
         self._update_shadow_quality_controls()
-        self._update_frame_pacing_control()
 
     def _update_shadow_quality_controls(self) -> None:
         universal = self._selected_profile_key() == "universal"
@@ -2423,12 +2290,6 @@ class ShadowPatcherApp:
         self.extended_shadow_detail_control.state(
             ["!disabled"] if universal and self.var_universal_shadow_patch.get() else ["disabled"]
         )
-
-    def _update_frame_pacing_control(self, _event=None) -> None:
-        available = (
-            self._selected_profile_key() != "stock" and self.var_streaming_mode.get() != STREAMING_LABELS["stock"]
-        )
-        self.frame_pacing_control.state(["!disabled"] if available else ["disabled"])
 
     def on_browse(self) -> None:
         current = self._current_client()
@@ -2453,10 +2314,7 @@ class ShadowPatcherApp:
         self.var_universal_shadow_patch.set(True)
         self.var_use_water_mod.set(True)
         self.var_use_visual_mod.set(True)
-        self.var_godrays.set(True)
-        self.var_asm_shadows.set(True)
         self.var_use_ss_shadows.set(False)
-        self.var_optimize_engine.set(True)
         self.var_max_latency_1.set(True)
         self.var_streaming_mode.set(STREAMING_LABELS["enthusiast" if has_4k else "stock"])
         self.var_binary_patch.set(True)
@@ -2487,11 +2345,7 @@ class ShadowPatcherApp:
         s.binary_patch = bool(self.var_binary_patch.get())
         s.patch_disk = bool(self.var_patch_disk.get())
         s.max_frame_latency = 1 if self.var_max_latency_1.get() else 0
-        s.optimize_engine_config = bool(self.var_optimize_engine.get())
         s.streaming_mode = STREAMING_FROM_LABEL.get(self.var_streaming_mode.get(), "stock")
-        s.frame_pacing = s.streaming_mode != "stock" and self.var_frame_pacing.get()
-        s.volumetric_godrays = bool(self.var_godrays.get())
-        s.asm_static_shadows = bool(self.var_asm_shadows.get())
         s.use_visual_mod = bool(self.var_use_visual_mod.get())
         s.use_wotmod = bool(self.var_use_wotmod.get())
         s.use_water_mod = bool(self.var_use_water_mod.get())
@@ -2579,9 +2433,9 @@ class ShadowPatcherApp:
             if exe_state in ("PATCHED", "CASTER_ONLY"):
                 parts.append("aligned caster bias")
             if st["godrays_patched"]:
-                parts.append("150 m godrays")
+                parts.append("godrays from an earlier version (apply to remove)")
             if st["asm_patched"]:
-                parts.append("ASM static shadows")
+                parts.append("static shadow map from an earlier version (apply to remove)")
             badge_lbl = "OPTIMIZED" if exe_state == "PATCHED" else "ACTIVE"
             self._set_badge("exe", badge_lbl, "green")
             self.var_exe_status.set("Active — " + ", ".join(parts))
@@ -2612,8 +2466,6 @@ class ShadowPatcherApp:
                 feats.append("low-latency queue")
             if ini.binary_patch:
                 feats.append("in-memory patches")
-            if ini.asm_static_shadows and ini.upgrade_asm_depth32:
-                feats.append("D32 static shadows")
             if st["dll_up_to_date"]:
                 self._set_badge("proxy", f"{ini.atlas_scale}× {'D32' if ini.upgrade_depth32 else 'D16'} ON", "green")
                 suffix = ""
@@ -2642,8 +2494,8 @@ class ShadowPatcherApp:
         eng_state = str(eng["state"])
         precache_note = f" | Texture precache {eng['precache_mode']}" if eng.get("precache_mode") else ""
         if eng_state == "OPTIMIZED":
-            self._set_badge("engine", "OPTIMIZED", "green")
-            self.var_engine_status.set(f"CPU thread balancing, Gameface UI threads & log trimming active{precache_note}")
+            self._set_badge("engine", "OUTDATED", "amber")
+            self.var_engine_status.set(f"CPU tuning from an earlier version (apply a profile to remove it){precache_note}")
         elif eng_state == "STREAMING_ONLY":
             self._set_badge("engine", "4K TUNED", "green")
             self.var_engine_status.set(f"Stock CPU settings and 4K streaming tuning{precache_note}")
@@ -2660,13 +2512,12 @@ class ShadowPatcherApp:
 
         # 4. Streaming Config
         strm_state = str(strm["state"])
-        pacing_note = " | Smooth combat streaming" if st["frame_pacing"] else ""
         if strm_state == "ENTHUSIAST":
             self._set_badge("streaming", "16 GB+ 4K", "green")
-            self.var_streaming_status.set(f"Enthusiast budget | Streaming rate {strm['loadrate']}{pacing_note}")
+            self.var_streaming_status.set(f"Enthusiast budget | Streaming rate {strm['loadrate']}")
         elif strm_state == "MIDRANGE":
             self._set_badge("streaming", "8 GB 4K", "green")
-            self.var_streaming_status.set(f"Midrange budget | Streaming rate {strm['loadrate']}{pacing_note}")
+            self.var_streaming_status.set(f"Midrange budget | Streaming rate {strm['loadrate']}")
         elif strm_state == "STOCK":
             if st.get("has_4k_mods"):
                 self._set_badge("streaming", "NOTICE", "amber")
@@ -2747,8 +2598,7 @@ class ShadowPatcherApp:
             )
             ini_line2 = (
                 f"        CasterScale={ini.caster_bias_scale}, FixedCancel={ini.caster_fixed_bias_cancel}, "
-                f"SlopeScale={ini.slope_bias_scale}, MaxFrameLatency={ini.max_frame_latency}, "
-                f"Godrays={int(ini.volumetric_godrays)}, ASM={int(ini.asm_static_shadows)}, AsmD32={int(ini.upgrade_asm_depth32)}"
+                f"SlopeScale={ini.slope_bias_scale}, MaxFrameLatency={ini.max_frame_latency}"
             )
             ini_block = f"INI:    {ini_line1}\n{ini_line2}"
         else:
@@ -2800,7 +2650,6 @@ class ShadowPatcherApp:
                 ini = ProxySettings()
             self.var_binary_patch.set(ini.binary_patch)
             self.var_max_latency_1.set(ini.max_frame_latency > 0)
-            self.var_optimize_engine.set(bool(eng.get("cpu_optimized", eng_state == "OPTIMIZED")))
             strm_mode = str(strm.get("mode", "stock"))
             if strm_mode in ("midrange", "enthusiast"):
                 self.var_streaming_mode.set(STREAMING_LABELS[strm_mode])
@@ -2808,20 +2657,6 @@ class ShadowPatcherApp:
                 self.var_streaming_mode.set(STREAMING_LABELS["enthusiast"])
             else:
                 self.var_streaming_mode.set(STREAMING_LABELS["stock"])
-            self.var_frame_pacing.set(bool(st["frame_pacing"]))
-            self._update_frame_pacing_control()
-            if replay_ini_active:
-                self.var_godrays.set(ini.volumetric_godrays)
-                self.var_asm_shadows.set(ini.asm_static_shadows)
-            elif exe_state != "STOCK":
-                self.var_godrays.set(bool(st["godrays_patched"]))
-                self.var_asm_shadows.set(bool(st["asm_patched"]))
-            elif st["mod_installed"]:
-                self.var_godrays.set(False)
-                self.var_asm_shadows.set(False)
-            else:
-                self.var_godrays.set(True)
-                self.var_asm_shadows.set(True)
             if exe_state in ("SHADOWS_ONLY", "PATCHED"):
                 self.var_universal_shadow_patch.set((st.get("dynamic_dist") or 70.0) > 70.0)
             elif st["mod_installed"] and exe_state in ("STOCK", "CASTER_ONLY", "VISUALS_ONLY"):
@@ -2861,12 +2696,8 @@ class ShadowPatcherApp:
                     ),
                     universal_atlas=self.var_universal_atlas.get(),
                     atlas_scale=int(self.var_universal_atlas_scale.get()),
-                    volumetric_godrays=self.var_godrays.get(),
-                    asm_static_shadows=self.var_asm_shadows.get(),
                     max_frame_latency=1 if self.var_max_latency_1.get() else 0,
-                    optimize_engine_config=self.var_optimize_engine.get(),
                     streaming_mode=streaming_mode,
-                    frame_pacing=streaming_mode != "stock" and self.var_frame_pacing.get(),
                 )
         except Exception as exc:
             self.var_log_line.set(f"Error: {exc}")
@@ -2926,28 +2757,8 @@ def parse_args() -> argparse.Namespace:
     depth.add_argument("--depth32", dest="depth32", action="store_true", default=None, help="Use D32 for the replay atlas")
     depth.add_argument("--depth16", dest="depth32", action="store_false", help="Keep stock D16 for the replay atlas")
     parser.add_argument("--no-wotmod", action="store_true", help="Omit the shadow package from the replay profile")
-    engine = parser.add_mutually_exclusive_group()
-    engine.add_argument("--engine-config", dest="engine_config", action="store_true", default=None,
-                        help="Enable CPU and I/O tuning with Universal or Replay Original")
-    engine.add_argument("--no-engine-config", dest="engine_config", action="store_false",
-                        help="Use stock engine tuning")
     parser.add_argument("--streaming-profile", choices=STREAMING_MODES, default=None,
-                        help="4K texture streaming and precache profile (default: auto-detect 4K mods)")
-    pacing = parser.add_mutually_exclusive_group()
-    pacing.add_argument("--frame-pacing", dest="frame_pacing", action="store_true", default=None,
-                        help="Use AUTO precache and streaming rate 60 with Midrange or Enthusiast")
-    pacing.add_argument("--no-frame-pacing", dest="frame_pacing", action="store_false",
-                        help="Use the selected streaming profile's original precache and rate")
-    godrays = parser.add_mutually_exclusive_group()
-    godrays.add_argument("--with-godrays", dest="godrays", action="store_true", default=None,
-                         help="Enable volumetric godrays (150m Ultra + High/Max unlock)")
-    godrays.add_argument("--no-godrays", dest="godrays", action="store_false",
-                         help="Use stock volumetric godrays")
-    asm = parser.add_mutually_exclusive_group()
-    asm.add_argument("--with-asm-shadows", dest="asm_shadows", action="store_true", default=None,
-                     help="Enable ASM static shadow upgrade (+ D32 with atlas proxy)")
-    asm.add_argument("--no-asm-shadows", dest="asm_shadows", action="store_false",
-                     help="Use stock ASM static shadows")
+                        help="4K texture streaming profile (default: auto-detect 4K mods)")
     latency = parser.add_mutually_exclusive_group()
     latency.add_argument("--low-latency", dest="low_latency", action="store_true", default=None,
                          help="Set MaxFrameLatency=1 when the Direct3D proxy is active")
@@ -2975,8 +2786,6 @@ def main() -> int:
                     settings = ProxySettings()
                 if args.enable and not settings.binary_patch:
                     settings.binary_patch = True
-                    settings.volumetric_godrays = True
-                    settings.asm_static_shadows = True
                     settings.max_frame_latency = settings.max_frame_latency or 1
                 settings.enabled = True
                 settings.use_wotmod = not args.no_wotmod
@@ -2989,23 +2798,7 @@ def main() -> int:
                 elif profile == "universal" and settings.universal_shadow_patch:
                     settings.extend_shadow_detail = inspect_exe_binary(client / EXE_REL_PATH).extended_shadow_detail
                 settings.universal_atlas = args.with_universal_atlas
-                settings.optimize_engine_config = args.engine_config
                 settings.streaming_mode = args.streaming_profile
-                settings.frame_pacing = bool(args.frame_pacing)
-                if profile != "stock" and (args.frame_pacing is None or args.streaming_profile is None):
-                    streaming = inspect_streaming_config(client)
-                    installed_pacing = frame_pacing_is_active(inspect_engine_config(client), streaming)
-                    if args.frame_pacing is None:
-                        settings.frame_pacing = installed_pacing and settings.streaming_mode != "stock"
-                    if (
-                        settings.streaming_mode is None and (installed_pacing or settings.frame_pacing)
-                        and streaming.get("mode") in ("midrange", "enthusiast")
-                    ):
-                        settings.streaming_mode = str(streaming["mode"])
-                if args.godrays is not None:
-                    settings.volumetric_godrays = args.godrays
-                if args.asm_shadows is not None:
-                    settings.asm_static_shadows = args.asm_shadows
                 if args.low_latency is not None:
                     settings.max_frame_latency = 1 if args.low_latency else 0
                 if args.atlas_scale is not None:
@@ -3034,7 +2827,6 @@ def main() -> int:
         print(f"Backup (.bak):     {st['bak_exists']}")
         print(f"Engine Config:     {eng['state']} ({eng['details']}, bak={eng['bak_exists']})")
         print(f"Streaming Config:  {strm['state']} ({strm['details']}, bak={strm['bak_exists']})")
-        print(f"Frame pacing:      {'Smooth combat streaming' if st['frame_pacing'] else 'Streaming profile defaults'}")
         print(f"Proxy d3d11.dll:   installed={st['dll_installed']}, "
               f"recognized={st['dll_recognized']}, up_to_date={st['dll_up_to_date']}")
         if st["ini_exists"]:
@@ -3043,8 +2835,7 @@ def main() -> int:
                   f"AtlasScale={ini.atlas_scale}, D32={int(ini.upgrade_depth32)}, "
                   f"DynDist={ini.dynamic_shadow_distance}, TreeDist={ini.tree_shadow_distance}, "
                   f"CasterScale={ini.caster_bias_scale}, FixedCancel={ini.caster_fixed_bias_cancel}, "
-                  f"MaxFrameLatency={ini.max_frame_latency}, Godrays={int(ini.volumetric_godrays)}, "
-                  f"ASM={int(ini.asm_static_shadows)}, UpgradeAsmDepth32={int(ini.upgrade_asm_depth32)}")
+                  f"MaxFrameLatency={ini.max_frame_latency}")
         else:
             print("Proxy INI:         Not installed")
         match = st["mod_up_to_date"] if st["shader_reference_available"] else "reference unavailable"

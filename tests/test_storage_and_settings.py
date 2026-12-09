@@ -645,7 +645,7 @@ class WebGuiStorageAndMaintenanceApiTests(unittest.TestCase):
     @contextlib.contextmanager
     def _running_server(self, cfg_path: str):
         srv, port = web_gui.start_server(0, cfg_path)
-        thread = threading.Thread(target=srv.serve_forever, daemon=True)
+        thread = threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True)
         thread.start()
         try:
             st, tok_data = self._req(port, "GET", "/api/session")

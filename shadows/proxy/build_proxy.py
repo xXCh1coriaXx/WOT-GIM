@@ -298,12 +298,11 @@ def run_warp_tests(out_dll: Path, out_test: Path, client: Path) -> None:
     test_bytes = out_test.read_bytes()
 
     scenarios = [
-        ("AtlasScale=2+D32", 1, 2, 2, 1, 1, -1.0, 0.20, 1, 2, 2, 1, 1, 1, True),
-        ("AtlasScale=3+D32", 1, 3, 2, 1, 1, -1.0, 0.20, 1, 3, 2, 1, 1, 1, False),
-        ("AtlasScale=4+D32", 1, 4, 2, 1, 1, -1.0, 0.20, 1, 4, 2, 1, 1, 1, False),
-        ("AtlasScale=2+NoD32", 1, 2, 2, 0, 1, 0.0, 0.0, 1, 2, 2, 0, 0, 1, False),
-        ("AtlasScale=2+D32+NoAsmD32", 1, 2, 2, 1, 0, -1.0, 0.20, 1, 2, 2, 1, 0, 1, False),
-        ("Enabled=0", 0, 3, 2, 1, 1, -1.0, 0.20, 1, 1, 1, 0, 0, 0, False),
+        ("AtlasScale=2+D32", 1, 2, 2, 1, -1.0, 0.20, 1, 2, 2, 1, 1, True),
+        ("AtlasScale=3+D32", 1, 3, 2, 1, -1.0, 0.20, 1, 3, 2, 1, 1, False),
+        ("AtlasScale=4+D32", 1, 4, 2, 1, -1.0, 0.20, 1, 4, 2, 1, 1, False),
+        ("AtlasScale=2+NoD32", 1, 2, 2, 0, 0.0, 0.0, 1, 2, 2, 0, 1, False),
+        ("Enabled=0", 0, 3, 2, 1, -1.0, 0.20, 1, 1, 1, 0, 0, False),
     ]
 
     for (
@@ -312,14 +311,12 @@ def run_warp_tests(out_dll: Path, out_test: Path, client: Path) -> None:
         atlas_scale,
         tree_scale,
         upgrade_d32,
-        upgrade_asm_d32,
         depth_bias_scale,
         slope_bias_scale,
         max_latency,
         expected_scale,
         expected_tree_scale,
         expect_d32,
-        expect_asm_d32,
         expect_max_latency,
         test_log_rotation,
     ) in scenarios:
@@ -335,7 +332,6 @@ def run_warp_tests(out_dll: Path, out_test: Path, client: Path) -> None:
                 f"AtlasScale={atlas_scale}\n"
                 f"TreeAtlasScale={tree_scale}\n"
                 f"UpgradeDepth32={upgrade_d32}\n"
-                f"UpgradeAsmDepth32={upgrade_asm_d32}\n"
                 f"DepthBiasScale={depth_bias_scale:.2f}\n"
                 f"SlopeBiasScale={slope_bias_scale:.2f}\n"
                 f"MaxFrameLatency={max_latency}\n"
@@ -352,7 +348,7 @@ def run_warp_tests(out_dll: Path, out_test: Path, client: Path) -> None:
             print(
                 f"--- Running WARP test scenario: {label} "
                 f"(expected_scale={expected_scale}, expected_tree_scale={expected_tree_scale}, "
-                f"expect_d32={expect_d32}, expect_asm_d32={expect_asm_d32}, "
+                f"expect_d32={expect_d32}, "
                 f"expect_max_latency={expect_max_latency}) ---"
             )
             run_cmd(
@@ -364,8 +360,6 @@ def run_warp_tests(out_dll: Path, out_test: Path, client: Path) -> None:
                     str(expected_tree_scale),
                     "--expect-d32",
                     str(expect_d32),
-                    "--expect-asm-d32",
-                    str(expect_asm_d32),
                     "--expect-max-latency",
                     str(expect_max_latency),
                     *(["--expect-latency-only", str(max_latency)] if not enabled and max_latency > 0 else []),
@@ -395,7 +389,7 @@ def run_warp_tests(out_dll: Path, out_test: Path, client: Path) -> None:
                     [
                         str(tmp / "test_proxy.exe"), "--expected-scale", str(expected_scale),
                         "--expected-tree-scale", str(expected_tree_scale), "--expect-d32", str(expect_d32),
-                        "--expect-asm-d32", str(expect_asm_d32), "--expect-max-latency", str(expect_max_latency),
+                        "--expect-max-latency", str(expect_max_latency),
                         "--stage7-dxbc", str(dxbc_path), "--expect-front-cull",
                     ],
                     env=env,
@@ -406,9 +400,9 @@ def run_warp_tests(out_dll: Path, out_test: Path, client: Path) -> None:
                 (tmp / "eu_shadow_proxy.ini").write_text(ini_text, encoding="ascii")
             if not enabled:
                 (tmp / "eu_shadow_proxy.ini").write_text(
-                    ini_text.replace("Enabled=0", "Enabled=1") + "PCoresOnly=1\n", encoding="ascii",
+                    ini_text.replace("Enabled=0", "Enabled=1"), encoding="ascii",
                 )
-                passthrough = ["--expected-scale", "1", "--expect-max-latency", "0", "--expect-affinity-unchanged"]
+                passthrough = ["--expected-scale", "1", "--expect-max-latency", "0"]
                 run_cmd([str(tmp / "test_proxy.exe"), "-safe", *passthrough], env=env, cwd=tmp)
                 if "Safe Mode (-safe)" not in log_path.read_text(encoding="ascii"):
                     raise RuntimeError("Proxy did not report Safe Mode passthrough")
@@ -428,7 +422,7 @@ def run_warp_tests(out_dll: Path, out_test: Path, client: Path) -> None:
                 print(f"[PASS] Trace capture: {len(dumps)} texture dumps, "
                       f"{captures[0].read_text(encoding='ascii').count(chr(10)) - 1} draws")
                 (tmp / "eu_shadow_proxy.ini").write_text(
-                    ini_text.replace("Enabled=0", "Enabled=1") + "PCoresOnly=1\n", encoding="ascii",
+                    ini_text.replace("Enabled=0", "Enabled=1"), encoding="ascii",
                 )
 
                 unsupported = tmp / "WorldOfTanks.exe"

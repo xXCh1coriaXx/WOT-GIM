@@ -56,7 +56,7 @@ _CATALOG_CACHE: Dict[Tuple[str, str], List[Dict[str, Any]]] = {}
 DEFAULT_AM_MODEL = "4x-PBRify_UpscalerSPANV4"
 DEFAULT_ANM_MODEL = "4x-Normal-RG0-DXT5nm"
 DEFAULT_MASK_MODEL = "4xLSDIRCompactC3"
-TANK_MAX_DIM = 4096
+TANK_MAX_EDGE = 8192
 DEFAULT_SCALES: Dict[str, int] = {
     "tank_am_scale": 4,
     "tank_anm_scale": 2,
@@ -235,7 +235,10 @@ def compute_tank_target(vw: int, vh: int, scale: int) -> Optional[Tuple[int, int
         return None
     if scale not in (2, 4):
         raise ValueError(f"Unsupported tank scale: {scale!r}")
-    return (min(vw * scale, TANK_MAX_DIM), min(vh * scale, TANK_MAX_DIM))
+    # One factor for both axes: clamping each axis separately stretches non-square sources.
+    while scale > 1 and max(vw, vh) * scale > TANK_MAX_EDGE:
+        scale //= 2
+    return vw * scale, vh * scale
 
 
 def _mounted_hd_vehicle_pkgs(game_dir: str) -> List[str]:
@@ -264,43 +267,42 @@ def scan_vehicle_catalog(game_dir: str, force: bool = False) -> List[Dict[str, A
         pkg_tier = int(level_match.group(1)) if level_match else 0
 
         try:
-            with zipfile.ZipFile(pkg_path, "r") as zf:
-                for entry in zf.namelist():
-                    if not entry.startswith("vehicles/"):
-                        continue
-                    if not (entry.endswith("_AM_hd.dds") or entry.endswith("_ANM_hd.dds")):
-                        continue
-                    parts = entry.split("/")
-                    if len(parts) < 4:
-                        continue
-                    nation, vehicle_dir = parts[1], parts[2]
-                    if not _VEHICLE_DIR_RE.match(vehicle_dir):
-                        continue
-                    rel_low = "/".join(parts[3:]).lower()
-                    if is_excluded_tank_texture(rel_low):
-                        continue
+            for entry in wot_common.get_zip_toc(pkg_path).namelist:
+                if not entry.startswith("vehicles/"):
+                    continue
+                if not (entry.endswith("_AM_hd.dds") or entry.endswith("_ANM_hd.dds")):
+                    continue
+                parts = entry.split("/")
+                if len(parts) < 4:
+                    continue
+                nation, vehicle_dir = parts[1], parts[2]
+                if not _VEHICLE_DIR_RE.match(vehicle_dir):
+                    continue
+                rel_low = "/".join(parts[3:]).lower()
+                if is_excluded_tank_texture(rel_low):
+                    continue
 
-                    vkey = (nation, vehicle_dir)
-                    rec = catalog.get(vkey)
-                    if rec is None:
-                        rec = {
-                            "nation": nation,
-                            "vehicle_dir": vehicle_dir,
-                            "display_name": _clean_display_name(vehicle_dir),
-                            "tier": pkg_tier,
-                            "skin_dirs": set(),
-                            "has_3d_styles": False,
-                            "hd_texture_count": 0,
-                        }
-                        catalog[vkey] = rec
-                    elif pkg_tier > 0 and (rec["tier"] == 0 or pkg_tier < rec["tier"]):
-                        rec["tier"] = pkg_tier
+                vkey = (nation, vehicle_dir)
+                rec = catalog.get(vkey)
+                if rec is None:
+                    rec = {
+                        "nation": nation,
+                        "vehicle_dir": vehicle_dir,
+                        "display_name": _clean_display_name(vehicle_dir),
+                        "tier": pkg_tier,
+                        "skin_dirs": set(),
+                        "has_3d_styles": False,
+                        "hd_texture_count": 0,
+                    }
+                    catalog[vkey] = rec
+                elif pkg_tier > 0 and (rec["tier"] == 0 or pkg_tier < rec["tier"]):
+                    rec["tier"] = pkg_tier
 
-                    if len(parts) >= 5 and parts[3] in ("_skin", "_skins"):
-                        rec["skin_dirs"].add(parts[4])
-                        rec["has_3d_styles"] = True
+                if len(parts) >= 5 and parts[3] in ("_skin", "_skins"):
+                    rec["skin_dirs"].add(parts[4])
+                    rec["has_3d_styles"] = True
 
-                    rec["hd_texture_count"] += 1
+                rec["hd_texture_count"] += 1
         except (zipfile.BadZipFile, OSError):
             continue
 
@@ -651,20 +653,19 @@ def _vehicle_icon_index(packages: tuple[tuple[str, int, int], ...]) -> dict[str,
     contours = {}
     for pkg, _, _ in packages:
         try:
-            with zipfile.ZipFile(pkg) as zf:
-                for entry in zf.namelist():
-                    if not entry.startswith(prefix) or not entry.endswith(".png"):
-                        continue
-                    name = entry[len(prefix):]
-                    vehicle = Path(name).stem.partition("-")[2].casefold()
-                    if not vehicle:
-                        continue
-                    if "/" not in name:
-                        images.setdefault(vehicle, (pkg, entry))
-                    elif name.startswith("small/") and name.count("/") == 1:
-                        small.setdefault(vehicle, (pkg, entry))
-                    elif name.startswith("contour/") and name.count("/") == 1:
-                        contours.setdefault(vehicle, (pkg, entry))
+            for entry in wot_common.get_zip_toc(pkg).namelist:
+                if not entry.startswith(prefix) or not entry.endswith(".png"):
+                    continue
+                name = entry[len(prefix):]
+                vehicle = Path(name).stem.partition("-")[2].casefold()
+                if not vehicle:
+                    continue
+                if "/" not in name:
+                    images.setdefault(vehicle, (pkg, entry))
+                elif name.startswith("small/") and name.count("/") == 1:
+                    small.setdefault(vehicle, (pkg, entry))
+                elif name.startswith("contour/") and name.count("/") == 1:
+                    contours.setdefault(vehicle, (pkg, entry))
         except (OSError, zipfile.BadZipFile):
             continue
     return {**contours, **small, **images}

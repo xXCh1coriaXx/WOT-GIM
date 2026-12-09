@@ -278,6 +278,16 @@ code {
   border-color: #f5be5e;
 }
 
+.btn-discard {
+  border-color: var(--border);
+  color: var(--text-muted);
+}
+
+.btn-discard:hover:not(:disabled) {
+  border-color: var(--border-strong);
+  color: var(--text-main);
+}
+
 .tex-card-skipped {
   opacity: 0.65;
 }
@@ -1429,6 +1439,84 @@ code {
   background: rgba(0, 0, 0, 0.76);
 }
 
+.config-conflict-dialog {
+  color: var(--text-main);
+  width: min(720px, calc(100% - 32px));
+  padding: 0;
+}
+
+.config-conflict-dialog:not([open]) {
+  display: none;
+}
+
+.config-conflict-dialog::backdrop {
+  background: rgba(0, 0, 0, 0.76);
+}
+
+.conflict-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.conflict-table-wrap {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  overflow-x: auto;
+  background: var(--bg-base);
+}
+
+.conflict-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.conflict-table th,
+.conflict-table td {
+  padding: 9px 12px;
+  text-align: left;
+  border-bottom: 1px solid var(--border);
+  vertical-align: top;
+}
+
+.conflict-table th {
+  background: var(--bg-elevated);
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.conflict-table tr:last-child td {
+  border-bottom: none;
+}
+
+.conflict-val-yours {
+  color: var(--amber);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  word-break: break-word;
+}
+
+.conflict-val-disk {
+  color: var(--blue);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  word-break: break-word;
+}
+
+.modal-footer {
+  padding: 12px 18px;
+  border-top: 1px solid var(--border);
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 8px;
+  background: var(--bg-surface);
+}
+
 .comparison-body {
   display: flex;
   flex-direction: column;
@@ -1870,4 +1958,225 @@ code {
   border-radius: var(--radius-sm);
   font-size: 13px;
   color: var(--text-muted);
+}
+
+/* Replay Lab */
+.replay-hotkeys {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.replay-hotkeys kbd {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-main);
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid var(--border-strong);
+  border-radius: 3px;
+  padding: 1px 4px;
+}
+
+.replay-client-row {
+  justify-content: flex-start;
+}
+
+.replay-client-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.replay-client-select {
+  flex: 1 1 300px;
+  min-width: 200px;
+  max-width: 680px;
+}
+
+.replay-inspector-card {
+  margin-bottom: 16px;
+}
+
+.replay-pose-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px 12px;
+}
+
+@media (max-width: 900px) {
+  .replay-pose-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.replay-time-helper {
+  font-family: var(--font-mono);
+  color: var(--accent-hover);
+  margin-left: 6px;
+}
+
+.replay-angles-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 12px;
+  background: var(--bg-base);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+
+.replay-angles-readout {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.replay-angles-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.replay-hud-toggle-wrap {
+  justify-content: flex-end;
+  padding-bottom: 6px;
+}
+
+.replay-launch-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  background: var(--bg-base);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+
+.replay-launch-label {
+  flex: 1 1 220px;
+  min-width: 180px;
+  padding: 6px 10px;
+}
+
+.replay-captures-section {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.replay-ab-bar {
+  flex-direction: row;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  padding: 12px 16px;
+}
+
+.replay-capture-card {
+  gap: 10px;
+}
+
+.replay-capture-card.is-ab-a {
+  border-color: var(--accent);
+}
+
+.replay-capture-card.is-ab-b {
+  border-color: var(--blue);
+}
+
+.replay-capture-preview {
+  display: block;
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  border: 1px solid var(--border);
+  background: var(--bg-base);
+}
+
+.replay-capture-preview img {
+  display: block;
+  width: 100%;
+  height: 150px;
+  object-fit: cover;
+}
+
+.replay-capture-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: auto;
+}
+
+.replay-capture-actions .btn-danger-ghost {
+  margin-left: auto;
+}
+
+/* Reload overlay: shown from the reload click until the new page has its data */
+.reload-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 70; /* below toasts, so a failed reload can still report why */
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  background: var(--bg-base);
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 0.2s ease, visibility 0.2s;
+}
+
+.reloading .reload-overlay {
+  opacity: 1;
+  visibility: visible;
+}
+
+.reload-mark {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 88px;
+  height: 88px;
+  margin-bottom: 18px;
+}
+
+.reload-mark::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border: 3px solid var(--border);
+  border-top-color: var(--accent);
+  border-right-color: var(--accent);
+  border-radius: 50%;
+}
+
+.reloading .reload-mark::before {
+  animation: reload-spin 1.2s linear var(--reload-phase, 0ms) infinite;
+}
+
+.reload-title {
+  margin: 0;
+  font-family: var(--font-heading);
+  font-size: 20px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.reload-detail {
+  margin: 4px 0 0;
+  font-size: 13px;
+  color: var(--text-muted);
+}
+
+@keyframes reload-spin {
+  to { transform: rotate(360deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  /* The ring still turns: it is small and the only sign that the app is working. */
+  .reload-overlay { transition: none; }
 }

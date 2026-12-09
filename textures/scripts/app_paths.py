@@ -32,7 +32,7 @@ DEFAULT_UI_PREFS: Dict[str, Any] = {
     "remember_window": True,
     "startup_tab": "tanks",
 }
-_VALID_STARTUP_TABS = ("tanks", "vehicles", "shadows")
+_VALID_STARTUP_TABS = ("tanks", "vehicles", "shadows", "replays")
 
 
 def _read_install_marker() -> dict:

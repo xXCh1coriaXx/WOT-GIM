@@ -23,8 +23,7 @@ def exe(**kw):
 
 
 def ini(**kw):
-    base = dict(enabled=False, atlas_scale=3, max_frame_latency=1, p_cores_only=False,
-                volumetric_godrays=False, asm_static_shadows=False)
+    base = dict(enabled=False, atlas_scale=3, max_frame_latency=1)
     base.update(kw)
     return SimpleNamespace(**base)
 
@@ -64,38 +63,30 @@ class NativeFixture(unittest.TestCase):
         ):
             return vu._native_shadow_facts(str(self.game), shadows, client_version=vu.SHADOW_CLIENT_VERSION)
 
-    def features(self, shadows, vram="enthusiast", synced=True, **inspect_kw):
+    def features(self, shadows, synced=True, **inspect_kw):
         native, facts = self.inspect(shadows, **inspect_kw)
-        return vu._shadow_feature_states(shadows, vram, synced, native, facts), native
+        return vu._shadow_feature_states(shadows, synced, native, facts), native
 
 
 class VfsFeatureTests(NativeFixture):
     def test_each_vfs_state(self):
-        on, _ = self.features(cfg(cpu_io_tuning=True), synced=True)
-        self.assertEqual(on["cpu_io_tuning"]["state"], "applied")
+        on, _ = self.features(cfg(terrain_visuals=True), synced=True)
+        self.assertEqual(on["terrain_visuals"]["state"], "applied")
         self.assertEqual(on["dynamic_shadows"]["state"], "applied")
-        pending, _ = self.features(cfg(cpu_io_tuning=True), synced=False)
-        self.assertEqual(pending["cpu_io_tuning"]["state"], "pending")
-        self.assertEqual(pending["cpu_io_tuning"]["detail"], "Save & Apply to deploy")
+        pending, _ = self.features(cfg(terrain_visuals=True), synced=False)
+        self.assertEqual(pending["terrain_visuals"]["state"], "pending")
+        self.assertEqual(pending["terrain_visuals"]["detail"], "Save & Apply to deploy")
         off, _ = self.features(cfg(water_effects=False), synced=True)
         self.assertEqual(off["water_effects"]["state"], "off")
         removal, _ = self.features(cfg(water_effects=False), synced=False)
         self.assertEqual(removal["water_effects"]["state"], "pending")
         self.assertEqual(removal["water_effects"]["detail"], "Removal pending until the next apply")
 
-    def test_frame_pacing_inactive_with_stock_vram_profile(self):
-        stock, _ = self.features(cfg(frame_pacing=True), vram="stock")
-        self.assertEqual(stock["frame_pacing"]["state"], "inactive")
-        self.assertEqual(stock["frame_pacing"]["detail"], "Needs a VRAM streaming profile")
-        active, _ = self.features(cfg(frame_pacing=True), vram="enthusiast")
-        self.assertEqual(active["frame_pacing"]["state"], "applied")
-
     def test_key_set_and_order(self):
         feats, _ = self.features(cfg())
         self.assertEqual(list(feats), [
-            "dynamic_shadows", "water_effects", "terrain_visuals", "cpu_io_tuning", "frame_pacing",
-            "exe_shadow_patch", "extend_shadow_detail", "volumetric_godrays", "asm_static_shadows",
-            "universal_atlas", "p_cores_only", "max_frame_latency"])
+            "dynamic_shadows", "water_effects", "terrain_visuals",
+            "exe_shadow_patch", "extend_shadow_detail", "universal_atlas", "max_frame_latency"])
 
 
 class NativeFeatureTests(NativeFixture):
@@ -116,18 +107,16 @@ class NativeFeatureTests(NativeFixture):
         self.assertEqual(native["blocked_reason"], "Extended detailed shadows require Extended Shadow Distances")
         self.assertEqual(feats["extend_shadow_detail"]["state"], "blocked")
         self.assertEqual(feats["extend_shadow_detail"]["detail"], native["blocked_reason"])
-        self.assertEqual(feats["volumetric_godrays"]["state"], "off")
+        self.assertEqual(feats["universal_atlas"]["state"], "off")
 
-    def test_godrays_need_ini_flag_when_proxy_installed(self):
-        patched = exe(state="VISUALS_ONLY", godrays_patched=True)
-        exe_only, _ = self.features(cfg(volumetric_godrays=True), exe_info=patched)
-        self.assertEqual(exe_only["volumetric_godrays"]["state"], "applied")
-        stale_ini, _ = self.features(cfg(volumetric_godrays=True), exe_info=patched,
-                                     ini_cfg=ini(volumetric_godrays=False), proxy=(True, True))
-        self.assertEqual(stale_ini["volumetric_godrays"]["state"], "pending")
-        good_ini, _ = self.features(cfg(volumetric_godrays=True), exe_info=patched,
-                                    ini_cfg=ini(volumetric_godrays=True), proxy=(True, True))
-        self.assertEqual(good_ini["volumetric_godrays"]["state"], "applied")
+    def test_exe_still_holding_removed_patches_needs_apply(self):
+        for leftover in ({"godrays_patched": True}, {"asm_patched": True}):
+            with self.subTest(leftover):
+                only, _ = self.inspect(cfg(), exe_info=exe(state="VISUALS_ONLY", **leftover))
+                self.assertTrue(only["needs_apply"])
+                mixed, _ = self.inspect(cfg(exe_shadow_patch=True), exe_info=exe(
+                    state="PATCHED", dynamic_dist=300.0, tree_dist=50.0, **leftover))
+                self.assertTrue(mixed["needs_apply"])
 
     def test_universal_atlas_requires_proxy_ini_scale_and_caster(self):
         caster = exe(state="CASTER_ONLY", caster_bias_scale=0.2, caster_fixed_cancel=0.0001)
@@ -143,9 +132,9 @@ class NativeFeatureTests(NativeFixture):
         self.assertEqual(removal["universal_atlas"]["state"], "pending")
 
     def test_shadow_profile_stock_is_off_unless_effect_remains(self):
-        clean, native = self.features(cfg(profile="stock", exe_shadow_patch=True, p_cores_only=True, universal_atlas=True))
+        clean, native = self.features(cfg(profile="stock", exe_shadow_patch=True, universal_atlas=True))
         self.assertFalse(native["any_enabled"])
-        for key in ("exe_shadow_patch", "universal_atlas", "p_cores_only", "extend_shadow_detail"):
+        for key in ("exe_shadow_patch", "universal_atlas", "extend_shadow_detail"):
             self.assertEqual(clean[key]["state"], "off", key)
         self.assertEqual(clean["max_frame_latency"]["state"], "inactive")
         patched = exe(state="SHADOWS_ONLY", dynamic_dist=300.0)
@@ -161,38 +150,19 @@ class NativeFeatureTests(NativeFixture):
         ):
             native, facts = vu._native_shadow_facts(
                 str(self.game), cfg(exe_shadow_patch=True), client_version=vu.SHADOW_CLIENT_VERSION)
-        feats = vu._shadow_feature_states(cfg(exe_shadow_patch=True), "enthusiast", True, native, facts)
+        feats = vu._shadow_feature_states(cfg(exe_shadow_patch=True), True, native, facts)
         self.assertEqual(feats["exe_shadow_patch"], {"state": "pending", "detail": "Could not inspect client"})
 
 
-class PCoresAndLatencyTests(NativeFixture):
-    def test_p_cores_only_states(self):
-        shadows = cfg(p_cores_only=True)
-        ok, _ = self.features(shadows, ini_cfg=ini(p_cores_only=True), proxy=(True, True))
-        self.assertEqual(ok["p_cores_only"]["state"], "applied")
-        missing, _ = self.features(shadows)
-        self.assertEqual(missing["p_cores_only"]["state"], "pending")
-        removal, _ = self.features(cfg(), ini_cfg=ini(p_cores_only=True), proxy=(True, True))
-        self.assertEqual(removal["p_cores_only"]["state"], "pending")
-
-    def test_old_config_with_cpu_io_tuning_migrates_to_p_cores_only(self):
-        shadows = core.normalize_shadows({"cpu_io_tuning": True})
-        self.assertTrue(shadows["p_cores_only"])
-        native, _ = self.inspect(shadows)
-        self.assertTrue(native["any_enabled"])
-        self.assertFalse(native["proxy_matches"])  # no proxy installed yet -> needs apply
-        self.assertTrue(native["needs_apply"])
-        explicit = core.normalize_shadows({"cpu_io_tuning": True, "p_cores_only": False})
-        self.assertFalse(explicit["p_cores_only"])
-
+class LatencyTests(NativeFixture):
     def test_max_frame_latency_states(self):
         inactive, _ = self.features(cfg(max_frame_latency=2))
         self.assertEqual(inactive["max_frame_latency"]["state"], "inactive")
         self.assertIn("D3D11 proxy", inactive["max_frame_latency"]["detail"])
-        shadows = cfg(p_cores_only=True, max_frame_latency=2)
-        applied, _ = self.features(shadows, ini_cfg=ini(p_cores_only=True, max_frame_latency=2), proxy=(True, True))
+        shadows = cfg(universal_atlas=True, max_frame_latency=2)
+        applied, _ = self.features(shadows, ini_cfg=ini(enabled=True, max_frame_latency=2), proxy=(True, True))
         self.assertEqual(applied["max_frame_latency"]["state"], "applied")
-        pending, _ = self.features(shadows, ini_cfg=ini(p_cores_only=True, max_frame_latency=1), proxy=(True, True))
+        pending, _ = self.features(shadows, ini_cfg=ini(enabled=True, max_frame_latency=1), proxy=(True, True))
         self.assertEqual(pending["max_frame_latency"]["state"], "pending")
 
 
@@ -236,7 +206,7 @@ class FakeNode:
         return None
 
 
-class CoreFramePacingVerificationTests(unittest.TestCase):
+class CoreStreamingVerificationTests(unittest.TestCase):
     def check(self, config, engine_mode, loadrate):
         vram = VRAM_PROFILES["enthusiast"]
         nodes = {
@@ -260,23 +230,15 @@ class CoreFramePacingVerificationTests(unittest.TestCase):
 
     PAST = "Missing content or vehicles directory"  # first failure after the streaming checks
 
-    def test_pacing_expects_auto_precache_and_loadrate_60(self):
-        config = self.base(frame_pacing=True)
-        self.assertEqual(self.check(config, "AUTO", 60), (False, f"{self.PAST} in texture_detail_levels.xml"))
-        ok, detail = self.check(config, "OFF", 60)
-        self.assertFalse(ok)
-        self.assertIn("StreamedTexturePrecache/Mode='OFF', expected 'AUTO'", detail)
-        self.assertEqual(self.check(config, "AUTO", VRAM_PROFILES["enthusiast"]["loadrate"] + 1)[1],
-                         "streaming loadrate != 60")
-
-    def test_no_pacing_expects_off_precache_and_vram_loadrate(self):
+    def test_expects_off_precache_and_vram_loadrate(self):
         lr = VRAM_PROFILES["enthusiast"]["loadrate"]
-        config = self.base(frame_pacing=False)
+        config = self.base()
         self.assertEqual(self.check(config, "OFF", lr)[1], f"{self.PAST} in texture_detail_levels.xml")
         self.assertIn("expected 'OFF'", self.check(config, "AUTO", lr)[1])
+        self.assertEqual(self.check(config, "OFF", lr + 1)[1], f"streaming loadrate != {lr}")
 
-    def test_pacing_with_stock_vram_profile_is_inert(self):
-        config = self.base(frame_pacing=True)
+    def test_stock_vram_profile_skips_streaming_checks(self):
+        config = self.base()
         config["profile"] = "stock"
         ok, detail = self.check(config, "OFF", 0)
         self.assertEqual(detail, f"{self.PAST} in texture_detail_levels.xml")

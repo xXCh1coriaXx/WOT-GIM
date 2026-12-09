@@ -340,7 +340,16 @@ class TestWotDiscovery(unittest.TestCase):
         self.assertEqual(wot_discovery.compute_tank_target(512, 512, 2), (1024, 1024))
         self.assertEqual(wot_discovery.compute_tank_target(512, 512, 4), (2048, 2048))
         self.assertEqual(wot_discovery.compute_tank_target(1024, 1024, 4), (4096, 4096))
-        self.assertEqual(wot_discovery.compute_tank_target(2048, 2048, 4), (4096, 4096))
+        self.assertEqual(wot_discovery.compute_tank_target(2048, 2048, 4), (8192, 8192))
+        self.assertEqual(wot_discovery.compute_tank_target(2048, 1024, 2), (4096, 2048))
+        self.assertEqual(wot_discovery.compute_tank_target(2048, 1024, 4), (8192, 4096))
+        self.assertEqual(wot_discovery.compute_tank_target(1024, 2048, 4), (4096, 8192))
+        self.assertEqual(wot_discovery.compute_tank_target(4096, 2048, 4), (8192, 4096))
+        self.assertEqual(wot_discovery.compute_tank_target(4096, 1024, 4), (8192, 2048))
+        self.assertEqual(wot_discovery.compute_tank_target(4096, 4096, 4), (8192, 8192))
+        self.assertEqual(wot_discovery.compute_tank_target(2048, 2048, 2), (4096, 4096))
+        self.assertEqual(wot_discovery.compute_tank_target(8192, 8192, 4), (8192, 8192))
+        self.assertEqual(wot_discovery.compute_tank_target(1024, 512, 4), (4096, 2048))
         with self.assertRaises(ValueError):
             wot_discovery.compute_tank_target(1024, 1024, 3)
 
@@ -390,9 +399,9 @@ class TestWotDiscovery(unittest.TestCase):
                     "_skins/Test_3DSt/leafs_AM",
                 ],
             )
-            # Default am_scale=4, anm_scale=2: 1024 ANM -> 2048, 512 AM -> 2048, 2048 AM -> 4096
+            # Default am_scale=4, anm_scale=2: 1024 ANM -> 2048, 512 AM -> 2048, 2048 AM -> 8192
             by_base = {t[0]: t for t in tex_default}
-            self.assertEqual(by_base["Cruiser_Mk_IV_hull_01_AM"][4:6], (4096, 4096))
+            self.assertEqual(by_base["Cruiser_Mk_IV_hull_01_AM"][4:6], (8192, 8192))
             self.assertEqual(by_base["Cruiser_Mk_IV_turret_01_ANM"][4:6], (2048, 2048))
             self.assertEqual(by_base["_skins/Test_3DSt/leafs_AM"][4:6], (2048, 2048))
 

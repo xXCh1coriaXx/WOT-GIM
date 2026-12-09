@@ -35,14 +35,19 @@ TRACKSLIP = patch_water_effects.TRACKSLIP_WOTMOD_MEMBER
 
 
 class NormalizeShadowsTests(unittest.TestCase):
-    def test_old_config_migrates_cpu_io_tuning(self):
-        self.assertTrue(core.normalize_shadows({"cpu_io_tuning": True})["p_cores_only"])
-        self.assertFalse(core.normalize_shadows({"cpu_io_tuning": False})["p_cores_only"])
-        self.assertFalse(core.normalize_shadows({})["p_cores_only"])
+    def test_removed_settings_are_dropped(self):
+        old = {"profile": "universal", "cpu_io_tuning": True, "frame_pacing": True, "p_cores_only": True,
+               "volumetric_godrays": True, "asm_static_shadows": True, "atlas_scale": 4, "exe_shadow_patch": True}
+        shadows = core.normalize_shadows(old)
+        self.assertEqual(set(shadows), set(core.DEFAULT_SHADOWS_CONFIG))
+        self.assertEqual(shadows["atlas_scale"], 4)
+        self.assertTrue(shadows["exe_shadow_patch"])
 
-    def test_explicit_p_cores_only_wins(self):
-        self.assertFalse(core.normalize_shadows({"cpu_io_tuning": True, "p_cores_only": False})["p_cores_only"])
-        self.assertTrue(core.normalize_shadows({"cpu_io_tuning": False, "p_cores_only": True})["p_cores_only"])
+    def test_old_stock_profile_keeps_native_features_off(self):
+        shadows = core.normalize_shadows(
+            {"profile": "stock", "water_effects": True, **{k: True for k in core.NATIVE_FEATURE_KEYS}})
+        self.assertFalse(any(shadows[k] for k in core.NATIVE_FEATURE_KEYS))
+        self.assertTrue(shadows["water_effects"])
 
     def test_non_dict_gives_defaults_and_does_not_mutate_defaults(self):
         for raw in (None, [], "x", 5):
@@ -53,18 +58,13 @@ class NormalizeShadowsTests(unittest.TestCase):
 
 
 class AnyNativeEnabledTests(unittest.TestCase):
-    def test_stock_profile_is_never_native(self):
-        shadows = {"profile": "stock", **{k: True for k in core.NATIVE_FEATURE_KEYS}}
-        self.assertFalse(core._any_native_enabled(shadows))
+    def test_each_native_feature_enables_native(self):
+        for key in core.NATIVE_FEATURE_KEYS:
+            self.assertTrue(core._any_native_enabled({key: True}), key)
 
-    def test_p_cores_only_alone_enables_native(self):
-        self.assertTrue(core._any_native_enabled({"profile": "universal", "p_cores_only": True}))
-
-    def test_cpu_io_tuning_alone_does_not(self):
-        self.assertFalse(core._any_native_enabled({"profile": "universal", "cpu_io_tuning": True, "p_cores_only": False}))
-
-    def test_old_config_with_cpu_io_tuning_migrates_to_native(self):
-        self.assertTrue(core._any_native_enabled({"profile": "universal", "cpu_io_tuning": True}))
+    def test_removed_features_do_not(self):
+        self.assertFalse(core._any_native_enabled(
+            {"cpu_io_tuning": True, "p_cores_only": True, "volumetric_godrays": True, "asm_static_shadows": True}))
 
 
 class CoreBuildToggleTests(unittest.TestCase):
@@ -135,18 +135,15 @@ class CoreBuildToggleTests(unittest.TestCase):
                          if "res/streaming_config.xml" in names else None)
         return names, engine, streaming
 
-    def test_frame_pacing_on_with_vram_profile(self):
-        _, engine, streaming = self._build(frame_pacing=True)
-        self.assertEqual(engine.find_value("renderer/StreamedTexturePrecache/Mode"), "AUTO")
-        self.assertEqual(streaming.find_value("loadrate"), 60)
-
-    def test_frame_pacing_off(self):
-        _, engine, streaming = self._build(frame_pacing=False)
+    def test_streaming_uses_vram_profile_with_precache_off(self):
+        _, engine, streaming = self._build(frame_pacing=True, cpu_io_tuning=True)  # removed settings are ignored
         self.assertEqual(engine.find_value("renderer/StreamedTexturePrecache/Mode"), "OFF")
+        self.assertIsNone(engine.find_value("animation/streamCacheSizeKB"))
+        self.assertIsNone(engine.find_value("soundMgr/WWISE_adv_profile/memoryManager_64bit/IOPoolSize"))
         self.assertEqual(streaming.find_value("loadrate"), core.VRAM_PROFILES["enthusiast"]["loadrate"])
 
-    def test_frame_pacing_with_stock_vram_profile_is_inactive(self):
-        names, engine, _ = self._build(profile="stock", frame_pacing=True)
+    def test_stock_vram_profile_leaves_streaming_config_alone(self):
+        names, engine, _ = self._build(profile="stock")
         self.assertEqual(engine.find_value("renderer/StreamedTexturePrecache/Mode"), "OFF")
         self.assertNotIn("res/streaming_config.xml", names)
 
@@ -174,16 +171,6 @@ class CoreBuildToggleTests(unittest.TestCase):
         self.assertIn(TERRAIN, names)
         self.assertNotIn(TRACKSLIP, names)
 
-    def test_cpu_io_tuning_controls_engine_io_pools(self):
-        paths = ("animation/streamCacheSizeKB",
-                 "soundMgr/WWISE_adv_profile/memoryManager_64bit/IOPoolSize",
-                 "soundMgr/WWISE_adv_profile/memoryManager_64bit/IOGranularity")
-        _, off, _ = self._build(cpu_io_tuning=False)
-        for path in paths:
-            self.assertIsNone(off.find_value(path), path)
-        _, on, _ = self._build(cpu_io_tuning=True)
-        self.assertEqual([on.find_value(p) for p in paths], [131072, 32, 64])
-
 
 class ApplyNativeProfileTests(unittest.TestCase):
     def setUp(self):
@@ -203,18 +190,10 @@ class ApplyNativeProfileTests(unittest.TestCase):
         apply.assert_called_once()
         return apply.call_args.args[2]
 
-    def test_p_cores_only_passed_through(self):
-        self.assertTrue(self._apply({"p_cores_only": True}).p_cores_only)
-        self.assertFalse(self._apply({"exe_shadow_patch": True, "p_cores_only": False}).p_cores_only)
-
-    def test_old_config_with_only_cpu_io_tuning_migrates(self):
-        self.assertTrue(self._apply({"cpu_io_tuning": True}).p_cores_only)
-
-    def test_other_native_settings_passed(self):
-        s = self._apply({"p_cores_only": True, "volumetric_godrays": True, "asm_static_shadows": True,
+    def test_native_settings_passed(self):
+        s = self._apply({"exe_shadow_patch": True, "extend_shadow_detail": True, "universal_atlas": True,
                          "atlas_scale": 4, "max_frame_latency": 7})
-        self.assertTrue(s.volumetric_godrays)
-        self.assertTrue(s.asm_static_shadows)
+        self.assertTrue(s.universal_shadow_patch and s.extend_shadow_detail and s.universal_atlas)
         self.assertEqual((s.atlas_scale, s.max_frame_latency), (4, 7))
 
 
@@ -228,24 +207,26 @@ class ProxyIniTests(unittest.TestCase):
         for latency in (0, 2, 16):
             for atlas in (2, 3, 4):
                 ini = self.root / f"p_{latency}_{atlas}.ini"
-                settings = spg.ProxySettings(max_frame_latency=latency, atlas_scale=atlas, p_cores_only=True,
-                                             volumetric_godrays=True, asm_static_shadows=True)
+                settings = spg.ProxySettings(max_frame_latency=latency, atlas_scale=atlas)
                 spg.save_ini(ini, settings)
                 loaded = spg.load_ini(ini)
                 self.assertEqual(loaded.max_frame_latency, latency)
                 self.assertEqual(loaded.atlas_scale, atlas)
-                self.assertTrue(loaded.p_cores_only)
-                self.assertTrue(loaded.volumetric_godrays)
-                self.assertTrue(loaded.asm_static_shadows)
-        off = self.root / "off.ini"
-        spg.save_ini(off, spg.ProxySettings(p_cores_only=False, volumetric_godrays=False, asm_static_shadows=False))
-        loaded = spg.load_ini(off)
-        self.assertFalse(loaded.p_cores_only or loaded.volumetric_godrays or loaded.asm_static_shadows)
+
+    def test_saving_over_an_older_ini_drops_removed_keys(self):
+        ini = self.root / "old.ini"
+        ini.write_text("[ShadowProxy]\n; Pin to P-cores\nPCoresOnly=1\n\n; Godrays\nVolumetricGodrays=1\n"
+                       "AsmStaticShadows=1\nUpgradeAsmDepth32=1\n; Keep me\nTraceDraws=500\n", encoding="utf-8")
+        spg.save_ini(ini, spg.ProxySettings(atlas_scale=4))
+        text = ini.read_text(encoding="utf-8")
+        for gone in ("PCoresOnly", "P-cores", "Godrays", "Asm"):
+            self.assertNotIn(gone, text)
+        self.assertIn("; Keep me\nTraceDraws=500", text.replace("\r\n", "\n"))
+        self.assertEqual(spg.load_ini(ini).atlas_scale, 4)
 
     def test_generated_ini_is_recognised_and_foreign_content_is_not(self):
         ini = self.root / "eu_shadow_proxy.ini"
-        spg.save_ini(ini, spg.ProxySettings(max_frame_latency=2, atlas_scale=4, p_cores_only=True,
-                                            volumetric_godrays=True, asm_static_shadows=True))
+        spg.save_ini(ini, spg.ProxySettings(max_frame_latency=2, atlas_scale=4))
         generated = ini.read_bytes()
         self.assertTrue(core._proxy_ini_is_generated(spg, ini))
         ini.write_bytes(generated + b"; my own note\n")  # comments are not ownership evidence
@@ -294,14 +275,14 @@ class RestoreProxyIniTests(unittest.TestCase):
             return core.restore_stock(str(self.game), {}, str(self.out))
 
     def test_generated_ini_is_removed(self):
-        spg.save_ini(self.ini, spg.ProxySettings(max_frame_latency=3, atlas_scale=2, p_cores_only=True))
+        spg.save_ini(self.ini, spg.ProxySettings(max_frame_latency=3, atlas_scale=2))
         result = self._restore()
         self.assertFalse(self.ini.exists(), result)
         self.assertTrue(any("eu_shadow_proxy.ini" in line for line in result["native_logs"]))
         self.assertFalse(any("eu_shadow_proxy.ini" in line for line in result["errors"]))
 
     def test_foreign_ini_is_preserved_with_error(self):
-        spg.save_ini(self.ini, spg.ProxySettings(p_cores_only=True))
+        spg.save_ini(self.ini, spg.ProxySettings())
         edited = self.ini.read_bytes() + b"SomeOtherTool=1\n"
         self.ini.write_bytes(edited)
         result = self._restore()
@@ -343,28 +324,18 @@ class ConfigEndpointTests(unittest.TestCase):
         )
         return urllib.request.urlopen(req, timeout=5)
 
-    def test_missing_p_cores_only_is_migrated_from_cpu_io_tuning(self):
-        def mutate(shadows):
-            shadows.pop("p_cores_only", None)
-            shadows["cpu_io_tuning"] = True
-        with self._post(mutate) as response:
+    def test_removed_settings_are_dropped_on_save(self):
+        with self._post(lambda s: s.update(profile="universal", cpu_io_tuning=True, p_cores_only="yes")) as response:
             saved = json.load(response)["config"]["shadows"]
-        self.assertIs(saved["p_cores_only"], True)
+        self.assertEqual(set(saved), set(core.DEFAULT_SHADOWS_CONFIG))
         with open(self.cfg_path, encoding="utf-8") as f:
-            self.assertIs(json.load(f)["shadows"]["p_cores_only"], True)
+            self.assertEqual(json.load(f)["shadows"], saved)
 
-    def test_explicit_p_cores_only_is_kept(self):
-        def mutate(shadows):
-            shadows["cpu_io_tuning"] = True
-            shadows["p_cores_only"] = False
-        with self._post(mutate) as response:
-            self.assertIs(json.load(response)["config"]["shadows"]["p_cores_only"], False)
-
-    def test_non_bool_p_cores_only_is_rejected(self):
+    def test_non_bool_toggle_is_rejected(self):
         for bad in ("yes", 1, None):
             with self.subTest(bad=bad):
                 with self.assertRaises(urllib.error.HTTPError) as ctx:
-                    self._post(lambda s, bad=bad: s.__setitem__("p_cores_only", bad))
+                    self._post(lambda s, bad=bad: s.__setitem__("universal_atlas", bad))
                 self.assertEqual(ctx.exception.code, 400)
                 ctx.exception.close()
 

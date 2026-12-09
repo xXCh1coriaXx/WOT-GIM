@@ -30,7 +30,8 @@ for _p in (os.path.join(_REPO_ROOT, "textures", "scripts"), os.path.join(_REPO_R
         sys.path.insert(0, _p)
 
 import app_paths  # noqa: E402
-import hw_compute  # noqa: E402
+import hw_compute
+from build_mod import BuildCancelled  # noqa: E402
 from build_mod import DEFAULT_REALESRGAN, DEFAULT_TEXCONV  # noqa: E402
 from ov_upscaler import OV_MODELS_DIR  # noqa: E402
 from wot_discovery import detect_client_paths, vram_streaming_profile  # noqa: E402
@@ -308,7 +309,7 @@ def _download(url: str, sha256: str, dest: str, emit: Callable[[str], None],
             last_pct = -10
             while True:
                 if cancel_event is not None and cancel_event.is_set():
-                    raise RuntimeError("Cancelled")
+                    raise BuildCancelled("Cancelled")
                 chunk = resp.read(1 << 20)
                 if not chunk:
                     break
@@ -368,7 +369,8 @@ def _install_openvino(emit: Callable[[str], None], cancel_event: Optional[thread
     for line in proc.stdout:
         if cancel_event is not None and cancel_event.is_set():
             proc.kill()
-            raise RuntimeError("Cancelled")
+            proc.wait()
+            raise BuildCancelled("Cancelled")
         if line.strip():
             emit(line.strip()[:300])
     if proc.wait() != 0:

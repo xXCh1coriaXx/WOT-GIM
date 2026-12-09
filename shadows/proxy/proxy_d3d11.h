@@ -12,7 +12,7 @@ struct ShadowAtlasTag {
     uint32_t origWidth;
     uint32_t origHeight;
     uint32_t scale;
-    uint32_t kind;           // 1 = dynamic depthAtlas (2048x3072), 2 = treeDepthAtlas (512x1024), 3 = asmStaticShadowAtlas (4096/6144/8192x4096)
+    uint32_t kind;           // 1 = dynamic depthAtlas (2048x3072), 2 = treeDepthAtlas (512x1024)
     uint32_t upgradedFormat; // 1 = R16_TYPELESS/D16_UNORM upgraded to R32_TYPELESS/D32_FLOAT
 };
 

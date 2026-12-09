@@ -77,11 +77,7 @@ ProxyConfig g_config = {
     300.0f,   // dynamicShadowDistance
     50.0f,    // treeShadowDistance
     1,        // maxFrameLatency
-    true,     // volumetricGodrays
-    true,     // asmStaticShadows
-    true,     // upgradeAsmDepth32
     false,    // wrapAllCallers
-    false,    // pCoresOnly
     1,        // logLevel
     false,    // trace
     8000,     // traceDraws
@@ -203,8 +199,6 @@ void BuildSiblingPath(HMODULE selfModule, const wchar_t* filename, wchar_t* outP
     wcsncat_s(outPath, outCap, filename, _TRUNCATE);
 }
 
-void ApplyPCoreAffinityIfEnabled();
-
 BOOL CALLBACK InitOnceCallback(PINIT_ONCE /*initOnce*/, PVOID param, PVOID* /*context*/) {
     HMODULE selfModule = static_cast<HMODULE>(param);
 
@@ -236,11 +230,7 @@ BOOL CALLBACK InitOnceCallback(PINIT_ONCE /*initOnce*/, PVOID param, PVOID* /*co
             ReadIniFloat(iniPath, L"TreeShadowDistance", 50.0f), 12.0f, 150.0f, 50.0f);
         const int maxLat = static_cast<int>(GetPrivateProfileIntW(L"ShadowProxy", L"MaxFrameLatency", 1, iniPath));
         g_config.maxFrameLatency = (maxLat < 0) ? 0u : (maxLat > 16 ? 16u : static_cast<uint32_t>(maxLat));
-        g_config.volumetricGodrays = GetPrivateProfileIntW(L"ShadowProxy", L"VolumetricGodrays", 1, iniPath) != 0;
-        g_config.asmStaticShadows = GetPrivateProfileIntW(L"ShadowProxy", L"AsmStaticShadows", 1, iniPath) != 0;
-        g_config.upgradeAsmDepth32 = GetPrivateProfileIntW(L"ShadowProxy", L"UpgradeAsmDepth32", 1, iniPath) != 0;
         g_config.wrapAllCallers = GetPrivateProfileIntW(L"ShadowProxy", L"WrapAllCallers", 0, iniPath) != 0;
-        g_config.pCoresOnly = GetPrivateProfileIntW(L"ShadowProxy", L"PCoresOnly", 0, iniPath) != 0;
         g_config.logLevel = static_cast<int>(GetPrivateProfileIntW(L"ShadowProxy", L"LogLevel", 1, iniPath));
         g_config.trace = GetPrivateProfileIntW(L"ShadowProxy", L"Trace", 0, iniPath) != 0;
         const UINT draws = GetPrivateProfileIntW(L"ShadowProxy", L"TraceDraws", 8000, iniPath);
@@ -270,11 +260,7 @@ BOOL CALLBACK InitOnceCallback(PINIT_ONCE /*initOnce*/, PVOID param, PVOID* /*co
         g_config.atlasScale = 1;
         g_config.treeAtlasScale = 1;
         g_config.upgradeDepth32 = false;
-        g_config.upgradeAsmDepth32 = false;
-        g_config.volumetricGodrays = false;
-        g_config.asmStaticShadows = false;
         g_config.maxFrameLatency = 0;
-        g_config.pCoresOnly = false;
         if (g_config.logLevel < 1) {
             g_config.logLevel = 1;
         }
@@ -313,7 +299,7 @@ BOOL CALLBACK InitOnceCallback(PINIT_ONCE /*initOnce*/, PVOID param, PVOID* /*co
 
     ProxyLog(
         1,
-        "Config: Enabled=%d, BinaryPatch=%d, AtlasScale=%u, TreeAtlasScale=%u, UpgradeDepth32=%d, DepthBiasScale=%.2f, SlopeBiasScale=%.2f, CasterBiasScale=%.2f, CasterFixedBiasCancel=%.6f, DynamicShadowDistance=%.1f, TreeShadowDistance=%.1f, MaxFrameLatency=%u, VolumetricGodrays=%d, AsmStaticShadows=%d, UpgradeAsmDepth32=%d, WrapAllCallers=%d, PCoresOnly=%d, LogLevel=%d",
+        "Config: Enabled=%d, BinaryPatch=%d, AtlasScale=%u, TreeAtlasScale=%u, UpgradeDepth32=%d, DepthBiasScale=%.2f, SlopeBiasScale=%.2f, CasterBiasScale=%.2f, CasterFixedBiasCancel=%.6f, DynamicShadowDistance=%.1f, TreeShadowDistance=%.1f, MaxFrameLatency=%u, WrapAllCallers=%d, LogLevel=%d",
         g_config.enabled ? 1 : 0,
         g_config.binaryPatch ? 1 : 0,
         g_config.atlasScale,
@@ -326,11 +312,7 @@ BOOL CALLBACK InitOnceCallback(PINIT_ONCE /*initOnce*/, PVOID param, PVOID* /*co
         static_cast<double>(g_config.dynamicShadowDistance),
         static_cast<double>(g_config.treeShadowDistance),
         g_config.maxFrameLatency,
-        g_config.volumetricGodrays ? 1 : 0,
-        g_config.asmStaticShadows ? 1 : 0,
-        g_config.upgradeAsmDepth32 ? 1 : 0,
         g_config.wrapAllCallers ? 1 : 0,
-        g_config.pCoresOnly ? 1 : 0,
         g_config.logLevel);
     for (uint32_t i = 0; i < g_config.frontCullVsCount; ++i) {
         ProxyLog(1, "FrontCullCasterVS[%u]=%016llx", i, static_cast<unsigned long long>(g_config.frontCullVs[i]));
@@ -343,97 +325,11 @@ BOOL CALLBACK InitOnceCallback(PINIT_ONCE /*initOnce*/, PVOID param, PVOID* /*co
     } else if (g_isWotExe && !g_isSupportedWotBuild) {
         ProxyLog(1, "Unsupported WorldOfTanks.exe build; forwarding D3D11 without TankPort changes");
     }
-    ApplyPCoreAffinityIfEnabled();
     if (g_config.trace && !g_isSafeMode && (g_isTankiExe || g_isSupportedWotBuild || g_isTestEnv)) {
         TraceInit(selfModule);
     }
 
     return TRUE;
-}
-
-void ApplyPCoreAffinityIfEnabled() {
-    const bool eligible = g_isWotExe ? g_isSupportedWotBuild : g_isTestEnv;
-    if (!g_config.pCoresOnly || g_isSafeMode || !eligible) {
-        return;
-    }
-    if (GetActiveProcessorGroupCount() != 1) {
-        ProxyLog(1, "PCoresOnly skipped on a multi-group system; affinity unchanged");
-        return;
-    }
-    DWORD bufBytes = 0;
-    if (GetLogicalProcessorInformationEx(RelationProcessorCore, nullptr, &bufBytes) ||
-        GetLastError() != ERROR_INSUFFICIENT_BUFFER || bufBytes == 0) {
-        ProxyLog(1, "PCoresOnly could not size the core topology; affinity unchanged");
-        return;
-    }
-    BYTE* buf = static_cast<BYTE*>(HeapAlloc(GetProcessHeap(), 0, bufBytes));
-    if (!buf) {
-        ProxyLog(1, "PCoresOnly could not allocate the core topology; affinity unchanged");
-        return;
-    }
-    if (GetLogicalProcessorInformationEx(
-            RelationProcessorCore,
-            reinterpret_cast<PSYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX>(buf),
-            &bufBytes)) {
-        BYTE minClass = 255;
-        BYTE maxClass = 0;
-        DWORD offset = 0;
-        while (offset + sizeof(DWORD) * 2 <= bufBytes) {
-            const auto* entry = reinterpret_cast<const SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX*>(buf + offset);
-            if (entry->Size == 0 || offset + entry->Size > bufBytes) {
-                break;
-            }
-            if (entry->Relationship == RelationProcessorCore) {
-                if (entry->Processor.EfficiencyClass < minClass) minClass = entry->Processor.EfficiencyClass;
-                if (entry->Processor.EfficiencyClass > maxClass) maxClass = entry->Processor.EfficiencyClass;
-            }
-            offset += entry->Size;
-        }
-        if (maxClass > minClass) {
-            DWORD_PTR pMask = 0;
-            offset = 0;
-            while (offset + sizeof(DWORD) * 2 <= bufBytes) {
-                const auto* entry = reinterpret_cast<const SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX*>(buf + offset);
-                if (entry->Size == 0 || offset + entry->Size > bufBytes) {
-                    break;
-                }
-                if (entry->Relationship == RelationProcessorCore &&
-                    entry->Processor.EfficiencyClass == maxClass) {
-                    for (WORD g = 0; g < entry->Processor.GroupCount; ++g) {
-                        if (entry->Processor.GroupMask[g].Group == 0) {
-                            pMask |= static_cast<DWORD_PTR>(entry->Processor.GroupMask[g].Mask);
-                        }
-                    }
-                }
-                offset += entry->Size;
-            }
-            DWORD_PTR procMask = 0;
-            DWORD_PTR sysMask = 0;
-            if (GetProcessAffinityMask(GetCurrentProcess(), &procMask, &sysMask)) {
-                const DWORD_PTR targetMask = pMask & procMask & sysMask;
-                if (targetMask == 0) {
-                    ProxyLog(1, "PCoresOnly found no P-cores in the existing affinity mask; affinity unchanged");
-                } else if (targetMask != procMask) {
-                    if (SetProcessAffinityMask(GetCurrentProcess(), targetMask)) {
-                        ProxyLog(1, "Pinned process to P-cores only (mask=0x%llx, efficiencyClass=%u)",
-                                 static_cast<unsigned long long>(targetMask), static_cast<unsigned>(maxClass));
-                    } else {
-                        ProxyLog(1, "PCoresOnly could not apply the requested mask (error=%lu)",
-                                 static_cast<unsigned long>(GetLastError()));
-                    }
-                }
-            } else {
-                ProxyLog(1, "PCoresOnly could not read the process affinity (error=%lu)",
-                         static_cast<unsigned long>(GetLastError()));
-            }
-        } else {
-            ProxyLog(1, "PCoresOnly enabled, but non-hybrid CPU detected; affinity unchanged");
-        }
-    } else {
-        ProxyLog(1, "PCoresOnly could not read the core topology (error=%lu)",
-                 static_cast<unsigned long>(GetLastError()));
-    }
-    HeapFree(GetProcessHeap(), 0, buf);
 }
 
 }  // namespace

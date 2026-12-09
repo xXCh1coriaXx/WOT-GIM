@@ -294,7 +294,7 @@ class DesktopWindowShellTests(unittest.TestCase):
         self.confirm.return_value = False
         self.assertFalse(self.shell.on_closing(mock.MagicMock()))
         self.confirm.assert_called_once()
-        time.sleep(0.1)
+        time.sleep(0.02)
         self.assertTrue(self.jobs.is_running())
         self.assertFalse(self.cancel_seen.is_set())
         window = mock.MagicMock()
@@ -346,6 +346,70 @@ class DesktopWindowShellTests(unittest.TestCase):
             self.shell.open_ui()
         activate.assert_called_once()
         self.fallback_open.assert_not_called()
+
+    def test_unsaved_edits_declined_keeps_window_open_and_resets_force_quit(self):
+        confirm_unsaved = mock.MagicMock(return_value=False)
+        shell = web_gui.DesktopWindowShell(
+            self.jobs,
+            fallback_open=self.fallback_open,
+            fallback_quit=self.fallback_quit,
+            confirm=self.confirm,
+            has_unsaved=lambda: True,
+            confirm_unsaved=confirm_unsaved,
+        )
+        window = mock.MagicMock()
+        window.native.Handle.ToInt64.return_value = 9001
+        shell.attach(window)
+        shell._capture_hwnd(window)
+        shell._force_quit = True
+        self.assertFalse(shell.on_closing(window))
+        confirm_unsaved.assert_called_once_with(9001)
+        self.assertFalse(shell._force_quit)
+        self.assertTrue(self.jobs.start("still-allowed", lambda p, c: None))
+
+    def test_unsaved_edits_confirmed_allows_close_and_skips_when_clean_or_minimizing_to_tray(self):
+        confirm_unsaved = mock.MagicMock(return_value=True)
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg_path = os.path.join(tmp, "config.json")
+            with open(cfg_path, "w", encoding="utf-8") as fh:
+                json.dump({"ui": {"minimize_to_tray": True}}, fh)
+
+            # Minimize to tray skips confirm_unsaved even when dirty
+            tray_shell = web_gui.DesktopWindowShell(
+                self.jobs,
+                fallback_open=self.fallback_open,
+                fallback_quit=self.fallback_quit,
+                has_unsaved=lambda: True,
+                confirm_unsaved=confirm_unsaved,
+                config_path=cfg_path,
+                tray_enabled=True,
+            )
+            window = mock.MagicMock()
+            self.assertFalse(tray_shell.on_closing(window))
+            window.hide.assert_called_once()
+            confirm_unsaved.assert_not_called()
+
+        # Clean shell skips confirm_unsaved and closes
+        clean_shell = web_gui.DesktopWindowShell(
+            self.jobs,
+            fallback_open=self.fallback_open,
+            fallback_quit=self.fallback_quit,
+            has_unsaved=lambda: False,
+            confirm_unsaved=confirm_unsaved,
+        )
+        self.assertTrue(clean_shell.on_closing(mock.MagicMock()))
+        confirm_unsaved.assert_not_called()
+
+        # Dirty shell confirmed closes
+        dirty_shell = web_gui.DesktopWindowShell(
+            self.jobs,
+            fallback_open=self.fallback_open,
+            fallback_quit=self.fallback_quit,
+            has_unsaved=lambda: True,
+            confirm_unsaved=confirm_unsaved,
+        )
+        self.assertTrue(dirty_shell.on_closing(mock.MagicMock()))
+        confirm_unsaved.assert_called_once()
 
 
 class SingleInstanceActivationTests(unittest.TestCase):
@@ -428,7 +492,7 @@ class SingleInstanceActivationTests(unittest.TestCase):
             s.bind(("127.0.0.1", 0))
             closed = s.getsockname()[1]
         with mock.patch.object(web_gui, "_win_user32"):
-            self.assertIsNone(web_gui._activate_running_window(closed, timeout=1.0))
+            self.assertIsNone(web_gui._activate_running_window(closed, timeout=0.1))
 
 
 class ShutdownEndpointTests(unittest.TestCase):
@@ -469,7 +533,7 @@ class ShutdownEndpointTests(unittest.TestCase):
         self.server.desktop_quit = called.set
         self.assertEqual(self._post_shutdown(), 200)
         self.assertTrue(called.wait(5))
-        time.sleep(0.2)
+        time.sleep(0.02)
         self.assertTrue(self.thread.is_alive())
         self.assertEqual(self._request("GET", "/api/session")[0], 200)
         self.assertTrue(self.jobs.start("still-open", lambda p, c: None))
@@ -516,7 +580,7 @@ class ShutdownEndpointTests(unittest.TestCase):
             status, body = self._post_restart()
         self.assertEqual(status, 500)
         self.assertIn("denied", json.loads(body)["error"])
-        time.sleep(0.2)
+        time.sleep(0.02)
         self.assertTrue(self.thread.is_alive())
         self.assertTrue(self.jobs.start("still-open", lambda p, c: None))
 
@@ -528,6 +592,14 @@ class ShutdownEndpointTests(unittest.TestCase):
 
 
 class RestartProcessTests(unittest.TestCase):
+    def test_spawn_replacement_launches_entry_script_when_run_as_main(self):
+        # Launched as a script, web_gui is __main__ and absent from sys.modules under its own name.
+        shell = web_gui._desktop_shell_mod
+        loaded = {k: v for k, v in sys.modules.items() if k not in ("web_gui", "unified.web_gui", "unified_web_gui")}
+        with mock.patch.dict(sys.modules, loaded, clear=True), mock.patch.object(shell.subprocess, "Popen") as popen:
+            shell._spawn_replacement_gui()
+        self.assertEqual(os.path.normcase(popen.call_args.args[0][1]), os.path.normcase(os.path.abspath(web_gui.__file__)))
+
     def test_spawn_replacement_reuses_arguments_and_passes_wait_pid(self):
         argv = ["unified/web_gui.py", "--desktop", "--tray"]
         with mock.patch.object(sys, "argv", argv), mock.patch.object(web_gui.subprocess, "Popen") as popen:
@@ -544,7 +616,7 @@ class RestartProcessTests(unittest.TestCase):
     def test_wait_for_process_exit(self):
         child = web_gui.subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
         try:
-            self.assertFalse(web_gui._wait_for_process_exit(child.pid, 0.2))
+            self.assertFalse(web_gui._wait_for_process_exit(child.pid, 0.05))
         finally:
             child.kill()
         self.assertTrue(web_gui._wait_for_process_exit(child.pid, 5))
@@ -731,6 +803,15 @@ class UiStateEndpointTests(unittest.TestCase):
         self.assertEqual(self._post_tab("<script>"), 400)
         self.assertEqual(self._post_tab("shadows", token=False), 403)
         self.assertEqual(self._request("GET", "/api/ui-state"), (200, {"tab": None}))
+
+    def test_dirty_flag_only_updates_server_state(self):
+        token = self._request("GET", "/api/session")[1]["token"]
+        headers = {"Content-Type": "application/json", "X-Session-Token": token}
+        self.assertFalse(self.server.has_unsaved_edits)
+        self.assertEqual(self._request("POST", "/api/ui-state", headers, json.dumps({"dirty": True}).encode())[0], 200)
+        self.assertTrue(self.server.has_unsaved_edits)
+        self.assertEqual(self._request("POST", "/api/ui-state", headers, json.dumps({"dirty": False}).encode())[0], 200)
+        self.assertFalse(self.server.has_unsaved_edits)
 
 
 class SecondLaunchTests(unittest.TestCase):
