@@ -1,4 +1,4 @@
-"""Build-time checks for the Direct3D 11 pixel shaders embedded in this mod."""
+"""Build-time checks for the Direct3D 11 shaders embedded in this mod."""
 
 from contextlib import contextmanager
 import ctypes
@@ -10,7 +10,9 @@ D3D11_SDK_VERSION = 7
 D3D_FEATURE_LEVEL_10_0 = 0xA000
 D3D_FEATURE_LEVEL_11_0 = 0xB000
 IUNKNOWN_RELEASE_SLOT = 2
+CREATE_VERTEX_SHADER_SLOT = 12
 CREATE_PIXEL_SHADER_SLOT = 15
+CREATE_HULL_SHADER_SLOT = 16
 S_FALSE = 1
 
 
@@ -34,7 +36,7 @@ def check_bindings(stock: bytes, patched: bytes, label: str) -> None:
 
 
 @contextmanager
-def pixel_shader_validator(feature_level: int):
+def shader_validator(feature_level: int):
     """Yield a WARP-backed bytecode validator without drawing or starting WoT."""
     create_device = ctypes.WinDLL("d3d11.dll").D3D11CreateDevice
     create_device.argtypes = (
@@ -54,14 +56,14 @@ def pixel_shader_validator(feature_level: int):
 
     vtable = ctypes.cast(device, ctypes.POINTER(ctypes.POINTER(ctypes.c_void_p)))[0]
     release = ctypes.WINFUNCTYPE(ctypes.c_ulong, ctypes.c_void_p)(vtable[IUNKNOWN_RELEASE_SLOT])
-    create_pixel_shader = ctypes.WINFUNCTYPE(
+    create_shader = ctypes.WINFUNCTYPE(
         ctypes.c_long, ctypes.c_void_p, ctypes.c_char_p, ctypes.c_size_t,
         ctypes.c_void_p, ctypes.c_void_p,
-    )(vtable[CREATE_PIXEL_SHADER_SLOT])
+    )
 
-    def validate(shader: bytes, label: str) -> None:
+    def validate(shader: bytes, label: str, slot: int = CREATE_PIXEL_SHADER_SLOT) -> None:
         # A null output requests validation only. Successful validation returns S_FALSE.
-        result = create_pixel_shader(device, shader, len(shader), None, None)
+        result = create_shader(vtable[slot])(device, shader, len(shader), None, None)
         if result != S_FALSE:
             raise ValueError(f"Direct3D rejected {label} (HRESULT {result & 0xffffffff:#010x})")
 

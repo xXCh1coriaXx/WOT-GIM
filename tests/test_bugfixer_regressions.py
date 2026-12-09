@@ -6,6 +6,7 @@ import struct
 import sys
 import tempfile
 import unittest
+import unittest.mock
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -165,6 +166,50 @@ class TestShadowsProfileTransaction(unittest.TestCase):
             self.assertEqual(transaction.apply({managed: b"data"}), [managed])
             self.assertEqual((client / managed).read_bytes(), b"data")
             self.assertEqual(transaction.read_previous(), {managed: None})
+
+
+class TestTerrainBlendingPackage(unittest.TestCase):
+    def setUp(self):
+        import io
+        import zipfile
+        from patch_water_effects import encode_packed_xml, parse_packed_xml
+        from textures.scripts import wot_common
+
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.client = Path(tmp.name)
+        node = wot_common.BWNode("terrain2.xml", wot_common.TYPE_SECTION)
+        node.children.append(wot_common.BWNode("blendGlobalThreshold", wot_common.TYPE_FLOAT, 0.5))
+        raw = wot_common.encode_packed_xml(node)
+        self.assertEqual(encode_packed_xml(*parse_packed_xml(raw)), raw)
+        packages = self.client / "res/packages"
+        packages.mkdir(parents=True)
+        with zipfile.ZipFile(packages / "misc.pkg", "w") as zf:
+            zf.writestr("system/data/terrain2.xml", raw)
+        self.zipfile, self.io = zipfile, io
+
+    def _build(self):
+        import patch_xml_optimizations as visuals
+
+        out = self.client / "visual.wotmod"
+        with unittest.mock.patch.object(visuals, "check_client"):
+            visuals.build_visual_xml_wotmod(self.client, out)
+        return visuals, out.read_bytes()
+
+    def test_package_holds_only_the_terrain_setting(self):
+        visuals, contents = self._build()
+        with self.zipfile.ZipFile(self.io.BytesIO(contents)) as zf:
+            self.assertEqual(zf.namelist(), ["res/system/data/terrain2.xml"])
+        self.assertEqual(visuals.verify_visual_wotmod_bytes(self.client, contents),
+                         {"valid": True, "up_to_date": True})
+
+    def test_package_with_the_old_texture_rules_is_recognized_as_outdated(self):
+        visuals, contents = self._build()
+        buf = self.io.BytesIO(contents)
+        with self.zipfile.ZipFile(buf, "a") as zf:
+            zf.writestr("res/system/data/texture_detail_levels.xml", b"old rules")
+        self.assertEqual(visuals.verify_visual_wotmod_bytes(self.client, buf.getvalue()),
+                         {"valid": True, "up_to_date": False})
 
 
 if __name__ == "__main__":

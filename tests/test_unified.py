@@ -75,17 +75,10 @@ class TestUnifiedCore(unittest.TestCase):
                 self.assertTrue(any(n.startswith("res/shaders/") for n in names))
                 self.assertIn("res/shaders/std_effects/ss_shadows.11.dx11.fxo", names)
 
-                # Verify unified texture_detail_levels.xml has BOTH TankPort's 5 no-split rules AND 4K tank rules + map lodMode=0
+                # Verify unified texture_detail_levels.xml has map lodMode=0
                 tdl = wot_common.decode_packed_xml(zf.read("res/system/data/texture_detail_levels.xml"))
                 c_dir = next(c for c in tdl.children if c.name == "directory" and wot_common.bw_path_matches(c, "content"))
                 m_dir = next(c for c in tdl.children if c.name == "directory" and wot_common.bw_path_matches(c, "maps"))
-                v_dir = next(c for c in tdl.children if c.name == "directory" and wot_common.bw_path_matches(c, "vehicles"))
-                c_pats = {r.find_value("pattern") for r in c_dir.children if r.name == "rule"}
-                v_pats = {r.find_value("pattern") for r in v_dir.children if r.name == "rule"}
-                for pat in (r".*_LM\.dds", r".*_(POS|ROT)_VAT\.dds", r".*_(GRAD|RAMP)\.dds"):
-                    self.assertIn(pat, c_pats)
-                for pat in (r".*_(POS|ROT)_VAT\.dds", r".*_(GRAD|RAMP)\.dds"):
-                    self.assertIn(pat, v_pats)
                 c_catch = next(r for r in c_dir.children if r.name == "rule" and r.find_value("pattern") == ".*")
                 m_catch = next(r for r in m_dir.children if r.name == "rule" and r.find_value("pattern") == ".*")
                 self.assertEqual(c_catch.find_value("lodMode"), 0)

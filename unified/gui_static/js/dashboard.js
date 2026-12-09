@@ -31,7 +31,8 @@
       { label: "Dynamic & Tree Shadows", on: Boolean(sh.dynamic_shadows) },
       { label: "Contact Shadows", on: Boolean(sh.dynamic_shadows && sh.contact_shadows) },
       { label: "Shallow Water Effects", on: Boolean(sh.water_effects) },
-      { label: "Terrain2 & Texture No-Split", on: Boolean(sh.terrain_visuals) },
+      { label: "Terrain Blending", on: Boolean(sh.terrain_visuals) },
+      { label: "Detailed Ground Relief", on: Boolean(sh.ground_relief) },
     ];
     const precache = state.status?.game_log_precache;
     if (precache?.checked && precache.enabled_zero === false) {
