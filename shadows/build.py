@@ -1,8 +1,8 @@
 """Build a local dynamic-shadow override for World of Tanks EU."""
 
 import argparse
-from collections.abc import Callable, Collection
-from dataclasses import dataclass
+from collections.abc import Callable, Collection, Mapping
+from dataclasses import dataclass, field
 from hashlib import sha256
 from io import BytesIO
 import os
@@ -17,11 +17,15 @@ from effect import extract_stages, replace_stages
 from resource_probe import MOD_RESOURCE, compile_resource_probe
 from shadow_kernel import COVERAGE_STAGE_INDICES, PATCHED_STAGE_INDICES, patch_dxbc, probe_stage
 from ss_shadows_kernel import SS_PATCHED_STAGE_INDICES, patch_ss_dxbc, probe_ss_stage
+from terrain_kernel import TERRAIN_LITERALS, patch_terrain_dxbc
 from validate_shader import (
+    CREATE_HULL_SHADER_SLOT,
+    CREATE_PIXEL_SHADER_SLOT,
+    CREATE_VERTEX_SHADER_SLOT,
     D3D_FEATURE_LEVEL_10_0,
     D3D_FEATURE_LEVEL_11_0,
     check_bindings,
-    pixel_shader_validator,
+    shader_validator,
 )
 
 
@@ -54,7 +58,8 @@ def package_recipe(*source_files: str) -> bytes:
 
 
 SHADOW_RECIPE_SOURCES = (
-    "ao_kernel.py", "build.py", "effect.py", "shadow_kernel.py", "ss_shadows_kernel.py", "validate_shader.py",
+    "ao_kernel.py", "build.py", "effect.py", "shadow_kernel.py", "ss_shadows_kernel.py", "terrain_kernel.py",
+    "validate_shader.py",
 )
 SHADOW_PACKAGE_RECIPE = package_recipe(*SHADOW_RECIPE_SOURCES)
 
@@ -69,6 +74,7 @@ class EffectSpec:
     patch_fn: Callable[[bytes, int], bytes]
     probe_fn: Callable[[bytes, int], bytes]
     is_ss_shadow: bool = False
+    stage_slots: Mapping[int, int] = field(default_factory=dict)  # stages that are not pixel shaders
 
 
 EFFECT_SPECS: tuple[EffectSpec, ...] = (
@@ -131,6 +137,18 @@ EFFECT_SPECS: tuple[EffectSpec, ...] = (
 )
 
 
+GROUND_RELIEF_SPEC = EffectSpec(
+    path="shaders/terrain/terrain2_5_adaptive_mesh.10.dx11.fxo",
+    sha256="1c64ec5a04801aa09e5185ad46f7bb47c837b68c5cf83f62dd97b61d55b67b2a",
+    stage_count=177,
+    patched_indices=frozenset(TERRAIN_LITERALS),
+    probe_indices=frozenset(TERRAIN_LITERALS),
+    patch_fn=patch_terrain_dxbc,
+    probe_fn=patch_terrain_dxbc,
+    stage_slots={0: CREATE_VERTEX_SHADER_SLOT, 1: CREATE_HULL_SHADER_SLOT},
+)
+
+
 def active_effects(include_ss_shadows: bool = False) -> tuple[EffectSpec, ...]:
     return tuple(spec for spec in EFFECT_SPECS if include_ss_shadows or not spec.is_ss_shadow)
 
@@ -165,14 +183,16 @@ def build_effect(spec: EffectSpec, stock_fxo: bytes, *, probe: bool = False) -> 
         if replace_stages(modified, restore) != original:
             raise ValueError(f"Replacing the stock stages did not restore {path} byte for byte")
 
-        feature_level = D3D_FEATURE_LEVEL_10_0 if path.endswith(".10.dx11.fxo") else D3D_FEATURE_LEVEL_11_0
-        with pixel_shader_validator(feature_level) as validate:
+        # Hull shaders need level 11 even in the .10 effects.
+        level_10 = path.endswith(".10.dx11.fxo") and not spec.stage_slots
+        feature_level = D3D_FEATURE_LEVEL_10_0 if level_10 else D3D_FEATURE_LEVEL_11_0
+        with shader_validator(feature_level) as validate:
             for index, replacement in replacements.items():
                 label = f"{path}, stage {index}"
                 if replacement == stages[index]:
                     raise ValueError(f"Patch left {label} unchanged")
                 check_bindings(stages[index], replacement, label)
-                validate(replacement, label)
+                validate(replacement, label, spec.stage_slots.get(index, CREATE_PIXEL_SHADER_SLOT))
 
         output = BytesIO()
         with ZipFile(output, "w", allowZip64=False) as patched:
@@ -189,7 +209,7 @@ def build_effect(spec: EffectSpec, stock_fxo: bytes, *, probe: bool = False) -> 
             raise ValueError(f"Dependency metadata changed in {path}")
         if patched.read("effect") != modified:
             raise ValueError(f"Packed effect differs from the verified payload in {path}")
-    print(f"Built {path} with {len(replacements)} patched pixel shaders")
+    print(f"Built {path} with {len(replacements)} patched shaders")
     return built
 
 
@@ -197,6 +217,25 @@ def resource_fingerprints(path: str, stock: bytes, probe: bytes) -> list[tuple]:
     with ZipFile(BytesIO(stock)) as stock_fxo, ZipFile(BytesIO(probe)) as probe_fxo:
         entries = [(path, stock, probe), (f"{path}/effect", stock_fxo.read("effect"), probe_fxo.read("effect"))]
     return [(name, (len(old), crc32(old)), (len(new), crc32(new))) for name, old, new in entries]
+
+
+def _check_recipe() -> None:
+    # A long-running app keeps the recipe of the code it imported; callers fingerprint the
+    # files on disk, so refuse rather than return old shaders under a new signature.
+    if package_recipe(*SHADOW_RECIPE_SOURCES) != SHADOW_PACKAGE_RECIPE:
+        raise RuntimeError("TankPort shader sources changed since this process started; restart WOT G.I.M")
+
+
+def make_ground_relief(client: Path) -> dict[str, bytes]:
+    """Build the optional ground relief shader as {member: contents}."""
+    check_client(client)
+    _check_recipe()
+    spec = GROUND_RELIEF_SPEC
+    with ZipFile(client / "res/packages/shaders.pkg") as stock:
+        stock_fxo = stock.read(spec.path)
+    if sha256(stock_fxo).hexdigest() != spec.sha256:
+        raise ValueError(f"Stock shader has an unexpected SHA-256 in {spec.path}")
+    return {f"res/{spec.path}": build_effect(spec, stock_fxo)}
 
 
 def make_mod(
@@ -229,10 +268,7 @@ def make_mod(
         return output.getvalue()
 
     if reuse_verified and not probe:
-        # A long-running app keeps the recipe of the code it imported; callers fingerprint the
-        # files on disk, so refuse rather than return old shaders under a new signature.
-        if package_recipe(*SHADOW_RECIPE_SOURCES) != SHADOW_PACKAGE_RECIPE:
-            raise RuntimeError("TankPort shader sources changed since this process started; restart WOT G.I.M")
+        _check_recipe()
         variant = "contact" if include_ss_shadows else "dynamic"
         return reuse_mod_package(
             f"shadows-{variant}", inputs, expected_members, SHADOW_PACKAGE_RECIPE, build_package,
@@ -252,7 +288,6 @@ class ResourceConflict:
 class PackageManifest:
     path: Path
     members: frozenset[str]
-    extracted: dict[str, bytes]
     error: str | None = None
 
 
@@ -260,40 +295,28 @@ class PackageManifest:
 class ModPackageIndex:
     folder: Path
     packages: tuple[PackageManifest, ...]
-    read_members: frozenset[str]
 
     def providers(self, resource: str) -> list[PackageManifest]:
         key = resource.replace("\\", "/").casefold()
         return [package for package in self.packages if key in package.members]
 
 
-def index_mod_packages(folder: Path, *, read_members: Collection[str] = ()) -> ModPackageIndex:
-    keys = {name.replace("\\", "/").casefold() for name in read_members}
+def index_mod_packages(folder: Path) -> ModPackageIndex:
     packages = []
     for path in sorted(folder.rglob("*.wotmod")):
-        members = {}
-        extracted = {}
+        members = set()
         error = None
         try:
             with ZipFile(path) as archive:
-                for name in archive.namelist():
-                    members.setdefault(name.replace("\\", "/").casefold(), name)
-                for key in keys.intersection(members):
-                    try:
-                        extracted[key] = archive.read(members[key])
-                    except (BadZipFile, OSError, RuntimeError):
-                        # Keep the manifest for conflict detection even if a
-                        # particular resource's payload could not be read.
-                        continue
+                members = {name.replace("\\", "/").casefold() for name in archive.namelist()}
         except (BadZipFile, OSError) as exc:
             error = str(exc)
-        packages.append(PackageManifest(path, frozenset(members), extracted, error))
-    return ModPackageIndex(folder, tuple(packages), frozenset(keys))
+        packages.append(PackageManifest(path, frozenset(members), error))
+    return ModPackageIndex(folder, tuple(packages))
 
 
 def scan_resource_conflicts(
-    client: Path, packages: dict[str, set[str]], *, replaced_loose: Path | None = None,
-    mod_index: ModPackageIndex | None = None,
+    client: Path, packages: dict[str, set[str]], *, mod_index: ModPackageIndex | None = None,
 ) -> list[ResourceConflict]:
     if not packages:
         return []
@@ -307,7 +330,7 @@ def scan_resource_conflicts(
     for resource in sorted(resources):
         relative = resource.removeprefix("res/")
         loose = loose_folder / relative
-        if loose != replaced_loose and loose.exists():
+        if loose.exists():
             conflicts.append(ResourceConflict(f"{resource} is overridden by {loose}", resource))
 
     if mod_index is None or mod_index.folder != folder:

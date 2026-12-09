@@ -2,9 +2,7 @@
 
 Streaming (engine_config.xml and streaming_config.xml on disk with build-specific stock backups).
 
-Visuals (zz_eu_visual_optimizations.wotmod via VFS override):
-- system/data/texture_detail_levels.xml: protect _LM.dds, _(POS|ROT)_VAT.dds, and
-  _(GRAD|RAMP).dds with <allowSplit>false</allowSplit> (keeps EU DXT1/DXT5 formats)
+Terrain blending (zz_eu_visual_optimizations.wotmod via VFS override):
 - system/data/terrain2.xml: <blendGlobalThreshold> 0.5 -> 1.0
 """
 
@@ -20,7 +18,7 @@ import zipfile
 
 from build import (
     CLIENT_VERSION, DEFAULT_CLIENT, MOD_DIRECTORY, PROFILE_STATE, ModPackageIndex, check_client,
-    index_mod_packages, validate_mod_package, write_atomic,
+    validate_mod_package, write_atomic,
 )
 from patch_water_effects import (
     PackedNode,
@@ -31,7 +29,6 @@ from patch_water_effects import (
 )
 
 DEFAULT_VISUAL_WOTMOD = Path(__file__).resolve().parent / "dist/zz_eu_visual_optimizations.wotmod"
-DEFAULT_TARGET_VISUAL_MOD = "zz_eu_visual_optimizations.wotmod"
 TDL_PKG_MEMBER = "system/data/texture_detail_levels.xml"
 TERRAIN2_PKG_MEMBER = "system/data/terrain2.xml"
 ENGINE_BACKUP = PROFILE_STATE / "engine_config.xml.bak"
@@ -90,26 +87,6 @@ ENGINE_STREAMING_INTS = {
     ("renderer", "maxDetailDistance"): 150,
     ("webBrowser", "maxFrameRate"): 30,
 }
-
-CONTENT_PROTECT_PATTERNS = (
-    r".*_LM\.dds",
-    r".*_(POS|ROT)_VAT\.dds",
-    r".*_(GRAD|RAMP)\.dds",
-)
-VEHICLES_PROTECT_PATTERNS = (
-    r".*_(POS|ROT)_VAT\.dds",
-    r".*_(GRAD|RAMP)\.dds",
-)
-
-
-def _ensure_string(strings: list[bytes], name: str) -> int:
-    raw_name = name.encode("latin1")
-    for idx, item in enumerate(strings):
-        if item == raw_name:
-            return idx
-    strings.append(raw_name)
-    return len(strings) - 1
-
 
 def _encode_int(val: int) -> bytes:
     if val == 0:
@@ -530,82 +507,6 @@ def restore_streaming_config(client: Path) -> str:
     return _restore_config(client / "res/streaming_config.xml", client / STREAMING_BACKUP, STOCK_STREAMING_SHA256)
 
 
-def _add_no_split_rules(
-    dir_node: PackedNode,
-    strings: list[bytes],
-    str_names: list[str],
-    patterns: tuple[str, ...],
-) -> int:
-    rule_idx = _ensure_string(strings, "rule")
-    allow_split_idx = _ensure_string(strings, "allowSplit")
-    pattern_idx = _ensure_string(strings, "pattern")
-    str_names[:] = [s.decode("latin1", errors="replace") for s in strings]
-
-    existing: set[str] = set()
-    for child in dir_node.children:
-        if child.is_section and _node_name(child, str_names) == "rule":
-            pat_leaf = _find_child(child, str_names, "pattern")
-            if pat_leaf is not None and not pat_leaf.is_section:
-                existing.add(_decode_leaf(pat_leaf.ctype, pat_leaf.own_data))
-
-    added = 0
-    for pat in patterns:
-        if pat in existing:
-            continue
-        rule_node = PackedNode(
-            name_idx=rule_idx,
-            ctype=0,
-            own_type=1,
-            own_data=b"",
-            children=[
-                PackedNode(
-                    name_idx=allow_split_idx,
-                    ctype=4,
-                    own_type=4,
-                    own_data=_encode_bool(False),
-                    children=[],
-                ),
-                PackedNode(
-                    name_idx=pattern_idx,
-                    ctype=1,
-                    own_type=1,
-                    own_data=pat.encode("latin1"),
-                    children=[],
-                ),
-            ],
-        )
-        dir_node.children.append(rule_node)
-        added += 1
-    return added
-
-
-def _patch_texture_detail_levels_bytes(raw: bytes) -> tuple[bytes, int]:
-    magic, strings, root = parse_packed_xml(raw)
-    if encode_packed_xml(magic, strings, root) != raw:
-        raise RuntimeError("texture_detail_levels.xml PackedSection round-trip mismatch")
-
-    str_names = [s.decode("latin1", errors="replace") for s in strings]
-    dir_map: dict[str, PackedNode] = {}
-    for child in root.children:
-        if child.is_section and _node_name(child, str_names) == "directory":
-            path_leaf = _find_child(child, str_names, "path")
-            if path_leaf is not None and not path_leaf.is_section:
-                dir_map[_decode_leaf(path_leaf.ctype, path_leaf.own_data)] = child
-
-    if "content" not in dir_map or "vehicles" not in dir_map:
-        raise KeyError("Expected 'content' and 'vehicles' directories in texture_detail_levels.xml")
-
-    added = 0
-    added += _add_no_split_rules(dir_map["content"], strings, str_names, CONTENT_PROTECT_PATTERNS)
-    added += _add_no_split_rules(dir_map["vehicles"], strings, str_names, VEHICLES_PROTECT_PATTERNS)
-
-    patched = encode_packed_xml(magic, strings, root)
-    v_magic, v_strings, v_root = parse_packed_xml(patched)
-    if encode_packed_xml(v_magic, v_strings, v_root) != patched:
-        raise RuntimeError("Patched texture_detail_levels.xml round-trip check failed")
-    return patched, added
-
-
 def _patch_terrain2_bytes(raw: bytes) -> tuple[bytes, float]:
     magic, strings, root = parse_packed_xml(raw)
     if encode_packed_xml(magic, strings, root) != raw:
@@ -635,85 +536,8 @@ def _patch_terrain2_bytes(raw: bytes) -> tuple[bytes, float]:
     return patched, verified_val
 
 
-def find_base_tdl_source(
-    client: Path,
-    *,
-    target_mod_name: str = DEFAULT_TARGET_VISUAL_MOD,
-    mod_index: ModPackageIndex | None = None,
-) -> tuple[bytes, str | None]:
-    """Find the highest-priority texture_detail_levels.xml base before target_mod_name, or fall back to misc.pkg."""
-    mods_dir = _mods_dir(client)
-    target_key = target_mod_name.casefold()
-    tdl_member_key = f"res/{TDL_PKG_MEMBER}".casefold()
-
-    if mod_index is None or mod_index.folder != mods_dir or tdl_member_key not in mod_index.read_members:
-        mod_index = index_mod_packages(mods_dir, read_members={tdl_member_key})
-    providers = sorted(mod_index.providers(tdl_member_key), key=lambda package: package.path.name.casefold())
-    selected = None
-    for package in providers:
-        other = package.path
-        if other.parent != mods_dir or other.name.casefold() == target_key or tdl_member_key not in package.extracted:
-            continue
-        if other.name.casefold() > target_key:
-            raise ValueError(f"{other.name} sorts after {target_mod_name} and would override res/{TDL_PKG_MEMBER}")
-        selected = other, package.extracted[tdl_member_key]
-    if selected is not None:
-        other, raw = selected
-        magic, strings, root = parse_packed_xml(raw)
-        if encode_packed_xml(magic, strings, root) != raw:
-            raise RuntimeError(f"{other.name} res/{TDL_PKG_MEMBER} PackedSection round-trip mismatch")
-        return raw, other.name
-
-    misc_pkg = client / "res/packages/misc.pkg"
-    if not misc_pkg.is_file():
-        raise FileNotFoundError(f"Missing misc.pkg: {misc_pkg}")
-    with zipfile.ZipFile(misc_pkg, "r") as zin:
-        raw = zin.read(TDL_PKG_MEMBER)
-    return raw, None
-
-
-def has_tankport_tdl_rules(raw: bytes) -> bool:
-    """Return True if raw PackedSection XML contains all TankPort TDL no-split rules."""
-    try:
-        _, strings, root = parse_packed_xml(raw)
-        str_names = [s.decode("latin1", errors="replace") for s in strings]
-        dir_map: dict[str, PackedNode] = {}
-        for child in root.children:
-            if child.is_section and _node_name(child, str_names) == "directory":
-                path_leaf = _find_child(child, str_names, "path")
-                if path_leaf is not None and not path_leaf.is_section:
-                    dir_map[_decode_leaf(path_leaf.ctype, path_leaf.own_data)] = child
-        if "content" not in dir_map or "vehicles" not in dir_map:
-            return False
-
-        def _patterns_in(dir_node: PackedNode) -> set[str]:
-            pats: set[str] = set()
-            for child in dir_node.children:
-                if child.is_section and _node_name(child, str_names) == "rule":
-                    pat_leaf = _find_child(child, str_names, "pattern")
-                    if pat_leaf is not None and not pat_leaf.is_section:
-                        pats.add(_decode_leaf(pat_leaf.ctype, pat_leaf.own_data))
-            return pats
-
-        return (
-            set(CONTENT_PROTECT_PATTERNS).issubset(_patterns_in(dir_map["content"]))
-            and set(VEHICLES_PROTECT_PATTERNS).issubset(_patterns_in(dir_map["vehicles"]))
-        )
-    except Exception:
-        return False
-
-
-def build_layered_tdl_bytes(client: Path, *, mod_index: ModPackageIndex | None = None) -> tuple[bytes, str | None, int]:
-    """Build merged texture_detail_levels.xml bytes layered onto any earlier VFS .wotmod."""
-    base_tdl, merged_mod_name = find_base_tdl_source(client, mod_index=mod_index)
-    textures, rules_added = _patch_texture_detail_levels_bytes(base_tdl)
-    return textures, merged_mod_name, rules_added
-
-
-def build_visual_xml_wotmod(
-    client: Path, out_wotmod: Path, *, include_textures: bool = True, mod_index: ModPackageIndex | None = None,
-) -> dict[str, object]:
-    """Build uncompressed .wotmod with EU-safe Bundle 2 texture & terrain2 XML upgrades."""
+def build_visual_xml_wotmod(client: Path, out_wotmod: Path) -> dict[str, object]:
+    """Build an uncompressed .wotmod with the terrain2.xml blending upgrade."""
     check_client(client)
     misc_pkg = client / "res/packages/misc.pkg"
     if not misc_pkg.is_file():
@@ -722,106 +546,51 @@ def build_visual_xml_wotmod(
     with zipfile.ZipFile(misc_pkg, "r") as zin:
         terrain, blend_threshold = _patch_terrain2_bytes(zin.read(TERRAIN2_PKG_MEMBER))
 
-    entries = {}
-    rules_added = 0
-    merged_mod_name: str | None = None
-    if include_textures:
-        base_tdl, merged_mod_name = find_base_tdl_source(client, mod_index=mod_index)
-        textures, rules_added = _patch_texture_detail_levels_bytes(base_tdl)
-        entries[f"res/{TDL_PKG_MEMBER}"] = textures
-    entries[f"res/{TERRAIN2_PKG_MEMBER}"] = terrain
-
+    member = f"res/{TERRAIN2_PKG_MEMBER}"
     output = BytesIO()
     with zipfile.ZipFile(output, "w", compression=zipfile.ZIP_STORED) as zout:
-        for name, data in entries.items():
-            zout.writestr(zipfile.ZipInfo(name), data)
+        zout.writestr(zipfile.ZipInfo(member), terrain)
 
     contents = output.getvalue()
-    validate_mod_package(contents, entries.keys())
+    validate_mod_package(contents, {member})
     write_atomic(out_wotmod, contents)
     return {
         "wotmod_path": str(out_wotmod),
         "size": len(contents),
         "sha256": sha256(contents).hexdigest(),
-        "rules_added": rules_added,
         "blend_threshold": blend_threshold,
-        "merged_from": merged_mod_name,
     }
 
 
-def verify_visual_wotmod_bytes(
-    client: Path, contents: bytes, *, mod_index: ModPackageIndex | None = None,
-) -> dict[str, object]:
-    """Verify visual .wotmod bytes against terrain2.xml and layered texture_detail_levels.xml."""
+def verify_visual_wotmod_bytes(client: Path, contents: bytes) -> dict[str, bool]:
+    """Check an installed visual .wotmod. Older builds that also carry texture rules are valid but outdated."""
     terrain_member = f"res/{TERRAIN2_PKG_MEMBER}"
-    tdl_member = f"res/{TDL_PKG_MEMBER}"
-    has_textures = False
     try:
         with zipfile.ZipFile(BytesIO(contents), "r") as zin:
-            names = zin.namelist()
-            has_textures = tdl_member in names
-            expected_members = {terrain_member, tdl_member} if has_textures else {terrain_member}
-            if (
-                len(names) != len(expected_members)
-                or set(names) != expected_members
-                or any(info.compress_type != zipfile.ZIP_STORED for info in zin.infolist())
-                or zin.testzip() is not None
-            ):
-                return {"valid": False, "up_to_date": False, "has_textures": has_textures, "merged_from": None}
+            outdated = f"res/{TDL_PKG_MEMBER}" in zin.namelist()
+            validate_mod_package(
+                contents, {terrain_member, f"res/{TDL_PKG_MEMBER}"} if outdated else {terrain_member})
             terrain_bytes = zin.read(terrain_member)
-            tdl_bytes = zin.read(tdl_member) if has_textures else None
 
-        t_magic, t_strings, t_root = parse_packed_xml(terrain_bytes)
-        if encode_packed_xml(t_magic, t_strings, t_root) != terrain_bytes:
-            return {"valid": False, "up_to_date": False, "has_textures": has_textures, "merged_from": None}
-        t_names = [s.decode("latin1", errors="replace") for s in t_strings]
-        t_leaf = _get_leaf_by_path(t_root, t_names, ("blendGlobalThreshold",))
-        if t_leaf is None or t_leaf.is_section:
-            return {"valid": False, "up_to_date": False, "has_textures": has_textures, "merged_from": None}
-        blend_val = float(_decode_leaf(t_leaf.ctype, t_leaf.own_data))
-        if abs(blend_val - 1.0) > 1e-4:
-            return {"valid": False, "up_to_date": False, "has_textures": has_textures, "merged_from": None}
-
-        if tdl_bytes is not None:
-            d_magic, d_strings, d_root = parse_packed_xml(tdl_bytes)
-            if encode_packed_xml(d_magic, d_strings, d_root) != tdl_bytes:
-                return {"valid": False, "up_to_date": False, "has_textures": has_textures, "merged_from": None}
+        magic, strings, root = parse_packed_xml(terrain_bytes)
+        names = [s.decode("latin1", errors="replace") for s in strings]
+        leaf = _get_leaf_by_path(root, names, ("blendGlobalThreshold",))
+        if (
+            encode_packed_xml(magic, strings, root) != terrain_bytes
+            or leaf is None
+            or leaf.is_section
+            or abs(float(_decode_leaf(leaf.ctype, leaf.own_data)) - 1.0) > 1e-4
+        ):
+            return {"valid": False, "up_to_date": False}
     except Exception:
-        return {"valid": False, "up_to_date": False, "has_textures": has_textures, "merged_from": None}
-
-    terrain_up_to_date = False
-    misc_pkg = client / "res/packages/misc.pkg"
-    if misc_pkg.is_file():
-        try:
-            with zipfile.ZipFile(misc_pkg, "r") as zin:
-                expected_terrain, _ = _patch_terrain2_bytes(zin.read(TERRAIN2_PKG_MEMBER))
-            terrain_up_to_date = terrain_bytes == expected_terrain
-        except Exception:
-            terrain_up_to_date = False
-
-    if not has_textures:
-        return {
-            "valid": True,
-            "up_to_date": terrain_up_to_date,
-            "has_textures": False,
-            "merged_from": None,
-        }
+        return {"valid": False, "up_to_date": False}
 
     try:
-        base_tdl, base_merged_from = find_base_tdl_source(client, mod_index=mod_index)
-        expected_tdl, _ = _patch_texture_detail_levels_bytes(base_tdl)
-        tdl_up_to_date = tdl_bytes == expected_tdl
-        merged_from = base_merged_from if tdl_up_to_date else None
+        with zipfile.ZipFile(client / "res/packages/misc.pkg", "r") as zin:
+            expected, _ = _patch_terrain2_bytes(zin.read(TERRAIN2_PKG_MEMBER))
     except Exception:
-        tdl_up_to_date = False
-        merged_from = None
-
-    return {
-        "valid": True,
-        "up_to_date": terrain_up_to_date and tdl_up_to_date,
-        "has_textures": True,
-        "merged_from": merged_from,
-    }
+        return {"valid": True, "up_to_date": False}
+    return {"valid": True, "up_to_date": not outdated and terrain_bytes == expected}
 
 
 def parse_args() -> argparse.Namespace:
@@ -843,8 +612,7 @@ def main() -> int:
     summary = build_visual_xml_wotmod(args.client, args.out)
     print(
         f"Built {summary['wotmod_path']} ({summary['size']} bytes, SHA-256={summary['sha256']}, "
-        f"rules_added={summary['rules_added']}, blendGlobalThreshold={summary['blend_threshold']}, "
-        f"merged_from={summary['merged_from']})"
+        f"blendGlobalThreshold={summary['blend_threshold']})"
     )
     if args.streaming_mode != "stock":
         print(patch_engine_config(args.client, streaming_mode=args.streaming_mode))

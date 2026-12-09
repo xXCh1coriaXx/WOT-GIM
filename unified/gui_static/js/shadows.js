@@ -4,6 +4,7 @@
     $("shContactShadows").checked = Boolean(sh.contact_shadows ?? true);
     $("shWaterEffects").checked = Boolean(sh.water_effects);
     $("shTerrainVisuals").checked = Boolean(sh.terrain_visuals);
+    $("shGroundRelief").checked = Boolean(sh.ground_relief);
 
     $("shMaxFrameLatency").value = sh.max_frame_latency ?? 1;
     $("shExePatch").checked = Boolean(sh.exe_shadow_patch);
@@ -110,6 +111,7 @@
       contact_shadows: $("shContactShadows").checked,
       water_effects: $("shWaterEffects").checked,
       terrain_visuals: $("shTerrainVisuals").checked,
+      ground_relief: $("shGroundRelief").checked,
       max_frame_latency: (() => {
         const v = parseInt($("shMaxFrameLatency").value, 10);
         return Number.isFinite(v) ? Math.min(16, Math.max(0, v)) : 1;

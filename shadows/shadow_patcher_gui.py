@@ -51,10 +51,8 @@ from patch_xml_optimizations import (
     STREAMING_BACKUP,
     TDL_PKG_MEMBER,
     TERRAIN2_PKG_MEMBER,
-    build_layered_tdl_bytes,
     build_visual_xml_wotmod,
     has_4k_texture_mods,
-    has_tankport_tdl_rules,
     inspect_engine_config,
     inspect_streaming_config,
     patch_engine_config,
@@ -99,7 +97,6 @@ MANAGED_FILES = {
 WATER_RESOURCES = {TRACKSLIP_WOTMOD_MEMBER}
 TEXTURE_RESOURCE = f"res/{TDL_PKG_MEMBER}"
 TERRAIN_RESOURCE = f"res/{TERRAIN2_PKG_MEMBER}"
-VISUAL_RESOURCES = {TEXTURE_RESOURCE, TERRAIN_RESOURCE}
 UNIVERSAL_ATLAS_SCALES = (2, 3, 4)
 
 # Verified file offsets in EU 2.4.2.1 #1011 (build 2672068) win64/WorldOfTanks.exe
@@ -747,7 +744,8 @@ def shader_variant(path: Path) -> tuple[str, set[str]]:
 
 def visual_package_resources(contents: bytes) -> set[str]:
     with ZipFile(BytesIO(contents)) as package:
-        resources = VISUAL_RESOURCES if TEXTURE_RESOURCE in package.namelist() else {TERRAIN_RESOURCE}
+        # Builds before December 2026 also carried texture rules.
+        resources = {TERRAIN_RESOURCE} | ({TEXTURE_RESOURCE} & set(package.namelist()))
     validate_mod_package(contents, resources)
     return resources
 
@@ -769,39 +767,9 @@ def _loose_tdl_digest(contents: bytes) -> bytes:
     return sha256(contents).hexdigest().encode("ascii")
 
 
-def _layered_loose_tdl(client: Path, *, mod_index: ModPackageIndex | None = None) -> tuple[bytes, str] | None:
-    try:
-        contents, source, _ = build_layered_tdl_bytes(client, mod_index=mod_index)
-    except (BadZipFile, IndexError, KeyError, OSError, RuntimeError, ValueError, struct.error):
-        return None
-    return (contents, source) if source is not None else None
-
-
-def _loose_tdl_is_external(
-    client: Path, contents: bytes | None, layered: tuple[bytes, str] | None = None,
-    *, mod_index: ModPackageIndex | None = None,
-) -> bool:
-    if contents is None:
-        return False
-    recorded = read_file(client / LOOSE_TDL_HASH)
-    if recorded is not None:
-        return recorded != _loose_tdl_digest(contents)
-
-    # Older installs have no digest. Only adopt an exact reproduction of an
-    # installed terrain-only package's loose merge.
-    if not has_tankport_tdl_rules(contents):
-        return True
-    visual = read_file(client / VISUAL_MOD_REL_PATH)
-    if visual is None:
-        return True
-    try:
-        if visual_package_resources(visual) != {TERRAIN_RESOURCE}:
-            return True
-    except (BadZipFile, ValueError):
-        return True
-    if layered is None:
-        layered = _layered_loose_tdl(client, mod_index=mod_index)
-    return layered is None or contents != layered[0]
+def _loose_tdl_is_external(client: Path, contents: bytes | None) -> bool:
+    """Earlier builds could write this file and recorded its digest; anything else belongs to the user."""
+    return contents is not None and read_file(client / LOOSE_TDL_HASH) != _loose_tdl_digest(contents)
 
 
 def _effective_streaming_mode(
@@ -831,7 +799,7 @@ def collect_status(client: Path) -> dict[str, object]:
     water_mod_ok = matches_artifact(water_mod_path, DIST_WATER_WOTMOD)
     engine_cfg = inspect_engine_config(client)
     streaming_cfg = inspect_streaming_config(client)
-    mod_index = index_mod_packages(client / MOD_FOLDER, read_members={TEXTURE_RESOURCE})
+    mod_index = index_mod_packages(client / MOD_FOLDER)
     has_4k = has_4k_texture_mods(client, mod_index=mod_index)
     shader_name, shader_members = shader_variant(mod_path)
     shader_contact = shader_resources(True).issubset(shader_members)
@@ -855,27 +823,9 @@ def collect_status(client: Path) -> dict[str, object]:
             visual_variant = "Unrecognized package"
         else:
             conflict_targets[VISUAL_MOD_REL_PATH.name] = members
-            vinfo = verify_visual_wotmod_bytes(client, visual_bytes, mod_index=mod_index)
-            loose_bytes = read_file(client / LOOSE_TDL_REL_PATH)
-            layered = _layered_loose_tdl(client, mod_index=mod_index) if not vinfo["has_textures"] else None
-            if not vinfo["valid"]:
-                visual_variant = "Unrecognized package"
-            elif _loose_tdl_is_external(client, loose_bytes, layered, mod_index=mod_index):
-                visual_mod_ok = bool(vinfo["up_to_date"])
-                visual_variant = "Terrain only (external texture override preserved)"
-            elif vinfo["has_textures"]:
-                visual_mod_ok = bool(vinfo["up_to_date"])
-                visual_variant = "Terrain and textures"
-            elif layered is not None and loose_bytes == layered[0]:
-                visual_mod_ok = bool(vinfo["up_to_date"])
-                visual_variant = f"Terrain + textures (res_mods over {layered[1]})"
-            elif layered is not None and loose_bytes is not None:
-                visual_variant = f"Terrain + stale res_mods merge ({layered[1]})"
-            elif layered is not None:
-                visual_variant = f"Terrain only (res_mods merge missing for {layered[1]})"
-            else:
-                visual_mod_ok = bool(vinfo["up_to_date"])
-                visual_variant = "Terrain only"
+            vinfo = verify_visual_wotmod_bytes(client, visual_bytes)
+            visual_mod_ok = vinfo["up_to_date"]
+            visual_variant = "Terrain blending" if vinfo["valid"] else "Unrecognized package"
     raw_conflicts = (
         scan_resource_conflicts(client, conflict_targets, mod_index=mod_index)
         if mod_index.folder.is_dir() else []
@@ -1104,26 +1054,20 @@ def apply_profile(client: Path, profile: str, settings: ProxySettings, *, probe:
             raise ValueError(f"Missing EU mod folder: {client / MOD_FOLDER}")
         replay = profile == "replay"
         enabled = profile != "stock"
-        mod_index = index_mod_packages(client / MOD_FOLDER, read_members={TEXTURE_RESOURCE}) if enabled else None
+        mod_index = index_mod_packages(client / MOD_FOLDER) if enabled else None
         eff_streaming_mode = _effective_streaming_mode(client, profile, settings, mod_index=mod_index)
         use_shader = enabled and settings.use_wotmod
         use_water = enabled and settings.use_water_mod
         use_visual = enabled and settings.use_visual_mod
         loose_tdl = read_file(client / LOOSE_TDL_REL_PATH)
-        layered = _layered_loose_tdl(client, mod_index=mod_index) if use_visual else None
-        external_loose_tdl = _loose_tdl_is_external(client, loose_tdl, layered, mod_index=mod_index)
-        if external_loose_tdl:
-            layered = None
+        external_loose_tdl = _loose_tdl_is_external(client, loose_tdl)
         resources = {}
         if use_shader:
             resources[MOD_NAME] = shader_resources(settings.use_ss_shadows, probe)
         if use_water:
             resources[WATER_MOD_REL_PATH.name] = WATER_RESOURCES
         if use_visual:
-            if layered is not None:
-                resources[VISUAL_MOD_REL_PATH.name] = {TERRAIN_RESOURCE}
-            else:
-                resources[VISUAL_MOD_REL_PATH.name] = VISUAL_RESOURCES
+            resources[VISUAL_MOD_REL_PATH.name] = {TERRAIN_RESOURCE}
         conflict_index = mod_index
         if excluded_conflict is not None:
             excluded_path, expected_digest = excluded_conflict
@@ -1132,15 +1076,10 @@ def apply_profile(client: Path, profile: str, settings: ProxySettings, *, probe:
                 raise RuntimeError("Unified core changed before conflict inspection")
             conflict_index = ModPackageIndex(mod_index.folder, tuple(
                 package for package in mod_index.packages if package.path.resolve() != excluded_path
-            ), mod_index.read_members)
-        conflicts = scan_resource_conflicts(
-            client, resources, replaced_loose=None if external_loose_tdl else client / LOOSE_TDL_REL_PATH,
-            mod_index=conflict_index,
-        )
-        texture_conflicts = [conflict.message for conflict in conflicts if conflict.resource == TEXTURE_RESOURCE]
-        blocking = [conflict.message for conflict in conflicts if conflict.resource != TEXTURE_RESOURCE]
-        if blocking:
-            raise ValueError("\n".join(blocking))
+            ))
+        conflicts = scan_resource_conflicts(client, resources, mod_index=conflict_index)
+        if conflicts:
+            raise ValueError("\n".join(conflict.message for conflict in conflicts))
 
         tuning_changes = []
         with TemporaryDirectory(prefix="shadow-port-") as temp:
@@ -1178,15 +1117,7 @@ def apply_profile(client: Path, profile: str, settings: ProxySettings, *, probe:
                 desired[WATER_MOD_REL_PATH] = verified_water_package(client)
             if use_visual:
                 visual = stage / VISUAL_MOD_REL_PATH.name
-                if layered is not None:
-                    build_visual_xml_wotmod(client, visual, include_textures=False)
-                    layered_tdl, _ = layered
-                    desired[LOOSE_TDL_REL_PATH] = layered_tdl
-                    desired[LOOSE_TDL_HASH] = _loose_tdl_digest(layered_tdl)
-                else:
-                    build_visual_xml_wotmod(
-                        client, visual, include_textures=not texture_conflicts, mod_index=mod_index,
-                    )
+                build_visual_xml_wotmod(client, visual)
                 desired[VISUAL_MOD_REL_PATH] = visual.read_bytes()
         if preview:
             changes = []
@@ -1215,15 +1146,8 @@ def apply_profile(client: Path, profile: str, settings: ProxySettings, *, probe:
     if enabled and eff_streaming_mode != "stock":
         logs.append(f"4K texture streaming profile ({eff_streaming_mode}).")
     logs.extend(tuning_changes)
-    if layered is not None:
-        logs.append(f"Texture rules from {layered[1]} with TankPort rules layered in res_mods.")
-    elif use_visual and not texture_conflicts:
-        logs.append(f"Texture rules from {VISUAL_MOD_REL_PATH.name}.")
     if external_loose_tdl:
         logs.append(f"Keep external texture override {LOOSE_TDL_REL_PATH}.")
-    if texture_conflicts:
-        logs.append("Terrain only. Existing texture rules take precedence.")
-        logs.extend(texture_conflicts)
     logs.extend(str(path) for path in changes)
     return logs
 
@@ -1315,10 +1239,10 @@ OPTION_HELP: dict[str, tuple[str, str, str, str]] = {
         f"mods\\{MOD_DIRECTORY}\\{WATER_MOD_REL_PATH.name}",
     ),
     "visual": (
-        "Terrain and textures",
-        "Upgrades terrain detail blending and stops distant tank textures from turning blurry; merges cleanly if 4K tank mods are present.",
-        "Negligible GPU cost; keeps crisp textures visible slightly farther out.",
-        f"mods\\{MOD_DIRECTORY}\\{VISUAL_MOD_REL_PATH.name} (and res_mods\\{MOD_DIRECTORY}\\system\\data\\texture_detail_levels.xml if merged)",
+        "Terrain blending",
+        "Uses the RU client's setting for how ground textures mix where they meet.",
+        "No noticeable GPU cost expected.",
+        f"mods\\{MOD_DIRECTORY}\\{VISUAL_MOD_REL_PATH.name}",
     ),
     "ss_shadows": (
         "Tank contact shadows (Experimental — off by default)",
@@ -1424,7 +1348,7 @@ OPTION_HELP: dict[str, tuple[str, str, str, str]] = {
     ),
     "recommended": (
         "Recommended Setup (Preview TankPort 2.0 Sweet Spot)",
-        "Pre-selects Universal with 3× D32 Atlas, 300 m/50 m shadows, Water, Terrain & Textures, Low Latency, Contact Shadows OFF, and auto-detected 4K Streaming.",
+        "Pre-selects Universal with 3× D32 Atlas, 300 m/50 m shadows, Water, Terrain Blending, Low Latency, Contact Shadows OFF, and auto-detected 4K Streaming.",
         "Balanced TankPort 2.0 sweet spot; nothing is written to disk until you click Apply Profile.",
         "Preview only — click Apply Profile to write changes",
     ),
@@ -1761,7 +1685,7 @@ class ShadowPatcherApp:
             ("streaming", "4K Texture Streaming", self.var_streaming_status),
             ("mod", "Shadow Shaders", self.var_mod_status),
             ("water", "Shallow Water Effects", self.var_water_mod_status),
-            ("visual", "Terrain & Textures", self.var_visual_mod_status),
+            ("visual", "Terrain Blending", self.var_visual_mod_status),
             ("bak", "Automatic Backup", self.var_bak_status),
         )
         for idx, (key, title, var) in enumerate(status_rows):
@@ -1943,8 +1867,8 @@ class ShadowPatcherApp:
                 False,
             ),
             (
-                "Terrain and textures",
-                "Improves terrain detail and prevents blurry tank textures (auto-merges with 4K mods).",
+                "Terrain blending",
+                "Uses the RU client's setting for how ground textures mix.",
                 self.var_use_visual_mod,
                 "visual",
                 False,
@@ -2573,7 +2497,7 @@ class ShadowPatcherApp:
             self._status_tooltips["visual"] = f"Package: {VISUAL_MOD_REL_PATH} ({variant}, up_to_date={st['visual_mod_up_to_date']})"
         else:
             self._set_badge("visual", "OFF", "gray")
-            self.var_visual_mod_status.set("Not installed (using stock terrain & texture detail rules)")
+            self.var_visual_mod_status.set("Not installed (using stock terrain blending)")
             self._status_tooltips["visual"] = f"Package: {VISUAL_MOD_REL_PATH}"
 
         # 8. Backup & Recovery
@@ -2738,8 +2662,8 @@ def parse_args() -> argparse.Namespace:
     water.add_argument("--with-water", dest="water", action="store_true", default=None, help="Include the shallow-water port")
     water.add_argument("--no-water-mod", dest="water", action="store_false", help="Omit the shallow-water port")
     visual = parser.add_mutually_exclusive_group()
-    visual.add_argument("--with-visual", dest="visual", action="store_true", default=None, help="Include the terrain and texture port")
-    visual.add_argument("--no-visual-mod", dest="visual", action="store_false", help="Omit the terrain and texture port")
+    visual.add_argument("--with-visual", dest="visual", action="store_true", default=None, help="Include the terrain blending port")
+    visual.add_argument("--no-visual-mod", dest="visual", action="store_false", help="Omit the terrain blending port")
     parser.add_argument("--with-ss-shadows", action="store_true", help="Include tank-only contact shadows")
     parser.add_argument("--no-universal-shadow-patch", action="store_true",
                         help="Use the stock executable with Universal")
