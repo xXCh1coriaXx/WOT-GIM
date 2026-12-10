@@ -20,6 +20,8 @@ from gui import GUI_CTRL_MODE_FLAG
 from . import motion
 from . import panel as ui
 from .effects import COLOUR, Effects, Time, distance_ahead
+from .film import Film
+from .path import frozen
 
 # Saved in studio.json. The film look is not: every replay starts clean.
 settings = {'mouse': 0.5, 'smooth': 0.0, 'shake': 0.0, 'x': 60.0, 'y': 190.0, 'tab': 'Camera', 'ramp': True}
@@ -32,6 +34,7 @@ _clock = getattr(time, 'clock', None) or time.time
 SPEEDS = (0.05, 4.0)
 FLYING = (0.5, 60.0)
 FOCUS = (2.0, 200.0)
+ROWS = 7  # points the list shows at once
 
 
 def init(host):
@@ -90,7 +93,14 @@ def on_key(is_down, key, is_repeat):
         wake()
         if key == Keys.KEY_F4 and _studio is not None and _studio.awake:
             _safely('window', _studio.toggle_window)
-    return key == Keys.KEY_F4
+    if key == Keys.KEY_F4:
+        return True
+    if _studio is None or not _studio.awake or key not in (Keys.KEY_F5, Keys.KEY_F6, Keys.KEY_F7):
+        return False
+    if is_down and not is_repeat:
+        _safely('path', {Keys.KEY_F5: _studio.add_point, Keys.KEY_F6: lambda: _studio.fly(False),
+                         Keys.KEY_F7: lambda: _studio.fly(True)}[key])
+    return True
 
 
 def zoom_delay():
@@ -139,14 +149,29 @@ def _safely(name, action):
             _host._notify('WOT G.I.M: "%s" does not work here. See studio.log' % name)
 
 
+class _Store(object):
+    """movies.json: the paths of every battle."""
+
+    def load(self):
+        try:
+            saved = _host._read_json(_file('movies.json'), {})
+            return saved if isinstance(saved, dict) else {}
+        except Exception:
+            return {}
+
+    def save(self, saved):
+        _host._write_json(_file('movies.json'), saved)
+
+
 class _Studio(object):
     def __init__(self):
         self.awake, self.our_cursor, self.reopen, self.free = False, False, False, False
-        self.launcher = self.window = self.frame = None
+        self.launcher = self.window = self.frame = self.count = None
         self.effects, self.time, self.glide = Effects(), Time(), motion.Glide()
         self.last = _clock()
         self.look = dict(blur=False, auto=True, focus=15.0, strength=0.5, vignette=0.0, bars='', grid=False, hud=True,
                          **dict((name, 1.0) for name in COLOUR))
+        self.film = Film(self, _host, _Store())
 
     # --- life ---
 
@@ -155,19 +180,19 @@ class _Studio(object):
         self.launcher = ui.Panel(GUI.screenResolution(), 60.0, 130.0, 130.0, 40.0)
         ui.Button(self.launcher, 0, 0, 130, 'Studio', self.toggle_window, lambda: self.window is not None, 40)
         self.draw_frame()
-        if self.reopen:
+        if self.reopen and not self.hidden():
             self.toggle_window()
         self.tick()
 
     def rest(self):
         """Everything off the screen, but the film look stays."""
-        self.reopen, self.awake = self.window is not None, False
+        self.reopen, self.awake = self.window is not None or self.reopen, False
         self.hold_cursor(False)
         self.close_window()
-        for panel in (self.launcher, self.frame):
+        for panel in (self.launcher, self.frame, self.count):
             if panel is not None:
                 panel.close()
-        self.launcher = self.frame = None
+        self.launcher = self.frame = self.count = None
 
     def end(self):
         for name, action in (('closing', self.rest), ('speed', self.time.normal), ('HUD', lambda: self.show_hud(True))):
@@ -198,7 +223,13 @@ class _Studio(object):
             self.glide = motion.Glide()
             if self.window is not None:
                 self.open_window()
-        self.mouse()
+        if not self.hidden():
+            self.mouse()
+        if self.film.active and not self.free:  # still jumping to the start, or the player left the free camera
+            _safely('flight', lambda: self.film.arrived(dt) and self.film.stop())
+        if self.film.changed and not BigWorld.isKeyDown(Keys.KEY_LEFTMOUSE):
+            _safely('path', lambda: self.change_path(self.film.save))
+        self.show_countdown(self.film.countdown())
         _safely('smooth speed', lambda: self.time.follow(dt))
         if self.look['blur'] and self.look['auto']:
             _safely('automatic focus', lambda: self.focus_ahead(dt))
@@ -233,6 +264,11 @@ class _Studio(object):
 
     def steady(self, camera, before, dt):
         strength = settings['shake'] * _host._zoom_scale()
+        if self.film.fly(dt):
+            self.glide = motion.Glide()
+            if strength:
+                self.shake(camera, strength)
+            return
         if settings['smooth'] < 0.01 and strength == 0.0 and not any(self.glide.left):
             return
         (old_place, old_turn), place, turn = before, camera._position, camera._ypr
@@ -243,8 +279,67 @@ class _Studio(object):
         limit = _host._PITCH_LIMIT
         yaw, pitch, roll = old_turn.x + moved[3], max(-limit, min(limit, old_turn.y + moved[4])), old_turn.z + moved[5]
         camera._ypr = Math.Vector3(motion.wrap(yaw), pitch, motion.wrap(roll))
-        shaken = motion.shake(_clock(), strength)
-        camera._setupCameraViewProvider(Math.Vector3(yaw + shaken[0], pitch + shaken[1], roll + shaken[2]), camera._position)
+        self.shake(camera, strength)
+
+    def shake(self, camera, strength):
+        """Only what is shown moves. The camera itself stays where it is."""
+        turn, shaken = camera._ypr, motion.shake(_clock(), strength)
+        camera._setupCameraViewProvider(
+            Math.Vector3(turn.x + shaken[0], turn.y + shaken[1], turn.z + shaken[2]), camera._position)
+
+    def camera(self):
+        return _host._get_video_camera(_host._get_input_handler())
+
+    # --- flying along a path ---
+
+    def hidden(self):
+        """Nothing of ours is on the screen while recording, except the bars."""
+        return self.film.active and self.film.recording
+
+    def flight_changed(self):
+        if self.hidden():
+            self.reopen = self.reopen or self.window is not None
+            self.hold_cursor(False)
+            self.close_window()
+            if self.launcher is not None:
+                self.launcher.show(False)
+            _host._set_hud_visible(False)
+        elif not self.film.active:
+            self.show_countdown('')
+            if self.look['hud']:
+                _host._set_hud_visible(True)
+            if self.awake and self.reopen:
+                self.toggle_window()
+        self.draw_frame()
+
+    def show_countdown(self, text):
+        if self.count is None:
+            if not text:
+                return
+            self.count = ui.Panel(GUI.screenResolution())
+            ui.Label(self.count, self.count.screen.width / self.count.screen.scale / 2.0, 420, text, style='big', side='CENTER')
+        self.count.parts[0].set(text)
+
+    def fly(self, recording):
+        if self.film.active:
+            self.film.stop()
+        else:
+            self.film.play(recording)
+
+    def change_path(self, action):
+        """Any change to the path, then the list again."""
+        if self.film.active:
+            self.film.stop()
+        action()
+        if self.window is not None:
+            self.open_window()
+
+    def add_point(self):
+        if not _host._in_video_mode():
+            _host._notify('WOT G.I.M: open the free camera first (F3)')
+            return
+        self.change_path(self.film.add)
+        _host._notify('WOT G.I.M: point %d of %d saved' % (self.film.selected + 1, len(self.film.points)))
 
     # --- window ---
 
@@ -268,19 +363,18 @@ class _Studio(object):
             settings['tab'] = tab
         build = {'Time': self.time_tab, 'Look': self.look_tab}
         if self.free:
-            build['Camera'] = self.camera_tab
+            build.update(Camera=self.camera_tab, Path=self.path_tab)
         tab = settings['tab'] if settings['tab'] in build else 'Time'
         self.window = window = ui.Panel(GUI.screenResolution(), settings['x'], settings['y'], 460.0, 100.0)
         try:
             back = ui.Box(window, 0, 0, 460, 100, 'back', 0.09)
             ui.Title(window, 460, 46, 'CAMERA STUDIO')
             ui.Button(window, 460 - 44, 4, 38, 'x', self.close_window)
-            for i, name in enumerate(('Camera', 'Time', 'Look')):
-                if name in build:
-                    ui.Button(window, 18 + i * 144, 60, 136, name, lambda name=name: self.open_window(name),
-                              lambda name=name: tab == name)
-                else:
-                    ui.Button(window, 18 + i * 144, 60, 136, 'Free cam', self.free_camera)
+            tabs = [(name, lambda name=name: self.open_window(name), lambda name=name: tab == name)
+                    for name in ('Camera', 'Path', 'Time', 'Look') if name in build]
+            if not self.free:
+                tabs.append(('Free cam', self.free_camera, None))
+            self.buttons(window, 18.0, 60.0, 424.0, tabs)
             window.height = build[tab](window, 18.0, 116.0, 424.0) + 18.0
             back.move(0, 0, 460, window.height)
             window.move(window.x, window.y)
@@ -310,8 +404,7 @@ class _Studio(object):
         def keep(name):
             return lambda value: settings.__setitem__(name, value)
 
-        def camera():
-            return _host._get_video_camera(_host._get_input_handler())
+        camera = self.camera
 
         def flying():
             return min(FLYING[1], max(FLYING[0], float(camera()._movementSensor.sensitivity)))
@@ -343,6 +436,60 @@ class _Studio(object):
         return self.buttons(window, x, y + 4, width, (
             ('Normal zoom', _host._reset_video_fov, None), ('Level', _host._reset_video_roll, None),
             ('Leave', self.free_camera, None))) - 8
+
+    def path_tab(self, window, x, y, width):
+        film, entry = self.film, self.film.path
+        points, selected = film.points, film.selected
+
+        def change(action):
+            return lambda: _safely('path', lambda: self.change_path(action))
+
+        def keep(where, name, change_value=lambda value: value):
+            def action(value):
+                where[name] = change_value(value)
+                film.changed = True
+            return action
+
+        def toggle_soft():
+            entry['soft'] = not entry['soft']
+            film.save()
+
+        ui.Button(window, x, y, 38, '<', change(lambda: film.switch(-1)))
+        ui.Label(window, x + 50, y + 19, 'Path %d of %d' % (film.current + 1, len(film.paths)))
+        ui.Button(window, x + 178, y, 38, '>', change(lambda: film.switch(1)))
+        ui.Button(window, x + 224, y, 72, 'New', change(film.start_new))
+        ui.Button(window, x + 304, y, 120, 'Delete all', change(film.remove_path))
+        y += 50
+        if not points:
+            ui.Label(window, x, y + 14, 'Fly to a good view and press F5.', ui.MUTED)
+            ui.Label(window, x, y + 42, 'Later in the replay, do it again.', ui.MUTED)
+            ui.Label(window, x, y + 70, 'Two points while paused: time stands still.', ui.MUTED)
+            return self.buttons(window, x, y + 94, width, (('Add point  F5', self.add_point, None),)) - 8
+        top = max(0, min(selected - ROWS // 2, len(points) - ROWS))
+        for i in range(top, min(len(points), top + ROWS)):
+            point = points[i]
+            stands = 'still %.1f s' % point['freeze'] if frozen(points, i) else '%.2fx' % point['speed']
+            ui.Row(window, x, y, width, ((10, '%d' % (i + 1)), (48, motion.clock(point['time'])),
+                                         (166, '%d deg' % round(math.degrees(point['fov']))), (270, stands)),
+                   change(lambda i=i: film.show(i)), lambda i=i: film.selected == i)
+            y += ui.Row.HEIGHT
+        y = self.buttons(window, x, y + 8, width, (
+            ('Add  F5', self.add_point, None), ('Replace', change(film.update), None), ('Delete', change(film.remove), None),
+            ('Go to', film.jump, None)))
+        point = film.point
+        if frozen(points, selected):
+            y = self.slider(window, x, y + 6, width, 'Time stands still for', keep(point, 'freeze', lambda value: 0.5 + 14.5 * value),
+                            lambda: (point['freeze'] - 0.5) / 14.5, lambda _: '%.1f s' % point['freeze'])
+        else:
+            y = self.slider(window, x, y + 6, width, 'Speed from point %d' % (selected + 1),
+                            keep(point, 'speed', lambda value: motion.from_scale(value, SPEEDS)),
+                            lambda: motion.on_scale(min(SPEEDS[1], max(SPEEDS[0], point['speed'])), SPEEDS),
+                            lambda _: '%.2fx' % point['speed'])
+        y = self.slider(window, x, y, width, 'Curve', keep(entry, 'curve'), lambda: entry['curve'],
+                        lambda value: 'straight' if value < 0.005 else '%d%%' % round(value * 100))
+        y = self.buttons(window, x, y, width, (('Soft start and stop', toggle_soft, lambda: entry['soft']),))
+        return self.buttons(window, x, y, width, (
+            ('Play  F6', lambda: self.fly(False), lambda: film.active), ('Record  F7', lambda: self.fly(True), None))) - 8
 
     def time_tab(self, window, x, y, width):
         clock = self.time
@@ -423,6 +570,11 @@ class _Studio(object):
             self.look['focus'] = focus
             self.effects.blur_background(True, focus, self.look['strength'])
 
+    def set_focus(self, focus):
+        if abs(focus / self.look['focus'] - 1.0) > 0.002:
+            self.look['focus'] = focus
+            self.effects.blur_background(True, focus, self.look['strength'])
+
     def show_hud(self, visible):
         if self.look['hud'] != visible:
             self.look['hud'] = visible
@@ -450,7 +602,7 @@ class _Studio(object):
         if side > 1:
             ui.Box(frame, 0, 0, side, high, 'black', 0.095)
             ui.Box(frame, wide - side, 0, side, high, 'black', 0.095)
-        if self.look['grid']:
+        if self.look['grid'] and not self.hidden():
             for third in (1, 2):
                 ui.Box(frame, side + picture[0] * third / 3.0 - 1, top, 2, picture[1], 'grid', 0.094)
                 ui.Box(frame, side, top + picture[1] * third / 3.0 - 1, picture[0], 2, 'grid', 0.094)

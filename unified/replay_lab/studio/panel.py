@@ -35,6 +35,8 @@ class Screen(object):
 
     def font(self, style):
         size = min(FONT_SIZES, key=lambda pixels: abs(pixels - 22.0 * self.scale))
+        if style == 'big':
+            return 'wotgim_bold_%d.font' % FONT_SIZES[-1]
         return 'wotgim_%s_%d.font' % (style, size)
 
 
@@ -147,6 +149,25 @@ class Button(Control):
             self.box.paint('accent_hover' if hover else 'accent')
         else:
             self.box.paint('hover' if hover else 'control')
+
+    def press(self, x, y):
+        self.action()
+
+
+class Row(Control):
+    """A line of a list, with its texts at fixed places."""
+
+    HEIGHT = 32
+
+    def __init__(self, panel, x, y, width, texts, action, read):
+        Control.__init__(self, panel, x, y, width, self.HEIGHT)
+        self.box = Box(panel, x, y, width, self.HEIGHT - 2, 'title', 0.07)
+        for place, text in texts:
+            Label(panel, x + place, y + self.HEIGHT / 2.0 - 1, text)
+        self.action, self.read = action, read
+
+    def paint(self, hover):
+        self.box.paint('accent' if self.read() else 'hover' if hover else 'title')
 
     def press(self, x, y):
         self.action()

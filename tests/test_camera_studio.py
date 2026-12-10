@@ -3,6 +3,8 @@ import base64
 import enum
 import importlib.util
 import io
+import json
+import math
 import sys
 import tempfile
 import types
@@ -81,7 +83,7 @@ class StudioTests(unittest.TestCase):
         self.cursor, self.down, self.calls = [0.0, 0.0], set(), []
         self.gui = _strict_gui(self.cursor)
         keys = env["keys"]
-        keys.KEY_F4, keys.KEY_LEFTMOUSE = 62, LEFT_BUTTON
+        keys.KEY_F4, keys.KEY_F5, keys.KEY_F6, keys.KEY_F7, keys.KEY_LEFTMOUSE = 62, 63, 64, 65, LEFT_BUTTON
         bw = env["bw"]
         bw.isKeyDown = lambda key: key in self.down
 
@@ -136,7 +138,8 @@ class StudioTests(unittest.TestCase):
         mods = types.ModuleType("gui.mods")
         mods.wotgim_studio = self.studio
         modules = {"GUI": self.gui, "AvatarInputHandler.cameras": cameras, "ProjectileMover": projectiles, "gui.mods": mods, "gui.mods.wotgim_studio": self.studio}
-        for name in ("gui.mods.wotgim_studio.panel", "gui.mods.wotgim_studio.effects", "gui.mods.wotgim_studio.motion", "replay_lab.mod_wotgim_replay_cam"):
+        for name in ("gui.mods.wotgim_studio.panel", "gui.mods.wotgim_studio.effects", "gui.mods.wotgim_studio.motion",
+                     "gui.mods.wotgim_studio.film", "gui.mods.wotgim_studio.path", "replay_lab.mod_wotgim_replay_cam"):
             sys.modules.pop(name, None)
             self.addCleanup(sys.modules.pop, name, None)
         patcher = mock.patch.dict(sys.modules, modules)
@@ -417,6 +420,175 @@ class StudioTests(unittest.TestCase):
         self.assertEqual(self.studio._studio.look["vignette"], 1.0)
         self.assertNotIn("vignette", [call[0] for call in self.calls])
 
+    # --- paths ---
+
+    def put(self, x, time, speed=1.0):
+        camera = self.env["video_cam"]
+        camera._position = sys.modules["Math"].Vector3(x, 5.0, 0.0)
+        self.replay.currentTime = time
+        self.replay._BattleReplay__replayCtrl.playbackSpeed = speed
+        self.press("F5")
+
+    def replay_runs(self, seconds, rate=60, grain=0.1):
+        """The replay plays at the speed it is told, and its clock moves in steps. Returns what the camera did."""
+        ctrl, camera, seen = self.replay._BattleReplay__replayCtrl, self.env["video_cam"], []
+        exact = getattr(self, "exact", self.replay.currentTime)
+        for _ in range(int(seconds * rate)):
+            if self.replay.warped_to:
+                exact = self.replay.warped_to.pop()
+                self.replay.warped_to.clear()
+            exact += ctrl.playbackSpeed / rate
+            self.replay.currentTime = exact // grain * grain
+            self.now += 1 / rate
+            camera._update()
+            self.studio._studio.tick()
+            self.exact = exact
+            seen.append((self.replay.currentTime, camera._position.x, ctrl.playbackSpeed, self.env["state"]["hud_visible"]))
+        return seen
+
+    def make_path(self):
+        self.mod._clock = lambda: self.now
+        self.open("Path")
+        self.put(0.0, 100.0)
+        self.put(10.0, 102.0, 0.5)
+        self.put(20.0, 104.0)
+
+    def test_points_are_kept_in_order_and_saved(self):
+        self.make_path()
+        self.put(5.0, 101.0)
+        film = self.studio._studio.film
+        self.assertEqual([point["time"] for point in film.points], [100.0, 101.0, 102.0, 104.0])
+        self.assertEqual(film.selected, 1)
+        self.click("Delete")
+        self.assertEqual(len(film.points), 3)
+        self.click("New")
+        self.put(1.0, 50.0)
+        self.studio.sleep()
+        self.open("Path")
+        film = self.studio._studio.film
+        self.assertEqual([len(entry["points"]) for entry in film.paths], [3, 1])
+        self.assertIsNot(film.paths[0]["points"], None)
+        self.click("Delete all")
+        self.click("Delete all")
+        self.click("Delete all")
+        self.assertEqual(json.loads((self.log.parent / "movies.json").read_text()), {})
+        self.assertEqual(self.problems(), "")
+
+    def test_paths_belong_to_their_battle(self):
+        self.env["player"].arenaUniqueID = 111
+        self.make_path()
+        self.studio.sleep()
+        self.env["player"].arenaUniqueID = 222  # the next battle, saved as replay_last_battle.wotreplay too
+        self.open("Path")
+        self.assertEqual(self.studio._studio.film.points, [])
+
+    def test_play_follows_the_path_smoothly(self):
+        self.make_path()
+        self.press("F6")
+        seen = self.replay_runs(12)
+        self.assertIsNotNone(self.window)
+        places = [x for _, x, _, _ in seen]
+        self.assertEqual(places, sorted(places))
+        steps = [b - a for a, b in zip(places, places[1:])]
+        self.assertLess(max(steps), 0.2)  # no jump, although the clock moves in steps of 0.1 s
+        self.assertAlmostEqual(places[-1], 20.0, places=3)
+        film = self.studio._studio.film
+        track = sys.modules["gui.mods.wotgim_studio.path"].Track(film.points)
+        for time, x, _, _ in seen:  # never more than 0.15 s away from the action
+            if 100 < time < 104:
+                self.assertTrue(track.view(time - 100.15)[0][0] - 1e-6 <= x <= track.view(time - 99.85)[0][0] + 1e-6, time)
+        speeds = [speed for time, _, speed, _ in seen if 101.5 < time < 102.4]
+        self.assertTrue(0.4 < min(speeds) < 0.6)
+        self.assertFalse(self.studio._studio.film.active)
+        self.assertEqual(self.replay.speed_idxs[-1], 0)  # paused at the end
+        self.assertEqual(self.problems(), "")
+
+    def test_two_points_at_the_same_moment_stop_the_world(self):
+        self.mod._clock = lambda: self.now
+        self.open("Path")
+        self.put(0.0, 100.0)
+        self.put(10.0, 102.0)
+        self.put(20.0, 102.0)
+        self.put(30.0, 104.0)
+        self.control("2")
+        self.press("F6")
+        seen = self.replay_runs(12)
+        still = [x for _, x, speed, _ in seen if speed == 0.0 and 10.01 < x < 19.99]
+        self.assertAlmostEqual(len(still) / 60, 3.0, delta=0.4)
+        self.assertEqual({time for time, x, speed, _ in seen if speed == 0.0 and 10.01 < x < 19.99}, {still and max(
+            time for time, x, speed, _ in seen if speed == 0.0 and x < 19.99)})
+        self.assertAlmostEqual(seen[-1][1], 30.0, places=3)
+
+    def test_recording_hides_everything_and_counts_down(self):
+        self.make_path()
+        self.press("F7")
+        self.assertEqual(self.replay.warped_to, [97.0])
+        self.assertIsNone(self.window)
+        numbers = []
+        for _ in range(16):
+            seen = self.replay_runs(0.2)
+            numbers.append(self.studio._studio.count.parts[0].text if self.studio._studio.count else "")
+            if self.studio._studio.film.active:
+                self.assertFalse(seen[-1][3])
+                self.assertFalse(self.studio._studio.launcher.visible)
+        self.assertEqual([n for n in dict.fromkeys(numbers)], ["3", "2", "1", ""])
+        self.replay_runs(12)
+        self.assertFalse(self.studio._studio.film.active)
+        self.assertIsNotNone(self.window)
+        self.assertTrue(self.env["state"]["hud_visible"])
+        self.assertEqual(self.problems(), "")
+
+    def test_recording_survives_the_jump_back(self):
+        self.make_path()
+        self.press("F7")
+        self.replay.isTimeWarpInProgress = True
+        self.env["aih"].ctrlModeName = "arcade"
+        self.studio.sleep()
+        self.replay.isTimeWarpInProgress = False
+        self.env["state"]["hud_visible"] = True  # the game builds its screen again
+        self.env["aih"].ctrlModeName = "video"
+        self.env["replay_events"].onTimeWarpFinish.fire()
+        self.assertFalse(self.replay_runs(1)[-1][3])
+        self.assertIsNone(self.window)
+        self.replay_runs(14)
+        self.assertIsNotNone(self.window)
+
+    def test_leaving_the_free_camera_ends_the_flight(self):
+        self.make_path()
+        self.press("F6")
+        self.replay_runs(1)
+        self.env["aih"].ctrlModeName = "arcade"
+        self.tick()
+        self.assertFalse(self.studio._studio.film.active)
+
+    def test_one_point_is_not_a_path(self):
+        self.open("Path")
+        self.put(0.0, 100.0)
+        self.press("F6")
+        self.assertFalse(self.studio._studio.film.active)
+        self.assertIn("two points", self.env["state"]["toasts"][-1])
+
+    def test_sliders_save_once_when_let_go(self):
+        self.make_path()
+        with mock.patch.object(self.mod, "_write_json", side_effect=self.mod._write_json) as write:
+            self.hold(self.control("Curve"), 0.0)
+            self.tick()
+            movies = [call for call in write.call_args_list if "movies" in call.args[0]]
+            self.assertEqual(movies, [])
+            self.down.discard(LEFT_BUTTON)
+            self.tick()
+            self.tick()
+            movies = [call for call in write.call_args_list if "movies" in call.args[0]]
+            self.assertEqual(len(movies), 1)
+        self.assertEqual(self.studio._studio.film.path["curve"], 0.0)
+
+    def test_long_lists_show_the_selected_point(self):
+        self.open("Path")
+        for i in range(12):
+            self.put(float(i), 100.0 + i)
+        self.control("12")
+        self.assertLessEqual(self.window.height, 1000)
+
     # --- look ---
 
     def test_every_look_is_put_back(self):
@@ -532,6 +704,52 @@ class MotionTests(unittest.TestCase):
         weak, strong = self.motion.blur_ranges(20.0, 0.0), self.motion.blur_ranges(20.0, 1.0)
         self.assertTrue(weak[0] < strong[0] < 20 < strong[2] < weak[2])
         self.assertLess(strong[3], weak[3])
+
+
+class TrackTests(unittest.TestCase):
+    def setUp(self):
+        package = types.ModuleType("studio_pure")
+        package.__path__ = [str(STUDIO)]
+        with mock.patch.dict(sys.modules, {"studio_pure": package}):
+            self.path = importlib.import_module("studio_pure.path")
+
+    def point(self, time, x, yaw=0.0, fov=1.0, speed=1.0, freeze=3.0):
+        return dict(time=time, pos=[x, 0.0, 0.0], ypr=[yaw, 0.0, 0.0], fov=fov, speed=speed, freeze=freeze, focus=10.0)
+
+    def test_passes_every_point_without_jumps_in_speed(self):
+        points = [self.point(0, 0), self.point(1, 4), self.point(3, 5), self.point(3.5, 9), self.point(6, 2)]
+        track = self.path.Track(points, 1.0, True)
+        for knot, point in zip(track.knots, points):
+            self.assertAlmostEqual(track.view(knot)[0][0], point["pos"][0], places=9)
+        places = [track.view(i / 1000)[0][0] for i in range(6001)]
+        pace = [(b - a) * 1000 for a, b in zip(places, places[1:])]
+        self.assertLess(max(abs(b - a) for a, b in zip(pace, pace[1:])), 0.2)
+        self.assertLess(abs(pace[0]) + abs(pace[-1]), 0.1)  # soft start and stop
+
+    def test_straight_lines(self):
+        track = self.path.Track([self.point(0, 0), self.point(1, 4), self.point(3, 0)], 0.0, False)
+        self.assertAlmostEqual(track.view(0.5)[0][0], 2.0)
+        self.assertAlmostEqual(track.view(2.0)[0][0], 2.0)
+
+    def test_turns_the_short_way(self):
+        track = self.path.Track([self.point(0, 0, math.radians(179)), self.point(1, 0, math.radians(-179))])
+        self.assertAlmostEqual(math.degrees(track.view(0.5)[1][0]), 180.0, places=6)
+
+    def test_zoom_and_speed_change_by_ratio(self):
+        track = self.path.Track([self.point(0, 0, fov=0.25, speed=0.1), self.point(1, 0, fov=1.0, speed=1.0)], 0.0)
+        self.assertAlmostEqual(track.view(0.5)[2], 0.5)
+        self.assertAlmostEqual(track.speed(0.5), math.sqrt(0.1))
+
+    def test_the_flight_is_the_same_at_30_and_240_frames(self):
+        ends = []
+        for rate in (30, 240):
+            run = self.path.Run(self.path.Track([self.point(10, 0), self.point(14, 8, speed=0.25), self.point(16, 20)]))
+            now = 9.5
+            for _ in range(int(4.0 * rate)):
+                run.step(now, 1 / rate)
+                now += run.speed / rate
+            ends.append(run.track.view(run.second)[0][0])
+        self.assertAlmostEqual(*ends, delta=0.1)
 
 
 class PackagingTests(unittest.TestCase):

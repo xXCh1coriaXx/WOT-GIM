@@ -48,7 +48,7 @@ That's it. Get close to your tank to see the difference.
 
 **Replay Lab.** Open a replay from the **Replay Lab** tab. In the replay, press **F3** for the free camera, **Ctrl+F8** to save the scene and **Ctrl+F9** to take a screenshot. The tab lists all the controls.
 
-For films, hold **Ctrl** in a replay and click **Studio** (or press **F4**). The window has any replay speed, jumps in time, and film effects such as a blurred background and black bars. In the free camera it also has camera smoothing and hand-held shake. Drag it by its title. **Reset look** turns the effects off, and they end with the replay.
+For films, hold **Ctrl** in a replay and click **Studio** (or press **F4**). The window has any replay speed, jumps in time, and film effects such as a blurred background and black bars. In the free camera it also has camera smoothing, hand-held shake and **camera paths**: press **F5** at each view you want, **F6** to watch the flight and **F7** to record it. F7 hides everything and counts down from 3, so start your recording program first. Drag it by its title. **Reset look** turns the effects off, and they end with the replay.
 
 **Frame Inspector.** Save everything the game draws in one frame, for you or an AI agent to study. Pick a replay, click **Open for F10**, pause where you want and press **F10**. Agents that work in this project find the saved frames on their own. It uses RenderDoc, which you install once in **Settings & Git** > **Setup Assistant**.
 

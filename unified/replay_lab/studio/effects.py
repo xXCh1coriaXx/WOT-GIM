@@ -116,6 +116,13 @@ class Time(object):
         if value == self.target:
             self.target = None
 
+    def force(self, value):
+        """For a flight, which sets it on every frame. 0 stands still without the game's pause message."""
+        self.target = None
+        control = self._replay()._BattleReplay__replayCtrl
+        if abs(control.playbackSpeed - value) > 1e-4:
+            control.playbackSpeed = float(value)
+
     def normal(self):
         replay = self._replay()
         self.target = None
