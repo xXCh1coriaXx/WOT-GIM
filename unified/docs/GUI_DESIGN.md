@@ -38,7 +38,7 @@ Read this before changing anything in `unified/gui_static/`. It keeps the six ta
 These actions run at once and never create configuration drafts.
 
 - **Open for F10** opens the chosen replay with RenderDoc loaded. Every file is put back when the game closes. With **Start the game without mods** ticked, it uses the game's Safe Mode. **Open normally** just opens the replay.
-- Each saved frame shows its picture, **Copy for AI agent** (the path and a short starting prompt) and **Show in folder**.
+- Each saved frame shows its picture and **Show in folder**. Agents find the frames themselves, so there's nothing to copy.
 - Agents study frames with `frame_inspector/frame.py`, not through the app.
 
 Use `apiFetch("/api/inspector", ...)`. Load its state when the tab opens, and poll only while a capture replay is active.

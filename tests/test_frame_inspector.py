@@ -81,12 +81,20 @@ class InspectorRouteTests(unittest.TestCase):
         self.assertCountEqual([x["name"] for x in tools["replays"]], ["glacier.wotreplay", "current.wotreplay"])
         self.assertEqual([(x["path"], x["replay"], x["mods"]) for x in tools["captures"]],
                          [(str(frame), "glacier.wotreplay", False)])
-        self.assertTrue(Path(tools["guide"]).is_file())
         with mock.patch.object(capture_api, "open_replay") as launch:
             self.assertEqual(self.act("launch", replay=replay.name)[0], 200)
             launch.assert_called_once_with(self.root, replay)
             self.assertEqual(self.act("launch", replay="../config.json")[0], 400)
         self.assertEqual(self.act("delete")[0], 400)
+
+    def test_show_in_folder_selects_the_frame(self):
+        frame = self.add_frame("wot_1_frame2.rdc")
+        with mock.patch.object(capture_api.subprocess, "Popen") as explorer:
+            self.assertEqual(self.act("show", name=frame.name)[0], 200)
+            explorer.assert_called_once_with(f'explorer /select,"{frame}"', creationflags=capture_api.DETACHED)
+            for bad in ("gone.rdc", "../config.json", 'a" & calc.rdc', None):
+                self.assertEqual(self.act("show", name=bad)[0], 400)
+            explorer.assert_called_once()
 
     def test_picture_comes_from_the_frame_itself(self):
         self.add_frame("wot_1_frame2.rdc")

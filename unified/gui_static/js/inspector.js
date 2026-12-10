@@ -28,23 +28,13 @@
     }, 1500);
   }
 
-  function inspectorPrompt(path) {
-    return `Use the Frame Inspector to study a saved World of Tanks frame.
-
-Frame: ${path}
-Read first: ${inspector.data.guide}
-
-My question: `;
-  }
-
   function renderInspFrames(items) {
     $("inspFrames").innerHTML = items.length ? items.map((item) => `<li>
       <img src="/api/inspector/picture?name=${encodeURIComponent(item.name)}" alt="" loading="lazy">
       <strong>${new Date(item.saved * 1000).toLocaleString()}</strong>
       <span class="muted">${escapeHtml([item.replay, item.mods === false ? "without mods" : "", formatBytes(item.bytes)].filter(Boolean).join(" · "))}</span>
       <div class="insp-frame-actions">
-        <button type="button" class="btn btn-primary btn-sm" data-frame-copy="${escapeHtml(item.path)}">Copy for AI agent</button>
-        <button type="button" class="btn btn-ghost btn-sm" data-frame-open="${escapeHtml(item.path)}">Show in folder</button>
+        <button type="button" class="btn btn-secondary btn-sm" data-frame="${escapeHtml(item.name)}">Show in folder</button>
       </div>
     </li>`).join("") : `<li class="muted">No saved frames yet.</li>`;
   }
@@ -123,16 +113,8 @@ My question: `;
       inspector.replay = ev.target.value;
       renderInspector();
     });
-    $("inspFrames").addEventListener("click", async (ev) => {
-      const copy = ev.target.closest("[data-frame-copy]");
-      const open = ev.target.closest("[data-frame-open]");
-      if (open) await openFolderPath(open.dataset.frameOpen);
-      if (!copy) return;
-      try {
-        await navigator.clipboard.writeText(inspectorPrompt(copy.dataset.frameCopy));
-        toast("Copied. Paste it into your agent's chat and add your question.");
-      } catch (err) {
-        toast(`Could not copy: ${err.message}`, "err");
-      }
+    $("inspFrames").addEventListener("click", (ev) => {
+      const show = ev.target.closest("[data-frame]");
+      if (show) runInspectorTool("show", { name: show.dataset.frame });
     });
   }

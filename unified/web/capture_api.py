@@ -50,11 +50,18 @@ def _small_picture(path: Path, _stamp: int) -> bytes:
         return out.getvalue()
 
 
-def picture(config: dict, name: str) -> bytes:
-    """A small copy of the screen stored in one capture."""
-    if not re.fullmatch(r"[\w-]+\.rdc", name):
+def _frame(config: dict, name: str) -> Path:
+    if not isinstance(name, str) or not re.fullmatch(r"[\w-]+\.rdc", name):
         raise ValueError("Invalid capture name")
     path = capture_folder(config) / name
+    if not path.is_file():
+        raise ValueError("This frame is gone. Click Refresh")
+    return path
+
+
+def picture(config: dict, name: str) -> bytes:
+    """A small copy of the screen stored in one capture."""
+    path = _frame(config, name)
     return _small_picture(path, path.stat().st_mtime_ns)
 
 
@@ -95,7 +102,7 @@ class CaptureTools:
         replay_folder = client / "replays"
         replays = _replay_list(client, replay_folder.stat().st_mtime_ns) if replay_folder.is_dir() else []
         return {"replays": replays, "captures": _captures(capture_folder(config)), "capture": capture,
-                "renderdoc": engine.ready(), "guide": str(ROOT / "frame_inspector" / "AGENT_GUIDE.md")}
+                "renderdoc": engine.ready()}
 
     def action(self, config: dict, data: dict) -> dict:
         client = Path(config["game_dir"]).resolve()
@@ -103,6 +110,8 @@ class CaptureTools:
         if action in ("launch", "launch_capture"):
             with self.lock:
                 self._launch(config, client, data, capture=action == "launch_capture")
+        elif action == "show":
+            subprocess.Popen(f'explorer /select,"{_frame(config, data.get("name"))}"', creationflags=DETACHED)
         else:
             raise ValueError("Unknown inspector action")
         return self.status(config)
