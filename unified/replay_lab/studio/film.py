@@ -8,6 +8,7 @@ import Math
 
 from . import motion
 from . import path
+from .tank import Frame, vehicle
 
 HEAD_START = 3.0  # real seconds before the first point, for the countdown
 REST = 1.0        # seconds the last picture stays when recording
@@ -15,7 +16,7 @@ JUMP_LIMIT = 40.0
 
 
 def new_path():
-    return {'points': [], 'curve': 1.0, 'soft': True}
+    return {'points': [], 'curve': 1.0, 'soft': True, 'tank': 0}
 
 
 class Film(object):
@@ -26,7 +27,7 @@ class Film(object):
         self.key = str(getattr(player, 'arenaUniqueID', 0) or host._get_replay_path())
         saved = store.load()
         self.paths = [entry for entry in saved.get(self.key, []) if entry.get('points')] or [new_path()]
-        self.current, self.selected, self.changed = 0, 0, False
+        self.current, self.selected, self.changed, self.frame = 0, 0, False, None
         self.run = self.recording = None
         self.target, self.waiting, self.resting = None, 0.0, 0.0
 
@@ -55,8 +56,23 @@ class Film(object):
     def _view(self):
         camera = self.studio.camera()
         place, turn = camera._position, camera._ypr
-        return {'pos': [float(place.x), float(place.y), float(place.z)], 'ypr': [float(turn.x), float(turn.y), float(turn.z)],
-                'fov': float(BigWorld.projection().fov), 'focus': float(self.studio.look['focus'])}
+        pos, ypr = [float(place.x), float(place.y), float(place.z)], [float(turn.x), float(turn.y), float(turn.z)]
+        if self.path.get('tank'):
+            pos, ypr = self._frame().inside(pos, ypr)
+        return {'pos': pos, 'ypr': ypr, 'fov': float(BigWorld.projection().fov), 'focus': float(self.studio.look['focus'])}
+
+    def _frame(self):
+        """Where the tank of this path is. While the replay hides it, where it was last."""
+        found = vehicle(self.path['tank'])
+        if found is not None:
+            self.frame = Frame(found)
+        if self.frame is None:
+            raise RuntimeError('the tank of this path is not in sight')
+        return self.frame
+
+    def follow_tank(self, number):
+        """Only for an empty path: points already saved belong to the ground."""
+        self.path['tank'], self.frame = 0 if self.path.get('tank') else number, None
 
     def add(self):
         time, points = self.studio.time.now(), self.points
@@ -89,19 +105,19 @@ class Film(object):
 
     def switch(self, step):
         self.current = (self.current + step) % len(self.paths)
-        self.selected = 0
+        self.selected, self.frame = 0, None
 
     def start_new(self):
         if self.points:
             self.paths.append(new_path())
             self.current = len(self.paths) - 1
-        self.selected = 0
+        self.selected, self.frame = 0, None
 
     def remove_path(self):
         del self.paths[self.current]
         if not self.paths:
             self.paths.append(new_path())
-        self.current, self.selected = min(self.current, len(self.paths) - 1), 0
+        self.current, self.selected, self.frame = min(self.current, len(self.paths) - 1), 0, None
         self.save()
 
     # --- flying ---
@@ -171,6 +187,8 @@ class Film(object):
 
     def place(self, place, turn, zoom):
         camera, host = self.studio.camera(), self.host
+        if self.path.get('tank'):
+            place, turn = self._frame().outside(place, turn)
         limit = host._PITCH_LIMIT
         camera._position = Math.Vector3(place[0], place[1], place[2])
         camera._ypr = Math.Vector3(motion.wrap(turn[0]), max(-limit, min(limit, turn[1])), motion.wrap(turn[2]))

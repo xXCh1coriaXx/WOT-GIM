@@ -19,9 +19,10 @@ from gui import GUI_CTRL_MODE_FLAG
 
 from . import motion
 from . import panel as ui
-from .effects import COLOUR, Effects, Time, distance_ahead
+from .effects import COLOUR, Effects, Time, hit
 from .film import Film
 from .path import frozen
+from .tank import FAR, NEAR, PARTS, Tank
 
 # Saved in studio.json. The film look is not: every replay starts clean.
 settings = {'mouse': 0.5, 'smooth': 0.0, 'shake': 0.0, 'x': 60.0, 'y': 190.0, 'tab': 'Camera', 'ramp': True}
@@ -35,6 +36,7 @@ SPEEDS = (0.05, 4.0)
 FLYING = (0.5, 60.0)
 FOCUS = (2.0, 200.0)
 ROWS = 7  # points the list shows at once
+WIDTH = 500.0
 
 
 def init(host):
@@ -95,7 +97,13 @@ def on_key(is_down, key, is_repeat):
             _safely('window', _studio.toggle_window)
     if key == Keys.KEY_F4:
         return True
-    if _studio is None or not _studio.awake or key not in (Keys.KEY_F5, Keys.KEY_F6, Keys.KEY_F7):
+    if _studio is None or not _studio.awake:
+        return False
+    if key == Keys.KEY_T and _studio.free:
+        if is_down and not is_repeat:
+            _safely('lock on', _studio.lock_on)
+        return True
+    if key not in (Keys.KEY_F5, Keys.KEY_F6, Keys.KEY_F7):
         return False
     if is_down and not is_repeat:
         _safely('path', {Keys.KEY_F5: _studio.add_point, Keys.KEY_F6: lambda: _studio.fly(False),
@@ -169,9 +177,9 @@ class _Studio(object):
         self.launcher = self.window = self.frame = self.count = None
         self.effects, self.time, self.glide = Effects(), Time(), motion.Glide()
         self.last = _clock()
-        self.look = dict(blur=False, auto=True, focus=15.0, strength=0.5, vignette=0.0, bars='', grid=False, hud=True,
+        self.look = dict(blur=False, auto='Centre', focus=15.0, strength=0.5, vignette=0.0, bars='', grid=False, hud=True,
                          **dict((name, 1.0) for name in COLOUR))
-        self.film = Film(self, _host, _Store())
+        self.film, self.tank, self.was_down = Film(self, _host, _Store()), Tank(), True
 
     # --- life ---
 
@@ -218,9 +226,12 @@ class _Studio(object):
     def follow(self):
         now = _clock()
         dt, self.last = min(0.1, max(0.0, now - self.last)), now
+        if _host._is_time_warp_in_progress():
+            return  # the world is being built again
         if self.free != _host._in_video_mode():
             self.free = not self.free
             self.glide = motion.Glide()
+            self.tank.start()
             if self.window is not None:
                 self.open_window()
         if not self.hidden():
@@ -252,6 +263,10 @@ class _Studio(object):
                     panel.tick(position[0], position[1], down)
                 else:
                     panel.idle()
+        if cursor and down and not self.was_down and not covered and self.window is not None and settings['tab'] == 'Tank' \
+                and not self.launcher.under(position[0], position[1]):
+            _safely('choosing a tank', lambda: self.pick(position[0], position[1]))
+        self.was_down = down
 
     def hold_cursor(self, on):
         """Ctrl shows the cursor in a replay. This is for when the game doesn't do it itself."""
@@ -266,10 +281,10 @@ class _Studio(object):
         strength = settings['shake'] * _host._zoom_scale()
         if self.film.fly(dt):
             self.glide = motion.Glide()
-            if strength:
+            if self.tank.mode == 'Look' and self.tank.follow(camera, before, dt) or strength:
                 self.shake(camera, strength)
             return
-        if settings['smooth'] < 0.01 and strength == 0.0 and not any(self.glide.left):
+        if settings['smooth'] < 0.01 and strength == 0.0 and not any(self.glide.left) and not self.tank.mode:
             return
         (old_place, old_turn), place, turn = before, camera._position, camera._ypr
         moved = self.glide.step(
@@ -279,6 +294,8 @@ class _Studio(object):
         limit = _host._PITCH_LIMIT
         yaw, pitch, roll = old_turn.x + moved[3], max(-limit, min(limit, old_turn.y + moved[4])), old_turn.z + moved[5]
         camera._ypr = Math.Vector3(motion.wrap(yaw), pitch, motion.wrap(roll))
+        if self.tank.mode:
+            _safely('following the tank', lambda: self.tank.follow(camera, before, dt))
         self.shake(camera, strength)
 
     def shake(self, camera, strength):
@@ -289,6 +306,23 @@ class _Studio(object):
 
     def camera(self):
         return _host._get_video_camera(_host._get_input_handler())
+
+    def lock_on(self):
+        camera = self.camera()
+        try:
+            self.tank.lock(camera._position, motion.forward(camera._ypr.x, camera._ypr.y))
+        except LookupError:
+            _host._notify('WOT G.I.M: point the camera at a tank first')
+            return
+        _host._notify('WOT G.I.M: ' + ('locked on to %s' % self.tank.name() if self.tank.mode else 'lock released'))
+        if self.window is not None:
+            self.open_window()
+
+    def pick(self, x, y):
+        found = hit(x, y)
+        if found is not None and found[1] is not None:
+            self.tank.choose(found[1].id)
+            self.open_window()
 
     # --- flying along a path ---
 
@@ -363,20 +397,20 @@ class _Studio(object):
             settings['tab'] = tab
         build = {'Time': self.time_tab, 'Look': self.look_tab}
         if self.free:
-            build.update(Camera=self.camera_tab, Path=self.path_tab)
+            build.update(Camera=self.camera_tab, Path=self.path_tab, Tank=self.tank_tab)
         tab = settings['tab'] if settings['tab'] in build else 'Time'
-        self.window = window = ui.Panel(GUI.screenResolution(), settings['x'], settings['y'], 460.0, 100.0)
+        self.window = window = ui.Panel(GUI.screenResolution(), settings['x'], settings['y'], WIDTH, 100.0)
         try:
-            back = ui.Box(window, 0, 0, 460, 100, 'back', 0.09)
-            ui.Title(window, 460, 46, 'CAMERA STUDIO')
-            ui.Button(window, 460 - 44, 4, 38, 'x', self.close_window)
+            back = ui.Box(window, 0, 0, WIDTH, 100, 'back', 0.09)
+            ui.Title(window, WIDTH, 46, 'CAMERA STUDIO')
+            ui.Button(window, WIDTH - 44, 4, 38, 'x', self.close_window)
             tabs = [(name, lambda name=name: self.open_window(name), lambda name=name: tab == name)
-                    for name in ('Camera', 'Path', 'Time', 'Look') if name in build]
+                    for name in ('Camera', 'Path', 'Tank', 'Time', 'Look') if name in build]
             if not self.free:
                 tabs.append(('Free cam', self.free_camera, None))
-            self.buttons(window, 18.0, 60.0, 424.0, tabs)
-            window.height = build[tab](window, 18.0, 116.0, 424.0) + 18.0
-            back.move(0, 0, 460, window.height)
+            self.buttons(window, 18.0, 60.0, WIDTH - 36, tabs)
+            window.height = build[tab](window, 18.0, 116.0, WIDTH - 36) + 18.0
+            back.move(0, 0, WIDTH, window.height)
             window.move(window.x, window.y)
         except Exception:
             self.window = None
@@ -456,15 +490,22 @@ class _Studio(object):
 
         ui.Button(window, x, y, 38, '<', change(lambda: film.switch(-1)))
         ui.Label(window, x + 50, y + 19, 'Path %d of %d' % (film.current + 1, len(film.paths)))
-        ui.Button(window, x + 178, y, 38, '>', change(lambda: film.switch(1)))
-        ui.Button(window, x + 224, y, 72, 'New', change(film.start_new))
-        ui.Button(window, x + 304, y, 120, 'Delete all', change(film.remove_path))
+        ui.Button(window, x + 188, y, 38, '>', change(lambda: film.switch(1)))
+        ui.Button(window, x + 244, y, 84, 'New', change(film.start_new))
+        ui.Button(window, x + 336, y, 128, 'Delete all', change(film.remove_path))
         y += 50
         if not points:
             ui.Label(window, x, y + 14, 'Fly to a good view and press F5.', ui.MUTED)
             ui.Label(window, x, y + 42, 'Later in the replay, do it again.', ui.MUTED)
             ui.Label(window, x, y + 70, 'Two points while paused: time stands still.', ui.MUTED)
-            return self.buttons(window, x, y + 94, width, (('Add point  F5', self.add_point, None),)) - 8
+            y = self.buttons(window, x, y + 94, width, (('Add point  F5', self.add_point, None),))
+            if not self.tank.number:
+                return y - 8
+            return self.buttons(window, x, y, width, ((
+                'Move with the chosen tank', change(lambda: film.follow_tank(self.tank.number)), lambda: entry.get('tank')),)) - 8
+        if entry.get('tank'):
+            ui.Label(window, x, y + 8, 'Moves with ' + self.tank.name(entry['tank']), ui.MUTED)
+            y += 28
         top = max(0, min(selected - ROWS // 2, len(points) - ROWS))
         for i in range(top, min(len(points), top + ROWS)):
             point = points[i]
@@ -490,6 +531,54 @@ class _Studio(object):
         y = self.buttons(window, x, y, width, (('Soft start and stop', toggle_soft, lambda: entry['soft']),))
         return self.buttons(window, x, y, width, (
             ('Play  F6', lambda: self.fly(False), lambda: film.active), ('Record  F7', lambda: self.fly(True), None))) - 8
+
+    def tank_tab(self, window, x, y, width):
+        tank = self.tank
+
+        def again(action):
+            def run():
+                action()
+                self.open_window()
+            return lambda: _safely('tank', run)
+
+        def mode(name, text):
+            return text, again(lambda: tank.set_mode(name)), lambda: tank.mode == name
+
+        def keep(name, change_value=lambda value: value):
+            return lambda value: setattr(tank, name, change_value(value))
+
+        def flip(name):
+            return lambda: setattr(tank, name, not getattr(tank, name))
+
+        def spin(value):
+            degrees = 120.0 * (value - 0.5)
+            return 0.0 if abs(degrees) < 2.0 else math.radians(degrees)
+
+        ui.Button(window, x, y, 38, '<', again(lambda: tank.step(-1)))
+        ui.Label(window, x + 50, y + 19, tank.name()[:28])
+        ui.Button(window, x + width - 118, y, 38, '>', again(lambda: tank.step(1)))
+        ui.Button(window, x + width - 72, y, 72, 'Mine', again(lambda: tank.choose(BigWorld.player().playerVehicleID)))
+        ui.Label(window, x, y + 58, 'Or click a tank in the replay.', ui.MUTED)
+        y = self.buttons(window, x, y + 82, width, (mode('Look', 'Lock on  T'), mode('Orbit', 'Circle'), mode('Ride', 'Attach')))
+        if tank.mode == 'Ride':
+            def part(name):
+                return name, again(lambda: (setattr(tank, 'part', name), tank.start())), lambda: tank.part == name
+            y = self.buttons(window, x, y, width, [part(name) for name in PARTS])
+            return self.buttons(window, x, y, width, (('Keep the horizon level', flip('level'), lambda: tank.level),)) - 8
+        if not tank.mode:
+            return y - 8
+        y += 6
+        if tank.mode == 'Orbit':
+            y = self.slider(window, x, y, width, 'Distance', keep('distance', lambda value: motion.from_scale(value, (NEAR, FAR))),
+                            lambda: motion.on_scale(tank.distance, (NEAR, FAR)), lambda _: '%.1f m' % tank.distance)
+            y = self.slider(window, x, y, width, 'Turning', keep('spin', spin), lambda: math.degrees(tank.spin) / 120.0 + 0.5,
+                            lambda _: '%d deg/s' % round(math.degrees(tank.spin)))
+        y = self.slider(window, x, y, width, 'Aim height', keep('height', lambda value: 4.0 * value),
+                        lambda: tank.height / 4.0, lambda _: '%.1f m' % tank.height)
+        y = self.slider(window, x, y, width, 'Softness', keep('soft'), lambda: tank.soft, lambda value: '%d%%' % round(value * 100))
+        if tank.mode == 'Orbit':
+            return self.buttons(window, x, y, width, (('Turn with the tank', flip('with_tank'), lambda: tank.with_tank),)) - 8
+        return y - 8
 
     def time_tab(self, window, x, y, width):
         clock = self.time
@@ -544,10 +633,13 @@ class _Studio(object):
         def bars(name):
             return name, lambda: frame(bars='' if look['bars'] == name else name), lambda: look['bars'] == name
 
+        def focus_on(name, text):
+            return text, lambda: blur(auto='' if look['auto'] == name else name), lambda: look['auto'] == name
+
         y = self.buttons(window, x, y, width, (
-            ('Blur background', lambda: blur(blur=not look['blur']), lambda: look['blur']),
-            ('Focus on centre', lambda: blur(auto=not look['auto']), lambda: look['auto'])))
-        y = self.slider(window, x, y + 6, width, 'Focus', lambda value: blur(auto=False, focus=motion.from_scale(value, FOCUS)),
+            ('Blur', lambda: blur(blur=not look['blur']), lambda: look['blur']),
+            focus_on('Centre', 'On centre'), focus_on('Tank', 'On tank')))
+        y = self.slider(window, x, y + 6, width, 'Focus', lambda value: blur(auto='', focus=motion.from_scale(value, FOCUS)),
                         lambda: motion.on_scale(look['focus'], FOCUS), lambda _: '%.1f m' % look['focus'])
         y = self.slider(window, x, y, width, 'Blur strength', lambda value: blur(strength=value), lambda: look['strength'], percent)
         y = self.slider(window, x, y, width, 'Dark edges', vignette, lambda: look['vignette'], percent)
@@ -563,8 +655,14 @@ class _Studio(object):
     # --- film look ---
 
     def focus_ahead(self, dt):
-        distance = distance_ahead()
-        wanted = FOCUS[1] if distance is None else min(FOCUS[1], max(FOCUS[0], distance))
+        if self.look['auto'] == 'Tank':
+            far = self.tank.far()
+            if far is None:
+                return  # out of sight: stay where the focus was
+        else:
+            ahead = hit()
+            far = FOCUS[1] if ahead is None else ahead[0]
+        wanted = min(FOCUS[1], max(FOCUS[0], far))
         focus = motion.ease(self.look['focus'], wanted, 0.2, dt)
         if focus != self.look['focus']:
             self.look['focus'] = focus
@@ -581,7 +679,7 @@ class _Studio(object):
             _host._set_hud_visible(visible)
 
     def reset_look(self):
-        self.look.update(blur=False, auto=True, strength=0.5, vignette=0.0, bars='', grid=False,
+        self.look.update(blur=False, auto='Centre', strength=0.5, vignette=0.0, bars='', grid=False,
                          **dict((name, 1.0) for name in COLOUR))
         self.effects.restore()
         self.show_hud(True)

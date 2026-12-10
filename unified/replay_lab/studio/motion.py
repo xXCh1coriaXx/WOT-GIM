@@ -53,6 +53,31 @@ def blur_ranges(focus, strength):
     return (focus / (1.0 + sharp), focus * 0.5, focus * (1.0 + sharp), focus * fade)
 
 
+def forward(yaw, pitch):
+    """The direction of a view. The game's pitch grows downwards."""
+    return math.sin(yaw) * math.cos(pitch), -math.sin(pitch), math.cos(yaw) * math.cos(pitch)
+
+
+def look(start, end):
+    """Yaw and pitch to look from one place at another."""
+    x, y, z = (b - a for a, b in zip(start, end))
+    return math.atan2(x, z), -math.atan2(y, math.hypot(x, z))
+
+
+def length(start, end):
+    return math.sqrt(sum((b - a) ** 2 for a, b in zip(start, end)))
+
+
+def turn(x, z, yaw):
+    """A place on the ground, turned by a heading."""
+    return x * math.cos(yaw) + z * math.sin(yaw), z * math.cos(yaw) - x * math.sin(yaw)
+
+
+def chase(place, target, softness, dt):
+    share = 1.0 if softness < 0.01 else 1.0 - math.exp(-dt / (0.8 * softness))
+    return tuple(a + (b - a) * share for a, b in zip(place, target))
+
+
 def clock(seconds):
     tenths = int(max(0.0, seconds) * 10)
     return '%02d:%02d.%d' % (tenths // 600, tenths // 10 % 60, tenths % 10)

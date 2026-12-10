@@ -92,7 +92,7 @@ except ImportError:
 GARAGE_MOD_ENTRY = "res/scripts/client/gui/mods/mod_wotgim_garage.pyc"
 REPLAY_CAM_MOD_ENTRY = "res/scripts/client/gui/mods/mod_wotgim_replay_cam.pyc"
 STUDIO_PACKAGE = "res/scripts/client/gui/mods/wotgim_studio"  # the free camera's panel
-STUDIO_SCRIPTS = ("__init__.py", "effects.py", "film.py", "motion.py", "panel.py", "path.py")
+STUDIO_SCRIPTS = ("__init__.py", "effects.py", "film.py", "motion.py", "panel.py", "path.py", "tank.py")
 
 CORE_WOTMOD = "zzz_wotgim_core.wotmod"
 SUPERSEDED_WOTMODS = (

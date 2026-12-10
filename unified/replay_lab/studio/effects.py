@@ -66,14 +66,17 @@ class Effects(object):
         return problems
 
 
-def distance_ahead():
-    """Metres to whatever is in the middle of the screen, or None for the sky."""
-    direction, start = cameras.getWorldRayAndPoint(0.0, 0.0)
-    direction.normalise()
-    hit = collideDynamicAndStatic(start, start + direction.scale(2000.0), (), 0)
-    if hit is None or hit[0] is None:
+def hit(x=0.0, y=0.0):
+    """(metres, tank or None) of whatever is at this place of the screen, or None for the sky."""
+    if BigWorld.player() is None:  # in the middle of a jump in time
         return None
-    return float((hit[0] - start).length)
+    direction, start = cameras.getWorldRayAndPoint(x, y)
+    direction.normalise()
+    found = collideDynamicAndStatic(start, start + direction.scale(2000.0), (), 0)
+    if found is None or found[0] is None:
+        return None
+    tank = found[1].entity if found[1] is not None and found[1].isVehicle() else None
+    return float((found[0] - start).length), tank
 
 
 class Time(object):
@@ -126,6 +129,8 @@ class Time(object):
     def normal(self):
         replay = self._replay()
         self.target = None
+        if BigWorld.player() is None:  # the replay is closing
+            return
         replay.setPlaybackSpeedIdx(replay._BattleReplay__playbackSpeedModifiers.index(1.0))
 
     def now(self):

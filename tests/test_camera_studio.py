@@ -83,7 +83,7 @@ class StudioTests(unittest.TestCase):
         self.cursor, self.down, self.calls = [0.0, 0.0], set(), []
         self.gui = _strict_gui(self.cursor)
         keys = env["keys"]
-        keys.KEY_F4, keys.KEY_F5, keys.KEY_F6, keys.KEY_F7, keys.KEY_LEFTMOUSE = 62, 63, 64, 65, LEFT_BUTTON
+        keys.KEY_F4, keys.KEY_F5, keys.KEY_F6, keys.KEY_F7, keys.KEY_LEFTMOUSE, keys.KEY_T = 62, 63, 64, 65, LEFT_BUTTON, 20
         bw = env["bw"]
         bw.isKeyDown = lambda key: key in self.down
 
@@ -105,7 +105,10 @@ class StudioTests(unittest.TestCase):
         cameras = types.ModuleType("AvatarInputHandler.cameras")
         cameras.getWorldRayAndPoint = lambda _x, _y: (ray, Point())
         projectiles = types.ModuleType("ProjectileMover")
-        projectiles.collideDynamicAndStatic = lambda *_: None if self.ahead is None else (Point(), None)
+        self.under_cursor = None
+        projectiles.collideDynamicAndStatic = lambda *_: None if self.ahead is None else (
+            Point(), self.under_cursor and SimpleNamespace(isVehicle=lambda: True, entity=self.under_cursor))
+        self.add_tanks()
         sys.modules["AvatarInputHandler"].cameras = cameras
         sys.modules["Math"].Vector4 = lambda *args: tuple(args[0]) if len(args) == 1 else args
         self.forced = 0
@@ -139,7 +142,7 @@ class StudioTests(unittest.TestCase):
         mods.wotgim_studio = self.studio
         modules = {"GUI": self.gui, "AvatarInputHandler.cameras": cameras, "ProjectileMover": projectiles, "gui.mods": mods, "gui.mods.wotgim_studio": self.studio}
         for name in ("gui.mods.wotgim_studio.panel", "gui.mods.wotgim_studio.effects", "gui.mods.wotgim_studio.motion",
-                     "gui.mods.wotgim_studio.film", "gui.mods.wotgim_studio.path", "replay_lab.mod_wotgim_replay_cam"):
+                     "gui.mods.wotgim_studio.film", "gui.mods.wotgim_studio.path", "gui.mods.wotgim_studio.tank", "replay_lab.mod_wotgim_replay_cam"):
             sys.modules.pop(name, None)
             self.addCleanup(sys.modules.pop, name, None)
         patcher = mock.patch.dict(sys.modules, modules)
@@ -155,6 +158,55 @@ class StudioTests(unittest.TestCase):
         patcher = mock.patch.object(self.mod, "_schedule_cb", lambda *_: None)  # the tests run every frame themselves
         patcher.start()
         self.addCleanup(patcher.stop)
+
+    def add_tanks(self):
+        vector = sys.modules["Math"].Vector3
+
+        class Matrix:
+            def __init__(self, other=None, place=(0.0, 0.0, 0.0), yaw=0.0):
+                if other is not None:
+                    place, yaw = tuple(other.translation[i] for i in range(3)), other.yaw
+                self.place, self.yaw = place, yaw
+                self.pitch, self.back = 0.0, False
+
+            translation = property(lambda self: vector(*self.place))
+
+            def invert(self):
+                self.back = True
+
+            def applyPoint(self, point):
+                x, y, z = point.x, point.y, point.z
+                c, s = math.cos(self.yaw), math.sin(self.yaw)
+                if self.back:
+                    x, y, z = x - self.place[0], y - self.place[1], z - self.place[2]
+                    return vector(x * c - z * s, y, z * c + x * s)
+                return vector(x * c + z * s + self.place[0], y + self.place[1], z * c - x * s + self.place[2])
+        self.Matrix = sys.modules["Math"].Matrix = Matrix
+        self.tanks = {number: SimpleNamespace(id=number, isStarted=True, typeDescriptor=None, matrix=Matrix(None, place),
+                                              appearance=SimpleNamespace(turretMatrix="turret", gunMatrix="gun"))
+                      for number, place in ((7, (0.0, 0.0, 50.0)), (8, (30.0, 0.0, 0.0)), (9, (0.0, 0.0, -80.0)))}
+        kind = lambda name: SimpleNamespace(type=SimpleNamespace(shortUserString=name, name=name))  # noqa: E731
+        self.env["player"].arena.vehicles = {
+            7: {"vehicleType": kind("IS-7"), "name": "me", "team": 1}, 8: {"vehicleType": kind("Leox"), "name": "foe", "team": 2},
+            9: {"vehicleType": kind("Kame"), "name": "pal", "team": 1}, 10: {"vehicleType": kind("T30"), "name": "unseen", "team": 2}}
+        self.env["bw"].entity = self.tanks.get
+        aiming = types.ModuleType("AvatarInputHandler.AimingSystems")
+        self.turret_yaw = 0.0
+        aiming.getTurretMatrixProvider = lambda _kind, hull, _turret: Matrix(None, hull.place, hull.yaw + self.turret_yaw)
+        aiming.getGunMatrixProvider = lambda _kind, turret, _gun: turret
+        sys.modules["AvatarInputHandler"].AimingSystems = aiming
+
+    def camera_at(self, x, y, z, yaw=0.0, pitch=0.0):
+        self.mod._clock = lambda: self.now
+        camera, vector = self.env["video_cam"], sys.modules["Math"].Vector3
+        camera._position, camera._ypr = vector(x, y, z), vector(yaw, pitch, 0.0)
+        return camera
+
+    def frames(self, seconds):
+        for _ in range(int(seconds * 50)):
+            self.now += 0.02
+            self.env["video_cam"]._update()
+            self.studio._studio.tick()
 
     def press(self, name, repeat=False):
         return self.replay.handleKeyEvent(True, getattr(self.env["keys"], "KEY_" + name), 0, repeat, None)
@@ -589,11 +641,145 @@ class StudioTests(unittest.TestCase):
         self.control("12")
         self.assertLessEqual(self.window.height, 1000)
 
+    # --- tanks ---
+
+    def aims_at(self, camera, number, height=1.5):
+        place = self.tanks[number].matrix.place
+        way = [place[0] - camera._position.x, place[1] + height - camera._position.y, place[2] - camera._position.z]
+        far = math.hypot(*way)
+        yaw, pitch = camera._ypr.x, camera._ypr.y
+        ahead = math.sin(yaw) * math.cos(pitch), -math.sin(pitch), math.cos(yaw) * math.cos(pitch)
+        return math.degrees(math.acos(min(1.0, sum(a * b for a, b in zip(way, ahead)) / far))) < 0.2
+
+    def test_t_locks_on_and_lets_go(self):
+        self.open("Tank")
+        camera = self.camera_at(0.0, 3.0, 0.0, yaw=0.2)
+        self.press("T")
+        self.assertIn("IS-7", self.env["state"]["toasts"][-1])
+        self.frames(1)
+        self.assertTrue(self.aims_at(camera, 7))
+        camera.move_delta_on_update = (0.2, 0.0, 0.0)  # flying on while it stays in the middle
+        self.frames(1)
+        camera.move_delta_on_update = None
+        self.assertTrue(self.aims_at(camera, 7))
+        self.assertGreater(camera._position.x, 5)
+        self.press("T")
+        before = camera._ypr.x
+        self.tanks[7].matrix = self.Matrix(None, (90.0, 0.0, 0.0))
+        self.frames(1)
+        self.assertEqual(camera._ypr.x, before)
+        self.camera_at(0.0, 3.0, 0.0, yaw=0.9)
+        self.press("T")
+        self.assertIn("point the camera", self.env["state"]["toasts"][-1])
+        self.assertEqual(self.problems(), "")
+
+    def test_choosing_by_click_by_arrows_and_mine(self):
+        self.open("Tank")
+        tank = self.studio._studio.tank
+        self.under_cursor = self.tanks[8]
+        self.point(1500, 700)
+        self.tick()
+        self.down.add(LEFT_BUTTON)
+        self.tick()
+        self.down.discard(LEFT_BUTTON)
+        self.tick()
+        self.assertEqual(tank.number, 8)
+        order = []
+        for _ in range(3):
+            self.click(">")
+            order.append(tank.number)
+        self.assertEqual(order, [7, 9, 8])  # our team first, and never the hidden one
+        self.click("Mine")
+        self.assertEqual(tank.number, 7)
+        self.click("Aim height") if tank.mode else self.click("Lock on  T")
+        self.assertEqual((tank.number, tank.mode), (7, "Look"))
+
+    def test_circling_keeps_the_distance_and_turns(self):
+        self.open("Tank")
+        camera = self.camera_at(0.0, 1.5, 30.0)
+        tank = self.studio._studio.tank
+        tank.choose(7)
+        self.click("Circle")
+        self.frames(0.5)
+        self.assertAlmostEqual(tank.distance, 20.0, places=3)
+        tank.spin = math.radians(45)
+        self.frames(2)
+        self.assertTrue(self.aims_at(camera, 7))
+        self.assertAlmostEqual(math.dist((camera._position.x, camera._position.z), (0, 50)), 20.0, delta=0.1)
+        self.assertAlmostEqual(math.degrees(tank.angle), 90.0, delta=1.5)
+        camera.move_delta_on_update = (0.2, 0.0, 0.0)  # forwards now, so closer
+        self.frames(0.5)
+        self.assertLess(tank.distance, 17)
+
+    def test_attached_camera_goes_where_the_tank_goes(self):
+        self.open("Tank")
+        camera = self.camera_at(0.0, 2.0, 47.0)
+        self.studio._studio.tank.choose(7)
+        self.click("Attach")
+        self.frames(0.1)
+        self.tanks[7].matrix = self.Matrix(None, (10.0, 1.0, 50.0), math.pi / 2)
+        self.frames(0.1)
+        self.assertAlmostEqual(camera._position.x, 7.0, places=5)  # still 3 m behind it
+        self.assertAlmostEqual(camera._position.y, 3.0, places=5)
+        self.assertAlmostEqual(camera._position.z, 50.0, places=5)
+        self.assertAlmostEqual(camera._ypr.x, math.pi / 2, places=5)
+        self.click("Turret")
+        self.frames(0.1)
+        self.turret_yaw = 0.5
+        self.frames(0.1)
+        self.assertAlmostEqual(camera._ypr.x, math.pi / 2 + 0.5, places=5)
+        hidden = self.tanks.pop(7)
+        self.frames(0.1)
+        hidden.matrix = self.Matrix(None, (500.0, 0.0, 0.0))
+        self.tanks[7] = hidden  # seen again somewhere else: no leap across the map
+        self.frames(0.1)
+        self.assertLess(camera._position.x, 20)
+        self.assertEqual(self.problems(), "")
+
+    def test_a_path_can_move_with_a_tank(self):
+        self.mod._clock = lambda: self.now
+        self.open("Tank")
+        self.studio._studio.tank.choose(7)
+        self.click("Path")
+        self.click("Move with the chosen tank")
+        self.put(-5.0, 100.0)
+        self.put(5.0, 104.0)
+        self.tanks[7].matrix = self.Matrix(None, (200.0, 0.0, 50.0))  # 200 m further on
+        self.press("F6")
+        places = [x for _, x, _, _ in self.replay_runs(8)]
+        self.assertAlmostEqual(min(places), 195.0, places=3)
+        self.assertAlmostEqual(places[-1], 205.0, places=3)
+        self.assertEqual(self.problems(), "")
+
+    def test_blur_can_focus_on_the_tank(self):
+        self.open("Look")
+        self.env["bw"].camera = lambda: SimpleNamespace(invViewMatrix=self.Matrix(None, (0.0, 1.5, 10.0)))
+        self.click("Blur")
+        self.click("On tank")
+        for _ in range(100):
+            self.tick()
+        self.assertAlmostEqual(self.studio._studio.look["focus"], 40.0, places=3)  # no choice: our own
+        self.studio._studio.tank.choose(8)
+        for _ in range(100):
+            self.tick()
+        self.assertAlmostEqual(self.studio._studio.look["focus"], math.hypot(30, 10), places=3)
+        self.tanks.clear()
+        self.tick()
+        self.assertEqual(self.problems(), "")
+
+    def test_nothing_is_asked_during_a_jump(self):
+        self.open("Look")
+        self.click("Blur")
+        self.replay.isTimeWarpInProgress = True
+        sys.modules["ProjectileMover"].collideDynamicAndStatic = mock.Mock(side_effect=AttributeError("no player"))
+        self.tick()
+        self.assertEqual(self.problems(), "")
+
     # --- look ---
 
     def test_every_look_is_put_back(self):
         self.open("Look")
-        for text in ("Blur background", "Dark edges", "Brightness", "Contrast", "Saturation", "Grid", "1:1", "Hide HUD"):
+        for text in ("Blur", "Dark edges", "Brightness", "Contrast", "Saturation", "Grid", "1:1", "Hide HUD"):
             self.click(text, 0.0 if text == "Saturation" else 0.9)
         self.assertEqual(self.problems(), "")
         self.assertFalse(self.env["state"]["hud_visible"])
@@ -611,7 +797,7 @@ class StudioTests(unittest.TestCase):
 
     def test_focus_follows_the_centre_until_the_slider_is_used(self):
         self.open("Look")
-        self.click("Blur background")
+        self.click("Blur")
         self.ahead = 50.0
         for _ in range(100):
             self.tick()
@@ -642,7 +828,7 @@ class StudioTests(unittest.TestCase):
     def test_one_failing_effect_does_not_stop_the_others(self):
         self.open("Look")
         self.env["bw"].PyCustomizationHelper = mock.Mock(side_effect=RuntimeError("not in a replay"))
-        self.click("Blur background")
+        self.click("Blur")
         self.click("Blur strength")
         self.assertEqual(self.problems().count("not in a replay"), 2)  # once each
         self.click("Dark edges", 1.0)
