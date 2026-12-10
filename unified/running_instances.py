@@ -1,4 +1,4 @@
-"""List WOT G.I.M processes started from an install's own Python (GUI, tray, shadow tool).
+"""List processes started from the given folders: an install's own Python (GUI, tray, shadow tool) and WoT Perf.
 
 The uninstaller runs this before touching anything: removing files under a running
 interpreter leaves a half-deleted install behind. Exit code 3 means something is still running.
@@ -58,8 +58,8 @@ def processes_under(folder: str, *, exclude_pid: int | None = None) -> list[tupl
 
 
 def main(argv: list[str]) -> int:
-    folder = argv[0] if argv else os.path.dirname(sys.executable)
-    running = processes_under(folder, exclude_pid=os.getpid())
+    folders = argv or [os.path.dirname(sys.executable)]
+    running = [found for folder in folders for found in processes_under(folder, exclude_pid=os.getpid())]
     for pid, path in running:
         print(f"{pid}\t{path}")
     return EXIT_RUNNING if running else 0

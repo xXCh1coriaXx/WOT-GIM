@@ -12,14 +12,15 @@ It uses AI to add detail to tank and camouflage textures, and gives you extra gr
 - **Sharper camouflages and 3D attachments.**
 - **Better graphics.** Smoother shadows that reach further, soft shadows under tanks, and water wakes for every tank.
 - **Replay Lab.** Fly a free camera through replays, save your favourite shots and compare screenshots side by side.
-- **Performance.** Record a battle and see what held the frame rate back.
+- **WoT Perf (optional).** A companion app that plays a replay and shows what costs CPU time.
 
 ## Install
 
 1. Download `WOT-GIM-Setup-<version>.exe` from **Releases** and run it. You don't need administrator rights.
 2. Windows may say the app is unrecognized, because the installer isn't signed. Click **More info → Run anyway**.
 3. Choose a **data folder** on a drive with plenty of space. It can grow past 10 GB.
-4. If the installer offers to add something missing (WebView2 or Visual C++), say yes.
+4. Choose if you also want **WoT Perf**, the performance analyzer. You can change this later by running the installer again.
+5. If the installer offers to add something missing (WebView2 or Visual C++), say yes.
 
 ## Set it up (once)
 
@@ -49,7 +50,7 @@ That's it. Get close to your tank to see the difference.
 
 **Replay Lab.** Open a replay from the **Replay Lab** tab. In the replay, press **F3** for the free camera, **Ctrl+F8** to save the scene and **Ctrl+F9** to take a screenshot. The tab lists all the controls.
 
-**Performance.** Open the **Performance** tab and click **Turn on F11**. Press **F11** in battle to start recording and again to stop. The report then shows what limited your FPS and what caused the stutters. It needs RivaTuner Statistics Server, which includes the measuring tool. More: [battle recordings](perf/BATTLE_CAPTURES.md).
+**WoT Perf.** Open the **Performance** tab and click **Open WoT Perf**. Pick a replay and click **Record**. It plays the whole replay in the game, closes the game, and writes a report with the functions that cost the most CPU time. Record again after a change and compare the two. It needs administrator access and [RivaTuner Statistics Server](https://www.guru3d.com/download/rtss-rivatuner-statistics-server-download/), which includes the tool that measures frames. The reports are written for an AI agent: point yours at [AGENT_GUIDE.md](wot-perf/AGENT_GUIDE.md).
 
 ### Graphics options
 
@@ -114,7 +115,7 @@ You need Windows, Python 3.12 and the EU client.
 pip install numpy pillow pywebview==6.2.1   # exact versions are in requirements.txt
 python unified/web_gui.py --desktop         # run the app (--open uses a browser tab)
 python -m unittest discover -s tests -q -b  # run the tests
-python installer/build_installer.py         # build the installer (needs Inno Setup 6)
+python installer/build_installer.py         # build the installer (needs Inno Setup 6, Rust and zig)
 ```
 
 You can also skip the window: `python unified/unified_core.py --apply` does the same as **Apply & Sync**, and `--stock` the same as **Restore Stock**.
@@ -127,4 +128,5 @@ When you run from source, your settings, cache and built mods stay in this folde
 - [Shadow, water and proxy tools](shadows/README.md)
 - [Use your own textures](src_textures/README.md)
 - [How the game loads textures](textures/docs/ENGINE_NOTES.md)
+- [WoT Perf](wot-perf/AGENT_GUIDE.md): how an AI agent uses it
 - [AGENTS.md](AGENTS.md): how the code is organised, and the rules for changing it

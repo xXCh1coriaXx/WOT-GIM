@@ -48,7 +48,11 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
 
 [Files]
-Source: "{#StageDir}\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubdirs ignoreversion
+Source: "{#StageDir}\*"; DestDir: "{app}"; Excludes: "\wot-perf,\shadows\dist\proxy\d3d11.pdb"; \
+  Flags: recursesubdirs createallsubdirs ignoreversion
+Source: "{#StageDir}\wot-perf\*"; DestDir: "{app}\wot-perf"; Check: WantWotPerf; Flags: ignoreversion
+; Lets WoT Perf name the functions of the proxy.
+Source: "{#StageDir}\shadows\dist\proxy\d3d11.pdb"; DestDir: "{app}\shadows\dist\proxy"; Check: WantWotPerf; Flags: ignoreversion
 
 [Icons]
 Name: "{autoprograms}\{#AppName}"; Filename: "{app}\python\pythonw.exe"; \
@@ -66,6 +70,7 @@ Filename: "{app}\python\pythonw.exe"; Parameters: """{app}\unified\web_gui.py"" 
 ; Runtime-added files (pip-installed OpenVINO, downloaded tools, deployed proxy build, ...).
 Type: filesandordirs; Name: "{app}\python"
 Type: filesandordirs; Name: "{app}\tools"
+Type: filesandordirs; Name: "{app}\wot-perf"
 Type: filesandordirs; Name: "{app}\shadows\dist"
 Type: files; Name: "{app}\install.json"
 Type: filesandordirs; Name: "{app}\unified\__pycache__"
@@ -82,6 +87,7 @@ const
 
 var
   DataPage: TInputDirWizardPage;
+  WotPerfPage: TInputOptionWizardPage;
   DownloadPage: TDownloadWizardPage;
   UninstDataDir: String;
   NeedWebView2, NeedVCRedist: Boolean;
@@ -237,6 +243,11 @@ end;
 
 { ---------- wizard ---------- }
 
+function WantWotPerf: Boolean;
+begin
+  Result := WotPerfPage.SelectedValueIndex = 0;
+end;
+
 procedure InitializeWizard;
 var
   DefaultData, FromCmd, Previous: String;
@@ -261,6 +272,20 @@ begin
   else
     DataPage.Values[0] := DefaultData;
 
+  WotPerfPage := CreateInputOptionPage(DataPage.ID, 'WoT Perf',
+    'Do you also want the performance analyzer?',
+    'WoT Perf is an optional companion app. It plays a replay, records what costs CPU time, and writes a report ' +
+    'that you or an AI agent can use to find what slows the game down.' + #13#10#13#10 +
+    'It asks for administrator access when you open it, and it needs RivaTuner Statistics Server.',
+    True, False);
+  WotPerfPage.Add('Yes, install WoT Perf');
+  WotPerfPage.Add('No, only {#AppName}');
+  { /WOTPERF=1 or 0 answers it for a silent install. An update keeps the last answer. }
+  if ExpandConstant('{param:WOTPERF|' + GetPreviousData('WotPerf', '0') + '}') = '1' then
+    WotPerfPage.SelectedValueIndex := 0
+  else
+    WotPerfPage.SelectedValueIndex := 1;
+
   DownloadPage := CreateDownloadPage('Installing prerequisites', 'Downloading required components...',
     @OnDownloadProgress);
 end;
@@ -268,6 +293,7 @@ end;
 procedure RegisterPreviousData(PreviousDataKey: Integer);
 begin
   SetPreviousData(PreviousDataKey, 'DataDir', DataPage.Values[0]);
+  SetPreviousData(PreviousDataKey, 'WotPerf', IntToStr(1 - WotPerfPage.SelectedValueIndex));
 end;
 
 function ValidateDataDir(var Err: String): Boolean;
@@ -342,6 +368,11 @@ var
   Json: TArrayOfString;
   DataDir: String;
 begin
+  { The user doesn't want it any more. Its recordings are in the data folder, so they stay. }
+  if (CurStep = ssInstall) and (not WantWotPerf) and DirExists(ExpandConstant('{app}\wot-perf')) and
+     (not DelTree(ExpandConstant('{app}\wot-perf'), True, True, True)) then
+    SuppressibleMsgBox('WoT Perf could not be removed completely. Close it and run Setup again.', mbInformation, MB_OK, IDOK);
+
   if CurStep = ssPostInstall then
   begin
     DataDir := DataPage.Values[0];
@@ -374,11 +405,11 @@ begin
   end;
 
   { Removing files under a running interpreter leaves a half-deleted install, so stop here instead. }
-  if Exec(Py, '"' + ExpandConstant('{app}\unified\running_instances.py') + '" "' + ExpandConstant('{app}\python') + '"',
+  if Exec(Py, '"' + ExpandConstant('{app}\unified\running_instances.py') + '" "' + ExpandConstant('{app}\python') + '" "' + ExpandConstant('{app}\wot-perf') + '"',
           ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, Code) and (Code = 3) then
   begin
     SuppressibleMsgBox('{#AppName} is still running.'#13#10#13#10 +
-      'Close it (including the tray icon and the shadow tool), then run the uninstaller again.',
+      'Close it (including the tray icon, the shadow tool and WoT Perf), then run the uninstaller again.',
       mbError, MB_OK, IDOK);
     Result := False;
     Exit;

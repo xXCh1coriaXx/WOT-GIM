@@ -4,8 +4,8 @@
 Run with the dev Python 3.12 (stdlib only):  python installer/build_installer.py
 
 Steps: download + stage an embedded Python 3.12.10 (with tkinter copied from the dev Python),
-install the hash-pinned requirements, copy the app files and the local tools, smoke-test the
-stage with the staged interpreter, then compile installer/wot-gim.iss with Inno Setup 6.
+install the hash-pinned requirements, copy the app files and the local tools, build WoT Perf
+(needs Rust and zig), smoke-test the stage with the staged interpreter, then compile installer/wot-gim.iss with Inno Setup 6.
 """
 from __future__ import annotations
 
@@ -41,7 +41,7 @@ LICENSES = {
     "Real-ESRGAN-ncnn-vulkan-LICENSE.txt": "https://raw.githubusercontent.com/xinntao/Real-ESRGAN-ncnn-vulkan/master/LICENSE",
 }
 
-EXCLUDE_PREFIXES = ("tests/", ".agents/", "installer/")
+EXCLUDE_PREFIXES = ("tests/", ".agents/", "installer/", "wot-perf/")
 EXCLUDE_FILES = {"AGENTS.md", "GEMINI.md", ".gitignore", "launch_unified.bat"}
 
 TOOL_FILES = [
@@ -50,7 +50,7 @@ TOOL_FILES = [
     "tools/realesrgan/vcomp140.dll",
     "tools/realesrgan/models/realesrgan-x4plus.param",
 ]
-PROXY_FILES = ["shadows/dist/proxy/d3d11.dll", "shadows/dist/proxy/eu_shadow_proxy.ini"]
+PROXY_FILES = ["shadows/dist/proxy/d3d11.dll", "shadows/dist/proxy/d3d11.pdb", "shadows/dist/proxy/eu_shadow_proxy.ini"]
 
 ISCC_DIRS = [
     os.path.join(os.environ.get("LOCALAPPDATA", ""), "Programs", "Inno Setup 6"),
@@ -190,6 +190,15 @@ def stage_app() -> None:
             die(f"stage is missing {rel}")
 
 
+def stage_wot_perf() -> None:
+    """The optional companion app. Setup installs it only if the user wants it."""
+    run([sys.executable, ROOT / "wot-perf/build.py"])
+    target = STAGE / "wot-perf"
+    target.mkdir()
+    for rel in ("target/release/wotperf.exe", "AGENT_GUIDE.md"):
+        shutil.copy2(ROOT / "wot-perf" / rel, target)
+
+
 def smoke_check() -> None:
     py = STAGE / "python" / "python.exe"
     env = dict(os.environ)
@@ -238,6 +247,7 @@ def main() -> None:
     py = stage_python()
     stage_packages(py)
     stage_app()
+    stage_wot_perf()
     smoke_check()
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     base = f"WOT-GIM-Setup-{version}"
