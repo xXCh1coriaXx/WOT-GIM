@@ -252,9 +252,7 @@ int main(int argc, char** argv) {
         return 0;
     }
 
-    const bool automaticTrace = GetEnvironmentVariableW(L"EU_SHADOW_PROXY_TRACE_TRIGGER_TEST", nullptr, 0) > 0;
-    const bool captureTrace = automaticTrace || GetEnvironmentVariableW(L"EU_SHADOW_PROXY_TRACE_NOW", nullptr, 0) > 0;
-    wchar_t triggerPath[MAX_PATH] = {};
+    const bool captureTrace = GetEnvironmentVariableW(L"EU_SHADOW_PROXY_TRACE_NOW", nullptr, 0) > 0;
     ID3DBlob* cmpBlob = nullptr;
     if (captureTrace) {
         ID3DBlob* err = nullptr;
@@ -269,13 +267,6 @@ int main(int argc, char** argv) {
         CHECK(std::swprintf(iniPath, MAX_PATH, L"%lseu_shadow_proxy.ini", exePath) > 0, "Formatting INI path failed");
         CHECK(WritePrivateProfileStringW(L"ShadowProxy", L"TraceCapturePS", selectedHash, iniPath),
               "Writing TraceCapturePS failed");
-        if (automaticTrace) {
-            CHECK(std::swprintf(triggerPath, MAX_PATH, L"%lscapture trigger.txt", exePath) > 0,
-                  "Formatting trigger file path failed");
-            CHECK(WritePrivateProfileStringW(L"ShadowProxy", L"TraceTriggerFile", triggerPath, iniPath),
-                  "Writing TraceTriggerFile failed");
-            CHECK(CreateDirectoryW(triggerPath, nullptr), "Creating the ignored trigger directory failed");
-        }
     }
 
     // 1) Export forwarding check.
@@ -977,18 +968,6 @@ int main(int argc, char** argv) {
     immCtx->PSSetShader(psCmp, nullptr, 0);
     immCtx->PSSetShaderResources(0, 1, &atlas16Srv);
     immCtx->PSSetSamplers(0, 1, &cmpSampler);
-    if (automaticTrace) {
-        immCtx->PSSetSamplers(1, 1, &cmpSampler);
-        Sleep(60);
-        immCtx->OMSetRenderTargets(1, &cmpRtv, nullptr);
-        immCtx->Draw(6, 0);  // the directory alone must not start a capture
-        CHECK(RemoveDirectoryW(triggerPath), "Removing the ignored trigger directory failed");
-        const HANDLE trigger = CreateFileW(triggerPath, GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
-        CHECK(trigger != INVALID_HANDLE_VALUE, "Creating the trigger file failed");
-        CloseHandle(trigger);
-        Sleep(60);
-        immCtx->OMSetRenderTargets(1, &cmpRtv, nullptr);
-    }
     if (captureTrace) {
         const float input[4] = {0.25f, 0.25f, 0.25f, 0.25f};
         immCtx->ClearRenderTargetView(cmpRtv, input);
@@ -1012,10 +991,6 @@ int main(int argc, char** argv) {
         }
 
         immCtx->PSSetSamplers(1, 1, &cmpSampler);
-        if (automaticTrace) {
-            Sleep(60);
-            immCtx->OMSetRenderTargets(1, &cmpRtv, nullptr);  // a retained trigger must not start another capture
-        }
         for (UINT i = 0; i < 100; ++i) {
             immCtx->Draw(6, 0);
         }

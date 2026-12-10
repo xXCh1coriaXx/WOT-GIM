@@ -18,12 +18,10 @@ They're in `E:\WoT MOD CACHE AND SHIT\shadow_traces\`. Each is about 1 GB, so re
 
 ## Take a new one
 
-1. Close the game. In `<game>\win64\eu_shadow_proxy.ini`, set `Trace=1`. Keep `LogLevel=1` or higher for comparison sampler logging.
+1. Close the game. In `<game>\win64\eu_shadow_proxy.ini`, set `Trace=1`. Keep `LogLevel=1` or higher.
 2. Start the game and press **F10** where you want the capture. It freezes for 1–3 seconds.
 3. Find it in `win64\shadow_trace\cap_<date>_<time>\`. `eu_shadow_proxy.log` says `Trace: capture done`.
 4. Move it off C: and set `Trace=0`, or remove the line. While that line is there, the app thinks the file isn't its own and won't remove it.
-
-For replay benchmarks, record the two F11 runs with `Trace=0`. Use a separate replay run for F10 so its capture work is outside the frametime measurements. Keep the replay interval, playback speed, and camera the same.
 
 Recording doesn't change how the game looks. With `Enabled=0`, or in the RU client, the proxy only watches. It touches `Tanki.exe` only when `Trace=1`.
 
@@ -32,8 +30,6 @@ Recording doesn't change how the game looks. With `Enabled=0`, or in the RU clie
 With `Trace=1`, set `TraceCapturePS` in the `[ShadowProxy]` section of `<game>\win64\eu_shadow_proxy.ini` before starting the game. Use the 16-digit pixel shader hash from `draws.csv`. The baseline hash for the `dynamic_shadows` stage 18 draw in EU 2.4.2.1 #1011 is `10a615d950cdad46`. Use the candidate's hash when capturing the candidate build. The proxy logs `Trace: selected pixel shader` at startup when it reads the setting. Remove the setting after the capture runs.
 
 Each F10 capture saves the first matching immediate-context draw with RT0 bound. The `rt_before_*.wtrc` and `rt_after_*.wtrc` files share a draw number and shader hash. They contain the same mip-0, single-sample 2D target just before and after the draw, even when subsequent passes reuse that target. Check `eu_shadow_proxy.log` if a pair is missing.
-
-For an automated replay, the capture helper sets `TraceTriggerFile` in the same section to a unique file path. The proxy uses that file to start one capture per game process and leaves cleanup to the helper. It logs `Trace: automatic capture armed (TraceTriggerFile)` when ready. With `TraceCapturePS` set, the capture ends as soon as both selected RT0 snapshots are saved and writes `pass_timings.csv` for the draws recorded so far.
 
 ## Read one
 

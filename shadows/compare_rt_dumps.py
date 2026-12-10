@@ -1,8 +1,8 @@
 """Compare a matched pair of F10 render-target WTRC dumps.
 
-  python -B perf/compare_rt_dumps.py <baseline capture folder> <candidate capture folder>
-  python -B perf/compare_rt_dumps.py <baseline output.wtrc> <candidate output.wtrc>
-  python -B perf/compare_rt_dumps.py <base before.wtrc> <base after.wtrc> <candidate before.wtrc> <candidate after.wtrc>
+  python -B shadows/compare_rt_dumps.py <baseline capture folder> <candidate capture folder>
+  python -B shadows/compare_rt_dumps.py <baseline output.wtrc> <candidate output.wtrc>
+  python -B shadows/compare_rt_dumps.py <base before.wtrc> <base after.wtrc> <candidate before.wtrc> <candidate after.wtrc>
 
 Each capture folder must contain exactly one proxy-tagged before/after pair from
 the same draw, target and pixel shader. Two folders compare the post-draw outputs

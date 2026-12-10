@@ -58,10 +58,11 @@ python -B shadows/proxy/build_proxy.py       # after changing the proxy: build i
 | `shadow_patcher_gui.py` | EXE patches, proxy settings and the standalone app. |
 | `profile_transaction.py` | Snapshots and undo. |
 | `proxy/` | The D3D11 proxy (C++, built with zig). |
+| `trace_analyze.py`, `compare_rt_dumps.py` | Read and compare F10 shader captures. The **Performance** tab uses them through `unified/web/capture_api.py`. |
 
-**`perf/`** records FPS, frame times and PC load during a real battle (`record_battle.py`) and explains the result (`analyze_battle.py`). The **Performance** tab runs it as a helper process (`unified/web/perf_api.py`). It runs outside the game and is off until started. Read [BATTLE_CAPTURES.md](perf/BATTLE_CAPTURES.md).
+**`wot-perf/`** is WoT Perf, a separate Rust app that plays a replay and reports what costs CPU time. G.I.M. only starts it, from the **Performance** tab. Build it with `python wot-perf/build.py`, test it with `python wot-perf/build.py test`. `AGENT_GUIDE.md` there is for agents that use it, `PLAN.md` explains how it works.
 
-**`installer/`** builds the setup program, and `VERSION` holds the version number.
+**`installer/`** builds the setup program, which asks if the user also wants WoT Perf, and `VERSION` holds the version number.
 
 ## Where data lives
 
@@ -96,6 +97,6 @@ It holds `config.json`, `MOD/` and `cache_upscaled/`. Those last two, and the Op
 - [GUI design](unified/docs/GUI_DESIGN.md): before editing the interface
 - [Engine notes](textures/docs/ENGINE_NOTES.md): how the game loads textures
 - [Frame captures](shadows/docs/TRACE_CAPTURES.md): before guessing what a shader does
-- [Battle recordings](perf/BATTLE_CAPTURES.md): before guessing what costs FPS or causes stutter
+- [WoT Perf](wot-perf/AGENT_GUIDE.md): before guessing what costs FPS or causes stutter
 - [Graphics findings](shadows/docs/HANDOFF_capture_analysis.md): what was tried, and what's still open
 - [Code and UX audit](.agents/skills/code-ux-audit/SKILL.md): a review to run on request or before a release

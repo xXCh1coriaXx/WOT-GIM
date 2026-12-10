@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 import numpy as np
 import sys
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "perf"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "shadows"))
 import compare_rt_dumps as rt_compare  # noqa: E402
 
 

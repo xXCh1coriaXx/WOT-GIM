@@ -655,27 +655,25 @@
           <div class="map-header-top">
             <div>
               <div class="core-title-row">
-                <h2 class="card-title">Battle Recorder</h2>
-                <span class="pill-badge pill-neutral" id="perfStateBadge">Off</span>
+                <h2 class="card-title">WoT Perf</h2>
+                <span class="pill-badge pill-neutral" id="wotPerfBadge" hidden>Not installed</span>
               </div>
-              <p class="muted">Records frame times, CPU, GPU and disk use during a battle, then shows what held the frame rate back. It only measures from outside: the game is never touched.</p>
+              <p class="muted">Plays a replay, records what costs CPU time, and writes a report that you or an AI agent can act on. It opens in its own window and asks for administrator access.</p>
             </div>
           </div>
           <div class="map-header-actions">
             <div class="map-action-primary">
-              <button type="button" class="btn btn-primary btn-sm" id="btnPerfHotkey" title="While this is on, the key doesn't work in other programs">Turn on F11</button>
-              <button type="button" class="btn btn-secondary btn-sm" id="btnPerfRecord" title="Record the running game right away">Start Now</button>
-              <span class="perf-message" id="perfMessage" role="status"></span>
+              <button type="button" class="btn btn-primary btn-sm" id="btnOpenWotPerf" disabled>Open WoT Perf</button>
+              <span class="perf-message" id="wotPerfMessage" role="status"></span>
             </div>
           </div>
-          <p class="muted">Two rising beeps: recording started. Three falling beeps: stopped. One low tone: it didn't start. Recordings stay on this PC.</p>
         </article>
 
         <article class="card perf-tools-card" aria-labelledby="perfToolsTitle">
           <div class="card-top">
             <div>
-              <h2 class="card-title" id="perfToolsTitle">Replay &amp; Trace</h2>
-              <p class="muted">Open a saved replay for a paired F10 capture, record a short WPR trace, and compare capture results.</p>
+              <h2 class="card-title" id="perfToolsTitle">F10 Shader Captures</h2>
+              <p class="muted">Save what one shader draws in a replay, then compare two captures pixel by pixel.</p>
             </div>
             <button type="button" class="btn btn-secondary btn-sm" id="btnRefreshPerfTools">Refresh</button>
           </div>
@@ -691,15 +689,6 @@
                 <select id="perfToolReplay" class="select" aria-label="Saved replay"></select>
                 <button type="button" class="btn btn-secondary btn-sm" id="btnBrowsePerfReplay">Browse…</button>
               </div>
-              <div id="perfCandidateControl" hidden>
-                <label class="field-label" for="perfCoreChoice">Replay core</label>
-                <select id="perfCoreChoice" class="select">
-                  <option value="">Current build</option>
-                  <option value="baseline">Checkpoint baseline (36 taps)</option>
-                  <option value="candidate">9-tap tree shadows</option>
-                </select>
-                <p class="field-hint">Either staged choice restores the previously installed core when the replay closes. Use the same scene and baseline display settings for comparison.</p>
-              </div>
               <div class="perf-tool-actions">
                 <button type="button" class="btn btn-secondary btn-sm" id="btnOpenPerfReplay" disabled>Open Replay</button>
                 <button type="button" class="btn btn-primary btn-sm" id="btnOpenPerfTrace" disabled>Open for F10 Capture</button>
@@ -708,83 +697,8 @@
               <p class="perf-message" id="perfCaptureMessage" role="status">Choose a client replay or browse to a .wotreplay file.</p>
             </section>
 
-            <section class="perf-tool-section perf-benchmark-section" aria-labelledby="perfBenchmarkTitle">
-              <div class="perf-tool-heading">
-                <h3 id="perfBenchmarkTitle">Replay benchmark</h3>
-                <span class="pill-badge pill-neutral" id="perfBenchmarkBadge">Idle</span>
-              </div>
-              <p class="muted">Uses the currently applied G.I.M. dynamic-shadow core; no Apply &amp; Sync is needed. Runs the selected replay through full combat, then reports results and restores the core. G.I.M closes only game instances it launched. Offline shader checks do not confirm live rendering. Optional WPR may ask for Windows administrator approval.</p>
-              <p class="perf-benchmark-selection">Selected replay: <strong id="perfBenchmarkReplay">None selected</strong></p>
-              <label class="field-label"><input type="checkbox" id="perfBenchmarkWpr"> Include a WPR trace</label>
-              <div class="perf-tool-actions">
-                <button type="button" class="btn btn-primary btn-sm" id="btnRunPerfBenchmark" disabled>Run Replay Benchmark</button>
-                <button type="button" class="btn btn-secondary btn-sm" id="btnCancelPerfBenchmark" hidden>Cancel</button>
-                <button type="button" class="btn btn-ghost btn-sm" id="btnOpenPerfBenchmarkFolder" hidden>Open results folder</button>
-              </div>
-              <p class="perf-message" id="perfBenchmarkMessage" role="status">Choose a replay to run the full-combat benchmark.</p>
-              <p class="field-hint" id="perfBenchmarkVerdict" hidden></p>
-              <details id="perfBenchmarkReportDetails" class="perf-benchmark-report" hidden>
-                <summary>View benchmark report</summary>
-                <pre class="perf-tool-result" id="perfBenchmarkReport"></pre>
-              </details>
-              <section id="perfBenchmarkPrevious" class="perf-benchmark-previous" hidden aria-label="Previous benchmark run">
-                <div class="perf-tool-heading">
-                  <h4>Previous run</h4>
-                  <span class="pill-badge pill-neutral" id="perfBenchmarkPreviousBadge"></span>
-                </div>
-                <p class="perf-message" id="perfBenchmarkPreviousMessage"></p>
-                <p class="field-hint" id="perfBenchmarkPreviousVerdict" hidden></p>
-                <button type="button" class="btn btn-ghost btn-sm" id="btnOpenPerfBenchmarkPreviousFolder" hidden>Open previous results folder</button>
-                <details id="perfBenchmarkPreviousReportDetails" class="perf-benchmark-report" hidden>
-                  <summary>View previous report</summary>
-                  <pre class="perf-tool-result" id="perfBenchmarkPreviousReport"></pre>
-                </details>
-              </section>
-            </section>
-
-            <section class="perf-tool-section" aria-labelledby="perfWprTitle">
-              <div class="perf-tool-heading">
-                <h3 id="perfWprTitle">30-second WPR trace</h3>
-                <span class="pill-badge pill-neutral" id="perfWprBadge">Idle</span>
-              </div>
-              <p class="muted">Start during combat. After the three-second countdown, approve the Windows administrator prompt; WPR begins eight seconds later. Return to combat after approval.</p>
-              <div class="perf-tool-actions">
-                <button type="button" class="btn btn-primary btn-sm" id="btnStartPerfWpr">Record 30 Seconds</button>
-              </div>
-              <p class="perf-message" id="perfWprMessage" role="status">No WPR trace is running.</p>
-            </section>
-          </div>
-
-          <div class="perf-tools-artifacts">
-            <section>
-              <h3 class="perf-heading">F10 captures</h3>
-              <ul class="perf-artifact-list" id="perfTraceArtifacts"><li class="muted">No F10 captures found.</li></ul>
-            </section>
-            <section>
-              <h3 class="perf-heading">WPR traces</h3>
-              <ul class="perf-artifact-list" id="perfWprArtifacts"><li class="muted">No WPR traces found.</li></ul>
-            </section>
-          </div>
-
-          <div class="perf-tools-compare">
-            <section class="perf-tool-section" aria-labelledby="perfRecordingCompareTitle">
-              <h3 id="perfRecordingCompareTitle">Compare F11 recordings</h3>
-              <div class="perf-compare-row">
-                <label><span class="field-label">A</span><select id="perfRecordingA" class="select"></select></label>
-                <label><span class="field-label">B</span><select id="perfRecordingB" class="select"></select></label>
-                <button type="button" class="btn btn-secondary btn-sm" id="btnComparePerfRecordings" disabled>Compare</button>
-              </div>
-              <details class="perf-repeat-runs">
-                <summary>Add repeat runs (optional)</summary>
-                <div class="perf-compare-row">
-                  <label><span class="field-label">A2</span><select id="perfRecordingA2" class="select"></select></label>
-                  <label><span class="field-label">B2</span><select id="perfRecordingB2" class="select"></select></label>
-                </div>
-                <p class="field-hint">Use a different recording for every selected run.</p>
-              </details>
-            </section>
             <section class="perf-tool-section" aria-labelledby="perfTraceCompareTitle">
-              <h3 id="perfTraceCompareTitle">Compare F10 captures</h3>
+              <h3 id="perfTraceCompareTitle">Compare captures</h3>
               <div class="perf-compare-row">
                 <label><span class="field-label">A</span><select id="perfTraceA" class="select"></select></label>
                 <label><span class="field-label">B</span><select id="perfTraceB" class="select"></select></label>
@@ -795,26 +709,11 @@
           </div>
           <pre class="perf-tool-result" id="perfToolsComparison" role="status" hidden></pre>
           <p class="perf-message" id="perfToolsMessage" role="status"></p>
-        </article>
 
-        <div class="card maps-workspace-bar" id="perfRecordingsBar" hidden>
-          <div class="maps-strip" id="perfRecordings" role="group" aria-label="Recordings"></div>
-        </div>
-
-        <div class="card maps-empty-state" id="perfEmpty" hidden>
-          <h2>No Recordings Yet</h2>
-          <p class="muted">Turn on F11, join a battle and press it once loading is done. Press it again to stop. The report shows up here.</p>
-        </div>
-
-        <article class="card" id="perfReport" hidden>
-          <div class="card-top">
-            <h2 class="card-title" id="perfReportTitle">Report</h2>
-            <div class="map-action-primary">
-              <button type="button" class="btn btn-secondary btn-sm" id="btnPerfCopyPath" title="Copy the recording's folder path, to give to an agent">Copy Path</button>
-              <button type="button" class="btn btn-secondary btn-sm" id="btnPerfOpenFolder">Open Folder</button>
-            </div>
-          </div>
-          <div id="perfReportBody"></div>
+          <section>
+            <h3 class="perf-heading">Saved captures</h3>
+            <ul class="perf-artifact-list" id="perfTraceArtifacts"><li class="muted">No F10 captures found.</li></ul>
+          </section>
         </article>
       </section>
 

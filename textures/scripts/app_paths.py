@@ -149,12 +149,6 @@ def resolve_storage_paths(
     }
 
 
-def perf_captures_dir(cfg: Optional[Dict[str, Any]]) -> str:
-    """Where battle recordings go: the storage folder from Settings, else the data folder."""
-    storage = resolve_storage_paths(cfg)["storage_root"]
-    return os.path.join(storage if storage and os.path.isdir(storage) else DATA_ROOT, "perf_captures")
-
-
 def _scan_dir_usage(root: str) -> tuple[int, int]:
     """Safely sum file bytes and file count under root without following symlinked dirs."""
     used_bytes = 0

@@ -282,9 +282,6 @@ class _LocalHTTPServer(ThreadingHTTPServer):
         if monitor is not None:
             monitor.stop()
             self.auto_shutdown_monitor = None
-        recorder = getattr(self, "battle_recorder", None)
-        if recorder is not None:
-            recorder.close()
         super().server_close()
         guard = getattr(self, "workspace_guard", None)
         if guard is not None:

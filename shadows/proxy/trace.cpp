@@ -31,8 +31,6 @@ std::atomic<bool> g_capturing{false};
 ID3D11DeviceContext* g_captureContext = nullptr;
 bool g_keyWasDown = false;
 ULONGLONG g_lastPoll = 0;
-wchar_t g_triggerFile[MAX_PATH + 1] = {};
-bool g_triggerArmed = false;
 uint32_t g_drawIndex = 0;
 uint32_t g_maxDraws = 8000;
 std::atomic<LONG> g_deferredDraws{0};
@@ -532,16 +530,7 @@ void TraceInit(HMODULE selfModule, const wchar_t* iniPath) {
             ProxyLog(1, "Trace: TraceCapturePS requires a nonzero 16-digit hex shader hash");
         }
     }
-    const DWORD triggerLength = GetPrivateProfileStringW(L"ShadowProxy", L"TraceTriggerFile", L"",
-                                                        g_triggerFile, MAX_PATH + 1, iniPath);
-    if (triggerLength) {
-        g_triggerArmed = triggerLength < MAX_PATH;
-        if (g_triggerArmed) {
-            ProxyLog(1, "Trace: automatic capture armed (TraceTriggerFile)");
-        } else {
-            ProxyLog(1, "Trace: TraceTriggerFile path is too long");
-        }
-    } else if (GetEnvironmentVariableW(L"EU_SHADOW_PROXY_TRACE_NOW", nullptr, 0) > 0) {
+    if (GetEnvironmentVariableW(L"EU_SHADOW_PROXY_TRACE_NOW", nullptr, 0) > 0) {
         StartCapture();  // test harness: capture from the first draw
     }
 }
@@ -577,7 +566,7 @@ uint64_t ShaderBytecodeHash(const void* bytecode, SIZE_T length) {
 }
 
 void TracePoll() {
-    if (!g_enabled || g_capturing || (g_triggerFile[0] && !g_triggerArmed)) {
+    if (!g_enabled || g_capturing) {
         return;
     }
     const ULONGLONG now = GetTickCount64();
@@ -585,14 +574,6 @@ void TracePoll() {
         return;
     }
     g_lastPoll = now;
-    if (g_triggerArmed) {
-        const DWORD attributes = GetFileAttributesW(g_triggerFile);
-        if (attributes != INVALID_FILE_ATTRIBUTES && !(attributes & FILE_ATTRIBUTE_DIRECTORY)) {
-            g_triggerArmed = false;
-            StartCapture();
-        }
-        return;
-    }
     const bool down = (GetAsyncKeyState(VK_F10) & 0x8000) != 0;
     if (down && !g_keyWasDown) {
         StartCapture();
@@ -808,13 +789,11 @@ bool TraceOnDraw(ID3D11DeviceContext* ctx, bool immediate, const char* kind, UIN
 }
 
 void TraceAfterDraw(ID3D11DeviceContext* ctx) {
-    bool autoCaptureDone = false;
     if (g_selectedPending) {
-        const bool dumped = DumpSelectedTarget(ctx, L"after");
+        DumpSelectedTarget(ctx, L"after");
         g_selectedPending = false;
-        autoCaptureDone = g_triggerFile[0] && dumped;
     }
-    if (autoCaptureDone || g_drawIndex >= g_maxDraws) {
+    if (g_drawIndex >= g_maxDraws) {
         EndCapture(ctx);
     }
 }

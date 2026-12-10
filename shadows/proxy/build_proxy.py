@@ -463,37 +463,6 @@ def run_warp_tests(out_dll: Path, out_test: Path, client: Path) -> None:
                 print(f"[PASS] Trace capture: {len(dumps)} texture dumps, "
                       f"{len(draw_rows)} draws, {timed}/{len(pass_rows)} GPU segments timed, selected RT0 pair verified")
 
-                # The automatic signal is exercised in a fresh process and capture directory.
-                auto = tmp / "automatic"
-                auto.mkdir()
-                (auto / "d3d11.dll").write_bytes(dll_bytes)
-                (auto / "test_proxy.exe").write_bytes(test_bytes)
-                (auto / "eu_shadow_proxy.ini").write_text(ini_text + "Trace=1\nTraceDraws=100\n", encoding="ascii")
-                auto_env = {**env, "EU_SHADOW_PROXY_TRACE_TRIGGER_TEST": "1"}
-                run_cmd([str(auto / "test_proxy.exe"), *passthrough], env=auto_env, cwd=auto)
-                auto_log = (auto / "eu_shadow_proxy.log").read_text(encoding="ascii")
-                auto_records = list((auto / "shadow_trace").glob("cap_*/draws.csv"))
-                if ("Trace: automatic capture armed (TraceTriggerFile)" not in auto_log
-                        or auto_log.count("Trace: capture started") != 1 or len(auto_records) != 1
-                        or not (auto / "capture trigger.txt").is_file()):
-                    raise RuntimeError("Expected the trigger to start a single automatic capture and retain its signal file")
-                with auto_records[0].open(encoding="ascii", newline="") as handle:
-                    auto_draws = list(csv.DictReader(handle))
-                if len(auto_draws) != 1 or auto_draws[0]["ps"] != first_cmp_draw["ps"]:
-                    raise RuntimeError("Automatic capture did not start at the trigger and end after the selected draw")
-                auto_capture = auto_records[0].parent
-                suffix = f"d00001_o0_{first_cmp_draw['ps']}.wtrc"
-                if (auto_capture / f"rt_before_{suffix}").read_bytes() != before.read_bytes() or (
-                    auto_capture / f"rt_after_{suffix}"
-                ).read_bytes() != after.read_bytes():
-                    raise RuntimeError("Automatic capture did not save the selected RT0 input and output")
-                with (auto_capture / "pass_timings.csv").open(encoding="ascii", newline="") as handle:
-                    auto_timings = list(csv.DictReader(handle))
-                if (len(auto_timings) != 1 or auto_timings[0]["draw_count"] != "1"
-                        or auto_timings[0]["ps_hash"] != first_cmp_draw["ps"]):
-                    raise RuntimeError("Automatic capture did not complete the matching single-draw timing segment")
-                print(f"[PASS] Automatic trigger: one selected draw, RT0 pair, GPU time {auto_timings[0]['gpu_us'] or 'unavailable'} µs")
-
                 (tmp / "eu_shadow_proxy.ini").write_text(
                     ini_text.replace("Enabled=0", "Enabled=1"), encoding="ascii",
                 )

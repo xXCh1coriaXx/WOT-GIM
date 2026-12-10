@@ -187,7 +187,6 @@ DIV = 0x0E
 DP2 = 0x0F
 DP3 = 0x10
 ENDIF = 0x15
-ELSE = 0x12
 FTOI = 0x1B
 GE = 0x1D
 IADD = 0x1E
@@ -209,7 +208,6 @@ SAMPLE_C_LZ = 0x47
 SAMPLE_L = 0x48
 DCL_TEMPS = 0x68
 COMPONENTS = "xyzw"
-IF_NONZERO = 0x00040000
 
 # The stock programs use r0 to r6. SCRATCH holds the bilinear fraction (xy) and
 # first-tap UV (zw) per cascade; TEXEL.xy keeps the atlas texel size across both
@@ -222,11 +220,6 @@ TEXEL = 8
 GRADIENT = 9
 DERIVATIVE = 10
 SECONDARY = 11
-# Extra registers used only by the stage 18 paired-sampling candidate.
-PAIR_WEIGHTS = 12
-PAIR_OFFSETS = 13
-PAIR_WORK = 14
-PAIR_GUARD = 15
 
 # Comparison depth moves toward the light by this many texels of receiver depth slope.
 RECEIVER_SLOPE_BIAS = 3.0
@@ -325,7 +318,7 @@ def _copy_projection(fetch):
     return tuple(words)
 
 
-def _pcf(registers, atlas_slot=2, clamp_unit_uv=False, receiver_bias="none", paired=False):
+def _pcf(registers, atlas_slot=2, clamp_unit_uv=False, receiver_bias="none"):
     """Filter atlas visibility with a TENT_TAPS x TENT_TAPS bilinear-weighted box at texel centres.
 
     receiver_bias: "none", "compute" (slope from this projection) or "precomputed"
@@ -359,40 +352,6 @@ def _pcf(registers, atlas_slot=2, clamp_unit_uv=False, receiver_bias="none", pai
                        _temp(SCRATCH, "zzzw"), _float_literal(0.0, 0.0, TENT_FIRST_TAP, TENT_FIRST_TAP))
     yield _instruction(MUL, _dest(SCRATCH, "zw"), _temp(SCRATCH, "zzzw"), _temp(TEXEL, "xxxy"))
 
-    if paired:
-        # Stage 18's unit bounds only. Require an extra half-texel guard so the
-        # entire original six-texel footprint is strictly inside the texture.
-        yield _instruction(GE, _dest(PAIR_GUARD, "xy"), _temp(SCRATCH, "zwzz"), _temp(TEXEL, "xyxx"))
-        yield _instruction(MAD, _dest(PAIR_WORK, "xy"), _temp(TEXEL, "xyxx"),
-                           _float_literal(6, 6, 0, 0), _temp(SCRATCH, "zwzz"))
-        yield _instruction(GE, _dest(PAIR_GUARD, "zw"), _float_literal(1, 1, 1, 1), _temp(PAIR_WORK, "xxxy"))
-        yield _instruction(AND, _dest(PAIR_GUARD, "xy"), _temp(PAIR_GUARD, "xyxx"), _temp(PAIR_GUARD, "zwzz"))
-        yield _instruction(AND, _dest(PAIR_GUARD, "x"), _temp(PAIR_GUARD, "x"), _temp(PAIR_GUARD, "y"))
-        yield _instruction(IF | IF_NONZERO, _temp(PAIR_GUARD, "x"))
-        # Pair weights (2-f, 2, 1+f), and offsets from the first
-        # centre (1/(2-f), 2.5, 4+f/(1+f)), independently per axis.
-        yield _instruction(ADD, _dest(PAIR_WEIGHTS, "xy"), _float_literal(2, 2, 0, 0), _neg(_temp(SCRATCH, "xyxx")))
-        yield _instruction(ADD, _dest(PAIR_WEIGHTS, "zw"), _float_literal(0, 0, 1, 1), _temp(SCRATCH, "xxxy"))
-        yield _instruction(DIV, _dest(PAIR_OFFSETS, "xy"), _float_literal(1, 1, 0, 0), _temp(PAIR_WEIGHTS, "xyxx"))
-        yield _instruction(DIV, _dest(PAIR_OFFSETS, "zw"), _temp(SCRATCH, "xxxy"), _temp(PAIR_WEIGHTS, "zzzw"))
-        yield _instruction(ADD, _dest(PAIR_OFFSETS, "zw"), _temp(PAIR_OFFSETS, "zzzw"), _float_literal(0, 0, 4, 4))
-        for y in range(3):
-            for x in range(3):
-                ox = _temp(PAIR_OFFSETS, "x" if x == 0 else "z") if x != 1 else _float_literal(2.5)
-                oy = _temp(PAIR_OFFSETS, "y" if y == 0 else "w") if y != 1 else _float_literal(2.5)
-                wx = _temp(PAIR_WEIGHTS, "x" if x == 0 else "z") if x != 1 else _float_literal(2)
-                wy = _temp(PAIR_WEIGHTS, "y" if y == 0 else "w") if y != 1 else _float_literal(2)
-                yield _instruction(MAD, _dest(coords, "x"), _temp(TEXEL, "x"), ox, _temp(SCRATCH, "z"))
-                yield _instruction(MAD, _dest(coords, "y"), _temp(TEXEL, "y"), oy, _temp(SCRATCH, "w"))
-                yield _instruction(SAMPLE_C_LZ, _dest(PAIR_WORK, "z"), _temp(coords, "xyxx"),
-                                   depth_atlas, comparison_sampler, depth)
-                yield _instruction(MUL, _dest(PAIR_WORK, "x"), wx, wy)
-                if x == 0 and y == 0:
-                    yield _instruction(MUL, _dest(*registers.visibility), _temp(PAIR_WORK, "z"), _temp(PAIR_WORK, "x"))
-                else:
-                    yield _instruction(MAD, _dest(*registers.visibility), _temp(PAIR_WORK, "z"), _temp(PAIR_WORK, "x"), visibility)
-        yield _instruction(ELSE)
-
     # Pack pairs of UVs in a single vector and clamp both with the same bounds.
     # Tree stages (CB0[23] only) clamp to [0, 1] rather than reading cb0[49 + cascade].
     min_uv = _float_literal(0.0) if clamp_unit_uv else _relative_constant(49, registers.cascade, "xyxy")
@@ -424,8 +383,6 @@ def _pcf(registers, atlas_slot=2, clamp_unit_uv=False, receiver_bias="none", pai
         else:
             yield _instruction(ADD, _dest(*registers.visibility), visibility, row)
 
-    if paired:
-        yield _instruction(ENDIF)
     yield _instruction(MUL, _dest(*registers.visibility), visibility, _float_literal(TENT_NORMALIZE))
     yield _instruction(MIN, _dest(*registers.result), visibility, _float_literal(1.0))
 
@@ -457,7 +414,7 @@ def _coverage_probe(cell, masks, tail, cell_count):
     scale = 5 * cell_count
     yield from _checker_bounds(cell, masks, (scale, scale), (-0.45 * scale, -0.50 * scale),
                                cell_count)
-    yield _instruction(IF | IF_NONZERO, _temp(masks, "x"))
+    yield _instruction(IF | 0x00040000, _temp(masks, "x"))
     yield from _checker_opacity(cell)
     yield _instruction(MOV, tail[-3][1:3], _temp(cell, "x"))
     yield from tail[-2:]
@@ -514,7 +471,7 @@ def _write_program(version, instructions):
     return pack("<II", version, len(payload) // 4 + 2) + payload
 
 
-def _patch_program(program, stock_stats, config, paired=False):
+def _patch_program(program, stock_stats, config):
     if sha256(program).hexdigest() != config.program_sha256:
         raise ValueError("Stock shader program does not match the verified EU shader")
 
@@ -523,9 +480,7 @@ def _patch_program(program, stock_stats, config, paired=False):
         raise ValueError("Unexpected dcl_temps position in stock shader program")
     if _opcode(original[config.camera_reconstruction_index]) != MAD:
         raise ValueError("Unexpected camera reconstruction instruction in stock shader program")
-    if paired:
-        temp_count = PAIR_GUARD + 1
-    elif not config.receiver_bias:
+    if not config.receiver_bias:
         temp_count = TEXEL + 1
     elif config.blend_start:
         temp_count = SECONDARY + 1
@@ -535,7 +490,7 @@ def _patch_program(program, stock_stats, config, paired=False):
     patched[config.temp_declaration_index] = _instruction(DCL_TEMPS, (temp_count,))
     patched.extend(_atlas_texel_size(config.atlas_slot))
     bias = "compute" if config.receiver_bias else "none"
-    patched.extend(_pcf(config.primary_registers, config.atlas_slot, config.clamp_unit_uv, bias, paired))
+    patched.extend(_pcf(config.primary_registers, config.atlas_slot, config.clamp_unit_uv, bias))
     if config.blend_start:
         if config.secondary_registers is None:
             raise ValueError("Blended shader layout requires secondary registers")
@@ -662,14 +617,14 @@ def _write_chunks(chunks):
     return bytes(container)
 
 
-def patch_dxbc(stock: bytes, stage_index: int, *, paired=False) -> bytes:
+def patch_dxbc(stock: bytes, stage_index: int) -> bytes:
     """Replace the stock PCSS or PCF sampling code in a supported stock DXBC shader."""
     config = STOCK_LAYOUTS.get(stage_index)
     if config is None:
         raise ValueError(f"Stage {stage_index} has no compact shadow filter")
     chunks = _read_chunks(stock)
     chunks[b"SHDR"], chunks[b"STAT"] = _patch_program(
-        chunks[b"SHDR"], chunks[b"STAT"], config, paired=paired and stage_index == 18
+        chunks[b"SHDR"], chunks[b"STAT"], config
     )
     return _write_chunks(chunks)
 
