@@ -76,7 +76,6 @@ ProxyConfig g_config = {
     0.0001f,  // casterFixedBiasCancel
     300.0f,   // dynamicShadowDistance
     50.0f,    // treeShadowDistance
-    1,        // maxFrameLatency
     false,    // wrapAllCallers
     1,        // logLevel
     false,    // trace
@@ -228,8 +227,6 @@ BOOL CALLBACK InitOnceCallback(PINIT_ONCE /*initOnce*/, PVOID param, PVOID* /*co
             ReadIniFloat(iniPath, L"DynamicShadowDistance", 300.0f), 70.0f, 600.0f, 300.0f);
         g_config.treeShadowDistance = ClampFloat(
             ReadIniFloat(iniPath, L"TreeShadowDistance", 50.0f), 12.0f, 150.0f, 50.0f);
-        const int maxLat = static_cast<int>(GetPrivateProfileIntW(L"ShadowProxy", L"MaxFrameLatency", 1, iniPath));
-        g_config.maxFrameLatency = (maxLat < 0) ? 0u : (maxLat > 16 ? 16u : static_cast<uint32_t>(maxLat));
         g_config.wrapAllCallers = GetPrivateProfileIntW(L"ShadowProxy", L"WrapAllCallers", 0, iniPath) != 0;
         g_config.logLevel = static_cast<int>(GetPrivateProfileIntW(L"ShadowProxy", L"LogLevel", 1, iniPath));
         g_config.trace = GetPrivateProfileIntW(L"ShadowProxy", L"Trace", 0, iniPath) != 0;
@@ -260,7 +257,6 @@ BOOL CALLBACK InitOnceCallback(PINIT_ONCE /*initOnce*/, PVOID param, PVOID* /*co
         g_config.atlasScale = 1;
         g_config.treeAtlasScale = 1;
         g_config.upgradeDepth32 = false;
-        g_config.maxFrameLatency = 0;
         if (g_config.logLevel < 1) {
             g_config.logLevel = 1;
         }
@@ -299,7 +295,7 @@ BOOL CALLBACK InitOnceCallback(PINIT_ONCE /*initOnce*/, PVOID param, PVOID* /*co
 
     ProxyLog(
         1,
-        "Config: Enabled=%d, BinaryPatch=%d, AtlasScale=%u, TreeAtlasScale=%u, UpgradeDepth32=%d, DepthBiasScale=%.2f, SlopeBiasScale=%.2f, CasterBiasScale=%.2f, CasterFixedBiasCancel=%.6f, DynamicShadowDistance=%.1f, TreeShadowDistance=%.1f, MaxFrameLatency=%u, WrapAllCallers=%d, LogLevel=%d",
+        "Config: Enabled=%d, BinaryPatch=%d, AtlasScale=%u, TreeAtlasScale=%u, UpgradeDepth32=%d, DepthBiasScale=%.2f, SlopeBiasScale=%.2f, CasterBiasScale=%.2f, CasterFixedBiasCancel=%.6f, DynamicShadowDistance=%.1f, TreeShadowDistance=%.1f, WrapAllCallers=%d, LogLevel=%d",
         g_config.enabled ? 1 : 0,
         g_config.binaryPatch ? 1 : 0,
         g_config.atlasScale,
@@ -311,7 +307,6 @@ BOOL CALLBACK InitOnceCallback(PINIT_ONCE /*initOnce*/, PVOID param, PVOID* /*co
         static_cast<double>(g_config.casterFixedBiasCancel),
         static_cast<double>(g_config.dynamicShadowDistance),
         static_cast<double>(g_config.treeShadowDistance),
-        g_config.maxFrameLatency,
         g_config.wrapAllCallers ? 1 : 0,
         g_config.logLevel);
     for (uint32_t i = 0; i < g_config.frontCullVsCount; ++i) {
@@ -326,7 +321,7 @@ BOOL CALLBACK InitOnceCallback(PINIT_ONCE /*initOnce*/, PVOID param, PVOID* /*co
         ProxyLog(1, "Unsupported WorldOfTanks.exe build; forwarding D3D11 without TankPort changes");
     }
     if (g_config.trace && !g_isSafeMode && (g_isTankiExe || g_isSupportedWotBuild || g_isTestEnv)) {
-        TraceInit(selfModule);
+        TraceInit(selfModule, iniPath);
     }
 
     return TRUE;
@@ -368,10 +363,6 @@ static bool IsEligibleCaller(void* returnAddress) {
 
 bool ShouldWrapCaller(HMODULE /*selfModule*/, void* returnAddress) {
     return g_config.enabled && IsEligibleCaller(returnAddress);
-}
-
-bool ShouldApplyLatencyOnly(void* returnAddress) {
-    return !g_config.enabled && g_config.maxFrameLatency > 0 && IsEligibleCaller(returnAddress);
 }
 
 void ProxyLog(int level, const char* fmt, ...) {

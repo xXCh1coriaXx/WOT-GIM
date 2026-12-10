@@ -1,8 +1,10 @@
 """Build, verify, test, and install the Phase 2 d3d11.dll shadow-atlas proxy."""
 
 import argparse
+import csv
 from hashlib import sha256
 from io import BytesIO
+import math
 import os
 from pathlib import Path
 import shutil
@@ -298,11 +300,11 @@ def run_warp_tests(out_dll: Path, out_test: Path, client: Path) -> None:
     test_bytes = out_test.read_bytes()
 
     scenarios = [
-        ("AtlasScale=2+D32", 1, 2, 2, 1, -1.0, 0.20, 1, 2, 2, 1, 1, True),
-        ("AtlasScale=3+D32", 1, 3, 2, 1, -1.0, 0.20, 1, 3, 2, 1, 1, False),
-        ("AtlasScale=4+D32", 1, 4, 2, 1, -1.0, 0.20, 1, 4, 2, 1, 1, False),
-        ("AtlasScale=2+NoD32", 1, 2, 2, 0, 0.0, 0.0, 1, 2, 2, 0, 1, False),
-        ("Enabled=0", 0, 3, 2, 1, -1.0, 0.20, 1, 1, 1, 0, 0, False),
+        ("AtlasScale=2+D32", 1, 2, 2, 1, -1.0, 0.20, 2, 2, 1, True),
+        ("AtlasScale=3+D32", 1, 3, 2, 1, -1.0, 0.20, 3, 2, 1, False),
+        ("AtlasScale=4+D32", 1, 4, 2, 1, -1.0, 0.20, 4, 2, 1, False),
+        ("AtlasScale=2+NoD32", 1, 2, 2, 0, 0.0, 0.0, 2, 2, 0, False),
+        ("Enabled=0", 0, 3, 2, 1, -1.0, 0.20, 1, 1, 0, False),
     ]
 
     for (
@@ -313,11 +315,9 @@ def run_warp_tests(out_dll: Path, out_test: Path, client: Path) -> None:
         upgrade_d32,
         depth_bias_scale,
         slope_bias_scale,
-        max_latency,
         expected_scale,
         expected_tree_scale,
         expect_d32,
-        expect_max_latency,
         test_log_rotation,
     ) in scenarios:
         with TemporaryDirectory(prefix="eu_shadow_proxy_test_") as tmp_dir:
@@ -334,7 +334,6 @@ def run_warp_tests(out_dll: Path, out_test: Path, client: Path) -> None:
                 f"UpgradeDepth32={upgrade_d32}\n"
                 f"DepthBiasScale={depth_bias_scale:.2f}\n"
                 f"SlopeBiasScale={slope_bias_scale:.2f}\n"
-                f"MaxFrameLatency={max_latency}\n"
                 "WrapAllCallers=0\n"
                 "LogLevel=2\n"
             )
@@ -348,8 +347,7 @@ def run_warp_tests(out_dll: Path, out_test: Path, client: Path) -> None:
             print(
                 f"--- Running WARP test scenario: {label} "
                 f"(expected_scale={expected_scale}, expected_tree_scale={expected_tree_scale}, "
-                f"expect_d32={expect_d32}, "
-                f"expect_max_latency={expect_max_latency}) ---"
+                f"expect_d32={expect_d32}) ---"
             )
             run_cmd(
                 [
@@ -360,9 +358,6 @@ def run_warp_tests(out_dll: Path, out_test: Path, client: Path) -> None:
                     str(expected_tree_scale),
                     "--expect-d32",
                     str(expect_d32),
-                    "--expect-max-latency",
-                    str(expect_max_latency),
-                    *(["--expect-latency-only", str(max_latency)] if not enabled and max_latency > 0 else []),
                     "--stage7-dxbc",
                     str(dxbc_path),
                 ],
@@ -389,7 +384,6 @@ def run_warp_tests(out_dll: Path, out_test: Path, client: Path) -> None:
                     [
                         str(tmp / "test_proxy.exe"), "--expected-scale", str(expected_scale),
                         "--expected-tree-scale", str(expected_tree_scale), "--expect-d32", str(expect_d32),
-                        "--expect-max-latency", str(expect_max_latency),
                         "--stage7-dxbc", str(dxbc_path), "--expect-front-cull",
                     ],
                     env=env,
@@ -402,7 +396,7 @@ def run_warp_tests(out_dll: Path, out_test: Path, client: Path) -> None:
                 (tmp / "eu_shadow_proxy.ini").write_text(
                     ini_text.replace("Enabled=0", "Enabled=1"), encoding="ascii",
                 )
-                passthrough = ["--expected-scale", "1", "--expect-max-latency", "0"]
+                passthrough = ["--expected-scale", "1"]
                 run_cmd([str(tmp / "test_proxy.exe"), "-safe", *passthrough], env=env, cwd=tmp)
                 if "Safe Mode (-safe)" not in log_path.read_text(encoding="ascii"):
                     raise RuntimeError("Proxy did not report Safe Mode passthrough")
@@ -419,8 +413,48 @@ def run_warp_tests(out_dll: Path, out_test: Path, client: Path) -> None:
                 dumps = sorted(p.name for p in captures[0].parent.glob("*.wtrc"))
                 if not any(name.startswith("depth_") for name in dumps):
                     raise RuntimeError(f"Trace capture has no depth dump: {dumps}")
+                with captures[0].open(encoding="ascii", newline="") as handle:
+                    draw_rows = list(csv.DictReader(handle))
+                if len(draw_rows) != 100 or draw_rows[-1]["ps_s1_filter"] != "0x95":
+                    raise RuntimeError("Trace capture did not record 100 draws and the comparison filter on PS slot 1")
+                capture_dir = captures[0].parent
+                first_cmp_draw = next(row for row in draw_rows if row["ps"] == draw_rows[-1]["ps"])
+                log_text = log_path.read_text(encoding="ascii")
+                if f"Trace: selected pixel shader {first_cmp_draw['ps']} (TraceCapturePS)" not in log_text:
+                    raise RuntimeError("The trace startup log did not confirm the selected shader from the INI")
+                pair_suffix = f"d{int(first_cmp_draw['draw']):05d}_o0_{first_cmp_draw['ps']}.wtrc"
+                before, after = capture_dir / f"rt_before_{pair_suffix}", capture_dir / f"rt_after_{pair_suffix}"
+                if sorted(capture_dir.glob("rt_before_*.wtrc")) != [before] or sorted(capture_dir.glob("rt_after_*.wtrc")) != [after]:
+                    raise RuntimeError("Expected exactly one selected RT0 snapshot pair for the first matching draw")
+                header = (0x43525457, 1, 1, 1, 2, 16)
+                before_data = struct.unpack("<6I4f", before.read_bytes())
+                after_data = struct.unpack("<6I4f", after.read_bytes())
+                if before_data != (*header, 0.25, 0.25, 0.25, 0.25) or after_data != (*header, 1.0, 0.0, 1.0, 1.0):
+                    raise RuntimeError(f"Unexpected selected RT0 snapshots: before={before_data}, after={after_data}")
+                sampler_logs = [line for line in log_text.splitlines() if "Comparison sampler " in line]
+                if (len(sampler_logs) != 8 or "Filter=0x95" not in sampler_logs[0]
+                        or any("Filter=0x80" not in line for line in sampler_logs[1:])):
+                    raise RuntimeError(f"Expected eight capped comparison sampler logs: {sampler_logs}")
+                with (captures[0].parent / "pass_timings.csv").open(encoding="ascii", newline="") as handle:
+                    reader = csv.DictReader(handle)
+                    if reader.fieldnames != ["segment", "first_draw", "draw_count", "ps_hash", "rt0_dim", "dsv_dim", "gpu_us"]:
+                        raise RuntimeError(f"Unexpected GPU timings header: {reader.fieldnames}")
+                    pass_rows = list(reader)
+                next_draw = 1
+                for row in pass_rows:
+                    if int(row["first_draw"]) != next_draw or int(row["draw_count"]) < 1:
+                        raise RuntimeError(f"Invalid GPU segment draw range: {row}")
+                    if row["ps_hash"] != draw_rows[next_draw - 1]["ps"]:
+                        raise RuntimeError(f"GPU segment shader does not match the first draw: {row}")
+                    next_draw += int(row["draw_count"])
+                    if row["gpu_us"] and (not math.isfinite(float(row["gpu_us"])) or float(row["gpu_us"]) < 0):
+                        raise RuntimeError(f"Invalid GPU duration: {row}")
+                if next_draw != len(draw_rows) + 1:
+                    raise RuntimeError("GPU timing segments did not cover all captured draws")
+                timed = sum(bool(row["gpu_us"]) for row in pass_rows)
                 print(f"[PASS] Trace capture: {len(dumps)} texture dumps, "
-                      f"{captures[0].read_text(encoding='ascii').count(chr(10)) - 1} draws")
+                      f"{len(draw_rows)} draws, {timed}/{len(pass_rows)} GPU segments timed, selected RT0 pair verified")
+
                 (tmp / "eu_shadow_proxy.ini").write_text(
                     ini_text.replace("Enabled=0", "Enabled=1"), encoding="ascii",
                 )

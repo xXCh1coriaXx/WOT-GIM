@@ -58,8 +58,9 @@ python -B shadows/proxy/build_proxy.py       # after changing the proxy: build i
 | `shadow_patcher_gui.py` | EXE patches, proxy settings and the standalone app. |
 | `profile_transaction.py` | Snapshots and undo. |
 | `proxy/` | The D3D11 proxy (C++, built with zig). |
+| `trace_analyze.py`, `compare_rt_dumps.py` | Read and compare F10 frame captures. The **Frame Inspector** tab uses them through `unified/web/capture_api.py`. |
 
-**`installer/`** builds the setup program, and `VERSION` holds the version number.
+**`installer/`** builds the setup program and `VERSION` holds the version number.
 
 ## Where data lives
 

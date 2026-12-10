@@ -117,7 +117,6 @@ DEFAULT_SHADOWS_CONFIG: Dict[str, Any] = {
     "extend_shadow_detail": False,
     "universal_atlas": False,
     "atlas_scale": 3,
-    "max_frame_latency": 1,
 }
 
 
@@ -1030,7 +1029,6 @@ def apply_native_profile(game_dir: str, config: Dict[str, Any], out_dir: str = D
         extend_shadow_detail=bool(shadows.get("extend_shadow_detail", False)),
         universal_atlas=bool(shadows.get("universal_atlas", False)),
         atlas_scale=int(shadows.get("atlas_scale", 3)),
-        max_frame_latency=int(shadows.get("max_frame_latency", 1)),
     )
     return spg.apply_profile(Path(game_dir), "universal", settings,
                              excluded_conflict=excluded)

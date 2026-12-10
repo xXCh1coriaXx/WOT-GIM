@@ -287,7 +287,6 @@ def _native_shadow_facts(
                         and ini_cfg is not None
                         and bool(ini_cfg.enabled)
                         and int(ini_cfg.atlas_scale) == int(shadows_cfg.get("atlas_scale", 3))
-                        and int(ini_cfg.max_frame_latency) == int(shadows_cfg.get("max_frame_latency", 1))
                     )
                 else:
                     proxy_matches = not dll_path.is_file()
@@ -427,24 +426,7 @@ def _shadow_feature_states(
         except Exception:
             put(key, "pending", "Could not inspect client")
 
-    if not desired["universal_atlas"]:
-        put("max_frame_latency", "inactive",
-            "Takes effect only with the D32 atlas, which installs the D3D11 proxy")
-    else:
-        ini = facts.get("ini")
-        try:
-            ok = (bool(facts.get("current_proxy")) and ini is not None
-                  and int(ini.max_frame_latency) == int(shadows_cfg.get("max_frame_latency", 1)))
-        except (ValueError, TypeError, OverflowError):
-            ok = False
-        if failed:
-            put("max_frame_latency", "pending", "Could not inspect client")
-        elif ok:
-            put("max_frame_latency", "applied", "Active in the D3D11 proxy")
-        else:
-            put("max_frame_latency", "pending", "Save & Apply to deploy")
-
-    return {key: out[key] for key in (*_VFS_FEATURE_KEYS, *NATIVE_FEATURE_KEYS, "max_frame_latency")}
+    return {key: out[key] for key in (*_VFS_FEATURE_KEYS, *NATIVE_FEATURE_KEYS)}
 
 
 def get_unified_status(

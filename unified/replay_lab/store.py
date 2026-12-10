@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 WOTREPLAY_MAGIC = 0x11323212
+WOTREPLAY_MAGIC_CURRENT = 0x11343212
 _SAFE_SEGMENT_RE = re.compile(r"^[A-Za-z0-9_.\-]+$")
 
 
@@ -93,7 +94,7 @@ def parse_wotreplay_metadata(path: str) -> Dict[str, Any]:
             if len(header) < 8:
                 return result
             magic, block_count = struct.unpack("<II", header)
-            if magic != WOTREPLAY_MAGIC or block_count < 1:
+            if magic not in (WOTREPLAY_MAGIC, WOTREPLAY_MAGIC_CURRENT) or block_count < 1:
                 return result
             len_bytes = fh.read(4)
             if len(len_bytes) < 4:

@@ -246,9 +246,10 @@ class ApplyNativeProfileTests(unittest.TestCase):
 
     def test_native_settings_passed(self):
         s = self._apply({"exe_shadow_patch": True, "extend_shadow_detail": True, "universal_atlas": True,
-                         "atlas_scale": 4, "max_frame_latency": 7})
+                         "atlas_scale": 4, "max_frame_latency": 7})  # a removed setting
         self.assertTrue(s.universal_shadow_patch and s.extend_shadow_detail and s.universal_atlas)
-        self.assertEqual((s.atlas_scale, s.max_frame_latency), (4, 7))
+        self.assertEqual(s.atlas_scale, 4)
+        self.assertNotIn("max_frame_latency", core.normalize_shadows({"max_frame_latency": 7}))
 
 
 class ProxyIniTests(unittest.TestCase):
@@ -258,29 +259,25 @@ class ProxyIniTests(unittest.TestCase):
         self.root = Path(self.temp.name)
 
     def test_round_trip_preserves_values(self):
-        for latency in (0, 2, 16):
-            for atlas in (2, 3, 4):
-                ini = self.root / f"p_{latency}_{atlas}.ini"
-                settings = spg.ProxySettings(max_frame_latency=latency, atlas_scale=atlas)
-                spg.save_ini(ini, settings)
-                loaded = spg.load_ini(ini)
-                self.assertEqual(loaded.max_frame_latency, latency)
-                self.assertEqual(loaded.atlas_scale, atlas)
+        for atlas in (2, 3, 4):
+            ini = self.root / f"p_{atlas}.ini"
+            spg.save_ini(ini, spg.ProxySettings(atlas_scale=atlas))
+            self.assertEqual(spg.load_ini(ini).atlas_scale, atlas)
 
     def test_saving_over_an_older_ini_drops_removed_keys(self):
         ini = self.root / "old.ini"
         ini.write_text("[ShadowProxy]\n; Pin to P-cores\nPCoresOnly=1\n\n; Godrays\nVolumetricGodrays=1\n"
-                       "AsmStaticShadows=1\nUpgradeAsmDepth32=1\n; Keep me\nTraceDraws=500\n", encoding="utf-8")
+                       "AsmStaticShadows=1\nUpgradeAsmDepth32=1\n; Frame queue\nMaxFrameLatency=1\n; Keep me\nTraceDraws=500\n", encoding="utf-8")
         spg.save_ini(ini, spg.ProxySettings(atlas_scale=4))
         text = ini.read_text(encoding="utf-8")
-        for gone in ("PCoresOnly", "P-cores", "Godrays", "Asm"):
+        for gone in ("PCoresOnly", "P-cores", "Godrays", "Asm", "MaxFrameLatency", "Frame queue"):
             self.assertNotIn(gone, text)
         self.assertIn("; Keep me\nTraceDraws=500", text.replace("\r\n", "\n"))
         self.assertEqual(spg.load_ini(ini).atlas_scale, 4)
 
     def test_generated_ini_is_recognised_and_foreign_content_is_not(self):
         ini = self.root / "eu_shadow_proxy.ini"
-        spg.save_ini(ini, spg.ProxySettings(max_frame_latency=2, atlas_scale=4))
+        spg.save_ini(ini, spg.ProxySettings(atlas_scale=4))
         generated = ini.read_bytes()
         self.assertTrue(core._proxy_ini_is_generated(spg, ini))
         ini.write_bytes(generated + b"; my own note\n")  # comments are not ownership evidence
@@ -329,7 +326,7 @@ class RestoreProxyIniTests(unittest.TestCase):
             return core.restore_stock(str(self.game), {}, str(self.out))
 
     def test_generated_ini_is_removed(self):
-        spg.save_ini(self.ini, spg.ProxySettings(max_frame_latency=3, atlas_scale=2))
+        spg.save_ini(self.ini, spg.ProxySettings(atlas_scale=2))
         result = self._restore()
         self.assertFalse(self.ini.exists(), result)
         self.assertTrue(any("eu_shadow_proxy.ini" in line for line in result["native_logs"]))

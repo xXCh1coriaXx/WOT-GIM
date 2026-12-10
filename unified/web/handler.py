@@ -5,6 +5,7 @@ import json
 import os
 import queue
 import secrets
+import subprocess
 import sys
 import threading
 import time
@@ -116,6 +117,7 @@ from unified.web.http_utils import (
     _negotiate_encoding,
 )
 from unified.web.jobs import JobManager
+from unified.web.capture_api import capture_tools_for
 from unified.web.shadows_api import _dispatch_apply_sync, _make_build_runtime, start_apply_sync_job, start_verify_job
 from unified.web.textures_api import (
     _archive_dds_dims,
@@ -695,6 +697,13 @@ def make_handler(config_path: str, job_mgr: JobManager):
                     self._send_json(500, {"error": f"Failed to render preview: {err}"})
                 return
 
+            if path == "/api/inspector":
+                try:
+                    self._send_json(200, capture_tools_for(self.server).status(_load_canonical_config(config_path)))
+                except (OSError, ValueError) as err:
+                    self._send_json(400, {"error": str(err)})
+                return
+
             if path == "/api/replay-lab":
                 try:
                     cfg = _load_canonical_config(config_path)
@@ -925,6 +934,16 @@ def make_handler(config_path: str, job_mgr: JobManager):
                         "fixed_models": {"am": DEFAULT_AM_MODEL, "anm": DEFAULT_ANM_MODEL, "mask": DEFAULT_MASK_MODEL},
                     })
                 except Exception as err:
+                    self._send_json(400, {"error": str(err)})
+                return
+
+            if path == "/api/inspector":
+                try:
+                    cfg = _load_canonical_config(config_path)
+                    self._send_json(200, capture_tools_for(self.server).action(cfg, payload))
+                except subprocess.TimeoutExpired:
+                    self._send_json(408, {"error": "The capture comparison took too long"})
+                except (OSError, ValueError, RuntimeError) as err:
                     self._send_json(400, {"error": str(err)})
                 return
 

@@ -2180,3 +2180,31 @@ code {
   /* The ring still turns: it is small and the only sign that the app is working. */
   .reload-overlay { transition: none; }
 }
+
+/* Frame Inspector */
+.insp-card { display: grid; gap: 14px; }
+.insp-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.insp-section { display: grid; align-content: start; gap: 9px; min-width: 0; padding: 12px; background: var(--bg-base); border: 1px solid var(--border); border-radius: var(--radius); }
+.insp-heading { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.insp-section h3 { margin: 0; font-size: 14px; }
+.field-label { display: block; font-size: 12px; color: var(--text-muted); }
+.insp-controls { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px; min-width: 0; }
+.insp-controls .select { min-width: 0; width: 100%; }
+.insp-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
+.insp-compare-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)) auto; align-items: end; gap: 8px; }
+.insp-compare-row label { display: grid; gap: 4px; min-width: 0; }
+.insp-compare-row .select { width: 100%; min-width: 0; }
+.insp-artifact-list { display: grid; gap: 7px; padding: 0; margin: 8px 0 0; list-style: none; }
+.insp-artifact-list li { display: grid; gap: 3px; padding: 8px 10px; background: var(--bg-base); border: 1px solid var(--border); border-radius: var(--radius-sm); font-size: 12px; }
+.insp-artifact-list code { overflow-wrap: anywhere; color: var(--text-muted); font: 11px var(--font-mono); }
+.insp-artifact-actions { display: flex; flex-wrap: wrap; gap: 4px; }
+.insp-result { min-width: 0; margin: 0; padding: 12px; max-height: 280px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; background: var(--bg-base); border: 1px solid var(--border); border-radius: var(--radius); color: var(--text-main); font: 12px/1.5 var(--font-mono); }
+.insp-message { font-size: 13px; color: var(--text-muted); }
+.insp-list-heading { margin: 6px 0 0; font-size: 14px; }
+
+@media (max-width: 700px) {
+  .insp-grid { grid-template-columns: minmax(0, 1fr); }
+  .insp-controls { grid-template-columns: minmax(0, 1fr); }
+  .insp-compare-row { grid-template-columns: 1fr; }
+  .insp-compare-row .btn { justify-self: start; }
+}

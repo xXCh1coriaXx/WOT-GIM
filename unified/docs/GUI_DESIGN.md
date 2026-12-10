@@ -1,6 +1,6 @@
 # Interface guide
 
-Read this before changing anything in `unified/gui_static/`. It keeps the five tabs feeling like one app.
+Read this before changing anything in `unified/gui_static/`. It keeps the six tabs feeling like one app.
 
 ## The basics
 
@@ -9,7 +9,7 @@ Read this before changing anything in `unified/gui_static/`. It keeps the five t
 - **Keep the Dashboard simple.** Details belong in their own tab.
 - **Explain errors in one line.** Never show a wall of backend messages.
 
-## The five tabs
+## The six tabs
 
 | Tab | `data-tab` | What belongs there |
 |---|---|---|
@@ -17,6 +17,7 @@ Read this before changing anything in `unified/gui_static/`. It keeps the five t
 | **Vehicles** | `vehicles` | **My Vehicles** (textures, camouflages and attachments per tank) and **+ Add from Client**. |
 | **Shadows, Visuals & Proxy** | `shadows` | Graphics options. |
 | **Replay Lab** | `replays` | Free camera, saved scenes, screenshots and comparisons. |
+| **Frame Inspector** | `inspector` | Takes, lists and compares F10 frame captures. Its buttons act at once and change no settings. |
 | **Settings & Git** | `settings` | Setup Assistant, game folder, defaults, hardware, storage, window options and Git info. |
 
 ## Saving
@@ -31,6 +32,15 @@ Read this before changing anything in `unified/gui_static/`. It keeps the five t
 **Default values stay live.** An item set to **Default** has no scale of its own, so it follows the global default in Settings. Never save the resolved number into the item.
 
 **AI models aren't a choice.** Settings shows which ones are used, with no dropdowns.
+
+## The Frame Inspector tab
+
+These actions run at once and never create configuration drafts.
+
+- **Open for F10 Capture** opens the chosen replay with the `dynamic_shadows #18` capture settings, which are put back when the game closes. **Open Replay** opens it normally.
+- **Compare** takes two captures of the same replay and pass. Show its result as plain text, so messages and paths stay safe.
+
+Use `apiFetch("/api/inspector", ...)`. Load its state when the tab opens, and poll only while a capture replay is active.
 
 ## The Vehicles layout
 

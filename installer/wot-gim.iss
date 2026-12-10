@@ -50,6 +50,11 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 [Files]
 Source: "{#StageDir}\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubdirs ignoreversion
 
+[InstallDelete]
+; Left behind by 0.8.0, which offered the WoT Perf companion app.
+Type: filesandordirs; Name: "{app}\wot-perf"
+Type: files; Name: "{app}\shadows\dist\proxy\d3d11.pdb"
+
 [Icons]
 Name: "{autoprograms}\{#AppName}"; Filename: "{app}\python\pythonw.exe"; \
   Parameters: """{app}\unified\web_gui.py"" --desktop --tray"; WorkingDir: "{app}"; \

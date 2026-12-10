@@ -23,7 +23,7 @@ def exe(**kw):
 
 
 def ini(**kw):
-    base = dict(enabled=False, atlas_scale=3, max_frame_latency=1)
+    base = dict(enabled=False, atlas_scale=3)
     base.update(kw)
     return SimpleNamespace(**base)
 
@@ -86,7 +86,7 @@ class VfsFeatureTests(NativeFixture):
         feats, _ = self.features(cfg())
         self.assertEqual(list(feats), [
             "dynamic_shadows", "water_effects", "terrain_visuals", "ground_relief",
-            "exe_shadow_patch", "extend_shadow_detail", "universal_atlas", "max_frame_latency"])
+            "exe_shadow_patch", "extend_shadow_detail", "universal_atlas"])
 
 
 class NativeFeatureTests(NativeFixture):
@@ -136,7 +136,6 @@ class NativeFeatureTests(NativeFixture):
         self.assertFalse(native["any_enabled"])
         for key in ("exe_shadow_patch", "universal_atlas", "extend_shadow_detail"):
             self.assertEqual(clean[key]["state"], "off", key)
-        self.assertEqual(clean["max_frame_latency"]["state"], "inactive")
         patched = exe(state="SHADOWS_ONLY", dynamic_dist=300.0)
         leftover, _ = self.features(cfg(profile="stock", exe_shadow_patch=True), exe_info=patched)
         self.assertEqual(leftover["exe_shadow_patch"]["state"], "pending")
@@ -152,18 +151,6 @@ class NativeFeatureTests(NativeFixture):
                 str(self.game), cfg(exe_shadow_patch=True), client_version=vu.SHADOW_CLIENT_VERSION)
         feats = vu._shadow_feature_states(cfg(exe_shadow_patch=True), True, native, facts)
         self.assertEqual(feats["exe_shadow_patch"], {"state": "pending", "detail": "Could not inspect client"})
-
-
-class LatencyTests(NativeFixture):
-    def test_max_frame_latency_states(self):
-        inactive, _ = self.features(cfg(max_frame_latency=2))
-        self.assertEqual(inactive["max_frame_latency"]["state"], "inactive")
-        self.assertIn("D3D11 proxy", inactive["max_frame_latency"]["detail"])
-        shadows = cfg(universal_atlas=True, max_frame_latency=2)
-        applied, _ = self.features(shadows, ini_cfg=ini(enabled=True, max_frame_latency=2), proxy=(True, True))
-        self.assertEqual(applied["max_frame_latency"]["state"], "applied")
-        pending, _ = self.features(shadows, ini_cfg=ini(enabled=True, max_frame_latency=1), proxy=(True, True))
-        self.assertEqual(pending["max_frame_latency"]["state"], "pending")
 
 
 class ProxyStateTests(NativeFixture):

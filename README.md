@@ -48,6 +48,8 @@ That's it. Get close to your tank to see the difference.
 
 **Replay Lab.** Open a replay from the **Replay Lab** tab. In the replay, press **F3** for the free camera, **Ctrl+F8** to save the scene and **Ctrl+F9** to take a screenshot. The tab lists all the controls.
 
+**Frame Inspector.** Save everything the game draws in one frame, for you or an AI agent to study. Pick a replay, click **Open for F10 Capture**, pause where you want and press **F10**.
+
 ### Graphics options
 
 These are on the **Shadows, Visuals & Proxy** tab, except the last one. Click **Apply & Sync** after changing them.
@@ -62,7 +64,6 @@ These are on the **Shadows, Visuals & Proxy** tab, except the last one. Click **
 | EXE Shadow Patch | Shadows reach further: 300 m for tanks, 50 m for trees. |
 | Extended Shadow Detail | Keeps shadows sharp further away. Needs EXE Shadow Patch. |
 | D32 Shadow Atlas | Higher-resolution shadows. 3× is a good start; 4× needs a strong card. |
-| Max Frame Latency | `1` responds fastest, `0` keeps the game's own setting. Needs the D32 Shadow Atlas. |
 | VRAM Streaming Profile (in **Settings & Git**) | Picked for you. **Enthusiast** for 16 GB cards, **Midrange** for 8–12 GB, **Stock** for less. |
 
 The EXE and D32 options only work on **EU client 2.4.2.1 #1011**. On other versions they stay off until the mod is updated. The texture features work on any version.

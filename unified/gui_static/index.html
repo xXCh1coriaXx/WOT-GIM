@@ -72,7 +72,7 @@
       </div>
     </header>
 
-    <!-- 5-Tab Navigation -->
+    <!-- 6-Tab Navigation -->
     <nav class="tab-nav" role="tablist" aria-label="Main sections">
       <button class="tab-btn active" role="tab" aria-selected="true" aria-controls="panel-tanks" data-tab="tanks">
         Dashboard
@@ -85,6 +85,9 @@
       </button>
       <button class="tab-btn" role="tab" aria-selected="false" aria-controls="panel-replays" data-tab="replays">
         Replay Lab <span class="tab-count" id="tabCountReplays">0</span><span class="tab-dot" id="tabDotReplays" hidden aria-hidden="true"></span>
+      </button>
+      <button class="tab-btn" role="tab" aria-selected="false" aria-controls="panel-inspector" data-tab="inspector">
+        Frame Inspector
       </button>
       <button class="tab-btn" role="tab" aria-selected="false" aria-controls="panel-settings" data-tab="settings">
         Settings &amp; Git<span class="tab-dot" id="tabDotSettings" hidden aria-hidden="true"></span>
@@ -245,15 +248,6 @@
               <!-- Populated by app.js -->
             </div>
             <div class="field-hint warn" id="nativeVersionWarn" hidden></div>
-
-            <div class="form-row">
-              <div class="form-group">
-                <label for="shMaxFrameLatency">Max Frame Latency</label>
-                <input type="number" id="shMaxFrameLatency" class="input" min="0" max="16" step="1" value="1" />
-                <div class="sh-state" data-sh-state="max_frame_latency"></div>
-                <small class="field-hint warn" id="shMaxFrameLatencyHint" hidden></small>
-              </div>
-            </div>
 
             <div class="toggle-grid">
               <label class="toggle-card">
@@ -647,6 +641,55 @@
       </section>
 
       <!-- Tab 4: Settings & Git -->
+      <section class="tab-panel" id="panel-inspector" role="tabpanel">
+        <article class="card insp-card" aria-labelledby="inspTitle">
+          <div class="card-top">
+            <div>
+              <h2 class="card-title" id="inspTitle">Frame Inspector</h2>
+              <p class="muted">Press F10 in a replay to save everything the game draws in one frame, for you or an AI agent to study.</p>
+            </div>
+            <button type="button" class="btn btn-secondary btn-sm" id="btnRefreshInspector">Refresh</button>
+          </div>
+
+          <div class="insp-grid">
+            <section class="insp-section" aria-labelledby="inspReplayTitle">
+              <div class="insp-heading">
+                <h3 id="inspReplayTitle">Open a replay</h3>
+                <span class="pill-badge pill-neutral" id="inspCaptureBadge">Idle</span>
+              </div>
+              <label class="field-label" for="inspReplay">Client replay</label>
+              <div class="insp-controls">
+                <select id="inspReplay" class="select" aria-label="Saved replay"></select>
+                <button type="button" class="btn btn-secondary btn-sm" id="btnBrowseInspReplay">Browse…</button>
+              </div>
+              <div class="insp-actions">
+                <button type="button" class="btn btn-secondary btn-sm" id="btnOpenInspReplay" disabled>Open Replay</button>
+                <button type="button" class="btn btn-primary btn-sm" id="btnOpenInspTrace" disabled>Open for F10 Capture</button>
+              </div>
+              <p class="field-hint">F10 target: <strong>dynamic_shadows #18</strong>. The capture saves the target immediately before and after the matching draw.</p>
+              <p class="insp-message" id="inspCaptureMessage" role="status">Choose a client replay or browse to a .wotreplay file.</p>
+            </section>
+
+            <section class="insp-section" aria-labelledby="inspTraceCompareTitle">
+              <h3 id="inspTraceCompareTitle">Compare captures</h3>
+              <div class="insp-compare-row">
+                <label><span class="field-label">A</span><select id="inspTraceA" class="select"></select></label>
+                <label><span class="field-label">B</span><select id="inspTraceB" class="select"></select></label>
+                <button type="button" class="btn btn-secondary btn-sm" id="btnCompareInspTraces" disabled>Compare</button>
+              </div>
+              <p class="field-hint">Choose captures from the same replay and pass. The comparison checks the pre-draw target and reports pixel differences.</p>
+            </section>
+          </div>
+          <pre class="insp-result" id="inspComparison" role="status" hidden></pre>
+          <p class="insp-message" id="inspMessage" role="status"></p>
+
+          <section>
+            <h3 class="insp-list-heading">Saved captures</h3>
+            <ul class="insp-artifact-list" id="inspArtifacts"><li class="muted">No F10 captures found.</li></ul>
+          </section>
+        </article>
+      </section>
+
       <section class="tab-panel" id="panel-settings" role="tabpanel">
         <section class="card setup-card" id="setupAssistant" aria-labelledby="setupTitle">
           <div class="setup-head">
@@ -1021,6 +1064,7 @@
   <script defer src="/static/js/vehicles.js"></script>
   <script defer src="/static/js/shadows.js"></script>
   <script defer src="/static/js/replays.js"></script>
+  <script defer src="/static/js/inspector.js"></script>
   <script defer src="/static/js/settings.js"></script>
   <script defer src="/static/js/events.js"></script>
   <script type="module" src="/app.js"></script>

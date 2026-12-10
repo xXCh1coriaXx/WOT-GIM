@@ -6,7 +6,6 @@
     $("shTerrainVisuals").checked = Boolean(sh.terrain_visuals);
     $("shGroundRelief").checked = Boolean(sh.ground_relief);
 
-    $("shMaxFrameLatency").value = sh.max_frame_latency ?? 1;
     $("shExePatch").checked = Boolean(sh.exe_shadow_patch);
     $("shExtendDetail").checked = Boolean(sh.extend_shadow_detail);
     $("shUniversalAtlas").checked = Boolean(sh.universal_atlas);
@@ -93,7 +92,6 @@
     };
     setOff(extend, !exe.checked, ".toggle-card");
     setOff($("shAtlasScale"), !atlas.checked, ".atlas-scale-wrap");
-    setOff($("shMaxFrameLatency"), !atlas.checked, ".form-group");
 
     const showHint = (id, text) => {
       const el = $(id);
@@ -101,7 +99,6 @@
       el.hidden = !text;
     };
     showHint("shExtendDetailHint", !exe.checked ? "Needs EXE Shadow Patch" : "");
-    showHint("shMaxFrameLatencyHint", !atlas.checked ? "Needs D32 Shadow Atlas (D3D11 proxy)" : "");
   }
 
   function collectShadowsConfig() {
@@ -112,10 +109,6 @@
       water_effects: $("shWaterEffects").checked,
       terrain_visuals: $("shTerrainVisuals").checked,
       ground_relief: $("shGroundRelief").checked,
-      max_frame_latency: (() => {
-        const v = parseInt($("shMaxFrameLatency").value, 10);
-        return Number.isFinite(v) ? Math.min(16, Math.max(0, v)) : 1;
-      })(),
       exe_shadow_patch: $("shExePatch").checked,
       extend_shadow_detail: $("shExtendDetail").checked,
       universal_atlas: $("shUniversalAtlas").checked,

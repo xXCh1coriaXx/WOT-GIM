@@ -141,6 +141,16 @@ const char* const kVsCullSrc =
     "    return float4(pos[vid], 0.5, 1.0);\n"
     "}\n";
 
+const char* const kPsCmpSrc =
+    "Texture2D<float> t0 : register(t0);\n"
+    "SamplerComparisonState s0 : register(s0);\n"
+    "float4 main() : SV_Target {\n"
+    "    float lit = t0.SampleCmpLevelZero(s0, float2(0.75, 1.0 / 6.0), 0.20);\n"
+    "    float shadowed = t0.SampleCmpLevelZero(s0, float2(0.75, 1.0 / 6.0), 0.30);\n"
+    "    float outside = t0.SampleCmpLevelZero(s0, float2(0.25, 1.0 / 6.0), 0.50);\n"
+    "    return float4(lit, shadowed, outside, 1.0);\n"
+    "}\n";
+
 uint64_t Fnv1a64(const void* data, size_t length) {
     const uint8_t* p = static_cast<const uint8_t*>(data);
     uint64_t h = 0xcbf29ce484222325ull;
@@ -162,9 +172,6 @@ int main(int argc, char** argv) {
     UINT expectedTreeScale = 0;
     bool hasTreeScale = false;
     UINT expectD32 = 0;
-    UINT expectMaxLatency = 0;
-    bool checkLatencyDisabled = false;
-    UINT expectLatencyOnly = 0;
     wchar_t stage7PathBuf[MAX_PATH]{};
     const wchar_t* stage7Path = nullptr;
 
@@ -179,13 +186,6 @@ int main(int argc, char** argv) {
             hasTreeScale = true;
         } else if (std::strcmp(argv[i], "--expect-d32") == 0 && i + 1 < argc) {
             expectD32 = static_cast<UINT>(std::strtoul(argv[++i], nullptr, 10));
-        } else if (std::strcmp(argv[i], "--expect-max-latency") == 0 && i + 1 < argc) {
-            expectMaxLatency = static_cast<UINT>(std::strtoul(argv[++i], nullptr, 10));
-            if (expectMaxLatency == 0) {
-                checkLatencyDisabled = true;
-            }
-        } else if (std::strcmp(argv[i], "--expect-latency-only") == 0 && i + 1 < argc) {
-            expectLatencyOnly = static_cast<UINT>(std::strtoul(argv[++i], nullptr, 10));
         } else if (std::strcmp(argv[i], "--print-front-cull-vs-hash") == 0) {
             printFrontCullHash = true;
         } else if (std::strcmp(argv[i], "--expect-front-cull") == 0) {
@@ -240,6 +240,23 @@ int main(int argc, char** argv) {
         std::printf("%016llx\n", static_cast<unsigned long long>(Fnv1a64(blob->GetBufferPointer(), blob->GetBufferSize())));
         SafeRelease(blob);
         return 0;
+    }
+
+    const bool captureTrace = GetEnvironmentVariableW(L"EU_SHADOW_PROXY_TRACE_NOW", nullptr, 0) > 0;
+    ID3DBlob* cmpBlob = nullptr;
+    if (captureTrace) {
+        ID3DBlob* err = nullptr;
+        CHECK_HR(pD3DCompile(kPsCmpSrc, std::strlen(kPsCmpSrc), "psCmp", nullptr, nullptr,
+                            "main", "ps_5_0", 0, 0, &cmpBlob, &err),
+                 "D3DCompile(psCmp trace) failed");
+        SafeRelease(err);
+        wchar_t selectedHash[17] = {};
+        std::swprintf(selectedHash, 17, L"%016llx",
+                      static_cast<unsigned long long>(Fnv1a64(cmpBlob->GetBufferPointer(), cmpBlob->GetBufferSize())));
+        wchar_t iniPath[MAX_PATH] = {};
+        CHECK(std::swprintf(iniPath, MAX_PATH, L"%lseu_shadow_proxy.ini", exePath) > 0, "Formatting INI path failed");
+        CHECK(WritePrivateProfileStringW(L"ShadowProxy", L"TraceCapturePS", selectedHash, iniPath),
+              "Writing TraceCapturePS failed");
     }
 
     // 1) Export forwarding check.
@@ -314,29 +331,15 @@ int main(int argc, char** argv) {
     CHECK_HR(origDevice->QueryInterface(kIID_IDXGIDevice, reinterpret_cast<void**>(&dxgiDev)),
              "QueryInterface(IID_IDXGIDevice) failed");
 
-    if (expectMaxLatency > 0 || checkLatencyDisabled) {
-        IDXGIDevice1* dxgiDev1 = nullptr;
-        CHECK_HR(origDevice->QueryInterface(kIID_IDXGIDevice1, reinterpret_cast<void**>(&dxgiDev1)),
-                 "QueryInterface(IID_IDXGIDevice1) failed");
-        UINT gotLat = 0;
-        CHECK_HR(dxgiDev1->GetMaximumFrameLatency(&gotLat), "GetMaximumFrameLatency failed");
-        if (expectMaxLatency > 0) {
-            CHECK(gotLat == expectMaxLatency, "Initial GetMaximumFrameLatency did not match expectMaxLatency");
-            CHECK_HR(dxgiDev1->SetMaximumFrameLatency(3), "SetMaximumFrameLatency(3) failed");
-            gotLat = 0;
-            CHECK_HR(dxgiDev1->GetMaximumFrameLatency(&gotLat), "GetMaximumFrameLatency after override failed");
-            CHECK(gotLat == expectMaxLatency, "SetMaximumFrameLatency(3) was not clamped to expectMaxLatency");
-        } else {
-            if (expectLatencyOnly > 0) {
-                CHECK(gotLat == expectLatencyOnly, "Enabled=0 did not apply MaxFrameLatency (latency-only path)");
-            }
-            CHECK_HR(dxgiDev1->SetMaximumFrameLatency(3), "SetMaximumFrameLatency(3) in disabled mode failed");
-            gotLat = 0;
-            CHECK_HR(dxgiDev1->GetMaximumFrameLatency(&gotLat), "GetMaximumFrameLatency in disabled mode failed");
-            CHECK(gotLat == 3, "Disabled proxy still forced MaxFrameLatency instead of keeping 3");
-        }
-        SafeRelease(dxgiDev1);
-    }
+    // The proxy leaves the game's frame queue setting alone.
+    IDXGIDevice1* dxgiDev1 = nullptr;
+    CHECK_HR(origDevice->QueryInterface(kIID_IDXGIDevice1, reinterpret_cast<void**>(&dxgiDev1)),
+             "QueryInterface(IID_IDXGIDevice1) failed");
+    UINT gotLat = 0;
+    CHECK_HR(dxgiDev1->SetMaximumFrameLatency(2), "SetMaximumFrameLatency failed");
+    CHECK_HR(dxgiDev1->GetMaximumFrameLatency(&gotLat), "GetMaximumFrameLatency failed");
+    CHECK(gotLat == 2, "The proxy changed the caller's frame latency");
+    SafeRelease(dxgiDev1);
 
     IDXGIAdapter* adapter = nullptr;
     CHECK_HR(dxgiDev->GetParent(kIID_IDXGIAdapter, reinterpret_cast<void**>(&adapter)),
@@ -900,20 +903,12 @@ int main(int argc, char** argv) {
           "R16_TYPELESS outside pixel did not remain cleared 1.0f");
 
     // Hardware SampleCmpLevelZero check on atlas16Srv.
-    const char* psCmpSrc =
-        "Texture2D<float> t0 : register(t0);\n"
-        "SamplerComparisonState s0 : register(s0);\n"
-        "float4 main() : SV_Target {\n"
-        "    float lit = t0.SampleCmpLevelZero(s0, float2(0.75, 1.0 / 6.0), 0.20);\n"
-        "    float shadowed = t0.SampleCmpLevelZero(s0, float2(0.75, 1.0 / 6.0), 0.30);\n"
-        "    float outside = t0.SampleCmpLevelZero(s0, float2(0.25, 1.0 / 6.0), 0.50);\n"
-        "    return float4(lit, shadowed, outside, 1.0);\n"
-        "}\n";
-    ID3DBlob* cmpBlob = nullptr;
-    CHECK_HR(pD3DCompile(psCmpSrc, std::strlen(psCmpSrc), "psCmp", nullptr, nullptr,
-                         "main", "ps_5_0", 0, 0, &cmpBlob, &errBlob),
-             "D3DCompile(psCmp) failed");
-    SafeRelease(errBlob);
+    if (!cmpBlob) {
+        CHECK_HR(pD3DCompile(kPsCmpSrc, std::strlen(kPsCmpSrc), "psCmp", nullptr, nullptr,
+                            "main", "ps_5_0", 0, 0, &cmpBlob, &errBlob),
+                 "D3DCompile(psCmp) failed");
+        SafeRelease(errBlob);
+    }
     ID3D11PixelShader* psCmp = nullptr;
     CHECK_HR(device->CreatePixelShader(cmpBlob->GetBufferPointer(), cmpBlob->GetBufferSize(),
                                        nullptr, &psCmp),
@@ -949,9 +944,34 @@ int main(int argc, char** argv) {
     immCtx->PSSetShader(psCmp, nullptr, 0);
     immCtx->PSSetShaderResources(0, 1, &atlas16Srv);
     immCtx->PSSetSamplers(0, 1, &cmpSampler);
+    if (captureTrace) {
+        const float input[4] = {0.25f, 0.25f, 0.25f, 0.25f};
+        immCtx->ClearRenderTargetView(cmpRtv, input);
+    }
     immCtx->Draw(6, 0);
 
     ID3D11SamplerState* nullSampler = nullptr;
+    if (captureTrace) {
+        // Include a duplicate and a regular sampler with a nonzero comparison function.
+        D3D11_SAMPLER_DESC samplerDesc = cmpSampDesc;
+        for (UINT i = 0; i < 10; ++i) {
+            ID3D11SamplerState* sampler = nullptr;
+            if (i == 1) {
+                samplerDesc.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
+            } else if (i == 2) {
+                samplerDesc.Filter = D3D11_FILTER_COMPARISON_MIN_MAG_MIP_POINT;
+            }
+            samplerDesc.MinLOD = i == 1 ? 0.0f : static_cast<float>(i);
+            CHECK_HR(device->CreateSamplerState(&samplerDesc, &sampler), "CreateSamplerState(trace) failed");
+            SafeRelease(sampler);
+        }
+
+        immCtx->PSSetSamplers(1, 1, &cmpSampler);
+        for (UINT i = 0; i < 100; ++i) {
+            immCtx->Draw(6, 0);
+        }
+        immCtx->PSSetSamplers(1, 1, &nullSampler);
+    }
     immCtx->PSSetShaderResources(0, 1, &nullSrv);
     immCtx->PSSetSamplers(0, 1, &nullSampler);
     immCtx->OMSetRenderTargets(0, nullptr, nullptr);

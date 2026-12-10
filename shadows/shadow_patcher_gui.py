@@ -209,7 +209,6 @@ class ProxySettings:
     caster_fixed_bias_cancel: float = 0.0001
     dynamic_shadow_distance: float = 300.0
     tree_shadow_distance: float = 50.0
-    max_frame_latency: int = 2
     streaming_mode: str | None = None
     wrap_all_callers: bool = False
     log_level: int = 1
@@ -532,7 +531,6 @@ def load_ini(ini_path: Path) -> ProxySettings:
     s.caster_fixed_bias_cancel = _float("CasterFixedBiasCancel", s.caster_fixed_bias_cancel, 0.0, 0.01)
     s.dynamic_shadow_distance = _float("DynamicShadowDistance", s.dynamic_shadow_distance, 70.0, 600.0)
     s.tree_shadow_distance = _float("TreeShadowDistance", s.tree_shadow_distance, 12.0, 150.0)
-    s.max_frame_latency = _int("MaxFrameLatency", s.max_frame_latency, 0, 16)
     s.wrap_all_callers = _bool("WrapAllCallers", s.wrap_all_callers)
     s.log_level = _int("LogLevel", s.log_level, 0, 2)
     s.universal_atlas = kv.get("profile", "").casefold() == "universal"
@@ -540,7 +538,8 @@ def load_ini(ini_path: Path) -> ProxySettings:
 
 
 # Keys written by earlier versions; dropped on save and still recognised as ours.
-RETIRED_INI_KEYS = frozenset({"volumetricgodrays", "asmstaticshadows", "upgradeasmdepth32", "pcoresonly"})
+RETIRED_INI_KEYS = frozenset({"volumetricgodrays", "asmstaticshadows", "upgradeasmdepth32", "pcoresonly",
+                              "maxframelatency"})
 
 
 def save_ini(ini_path: Path, s: ProxySettings) -> None:
@@ -557,7 +556,6 @@ def save_ini(ini_path: Path, s: ProxySettings) -> None:
         "CasterFixedBiasCancel": f"{_clamp_float(s.caster_fixed_bias_cancel, 0.0, 0.01):.4f}",
         "DynamicShadowDistance": f"{_clamp_float(s.dynamic_shadow_distance, 70.0, 600.0):.1f}",
         "TreeShadowDistance": f"{_clamp_float(s.tree_shadow_distance, 12.0, 150.0):.1f}",
-        "MaxFrameLatency": str(_clamp_int(s.max_frame_latency, 0, 16)),
         "WrapAllCallers": "1" if s.wrap_all_callers else "0",
         "LogLevel": str(_clamp_int(s.log_level, 0, 2)),
     }
@@ -938,7 +936,6 @@ def stage_client_files(
             atlas_scale=settings.atlas_scale,
             caster_bias_scale=1.0,
             caster_fixed_bias_cancel=0.0,
-            max_frame_latency=settings.max_frame_latency,
         )
         save_ini(staged_ini, proxy_settings)
         desired[INI_REL_PATH] = staged_ini.read_bytes()
@@ -1218,7 +1215,7 @@ OPTION_HELP: dict[str, tuple[str, str, str, str]] = {
         "Universal Profile (Recommended for normal play)",
         "Applies safe everyday shadow, water, terrain, and texture streaming improvements with automatic backups and one-click rollback.",
         "GPU cost depends on the selected D32 atlas scale.",
-        f"mods\\{MOD_DIRECTORY}\\*.wotmod, WorldOfTanks.exe (.bak created), res\\*.xml, win64\\d3d11.dll (if atlas/latency enabled)",
+        f"mods\\{MOD_DIRECTORY}\\*.wotmod, WorldOfTanks.exe (.bak created), res\\*.xml, win64\\d3d11.dll (if atlas enabled)",
     ),
     "profile_replay": (
         "Replay Original Profile (Offline replays & tuning)",
@@ -1267,12 +1264,6 @@ OPTION_HELP: dict[str, tuple[str, str, str, str]] = {
         f"Extends the camera-target shadow focus to {TARGET_SHADOW_FOCUS_RANGE:g} m and moves dynamic cascade boundaries farther out.",
         "A larger near cascade covers more ground and may slightly soften close-up shadow edges.",
         "win64\\WorldOfTanks.exe (uses the existing shadow preset table)",
-    ),
-    "max_latency": (
-        "Low-latency present queue (MaxFrameLatency=1, with Direct3D proxy)",
-        "Caps DXGI swap-chain frame queueing to 1 frame ahead for snappier mouse/turret responsiveness (requires Direct3D proxy enabled).",
-        "Negligible FPS impact; reduces input latency.",
-        "win64\\d3d11.dll, win64\\eu_shadow_proxy.ini",
     ),
     "streaming_mode": (
         "4K texture streaming profile",
@@ -1348,7 +1339,7 @@ OPTION_HELP: dict[str, tuple[str, str, str, str]] = {
     ),
     "recommended": (
         "Recommended Setup (Preview TankPort 2.0 Sweet Spot)",
-        "Pre-selects Universal with 3× D32 Atlas, 300 m/50 m shadows, Water, Terrain Blending, Low Latency, Contact Shadows OFF, and auto-detected 4K Streaming.",
+        "Pre-selects Universal with 3× D32 Atlas, 300 m/50 m shadows, Water, Terrain Blending, Contact Shadows OFF, and auto-detected 4K Streaming.",
         "Balanced TankPort 2.0 sweet spot; nothing is written to disk until you click Apply Profile.",
         "Preview only — click Apply Profile to write changes",
     ),
@@ -1505,7 +1496,6 @@ class ShadowPatcherApp:
 
         self.var_binary_patch = tk.BooleanVar(value=True)
         self.var_patch_disk = tk.BooleanVar(value=True)
-        self.var_max_latency_1 = tk.BooleanVar(value=True)
         self.var_streaming_mode = tk.StringVar(value=STREAMING_LABELS["stock"])
         self.var_use_visual_mod = tk.BooleanVar(value=True)
         self.var_use_wotmod = tk.BooleanVar(value=True)
@@ -1948,23 +1938,6 @@ class ShadowPatcherApp:
         self._bind_help(sub_uatlas, "universal_atlas")
 
         # Engine Tab
-        self.latency_control = ttk.Checkbutton(
-            engine,
-            text="Low-latency present queue (MaxFrameLatency=1, with Direct3D proxy)",
-            variable=self.var_max_latency_1,
-        )
-        self.latency_control.grid(row=2, column=0, sticky="w", pady=(2, 0))
-        sub_lat = ttk.Label(
-            engine,
-            text="Limits GPU frame queueing to 1 frame for snappier mouse/turret response when the Direct3D proxy is active.",
-            foreground="#57606a",
-            font=("Segoe UI", 8),
-        )
-        sub_lat.grid(row=3, column=0, sticky="w", padx=(20, 0), pady=(0, 8))
-        self._wrap_targets.append((sub_lat, 80))
-        self._bind_help(self.latency_control, "max_latency")
-        self._bind_help(sub_lat, "max_latency")
-
         streaming_row = ttk.Frame(engine)
         streaming_row.grid(row=4, column=0, sticky="w", pady=(2, 0))
         lbl_strm = ttk.Label(streaming_row, text="4K texture streaming profile:", font=("Segoe UI", 9, "bold"))
@@ -2202,7 +2175,7 @@ class ShadowPatcherApp:
 
         for widget in self.replay_controls:
             widget.state(["!disabled"] if profile == PROFILE_NAMES["replay"] else ["disabled"])
-        for widget in (*self.optional_controls, self.latency_control, self.streaming_combo):
+        for widget in (*self.optional_controls, self.streaming_combo):
             widget.state(["disabled"] if profile == PROFILE_NAMES["stock"] else ["!disabled"])
         for widget in (self.universal_shadow_control, self.universal_atlas_control):
             widget.state(["!disabled"] if profile == PROFILE_NAMES["universal"] else ["disabled"])
@@ -2239,7 +2212,6 @@ class ShadowPatcherApp:
         self.var_use_water_mod.set(True)
         self.var_use_visual_mod.set(True)
         self.var_use_ss_shadows.set(False)
-        self.var_max_latency_1.set(True)
         self.var_streaming_mode.set(STREAMING_LABELS["enthusiast" if has_4k else "stock"])
         self.var_binary_patch.set(True)
         self.var_patch_disk.set(True)
@@ -2268,7 +2240,6 @@ class ShadowPatcherApp:
             s = ProxySettings()
         s.binary_patch = bool(self.var_binary_patch.get())
         s.patch_disk = bool(self.var_patch_disk.get())
-        s.max_frame_latency = 1 if self.var_max_latency_1.get() else 0
         s.streaming_mode = STREAMING_FROM_LABEL.get(self.var_streaming_mode.get(), "stock")
         s.use_visual_mod = bool(self.var_use_visual_mod.get())
         s.use_wotmod = bool(self.var_use_wotmod.get())
@@ -2386,8 +2357,6 @@ class ShadowPatcherApp:
         elif st["dll_installed"] and ini.enabled:
             d32_txt = "32-bit D32" if ini.upgrade_depth32 else "16-bit D16"
             feats = [f"{ini.atlas_scale}× {d32_txt} shadow atlas"]
-            if ini.max_frame_latency > 0:
-                feats.append("low-latency queue")
             if ini.binary_patch:
                 feats.append("in-memory patches")
             if st["dll_up_to_date"]:
@@ -2400,7 +2369,7 @@ class ShadowPatcherApp:
             self._status_tooltips["proxy"] = (
                 f"Mode: {'Universal atlas' if ini.universal_atlas else 'Replay'}\n"
                 f"AtlasScale={ini.atlas_scale}, D32={int(ini.upgrade_depth32)}, "
-                f"MaxFrameLatency={ini.max_frame_latency}, BinaryPatch={int(ini.binary_patch)}"
+                f"BinaryPatch={int(ini.binary_patch)}"
             )
         elif st["dll_installed"]:
             self._set_badge("proxy", "PAUSED", "amber")
@@ -2522,7 +2491,7 @@ class ShadowPatcherApp:
             )
             ini_line2 = (
                 f"        CasterScale={ini.caster_bias_scale}, FixedCancel={ini.caster_fixed_bias_cancel}, "
-                f"SlopeScale={ini.slope_bias_scale}, MaxFrameLatency={ini.max_frame_latency}"
+                f"SlopeScale={ini.slope_bias_scale}"
             )
             ini_block = f"INI:    {ini_line1}\n{ini_line2}"
         else:
@@ -2573,7 +2542,6 @@ class ShadowPatcherApp:
             if ini.universal_atlas:
                 ini = ProxySettings()
             self.var_binary_patch.set(ini.binary_patch)
-            self.var_max_latency_1.set(ini.max_frame_latency > 0)
             strm_mode = str(strm.get("mode", "stock"))
             if strm_mode in ("midrange", "enthusiast"):
                 self.var_streaming_mode.set(STREAMING_LABELS[strm_mode])
@@ -2620,7 +2588,6 @@ class ShadowPatcherApp:
                     ),
                     universal_atlas=self.var_universal_atlas.get(),
                     atlas_scale=int(self.var_universal_atlas_scale.get()),
-                    max_frame_latency=1 if self.var_max_latency_1.get() else 0,
                     streaming_mode=streaming_mode,
                 )
         except Exception as exc:
@@ -2683,11 +2650,6 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--no-wotmod", action="store_true", help="Omit the shadow package from the replay profile")
     parser.add_argument("--streaming-profile", choices=STREAMING_MODES, default=None,
                         help="4K texture streaming profile (default: auto-detect 4K mods)")
-    latency = parser.add_mutually_exclusive_group()
-    latency.add_argument("--low-latency", dest="low_latency", action="store_true", default=None,
-                         help="Set MaxFrameLatency=1 when the Direct3D proxy is active")
-    latency.add_argument("--no-low-latency", dest="low_latency", action="store_false",
-                         help="Use stock frame queueing (MaxFrameLatency=0)")
     args = parser.parse_args()
     if args.dry_run and not (args.profile or args.enable or args.disable):
         parser.error("--dry-run requires --profile, --enable, or --disable")
@@ -2710,7 +2672,6 @@ def main() -> int:
                     settings = ProxySettings()
                 if args.enable and not settings.binary_patch:
                     settings.binary_patch = True
-                    settings.max_frame_latency = settings.max_frame_latency or 1
                 settings.enabled = True
                 settings.use_wotmod = not args.no_wotmod
                 settings.use_water_mod = replay if args.water is None else args.water
@@ -2723,8 +2684,6 @@ def main() -> int:
                     settings.extend_shadow_detail = inspect_exe_binary(client / EXE_REL_PATH).extended_shadow_detail
                 settings.universal_atlas = args.with_universal_atlas
                 settings.streaming_mode = args.streaming_profile
-                if args.low_latency is not None:
-                    settings.max_frame_latency = 1 if args.low_latency else 0
                 if args.atlas_scale is not None:
                     settings.atlas_scale = args.atlas_scale
                 elif profile == "universal" and settings.universal_atlas:
@@ -2758,8 +2717,7 @@ def main() -> int:
             print(f"Proxy INI:         {mode}, Enabled={int(ini.enabled)}, BinaryPatch={int(ini.binary_patch)}, "
                   f"AtlasScale={ini.atlas_scale}, D32={int(ini.upgrade_depth32)}, "
                   f"DynDist={ini.dynamic_shadow_distance}, TreeDist={ini.tree_shadow_distance}, "
-                  f"CasterScale={ini.caster_bias_scale}, FixedCancel={ini.caster_fixed_bias_cancel}, "
-                  f"MaxFrameLatency={ini.max_frame_latency}")
+                  f"CasterScale={ini.caster_bias_scale}, FixedCancel={ini.caster_fixed_bias_cancel}")
         else:
             print("Proxy INI:         Not installed")
         match = st["mod_up_to_date"] if st["shader_reference_available"] else "reference unavailable"

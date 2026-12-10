@@ -26,7 +26,7 @@ Roughly in order of expected value:
 2. **Static and distant shadows in sniper zoom.** Compare the sharpness of each shadow distance in captures 140040, 140042, 140128 and 140132.
 3. **Ambient shading strength.** Now that its input is precise, check that corners aren't too dark, and whether it could be cheaper.
 4. **Anti-aliasing and resolution.** The captures were 1280×1360, the user's window size. That limits edge quality more than anything else, so ask before calling it a bug.
-5. **What each effect costs.** Captures don't include GPU times. Add timers to `proxy/trace.cpp` before making any claim about speed.
+5. **What each effect costs.** Captures include GPU time per pass (`pass_timings.csv`). Use it before making any claim about speed.
 
 ## Tessellation and parallax
 

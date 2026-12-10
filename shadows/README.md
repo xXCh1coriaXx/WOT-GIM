@@ -76,7 +76,6 @@ The file is `<game>\win64\eu_shadow_proxy.ini`. The app writes it for you, so yo
 | `UpgradeDepth32` | `1` | Use 32-bit shadow depth instead of 16-bit |
 | `DynamicShadowDistance` | `300.0` | Tank shadow distance, 70–600 m |
 | `TreeShadowDistance` | `50.0` | Tree shadow distance, 12–150 m |
-| `MaxFrameLatency` | `2` | Frames waiting in the queue: `1` is the most responsive, `0` is the game's default. Works even with `Enabled=0`. |
 | `DepthBiasScale` | `-1.0` | Shadow depth bias. Below `0` is automatic, `1.0` is stock. |
 | `SlopeBiasScale` | `0.20` | Shadow slope bias. Below `0` is automatic, `1.0` is stock. |
 | `CasterBiasScale` | `0.20` | Scales the bias the game adds to shadow casters |

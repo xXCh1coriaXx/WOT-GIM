@@ -437,10 +437,6 @@ HRESULT STDMETHODCALLTYPE ProxyDXGIDevice::SetMaximumFrameLatency(UINT MaxLatenc
     if (!m_realDxgi1) {
         return E_NOINTERFACE;
     }
-    const ProxyConfig& cfg = GetProxyConfig();
-    if (cfg.maxFrameLatency > 0) {
-        MaxLatency = cfg.maxFrameLatency;
-    }
     return m_realDxgi1->SetMaximumFrameLatency(MaxLatency);
 }
 
@@ -481,12 +477,6 @@ ProxyDevice::ProxyDevice(ID3D11Device* realDevice, ID3D11DeviceContext* realImme
         }
         if (realDxgi) {
             m_dxgiDev = new ProxyDXGIDevice(this, realDxgi, realDxgi1);
-        }
-        const ProxyConfig& cfg = GetProxyConfig();
-        if (realDxgi1 && cfg.maxFrameLatency > 0) {
-            HRESULT hrLat = realDxgi1->SetMaximumFrameLatency(cfg.maxFrameLatency);
-            ProxyLog(1, "DXGI SetMaximumFrameLatency(%u) -> 0x%08lX",
-                     cfg.maxFrameLatency, static_cast<unsigned long>(hrLat));
         }
     }
     m_immCtx = new ProxyContext(this, realImmediateContext, true);
@@ -1021,7 +1011,31 @@ HRESULT STDMETHODCALLTYPE ProxyDevice::CreateRasterizerState(
 HRESULT STDMETHODCALLTYPE ProxyDevice::CreateSamplerState(
     const D3D11_SAMPLER_DESC* pSamplerDesc,
     ID3D11SamplerState** ppSamplerState) {
-    return m_real->CreateSamplerState(pSamplerDesc, ppSamplerState);
+    const HRESULT hr = m_real->CreateSamplerState(pSamplerDesc, ppSamplerState);
+    if (SUCCEEDED(hr) && ppSamplerState && *ppSamplerState && pSamplerDesc &&
+        GetProxyConfig().logLevel >= 1 && pSamplerDesc->ComparisonFunc != 0 &&
+        D3D11_DECODE_IS_COMPARISON_FILTER(pSamplerDesc->Filter)) {
+        static SRWLOCK lock = SRWLOCK_INIT;
+        static D3D11_SAMPLER_DESC seen[8] = {};
+        static unsigned count = 0;
+        AcquireSRWLockExclusive(&lock);
+        if (count < sizeof(seen) / sizeof(seen[0])) {
+            unsigned i = 0;
+            for (; i < count; ++i) {
+                if (memcmp(&seen[i], pSamplerDesc, sizeof(*pSamplerDesc)) == 0) {
+                    break;
+                }
+            }
+            if (i == count) {
+                seen[count++] = *pSamplerDesc;
+                ProxyLog(1, "Comparison sampler %u: Filter=0x%02x ComparisonFunc=%u", count,
+                         static_cast<unsigned>(pSamplerDesc->Filter),
+                         static_cast<unsigned>(pSamplerDesc->ComparisonFunc));
+            }
+        }
+        ReleaseSRWLockExclusive(&lock);
+    }
+    return hr;
 }
 
 HRESULT STDMETHODCALLTYPE ProxyDevice::CreateQuery(
@@ -1188,6 +1202,9 @@ ProxyContext::ProxyContext(ProxyDevice* device, ID3D11DeviceContext* realContext
 }
 
 ProxyContext::~ProxyContext() {
+    if (m_isImmediate) {
+        TraceOnContextDestroy(m_real);
+    }
     if (m_rawRS) {
         m_rawRS->Release();
         m_rawRS = nullptr;
@@ -1398,13 +1415,19 @@ void STDMETHODCALLTYPE ProxyContext::VSSetShader(
 
 void STDMETHODCALLTYPE ProxyContext::DrawIndexed(
     UINT IndexCount, UINT StartIndexLocation, INT BaseVertexLocation) {
-    TraceOnDraw(m_real, m_isImmediate, "DI", IndexCount);
+    const bool afterDraw = TraceOnDraw(m_real, m_isImmediate, "DI", IndexCount);
     m_real->DrawIndexed(IndexCount, StartIndexLocation, BaseVertexLocation);
+    if (afterDraw) {
+        TraceAfterDraw(m_real);
+    }
 }
 
 void STDMETHODCALLTYPE ProxyContext::Draw(UINT VertexCount, UINT StartVertexLocation) {
-    TraceOnDraw(m_real, m_isImmediate, "D", VertexCount);
+    const bool afterDraw = TraceOnDraw(m_real, m_isImmediate, "D", VertexCount);
     m_real->Draw(VertexCount, StartVertexLocation);
+    if (afterDraw) {
+        TraceAfterDraw(m_real);
+    }
 }
 
 HRESULT STDMETHODCALLTYPE ProxyContext::Map(
@@ -1456,15 +1479,21 @@ void STDMETHODCALLTYPE ProxyContext::IASetIndexBuffer(
 void STDMETHODCALLTYPE ProxyContext::DrawIndexedInstanced(
     UINT IndexCountPerInstance, UINT InstanceCount, UINT StartIndexLocation,
     INT BaseVertexLocation, UINT StartInstanceLocation) {
-    TraceOnDraw(m_real, m_isImmediate, "DII", IndexCountPerInstance * InstanceCount);
+    const bool afterDraw = TraceOnDraw(m_real, m_isImmediate, "DII", IndexCountPerInstance * InstanceCount);
     m_real->DrawIndexedInstanced(
         IndexCountPerInstance, InstanceCount, StartIndexLocation, BaseVertexLocation, StartInstanceLocation);
+    if (afterDraw) {
+        TraceAfterDraw(m_real);
+    }
 }
 
 void STDMETHODCALLTYPE ProxyContext::DrawInstanced(
     UINT VertexCountPerInstance, UINT InstanceCount, UINT StartVertexLocation, UINT StartInstanceLocation) {
-    TraceOnDraw(m_real, m_isImmediate, "DIn", VertexCountPerInstance * InstanceCount);
+    const bool afterDraw = TraceOnDraw(m_real, m_isImmediate, "DIn", VertexCountPerInstance * InstanceCount);
     m_real->DrawInstanced(VertexCountPerInstance, InstanceCount, StartVertexLocation, StartInstanceLocation);
+    if (afterDraw) {
+        TraceAfterDraw(m_real);
+    }
 }
 
 void STDMETHODCALLTYPE ProxyContext::GSSetConstantBuffers(
@@ -1603,20 +1632,29 @@ void STDMETHODCALLTYPE ProxyContext::SOSetTargets(
 }
 
 void STDMETHODCALLTYPE ProxyContext::DrawAuto() {
-    TraceOnDraw(m_real, m_isImmediate, "DA", 0);
+    const bool afterDraw = TraceOnDraw(m_real, m_isImmediate, "DA", 0);
     m_real->DrawAuto();
+    if (afterDraw) {
+        TraceAfterDraw(m_real);
+    }
 }
 
 void STDMETHODCALLTYPE ProxyContext::DrawIndexedInstancedIndirect(
     ID3D11Buffer* pBufferForArgs, UINT AlignedByteOffsetForArgs) {
-    TraceOnDraw(m_real, m_isImmediate, "DIIi", 0);
+    const bool afterDraw = TraceOnDraw(m_real, m_isImmediate, "DIIi", 0);
     m_real->DrawIndexedInstancedIndirect(pBufferForArgs, AlignedByteOffsetForArgs);
+    if (afterDraw) {
+        TraceAfterDraw(m_real);
+    }
 }
 
 void STDMETHODCALLTYPE ProxyContext::DrawInstancedIndirect(
     ID3D11Buffer* pBufferForArgs, UINT AlignedByteOffsetForArgs) {
-    TraceOnDraw(m_real, m_isImmediate, "DIni", 0);
+    const bool afterDraw = TraceOnDraw(m_real, m_isImmediate, "DIni", 0);
     m_real->DrawInstancedIndirect(pBufferForArgs, AlignedByteOffsetForArgs);
+    if (afterDraw) {
+        TraceAfterDraw(m_real);
+    }
 }
 
 void STDMETHODCALLTYPE ProxyContext::Dispatch(
@@ -1761,7 +1799,9 @@ void STDMETHODCALLTYPE ProxyContext::ResolveSubresource(
 
 void STDMETHODCALLTYPE ProxyContext::ExecuteCommandList(
     ID3D11CommandList* pCommandList, WINBOOL RestoreContextState) {
-    TraceOnExecuteCommandList();
+    if (m_isImmediate) {
+        TraceOnExecuteCommandList(m_real);
+    }
     m_real->ExecuteCommandList(pCommandList, RestoreContextState);
     if (!RestoreContextState) {
         ResetTrackedState();
@@ -2060,6 +2100,9 @@ void STDMETHODCALLTYPE ProxyContext::CSGetConstantBuffers(
 }
 
 void STDMETHODCALLTYPE ProxyContext::ClearState() {
+    if (m_isImmediate) {
+        TraceOnContextBoundary(m_real);
+    }
     ResetTrackedState();
     m_real->ClearState();
 }
@@ -2088,20 +2131,6 @@ HRESULT STDMETHODCALLTYPE ProxyContext::FinishCommandList(
 // ============================================================================
 // Device wrapping helper
 // ============================================================================
-
-void ApplyFrameLatencyOnly(ID3D11Device* realDevice) {
-    const ProxyConfig& cfg = GetProxyConfig();
-    if (!realDevice || cfg.maxFrameLatency == 0) {
-        return;
-    }
-    IDXGIDevice1* dxgi1 = nullptr;
-    if (SUCCEEDED(realDevice->QueryInterface(kIID_IDXGIDevice1, reinterpret_cast<void**>(&dxgi1))) && dxgi1) {
-        HRESULT hr = dxgi1->SetMaximumFrameLatency(cfg.maxFrameLatency);
-        ProxyLog(1, "Proxy disabled; DXGI SetMaximumFrameLatency(%u) -> 0x%08lX (latency only, device not wrapped)",
-                 cfg.maxFrameLatency, static_cast<unsigned long>(hr));
-        dxgi1->Release();
-    }
-}
 
 void WrapD3D11Device(ID3D11Device** ppDevice, ID3D11DeviceContext** ppImmediateContext) {
     if (!ppDevice || !*ppDevice) {

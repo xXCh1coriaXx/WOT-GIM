@@ -119,8 +119,6 @@ def _validate_and_normalize_config(
     shadows = normalize_shadows(cfg_data.get("shadows"))
     if type(shadows.get("atlas_scale")) is not int or shadows["atlas_scale"] not in (2, 3, 4):
         raise ValueError("Atlas scale must be 2, 3, or 4")
-    if type(shadows.get("max_frame_latency")) is not int or not 0 <= shadows["max_frame_latency"] <= 16:
-        raise ValueError("Invalid maximum frame latency")
     for key, default in DEFAULT_SHADOWS_CONFIG.items():
         if isinstance(default, bool) and type(shadows.get(key)) is not bool:
             raise ValueError(f"Invalid shadow setting: {key}")

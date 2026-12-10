@@ -493,7 +493,6 @@ def main() -> None:
                     if installed_ini.universal_atlas and installed_ini.atlas_scale in UNIVERSAL_ATLAS_SCALES
                     else ProxySettings().atlas_scale
                 ),
-                max_frame_latency=installed_ini.max_frame_latency if ini_path.is_file() else ProxySettings().max_frame_latency,
                 streaming_mode=streaming_mode,
                 use_water_mod=(client / WATER_MOD_REL_PATH).is_file(),
                 use_visual_mod=(client / VISUAL_MOD_REL_PATH).is_file(),
