@@ -2,6 +2,7 @@
 
 import importlib
 import json
+import math
 import os
 import struct
 import sys
@@ -54,6 +55,18 @@ class _EventSlot:
     def fire(self, *args, **kwargs):
         for fn in list(self.handlers):
             fn(*args, **kwargs)
+
+
+def _settler(mod, cam):
+    """Returns a function that runs the camera until its zoom stops moving."""
+    now = [1000.0]
+    mod._clock = lambda: now[0]
+
+    def settle():
+        for _ in range(60):
+            now[0] += 0.05
+            cam._update()
+    return settle
 
 
 def _install_fake_wot_modules():
@@ -1205,19 +1218,24 @@ class TestReplayCamModAndPackaging(unittest.TestCase):
             pressed = set()
             env["bw"].isKeyDown = lambda k: k in pressed
 
-            # Scroll up (dz=+120) zooms IN (smaller FOV) and passes dz=0 to original
+            settle = _settler(mod, cam)
+
+            # Scroll up (dz=+120) zooms IN (smaller FOV) and passes dz=0 to original, with a slower mouse
             cam.handleMouseEvent(3, 4, 120)
+            self.assertEqual(env["VideoCamera"].mouse_calls[-1], (1.5, 2.0, 0))
+            settle()
             self.assertAlmostEqual(env["proj"].fov, 1.0472 * 0.91, places=5)
-            self.assertEqual(env["VideoCamera"].mouse_calls[-1], (3, 4, 0))
 
             # Scroll down (dz=-120) zooms OUT back to 1.0472
             cam.handleMouseEvent(0, 0, -120)
+            settle()
             self.assertAlmostEqual(env["proj"].fov, 1.0472, places=5)
             self.assertEqual(env["VideoCamera"].mouse_calls[-1], (0, 0, 0))
 
             # Shift+Scroll uses fine step (0.975)
             pressed.add(env["keys"].KEY_LSHIFT)
             cam.handleMouseEvent(0, 0, 120)
+            settle()
             self.assertAlmostEqual(env["proj"].fov, 1.0472 * 0.975, places=5)
             pressed.clear()
 
@@ -1228,6 +1246,7 @@ class TestReplayCamModAndPackaging(unittest.TestCase):
                 isCtrlDown=lambda: False,
                 isAltDown=lambda: False,
             ))
+            settle()
             self.assertAlmostEqual(env["proj"].fov, 1.0472, places=5)
             self.assertIn("FOV reset", env["state"]["toasts"][-1])
 
@@ -1253,6 +1272,51 @@ class TestReplayCamModAndPackaging(unittest.TestCase):
             sys.modules.pop("replay_lab.mod_wotgim_replay_cam", None)
             env["cleanup"]()
 
+    def test_zoom_glides_and_the_mouse_slows_down_with_it(self):
+        env = _install_fake_wot_modules()
+        try:
+            sys.modules.pop("replay_lab.mod_wotgim_replay_cam", None)
+            mod = importlib.import_module("replay_lab.mod_wotgim_replay_cam")
+            mod.init()
+            cam, proj = env["video_cam"], env["proj"]
+            env["aih"].ctrlModeName = "video"
+            proj.fov = 1.0472
+            now = [100.0]
+            mod._clock = lambda: now[0]
+            cam._update()
+
+            def zoom_in(frame_time):
+                """The zoom after each frame of 0.2 seconds, for one scroll step."""
+                mod._desired_video_fov = mod._shown_video_fov = proj.fov = 1.0472
+                cam.handleMouseEvent(0, 0, 120)
+                self.assertAlmostEqual(proj.fov, 1.0472, places=6)
+                seen = []
+                for _ in range(int(round(0.2 / frame_time))):
+                    now[0] += frame_time
+                    cam.fov_on_update = 1.0472  # the game writes its own value first
+                    cam._update()
+                    seen.append(proj.fov)
+                return seen
+
+            slow, fast = zoom_in(0.02), zoom_in(0.005)
+            for seen in (slow, fast):
+                self.assertEqual(seen, sorted(seen, reverse=True))
+                self.assertLess(max(a - b for a, b in zip([1.0472] + seen, seen)), 1.0472 * 0.09 * 0.2)
+                self.assertGreater(seen[-1], 1.0472 * 0.91)
+            self.assertAlmostEqual(slow[-1], fast[-1], places=6)  # the same speed at every frame rate
+
+            proj.fov = mod._FOV_MIN
+            cam.handleMouseEvent(100, 0, 0)
+            self.assertAlmostEqual(env["VideoCamera"].mouse_calls[-1][0],
+                                   50 * math.tan(0.06) / math.tan(0.5236), places=6)
+            proj.fov = mod._FOV_MAX
+            cam.handleMouseEvent(100, 0, 0)
+            self.assertEqual(env["VideoCamera"].mouse_calls[-1][0], 50)
+            mod.fini()
+        finally:
+            sys.modules.pop("replay_lab.mod_wotgim_replay_cam", None)
+            env["cleanup"]()
+
     def test_continuous_ypr_controls_and_level_roll(self):
         env = _install_fake_wot_modules()
         try:
@@ -1268,7 +1332,7 @@ class TestReplayCamModAndPackaging(unittest.TestCase):
             env["bw"].isKeyDown = lambda k: k in pressed
             now = [1000.0]
 
-            with mock.patch("replay_lab.mod_wotgim_replay_cam.time.time", lambda: now[0]):
+            with mock.patch("replay_lab.mod_wotgim_replay_cam._clock", lambda: now[0]):
                 # Prime _last_rot_ts
                 cam._update()
 
@@ -1354,8 +1418,10 @@ class TestReplayCamModAndPackaging(unittest.TestCase):
             env["bw"].isKeyDown = lambda k: k in pressed
 
             # Scroll via BattleReplay.handleMouseEvent with dx=dy=0 consumes event, updates FOV, zeroes zoomSensor
+            settle = _settler(mod, cam)
             handled = ctrl.handleMouseEvent(0, 0, 120)
             self.assertTrue(handled)
+            settle()
             self.assertAlmostEqual(env["proj"].fov, 1.0472 * 0.91, places=5)
             self.assertEqual(cam._zoomSensor.currentVelocity, 0.0)
             self.assertEqual(ctrl.mouse_calls, [])
@@ -1363,6 +1429,7 @@ class TestReplayCamModAndPackaging(unittest.TestCase):
             # Scroll with dx/dy non-zero forwards dz=0 to original BattleReplay.handleMouseEvent
             ctrl.handleMouseEvent(5, -3, 120)
             expected_fov = 1.0472 * 0.91 * 0.91
+            settle()
             self.assertAlmostEqual(env["proj"].fov, expected_fov, places=5)
             self.assertEqual(ctrl.mouse_calls[-1], (5, -3, 0))
 
