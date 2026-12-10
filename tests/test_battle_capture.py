@@ -13,6 +13,8 @@ from pathlib import Path
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "perf"))
 
 import analyze_battle as ab  # noqa: E402
+import compare_captures as cc  # noqa: E402
+import parse_etw as etw  # noqa: E402
 import record_battle as rb  # noqa: E402
 import winstats  # noqa: E402
 
@@ -334,6 +336,80 @@ class RecorderHelperTests(unittest.TestCase):
             with self.assertRaises(rb.CaptureError):
                 rb.Capture("no-such-game.exe", Path(tmp), "presentmon.exe", "", {})
             self.assertEqual(os.listdir(tmp), [])
+
+
+class PerfUtilityTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.dir = Path(tmp.name)
+        old_game, old_data = os.environ.get("WOT_GAME_DIR"), os.environ.get("WOT_GIM_DATA_DIR")
+        os.environ["WOT_GAME_DIR"] = str(self.dir / "fake-game")
+        os.environ["WOT_GIM_DATA_DIR"] = str(self.dir / "data")
+        (self.dir / "fake-game").mkdir()
+        (self.dir / "data").mkdir()
+        self.addCleanup(self._restore_paths, old_game, old_data)
+
+    @staticmethod
+    def _restore_paths(old_game, old_data):
+        for key, value in (("WOT_GAME_DIR", old_game), ("WOT_GIM_DATA_DIR", old_data)):
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+
+    def test_compare_capture_metrics_and_repeat_delta(self):
+        a = self.dir / "a"
+        b = self.dir / "b"
+        a.mkdir()
+        b.mkdir()
+        Recording([(5.5, 4.0, 3.0)] * 100).write(a)
+        Recording([(7.0, 5.0, 6.2)] * 100).write(b)
+        ma, mb = cc.capture_metrics(a), cc.capture_metrics(b)
+        self.assertEqual(ma["frames_gt_6_5"], 0)
+        self.assertEqual(mb["frames_gt_6_5_gpu"], 100)
+        self.assertEqual(mb["frames_gt_6_5_cpu_side"], 0)
+        table = cc.render([ma, mb], [mb])
+        self.assertIn("A mean (2 runs)", table)
+        self.assertIn("GPUBusy > 6.06 ms", table)
+
+    def test_compare_marks_missing_gpu_data_n_a(self):
+        capture = self.dir / "capture"
+        capture.mkdir()
+        path = Recording([(7.0, 5.0, 6.2)] * 100).write(capture, drop_columns=("MsGPUBusy",))
+        metrics = cc.capture_metrics(path)
+        self.assertIsNone(metrics["gpu_p50"])
+        self.assertIsNone(metrics["frames_gt_6_5_gpu"])
+
+    def test_etw_summarizes_main_waits_worker_switches_and_memory(self):
+        wait = self.dir / "cpu_usage_precise.csv"
+        wait.write_text(
+            "New Process,New Thread ID,New Stack,Readying Stack,Wait(Sum),Count(Waits),TimeStamp\n"
+            "WorldOfTanks.exe (10),WorldOfTanks.exe (4744),wait-stack,waker-stack,12,2,1000000\n"
+            "other.exe (20),other.exe (222),wait-stack,other-stack,99,5,1000000\n",
+            encoding="utf-8")
+        switches = self.dir / "cswitch.csv"
+        switches.write_text(
+            "Old Process,Old Thread ID,Stack,Count,TimeStamp\n"
+            "WorldOfTanks.exe (10),WorldOfTanks.exe (17084),worker-stack,4,1000000\n"
+            "System (4),System (88),os-stack,100,1000000\n",
+            encoding="utf-8")
+        memory = self.dir / "pagefaults.csv"
+        memory.write_text(
+            "Process,Faulting Stack,Count,TimeStamp\n"
+            "WorldOfTanks.exe (10),fault-stack,3,1000000\n"
+            "other.exe (20),other-fault,80,1000000\n",
+            encoding="utf-8")
+        groups, _ = etw.summarize([wait, switches, memory], "4744")
+        self.assertEqual(groups["Main thread stalls — readying stack"][0][0], "waker-stack")
+        self.assertEqual(groups["Main thread stalls — new stack"][0][0], "wait-stack")
+        self.assertEqual(groups["Worker context switches"][0][0], "worker-stack")
+        self.assertEqual(groups["Page fault / memory bursts"][0][0], "fault-stack")
+
+    def test_etw_rejects_non_csv_inputs_and_no_exports_cleanly(self):
+        self.assertEqual(etw.csv_paths([self.dir]), [])
+        with self.assertRaises(ValueError):
+            etw.summarize([], "4744")
 
 
 if __name__ == "__main__":

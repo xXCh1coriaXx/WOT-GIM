@@ -17,7 +17,7 @@ Read this before changing anything in `unified/gui_static/`. It keeps the six ta
 | **Vehicles** | `vehicles` | **My Vehicles** (textures, camouflages and attachments per tank) and **+ Add from Client**. |
 | **Shadows, Visuals & Proxy** | `shadows` | Graphics options. |
 | **Replay Lab** | `replays` | Free camera, saved scenes, screenshots and comparisons. |
-| **Performance** | `performance` | The battle recorder and its reports. Its buttons act at once and change no settings. |
+| **Performance** | `performance` | The battle recorder, replay/trace workflow, WPR artifacts and comparisons. Its buttons act at once and change no settings. |
 | **Settings & Git** | `settings` | Setup Assistant, game folder, defaults, hardware, storage, window options and Git info. |
 
 ## Saving
@@ -32,6 +32,19 @@ Read this before changing anything in `unified/gui_static/`. It keeps the six ta
 **Default values stay live.** An item set to **Default** has no scale of its own, so it follows the global default in Settings. Never save the resolved number into the item.
 
 **AI models aren't a choice.** Settings shows which ones are used, with no dropdowns.
+
+## Performance and trace tools
+
+The Performance tab keeps the existing F11 recorder and adds a **Replay & Trace** panel. These actions run immediately and never create configuration drafts:
+
+- Pick a replay listed from the client or browse to a `.wotreplay` file. **Open Replay** launches it; **Open for F10 Capture** launches it with the `dynamic_shadows #18` trace preset.
+- **Run Replay Benchmark** uses the selected replay and currently applied G.I.M. dynamic-shadow core; it does not require **Apply & Sync**. Optional WPR is off by default. Keep replay/WPR setup intact for retries, label the button **Retry Benchmark** after an error or cancellation, and move the prior result into a clearly labeled **Previous run** area when a new run starts. Show job state, progress message, verdict, report, and results folder, with **Cancel** while active. Make clear this reports and restores the core, G.I.M closes only instances it launched, and offline shader checks do not prove live rendering. WPR can require Windows administrator approval.
+- When the backend reports staged cores, show a session-only **Replay core** selector: **Current build** by default, **Checkpoint baseline (36 taps)**, or the candidate label from the backend. Send `checkpoint_core: "baseline"` or `checkpoint_core: "candidate"` only for an explicit staged selection; send no override for Current build. Either staged choice restores the previously installed core when the replay closes. Keep the scene and baseline display settings the same for comparison. While a staged replay reports `running`, disable both launch buttons until it closes.
+- **Record 30 Seconds** asks for confirmation, shows a three-second countdown, then explains that Windows may ask for administrator approval. WPR starts eight seconds after approval, so tell users to return to combat after approving. Display backend capture/WPR status and the saved artifact paths.
+- List available F10 captures and WPR `.etl` files. Let the user compare two F11 recordings or two F10 captures; show the backend comparison text as plain text so messages and paths stay safe.
+- Compare F10 captures from the same replay and matching pass. The backend checks that the pre-draw target inputs match before treating the post-draw pixel result as valid. F11 A/B comparison uses one run per side by default; optional A2/B2 runs must be distinct from all other selected runs.
+
+Use `apiFetch("/api/performance/tools", ...)` for the tools endpoint so POST requests carry the current session token. Refresh the tools state when Performance opens and poll while a launch, WPR capture, or replay benchmark is active. The F11 recorder and its report endpoints remain independent.
 
 ## The Vehicles layout
 

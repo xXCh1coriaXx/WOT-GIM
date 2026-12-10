@@ -77,7 +77,35 @@ One recording shows where the limit is. It can't prove that a setting caused it,
 2. Record the same stretch with the setting on, then off. Restart the game in between and change nothing else.
 3. Do each at least twice. If two runs with the same setting differ as much as on and off do, there's no answer yet.
 
-Remove RivaTuner's FPS cap and V-sync for such a test. Otherwise both runs hit the same ceiling.
+For this checkpoint, keep RTSS, V-sync and display settings unchanged. The table shows whether the replay improved under the same setup; a shared cap can hide extra headroom above the cap.
+
+For a numeric comparison, run:
+
+```powershell
+python -B perf\compare_captures.py <A folder> <B folder> --dir-a2 <second A folder>
+```
+
+`--dir-a2` and `--dir-b2` can each be repeated; the table compares the mean of each side. The long-frame GPU split follows the baseline threshold: `GPUBusy > 6.06 ms` versus at or below 6.06 ms. The latter includes CPU work **and** waits, so it does not by itself prove a CPU bottleneck. `Game page faults` sums the capture's process page-fault counter; it is not a hard-fault-only count.
+
+## ETW exports
+
+`parse_etw.py` reads WPA table exports saved as CSV, for example:
+
+```powershell
+python -B perf\parse_etw.py <WPA CSV folder> --main-thread 4744
+```
+
+Export **Computation > CPU Usage (Precise)** for main-thread waits and readying stacks, **CSwitch** data for worker context-switch stacks, and **Memory** page-fault or VirtualAlloc tables for memory stacks. Use the thread ID from the battle summary and keep the game process column in each export so unrelated OS activity is excluded. The output names the source weight column and, when timestamp data exists, reports the peak one-second bucket. Memory burst stacks are ranked by that peak; other stacks are ranked by total weight.
+
+`xperf -i trace.etl -a dumper` writes variable event text and may emit stack fragments on separate lines, even if the output filename ends in `.csv`; that raw dumper format is not a flat table and this parser does not read it. Export WPA tables to CSV instead. A `GeneralProfile` trace includes CSwitch, ReadyThread, SampledProfile and HardFault events, but it does not provide VirtualAlloc or general soft-page-fault stack attribution. Add suitable VirtualAllocation/Memory tracing when those stacks are required; ReferenceSet can collect page-access events but may add overhead and does not guarantee per-event soft-fault stacks.
+
+In WOT G.I.M's **Performance → Replay & Trace** panel, choose a client replay or browse to a `.wotreplay` file, then open it for an F10 `dynamic_shadows #18` capture. The panel also starts a confirmed 30-second WPR recording with a countdown and lists saved F10/WPR artifacts. Use its comparison controls for two F11 recordings or two compatible F10 captures; F10 comparisons check pre-draw target inputs before reporting post-draw pixel deltas.
+
+When staged cores are available, the panel offers a session-only **Replay core** selector: **Current build** (default), **Checkpoint baseline (36 taps)**, or the backend-labeled candidate. Staged choices restore the previously installed core when the replay closes. Compare using the same scene and baseline display settings; the panel keeps its launch buttons disabled while a staged replay is active.
+
+**Run Replay Benchmark** uses the applied G.I.M. core with dynamic shadows and builds two temporary copies for the comparison. The copies differ only in the tested shadow shader. It copies the selected replay into a results folder, then compares paused baseline and candidate F10 captures. If the image check passes, it records two full combat runs per build. The replay clock marks the combat window so loading and end screens stay outside the results. The report shows the pixel check, four-run frametime comparison and verdict. G.I.M. restores the previous core and proxy files when the replay closes, and requests closure only for replay instances the job launched. Optional WPR runs separately and may require Windows administrator approval. Use **Cancel** to stop the job and finish restoring the previous files.
+
+In the GUI, the selected replay and WPR choice remain set after an error or cancellation. A new attempt clears the active recovery message and shows the previous result separately; use **Retry Benchmark** after an error or cancellation. No separate Apply & Sync is needed.
 
 ## What it costs
 

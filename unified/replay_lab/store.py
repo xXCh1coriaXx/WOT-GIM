@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 WOTREPLAY_MAGIC = 0x11323212
+WOTREPLAY_MAGIC_CURRENT = 0x11343212
 _SAFE_SEGMENT_RE = re.compile(r"^[A-Za-z0-9_.\-]+$")
 
 
@@ -79,8 +80,10 @@ def parse_wotreplay_metadata(path: str) -> Dict[str, Any]:
         "map_display_name": "",
         "vehicle": "",
         "replay_version": "",
+        "client_build": "",
         "date_time": "",
         "battle_type": None,
+        "combat_seconds": None,
         "valid": False,
     }
     try:
@@ -93,7 +96,7 @@ def parse_wotreplay_metadata(path: str) -> Dict[str, Any]:
             if len(header) < 8:
                 return result
             magic, block_count = struct.unpack("<II", header)
-            if magic != WOTREPLAY_MAGIC or block_count < 1:
+            if magic not in (WOTREPLAY_MAGIC, WOTREPLAY_MAGIC_CURRENT) or block_count < 1:
                 return result
             len_bytes = fh.read(4)
             if len(len_bytes) < 4:
@@ -104,6 +107,18 @@ def parse_wotreplay_metadata(path: str) -> Dict[str, Any]:
             raw_json = fh.read(json_len)
             if len(raw_json) < json_len:
                 return result
+            if block_count > 1:
+                try:
+                    length_bytes = fh.read(4)
+                    (length,) = struct.unpack("<I", length_bytes)
+                    if 0 < length <= min(st.st_size - fh.tell(), 16 * 1024 * 1024):
+                        detail = json.loads(fh.read(length))
+                        if isinstance(detail, list) and detail and isinstance(detail[0], dict):
+                            duration = detail[0].get("common", {}).get("duration")
+                            if isinstance(duration, (int, float)) and 0 < duration <= 1800:
+                                result["combat_seconds"] = duration
+                except (ValueError, TypeError, AttributeError, struct.error):
+                    pass  # Some recordings omit the results block.
         meta = json.loads(raw_json.decode("utf-8"))
         if not isinstance(meta, dict):
             return result
@@ -127,6 +142,7 @@ def parse_wotreplay_metadata(path: str) -> Dict[str, Any]:
         "map_display_name": map_display,
         "vehicle": vehicle,
         "replay_version": replay_ver,
+        "client_build": str(meta.get("clientVersionFromXml") or ""),
         "date_time": date_time,
         "battle_type": battle_type,
         "valid": True,
@@ -372,13 +388,13 @@ def is_wot_running() -> bool:
     return "worldoftanks.exe" in (res.stdout or "").lower()
 
 
-def write_active_job(job: Dict[str, Any]) -> Path:
+def write_active_job(job: Dict[str, Any], *, directory: Path | None = None) -> Path:
     """Atomically write active_job.json into the Replay Lab directory."""
     if not isinstance(job, dict):
         raise ValueError("job must be a mapping")
     payload = dict(job)
     payload.setdefault("created_at", int(time.time()))
-    job_path = replay_lab_dir() / "active_job.json"
+    job_path = (directory or replay_lab_dir()) / "active_job.json"
     _atomic_write_json(job_path, payload)
     return job_path
 

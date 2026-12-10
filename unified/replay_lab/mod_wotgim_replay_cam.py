@@ -99,6 +99,7 @@ _orig_vc_handle_mouse_event = None
 _orig_vc_update = None
 _orig_get_logos = None
 _orig_pbh_start = None
+_benchmark = None
 
 
 def _replay_lab_dir():
@@ -152,6 +153,153 @@ def _read_json(path, default=None):
     return json.loads(raw)
 
 
+def _benchmark_qpc():
+    import ctypes
+    value = ctypes.c_longlong()
+    if not ctypes.windll.kernel32.QueryPerformanceCounter(ctypes.byref(value)):
+        raise RuntimeError('QueryPerformanceCounter failed')
+    return int(value.value)
+
+
+def _benchmark_frequency():
+    import ctypes
+    value = ctypes.c_longlong()
+    if not ctypes.windll.kernel32.QueryPerformanceFrequency(ctypes.byref(value)) or value.value <= 0:
+        raise RuntimeError('QueryPerformanceFrequency failed')
+    return int(value.value)
+
+
+def _benchmark_publish(state, **fields):
+    if _benchmark is None:
+        return
+    _benchmark['state'].update(fields)
+    _benchmark['state']['state'] = state
+    # Unlike the general writer's compatibility fallback, benchmark state must
+    # never briefly disappear or be observed partially written on Windows.
+    import ctypes
+    path = os.path.join(_benchmark['dir'], 'benchmark-state.json')
+    tmp = path + '.tmp'
+    raw = json.dumps(_benchmark['state'], ensure_ascii=True).encode('utf-8')
+    with open(tmp, 'wb') as fh:
+        fh.write(raw)
+    try:
+        text_type = unicode
+    except NameError:
+        text_type = str
+    move = ctypes.windll.kernel32.MoveFileExW
+    move.argtypes = (ctypes.c_wchar_p, ctypes.c_wchar_p, ctypes.c_uint)
+    move.restype = ctypes.c_int
+    if not move(text_type(tmp), text_type(path), 0x1 | 0x8):
+        raise RuntimeError('Atomic benchmark state replacement failed')
+
+
+def _benchmark_error(message):
+    global _job_phase
+    _job_phase = 'done'
+    LOG_WARNING('[WOT-GIM Replay] Benchmark error: %s' % (message,))
+    _benchmark_publish('error', message=str(message))
+
+
+def _benchmark_period():
+    from constants import ARENA_PERIOD
+    arena = getattr(BigWorld.player(), 'arena', None)
+    period = getattr(arena, 'period', None)
+    if period is None:
+        raise RuntimeError('Arena period unavailable')
+    return period, ARENA_PERIOD
+
+
+def _benchmark_clock():
+    ctrl = getattr(BattleReplay, 'g_replayCtrl', None)
+    value = getattr(ctrl, 'currentTime', None)
+    if value is None:
+        raise RuntimeError('Replay clock unavailable')
+    return float(value)
+
+
+def _benchmark_finish_combat():
+    if _benchmark is None or 'start_qpc' not in _benchmark['state']:
+        _benchmark_error('Replay ended before combat start was observed')
+        return
+    end_qpc = _benchmark_qpc()
+    end_time = _benchmark_clock()
+    state = _benchmark['state']
+    elapsed = float(end_qpc - state['start_qpc']) / _benchmark_frequency()
+    replay_elapsed = end_time - state['start_time_sec']
+    if elapsed <= 0 or replay_elapsed <= 0 or abs(replay_elapsed / elapsed - 1.0) > 0.02:
+        _benchmark_publish('error', end_qpc=end_qpc, end_time_sec=end_time,
+                           message='Replay clock did not advance at approximately 1x')
+        return
+    _benchmark_publish('finished', end_qpc=end_qpc, end_time_sec=end_time)
+
+
+def _benchmark_poll_combat():
+    global _job_phase
+    if _benchmark is None or _job_phase != 'benchmark_combat':
+        return
+    try:
+        period, periods = _benchmark_period()
+        go = os.path.isfile(os.path.join(_benchmark['dir'], 'benchmark-go'))
+        if period == periods.BATTLE:
+            if 'start_qpc' not in _benchmark['state']:
+                if not _benchmark.get('armed'):
+                    _benchmark_error('Combat began before the recorder was armed')
+                    return
+                _benchmark_publish('combat', start_qpc=_benchmark_qpc(), start_time_sec=_benchmark_clock())
+        elif period == periods.AFTERBATTLE:
+            _benchmark_finish_combat()
+            _job_phase = 'done'
+            return
+        elif 'start_qpc' in _benchmark['state']:
+            _benchmark_error('Arena period changed unexpectedly during combat')
+            return
+        elif go:
+            _benchmark['armed'] = True
+        _schedule_cb(_READY_POLL_SEC, _benchmark_poll_combat)
+    except Exception as exc:
+        _benchmark_error(exc)
+
+
+def _benchmark_prepare(job):
+    global _benchmark
+    directory = job.get('benchmark_dir')
+    ident = job.get('benchmark_id')
+    if not directory or not os.path.isabs(directory) or not ident:
+        raise ValueError('Benchmark requires an absolute directory and id')
+    _ensure_dir(directory)
+    _benchmark = {'dir': directory, 'state': {'id': ident}}
+    expected = job.get('replay_path')
+    current = _get_replay_path()
+    if not expected or not current or os.path.normcase(os.path.abspath(expected)) != os.path.normcase(os.path.abspath(current)):
+        raise ValueError('Benchmark replay path mismatch or unavailable')
+    if os.path.exists(os.path.join(directory, 'benchmark-go')):
+        raise ValueError('Benchmark go file already exists')
+
+
+def _benchmark_start(job):
+    global _job_phase
+    try:
+        kind = job.get('benchmark_kind')
+        if kind == 'visual':
+            target = float(job['time_sec'])
+            if math.isnan(target) or math.isinf(target) or target < 0:
+                raise ValueError('Invalid benchmark replay time')
+            _benchmark_publish('ready')
+            _job_phase = 'warping'
+            _begin_scene_warp(job)
+        elif kind == 'combat':
+            period, periods = _benchmark_period()
+            if period in (periods.BATTLE, periods.AFTERBATTLE):
+                raise RuntimeError('Benchmark attached after combat began')
+            _benchmark_publish('ready', time_sec=_benchmark_clock())
+            _job_phase = 'benchmark_combat'
+            _schedule_cb(_READY_POLL_SEC, _benchmark_poll_combat)
+        else:
+            raise ValueError('Unknown benchmark kind')
+    except Exception as exc:
+        _benchmark_error(exc)
+
+
 def _remove_file_silent(path):
     try:
         if path and os.path.isfile(path):
@@ -196,6 +344,11 @@ def _schedule_cb(delay, fn):
             fn()
         except Exception as exc:
             LOG_WARNING('[WOT-GIM Replay] Callback error: %s' % (exc,))
+            if _benchmark is not None and _job_phase != 'done':
+                try:
+                    _benchmark_error('Benchmark callback failed: %s' % (exc,))
+                except Exception as state_exc:
+                    LOG_WARNING('[WOT-GIM Replay] Benchmark state write failed: %s' % (state_exc,))
 
     cb_id = BigWorld.callback(float(delay), _runner)
     holder[0] = cb_id
@@ -1087,6 +1240,11 @@ def _on_scene_settled(job):
     cur_t = float(getattr(ctrl, 'currentTime', 0.0) or 0.0) if ctrl is not None else 0.0
     LOG_NOTE('[WOT-GIM Replay] Scene locked at t=%.3f' % (cur_t,))
 
+    if job.get('mode') == 'benchmark':
+        _job_phase = 'benchmark_settling'
+        _schedule_cb(0.8, lambda: _benchmark_visual_ready(job, cur_t))
+        return
+
     want_capture = bool(
         job.get('auto_screenshot')
         or job.get('capture')
@@ -1106,6 +1264,37 @@ def _on_scene_settled(job):
         if want_quit:
             _schedule_cb(0.8, _schedule_quit)
     _job_phase = 'done'
+
+
+def _benchmark_visual_ready(job, locked_time):
+    global _job_phase
+    if _benchmark is None or _job_phase != 'benchmark_settling':
+        return
+    try:
+        current = _benchmark_clock()
+        if abs(current - float(job['time_sec'])) > 0.35 or abs(current - locked_time) > 0.05:
+            raise RuntimeError('Replay did not settle paused at requested time')
+        pose = _read_camera_pose()
+        if not isinstance(pose, dict):
+            raise RuntimeError('Camera pose unavailable')
+        requested = job.get('camera')
+        if requested is not None:
+            if not isinstance(requested, dict):
+                raise ValueError('Invalid camera pose')
+            for key, tolerance in (('pos', 0.002), ('ypr', 0.002)):
+                values = requested.get(key)
+                if not values or len(values) != 3 or any(
+                        math.isnan(float(a)) or math.isinf(float(a)) or abs(float(a) - float(b)) > tolerance
+                        for a, b in zip(values, pose[key])):
+                    raise RuntimeError('Camera pose did not settle: %s' % key)
+            if requested.get('fov') is not None:
+                fov = float(requested['fov'])
+                if math.isnan(fov) or math.isinf(fov) or abs(fov - pose['fov']) > 0.002:
+                    raise RuntimeError('Camera field of view did not settle')
+        _benchmark_publish('scene_ready', time_sec=current, camera=pose)
+        _job_phase = 'done'
+    except Exception as exc:
+        _benchmark_error(exc)
 
 
 def _finish_time_warp():
@@ -1139,7 +1328,11 @@ def _poll_time_warp():
         _finish_time_warp()
     elif elapsed >= _TIME_WARP_TIMEOUT_SEC:
         LOG_WARNING('[WOT-GIM Replay] timeWarp timed out after 30s')
-        _finish_time_warp()
+        if _pending_job is not None and _pending_job.get('mode') == 'benchmark':
+            _set_world_draw_suppressed(False)
+            _benchmark_error('Replay time warp timed out')
+        else:
+            _finish_time_warp()
     else:
         _schedule_warp_poll()
 
@@ -1175,6 +1368,9 @@ def _begin_scene_warp(job):
             _set_world_draw_suppressed(False)
             LOG_WARNING('[WOT-GIM Replay] timeWarp failed: %s' % (exc,))
             _time_warp_state = None
+            if job.get('mode') == 'benchmark':
+                _benchmark_error('Replay time warp failed: %s' % (exc,))
+                return
             _job_phase = 'settling'
             _schedule_cb(_SCENE_SETTLE_SEC, lambda: _on_scene_settled(job))
             return
@@ -1200,9 +1396,15 @@ def _on_world_ready_settled():
     if not _is_world_ready():
         if time.time() - _ready_wait_start_ts >= _READY_TIMEOUT_SEC:
             LOG_WARNING('[WOT-GIM Replay] Timed out waiting for world ready after 45s')
+            if _pending_job.get('mode') == 'benchmark':
+                _benchmark_error('Timed out waiting for replay world')
+                return
             _job_phase = 'done'
             return
         _schedule_ready_poll()
+        return
+    if _pending_job.get('mode') == 'benchmark':
+        _benchmark_start(_pending_job)
         return
     _job_phase = 'warping'
     _begin_scene_warp(_pending_job)
@@ -1222,6 +1424,9 @@ def _poll_world_ready():
         return
     if time.time() - _ready_wait_start_ts >= _READY_TIMEOUT_SEC:
         LOG_WARNING('[WOT-GIM Replay] Timed out waiting for world ready after 45s')
+        if _pending_job.get('mode') == 'benchmark':
+            _benchmark_error('Timed out waiting for replay world')
+            return
         _job_phase = 'done'
         return
     _schedule_ready_poll()
@@ -1234,11 +1439,20 @@ def _maybe_pickup_active_job():
     _session_replay_path = _get_replay_path() or _session_replay_path
     if _pending_job is not None:
         return
-    job = _load_fresh_active_job(check_replay=True)
+    job = _load_fresh_active_job(check_replay=False)
     if job is None:
         return
     mode = job.get('mode')
-    if mode not in ('capture', 'scene'):
+    if mode not in ('capture', 'scene', 'benchmark'):
+        return
+    if mode == 'benchmark':
+        try:
+            _benchmark_prepare(job)
+        except Exception as exc:
+            _benchmark_error(exc)
+            _remove_file_silent(_active_job_path())
+            return
+    elif _load_fresh_active_job(check_replay=True) is None:
         return
     LOG_NOTE('[WOT-GIM Replay] Loaded job: mode=%s scene=%s target_t=%.3f' % (mode, job.get('scene_id') or '', float(job.get('time_sec', 0.0) or 0.0)))
     _remove_file_silent(_active_job_path())
@@ -1263,7 +1477,7 @@ def _maybe_pickup_active_job():
 def _cleanup_job_state(*_args, **_kwargs):
     global _prev_mode, _active_scene_id, _time_warp_state, _session_replay_path
     global _pending_job, _job_phase, _ready_poll_cb, _ready_wait_start_ts, _last_rot_ts
-    global _desired_video_fov
+    global _desired_video_fov, _benchmark
     _cancel_all_cbs()
     _set_world_draw_suppressed(False)
     _time_warp_state = None
@@ -1276,12 +1490,20 @@ def _cleanup_job_state(*_args, **_kwargs):
     _ready_wait_start_ts = 0.0
     _last_rot_ts = None
     _desired_video_fov = None
+    _benchmark = None
 
 
 def _on_replay_terminated(*_args, **_kwargs):
     if _job_phase == 'warping' and _pending_job is not None:
         LOG_NOTE('[WOT-GIM Replay] Ignoring onReplayTerminated during active warp')
         return
+    if _benchmark is not None and _job_phase == 'benchmark_combat':
+        try:
+            _benchmark_finish_combat()
+        except Exception as exc:
+            _benchmark_error(exc)
+    elif _benchmark is not None and _job_phase != 'done':
+        _benchmark_error('Replay terminated before benchmark completed')
     _cleanup_job_state()
 
 

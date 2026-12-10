@@ -43,11 +43,11 @@ def _digest(contents: bytes | None) -> str | None:
 
 
 class ProfileTransaction:
-    def __init__(self, client: Path, managed: set[Path]):
+    def __init__(self, client: Path, managed: set[Path], *, pending_name: str = "pending.zip"):
         self.client = client
         self.managed = {path.as_posix() for path in managed}
         state = client / PROFILE_STATE
-        self.pending = state / "pending.zip"
+        self.pending = state / pending_name
         self.previous = state / "previous.zip"
         for path in (*managed, state.relative_to(client), self.pending.relative_to(client), self.previous.relative_to(client)):
             target = client / path
@@ -124,12 +124,15 @@ class ProfileTransaction:
         if not self.pending.is_file():
             return False
         previous, guards = self._read_snapshot(self.pending)
+        expected = {}
         for relative, digest in guards.items():
             current = read_file(self.client / relative)
             # A value outside the transaction's before/after pair is an outside edit.
             if current != previous[relative] and _digest(current) != digest:
                 del previous[relative]
-        self._write_files(previous)
+            else:
+                expected[relative] = current
+        self._write_files(previous, expected=expected)
         self.pending.unlink()
         return True
 
@@ -168,6 +171,28 @@ class ProfileTransaction:
                 ) from recovery_error
             raise
         return list(before)
+
+    @contextmanager
+    def temporary(
+        self, desired: dict[Path, bytes | None], *, expected: dict[Path, bytes | None] | None = None,
+    ):
+        """Apply temporary settings under the caller's profile lock, then recover them."""
+        if self.pending.exists():
+            raise RuntimeError("A pending profile change must be recovered first")
+        if any(path.as_posix() not in self.managed for path in desired):
+            raise ValueError("Temporary settings include unmanaged profile files")
+        expected = expected or {}
+        before = {path: expected[path] if path in expected else read_file(self.client / path) for path in desired}
+        self._check_expected(expected)
+        self._save_pending(before, {path: _digest(value) for path, value in desired.items()})
+        try:
+            self._write_files(desired, expected=before)
+            yield
+        finally:
+            try:
+                self.recover()
+            except Exception as error:
+                raise RuntimeError(f"Temporary profile restore failed. Recovery is pending in {self.pending}: {error}") from error
 
     def read_previous(self) -> dict[Path, bytes | None]:
         if not self.previous.is_file():

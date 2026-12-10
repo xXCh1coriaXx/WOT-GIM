@@ -326,7 +326,7 @@ BOOL CALLBACK InitOnceCallback(PINIT_ONCE /*initOnce*/, PVOID param, PVOID* /*co
         ProxyLog(1, "Unsupported WorldOfTanks.exe build; forwarding D3D11 without TankPort changes");
     }
     if (g_config.trace && !g_isSafeMode && (g_isTankiExe || g_isSupportedWotBuild || g_isTestEnv)) {
-        TraceInit(selfModule);
+        TraceInit(selfModule, iniPath);
     }
 
     return TRUE;

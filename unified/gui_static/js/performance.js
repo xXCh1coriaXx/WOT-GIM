@@ -8,6 +8,13 @@
   };
   const PERF_GRAPH_TOP_MS = 100;
   const perf = { status: { state: "off" }, folder: "", recordings: [], selected: "", shown: "", timer: null };
+  const PERF_TOOL_ACTIVE_STATES = new Set(["starting", "ready", "recording", "running"]);
+  const PERF_BENCHMARK_ACTIVE_STATES = new Set(["starting", "running", "waiting"]);
+  const perfTools = {
+    data: { replays: [], traces: [], etl: [], recordings: [] },
+    replay: "", checkpointCore: "", recordingA: "", recordingA2: "", recordingB: "", recordingB2: "", traceA: "", traceB: "",
+    busy: "", comparison: "", message: "", previousBenchmark: null, timer: null,
+  };
 
   const perfTabOpen = () => $("panel-performance").classList.contains("active");
 
@@ -19,7 +26,229 @@
     } catch (err) {
       toast(`Performance error: ${err.message}`, "err");
     }
+    await loadPerformanceTools();
     schedulePerfPoll();
+  }
+
+  async function loadPerformanceTools() {
+    clearTimeout(perfTools.timer);
+    try {
+      perfTools.data = { ...perfTools.data, ...(await apiFetch("/api/performance/tools")) };
+      renderPerformanceTools();
+    } catch (err) {
+      perfTools.message = `Replay & trace tools: ${err.message}`;
+      $("perfToolsMessage").textContent = perfTools.message;
+    }
+    schedulePerformanceToolsPoll();
+  }
+
+  function schedulePerformanceToolsPoll() {
+    clearTimeout(perfTools.timer);
+    const active = [perfTools.data.capture, perfTools.data.wpr]
+      .some((status) => PERF_TOOL_ACTIVE_STATES.has(String(status?.state || "").toLowerCase()))
+      || PERF_BENCHMARK_ACTIVE_STATES.has(String(perfTools.data.benchmark?.state || "").toLowerCase());
+    if (!active || !perfTabOpen()) return;
+    perfTools.timer = setTimeout(() => {
+      if (!document.hidden) loadPerformanceTools();
+      else schedulePerformanceToolsPoll();
+    }, 1500);
+  }
+
+  function toolStateLabel(status) {
+    const state = String(status?.state || "idle").toLowerCase();
+    const labels = {
+      off: "Idle", starting: "Starting", ready: "Ready", recording: "Recording", running: "Replay active",
+      waiting: "Waiting", finished: "Complete", cancelled: "Cancelled", saved: "Saved", error: "Error",
+    };
+    return labels[state] || state.replaceAll("_", " ");
+  }
+
+  function renderToolBadge(id, status) {
+    const badge = $(id);
+    const state = String(status?.state || "idle").toLowerCase();
+    badge.textContent = toolStateLabel(status);
+    badge.className = `pill-badge ${["error", "failed"].includes(state) ? "pill-red"
+      : ["ready", "finished", "saved"].includes(state) ? "pill-green"
+        : PERF_TOOL_ACTIVE_STATES.has(state) || state === "waiting" ? "pill-amber" : "pill-neutral"}`;
+  }
+
+  function renderToolArtifacts(id, items, emptyText) {
+    const list = $(id);
+    if (!items.length) {
+      list.innerHTML = `<li class="muted">${escapeHtml(emptyText)}</li>`;
+      return;
+    }
+    list.innerHTML = items.map((item) => `<li>
+      <span>${escapeHtml(item.name || item.path || "Artifact")}${item.selected ? ' <span class="pill">Selected</span>' : ""}</span>
+      ${item.path ? `<code>${escapeHtml(item.path)}</code>` : ""}
+      ${item.path ? `<div class="perf-artifact-actions">
+        <button type="button" class="btn btn-ghost btn-sm" data-artifact-copy="${escapeHtml(item.path)}">Copy path</button>
+        <button type="button" class="btn btn-ghost btn-sm" data-artifact-open="${escapeHtml(item.path)}">Open folder</button>
+      </div>` : ""}
+    </li>`).join("");
+  }
+
+  function fillToolSelect(id, items, selected, placeholder) {
+    const select = $(id);
+    const valid = items.some((item) => item.name === selected) ? selected : "";
+    select.innerHTML = `<option value="">${escapeHtml(placeholder)}</option>${items.map((item) =>
+      `<option value="${escapeHtml(item.name)}">${escapeHtml(item.name)}</option>`).join("")}`;
+    select.value = valid;
+    return valid;
+  }
+
+  function renderPerformanceTools() {
+    const data = perfTools.data;
+    const replaySelect = $("perfToolReplay");
+    const replayItems = [...(data.replays || [])];
+    if (perfTools.replay && !replayItems.some((item) => item.name === perfTools.replay)) {
+      replayItems.push({ name: perfTools.replay, label: `External: ${perfTools.replay}` });
+    }
+    replaySelect.innerHTML = `<option value="">${replayItems.length ? "Choose a replay" : "No client replays found"}</option>` +
+      replayItems.map((item) => `<option value="${escapeHtml(item.name)}">${escapeHtml(item.label || item.name)}</option>`).join("");
+    replaySelect.value = replayItems.some((item) => item.name === perfTools.replay) ? perfTools.replay : "";
+    perfTools.replay = replaySelect.value;
+    const benchmarkReplay = replayItems.find((item) => item.name === perfTools.replay);
+    $("perfBenchmarkReplay").textContent = benchmarkReplay?.label || benchmarkReplay?.name || "None selected";
+    const candidateAvailable = data.candidate?.available === true;
+    $("perfCandidateControl").hidden = !candidateAvailable;
+    const candidateOption = $("perfCoreChoice").querySelector('option[value="candidate"]');
+    candidateOption.textContent = data.candidate?.label || "Staged candidate";
+    if (!candidateAvailable) perfTools.checkpointCore = "";
+    $("perfCoreChoice").value = perfTools.checkpointCore;
+    const benchmark = data.benchmark || {};
+    const benchmarkState = String(benchmark.state || "off").toLowerCase();
+    const benchmarkActive = PERF_BENCHMARK_ACTIVE_STATES.has(benchmarkState);
+    const replayActive = String(data.capture?.state || "").toLowerCase() === "running";
+    $("btnOpenPerfReplay").disabled = !perfTools.replay || Boolean(perfTools.busy) || replayActive || benchmarkActive;
+    $("btnOpenPerfTrace").disabled = !perfTools.replay || Boolean(perfTools.busy) || replayActive || benchmarkActive;
+
+    const recordings = data.recordings || [];
+    perfTools.recordingA = fillToolSelect("perfRecordingA", recordings, perfTools.recordingA, "Select F11 recording A");
+    perfTools.recordingA2 = fillToolSelect("perfRecordingA2", recordings, perfTools.recordingA2, "No repeat for A");
+    perfTools.recordingB = fillToolSelect("perfRecordingB", recordings, perfTools.recordingB, "Select F11 recording B");
+    perfTools.recordingB2 = fillToolSelect("perfRecordingB2", recordings, perfTools.recordingB2, "No repeat for B");
+    const traces = data.traces || [];
+    perfTools.traceA = fillToolSelect("perfTraceA", traces, perfTools.traceA, "Select F10 capture A");
+    perfTools.traceB = fillToolSelect("perfTraceB", traces, perfTools.traceB, "Select F10 capture B");
+    const recordingRuns = [perfTools.recordingA, perfTools.recordingA2, perfTools.recordingB, perfTools.recordingB2].filter(Boolean);
+    const duplicateRecording = new Set(recordingRuns).size !== recordingRuns.length;
+    $("btnComparePerfRecordings").disabled = Boolean(perfTools.busy) || !perfTools.recordingA || !perfTools.recordingB || duplicateRecording;
+    $("btnComparePerfTraces").disabled = Boolean(perfTools.busy) || !perfTools.traceA || !perfTools.traceB || perfTools.traceA === perfTools.traceB;
+
+    renderToolBadge("perfCaptureBadge", data.capture);
+    renderToolBadge("perfWprBadge", data.wpr);
+    renderToolBadge("perfBenchmarkBadge", benchmark);
+    if (benchmarkState === "starting") $("perfBenchmarkBadge").textContent = "Starting benchmark";
+    if (benchmarkState === "running") $("perfBenchmarkBadge").textContent = "Benchmark running";
+    $("btnRunPerfBenchmark").disabled = Boolean(perfTools.busy) || !perfTools.replay || benchmarkActive || replayActive;
+    $("btnRunPerfBenchmark").textContent = ["error", "cancelled"].includes(benchmarkState)
+      ? "Retry Benchmark" : benchmarkState === "finished" ? "Run Again" : "Run Replay Benchmark";
+    $("btnCancelPerfBenchmark").hidden = !benchmarkActive;
+    $("btnCancelPerfBenchmark").disabled = Boolean(perfTools.busy);
+    $("perfBenchmarkMessage").textContent = benchmark.message || (benchmarkState === "off" ? "Choose a replay to run the full-combat benchmark." : "");
+    $("perfBenchmarkMessage").classList.toggle("is-error", benchmarkState === "error");
+    const verdict = $("perfBenchmarkVerdict");
+    verdict.textContent = benchmark.verdict || "";
+    verdict.hidden = !benchmark.verdict;
+    const report = $("perfBenchmarkReport");
+    const reportText = typeof benchmark.report === "string" ? benchmark.report
+      : benchmark.report ? JSON.stringify(benchmark.report, null, 2) : "";
+    report.textContent = reportText;
+    $("perfBenchmarkReportDetails").hidden = !reportText;
+    const openResults = $("btnOpenPerfBenchmarkFolder");
+    openResults.hidden = !benchmark.path;
+    openResults.disabled = Boolean(perfTools.busy);
+    const previous = perfTools.previousBenchmark;
+    const previousPanel = $("perfBenchmarkPrevious");
+    previousPanel.hidden = !previous;
+    if (previous) {
+      renderToolBadge("perfBenchmarkPreviousBadge", previous);
+      $("perfBenchmarkPreviousMessage").textContent = previous.message || "Previous benchmark run";
+      const previousVerdict = $("perfBenchmarkPreviousVerdict");
+      previousVerdict.textContent = previous.verdict || "";
+      previousVerdict.hidden = !previous.verdict;
+      const previousReport = typeof previous.report === "string" ? previous.report
+        : previous.report ? JSON.stringify(previous.report, null, 2) : "";
+      $("perfBenchmarkPreviousReport").textContent = previousReport;
+      $("perfBenchmarkPreviousReportDetails").hidden = !previousReport;
+    }
+    const openPreviousResults = $("btnOpenPerfBenchmarkPreviousFolder");
+    openPreviousResults.hidden = !previous?.path;
+    openPreviousResults.disabled = Boolean(perfTools.busy);
+    const captureMessage = data.capture?.message || data.capture?.path || "Choose a client replay or browse to a .wotreplay file.";
+    const wprMessage = data.wpr?.message || data.wpr?.path || "No WPR trace is running.";
+    $("perfCaptureMessage").textContent = captureMessage;
+    $("perfWprMessage").textContent = wprMessage;
+    $("btnStartPerfWpr").disabled = Boolean(perfTools.busy) || benchmarkActive || PERF_TOOL_ACTIVE_STATES.has(String(data.wpr?.state || "").toLowerCase());
+
+    renderToolArtifacts("perfTraceArtifacts", traces, "No F10 captures found.");
+    renderToolArtifacts("perfWprArtifacts", data.etl || [], "No WPR traces found.");
+    const result = $("perfToolsComparison");
+    result.textContent = perfTools.comparison;
+    result.hidden = !perfTools.comparison;
+    if (!perfTools.busy && !perfTools.comparison) $("perfToolsMessage").textContent = perfTools.message || data.message || "";
+  }
+
+  async function runPerformanceTool(action, fields = {}) {
+    if (perfTools.busy) return;
+    if (action === "wpr" && !window.confirm("Record a 30-second WPR trace? Start this during combat. Windows may ask you to approve administrator access.")) return;
+    perfTools.busy = action;
+    perfTools.comparison = "";
+    perfTools.message = "";
+    if (action === "benchmark") {
+      const previous = perfTools.data.benchmark;
+      if (previous && !["", "off"].includes(String(previous.state || "").toLowerCase())) {
+        perfTools.previousBenchmark = { ...previous };
+      }
+      $("perfBenchmarkReportDetails").open = false;
+      $("perfBenchmarkPreviousReportDetails").open = false;
+      perfTools.data = { ...perfTools.data, benchmark: { state: "starting", message: "Starting replay benchmark…" } };
+    }
+    renderPerformanceTools();
+    try {
+      if (action === "wpr") {
+        for (let seconds = 3; seconds > 0; seconds -= 1) {
+          $("perfWprMessage").textContent = `WPR starts in ${seconds}… Approve the Windows administrator prompt if it appears.`;
+          await new Promise((resolve) => setTimeout(resolve, 1000));
+        }
+      }
+      const response = await apiFetch("/api/performance/tools", { method: "POST", body: { action, ...fields } });
+      if (typeof response.comparison === "string") perfTools.comparison = response.comparison;
+      if (response.replays || response.traces || response.wpr || response.capture || response.recordings || response.benchmark) {
+        perfTools.data = { ...perfTools.data, ...response };
+      } else {
+        perfTools.data = { ...perfTools.data, ...(await apiFetch("/api/performance/tools")) };
+      }
+      if (action === "launch") perfTools.message = "Replay launched.";
+    } catch (err) {
+      if (action === "benchmark") {
+        perfTools.data = { ...perfTools.data, benchmark: { ...perfTools.data.benchmark, state: "error", message: err.message } };
+      } else if (action === "cancel_benchmark") {
+        perfTools.data = { ...perfTools.data, benchmark: { ...perfTools.data.benchmark, message: `Cancel failed: ${err.message}` } };
+      } else {
+        perfTools.message = err.message;
+      }
+    } finally {
+      perfTools.busy = "";
+      renderPerformanceTools();
+      schedulePerformanceToolsPoll();
+    }
+  }
+
+  async function browsePerformanceReplay() {
+    try {
+      const gameDir = (state.config?.game_dir || "").trim();
+      const result = await apiFetch("/api/replay-lab/browse-replay", {
+        method: "POST", body: { initial_dir: gameDir ? `${gameDir}\\replays` : "" },
+      });
+      if (!result.cancelled && result.path) {
+        perfTools.replay = result.path;
+        renderPerformanceTools();
+      }
+    } catch (err) {
+      $("perfCaptureMessage").textContent = err.message;
+    }
   }
 
   // F11 changes the recorder outside this page, so ask for its state while the tab is open.
@@ -260,6 +489,84 @@
   function bindPerformanceEvents() {
     $("btnPerfHotkey").addEventListener("click", () => sendRecorder(perf.status.state === "off" ? "on" : "off"));
     $("btnPerfRecord").addEventListener("click", () => sendRecorder(perf.status.state === "recording" ? "stop" : "start"));
+    $("btnRefreshPerfTools").addEventListener("click", loadPerformanceTools);
+    $("perfToolReplay").addEventListener("change", (ev) => {
+      perfTools.replay = ev.target.value;
+      renderPerformanceTools();
+    });
+    $("perfCoreChoice").addEventListener("change", (ev) => {
+      perfTools.checkpointCore = ev.target.value;
+    });
+    $("btnBrowsePerfReplay").addEventListener("click", browsePerformanceReplay);
+    const checkpointLaunchFields = () => perfTools.data.candidate?.available === true && perfTools.checkpointCore
+      ? { checkpoint_core: perfTools.checkpointCore } : {};
+    $("btnOpenPerfReplay").addEventListener("click", () => runPerformanceTool("launch", { replay: perfTools.replay, ...checkpointLaunchFields() }));
+    $("btnOpenPerfTrace").addEventListener("click", () => runPerformanceTool("launch_trace", { replay: perfTools.replay, ...checkpointLaunchFields() }));
+    $("btnStartPerfWpr").addEventListener("click", () => runPerformanceTool("wpr"));
+    $("btnRunPerfBenchmark").addEventListener("click", () => runPerformanceTool("benchmark", {
+      replay: perfTools.replay,
+      wpr: $("perfBenchmarkWpr").checked,
+    }));
+    $("btnCancelPerfBenchmark").addEventListener("click", () => runPerformanceTool("cancel_benchmark"));
+    $("btnOpenPerfBenchmarkFolder").addEventListener("click", () => {
+      const path = perfTools.data.benchmark?.path;
+      if (path) openFolderPath(path);
+    });
+    $("btnOpenPerfBenchmarkPreviousFolder").addEventListener("click", () => {
+      const path = perfTools.previousBenchmark?.path;
+      if (path) openFolderPath(path);
+    });
+    $("perfRecordingA").addEventListener("change", (ev) => {
+      perfTools.recordingA = ev.target.value;
+      renderPerformanceTools();
+    });
+    $("perfRecordingA2").addEventListener("change", (ev) => {
+      perfTools.recordingA2 = ev.target.value;
+      renderPerformanceTools();
+    });
+    $("perfRecordingB").addEventListener("change", (ev) => {
+      perfTools.recordingB = ev.target.value;
+      renderPerformanceTools();
+    });
+    $("perfRecordingB2").addEventListener("change", (ev) => {
+      perfTools.recordingB2 = ev.target.value;
+      renderPerformanceTools();
+    });
+    $("perfTraceA").addEventListener("change", (ev) => {
+      perfTools.traceA = ev.target.value;
+      renderPerformanceTools();
+    });
+    $("perfTraceB").addEventListener("change", (ev) => {
+      perfTools.traceB = ev.target.value;
+      renderPerformanceTools();
+    });
+    $("btnComparePerfRecordings").addEventListener("click", () => runPerformanceTool("compare_recordings", {
+      a: perfTools.recordingA,
+      b: perfTools.recordingB,
+      ...(perfTools.recordingA2 ? { a2: perfTools.recordingA2 } : {}),
+      ...(perfTools.recordingB2 ? { b2: perfTools.recordingB2 } : {}),
+    }));
+    $("btnComparePerfTraces").addEventListener("click", () =>
+      runPerformanceTool("compare_traces", { a: perfTools.traceA, b: perfTools.traceB }));
+    const bindArtifactActions = (listId, files) => $(listId).addEventListener("click", async (ev) => {
+      const copy = ev.target.closest("[data-artifact-copy]");
+      const open = ev.target.closest("[data-artifact-open]");
+      const path = copy?.dataset.artifactCopy || open?.dataset.artifactOpen;
+      if (!path) return;
+      if (copy) {
+        try {
+          await navigator.clipboard.writeText(path);
+          toast("Artifact path copied.");
+        } catch (err) {
+          toast(`Could not copy the path: ${err.message}`, "err");
+        }
+      } else if (open) {
+        const folder = files ? path.replace(/[\\/][^\\/]+$/, "") : path;
+        await openFolderPath(folder);
+      }
+    });
+    bindArtifactActions("perfTraceArtifacts", false);
+    bindArtifactActions("perfWprArtifacts", true);
     $("perfRecordings").addEventListener("click", (ev) => {
       const chip = ev.target.closest("[data-recording]");
       if (!chip) return;

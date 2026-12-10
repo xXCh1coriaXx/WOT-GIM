@@ -1,8 +1,11 @@
 #include "trace.h"
 #include "config.h"
 
+#include <atomic>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+#include <vector>
 #include <wchar.h>
 
 namespace {
@@ -23,22 +26,25 @@ wchar_t g_traceRoot[MAX_PATH] = {};
 SRWLOCK g_shaderLock = SRWLOCK_INIT;
 FILE* g_shaderList = nullptr;
 
-// Capture state is touched only from the immediate-context thread.
-bool g_capturing = false;
+// Deferred-context threads only read the capture flag and count deferred draws.
+std::atomic<bool> g_capturing{false};
+ID3D11DeviceContext* g_captureContext = nullptr;
 bool g_keyWasDown = false;
 ULONGLONG g_lastPoll = 0;
+wchar_t g_triggerFile[MAX_PATH + 1] = {};
+bool g_triggerArmed = false;
 uint32_t g_drawIndex = 0;
 uint32_t g_maxDraws = 8000;
-volatile LONG g_deferredDraws = 0;
-volatile LONG g_commandLists = 0;
+std::atomic<LONG> g_deferredDraws{0};
+LONG g_commandLists = 0;
 FILE* g_drawLog = nullptr;
 wchar_t g_captureDir[MAX_PATH] = {};
 uint64_t g_cbShaders[kMaxCbShaders];
 uint32_t g_cbShaderCount = 0;
 ID3D11Resource* g_depthDumped[kMaxDepthDumps];
 uint32_t g_depthDumpCount = 0;
-// One segment = consecutive draws into the same RT0/DSV. Every bound RTV (or the DSV when no
-// RTV is bound) is dumped when the segment ends, once per (target, first pixel shader) pair.
+// Every bound RTV (or the DSV when no RTV is bound) is dumped when a segment ends,
+// once per (target, first pixel shader) pair.
 ID3D11Resource* g_segmentTargets[4] = {};  // AddRef'd while a segment is open
 uint64_t g_segmentShader = 0;
 struct SeenPass { ID3D11Resource* target; uint64_t shader; };
@@ -47,6 +53,32 @@ uint32_t g_seenPassCount = 0;
 uint32_t g_segmentFirstDraw = 0;
 uint32_t g_rtDumpCount = 0;
 uint64_t g_dumpBytes = 0;
+uint64_t g_selectedShader = 0;
+bool g_selectedAttempted = false;
+bool g_selectedPending = false;
+
+struct GpuSpan {
+    ID3D11Query* begin;
+    ID3D11Query* end;
+};
+
+struct GpuSegment {
+    uint32_t firstDraw;
+    uint32_t drawCount;
+    uint64_t shader;
+    UINT rtWidth, rtHeight, dsWidth, dsHeight;
+    size_t firstSpan;
+    bool queryFailed;
+};
+
+ID3D11Device* g_timingDevice = nullptr;
+ID3D11Query* g_disjoint = nullptr;
+std::vector<GpuSegment> g_gpuSegments;
+std::vector<GpuSpan> g_gpuSpans;
+bool g_gpuSegmentOpen = false;
+bool g_gpuSpanOpen = false;
+ID3D11RenderTargetView* g_gpuRT0 = nullptr;
+ID3D11DepthStencilView* g_gpuDSV = nullptr;
 
 uint64_t Fnv1a64(const void* data, SIZE_T length) {
     const uint8_t* p = static_cast<const uint8_t*>(data);
@@ -127,6 +159,123 @@ void CapturePath(const wchar_t* name, wchar_t* out) {
     _snwprintf_s(out, MAX_PATH, _TRUNCATE, L"%s\\%s", g_captureDir, name);
 }
 
+void BeginGpuCapture(ID3D11DeviceContext* ctx) {
+    ctx->GetDevice(&g_timingDevice);
+    D3D11_QUERY_DESC desc = {D3D11_QUERY_TIMESTAMP_DISJOINT, 0};
+    if (SUCCEEDED(g_timingDevice->CreateQuery(&desc, &g_disjoint))) {
+        ctx->Begin(g_disjoint);
+    } else {
+        ProxyLog(1, "Trace: GPU disjoint query unavailable");
+    }
+}
+
+void BeginGpuSpan(ID3D11DeviceContext* ctx) {
+    auto& segment = g_gpuSegments.back();
+    if (!g_disjoint || g_gpuSpanOpen || segment.queryFailed) {
+        return;
+    }
+    D3D11_QUERY_DESC desc = {D3D11_QUERY_TIMESTAMP, 0};
+    GpuSpan span = {};
+    if (FAILED(g_timingDevice->CreateQuery(&desc, &span.begin)) ||
+        FAILED(g_timingDevice->CreateQuery(&desc, &span.end))) {
+        if (span.begin) {
+            span.begin->Release();
+        }
+        segment.queryFailed = true;
+        return;
+    }
+    g_gpuSpans.push_back(span);
+    ctx->End(span.begin);
+    g_gpuSpanOpen = true;
+}
+
+void EndGpuSpan(ID3D11DeviceContext* ctx) {
+    if (g_gpuSpanOpen) {
+        ctx->End(g_gpuSpans.back().end);
+        g_gpuSpanOpen = false;
+    }
+}
+
+void EndGpuSegment(ID3D11DeviceContext* ctx) {
+    EndGpuSpan(ctx);
+    g_gpuSegmentOpen = false;
+    if (g_gpuRT0) {
+        g_gpuRT0->Release();
+        g_gpuRT0 = nullptr;
+    }
+    if (g_gpuDSV) {
+        g_gpuDSV->Release();
+        g_gpuDSV = nullptr;
+    }
+}
+
+void FinishGpuCapture(ID3D11DeviceContext* ctx) {
+    D3D11_QUERY_DATA_TIMESTAMP_DISJOINT clock = {};
+    if (g_disjoint) {
+        ctx->Flush();
+        const ULONGLONG deadline = GetTickCount64() + 2000;
+        HRESULT hr;
+        while ((hr = ctx->GetData(g_disjoint, &clock, sizeof(clock), D3D11_ASYNC_GETDATA_DONOTFLUSH)) == S_FALSE &&
+               GetTickCount64() < deadline) {
+            Sleep(1);
+        }
+        if (hr != S_OK || clock.Disjoint || !clock.Frequency) {
+            clock.Frequency = 0;
+            ProxyLog(1, "Trace: GPU timings unavailable (GetData=0x%08lx, disjoint=%d)",
+                     static_cast<unsigned long>(hr), clock.Disjoint);
+        }
+        g_disjoint->Release();
+        g_disjoint = nullptr;
+    }
+
+    wchar_t path[MAX_PATH];
+    CapturePath(L"pass_timings.csv", path);
+    FILE* file = nullptr;
+    if (_wfopen_s(&file, path, L"w") == 0 && file) {
+        fprintf(file, "segment,first_draw,draw_count,ps_hash,rt0_dim,dsv_dim,gpu_us\n");
+        size_t rowsWithoutTiming = 0;
+        for (size_t j = 0; j < g_gpuSegments.size(); ++j) {
+            const auto& segment = g_gpuSegments[j];
+            const size_t endSpan = j + 1 < g_gpuSegments.size() ? g_gpuSegments[j + 1].firstSpan : g_gpuSpans.size();
+            bool valid = clock.Frequency && !segment.queryFailed && segment.firstSpan < endSpan;
+            double ticks = 0;
+            for (size_t i = segment.firstSpan; valid && i < endSpan; ++i) {
+                const auto& span = g_gpuSpans[i];
+                UINT64 begin = 0, end = 0;
+                valid = ctx->GetData(span.begin, &begin, sizeof(begin), D3D11_ASYNC_GETDATA_DONOTFLUSH) == S_OK &&
+                        ctx->GetData(span.end, &end, sizeof(end), D3D11_ASYNC_GETDATA_DONOTFLUSH) == S_OK && end >= begin;
+                if (valid) {
+                    ticks += static_cast<double>(end - begin);
+                }
+            }
+            fprintf(file, "%zu,%u,%u,%016llx,%ux%u,%ux%u,", j + 1, segment.firstDraw, segment.drawCount,
+                    static_cast<unsigned long long>(segment.shader), segment.rtWidth, segment.rtHeight,
+                    segment.dsWidth, segment.dsHeight);
+            if (valid) {
+                fprintf(file, "%.3f", ticks * 1.0e6 / static_cast<double>(clock.Frequency));
+            } else {
+                ++rowsWithoutTiming;
+            }
+            fputc('\n', file);
+        }
+        if (fclose(file) != 0) {
+            ProxyLog(1, "Trace: could not finish writing %ls", path);
+        } else if (rowsWithoutTiming) {
+            ProxyLog(1, "Trace: %zu of %zu GPU timing rows unavailable", rowsWithoutTiming, g_gpuSegments.size());
+        }
+    } else {
+        ProxyLog(1, "Trace: cannot create %ls", path);
+    }
+    for (const auto& span : g_gpuSpans) {
+        span.begin->Release();
+        span.end->Release();
+    }
+    std::vector<GpuSpan>().swap(g_gpuSpans);
+    std::vector<GpuSegment>().swap(g_gpuSegments);
+    g_timingDevice->Release();
+    g_timingDevice = nullptr;
+}
+
 // Copies mip 0 / slice 0 of a 2D texture to a file: "WTRC", version, w, h, format, bpp, then rows.
 bool DumpTexture(ID3D11DeviceContext* ctx, ID3D11Resource* res, const wchar_t* name, uint64_t maxBytes) {
     D3D11_TEXTURE2D_DESC d = {};
@@ -159,6 +308,8 @@ bool DumpTexture(ID3D11DeviceContext* ctx, ID3D11Resource* res, const wchar_t* n
                  static_cast<unsigned>(d.Format), static_cast<unsigned long>(hr));
         return false;
     }
+    // Exclude the tracer's GPU copies and blocking Maps from the pass timer.
+    EndGpuSpan(ctx);
     ctx->CopySubresourceRegion(staging, 0, 0, 0, 0, res, 0, nullptr);
     D3D11_MAPPED_SUBRESOURCE mapped = {};
     bool ok = false;
@@ -181,6 +332,18 @@ bool DumpTexture(ID3D11DeviceContext* ctx, ID3D11Resource* res, const wchar_t* n
     }
     staging->Release();
     return ok;
+}
+
+bool DumpSelectedTarget(ID3D11DeviceContext* ctx, const wchar_t* when) {
+    EndGpuSpan(ctx);
+    wchar_t name[96];
+    _snwprintf_s(name, 96, _TRUNCATE, L"rt_%ls_d%05u_o0_%016llx.wtrc", when, g_drawIndex,
+                 static_cast<unsigned long long>(g_selectedShader));
+    if (DumpTexture(ctx, g_segmentTargets[0], name, kMaxPassDumpBytes)) {
+        return true;
+    }
+    ProxyLog(1, "Trace: could not dump selected RT0 %ls", name);
+    return false;
 }
 
 void DumpConstantBuffers(ID3D11DeviceContext* ctx, uint64_t shader) {
@@ -211,6 +374,7 @@ void DumpConstantBuffers(ID3D11DeviceContext* ctx, uint64_t shader) {
         sd.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
         ID3D11Buffer* staging = nullptr;
         if (dev && SUCCEEDED(dev->CreateBuffer(&sd, nullptr, &staging)) && staging) {
+            EndGpuSpan(ctx);
             ctx->CopyResource(staging, cb);
             D3D11_MAPPED_SUBRESOURCE mapped = {};
             if (SUCCEEDED(ctx->Map(staging, 0, D3D11_MAP_READ, 0, &mapped))) {
@@ -248,7 +412,7 @@ bool MarkPassSeen(ID3D11Resource* target, uint64_t shader) {
     return true;
 }
 
-void CloseSegment(ID3D11DeviceContext* ctx) {
+void DumpSegmentTargets(ID3D11DeviceContext* ctx) {
     for (UINT slot = 0; slot < 4; ++slot) {
         ID3D11Resource* target = g_segmentTargets[slot];
         if (!target) {
@@ -268,8 +432,18 @@ void CloseSegment(ID3D11DeviceContext* ctx) {
     g_segmentShader = 0;
 }
 
+void CloseSegment(ID3D11DeviceContext* ctx) {
+    EndGpuSegment(ctx);
+    DumpSegmentTargets(ctx);
+}
+
 void EndCapture(ID3D11DeviceContext* ctx) {
-    CloseSegment(ctx);
+    EndGpuSegment(ctx);
+    if (g_disjoint) {
+        ctx->End(g_disjoint);
+    }
+    DumpSegmentTargets(ctx);
+    FinishGpuCapture(ctx);
     for (uint32_t i = 0; i < g_depthDumpCount; ++i) {
         g_depthDumped[i]->Release();
     }
@@ -279,8 +453,13 @@ void EndCapture(ID3D11DeviceContext* ctx) {
         g_drawLog = nullptr;
     }
     g_capturing = false;
+    g_captureContext = nullptr;
+    if (g_selectedShader && !g_selectedAttempted) {
+        ProxyLog(1, "Trace: selected pixel shader %016llx did not draw with RT0 bound",
+                 static_cast<unsigned long long>(g_selectedShader));
+    }
     ProxyLog(1, "Trace: capture done in %ls (%u draws, %ld deferred draws, %ld command lists, %u RT dumps, %llu MiB)",
-             g_captureDir, g_drawIndex, g_deferredDraws, g_commandLists, g_rtDumpCount,
+             g_captureDir, g_drawIndex, g_deferredDraws.load(std::memory_order_relaxed), g_commandLists, g_rtDumpCount,
              static_cast<unsigned long long>(g_dumpBytes >> 20));
 }
 
@@ -298,7 +477,7 @@ void StartCapture() {
         return;
     }
     fprintf(g_drawLog, "draw,kind,count,ps,vs,rt0,rt0_w,rt0_h,rt0_fmt,dsv,dsv_w,dsv_h,dsv_fmt,"
-                       "vp_x,vp_y,vp_w,vp_h,depth_bias,slope_bias,bias_clamp,cull,srvs\n");
+                       "vp_x,vp_y,vp_w,vp_h,depth_bias,slope_bias,bias_clamp,cull,srvs,ps_s1_filter\n");
     g_drawIndex = 0;
     g_deferredDraws = 0;
     g_commandLists = 0;
@@ -306,13 +485,14 @@ void StartCapture() {
     g_rtDumpCount = 0;
     g_seenPassCount = 0;
     g_dumpBytes = 0;
+    g_selectedAttempted = false;
     g_capturing = true;
     ProxyLog(1, "Trace: capture started in %ls", g_captureDir);
 }
 
 }  // namespace
 
-void TraceInit(HMODULE selfModule) {
+void TraceInit(HMODULE selfModule, const wchar_t* iniPath) {
     const ProxyConfig& cfg = GetProxyConfig();
     if (!cfg.trace) {
         return;
@@ -338,8 +518,30 @@ void TraceInit(HMODULE selfModule) {
     }
     g_maxDraws = cfg.traceDraws;
     g_enabled = true;
-    ProxyLog(1, "Trace: enabled (F10 captures %u draws into %ls)", g_maxDraws, g_traceRoot);
-    if (GetEnvironmentVariableW(L"EU_SHADOW_PROXY_TRACE_NOW", nullptr, 0) > 0) {
+    ProxyLog(1, "Trace: enabled (capture limit %u draws into %ls)", g_maxDraws, g_traceRoot);
+    wchar_t hash[18] = {};  // extra space distinguishes a 16-digit value from truncation
+    const DWORD hashLength = GetPrivateProfileStringW(L"ShadowProxy", L"TraceCapturePS", L"", hash, 18, iniPath);
+    if (hashLength) {
+        if (hashLength == 16 && wcsspn(hash, L"0123456789abcdefABCDEF") == 16) {
+            g_selectedShader = wcstoull(hash, nullptr, 16);
+        }
+        if (g_selectedShader) {
+            ProxyLog(1, "Trace: selected pixel shader %016llx (TraceCapturePS)",
+                     static_cast<unsigned long long>(g_selectedShader));
+        } else {
+            ProxyLog(1, "Trace: TraceCapturePS requires a nonzero 16-digit hex shader hash");
+        }
+    }
+    const DWORD triggerLength = GetPrivateProfileStringW(L"ShadowProxy", L"TraceTriggerFile", L"",
+                                                        g_triggerFile, MAX_PATH + 1, iniPath);
+    if (triggerLength) {
+        g_triggerArmed = triggerLength < MAX_PATH;
+        if (g_triggerArmed) {
+            ProxyLog(1, "Trace: automatic capture armed (TraceTriggerFile)");
+        } else {
+            ProxyLog(1, "Trace: TraceTriggerFile path is too long");
+        }
+    } else if (GetEnvironmentVariableW(L"EU_SHADOW_PROXY_TRACE_NOW", nullptr, 0) > 0) {
         StartCapture();  // test harness: capture from the first draw
     }
 }
@@ -375,7 +577,7 @@ uint64_t ShaderBytecodeHash(const void* bytecode, SIZE_T length) {
 }
 
 void TracePoll() {
-    if (!g_enabled || g_capturing) {
+    if (!g_enabled || g_capturing || (g_triggerFile[0] && !g_triggerArmed)) {
         return;
     }
     const ULONGLONG now = GetTickCount64();
@@ -383,6 +585,14 @@ void TracePoll() {
         return;
     }
     g_lastPoll = now;
+    if (g_triggerArmed) {
+        const DWORD attributes = GetFileAttributesW(g_triggerFile);
+        if (attributes != INVALID_FILE_ATTRIBUTES && !(attributes & FILE_ATTRIBUTE_DIRECTORY)) {
+            g_triggerArmed = false;
+            StartCapture();
+        }
+        return;
+    }
     const bool down = (GetAsyncKeyState(VK_F10) & 0x8000) != 0;
     if (down && !g_keyWasDown) {
         StartCapture();
@@ -390,9 +600,22 @@ void TracePoll() {
     g_keyWasDown = down;
 }
 
-void TraceOnExecuteCommandList() {
-    if (g_capturing) {
-        InterlockedIncrement(&g_commandLists);
+void TraceOnContextBoundary(ID3D11DeviceContext* ctx) {
+    if (g_capturing && g_captureContext == ctx) {
+        CloseSegment(ctx);
+    }
+}
+
+void TraceOnContextDestroy(ID3D11DeviceContext* ctx) {
+    if (g_capturing && g_captureContext == ctx) {
+        EndCapture(ctx);
+    }
+}
+
+void TraceOnExecuteCommandList(ID3D11DeviceContext* ctx) {
+    if (g_capturing && (!g_captureContext || g_captureContext == ctx)) {
+        TraceOnContextBoundary(ctx);
+        ++g_commandLists;
     }
 }
 
@@ -402,19 +625,22 @@ void TraceOnRenderTargetsChange(ID3D11DeviceContext* context, bool immediate) {
     }
     if (immediate) {
         TracePoll();
-        if (g_capturing) {
-            CloseSegment(context);
-        }
+        TraceOnContextBoundary(context);
     }
 }
 
-void TraceOnDraw(ID3D11DeviceContext* ctx, bool immediate, const char* kind, UINT count) {
+bool TraceOnDraw(ID3D11DeviceContext* ctx, bool immediate, const char* kind, UINT count) {
     if (!g_capturing) {
-        return;
+        return false;
     }
     if (!immediate) {
-        InterlockedIncrement(&g_deferredDraws);
-        return;
+        g_deferredDraws.fetch_add(1, std::memory_order_relaxed);
+        return false;
+    }
+    if (!g_captureContext) {
+        g_captureContext = ctx;
+    } else if (g_captureContext != ctx) {
+        return false;
     }
     ++g_drawIndex;
 
@@ -438,15 +664,44 @@ void TraceOnDraw(ID3D11DeviceContext* ctx, bool immediate, const char* kind, UIN
     for (UINT i = 0; i < 4; ++i) {
         if (rtvs[i]) {
             rtvs[i]->GetResource(&rts[i]);
-            rtvs[i]->Release();
         }
     }
     ID3D11Resource* rt0 = rts[0];
     ID3D11Resource* ds = nullptr;
     if (dsv) {
         dsv->GetResource(&ds);
-        dsv->Release();
     }
+
+    // Close the previous segment before any trace copies. Checking view identity also
+    // catches state changes that entered via an unwrapped context interface.
+    if (!g_gpuSegmentOpen || rtvs[0] != g_gpuRT0 || dsv != g_gpuDSV) {
+        CloseSegment(ctx);
+        if (rt0) {
+            for (UINT i = 0; i < 4; ++i) {
+                g_segmentTargets[i] = rts[i];
+                if (rts[i]) {
+                    rts[i]->AddRef();
+                }
+            }
+        } else if (ds) {
+            ds->AddRef();
+            g_segmentTargets[0] = ds;
+        }
+        g_segmentFirstDraw = g_drawIndex;
+        g_segmentShader = psHash;
+
+        D3D11_TEXTURE2D_DESC rtd = {}, dsd = {};
+        TextureDesc(rt0, &rtd);
+        TextureDesc(ds, &dsd);
+        g_gpuSegments.push_back({g_drawIndex, 0, psHash, rtd.Width, rtd.Height, dsd.Width, dsd.Height,
+                                 g_gpuSpans.size(), false});
+        g_gpuSegmentOpen = true;
+        g_gpuRT0 = rtvs[0];
+        g_gpuDSV = dsv;
+        rtvs[0] = nullptr;  // the timed segment owns these two references
+        dsv = nullptr;
+    }
+    ++g_gpuSegments.back().drawCount;
 
     D3D11_VIEWPORT vp = {};
     UINT vpCount = 1;
@@ -505,36 +760,61 @@ void TraceOnDraw(ID3D11DeviceContext* ctx, bool immediate, const char* kind, UIN
         srvs[i]->Release();
     }
     if (g_drawLog) {
+        ID3D11SamplerState* sampler = nullptr;
+        ctx->PSGetSamplers(1, 1, &sampler);
+        fputc(',', g_drawLog);
+        if (sampler) {
+            D3D11_SAMPLER_DESC desc = {};
+            sampler->GetDesc(&desc);
+            fprintf(g_drawLog, "0x%02x", static_cast<unsigned>(desc.Filter));
+            sampler->Release();
+        }
         fputc('\n', g_drawLog);
     }
 
     DumpConstantBuffers(ctx, psHash);
 
-    ID3D11Resource* target = rt0 ? rt0 : ds;
-    if (target != g_segmentTargets[0]) {
-        CloseSegment(ctx);
-        if (rt0) {
-            for (UINT i = 0; i < 4; ++i) {
-                g_segmentTargets[i] = rts[i];
-                rts[i] = nullptr;  // ownership moves to the segment
-            }
-        } else if (ds) {
-            ds->AddRef();
-            g_segmentTargets[0] = ds;
+    if (g_selectedShader && psHash == g_selectedShader && !g_selectedAttempted && g_gpuRT0) {
+        g_selectedAttempted = true;
+        D3D11_RENDER_TARGET_VIEW_DESC desc = {};
+        g_gpuRT0->GetDesc(&desc);
+        if (desc.ViewDimension == D3D11_RTV_DIMENSION_TEXTURE2D && desc.Texture2D.MipSlice == 0) {
+            g_selectedPending = DumpSelectedTarget(ctx, L"before");
+        } else {
+            ProxyLog(1, "Trace: selected RT0 at draw %u must be a mip-0 Texture2D view", g_drawIndex);
         }
-        g_segmentFirstDraw = g_drawIndex;
-        g_segmentShader = psHash;
     }
+
     for (UINT i = 0; i < 4; ++i) {
+        if (rtvs[i]) {
+            rtvs[i]->Release();
+        }
         if (rts[i]) {
             rts[i]->Release();
         }
+    }
+    if (dsv) {
+        dsv->Release();
     }
     if (ds) {
         ds->Release();
     }
 
-    if (g_drawIndex >= g_maxDraws) {
+    if (g_drawIndex == 1) {
+        BeginGpuCapture(ctx);
+    }
+    BeginGpuSpan(ctx);
+    return g_selectedPending || g_drawIndex >= g_maxDraws;
+}
+
+void TraceAfterDraw(ID3D11DeviceContext* ctx) {
+    bool autoCaptureDone = false;
+    if (g_selectedPending) {
+        const bool dumped = DumpSelectedTarget(ctx, L"after");
+        g_selectedPending = false;
+        autoCaptureDone = g_triggerFile[0] && dumped;
+    }
+    if (autoCaptureDone || g_drawIndex >= g_maxDraws) {
         EndCapture(ctx);
     }
 }

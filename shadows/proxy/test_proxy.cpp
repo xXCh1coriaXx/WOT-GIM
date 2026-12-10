@@ -141,6 +141,16 @@ const char* const kVsCullSrc =
     "    return float4(pos[vid], 0.5, 1.0);\n"
     "}\n";
 
+const char* const kPsCmpSrc =
+    "Texture2D<float> t0 : register(t0);\n"
+    "SamplerComparisonState s0 : register(s0);\n"
+    "float4 main() : SV_Target {\n"
+    "    float lit = t0.SampleCmpLevelZero(s0, float2(0.75, 1.0 / 6.0), 0.20);\n"
+    "    float shadowed = t0.SampleCmpLevelZero(s0, float2(0.75, 1.0 / 6.0), 0.30);\n"
+    "    float outside = t0.SampleCmpLevelZero(s0, float2(0.25, 1.0 / 6.0), 0.50);\n"
+    "    return float4(lit, shadowed, outside, 1.0);\n"
+    "}\n";
+
 uint64_t Fnv1a64(const void* data, size_t length) {
     const uint8_t* p = static_cast<const uint8_t*>(data);
     uint64_t h = 0xcbf29ce484222325ull;
@@ -240,6 +250,32 @@ int main(int argc, char** argv) {
         std::printf("%016llx\n", static_cast<unsigned long long>(Fnv1a64(blob->GetBufferPointer(), blob->GetBufferSize())));
         SafeRelease(blob);
         return 0;
+    }
+
+    const bool automaticTrace = GetEnvironmentVariableW(L"EU_SHADOW_PROXY_TRACE_TRIGGER_TEST", nullptr, 0) > 0;
+    const bool captureTrace = automaticTrace || GetEnvironmentVariableW(L"EU_SHADOW_PROXY_TRACE_NOW", nullptr, 0) > 0;
+    wchar_t triggerPath[MAX_PATH] = {};
+    ID3DBlob* cmpBlob = nullptr;
+    if (captureTrace) {
+        ID3DBlob* err = nullptr;
+        CHECK_HR(pD3DCompile(kPsCmpSrc, std::strlen(kPsCmpSrc), "psCmp", nullptr, nullptr,
+                            "main", "ps_5_0", 0, 0, &cmpBlob, &err),
+                 "D3DCompile(psCmp trace) failed");
+        SafeRelease(err);
+        wchar_t selectedHash[17] = {};
+        std::swprintf(selectedHash, 17, L"%016llx",
+                      static_cast<unsigned long long>(Fnv1a64(cmpBlob->GetBufferPointer(), cmpBlob->GetBufferSize())));
+        wchar_t iniPath[MAX_PATH] = {};
+        CHECK(std::swprintf(iniPath, MAX_PATH, L"%lseu_shadow_proxy.ini", exePath) > 0, "Formatting INI path failed");
+        CHECK(WritePrivateProfileStringW(L"ShadowProxy", L"TraceCapturePS", selectedHash, iniPath),
+              "Writing TraceCapturePS failed");
+        if (automaticTrace) {
+            CHECK(std::swprintf(triggerPath, MAX_PATH, L"%lscapture trigger.txt", exePath) > 0,
+                  "Formatting trigger file path failed");
+            CHECK(WritePrivateProfileStringW(L"ShadowProxy", L"TraceTriggerFile", triggerPath, iniPath),
+                  "Writing TraceTriggerFile failed");
+            CHECK(CreateDirectoryW(triggerPath, nullptr), "Creating the ignored trigger directory failed");
+        }
     }
 
     // 1) Export forwarding check.
@@ -900,20 +936,12 @@ int main(int argc, char** argv) {
           "R16_TYPELESS outside pixel did not remain cleared 1.0f");
 
     // Hardware SampleCmpLevelZero check on atlas16Srv.
-    const char* psCmpSrc =
-        "Texture2D<float> t0 : register(t0);\n"
-        "SamplerComparisonState s0 : register(s0);\n"
-        "float4 main() : SV_Target {\n"
-        "    float lit = t0.SampleCmpLevelZero(s0, float2(0.75, 1.0 / 6.0), 0.20);\n"
-        "    float shadowed = t0.SampleCmpLevelZero(s0, float2(0.75, 1.0 / 6.0), 0.30);\n"
-        "    float outside = t0.SampleCmpLevelZero(s0, float2(0.25, 1.0 / 6.0), 0.50);\n"
-        "    return float4(lit, shadowed, outside, 1.0);\n"
-        "}\n";
-    ID3DBlob* cmpBlob = nullptr;
-    CHECK_HR(pD3DCompile(psCmpSrc, std::strlen(psCmpSrc), "psCmp", nullptr, nullptr,
-                         "main", "ps_5_0", 0, 0, &cmpBlob, &errBlob),
-             "D3DCompile(psCmp) failed");
-    SafeRelease(errBlob);
+    if (!cmpBlob) {
+        CHECK_HR(pD3DCompile(kPsCmpSrc, std::strlen(kPsCmpSrc), "psCmp", nullptr, nullptr,
+                            "main", "ps_5_0", 0, 0, &cmpBlob, &errBlob),
+                 "D3DCompile(psCmp) failed");
+        SafeRelease(errBlob);
+    }
     ID3D11PixelShader* psCmp = nullptr;
     CHECK_HR(device->CreatePixelShader(cmpBlob->GetBufferPointer(), cmpBlob->GetBufferSize(),
                                        nullptr, &psCmp),
@@ -949,9 +977,50 @@ int main(int argc, char** argv) {
     immCtx->PSSetShader(psCmp, nullptr, 0);
     immCtx->PSSetShaderResources(0, 1, &atlas16Srv);
     immCtx->PSSetSamplers(0, 1, &cmpSampler);
+    if (automaticTrace) {
+        immCtx->PSSetSamplers(1, 1, &cmpSampler);
+        Sleep(60);
+        immCtx->OMSetRenderTargets(1, &cmpRtv, nullptr);
+        immCtx->Draw(6, 0);  // the directory alone must not start a capture
+        CHECK(RemoveDirectoryW(triggerPath), "Removing the ignored trigger directory failed");
+        const HANDLE trigger = CreateFileW(triggerPath, GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+        CHECK(trigger != INVALID_HANDLE_VALUE, "Creating the trigger file failed");
+        CloseHandle(trigger);
+        Sleep(60);
+        immCtx->OMSetRenderTargets(1, &cmpRtv, nullptr);
+    }
+    if (captureTrace) {
+        const float input[4] = {0.25f, 0.25f, 0.25f, 0.25f};
+        immCtx->ClearRenderTargetView(cmpRtv, input);
+    }
     immCtx->Draw(6, 0);
 
     ID3D11SamplerState* nullSampler = nullptr;
+    if (captureTrace) {
+        // Include a duplicate and a regular sampler with a nonzero comparison function.
+        D3D11_SAMPLER_DESC samplerDesc = cmpSampDesc;
+        for (UINT i = 0; i < 10; ++i) {
+            ID3D11SamplerState* sampler = nullptr;
+            if (i == 1) {
+                samplerDesc.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
+            } else if (i == 2) {
+                samplerDesc.Filter = D3D11_FILTER_COMPARISON_MIN_MAG_MIP_POINT;
+            }
+            samplerDesc.MinLOD = i == 1 ? 0.0f : static_cast<float>(i);
+            CHECK_HR(device->CreateSamplerState(&samplerDesc, &sampler), "CreateSamplerState(trace) failed");
+            SafeRelease(sampler);
+        }
+
+        immCtx->PSSetSamplers(1, 1, &cmpSampler);
+        if (automaticTrace) {
+            Sleep(60);
+            immCtx->OMSetRenderTargets(1, &cmpRtv, nullptr);  // a retained trigger must not start another capture
+        }
+        for (UINT i = 0; i < 100; ++i) {
+            immCtx->Draw(6, 0);
+        }
+        immCtx->PSSetSamplers(1, 1, &nullSampler);
+    }
     immCtx->PSSetShaderResources(0, 1, &nullSrv);
     immCtx->PSSetSamplers(0, 1, &nullSampler);
     immCtx->OMSetRenderTargets(0, nullptr, nullptr);
