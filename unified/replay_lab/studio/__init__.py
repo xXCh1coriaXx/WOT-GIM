@@ -1,14 +1,16 @@
 # -*- coding: utf-8 -*-
 """Camera studio for replays. Ctrl shows the mouse and a small button, which opens the window.
 
-mod_wotgim_replay_cam.py owns every hook and hands itself over in init(). wake() runs on every frame of the
-free camera, and sleep() when it ends. Problems go to studio.log in the Replay Lab folder."""
+Time and Look work in every camera, the Camera tab only in the free one.
+mod_wotgim_replay_cam.py owns every hook and hands itself over in init(). The first Ctrl or F4 wakes the studio,
+and sleep() ends it with the replay. Problems go to studio.log in the Replay Lab folder."""
 
 import math
 import os
 import time
 import traceback
 
+import BattleReplay
 import BigWorld
 import GUI
 import Keys
@@ -24,7 +26,7 @@ settings = {'mouse': 0.5, 'smooth': 0.0, 'shake': 0.0, 'x': 60.0, 'y': 190.0, 't
 
 _host = None
 _studio = None
-_broken = False  # after a crash the free camera goes on alone, until it is opened again
+_broken = False  # after a crash the replay goes on alone, until the next one
 _clock = getattr(time, 'clock', None) or time.time
 
 SPEEDS = (0.05, 4.0)
@@ -46,10 +48,15 @@ def init(host):
             pass
 
 
+def _ready():
+    """A replay is running and its player exists. While it jumps back in time, neither is certain."""
+    return (_host._is_replay_playing() and bool(getattr(BattleReplay.g_replayCtrl, 'isClientReady', False))
+            and hasattr(BigWorld.player(), 'isForcedGuiControlMode'))
+
+
 def wake():
-    """Called on every frame of the free camera."""
-    global _studio, _broken
-    if _broken or (_studio is not None and _studio.awake):
+    global _studio
+    if _broken or (_studio is not None and _studio.awake) or not _ready():
         return
     try:
         if _studio is None:
@@ -59,8 +66,14 @@ def wake():
         _fail('could not start')
 
 
+def wake_again():
+    """After a jump in time."""
+    if _studio is not None:
+        wake()
+
+
 def sleep():
-    """The free camera or the replay ended. A jump in time ends it too, but only for a moment."""
+    """The replay ended. A jump in time looks the same, but only for a moment."""
     global _studio, _broken
     if _studio is not None:
         if _host._is_time_warp_in_progress():
@@ -73,16 +86,11 @@ def sleep():
 
 def on_key(is_down, key, is_repeat):
     """True when the key is ours and the game should not see it."""
-    if key != Keys.KEY_F4:
-        return False
-    if is_down and not is_repeat:
-        if not _host._in_video_mode():
-            _host._toggle_free_camera()
-        if _host._in_video_mode():
-            wake()
-            if _studio is not None:
-                _safely('window', _studio.toggle_window)
-    return True
+    if key in (Keys.KEY_LCONTROL, Keys.KEY_RCONTROL, Keys.KEY_F4) and is_down and not is_repeat:
+        wake()
+        if key == Keys.KEY_F4 and _studio is not None and _studio.awake:
+            _safely('window', _studio.toggle_window)
+    return key == Keys.KEY_F4
 
 
 def zoom_delay():
@@ -133,7 +141,7 @@ def _safely(name, action):
 
 class _Studio(object):
     def __init__(self):
-        self.awake, self.our_cursor, self.reopen = False, False, False
+        self.awake, self.our_cursor, self.reopen, self.free = False, False, False, False
         self.launcher = self.window = self.frame = None
         self.effects, self.time, self.glide = Effects(), Time(), motion.Glide()
         self.last = _clock()
@@ -143,7 +151,7 @@ class _Studio(object):
     # --- life ---
 
     def start(self):
-        self.awake, self.last = True, _clock()
+        self.awake, self.last, self.free = True, _clock(), _host._in_video_mode()
         self.launcher = ui.Panel(GUI.screenResolution(), 60.0, 130.0, 130.0, 40.0)
         ui.Button(self.launcher, 0, 0, 130, 'Studio', self.toggle_window, lambda: self.window is not None, 40)
         self.draw_frame()
@@ -174,8 +182,8 @@ class _Studio(object):
         if not self.awake or self is not _studio:
             return
         try:
-            if not _host._in_video_mode():
-                sleep()
+            if not _ready():
+                self.rest()
                 return
             self.follow()
             _host._schedule_cb(0.0, self.tick)
@@ -185,6 +193,11 @@ class _Studio(object):
     def follow(self):
         now = _clock()
         dt, self.last = min(0.1, max(0.0, now - self.last)), now
+        if self.free != _host._in_video_mode():
+            self.free = not self.free
+            self.glide = motion.Glide()
+            if self.window is not None:
+                self.open_window()
         self.mouse()
         _safely('smooth speed', lambda: self.time.follow(dt))
         if self.look['blur'] and self.look['auto']:
@@ -251,25 +264,33 @@ class _Studio(object):
 
     def open_window(self, tab=None):
         self.close_window()
-        settings['tab'] = tab or settings['tab']
-        build = {'Camera': self.camera_tab, 'Time': self.time_tab, 'Look': self.look_tab}
-        if settings['tab'] not in build:
-            settings['tab'] = 'Camera'
+        if tab is not None:
+            settings['tab'] = tab
+        build = {'Time': self.time_tab, 'Look': self.look_tab}
+        if self.free:
+            build['Camera'] = self.camera_tab
+        tab = settings['tab'] if settings['tab'] in build else 'Time'
         self.window = window = ui.Panel(GUI.screenResolution(), settings['x'], settings['y'], 460.0, 100.0)
         try:
             back = ui.Box(window, 0, 0, 460, 100, 'back', 0.09)
             ui.Title(window, 460, 46, 'CAMERA STUDIO')
             ui.Button(window, 460 - 44, 4, 38, 'x', self.close_window)
             for i, name in enumerate(('Camera', 'Time', 'Look')):
-                ui.Button(window, 18 + i * 144, 60, 136, name, lambda name=name: self.open_window(name),
-                          lambda name=name: settings['tab'] == name)
-            window.height = build[settings['tab']](window, 18.0, 116.0, 424.0) + 18.0
+                if name in build:
+                    ui.Button(window, 18 + i * 144, 60, 136, name, lambda name=name: self.open_window(name),
+                              lambda name=name: tab == name)
+                else:
+                    ui.Button(window, 18 + i * 144, 60, 136, 'Free cam', self.free_camera)
+            window.height = build[tab](window, 18.0, 116.0, 424.0) + 18.0
             back.move(0, 0, 460, window.height)
             window.move(window.x, window.y)
         except Exception:
             self.window = None
             window.close()
             raise
+
+    def free_camera(self):
+        _safely('free camera', _host._toggle_free_camera)
 
     def slider(self, window, x, y, width, name, action, read, show, on_release=False):
         ui.Slider(window, x, y, width, name, lambda value: _safely(name, lambda: action(value)), read, show, on_release)
@@ -320,7 +341,8 @@ class _Studio(object):
         y = self.slider(window, x, y, width, 'Tilt', roll, lambda: 0.5 + math.degrees(camera()._ypr.z) / 90.0,
                         lambda _: '%d deg' % round(math.degrees(camera()._ypr.z)))
         return self.buttons(window, x, y + 4, width, (
-            ('Normal zoom', _host._reset_video_fov, None), ('Level', _host._reset_video_roll, None))) - 8
+            ('Normal zoom', _host._reset_video_fov, None), ('Level', _host._reset_video_roll, None),
+            ('Leave', self.free_camera, None))) - 8
 
     def time_tab(self, window, x, y, width):
         clock = self.time

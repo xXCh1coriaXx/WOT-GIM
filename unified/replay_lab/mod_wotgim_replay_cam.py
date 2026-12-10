@@ -379,8 +379,6 @@ def _toggle_free_camera():
             pass
         _notify('WOT G.I.M: Free Camera ON (WASD+QE fly, 1-0 speed, Ctrl+F8 save scene)')
     else:
-        if studio is not None:
-            studio.sleep()
         target_mode = _prev_mode or arcade_mode
         _prev_mode = None
         _desired_video_fov = _shown_video_fov = None
@@ -1194,6 +1192,8 @@ def _poll_time_warp():
 
 
 def _on_time_warp_finish(*_args, **_kwargs):
+    if studio is not None and _is_replay_playing():
+        studio.wake_again()
     if not _is_replay_playing() or _time_warp_state is None or _time_warp_state.get('settled'):
         return
     _time_warp_state['warp_event_seen'] = True

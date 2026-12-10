@@ -217,8 +217,7 @@ class StudioTests(unittest.TestCase):
                 self.press("F4")
                 self.assertIsNone(self.window)
                 self.assertEqual(len(self.gui.roots), 2)  # the small button stays
-        self.env["aih"].ctrlModeName = "arcade"
-        self.tick()
+        self.studio.sleep()
         self.assertEqual(self.gui.roots, [])
         self.assertEqual(self.calls[-1], ("cursor", 0))
         self.assertEqual(self.problems(), "")
@@ -283,6 +282,41 @@ class StudioTests(unittest.TestCase):
         self.down.discard(CTRL)
         self.tick()
         self.assertEqual(self.calls, [])
+
+    def test_works_without_the_free_camera(self):
+        self.env["aih"].ctrlModeName = "arcade"
+        self.down.add(CTRL)
+        self.assertFalse(self.press("LCONTROL"))  # the game still gets its Ctrl
+        self.click("Studio", panel=self.studio._studio.launcher)
+        names = {part.text for part in self.window.parts if hasattr(part, "text")}
+        self.assertTrue({"Time", "Look", "Free cam", "Speed"} <= names)
+        self.assertFalse({"Camera", "Mouse speed"} & names)
+        self.click("Look")
+        self.click("Dark edges", 1.0)
+        self.assertIn(("vignette", (0.0, 0.0, 0.0, 1.0)), self.calls)
+        self.click("Free cam")
+        self.assertEqual(self.env["aih"].ctrlModeName, "video")
+        self.tick()
+        self.click("Camera")
+        self.control("Mouse speed")
+        self.click("Leave")
+        self.tick()
+        self.assertNotEqual(self.env["aih"].ctrlModeName, "video")
+        self.control("Free cam")
+        self.assertEqual(self.studio._studio.look["vignette"], 1.0)
+        self.assertEqual(self.problems(), "")
+
+    def test_a_replay_without_a_player_waits(self):
+        self.open("Look")
+        self.replay.isClientReady = False
+        self.tick()
+        self.assertEqual(self.gui.roots, [])
+        self.press("LCONTROL")
+        self.assertEqual(self.gui.roots, [])
+        self.replay.isClientReady = True
+        self.press("LCONTROL")
+        self.assertIsNotNone(self.window)
+        self.assertEqual(self.problems(), "")
 
     # --- camera ---
 
@@ -378,7 +412,7 @@ class StudioTests(unittest.TestCase):
         self.studio.sleep()
         self.assertEqual(self.gui.roots, [])
         self.replay.isTimeWarpInProgress = False
-        self.env["video_cam"]._update()
+        self.env["replay_events"].onTimeWarpFinish.fire()
         self.assertIsNotNone(self.window)
         self.assertEqual(self.studio._studio.look["vignette"], 1.0)
         self.assertNotIn("vignette", [call[0] for call in self.calls])
@@ -393,8 +427,10 @@ class StudioTests(unittest.TestCase):
         self.assertFalse(self.env["state"]["hud_visible"])
         self.assertIn(("Saturation", 0.0), self.calls)
         self.calls.clear()
-        self.env["aih"].ctrlModeName = "arcade"
+        self.mod._toggle_free_camera()  # leaving the free camera keeps the look
         self.tick()
+        self.assertEqual(self.calls, [])
+        self.mod._cleanup_job_state()  # the replay ended
         self.assertTrue(self.env["state"]["hud_visible"])
         self.assertEqual(self.replay.speed_idxs[-1], 2)
         for expected in (("setDOFenabled", False), ("vignette", (1.0, 2.0, 3.0, 0.25)), ("Saturation", 0.8),
