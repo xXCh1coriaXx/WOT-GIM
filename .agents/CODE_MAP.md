@@ -50,7 +50,7 @@ patch_water_effects.py: PackedNode:36,parse_packed_xml:128,encode_packed_xml:147
 patch_xml_optimizations.py: has_4k_texture_mods:167,inspect_engine_config:245,patch_engine_config:327,restore_engine_config:362,+7
 profile_transaction.py: profile_lock:18,read_file:34,ProfileTransaction:45
 resource_probe.py: compile_resource_probe:43
-shadow_kernel.py: FilterRegisters:40,StockLayout:61,dxbc_checksum:611,patch_dxbc:677,+1
+shadow_kernel.py: FilterRegisters:34,StockLayout:55,dxbc_checksum:554,patch_dxbc:620,+1
 shadow_patcher_gui.py: split_lambdas:138,ProxySettings:199,BinaryInspection:225,is_wot_running:246,+19
 ss_shadows_kernel.py: compile_stage:152,patch_ss_dxbc:200,probe_ss_stage:205
 terrain_kernel.py: patch_terrain_dxbc:27

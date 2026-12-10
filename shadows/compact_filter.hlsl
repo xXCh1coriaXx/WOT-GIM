@@ -9,9 +9,7 @@ SamplerComparisonState ShadowComparison : register(s1);
 
 float CompareTap(float3 receiver, float2 uv, float4 tileBounds)
 {
-    // The stock bounds leave 12 texels of the 2048x3072 atlas unused on each side; use all but half of one.
-    float2 margin = 11.5 / float2(2048.0, 3072.0);
-    float2 boundedUV = clamp(uv, tileBounds.xy - margin, tileBounds.zw + margin);
+    float2 boundedUV = clamp(uv, tileBounds.xy, tileBounds.zw);
     return ShadowAtlas.SampleCmpLevelZero(ShadowComparison, boundedUV, receiver.z);
 }
 
@@ -42,43 +40,28 @@ float ReceiverSlope(float3 receiver, float2 texel)
     return min(3.0 * (abs(g.x) + abs(g.y)), 8.5e-6);
 }
 
-// Stages 1-16: contrast applied to the filtered edge. It is strongest where a texel covers many
-// pixels and never makes the edge (3 texels wide) narrower than 1.5 pixels.
-float EdgeSharpness(float2 uv, float2 texel)
-{
-    float2 p = uv / texel, dx = ddx(p), dy = ddy(p);
-    float pixelsPerTexel = rsqrt(abs(dx.x * dy.y - dx.y * dy.x));
-    return clamp(3.0 * pixelsPerTexel / 1.5, 1.0, 2.0);
-}
-
-// Box convolved with bilinear weights (Castano-style tent): 4x4 taps in stages 1-16,
-// 6x6 in tree stages 17-18. Taps land on texel centres, so point and linear comparison samplers
-// give the same result. Stages 1-16 call it with receiver.z -= ReceiverSlope(receiver, texel).
-#define TAPS 4
-float TentShadow(float3 receiver, float4 tileBounds)
+// Stages 1-18: 5-texel box convolved with bilinear weights (Castano-style tent).
+// Taps land on texel centres, so point and linear comparison samplers give the same result.
+// Stages 1-16 call it with receiver.z -= ReceiverSlope(receiver, texel).
+float TentShadow36(float3 receiver, float4 tileBounds)
 {
     uint width, height;
     ShadowAtlas.GetDimensions(width, height);
     float2 texel = 1.0 / float2(width, height);
     float2 t = receiver.xy / texel - 0.5;
     float2 f = t - floor(t);
-    float2 firstTap = (floor(t) + 1.5 - TAPS / 2) * texel;
+    float2 firstTap = (floor(t) - 1.5) * texel;
+    float wx[6] = { 1.0 - f.x, 1.0, 1.0, 1.0, 1.0, f.x };
+    float wy[6] = { 1.0 - f.y, 1.0, 1.0, 1.0, 1.0, f.y };
     float visibility = 0.0;
     [unroll]
-    for (int y = 0; y < TAPS; ++y)
+    for (int y = 0; y < 6; ++y)
     {
         float row = 0.0;
         [unroll]
-        for (int x = 0; x < TAPS; ++x)
-        {
-            float wx = x == 0 ? 1.0 - f.x : x == TAPS - 1 ? f.x : 1.0;
-            row += wx * CompareTap(receiver, mad(texel, float2(x, y), firstTap), tileBounds);
-        }
-        visibility += (y == 0 ? 1.0 - f.y : y == TAPS - 1 ? f.y : 1.0) * row;
+        for (int x = 0; x < 6; ++x)
+            row += wx[x] * CompareTap(receiver, mad(texel, float2(x, y), firstTap), tileBounds);
+        visibility += wy[y] * row;
     }
-    visibility /= (TAPS - 1) * (TAPS - 1);
-    // Tree stages use CompareTapUnit and return min(visibility, 1.0) here.
-    return saturate((visibility - 0.5) * EdgeSharpness(receiver.xy, texel) + 0.5);
+    return min(visibility / 25.0, 1.0);   // tree stages 17-18 use CompareTapUnit
 }
-
-// Stages 1, 3, 5, 7, 9, 11, 13, 15 also blend the near cascade into the next one over 1 m (stock: 4 m).

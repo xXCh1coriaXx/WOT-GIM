@@ -59,7 +59,7 @@ python -B proxy\build_proxy.py        # d3d11.dll, then its tests (--install, --
 ```
 
 - The shader build refuses to run on shaders it doesn't recognise, and checks every result with Direct3D.
-- Tank shadows use a 4×4 filter with sharpened edges, and tree shadows a softer 6×6 one. Both stay smooth when you zoom in.
+- Shadow edges use a 6×6 filter, so they stay smooth when you zoom in.
 - The proxy build checks that all 51 functions of the real `d3d11.dll` are there, then tests every atlas size.
 - Undo snapshots are in `<game>\.shadow-port\2.4.2.1`.
 

@@ -109,19 +109,3 @@ Parts with cut-out transparency (probably #514 and #516–#518) are left out on 
 ## Finding 4: rocks turning black up close
 
 The rock shader multiplies colour by the blue channel of the map's normal texture, and our old map upscaler had set blue to 0. Black pixels went from 0% far away to 53% close up. Keeping the original blue fixed it, confirmed in game. Map textures were later removed from the mod. See [engine notes, section 6](../../textures/docs/ENGINE_NOTES.md#6-map-textures-no-longer-in-the-mod).
-
-## Finding 5: blurry shadows of a tank on itself
-
-Seen at 3× shadow resolution, while shadows on the ground looked crisp. Both use the same map and shader. Checked on the seven RenderDoc frames `wot_20261210_210923_frame*.rdc` against ray-traced shadows of the same models (six of them; `1927` was checked by eye).
-
-- **The 6×6 filter was too wide.** It covered about 24×45 mm, as thick as a handrail: 12–30 screen pixels on a turret up close, 2–5 on the ground.
-- **The stock shadow bounds leave 12 pixels (at 1×) unused on each side.** Armour near that border, which is close to the camera, read the wrong spot and got a solid false shadow (frame 7052).
-- **The sharp map blended into the next one over 4 m.** The next one is about ten times coarser, and in close-ups that covered the player's own tank.
-
-**Fix:** `shadow_kernel.py` uses 4×4 taps in stages 1–16, sharpens the edge by up to 2× where it's magnified, reads up to the border, and blends over 1 m. Trees are unchanged. Replaying the frames on an RX 9070 XT:
-
-- shadow error on tanks fell by 30–86%
-- the pass went from 0.21–0.37 ms to 0.12–0.18 ms
-- ground shadows kept their shape, with slightly cleaner edges
-
-A 4× map removes another 8–20% of the error. Drawing the shadow map from front faces instead of back faces was much worse, and a smaller bias didn't help. **It hasn't been confirmed in game yet.**
