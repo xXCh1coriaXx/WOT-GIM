@@ -18,6 +18,9 @@ RenderDoc draws the frame again from the recording, and sometimes a part comes o
 - **Don't draw conclusions from the areas it lists.** `screen_mismatch.png` marks them in red.
 - It sees only the finished screen. A wrong shadow map or a wrong part that ends up hidden doesn't show. If a result looks odd, look at `image` for the steps before it.
 - Compare `screen_real.png` with `screen_replay.png` yourself. Both have the size of the screen. In a marked area the colours are wrong, but the list of draws and the shapes usually hold.
+- Two causes keep coming back, in 17 frames so far:
+  - **Distant shadows** on far rocks, trees and mountains (3 frames). They come out too dark, or in the wrong place. Near shadows and tanks in the same frame are fine.
+  - **Texture detail** on tanks. The replay picks a slightly different mip level. It shows most on the coloured 4K MIP badges and hardly on normal textures. So don't judge mip levels from a replay.
 - Very small areas are often interface symbols. Look at the picture before you throw a frame away.
 
 ## The commands
