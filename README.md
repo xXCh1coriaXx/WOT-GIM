@@ -48,7 +48,7 @@ That's it. Get close to your tank to see the difference.
 
 **Replay Lab.** Open a replay from the **Replay Lab** tab. In the replay, press **F3** for the free camera, **Ctrl+F8** to save the scene and **Ctrl+F9** to take a screenshot. The tab lists all the controls.
 
-**Frame Inspector.** Save everything the game draws in one frame, for you or an AI agent to study. Pick a replay, click **Open for F10 Capture**, pause where you want and press **F10**.
+**Frame Inspector.** Save everything the game draws in one frame, for you or an AI agent to study. Pick a replay, click **Open for F10**, pause where you want and press **F10**. Agents that work in this project find the saved frames on their own. It uses RenderDoc, which you install once in **Settings & Git** > **Setup Assistant**.
 
 ### Graphics options
 

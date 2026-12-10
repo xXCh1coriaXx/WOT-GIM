@@ -1,4 +1,4 @@
-"""Read captures from the proxy's Trace=1 mode (win64\\shadow_trace\\cap_*).
+"""Read older frame captures (cap_* folders). New frames: frame_inspector/AGENT_GUIDE.md.
 
   python shadows/trace_analyze.py index <game_dir> [<game_dir> ...]   # shader hash -> effect table
   python shadows/trace_analyze.py summary <cap_dir>                  # passes, shaders, bias, dumps

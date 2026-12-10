@@ -1,5 +1,6 @@
 """Frame Inspector tab: F10 captures and the page. Never starts a real program."""
 import http.client
+import io
 import json
 import re
 import struct
@@ -16,6 +17,8 @@ for part in ("unified", "textures/scripts"):
     sys.path.insert(0, str(ROOT / part))
 
 import web_gui  # noqa: E402
+from PIL import Image  # noqa: E402
+from frame_inspector import engine  # noqa: E402
 from replay_lab.store import WOTREPLAY_MAGIC, WOTREPLAY_MAGIC_CURRENT  # noqa: E402
 from unified.web import capture_api, capture_session  # noqa: E402
 
@@ -57,62 +60,80 @@ class InspectorRouteTests(unittest.TestCase):
         (self.replays / name).write_bytes(struct.pack("<III", magic, 1, len(metadata)) + metadata)
         return self.replays / name
 
-    def add_capture(self, name):
-        folder = self.root / "win64/shadow_trace" / name
-        folder.mkdir(parents=True)
-        (folder / "pass_timings.csv").touch()
-        (folder / "rt_after_d00001_o0_10a615d950cdad46.wtrc").touch()
-        return folder
+    def add_frame(self, name, **about):
+        folder = self.root / "frame_captures"
+        folder.mkdir(exist_ok=True)
+        screen = io.BytesIO()
+        Image.new("RGB", (640, 360), (200, 40, 40)).save(screen, "JPEG")
+        head = struct.pack("<4s4xII16sHHI", b"RDOC", 0x102, 0, b"1.47", 640, 360, len(screen.getvalue()))
+        (folder / name).write_bytes(head + screen.getvalue() + b"frame data")
+        if about:
+            (folder / name).with_suffix(".json").write_text(json.dumps(about), encoding="utf-8")
+        return folder / name
 
-    def test_lists_replays_and_captures_and_opens_a_replay(self):
+    def test_lists_replays_and_frames_and_opens_a_replay(self):
         replay = self.add_replay("glacier.wotreplay", WOTREPLAY_MAGIC)
         self.add_replay("current.wotreplay")
         (self.replays / "temp.wotreplay").touch()
-        self.add_capture("cap_20261210_005808")
+        frame = self.add_frame("wot_1_frame2.rdc", replay="glacier.wotreplay", mods=False)
         code, tools = self.call("GET", TOOLS)
         self.assertEqual(code, 200)
         self.assertCountEqual([x["name"] for x in tools["replays"]], ["glacier.wotreplay", "current.wotreplay"])
-        self.assertTrue(tools["traces"][0]["selected"])
+        self.assertEqual([(x["path"], x["replay"], x["mods"]) for x in tools["captures"]],
+                         [(str(frame), "glacier.wotreplay", False)])
         with mock.patch.object(capture_api, "open_replay") as launch:
             self.assertEqual(self.act("launch", replay=replay.name)[0], 200)
             launch.assert_called_once_with(self.root, replay)
             self.assertEqual(self.act("launch", replay="../config.json")[0], 400)
         self.assertEqual(self.act("delete")[0], 400)
 
+    def test_show_in_folder_selects_the_frame(self):
+        frame = self.add_frame("wot_1_frame2.rdc")
+        with mock.patch.object(capture_api.subprocess, "Popen") as explorer:
+            self.assertEqual(self.act("show", name=frame.name)[0], 200)
+            explorer.assert_called_once_with(f'explorer /select,"{frame}"', creationflags=capture_api.DETACHED)
+            for bad in ("gone.rdc", "../config.json", 'a" & calc.rdc', None):
+                self.assertEqual(self.act("show", name=bad)[0], 400)
+            explorer.assert_called_once()
+
+    def test_picture_comes_from_the_frame_itself(self):
+        self.add_frame("wot_1_frame2.rdc")
+        config = {"game_dir": str(self.root), "paths": {"storage_root": str(self.root)}}
+        with Image.open(io.BytesIO(capture_api.picture(config, "wot_1_frame2.rdc"))) as image:
+            self.assertEqual(image.size, (320, 180))
+        self.assertEqual(self.call("GET", TOOLS + "/picture?name=..%2Fconfig.json")[0], 404)
+        self.assertEqual(self.call("GET", TOOLS + "/picture?name=gone.rdc")[0], 404)
+
     def test_capture_and_cleanup_of_a_cut_short_one_use_the_helper(self):
         replay = self.add_replay("glacier.wotreplay")
         with mock.patch.object(capture_api, "is_wot_running", return_value=False), \
+             mock.patch.object(capture_api.engine, "ready", return_value=False) as renderdoc, \
              mock.patch.object(capture_api.subprocess, "Popen") as launch:
             launch.return_value.poll.return_value = 0
-            self.assertEqual(self.act("launch_trace", replay=replay.name)[0], 200)
+            code, answer = self.act("launch_capture", replay=replay.name)
+            self.assertEqual(code, 400)
+            self.assertIn("Install RenderDoc", answer["error"])
+            renderdoc.return_value = True
+            self.assertEqual(self.act("launch_capture", replay=replay.name)[0], 200)
             self.assertEqual(launch.call_args.args[0][3:5], [str(self.root), str(replay)])
-            self.assertEqual(launch.call_args.args[0][-1], "--trace")
+            self.assertEqual(launch.call_args.args[0][-2:], ["--capture", str(self.root / "frame_captures")])
+            self.assertEqual(self.act("launch_capture", replay=replay.name, mods=False)[0], 200)
+            self.assertEqual(launch.call_args.args[0][-1], "--without-mods")
             (self.root / capture_api.PROFILE_STATE / capture_api.REPLAY_PENDING).touch()
             self.assertEqual(self.act("launch", replay=replay.name)[0], 200)
-            self.assertNotIn("--trace", launch.call_args.args[0])
+            self.assertNotIn("--capture", launch.call_args.args[0])
             launch.return_value.poll.return_value = None
             self.assertEqual(self.act("launch", replay=replay.name)[0], 400)
         status = self.root / capture_api.CAPTURE_STATUS
         status.write_text(json.dumps({"state": "ready", "message": "F10 is ready."}), encoding="utf-8")
         self.assertEqual(self.call("GET", TOOLS)[1]["capture"]["state"], "ready")
 
-    def test_comparing_captures(self):
-        a, b = self.add_capture("cap_20261210_005808"), self.add_capture("cap_20261210_005809")
-        result = SimpleNamespace(stdout="same\n", stderr="", returncode=0)
-        with mock.patch.object(capture_api.subprocess, "run", return_value=result) as compare:
-            self.assertEqual(self.act("compare_traces", a=a.name, b=b.name), (200, {"comparison": "same", "passed": True}))
-            self.assertTrue(Path(compare.call_args.args[0][2]).is_file())
-            self.assertEqual(compare.call_args.args[0][-2:], [str(a), str(b)])
-            self.assertEqual(self.act("compare_traces", a=a.name, b=a.name)[0], 400)
-            self.assertEqual(self.act("compare_traces", a="../config.json", b=b.name)[0], 400)
-
 
 class CaptureSessionTests(unittest.TestCase):
-    def test_trace_keys_change_inside_the_proxy_section_only(self):
-        ini = b"[ShadowProxy]\r\nEnabled=1\r\nLogLevel=2\r\nTrace=0\r\n[Other]\r\nTrace=0\r\n"
-        staged = capture_session._capture_ini(ini, "10a615d950cdad46")
-        self.assertIn(b"Enabled=1\r\nLogLevel=2\r\nTrace=1\r\nTraceCapturePS=10a615d950cdad46\r\n", staged)
-        self.assertTrue(staged.endswith(b"[Other]\r\nTrace=0\r\n"))
+    def test_settings_change_inside_the_proxy_section_only(self):
+        ini = b"[ShadowProxy]\r\nEnabled=1\r\nLogLevel=2\r\n[Other]\r\nEnabled=1\r\n"
+        self.assertEqual(capture_session._change_ini(ini, {b"enabled": b"Enabled=0"}),
+                         b"[ShadowProxy]\r\nLogLevel=2\r\nEnabled=0\r\n[Other]\r\nEnabled=1\r\n")
 
     def test_temporary_proxy_restores_on_success_and_failure(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -132,6 +153,93 @@ class CaptureSessionTests(unittest.TestCase):
                     self.assertEqual(str(err), "replay exited")
                 self.assertEqual(target.read_bytes(), b"original")
                 self.assertFalse(transaction.pending.exists())
+
+
+class RenderDocSessionTests(unittest.TestCase):
+    INI = b"[ShadowProxy]\r\nEnabled=1\r\nLogLevel=0\r\n"
+    BUILD = b"build with RenderDoc: loaded"
+
+    def run_session(self, steps, log=b"RenderDoc: loaded, F10 captures", installed=True, mods=True):
+        """Fake one replay. Each step is what the frame file holds at the next check; b"" means no file."""
+        with tempfile.TemporaryDirectory() as tmp:
+            client = Path(tmp).resolve()
+            (client / "win64").mkdir()
+            build = client / "build"
+            build.mkdir()
+            (build / "d3d11.dll").write_bytes(self.BUILD)
+            (build / "eu_shadow_proxy.ini").write_bytes(self.INI)
+            files = {capture_session.DLL: b"installed", capture_session.INI: self.INI} if installed else {}
+            for name, data in files.items():
+                (client / name).write_bytes(data)
+            folder, seen, messages = client / "frames", {}, []
+
+            def play(_client, _replay, env, *, mods):
+                seen.update(mods=mods, dll=(client / capture_session.DLL).read_bytes(),
+                            ini=(client / capture_session.INI).read_bytes())
+                (client / capture_session.LOG).write_bytes(log)
+                left = iter(steps)
+
+                def poll():
+                    data = next(left, None)
+                    if data:
+                        Path(env["WOTGIM_RENDERDOC_OUT"] + "_frame1.rdc").write_bytes(data)
+                    return 0 if data is None else None
+                return SimpleNamespace(poll=poll)
+
+            status = capture_session._status
+            with mock.patch.multiple(capture_session, PROXY_BUILD=build, open_replay=play,
+                                     ensure_wot_not_running=mock.DEFAULT, ensure_dll_is_ours=mock.DEFAULT), \
+                 mock.patch.object(capture_session.time, "sleep"), \
+                 mock.patch.object(capture_session, "_status", side_effect=lambda out, state, text, **extra: (
+                     messages.append(text), status(out, state, text, **extra))):
+                capture_session.run_capture(client, client / "a.wotreplay", client / "status.json", client / "MOD",
+                                            folder, mods=mods)
+            self.assertEqual({name: (client / name).read_bytes() for name in (capture_session.DLL, capture_session.INI)
+                              if (client / name).is_file()}, files)
+            about = [json.loads(path.read_text(encoding="utf-8")) for path in folder.glob("*_frame1.json")]
+            return json.loads((client / "status.json").read_text(encoding="utf-8")), messages, seen, about
+
+    def test_session_reports_the_result_and_restores_the_files(self):
+        done, _, seen, about = self.run_session([b"frame"])
+        self.assertEqual(done["state"], "finished")
+        self.assertTrue(done["path"].endswith("_frame1.rdc"))
+        self.assertEqual(seen, {"mods": True, "dll": self.BUILD, "ini": b"[ShadowProxy]\r\nEnabled=1\r\nLogLevel=1\r\n"})
+        self.assertEqual(about, [{"replay": "a.wotreplay", "mods": True, "proxy": {"Enabled": "1", "LogLevel": "1"}}])
+        self.assertIn("without a saved frame", self.run_session([b""])[0]["message"])
+        self.assertIn("did not load", self.run_session([b""], log=b"")[0]["message"])
+
+    def test_without_our_proxy_or_mods_the_game_stays_stock(self):
+        _, _, seen, about = self.run_session([b"frame"], installed=False, mods=False)
+        self.assertIn(b"Enabled=0", seen["ini"])
+        self.assertIs(seen["mods"], False)
+        self.assertIs(about[0]["mods"], False)
+
+    def test_frame_counts_as_saved_only_when_it_stops_growing(self):
+        messages = self.run_session([b"", b"a", b"ab", b"ab", b"ab"])[1]
+        self.assertEqual([m.split(".")[0] for m in messages[2:4]], ["Saving the frame", "Saved 1 frame"])
+        self.assertEqual(len(messages), 5)
+
+    def test_without_mods_starts_the_game_in_safe_mode(self):
+        with tempfile.TemporaryDirectory() as tmp, \
+             mock.patch.object(capture_session, "ensure_wot_not_running"), \
+             mock.patch.object(capture_session.subprocess, "Popen") as launch:
+            exe = Path(tmp) / "WorldOfTanks.exe"
+            exe.touch()
+            capture_session.open_replay(Path(tmp), Path("a.wotreplay"), mods=False)
+            self.assertEqual(launch.call_args.args[0], [str(exe), "-safe", "a.wotreplay"])
+
+
+class EngineTests(unittest.TestCase):
+    def test_first_start_questions_are_answered_but_a_choice_is_kept(self):
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(engine.os.environ, {"APPDATA": tmp}):
+            path = Path(tmp) / "qrenderdoc" / "UI.config"
+            engine.silence()
+            self.assertEqual(json.loads(path.read_text(encoding="utf-8")),
+                             {"Analytics_TotalOptOut": True, "CheckUpdate_AllowChecks": False})
+            path.write_text('{"Analytics_TotalOptOut": false, "Other": 1}', encoding="utf-8")
+            engine.silence()
+            self.assertEqual(json.loads(path.read_text(encoding="utf-8")),
+                             {"Analytics_TotalOptOut": False, "CheckUpdate_AllowChecks": False, "Other": 1})
 
 
 class InspectorPageTests(unittest.TestCase):

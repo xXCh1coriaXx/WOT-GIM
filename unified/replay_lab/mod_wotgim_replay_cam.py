@@ -77,6 +77,9 @@ _ROT_BASE_SPEED = 0.95
 _ROT_FINE_MULT = 0.25
 _VC_SENS_MIN = 0.2
 _VC_SENS_MAX = 120.0
+_MOUSE_LOOK = 0.5  # share of the game's own mouse speed, at the default zoom
+_ZOOM_EASE = 9.0  # per second; a scroll step is 95% done after a third of a second
+_clock = getattr(time, 'clock', None) or time.time  # time.time() steps by up to 16 ms on Windows
 
 _hooked = False
 _prev_mode = None
@@ -90,6 +93,7 @@ _ready_poll_cb = None
 _ready_wait_start_ts = 0.0
 _last_rot_ts = None
 _desired_video_fov = None
+_shown_video_fov = None  # on its way to _desired_video_fov
 _world_draw_suppressed = False
 _orig_on_client_version_differs = None
 _orig_on_battle_loading_finished = None
@@ -336,7 +340,7 @@ def _switch_to_video_mode(aih, cam_matrix=None, prev_mode=None):
 
 
 def _toggle_free_camera():
-    global _prev_mode, _desired_video_fov
+    global _prev_mode, _desired_video_fov, _shown_video_fov
     if not _is_replay_playing():
         return
     aih = _get_input_handler()
@@ -351,7 +355,7 @@ def _toggle_free_camera():
             _prev_mode = None
             LOG_WARNING('[WOT-GIM Replay] Could not enter video mode (current=%s)' % (getattr(aih, 'ctrlModeName', None),))
             return
-        _desired_video_fov = float(BigWorld.projection().fov)
+        _desired_video_fov = _shown_video_fov = float(BigWorld.projection().fov)
         try:
             ctrl = getattr(BattleReplay, 'g_replayCtrl', None)
             fn = getattr(ctrl, '_BattleReplay__showInfoMessage', None) if ctrl is not None else None
@@ -363,7 +367,7 @@ def _toggle_free_camera():
     else:
         target_mode = _prev_mode or arcade_mode
         _prev_mode = None
-        _desired_video_fov = None
+        _desired_video_fov = _shown_video_fov = None
         had_started = hasattr(aih, '_AvatarInputHandler__isArenaStarted')
         orig_started = getattr(aih, '_AvatarInputHandler__isArenaStarted', True)
         need_guard = (target_mode != arcade_mode) and had_started and not orig_started
@@ -381,7 +385,7 @@ def _toggle_free_camera():
 
 
 def _apply_camera_pose(camera_dict):
-    global _desired_video_fov
+    global _desired_video_fov, _shown_video_fov
     if not _is_replay_playing():
         return
     if not isinstance(camera_dict, dict):
@@ -412,7 +416,7 @@ def _apply_camera_pose(camera_dict):
 
     fov = camera_dict.get('fov')
     if fov is not None:
-        _desired_video_fov = float(fov)
+        _desired_video_fov = _shown_video_fov = float(fov)
         BigWorld.projection().fov = _desired_video_fov
 
 
@@ -748,7 +752,6 @@ def _reset_video_fov():
     if aih is None or getattr(aih, 'ctrlModeName', None) != video_mode:
         return
     _desired_video_fov = _FOV_DEFAULT
-    BigWorld.projection().fov = _FOV_DEFAULT
     _notify('WOT G.I.M: FOV reset (60 deg)')
 
 
@@ -782,7 +785,6 @@ def _handle_video_scroll(dz, cam=None):
         cur_fov = float(_desired_video_fov if _desired_video_fov is not None else BigWorld.projection().fov)
         new_fov = max(_FOV_MIN, min(_FOV_MAX, cur_fov * (base ** steps)))
         _desired_video_fov = new_fov
-        BigWorld.projection().fov = new_fov
         if cam is None:
             cam = _get_video_camera(aih)
         if cam is not None:
@@ -798,6 +800,22 @@ def _handle_video_scroll(dz, cam=None):
         if sensor is not None and hasattr(sensor, 'sensitivity'):
             sensor.sensitivity = max(_VC_SENS_MIN, min(_VC_SENS_MAX, float(sensor.sensitivity) * (1.15 ** steps)))
     return True
+
+
+def _zoom_scale():
+    """How much smaller the view is than at the default zoom: 1.0 or less."""
+    fov = float(BigWorld.projection().fov)
+    return min(1.0, math.tan(fov * 0.5) / math.tan(_FOV_DEFAULT * 0.5))
+
+
+def _ease_video_fov(dt):
+    """Move the zoom part of the way to where the player scrolled."""
+    global _shown_video_fov
+    if _shown_video_fov is None:
+        _shown_video_fov = float(BigWorld.projection().fov)
+    left = math.log(_shown_video_fov / _desired_video_fov) * math.exp(-_ZOOM_EASE * dt)
+    _shown_video_fov = _desired_video_fov * math.exp(left) if abs(left) > 1e-4 else _desired_video_fov
+    BigWorld.projection().fov = _shown_video_fov
 
 
 def _wrapped_br_handle_mouse_event(self, dx, dy, dz):
@@ -821,18 +839,19 @@ def _wrapped_vc_handle_mouse_event(self, dx, dy, dz):
     if dz:
         _handle_video_scroll(dz, cam=self)
     if _orig_vc_handle_mouse_event is not None:
-        return _orig_vc_handle_mouse_event(self, dx, dy, 0)
+        look = _MOUSE_LOOK * _zoom_scale()  # so the picture moves equally far on screen at every zoom
+        return _orig_vc_handle_mouse_event(self, dx * look, dy * look, 0)
     return None
 
 
 def _wrapped_vc_update(self):
-    global _last_rot_ts, _desired_video_fov
+    global _last_rot_ts, _desired_video_fov, _shown_video_fov
     if not _is_replay_playing():
         if _orig_vc_update is not None:
             return _orig_vc_update(self)
         return None
 
-    now = time.time()
+    now = _clock()
     if _last_rot_ts is None:
         dt = 0.0
     else:
@@ -887,13 +906,13 @@ def _wrapped_vc_update(self):
 
     res = _orig_vc_update(self) if _orig_vc_update is not None else None
     if builtin_fov_key:
-        _desired_video_fov = float(BigWorld.projection().fov)
+        _desired_video_fov = _shown_video_fov = float(BigWorld.projection().fov)
     elif _desired_video_fov is not None:
-        BigWorld.projection().fov = _desired_video_fov
+        _ease_video_fov(dt)
     if alt_rot_keys and saved_pos is not None:
         self._position = saved_pos
 
-    rate = _ROT_BASE_SPEED * (_ROT_FINE_MULT if shift_down else 1.0)
+    rate = _ROT_BASE_SPEED * (_ROT_FINE_MULT if shift_down else 1.0) * _zoom_scale()
     d_yaw = ((1.0 if yaw_right else 0.0) - (1.0 if yaw_left else 0.0)) * rate * dt
     d_pitch = ((1.0 if pitch_down else 0.0) - (1.0 if pitch_up else 0.0)) * rate * dt
     d_roll = ((1.0 if roll_cw else 0.0) - (1.0 if roll_ccw else 0.0)) * rate * dt
@@ -1263,7 +1282,7 @@ def _maybe_pickup_active_job():
 def _cleanup_job_state(*_args, **_kwargs):
     global _prev_mode, _active_scene_id, _time_warp_state, _session_replay_path
     global _pending_job, _job_phase, _ready_poll_cb, _ready_wait_start_ts, _last_rot_ts
-    global _desired_video_fov
+    global _desired_video_fov, _shown_video_fov
     _cancel_all_cbs()
     _set_world_draw_suppressed(False)
     _time_warp_state = None
@@ -1275,7 +1294,7 @@ def _cleanup_job_state(*_args, **_kwargs):
     _ready_poll_cb = None
     _ready_wait_start_ts = 0.0
     _last_rot_ts = None
-    _desired_video_fov = None
+    _desired_video_fov = _shown_video_fov = None
 
 
 def _on_replay_terminated(*_args, **_kwargs):

@@ -1,7 +1,7 @@
 """Setup Assistant: detect what this PC needs for upscaling and install only that.
 
 assess() inspects the PC and the config and returns a checklist; run_action() performs one
-install step ("tools", "openvino" or "models") as a GUI job. Downloads are pinned by URL and
+install step ("tools", "openvino", "models" or "renderdoc") as a GUI job. Downloads are pinned by URL and
 SHA-256 (tools) or by pip --require-hashes (OpenVINO); models come from setup_models.py.
 """
 
@@ -25,7 +25,7 @@ from typing import Any, Callable, Dict, List, Optional
 
 _UNIFIED_DIR = os.path.dirname(os.path.abspath(__file__))
 _REPO_ROOT = os.path.dirname(_UNIFIED_DIR)
-for _p in (os.path.join(_REPO_ROOT, "textures", "scripts"), os.path.join(_REPO_ROOT, "shadows")):
+for _p in (_REPO_ROOT, os.path.join(_REPO_ROOT, "textures", "scripts"), os.path.join(_REPO_ROOT, "shadows")):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
@@ -33,6 +33,7 @@ import app_paths  # noqa: E402
 import hw_compute
 from build_mod import BuildCancelled  # noqa: E402
 from build_mod import DEFAULT_REALESRGAN, DEFAULT_TEXCONV  # noqa: E402
+from frame_inspector import engine as frame_engine  # noqa: E402
 from ov_upscaler import OV_MODELS_DIR  # noqa: E402
 from wot_discovery import detect_client_paths, vram_streaming_profile  # noqa: E402
 
@@ -51,7 +52,7 @@ OPENVINO_REQUIREMENTS = os.path.join(app_paths.APP_ROOT, "requirements-openvino.
 VCREDIST_URL = "https://aka.ms/vs/17/release/vc_redist.x64.exe"
 WEBVIEW2_URL = "https://go.microsoft.com/fwlink/p/?LinkId=2124703"
 MIN_FREE_BYTES = 20 * (1 << 30)
-ACTIONS = ("tools", "openvino", "models")
+ACTIONS = ("tools", "openvino", "models", "renderdoc")
 
 _ACTION_LOCK = threading.Lock()
 
@@ -221,6 +222,13 @@ def assess(cfg: Dict[str, Any]) -> Dict[str, Any]:
         detail = f"Ready: {setup_models.SPAN_MODEL_NAME} (albedo), {setup_models.BLENDED_NORMAL_MODEL} (normals)."
         items.append(_item("models", "Upscale models", "ok", detail))
 
+    if frame_engine.ready():
+        items.append(_item("renderdoc", "Frame Inspector (RenderDoc)", "ok", "Ready to save and study frames."))
+    else:
+        items.append(_item("renderdoc", "Frame Inspector (RenderDoc)", "optional",
+                           "Only needed to save frames with F10. A free tool from renderdoc.org, 97 MB "
+                           "(204 MB installed).", action="renderdoc", action_label="Download RenderDoc"))
+
     webview = webview2_version()
     if webview:
         items.append(_item("webview2", "Desktop window (WebView2)", "ok", f"Microsoft Edge WebView2 {webview}"))
@@ -352,6 +360,27 @@ def _install_tools(emit: Callable[[str], None], cancel_event: Optional[threading
     return "Upscaler tools installed"
 
 
+def _install_renderdoc(emit: Callable[[str], None], cancel_event: Optional[threading.Event]) -> str:
+    target = str(frame_engine.TOOL_DIR)
+    os.makedirs(os.path.dirname(target), exist_ok=True)
+    emit("Downloading RenderDoc")
+    # Unpacked next to the target, then renamed: a half-finished copy never looks installed.
+    with tempfile.TemporaryDirectory(prefix=".renderdoc-", dir=os.path.dirname(target)) as tmp:
+        archive = os.path.join(tmp, "RenderDoc.zip")
+        _download(frame_engine.URL, frame_engine.SHA256, archive, emit, cancel_event)
+        unpacked = os.path.join(tmp, "unpacked")
+        with zipfile.ZipFile(archive) as zf:
+            zf.extractall(unpacked)
+        top = os.listdir(unpacked)
+        source = os.path.join(unpacked, top[0]) if len(top) == 1 else unpacked
+        if not os.path.isfile(os.path.join(source, frame_engine.APP.name)):
+            raise RuntimeError(f"{frame_engine.APP.name} is missing from the RenderDoc archive")
+        if os.path.isdir(target):
+            os.rename(target, os.path.join(tmp, "old"))
+        os.rename(source, target)
+    return "RenderDoc installed"
+
+
 def _install_openvino(emit: Callable[[str], None], cancel_event: Optional[threading.Event]) -> str:
     if not os.path.isfile(OPENVINO_REQUIREMENTS):
         raise RuntimeError("requirements-openvino.txt is missing")
@@ -434,6 +463,8 @@ def run_action(action: str, cfg: Dict[str, Any], progress_cb: Optional[ProgressC
             message = _install_tools(emit, cancel_event)
         elif action == "openvino":
             message = _install_openvino(emit, cancel_event)
+        elif action == "renderdoc":
+            message = _install_renderdoc(emit, cancel_event)
         else:
             message = _install_models(cfg, emit, cancel_event)
     finally:

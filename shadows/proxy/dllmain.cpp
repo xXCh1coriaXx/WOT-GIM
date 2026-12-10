@@ -42,6 +42,8 @@ static void EnsureRealD3D11Loaded() {
     InitOnceExecuteOnce(&g_realDllOnce, LoadRealD3D11Callback, nullptr, nullptr);
 }
 
+#include "renderdoc_loader.h"
+
 } // namespace
 
 extern "C" void* resolve_d3d11_export(unsigned int idx) {
@@ -70,19 +72,30 @@ extern "C" HRESULT WINAPI proxy_D3D11CreateDevice(
     ID3D11DeviceContext** ppImmediateContext) {
     InitProxyConfigAndLog(g_selfModule);
     EnsureRealD3D11Loaded();
+    MaybeLoadRenderDoc(ppDevice != nullptr, __builtin_return_address(0));
     if (!g_realCreateDevice) {
         return E_FAIL;
     }
+    if (g_createDepth && g_sysCreateDevice) {
+        return g_sysCreateDevice(
+            pAdapter, DriverType, Software, Flags,
+            pFeatureLevels, FeatureLevels, SDKVersion,
+            ppDevice, pFeatureLevel, ppImmediateContext);
+    }
 
+    ++g_createDepth;
     HRESULT hr = g_realCreateDevice(
         pAdapter, DriverType, Software, Flags,
         pFeatureLevels, FeatureLevels, SDKVersion,
         ppDevice, pFeatureLevel, ppImmediateContext);
+    --g_createDepth;
 
     if (SUCCEEDED(hr) && ppDevice && *ppDevice) {
         void* retAddr = __builtin_return_address(0);
         if (ShouldWrapCaller(g_selfModule, retAddr)) {
+            ID3D11Device* below = *ppDevice;
             WrapD3D11Device(ppDevice, ppImmediateContext);
+            HookSwapChain(below, *ppDevice);
             const ProxyConfig& cfg = GetProxyConfig();
             ProxyLog(1, "Wrapped D3D11CreateDevice (atlasScale=%u, treeAtlasScale=%u, driverType=%u)",
                      cfg.atlasScale, cfg.treeAtlasScale, static_cast<unsigned>(DriverType));
@@ -107,19 +120,30 @@ extern "C" HRESULT WINAPI proxy_D3D11CreateDeviceAndSwapChain(
     ID3D11DeviceContext** ppImmediateContext) {
     InitProxyConfigAndLog(g_selfModule);
     EnsureRealD3D11Loaded();
+    MaybeLoadRenderDoc(ppDevice != nullptr, __builtin_return_address(0));
     if (!g_realCreateDeviceAndSwapChain) {
         return E_FAIL;
     }
+    if (g_createDepth && g_sysCreateDeviceAndSwapChain) {
+        return g_sysCreateDeviceAndSwapChain(
+            pAdapter, DriverType, Software, Flags,
+            pFeatureLevels, FeatureLevels, SDKVersion,
+            pSwapChainDesc, ppSwapChain, ppDevice, pFeatureLevel, ppImmediateContext);
+    }
 
+    ++g_createDepth;
     HRESULT hr = g_realCreateDeviceAndSwapChain(
         pAdapter, DriverType, Software, Flags,
         pFeatureLevels, FeatureLevels, SDKVersion,
         pSwapChainDesc, ppSwapChain, ppDevice, pFeatureLevel, ppImmediateContext);
+    --g_createDepth;
 
     if (SUCCEEDED(hr) && ppDevice && *ppDevice) {
         void* retAddr = __builtin_return_address(0);
         if (ShouldWrapCaller(g_selfModule, retAddr)) {
+            ID3D11Device* below = *ppDevice;
             WrapD3D11Device(ppDevice, ppImmediateContext);
+            HookSwapChain(below, *ppDevice);
             const ProxyConfig& cfg = GetProxyConfig();
             ProxyLog(1, "Wrapped D3D11CreateDeviceAndSwapChain (atlasScale=%u, treeAtlasScale=%u, driverType=%u)",
                      cfg.atlasScale, cfg.treeAtlasScale, static_cast<unsigned>(DriverType));

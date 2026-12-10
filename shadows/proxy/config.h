@@ -20,8 +20,6 @@ struct ProxyConfig {
     float treeShadowDistance;
     bool wrapAllCallers;
     int logLevel;
-    bool trace;           // diagnostics: F10 frame capture (see trace.h)
-    uint32_t traceDraws;  // draws per capture
     // Shadow casters whose vertex shader (FNV-1a 64 of its bytecode) is listed
     // here are rasterized with front faces culled (back-face casters).
     uint32_t frontCullVsCount;
@@ -36,6 +34,7 @@ extern "C" void* g_fwd_ptrs[FWD_EXPORT_COUNT];
 void InitProxyConfigAndLog(HMODULE selfModule);
 const ProxyConfig& GetProxyConfig();
 bool IsSupportedWotBuild();
+bool IsGameCaller(void* returnAddress);  // the game itself, on a supported build
 bool ShouldWrapCaller(HMODULE selfModule, void* returnAddress);
 void ProxyLog(int level, const char* fmt, ...);
 void ShutdownProxyLog();

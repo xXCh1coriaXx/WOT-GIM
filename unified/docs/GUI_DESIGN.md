@@ -17,7 +17,7 @@ Read this before changing anything in `unified/gui_static/`. It keeps the six ta
 | **Vehicles** | `vehicles` | **My Vehicles** (textures, camouflages and attachments per tank) and **+ Add from Client**. |
 | **Shadows, Visuals & Proxy** | `shadows` | Graphics options. |
 | **Replay Lab** | `replays` | Free camera, saved scenes, screenshots and comparisons. |
-| **Frame Inspector** | `inspector` | Takes, lists and compares F10 frame captures. Its buttons act at once and change no settings. |
+| **Frame Inspector** | `inspector` | Opens a replay for F10 and lists the saved frames. Its buttons act at once and change no settings. |
 | **Settings & Git** | `settings` | Setup Assistant, game folder, defaults, hardware, storage, window options and Git info. |
 
 ## Saving
@@ -37,8 +37,9 @@ Read this before changing anything in `unified/gui_static/`. It keeps the six ta
 
 These actions run at once and never create configuration drafts.
 
-- **Open for F10 Capture** opens the chosen replay with the `dynamic_shadows #18` capture settings, which are put back when the game closes. **Open Replay** opens it normally.
-- **Compare** takes two captures of the same replay and pass. Show its result as plain text, so messages and paths stay safe.
+- **Open for F10** opens the chosen replay with RenderDoc loaded. Every file is put back when the game closes. With **Start the game without mods** ticked, it uses the game's Safe Mode. **Open normally** just opens the replay.
+- Each saved frame shows its picture and **Show in folder**. Agents find the frames themselves, so there's nothing to copy.
+- Agents study frames with `frame_inspector/frame.py`, not through the app.
 
 Use `apiFetch("/api/inspector", ...)`. Load its state when the tab opens, and poll only while a capture replay is active.
 

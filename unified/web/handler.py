@@ -5,7 +5,6 @@ import json
 import os
 import queue
 import secrets
-import subprocess
 import sys
 import threading
 import time
@@ -117,7 +116,7 @@ from unified.web.http_utils import (
     _negotiate_encoding,
 )
 from unified.web.jobs import JobManager
-from unified.web.capture_api import capture_tools_for
+from unified.web.capture_api import capture_tools_for, picture as capture_picture
 from unified.web.shadows_api import _dispatch_apply_sync, _make_build_runtime, start_apply_sync_job, start_verify_job
 from unified.web.textures_api import (
     _archive_dds_dims,
@@ -697,6 +696,14 @@ def make_handler(config_path: str, job_mgr: JobManager):
                     self._send_json(500, {"error": f"Failed to render preview: {err}"})
                 return
 
+            if path == "/api/inspector/picture":
+                try:
+                    data = capture_picture(_load_canonical_config(config_path), qs.get("name", [""])[0])
+                    self._send_bytes(200, "image/png", data, cache_control="private, max-age=300")
+                except (OSError, ValueError) as err:
+                    self._send_json(404, {"error": str(err)})
+                return
+
             if path == "/api/inspector":
                 try:
                     self._send_json(200, capture_tools_for(self.server).status(_load_canonical_config(config_path)))
@@ -941,8 +948,6 @@ def make_handler(config_path: str, job_mgr: JobManager):
                 try:
                     cfg = _load_canonical_config(config_path)
                     self._send_json(200, capture_tools_for(self.server).action(cfg, payload))
-                except subprocess.TimeoutExpired:
-                    self._send_json(408, {"error": "The capture comparison took too long"})
                 except (OSError, ValueError, RuntimeError) as err:
                     self._send_json(400, {"error": str(err)})
                 return
@@ -963,7 +968,7 @@ def make_handler(config_path: str, job_mgr: JobManager):
                     return
                 cfg = ensure_unified_config(config_path)
                 labels = {"tools": "Download upscaler tools", "openvino": "Install OpenVINO",
-                          "models": "Download upscale models"}
+                          "models": "Download upscale models", "renderdoc": "Download RenderDoc"}
 
                 def _run(progress_cb, cancel_event):
                     return setup_assistant.run_action(action, cfg, progress_cb, cancel_event)
