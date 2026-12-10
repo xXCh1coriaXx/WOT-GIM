@@ -6,6 +6,7 @@ import math
 import os
 import re
 import shutil
+import sys
 import time
 
 import BigWorld
@@ -60,6 +61,13 @@ except ImportError:
     PrebattleHighlightsController = None
 
 
+try:
+    from gui.mods import wotgim_studio as studio
+except Exception as _error:  # the free camera must work without it
+    LOG_WARNING('[WOT-GIM Replay] Camera studio is not available: %s' % (_error,))
+    studio = None
+
+
 _JOB_MAX_AGE_SEC = 600.0
 _READY_POLL_SEC = 0.05
 _READY_TIMEOUT_SEC = 45.0
@@ -99,6 +107,7 @@ _orig_on_client_version_differs = None
 _orig_on_battle_loading_finished = None
 _orig_on_client_ready = None
 _orig_br_handle_mouse_event = None
+_orig_br_handle_key_event = None
 _orig_vc_handle_mouse_event = None
 _orig_vc_update = None
 _orig_get_logos = None
@@ -337,6 +346,11 @@ def _switch_to_video_mode(aih, cam_matrix=None, prev_mode=None):
         if had_started and not orig_started:
             aih._AvatarInputHandler__isArenaStarted = orig_started
     return bool(getattr(aih, 'ctrlModeName', None) == video_mode)
+
+
+def _in_video_mode():
+    aih = _get_input_handler()
+    return aih is not None and getattr(aih, 'ctrlModeName', None) == getattr(CTRL_MODE_NAME, 'VIDEO', 'video')
 
 
 def _toggle_free_camera():
@@ -813,7 +827,7 @@ def _ease_video_fov(dt):
     global _shown_video_fov
     if _shown_video_fov is None:
         _shown_video_fov = float(BigWorld.projection().fov)
-    left = math.log(_shown_video_fov / _desired_video_fov) * math.exp(-_ZOOM_EASE * dt)
+    left = math.log(_shown_video_fov / _desired_video_fov) * math.exp(-dt / (1.0 / _ZOOM_EASE + (0.0 if studio is None else studio.zoom_delay())))
     _shown_video_fov = _desired_video_fov * math.exp(left) if abs(left) > 1e-4 else _desired_video_fov
     BigWorld.projection().fov = _shown_video_fov
 
@@ -831,6 +845,12 @@ def _wrapped_br_handle_mouse_event(self, dx, dy, dz):
     return False
 
 
+def _wrapped_br_handle_key_event(self, is_down, key, mods, is_repeat, event=None):
+    if studio is not None and _is_replay_playing() and studio.on_key(is_down, key, is_repeat):
+        return True
+    return _orig_br_handle_key_event(self, is_down, key, mods, is_repeat, event)
+
+
 def _wrapped_vc_handle_mouse_event(self, dx, dy, dz):
     if not _is_replay_playing():
         if _orig_vc_handle_mouse_event is not None:
@@ -839,7 +859,8 @@ def _wrapped_vc_handle_mouse_event(self, dx, dy, dz):
     if dz:
         _handle_video_scroll(dz, cam=self)
     if _orig_vc_handle_mouse_event is not None:
-        look = _MOUSE_LOOK * _zoom_scale()  # so the picture moves equally far on screen at every zoom
+        speed = _MOUSE_LOOK if studio is None else studio.settings['mouse']
+        look = speed * _zoom_scale()  # so the picture moves equally far on screen at every zoom
         return _orig_vc_handle_mouse_event(self, dx * look, dy * look, 0)
     return None
 
@@ -864,6 +885,11 @@ def _wrapped_vc_update(self):
         if _orig_vc_update is not None:
             return _orig_vc_update(self)
         return None
+
+    if studio is not None:
+        studio.wake()
+    before = [None if v is None else Math.Vector3(v.x, v.y, v.z)  # copies: the game moves these in place
+              for v in (getattr(self, '_position', None), getattr(self, '_ypr', None))]
 
     zoom_sensor = getattr(self, '_zoomSensor', None)
     zoom_vel = float(getattr(zoom_sensor, 'currentVelocity', 0.0) or 0.0) if zoom_sensor is not None else 0.0
@@ -923,6 +949,8 @@ def _wrapped_vc_update(self):
         new_pitch = max(-_PITCH_LIMIT, min(_PITCH_LIMIT, float(cur.y) + d_pitch))
         new_roll = _wrap_angle_pi(float(cur.z) + d_roll)
         _apply_vc_ypr_and_view(self, Math.Vector3(new_yaw, new_pitch, new_roll))
+    if studio is not None:
+        studio.steady(self, before, dt)
     return res
 
 
@@ -1164,6 +1192,8 @@ def _poll_time_warp():
 
 
 def _on_time_warp_finish(*_args, **_kwargs):
+    if studio is not None and _is_replay_playing():
+        studio.wake_again()
     if not _is_replay_playing() or _time_warp_state is None or _time_warp_state.get('settled'):
         return
     _time_warp_state['warp_event_seen'] = True
@@ -1283,6 +1313,8 @@ def _cleanup_job_state(*_args, **_kwargs):
     global _prev_mode, _active_scene_id, _time_warp_state, _session_replay_path
     global _pending_job, _job_phase, _ready_poll_cb, _ready_wait_start_ts, _last_rot_ts
     global _desired_video_fov, _shown_video_fov
+    if studio is not None:
+        studio.sleep()
     _cancel_all_cbs()
     _set_world_draw_suppressed(False)
     _time_warp_state = None
@@ -1367,7 +1399,7 @@ def _wrapped_on_client_ready(self, *args, **kwargs):
 
 def init():
     global _hooked, _orig_on_client_version_differs, _orig_on_battle_loading_finished, _orig_on_client_ready
-    global _orig_br_handle_mouse_event, _orig_vc_handle_mouse_event, _orig_vc_update
+    global _orig_br_handle_mouse_event, _orig_br_handle_key_event, _orig_vc_handle_mouse_event, _orig_vc_update
     global _orig_get_logos, _orig_pbh_start
     if _hooked:
         return
@@ -1385,6 +1417,10 @@ def init():
         if hasattr(br_cls, 'handleMouseEvent'):
             _orig_br_handle_mouse_event = br_cls.handleMouseEvent
             br_cls.handleMouseEvent = _wrapped_br_handle_mouse_event
+        if studio is not None and hasattr(br_cls, 'handleKeyEvent'):
+            studio.init(sys.modules[__name__])
+            _orig_br_handle_key_event = br_cls.handleKeyEvent
+            br_cls.handleKeyEvent = _wrapped_br_handle_key_event
         if VideoCamera is not None:
             if hasattr(VideoCamera, 'handleMouseEvent'):
                 _orig_vc_handle_mouse_event = VideoCamera.handleMouseEvent
@@ -1408,7 +1444,7 @@ def init():
 
 def fini():
     global _hooked, _orig_on_client_version_differs, _orig_on_battle_loading_finished, _orig_on_client_ready
-    global _orig_br_handle_mouse_event, _orig_vc_handle_mouse_event, _orig_vc_update
+    global _orig_br_handle_mouse_event, _orig_br_handle_key_event, _orig_vc_handle_mouse_event, _orig_vc_update
     global _orig_get_logos, _orig_pbh_start
     _cleanup_job_state()
     if _hooked:
@@ -1430,6 +1466,8 @@ def fini():
                 delattr(br_cls, 'onClientReady')
             if _orig_br_handle_mouse_event is not None:
                 br_cls.handleMouseEvent = _orig_br_handle_mouse_event
+            if _orig_br_handle_key_event is not None:
+                br_cls.handleKeyEvent = _orig_br_handle_key_event
         except Exception:
             pass
         try:
@@ -1459,6 +1497,7 @@ def fini():
         _orig_on_battle_loading_finished = None
         _orig_on_client_ready = None
         _orig_br_handle_mouse_event = None
+        _orig_br_handle_key_event = None
         _orig_vc_handle_mouse_event = None
         _orig_vc_update = None
         _orig_get_logos = None

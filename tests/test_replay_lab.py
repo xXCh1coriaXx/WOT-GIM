@@ -902,6 +902,9 @@ class TestReplayCamModAndPackaging(unittest.TestCase):
                 info = zf.getinfo(unified_core.REPLAY_CAM_MOD_ENTRY)
                 self.assertEqual(info.compress_type, zipfile.ZIP_STORED)
                 self.assertEqual(zf.read(unified_core.REPLAY_CAM_MOD_ENTRY)[:4], PY27_MAGIC)
+                for name in unified_core.STUDIO_SCRIPTS:
+                    self.assertEqual(zf.read(f"{unified_core.STUDIO_PACKAGE}/{name}c")[:4], PY27_MAGIC)
+                self.assertEqual(zf.read("res/gui/wotgim_studio/back.dds")[:4], b"DDS ")
 
             st_before = verify_unified.get_unified_status(str(root), str(out_dir), cfg, prefs_path=str(root / "prefs.xml"))
             self.assertFalse(st_before["core"]["replay_cam_installed"])
@@ -917,6 +920,7 @@ class TestReplayCamModAndPackaging(unittest.TestCase):
             core_off = unified_core.build_unified_core_wotmod(str(root), cfg_off, out_dir=str(out_dir))
             with zipfile.ZipFile(core_off["path"]) as zf:
                 self.assertNotIn(unified_core.REPLAY_CAM_MOD_ENTRY, zf.namelist())
+                self.assertFalse([name for name in zf.namelist() if "wotgim_studio" in name])
 
     def test_prebattle_f3_bypasses_arena_started_and_passes_view_matrix(self):
         env = _install_fake_wot_modules()
