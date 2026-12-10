@@ -646,7 +646,7 @@
           <div class="card-top">
             <div>
               <h2 class="card-title" id="inspTitle">Frame Inspector</h2>
-              <p class="muted">Press F10 in a replay to save everything the game draws in one frame, for you or an AI agent to study.</p>
+              <p class="muted">Press F10 in a replay to save everything the game draws in one frame. An AI agent can then study it, or test shader changes on it without the game.</p>
             </div>
             <button type="button" class="btn btn-secondary btn-sm" id="btnRefreshInspector">Refresh</button>
           </div>
@@ -654,38 +654,35 @@
           <div class="insp-grid">
             <section class="insp-section" aria-labelledby="inspReplayTitle">
               <div class="insp-heading">
-                <h3 id="inspReplayTitle">Open a replay</h3>
+                <h3 id="inspReplayTitle">1. Save a frame</h3>
                 <span class="pill-badge pill-neutral" id="inspCaptureBadge">Idle</span>
               </div>
-              <label class="field-label" for="inspReplay">Client replay</label>
+              <label class="field-label" for="inspReplay">Replay</label>
               <div class="insp-controls">
-                <select id="inspReplay" class="select" aria-label="Saved replay"></select>
+                <select id="inspReplay" class="select"></select>
                 <button type="button" class="btn btn-secondary btn-sm" id="btnBrowseInspReplay">Browse…</button>
               </div>
+              <label class="insp-check"><input type="checkbox" id="inspWithoutMods"> Start the game without mods</label>
               <div class="insp-actions">
-                <button type="button" class="btn btn-secondary btn-sm" id="btnOpenInspReplay" disabled>Open Replay</button>
-                <button type="button" class="btn btn-primary btn-sm" id="btnOpenInspTrace" disabled>Open for F10 Capture</button>
+                <button type="button" class="btn btn-primary btn-sm" id="btnOpenInspCapture" disabled>Open for F10</button>
+                <button type="button" class="btn btn-secondary btn-sm" id="btnOpenInspReplay" disabled>Open normally</button>
               </div>
-              <p class="field-hint">F10 target: <strong>dynamic_shadows #18</strong>. The capture saves the target immediately before and after the matching draw.</p>
-              <p class="insp-message" id="inspCaptureMessage" role="status">Choose a client replay or browse to a .wotreplay file.</p>
+              <p class="field-hint" id="inspSetupHint" hidden>Saving frames needs RenderDoc, a free tool. <button type="button" class="btn btn-ghost btn-sm" id="btnInspSetup">Install it in Settings</button></p>
+              <p class="insp-message" id="inspCaptureMessage" role="status"></p>
             </section>
 
-            <section class="insp-section" aria-labelledby="inspTraceCompareTitle">
-              <h3 id="inspTraceCompareTitle">Compare captures</h3>
-              <div class="insp-compare-row">
-                <label><span class="field-label">A</span><select id="inspTraceA" class="select"></select></label>
-                <label><span class="field-label">B</span><select id="inspTraceB" class="select"></select></label>
-                <button type="button" class="btn btn-secondary btn-sm" id="btnCompareInspTraces" disabled>Compare</button>
-              </div>
-              <p class="field-hint">Choose captures from the same replay and pass. The comparison checks the pre-draw target and reports pixel differences.</p>
+            <section class="insp-section" aria-labelledby="inspTipsTitle">
+              <h3 id="inspTipsTitle">2. Give it to an AI agent</h3>
+              <p class="field-hint">Click <strong>Copy for AI agent</strong> on a frame below, paste it into the agent's chat, and add your question.</p>
+              <p class="field-hint"><strong>To compare before and after a change:</strong> load the same Replay Lab scene both times, pause, and don't move the camera before you press F10.</p>
+              <p class="field-hint">Each frame takes about 1 GB. Your own files come back when you close the game.</p>
             </section>
           </div>
-          <pre class="insp-result" id="inspComparison" role="status" hidden></pre>
           <p class="insp-message" id="inspMessage" role="status"></p>
 
           <section>
-            <h3 class="insp-list-heading">Saved captures</h3>
-            <ul class="insp-artifact-list" id="inspArtifacts"><li class="muted">No F10 captures found.</li></ul>
+            <h3 class="insp-list-heading">Saved frames</h3>
+            <ul class="insp-frames" id="inspFrames"></ul>
           </section>
         </article>
       </section>

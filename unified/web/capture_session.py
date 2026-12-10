@@ -1,81 +1,47 @@
-"""Run a replay with temporary F10 capture settings and then restore them."""
+"""Open a replay in which F10 saves a whole frame with RenderDoc, then put the user's files back."""
 
 import argparse
 import json
+import os
 import re
 import subprocess
 import sys
 import time
-from io import BytesIO
 from pathlib import Path
-from xml.etree import ElementTree
-from zipfile import ZipFile
 
 ROOT = Path(__file__).resolve().parents[2]
 if __name__ == "__main__":
     sys.path[:0] = [str(ROOT / name) for name in ("", "shadows", "textures/scripts", "unified")]
 
 from build import PROFILE_STATE, write_atomic
-from effect import extract_stages
+from frame_inspector import engine
 from profile_transaction import ProfileTransaction, profile_lock, read_file
 from shadows.proxy.build_proxy import ensure_dll_is_ours, ensure_wot_not_running
-from trace_analyze import fnv1a64
 from wot_lock import mutation_lock
 
 DLL = Path("win64/d3d11.dll")
 INI = Path("win64/eu_shadow_proxy.ini")
 LOG = Path("win64/eu_shadow_proxy.log")
-TRACE_DIR = Path("win64/shadow_trace")
 PROXY_BUILD = ROOT / "shadows/dist/proxy"
 DETACHED = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
-HASH = re.compile(r"[0-9a-fA-F]{16}\Z")
 REPLAY_PENDING = "replay-capture.zip"
-CORE_ARCHIVE = "zzz_wotgim_core.wotmod"
-DYNAMIC = "shaders/shadow/dynamic_shadows"
+LOADED = b"RenderDoc: loaded"
 
 
-def open_replay(client: Path, replay: Path) -> subprocess.Popen:
+def open_replay(client: Path, replay: Path, env: dict | None = None, *, mods: bool = True) -> subprocess.Popen:
     ensure_wot_not_running()
     exe = client / "win64/WorldOfTanks.exe"
     if not exe.is_file():
         exe = client / "WorldOfTanks.exe"
     if not exe.is_file():
         raise FileNotFoundError("WorldOfTanks.exe is missing from the configured client")
-    return subprocess.Popen([str(exe), str(replay)], cwd=exe.parent, stdin=subprocess.DEVNULL,
+    options = [] if mods else ["-safe"]
+    return subprocess.Popen([str(exe), *options, str(replay)], cwd=exe.parent, env=env, stdin=subprocess.DEVNULL,
                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=DETACHED)
 
 
-def _client_core(client: Path) -> Path:
-    version_parts = ElementTree.parse(client / "version.xml").findtext("version", "").split()
-    if not version_parts or not re.fullmatch(r"(?:v\.)?\d+(?:\.\d+){2,3}", version_parts[0]):
-        raise ValueError("Could not read the client version for replay capture")
-    return Path("mods") / version_parts[0].removeprefix("v.") / CORE_ARCHIVE
-
-
-def _shader_hash(fxo: bytes) -> str:
-    with ZipFile(BytesIO(fxo)) as archive:
-        stages = extract_stages(archive.read("effect"))
-    if len(stages) <= 18:
-        raise ValueError("The installed dynamic-shadow shader has no stage 18")
-    return f"{fnv1a64(stages[18]):016x}"
-
-
-def _shadow_shader(client: Path, core: Path) -> str:
-    member = DYNAMIC + ".10.dx11.fxo"
-    try:
-        with ZipFile(client / core) as archive:
-            fxo = archive.read("res/" + member)
-    except (FileNotFoundError, KeyError):
-        with ZipFile(client / "res/packages/shaders.pkg") as archive:
-            fxo = archive.read(member)
-    return _shader_hash(fxo)
-
-
-def _capture_ini(raw: bytes, shader: str, *, passthrough: bool = False) -> bytes:
-    """Change only capture keys in the active INI section and preserve other settings."""
-    changes = {b"trace": b"Trace=1", b"tracecaptureps": b"TraceCapturePS=" + shader.encode("ascii")}
-    if passthrough:
-        changes[b"enabled"] = b"Enabled=0"
+def _change_ini(raw: bytes, changes: dict[bytes, bytes]) -> bytes:
+    changes = dict(changes)
     lines = raw.splitlines()
     header = next((i for i, line in enumerate(lines) if line.lstrip(b"\xef\xbb\xbf").strip().lower()
                    == b"[shadowproxy]"), None)
@@ -97,88 +63,91 @@ def _status(output: Path, state: str, message: str, *, capture: Path | None = No
     write_atomic(output, json.dumps(result).encode("utf-8"))
 
 
-def _trace_results(root: Path, shader: str) -> dict[Path, int]:
-    return {
-        path: timing.stat().st_mtime_ns
-        for path in root.glob("cap_*")
-        if (timing := path / "pass_timings.csv").is_file()
-        and any(after.with_name(after.name.replace("rt_after_", "rt_before_", 1)).is_file()
-                for after in path.glob(f"rt_after_d*_o0_{shader}.wtrc"))
-    }
+def _settings(ini: bytes) -> dict[str, str]:
+    lines = (line.partition("=") for line in ini.decode("utf-8-sig", "replace").splitlines()
+             if line[:1].isalpha() and "=" in line)
+    return {key.strip(): value.strip() for key, _, value in lines}
 
 
-def run_capture(client: Path, replay: Path, output: Path, mod_out: Path, shader: str = "",
-                *, trace: bool = True) -> None:
+def run_capture(client: Path, replay: Path, output: Path, mod_out: Path, folder: Path, *, mods: bool = True) -> None:
     with mutation_lock(str(client), str(mod_out)), profile_lock(client):
         ensure_wot_not_running()
         transaction = ProfileTransaction(client, {DLL, INI}, pending_name=REPLAY_PENDING)
         transaction.recover()
-        if not trace:
-            open_replay(client, replay)
-            _status(output, "finished", "Replay opened. The prior files were restored.")
-            return
         ensure_dll_is_ours(client / DLL, "temporarily replace")
-        current_dll = read_file(client / DLL)
-        existing_ini = read_file(client / INI)
-        chosen = shader or _shadow_shader(client, _client_core(client))
-        if not HASH.fullmatch(chosen) or int(chosen, 16) == 0:
-            raise ValueError("Enter a nonzero 16-digit pixel shader hash")
-        chosen = chosen.lower()
         capture_dll = (PROXY_BUILD / DLL.name).read_bytes()
-        if "(TraceCapturePS)".encode("utf-16-le") not in capture_dll and b"(TraceCapturePS)" not in capture_dll:
-            raise RuntimeError("The bundled capture proxy needs to be rebuilt")
-        config = existing_ini if existing_ini is not None else (PROXY_BUILD / INI.name).read_bytes()
-        capture_ini = _capture_ini(config, chosen, passthrough=current_dll is None)
+        if LOADED not in capture_dll:
+            raise RuntimeError("The bundled shadow proxy is too old to capture frames. Rebuild it first")
+        original = {DLL: read_file(client / DLL), INI: read_file(client / INI)}
+        # Without the user's own proxy, ours only carries RenderDoc and changes nothing the game draws.
+        changes = {} if original[DLL] is not None else {b"enabled": b"Enabled=0"}
+        ini = _change_ini(original[INI] if original[INI] is not None else (PROXY_BUILD / INI.name).read_bytes(), changes)
+        folder.mkdir(parents=True, exist_ok=True)
+        before = set(folder.glob("*.rdc"))
+        env = dict(os.environ, WOTGIM_RENDERDOC=str(engine.DLL),
+                   WOTGIM_RENDERDOC_OUT=str(folder / time.strftime("wot_%Y%m%d_%H%M%S")))
+        about = json.dumps({"replay": replay.name, "mods": mods, "proxy": _settings(ini)}, indent=1).encode("utf-8")
         log_path = client / LOG
         log_start = log_path.stat().st_size if log_path.is_file() else 0
-        marker = f"Trace: selected pixel shader {chosen} (TraceCapturePS)".encode("ascii")
-        previous_captures = _trace_results(client / TRACE_DIR, chosen)
-        original = {DLL: current_dll, INI: existing_ini}
-        desired = {DLL: capture_dll, INI: capture_ini}
-        confirmed = False
-        with transaction.temporary(desired, expected=original):
-            _status(output, "starting", "Waiting for the replay to load the capture proxy.")
-            game = open_replay(client, replay)
+
+        def session_log() -> bytes:
             try:
-                deadline = time.monotonic() + 30
-                while game.poll() is None and time.monotonic() < deadline:
-                    try:
-                        with log_path.open("rb") as log:
-                            log.seek(log_start if log.seek(0, 2) >= log_start else 0)
-                            confirmed = marker in log.read(262144)
-                    except FileNotFoundError:
-                        pass
-                    if confirmed:
-                        _status(output, "ready", "F10 is ready. Pause at a repeatable camera view, then press F10.")
-                        break
-                    time.sleep(0.25)
-                if not confirmed and game.poll() is None:
-                    _status(output, "error", "The proxy did not confirm F10. Close the replay to restore the prior settings.")
-            finally:
-                game.wait()
+                data = log_path.read_bytes()
+            except FileNotFoundError:
+                return b""
+            return data[log_start:] if len(data) >= log_start else data
+
+        with transaction.temporary({DLL: capture_dll, INI: ini}, expected=original):
+            _status(output, "starting", "Loading the replay with RenderDoc. This takes longer than usual.")
+            game = open_replay(client, replay, env, mods=mods)
+            ready, sizes, shown = False, {}, (0, False)
+            while game.poll() is None:
+                if not ready and LOADED in session_log():
+                    ready = True
+                    _status(output, "ready", "F10 is ready. Pause the replay, click inside the game, then press F10 once.")
+                # RenderDoc writes about 1 GB per frame. A file counts as saved once it stops growing.
+                previous, sizes = sizes, {path: path.stat().st_size for path in set(folder.glob("*.rdc")) - before}
+                saved = sum(size > 0 and previous.get(path) == size for path, size in sizes.items())
+                if shown != (shown := (saved, saved < len(sizes))):
+                    _status(output, "ready", "Saving the frame. Keep the game open." if shown[1] else
+                            f"Saved {saved} frame{'s' * (saved != 1)}. Press F10 for another, or close the game.")
+                time.sleep(1)
+        write_atomic(folder / "last_session.log", session_log())
+        frames = sorted(set(folder.glob("*.rdc")) - before, key=lambda path: path.stat().st_mtime)
+        for frame in frames:
+            write_atomic(frame.with_suffix(".json"), about)
         if any(read_file(client / relative) != data for relative, data in original.items()):
             _status(output, "error", "The replay closed. Files changed outside this capture and those edits were preserved.")
-            return
-        captures = _trace_results(client / TRACE_DIR, chosen)
-        saved = max((path for path, saved_at in captures.items() if previous_captures.get(path) != saved_at),
-                    key=captures.get, default=None)
-        if not confirmed:
-            _status(output, "error", "The replay closed without confirming the capture proxy. The prior settings were restored.")
-        elif saved is None:
-            _status(output, "error", f"No completed F10 capture contained shader {chosen}. The prior settings were restored.")
+        elif frames:
+            _status(output, "finished", f"Saved {', '.join(path.name for path in frames)}. Your files were restored.",
+                    capture=frames[-1])
+        elif ready:
+            _status(output, "error", "The replay closed without a saved frame. Your files were restored.")
         else:
-            _status(output, "finished", "F10 capture saved. The prior files were restored.", capture=saved)
+            _status(output, "error", "RenderDoc did not load before the replay closed. Your files were restored.")
+
+
+def run_plain(client: Path, replay: Path, output: Path, mod_out: Path) -> None:
+    """Open a replay normally after a capture session that was cut short left its files behind."""
+    with mutation_lock(str(client), str(mod_out)), profile_lock(client):
+        ensure_wot_not_running()
+        ProfileTransaction(client, {DLL, INI}, pending_name=REPLAY_PENDING).recover()
+        open_replay(client, replay)
+        _status(output, "finished", "Replay opened. The prior files were restored.")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     for label in ("game", "replay", "status", "out_dir"):
         parser.add_argument(label, type=Path)
-    parser.add_argument("--trace", action="store_true")
-    parser.add_argument("--shader", default="")
+    parser.add_argument("--capture", type=Path, metavar="FOLDER", help="save F10 frames here")
+    parser.add_argument("--without-mods", action="store_true")
     args = parser.parse_args()
     try:
-        run_capture(args.game, args.replay, args.status, args.out_dir, args.shader, trace=args.trace)
+        if args.capture:
+            run_capture(args.game, args.replay, args.status, args.out_dir, args.capture, mods=not args.without_mods)
+        else:
+            run_plain(args.game, args.replay, args.status, args.out_dir)
     except Exception as error:
         _status(args.status, "error", str(error))
         raise SystemExit(1)

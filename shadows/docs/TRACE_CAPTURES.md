@@ -1,10 +1,10 @@
 # Frame captures
 
-The proxy can record everything the game draws in one frame. That lets you answer shader and shadow questions from real data instead of guessing. For the conclusions so far and the open ideas, see [Graphics findings](HANDOFF_capture_analysis.md).
+What recorded frames have shown so far. **To save or study a new frame, use the [Frame Inspector guide](../../frame_inspector/AGENT_GUIDE.md).** This page keeps the findings, and explains the older captures. For the conclusions and open ideas, see [Graphics findings](HANDOFF_capture_analysis.md).
 
-## Existing captures
+## Older captures
 
-They're in `E:\WoT MOD CACHE AND SHIT\shadow_traces\`. Each is about 1 GB, so read only the files you need.
+Our own recorder made these before RenderDoc replaced it. They're in `E:\WoT MOD CACHE AND SHIT\shadow_traces\`. Each is about 1 GB, so read only the files you need.
 
 | Folder | Captures | What it shows |
 |---|---|---|
@@ -16,22 +16,7 @@ They're in `E:\WoT MOD CACHE AND SHIT\shadow_traces\`. Each is about 1 GB, so re
 
 `analysis\` has comparison images and the replay tools (`tools\runreplay.py <cap>`).
 
-## Take a new one
-
-1. Close the game. In `<game>\win64\eu_shadow_proxy.ini`, set `Trace=1`. Keep `LogLevel=1` or higher.
-2. Start the game and press **F10** where you want the capture. It freezes for 1–3 seconds.
-3. Find it in `win64\shadow_trace\cap_<date>_<time>\`. `eu_shadow_proxy.log` says `Trace: capture done`.
-4. Move it off C: and set `Trace=0`, or remove the line. While that line is there, the app thinks the file isn't its own and won't remove it.
-
-Recording doesn't change how the game looks. With `Enabled=0`, or in the RU client, the proxy only watches. It touches `Tanki.exe` only when `Trace=1`.
-
-### Capture one shader draw
-
-With `Trace=1`, set `TraceCapturePS` in the `[ShadowProxy]` section of `<game>\win64\eu_shadow_proxy.ini` before starting the game. Use the 16-digit pixel shader hash from `draws.csv`. The baseline hash for the `dynamic_shadows` stage 18 draw in EU 2.4.2.1 #1011 is `10a615d950cdad46`. Use the candidate's hash when capturing the candidate build. The proxy logs `Trace: selected pixel shader` at startup when it reads the setting. Remove the setting after the capture runs.
-
-Each F10 capture saves the first matching immediate-context draw with RT0 bound. The `rt_before_*.wtrc` and `rt_after_*.wtrc` files share a draw number and shader hash. They contain the same mip-0, single-sample 2D target just before and after the draw, even when subsequent passes reuse that target. Check `eu_shadow_proxy.log` if a pair is missing.
-
-## Read one
+## Read an older capture
 
 ```powershell
 python -B shadows\trace_analyze.py index "C:\Games\World_of_Tanks_EU_(2)"   # names the shaders, about 1 minute
@@ -47,7 +32,7 @@ Run `index` again after a game update or a shader change.
 | `draws.csv` | One row per draw with shader hashes (`ps`, `vs`), targets, viewport, bias, cull mode, bound textures, and the pixel shader's slot 1 sampler filter (`ps_s1_filter`) |
 | `pass_timings.csv` | GPU elapsed time during capture (`gpu_us`) by immediate-context render-target segment, with the first draw's shader hash and target dimensions. Blank timing values indicate unavailable GPU timestamps. |
 | `rt_d<draw>_o<target>_<shader>.wtrc` | What a pass drew. Saved once per target and shader. Over 64 MB is skipped. |
-| `rt_before_d<draw>_o0_<shader>.wtrc`, `rt_after_d<draw>_o0_<shader>.wtrc` | RT0 input and output for the draw selected by `TraceCapturePS` |
+| `rt_before_d<draw>_o0_<shader>.wtrc`, `rt_after_d<draw>_o0_<shader>.wtrc` | RT0 input and output for one chosen draw |
 | `depth_d<draw>_t<slot>_<size>.wtrc` | Depth textures, including shadow atlases |
 | `cb_<shader>_s<slot>_d<draw>.bin` | Shader settings (constant buffers 0–3) |
 | `preview.png`, `summary.txt` | Made by `trace_analyze.py` |
@@ -57,12 +42,10 @@ Run `index` again after a game update or a shader change.
 **Easy mistakes**
 
 - BGRA8 is stored blue first, so a shader's `o0.x` is byte 2.
-- A segment can span several pixel shaders. Use `first_draw` and `draw_count` to look up all its draws. The timer excludes the recorder's staging copies and deferred command-list execution, but capture overhead can still affect elapsed time.
+- A segment can span several pixel shaders. Use `first_draw` and `draw_count` to look up all its draws. The times are approximate.
 - `shader_index.json` gives only the first file that contains a shader, so names of shared shaders mislead. The shared depth shader `a71b9f8c` shows up as `wg_controlPointFlag#10`. To be sure a shader is tank-only, search every file in `shaders.pkg` with `dxbc_blobs` and `fnv1a64`.
 - About 2% of draws have no name. They're interface shaders made while the game runs.
 - To read a shader's code, use `effect.extract_stages`, then `D3DDisassemble` from `d3dcompiler_47.dll`.
-
-The recorder is `shadows/proxy/trace.cpp`, and `build_proxy.py` tests it.
 
 ## What happens in a frame
 
@@ -126,3 +109,19 @@ Parts with cut-out transparency (probably #514 and #516–#518) are left out on 
 ## Finding 4: rocks turning black up close
 
 The rock shader multiplies colour by the blue channel of the map's normal texture, and our old map upscaler had set blue to 0. Black pixels went from 0% far away to 53% close up. Keeping the original blue fixed it, confirmed in game. Map textures were later removed from the mod. See [engine notes, section 6](../../textures/docs/ENGINE_NOTES.md#6-map-textures-no-longer-in-the-mod).
+
+## Finding 5: blurry shadows of a tank on itself
+
+Seen at 3× shadow resolution, while shadows on the ground looked crisp. Both use the same map and shader. Checked on the seven RenderDoc frames `wot_20261210_210923_frame*.rdc` against ray-traced shadows of the same models (six of them; `1927` was checked by eye).
+
+- **The 6×6 filter was too wide.** It covered about 24×45 mm, as thick as a handrail: 12–30 screen pixels on a turret up close, 2–5 on the ground.
+- **The stock shadow bounds leave 12 pixels (at 1×) unused on each side.** Armour near that border, which is close to the camera, read the wrong spot and got a solid false shadow (frame 7052).
+- **The sharp map blended into the next one over 4 m.** The next one is about ten times coarser, and in close-ups that covered the player's own tank.
+
+**Fix:** `shadow_kernel.py` uses 4×4 taps in stages 1–16, sharpens the edge by up to 2× where it's magnified, reads up to the border, and blends over 1 m. Trees are unchanged. Replaying the frames on an RX 9070 XT:
+
+- shadow error on tanks fell by 30–86%
+- the pass went from 0.21–0.37 ms to 0.12–0.18 ms
+- ground shadows kept their shape, with slightly cleaner edges
+
+A 4× map removes another 8–20% of the error. Drawing the shadow map from front faces instead of back faces was much worse, and a smaller bias didn't help. **It hasn't been confirmed in game yet.**

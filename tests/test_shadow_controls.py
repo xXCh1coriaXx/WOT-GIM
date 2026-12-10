@@ -267,12 +267,13 @@ class ProxyIniTests(unittest.TestCase):
     def test_saving_over_an_older_ini_drops_removed_keys(self):
         ini = self.root / "old.ini"
         ini.write_text("[ShadowProxy]\n; Pin to P-cores\nPCoresOnly=1\n\n; Godrays\nVolumetricGodrays=1\n"
-                       "AsmStaticShadows=1\nUpgradeAsmDepth32=1\n; Frame queue\nMaxFrameLatency=1\n; Keep me\nTraceDraws=500\n", encoding="utf-8")
+                       "AsmStaticShadows=1\nUpgradeAsmDepth32=1\n; Frame queue\nMaxFrameLatency=1\n; Old recorder\nTrace=1\nTraceDraws=500\n"
+                       "; Keep me\nMyOwnKey=500\n", encoding="utf-8")
         spg.save_ini(ini, spg.ProxySettings(atlas_scale=4))
         text = ini.read_text(encoding="utf-8")
-        for gone in ("PCoresOnly", "P-cores", "Godrays", "Asm", "MaxFrameLatency", "Frame queue"):
+        for gone in ("PCoresOnly", "P-cores", "Godrays", "Asm", "MaxFrameLatency", "Frame queue", "Trace", "Old recorder"):
             self.assertNotIn(gone, text)
-        self.assertIn("; Keep me\nTraceDraws=500", text.replace("\r\n", "\n"))
+        self.assertIn("; Keep me\nMyOwnKey=500", text.replace("\r\n", "\n"))
         self.assertEqual(spg.load_ini(ini).atlas_scale, 4)
 
     def test_generated_ini_is_recognised_and_foreign_content_is_not(self):

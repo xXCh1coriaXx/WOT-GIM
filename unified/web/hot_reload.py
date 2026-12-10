@@ -12,7 +12,7 @@ from typing import Any, Dict, Tuple
 
 _REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 _CODE_ROOTS = tuple(os.path.normcase(os.path.join(_REPO_ROOT, *rel)) + os.sep
-                    for rel in (("unified",), ("textures", "scripts"), ("shadows",)))
+                    for rel in (("unified",), ("textures", "scripts"), ("shadows",), ("frame_inspector",)))
 # Code that live objects depend on: the window, tray and server loop, or loaded OpenVINO models.
 # Editing any of these needs a new process. desktop_shell is still re-imported for the new
 # handlers; it is listed because the open window keeps running the copy it started with.

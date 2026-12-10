@@ -1,10 +1,9 @@
 """Build, verify, test, and install the Phase 2 d3d11.dll shadow-atlas proxy."""
 
 import argparse
-import csv
 from hashlib import sha256
 from io import BytesIO
-import math
+import json
 import os
 from pathlib import Path
 import shutil
@@ -17,6 +16,7 @@ from zipfile import ZipFile
 PROJECT_DIR = Path(__file__).resolve().parent.parent
 PROXY_DIR = PROJECT_DIR / "proxy"
 DIST_PROXY_DIR = PROJECT_DIR / "dist" / "proxy"
+RENDERDOC_DLL = PROJECT_DIR.parent / "tools" / "renderdoc" / "renderdoc.dll"  # optional; installed by the Setup Assistant
 
 def _detected_client() -> Path:
     """WOT_GAME_DIR, a detected client, or the Game Center default (textures/scripts/wot_locate.py)."""
@@ -211,7 +211,6 @@ def build_artifacts(zig: Path) -> tuple[Path, Path, Path]:
         PROXY_DIR / "dllmain.cpp",
         PROXY_DIR / "proxy_d3d11.cpp",
         PROXY_DIR / "config.cpp",
-        PROXY_DIR / "trace.cpp",
         PROXY_DIR / "exports_fwd.S",
         PROXY_DIR / "d3d11.def",
     ]
@@ -235,6 +234,7 @@ def build_artifacts(zig: Path) -> tuple[Path, Path, Path]:
         *(str(s) for s in dll_sources),
         "-luser32",
         "-lshell32",
+        "-lws2_32",
         "-lkernel32",
         "-o",
         str(out_dll),
@@ -369,6 +369,24 @@ def run_warp_tests(out_dll: Path, out_test: Path, client: Path) -> None:
                 if rotated_size >= 524288 or rotated_size == 0:
                     raise RuntimeError(f"Log rotation failed: size={rotated_size}")
                 print(f"[PASS] Startup log rotation verified (524288 -> {rotated_size} bytes)")
+            if enabled:
+                sampler_logs = [line for line in log_path.read_text(encoding="ascii").splitlines()
+                                if "Comparison sampler " in line]
+                if (len(sampler_logs) != 8 or "Filter=0x95" not in sampler_logs[0]
+                        or any("Filter=0x80" not in line for line in sampler_logs[1:])):
+                    raise RuntimeError(f"Expected eight capped comparison sampler logs: {sampler_logs}")
+            if RENDERDOC_DLL.is_file():
+                run_cmd(
+                    [str(tmp / "test_proxy.exe"), "--expected-scale", str(expected_scale),
+                     "--expected-tree-scale", str(expected_tree_scale), "--expect-d32", str(expect_d32),
+                     "--expect-renderdoc"],
+                    env={**env, "WOTGIM_RENDERDOC": str(RENDERDOC_DLL), "WOTGIM_RENDERDOC_OUT": str(tmp / "frame")},
+                    cwd=out_dll.parent,  # its crash helper outlives the test and would keep tmp in use
+                )
+                if len(list(tmp.glob("frame*.rdc"))) != 1:
+                    raise RuntimeError("RenderDoc did not write one frame file")
+                if enabled and atlas_scale == 3:
+                    check_frame_tool(next(tmp.glob("frame*.rdc")), env)
             if enabled and atlas_scale == 3:
                 run_cmd([str(tmp / "test_proxy.exe"), "--check-atlas-fallback"], env=env, cwd=tmp)
                 vs_hash = subprocess.run(
@@ -401,69 +419,40 @@ def run_warp_tests(out_dll: Path, out_test: Path, client: Path) -> None:
                 if "Safe Mode (-safe)" not in log_path.read_text(encoding="ascii"):
                     raise RuntimeError("Proxy did not report Safe Mode passthrough")
 
-                # Trace=1 observes only: Enabled=0 stays a passthrough and the capture lands on disk.
-                (tmp / "eu_shadow_proxy.ini").write_text(
-                    ini_text + "Trace=1\nTraceDraws=100\n", encoding="ascii",
-                )
-                trace_env = {**env, "EU_SHADOW_PROXY_TRACE_NOW": "1"}
-                run_cmd([str(tmp / "test_proxy.exe"), *passthrough], env=trace_env, cwd=tmp)
-                captures = list((tmp / "shadow_trace").glob("cap_*/draws.csv"))
-                if len(captures) != 1 or captures[0].read_text(encoding="ascii").count("\n") < 3:
-                    raise RuntimeError(f"Trace capture missing or empty: {captures}")
-                dumps = sorted(p.name for p in captures[0].parent.glob("*.wtrc"))
-                if not any(name.startswith("depth_") for name in dumps):
-                    raise RuntimeError(f"Trace capture has no depth dump: {dumps}")
-                with captures[0].open(encoding="ascii", newline="") as handle:
-                    draw_rows = list(csv.DictReader(handle))
-                if len(draw_rows) != 100 or draw_rows[-1]["ps_s1_filter"] != "0x95":
-                    raise RuntimeError("Trace capture did not record 100 draws and the comparison filter on PS slot 1")
-                capture_dir = captures[0].parent
-                first_cmp_draw = next(row for row in draw_rows if row["ps"] == draw_rows[-1]["ps"])
-                log_text = log_path.read_text(encoding="ascii")
-                if f"Trace: selected pixel shader {first_cmp_draw['ps']} (TraceCapturePS)" not in log_text:
-                    raise RuntimeError("The trace startup log did not confirm the selected shader from the INI")
-                pair_suffix = f"d{int(first_cmp_draw['draw']):05d}_o0_{first_cmp_draw['ps']}.wtrc"
-                before, after = capture_dir / f"rt_before_{pair_suffix}", capture_dir / f"rt_after_{pair_suffix}"
-                if sorted(capture_dir.glob("rt_before_*.wtrc")) != [before] or sorted(capture_dir.glob("rt_after_*.wtrc")) != [after]:
-                    raise RuntimeError("Expected exactly one selected RT0 snapshot pair for the first matching draw")
-                header = (0x43525457, 1, 1, 1, 2, 16)
-                before_data = struct.unpack("<6I4f", before.read_bytes())
-                after_data = struct.unpack("<6I4f", after.read_bytes())
-                if before_data != (*header, 0.25, 0.25, 0.25, 0.25) or after_data != (*header, 1.0, 0.0, 1.0, 1.0):
-                    raise RuntimeError(f"Unexpected selected RT0 snapshots: before={before_data}, after={after_data}")
-                sampler_logs = [line for line in log_text.splitlines() if "Comparison sampler " in line]
-                if (len(sampler_logs) != 8 or "Filter=0x95" not in sampler_logs[0]
-                        or any("Filter=0x80" not in line for line in sampler_logs[1:])):
-                    raise RuntimeError(f"Expected eight capped comparison sampler logs: {sampler_logs}")
-                with (captures[0].parent / "pass_timings.csv").open(encoding="ascii", newline="") as handle:
-                    reader = csv.DictReader(handle)
-                    if reader.fieldnames != ["segment", "first_draw", "draw_count", "ps_hash", "rt0_dim", "dsv_dim", "gpu_us"]:
-                        raise RuntimeError(f"Unexpected GPU timings header: {reader.fieldnames}")
-                    pass_rows = list(reader)
-                next_draw = 1
-                for row in pass_rows:
-                    if int(row["first_draw"]) != next_draw or int(row["draw_count"]) < 1:
-                        raise RuntimeError(f"Invalid GPU segment draw range: {row}")
-                    if row["ps_hash"] != draw_rows[next_draw - 1]["ps"]:
-                        raise RuntimeError(f"GPU segment shader does not match the first draw: {row}")
-                    next_draw += int(row["draw_count"])
-                    if row["gpu_us"] and (not math.isfinite(float(row["gpu_us"])) or float(row["gpu_us"]) < 0):
-                        raise RuntimeError(f"Invalid GPU duration: {row}")
-                if next_draw != len(draw_rows) + 1:
-                    raise RuntimeError("GPU timing segments did not cover all captured draws")
-                timed = sum(bool(row["gpu_us"]) for row in pass_rows)
-                print(f"[PASS] Trace capture: {len(dumps)} texture dumps, "
-                      f"{len(draw_rows)} draws, {timed}/{len(pass_rows)} GPU segments timed, selected RT0 pair verified")
-
-                (tmp / "eu_shadow_proxy.ini").write_text(
-                    ini_text.replace("Enabled=0", "Enabled=1"), encoding="ascii",
-                )
+                if RENDERDOC_DLL.is_file():  # a capture without mods
+                    run_cmd([str(tmp / "test_proxy.exe"), "-safe", *passthrough, "--expect-renderdoc"],
+                            env={**env, "WOTGIM_RENDERDOC": str(RENDERDOC_DLL),
+                                 "WOTGIM_RENDERDOC_OUT": str(tmp / "safe")}, cwd=out_dll.parent)
 
                 unsupported = tmp / "WorldOfTanks.exe"
                 unsupported.write_bytes(test_bytes)
                 run_cmd([str(unsupported), *passthrough], env=env, cwd=tmp)
                 if "Unsupported WorldOfTanks.exe build" not in log_path.read_text(encoding="ascii"):
                     raise RuntimeError("Proxy did not report unsupported build passthrough")
+
+
+def check_frame_tool(frame: Path, env: dict[str, str]) -> None:
+    """The agent's tool can open a frame saved through this proxy and answer about it."""
+    tool = [sys.executable, "-B", str(PROJECT_DIR.parent / "frame_inspector" / "frame.py")]
+    game = frame.parent / "game"
+    (game / "res/packages").mkdir(parents=True)
+    with ZipFile(game / "res/packages/shaders.pkg", "w"):
+        pass
+    env = {**env, "WOT_GAME_DIR": str(game)}
+
+    def ask(*arguments: str) -> dict:
+        done = subprocess.run([*tool, *arguments], env=env, cwd=PROJECT_DIR, capture_output=True, text=True, encoding="utf-8",
+                              creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        answer = json.loads(done.stdout or "{}")
+        if done.returncode or "error" in answer:
+            raise RuntimeError(f"frame.py {arguments[0]}: {answer.get('error') or done.stderr}")
+        return answer
+
+    step = next(row for row in ask("passes", str(frame))["passes"] if row.get("draws"))
+    event = str(step["events"]).split("-")[0]
+    if not ask("draw", str(frame), event).get("vs shader") or not Path(ask("image", str(frame), event)["picture"]).is_file():
+        raise RuntimeError("frame.py could not describe a draw")
+    print("[PASS] The frame tool reads a frame saved through the proxy")
 
 
 def ensure_wot_not_running() -> None:

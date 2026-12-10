@@ -539,7 +539,7 @@ def load_ini(ini_path: Path) -> ProxySettings:
 
 # Keys written by earlier versions; dropped on save and still recognised as ours.
 RETIRED_INI_KEYS = frozenset({"volumetricgodrays", "asmstaticshadows", "upgradeasmdepth32", "pcoresonly",
-                              "maxframelatency"})
+                              "maxframelatency", "trace", "tracedraws", "tracecaptureps"})
 
 
 def save_ini(ini_path: Path, s: ProxySettings) -> None:

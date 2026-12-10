@@ -9,12 +9,13 @@ What we tried while improving shadows on EU 2.4.2.1 in December 2026, what worke
 | Dark arcs on zoomed objects | Ambient shading read a low-precision depth texture | `ao_kernel.py` uses the precise one. Confirmed in game. |
 | Jagged "teeth" on sunlit armour | Armour was shadowing itself | `shadow_kernel.py` adds a small offset that follows the surface slope |
 | Missing shadow between fender and track | That offset was too big | The proxy draws rigid tank parts from their back faces (`FrontCullCasterVS`), so the offset could drop to about 0.5 cm. **Not yet confirmed in game.** |
+| Blurry shadows of a tank on itself, and solid false shadows on the turret in close-ups | The 6×6 filter was as wide as a handrail. Near the border of the sharp shadow map it also read the wrong spot. | `shadow_kernel.py` uses 4×4 taps with sharpened edges, reads up to the border, and blends into the coarser map over 1 m instead of 4 m. See [finding 5](TRACE_CAPTURES.md#finding-5-blurry-shadows-of-a-tank-on-itself). **Not yet confirmed in game.** |
 | Rocks turning black up close | Map textures lost their blue channel | Fixed, and map textures were later removed from the mod |
 
 ## What didn't help
 
 - A slope bias of 0.6 or 1.0. No visible change, so it went back to 0.20.
-- More shadow filtering for the "teeth". The 6×6 filter and the 4× atlas were kept because they soften edges a little.
+- More shadow filtering for the "teeth". The teeth came from the armour shadowing itself.
 - Turning off contact shadows, using stock textures, or lowering the game's shadow quality. The "teeth" stayed, so none of these caused them.
 - Copying the RU client. Its shadow filter is simpler than ours, and its static shadows work the same way as EU's.
 

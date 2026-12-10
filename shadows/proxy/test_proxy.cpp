@@ -10,6 +10,7 @@
 #include <d3d11_1.h>
 #include <d3dcompiler.h>
 #include <dxgi.h>
+#include "renderdoc_app.h"
 
 #include <cmath>
 #include <cstdint>
@@ -178,6 +179,7 @@ int main(int argc, char** argv) {
     bool checkAtlasFallback = false;
     bool printFrontCullHash = false;
     bool expectFrontCull = false;
+    bool expectRenderDoc = false;
     for (int i = 1; i < argc; ++i) {
         if (std::strcmp(argv[i], "--expected-scale") == 0 && i + 1 < argc) {
             expectedScale = static_cast<UINT>(std::strtoul(argv[++i], nullptr, 10));
@@ -190,6 +192,8 @@ int main(int argc, char** argv) {
             printFrontCullHash = true;
         } else if (std::strcmp(argv[i], "--expect-front-cull") == 0) {
             expectFrontCull = true;
+        } else if (std::strcmp(argv[i], "--expect-renderdoc") == 0) {
+            expectRenderDoc = true;
         } else if (std::strcmp(argv[i], "--check-atlas-fallback") == 0) {
             checkAtlasFallback = true;
         } else if (std::strcmp(argv[i], "--stage7-dxbc") == 0 && i + 1 < argc) {
@@ -240,23 +244,6 @@ int main(int argc, char** argv) {
         std::printf("%016llx\n", static_cast<unsigned long long>(Fnv1a64(blob->GetBufferPointer(), blob->GetBufferSize())));
         SafeRelease(blob);
         return 0;
-    }
-
-    const bool captureTrace = GetEnvironmentVariableW(L"EU_SHADOW_PROXY_TRACE_NOW", nullptr, 0) > 0;
-    ID3DBlob* cmpBlob = nullptr;
-    if (captureTrace) {
-        ID3DBlob* err = nullptr;
-        CHECK_HR(pD3DCompile(kPsCmpSrc, std::strlen(kPsCmpSrc), "psCmp", nullptr, nullptr,
-                            "main", "ps_5_0", 0, 0, &cmpBlob, &err),
-                 "D3DCompile(psCmp trace) failed");
-        SafeRelease(err);
-        wchar_t selectedHash[17] = {};
-        std::swprintf(selectedHash, 17, L"%016llx",
-                      static_cast<unsigned long long>(Fnv1a64(cmpBlob->GetBufferPointer(), cmpBlob->GetBufferSize())));
-        wchar_t iniPath[MAX_PATH] = {};
-        CHECK(std::swprintf(iniPath, MAX_PATH, L"%lseu_shadow_proxy.ini", exePath) > 0, "Formatting INI path failed");
-        CHECK(WritePrivateProfileStringW(L"ShadowProxy", L"TraceCapturePS", selectedHash, iniPath),
-              "Writing TraceCapturePS failed");
     }
 
     // 1) Export forwarding check.
@@ -318,6 +305,15 @@ int main(int argc, char** argv) {
 
     D3D_FEATURE_LEVEL fls[] = {D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_10_0};
     D3D_FEATURE_LEVEL actualFl = D3D_FEATURE_LEVEL_11_0;
+    for (int probe = 0; probe < 2; ++probe) {  // the game creates two probe devices first
+        ID3D11Device* probeDevice = nullptr;
+        ID3D11DeviceContext* probeContext = nullptr;
+        CHECK_HR(pCreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, fls, 2, D3D11_SDK_VERSION,
+                               &probeDevice, &actualFl, &probeContext),
+                 "Probe D3D11CreateDevice(WARP) failed");
+        SafeRelease(probeContext);
+        SafeRelease(probeDevice);
+    }
     ID3D11Device* origDevice = nullptr;
     ID3D11DeviceContext* origImmCtx = nullptr;
     CHECK_HR(pCreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0,
@@ -385,6 +381,21 @@ int main(int argc, char** argv) {
              "factoryFromChain->CreateSwapChain(dxgiDev) failed");
     CHECK(swapChain2 != nullptr, "Null swapChain2");
     SafeRelease(swapChain2);
+
+    // RenderDoc may only ever load in a capture session.
+    HMODULE renderdoc = GetModuleHandleW(L"renderdoc.dll");
+    CHECK((renderdoc != nullptr) == expectRenderDoc,
+          expectRenderDoc ? "RenderDoc did not load in a capture session"
+                          : "RenderDoc loaded without a capture session");
+    RENDERDOC_API_1_6_0* renderdocApi = nullptr;
+    if (renderdoc) {
+        auto getApi = reinterpret_cast<pRENDERDOC_GetAPI>(
+            reinterpret_cast<void*>(GetProcAddress(renderdoc, "RENDERDOC_GetAPI")));
+        CHECK(getApi && getApi(eRENDERDOC_API_Version_1_6_0, reinterpret_cast<void**>(&renderdocApi)) == 1,
+              "RENDERDOC_GetAPI failed");
+        renderdocApi->StartFrameCapture(nullptr, nullptr);
+        CHECK(renderdocApi->IsFrameCapturing(), "RenderDoc did not start a capture");
+    }
     SafeRelease(dxgiDev);
     SafeRelease(factoryFromChain);
 
@@ -903,12 +914,11 @@ int main(int argc, char** argv) {
           "R16_TYPELESS outside pixel did not remain cleared 1.0f");
 
     // Hardware SampleCmpLevelZero check on atlas16Srv.
-    if (!cmpBlob) {
-        CHECK_HR(pD3DCompile(kPsCmpSrc, std::strlen(kPsCmpSrc), "psCmp", nullptr, nullptr,
-                            "main", "ps_5_0", 0, 0, &cmpBlob, &errBlob),
-                 "D3DCompile(psCmp) failed");
-        SafeRelease(errBlob);
-    }
+    ID3DBlob* cmpBlob = nullptr;
+    CHECK_HR(pD3DCompile(kPsCmpSrc, std::strlen(kPsCmpSrc), "psCmp", nullptr, nullptr,
+                         "main", "ps_5_0", 0, 0, &cmpBlob, &errBlob),
+             "D3DCompile(psCmp) failed");
+    SafeRelease(errBlob);
     ID3D11PixelShader* psCmp = nullptr;
     CHECK_HR(device->CreatePixelShader(cmpBlob->GetBufferPointer(), cmpBlob->GetBufferSize(),
                                        nullptr, &psCmp),
@@ -944,15 +954,12 @@ int main(int argc, char** argv) {
     immCtx->PSSetShader(psCmp, nullptr, 0);
     immCtx->PSSetShaderResources(0, 1, &atlas16Srv);
     immCtx->PSSetSamplers(0, 1, &cmpSampler);
-    if (captureTrace) {
-        const float input[4] = {0.25f, 0.25f, 0.25f, 0.25f};
-        immCtx->ClearRenderTargetView(cmpRtv, input);
-    }
     immCtx->Draw(6, 0);
 
     ID3D11SamplerState* nullSampler = nullptr;
-    if (captureTrace) {
-        // Include a duplicate and a regular sampler with a nonzero comparison function.
+    {
+        // The log lists at most eight different comparison samplers: include a duplicate, and a
+        // regular sampler with a nonzero comparison function.
         D3D11_SAMPLER_DESC samplerDesc = cmpSampDesc;
         for (UINT i = 0; i < 10; ++i) {
             ID3D11SamplerState* sampler = nullptr;
@@ -962,15 +969,9 @@ int main(int argc, char** argv) {
                 samplerDesc.Filter = D3D11_FILTER_COMPARISON_MIN_MAG_MIP_POINT;
             }
             samplerDesc.MinLOD = i == 1 ? 0.0f : static_cast<float>(i);
-            CHECK_HR(device->CreateSamplerState(&samplerDesc, &sampler), "CreateSamplerState(trace) failed");
+            CHECK_HR(device->CreateSamplerState(&samplerDesc, &sampler), "CreateSamplerState failed");
             SafeRelease(sampler);
         }
-
-        immCtx->PSSetSamplers(1, 1, &cmpSampler);
-        for (UINT i = 0; i < 100; ++i) {
-            immCtx->Draw(6, 0);
-        }
-        immCtx->PSSetSamplers(1, 1, &nullSampler);
     }
     immCtx->PSSetShaderResources(0, 1, &nullSrv);
     immCtx->PSSetSamplers(0, 1, &nullSampler);
@@ -1117,6 +1118,21 @@ int main(int argc, char** argv) {
         SafeRelease(asmTex);
         CHECK(asmDesc.Width == w && asmDesc.Height == 4096 && asmDesc.Format == DXGI_FORMAT_R16_TYPELESS,
               "static shadow map was modified");
+    }
+
+    if (renderdocApi) {
+        ID3D11Texture2D* screen = nullptr;  // paint the window, so the saved frame has a screen to check
+        ID3D11RenderTargetView* screenRtv = nullptr;
+        CHECK_HR(swapChain->GetBuffer(0, IID_PPV_ARGS(&screen)), "GetBuffer failed under RenderDoc");
+        CHECK_HR(device->CreateRenderTargetView(screen, nullptr, &screenRtv), "Window target failed under RenderDoc");
+        const float paint[4] = {0.2f, 0.4f, 0.6f, 1.0f};
+        immCtx->ClearRenderTargetView(screenRtv, paint);
+        SafeRelease(screenRtv);
+        SafeRelease(screen);
+        CHECK_HR(swapChain->Present(0, 0), "Present failed under RenderDoc");
+        CHECK(renderdocApi->EndFrameCapture(nullptr, nullptr) == 1 && renderdocApi->GetNumCaptures() == 1,
+              "RenderDoc did not save the captured frame");
+        std::printf("[PASS] RenderDoc saved a frame\n");
     }
 
     // 6) Clean COM Release lifecycle down to refcount 0.

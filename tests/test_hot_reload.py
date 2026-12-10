@@ -46,7 +46,7 @@ class HotReloadTests(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = os.path.join(tmp.name, "app")
-        for rel in ("unified", "textures/scripts", "shadows"):
+        for rel in ("unified", "textures/scripts", "shadows", "frame_inspector"):
             shutil.copytree(os.path.join(REPO, *rel.split("/")), os.path.join(self.root, *rel.split("/")),
                             ignore=lambda d, names: [n for n in names if not n.endswith(".py")
                                                      and not os.path.isdir(os.path.join(d, n)) or n == "__pycache__"])

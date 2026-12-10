@@ -58,7 +58,18 @@ python -B shadows/proxy/build_proxy.py       # after changing the proxy: build i
 | `shadow_patcher_gui.py` | EXE patches, proxy settings and the standalone app. |
 | `profile_transaction.py` | Snapshots and undo. |
 | `proxy/` | The D3D11 proxy (C++, built with zig). |
-| `trace_analyze.py`, `compare_rt_dumps.py` | Read and compare F10 frame captures. The **Frame Inspector** tab uses them through `unified/web/capture_api.py`. |
+| `trace_analyze.py` | Reads old frame captures (`.wtrc`), and finds shaders inside game files. |
+
+**`frame_inspector/`: study a saved frame.** Read [AGENT_GUIDE.md](frame_inspector/AGENT_GUIDE.md) first.
+
+| File | What it does |
+|---|---|
+| `frame.py` | The command-line tool. |
+| `replay_side.py` | Runs inside RenderDoc's own Python 3.8, so it can't import the rest. |
+| `shaders.py` | Names shaders, reads their code and writes templates. |
+| `engine.py` | Where RenderDoc is. The Setup Assistant installs it into `tools/renderdoc/`. |
+
+The **Frame Inspector** tab saves the frames: `unified/web/capture_session.py` loads RenderDoc through the proxy for one replay, then puts every file back. It's never loaded in normal play.
 
 **`installer/`** builds the setup program and `VERSION` holds the version number.
 
@@ -94,6 +105,7 @@ It holds `config.json`, `MOD/` and `cache_upscaled/`. Those last two, and the Op
 
 - [GUI design](unified/docs/GUI_DESIGN.md): before editing the interface
 - [Engine notes](textures/docs/ENGINE_NOTES.md): how the game loads textures
-- [Frame captures](shadows/docs/TRACE_CAPTURES.md): before guessing what a shader does
+- [Frame Inspector guide](frame_inspector/AGENT_GUIDE.md): before guessing what the game draws, or to test a shader change
+- [Frame findings](shadows/docs/TRACE_CAPTURES.md): what earlier frames showed
 - [Graphics findings](shadows/docs/HANDOFF_capture_analysis.md): what was tried, and what's still open
 - [Code and UX audit](.agents/skills/code-ux-audit/SKILL.md): a review to run on request or before a release

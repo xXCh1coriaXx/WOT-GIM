@@ -1,5 +1,4 @@
 #include "config.h"
-#include "trace.h"
 
 #include <math.h>
 #include <shellapi.h>
@@ -78,8 +77,6 @@ ProxyConfig g_config = {
     50.0f,    // treeShadowDistance
     false,    // wrapAllCallers
     1,        // logLevel
-    false,    // trace
-    8000,     // traceDraws
     0,        // frontCullVsCount
     {}        // frontCullVs
 };
@@ -88,7 +85,6 @@ INIT_ONCE g_initOnce = INIT_ONCE_STATIC_INIT;
 SRWLOCK g_logLock = SRWLOCK_INIT;
 HANDLE g_logFile = INVALID_HANDLE_VALUE;
 bool g_isWotExe = false;
-bool g_isTankiExe = false;  // RU client: wrapped only for Trace=1, with every change off
 bool g_isSupportedWotBuild = false;
 bool g_isSafeMode = false;
 bool g_isTestEnv = false;
@@ -202,7 +198,6 @@ BOOL CALLBACK InitOnceCallback(PINIT_ONCE /*initOnce*/, PVOID param, PVOID* /*co
     HMODULE selfModule = static_cast<HMODULE>(param);
 
     g_isWotExe = CheckExeName(L"WorldOfTanks.exe");
-    g_isTankiExe = CheckExeName(L"Tanki.exe");
     g_isSupportedWotBuild = g_isWotExe && CheckSupportedWotBuild();
     g_isSafeMode = CheckSafeModeLaunch();
     g_isTestEnv = CheckIsTestEnv();
@@ -229,9 +224,6 @@ BOOL CALLBACK InitOnceCallback(PINIT_ONCE /*initOnce*/, PVOID param, PVOID* /*co
             ReadIniFloat(iniPath, L"TreeShadowDistance", 50.0f), 12.0f, 150.0f, 50.0f);
         g_config.wrapAllCallers = GetPrivateProfileIntW(L"ShadowProxy", L"WrapAllCallers", 0, iniPath) != 0;
         g_config.logLevel = static_cast<int>(GetPrivateProfileIntW(L"ShadowProxy", L"LogLevel", 1, iniPath));
-        g_config.trace = GetPrivateProfileIntW(L"ShadowProxy", L"Trace", 0, iniPath) != 0;
-        const UINT draws = GetPrivateProfileIntW(L"ShadowProxy", L"TraceDraws", 8000, iniPath);
-        g_config.traceDraws = draws < 100 ? 100u : (draws > 200000 ? 200000u : draws);
         wchar_t list[512] = {};
         GetPrivateProfileStringW(L"ShadowProxy", L"FrontCullCasterVS", L"", list, 512, iniPath);
         for (wchar_t* p = list; *p && g_config.frontCullVsCount < 16;) {
@@ -247,22 +239,8 @@ BOOL CALLBACK InitOnceCallback(PINIT_ONCE /*initOnce*/, PVOID param, PVOID* /*co
             p = end;
         }
     }
-    if (!g_config.trace && g_isTankiExe) {
-        g_isTankiExe = false;  // never touch the RU client outside a trace
-    }
-    if (g_config.trace && (g_isTankiExe || !g_config.enabled)) {
-        // Observe-only: wrap the device but change nothing the game renders.
-        g_config.enabled = true;
-        g_config.binaryPatch = false;
-        g_config.atlasScale = 1;
-        g_config.treeAtlasScale = 1;
-        g_config.upgradeDepth32 = false;
-        if (g_config.logLevel < 1) {
-            g_config.logLevel = 1;
-        }
-    }
 
-    if (g_config.logLevel > 0 && (g_isWotExe || g_isTankiExe || g_config.wrapAllCallers || g_isTestEnv)) {
+    if (g_config.logLevel > 0 && (g_isWotExe || g_config.wrapAllCallers || g_isTestEnv)) {
         wchar_t logPath[MAX_PATH] = {};
         BuildSiblingPath(selfModule, L"eu_shadow_proxy.log", logPath, MAX_PATH);
         if (logPath[0] != L'\0') {
@@ -312,16 +290,10 @@ BOOL CALLBACK InitOnceCallback(PINIT_ONCE /*initOnce*/, PVOID param, PVOID* /*co
     for (uint32_t i = 0; i < g_config.frontCullVsCount; ++i) {
         ProxyLog(1, "FrontCullCasterVS[%u]=%016llx", i, static_cast<unsigned long long>(g_config.frontCullVs[i]));
     }
-    if (g_config.trace) {
-        ProxyLog(1, "Trace mode (%ls client)", g_isTankiExe ? L"RU Tanki.exe" : L"EU");
-    }
     if (g_isSafeMode) {
         ProxyLog(1, "Safe Mode (-safe); forwarding D3D11 without TankPort changes");
     } else if (g_isWotExe && !g_isSupportedWotBuild) {
         ProxyLog(1, "Unsupported WorldOfTanks.exe build; forwarding D3D11 without TankPort changes");
-    }
-    if (g_config.trace && !g_isSafeMode && (g_isTankiExe || g_isSupportedWotBuild || g_isTestEnv)) {
-        TraceInit(selfModule, iniPath);
     }
 
     return TRUE;
@@ -341,11 +313,11 @@ bool IsSupportedWotBuild() {
     return g_isSupportedWotBuild;
 }
 
-static bool IsEligibleCaller(void* returnAddress) {
-    if (g_isSafeMode || (g_isWotExe && !g_isSupportedWotBuild)) {
+bool IsGameCaller(void* returnAddress) {
+    if (g_isWotExe && !g_isSupportedWotBuild) {
         return false;
     }
-    if (g_config.wrapAllCallers || g_isTestEnv || g_isTankiExe) {
+    if (g_config.wrapAllCallers || g_isTestEnv) {
         return true;
     }
     if (!g_isWotExe) {
@@ -362,7 +334,7 @@ static bool IsEligibleCaller(void* returnAddress) {
 }
 
 bool ShouldWrapCaller(HMODULE /*selfModule*/, void* returnAddress) {
-    return g_config.enabled && IsEligibleCaller(returnAddress);
+    return g_config.enabled && !g_isSafeMode && IsGameCaller(returnAddress);
 }
 
 void ProxyLog(int level, const char* fmt, ...) {

@@ -1,9 +1,9 @@
-  // Frame Inspector tab: takes, lists and compares F10 frame captures.
+  // Frame Inspector tab: takes and lists F10 frame captures.
   const INSPECTOR_ACTIVE_STATES = new Set(["starting", "ready", "running"]);
   const INSPECTOR_LABELS = { off: "Idle", starting: "Starting", ready: "Ready", finished: "Complete", error: "Error" };
   const inspector = {
-    data: { replays: [], traces: [] },
-    replay: "", traceA: "", traceB: "", busy: "", comparison: "", message: "", timer: null,
+    data: { replays: [], captures: [] },
+    replay: "", busy: "", message: "", timer: null,
   };
 
   const inspectorOpen = () => $("panel-inspector").classList.contains("active");
@@ -28,15 +28,25 @@
     }, 1500);
   }
 
-  function renderInspCaptures(items) {
-    $("inspArtifacts").innerHTML = items.length ? items.map((item) => `<li>
-      <span>${escapeHtml(item.name)}${item.selected ? ' <span class="pill">Selected</span>' : ""}</span>
-      <code>${escapeHtml(item.path)}</code>
-      <div class="insp-artifact-actions">
-        <button type="button" class="btn btn-ghost btn-sm" data-artifact-copy="${escapeHtml(item.path)}">Copy path</button>
-        <button type="button" class="btn btn-ghost btn-sm" data-artifact-open="${escapeHtml(item.path)}">Open folder</button>
+  function inspectorPrompt(path) {
+    return `Use the Frame Inspector to study a saved World of Tanks frame.
+
+Frame: ${path}
+Read first: ${inspector.data.guide}
+
+My question: `;
+  }
+
+  function renderInspFrames(items) {
+    $("inspFrames").innerHTML = items.length ? items.map((item) => `<li>
+      <img src="/api/inspector/picture?name=${encodeURIComponent(item.name)}" alt="" loading="lazy">
+      <strong>${new Date(item.saved * 1000).toLocaleString()}</strong>
+      <span class="muted">${escapeHtml([item.replay, item.mods === false ? "without mods" : "", formatBytes(item.bytes)].filter(Boolean).join(" · "))}</span>
+      <div class="insp-frame-actions">
+        <button type="button" class="btn btn-primary btn-sm" data-frame-copy="${escapeHtml(item.path)}">Copy for AI agent</button>
+        <button type="button" class="btn btn-ghost btn-sm" data-frame-open="${escapeHtml(item.path)}">Show in folder</button>
       </div>
-    </li>`).join("") : `<li class="muted">No F10 captures found.</li>`;
+    </li>`).join("") : `<li class="muted">No saved frames yet.</li>`;
   }
 
   function fillInspSelect(id, items, selected, placeholder) {
@@ -56,35 +66,28 @@
     }
     inspector.replay = fillInspSelect("inspReplay", replays, inspector.replay,
       replays.length ? "Choose a replay" : "No client replays found");
-    $("btnOpenInspReplay").disabled = $("btnOpenInspTrace").disabled = !inspector.replay || busy;
-
-    inspector.traceA = fillInspSelect("inspTraceA", data.traces, inspector.traceA, "Select capture A");
-    inspector.traceB = fillInspSelect("inspTraceB", data.traces, inspector.traceB, "Select capture B");
-    $("btnCompareInspTraces").disabled = busy || !inspector.traceA || !inspector.traceB || inspector.traceA === inspector.traceB;
+    $("btnOpenInspReplay").disabled = !inspector.replay || busy;
+    $("btnOpenInspCapture").disabled = !inspector.replay || busy || !data.renderdoc;
+    $("inspSetupHint").hidden = data.renderdoc !== false;
 
     const capture = data.capture?.state || "off";
     const badge = $("inspCaptureBadge");
     badge.textContent = INSPECTOR_LABELS[capture] || capture;
     badge.className = `pill-badge ${capture === "error" ? "pill-red" : ["ready", "finished"].includes(capture) ? "pill-green"
       : INSPECTOR_ACTIVE_STATES.has(capture) ? "pill-amber" : "pill-neutral"}`;
-    $("inspCaptureMessage").textContent = data.capture?.message || "Choose a client replay or browse to a .wotreplay file.";
+    $("inspCaptureMessage").textContent = data.capture?.message || "Choose a replay, or browse to a .wotreplay file.";
 
-    renderInspCaptures(data.traces);
-    const result = $("inspComparison");
-    result.textContent = inspector.comparison;
-    result.hidden = !inspector.comparison;
+    renderInspFrames(data.captures);
     $("inspMessage").textContent = inspector.message;
   }
 
   async function runInspectorTool(action, fields = {}) {
     if (inspector.busy) return;
     inspector.busy = action;
-    inspector.comparison = inspector.message = "";
+    inspector.message = "";
     renderInspector();
     try {
-      const response = await apiFetch("/api/inspector", { method: "POST", body: { action, ...fields } });
-      if (action === "compare_traces") inspector.comparison = response.comparison;
-      else inspector.data = response;
+      inspector.data = await apiFetch("/api/inspector", { method: "POST", body: { action, ...fields } });
     } catch (err) {
       inspector.message = err.message;
     } finally {
@@ -113,25 +116,23 @@
     $("btnRefreshInspector").addEventListener("click", loadInspector);
     $("btnBrowseInspReplay").addEventListener("click", browseInspectorReplay);
     $("btnOpenInspReplay").addEventListener("click", () => runInspectorTool("launch", { replay: inspector.replay }));
-    $("btnOpenInspTrace").addEventListener("click", () => runInspectorTool("launch_trace", { replay: inspector.replay }));
-    $("btnCompareInspTraces").addEventListener("click", () =>
-      runInspectorTool("compare_traces", { a: inspector.traceA, b: inspector.traceB }));
-    for (const [id, field] of [["inspReplay", "replay"], ["inspTraceA", "traceA"], ["inspTraceB", "traceB"]]) {
-      $(id).addEventListener("change", (ev) => {
-        inspector[field] = ev.target.value;
-        renderInspector();
-      });
-    }
-    $("inspArtifacts").addEventListener("click", async (ev) => {
-      const copy = ev.target.closest("[data-artifact-copy]");
-      const open = ev.target.closest("[data-artifact-open]");
-      if (open) await openFolderPath(open.dataset.artifactOpen);
+    $("btnOpenInspCapture").addEventListener("click", () =>
+      runInspectorTool("launch_capture", { replay: inspector.replay, mods: !$("inspWithoutMods").checked }));
+    $("btnInspSetup").addEventListener("click", openSetupAssistant);
+    $("inspReplay").addEventListener("change", (ev) => {
+      inspector.replay = ev.target.value;
+      renderInspector();
+    });
+    $("inspFrames").addEventListener("click", async (ev) => {
+      const copy = ev.target.closest("[data-frame-copy]");
+      const open = ev.target.closest("[data-frame-open]");
+      if (open) await openFolderPath(open.dataset.frameOpen);
       if (!copy) return;
       try {
-        await navigator.clipboard.writeText(copy.dataset.artifactCopy);
-        toast("Path copied.");
+        await navigator.clipboard.writeText(inspectorPrompt(copy.dataset.frameCopy));
+        toast("Copied. Paste it into your agent's chat and add your question.");
       } catch (err) {
-        toast(`Could not copy the path: ${err.message}`, "err");
+        toast(`Could not copy: ${err.message}`, "err");
       }
     });
   }

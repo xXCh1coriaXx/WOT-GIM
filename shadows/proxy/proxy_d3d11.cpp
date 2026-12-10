@@ -1,12 +1,22 @@
 #include "proxy_d3d11.h"
 #include "config.h"
-#include "trace.h"
 
 #include <math.h>
 #include <string.h>
 #include <wchar.h>
 
 namespace {
+
+// FNV-1a 64 of the creation bytecode, the same id the shader index and FrontCullCasterVS use.
+uint64_t ShaderBytecodeHash(const void* bytecode, SIZE_T length) {
+    const uint8_t* p = static_cast<const uint8_t*>(bytecode);
+    uint64_t h = 0xcbf29ce484222325ull;
+    for (SIZE_T i = 0; i < length; ++i) {
+        h ^= p[i];
+        h *= 0x100000001b3ull;
+    }
+    return h;
+}
 
 // Local GUID definitions so we never need -luuid or -ld3d11.
 static const GUID kIID_IUnknown = {
@@ -900,9 +910,6 @@ HRESULT STDMETHODCALLTYPE ProxyDevice::CreateVertexShader(
     if (FAILED(hr) || !ppVertexShader || !*ppVertexShader || !pShaderBytecode) {
         return hr;
     }
-    if (TraceEnabled()) {
-        TraceOnCreateVertexShader(pShaderBytecode, BytecodeLength, *ppVertexShader);
-    }
     const ProxyConfig& cfg = GetProxyConfig();
     if (cfg.frontCullVsCount == 0 || !cfg.enabled) {
         return hr;
@@ -955,11 +962,7 @@ HRESULT STDMETHODCALLTYPE ProxyDevice::CreatePixelShader(
     SIZE_T BytecodeLength,
     ID3D11ClassLinkage* pClassLinkage,
     ID3D11PixelShader** ppPixelShader) {
-    HRESULT hr = m_real->CreatePixelShader(pShaderBytecode, BytecodeLength, pClassLinkage, ppPixelShader);
-    if (SUCCEEDED(hr) && ppPixelShader && TraceEnabled()) {
-        TraceOnCreatePixelShader(pShaderBytecode, BytecodeLength, *ppPixelShader);
-    }
-    return hr;
+    return m_real->CreatePixelShader(pShaderBytecode, BytecodeLength, pClassLinkage, ppPixelShader);
 }
 
 HRESULT STDMETHODCALLTYPE ProxyDevice::CreateHullShader(
@@ -1202,9 +1205,6 @@ ProxyContext::ProxyContext(ProxyDevice* device, ID3D11DeviceContext* realContext
 }
 
 ProxyContext::~ProxyContext() {
-    if (m_isImmediate) {
-        TraceOnContextDestroy(m_real);
-    }
     if (m_rawRS) {
         m_rawRS->Release();
         m_rawRS = nullptr;
@@ -1415,19 +1415,11 @@ void STDMETHODCALLTYPE ProxyContext::VSSetShader(
 
 void STDMETHODCALLTYPE ProxyContext::DrawIndexed(
     UINT IndexCount, UINT StartIndexLocation, INT BaseVertexLocation) {
-    const bool afterDraw = TraceOnDraw(m_real, m_isImmediate, "DI", IndexCount);
     m_real->DrawIndexed(IndexCount, StartIndexLocation, BaseVertexLocation);
-    if (afterDraw) {
-        TraceAfterDraw(m_real);
-    }
 }
 
 void STDMETHODCALLTYPE ProxyContext::Draw(UINT VertexCount, UINT StartVertexLocation) {
-    const bool afterDraw = TraceOnDraw(m_real, m_isImmediate, "D", VertexCount);
     m_real->Draw(VertexCount, StartVertexLocation);
-    if (afterDraw) {
-        TraceAfterDraw(m_real);
-    }
 }
 
 HRESULT STDMETHODCALLTYPE ProxyContext::Map(
@@ -1479,21 +1471,13 @@ void STDMETHODCALLTYPE ProxyContext::IASetIndexBuffer(
 void STDMETHODCALLTYPE ProxyContext::DrawIndexedInstanced(
     UINT IndexCountPerInstance, UINT InstanceCount, UINT StartIndexLocation,
     INT BaseVertexLocation, UINT StartInstanceLocation) {
-    const bool afterDraw = TraceOnDraw(m_real, m_isImmediate, "DII", IndexCountPerInstance * InstanceCount);
     m_real->DrawIndexedInstanced(
         IndexCountPerInstance, InstanceCount, StartIndexLocation, BaseVertexLocation, StartInstanceLocation);
-    if (afterDraw) {
-        TraceAfterDraw(m_real);
-    }
 }
 
 void STDMETHODCALLTYPE ProxyContext::DrawInstanced(
     UINT VertexCountPerInstance, UINT InstanceCount, UINT StartVertexLocation, UINT StartInstanceLocation) {
-    const bool afterDraw = TraceOnDraw(m_real, m_isImmediate, "DIn", VertexCountPerInstance * InstanceCount);
     m_real->DrawInstanced(VertexCountPerInstance, InstanceCount, StartVertexLocation, StartInstanceLocation);
-    if (afterDraw) {
-        TraceAfterDraw(m_real);
-    }
 }
 
 void STDMETHODCALLTYPE ProxyContext::GSSetConstantBuffers(
@@ -1579,7 +1563,6 @@ bool ProxyContext::UpdateShadowPassState(ID3D11DepthStencilView* pDepthStencilVi
 
 void STDMETHODCALLTYPE ProxyContext::OMSetRenderTargets(
     UINT NumViews, ID3D11RenderTargetView* const* ppRenderTargetViews, ID3D11DepthStencilView* pDepthStencilView) {
-    TraceOnRenderTargetsChange(m_real, m_isImmediate);
     bool changed = UpdateShadowPassState(pDepthStencilView);
 
     m_real->OMSetRenderTargets(NumViews, ppRenderTargetViews, pDepthStencilView);
@@ -1596,7 +1579,6 @@ void STDMETHODCALLTYPE ProxyContext::OMSetRenderTargetsAndUnorderedAccessViews(
     UINT UAVStartSlot, UINT NumUAVs, ID3D11UnorderedAccessView* const* ppUnorderedAccessViews,
     const UINT* pUAVInitialCounts) {
     if (NumRTVs != D3D11_KEEP_RENDER_TARGETS_AND_DEPTH_STENCIL) {
-        TraceOnRenderTargetsChange(m_real, m_isImmediate);
         bool changed = UpdateShadowPassState(pDepthStencilView);
 
         m_real->OMSetRenderTargetsAndUnorderedAccessViews(
@@ -1632,29 +1614,17 @@ void STDMETHODCALLTYPE ProxyContext::SOSetTargets(
 }
 
 void STDMETHODCALLTYPE ProxyContext::DrawAuto() {
-    const bool afterDraw = TraceOnDraw(m_real, m_isImmediate, "DA", 0);
     m_real->DrawAuto();
-    if (afterDraw) {
-        TraceAfterDraw(m_real);
-    }
 }
 
 void STDMETHODCALLTYPE ProxyContext::DrawIndexedInstancedIndirect(
     ID3D11Buffer* pBufferForArgs, UINT AlignedByteOffsetForArgs) {
-    const bool afterDraw = TraceOnDraw(m_real, m_isImmediate, "DIIi", 0);
     m_real->DrawIndexedInstancedIndirect(pBufferForArgs, AlignedByteOffsetForArgs);
-    if (afterDraw) {
-        TraceAfterDraw(m_real);
-    }
 }
 
 void STDMETHODCALLTYPE ProxyContext::DrawInstancedIndirect(
     ID3D11Buffer* pBufferForArgs, UINT AlignedByteOffsetForArgs) {
-    const bool afterDraw = TraceOnDraw(m_real, m_isImmediate, "DIni", 0);
     m_real->DrawInstancedIndirect(pBufferForArgs, AlignedByteOffsetForArgs);
-    if (afterDraw) {
-        TraceAfterDraw(m_real);
-    }
 }
 
 void STDMETHODCALLTYPE ProxyContext::Dispatch(
@@ -1799,9 +1769,6 @@ void STDMETHODCALLTYPE ProxyContext::ResolveSubresource(
 
 void STDMETHODCALLTYPE ProxyContext::ExecuteCommandList(
     ID3D11CommandList* pCommandList, WINBOOL RestoreContextState) {
-    if (m_isImmediate) {
-        TraceOnExecuteCommandList(m_real);
-    }
     m_real->ExecuteCommandList(pCommandList, RestoreContextState);
     if (!RestoreContextState) {
         ResetTrackedState();
@@ -2100,9 +2067,6 @@ void STDMETHODCALLTYPE ProxyContext::CSGetConstantBuffers(
 }
 
 void STDMETHODCALLTYPE ProxyContext::ClearState() {
-    if (m_isImmediate) {
-        TraceOnContextBoundary(m_real);
-    }
     ResetTrackedState();
     m_real->ClearState();
 }

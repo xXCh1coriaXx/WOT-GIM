@@ -12,6 +12,7 @@ import threading
 import time
 import unittest
 import zipfile
+from pathlib import Path
 from unittest import mock
 
 REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
@@ -218,6 +219,28 @@ class DownloadTests(unittest.TestCase):
                 self.assertEqual(sa.missing_tools(), [])
             self.assertFalse(os.path.exists(os.path.join(tmp, "tools", "realesrgan", "models", "realesrgan-x4plus.bin")))
             self.assertFalse(os.path.exists(os.path.join(tmp, "tools", "realesrgan", "input.jpg")))
+
+
+    def test_install_renderdoc_replaces_the_whole_folder(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / "tools" / "renderdoc"
+            target.mkdir(parents=True)
+            (target / "old.dll").touch()
+
+            def fake_download(url, sha, dest, emit, cancel):
+                with zipfile.ZipFile(dest, "w") as zf:
+                    for member in ("qrenderdoc.exe", "renderdoc.dll", "plugins/a.dll"):
+                        zf.writestr("RenderDoc_1.47_64/" + member, member)
+
+            with mock.patch.multiple(sa.frame_engine, TOOL_DIR=target, DLL=target / "renderdoc.dll",
+                                     APP=target / "qrenderdoc.exe"), \
+                    mock.patch.object(sa, "_download", side_effect=fake_download):
+                self.assertFalse(sa.frame_engine.ready())
+                sa.run_action("renderdoc", {})
+                self.assertTrue(sa.frame_engine.ready())
+            self.assertTrue((target / "plugins" / "a.dll").is_file())
+            self.assertFalse((target / "old.dll").exists())
+            self.assertEqual([p.name for p in target.parent.iterdir()], ["renderdoc"])
 
 
 class RunActionTests(unittest.TestCase):

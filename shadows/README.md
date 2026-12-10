@@ -59,7 +59,7 @@ python -B proxy\build_proxy.py        # d3d11.dll, then its tests (--install, --
 ```
 
 - The shader build refuses to run on shaders it doesn't recognise, and checks every result with Direct3D.
-- Shadow edges use a 6×6 filter, so they stay smooth when you zoom in.
+- Tank shadows use a 4×4 filter with sharpened edges, and tree shadows a softer 6×6 one. Both stay smooth when you zoom in.
 - The proxy build checks that all 51 functions of the real `d3d11.dll` are there, then tests every atlas size.
 - Undo snapshots are in `<game>\.shadow-port\2.4.2.1`.
 
@@ -82,5 +82,4 @@ The file is `<game>\win64\eu_shadow_proxy.ini`. The app writes it for you, so yo
 | `CasterFixedBiasCancel` | `0.0001` | Cancels the fixed bias in the tank shaders |
 | `FrontCullCasterVS` | empty | Tank shaders that cast shadows from their back faces, as a list of up to 16 hashes. Recommended: `b3a74bec86f9cb71, be04eb514ea30424`. Why: [TRACE_CAPTURES.md](docs/TRACE_CAPTURES.md). |
 | `WrapAllCallers` | `0` | `1` also affects the in-game browser and overlays |
-| `Trace`, `TraceDraws` | `0`, `8000` | `Trace=1` lets F10 record a frame for debugging. See [TRACE_CAPTURES.md](docs/TRACE_CAPTURES.md). |
 | `LogLevel` | `1` | `0` off, `1` normal, `2` detailed. The log is `win64\eu_shadow_proxy.log`. |
