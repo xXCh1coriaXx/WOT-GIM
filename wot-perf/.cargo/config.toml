@@ -1,0 +1,5 @@
+# Zig's dlltool writes imports that GNU ld mixes up: the EXE builds but crashes at start. LLD, which ships with Rust,
+# links them correctly. build.py adds the path to dlltool, because that can't be relative here.
+[target.x86_64-pc-windows-gnu]
+linker = "rust-lld"
+rustflags = ["-Clinker-flavor=ld.lld"]

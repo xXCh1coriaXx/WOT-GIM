@@ -1,0 +1,11 @@
+[package]
+name = "stalltest"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+
+[profile.release]
+debug = 1
+strip = false
+opt-level = 2
