@@ -2,21 +2,16 @@
 """Small windows drawn with the engine's own GUI pieces: boxes, labels, buttons and sliders.
 
 Everything is placed in pixels of a 1440-line screen, from the top left of its window, and scaled to the real one.
-The game is never asked for clicks: tick() gets the cursor and the button state on every frame."""
+The game is never asked for clicks: tick() gets the cursor and the button state on every frame.
+Colours are the textures studio_art.py made, because the engine ignores the colour of a box."""
 
 import GUI
 
-WHITE = 'gui/wotgim_studio/white.dds'
-FONT = 'default_medium.font'
 LINES = 1440.0
-
-BACK = (12.0, 13.0, 15.0, 225.0)
-CONTROL = (46.0, 49.0, 54.0, 255.0)
-HOVER = (70.0, 74.0, 81.0, 255.0)
-ACCENT = (255.0, 106.0, 26.0, 255.0)
-TEXT = (235.0, 235.0, 235.0, 255.0)
-MUTED = (160.0, 163.0, 168.0, 255.0)
-
+FONT_SIZES = (17, 22, 33)
+TEXT = (236.0, 236.0, 236.0, 255.0)
+MUTED = (150.0, 154.0, 161.0, 255.0)
+ACCENT = (255.0, 126.0, 54.0, 255.0)
 
 # Smaller is nearer. The game draws its own battle screen at 0.1, so everything here stays below that.
 
@@ -38,22 +33,25 @@ class Screen(object):
     def cursor(self, clip_x, clip_y):
         return (clip_x + 1.0) * 0.5 * self.width / self.scale, (1.0 - clip_y) * 0.5 * self.height / self.scale
 
+    def font(self, style):
+        size = min(FONT_SIZES, key=lambda pixels: abs(pixels - 22.0 * self.scale))
+        return 'wotgim_%s_%d.font' % (style, size)
 
-def _prepare(piece, colour, depth):
+
+def _prepare(piece, depth):
     kinds = GUI.Simple
     piece.horizontalAnchor = kinds.eHAnchor.LEFT
     piece.horizontalPositionMode = kinds.ePositionMode.CLIP
     piece.verticalPositionMode = kinds.ePositionMode.CLIP
     piece.materialFX = kinds.eMaterialFX.BLEND
-    piece.colour = colour
     piece.position = (0.0, 0.0, depth)
     return piece
 
 
 class Box(object):
     def __init__(self, panel, x, y, width, height, colour, depth=0.08):
-        self.panel, self.depth = panel, depth
-        self.piece = _prepare(GUI.Simple(WHITE), colour, depth)
+        self.panel, self.depth, self.colour = panel, depth, colour
+        self.piece = _prepare(GUI.Simple('gui/wotgim_studio/%s.dds' % colour), depth)
         self.piece.verticalAnchor = GUI.Simple.eVAnchor.TOP
         self.piece.widthMode = self.piece.heightMode = GUI.Simple.eSizeMode.CLIP
         self.move(x, y, width, height)
@@ -67,20 +65,25 @@ class Box(object):
     def place(self):
         self.piece.position = self.panel.point(self.x, self.y) + (self.depth,)
 
-    def holds(self, x, y):
-        return self.x <= x < self.x + self.width and self.y <= y < self.y + self.height
+    def paint(self, colour):
+        if self.colour != colour:
+            self.colour = colour
+            self.piece.textureName = 'gui/wotgim_studio/%s.dds' % colour
 
 
 class Label(object):
-    """One line of text. `middle` is the height of its centre."""
+    """One line of text. `middle` is the height of its centre. side: 'LEFT', 'CENTER' or 'RIGHT' of x."""
 
-    def __init__(self, panel, x, middle, text, colour=TEXT, font=FONT, centred=False, depth=0.05):
-        self.piece = _prepare(GUI.Text(text), colour, depth)
-        self.piece.font = font
+    def __init__(self, panel, x, middle, text, colour=TEXT, style='text', side='LEFT', depth=0.05):
+        self.piece = _prepare(GUI.Text(text), depth)
+        try:
+            self.piece.font = panel.screen.font(style)
+        except Exception:
+            self.piece.font = 'verdana_medium.font'
+        self.piece.colour = self.colour = colour
         self.piece.verticalAnchor = GUI.Simple.eVAnchor.CENTER
-        if centred:
-            self.piece.horizontalAnchor = GUI.Simple.eHAnchor.CENTER
-        self.panel, self.x, self.y, self.depth = panel, x, middle, depth
+        self.piece.horizontalAnchor = getattr(GUI.Simple.eHAnchor, side)
+        self.panel, self.x, self.y, self.depth, self.text = panel, x, middle, depth, text
         self.place()
         panel.add(self)
 
@@ -88,23 +91,42 @@ class Label(object):
         self.piece.position = self.panel.point(self.x, self.y) + (self.depth,)
 
     def set(self, text, colour=None):
-        if self.piece.text != text:
-            self.piece.text = text
-        if colour is not None:
-            self.piece.colour = colour
+        if self.text != text:
+            self.piece.text = self.text = text
+        if colour is not None and colour != self.colour:
+            self.piece.colour = self.colour = colour
 
 
-class Title(object):
+class Control(object):
+    """Something the mouse can use. `read` is asked on every frame, so the window also follows the keys."""
+
+    def __init__(self, panel, x, y, width, height):
+        self.panel, self.x, self.y, self.width, self.height = panel, x, y, width, height
+        panel.controls.append(self)
+
+    def holds(self, x, y):
+        return self.x <= x < self.x + self.width and self.y <= y < self.y + self.height
+
+    def paint(self, hover):
+        pass
+
+    def press(self, x, y):
+        pass
+
+    def drag(self, x, y):
+        pass
+
+    def release(self):
+        pass
+
+
+class Title(Control):
     """The bar that moves its window."""
 
     def __init__(self, panel, width, height, text):
-        self.panel = panel
-        self.box = Box(panel, 0, 0, width, height, CONTROL, 0.085)
-        Label(panel, 20, height / 2.0, text, ACCENT)
-        panel.controls.append(self)
-
-    def paint(self, hover):
-        self.box.piece.colour = HOVER if hover else CONTROL
+        Control.__init__(self, panel, 0, 0, width, height)
+        self.box = Box(panel, 0, 0, width, height, 'title', 0.085)
+        Label(panel, 18, height / 2.0, text, ACCENT, 'bold')
 
     def press(self, x, y):
         self.grip = x, y
@@ -113,49 +135,66 @@ class Title(object):
         self.panel.move(self.panel.x + x - self.grip[0], self.panel.y + y - self.grip[1])
 
 
-class Button(object):
-    def __init__(self, panel, x, y, width, text, action, height=44):
-        self.box = Box(panel, x, y, width, height, CONTROL, 0.07)
-        self.label = Label(panel, x + width / 2.0, y + height / 2.0, text, centred=True)
-        self.action, self.on = action, False
-        panel.controls.append(self)
+class Button(Control):
+    def __init__(self, panel, x, y, width, text, action, read=None, height=38):
+        Control.__init__(self, panel, x, y, width, height)
+        self.box = Box(panel, x, y, width, height, 'control', 0.07)
+        self.label = Label(panel, x + width / 2.0, y + height / 2.0, text, side='CENTER')
+        self.action, self.read = action, read
 
     def paint(self, hover):
-        self.box.piece.colour = ACCENT if self.on else HOVER if hover else CONTROL
+        if self.read is not None and self.read():
+            self.box.paint('accent_hover' if hover else 'accent')
+        else:
+            self.box.paint('hover' if hover else 'control')
 
     def press(self, x, y):
         self.action()
 
-    def drag(self, x, y):
-        pass
 
+class Slider(Control):
+    """A name, its value as text, and a bar below them. action and read use 0 to 1."""
 
-class Slider(object):
-    def __init__(self, panel, x, y, width, value, action, height=44):
-        self.box = Box(panel, x, y, width, height, (0.0, 0.0, 0.0, 0.0), 0.07)
-        self.track = Box(panel, x, y + height / 2.0 - 3, width, 6, CONTROL, 0.065)
-        self.fill = Box(panel, x, y + height / 2.0 - 3, 0, 6, ACCENT, 0.06)
-        self.knob = Box(panel, x, y + height / 2.0 - 12, 12, 24, TEXT, 0.055)
-        self.action = action
-        self.show(value)
-        panel.controls.append(self)
+    HEIGHT = 58
+
+    def __init__(self, panel, x, y, width, name, action, read, show, on_release=False):
+        Control.__init__(self, panel, x, y, width, self.HEIGHT)
+        Label(panel, x, y + 13, name, MUTED)
+        self.value_label = Label(panel, x + width, y + 13, '', side='RIGHT')
+        self.track = Box(panel, x, y + 38, width, 6, 'line', 0.075)
+        self.fill = Box(panel, x, y + 38, 0, 6, 'accent', 0.07)
+        self.knob = Box(panel, x, y + 30, 10, 22, 'knob', 0.065)
+        self.action, self.read, self.text, self.on_release = action, read, show, on_release
+        self.value, self.held = None, False
+        self.show(read())
 
     def show(self, value):
-        """Value from 0 to 1."""
-        self.value = min(1.0, max(0.0, value))
-        along = self.value * (self.box.width - 12)
-        self.fill.move(self.box.x, self.fill.y, along, 6)
-        self.knob.move(self.box.x + along, self.knob.y, 12, 24)
+        value = min(1.0, max(0.0, value))
+        if value != self.value:
+            self.value = value
+            along = value * (self.width - 10)
+            self.fill.move(self.x, self.fill.y, along, 6)
+            self.knob.move(self.x + along, self.knob.y, 10, 22)
+        self.value_label.set(self.text(value))
 
     def paint(self, hover):
-        self.knob.piece.colour = ACCENT if hover else TEXT
+        if not self.held:
+            self.show(self.read())
+        self.knob.paint('accent_hover' if hover else 'knob')
 
     def press(self, x, y):
+        self.held = True
         self.drag(x, y)
 
     def drag(self, x, y):
-        self.show((x - self.box.x - 6) / float(self.box.width - 12))
-        self.action(self.value)
+        self.show((x - self.x - 5) / float(self.width - 10))
+        if not self.on_release:
+            self.action(self.value)
+
+    def release(self):
+        if self.held and self.on_release:
+            self.action(self.value)
+        self.held = False
 
 
 class Panel(object):
@@ -187,34 +226,41 @@ class Panel(object):
             for part in self.parts:
                 part.piece.visible = visible
 
-    def under(self, clip_x, clip_y):
-        x, y = self.screen.cursor(clip_x, clip_y)
-        return 0 <= x - self.x < self.width and 0 <= y - self.y < self.height
-
-    def release(self):
-        self.held, self.was_down = None, False
-        for control in self.controls:
-            control.paint(False)
-
     def tick(self, clip_x, clip_y, down):
-        """Follow the cursor for one frame. A press counts where it starts, and a slider keeps it until release."""
+        """Follow the cursor for one frame. A press counts where it starts, and that control keeps it until release."""
         x, y = self.screen.cursor(clip_x, clip_y)
         x, y = x - self.x, y - self.y
         over = None
         for control in self.controls:
-            if control.box.holds(x, y):
+            if control.holds(x, y):
                 over = control
-        if down and not self.was_down:
+        pressed, self.was_down = down and not self.was_down, down
+        if pressed:
             self.held = over
             if over is not None:
                 over.press(x, y)
         elif down and self.held is not None:
             self.held.drag(x, y)
         elif not down:
-            self.held = None
-        self.was_down = down
+            self._let_go()
         for control in self.controls:
-            control.paint(control is over or control is self.held)
+            control.paint(control is self.held if self.held is not None else control is over)
+
+    def under(self, clip_x, clip_y):
+        x, y = self.screen.cursor(clip_x, clip_y)
+        return 0 <= x - self.x < self.width and 0 <= y - self.y < self.height
+
+    def _let_go(self):
+        held, self.held = self.held, None
+        if held is not None:
+            held.release()
+
+    def idle(self):
+        """A frame without the mouse."""
+        self._let_go()
+        self.was_down = True
+        for control in self.controls:
+            control.paint(False)
 
     def close(self):
         for part in self.parts:

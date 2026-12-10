@@ -92,7 +92,7 @@ except ImportError:
 GARAGE_MOD_ENTRY = "res/scripts/client/gui/mods/mod_wotgim_garage.pyc"
 REPLAY_CAM_MOD_ENTRY = "res/scripts/client/gui/mods/mod_wotgim_replay_cam.pyc"
 STUDIO_PACKAGE = "res/scripts/client/gui/mods/wotgim_studio"  # the free camera's panel
-STUDIO_SCRIPTS = ("__init__.py", "effects.py", "panel.py")
+STUDIO_SCRIPTS = ("__init__.py", "effects.py", "motion.py", "panel.py")
 
 CORE_WOTMOD = "zzz_wotgim_core.wotmod"
 SUPERSEDED_WOTMODS = (
@@ -358,8 +358,9 @@ def build_unified_core_wotmod(
             for name in STUDIO_SCRIPTS:
                 with open(os.path.join(studio_dir, name), "r", encoding="utf-8") as fh:
                     entries[f"{STUDIO_PACKAGE}/{name}c"] = build_py27_exec_pyc(fh.read(), filename=f"wotgim_studio/{name}")
-            with open(os.path.join(studio_dir, "white.dds"), "rb") as fh:
-                entries["res/gui/wotgim_studio/white.dds"] = fh.read()
+            from replay_lab import studio_art  # noqa: PLC0415
+
+            entries.update(studio_art.entries())
 
     _emit(progress_cb, "core", 4, 5, f"Writing {CORE_WOTMOD}")
     if _core_config_signature(game_dir, config) != core_sig:
@@ -428,7 +429,7 @@ def _core_config_signature(game_dir: str, config: Dict[str, Any]) -> str:
     sources = {}
     for relative in ("unified/unified_core.py", "unified/garage_sync/mod_wotgim_garage.py",
                      "unified/garage_sync/py27_pyc.py", "unified/replay_lab/mod_wotgim_replay_cam.py",
-                     *(f"unified/replay_lab/studio/{name}" for name in (*STUDIO_SCRIPTS, "white.dds")),
+                     "unified/replay_lab/studio_art.py", *(f"unified/replay_lab/studio/{name}" for name in STUDIO_SCRIPTS),
                      "shadows/ao_kernel.py", "shadows/build.py", "shadows/effect.py",
                      "shadows/shadow_kernel.py", "shadows/ss_shadows_kernel.py", "shadows/terrain_kernel.py",
                      "shadows/validate_shader.py",

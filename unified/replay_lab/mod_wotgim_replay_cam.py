@@ -829,7 +829,7 @@ def _ease_video_fov(dt):
     global _shown_video_fov
     if _shown_video_fov is None:
         _shown_video_fov = float(BigWorld.projection().fov)
-    left = math.log(_shown_video_fov / _desired_video_fov) * math.exp(-_ZOOM_EASE * dt)
+    left = math.log(_shown_video_fov / _desired_video_fov) * math.exp(-dt / (1.0 / _ZOOM_EASE + (0.0 if studio is None else studio.zoom_delay())))
     _shown_video_fov = _desired_video_fov * math.exp(left) if abs(left) > 1e-4 else _desired_video_fov
     BigWorld.projection().fov = _shown_video_fov
 
@@ -861,7 +861,8 @@ def _wrapped_vc_handle_mouse_event(self, dx, dy, dz):
     if dz:
         _handle_video_scroll(dz, cam=self)
     if _orig_vc_handle_mouse_event is not None:
-        look = _MOUSE_LOOK * _zoom_scale()  # so the picture moves equally far on screen at every zoom
+        speed = _MOUSE_LOOK if studio is None else studio.settings['mouse']
+        look = speed * _zoom_scale()  # so the picture moves equally far on screen at every zoom
         return _orig_vc_handle_mouse_event(self, dx * look, dy * look, 0)
     return None
 
@@ -889,6 +890,8 @@ def _wrapped_vc_update(self):
 
     if studio is not None:
         studio.wake()
+    before = [None if v is None else Math.Vector3(v.x, v.y, v.z)  # copies: the game moves these in place
+              for v in (getattr(self, '_position', None), getattr(self, '_ypr', None))]
 
     zoom_sensor = getattr(self, '_zoomSensor', None)
     zoom_vel = float(getattr(zoom_sensor, 'currentVelocity', 0.0) or 0.0) if zoom_sensor is not None else 0.0
@@ -948,6 +951,8 @@ def _wrapped_vc_update(self):
         new_pitch = max(-_PITCH_LIMIT, min(_PITCH_LIMIT, float(cur.y) + d_pitch))
         new_roll = _wrap_angle_pi(float(cur.z) + d_roll)
         _apply_vc_ypr_and_view(self, Math.Vector3(new_yaw, new_pitch, new_roll))
+    if studio is not None:
+        studio.steady(self, before, dt)
     return res
 
 

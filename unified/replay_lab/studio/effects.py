@@ -1,48 +1,44 @@
 # -*- coding: utf-8 -*-
 """Film effects the engine already has. restore() puts back whatever was changed."""
 
+import AvatarInputHandler.cameras as cameras
 import BattleReplay
 import BigWorld
 import Math
+from ProjectileMover import collideDynamicAndStatic
 
-_GAME_MOTION_BLUR = 0.12  # what the garage camera sets
+from . import motion
+
+COLOUR = ('Brightness', 'Contrast', 'Saturation')
 
 
 class Effects(object):
     def __init__(self):
         self._helper = None
         self._undo = {}
+        self._colours = {}
 
     def _change(self, name, undo):
         self._undo.setdefault(name, undo)
 
-    def _camera_helper(self):
-        # The same object the game's own battle intro camera uses for its blurred background.
-        if self._helper is None:
-            self._helper = BigWorld.PyCustomizationHelper(None, 0, False, None)
-        return self._helper
-
-    def blur_background(self, on, focus=15.0):
+    def blur_background(self, on, focus=15.0, strength=0.5):
         """Sharp around `focus` metres from the camera, blurred in front of it and behind it."""
-        helper = self._camera_helper()
+        if not on and 'blur' not in self._undo:
+            return
+        if self._helper is None:
+            # The same object the game's own battle intro camera uses.
+            self._helper = BigWorld.PyCustomizationHelper(None, 0, False, None)
+        helper = self._helper
 
         def undo():
             helper.setDOFenabled(False)
             helper.setDOFparams(0.0, 0.0, 0.0, 0.0)
 
-        self._change('dof', undo)
+        self._change('blur', undo)
         if on:
-            helper.setDOFparams(focus * 0.5, focus * 0.4, focus * 1.4, focus * 1.5)
+            near_start, near_distance, far_start, far_distance = motion.blur_ranges(focus, strength)
+            helper.setDOFparams(near_start, near_distance, far_start, far_distance)
         helper.setDOFenabled(bool(on))
-
-    def motion_blur(self, amount, switch=False):
-        """None is the game's own amount. `switch` also turns the effect itself on."""
-        helper = self._camera_helper()
-        self._change('motion blur', lambda: helper.setMotionBlurAmount(_GAME_MOTION_BLUR))
-        if switch:
-            self._change('motion blur switch', lambda: helper.setMotionBlurEnabled(False))
-            helper.setMotionBlurEnabled(amount is not None)
-        helper.setMotionBlurAmount(_GAME_MOTION_BLUR if amount is None else float(amount))
 
     def vignette(self, strength):
         settings = BigWorld.WGRenderSettings()
@@ -50,29 +46,86 @@ class Effects(object):
         self._change('vignette', lambda: settings.setVignetteSettings(before))
         settings.setVignetteSettings(Math.Vector4(0.0, 0.0, 0.0, float(strength)))
 
-    def saturation(self, value):
-        before = BigWorld.getColorSaturation()
-        self._change('saturation', lambda: BigWorld.setColorSaturation(before))
-        BigWorld.setColorSaturation(float(value))
+    def colour(self, name, amount):
+        """Brightness, contrast or saturation. 1 is the player's own setting."""
+        setter = getattr(BigWorld, 'setColor' + name)
+        if name not in self._colours:
+            before = self._colours[name] = float(getattr(BigWorld, 'getColor' + name)())
+            self._change(name, lambda: setter(before))
+        own = self._colours[name]
+        setter(own * amount if own else (amount - 1.0) * 0.5)
 
-    def speed(self, value):
-        """Any replay speed. The game's own keys only know 1/16, 1/8, 1/4 and so on."""
-        replay = BattleReplay.g_replayCtrl
-        self._change('speed', lambda: replay.setPlaybackSpeedIdx(replay._BattleReplay__playbackSpeedModifiers.index(1.0)))
-        if value <= 0.0:
-            replay.setPlaybackSpeedIdx(0)
-            return
-        if replay._BattleReplay__playbackSpeedIdx == 0:
-            replay.resetPlaybackSpeedIdx()  # lets the turret turn again after a pause
-        replay._BattleReplay__replayCtrl.playbackSpeed = float(value)
-
-    def restore(self):
+    def restore(self, names=None):
         """Every effect gets its turn, even if one of them fails. Returns what went wrong."""
         problems = []
-        for name, undo in sorted(self._undo.items()):
+        for name in sorted(self._undo if names is None else [n for n in names if n in self._undo]):
             try:
-                undo()
+                self._undo.pop(name)()
             except Exception as error:
                 problems.append('%s: %s' % (name, error))
-        self._undo, self._helper = {}, None
         return problems
+
+
+def distance_ahead():
+    """Metres to whatever is in the middle of the screen, or None for the sky."""
+    direction, start = cameras.getWorldRayAndPoint(0.0, 0.0)
+    direction.normalise()
+    hit = collideDynamicAndStatic(start, start + direction.scale(2000.0), (), 0)
+    if hit is None or hit[0] is None:
+        return None
+    return float((hit[0] - start).length)
+
+
+class Time(object):
+    """The replay's clock. Its own keys only know 1/16, 1/8, 1/4 and so on."""
+
+    def __init__(self):
+        self.target = None
+
+    def _replay(self):
+        return BattleReplay.g_replayCtrl
+
+    def speed(self):
+        return float(self._replay()._BattleReplay__replayCtrl.playbackSpeed)
+
+    def paused(self):
+        return self._replay()._BattleReplay__playbackSpeedIdx == 0
+
+    def pause(self, on):
+        self.target = None
+        if on:
+            self._replay().setPlaybackSpeedIdx(0)
+        elif self.paused():
+            self._replay().resetPlaybackSpeedIdx()  # lets the turret turn again too
+
+    def go(self, value, smoothly):
+        self.pause(False)
+        if smoothly and self.speed() > 0.0:
+            self.target = value
+        else:
+            self._replay()._BattleReplay__replayCtrl.playbackSpeed = float(value)
+
+    def follow(self, dt):
+        if self.target is None:
+            return
+        if self.paused():
+            self.target = None
+            return
+        value = motion.ease(self.speed(), self.target, 0.25, dt)
+        self._replay()._BattleReplay__replayCtrl.playbackSpeed = value
+        if value == self.target:
+            self.target = None
+
+    def normal(self):
+        replay = self._replay()
+        self.target = None
+        replay.setPlaybackSpeedIdx(replay._BattleReplay__playbackSpeedModifiers.index(1.0))
+
+    def now(self):
+        return float(self._replay().currentTime)
+
+    def end(self):
+        return float(self._replay()._BattleReplay__replayCtrl.getTimeMark(BattleReplay.REPLAY_TIME_MARK_REPLAY_FINISHED))
+
+    def jump(self, seconds):
+        self._replay().timeWarp(max(0.0, min(seconds, self.end() - 1.0)))

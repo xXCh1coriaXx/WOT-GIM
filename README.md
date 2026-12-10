@@ -48,6 +48,8 @@ That's it. Get close to your tank to see the difference.
 
 **Replay Lab.** Open a replay from the **Replay Lab** tab. In the replay, press **F3** for the free camera, **Ctrl+F8** to save the scene and **Ctrl+F9** to take a screenshot. The tab lists all the controls.
 
+For films, hold **Ctrl** in the free camera and click **Studio** (or press **F4**). The window has camera smoothing and hand-held shake, any replay speed, and film effects such as a blurred background and black bars. Drag it by its title. Everything goes back to normal when you leave the free camera.
+
 **Frame Inspector.** Save everything the game draws in one frame, for you or an AI agent to study. Pick a replay, click **Open for F10**, pause where you want and press **F10**. Agents that work in this project find the saved frames on their own. It uses RenderDoc, which you install once in **Settings & Git** > **Setup Assistant**.
 
 ### Graphics options

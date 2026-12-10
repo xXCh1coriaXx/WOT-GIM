@@ -904,7 +904,7 @@ class TestReplayCamModAndPackaging(unittest.TestCase):
                 self.assertEqual(zf.read(unified_core.REPLAY_CAM_MOD_ENTRY)[:4], PY27_MAGIC)
                 for name in unified_core.STUDIO_SCRIPTS:
                     self.assertEqual(zf.read(f"{unified_core.STUDIO_PACKAGE}/{name}c")[:4], PY27_MAGIC)
-                self.assertEqual(zf.read("res/gui/wotgim_studio/white.dds")[:4], b"DDS ")
+                self.assertEqual(zf.read("res/gui/wotgim_studio/back.dds")[:4], b"DDS ")
 
             st_before = verify_unified.get_unified_status(str(root), str(out_dir), cfg, prefs_path=str(root / "prefs.xml"))
             self.assertFalse(st_before["core"]["replay_cam_installed"])
