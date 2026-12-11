@@ -65,7 +65,7 @@ These are on the **Graphics** tab, except the last one. A switch that is off sho
 |---|---|
 | Softer tank and tree shadows | Smoother shadow edges. |
 | Soft building shadows | Shadows of buildings, bridges and distant trees are sharp where they touch the ground and softer the higher the object is. Needs the game's Shadow Quality on Maximum. |
-| Water trails for every tank | Every tank leaves wakes in shallow water, not only yours. |
+| Water trails for every tank | Tracked tanks leave wakes in shallow water. If trails are missing, use **Tools → Rebuild everything**. |
 | Smoother ground blending | Uses the RU client's setting for how ground textures mix where they meet. |
 | Longer shadow distance | Shadows reach further: 300 m for tanks, 50 m for trees. |
 | Sharper shadows far away | Keeps shadows sharp further away. Needs Longer shadow distance. |
@@ -101,6 +101,7 @@ Close the game and the app, then uninstall from **Windows Settings → Apps**. T
 | The game isn't found | In **Settings > Game**, choose the main World of Tanks folder. |
 | "File is in use" | Close the game and the Wargaming launcher, then try again. |
 | Textures don't look sharper | Set Texture Quality to **Maximum** and get close to the tank. The game uses smaller textures at a distance on purpose. |
+| Water trails are missing on other tracked tanks | Close the game and use **Tools → Rebuild everything**. The next game start takes a little longer. |
 | I want proof it's working | Turn on **Size labels** for the tank and click **Apply to game**. Coloured labels on the tank show which texture size is loaded. Turn them off when you're done. |
 | The uninstaller says the app is running | Close it from the tray icon too. |
 | The app opens in a browser | Install Microsoft Edge WebView2 to get the normal window. |

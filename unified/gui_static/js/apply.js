@@ -20,7 +20,7 @@ function joinNames(names, max = 3) {
 }
 
 // What the user sees as one change each: a tank, the graphics pack, camouflages, attachments, Camera Studio,
-// the graphics patch. A draft edit and the rebuild it causes are one unit, because the plan already includes the draft.
+// the graphics patch and a vehicle data cache refresh. The plan already includes the effect of draft edits.
 function applyUnits(plan, tankNames = {}) {
   const units = [];
   if (!plan?.valid) return units;
@@ -32,6 +32,7 @@ function applyUnits(plan, tankNames = {}) {
   for (const key of plan.tanks_remove || []) tankActions.set(key, "remove");
   if (plan.core_build) add("core", "Graphics pack", "build");
   else if (plan.core_sync) add("core", "Graphics pack", "sync");
+  if (plan.data_cache_refresh) add("data_cache", "Vehicle data cache", "refresh");
   for (const [key, action] of tankActions) add(`tank:${key}`, name(key), action);
   if (plan.camos_build) add("camos", "Camouflages", "build");
   else if (plan.camos_sync) add("camos", "Camouflages", "sync");
@@ -62,6 +63,7 @@ function applyDetailGroups(units, plan, diff, tankNames = {}) {
     { label: "Will be copied into the game", items: labelsFor("sync") },
     { label: "Will be removed", items: labelsFor("remove") },
     { label: "Graphics patch", items: labelsFor("apply") },
+    { label: "Will be refreshed", items: labelsFor("refresh") },
     { label: "Can't apply", items: applyBlockers(plan), cls: "warn" },
   );
   for (const path of plan?.cleanup_preserved || []) {
@@ -88,7 +90,7 @@ function jobTitle(job, total) {
   if (!job) return "Working…";
   if (total > 1) return "Applying…";
   const label = job.label || "";
-  if (/^(Sync |Cleanup|Graphics patch|Blocked)/.test(label)) return "Applying…";
+  if (/^(Sync |Cleanup|Graphics patch|Blocked)/.test(label) || job.target === "data_cache") return "Applying…";
   if (JOB_PARTS[job.target]) return `Building ${JOB_PARTS[job.target]}…`;
   if (job.target && !job.target.includes(":") && !["cleanup", "native", "deploy"].includes(job.target)) {
     return `Building ${label}…`;
@@ -180,6 +182,7 @@ function computeApplyState(input) {
   // A new PC has unbuilt packages from the start. Those are no changes the user made, so before "changes ready"
   // come the missing parts and the first tank.
   const noTanks = !(status.tanks || []).length && planReady && !diff.hasChanges && !(pending && isRealFailure(lastOutcome))
+    && !(units.length === 1 && units[0].id === "data_cache")
     && !units.some((u) => u.id.startsWith("tank:"));
   if (noTanks) {
     const pendingSetup = pendingSetupSteps(setup);
@@ -218,6 +221,7 @@ function computeApplyState(input) {
     if (named("sync").length) verbs.push(`copies ${joinNames(named("sync"))} into the game`);
     if (named("remove").length) verbs.push(`removes ${joinNames(named("remove"))}`);
     if (named("apply").length) verbs.push("updates the graphics patch");
+    if (named("refresh").length) verbs.push("refreshes the game's vehicle data cache");
     let text = verbs.length ? `${verbs.join(", ")}.`.replace(/^./, (c) => c.toUpperCase()) : "Saves your settings.";
     if (verbs.length && diff.hasChanges) text += " Saves your settings too.";
     if (!planReady) text = planError || "Working out what will change…";

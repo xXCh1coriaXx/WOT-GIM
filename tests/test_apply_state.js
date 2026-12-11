@@ -27,6 +27,17 @@ const run = (over) => computeApplyState({ status: okStatus(), plan: emptyPlan(),
 const ids = (state) => state.buttons.map((b) => b.id);
 const main = (state) => state.buttons.find((b) => b.role === "primary");
 
+test("refreshing the vehicle data cache can be the only pending change", () => {
+  const plan = { ...emptyPlan(), data_cache_refresh: true, total_actions: 1 };
+  const s = run({ status: okStatus([]), plan });
+  assert.equal(s.kind, "changes");
+  assert.equal(s.count, 1);
+  assert.equal(main(s).label, "Apply to game");
+  assert.match(s.text, /refreshes the game's vehicle data cache/i);
+  assert.deepEqual(s.groups, [{ label: "Will be refreshed", items: ["Vehicle data cache"] }]);
+  assert.equal(main(run({ status: okStatus([]), plan, gameRunning: true })).disabled, true);
+});
+
 test("loading: no status yet", () => {
   const s = computeApplyState({ status: null });
   assert.equal(s.kind, "loading");

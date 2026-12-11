@@ -25,6 +25,7 @@ for _p in (_TEXTURES_SCRIPTS, _SHADOWS_DIR, REPO_ROOT, os.path.dirname(os.path.a
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
+import game_data_cache  # noqa: E402
 from wot_common import (  # noqa: E402
     CAMOS_WOTMOD,
     VRAM_PROFILES,
@@ -399,6 +400,8 @@ def _shadow_feature_states(
     core_synced: bool,
     native: Dict[str, Any],
     facts: Dict[str, Any],
+    *,
+    data_cache_stale: bool = False,
 ) -> Dict[str, Dict[str, str]]:
     """Per-control applied state, derived from already-collected status data (no extra I/O)."""
     out: Dict[str, Dict[str, str]] = {}
@@ -408,12 +411,13 @@ def _shadow_feature_states(
 
     for key in _VFS_FEATURE_KEYS:
         want = bool(shadows_cfg.get(key, False))
+        synced = core_synced and not (key == "water_effects" and data_cache_stale)
         if want:
-            put(key, "applied" if core_synced else "pending",
-                "In the graphics pack" if core_synced else "Apply to game to use this")
+            put(key, "applied" if synced else "pending",
+                "In the graphics pack" if synced else "Apply to game to use this")
         else:
-            put(key, "off" if core_synced else "pending",
-                "Not in the graphics pack" if core_synced else _REMOVAL_PENDING)
+            put(key, "off" if synced else "pending",
+                "Not in the graphics pack" if synced else _REMOVAL_PENDING)
 
     blocked = str(native.get("blocked_reason") or "")
     failed = bool(facts.get("inspect_failed"))
@@ -595,8 +599,6 @@ def get_unified_status(
         enabled_checks.append(camos_insp)
 
     native_shadow, native_facts = _native_shadow_facts(game_dir, shadows_cfg, client_version=version)
-    shadow_features = _shadow_feature_states(
-        shadows_cfg, bool(core_insp["synced"]), native_shadow, native_facts)
     archive_facts = SyncArchiveFacts(
         client_info=client_info,
         matching_copies=matching_copies,
@@ -611,6 +613,10 @@ def get_unified_status(
     sync_plan = plan_sync(game_dir, out_dir, config, native_status=native_shadow,
                           attachments_status=attachments, replay_studio_status=replay_studio,
                           archive_facts=archive_facts)
+    shadow_features = _shadow_feature_states(
+        shadows_cfg, bool(core_insp["synced"]), native_shadow, native_facts,
+        data_cache_stale=sync_plan["data_cache_refresh"],
+    )
 
     if camos_error or attachments["error"] or replay_studio["error"]:
         sync_state = "outdated"
@@ -897,6 +903,13 @@ def run_unified_verification(
         bool(replay_studio["enabled"]),
     )
     checks.append({"name": "Packages in the game", "ok": ok_sync, "detail": sync_detail})
+    if client_info["valid"]:
+        cache_stale = game_data_cache.is_stale(gdir, client_info["version"], game_data_cache.installed_override(mods_dir))
+        checks.append({
+            "name": "Vehicle data cache",
+            "ok": not cache_stale,
+            "detail": "Apply to game to refresh the vehicle data cache" if cache_stale else "Up to date",
+        })
 
     _step(5, "Checking tank texture overrides")
     tank_badge_map = {t.get("key"): bool(t.get("mark_badges", False)) for t in cfg.get("tanks", []) if t.get("key")}

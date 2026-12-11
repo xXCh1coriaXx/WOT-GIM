@@ -10,6 +10,9 @@ for all non-player tanks.
 
 Stripping those 20 spurious deltaR/deltaL wrappers brings all 11 shared tank groups into
 exact structural parity with Lesta RU.
+
+The EU client saves parsed vehicle rules in data.wgpdc. G.I.M. refreshes that
+cache when the installed override changes so the client reads this XML again.
 """
 
 from __future__ import annotations

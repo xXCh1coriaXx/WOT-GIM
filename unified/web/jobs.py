@@ -321,6 +321,7 @@ class JobManager:
                 "had_error": False,
                 "cancelled": False,
                 "completed": 0,
+                "data_cache_refreshed": False,
             }
 
             def _run_subjob(item: Dict[str, Any]) -> None:
@@ -370,6 +371,8 @@ class JobManager:
                     with state_lock:
                         state["last_result"] = res
                         state["completed"] += 1
+                        if isinstance(res, dict) and res.get("data_cache_refreshed") is True:
+                            state["data_cache_refreshed"] = True
                     self.emit("queue", snap_done)
                     self.emit("job_done", {"target": job["target"], "ok": True})
                 except BuildCancelled:
@@ -474,6 +477,8 @@ class JobManager:
                 else:
                     msg = f"{completed} tasks completed" if completed > 1 else f"{label} completed"
                     outcome = {"ok": True, "message": msg}
+                if state["data_cache_refreshed"]:
+                    outcome["data_cache_refreshed"] = True
             finally:
                 try:
                     stream.flush()

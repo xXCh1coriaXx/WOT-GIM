@@ -78,6 +78,16 @@ class JobManagerRegressionTests(unittest.TestCase):
         self.wait_done(manager)
         self.assertEqual(events, ['barrier', 'later'])
 
+    def test_cache_refresh_result_survives_later_subjobs(self):
+        manager = JobManager(max_parallel=1)
+        subjobs = [
+            ("Refresh", "data_cache", lambda *_: {"data_cache_refreshed": True}),
+            ("Other work", "other", lambda *_: None),
+        ]
+        self.assertTrue(manager.start("Apply", subjobs=subjobs))
+        self.wait_done(manager)
+        self.assertTrue(manager.state()["last_outcome"]["data_cache_refreshed"])
+
     def test_overflow_disconnect_and_shutdown_admission(self):
         manager = JobManager(max_parallel=1)
         subscriber = manager.subscribe()

@@ -120,6 +120,8 @@ def _make_build_runtime(
     def _build_core(progress_cb, cancel_event):
         rt = _load_runtime_cfg()
         paths = rt["paths"]
+        if rt["mods_dir"]:
+            deployment.remember_vehicle_data()
         res = _wg("build_unified_core_wotmod", build_unified_core_wotmod)(rt["game_dir"], rt["cfg"], out_dir=paths["out_dir"],
                                         progress_cb=progress_cb, cancel_event=cancel_event)
         if rt["mods_dir"]:
@@ -232,36 +234,54 @@ def _dispatch_apply_sync(
     _build_core = ops["build_core"]
     _build_camos = ops["build_camos"]
 
-    subjobs: List[Any] = []
-    if plan["core_build"]:
-        subjobs.append(("Graphics pack", "core", _build_core))
-    elif plan["core_sync"]:
-        def _sync_core(_pcb, cancel_event):
-            rt = _load_runtime_cfg()
-            rt_out = rt["paths"]["out_dir"]
-            deployment.require_current(game_closed=True)
-            os.makedirs(rt["mods_dir"], exist_ok=True)
-            _wg("_sync_wotmod", _sync_wotmod)(
-                os.path.join(rt_out, CORE_WOTMOD), CORE_WOTMOD, rt_out, False, rt["mods_dir"],
-                cancel_event=cancel_event, prune_legacy=False,
-            )
-        subjobs.append(("Sync Graphics pack", "core", _sync_core))
-
-    # The current package must be published before removing a working predecessor.
-    core_prerequisites = ["core"] if subjobs else []
-    if (
+    needs_cleanup = (
         plan["superseded_remove"]
         or plan["tanks_remove"]
         or plan["camos_remove"]
         or plan.get("attachments_action") == "remove"
         or plan.get("replay_studio_action") == "remove"
-    ):
+    )
+    needs_refresh = plan.get("data_cache_refresh") or plan["core_build"] or plan["core_sync"] or plan["superseded_remove"]
+
+    def _refresh_data_cache(_pcb, _ce):
+        return {"data_cache_refreshed": deployment.refresh_vehicle_data()}
+
+    def _publish_core(progress_cb, cancel_event):
+        if plan["core_build"]:
+            _build_core(progress_cb, cancel_event)
+        else:
+            rt = _load_runtime_cfg()
+            rt_out = rt["paths"]["out_dir"]
+            deployment.remember_vehicle_data()
+            os.makedirs(rt["mods_dir"], exist_ok=True)
+            _wg("_sync_wotmod", _sync_wotmod)(
+                os.path.join(rt_out, CORE_WOTMOD), CORE_WOTMOD, rt_out, False, rt["mods_dir"],
+                cancel_event=cancel_event, prune_legacy=False,
+            )
+        if not needs_cleanup:
+            return _refresh_data_cache(progress_cb, cancel_event)
+        return None
+
+    subjobs: List[Any] = []
+    if plan["core_build"] or plan["core_sync"]:
+        subjobs.append(("Graphics pack" if plan["core_build"] else "Sync Graphics pack", "core", _publish_core))
+
+    # Publish the current package before removing its predecessor, then check the cache.
+    core_prerequisites = ["core"] if subjobs else []
+    if needs_cleanup:
         def _run_cleanup(_pcb, _ce, snap_plan=plan):
             rt = _load_runtime_cfg()
             deployment.require_current(game_closed=True)
             cleanup_sync_packages(rt["mods_dir"], rt["paths"]["out_dir"], snap_plan)
+            return _refresh_data_cache(_pcb, _ce) if needs_refresh else None
         subjobs.append(("Cleanup", "cleanup", _run_cleanup,
                         {"exclusive": True, "depends_on": core_prerequisites}))
+        if needs_refresh:
+            core_prerequisites = ["cleanup"]
+    elif needs_refresh and not core_prerequisites:
+        subjobs.append(("Refresh vehicle data cache", "data_cache", _refresh_data_cache,
+                        {"exclusive": True}))
+        core_prerequisites = ["data_cache"]
 
     if do_native:
         def _run_native(_pcb, _ce):
