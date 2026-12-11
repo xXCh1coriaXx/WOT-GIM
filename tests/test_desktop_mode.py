@@ -804,6 +804,19 @@ class UiStateEndpointTests(unittest.TestCase):
         self.assertEqual(self._post_tab("shadows", token=False), 403)
         self.assertEqual(self._request("GET", "/api/ui-state"), (200, {"tab": None}))
 
+    def test_settings_section_round_trip(self):
+        token = self._request("GET", "/api/session")[1]["token"]
+        headers = {"Content-Type": "application/json", "X-Session-Token": token}
+
+        def post(section):
+            return self._request("POST", "/api/ui-state", headers, json.dumps({"settings_section": section}).encode())[0]
+
+        self.assertEqual(self._request("GET", "/api/ui-state"), (200, {"tab": None}))
+        self.assertEqual(post("storage"), 200)
+        self.assertEqual(self._request("GET", "/api/ui-state"), (200, {"tab": None, "settings_section": "storage"}))
+        self.assertEqual(post("<script>"), 400)
+        self.assertEqual(self._request("GET", "/api/ui-state")[1]["settings_section"], "storage")
+
     def test_dirty_flag_only_updates_server_state(self):
         token = self._request("GET", "/api/session")[1]["token"]
         headers = {"Content-Type": "application/json", "X-Session-Token": token}

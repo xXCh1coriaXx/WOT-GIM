@@ -38,7 +38,7 @@ function syncCamoDraftFromSelection() {
   state.draft.camo_textures = [...state.camoSelection];
   if (state.camoScaleOverride == null) delete state.draft.camo_scale;
   else state.draft.camo_scale = state.camoScaleOverride;
-  updateApplySyncButton();
+  updateApplyArea();
 }
 
 function tankEffectiveScales(tank) {
@@ -97,14 +97,14 @@ function computeConfigDiff(saved, draft) {
 
   const scalarKeys = [
     ["game_dir", "settings", "Game folder"],
-    ["profile", "settings", "VRAM profile"],
-    ["gpu_id", "settings", "GPU device"],
-    ["e_cores_only", "settings", "E-cores only"],
+    ["profile", "settings", "Video memory"],
+    ["gpu_id", "settings", "Graphics card number"],
+    ["e_cores_only", "settings", "Efficient cores only"],
     ["use_npu", "settings", "NPU"],
-    ["compute_mode", "settings", "Compute mode"],
-    ["include_camos", "vehicles", "Include camos"],
-    ["camo_mark_badges", "vehicles", "Camo MIP badges"],
-    ["camo_scale", "vehicles", "Camo scale"],
+    ["compute_mode", "settings", "Upscaling hardware"],
+    ["include_camos", "vehicles", "Camouflages in game"],
+    ["camo_mark_badges", "vehicles", "Camouflage size labels"],
+    ["camo_scale", "vehicles", "Camouflage detail"],
   ];
   for (const [key, tab, label] of scalarKeys) {
     const sv = saved[key];
@@ -122,7 +122,7 @@ function computeConfigDiff(saved, draft) {
   if (sReplay !== dReplay) {
     payload.patch.replay_cam_enabled = dReplay;
     dirtyTabs.replays = true;
-    items.push("Camera Studio Mod");
+    items.push("Camera Studio");
   }
 
   if (!arraysEqual(saved.camo_textures || [], draft.camo_textures || [])) {
@@ -133,14 +133,14 @@ function computeConfigDiff(saved, draft) {
   if (!arraysEqual(saved.attachment_ids || [], draft.attachment_ids || [])) {
     payload.patch.attachment_ids = [...(draft.attachment_ids || [])];
     dirtyTabs.vehicles = true;
-    items.push("3D Attachments");
+    items.push("3D attachments");
   }
 
   for (const [section, tab, label] of [
-    ["defaults", "settings", "Global defaults"],
-    ["paths", "settings", "Storage paths"],
-    ["shadows", "shadows", "Shadow & proxy settings"],
-    ["ui", "settings", "UI preferences"],
+    ["defaults", "settings", "Default detail"],
+    ["paths", "settings", "Storage folders"],
+    ["shadows", "shadows", "Graphics options"],
+    ["ui", "settings", "App settings"],
   ]) {
     const sObj = saved[section] || {};
     const dObj = draft[section] || {};
@@ -167,7 +167,7 @@ function computeConfigDiff(saved, draft) {
     if (!st) {
       payload.tanks_add.push(cloneConfig(dt));
       dirtyTabs.vehicles = true;
-      items.push(`Add ${dt.display_name || dt.vehicle_dir || key}`);
+      items.push(`Add ${tankInfo(dt, state.vehicleFacts).name}`);
     } else {
       const tp = {};
       const tKeys = new Set([...Object.keys(st), ...Object.keys(dt)]);
@@ -180,7 +180,7 @@ function computeConfigDiff(saved, draft) {
       if (Object.keys(tp).length > 0) {
         payload.tanks_patch[key] = tp;
         dirtyTabs.vehicles = true;
-        items.push(`Vehicle ${dt.display_name || dt.vehicle_dir || key}`);
+        items.push(tankInfo(dt, state.vehicleFacts).name);
       }
     }
   }
@@ -188,7 +188,7 @@ function computeConfigDiff(saved, draft) {
     if (!dMap.has(key)) {
       payload.tanks_remove.push(key);
       dirtyTabs.vehicles = true;
-      items.push(`Remove ${st.display_name || st.vehicle_dir || key}`);
+      items.push(`Remove ${tankInfo(st, state.vehicleFacts).name}`);
     }
   }
 
@@ -244,7 +244,7 @@ async function flushUnsavedEdits() {
   const base = state.savedConfig;
   if (!computeConfigDiff(base, state.draft).hasChanges) return true;
   state.savingAll = true;
-  updateApplySyncButton();
+  updateApplyArea();
 
   async function save(force = false) {
     const submitted = cloneConfig(state.draft);
@@ -282,7 +282,7 @@ async function flushUnsavedEdits() {
         }
         return false;
       }
-      toast(err.message || "Failed to save configuration", "err");
+      toast(err.message || "Couldn't save your settings.", "err");
       return false;
     }
   }
@@ -290,7 +290,7 @@ async function flushUnsavedEdits() {
   saveInFlight = save().finally(() => {
     state.savingAll = false;
     saveInFlight = null;
-    updateApplySyncButton();
+    updateApplyArea();
   });
   return saveInFlight;
 }
@@ -349,41 +349,6 @@ async function loadCamoCatalog(rescan = false) {
   }
 }
 
-async function saveCamoCatalogSelection() {
-  if (state.camoSaving) return false;
-  if (!camoSelectionChanged()) return true;
-  state.camoSaving = true;
-  camoGeneration += 1;
-  updateCamoControls();
-  const chosen = new Set(state.camoSelection);
-  try {
-    const data = await apiFetch("/api/camo-selection", {
-      method: "POST",
-      body: JSON.stringify({ camo_textures: [...chosen], scale: state.camoScaleOverride }),
-    });
-    camoGeneration += 1;
-    if (state.config) {
-      state.config.camo_textures = data.camo_textures;
-      if (data.scale_override == null) delete state.config.camo_scale;
-      else state.config.camo_scale = data.scale_override;
-    }
-    state.savedCamoSelection = chosen;
-    state.savedCamoScale = data.scale;
-    state.camoScale = data.scale;
-    state.savedCamoScaleOverride = data.scale_override ?? null;
-    state.camoScaleOverride = state.savedCamoScaleOverride;
-    await refreshStatus();
-    toast("Camouflage selection saved");
-    return true;
-  } catch (err) {
-    toast(`Could not save camouflage selection: ${err.message}`, "err");
-    return false;
-  } finally {
-    state.camoSaving = false;
-    updateCamoControls();
-  }
-}
-
 function appendLog(line, level = "info") {
   const tail = $("logTail");
   if (!tail) return;
@@ -399,30 +364,6 @@ function appendLog(line, level = "info") {
     tail.firstElementChild.remove();
   }
   tail.scrollTop = tail.scrollHeight;
-}
-
-function renderVerifyResults(checks) {
-  const box = $("verifyResults");
-  if (!box) return;
-  if (!Array.isArray(checks) || checks.length === 0) {
-    box.hidden = true;
-    box.innerHTML = "";
-    return;
-  }
-  box.hidden = false;
-  box.innerHTML = checks
-    .map(
-      (c) => `
-      <div class="verify-item ${c.ok ? "ok" : "fail"}">
-        <span>${c.ok ? "✓" : "✕"}</span>
-        <div>
-          <strong>${escapeHtml(c.name)}</strong>
-          <div class="muted">${escapeHtml(c.detail || "")}</div>
-        </div>
-      </div>
-    `
-    )
-    .join("");
 }
 
 function connectSSE() {
@@ -452,12 +393,14 @@ function connectSSE() {
     acceptEvent(snapshot);
     state.jobs = snapshot.jobs || [];
     setJobRunning(snapshot.running);
+    // The server remembers how the last run ended, so a failure survives a page reload.
+    state.lastOutcome = snapshot.running ? null : snapshot.last_outcome || null;
+    // A first-start setup step waiting for its job to end (after a dropped connection) gets the outcome the server kept.
+    if (!snapshot.running) resolveDoneWaiters(state.lastOutcome);
     renderActivityQueue();
     updateBuildingBadges();
-    if (snapshot.last_outcome?.checks) renderVerifyResults(snapshot.last_outcome.checks);
-    if (!snapshot.running && snapshot.last_outcome && $("activityStatusText")) {
-      $("activityStatusText").textContent = snapshot.last_outcome.message || "Finished";
-    }
+    if (isRealFailure(state.lastOutcome)) $("activityStatusText").textContent = state.lastOutcome.message || "That didn't work";
+    renderApplyArea();
     if (receivedState || snapshot.revision !== state.status?.job_revision) {
       scheduleRefreshStatus();
     }
@@ -482,6 +425,7 @@ function connectSSE() {
       renderActivityQueue();
       updateBuildingBadges();
       if (running !== state.jobRunning) setJobRunning(running);
+      renderApplyArea();
     } catch {
       // ignore malformed queue event
     }
@@ -519,14 +463,12 @@ function connectSSE() {
         updateBuildingBadges();
       }
       setJobRunning(true);
-      if ($("progressFill")) $("progressFill").style.width = `${Math.min(100, Math.max(0, pct))}%`;
-      if ($("progressLabel")) $("progressLabel").textContent = d.label ? `${pct}% — ${d.label}` : `${pct}%`;
       const runningCount = (state.jobs || []).filter((j) => j.status === "running").length;
       const queuedCount = (state.jobs || []).filter((j) => j.status === "queued").length;
       if ($("activityStatusText")) {
         $("activityStatusText").textContent = runningCount + queuedCount > 1
           ? `${runningCount} running · ${queuedCount} queued`
-          : (d.stage || d.label || "Running...");
+          : (jobPartName(currentJob(state.jobs)) || "Working…");
       }
     } catch {
       // ignore malformed progress
@@ -538,18 +480,26 @@ function connectSSE() {
       const d = JSON.parse(ev.data);
       if (!acceptEvent(d)) return;
       setJobRunning(false);
-      if (d.checks) renderVerifyResults(d.checks);
-      const ok = d.ok !== false;
-      toast(d.message || (ok ? "Task completed" : "Task finished with errors"), ok ? "ok" : "err");
+      state.lastOutcome = d;
+      const failed = isRealFailure(d);
+      if (d.checks) showVerifyResults(d.checks, d.ok);
+      else toast(d.message || (d.ok === false ? "That didn't finish." : "Done."), d.ok !== false ? "ok" : d.cancelled ? "warn" : "err");
+      if (failed) {
+        $("activityStatusText").textContent = d.message || "That didn't work";
+        setDrawerOpen(true);
+      }
+      renderApplyArea();
+      resolveDoneWaiters(d);
     } catch {
-      toast("Task completed", "ok");
+      toast("Done.", "ok");
+      resolveDoneWaiters(null);
     }
     scheduleRefreshStatus();
     scheduleRefreshStorage();
     if ($("panel-vehicles")?.classList.contains("active") && state.vehicleView === "mine") {
       loadActiveVehicleTextures(state.activeVehicle, { force: true });
     }
-    if ($("camoManager") && !$("camoManager").hidden && state.camoCatalogLoaded) {
+    if (state.page === "camos" && state.camoCatalogLoaded) {
       loadCamoCatalog(true);
     }
   });
@@ -570,12 +520,24 @@ async function loadGarageSnapshot() {
     if ($("panel-vehicles")?.classList.contains("active") && state.vehicleView === "catalog") {
       renderCatalogPage();
     }
-    if ($("camoManager") && !$("camoManager").hidden && state.camoCatalogLoaded) {
+    if (state.page === "camos" && state.camoCatalogLoaded) {
       renderCamoCatalog();
     }
   } catch {
     // Non-critical: GUI works identically without a garage snapshot.
   }
+}
+
+// The game's own names, tiers and classes. Until they arrive (or if they never do), tankInfo falls back to config data.
+async function loadVehicleFacts() {
+  try {
+    state.vehicleFacts = await apiFetch("/api/vehicle-facts");
+  } catch {
+    return;
+  }
+  renderMyTanks();
+  if (state.page === "vehicles" && state.vehicleView === "catalog") renderCatalogPage();
+  if (state.page === "replays") renderReplayList();
 }
 
 async function refreshConfig() {
@@ -584,7 +546,7 @@ async function refreshConfig() {
     commitSavedConfig(data.config, data.revision, data.available_models || null);
     renderAll();
   } catch (err) {
-    toast(err.message || "Failed to load config", "err");
+    toast(err.message || "Couldn't load your settings.", "err");
   }
 }
 
@@ -613,8 +575,9 @@ async function refreshStatus({ rescan = false } = {}) {
       state.jobs = state.status.jobs;
     }
     renderAll();
+    pollGameRunning();
   } catch (err) {
-    toast(err.message || "Failed to load status", "err");
+    toast(err.message || "Couldn't read the game's status.", "err");
   }
 }
 
@@ -625,9 +588,9 @@ async function triggerAction(url, body = null, label = "Job") {
     } else {
       state.activeBuild = null;
     }
+    state.jobs = []; // the finished jobs of the last run must not count as steps of this one
     setJobRunning(true);
     if ($("activityStatusText")) $("activityStatusText").textContent = `${label}...`;
-    if (url.includes("verify")) renderVerifyResults([]);
     const data = await apiFetch(url, {
       method: "POST",
       body: body ? JSON.stringify(body) : undefined,
@@ -635,13 +598,16 @@ async function triggerAction(url, body = null, label = "Job") {
     if (data && data.already_synced) {
       state.activeBuild = null;
       setJobRunning(false);
-      toast(data.message || "Everything is already up to date", "ok");
+      toast(data.message || "Everything is already up to date.", "ok");
       await refreshStatus();
+      return false;
     }
+    return true;
   } catch (err) {
     state.activeBuild = null;
     setJobRunning(false);
-    toast(err.status === 409 ? "Another job is already running" : `${label} failed: ${err.message}`, "warn");
+    toast(err.status === 409 ? "Another job is already running." : `${label} didn't work: ${err.message}`, "warn");
+    return false;
   }
 }
 
@@ -652,81 +618,5 @@ function renderAll() {
   renderSettingsAndGit();
   renderAttachmentPackage();
   if (typeof renderReplayCamStatus === "function") renderReplayCamStatus();
-  updateApplySyncButton();
-}
-
-async function loadSetup() {
-  try {
-    state.setup = await apiFetch("/api/setup");
-  } catch (err) {
-    if ($("setupMeta")) $("setupMeta").textContent = `Could not check this PC: ${err.message}`;
-    return;
-  }
-  renderSetup();
-}
-
-function renderSetup() {
-  const setup = state.setup;
-  if (!setup || !$("setupItems")) return;
-  const where = setup.installed ? "installed copy" : "development checkout";
-  if ($("setupMeta")) $("setupMeta").textContent = `WOT G.I.M ${setup.version} (${where}) · data folder: ${setup.data_dir}`;
-  const list = $("setupItems");
-  list.replaceChildren();
-  for (const item of setup.items) {
-    const [label, cls] = SETUP_STATE[item.state] || SETUP_STATE.info;
-    const li = document.createElement("li");
-    li.className = "setup-item";
-    const badge = document.createElement("span");
-    badge.className = `pill-badge ${cls}`;
-    badge.textContent = label;
-    const body = document.createElement("div");
-    const title = document.createElement("div");
-    title.className = "setup-item-title";
-    title.textContent = item.title;
-    const detail = document.createElement("div");
-    detail.className = "setup-item-detail";
-    detail.textContent = item.detail;
-    body.append(title, detail);
-    if (item.blocked) {
-      const blocked = document.createElement("div");
-      blocked.className = "setup-item-blocked";
-      blocked.textContent = item.blocked;
-      body.append(blocked);
-    }
-    const actions = document.createElement("div");
-    actions.className = "setup-item-actions";
-    if (item.action) {
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.className = `btn btn-sm ${item.state === "action" ? "btn-primary" : "btn-secondary"}`;
-      btn.textContent = item.action_label || "Install";
-      btn.dataset.setupAction = item.action;
-      btn.disabled = Boolean(item.blocked) || (state.jobRunning && item.action !== "set-game-dir");
-      actions.append(btn);
-    }
-    if (item.link) {
-      const a = document.createElement("a");
-      a.href = item.link;
-      a.target = "_blank";
-      a.rel = "noopener noreferrer";
-      a.className = "btn btn-sm btn-secondary";
-      a.textContent = item.link_label || "Open";
-      actions.append(a);
-    }
-    li.append(badge, body, actions);
-    list.append(li);
-  }
-  const pending = setup.items.filter((i) => i.state === "action" && !i.blocked && i.action !== "set-game-dir");
-  if ($("setupBanner")) $("setupBanner").hidden = pending.length === 0;
-  if ($("setupBannerText")) {
-    $("setupBannerText").textContent = pending.length === 1
-      ? `Setup: 1 recommended step for this PC (${pending[0].title}).`
-      : `Setup: ${pending.length} recommended steps for this PC.`;
-  }
-  renderSyncPlanAndTabDots();
-}
-
-function openSetupAssistant() {
-  document.querySelector('[data-tab="settings"]')?.click();
-  $("setupAssistant")?.scrollIntoView({ block: "start" });
+  updateApplyArea();
 }

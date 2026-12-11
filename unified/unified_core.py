@@ -13,6 +13,7 @@ import tempfile
 import os
 import re
 import shutil
+import stat
 import sys
 import threading
 import time
@@ -136,7 +137,6 @@ DEFAULT_SHADOWS_CONFIG: Dict[str, Any] = {
     "soft_scenery_shadows": True,
     "water_effects": True,
     "terrain_visuals": True,
-    "ground_relief": False,
     "exe_shadow_patch": False,
     "extend_shadow_detail": False,
     "universal_atlas": False,
@@ -145,7 +145,6 @@ DEFAULT_SHADOWS_CONFIG: Dict[str, Any] = {
 }
 
 
-GROUND_RELIEF_MEMBER = "shaders/terrain/terrain2_5_adaptive_mesh.10.dx11.fxo"
 SCENERY_SHADOW_MEMBERS = ("shaders/shadow/asm.10.dx11.fxo", "shaders/shadow/asm.11.dx11.fxo")
 NATIVE_FEATURE_KEYS = ("exe_shadow_patch", "extend_shadow_detail", "universal_atlas")
 
@@ -272,14 +271,6 @@ def build_unified_core_wotmod(
         raw_tdl = zf_misc.read("system/data/texture_detail_levels.xml")
 
     _emit(progress_cb, "core", 2, 5, "Merging texture_detail_levels.xml")
-
-    if shadows.get("ground_relief", False):
-        try:
-            import build as shadows_build
-
-            entries.update(shadows_build.make_ground_relief(client_path))
-        except (KeyError, ValueError, FileNotFoundError, RuntimeError) as err:
-            raise RuntimeError(f"Cannot build Detailed Ground Relief: {err}") from err
 
     # 4. Unified res/system/data/texture_detail_levels.xml
     tdl_node = decode_packed_xml(raw_tdl)
@@ -441,7 +432,7 @@ def _core_config_signature(game_dir: str, config: Dict[str, Any]) -> str:
     for relative in ("unified/unified_core.py", "unified/garage_sync/mod_wotgim_garage.py",
                      "unified/garage_sync/py27_pyc.py",
                      "shadows/ao_kernel.py", "shadows/asm_kernel.py", "shadows/asm_soft.hlsl", "shadows/build.py", "shadows/effect.py",
-                     "shadows/shadow_kernel.py", "shadows/terrain_kernel.py",
+                     "shadows/shadow_kernel.py",
                      "shadows/validate_shader.py",
                      "shadows/patch_water_effects.py", "shadows/patch_xml_optimizations.py",
                      "textures/scripts/wot_common.py", "textures/scripts/wot_discovery.py"):
@@ -463,8 +454,6 @@ def _core_config_signature(game_dir: str, config: Dict[str, Any]) -> str:
                            "shaders/ssao/ao.10.dx11.fxo", "shaders/ssao/ao.11.dx11.fxo"]
     if shadows.get("soft_scenery_shadows"):
         shader_members += SCENERY_SHADOW_MEMBERS
-    if shadows.get("ground_relief"):
-        shader_members.append(GROUND_RELIEF_MEMBER)
     if shader_members:
         packages["shaders.pkg"] = tuple(shader_members)
     if shadows.get("water_effects"):
@@ -481,7 +470,6 @@ def _core_config_signature(game_dir: str, config: Dict[str, Any]) -> str:
                 "soft_scenery_shadows",
                 "water_effects",
                 "terrain_visuals",
-                "ground_relief",
             )
         },
         "enabled_tanks": sorted(
@@ -1746,7 +1734,11 @@ def finalize_storage_migration_cleanup(copied_sources: Sequence[Dict[str, Any]])
                     errors.append(f"Destination verification failed before cleanup: {dst_file}")
                     continue
                 if os.path.isfile(src_file) and not os.path.islink(src_file):
-                    os.unlink(src_file)
+                    try:
+                        os.unlink(src_file)
+                    except PermissionError:  # Windows keeps read-only files, such as OpenVINO's cached models
+                        os.chmod(src_file, stat.S_IWRITE)
+                        os.unlink(src_file)
                     removed_count += 1
                     removed_bytes += expected_size
             except OSError as err:

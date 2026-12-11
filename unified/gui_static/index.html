@@ -20,535 +20,394 @@
   <div class="reload-overlay" id="reloadOverlay" role="status" aria-live="polite">
     <div class="reload-mark" aria-hidden="true"><div class="brand-emblem"></div></div>
     <p class="reload-title">Reloading</p>
-    <p class="reload-detail" id="reloadDetail">Scanning the client</p>
+    <p class="reload-detail" id="reloadDetail">Scanning the game folder</p>
   </div>
   <div class="app-shell">
-    <!-- Header & Status Strip -->
+    <!-- Header -->
     <header class="top-header">
-      <div class="header-main">
-        <div class="brand">
-          <div class="brand-emblem" title="Graphics Improvement Mod" aria-hidden="true"></div>
-          <div class="brand-text">
-            <h1>WOT G.I.M</h1>
-            <p class="subtitle" id="headerGamePath">Detecting World of Tanks client...</p>
-          </div>
-        </div>
-
-        <div class="status-pills" id="statusPills">
-          <span class="pill-badge pill-neutral" id="pillVersion" title="WoT Client Version">WoT v—</span>
-          <span class="pill-badge pill-neutral" id="pillSync" title="Unified Core &amp; Mod Sync State">Rescanning client…</span>
-          <span class="pill-badge pill-neutral" id="pillTexQuality" title="preferences.xml TEXTURE_QUALITY">TQ: —</span>
-          <span class="pill-badge pill-neutral" id="pillGit" title="Git Repository Status">git: —</span>
-        </div>
+      <div class="brand">
+        <div class="brand-emblem" title="Graphics Improvement Mod" aria-hidden="true"></div>
+        <h1>WOT G.I.M</h1>
       </div>
 
+      <nav class="tab-nav" role="tablist" aria-label="Main sections">
+        <button class="tab-btn active" role="tab" id="tab-tanks" aria-selected="true" aria-controls="panel-tanks" tabindex="0" data-tab="tanks">
+          Garage<span class="tab-dot" id="tabDotTanks" hidden aria-hidden="true"></span>
+        </button>
+        <button class="tab-btn" role="tab" id="tab-shadows" aria-selected="false" aria-controls="panel-shadows" tabindex="-1" data-tab="shadows">
+          Graphics<span class="tab-dot" id="tabDotShadows" hidden aria-hidden="true"></span>
+        </button>
+        <button class="tab-btn" role="tab" id="tab-replays" aria-selected="false" aria-controls="panel-replays" tabindex="-1" data-tab="replays">
+          Replays<span class="tab-dot" id="tabDotReplays" hidden aria-hidden="true"></span>
+        </button>
+        <button class="tab-btn" role="tab" id="tab-settings" aria-selected="false" aria-controls="panel-settings" tabindex="-1" data-tab="settings">
+          Settings<span class="tab-dot" id="tabDotSettings" hidden aria-hidden="true"></span>
+        </button>
+      </nav>
+
       <div class="header-actions">
-        <button class="btn btn-ghost btn-discard" id="btnDiscardConfig" hidden title="Discard unsaved configuration changes">Discard</button>
-        <button class="btn btn-secondary btn-saved" id="btnSaveConfig" disabled title="All configuration changes are saved">
-          Saved ✓
-        </button>
-        <button class="btn btn-primary" id="btnApplySync" disabled title="Review planned changes before applying them">
-          Review &amp; Apply
-        </button>
-        <button class="btn btn-secondary" id="btnRebuildAll" title="Force-rebuild Core, all enabled 4K tank mods, and camos">
-          Rebuild All
-        </button>
-        <button class="btn btn-secondary" id="btnVerifyAll" title="Verify installed .wotmod archives, core features, and client state">
-          Verify
-        </button>
-        <span class="header-divider" aria-hidden="true"></span>
-        <button class="btn btn-icon" id="btnRestartGui" title="Reload the app to load code updates" aria-label="Reload the app">
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M21 12a9 9 0 1 1-3.1-6.8" />
-            <polyline points="21 3 21 9 15 9" />
-          </svg>
-        </button>
-        <button class="btn btn-icon btn-danger-ghost" id="btnShutdown" title="Stop the local Web GUI server" aria-label="Stop the local Web GUI server">
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M18.36 6.64a9 9 0 1 1-12.73 0" />
-            <line x1="12" y1="2" x2="12" y2="12" />
-          </svg>
-        </button>
+        <span class="game-status" id="gameStatus"><span class="status-dot" id="gameStatusDot"></span><span id="gameStatusText">Checking the game…</span></span>
+        <div class="tools-menu">
+          <button type="button" class="btn btn-secondary" id="btnTools" aria-haspopup="menu" aria-expanded="false" aria-controls="toolsMenu">Tools <span aria-hidden="true">▾</span></button>
+          <div class="tools-popup" id="toolsMenu" role="menu" aria-labelledby="btnTools" hidden>
+            <button type="button" role="menuitem" class="tools-item" id="btnVerifyAll" title="Check the packages, graphics pack and game files">Check installation</button>
+            <button type="button" role="menuitem" class="tools-item" id="btnRebuildAll" title="Rebuild the graphics pack, every tank and the camouflages">Rebuild everything</button>
+            <button type="button" role="menuitem" class="tools-item" id="btnRestartGui" title="Load code updates by reloading the app">Reload app</button>
+            <button type="button" role="menuitem" class="tools-item tools-item-danger" id="btnShutdown" title="Stop the app's local server">Quit</button>
+          </div>
+        </div>
       </div>
     </header>
 
-    <!-- 6-Tab Navigation -->
-    <nav class="tab-nav" role="tablist" aria-label="Main sections">
-      <button class="tab-btn active" role="tab" aria-selected="true" aria-controls="panel-tanks" data-tab="tanks">
-        Dashboard
-      </button>
-      <button class="tab-btn" role="tab" aria-selected="false" aria-controls="panel-vehicles" data-tab="vehicles">
-        Vehicles <span class="tab-count" id="tabCountVehicles">0</span><span class="tab-dot" id="tabDotVehicles" hidden aria-hidden="true"></span>
-      </button>
-      <button class="tab-btn" role="tab" aria-selected="false" aria-controls="panel-shadows" data-tab="shadows">
-        Shadows, Visuals &amp; Proxy<span class="tab-dot" id="tabDotShadows" hidden aria-hidden="true"></span>
-      </button>
-      <button class="tab-btn" role="tab" aria-selected="false" aria-controls="panel-replays" data-tab="replays">
-        Replay Lab <span class="tab-count" id="tabCountReplays">0</span><span class="tab-dot" id="tabDotReplays" hidden aria-hidden="true"></span>
-      </button>
-      <button class="tab-btn" role="tab" aria-selected="false" aria-controls="panel-inspector" data-tab="inspector">
-        Frame Inspector
-      </button>
-      <button class="tab-btn" role="tab" aria-selected="false" aria-controls="panel-settings" data-tab="settings">
-        Settings &amp; Git<span class="tab-dot" id="tabDotSettings" hidden aria-hidden="true"></span>
-      </button>
-    </nav>
-
     <!-- Main Content -->
     <main class="main-content">
-      <!-- Tab 1: My 4K Tanks -->
-      <section class="tab-panel active" id="panel-tanks" role="tabpanel">
-        <div class="setup-banner" id="setupBanner" hidden>
-          <span id="setupBannerText"></span>
-          <button type="button" class="btn btn-primary btn-sm" id="btnOpenSetup">Open Setup Assistant</button>
-        </div>
-        <section class="card sync-plan-card" id="syncPlanCard" hidden tabindex="-1" aria-labelledby="syncPlanTitle">
-          <div class="sync-plan-head">
-            <h2 class="card-title" id="syncPlanTitle">Apply &amp; Sync plan</h2>
-            <div class="action-buttons-row">
-              <button type="button" class="btn btn-secondary btn-sm" id="btnRetrySyncPlan" hidden>Retry preview</button>
-              <button type="button" class="btn btn-primary btn-sm" id="btnDashboardApplySync" disabled>Apply &amp; Sync</button>
-            </div>
-          </div>
-          <p class="muted" id="syncPlanMessage" role="status" hidden></p>
-          <div class="sync-plan-groups" id="syncPlanList"></div>
-        </section>
-        <!-- Unified Core Summary Card -->
-        <article class="card core-summary-card" id="coreSummaryCard">
-          <div class="card-top">
-            <div>
-              <div class="core-title-row">
-                <h2 class="card-title">Unified Core Package</h2>
-                <code class="core-filename">zzz_wotgim_core.wotmod</code>
-              </div>
-              <p class="muted">Single VFS-priority core combining 4K streaming budgets, shadows, water &amp; terrain.</p>
-            </div>
-            <div class="core-meta-right">
-              <span class="pill-badge pill-neutral" id="coreSizePill">—</span>
-              <span class="pill-badge pill-neutral" id="coreSyncPill">Checking...</span>
-              <button class="btn btn-secondary btn-sm" id="btnRebuildCore" title="Rebuild zzz_wotgim_core.wotmod">Rebuild</button>
-            </div>
-          </div>
-          <div class="core-features" id="coreFeaturesList">
-            <!-- Populated by app.js -->
-          </div>
-        </article>
+      <!-- Garage -->
+      <section class="tab-panel active" id="panel-tanks" role="tabpanel" aria-labelledby="tab-tanks">
+        <section class="apply-area apply-hero" id="applyHero" aria-label="Apply changes" aria-live="polite"></section>
 
-        <section class="card wotmod-inventory" aria-labelledby="wotmodInventoryTitle">
-          <div class="section-head">
-            <h2 class="card-title" id="wotmodInventoryTitle">WOTMOD Packages</h2>
+        <section aria-labelledby="garageTitle">
+          <div class="section-row">
+            <h2 id="garageTitle">Your tanks</h2>
+            <span class="muted" id="garageSummary"></span>
+            <button type="button" class="btn btn-secondary section-row-action" id="btnGoAddVehicle">+ Add tank</button>
           </div>
-          <p class="muted" id="wotmodInventoryState" role="status">Checking package files…</p>
-          <div class="wotmod-files" id="wotmodInventoryTable" role="region" aria-labelledby="wotmodInventoryTitle" tabindex="0" hidden>
-            <table>
-              <thead>
-                <tr>
-                  <th scope="col">Package</th>
-                  <th scope="col">Build output</th>
-                  <th scope="col" id="wotmodInstalledHeading">Installed</th>
-                </tr>
-              </thead>
-              <tbody id="wotmodInventoryRows"></tbody>
-            </table>
-          </div>
+          <div class="tank-grid" id="myTanksGrid"></div>
         </section>
 
-        <div class="section-toolbar">
-          <div>
-            <h2>Configured 4K Vehicles</h2>
-            <p class="muted">Quick status, enable toggle, and single-vehicle builds. Open Vehicles for textures and 3D styles.</p>
-          </div>
-          <button class="btn btn-secondary btn-sm" id="btnGoAddVehicle">+ Add Vehicle</button>
+        <div class="tile-grid">
+          <button type="button" class="tile" data-go="shadows"><strong>Graphics</strong><small id="tileGraphicsText"></small></button>
+          <button type="button" class="tile" data-go="camos"><strong>Camouflages</strong><small id="tileCamosText"></small></button>
+          <button type="button" class="tile" data-go="attachments"><strong>3D attachments</strong><small id="tileAttachmentsText"></small></button>
+          <button type="button" class="tile" data-go="replays"><strong>Camera Studio</strong><small id="tileStudioText"></small></button>
         </div>
 
-        <div class="cards-grid" id="myTanksGrid">
-          <!-- Populated by app.js -->
-        </div>
-
-        <div class="section-toolbar">
-          <div>
-            <h2>Camouflages &amp; 3D Attachments</h2>
-            <p class="muted">Manage upscaled camouflage patterns and 3D attachments.</p>
-          </div>
-        </div>
-
-        <div class="package-summaries">
-          <div id="camosCardContainer"></div>
-          <section id="camoManager" hidden aria-label="Selected camouflage patterns">
-            <article class="card map-header-card">
-              <div class="core-title-row"><h2 class="card-title">Selected camouflage patterns</h2><span id="camoHeaderBadge" class="pill-badge"></span></div>
-              <p class="muted">Patterns are shared by all vehicles that use them. Equipped patterns can be selected in Vehicles.</p>
-              <p class="muted" id="camoHeaderMeta"></p>
-              <div class="map-header-controls">
-                <label class="map-control-field" for="camoScale"><span>Resolution</span><select id="camoScale" class="select select-sm"><option value="">Default</option><option value="2">2×</option><option value="4">4×</option></select></label>
-                <label class="toggle-row"><input type="checkbox" id="camoOptEnabled"> Enabled</label>
-                <label class="toggle-row"><input type="checkbox" id="camoOptBadges"> MIP Badges</label>
+        <details class="fold" id="packageFiles">
+          <summary>Package files</summary>
+          <div class="fold-body">
+            <div class="package-core">
+              <div>
+                <strong>Graphics pack</strong> <code>zzz_wotgim_core.wotmod</code>
+                <span class="pill-badge pill-neutral" id="coreStatus">Checking…</span>
               </div>
-              <div class="map-header-actions"><button class="btn btn-primary btn-sm" id="btnBuildCatalogCamos">Build &amp; Sync</button><button class="btn btn-secondary btn-sm" id="btnCamoRescan">Rescan</button><button class="btn btn-secondary btn-sm" id="btnRemoveMissingCamos" hidden>Remove unavailable</button></div>
-              <p class="muted" id="camoSummary" role="status"></p>
-            </article>
-            <div class="catalog-grid" id="camoCatalogGrid"></div>
-          </section>
-          <details class="card attachment-package-card" id="attachmentPackage" hidden>
-            <summary class="attachment-summary-head">
-              <div class="core-title-row">
-                <h2 class="card-title">3D Attachments</h2>
-                <span class="pill-badge pill-neutral" id="attachmentPackageBadge">Checking…</span>
-              </div>
-              <span class="muted" id="attachmentPackageStatus"></span>
-            </summary>
-            <div class="attachment-package-body">
-              <div class="veh-skins-toggles" id="attachmentPackageItems"></div>
+              <button type="button" class="btn btn-secondary btn-sm" id="btnRebuildCore" title="Rebuild zzz_wotgim_core.wotmod">Rebuild</button>
             </div>
-          </details>
-        </div>
+            <h3 class="visually-hidden" id="wotmodInventoryTitle">Package files</h3>
+            <p class="muted" id="wotmodInventoryState" role="status">Checking package files…</p>
+            <div class="wotmod-files" id="wotmodInventoryTable" role="region" aria-labelledby="wotmodInventoryTitle" tabindex="0" hidden>
+              <table>
+                <thead>
+                  <tr>
+                    <th scope="col">Package</th>
+                    <th scope="col">Build output</th>
+                    <th scope="col" id="wotmodInstalledHeading">Installed</th>
+                  </tr>
+                </thead>
+                <tbody id="wotmodInventoryRows"></tbody>
+              </table>
+            </div>
+          </div>
+        </details>
       </section>
 
-      <!-- Tab 2: Shadows, Visuals & Proxy -->
-      <section class="tab-panel" id="panel-shadows" role="tabpanel">
-        <div class="shadows-layout">
-          <!-- VFS Core Toggles -->
-          <section class="card">
-            <div class="section-head">
-              <h2>VFS Core Toggles</h2>
-              <p class="muted">Packed into <code>zzz_wotgim_core.wotmod</code> without modifying stock client files.</p>
+      <!-- Garage sub-page: camouflages -->
+      <section class="tab-panel" id="panel-camos" role="tabpanel" aria-labelledby="tab-tanks" hidden>
+        <button type="button" class="btn btn-ghost btn-sm back-button" data-back-to="tanks">‹ Garage</button>
+        <section id="camoManager" aria-labelledby="camoTitle">
+          <article class="card">
+            <div class="page-head"><h2 id="camoTitle">Camouflages</h2><span class="pill-badge" id="camoHeaderBadge"></span></div>
+            <p class="muted">Patterns are shared by every tank that uses them. Pick them on a tank's page.</p>
+            <p class="muted" id="camoHeaderMeta"></p>
+            <div class="control-row">
+              <label class="field-inline" for="camoScale"><span>Detail</span><select id="camoScale" class="select select-sm"><option value="">Default</option><option value="2">Sharp (2×)</option><option value="4">Sharpest (4×)</option></select></label>
+              <label class="toggle-row"><input type="checkbox" role="switch" id="camoOptEnabled"> Use in game</label>
+              <label class="toggle-row"><input type="checkbox" role="switch" id="camoOptBadges"> Size labels</label>
             </div>
+            <div class="action-row"><button type="button" class="btn btn-secondary btn-sm" id="btnBuildCatalogCamos">Rebuild camouflages</button><button type="button" class="btn btn-secondary btn-sm" id="btnCamoRescan">Rescan</button><button type="button" class="btn btn-secondary btn-sm" id="btnRemoveMissingCamos" hidden>Remove unavailable</button></div>
+            <p class="muted" id="camoSummary" role="status"></p>
+          </article>
+          <div class="catalog-grid" id="camoCatalogGrid"></div>
+        </section>
+      </section>
 
-            <div class="toggle-grid">
-              <label class="toggle-card">
-                <input type="checkbox" id="shDynamicShadows" />
-                <div>
-                  <strong>Dynamic &amp; Tree Shadows</strong>
-                  <span>Replaces the two dynamic-shadow shaders with patched versions (enhanced dynamic and tree shadows).</span>
-                </div>
-                <div class="sh-state" data-sh-state="dynamic_shadows"></div>
-              </label>
-              <label class="toggle-card">
-                <input type="checkbox" id="shSoftScenery" />
-                <div>
-                  <strong>Soft Scenery Shadows</strong>
-                  <span>Shadows of buildings, bridges and distant trees stay sharp where they touch the ground and get softer the higher the object is. Needs Shadow Quality on Maximum.</span>
-                </div>
-                <div class="sh-state" data-sh-state="soft_scenery_shadows"></div>
-              </label>
-              <label class="toggle-card">
-                <input type="checkbox" id="shWaterEffects" />
-                <div>
-                  <strong>Shallow Water Effects</strong>
-                  <span>Lets all tanks, not only yours, emit shallow-water wake and foam particles.</span>
-                </div>
-                <div class="sh-state" data-sh-state="water_effects"></div>
-              </label>
-              <label class="toggle-card">
-                <input type="checkbox" id="shTerrainVisuals" />
-                <div>
-                  <strong>Terrain Blending</strong>
-                  <span>Uses the RU client's setting for how ground textures mix where they meet.</span>
-                </div>
-                <div class="sh-state" data-sh-state="terrain_visuals"></div>
-              </label>
-              <label class="toggle-card">
-                <input type="checkbox" id="shGroundRelief" />
-                <div>
-                  <strong>Detailed Ground Relief (test)</strong>
-                  <span>Adds finer bumps to the ground around you, not only on track marks. May lower FPS. Needs Terrain Tessellation on in the game's graphics settings.</span>
-                </div>
-                <div class="sh-state" data-sh-state="ground_relief"></div>
-              </label>
-            </div>
+      <!-- Garage sub-page: 3D attachments -->
+      <section class="tab-panel" id="panel-attachments" role="tabpanel" aria-labelledby="tab-tanks" hidden>
+        <button type="button" class="btn btn-ghost btn-sm back-button" data-back-to="tanks">‹ Garage</button>
+        <article class="card" id="attachmentPackage" aria-labelledby="attachmentTitle">
+          <div class="page-head"><h2 id="attachmentTitle">3D attachments</h2><span class="pill-badge" id="attachmentPackageBadge"></span></div>
+          <p class="muted">Attachments always get 2× sharper textures. Pick them on a tank's page.</p>
+          <p class="muted" id="attachmentPackageStatus" role="status"></p>
+          <div class="veh-skins-toggles" id="attachmentPackageItems"></div>
+        </article>
+      </section>
+
+      <!-- Graphics -->
+      <section class="tab-panel" id="panel-shadows" role="tabpanel" aria-labelledby="tab-shadows" hidden>
+        <div class="graphics-page">
+          <section class="card option-group" aria-labelledby="grpShadows">
+            <h2 id="grpShadows">Shadows</h2>
+          <div class="option" data-option="dynamic_shadows">
+            <label class="option-main">
+              <input type="checkbox" role="switch" id="shDynamicShadows" aria-describedby="shDynamicShadowsDesc" />
+              <span class="option-text">
+                <strong>Softer tank and tree shadows</strong>
+                <span class="option-desc" id="shDynamicShadowsDesc">Tank and tree shadows get smoother edges.</span>
+              </span>
+            </label>
+            <div class="sh-state" data-sh-state="dynamic_shadows"></div>
+          </div>
+          <div class="option" data-option="soft_scenery_shadows">
+            <label class="option-main">
+              <input type="checkbox" role="switch" id="shSoftScenery" aria-describedby="shSoftSceneryDesc" />
+              <span class="option-text">
+                <strong>Soft building shadows</strong>
+                <span class="option-desc" id="shSoftSceneryDesc">Shadows of buildings, bridges and distant trees stay sharp where they touch the ground and get softer higher up. <span class="option-cost">Needs Shadow Quality on Maximum in the game.</span></span>
+              </span>
+            </label>
+            <div class="sh-state" data-sh-state="soft_scenery_shadows"></div>
+          </div>
+            <p class="hint" id="nativeNote">The next three change the game program itself. They work only with game version <span id="nativeNoteVersion">2.4.2.1</span>, go beyond what Wargaming allows for mods, and are used at your own risk.</p>
+            <div class="field-hint warn" id="nativeVersionWarn" hidden></div>
+          <div class="option" data-option="exe_shadow_patch">
+            <label class="option-main">
+              <input type="checkbox" role="switch" id="shExePatch" aria-describedby="shExePatchDesc" />
+              <span class="option-text">
+                <strong>Longer shadow distance</strong>
+                <span class="option-desc" id="shExePatchDesc">Tank shadows reach 300 m and tree shadows 50 m. <span class="option-cost">A small FPS cost at long distances.</span></span>
+            <small class="field-hint warn" id="shExePatchHint" hidden></small>
+              </span>
+            </label>
+            <div class="sh-state" data-sh-state="exe_shadow_patch"></div>
+          </div>
+          <div class="option" data-option="extend_shadow_detail">
+            <label class="option-main">
+              <input type="checkbox" role="switch" id="shExtendDetail" aria-describedby="shExtendDetailDesc" />
+              <span class="option-text">
+                <strong>Sharper shadows far away</strong>
+                <span class="option-desc" id="shExtendDetailDesc">Shadows stay sharp further away. <span class="option-cost">Needs Longer shadow distance.</span></span>
+            <small class="field-hint warn" id="shExtendDetailHint" hidden></small>
+              </span>
+            </label>
+            <div class="sh-state" data-sh-state="extend_shadow_detail"></div>
+          </div>
+          <div class="option" data-option="universal_atlas">
+            <label class="option-main">
+              <input type="checkbox" role="switch" id="shUniversalAtlas" aria-describedby="shUniversalAtlasDesc" />
+              <span class="option-text">
+                <strong>High-resolution shadows</strong>
+                <span class="option-desc" id="shUniversalAtlasDesc">Shadows are drawn at a higher resolution. <span class="option-cost">3× is a good start; 4× needs a strong card.</span></span>
+            <small class="field-hint warn" id="shAtlasHint" hidden></small>
+              </span>
+            </label>
+            <label class="field-inline atlas-scale-wrap" for="shAtlasScale"><span>Detail</span>
+              <select id="shAtlasScale" class="select select-sm"><option value="2">2×</option><option value="3">3×</option><option value="4">4×</option></select>
+            </label>
+            <div class="sh-state" data-sh-state="universal_atlas"></div>
+          </div>
           </section>
 
-          <!-- Native EXE & D3D11 Proxy -->
-          <section class="card">
-            <div class="section-head">
-              <h2>Native EXE &amp; D3D11 Proxy</h2>
-              <p class="muted">Low-level D3D11 proxy and <code>WorldOfTanks.exe</code> shadow pipeline patches.</p>
-            </div>
+          <section class="card option-group" aria-labelledby="grpWater">
+            <h2 id="grpWater">Water and ground</h2>
+          <div class="option" data-option="water_effects">
+            <label class="option-main">
+              <input type="checkbox" role="switch" id="shWaterEffects" aria-describedby="shWaterEffectsDesc" />
+              <span class="option-text">
+                <strong>Water trails for every tank</strong>
+                <span class="option-desc" id="shWaterEffectsDesc">Every tank leaves wakes in shallow water, not only yours.</span>
+              </span>
+            </label>
+            <div class="sh-state" data-sh-state="water_effects"></div>
+          </div>
+          <div class="option" data-option="terrain_visuals">
+            <label class="option-main">
+              <input type="checkbox" role="switch" id="shTerrainVisuals" aria-describedby="shTerrainVisualsDesc" />
+              <span class="option-text">
+                <strong>Smoother ground blending</strong>
+                <span class="option-desc" id="shTerrainVisualsDesc">Ground textures mix where they meet, using the setting of the Russian version of the game.</span>
+              </span>
+            </label>
+            <div class="sh-state" data-sh-state="terrain_visuals"></div>
+          </div>
+          </section>
 
-            <div class="native-status-strip" id="nativeStatusStrip">
-              <!-- Populated by app.js -->
-            </div>
-            <div class="field-hint warn" id="nativeVersionWarn" hidden></div>
+          <section class="card option-group" aria-labelledby="grpExperimental">
+            <h2 id="grpExperimental">Experimental</h2>
+            <p class="muted">Still being tested. Off by default.</p>
+          <div class="option" data-option="sharp_scenery_shadows">
+            <label class="option-main">
+              <input type="checkbox" role="switch" id="shSharpScenery" aria-describedby="shSharpSceneryDesc" />
+              <span class="option-text">
+                <strong>Sharper building shadows</strong>
+                <span class="option-desc" id="shSharpSceneryDesc">Building and landscape shadows get twice the resolution. Easiest to see when zoomed in on distant places. <span class="option-cost">About 150 MB more video memory. Needs High-resolution shadows.</span></span>
+            <small class="field-hint warn" id="shSharpHint" hidden></small>
+              </span>
+            </label>
+            <div class="sh-state" data-sh-state="sharp_scenery_shadows"></div>
+          </div>
+          </section>
 
-            <div class="toggle-grid">
-              <label class="toggle-card">
-                <input type="checkbox" id="shExePatch" />
-                <div>
-                  <strong>EXE Shadow Patch</strong>
-                  <span>Extends dynamic and tree shadow draw ranges in WorldOfTanks.exe. No bias change.</span>
-                </div>
-                <div class="sh-state" data-sh-state="exe_shadow_patch"></div>
-              </label>
-              <label class="toggle-card">
-                <input type="checkbox" id="shExtendDetail" />
-                <div>
-                  <strong>Extended Shadow Detail</strong>
-                  <span>Tighter shadow cascade splits and a 28 m camera-target focus. Needs EXE Shadow Patch.</span>
-                  <small class="field-hint warn" id="shExtendDetailHint" hidden></small>
-                </div>
-                <div class="sh-state" data-sh-state="extend_shadow_detail"></div>
-              </label>
-            </div>
+          <details class="fold" id="nativeStatusFold">
+            <summary>Game program status</summary>
+            <div class="fold-body"><div class="native-status-strip" id="nativeStatusStrip"></div></div>
+          </details>
 
-            <div class="atlas-row">
-              <label class="toggle-row">
-                <input type="checkbox" id="shUniversalAtlas" />
-                <span><strong>D32 Shadow Atlas</strong> (32-bit depth atlas via the D3D11 proxy; also adjusts the EXE caster bias)</span>
-              </label>
-              <div class="atlas-scale-wrap">
-                <div class="sh-state" data-sh-state="universal_atlas"></div>
-                <label for="shAtlasScale">Atlas Scale</label>
-                <select id="shAtlasScale" class="select select-sm">
-                  <option value="2">2×</option>
-                  <option value="3">3×</option>
-                  <option value="4">4×</option>
-                </select>
-              </div>
-            </div>
-            <div class="atlas-row">
-              <label class="toggle-row">
-                <input type="checkbox" id="shSharpScenery" />
-                <span><strong>Sharper Scenery Shadows (test)</strong> (doubles the resolution of building and landscape shadows; most visible when zoomed in on distant places; about 150 MB more video memory; needs D32 Shadow Atlas)</span>
-              </label>
-            </div>
-
-            <div class="shadows-actions">
-              <label class="toggle-row">
-                <input type="checkbox" id="chkApplyNative" checked />
-                <span>Apply Native EXE &amp; D3D11 Proxy on Save</span>
-              </label>
-              <div class="action-buttons-row">
-                <button type="button" class="btn btn-primary" id="btnSaveApplyCore">Apply &amp; Sync Core</button>
-                <button type="button" class="btn btn-danger-ghost" id="btnRestoreStock">Restore Stock</button>
-              </div>
-            </div>
+          <section class="card danger-zone" aria-labelledby="grpRemove">
+            <h2 id="grpRemove">Remove everything from the game</h2>
+            <p class="muted">Removes all WOT G.I.M packages and puts the original game files back. Your settings and finished upscales stay on this PC.</p>
+            <div><button type="button" class="btn btn-danger-ghost" id="btnRestoreStock">Remove everything…</button></div>
           </section>
         </div>
       </section>
 
       <!-- Tab 2: Vehicles -->
-      <section class="tab-panel" id="panel-vehicles" role="tabpanel">
-        <div class="catalog-subnav" role="tablist" aria-label="Vehicles workspace">
-          <button class="tab-btn active" role="tab" id="myVehiclesSubtab" data-vehicle-view="mine" aria-selected="true" aria-controls="myVehiclesView">
-            My Vehicles
-          </button>
-          <button class="tab-btn" role="tab" id="addVehiclesSubtab" data-vehicle-view="catalog" aria-selected="false" aria-controls="vehiclesCatalog">
-            + Add from Client <span class="tab-count" id="tabCountCatalog">0</span>
-          </button>
-        </div>
-
-        <div id="myVehiclesView" role="tabpanel" aria-labelledby="myVehiclesSubtab">
-          <div class="card maps-workspace-bar">
-            <div class="maps-strip" id="vehiclesListStrip" role="tablist" aria-label="Configured vehicles"></div>
-            <div class="map-action-primary">
-              <button type="button" class="btn btn-secondary btn-sm" id="btnEnableVehicleMipBadges" hidden disabled>Turn On MIP Badges for All</button>
-              <button type="button" class="btn btn-secondary btn-sm" id="btnDisableVehicleMipBadges" hidden disabled>Turn Off MIP Badges for All</button>
-              <button class="btn btn-primary btn-sm" id="btnOpenAddVehicles">+ Add Vehicle</button>
-            </div>
-          </div>
-
-          <div class="card maps-empty-state" id="vehiclesEmptyState" hidden>
-            <h2>No 4K Vehicles Configured Yet</h2>
-            <p class="muted">Browse the World of Tanks client catalog to add tanks for 4K AM + ANM upscaling.</p>
-            <button class="btn btn-primary btn-sm" id="btnEmptyAddVehicle" style="margin-top: 14px;">+ Add from Client</button>
+      <section class="tab-panel" id="panel-vehicles" role="tabpanel" aria-labelledby="tab-tanks" hidden>
+        <button type="button" class="btn btn-ghost btn-sm back-button" data-back-to="tanks">‹ Garage</button>
+        <div id="myVehiclesView">
+          <div class="card empty-state" id="vehiclesEmptyState" hidden>
+            <h2>No tanks yet</h2>
+            <p class="muted">Add a tank to get sharper textures for it in the game.</p>
+            <button type="button" class="btn btn-secondary" id="btnEmptyAddVehicle">+ Add tank</button>
           </div>
 
           <div id="vehicleWorkspace" hidden>
-            <article class="card map-header-card">
-              <div class="map-header-top">
-                <div class="vehicle-header-left">
-                  <div id="vehHeaderIcon" class="vehicle-header-icon"></div>
-                  <div>
-                    <div class="core-title-row">
-                      <h2 class="card-title" id="vehHeaderTitle">Vehicle</h2>
-                      <code id="vehHeaderDir"></code>
-                      <span class="pill-badge pill-neutral" id="vehHeaderBadge" role="status">Checking…</span>
-                    </div>
-                    <p class="muted map-header-meta" id="vehHeaderMeta"></p>
-                  </div>
-                </div>
-                <div class="map-header-controls">
-                  <label class="map-control-field" for="vehAmScale">
-                    <span>Albedo (AM)</span>
-                    <select id="vehAmScale" class="select select-sm">
-                      <option value="">Default (4×)</option>
-                      <option value="2">2×</option>
-                      <option value="4">4×</option>
-                    </select>
-                  </label>
-                  <label class="map-control-field" for="vehAnmScale">
-                    <span>Normal (ANM)</span>
-                    <select id="vehAnmScale" class="select select-sm">
-                      <option value="">Default (2×)</option>
-                      <option value="1">1× (Stock)</option>
-                      <option value="2">2×</option>
-                      <option value="4">4×</option>
-                    </select>
-                  </label>
-                  <label class="toggle-row" title="Include this vehicle in Apply &amp; Sync and Build All">
-                    <input type="checkbox" id="vehOptEnabled" />
-                    <span>Enabled</span>
-                  </label>
-                  <label class="toggle-row" title="Upscale base chassis/track textures for this vehicle">
-                    <input type="checkbox" id="vehOptChassis" />
-                    <span>Include Chassis</span>
-                  </label>
-                  <label class="toggle-row" title="Stamp colored MIP0–MIP3 debug badges onto upscaled levels for in-game verification">
-                    <input type="checkbox" id="vehOptBadges" />
-                    <span>MIP Badges</span>
-                  </label>
-                </div>
+            <div class="tank-switcher">
+              <button type="button" class="btn btn-secondary btn-sm" id="btnPrevTank" aria-label="Previous tank">‹</button>
+              <select id="vehSwitcher" class="select" aria-label="Tank"></select>
+              <button type="button" class="btn btn-secondary btn-sm" id="btnNextTank" aria-label="Next tank">›</button>
+              <span class="muted" id="vehSwitcherCount"></span>
+              <button type="button" class="btn btn-secondary btn-sm section-row-action" id="btnOpenAddVehicles">+ Add tank</button>
+            </div>
+
+            <article class="card tank-head">
+              <div id="vehHeaderIcon" class="vehicle-header-icon"></div>
+              <div class="tank-head-text">
+                <h2 class="card-title" id="vehHeaderTitle">Tank</h2>
+                <p class="tank-head-meta" id="vehHeaderMeta"></p>
+                <p class="muted" id="vehHeaderFacts"></p>
               </div>
-              <div class="veh-skins-row" id="vehSkinsRow" hidden>
-                <span class="muted">3D Style Chassis:</span>
-                <div class="veh-skins-toggles" id="vehSkinsToggles"></div>
-              </div>
-              <div class="map-header-actions">
-                <div class="map-action-primary">
-                  <button class="btn btn-primary btn-sm" id="btnBuildVehicle" disabled>Build &amp; Sync</button>
-                  <button class="btn btn-secondary btn-sm" id="btnVehicleRefresh" title="Reload vehicle textures and cache status">Refresh</button>
-                </div>
-                <div class="map-action-danger">
-                  <button class="btn btn-danger-ghost btn-sm" id="btnDeleteVehicle">Delete Vehicle</button>
-                </div>
+              <div class="tank-head-side">
+                <span class="pill-badge pill-neutral" id="vehHeaderBadge" role="status">Checking…</span>
+                <label class="toggle-row"><input type="checkbox" role="switch" id="vehOptEnabled"> Use in game</label>
               </div>
             </article>
 
-            <div class="map-category-bar" id="vehCategoryBar" role="tablist" aria-label="Vehicle texture parts"></div>
-
-            <div class="section-toolbar catalog-toolbar">
-              <div class="catalog-filters">
-                <input type="search" id="vehTexSearch" class="input" placeholder="Search texture, part, or 3D style…" aria-label="Search vehicle textures" />
-                <select id="vehTexType" class="select" aria-label="Filter by texture type">
-                  <option value="all">All types (AM + ANM)</option>
-                  <option value="AM">Albedo (AM)</option>
-                  <option value="ANM">Normal (ANM)</option>
-                </select>
-                <label class="toggle-row"><input type="checkbox" id="vehTexBuiltOnly" /> Built</label>
-                <label class="toggle-row"><input type="checkbox" id="vehTexCachedOnly" /> Cached</label>
+            <section class="card" aria-labelledby="vehQualityTitle">
+              <h3 class="card-title" id="vehQualityTitle">Quality</h3>
+              <div class="choice-row" role="radiogroup" aria-labelledby="vehQualityTitle" id="vehQuality">
+                <label class="choice"><input type="radio" name="vehQuality" value="2"><span><strong>Sharp (2×)</strong><small>Twice the detail. Lighter on disk and memory.</small></span></label>
+                <label class="choice"><input type="radio" name="vehQuality" value="4"><span><strong>Sharpest (4×)</strong><small>Four times the detail. The biggest files.</small></span></label>
+                <label class="choice"><input type="radio" name="vehQuality" value=""><span><strong>Default (from Settings)</strong><small id="vehQualityDefault"></small></span></label>
               </div>
-              <span class="muted" id="vehTexSummary" role="status"></span>
-            </div>
-
-            <div class="catalog-grid" id="vehTexGrid"></div>
+              <div class="compare-row">
+                <button type="button" class="btn btn-secondary" id="btnVehCompare" disabled>
+                  <img id="vehCompareThumb" class="compare-thumb" alt="" hidden>
+                  <span id="vehCompareText">Before and after</span>
+                </button>
+                <span class="muted" id="vehCompareHint">Compares the colour texture of the hull with the original.</span>
+              </div>
+            </section>
 
             <section class="vehicle-equipment" id="vehGarageCamosRow" aria-labelledby="vehGarageCamosTitle" hidden>
-              <h3 class="card-title" id="vehGarageCamosTitle">Equipped Camouflages</h3>
-              <p class="muted">Selections apply to every vehicle using the same pattern.</p>
+              <h3 class="card-title" id="vehGarageCamosTitle">Camouflages</h3>
+              <p class="muted">Sharper patterns apply to every tank that uses them.</p>
               <div class="catalog-grid" id="vehGarageCamosList"></div>
             </section>
 
             <section class="vehicle-equipment" id="vehGarageAttachmentsRow" aria-labelledby="vehGarageAttachmentsTitle" hidden>
-              <h3 class="card-title" id="vehGarageAttachmentsTitle">Equipped 3D Attachments</h3>
+              <h3 class="card-title" id="vehGarageAttachmentsTitle">3D attachments</h3>
               <div class="catalog-grid" id="vehGarageAttachmentsList"></div>
             </section>
+
+            <details class="fold" id="vehAdvanced">
+              <summary>Advanced</summary>
+              <div class="fold-body">
+                <div class="control-row">
+                  <label class="field-inline" for="vehAnmScale"><span>Surface detail</span>
+                    <select id="vehAnmScale" class="select select-sm">
+                      <option value="">Default (2×)</option>
+                      <option value="1">Original (1×)</option>
+                      <option value="2">2×</option>
+                      <option value="4">4×</option>
+                    </select>
+                  </label>
+                  <label class="toggle-row" title="Also sharpen the tracks and wheels of this tank"><input type="checkbox" role="switch" id="vehOptChassis"> Tracks and wheels</label>
+                  <label class="toggle-row" title="Stamp coloured size labels on the textures to check them in the game"><input type="checkbox" role="switch" id="vehOptBadges"> Size labels</label>
+                </div>
+                <div class="veh-skins-row" id="vehSkinsRow" hidden>
+                  <span class="muted">3D style chassis:</span>
+                  <div class="veh-skins-toggles" id="vehSkinsToggles"></div>
+                </div>
+                <div class="action-row">
+                  <span class="muted">Size labels on all tanks:</span>
+                  <button type="button" class="btn btn-secondary btn-sm" id="btnEnableVehicleMipBadges" hidden disabled>Turn on</button>
+                  <button type="button" class="btn btn-secondary btn-sm" id="btnDisableVehicleMipBadges" hidden disabled>Turn off</button>
+                </div>
+
+                <h3 class="card-title">Textures</h3>
+                <div class="category-bar" id="vehCategoryBar" role="tablist" aria-label="Texture parts"></div>
+                <div class="filter-bar">
+                  <input type="search" id="vehTexSearch" class="input" placeholder="Search texture, part or 3D style…" aria-label="Search textures" />
+                  <select id="vehTexType" class="select" aria-label="Filter by texture type">
+                    <option value="all">All types</option>
+                    <option value="AM">Colour detail (AM)</option>
+                    <option value="ANM">Surface detail (ANM)</option>
+                  </select>
+                  <label class="toggle-row"><input type="checkbox" id="vehTexBuiltOnly" /> Built</label>
+                  <label class="toggle-row"><input type="checkbox" id="vehTexCachedOnly" /> Sharpened before</label>
+                  <span class="muted" id="vehTexSummary" role="status"></span>
+                </div>
+                <div class="catalog-grid" id="vehTexGrid"></div>
+
+                <div class="action-row">
+                  <button type="button" class="btn btn-secondary btn-sm" id="btnBuildVehicle" disabled>Rebuild this tank</button>
+                  <button type="button" class="btn btn-secondary btn-sm" id="btnVehicleRefresh" title="Read the textures and their status again">Refresh list</button>
+                </div>
+              </div>
+            </details>
+
+            <div class="danger-row">
+              <button type="button" class="btn btn-danger-ghost" id="btnDeleteVehicle">Remove tank</button>
+            </div>
           </div>
         </div>
 
-        <div id="vehiclesCatalog" role="tabpanel" aria-labelledby="addVehiclesSubtab" hidden>
-          <div class="setup-banner" id="garageHintBanner" hidden>
-            <span>Garage Sync: Launch World of Tanks into the Hangar once with Unified Core synced to auto-detect your garage tanks, 3D styles, and equipped camos.</span>
+        <div id="vehiclesCatalog" hidden>
+          <div class="section-row">
+            <h2 id="addTankTitle">Add tank</h2>
+            <span class="muted" id="catalogSummary" role="status">Loading tanks…</span>
           </div>
-          <div class="section-toolbar catalog-toolbar">
-            <div class="catalog-filters">
-              <input
-                type="search"
-                id="catalogSearch"
-                class="input"
-                placeholder="Search tank name or directory (e.g. Tiger, E50, GB59)..."
-                autocomplete="off"
-              />
-              <select id="catalogNation" class="select" aria-label="Filter by nation">
-                <option value="">All Nations</option>
-              </select>
-              <select id="catalogTier" class="select" aria-label="Filter by tier">
-                <option value="">All Tiers</option>
-                <option value="11">Tier XI</option>
-                <option value="10">Tier X</option>
-                <option value="9">Tier IX</option>
-                <option value="8">Tier VIII</option>
-                <option value="7">Tier VII</option>
-                <option value="6">Tier VI</option>
-                <option value="5">Tier V</option>
-                <option value="4">Tier IV</option>
-                <option value="3">Tier III</option>
-                <option value="2">Tier II</option>
-                <option value="1">Tier I</option>
-              </select>
-              <button class="btn btn-secondary btn-sm" id="btnCatalogRescan" title="Rescan client .pkg archives">
-                Rescan
-              </button>
-              <label class="toggle-row" id="catalogGarageWrap" hidden>
-                <input type="checkbox" id="catalogGarageOnly" />
-                <span id="catalogGarageLabel">In My Garage</span>
-              </label>
-            </div>
-            <div class="catalog-meta">
-              <span class="muted" id="catalogSummary">Loading catalog...</span>
-            </div>
+          <p class="hint" id="garageHintBanner" hidden>Open the game's Garage once and your tanks show up here.</p>
+          <div class="filter-bar">
+            <input type="search" id="catalogSearch" class="input" aria-label="Search tanks" placeholder="Search by name, e.g. E 50, Bélier, Tiger" autocomplete="off" />
+            <label class="toggle-row" id="catalogGarageWrap" hidden>
+              <input type="checkbox" role="switch" id="catalogGarageOnly" checked />
+              <span id="catalogGarageLabel">Only my garage</span>
+            </label>
+            <button type="button" class="btn btn-secondary btn-sm" id="btnCatalogRescan" title="Read the game's tank list again">Rescan</button>
+            <button type="button" class="btn btn-ghost btn-sm" id="btnCatalogClear" hidden>Clear filters</button>
           </div>
-
-          <div class="catalog-grid" id="catalogGrid">
-            <!-- Populated by app.js -->
+          <div id="addTankFilters">
+          <div class="filter-group" id="catalogNations" role="group" aria-label="Nation"></div>
+          <div class="filter-group" id="catalogTiers" role="group" aria-label="Tier"></div>
+          <div class="filter-group" id="catalogClasses" role="group" aria-label="Class"></div>
           </div>
-
-          <div class="pagination" id="catalogPagination">
-            <!-- Populated by app.js -->
-          </div>
+          <div class="tank-grid" id="catalogGrid"></div>
+          <div class="show-more"><button type="button" class="btn btn-secondary" id="btnCatalogMore" hidden>Show more</button></div>
         </div>
       </section>
 
-      <!-- Tab 4: Replay Lab -->
-      <section class="tab-panel" id="panel-replays" role="tabpanel">
-        <article class="card map-header-card replay-header-card">
-          <div class="map-header-top">
-            <div>
-              <div class="core-title-row">
-                <h2 class="card-title">Replay Lab</h2>
-                <span class="pill-badge pill-neutral" id="replayCamStatusBadge">Checking…</span>
-                <span class="pill" id="replayStudioFilePill">wotgim_camera_studio.wotmod</span>
-              </div>
-              <p class="muted">Standalone filmmaking mod (<code>wotgim_camera_studio.wotmod</code>) adding a free camera and in-game Camera Studio for replays.</p>
-            </div>
-            <div class="map-header-controls">
-              <label class="toggle-row" title="Install wotgim_camera_studio.wotmod in your game mods folder">
-                <input type="checkbox" id="chkReplayCamEnabled" checked />
-                <span>Enable Camera Studio Mod</span>
-              </label>
-            </div>
-          </div>
-
-          <div class="map-header-actions">
-            <div class="map-action-primary">
-              <button type="button" class="btn btn-primary btn-sm" id="btnBrowseOpenReplay">Browse .wotreplay…</button>
-              <button type="button" class="btn btn-secondary btn-sm" id="btnRefreshReplayLab">Refresh</button>
-            </div>
-          </div>
-        </article>
-
-        <article class="card replay-list-card">
-          <div class="replay-list-header">
-            <div>
-              <h3 class="card-title">Replays on this PC</h3>
-              <p class="field-hint" id="replayFolderPath"></p>
-            </div>
-            <input type="search" id="replaySearchInput" class="input replay-search" placeholder="Filter by map, tank, mode, or version…" aria-label="Filter replays" />
-          </div>
-
-          <p class="field-hint" id="replayListCount" role="status"></p>
-          <div class="replay-list" id="replayClientList" role="list"></div>
-          <button type="button" class="btn btn-secondary btn-sm replay-more" id="btnMoreReplays" hidden>Show more</button>
-
-          <div class="replay-empty" id="replayClientEmpty" hidden>
-            <p class="muted">No <code>.wotreplay</code> files found in your client's <code>replays</code> folder. Enable battle recording in World of Tanks Settings or use <strong>Browse .wotreplay…</strong>.</p>
-          </div>
-        </article>
-
-        <article class="card replay-guide-card">
-          <h3 class="card-title">How It Works &amp; Controls</h3>
-          <p class="muted">1. Enable <strong>Camera Studio Mod</strong> above and click <strong>Apply &amp; Sync</strong>. &nbsp;2. Open any replay below. &nbsp;3. Press <kbd>F3</kbd> for Free Camera and hold <kbd>Ctrl</kbd> + click <strong>Studio</strong> (or press <kbd>F4</kbd>) to open the filmmaking menu in any camera.</p>
-
-          <div class="replay-guide-grid">
+      <!-- Replays -->
+      <section class="tab-panel" id="panel-replays" role="tabpanel" aria-labelledby="tab-replays" hidden>
+        <div class="replays-page">
+        <div class="studio-line">
+          <label class="toggle-row" title="Puts the Camera Studio into the game when you apply">
+            <input type="checkbox" role="switch" id="chkReplayCamEnabled" checked /> <strong>Camera Studio</strong>
+          </label>
+          <span class="pill-badge pill-neutral" id="replayCamStatusBadge">Checking…</span>
+          <span class="muted">Press F4 in any replay to open it.</span>
+          <details class="guide" id="replayGuide">
+            <summary>Controls</summary>
+            <p class="muted">1. Turn on <strong>Camera Studio</strong> and click <strong>Apply to game</strong>. &nbsp;2. Open a replay below. &nbsp;3. Press <kbd>F3</kbd> for the free camera, and <kbd>F4</kbd> (or hold <kbd>Ctrl</kbd> and click <strong>Studio</strong>) to open the filmmaking window in any camera.</p>
+            <div class="replay-guide-grid">
             <section>
               <h4>Camera Studio</h4>
               <ul class="replay-controls-list">
@@ -571,11 +430,45 @@
               </ul>
             </section>
           </div>
-        </article>
+          </details>
+        </div>
+
+        <div class="replay-toolbar" id="replayToolbar">
+          <input type="search" id="replaySearchInput" class="input" placeholder="Map or tank" aria-label="Search replays by map or tank" autocomplete="off" />
+          <select id="replayTankFilter" class="select" aria-label="Tank" hidden></select>
+          <div class="filter-group" role="group" aria-label="Show only">
+            <button type="button" class="filter-btn" id="replayFilterWins" aria-pressed="false" hidden>Wins</button>
+            <button type="button" class="filter-btn" id="replayFilterAce" aria-pressed="false" hidden>Ace Tanker</button>
+            <button type="button" class="filter-btn" id="replayFilterMine" aria-pressed="false" hidden>Only my tanks</button>
+          </div>
+          <select id="replaySort" class="select" aria-label="Sort by">
+            <option value="newest">Newest</option>
+            <option value="damage">Most damage</option>
+            <option value="kills">Most kills</option>
+          </select>
+          <span class="muted" id="replayListCount" role="status"></span>
+          <button type="button" class="btn btn-ghost btn-sm" id="btnClearReplayFilters" hidden>Clear filters</button>
+          <span class="toolbar-end">
+            <button type="button" class="btn btn-secondary btn-sm" id="btnBrowseOpenReplay">Open another replay…</button>
+            <button type="button" class="btn btn-ghost btn-sm" id="btnRefreshReplayLab">Refresh</button>
+          </span>
+        </div>
+        <p class="muted replay-note" id="replayFolderPath"></p>
+        <p class="muted replay-note" id="replayResultsHint" hidden>Win, damage and kills show for battles that were recorded to the end.</p>
+        <p class="hint" id="replayStatus" role="status" hidden></p>
+
+        <div id="replayClientList"></div>
+        <div class="show-more"><button type="button" class="btn btn-secondary" id="btnMoreReplays" hidden>Show more</button></div>
+
+        <div class="replay-empty" id="replayClientEmpty" hidden>
+          <p class="muted" id="replayEmptyText"></p>
+        </div>
+        </div>
       </section>
 
-      <!-- Tab 4: Settings & Git -->
-      <section class="tab-panel" id="panel-inspector" role="tabpanel">
+      <!-- Frame Inspector (a sub-page of Settings) -->
+      <section class="tab-panel" id="panel-inspector" role="tabpanel" aria-labelledby="tab-settings" hidden>
+        <button type="button" class="btn btn-ghost btn-sm back-button" data-back-to="settings">‹ Settings</button>
         <article class="card insp-card" aria-labelledby="inspTitle">
           <div class="card-top">
             <div>
@@ -598,7 +491,7 @@
               </div>
               <label class="insp-check"><input type="checkbox" id="inspWithoutMods"> Start the game without mods</label>
               <div class="insp-actions">
-                <button type="button" class="btn btn-primary btn-sm" id="btnOpenInspCapture" disabled>Open for F10</button>
+                <button type="button" class="btn btn-secondary btn-sm" id="btnOpenInspCapture" disabled>Open for F10</button>
                 <button type="button" class="btn btn-secondary btn-sm" id="btnOpenInspReplay" disabled>Open normally</button>
               </div>
               <p class="field-hint" id="inspSetupHint" hidden>Saving frames needs RenderDoc, a free tool. <button type="button" class="btn btn-ghost btn-sm" id="btnInspSetup">Install it in Settings</button></p>
@@ -621,307 +514,287 @@
         </article>
       </section>
 
-      <section class="tab-panel" id="panel-settings" role="tabpanel">
-        <section class="card setup-card" id="setupAssistant" aria-labelledby="setupTitle">
-          <div class="setup-head">
-            <div>
-              <h2 id="setupTitle">Setup Assistant</h2>
-              <p class="muted" id="setupMeta">Checking this PC...</p>
-            </div>
-            <button type="button" class="btn btn-secondary btn-sm" id="btnSetupRecheck">Re-check</button>
+      <section class="tab-panel" id="panel-settings" role="tabpanel" aria-labelledby="tab-settings" hidden>
+        <div class="settings-page">
+          <div class="settings-nav" id="settingsNav" role="tablist" aria-label="Settings sections" aria-orientation="vertical">
+            <button type="button" class="settings-tab active" role="tab" id="stab-game" aria-selected="true" aria-controls="spanel-game" tabindex="0" data-settings-section="game">Game<span class="tab-dot" id="sdotGame" hidden aria-hidden="true"></span></button>
+            <button type="button" class="settings-tab" role="tab" id="stab-quality" aria-selected="false" aria-controls="spanel-quality" tabindex="-1" data-settings-section="quality">Quality<span class="tab-dot" id="sdotQuality" hidden aria-hidden="true"></span></button>
+            <button type="button" class="settings-tab" role="tab" id="stab-storage" aria-selected="false" aria-controls="spanel-storage" tabindex="-1" data-settings-section="storage">Storage<span class="tab-dot" id="sdotStorage" hidden aria-hidden="true"></span></button>
+            <button type="button" class="settings-tab" role="tab" id="stab-app" aria-selected="false" aria-controls="spanel-app" tabindex="-1" data-settings-section="app">App<span class="tab-dot" id="sdotApp" hidden aria-hidden="true"></span></button>
+            <button type="button" class="settings-tab" role="tab" id="stab-advanced" aria-selected="false" aria-controls="spanel-advanced" tabindex="-1" data-settings-section="advanced">Advanced<span class="tab-dot" id="sdotAdvanced" hidden aria-hidden="true"></span></button>
           </div>
-          <ul class="setup-list" id="setupItems"></ul>
-        </section>
-        <div class="settings-layout">
-          <form class="card settings-card" id="settingsForm">
-            <h2>Client &amp; Build Settings</h2>
 
-            <div class="form-group">
-              <label for="cfgGameDir">World of Tanks Client Folder</label>
-              <div class="path-input-row">
-                <input type="text" id="cfgGameDir" class="input" placeholder="C:\Games\World_of_Tanks_EU" />
-                <button type="button" class="btn btn-secondary btn-sm" id="btnBrowseGameDir">Browse…</button>
+          <div class="settings-body" id="settingsForm">
+            <!-- Game -->
+            <section class="settings-section" id="spanel-game" role="tabpanel" aria-labelledby="stab-game">
+              <h2>Game</h2>
+              <div class="game-row">
+                <span class="pill-badge pill-neutral" id="cfgGameDirStatus" role="status">Checking…</span>
+                <span class="game-version" id="cfgGameVersion"></span>
+                <input type="text" id="cfgGameDir" class="input" aria-label="Game folder" placeholder="C:\Games\World_of_Tanks_EU" />
+                <button type="button" class="btn btn-secondary btn-sm" id="btnBrowseGameDir">Change…</button>
+                <button type="button" class="btn btn-secondary btn-sm" id="btnDetectGameDirs">Find it</button>
                 <button type="button" class="btn btn-secondary btn-sm" id="btnOpenGameDir">Open</button>
-                <button type="button" class="btn btn-secondary btn-sm" id="btnDetectGameDirs">Auto-Detect</button>
               </div>
               <div class="detected-dirs-row" id="detectedGameDirs" hidden></div>
-              <div class="field-hint" id="cfgGameDirStatus">Checking path...</div>
-            </div>
 
-            <div class="form-row">
-              <div class="form-group">
-                <label for="cfgProfile">VRAM Streaming Profile</label>
-                <select id="cfgProfile" class="select">
-                  <option value="enthusiast">Enthusiast (4096px)</option>
-                  <option value="midrange">Midrange (2000px)</option>
-                  <option value="stock">Stock</option>
-                </select>
-              </div>
-
-              <div class="form-group">
-                <label for="cfgGpuId">Vulkan GPU ID</label>
-                <input type="number" id="cfgGpuId" class="input" min="0" max="15" step="1" />
-              </div>
-            </div>
-
-            <div class="compute-section">
-              <div class="compute-header">
-                <h3>Global Upscale Defaults</h3>
-                <span class="muted">Live-inherited by items set to Default</span>
-              </div>
-
-              <div class="form-row">
-                <div class="form-group">
-                  <label for="cfgDefTankAm">Tank Albedo (AM)</label>
-                  <select id="cfgDefTankAm" class="select">
-                    <option value="2">2×</option>
-                    <option value="4">4×</option>
-                  </select>
+              <section class="setup-check" aria-labelledby="setupTitle">
+                <h3 id="setupTitle" class="visually-hidden">This PC</h3>
+                <div class="setup-summary">
+                  <span class="pill-badge pill-neutral" id="setupBadge" role="status">Checking this PC…</span>
+                  <button type="button" class="btn btn-secondary btn-sm" id="btnSetupInstall" hidden>Install what's missing</button>
+                  <button type="button" class="link-button" id="btnSetupRecheck">Check again</button>
                 </div>
+                <p class="setup-note" id="setupNote" hidden></p>
+                <ul class="setup-list" id="setupItems"></ul>
+                <details class="setup-all" id="setupAll">
+                  <summary id="setupAllSummary">Show all checks</summary>
+                  <table class="check-table"><tbody id="setupTable"></tbody></table>
+                </details>
+              </section>
+            </section>
 
-                <div class="form-group">
-                  <label for="cfgDefTankAnm">Tank Normal (ANM)</label>
-                  <select id="cfgDefTankAnm" class="select">
-                    <option value="1">1× (Stock)</option>
-                    <option value="2">2×</option>
-                    <option value="4">4×</option>
-                  </select>
+            <!-- Quality -->
+            <section class="settings-section" id="spanel-quality" role="tabpanel" aria-labelledby="stab-quality" hidden>
+              <h2>Quality</h2>
+              <p class="muted">What tanks and camouflages get when they have no choice of their own. A tank with its own choice keeps it.</p>
+
+              <section class="card" aria-labelledby="cfgDefTankAmTitle">
+                <h3 class="card-title" id="cfgDefTankAmTitle">Colour detail</h3>
+                <div class="choice-row" role="radiogroup" aria-labelledby="cfgDefTankAmTitle" id="cfgDefTankAm">
+                  <label class="choice"><input type="radio" name="cfgDefTankAm" value="2"><span><strong>Sharp (2×)</strong><small>Twice the detail. Smaller files, less video memory.</small></span></label>
+                  <label class="choice"><input type="radio" name="cfgDefTankAm" value="4"><span><strong>Sharpest (4×)</strong><small>Four times the detail. The biggest files and the most video memory.</small></span></label>
                 </div>
-              </div>
+              </section>
 
-              <div class="form-row">
-                <div class="form-group">
-                  <label for="cfgDefCamoScale">Camouflages</label>
-                  <select id="cfgDefCamoScale" class="select">
-                    <option value="2">2×</option>
-                    <option value="4">4×</option>
-                  </select>
+              <section class="card" aria-labelledby="cfgDefTankAnmTitle">
+                <h3 class="card-title" id="cfgDefTankAnmTitle">Surface detail</h3>
+                <div class="choice-row" role="radiogroup" aria-labelledby="cfgDefTankAnmTitle" id="cfgDefTankAnm">
+                  <label class="choice"><input type="radio" name="cfgDefTankAnm" value="1"><span><strong>Original (1×)</strong><small>The game's own detail. Nothing extra to build.</small></span></label>
+                  <label class="choice"><input type="radio" name="cfgDefTankAnm" value="2"><span><strong>Sharp (2×)</strong><small>Twice the detail. Smaller files, less video memory.</small></span></label>
+                  <label class="choice"><input type="radio" name="cfgDefTankAnm" value="4"><span><strong>Sharpest (4×)</strong><small>Four times the detail. The biggest files and the most video memory.</small></span></label>
                 </div>
+              </section>
 
-                <div class="form-group">
-                  <label>3D Attachments</label>
-                  <div class="defaults-static-val">2× (fixed safe cap)</div>
+              <section class="card" aria-labelledby="cfgDefCamoScaleTitle">
+                <h3 class="card-title" id="cfgDefCamoScaleTitle">Camouflage detail</h3>
+                <div class="choice-row" role="radiogroup" aria-labelledby="cfgDefCamoScaleTitle" id="cfgDefCamoScale">
+                  <label class="choice"><input type="radio" name="cfgDefCamoScale" value="2"><span><strong>Sharp (2×)</strong><small>Twice the detail. Smaller files, less video memory.</small></span></label>
+                  <label class="choice"><input type="radio" name="cfgDefCamoScale" value="4"><span><strong>Sharpest (4×)</strong><small>Four times the detail. The biggest files and the most video memory.</small></span></label>
                 </div>
-              </div>
-            </div>
+                <label class="toggle-row" title="Builds and installs the camouflage package (wotgim_camos.wotmod)"><input type="checkbox" role="switch" id="cfgIncludeCamos"> Use sharper camouflages in the game</label>
+                <p class="muted">3D attachments always get 2× sharper textures.</p>
+              </section>
 
-            <div class="model-summary-box">
-              <div><strong>AI Upscale Models (Locked Best Pair)</strong></div>
-              <div class="muted">Albedo (AM / Camos): <code>4x-PBRify_UpscalerSPANV4</code> · Normals (ANM): <code>4x-Normal-RG0-DXT5nm</code></div>
-              <div class="muted">Alpha cutouts &amp; camo masks use <code>4xLSDIRCompactC3</code> internally.</div>
-            </div>
-
-            <div class="compute-section">
-              <div class="compute-header">
-                <h3>Hardware Compute &amp; Acceleration</h3>
-                <div class="compute-badges" id="computeStatusBadges"></div>
-              </div>
-
-              <div class="form-row">
-                <div class="form-group">
-                  <label for="cfgComputeMode">Compute Mode</label>
-                  <select id="cfgComputeMode" class="select">
-                    <option value="auto">Auto — Best Available (Recommended)</option>
-                    <option value="gpu+npu">GPU + NPU (Best for AMD dGPU + Intel NPU)</option>
-                    <option value="gpu+npu+cpu">GPU + NPU + CPU</option>
-                    <option value="gpu">GPU</option>
-                    <option value="npu">Intel NPU</option>
-                    <option value="cpu">CPU (E-cores)</option>
-                  </select>
+              <section class="card" aria-labelledby="cfgProfileTitle">
+                <h3 class="card-title" id="cfgProfileTitle">Video memory</h3>
+                <p class="muted" id="cfgProfileCard">Looking for your graphics card…</p>
+                <div class="choice-row" role="radiogroup" aria-labelledby="cfgProfileTitle" id="cfgProfile">
+                  <label class="choice"><input type="radio" name="cfgProfile" value="enthusiast"><span><strong>16 GB or more</strong><small>Big textures stay in video memory. Uses the most.</small><em class="choice-tag" id="cfgProfileTagEnthusiast" hidden>Fits your card</em></span></label>
+                  <label class="choice"><input type="radio" name="cfgProfile" value="midrange"><span><strong>8 to 12 GB</strong><small>A smaller texture budget, so the card doesn't run out.</small><em class="choice-tag" id="cfgProfileTagMidrange" hidden>Fits your card</em></span></label>
+                  <label class="choice"><input type="radio" name="cfgProfile" value="stock"><span><strong>Less than 8 GB</strong><small>Leaves the game's own texture memory settings alone.</small><em class="choice-tag" id="cfgProfileTagStock" hidden>Fits your card</em></span></label>
                 </div>
-              </div>
+              </section>
+            </section>
 
-              <div class="form-toggles">
-                <label class="toggle-row">
-                  <input type="checkbox" id="cfgECoresOnly" />
-                  <span>E-Cores Only</span>
-                </label>
-                <label class="toggle-row">
-                  <input type="checkbox" id="cfgUseNpu" />
-                  <span>Use Intel NPU</span>
-                </label>
-              </div>
-            </div>
-
-            <div class="compute-section">
-              <div class="compute-header">
-                <h3>Storage &amp; Cache Locations</h3>
-                <span class="muted">Store upscaled caches &amp; built packages on any drive</span>
-              </div>
-
-              <div class="form-group">
-                <label for="cfgStorageRoot">Storage Root Folder</label>
-                <div class="path-input-row">
-                  <input type="text" id="cfgStorageRoot" class="input" placeholder="Default (%LOCALAPPDATA%\WOT-GIM)" />
-                  <button type="button" class="btn btn-secondary btn-sm" id="btnBrowseStorageRoot">Browse…</button>
-                  <button type="button" class="btn btn-secondary btn-sm" id="btnOpenStorageRoot">Open</button>
-                  <button type="button" class="btn btn-ghost btn-sm" id="btnResetStoragePaths" title="Reset storage locations to defaults">Reset</button>
+            <!-- Storage -->
+            <section class="settings-section" id="spanel-storage" role="tabpanel" aria-labelledby="stab-storage" hidden>
+              <h2>Storage</h2>
+              <section class="card" aria-labelledby="storageTitle">
+                <div class="storage-head">
+                  <h3 class="card-title" id="storageTitle">What WOT G.I.M keeps on this PC</h3>
+                  <button type="button" class="btn btn-secondary btn-sm" id="btnMoveStorage" title="Move everything to another folder or drive">Move…</button>
                 </div>
-                <div class="path-meta" id="storageRootMeta"></div>
-              </div>
+                <div class="storage-bar" id="storageBar" role="img" aria-label="Storage used"></div>
+                <table class="check-table storage-table"><tbody id="storageUsageList">
+                  <tr><td colspan="3" class="muted">Reading the folders…</td></tr>
+                </tbody></table>
+                <p class="muted" id="storageFree"></p>
+              </section>
 
-              <div class="form-toggles">
-                <label class="toggle-row">
-                  <input type="checkbox" id="cfgCustomFolders" />
-                  <span>Customize individual folders</span>
-                </label>
-              </div>
-
-              <div class="custom-folders-group" id="customFoldersGroup" hidden>
-                <div class="form-group">
-                  <label for="cfgCacheDir">Upscaled Texture Cache</label>
-                  <div class="path-input-row">
-                    <input type="text" id="cfgCacheDir" class="input" placeholder="Default (under Storage Root)" />
-                    <button type="button" class="btn btn-secondary btn-sm" id="btnBrowseCacheDir">Browse…</button>
-                    <button type="button" class="btn btn-secondary btn-sm" id="btnOpenCacheDir">Open</button>
+              <section class="card" aria-labelledby="cleanTitle">
+                <h3 class="card-title" id="cleanTitle">Clean up</h3>
+                <div class="clean-block">
+                  <div>
+                    <strong>Packages from older game versions</strong>
+                    <p class="muted">Removes WOT G.I.M packages left in the mods folders of older game versions. Other mods stay. Close World of Tanks first.</p>
+                    <p class="muted" id="staleVersionsSummary" role="status">Check to see if there are any.</p>
                   </div>
-                  <div class="path-meta" id="cfgCacheDirMeta"></div>
-                </div>
-
-                <div class="form-group">
-                  <label for="cfgOutDir">Built Packages Output (.wotmod)</label>
-                  <div class="path-input-row">
-                    <input type="text" id="cfgOutDir" class="input" placeholder="Default (under Storage Root)" />
-                    <button type="button" class="btn btn-secondary btn-sm" id="btnBrowseOutDir">Browse…</button>
-                    <button type="button" class="btn btn-secondary btn-sm" id="btnOpenOutDir">Open</button>
+                  <div class="action-row">
+                    <button type="button" class="btn btn-secondary btn-sm" id="btnScanStaleVersions">Check</button>
+                    <button type="button" class="btn btn-danger-ghost btn-sm" id="btnCleanStaleVersions" disabled>Remove…</button>
                   </div>
-                  <div class="path-meta" id="cfgOutDirMeta"></div>
                 </div>
-
-                <div class="form-group">
-                  <label for="cfgOvCacheDir">OpenVINO Model Cache</label>
-                  <div class="path-input-row">
-                    <input type="text" id="cfgOvCacheDir" class="input" placeholder="Default (under Storage Root)" />
-                    <button type="button" class="btn btn-secondary btn-sm" id="btnBrowseOvCacheDir">Browse…</button>
-                    <button type="button" class="btn btn-secondary btn-sm" id="btnOpenOvCacheDir">Open</button>
+                <div class="clean-block">
+                  <div>
+                    <strong>Finished upscales you no longer use</strong>
+                    <p class="muted">Deletes finished upscales that no tank, camouflage or 3D attachment you picked needs. Making them again takes a long time, up to hours.</p>
+                    <p class="muted" id="unusedCacheSummary" role="status">Check to see how much there is.</p>
                   </div>
-                  <div class="path-meta" id="cfgOvCacheDirMeta"></div>
+                  <div class="action-row">
+                    <button type="button" class="btn btn-secondary btn-sm" id="btnScanUnusedCache">Check</button>
+                    <button type="button" class="btn btn-danger-ghost btn-sm" id="btnPruneUnusedCache" disabled>Delete…</button>
+                  </div>
                 </div>
-              </div>
+              </section>
+            </section>
 
-              <div class="storage-migration-banner" id="storageMigrationBanner" hidden>
-                <label class="toggle-row">
-                  <input type="checkbox" id="cfgMoveStorageFiles" checked />
-                  <span>Move existing caches &amp; built packages to the new location on Save</span>
-                </label>
-                <div class="muted" id="storageMigrationHint"></div>
-              </div>
-            </div>
-
-            <div class="compute-section">
-              <div class="compute-header">
-                <h3>App &amp; Window Preferences</h3>
-                <span class="muted">Startup tab &amp; desktop tray behavior</span>
-              </div>
-
-              <div class="form-row">
-                <div class="form-group">
-                  <label for="cfgStartupTab">Startup Tab</label>
+            <!-- App -->
+            <section class="settings-section" id="spanel-app" role="tabpanel" aria-labelledby="stab-app" hidden>
+              <h2>App</h2>
+              <section class="card" aria-labelledby="appStartTitle">
+                <h3 class="card-title" id="appStartTitle">Start</h3>
+                <label class="field-inline" for="cfgStartupTab"><span>Open on</span>
                   <select id="cfgStartupTab" class="select">
-                    <option value="tanks">Dashboard</option>
-                    <option value="vehicles">Vehicles</option>
-                    <option value="shadows">Shadows, Visuals &amp; Proxy</option>
-                    <option value="replays">Replay Lab</option>
+                    <option value="tanks">Garage</option>
+                    <option value="vehicles">Tank page</option>
+                    <option value="shadows">Graphics</option>
+                    <option value="replays">Replays</option>
                   </select>
-                </div>
-              </div>
-
-              <div class="form-toggles">
-                <label class="toggle-row">
-                  <input type="checkbox" id="cfgMinimizeToTray" />
-                  <span>Minimize to tray on close (Desktop + Tray mode)</span>
                 </label>
-                <label class="toggle-row">
-                  <input type="checkbox" id="cfgRememberWindow" />
-                  <span>Remember window size &amp; position</span>
-                </label>
-              </div>
-            </div>
-
-            <div class="form-toggles">
-              <label class="toggle-row">
-                <input type="checkbox" id="cfgIncludeCamos" />
-                <span>Include Camouflages (<code>wotgim_camos.wotmod</code>)</span>
-              </label>
-            </div>
-
-            <div class="form-actions">
-              <span class="muted" id="settingsSaveMsg"></span>
-            </div>
-          </form>
-
-          <aside class="settings-aside">
-            <section class="card info-card" id="maintenanceCard">
-              <div class="compute-header">
-                <h3>Storage &amp; Maintenance</h3>
-                <button type="button" class="btn btn-secondary btn-xs" id="btnRefreshStorage">Refresh</button>
-              </div>
-              <div class="storage-usage-list" id="storageUsageList">
-                <p class="muted">Loading storage usage…</p>
-              </div>
-
-              <div class="maintenance-section">
-                <div class="maintenance-row">
-                  <strong>Stale WoT Version Mods</strong>
-                  <div class="action-buttons-row">
-                    <button type="button" class="btn btn-secondary btn-xs" id="btnScanStaleVersions">Scan</button>
-                    <button type="button" class="btn btn-danger-ghost btn-xs" id="btnCleanStaleVersions" disabled>Clean Stale</button>
-                  </div>
-                </div>
-                <p class="muted" id="staleVersionsSummary">Scan to check for leftover WOT-GIM mods in older WoT version folders.</p>
-              </div>
-
-              <div class="maintenance-section">
-                <div class="maintenance-row">
-                  <strong>Unused Texture Cache</strong>
-                  <div class="action-buttons-row">
-                    <button type="button" class="btn btn-secondary btn-xs" id="btnScanUnusedCache">Scan</button>
-                    <button type="button" class="btn btn-danger-ghost btn-xs" id="btnPruneUnusedCache" disabled>Prune Unused</button>
-                  </div>
-                </div>
-                <p class="muted" id="unusedCacheSummary">Scan to find cached textures no longer referenced by your configuration.</p>
-              </div>
+              </section>
+              <section class="card" aria-labelledby="appWindowTitle">
+                <h3 class="card-title" id="appWindowTitle">App window</h3>
+                <p class="muted">These only apply when the app opens in its own window, not in a browser tab.</p>
+                <label class="toggle-row"><input type="checkbox" role="switch" id="cfgRememberWindow"> Remember the window's size and position</label>
+                <label class="toggle-row" title="The installed shortcuts start the tray icon"><input type="checkbox" role="switch" id="cfgMinimizeToTray"> Closing the window keeps the app in the tray</label>
+              </section>
+              <section class="card" aria-labelledby="appAboutTitle">
+                <h3 class="card-title" id="appAboutTitle">About</h3>
+                <table class="check-table"><tbody>
+                  <tr><th scope="row">Version</th><td id="appVersion">…</td></tr>
+                  <tr><th scope="row">Data folder</th><td><span id="appDataDir">…</span> <button type="button" class="btn btn-secondary btn-xs" id="btnOpenDataDir">Open folder</button></td></tr>
+                </tbody></table>
+                <p class="muted">The app doesn't check for updates by itself.</p>
+              </section>
             </section>
 
-            <section class="card info-card">
-              <h3>Git Repository</h3>
-              <div class="git-grid" id="gitInfoGrid">
-                <!-- Populated by app.js -->
-              </div>
+            <!-- Advanced -->
+            <section class="settings-section" id="spanel-advanced" role="tabpanel" aria-labelledby="stab-advanced" hidden>
+              <h2>Advanced</h2>
+              <section class="card" aria-labelledby="computeTitle">
+                <div class="storage-head">
+                  <h3 class="card-title" id="computeTitle">Upscaling hardware</h3>
+                  <div class="compute-badges" id="computeStatusBadges"></div>
+                </div>
+                <label class="field-stack" for="cfgComputeMode"><span>What does the upscaling</span>
+                  <select id="cfgComputeMode" class="select">
+                    <option value="auto">Automatic (recommended)</option>
+                    <option value="gpu+npu">Graphics card and NPU</option>
+                    <option value="gpu+npu+cpu">Graphics card, NPU and CPU</option>
+                    <option value="gpu">Graphics card only</option>
+                    <option value="npu">NPU only</option>
+                    <option value="cpu">CPU only</option>
+                  </select>
+                </label>
+                <label class="toggle-row" id="cfgUseNpuRow"><input type="checkbox" role="switch" id="cfgUseNpu" aria-describedby="computeNote"> Allow the Intel NPU</label>
+                <p class="muted" id="computeNote" role="status"></p>
+                <label class="toggle-row"><input type="checkbox" role="switch" id="cfgECoresOnly" aria-describedby="cfgECoresHint"> Use only the efficient CPU cores</label>
+                <p class="muted" id="cfgECoresHint">Keeps the upscaler off the fast cores so the PC stays usable. It only matters on Intel CPUs that have them.</p>
+                <label class="field-stack" for="cfgGpuId"><span>Graphics card number</span>
+                  <input type="number" id="cfgGpuId" class="input input-number" min="0" max="15" step="1" aria-describedby="cfgGpuHint" />
+                </label>
+                <p class="muted" id="cfgGpuHint">Which card the Vulkan upscaler uses when the PC has more than one. 0 is the first.</p>
+              </section>
+
+              <section class="card" aria-labelledby="modelsTitle">
+                <h3 class="card-title" id="modelsTitle">AI models</h3>
+                <p class="muted">Fixed. They are the ones that gave the best results.</p>
+                <table class="check-table"><tbody>
+                  <tr><th scope="row">Colour</th><td><code>4x-PBRify_UpscalerSPANV4</code></td></tr>
+                  <tr><th scope="row">Surface</th><td><code>4x-Normal-RG0-DXT5nm</code></td></tr>
+                  <tr><th scope="row">Cut-outs and masks</th><td><code>4xLSDIRCompactC3</code></td></tr>
+                </tbody></table>
+              </section>
+
+              <details class="fold" id="foldersFold">
+                <summary>Folders</summary>
+                <div class="fold-body">
+                  <p class="muted">Changing a folder here doesn't move files that are already made. To move everything, use Move… under Storage.</p>
+                  <div class="form-group">
+                    <label for="cfgStorageRoot">Storage folder</label>
+                    <div class="path-input-row">
+                      <input type="text" id="cfgStorageRoot" class="input" placeholder="Default (%LOCALAPPDATA%\WOT-GIM)" />
+                      <button type="button" class="btn btn-secondary btn-sm" id="btnBrowseStorageRoot">Change…</button>
+                      <button type="button" class="btn btn-secondary btn-sm" id="btnOpenStorageRoot">Open</button>
+                      <button type="button" class="btn btn-ghost btn-sm" id="btnResetStoragePaths" title="Back to the default folders">Reset</button>
+                    </div>
+                    <div class="path-meta" id="storageRootMeta"></div>
+                  </div>
+                  <label class="toggle-row"><input type="checkbox" role="switch" id="cfgCustomFolders"> Choose each folder separately</label>
+                  <div class="custom-folders-group" id="customFoldersGroup" hidden>
+                    <div class="form-group">
+                      <label for="cfgCacheDir">Finished upscales</label>
+                      <div class="path-input-row">
+                        <input type="text" id="cfgCacheDir" class="input" placeholder="Default (in the storage folder)" />
+                        <button type="button" class="btn btn-secondary btn-sm" id="btnBrowseCacheDir">Change…</button>
+                        <button type="button" class="btn btn-secondary btn-sm" id="btnOpenCacheDir">Open</button>
+                      </div>
+                      <div class="path-meta" id="cfgCacheDirMeta"></div>
+                    </div>
+                    <div class="form-group">
+                      <label for="cfgOutDir">Built packages</label>
+                      <div class="path-input-row">
+                        <input type="text" id="cfgOutDir" class="input" placeholder="Default (in the storage folder)" />
+                        <button type="button" class="btn btn-secondary btn-sm" id="btnBrowseOutDir">Change…</button>
+                        <button type="button" class="btn btn-secondary btn-sm" id="btnOpenOutDir">Open</button>
+                      </div>
+                      <div class="path-meta" id="cfgOutDirMeta"></div>
+                    </div>
+                    <div class="form-group">
+                      <label for="cfgOvCacheDir">AI model cache</label>
+                      <div class="path-input-row">
+                        <input type="text" id="cfgOvCacheDir" class="input" placeholder="Default (in the storage folder)" />
+                        <button type="button" class="btn btn-secondary btn-sm" id="btnBrowseOvCacheDir">Change…</button>
+                        <button type="button" class="btn btn-secondary btn-sm" id="btnOpenOvCacheDir">Open</button>
+                      </div>
+                      <div class="path-meta" id="cfgOvCacheDirMeta"></div>
+                    </div>
+                  </div>
+                </div>
+              </details>
+
+              <section class="card" aria-labelledby="inspectorLinkTitle">
+                <h3 class="card-title" id="inspectorLinkTitle">Frame Inspector</h3>
+                <p class="muted">Saves one frame of a replay for an AI agent to study. It needs RenderDoc, a free tool.</p>
+                <div class="action-row">
+                  <button type="button" class="btn btn-secondary btn-sm" id="btnOpenInspector">Open Frame Inspector</button>
+                  <button type="button" class="btn btn-secondary btn-sm" id="btnInstallRenderdoc" data-setup-action="renderdoc" hidden>Download RenderDoc</button>
+                </div>
+              </section>
+
+              <section class="card" id="gitCard" aria-labelledby="gitTitle" hidden>
+                <h3 class="card-title" id="gitTitle">Source version</h3>
+                <table class="check-table"><tbody id="gitInfoGrid"></tbody></table>
+              </section>
             </section>
-          </aside>
+          </div>
         </div>
       </section>
     </main>
 
-    <!-- Bottom Live Activity Drawer -->
-    <section class="activity-drawer" id="activityDrawer" aria-label="Live Activity">
-      <div class="drawer-header" id="drawerHeader">
-        <div class="drawer-title">
-          <span class="status-dot" id="sseDot"></span>
-          <span>Live Activity</span>
-          <span class="muted" id="activityStatusText">Idle</span>
-        </div>
-        <div class="drawer-controls">
-          <div class="progress-wrap" id="progressWrap" hidden>
-            <div class="progress-bar">
-              <div class="progress-fill" id="progressFill" style="width: 0%"></div>
-            </div>
-            <span class="progress-label" id="progressLabel">0%</span>
+    <!-- Bottom dock: compact apply bar and the activity footer -->
+    <div class="bottom-dock">
+      <section class="apply-area apply-bar" id="applyBar" aria-label="Apply changes" aria-live="polite" hidden></section>
+      <section class="activity-drawer collapsed" id="activityDrawer" aria-label="Activity">
+        <div class="drawer-header">
+          <div class="drawer-title">
+            <span class="status-dot" id="sseDot"></span>
+            <span id="activityStatusText">Ready</span>
           </div>
-          <button class="btn btn-danger btn-xs" id="btnCancelJob" hidden>Cancel</button>
-          <button class="btn btn-ghost btn-xs" id="btnClearLog">Clear</button>
-          <button class="btn btn-ghost btn-xs" id="btnToggleDrawer">Collapse</button>
+          <div class="drawer-controls">
+            <button type="button" class="btn btn-ghost btn-xs" id="btnClearLog" hidden>Clear</button>
+            <button type="button" class="btn btn-ghost btn-xs" id="btnToggleDrawer" aria-expanded="false" aria-controls="drawerBody">Show log</button>
+          </div>
         </div>
-      </div>
 
-      <div class="activity-queue" id="activityQueue" hidden aria-label="Build queue"></div>
+        <div class="activity-queue" id="activityQueue" hidden aria-label="Build queue"></div>
 
-      <div class="drawer-body" id="drawerBody">
-        <div class="verify-results" id="verifyResults" hidden></div>
-        <div class="log-tail" id="logTail" role="log" aria-live="polite"></div>
-      </div>
-    </section>
+        <div class="drawer-body" id="drawerBody">
+          <div class="log-tail" id="logTail" role="log" aria-live="off" tabindex="0" aria-label="Log"></div>
+        </div>
+      </section>
+    </div>
   </div>
 
   <dialog class="modal texture-comparison" id="textureComparison" aria-labelledby="comparisonTitle">
@@ -940,10 +813,10 @@
         <span class="muted" id="comparisonPosition"></span>
         <button class="btn btn-secondary btn-sm" id="comparisonNext" type="button" aria-keyshortcuts="]" title="Next texture (])">Next</button>
         <label class="comparison-zoom">View
-          <select id="comparisonView" aria-keyshortcuts="V" title="Press V to switch between vanilla and upscale">
+          <select id="comparisonView" aria-keyshortcuts="V" title="Press V to switch between original and sharper">
             <option value="split">Split</option>
-            <option value="vanilla">Vanilla</option>
-            <option value="upscaled">Upscaled</option>
+            <option value="vanilla">Original</option>
+            <option value="upscaled">Sharper</option>
           </select>
         </label>
         <label>Zoom
@@ -955,9 +828,9 @@
         </label>
       </div>
       <div class="comparison-controls">
-        <label for="comparisonSplit">Vanilla</label>
-        <input type="range" id="comparisonSplit" min="0" max="100" value="50" aria-label="Percentage of vanilla texture visible">
-        <span>Upscaled</span>
+        <label for="comparisonSplit">Original</label>
+        <input type="range" id="comparisonSplit" min="0" max="100" value="50" aria-label="How much of the original texture shows">
+        <span>Sharper</span>
       </div>
       <p id="comparisonStatus" role="status" hidden></p>
       <div class="comparison-viewport" id="comparisonViewport" tabindex="0" aria-label="Texture preview, scroll to pan when zoomed">
@@ -969,8 +842,8 @@
   <dialog class="modal config-conflict-dialog" id="configConflictDialog" aria-labelledby="conflictDialogTitle">
     <div class="modal-header">
       <div>
-        <h3 id="conflictDialogTitle">Configuration Changed on Disk</h3>
-        <p class="muted">External changes were detected in <code>config.json</code> for settings you edited.</p>
+        <h3 id="conflictDialogTitle">Your settings changed elsewhere</h3>
+        <p class="muted">Something else changed settings you also edited (they are saved in <code>config.json</code>).</p>
       </div>
       <button type="button" class="btn btn-ghost btn-sm" id="btnConflictClose" aria-label="Keep editing">✕</button>
     </div>
@@ -978,9 +851,39 @@
       <div class="conflict-table-wrap" id="conflictDialogList"></div>
     </div>
     <div class="modal-footer conflict-footer">
-      <button type="button" class="btn btn-secondary btn-sm" id="btnConflictReload">Reload from Disk</button>
-      <button type="button" class="btn btn-ghost btn-sm" id="btnConflictKeep">Keep Editing</button>
-      <button type="button" class="btn btn-primary btn-sm" id="btnConflictOverwrite">Overwrite Disk</button>
+      <button type="button" class="btn btn-secondary btn-sm" id="btnConflictReload">Use the saved ones</button>
+      <button type="button" class="btn btn-ghost btn-sm" id="btnConflictKeep">Keep editing</button>
+      <button type="button" class="btn btn-secondary btn-sm" id="btnConflictOverwrite">Use mine</button>
+    </div>
+  </dialog>
+
+  <dialog class="modal confirm-dialog" id="confirmDialog" aria-labelledby="confirmTitle" aria-describedby="confirmText">
+    <form method="dialog" class="confirm-form">
+      <div class="modal-header"><h3 id="confirmTitle"></h3></div>
+      <div class="modal-body"><p id="confirmText"></p></div>
+      <div class="modal-footer">
+        <button type="submit" value="cancel" class="btn btn-secondary btn-sm" id="btnConfirmCancel">Cancel</button>
+        <button type="submit" value="ok" class="btn btn-secondary btn-sm" id="btnConfirmOk">OK</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog class="modal details-dialog" id="applyDetailsDialog" aria-labelledby="applyDetailsTitle">
+    <div class="modal-header">
+      <h3 id="applyDetailsTitle">What will happen</h3>
+      <form method="dialog"><button class="btn btn-ghost btn-sm" aria-label="Close">✕</button></form>
+    </div>
+    <div class="modal-body" id="applyDetailsBody"></div>
+  </dialog>
+
+  <dialog class="modal details-dialog" id="verifyDialog" aria-labelledby="verifyDialogTitle">
+    <div class="modal-header">
+      <h3 id="verifyDialogTitle">Installation check</h3>
+      <form method="dialog"><button class="btn btn-ghost btn-sm" aria-label="Close">✕</button></form>
+    </div>
+    <div class="modal-body">
+      <p id="verifyDialogSummary" role="status"></p>
+      <div class="verify-results" id="verifyResults"></div>
     </div>
   </dialog>
 
@@ -990,12 +893,17 @@
   <script defer src="/static/js/state.js"></script>
   <script defer src="/static/js/api.js"></script>
   <script defer src="/static/js/core.js"></script>
+  <script defer src="/static/js/apply.js"></script>
+  <script defer src="/static/js/tanks.js"></script>
+  <script defer src="/static/js/replay_list.js"></script>
   <script defer src="/static/js/draft.js"></script>
+  <script defer src="/static/js/shell.js"></script>
   <script defer src="/static/js/dashboard.js"></script>
   <script defer src="/static/js/vehicles.js"></script>
   <script defer src="/static/js/shadows.js"></script>
   <script defer src="/static/js/replays.js"></script>
   <script defer src="/static/js/inspector.js"></script>
+  <script defer src="/static/js/settings_model.js"></script>
   <script defer src="/static/js/settings.js"></script>
   <script defer src="/static/js/events.js"></script>
   <script type="module" src="/app.js"></script>

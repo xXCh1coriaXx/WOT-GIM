@@ -84,7 +84,7 @@ class Capture:
     def ask(self, command: str, **job) -> dict:
         """Run one command of replay_side.py inside RenderDoc."""
         if not engine.ready():
-            raise Problem("RenderDoc is not installed. The user can install it in the app: Settings > Setup Assistant.")
+            raise Problem("RenderDoc is not installed. The user can install it in the app: Settings > Advanced.")
         engine.silence()
         with tempfile.TemporaryDirectory(prefix="frame-", ignore_cleanup_errors=True) as tmp:
             result, request = Path(tmp) / "result.json", Path(tmp) / "job.json"

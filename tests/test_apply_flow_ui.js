@@ -1,0 +1,155 @@
+const assert = require("node:assert/strict");
+const test = require("node:test");
+const fs = require("node:fs");
+const vm = require("node:vm");
+const path = require("node:path");
+
+const files = ["state", "api", "core", "apply", "tanks", "draft", "shell", "dashboard", "vehicles", "shadows", "settings"];
+const source = files.map((file) =>
+  fs.readFileSync(path.join(__dirname, "..", "unified", "gui_static", "js", file + ".js"), "utf8")
+).join("\n") + `
+  for (const name of ["renderAll", "renderMyTanks", "renderApplyArea", "renderTabDots", "renderActivityQueue", "updateBuildingBadges",
+    "updateCamoControls", "renderVehicleHeader", "updateMaintenanceButtons", "renderSetup", "setDrawerOpen", "renderGameStatus"]) {
+    globalThis[name] = () => {};
+  }
+  refreshStatus = async () => {};
+  scheduleRefreshStatus = () => {};
+  scheduleRefreshStorage = () => {};
+  toast = (message, kind) => globalThis.toasts.push([message, kind]);
+  showVerifyResults = (checks) => globalThis.verifyShown.push(checks);
+  confirmDialog = async (options) => { globalThis.confirms.push(options); return globalThis.confirmAnswer; };
+  openConfigConflictDialog = async () => globalThis.conflictAnswer;
+  globalThis.testUI = {
+    state, flushUnsavedEdits, commitSavedConfig, computeConfigDiff, applyToGame, discardWithConfirm, saveForLater,
+    connectSSE, setJobRunning, currentApplyState, setApi: (fn) => { apiFetch = fn; },
+  };
+`;
+
+class FakeEventSource {
+  constructor() { this.listeners = new Map(); FakeEventSource.latest = this; }
+  addEventListener(name, fn) { this.listeners.set(name, [...(this.listeners.get(name) || []), fn]); }
+  emit(name, payload = {}) { for (const fn of this.listeners.get(name) || []) fn({ data: JSON.stringify(payload) }); }
+  close() {}
+}
+
+function load() {
+  const element = () => ({ classList: { contains: () => false, toggle() {} }, hidden: false, textContent: "", style: {},
+    setAttribute() {}, disabled: false });
+  const context = {
+    document: { getElementById: element, querySelectorAll: () => [], querySelector: () => null },
+    window: {}, URLSearchParams, EventSource: FakeEventSource, console, setTimeout, clearTimeout,
+    toasts: [], verifyShown: [], confirms: [], confirmAnswer: true, conflictAnswer: "keep",
+  };
+  vm.runInNewContext(source, context);
+  const ui = context.testUI;
+  const config = {
+    game_dir: "C:/WoT", profile: "enthusiast", defaults: { tank_am_scale: 4, tank_anm_scale: 2, camo_scale: 4 },
+    shadows: {}, tanks: [{ key: "t1", display_name: "Tiger", enabled: true }],
+  };
+  ui.commitSavedConfig(config, "rev-1");
+  return { ui, context };
+}
+
+const calls = (ui, handler) => {
+  const log = [];
+  ui.setApi(async (url, opts = {}) => {
+    if (url === "/api/ui-state") return {}; // the dirty flag report is not part of what these tests check
+    log.push({ url, method: opts.method, body: opts.body });
+    return handler(url, opts, log);
+  });
+  return log;
+};
+
+test("Apply to game saves first, then starts apply-core with an empty body", async () => {
+  const { ui } = load();
+  ui.state.draft.tanks[0].enabled = false;
+  const log = calls(ui, (url) => (url === "/api/config"
+    ? { config: JSON.parse(JSON.stringify(ui.state.draft)), revision: "rev-2" } : { ok: true }));
+  await ui.applyToGame();
+  assert.deepEqual(log.map((c) => [c.method, c.url]), [["PATCH", "/api/config"], ["POST", "/api/actions/apply-core"]]);
+  assert.equal(log[1].body, "{}");
+  assert.equal(ui.state.applying, false);
+});
+
+test("a failed save keeps the draft and never starts the apply", async () => {
+  const { ui, context } = load();
+  ui.state.draft.tanks[0].enabled = false;
+  const log = calls(ui, () => { const err = new Error("Disk error"); err.status = 500; throw err; });
+  await ui.applyToGame();
+  assert.deepEqual(log.map((c) => c.url), ["/api/config"]);
+  assert.equal(ui.state.draft.tanks[0].enabled, false);
+  assert.equal(ui.computeConfigDiff(ui.state.savedConfig, ui.state.draft).hasChanges, true);
+  assert.deepEqual([...context.toasts.at(-1)], ["Disk error", "err"]);
+  assert.equal(ui.state.applying, false);
+});
+
+test("a save conflict answered with Keep editing keeps the draft and applies nothing", async () => {
+  const { ui, context } = load();
+  ui.state.draft.profile = "midrange";
+  context.conflictAnswer = "keep";
+  const log = calls(ui, () => {
+    const err = new Error("Conflict");
+    err.status = 409;
+    err.data = { code: "config_conflict", conflicts: [], server_config: JSON.parse(JSON.stringify(ui.state.savedConfig)), server_revision: "rev-9" };
+    throw err;
+  });
+  await ui.applyToGame();
+  assert.equal(log.some((c) => c.url === "/api/actions/apply-core"), false);
+  assert.equal(ui.state.draft.profile, "midrange");
+});
+
+test("Discard asks first and keeps the draft when the answer is no", async () => {
+  const { ui, context } = load();
+  ui.state.draft.profile = "midrange";
+  ui.state.draft.tanks[0].enabled = false;
+  context.confirmAnswer = false;
+  await ui.discardWithConfirm();
+  assert.equal(context.confirms.length, 1);
+  assert.match(context.confirms[0].text, /2 unsaved changes/);
+  assert.equal(context.confirms[0].danger, true);
+  assert.equal(ui.state.draft.profile, "midrange");
+  context.confirmAnswer = true;
+  await ui.discardWithConfirm();
+  assert.equal(ui.state.draft.profile, "enthusiast");
+  assert.equal(ui.state.draft.tanks[0].enabled, true);
+  context.confirms.length = 0;
+  await ui.discardWithConfirm(); // nothing to discard: no question
+  assert.equal(context.confirms.length, 0);
+});
+
+test("Save for later saves without applying", async () => {
+  const { ui } = load();
+  ui.state.draft.profile = "midrange";
+  const log = calls(ui, () => ({ config: JSON.parse(JSON.stringify(ui.state.draft)), revision: "rev-2" }));
+  await ui.saveForLater();
+  assert.deepEqual(log.map((c) => c.url), ["/api/config"]);
+  assert.equal(ui.computeConfigDiff(ui.state.savedConfig, ui.state.draft).hasChanges, false);
+});
+
+test("the server's last outcome survives a reload, and the next run clears it", () => {
+  const { ui } = load();
+  ui.connectSSE();
+  const es = FakeEventSource.latest;
+  es.emit("state", { jobs: [], running: false, revision: 4, last_outcome: { ok: false, message: "Disk is full", revision: 4 } });
+  assert.equal(ui.state.lastOutcome.message, "Disk is full");
+  es.emit("state", { jobs: [{ id: 1, status: "running", label: "Tiger", target: "t1", percent: 1 }], running: true, revision: 5, last_outcome: null });
+  assert.equal(ui.state.lastOutcome, null);
+  ui.state.lastOutcome = { ok: false, message: "old" };
+  ui.setJobRunning(true);
+  assert.equal(ui.state.lastOutcome, null);
+});
+
+test("the done event records failure, cancel and success; verify results open the dialog", () => {
+  const { ui, context } = load();
+  ui.connectSSE();
+  const es = FakeEventSource.latest;
+  es.emit("done", { ok: false, message: "Disk is full", revision: 6 });
+  assert.equal(ui.state.lastOutcome.message, "Disk is full");
+  assert.deepEqual([...context.toasts.at(-1)], ["Disk is full", "err"]);
+  es.emit("done", { ok: false, cancelled: true, message: "Build cancelled", revision: 7 });
+  assert.deepEqual([...context.toasts.at(-1)], ["Build cancelled", "warn"]);
+  es.emit("done", { ok: true, message: "2 tasks completed", revision: 8 });
+  assert.equal(ui.state.lastOutcome.ok, true);
+  es.emit("done", { ok: false, message: "Verification found issues", checks: [{ name: "x", ok: false }], revision: 9 });
+  assert.equal(context.verifyShown.length, 1);
+});

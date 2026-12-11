@@ -75,17 +75,17 @@ class VfsFeatureTests(NativeFixture):
         self.assertEqual(on["dynamic_shadows"]["state"], "applied")
         pending, _ = self.features(cfg(terrain_visuals=True), synced=False)
         self.assertEqual(pending["terrain_visuals"]["state"], "pending")
-        self.assertEqual(pending["terrain_visuals"]["detail"], "Save & Apply to deploy")
+        self.assertEqual(pending["terrain_visuals"]["detail"], "Apply to game to use this")
         off, _ = self.features(cfg(water_effects=False), synced=True)
         self.assertEqual(off["water_effects"]["state"], "off")
         removal, _ = self.features(cfg(water_effects=False), synced=False)
         self.assertEqual(removal["water_effects"]["state"], "pending")
-        self.assertEqual(removal["water_effects"]["detail"], "Removal pending until the next apply")
+        self.assertEqual(removal["water_effects"]["detail"], "Goes away at the next apply")
 
     def test_key_set_and_order(self):
         feats, _ = self.features(cfg())
         self.assertEqual(list(feats), [
-            "dynamic_shadows", "soft_scenery_shadows", "water_effects", "terrain_visuals", "ground_relief",
+            "dynamic_shadows", "soft_scenery_shadows", "water_effects", "terrain_visuals",
             "exe_shadow_patch", "extend_shadow_detail", "universal_atlas"])
 
 
@@ -98,7 +98,7 @@ class NativeFeatureTests(NativeFixture):
         self.assertEqual(pending["exe_shadow_patch"]["state"], "pending")
         removal, _ = self.features(cfg(exe_shadow_patch=False), exe_info=patched)
         self.assertEqual(removal["exe_shadow_patch"]["state"], "pending")
-        self.assertEqual(removal["exe_shadow_patch"]["detail"], "Removal pending until the next apply")
+        self.assertEqual(removal["exe_shadow_patch"]["detail"], "Goes away at the next apply")
         off, _ = self.features(cfg())
         self.assertEqual(off["exe_shadow_patch"]["state"], "off")
 
@@ -150,7 +150,7 @@ class NativeFeatureTests(NativeFixture):
         patched = exe(state="SHADOWS_ONLY", dynamic_dist=300.0)
         leftover, _ = self.features(cfg(profile="stock", exe_shadow_patch=True), exe_info=patched)
         self.assertEqual(leftover["exe_shadow_patch"]["state"], "pending")
-        self.assertEqual(leftover["exe_shadow_patch"]["detail"], "Removal pending until the next apply")
+        self.assertEqual(leftover["exe_shadow_patch"]["detail"], "Goes away at the next apply")
 
     def test_inspection_failure_reports_pending_instead_of_raising(self):
         with (
@@ -161,7 +161,7 @@ class NativeFeatureTests(NativeFixture):
             native, facts = vu._native_shadow_facts(
                 str(self.game), cfg(exe_shadow_patch=True), client_version=vu.SHADOW_CLIENT_VERSION)
         feats = vu._shadow_feature_states(cfg(exe_shadow_patch=True), True, native, facts)
-        self.assertEqual(feats["exe_shadow_patch"], {"state": "pending", "detail": "Could not inspect client"})
+        self.assertEqual(feats["exe_shadow_patch"], {"state": "pending", "detail": "Couldn't check the game"})
 
 
 class ProxyStateTests(NativeFixture):

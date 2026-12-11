@@ -16,7 +16,7 @@ src_textures\british\GB59_Cruiser_Mk_IV\_skin\MySkin\Cruiser_Mk_IV_hull_01_AM.pn
 
 **For a camouflage**, put the file straight in this folder, named after the camouflage texture: `src_textures\mapbox_summer.png`.
 
-Then build the tank again from its card on the **Dashboard**, or click **Apply & Sync**.
+Then open the tank in the **Garage** and click **Rebuild this tank** under **Advanced**.
 
 ## Good to know
 

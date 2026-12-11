@@ -19,6 +19,7 @@ import app_paths
 import cache_report
 import hw_compute
 import ov_upscaler
+import running_instances
 import wot_locate
 from wot_common import CAMOS_WOTMOD, camo_archive_paths, normalize_tank_wotmod
 from wot_discovery import (
@@ -108,6 +109,7 @@ from unified.web.http_utils import (
     _get_cached_static_asset,
     _negotiate_encoding,
 )
+from unified.web.game_art import game_art, vehicle_facts
 from unified.web.jobs import JobManager
 from unified.web.capture_api import capture_tools_for, picture as capture_picture
 from unified.web.shadows_api import _dispatch_apply_sync, _make_build_runtime, _plan_apply_sync, start_apply_sync_job, start_verify_job
@@ -305,8 +307,12 @@ def make_handler(config_path: str, job_mgr: JobManager):
                 return
 
             if path == "/api/ui-state":
-                tab = _load_gui_state().get("tab")
-                self._send_json(200, {"tab": tab if _valid_ui_tab(tab) else None})
+                state = _load_gui_state()
+                tab, section = state.get("tab"), state.get("settings_section")
+                reply = {"tab": tab if _valid_ui_tab(tab) else None}
+                if _valid_ui_tab(section):
+                    reply["settings_section"] = section
+                self._send_json(200, reply)
                 return
 
             if path == "/api/bootstrap":
@@ -341,7 +347,7 @@ def make_handler(config_path: str, job_mgr: JobManager):
                         include_diagnostics=qs.get("diagnostics") != ["0"],
                     )
                 except (OSError, ValueError, TypeError, KeyError) as err:
-                    self._send_json(400, {"error": f"Could not load client status: {err}"})
+                    self._send_json(400, {"error": f"Couldn't read the game's status: {err}"})
                     return
                 job_state = job_mgr.state()
                 status["job_running"] = job_state["running"]
@@ -379,7 +385,7 @@ def make_handler(config_path: str, job_mgr: JobManager):
                         "detected_game_dirs": wot_locate.find_game_dirs(),
                     })
                 except (OSError, ValueError) as err:
-                    self._send_json(500, {"error": f"Could not inspect storage: {err}"})
+                    self._send_json(500, {"error": f"Couldn't read the storage folders: {err}"})
                 return
 
             if path == "/api/maintenance/stale-versions":
@@ -387,7 +393,7 @@ def make_handler(config_path: str, job_mgr: JobManager):
                     cfg = ensure_unified_config(config_path)
                     self._send_json(200, {"groups": stale_version_packages(cfg["game_dir"], cfg)})
                 except (OSError, ValueError) as err:
-                    self._send_json(500, {"error": f"Could not inspect old version folders: {err}"})
+                    self._send_json(500, {"error": f"Couldn't look for old packages: {err}"})
                 return
 
             if path == "/api/maintenance/unused-cache":
@@ -406,14 +412,14 @@ def make_handler(config_path: str, job_mgr: JobManager):
                         "warnings": report.get("warnings", []),
                     })
                 except (OSError, ValueError) as err:
-                    self._send_json(500, {"error": f"Could not inspect unused cache: {err}"})
+                    self._send_json(500, {"error": f"Couldn't check the finished upscales: {err}"})
                 return
 
             if path == "/api/config":
                 try:
                     cfg = _load_canonical_config(config_path)
                 except (OSError, ValueError) as err:
-                    self._send_json(400, {"error": f"Could not read configuration: {err}"})
+                    self._send_json(400, {"error": f"Couldn't read your settings: {err}"})
                     return
                 self._send_json(200, {
                     "config": cfg,
@@ -614,7 +620,7 @@ def make_handler(config_path: str, job_mgr: JobManager):
                 elif is_camo:
                     camo = scan_camo_catalog(cfg["game_dir"]).get(entry)
                     if camo is None:
-                        self._send_json(404, {"error": "Camouflage texture is absent from the client"})
+                        self._send_json(404, {"error": "This camouflage texture isn't in the game files"})
                         return
                     if variant == "vanilla":
                         archive, entry = camo.package, camo.source
@@ -654,7 +660,7 @@ def make_handler(config_path: str, job_mgr: JobManager):
                 except (FileNotFoundError, KeyError):
                     self._send_json(404, {"error": "Texture not found in archive"})
                 except (OSError, ValueError, NotImplementedError, zipfile.BadZipFile) as err:
-                    self._send_json(500, {"error": f"Failed to render texture: {err}"})
+                    self._send_json(500, {"error": f"Couldn't show this texture: {err}"})
                 return
 
             if path == "/api/vehicle-icon":
@@ -670,7 +676,36 @@ def make_handler(config_path: str, job_mgr: JobManager):
                         return
                     except (OSError, zipfile.BadZipFile, KeyError):
                         pass
-                self._send_json(404, {"error": "Vehicle preview unavailable"})
+                self._send_json(404, {"error": "Tank picture unavailable"})
+                return
+
+            if path == "/api/vehicle-facts":
+                cfg = ensure_unified_config(config_path)
+                self._send_json(200, vehicle_facts(cfg["game_dir"]))
+                return
+
+            if path == "/api/game-art":
+                cfg = ensure_unified_config(config_path)
+                art = game_art(cfg["game_dir"], qs.get("kind", [""])[0], qs.get("name", [""])[0])
+                if art is not None:
+                    archive, entry = art
+                    try:
+                        mtime_ns = os.stat(archive).st_mtime_ns
+                        data = _cached_vehicle_icon_png(str(archive), entry, mtime_ns)
+                        self._send_bytes(200, "image/png", data, cache_control="private, max-age=3600")
+                        return
+                    except (OSError, zipfile.BadZipFile, KeyError):
+                        pass
+                self._send_json(404, {"error": "Picture unavailable"})
+                return
+
+            if path == "/api/game-running":
+                # The page asks often: a process snapshot costs nothing, unlike starting tasklist.
+                try:
+                    running = running_instances.is_process_running("WorldOfTanks.exe")
+                except OSError:
+                    running = False
+                self._send_json(200, {"running": running})
                 return
 
             if path == "/api/map-icon":
@@ -713,7 +748,7 @@ def make_handler(config_path: str, job_mgr: JobManager):
                 except FileNotFoundError:
                     self._send_json(404, {"error": "Preview file not found"})
                 except Exception as err:
-                    self._send_json(500, {"error": f"Failed to render preview: {err}"})
+                    self._send_json(500, {"error": f"Couldn't show this preview: {err}"})
                 return
 
             if path == "/api/inspector/picture":
@@ -901,7 +936,7 @@ def make_handler(config_path: str, job_mgr: JobManager):
                         disk = _load_canonical_config(config_path)
                     candidate, conflicts, camos_touched, _ = _merge_config_patch(disk, payload)
                     if conflicts:
-                        self._send_json(409, {"error": "Settings changed on disk. Use Save Config to resolve the conflict."})
+                        self._send_json(409, {"error": "Settings changed on disk. Save your changes again to resolve the conflict."})
                         return
                     _validate_and_normalize_config(candidate, disk, config_path, validate_camos=camos_touched)
                     plan, _ = _plan_apply_sync(candidate, _runtime_paths(candidate)["out_dir"])
@@ -949,7 +984,7 @@ def make_handler(config_path: str, job_mgr: JobManager):
                     with CONFIG_IO_LOCK:
                         current = _load_canonical_config(config_path)
                         if payload.get("revision") != _config_revision(current):
-                            self._send_json(409, {"error": "Configuration changed; reload settings and try again"})
+                            self._send_json(409, {"error": "Your settings changed somewhere else. Reload them and try again."})
                             return
                         cfg_data = payload.get("config")
                         _validate_and_normalize_config(cfg_data, current, config_path, validate_camos=False)
@@ -989,7 +1024,7 @@ def make_handler(config_path: str, job_mgr: JobManager):
                     return
                 cfg = ensure_unified_config(config_path)
                 labels = {"tools": "Download upscaler tools", "openvino": "Install OpenVINO",
-                          "models": "Download upscale models", "renderdoc": "Download RenderDoc"}
+                          "models": "Download AI models", "renderdoc": "Download RenderDoc"}
 
                 def _run(progress_cb, cancel_event):
                     return setup_assistant.run_action(action, cfg, progress_cb, cancel_event)
@@ -1001,17 +1036,22 @@ def make_handler(config_path: str, job_mgr: JobManager):
                 return
 
             if path == "/api/ui-state":
-                if not isinstance(payload, dict) or ("tab" not in payload and "dirty" not in payload):
+                if not isinstance(payload, dict) or not {"tab", "dirty", "settings_section"} & set(payload):
                     self._send_json(400, {"error": "Invalid ui-state payload"})
                     return
                 if "tab" in payload and not _valid_ui_tab(payload["tab"]):
                     self._send_json(400, {"error": "Invalid tab"})
+                    return
+                if "settings_section" in payload and not _valid_ui_tab(payload["settings_section"]):
+                    self._send_json(400, {"error": "Invalid settings section"})
                     return
                 if "dirty" in payload and type(payload["dirty"]) is not bool:
                     self._send_json(400, {"error": "Invalid dirty flag"})
                     return
                 if "tab" in payload:
                     _update_gui_state(tab=payload["tab"])
+                if "settings_section" in payload:
+                    _update_gui_state(settings_section=payload["settings_section"])
                 if "dirty" in payload:
                     self.server.has_unsaved_edits = payload["dirty"]
                 self._send_json(200, {"ok": True})
@@ -1020,14 +1060,14 @@ def make_handler(config_path: str, job_mgr: JobManager):
             if path in ("/api/shutdown", "/api/restart"):
                 if path == "/api/restart":
                     if job_mgr.is_running():
-                        self._send_json(409, {"error": "Wait for the running job to finish (or cancel it) before restarting"})
+                        self._send_json(409, {"error": "Wait for the running job to finish, or cancel it, before reloading"})
                         return
                     reload_app = getattr(self.server, "reload_app", None)
                     if reload_app is not None:
                         try:
                             reloaded = reload_app()
                         except _ReloadBusy:
-                            self._send_json(409, {"error": "Wait for the running job to finish (or cancel it) before restarting"})
+                            self._send_json(409, {"error": "Wait for the running job to finish, or cancel it, before reloading"})
                             return
                         except Exception as err:
                             traceback.print_exc()
@@ -1040,7 +1080,7 @@ def make_handler(config_path: str, job_mgr: JobManager):
                     try:
                         _wg("_spawn_replacement_gui", _spawn_replacement_gui)()
                     except OSError as err:
-                        self._send_json(500, {"error": f"Could not start a new GUI process: {err}"})
+                        self._send_json(500, {"error": f"Couldn't start the app again: {err}"})
                         return
                 desktop_quit = getattr(self.server, "desktop_quit", None)
                 if desktop_quit is not None:
@@ -1074,7 +1114,7 @@ def make_handler(config_path: str, job_mgr: JobManager):
                     return
                 target = os.path.abspath(os.path.expandvars(raw_folder.strip()))
                 if not os.path.isdir(target):
-                    self._send_json(400, {"error": f"Folder does not exist: {target}"})
+                    self._send_json(400, {"error": f"That folder doesn't exist yet: {target}"})
                     return
                 try:
                     if hasattr(os, "startfile"):
@@ -1153,7 +1193,7 @@ def make_handler(config_path: str, job_mgr: JobManager):
                     return {**res, "cleanup": cleanup_res, "paths": new_paths}
 
                 if not job_mgr.start(
-                    "Move Storage Folders",
+                    "Moving your files",
                     _run_migrate,
                     target="storage:migrate",
                     lock_key=old_paths["out_dir"],
@@ -1165,6 +1205,9 @@ def make_handler(config_path: str, job_mgr: JobManager):
                 return
 
             if path == "/api/maintenance/clean-stale-versions":
+                if _wg("is_wot_running", is_wot_running)():
+                    self._send_json(409, {"error": "Close World of Tanks first, then try again."})
+                    return
                 cfg = ensure_unified_config(config_path)
                 paths = _runtime_paths(cfg)
                 try:
@@ -1244,7 +1287,7 @@ def make_handler(config_path: str, job_mgr: JobManager):
                     job_label = "Camouflages"
                     job_target = "camos"
                 elif target == "core":
-                    job_label = "Unified Core"
+                    job_label = "Graphics pack"
                     job_target = "core"
                 elif target == "replay_studio":
                     job_label = "Camera Studio"
@@ -1252,7 +1295,7 @@ def make_handler(config_path: str, job_mgr: JobManager):
                 elif target == "all":
                     active_tanks = resolve_albedo_tank_specs(cfg, cfg["game_dir"])
                     balanced_workers = _balanced_cpu_workers(len(active_tanks) + (1 if camo_specs else 0))
-                    subjobs: List[Any] = [("Unified Core", "core", _build_core)]
+                    subjobs: List[Any] = [("Graphics pack", "core", _build_core)]
                     for t_key, spec in active_tanks.items():
                         t_label = spec.get("display_name") or t_key
                         subjobs.append((
@@ -1304,7 +1347,7 @@ def make_handler(config_path: str, job_mgr: JobManager):
                         raise RuntimeError(result.get("detail") or result.get("message") or "; ".join(result.get("errors", [])) or "Restore failed")
                     return result
 
-                if not job_mgr.start("Restore Stock", _run, lock_key=cfg["game_dir"], lock_out_dir=paths["out_dir"]):
+                if not job_mgr.start("Removing everything", _run, lock_key=cfg["game_dir"], lock_out_dir=paths["out_dir"]):
                     self._send_json(409, {"error": "Another job is already running"})
                     return
                 self._send_json(202, {"ok": True, "started": "stock"})

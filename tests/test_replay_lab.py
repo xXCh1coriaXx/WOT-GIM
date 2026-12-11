@@ -554,6 +554,39 @@ class TestReplayLabStore(unittest.TestCase):
                 (replays_dir / f"more{number}.wotreplay").write_bytes(good.read_bytes())
             self.assertEqual(len(replay_lab.list_client_replays(str(root), limit=0)), 113)
 
+    def test_battle_result_comes_from_the_second_block(self):
+        def result_block(winner, **mine):
+            entry = {"team": 1, "damageDealt": 3762, "kills": 3, "markOfMastery": 4, **mine}
+            return [{"common": {"winnerTeam": winner}, "personal": {"5505": entry, "avatar": {"team": 1}}}, {}, {}]
+
+        def parse(second):
+            first = json.dumps({"mapName": "01_karelia"}).encode("utf-8")
+            data = struct.pack("<III", 0x11343212, 2, len(first)) + first + second
+            path.write_bytes(data)
+            return replay_lab.parse_wotreplay_metadata(str(path))
+
+        def packed(block):
+            raw = json.dumps(block).encode("utf-8")
+            return struct.pack("<I", len(raw)) + raw
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "a.wotreplay"
+            self.assertEqual(parse(packed(result_block(1)))["result"],
+                             {"outcome": "win", "damage": 3762, "kills": 3, "mastery": 4})
+            self.assertEqual(parse(packed(result_block(2)))["result"]["outcome"], "loss")
+            self.assertEqual(parse(packed(result_block(0)))["result"]["outcome"], "draw")
+            # A damaged or unknown result leaves it out, but the replay is still listed.
+            for broken in (b"", b"\x01", struct.pack("<I", 9999) + b"[]", struct.pack("<I", 2) + b"{x",
+                           packed([]), packed({"a": 1}), packed([{"personal": {}, "common": {"winnerTeam": 1}}]),
+                           packed(result_block(1, damageDealt=None))):
+                with self.subTest(broken=broken[:20]):
+                    parsed = parse(broken)
+                    self.assertTrue(parsed["valid"])
+                    self.assertEqual(parsed["map_name"], "01_karelia")
+                    self.assertIsNone(parsed["result"])
+            path.write_bytes(_make_wotreplay_bytes({"mapName": "01_karelia"}))
+            self.assertIsNone(replay_lab.parse_wotreplay_metadata(str(path))["result"])
+
     def test_launch_replay_and_is_wot_running(self):
         with tempfile.TemporaryDirectory() as tmp:
             game_dir = Path(tmp) / "wot"

@@ -56,7 +56,6 @@ from verify_mod import (  # noqa: E402
 from unified_core import (  # noqa: E402
     ATTACHMENT_WOTMOD,
     CORE_WOTMOD,
-    GROUND_RELIEF_MEMBER,
     SCENERY_SHADOW_MEMBERS,
     NATIVE_FEATURE_KEYS,
     REPLAY_CAM_MOD_ENTRY,
@@ -352,9 +351,9 @@ def _native_shadow_facts(
     }
 
 
-_VFS_FEATURE_KEYS = ("dynamic_shadows", "soft_scenery_shadows", "water_effects", "terrain_visuals", "ground_relief")
+_VFS_FEATURE_KEYS = ("dynamic_shadows", "soft_scenery_shadows", "water_effects", "terrain_visuals")
 _CASTER_ATLAS_VALUES = (0.2, 0.0001)
-_REMOVAL_PENDING = "Removal pending until the next apply"
+_REMOVAL_PENDING = "Goes away at the next apply"
 
 
 def _scenery_scale_matches(ini: Any, shadows_cfg: Dict[str, Any]) -> bool:
@@ -411,10 +410,10 @@ def _shadow_feature_states(
         want = bool(shadows_cfg.get(key, False))
         if want:
             put(key, "applied" if core_synced else "pending",
-                "Deployed in the core" if core_synced else "Save & Apply to deploy")
+                "In the graphics pack" if core_synced else "Apply to game to use this")
         else:
             put(key, "off" if core_synced else "pending",
-                "Not included in the deployed core" if core_synced else _REMOVAL_PENDING)
+                "Not in the graphics pack" if core_synced else _REMOVAL_PENDING)
 
     blocked = str(native.get("blocked_reason") or "")
     failed = bool(facts.get("inspect_failed"))
@@ -426,24 +425,24 @@ def _shadow_feature_states(
                 put(key, "blocked", blocked)
                 continue
             if failed:
-                put(key, "pending", "Could not inspect client")
+                put(key, "pending", "Couldn't check the game")
                 continue
             if not facts.get("exe_present"):
                 if want:
-                    put(key, "pending", "WorldOfTanks.exe not found")
+                    put(key, "pending", "WorldOfTanks.exe wasn't found")
                 else:
-                    put(key, "off", "Not enabled")
+                    put(key, "off", "Not turned on")
                 continue
             full, effect = _native_feature_presence(key, shadows_cfg, facts)
             if want:
                 put(key, "applied" if full else "pending",
-                    "Active in the client" if full else "Save & Apply to deploy")
+                    "Active in the game" if full else "Apply to game to use this")
             elif effect:
                 put(key, "pending", _REMOVAL_PENDING)
             else:
-                put(key, "off", "Not enabled")
+                put(key, "off", "Not turned on")
         except Exception:
-            put(key, "pending", "Could not inspect client")
+            put(key, "pending", "Couldn't check the game")
 
     return {key: out[key] for key in (*_VFS_FEATURE_KEYS, *NATIVE_FEATURE_KEYS)}
 
@@ -516,7 +515,6 @@ def get_unified_status(
             "soft_scenery_shadows": bool(shadows_cfg.get("soft_scenery_shadows", True)),
             "water_effects": bool(shadows_cfg.get("water_effects", True)),
             "terrain_visuals": bool(shadows_cfg.get("terrain_visuals", True)),
-            "ground_relief": bool(shadows_cfg.get("ground_relief", False)),
         },
     }
 
@@ -618,7 +616,7 @@ def get_unified_status(
         sync_state = "outdated"
     elif sync_plan["total_actions"] == 0:
         sync_state = "synced"
-    elif any(not w["built"] for w in enabled_checks) or (replay_studio["enabled"] and not replay_studio["built"]):
+    elif not core_insp["built"] or not core_insp["client_exists"]:
         sync_state = "missing"
     else:
         sync_state = "outdated"
@@ -688,8 +686,6 @@ def _check_unified_core(
                 required.add("res/scripts/item_defs/vehicles/common/trackSlip_effects.xml")
             if shadows.get("soft_scenery_shadows", True):
                 required.update(f"res/{member}" for member in SCENERY_SHADOW_MEMBERS)
-            if shadows.get("ground_relief", False):
-                required.add(f"res/{GROUND_RELIEF_MEMBER}")
 
             missing = sorted(required - names)
             if missing:
@@ -753,7 +749,7 @@ def _check_sync_and_collisions(
     include_replay_studio: bool = False,
 ) -> tuple[bool, str]:
     if not mods_dir or not os.path.isdir(mods_dir):
-        return False, f"Client mods dir not found: {mods_dir}"
+        return False, f"The game's mods folder wasn't found: {mods_dir}"
 
     expected_mods = [CORE_WOTMOD] + [spec["wotmod"] for spec in active_specs.values()]
     if include_camos:
@@ -769,13 +765,13 @@ def _check_sync_and_collisions(
         if not os.path.isfile(src):
             return False, f"Missing built mod: {src}"
         if not os.path.isfile(dst):
-            return False, f"Not synced to client: {dst}"
+            return False, f"Not copied into the game: {dst}"
         if sha256_file(src) != sha256_file(dst):
-            return False, f"SHA256 mismatch for {w_name} in {mods_dir}"
+            return False, f"The copy of {w_name} in the game differs from the one that was built"
 
     for legacy in SUPERSEDED_WOTMODS:
         if os.path.isfile(os.path.join(mods_dir, legacy)):
-            return False, f"Superseded mod still present in client: {legacy}"
+            return False, f"An old package is still in the game: {legacy}"
 
     seen_vfs: Dict[str, str] = {}
     collisions: List[str] = []
@@ -799,12 +795,12 @@ def _check_sync_and_collisions(
             continue
 
     if collisions:
-        return False, f"{len(collisions)} VFS collision(s): {collisions[0]}"
-    return True, f"{len(expected_mods)} mods synced, 0 superseded, 0 VFS collisions"
+        return False, f"{len(collisions)} file(s) are in more than one package: {collisions[0]}"
+    return True, f"{len(expected_mods)} packages in the game, none old, none overlapping"
 
 
 def run_unified_verification(
-    repo_dir: Optional[str] = None,
+    out_dir: Optional[str] = None,
     game_dir: Optional[str] = None,
     config: Optional[Dict[str, Any]] = None,
     progress_cb: Optional[Callable[[Dict[str, Any]], None]] = None,
@@ -812,11 +808,10 @@ def run_unified_verification(
     """Run all unified verification checks and return {"ok": bool, "checks": [...]}."""
     cfg = config if config is not None else ensure_unified_config()
     gdir = game_dir or cfg.get("game_dir", "")
-    if repo_dir is None:
-        from app_paths import DATA_ROOT  # noqa: PLC0415
+    if out_dir is None:
+        from app_paths import resolve_storage_paths  # noqa: PLC0415
 
-        repo_dir = DATA_ROOT
-    out_dir = repo_dir if os.path.basename(os.path.normpath(repo_dir)) == "MOD" else os.path.join(repo_dir, "MOD")
+        out_dir = resolve_storage_paths(cfg)["out_dir"]
 
     active_specs = resolve_albedo_tank_specs(cfg, gdir)
     camo_paths = selected_camo_paths(cfg)
@@ -834,11 +829,11 @@ def run_unified_verification(
 
     _step(1, "Checking preferences.xml")
     ok_prefs, _tq, prefs_detail = _read_preferences_tq()
-    checks.append({"name": "Preferences XML", "ok": ok_prefs, "detail": prefs_detail})
+    checks.append({"name": "Game settings file", "ok": ok_prefs, "detail": prefs_detail})
 
     _step(2, f"Checking {CORE_WOTMOD}")
     ok_core, core_detail = _check_unified_core(out_dir, cfg, active_specs)
-    checks.append({"name": "Unified Core WOTMOD", "ok": ok_core, "detail": core_detail})
+    checks.append({"name": "Graphics pack", "ok": ok_core, "detail": core_detail})
 
     _step(3, "Checking texture & camo .wotmods")
     try:
@@ -852,18 +847,18 @@ def run_unified_verification(
         print(f"[FAIL] {err}")
         ok_tex = False
     checks.append({
-        "name": "4K Textures & Camos WOTMODs",
+        "name": "Tank and camouflage packages",
         "ok": ok_tex,
-        "detail": f"ZIP_STORED, HD==2*SD, full-mip camos ({len(active_specs)} tanks)",
+        "detail": f"Packed correctly for {len(active_specs)} tanks",
     })
 
     attachments = attachment_package_status(gdir, out_dir, mods_dir, cfg, verify_members=True)
     if attachments["selected_count"] or attachments["installed"]:
         checks.append({
-            "name": "3D Attachment WOTMOD",
+            "name": "3D attachments package",
             "ok": not attachments["error"] and not attachments["action"],
             "detail": attachments["error"] or (
-                f"Pending {attachments['action']}" if attachments["action"] else "Current sources and installed package match"
+                f"Not applied yet ({attachments['action']})" if attachments["action"] else "The installed package is up to date"
             ),
         })
 
@@ -871,7 +866,7 @@ def run_unified_verification(
     if replay_studio["enabled"] or replay_studio["installed"]:
         studio_ok = not replay_studio["error"] and not replay_studio["action"]
         studio_detail = replay_studio["error"] or (
-            f"Pending {replay_studio['action']}" if replay_studio["action"] else "Standalone Camera Studio package verified"
+            f"Not applied yet ({replay_studio['action']})" if replay_studio["action"] else "Checked and fine"
         )
         if studio_ok:
             studio_path = os.path.join(out_dir, REPLAY_STUDIO_WOTMOD)
@@ -891,7 +886,7 @@ def run_unified_verification(
                 studio_ok = False
                 studio_detail = f"Could not inspect {REPLAY_STUDIO_WOTMOD}: {err}"
         checks.append({
-            "name": "Camera Studio WOTMOD",
+            "name": "Camera Studio package",
             "ok": studio_ok,
             "detail": studio_detail,
         })
@@ -901,7 +896,7 @@ def run_unified_verification(
         out_dir, mods_dir, active_specs, include_camos, bool(attachments["selected_count"]),
         bool(replay_studio["enabled"]),
     )
-    checks.append({"name": "Client Sync & Zero VFS Collisions", "ok": ok_sync, "detail": sync_detail})
+    checks.append({"name": "Packages in the game", "ok": ok_sync, "detail": sync_detail})
 
     _step(5, "Checking tank texture overrides")
     tank_badge_map = {t.get("key"): bool(t.get("mark_badges", False)) for t in cfg.get("tanks", []) if t.get("key")}
@@ -910,18 +905,18 @@ def run_unified_verification(
         if not tank_archive_matches(os.path.join(out_dir, spec["wotmod"]), spec, tank_badge_map.get(t_key, False), gdir, cfg)
     ]
     checks.append({
-        "name": "Tank Texture Packages (AM+ANM, No Destroyed)",
+        "name": "Tank packages",
         "ok": not legacy_tanks,
-        "detail": f"Rebuild needed for {', '.join(legacy_tanks)}" if legacy_tanks else "AM + ANM upscaled, no destroyed textures",
+        "detail": f"Need a rebuild: {', '.join(legacy_tanks)}" if legacy_tanks else "Colour and surface detail are sharper",
     })
 
-    _step(6, "Checking Native EXE & D3D11 Proxy")
+    _step(6, "Checking the graphics patch")
     native = _inspect_native_shadow(gdir, shadows_cfg)
     ok_native = native["exe_state"] not in ("MISSING", "MISMATCH")
     checks.append({
-        "name": "Native EXE & D3D11 Proxy",
+        "name": "Graphics patch",
         "ok": ok_native,
-        "detail": f"EXE={native['exe_state']}, Proxy={'installed' if native['proxy_installed'] else 'not installed'}, Atlas={native['atlas_scale']}x",
+        "detail": f"Game program: {native['exe_state']}. Proxy: {'installed' if native['proxy_installed'] else 'not installed'}. High-resolution shadows: {native['atlas_scale']}×.",
     })
 
     # Read-only informational check: never fails verification.
@@ -933,10 +928,11 @@ def run_unified_verification(
     if stale:
         count = sum(len(g["files"]) for g in stale)
         folders = ", ".join(g["version"] for g in stale)
-        detail = (f"[INFO] {count} WOT G.I.M package(s) remain in old version folder(s) {folders}; "
-                  "run unified_core.py --clean-stale-versions to review")
-        print(detail)
-        checks.append({"name": "Stale Version Folders (info)", "ok": True, "detail": detail})
+        print(f"[INFO] {count} WOT G.I.M package(s) remain in old version folder(s) {folders}; "
+              "run unified_core.py --clean-stale-versions to review")
+        checks.append({"name": "Older game versions", "ok": True,
+                       "detail": f"{count} WOT G.I.M package(s) are left in folders of older game versions ({folders}). "
+                                 "Settings > Storage can remove them."})
 
     return {"ok": all(c["ok"] for c in checks), "checks": checks}
 

@@ -202,7 +202,7 @@ class TestUnifiedWebGUI(unittest.TestCase):
                 handler.do_GET()
 
                 handler.send_response.assert_called_once_with(500)
-                self.assertIn(b"Failed to render preview", handler.wfile.write.call_args.args[0])
+                self.assertIn(b"Couldn't show this preview", handler.wfile.write.call_args.args[0])
 
     def test_full_resolution_texture_sources(self):
         with tempfile.TemporaryDirectory() as tmp:

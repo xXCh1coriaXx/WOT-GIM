@@ -61,6 +61,30 @@ def parse_wotreplay_metadata(path: str) -> Dict[str, Any]:
         return _parse_metadata(p, 0)
 
 
+def _read_json_block(fh, size: int) -> Any:
+    """The JSON block at the file position, or None when its length doesn't fit the file."""
+    (json_len,) = struct.unpack("<I", fh.read(4))
+    if json_len == 0 or json_len > size - fh.tell() or json_len > 16 * 1024 * 1024:
+        return None
+    return json.loads(fh.read(json_len).decode("utf-8"))
+
+
+def _battle_result(block: Any) -> Dict[str, Any] | None:
+    """The player's result from the second block, which a replay only has if the battle was played to the end."""
+    try:
+        personal = block[0]["personal"]
+        mine = [entry for key, entry in personal.items() if key != "avatar"]
+        winner = int(block[0]["common"]["winnerTeam"])
+        return {
+            "outcome": "draw" if winner == 0 else "win" if winner == int(mine[0]["team"]) else "loss",
+            "damage": sum(int(entry["damageDealt"]) for entry in mine),
+            "kills": sum(int(entry["kills"]) for entry in mine),
+            "mastery": max(int(entry["markOfMastery"]) for entry in mine),  # 0 none, 1 third class ... 4 Ace Tanker
+        }
+    except (KeyError, IndexError, TypeError, ValueError, AttributeError):
+        return None
+
+
 def _parse_metadata(p: Path, size: int) -> Dict[str, Any]:
     result: Dict[str, Any] = {
         "path": str(p),
@@ -72,6 +96,7 @@ def _parse_metadata(p: Path, size: int) -> Dict[str, Any]:
         "replay_version": "",
         "date_time": "",
         "battle_type": None,
+        "result": None,
         "valid": False,
     }
     try:
@@ -84,18 +109,14 @@ def _parse_metadata(p: Path, size: int) -> Dict[str, Any]:
             magic, block_count = struct.unpack("<II", header)
             if magic not in (WOTREPLAY_MAGIC, WOTREPLAY_MAGIC_CURRENT) or block_count < 1:
                 return result
-            len_bytes = fh.read(4)
-            if len(len_bytes) < 4:
+            meta = _read_json_block(fh, size)
+            if not isinstance(meta, dict):
                 return result
-            (json_len,) = struct.unpack("<I", len_bytes)
-            if json_len == 0 or json_len > size - 12 or json_len > 16 * 1024 * 1024:
-                return result
-            raw_json = fh.read(json_len)
-            if len(raw_json) < json_len:
-                return result
-        meta = json.loads(raw_json.decode("utf-8"))
-        if not isinstance(meta, dict):
-            return result
+            if block_count > 1:
+                try:
+                    result["result"] = _battle_result(_read_json_block(fh, size))
+                except (ValueError, struct.error, RecursionError):
+                    pass  # a damaged result must not hide the replay
     except (ValueError, struct.error, RecursionError):
         return result
 

@@ -131,7 +131,7 @@ class CaptureTools:
         if is_wot_running():
             raise ValueError("Close World of Tanks before launching the replay")
         if capture and not engine.ready():
-            raise ValueError("Install RenderDoc in Settings > Setup Assistant first")
+            raise ValueError("Install RenderDoc in Settings > Advanced first")
         status = client / CAPTURE_STATUS
         status.parent.mkdir(parents=True, exist_ok=True)
         status.unlink(missing_ok=True)

@@ -1,0 +1,516 @@
+const assert = require("node:assert/strict");
+const test = require("node:test");
+const fs = require("node:fs");
+const vm = require("node:vm");
+const path = require("node:path");
+
+const files = ["state", "api", "core", "apply", "tanks", "draft", "shell", "dashboard", "vehicles", "shadows", "settings_model", "settings"];
+const source = files.map((file) =>
+  fs.readFileSync(path.join(__dirname, "..", "unified", "gui_static", "js", file + ".js"), "utf8")
+).join("\n") + `
+  for (const name of ["renderAll", "renderMyTanks", "renderApplyArea", "renderActivityQueue", "updateBuildingBadges", "updateCamoControls",
+    "renderVehicleHeader", "applyShadowDeps", "renderAttachmentPackage", "setDrawerOpen", "renderGameStatus", "renderDiagnostics"]) {
+    globalThis[name] = () => {};
+  }
+  toast = (message, kind) => globalThis.toasts.push([message, kind]);
+  confirmDialog = async (options) => { globalThis.confirms.push(options); return globalThis.confirmAnswer; };
+  globalThis.testUI = {
+    state, commitSavedConfig, computeConfigDiff, computeApplyState, setApi: (fn) => { apiFetch = fn; },
+    setLoadSetup: (fn) => { loadSetup = fn; }, setTrigger: (fn) => { triggerAction = fn; },
+    showSettingsSection, syncSettingsFormToDraft, renderSettingsAndGit, renderSettingsSectionDots, renderTabDots, renderSetup,
+    nextSettingsSection, setupSummary, setupAllLabel, tabDotStates, settingsSectionDots, effectiveComputeMode, computeModeSummary,
+    shortCardName, videoMemoryInfo, storageRows, storageFree, runSetupSteps, resolveDoneWaiters, trackFirstStart,
+    cleanStaleVersions, pruneUnusedCache, moveStorage, bindSettings, setRadio, radioValue, SETTINGS_SECTIONS,
+  };
+`;
+
+// A small stand-in for the page: just the parts the Settings code touches.
+function fakePage() {
+  const elements = new Map();
+  const lists = { "[data-settings-section]": [], ".settings-section": [] };
+  const classList = (el) => ({
+    toggle(name, on) { const set = new Set(String(el.className).split(" ").filter(Boolean)); (on ?? !set.has(name)) ? set.add(name) : set.delete(name); el.className = [...set].join(" "); },
+    contains: (name) => String(el.className).split(" ").includes(name),
+  });
+  const make = (id = "") => {
+    const el = { id, value: "", checked: false, disabled: false, hidden: false, textContent: "", innerHTML: "", className: "", title: "",
+      dataset: {}, style: {}, attrs: {}, tabIndex: 0, children: [], focused: false,
+      setAttribute(name, value) { this.attrs[name] = value; }, append(...nodes) { this.children.push(...nodes); },
+      replaceChildren(...nodes) { this.children = nodes; }, focus() { this.focused = true; }, addEventListener() {}, scrollIntoView() {} };
+    el.classList = classList(el);
+    return el;
+  };
+  const get = (id) => { if (!elements.has(id)) elements.set(id, make(id)); return elements.get(id); };
+  const radioGroup = (id, values) => {
+    const group = get(id);
+    group.radios = values.map((value) => ({ type: "radio", value: String(value), checked: false }));
+    group.querySelectorAll = () => group.radios;
+    group.querySelector = () => group.radios.find((r) => r.checked) || null;
+    return group;
+  };
+  for (const [id, values] of Object.entries({ cfgProfile: ["enthusiast", "midrange", "stock"], cfgDefTankAm: [2, 4], cfgDefTankAnm: [1, 2, 4], cfgDefCamoScale: [2, 4] })) radioGroup(id, values);
+  const mode = get("cfgComputeMode");
+  mode.options = ["auto", "gpu+npu", "gpu+npu+cpu", "gpu", "npu", "cpu"].map((value) => ({ value }));
+  mode.append = (option) => mode.options.push(option);
+  for (const name of ["game", "quality", "storage", "app", "advanced"]) {
+    const tab = make(`stab-${name}`);
+    tab.dataset.settingsSection = name;
+    const panel = make(`spanel-${name}`);
+    lists["[data-settings-section]"].push(tab);
+    lists[".settings-section"].push(panel);
+    elements.set(tab.id, tab);
+    elements.set(panel.id, panel);
+  }
+  const document = {
+    getElementById: get,
+    createElement: () => make(),
+    querySelectorAll: (selector) => lists[selector] || [],
+    querySelector: () => null,
+  };
+  return { document, get };
+}
+
+function load({ config } = {}) {
+  const page = fakePage();
+  const context = { document: page.document, window: {}, URLSearchParams, console, setTimeout, clearTimeout, toasts: [], confirms: [], confirmAnswer: true };
+  vm.runInNewContext(source, context);
+  const ui = context.testUI;
+  ui.commitSavedConfig(config || {
+    game_dir: "C:/WoT", profile: "enthusiast", gpu_id: 0, e_cores_only: true, use_npu: true, compute_mode: "auto", include_camos: true,
+    defaults: { tank_am_scale: 4, tank_anm_scale: 2, camo_scale: 4 }, ui: { startup_tab: "tanks", minimize_to_tray: false, remember_window: true },
+    shadows: {}, tanks: [{ key: "t1", display_name: "Tiger", enabled: true }],
+  }, "rev-1");
+  return { ui, page, context };
+}
+
+const patch = (ui) => JSON.parse(JSON.stringify(ui.computeConfigDiff(ui.state.savedConfig, ui.state.draft).payload.patch));
+
+// ---- Sections -------------------------------------------------------------------------------------
+
+test("the side list moves with the arrow keys, Home and End, and wraps", () => {
+  const { ui } = load();
+  assert.deepEqual([...ui.SETTINGS_SECTIONS], ["game", "quality", "storage", "app", "advanced"]);
+  assert.equal(ui.nextSettingsSection("game", "ArrowDown"), "quality");
+  assert.equal(ui.nextSettingsSection("advanced", "ArrowDown"), "game");
+  assert.equal(ui.nextSettingsSection("game", "ArrowUp"), "advanced");
+  assert.equal(ui.nextSettingsSection("storage", "ArrowRight"), "app");
+  assert.equal(ui.nextSettingsSection("storage", "ArrowLeft"), "quality");
+  assert.equal(ui.nextSettingsSection("app", "Home"), "game");
+  assert.equal(ui.nextSettingsSection("game", "End"), "advanced");
+  assert.equal(ui.nextSettingsSection("game", "a"), null);
+});
+
+test("showing a section shows one panel, updates the tabs and remembers it", () => {
+  const { ui, page } = load();
+  const saved = [];
+  ui.setApi(async (url, opts = {}) => { saved.push([url, opts.body]); return {}; });
+  ui.showSettingsSection("storage");
+  const tab = (name) => page.get(`stab-${name}`);
+  const panel = (name) => page.get(`spanel-${name}`);
+  assert.equal(ui.state.settingsSection, "storage");
+  assert.equal(tab("storage").attrs["aria-selected"], "true");
+  assert.equal(tab("storage").tabIndex, 0);
+  assert.equal(tab("game").attrs["aria-selected"], "false");
+  assert.equal(tab("game").tabIndex, -1);
+  assert.deepEqual(["game", "quality", "storage", "app", "advanced"].map((n) => panel(n).hidden), [true, true, false, true, true]);
+  assert.deepEqual(saved, [["/api/ui-state", JSON.stringify({ settings_section: "storage" })]]);
+  ui.showSettingsSection("nonsense", { restoring: true });
+  assert.equal(ui.state.settingsSection, "game");
+  assert.equal(saved.length, 1);
+});
+
+// ---- Old controls still change the draft the same way ---------------------------------------------
+
+test("every old control still writes the same draft key", () => {
+  const { ui, page } = load();
+  const get = page.get;
+  const edit = (apply) => { apply(); ui.syncSettingsFormToDraft(); return patch(ui); };
+
+  ui.renderSettingsAndGit();
+  assert.deepEqual(patch(ui), {});
+
+  assert.deepEqual(edit(() => { get("cfgGameDir").value = "D:/Games/WoT  "; }), { game_dir: "D:/Games/WoT" });
+  get("cfgGameDir").value = "C:/WoT";
+  assert.deepEqual(edit(() => { page.get("cfgProfile").radios[1].checked = true; page.get("cfgProfile").radios[0].checked = false; }), { profile: "midrange" });
+  assert.deepEqual(edit(() => { get("cfgGpuId").value = "-3"; get("cfgProfile").radios[1].checked = false; get("cfgProfile").radios[0].checked = true; }), {});
+  assert.deepEqual(edit(() => { get("cfgGpuId").value = "2"; }), { gpu_id: 2 });
+  assert.deepEqual(edit(() => { get("cfgECoresOnly").checked = false; }), { gpu_id: 2, e_cores_only: false });
+  assert.deepEqual(edit(() => { get("cfgUseNpu").checked = false; get("cfgComputeMode").value = "gpu+npu"; }),
+    { gpu_id: 2, e_cores_only: false, use_npu: false, compute_mode: "gpu+npu" });
+  assert.deepEqual(edit(() => { get("cfgIncludeCamos").checked = false; }),
+    { gpu_id: 2, e_cores_only: false, use_npu: false, compute_mode: "gpu+npu", include_camos: false });
+});
+
+test("default detail, app options and folders write the same sections as before", () => {
+  const { ui, page } = load();
+  const get = page.get;
+  ui.renderSettingsAndGit();
+  const check = (apply, expected) => { apply(); ui.syncSettingsFormToDraft(); assert.deepEqual(patch(ui), expected); };
+  const pick = (id, value) => { for (const r of get(id).radios) r.checked = r.value === String(value); };
+
+  check(() => pick("cfgDefTankAm", 2), { defaults: { tank_am_scale: 2 } });
+  check(() => pick("cfgDefTankAnm", 1), { defaults: { tank_am_scale: 2, tank_anm_scale: 1 } });
+  check(() => pick("cfgDefCamoScale", 2), { defaults: { tank_am_scale: 2, tank_anm_scale: 1, camo_scale: 2 } });
+  pick("cfgDefTankAm", 4); pick("cfgDefTankAnm", 2); pick("cfgDefCamoScale", 4);
+  check(() => { get("cfgStartupTab").value = "replays"; get("cfgMinimizeToTray").checked = true; get("cfgRememberWindow").checked = false; },
+    { ui: { startup_tab: "replays", minimize_to_tray: true, remember_window: false } });
+  check(() => { get("cfgStorageRoot").value = "E:/WoT-GIM"; get("cfgCustomFolders").checked = true; get("cfgOutDir").value = "F:/packages"; },
+    { ui: { startup_tab: "replays", minimize_to_tray: true, remember_window: false },
+      paths: { storage_root: "E:/WoT-GIM", custom_folders: true, cache_dir: "", out_dir: "F:/packages", ov_cache_dir: "" } });
+});
+
+test("showing the settings never changes the draft, even for a mode the list does not offer", () => {
+  const { ui, page } = load({ config: {
+    game_dir: "C:/WoT", profile: "midrange", gpu_id: 1, e_cores_only: false, use_npu: false, compute_mode: "cpu+gpu+npu", include_camos: false,
+    defaults: { tank_am_scale: 2, tank_anm_scale: 1, camo_scale: 2 }, ui: { startup_tab: "replays", minimize_to_tray: true, remember_window: false },
+    shadows: {}, tanks: [],
+  } });
+  const before = JSON.stringify(ui.state.draft);
+  ui.renderSettingsAndGit();
+  ui.renderSettingsAndGit();
+  assert.equal(JSON.stringify(ui.state.draft), before);
+  assert.equal(page.get("cfgComputeMode").value, "cpu+gpu+npu");
+  ui.syncSettingsFormToDraft();
+  assert.equal(ui.state.draft.compute_mode, "cpu+gpu+npu");
+  assert.deepEqual(patch(ui), {});
+});
+
+// ---- Compute mode and NPU ---------------------------------------------------------------------------
+
+test("effectiveComputeMode follows effective_compute_mode in unified_core.py", () => {
+  const { ui } = load();
+  const cases = [
+    ["auto", true, "auto"], ["auto", false, "auto-no-npu"], ["", true, "auto"], ["gpu+npu", true, "gpu+npu"], ["gpu+npu", false, "gpu"],
+    ["npu", false, "gpu"], ["gpu+npu+cpu", false, "gpu+cpu"], [" GPU + NPU ", false, "gpu"], ["cpu", false, "cpu"], ["cpu", true, "cpu"],
+  ];
+  for (const [mode, npu, expected] of cases) assert.equal(ui.effectiveComputeMode(mode, npu), expected, `${mode} ${npu}`);
+});
+
+test("the mode and the NPU switch are said once, without contradicting each other", () => {
+  const { ui } = load();
+  const s = (mode, npu) => ui.computeModeSummary(mode, npu);
+  assert.match(s("auto", true).text, /including the NPU/);
+  assert.match(s("auto", false).text, /except the NPU/);
+  assert.equal(s("auto", false).npuRelevant, true);
+  assert.equal(s("gpu", true).npuRelevant, false);
+  assert.equal(s("cpu", false).npuRelevant, false);
+  assert.match(s("gpu", true).text, /has no effect/);
+  assert.match(s("npu", false).text, /uses the graphics card\. The NPU is switched off/);
+  assert.equal(s("gpu+npu+cpu", false).text, "Upscaling uses the graphics card and the CPU. The NPU is switched off.");
+});
+
+test("the NPU switch is greyed out for a mode without an NPU, and its saved value stays", () => {
+  const { ui, page } = load();
+  ui.renderSettingsAndGit();
+  assert.equal(page.get("cfgUseNpu").disabled, false);
+  page.get("cfgComputeMode").value = "gpu";
+  ui.syncSettingsFormToDraft();
+  assert.equal(page.get("cfgUseNpu").disabled, true);
+  assert.equal(page.get("cfgUseNpu").checked, true);
+  assert.equal(ui.state.draft.use_npu, true);
+  assert.equal(ui.state.draft.compute_mode, "gpu");
+  assert.match(page.get("computeNote").textContent, /Upscaling uses the graphics card\./);
+});
+
+// ---- Setup summary -------------------------------------------------------------------------------------
+
+const item = (id, state, extra = {}) => ({ id, title: id, state, detail: `${id} detail`, ...extra });
+
+test("setup summary: all fine, something missing, a check that failed, still loading", () => {
+  const { ui } = load();
+  const ready = ui.setupSummary({ items: [item("gpu", "ok"), item("renderdoc", "optional", { action: "renderdoc" }), item("vram", "info")] });
+  assert.deepEqual([ready.kind, ready.title, ready.rows.length, ready.canInstall, ready.total], ["ready", "This PC is ready", 0, false, 3]);
+
+  const missing = ui.setupSummary({ items: [item("gpu", "ok"), item("tools", "action", { action: "tools" }), item("webview2", "warning")] });
+  assert.equal(missing.kind, "attention");
+  assert.equal(missing.title, "2 things need attention");
+  assert.deepEqual(missing.rows.map((r) => r.id), ["tools", "webview2"]);
+  assert.equal(missing.canInstall, true);
+  assert.equal(ui.setupSummary({ items: [item("tools", "action", { action: "tools" }), item("ok", "ok")] }).title, "1 thing needs attention");
+
+  const blocked = ui.setupSummary({ items: [item("models", "action", { action: "models", blocked: "Install OpenVINO first." })] });
+  assert.equal(blocked.canInstall, false);
+
+  const failed = ui.setupSummary({ items: [item("gpu", "ok")] }, "HTTP 500");
+  assert.deepEqual([failed.kind, failed.title, failed.text, failed.tone], ["failed", "Couldn't check this PC", "HTTP 500", "red"]);
+  assert.equal(ui.setupSummary(null).kind, "loading");
+  assert.equal(ui.setupAllLabel(10), "Show all 10 checks");
+});
+
+test("the setup check draws only the rows that need attention, and every check in the table", () => {
+  const { ui, page } = load();
+  ui.state.setup = { items: [item("gpu", "ok"), item("tools", "action", { action: "tools", action_label: "Download tools" }), item("disk", "ok")],
+    version: "1.0.0", installed: true, data_dir: "D:/data", gpus: [], streaming_profile: "stock" };
+  ui.renderSetup();
+  assert.equal(page.get("setupBadge").textContent, "1 thing needs attention");
+  assert.equal(page.get("setupItems").children.length, 1);
+  assert.equal(page.get("setupTable").children.length, 3);
+  assert.equal(page.get("setupAllSummary").textContent, "Show all 3 checks");
+  assert.equal(page.get("btnSetupInstall").hidden, false);
+  assert.equal(page.get("gitCard").hidden, true);
+  ui.state.setup = { ...ui.state.setup, items: [item("gpu", "ok")], installed: false };
+  ui.renderSetup();
+  assert.equal(page.get("setupBadge").textContent, "This PC is ready");
+  assert.equal(page.get("setupItems").children.length, 0);
+  assert.equal(page.get("btnSetupInstall").hidden, true);
+  assert.equal(page.get("gitCard").hidden, false);
+  ui.state.setupError = "Network down";
+  ui.renderSetup();
+  assert.equal(page.get("setupBadge").textContent, "Couldn't check this PC");
+  assert.equal(page.get("setupNote").textContent, "Network down");
+});
+
+// ---- Dots ---------------------------------------------------------------------------------------------
+
+test("a tab gets a dot only for edits made on that tab; Settings also when setup needs something", () => {
+  const { ui } = load();
+  const clean = { items: [item("gpu", "ok")] };
+  const needs = { items: [item("tools", "action", { action: "tools" })] };
+  const dots = (diff, setup) => JSON.parse(JSON.stringify(ui.tabDotStates(diff, setup)));
+  const none = { hasChanges: false, dirtyTabs: {} };
+  assert.deepEqual(dots(none, clean), { tanks: false, shadows: false, replays: false, settings: false });
+  assert.deepEqual(dots({ dirtyTabs: { shadows: true } }, clean), { tanks: false, shadows: true, replays: false, settings: false });
+  assert.deepEqual(dots({ dirtyTabs: { vehicles: true } }, clean), { tanks: true, shadows: false, replays: false, settings: false });
+  assert.deepEqual(dots({ dirtyTabs: { settings: true } }, clean), { tanks: false, shadows: false, replays: false, settings: true });
+  assert.deepEqual(dots(none, needs), { tanks: false, shadows: false, replays: false, settings: true });
+  assert.deepEqual(dots(none, null), { tanks: false, shadows: false, replays: false, settings: false });
+});
+
+test("one real edit puts a dot on one header tab even while the server plan has work for every tab", () => {
+  const { ui, page } = load();
+  ui.state.status = { sync_plan: { tanks_build: ["t1"], native_apply: true, replay_studio_action: "build" } };
+  ui.state.draft.shadows = { dynamic_shadows: true };
+  ui.renderTabDots();
+  assert.deepEqual(["tabDotTanks", "tabDotShadows", "tabDotReplays", "tabDotSettings"].map((id) => page.get(id).hidden), [true, false, true, true]);
+});
+
+test("section dots: edits in that section, setup problems on Game, disk space on Storage", () => {
+  const { ui } = load();
+  const dots = (patchObj, setup, status) => JSON.parse(JSON.stringify(ui.settingsSectionDots({ payload: { patch: patchObj } }, setup, status)));
+  const off = { game: false, quality: false, storage: false, app: false, advanced: false };
+  assert.deepEqual(dots({}, null, null), off);
+  assert.deepEqual(dots({ game_dir: "x" }, null, null), { ...off, game: true });
+  assert.deepEqual(dots({ profile: "stock", defaults: { camo_scale: 2 } }, null, null), { ...off, quality: true });
+  assert.deepEqual(dots({ ui: { startup_tab: "shadows" } }, null, null), { ...off, app: true });
+  assert.deepEqual(dots({ use_npu: false, paths: {} }, null, null), { ...off, advanced: true });
+  assert.deepEqual(dots({}, { items: [item("disk", "warning")] }, null), { ...off, storage: true });
+  assert.deepEqual(dots({}, { items: [item("tools", "action")] }, null), { ...off, game: true });
+  assert.deepEqual(dots({}, null, { client: { valid: false } }), { ...off, game: true });
+});
+
+// ---- Quality and Storage -----------------------------------------------------------------------------
+
+test("the detected card is named by size and marks the choice that fits", () => {
+  const { ui, page } = load();
+  const GIB = 1 << 30;
+  assert.equal(ui.shortCardName("AMD Radeon RX 9070 XT"), "RX 9070 XT");
+  assert.equal(ui.shortCardName("NVIDIA GeForce RTX 4070"), "RTX 4070");
+  const info = ui.videoMemoryInfo({ gpus: [{ name: "Intel(R) UHD Graphics", vram_bytes: GIB / 2 }, { name: "AMD Radeon RX 9070 XT", vram_bytes: 15.9 * GIB }], streaming_profile: "enthusiast" });
+  assert.equal(info.text, "Your card: RX 9070 XT, 16 GB");
+  assert.equal(ui.videoMemoryInfo({ gpus: [] }), null);
+  ui.state.setup = { items: [], gpus: [{ name: "AMD Radeon RX 9070 XT", vram_bytes: 16 * GIB }], streaming_profile: "enthusiast" };
+  ui.renderSetup();
+  assert.equal(page.get("cfgProfileCard").textContent, "Your card: RX 9070 XT, 16 GB");
+  assert.deepEqual(["Enthusiast", "Midrange", "Stock"].map((n) => page.get(`cfgProfileTag${n}`).hidden), [false, true, true]);
+});
+
+test("storage: sizes, shares and free space once", () => {
+  const { ui } = load();
+  const usage = {
+    cache_dir: { path: "D:/c", exists: true, used_bytes: 600, free_bytes: 1000, drive: "D:" },
+    out_dir: { path: "D:/o", exists: true, used_bytes: 400, free_bytes: 1000, drive: "D:" },
+    ov_cache_dir: { path: "D:/v", exists: false, used_bytes: 0, free_bytes: 1000, drive: "D:" },
+  };
+  const { rows, total } = ui.storageRows(usage);
+  assert.equal(total, 1000);
+  assert.deepEqual(JSON.parse(JSON.stringify(rows.map((r) => [r.label, r.bytes, r.share]))), [["Finished upscales", 600, 60], ["Built packages", 400, 40], ["AI model cache", 0, 0]]);
+  assert.deepEqual({ ...ui.storageFree(usage) }, { bytes: 1000, drive: "D:" });
+  assert.equal(ui.storageFree({}), null);
+});
+
+// ---- Destructive and long actions ask first, with exact words -----------------------------------------
+
+test("removing old packages and deleting finished upscales say what they do, and do nothing when declined", async () => {
+  const { ui, context } = load();
+  const calls = [];
+  ui.setApi(async (url, opts = {}) => { calls.push([opts.method || "GET", url]); return { removed: [], errors: [], removed_count: 0, removed_bytes: 0 }; });
+  ui.state.staleVersions = { groups: [{ version: "2.4.1.0", dir: "x", files: ["a.wotmod", "b.wotmod"], other_files: [] }] };
+  context.confirmAnswer = false;
+  await ui.cleanStaleVersions();
+  assert.equal(calls.length, 0);
+  const stale = context.confirms[0];
+  assert.equal(stale.title, "Remove old packages?");
+  assert.equal(stale.danger, true);
+  assert.match(stale.text, /deletes 2 WOT G\.I\.M packages from the mods folder of older game versions \(2\.4\.1\.0\)/);
+  assert.match(stale.text, /Other mods stay/);
+  assert.match(stale.text, /World of Tanks must be closed/);
+
+  ui.state.unusedCache = { unused_count: 3, unused_bytes: 3 * 1048576 };
+  await ui.pruneUnusedCache();
+  assert.equal(calls.length, 0);
+  const prune = context.confirms[1];
+  assert.equal(prune.title, "Delete finished upscales?");
+  assert.match(prune.text, /deletes 3 finished upscales \(3\.0 MB\)/);
+  assert.match(prune.text, /have to be made again, which can take hours/);
+  assert.equal(prune.danger, true);
+});
+
+test("moving storage asks first, says it deletes the old copies, and changes nothing when declined", async () => {
+  const { ui, context, page } = load();
+  const calls = [];
+  ui.setApi(async (url, opts = {}) => {
+    calls.push([opts.method || "GET", url]);
+    return url === "/api/browse-folder" ? { path: "E:/Mods", cancelled: false } : { ok: true };
+  });
+  page.get("cfgStorageRoot").value = "";
+  context.confirmAnswer = false;
+  await ui.moveStorage();
+  assert.deepEqual(calls, [["POST", "/api/browse-folder"]]);
+  const ask = context.confirms[0];
+  assert.match(ask.text, /copied to E:\/Mods, then the old copies are deleted/);
+  assert.match(ask.text, /enough free space/);
+  assert.match(ask.text, /link keeps its original files/);
+  context.confirmAnswer = true;
+  calls.length = 0;
+  await ui.moveStorage();
+  assert.deepEqual(calls, [["POST", "/api/browse-folder"], ["POST", "/api/storage/migrate"]]);
+  ui.state.jobRunning = true;
+  calls.length = 0;
+  await ui.moveStorage();
+  assert.equal(calls.length, 0);
+});
+
+// ---- First start ---------------------------------------------------------------------------------------
+
+const okStatus = (tanks = []) => ({ client: { valid: true, version: "2.4.2.1" }, tanks });
+const plan = (extra = {}) => ({ valid: true, ...extra });
+
+test("first start: no folder, then missing parts, then no tanks, then the first apply, then one line", () => {
+  const { ui } = load();
+  const run = (input) => JSON.parse(JSON.stringify(ui.computeApplyState({ jobs: [], ...input })));
+  const needs = { items: [item("tools", "action", { action: "tools", title: "Upscaler tools" })] };
+
+  let s = run({ status: { client: { valid: false }, tanks: [] } });
+  assert.deepEqual([s.kind, s.title, s.buttons[0].id], ["no-client", "World of Tanks not found", "chooseFolder"]);
+
+  s = run({ status: okStatus(), plan: plan({ core_build: true }), setup: needs });
+  assert.deepEqual([s.kind, s.buttons[0].id, s.buttons[0].label], ["setup", "setup", "Install what's missing"]);
+  assert.equal(s.text, "1 thing to install first: Upscaler tools.");
+  s = run({ status: okStatus(), plan: plan({ core_build: true }), setup: needs, setupRunning: true });
+  assert.equal(s.buttons[0].disabled, true);
+  s = run({ status: okStatus(), plan: plan({ core_build: true }), setup: needs, setupNote: "Upscaler tools finished, but it still shows as missing. Restart the app, then check again." });
+  assert.match(s.notes[0], /still shows as missing/);
+
+  s = run({ status: okStatus(), plan: plan({ core_build: true }), setup: { items: [item("tools", "ok")] } });
+  assert.deepEqual([s.kind, s.title, s.buttons[0].id], ["first-tank", "Pick your first tank", "addTank"]);
+  assert.deepEqual(s.buttons.slice(1).map((b) => b.label), ["Apply without a tank", "See details"]);
+
+  const diff = { hasChanges: true, items: ["Add Tiger"], payload: { patch: {} } };
+  s = run({ status: okStatus(), plan: plan({ tanks_build: ["t1"] }), diff, tankNames: { t1: "Tiger" } });
+  assert.deepEqual([s.kind, s.title, s.buttons[0].id], ["changes", "1 change ready", "apply"]);
+
+  const tank = { key: "t1", enabled: true };
+  s = run({ status: okStatus([tank]), plan: plan(), lastOutcome: { ok: true, message: "done" }, firstStart: true, shadows: {} });
+  assert.equal(s.kind, "up-to-date");
+  assert.deepEqual([...s.notes], ["Start the game and set Texture Quality to Maximum."]);
+  assert.equal(s.firstApply, true);
+
+  s = run({ status: okStatus([tank]), plan: plan(), lastOutcome: { ok: true }, firstStart: false, shadows: {} });
+  assert.deepEqual([...s.notes], []);
+  s = run({ status: okStatus([tank]), plan: plan(), lastOutcome: { ok: false, message: "no" }, firstStart: true, shadows: {} });
+  assert.deepEqual([...s.notes], []);
+  s = run({ status: okStatus([tank]), plan: plan(), lastOutcome: { ok: true, checks: [] }, firstStart: true, shadows: {} });
+  assert.deepEqual([...s.notes], []);
+});
+
+test("a session that starts on the first-start path shows the line once, then it is over", () => {
+  const { ui } = load();
+  ui.trackFirstStart({ kind: "first-tank", firstApply: false });
+  assert.equal(ui.state.firstStart, true);
+  ui.trackFirstStart({ kind: "changes", firstApply: false });
+  assert.equal(ui.state.firstStart, true);
+  ui.trackFirstStart({ kind: "up-to-date", firstApply: true });
+  assert.equal(ui.state.firstApplyShown, true);
+  ui.trackFirstStart({ kind: "changes", firstApply: false });
+  assert.equal(ui.state.firstStart, false);
+  assert.equal(ui.state.firstApplyShown, false);
+});
+
+// ---- runSetupSteps -------------------------------------------------------------------------------------
+
+// Fake setup list: each step is "action" until it has been run (unless it is listed as stuck).
+function setupRun({ steps, stuck = [], failOn = null, outcomeFor = null }) {
+  const { ui, context } = load();
+  const done = new Set();
+  const started = [];
+  ui.setLoadSetup(async () => {
+    ui.state.setupError = "";
+    ui.state.setup = { items: steps.map((s) => item(s.action, done.has(s.action) && !stuck.includes(s.action) ? "ok" : "action", { action: s.action, title: s.title || s.action, blocked: s.blocked })) };
+  });
+  ui.setTrigger(async (url, body) => {
+    started.push(body.action);
+    done.add(body.action);
+    const outcome = outcomeFor ? outcomeFor(body.action) : { ok: body.action !== failOn, message: "x" };
+    Promise.resolve().then(() => ui.resolveDoneWaiters(outcome));
+    return true;
+  });
+  return { ui, context, started };
+}
+
+test("setup runs the steps one after another and ends when nothing is missing", async () => {
+  const { ui, started } = setupRun({ steps: [{ action: "openvino" }, { action: "tools" }, { action: "models" }] });
+  assert.equal(await ui.runSetupSteps(), "done");
+  assert.deepEqual(started, ["openvino", "tools", "models"]);
+  assert.equal(ui.state.setupRunning, false);
+  assert.equal(ui.state.setupNote, "");
+});
+
+test("setup stops at the first failure and starts nothing after it", async () => {
+  const { ui, context, started } = setupRun({ steps: [{ action: "openvino" }, { action: "tools" }, { action: "models" }], failOn: "tools" });
+  assert.equal(await ui.runSetupSteps(), "failed");
+  assert.deepEqual(started, ["openvino", "tools"]);
+  assert.match(ui.state.setupNote, /tools didn't finish\. The log has the details\./);
+  assert.equal(context.toasts.at(-1)[1], "warn");
+  assert.equal(ui.state.setupRunning, false);
+});
+
+test("a cancelled step stops with a plain message", async () => {
+  const { ui, started } = setupRun({ steps: [{ action: "tools" }, { action: "models" }], outcomeFor: () => ({ ok: false, cancelled: true }) });
+  assert.equal(await ui.runSetupSteps(), "failed");
+  assert.deepEqual(started, ["tools"]);
+  assert.equal(ui.state.setupNote, "Setup was cancelled.");
+});
+
+test("a step that still shows as needed after it finished stops the loop instead of repeating", async () => {
+  const { ui, started } = setupRun({ steps: [{ action: "openvino", title: "Faster upscaling (OpenVINO)" }, { action: "tools" }], stuck: ["openvino"] });
+  assert.equal(await ui.runSetupSteps(), "stuck");
+  assert.deepEqual(started, ["openvino"]);
+  assert.equal(ui.state.setupNote, "Faster upscaling (OpenVINO) finished, but it still shows as missing. Restart the app, then check again.");
+  assert.equal(ui.state.setupRunning, false);
+});
+
+test("setup that cannot start, cannot check, or has only blocked steps stops and says so", async () => {
+  const blocked = setupRun({ steps: [{ action: "models", title: "AI models", blocked: "Install OpenVINO first." }] });
+  assert.equal(await blocked.ui.runSetupSteps(), "blocked");
+  assert.deepEqual(blocked.started, []);
+  assert.equal(blocked.ui.state.setupNote, "AI models can't be installed yet. Install OpenVINO first.");
+
+  const refused = setupRun({ steps: [{ action: "tools" }, { action: "models" }] });
+  refused.ui.setTrigger(async () => false);
+  assert.equal(await refused.ui.runSetupSteps(), "not-started");
+
+  const broken = setupRun({ steps: [{ action: "tools" }] });
+  broken.ui.setLoadSetup(async () => { broken.ui.state.setupError = "HTTP 500"; });
+  assert.equal(await broken.ui.runSetupSteps(), "check-failed");
+  assert.equal(broken.ui.state.setupNote, "Couldn't check this PC, so setup stopped.");
+});
+
+test("setup does not start while a job or another setup run is going", async () => {
+  const { ui, started } = setupRun({ steps: [{ action: "tools" }] });
+  ui.state.jobRunning = true;
+  assert.equal(await ui.runSetupSteps(), "busy");
+  ui.state.jobRunning = false;
+  ui.state.setupRunning = true;
+  assert.equal(await ui.runSetupSteps(), "busy");
+  assert.deepEqual(started, []);
+});

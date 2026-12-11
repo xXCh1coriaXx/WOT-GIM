@@ -41,7 +41,7 @@ Roughly in order of expected value:
 
 Read these values from `cb_c17276e2038d5b74_s0_*`. Other passes use the same names with leftover values, such as 32 and 60 m.
 
-**Detailed Ground Relief** (`terrain_kernel.py`) is a test option, off by default. It removes the track-mark condition and moves the boost from 15 m to 60 m. **Its look and FPS cost haven't been checked in game.** Watch for sinking tracks, flickering bumps and odd ground shadows, because the shadow pass still uses the coarse ground.
+**Detailed Ground Relief** (`terrain_kernel.py`) was a test option. It is left out of 1.0; the patch and its tests stay here, unused. It removes the track-mark condition and moves the boost from 15 m to 60 m. **Its look and FPS cost haven't been checked in game.** Watch for sinking tracks, flickering bumps and odd ground shadows, because the shadow pass still uses the coarse ground.
 
 **Parallax.** Shell marks on tanks already use it, with up to 32 steps. Adding it to tanks or buildings would need height maps, which the game doesn't have. Not worth doing.
 
@@ -53,4 +53,4 @@ Read these values from `cb_c17276e2038d5b74_s0_*`. Other passes use the same nam
 - Check which texture is really bound (the `srvs` column in `draws.csv`). Shader names can mislead.
 - Try patches offline first. `shadows/build.py` checks them with Direct3D, without the game.
 - A new shader patch has to be registered in `build.py` (`EFFECT_SPECS`, `SHADOW_RECIPE_SOURCES`) and in `_core_config_signature()` in `unified_core.py`. Use `ao_kernel.py` (small bytecode edit) as a model. For compiled HLSL, see the removed `git show cded181:shadows/ss_shadows_kernel.py`.
-- Save comparison images in `E:\WoT MOD CACHE AND SHIT\shadow_traces\analysis\`.
+- Save comparison images in the `analysis` folder next to the captures.

@@ -13,6 +13,7 @@ from typing import Any, Callable, Dict, List, Optional
 from build_mod import BuildCancelled, DEFAULT_OUT_DIR
 import hw_compute
 from unified_core import mutation_lock
+from wot_lock import remove_stale_build_temp_files
 
 
 class _SSELogStream:
@@ -291,6 +292,7 @@ class JobManager:
                         operation_lock.__enter__()
                     except RuntimeError:
                         return False
+                    remove_stale_build_temp_files(lock_out)
                 self._lock_key = effective_lock_key
                 self._running = True
                 self._batch_queueable = queueable
@@ -404,7 +406,7 @@ class JobManager:
                             self._exclusive_running = False
                         self._cond.notify_all()
 
-            outcome = {"ok": False, "message": "Job coordinator stopped unexpectedly"}
+            outcome = {"ok": False, "message": "The job stopped unexpectedly"}
             try:
                 while True:
                     to_launch: List[Dict[str, Any]] = []
@@ -461,14 +463,14 @@ class JobManager:
                 last_result = state["last_result"]
                 completed = state["completed"]
                 if state["cancelled"] or self._cancel_event.is_set():
-                    outcome = {"ok": False, "message": "Build cancelled"}
+                    outcome = {"ok": False, "cancelled": True, "message": "Build cancelled"}
                 elif isinstance(last_result, dict) and "checks" in last_result and completed == 1:
                     outcome = {"ok": bool(last_result.get("ok", False)),
-                               "message": "Verification passed" if last_result.get("ok") else "Verification found issues",
+                               "message": "Installation check passed" if last_result.get("ok") else "The installation check found problems",
                                "checks": last_result["checks"]}
                 elif state["had_error"]:
                     failures = [job["detail"] for job in self._jobs if job["status"] == "error"]
-                    outcome = {"ok": False, "message": failures[0] if len(failures) == 1 else "One or more tasks failed"}
+                    outcome = {"ok": False, "message": failures[0] if len(failures) == 1 else "Some steps failed. The log has the details."}
                 else:
                     msg = f"{completed} tasks completed" if completed > 1 else f"{label} completed"
                     outcome = {"ok": True, "message": msg}

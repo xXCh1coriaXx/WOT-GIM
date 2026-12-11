@@ -4,7 +4,6 @@
     $("shSoftScenery").checked = Boolean(sh.soft_scenery_shadows);
     $("shWaterEffects").checked = Boolean(sh.water_effects);
     $("shTerrainVisuals").checked = Boolean(sh.terrain_visuals);
-    $("shGroundRelief").checked = Boolean(sh.ground_relief);
 
     $("shExePatch").checked = Boolean(sh.exe_shadow_patch);
     $("shExtendDetail").checked = Boolean(sh.extend_shadow_detail);
@@ -22,7 +21,7 @@
           : ns.exe_state === "MISSING"
             ? "pill-red"
             : "pill-amber";
-      pills.push(`<span class="pill-badge ${exeCls}">EXE: ${escapeHtml(ns.exe_state)}</span>`);
+      pills.push(`<span class="pill-badge ${exeCls}">Game program: ${escapeHtml(ns.exe_state)}</span>`);
     }
     const proxyStates = {
       current: ["pill-green", "Current"],
@@ -32,75 +31,94 @@
     };
     if (proxyStates[ns.proxy_state]) {
       const [cls, text] = proxyStates[ns.proxy_state];
-      pills.push(`<span class="pill-badge ${cls}">D3D11 Proxy: ${text}</span>`);
+      pills.push(`<span class="pill-badge ${cls}">Shadow proxy: ${text}</span>`);
     } else if (ns.proxy_installed != null) {
-      pills.push(`<span class="pill-badge ${ns.proxy_installed ? "pill-green" : "pill-neutral"}">D3D11 Proxy: ${ns.proxy_installed ? "Installed" : "Not Installed"}</span>`);
+      pills.push(`<span class="pill-badge ${ns.proxy_installed ? "pill-green" : "pill-neutral"}">Shadow proxy: ${ns.proxy_installed ? "Installed" : "Not installed"}</span>`);
     }
     if (ns.atlas_scale != null) {
-      pills.push(`<span class="pill-badge pill-blue">Atlas: ${escapeHtml(ns.atlas_scale)}×</span>`);
+      pills.push(`<span class="pill-badge pill-neutral">Detail: ${escapeHtml(ns.atlas_scale)}×</span>`);
     }
     if (pills.length === 0) {
-      pills.push(`<span class="pill-badge pill-neutral">Native status unavailable</span>`);
+      pills.push(`<span class="pill-badge pill-neutral">Status unavailable</span>`);
     }
     $("nativeStatusStrip").innerHTML = pills.join("");
 
+    if (ns.expected_version) $("nativeNoteVersion").textContent = ns.expected_version;
     const warnEl = $("nativeVersionWarn");
-    if (warnEl) {
-      if (ns.version_match === false) {
-        const expected = ns.expected_version ? ` (${ns.expected_version})` : "";
-        warnEl.textContent = `Installed WoT version does not match TankPort's verified native EXE version${expected}. VFS Core sync still works.`;
-        warnEl.hidden = false;
-      } else {
-        warnEl.textContent = "";
-        warnEl.hidden = true;
-      }
+    if (versionBlocksNative()) {
+      warnEl.textContent = `Your game is version ${state.status?.client?.version || "unknown"}, so these options can't be turned on.`;
+      warnEl.hidden = false;
+    } else {
+      warnEl.textContent = "";
+      warnEl.hidden = true;
     }
 
     applyShadowDeps(false);
     renderShadowFeatureChips();
   }
 
+  function versionBlocksNative() {
+    return state.status?.native_shadow?.version_match === false;
+  }
+
+  // Status on the right of an option: only when it is on, or when something waits to be applied. An option that
+  // is off and settled shows nothing. A change that isn't saved yet counts as waiting.
   const SHADOW_CHIPS = {
-    applied: ["pill-green", "Applied"],
-    pending: ["pill-amber", "Pending apply"],
-    blocked: ["pill-red", "Blocked"],
-    inactive: ["pill-neutral", "Inactive"],
+    applied: ["pill-green", "In game"],
+    pending: ["pill-amber", "Ready to apply"],
+    blocked: ["pill-red", "Can't apply"],
   };
+
+  function shadowChipFor(key, info, draft, saved) {
+    if (Boolean(draft?.[key]) !== Boolean(saved?.[key])) return { chip: SHADOW_CHIPS.pending, detail: "Apply to game to use this." };
+    const chip = info && SHADOW_CHIPS[info.state];
+    return chip ? { chip, detail: info.detail } : null;
+  }
 
   function renderShadowFeatureChips() {
     const features = state.status?.shadow_features;
     document.querySelectorAll("#panel-shadows [data-sh-state]").forEach((el) => {
-      const info = features?.[el.dataset.shState];
-      const chip = info && SHADOW_CHIPS[info.state];
-      el.innerHTML = chip
-        ? `<span class="pill-badge ${chip[0]}"${info.detail ? ` title="${escapeHtml(info.detail)}"` : ""}>${chip[1]}</span>`
+      const key = el.dataset.shState;
+      const found = shadowChipFor(key, features?.[key], state.draft?.shadows, state.savedConfig?.shadows);
+      el.innerHTML = found
+        ? `<span class="pill-badge ${found.chip[0]}"${found.detail ? ` title="${escapeHtml(found.detail)}"` : ""}>${found.chip[1]}</span>`
         : "";
     });
   }
 
   // Keeps dependent controls consistent. Only a user edit changes values; a render
-  // shows the saved config as-is (greyed out with a hint if it is inconsistent).
+  // shows the saved config as-is (greyed out with a reason if it is inconsistent).
   function applyShadowDeps(fromUser) {
     const exe = $("shExePatch");
     const extend = $("shExtendDetail");
     const atlas = $("shUniversalAtlas");
+    const sharp = $("shSharpScenery");
     if (fromUser && !exe.checked && extend.checked) {
       extend.checked = false;
     }
-    const setOff = (el, off, wrapSel) => {
+    // On a game version we can't patch an option can still be turned off, but not on.
+    const versionBlocked = versionBlocksNative();
+    const setOff = (el, off) => {
       el.disabled = off;
-      el.closest(wrapSel)?.classList.toggle("is-disabled", off);
+      el.closest(".option")?.classList.toggle("is-disabled", off);
     };
-    setOff(extend, !exe.checked, ".toggle-card");
-    setOff($("shAtlasScale"), !atlas.checked, ".atlas-scale-wrap");
-    setOff($("shSharpScenery"), !atlas.checked, ".toggle-row");
+    setOff(exe, versionBlocked && !exe.checked);
+    setOff(extend, !exe.checked || (versionBlocked && !extend.checked));
+    setOff(atlas, versionBlocked && !atlas.checked);
+    setOff(sharp, !atlas.checked || (versionBlocked && !sharp.checked));
+    $("shAtlasScale").disabled = !atlas.checked;
 
     const showHint = (id, text) => {
       const el = $(id);
       el.textContent = text || "";
       el.hidden = !text;
     };
-    showHint("shExtendDetailHint", !exe.checked ? "Needs EXE Shadow Patch" : "");
+    const version = state.status?.native_shadow?.expected_version || "the verified one";
+    const versionHint = (el) => (versionBlocked && !el.checked ? `Works only with game version ${version}.` : "");
+    showHint("shExePatchHint", versionHint(exe));
+    showHint("shExtendDetailHint", !exe.checked ? "Turn on Longer shadow distance first." : versionHint(extend));
+    showHint("shAtlasHint", versionHint(atlas));
+    showHint("shSharpHint", !atlas.checked ? "Turn on High-resolution shadows first." : versionHint(sharp));
   }
 
   function collectShadowsConfig() {
@@ -110,7 +128,6 @@
       soft_scenery_shadows: $("shSoftScenery").checked,
       water_effects: $("shWaterEffects").checked,
       terrain_visuals: $("shTerrainVisuals").checked,
-      ground_relief: $("shGroundRelief").checked,
       exe_shadow_patch: $("shExePatch").checked,
       extend_shadow_detail: $("shExtendDetail").checked,
       universal_atlas: $("shUniversalAtlas").checked,

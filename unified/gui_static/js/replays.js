@@ -1,171 +1,145 @@
-  const ROMAN_TIERS = ["", "I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X", "XI"];
-  const SHORT_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-
-  function formatReplayVehicle(r) {
-    if (r?.vehicle_display_name) return r.vehicle_display_name;
-    const text = String(r?.vehicle_dir || r?.vehicle || "").trim();
-    if (!text) return "";
-    const idx = text.indexOf(":");
-    const dash = text.indexOf("-");
-    const splitAt = idx >= 0 ? idx : dash;
-    const model = splitAt >= 0 ? text.slice(splitAt + 1) : text;
-    return model.replace(/^[A-Za-z]+\d+_/, "").replace(/_/g, " ");
-  }
-
-  function formatRomanTier(tier) {
-    const n = Number(tier);
-    if (!Number.isInteger(n) || n < 1) return "";
-    return ROMAN_TIERS[n] || String(n);
-  }
-
-  function formatFriendlyDate(r) {
-    const raw = String(r?.date_time || "").trim();
-    const m = /^(\d{2})\.(\d{2})\.(\d{4})\s+(\d{2}):(\d{2})/.exec(raw);
-    if (m) {
-      const month = SHORT_MONTHS[Number(m[2]) - 1] || m[2];
-      return `${m[1]} ${month} ${m[3]} · ${m[4]}:${m[5]}`;
-    }
-    if (raw) return raw;
-    if (r?.mtime) {
-      const d = new Date(r.mtime * 1000);
-      return d.toLocaleDateString(undefined, { day: "2-digit", month: "short", year: "numeric" });
-    }
-    return "";
-  }
-
   const REPLAY_PAGE = 60;
-
-  // The last number of a version changes with small updates that still play the replay.
-  function shortVersion(version) {
-    return String(version || "").split(".").slice(0, 3).join(".");
-  }
-
-  function replayVersionBadge(r) {
-    const recorded = shortVersion(r.replay_version);
-    if (!recorded) return "";
-    const game = shortVersion(state.replayLab?.client_version);
-    if (!game || recorded === game) return `<span class="pill">v${escapeHtml(recorded)}</span>`;
-    return `<span class="pill pill-amber" title="Recorded in ${escapeHtml(recorded)}. Your game is ${escapeHtml(game)}, so it may not play correctly.">v${escapeHtml(recorded)} · other version</span>`;
-  }
 
   function renderReplayCamStatus() {
     const studio = state.status?.replay_studio || state.replayLab?.studio;
     const enabled = (state.draft?.replay_cam_enabled ?? studio?.enabled ?? state.replayLab?.enabled) !== false;
     if ($("chkReplayCamEnabled")) $("chkReplayCamEnabled").checked = enabled;
 
-    const pill = $("replayStudioFilePill");
-    if (pill) {
-      const sizeText = studio?.size ? ` · ${formatBytes(studio.size)}` : "";
-      pill.textContent = `${studio?.wotmod || "wotgim_camera_studio.wotmod"}${sizeText}`;
-    }
-
     const badge = $("replayCamStatusBadge");
     if (!badge) return;
+    badge.title = "";
+    let text = "Turned off";
+    let cls = "pill-neutral";
     if (!studio && !state.replayLab) {
-      badge.textContent = "Checking…";
-      badge.className = "pill-badge pill-neutral";
+      [text, cls] = ["Checking…", "pill-neutral"];
     } else if (studio?.error) {
-      badge.textContent = "Blocked";
-      badge.className = "pill-badge pill-red";
+      [text, cls] = ["Can't apply", "pill-red"];
       badge.title = studio.error;
     } else if (enabled && studio?.synced) {
-      badge.textContent = "Installed";
-      badge.className = "pill-badge pill-green";
-    } else if (enabled && studio?.action === "sync") {
-      badge.textContent = "Sync Pending";
-      badge.className = "pill-badge pill-amber";
+      [text, cls] = ["In game", "pill-green"];
     } else if (enabled) {
-      badge.textContent = "Pending Build";
-      badge.className = "pill-badge pill-amber";
-    } else if (!enabled && studio?.installed) {
-      badge.textContent = "Disabled (Sync to Remove)";
-      badge.className = "pill-badge pill-amber";
-    } else {
-      badge.textContent = "Disabled";
-      badge.className = "pill-badge pill-neutral";
+      [text, cls] = ["Ready to apply", "pill-amber"];
+    } else if (studio?.installed) {
+      [text, cls] = ["Ready to apply", "pill-amber"];
+      badge.title = "It is removed from the game when you apply.";
     }
+    badge.textContent = text;
+    badge.className = `pill-badge ${cls}`;
+  }
+
+  function replayFiltersFromPage() {
+    const f = state.replayFilters;
+    return { query: $("replaySearchInput").value, tank: f.tank, wins: f.wins, ace: f.ace,
+      mine: f.mine ? new Set((state.draft?.tanks || state.config?.tanks || []).map((t) => t.vehicle_dir)) : null };
+  }
+
+  function setReplayStatus(text) {
+    const el = $("replayStatus");
+    el.textContent = text;
+    el.hidden = !text;
+  }
+
+  function replayRowHtml(r, gameVersion) {
+    const info = replayTank(r, state.vehicleFacts);
+    const date = replayDate(r);
+    const result = resultInfo(r);
+    const mode = modeNote(r);
+    const version = versionNote(r, gameVersion);
+    const starting = state.replayOpening === r.path;
+    const sub = starting ? "Starting World of Tanks…" : [r.map_display_name || r.map_name || "", timeText(date), mode].filter(Boolean).join(" · ");
+    const stats = result ? [result.damage != null ? `${formatThousands(result.damage)} damage` : "",
+      result.kills != null ? `${result.kills} ${result.kills === 1 ? "kill" : "kills"}` : "", result.mastery].filter(Boolean).join(" · ") : "";
+    const art = r.map_name ? `style="--map: url('/api/map-icon?map=${encodeURIComponent(r.map_name)}')"` : "";
+    return `<button type="button" class="replay-row${starting ? " is-starting" : ""}" data-open-replay="${escapeHtml(r.path)}" ${art}
+        aria-label="${escapeHtml(replayRowLabel(r, state.vehicleFacts))}${starting ? ", starting" : ""}"
+        title="${escapeHtml([r.filename, r.size ? formatBytes(r.size) : ""].filter(Boolean).join(" · "))}">
+      <span class="replay-art">${r.vehicle_dir ? `<img class="tank-art" alt="" loading="lazy" decoding="async" src="/api/vehicle-icon?vehicle=${encodeURIComponent(r.vehicle_dir)}">` : ""}</span>
+      <span class="replay-main">
+        <span class="replay-tank">
+          ${info.cls ? `<img class="tank-class-icon" alt="" src="${escapeHtml(gameArtUrl("class", info.cls))}">` : ""}
+          <b class="tank-tier">${escapeHtml(info.roman)}</b>
+          <span class="replay-tank-name">${escapeHtml(info.name)}</span>
+        </span>
+        <span class="replay-sub">${escapeHtml(sub)}${version && !starting ? ` · <span class="replay-warn" title="${escapeHtml(version)}">Recorded in ${escapeHtml(shortVersion(r.replay_version))}</span>` : ""}</span>
+      </span>
+      ${result ? `<span class="replay-result"><span class="result-${result.outcome}">${result.outcomeText}</span><span class="replay-sub">${escapeHtml(stats)}</span></span>` : ""}
+    </button>`;
   }
 
   function renderReplayList() {
     const lab = state.replayLab;
     const replays = lab?.client_replays || [];
     const listEl = $("replayClientList");
-    const emptyEl = $("replayClientEmpty");
-
-    if ($("tabCountReplays")) $("tabCountReplays").textContent = state.replayLoading ? "…" : String(replays.length);
-    if ($("replayFolderPath")) {
-      $("replayFolderPath").textContent = lab?.replays_dir ? `Folder: ${lab.replays_dir}` : "";
-    }
+    const f = state.replayFilters;
     if (!listEl) return;
+    $("replayFolderPath").textContent = lab?.replays_dir ? `Folder: ${lab.replays_dir}` : "";
 
-    const query = ($("replaySearchInput")?.value || "").trim().toLowerCase();
-    const filtered = query
-      ? replays.filter((r) => {
-          const hay = [
-            r.map_display_name,
-            r.map_name,
-            r.vehicle_display_name,
-            r.vehicle_dir,
-            r.vehicle,
-            r.battle_type_name,
-            r.filename,
-            r.date_time,
-            r.replay_version,
-          ].filter(Boolean).join(" ").toLowerCase();
-          return hay.includes(query);
-        })
-      : replays;
+    // Controls: only the filters that can give a result are offered.
+    const usable = usableReplayFilters(replays, new Set((state.config?.tanks || []).map((t) => t.vehicle_dir)));
+    for (const [key, id] of [["wins", "replayFilterWins"], ["ace", "replayFilterAce"], ["mine", "replayFilterMine"]]) {
+      if (!usable[key]) f[key] = false;
+      $(id).hidden = !usable[key];
+      $(id).setAttribute("aria-pressed", String(f[key]));
+      $(id).classList.toggle("active", f[key]);
+    }
+    const options = replayTankOptions(replays, state.vehicleFacts);
+    const select = $("replayTankFilter");
+    const signature = JSON.stringify(options);
+    if (select._signature !== signature) {
+      select._signature = signature;
+      select.innerHTML = `<option value="">All tanks</option>${options.map((o) =>
+        `<option value="${escapeHtml(o.dir)}">${escapeHtml(o.name)} (${o.count})</option>`).join("")}`;
+    }
+    if (f.tank && !options.some((o) => o.dir === f.tank)) f.tank = "";
+    select.value = f.tank;
+    select.hidden = options.length < 2;
+    for (const option of $("replaySort").options) option.hidden = option.value !== "newest" && !usable.results;
+    if (!usable.results) f.sort = "newest";
+    $("replaySort").value = f.sort;
 
+    const filters = replayFiltersFromPage();
+    const filtered = sortReplays(filterReplays(replays, filters, state.vehicleFacts), f.sort);
+    const anyFilter = Boolean(f.tank || f.wins || f.ace || f.mine || filters.query.trim());
+    $("btnClearReplayFilters").hidden = !anyFilter;
+    $("replayResultsHint").hidden = !replays.length || replays.every((r) => resultInfo(r));
+
+    const reading = state.replayLoading ? " · reading the rest…" : "";
+    $("replayListCount").textContent = !replays.length ? (state.replayLoading ? "Reading your replays…" : "")
+      : (anyFilter ? `${filtered.length} of ${replays.length} replays` : `${replays.length} replays`) + reading;
+
+    const emptyEl = $("replayClientEmpty");
     const shown = filtered.slice(0, state.replayShown);
-    if ($("replayListCount")) {
-      $("replayListCount").textContent = state.replayLoading
-        ? "Reading your replays…"
-        : filtered.length ? `Showing ${shown.length} of ${filtered.length}` : "";
-    }
-    if ($("btnMoreReplays")) $("btnMoreReplays").hidden = shown.length >= filtered.length;
-    if (emptyEl) emptyEl.hidden = replays.length > 0 || state.replayLoading;
-    if (replays.length === 0) {
-      listEl.innerHTML = "";
-      return;
-    }
-    if (filtered.length === 0) {
-      listEl.innerHTML = state.replayLoading ? "" : `<p class="muted">No replays match "${escapeHtml(query)}".</p>`;
-      return;
-    }
+    emptyEl.hidden = true;
+    $("btnMoreReplays").hidden = shown.length >= filtered.length;
+    $("btnMoreReplays").textContent = `Show more (${filtered.length - shown.length})`;
 
-    listEl.innerHTML = shown.map((r) => {
-      const title = r.map_display_name || r.map_name || r.filename;
-      const vehicleName = formatReplayVehicle(r);
-      const roman = formatRomanTier(r.vehicle_tier);
-      const dateStr = formatFriendlyDate(r);
-      const sizeStr = r.size ? formatBytes(r.size) : "";
-      const meta = [vehicleName, dateStr, sizeStr].filter(Boolean).join(" · ");
-      const mapImg = r.map_name
-        ? `<img class="replay-thumb-img" src="/api/map-icon?map=${encodeURIComponent(r.map_name)}" alt="" loading="lazy" decoding="async" />`
-        : "";
-      const tankImg = r.vehicle_dir
-        ? `<img class="replay-thumb-img" src="/api/vehicle-icon?vehicle=${encodeURIComponent(r.vehicle_dir)}" alt="" loading="lazy" decoding="async" />`
-        : "";
-      const badges = [
-        roman ? `<span class="pill">Tier ${escapeHtml(roman)}</span>` : "",
-        r.battle_type_name ? `<span class="pill">${escapeHtml(r.battle_type_name)}</span>` : "",
-        replayVersionBadge(r),
-      ].filter(Boolean).join("");
-      return `<div class="replay-item" role="listitem" title="${escapeHtml(r.filename || "")}">
-        <div class="replay-item-thumbs">
-          <div class="replay-thumb-map">${mapImg}</div>
-          ${r.vehicle_dir ? `<div class="replay-thumb-tank">${tankImg}</div>` : ""}
-        </div>
-        <div class="replay-item-main">
-          <div class="replay-item-head">
-            <span class="replay-item-title">${escapeHtml(title)}</span>
-            ${badges ? `<div class="replay-item-badges">${badges}</div>` : ""}
-          </div>
-          <div class="replay-item-meta">${escapeHtml(meta || r.filename)}</div>
-        </div>
-        <button type="button" class="btn btn-primary btn-sm" data-open-replay="${escapeHtml(r.path)}">Open</button>
-      </div>`;
-    }).join("");
+    const focusedPath = document.activeElement?.dataset?.openReplay;
+    const scrollY = window.scrollY;
+    const gameVersion = lab?.client_version;
+    if (!replays.length) {
+      listEl.innerHTML = "";
+      if (!state.replayLoading) {
+        emptyEl.hidden = false;
+        $("replayEmptyText").textContent = lab?.replays_dir
+          ? "No replays yet. Turn on battle recording in the game's Settings, play a battle, and it shows up here. You can also use Open another replay…."
+          : "The game has no replays folder yet. Turn on battle recording in the game's Settings and play a battle, or use Open another replay….";
+      }
+      return;
+    }
+    if (!filtered.length) {
+      listEl.innerHTML = `<p class="muted replay-none">No replays match. <button type="button" class="btn btn-ghost btn-sm" data-clear-replay-filters>Clear filters</button></p>`;
+      return;
+    }
+    const groups = f.sort === "newest" ? groupByDay(shown, new Date()) : [{ key: "all", label: "", items: shown }];
+    listEl.innerHTML = groups.map((g) => `<section class="day-group"${g.label ? ` aria-label="${escapeHtml(g.label)}"` : ""}>
+      ${g.label ? `<h3 class="day-heading">${escapeHtml(g.label)}</h3>` : ""}
+      <div class="replay-rows">${g.items.map((r) => replayRowHtml(r, gameVersion)).join("")}</div>
+    </section>`).join("");
+    // A second load or a new filter redraws the rows: keep the focused one and the scroll position.
+    if (focusedPath) {
+      [...listEl.querySelectorAll("[data-open-replay]")].find((el) => el.dataset.openReplay === focusedPath)?.focus({ preventScroll: true });
+    }
+    window.scrollTo({ top: scrollY });
   }
 
   function renderReplayLab() {
@@ -178,9 +152,79 @@
     renderReplayList();
   }
 
-  function filterReplays() {
+  function filtersChanged() {
     state.replayShown = REPLAY_PAGE;
     renderReplayList();
+  }
+
+  function clearReplayFilters() {
+    Object.assign(state.replayFilters, { tank: "", wins: false, ace: false, mine: false });
+    $("replaySearchInput").value = "";
+    filtersChanged();
+  }
+
+  // Opening a replay starts the game, so it takes a click on a row, and only one start at a time.
+  async function openReplay(path) {
+    if (!path || state.replayOpening) return;
+    if (state.gameRunning === true) {
+      setReplayStatus("World of Tanks is already running. Close it to open a replay.");
+      return;
+    }
+    state.replayOpening = path;
+    setReplayStatus("Starting World of Tanks…");
+    renderReplayList();
+    let started = false;
+    try {
+      await apiFetch("/api/replay-lab/launch", { method: "POST", body: JSON.stringify({ replay_path: path }) });
+      started = true;
+      const studio = state.status?.replay_studio || state.replayLab?.studio;
+      setReplayStatus(studio?.installed && state.draft?.replay_cam_enabled !== false
+        ? "World of Tanks is starting. Press F4 in the replay to open Camera Studio."
+        : "World of Tanks is starting. Camera Studio isn't in the game yet: use Apply to game first to get it.");
+      setTimeout(pollGameRunning, 3000);
+    } catch (err) {
+      setReplayStatus(err.status === 409 ? "World of Tanks is already running. Close it to open a replay."
+        : `Could not start the game: ${err.message}`);
+    }
+    // A started game needs a moment before it shows as running; keep the row busy until then.
+    setTimeout(() => {
+      state.replayOpening = "";
+      renderReplayList();
+    }, started ? 10000 : 0);
+  }
+
+  function bindReplayEvents() {
+    $("chkReplayCamEnabled").addEventListener("change", (e) => {
+      if (!state.draft) return;
+      state.draft.replay_cam_enabled = e.target.checked;
+      updateApplyArea();
+      renderReplayCamStatus();
+    });
+    $("btnRefreshReplayLab").addEventListener("click", () => loadReplayLab());
+    $("btnBrowseOpenReplay").addEventListener("click", async () => {
+      try {
+        const gameDir = (state.config?.game_dir || "").trim();
+        const res = await apiFetch("/api/replay-lab/browse-replay", {
+          method: "POST", body: JSON.stringify({ initial_dir: gameDir ? `${gameDir}\\replays` : "" }),
+        });
+        if (!res.cancelled && res.path) await openReplay(res.path);
+      } catch (err) {
+        toast(`Couldn't open the file picker: ${err.message}`, "err");
+      }
+    });
+    $("replaySearchInput").addEventListener("input", W.debounce(filtersChanged, 120));
+    $("replayTankFilter").addEventListener("change", (e) => { state.replayFilters.tank = e.target.value; filtersChanged(); });
+    $("replaySort").addEventListener("change", (e) => { state.replayFilters.sort = e.target.value; filtersChanged(); });
+    for (const [key, id] of [["wins", "replayFilterWins"], ["ace", "replayFilterAce"], ["mine", "replayFilterMine"]]) {
+      $(id).addEventListener("click", () => { state.replayFilters[key] = !state.replayFilters[key]; filtersChanged(); });
+    }
+    $("btnClearReplayFilters").addEventListener("click", clearReplayFilters);
+    $("btnMoreReplays").addEventListener("click", showMoreReplays);
+    $("replayClientList").addEventListener("click", (e) => {
+      if (e.target.closest("[data-clear-replay-filters]")) return clearReplayFilters();
+      const row = e.target.closest("[data-open-replay]");
+      if (row) openReplay(row.dataset.openReplay);
+    });
   }
 
   let replayLoad = 0;
@@ -199,7 +243,7 @@
       const all = await apiFetch("/api/replay-lab");
       if (load === replayLoad) state.replayLab = all;
     } catch (err) {
-      if (load === replayLoad) toast(`Replay Lab error: ${err.message}`, "err");
+      if (load === replayLoad) toast(`Could not read your replays: ${err.message}`, "err");
     } finally {
       if (load === replayLoad) {
         state.replayLoading = false;

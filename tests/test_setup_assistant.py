@@ -135,6 +135,14 @@ class AssessTests(unittest.TestCase):
         self.assertEqual(items["vcredist"]["link"], sa.VCREDIST_URL)
         self.assertEqual(items["webview2"]["state"], "warning")
 
+    def test_the_detected_card_and_fitting_profile_are_reported(self):
+        result = sa.assess(self.cfg)
+        self.assertEqual(result["gpus"], [{"name": AMD["name"], "vram_bytes": 16 * GIB}])
+        self.assertEqual(result["streaming_profile"], "enthusiast")
+        self.mocks["list_gpu_adapters"].return_value = []
+        result = sa.assess(self.cfg)
+        self.assertEqual((result["gpus"], result["streaming_profile"]), ([], "stock"))
+
     def test_vram_note_mentions_profile_mismatch(self):
         items, _ = self._items()
         self.assertIn("enthusiast", items["vram"]["detail"])
@@ -321,6 +329,12 @@ class RunningInstancesTests(unittest.TestCase):
         finally:
             child.kill()
             child.wait(5)
+
+    def test_process_snapshot_finds_this_interpreter_by_name(self):
+        import running_instances
+
+        self.assertTrue(running_instances.is_process_running(os.path.basename(sys.executable).upper()))
+        self.assertFalse(running_instances.is_process_running("no-such-program-wotgim.exe"))
 
     def test_unrelated_folder_reports_nothing(self):
         import running_instances

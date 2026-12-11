@@ -8,13 +8,8 @@ import { openTextureComparison, bindComparisonDialog } from "/static/comparison.
   function applyStartupTab() {
     if (state.userSwitchedTab) return false;
     const tab = state.config?.ui?.startup_tab;
-    if (!tab) return false;
-    const button = document.querySelector(`[data-tab="${CSS.escape(tab)}"]`);
-    if (!button) return false;
-    if (!button.classList.contains("active")) {
-      state.restoringTab = true;
-      try { button.click(); } finally { state.restoringTab = false; }
-    }
+    if (!tab || !Object.hasOwn(PAGE_TAB, tab)) return false;
+    if (state.page !== tab) showPage(tab, { restoring: true });
     return true;
   }
 
@@ -23,11 +18,9 @@ import { openTextureComparison, bindComparisonDialog } from "/static/comparison.
     try {
       const { tab } = await apiFetch("/api/ui-state");
       if (state.userSwitchedTab) return;
-      const mapped = tab === "catalog" || tab === "camos" ? "vehicles" : tab;
-      const button = mapped ? document.querySelector(`[data-tab="${CSS.escape(mapped)}"]`) : null;
-      if (!button || button.classList.contains("active")) return;
-      state.restoringTab = true;
-      try { button.click(); } finally { state.restoringTab = false; }
+      // Older versions saved "catalog" for what is now a Garage sub-page.
+      const page = tab === "catalog" ? "vehicles" : tab;
+      if (page && Object.hasOwn(PAGE_TAB, page) && page !== state.page) showPage(page, { restoring: true });
     } catch {
       // Not critical
     }
@@ -48,6 +41,8 @@ import { openTextureComparison, bindComparisonDialog } from "/static/comparison.
     });
     bindComparisonDialog();
     bindEvents();
+    setDrawerOpen(false);
+    startGamePolling();
 
     // Keep a deliberate Reload's catalog refresh ahead of tab and garage reads.
     const reloaded = document.documentElement.classList.contains("reloading");
@@ -61,7 +56,9 @@ import { openTextureComparison, bindComparisonDialog } from "/static/comparison.
       setReloading(false);
     }
 
+    restoreSettingsSection();
     loadGarageSnapshot();
+    loadVehicleFacts();
     await statusReady;
     connectSSE();
     const defer = window.requestIdleCallback || ((fn) => setTimeout(fn, 0));

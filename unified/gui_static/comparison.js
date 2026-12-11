@@ -126,7 +126,7 @@ async function renderTextureComparison() {
   const loadUpscaled = async () => {
     if (tex.built) {
       try {
-        const image = await loadTextureImage(imageUrl("built"), "Built upscaled texture", signal);
+        const image = await loadTextureImage(imageUrl("built"), "Built sharper texture", signal);
         return { image, source: "local build" };
       } catch (err) {
         if (signal.aborted || !tex.cache_file) throw err;
@@ -138,11 +138,11 @@ async function renderTextureComparison() {
       full: "1",
       ...(tex.attachment ? { scope: "attachments" } : {}),
     })}`;
-    const image = await loadTextureImage(url, "Cached upscaled texture", signal);
+    const image = await loadTextureImage(url, "Finished sharper texture", signal);
     return { image, source: "upscaling cache" };
   };
   const [vanilla, upscaled] = await Promise.allSettled([
-    loadTextureImage(imageUrl("vanilla"), "Vanilla texture", signal),
+    loadTextureImage(imageUrl("vanilla"), "Original texture", signal),
     loadUpscaled(),
   ]);
   if (signal.aborted || !$("textureComparison").open) return;
@@ -152,19 +152,19 @@ async function renderTextureComparison() {
   const messages = [];
   if (!result) {
     messages.push(upscaled.status === "rejected"
-      ? "The upscaled image could not be loaded."
-      : "No upscaled image is available. Include this texture in a build to compare it.");
+      ? "The sharper image couldn't be loaded."
+      : "There's no sharper image yet. Build this texture to compare it.");
   }
   if (!original) {
-    messages.push("The vanilla image could not be loaded.");
+    messages.push("The original image couldn't be loaded.");
   }
   const meta = [tex.pkg, tex.category_label, tex.fourcc].filter(Boolean).join(" · ");
   finalizeComparisonImages(
     ui,
     original,
-    original ? `Vanilla ${dimensions(original)} · ${meta}` : "",
+    original ? `Original ${dimensions(original)} · ${meta}` : "",
     result?.image || null,
-    result ? `Upscaled ${dimensions(result.image)} · ${result.source}` : "",
+    result ? `Sharper ${dimensions(result.image)} · ${result.source}` : "",
     messages,
   );
 }
