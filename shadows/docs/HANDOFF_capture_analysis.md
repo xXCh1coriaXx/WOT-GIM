@@ -53,4 +53,4 @@ Read these values from `cb_c17276e2038d5b74_s0_*`. Other passes use the same nam
 - Check which texture is really bound (the `srvs` column in `draws.csv`). Shader names can mislead.
 - Try patches offline first. `shadows/build.py` checks them with Direct3D, without the game.
 - A new shader patch has to be registered in `build.py` (`EFFECT_SPECS`, `SHADOW_RECIPE_SOURCES`) and in `_core_config_signature()` in `unified_core.py`. Use `ao_kernel.py` (small bytecode edit) as a model. For compiled HLSL, see the removed `git show cded181:shadows/ss_shadows_kernel.py`.
-- Save comparison images in `E:\WoT MOD CACHE AND SHIT\shadow_traces\analysis\`.
+- Save comparison images in the `analysis` folder next to the captures.

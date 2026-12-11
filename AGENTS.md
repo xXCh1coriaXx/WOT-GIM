@@ -31,7 +31,7 @@ python -B shadows/proxy/build_proxy.py       # after changing the proxy: build i
 
 | File | What it does |
 |---|---|
-| `unified_core.py` | Builds the core mod, plans and runs Apply & Sync, restores stock. Anything that writes to the game takes `mutation_lock()`. |
+| `unified_core.py` | Builds the core mod, plans and runs Apply to game, restores stock. Anything that writes to the game takes `mutation_lock()`. |
 | `verify_unified.py` | Garage status and the Verify checks. |
 | `web_gui.py`, `web/` | Local web server and API. `handler.py` has the routes, `game_art.py` reads tank names, tiers, classes, flags and class icons from the player's own game (nothing is copied into the repo), `jobs.py` runs builds, `config_api.py` checks settings, `hot_reload.py` powers the ↻ button. Changes need an `X-Session-Token`, and config saves need a `revision`. |
 | `gui_static/` | The interface: `index.html`, `app.js`, `js/`, `comparison.js`. `js/apply.js` is the one pure function that says what the apply area shows, `js/tanks.js` is the one place for tank names, tiers, classes and the Add tank filters, and `js/shell.js` has the pages, Tools menu and apply views, and `js/settings_model.js` holds the pure parts of the Settings page (setup summary, dots, compute mode). **Read [unified/docs/GUI_DESIGN.md](unified/docs/GUI_DESIGN.md) first.** |
@@ -67,7 +67,7 @@ python -B shadows/proxy/build_proxy.py       # after changing the proxy: build i
 | `frame.py` | The command-line tool. |
 | `replay_side.py` | Runs inside RenderDoc's own Python 3.8, so it can't import the rest. |
 | `shaders.py` | Names shaders, reads their code and writes templates. |
-| `engine.py` | Where RenderDoc is. The Setup Assistant installs it into `tools/renderdoc/`. |
+| `engine.py` | Where RenderDoc is. The app (Settings > Advanced) installs it into `tools/renderdoc/`. |
 
 The **Frame Inspector** tab saves the frames: `unified/web/capture_session.py` loads RenderDoc through the proxy for one replay, then puts every file back. It's never loaded in normal play.
 

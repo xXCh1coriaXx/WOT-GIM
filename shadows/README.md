@@ -1,6 +1,6 @@
 # TankPort: shadows, water and proxy
 
-TankPort is the part of WOT G.I.M that improves shadows and water. **In the app, you control it from the Shadows, Visuals & Proxy tab, so you don't need this page.** It's here if you want to run TankPort by itself or work on its code.
+TankPort is the part of WOT G.I.M that improves shadows and water. **In the app, you control it from the Graphics tab, so you don't need this page.** It's here if you want to run TankPort by itself or work on its code.
 
 > Works only with **World of Tanks EU 2.4.2.1 #1011**. After a game update, wait for a new version of the mod.
 

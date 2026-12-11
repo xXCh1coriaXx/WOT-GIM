@@ -4,18 +4,20 @@
 
 It uses AI to add detail to tank and camouflage textures, and gives you extra graphics options the game doesn't have. Don't like the result? One click puts the game back to normal.
 
-> This is an early version (0.x), so expect a few rough edges.
+![The Garage page with eight tanks, all up to date in the game](docs/images/garage.jpg)
 
 ## What you get
 
 - **Sharper tanks.** Pick the tanks you want, and their textures are upscaled by up to 4× (8K at most).
 - **Sharper camouflages and 3D attachments.**
 - **Better graphics.** Smoother shadows that reach further, softer shadows for buildings and trees, and water wakes for every tank.
-- **Replay Lab.** Fly a free camera through replays with the standalone Camera Studio mod (`wotgim_camera_studio.wotmod`).
+- **Camera Studio.** Fly a free camera through your replays and make films with slow motion, blur and tank-mounted views.
+
+You need Windows 10 or 11 (64-bit) and the EU version of World of Tanks. Upscaling runs on your own PC, on the graphics card, an Intel NPU or the CPU. The [changelog](CHANGELOG.md) lists what's new.
 
 ## Install
 
-1. Download `WOT-GIM-Setup-<version>.exe` from **Releases** and run it. You don't need administrator rights.
+1. Download `WOT-GIM-Setup-<version>.exe` from the [latest release](https://github.com/xXCh1coriaXx/WOT-GIM/releases/latest) and run it. You don't need administrator rights.
 2. Windows may say the app is unrecognized, because the installer isn't signed. Click **More info → Run anyway**.
 3. Choose a **data folder** on a drive with plenty of space. It can grow past 10 GB.
 4. If the installer offers to add something missing (WebView2 or Visual C++), say yes.
@@ -33,6 +35,8 @@ It uses AI to add detail to tank and camouflage textures, and gives you extra gr
 3. Click **Apply to game** at the top of the Garage (it also shows at the bottom of every other page when there is something to apply). The first build of a tank takes a while. Later builds are much quicker.
 4. Start the game and set **Texture Quality** to **Maximum**. After your first apply, the Garage reminds you of this once.
 
+![The Add tank page with flag, tier and class buttons](docs/images/add-tank.jpg)
+
 That's it. Get close to your tank to see the difference.
 
 ## More you can do
@@ -43,15 +47,17 @@ That's it. Get close to your tank to see the difference.
 
 **Compare before and after.** Click any texture on a tank's page. Drag the slider, press **V** to switch between the original and upscaled version, and use **[** and **]** to change texture.
 
-**Replay Lab.** The **Replays** tab lists your battles by day, with the tank, map and (for battles recorded to the end) the result. Search, or filter by tank, wins, Ace Tanker and your own tanks, and sort by newest, damage or kills. Click a row to open that replay: it starts World of Tanks, which must be closed first. Press **F3** for Free Camera and **F4** for Studio. Hold **Ctrl** to use the panel. Every tab has its own reset button, and a line at the bottom explains what the mouse is on. Camera and tracking settings carry through a rewind in the same replay. It follows the tank that recorded the replay. Switch on **Other tanks too** in the Tank tab to choose another one. Within 3 m of that tank, the free camera hears it from the inside. In Cupola mode the sound follows your mounted tank, with an engine mix that grows louder as the tank drives. The **Audio** tab sets how loud the turning turret, the tracks, the engine and the idling engine are, and from how far you hear them. The standalone `wotgim_camera_studio.wotmod` selects enhanced muzzle-blast prefabs during replay playback.
+**Replays.** The **Replays** tab lists your battles by day, with the tank, map and (for battles recorded to the end) the result. Search, or filter by tank, wins, Ace Tanker and your own tanks, and sort by newest, damage or kills. Click a row to open that replay: it starts World of Tanks, which must be closed first.
 
-For films, hold **Ctrl** in a replay and click **Studio** (or press **F4**). The window has any replay speed, jumps in time, and film effects such as a blurred background (**Both**, **Far only**, or **Near only**) and black bars. In the free camera it adds shot/hit camera reactions and amplified cannon blast waves on trees and grass, and includes camera smoothing. Choose **Handheld** for operator sway and a softer recoil recovery, or **Fixed** for a steady view with a brief vibration when the gun fires or the tank takes a hit. **Shot & hit reaction** controls the strength in both modes. **T** locks on to your tank (with **Other tanks too**, the one in the middle of the screen); the **Tank** tab can also circle it, attach to its hull/turret/gun, or place a 1st-person camera on the commander's **Cupola**, where the flying keys move your seat. Cupola has its own blur, which starts on with **Near only**, the nearest focus and 0%. **Reset look** turns the effects off, and they end with the replay. **Save settings**, at the bottom of every tab, makes every later replay start with your current look, Tank options, flying speed and Camera sliders. To keep several looks, press **Save** and a number in the **Look** tab, then press that number in any replay.
+**Camera Studio.** In a replay, press **F3** to fly a free camera and **F4** to open the film window. The [Camera Studio guide](docs/CAMERA_STUDIO.md) explains every tab. It only runs in replays, never in a battle.
 
 **Settings.** A list on the left: **Game** (folder and the PC check), **Quality** (the detail new tanks and camouflages get, and video memory), **Storage** (what is kept where, **Move…**, and clean-up that says what it deletes), **App** (start page, window options, version) and **Advanced** (which hardware upscales, folders, Frame Inspector). An amber dot marks a section that needs you.
 
 **Frame Inspector.** Save everything the game draws in one frame, for you or an AI agent to study. Pick a replay, click **Open for F10**, pause where you want and press **F10**. Agents that work in this project find the saved frames on their own. It uses RenderDoc, which you install once in **Settings > Advanced** (**Download RenderDoc**). Open the Inspector from the same place with **Open Frame Inspector**, and use **‹ Settings** to go back.
 
 ### Graphics options
+
+![The Graphics page with the shadow options](docs/images/graphics.jpg)
 
 These are on the **Graphics** tab, except the last one. A switch that is off shows no status; one that is on shows **In game**, and **Ready to apply** while a change waits. Click **Apply to game** after changing them.
 
@@ -103,6 +109,8 @@ Close the game and the app, then uninstall from **Windows Settings → Apps**. T
 
 - Texture mods are ordinary `.wotmod` files. **Patching the game EXE and using the D3D11 proxy go beyond what Wargaming allows for mods, so you use those options at your own risk.**
 - Some antivirus programs may flag the proxy file, `d3d11.dll`.
+- This is a fan project. It isn't made, approved or supported by Wargaming. World of Tanks and its pictures belong to Wargaming.net. Nothing from the game is included here: the app reads the files of your own installation.
+- It comes without any warranty. [Third-party notices](THIRD_PARTY_NOTICES.md) lists the tools and AI models it uses, and who made them.
 
 ---
 

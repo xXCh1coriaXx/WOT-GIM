@@ -328,7 +328,7 @@ def _dispatch_apply_sync(
 
         subjobs.append(("Blocked changes", None, _report_blocked_changes, {"exclusive": True}))
 
-    label = "Apply Core & Native" if apply_native_raw is True else "Apply & Sync"
+    label = "Apply Core & Native" if apply_native_raw is True else "Applying to the game"
     if not job_mgr.start(label, subjobs=subjobs, queueable=True, lock_key=cfg["game_dir"], lock_out_dir=out_dir):
         return 409, {"error": "Another job is already running"}
     return 202, {"ok": True, "started": "apply-core", "subjobs": len(subjobs)}
@@ -338,10 +338,10 @@ def start_apply_sync_job(config_path: str, job_mgr: JobManager) -> tuple[bool, s
     """In-process helper to trigger Apply & Sync (shared by HTTP API and tray menu)."""
     status, body = _dispatch_apply_sync(config_path, job_mgr, apply_native_raw=None)
     if status == 202:
-        return True, f"Apply & Sync started ({body.get('subjobs', 0)} tasks)"
+        return True, f"Applying to the game ({body.get('subjobs', 0)} tasks)"
     if status == 200:
         return True, str(body.get("message", "Everything is already up to date"))
-    return False, str(body.get("error", "Apply & Sync failed"))
+    return False, str(body.get("error", "Couldn't apply to the game"))
 
 
 def start_verify_job(config_path: str, job_mgr: JobManager) -> tuple[bool, str]:

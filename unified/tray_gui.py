@@ -382,7 +382,7 @@ class TrayController:
             return
         try:
             _user32.AppendMenuW(menu, _MF_STRING, ID_OPEN, "Open WOT G.I.M")
-            _user32.AppendMenuW(menu, _MF_STRING, ID_APPLY_SYNC, "Apply & Sync")
+            _user32.AppendMenuW(menu, _MF_STRING, ID_APPLY_SYNC, "Apply to game")
             _user32.AppendMenuW(menu, _MF_STRING, ID_VERIFY, "Verify")
             _user32.AppendMenuW(menu, _MF_SEPARATOR, 0, None)
             _user32.AppendMenuW(menu, _MF_STRING, ID_QUIT, "Quit")

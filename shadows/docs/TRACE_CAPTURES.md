@@ -4,7 +4,7 @@ What recorded frames have shown so far. **To save or study a new frame, use the 
 
 ## Older captures
 
-Our own recorder made these before RenderDoc replaced it. They're in `E:\WoT MOD CACHE AND SHIT\shadow_traces\`. Each is about 1 GB, so read only the files you need.
+Our own recorder made these before RenderDoc replaced it. They aren't in this repository: they're on the main development PC, in a folder called `shadow_traces`. Each is about 1 GB, so read only the files you need.
 
 | Folder | Captures | What it shows |
 |---|---|---|
