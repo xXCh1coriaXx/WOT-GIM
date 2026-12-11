@@ -136,6 +136,8 @@ SUPERSEDED_WOTMODS = (
 DEFAULT_SHADOWS_CONFIG: Dict[str, Any] = {
     "dynamic_shadows": True,
     "soft_scenery_shadows": True,
+    "ambient_occlusion": True,
+    "screen_space_reflections": True,
     "water_effects": True,
     "terrain_visuals": True,
     "exe_shadow_patch": False,
@@ -146,6 +148,11 @@ DEFAULT_SHADOWS_CONFIG: Dict[str, Any] = {
 }
 
 
+SHADER_MEMBERS = {
+    "dynamic_shadows": ("shaders/shadow/dynamic_shadows.10.dx11.fxo", "shaders/shadow/dynamic_shadows.11.dx11.fxo"),
+    "ambient_occlusion": ("shaders/ssao/ao.10.dx11.fxo", "shaders/ssao/ao.11.dx11.fxo"),
+    "screen_space_reflections": ("shaders/std_effects/ssr.10.dx11.fxo",),
+}
 SCENERY_SHADOW_MEMBERS = ("shaders/shadow/asm.10.dx11.fxo", "shaders/shadow/asm.11.dx11.fxo")
 NATIVE_FEATURE_KEYS = ("exe_shadow_patch", "extend_shadow_detail", "universal_atlas")
 
@@ -155,6 +162,10 @@ def normalize_shadows(raw: Any) -> Dict[str, Any]:
     shadows = dict(DEFAULT_SHADOWS_CONFIG)
     if isinstance(raw, dict):
         shadows.update((key, raw[key]) for key in DEFAULT_SHADOWS_CONFIG if key in raw)
+        # Before the split, both effects followed the dynamic shadow switch.
+        for key in ("ambient_occlusion", "screen_space_reflections"):
+            if key not in raw:
+                shadows[key] = shadows["dynamic_shadows"]
         if raw.get("profile") == "stock":  # removed setting: it meant "no native features"
             shadows.update(dict.fromkeys(NATIVE_FEATURE_KEYS, False))
     return shadows
@@ -206,6 +217,10 @@ def _make_tdl_rule(
     return rule
 
 
+def _shader_members(shadows):
+    return [path for key, paths in SHADER_MEMBERS.items() if shadows[key] for path in paths]
+
+
 def build_unified_core_wotmod(
     game_dir: str,
     config: Dict[str, Any],
@@ -223,12 +238,12 @@ def build_unified_core_wotmod(
 
     _emit(progress_cb, "core", 0, 5, f"Building {CORE_WOTMOD}")
 
-    # 1. Dynamic shadow shaders
-    if shadows.get("dynamic_shadows", True):
+    shader_members = _shader_members(shadows)
+    if shader_members:
         try:
             import build as shadows_build
 
-            shader_bytes = shadows_build.make_mod(client_path, reuse_verified=True)
+            shader_bytes = shadows_build.make_mod(client_path, reuse_verified=True, members=shader_members)
             with zipfile.ZipFile(BytesIO(shader_bytes), "r") as zf_sh:
                 for name in zf_sh.namelist():
                     if name.startswith("res/shaders/"):
@@ -236,7 +251,7 @@ def build_unified_core_wotmod(
             if not any(name.startswith("res/shaders/") for name in entries):
                 raise ValueError("Generated shader package contains no shaders")
         except (ValueError, FileNotFoundError, RuntimeError) as err:
-            raise RuntimeError(f"Cannot build enabled shadow shaders: {err}") from err
+            raise RuntimeError(f"Cannot build enabled graphics shaders: {err}") from err
 
     if shadows.get("soft_scenery_shadows", True):
         try:
@@ -449,11 +464,7 @@ def _core_config_signature(game_dir: str, config: Dict[str, Any]) -> str:
     if shadows.get("terrain_visuals"):
         misc_members.append("system/data/terrain2.xml")
     packages = {"misc.pkg": tuple(misc_members)}
-    shader_members = []
-    if shadows.get("dynamic_shadows"):
-        shader_members += ["shaders/shadow/dynamic_shadows.10.dx11.fxo", "shaders/shadow/dynamic_shadows.11.dx11.fxo",
-                           "shaders/ssao/ao.10.dx11.fxo", "shaders/ssao/ao.11.dx11.fxo",
-                           "shaders/std_effects/ssr.10.dx11.fxo"]
+    shader_members = _shader_members(shadows)
     if shadows.get("soft_scenery_shadows"):
         shader_members += SCENERY_SHADOW_MEMBERS
     if shader_members:
@@ -468,7 +479,7 @@ def _core_config_signature(game_dir: str, config: Dict[str, Any]) -> str:
         "shadows": {
             k: bool(shadows.get(k, DEFAULT_SHADOWS_CONFIG[k]))
             for k in (
-                "dynamic_shadows",
+                *SHADER_MEMBERS,
                 "soft_scenery_shadows",
                 "water_effects",
                 "terrain_visuals",

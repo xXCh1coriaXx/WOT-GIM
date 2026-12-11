@@ -58,6 +58,7 @@ from unified_core import (  # noqa: E402
     ATTACHMENT_WOTMOD,
     CORE_WOTMOD,
     SCENERY_SHADOW_MEMBERS,
+    SHADER_MEMBERS,
     NATIVE_FEATURE_KEYS,
     REPLAY_CAM_MOD_ENTRY,
     REPLAY_STUDIO_WOTMOD,
@@ -352,7 +353,8 @@ def _native_shadow_facts(
     }
 
 
-_VFS_FEATURE_KEYS = ("dynamic_shadows", "soft_scenery_shadows", "water_effects", "terrain_visuals")
+_VFS_FEATURE_KEYS = ("dynamic_shadows", "soft_scenery_shadows", "ambient_occlusion",
+                     "screen_space_reflections", "water_effects", "terrain_visuals")
 _CASTER_ATLAS_VALUES = (0.2, 0.0001)
 _REMOVAL_PENDING = "Goes away at the next apply"
 
@@ -514,12 +516,7 @@ def get_unified_status(
         "synced": core_insp["synced"],
         "rebuild": core_rebuild,
         "size": core_insp["size"],
-        "features": {
-            "dynamic_shadows": bool(shadows_cfg.get("dynamic_shadows", True)),
-            "soft_scenery_shadows": bool(shadows_cfg.get("soft_scenery_shadows", True)),
-            "water_effects": bool(shadows_cfg.get("water_effects", True)),
-            "terrain_visuals": bool(shadows_cfg.get("terrain_visuals", True)),
-        },
+        "features": {key: bool(shadows_cfg[key]) for key in _VFS_FEATURE_KEYS},
     }
 
     tanks_list: List[Dict[str, Any]] = []
@@ -697,10 +694,10 @@ def _check_unified_core(
             if missing:
                 return False, f"Missing entries in {CORE_WOTMOD}: {missing}"
 
-            if shadows.get("dynamic_shadows", True):
-                shader_entries = [n for n in names if n.startswith("res/shaders/shadow/")]
-                if not shader_entries:
-                    return False, "dynamic_shadows enabled but no res/shaders/shadow/* entries in core"
+            for key, paths in SHADER_MEMBERS.items():
+                for path in paths:
+                    if (f"res/{path}" in names) != shadows[key]:
+                        return False, f"{key} setting does not match {path} in core"
 
             # engine_config.xml
             e_node = decode_packed_xml(zf.read("res/engine_config.xml"))

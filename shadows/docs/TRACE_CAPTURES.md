@@ -181,7 +181,7 @@ The game's half-size level of the precise depth (its second mip) doesn't work as
 
 ## Finding 9. Reflections and ambient shading on EU 2.4.2.1
 
-Offline at 2560×1440. Each row gives the median of 12 RenderDoc GPU event timings per shader, alternating the order across six rounds. The baseline is the captured shader. Compare the pictures with Frame Inspector's `try` command. The timings come separately from `EventGPUDuration`.
+Offline at 2560Ã—1440. Each row gives the median of 12 RenderDoc GPU event timings per shader, alternating the order across six rounds. The baseline is the captured shader. Compare the pictures with Frame Inspector's `try` command. The timings come separately from `EventGPUDuration`.
 
 | Frame | Event | Pass | Before (ms) | After (ms) |
 |---|---:|---|---:|---:|
@@ -195,6 +195,6 @@ Offline at 2560×1440. Each row gives the median of 12 RenderDoc GPU event timing
 
 **Reflections.** `ssr.10#8` reads signed water depth (half-size R32F in 24375). Replacing it with scene depth would lose water information. The new 16-step march reuses its last depth sample and fades both projections with the 16th power. The alpha images show stronger edge weighting on 4975 and 2521. The temporal resolve (#2) has no depth input and the .11 effect contains only two stages. The half-screen water effect has no low-precision depth binding. Check edge stability in motion in game.
 
-**AO.** Stage 3 computes elevation using the squared distance already needed for falloff. In zoom, the two inner taps per direction use full precision. The outer two and all wide-view taps use R16F with a small outward bias. Against the same 16 taps using R32F, mean absolute error in the wide-view AO target (0–255) fell from 1.799 to 1.212 on 24375 and 0.909 to 0.628 on 4975. The zoomed comparison was against the previous all-precise patch. Replay mismatches cover 10.9% of 12313 and 17.4% of 8795, so exclude the marked areas from visual judgments. Check moving silhouettes and high zoom in game.
+**AO.** Stage 3 computes elevation using the squared distance already needed for falloff. In zoom, the two inner taps per direction use full precision. The outer two and all wide-view taps use R16F with a small outward bias. Against the same 16 taps using R32F, mean absolute error in the wide-view AO target (0â€“255) fell from 1.799 to 1.212 on 24375 and 0.909 to 0.628 on 4975. The zoomed comparison was against the previous all-precise patch. Replay mismatches cover 10.9% of 12313 and 17.4% of 8795, so exclude the marked areas from visual judgments. Check moving silhouettes and high zoom in game.
 
 **Tank contact.** On 31437, rejecting front faces for the skinned caster VS `e5b96c3e05b117b4` left the screen unchanged. Doing so for tracks (`5eeb460ed85b83b4`) removed visible shading. These were pixel-shader discard experiments on the two no-cull draws. The shared pixel shader called `rigid_skinned.10#13` on 24375 does not identify a tank vertex shader.

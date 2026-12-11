@@ -85,7 +85,8 @@ class VfsFeatureTests(NativeFixture):
     def test_key_set_and_order(self):
         feats, _ = self.features(cfg())
         self.assertEqual(list(feats), [
-            "dynamic_shadows", "soft_scenery_shadows", "water_effects", "terrain_visuals",
+            "dynamic_shadows", "soft_scenery_shadows", "ambient_occlusion", "screen_space_reflections",
+            "water_effects", "terrain_visuals",
             "exe_shadow_patch", "extend_shadow_detail", "universal_atlas"])
 
 

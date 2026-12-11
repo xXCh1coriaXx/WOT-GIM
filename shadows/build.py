@@ -254,9 +254,12 @@ def _build_members(client: Path, specs: Collection[EffectSpec]) -> dict[str, byt
     return members
 
 
-def make_mod(client: Path, *, probe: bool = False, reuse_verified: bool = False) -> bytes:
+def make_mod(client: Path, *, probe: bool = False, reuse_verified: bool = False,
+             members: Collection[str] | None = None) -> bytes:
     check_client(client)
-    specs = EFFECT_SPECS
+    specs = tuple(spec for spec in EFFECT_SPECS if members is None or spec.path in members)
+    if members is not None and set(members) != {spec.path for spec in specs}:
+        raise ValueError("Unknown shader effect requested")
     expected_members = [f"res/{spec.path}" for spec in specs]
     if probe:
         expected_members.append(MOD_RESOURCE)

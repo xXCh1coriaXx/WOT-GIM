@@ -4,7 +4,8 @@
 // the Garage page and the compact bar on every other page both render the same answer (see shell.js).
 
 const GRAPHICS_OPTION_KEYS = [
-  "dynamic_shadows", "soft_scenery_shadows", "water_effects", "terrain_visuals",
+  "dynamic_shadows", "soft_scenery_shadows", "ambient_occlusion", "screen_space_reflections",
+  "water_effects", "terrain_visuals",
   "exe_shadow_patch", "extend_shadow_detail", "universal_atlas", "sharp_scenery_shadows",
 ];
 

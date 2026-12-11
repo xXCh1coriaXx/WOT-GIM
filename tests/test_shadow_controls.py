@@ -35,6 +35,13 @@ TRACKSLIP = patch_water_effects.TRACKSLIP_WOTMOD_MEMBER
 
 
 class NormalizeShadowsTests(unittest.TestCase):
+    def test_existing_profiles_keep_their_shader_choices(self):
+        for enabled in (False, True):
+            old = {"dynamic_shadows": enabled}
+            for key in ("ambient_occlusion", "screen_space_reflections"):
+                self.assertEqual(core.normalize_shadows(old)[key], enabled)
+                self.assertEqual(core.normalize_shadows({**old, key: not enabled})[key], not enabled)
+
     def test_removed_settings_are_dropped(self):
         old = {"profile": "universal", "cpu_io_tuning": True, "frame_pacing": True, "p_cores_only": True,
                "volumetric_godrays": True, "asm_static_shadows": True, "atlas_scale": 4, "exe_shadow_patch": True}
@@ -105,7 +112,7 @@ class CoreBuildToggleTests(unittest.TestCase):
             wot_common.encode_packed_xml(wot_common.BWNode("streaming_config.xml", wot_common.TYPE_SECTION)))
 
         fake_build = types.ModuleType("build")
-        fake_build.make_mod = lambda *a, **k: self._zip_bytes({"res/shaders/shadow/dynamic.fxo": b"fxo"})
+        fake_build.make_mod = lambda *a, members, **k: self._zip_bytes({f"res/{path}": b"fxo" for path in members})
         for patcher in (
             mock.patch.dict(sys.modules, {"build": fake_build}),
             mock.patch.object(core, "_patch_terrain2_bytes", side_effect=lambda raw: (raw, None)),
@@ -170,6 +177,17 @@ class CoreBuildToggleTests(unittest.TestCase):
         names, _, _ = self._build(terrain_visuals=True)
         self.assertIn(TERRAIN, names)
         self.assertNotIn(TRACKSLIP, names)
+
+    def test_shader_switches_are_independent(self):
+        signatures = set()
+        for bits in range(8):
+            options = {key: bool(bits & (1 << i)) for i, key in enumerate(core.SHADER_MEMBERS)}
+            names, _, _ = self._build(**options)
+            for key, paths in core.SHADER_MEMBERS.items():
+                for path in paths:
+                    self.assertEqual(f"res/{path}" in names, options[key])
+            signatures.add(core._core_config_signature(str(self.game), {"shadows": options}))
+        self.assertEqual(len(signatures), 8)
 
     def test_soft_scenery_shadows_are_on_by_default_and_change_the_signature(self):
         self.assertTrue(core.normalize_shadows({})["soft_scenery_shadows"])
