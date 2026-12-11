@@ -209,26 +209,6 @@ def part_matrix(found, part='Hull'):
     return Math.Matrix(place)
 
 
-def cupola_matrix(found, part):
-    """Use the hull suspension and turret joint that move the rendered model."""
-    model = getattr(found.appearance, 'compoundModel', None)
-    if model is not None and hasattr(model, 'node'):
-        try:
-            hull = model.node('V')
-            if hull is not None:
-                if part == 'Hull':
-                    return Math.Matrix(hull)
-                joint = model.node('HP_turretJoint')
-                if joint is not None:
-                    pose = Math.Matrix(AimingSystems.getTurretMatrixProvider(
-                        found.typeDescriptor, hull, found.appearance.turretMatrix))
-                    pose.translation = Math.Matrix(joint).translation
-                    return pose
-        except (AttributeError, TypeError, ValueError, RuntimeError):
-            pass
-    return part_matrix(found, part)
-
-
 def _distance_to_part(camera_position, found, part):
     bounds = _part_bounds(found, part)
     inverse = part_matrix(found, part)
@@ -641,7 +621,7 @@ class Tank(object):
         if found is None or camera is None:
             return
         part, _ = detect_cupola(found)
-        now = cupola_matrix(found, part)
+        now = part_matrix(found, part)
         camera._ypr = Math.Vector3(float(now.yaw), 0.0, 0.0)
         self.head = (0.0, 0.0, 0.0)
         self.cupola_pitch = self.cupola_roll = 0.0
@@ -652,7 +632,7 @@ class Tank(object):
     def _cupola(self, camera, before, found):
         part, offset = detect_cupola(found)
         self.cupola_part = part
-        now = cupola_matrix(found, part)
+        now = part_matrix(found, part)
         last, self.last = self.last, now
         turn = camera._ypr
         if last is not None:

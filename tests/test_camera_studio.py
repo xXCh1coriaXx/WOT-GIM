@@ -1487,26 +1487,25 @@ class StudioTests(unittest.TestCase):
         self.assertAlmostEqual(camera._ypr.z, 0.0, places=5)
         self.assertEqual(self.problems(), "")
 
-    def test_cupola_follows_rendered_hull_motion_with_a_stationary_entity(self):
+    def test_cupola_ignores_rendered_node_jitter(self):
         found = self.tanks[7]
         rendered = self.Matrix(None, (0.0, 0.0, 50.0))
-        found.appearance.compoundModel = SimpleNamespace(node=lambda name: rendered if name == 'V' else None)
+        found.appearance.compoundModel = SimpleNamespace(node=lambda name: rendered)
         self.open("Tank")
         camera = self.camera_at(0.0, 0.0, 50.0)
         self.click("Cupola")
         self.click("Keep the horizon level")
         self.frames(0.1)
-        height = camera._position.y
-        rendered.place = (0.0, 0.3, 50.0)
+        x, y, z = float(camera._position.x), float(camera._position.y), float(camera._position.z)
+        pitch, roll = float(camera._ypr.y), float(camera._ypr.z)
+        rendered.place = (0.0, 0.3, 50.2)
         rendered.pitch, rendered.roll = 0.22, -0.15
         self.frames(0.02)
-        self.assertAlmostEqual(camera._position.y, height + 0.3)
-        self.assertAlmostEqual(camera._ypr.y, 0.22)
-        self.assertAlmostEqual(camera._ypr.z, -0.15)
-        self.click("Keep the horizon level")
-        self.frames(0.02)
-        self.assertAlmostEqual(camera._ypr.y, 0.0)
-        self.assertAlmostEqual(camera._ypr.z, 0.0)
+        self.assertAlmostEqual(camera._position.x, x)
+        self.assertAlmostEqual(camera._position.y, y)
+        self.assertAlmostEqual(camera._position.z, z)
+        self.assertAlmostEqual(camera._ypr.y, pitch)
+        self.assertAlmostEqual(camera._ypr.z, roll)
 
     def test_cupola_rolls_with_the_tank_only_when_asked(self):
         self.open("Tank")
