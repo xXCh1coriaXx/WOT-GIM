@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.1
+
+- Fixed **Water trails for every tank** by refreshing the EU client's vehicle data cache when the installed water rules change. **Tools → Rebuild everything** also refreshes the cache after Safe Mode.
+
 ## 1.0.0 (11 December 2026)
 
 **New**

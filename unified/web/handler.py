@@ -1258,21 +1258,18 @@ def make_handler(config_path: str, job_mgr: JobManager):
                         return
 
                 ops = _make_build_runtime(cfg, deployment, job_mgr, explicit_mark=explicit_mark)
-                _load_runtime_cfg = ops["load_runtime_cfg"]
                 _balanced_cpu_workers = ops["balanced_cpu_workers"]
                 _build_single_tank = ops["build_single_tank"]
                 _build_core = ops["build_core"]
                 _build_camos = ops["build_camos"]
 
+                def _rebuild_core(progress_cb, cancel_event):
+                    _build_core(progress_cb, cancel_event)
+                    return {"data_cache_refreshed": deployment.refresh_vehicle_data(force=target == "all")}
+
                 def _run(progress_cb, cancel_event):
                     if target in ("all", "core"):
-                        _build_core(progress_cb, cancel_event)
-                    if target == "all":
-                        rt = _load_runtime_cfg()
-                        for t_key in resolve_albedo_tank_specs(rt["cfg"], rt["game_dir"]):
-                            _build_single_tank(t_key, progress_cb, cancel_event)
-                        if rt["cfg"].get("include_camos", True) and selected_camo_paths(rt["cfg"]):
-                            _build_camos(progress_cb, cancel_event)
+                        return _rebuild_core(progress_cb, cancel_event)
                     elif target == "camos":
                         _build_camos(progress_cb, cancel_event)
                     elif target == "replay_studio":
@@ -1295,7 +1292,7 @@ def make_handler(config_path: str, job_mgr: JobManager):
                 elif target == "all":
                     active_tanks = resolve_albedo_tank_specs(cfg, cfg["game_dir"])
                     balanced_workers = _balanced_cpu_workers(len(active_tanks) + (1 if camo_specs else 0))
-                    subjobs: List[Any] = [("Graphics pack", "core", _build_core)]
+                    subjobs: List[Any] = [("Graphics pack", "core", _rebuild_core)]
                     for t_key, spec in active_tanks.items():
                         t_label = spec.get("display_name") or t_key
                         subjobs.append((

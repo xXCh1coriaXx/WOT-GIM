@@ -632,6 +632,8 @@ class TestUnifiedWebGUI(unittest.TestCase):
             t = threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True)
             t.start()
             recorded = {}
+            game_cache = Path(tmp) / "data.wgpdc"
+            game_cache.write_bytes(b"cache made with mods disabled")
             try:
                 base = f"http://127.0.0.1:{port}"
                 def _fake_build_tank(**kwargs):
@@ -640,7 +642,8 @@ class TestUnifiedWebGUI(unittest.TestCase):
 
                 with mock.patch.object(unified_web_gui, "build_unified_core_wotmod", return_value={"path": os.path.join(tmp, "core.wotmod")}), \
                      mock.patch.object(unified_web_gui, "build_texture_wotmod", side_effect=_fake_build_tank), \
-                     mock.patch.object(unified_web_gui, "_sync_wotmod", return_value=None):
+                     mock.patch.object(unified_web_gui, "_sync_wotmod", return_value=None), \
+                     mock.patch.object(unified_web_gui.ClientDeploymentTarget, "require_current"):
                     req = urllib.request.Request(
                         f"{base}/api/actions/build",
                         data=json.dumps({"target": "all"}).encode("utf-8"),
@@ -656,6 +659,7 @@ class TestUnifiedWebGUI(unittest.TestCase):
                         threading.Event().wait(0.05)
 
                 self.assertEqual(recorded, {"cruiser_iv": False, "felice": True})
+                self.assertFalse(game_cache.exists())
 
                 current = json.load(urllib.request.urlopen(f"{base}/api/config"))
                 new_config = {**current["config"], "mark_badges": True, "tanks": []}

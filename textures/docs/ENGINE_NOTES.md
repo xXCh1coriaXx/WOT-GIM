@@ -11,6 +11,12 @@ What we learned by taking `WorldOfTanks.exe` (EU 2.4.2.x) apart. Short version f
 - **The biggest side of a tank texture is 8192.**
 - **Small textures at a distance are normal.** Get within about 1 m, or use sniper zoom, to see the biggest one.
 
+## Vehicle data cache
+
+The EU client saves parsed vehicle definitions in `data.wgpdc` in the game folder. A valid cache can keep the client from rereading modded vehicle definitions. Any change to `scripts/item_defs` needs a cache refresh with the game closed. On the next start the client logs `Data has been created for <vehicles_cache>` and regenerates the file. Later starts use the new cache.
+
+Other XML files, shaders, textures and Camera Studio are outside this cache. **Tools → Rebuild everything** forces a refresh if Safe Mode built the cache with mods disabled.
+
 ## 1. Texture precache
 
 From the code, precache looks like it limits tank textures to 2048, which would waste a 4K or 8K texture.

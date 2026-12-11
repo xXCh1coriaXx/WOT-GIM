@@ -1,0 +1,213 @@
+import json
+import os
+import shutil
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "unified"))
+import unified_core as core
+import game_data_cache as cache
+import shadow_patcher_gui as spg
+import verify_unified as verify
+from unified.web import shadows_api
+
+
+class VehicleDataCacheTests(unittest.TestCase):
+    def setUp(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.game = root / "game"
+        self.mods = self.game / "mods" / "2.4.2.1"
+        self.mods.mkdir(parents=True)
+        packages = self.game / "res" / "packages"
+        packages.mkdir(parents=True)
+        (packages / "fixture.pkg").touch()
+        (self.game / "paths.xml").write_text(
+            '<root><Path mask="*.wotmod">mods/2.4.2.1</Path></root>', encoding="utf-8"
+        )
+        self.out = root / "out"
+        self.out.mkdir()
+        self.data = self.game / "data.wgpdc"
+        self.record = self.game / ".shadow-port" / "data_cache.json"
+        self.version = self.mods.name
+        self.cfg = {"game_dir": str(self.game), "tanks": [], "include_camos": False, "replay_cam_enabled": False,
+                    "shadows": {"water_effects": True}}
+        self.enterContext(mock.patch.object(spg, "is_wot_running", return_value=False))
+        self.enterContext(mock.patch.object(core, "core_archive_matches", return_value=True))
+        self.enterContext(mock.patch.object(verify, "core_archive_matches", return_value=True))
+        self.make_core(self.mods)
+        shutil.copyfile(self.mods / core.CORE_WOTMOD, self.out / core.CORE_WOTMOD)
+        self.data.write_bytes(b"old game cache")
+        os.utime(self.data, (1, 1))
+
+    def make_core(self, directory, *, water=True, shader=b"shader"):
+        entries = {"res/shader.fxo": shader}
+        if water:
+            entries[cache.TRACKSLIP_WOTMOD_MEMBER] = b"updated trail rules"
+        core.write_wotmod_stored(str(directory / core.CORE_WOTMOD), entries)
+
+    def plan(self):
+        return core.plan_sync(str(self.game), str(self.out), self.cfg)
+
+    def apply(self):
+        return core.apply_unified(str(self.game), self.cfg, str(self.out))
+
+    def remake_cache(self):
+        self.data.write_bytes(b"new game cache")
+        since = json.loads(self.record.read_bytes())["since_ns"]
+        os.utime(self.data, ns=(since, since + 1_000_000))
+
+    def test_existing_install_refreshes_once(self):
+        plan = self.plan()
+        self.assertTrue(plan["data_cache_refresh"])
+        self.assertEqual(plan["total_actions"], 1)
+        self.assertTrue(self.apply()["data_cache_refreshed"])
+        self.assertFalse(self.data.exists())
+        record = json.loads(self.record.read_bytes())
+        self.assertEqual(record["mods_version"], self.version)
+        self.assertEqual(record["override"], cache.installed_override(self.mods))
+        self.remake_cache()
+        self.assertFalse(self.plan()["data_cache_refresh"])
+        self.assertFalse(self.apply()["data_cache_refreshed"])
+        self.assertTrue(self.data.exists())
+        self.assertEqual(json.loads(self.record.read_bytes()), record)
+
+    def test_new_patch_invalidates_untracked_stock_cache(self):
+        self.make_core(self.mods, water=False)
+        self.assertTrue(self.plan()["data_cache_refresh"])
+        self.assertTrue(self.apply()["data_cache_refreshed"])
+        self.assertFalse(self.data.exists())
+
+    def test_disabling_patch_invalidates_even_without_a_record(self):
+        self.cfg["shadows"]["water_effects"] = False
+        self.make_core(self.out, water=False)
+        self.assertTrue(self.plan()["data_cache_refresh"])
+        self.assertTrue(self.apply()["data_cache_refreshed"])
+        self.assertEqual(json.loads(self.record.read_bytes())["override"], "stock")
+        self.remake_cache()
+        self.assertFalse(self.apply()["data_cache_refreshed"])
+        self.assertTrue(self.data.exists())
+
+    def test_client_version_change_is_stale(self):
+        self.apply()
+        self.remake_cache()
+        new_mods = self.mods.with_name("2.4.2.2")
+        shutil.copytree(self.mods, new_mods)
+        (self.game / "paths.xml").write_text(
+            '<root><Path mask="*.wotmod">mods/2.4.2.2</Path></root>', encoding="utf-8"
+        )
+        self.assertTrue(self.plan()["data_cache_refresh"])
+        self.assertTrue(self.apply()["data_cache_refreshed"])
+
+    def test_locked_cache_has_actionable_error_and_is_retried(self):
+        unlink = Path.unlink
+
+        def lock_cache(path, *args, **kwargs):
+            if path == self.data:
+                raise PermissionError("locked")
+            return unlink(path, *args, **kwargs)
+
+        with mock.patch.object(Path, "unlink", lock_cache):
+            with self.assertRaisesRegex(RuntimeError, "Close World of Tanks and the launcher"):
+                self.apply()
+        self.assertTrue(self.record.is_file())
+        self.assertTrue(self.plan()["data_cache_refresh"])
+        self.assertTrue(self.apply()["data_cache_refreshed"])
+
+    def test_damaged_record_and_wrong_cache_types(self):
+        self.record.parent.mkdir()
+        self.record.write_bytes(b"invalid JSON")
+        self.assertTrue(self.plan()["data_cache_refresh"])
+        self.data.unlink()
+        self.assertFalse(self.plan()["data_cache_refresh"])
+        self.data.mkdir()
+        self.assertFalse(self.plan()["data_cache_refresh"])
+        self.assertFalse(self.apply()["data_cache_refreshed"])
+        self.assertTrue(self.data.is_dir())
+
+    def test_cache_link_is_left_alone(self):
+        self.data.unlink()
+        target = self.out / "untouched"
+        target.write_bytes(b"target")
+        try:
+            self.data.symlink_to(target)
+        except OSError:
+            self.skipTest("Creating symlinks requires local permissions")
+        self.assertFalse(self.plan()["data_cache_refresh"])
+        self.assertFalse(cache.refresh(self.game, self.version, "stock", force=True))
+        self.assertTrue(self.data.is_symlink())
+        self.assertEqual(target.read_bytes(), b"target")
+
+    def test_unrelated_core_update_keeps_cache_but_force_refresh_deletes_it(self):
+        self.apply()
+        self.remake_cache()
+        self.make_core(self.out, shader=b"another shader")
+        self.assertTrue(self.plan()["core_sync"])
+        self.assertFalse(self.plan()["data_cache_refresh"])
+        self.assertFalse(self.apply()["data_cache_refreshed"])
+        self.assertTrue(self.data.exists())
+        self.assertTrue(core.ClientDeploymentTarget.capture(str(self.game)).refresh_vehicle_data(force=True))
+        self.assertFalse(self.data.exists())
+
+    def test_restore_stock_clears_patch_cache_and_keeps_other_mods(self):
+        foreign = self.mods / "another.wotmod"
+        foreign.write_bytes(b"foreign mod")
+        result = core.restore_stock(str(self.game), self.cfg, str(self.out))
+        self.assertEqual(result["removed_mods"], [core.CORE_WOTMOD])
+        self.assertFalse(result["errors"])
+        self.assertFalse(self.data.exists())
+        self.assertFalse(self.record.exists())
+        self.assertEqual(foreign.read_bytes(), b"foreign mod")
+
+    def test_restore_without_patch_keeps_stock_cache(self):
+        self.make_core(self.mods, water=False)
+        shutil.copyfile(self.mods / core.CORE_WOTMOD, self.out / core.CORE_WOTMOD)
+        result = core.restore_stock(str(self.game), self.cfg, str(self.out))
+        self.assertFalse(result["errors"])
+        self.assertTrue(self.data.is_file())
+
+    def test_restore_with_preserved_core_leaves_cache_alone(self):
+        self.make_core(self.mods, shader=b"third-party edit")
+        result = core.restore_stock(str(self.game), self.cfg, str(self.out))
+        self.assertIn("Preserved", result["errors"][0])
+        self.assertTrue(self.data.is_file())
+        self.assertFalse(self.record.exists())
+
+    def test_running_game_preserves_cache(self):
+        with mock.patch.object(spg, "is_wot_running", return_value=True):
+            with self.assertRaisesRegex(RuntimeError, "Close World of Tanks"):
+                self.apply()
+            self.assertFalse(core.restore_stock(str(self.game), self.cfg, str(self.out))["ok"])
+        self.assertTrue(self.data.is_file())
+        self.assertFalse(self.record.exists())
+
+    def test_refresh_only_web_apply_and_feature_status(self):
+        def get_status():
+            return verify.get_unified_status(str(self.game), str(self.out), self.cfg,
+                                             prefs_path=str(self.game / "preferences.xml"), include_diagnostics=False)
+
+        before = get_status()
+        self.assertEqual(before["sync_plan"]["total_actions"], 1)
+        self.assertEqual(before["shadow_features"]["water_effects"],
+                         {"state": "pending", "detail": "Apply to game to use this"})
+        manager = mock.Mock()
+        with mock.patch.object(shadows_api, "ensure_unified_config", return_value=self.cfg), \
+             mock.patch.object(shadows_api, "_runtime_paths", return_value={"out_dir": str(self.out)}):
+            self.assertEqual(shadows_api._dispatch_apply_sync("config.json", manager)[0], 202)
+        [(_label, target, refresh, _options)] = manager.start.call_args.kwargs["subjobs"]
+        self.assertEqual(target, "data_cache")
+        self.assertEqual(refresh(None, None), {"data_cache_refreshed": True})
+        self.assertFalse(self.data.exists())
+        self.assertEqual(get_status()["shadow_features"]["water_effects"]["state"], "applied")
+
+    def test_installation_check_reports_stale_cache(self):
+        def cache_check():
+            with mock.patch.object(verify, "_read_preferences_tq", return_value=(False, None, "fixture")):
+                report = verify.run_unified_verification(str(self.out), str(self.game), self.cfg)
+            return next(check for check in report["checks"] if check["name"] == "Vehicle data cache")
+
+        self.assertFalse(cache_check()["ok"])
+        self.apply()
+        self.assertTrue(cache_check()["ok"])

@@ -484,6 +484,7 @@ function connectSSE() {
       const failed = isRealFailure(d);
       if (d.checks) showVerifyResults(d.checks, d.ok);
       else toast(d.message || (d.ok === false ? "That didn't finish." : "Done."), d.ok !== false ? "ok" : d.cancelled ? "warn" : "err");
+      if (d.data_cache_refreshed) toast("The next game start takes a little longer.");
       if (failed) {
         $("activityStatusText").textContent = d.message || "That didn't work";
         setDrawerOpen(true);

@@ -34,6 +34,8 @@ for _p in (_TEXTURES_SCRIPTS, _SHADOWS_DIR):
         sys.path.insert(0, _p)
 
 import app_paths  # noqa: E402
+import game_data_cache  # noqa: E402
+from game_data_cache import CORE_WOTMOD  # noqa: E402
 from wot_common import (  # noqa: E402
     CAMOS_WOTMOD,
     TYPE_BOOL,
@@ -117,7 +119,6 @@ except ImportError:
 
 GARAGE_MOD_ENTRY = "res/scripts/client/gui/mods/mod_wotgim_garage.pyc"
 
-CORE_WOTMOD = "zzz_wotgim_core.wotmod"
 SUPERSEDED_WOTMODS = (
     "zzz_wot_unified_v1_core.wotmod",
     "zz_eu_dynamic_tank_shadows.wotmod",
@@ -860,6 +861,7 @@ def plan_sync(
             "summary": [],
             "core_build": False,
             "core_sync": False,
+            "data_cache_refresh": False,
             "tanks_build": [],
             "tanks_sync": [],
             "tanks_remove": [],
@@ -895,6 +897,18 @@ def plan_sync(
                     if archive_facts is None else archive_facts.core_matches)
     core_build = not core_matches
     core_sync = (not core_build) and _needs_copy(CORE_WOTMOD)
+    version = client_info["version"]
+    installed_water = game_data_cache.installed_override(mods_dir)
+    next_water = installed_water
+    if core_sync:
+        next_water = game_data_cache.installed_override(out_dir)
+    elif core_build:
+        if not normalize_shadows(config.get("shadows"))["water_effects"]:
+            next_water = game_data_cache.STOCK
+        elif installed_water == game_data_cache.STOCK:
+            # The exact CRC is only available after the build.
+            next_water = "pending"
+    data_cache_refresh = game_data_cache.is_stale(game_dir, version, next_water, previous_override=installed_water)
 
     active_specs = resolve_albedo_tank_specs(config, game_dir) if archive_facts is None else archive_facts.active_specs
     tank_badge_map = {t.get("key"): bool(t.get("mark_badges", False)) for t in config.get("tanks", []) if t.get("key")}
@@ -992,6 +1006,8 @@ def plan_sync(
         summary.append(f"Build & sync {CORE_WOTMOD}")
     elif core_sync:
         summary.append(f"Sync {CORE_WOTMOD}")
+    if data_cache_refresh:
+        summary.append("Refresh the game's vehicle data cache")
     for t_key in tanks_build:
         label = active_specs[t_key].get("display_name") or t_key
         summary.append(f"Build & sync {label}")
@@ -1017,6 +1033,7 @@ def plan_sync(
         "summary": summary,
         "core_build": core_build,
         "core_sync": core_sync,
+        "data_cache_refresh": data_cache_refresh,
         "tanks_build": tanks_build,
         "tanks_sync": tanks_sync,
         "tanks_remove": tanks_remove,
@@ -1051,12 +1068,13 @@ class ClientDeploymentTarget:
     game_dir: str
     mods_dir: str
     stamp: tuple
+    version: str
 
     @classmethod
     def capture(cls, game_dir: str):
         resolved = os.path.realpath(game_dir) if game_dir else ""
         info = detect_client_paths(resolved)
-        return cls(resolved, info.get("mods_dir", ""), _client_version_stamp(resolved))
+        return cls(resolved, info.get("mods_dir", ""), _client_version_stamp(resolved), info["version"])
 
     def require_current(self, *, game_closed: bool = False) -> None:
         if self.stamp != _client_version_stamp(self.game_dir):
@@ -1065,6 +1083,18 @@ class ClientDeploymentTarget:
             import shadow_patcher_gui as spg
 
             spg.ensure_game_closed()
+
+    def remember_vehicle_data(self) -> None:
+        self.require_current(game_closed=True)
+        game_data_cache.remember_installed_override(
+            self.game_dir, self.version, game_data_cache.installed_override(self.mods_dir),
+        )
+
+    def refresh_vehicle_data(self, *, force: bool = False) -> bool:
+        self.require_current(game_closed=True)
+        return game_data_cache.refresh(
+            self.game_dir, self.version, game_data_cache.installed_override(self.mods_dir), force=force,
+        )
 
 
 def apply_native_profile(game_dir: str, config: Dict[str, Any], out_dir: str = DEFAULT_OUT_DIR) -> List[str]:
@@ -1146,6 +1176,8 @@ def apply_unified(
     built: List[str] = []
     synced: List[str] = []
     core_path = os.path.join(out_dir, CORE_WOTMOD)
+    if plan["core_build"] or plan["core_sync"]:
+        deployment.remember_vehicle_data()
     if plan["core_build"]:
         core_res = build_unified_core_wotmod(game_dir, config, out_dir=out_dir, progress_cb=progress_cb,
                                                cancel_event=cancel_event)
@@ -1165,6 +1197,7 @@ def apply_unified(
         raise BuildCancelled()
     deployment.require_current(game_closed=True)
     removed = cleanup_sync_packages(mods_dir, out_dir, plan)
+    data_cache_refreshed = deployment.refresh_vehicle_data()
 
     # Build missing enabled tank/camo wotmods (NEVER --rebuild-cache) and sync
     am_model = config.get("am_model", DEFAULT_AM_MODEL)
@@ -1276,6 +1309,7 @@ def apply_unified(
         "built": built,
         "synced": synced,
         "removed": removed,
+        "data_cache_refreshed": data_cache_refreshed,
         "native_logs": native_logs,
     }
 
@@ -1479,6 +1513,7 @@ def restore_stock(game_dir: str, config: Dict[str, Any], out_dir: str = DEFAULT_
         return {"ok": False, "removed_mods": [], "native_logs": [], "errors": [str(err)]}
 
     mods_dir = client_info["mods_dir"]
+    installed_water = game_data_cache.installed_override(mods_dir)
     managed = {CORE_WOTMOD, CAMOS_WOTMOD, *SUPERSEDED_WOTMODS, *_orphan_tank_archives(mods_dir, set())}
     if is_attachment_archive(Path(mods_dir) / ATTACHMENT_WOTMOD):
         managed.add(ATTACHMENT_WOTMOD)
@@ -1513,10 +1548,19 @@ def restore_stock(game_dir: str, config: Dict[str, Any], out_dir: str = DEFAULT_
             if installed.resolve() == local.resolve() or not local.is_file() or sha256_file(str(installed)) != sha256_file(str(local)):
                 errors.append(f"Preserved unowned or modified package: {installed}")
                 continue
+            if name == CORE_WOTMOD:
+                spg.ensure_game_closed()
+                game_data_cache.remember_installed_override(game_dir, client_info["version"], installed_water)
             installed.unlink()
             removed_mods.append(name)
-        except OSError as err:
+        except (OSError, RuntimeError) as err:
             errors.append(f"Could not remove {installed}: {err}")
+    if not os.path.lexists(os.path.join(mods_dir, CORE_WOTMOD)):
+        try:
+            spg.ensure_game_closed()
+            game_data_cache.restore_stock(game_dir, client_info["version"])
+        except (OSError, RuntimeError) as err:
+            errors.append(str(err))
     client_path = Path(game_dir)
     try:
         exe_path = client_path / "win64" / "WorldOfTanks.exe"
