@@ -46,11 +46,28 @@ def ease(value, target, seconds, dt):
     return target * math.exp(math.log(value / target) * math.exp(-dt / seconds))
 
 
-def blur_ranges(focus, strength):
-    """near start, near distance, far start, far distance in metres. Strength runs from 0 to 1."""
-    sharp = 1.6 - 1.3 * strength  # how much of the focus distance stays sharp around it
-    fade = 4.0 - 3.6 * strength
-    return (focus / (1.0 + sharp), focus * 0.5, focus * (1.0 + sharp), focus * fade)
+def blur_ranges(focus, strength, mode='Both', half_depth=0.0):
+    """near start, near distance, far start, far distance in metres. Strength runs from 0 to 1.
+
+    Matches bokeh_dof.11.dx11.fxo:
+      nearCoC = 1 - saturate((z - nearStart) / nearDist)  -> sharp for z >= nearStart + nearDist
+      farCoC  = saturate((z - farStart) / farDist)       -> sharp for z <= farStart
+    """
+    focus = max(0.3, float(focus))
+    strength = min(1.0, max(0.0, float(strength)))
+    if half_depth > 0.0:
+        margin = max(half_depth + 0.35, focus * (0.28 - 0.23 * strength))
+    else:
+        margin = focus * (0.45 - 0.38 * strength)
+    sharp_near = max(0.3, focus - margin)
+    sharp_far = focus + margin
+    near_fade = max(0.35, sharp_near * (1.15 - 0.98 * strength))
+    far_fade = max(0.8, focus * (2.5 - 2.25 * strength))
+    if mode == 'Far':
+        return (-1.0, 0.001, sharp_far, far_fade)
+    if mode == 'Near':
+        return (sharp_near - near_fade, near_fade, 100000.0, 1000.0)
+    return (sharp_near - near_fade, near_fade, sharp_far, far_fade)
 
 
 def forward(yaw, pitch):
@@ -90,3 +107,72 @@ def on_scale(value, ends):
 
 def from_scale(place, ends):
     return ends[0] * (ends[1] / ends[0]) ** place
+
+
+class Impulse(object):
+    """6-DOF damped spring oscillator with speed-of-sound delay queue (framerate-independent)."""
+
+    MAX_POS = 0.45
+    MAX_ANG = 0.08  # ~4.6 deg
+
+    def __init__(self):
+        self.clear()
+
+    def clear(self):
+        self.pos = [0.0, 0.0, 0.0]
+        self.ypr = [0.0, 0.0, 0.0]
+        self.pvel = [0.0, 0.0, 0.0]
+        self.avel = [0.0, 0.0, 0.0]
+        self.omega = 20.0
+        self.zeta = 0.38
+        self.queue = []
+
+    @property
+    def idle(self):
+        if self.queue:
+            return False
+        for arr in (self.pos, self.ypr, self.pvel, self.avel):
+            for v in arr:
+                if abs(v) > 1e-5:
+                    return False
+        return True
+
+    def kick(self, pos_vel, ypr_vel, delay=0.0, omega=20.0, zeta=0.38):
+        if delay > 1e-3:
+            self.queue.append([float(delay), list(pos_vel), list(ypr_vel), float(omega), float(zeta)])
+            return
+        self._apply_kick(pos_vel, ypr_vel, omega, zeta)
+
+    def _apply_kick(self, pos_vel, ypr_vel, omega, zeta):
+        for i in range(3):
+            self.pvel[i] += float(pos_vel[i])
+            self.avel[i] += float(ypr_vel[i])
+        self.omega = max(6.0, float(omega))
+        self.zeta = max(0.15, float(zeta))
+
+    def step(self, dt):
+        """Advance spring state by `dt` seconds and return ((dx, dy, dz), (dyaw, dpitch, droll))."""
+        if dt <= 0.0:
+            return tuple(self.pos), tuple(self.ypr)
+        if self.queue:
+            remaining = []
+            for item in self.queue:
+                item[0] -= dt
+                if item[0] <= 0.0:
+                    self._apply_kick(item[1], item[2], item[3], item[4])
+                else:
+                    remaining.append(item)
+            self.queue = remaining
+        if self.idle:
+            return (0.0, 0.0, 0.0), (0.0, 0.0, 0.0)
+        steps = max(1, int(math.ceil(dt / 0.016)))
+        h = dt / float(steps)
+        k = self.omega * self.omega
+        c = 2.0 * self.zeta * self.omega
+        for _ in range(steps):
+            for x, v, cap in ((self.pos, self.pvel, self.MAX_POS), (self.ypr, self.avel, self.MAX_ANG)):
+                for i in range(3):
+                    acc = -k * x[i] - c * v[i]
+                    v[i] += acc * h
+                    x[i] = max(-cap, min(cap, x[i] + v[i] * h))
+        return tuple(self.pos), tuple(self.ypr)

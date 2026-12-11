@@ -180,12 +180,15 @@ int main(int argc, char** argv) {
     bool printFrontCullHash = false;
     bool expectFrontCull = false;
     bool expectRenderDoc = false;
+    UINT expectedSceneryScale = 1;
     for (int i = 1; i < argc; ++i) {
         if (std::strcmp(argv[i], "--expected-scale") == 0 && i + 1 < argc) {
             expectedScale = static_cast<UINT>(std::strtoul(argv[++i], nullptr, 10));
         } else if (std::strcmp(argv[i], "--expected-tree-scale") == 0 && i + 1 < argc) {
             expectedTreeScale = static_cast<UINT>(std::strtoul(argv[++i], nullptr, 10));
             hasTreeScale = true;
+        } else if (std::strcmp(argv[i], "--expected-scenery-scale") == 0 && i + 1 < argc) {
+            expectedSceneryScale = static_cast<UINT>(std::strtoul(argv[++i], nullptr, 10));
         } else if (std::strcmp(argv[i], "--expect-d32") == 0 && i + 1 < argc) {
             expectD32 = static_cast<UINT>(std::strtoul(argv[++i], nullptr, 10));
         } else if (std::strcmp(argv[i], "--print-front-cull-vs-hash") == 0) {
@@ -1108,7 +1111,7 @@ int main(int argc, char** argv) {
         SafeRelease(dynamicPerViewBuf);
     }
 
-    // 5f) The static shadow map must reach the driver exactly as the game asked for it.
+    // 5f) The scenery shadow atlas keeps its format and gets only the configured extra pixels.
     for (UINT w = 4096; w <= 8192; w += 2048) {
         ID3D11Texture2D* asmTex = makeTex2D(
             w, 4096, DXGI_FORMAT_R16_TYPELESS, D3D11_BIND_DEPTH_STENCIL | D3D11_BIND_SHADER_RESOURCE);
@@ -1116,8 +1119,74 @@ int main(int argc, char** argv) {
         D3D11_TEXTURE2D_DESC asmDesc{};
         asmTex->GetDesc(&asmDesc);
         SafeRelease(asmTex);
-        CHECK(asmDesc.Width == w && asmDesc.Height == 4096 && asmDesc.Format == DXGI_FORMAT_R16_TYPELESS,
-              "static shadow map was modified");
+        CHECK(asmDesc.Width == w * expectedSceneryScale && asmDesc.Height == 4096 * expectedSceneryScale &&
+                  asmDesc.Format == DXGI_FORMAT_R16_TYPELESS,
+              "scenery shadow atlas size or format is wrong");
+    }
+    {
+        // One 256-pixel tile, drawn with the game's bias, next to the same draw on an ordinary depth texture.
+        const UINT bind = D3D11_BIND_DEPTH_STENCIL | D3D11_BIND_SHADER_RESOURCE;
+        const UINT s = expectedSceneryScale;
+        ID3D11Texture2D* scenery = makeTex2D(6144, 4096, DXGI_FORMAT_R16_TYPELESS, bind);
+        ID3D11Texture2D* plain = makeTex2D(256, 256, DXGI_FORMAT_R16_TYPELESS, bind);
+        ID3D11Texture2D* sceneryCopy = makeTex2D(6144 * s, 4096 * s, DXGI_FORMAT_R16_TYPELESS, 0, D3D11_USAGE_STAGING, D3D11_CPU_ACCESS_READ);
+        ID3D11Texture2D* plainCopy = makeTex2D(256, 256, DXGI_FORMAT_R16_TYPELESS, 0, D3D11_USAGE_STAGING, D3D11_CPU_ACCESS_READ);
+        CHECK(scenery && plain && sceneryCopy && plainCopy, "scenery tile textures failed");
+        D3D11_DEPTH_STENCIL_VIEW_DESC d16{};
+        d16.Format = DXGI_FORMAT_D16_UNORM;
+        d16.ViewDimension = D3D11_DSV_DIMENSION_TEXTURE2D;
+        ID3D11DepthStencilView* sceneryDsv = nullptr;
+        ID3D11DepthStencilView* plainDsv = nullptr;
+        CHECK_HR(device->CreateDepthStencilView(scenery, &d16, &sceneryDsv), "scenery DSV failed");
+        CHECK_HR(device->CreateDepthStencilView(plain, &d16, &plainDsv), "plain DSV failed");
+        const D3D11_VIEWPORT tileVp{5888.0f, 256.0f, 256.0f, 256.0f, 0.0f, 1.0f};
+        const D3D11_VIEWPORT plainVp{0.0f, 0.0f, 256.0f, 256.0f, 0.0f, 1.0f};
+        const D3D11_RECT tileScissor{5888, 256, 6144, 512};
+        const D3D11_RECT plainScissor{0, 0, 256, 256};
+        immCtx->RSSetState(biasRs);
+        immCtx->OMSetDepthStencilState(dsState, 0);
+        immCtx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        immCtx->VSSetShader(vsQuad, nullptr, 0);
+        immCtx->PSSetShader(nullptr, nullptr, 0);
+        immCtx->ClearDepthStencilView(sceneryDsv, D3D11_CLEAR_DEPTH, 1.0f, 0);
+        immCtx->ClearDepthStencilView(plainDsv, D3D11_CLEAR_DEPTH, 1.0f, 0);
+        immCtx->OMSetRenderTargets(0, nullptr, sceneryDsv);
+        immCtx->RSSetViewports(1, &tileVp);
+        immCtx->RSSetScissorRects(1, &tileScissor);
+        D3D11_VIEWPORT logicalVp{};
+        UINT logicalCount = 1;
+        immCtx->RSGetViewports(&logicalCount, &logicalVp);
+        CHECK(logicalCount == 1 && logicalVp.TopLeftX == 5888.0f && logicalVp.Width == 256.0f,
+              "the game must read back its own scenery viewport");
+        immCtx->Draw(6, 0);
+        immCtx->OMSetRenderTargets(0, nullptr, plainDsv);
+        immCtx->RSSetViewports(1, &plainVp);
+        immCtx->RSSetScissorRects(1, &plainScissor);
+        immCtx->Draw(6, 0);
+        immCtx->OMSetRenderTargets(0, nullptr, nullptr);
+        immCtx->CopyResource(sceneryCopy, scenery);
+        immCtx->CopyResource(plainCopy, plain);
+        D3D11_MAPPED_SUBRESOURCE map{};
+        CHECK_HR(immCtx->Map(plainCopy, 0, D3D11_MAP_READ, 0, &map), "Map(plainCopy) failed");
+        const uint16_t want = *reinterpret_cast<const uint16_t*>(static_cast<const uint8_t*>(map.pData) + 128 * map.RowPitch + 128 * 2);
+        immCtx->Unmap(plainCopy, 0);
+        CHECK_HR(immCtx->Map(sceneryCopy, 0, D3D11_MAP_READ, 0, &map), "Map(sceneryCopy) failed");
+        const auto at = [&](UINT x, UINT y) {
+            return *reinterpret_cast<const uint16_t*>(static_cast<const uint8_t*>(map.pData) + static_cast<size_t>(y) * map.RowPitch + x * 2);
+        };
+        const bool covered = at(5888 * s, 256 * s) == want && at(6144 * s - 1, 512 * s - 1) == want;
+        const bool contained = at(5888 * s - 1, 256 * s) == 65535 && at(5888 * s, 256 * s - 1) == 65535 &&
+                               at(6144 * s - 1, 512 * s) == 65535;
+        immCtx->Unmap(sceneryCopy, 0);
+        CHECK(want < 65535 && covered, "a scenery tile did not fill its scaled area with the game's own bias");
+        CHECK(contained, "a scenery tile drew outside its scaled area");
+        SafeRelease(sceneryDsv);
+        SafeRelease(plainDsv);
+        SafeRelease(sceneryCopy);
+        SafeRelease(plainCopy);
+        SafeRelease(scenery);
+        SafeRelease(plain);
+        std::printf("[PASS] Scenery shadow atlas at %ux\n", s);
     }
 
     if (renderdocApi) {

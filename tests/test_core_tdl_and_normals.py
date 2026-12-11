@@ -53,7 +53,7 @@ class TestCoreTdlAndNormalPreviews(unittest.TestCase):
                 "game_dir": str(game),
                 "profile": "enthusiast",
                 "tanks": [],
-                "shadows": {"dynamic_shadows": False, "water_effects": False, "terrain_visuals": False},
+                "shadows": {"dynamic_shadows": False, "soft_scenery_shadows": False, "water_effects": False, "terrain_visuals": False},
             }
             core.build_unified_core_wotmod(str(game), cfg, str(out_dir))
             with zipfile.ZipFile(out_dir / core.CORE_WOTMOD) as zf:

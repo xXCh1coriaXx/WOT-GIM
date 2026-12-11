@@ -74,7 +74,7 @@ Try it on more than one frame, near and far, before you call it better.
 `try` changes nothing in the mod. The mod patches the game's compiled shaders in `shadows/`:
 
 1. Find the effect file and number with `shader` (`shadow/dynamic_shadows.10.dx11.fxo#7`). `.10` and `.11` files are separate: patch both.
-2. Add or edit the patch in the matching `*_kernel.py`. [ss_shadows_kernel.py](../shadows/ss_shadows_kernel.py) compiles HLSL, which is the easiest start. The others edit instructions.
+2. Add or edit the patch in the matching `*_kernel.py`. They edit instructions. Compiling HLSL is easier: a removed patch shows how, see `git show cded181:shadows/ss_shadows_kernel.py`.
 3. Register it in `EFFECT_SPECS` in [build.py](../shadows/build.py). The build refuses a stock shader it doesn't know, changed bindings, and code Direct3D rejects. Templates compile as `ps_5_0`, but `.10` files need `ps_4_0`.
 4. Run the tests in [AGENTS.md](../AGENTS.md), and `try <frame> <event> my.dxbc` with the built shader.
 

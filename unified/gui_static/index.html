@@ -204,11 +204,12 @@
                 <div class="sh-state" data-sh-state="dynamic_shadows"></div>
               </label>
               <label class="toggle-card">
-                <input type="checkbox" id="shContactShadows" />
+                <input type="checkbox" id="shSoftScenery" />
                 <div>
-                  <strong>Live-Vehicle Contact Shadows</strong>
-                  <span>Soft screen-space contact shadows on tanks (hull, tracks, barrel). Needs Dynamic &amp; Tree Shadows.</span>
+                  <strong>Soft Scenery Shadows</strong>
+                  <span>Shadows of buildings, bridges and distant trees stay sharp where they touch the ground and get softer the higher the object is. Needs Shadow Quality on Maximum.</span>
                 </div>
+                <div class="sh-state" data-sh-state="soft_scenery_shadows"></div>
               </label>
               <label class="toggle-card">
                 <input type="checkbox" id="shWaterEffects" />
@@ -283,6 +284,12 @@
                   <option value="4">4×</option>
                 </select>
               </div>
+            </div>
+            <div class="atlas-row">
+              <label class="toggle-row">
+                <input type="checkbox" id="shSharpScenery" />
+                <span><strong>Sharper Scenery Shadows (test)</strong> (doubles the resolution of building and landscape shadows; most visible when zoomed in on distant places; about 150 MB more video memory; needs D32 Shadow Atlas)</span>
+              </label>
             </div>
 
             <div class="shadows-actions">
@@ -467,7 +474,7 @@
         </div>
       </section>
 
-      <!-- Tab 5: Replay Lab -->
+      <!-- Tab 4: Replay Lab -->
       <section class="tab-panel" id="panel-replays" role="tabpanel">
         <article class="card map-header-card replay-header-card">
           <div class="map-header-top">
@@ -475,174 +482,73 @@
               <div class="core-title-row">
                 <h2 class="card-title">Replay Lab</h2>
                 <span class="pill-badge pill-neutral" id="replayCamStatusBadge">Checking…</span>
+                <span class="pill" id="replayStudioFilePill">wotgim_camera_studio.wotmod</span>
               </div>
-              <p class="muted">Deterministic replay camera scenes and side-by-side PNG comparisons across mod configurations.</p>
+              <p class="muted">Standalone filmmaking mod (<code>wotgim_camera_studio.wotmod</code>) adding a free camera and in-game Camera Studio for replays.</p>
             </div>
             <div class="map-header-controls">
-              <label class="toggle-row" title="Include the Replay Free Camera mod in zzz_wotgim_core.wotmod">
+              <label class="toggle-row" title="Install wotgim_camera_studio.wotmod in your game mods folder">
                 <input type="checkbox" id="chkReplayCamEnabled" checked />
-                <span>Enable Replay Free Camera Mod (Core)</span>
+                <span>Enable Camera Studio Mod</span>
               </label>
             </div>
           </div>
 
-          <div class="replay-hotkeys" aria-label="Replay Free Camera Hotkeys">
-            <span class="pill"><kbd>F3</kbd> Free Cam</span>
-            <span class="pill"><kbd>Ctrl</kbd> + Studio button, or <kbd>F4</kbd>: film window, in any camera</span>
-            <span class="pill"><kbd>F5</kbd> Path point</span>
-            <span class="pill"><kbd>F6</kbd> Play path</span>
-            <span class="pill"><kbd>F7</kbd> Record path</span>
-            <span class="pill"><kbd>T</kbd> Lock on to a tank</span>
-            <span class="pill"><kbd>WASD/QE</kbd> Move</span>
-            <span class="pill"><kbd>Scroll</kbd> Smooth zoom (<kbd>Shift</kbd> fine)</span>
-            <span class="pill"><kbd>Alt+Scroll</kbd> Speed</span>
-            <span class="pill"><kbd>[</kbd> <kbd>]</kbd> or <kbd>Alt+WASD/QE</kbd> Pitch/Yaw/Roll</span>
-            <span class="pill"><kbd>R</kbd> Level Roll</span>
-            <span class="pill"><kbd>F</kbd> / <kbd>MMB</kbd> Reset FOV</span>
-            <span class="pill"><kbd>V</kbd> HUD</span>
-            <span class="pill"><kbd>Ctrl+F8</kbd> Save Scene</span>
-            <span class="pill"><kbd>Ctrl+F9</kbd> Screenshot</span>
-          </div>
-
           <div class="map-header-actions">
             <div class="map-action-primary">
-              <button type="button" class="btn btn-primary btn-sm" id="btnOpenReplayCapture">+ Open .wotreplay to Capture</button>
-              <button type="button" class="btn btn-secondary btn-sm" id="btnNewReplayScene">+ New Scene</button>
+              <button type="button" class="btn btn-primary btn-sm" id="btnBrowseOpenReplay">Browse .wotreplay…</button>
               <button type="button" class="btn btn-secondary btn-sm" id="btnRefreshReplayLab">Refresh</button>
             </div>
           </div>
         </article>
 
-        <div class="card maps-workspace-bar replay-client-row" id="replayClientRow">
-          <label class="replay-client-label" for="replayClientPicker">Client Replays</label>
-          <select id="replayClientPicker" class="select select-sm replay-client-select" aria-label="Client replays">
-            <option value="">No client replays found</option>
-          </select>
-          <button type="button" class="btn btn-secondary btn-sm" id="btnOpenClientReplay" disabled>Open Selected</button>
-        </div>
-
-        <div class="card maps-workspace-bar">
-          <div class="maps-strip" id="replayScenesStrip" role="tablist" aria-label="Saved replay scenes"></div>
-        </div>
-
-        <div class="card maps-empty-state" id="replayScenesEmpty">
-          <h2>No Saved Replay Scenes Yet</h2>
-          <p class="muted">Open any <code>.wotreplay</code> above, press <kbd>F3</kbd> to fly to a shot, and press <kbd>Ctrl+F8</kbd> to save a scene — or create one manually with <strong>+ New Scene</strong>.</p>
-        </div>
-
-        <div id="replaySceneWorkspace" hidden>
-          <article class="card replay-inspector-card">
-            <div class="compute-header">
-              <h3>Scene Inspector</h3>
-              <span class="muted">Exact timestamp &amp; camera pose applied when launching this scene</span>
+        <article class="card replay-list-card">
+          <div class="replay-list-header">
+            <div>
+              <h3 class="card-title">Replays on this PC</h3>
+              <p class="field-hint" id="replayFolderPath"></p>
             </div>
-
-            <div class="form-row">
-              <div class="form-group">
-                <label for="sceneName">Scene Name</label>
-                <input type="text" id="sceneName" class="input" placeholder="e.g. Karelia — Hull Close-Up" />
-              </div>
-              <div class="form-group">
-                <label for="sceneReplayPath">Replay File (.wotreplay)</label>
-                <div class="path-input-row">
-                  <input type="text" id="sceneReplayPath" class="input" placeholder="C:\Games\World_of_Tanks_EU\replays\match.wotreplay" />
-                  <button type="button" class="btn btn-secondary btn-sm" id="btnBrowseSceneReplay">Browse…</button>
-                </div>
-              </div>
-            </div>
-
-            <div class="replay-pose-grid">
-              <div class="form-group">
-                <label for="sceneTimeSec">Timestamp (sec) <span class="replay-time-helper" id="sceneTimeFormatted">00:00.0</span></label>
-                <input type="number" id="sceneTimeSec" class="input" min="0" step="0.1" value="0" />
-              </div>
-              <div class="form-group">
-                <label for="sceneCamFov">Camera FOV (rad)</label>
-                <input type="number" id="sceneCamFov" class="input" min="0.11" max="2.99" step="0.01" value="1.0472" />
-              </div>
-              <div class="form-group">
-                <label for="sceneCamX">Pos X</label>
-                <input type="number" id="sceneCamX" class="input" step="0.01" value="0" />
-              </div>
-              <div class="form-group">
-                <label for="sceneCamY">Pos Y</label>
-                <input type="number" id="sceneCamY" class="input" step="0.01" value="0" />
-              </div>
-              <div class="form-group">
-                <label for="sceneCamZ">Pos Z</label>
-                <input type="number" id="sceneCamZ" class="input" step="0.01" value="0" />
-              </div>
-              <div class="form-group">
-                <label for="sceneCamYaw">Yaw (rad)</label>
-                <input type="number" id="sceneCamYaw" class="input" step="0.001" value="0" />
-              </div>
-              <div class="form-group">
-                <label for="sceneCamPitch">Pitch (rad)</label>
-                <input type="number" id="sceneCamPitch" class="input" step="0.001" value="0" />
-              </div>
-              <div class="form-group">
-                <label for="sceneCamRoll">Roll (rad)</label>
-                <input type="number" id="sceneCamRoll" class="input" step="0.001" value="0" />
-              </div>
-            </div>
-
-            <div class="replay-angles-bar">
-              <span class="replay-angles-readout" id="sceneAnglesDegrees">Yaw 0.0° · Pitch 0.0° · Roll 0.0° · FOV 60.0°</span>
-              <div class="replay-angles-actions">
-                <button type="button" class="btn btn-secondary btn-sm" id="btnSceneLevelRoll">Level Roll 0°</button>
-                <button type="button" class="btn btn-secondary btn-sm" id="btnSceneResetFov">Reset FOV 60°</button>
-              </div>
-            </div>
-
-            <div class="form-row">
-              <div class="form-group">
-                <label for="sceneNotes">Notes</label>
-                <input type="text" id="sceneNotes" class="input" placeholder="Optional lighting, angle, or test notes..." />
-              </div>
-              <div class="form-group replay-hud-toggle-wrap">
-                <label class="toggle-row">
-                  <input type="checkbox" id="sceneHideHud" />
-                  <span>Hide Battle HUD</span>
-                </label>
-              </div>
-            </div>
-
-            <div class="map-header-actions">
-              <div class="map-action-primary">
-                <button type="button" class="btn btn-secondary btn-sm" id="btnSaveScene">Save Scene</button>
-              </div>
-              <div class="map-action-danger">
-                <button type="button" class="btn btn-danger-ghost btn-sm" id="btnDeleteScene">Delete Scene</button>
-              </div>
-            </div>
-
-            <div class="replay-launch-bar">
-              <button type="button" class="btn btn-primary btn-sm" id="btnLaunchScene">Launch Scene</button>
-              <label class="toggle-row">
-                <input type="checkbox" id="chkLaunchAutoShot" checked />
-                <span>Auto-Screenshot PNG</span>
-              </label>
-              <input type="text" id="txtLaunchLabel" class="input replay-launch-label" placeholder="Capture label (e.g. Enthusiast 4K)" />
-              <label class="toggle-row">
-                <input type="checkbox" id="chkLaunchAutoClose" />
-                <span>Auto-Close WoT</span>
-              </label>
-            </div>
-          </article>
-        </div>
-
-        <section class="replay-captures-section" id="replayCapturesSection" aria-label="Scene Captures and A/B Comparison">
-          <div class="card replay-ab-bar">
-            <div class="core-title-row">
-              <h3 class="card-title">Scene Captures &amp; A/B Compare</h3>
-              <span class="pill-badge pill-neutral">Slot A: <strong id="abSlotALabel">None</strong></span>
-              <span class="pill-badge pill-neutral">Slot B: <strong id="abSlotBLabel">None</strong></span>
-            </div>
-            <button type="button" class="btn btn-primary btn-sm" id="btnCompareCaptures" disabled>Compare A vs B</button>
+            <input type="search" id="replaySearchInput" class="input replay-search" placeholder="Filter by map, tank, or file…" aria-label="Filter replays" />
           </div>
 
-          <div class="catalog-grid replay-captures-grid" id="replayCapturesGrid"></div>
-        </section>
+          <div class="replay-list" id="replayClientList" role="list"></div>
+
+          <div class="replay-empty" id="replayClientEmpty" hidden>
+            <p class="muted">No <code>.wotreplay</code> files found in your client's <code>replays</code> folder. Enable battle recording in World of Tanks Settings or use <strong>Browse .wotreplay…</strong>.</p>
+          </div>
+        </article>
+
+        <article class="card replay-guide-card">
+          <h3 class="card-title">How It Works &amp; Controls</h3>
+          <p class="muted">1. Enable <strong>Camera Studio Mod</strong> above and click <strong>Apply &amp; Sync</strong>. &nbsp;2. Open any replay below. &nbsp;3. Press <kbd>F3</kbd> for Free Camera and hold <kbd>Ctrl</kbd> + click <strong>Studio</strong> (or press <kbd>F4</kbd>) to open the filmmaking menu in any camera.</p>
+
+          <div class="replay-guide-grid">
+            <section>
+              <h4>Camera Studio &amp; Paths</h4>
+              <ul class="replay-controls-list">
+                <li><span>Open Camera Studio (any camera)</span><span><kbd>Ctrl</kbd> + <strong>Studio</strong> / <kbd>F4</kbd></span></li>
+                <li><span>Toggle Free Camera (max FX, no AA)</span><span><kbd>F3</kbd></span></li>
+                <li><span>Add path point (freeze if paused)</span><span><kbd>F5</kbd></span></li>
+                <li><span>Play / stop camera path</span><span><kbd>F6</kbd></span></li>
+                <li><span>Record clean (hides UI, 3s countdown)</span><span><kbd>F7</kbd></span></li>
+                <li><span>Lock on to tank in centre</span><span><kbd>T</kbd></span></li>
+                <li><span>Tank modes (Look / Circle / Attach / Cupola)</span><span><strong>Tank</strong> tab</span></li>
+              </ul>
+            </section>
+            <section>
+              <h4>Free Camera &amp; Lens</h4>
+              <ul class="replay-controls-list">
+                <li><span>Fly &amp; elevate</span><span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> / <kbd>Q</kbd><kbd>E</kbd></span></li>
+                <li><span>Fly speed</span><span><kbd>Alt</kbd> + <kbd>Scroll</kbd></span></li>
+                <li><span>Smooth zoom (<kbd>Shift</kbd> fine)</span><span><kbd>Scroll</kbd></span></li>
+                <li><span>Reset zoom (FOV 60°)</span><span><kbd>F</kbd> / <kbd>MMB</kbd></span></li>
+                <li><span>Tilt / yaw / pitch</span><span><kbd>[</kbd> <kbd>]</kbd> or <kbd>Alt</kbd>+<kbd>WASD/QE</kbd></span></li>
+                <li><span>Level horizon roll</span><span><kbd>R</kbd></span></li>
+                <li><span>Toggle battle HUD</span><span><kbd>V</kbd></span></li>
+              </ul>
+            </section>
+          </div>
+        </article>
       </section>
 
       <!-- Tab 4: Settings & Git -->
@@ -679,7 +585,7 @@
             <section class="insp-section" aria-labelledby="inspTipsTitle">
               <h3 id="inspTipsTitle">2. Ask an AI agent</h3>
               <p class="field-hint">Agents that work in this project find the saved frames on their own. Just ask, for example: "Why is the shadow on the turret blurry in the newest frame?"</p>
-              <p class="field-hint"><strong>To compare before and after a change:</strong> load the same Replay Lab scene both times, pause, and don't move the camera before you press F10.</p>
+              <p class="field-hint"><strong>To compare before and after a change:</strong> pause at the same replay time and camera angle both times, and don't move the camera before you press F10.</p>
               <p class="field-hint">Each frame takes about 1 GB. Your own files come back when you close the game.</p>
             </section>
           </div>

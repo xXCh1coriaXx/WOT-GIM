@@ -116,7 +116,7 @@ function computeConfigDiff(saved, draft) {
   if (sReplay !== dReplay) {
     payload.patch.replay_cam_enabled = dReplay;
     dirtyTabs.replays = true;
-    items.push("Replay Free Camera");
+    items.push("Camera Studio Mod");
   }
 
   if (!arraysEqual(saved.camo_textures || [], draft.camo_textures || [])) {
@@ -643,6 +643,7 @@ function renderAll() {
   renderShadows();
   renderSettingsAndGit();
   renderAttachmentPackage();
+  if (typeof renderReplayCamStatus === "function") renderReplayCamStatus();
   renderSyncPlanAndTabDots();
   updateSaveConfigButton();
   updateApplySyncButton();

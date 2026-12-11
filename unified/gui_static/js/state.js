@@ -49,11 +49,6 @@ const state = (W.state = {
   eventSource: null,
   eventRevision: -1,
   replayLab: null,
-  activeSceneId: "",
-  replayNewSceneDraft: null,
-  abCaptureA: null,
-  abCaptureB: null,
-  lastPopulatedSceneKey: null,
   setup: null,
 });
 

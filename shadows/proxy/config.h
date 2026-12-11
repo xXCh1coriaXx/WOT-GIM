@@ -11,6 +11,7 @@ struct ProxyConfig {
     bool binaryPatch;
     uint32_t atlasScale;
     uint32_t treeAtlasScale;
+    uint32_t sceneryAtlasScale;
     bool upgradeDepth32;
     float depthBiasScale;
     float slopeBiasScale;

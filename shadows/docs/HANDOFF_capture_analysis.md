@@ -6,15 +6,18 @@ What we tried while improving shadows on EU 2.4.2.1 in December 2026, what worke
 
 | Problem | Cause | Fix |
 |---|---|---|
-| Dark arcs on zoomed objects | Ambient shading read a low-precision depth texture | `ao_kernel.py` uses the precise one. Confirmed in game. |
+| Dark arcs on zoomed objects | Ambient shading read a low-precision depth texture | `ao_kernel.py` uses the precise one when zoomed in. Confirmed in game, before it was limited to zoomed views. |
 | Jagged "teeth" on sunlit armour | Armour was shadowing itself | `shadow_kernel.py` adds a small offset that follows the surface slope |
 | Missing shadow between fender and track | That offset was too big | The proxy draws rigid tank parts from their back faces (`FrontCullCasterVS`), so the offset could drop to about 0.5 cm. **Not yet confirmed in game.** |
+| Blurry shadows of a tank on itself, and solid false shadows on the turret in close-ups | The 6×6 filter was as wide as a handrail. Near the border of the sharp shadow map it also read the wrong spot. | `shadow_kernel.py` uses 4×4 taps with sharpened edges, reads up to the border, and blends into the coarser map over 1 m instead of 4 m. See [finding 5](TRACE_CAPTURES.md#finding-5-blurry-shadows-of-a-tank-on-itself). **Not yet confirmed in game.** |
+| Scenery shadows as sharp at the top of a tower as at its feet | The game's filter has one width for every height | `asm_soft.hlsl` widens it with the distance to what casts the shadow. See [finding 7](TRACE_CAPTURES.md#finding-7-scenery-shadows-are-equally-sharp-at-any-height). **Not yet confirmed in game.** |
+| Two shadows of the same part on a tank, at some angles | Our own contact shadows treated every thin part as up to 1.5 m thick | Removed from the mod. The game's own contact shadows are back. See [finding 6](TRACE_CAPTURES.md#finding-6-two-shadows-of-the-same-part). |
 | Rocks turning black up close | Map textures lost their blue channel | Fixed, and map textures were later removed from the mod |
 
 ## What didn't help
 
 - A slope bias of 0.6 or 1.0. No visible change, so it went back to 0.20.
-- More shadow filtering for the "teeth". The 6×6 filter and the 4× atlas were kept because they soften edges a little.
+- More shadow filtering for the "teeth". The teeth came from the armour shadowing itself.
 - Turning off contact shadows, using stock textures, or lowering the game's shadow quality. The "teeth" stayed, so none of these caused them.
 - Copying the RU client. Its shadow filter is simpler than ours, and its static shadows work the same way as EU's.
 
@@ -49,5 +52,5 @@ Read these values from `cb_c17276e2038d5b74_s0_*`. Other passes use the same nam
 - Find the cause in a capture or in the shader code. Don't guess.
 - Check which texture is really bound (the `srvs` column in `draws.csv`). Shader names can mislead.
 - Try patches offline first. `shadows/build.py` checks them with Direct3D, without the game.
-- A new shader patch has to be registered in `build.py` (`EFFECT_SPECS`, `SHADOW_RECIPE_SOURCES`) and in `_core_config_signature()` in `unified_core.py`. Use `ao_kernel.py` (small bytecode edit) or `ss_shadows_kernel.py` (compiled HLSL) as a model.
+- A new shader patch has to be registered in `build.py` (`EFFECT_SPECS`, `SHADOW_RECIPE_SOURCES`) and in `_core_config_signature()` in `unified_core.py`. Use `ao_kernel.py` (small bytecode edit) as a model. For compiled HLSL, see the removed `git show cded181:shadows/ss_shadows_kernel.py`.
 - Save comparison images in `E:\WoT MOD CACHE AND SHIT\shadow_traces\analysis\`.

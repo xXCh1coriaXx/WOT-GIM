@@ -16,7 +16,7 @@ Read this before changing anything in `unified/gui_static/`. It keeps the six ta
 | **Dashboard** | `tanks` | What's pending, and summary cards for the core mod, vehicles, camouflages and attachments. No texture galleries or catalogs. The camouflage **Manage** button opens the list of selected patterns here. |
 | **Vehicles** | `vehicles` | **My Vehicles** (textures, camouflages and attachments per tank) and **+ Add from Client**. |
 | **Shadows, Visuals & Proxy** | `shadows` | Graphics options. |
-| **Replay Lab** | `replays` | Free camera, saved scenes, screenshots and comparisons. |
+| **Replay Lab** | `replays` | Standalone Camera Studio toggle/status (`wotgim_camera_studio.wotmod`), detected PC replays list, and controls guide. |
 | **Frame Inspector** | `inspector` | Opens a replay for F10 and lists the saved frames. Its buttons act at once and change no settings. |
 | **Settings & Git** | `settings` | Setup Assistant, game folder, defaults, hardware, storage, window options and Git info. |
 

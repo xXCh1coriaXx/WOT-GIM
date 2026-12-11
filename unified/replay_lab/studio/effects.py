@@ -11,6 +11,29 @@ from . import motion
 
 COLOUR = ('Brightness', 'Contrast', 'Saturation')
 
+# ULTRA visual settings (excluding AA, DRR, texture quality, and restart-required options)
+MAX_EFFECTS = {
+    'EFFECTS_QUALITY': 0,
+    'SNIPER_MODE_EFFECTS_QUALITY': 0,
+    'POST_PROCESSING_QUALITY': 0,
+    'LIGHTING_QUALITY': 0,
+    'SHADOWS_QUALITY': 0,
+    'TERRAIN_QUALITY': 0,
+    'WATER_QUALITY': 0,
+    'FLORA_QUALITY': 0,
+    'SPEEDTREE_QUALITY': 0,
+    'OBJECT_LOD': 0,
+    'FAR_PLANE': 0,
+    'TRACK_PHYSICS_QUALITY': 0,
+    'MOTION_BLUR_QUALITY': 0,
+    'HAVOK_QUALITY': 0,
+    'VEHICLE_DUST_ENABLED': 1,
+    'VEHICLE_TRACES_ENABLED': 1,
+    'TERRAIN_TESSELLATION_ENABLED': 1,
+    'SNIPER_MODE_GRASS_ENABLED': 1,
+    'SEMITRANSPARENT_LEAVES_ENABLED': 1,
+}
+
 
 class Effects(object):
     def __init__(self):
@@ -21,8 +44,8 @@ class Effects(object):
     def _change(self, name, undo):
         self._undo.setdefault(name, undo)
 
-    def blur_background(self, on, focus=15.0, strength=0.5):
-        """Sharp around `focus` metres from the camera, blurred in front of it and behind it."""
+    def blur_background(self, on, focus=15.0, strength=0.5, mode='Both', half_depth=0.0):
+        """Sharp around `focus` metres from the camera, blurred in front of it and/or behind it."""
         if not on and 'blur' not in self._undo:
             return
         if self._helper is None:
@@ -36,9 +59,50 @@ class Effects(object):
 
         self._change('blur', undo)
         if on:
-            near_start, near_distance, far_start, far_distance = motion.blur_ranges(focus, strength)
+            near_start, near_distance, far_start, far_distance = motion.blur_ranges(focus, strength, mode, half_depth)
             helper.setDOFparams(near_start, near_distance, far_start, far_distance)
         helper.setDOFenabled(bool(on))
+
+    def max_quality(self, on):
+        """Maximize all visual effects except anti-aliasing, restoring the player's own settings later."""
+        if not on:
+            if 'max_fx' in self._undo:
+                self.restore(('max_fx',))
+            return
+        if 'max_fx' in self._undo:
+            return
+        saved = {}
+        try:
+            entries = BigWorld.graphicsSettings()
+        except Exception:
+            return
+        for entry in entries:
+            try:
+                label, current, options = entry[0], entry[1], entry[2]
+            except Exception:
+                continue
+            if label not in MAX_EFFECTS:
+                continue
+            target = MAX_EFFECTS[label]
+            if target >= len(options):
+                continue
+            opt = options[target]
+            supported = bool(opt[1]) if len(opt) > 1 else True
+            needs_restart = bool(opt[2]) if len(opt) > 2 else False
+            if not supported or needs_restart:
+                continue
+            if current != target:
+                saved[label] = current
+                BigWorld.setGraphicsSetting(label, target)
+        if saved:
+            BigWorld.commitPendingGraphicsSettings()
+
+            def undo():
+                for lbl, val in saved.items():
+                    BigWorld.setGraphicsSetting(lbl, val)
+                BigWorld.commitPendingGraphicsSettings()
+
+            self._change('max_fx', undo)
 
     def vignette(self, strength):
         settings = BigWorld.WGRenderSettings()
@@ -67,7 +131,7 @@ class Effects(object):
 
 
 def hit(x=0.0, y=0.0):
-    """(metres, tank or None) of whatever is at this place of the screen, or None for the sky."""
+    """(view-space Z metres, tank or None) of whatever is at this place of the screen, or None for the sky."""
     if BigWorld.player() is None:  # in the middle of a jump in time
         return None
     direction, start = cameras.getWorldRayAndPoint(x, y)
@@ -76,7 +140,22 @@ def hit(x=0.0, y=0.0):
     if found is None or found[0] is None:
         return None
     tank = found[1].entity if found[1] is not None and found[1].isVehicle() else None
-    return float((found[0] - start).length), tank
+    depth = float((found[0] - start).length)
+    try:
+        cam = BigWorld.camera()
+        if cam is not None and hasattr(cam, 'invViewMatrix'):
+            inv = Math.Matrix(cam.invViewMatrix)
+            eye = inv.translation
+            fwd = inv.applyVector(Math.Vector3(0.0, 0.0, 1.0))
+            fwd_len = fwd.length
+            if fwd_len > 1e-6:
+                delta = found[0] - eye
+                z_depth = float(delta.dot(fwd) / fwd_len)
+                if z_depth > 0.1:
+                    depth = z_depth
+    except Exception:
+        pass
+    return depth, tank
 
 
 class Time(object):

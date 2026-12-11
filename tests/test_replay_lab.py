@@ -550,136 +550,28 @@ class TestReplayLabStore(unittest.TestCase):
             listed = replay_lab.list_client_replays(str(root), limit=2)
             self.assertEqual([item["filename"] for item in listed], ["good.wotreplay", "temp.wotreplay"])
 
-    def test_scenes_crud_validation_and_captures_security(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            old_env = os.environ.get("WOT_GIM_REPLAY_LAB_DIR")
-            os.environ["WOT_GIM_REPLAY_LAB_DIR"] = tmp
-            try:
-                with self.assertRaises(ValueError):
-                    replay_lab.upsert_scene({"time_sec": -1, "camera": {"pos": [0, 0, 0], "ypr": [0, 0, 0], "fov": 1.0}})
-                with self.assertRaises(ValueError):
-                    replay_lab.upsert_scene({"time_sec": 10, "camera": {"pos": [0, 0], "ypr": [0, 0, 0], "fov": 1.0}})
-                with self.assertRaises(ValueError):
-                    replay_lab.upsert_scene({"time_sec": 10, "camera": {"pos": [0, 0, 0], "ypr": [0, 0, 0], "fov": 5.0}})
-
-                saved = replay_lab.upsert_scene({
-                    "id": "scene_01",
-                    "name": "Bridge Shot",
-                    "time_sec": 42.5,
-                    "camera": {"pos": [1.0, 2.0, 3.0], "ypr": [0.1, 0.2, 0.0], "fov": 1.05},
-                })
-                self.assertEqual(saved["id"], "scene_01")
-                self.assertEqual(len(replay_lab.load_scenes()), 1)
-
-                updated = replay_lab.upsert_scene({
-                    "id": "scene_01",
-                    "name": "Bridge Shot v2",
-                    "time_sec": 44.0,
-                    "camera": {"pos": [4.0, 5.0, 6.0], "ypr": [0.1, 0.2, 0.0], "fov": 1.1},
-                })
-                self.assertEqual(updated["created_at"], saved["created_at"])
-                self.assertEqual(replay_lab.load_scenes()[0]["name"], "Bridge Shot v2")
-
-                for bad_sid, bad_file in (("../etc", "a.png"), ("scene_01", "../x.png"), ("scene_01", "shot.jpg")):
-                    with self.assertRaises(ValueError):
-                        replay_lab.resolve_capture_path(bad_sid, bad_file)
-
-                cap_path = replay_lab.resolve_capture_path("scene_01", "shot1.png")
-                cap_path.parent.mkdir(parents=True, exist_ok=True)
-                Image.new("RGB", (4, 4)).save(cap_path, format="PNG")
-                cap_path.with_suffix(".json").write_text(json.dumps({"scene_id": "scene_01"}), encoding="utf-8")
-
-                caps = replay_lab.list_captures("scene_01")
-                self.assertEqual(len(caps), 1)
-                self.assertEqual(caps[0]["meta"]["scene_id"], "scene_01")
-
-                self.assertTrue(replay_lab.delete_capture("scene_01", "shot1.png"))
-                self.assertFalse(cap_path.exists())
-                self.assertFalse(cap_path.with_suffix(".json").exists())
-
-                self.assertTrue(replay_lab.delete_scene("scene_01", delete_captures=True))
-                self.assertEqual(replay_lab.load_scenes(), [])
-                self.assertFalse((Path(tmp) / "captures" / "scene_01").exists())
-            finally:
-                if old_env is None:
-                    os.environ.pop("WOT_GIM_REPLAY_LAB_DIR", None)
-                else:
-                    os.environ["WOT_GIM_REPLAY_LAB_DIR"] = old_env
-
     def test_launch_replay_and_is_wot_running(self):
         with tempfile.TemporaryDirectory() as tmp:
-            old_env = os.environ.get("WOT_GIM_REPLAY_LAB_DIR")
-            os.environ["WOT_GIM_REPLAY_LAB_DIR"] = os.path.join(tmp, "lab")
-            try:
-                game_dir = Path(tmp) / "wot"
-                (game_dir / "win64").mkdir(parents=True)
-                exe = game_dir / "win64" / "WorldOfTanks.exe"
-                exe.write_bytes(b"MZ")
-                replay = game_dir / "replays" / "demo.wotreplay"
-                replay.parent.mkdir(parents=True)
-                replay.write_bytes(_make_wotreplay_bytes({"mapName": "01_karelia"}))
+            game_dir = Path(tmp) / "wot"
+            (game_dir / "win64").mkdir(parents=True)
+            exe = game_dir / "win64" / "WorldOfTanks.exe"
+            exe.write_bytes(b"MZ")
+            replay = game_dir / "replays" / "demo.wotreplay"
+            replay.parent.mkdir(parents=True)
+            replay.write_bytes(_make_wotreplay_bytes({"mapName": "01_karelia"}))
 
-                with mock.patch("replay_lab.store.subprocess.run", return_value=SimpleNamespace(stdout="WorldOfTanks.exe   1234 Console")):
-                    self.assertTrue(replay_lab.is_wot_running())
-                    with self.assertRaises(RuntimeError):
-                        replay_lab.launch_replay(str(game_dir), str(replay), {"mode": "capture"})
+            with mock.patch("replay_lab.store.subprocess.run", return_value=SimpleNamespace(stdout="WorldOfTanks.exe   1234 Console")):
+                self.assertTrue(replay_lab.is_wot_running())
+                with self.assertRaises(RuntimeError):
+                    replay_lab.launch_replay(str(game_dir), str(replay))
 
-                with mock.patch("replay_lab.store.is_wot_running", return_value=False), \
-                     mock.patch("replay_lab.store.subprocess.Popen", return_value=SimpleNamespace(pid=4321)) as popen_mock:
-                    res = replay_lab.launch_replay(str(game_dir), str(replay), {"mode": "capture", "auto_accept_version": True})
-                self.assertTrue(res["ok"])
-                self.assertEqual(res["pid"], 4321)
-                popen_mock.assert_called_once()
-                job_data = json.loads((Path(tmp) / "lab" / "active_job.json").read_text(encoding="utf-8"))
-                self.assertEqual(job_data["mode"], "capture")
-                self.assertEqual(job_data["replay_filename"], "demo.wotreplay")
-            finally:
-                if old_env is None:
-                    os.environ.pop("WOT_GIM_REPLAY_LAB_DIR", None)
-                else:
-                    os.environ["WOT_GIM_REPLAY_LAB_DIR"] = old_env
-
-    def test_upsert_scene_auto_enriches_wotreplay_metadata(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            old_env = os.environ.get("WOT_GIM_REPLAY_LAB_DIR")
-            os.environ["WOT_GIM_REPLAY_LAB_DIR"] = os.path.join(tmp, "lab")
-            try:
-                replay = Path(tmp) / "karelia_is7.wotreplay"
-                replay.write_bytes(_make_wotreplay_bytes({
-                    "mapName": "01_karelia",
-                    "mapDisplayName": "Karelia",
-                    "playerVehicle": "ussr-R45_IS-7",
-                    "clientVersionFromExe": "2.4.2.1",
-                }))
-                saved = replay_lab.upsert_scene({
-                    "id": "enrich_01",
-                    "name": "Bridge",
-                    "replay_path": str(replay),
-                    "time_sec": 12.0,
-                    "camera": {"pos": [0.0, 10.0, 0.0], "ypr": [0.0, 0.0, 0.0], "fov": 1.0},
-                })
-                self.assertEqual(saved["replay_filename"], "karelia_is7.wotreplay")
-                self.assertEqual(saved["map_name"], "01_karelia")
-                self.assertEqual(saved["map_display_name"], "Karelia")
-                self.assertEqual(saved["vehicle"], "ussr-R45_IS-7")
-                self.assertEqual(saved["replay_version"], "2.4.2.1")
-
-                # Pre-filled metadata fields are preserved
-                saved2 = replay_lab.upsert_scene({
-                    "id": "enrich_02",
-                    "name": "Custom",
-                    "replay_path": str(replay),
-                    "map_display_name": "Custom Karelia",
-                    "time_sec": 15.0,
-                    "camera": {"pos": [0.0, 10.0, 0.0], "ypr": [0.0, 0.0, 0.0], "fov": 1.0},
-                })
-                self.assertEqual(saved2["map_display_name"], "Custom Karelia")
-                self.assertEqual(saved2["map_name"], "01_karelia")
-            finally:
-                if old_env is None:
-                    os.environ.pop("WOT_GIM_REPLAY_LAB_DIR", None)
-                else:
-                    os.environ["WOT_GIM_REPLAY_LAB_DIR"] = old_env
+            with mock.patch("replay_lab.store.is_wot_running", return_value=False), \
+                 mock.patch("replay_lab.store.subprocess.Popen", return_value=SimpleNamespace(pid=4321)) as popen_mock:
+                res = replay_lab.launch_replay(str(game_dir), str(replay))
+            self.assertTrue(res["ok"])
+            self.assertEqual(res["pid"], 4321)
+            self.assertEqual(res["replay_path"], str(replay))
+            popen_mock.assert_called_once()
 
 
 class TestReplayCamModAndPackaging(unittest.TestCase):
@@ -691,180 +583,68 @@ class TestReplayCamModAndPackaging(unittest.TestCase):
         pyc = build_py27_exec_pyc(src, filename="mod_wotgim_replay_cam.py")
         self.assertEqual(pyc[:4], PY27_MAGIC)
 
-    def test_mod_safety_gate_hotkeys_and_scene_job_runner(self):
-        env = _install_fake_wot_modules()
-        old_lab = os.environ.get("WOT_GIM_REPLAY_LAB_DIR")
-        old_cwd = os.getcwd()
-        with tempfile.TemporaryDirectory() as tmp:
-            os.environ["WOT_GIM_REPLAY_LAB_DIR"] = tmp
-            win64_dir = Path(tmp) / "game" / "win64"
-            win64_dir.mkdir(parents=True)
-            os.chdir(str(win64_dir))
-            try:
-                sys.modules.pop("replay_lab.mod_wotgim_replay_cam", None)
-                import replay_lab.mod_wotgim_replay_cam as mod
-
-                mod.init()
-
-                def key_ev(key, ctrl=False, alt=False):
-                    return SimpleNamespace(
-                        key=key,
-                        isKeyDown=lambda: True,
-                        isCtrlDown=lambda: ctrl,
-                        isAltDown=lambda: alt,
-                    )
-
-                # Safety gate: live battle (not playing or recording=True) blocks everything
-                env["state"]["playing"] = False
-                env["ih"].onKeyDown.fire(key_ev(env["keys"].KEY_F3))
-                self.assertEqual(env["aih"].ctrlModeName, "arcade")
-                env["state"]["playing"] = True
-                env["ctrl"].isRecording = True
-                env["ih"].onKeyDown.fire(key_ev(env["keys"].KEY_F3))
-                self.assertEqual(env["aih"].ctrlModeName, "arcade")
-                env["ctrl"].isRecording = False
-
-                # Ctrl+F3 must NOT toggle free cam, F3 does toggle ON then OFF
-                env["ih"].onKeyDown.fire(key_ev(env["keys"].KEY_F3, ctrl=True))
-                self.assertEqual(env["aih"].ctrlModeName, "arcade")
-
-                env["ih"].onKeyDown.fire(key_ev(env["keys"].KEY_F3))
-                self.assertEqual(env["aih"].ctrlModeName, "video")
-                self.assertFalse(env["ctrl"].isControllingCamera)
-                self.assertIn("Free Camera ON", env["state"]["toasts"][-1])
-
-                # Repeated F3 key event must NOT toggle back off
-                env["ih"].onKeyDown.fire(SimpleNamespace(
-                    key=env["keys"].KEY_F3,
-                    isKeyDown=lambda: True,
-                    isRepeatedEvent=lambda: True,
-                    isCtrlDown=lambda: False,
-                    isAltDown=lambda: False,
-                ))
-                self.assertEqual(env["aih"].ctrlModeName, "video")
-
-                # Ctrl+F8 saves scene
-                env["ih"].onKeyDown.fire(key_ev(env["keys"].KEY_F8, ctrl=True))
-                scenes = replay_lab.load_scenes()
-                self.assertEqual(len(scenes), 1)
-                self.assertAlmostEqual(scenes[0]["time_sec"], 83.4, places=2)
-                self.assertEqual(scenes[0]["vehicle"], "IS-7")
-                self.assertIn("Saved scene @ 01:23.4", env["state"]["toasts"][-1])
-
-                # Ctrl+F9 saves manual screenshot + sidecar JSON
-                env["ih"].onKeyDown.fire(key_ev(env["keys"].KEY_F9, ctrl=True))
-                env["advance_time"](0.2)
-                caps = replay_lab.list_captures(scenes[0]["id"])
-                self.assertEqual(len(caps), 1)
-                self.assertTrue(caps[0]["meta"]["manual"])
-                self.assertEqual(env["state"]["toasts"][-1], "WOT G.I.M: Screenshot saved")
-
-                # F3 toggles OFF back to arcade
-                env["ih"].onKeyDown.fire(key_ev(env["keys"].KEY_F3))
-                self.assertEqual(env["aih"].ctrlModeName, "arcade")
-
-                # Deterministic scene job runner
-                out_png = os.path.join(tmp, "captures", "scene_job", "render.png")
-                replay_lab.write_active_job({
-                    "mode": "scene",
-                    "scene_id": "scene_job",
-                    "replay_filename": "match.wotreplay",
-                    "auto_accept_version": True,
-                    "time_sec": 55.0,
-                    "camera": {"pos": [1.0, 2.0, 3.0], "ypr": [0.2, -0.3, 0.0], "fov": 0.9},
-                    "hud_visible": False,
-                    "capture": True,
-                    "capture_path": out_png,
-                    "quit_after": True,
-                })
-
-                env["ctrl"].onClientVersionDiffers()
-                self.assertTrue(env["ctrl"].accepted_version)
-
-                with mock.patch("replay_lab.mod_wotgim_replay_cam.time.time", lambda: env["state"]["now"]):
-                    env["ctrl"].onBattleLoadingFinished()
-                    self.assertFalse((Path(tmp) / "active_job.json").exists())
-                    self.assertEqual(env["ctrl"].warped_to, [])
-                    env["advance_time"](0.6)
-                    self.assertEqual(env["ctrl"].warped_to, [55.0])
-
-                    env["ctrl"].isTimeWarpInProgress = True
-                    env["advance_time"](0.5)
-                    env["ctrl"].isTimeWarpInProgress = False
-                    env["replay_events"].onTimeWarpFinish.fire()
-                    env["advance_time"](2.5)
-
-                self.assertIn(0, env["ctrl"].speed_idxs)
-                self.assertEqual(env["aih"].ctrlModeName, "video")
-                self.assertAlmostEqual(env["proj"].fov, 0.9, places=4)
-                self.assertFalse(env["state"]["hud_visible"])
-                self.assertTrue(os.path.isfile(out_png))
-                self.assertTrue(os.path.isfile(out_png[:-4] + ".json"))
-                self.assertTrue(env["state"]["quit_called"])
-
-                mod.fini()
-                self.assertEqual(env["ih"].onKeyDown.handlers, [])
-                self.assertEqual(env["replay_events"].onTimeWarpFinish.handlers, [])
-                self.assertEqual(env["replay_events"].onReplayTerminated.handlers, [])
-            finally:
-                os.chdir(old_cwd)
-                sys.modules.pop("replay_lab.mod_wotgim_replay_cam", None)
-                env["cleanup"]()
-                if old_lab is None:
-                    os.environ.pop("WOT_GIM_REPLAY_LAB_DIR", None)
-                else:
-                    os.environ["WOT_GIM_REPLAY_LAB_DIR"] = old_lab
-
-    def test_mod_uses_gui_input_handler_and_web_gui_job_keys(self):
+    def test_mod_safety_gate_and_free_cam_hotkeys(self):
         src = (REPO_ROOT / "unified" / "replay_lab" / "mod_wotgim_replay_cam.py").read_text(encoding="utf-8")
         self.assertIn("from gui import InputHandler", src)
         self.assertNotIn("\nimport InputHandler\n", src)
 
         env = _install_fake_wot_modules()
-        old_lab = os.environ.get("WOT_GIM_REPLAY_LAB_DIR")
-        old_cwd = os.getcwd()
-        with tempfile.TemporaryDirectory() as tmp:
-            try:
-                os.environ["WOT_GIM_REPLAY_LAB_DIR"] = tmp
-                win64_dir = Path(tmp) / "game" / "win64"
-                win64_dir.mkdir(parents=True)
-                os.chdir(str(win64_dir))
-                sys.modules.pop("replay_lab.mod_wotgim_replay_cam", None)
-                mod = importlib.import_module("replay_lab.mod_wotgim_replay_cam")
-                mod.init()
-                env["state"]["playing"] = True
-                out_png = os.path.join(tmp, "captures", "scene_web", "cap_web.png")
-                replay_lab.write_active_job({
-                    "mode": "scene",
-                    "scene_id": "scene_web",
-                    "replay_filename": "match.wotreplay",
-                    "time_sec": 0.0,
-                    "camera": {"pos": [2.0, 3.0, 4.0], "ypr": [0.1, -0.2, 0.0], "fov": 0.85},
-                    "hide_hud": True,
-                    "auto_screenshot": True,
-                    "screenshot_out": out_png,
-                    "auto_close": True,
-                    "meta": {"label": "Ultra Web", "profile": "enthusiast"},
-                })
-                with mock.patch("replay_lab.mod_wotgim_replay_cam.time.time", lambda: env["state"]["now"]):
-                    env["ctrl"].onBattleLoadingFinished()
-                    env["advance_time"](5.0)
-                self.assertTrue(os.path.isfile(out_png))
-                meta = json.loads(Path(out_png[:-4] + ".json").read_text(encoding="utf-8"))
-                self.assertEqual(meta["label"], "Ultra Web")
-                self.assertEqual(meta["profile"], "enthusiast")
-                self.assertTrue(env["state"]["quit_called"])
-                mod.fini()
-            finally:
-                os.chdir(old_cwd)
-                sys.modules.pop("replay_lab.mod_wotgim_replay_cam", None)
-                env["cleanup"]()
-                if old_lab is None:
-                    os.environ.pop("WOT_GIM_REPLAY_LAB_DIR", None)
-                else:
-                    os.environ["WOT_GIM_REPLAY_LAB_DIR"] = old_lab
+        try:
+            sys.modules.pop("replay_lab.mod_wotgim_replay_cam", None)
+            import replay_lab.mod_wotgim_replay_cam as mod
 
-    def test_core_packs_replay_cam_and_status_surfaces_installed(self):
+            mod.init()
+
+            def key_ev(key, ctrl=False, alt=False):
+                return SimpleNamespace(
+                    key=key,
+                    isKeyDown=lambda: True,
+                    isCtrlDown=lambda: ctrl,
+                    isAltDown=lambda: alt,
+                )
+
+            # Safety gate: live battle (not playing or recording=True) blocks everything
+            env["state"]["playing"] = False
+            env["ih"].onKeyDown.fire(key_ev(env["keys"].KEY_F3))
+            self.assertEqual(env["aih"].ctrlModeName, "arcade")
+            env["state"]["playing"] = True
+            env["ctrl"].isRecording = True
+            env["ih"].onKeyDown.fire(key_ev(env["keys"].KEY_F3))
+            self.assertEqual(env["aih"].ctrlModeName, "arcade")
+            env["ctrl"].isRecording = False
+
+            # Ctrl+F3 must NOT toggle free cam, F3 does toggle ON then OFF
+            env["ih"].onKeyDown.fire(key_ev(env["keys"].KEY_F3, ctrl=True))
+            self.assertEqual(env["aih"].ctrlModeName, "arcade")
+
+            env["ih"].onKeyDown.fire(key_ev(env["keys"].KEY_F3))
+            self.assertEqual(env["aih"].ctrlModeName, "video")
+            self.assertFalse(env["ctrl"].isControllingCamera)
+            self.assertIn("Free Camera ON", env["state"]["toasts"][-1])
+
+            # Repeated F3 key event must NOT toggle back off
+            env["ih"].onKeyDown.fire(SimpleNamespace(
+                key=env["keys"].KEY_F3,
+                isKeyDown=lambda: True,
+                isRepeatedEvent=lambda: True,
+                isCtrlDown=lambda: False,
+                isAltDown=lambda: False,
+            ))
+            self.assertEqual(env["aih"].ctrlModeName, "video")
+
+            # F3 toggles OFF back to arcade
+            env["ih"].onKeyDown.fire(key_ev(env["keys"].KEY_F3))
+            self.assertEqual(env["aih"].ctrlModeName, "arcade")
+
+            mod.fini()
+            self.assertEqual(env["ih"].onKeyDown.handlers, [])
+            self.assertEqual(env["replay_events"].onTimeWarpFinish.handlers, [])
+            self.assertEqual(env["replay_events"].onReplayTerminated.handlers, [])
+        finally:
+            sys.modules.pop("replay_lab.mod_wotgim_replay_cam", None)
+            env["cleanup"]()
+
+    def test_standalone_camera_studio_packaging_lifecycle(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             pkg_dir = root / "res" / "packages"
@@ -888,39 +668,74 @@ class TestReplayCamModAndPackaging(unittest.TestCase):
                 "game_dir": str(root),
                 "profile": "stock",
                 "tanks": [],
+                "include_camos": False,
+                "replay_cam_enabled": True,
                 "shadows": {
                     "profile": "stock",
                     "dynamic_shadows": False,
-                    "contact_shadows": False,
+                    "soft_scenery_shadows": False,
                     "water_effects": False,
                     "terrain_visuals": False,
                 },
             }
 
+            # Core no longer contains Camera Studio and its signature does not depend on replay_cam_enabled
             core_res = unified_core.build_unified_core_wotmod(str(root), cfg, out_dir=str(out_dir))
             with zipfile.ZipFile(core_res["path"]) as zf:
-                info = zf.getinfo(unified_core.REPLAY_CAM_MOD_ENTRY)
-                self.assertEqual(info.compress_type, zipfile.ZIP_STORED)
-                self.assertEqual(zf.read(unified_core.REPLAY_CAM_MOD_ENTRY)[:4], PY27_MAGIC)
-                for name in unified_core.STUDIO_SCRIPTS:
-                    self.assertEqual(zf.read(f"{unified_core.STUDIO_PACKAGE}/{name}c")[:4], PY27_MAGIC)
-                self.assertEqual(zf.read("res/gui/wotgim_studio/back.dds")[:4], b"DDS ")
-
-            st_before = verify_unified.get_unified_status(str(root), str(out_dir), cfg, prefs_path=str(root / "prefs.xml"))
-            self.assertFalse(st_before["core"]["replay_cam_installed"])
-
-            # Deploy core to mods_dir -> replay_cam_installed becomes True
-            (mods_dir / unified_core.CORE_WOTMOD).write_bytes(Path(core_res["path"]).read_bytes())
-            st_after = verify_unified.get_unified_status(str(root), str(out_dir), cfg, prefs_path=str(root / "prefs.xml"))
-            self.assertTrue(st_after["core"]["replay_cam_installed"])
-
-            # Disabled config omits REPLAY_CAM_MOD_ENTRY and changes signature
-            cfg_off = {**cfg, "replay_cam_enabled": False}
-            self.assertFalse(unified_core.core_archive_matches(core_res["path"], str(root), cfg_off))
-            core_off = unified_core.build_unified_core_wotmod(str(root), cfg_off, out_dir=str(out_dir))
-            with zipfile.ZipFile(core_off["path"]) as zf:
                 self.assertNotIn(unified_core.REPLAY_CAM_MOD_ENTRY, zf.namelist())
                 self.assertFalse([name for name in zf.namelist() if "wotgim_studio" in name])
+            cfg_off = {**cfg, "replay_cam_enabled": False}
+            self.assertTrue(unified_core.core_archive_matches(core_res["path"], str(root), cfg_off))
+
+            # Standalone package build
+            studio_res = replay_lab.build_camera_studio_wotmod(str(out_dir))
+            studio_path = Path(studio_res["path"])
+            self.assertTrue(replay_lab.is_camera_studio_archive(studio_path))
+            self.assertTrue(replay_lab.camera_studio_archive_matches(studio_path))
+            with zipfile.ZipFile(studio_path) as zf:
+                info = zf.getinfo(replay_lab.REPLAY_CAM_MOD_ENTRY)
+                self.assertEqual(info.compress_type, zipfile.ZIP_STORED)
+                self.assertEqual(zf.read(replay_lab.REPLAY_CAM_MOD_ENTRY)[:4], PY27_MAGIC)
+                for name in replay_lab.STUDIO_SCRIPTS:
+                    self.assertEqual(zf.read(f"{replay_lab.STUDIO_PACKAGE}/{name}c")[:4], PY27_MAGIC)
+                self.assertEqual(zf.read("res/gui/wotgim_studio/back.dds")[:4], b"DDS ")
+
+            # Status before sync -> action == "sync"
+            st_before = verify_unified.get_unified_status(str(root), str(out_dir), cfg, prefs_path=str(root / "prefs.xml"))
+            self.assertTrue(st_before["replay_studio"]["built"])
+            self.assertFalse(st_before["replay_studio"]["installed"])
+            self.assertEqual(st_before["replay_studio"]["action"], "sync")
+
+            # Sync via apply_unified
+            with mock.patch("shadows.shadow_patcher_gui.is_wot_running", return_value=False):
+                unified_core.apply_unified(str(root), cfg, out_dir=str(out_dir), build_missing_textures=False)
+            installed_studio = mods_dir / replay_lab.REPLAY_STUDIO_WOTMOD
+            self.assertTrue(installed_studio.is_file())
+            st_after = verify_unified.get_unified_status(str(root), str(out_dir), cfg, prefs_path=str(root / "prefs.xml"))
+            self.assertTrue(st_after["replay_studio"]["synced"])
+            self.assertEqual(st_after["replay_studio"]["action"], "")
+
+            # Disabling removes it cleanly on cleanup
+            plan_off = unified_core.plan_sync(str(root), str(out_dir), cfg_off)
+            self.assertEqual(plan_off["replay_studio_action"], "remove")
+            unified_core.cleanup_sync_packages(str(mods_dir), str(out_dir), plan_off)
+            self.assertFalse(installed_studio.exists())
+
+            # restore_stock removes owned archive but preserves unowned archive with same filename
+            replay_lab.sync_camera_studio_package(studio_path, str(mods_dir))
+            self.assertTrue(installed_studio.is_file())
+            with mock.patch("shadows.shadow_patcher_gui.is_wot_running", return_value=False):
+                res_restore = unified_core.restore_stock(str(root), cfg, out_dir=str(out_dir))
+            self.assertIn(replay_lab.REPLAY_STUDIO_WOTMOD, res_restore["removed_mods"])
+            self.assertFalse(installed_studio.exists())
+
+            wot_common.write_wotmod_stored(str(installed_studio), {"res/foreign.txt": b"1"}, meta={"id": "other.mod"})
+            st_unowned = replay_lab.camera_studio_package_status(str(out_dir), str(mods_dir), cfg)
+            self.assertIn("unowned", st_unowned["error"].lower())
+            with mock.patch("shadows.shadow_patcher_gui.is_wot_running", return_value=False):
+                res_unowned = unified_core.restore_stock(str(root), cfg, out_dir=str(out_dir))
+            self.assertNotIn(replay_lab.REPLAY_STUDIO_WOTMOD, res_unowned["removed_mods"])
+            self.assertTrue(installed_studio.is_file())
 
     def test_prebattle_f3_bypasses_arena_started_and_passes_view_matrix(self):
         env = _install_fake_wot_modules()
@@ -983,230 +798,6 @@ class TestReplayCamModAndPackaging(unittest.TestCase):
         finally:
             sys.modules.pop("replay_lab.mod_wotgim_replay_cam", None)
             env["cleanup"]()
-
-    def test_video_camera_ctrl_underscore_cam_read_and_apply(self):
-        env = _install_fake_wot_modules()
-        try:
-            sys.modules.pop("replay_lab.mod_wotgim_replay_cam", None)
-            mod = importlib.import_module("replay_lab.mod_wotgim_replay_cam")
-            mod.init()
-
-            raw_set_calls = []
-
-            class _CamOnly:
-                def __init__(self):
-                    self._position = sys.modules["Math"].Vector3(55.0, 66.0, 77.0)
-                    self._ypr = sys.modules["Math"].Vector3(1.1, -0.25, 0.05)
-                    self._cam = SimpleNamespace(set=lambda mat: raw_set_calls.append(mat))
-                    self.reset_calls = 0
-                    self.view_provider_calls = []
-
-                def resetMovement(self):
-                    self.reset_calls += 1
-
-                def _setupCameraViewProvider(self, ypr, pos):
-                    self.view_provider_calls.append((ypr, pos))
-
-            cam_only = _CamOnly()
-            env["aih"].ctrl = SimpleNamespace(_cam=cam_only)
-            env["aih"].ctrlModeName = "video"
-
-            pose = mod._read_camera_pose()
-            self.assertEqual(pose["pos"], [55.0, 66.0, 77.0])
-            self.assertEqual(pose["ypr"], [1.1, -0.25, 0.05])
-
-            mod._apply_camera_pose({
-                "pos": [11.0, 22.0, 33.0],
-                "ypr": [0.3, -0.4, 0.1],
-                "fov": 0.95,
-            })
-            self.assertEqual([cam_only._position.x, cam_only._position.y, cam_only._position.z], [11.0, 22.0, 33.0])
-            self.assertEqual([cam_only._ypr.x, cam_only._ypr.y, cam_only._ypr.z], [0.3, -0.4, 0.1])
-            self.assertEqual(cam_only.reset_calls, 1)
-            self.assertEqual(len(cam_only.view_provider_calls), 1)
-            self.assertEqual(len(raw_set_calls), 1)
-            self.assertTrue(raw_set_calls[0].inverted)
-            self.assertAlmostEqual(env["proj"].fov, 0.95, places=4)
-            mod.fini()
-        finally:
-            sys.modules.pop("replay_lab.mod_wotgim_replay_cam", None)
-            env["cleanup"]()
-
-    def test_take_screenshot_cwd_screenshots_fallback(self):
-        env = _install_fake_wot_modules()
-        old_cwd = os.getcwd()
-        with tempfile.TemporaryDirectory() as tmp:
-            try:
-                cwd_dir = Path(tmp) / "wot_cwd"
-                shots_dir = cwd_dir / "screenshots"
-                shots_dir.mkdir(parents=True)
-                old_shot = shots_dir / "old_000.png"
-                Image.new("RGB", (4, 4), (1, 2, 3)).save(old_shot, format="PNG")
-                os.utime(old_shot, (1000.0, 1000.0))
-
-                os.chdir(str(cwd_dir))
-                sys.modules.pop("replay_lab.mod_wotgim_replay_cam", None)
-                mod = importlib.import_module("replay_lab.mod_wotgim_replay_cam")
-                mod.init()
-
-                def fallback_screenshot(_fmt, _prefix):
-                    new_shot = shots_dir / "shot_001.png"
-                    Image.new("RGB", (8, 8), (99, 88, 77)).save(new_shot, format="PNG")
-
-                env["bw"].screenShot = fallback_screenshot
-                out_png = str(Path(tmp) / "captures" / "scene_x" / "cap.png")
-                results = []
-                mod._take_screenshot(out_png, {"scene_id": "scene_x"}, on_done=lambda ok: results.append(ok))
-                env["advance_time"](0.3)
-
-                self.assertEqual(results, [True])
-                self.assertTrue(os.path.isfile(out_png))
-                self.assertTrue(os.path.isfile(out_png[:-4] + ".json"))
-                self.assertTrue(old_shot.is_file())
-                mod.fini()
-            finally:
-                os.chdir(old_cwd)
-                sys.modules.pop("replay_lab.mod_wotgim_replay_cam", None)
-                env["cleanup"]()
-
-    def test_deferred_world_ready_scene_launch_and_rewind_dedup(self):
-        env = _install_fake_wot_modules()
-        old_lab = os.environ.get("WOT_GIM_REPLAY_LAB_DIR")
-        with tempfile.TemporaryDirectory() as tmp:
-            os.environ["WOT_GIM_REPLAY_LAB_DIR"] = tmp
-            try:
-                sys.modules.pop("replay_lab.mod_wotgim_replay_cam", None)
-                mod = importlib.import_module("replay_lab.mod_wotgim_replay_cam")
-                mod.init()
-
-                env["ctrl"].isClientReady = False
-                env["player"].inWorld = False
-                env["player"].isOnArena = False
-
-                replay_lab.write_active_job({
-                    "mode": "scene",
-                    "scene_id": "scene_wait",
-                    "replay_filename": "match.wotreplay",
-                    "time_sec": 42.0,
-                    "camera": {"pos": [3.0, 4.0, 5.0], "ypr": [0.4, -0.1, 0.0], "fov": 0.95},
-                    "hud_visible": True,
-                })
-
-                with mock.patch("replay_lab.mod_wotgim_replay_cam.time.time", lambda: env["state"]["now"]):
-                    env["ctrl"].onBattleLoadingFinished()
-                    self.assertFalse((Path(tmp) / "active_job.json").exists())
-                    self.assertIsNotNone(mod._pending_job)
-                    self.assertEqual(mod._job_phase, "waiting_ready")
-                    self.assertEqual(env["ctrl"].warped_to, [])
-
-                    env["advance_time"](1.0)
-                    self.assertEqual(env["ctrl"].warped_to, [])
-
-                    # Only isClientReady=True is not enough while inWorld=False
-                    env["ctrl"].isClientReady = True
-                    env["advance_time"](0.5)
-                    self.assertEqual(env["ctrl"].warped_to, [])
-
-                    # Once world is ready, must wait 0.08s settle buffer before timeWarp
-                    env["player"].inWorld = True
-                    env["player"].isOnArena = True
-                    env["advance_time"](0.04)
-                    self.assertEqual(env["ctrl"].warped_to, [])
-
-                    env["advance_time"](0.15)
-                    self.assertEqual(env["ctrl"].warped_to, [42.0])
-                    self.assertEqual(mod._job_phase, "warping")
-                    self.assertFalse(env["state"]["world_draw"])
-                    self.assertEqual(env["state"]["world_draw_calls"], [False])
-
-                    # Rewind triggers a second onClientReady / onBattleLoadingFinished -> must NOT restart job
-                    env["ctrl"].onClientReady()
-                    env["ctrl"].onBattleLoadingFinished()
-                    self.assertEqual(env["ctrl"].warped_to, [42.0])
-
-                    env["advance_time"](2.5)
-                    self.assertEqual(mod._job_phase, "done")
-                    self.assertEqual(env["ctrl"].warped_to, [42.0])
-                    self.assertTrue(env["state"]["world_draw"])
-                    self.assertEqual(env["state"]["world_draw_calls"], [False, True])
-                    env["ctrl"].onClientReady()
-                    self.assertEqual(env["ctrl"].warped_to, [42.0])
-
-                # Also verify capture mode waits for _is_world_ready() before showing ready toast
-                mod._cleanup_job_state()
-                env["ctrl"].isClientReady = False
-                toasts_before = len(env["state"]["toasts"])
-                replay_lab.write_active_job({
-                    "mode": "capture",
-                    "replay_filename": "match.wotreplay",
-                })
-                with mock.patch("replay_lab.mod_wotgim_replay_cam.time.time", lambda: env["state"]["now"]):
-                    env["ctrl"].onClientReady()
-                    self.assertEqual(mod._job_phase, "waiting_ready")
-                    self.assertEqual(len(env["state"]["toasts"]), toasts_before)
-                    env["advance_time"](0.5)
-                    self.assertEqual(len(env["state"]["toasts"]), toasts_before)
-
-                    env["ctrl"].isClientReady = True
-                    env["advance_time"](0.3)
-                    self.assertEqual(mod._job_phase, "done")
-                    self.assertIn("Replay ready", env["state"]["toasts"][-1])
-
-                mod.fini()
-            finally:
-                sys.modules.pop("replay_lab.mod_wotgim_replay_cam", None)
-                env["cleanup"]()
-                if old_lab is None:
-                    os.environ.pop("WOT_GIM_REPLAY_LAB_DIR", None)
-                else:
-                    os.environ["WOT_GIM_REPLAY_LAB_DIR"] = old_lab
-
-    def test_relative_screenshot_path_from_win64_cwd(self):
-        env = _install_fake_wot_modules()
-        old_cwd = os.getcwd()
-        with tempfile.TemporaryDirectory() as tmp:
-            try:
-                game_dir = Path(tmp) / "wot_game"
-                win64_dir = game_dir / "win64"
-                shots_dir = game_dir / "screenshots"
-                win64_dir.mkdir(parents=True)
-                os.chdir(str(win64_dir))
-
-                sys.modules.pop("replay_lab.mod_wotgim_replay_cam", None)
-                mod = importlib.import_module("replay_lab.mod_wotgim_replay_cam")
-                mod.init()
-
-                seen_calls = []
-
-                def win64_relative_screenshot(fmt, file_mask):
-                    seen_calls.append((fmt, file_mask))
-                    target_dir = os.path.normpath(os.path.join(os.getcwd(), os.path.dirname(file_mask)))
-                    os.makedirs(target_dir, exist_ok=True)
-                    fname = os.path.basename(file_mask) + "000.png"
-                    Image.new("RGB", (8, 8), (50, 60, 70)).save(os.path.join(target_dir, fname), format="PNG")
-
-                env["bw"].screenShot = win64_relative_screenshot
-                out_png = str(Path(tmp) / "captures" / "scene_rel" / "shot.png")
-                done = []
-                mod._take_screenshot(out_png, {"scene_id": "scene_rel"}, on_done=lambda ok: done.append(ok))
-                env["advance_time"](0.3)
-
-                self.assertEqual(done, [True])
-                self.assertEqual(len(seen_calls), 1)
-                fmt, mask = seen_calls[0]
-                self.assertEqual(fmt, "png")
-                self.assertFalse(os.path.isabs(mask))
-                self.assertTrue(mask.startswith("./../screenshots/wotgim_cap_"))
-                self.assertTrue(os.path.isfile(out_png))
-                self.assertTrue(os.path.isfile(out_png[:-4] + ".json"))
-                meta = json.loads(Path(out_png[:-4] + ".json").read_text(encoding="utf-8"))
-                self.assertEqual(meta["scene_id"], "scene_rel")
-                self.assertEqual(list(shots_dir.glob("*.png")), [])
-                mod.fini()
-            finally:
-                os.chdir(old_cwd)
-                sys.modules.pop("replay_lab.mod_wotgim_replay_cam", None)
-                env["cleanup"]()
 
     def test_mouse_scroll_fov_zoom_and_alt_speed_and_live_gate(self):
         env = _install_fake_wot_modules()
@@ -1482,78 +1073,6 @@ class TestReplayCamModAndPackaging(unittest.TestCase):
             sys.modules.pop("replay_lab.mod_wotgim_replay_cam", None)
             env["cleanup"]()
 
-    def test_intro_skip_logos_pbh_world_draw_and_rewind_terminated_survival(self):
-        env = _install_fake_wot_modules()
-        old_lab = os.environ.get("WOT_GIM_REPLAY_LAB_DIR")
-        with tempfile.TemporaryDirectory() as tmp:
-            os.environ["WOT_GIM_REPLAY_LAB_DIR"] = tmp
-            try:
-                sys.modules.pop("replay_lab.mod_wotgim_replay_cam", None)
-                mod = importlib.import_module("replay_lab.mod_wotgim_replay_cam")
-                mod.init()
-
-                gls = env["GameLoadingSettings"]()
-                pbh = env["PrebattleHighlightsController"]()
-
-                # Without active_job: logos and prebattle highlights run normally
-                self.assertEqual(gls.getLogos(), ("wg_logo",))
-                pbh._PrebattleHighlightsController__start()
-                self.assertEqual(pbh.orig_start_calls, 1)
-                self.assertEqual(pbh.skip_calls, 0)
-
-                # With fresh active_job: logos are skipped and PBH skips directly
-                replay_lab.write_active_job({
-                    "mode": "scene",
-                    "scene_id": "scene_intro",
-                    "replay_filename": "match.wotreplay",
-                    "time_sec": 35.0,
-                    "camera": {"pos": [4.0, 5.0, 6.0], "ypr": [0.2, -0.1, 0.0], "fov": 0.92},
-                })
-                self.assertEqual(gls.getLogos(), ())
-                pbh._PrebattleHighlightsController__start()
-                self.assertEqual(pbh.orig_start_calls, 1)
-                self.assertEqual(pbh.skip_calls, 1)
-
-                with mock.patch("replay_lab.mod_wotgim_replay_cam.time.time", lambda: env["state"]["now"]):
-                    env["ctrl"].onBattleLoadingFinished()
-                    env["advance_time"](0.1)
-                    self.assertEqual(mod._job_phase, "warping")
-                    self.assertFalse(env["state"]["world_draw"])
-                    self.assertFalse(env["state"]["hud_visible"])
-
-                    # Rewind fires onReplayTerminated mid-warp -> must be ignored!
-                    env["replay_events"].onReplayTerminated.fire()
-                    self.assertEqual(mod._job_phase, "warping")
-                    self.assertIsNotNone(mod._pending_job)
-                    self.assertFalse(env["state"]["world_draw"])
-
-                    # Warp finishes -> settles scene, restores worldDrawEnabled(True) & default HUD visible=True
-                    env["replay_events"].onTimeWarpFinish.fire()
-                    env["advance_time"](0.25)
-                    self.assertEqual(mod._job_phase, "done")
-                    self.assertTrue(env["state"]["world_draw"])
-                    self.assertEqual(env["state"]["world_draw_calls"], [False, True])
-                    self.assertTrue(env["state"]["hud_visible"])
-                    self.assertEqual(env["aih"].ctrlModeName, "video")
-                    self.assertAlmostEqual(env["proj"].fov, 0.92, places=4)
-
-                # After warp finishes, onReplayTerminated cleans up job state normally
-                env["replay_events"].onReplayTerminated.fire()
-                self.assertIsNone(mod._job_phase)
-                self.assertIsNone(mod._pending_job)
-
-                mod.fini()
-                # Hooks restored after fini()
-                self.assertEqual(gls.getLogos(), ("wg_logo",))
-                pbh._PrebattleHighlightsController__start()
-                self.assertEqual(pbh.orig_start_calls, 2)
-            finally:
-                sys.modules.pop("replay_lab.mod_wotgim_replay_cam", None)
-                env["cleanup"]()
-                if old_lab is None:
-                    os.environ.pop("WOT_GIM_REPLAY_LAB_DIR", None)
-                else:
-                    os.environ["WOT_GIM_REPLAY_LAB_DIR"] = old_lab
 
 
 class TestReplayLabHTTPAPI(unittest.TestCase):
@@ -1595,7 +1114,6 @@ class TestReplayLabHTTPAPI(unittest.TestCase):
                 "profile": "universal",
                 "atlas_scale": 4,
                 "dynamic_shadows": True,
-                "contact_shadows": True,
                 "water_effects": True,
                 "terrain_visuals": True,
             },
@@ -1653,7 +1171,7 @@ class TestReplayLabHTTPAPI(unittest.TestCase):
         return status, data
 
     def test_config_replay_cam_toggle_and_ui_startup_tab(self):
-        self.assertEqual(web_gui._patch_label("replay_cam_enabled"), "Replay Free Camera Mod")
+        self.assertEqual(web_gui._patch_label("replay_cam_enabled"), "Camera Studio Mod")
         prefs = app_paths.normalize_ui_prefs({"startup_tab": "replays"})
         self.assertEqual(prefs["startup_tab"], "replays")
 
@@ -1674,46 +1192,99 @@ class TestReplayLabHTTPAPI(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertFalse(patched["config"]["replay_cam_enabled"])
 
-    def test_get_replay_lab_and_capture_image_routes(self):
+    def test_get_replay_lab_route_and_removed_routes(self):
         with mock.patch.object(web_gui, "is_wot_running", return_value=False):
             status, state = self._get("/api/replay-lab")
         self.assertEqual(status, 200)
         self.assertTrue(state["enabled"])
-        self.assertFalse(state["core_has_mod"])
-        self.assertEqual(state["scenes"], [])
-        self.assertEqual(state["captures"], [])
+        self.assertFalse(state["studio"]["built"])
+        self.assertEqual(state["studio"]["action"], "build")
+        self.assertEqual(state["replays_dir"], str(self.game_dir / "replays"))
         self.assertEqual(len(state["client_replays"]), 1)
         self.assertEqual(state["client_replays"][0]["filename"], "match_01.wotreplay")
         self.assertFalse(state["wot_running"])
-        self.assertEqual(state["data_dir"], str(self.lab_dir))
 
-        # Write a core archive containing REPLAY_CAM_MOD_ENTRY
-        core_path = self.out_dir / unified_core.CORE_WOTMOD
-        with zipfile.ZipFile(core_path, "w", compression=zipfile.ZIP_STORED) as zf:
-            zf.writestr(unified_core.REPLAY_CAM_MOD_ENTRY, b"pyc")
+        # Build and sync standalone package -> studio.synced becomes True
+        (self.game_dir / "res" / "packages").mkdir(parents=True, exist_ok=True)
+        (self.game_dir / "res" / "packages" / "misc.pkg").write_bytes(b"")
+        res_build = replay_lab.build_camera_studio_wotmod(str(self.out_dir))
+        mods_dir = self.game_dir / "mods" / "2.4.2.0"
+        replay_lab.sync_camera_studio_package(res_build["path"], str(mods_dir))
         with mock.patch.object(web_gui, "is_wot_running", return_value=True):
             status, state2 = self._get("/api/replay-lab")
         self.assertEqual(status, 200)
-        self.assertTrue(state2["core_has_mod"])
+        self.assertTrue(state2["studio"]["synced"])
         self.assertTrue(state2["wot_running"])
 
-        # Capture image serving + validation + 404
-        cap_path = replay_lab.resolve_capture_path("scene_a", "shot.png")
-        cap_path.parent.mkdir(parents=True, exist_ok=True)
-        Image.new("RGB", (4, 4), (10, 20, 30)).save(cap_path, format="PNG")
-        png_bytes = cap_path.read_bytes()
+        # Removed scene/capture routes return 404
+        self.assertEqual(self._get("/api/replay-lab/capture-image?scene=a&file=b.png")[0], 404)
+        self.assertEqual(self._post("/api/replay-lab/scenes", {})[0], 404)
+        self.assertEqual(self._post("/api/replay-lab/scenes/delete", {})[0], 404)
+        self.assertEqual(self._post("/api/replay-lab/captures/delete", {})[0], 404)
 
-        status, raw, hdrs = self._request(
-            "GET", "/api/replay-lab/capture-image?scene=scene_a&file=shot.png", parse_json=False
-        )
+    def test_map_icon_and_replay_enrichment_and_blast_wave(self):
+        from replay_lab import blast_wave
+
+        # Enrichment adds vehicle_dir, vehicle_display_name, battle_type_name
+        enriched = replay_lab.enrich_client_replays([{
+            "map_name": "01_karelia",
+            "map_display_name": "Karelia",
+            "vehicle": "uk-GB94_Centurion_Mk5-1_RAAC",
+            "battle_type": 1,
+        }], str(self.game_dir))
+        self.assertEqual(enriched[0]["vehicle_dir"], "GB94_Centurion_Mk5-1_RAAC")
+        self.assertEqual(enriched[0]["vehicle_display_name"], "Centurion Mk5-1 RAAC")
+        self.assertEqual(enriched[0]["battle_type_name"], "Random Battle")
+
+        # Map icon route serves PNG from gui*.pkg and rejects invalid/missing
+        import io
+        gui_pkg = self.game_dir / "res" / "packages" / "gui-part1.pkg"
+        gui_pkg.parent.mkdir(parents=True, exist_ok=True)
+        buf = io.BytesIO()
+        Image.new("RGB", (8, 8), (20, 80, 40)).save(buf, format="PNG")
+        png_bytes = buf.getvalue()
+        with zipfile.ZipFile(gui_pkg, "w", compression=zipfile.ZIP_STORED) as zf:
+            zf.writestr("gui/maps/icons/map/small/01_karelia.png", png_bytes)
+
+        status, raw, hdrs = self._request("GET", "/api/map-icon?map=01_karelia", parse_json=False)
         self.assertEqual(status, 200)
         self.assertEqual(raw, png_bytes)
         self.assertEqual(hdrs.get("Content-Type"), "image/png")
-        self.assertEqual(hdrs.get("Cache-Control"), "private, max-age=60")
+        self.assertEqual(self._get("/api/map-icon?map=../evil")[0], 404)
+        self.assertEqual(self._get("/api/map-icon?map=missing_map")[0], 404)
 
-        self.assertEqual(self._get("/api/replay-lab/capture-image?scene=scene_a&file=missing.png")[0], 404)
-        self.assertEqual(self._get("/api/replay-lab/capture-image?scene=../etc&file=shot.png")[0], 400)
-        self.assertEqual(self._get("/api/replay-lab/capture-image?scene=scene_a&file=shot.jpg")[0], 400)
+        # Blast wave prefab + gpu_wind amplification & packaging
+        sample_prefab = json.dumps({
+            "objects": {
+                "name": "simple_shot",
+                "children": [{
+                    "name": "Impulses_Vector_Field_Forward",
+                    "components": {
+                        "BW::EffectInitPropertyCalcComponent": {
+                            "calcs": [{
+                                "componentPropertyDest/propertyPath": "particleSize",
+                                "componentPropertyCalcExpr/expression": {
+                                    "__ctype__": "BW::variables::ConstantFloatExpression",
+                                    "__cvalue__": {"floatValue": 10.0},
+                                },
+                            }]
+                        },
+                        "BW::Particle": {"startSpeed": {"x": 1.0, "y": 1.0}},
+                    },
+                }],
+            }
+        }).encode("utf-8")
+        amplified = json.loads(blast_wave.amplify_shot_prefab(sample_prefab).decode("utf-8"))
+        vf_node = amplified["objects"]["children"][0]
+        scaled_size = vf_node["components"]["BW::EffectInitPropertyCalcComponent"]["calcs"][0]["componentPropertyCalcExpr/expression"]["__cvalue__"]["floatValue"]
+        self.assertAlmostEqual(scaled_size, 23.0, places=2)
+        self.assertAlmostEqual(vf_node["components"]["BW::Particle"]["startSpeed"]["x"], 1.4, places=2)
+
+        wind_node = wot_common.BWNode("root", wot_common.TYPE_SECTION)
+        wind_node.children.append(wot_common.BWNode("enabled", wot_common.TYPE_BOOL, True))
+        wind_node.children.append(wot_common.BWNode("grassInfluence", wot_common.TYPE_STRING, "0.5"))
+        packed_wind = blast_wave.amplify_gpu_wind(wot_common.encode_packed_xml(wind_node))
+        self.assertEqual(wot_common.decode_packed_xml(packed_wind).find_value("grassInfluence"), "1.0")
 
     def test_browse_replay_browser_desktop_and_tk_helper(self):
         # Missing token rejected
@@ -1775,123 +1346,32 @@ class TestReplayLabHTTPAPI(unittest.TestCase):
         )
         fake_root.destroy.assert_called_once()
 
-    def test_scenes_and_captures_crud_routes(self):
-        # Invalid scene -> 400
-        status, _ = self._post("/api/replay-lab/scenes", {"time_sec": -5})
-        self.assertEqual(status, 400)
-
-        # Valid scene -> 200
-        status, created = self._post("/api/replay-lab/scenes", {
-            "id": "bridge_01",
-            "name": "Bridge Shot",
-            "replay_path": str(self.replay_file),
-            "time_sec": 75.5,
-            "camera": {"pos": [1, 2, 3], "ypr": [0.1, -0.2, 0.0], "fov": 1.0},
-            "hud_visible": False,
-        })
-        self.assertEqual(status, 200)
-        self.assertEqual(created["scene"]["id"], "bridge_01")
-        self.assertEqual(len(created["scenes"]), 1)
-
-        # Capture delete: invalid -> 400, missing -> 404, existing -> 200
-        self.assertEqual(self._post("/api/replay-lab/captures/delete", {"scene_id": "../bad", "file": "a.png"})[0], 400)
-        self.assertEqual(self._post("/api/replay-lab/captures/delete", {"scene_id": "bridge_01", "file": "nope.png"})[0], 404)
-
-        cap_path = replay_lab.resolve_capture_path("bridge_01", "shot1.png")
-        cap_path.parent.mkdir(parents=True, exist_ok=True)
-        Image.new("RGB", (4, 4)).save(cap_path, format="PNG")
-        cap_path.with_suffix(".json").write_text("{}", encoding="utf-8")
-
-        status, del_cap = self._post("/api/replay-lab/captures/delete", {"scene_id": "bridge_01", "file": "shot1.png"})
-        self.assertEqual(status, 200)
-        self.assertEqual(del_cap, {"ok": True})
-        self.assertFalse(cap_path.exists())
-
-        # Scene delete: missing -> 404, existing with delete_captures -> 200
-        self.assertEqual(self._post("/api/replay-lab/scenes/delete", {"id": "missing"})[0], 404)
-        status, del_scene = self._post("/api/replay-lab/scenes/delete", {"id": "bridge_01", "delete_captures": True})
-        self.assertEqual(status, 200)
-        self.assertEqual(del_scene, {"ok": True, "scenes": []})
-        self.assertFalse((self.lab_dir / "captures" / "bridge_01").exists())
-
-    def test_launch_route_capture_scene_and_errors(self):
+    def test_launch_route_and_errors(self):
         # WoT running -> 409
         with mock.patch.object(web_gui, "is_wot_running", return_value=True):
-            status, err_body = self._post("/api/replay-lab/launch", {"mode": "capture", "replay_path": str(self.replay_file)})
+            status, err_body = self._post("/api/replay-lab/launch", {"replay_path": str(self.replay_file)})
         self.assertEqual(status, 409)
         self.assertIn("Close World of Tanks", err_body["error"])
 
-        # Missing replay_path in capture mode -> 400
+        # Missing replay_path -> 400
         with mock.patch.object(web_gui, "is_wot_running", return_value=False):
-            status, _ = self._post("/api/replay-lab/launch", {"mode": "capture"})
+            status, _ = self._post("/api/replay-lab/launch", {})
         self.assertEqual(status, 400)
 
-        # Valid capture launch -> 200
+        # Valid launch -> 200
         with mock.patch.object(web_gui, "is_wot_running", return_value=False), \
-             mock.patch.object(web_gui, "launch_replay", return_value={"ok": True, "pid": 111}) as launch_mock:
-            status, res = self._post("/api/replay-lab/launch", {"mode": "capture", "replay_path": str(self.replay_file)})
+             mock.patch.object(web_gui, "launch_replay", return_value={"ok": True, "pid": 111, "replay_path": str(self.replay_file)}) as launch_mock:
+            status, res = self._post("/api/replay-lab/launch", {"replay_path": str(self.replay_file)})
         self.assertEqual(status, 200)
         self.assertTrue(res["ok"])
-        self.assertEqual(res["mode"], "capture")
-        self.assertIsNone(res["screenshot_out"])
-        launch_mock.assert_called_once_with(
-            str(self.game_dir),
-            str(self.replay_file),
-            {"mode": "capture", "replay_path": str(self.replay_file), "auto_accept_version": True},
-        )
-
-        # Missing scene -> 404
-        with mock.patch.object(web_gui, "is_wot_running", return_value=False):
-            status, _ = self._post("/api/replay-lab/launch", {"mode": "scene", "scene_id": "missing_scene"})
-        self.assertEqual(status, 404)
-
-        # Save a scene and launch with auto_screenshot + meta snapshot
-        self._post("/api/replay-lab/scenes", {
-            "id": "scene_snap",
-            "name": "Bridge",
-            "replay_path": str(self.replay_file),
-            "time_sec": 30.0,
-            "camera": {"pos": [1, 2, 3], "ypr": [0.1, 0.2, 0.0], "fov": 1.0},
-            "hud_visible": True,
-        })
-        with mock.patch.object(web_gui, "is_wot_running", return_value=False), \
-             mock.patch.object(web_gui, "launch_replay", return_value={"ok": True, "pid": 222}) as launch_mock:
-            status, res = self._post("/api/replay-lab/launch", {
-                "mode": "scene",
-                "scene_id": "scene_snap",
-                "hide_hud": True,
-                "auto_screenshot": True,
-                "auto_close": True,
-                "label": "Ultra High Test",
-            })
-        self.assertEqual(status, 200)
-        self.assertTrue(res["ok"])
-        self.assertEqual(res["mode"], "scene")
-        self.assertIsNotNone(res["screenshot_out"])
-        self.assertTrue(res["screenshot_out"].endswith(".png"))
-        self.assertIn("scene_snap", res["screenshot_out"])
-
-        job_arg = launch_mock.call_args.args[2]
-        self.assertEqual(job_arg["mode"], "scene")
-        self.assertEqual(job_arg["scene_id"], "scene_snap")
-        self.assertFalse(job_arg["hud_visible"])
-        self.assertTrue(job_arg["hide_hud"])
-        self.assertTrue(job_arg["capture"])
-        self.assertTrue(job_arg["quit_after"])
-        self.assertEqual(job_arg["capture_path"], res["screenshot_out"])
-        self.assertEqual(job_arg["meta"], {
-            "label": "Ultra High Test",
-            "profile": "high",
-            "atlas_scale": 4,
-            "tanks_count": 1,
-            "include_camos": True,
-            "replay_cam_enabled": True,
-        })
+        self.assertEqual(res["pid"], 111)
+        self.assertEqual(res["replay_path"], str(self.replay_file))
+        launch_mock.assert_called_once_with(str(self.game_dir), str(self.replay_file))
 
         # FileNotFoundError from launch_replay -> 400
         with mock.patch.object(web_gui, "is_wot_running", return_value=False), \
              mock.patch.object(web_gui, "launch_replay", side_effect=FileNotFoundError("WorldOfTanks.exe not found")):
-            status, _ = self._post("/api/replay-lab/launch", {"mode": "capture", "replay_path": str(self.replay_file)})
+            status, _ = self._post("/api/replay-lab/launch", {"replay_path": str(self.replay_file)})
         self.assertEqual(status, 400)
 
 

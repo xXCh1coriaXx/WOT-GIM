@@ -66,7 +66,7 @@ Run `index` again after a game update or a shader change.
 
 It was ambient shading, not shadows. The low-precision depth turns a smooth distant surface into steps: the water tower had 551 depth values, and only 15 after conversion. Each step got its own shading band.
 
-**Fix:** `ao_kernel.py` makes stages 1–4 read the precise depth. Contact shadows use it too. Banding fell from 6.47 to 0.10 (captures `135144` and `140059`). The shadow mask itself was clean, so shadow settings couldn't have fixed this.
+**Fix:** `ao_kernel.py` makes stages 1–4 read the precise depth. Our contact shadows, since removed, used it too. Banding fell from 6.47 to 0.10 (captures `135144` and `140059`). The shadow mask itself was clean, so shadow settings couldn't have fixed this. The precise depth is now read only when zoomed in, see [finding 8](#finding-8-cheaper-shadow-and-ambient-shading-passes).
 
 ## Finding 2: jagged "teeth" on sunlit armour
 
@@ -109,3 +109,72 @@ Parts with cut-out transparency (probably #514 and #516–#518) are left out on 
 ## Finding 4: rocks turning black up close
 
 The rock shader multiplies colour by the blue channel of the map's normal texture, and our old map upscaler had set blue to 0. Black pixels went from 0% far away to 53% close up. Keeping the original blue fixed it, confirmed in game. Map textures were later removed from the mod. See [engine notes, section 6](../../textures/docs/ENGINE_NOTES.md#6-map-textures-no-longer-in-the-mod).
+
+## Finding 5: blurry shadows of a tank on itself
+
+Seen at 3× shadow resolution, while shadows on the ground looked crisp. Both use the same map and shader. Checked on the seven RenderDoc frames `wot_20261210_210923_frame*.rdc` against ray-traced shadows of the same models (six of them; `1927` was checked by eye).
+
+- **The 6×6 filter was too wide.** It covered about 24×45 mm, as thick as a handrail: 12–30 screen pixels on a turret up close, 2–5 on the ground.
+- **The stock shadow bounds leave 12 pixels (at 1×) unused on each side.** Armour near that border, which is close to the camera, read the wrong spot and got a solid false shadow (frame 7052).
+- **The sharp map blended into the next one over 4 m.** The next one is about ten times coarser, and in close-ups that covered the player's own tank.
+
+**Fix:** `shadow_kernel.py` uses 4×4 taps in stages 1–16, sharpens the edge by up to 2× where it's magnified, reads up to the border, and blends over 1 m. Trees are unchanged. Replaying the frames on an RX 9070 XT:
+
+- shadow error on tanks fell by 30–86%
+- the pass went from 0.21–0.37 ms to 0.12–0.18 ms
+- ground shadows kept their shape, with slightly cleaner edges
+
+A 4× map removes another 8–20% of the error. Drawing the shadow map from front faces instead of back faces was much worse, and a smaller bias didn't help. **It hasn't been confirmed in game yet.**
+
+## Finding 6: two shadows of the same part
+
+At some angles a handrail had its thin, correct shadow and a wide dark band beside it. Seen in the RenderDoc frames `wot_20261210_220038_frame*.rdc`, clearest in `24982` and `31437`.
+
+The band was our own contact shadow. It looked for things in the way using only the picture on screen, so it couldn't know how thick they were. It assumed up to 2% of the distance, at most 1.5 m, which turns a rail into a wall. Twigs in front of the camera also left marks on the tank.
+
+Shadow error against ray tracing, lower is better:
+
+| Frame | Shadow map only | With our contact shadows | With the game's own |
+|---|---:|---:|---:|
+| `24982` | 0.036 | 0.073 | 0.037 |
+| `12038` | 0.031 | 0.056 | 0.031 |
+| `14519` | 0.015 | 0.016 | 0.015 |
+| `16522` | 0.034 | 0.065 | 0.034 |
+| `26762` | 0.019 | 0.029 | 0.019 |
+| `27845` | 0.030 | 0.056 | 0.030 |
+| `30808` | 0.026 | 0.064 | 0.028 |
+| `31437` | 0.031 | 0.094 | 0.032 |
+
+Shorter and thinner versions were tried (rays of 2–15 cm, thickness of 1–10 cm). The best ones only matched having none. Distant tanks in `30808` didn't gain either.
+
+**Fix:** removed from the mod, so the game's own version runs. Don't add it back. All frames come from one map with a very low sun, so a high sun is untested.
+
+## Finding 7: scenery shadows are equally sharp at any height
+
+The top of a tower cast an edge as hard as its feet. The scenery shadow map has texels of 1 cm near the camera, and the game's filter (`asm#13–18`) reaches about one texel whatever the height, so every edge is 1–2 cm wide. The sun is 0.53° across: 30 m up, a real edge is about 28 cm wide.
+
+**Fix:** `asm_soft.hlsl` finds what blocks the sun, measures how far away it is and widens the filter to match. Contact stays sharp and the edge softens gradually with the gap. Notes for later work:
+
+- One map holds 384 tiles of 256 texels. The 160 m around the camera has four levels of detail (1, 2, 4 and 8 cm texels) and the rest of the map three more, up to 1.7 m. Wide blurs read a coarser level, so they cost no extra reads, and the filter eases into it before switching to hide the seam.
+- The game loads the `.10` file. Stages 13–18 run at maximum Shadow Quality: odd ones fade into the distant tiles, and each pair adds a cloud layer. Lower qualities keep the game's filter.
+- On RDNA 4 the filter's reads are almost free and the search for the blocker is what costs. Sharing it across each 2×2 pixel block and leaving early where nothing blocks the sun took the pass from up to 0.5 ms to 0.12–0.24 ms (the game's own: 0.09–0.15 ms). 16-bit maths was slower.
+- The game draws a tile once and keeps it: none of the 26 saved frames redraws one. Doubling the map's resolution (`SceneryAtlasScale=2`) therefore costs video memory, not speed. The filter uses the extra texels by itself.
+
+**It hasn't been confirmed in game yet.**
+
+## Finding 8: cheaper shadow and ambient shading passes
+
+**Shadow maps: one read can do the work of four.** The tank and tree filters read the shadow map once per texel: 16 and 36 times per pixel. The game's sampler for that map (`SS_DEPTH_ATLAS`) is linear, so one read placed between two texels returns both, already weighted. 4 and 9 reads now give the same picture: over eight saved frames no pixel differs by more than 2 of 255 steps.
+
+**Ambient shading: exact depth only with zoom.** Reading the full-size precise depth (finding 1) tripled the cost of the pass. The error of the low-precision copy depends on the zoom: on average 1 of 255 steps in the normal camera (53° and wider), 2–6 at 20–30° and 7–16 below 14°. Views wider than 44° now use the copy again. Frames where it seems larger have it under the interface panels, where the game writes a fake depth.
+
+GPU time at 2560×1440 on an RX 9070 XT, with the game closed:
+
+| Pass | Game's own | Before | Now |
+|---|---:|---:|---:|
+| Tank shadows (`dynamic_shadows#7`) | 0.07–0.13 ms | 0.11–0.18 ms | 0.08–0.12 ms |
+| Tree shadows (`dynamic_shadows#18`), trees nearby | 0.05–0.06 ms | 0.20–0.29 ms | 0.07–0.10 ms |
+| Ambient shading (`ssao/ao#3`), normal camera | 0.08–0.15 ms | 0.22–0.34 ms | 0.07–0.14 ms |
+| Ambient shading, zoomed in | 0.11–0.15 ms | 0.32–0.34 ms | unchanged |
+
+The game's half-size level of the precise depth (its second mip) doesn't work as a cheap replacement. It keeps the farthest of every 2×2 pixels, which shifts the shading on slopes.

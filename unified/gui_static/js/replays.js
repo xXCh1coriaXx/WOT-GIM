@@ -1,102 +1,68 @@
-  function formatReplayTime(sec) {
-    const val = Math.max(0, Number(sec) || 0);
-    const mins = Math.floor(val / 60);
-    const rem = val - mins * 60;
-    return `${String(mins).padStart(2, "0")}:${rem.toFixed(1).padStart(4, "0")}`;
+  const ROMAN_TIERS = ["", "I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X", "XI"];
+  const SHORT_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+  function formatReplayVehicle(r) {
+    if (r?.vehicle_display_name) return r.vehicle_display_name;
+    const text = String(r?.vehicle_dir || r?.vehicle || "").trim();
+    if (!text) return "";
+    const idx = text.indexOf(":");
+    const dash = text.indexOf("-");
+    const splitAt = idx >= 0 ? idx : dash;
+    const model = splitAt >= 0 ? text.slice(splitAt + 1) : text;
+    return model.replace(/^[A-Za-z]+\d+_/, "").replace(/_/g, " ");
   }
 
-  function captureKey(cap) {
-    return cap ? `${cap.scene_id}/${cap.filename}` : "";
+  function formatRomanTier(tier) {
+    const n = Number(tier);
+    if (!Number.isInteger(n) || n < 1) return "";
+    return ROMAN_TIERS[n] || String(n);
   }
 
-  function captureImageUrl(cap) {
-    return `/api/replay-lab/capture-image?${new URLSearchParams({ scene: cap.scene_id, file: cap.filename })}`;
-  }
-
-  function formatCaptureLabel(cap) {
-    if (!cap) return "None";
-    return cap.meta?.label || cap.filename;
-  }
-
-  function syncAbSlotSelection(captures) {
-    const list = captures || [];
-    const findMatch = (selected) => selected
-      ? list.find((c) => c.scene_id === selected.scene_id && c.filename === selected.filename) || null
-      : null;
-    state.abCaptureA = findMatch(state.abCaptureA);
-    state.abCaptureB = findMatch(state.abCaptureB);
-  }
-
-  async function loadReplayLab(forcePopulate = false) {
-    try {
-      const data = await apiFetch("/api/replay-lab");
-      state.replayLab = data;
-      const scenes = data.scenes || [];
-      if (state.activeSceneId && !scenes.some((s) => s.id === state.activeSceneId)) {
-        state.activeSceneId = "";
-      }
-      if (!state.activeSceneId && !state.replayNewSceneDraft && scenes.length > 0) {
-        state.activeSceneId = scenes[0].id;
-      }
-      syncAbSlotSelection(data.captures);
-      renderReplayLab(forcePopulate);
-    } catch (err) {
-      toast(`Replay Lab error: ${err.message}`, "err");
+  function formatFriendlyDate(r) {
+    const raw = String(r?.date_time || "").trim();
+    const m = /^(\d{2})\.(\d{2})\.(\d{4})\s+(\d{2}):(\d{2})/.exec(raw);
+    if (m) {
+      const month = SHORT_MONTHS[Number(m[2]) - 1] || m[2];
+      return `${m[1]} ${month} ${m[3]} · ${m[4]}:${m[5]}`;
     }
-  }
-
-  function updateSceneAnglesDegrees() {
-    const el = $("sceneAnglesDegrees");
-    if (!el) return;
-    const radToDeg = (id, fallback = 0) => {
-      const v = Number($(id)?.value);
-      const rad = Number.isFinite(v) ? v : fallback;
-      return ((rad * 180) / Math.PI).toFixed(1);
-    };
-    el.textContent = `Yaw ${radToDeg("sceneCamYaw", 0)}° · Pitch ${radToDeg("sceneCamPitch", 0)}° · Roll ${radToDeg("sceneCamRoll", 0)}° · FOV ${radToDeg("sceneCamFov", 1.0472)}°`;
-  }
-
-  function populateSceneInspector(scene) {
-    const pos = scene?.camera?.pos || [0, 50, 0];
-    const ypr = scene?.camera?.ypr || [0, 0, 0];
-    const fov = scene?.camera?.fov ?? 1.0472;
-    const timeSec = scene?.time_sec ?? 0;
-
-    if ($("sceneName")) $("sceneName").value = scene?.name || "";
-    if ($("sceneReplayPath")) $("sceneReplayPath").value = scene?.replay_path || "";
-    if ($("sceneTimeSec")) $("sceneTimeSec").value = String(timeSec);
-    if ($("sceneTimeFormatted")) $("sceneTimeFormatted").textContent = formatReplayTime(timeSec);
-    if ($("sceneCamX")) $("sceneCamX").value = String(pos[0] ?? 0);
-    if ($("sceneCamY")) $("sceneCamY").value = String(pos[1] ?? 0);
-    if ($("sceneCamZ")) $("sceneCamZ").value = String(pos[2] ?? 0);
-    if ($("sceneCamYaw")) $("sceneCamYaw").value = String(ypr[0] ?? 0);
-    if ($("sceneCamPitch")) $("sceneCamPitch").value = String(ypr[1] ?? 0);
-    if ($("sceneCamRoll")) $("sceneCamRoll").value = String(ypr[2] ?? 0);
-    if ($("sceneCamFov")) $("sceneCamFov").value = String(fov);
-    if ($("sceneHideHud")) $("sceneHideHud").checked = scene?.hud_visible === false;
-    if ($("sceneNotes")) $("sceneNotes").value = scene?.notes || "";
-    if ($("btnDeleteScene")) $("btnDeleteScene").disabled = false;
-    if ($("btnLaunchScene")) $("btnLaunchScene").disabled = !scene?.id;
-    updateSceneAnglesDegrees();
+    if (raw) return raw;
+    if (r?.mtime) {
+      const d = new Date(r.mtime * 1000);
+      return d.toLocaleDateString(undefined, { day: "2-digit", month: "short", year: "numeric" });
+    }
+    return "";
   }
 
   function renderReplayCamStatus() {
-    const lab = state.replayLab;
-    const enabled = (state.draft?.replay_cam_enabled ?? lab?.enabled) !== false;
+    const studio = state.status?.replay_studio || state.replayLab?.studio;
+    const enabled = (state.draft?.replay_cam_enabled ?? studio?.enabled ?? state.replayLab?.enabled) !== false;
     if ($("chkReplayCamEnabled")) $("chkReplayCamEnabled").checked = enabled;
+
+    const pill = $("replayStudioFilePill");
+    if (pill) {
+      const sizeText = studio?.size ? ` · ${formatBytes(studio.size)}` : "";
+      pill.textContent = `${studio?.wotmod || "wotgim_camera_studio.wotmod"}${sizeText}`;
+    }
 
     const badge = $("replayCamStatusBadge");
     if (!badge) return;
-    if (!lab) {
+    if (!studio && !state.replayLab) {
       badge.textContent = "Checking…";
       badge.className = "pill-badge pill-neutral";
-    } else if (enabled && lab.core_has_mod) {
-      badge.textContent = "Installed in Core";
+    } else if (studio?.error) {
+      badge.textContent = "Blocked";
+      badge.className = "pill-badge pill-red";
+      badge.title = studio.error;
+    } else if (enabled && studio?.synced) {
+      badge.textContent = "Installed";
       badge.className = "pill-badge pill-green";
-    } else if (enabled && !lab.core_has_mod) {
-      badge.textContent = "Pending Core Sync";
+    } else if (enabled && studio?.action === "sync") {
+      badge.textContent = "Sync Pending";
       badge.className = "pill-badge pill-amber";
-    } else if (!enabled && lab.core_has_mod) {
+    } else if (enabled) {
+      badge.textContent = "Pending Build";
+      badge.className = "pill-badge pill-amber";
+    } else if (!enabled && studio?.installed) {
       badge.textContent = "Disabled (Sync to Remove)";
       badge.className = "pill-badge pill-amber";
     } else {
@@ -105,113 +71,89 @@
     }
   }
 
-  function renderReplayCaptures() {
+  function renderReplayList() {
     const lab = state.replayLab;
-    const scenes = lab?.scenes || [];
-    const captures = lab?.captures || [];
+    const replays = lab?.client_replays || [];
+    const listEl = $("replayClientList");
+    const emptyEl = $("replayClientEmpty");
 
-    if ($("abSlotALabel")) $("abSlotALabel").textContent = formatCaptureLabel(state.abCaptureA);
-    if ($("abSlotBLabel")) $("abSlotBLabel").textContent = formatCaptureLabel(state.abCaptureB);
-    if ($("btnCompareCaptures")) $("btnCompareCaptures").disabled = !(state.abCaptureA && state.abCaptureB);
+    if ($("tabCountReplays")) $("tabCountReplays").textContent = String(replays.length);
+    if ($("replayFolderPath")) {
+      $("replayFolderPath").textContent = lab?.replays_dir ? `Folder: ${lab.replays_dir}` : "";
+    }
+    if (!listEl) return;
 
-    const grid = $("replayCapturesGrid");
-    if (!grid) return;
-    if (captures.length === 0) {
-      grid.innerHTML = `<p class="muted">No PNG captures yet. Launch a scene with Auto-Screenshot or press Ctrl+F9 in a replay.</p>`;
+    const query = ($("replaySearchInput")?.value || "").trim().toLowerCase();
+    const filtered = query
+      ? replays.filter((r) => {
+          const hay = [
+            r.map_display_name,
+            r.map_name,
+            r.vehicle_display_name,
+            r.vehicle_dir,
+            r.vehicle,
+            r.battle_type_name,
+            r.filename,
+            r.date_time,
+          ].filter(Boolean).join(" ").toLowerCase();
+          return hay.includes(query);
+        })
+      : replays;
+
+    if (emptyEl) emptyEl.hidden = replays.length > 0;
+    if (replays.length === 0) {
+      listEl.innerHTML = "";
       return;
     }
-    const sceneNames = new Map(scenes.map((s) => [s.id, s.name || s.id]));
-    const keyA = captureKey(state.abCaptureA);
-    const keyB = captureKey(state.abCaptureB);
-    grid.innerHTML = captures.map((cap, idx) => {
-      const k = captureKey(cap);
-      const isA = k === keyA;
-      const isB = k === keyB;
-      const meta = cap.meta || {};
-      const label = meta.label || cap.filename;
-      const ts = new Date((meta.captured_at || cap.mtime || 0) * 1000).toLocaleString();
-      const sceneLabel = sceneNames.get(cap.scene_id) || (cap.scene_id === "manual" ? "Manual" : cap.scene_id);
-      const pills = [
-        sceneLabel ? `<span class="pill">${escapeHtml(sceneLabel)}</span>` : "",
-        meta.profile ? `<span class="pill">VRAM: ${escapeHtml(meta.profile)}</span>` : "",
-        meta.atlas_scale != null ? `<span class="pill">Atlas: ${escapeHtml(meta.atlas_scale)}×</span>` : "",
-        meta.tanks_count != null ? `<span class="pill">${escapeHtml(meta.tanks_count)} tanks</span>` : "",
-        isA ? `<span class="pill pill-accent">Slot A</span>` : "",
-        isB ? `<span class="pill pill-blue">Slot B</span>` : "",
+    if (filtered.length === 0) {
+      listEl.innerHTML = `<p class="muted">No replays match "${escapeHtml(query)}".</p>`;
+      return;
+    }
+
+    listEl.innerHTML = filtered.map((r) => {
+      const title = r.map_display_name || r.map_name || r.filename;
+      const vehicleName = formatReplayVehicle(r);
+      const roman = formatRomanTier(r.vehicle_tier);
+      const dateStr = formatFriendlyDate(r);
+      const sizeStr = r.size ? formatBytes(r.size) : "";
+      const meta = [vehicleName, dateStr, sizeStr].filter(Boolean).join(" · ");
+      const mapImg = r.map_name
+        ? `<img class="replay-thumb-img" src="/api/map-icon?map=${encodeURIComponent(r.map_name)}" alt="" loading="lazy" decoding="async" />`
+        : "";
+      const tankImg = r.vehicle_dir
+        ? `<img class="replay-thumb-img" src="/api/vehicle-icon?vehicle=${encodeURIComponent(r.vehicle_dir)}" alt="" loading="lazy" decoding="async" />`
+        : "";
+      const badges = [
+        roman ? `<span class="pill">Tier ${escapeHtml(roman)}</span>` : "",
+        r.battle_type_name ? `<span class="pill">${escapeHtml(r.battle_type_name)}</span>` : "",
       ].filter(Boolean).join("");
-      return `<article class="catalog-card replay-capture-card ${isA ? "is-ab-a" : ""} ${isB ? "is-ab-b" : ""}">
-        <div class="replay-capture-preview">
-          <img src="${escapeHtml(captureImageUrl(cap))}" alt="${escapeHtml(label)}" loading="lazy" decoding="async" />
+      return `<div class="replay-item" role="listitem" title="${escapeHtml(r.filename || "")}">
+        <div class="replay-item-thumbs">
+          <div class="replay-thumb-map">${mapImg}</div>
+          ${r.vehicle_dir ? `<div class="replay-thumb-tank">${tankImg}</div>` : ""}
         </div>
-        <div class="catalog-card-name">${escapeHtml(label)}</div>
-        <div class="catalog-card-dir">${escapeHtml(ts)}</div>
-        <div class="catalog-stats">${pills}</div>
-        <div class="replay-capture-actions">
-          <button type="button" class="btn btn-secondary btn-xs" data-capture-set-a="${idx}">${isA ? "A ✓" : "Set A"}</button>
-          <button type="button" class="btn btn-secondary btn-xs" data-capture-set-b="${idx}">${isB ? "B ✓" : "Set B"}</button>
-          <button type="button" class="btn btn-danger-ghost btn-xs" data-capture-delete="${idx}">Delete</button>
+        <div class="replay-item-main">
+          <div class="replay-item-head">
+            <span class="replay-item-title">${escapeHtml(title)}</span>
+            ${badges ? `<div class="replay-item-badges">${badges}</div>` : ""}
+          </div>
+          <div class="replay-item-meta">${escapeHtml(meta || r.filename)}</div>
         </div>
-      </article>`;
+        <button type="button" class="btn btn-primary btn-sm" data-open-replay="${escapeHtml(r.path)}">Open</button>
+      </div>`;
     }).join("");
   }
 
-  function renderReplayLab(forcePopulate = false) {
-    const lab = state.replayLab;
-    const scenes = lab?.scenes || [];
-    const replays = lab?.client_replays || [];
-
-    if ($("tabCountReplays")) $("tabCountReplays").textContent = String(scenes.length);
+  function renderReplayLab() {
     renderReplayCamStatus();
+    renderReplayList();
+  }
 
-    const picker = $("replayClientPicker");
-    const openPickerBtn = $("btnOpenClientReplay");
-    if (picker && openPickerBtn) {
-      if (replays.length === 0) {
-        picker.innerHTML = `<option value="">No client replays found</option>`;
-        picker.disabled = true;
-        openPickerBtn.disabled = true;
-      } else {
-        const prevVal = picker.value;
-        picker.innerHTML = replays.map((r) => {
-          const desc = [r.filename, r.map_display_name, r.vehicle].filter(Boolean).join(" · ");
-          return `<option value="${escapeHtml(r.path)}">${escapeHtml(desc)}</option>`;
-        }).join("");
-        if (prevVal && replays.some((r) => r.path === prevVal)) picker.value = prevVal;
-        picker.disabled = false;
-        openPickerBtn.disabled = false;
-      }
+  async function loadReplayLab() {
+    try {
+      state.replayLab = await apiFetch("/api/replay-lab");
+      renderReplayLab();
+    } catch (err) {
+      toast(`Replay Lab error: ${err.message}`, "err");
     }
-
-    const strip = $("replayScenesStrip");
-    if (strip) {
-      strip.innerHTML = scenes.map((s) => {
-        const active = s.id === state.activeSceneId;
-        const meta = [formatReplayTime(s.time_sec), s.map_display_name].filter(Boolean).join(" · ");
-        return `<button type="button" class="map-chip ${active ? "active" : ""}" role="tab" aria-selected="${active}" data-select-scene="${escapeHtml(s.id)}">
-          <span>${escapeHtml(s.name || s.id)}</span>
-          ${meta ? `<span class="map-chip-meta">${escapeHtml(meta)}</span>` : ""}
-        </button>`;
-      }).join("");
-    }
-
-    const activeScene = state.activeSceneId
-      ? scenes.find((s) => s.id === state.activeSceneId) || null
-      : state.replayNewSceneDraft;
-
-    if ($("replayScenesEmpty")) $("replayScenesEmpty").hidden = Boolean(activeScene) || scenes.length > 0;
-    if ($("replaySceneWorkspace")) $("replaySceneWorkspace").hidden = !activeScene;
-
-    const sceneKey = state.activeSceneId
-      ? `scene:${state.activeSceneId}`
-      : (state.replayNewSceneDraft ? "draft" : "");
-    if (activeScene) {
-      if (forcePopulate || sceneKey !== state.lastPopulatedSceneKey) {
-        populateSceneInspector(activeScene);
-        state.lastPopulatedSceneKey = sceneKey;
-      }
-    } else {
-      state.lastPopulatedSceneKey = "";
-    }
-
-    renderReplayCaptures();
   }

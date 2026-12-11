@@ -30,7 +30,6 @@ from build import (
     PROJECT_DIR,
     PROFILE_STATE,
     ModPackageIndex,
-    active_effects,
     check_client,
     index_mod_packages,
     make_mod,
@@ -202,6 +201,7 @@ class ProxySettings:
     patch_disk: bool = True
     atlas_scale: int = 3
     tree_atlas_scale: int = 2
+    scenery_atlas_scale: int = 1
     upgrade_depth32: bool = True
     depth_bias_scale: float = -1.0
     slope_bias_scale: float = 0.20
@@ -215,7 +215,6 @@ class ProxySettings:
     use_wotmod: bool = True
     use_water_mod: bool = True
     use_visual_mod: bool = True
-    use_ss_shadows: bool = False
     universal_shadow_patch: bool = True
     extend_shadow_detail: bool = False
     universal_atlas: bool = False
@@ -524,6 +523,7 @@ def load_ini(ini_path: Path) -> ProxySettings:
     s.binary_patch = _bool("BinaryPatch", s.binary_patch)
     s.atlas_scale = _int("AtlasScale", s.atlas_scale, 1, 4)
     s.tree_atlas_scale = _int("TreeAtlasScale", s.tree_atlas_scale, 1, 4)
+    s.scenery_atlas_scale = _int("SceneryAtlasScale", s.scenery_atlas_scale, 1, 2)
     s.upgrade_depth32 = _bool("UpgradeDepth32", s.upgrade_depth32)
     s.depth_bias_scale = _float("DepthBiasScale", s.depth_bias_scale, -1.0, 10.0)
     s.slope_bias_scale = _float("SlopeBiasScale", s.slope_bias_scale, -1.0, 10.0)
@@ -549,6 +549,7 @@ def save_ini(ini_path: Path, s: ProxySettings) -> None:
         "BinaryPatch": "1" if s.binary_patch else "0",
         "AtlasScale": str(_clamp_int(s.atlas_scale, 1, 4)),
         "TreeAtlasScale": str(_clamp_int(s.tree_atlas_scale, 1, 4)),
+        "SceneryAtlasScale": str(_clamp_int(s.scenery_atlas_scale, 1, 2)),
         "UpgradeDepth32": "1" if s.upgrade_depth32 else "0",
         "DepthBiasScale": f"{_clamp_float(s.depth_bias_scale, -1.0, 10.0):.2f}",
         "SlopeBiasScale": f"{_clamp_float(s.slope_bias_scale, -1.0, 10.0):.2f}",
@@ -715,8 +716,12 @@ def restore_stock_exe(exe_path: Path) -> str:
     return "Restored WorldOfTanks.exe to exact stock EU 2.4.2.1 #1011 bytes"
 
 
-def shader_resources(include_ss_shadows: bool = False, probe: bool = False) -> set[str]:
-    resources = {f"res/{spec.path}" for spec in active_effects(include_ss_shadows)}
+# Builds before December 2026 could also carry our own contact shadows.
+OLD_CONTACT_RESOURCES = {f"res/shaders/std_effects/ss_shadows.{level}.dx11.fxo" for level in (10, 11)}
+
+
+def shader_resources(probe: bool = False) -> set[str]:
+    resources = {f"res/{spec.path}" for spec in EFFECT_SPECS}
     if probe:
         resources.add(MOD_RESOURCE)
     return resources
@@ -728,16 +733,12 @@ def shader_variant(path: Path) -> tuple[str, set[str]]:
     try:
         with ZipFile(path) as package:
             members = set(package.namelist())
-        contact = any(f"res/{spec.path}" in members for spec in EFFECT_SPECS if spec.is_ss_shadow)
         probe = MOD_RESOURCE in members
-        expected = shader_resources(contact, probe)
+        expected = shader_resources(probe) | (OLD_CONTACT_RESOURCES & members)
         validate_mod_package(path.read_bytes(), expected)
     except (BadZipFile, OSError, ValueError):
         return "Unrecognized package", set()
-    name = "Diagnostic probe" if probe else "Dynamic shadows"
-    if contact:
-        name += " + tank contact shadows"
-    return name, expected
+    return "Diagnostic probe" if probe else "Dynamic shadows", expected
 
 
 def visual_package_resources(contents: bytes) -> set[str]:
@@ -800,12 +801,9 @@ def collect_status(client: Path) -> dict[str, object]:
     mod_index = index_mod_packages(client / MOD_FOLDER)
     has_4k = has_4k_texture_mods(client, mod_index=mod_index)
     shader_name, shader_members = shader_variant(mod_path)
-    shader_contact = shader_resources(True).issubset(shader_members)
     shader_artifact_folder = DIST_WOTMOD.parent
     if MOD_RESOURCE in shader_members:
         shader_artifact_folder /= "probe"
-    if shader_contact:
-        shader_artifact_folder /= "contact"
     shader_artifact = shader_artifact_folder / MOD_NAME
     mod_ok = matches_artifact(mod_path, shader_artifact)
     conflict_targets = {MOD_NAME: shader_members or shader_resources()}
@@ -848,7 +846,6 @@ def collect_status(client: Path) -> dict[str, object]:
         "mod_installed": mod_path.is_file(),
         "mod_up_to_date": mod_ok,
         "shader_variant": shader_name,
-        "shader_contact": shader_contact,
         "shader_reference_available": shader_artifact.is_file(),
         "conflicts": conflicts,
         "pending_profile": (client / PROFILE_STATE / "pending.zip").is_file(),
@@ -934,6 +931,7 @@ def stage_client_files(
             universal_atlas=True,
             binary_patch=False,
             atlas_scale=settings.atlas_scale,
+            scenery_atlas_scale=settings.scenery_atlas_scale,
             caster_bias_scale=1.0,
             caster_fixed_bias_cancel=0.0,
         )
@@ -1060,7 +1058,7 @@ def apply_profile(client: Path, profile: str, settings: ProxySettings, *, probe:
         external_loose_tdl = _loose_tdl_is_external(client, loose_tdl)
         resources = {}
         if use_shader:
-            resources[MOD_NAME] = shader_resources(settings.use_ss_shadows, probe)
+            resources[MOD_NAME] = shader_resources(probe)
         if use_water:
             resources[WATER_MOD_REL_PATH.name] = WATER_RESOURCES
         if use_visual:
@@ -1104,9 +1102,7 @@ def apply_profile(client: Path, profile: str, settings: ProxySettings, *, probe:
                 desired[LOOSE_TDL_HASH] = None
             if use_shader:
                 if shader_package is None:
-                    shader_package = make_mod(
-                        client, probe=probe, include_ss_shadows=settings.use_ss_shadows, reuse_verified=True,
-                    )
+                    shader_package = make_mod(client, probe=probe, reuse_verified=True)
                 else:
                     validate_mod_package(shader_package, resources[MOD_NAME])
                 desired[MOD_REL_PATH] = shader_package
@@ -1241,12 +1237,6 @@ OPTION_HELP: dict[str, tuple[str, str, str, str]] = {
         "No noticeable GPU cost expected.",
         f"mods\\{MOD_DIRECTORY}\\{VISUAL_MOD_REL_PATH.name}",
     ),
-    "ss_shadows": (
-        "Tank contact shadows (Experimental — off by default)",
-        "Adds screen-space ground contact shadows under live vehicles (G-buffer ID 5). Can produce dark halos/artifacts around tanks; OFF is recommended for most players.",
-        "Low–moderate GPU cost; experimental visual tradeoff.",
-        f"mods\\{MOD_DIRECTORY}\\{MOD_NAME} (includes ss_shadows shaders)",
-    ),
     "universal_shadow_patch": (
         "Tune executable shadows (300 m dynamic, 50 m trees)",
         "Extends dynamic shadow draw distance from 70 m (100 m cap) to 300 m and tree shadows from 12 m to 50 m.",
@@ -1285,7 +1275,7 @@ OPTION_HELP: dict[str, tuple[str, str, str, str]] = {
     ),
     "use_wotmod": (
         "Install dynamic-shadow shader package",
-        "Installs TankPort's custom DX11 shadow filtering shaders (smooth 6x6-tap PCF sized to the shadow atlas).",
+        "Installs TankPort's custom DX11 shadow filtering shaders (smooth, sharp-edged filter sized to the shadow atlas).",
         "Negligible GPU cost; fixes shadow acne and softens edges.",
         f"mods\\{MOD_DIRECTORY}\\{MOD_NAME}",
     ),
@@ -1339,7 +1329,7 @@ OPTION_HELP: dict[str, tuple[str, str, str, str]] = {
     ),
     "recommended": (
         "Recommended Setup (Preview TankPort 2.0 Sweet Spot)",
-        "Pre-selects Universal with 3× D32 Atlas, 300 m/50 m shadows, Water, Terrain Blending, Contact Shadows OFF, and auto-detected 4K Streaming.",
+        "Pre-selects Universal with 3× D32 Atlas, 300 m/50 m shadows, Water, Terrain Blending, and auto-detected 4K Streaming.",
         "Balanced TankPort 2.0 sweet spot; nothing is written to disk until you click Apply Profile.",
         "Preview only — click Apply Profile to write changes",
     ),
@@ -1500,7 +1490,6 @@ class ShadowPatcherApp:
         self.var_use_visual_mod = tk.BooleanVar(value=True)
         self.var_use_wotmod = tk.BooleanVar(value=True)
         self.var_use_water_mod = tk.BooleanVar(value=True)
-        self.var_use_ss_shadows = tk.BooleanVar(value=False)
         self.var_universal_shadow_patch = tk.BooleanVar(value=True)
         self.var_universal_atlas = tk.BooleanVar(value=False)
         self.var_universal_atlas_scale = tk.StringVar(value="3")
@@ -1863,13 +1852,6 @@ class ShadowPatcherApp:
                 "visual",
                 False,
             ),
-            (
-                "Tank contact shadows (Experimental — off by default)",
-                "Adds ground contact shadows under vehicles — can cause dark halos/artifacts; keep OFF for most players.",
-                self.var_use_ss_shadows,
-                "ss_shadows",
-                False,
-            ),
         )
         row_cursor = 0
         for label, subtitle, variable, help_key, _ in visual_items:
@@ -2211,7 +2193,6 @@ class ShadowPatcherApp:
         self.var_universal_shadow_patch.set(True)
         self.var_use_water_mod.set(True)
         self.var_use_visual_mod.set(True)
-        self.var_use_ss_shadows.set(False)
         self.var_streaming_mode.set(STREAMING_LABELS["enthusiast" if has_4k else "stock"])
         self.var_binary_patch.set(True)
         self.var_patch_disk.set(True)
@@ -2244,7 +2225,6 @@ class ShadowPatcherApp:
         s.use_visual_mod = bool(self.var_use_visual_mod.get())
         s.use_wotmod = bool(self.var_use_wotmod.get())
         s.use_water_mod = bool(self.var_use_water_mod.get())
-        s.use_ss_shadows = bool(self.var_use_ss_shadows.get())
         s.dynamic_shadow_distance = _clamp_float(float(self.var_dyn_dist.get()), 70.0, 600.0)
         s.tree_shadow_distance = _clamp_float(float(self.var_tree_dist.get()), 12.0, 150.0)
         s.caster_bias_scale = _clamp_float(float(self.var_caster_scale.get()), 0.0, 2.0)
@@ -2430,9 +2410,8 @@ class ShadowPatcherApp:
         if st["mod_installed"]:
             outdated = bool(st["shader_reference_available"] and not st["mod_up_to_date"])
             self._set_badge("mod", "UPDATE" if outdated else "ACTIVE", "amber" if outdated else "green")
-            contact_txt = "with experimental tank contact shadows" if st["shader_contact"] else "contact shadows off"
             sync_txt = " — rebuild available" if outdated else ""
-            self.var_mod_status.set(f"{st['shader_variant']} ({contact_txt}){sync_txt}")
+            self.var_mod_status.set(f"{st['shader_variant']}{sync_txt}")
             self._status_tooltips["mod"] = f"Package: mods\\{MOD_DIRECTORY}\\{MOD_NAME} (up_to_date={st['mod_up_to_date']})"
         else:
             self._set_badge("mod", "OFF", "gray")
@@ -2560,7 +2539,6 @@ class ShadowPatcherApp:
             self.var_use_visual_mod.set(bool(st["visual_mod_installed"]))
             self.var_use_wotmod.set(bool(st["mod_installed"]))
             self.var_use_water_mod.set(bool(st["water_mod_installed"]))
-            self.var_use_ss_shadows.set(bool(st["shader_contact"]))
             self.var_dyn_dist.set(f"{ini.dynamic_shadow_distance:.1f}")
             self.var_tree_dist.set(f"{ini.tree_shadow_distance:.1f}")
             self.var_caster_scale.set(f"{ini.caster_bias_scale:.2f}")
@@ -2580,7 +2558,6 @@ class ShadowPatcherApp:
                 settings = ProxySettings(
                     use_water_mod=self.var_use_water_mod.get(),
                     use_visual_mod=self.var_use_visual_mod.get(),
-                    use_ss_shadows=self.var_use_ss_shadows.get(),
                     universal_shadow_patch=self.var_universal_shadow_patch.get(),
                     extend_shadow_detail=(
                         profile == "universal" and self.var_universal_shadow_patch.get()
@@ -2631,7 +2608,6 @@ def parse_args() -> argparse.Namespace:
     visual = parser.add_mutually_exclusive_group()
     visual.add_argument("--with-visual", dest="visual", action="store_true", default=None, help="Include the terrain blending port")
     visual.add_argument("--no-visual-mod", dest="visual", action="store_false", help="Omit the terrain blending port")
-    parser.add_argument("--with-ss-shadows", action="store_true", help="Include tank-only contact shadows")
     parser.add_argument("--no-universal-shadow-patch", action="store_true",
                         help="Use the stock executable with Universal")
     detail = parser.add_mutually_exclusive_group()
@@ -2676,7 +2652,6 @@ def main() -> int:
                 settings.use_wotmod = not args.no_wotmod
                 settings.use_water_mod = replay if args.water is None else args.water
                 settings.use_visual_mod = replay if args.visual is None else args.visual
-                settings.use_ss_shadows = args.with_ss_shadows
                 settings.universal_shadow_patch = not args.no_universal_shadow_patch
                 if args.extend_shadow_detail is not None:
                     settings.extend_shadow_detail = args.extend_shadow_detail

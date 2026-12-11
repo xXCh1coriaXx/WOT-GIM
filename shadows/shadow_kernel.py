@@ -1,17 +1,23 @@
-"""Smooth 6x6-tap PCF for the verified World of Tanks EU dynamic-shadow pixel shaders.
+"""Smooth PCF for the verified World of Tanks EU dynamic-shadow pixel shaders.
 
-The stock projection, atlas bindings, cascade selection, blend and final fade
-remain in the shader. The filter is a 5-texel box convolved with bilinear
-weights, sampled at texel centres sized from resinfo on the bound atlas. Taps
-sit on texel centres, so the result is the same with point or linear comparison
-samplers, and shadow edges ramp smoothly instead of stair-stepping when a
-cascade is magnified. Signatures and reflection data are retained.
+The stock projection, atlas bindings, cascade selection and final fade remain in
+the shader. The filter is a box convolved with bilinear weights (4x4 texels for
+dynamic shadows, 6x6 for trees), sized from resinfo on the bound atlas, so shadow
+edges ramp smoothly instead of stair-stepping when a cascade is magnified. The
+game's comparison sampler (SS_DEPTH_ATLAS) is linear, so one tap covers 2x2
+texels: 4 and 9 taps in place of 16 and 36, for the same picture. Signatures and reflection data are
+retained.
+
+Dynamic-shadow stages also sharpen magnified edges, sample up to the real tile
+border and blend cascades over a shorter distance (EU captures of 2026-12-10:
+the 6x6 filter was as wide as a handrail, and the stock bounds put solid false
+shadows on the player's own turret in close-ups).
 
 Dynamic-shadow stages (not trees) also take a receiver slope-scaled bias: the
 receiver's depth slope per atlas texel comes from screen derivatives of its
 shadow coordinates, and the comparison depth moves toward the light by
 RECEIVER_SLOPE_BIAS texels of that slope (capped near 2 cm). The caster pass bias is
-too small for the 6x6 footprint, so lit armour shadowed itself in a
+too small for the filter footprint, so lit armour shadowed itself in a
 per-triangle pattern (EU captures 135158, 140209-140216). The secondary
 cascade's slope is taken before its branch, so derivatives stay in uniform
 control flow.
@@ -172,12 +178,26 @@ TREE_STAGE_INDICES = frozenset((17, 18))
 COVERAGE_STAGE_INDICES = PATCHED_STAGE_INDICES
 
 
-# Taps per axis (even). Weights per axis are (1 - f, 1, ..., 1, f) / (TENT_TAPS - 1) on
-# texels floor(t) - TENT_TAPS / 2 + 1 .. floor(t) + TENT_TAPS / 2, where t is the receiver
+# Texels per axis (even). Weights per axis are (1 - f, 1, ..., 1, f) / (taps - 1) on
+# texels floor(t) - taps / 2 + 1 .. floor(t) + taps / 2, where t is the receiver
 # in texel-centre units, so the footprint stays centred on the receiver.
-TENT_TAPS = 6
-TENT_NORMALIZE = 1.0 / (TENT_TAPS - 1) ** 2
-TENT_FIRST_TAP = 1.5 - TENT_TAPS / 2  # first tap centre relative to floor(t), in texels
+DYNAMIC_TAPS = 4
+TREE_TAPS = 6
+
+# Dynamic edges are steepened around 50% visibility, up to this factor, but never to
+# less than SHARP_EDGE_PIXELS on screen, so distant shadows are not aliased.
+SHARPEN_LIMIT = 2.0
+SHARP_EDGE_PIXELS = 1.5
+
+# The stock bounds in cb0[49 + cascade] keep 12 texels of the 2048x3072 atlas free on every
+# side for its wide filter. Clamping there moves the taps of receivers near the border onto
+# unrelated texels. Give back all but half a texel.
+BOUNDS_MARGIN = (11.5 / 2048, 11.5 / 3072)
+
+# The near cascade blends into the next one over this many metres (stock: 4), because the
+# next one's texels are about ten times larger.
+NEAR_BLEND_METRES = 1.0
+STOCK_NEAR_BLEND_METRES = 4.0
 
 ADD = 0x00
 AND = 0x01
@@ -186,6 +206,7 @@ DERIV_RTY = 0x0C
 DIV = 0x0E
 DP2 = 0x0F
 DP3 = 0x10
+ELSE = 0x12
 ENDIF = 0x15
 FTOI = 0x1B
 GE = 0x1D
@@ -210,16 +231,23 @@ DCL_TEMPS = 0x68
 COMPONENTS = "xyzw"
 
 # The stock programs use r0 to r6. SCRATCH holds the bilinear fraction (xy) and
-# first-tap UV (zw) per cascade; TEXEL.xy keeps the atlas texel size across both
+# the texel (zw) per cascade; TEXEL.xy keeps the atlas texel size across both
 # cascades and TEXEL.z accumulates one tap row.
 SCRATCH = 7
 TEXEL = 8
 # Receiver bias: GRADIENT.x carries |dz/du| + |dz/dv| (per texel) from _receiver_slope
 # to its filter, DERIVATIVE is scratch, SECONDARY holds a copy of the secondary
 # cascade projection fetched before its branch. TEXEL.w is the biased comparison depth.
+# GRADIENT.y carries the edge sharpening factor, BOUNDS the widened tile bounds.
 GRADIENT = 9
 DERIVATIVE = 10
-SECONDARY = 11
+BOUNDS = 11
+SECONDARY = 12
+# Weights of the first and last texel pair per axis, and a tap position (tree stages only).
+PAIR = 13
+TAP = 14
+
+SATURATE = 0x2000  # opcode flag: clamp the result to [0, 1]
 
 # Comparison depth moves toward the light by this many texels of receiver depth slope.
 RECEIVER_SLOPE_BIAS = 3.0
@@ -282,7 +310,8 @@ def _abs(operand):
 
 
 def _receiver_slope(projection, depth_component):
-    """GRADIENT.x = min(RECEIVER_SLOPE_BIAS * (|dz/du| + |dz/dv|), RECEIVER_BIAS_LIMIT).
+    """GRADIENT.x = min(RECEIVER_SLOPE_BIAS * (|dz/du| + |dz/dv|), RECEIVER_BIAS_LIMIT) and
+    GRADIENT.y = clamp(edge width in pixels / SHARP_EDGE_PIXELS, 1, SHARPEN_LIMIT).
 
     Solves the screen Jacobian of (texel u, texel v, depth) for the receiver plane.
     Must run in uniform control flow (screen derivatives).
@@ -305,6 +334,12 @@ def _receiver_slope(projection, depth_component):
     yield _instruction(MUL, _dest(b, "x"), _temp(b, "x"), _float_literal(RECEIVER_SLOPE_BIAS))
     # min returns the non-NaN operand, so a degenerate Jacobian ends at the limit.
     yield _instruction(MIN, _dest(b, "x"), _temp(b, "x"), _float_literal(RECEIVER_BIAS_LIMIT))
+    # The edge is DYNAMIC_TAPS - 1 texels wide, and 1 / sqrt(|det|) is screen pixels per texel.
+    yield _instruction(RSQ, _dest(b, "y"), _abs(_temp(a, "x")))
+    yield _instruction(MUL, _dest(b, "y"), _temp(b, "y"),
+                       _float_literal((DYNAMIC_TAPS - 1) / SHARP_EDGE_PIXELS))
+    yield _instruction(MIN, _dest(b, "y"), _temp(b, "y"), _float_literal(SHARPEN_LIMIT))
+    yield _instruction(MAX, _dest(b, "y"), _temp(b, "y"), _float_literal(1.0))
 
 
 def _copy_projection(fetch):
@@ -319,12 +354,18 @@ def _copy_projection(fetch):
 
 
 def _pcf(registers, atlas_slot=2, clamp_unit_uv=False, receiver_bias="none"):
-    """Filter atlas visibility with a TENT_TAPS x TENT_TAPS bilinear-weighted box at texel centres.
+    """Filter atlas visibility with a bilinear-weighted box, one linear comparison tap per 2x2 texels.
+
+    Along one axis the taps cover texel pairs. The first pair has texel weights (1 - f, 1), the last
+    one (1, f) and the others (1, 1), so a linear tap between the two texels, scaled by their sum,
+    returns the same value as two point taps. 4x4 texels take 4 taps and 6x6 take 9.
 
     receiver_bias: "none", "compute" (slope from this projection) or "precomputed"
     (GRADIENT.x already holds the slope of this projection).
     """
-    coords = registers.coordinates
+    taps = TREE_TAPS if clamp_unit_uv else DYNAMIC_TAPS
+    first_texel = 1.5 - taps / 2  # centre of the first texel relative to floor(t)
+    uv = registers.coordinates
     depth = _temp(registers.projection, registers.depth_component)
     if receiver_bias != "none":
         if receiver_bias == "compute":
@@ -337,10 +378,8 @@ def _pcf(registers, atlas_slot=2, clamp_unit_uv=False, receiver_bias="none"):
     comparison_sampler = 0x00106000, 1
     visibility = _temp(*registers.visibility)
     sample = _temp(*registers.sample)
-    row = _temp(TEXEL, "z")
-    fx, fy = _temp(SCRATCH, "x"), _temp(SCRATCH, "y")
 
-    # t = uv * size - 0.5; f = frac(t); first tap UV = (floor(t) + TENT_FIRST_TAP) * texel.
+    # t = uv * size - 0.5; SCRATCH.xy = frac(t), SCRATCH.zw = floor(t).
     yield _instruction(DIV, _dest(SCRATCH, "xy"),
                        _temp(registers.projection, "xyxx"), _temp(TEXEL, "xyxx"))
     yield _instruction(ADD, _dest(SCRATCH, "xy"),
@@ -348,43 +387,78 @@ def _pcf(registers, atlas_slot=2, clamp_unit_uv=False, receiver_bias="none"):
     yield _instruction(ROUND_NI, _dest(SCRATCH, "zw"), _temp(SCRATCH, "xxxy"))
     yield _instruction(ADD, _dest(SCRATCH, "xy"),
                        _temp(SCRATCH, "xyxx"), _neg(_temp(SCRATCH, "zwzz")))
-    yield _instruction(ADD, _dest(SCRATCH, "zw"),
-                       _temp(SCRATCH, "zzzw"), _float_literal(0.0, 0.0, TENT_FIRST_TAP, TENT_FIRST_TAP))
-    yield _instruction(MUL, _dest(SCRATCH, "zw"), _temp(SCRATCH, "zzzw"), _temp(TEXEL, "xxxy"))
 
-    # Pack pairs of UVs in a single vector and clamp both with the same bounds.
+    # PAIR = weight of the first (xy) and last (zw) texel pair. Their taps sit 1 / (2 - f) after
+    # the first texel and 1 / (1 + f) before the last one.
+    last = first_texel + taps - 1
+    yield _instruction(MAD, _dest(PAIR, "xyzw"), _temp(SCRATCH, "xyxy"),
+                       _float_literal(-1.0, -1.0, 1.0, 1.0), _float_literal(2.0, 2.0, 1.0, 1.0))
+    yield _instruction(DIV, _dest(uv, "xyzw"), _float_literal(1.0, 1.0, -1.0, -1.0), _temp(PAIR, "xyzw"))
+    yield _instruction(ADD, _dest(uv, "xyzw"), _temp(uv, "xyzw"), _temp(SCRATCH, "zwzw"))
+    yield _instruction(ADD, _dest(uv, "xyzw"), _temp(uv, "xyzw"),
+                       _float_literal(first_texel, first_texel, last, last))
+    yield _instruction(MUL, _dest(uv, "xyzw"), _temp(uv, "xyzw"), _temp(TEXEL, "xyxy"))
+
     # Tree stages (CB0[23] only) clamp to [0, 1] rather than reading cb0[49 + cascade].
-    min_uv = _float_literal(0.0) if clamp_unit_uv else _relative_constant(49, registers.cascade, "xyxy")
-    max_uv = _float_literal(1.0) if clamp_unit_uv else _relative_constant(49, registers.cascade, "zwzw")
-    last = TENT_TAPS - 1
-    for y in range(TENT_TAPS):
-        for x in range(0, TENT_TAPS, 2):
-            yield _instruction(MAD, _dest(coords, "xyzw"), _temp(TEXEL, "xyxy"),
-                               _float_literal(x, y, x + 1, y), _temp(SCRATCH, "zwzw"))
-            yield _instruction(MAX, _dest(coords, "xyzw"), _temp(coords, "xyzw"), min_uv)
-            yield _instruction(MIN, _dest(coords, "xyzw"), _temp(coords, "xyzw"), max_uv)
-            for tap_x, swizzle in ((x, "xyxx"), (x + 1, "zwzz")):
-                uv = _temp(coords, swizzle)
-                if tap_x == 0:
-                    yield _instruction(SAMPLE_C_LZ, _dest(TEXEL, "z"), uv,
-                                       depth_atlas, comparison_sampler, depth)
-                    yield _instruction(MAD, _dest(TEXEL, "z"), _neg(row), fx, row)
-                    continue
-                yield _instruction(SAMPLE_C_LZ, _dest(*registers.sample), uv,
-                                   depth_atlas, comparison_sampler, depth)
-                if tap_x == last:
-                    yield _instruction(MAD, _dest(TEXEL, "z"), sample, fx, row)
-                else:
-                    yield _instruction(ADD, _dest(TEXEL, "z"), row, sample)
-        if y == 0:
-            yield _instruction(MAD, _dest(*registers.visibility), _neg(row), fy, row)
-        elif y == last:
-            yield _instruction(MAD, _dest(*registers.visibility), row, fy, visibility)
-        else:
-            yield _instruction(ADD, _dest(*registers.visibility), visibility, row)
+    if clamp_unit_uv:
+        min_uv, max_uv = _float_literal(0.0), _float_literal(1.0)
+    else:
+        u, v = BOUNDS_MARGIN
+        yield _instruction(ADD, _dest(BOUNDS, "xyzw"), _relative_constant(49, registers.cascade, "xyzw"),
+                           _float_literal(-u, -v, u, v))
+        min_uv, max_uv = _temp(BOUNDS, "xyxy"), _temp(BOUNDS, "zwzw")
+    yield _instruction(MAX, _dest(uv, "xyzw"), _temp(uv, "xyzw"), min_uv)
+    yield _instruction(MIN, _dest(uv, "xyzw"), _temp(uv, "xyzw"), max_uv)
+    columns = [(_temp(PAIR, "x"), uv, "x"), (_temp(PAIR, "z"), uv, "z")]
+    rows = [(_temp(PAIR, "y"), uv, "y"), (_temp(PAIR, "w"), uv, "w")]
+    if taps == 6:  # the middle pair: both texels count fully
+        yield _instruction(ADD, _dest(SCRATCH, "zw"), _temp(SCRATCH, "zzzw"),
+                           _float_literal(0.0, 0.0, first_texel + 2.5, first_texel + 2.5))
+        yield _instruction(MUL, _dest(SCRATCH, "zw"), _temp(SCRATCH, "zzzw"), _temp(TEXEL, "xxxy"))
+        yield _instruction(MAX, _dest(SCRATCH, "zw"), _temp(SCRATCH, "zzzw"), min_uv)
+        yield _instruction(MIN, _dest(SCRATCH, "zw"), _temp(SCRATCH, "zzzw"), max_uv)
+        columns.insert(1, (_float_literal(2.0), SCRATCH, "z"))
+        rows.insert(1, (_float_literal(2.0), SCRATCH, "w"))
 
-    yield _instruction(MUL, _dest(*registers.visibility), visibility, _float_literal(TENT_NORMALIZE))
-    yield _instruction(MIN, _dest(*registers.result), visibility, _float_literal(1.0))
+    row = _temp(TEXEL, "z")
+    for y, (row_weight, row_register, v) in enumerate(rows):
+        for x, (weight, column_register, u) in enumerate(columns):
+            if column_register == row_register:
+                tap = _temp(column_register, u + v + "xx")
+            else:
+                tap = _temp(TAP, "xyxx")
+                yield _instruction(MOV, _dest(TAP, "x"), _temp(column_register, u))
+                yield _instruction(MOV, _dest(TAP, "y"), _temp(row_register, v))
+            yield _instruction(SAMPLE_C_LZ, _dest(*registers.sample), tap,
+                               depth_atlas, comparison_sampler, depth)
+            if x == 0:
+                yield _instruction(MUL, _dest(TEXEL, "z"), sample, weight)
+            else:
+                yield _instruction(MAD, _dest(TEXEL, "z"), sample, weight, row)
+        if y == 0:
+            yield _instruction(MUL, _dest(*registers.visibility), row, row_weight)
+        else:
+            yield _instruction(MAD, _dest(*registers.visibility), row, row_weight, visibility)
+
+    yield _instruction(MUL, _dest(*registers.visibility), visibility, _float_literal(1.0 / (taps - 1) ** 2))
+    if receiver_bias == "none":
+        yield _instruction(MIN, _dest(*registers.result), visibility, _float_literal(1.0))
+        return
+    yield _instruction(ADD, _dest(*registers.visibility), visibility, _float_literal(-0.5))
+    yield _instruction(MAD | SATURATE, _dest(*registers.result),
+                       visibility, _temp(GRADIENT, "y"), _float_literal(0.5))
+
+
+def _shorten_near_blend(instructions):
+    """Scale the near cascade's blend distance: the one `mul_sat r, r, 0.25` per stage."""
+    stock, = _float_literal(1.0 / STOCK_NEAR_BLEND_METRES)[1:]
+    wanted, = _float_literal(1.0 / NEAR_BLEND_METRES)[1:]
+    matches = [i for i, words in enumerate(instructions)
+               if _opcode(words) == MUL and words[0] & SATURATE and words.count(stock) == 3]
+    if len(matches) != 1:
+        raise ValueError("Unexpected near-cascade blend distance in stock shader program")
+    words = instructions[matches[0]]
+    instructions[matches[0]] = tuple(wanted if word == stock else word for word in words)
 
 
 def _checker_bounds(cell, masks, uv_scale, uv_offset, cell_count):
@@ -480,13 +554,10 @@ def _patch_program(program, stock_stats, config):
         raise ValueError("Unexpected dcl_temps position in stock shader program")
     if _opcode(original[config.camera_reconstruction_index]) != MAD:
         raise ValueError("Unexpected camera reconstruction instruction in stock shader program")
-    if not config.receiver_bias:
-        temp_count = TEXEL + 1
-    elif config.blend_start:
-        temp_count = SECONDARY + 1
-    else:
-        temp_count = DERIVATIVE + 1
+    temp_count = TAP + 1 if config.clamp_unit_uv else PAIR + 1
     patched = original[:config.filter_start]
+    if config.blend_start:
+        _shorten_near_blend(patched)
     patched[config.temp_declaration_index] = _instruction(DCL_TEMPS, (temp_count,))
     patched.extend(_atlas_texel_size(config.atlas_slot))
     bias = "compute" if config.receiver_bias else "none"

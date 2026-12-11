@@ -190,7 +190,7 @@ _PATCH_FIELD_LABELS = {
     "compute_mode": "Compute mode",
     "include_camos": "Include camouflages",
     "camo_mark_badges": "Camouflage watermark badges",
-    "replay_cam_enabled": "Replay Free Camera Mod",
+    "replay_cam_enabled": "Camera Studio Mod",
     "camo_textures": "Camouflage selection",
     "camo_scale": "Camouflage upscale factor",
     "attachment_ids": "3D attachments",

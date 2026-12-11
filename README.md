@@ -11,7 +11,7 @@ It uses AI to add detail to tank and camouflage textures, and gives you extra gr
 - **Sharper tanks.** Pick the tanks you want, and their textures are upscaled by up to 4× (8K at most).
 - **Sharper camouflages and 3D attachments.**
 - **Better graphics.** Smoother shadows that reach further, soft shadows under tanks, and water wakes for every tank.
-- **Replay Lab.** Fly a free camera through replays, save your favourite shots and compare screenshots side by side.
+- **Replay Lab.** Fly a free camera through replays with the standalone Camera Studio mod (`wotgim_camera_studio.wotmod`).
 
 ## Install
 
@@ -46,9 +46,9 @@ That's it. Get close to your tank to see the difference.
 
 **Compare before and after.** Click any texture in **Vehicles**. Drag the slider, press **V** to switch between the original and upscaled version, and use **[** and **]** to change texture.
 
-**Replay Lab.** Open a replay from the **Replay Lab** tab. In the replay, press **F3** for the free camera, **Ctrl+F8** to save the scene and **Ctrl+F9** to take a screenshot. The tab lists all the controls.
+**Replay Lab.** Open a replay from the **Replay Lab** tab. In the replay, press **F3** for the free camera. The tab lists all the controls, and installs the standalone `wotgim_camera_studio.wotmod` package.
 
-For films, hold **Ctrl** in a replay and click **Studio** (or press **F4**). The window has any replay speed, jumps in time, and film effects such as a blurred background and black bars. In the free camera it also has camera smoothing, hand-held shake and **camera paths**: press **F5** at each view you want, **F6** to watch the flight and **F7** to record it. F7 hides everything and counts down from 3, so start your recording program first. **T** locks the camera on to the tank in the middle of the screen. The **Tank** tab can also circle it, or attach the camera to its hull, turret or gun. Drag it by its title. **Reset look** turns the effects off, and they end with the replay.
+For films, hold **Ctrl** in a replay and click **Studio** (or press **F4**). The window has any replay speed, jumps in time, and film effects such as a blurred background (**Both**, **Far only**, or **Near only**) and black bars. In the free camera it maximizes game visual effects (without changing anti-aliasing), adds shot/hit camera reactions and amplified cannon blast waves on trees and grass, and includes camera smoothing, hand-held shake, and **camera paths** (**F5** point, **F6** play, **F7** record with 3s countdown). **T** locks on to the tank in the middle of the screen; the **Tank** tab can also circle it, attach to its hull/turret/gun, or place a 1st-person camera on the commander's **Cupola**. **Reset look** turns the effects off, and they end with the replay.
 
 **Frame Inspector.** Save everything the game draws in one frame, for you or an AI agent to study. Pick a replay, click **Open for F10**, pause where you want and press **F10**. Agents that work in this project find the saved frames on their own. It uses RenderDoc, which you install once in **Settings & Git** > **Setup Assistant**.
 
@@ -59,13 +59,14 @@ These are on the **Shadows, Visuals & Proxy** tab, except the last one. Click **
 | Option | What it does |
 |---|---|
 | Dynamic & Tree Shadows | Smoother shadow edges. |
-| Live-Vehicle Contact Shadows | Soft shadows where tanks touch the ground and under gun barrels. |
+| Soft Scenery Shadows | Shadows of buildings, bridges and distant trees are sharp where they touch the ground and softer the higher the object is. Needs the game's Shadow Quality on Maximum. |
 | Shallow Water Effects | Every tank leaves wakes in shallow water, not only yours. |
 | Terrain Blending | Uses the RU client's setting for how ground textures mix where they meet. |
 | Detailed Ground Relief (test) | Adds finer bumps to the ground within about 60 m, not only on track marks. Off by default and may lower FPS. Needs Terrain Tessellation on in the game's graphics settings. |
 | EXE Shadow Patch | Shadows reach further: 300 m for tanks, 50 m for trees. |
 | Extended Shadow Detail | Keeps shadows sharp further away. Needs EXE Shadow Patch. |
 | D32 Shadow Atlas | Higher-resolution shadows. 3× is a good start; 4× needs a strong card. |
+| Sharper Scenery Shadows (test) | Doubles the resolution of building and landscape shadows, for about 150 MB more video memory. Easiest to see when zoomed in on distant places. Off by default. Needs D32 Shadow Atlas. |
 | VRAM Streaming Profile (in **Settings & Git**) | Picked for you. **Enthusiast** for 16 GB cards, **Midrange** for 8–12 GB, **Stock** for less. |
 
 The EXE and D32 options only work on **EU client 2.4.2.1 #1011**. On other versions they stay off until the mod is updated. The texture features work on any version.

@@ -85,14 +85,35 @@ from patch_xml_optimizations import (  # noqa: E402
 try:
     from garage_sync.attachments import resolve_attachment_assets  # noqa: E402
     from garage_sync.py27_pyc import build_py27_exec_pyc  # noqa: E402
+    from replay_lab.package import (  # noqa: E402
+        REPLAY_CAM_MOD_ENTRY,
+        REPLAY_STUDIO_WOTMOD,
+        STUDIO_PACKAGE,
+        STUDIO_SCRIPTS,
+        build_camera_studio_wotmod,
+        camera_studio_archive_matches,
+        camera_studio_package_status,
+        camera_studio_signature,
+        is_camera_studio_archive,
+        sync_camera_studio_package,
+    )
 except ImportError:
     from unified.garage_sync.attachments import resolve_attachment_assets  # noqa: E402
     from unified.garage_sync.py27_pyc import build_py27_exec_pyc  # noqa: E402
+    from unified.replay_lab.package import (  # noqa: E402
+        REPLAY_CAM_MOD_ENTRY,
+        REPLAY_STUDIO_WOTMOD,
+        STUDIO_PACKAGE,
+        STUDIO_SCRIPTS,
+        build_camera_studio_wotmod,
+        camera_studio_archive_matches,
+        camera_studio_package_status,
+        camera_studio_signature,
+        is_camera_studio_archive,
+        sync_camera_studio_package,
+    )
 
 GARAGE_MOD_ENTRY = "res/scripts/client/gui/mods/mod_wotgim_garage.pyc"
-REPLAY_CAM_MOD_ENTRY = "res/scripts/client/gui/mods/mod_wotgim_replay_cam.pyc"
-STUDIO_PACKAGE = "res/scripts/client/gui/mods/wotgim_studio"  # the free camera's panel
-STUDIO_SCRIPTS = ("__init__.py", "effects.py", "film.py", "motion.py", "panel.py", "path.py", "tank.py")
 
 CORE_WOTMOD = "zzz_wotgim_core.wotmod"
 SUPERSEDED_WOTMODS = (
@@ -111,7 +132,7 @@ SUPERSEDED_WOTMODS = (
 
 DEFAULT_SHADOWS_CONFIG: Dict[str, Any] = {
     "dynamic_shadows": True,
-    "contact_shadows": True,
+    "soft_scenery_shadows": True,
     "water_effects": True,
     "terrain_visuals": True,
     "ground_relief": False,
@@ -119,10 +140,12 @@ DEFAULT_SHADOWS_CONFIG: Dict[str, Any] = {
     "extend_shadow_detail": False,
     "universal_atlas": False,
     "atlas_scale": 3,
+    "sharp_scenery_shadows": False,
 }
 
 
 GROUND_RELIEF_MEMBER = "shaders/terrain/terrain2_5_adaptive_mesh.10.dx11.fxo"
+SCENERY_SHADOW_MEMBERS = ("shaders/shadow/asm.10.dx11.fxo", "shaders/shadow/asm.11.dx11.fxo")
 NATIVE_FEATURE_KEYS = ("exe_shadow_patch", "extend_shadow_detail", "universal_atlas")
 
 
@@ -199,16 +222,12 @@ def build_unified_core_wotmod(
 
     _emit(progress_cb, "core", 0, 5, f"Building {CORE_WOTMOD}")
 
-    # 1. Dynamic / Contact shadow shaders
+    # 1. Dynamic shadow shaders
     if shadows.get("dynamic_shadows", True):
         try:
             import build as shadows_build
 
-            shader_bytes = shadows_build.make_mod(
-                client_path,
-                include_ss_shadows=bool(shadows.get("contact_shadows", True)),
-                reuse_verified=True,
-            )
+            shader_bytes = shadows_build.make_mod(client_path, reuse_verified=True)
             with zipfile.ZipFile(BytesIO(shader_bytes), "r") as zf_sh:
                 for name in zf_sh.namelist():
                     if name.startswith("res/shaders/"):
@@ -217,6 +236,14 @@ def build_unified_core_wotmod(
                 raise ValueError("Generated shader package contains no shaders")
         except (ValueError, FileNotFoundError, RuntimeError) as err:
             raise RuntimeError(f"Cannot build enabled shadow shaders: {err}") from err
+
+    if shadows.get("soft_scenery_shadows", True):
+        try:
+            import build as shadows_build
+
+            entries.update(shadows_build.make_soft_scenery_shadows(client_path))
+        except (KeyError, ValueError, OSError, RuntimeError) as err:
+            raise RuntimeError(f"Cannot build Soft Scenery Shadows: {err}") from err
 
     _emit(progress_cb, "core", 1, 5, "Water effects & terrain visuals")
 
@@ -345,23 +372,6 @@ def build_unified_core_wotmod(
             garage_src = fh.read()
         entries[GARAGE_MOD_ENTRY] = build_py27_exec_pyc(garage_src, filename="mod_wotgim_garage.py")
 
-    # 7. Replay Lab free-cam & deterministic scene runner (Python 2.7 .pyc)
-    if config.get("replay_cam_enabled", True):
-        replay_cam_src_path = os.path.join(REPO_ROOT, "unified", "replay_lab", "mod_wotgim_replay_cam.py")
-        if os.path.isfile(replay_cam_src_path):
-            with open(replay_cam_src_path, "r", encoding="utf-8") as fh:
-                replay_cam_src = fh.read()
-            entries[REPLAY_CAM_MOD_ENTRY] = build_py27_exec_pyc(
-                replay_cam_src, filename="mod_wotgim_replay_cam.py"
-            )
-            studio_dir = os.path.join(REPO_ROOT, "unified", "replay_lab", "studio")
-            for name in STUDIO_SCRIPTS:
-                with open(os.path.join(studio_dir, name), "r", encoding="utf-8") as fh:
-                    entries[f"{STUDIO_PACKAGE}/{name}c"] = build_py27_exec_pyc(fh.read(), filename=f"wotgim_studio/{name}")
-            from replay_lab import studio_art  # noqa: PLC0415
-
-            entries.update(studio_art.entries())
-
     _emit(progress_cb, "core", 4, 5, f"Writing {CORE_WOTMOD}")
     if _core_config_signature(game_dir, config) != core_sig:
         raise RuntimeError("Core inputs changed during the build")
@@ -428,10 +438,9 @@ def _core_config_signature(game_dir: str, config: Dict[str, Any]) -> str:
     # Include both the builder recipe and current client inputs, not just settings.
     sources = {}
     for relative in ("unified/unified_core.py", "unified/garage_sync/mod_wotgim_garage.py",
-                     "unified/garage_sync/py27_pyc.py", "unified/replay_lab/mod_wotgim_replay_cam.py",
-                     "unified/replay_lab/studio_art.py", *(f"unified/replay_lab/studio/{name}" for name in STUDIO_SCRIPTS),
-                     "shadows/ao_kernel.py", "shadows/build.py", "shadows/effect.py",
-                     "shadows/shadow_kernel.py", "shadows/ss_shadows_kernel.py", "shadows/terrain_kernel.py",
+                     "unified/garage_sync/py27_pyc.py",
+                     "shadows/ao_kernel.py", "shadows/asm_kernel.py", "shadows/asm_soft.hlsl", "shadows/build.py", "shadows/effect.py",
+                     "shadows/shadow_kernel.py", "shadows/terrain_kernel.py",
                      "shadows/validate_shader.py",
                      "shadows/patch_water_effects.py", "shadows/patch_xml_optimizations.py",
                      "textures/scripts/wot_common.py", "textures/scripts/wot_discovery.py"):
@@ -451,6 +460,8 @@ def _core_config_signature(game_dir: str, config: Dict[str, Any]) -> str:
     if shadows.get("dynamic_shadows"):
         shader_members += ["shaders/shadow/dynamic_shadows.10.dx11.fxo", "shaders/shadow/dynamic_shadows.11.dx11.fxo",
                            "shaders/ssao/ao.10.dx11.fxo", "shaders/ssao/ao.11.dx11.fxo"]
+    if shadows.get("soft_scenery_shadows"):
+        shader_members += SCENERY_SHADOW_MEMBERS
     if shadows.get("ground_relief"):
         shader_members.append(GROUND_RELIEF_MEMBER)
     if shader_members:
@@ -466,7 +477,7 @@ def _core_config_signature(game_dir: str, config: Dict[str, Any]) -> str:
             k: bool(shadows.get(k, DEFAULT_SHADOWS_CONFIG[k]))
             for k in (
                 "dynamic_shadows",
-                "contact_shadows",
+                "soft_scenery_shadows",
                 "water_effects",
                 "terrain_visuals",
                 "ground_relief",
@@ -478,7 +489,6 @@ def _core_config_signature(game_dir: str, config: Dict[str, Any]) -> str:
             if t.get("enabled", True) and t.get("nation") and t.get("vehicle_dir")
         ),
         "version": str(detect_client_paths(game_dir).get("version", "") or ""),
-        "replay_cam_enabled": bool(config.get("replay_cam_enabled", True)),
         "sources": sources,
     }
     return hashlib.sha256(json.dumps(payload, sort_keys=True).encode("utf-8")).hexdigest()[:16]
@@ -592,6 +602,8 @@ def cleanup_sync_packages(mods_dir: str, out_dir: str, plan: Dict[str, Any]) -> 
         names.add(CAMOS_WOTMOD)
     if plan.get("attachments_action") == "remove" and is_attachment_archive(Path(mods_dir) / ATTACHMENT_WOTMOD):
         names.add(ATTACHMENT_WOTMOD)
+    if plan.get("replay_studio_action") == "remove" and is_camera_studio_archive(Path(mods_dir) / REPLAY_STUDIO_WOTMOD):
+        names.add(REPLAY_STUDIO_WOTMOD)
     return _remove_files(mods_dir, sorted(names), strict=True)
 
 
@@ -819,6 +831,7 @@ def plan_sync(
     native_status: Optional[Dict[str, Any]] = None,
     *,
     attachments_status: Optional[dict] = None,
+    replay_studio_status: Optional[dict] = None,
     archive_facts: Optional[SyncArchiveFacts] = None,
 ) -> Dict[str, Any]:
     client_info = detect_client_paths(game_dir) if archive_facts is None else archive_facts.client_info
@@ -839,6 +852,8 @@ def plan_sync(
             "camos_error": "",
             "attachments_action": "",
             "attachments_error": "",
+            "replay_studio_action": "",
+            "replay_studio_error": "",
             "native_apply": False,
             "native_blocked_reason": "",
             "superseded_remove": [],
@@ -900,6 +915,9 @@ def plan_sync(
     attachments = attachments_status if attachments_status is not None else attachment_package_status(
         game_dir, out_dir, mods_dir, config,
     )
+    replay_studio = replay_studio_status if replay_studio_status is not None else camera_studio_package_status(
+        out_dir, mods_dir, config, game_dir=game_dir,
+    )
 
     enabled_names = {CORE_WOTMOD} | {spec["wotmod"] for spec in active_specs.values()}
     if include_camos:
@@ -954,6 +972,9 @@ def plan_sync(
     if attachments["action"]:
         label = {"build": "Build & sync", "sync": "Sync", "remove": "Remove"}[attachments["action"]]
         summary.append(f"{label} 3D Attachments")
+    if replay_studio["action"]:
+        label = {"build": "Build & sync", "sync": "Sync", "remove": "Remove"}[replay_studio["action"]]
+        summary.append(f"{label} Camera Studio")
     if native_apply:
         summary.append("Apply Native EXE & D3D11 Proxy")
 
@@ -972,6 +993,8 @@ def plan_sync(
         "camos_error": camos_error,
         "attachments_action": attachments["action"],
         "attachments_error": attachments["error"],
+        "replay_studio_action": replay_studio["action"],
+        "replay_studio_error": replay_studio["error"],
         "native_apply": native_apply,
         "native_blocked_reason": native_blocked_reason,
         "superseded_remove": superseded_remove,
@@ -1039,6 +1062,7 @@ def apply_native_profile(game_dir: str, config: Dict[str, Any], out_dir: str = D
         extend_shadow_detail=bool(shadows.get("extend_shadow_detail", False)),
         universal_atlas=bool(shadows.get("universal_atlas", False)),
         atlas_scale=int(shadows.get("atlas_scale", 3)),
+        scenery_atlas_scale=2 if shadows.get("sharp_scenery_shadows", False) else 1,
     )
     return spg.apply_profile(Path(game_dir), "universal", settings,
                              excluded_conflict=excluded)
@@ -1081,6 +1105,8 @@ def apply_unified(
     plan = plan_sync(game_dir, out_dir, config)
     if plan["attachments_error"]:
         raise ValueError(plan["attachments_error"])
+    if plan.get("replay_studio_error"):
+        raise ValueError(plan["replay_studio_error"])
     active_specs = resolve_albedo_tank_specs(config, game_dir)
 
     built: List[str] = []
@@ -1185,6 +1211,17 @@ def apply_unified(
             deployment.require_current(game_closed=True)
             sync_attachment_package(attachment_path, mods_dir, cancel_event)
             synced.append(ATTACHMENT_WOTMOD)
+
+    if plan.get("replay_studio_action") in ("build", "sync"):
+        studio_path = Path(out_dir) / REPLAY_STUDIO_WOTMOD
+        if plan.get("replay_studio_action") == "build" and build_missing_textures:
+            res_studio = build_camera_studio_wotmod(out_dir, progress_cb=progress_cb, cancel_event=cancel_event, game_dir=game_dir)
+            studio_path = Path(res_studio["path"])
+            built.append(REPLAY_STUDIO_WOTMOD)
+        if plan.get("replay_studio_action") == "sync" or REPLAY_STUDIO_WOTMOD in built:
+            deployment.require_current(game_closed=True)
+            sync_camera_studio_package(studio_path, mods_dir, cancel_event)
+            synced.append(REPLAY_STUDIO_WOTMOD)
 
     # Native EXE/proxy changes go last so a failure above never leaves them applied
     # without the packages they accompany.
@@ -1408,6 +1445,8 @@ def restore_stock(game_dir: str, config: Dict[str, Any], out_dir: str = DEFAULT_
     managed = {CORE_WOTMOD, CAMOS_WOTMOD, *SUPERSEDED_WOTMODS, *_orphan_tank_archives(mods_dir, set())}
     if is_attachment_archive(Path(mods_dir) / ATTACHMENT_WOTMOD):
         managed.add(ATTACHMENT_WOTMOD)
+    if is_camera_studio_archive(Path(mods_dir) / REPLAY_STUDIO_WOTMOD):
+        managed.add(REPLAY_STUDIO_WOTMOD)
     for entry in config.get("tanks", []):
         if entry.get("wotmod"):
             managed.add(entry["wotmod"])
@@ -1426,7 +1465,11 @@ def restore_stock(game_dir: str, config: Dict[str, Any], out_dir: str = DEFAULT_
         if not installed.is_file():
             continue
         try:
-            if (name == ATTACHMENT_WOTMOD and is_attachment_archive(installed)) or _is_wotgim_tank_archive(str(installed)):
+            if (
+                (name == ATTACHMENT_WOTMOD and is_attachment_archive(installed))
+                or (name == REPLAY_STUDIO_WOTMOD and is_camera_studio_archive(installed))
+                or _is_wotgim_tank_archive(str(installed))
+            ):
                 installed.unlink()
                 removed_mods.append(name)
                 continue

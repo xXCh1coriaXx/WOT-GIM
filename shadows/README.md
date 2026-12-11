@@ -21,7 +21,6 @@ Changed your mind? **Restore Previous** undoes the last change, even if it was i
 - **Executable shadows:** tank shadows reach 300 m and tree shadows 50 m.
 - **Keep detailed shadows farther out:** sharper shadows at a distance.
 - **D32 shadow atlas (2×, 3× or 4×):** higher-resolution shadows. Each step needs more video memory: 96, 216 or 384 MiB per shadow map. If your card can't do it, a smaller size is used.
-- **Contact shadows:** soft shadows under tanks.
 - **4K texture streaming:** gives big textures more memory. **Midrange** for 8 GB cards, **Enthusiast** for 16 GB.
 
 **Tip:** to see the newer muzzle flashes and impacts, turn on **Increase effects contrast** in the game's own graphics settings.
@@ -43,7 +42,7 @@ python -B shadow_patcher_gui.py --restore-previous
 ## Check that it works
 
 1. Apply again with `--probe`, start a battle and aim at sunlit ground.
-2. A **3×3** checker near the crosshair means tank shadows work, and **5×5** means tree shadows work. A **2×2** or **4×4** checker near the top left means contact shadows work.
+2. A **3×3** checker near the crosshair means tank shadows work, and **5×5** means tree shadows work.
 3. No checker? Look for `[eu-shadow-probe]` in `game.log`.
 4. Apply once more without `--probe` to remove the checkers.
 
@@ -52,14 +51,15 @@ python -B shadow_patcher_gui.py --restore-previous
 You need Python 3.12 on Windows, plus zig for the proxy. Results go to `dist/`.
 
 ```powershell
-python -B build.py                    # shadow shaders (--probe, --with-ss-shadows)
+python -B build.py                    # shadow shaders (--probe)
 python -B patch_water_effects.py      # water
 python -B patch_xml_optimizations.py  # terrain blending
 python -B proxy\build_proxy.py        # d3d11.dll, then its tests (--install, --uninstall)
 ```
 
 - The shader build refuses to run on shaders it doesn't recognise, and checks every result with Direct3D.
-- Shadow edges use a 6×6 filter, so they stay smooth when you zoom in.
+- Tank shadows use a 4×4 filter with sharpened edges, and tree shadows a softer 6×6 one. Both stay smooth when you zoom in. The shadow map is read with a linear sampler, so 4 and 9 reads are enough.
+- Scenery shadows are written in HLSL (`asm_soft.hlsl`) and compiled with the Direct3D compiler in Windows. They need Direct3D 11 hardware. The app builds them with the core mod; `build.py` doesn't.
 - The proxy build checks that all 51 functions of the real `d3d11.dll` are there, then tests every atlas size.
 - Undo snapshots are in `<game>\.shadow-port\2.4.2.1`.
 
@@ -73,6 +73,7 @@ The file is `<game>\win64\eu_shadow_proxy.ini`. The app writes it for you, so yo
 | `Enabled` | `1` | `0` turns the proxy off |
 | `BinaryPatch` | `1` | Patch the game in memory at startup. The app patches the EXE file instead and sets this to `0`. |
 | `AtlasScale`, `TreeAtlasScale` | `3`, `2` | Shadow resolution, 1–4 |
+| `SceneryAtlasScale` | `1` | `2` doubles the resolution of scenery shadows, for about 150 MB more video memory |
 | `UpgradeDepth32` | `1` | Use 32-bit shadow depth instead of 16-bit |
 | `DynamicShadowDistance` | `300.0` | Tank shadow distance, 70–600 m |
 | `TreeShadowDistance` | `50.0` | Tree shadow distance, 12–150 m |
