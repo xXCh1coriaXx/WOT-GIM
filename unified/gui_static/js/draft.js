@@ -91,11 +91,17 @@
     return state.jobs.some((j) => j.target && (j.status === "running" || j.status === "queued"));
   }
 
+  // The queue is part of the log: it shows only while the log is open, so the footer stays one thin line.
   function renderActivityQueue() {
     const el = $("activityQueue");
     if (!el) return;
     const jobs = state.jobs || [];
-    if (!jobs.length || (!state.jobRunning && jobs.length <= 1)) {
+    const runningCount = jobs.filter((j) => j.status === "running").length;
+    const queuedCount = jobs.filter((j) => j.status === "queued").length;
+    if (state.jobRunning && (runningCount + queuedCount > 1)) {
+      $("activityStatusText").textContent = `${runningCount} running · ${queuedCount} queued`;
+    }
+    if (state.drawerCollapsed || !jobs.length || (!state.jobRunning && jobs.length <= 1)) {
       el.hidden = true;
       el.innerHTML = "";
       return;
@@ -114,12 +120,6 @@
           <span class="queue-detail" title="${escapeHtml(detailText)}">${escapeHtml(detailText)}</span>
         </div>`;
     }).join("");
-
-    const runningCount = jobs.filter((j) => j.status === "running").length;
-    const queuedCount = jobs.filter((j) => j.status === "queued").length;
-    if (state.jobRunning && (runningCount + queuedCount > 1)) {
-      $("activityStatusText").textContent = `${runningCount} running · ${queuedCount} queued`;
-    }
   }
 
   function updateBuildingBadges() {

@@ -466,7 +466,7 @@ function connectSSE() {
       if ($("activityStatusText")) {
         $("activityStatusText").textContent = runningCount + queuedCount > 1
           ? `${runningCount} running · ${queuedCount} queued`
-          : (d.stage || d.label || "Running...");
+          : (jobPartName(currentJob(state.jobs)) || "Working…");
       }
     } catch {
       // ignore malformed progress
@@ -561,6 +561,7 @@ async function refreshStatus({ rescan = false } = {}) {
       state.jobs = state.status.jobs;
     }
     renderAll();
+    pollGameRunning();
   } catch (err) {
     toast(err.message || "Failed to load status", "err");
   }

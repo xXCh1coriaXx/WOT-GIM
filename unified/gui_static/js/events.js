@@ -91,6 +91,15 @@
       }
     });
     $("btnShutdown").addEventListener("click", async () => {
+      const unsaved = hasUnsavedEdits();
+      if (state.jobRunning || unsaved) {
+        const ok = await confirmDialog({
+          title: "Quit WOT G.I.M?",
+          text: [state.jobRunning ? "This stops the build." : "", unsaved ? "Your unsaved changes will be lost." : ""].filter(Boolean).join(" "),
+          action: "Quit", danger: true,
+        });
+        if (!ok) return;
+      }
       try {
         await apiFetch("/api/shutdown", { method: "POST" });
         toast("Server shutting down. You may close this tab.", "warn");
@@ -328,11 +337,11 @@
 
     $("btnRestoreStock").addEventListener("click", async () => {
       const ok = await confirmDialog({
-        title: "Restore the original game program?",
-        text: "This puts back the original WorldOfTanks.exe and removes the shadow proxy. Your packages stay in the game.",
-        action: "Restore", danger: true,
+        title: "Remove everything from the game?",
+        text: "This removes all WOT G.I.M packages and puts the original game files back. Your settings and finished upscales stay on this PC.",
+        action: "Remove everything", danger: true,
       });
-      if (ok) triggerAction("/api/actions/stock", {}, "Restoring Stock");
+      if (ok) triggerAction("/api/actions/stock", {}, "Removing everything");
     });
 
     // Catalog Filters & Actions

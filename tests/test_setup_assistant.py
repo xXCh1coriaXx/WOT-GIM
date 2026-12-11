@@ -322,6 +322,12 @@ class RunningInstancesTests(unittest.TestCase):
             child.kill()
             child.wait(5)
 
+    def test_process_snapshot_finds_this_interpreter_by_name(self):
+        import running_instances
+
+        self.assertTrue(running_instances.is_process_running(os.path.basename(sys.executable).upper()))
+        self.assertFalse(running_instances.is_process_running("no-such-program-wotgim.exe"))
+
     def test_unrelated_folder_reports_nothing(self):
         import running_instances
 

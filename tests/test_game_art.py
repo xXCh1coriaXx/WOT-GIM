@@ -137,9 +137,10 @@ class GameArtRouteTests(unittest.TestCase):
                     with self.subTest(query=query):
                         self.assertEqual(self.get(base, "/api/game-art?" + query)[0], 404)
                 for running in (True, False):
-                    with mock.patch.object(unified_web_gui, "is_wot_running", return_value=running):
+                    with mock.patch("running_instances.is_process_running", return_value=running) as probe:
                         status, body = self.get(base, "/api/game-running")
                     self.assertEqual((status, json.loads(body)), (200, {"running": running}))
+                    probe.assert_called_once_with("WorldOfTanks.exe")
                 request = urllib.request.Request(base + "/api/vehicle-facts", headers={"Host": "evil.example"})
                 with self.assertRaises(urllib.error.HTTPError) as caught:
                     urllib.request.urlopen(request, timeout=10)

@@ -80,7 +80,7 @@ The EXE and D32 options only work on **EU client 2.4.2.1 #1011**. On other versi
 | **Tools → Check installation** | Check that everything is installed correctly. |
 | **Tools → Reload app** | Reload the app. |
 | **Tools → Quit** | Stop the app. |
-| **Restore Stock** | Remove every mod and patch from the game (on the Graphics tab). |
+| **Remove everything** | Remove all WOT G.I.M packages from the game and put the original game files back (on the Graphics tab). Your settings and finished upscales stay on this PC. |
 
 ## After a game update
 
@@ -119,7 +119,7 @@ python -m unittest discover -s tests -q -b  # run the tests
 python installer/build_installer.py         # build the installer (needs Inno Setup 6)
 ```
 
-You can also skip the window: `python unified/unified_core.py --apply` does the same as **Apply to game**, and `--stock` the same as **Restore Stock**.
+You can also skip the window: `python unified/unified_core.py --apply` does the same as **Apply to game**, and `--stock` the same as **Remove everything**.
 
 When you run from source, your settings, cache and built mods stay in this folder.
 

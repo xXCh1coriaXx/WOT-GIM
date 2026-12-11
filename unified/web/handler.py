@@ -19,6 +19,7 @@ import app_paths
 import cache_report
 import hw_compute
 import ov_upscaler
+import running_instances
 import wot_locate
 from wot_common import CAMOS_WOTMOD, camo_archive_paths, normalize_tank_wotmod
 from wot_discovery import (
@@ -695,7 +696,12 @@ def make_handler(config_path: str, job_mgr: JobManager):
                 return
 
             if path == "/api/game-running":
-                self._send_json(200, {"running": bool(_wg("is_wot_running", is_wot_running)())})
+                # The page asks often: a process snapshot costs nothing, unlike starting tasklist.
+                try:
+                    running = running_instances.is_process_running("WorldOfTanks.exe")
+                except OSError:
+                    running = False
+                self._send_json(200, {"running": running})
                 return
 
             if path == "/api/map-icon":

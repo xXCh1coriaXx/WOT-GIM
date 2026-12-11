@@ -47,7 +47,7 @@ const state = (W.state = {
   drawerCollapsed: true,
   userSwitchedTab: false,
   page: "tanks",
-  gameRunning: false,
+  gameRunning: null, // unknown until /api/game-running has answered
   lastOutcome: null,
   applying: false,
   setupRunning: false,

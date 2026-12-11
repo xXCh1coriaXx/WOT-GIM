@@ -117,8 +117,10 @@ function renderGameStatus() {
   if (!status) return;
   const client = status.client || {};
   const missing = client.valid === false;
+  // Until the first answer from /api/game-running the suffix is left out rather than guessed.
+  const known = state.gameRunning !== null;
   const text = missing ? "Game not found"
-    : `World of Tanks ${client.version || ""} · ${state.gameRunning ? "running" : "closed"}`.replace("  ", " ");
+    : `World of Tanks ${client.version || ""}${known ? ` · ${state.gameRunning ? "running" : "closed"}` : ""}`.replace("  ", " ");
   $("gameStatusText").textContent = text;
   $("gameStatusDot").className = `status-dot ${missing ? "bad" : state.gameRunning ? "warn" : ""}`.trim();
   $("gameStatus").classList.toggle("bad", missing);
@@ -144,12 +146,23 @@ async function pollGameRunning() {
   }
 }
 
+// People leave the app open while they play, so it only keeps asking while something waits to be applied.
+// Otherwise it asks once on load, when the window gets focus and after each status refresh.
+function syncGamePolling(model) {
+  const want = Boolean(model.pollGame) && document.visibilityState !== "hidden";
+  if (want && !gamePollTimer) gamePollTimer = setInterval(pollGameRunning, 5000);
+  else if (!want && gamePollTimer) {
+    clearInterval(gamePollTimer);
+    gamePollTimer = null;
+  }
+}
+
 function startGamePolling() {
   pollGameRunning();
-  clearInterval(gamePollTimer);
-  gamePollTimer = setInterval(pollGameRunning, 5000);
+  window.addEventListener("focus", pollGameRunning);
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "visible") pollGameRunning();
+    syncGamePolling(currentApplyState());
   });
 }
 
@@ -294,13 +307,14 @@ function renderApplyInto(el, model, options) {
 }
 
 // Kinds that need the user's attention on pages other than the Garage.
-const APPLY_BAR_KINDS = new Set(["changes", "game-running", "working", "failed"]);
+const APPLY_BAR_KINDS = new Set(["changes", "save-only", "bad-folder", "game-running", "working", "failed"]);
 
 function renderApplyArea() {
   const hero = $("applyHero");
   const bar = $("applyBar");
   if (!hero || !bar) return;
   const model = currentApplyState();
+  syncGamePolling(model);
   renderApplyInto(hero, model, { compact: false });
   const showBar = state.page !== "tanks" && APPLY_BAR_KINDS.has(model.kind);
   bar.hidden = !showBar;
@@ -350,6 +364,7 @@ function setDrawerOpen(open) {
   $("btnToggleDrawer").setAttribute("aria-expanded", String(open));
   $("btnClearLog").hidden = !open;
   $("logTail").setAttribute("aria-live", open ? "polite" : "off");
+  renderActivityQueue();
 }
 
 function openLogDrawer() {

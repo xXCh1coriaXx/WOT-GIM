@@ -24,11 +24,11 @@ Four tabs sit in the header: **Garage**, **Graphics**, **Replays** and **Setting
 
 `showPage(page)` (in `js/shell.js`) is the only way to change page. It updates the tab, panel, `aria-selected`, `hidden` and the roving `tabindex`, and remembers the page with `/api/ui-state`. Saved last-page values `vehicles` and `inspector` and the startup tab values `tanks`, `vehicles`, `shadows`, `replays` still work. The tabs answer to the arrow keys, Home and End.
 
-The **header** also holds the game status (`World of Tanks 2.4.2.1 · closed|running`, or a red **Game not found**; the game folder is its tooltip) and the **Tools** menu: **Check installation** (`#btnVerifyAll`), **Rebuild everything** (`#btnRebuildAll`), **Reload app** (`#btnRestartGui`) and **Quit** (`#btnShutdown`). It is a real menu: `aria-expanded`, Escape and a click outside close it, the arrow keys move. Reload and Quit are disabled under the same conditions as before.
+The **header** also holds the game status (`World of Tanks 2.4.2.1 · closed|running`, or a red **Game not found**; the game folder is its tooltip) and the **Tools** menu: **Check installation** (`#btnVerifyAll`), **Rebuild everything** (`#btnRebuildAll`), **Reload app** (`#btnRestartGui`) and **Quit** (`#btnShutdown`). It is a real menu: `aria-expanded`, Escape and a click outside close it, the arrow keys move. Reload and Quit are disabled under the same conditions as before. Quit asks first ("This stops the build.") when a job runs or edits are unsaved.
 
 ## One way to apply
 
-Nothing reaches the game except through **Apply to game**. There is one state function, `computeApplyState()` in `js/apply.js`. It is pure: its inputs are the status, the plan, the draft diff, the jobs, whether the game runs, the server's last outcome and the setup items. Its output is `{kind, tone, title, text, notes, count, groups, progress, buttons}`. The hero at the top of the Garage (`#applyHero`) and the compact bar stuck above the activity footer on every other page (`#applyBar`, shown only for `changes`, `game-running`, `working` and `failed`) both render that one answer in `js/shell.js`. Change the wording or a state in `apply.js` and its test (`tests/test_apply_state.js`), never in the views.
+Nothing reaches the game except through **Apply to game**. There is one state function, `computeApplyState()` in `js/apply.js`. It is pure: its inputs are the status, the plan, the draft diff, the jobs, whether the game runs, the server's last outcome and the setup items. Its output is `{kind, tone, title, text, notes, count, groups, progress, buttons}`. The hero at the top of the Garage (`#applyHero`) and the compact bar stuck above the activity footer on every other page (`#applyBar`, shown only for `changes`, `save-only`, `bad-folder`, `game-running`, `working` and `failed`) both render that one answer in `js/shell.js`. Change the wording or a state in `apply.js` and its test (`tests/test_apply_state.js`), never in the views.
 
 | Kind | Title | Main button |
 |---|---|---|
@@ -38,6 +38,8 @@ Nothing reaches the game except through **Apply to game**. There is one state fu
 | `first-tank` | Pick your first tank | Add tank |
 | `up-to-date` | Your game is up to date | none |
 | `changes` | 1 change ready / N changes ready | Apply to game |
+| `save-only` | 1 setting changed / N settings changed (nothing to change in the game) | Save |
+| `bad-folder` | Check the game folder (World of Tanks isn't in that folder.) | Choose folder, plus Discard |
 | `game-running` | Close World of Tanks to apply | Apply to game, disabled |
 | `working` | Applying… / Building … | Cancel |
 | `failed` | That didn't work | Try again, plus Show log |
@@ -46,7 +48,8 @@ Nothing reaches the game except through **Apply to game**. There is one state fu
 - **Apply to game** is `flushUnsavedEdits()`, then `POST /api/actions/apply-core` with `{}`. It sends no `apply_native`, so the graphics patch follows the Graphics settings. If saving fails or the user keeps their edits in the conflict dialog, nothing is applied and the draft stays.
 - Under the button: **See details** (the plan groups), and, with unsaved edits, **Save for later** and **Discard** (which asks first).
 - `failed` comes from the server: `last_outcome` in the SSE `state` event and the `done` event. It survives a reload and clears when the next run starts. A cancelled run (`cancelled: true`) and a Verify report (`checks`) are not failures. An old failure is not shown when nothing is left to apply, or while the user has a new edit.
-- While the game runs, `/api/game-running` is polled every 5 s while the page is visible, and the button enables itself.
+- `/api/game-running` is answered from a process snapshot (no subprocess). The page asks once on load, on window focus and after each status refresh, and every 5 s only while the apply model has `pollGame` (changes waiting, or a failure) and the page is visible, so an app left open during play costs nothing. `state.gameRunning` is `null` until the first answer and the header then leaves out "· closed". The safety check before applying stays on the server.
+- While a job runs the progress line names the part ("Step 2 of 3 · 3D attachments"), never texture files; those are in the log. The footer queue shows only when the log is open.
 - Never claim success before the server says so, and never invent time estimates.
 
 ## The activity footer

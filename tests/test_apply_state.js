@@ -111,7 +111,7 @@ test("job running: title, stage, percent, Cancel", () => {
   const single = run({ jobs: [{ id: 1, label: "Tiger", target: "a", status: "running", percent: 40, detail: "Upscaling" }] });
   assert.equal(single.kind, "working");
   assert.equal(single.title, "Building Tiger…");
-  assert.equal(single.text, "Upscaling");
+  assert.equal(single.text, "40% done");
   assert.deepEqual(single.progress, { percent: 40, label: "40%" });
   assert.deepEqual(ids(single), ["cancel"]);
   const batch = run({ jobs: [
@@ -120,7 +120,7 @@ test("job running: title, stage, percent, Cancel", () => {
     { id: 3, label: "Sync E 50", target: "b", status: "queued", percent: 0, detail: "" },
   ] });
   assert.equal(batch.title, "Applying…");
-  assert.equal(batch.text, "Step 2 of 3 · Starting…");
+  assert.equal(batch.text, "Step 2 of 3 · Tiger");
   assert.equal(batch.progress.percent, null);
   assert.equal(run({ jobs: [{ id: 1, label: "Unified Core", target: "core", status: "running", percent: 5, detail: "" }] }).title,
     "Building the graphics pack…");
@@ -176,9 +176,9 @@ test("a draft edit and the rebuild it causes count once", () => {
   assert.equal(s.title, "1 change ready");
 });
 
-test("an edit that rebuilds nothing counts its own items; a loading preview does too", () => {
+test("an edit that rebuilds nothing counts its own items (as settings); a loading preview waits", () => {
   const diff = { hasChanges: true, items: ["GPU device", "NPU"], payload: { patch: {} } };
-  assert.equal(run({ diff }).title, "2 changes ready");
+  assert.equal(run({ diff }).title, "2 settings changed");
   const waiting = run({ diff, plan: null });
   assert.equal(waiting.kind, "changes");
   assert.equal(waiting.text, "Working out what will change…");
@@ -200,4 +200,62 @@ test("blocked parts are listed as notes and details, not counted", () => {
 test("graphics options are counted from the settings", () => {
   assert.equal(countGraphicsOptions({ dynamic_shadows: true, ground_relief: true, atlas_scale: 3 }), 2);
   assert.equal(countGraphicsOptions(undefined), 0);
+});
+
+test("the progress line names the part and never a texture file", () => {
+  const job = (extra) => ({ id: 2, label: "x", target: null, status: "running", percent: 10,
+    detail: "Upscaling tiger_hull_AM.dds", ...extra });
+  const text = (target, label, done = "Done") => run({ jobs: [
+    { id: 1, label: "Unified Core", target: "core", status: "done", percent: 100, detail: done },
+    job({ target, label }), { id: 3, label: "Sync b", target: "b", status: "queued", percent: 0, detail: "" }] }).text;
+  assert.equal(text("attachments", "3D Attachments"), "Step 2 of 3 · 3D attachments");
+  assert.equal(text("camos", "Camouflages"), "Step 2 of 3 · Camouflages");
+  assert.equal(text("core", "Unified Core"), "Step 2 of 3 · Graphics pack");
+  assert.equal(text("a", "Sync Tiger"), "Step 2 of 3 · Tiger");
+  assert.doesNotMatch(text("a", "Tiger"), /\.dds/);
+  const single = run({ jobs: [job({ target: "a", label: "Tiger" })] });
+  assert.doesNotMatch(single.text, /\.dds/);
+});
+
+test("polling the game is asked for only while changes wait or a run failed", () => {
+  const core = { ...emptyPlan(), core_build: true };
+  assert.equal(run({ plan: core }).pollGame, true);
+  assert.equal(run({ plan: core, gameRunning: true }).pollGame, true);
+  assert.equal(run({ lastOutcome: { ok: false, message: "x" }, plan: core }).pollGame, true);
+  assert.equal(run({}).pollGame, false);
+  assert.equal(run({ jobRunning: true }).pollGame, false);
+  assert.equal(run({ status: okStatus([]) }).pollGame, false);
+});
+
+test("an unknown game state (null) is treated as not running", () => {
+  const s = run({ gameRunning: null, plan: { ...emptyPlan(), core_build: true } });
+  assert.equal(s.kind, "changes");
+});
+
+test("a draft with a game folder that has no game says so, instead of waiting for ever", () => {
+  const diff = { hasChanges: true, items: ["Game folder"], payload: { patch: { game_dir: "C:/nope" } } };
+  const s = run({ status: { client: { valid: false }, tanks: [] }, plan: { ...emptyPlan(), valid: false }, diff });
+  assert.equal(s.kind, "bad-folder");
+  assert.equal(s.text, "World of Tanks isn't in that folder.");
+  assert.deepEqual(ids(s), ["chooseFolder", "discard"]);
+  assert.equal(main(s).label, "Choose folder");
+  // Still waiting for the plan: no verdict yet.
+  assert.equal(run({ status: { client: { valid: false }, tanks: [] }, plan: null, diff }).kind, "changes");
+});
+
+test("settings that touch nothing in the game: Save, not Apply to game", () => {
+  const one = { hasChanges: true, items: ["Compute mode"], payload: { patch: { compute_mode: "cpu" } } };
+  const s = run({ diff: one });
+  assert.equal(s.kind, "save-only");
+  assert.equal(s.title, "1 setting changed");
+  assert.equal(s.text, "Nothing to change in the game.");
+  assert.deepEqual(ids(s), ["save", "discard"]);
+  assert.equal(main(s).label, "Save");
+  const two = { ...one, items: ["Compute mode", "NPU"] };
+  assert.equal(run({ diff: two }).title, "2 settings changed");
+  assert.equal(run({ diff: two, saving: true }).buttons[0].label, "Saving…");
+  // A running game does not matter when nothing goes to the game.
+  assert.equal(run({ diff: one, gameRunning: true }).kind, "save-only");
+  // A pending rebuild keeps the normal Apply flow.
+  assert.equal(run({ diff: one, plan: { ...emptyPlan(), core_build: true } }).kind, "changes");
 });

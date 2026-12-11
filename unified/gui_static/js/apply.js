@@ -75,6 +75,14 @@ function currentJob(jobs) {
 }
 
 const JOB_PARTS = { core: "the graphics pack", camos: "camouflages", attachments: "3D attachments", replay_studio: "Camera Studio" };
+const JOB_PART_NAMES = { core: "Graphics pack", camos: "Camouflages", attachments: "3D attachments", replay_studio: "Camera Studio",
+  cleanup: "Cleaning up", native: "Graphics patch", deploy: "Copying into the game" };
+
+// A short name for what a job is working on. The technical stage text (texture file names) stays in the log.
+function jobPartName(job) {
+  if (!job) return "";
+  return JOB_PART_NAMES[job.target] || (job.label || "").replace(/^Sync /, "");
+}
 
 function jobTitle(job, total) {
   if (!job) return "Working…";
@@ -113,10 +121,11 @@ function computeApplyState(input) {
     const job = currentJob(jobs);
     const done = jobs.filter((j) => j.status === "done").length;
     const percent = job?.percent != null ? Math.min(100, Math.max(0, Math.round(job.percent))) : null;
-    const stage = job?.detail || (percent != null ? `${percent}%` : "Starting…");
-    const batch = jobs.length > 1 ? `Step ${Math.min(done + 1, jobs.length)} of ${jobs.length} · ` : "";
+    const text = jobs.length > 1
+      ? `Step ${Math.min(done + 1, jobs.length)} of ${jobs.length} · ${jobPartName(job) || "Starting…"}`
+      : percent != null ? `${percent}% done` : "Starting…";
     return {
-      ...out, kind: "working", tone: "busy", title: jobTitle(job, jobs.length), text: `${batch}${stage}`,
+      ...out, kind: "working", tone: "busy", title: jobTitle(job, jobs.length), text,
       progress: { percent, label: percent != null ? `${percent}%` : "" },
       buttons: [button("cancel", "Cancel")],
     };
@@ -145,12 +154,27 @@ function computeApplyState(input) {
   out.count = count;
   const details = pending && planReady ? [button("details", "See details", "link")] : [];
 
+  if (plan && plan.valid === false && pending) {
+    return {
+      ...out, kind: "bad-folder", tone: "bad", title: "Check the game folder", text: "World of Tanks isn't in that folder.",
+      buttons: [button("chooseFolder", "Choose folder", "primary"), button("discard", "Discard", "link")],
+    };
+  }
+  if (planReady && !units.length && diff.hasChanges) {
+    const n = diff.items.length;
+    return {
+      ...out, kind: "save-only", tone: "warn", title: n === 1 ? "1 setting changed" : `${n} settings changed`,
+      text: "Nothing to change in the game.", count: n,
+      buttons: [button("save", input.saving ? "Saving…" : "Save", "primary", Boolean(input.saving)), button("discard", "Discard", "link")],
+    };
+  }
+
   // A new edit supersedes the old failure: the user is already doing something else.
   if (pending && !diff.hasChanges && isRealFailure(lastOutcome)) {
     return {
       ...out, kind: "failed", tone: "bad", title: "That didn't work",
       text: lastOutcome.message || "The last run did not finish.",
-      pollGame: Boolean(gameRunning),
+      pollGame: true,
       buttons: [button("apply", "Try again", "primary", Boolean(gameRunning)),
         button("showLog", "Show log"), ...details],
     };
@@ -176,7 +200,7 @@ function computeApplyState(input) {
       };
     }
     return {
-      ...out, kind: "changes", tone: "warn", title, text,
+      ...out, kind: "changes", tone: "warn", title, text, pollGame: true,
       buttons: [
         button("apply", input.saving ? "Saving…" : "Apply to game", "primary", waiting || Boolean(input.saving)),
         ...(planError ? [button("retryPlan", "Try again")] : []),
