@@ -67,7 +67,7 @@ These are on the **Graphics** tab, except the last one. A switch that is off sho
 | Soft building shadows | Shadows of buildings, bridges and distant trees are sharp where they touch the ground and softer the higher the object is. Needs the game's Shadow Quality on Maximum. |
 | Water trails for every tank | Tracked tanks leave wakes in shallow water. If trails are missing, use **Tools → Rebuild everything**. |
 | Smoother ground blending | Uses the RU client's setting for how ground textures mix where they meet. |
-| Longer shadow distance | Shadows reach further: 300 m for tanks, 50 m for trees. |
+| Longer shadow distance | Tank and dynamic object shadows reach 600 m. |
 | Sharper shadows far away | Keeps shadows sharp further away. Needs Longer shadow distance. |
 | High-resolution shadows | Higher-resolution shadows. 3× is a good start; 4× needs a strong card. |
 | Sharper building shadows (experimental) | Doubles the resolution of building and landscape shadows, for about 150 MB more video memory. Easiest to see when zoomed in on distant places. Off by default. Needs High-resolution shadows. |

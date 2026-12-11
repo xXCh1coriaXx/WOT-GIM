@@ -122,7 +122,7 @@ PATCHED_PATCH_B = bytes.fromhex("0f1f4000")  # nop dword ptr [rax]
 OFF_PATCH_C = (0x3B99310, 0x3B99348, 0x3B99380)
 STOCK_PATCH_C_01 = struct.pack("<4f", 70.0, 12.0, 0.6, 0.4)
 STOCK_PATCH_C_2 = struct.pack("<4f", 70.0, 0.0, 0.6, 0.4)
-PATCHED_LAMBDA0 = 0.82
+PATCHED_LAMBDA0 = 0.782
 PATCHED_LAMBDA1 = 0.68
 # The EU split routine at RVA 0x2ae1690 mixes linear and logarithmic depth.
 # Lower weights move the calculated interior splits away from the camera.
@@ -134,7 +134,7 @@ SPLIT_REFERENCE_DISTANCE = 240.0
 _SPLIT_NEAR, _SPLIT_CASCADES = 0.5, 4  # result varies < 0.005 over near 0.1-2 m, 3-4 cascades
 
 
-def split_lambdas(distance: float, extended: bool) -> tuple[float, float]:
+def split_lambdas(distance: float, extended: bool, lambda0: float = PATCHED_LAMBDA0) -> tuple[float, float]:
     """Patch C lambdas that keep the 240 m split-1 distance (split_i = l*log + (1-l)*lin)."""
     def splits(far: float) -> tuple[float, float]:
         return (_SPLIT_NEAR * (far / _SPLIT_NEAR) ** (1.0 / _SPLIT_CASCADES),
@@ -142,7 +142,7 @@ def split_lambdas(distance: float, extended: bool) -> tuple[float, float]:
 
     ref_log, ref_lin = splits(SPLIT_REFERENCE_DISTANCE)
     log_s, lin_s = splits(distance)
-    pair = EXTENDED_DETAIL_LAMBDAS if extended else (PATCHED_LAMBDA0, PATCHED_LAMBDA1)
+    pair = (lambda0, EXTENDED_DETAIL_LAMBDAS[1]) if extended else (lambda0, PATCHED_LAMBDA1)
     return tuple(  # type: ignore[return-value]
         round(min(max((lam * ref_log + (1.0 - lam) * ref_lin - lin_s) / (log_s - lin_s), 0.0), 0.99), 4)
         for lam in pair
@@ -200,15 +200,15 @@ class ProxySettings:
     binary_patch: bool = True
     patch_disk: bool = True
     atlas_scale: int = 3
-    tree_atlas_scale: int = 2
+    tree_atlas_scale: int = 1
     scenery_atlas_scale: int = 1
     upgrade_depth32: bool = True
     depth_bias_scale: float = -1.0
     slope_bias_scale: float = 0.20
     caster_bias_scale: float = 0.20
     caster_fixed_bias_cancel: float = 0.0001
-    dynamic_shadow_distance: float = 300.0
-    tree_shadow_distance: float = 50.0
+    dynamic_shadow_distance: float = 600.0
+    tree_shadow_distance: float = 12.0
     streaming_mode: str | None = None
     wrap_all_callers: bool = False
     log_level: int = 1
@@ -351,12 +351,19 @@ def inspect_exe_binary(exe_path: Path) -> BinaryInspection:
     )
     extended_shadow_detail = cs[0][0x14:0x1C] in (
         struct.pack("<2f", *split_lambdas(c0_vals[0], True)),
+        struct.pack("<2f", *split_lambdas(c0_vals[0], True, 0.82)),
         struct.pack("<2f", *EXTENDED_DETAIL_LAMBDAS),
+        struct.pack("<2f", 0.82, EXTENDED_DETAIL_LAMBDAS[1]),
         struct.pack("<2f", *PREVIOUS_DETAIL_LAMBDAS),
     )
     standard_splits = any(
         abs(c0_vals[2] - l0) < 0.01 and abs(c0_vals[3] - l1) < 0.01
-        for l0, l1 in (split_lambdas(c0_vals[0], False), (PATCHED_LAMBDA0, PATCHED_LAMBDA1))
+        for l0, l1 in (
+            split_lambdas(c0_vals[0], False),
+            split_lambdas(c0_vals[0], False, 0.82),
+            (PATCHED_LAMBDA0, PATCHED_LAMBDA1),
+            (0.82, PATCHED_LAMBDA1),
+        )
     )
     c_patched = (
         not c_stock
@@ -1287,7 +1294,7 @@ OPTION_HELP: dict[str, tuple[str, str, str, str]] = {
     ),
     "tree_dist": (
         "Tree Shadow Distance (m)",
-        "Distance in meters where foliage and trees cast dynamic shadows (stock: 12.0 m, recommended: 50.0 m).",
+        "Distance in meters where foliage and trees cast dynamic shadows (stock: 12.0 m).",
         "Low GPU cost; 50 m blends naturally; near cascades stay unchanged.",
         "win64\\WorldOfTanks.exe / win64\\eu_shadow_proxy.ini",
     ),
@@ -1495,7 +1502,7 @@ class ShadowPatcherApp:
         self.var_universal_atlas_scale = tk.StringVar(value="3")
         self.var_extend_shadow_detail = tk.BooleanVar(value=False)
         self.var_dyn_dist = tk.StringVar(value="300.0")
-        self.var_tree_dist = tk.StringVar(value="50.0")
+        self.var_tree_dist = tk.StringVar(value="12.0")
         self.var_caster_scale = tk.StringVar(value="0.20")
         self.var_fixed_cancel = tk.StringVar(value="0.0001")
         self.var_slope_scale = tk.StringVar(value="0.20")
@@ -1963,7 +1970,7 @@ class ShadowPatcherApp:
 
         rows = [
             ("Dynamic Shadow Distance (m):", self.var_dyn_dist, "(stock: 70.0 / 100m cap, recommended: 300.0)", "dyn_dist"),
-            ("Tree Shadow Distance (m):", self.var_tree_dist, "(stock: 12.0, recommended: 50.0)", "tree_dist"),
+            ("Tree Shadow Distance (m):", self.var_tree_dist, "(stock: 12.0)", "tree_dist"),
             ("Caster VS Bias Scale:", self.var_caster_scale, "(stock: 1.00, recommended: 0.20)", "caster_scale"),
             ("Cancel Hardcoded +0.0001 VS Bias:", self.var_fixed_cancel, "(stock: 0.0000, removes 60mm offset: 0.0001)", "fixed_cancel"),
             ("Rasterizer Slope Bias Scale:", self.var_slope_scale, "(stock: 1.00, recommended: 0.20)", "slope_scale"),
@@ -2198,7 +2205,7 @@ class ShadowPatcherApp:
         self.var_patch_disk.set(True)
         self.var_use_wotmod.set(True)
         self.var_dyn_dist.set("300.0")
-        self.var_tree_dist.set("50.0")
+        self.var_tree_dist.set("12.0")
         self.var_caster_scale.set("0.20")
         self.var_fixed_cancel.set("0.0001")
         self.var_slope_scale.set("0.20")
