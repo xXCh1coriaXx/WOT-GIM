@@ -61,6 +61,8 @@ const state = (W.state = {
   replayLab: null,
   replayLoading: false,
   replayShown: 60,
+  replayFilters: { tank: "", wins: false, ace: false, mine: false, sort: "newest" },
+  replayOpening: "",
   setup: null,
 });
 

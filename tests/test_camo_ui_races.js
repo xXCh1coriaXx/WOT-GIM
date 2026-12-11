@@ -3,7 +3,7 @@ const fs = require("node:fs");
 const vm = require("node:vm");
 const path = require("node:path");
 
-const source = ["state", "api", "core", "vehicles"].map((file) =>
+const source = ["state", "api", "core", "tanks", "vehicles"].map((file) =>
   fs.readFileSync(path.join(__dirname, "..", "unified", "gui_static", "js", file + ".js"), "utf8")
 ).join("\n") + `
   updateCamoControls = () => {};

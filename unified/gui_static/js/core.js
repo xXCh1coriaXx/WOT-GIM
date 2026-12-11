@@ -167,7 +167,7 @@ function computeConfigDiff(saved, draft) {
     if (!st) {
       payload.tanks_add.push(cloneConfig(dt));
       dirtyTabs.vehicles = true;
-      items.push(`Add ${dt.display_name || dt.vehicle_dir || key}`);
+      items.push(`Add ${tankInfo(dt, state.vehicleFacts).name}`);
     } else {
       const tp = {};
       const tKeys = new Set([...Object.keys(st), ...Object.keys(dt)]);
@@ -180,7 +180,7 @@ function computeConfigDiff(saved, draft) {
       if (Object.keys(tp).length > 0) {
         payload.tanks_patch[key] = tp;
         dirtyTabs.vehicles = true;
-        items.push(`Vehicle ${dt.display_name || dt.vehicle_dir || key}`);
+        items.push(tankInfo(dt, state.vehicleFacts).name);
       }
     }
   }
@@ -188,7 +188,7 @@ function computeConfigDiff(saved, draft) {
     if (!dMap.has(key)) {
       payload.tanks_remove.push(key);
       dirtyTabs.vehicles = true;
-      items.push(`Remove ${st.display_name || st.vehicle_dir || key}`);
+      items.push(`Remove ${tankInfo(st, state.vehicleFacts).name}`);
     }
   }
 
@@ -535,6 +535,7 @@ async function loadVehicleFacts() {
   }
   renderMyTanks();
   if (state.page === "vehicles" && state.vehicleView === "catalog") renderCatalogPage();
+  if (state.page === "replays") renderReplayList();
 }
 
 async function refreshConfig() {

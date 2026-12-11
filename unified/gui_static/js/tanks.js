@@ -76,3 +76,56 @@ function filterCatalog(described, filters) {
     return picked(filters.nations, entry.nation) && picked(filters.tiers, info.tier) && picked(filters.classes, info.cls);
   }).sort((a, b) => compareTanks(a.info, b.info));
 }
+
+// "Cus_72_OTG_Projector" -> "OTG projector". Used only when the game's own name for an attachment is not known.
+function prettyAttachmentName(raw) {
+  const words = String(raw ?? "").replace(/^Cus_\d+_/i, "").replace(/([a-z])([A-Z])/g, "$1_$2").split(/[_\s]+/).filter(Boolean);
+  if (!words.length) return String(raw ?? "");
+  const text = words.map((w) => (w === w.toUpperCase() ? w : w.toLowerCase())).join(" ");
+  return text[0].toUpperCase() + text.slice(1);
+}
+
+// The name of an attachment: the garage's own name when the garage data knows it, else a readable one.
+// `garageNames` maps id -> name.
+function attachmentLabel(id, rawName, garageNames) {
+  const known = garageNames?.get?.(id);
+  return { text: known || prettyAttachmentName(rawName || `Attachment ${id}`), tip: rawName || String(id) };
+}
+
+// Camouflages share names ("Map Pattern"). Within one list, repeated names get their nation, and then the file name.
+// items: [{name, entry}] with entry like vehicles/russian/Camouflage/sh_st1.dds. Returns [{text, tip}] in the same order.
+function camoLabels(items) {
+  const parts = items.map((item) => {
+    const path = String(item.entry || "").split("/");
+    return { nation: nationLabel(path[1] || ""), stem: (path.at(-1) || "").replace(/\.dds$/i, "") };
+  });
+  const count = (key) => {
+    const seen = new Map();
+    items.forEach((item, i) => seen.set(key(item, i), (seen.get(key(item, i)) || 0) + 1));
+    return (item, i) => seen.get(key(item, i));
+  };
+  const byName = count((item) => item.name);
+  const byNameNation = count((item, i) => `${item.name}|${parts[i].nation}`);
+  return items.map((item, i) => {
+    let text = item.name || parts[i].stem;
+    if (byName(item, i) > 1) {
+      text += ` (${parts[i].nation || "?"}${byNameNation(item, i) > 1 ? `, ${parts[i].stem}` : ""})`;
+    }
+    return { text, tip: `${parts[i].stem}${parts[i].nation ? ` · ${parts[i].nation}` : ""}` };
+  });
+}
+
+// What the tank page controls do to a draft tank. "Default" is the absence of a value, so choosing it deletes the
+// key: the resolved number is never written back.
+const TANK_EDITS = {
+  quality: (tank, value) => { if (value) tank.am_scale = Number(value); else delete tank.am_scale; },
+  surface: (tank, value) => { if (value) tank.anm_scale = Number(value); else delete tank.anm_scale; },
+  enabled: (tank, on) => { tank.enabled = on; },
+  chassis: (tank, on) => { tank.include_chassis = on; },
+  labels: (tank, on) => { tank.mark_badges = on; },
+  skinChassis: (tank, skin, on) => {
+    const next = new Set(tank.include_skins_chassis || []);
+    if (on) next.add(skin); else next.delete(skin);
+    tank.include_skins_chassis = [...next].sort();
+  },
+};

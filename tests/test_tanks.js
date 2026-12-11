@@ -89,3 +89,24 @@ test("only my garage applies without a search, and a search looks in all tanks",
 test("nation names for the buttons", () => {
   assert.deepEqual(["american", "russian", "czech", "mars"].map(api.nationLabel), ["USA", "USSR", "Czechoslovakia", "Mars"]);
 });
+
+test("attachments get a readable name, with the raw id kept for the tooltip", () => {
+  const pretty = (raw) => context.prettyAttachmentName(raw);
+  assert.equal(pretty("Cus_72_OTG_Projector"), "OTG projector");
+  assert.equal(pretty("Cus_117_Historical_CrewStuff"), "Historical crew stuff");
+  assert.equal(pretty(""), "");
+  const names = new Map([[1186, "Modified Machine Gun"]]);
+  assert.deepEqual(JSON.parse(JSON.stringify(context.attachmentLabel(1186, "Cus_215_LS_Machinegun", names))),
+    { text: "Modified Machine Gun", tip: "Cus_215_LS_Machinegun" });
+  assert.equal(context.attachmentLabel(1057, "Cus_72_OTG_Projector", names).text, "OTG projector");
+});
+
+test("camouflages with the same name are told apart by nation, then file", () => {
+  const labels = context.camoLabels([
+    { name: "Map Pattern", entry: "vehicles/russian/Camouflage/a1.dds" },
+    { name: "Map Pattern", entry: "vehicles/german/Camouflage/b2.dds" },
+    { name: "Map Pattern", entry: "vehicles/german/Camouflage/b3.dds" },
+    { name: "Winter", entry: "vehicles/french/Camouflage/w.dds" },
+  ]).map((l) => l.text);
+  assert.deepEqual(labels, ["Map Pattern (USSR)", "Map Pattern (Germany, b2)", "Map Pattern (Germany, b3)", "Winter"]);
+});

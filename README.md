@@ -40,13 +40,13 @@ That's it. Get close to your tank to see the difference.
 
 ## More you can do
 
-**Camouflages.** In the **Garage**, open a tank and turn on **Upscale** for the patterns it has equipped.
+**Camouflages.** In the **Garage**, open a tank and turn on **Make sharper** for the patterns it has equipped.
 
-**3D attachments.** Click **Apply to game** once, start the game and wait for the Garage to load. The app then knows what your tanks have equipped, and you can turn on upscaling for each attachment on the tank's page.
+**3D attachments.** Click **Apply to game** once, start the game and wait for the Garage to load. The app then knows what your tanks have equipped, and you can turn on **Make sharper (2×)** for each attachment on the tank's page.
 
 **Compare before and after.** Click any texture on a tank's page. Drag the slider, press **V** to switch between the original and upscaled version, and use **[** and **]** to change texture.
 
-**Replay Lab.** Open a replay from the **Replays** tab. Press **F3** for Free Camera and **F4** for Studio. Hold **Ctrl** to use the panel. Every tab has its own reset button, and a line at the bottom explains what the mouse is on. Camera and tracking settings carry through a rewind in the same replay. It follows the tank that recorded the replay. Switch on **Other tanks too** in the Tank tab to choose another one. Within 3 m of that tank, the free camera hears it from the inside. In Cupola mode the sound follows your mounted tank, with an engine mix that grows louder as the tank drives. The **Audio** tab sets how loud the turning turret, the tracks, the engine and the idling engine are, and from how far you hear them. The standalone `wotgim_camera_studio.wotmod` selects enhanced muzzle-blast prefabs during replay playback.
+**Replay Lab.** The **Replays** tab lists your battles by day, with the tank, map and (for battles recorded to the end) the result. Search, or filter by tank, wins, Ace Tanker and your own tanks, and sort by newest, damage or kills. Click a row to open that replay: it starts World of Tanks, which must be closed first. Press **F3** for Free Camera and **F4** for Studio. Hold **Ctrl** to use the panel. Every tab has its own reset button, and a line at the bottom explains what the mouse is on. Camera and tracking settings carry through a rewind in the same replay. It follows the tank that recorded the replay. Switch on **Other tanks too** in the Tank tab to choose another one. Within 3 m of that tank, the free camera hears it from the inside. In Cupola mode the sound follows your mounted tank, with an engine mix that grows louder as the tank drives. The **Audio** tab sets how loud the turning turret, the tracks, the engine and the idling engine are, and from how far you hear them. The standalone `wotgim_camera_studio.wotmod` selects enhanced muzzle-blast prefabs during replay playback.
 
 For films, hold **Ctrl** in a replay and click **Studio** (or press **F4**). The window has any replay speed, jumps in time, and film effects such as a blurred background (**Both**, **Far only**, or **Near only**) and black bars. In the free camera it adds shot/hit camera reactions and amplified cannon blast waves on trees and grass, and includes camera smoothing. Choose **Handheld** for operator sway and a softer recoil recovery, or **Fixed** for a steady view with a brief vibration when the gun fires or the tank takes a hit. **Shot & hit reaction** controls the strength in both modes. **T** locks on to your tank (with **Other tanks too**, the one in the middle of the screen); the **Tank** tab can also circle it, attach to its hull/turret/gun, or place a 1st-person camera on the commander's **Cupola**, where the flying keys move your seat. Cupola has its own blur, which starts on with **Near only**, the nearest focus and 0%. **Reset look** turns the effects off, and they end with the replay. **Save settings**, at the bottom of every tab, makes every later replay start with your current look, Tank options, flying speed and Camera sliders. To keep several looks, press **Save** and a number in the **Look** tab, then press that number in any replay.
 
@@ -54,21 +54,21 @@ For films, hold **Ctrl** in a replay and click **Studio** (or press **F4**). The
 
 ### Graphics options
 
-These are on the **Graphics** tab, except the last one. Click **Apply to game** after changing them.
+These are on the **Graphics** tab, except the last one. A switch that is off shows no status; one that is on shows **In game**, and **Ready to apply** while a change waits. Click **Apply to game** after changing them.
 
 | Option | What it does |
 |---|---|
-| Dynamic & Tree Shadows | Smoother shadow edges. |
-| Soft Scenery Shadows | Shadows of buildings, bridges and distant trees are sharp where they touch the ground and softer the higher the object is. Needs the game's Shadow Quality on Maximum. |
-| Shallow Water Effects | Every tank leaves wakes in shallow water, not only yours. |
-| Terrain Blending | Uses the RU client's setting for how ground textures mix where they meet. |
-| EXE Shadow Patch | Shadows reach further: 300 m for tanks, 50 m for trees. |
-| Extended Shadow Detail | Keeps shadows sharp further away. Needs EXE Shadow Patch. |
-| D32 Shadow Atlas | Higher-resolution shadows. 3× is a good start; 4× needs a strong card. |
-| Sharper Scenery Shadows (test) | Doubles the resolution of building and landscape shadows, for about 150 MB more video memory. Easiest to see when zoomed in on distant places. Off by default. Needs D32 Shadow Atlas. |
+| Softer tank and tree shadows | Smoother shadow edges. |
+| Soft building shadows | Shadows of buildings, bridges and distant trees are sharp where they touch the ground and softer the higher the object is. Needs the game's Shadow Quality on Maximum. |
+| Water trails for every tank | Every tank leaves wakes in shallow water, not only yours. |
+| Smoother ground blending | Uses the RU client's setting for how ground textures mix where they meet. |
+| Longer shadow distance | Shadows reach further: 300 m for tanks, 50 m for trees. |
+| Sharper shadows far away | Keeps shadows sharp further away. Needs Longer shadow distance. |
+| High-resolution shadows | Higher-resolution shadows. 3× is a good start; 4× needs a strong card. |
+| Sharper building shadows (experimental) | Doubles the resolution of building and landscape shadows, for about 150 MB more video memory. Easiest to see when zoomed in on distant places. Off by default. Needs High-resolution shadows. |
 | VRAM Streaming Profile (in **Settings**) | Picked for you. **Enthusiast** for 16 GB cards, **Midrange** for 8–12 GB, **Stock** for less. |
 
-The EXE and D32 options only work on **EU client 2.4.2.1 #1011**. On other versions they stay off until the mod is updated. The texture features work on any version.
+The three options that change the game program (Longer shadow distance, Sharper shadows far away, High-resolution shadows) only work on **EU client 2.4.2.1 #1011**. On other versions they stay off until the mod is updated. The texture features work on any version.
 
 ### The buttons
 

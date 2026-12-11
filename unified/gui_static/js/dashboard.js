@@ -36,12 +36,17 @@
       if (!packages.has(key)) packages.set(key, { name });
       return packages.get(key);
     };
+    const configTanks = new Map((state.config?.tanks || []).map((t) => [t.key, t]));
+    const tankName = (tank) => {
+      const entry = configTanks.get(tank.key);
+      return entry ? tankInfo(entry, state.vehicleFacts).name : tank.display_name;
+    };
     const configured = [
-      [status.core?.wotmod, "Unified Core"],
+      [status.core?.wotmod, "Graphics pack"],
       [status.replay_studio?.wotmod, "Camera Studio"],
       [status.camos?.wotmod, "Camouflages"],
-      [status.attachments?.wotmod, "3D Attachments"],
-      ...(status.tanks || []).map((tank) => [tank.wotmod, tank.display_name]),
+      [status.attachments?.wotmod, "3D attachments"],
+      ...(status.tanks || []).map((tank) => [tank.wotmod, tankName(tank)]),
     ];
     for (const [name, label] of configured) {
       if (name) item(name).label = label;

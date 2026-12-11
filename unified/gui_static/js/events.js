@@ -116,7 +116,7 @@
       if (!state.draft) return;
       const tank = (state.draft.tanks || []).find((t) => t.key === key);
       if (!tank) return;
-      const label = tank.display_name || key;
+      const label = tankInfo(tank, state.vehicleFacts).name;
       confirmDialog({
         title: `Remove ${label}?`,
         text: "It leaves your Garage when you apply. Discard your changes to bring it back.",
@@ -158,15 +158,15 @@
       try {
         if (!(await flushUnsavedEdits())) return;
         if (state.jobRunning) {
-          toast("Wait for the running job to finish before building.", "warn");
+          toast("Wait for the running job to finish first.", "warn");
           return;
         }
         const tank = state.savedConfig?.tanks?.find((entry) => entry.key === key);
         if (!tank) {
-          toast("Save this vehicle before building it.", "warn");
+          toast("Save this tank before rebuilding it.", "warn");
           return;
         }
-        await triggerAction("/api/actions/build", { target: key, mark: Boolean(tank.mark_badges) }, `Building ${tank.display_name || key}`);
+        await triggerAction("/api/actions/build", { target: key, mark: Boolean(tank.mark_badges) }, `Rebuilding ${tankInfo(tank, state.vehicleFacts).name}`);
       } catch (err) {
         toast(`Build failed: ${err.message}`, "err");
       }
@@ -188,15 +188,18 @@
       showPage("vehicles", { focusBack: true });
     });
 
-    // Vehicles Workspace Delegation
-    $("vehiclesListStrip").addEventListener("click", (e) => {
-      const chip = e.target.closest("[data-select-active-vehicle]");
-      if (!chip) return;
-      const key = chip.dataset.selectActiveVehicle;
-      if (key && key !== state.activeVehicle) {
-        state.activeVehicle = key;
-        loadActiveVehicleTextures(key);
-      }
+    // Tank page
+    $("vehSwitcher").addEventListener("change", (e) => switchActiveTank(e.target.value));
+    const stepTank = (delta) => {
+      const keys = sortedConfigTanks().map(({ t }) => t.key);
+      if (keys.length < 2) return;
+      switchActiveTank(keys[(keys.indexOf(state.activeVehicle) + delta + keys.length) % keys.length]);
+    };
+    $("btnPrevTank").addEventListener("click", () => stepTank(-1));
+    $("btnNextTank").addEventListener("click", () => stepTank(1));
+    $("btnVehCompare").addEventListener("click", () => {
+      const vehState = getVehicleState(state.activeVehicle);
+      openTextureComparison(vehState.textures, Number($("btnVehCompare").dataset.index) || 0);
     });
 
     $("vehCategoryBar").addEventListener("click", (e) => {
@@ -206,31 +209,30 @@
       renderActiveVehicleTextures();
     });
 
+    // Default means no value of its own: the draft loses am_scale instead of getting a number.
     const onVehicleScaleChange = () => {
       const key = state.activeVehicle;
       if (!key || !state.draft) return;
-      const amVal = $("vehAmScale")?.value || "";
+      const amVal = document.querySelector('input[name="vehQuality"]:checked')?.value || "";
       const anmVal = $("vehAnmScale")?.value || "";
       mutateDraftTank(key, (t) => {
-        if (amVal) t.am_scale = Number(amVal);
-        else delete t.am_scale;
-        if (anmVal) t.anm_scale = Number(anmVal);
-        else delete t.anm_scale;
+        TANK_EDITS.quality(t, amVal);
+        TANK_EDITS.surface(t, anmVal);
       }, { refreshTextures: true });
     };
-    $("vehAmScale").addEventListener("change", onVehicleScaleChange);
+    $("vehQuality").addEventListener("change", onVehicleScaleChange);
     $("vehAnmScale").addEventListener("change", onVehicleScaleChange);
     $("vehOptEnabled").addEventListener("change", (e) => {
       if (!state.activeVehicle) return;
-      mutateDraftTank(state.activeVehicle, (t) => { t.enabled = e.target.checked; });
+      mutateDraftTank(state.activeVehicle, (t) => TANK_EDITS.enabled(t, e.target.checked));
     });
     $("vehOptChassis").addEventListener("change", (e) => {
       if (!state.activeVehicle) return;
-      mutateDraftTank(state.activeVehicle, (t) => { t.include_chassis = e.target.checked; }, { refreshTextures: true });
+      mutateDraftTank(state.activeVehicle, (t) => TANK_EDITS.chassis(t, e.target.checked), { refreshTextures: true });
     });
     $("vehOptBadges").addEventListener("change", (e) => {
       if (!state.activeVehicle) return;
-      mutateDraftTank(state.activeVehicle, (t) => { t.mark_badges = e.target.checked; });
+      mutateDraftTank(state.activeVehicle, (t) => TANK_EDITS.labels(t, e.target.checked));
     });
     const setAllVehicleMipBadges = (enabled) => {
       if (state.savingAll) return;
@@ -239,7 +241,7 @@
       for (const tank of changed) tank.mark_badges = enabled;
       renderMyTanks();
       updateApplyArea();
-      const vehicleLabel = changed.length === 1 ? "vehicle" : "vehicles";
+      const vehicleLabel = changed.length === 1 ? "tank" : "tanks";
       toast(`Size labels ${enabled ? "on" : "off"} for ${changed.length} ${vehicleLabel}. Apply to game to update the game.`, "ok");
     };
     $("btnEnableVehicleMipBadges").addEventListener("click", () => setAllVehicleMipBadges(true));
@@ -247,12 +249,7 @@
     $("vehSkinsToggles").addEventListener("change", (e) => {
       const skin = e.target.dataset.vehSkinChassis;
       if (!skin || !state.activeVehicle || !state.draft) return;
-      mutateDraftTank(state.activeVehicle, (t) => {
-        const next = new Set(t.include_skins_chassis || []);
-        if (e.target.checked) next.add(skin);
-        else next.delete(skin);
-        t.include_skins_chassis = [...next].sort();
-      }, { refreshTextures: true });
+      mutateDraftTank(state.activeVehicle, (t) => TANK_EDITS.skinChassis(t, skin, e.target.checked), { refreshTextures: true });
     });
 
     $("btnBuildVehicle").addEventListener("click", () => buildVehicle(state.activeVehicle));
@@ -286,7 +283,8 @@
       if (e.target.matches("input, select") && state.draft) {
         applyShadowDeps(true);
         state.draft.shadows = collectShadowsConfig();
-        renderCoreSummary();
+        renderShadowFeatureChips();
+        renderGarageTiles(state.draft);
         updateApplyArea();
       }
     };
@@ -472,54 +470,7 @@
 
     bindComparisonDialog();
 
-    // Replay Lab
-    const launchReplay = async (replayPath) => {
-      if (!replayPath) return;
-      try {
-        await apiFetch("/api/replay-lab/launch", {
-          method: "POST",
-          body: JSON.stringify({ replay_path: replayPath }),
-        });
-        const studio = state.status?.replay_studio || state.replayLab?.studio;
-        toast(studio?.installed
-          ? "World of Tanks started. Press F3 for Free Camera or F4 for Studio once the replay loads."
-          : "World of Tanks started with the selected replay.", "ok");
-      } catch (err) {
-        toast(`Launch failed: ${err.message}`, "err");
-      }
-    };
-
-    $("chkReplayCamEnabled")?.addEventListener("change", (e) => {
-      if (!state.draft) return;
-      state.draft.replay_cam_enabled = e.target.checked;
-      updateApplyArea();
-      renderReplayCamStatus();
-    });
-
-    $("btnRefreshReplayLab")?.addEventListener("click", loadReplayLab);
-
-    $("btnBrowseOpenReplay")?.addEventListener("click", async () => {
-      try {
-        const gameDir = (state.config?.game_dir || "").trim();
-        const res = await apiFetch("/api/replay-lab/browse-replay", {
-          method: "POST",
-          body: JSON.stringify({ initial_dir: gameDir ? `${gameDir}\\replays` : "" }),
-        });
-        if (!res.cancelled && res.path) {
-          await launchReplay(res.path);
-        }
-      } catch (err) {
-        toast(`Browse failed: ${err.message}`, "err");
-      }
-    });
-
-    $("replaySearchInput")?.addEventListener("input", filterReplays);
-    $("btnMoreReplays")?.addEventListener("click", showMoreReplays);
-
-    $("replayClientList")?.addEventListener("click", (e) => {
-      const btn = e.target.closest("[data-open-replay]");
-      if (btn) launchReplay(btn.dataset.openReplay);
-    });
+    bindReplayEvents();
 
     // Activity footer
     $("btnClearLog").addEventListener("click", () => {

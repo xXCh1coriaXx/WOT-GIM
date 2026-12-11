@@ -198,7 +198,7 @@ test("blocked parts are listed as notes and details, not counted", () => {
 });
 
 test("graphics options are counted from the settings", () => {
-  assert.equal(countGraphicsOptions({ dynamic_shadows: true, ground_relief: true, atlas_scale: 3 }), 2);
+  assert.equal(countGraphicsOptions({ dynamic_shadows: true, exe_shadow_patch: true, ground_relief: true, atlas_scale: 3 }), 2);
   assert.equal(countGraphicsOptions(undefined), 0);
 });
 

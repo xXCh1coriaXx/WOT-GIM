@@ -12,10 +12,16 @@
     return state.vehicleTextures[key];
   }
 
+  function sortedConfigTanks() {
+    return (state.config?.tanks || []).map((t) => ({ t, info: tankInfo(t, state.vehicleFacts) }))
+      .sort((a, b) => compareTanks(a.info, b.info));
+  }
+
+  // The tank switcher: previous, next and a list, in the same order as the Garage.
   function syncVehicleSelectors() {
     const tanks = state.config?.tanks || [];
     if (tanks.length && !tanks.some((t) => t.key === state.activeVehicle)) {
-      state.activeVehicle = tanks[0].key;
+      state.activeVehicle = sortedConfigTanks()[0].t.key;
     } else if (!tanks.length) {
       state.activeVehicle = "";
     }
@@ -23,27 +29,55 @@
     const wsEl = $("vehicleWorkspace");
     if (emptyEl) emptyEl.hidden = tanks.length > 0;
     if (wsEl) wsEl.hidden = tanks.length === 0;
-    const strip = $("vehiclesListStrip");
-    if (strip) {
-      strip.innerHTML = tanks.map((t) => {
-        const { pillClass } = tankStatusInfo(t);
-        const dotCls = pillClass === "pill-green" ? "dot-green" : pillClass === "pill-red" ? "dot-red" : pillClass === "pill-neutral" ? "" : "dot-amber";
-        const active = t.key === state.activeVehicle;
-        return `<button type="button" class="map-chip ${active ? "active" : ""} ${t.enabled === false ? "disabled-chip" : ""}" role="tab" aria-selected="${active}" data-select-active-vehicle="${escapeHtml(t.key)}">
-          <span class="map-chip-dot ${dotCls}"></span>
-          <span>${escapeHtml(t.display_name || t.vehicle_dir || t.key)}</span>
-          <span class="map-chip-meta">${escapeHtml(t.nation || "")}${t.tier ? ` · T${t.tier}` : ""}</span>
-        </button>`;
-      }).join("");
+    const select = $("vehSwitcher");
+    const rows = sortedConfigTanks();
+    const signature = JSON.stringify(rows.map(({ t, info }) => [t.key, info.name, info.roman]));
+    if (select._signature !== signature) {
+      select._signature = signature;
+      select.innerHTML = rows.map(({ t, info }) =>
+        `<option value="${escapeHtml(t.key)}">${escapeHtml(info.roman ? `${info.roman} · ${info.name}` : info.name)}</option>`).join("");
     }
+    select.value = state.activeVehicle;
+    const index = rows.findIndex(({ t }) => t.key === state.activeVehicle);
+    $("vehSwitcherCount").textContent = rows.length > 1 && index >= 0 ? `${index + 1} of ${rows.length}` : "";
+    $("btnPrevTank").disabled = rows.length < 2;
+    $("btnNextTank").disabled = rows.length < 2;
+  }
+
+  function switchActiveTank(key) {
+    if (!key || key === state.activeVehicle) return;
+    state.activeVehicle = key;
+    loadActiveVehicleTextures(key);
+  }
+
+  const QUALITY_NAMES = { 2: "Sharp (2×)", 4: "Sharpest (4×)" };
+
+  // "Before and after" for the first hull colour texture, through the same comparison window as the texture list.
+  function renderVehicleCompare(vehState) {
+    const button = $("btnVehCompare");
+    const list = vehState.textures;
+    const index = Math.max(0, list.findIndex((tex) => tex.tex_type === "AM" && tex.part === "hull"));
+    const tex = list[index];
+    button.disabled = !tex;
+    button.dataset.index = String(index);
+    const thumb = $("vehCompareThumb");
+    thumb.hidden = !tex;
+    if (tex) {
+      thumb.src = `/api/texture-image?${new URLSearchParams({ entry: tex.entry, variant: "vanilla", pkg: tex.pkg, thumb: "1" })}`;
+    }
+    $("vehCompareHint").textContent = tex ? "Compares the colour texture of the hull with the original."
+      : vehState.loading ? "Reading the textures…" : "No texture to compare yet.";
   }
 
   function renderVehicleHeader(tank) {
     if (!tank) return;
-    const { st, exists, synced, needsRebuild, checking, pillClass, pillText } = tankStatusInfo(tank);
+    const { st, exists, needsRebuild, checking, pillClass, pillText } = tankStatusInfo(tank);
+    const info = tankInfo(tank, state.vehicleFacts);
     $("vehHeaderIcon").innerHTML = `<img class="vehicle-preview-image" src="/api/vehicle-icon?vehicle=${encodeURIComponent(tank.vehicle_dir)}" alt="" loading="lazy" />`;
-    $("vehHeaderTitle").textContent = tank.display_name || tank.vehicle_dir || tank.key;
-    $("vehHeaderDir").textContent = tank.vehicle_dir || "";
+    $("vehHeaderTitle").closest(".tank-head").style.setProperty("--flag", `url('${gameArtUrl("flag", tank.nation || "")}')`);
+    $("vehHeaderTitle").textContent = info.name;
+    $("vehHeaderTitle").title = tank.vehicle_dir || "";
+    $("vehHeaderMeta").textContent = [info.roman, info.classLabel, nationLabel(tank.nation)].filter(Boolean).join(" · ");
     const badge = $("vehHeaderBadge");
     badge.textContent = pillText;
     badge.className = `pill-badge ${pillClass}`;
@@ -51,30 +85,29 @@
     const vehState = getVehicleState(tank.key);
     const defs = defaultScales();
     const { amOverride, anmOverride, amScale, anmScale } = tankEffectiveScales(tank);
-    const metaParts = [
-      tank.nation || "",
-      tank.tier ? `Tier ${tank.tier}` : "",
-      `AM ${amScale}× · ANM ${anmScale === 1 ? "Stock (1×)" : `${anmScale}×`}`,
-      exists ? `Local archive: ${formatBytes(st.size)}` : checking ? "Checking…" : "Not built yet",
-      vehState.loaded ? `${vehState.textures.length} textures (AM + ANM)` : "",
-      st.marked ? "MIP badges on" : "",
-    ].filter(Boolean);
-    $("vehHeaderMeta").textContent = metaParts.join(" · ");
+    const noTextures = vehState.loaded && vehState.textures.length === 0;
+    $("vehHeaderFacts").textContent = vehState.error ? `Could not read this tank's textures: ${vehState.error}`
+      : noTextures ? "This game version has no textures for this tank, so it can't be built."
+      : [
+        exists ? `${formatBytes(st.size)} built` : checking ? "Checking…" : "Not built yet",
+        vehState.loaded ? `${vehState.textures.length} textures` : "",
+        st.marked ? "Size labels on" : "",
+        state.garage?.available && !state.garage.vehicles?.[tank.vehicle_dir] ? "Not in the garage you last opened" : "",
+      ].filter(Boolean).join(" · ");
 
-    const amSel = $("vehAmScale");
-    if (amSel) {
-      amSel.options[0].textContent = `Default (${defs.tank_am_scale}×)`;
-      amSel.value = amOverride == null ? "" : String(amOverride);
-    }
+    // Default means no value of its own: it follows Settings, and saving never writes the resolved number.
+    document.querySelectorAll('input[name="vehQuality"]').forEach((radio) => {
+      radio.checked = radio.value === (amOverride == null ? "" : String(amOverride));
+    });
+    $("vehQualityDefault").textContent = `Now ${QUALITY_NAMES[defs.tank_am_scale] || `${defs.tank_am_scale}×`}.`;
     const anmSel = $("vehAnmScale");
-    if (anmSel) {
-      anmSel.options[0].textContent = defs.tank_anm_scale === 1 ? "Default (1× Stock)" : `Default (${defs.tank_anm_scale}×)`;
-      anmSel.value = anmOverride == null ? "" : String(anmOverride);
-    }
+    anmSel.options[0].textContent = defs.tank_anm_scale === 1 ? "Default (original, 1×)" : `Default (${defs.tank_anm_scale}×)`;
+    anmSel.value = anmOverride == null ? "" : String(anmOverride);
 
     $("vehOptEnabled").checked = tank.enabled !== false;
     $("vehOptChassis").checked = Boolean(tank.include_chassis);
     $("vehOptBadges").checked = Boolean(tank.mark_badges);
+    renderVehicleCompare(vehState);
 
     const skinDirs = vehState.skinDirs || [];
     const garageVeh = state.garage?.available ? state.garage.vehicles?.[tank.vehicle_dir] : null;
@@ -105,25 +138,26 @@
       const vehCamos = garageVeh?.camos || [];
       garageCamosRow.hidden = false;
       if (!state.garage?.available) {
-        garageCamosList.innerHTML = '<p class="muted">Garage data is unavailable. Open the game hangar to update it.</p>';
+        garageCamosList.innerHTML = '<p class="muted">Open the game\'s Garage once and its camouflages show up here.</p>';
       } else if (!vehCamos.length) {
-        garageCamosList.innerHTML = '<p class="muted">No matched equipped camouflage patterns in the garage snapshot.</p>';
+        garageCamosList.innerHTML = '<p class="muted">This tank has no camouflage equipped in your garage.</p>';
       } else if (!state.camoCatalogLoaded) {
-        garageCamosList.innerHTML = '<p class="muted">Loading camouflage patterns…</p>';
+        garageCamosList.innerHTML = '<p class="muted">Loading camouflages…</p>';
         loadCamoCatalog();
       } else {
         const textures = vehCamos.map((c) => state.camoCatalog.find((tex) => tex.entry === c.entry)).filter(Boolean);
-        garageCamosList.innerHTML = vehCamos.map((c) => {
+        const labels = camoLabels(vehCamos.map((c) => ({ name: c.name || state.camoCatalog.find((tex) => tex.entry === c.entry)?.name, entry: c.entry })));
+        garageCamosList.innerHTML = vehCamos.map((c, i) => {
           const tex = textures.find((item) => item.entry === c.entry);
           const selected = state.camoSelection.has(c.entry);
-          if (!tex) return `<p class="muted">${escapeHtml(c.name || c.entry)}: unavailable in this client</p>`;
+          if (!tex) return `<p class="muted">${escapeHtml(labels[i].text)}: not in this game version</p>`;
           const reason = textureBuildLimit(tex, state.camoScale);
           const params = new URLSearchParams({ entry: tex.entry, variant: "vanilla", thumb: "1" });
           return `<article class="catalog-card camo-card">
-            <button type="button" class="camo-card-preview" data-vehicle-camo-preview="${textures.indexOf(tex)}" aria-label="Inspect ${escapeHtml(tex.name)}"><img class="catalog-preview-image" src="/api/texture-image?${escapeHtml(params)}" alt="" loading="lazy" decoding="async"></button>
-            <div class="catalog-card-name">${escapeHtml(c.name || tex.name)}</div>
-            <div class="catalog-stats"><span class="pill">${escapeHtml(textureTargetLabel(tex, state.camoScale, reason))}</span>${tex.built ? '<span class="pill pill-green">Built</span>' : tex.cache_file ? '<span class="pill">Cached</span>' : ''}</div>
-            <label class="toggle-row"><input type="checkbox" data-vehicle-camo="${escapeHtml(tex.entry)}" data-blocked="${Boolean(reason)}" ${selected ? 'checked' : ''} ${state.camoSaving || (reason && !selected) ? 'disabled' : ''}> ${escapeHtml(reason || 'Upscale')}</label>
+            <button type="button" class="camo-card-preview" data-vehicle-camo-preview="${textures.indexOf(tex)}" aria-label="Inspect ${escapeHtml(labels[i].text)}"><img class="catalog-preview-image" src="/api/texture-image?${escapeHtml(params)}" alt="" loading="lazy" decoding="async"></button>
+            <div class="catalog-card-name" title="${escapeHtml(labels[i].tip)}">${escapeHtml(labels[i].text)}</div>
+            <div class="catalog-stats"><span class="pill">${escapeHtml(textureTargetLabel(tex, state.camoScale, reason))}</span>${tex.built ? '<span class="pill pill-green">Built</span>' : tex.cache_file ? '<span class="pill">Sharpened before</span>' : ''}</div>
+            <label class="toggle-row"><input type="checkbox" data-vehicle-camo="${escapeHtml(tex.entry)}" data-blocked="${Boolean(reason)}" ${selected ? 'checked' : ''} ${state.camoSaving || (reason && !selected) ? 'disabled' : ''}> ${escapeHtml(reason || 'Make sharper')}</label>
           </article>`;
         }).join("");
         garageCamosList.onclick = (event) => {
@@ -134,9 +168,8 @@
     }
 
     const buildBtn = $("btnBuildVehicle");
-    const tankDirty = isTankDirty(tank.key);
-    buildBtn.textContent = (needsRebuild || tankDirty) ? "Rebuild & Sync" : (exists && synced ? "Synced ✓" : "Build & Sync");
-    buildBtn.disabled = !canQueueTarget(tank.key) || (exists && synced && !needsRebuild && !tankDirty);
+    buildBtn.hidden = !exists;
+    buildBtn.disabled = !canQueueTarget(tank.key);
     $("btnVehicleRefresh").disabled = state.jobRunning || vehState.loading;
     $("btnDeleteVehicle").disabled = state.jobRunning;
   }
@@ -164,6 +197,7 @@
     const savedIds = new Set(state.savedConfig?.attachment_ids || []);
     const previews = [];
     list.innerHTML = attachments.map((item) => {
+      const label = attachmentLabel(item.id, item.name, garageAttachmentNames());
       const assets = item.textures || [];
       const previewButtons = assets.map((asset) => {
         const name = asset.entry.split("/").at(-1).replace(/\.dds$/i, "");
@@ -179,10 +213,10 @@
       }).join("");
       const checked = selected.has(item.id);
       return `<article class="catalog-card camo-card">
-        <div class="catalog-card-name">${escapeHtml(item.name || item.id)}</div>
+        <div class="catalog-card-name" title="${escapeHtml(label.tip)}">${escapeHtml(label.text)}</div>
         ${previewButtons}
         <label class="toggle-row"><input type="checkbox" data-attachment-id="${item.id}" ${checked ? "checked" : ""} ${state.attachmentSaving || (!checked && !assets.length) ? "disabled" : ""}>
-          ${assets.length ? "Upscale shared textures (2×)" : escapeHtml(item.blocked_reason || "No supported textures")}
+          ${assets.length ? "Make sharper (2×)" : escapeHtml(item.blocked_reason || "No supported textures")}
         </label>
       </article>`;
     }).join("");
@@ -190,6 +224,15 @@
       const button = event.target.closest("[data-attachment-preview]");
       if (button) openTextureComparison(previews, Number(button.dataset.attachmentPreview));
     };
+  }
+
+  // id -> the game's own name, from every tank in the garage data.
+  function garageAttachmentNames() {
+    const names = new Map();
+    for (const vehicle of Object.values(state.garage?.vehicles || {})) {
+      for (const item of vehicle.attachments || []) if (item.name) names.set(item.id, item.name);
+    }
+    return names;
   }
 
   function renderAttachmentPackage() {
@@ -207,9 +250,11 @@
     badge.textContent = text;
     badge.className = `pill-badge ${cls}`;
     const names = new Map((status?.items || []).map((item) => [item.id, item.name]));
-    $("attachmentPackageItems").innerHTML = selected.size ? [...selected].map((id) =>
-      `<label class="toggle-row"><input type="checkbox" data-attachment-id="${id}" checked ${state.attachmentSaving ? "disabled" : ""}> ${escapeHtml(names.get(id) || `Attachment ${id}`)}</label>`
-    ).join("") : '<p class="muted">Nothing picked yet.</p>';
+    const garageNames = garageAttachmentNames();
+    $("attachmentPackageItems").innerHTML = selected.size ? [...selected].map((id) => {
+      const label = attachmentLabel(id, names.get(id), garageNames);
+      return `<label class="toggle-row" title="${escapeHtml(label.tip)}"><input type="checkbox" data-attachment-id="${id}" checked ${state.attachmentSaving ? "disabled" : ""}> ${escapeHtml(label.text)}</label>`;
+    }).join("") : '<p class="muted">Nothing picked yet.</p>';
   }
 
   function renderCurrentAttachmentSelections() {
@@ -262,9 +307,9 @@
     if (skinCount > 0) defs.push({ id: "skins", label: "3D Styles", count: skinCount });
     if (!defs.some((p) => p.id === vehState.category)) vehState.category = "all";
     bar.innerHTML = defs.map((p) => `
-      <button type="button" class="map-cat-pill ${vehState.category === p.id ? "active" : ""}" role="tab" aria-selected="${vehState.category === p.id}" data-veh-cat="${escapeHtml(p.id)}">
+      <button type="button" class="cat-pill ${vehState.category === p.id ? "active" : ""}" role="tab" aria-selected="${vehState.category === p.id}" data-veh-cat="${escapeHtml(p.id)}">
         <span>${escapeHtml(p.label)}</span>
-        <span class="map-cat-count">${p.count}</span>
+        <span class="cat-count">${p.count}</span>
       </button>
     `).join("");
   }
@@ -280,7 +325,7 @@
     const grid = $("vehTexGrid");
     const summary = $("vehTexSummary");
     if (vehState.loading) {
-      summary.textContent = "Inspecting vehicle DDS textures…";
+      summary.textContent = "Reading the textures…";
       grid.innerHTML = "";
       return;
     }
@@ -290,13 +335,13 @@
       const params = new URLSearchParams({ entry: tex.entry, variant: "vanilla", pkg: tex.pkg, thumb: "1" });
       const subLabel = tex.skin ? `${tex.part_label} · 3D: ${tex.skin}` : (tex.part_label || tex.pkg);
       const statusPill = tex.skipped
-        ? '<span class="pill">Stock (1×)</span>'
+        ? '<span class="pill">Original (1×)</span>'
         : tex.built
           ? '<span class="pill pill-green">Built</span>'
           : tex.cache_file
-            ? '<span class="pill">Cached</span>'
-            : '<span class="pill">Pending</span>';
-      const dimsLabel = tex.skipped ? `${tex.vw}×${tex.vh} (Vanilla)` : `${tex.vw}×${tex.vh} → ${tex.tw}×${tex.th}`;
+            ? '<span class="pill">Sharpened before</span>'
+            : '<span class="pill">Not built yet</span>';
+      const dimsLabel = tex.skipped ? `${tex.vw}×${tex.vh} (original)` : `${tex.vw}×${tex.vh} → ${tex.tw}×${tex.th}`;
       return `<article class="catalog-card camo-card ${tex.skipped ? "tex-card-skipped" : ""}">
         <button class="camo-card-preview" type="button" data-veh-texture="${idx}" aria-label="Compare ${escapeHtml(tex.name)}">
           <img class="catalog-preview-image" src="/api/texture-image?${escapeHtml(params)}" alt="" loading="lazy" decoding="async">
@@ -344,8 +389,10 @@
       vehState.skinDirs = data.skin_dirs || [];
       vehState.includeSkinsChassis = data.include_skins_chassis || [];
       vehState.loaded = true;
+      vehState.error = "";
     } catch (err) {
-      $("vehTexSummary").textContent = `Texture scan error: ${err.message}`;
+      vehState.error = err.message;
+      $("vehTexSummary").textContent = `Could not read the textures: ${err.message}`;
     } finally {
       vehState.loading = false;
       renderActiveVehicleTextures();
@@ -561,7 +608,7 @@
     $("camoOptEnabled").checked = state.config?.include_camos !== false;
     $("camoOptBadges").checked = Boolean(state.config?.camo_mark_badges);
     $("camoHeaderMeta").textContent = `${state.camoSelection.size} selected · ${state.camoScale}×`;
-    $("camoSummary").textContent = unavailable.length ? `${unavailable.length} selected pattern(s) unavailable at this resolution. Remove them or restore their client files before building.` : "";
+    $("camoSummary").textContent = unavailable.length ? `${unavailable.length} selected pattern(s) not available at this detail. Remove them before building.` : "";
     $("btnRemoveMissingCamos").hidden = !unavailable.length;
     $("btnRemoveMissingCamos").disabled = state.camoSaving;
     $("btnBuildCatalogCamos").disabled = state.camoSaving || state.jobRunning || !state.camoSelection.size || Boolean(unavailable.length);
@@ -575,11 +622,13 @@
     if (!state.camoCatalogLoaded) return;
     const items = state.camoCatalog.filter((tex) => state.camoSelection.has(tex.entry));
     const missing = [...state.camoSelection].filter((entry) => !state.camoCatalog.some((tex) => tex.entry === entry));
+    const labels = camoLabels(items);
     $("camoCatalogGrid").innerHTML = items.map((tex, index) => {
       const params = new URLSearchParams({ entry: tex.entry, variant: "vanilla", thumb: "1" });
       const reason = textureBuildLimit(tex, state.camoScale);
-      return `<article class="catalog-card camo-card"><button class="camo-card-preview" type="button" data-camo-preview="${index}" aria-label="Inspect ${escapeHtml(tex.name)}"><img class="catalog-preview-image" src="/api/texture-image?${escapeHtml(params)}" alt="" loading="lazy" decoding="async"></button><div class="catalog-card-name">${escapeHtml(tex.name)}</div><div class="catalog-stats"><span class="pill">${escapeHtml(textureTargetLabel(tex, state.camoScale, reason))}</span></div><label class="toggle-row"><input type="checkbox" data-camo-remove="${escapeHtml(tex.entry)}" checked> ${escapeHtml(reason || "Upscale")}</label></article>`;
-    }).join("") + missing.map((entry) => `<article class="catalog-card"><div class="catalog-card-name">${escapeHtml(entry)}</div><p class="muted">Unavailable in this client</p><button type="button" class="btn btn-secondary btn-sm" data-camo-remove="${escapeHtml(entry)}">Remove</button></article>`).join("") || '<p class="muted">No patterns selected.</p>';
+      const label = labels[index];
+      return `<article class="catalog-card camo-card"><button class="camo-card-preview" type="button" data-camo-preview="${index}" aria-label="Inspect ${escapeHtml(label.text)}"><img class="catalog-preview-image" src="/api/texture-image?${escapeHtml(params)}" alt="" loading="lazy" decoding="async"></button><div class="catalog-card-name" title="${escapeHtml(label.tip)}">${escapeHtml(label.text)}</div><div class="catalog-stats"><span class="pill">${escapeHtml(textureTargetLabel(tex, state.camoScale, reason))}</span></div><label class="toggle-row"><input type="checkbox" data-camo-remove="${escapeHtml(tex.entry)}" checked> ${escapeHtml(reason || "Make sharper")}</label></article>`;
+    }).join("") + missing.map((entry) => `<article class="catalog-card"><div class="catalog-card-name">${escapeHtml(entry.split("/").at(-1))}</div><p class="muted">Not in this game version</p><button type="button" class="btn btn-secondary btn-sm" data-camo-remove="${escapeHtml(entry)}">Remove</button></article>`).join("") || '<p class="muted">No patterns picked yet.</p>';
     $("camoCatalogGrid").onclick = (event) => {
       const preview = event.target.closest("[data-camo-preview]");
       if (preview) openTextureComparison(items, Number(preview.dataset.camoPreview));
