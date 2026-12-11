@@ -209,6 +209,26 @@ def part_matrix(found, part='Hull'):
     return Math.Matrix(place)
 
 
+def cupola_matrix(found, part):
+    """Use the hull suspension and turret joint that move the rendered model."""
+    model = getattr(found.appearance, 'compoundModel', None)
+    if model is not None and hasattr(model, 'node'):
+        try:
+            hull = model.node('V')
+            if hull is not None:
+                if part == 'Hull':
+                    return Math.Matrix(hull)
+                joint = model.node('HP_turretJoint')
+                if joint is not None:
+                    pose = Math.Matrix(AimingSystems.getTurretMatrixProvider(
+                        found.typeDescriptor, hull, found.appearance.turretMatrix))
+                    pose.translation = Math.Matrix(joint).translation
+                    return pose
+        except (AttributeError, TypeError, ValueError, RuntimeError):
+            pass
+    return part_matrix(found, part)
+
+
 def _distance_to_part(camera_position, found, part):
     bounds = _part_bounds(found, part)
     inverse = part_matrix(found, part)
@@ -287,16 +307,24 @@ class TankAudio(object):
             audition.onCameraChanged(camera_mode, vehicle_id)
             self._volume(audition, 1.0, 1.0)
 
-    def follow(self, camera_position, seconds):
+    def follow(self, camera_position, seconds, cupola):
         """Listen to the tank that recorded the replay, or to the nearest one if the player wants the others too.
         `seconds` of the replay since the last call."""
         best = None
-        numbers = (getattr(getattr(BigWorld.player(), 'arena', None), 'vehicles', None) or ()) if settings['others'] else (own_tank(),)
+        if cupola:
+            numbers = (cupola,)
+        elif settings['others']:
+            numbers = getattr(getattr(BigWorld.player(), 'arena', None), 'vehicles', None) or ()
+        else:
+            numbers = (own_tank(),)
         for number in numbers:
             found = vehicle(number)
             audition = None if found is None or destroyed(found) else getattr(found.appearance, 'engineAudition', None)
             if not audition:
                 continue
+            if cupola:
+                best = (0.0, audition, found, 0.0)
+                break
             if motion.length(_vec_tuple(camera_position), _vec_tuple(part_matrix(found).translation)) > settings['heard'] + 17.0:
                 continue  # its hull cannot be close enough
             away = distance = min(_distance_to_part(camera_position, found, part) for part in ('Hull', 'Turret'))
@@ -315,10 +343,14 @@ class TankAudio(object):
             # For the game the camera now sits in this tank, so it plays the full sounds instead of the simple far ones.
             audition.onCameraChanged('sniper', found.id)
             self.turret.start(found)
-        self._listen(found, seconds, min(1.0, max(0.0, (settings['heard'] + HEARD_STAY - away) / FADE)))
+        self._listen(found, seconds, 1.0 if cupola else min(1.0, max(0.0, (settings['heard'] + HEARD_STAY - away) / FADE)))
         tracks = TRACKS * settings['tracks'] * (1.0 + (CRAWL - 1.0) * self.rest)
         engine = ENGINE * settings['engine']
-        engine += (engine * IDLE * settings['idle'] - engine) * self.rest
+        if cupola:
+            driving, idle = 3.2, 1.3 * settings['idle']
+            engine *= driving + (idle - driving) * self.rest
+        else:
+            engine += (engine * IDLE * settings['idle'] - engine) * self.rest
         self._volume(audition, 1.0 + (tracks - 1.0) * self.near, 1.0 + (engine - 1.0) * self.near)
         self.turret.follow(found, seconds, self.near)
 
@@ -491,7 +523,8 @@ class Tank(object):
     def start(self):
         self.aim = self.last = self.last_yaw = None
         self.anchor = self.head = None
-        self.cupola_offset, self.cupola_roll = (0.0, 0.0, 0.0), 0.0
+        self.cupola_offset = (0.0, 0.0, 0.0)
+        self.cupola_pitch = self.cupola_roll = 0.0
         self.place_return = (0.0, 0.0, 0.0)
         self.rejoin = self.seeking = False
         self.reset_distance = False
@@ -537,7 +570,7 @@ class Tank(object):
         if self.mode == 'Ride':
             return self._ride(camera, part_matrix(found, self.part), dt, rejoin and not seeking)
         if self.mode == 'Cupola':
-            return self._cupola(camera, before, found, dt, rejoin and not seeking)
+            return self._cupola(camera, before, found)
         matrix = part_matrix(found)
         target = matrix.translation
         target = (target.x, target.y + self.height, target.z)
@@ -608,33 +641,35 @@ class Tank(object):
         if found is None or camera is None:
             return
         part, _ = detect_cupola(found)
-        now = part_matrix(found, part)
+        now = cupola_matrix(found, part)
         camera._ypr = Math.Vector3(float(now.yaw), 0.0, 0.0)
-        self.head, self.cupola_roll = (0.0, 0.0, 0.0), 0.0
+        self.head = (0.0, 0.0, 0.0)
+        self.cupola_pitch = self.cupola_roll = 0.0
 
     def reset_cupola_place(self):
         self.cupola_offset, self.cupola_height = (0.0, 0.0, 0.0), 0.0
 
-    def _cupola(self, camera, before, found, dt, rejoin):
+    def _cupola(self, camera, before, found):
         part, offset = detect_cupola(found)
         self.cupola_part = part
-        now = part_matrix(found, part)
+        now = cupola_matrix(found, part)
         last, self.last = self.last, now
         turn = camera._ypr
         if last is not None:
             # What the player flew since the last frame moves the seat, and it stays there while the turret turns.
-            back = part_matrix(found, part)
+            back = Math.Matrix(now)
             back.invert()
             start, end = _vec_tuple(back.applyPoint(before[0])), _vec_tuple(back.applyPoint(camera._position))
             self.cupola_offset = tuple(seat + (b - a) * CUPOLA_PACE for seat, a, b in zip(self.cupola_offset, start, end))
-            self.head = (motion.wrap(turn.x - last.yaw), turn.y if self.level else turn.y - last.pitch,
+            self.head = (motion.wrap(turn.x - last.yaw), self.head[1] + turn.y - self.cupola_pitch,
                          motion.wrap(self.head[2] + turn.z - self.cupola_roll))
         elif self.head is None:
-            self.head = (0.0, 0.0 if self.level else -now.pitch, 0.0)
+            self.head = (0.0, 0.0, 0.0)
         x, y, z = (a + b for a, b in zip(offset, self.cupola_offset))
-        self.mount_position(camera, now.applyPoint(Math.Vector3(x, y + self.cupola_height, z)), dt, rejoin)
+        camera._position = now.applyPoint(Math.Vector3(x, y + self.cupola_height, z))
         yaw, tilt, roll = self.head
         pitch = tilt if self.level else tilt + now.pitch
         roll = self.cupola_roll = motion.wrap(roll if self.level else roll + now.roll)
-        camera._ypr = Math.Vector3(motion.wrap(yaw + now.yaw), max(-1.5, min(1.5, pitch)), roll)
+        self.cupola_pitch = max(-1.5, min(1.5, pitch))
+        camera._ypr = Math.Vector3(motion.wrap(yaw + now.yaw), self.cupola_pitch, roll)
         return True

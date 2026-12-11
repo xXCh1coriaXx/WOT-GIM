@@ -556,7 +556,7 @@ def _ease_video_fov(dt):
 
 
 def _wrapped_br_handle_mouse_event(self, dx, dy, dz):
-    if _is_replay_playing() and dz:
+    if _replay_controls_active() and dz:
         if _handle_video_scroll(dz):
             if not dx and not dy:
                 return True
@@ -569,13 +569,13 @@ def _wrapped_br_handle_mouse_event(self, dx, dy, dz):
 
 
 def _wrapped_br_handle_key_event(self, is_down, key, mods, is_repeat, event=None):
-    if studio is not None and _is_replay_playing() and studio.on_key(is_down, key, is_repeat):
+    if studio is not None and _replay_controls_active() and studio.on_key(is_down, key, is_repeat):
         return True
     return _orig_br_handle_key_event(self, is_down, key, mods, is_repeat, event)
 
 
 def _wrapped_vc_handle_mouse_event(self, dx, dy, dz):
-    if not _is_replay_playing():
+    if not _replay_controls_active():
         if _orig_vc_handle_mouse_event is not None:
             return _orig_vc_handle_mouse_event(self, dx, dy, dz)
         return None
@@ -590,7 +590,7 @@ def _wrapped_vc_handle_mouse_event(self, dx, dy, dz):
 
 def _wrapped_vc_update(self):
     global _last_rot_ts, _desired_video_fov, _shown_video_fov
-    if not _is_replay_playing():
+    if not _replay_controls_active():
         if _orig_vc_update is not None:
             return _orig_vc_update(self)
         return None
@@ -678,7 +678,7 @@ def _wrapped_vc_update(self):
 
 
 def _on_key_down(event):
-    if not _is_replay_playing():
+    if not _replay_controls_active():
         return
     if hasattr(event, 'isKeyDown') and not event.isKeyDown():
         return
@@ -704,11 +704,15 @@ def _on_key_down(event):
 
 
 def _is_time_warp_in_progress():
+    if getattr(g_replayEvents, 'isTimeWarp', False):
+        return True
     ctrl = getattr(BattleReplay, 'g_replayCtrl', None)
-    if ctrl is None:
-        return False
     val = getattr(ctrl, 'isTimeWarpInProgress', False)
     return bool(val() if callable(val) else val)
+
+
+def _replay_controls_active():
+    return _is_replay_playing() and not _is_time_warp_in_progress()
 
 
 def _on_time_warp_finish(*_args, **_kwargs):
@@ -718,7 +722,11 @@ def _on_time_warp_finish(*_args, **_kwargs):
 
 def _on_time_warp_start(*_args, **_kwargs):
     if studio is not None:
-        studio.seek_started()
+        resume_free = studio.seek_started()
+        # The client snapshots this mode immediately after the start event.
+        # Let it rebuild in arcade. Studio owns restoring the saved free-camera pose.
+        if resume_free and getattr(g_replayEvents, 'isLastWarpRewind', False) and _in_video_mode():
+            _get_input_handler().onControlModeChanged(CTRL_MODE_NAME.ARCADE)
 
 
 def _cleanup_state(*_args, **_kwargs):
@@ -732,8 +740,7 @@ def _cleanup_state(*_args, **_kwargs):
 
 
 def _on_replay_terminated(*_args, **_kwargs):
-    warping = getattr(g_replayEvents, 'isTimeWarp', False)
-    if _is_time_warp_in_progress() or bool(warping() if callable(warping) else warping):
+    if _is_time_warp_in_progress():
         if studio is not None:
             studio.seek_started()
     else:
@@ -796,7 +803,7 @@ def _wrapped_projectile_add(self, shotID, effectsDescr, prefabEffIndex, gravity,
         result = _orig_projectile_add(self, shotID, effectsDescr, prefabEffIndex, gravity, refStartPoint, refVelocity,
                                       startPoint, maxDistance, shellTypeIdx, shellCaliber, attackerID, tracerCameraPos,
                                       gunInstallationIndex)
-    if studio is not None and _is_replay_playing() and not _is_time_warp_in_progress():
+    if studio is not None and _replay_controls_active():
         try:
             muzzle = refStartPoint if hasattr(refStartPoint, 'x') else Math.Vector3(refStartPoint)
             velocity = refVelocity if hasattr(refVelocity, 'x') else Math.Vector3(refVelocity)
@@ -811,19 +818,22 @@ def _wrapped_projectile_add(self, shotID, effectsDescr, prefabEffIndex, gravity,
 
 def _wrapped_veh_damage_shot(self, *args, **kwargs):
     res = _call_orig(_orig_veh_damage_shot, self, args, kwargs)
-    if studio is not None and _is_replay_playing():
+    if studio is not None and _replay_controls_active():
         try:
-            pos, _, caliber = _vehicle_shot_info(self)
-            direction = (0.0, 0.0, 1.0)
-            attacker_id = args[0] if args and isinstance(args[0], int) else 0
-            if attacker_id:
-                attacker = BigWorld.entity(attacker_id)
-                if attacker is not None and getattr(attacker, 'position', None) is not None:
-                    apos = attacker.position
-                    vx, vy, vz = pos[0] - float(apos.x), pos[1] - float(apos.y) - 1.5, pos[2] - float(apos.z)
-                    vlen = math.sqrt(vx * vx + vy * vy + vz * vz) or 1.0
-                    direction = (vx / vlen, vy / vlen, vz / vlen)
-                    _, _, caliber = _vehicle_shot_info(attacker)
+            center = self.position
+            pos = (float(center.x), float(center.y) + 1.5, float(center.z))
+            caliber, direction = 100.0, None
+            attacker_id = args[0] if args else kwargs.get('attackerID', 0)
+            attacker = BigWorld.entity(attacker_id) if attacker_id else None
+            velocity = args[7] if len(args) > 7 else kwargs.get('shellVelocity')
+            if attacker is not None:
+                muzzle, _, caliber = _vehicle_shot_info(attacker)
+                direction = tuple(b - a for a, b in zip(muzzle, pos))
+            if hasattr(velocity, 'x'):
+                direction = (velocity.x, velocity.y, velocity.z)
+            if direction:
+                length = math.sqrt(sum(v * v for v in direction))
+                direction = tuple(v / length for v in direction) if length else None
             studio.on_hit(getattr(self, 'id', 0), pos, direction, caliber)
         except Exception:
             pass
@@ -832,7 +842,7 @@ def _wrapped_veh_damage_shot(self, *args, **kwargs):
 
 def _wrapped_veh_damage_explosion(self, *args, **kwargs):
     res = _call_orig(_orig_veh_damage_explosion, self, args, kwargs)
-    if studio is not None and _is_replay_playing():
+    if studio is not None and _replay_controls_active():
         try:
             pos, _, caliber = _vehicle_shot_info(self)
             if len(args) > 1 and hasattr(args[1], 'x'):

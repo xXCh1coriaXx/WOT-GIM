@@ -23,23 +23,23 @@ SHOT_PREFAB_TARGETS: Tuple[Tuple[str, str], ...] = (
     ("shared_content-part*.pkg", "content/EffectPrefabs/autocannon/shot/simple_shot_auto_continuous.prefab"),
 )
 
-# Widen and extend the wind and force fields that push foliage.
+# A broad leading pulse with a shorter tail so vegetation can settle between shots.
 NODE_SCALES: Dict[str, Dict[str, float]] = {
     "Impulses_Vector_Field_Forward": {
-        "particleSize": 4.4,
-        "emissionSize": 2.7,
-        "lifeTime": 2.15,
+        "particleSize": 5.2,
+        "emissionSize": 3.1,
+        "lifeTime": 1.75,
         "emissionRate": 1.8,
-        "_particle_startSpeed": 2.2,
+        "_particle_startSpeed": 2.9,
     },
     "CPU_Force_Fields": {
-        "particleSize": 4.2,
-        "_particle_startSpeed": 2.45,
+        "particleSize": 5.0,
+        "_particle_startSpeed": 3.0,
         "_particle_emissionRate": 1.65,
     },
     "Blast_Wave_Forward": {
         "particleSize": 1.6,
-        "startSpeed": 1.4,
+        "startSpeed": 1.7,
         "lifeTime": 1.3,
     },
 }

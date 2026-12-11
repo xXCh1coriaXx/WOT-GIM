@@ -15,28 +15,38 @@ class Glide(object):
 
     def __init__(self):
         self.left = [0.0] * 6
+        self.velocity = [0.0] * 6
 
     def step(self, moved, smoothness, dt):
-        """`moved` is the position and angle change of this frame. Returns the part to show now."""
+        """Integrate a critically damped spring toward the commanded pose on each axis."""
         seconds = LONGEST_GLIDE * smoothness
-        share = 1.0 if seconds < 0.01 else 1.0 - math.exp(-dt / seconds)
+        if seconds < 0.01:
+            shown = [lag + change for lag, change in zip(self.left, moved)]
+            self.left = [0.0] * 6
+            self.velocity = [0.0] * 6
+            return shown
+        rate = 2.0 / seconds
+        decay = math.exp(-rate * dt)
         shown = []
         for i, change in enumerate(moved):
-            left = self.left[i] + change
-            shown.append(left * share)
-            self.left[i] = left - left * share
+            lag = self.left[i] + change
+            slope = rate * lag - self.velocity[i]
+            self.left[i] = (lag + slope * dt) * decay
+            self.velocity[i] = (self.velocity[i] + rate * slope * dt) * decay
+            shown.append(lag - self.left[i])
         return shown
 
 
 def shake(seconds, strength):
-    """Yaw, pitch and roll of a hand-held camera, in radians. It never repeats in a noticeable way."""
-    def wave(*parts):
-        return sum(size * math.sin(seconds * speed + start) for speed, size, start in parts)
-
-    reach = math.radians(0.9) * strength
-    return (reach * wave((1.1, 0.6, 0.0), (2.3, 0.3, 1.7), (5.9, 0.1, 4.1)),
-            reach * wave((0.9, 0.6, 2.2), (2.9, 0.3, 0.4), (6.7, 0.1, 3.3)),
-            reach * 0.5 * wave((0.7, 0.7, 5.0), (1.9, 0.3, 2.6)))
+    """Slow breathing shifts the aim, with smaller corrections and a steadier horizon."""
+    if not strength:
+        return (0.0, 0.0, 0.0)
+    breath = math.sin(1.45 * seconds + 0.35 * math.sin(0.61 * seconds))
+    sway = math.sin(0.83 * seconds + 0.5 * math.sin(0.47 * seconds))
+    reach = math.radians(0.65) * strength
+    return (reach * (0.75 * sway + 0.17 * breath + 0.08 * math.sin(3.7 * seconds)),
+            reach * (0.55 * breath - 0.14 * sway + 0.07 * math.sin(4.3 * seconds + 0.8)),
+            reach * (0.16 * sway + 0.05 * math.sin(1.23 * seconds + 2.1)))
 
 
 def ease(value, target, seconds, dt):

@@ -199,7 +199,9 @@ class StudioTests(unittest.TestCase):
                 if other is not None:
                     place, yaw = tuple(other.translation[i] for i in range(3)), other.yaw
                 self.place, self.yaw = place, yaw
-                self.pitch, self.roll, self.back = 0.0, 0.0, False
+                self.pitch = 0.0 if other is None else other.pitch
+                self.roll = 0.0 if other is None else other.roll
+                self.back = False
 
             translation = property(lambda self: vector(*self.place))
 
@@ -570,7 +572,13 @@ class StudioTests(unittest.TestCase):
         self.replay._BattleReplay__replayCtrl.playbackSpeed = 0.5
         studio = self.studio._studio
         events = self.env["replay_events"]
+        events.isTimeWarp = events.isLastWarpRewind = True
         events.onTimeWarpStart.fire()
+        self.assertEqual(self.env["aih"].ctrlModeName, "arcade")
+        with mock.patch.object(self.mod, "_get_input_handler", side_effect=AssertionError("old camera touched")):
+            orig._update()
+            orig.handleMouseEvent(1, 2, 120)
+        events.onReplayTerminated.fire()
 
         self.env["state"]["playing"] = False
         self.replay.isClientReady = False
@@ -588,6 +596,9 @@ class StudioTests(unittest.TestCase):
             self.env["state"]["playing"] = True
             self.replay.isClientReady = True
             pending[0][1]()
+            self.assertIsNone(self.window)  # the client clears the event flag after notifying listeners
+            events.isTimeWarp = False
+            pending[-1][1]()
         self.assertIsNotNone(self.window)
         self.assertEqual(self.env["aih"].ctrlModeName, "video")
         self.assertEqual(tuple(recreated_camera._position), (8.0, 4.0, 3.0))
@@ -1267,6 +1278,27 @@ class StudioTests(unittest.TestCase):
         self.assertEqual(self.volumes(audition), [1.0, 1.0])
         self.assertEqual(self.problems(), "")
 
+    def test_cupola_engine_grows_louder_when_driving_even_at_max_idle(self):
+        audition = self.engine(7)
+        other = self.engine(8)
+        self.open("Audio")
+        studio = self.studio._studio
+        studio.tank.mode, studio.tank.number = "Cupola", 7
+        self.studio.settings["others"] = True
+        self.camera_at(30.0, 2.5, 0.0)
+        self.listen()
+        self.assertAlmostEqual(self.volumes(audition)[1], 1.95)
+        other.onCameraChanged.assert_not_called()
+        self.studio.settings.update(engine=2.0, idle=2.0)
+        self.listen()
+        idle = self.volumes(audition)[1]
+        self.assertAlmostEqual(idle, 7.8)
+        self.listen(2.0, speed=10.0)
+        self.assertAlmostEqual(self.volumes(audition)[1], 9.6, places=2)
+        studio.tank.mode = ""
+        self.listen()
+        self.assertEqual(self.volumes(audition)[1], 1.0)
+
     def test_a_standing_tank_keeps_an_audible_engine(self):
         audition = self.engine(7)
         self.open("Audio")
@@ -1454,6 +1486,27 @@ class StudioTests(unittest.TestCase):
         self.frames(0.1)
         self.assertAlmostEqual(camera._ypr.z, 0.0, places=5)
         self.assertEqual(self.problems(), "")
+
+    def test_cupola_follows_rendered_hull_motion_with_a_stationary_entity(self):
+        found = self.tanks[7]
+        rendered = self.Matrix(None, (0.0, 0.0, 50.0))
+        found.appearance.compoundModel = SimpleNamespace(node=lambda name: rendered if name == 'V' else None)
+        self.open("Tank")
+        camera = self.camera_at(0.0, 0.0, 50.0)
+        self.click("Cupola")
+        self.click("Keep the horizon level")
+        self.frames(0.1)
+        height = camera._position.y
+        rendered.place = (0.0, 0.3, 50.0)
+        rendered.pitch, rendered.roll = 0.22, -0.15
+        self.frames(0.02)
+        self.assertAlmostEqual(camera._position.y, height + 0.3)
+        self.assertAlmostEqual(camera._ypr.y, 0.22)
+        self.assertAlmostEqual(camera._ypr.z, -0.15)
+        self.click("Keep the horizon level")
+        self.frames(0.02)
+        self.assertAlmostEqual(camera._ypr.y, 0.0)
+        self.assertAlmostEqual(camera._ypr.z, 0.0)
 
     def test_cupola_rolls_with_the_tank_only_when_asked(self):
         self.open("Tank")
@@ -1694,6 +1747,33 @@ class StudioTests(unittest.TestCase):
         before = self.shown_offset()
         self.frames(0.5)
         self.assertNotEqual(self.shown_offset(), before)
+
+    def test_fixed_mount_is_still_and_reacts_to_firing_and_directional_hits(self):
+        self.open("Camera")
+        self.studio.settings["shake"] = 1.0
+        self.click("Fixed")
+        self.assertTrue(json.loads((self.log.parent / "studio.json").read_text())["fixed"])
+        self.camera_at(0, 0, 0)
+        self.click("Tank")
+        self.click("Attach")
+        self.frames(0.1)
+        self.assertEqual(self.shown_offset(), [0.0] * 6)
+        impulse = self.studio._studio.impulse
+        self.studio.on_shot(7, (0, 0, 2), (0, 0, 1), 120)
+        self.frames(0.04)
+        self.assertLess(self.shown_offset()[2], 0)
+        for side in (-1, 1):
+            impulse.clear()
+            self.studio.on_hit(7, (0, 0, 2), (side, 0, 0), 120)
+            self.assertGreater(side * impulse.pvel[0], 0)
+            self.assertLess(side * impulse.avel[2], 0)
+        fixed_roll, fixed_rate = abs(impulse.avel[2]), impulse.omega
+        self.click("Camera")
+        self.click("Handheld")
+        impulse.clear()
+        self.studio.on_hit(7, (0, 0, 2), (1, 0, 0), 120)
+        self.assertGreater(abs(impulse.avel[2]), fixed_roll)
+        self.assertLess(impulse.omega, fixed_rate)
 
     def test_mounted_recoil_and_nearby_blast_are_distinct(self):
         self.open("Tank")
