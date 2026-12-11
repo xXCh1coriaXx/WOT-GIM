@@ -41,7 +41,7 @@ LICENSES = {
     "Real-ESRGAN-ncnn-vulkan-LICENSE.txt": "https://raw.githubusercontent.com/xinntao/Real-ESRGAN-ncnn-vulkan/master/LICENSE",
 }
 
-EXCLUDE_PREFIXES = ("tests/", ".agents/", "installer/", "docs/")
+EXCLUDE_PREFIXES = ("tests/", ".agents/", "installer/")
 EXCLUDE_FILES = {"AGENTS.md", "GEMINI.md", ".gitignore", "launch_unified.bat"}
 
 TOOL_FILES = [
