@@ -28,7 +28,7 @@
     if (strip) {
       strip.innerHTML = tanks.map((t) => {
         const { pillClass } = tankStatusInfo(t);
-        const dotCls = pillClass === "pill-green" ? "dot-green" : pillClass === "pill-red" ? "dot-red" : "dot-amber";
+        const dotCls = pillClass === "pill-green" ? "dot-green" : pillClass === "pill-red" ? "dot-red" : pillClass === "pill-neutral" ? "" : "dot-amber";
         const active = t.key === state.activeVehicle;
         return `<button type="button" class="map-chip ${active ? "active" : ""} ${t.enabled === false ? "disabled-chip" : ""}" role="tab" aria-selected="${active}" data-select-active-vehicle="${escapeHtml(t.key)}">
           <span class="map-chip-dot ${dotCls}"></span>
@@ -41,7 +41,7 @@
 
   function renderVehicleHeader(tank) {
     if (!tank) return;
-    const { st, exists, synced, needsRebuild, pillClass, pillText } = tankStatusInfo(tank);
+    const { st, exists, synced, needsRebuild, checking, pillClass, pillText } = tankStatusInfo(tank);
     $("vehHeaderIcon").innerHTML = `<img class="vehicle-preview-image" src="/api/vehicle-icon?vehicle=${encodeURIComponent(tank.vehicle_dir)}" alt="" loading="lazy" />`;
     $("vehHeaderTitle").textContent = tank.display_name || tank.vehicle_dir || tank.key;
     $("vehHeaderDir").textContent = tank.vehicle_dir || "";
@@ -56,7 +56,7 @@
       tank.nation || "",
       tank.tier ? `Tier ${tank.tier}` : "",
       `AM ${amScale}× · ANM ${anmScale === 1 ? "Stock (1×)" : `${anmScale}×`}`,
-      exists ? `Local archive: ${formatBytes(st.size)}` : "Not built yet",
+      exists ? `Local archive: ${formatBytes(st.size)}` : checking ? "Checking…" : "Not built yet",
       vehState.loaded ? `${vehState.textures.length} textures (AM + ANM)` : "",
       st.marked ? "MIP badges on" : "",
     ].filter(Boolean);

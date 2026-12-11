@@ -24,16 +24,16 @@
     const syncEl = $("pillSync");
     const syncRaw = (s.sync_state || s.sync_status || s.sync_health || "").toLowerCase();
     if (valid === false) {
-      syncEl.textContent = "No client";
+      syncEl.textContent = "Game not found";
       syncEl.className = "pill-badge pill-red";
     } else if (syncRaw === "synced" || syncRaw === "ok") {
-      syncEl.textContent = "Synced";
+      syncEl.textContent = "Up to date";
       syncEl.className = "pill-badge pill-green";
     } else if (syncRaw === "outdated" || syncRaw === "patch_update_needed" || syncRaw === "stale") {
-      syncEl.textContent = "Outdated";
+      syncEl.textContent = "Changes to apply";
       syncEl.className = "pill-badge pill-amber";
     } else {
-      syncEl.textContent = s.sync_label || "Missing";
+      syncEl.textContent = "Not installed";
       syncEl.className = "pill-badge pill-red";
     }
     const precache = s.game_log_precache;
@@ -55,22 +55,6 @@
       tqEl.textContent = "TQ: —";
       tqEl.className = "pill-badge pill-neutral";
       tqEl.title = "Set Graphics -> Texture Quality to Maximum in World of Tanks settings";
-    }
-
-    const git = s.git || {};
-    const gitEl = $("pillGit");
-    if (git.branch || git.tag || git.commit) {
-      const ref = git.tag || git.branch || "HEAD";
-      const shortRef = String(ref).replace(/-\d+-g[0-9a-f]+$/i, "");
-      const sha = git.commit ? ` @ ${git.commit}` : "";
-      const dirty = git.dirty ? " *" : "";
-      gitEl.textContent = `${shortRef}${dirty}`;
-      gitEl.title = `${ref}${sha}${dirty}`;
-      gitEl.className = `pill-badge ${git.dirty ? "pill-amber" : "pill-blue"}`;
-    } else {
-      gitEl.textContent = "git: —";
-      gitEl.title = "Git Repository Status";
-      gitEl.className = "pill-badge pill-neutral";
     }
 
     setJobRunning(Boolean(s.job_running ?? state.jobRunning));

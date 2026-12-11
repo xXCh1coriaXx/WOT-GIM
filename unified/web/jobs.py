@@ -13,6 +13,7 @@ from typing import Any, Callable, Dict, List, Optional
 from build_mod import BuildCancelled, DEFAULT_OUT_DIR
 import hw_compute
 from unified_core import mutation_lock
+from wot_lock import remove_stale_build_temp_files
 
 
 class _SSELogStream:
@@ -291,6 +292,7 @@ class JobManager:
                         operation_lock.__enter__()
                     except RuntimeError:
                         return False
+                    remove_stale_build_temp_files(lock_out)
                 self._lock_key = effective_lock_key
                 self._running = True
                 self._batch_queueable = queueable

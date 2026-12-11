@@ -351,7 +351,7 @@ def start_verify_job(config_path: str, job_mgr: JobManager) -> tuple[bool, str]:
 
     def _run(progress_cb, _cancel_event):
         return run_unified_verification(
-            repo_dir=paths["out_dir"], game_dir=cfg["game_dir"], config=cfg, progress_cb=progress_cb,
+            out_dir=paths["out_dir"], game_dir=cfg["game_dir"], config=cfg, progress_cb=progress_cb,
         )
 
     if not job_mgr.start("Verify Unified", _run):

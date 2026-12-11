@@ -10,7 +10,7 @@ It uses AI to add detail to tank and camouflage textures, and gives you extra gr
 
 - **Sharper tanks.** Pick the tanks you want, and their textures are upscaled by up to 4× (8K at most).
 - **Sharper camouflages and 3D attachments.**
-- **Better graphics.** Smoother shadows that reach further, soft shadows under tanks, and water wakes for every tank.
+- **Better graphics.** Smoother shadows that reach further, softer shadows for buildings and trees, and water wakes for every tank.
 - **Replay Lab.** Fly a free camera through replays with the standalone Camera Studio mod (`wotgim_camera_studio.wotmod`).
 
 ## Install

@@ -349,41 +349,6 @@ async function loadCamoCatalog(rescan = false) {
   }
 }
 
-async function saveCamoCatalogSelection() {
-  if (state.camoSaving) return false;
-  if (!camoSelectionChanged()) return true;
-  state.camoSaving = true;
-  camoGeneration += 1;
-  updateCamoControls();
-  const chosen = new Set(state.camoSelection);
-  try {
-    const data = await apiFetch("/api/camo-selection", {
-      method: "POST",
-      body: JSON.stringify({ camo_textures: [...chosen], scale: state.camoScaleOverride }),
-    });
-    camoGeneration += 1;
-    if (state.config) {
-      state.config.camo_textures = data.camo_textures;
-      if (data.scale_override == null) delete state.config.camo_scale;
-      else state.config.camo_scale = data.scale_override;
-    }
-    state.savedCamoSelection = chosen;
-    state.savedCamoScale = data.scale;
-    state.camoScale = data.scale;
-    state.savedCamoScaleOverride = data.scale_override ?? null;
-    state.camoScaleOverride = state.savedCamoScaleOverride;
-    await refreshStatus();
-    toast("Camouflage selection saved");
-    return true;
-  } catch (err) {
-    toast(`Could not save camouflage selection: ${err.message}`, "err");
-    return false;
-  } finally {
-    state.camoSaving = false;
-    updateCamoControls();
-  }
-}
-
 function appendLog(line, level = "info") {
   const tail = $("logTail");
   if (!tail) return;

@@ -532,10 +532,9 @@ code {
   gap: 8px;
 }
 
-.card-toggles {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 14px;
+.card-file > :first-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .toggle-row {
@@ -908,20 +907,6 @@ code {
   border-radius: 4px;
   padding: 2px 6px;
   font-size: 11px;
-}
-
-.pill-type-am {
-  background: rgba(253, 81, 2, 0.12);
-  border-color: rgba(253, 81, 2, 0.32);
-  color: #ffb085;
-  font-weight: 600;
-}
-
-.pill-type-nm {
-  background: rgba(130, 148, 255, 0.16);
-  border-color: rgba(130, 148, 255, 0.36);
-  color: #a9b8ff;
-  font-weight: 600;
 }
 
 .pagination {
@@ -1461,10 +1446,6 @@ code {
 
 .camo-card .catalog-card-dir {
   overflow-wrap: anywhere;
-}
-
-.camo-selection-status {
-  flex: 1;
 }
 
 .texture-comparison {
@@ -2057,7 +2038,7 @@ code {
   border-radius: var(--radius-sm);
   overflow: hidden;
   border: 1px solid var(--border);
-  background: var(--bg-panel);
+  background: var(--bg-elevated);
   display: flex;
   align-items: center;
   justify-content: center;

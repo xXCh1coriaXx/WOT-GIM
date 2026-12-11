@@ -25,3 +25,31 @@ def mutation_lock(game_dir: str, out_dir: str):
                 msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
             stack.callback(unlock)
         yield
+
+
+# Staging files our builders create in the output folder; an interrupted build leaves them behind.
+_BUILD_TEMP_FILES = ((".tank-", ".wotmod.tmp"), (".unified-core-", ".tmp"), (".camera-studio-", ".tmp"))
+
+
+def remove_stale_build_temp_files(out_dir: str) -> list:
+    """Delete our leftover staging files from `out_dir`. Call it only while holding `mutation_lock`.
+
+    Matches only the exact prefix and suffix of our own files, regular files only, no recursion.
+    Files that can't be deleted are skipped. Returns the removed paths.
+    """
+    removed = []
+    try:
+        entries = list(os.scandir(out_dir))
+    except OSError:
+        return removed
+    for entry in entries:
+        if not any(entry.name.startswith(p) and entry.name.endswith(s) for p, s in _BUILD_TEMP_FILES):
+            continue
+        try:
+            if entry.is_symlink() or not entry.is_file(follow_symlinks=False):
+                continue
+            os.remove(entry.path)
+            removed.append(entry.path)
+        except OSError:
+            continue
+    return removed

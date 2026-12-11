@@ -618,7 +618,7 @@ def get_unified_status(
         sync_state = "outdated"
     elif sync_plan["total_actions"] == 0:
         sync_state = "synced"
-    elif any(not w["built"] for w in enabled_checks) or (replay_studio["enabled"] and not replay_studio["built"]):
+    elif not core_insp["built"] or not core_insp["client_exists"]:
         sync_state = "missing"
     else:
         sync_state = "outdated"
@@ -804,7 +804,7 @@ def _check_sync_and_collisions(
 
 
 def run_unified_verification(
-    repo_dir: Optional[str] = None,
+    out_dir: Optional[str] = None,
     game_dir: Optional[str] = None,
     config: Optional[Dict[str, Any]] = None,
     progress_cb: Optional[Callable[[Dict[str, Any]], None]] = None,
@@ -812,11 +812,10 @@ def run_unified_verification(
     """Run all unified verification checks and return {"ok": bool, "checks": [...]}."""
     cfg = config if config is not None else ensure_unified_config()
     gdir = game_dir or cfg.get("game_dir", "")
-    if repo_dir is None:
-        from app_paths import DATA_ROOT  # noqa: PLC0415
+    if out_dir is None:
+        from app_paths import resolve_storage_paths  # noqa: PLC0415
 
-        repo_dir = DATA_ROOT
-    out_dir = repo_dir if os.path.basename(os.path.normpath(repo_dir)) == "MOD" else os.path.join(repo_dir, "MOD")
+        out_dir = resolve_storage_paths(cfg)["out_dir"]
 
     active_specs = resolve_albedo_tank_specs(cfg, gdir)
     camo_paths = selected_camo_paths(cfg)

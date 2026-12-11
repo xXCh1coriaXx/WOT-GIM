@@ -3,7 +3,7 @@ const fs = require("node:fs");
 const vm = require("node:vm");
 const path = require("node:path");
 
-const source = ["state", "api", "core", "draft", "vehicles", "settings"].map((file) =>
+const source = ["state", "api", "core", "draft", "dashboard", "vehicles", "shadows", "settings"].map((file) =>
   fs.readFileSync(path.join(__dirname, "..", "unified", "gui_static", "js", file + ".js"), "utf8")
 ).join("\n") + `
   renderAll = () => {};

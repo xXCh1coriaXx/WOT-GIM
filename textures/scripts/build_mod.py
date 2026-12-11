@@ -63,7 +63,7 @@ from wot_common import (
     write_wotmod_stored,
     detect_wot_version,
 )
-from wot_lock import mutation_lock
+from wot_lock import mutation_lock, remove_stale_build_temp_files
 from wot_discovery import (
     DEFAULT_AM_MODEL,
     DEFAULT_ANM_MODEL,
@@ -2360,6 +2360,7 @@ def main():
     mark_badges = args.mark or (bool(config.get("mark_badges", False)) if config and not args.mark else False)
 
     with mutation_lock(game_dir, args.out_dir):
+        remove_stale_build_temp_files(args.out_dir)
         if args.patch_sync:
             cfg_for_sync = config if config is not None else load_config(cfg_path)
             cfg_for_sync["game_dir"] = game_dir

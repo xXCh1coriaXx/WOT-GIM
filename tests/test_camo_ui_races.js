@@ -11,7 +11,7 @@ const source = ["state", "api", "core", "vehicles"].map((file) =>
   renderVehicleHeader = () => {};
   refreshStatus = async () => {};
   toast = () => {};
-  globalThis.testUI = { state, commitSavedConfig, loadCamoCatalog, saveCamoCatalogSelection,
+  globalThis.testUI = { state, commitSavedConfig, loadCamoCatalog,
     setApi: (fn) => { apiFetch = fn; }, invalidate: () => { camoGeneration += 1; } };
 `;
 const context = { window: {}, document: { getElementById: () => ({ textContent: "" }) }, URLSearchParams, console };
@@ -28,19 +28,6 @@ const snapshot = (selected, missing = [], scale = 4) => ({
   ui.setApi(async () => snapshot(["equipped"], ["missing"], 2));
   assert.equal(await ui.loadCamoCatalog(), true);
   assert.deepEqual([...ui.state.camoSelection].sort(), ["equipped", "missing"]);
-
-  const oldGet = deferred();
-  const save = deferred();
-  ui.setApi((url) => url.startsWith("/api/camo-textures") ? oldGet.promise : save.promise);
-  const loading = ui.loadCamoCatalog(true);
-  ui.state.camoSelection.add("new");
-  const saving = ui.saveCamoCatalogSelection();
-  save.resolve({ camo_textures: ["equipped", "missing", "new"], scale: 2, scale_override: null });
-  assert.equal(await saving, true);
-  oldGet.resolve(snapshot(["equipped"], ["missing"], 2));
-  assert.equal(await loading, false);
-  assert.deepEqual([...ui.state.camoSelection].sort(), ["equipped", "missing", "new"]);
-  assert.deepEqual([...ui.state.savedCamoSelection].sort(), ["equipped", "missing", "new"]);
 
   const first = deferred();
   let requests = 0;

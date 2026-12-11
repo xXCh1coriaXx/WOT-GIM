@@ -5,10 +5,13 @@
     const exists = core.built ?? core.exists ?? core.installed ?? false;
     const synced = core.synced ?? exists;
 
-    $("coreSizePill").textContent = exists ? formatBytes(core.size) : "Not built";
+    $("coreSizePill").textContent = !state.status ? "Checking…" : exists ? formatBytes(core.size) : "Not built";
     const syncPill = $("coreSyncPill");
     const activeCore = targetBadgeState("core");
-    if (activeCore) {
+    if (!state.status) {
+      syncPill.textContent = "Checking…";
+      syncPill.className = "pill-badge pill-neutral";
+    } else if (activeCore) {
       syncPill.textContent = activeCore.text;
       syncPill.className = `pill-badge ${activeCore.cls}`;
     } else if (exists && core.rebuild) {
@@ -122,10 +125,14 @@
     const exists = st.built ?? st.exists ?? st.installed ?? false;
     const synced = st.synced ?? exists;
     const needsRebuild = Boolean(exists && (st.rebuild || (st.marked != null && Boolean(st.marked) !== Boolean(t.mark_badges))));
+    const checking = !state.status;
     let pillClass = "pill-red";
     let pillText = "Missing";
     const activeTank = targetBadgeState(t.key);
-    if (activeTank) {
+    if (checking) {
+      pillClass = "pill-neutral";
+      pillText = "Checking…";
+    } else if (activeTank) {
       pillClass = activeTank.cls;
       pillText = activeTank.text;
     } else if (needsRebuild) {
@@ -138,7 +145,7 @@
       pillClass = "pill-amber";
       pillText = "Outdated";
     }
-    return { st, exists, synced, needsRebuild, pillClass, pillText };
+    return { st, exists, synced, needsRebuild, checking, pillClass, pillText };
   }
 
   function renderMyTanks() {
@@ -159,7 +166,7 @@
     } else {
       grid.innerHTML = tanks
         .map((t) => {
-          const { st, exists, needsRebuild, pillClass, pillText } = tankStatusInfo(t);
+          const { st, exists, needsRebuild, checking, pillClass, pillText } = tankStatusInfo(t);
           const { amScale, anmScale } = tankEffectiveScales(t);
           const scaleLabel = `AM ${amScale}× · ANM ${anmScale === 1 ? "Stock" : `${anmScale}×`}`;
           const tierLabel = t.tier ? `Tier ${t.tier}` : "";
@@ -181,7 +188,7 @@
 
               <div class="card-file">
                 <span>${escapeHtml(t.wotmod || `wotgim_tank_${t.key}.wotmod`)}</span>
-                <span>${scaleLabel} · ${exists ? `${formatBytes(st.size)}${t.include_chassis ? " · Chassis" : ""}${st.marked ? " · MIP badges" : ""}` : "Not built"}</span>
+                <span>${scaleLabel} · ${exists ? `${formatBytes(st.size)}${t.include_chassis ? " · Chassis" : ""}${st.marked ? " · MIP badges" : ""}` : checking ? "Checking…" : "Not built"}</span>
               </div>
 
               <div class="card-actions">
