@@ -2,7 +2,7 @@
 """What the player can set, and the limits of it."""
 
 # Saved in studio.json as they change. The look, the Tank options and the flying speed wait for Save settings (defaults.json).
-DEFAULTS = {'mouse': 0.5, 'smooth': 0.0, 'shake': 0.0, 'impact': 1.0, 'motion': 0.25,
+DEFAULTS = {'mouse': 0.5, 'smooth': 0.0, 'shake': 0.0, 'fixed': False, 'impact': 1.0, 'motion': 0.25,
             'x': 60.0, 'y': 190.0, 'tab': 'Camera', 'ramp': True,
             'interior_audio': True, 'turret': 1.0, 'tracks': 1.0, 'engine': 1.0, 'idle': 1.0, 'heard': 3.0, 'others': False}
 HEARD = (1.0, 15.0)  # metres from the tank

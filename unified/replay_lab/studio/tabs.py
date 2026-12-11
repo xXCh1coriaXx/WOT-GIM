@@ -146,9 +146,15 @@ class Tabs(object):
                         lambda: settings['mouse'] / 1.5, lambda _: percent(settings['mouse']), hint='How fast the mouse turns the camera')
         y = self.slider(window, x, y, width, 'Smooth movement', keep('smooth'), lambda: settings['smooth'], percent,
                         hint='The camera starts and stops softly')
-        y = self.section(window, x, y, width, 'Shake')
+        def rig(fixed):
+            settings['fixed'] = fixed
+            self.save_settings()
+
+        y = self.choice(window, x, y, width, (
+            ('Handheld', lambda: rig(False), lambda: not settings['fixed'], 'Operator sway and a softer recoil recovery'),
+            ('Fixed', lambda: rig(True), lambda: settings['fixed'], 'Steady until a shot or hit shakes the mount')))
         y = self.slider(window, x, y, width, 'Hand-held shake', keep('shake'), lambda: settings['shake'], percent,
-                        hint='As if somebody holds the camera')
+                        hint='Idle sway in Handheld mode')
         y = self.slider(window, x, y, width, 'Tank movement', keep('motion'), lambda: settings['motion'],
                         lambda _: percent(settings['motion']), hint='How much the tank rocks you in Attach and Cupola')
         y = self.slider(window, x, y, width, 'Shot & hit reaction', lambda value: keep('impact')(value * 2.0),

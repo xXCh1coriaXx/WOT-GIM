@@ -58,7 +58,7 @@ def _ready():
 
 def wake():
     global _studio
-    if _broken or not _ready() or _host._is_time_warp_in_progress():
+    if _broken or _host._is_time_warp_in_progress() or not _ready():
         return
     if _studio is not None and (_studio.awake or _studio.await_warp):
         return
@@ -82,6 +82,8 @@ def seek_started():
     if _studio is not None:
         _studio.await_warp = True
         _studio.suspend()
+        return _studio.resume_free
+    return False
 
 
 def free_camera_left():
@@ -324,6 +326,8 @@ class _Studio(Tabs):
         except (AttributeError, RuntimeError):
             self.time_state = self.last_time_state
         self.rest()
+        self.effects.restore()
+        self.effects.rebind_camera()
         if self.film.active and self.film.target is None:
             self.film.stop(pause=False)
         self.tank.suspend(seeking=True)
@@ -340,7 +344,7 @@ class _Studio(Tabs):
         self.cancel_tick()
         if self is not _studio or self.awake or self.await_warp:
             return
-        if _ready() and not _host._is_time_warp_in_progress():
+        if not _host._is_time_warp_in_progress() and _ready():
             wake()
         elif _host._is_replay_playing() or _host._is_time_warp_in_progress() or self.time_state is not None:
             self.callback = _host._schedule_cb(0.1, self.resume, True)
@@ -375,7 +379,7 @@ class _Studio(Tabs):
         if not self.awake or self is not _studio:
             return
         try:
-            if not _ready() or _host._is_time_warp_in_progress():
+            if _host._is_time_warp_in_progress() or not _ready():
                 self.suspend()
                 self.resume()
                 return
@@ -454,7 +458,8 @@ class _Studio(Tabs):
         if position is None:
             self.tank_audio.clear()
         else:
-            self.tank_audio.follow(position, seconds)
+            cupola = self.tank.number if self.tank.mode == 'Cupola' else 0
+            self.tank_audio.follow(position, seconds, cupola)
 
     def show_heard(self):
         text, colour = self.heard_now()
@@ -526,14 +531,14 @@ class _Studio(Tabs):
                                                if on else GUI_CTRL_MODE_FLAG.CURSOR_DETACHED)
 
     def steady(self, camera, before, dt):
-        strength = settings['shake'] * _host._zoom_scale()
+        strength = 0.0 if settings['fixed'] else settings['shake'] * _host._zoom_scale()
         if self.film.fly(dt):
             self.glide = motion.Glide()
             if self.tank.mode == 'Look':
                 self.tank.follow(camera, before, dt)
             self.shake(camera, strength, dt, self.film.path['tank'])
             return
-        if settings['smooth'] < 0.01 and strength == 0.0 and not any(self.glide.left) and not self.tank.mode and self.impulse.idle:
+        if settings['smooth'] < 0.01 and strength == 0.0 and not any(self.glide.left) and not any(self.glide.velocity) and not self.tank.mode and self.impulse.idle:
             return
         (old_place, old_turn), place, turn = before, camera._position, camera._ypr
         moved = self.glide.step(
@@ -564,6 +569,15 @@ class _Studio(Tabs):
             Math.Vector3(turn.x + shaken[0] + angles[0], turn.y + shaken[1] + angles[1], turn.z + shaken[2] + angles[2]),
             Math.Vector3(camera._position.x + position[0], camera._position.y + position[1], camera._position.z + position[2]))
 
+    def kick(self, position, angles, omega, zeta, delay=0.0):
+        if settings['fixed']:
+            # A rigid mount flexes briefly and transmits less rotation than an operator's arms.
+            position = tuple(value * 0.8 for value in position)
+            angles = tuple(value * 0.55 for value in angles)
+            omega *= 1.5
+            zeta = 0.68
+        self.impulse.kick(position, angles, delay, omega, zeta)
+
     def on_shot(self, veh_id, pos, direction, caliber):
         if not self.free or settings['impact'] <= 0.01 or _host._is_time_warp_in_progress():
             return
@@ -573,11 +587,14 @@ class _Studio(Tabs):
         cpos = (float(cam._position.x), float(cam._position.y), float(cam._position.z))
         dist = motion.length(cpos, pos)
         mounted = self.tank.mode in ('Ride', 'Cupola') and self.tank.number == veh_id
-        scale = (min(220.0, max(20.0, float(caliber))) / 100.0) ** 1.2 * settings['impact']
+        scale = (min(220.0, max(20.0, float(caliber))) / 100.0) ** 1.2 * settings['impact'] * 1.4
         if mounted:
             dx, dy, dz = direction
-            self.impulse.kick((-dx * 2.3 * scale, (0.48 - dy * 2.3) * scale, -dz * 2.3 * scale),
-                              (0.08 * scale, -1.05 * scale, 0.35 * scale), omega=23.0, zeta=0.4)
+            yaw = float(cam._ypr.x)
+            side = dx * math.cos(yaw) - dz * math.sin(yaw)
+            forward = dx * math.sin(yaw) + dz * math.cos(yaw)
+            self.kick((-dx * 2.3 * scale, (0.48 - dy * 2.3) * scale, -dz * 2.3 * scale),
+                      (-0.45 * side * scale, -1.15 * forward * scale, 0.7 * side * scale), omega=23.0, zeta=0.4)
         elif dist < 220.0:
             falloff = (1.0 - (dist / 220.0) ** 2) / (1.0 + (dist / 32.0) ** 1.6)
             delay = 0.0 if dist < 8.0 else dist / 343.0
@@ -586,16 +603,16 @@ class _Studio(Tabs):
             amp = scale * falloff * (0.8 + 0.45 * forward)
             yaw = float(cam._ypr.x)
             side = rx * math.cos(yaw) - rz * math.sin(yaw)
-            self.impulse.kick((rx * 1.8 * amp, (0.8 * ry + 0.48) * amp, rz * 1.8 * amp),
-                              (0.35 * side * amp, -0.78 * amp, 0.5 * side * amp), delay=delay, omega=18.0, zeta=0.44)
+            self.kick((rx * 1.8 * amp, (0.8 * ry + 0.48) * amp, rz * 1.8 * amp),
+                      (0.35 * side * amp, -0.78 * amp, 0.5 * side * amp), delay=delay, omega=18.0, zeta=0.44)
 
     def on_hit(self, veh_id, pos, direction, caliber):
-        self._blast_impulse(veh_id, pos, caliber, 1.1)
+        self._blast_impulse(veh_id, pos, caliber, 1.5, direction)
 
     def on_explosion(self, veh_id, pos, caliber):
-        self._blast_impulse(veh_id, pos, caliber, 1.35)
+        self._blast_impulse(veh_id, pos, caliber, 1.7)
 
-    def _blast_impulse(self, veh_id, pos, caliber, mult):
+    def _blast_impulse(self, veh_id, pos, caliber, mult, direction=None):
         if not self.free or settings['impact'] <= 0.01 or _host._is_time_warp_in_progress():
             return
         cam = self.camera()
@@ -606,15 +623,20 @@ class _Studio(Tabs):
         mounted = self.tank.mode in ('Ride', 'Cupola') and self.tank.number == veh_id
         scale = (min(220.0, max(20.0, float(caliber))) / 100.0) ** 1.1 * settings['impact'] * mult
         if mounted or dist < 8.0:
-            self.impulse.kick((0.0, 0.85 * scale, 0.0),
-                              (0.22 * scale, -0.65 * scale, 0.5 * scale), omega=24.0, zeta=0.4)
+            dx, dy, dz = direction or tuple((eye - source) / max(0.5, dist) for eye, source in zip(cpos, pos))
+            yaw = float(cam._ypr.x)
+            side = dx * math.cos(yaw) - dz * math.sin(yaw)
+            forward = dx * math.sin(yaw) + dz * math.cos(yaw)
+            self.kick((dx * 1.6 * scale, (0.65 + dy) * scale, dz * 1.6 * scale),
+                      (0.48 * side * scale, -(0.3 + 0.75 * forward) * scale, -0.85 * side * scale),
+                      omega=21.0, zeta=0.44)
         elif dist < 180.0:
             falloff = (1.0 - (dist / 180.0) ** 2) / (1.0 + (dist / 23.0) ** 1.5)
             delay = 0.0 if dist < 12.0 else min(0.50, dist / 343.0)
             rx, ry, rz = ((cpos[i] - pos[i]) / max(0.5, dist) for i in range(3))
             amp = scale * falloff
-            self.impulse.kick((rx * 1.6 * amp, (0.8 * ry + 0.44) * amp, rz * 1.6 * amp),
-                              (0.18 * amp, -0.56 * amp, 0.36 * amp), delay=delay, omega=20.0, zeta=0.42)
+            self.kick((rx * 1.6 * amp, (0.8 * ry + 0.44) * amp, rz * 1.6 * amp),
+                      (0.18 * amp, -0.56 * amp, 0.36 * amp), delay=delay, omega=20.0, zeta=0.42)
 
     def camera(self):
         return _host._get_video_camera(_host._get_input_handler())
@@ -737,7 +759,7 @@ class _Studio(Tabs):
         _safely('free camera', _host._toggle_free_camera)
 
     def reset_camera(self):
-        config = ('mouse', 'smooth', 'shake', 'impact', 'motion')
+        config = ('mouse', 'smooth', 'fixed', 'shake', 'impact', 'motion')
         settings.update((name, DEFAULTS[name]) for name in config)
         camera = self.camera()
         if self.fly_default is not None and camera is not None and hasattr(camera, '_movementSensor'):
@@ -795,7 +817,6 @@ class _Studio(Tabs):
                 raise RuntimeError('; '.join(problems))
 
     def reapply_look(self):
-        self.effects.rebind_camera()
         self.apply_look()
         _host._set_hud_visible(not self.hidden() and self.look['hud'])
 

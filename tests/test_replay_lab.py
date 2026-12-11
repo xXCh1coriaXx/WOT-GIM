@@ -1299,9 +1299,9 @@ class TestReplayLabHTTPAPI(unittest.TestCase):
         vf_node = amplified["objects"]["children"][0]
         calculations = vf_node["components"]["BW::EffectInitPropertyCalcComponent"]["calcs"]
         size, life = [calc["componentPropertyCalcExpr/expression"]["__cvalue__"]["floatValue"] for calc in calculations]
-        self.assertAlmostEqual(size, 44.0, places=2)
-        self.assertAlmostEqual(life, 4.3, places=2)
-        self.assertAlmostEqual(vf_node["components"]["BW::Particle"]["startSpeed"]["x"], 2.2, places=2)
+        self.assertAlmostEqual(size, 52.0, places=2)
+        self.assertAlmostEqual(life, 3.5, places=2)
+        self.assertAlmostEqual(vf_node["components"]["BW::Particle"]["startSpeed"]["x"], 2.9, places=2)
 
         packages = self.game_dir / "res" / "packages"
         packages.mkdir(parents=True, exist_ok=True)
