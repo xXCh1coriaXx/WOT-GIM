@@ -29,7 +29,7 @@
     const features = [
       { label: `VRAM: ${cfg.profile || "enthusiast"}`, on: (cfg.profile || "enthusiast") !== "stock" },
       { label: "Dynamic & Tree Shadows", on: Boolean(sh.dynamic_shadows) },
-      { label: "Contact Shadows", on: Boolean(sh.dynamic_shadows && sh.contact_shadows) },
+      { label: "Soft Scenery Shadows", on: Boolean(sh.soft_scenery_shadows) },
       { label: "Shallow Water Effects", on: Boolean(sh.water_effects) },
       { label: "Terrain Blending", on: Boolean(sh.terrain_visuals) },
       { label: "Detailed Ground Relief", on: Boolean(sh.ground_relief) },

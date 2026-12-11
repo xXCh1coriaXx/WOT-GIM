@@ -125,7 +125,7 @@ class CoreBuildToggleTests(unittest.TestCase):
         return buf.getvalue()
 
     def _build(self, profile="enthusiast", **shadows):
-        base = {"dynamic_shadows": False, "water_effects": False, "terrain_visuals": False}
+        base = {"dynamic_shadows": False, "soft_scenery_shadows": False, "water_effects": False, "terrain_visuals": False}
         cfg = {"game_dir": str(self.game), "profile": profile, "tanks": [], "shadows": {**base, **shadows}}
         res = core.build_unified_core_wotmod(str(self.game), cfg, out_dir=str(self.out))
         with zipfile.ZipFile(res["path"]) as zf:
@@ -180,6 +180,25 @@ class CoreBuildToggleTests(unittest.TestCase):
         cfg = {"shadows": {"ground_relief": False}}
         off = core._core_config_signature(str(self.game), cfg)
         self.assertNotEqual(off, core._core_config_signature(str(self.game), {"shadows": {"ground_relief": True}}))
+
+    def test_soft_scenery_shadows_are_on_by_default_and_change_the_signature(self):
+        self.assertTrue(core.normalize_shadows({})["soft_scenery_shadows"])
+        members = {f"res/{member}": b"fxo" for member in core.SCENERY_SHADOW_MEMBERS}
+        sys.modules["build"].make_soft_scenery_shadows = lambda client: members
+        self.assertFalse(set(members) & self._build()[0])
+        self.assertLessEqual(set(members), self._build(soft_scenery_shadows=True)[0])
+        signatures = {core._core_config_signature(str(self.game), {"shadows": {"soft_scenery_shadows": value}})
+                      for value in (False, True)}
+        self.assertEqual(len(signatures), 2)
+
+    def test_the_sharper_scenery_atlas_is_off_by_default_and_not_part_of_the_core(self):
+        self.assertFalse(core.normalize_shadows({})["sharp_scenery_shadows"])
+        signatures = {core._core_config_signature(str(self.game), {"shadows": {
+            "soft_scenery_shadows": False, "sharp_scenery_shadows": value}}) for value in (False, True)}
+        self.assertEqual(len(signatures), 1)
+
+    def test_the_removed_contact_shadow_setting_is_dropped(self):
+        self.assertNotIn("contact_shadows", core.normalize_shadows({"contact_shadows": True}))
 
     def test_ground_relief_build_error_names_the_option(self):
         def fail(client):
@@ -249,6 +268,8 @@ class ApplyNativeProfileTests(unittest.TestCase):
                          "atlas_scale": 4, "max_frame_latency": 7})  # a removed setting
         self.assertTrue(s.universal_shadow_patch and s.extend_shadow_detail and s.universal_atlas)
         self.assertEqual(s.atlas_scale, 4)
+        self.assertEqual(s.scenery_atlas_scale, 1)
+        self.assertEqual(self._apply({"universal_atlas": True, "sharp_scenery_shadows": True}).scenery_atlas_scale, 2)
         self.assertNotIn("max_frame_latency", core.normalize_shadows({"max_frame_latency": 7}))
 
 
@@ -263,6 +284,11 @@ class ProxyIniTests(unittest.TestCase):
             ini = self.root / f"p_{atlas}.ini"
             spg.save_ini(ini, spg.ProxySettings(atlas_scale=atlas))
             self.assertEqual(spg.load_ini(ini).atlas_scale, atlas)
+        for scenery in (1, 2):
+            ini = self.root / f"scenery_{scenery}.ini"
+            spg.save_ini(ini, spg.ProxySettings(scenery_atlas_scale=scenery))
+            self.assertIn(f"SceneryAtlasScale={scenery}", ini.read_text(encoding="utf-8"))
+            self.assertEqual(spg.load_ini(ini).scenery_atlas_scale, scenery)
 
     def test_saving_over_an_older_ini_drops_removed_keys(self):
         ini = self.root / "old.ini"

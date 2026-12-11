@@ -48,7 +48,7 @@ class HotReloadTests(unittest.TestCase):
         self.root = os.path.join(tmp.name, "app")
         for rel in ("unified", "textures/scripts", "shadows", "frame_inspector"):
             shutil.copytree(os.path.join(REPO, *rel.split("/")), os.path.join(self.root, *rel.split("/")),
-                            ignore=lambda d, names: [n for n in names if not n.endswith(".py")
+                            ignore=lambda d, names: [n for n in names if not n.endswith((".py", ".hlsl"))
                                                      and not os.path.isdir(os.path.join(d, n)) or n == "__pycache__"])
         shutil.copy(os.path.join(REPO, "VERSION"), self.root)
         os.makedirs(os.path.join(self.root, "data"))

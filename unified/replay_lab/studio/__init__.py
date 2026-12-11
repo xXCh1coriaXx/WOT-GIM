@@ -22,10 +22,11 @@ from . import panel as ui
 from .effects import COLOUR, Effects, Time, hit
 from .film import Film
 from .path import frozen
-from .tank import FAR, NEAR, PARTS, Tank
+from .tank import FAR, NEAR, PARTS, Tank, clear_cache
 
 # Saved in studio.json. The film look is not: every replay starts clean.
-settings = {'mouse': 0.5, 'smooth': 0.0, 'shake': 0.0, 'x': 60.0, 'y': 190.0, 'tab': 'Camera', 'ramp': True}
+settings = {'mouse': 0.5, 'smooth': 0.0, 'shake': 0.0, 'impact': 1.0, 'max_fx': True,
+            'x': 60.0, 'y': 190.0, 'tab': 'Camera', 'ramp': True}
 
 _host = None
 _studio = None
@@ -121,6 +122,21 @@ def steady(camera, before, dt):
         _safely('camera movement', lambda: _studio.steady(camera, before, dt))
 
 
+def on_shot(veh_id, pos, direction, caliber):
+    if _studio is not None and _studio.awake:
+        _safely('shot reaction', lambda: _studio.on_shot(veh_id, pos, direction, caliber))
+
+
+def on_hit(veh_id, pos, direction, caliber):
+    if _studio is not None and _studio.awake:
+        _safely('hit reaction', lambda: _studio.on_hit(veh_id, pos, direction, caliber))
+
+
+def on_explosion(veh_id, pos, caliber):
+    if _studio is not None and _studio.awake:
+        _safely('explosion reaction', lambda: _studio.on_explosion(veh_id, pos, caliber))
+
+
 def _file(name):
     return os.path.join(_host._replay_lab_dir(), name)
 
@@ -175,10 +191,10 @@ class _Studio(object):
     def __init__(self):
         self.awake, self.our_cursor, self.reopen, self.free = False, False, False, False
         self.launcher = self.window = self.frame = self.count = None
-        self.effects, self.time, self.glide = Effects(), Time(), motion.Glide()
+        self.effects, self.time, self.glide, self.impulse = Effects(), Time(), motion.Glide(), motion.Impulse()
         self.last = _clock()
-        self.look = dict(blur=False, auto='Centre', focus=15.0, strength=0.5, vignette=0.0, bars='', grid=False, hud=True,
-                         **dict((name, 1.0) for name in COLOUR))
+        self.look = dict(blur=False, blur_mode='Both', auto='Centre', focus=15.0, half_depth=0.0, strength=0.5,
+                         vignette=0.0, bars='', grid=False, hud=True, **dict((name, 1.0) for name in COLOUR))
         self.film, self.tank, self.was_down = Film(self, _host, _Store()), Tank(), True
 
     # --- life ---
@@ -188,6 +204,7 @@ class _Studio(object):
         self.launcher = ui.Panel(GUI.screenResolution(), 60.0, 130.0, 130.0, 40.0)
         ui.Button(self.launcher, 0, 0, 130, 'Studio', self.toggle_window, lambda: self.window is not None, 40)
         self.draw_frame()
+        self._sync_max_fx()
         if self.reopen and not self.hidden():
             self.toggle_window()
         self.tick()
@@ -195,6 +212,7 @@ class _Studio(object):
     def rest(self):
         """Everything off the screen, but the film look stays."""
         self.reopen, self.awake = self.window is not None or self.reopen, False
+        self.impulse.clear()
         self.hold_cursor(False)
         self.close_window()
         for panel in (self.launcher, self.frame, self.count):
@@ -203,6 +221,7 @@ class _Studio(object):
         self.launcher = self.frame = self.count = None
 
     def end(self):
+        clear_cache()
         for name, action in (('closing', self.rest), ('speed', self.time.normal), ('HUD', lambda: self.show_hud(True))):
             _safely(name, action)
         problems = self.effects.restore()
@@ -231,7 +250,9 @@ class _Studio(object):
         if self.free != _host._in_video_mode():
             self.free = not self.free
             self.glide = motion.Glide()
+            self.impulse.clear()
             self.tank.start()
+            self._sync_max_fx()
             if self.window is not None:
                 self.open_window()
         if not self.hidden():
@@ -281,10 +302,10 @@ class _Studio(object):
         strength = settings['shake'] * _host._zoom_scale()
         if self.film.fly(dt):
             self.glide = motion.Glide()
-            if self.tank.mode == 'Look' and self.tank.follow(camera, before, dt) or strength:
-                self.shake(camera, strength)
+            if self.tank.mode == 'Look' and self.tank.follow(camera, before, dt) or strength or not self.impulse.idle:
+                self.shake(camera, strength, dt)
             return
-        if settings['smooth'] < 0.01 and strength == 0.0 and not any(self.glide.left) and not self.tank.mode:
+        if settings['smooth'] < 0.01 and strength == 0.0 and not any(self.glide.left) and not self.tank.mode and self.impulse.idle:
             return
         (old_place, old_turn), place, turn = before, camera._position, camera._ypr
         moved = self.glide.step(
@@ -296,13 +317,67 @@ class _Studio(object):
         camera._ypr = Math.Vector3(motion.wrap(yaw), pitch, motion.wrap(roll))
         if self.tank.mode:
             _safely('following the tank', lambda: self.tank.follow(camera, before, dt))
-        self.shake(camera, strength)
+        self.shake(camera, strength, dt)
 
-    def shake(self, camera, strength):
+    def shake(self, camera, strength, dt=0.0):
         """Only what is shown moves. The camera itself stays where it is."""
         turn, shaken = camera._ypr, motion.shake(_clock(), strength)
+        imp_pos, imp_ypr = self.impulse.step(dt)
         camera._setupCameraViewProvider(
-            Math.Vector3(turn.x + shaken[0], turn.y + shaken[1], turn.z + shaken[2]), camera._position)
+            Math.Vector3(turn.x + shaken[0] + imp_ypr[0], turn.y + shaken[1] + imp_ypr[1], turn.z + shaken[2] + imp_ypr[2]),
+            Math.Vector3(camera._position.x + imp_pos[0], camera._position.y + imp_pos[1], camera._position.z + imp_pos[2]))
+
+    def _sync_max_fx(self):
+        _safely('max effects', lambda: self.effects.max_quality(bool(self.free and settings['max_fx'])))
+
+    def on_shot(self, veh_id, pos, direction, caliber):
+        if not self.free or settings['impact'] <= 0.01 or not _host._is_replay_playing():
+            return
+        cam = self.camera()
+        if cam is None or not hasattr(cam, '_position'):
+            return
+        cpos = (float(cam._position.x), float(cam._position.y), float(cam._position.z))
+        dist = motion.length(cpos, pos)
+        mounted = self.tank.mode in ('Ride', 'Cupola') and self.tank.number == veh_id
+        scale = ((max(20.0, float(caliber)) / 100.0) ** 1.25) * settings['impact']
+        if mounted or dist < 8.0:
+            dx, dy, dz = direction
+            self.impulse.kick((-dx * 0.9 * scale, -dy * 0.9 * scale + 0.2 * scale, -dz * 0.9 * scale),
+                              (0.02 * scale, -0.14 * scale, 0.04 * scale), delay=0.0, omega=22.0, zeta=0.38)
+        elif dist < 160.0:
+            falloff = 1.0 / (1.0 + (dist / 16.0) ** 1.5)
+            delay = 0.0 if dist < 12.0 else min(0.55, dist / 343.0)
+            rx, ry, rz = ((cpos[i] - pos[i]) / max(0.5, dist) for i in range(3))
+            amp = scale * falloff
+            self.impulse.kick((rx * 1.1 * amp, ry * 0.6 * amp + 0.15 * amp, rz * 1.1 * amp),
+                              (0.04 * amp, -0.09 * amp, 0.06 * amp), delay=delay, omega=18.0, zeta=0.42)
+
+    def on_hit(self, veh_id, pos, direction, caliber):
+        self._blast_impulse(veh_id, pos, caliber, 1.1)
+
+    def on_explosion(self, veh_id, pos, caliber):
+        self._blast_impulse(veh_id, pos, caliber, 1.35)
+
+    def _blast_impulse(self, veh_id, pos, caliber, mult):
+        if not self.free or settings['impact'] <= 0.01 or not _host._is_replay_playing():
+            return
+        cam = self.camera()
+        if cam is None or not hasattr(cam, '_position'):
+            return
+        cpos = (float(cam._position.x), float(cam._position.y), float(cam._position.z))
+        dist = motion.length(cpos, pos)
+        mounted = self.tank.mode in ('Ride', 'Cupola') and self.tank.number == veh_id
+        scale = ((max(20.0, float(caliber)) / 100.0) ** 1.1) * settings['impact'] * mult
+        if mounted or dist < 8.0:
+            self.impulse.kick((0.0, 0.35 * scale, 0.0),
+                              (0.06 * scale, -0.12 * scale, 0.16 * scale), delay=0.0, omega=24.0, zeta=0.35)
+        elif dist < 140.0:
+            falloff = 1.0 / (1.0 + (dist / 14.0) ** 1.5)
+            delay = 0.0 if dist < 12.0 else min(0.50, dist / 343.0)
+            rx, ry, rz = ((cpos[i] - pos[i]) / max(0.5, dist) for i in range(3))
+            amp = scale * falloff
+            self.impulse.kick((rx * 1.2 * amp, ry * 0.7 * amp + 0.2 * amp, rz * 1.2 * amp),
+                              (0.05 * amp, -0.10 * amp, 0.11 * amp), delay=delay, omega=20.0, zeta=0.38)
 
     def camera(self):
         return _host._get_video_camera(_host._get_input_handler())
@@ -462,12 +537,22 @@ class _Studio(object):
                         lambda: motion.on_scale(flying(), FLYING), lambda _: '%.1f' % flying())
         y = self.slider(window, x, y, width, 'Smooth movement', keep('smooth'), lambda: settings['smooth'], percent)
         y = self.slider(window, x, y, width, 'Hand-held shake', keep('shake'), lambda: settings['shake'], percent)
+        y = self.slider(window, x, y, width, 'Shot & hit reaction', lambda value: keep('impact')(value * 2.0),
+                        lambda: settings['impact'] / 2.0, lambda _: percent(settings['impact']))
         y = self.slider(window, x, y, width, 'Zoom', set_zoom,
                         lambda: 1.0 - motion.on_scale(zoom(), (_host._FOV_MIN, _host._FOV_MAX)),
                         lambda _: '%d deg' % round(math.degrees(zoom())))
         y = self.slider(window, x, y, width, 'Tilt', roll, lambda: 0.5 + math.degrees(camera()._ypr.z) / 90.0,
                         lambda _: '%d deg' % round(math.degrees(camera()._ypr.z)))
-        return self.buttons(window, x, y + 4, width, (
+
+        def toggle_max_fx():
+            settings['max_fx'] = not settings['max_fx']
+            _host._write_json(_file('studio.json'), settings)
+            self._sync_max_fx()
+
+        y = self.buttons(window, x, y + 4, width, (
+            ('Max effects (no AA)', toggle_max_fx, lambda: settings['max_fx']),))
+        return self.buttons(window, x, y, width, (
             ('Normal zoom', _host._reset_video_fov, None), ('Level', _host._reset_video_roll, None),
             ('Leave', self.free_camera, None))) - 8
 
@@ -559,7 +644,16 @@ class _Studio(object):
         ui.Button(window, x + width - 118, y, 38, '>', again(lambda: tank.step(1)))
         ui.Button(window, x + width - 72, y, 72, 'Mine', again(lambda: tank.choose(BigWorld.player().playerVehicleID)))
         ui.Label(window, x, y + 58, 'Or click a tank in the replay.', ui.MUTED)
-        y = self.buttons(window, x, y + 82, width, (mode('Look', 'Lock on  T'), mode('Orbit', 'Circle'), mode('Ride', 'Attach')))
+        y = self.buttons(window, x, y + 82, width, (
+            mode('Look', 'Lock on  T'), mode('Orbit', 'Circle'), mode('Ride', 'Attach'), mode('Cupola', 'Cupola')))
+        if tank.mode == 'Cupola':
+            ui.Label(window, x, y + 8, 'Cupola on %s' % tank.cupola_part, ui.MUTED)
+            y = self.slider(window, x, y + 26, width, 'Eye height',
+                            keep('cupola_height', lambda value: -0.4 + 1.2 * value),
+                            lambda: (tank.cupola_height + 0.4) / 1.2, lambda _: '%+.2f m' % tank.cupola_height)
+            return self.buttons(window, x, y, width, (
+                ('Keep the horizon level', flip('level'), lambda: tank.level),
+                ('Face forward', lambda: tank.reset_cupola_view(self.camera()), None))) - 8
         if tank.mode == 'Ride':
             def part(name):
                 return name, again(lambda: (setattr(tank, 'part', name), tank.start())), lambda: tank.part == name
@@ -616,7 +710,7 @@ class _Studio(object):
 
         def blur(**changes):
             look.update(changes)
-            self.effects.blur_background(look['blur'], look['focus'], look['strength'])
+            self.effects.blur_background(look['blur'], look['focus'], look['strength'], look['blur_mode'], look['half_depth'])
 
         def vignette(value):
             look['vignette'] = value
@@ -636,10 +730,16 @@ class _Studio(object):
         def focus_on(name, text):
             return text, lambda: blur(auto='' if look['auto'] == name else name), lambda: look['auto'] == name
 
+        def blur_mode(name, text):
+            return text, lambda: blur(blur_mode=name), lambda: look['blur_mode'] == name
+
         y = self.buttons(window, x, y, width, (
             ('Blur', lambda: blur(blur=not look['blur']), lambda: look['blur']),
             focus_on('Centre', 'On centre'), focus_on('Tank', 'On tank')))
-        y = self.slider(window, x, y + 6, width, 'Focus', lambda value: blur(auto='', focus=motion.from_scale(value, FOCUS)),
+        y = self.buttons(window, x, y, width, (
+            blur_mode('Both', 'Both'), blur_mode('Far', 'Far only'), blur_mode('Near', 'Near only')))
+        y = self.slider(window, x, y + 4, width, 'Focus',
+                        lambda value: blur(auto='', half_depth=0.0, focus=motion.from_scale(value, FOCUS)),
                         lambda: motion.on_scale(look['focus'], FOCUS), lambda _: '%.1f m' % look['focus'])
         y = self.slider(window, x, y, width, 'Blur strength', lambda value: blur(strength=value), lambda: look['strength'], percent)
         y = self.slider(window, x, y, width, 'Dark edges', vignette, lambda: look['vignette'], percent)
@@ -655,23 +755,26 @@ class _Studio(object):
     # --- film look ---
 
     def focus_ahead(self, dt):
+        half_depth = 0.0
         if self.look['auto'] == 'Tank':
-            far = self.tank.far()
-            if far is None:
+            bounds = self.tank.focus_bounds()
+            if bounds is None:
                 return  # out of sight: stay where the focus was
+            far, half_depth = bounds
         else:
             ahead = hit()
             far = FOCUS[1] if ahead is None else ahead[0]
         wanted = min(FOCUS[1], max(FOCUS[0], far))
         focus = motion.ease(self.look['focus'], wanted, 0.2, dt)
-        if focus != self.look['focus']:
+        if focus != self.look['focus'] or abs(half_depth - self.look['half_depth']) > 0.05:
             self.look['focus'] = focus
-            self.effects.blur_background(True, focus, self.look['strength'])
+            self.look['half_depth'] = half_depth
+            self.effects.blur_background(True, focus, self.look['strength'], self.look['blur_mode'], half_depth)
 
     def set_focus(self, focus):
         if abs(focus / self.look['focus'] - 1.0) > 0.002:
             self.look['focus'] = focus
-            self.effects.blur_background(True, focus, self.look['strength'])
+            self.effects.blur_background(True, focus, self.look['strength'], self.look['blur_mode'], 0.0)
 
     def show_hud(self, visible):
         if self.look['hud'] != visible:
@@ -679,9 +782,9 @@ class _Studio(object):
             _host._set_hud_visible(visible)
 
     def reset_look(self):
-        self.look.update(blur=False, auto='Centre', strength=0.5, vignette=0.0, bars='', grid=False,
-                         **dict((name, 1.0) for name in COLOUR))
-        self.effects.restore()
+        self.look.update(blur=False, blur_mode='Both', auto='Centre', half_depth=0.0, strength=0.5, vignette=0.0,
+                         bars='', grid=False, **dict((name, 1.0) for name in COLOUR))
+        self.effects.restore(('blur', 'vignette') + COLOUR)
         self.show_hud(True)
         self.draw_frame()
 

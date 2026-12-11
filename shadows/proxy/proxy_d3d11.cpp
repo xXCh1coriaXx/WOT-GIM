@@ -82,6 +82,8 @@ static bool IsShadowDepthFormat(DXGI_FORMAT fmt) {
     }
 }
 
+static constexpr uint32_t kSceneryAtlas = 3;
+
 static bool QueryShadowTag(ID3D11DepthStencilView* pDSV, ShadowAtlasTag* outTag) {
     if (!pDSV || !outTag) {
         return false;
@@ -720,6 +722,10 @@ HRESULT STDMETHODCALLTYPE ProxyDevice::CreateTexture2D(
         } else if (pDesc->Width == 512 && pDesc->Height == 1024) {
             scale = cfg.treeAtlasScale;
             kind = 2;
+        } else if (cfg.sceneryAtlasScale > 1 && pDesc->Height == 4096 && pDesc->Format == DXGI_FORMAT_R16_TYPELESS &&
+                   (pDesc->Width == 4096 || pDesc->Width == 6144 || pDesc->Width == 8192)) {
+            scale = cfg.sceneryAtlasScale;
+            kind = kSceneryAtlas;
         }
 
         if (kind != 0) {
@@ -743,7 +749,7 @@ HRESULT STDMETHODCALLTYPE ProxyDevice::CreateTexture2D(
             }
 
             const bool wantUpgrade32 =
-                cfg.upgradeDepth32 &&
+                cfg.upgradeDepth32 && kind != kSceneryAtlas &&
                 (pDesc->Format == DXGI_FORMAT_R16_TYPELESS || pDesc->Format == DXGI_FORMAT_D16_UNORM);
 
             if (scale > 1 || wantUpgrade32) {
@@ -1539,8 +1545,10 @@ bool ProxyContext::UpdateShadowPassState(ID3D11DepthStencilView* pDepthStencilVi
     m_lastDsvValid = true;
 
     ShadowAtlasTag tag = {};
-    bool newInShadow = QueryShadowTag(pDepthStencilView, &tag);
-    uint32_t newScale = newInShadow ? tag.scale : 1u;
+    const bool tagged = QueryShadowTag(pDepthStencilView, &tag);
+    // The scenery atlas only gets more pixels. Its casters keep the game's bias, culling and constants.
+    bool newInShadow = tagged && tag.kind != kSceneryAtlas;
+    uint32_t newScale = tagged ? tag.scale : 1u;
     bool newUpgraded32 = newInShadow ? (tag.upgradedFormat != 0) : false;
     bool changed = (newInShadow != m_inShadowPass) ||
                    (newScale != m_activeShadowScale) ||
@@ -1671,7 +1679,7 @@ void STDMETHODCALLTYPE ProxyContext::RSSetViewports(UINT NumViewports, const D3D
     m_numViewports = count;
     memcpy(m_rawViewports, pViewports, count * sizeof(D3D11_VIEWPORT));
 
-    if (m_inShadowPass) {
+    if (m_inShadowPass || m_activeShadowScale > 1) {
         ApplyScaledViewports();
     } else {
         m_real->RSSetViewports(NumViewports, pViewports);

@@ -73,7 +73,8 @@ class TestUnifiedCore(unittest.TestCase):
                 self.assertIn("res/streaming_config.xml", names)
                 self.assertIn("res/scripts/item_defs/vehicles/common/trackSlip_effects.xml", names)
                 self.assertTrue(any(n.startswith("res/shaders/") for n in names))
-                self.assertIn("res/shaders/std_effects/ss_shadows.11.dx11.fxo", names)
+                self.assertIn("res/shaders/shadow/dynamic_shadows.11.dx11.fxo", names)
+                self.assertFalse(any("ss_shadows" in n for n in names))
 
                 # Verify unified texture_detail_levels.xml has map lodMode=0
                 tdl = wot_common.decode_packed_xml(zf.read("res/system/data/texture_detail_levels.xml"))
@@ -1058,6 +1059,7 @@ class TestUnifiedWebGUI(unittest.TestCase):
                 "include_camos": False,
                 "shadows": {
                     "dynamic_shadows": False,
+                    "soft_scenery_shadows": False,
                     "water_effects": False,
                     "terrain_visuals": False,
                 },
@@ -1182,6 +1184,7 @@ class TestUnifiedWebGUI(unittest.TestCase):
                 "include_camos": False,
                 "shadows": {
                     "dynamic_shadows": False,
+                    "soft_scenery_shadows": False,
                     "water_effects": False,
                     "terrain_visuals": False,
                     "exe_shadow_patch": False,
@@ -1262,7 +1265,12 @@ class TestUnifiedWebGUI(unittest.TestCase):
             wot_common.write_wotmod_stored(str(predecessor), {"res/shadow": b"working"})
             expected = predecessor.read_bytes()
             config_path = root / "config.json"
-            config_path.write_text(json.dumps({"game_dir": str(game_dir), "tanks": [], "include_camos": False}), encoding="utf-8")
+            config_path.write_text(json.dumps({
+                "game_dir": str(game_dir),
+                "tanks": [],
+                "include_camos": False,
+                "replay_cam_enabled": False,
+            }), encoding="utf-8")
             manager = unified_web_gui.JobManager(max_parallel=2)
             with (
                 mock.patch.object(unified_web_gui, "DEFAULT_OUT_DIR", str(out_dir)),
@@ -1557,6 +1565,7 @@ class TestUnifiedWebGUI(unittest.TestCase):
                 "tanks": [],
                 "shadows": {
                     "dynamic_shadows": False,
+                    "soft_scenery_shadows": False,
                     "water_effects": False,
                     "terrain_visuals": False,
                 },

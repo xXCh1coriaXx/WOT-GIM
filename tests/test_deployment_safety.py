@@ -222,7 +222,7 @@ class DeploymentSafetyTests(unittest.TestCase):
         from test_unified import TestUnifiedWebGUI
         game, _ = TestUnifiedWebGUI()._make_synthetic_client(Path(self.temp.name) / 'synthetic')
         cfg = {'game_dir': str(game), 'profile': 'stock', 'tanks': [],
-               'shadows': {'dynamic_shadows': False, 'water_effects': False, 'terrain_visuals': False}}
+               'shadows': {'dynamic_shadows': False, 'soft_scenery_shadows': False, 'water_effects': False, 'terrain_visuals': False}}
         previous = self.out / core.CORE_WOTMOD
         previous.write_bytes(b'previous')
         cancel = threading.Event()

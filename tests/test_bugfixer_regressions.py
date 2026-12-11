@@ -22,23 +22,6 @@ from shadows.profile_transaction import ProfileTransaction
 
 
 class TestReplayLabStore(unittest.TestCase):
-    def test_resolve_capture_path_rejects_traversal_and_non_png(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            old = os.environ.get("WOT_GIM_REPLAY_LAB_DIR")
-            os.environ["WOT_GIM_REPLAY_LAB_DIR"] = tmp
-            try:
-                with self.assertRaises(ValueError):
-                    replay_store.resolve_capture_path("../evil", "shot.png")
-                with self.assertRaises(ValueError):
-                    replay_store.resolve_capture_path("scene_1", "shot.jpg")
-                ok = replay_store.resolve_capture_path("scene_1", "shot_01.png")
-                self.assertEqual(ok.name, "shot_01.png")
-            finally:
-                if old is None:
-                    os.environ.pop("WOT_GIM_REPLAY_LAB_DIR", None)
-                else:
-                    os.environ["WOT_GIM_REPLAY_LAB_DIR"] = old
-
     def test_parse_wotreplay_metadata_valid_and_invalid(self):
         with tempfile.TemporaryDirectory() as tmp:
             bad = Path(tmp) / "bad.wotreplay"
@@ -53,42 +36,6 @@ class TestReplayLabStore(unittest.TestCase):
             self.assertEqual(parsed["map_name"], "01_karelia")
             self.assertEqual(parsed["vehicle"], "germany:E50_Ausf_M")
 
-    def test_upsert_and_delete_scene_roundtrip(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            old = os.environ.get("WOT_GIM_REPLAY_LAB_DIR")
-            os.environ["WOT_GIM_REPLAY_LAB_DIR"] = tmp
-            try:
-                saved = replay_store.upsert_scene({
-                    "id": "scene_test_1",
-                    "time_sec": 12.5,
-                    "camera": {"pos": [1.0, 2.0, 3.0], "ypr": [0.1, 0.2, 0.0], "fov": 1.0},
-                })
-                self.assertEqual(saved["id"], "scene_test_1")
-                self.assertEqual(len(replay_store.load_scenes()), 1)
-                self.assertTrue(replay_store.delete_scene("scene_test_1"))
-                self.assertEqual(replay_store.load_scenes(), [])
-            finally:
-                if old is None:
-                    os.environ.pop("WOT_GIM_REPLAY_LAB_DIR", None)
-                else:
-                    os.environ["WOT_GIM_REPLAY_LAB_DIR"] = old
-
-    def test_delete_missing_scene_preserves_captures(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            old = os.environ.get("WOT_GIM_REPLAY_LAB_DIR")
-            os.environ["WOT_GIM_REPLAY_LAB_DIR"] = tmp
-            try:
-                cap = replay_store.resolve_capture_path("manual", "shot.png")
-                cap.parent.mkdir(parents=True, exist_ok=True)
-                cap.write_bytes(b"PNG")
-                self.assertFalse(replay_store.delete_scene("manual", delete_captures=True))
-                self.assertTrue(cap.is_file())
-            finally:
-                if old is None:
-                    os.environ.pop("WOT_GIM_REPLAY_LAB_DIR", None)
-                else:
-                    os.environ["WOT_GIM_REPLAY_LAB_DIR"] = old
-
     def test_launch_replay_rejects_non_wotreplay(self):
         with tempfile.TemporaryDirectory() as tmp:
             client = Path(tmp)
@@ -96,7 +43,7 @@ class TestReplayLabStore(unittest.TestCase):
             bad_replay = client / "not_a_replay.txt"
             bad_replay.write_text("hi", encoding="utf-8")
             with self.assertRaises(ValueError):
-                replay_store.launch_replay(str(client), str(bad_replay), {})
+                replay_store.launch_replay(str(client), str(bad_replay))
 
 
 class TestGarageSync(unittest.TestCase):

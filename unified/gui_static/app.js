@@ -1,9 +1,9 @@
-import { openTextureComparison, openImagePairComparison, bindComparisonDialog } from "/static/comparison.js";
+import { openTextureComparison, bindComparisonDialog } from "/static/comparison.js";
 
 (() => {
   "use strict";
 
-  Object.assign(window, { openTextureComparison, openImagePairComparison, bindComparisonDialog });
+  Object.assign(window, { openTextureComparison, bindComparisonDialog });
 
   function applyStartupTab() {
     if (state.userSwitchedTab) return false;

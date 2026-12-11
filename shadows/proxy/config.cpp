@@ -68,6 +68,7 @@ ProxyConfig g_config = {
     true,     // binaryPatch
     3,        // atlasScale
     2,        // treeAtlasScale
+    1,        // sceneryAtlasScale
     true,     // upgradeDepth32
     -1.0f,    // depthBiasScale
     0.20f,    // slopeBiasScale
@@ -209,6 +210,7 @@ BOOL CALLBACK InitOnceCallback(PINIT_ONCE /*initOnce*/, PVOID param, PVOID* /*co
         g_config.binaryPatch = GetPrivateProfileIntW(L"ShadowProxy", L"BinaryPatch", 1, iniPath) != 0;
         g_config.atlasScale = ClampScale(GetPrivateProfileIntW(L"ShadowProxy", L"AtlasScale", 3, iniPath));
         g_config.treeAtlasScale = ClampScale(GetPrivateProfileIntW(L"ShadowProxy", L"TreeAtlasScale", 2, iniPath));
+        g_config.sceneryAtlasScale = GetPrivateProfileIntW(L"ShadowProxy", L"SceneryAtlasScale", 1, iniPath) == 2 ? 2 : 1;
         g_config.upgradeDepth32 = GetPrivateProfileIntW(L"ShadowProxy", L"UpgradeDepth32", 1, iniPath) != 0;
         g_config.depthBiasScale = ClampFloat(
             ReadIniFloat(iniPath, L"DepthBiasScale", -1.0f), -1.0f, 10.0f, -1.0f);
@@ -273,11 +275,12 @@ BOOL CALLBACK InitOnceCallback(PINIT_ONCE /*initOnce*/, PVOID param, PVOID* /*co
 
     ProxyLog(
         1,
-        "Config: Enabled=%d, BinaryPatch=%d, AtlasScale=%u, TreeAtlasScale=%u, UpgradeDepth32=%d, DepthBiasScale=%.2f, SlopeBiasScale=%.2f, CasterBiasScale=%.2f, CasterFixedBiasCancel=%.6f, DynamicShadowDistance=%.1f, TreeShadowDistance=%.1f, WrapAllCallers=%d, LogLevel=%d",
+        "Config: Enabled=%d, BinaryPatch=%d, AtlasScale=%u, TreeAtlasScale=%u, SceneryAtlasScale=%u, UpgradeDepth32=%d, DepthBiasScale=%.2f, SlopeBiasScale=%.2f, CasterBiasScale=%.2f, CasterFixedBiasCancel=%.6f, DynamicShadowDistance=%.1f, TreeShadowDistance=%.1f, WrapAllCallers=%d, LogLevel=%d",
         g_config.enabled ? 1 : 0,
         g_config.binaryPatch ? 1 : 0,
         g_config.atlasScale,
         g_config.treeAtlasScale,
+        g_config.sceneryAtlasScale,
         g_config.upgradeDepth32 ? 1 : 0,
         static_cast<double>(g_config.depthBiasScale),
         static_cast<double>(g_config.slopeBiasScale),

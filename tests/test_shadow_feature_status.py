@@ -85,7 +85,7 @@ class VfsFeatureTests(NativeFixture):
     def test_key_set_and_order(self):
         feats, _ = self.features(cfg())
         self.assertEqual(list(feats), [
-            "dynamic_shadows", "water_effects", "terrain_visuals", "ground_relief",
+            "dynamic_shadows", "soft_scenery_shadows", "water_effects", "terrain_visuals", "ground_relief",
             "exe_shadow_patch", "extend_shadow_detail", "universal_atlas"])
 
 
@@ -130,6 +130,17 @@ class NativeFeatureTests(NativeFixture):
         self.assertEqual(legacy["universal_atlas"]["state"], "pending")
         removal, _ = self.features(cfg(), exe_info=caster, ini_cfg=ini(enabled=True), proxy=(True, True))
         self.assertEqual(removal["universal_atlas"]["state"], "pending")
+
+    def test_sharper_scenery_shadows_need_the_matching_proxy_setting(self):
+        caster = exe(state="CASTER_ONLY", caster_bias_scale=0.2, caster_fixed_cancel=0.0001)
+        for wanted in (False, True):
+            for installed in (1, 2):
+                shadows = cfg(universal_atlas=True, sharp_scenery_shadows=wanted)
+                feats, native = self.features(shadows, exe_info=caster, proxy=(True, True),
+                                              ini_cfg=ini(enabled=True, scenery_atlas_scale=installed))
+                matches = (installed == 2) == wanted
+                self.assertEqual(feats["universal_atlas"]["state"], "applied" if matches else "pending")
+                self.assertEqual(native["needs_apply"], not matches)
 
     def test_shadow_profile_stock_is_off_unless_effect_remains(self):
         clean, native = self.features(cfg(profile="stock", exe_shadow_patch=True, universal_atlas=True))
@@ -213,7 +224,7 @@ class CoreStreamingVerificationTests(unittest.TestCase):
 
     def base(self, **shadows):
         return {"profile": "enthusiast", "shadows": {
-            "dynamic_shadows": False, "water_effects": False, "terrain_visuals": False, **shadows}}
+            "dynamic_shadows": False, "soft_scenery_shadows": False, "water_effects": False, "terrain_visuals": False, **shadows}}
 
     PAST = "Missing content or vehicles directory"  # first failure after the streaming checks
 

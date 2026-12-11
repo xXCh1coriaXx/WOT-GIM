@@ -54,14 +54,19 @@ from unified_core import (  # noqa: E402
     ATTACHMENT_WOTMOD,
     CORE_WOTMOD,
     GROUND_RELIEF_MEMBER,
+    SCENERY_SHADOW_MEMBERS,
     NATIVE_FEATURE_KEYS,
     REPLAY_CAM_MOD_ENTRY,
+    REPLAY_STUDIO_WOTMOD,
+    STUDIO_PACKAGE,
+    STUDIO_SCRIPTS,
     SUPERSEDED_WOTMODS,
     SyncArchiveFacts,
     _any_native_enabled,
     archive_badges_current,
     archive_has_mip_badges,
     attachment_package_status,
+    camera_studio_package_status,
     core_archive_matches,
     ensure_unified_config,
     normalize_shadows,
@@ -287,6 +292,7 @@ def _native_shadow_facts(
                         and ini_cfg is not None
                         and bool(ini_cfg.enabled)
                         and int(ini_cfg.atlas_scale) == int(shadows_cfg.get("atlas_scale", 3))
+                        and _scenery_scale_matches(ini_cfg, shadows_cfg)
                     )
                 else:
                     proxy_matches = not dll_path.is_file()
@@ -338,9 +344,13 @@ def _native_shadow_facts(
     }
 
 
-_VFS_FEATURE_KEYS = ("dynamic_shadows", "water_effects", "terrain_visuals", "ground_relief")
+_VFS_FEATURE_KEYS = ("dynamic_shadows", "soft_scenery_shadows", "water_effects", "terrain_visuals", "ground_relief")
 _CASTER_ATLAS_VALUES = (0.2, 0.0001)
 _REMOVAL_PENDING = "Removal pending until the next apply"
+
+
+def _scenery_scale_matches(ini: Any, shadows_cfg: Dict[str, Any]) -> bool:
+    return int(getattr(ini, "scenery_atlas_scale", 1)) == (2 if shadows_cfg.get("sharp_scenery_shadows") else 1)
 
 
 def _native_feature_presence(
@@ -364,7 +374,8 @@ def _native_feature_presence(
         return present, present
     if key == "universal_atlas":
         try:
-            scale_ok = ini is not None and int(ini.atlas_scale) == int(shadows_cfg.get("atlas_scale", 3))
+            scale_ok = (ini is not None and int(ini.atlas_scale) == int(shadows_cfg.get("atlas_scale", 3))
+                        and _scenery_scale_matches(ini, shadows_cfg))
         except (ValueError, TypeError, OverflowError):
             scale_ok = False
         full = bool(ini_usable and ini.enabled and scale_ok and caster == _CASTER_ATLAS_VALUES)
@@ -461,20 +472,15 @@ def get_unified_status(
     core_sig_ok = core_archive_matches(os.path.join(out_dir, CORE_WOTMOD), game_dir, config) if core_insp["built"] else False
     core_rebuild = bool(core_insp["built"] and not core_sig_ok)
     core_insp["synced"] = bool(core_insp["synced"] and core_sig_ok)
-    client_core_path = os.path.join(mods_dir, CORE_WOTMOD) if mods_dir else ""
-    replay_cam_installed = bool(
-        core_insp["client_exists"] and wotmod_has_entry(client_core_path, REPLAY_CAM_MOD_ENTRY)
-    )
     core_status = {
         "wotmod": CORE_WOTMOD,
         "built": core_insp["built"],
         "synced": core_insp["synced"],
         "rebuild": core_rebuild,
         "size": core_insp["size"],
-        "replay_cam_installed": replay_cam_installed,
         "features": {
             "dynamic_shadows": bool(shadows_cfg.get("dynamic_shadows", True)),
-            "contact_shadows": bool(shadows_cfg.get("contact_shadows", True)),
+            "soft_scenery_shadows": bool(shadows_cfg.get("soft_scenery_shadows", True)),
             "water_effects": bool(shadows_cfg.get("water_effects", True)),
             "terrain_visuals": bool(shadows_cfg.get("terrain_visuals", True)),
             "ground_relief": bool(shadows_cfg.get("ground_relief", False)),
@@ -570,14 +576,16 @@ def get_unified_status(
         camos_match=selection_matches and camos_badges_ok,
     )
     attachments = attachment_package_status(game_dir, out_dir, mods_dir, config)
+    replay_studio = camera_studio_package_status(out_dir, mods_dir, config, game_dir=game_dir)
     sync_plan = plan_sync(game_dir, out_dir, config, native_status=native_shadow,
-                          attachments_status=attachments, archive_facts=archive_facts)
+                          attachments_status=attachments, replay_studio_status=replay_studio,
+                          archive_facts=archive_facts)
 
-    if camos_error or attachments["error"]:
+    if camos_error or attachments["error"] or replay_studio["error"]:
         sync_state = "outdated"
     elif sync_plan["total_actions"] == 0:
         sync_state = "synced"
-    elif any(not w["built"] for w in enabled_checks):
+    elif any(not w["built"] for w in enabled_checks) or (replay_studio["enabled"] and not replay_studio["built"]):
         sync_state = "missing"
     else:
         sync_state = "outdated"
@@ -603,6 +611,7 @@ def get_unified_status(
         "tanks": tanks_list,
         "camos": camos_status,
         "attachments": attachments,
+        "replay_studio": replay_studio,
         "preferences": {"ok": prefs_ok, "texture_quality": tq_val},
         "game_log_precache": game_log_precache,
         "native_shadow": native_shadow,
@@ -639,6 +648,8 @@ def _check_unified_core(
                 required.add("res/system/data/terrain2.xml")
             if shadows.get("water_effects", True):
                 required.add("res/scripts/item_defs/vehicles/common/trackSlip_effects.xml")
+            if shadows.get("soft_scenery_shadows", True):
+                required.update(f"res/{member}" for member in SCENERY_SHADOW_MEMBERS)
             if shadows.get("ground_relief", False):
                 required.add(f"res/{GROUND_RELIEF_MEMBER}")
 
@@ -701,6 +712,7 @@ def _check_sync_and_collisions(
     active_specs: Dict[str, Dict[str, Any]],
     include_camos: bool,
     include_attachments: bool = False,
+    include_replay_studio: bool = False,
 ) -> tuple[bool, str]:
     if not mods_dir or not os.path.isdir(mods_dir):
         return False, f"Client mods dir not found: {mods_dir}"
@@ -710,6 +722,8 @@ def _check_sync_and_collisions(
         expected_mods.append(CAMOS_WOTMOD)
     if include_attachments:
         expected_mods.append(ATTACHMENT_WOTMOD)
+    if include_replay_studio:
+        expected_mods.append(REPLAY_STUDIO_WOTMOD)
 
     for w_name in expected_mods:
         src = os.path.join(out_dir, w_name)
@@ -815,9 +829,39 @@ def run_unified_verification(
             ),
         })
 
+    replay_studio = camera_studio_package_status(out_dir, mods_dir, cfg, game_dir=gdir)
+    if replay_studio["enabled"] or replay_studio["installed"]:
+        studio_ok = not replay_studio["error"] and not replay_studio["action"]
+        studio_detail = replay_studio["error"] or (
+            f"Pending {replay_studio['action']}" if replay_studio["action"] else "Standalone Camera Studio package verified"
+        )
+        if studio_ok:
+            studio_path = os.path.join(out_dir, REPLAY_STUDIO_WOTMOD)
+            try:
+                with zipfile.ZipFile(studio_path, "r") as zf:
+                    if any(info.compress_type != zipfile.ZIP_STORED for info in zf.infolist()):
+                        studio_ok = False
+                        studio_detail = f"{REPLAY_STUDIO_WOTMOD} has compressed entries, must be ZIP_STORED"
+                    else:
+                        names = set(zf.namelist())
+                        needed = {REPLAY_CAM_MOD_ENTRY, *(f"{STUDIO_PACKAGE}/{s}c" for s in STUDIO_SCRIPTS)}
+                        missing = sorted(needed - names)
+                        if missing:
+                            studio_ok = False
+                            studio_detail = f"Missing entries in {REPLAY_STUDIO_WOTMOD}: {missing}"
+            except (OSError, zipfile.BadZipFile) as err:
+                studio_ok = False
+                studio_detail = f"Could not inspect {REPLAY_STUDIO_WOTMOD}: {err}"
+        checks.append({
+            "name": "Camera Studio WOTMOD",
+            "ok": studio_ok,
+            "detail": studio_detail,
+        })
+
     _step(4, "Checking client sync & VFS collisions")
     ok_sync, sync_detail = _check_sync_and_collisions(
         out_dir, mods_dir, active_specs, include_camos, bool(attachments["selected_count"]),
+        bool(replay_studio["enabled"]),
     )
     checks.append({"name": "Client Sync & Zero VFS Collisions", "ok": ok_sync, "detail": sync_detail})
 

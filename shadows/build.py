@@ -13,10 +13,10 @@ from zipfile import BadZipFile, ZIP_STORED, ZipFile, ZipInfo
 from zlib import crc32
 
 from ao_kernel import AO_PATCHED_STAGE_INDICES, patch_ao_dxbc
+from asm_kernel import ASM_STAGES, patch_asm_dxbc
 from effect import extract_stages, replace_stages
 from resource_probe import MOD_RESOURCE, compile_resource_probe
 from shadow_kernel import COVERAGE_STAGE_INDICES, PATCHED_STAGE_INDICES, patch_dxbc, probe_stage
-from ss_shadows_kernel import SS_PATCHED_STAGE_INDICES, patch_ss_dxbc, probe_ss_stage
 from terrain_kernel import TERRAIN_LITERALS, patch_terrain_dxbc
 from validate_shader import (
     CREATE_HULL_SHADER_SLOT,
@@ -58,7 +58,7 @@ def package_recipe(*source_files: str) -> bytes:
 
 
 SHADOW_RECIPE_SOURCES = (
-    "ao_kernel.py", "build.py", "effect.py", "shadow_kernel.py", "ss_shadows_kernel.py", "terrain_kernel.py",
+    "ao_kernel.py", "asm_kernel.py", "asm_soft.hlsl", "build.py", "effect.py", "shadow_kernel.py", "terrain_kernel.py",
     "validate_shader.py",
 )
 SHADOW_PACKAGE_RECIPE = package_recipe(*SHADOW_RECIPE_SOURCES)
@@ -73,8 +73,8 @@ class EffectSpec:
     probe_indices: Collection[int]
     patch_fn: Callable[[bytes, int], bytes]
     probe_fn: Callable[[bytes, int], bytes]
-    is_ss_shadow: bool = False
     stage_slots: Mapping[int, int] = field(default_factory=dict)  # stages that are not pixel shaders
+    shader_model_5: bool = False  # patched stages need Direct3D 11 hardware, also in the .10 effect
 
 
 EFFECT_SPECS: tuple[EffectSpec, ...] = (
@@ -114,26 +114,6 @@ EFFECT_SPECS: tuple[EffectSpec, ...] = (
         patch_fn=patch_ao_dxbc,
         probe_fn=patch_ao_dxbc,
     ),
-    EffectSpec(
-        path="shaders/std_effects/ss_shadows.10.dx11.fxo",
-        sha256="2f59fb55ac84ef1a652e43a5a4bddd6b821540845e39f939298d6f0779cbd28b",
-        stage_count=5,
-        patched_indices=SS_PATCHED_STAGE_INDICES,
-        probe_indices=SS_PATCHED_STAGE_INDICES,
-        patch_fn=patch_ss_dxbc,
-        probe_fn=probe_ss_stage,
-        is_ss_shadow=True,
-    ),
-    EffectSpec(
-        path="shaders/std_effects/ss_shadows.11.dx11.fxo",
-        sha256="c36070b6f04732a5f030a0f5cc05a3ef250ac72b8901031d13450cdb4bba2013",
-        stage_count=5,
-        patched_indices=SS_PATCHED_STAGE_INDICES,
-        probe_indices=SS_PATCHED_STAGE_INDICES,
-        patch_fn=patch_ss_dxbc,
-        probe_fn=probe_ss_stage,
-        is_ss_shadow=True,
-    ),
 )
 
 
@@ -149,8 +129,22 @@ GROUND_RELIEF_SPEC = EffectSpec(
 )
 
 
-def active_effects(include_ss_shadows: bool = False) -> tuple[EffectSpec, ...]:
-    return tuple(spec for spec in EFFECT_SPECS if include_ss_shadows or not spec.is_ss_shadow)
+SCENERY_SHADOW_SPECS = tuple(
+    EffectSpec(
+        path=f"shaders/shadow/asm.{level}.dx11.fxo",
+        sha256=digest,
+        stage_count=65,
+        patched_indices=frozenset(ASM_STAGES),
+        probe_indices=frozenset(ASM_STAGES),
+        patch_fn=patch_asm_dxbc,
+        probe_fn=patch_asm_dxbc,
+        shader_model_5=True,
+    )
+    for level, digest in (
+        ("10", "44a407dc1173859affae5324514953ee2e52cb07b8bbb8ac370906549cb534ed"),
+        ("11", "ca45e13d45a241d3d1e64fc190830cdea1fde8954f0d0349e0c89127760d9caa"),
+    )
+)
 
 
 def check_client(client: Path) -> None:
@@ -184,7 +178,7 @@ def build_effect(spec: EffectSpec, stock_fxo: bytes, *, probe: bool = False) -> 
             raise ValueError(f"Replacing the stock stages did not restore {path} byte for byte")
 
         # Hull shaders need level 11 even in the .10 effects.
-        level_10 = path.endswith(".10.dx11.fxo") and not spec.stage_slots
+        level_10 = path.endswith(".10.dx11.fxo") and not spec.stage_slots and not spec.shader_model_5
         feature_level = D3D_FEATURE_LEVEL_10_0 if level_10 else D3D_FEATURE_LEVEL_11_0
         with shader_validator(feature_level) as validate:
             for index, replacement in replacements.items():
@@ -230,19 +224,30 @@ def make_ground_relief(client: Path) -> dict[str, bytes]:
     """Build the optional ground relief shader as {member: contents}."""
     check_client(client)
     _check_recipe()
-    spec = GROUND_RELIEF_SPEC
-    with ZipFile(client / "res/packages/shaders.pkg") as stock:
-        stock_fxo = stock.read(spec.path)
-    if sha256(stock_fxo).hexdigest() != spec.sha256:
-        raise ValueError(f"Stock shader has an unexpected SHA-256 in {spec.path}")
-    return {f"res/{spec.path}": build_effect(spec, stock_fxo)}
+    return _build_members(client, (GROUND_RELIEF_SPEC,))
 
 
-def make_mod(
-    client: Path, *, probe: bool = False, include_ss_shadows: bool = False, reuse_verified: bool = False,
-) -> bytes:
+def make_soft_scenery_shadows(client: Path) -> dict[str, bytes]:
+    """Build the scenery shadow shaders that soften with distance as {member: contents}."""
     check_client(client)
-    specs = active_effects(include_ss_shadows)
+    _check_recipe()
+    return _build_members(client, SCENERY_SHADOW_SPECS)
+
+
+def _build_members(client: Path, specs: Collection[EffectSpec]) -> dict[str, bytes]:
+    members = {}
+    with ZipFile(client / "res/packages/shaders.pkg") as stock:
+        for spec in specs:
+            stock_fxo = stock.read(spec.path)
+            if sha256(stock_fxo).hexdigest() != spec.sha256:
+                raise ValueError(f"Stock shader has an unexpected SHA-256 in {spec.path}")
+            members[f"res/{spec.path}"] = build_effect(spec, stock_fxo)
+    return members
+
+
+def make_mod(client: Path, *, probe: bool = False, reuse_verified: bool = False) -> bytes:
+    check_client(client)
+    specs = EFFECT_SPECS
     expected_members = [f"res/{spec.path}" for spec in specs]
     if probe:
         expected_members.append(MOD_RESOURCE)
@@ -269,9 +274,8 @@ def make_mod(
 
     if reuse_verified and not probe:
         _check_recipe()
-        variant = "contact" if include_ss_shadows else "dynamic"
         return reuse_mod_package(
-            f"shadows-{variant}", inputs, expected_members, SHADOW_PACKAGE_RECIPE, build_package,
+            "shadows-dynamic", inputs, expected_members, SHADOW_PACKAGE_RECIPE, build_package,
         )
     result = build_package()
     validate_mod_package(result, expected_members)
@@ -426,30 +430,14 @@ def main() -> None:
     parser.add_argument("--with-universal-atlas", action="store_true",
                         help="Enable the D32 Direct3D atlas proxy when applying Universal with --install")
     parser.add_argument("--probe", action="store_true", help="build with a visible shadow-pass marker")
-    parser.add_argument(
-        "--with-ss-shadows",
-        action="store_true",
-        default=False,
-        dest="with_ss_shadows",
-        help="include tank-only ss_shadows.{10,11}.dx11.fxo overrides",
-    )
-    parser.add_argument(
-        "--no-ss-shadows",
-        action="store_false",
-        dest="with_ss_shadows",
-        help="omit ss_shadows.{10,11}.dx11.fxo (default)",
-    )
     args = parser.parse_args()
 
     try:
         client = args.client.resolve()
-        include_ss_shadows = args.with_ss_shadows
-        result = make_mod(client, probe=args.probe, include_ss_shadows=include_ss_shadows)
+        result = make_mod(client, probe=args.probe)
         output_folder = PROJECT_DIR / "dist"
         if args.probe:
             output_folder /= "probe"
-        if include_ss_shadows:
-            output_folder /= "contact"
         output = output_folder / MOD_NAME
         write_atomic(output, result)
         print(f"Wrote {output} ({len(result)} bytes, SHA-256 {sha256(result).hexdigest()})")
@@ -484,7 +472,6 @@ def main() -> None:
             streaming_mode = strm_mode if (has_existing_install and strm_mode in STREAMING_MODES) else None
 
             settings = ProxySettings(
-                use_ss_shadows=include_ss_shadows,
                 universal_shadow_patch=not args.no_universal_shadow_patch,
                 extend_shadow_detail=exe_info.extended_shadow_detail and not args.no_universal_shadow_patch,
                 universal_atlas=args.with_universal_atlas or (ini_path.is_file() and installed_ini.universal_atlas),

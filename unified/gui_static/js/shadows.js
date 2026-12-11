@@ -1,7 +1,7 @@
   function renderShadows() {
     const sh = state.draft?.shadows || {};
     $("shDynamicShadows").checked = Boolean(sh.dynamic_shadows);
-    $("shContactShadows").checked = Boolean(sh.contact_shadows ?? true);
+    $("shSoftScenery").checked = Boolean(sh.soft_scenery_shadows);
     $("shWaterEffects").checked = Boolean(sh.water_effects);
     $("shTerrainVisuals").checked = Boolean(sh.terrain_visuals);
     $("shGroundRelief").checked = Boolean(sh.ground_relief);
@@ -10,6 +10,7 @@
     $("shExtendDetail").checked = Boolean(sh.extend_shadow_detail);
     $("shUniversalAtlas").checked = Boolean(sh.universal_atlas);
     $("shAtlasScale").value = String(sh.atlas_scale ?? 3);
+    $("shSharpScenery").checked = Boolean(sh.sharp_scenery_shadows);
 
     const ns = state.status?.native_shadow || {};
     const pills = [];
@@ -92,6 +93,7 @@
     };
     setOff(extend, !exe.checked, ".toggle-card");
     setOff($("shAtlasScale"), !atlas.checked, ".atlas-scale-wrap");
+    setOff($("shSharpScenery"), !atlas.checked, ".toggle-row");
 
     const showHint = (id, text) => {
       const el = $(id);
@@ -105,7 +107,7 @@
     return {
       ...(state.config?.shadows || {}),
       dynamic_shadows: $("shDynamicShadows").checked,
-      contact_shadows: $("shContactShadows").checked,
+      soft_scenery_shadows: $("shSoftScenery").checked,
       water_effects: $("shWaterEffects").checked,
       terrain_visuals: $("shTerrainVisuals").checked,
       ground_relief: $("shGroundRelief").checked,
@@ -113,5 +115,6 @@
       extend_shadow_detail: $("shExtendDetail").checked,
       universal_atlas: $("shUniversalAtlas").checked,
       atlas_scale: Number($("shAtlasScale").value) || 3,
+      sharp_scenery_shadows: $("shSharpScenery").checked,
     };
   }

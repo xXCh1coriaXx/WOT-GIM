@@ -53,10 +53,6 @@ export function openTextureComparison(textures, index) {
   openComparisonModal({ textures, index, pan: [0, 0] }, renderTextureComparison);
 }
 
-export function openImagePairComparison({ title, leftUrl, leftLabel, rightUrl, rightLabel }) {
-  openComparisonModal({ mode: "pair", pair: { title, leftUrl, leftLabel, rightUrl, rightLabel }, pan: [0, 0] }, renderImagePairComparison);
-}
-
 function navigateComparison(offset) {
   if (!comparison?.textures) return;
   const index = comparison.index + offset;
@@ -173,39 +169,6 @@ async function renderTextureComparison() {
   );
 }
 
-async function renderImagePairComparison() {
-  const { title, leftUrl, leftLabel, rightUrl, rightLabel } = comparison.pair;
-  const prevBtn = $("comparisonPrevious");
-  const nextBtn = $("comparisonNext");
-  prevBtn.hidden = true;
-  prevBtn.disabled = true;
-  nextBtn.hidden = true;
-  nextBtn.disabled = true;
-  $("comparisonPosition").textContent = "A vs B";
-  const ui = prepareComparisonRender(title || "A vs B Comparison", "Loading capture images…");
-  const { signal } = ui;
-
-  const [leftRes, rightRes] = await Promise.allSettled([
-    loadTextureImage(leftUrl, leftLabel || "Capture A", signal),
-    loadTextureImage(rightUrl, rightLabel || "Capture B", signal),
-  ]);
-  if (signal.aborted || !$("textureComparison").open) return;
-  const leftImg = leftRes.status === "fulfilled" ? leftRes.value : null;
-  const rightImg = rightRes.status === "fulfilled" ? rightRes.value : null;
-  const dimensions = (image) => `${image.naturalWidth}×${image.naturalHeight}`;
-  const messages = [];
-  if (!leftImg) messages.push(`Could not load ${leftLabel || "left image"}.`);
-  if (!rightImg) messages.push(`Could not load ${rightLabel || "right image"}.`);
-  finalizeComparisonImages(
-    ui,
-    leftImg,
-    leftImg ? `${leftLabel || "A"} (${dimensions(leftImg)})` : "",
-    rightImg,
-    rightImg ? `${rightLabel || "B"} (${dimensions(rightImg)})` : "",
-    messages,
-  );
-}
-
 export function bindComparisonDialog() {
   $("comparisonSplit").addEventListener("input", (e) => {
     $("comparisonStage").style.setProperty("--split", `${e.target.value}%`);
@@ -238,5 +201,5 @@ export function bindComparisonDialog() {
 }
 
 if (typeof window !== "undefined") {
-  Object.assign(window, { openTextureComparison, openImagePairComparison, bindComparisonDialog });
+  Object.assign(window, { openTextureComparison, bindComparisonDialog });
 }

@@ -119,17 +119,12 @@ _desktop_shell_mod._FACADE_ENTRIES.append((globals(), dict(globals())))
 def __getattr__(name: str):
     """Lazily resolve heavy optional symbols (replay_lab, garage_sync) on first attribute access."""
     if name in (
-        "delete_capture",
-        "delete_scene",
+        "camera_studio_package_status",
         "is_wot_running",
         "launch_replay",
-        "list_captures",
         "list_client_replays",
-        "load_scenes",
         "parse_wotreplay_metadata",
         "replay_lab_dir",
-        "resolve_capture_path",
-        "upsert_scene",
     ):
         import replay_lab
         val = getattr(replay_lab, name)

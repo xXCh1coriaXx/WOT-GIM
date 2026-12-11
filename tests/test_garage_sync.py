@@ -225,7 +225,7 @@ class TestGarageSync(unittest.TestCase):
                 "shadows": {
                     "profile": "stock",
                     "dynamic_shadows": False,
-                    "contact_shadows": False,
+                    "soft_scenery_shadows": False,
                     "water_effects": False,
                     "terrain_visuals": False,
                 },

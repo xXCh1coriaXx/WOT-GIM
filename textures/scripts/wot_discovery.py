@@ -677,6 +677,41 @@ def vehicle_icon(game_dir: str, vehicle: str) -> Optional[tuple[str, str]]:
     return _vehicle_icon_index(_package_stamps(gui_packages)).get(vehicle.casefold())
 
 
+@lru_cache(maxsize=8)
+def _map_icon_index(packages: tuple[tuple[str, int, int], ...]) -> dict[str, tuple[str, str]]:
+    prefix = "gui/maps/icons/map/"
+    base = {}
+    small = {}
+    stats = {}
+    for pkg, _, _ in packages:
+        try:
+            for entry in wot_common.get_zip_toc(pkg).namelist:
+                if not entry.startswith(prefix) or not entry.endswith(".png"):
+                    continue
+                name = entry[len(prefix):]
+                key = Path(name).stem.casefold()
+                if not key:
+                    continue
+                if "/" not in name:
+                    base.setdefault(key, (pkg, entry))
+                elif name.startswith("small/") and name.count("/") == 1:
+                    small.setdefault(key, (pkg, entry))
+                elif name.startswith("stats/") and name.count("/") == 1:
+                    stats.setdefault(key, (pkg, entry))
+        except (OSError, zipfile.BadZipFile):
+            continue
+    return {**stats, **base, **small}
+
+
+def map_icon(game_dir: str, map_name: str) -> Optional[tuple[str, str]]:
+    name = str(map_name or "").strip()
+    if not name or not re.fullmatch(r"[A-Za-z0-9_.\-]+", name):
+        return None
+    paths = detect_client_paths(game_dir)["packages"]
+    gui_packages = [p for p in paths if os.path.basename(p).lower().startswith("gui")]
+    return _map_icon_index(_package_stamps(gui_packages)).get(name.casefold())
+
+
 CAMO_ENCODINGS = {"DXT1", "DXT3", "DXT5", "BC7_UNORM", "BC7_UNORM_SRGB"}
 
 

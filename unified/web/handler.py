@@ -35,6 +35,7 @@ from wot_discovery import (
     effective_tank_anm_scale,
     is_camo_entry,
     list_installed_models,
+    map_icon,
     normalize_paths,
     rescan_client_catalogs,
     resolve_camo_specs,
@@ -57,7 +58,6 @@ from build_mod import (
 from unified_core import (
     CORE_WOTMOD,
     ClientDeploymentTarget,
-    REPLAY_CAM_MOD_ENTRY,
     clean_stale_version_packages,
     cleanup_sync_packages,
     effective_compute_mode,
@@ -70,20 +70,14 @@ from unified_core import (
     restore_stock,
     selected_attachment_ids,
     stale_version_packages,
-    wotmod_has_entry,
 )
 from replay_lab import (
-    delete_capture,
-    delete_scene,
+    camera_studio_package_status,
+    enrich_client_replays,
     is_wot_running,
     launch_replay,
-    list_captures,
     list_client_replays,
-    load_scenes,
     parse_wotreplay_metadata,
-    replay_lab_dir,
-    resolve_capture_path,
-    upsert_scene,
 )
 from garage_sync.attachments import clear_attachment_discovery_cache, resolve_attachment_assets
 from garage_sync.reader import match_garage_snapshot
@@ -669,6 +663,22 @@ def make_handler(config_path: str, job_mgr: JobManager):
                 self._send_json(404, {"error": "Vehicle preview unavailable"})
                 return
 
+            if path == "/api/map-icon":
+                map_name = qs.get("map", [""])[0]
+                cfg = ensure_unified_config(config_path)
+                icon = map_icon(cfg["game_dir"], map_name)
+                if icon is not None:
+                    archive, entry = icon
+                    try:
+                        mtime_ns = os.stat(archive).st_mtime_ns
+                        data = _cached_vehicle_icon_png(str(archive), entry, mtime_ns)
+                        self._send_bytes(200, "image/png", data, cache_control="private, max-age=3600")
+                        return
+                    except (OSError, zipfile.BadZipFile, KeyError):
+                        pass
+                self._send_json(404, {"error": "Map preview unavailable"})
+                return
+
             if path == "/api/preview":
                 cfg = ensure_unified_config(config_path) if config_path and os.path.isfile(config_path) else {}
                 paths = _runtime_paths(cfg)
@@ -715,39 +725,20 @@ def make_handler(config_path: str, job_mgr: JobManager):
                 try:
                     cfg = _load_canonical_config(config_path)
                     paths = _runtime_paths(cfg)
-                    core_has_mod = wotmod_has_entry(
-                        os.path.join(paths["out_dir"], CORE_WOTMOD), REPLAY_CAM_MOD_ENTRY
-                    )
+                    client_info = detect_client_paths(cfg.get("game_dir", ""))
+                    mods_dir = client_info.get("mods_dir", "") if client_info.get("valid") else ""
+                    studio = camera_studio_package_status(paths["out_dir"], mods_dir, cfg, game_dir=cfg.get("game_dir", ""))
+                    replays_dir = str(Path(cfg["game_dir"]) / "replays") if cfg.get("game_dir") else ""
+                    replays = enrich_client_replays(list_client_replays(cfg["game_dir"]), cfg["game_dir"])
                     self._send_json(200, {
-                        "enabled": bool(cfg.get("replay_cam_enabled", True)),
-                        "core_has_mod": core_has_mod,
-                        "scenes": load_scenes(),
-                        "captures": list_captures(),
-                        "client_replays": list_client_replays(cfg["game_dir"]),
+                        "enabled": studio["enabled"],
+                        "studio": studio,
+                        "replays_dir": replays_dir,
+                        "client_replays": replays,
                         "wot_running": _wg("is_wot_running", is_wot_running)(),
-                        "data_dir": str(replay_lab_dir()),
                     })
                 except (OSError, ValueError) as err:
                     self._send_json(400, {"error": f"Could not load Replay Lab state: {err}"})
-                return
-
-            if path == "/api/replay-lab/capture-image":
-                scene_id = (qs.get("scene", [""])[0] or "").strip()
-                filename = (qs.get("file", [""])[0] or "").strip()
-                try:
-                    target = resolve_capture_path(scene_id, filename)
-                except ValueError as err:
-                    self._send_json(400, {"error": str(err)})
-                    return
-                if not target.is_file():
-                    self._send_json(404, {"error": "Capture image not found"})
-                    return
-                try:
-                    data = target.read_bytes()
-                except OSError as err:
-                    self._send_json(500, {"error": f"Could not read capture image: {err}"})
-                    return
-                self._send_bytes(200, "image/png", data, cache_control="private, max-age=60")
                 return
 
             if path == "/api/events":
@@ -1211,6 +1202,8 @@ def make_handler(config_path: str, job_mgr: JobManager):
                             _build_camos(progress_cb, cancel_event)
                     elif target == "camos":
                         _build_camos(progress_cb, cancel_event)
+                    elif target == "replay_studio":
+                        ops["build_replay_studio"](progress_cb, cancel_event)
                     elif target != "core":
                         _build_single_tank(target, progress_cb, cancel_event)
 
@@ -1223,6 +1216,9 @@ def make_handler(config_path: str, job_mgr: JobManager):
                 elif target == "core":
                     job_label = "Unified Core"
                     job_target = "core"
+                elif target == "replay_studio":
+                    job_label = "Camera Studio"
+                    job_target = "replay_studio"
                 elif target == "all":
                     active_tanks = resolve_albedo_tank_specs(cfg, cfg["game_dir"])
                     balanced_workers = _balanced_cpu_workers(len(active_tanks) + (1 if camo_specs else 0))
@@ -1242,6 +1238,8 @@ def make_handler(config_path: str, job_mgr: JobManager):
                         ))
                     if selected_attachment_ids(cfg):
                         subjobs.append(("3D Attachments", "attachments", ops["build_attachments"], {"exclusive": True}))
+                    if cfg.get("replay_cam_enabled", True):
+                        subjobs.append(("Camera Studio", "replay_studio", ops["build_replay_studio"], {"exclusive": True}))
                 else:
                     all_specs = resolve_albedo_tank_specs(cfg, cfg["game_dir"], include_disabled=True)
                     if target in all_specs:
@@ -1299,121 +1297,16 @@ def make_handler(config_path: str, job_mgr: JobManager):
                     self._send_json(500, {"error": str(err)})
                 return
 
-            if path == "/api/replay-lab/scenes":
-                try:
-                    saved = upsert_scene(payload)
-                except ValueError as err:
-                    self._send_json(400, {"error": str(err)})
-                    return
-                except OSError as err:
-                    self._send_json(500, {"error": str(err)})
-                    return
-                self._send_json(200, {"scene": saved, "scenes": load_scenes()})
-                return
-
-            if path == "/api/replay-lab/scenes/delete":
-                raw_id = payload.get("id")
-                delete_captures = bool(payload.get("delete_captures", False))
-                try:
-                    removed = delete_scene(str(raw_id or ""), delete_captures=delete_captures)
-                except ValueError as err:
-                    self._send_json(400, {"error": str(err)})
-                    return
-                except OSError as err:
-                    self._send_json(500, {"error": str(err)})
-                    return
-                if not removed:
-                    self._send_json(404, {"error": "Scene not found"})
-                    return
-                self._send_json(200, {"ok": True, "scenes": load_scenes()})
-                return
-
-            if path == "/api/replay-lab/captures/delete":
-                scene_id = payload.get("scene_id")
-                filename = payload.get("file") if "file" in payload else payload.get("filename")
-                try:
-                    existed = delete_capture(str(scene_id or ""), str(filename or ""))
-                except ValueError as err:
-                    self._send_json(400, {"error": str(err)})
-                    return
-                except OSError as err:
-                    self._send_json(500, {"error": str(err)})
-                    return
-                if not existed:
-                    self._send_json(404, {"error": "Capture not found"})
-                    return
-                self._send_json(200, {"ok": True})
-                return
-
             if path == "/api/replay-lab/launch":
                 try:
                     cfg = _load_canonical_config(config_path)
                     if _wg("is_wot_running", is_wot_running)():
                         self._send_json(409, {"error": "Close World of Tanks before launching a replay"})
                         return
-                    mode = str(payload.get("mode") or "scene").strip()
-                    screenshot_out: Optional[str] = None
-                    if mode == "capture":
-                        replay_path = str(payload.get("replay_path") or "").strip()
-                        if not replay_path:
-                            raise ValueError("replay_path is required")
-                        job: Dict[str, Any] = {
-                            "mode": "capture",
-                            "replay_path": replay_path,
-                            "auto_accept_version": True,
-                        }
-                        launch_res = _wg("launch_replay", launch_replay)(cfg["game_dir"], replay_path, job)
-                    elif mode == "scene":
-                        scene_id = str(payload.get("scene_id") or "").strip()
-                        if not scene_id:
-                            raise ValueError("scene_id is required")
-                        scene = next((s for s in load_scenes() if s.get("id") == scene_id), None)
-                        if scene is None:
-                            self._send_json(404, {"error": f"Scene not found: {scene_id}"})
-                            return
-                        replay_path = str(payload.get("replay_path") or scene.get("replay_path") or "").strip()
-                        if not replay_path:
-                            raise ValueError("Scene has no replay_path")
-                        hide_hud = (
-                            bool(payload["hide_hud"])
-                            if "hide_hud" in payload and payload["hide_hud"] is not None
-                            else not bool(scene.get("hud_visible", True))
-                        )
-                        auto_screenshot = bool(payload.get("auto_screenshot", scene.get("auto_screenshot", False)))
-                        auto_close = bool(payload.get("auto_close", scene.get("auto_close", False)))
-                        raw_label = payload.get("label") if payload.get("label") is not None else (scene.get("name") or scene["id"])
-                        label = str(raw_label or "").strip()
-                        job = {
-                            "mode": "scene",
-                            "scene_id": scene["id"],
-                            "replay_path": replay_path,
-                            "auto_accept_version": True,
-                            "time_sec": scene.get("time_sec", 0.0),
-                            "camera": scene.get("camera"),
-                            "hud_visible": not hide_hud,
-                            "hide_hud": hide_hud,
-                            "capture": auto_screenshot,
-                            "quit_after": auto_close,
-                        }
-                        if auto_screenshot:
-                            capture_id = f"cap_{time.strftime('%Y%m%d_%H%M%S')}_{secrets.token_hex(2)}"
-                            screenshot_out = str(replay_lab_dir() / "captures" / scene["id"] / f"{capture_id}.png")
-                            shadows_cfg = cfg.get("shadows") if isinstance(cfg.get("shadows"), dict) else {}
-                            job["capture_path"] = screenshot_out
-                            job["screenshot_out"] = screenshot_out
-                            job["meta"] = {
-                                "label": label,
-                                "profile": cfg.get("profile", "stock"),
-                                "atlas_scale": shadows_cfg.get("atlas_scale", 3),
-                                "tanks_count": sum(
-                                    1 for t in cfg.get("tanks", []) if isinstance(t, dict) and t.get("enabled", True)
-                                ),
-                                "include_camos": bool(cfg.get("include_camos", True)),
-                                "replay_cam_enabled": bool(cfg.get("replay_cam_enabled", True)),
-                            }
-                        launch_res = _wg("launch_replay", launch_replay)(cfg["game_dir"], replay_path, job)
-                    else:
-                        raise ValueError(f"Unsupported launch mode: {mode}")
+                    replay_path = str(payload.get("replay_path") or "").strip()
+                    if not replay_path:
+                        raise ValueError("replay_path is required")
+                    launch_res = _wg("launch_replay", launch_replay)(cfg["game_dir"], replay_path)
                 except RuntimeError as err:
                     self._send_json(409, {"error": str(err)})
                     return
@@ -1425,9 +1318,8 @@ def make_handler(config_path: str, job_mgr: JobManager):
                     return
                 self._send_json(200, {
                     "ok": True,
-                    "mode": mode,
-                    "screenshot_out": screenshot_out,
                     "pid": launch_res.get("pid"),
+                    "replay_path": launch_res.get("replay_path"),
                 })
                 return
 

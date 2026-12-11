@@ -166,7 +166,7 @@
 
     if ($("tabDotShadows")) $("tabDotShadows").hidden = !(diff.dirtyTabs.shadows || Boolean(plan?.native_apply));
 
-    if ($("tabDotReplays")) $("tabDotReplays").hidden = !diff.dirtyTabs.replays;
+    if ($("tabDotReplays")) $("tabDotReplays").hidden = !(diff.dirtyTabs.replays || Boolean(plan?.replay_studio_action));
 
     const setupPending = Boolean(
       state.setup?.items?.some((i) => i.state === "action" && !i.blocked && i.action !== "set-game-dir")
@@ -193,7 +193,11 @@
       const note = pending.nativeBlocked ? `\nNote: ${pending.nativeBlocked}` : "";
       btn.title = `${pending.summary.join("\n")}${note}`;
     } else {
-      const problem = state.status.sync_plan?.attachments_error || state.status.sync_plan?.camos_error;
+      const problem = (
+        state.status.sync_plan?.attachments_error
+        || state.status.sync_plan?.camos_error
+        || state.status.sync_plan?.replay_studio_error
+      );
       if (problem) {
         btn.textContent = "Check texture selections";
         btn.className = "btn btn-secondary";

@@ -32,9 +32,11 @@ from build_mod import (
 from unified_core import (
     ClientDeploymentTarget,
     CORE_WOTMOD,
+    REPLAY_STUDIO_WOTMOD,
     _atomic_copy,
     _any_native_enabled,
     apply_native_profile,
+    build_camera_studio_wotmod,
     build_unified_core_wotmod,
     clean_stale_version_packages,
     cleanup_sync_packages,
@@ -47,6 +49,7 @@ from unified_core import (
     resolve_selected_attachment_textures,
     selected_attachment_ids,
     sync_attachment_package,
+    sync_camera_studio_package,
 )
 from verify_unified import _inspect_native_shadow, run_unified_verification
 from unified.web.desktop_shell import _runtime_paths, _wg
@@ -161,6 +164,14 @@ def _make_build_runtime(
         deployment.require_current(game_closed=True)
         sync_attachment_package(output, deployment.mods_dir, cancel_event)
 
+    def _build_replay_studio(progress_cb, cancel_event):
+        rt = _load_runtime_cfg()
+        paths = rt["paths"]
+        res = build_camera_studio_wotmod(paths["out_dir"], progress_cb=progress_cb, cancel_event=cancel_event, game_dir=rt["game_dir"])
+        if deployment.mods_dir:
+            deployment.require_current(game_closed=True)
+            sync_camera_studio_package(res["path"], deployment.mods_dir, cancel_event)
+
     return {
         "load_runtime_cfg": _load_runtime_cfg,
         "balanced_cpu_workers": _balanced_cpu_workers,
@@ -168,6 +179,7 @@ def _make_build_runtime(
         "build_core": _build_core,
         "build_camos": _build_camos,
         "build_attachments": _build_attachments,
+        "build_replay_studio": _build_replay_studio,
     }
 
 
@@ -198,7 +210,7 @@ def _dispatch_apply_sync(
         do_native = False
 
     if plan["total_actions"] == 0 and not do_native:
-        blocked = plan.get("camos_error") or plan.get("attachments_error")
+        blocked = plan.get("camos_error") or plan.get("attachments_error") or plan.get("replay_studio_error")
         if blocked:
             return 400, {"error": blocked}
         return 200, {"ok": True, "already_synced": True, "message": "Everything is already up to date"}
@@ -225,7 +237,13 @@ def _dispatch_apply_sync(
 
     # The current package must be published before removing a working predecessor.
     core_prerequisites = ["core"] if subjobs else []
-    if plan["superseded_remove"] or plan["tanks_remove"] or plan["camos_remove"] or plan.get("attachments_action") == "remove":
+    if (
+        plan["superseded_remove"]
+        or plan["tanks_remove"]
+        or plan["camos_remove"]
+        or plan.get("attachments_action") == "remove"
+        or plan.get("replay_studio_action") == "remove"
+    ):
         def _run_cleanup(_pcb, _ce, snap_plan=plan):
             rt = _load_runtime_cfg()
             deployment.require_current(game_closed=True)
@@ -280,6 +298,15 @@ def _dispatch_apply_sync(
             sync_attachment_package(Path(out_dir) / ATTACHMENT_WOTMOD, deployment.mods_dir, cancel_event)
 
         subjobs.append(("Sync 3D Attachments", "attachments", _sync_attachments))
+
+    if plan.get("replay_studio_action") == "build":
+        subjobs.append(("Camera Studio", "replay_studio", ops["build_replay_studio"], {"exclusive": True}))
+    elif plan.get("replay_studio_action") == "sync":
+        def _sync_replay_studio(_pcb, cancel_event):
+            deployment.require_current(game_closed=True)
+            sync_camera_studio_package(Path(out_dir) / REPLAY_STUDIO_WOTMOD, deployment.mods_dir, cancel_event)
+
+        subjobs.append(("Sync Camera Studio", "replay_studio", _sync_replay_studio))
 
     label = "Apply Core & Native" if apply_native_raw is True else "Apply & Sync"
     if not job_mgr.start(label, subjobs=subjobs, queueable=True, lock_key=cfg["game_dir"], lock_out_dir=out_dir):

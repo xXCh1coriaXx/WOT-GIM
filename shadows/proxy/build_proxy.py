@@ -306,6 +306,7 @@ def run_warp_tests(out_dll: Path, out_test: Path, client: Path) -> None:
         ("AtlasScale=2+NoD32", 1, 2, 2, 0, 0.0, 0.0, 2, 2, 0, False),
         ("Enabled=0", 0, 3, 2, 1, -1.0, 0.20, 1, 1, 0, False),
     ]
+    scenery_scales = {"AtlasScale=3+D32": 2, "AtlasScale=2+NoD32": 2}
 
     for (
         label,
@@ -320,6 +321,7 @@ def run_warp_tests(out_dll: Path, out_test: Path, client: Path) -> None:
         expect_d32,
         test_log_rotation,
     ) in scenarios:
+        scenery_scale = scenery_scales.get(label, 1)
         with TemporaryDirectory(prefix="eu_shadow_proxy_test_") as tmp_dir:
             tmp = Path(tmp_dir)
             (tmp / "d3d11.dll").write_bytes(dll_bytes)
@@ -331,6 +333,7 @@ def run_warp_tests(out_dll: Path, out_test: Path, client: Path) -> None:
                 f"Enabled={enabled}\n"
                 f"AtlasScale={atlas_scale}\n"
                 f"TreeAtlasScale={tree_scale}\n"
+                f"SceneryAtlasScale={scenery_scale}\n"
                 f"UpgradeDepth32={upgrade_d32}\n"
                 f"DepthBiasScale={depth_bias_scale:.2f}\n"
                 f"SlopeBiasScale={slope_bias_scale:.2f}\n"
@@ -356,6 +359,8 @@ def run_warp_tests(out_dll: Path, out_test: Path, client: Path) -> None:
                     str(expected_scale),
                     "--expected-tree-scale",
                     str(expected_tree_scale),
+                    "--expected-scenery-scale",
+                    str(scenery_scale),
                     "--expect-d32",
                     str(expect_d32),
                     "--stage7-dxbc",
@@ -378,8 +383,8 @@ def run_warp_tests(out_dll: Path, out_test: Path, client: Path) -> None:
             if RENDERDOC_DLL.is_file():
                 run_cmd(
                     [str(tmp / "test_proxy.exe"), "--expected-scale", str(expected_scale),
-                     "--expected-tree-scale", str(expected_tree_scale), "--expect-d32", str(expect_d32),
-                     "--expect-renderdoc"],
+                     "--expected-tree-scale", str(expected_tree_scale), "--expected-scenery-scale", str(scenery_scale),
+                     "--expect-d32", str(expect_d32), "--expect-renderdoc"],
                     env={**env, "WOTGIM_RENDERDOC": str(RENDERDOC_DLL), "WOTGIM_RENDERDOC_OUT": str(tmp / "frame")},
                     cwd=out_dll.parent,  # its crash helper outlives the test and would keep tmp in use
                 )
@@ -401,7 +406,8 @@ def run_warp_tests(out_dll: Path, out_test: Path, client: Path) -> None:
                 run_cmd(
                     [
                         str(tmp / "test_proxy.exe"), "--expected-scale", str(expected_scale),
-                        "--expected-tree-scale", str(expected_tree_scale), "--expect-d32", str(expect_d32),
+                        "--expected-tree-scale", str(expected_tree_scale), "--expected-scenery-scale", str(scenery_scale),
+                        "--expect-d32", str(expect_d32),
                         "--stage7-dxbc", str(dxbc_path), "--expect-front-cull",
                     ],
                     env=env,

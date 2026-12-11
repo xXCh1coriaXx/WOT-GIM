@@ -37,7 +37,7 @@ python -B shadows/proxy/build_proxy.py       # after changing the proxy: build i
 | `gui_static/` | The interface: `index.html`, `app.js`, `js/`, `comparison.js`. **Read [unified/docs/GUI_DESIGN.md](unified/docs/GUI_DESIGN.md) first.** |
 | `setup_assistant.py` | Checks the PC and installs tools, OpenVINO and models. Downloads are checked against known hashes. |
 | `garage_sync/` | Small in-game script that exports the player's garage. |
-| `replay_lab/` | In-game free camera, saved scenes and screenshots. `replay_lab/studio/` is the film window: it runs in the game's Python 2.7, and `studio_art.py` draws its colours and letters when the core mod is built. The engine takes constants like `GUI.Simple.eHAnchor.LEFT`, not text, and ignores the colour of a box. |
+| `replay_lab/` | Standalone replay Camera Studio (`wotgim_camera_studio.wotmod`) built by `package.py` and `store.py` for listing/opening `.wotreplay` files. `replay_lab/studio/` is the film window: it runs in the game's Python 2.7, and `studio_art.py` draws its colours and letters when the package is built. The engine takes constants like `GUI.Simple.eHAnchor.LEFT`, not text, and ignores the colour of a box. |
 
 **`textures/scripts/`: textures**
 

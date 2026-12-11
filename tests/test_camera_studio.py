@@ -767,6 +767,129 @@ class StudioTests(unittest.TestCase):
         self.tick()
         self.assertEqual(self.problems(), "")
 
+    def test_cupola_detection_tiers_and_first_person_tracking(self):
+        tank_mod = sys.modules["gui.mods.wotgim_studio.tank"]
+        tank_mod.clear_cache()
+
+        class _Cols:
+            def __init__(self, hits):
+                self.hits = hits
+
+            def getBoundingBox(self, _idx):
+                return ((-1.2, 0.0, -1.5), (1.2, 1.2, 1.4))
+
+            def collideLocal(self, _idx, start, _end):
+                key = (round(start.x, 1), round(start.z, 1))
+                return self.hits.get(key)
+
+        # Tier 1: surveyingDevice matKind
+        survey_mat = SimpleNamespace(extra=SimpleNamespace(name="surveyingDevice"), name="")
+        veh_t1 = SimpleNamespace(
+            id=77,
+            typeDescriptor=SimpleNamespace(turret=SimpleNamespace(name="T1", tags=(), materials={9: survey_mat})),
+            appearance=SimpleNamespace(collisions=_Cols({(0.0, -0.1): (0.4, 0, 9)})),
+        )
+        part1, pos1 = tank_mod.detect_cupola(veh_t1)
+        self.assertEqual(part1, "Turret")
+        self.assertGreater(pos1[1], 1.2)
+
+        # Tier 2: roof cluster (rejecting single-ray antenna spike)
+        tank_mod.clear_cache()
+
+        class _ColsT2:
+            def getBoundingBox(self, _idx):
+                return ((-1.2, 0.0, -1.5), (1.2, 1.2, 1.4))
+
+            def collideLocal(self, _idx, start, _end):
+                if start.x < -0.9 and start.z < -1.1:
+                    return (0.05, 0, 1)  # single antenna spike
+                if -0.05 <= start.x <= 0.35 and -0.2 <= start.z <= 0.15:
+                    return (0.5, 0, 1)   # solid cupola roof cluster
+                return None
+
+        veh_t2 = SimpleNamespace(
+            id=78,
+            typeDescriptor=SimpleNamespace(turret=SimpleNamespace(name="T2", tags=(), materials={})),
+            appearance=SimpleNamespace(collisions=_ColsT2()),
+        )
+        part2, pos2 = tank_mod.detect_cupola(veh_t2)
+        self.assertEqual(part2, "Turret")
+        self.assertGreater(pos2[0], 0.05)
+
+        # Tier 3: turretless hull fallback
+        tank_mod.clear_cache()
+        veh_t3 = SimpleNamespace(
+            id=79,
+            typeDescriptor=SimpleNamespace(turret=SimpleNamespace(name="T3", tags=("turretless",), materials={})),
+            appearance=SimpleNamespace(),
+        )
+        part3, _ = tank_mod.detect_cupola(veh_t3)
+        self.assertEqual(part3, "Hull")
+
+        # Cupola 1st-person mode tracks tank & Face forward resets yaw
+        self.open("Tank")
+        self.click("Cupola")
+        self.assertEqual(self.studio._studio.tank.mode, "Cupola")
+        self.tick()
+        cam = self.studio._studio.camera()
+        self.studio._studio.tank.reset_cupola_view(cam)
+        self.assertAlmostEqual(cam._ypr.y, 0.0, places=5)
+
+    def test_max_effects_excludes_aa_and_restores_on_exit(self):
+        gfx_state = {
+            "EFFECTS_QUALITY": 3,
+            "FLORA_QUALITY": 2,
+            "CUSTOM_AA_MODE": 2,
+            "MSAA_QUALITY": 3,
+            "DRR_AUTOSCALER_ENABLED": 0,
+            "TEXTURE_QUALITY": 1,
+            "NEEDS_RESTART_OPT": 1,
+        }
+        commits = [0]
+
+        def get_gfx():
+            opts_5 = [(str(i), True, False) for i in range(5)]
+            return [
+                ("EFFECTS_QUALITY", gfx_state["EFFECTS_QUALITY"], opts_5),
+                ("FLORA_QUALITY", gfx_state["FLORA_QUALITY"], opts_5),
+                ("CUSTOM_AA_MODE", gfx_state["CUSTOM_AA_MODE"], opts_5),
+                ("MSAA_QUALITY", gfx_state["MSAA_QUALITY"], opts_5),
+                ("DRR_AUTOSCALER_ENABLED", gfx_state["DRR_AUTOSCALER_ENABLED"], opts_5),
+                ("TEXTURE_QUALITY", gfx_state["TEXTURE_QUALITY"], [(str(i), True, True) for i in range(4)]),
+            ]
+
+        self.env["bw"].graphicsSettings = get_gfx
+        self.env["bw"].setGraphicsSetting = lambda k, v: gfx_state.__setitem__(k, v)
+        self.env["bw"].commitPendingGraphicsSettings = lambda: commits.__setitem__(0, commits[0] + 1)
+
+        self.open("Camera")
+        self.assertEqual(gfx_state["EFFECTS_QUALITY"], 0)
+        self.assertEqual(gfx_state["FLORA_QUALITY"], 0)
+        self.assertEqual(gfx_state["CUSTOM_AA_MODE"], 2)
+        self.assertEqual(gfx_state["MSAA_QUALITY"], 3)
+        self.assertEqual(gfx_state["DRR_AUTOSCALER_ENABLED"], 0)
+        self.assertEqual(gfx_state["TEXTURE_QUALITY"], 1)
+        self.assertEqual(commits[0], 1)
+
+        # Leaving Free Cam restores original settings
+        self.mod._toggle_free_camera()
+        self.tick()
+        self.assertEqual(gfx_state["EFFECTS_QUALITY"], 3)
+        self.assertEqual(gfx_state["FLORA_QUALITY"], 2)
+        self.assertEqual(commits[0], 2)
+
+    def test_shot_and_hit_impulse_reactions(self):
+        self.open("Camera")
+        cam = self.studio._studio.camera()
+        base_pos = (cam._position.x, cam._position.y, cam._position.z)
+        self.studio.on_shot(1, (0.0, 1.5, 45.0), (0.0, 0.0, 1.0), 120.0)
+        self.studio.on_hit(1, (0.0, 1.5, 42.0), (0.0, 0.0, 1.0), 120.0)
+        self.assertFalse(self.studio._studio.impulse.idle)
+        self.tick(0.05)
+        cam._update()
+        # Base camera position never drifts
+        self.assertEqual((cam._position.x, cam._position.y, cam._position.z), base_pos)
+
     def test_nothing_is_asked_during_a_jump(self):
         self.open("Look")
         self.click("Blur")
@@ -788,7 +911,7 @@ class StudioTests(unittest.TestCase):
         self.mod._toggle_free_camera()  # leaving the free camera keeps the look
         self.tick()
         self.assertEqual(self.calls, [])
-        self.mod._cleanup_job_state()  # the replay ended
+        self.mod._cleanup_state()  # the replay ended
         self.assertTrue(self.env["state"]["hud_visible"])
         self.assertEqual(self.replay.speed_idxs[-1], 2)
         for expected in (("setDOFenabled", False), ("vignette", (1.0, 2.0, 3.0, 0.25)), ("Saturation", 0.8),
@@ -890,6 +1013,36 @@ class MotionTests(unittest.TestCase):
         weak, strong = self.motion.blur_ranges(20.0, 0.0), self.motion.blur_ranges(20.0, 1.0)
         self.assertTrue(weak[0] < strong[0] < 20 < strong[2] < weak[2])
         self.assertLess(strong[3], weak[3])
+
+    def test_blur_ranges_modes_and_tank_sharp_zone(self):
+        # Tank never blurred: nearStart + nearDist <= focus - half_depth
+        ns, nd, fs, _ = self.motion.blur_ranges(25.0, 1.0, mode="Both", half_depth=3.0)
+        self.assertLessEqual(ns + nd, 22.0)
+        self.assertGreaterEqual(fs, 28.0)
+
+        far_only = self.motion.blur_ranges(25.0, 0.8, mode="Far")
+        self.assertEqual(far_only[0], -1.0)
+        self.assertLess(far_only[1], 0.01)
+
+        near_only = self.motion.blur_ranges(25.0, 0.8, mode="Near")
+        self.assertGreater(near_only[2], 50000.0)
+
+    def test_impulse_framerate_independence_and_delay(self):
+        peaks = []
+        for rate in (30, 240):
+            imp = self.motion.Impulse()
+            imp.kick((1.0, 0.0, 0.0), (0.0, -0.2, 0.0))
+            peak = 0.0
+            for _ in range(rate):
+                pos, _ = imp.step(1.0 / rate)
+                peak = max(peak, pos[0])
+            peaks.append(peak)
+        self.assertAlmostEqual(peaks[0], peaks[1], delta=0.01)
+
+        delayed = self.motion.Impulse()
+        delayed.kick((2.0, 0.0, 0.0), (0.0, 0.0, 0.0), delay=0.2)
+        self.assertEqual(delayed.step(0.1)[0], (0.0, 0.0, 0.0))
+        self.assertNotEqual(delayed.step(0.2)[0], (0.0, 0.0, 0.0))
 
 
 class TrackTests(unittest.TestCase):
