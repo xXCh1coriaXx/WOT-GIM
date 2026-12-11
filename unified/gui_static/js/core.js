@@ -54,21 +54,27 @@ function tankEffectiveScales(tank) {
 }
 
 function syncCamoMirrorsFromConfig() {
+  const saved = state.savedConfig || {};
   const cfg = state.config || {};
-  const saved = Array.isArray(cfg.camo_textures) ? cfg.camo_textures : [];
-  state.savedCamoSelection = new Set(saved);
-  state.camoSelection = new Set(saved);
-  const defaultCamoScale = cfg.defaults?.camo_scale ?? 4;
-  const override = cfg.camo_scale ?? null;
-  state.savedCamoScaleOverride = override;
-  state.camoScaleOverride = override;
-  state.savedCamoScale = override ?? defaultCamoScale;
-  state.camoScale = override ?? defaultCamoScale;
+  const defaultSelection = state.camoCatalogLoaded ? state.savedCamoSelection : [];
+  state.savedCamoSelection = new Set(saved.camo_textures ?? defaultSelection);
+  state.camoSelection = new Set(cfg.camo_textures ?? defaultSelection);
+  state.savedCamoScaleOverride = saved.camo_scale ?? null;
+  state.camoScaleOverride = cfg.camo_scale ?? null;
+  state.savedCamoScale = state.savedCamoScaleOverride ?? saved.defaults?.camo_scale ?? 4;
+  state.camoScale = state.camoScaleOverride ?? cfg.defaults?.camo_scale ?? 4;
 }
 
-function commitSavedConfig(cfg, revision, availableModels = null) {
+function commitSavedConfig(cfg, revision, availableModels = null, pending = null) {
+  const previous = state.savedConfig;
+  if (previous && (previous.game_dir !== cfg.game_dir
+      || (Array.isArray(previous.camo_textures) && !Array.isArray(cfg.camo_textures)))) {
+    camoGeneration += 1;
+    state.camoCatalog = [];
+    state.camoCatalogLoaded = false;
+  }
   state.savedConfig = cloneConfig(cfg);
-  state.draft = cloneConfig(cfg);
+  state.draft = pending?.hasChanges ? applyDiffOnto(cfg, pending, state.draft) : cloneConfig(cfg);
   state.config = state.draft;
   if (revision !== undefined && revision !== null) state.configRevision = revision;
   if (availableModels) state.availableModels = availableModels;
@@ -166,6 +172,7 @@ function computeConfigDiff(saved, draft) {
       const tp = {};
       const tKeys = new Set([...Object.keys(st), ...Object.keys(dt)]);
       for (const tk of tKeys) {
+        if (tk === "mark_badges" && Boolean(st[tk]) === Boolean(dt[tk])) continue;
         if (JSON.stringify(st[tk]) !== JSON.stringify(dt[tk])) {
           tp[tk] = dt[tk] === undefined ? null : cloneConfig(dt[tk]);
         }
@@ -189,7 +196,7 @@ function computeConfigDiff(saved, draft) {
   return { hasChanges, items, dirtyTabs, payload };
 }
 
-function applyDiffOnto(targetCfg, diff) {
+function applyDiffOnto(targetCfg, diff, editedDraft = null) {
   const out = cloneConfig(targetCfg);
   const p = diff?.payload || diff || {};
   const patch = p.patch || {};
@@ -222,23 +229,34 @@ function applyDiffOnto(targetCfg, diff) {
   for (const added of p.tanks_add || []) {
     if (!tanks.some((t) => t.key === added.key)) tanks.push(cloneConfig(added));
   }
+  // A concurrent save may have removed a vehicle that was edited locally.
+  for (const tank of editedDraft?.tanks || []) {
+    if (Object.hasOwn(tpMap, tank.key) && !tanks.some((t) => t.key === tank.key)) {
+      tanks.push(cloneConfig(tank));
+    }
+  }
   out.tanks = tanks;
   return out;
 }
 
-async function flushUnsavedEdits({ force = false } = {}) {
+async function flushUnsavedEdits() {
   if (saveInFlight) return saveInFlight;
-  const diff = computeConfigDiff(state.savedConfig, state.draft);
-  if (!diff.hasChanges) return true;
+  const base = state.savedConfig;
+  if (!computeConfigDiff(base, state.draft).hasChanges) return true;
   state.savingAll = true;
-  updateSaveConfigButton();
-  saveInFlight = (async () => {
+  updateApplySyncButton();
+
+  async function save(force = false) {
+    const submitted = cloneConfig(state.draft);
+    const diff = computeConfigDiff(base, submitted);
     try {
-      const body = { ...diff.payload };
+      const body = { ...diff.payload, base };
       if (force) body.force = true;
       const res = await apiFetch("/api/config", { method: "PATCH", body });
-      commitSavedConfig(res.config, res.revision, res.available_models || null);
+      const pending = computeConfigDiff(submitted, state.draft);
+      commitSavedConfig(res.config, res.revision, res.available_models, pending);
       renderAll();
+      scheduleRefreshStatus();
       return true;
     } catch (err) {
       if (err.status === 409 && err.data?.code === "config_conflict") {
@@ -252,30 +270,28 @@ async function flushUnsavedEdits({ force = false } = {}) {
         }
         if (choice === "keep") {
           if (serverCfg) {
-            state.savedConfig = cloneConfig(serverCfg);
-            if (serverRev !== undefined) state.configRevision = serverRev;
-            state.draft = applyDiffOnto(serverCfg, diff);
-            state.config = state.draft;
-            syncCamoMirrorsFromConfig();
+            const pending = computeConfigDiff(base, state.draft);
+            commitSavedConfig(serverCfg, serverRev, null, pending);
             renderAll();
           }
           return false;
         }
         if (choice === "overwrite") {
           if (serverRev !== undefined) state.configRevision = serverRev;
-          saveInFlight = null;
-          return flushUnsavedEdits({ force: true });
+          return save(true);
         }
         return false;
       }
       toast(err.message || "Failed to save configuration", "err");
       return false;
-    } finally {
-      state.savingAll = false;
-      saveInFlight = null;
-      updateSaveConfigButton();
     }
-  })();
+  }
+
+  saveInFlight = save().finally(() => {
+    state.savingAll = false;
+    saveInFlight = null;
+    updateApplySyncButton();
+  });
   return saveInFlight;
 }
 
@@ -291,10 +307,12 @@ async function loadCamoCatalog(rescan = false) {
   if (camoLoadPromise) {
     const pendingGeneration = camoLoadGeneration;
     const result = await camoLoadPromise;
-    if (rescan && pendingGeneration !== camoGeneration) return loadCamoCatalog(true);
+    if (pendingGeneration !== camoGeneration && (rescan || !state.camoCatalogLoaded)) {
+      return loadCamoCatalog(rescan);
+    }
     return result;
   }
-  if (!rescan && state.savedCamoSelection !== null) return true;
+  if (!rescan && state.camoCatalogLoaded) return true;
   camoLoadGeneration = camoGeneration;
   const requestGeneration = camoLoadGeneration;
   camoLoadPromise = (async () => {
@@ -304,6 +322,7 @@ async function loadCamoCatalog(rescan = false) {
       if (requestGeneration !== camoGeneration) return false;
       const dirty = camoSelectionChanged();
       state.camoCatalog = data.textures || [];
+      state.camoCatalogLoaded = true;
       state.savedCamoSelection = savedTexturePaths(data);
       state.savedCamoScale = data.scale;
       state.savedCamoScaleOverride = data.scale_override ?? null;
@@ -426,6 +445,7 @@ function connectSSE() {
     return true;
   }
 
+  let receivedState = false;
   es.addEventListener("state", (ev) => {
     const snapshot = JSON.parse(ev.data);
     state.eventRevision = -1;
@@ -438,7 +458,10 @@ function connectSSE() {
     if (!snapshot.running && snapshot.last_outcome && $("activityStatusText")) {
       $("activityStatusText").textContent = snapshot.last_outcome.message || "Finished";
     }
-    scheduleRefreshStatus();
+    if (receivedState || snapshot.revision !== state.status?.job_revision) {
+      scheduleRefreshStatus();
+    }
+    receivedState = true;
   });
 
   es.addEventListener("log", (ev) => {
@@ -464,30 +487,20 @@ function connectSSE() {
     }
   });
 
-  es.addEventListener("job_done", () => {
+  let configRefresh = 0;
+  es.addEventListener("job_done", (ev) => {
+    scheduleRefreshStatus();
+    const job = JSON.parse(ev.data);
+    if (!job.ok || (job.target !== "storage:migrate" && !job.target?.startsWith("setup:"))) return;
     loadSetup();
-    scheduleRefreshStorage();
-    const pendingDiff = computeConfigDiff(state.savedConfig, state.draft);
+    const request = ++configRefresh;
+    const configRevision = state.configRevision;
     apiFetch("/api/config").then((data) => {
-      if (!data?.config) return;
-      if (pendingDiff.hasChanges) {
-        state.savedConfig = cloneConfig(data.config);
-        if (data.revision !== undefined) state.configRevision = data.revision;
-        state.draft = applyDiffOnto(data.config, pendingDiff);
-        state.config = state.draft;
-        syncCamoMirrorsFromConfig();
-      } else {
-        commitSavedConfig(data.config, data.revision, data.available_models || null);
-      }
+      if (!data?.config || request !== configRefresh || configRevision !== state.configRevision) return;
+      const pending = computeConfigDiff(state.savedConfig, state.draft);
+      commitSavedConfig(data.config, data.revision, data.available_models, pending);
       renderAll();
     }).catch(() => {});
-    scheduleRefreshStatus();
-    if ($("panel-vehicles")?.classList.contains("active") && state.vehicleView === "mine") {
-      loadActiveVehicleTextures(state.activeVehicle, { force: true });
-    }
-    if ($("camoManager") && !$("camoManager").hidden && state.savedCamoSelection !== null) {
-      loadCamoCatalog(true);
-    }
   });
 
   es.addEventListener("progress", (ev) => {
@@ -536,7 +549,7 @@ function connectSSE() {
     if ($("panel-vehicles")?.classList.contains("active") && state.vehicleView === "mine") {
       loadActiveVehicleTextures(state.activeVehicle, { force: true });
     }
-    if ($("camoManager") && !$("camoManager").hidden && state.savedCamoSelection !== null) {
+    if ($("camoManager") && !$("camoManager").hidden && state.camoCatalogLoaded) {
       loadCamoCatalog(true);
     }
   });
@@ -554,14 +567,10 @@ async function loadGarageSnapshot() {
   try {
     state.garage = await apiFetch("/api/garage");
     renderMyTanks();
-    if ($("panel-vehicles")?.classList.contains("active")) {
-      if (state.vehicleView === "catalog") renderCatalogPage();
-      else if (state.activeVehicle) {
-        const tank = (state.config?.tanks || []).find((t) => t.key === state.activeVehicle);
-        if (tank) renderVehicleHeader(tank);
-      }
+    if ($("panel-vehicles")?.classList.contains("active") && state.vehicleView === "catalog") {
+      renderCatalogPage();
     }
-    if ($("camoManager") && !$("camoManager").hidden && state.savedCamoSelection !== null) {
+    if ($("camoManager") && !$("camoManager").hidden && state.camoCatalogLoaded) {
       renderCamoCatalog();
     }
   } catch {
@@ -597,7 +606,7 @@ function setReloading(on, detail = "") {
 
 async function refreshStatus({ rescan = false } = {}) {
   try {
-    state.status = await apiFetch(rescan ? "/api/status?rescan=1" : "/api/status");
+    state.status = await apiFetch(`/api/status?diagnostics=0${rescan ? "&rescan=1" : ""}`);
     if (state.status.job_revision < state.eventRevision) {
       state.status.job_running = state.jobRunning;
     } else if (Array.isArray(state.status.jobs)) {
@@ -638,14 +647,11 @@ async function triggerAction(url, body = null, label = "Job") {
 
 function renderAll() {
   renderHeader();
-  renderCoreSummary();
   renderMyTanks();
   renderShadows();
   renderSettingsAndGit();
   renderAttachmentPackage();
   if (typeof renderReplayCamStatus === "function") renderReplayCamStatus();
-  renderSyncPlanAndTabDots();
-  updateSaveConfigButton();
   updateApplySyncButton();
 }
 

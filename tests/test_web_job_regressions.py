@@ -3,9 +3,11 @@ import threading
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'unified'))
 from web_gui import JobManager
+from unified.web import jobs, shadows_api
 
 
 class JobManagerRegressionTests(unittest.TestCase):
@@ -57,6 +59,72 @@ class JobManagerRegressionTests(unittest.TestCase):
         self.assertIsNone(subscriber.get_nowait())
         manager.shutdown()
         self.assertFalse(manager.start('late', lambda *_: None))
+
+    def apply_plan(self, **overrides):
+        cfg = {"game_dir": "client"}
+        deployment = mock.Mock(game_dir="client", mods_dir="client/mods")
+        plan = dict(valid=True, native_apply=False, total_actions=1, core_build=False, core_sync=False,
+                    superseded_remove=[], tanks_remove=[], camos_remove=False, tanks_build=[], tanks_sync=[],
+                    camos_build=False, camos_sync=False)
+        plan.update(overrides)
+        self.enterContext(mock.patch.object(shadows_api, "ensure_unified_config", return_value=cfg))
+        self.enterContext(mock.patch.object(shadows_api, "_runtime_paths", return_value={"out_dir": "out"}))
+        self.enterContext(mock.patch.object(shadows_api.ClientDeploymentTarget, "capture", return_value=deployment))
+        self.enterContext(mock.patch.object(shadows_api, "_wg", side_effect=lambda _name, default: default))
+        self.enterContext(mock.patch.object(shadows_api, "_inspect_native_shadow", return_value={}))
+        self.enterContext(mock.patch.object(shadows_api, "plan_sync", return_value=plan))
+        self.enterContext(mock.patch.object(shadows_api, "resolve_albedo_tank_specs",
+                                           return_value={"tank": {"wotmod": "tank.wotmod"}}))
+
+    def test_apply_sync_only_copies_use_the_job_cancel_event(self):
+        self.apply_plan(tanks_sync=["tank"], camos_sync=True)
+        manager = mock.Mock()
+        status, _ = shadows_api._dispatch_apply_sync("config.json", manager)
+        self.assertEqual(status, 202)
+        cancel_event = threading.Event()
+        subjobs = manager.start.call_args.kwargs["subjobs"]
+        self.assertEqual([job[1] for job in subjobs], ["tank", "camos"])
+        with mock.patch.object(shadows_api.os.path, "isdir", return_value=True), \
+             mock.patch.object(shadows_api, "_atomic_copy") as copy:
+            for _, _, sync in subjobs:
+                sync(None, cancel_event)
+        self.assertEqual([call.kwargs["cancel_event"] for call in copy.call_args_list],
+                         [cancel_event, cancel_event])
+
+    def test_partial_apply_runs_available_work_and_reports_blocked_changes(self):
+        self.apply_plan(core_sync=True, camos_error="Camouflage is missing",
+                        attachments_error="Attachment is missing")
+        manager = JobManager(max_parallel=2)
+        with mock.patch.object(jobs, "mutation_lock"), \
+             mock.patch.object(shadows_api.os, "makedirs"), \
+             mock.patch.object(shadows_api, "_sync_wotmod") as sync:
+            status, _ = shadows_api._dispatch_apply_sync("config.json", manager)
+            self.assertEqual(status, 202)
+            self.wait_done(manager)
+        sync.assert_called_once()
+        self.assertFalse(sync.call_args.kwargs["prune_legacy"])
+        self.assertEqual([job["status"] for job in manager.snapshot()], ["done", "error"])
+        outcome = manager.state()["last_outcome"]
+        self.assertFalse(outcome["ok"])
+        self.assertIn("Camouflage is missing", outcome["message"])
+        self.assertIn("Attachment is missing", outcome["message"])
+
+    def test_blocked_apply_with_no_available_work_rejects_before_enqueuing(self):
+        self.apply_plan(total_actions=0, camos_error="Camouflage is missing")
+        manager = mock.Mock()
+        status, result = shadows_api._dispatch_apply_sync("config.json", manager)
+        self.assertEqual(status, 400)
+        self.assertEqual(result["error"], "Camouflage is missing")
+        manager.start.assert_not_called()
+
+    def test_automatic_apply_reports_skipped_native_options_on_unsupported_client(self):
+        self.apply_plan(total_actions=0, native_blocked_reason="Client version mismatch")
+        manager = mock.Mock()
+        status, result = shadows_api._dispatch_apply_sync("config.json", manager)
+        self.assertEqual(status, 200)
+        self.assertTrue(result["already_synced"])
+        self.assertIn("Client version mismatch", result["message"])
+        manager.start.assert_not_called()
 
 
 if __name__ == '__main__':

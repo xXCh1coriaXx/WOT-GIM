@@ -5,6 +5,7 @@ import json
 import math
 import os
 import sys
+import tempfile
 import time
 
 import BigWorld
@@ -54,6 +55,11 @@ except ImportError:
     Vehicle = None
 
 try:
+    from ProjectileMover import ProjectileMover
+except ImportError:
+    ProjectileMover = None
+
+try:
     from gui.mods import wotgim_studio as studio
 except Exception as _error:  # the free camera must work without it
     LOG_WARNING('[WOT-GIM Replay] Camera studio is not available: %s' % (_error,))
@@ -82,9 +88,10 @@ _orig_br_handle_mouse_event = None
 _orig_br_handle_key_event = None
 _orig_vc_handle_mouse_event = None
 _orig_vc_update = None
-_orig_veh_shooting = None
+_orig_projectile_add = None
 _orig_veh_damage_shot = None
 _orig_veh_damage_explosion = None
+_blast_prefab_hooks = []
 
 
 def _replay_lab_dir():
@@ -101,41 +108,51 @@ def _ensure_dir(path):
 
 
 def _write_json(path, payload):
+    """Save a dictionary. The previous version stays next to it as .bak."""
+    # The game's Python has no ctypes, and its os.rename cannot replace a file.
     parent = os.path.dirname(path)
     _ensure_dir(parent)
-    tmp = path + '.tmp'
-    raw = json.dumps(payload, ensure_ascii=True, indent=2)
-    if not isinstance(raw, bytes):
-        raw = raw.encode('utf-8')
-    fh = open(tmp, 'wb')
+    raw = json.dumps(payload, ensure_ascii=True, indent=2).encode('utf-8')
+    backup = path + '.bak'
+    fd, tmp = tempfile.mkstemp(dir=parent, prefix=os.path.basename(path) + '.', suffix='.tmp')
     try:
-        fh.write(raw)
+        with os.fdopen(fd, 'wb') as out:
+            out.write(raw)
+        if os.path.isfile(path):
+            _move_over(path, backup)
+        try:
+            os.rename(tmp, path)
+        except Exception:
+            if os.path.isfile(backup) and not os.path.isfile(path):
+                os.rename(backup, path)
+            raise
     finally:
-        fh.close()
-    try:
-        import ctypes
-        if hasattr(ctypes, 'windll') and hasattr(ctypes.windll, 'kernel32'):
-            to_u = unicode if 'unicode' in dir(__builtins__) else str
-            if ctypes.windll.kernel32.MoveFileExW(to_u(tmp), to_u(path), 0x1 | 0x8):
-                return
-    except Exception:
-        pass
-    if os.path.exists(path):
-        os.remove(path)
-    os.rename(tmp, path)
+        if os.path.isfile(tmp):
+            os.unlink(tmp)
+
+
+def _move_over(source, target):
+    if os.path.isfile(target):
+        os.remove(target)
+    os.rename(source, target)
 
 
 def _read_json(path, default=None):
-    if not path or not os.path.isfile(path):
-        return default
-    fh = open(path, 'rb')
-    try:
-        raw = fh.read()
-    finally:
-        fh.close()
-    if isinstance(raw, bytes):
-        raw = raw.decode('utf-8')
-    return json.loads(raw)
+    """Read a saved dictionary, or its backup. A damaged file is set aside, so it can't block the next save."""
+    for name in (path, path + '.bak'):
+        if not os.path.isfile(name):
+            continue
+        with open(name, 'rb') as saved:
+            raw = saved.read()
+        try:
+            payload = json.loads(raw.decode('utf-8'))
+            if isinstance(payload, dict):
+                return payload
+        except ValueError:
+            pass
+        _move_over(name, name + '.damaged')
+        _notify('WOT G.I.M: %s was damaged. It was kept as %s.damaged' % ((os.path.basename(name),) * 2))
+    return default
 
 
 def _is_replay_playing():
@@ -144,6 +161,54 @@ def _is_replay_playing():
         return bool(BattleReplay.isPlaying() and not getattr(ctrl, 'isRecording', False))
     except Exception:
         return False
+
+
+def _replay_gun_prefab(resolve, is_file):
+    def wrapped(gun_effects):
+        effect = resolve(gun_effects)
+        if effect is None or not _is_replay_playing():
+            return effect
+        prefix = 'content/EffectPrefabs/'
+        overrides = {}
+        for field in ('explosion', 'groundwave'):
+            item = getattr(effect, field, None)
+            path = getattr(item, 'prefab', '')
+            if path and path.startswith(prefix):
+                variant = prefix + 'wotgim_replay/' + path[len(prefix):]
+                if is_file(variant):
+                    overrides[field] = item._replace(prefab=variant)
+        return effect._replace(**overrides) if overrides else effect
+    return wrapped
+
+
+def _hook_blast_prefabs():
+    try:
+        import ResMgr
+    except ImportError:
+        return
+    is_file = getattr(ResMgr, 'isFile', None)
+    if is_file is None:
+        return
+    modules = []
+    # Both callers import the resolver by name, so changing only the helper leaves stale aliases.
+    for name in ('helpers.prefab_effects', 'vehicle_extras', 'vehicle_appearance.common_tank_appearance'):
+        try:
+            modules.append(__import__(name, fromlist=['resolveGunPrefabEffects']))
+        except ImportError:
+            continue
+    for module in modules:
+        original = getattr(module, 'resolveGunPrefabEffects', None)
+        if original is not None:
+            wrapper = _replay_gun_prefab(original, is_file)
+            module.resolveGunPrefabEffects = wrapper
+            _blast_prefab_hooks.append((module, original, wrapper))
+
+
+def _unhook_blast_prefabs():
+    for module, original, wrapper in _blast_prefab_hooks:
+        if module.resolveGunPrefabEffects is wrapper:
+            module.resolveGunPrefabEffects = original
+    del _blast_prefab_hooks[:]
 
 
 def _notify(msg):
@@ -161,14 +226,14 @@ def _notify(msg):
         pass
 
 
-def _schedule_cb(delay, fn):
+def _schedule_cb(delay, fn, during_seek=False):
     holder = [None]
 
     def _runner():
         cb_id = holder[0]
         if cb_id is not None:
             _pending_cbs.discard(cb_id)
-        if not _is_replay_playing():
+        if not during_seek and not _is_replay_playing():
             return
         try:
             fn()
@@ -211,7 +276,7 @@ def _get_replay_path():
         for attr in ('_BattleReplay__fileName', 'replayFileName', 'fileName', 'replayName'):
             val = getattr(ctrl, attr, None)
             if val:
-                return str(val)
+                return val
     return ''
 
 
@@ -264,7 +329,7 @@ def _in_video_mode():
     return aih is not None and getattr(aih, 'ctrlModeName', None) == getattr(CTRL_MODE_NAME, 'VIDEO', 'video')
 
 
-def _toggle_free_camera():
+def _toggle_free_camera(notify=True):
     global _prev_mode, _desired_video_fov, _shown_video_fov
     if not _is_replay_playing():
         return
@@ -281,6 +346,8 @@ def _toggle_free_camera():
             LOG_WARNING('[WOT-GIM Replay] Could not enter video mode (current=%s)' % (getattr(aih, 'ctrlModeName', None),))
             return
         _desired_video_fov = _shown_video_fov = float(BigWorld.projection().fov)
+        if not notify:
+            return
         try:
             ctrl = getattr(BattleReplay, 'g_replayCtrl', None)
             fn = getattr(ctrl, '_BattleReplay__showInfoMessage', None) if ctrl is not None else None
@@ -306,7 +373,10 @@ def _toggle_free_camera():
         finally:
             if need_guard:
                 aih._AvatarInputHandler__isArenaStarted = orig_started
-        _notify('WOT G.I.M: Free Camera OFF')
+        if notify:
+            if studio is not None:
+                studio.free_camera_left()
+            _notify('WOT G.I.M: Free Camera OFF')
 
 
 def _get_battle_page():
@@ -332,6 +402,13 @@ def _get_battle_page():
             return cm.getView(ViewTypes.VIEW)
     except Exception:
         pass
+    return None
+
+
+def _hud_visible():
+    page = _get_battle_page()
+    if page is not None and hasattr(page, 'isGuiVisible'):
+        return bool(page.isGuiVisible())
     return None
 
 
@@ -635,14 +712,19 @@ def _is_time_warp_in_progress():
 
 
 def _on_time_warp_finish(*_args, **_kwargs):
-    if studio is not None and _is_replay_playing():
+    if studio is not None:
         studio.wake_again()
+
+
+def _on_time_warp_start(*_args, **_kwargs):
+    if studio is not None:
+        studio.seek_started()
 
 
 def _cleanup_state(*_args, **_kwargs):
     global _prev_mode, _last_rot_ts, _desired_video_fov, _shown_video_fov
     if studio is not None:
-        studio.sleep()
+        studio.sleep(ending=True)
     _cancel_all_cbs()
     _prev_mode = None
     _last_rot_ts = None
@@ -650,7 +732,12 @@ def _cleanup_state(*_args, **_kwargs):
 
 
 def _on_replay_terminated(*_args, **_kwargs):
-    _cleanup_state()
+    warping = getattr(g_replayEvents, 'isTimeWarp', False)
+    if _is_time_warp_in_progress() or bool(warping() if callable(warping) else warping):
+        if studio is not None:
+            studio.seek_started()
+    else:
+        _cleanup_state()
 
 
 def _vehicle_shot_info(veh):
@@ -698,15 +785,28 @@ def _call_orig(fn, self_obj, args, kwargs):
         return fn(self_obj)
 
 
-def _wrapped_veh_shooting(self, *args, **kwargs):
-    res = _call_orig(_orig_veh_shooting, self, args, kwargs)
-    if studio is not None and _is_replay_playing():
+def _wrapped_projectile_add(self, shotID, effectsDescr, prefabEffIndex, gravity, refStartPoint, refVelocity,
+                            startPoint, maxDistance, shellTypeIdx, shellCaliber, attackerID=0,
+                            tracerCameraPos=None, gunInstallationIndex=None):
+    # The vehicle shooting event can start an entire burst. The projectile event fires for each round.
+    if gunInstallationIndex is None:
+        result = _orig_projectile_add(self, shotID, effectsDescr, prefabEffIndex, gravity, refStartPoint, refVelocity,
+                                      startPoint, maxDistance, shellTypeIdx, shellCaliber, attackerID, tracerCameraPos)
+    else:
+        result = _orig_projectile_add(self, shotID, effectsDescr, prefabEffIndex, gravity, refStartPoint, refVelocity,
+                                      startPoint, maxDistance, shellTypeIdx, shellCaliber, attackerID, tracerCameraPos,
+                                      gunInstallationIndex)
+    if studio is not None and _is_replay_playing() and not _is_time_warp_in_progress():
         try:
-            pos, direction, caliber = _vehicle_shot_info(self)
-            studio.on_shot(getattr(self, 'id', 0), pos, direction, caliber)
-        except Exception:
+            muzzle = refStartPoint if hasattr(refStartPoint, 'x') else Math.Vector3(refStartPoint)
+            velocity = refVelocity if hasattr(refVelocity, 'x') else Math.Vector3(refVelocity)
+            length = math.sqrt(velocity.x ** 2 + velocity.y ** 2 + velocity.z ** 2)
+            if length:
+                studio.on_shot(attackerID, (muzzle.x, muzzle.y, muzzle.z),
+                               (velocity.x / length, velocity.y / length, velocity.z / length), shellCaliber)
+        except (AttributeError, TypeError, ValueError):
             pass
-    return res
+    return result
 
 
 def _wrapped_veh_damage_shot(self, *args, **kwargs):
@@ -747,7 +847,7 @@ def _wrapped_veh_damage_explosion(self, *args, **kwargs):
 def init():
     global _hooked
     global _orig_br_handle_mouse_event, _orig_br_handle_key_event, _orig_vc_handle_mouse_event, _orig_vc_update
-    global _orig_veh_shooting, _orig_veh_damage_shot, _orig_veh_damage_explosion
+    global _orig_projectile_add, _orig_veh_damage_shot, _orig_veh_damage_explosion
     if _hooked:
         return
     try:
@@ -762,6 +862,12 @@ def init():
             studio.init(sys.modules[__name__])
             _orig_br_handle_key_event = br_cls.handleKeyEvent
             br_cls.handleKeyEvent = _wrapped_br_handle_key_event
+        if studio is not None:
+            try:
+                _hook_blast_prefabs()
+            except Exception as exc:
+                _unhook_blast_prefabs()
+                LOG_WARNING('[WOT-GIM Replay] Could not enable replay blast prefabs: %s' % (exc,))
         if VideoCamera is not None:
             if hasattr(VideoCamera, 'handleMouseEvent'):
                 _orig_vc_handle_mouse_event = VideoCamera.handleMouseEvent
@@ -769,16 +875,18 @@ def init():
             if hasattr(VideoCamera, '_update'):
                 _orig_vc_update = VideoCamera._update
                 VideoCamera._update = _wrapped_vc_update
+        if studio is not None and ProjectileMover is not None:
+            _orig_projectile_add = ProjectileMover.add
+            ProjectileMover.add = _wrapped_projectile_add
         if Vehicle is not None:
-            if hasattr(Vehicle, 'showShooting'):
-                _orig_veh_shooting = Vehicle.showShooting
-                Vehicle.showShooting = _wrapped_veh_shooting
             if hasattr(Vehicle, 'showDamageFromShot'):
                 _orig_veh_damage_shot = Vehicle.showDamageFromShot
                 Vehicle.showDamageFromShot = _wrapped_veh_damage_shot
             if hasattr(Vehicle, 'showDamageFromExplosion'):
                 _orig_veh_damage_explosion = Vehicle.showDamageFromExplosion
                 Vehicle.showDamageFromExplosion = _wrapped_veh_damage_explosion
+        if hasattr(g_replayEvents, 'onTimeWarpStart'):
+            g_replayEvents.onTimeWarpStart += _on_time_warp_start
         g_replayEvents.onTimeWarpFinish += _on_time_warp_finish
         g_replayEvents.onReplayTerminated += _on_replay_terminated
         _hooked = True
@@ -790,8 +898,9 @@ def init():
 def fini():
     global _hooked
     global _orig_br_handle_mouse_event, _orig_br_handle_key_event, _orig_vc_handle_mouse_event, _orig_vc_update
-    global _orig_veh_shooting, _orig_veh_damage_shot, _orig_veh_damage_explosion
+    global _orig_projectile_add, _orig_veh_damage_shot, _orig_veh_damage_explosion
     _cleanup_state()
+    _unhook_blast_prefabs()
     if _hooked:
         try:
             inst = getattr(InputHandler, 'g_instance', None)
@@ -815,10 +924,10 @@ def fini():
                     VideoCamera._update = _orig_vc_update
         except Exception:
             pass
+        if _orig_projectile_add is not None:
+            ProjectileMover.add = _orig_projectile_add
         try:
             if Vehicle is not None:
-                if _orig_veh_shooting is not None:
-                    Vehicle.showShooting = _orig_veh_shooting
                 if _orig_veh_damage_shot is not None:
                     Vehicle.showDamageFromShot = _orig_veh_damage_shot
                 if _orig_veh_damage_explosion is not None:
@@ -826,6 +935,8 @@ def fini():
         except Exception:
             pass
         try:
+            if hasattr(g_replayEvents, 'onTimeWarpStart'):
+                g_replayEvents.onTimeWarpStart -= _on_time_warp_start
             g_replayEvents.onTimeWarpFinish -= _on_time_warp_finish
             g_replayEvents.onReplayTerminated -= _on_replay_terminated
         except Exception:
@@ -834,7 +945,7 @@ def fini():
         _orig_br_handle_key_event = None
         _orig_vc_handle_mouse_event = None
         _orig_vc_update = None
-        _orig_veh_shooting = None
+        _orig_projectile_add = None
         _orig_veh_damage_shot = None
         _orig_veh_damage_explosion = None
         _hooked = False

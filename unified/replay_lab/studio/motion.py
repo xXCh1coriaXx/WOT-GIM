@@ -109,6 +109,39 @@ def from_scale(place, ends):
     return ends[0] * (ends[1] / ends[0]) ** place
 
 
+class TankMotion(object):
+    """Damped suspension movement driven by the vehicle's pose."""
+
+    def __init__(self):
+        self.clear()
+
+    def clear(self):
+        self.last = None
+        self.offset = (0.0,) * 6
+
+    def step(self, pose, dt):
+        previous, self.last = self.last, pose
+        if pose is None or previous is None or previous[0] != pose[0]:
+            self.offset = (0.0,) * 6
+            return self.offset
+        if dt <= 0.0:
+            return self.offset
+        dx, dy, dz = (b - a for a, b in zip(previous[1], pose[1]))
+        distance = math.hypot(dx, dz)
+        if distance > 30.0 * dt + 1.0 or abs(dy) > 10.0 * dt + 0.5:
+            self.offset = (0.0,) * 6
+            return self.offset
+        pitch = wrap(pose[2][1] - previous[2][1])
+        roll = wrap(pose[2][2] - previous[2][2])
+        pitch_rate = max(-0.7, min(0.7, pitch / dt))
+        roll_rate = max(-0.7, min(0.7, roll / dt))
+        bounce = max(-1.0, min(1.0, dy / (dt * 2.5)))
+        target = (0.0, 0.014 * bounce, 0.0, 0.0, -0.015 * pitch_rate, -0.018 * roll_rate)
+        share = 1.0 - math.exp(-dt / 0.12)
+        self.offset = tuple(value + (wanted - value) * share for value, wanted in zip(self.offset, target))
+        return self.offset
+
+
 class Impulse(object):
     """6-DOF damped spring oscillator with speed-of-sound delay queue (framerate-independent)."""
 
@@ -144,9 +177,9 @@ class Impulse(object):
         self._apply_kick(pos_vel, ypr_vel, omega, zeta)
 
     def _apply_kick(self, pos_vel, ypr_vel, omega, zeta):
-        for i in range(3):
-            self.pvel[i] += float(pos_vel[i])
-            self.avel[i] += float(ypr_vel[i])
+        for velocity, kick, cap in ((self.pvel, pos_vel, 9.0), (self.avel, ypr_vel, 3.2)):
+            for i, amount in enumerate(kick):
+                velocity[i] = min(cap, max(-cap, velocity[i] + float(amount)))
         self.omega = max(6.0, float(omega))
         self.zeta = max(0.15, float(zeta))
 

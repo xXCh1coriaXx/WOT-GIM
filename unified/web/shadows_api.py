@@ -114,7 +114,8 @@ def _make_build_runtime(
         )
         if rt["mods_dir"] and os.path.isdir(rt["mods_dir"]):
             deployment.require_current(game_closed=True)
-            _wg("_sync_wotmod", _sync_wotmod)(t_out, spec["wotmod"], paths["out_dir"], False, rt["mods_dir"], cancel_event=cancel_event)
+            _wg("_sync_wotmod", _sync_wotmod)(t_out, spec["wotmod"], paths["out_dir"], False, rt["mods_dir"],
+                                               cancel_event=cancel_event, prune_legacy=False)
 
     def _build_core(progress_cb, cancel_event):
         rt = _load_runtime_cfg()
@@ -124,7 +125,8 @@ def _make_build_runtime(
         if rt["mods_dir"]:
             deployment.require_current(game_closed=True)
             os.makedirs(rt["mods_dir"], exist_ok=True)
-            _wg("_sync_wotmod", _sync_wotmod)(res["path"], CORE_WOTMOD, paths["out_dir"], False, rt["mods_dir"], cancel_event=cancel_event)
+            _wg("_sync_wotmod", _sync_wotmod)(res["path"], CORE_WOTMOD, paths["out_dir"], False, rt["mods_dir"],
+                                               cancel_event=cancel_event, prune_legacy=False)
 
     def _build_camos(progress_cb, cancel_event, cpu_workers: int = 0):
         rt = _load_runtime_cfg()
@@ -146,7 +148,8 @@ def _make_build_runtime(
         )
         if rt["mods_dir"] and os.path.isdir(rt["mods_dir"]):
             deployment.require_current(game_closed=True)
-            _wg("_sync_wotmod", _sync_wotmod)(c_out, CAMOS_WOTMOD, paths["out_dir"], False, rt["mods_dir"], cancel_event=cancel_event)
+            _wg("_sync_wotmod", _sync_wotmod)(c_out, CAMOS_WOTMOD, paths["out_dir"], False, rt["mods_dir"],
+                                               cancel_event=cancel_event, prune_legacy=False)
 
     def _build_attachments(progress_cb, cancel_event):
         rt = _load_runtime_cfg()
@@ -183,6 +186,11 @@ def _make_build_runtime(
     }
 
 
+def _plan_apply_sync(cfg: Dict[str, Any], out_dir: str) -> tuple[Dict[str, Any], Dict[str, Any]]:
+    native = _wg("_inspect_native_shadow", _inspect_native_shadow)(cfg["game_dir"], normalize_shadows(cfg.get("shadows")))
+    return plan_sync(cfg["game_dir"], out_dir, cfg, native_status=native), native
+
+
 def _dispatch_apply_sync(
     config_path: str,
     job_mgr: JobManager,
@@ -195,8 +203,7 @@ def _dispatch_apply_sync(
     out_dir = paths["out_dir"]
     deployment = ClientDeploymentTarget.capture(cfg["game_dir"])
     shadows_cfg = normalize_shadows(cfg.get("shadows"))
-    native_st = _wg("_inspect_native_shadow", _inspect_native_shadow)(cfg["game_dir"], shadows_cfg)
-    plan = plan_sync(cfg["game_dir"], out_dir, cfg, native_status=native_st)
+    plan, native_st = _plan_apply_sync(cfg, out_dir)
     if not plan["valid"]:
         return 400, {"error": f"Invalid World of Tanks client directory: {cfg['game_dir']}"}
 
@@ -209,11 +216,14 @@ def _dispatch_apply_sync(
     else:
         do_native = False
 
+    blocker_keys = ("camos_error", "attachments_error", "replay_studio_error")
+    blocked = "\n".join(plan[key] for key in blocker_keys if plan.get(key))
     if plan["total_actions"] == 0 and not do_native:
-        blocked = plan.get("camos_error") or plan.get("attachments_error") or plan.get("replay_studio_error")
         if blocked:
             return 400, {"error": blocked}
-        return 200, {"ok": True, "already_synced": True, "message": "Everything is already up to date"}
+        reason = plan.get("native_blocked_reason") if apply_native_raw is None else None
+        message = f"Packages are up to date. Native options skipped: {reason}" if reason else "Everything is already up to date"
+        return 200, {"ok": True, "already_synced": True, "message": message}
 
     ops = _make_build_runtime(cfg, deployment, job_mgr)
     _load_runtime_cfg = ops["load_runtime_cfg"]
@@ -231,8 +241,10 @@ def _dispatch_apply_sync(
             rt_out = rt["paths"]["out_dir"]
             deployment.require_current(game_closed=True)
             os.makedirs(rt["mods_dir"], exist_ok=True)
-            _wg("_sync_wotmod", _sync_wotmod)(os.path.join(rt_out, CORE_WOTMOD), CORE_WOTMOD, rt_out,
-                         False, rt["mods_dir"], cancel_event=cancel_event)
+            _wg("_sync_wotmod", _sync_wotmod)(
+                os.path.join(rt_out, CORE_WOTMOD), CORE_WOTMOD, rt_out, False, rt["mods_dir"],
+                cancel_event=cancel_event, prune_legacy=False,
+            )
         subjobs.append(("Sync Unified Core", "core", _sync_core))
 
     # The current package must be published before removing a working predecessor.
@@ -274,20 +286,22 @@ def _dispatch_apply_sync(
         spec = all_specs[t_key]
         t_label = f"Sync {spec.get('display_name') or t_key}"
 
-        def _sync_tank(_pcb, _ce, name=spec["wotmod"]):
+        def _sync_tank(_pcb, cancel_event, name=spec["wotmod"]):
             deployment.require_current(game_closed=True)
-            _atomic_copy(os.path.join(out_dir, name), os.path.join(deployment.mods_dir, name))
+            _atomic_copy(os.path.join(out_dir, name), os.path.join(deployment.mods_dir, name),
+                         cancel_event=cancel_event)
 
         subjobs.append((t_label, t_key, _sync_tank))
 
     if plan["camos_build"]:
         subjobs.append(("Camouflages", "camos", lambda pcb, ce, cw=balanced_workers: _build_camos(pcb, ce, cpu_workers=cw)))
     elif plan["camos_sync"]:
-        def _sync_camos(_pcb, _ce):
+        def _sync_camos(_pcb, cancel_event):
             rt = _load_runtime_cfg()
             if rt["mods_dir"] and os.path.isdir(rt["mods_dir"]):
                 deployment.require_current(game_closed=True)
-                _atomic_copy(os.path.join(rt["paths"]["out_dir"], CAMOS_WOTMOD), os.path.join(rt["mods_dir"], CAMOS_WOTMOD))
+                _atomic_copy(os.path.join(rt["paths"]["out_dir"], CAMOS_WOTMOD),
+                             os.path.join(rt["mods_dir"], CAMOS_WOTMOD), cancel_event=cancel_event)
         subjobs.append(("Sync Camouflages", "camos", _sync_camos))
 
     if plan.get("attachments_action") == "build":
@@ -307,6 +321,12 @@ def _dispatch_apply_sync(
             sync_camera_studio_package(Path(out_dir) / REPLAY_STUDIO_WOTMOD, deployment.mods_dir, cancel_event)
 
         subjobs.append(("Sync Camera Studio", "replay_studio", _sync_replay_studio))
+
+    if blocked:
+        def _report_blocked_changes(_pcb, _ce):
+            raise RuntimeError(blocked)
+
+        subjobs.append(("Blocked changes", None, _report_blocked_changes, {"exclusive": True}))
 
     label = "Apply Core & Native" if apply_native_raw is True else "Apply & Sync"
     if not job_mgr.start(label, subjobs=subjobs, queueable=True, lock_key=cfg["game_dir"], lock_out_dir=out_dir):

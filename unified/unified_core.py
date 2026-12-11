@@ -16,6 +16,7 @@ import shutil
 import sys
 import threading
 import time
+import xml.etree.ElementTree as ET
 import zipfile
 from collections import OrderedDict
 from dataclasses import dataclass
@@ -517,7 +518,7 @@ def _wotmod_metadata(path: str) -> Optional[tuple[str, frozenset[str]]]:
             except KeyError:
                 meta_xml = ""
             dds_entries = frozenset(n.lower() for n in zf.namelist() if n.lower().endswith(".dds"))
-    except (OSError, zipfile.BadZipFile):
+    except (OSError, RuntimeError, zipfile.BadZipFile):
         return None
     val = (meta_xml, dds_entries)
     with _WOTMOD_META_LOCK:
@@ -575,12 +576,40 @@ def _any_native_enabled(shadows: Dict[str, Any]) -> bool:
     return any(bool(shadows.get(k, False)) for k in NATIVE_FEATURE_KEYS)
 
 
-def _remove_files(directory: str, filenames: List[str], *, strict: bool = False) -> List[str]:
+def _cleanup_filename(name: str) -> bool:
+    return bool(name) and not any(char in name for char in "/\\:") and name.lower().endswith(".wotmod")
+
+
+def _cleanup_package_owned(directory: str, other_dir: str, name: str) -> bool:
+    if not directory or not _cleanup_filename(name):
+        return False
+    path = os.path.join(directory, name)
+    if os.path.islink(path) or not os.path.isfile(path):
+        return False
+    owned = _owned_meta_id(path)
+    if owned is not None:
+        return owned
+    # Older standalone packages lack a metadata ID. Require a separate matching build.
+    references = [other_dir] if other_dir else []
+    if name in SUPERSEDED_WOTMODS:
+        references.append(os.path.join(_SHADOWS_DIR, "dist"))
+    for reference in references:
+        other = os.path.join(reference, name)
+        try:
+            if (not os.path.islink(other) and os.path.isfile(other) and not os.path.samefile(path, other)
+                    and sha256_file(path) == sha256_file(other)):
+                return True
+        except OSError:
+            continue
+    return False
+
+
+def _remove_files(directory: str, filenames: List[str]) -> List[str]:
     removed: List[str] = []
     if not directory or not os.path.isdir(directory):
         return removed
     for name in filenames:
-        if os.path.basename(name) != name or not name.lower().endswith(".wotmod"):
+        if not _cleanup_filename(name):
             raise ValueError(f"Invalid mod filename: {name}")
         path = os.path.join(directory, name)
         if os.path.isfile(path):
@@ -589,22 +618,22 @@ def _remove_files(directory: str, filenames: List[str], *, strict: bool = False)
                 removed.append(name)
                 print(f"[CLEANUP] Removed {name} from {directory}")
             except OSError as err:
-                if strict:
-                    raise RuntimeError(f"Could not remove {path}: {err}") from err
-                print(f"[WARN] Could not remove {path}: {err}")
+                raise RuntimeError(f"Could not remove {path}: {err}") from err
     return removed
 
 
 def cleanup_sync_packages(mods_dir: str, out_dir: str, plan: Dict[str, Any]) -> List[str]:
-    _remove_files(out_dir, plan["superseded_remove"], strict=True)
+    retired = [name for name in plan["superseded_remove"] if _cleanup_package_owned(out_dir, mods_dir, name)]
     names = set(plan["superseded_remove"]) | set(plan["tanks_remove"])
     if plan["camos_remove"]:
         names.add(CAMOS_WOTMOD)
+    names = {name for name in names if _cleanup_package_owned(mods_dir, out_dir, name)}
     if plan.get("attachments_action") == "remove" and is_attachment_archive(Path(mods_dir) / ATTACHMENT_WOTMOD):
         names.add(ATTACHMENT_WOTMOD)
     if plan.get("replay_studio_action") == "remove" and is_camera_studio_archive(Path(mods_dir) / REPLAY_STUDIO_WOTMOD):
         names.add(REPLAY_STUDIO_WOTMOD)
-    return _remove_files(mods_dir, sorted(names), strict=True)
+    _remove_files(out_dir, retired)
+    return _remove_files(mods_dir, sorted(names))
 
 
 def resolve_albedo_tank_specs(config: Dict[str, Any], game_dir: str,
@@ -857,6 +886,7 @@ def plan_sync(
             "native_apply": False,
             "native_blocked_reason": "",
             "superseded_remove": [],
+            "cleanup_preserved": [],
         }
 
     same_dir = os.path.normcase(os.path.abspath(out_dir)) == os.path.normcase(os.path.abspath(mods_dir))
@@ -911,7 +941,6 @@ def plan_sync(
             camos_error, camos_match = archive_facts.camos_error, archive_facts.camos_match
     camos_build = include_camos and not camos_error and not camos_match
     camos_sync = include_camos and not camos_error and camos_match and _needs_copy(CAMOS_WOTMOD)
-    camos_remove = not include_camos and os.path.isfile(os.path.join(mods_dir, CAMOS_WOTMOD))
     attachments = attachments_status if attachments_status is not None else attachment_package_status(
         game_dir, out_dir, mods_dir, config,
     )
@@ -923,19 +952,35 @@ def plan_sync(
     if include_camos:
         enabled_names.add(CAMOS_WOTMOD)
 
-    disabled_in_mods = {
+    cleanup_preserved: List[str] = []
+
+    def removable(directory: str, other_dir: str, name: str) -> bool:
+        if not _cleanup_filename(name):
+            return False
+        path = os.path.join(directory, name)
+        if not os.path.islink(path) and not os.path.isfile(path):
+            return False
+        if _cleanup_package_owned(directory, other_dir, name):
+            return True
+        cleanup_preserved.append(path)
+        return False
+
+    camos_remove = not include_camos and removable(mods_dir, out_dir, CAMOS_WOTMOD)
+    legacy_names = set(SUPERSEDED_WOTMODS)
+    ignored_tank_names = enabled_names | legacy_names | {CAMOS_WOTMOD}
+    disabled_tanks = {
         entry["wotmod"]
         for entry in config.get("tanks", [])
         if not entry.get("enabled", True) and entry.get("wotmod")
-    } - enabled_names
-    tanks_remove = sorted(
-        {name for name in disabled_in_mods if os.path.isfile(os.path.join(mods_dir, name))}
-        | set(_orphan_tank_archives(mods_dir, enabled_names))
-    )
-    superseded_remove = [
-        name for name in sorted(SUPERSEDED_WOTMODS)
-        if os.path.isfile(os.path.join(mods_dir, name)) or os.path.isfile(os.path.join(out_dir, name))
-    ]
+    } - ignored_tank_names
+    orphans = set(_orphan_tank_archives(mods_dir, ignored_tank_names))
+    tanks_remove = [name for name in sorted(disabled_tanks | orphans) if removable(mods_dir, out_dir, name)]
+    superseded_remove = []
+    for name in sorted(SUPERSEDED_WOTMODS):
+        installed_owned = removable(mods_dir, out_dir, name)
+        local_owned = removable(out_dir, mods_dir, name)
+        if installed_owned or local_owned:
+            superseded_remove.append(name)
 
     native_apply = False
     native_blocked_reason = ""
@@ -998,6 +1043,7 @@ def plan_sync(
         "native_apply": native_apply,
         "native_blocked_reason": native_blocked_reason,
         "superseded_remove": superseded_remove,
+        "cleanup_preserved": sorted(set(cleanup_preserved)),
     }
 
 
@@ -1255,10 +1301,13 @@ def _owned_meta_id(path: str) -> Optional[bool]:
     meta = _wotmod_metadata(path)
     if meta is None:
         return False  # unreadable archive: not provably ours
-    match = re.search(r"<id>\s*([^<]*?)\s*</id>", meta[0])
-    if not match:
+    if not meta[0]:
         return None
-    return match.group(1).startswith(_OWNED_META_ID_PREFIXES)
+    try:
+        identifier = ET.fromstring(meta[0]).findtext("id", "").strip()
+    except ET.ParseError:
+        return False
+    return identifier.startswith(_OWNED_META_ID_PREFIXES) if identifier else None
 
 
 def _known_owned_names(config: Dict[str, Any]) -> set[str]:
@@ -1767,7 +1816,7 @@ def main() -> None:
     out_dir = app_paths.resolve_storage_paths(cfg, default_out_dir=DEFAULT_OUT_DIR)["out_dir"]
     if args.stock:
         with mutation_lock(game_dir, out_dir):
-            res = restore_stock(game_dir, cfg)
+            res = restore_stock(game_dir, cfg, out_dir=out_dir)
         print(f"[STOCK] Removed: {res['removed_mods']}")
         for error in res["errors"]:
             print(f"[ERROR] {error}", file=sys.stderr)

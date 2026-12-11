@@ -7,6 +7,7 @@ import re
 import subprocess
 import sys
 import time
+import uuid
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -83,37 +84,57 @@ def run_capture(client: Path, replay: Path, output: Path, mod_out: Path, folder:
         changes = {} if original[DLL] is not None else {b"enabled": b"Enabled=0"}
         ini = _change_ini(original[INI] if original[INI] is not None else (PROXY_BUILD / INI.name).read_bytes(), changes)
         folder.mkdir(parents=True, exist_ok=True)
-        before = set(folder.glob("*.rdc"))
+        prefix = time.strftime("wot_%Y%m%d_%H%M%S_") + uuid.uuid4().hex[:8]
         env = dict(os.environ, WOTGIM_RENDERDOC=str(engine.DLL),
-                   WOTGIM_RENDERDOC_OUT=str(folder / time.strftime("wot_%Y%m%d_%H%M%S")))
+                   WOTGIM_RENDERDOC_OUT=str(folder / prefix))
         about = json.dumps({"replay": replay.name, "mods": mods, "proxy": _settings(ini)}, indent=1).encode("utf-8")
         log_path = client / LOG
-        log_start = log_path.stat().st_size if log_path.is_file() else 0
+        try:
+            log_start = log_path.stat().st_size
+        except FileNotFoundError:
+            log_start = 0
 
         def session_log() -> bytes:
             try:
-                data = log_path.read_bytes()
-            except FileNotFoundError:
+                with log_path.open("rb") as log:
+                    if os.fstat(log.fileno()).st_size >= log_start:
+                        log.seek(log_start)
+                    return log.read()
+            except OSError:
                 return b""
-            return data[log_start:] if len(data) >= log_start else data
+
+        def session_frames() -> dict[Path, os.stat_result]:
+            frames = {}
+            for path in folder.glob(f"{prefix}*.rdc"):
+                try:
+                    frames[path] = path.stat()
+                except OSError:
+                    continue
+            return frames
 
         with transaction.temporary({DLL: capture_dll, INI: ini}, expected=original):
             _status(output, "starting", "Loading the replay with RenderDoc. This takes longer than usual.")
             game = open_replay(client, replay, env, mods=mods)
             ready, sizes, shown = False, {}, (0, False)
-            while game.poll() is None:
-                if not ready and LOADED in session_log():
-                    ready = True
-                    _status(output, "ready", "F10 is ready. Pause the replay, click inside the game, then press F10 once.")
-                # RenderDoc writes about 1 GB per frame. A file counts as saved once it stops growing.
-                previous, sizes = sizes, {path: path.stat().st_size for path in set(folder.glob("*.rdc")) - before}
-                saved = sum(size > 0 and previous.get(path) == size for path, size in sizes.items())
-                if shown != (shown := (saved, saved < len(sizes))):
-                    _status(output, "ready", "Saving the frame. Keep the game open." if shown[1] else
-                            f"Saved {saved} frame{'s' * (saved != 1)}. Press F10 for another, or close the game.")
-                time.sleep(1)
+            try:
+                while game.poll() is None:
+                    if not ready and LOADED in session_log():
+                        ready = True
+                        _status(output, "ready", "F10 is ready. Pause the replay, click inside the game, then press F10 once.")
+                    # RenderDoc writes about 1 GB per frame. A file counts as saved once it stops growing.
+                    previous, sizes = sizes, {path: stat.st_size for path, stat in session_frames().items()}
+                    saved = sum(size > 0 and previous.get(path) == size for path, size in sizes.items())
+                    if shown != (shown := (saved, saved < len(sizes))):
+                        _status(output, "ready", "Saving the frame. Keep the game open." if shown[1] else
+                                f"Saved {saved} frame{'s' * (saved != 1)}. Press F10 for another, or close the game.")
+                    time.sleep(1)
+            except BaseException:
+                # The replay may still have the proxy open. Restore after it releases the files.
+                game.wait()
+                raise
         write_atomic(folder / "last_session.log", session_log())
-        frames = sorted(set(folder.glob("*.rdc")) - before, key=lambda path: path.stat().st_mtime)
+        frames = [path for path, stat in sorted(session_frames().items(), key=lambda pair: pair[1].st_mtime)
+                  if stat.st_size > 0]
         for frame in frames:
             write_atomic(frame.with_suffix(".json"), about)
         if any(read_file(client / relative) != data for relative, data in original.items()):

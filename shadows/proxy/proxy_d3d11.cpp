@@ -803,6 +803,14 @@ HRESULT STDMETHODCALLTYPE ProxyDevice::CreateShaderResourceView(
     ID3D11Resource* pResource,
     const D3D11_SHADER_RESOURCE_VIEW_DESC* pDesc,
     ID3D11ShaderResourceView** ppSRView) {
+    // Only D32-upgraded atlases need special handling. Explicit color and BC
+    // views can go straight to D3D11 without querying the resource's tag.
+    if (pDesc && pDesc->Format != DXGI_FORMAT_R16_UNORM &&
+        pDesc->Format != DXGI_FORMAT_R16_FLOAT && pDesc->Format != DXGI_FORMAT_R32_FLOAT &&
+        pDesc->Format != DXGI_FORMAT_UNKNOWN) {
+        return m_real->CreateShaderResourceView(pResource, pDesc, ppSRView);
+    }
+
     ShadowAtlasTag tag = {};
     UINT sz = sizeof(tag);
     bool hasTag = (pResource &&

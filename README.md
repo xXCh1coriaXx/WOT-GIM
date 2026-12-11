@@ -46,9 +46,9 @@ That's it. Get close to your tank to see the difference.
 
 **Compare before and after.** Click any texture in **Vehicles**. Drag the slider, press **V** to switch between the original and upscaled version, and use **[** and **]** to change texture.
 
-**Replay Lab.** Open a replay from the **Replay Lab** tab. In the replay, press **F3** for the free camera. The tab lists all the controls, and installs the standalone `wotgim_camera_studio.wotmod` package.
+**Replay Lab.** Open a replay from the **Replay Lab** tab. Press **F3** for Free Camera and **F4** for Studio. Hold **Ctrl** to use the panel. Every tab has its own reset button, and a line at the bottom explains what the mouse is on. Camera and tracking settings carry through a rewind in the same replay. It follows the tank that recorded the replay. Switch on **Other tanks too** in the Tank tab to choose another one. Within 3 m of that tank, the free camera hears it from the inside. The **Audio** tab sets how loud the turning turret, the tracks, the engine and the idling engine are, and from how far you hear them. The standalone `wotgim_camera_studio.wotmod` selects enhanced muzzle-blast prefabs during replay playback.
 
-For films, hold **Ctrl** in a replay and click **Studio** (or press **F4**). The window has any replay speed, jumps in time, and film effects such as a blurred background (**Both**, **Far only**, or **Near only**) and black bars. In the free camera it maximizes game visual effects (without changing anti-aliasing), adds shot/hit camera reactions and amplified cannon blast waves on trees and grass, and includes camera smoothing, hand-held shake, and **camera paths** (**F5** point, **F6** play, **F7** record with 3s countdown). **T** locks on to the tank in the middle of the screen; the **Tank** tab can also circle it, attach to its hull/turret/gun, or place a 1st-person camera on the commander's **Cupola**. **Reset look** turns the effects off, and they end with the replay.
+For films, hold **Ctrl** in a replay and click **Studio** (or press **F4**). The window has any replay speed, jumps in time, and film effects such as a blurred background (**Both**, **Far only**, or **Near only**) and black bars. In the free camera it adds shot/hit camera reactions and amplified cannon blast waves on trees and grass, and includes camera smoothing and hand-held shake. **T** locks on to your tank (with **Other tanks too**, the one in the middle of the screen); the **Tank** tab can also circle it, attach to its hull/turret/gun, or place a 1st-person camera on the commander's **Cupola**, where the flying keys move your seat. Cupola has its own blur, which starts on with **Near only**, the nearest focus and 0%. **Reset look** turns the effects off, and they end with the replay. **Save settings**, at the bottom of every tab, makes every later replay start with your current look, Tank options, flying speed and Camera sliders. To keep several looks, press **Save** and a number in the **Look** tab, then press that number in any replay.
 
 **Frame Inspector.** Save everything the game draws in one frame, for you or an AI agent to study. Pick a replay, click **Open for F10**, pause where you want and press **F10**. Agents that work in this project find the saved frames on their own. It uses RenderDoc, which you install once in **Settings & Git** > **Setup Assistant**.
 
@@ -87,7 +87,7 @@ Close the game, open the app and click **Apply & Sync**. That's all.
 
 ## Uninstall
 
-Close the game and the app, then uninstall from **Windows Settings → Apps**. The game is put back to normal first, and you can choose whether to keep your data folder.
+Close the game and the app, then uninstall from **Windows Settings → Apps**. The uninstaller restores the configured game and keeps the data folder with your settings, saved frames and texture cache.
 
 ## Something not right?
 

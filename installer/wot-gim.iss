@@ -88,7 +88,6 @@ const
 var
   DataPage: TInputDirWizardPage;
   DownloadPage: TDownloadWizardPage;
-  UninstDataDir: String;
   NeedWebView2, NeedVCRedist: Boolean;
 
 { ---------- helpers shared by installer and uninstaller ---------- }
@@ -147,13 +146,6 @@ begin
       Result := True;
       Exit;
     end;
-end;
-
-function IsSafeDeleteTarget(const Dir: String): Boolean;
-begin
-  { never wipe a drive root or something that is clearly not a dedicated folder }
-  Result := (Length(RemoveBackslashUnlessRoot(Dir)) > 3) and
-            (CompareText(RemoveBackslashUnlessRoot(Dir), ExpandConstant('{userprofile}')) <> 0);
 end;
 
 { ---------- prerequisite detection ---------- }
@@ -281,10 +273,14 @@ var
 begin
   Result := False;
   Dir := RemoveBackslashUnlessRoot(Trim(DataPage.Values[0]));
-  AppDir := RemoveBackslashUnlessRoot(ExpandConstant('{app}'));
+  AppDir := RemoveBackslashUnlessRoot(ExpandFileName(ExpandConstant('{app}')));
   if (Length(Dir) < 3) or (Dir[2] <> ':') or (Dir[3] <> '\') then
-    Err := 'Please enter a full folder path, for example C:\WOT-GIM.'
-  else if (CompareText(Dir, AppDir) = 0) or (CompareText(Copy(Dir, 1, Length(AppDir) + 1), AppDir + '\') = 0) then
+  begin
+    Err := 'Please enter a full folder path, for example C:\WOT-GIM.';
+    Exit;
+  end;
+  Dir := RemoveBackslashUnlessRoot(ExpandFileName(Dir));
+  if (CompareText(Dir, AppDir) = 0) or (CompareText(Copy(Dir, 1, Length(AppDir) + 1), AppDir + '\') = 0) then
     Err := 'The data folder must be outside the program folder, because the program folder is removed on uninstall.'
   else
   begin
@@ -364,15 +360,13 @@ end;
 
 function InitializeUninstall: Boolean;
 var
-  Py, Core, GameDir: String;
+  Py, Restore: String;
   Code: Integer;
 begin
   Result := True;
-  UninstDataDir := ReadDataDirFromJson(ExpandConstant('{app}\install.json'));  { before files are removed }
-
   Py := ExpandConstant('{app}\python\python.exe');
-  Core := ExpandConstant('{app}\unified\unified_core.py');
-  if not (FileExists(Py) and FileExists(Core)) then
+  Restore := ExpandConstant('{app}\unified\uninstall_restore.py');
+  if not (FileExists(Py) and FileExists(Restore)) then
   begin
     Log('Restore skipped: program files missing');
     Exit;
@@ -389,36 +383,12 @@ begin
     Exit;
   end;
 
-  { Nothing to restore when the app never had a game folder configured, or it no longer exists. }
-  if UninstDataDir <> '' then
-    GameDir := ReadJsonString(AddBackslash(UninstDataDir) + 'config.json', 'game_dir')
-  else
-    GameDir := '';
-  if (UninstDataDir = '') or (not FileExists(AddBackslash(UninstDataDir) + 'config.json')) or
-     ((GameDir <> '') and (not DirExists(GameDir))) then
-  begin
-    Log('Restore skipped: no configured game folder');
-    Exit;
-  end;
-
-  if (not Exec(Py, '"' + Core + '" --stock', ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, Code)) or (Code <> 0) then
+  if (not Exec(Py, '-B "' + Restore + '"', ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, Code)) or (Code <> 0) then
   begin
     SuppressibleMsgBox('{#AppName} could not restore the stock game files (exit code ' + IntToStr(Code) + ').'#13#10#13#10 +
       'Close World of Tanks (and the launcher) completely, then run the uninstaller again.'#13#10#13#10 +
       'Uninstall has been cancelled so your game is not left with half-removed mods.',
       mbError, MB_OK, IDOK);
     Result := False;
-  end;
-end;
-
-procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
-begin
-  if (CurUninstallStep = usPostUninstall) and (UninstDataDir <> '') and DirExists(UninstDataDir) and
-     (not UninstallSilent) and IsSafeDeleteTarget(UninstDataDir) then
-  begin
-    if MsgBox('Also delete your {#AppName} data folder?'#13#10#13#10 + UninstDataDir + #13#10#13#10 +
-        'It contains your settings, built mods and the texture cache. This cannot be undone.',
-        mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES then
-      DelTree(UninstDataDir, True, True, True);
   end;
 end;

@@ -44,22 +44,3 @@ async function apiFetch(url, options = {}, retrySession = true) {
   }
   return data;
 }
-
-async function bootstrapFromServer() {
-  try {
-    const boot = await apiFetch("/api/bootstrap");
-    if (boot && typeof boot === "object") {
-      if (boot.status) state.status = boot.status;
-      if (boot.config) {
-        commitSavedConfig(boot.config, boot.revision, boot.available_models || null);
-      }
-      if (boot.garage_summary && !state.garage) {
-        state.garage = boot.garage_summary;
-      }
-      return true;
-    }
-  } catch {
-    // Graceful fallback to individual endpoints
-  }
-  return false;
-}

@@ -306,6 +306,8 @@ class _LineForwarder:
 def _download(url: str, sha256: str, dest: str, emit: Callable[[str], None],
               cancel_event: Optional[threading.Event]) -> None:
     """Stream url to dest, verifying SHA-256 before the file appears at dest."""
+    if cancel_event is not None and cancel_event.is_set():
+        raise BuildCancelled("Cancelled")
     os.makedirs(os.path.dirname(dest), exist_ok=True)
     request = urllib.request.Request(url, headers={"User-Agent": "WOT-GIM-Setup/1.0"})
     digest = hashlib.sha256()
@@ -330,6 +332,8 @@ def _download(url: str, sha256: str, dest: str, emit: Callable[[str], None],
                     emit(f"{os.path.basename(dest)}: {done >> 20} MB" + (f" of {total >> 20} MB" if total else ""))
         if digest.hexdigest() != sha256:
             raise RuntimeError(f"Checksum mismatch for {url}; the download was discarded")
+        if cancel_event is not None and cancel_event.is_set():
+            raise BuildCancelled("Cancelled")
         os.replace(tmp, dest)
     finally:
         if os.path.exists(tmp):
@@ -373,11 +377,29 @@ def _install_renderdoc(emit: Callable[[str], None], cancel_event: Optional[threa
             zf.extractall(unpacked)
         top = os.listdir(unpacked)
         source = os.path.join(unpacked, top[0]) if len(top) == 1 else unpacked
-        if not os.path.isfile(os.path.join(source, frame_engine.APP.name)):
-            raise RuntimeError(f"{frame_engine.APP.name} is missing from the RenderDoc archive")
-        if os.path.isdir(target):
-            os.rename(target, os.path.join(tmp, "old"))
-        os.rename(source, target)
+        for required in (frame_engine.APP.name, frame_engine.DLL.name):
+            if not os.path.isfile(os.path.join(source, required)):
+                raise RuntimeError(f"{required} is missing from the RenderDoc archive")
+        if not os.path.isdir(target):
+            os.rename(source, target)
+        else:
+            backup_dir = tempfile.mkdtemp(prefix=".renderdoc-backup-", dir=os.path.dirname(target))
+            backup = os.path.join(backup_dir, "old")
+            try:
+                os.rename(target, backup)
+                try:
+                    os.rename(source, target)
+                except OSError:
+                    try:
+                        os.rename(backup, target)
+                    except OSError as error:
+                        raise RuntimeError(f"RenderDoc could not be restored. Its previous files are in {backup}") from error
+                    raise
+                else:
+                    shutil.rmtree(backup)
+            finally:
+                if not os.path.exists(backup):
+                    os.rmdir(backup_dir)
     return "RenderDoc installed"
 
 

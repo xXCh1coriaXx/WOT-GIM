@@ -65,7 +65,7 @@ def game_folder() -> Path:
 
 def find_frame(name: str) -> Path:
     path = Path(name)
-    if path.suffix == ".rdc" and path.is_file():
+    if path.suffix.casefold() == ".rdc" and path.is_file():
         return path.resolve()
     folder = frames_folder()
     found = [p for p in sorted(folder.glob("*.rdc")) if name.casefold() in p.name.casefold()]
@@ -108,12 +108,15 @@ class Capture:
     def index(self) -> dict:
         if self._index is None:
             cache = self.files / "index.json"
-            stamp = [INDEX_VERSION, self.path.stat().st_size]
+            stat = self.path.stat()
+            stamp = [INDEX_VERSION, stat.st_size, stat.st_mtime_ns]
             try:
-                self._index = json.loads(cache.read_text(encoding="utf-8"))
+                cached = json.loads(cache.read_text(encoding="utf-8"))
             except (OSError, ValueError):
-                self._index = {}
-            if self._index.get("stamp") != stamp:
+                cached = None
+            if not isinstance(cached, dict) or cached.get("stamp") != stamp:
+                from build import write_atomic  # noqa: PLC0415
+
                 folder, screen = self.files / "shaders", self.files / "screen_replay.png"
                 folder.mkdir(exist_ok=True)
                 names = shaders.game_files(game_folder())
@@ -126,8 +129,10 @@ class Capture:
                         skip = unread[e.get("ps") or e["cs"]] if e.get("ps") or e.get("cs") else set()
                         e["reads"] = {t: name for register, name, t in e.pop("bound") if register not in skip}
                 index.update(stamp=stamp, mismatch=self._check_screen(screen))
-                cache.write_text(json.dumps(index), encoding="utf-8")
-                self._index = json.loads(cache.read_text(encoding="utf-8"))
+                serialized = json.dumps(index)
+                write_atomic(cache, serialized.encode("utf-8"))
+                cached = json.loads(serialized)
+            self._index = cached
         return self._index
 
     def _check_screen(self, replayed: Path) -> dict:
@@ -309,9 +314,10 @@ def _legend(texture: dict, values: dict, channel: str | None) -> dict:
 
 def _about(path: Path) -> dict:
     try:
-        return json.loads(path.with_suffix(".json").read_text(encoding="utf-8"))
+        about = json.loads(path.with_suffix(".json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {}
+    return about if isinstance(about, dict) else {}
 
 
 def cmd_list(args) -> dict:
@@ -736,7 +742,9 @@ def _same_moment(a: Capture, b: Capture, out: dict) -> list[str]:
             warnings.append("The frames come from different replays.")
         old, new = about[0].get("proxy", {}), about[1].get("proxy", {})
         out["with_mods"] = [about[0].get("mods"), about[1].get("mods")]
-        out["shadow_settings"] = {k: f"{old.get(k)}{ARROW}{new.get(k)}" for k in sorted({*old, *new}) if old.get(k) != new.get(k)}
+        if isinstance(old, dict) and isinstance(new, dict):
+            out["shadow_settings"] = {k: f"{old.get(k)}{ARROW}{new.get(k)}" for k in sorted({*old, *new})
+                                      if old.get(k) != new.get(k)}
     return warnings
 
 

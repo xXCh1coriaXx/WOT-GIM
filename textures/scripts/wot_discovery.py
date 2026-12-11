@@ -323,6 +323,18 @@ def scan_vehicle_catalog(game_dir: str, force: bool = False) -> List[Dict[str, A
     return [dict(item, skin_dirs=list(item["skin_dirs"])) for item in result]
 
 
+@lru_cache(maxsize=32)
+def _tank_members_by_vehicle(package_stamp: tuple[str, int, int]) -> Dict[str, List[str]]:
+    members: Dict[str, List[str]] = {}
+    for entry in wot_common.get_zip_toc(package_stamp[0]).namelist:
+        if not entry.startswith("vehicles/") or not entry.endswith(("_AM_hd.dds", "_ANM_hd.dds")):
+            continue
+        parts = entry.split("/", 3)
+        if len(parts) == 4:
+            members.setdefault(f"vehicles/{parts[1]}/{parts[2]}/", []).append(entry)
+    return members
+
+
 @lru_cache(maxsize=128)
 def _resolve_tank_textures_cached(
     norm_game_dir: str,
@@ -355,20 +367,16 @@ def _resolve_tank_textures_cached(
     results: List[Tuple[str, str, int, int, int, int, str, str]] = []
     seen_rel = set()
 
-    for pkg_path, _, _ in hd_pkg_stamps:
+    for package_stamp in hd_pkg_stamps:
+        pkg_path = package_stamp[0]
         pkg_name = os.path.basename(pkg_path)
         try:
+            entries = _tank_members_by_vehicle(package_stamp).get(prefix)
+            if not entries:
+                continue
             with zipfile.ZipFile(pkg_path, "r") as zf:
-                for entry in zf.namelist():
-                    if not entry.startswith(prefix):
-                        continue
-                    if entry.endswith("_AM_hd.dds"):
-                        tex_type = "AM"
-                    elif entry.endswith("_ANM_hd.dds"):
-                        tex_type = "ANM"
-                    else:
-                        continue
-
+                for entry in entries:
+                    tex_type = "ANM" if entry.endswith("_ANM_hd.dds") else "AM"
                     rel = entry[len(prefix):]
                     rel_low = rel.lower()
                     if is_excluded_tank_texture(rel_low):
@@ -621,6 +629,7 @@ def rescan_client_catalogs(game_dir: str) -> None:
 
     _CATALOG_CACHE.clear()
     _resolve_tank_textures_cached.cache_clear()
+    _tank_members_by_vehicle.cache_clear()
     _resolve_camo_specs_cached.cache_clear()
     _scan_camos.cache_clear()
     _vehicle_icon_index.cache_clear()

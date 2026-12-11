@@ -65,7 +65,6 @@ from unified_core import (
     finalize_storage_migration_cleanup,
     migrate_storage_folders,
     mutation_lock,
-    plan_sync,
     resolve_albedo_tank_specs,
     restore_stock,
     selected_attachment_ids,
@@ -80,8 +79,8 @@ from replay_lab import (
     parse_wotreplay_metadata,
 )
 from garage_sync.attachments import clear_attachment_discovery_cache, resolve_attachment_assets
-from garage_sync.reader import match_garage_snapshot
-from verify_unified import get_unified_status
+from garage_sync.reader import load_garage_snapshot, match_garage_snapshot
+from verify_unified import get_git_info, get_unified_status
 from unified.web.config_api import (
     _config_revision,
     _load_canonical_config,
@@ -111,7 +110,7 @@ from unified.web.http_utils import (
 )
 from unified.web.jobs import JobManager
 from unified.web.capture_api import capture_tools_for, picture as capture_picture
-from unified.web.shadows_api import _dispatch_apply_sync, _make_build_runtime, start_apply_sync_job, start_verify_job
+from unified.web.shadows_api import _dispatch_apply_sync, _make_build_runtime, _plan_apply_sync, start_apply_sync_job, start_verify_job
 from unified.web.textures_api import (
     _archive_dds_dims,
     _built_texture_archive,
@@ -125,20 +124,20 @@ from unified.web.textures_api import (
 )
 
 
-def _garage_summary(cfg: Dict[str, Any]) -> Optional[Dict[str, Any]]:
-    """Return lightweight garage snapshot summary, or None if unavailable."""
-    try:
-        from garage_sync.reader import match_garage_snapshot
-        snap = match_garage_snapshot(cfg.get("game_dir", ""))
-        if not isinstance(snap, dict):
-            return None
-        return {
-            "available": bool(snap.get("available", False)),
-            "vehicle_count": len(snap.get("vehicles") or []),
-            "captured_at": snap.get("captured_at"),
-        }
-    except Exception:
-        return None
+def _garage_summary() -> Dict[str, Any]:
+    """Summarize the snapshot without matching the client's texture catalogs."""
+    snapshot = load_garage_snapshot()
+    vehicles = {
+        str(vehicle.get("vehicle_dir") or "").strip()
+        for vehicle in (snapshot["vehicles"] if snapshot else ())
+        if isinstance(vehicle, dict)
+    }
+    vehicles.discard("")
+    return {
+        "available": snapshot is not None,
+        "vehicle_count": len(vehicles),
+        "captured_at": snapshot.get("updated_at") if snapshot else None,
+    }
 
 
 def make_handler(config_path: str, job_mgr: JobManager):
@@ -326,18 +325,21 @@ def make_handler(config_path: str, job_mgr: JobManager):
                     "status": status,
                     "config": cfg,
                     "revision": _config_revision(cfg),
-                    "garage_summary": _garage_summary(cfg),
+                    "garage_summary": _garage_summary(),
                 })
                 return
 
             if path == "/api/status":
                 try:
-                    cfg = ensure_unified_config(config_path)
+                    cfg = _load_canonical_config(config_path)
                     paths = _runtime_paths(cfg)
                     if qs.get("rescan") == ["1"]:
                         rescan_client_catalogs(cfg["game_dir"])
                         clear_attachment_discovery_cache()
-                    status = get_unified_status(cfg["game_dir"], paths["out_dir"], cfg)
+                    status = get_unified_status(
+                        cfg["game_dir"], paths["out_dir"], cfg,
+                        include_diagnostics=qs.get("diagnostics") != ["0"],
+                    )
                 except (OSError, ValueError, TypeError, KeyError) as err:
                     self._send_json(400, {"error": f"Could not load client status: {err}"})
                     return
@@ -345,7 +347,15 @@ def make_handler(config_path: str, job_mgr: JobManager):
                 status["job_running"] = job_state["running"]
                 status["jobs"] = job_state["jobs"]
                 status["job_revision"] = job_state["revision"]
+                status["config_revision"] = _config_revision(cfg)
                 self._send_json(200, status)
+                return
+
+            if path == "/api/diagnostics":
+                self._send_json(200, {
+                    "compute": hw_compute.detect_compute_devices(),
+                    "git": get_git_info(),
+                })
                 return
 
             if path == "/api/storage":
@@ -729,12 +739,16 @@ def make_handler(config_path: str, job_mgr: JobManager):
                     mods_dir = client_info.get("mods_dir", "") if client_info.get("valid") else ""
                     studio = camera_studio_package_status(paths["out_dir"], mods_dir, cfg, game_dir=cfg.get("game_dir", ""))
                     replays_dir = str(Path(cfg["game_dir"]) / "replays") if cfg.get("game_dir") else ""
-                    replays = enrich_client_replays(list_client_replays(cfg["game_dir"]), cfg["game_dir"])
+                    limit = int(qs.get("limit", ["0"])[0])
+                    if limit < 0:
+                        raise ValueError("limit must be 0 or more")
+                    replays = enrich_client_replays(list_client_replays(cfg["game_dir"], limit), cfg["game_dir"])
                     self._send_json(200, {
                         "enabled": studio["enabled"],
                         "studio": studio,
                         "replays_dir": replays_dir,
                         "client_replays": replays,
+                        "client_version": client_info.get("version", "") if client_info.get("valid") else "",
                         "wot_running": _wg("is_wot_running", is_wot_running)(),
                     })
                 except (OSError, ValueError) as err:
@@ -880,6 +894,22 @@ def make_handler(config_path: str, job_mgr: JobManager):
             if payload is None:
                 return
             path = urlparse(self.path).path
+
+            if path == "/api/sync-plan":
+                try:
+                    with CONFIG_IO_LOCK:
+                        disk = _load_canonical_config(config_path)
+                    candidate, conflicts, camos_touched, _ = _merge_config_patch(disk, payload)
+                    if conflicts:
+                        self._send_json(409, {"error": "Settings changed on disk. Use Save Config to resolve the conflict."})
+                        return
+                    _validate_and_normalize_config(candidate, disk, config_path, validate_camos=camos_touched)
+                    plan, _ = _plan_apply_sync(candidate, _runtime_paths(candidate)["out_dir"])
+                except (OSError, ValueError, TypeError, KeyError) as err:
+                    self._send_json(400, {"error": str(err)})
+                    return
+                self._send_json(200, {"plan": plan})
+                return
 
             if path == "/api/camo-selection":
                 try:

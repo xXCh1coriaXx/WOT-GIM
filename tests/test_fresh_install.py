@@ -1,11 +1,13 @@
 """A new install must start from neutral defaults plus what it detects on that PC, never the developer's setup."""
 
 import json
+import contextlib
 import os
 import sys
 import tempfile
 import types
 import unittest
+from pathlib import Path
 from unittest import mock
 
 REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
@@ -90,6 +92,36 @@ class DefaultConfigTests(unittest.TestCase):
         for key, value in mine.items():
             self.assertEqual(cfg[key], value)
         self.assertEqual(cfg["anm_model"], "4x-Normal-RG0-DXT5nm")  # missing keys still filled in
+
+
+class UninstallRestoreTests(unittest.TestCase):
+    def test_only_the_installed_configuration_can_select_the_restore_target(self):
+        from unified.uninstall_restore import main
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            data, game, output = root / "data", root / "game", root / "packages"
+            data.mkdir()
+            game.mkdir()
+            (root / "install.json").write_text(json.dumps({"data_dir": str(data)}), encoding="utf-8-sig")
+            config = data / "config.json"
+            core = types.SimpleNamespace(
+                app_paths=types.SimpleNamespace(resolve_storage_paths=lambda cfg: {"out_dir": str(output)}),
+                ensure_unified_config=mock.Mock(),
+                mutation_lock=mock.Mock(side_effect=lambda *args: contextlib.nullcontext()),
+                restore_stock=mock.Mock(return_value={"errors": [], "ok": True}),
+            )
+            with mock.patch.dict(sys.modules, {"unified_core": core}), \
+                    mock.patch.dict(os.environ, {"WOT_GAME_DIR": str(root), "WOT_GIM_DATA_DIR": str(root)}):
+                config.write_text("{}", encoding="utf-8")
+                self.assertEqual(main(root), 0)
+                core.restore_stock.assert_not_called()
+                config.write_text(json.dumps({"game_dir": str(game)}), encoding="utf-8")
+                self.assertEqual(main(root), 0)
+                self.assertEqual(os.environ["WOT_GIM_DATA_DIR"], str(data))
+            core.ensure_unified_config.assert_called_once_with(str(config))
+            core.mutation_lock.assert_called_once_with(str(game), str(output))
+            core.restore_stock.assert_called_once_with(str(game), core.ensure_unified_config.return_value, out_dir=str(output))
 
 
 class LocateGameDirTests(unittest.TestCase):

@@ -20,6 +20,7 @@ const state = (W.state = {
   draft: null,
   configRevision: null,
   storage: null,
+  diagnostics: null,
   staleVersions: null,
   unusedCache: null,
   availableModels: [],
@@ -31,6 +32,7 @@ const state = (W.state = {
   vehicleTextures: {},
   attachmentSaving: false,
   camoCatalog: [],
+  camoCatalogLoaded: false,
   camoSelection: new Set(),
   savedCamoSelection: null,
   camoScale: 4,
@@ -49,6 +51,8 @@ const state = (W.state = {
   eventSource: null,
   eventRevision: -1,
   replayLab: null,
+  replayLoading: false,
+  replayShown: 60,
   setup: null,
 });
 
@@ -86,48 +90,6 @@ function toast(message, kind = "ok") {
   setTimeout(() => el.remove(), 4000);
 }
 
-// Bounded thumbnail concurrency queue for texture galleries
-const MAX_THUMB_CONCURRENCY = 6;
-let activeThumbs = 0;
-const thumbQueue = [];
-
-function pumpThumbQueue() {
-  while (activeThumbs < MAX_THUMB_CONCURRENCY && thumbQueue.length > 0) {
-    const { img, src } = thumbQueue.shift();
-    if (!img.isConnected) continue;
-    activeThumbs += 1;
-    const done = () => {
-      activeThumbs = Math.max(0, activeThumbs - 1);
-      img.removeEventListener("load", done);
-      img.removeEventListener("error", done);
-      pumpThumbQueue();
-    };
-    img.addEventListener("load", done, { once: true });
-    img.addEventListener("error", done, { once: true });
-    img.src = src;
-  }
-}
-
-function queueThumb(img, src) {
-  if (!img || !src) return;
-  img.loading = "lazy";
-  img.decoding = "async";
-  if (activeThumbs < MAX_THUMB_CONCURRENCY) {
-    activeThumbs += 1;
-    const done = () => {
-      activeThumbs = Math.max(0, activeThumbs - 1);
-      img.removeEventListener("load", done);
-      img.removeEventListener("error", done);
-      pumpThumbQueue();
-    };
-    img.addEventListener("load", done, { once: true });
-    img.addEventListener("error", done, { once: true });
-    img.src = src;
-  } else {
-    thumbQueue.push({ img, src });
-  }
-}
-
 function debounce(fn, delayMs = 150) {
   let timer = null;
   return (...args) => {
@@ -139,5 +101,4 @@ function debounce(fn, delayMs = 150) {
   };
 }
 
-W.queueThumb = queueThumb;
 W.debounce = debounce;

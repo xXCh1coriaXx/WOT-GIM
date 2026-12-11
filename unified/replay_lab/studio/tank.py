@@ -5,12 +5,25 @@ import math
 
 import BigWorld
 import Math
+import SoundGroups
 from AvatarInputHandler import AimingSystems
 
 from . import motion
+from .options import settings
 
 PARTS = ('Hull', 'Turret', 'Gun')
+ABOUT = {'': 'Fly where you want.', 'Look': 'You fly, and the tank stays in the middle (T).',
+         'Orbit': 'The camera goes around the tank.', 'Ride': 'The camera rides on a part of the tank.',
+         'Cupola': 'You look out of the hatch.'}
 NEAR, FAR = 2.0, 150.0
+HEARD_STAY = 0.7                   # metres a tank is heard further than it starts
+# What 100% in the Audio tab means. 1 is the game's own volume, and twice as much is 6 dB more.
+TRACKS, ENGINE, TURRET = 4.0, 1.5, 16.0
+LOUDEST = 16.0                     # the game allows no more for one sound
+IDLE, CRAWL = 4.0, 2.0             # how much louder the engine gets at a standstill, and the tracks at walking pace
+FADE = 1.2                         # metres in which the sounds come in, on the way to the tank
+CHASSIS_SOUND, ENGINE_SOUND = 0, 1  # the game's TankSoundObjectsIndexes
+CUPOLA_PACE = 0.3                  # share of the flying speed, for small corrections at the hatch
 _PART_INDEX = {'Chassis': 0, 'Hull': 1, 'Turret': 2, 'Gun': 3}
 _FALLBACK_BOUNDS = {
     'Hull': ((-1.6, 0.0, -3.2), (1.6, 1.5, 3.2)),
@@ -165,7 +178,8 @@ def detect_cupola(found):
     else:
         result = (part, (0.0, bmax[1] + 0.15, (bmin[2] + bmax[2]) * 0.5 - 0.15))
 
-    _cupola_cache[key] = result
+    if cols is not None and hasattr(cols, 'collideLocal'):
+        _cupola_cache[key] = result
     return result
 
 
@@ -177,6 +191,14 @@ def vehicle(number):
     return found
 
 
+def destroyed(found):
+    alive = getattr(found, 'isAlive', None)
+    if alive is not None:
+        return not bool(alive() if callable(alive) else alive)
+    health = getattr(found, 'health', None)
+    return health is not None and health <= 0
+
+
 def part_matrix(found, part='Hull'):
     """Where this part of the tank is right now."""
     place = found.matrix
@@ -185,6 +207,139 @@ def part_matrix(found, part='Hull'):
         if part == 'Gun':
             place = AimingSystems.getGunMatrixProvider(found.typeDescriptor, place, found.appearance.gunMatrix)
     return Math.Matrix(place)
+
+
+def _distance_to_part(camera_position, found, part):
+    bounds = _part_bounds(found, part)
+    inverse = part_matrix(found, part)
+    inverse.invert()
+    local = _vec_tuple(inverse.applyPoint(camera_position))
+    return math.sqrt(sum(max(low - point, point - high, 0.0) ** 2
+                         for point, low, high in zip(local, bounds[0], bounds[1])))
+
+
+def own_tank():
+    """The number of the tank that recorded the replay."""
+    return getattr(BigWorld.player(), 'playerVehicleID', 0)
+
+
+class TurretSound(object):
+    """The turning turret of one tank, much louder. The game plays this sound only for the player's own tank, and
+    keeps it out of reach, so this is another one with the same event. Two of them, as one can only be so loud."""
+
+    def __init__(self):
+        self.sounds = []
+
+    def start(self, found):
+        self.stop()
+        turret = found.typeDescriptor.turret
+        event = getattr(turret, 'turretRotatorSoundManual', None)
+        if not event:
+            return
+        self.yaw, self.speed = None, 0.0
+        self.fastest = max(0.05, float(getattr(turret, 'rotationSpeed', 0.0) or 0.5))  # radians per second
+        for copy in range(2):
+            sound = SoundGroups.g_instance.WWgetSoundObject('wotgim_turret_%d_%d' % (found.id, copy), found.matrix)
+            if sound is None:
+                continue
+            self.sounds.append(sound)
+            sound.volume = 0.0
+            sound.setRTPC('RTPC_ext_turret_weight', float(getattr(turret, 'weight', 0.0) or 0.0) / 1000.0)
+            sound.setRTPC('RTPC_ext_turret_damaged', 0.0)
+            sound.setRTPC('RTPC_ext_turret_speed', 0.0)  # silent until it turns
+            sound.play(event)
+
+    def follow(self, found, seconds, near):
+        """`seconds` of the replay since the last call: 0 while it is paused. `near` is 0 at the edge of hearing, 1 inside."""
+        if not self.sounds:
+            return
+        yaw = float(part_matrix(found, 'Turret').yaw) - float(part_matrix(found).yaw)
+        turned = 0.0 if self.yaw is None else abs(motion.wrap(yaw - self.yaw))
+        self.yaw = yaw
+        wanted = min(1.0, turned / seconds / self.fastest) if seconds > 0.0 else 0.0
+        self.speed += (wanted - self.speed) * 0.6  # no hard steps between two calls
+        # The game makes a slow turret almost silent: 18 dB less at a tenth of its speed. A real drive is loud at once.
+        heard = self.speed ** 0.4 if self.speed > 0.02 else 0.0
+        volume = TURRET * settings['turret'] * near
+        for copy, sound in enumerate(self.sounds):
+            sound.volume = min(LOUDEST, max(0.0, volume - copy * LOUDEST))
+            sound.setRTPC('RTPC_ext_turret_speed', heard)
+
+    def stop(self):
+        sounds, self.sounds = self.sounds, []
+        for sound in sounds:
+            sound.stopAll()
+
+
+class TankAudio(object):
+    """Near a tank, its sounds play as they are heard from the inside, as loud as the Audio tab says.
+
+    The game's own mix is for a battle: an idling engine almost disappears. Here the quiet moments are lifted."""
+
+    def __init__(self):
+        self.audition, self.number = None, 0
+        self.turret = TurretSound()
+
+    def clear(self, camera_mode='video', vehicle_id=0):
+        self.turret.stop()
+        audition, self.audition, self.number = self.audition, None, 0
+        if audition:  # false once the game has taken the tank away
+            audition.onCameraChanged(camera_mode, vehicle_id)
+            self._volume(audition, 1.0, 1.0)
+
+    def follow(self, camera_position, seconds):
+        """Listen to the tank that recorded the replay, or to the nearest one if the player wants the others too.
+        `seconds` of the replay since the last call."""
+        best = None
+        numbers = (getattr(getattr(BigWorld.player(), 'arena', None), 'vehicles', None) or ()) if settings['others'] else (own_tank(),)
+        for number in numbers:
+            found = vehicle(number)
+            audition = None if found is None or destroyed(found) else getattr(found.appearance, 'engineAudition', None)
+            if not audition:
+                continue
+            if motion.length(_vec_tuple(camera_position), _vec_tuple(part_matrix(found).translation)) > settings['heard'] + 17.0:
+                continue  # its hull cannot be close enough
+            away = distance = min(_distance_to_part(camera_position, found, part) for part in ('Hull', 'Turret'))
+            if audition is self.audition:
+                distance -= HEARD_STAY  # so the sound does not switch to and fro at the edge, or between two tanks
+            if distance <= settings['heard'] and (best is None or distance < best[0]):
+                best = distance, audition, found, away
+        if best is None:
+            self.clear()
+            return
+        _, audition, found, away = best
+        if audition is not self.audition:
+            self.clear()
+            self.audition, self.number = audition, found.id
+            self.near, self.rest, self.place = 0.0, 1.0, None
+            # For the game the camera now sits in this tank, so it plays the full sounds instead of the simple far ones.
+            audition.onCameraChanged('sniper', found.id)
+            self.turret.start(found)
+        self._listen(found, seconds, min(1.0, max(0.0, (settings['heard'] + HEARD_STAY - away) / FADE)))
+        tracks = TRACKS * settings['tracks'] * (1.0 + (CRAWL - 1.0) * self.rest)
+        engine = ENGINE * settings['engine']
+        engine += (engine * IDLE * settings['idle'] - engine) * self.rest
+        self._volume(audition, 1.0 + (tracks - 1.0) * self.near, 1.0 + (engine - 1.0) * self.near)
+        self.turret.follow(found, seconds, self.near)
+
+    def _listen(self, found, seconds, near):
+        """Follow how near the camera is, and how much the tank stands still: 1 at rest, 0 when it drives or turns."""
+        self.near = near if abs(near - self.near) < 0.02 else (near + self.near) * 0.5
+        matrix = part_matrix(found)
+        before, self.place = self.place, (_vec_tuple(matrix.translation), float(matrix.yaw))
+        if before is None or seconds <= 0.0:
+            return
+        speed = motion.length(before[0], self.place[0]) / seconds
+        turning = abs(motion.wrap(self.place[1] - before[1])) / seconds
+        rest = 1.0 - min(1.0, max(speed / 4.0, turning / 0.35))  # 4 m/s is 14 km/h
+        self.rest += (rest - self.rest) * (0.5 if rest < self.rest else 0.15)  # gone at once when it drives off, back slowly
+
+    @staticmethod
+    def _volume(audition, tracks, engine):
+        for part, volume in ((CHASSIS_SOUND, tracks), (ENGINE_SOUND, engine)):
+            sound = audition.getSoundObject(part)
+            if sound is not None:
+                sound.volume = min(LOUDEST, volume)
 
 
 class Frame(object):
@@ -204,13 +359,39 @@ class Frame(object):
 
 
 class Tank(object):
+    KEPT = {'cupola_height': (-2.0, 0.8), 'soft': (0.0, 1.0), 'height': (0.0, 4.0), 'spin': (-1.05, 1.05)}
+
+    def options(self):
+        """What Save settings keeps. Where the camera is belongs to one tank and one battle, so it stays out."""
+        return dict(((name, getattr(self, name)) for name in self.KEPT), part=self.part, level=self.level, with_tank=self.with_tank)
+
+    def use(self, saved):
+        """Take over saved options, leaving out what makes no sense."""
+        for name, (least, most) in self.KEPT.items():
+            try:
+                value = float(saved[name])
+            except (KeyError, TypeError, ValueError, OverflowError):
+                continue
+            if least <= value <= most:
+                setattr(self, name, value)
+        if saved.get('part') in PARTS:
+            self.part = saved['part']
+        for name in ('level', 'with_tank'):
+            if isinstance(saved.get(name), bool):
+                setattr(self, name, saved[name])
+
     def __init__(self):
         self.number, self.mode = 0, ''
+        self.reset()
+
+    def reset(self):
+        """Reset controls and framing for the selected tank and mode."""
         self.part, self.level = 'Hull', True
         self.cupola_part, self.cupola_height = 'Turret', 0.0
         self.soft, self.height = 0.2, 1.5
         self.distance, self.angle, self.lift, self.spin, self.with_tank = 15.0, 0.0, 0.2, 0.0, False
-        self.aim = self.last = self.last_yaw = None
+        self.start()
+        self.reset_distance = True
 
     # --- choosing ---
 
@@ -223,9 +404,11 @@ class Tank(object):
                       key=lambda number: (crews[number].get('team') != mine, self.name(number), number))
 
     def name(self, number=None):
-        crew = BigWorld.player().arena.vehicles.get(self.number if number is None else number)
+        arena = getattr(BigWorld.player(), 'arena', None)
+        number = number or self.number or own_tank()
+        crew = getattr(arena, 'vehicles', {}).get(number)
         if crew is None:
-            return 'No tank chosen'
+            return 'Tank %d' % number
         kind = crew.get('vehicleType')
         return '%s  %s' % (kind.type.shortUserString if kind is not None else '?', crew.get('name', ''))
 
@@ -244,6 +427,12 @@ class Tank(object):
         if self.mode:
             self.mode = ''
             return
+        if not settings['others']:
+            if vehicle(own_tank()) is None:
+                raise LookupError('the tank that recorded the replay is not here')
+            self.number, self.mode = own_tank(), 'Look'
+            self.start()
+            return
         best = None
         for number in self.shown():
             place = part_matrix(vehicle(number)).translation
@@ -259,7 +448,7 @@ class Tank(object):
 
     def focus_bounds(self):
         """(view-space Z metres, half_depth metres) of the chosen or player's tank, or None if behind/hidden."""
-        found = vehicle(self.number or BigWorld.player().playerVehicleID)
+        found = vehicle(self.number or own_tank())
         if found is None:
             return None
         inv = Math.Matrix(BigWorld.camera().invViewMatrix)
@@ -295,38 +484,75 @@ class Tank(object):
 
     def set_mode(self, mode):
         self.mode = '' if self.mode == mode else mode
-        if self.mode and not self.number:
-            self.choose(BigWorld.player().playerVehicleID)
+        if self.mode and not (self.number and settings['others']):
+            self.number = own_tank()
         self.start()
 
     def start(self):
         self.aim = self.last = self.last_yaw = None
+        self.anchor = self.head = None
+        self.cupola_offset, self.cupola_roll = (0.0, 0.0, 0.0), 0.0
+        self.place_return = (0.0, 0.0, 0.0)
+        self.rejoin = self.seeking = False
+        self.reset_distance = False
+        self.cupola_part = 'Turret'
+
+    def suspend(self, seeking=False):
+        """Retain the shot while the replay unloads the current vehicle and camera."""
+        self.last = None
+        self.rejoin = True
+        self.seeking = self.seeking or seeking
+        if seeking:
+            self.place_return = (0.0, 0.0, 0.0)
+
+    def status(self):
+        if self.mode:
+            found = vehicle(self.number)
+            if found is None:
+                return 'Waiting for the tank.'
+            if destroyed(found):
+                return 'Tank destroyed. Framing kept.'
+        return ABOUT[self.mode]
+
+    def reaction_pose(self, number=None):
+        """A hull sample in world space, separate from the user's camera movement."""
+        number = number or (self.number if self.mode else 0)
+        found = vehicle(number)
+        if found is None or destroyed(found):
+            return None
+        hull = part_matrix(found)
+        return number, _vec_tuple(hull.translation), (float(hull.yaw), float(hull.pitch), float(getattr(hull, 'roll', 0.0)))
 
     # --- every frame ---
 
     def follow(self, camera, before, dt):
         """After the player moved the camera. `before` is where it was. Returns True when the tank changed the view."""
         found = vehicle(self.number) if self.mode else None
-        if found is None:
-            self.last = self.last_yaw = None
+        if found is None or destroyed(found):
+            if self.mode:
+                self.suspend()
             return False
+        rejoin, seeking = self.rejoin, self.seeking
+        self.rejoin = self.seeking = False
         if self.mode == 'Ride':
-            return self._ride(camera, part_matrix(found, self.part))
+            return self._ride(camera, part_matrix(found, self.part), dt, rejoin and not seeking)
         if self.mode == 'Cupola':
-            return self._cupola(camera, found)
+            return self._cupola(camera, before, found, dt, rejoin and not seeking)
         matrix = part_matrix(found)
         target = matrix.translation
         target = (target.x, target.y + self.height, target.z)
         fresh = self.aim is None
-        self.aim = target if fresh else motion.chase(self.aim, target, self.soft, dt)
+        self.aim = target if fresh or seeking else motion.chase(self.aim, target, self.soft, dt)
         place, turn = camera._position, camera._ypr
         if self.mode == 'Orbit':
             yaw = float(matrix.yaw)
             if fresh:
                 here = (place.x, place.y, place.z)
                 self.angle, self.lift = motion.look(here, self.aim)
-                self.distance = min(FAR, max(NEAR, motion.length(here, self.aim)))
-            else:
+                if not self.reset_distance:
+                    self.distance = min(FAR, max(NEAR, motion.length(here, self.aim)))
+                self.reset_distance = False
+            elif not rejoin:
                 self.angle += motion.wrap(turn.x - before[1].x) + self.spin * dt
                 self.lift = max(-1.4, min(1.4, self.lift + turn.y - before[1].y))
                 if self.with_tank and self.last_yaw is not None:
@@ -334,6 +560,8 @@ class Tank(object):
                 ahead = motion.forward(before[1].x, before[1].y)
                 walked = sum(a * b for a, b in zip(ahead, (place.x - before[0].x, place.y - before[0].y, place.z - before[0].z)))
                 self.distance = min(FAR, max(NEAR, self.distance - walked))
+            elif self.with_tank and self.last_yaw is not None:
+                self.angle += motion.wrap(yaw - self.last_yaw)
             self.last_yaw = yaw
             ahead = motion.forward(self.angle, self.lift)
             spot = [a - b * self.distance for a, b in zip(self.aim, ahead)]
@@ -343,16 +571,36 @@ class Tank(object):
         camera._ypr = Math.Vector3(yaw, pitch, turn.z)
         return True
 
-    def _ride(self, camera, now):
+    def mount_position(self, camera, wanted, dt, rejoin):
+        if rejoin:
+            self.place_return = tuple(a - b for a, b in zip(_vec_tuple(camera._position), _vec_tuple(wanted)))
+        dx, dy, dz = self.place_return
+        distance = math.sqrt(dx * dx + dy * dy + dz * dz)
+        if distance > 0.002:
+            # Ease into a reacquired target without snapping across the map.
+            share = max(0.0, 1.0 - min(25.0 * dt, distance * (1.0 - math.exp(-dt / 0.3))) / distance)
+            self.place_return = dx * share, dy * share, dz * share
+        else:
+            self.place_return = (0.0, 0.0, 0.0)
+        dx, dy, dz = self.place_return
+        camera._position = Math.Vector3(wanted.x + dx, wanted.y + dy, wanted.z + dz)
+
+    def _ride(self, camera, now, dt, rejoin):
         last, self.last = self.last, now
-        if last is None:
-            return False
-        back = Math.Matrix(last)
-        back.invert()
-        camera._position = now.applyPoint(back.applyPoint(camera._position))
         turn = camera._ypr
-        pitch = turn.y if self.level else turn.y + motion.wrap(now.pitch - last.pitch)
-        camera._ypr = Math.Vector3(motion.wrap(turn.x + motion.wrap(now.yaw - last.yaw)), max(-1.5, min(1.5, pitch)), turn.z)
+        if last is not None or self.anchor is None:
+            previous = last if last is not None else now
+            back = Math.Matrix(previous)
+            back.invert()
+            p = camera._position
+            dx, dy, dz = self.place_return
+            self.anchor = _vec_tuple(back.applyPoint(Math.Vector3(p.x - dx, p.y - dy, p.z - dz)))
+            self.head = (motion.wrap(turn.x - previous.yaw), turn.y if self.level else turn.y - previous.pitch, turn.z)
+        ax, ay, az = self.anchor
+        self.mount_position(camera, now.applyPoint(Math.Vector3(ax, ay, az)), dt, rejoin)
+        yaw, tilt, roll = self.head
+        pitch = tilt if self.level else tilt + now.pitch
+        camera._ypr = Math.Vector3(motion.wrap(yaw + now.yaw), max(-1.5, min(1.5, pitch)), roll)
         return True
 
     def reset_cupola_view(self, camera):
@@ -362,18 +610,31 @@ class Tank(object):
         part, _ = detect_cupola(found)
         now = part_matrix(found, part)
         camera._ypr = Math.Vector3(float(now.yaw), 0.0, 0.0)
+        self.head, self.cupola_roll = (0.0, 0.0, 0.0), 0.0
 
-    def _cupola(self, camera, found):
+    def reset_cupola_place(self):
+        self.cupola_offset, self.cupola_height = (0.0, 0.0, 0.0), 0.0
+
+    def _cupola(self, camera, before, found, dt, rejoin):
         part, offset = detect_cupola(found)
         self.cupola_part = part
         now = part_matrix(found, part)
-        camera._position = now.applyPoint(Math.Vector3(offset[0], offset[1] + self.cupola_height, offset[2]))
         last, self.last = self.last, now
-        if last is None:
-            camera._ypr = Math.Vector3(float(now.yaw), 0.0, 0.0)
-            return True
         turn = camera._ypr
-        pitch = turn.y if self.level else turn.y + motion.wrap(now.pitch - last.pitch)
-        roll = 0.0 if self.level else float(now.roll)
-        camera._ypr = Math.Vector3(motion.wrap(turn.x + motion.wrap(now.yaw - last.yaw)), max(-1.5, min(1.5, pitch)), roll)
+        if last is not None:
+            # What the player flew since the last frame moves the seat, and it stays there while the turret turns.
+            back = part_matrix(found, part)
+            back.invert()
+            start, end = _vec_tuple(back.applyPoint(before[0])), _vec_tuple(back.applyPoint(camera._position))
+            self.cupola_offset = tuple(seat + (b - a) * CUPOLA_PACE for seat, a, b in zip(self.cupola_offset, start, end))
+            self.head = (motion.wrap(turn.x - last.yaw), turn.y if self.level else turn.y - last.pitch,
+                         motion.wrap(self.head[2] + turn.z - self.cupola_roll))
+        elif self.head is None:
+            self.head = (0.0, 0.0 if self.level else -now.pitch, 0.0)
+        x, y, z = (a + b for a, b in zip(offset, self.cupola_offset))
+        self.mount_position(camera, now.applyPoint(Math.Vector3(x, y + self.cupola_height, z)), dt, rejoin)
+        yaw, tilt, roll = self.head
+        pitch = tilt if self.level else tilt + now.pitch
+        roll = self.cupola_roll = motion.wrap(roll if self.level else roll + now.roll)
+        camera._ypr = Math.Vector3(motion.wrap(yaw + now.yaw), max(-1.5, min(1.5, pitch)), roll)
         return True

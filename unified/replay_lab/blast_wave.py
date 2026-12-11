@@ -9,33 +9,33 @@ import zipfile
 from functools import lru_cache
 from typing import Any, Dict, List, Optional, Tuple
 
-from wot_common import TYPE_BOOL, TYPE_STRING, decode_packed_xml, encode_packed_xml
-
+PREFAB_ROOT = "content/EffectPrefabs/"
+REPLAY_PREFAB_ROOT = PREFAB_ROOT + "wotgim_replay/"
 SHOT_PREFAB_TARGETS: Tuple[Tuple[str, str], ...] = (
     ("particles-part*.pkg", "content/EffectPrefabs/regular/shot/simple_shot.prefab"),
+    ("particles-part*.pkg", "content/EffectPrefabs/simple_shot.prefab"),
+    ("shared_content_sandbox-part*.pkg", "content/EffectPrefabs/dualgun/shot/simple_shot_dualgun.prefab"),
     ("shared_content_sandbox-part*.pkg", "content/EffectPrefabs/dualgun/shot/simple_multi_shot.prefab"),
+    ("shared_content-part*.pkg", "content/EffectPrefabs/autocannon/shot/simple_shot_auto.prefab"),
     ("shared_content-part*.pkg", "content/EffectPrefabs/autocannon/shot/simple_shot_auto_lfr.prefab"),
     ("shared_content-part*.pkg", "content/EffectPrefabs/autocannon/shot/simple_shot_auto_start_continuous.prefab"),
     ("shared_content-part*.pkg", "content/EffectPrefabs/autocannon/shot/simple_shot_auto_stop_continuous.prefab"),
     ("shared_content-part*.pkg", "content/EffectPrefabs/autocannon/shot/simple_shot_auto_continuous.prefab"),
 )
 
-GPU_WIND_PKG = "misc.pkg"
-GPU_WIND_MEMBER = "system/data/gpu_wind.xml"
-
-# Multipliers prioritizing extended affected radius/distance on flora & particles
+# Widen and extend the wind and force fields that push foliage.
 NODE_SCALES: Dict[str, Dict[str, float]] = {
     "Impulses_Vector_Field_Forward": {
-        "particleSize": 2.3,
-        "emissionSize": 1.8,
-        "lifeTime": 1.45,
-        "emissionRate": 1.6,
-        "_particle_startSpeed": 1.4,
+        "particleSize": 4.4,
+        "emissionSize": 2.7,
+        "lifeTime": 2.15,
+        "emissionRate": 1.8,
+        "_particle_startSpeed": 2.2,
     },
     "CPU_Force_Fields": {
-        "particleSize": 2.1,
-        "_particle_startSpeed": 1.5,
-        "_particle_emissionRate": 1.4,
+        "particleSize": 4.2,
+        "_particle_startSpeed": 2.45,
+        "_particle_emissionRate": 1.65,
     },
     "Blast_Wave_Forward": {
         "particleSize": 1.6,
@@ -119,14 +119,6 @@ def amplify_shot_prefab(raw_bytes: bytes) -> bytes:
     return json.dumps(data, ensure_ascii=False, indent="\t").encode("utf-8")
 
 
-def amplify_gpu_wind(raw_bytes: bytes) -> bytes:
-    """Return packed XML for system/data/gpu_wind.xml with grassInfluence boosted to 1.0."""
-    node = decode_packed_xml(raw_bytes)
-    node.set_value("enabled", True, TYPE_BOOL)
-    node.set_value("grassInfluence", "1.0", TYPE_STRING)
-    return encode_packed_xml(node)
-
-
 @lru_cache(maxsize=64)
 def _pkg_has_member(norm_pkg: str, size: int, mtime_ns: int, member: str) -> bool:
     try:
@@ -141,34 +133,23 @@ def _pkg_has_member(norm_pkg: str, size: int, mtime_ns: int, member: str) -> boo
 
 
 @lru_cache(maxsize=8)
-def _locate_sources_cached(norm_pkgs_dir: str, _mtime_ns: int) -> Tuple[Tuple[str, str, int, int, str], ...]:
-    found: List[Tuple[str, str, int, int, str]] = []
-
-    wind_pkg = os.path.join(norm_pkgs_dir, GPU_WIND_PKG)
-    if os.path.isfile(wind_pkg):
-        try:
-            st = os.stat(wind_pkg)
-            norm = os.path.normcase(os.path.abspath(wind_pkg))
-            if _pkg_has_member(norm, st.st_size, st.st_mtime_ns, GPU_WIND_MEMBER):
-                found.append(("wind", wind_pkg, st.st_size, st.st_mtime_ns, GPU_WIND_MEMBER))
-        except OSError:
-            pass
-
+def _locate_sources_cached(norm_pkgs_dir: str, _mtime_ns: int) -> Tuple[Tuple[str, int, int, str], ...]:
+    found: List[Tuple[str, int, int, str]] = []
     for pkg_pattern, member in SHOT_PREFAB_TARGETS:
         for pkg_path in sorted(glob.glob(os.path.join(norm_pkgs_dir, pkg_pattern))):
             try:
                 st = os.stat(pkg_path)
                 norm = os.path.normcase(os.path.abspath(pkg_path))
                 if _pkg_has_member(norm, st.st_size, st.st_mtime_ns, member):
-                    found.append(("prefab", pkg_path, st.st_size, st.st_mtime_ns, member))
+                    found.append((pkg_path, st.st_size, st.st_mtime_ns, member))
                     break
             except OSError:
                 continue
     return tuple(found)
 
 
-def _locate_sources(game_dir: Optional[str]) -> List[Tuple[str, str, int, int, str]]:
-    """Return sorted list of (kind, pkg_path, size, mtime_ns, member) found in <game_dir>/res/packages."""
+def _locate_sources(game_dir: Optional[str]) -> List[Tuple[str, int, int, str]]:
+    """Return (pkg_path, size, mtime_ns, member) for the available stock prefabs."""
     if not game_dir:
         return []
     pkgs_dir = os.path.join(game_dir, "res", "packages")
@@ -182,17 +163,22 @@ def _locate_sources(game_dir: Optional[str]) -> List[Tuple[str, str, int, int, s
 
 def source_fingerprint(game_dir: Optional[str]) -> List[Tuple[str, int, int]]:
     """Fast stat-cached fingerprint of blast-wave source packages for signature checks."""
-    return [(member, size, mtime_ns) for _, _, size, mtime_ns, member in _locate_sources(game_dir)]
+    return [(member, size, mtime_ns) for _, size, mtime_ns, member in _locate_sources(game_dir)]
 
 
 def entries(game_dir: Optional[str]) -> Dict[str, bytes]:
-    """Build res/* entries for amplified shot prefabs and gpu_wind.xml from <game_dir>."""
-    out: Dict[str, bytes] = {}
-    for kind, pkg_path, _, _, member in _locate_sources(game_dir):
+    """Build independent replay prefabs with no files on the stock resource paths."""
+    variants = {}
+    for pkg_path, _, _, member in _locate_sources(game_dir):
         try:
             with zipfile.ZipFile(pkg_path, "r") as zf:
-                raw = zf.read(member)
-            out[f"res/{member}"] = amplify_gpu_wind(raw) if kind == "wind" else amplify_shot_prefab(raw)
-        except Exception:
+                variants[member] = amplify_shot_prefab(zf.read(member)).decode("utf-8")
+        except (OSError, KeyError, ValueError, zipfile.BadZipFile):
             continue
+    paths = {stock: REPLAY_PREFAB_ROOT + stock[len(PREFAB_ROOT):] for stock in variants}
+    out = {}
+    for member, serialized in variants.items():
+        for stock, replay in paths.items():
+            serialized = serialized.replace(json.dumps(stock), json.dumps(replay))
+        out[f"res/{paths[member]}"] = serialized.encode("utf-8")
     return out

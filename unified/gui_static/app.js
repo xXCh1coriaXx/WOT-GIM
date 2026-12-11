@@ -48,26 +48,22 @@ import { openTextureComparison, bindComparisonDialog } from "/static/comparison.
     });
     bindComparisonDialog();
     bindEvents();
-    connectSSE();
 
+    // Keep a deliberate Reload's catalog refresh ahead of tab and garage reads.
+    const reloaded = document.documentElement.classList.contains("reloading");
+    const statusReady = refreshStatus({ rescan: reloaded });
     try {
-      const bootstrapped = await bootstrapFromServer();
-      if (bootstrapped) {
-        renderAll();
-      } else {
-        await Promise.all([refreshConfig(), refreshStatus({ rescan: true })]);
-      }
+      await refreshConfig();
+      if (reloaded) await statusReady;
       // The startup tab is for launches; a reload goes back to the tab that was open.
-      const reloaded = document.documentElement.classList.contains("reloading");
-      const startupApplied = !reloaded && applyStartupTab();
-      await Promise.all([
-        loadGarageSnapshot(),
-        startupApplied ? Promise.resolve() : restoreLastTab(),
-      ]);
+      if (reloaded || !applyStartupTab()) await restoreLastTab();
     } finally {
       setReloading(false);
     }
 
+    loadGarageSnapshot();
+    await statusReady;
+    connectSSE();
     const defer = window.requestIdleCallback || ((fn) => setTimeout(fn, 0));
     defer(() => {
       loadSetup();

@@ -38,7 +38,7 @@ def load_garage_snapshot(snapshot_path: Optional[str] = None) -> Optional[Dict[s
     try:
         with open(path, "r", encoding="utf-8") as fh:
             data = json.load(fh)
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return None
     if not isinstance(data, dict) or data.get("version") != 1 or not isinstance(data.get("vehicles"), list):
         return None
@@ -79,12 +79,11 @@ def match_garage_snapshot(game_dir: str, snapshot_path: Optional[str] = None) ->
             "missing_equipped_camos": [],
         }
 
-    camo_map = _camo_lookup(game_dir)
+    camo_map = None
+
     def attachments_for(vehicle):
-        raw = vehicle.get("attachments")
-        if not isinstance(raw, list):
-            return {}
-        return {_attachment_id(item.get("id")): item for item in raw if isinstance(item, dict)}
+        return {_attachment_id(item.get("id")): item for item in _records(vehicle.get("attachments"))
+                if isinstance(item, dict)}
 
     vehicle_attachments = {index: attachments_for(vehicle) for index, vehicle in enumerate(snap["vehicles"])
                            if isinstance(vehicle, dict)}
@@ -107,7 +106,7 @@ def match_garage_snapshot(game_dir: str, snapshot_path: Optional[str] = None) ->
         styles: List[Dict[str, Any]] = []
         skin_dirs: List[str] = []
         seen_skins: set[str] = set()
-        for st in raw.get("styles") or ():
+        for st in _records(raw.get("styles")):
             if not isinstance(st, dict):
                 continue
             models_set = str(st.get("models_set") or "").strip()
@@ -124,12 +123,14 @@ def match_garage_snapshot(game_dir: str, snapshot_path: Optional[str] = None) ->
 
         veh_camos: List[Dict[str, str]] = []
         seen_entries: set[str] = set()
-        for c in raw.get("camos") or ():
+        for c in _records(raw.get("camos")):
             if not isinstance(c, dict):
                 continue
             raw_tex = str(c.get("texture") or "").replace("\\", "/").lstrip("/")
             if not raw_tex:
                 continue
+            if camo_map is None:
+                camo_map = _camo_lookup(game_dir)
             canonical = camo_map.get(raw_tex.lower())
             if canonical is None:
                 missing_camos.add(raw_tex)
@@ -167,8 +168,12 @@ def match_garage_snapshot(game_dir: str, snapshot_path: Optional[str] = None) ->
     }
 
 
+def _records(value):
+    return value if isinstance(value, list) else ()
+
+
 def _attachment_id(value):
     try:
         return int(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return 0

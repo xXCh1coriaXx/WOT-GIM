@@ -2,16 +2,12 @@
 
 import functools
 import io
-import os
 import zipfile
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from build_mod import DEFAULT_OUT_DIR
 from wot_common import normalize_tank_wotmod, parse_dds_header
-
-_NORMAL_PREVIEW_SUFFIXES = ("_anm.dds", "_anm_hd.dds", "_nm.dds", "_nm_hd.dds")
-
 
 def _classify_tank_texture(rel_base: str) -> tuple[str, str, Optional[str]]:
     """Return (part_id, part_label, skin_name) for a tank texture rel_base."""
@@ -31,22 +27,32 @@ def _classify_tank_texture(rel_base: str) -> tuple[str, str, Optional[str]]:
 
 def _archive_dds_dims(archive_path: Optional[Path]) -> Dict[str, tuple[int, int]]:
     """Return {member_name: (width, height)} for DDS entries inside a .wotmod archive."""
-    dims: Dict[str, tuple[int, int]] = {}
-    if not archive_path or not Path(archive_path).is_file():
-        return dims
+    if not archive_path:
+        return {}
     try:
-        with zipfile.ZipFile(archive_path, "r") as zf:
-            for name in zf.namelist():
-                if not name.lower().endswith(".dds"):
-                    continue
-                try:
-                    with zf.open(name, "r") as fh:
-                        hdr = parse_dds_header(fh.read(128))
-                    dims[name] = (hdr["width"], hdr["height"])
-                except (OSError, ValueError, KeyError):
-                    continue
+        archive_path = Path(archive_path)
+        stamp = archive_path.stat()
+        return _read_archive_dds_dims(
+            archive_path, (stamp.st_dev, stamp.st_ino, stamp.st_mtime_ns, stamp.st_size),
+        )
     except (OSError, zipfile.BadZipFile):
-        pass
+        return {}
+
+
+@functools.lru_cache(maxsize=64)
+def _read_archive_dds_dims(archive_path: Path, stamp: tuple[int, ...]) -> Dict[str, tuple[int, int]]:
+    del stamp
+    dims: Dict[str, tuple[int, int]] = {}
+    with zipfile.ZipFile(archive_path, "r") as zf:
+        for name in zf.namelist():
+            if not name.lower().endswith(".dds"):
+                continue
+            try:
+                with zf.open(name, "r") as fh:
+                    hdr = parse_dds_header(fh.read(128))
+                dims[name] = (hdr["width"], hdr["height"])
+            except (ValueError, KeyError, zipfile.BadZipFile):
+                continue
     return dims
 
 

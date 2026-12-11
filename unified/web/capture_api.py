@@ -33,6 +33,8 @@ def _captures(folder: Path) -> list[dict]:
             about = json.loads(path.with_suffix(".json").read_text(encoding="utf-8"))
         except (OSError, ValueError):
             about = {}
+        if not isinstance(about, dict):
+            about = {}
         found.append({"name": path.name, "path": str(path), "bytes": stat.st_size, "saved": stat.st_mtime,
                       "replay": about.get("replay", ""), "mods": about.get("mods")})
     return sorted(found, key=lambda item: item["saved"], reverse=True)[:LIMIT]
@@ -65,8 +67,7 @@ def picture(config: dict, name: str) -> bytes:
     return _small_picture(path, path.stat().st_mtime_ns)
 
 
-@lru_cache(maxsize=8)
-def _replay_list(client: Path, _directory_stamp: int) -> list[dict]:
+def _replay_list(client: Path) -> list[dict]:
     return [{"name": item["filename"], "label": item["map_display_name"] or item["filename"]}
             for item in list_client_replays(str(client)) if item["valid"]]
 
@@ -93,15 +94,18 @@ class CaptureTools:
         client = Path(config["game_dir"])
         capture = {"state": "off", "message": ""}
         try:
-            capture = json.loads((client / CAPTURE_STATUS).read_text(encoding="utf-8"))
+            saved = json.loads((client / CAPTURE_STATUS).read_text(encoding="utf-8"))
+            if isinstance(saved, dict) and saved.get("state") in ("starting", "ready", "finished", "error"):
+                capture = saved
         except (OSError, ValueError):
-            if self.capture is not None:
-                capture = ({"state": "starting", "message": "Starting the F10 replay."}
-                           if self.capture.poll() is None else
-                           {"state": "error", "message": "The F10 capture helper exited before it reported its status."})
-        replay_folder = client / "replays"
-        replays = _replay_list(client, replay_folder.stat().st_mtime_ns) if replay_folder.is_dir() else []
-        return {"replays": replays, "captures": _captures(capture_folder(config)), "capture": capture,
+            pass
+        if self.capture is not None:
+            running = self.capture.poll() is None
+            if running and capture["state"] == "off":
+                capture = {"state": "starting", "message": "Starting the F10 replay."}
+            elif not running and capture["state"] in ("off", "starting", "ready"):
+                capture = {"state": "error", "message": "The F10 capture helper exited before finishing."}
+        return {"replays": _replay_list(client), "captures": _captures(capture_folder(config)), "capture": capture,
                 "renderdoc": engine.ready()}
 
     def action(self, config: dict, data: dict) -> dict:

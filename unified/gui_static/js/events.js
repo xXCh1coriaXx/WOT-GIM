@@ -11,11 +11,13 @@
         document.querySelectorAll(".tab-panel").forEach((p) => {
           p.classList.toggle("active", p.id === `panel-${tab}`);
         });
+        if (tab === "tanks") renderSyncPlanAndTabDots();
         if (tab === "vehicles") switchVehicleView(state.vehicleView);
         if (tab === "replays") loadReplayLab();
         if (tab === "inspector") loadInspector();
         if (tab === "settings") {
           loadStorage();
+          loadDiagnostics();
         }
         // Remember the tab so the next launch (or a GUI restart) reopens it.
         if (!state.restoringTab) {
@@ -51,17 +53,22 @@
         toast(`Could not save configuration: ${err.message}`, "err");
       }
     });
-    $("btnDashboardApplySync")?.addEventListener("click", () => $("btnApplySync").click());
-    $("btnApplySync").addEventListener("click", async () => {
-      if (clientMissing()) {
+    $("btnApplySync").addEventListener("click", () => {
+      if (clientMissing() && state.draft?.game_dir === state.savedConfig?.game_dir) {
         document.querySelector('[data-tab="settings"]').click();
         $("cfgGameDir").focus();
         return;
       }
+      document.querySelector('[data-tab="tanks"]').click();
+      $("syncPlanCard").focus();
+      refreshStatus();
+    });
+    $("btnRetrySyncPlan").addEventListener("click", retrySyncPlanPreview);
+    $("btnDashboardApplySync").addEventListener("click", async () => {
       try {
         if (!(await flushUnsavedEdits())) return;
         if (state.jobRunning) {
-          toast("Storage migration is in progress; wait for it to finish before syncing.", "warn");
+          toast("Wait for the running job to finish before syncing.", "warn");
           return;
         }
         await triggerAction("/api/actions/apply-core", {}, "Apply & Sync");
@@ -183,6 +190,25 @@
       }
     };
 
+    const buildVehicle = async (key) => {
+      if (!key) return;
+      try {
+        if (!(await flushUnsavedEdits())) return;
+        if (state.jobRunning) {
+          toast("Wait for the running job to finish before building.", "warn");
+          return;
+        }
+        const tank = state.savedConfig?.tanks?.find((entry) => entry.key === key);
+        if (!tank) {
+          toast("Save this vehicle before building it.", "warn");
+          return;
+        }
+        await triggerAction("/api/actions/build", { target: key, mark: Boolean(tank.mark_badges) }, `Building ${tank.display_name || key}`);
+      } catch (err) {
+        toast(`Build failed: ${err.message}`, "err");
+      }
+    };
+
     $("btnGoAddVehicle").addEventListener("click", () => {
       state.vehicleView = "catalog";
       document.querySelector('[data-tab="vehicles"]').click();
@@ -203,19 +229,7 @@
         state.vehicleView = "mine";
         document.querySelector('[data-tab="vehicles"]').click();
       } else if (e.target.closest(".btn-build-single")) {
-        try {
-          if (!(await flushUnsavedEdits())) return;
-          if (state.jobRunning) {
-            toast("Storage migration is in progress; wait for it to finish.", "warn");
-            return;
-          }
-          const currentTank = (state.draft?.tanks || []).find((t) => t.key === key);
-          if (currentTank) {
-            triggerAction("/api/actions/build", { target: currentTank.key, mark: Boolean(currentTank.mark_badges) }, `Building ${currentTank.display_name || currentTank.key}`);
-          }
-        } catch (err) {
-          toast(`Build failed: ${err.message}`, "err");
-        }
+        await buildVehicle(key);
       }
     });
 
@@ -272,6 +286,18 @@
       if (!state.activeVehicle) return;
       mutateDraftTank(state.activeVehicle, (t) => { t.mark_badges = e.target.checked; });
     });
+    const setAllVehicleMipBadges = (enabled) => {
+      if (state.savingAll) return;
+      const changed = (state.draft?.tanks || []).filter((tank) => Boolean(tank.mark_badges) !== enabled);
+      if (!changed.length) return;
+      for (const tank of changed) tank.mark_badges = enabled;
+      renderMyTanks();
+      updateApplySyncButton();
+      const vehicleLabel = changed.length === 1 ? "vehicle" : "vehicles";
+      toast(`MIP badges ${enabled ? "on" : "off"} for ${changed.length} ${vehicleLabel} in the draft. Use Review & Apply to update the game.`, "ok");
+    };
+    $("btnEnableVehicleMipBadges").addEventListener("click", () => setAllVehicleMipBadges(true));
+    $("btnDisableVehicleMipBadges").addEventListener("click", () => setAllVehicleMipBadges(false));
     $("vehSkinsToggles").addEventListener("change", (e) => {
       const skin = e.target.dataset.vehSkinChassis;
       if (!skin || !state.activeVehicle || !state.draft) return;
@@ -283,19 +309,7 @@
       }, { refreshTextures: true });
     });
 
-    $("btnBuildVehicle").addEventListener("click", async () => {
-      try {
-        if (!(await flushUnsavedEdits())) return;
-        if (state.jobRunning) {
-          toast("Storage migration is in progress; wait for it to finish.", "warn");
-          return;
-        }
-        const tank = (state.draft?.tanks || []).find((t) => t.key === state.activeVehicle);
-        if (tank) triggerAction("/api/actions/build", { target: tank.key, mark: Boolean(tank.mark_badges) }, `Building ${tank.display_name || tank.key}`);
-      } catch (err) {
-        toast(`Build failed: ${err.message}`, "err");
-      }
-    });
+    $("btnBuildVehicle").addEventListener("click", () => buildVehicle(state.activeVehicle));
     $("btnVehicleRefresh").addEventListener("click", () => {
       if (state.activeVehicle) loadActiveVehicleTextures(state.activeVehicle, { force: true });
     });
@@ -564,7 +578,10 @@
           method: "POST",
           body: JSON.stringify({ replay_path: replayPath }),
         });
-        toast("Replay opened in World of Tanks (F3 Free Cam · Ctrl + Studio / F4)", "ok");
+        const studio = state.status?.replay_studio || state.replayLab?.studio;
+        toast(studio?.installed
+          ? "World of Tanks started. Press F3 for Free Camera or F4 for Studio once the replay loads."
+          : "World of Tanks started with the selected replay.", "ok");
       } catch (err) {
         toast(`Launch failed: ${err.message}`, "err");
       }
@@ -594,7 +611,8 @@
       }
     });
 
-    $("replaySearchInput")?.addEventListener("input", renderReplayList);
+    $("replaySearchInput")?.addEventListener("input", filterReplays);
+    $("btnMoreReplays")?.addEventListener("click", showMoreReplays);
 
     $("replayClientList")?.addEventListener("click", (e) => {
       const btn = e.target.closest("[data-open-replay]");

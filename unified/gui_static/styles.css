@@ -256,11 +256,6 @@ code {
   border-color: var(--accent-hover);
 }
 
-.btn-synced {
-  color: var(--green);
-  border-color: rgba(46, 204, 113, 0.35);
-}
-
 .btn-saved {
   color: var(--text-muted);
   border-color: var(--border);
@@ -583,6 +578,53 @@ code {
   gap: 8px;
   margin-top: auto;
   padding-top: 4px;
+}
+
+.wotmod-inventory {
+  margin-top: 16px;
+}
+
+.wotmod-files {
+  max-height: min(45vh, 360px);
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.wotmod-files table {
+  width: 100%;
+  border-spacing: 0;
+  text-align: left;
+}
+
+.wotmod-files th, .wotmod-files td {
+  padding: 8px 12px;
+  vertical-align: middle;
+}
+
+.wotmod-files thead th {
+  position: sticky;
+  top: 0;
+  background: var(--bg-elevated);
+  color: var(--text-muted);
+}
+
+.wotmod-files tbody th, .wotmod-files tbody td {
+  border-top: 1px solid var(--border);
+}
+
+.wotmod-files tbody th {
+  overflow-wrap: anywhere;
+}
+
+.wotmod-files code {
+  display: block;
+  font: normal 0.8rem var(--font-mono);
+  color: var(--text-muted);
+}
+
+.wotmod-files td {
+  width: 22%;
 }
 
 .package-summaries {
@@ -1867,7 +1909,7 @@ code {
   color: #ffb895;
 }
 
-/* Dashboard Pending Sync Strip */
+/* Apply & Sync preview */
 .sync-plan-card {
   margin-bottom: 16px;
   padding: 12px 16px;
@@ -1884,25 +1926,33 @@ code {
   gap: 10px;
 }
 
-.sync-plan-title {
-  font-size: 13px;
-  color: var(--text-main);
+.sync-plan-groups {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr));
+  gap: 8px;
 }
 
-.sync-plan-chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-.sync-plan-chip {
-  font-size: 12px;
-  padding: 2px 9px;
-  border-radius: 999px;
+.sync-plan-group {
+  padding: 8px 10px;
   background: var(--bg-base);
   border: 1px solid var(--border);
+  border-radius: var(--radius);
+  overflow-wrap: anywhere;
+}
+
+.sync-plan-group h3 {
+  margin: 0 0 4px;
+  font-size: 12px;
+}
+
+.sync-plan-group ul {
+  margin: 0;
+  padding-left: 16px;
+  font-size: 12px;
   color: var(--text-muted);
 }
+
+.sync-plan-skipped h3 { color: var(--amber); }
 
 /* Dashboard 3D Attachments Card */
 .attachment-package-card {
@@ -2064,6 +2114,11 @@ code {
   font-size: 12px;
   color: var(--text-muted);
   margin-top: 3px;
+}
+
+.replay-more:not([hidden]) {
+  display: block;
+  margin: 12px auto 0;
 }
 
 .replay-empty {

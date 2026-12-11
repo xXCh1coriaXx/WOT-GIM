@@ -13,6 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'textures' / 'scripts'))
 import build_mod as b
 import wot_common
+import wot_discovery
 
 
 class TextureIntegrityTests(unittest.TestCase):
@@ -86,6 +87,38 @@ class TextureIntegrityTests(unittest.TestCase):
             self.assertTrue(all(info.compress_type == zipfile.ZIP_STORED for info in archive.infolist()))
             self.assertIsNone(archive.testzip())
 
+    def test_tank_discovery_sees_package_replacement(self):
+        (self.root / 'version.xml').write_text('<version.xml><version>v.2.4.3.0 #1</version></version.xml>')
+        package = self.pkgdir / 'vehicles_level_04_hd.pkg'
+        def write_texture(part):
+            data = wot_common.build_dds_header(8, 8, 1, 'DXT1') + bytes(32)
+            with zipfile.ZipFile(package, 'w') as archive:
+                archive.writestr(f'vehicles/british/GB01_Test/{part}_AM_hd.dds', data)
+
+        write_texture('hull')
+        first = wot_discovery.resolve_tank_textures(str(self.root), 'british', 'GB01_Test')
+        write_texture('turret')
+        second = wot_discovery.resolve_tank_textures(str(self.root), 'british', 'GB01_Test')
+        self.assertEqual([texture[0] for texture in first], ['hull_AM'])
+        self.assertEqual([texture[0] for texture in second], ['turret_AM'])
+
+    def test_incomplete_camo_payload_preserves_previous_archive(self):
+        target = self.out / wot_common.CAMOS_WOTMOD
+        target.write_bytes(b'previous')
+        entry = 'vehicles/british/Camouflage/test.dds'
+        camo = wot_discovery.CamoTexture(
+            entry=entry, source=entry, package='source.pkg', width=8, height=8,
+            target_width=16, target_height=16, encoding='DXT1', texture_type='CAMO_RGB',
+            cache_key='test', name='Test', aliases=(), nation='british', split=False,
+        )
+        header = wot_common.build_dds_header(16, 16, 5, 'DXT1')
+        with mock.patch.object(b, 'get_camo_rgba', return_value=Image.new('RGBA', (16, 16))), \
+             mock.patch.object(b, '_texconv_encode', return_value=header):
+            with self.assertRaisesRegex(ValueError, 'Invalid encoded camouflage texture'):
+                b.build_camos_wotmod(game_dir=str(self.root), out_dir=str(self.out),
+                                     cache_dir=str(self.out), camo_specs=[camo], src_textures_dir=None)
+        self.assertEqual(target.read_bytes(), b'previous')
+
     def test_cancelled_sync_preserves_existing_destination(self):
         source = self.root / 'new.wotmod'
         source.write_bytes(b'new')
@@ -96,6 +129,15 @@ class TextureIntegrityTests(unittest.TestCase):
         with self.assertRaises(b.BuildCancelled):
             b._sync_wotmod(str(source), dest.name, str(self.root), False, str(self.out), cancel)
         self.assertEqual(dest.read_bytes(), b'old')
+
+    def test_unified_sync_leaves_legacy_names_for_ownership_checked_cleanup(self):
+        source = self.root / 'new.wotmod'
+        source.write_bytes(b'new')
+        legacy = self.out / next(iter(b.LEGACY_WOTMODS))
+        legacy.write_bytes(b'foreign')
+        b._sync_wotmod(str(source), source.name, str(self.root), False, str(self.out), prune_legacy=False)
+        self.assertEqual((self.out / source.name).read_bytes(), b'new')
+        self.assertEqual(legacy.read_bytes(), b'foreign')
 
     def test_npu_disabled_is_removed_from_dispatch_mode(self):
         self.assertEqual(b.effective_texture_compute_mode('gpu+npu', False), 'gpu')

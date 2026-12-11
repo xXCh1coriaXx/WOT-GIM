@@ -24,7 +24,7 @@ import threading
 import time
 from collections import deque
 from functools import lru_cache
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Callable, Collection, Dict, List, Optional, Tuple, Any
 
@@ -959,6 +959,11 @@ def _extract_pkg_dds_as_rgba(
     else:
         raw_dds = _read_entry()
 
+    return _decode_dds_as_rgba(raw_dds, texconv_path, work_dir, base_name, e_cores_only=e_cores_only)
+
+
+def _decode_dds_as_rgba(raw_dds: bytes, texconv_path: str, work_dir: str, base_name: str,
+                        *, e_cores_only: bool = True) -> Image.Image:
     if len(raw_dds) >= 88 and raw_dds[84:88] != b"DX10":
         try:
             with Image.open(io.BytesIO(raw_dds)) as opened:
@@ -1949,6 +1954,9 @@ def build_camos_wotmod(
     camos = camo_specs if camo_specs is not None else resolve_camo_specs(game_dir)
     if not camos:
         raise ValueError("Select at least one available camouflage texture")
+    entries = [entry.casefold() for item in camos for entry in item.output_entries]
+    if len(set(entries)) != len(entries):
+        raise ValueError("Duplicate camouflage texture output")
     out_path = os.path.join(out_dir, CAMOS_WOTMOD)
     workers = _resolve_worker_count(cpu_workers, e_cores_only, len(camos))
     print(
@@ -2006,41 +2014,45 @@ def build_camos_wotmod(
         total_mips = int(math.log2(max(target_w, target_h))) + 1
         dx10 = encoding.startswith("BC7_")
         fourcc = "DX10" if dx10 else encoding
+        hdr_len = 148 if dx10 else 128
+
+        def encode(image: Image.Image, levels: int, tag: str) -> bytes:
+            data = _texconv_encode(image, encoding, str(levels), texconv_path, work_dir, tag,
+                                   wrap=True, e_cores_only=e_cores_only, include_header=True,
+                                   uniform=tex_type == "CAMO_MASK")
+            header = parse_dds_header(data[:128])
+            expected_mips = levels or max(image.size).bit_length()
+            if ((header["width"], header["height"], header["mips"], header["fourcc"])
+                    != (*image.size, expected_mips, fourcc)
+                    or len(data) != header["expected_size"] + hdr_len - 128):
+                raise ValueError(f"Invalid encoded camouflage texture: {vfs_rel_dds}")
+            if dx10 and int.from_bytes(data[128:132], "little") != (99 if encoding.endswith("_SRGB") else 98):
+                raise ValueError(f"Unexpected DXGI format for camouflage texture: {vfs_rel_dds}")
+            return data
+
         extra_mips = max(
             max(1, target_w // max(1, item.width)),
             max(1, target_h // max(1, item.height)),
         ).bit_length() - 1
         if mark_badges and extra_mips > 0 and total_mips > extra_mips:
             ext = b""
-            hdr_len = 128
             badged_payloads: List[bytes] = []
             for level in range(extra_mips):
                 lw, lh = max(1, target_w >> level), max(1, target_h >> level)
                 lvl_im = im if level == 0 else _resize_rgba_unpremultiplied(im, (lw, lh))
                 stamped = stamp_camo_mip_badges(lvl_im, tex_type, level)
-                enc = _texconv_encode(
-                    stamped, encoding, "1", texconv_path, work_dir, f"{work_tag}_m{level}",
-                    wrap=True, e_cores_only=e_cores_only, include_header=True,
-                    uniform=tex_type == "CAMO_MASK",
-                )
+                enc = encode(stamped, 1, f"{work_tag}_m{level}")
                 if level == 0:
-                    ext = enc[128:148] if dx10 else b""
-                    hdr_len = 128 + len(ext)
+                    ext = enc[128:hdr_len]
                 badged_payloads.append(enc[hdr_len:])
             tail_w, tail_h = max(1, target_w >> extra_mips), max(1, target_h >> extra_mips)
             tail_im = _resize_rgba_unpremultiplied(im, (tail_w, tail_h))
-            tail_payload = _texconv_encode(
-                tail_im, encoding, "0", texconv_path, work_dir, f"{work_tag}_m{extra_mips}",
-                wrap=True, e_cores_only=e_cores_only, include_header=True,
-                uniform=tex_type == "CAMO_MASK",
-            )[hdr_len:]
+            tail_payload = encode(tail_im, 0, f"{work_tag}_m{extra_mips}")[hdr_len:]
             payload = b"".join(badged_payloads) + tail_payload
         else:
-            encoded = _texconv_encode(im, encoding, "0", texconv_path, work_dir, work_tag,
-                                      wrap=True, e_cores_only=e_cores_only, include_header=True,
-                                      uniform=tex_type == "CAMO_MASK")
-            ext = encoded[128:148] if dx10 else b""
-            payload = encoded[128 + len(ext):]
+            encoded = encode(im, 0, work_tag)
+            ext = encoded[128:hdr_len]
+            payload = encoded[hdr_len:]
         mip0_size = calc_dxt_mip_size(target_w, target_h, fourcc)
         if item.split:
             hd = build_dds_header(target_w, target_h, 1, fourcc, is_hd=True) + ext + payload[:mip0_size]
@@ -2132,6 +2144,8 @@ def _sync_wotmod(
     no_sync: bool,
     mods_dir: str,
     cancel_event: Optional[threading.Event] = None,
+    *,
+    prune_legacy: bool = True,
 ):
     """Copies a built .wotmod to the game client's mods directory unless disabled."""
     if not no_sync and os.path.isdir(mods_dir) and os.path.abspath(out_dir) != os.path.abspath(mods_dir):
@@ -2143,7 +2157,8 @@ def _sync_wotmod(
             shutil.copyfile(src_path, tmp_dst)
             _check_cancel(cancel_event)
             os.replace(tmp_dst, dest)
-            clean_legacy_wotmods(mods_dir)
+            if prune_legacy:
+                clean_legacy_wotmods(mods_dir)
         finally:
             if os.path.exists(tmp_dst):
                 try:

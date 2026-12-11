@@ -46,6 +46,62 @@ class DeploymentSafetyTests(unittest.TestCase):
         self.assertFalse((self.mods / core.CAMOS_WOTMOD).exists())
         self.assertTrue(result['errors'])
 
+    def test_cli_stock_checks_ownership_in_configured_output(self):
+        built = self.out / core.CORE_WOTMOD
+        installed = self.mods / core.CORE_WOTMOD
+        built.write_bytes(b'owned by the configured output')
+        installed.write_bytes(built.read_bytes())
+        cfg = {'game_dir': str(self.game), 'paths': {'custom_folders': True, 'out_dir': str(self.out)}}
+        with mock.patch.object(sys, 'argv', ['unified_core.py', '--stock']), \
+             mock.patch.object(core, 'ensure_unified_config', return_value=cfg), \
+             mock.patch.object(spg, 'is_wot_running', return_value=False):
+            core.main()
+        self.assertFalse(installed.exists())
+        self.assertTrue(built.is_file())
+
+    def test_apply_cleanup_preserves_foreign_packages_and_removes_verified_legacy(self):
+        legacy = self.mods / 'zz_eu_dynamic_tank_shadows.wotmod'
+        legacy_copy = self.out / legacy.name
+        core.write_wotmod_stored(str(legacy), {'res/shader.fxo': b'legacy'})
+        legacy_copy.write_bytes(legacy.read_bytes())
+        foreign = self.mods / 'disabled_tank.wotmod'
+        core.write_wotmod_stored(str(foreign), {'meta.xml': b'<root><id>example.custom</id></root>'})
+        (self.out / foreign.name).write_bytes(foreign.read_bytes())
+        camo = self.mods / core.CAMOS_WOTMOD
+        camo.write_bytes(b'unknown')
+        current = self.out / core.CORE_WOTMOD
+        current.write_bytes(b'current')
+        (self.mods / current.name).write_bytes(current.read_bytes())
+        cfg = {'game_dir': str(self.game), 'include_camos': False, 'replay_cam_enabled': False,
+               'tanks': [{'key': 'disabled', 'enabled': False, 'wotmod': foreign.name}]}
+        with mock.patch.object(core, 'core_archive_matches', return_value=True):
+            plan = core.plan_sync(str(self.game), str(self.out), cfg)
+            self.assertEqual(plan['superseded_remove'], [legacy.name])
+            self.assertEqual(plan['cleanup_preserved'], sorted([str(foreign), str(camo)]))
+            self.assertEqual(core.cleanup_sync_packages(str(self.mods), str(self.out), plan), [legacy.name])
+            self.assertFalse(legacy.exists())
+            self.assertFalse(legacy_copy.exists())
+            self.assertTrue(foreign.exists())
+            self.assertTrue(camo.exists())
+            self.assertEqual(core.plan_sync(str(self.game), str(self.out), cfg)['total_actions'], 0)
+
+    def test_apply_cleanup_rechecks_ownership_after_planning(self):
+        camo = self.mods / core.CAMOS_WOTMOD
+        core.write_wotmod_stored(str(camo), {'meta.xml': b'<root><id>local.tank4k.camos</id></root>'})
+        cfg = {'game_dir': str(self.game), 'include_camos': False, 'replay_cam_enabled': False, 'tanks': []}
+        plan = core.plan_sync(str(self.game), str(self.out), cfg)
+        self.assertTrue(plan['camos_remove'])
+        external = self.out / 'external.wotmod'
+        camo.replace(external)
+        try:
+            camo.symlink_to(external)
+        except OSError:
+            self.skipTest('Creating symlinks requires local permissions')
+        self.assertEqual(core.cleanup_sync_packages(str(self.mods), str(self.out), plan), [])
+        self.assertTrue(camo.is_symlink())
+        self.assertTrue(external.is_file())
+        self.assertIn(str(camo), core.plan_sync(str(self.game), str(self.out), cfg)['cleanup_preserved'])
+
     def test_previous_profile_restore_reports_stock_unverified(self):
         snapshot = self.game / spg.PROFILE_STATE / 'previous.zip'
         snapshot.parent.mkdir(parents=True)

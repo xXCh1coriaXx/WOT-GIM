@@ -109,7 +109,7 @@
         garageCamosList.innerHTML = '<p class="muted">Garage data is unavailable. Open the game hangar to update it.</p>';
       } else if (!vehCamos.length) {
         garageCamosList.innerHTML = '<p class="muted">No matched equipped camouflage patterns in the garage snapshot.</p>';
-      } else if (state.savedCamoSelection === null) {
+      } else if (!state.camoCatalogLoaded) {
         garageCamosList.innerHTML = '<p class="muted">Loading camouflage patterns…</p>';
         loadCamoCatalog();
       } else {
@@ -361,7 +361,10 @@
     }
   }
 
+  let catalogRequest = 0;
+
   async function loadCatalog(rescan = false) {
+    const request = ++catalogRequest;
     const q = $("catalogSearch").value.trim();
     const nation = $("catalogNation").value;
     const tier = $("catalogTier").value;
@@ -374,6 +377,7 @@
     $("catalogSummary").textContent = "Loading catalog...";
     try {
       const data = await apiFetch(`/api/catalog?${qs.toString()}`);
+      if (request !== catalogRequest) return;
       state.catalog = data.vehicles || data.catalog || (Array.isArray(data) ? data : []);
       state.catalogPage = 1;
 
@@ -391,7 +395,7 @@
       }
       renderCatalogPage();
     } catch (err) {
-      $("catalogSummary").textContent = `Catalog error: ${err.message}`;
+      if (request === catalogRequest) $("catalogSummary").textContent = `Catalog error: ${err.message}`;
     }
   }
 
@@ -577,7 +581,7 @@
   }
 
   function renderCamoCatalog() {
-    if (state.savedCamoSelection === null) return;
+    if (!state.camoCatalogLoaded) return;
     const items = state.camoCatalog.filter((tex) => state.camoSelection.has(tex.entry));
     const missing = [...state.camoSelection].filter((entry) => !state.camoCatalog.some((tex) => tex.entry === entry));
     $("camoCatalogGrid").innerHTML = items.map((tex, index) => {

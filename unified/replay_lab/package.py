@@ -43,7 +43,8 @@ REPLAY_STUDIO_WOTMOD = "wotgim_camera_studio.wotmod"
 REPLAY_STUDIO_META_ID = "local.wotgim.camera_studio"
 REPLAY_CAM_MOD_ENTRY = "res/scripts/client/gui/mods/mod_wotgim_replay_cam.pyc"
 STUDIO_PACKAGE = "res/scripts/client/gui/mods/wotgim_studio"
-STUDIO_SCRIPTS = ("__init__.py", "effects.py", "film.py", "motion.py", "panel.py", "path.py", "tank.py")
+STUDIO_SCRIPTS = ("__init__.py", "effects.py", "film.py", "motion.py", "options.py", "panel.py", "path.py",
+                  "tabs.py", "tank.py")
 
 
 @lru_cache(maxsize=256)

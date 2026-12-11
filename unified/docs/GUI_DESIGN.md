@@ -13,7 +13,7 @@ Read this before changing anything in `unified/gui_static/`. It keeps the six ta
 
 | Tab | `data-tab` | What belongs there |
 |---|---|---|
-| **Dashboard** | `tanks` | What's pending, and summary cards for the core mod, vehicles, camouflages and attachments. No texture galleries or catalogs. The camouflage **Manage** button opens the list of selected patterns here. |
+| **Dashboard** | `tanks` | What's pending, the WOTMOD inventory for the build output and active game version, and summary cards for the core mod, vehicles, camouflages and attachments. The camouflage **Manage** button opens the list of selected patterns here. |
 | **Vehicles** | `vehicles` | **My Vehicles** (textures, camouflages and attachments per tank) and **+ Add from Client**. |
 | **Shadows, Visuals & Proxy** | `shadows` | Graphics options. |
 | **Replay Lab** | `replays` | Standalone Camera Studio toggle/status (`wotgim_camera_studio.wotmod`), detected PC replays list, and controls guide. |
@@ -25,8 +25,8 @@ Read this before changing anything in `unified/gui_static/`. It keeps the six ta
 - Every control updates `state.draft`. Changing it back to the saved value clears the unsaved mark.
 - **Save** (`#btnSaveConfig`) is always visible: `Saved ✓` when there's nothing to save, `Save Config (N)` when there is. **Discard** (`#btnDiscardConfig`) appears next to it.
 - **Never add a save button inside a tab.**
-- **Apply & Sync** (`#btnApplySync`) saves first, then builds.
-- Saving sends only the changed fields (`flushUnsavedEdits()`, `PATCH /api/config`). If the file changed on disk too, the edits are merged. If both changed the same setting, `#configConflictDialog` asks the user what to do.
+- **Review & Apply** opens the Dashboard plan. The preview includes draft changes and shows packages to build, sync, remove, or skip. The Dashboard's **Apply & Sync** saves first, then runs the plan.
+- Saving patches changed fields (`flushUnsavedEdits()`, `PATCH /api/config`). Edits made while the request runs stay in the draft. If the file changed on disk too, the edits are merged. If both changed the same setting, `#configConflictDialog` asks the user what to do.
 - An orange dot (`.tab-dot`) marks tabs with unsaved or pending changes.
 
 **Default values stay live.** An item set to **Default** has no scale of its own, so it follows the global default in Settings. Never save the resolved number into the item.
@@ -42,6 +42,10 @@ These actions run at once and never create configuration drafts.
 - Agents study frames with `frame_inspector/frame.py`, not through the app.
 
 Use `apiFetch("/api/inspector", ...)`. Load its state when the tab opens, and poll only while a capture replay is active.
+
+## The Replay Lab list
+
+It loads the newest 60 replays first (`/api/replay-lab?limit=60`), then all of them. The search covers every replay, but only 60 more are drawn at a time. An amber version badge means the replay was recorded in another game version.
 
 ## The Vehicles layout
 
@@ -97,5 +101,5 @@ All colours and fonts are variables in `styles.css`. Use those, not new values.
 
 1. Every `$("...")` ID in the JavaScript exists in `index.html` or in a template.
 2. `python -m unittest discover -s tests -q -b` passes.
-3. If Node is installed, `node --test tests/test_camo_ui_races.js` passes. It needs `  init();`, `loadCamoCatalog`, `saveCamoCatalogSelection` and `camoGeneration` to keep their names in `app.js`.
+3. If Node is installed, run `node --test tests/test_camo_ui_races.js tests/test_config_draft_ui.js`.
 4. You've opened the app and looked at it.

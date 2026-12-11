@@ -48,7 +48,11 @@
       }
     }
 
-    const compute = state.status?.compute;
+    renderDiagnostics();
+  }
+
+  function renderDiagnostics() {
+    const compute = state.diagnostics?.compute;
     const badgesEl = $("computeStatusBadges");
     if (badgesEl) {
       if (compute) {
@@ -69,7 +73,7 @@
       }
     }
 
-    const git = state.status?.git || {};
+    const git = state.diagnostics?.git || {};
     $("gitInfoGrid").innerHTML = `
       <dl class="git-grid" style="display:contents">
         <dt>Branch</dt><dd>${escapeHtml(git.branch || "—")}</dd>
@@ -78,6 +82,15 @@
         <dt>Working Tree</dt><dd>${git.dirty == null ? "—" : (git.dirty ? "Dirty" : "Clean")}</dd>
       </dl>
     `;
+  }
+
+  async function loadDiagnostics() {
+    try {
+      state.diagnostics = await apiFetch("/api/diagnostics");
+      renderDiagnostics();
+    } catch (err) {
+      $("computeStatusBadges").textContent = `Could not check hardware: ${err.message}`;
+    }
   }
 
   // =========================================================================
@@ -256,7 +269,7 @@
     clearTimeout(refreshStorageTimer);
     refreshStorageTimer = setTimeout(() => {
       refreshStorageTimer = null;
-      loadStorage();
+      if ($("panel-settings")?.classList.contains("active")) loadStorage();
     }, 150);
   }
 

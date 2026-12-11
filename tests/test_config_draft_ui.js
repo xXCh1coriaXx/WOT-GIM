@@ -3,9 +3,9 @@ const fs = require("node:fs");
 const vm = require("node:vm");
 const path = require("node:path");
 
-let source = fs.readFileSync(path.join(__dirname, "..", "unified", "gui_static", "app.js"), "utf8");
-source = source.replace(/^import .*\r?\n/, "");
-source = source.replace("  init();", `
+const source = ["state", "api", "core", "draft", "vehicles", "settings"].map((file) =>
+  fs.readFileSync(path.join(__dirname, "..", "unified", "gui_static", "js", file + ".js"), "utf8")
+).join("\n") + `
   renderAll = () => {};
   renderMyTanks = () => {};
   renderShadows = () => {};
@@ -31,7 +31,7 @@ source = source.replace("  init();", `
     setApi: (fn) => { apiFetch = fn; },
     setConflictHandler: (fn) => { openConfigConflictDialog = fn; },
   };
-`);
+`;
 
 class FakeEventSource {
   constructor() {
@@ -140,7 +140,7 @@ const baseConfig = () => ({
   ui.state.draft.camo_scale = 2;
   const requests = [];
   ui.setApi(async (url, opts) => {
-    requests.push({ url, method: opts.method, body: JSON.parse(opts.body) });
+    requests.push({ url, method: opts.method, body: opts.body });
     const next = JSON.parse(JSON.stringify(ui.state.draft));
     return { config: next, revision: "rev-2", merged: false };
   });
@@ -161,15 +161,18 @@ const baseConfig = () => ({
   ui.connectSSE();
   const diskUpdated = JSON.parse(JSON.stringify(ui.state.savedConfig));
   diskUpdated.gpu_id = 3; // updated by background job
-  ui.setApi(async (url) => {
+  let resolvePoll;
+  ui.setApi((url) => {
     assert.equal(url, "/api/config");
-    return { config: diskUpdated, revision: "rev-3" };
+    return new Promise((resolve) => { resolvePoll = resolve; });
   });
-  FakeEventSource.latest.emit("job_done", {});
+  FakeEventSource.latest.emit("job_done", { target: "storage:migrate", ok: true });
+  ui.state.draft.gpu_id = 1; // Edit after the poll is sent and before the response.
+  resolvePoll({ config: diskUpdated, revision: "rev-3" });
   await new Promise((r) => setTimeout(r, 20));
   assert.equal(ui.state.configRevision, "rev-3");
   assert.equal(ui.state.savedConfig.gpu_id, 3);
-  assert.equal(ui.state.draft.gpu_id, 3);
+  assert.equal(ui.state.draft.gpu_id, 1);
   assert.equal(ui.state.draft.shadows.atlas_scale, 4);
 
   // 5. 409 config_conflict handling: keep, reload, overwrite
@@ -208,7 +211,7 @@ const baseConfig = () => ({
   let attempt = 0;
   ui.setApi(async (_url, opts) => {
     attempt += 1;
-    const body = JSON.parse(opts.body);
+    const body = opts.body;
     if (attempt === 1) throw makeConflictErr();
     assert.equal(body.force, true);
     assert.equal(body.base_revision, "rev-4");
@@ -221,6 +224,27 @@ const baseConfig = () => ({
   assert.equal(ui.state.configRevision, "rev-5");
   assert.equal(ui.state.draft.shadows.atlas_scale, 3);
   assert.equal(ui.computeConfigDiff(ui.state.savedConfig, ui.state.draft).hasChanges, false);
+
+  // Later edits, including an undo of a submitted field, stay in the draft.
+  ui.state.draft.tanks[0].mark_badges = true;
+  let finishSave;
+  ui.setApi((_url, { body }) => {
+    assert.equal(body.tanks_patch.t1.mark_badges, true);
+    return new Promise((resolve) => { finishSave = resolve; });
+  });
+  const saving = ui.flushUnsavedEdits();
+  const submitted = JSON.parse(JSON.stringify(ui.state.draft));
+  ui.state.draft.tanks[0].mark_badges = false;
+  ui.state.draft.tanks[0].include_chassis = true;
+  submitted.gpu_id = 5; // Merged from disk by the server.
+  finishSave({ config: submitted, revision: "rev-6" });
+  assert.equal(await saving, true);
+  assert.equal(ui.state.configRevision, "rev-6");
+  assert.equal(ui.state.savedConfig.tanks[0].mark_badges, true);
+  assert.equal(ui.state.draft.gpu_id, 5);
+  assert.equal(ui.state.draft.tanks[0].mark_badges, false);
+  assert.equal(ui.state.draft.tanks[0].include_chassis, true);
+  assert.equal(ui.computeConfigDiff(ui.state.savedConfig, ui.state.draft).hasChanges, true);
 
   console.log("Config draft UI tests passed");
 })().catch((err) => { console.error(err); process.exitCode = 1; });

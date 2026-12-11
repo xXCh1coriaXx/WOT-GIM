@@ -184,7 +184,7 @@ def stage_app() -> None:
     lic.mkdir(parents=True, exist_ok=True)
     for name, url in LICENSES.items():
         (lic / name).write_bytes(cached_download(url, name).read_bytes())
-    for rel in ("VERSION", "unified/web_gui.py", "unified/unified_core.py",
+    for rel in ("VERSION", "unified/web_gui.py", "unified/unified_core.py", "unified/uninstall_restore.py",
                 "shadows/shadow_patcher_gui.py", "unified/gui_static/favicon.ico"):
         if not (STAGE / rel).is_file():
             die(f"stage is missing {rel}")

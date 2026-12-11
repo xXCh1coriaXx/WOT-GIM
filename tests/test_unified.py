@@ -403,7 +403,11 @@ class TestUnifiedWebGUI(unittest.TestCase):
             out.mkdir()
             mods = Path(wot_discovery.detect_client_paths(str(game))["mods_dir"])
             mods.mkdir(parents=True, exist_ok=True)
-            (mods / wot_common.CAMOS_WOTMOD).write_bytes(b"installed selection")
+            wot_common.write_wotmod_stored(
+                str(mods / wot_common.CAMOS_WOTMOD),
+                {"res/vehicles/skins/camouflage/removed.dds": b"DDS "},
+                meta={"id": "local.tank4k.camos", "version": "1.1.0", "name": "Camos", "description": "Test"},
+            )
             config = {"game_dir": str(game), "tanks": [], "include_camos": True,
                       "camo_textures": ["vehicles/skins/camouflage/removed.dds"]}
             plan = unified_core.plan_sync(str(game), str(out), config)
@@ -1215,6 +1219,25 @@ class TestUnifiedWebGUI(unittest.TestCase):
                         body1 = json.loads(resp.read().decode("utf-8"))
                         self.assertTrue(body1.get("already_synced"))
 
+                    with urllib.request.urlopen(f"{base}/api/config", timeout=5) as response:
+                        snapshot = json.load(response)
+                    with urllib.request.urlopen(f"{base}/api/status?diagnostics=0", timeout=5) as response:
+                        status = json.load(response)
+                    self.assertEqual(status["config_revision"], snapshot["revision"])
+                    before_preview = cfg_path.read_bytes()
+                    request = urllib.request.Request(
+                        f"{base}/api/sync-plan",
+                        data=json.dumps({"base_revision": snapshot["revision"], "base": snapshot["config"],
+                                         "patch": {"profile": "midrange"}}).encode(),
+                        headers=_auth_headers(base),
+                        method="POST",
+                    )
+                    with urllib.request.urlopen(request, timeout=5) as response:
+                        plan = json.load(response)["plan"]
+                    self.assertTrue(plan["core_build"])
+                    self.assertFalse(plan["core_sync"])
+                    self.assertEqual(cfg_path.read_bytes(), before_preview)
+
                     # Mutate Core-only setting -> should dispatch exactly 1 subjob (Unified Core)
                     cfg["profile"] = "midrange"
                     cfg_path.write_text(json.dumps(cfg), encoding="utf-8")
@@ -1264,6 +1287,7 @@ class TestUnifiedWebGUI(unittest.TestCase):
             predecessor = mods_dir / "zz_eu_dynamic_tank_shadows.wotmod"
             wot_common.write_wotmod_stored(str(predecessor), {"res/shadow": b"working"})
             expected = predecessor.read_bytes()
+            (out_dir / predecessor.name).write_bytes(expected)
             config_path = root / "config.json"
             config_path.write_text(json.dumps({
                 "game_dir": str(game_dir),

@@ -16,7 +16,7 @@ from PIL import Image
 
 from build_mod import (
     DEFAULT_CACHE_DIR, DEFAULT_REALESRGAN, DEFAULT_TEXCONV, BuildCancelled, _check_cancel,
-    _extract_pkg_dds_as_rgba, _has_ai_model, _normalize_dxt5nm, _resize_rgba_unpremultiplied,
+    _decode_dds_as_rgba, _has_ai_model, _normalize_dxt5nm, _resize_rgba_unpremultiplied,
     _texconv_encode, _upscale_rgb,
 )
 from wot_common import build_dds_header, calc_dxt_mip_size, parse_dds_header, write_wotmod_stored
@@ -79,7 +79,7 @@ def _save_png(image: Image.Image, path: Path) -> None:
     os.replace(tmp, path)
 
 
-def upscaled_top(packages, package, entry, game_dir, work, tag, wrap, compute_mode="auto", scale=2, *,
+def upscaled_top(packages, package, entry, work, tag, wrap, compute_mode="auto", scale=2, *,
                  e_cores_only=True, model=MODEL, cache_dir=None, cancel_event: Optional[threading.Event] = None,
                  eff_scale_override: Optional[int] = None):
     """Upscale an albedo texture; returns (source, info, encoded top mips, encoded info)."""
@@ -108,8 +108,7 @@ def upscaled_top(packages, package, entry, game_dir, work, tag, wrap, compute_mo
             except Exception:
                 target = None
         if target is None:
-            rgba = _extract_pkg_dds_as_rgba(packages, package, [entry], game_dir, DEFAULT_TEXCONV, work, tag,
-                                            e_cores_only=e_cores_only)
+            rgba = _decode_dds_as_rgba(source, DEFAULT_TEXCONV, work, tag, e_cores_only=e_cores_only)
             try:
                 rgb = _upscale_rgb(rgba.convert("RGB"), DEFAULT_REALESRGAN, resolved_model, compute_mode=compute_mode,
                                    wrap=wrap, e_cores_only=e_cores_only, cancel_event=cancel_event)
@@ -119,8 +118,7 @@ def upscaled_top(packages, package, entry, game_dir, work, tag, wrap, compute_mo
             _save_png(target, cache_path)
     if fourcc == "DXT5":
         if rgba is None:
-            rgba = _extract_pkg_dds_as_rgba(packages, package, [entry], game_dir, DEFAULT_TEXCONV, work, tag,
-                                            e_cores_only=e_cores_only)
+            rgba = _decode_dds_as_rgba(source, DEFAULT_TEXCONV, work, tag, e_cores_only=e_cores_only)
         target.putalpha(rgba.getchannel("A").resize(size, Image.Resampling.LANCZOS))
     encoded = _texconv_encode(target, fourcc, str(extra_mips), DEFAULT_TEXCONV, work, tag,
                               wrap=wrap, e_cores_only=e_cores_only, include_header=True)
@@ -163,7 +161,7 @@ def _with_source_blue(target: Image.Image, source: Image.Image) -> Image.Image:
     return Image.merge("RGBA", (r, g, blue, a))
 
 
-def upscaled_companion(packages, package, entry, game_dir, work, tag, compute_mode="auto", scale=2, *,
+def upscaled_companion(packages, package, entry, work, tag, compute_mode="auto", scale=2, *,
                        e_cores_only=True, cache_dir=None, cancel_event: Optional[threading.Event] = None,
                        eff_scale_override: Optional[int] = None):
     """Upscale a DXT5nm normal with the tank ANM model (Lanczos when it is not installed)."""
@@ -179,8 +177,7 @@ def upscaled_companion(packages, package, entry, game_dir, work, tag, compute_mo
     stem = Path(entry).stem
     cache_path, _ = _cached_png(cdir, stem, digest, model, info, eff_scale)
     target = None
-    rgba = _extract_pkg_dds_as_rgba(packages, package, [entry], game_dir, DEFAULT_TEXCONV, work, tag,
-                                    e_cores_only=e_cores_only)
+    rgba = _decode_dds_as_rgba(source, DEFAULT_TEXCONV, work, tag, e_cores_only=e_cores_only)
     with _cache_lock_for(cache_path):
         _, candidates = _cached_png(cdir, stem, digest, model, info, eff_scale)
         for cand in candidates:
@@ -399,12 +396,12 @@ def build_attachment_wotmod(game_dir, out_dir, assets, *, compute_mode="auto", e
                 tag = f"attachment_{index}"
                 if _is_normal(entry):
                     original, info, top_data, top = upscaled_companion(
-                        packages, asset["package"], entry, game_dir, work, tag, compute_mode, scale,
+                        packages, asset["package"], entry, work, tag, compute_mode, scale,
                         e_cores_only=e_cores_only, cancel_event=cancel_event, eff_scale_override=factor,
                         cache_dir=cache_dir)
                 else:
                     original, info, top_data, top = upscaled_top(
-                        packages, asset["package"], entry, game_dir, work, tag, False, compute_mode, scale,
+                        packages, asset["package"], entry, work, tag, False, compute_mode, scale,
                         e_cores_only=e_cores_only, cancel_event=cancel_event, model=model, eff_scale_override=factor,
                         cache_dir=cache_dir)
                 extra = factor.bit_length() - 1

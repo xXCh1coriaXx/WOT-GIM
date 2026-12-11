@@ -48,12 +48,77 @@
       .join("");
   }
 
+  function renderWotmodInventory() {
+    const table = $("wotmodInventoryTable");
+    if (!table) return;
+    const status = state.status;
+    const files = status?.wotmod_files;
+    const message = $("wotmodInventoryState");
+    if (!files) {
+      table.hidden = true;
+      message.hidden = false;
+      message.textContent = "Checking package files…";
+      return;
+    }
+
+    const packages = new Map();
+    const item = (name) => {
+      const key = name.toLowerCase();
+      if (!packages.has(key)) packages.set(key, { name });
+      return packages.get(key);
+    };
+    const configured = [
+      [status.core?.wotmod, "Unified Core"],
+      [status.replay_studio?.wotmod, "Camera Studio"],
+      [status.camos?.wotmod, "Camouflages"],
+      [status.attachments?.wotmod, "3D Attachments"],
+      ...(status.tanks || []).map((tank) => [tank.wotmod, tank.display_name]),
+    ];
+    for (const [name, label] of configured) {
+      if (name) item(name).label = label;
+    }
+    for (const source of ["output", "installed"]) {
+      const entries = Object.entries(files[source] || {}).sort(([a], [b]) => a.localeCompare(b));
+      for (const [name, size] of entries) {
+        const row = item(name);
+        row.name = name;
+        row[source] = size;
+      }
+    }
+
+    const version = status.client?.version;
+    $("wotmodInstalledHeading").textContent = version ? `Installed · ${version}` : "Installed";
+    const fileCell = (source, size, missing) => {
+      if (size != null) return formatBytes(size);
+      return `<span class="muted">${files[source] == null ? "Unavailable" : missing}</span>`;
+    };
+    $("wotmodInventoryRows").innerHTML = [...packages.values()].map(({ name, label, output, installed }) => `
+      <tr>
+        <th scope="row">
+          ${label ? `<span>${escapeHtml(label)}</span>` : ""}
+          <code>${escapeHtml(name)}</code>
+        </th>
+        <td>${fileCell("output", output, "Not built")}</td>
+        <td>${fileCell("installed", installed, "Not installed")}</td>
+      </tr>
+    `).join("");
+    table.hidden = packages.size === 0;
+    message.hidden = packages.size > 0;
+    message.textContent = "No WOTMOD packages found.";
+  }
+
+  let indexedTanks;
+  let statusByTank = {};
+
   function tankStatusInfo(t) {
     const rawTanks = state.status?.tanks;
-    const statusTanks = Array.isArray(rawTanks)
-      ? Object.fromEntries(rawTanks.map((item) => [item.key, item]))
-      : (rawTanks || {});
-    const st = statusTanks[t.key] || {};
+    if (rawTanks !== indexedTanks) {
+      indexedTanks = rawTanks;
+      statusByTank = Array.isArray(rawTanks)
+        ? Object.fromEntries(rawTanks.map((item) => [item.key, item]))
+        : (rawTanks || {});
+    }
+    const st = statusByTank[t.key] || {};
     const exists = st.built ?? st.exists ?? st.installed ?? false;
     const synced = st.synced ?? exists;
     const needsRebuild = Boolean(exists && (st.rebuild || (st.marked != null && Boolean(st.marked) !== Boolean(t.mark_badges))));
@@ -78,6 +143,7 @@
 
   function renderMyTanks() {
     renderCoreSummary();
+    renderWotmodInventory();
     const cfg = state.config;
     const grid = $("myTanksGrid");
     if (!cfg) {

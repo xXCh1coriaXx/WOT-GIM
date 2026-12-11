@@ -10,10 +10,11 @@ from typing import Dict
 
 from wot_common import TYPE_BLOB, TYPE_FLOAT, TYPE_INT, TYPE_SECTION, TYPE_STRING, BWNode, encode_packed_xml
 
+# The app's own colours, from gui_static/styles.css.
 COLOURS = {
-    "back": (15, 16, 18, 235), "title": (25, 27, 30, 255), "control": (47, 50, 55, 255), "hover": (66, 70, 77, 255),
-    "accent": (240, 98, 22, 255), "accent_hover": (255, 126, 54, 255), "knob": (236, 236, 236, 255),
-    "line": (70, 74, 81, 255), "black": (0, 0, 0, 255), "grid": (255, 255, 255, 110),
+    "back": (16, 15, 13, 240), "title": (27, 27, 25, 255), "control": (40, 40, 36, 255), "hover": (60, 59, 54, 255),
+    "accent": (253, 81, 2, 255), "accent_hover": (255, 117, 55, 255), "knob": (249, 245, 225, 255),
+    "line": (74, 73, 66, 255), "black": (0, 0, 0, 255), "grid": (255, 255, 255, 110),
 }
 WINDOWS_FONT = Path("C:/Windows/Fonts/bahnschrift.ttf")
 FONT_STYLES = {"text": "Regular", "bold": "SemiBold"}

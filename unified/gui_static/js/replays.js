@@ -33,6 +33,21 @@
     return "";
   }
 
+  const REPLAY_PAGE = 60;
+
+  // The last number of a version changes with small updates that still play the replay.
+  function shortVersion(version) {
+    return String(version || "").split(".").slice(0, 3).join(".");
+  }
+
+  function replayVersionBadge(r) {
+    const recorded = shortVersion(r.replay_version);
+    if (!recorded) return "";
+    const game = shortVersion(state.replayLab?.client_version);
+    if (!game || recorded === game) return `<span class="pill">v${escapeHtml(recorded)}</span>`;
+    return `<span class="pill pill-amber" title="Recorded in ${escapeHtml(recorded)}. Your game is ${escapeHtml(game)}, so it may not play correctly.">v${escapeHtml(recorded)} · other version</span>`;
+  }
+
   function renderReplayCamStatus() {
     const studio = state.status?.replay_studio || state.replayLab?.studio;
     const enabled = (state.draft?.replay_cam_enabled ?? studio?.enabled ?? state.replayLab?.enabled) !== false;
@@ -77,7 +92,7 @@
     const listEl = $("replayClientList");
     const emptyEl = $("replayClientEmpty");
 
-    if ($("tabCountReplays")) $("tabCountReplays").textContent = String(replays.length);
+    if ($("tabCountReplays")) $("tabCountReplays").textContent = state.replayLoading ? "…" : String(replays.length);
     if ($("replayFolderPath")) {
       $("replayFolderPath").textContent = lab?.replays_dir ? `Folder: ${lab.replays_dir}` : "";
     }
@@ -95,22 +110,30 @@
             r.battle_type_name,
             r.filename,
             r.date_time,
+            r.replay_version,
           ].filter(Boolean).join(" ").toLowerCase();
           return hay.includes(query);
         })
       : replays;
 
-    if (emptyEl) emptyEl.hidden = replays.length > 0;
+    const shown = filtered.slice(0, state.replayShown);
+    if ($("replayListCount")) {
+      $("replayListCount").textContent = state.replayLoading
+        ? "Reading your replays…"
+        : filtered.length ? `Showing ${shown.length} of ${filtered.length}` : "";
+    }
+    if ($("btnMoreReplays")) $("btnMoreReplays").hidden = shown.length >= filtered.length;
+    if (emptyEl) emptyEl.hidden = replays.length > 0 || state.replayLoading;
     if (replays.length === 0) {
       listEl.innerHTML = "";
       return;
     }
     if (filtered.length === 0) {
-      listEl.innerHTML = `<p class="muted">No replays match "${escapeHtml(query)}".</p>`;
+      listEl.innerHTML = state.replayLoading ? "" : `<p class="muted">No replays match "${escapeHtml(query)}".</p>`;
       return;
     }
 
-    listEl.innerHTML = filtered.map((r) => {
+    listEl.innerHTML = shown.map((r) => {
       const title = r.map_display_name || r.map_name || r.filename;
       const vehicleName = formatReplayVehicle(r);
       const roman = formatRomanTier(r.vehicle_tier);
@@ -126,6 +149,7 @@
       const badges = [
         roman ? `<span class="pill">Tier ${escapeHtml(roman)}</span>` : "",
         r.battle_type_name ? `<span class="pill">${escapeHtml(r.battle_type_name)}</span>` : "",
+        replayVersionBadge(r),
       ].filter(Boolean).join("");
       return `<div class="replay-item" role="listitem" title="${escapeHtml(r.filename || "")}">
         <div class="replay-item-thumbs">
@@ -149,11 +173,37 @@
     renderReplayList();
   }
 
+  function showMoreReplays() {
+    state.replayShown += REPLAY_PAGE;
+    renderReplayList();
+  }
+
+  function filterReplays() {
+    state.replayShown = REPLAY_PAGE;
+    renderReplayList();
+  }
+
+  let replayLoad = 0;
+
   async function loadReplayLab() {
+    const load = ++replayLoad;  // a newer load replaces this one
+    state.replayLoading = true;
+    renderReplayList();
     try {
-      state.replayLab = await apiFetch("/api/replay-lab");
-      renderReplayLab();
+      if (!state.replayLab) {  // the newest ones at once, as reading a full folder takes a while
+        const first = await apiFetch(`/api/replay-lab?limit=${REPLAY_PAGE}`);
+        if (load !== replayLoad) return;
+        state.replayLab = first;
+        renderReplayLab();
+      }
+      const all = await apiFetch("/api/replay-lab");
+      if (load === replayLoad) state.replayLab = all;
     } catch (err) {
-      toast(`Replay Lab error: ${err.message}`, "err");
+      if (load === replayLoad) toast(`Replay Lab error: ${err.message}`, "err");
+    } finally {
+      if (load === replayLoad) {
+        state.replayLoading = false;
+        renderReplayLab();
+      }
     }
   }

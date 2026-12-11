@@ -3,30 +3,42 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
+import stat
 import struct
 import subprocess
+from functools import lru_cache
 from pathlib import Path
 from typing import Any, Dict, List
 
 WOTREPLAY_MAGIC = 0x11323212
 WOTREPLAY_MAGIC_CURRENT = 0x11343212
 
+# The game's ARENA_BONUS_TYPE numbers, which is what a replay stores as battleType.
 BATTLE_TYPE_NAMES: Dict[int, str] = {
-    1: "Random Battle",
+    1: "Random Battle", 46: "Random Battle",
     2: "Training",
-    4: "Company",
-    5: "Tournament",
-    7: "Rated",
-    13: "Grand Battle",
-    16: "Skirmish",
-    17: "Advance",
-    20: "Global Map",
-    24: "Ranked",
-    27: "Frontline",
-    29: "Steel Hunter",
-    42: "Onslaught",
+    4: "Tournament", 14: "Tournament", 15: "Tournament", 31: "Tournament",
+    5: "Clan Battle",
+    7: "Team Battle",
+    9: "Special Event", 26: "Special Event", 33: "Special Event", 106: "Special Event",
+    13: "Global Map",
+    20: "Skirmish",
+    21: "Advance",
+    22: "Ranked",
+    24: "Grand Battle", 25: "Grand Battle",
+    27: "Frontline", 28: "Frontline",
+    29: "Steel Hunter", 30: "Steel Hunter", 34: "Steel Hunter", 35: "Steel Hunter",
+    37: "Recon Mission",
+    38: "Topography",
+    39: "Art of Strategy", 40: "Art of Strategy", 41: "Art of Strategy",
+    42: "Arcade Cabinet",
+    43: "Onslaught", 47: "Onslaught", 48: "Onslaught", 49: "Onslaught",
+    100: "Story Mode", 104: "Story Mode",
+    101: "Halloween", 102: "Halloween", 103: "Halloween",
+    107: "Last Stand", 108: "Last Stand", 109: "Last Stand",
 }
 
 
@@ -42,10 +54,18 @@ def replay_lab_dir() -> Path:
 def parse_wotreplay_metadata(path: str) -> Dict[str, Any]:
     """Parse header + first JSON metadata block from a .wotreplay file."""
     p = Path(path)
+    try:
+        info = p.stat()
+        return _parse_metadata(p, info.st_size if stat.S_ISREG(info.st_mode) else 0)
+    except OSError:
+        return _parse_metadata(p, 0)
+
+
+def _parse_metadata(p: Path, size: int) -> Dict[str, Any]:
     result: Dict[str, Any] = {
         "path": str(p),
         "filename": p.name,
-        "size": 0,
+        "size": size,
         "map_name": "",
         "map_display_name": "",
         "vehicle": "",
@@ -55,9 +75,7 @@ def parse_wotreplay_metadata(path: str) -> Dict[str, Any]:
         "valid": False,
     }
     try:
-        st = p.stat()
-        result["size"] = int(st.st_size)
-        if st.st_size < 12:
+        if size < 12:
             return result
         with p.open("rb") as fh:
             header = fh.read(8)
@@ -70,7 +88,7 @@ def parse_wotreplay_metadata(path: str) -> Dict[str, Any]:
             if len(len_bytes) < 4:
                 return result
             (json_len,) = struct.unpack("<I", len_bytes)
-            if json_len == 0 or json_len > st.st_size - 12 or json_len > 16 * 1024 * 1024:
+            if json_len == 0 or json_len > size - 12 or json_len > 16 * 1024 * 1024:
                 return result
             raw_json = fh.read(json_len)
             if len(raw_json) < json_len:
@@ -78,7 +96,7 @@ def parse_wotreplay_metadata(path: str) -> Dict[str, Any]:
         meta = json.loads(raw_json.decode("utf-8"))
         if not isinstance(meta, dict):
             return result
-    except (OSError, ValueError, struct.error, UnicodeDecodeError):
+    except (ValueError, struct.error, RecursionError):
         return result
 
     map_name = str(meta.get("mapName") or "")
@@ -92,6 +110,9 @@ def parse_wotreplay_metadata(path: str) -> Dict[str, Any]:
     )
     date_time = str(meta.get("dateTime") or "")
     battle_type = meta.get("battleType")
+    if not isinstance(battle_type, (int, float, str)) or (
+            isinstance(battle_type, float) and not math.isfinite(battle_type)):
+        battle_type = None
 
     result.update({
         "map_name": map_name,
@@ -150,35 +171,47 @@ def enrich_client_replays(replays: List[Dict[str, Any]], game_dir: str) -> List[
         bt = item.get("battle_type")
         try:
             bt_int = int(bt) if bt is not None else None
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             bt_int = None
         item["battle_type_name"] = BATTLE_TYPE_NAMES.get(bt_int, "") if bt_int is not None else ""
         enriched.append(item)
     return enriched
 
 
+@lru_cache(maxsize=20000)  # a full folder can hold thousands, and reading them again takes seconds
+def _listed_metadata(path: Path, size: int, _mtime_ns: int) -> Dict[str, Any]:
+    return _parse_metadata(path, size)
+
+
 def list_client_replays(game_dir: str, limit: int = 100) -> List[Dict[str, Any]]:
-    """Scan <game_dir>/replays/*.wotreplay newest-first and parse metadata."""
+    """Scan <game_dir>/replays/*.wotreplay newest-first and parse metadata. A limit of 0 lists them all."""
     if not game_dir:
         return []
     replays_dir = Path(game_dir) / "replays"
-    if not replays_dir.is_dir():
+    candidates: List[tuple[os.stat_result, Path]] = []
+    try:
+        with os.scandir(replays_dir) as entries:
+            for entry in entries:
+                if not entry.name.casefold().endswith(".wotreplay"):
+                    continue
+                try:
+                    info = entry.stat()
+                except OSError:
+                    continue
+                if stat.S_ISREG(info.st_mode):
+                    candidates.append((info, Path(entry.path)))
+    except OSError:
         return []
-    candidates: List[tuple[float, Path]] = []
-    for entry in replays_dir.iterdir():
-        if entry.is_file() and entry.name.lower().endswith(".wotreplay"):
-            try:
-                candidates.append((entry.stat().st_mtime, entry))
-            except OSError:
-                continue
-    candidates.sort(key=lambda pair: pair[0], reverse=True)
+    candidates.sort(key=lambda pair: pair[0].st_mtime_ns, reverse=True)
     if limit > 0:
         candidates = candidates[:limit]
     out: List[Dict[str, Any]] = []
-    for mtime, entry in candidates:
-        info = parse_wotreplay_metadata(str(entry))
-        info["mtime"] = float(mtime)
-        out.append(info)
+    for info, entry in candidates:
+        try:
+            metadata = _listed_metadata(entry, info.st_size, info.st_mtime_ns)
+        except OSError:
+            metadata = _parse_metadata(entry, 0)
+        out.append({**metadata, "mtime": info.st_mtime})
     return out
 
 

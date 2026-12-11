@@ -47,8 +47,8 @@
         <button class="btn btn-secondary btn-saved" id="btnSaveConfig" disabled title="All configuration changes are saved">
           Saved ✓
         </button>
-        <button class="btn btn-primary" id="btnApplySync" title="Rebuild Core, build missing or outdated enabled packages, and sync to current WoT version">
-          Apply &amp; Sync
+        <button class="btn btn-primary" id="btnApplySync" disabled title="Review planned changes before applying them">
+          Review &amp; Apply
         </button>
         <button class="btn btn-secondary" id="btnRebuildAll" title="Force-rebuild Core, all enabled 4K tank mods, and camos">
           Rebuild All
@@ -102,15 +102,16 @@
           <span id="setupBannerText"></span>
           <button type="button" class="btn btn-primary btn-sm" id="btnOpenSetup">Open Setup Assistant</button>
         </div>
-        <section class="card sync-plan-card" id="syncPlanCard" hidden aria-label="Pending sync actions">
+        <section class="card sync-plan-card" id="syncPlanCard" hidden tabindex="-1" aria-labelledby="syncPlanTitle">
           <div class="sync-plan-head">
-            <div class="core-title-row">
-              <span class="pill-badge pill-amber" id="syncPlanCount">0 Pending</span>
-              <strong class="sync-plan-title">Ready to Apply &amp; Sync</strong>
+            <h2 class="card-title" id="syncPlanTitle">Apply &amp; Sync plan</h2>
+            <div class="action-buttons-row">
+              <button type="button" class="btn btn-secondary btn-sm" id="btnRetrySyncPlan" hidden>Retry preview</button>
+              <button type="button" class="btn btn-primary btn-sm" id="btnDashboardApplySync" disabled>Apply &amp; Sync</button>
             </div>
-            <button type="button" class="btn btn-primary btn-sm" id="btnDashboardApplySync">Apply &amp; Sync</button>
           </div>
-          <div class="sync-plan-chips" id="syncPlanList"></div>
+          <p class="muted" id="syncPlanMessage" role="status" hidden></p>
+          <div class="sync-plan-groups" id="syncPlanList"></div>
         </section>
         <!-- Unified Core Summary Card -->
         <article class="card core-summary-card" id="coreSummaryCard">
@@ -132,6 +133,25 @@
             <!-- Populated by app.js -->
           </div>
         </article>
+
+        <section class="card wotmod-inventory" aria-labelledby="wotmodInventoryTitle">
+          <div class="section-head">
+            <h2 class="card-title" id="wotmodInventoryTitle">WOTMOD Packages</h2>
+          </div>
+          <p class="muted" id="wotmodInventoryState" role="status">Checking package files…</p>
+          <div class="wotmod-files" id="wotmodInventoryTable" role="region" aria-labelledby="wotmodInventoryTitle" tabindex="0" hidden>
+            <table>
+              <thead>
+                <tr>
+                  <th scope="col">Package</th>
+                  <th scope="col">Build output</th>
+                  <th scope="col" id="wotmodInstalledHeading">Installed</th>
+                </tr>
+              </thead>
+              <tbody id="wotmodInventoryRows"></tbody>
+            </table>
+          </div>
+        </section>
 
         <div class="section-toolbar">
           <div>
@@ -320,7 +340,11 @@
         <div id="myVehiclesView" role="tabpanel" aria-labelledby="myVehiclesSubtab">
           <div class="card maps-workspace-bar">
             <div class="maps-strip" id="vehiclesListStrip" role="tablist" aria-label="Configured vehicles"></div>
-            <button class="btn btn-primary btn-sm" id="btnOpenAddVehicles">+ Add Vehicle</button>
+            <div class="map-action-primary">
+              <button type="button" class="btn btn-secondary btn-sm" id="btnEnableVehicleMipBadges" hidden disabled>Turn On MIP Badges for All</button>
+              <button type="button" class="btn btn-secondary btn-sm" id="btnDisableVehicleMipBadges" hidden disabled>Turn Off MIP Badges for All</button>
+              <button class="btn btn-primary btn-sm" id="btnOpenAddVehicles">+ Add Vehicle</button>
+            </div>
           </div>
 
           <div class="card maps-empty-state" id="vehiclesEmptyState" hidden>
@@ -508,10 +532,12 @@
               <h3 class="card-title">Replays on this PC</h3>
               <p class="field-hint" id="replayFolderPath"></p>
             </div>
-            <input type="search" id="replaySearchInput" class="input replay-search" placeholder="Filter by map, tank, or file…" aria-label="Filter replays" />
+            <input type="search" id="replaySearchInput" class="input replay-search" placeholder="Filter by map, tank, mode, or version…" aria-label="Filter replays" />
           </div>
 
+          <p class="field-hint" id="replayListCount" role="status"></p>
           <div class="replay-list" id="replayClientList" role="list"></div>
+          <button type="button" class="btn btn-secondary btn-sm replay-more" id="btnMoreReplays" hidden>Show more</button>
 
           <div class="replay-empty" id="replayClientEmpty" hidden>
             <p class="muted">No <code>.wotreplay</code> files found in your client's <code>replays</code> folder. Enable battle recording in World of Tanks Settings or use <strong>Browse .wotreplay…</strong>.</p>
@@ -524,14 +550,11 @@
 
           <div class="replay-guide-grid">
             <section>
-              <h4>Camera Studio &amp; Paths</h4>
+              <h4>Camera Studio</h4>
               <ul class="replay-controls-list">
                 <li><span>Open Camera Studio (any camera)</span><span><kbd>Ctrl</kbd> + <strong>Studio</strong> / <kbd>F4</kbd></span></li>
-                <li><span>Toggle Free Camera (max FX, no AA)</span><span><kbd>F3</kbd></span></li>
-                <li><span>Add path point (freeze if paused)</span><span><kbd>F5</kbd></span></li>
-                <li><span>Play / stop camera path</span><span><kbd>F6</kbd></span></li>
-                <li><span>Record clean (hides UI, 3s countdown)</span><span><kbd>F7</kbd></span></li>
-                <li><span>Lock on to tank in centre</span><span><kbd>T</kbd></span></li>
+                <li><span>Toggle Free Camera</span><span><kbd>F3</kbd></span></li>
+                <li><span>Lock on to your tank</span><span><kbd>T</kbd></span></li>
                 <li><span>Tank modes (Look / Circle / Attach / Cupola)</span><span><strong>Tank</strong> tab</span></li>
               </ul>
             </section>

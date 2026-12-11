@@ -180,6 +180,15 @@ class _FakeResponse(io.BytesIO):
 
 
 class DownloadTests(unittest.TestCase):
+    def test_cancelled_download_skips_the_network(self):
+        cancel = threading.Event()
+        cancel.set()
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(sa.urllib.request, "urlopen") as opener:
+            with self.assertRaises(sa.BuildCancelled):
+                sa._download("https://example.invalid/x", "0" * 64, os.path.join(tmp, "tool.exe"),
+                             lambda m: None, cancel)
+            opener.assert_not_called()
+
     def test_checksum_mismatch_discards_download(self):
         with tempfile.TemporaryDirectory() as tmp:
             dest = os.path.join(tmp, "sub", "tool.exe")
@@ -240,6 +249,33 @@ class DownloadTests(unittest.TestCase):
                 self.assertTrue(sa.frame_engine.ready())
             self.assertTrue((target / "plugins" / "a.dll").is_file())
             self.assertFalse((target / "old.dll").exists())
+            self.assertEqual([p.name for p in target.parent.iterdir()], ["renderdoc"])
+
+    def test_failed_renderdoc_publish_restores_existing_folder(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / "renderdoc"
+            target.mkdir()
+            old = target / "old.dll"
+            old.write_bytes(b"old")
+            rename = os.rename
+
+            def fake_download(url, sha, dest, emit, cancel):
+                with zipfile.ZipFile(dest, "w") as archive:
+                    for member in ("qrenderdoc.exe", "renderdoc.dll"):
+                        archive.writestr(member, member)
+
+            def fail_publish(src, dest):
+                if Path(src).name == "unpacked":
+                    raise PermissionError("test publish failure")
+                return rename(src, dest)
+
+            with mock.patch.multiple(sa.frame_engine, TOOL_DIR=target, DLL=target / "renderdoc.dll",
+                                     APP=target / "qrenderdoc.exe"), \
+                    mock.patch.object(sa, "_download", side_effect=fake_download), \
+                    mock.patch.object(sa.os, "rename", side_effect=fail_publish):
+                with self.assertRaisesRegex(PermissionError, "test publish failure"):
+                    sa._install_renderdoc(lambda m: None, None)
+            self.assertEqual(old.read_bytes(), b"old")
             self.assertEqual([p.name for p in target.parent.iterdir()], ["renderdoc"])
 
 

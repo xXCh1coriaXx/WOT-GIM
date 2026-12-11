@@ -343,6 +343,7 @@ def _install_fake_wot_modules():
 
     re_mod = types.ModuleType("ReplayEvents")
     re_mod.g_replayEvents = SimpleNamespace(
+        onTimeWarpStart=_EventSlot(),
         onTimeWarpFinish=_EventSlot(),
         onReplayTerminated=_EventSlot(),
     )
@@ -549,6 +550,9 @@ class TestReplayLabStore(unittest.TestCase):
 
             listed = replay_lab.list_client_replays(str(root), limit=2)
             self.assertEqual([item["filename"] for item in listed], ["good.wotreplay", "temp.wotreplay"])
+            for number in range(110):
+                (replays_dir / f"more{number}.wotreplay").write_bytes(good.read_bytes())
+            self.assertEqual(len(replay_lab.list_client_replays(str(root), limit=0)), 113)
 
     def test_launch_replay_and_is_wot_running(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -638,6 +642,7 @@ class TestReplayCamModAndPackaging(unittest.TestCase):
 
             mod.fini()
             self.assertEqual(env["ih"].onKeyDown.handlers, [])
+            self.assertEqual(env["replay_events"].onTimeWarpStart.handlers, [])
             self.assertEqual(env["replay_events"].onTimeWarpFinish.handlers, [])
             self.assertEqual(env["replay_events"].onReplayTerminated.handlers, [])
         finally:
@@ -645,7 +650,7 @@ class TestReplayCamModAndPackaging(unittest.TestCase):
             env["cleanup"]()
 
     def test_standalone_camera_studio_packaging_lifecycle(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with tempfile.TemporaryDirectory() as tmp, mock.patch("shadow_patcher_gui.is_wot_running", return_value=False):
             root = Path(tmp)
             pkg_dir = root / "res" / "packages"
             pkg_dir.mkdir(parents=True)
@@ -1203,6 +1208,13 @@ class TestReplayLabHTTPAPI(unittest.TestCase):
         self.assertEqual(len(state["client_replays"]), 1)
         self.assertEqual(state["client_replays"][0]["filename"], "match_01.wotreplay")
         self.assertFalse(state["wot_running"])
+        self.assertIn("client_version", state)
+        (self.game_dir / "replays" / "match_02.wotreplay").write_bytes(
+            (self.game_dir / "replays" / "match_01.wotreplay").read_bytes())
+        self.assertEqual(len(self._get("/api/replay-lab")[1]["client_replays"]), 2)
+        self.assertEqual(len(self._get("/api/replay-lab?limit=1")[1]["client_replays"]), 1)
+        for bad in ("-1", "many"):
+            self.assertEqual(self._get(f"/api/replay-lab?limit={bad}")[0], 400)
 
         # Build and sync standalone package -> studio.synced becomes True
         (self.game_dir / "res" / "packages").mkdir(parents=True, exist_ok=True)
@@ -1235,6 +1247,9 @@ class TestReplayLabHTTPAPI(unittest.TestCase):
         self.assertEqual(enriched[0]["vehicle_dir"], "GB94_Centurion_Mk5-1_RAAC")
         self.assertEqual(enriched[0]["vehicle_display_name"], "Centurion Mk5-1 RAAC")
         self.assertEqual(enriched[0]["battle_type_name"], "Random Battle")
+        names = [replay_lab.enrich_client_replays([{"battle_type": number}], "")[0]["battle_type_name"]
+                 for number in (49, 42, 27, 24, 109, 9999)]
+        self.assertEqual(names, ["Onslaught", "Arcade Cabinet", "Frontline", "Grand Battle", "Last Stand", ""])
 
         # Map icon route serves PNG from gui*.pkg and rejects invalid/missing
         import io
@@ -1253,7 +1268,7 @@ class TestReplayLabHTTPAPI(unittest.TestCase):
         self.assertEqual(self._get("/api/map-icon?map=../evil")[0], 404)
         self.assertEqual(self._get("/api/map-icon?map=missing_map")[0], 404)
 
-        # Blast wave prefab + gpu_wind amplification & packaging
+        # Blast wave amplification and replay-only packaging
         sample_prefab = json.dumps({
             "objects": {
                 "name": "simple_shot",
@@ -1267,6 +1282,12 @@ class TestReplayLabHTTPAPI(unittest.TestCase):
                                     "__ctype__": "BW::variables::ConstantFloatExpression",
                                     "__cvalue__": {"floatValue": 10.0},
                                 },
+                            }, {
+                                "componentPropertyDest/propertyPath": "lifeTime",
+                                "componentPropertyCalcExpr/expression": {
+                                    "__ctype__": "BW::variables::ConstantFloatExpression",
+                                    "__cvalue__": {"floatValue": 2.0},
+                                },
                             }]
                         },
                         "BW::Particle": {"startSpeed": {"x": 1.0, "y": 1.0}},
@@ -1276,15 +1297,27 @@ class TestReplayLabHTTPAPI(unittest.TestCase):
         }).encode("utf-8")
         amplified = json.loads(blast_wave.amplify_shot_prefab(sample_prefab).decode("utf-8"))
         vf_node = amplified["objects"]["children"][0]
-        scaled_size = vf_node["components"]["BW::EffectInitPropertyCalcComponent"]["calcs"][0]["componentPropertyCalcExpr/expression"]["__cvalue__"]["floatValue"]
-        self.assertAlmostEqual(scaled_size, 23.0, places=2)
-        self.assertAlmostEqual(vf_node["components"]["BW::Particle"]["startSpeed"]["x"], 1.4, places=2)
+        calculations = vf_node["components"]["BW::EffectInitPropertyCalcComponent"]["calcs"]
+        size, life = [calc["componentPropertyCalcExpr/expression"]["__cvalue__"]["floatValue"] for calc in calculations]
+        self.assertAlmostEqual(size, 44.0, places=2)
+        self.assertAlmostEqual(life, 4.3, places=2)
+        self.assertAlmostEqual(vf_node["components"]["BW::Particle"]["startSpeed"]["x"], 2.2, places=2)
 
-        wind_node = wot_common.BWNode("root", wot_common.TYPE_SECTION)
-        wind_node.children.append(wot_common.BWNode("enabled", wot_common.TYPE_BOOL, True))
-        wind_node.children.append(wot_common.BWNode("grassInfluence", wot_common.TYPE_STRING, "0.5"))
-        packed_wind = blast_wave.amplify_gpu_wind(wot_common.encode_packed_xml(wind_node))
-        self.assertEqual(wot_common.decode_packed_xml(packed_wind).find_value("grassInfluence"), "1.0")
+        packages = self.game_dir / "res" / "packages"
+        packages.mkdir(parents=True, exist_ok=True)
+        stock = "content/EffectPrefabs/regular/shot/simple_shot.prefab"
+        dual = "content/EffectPrefabs/dualgun/shot/simple_shot_dualgun.prefab"
+        with zipfile.ZipFile(packages / "particles-part1.pkg", "w") as archive:
+            archive.writestr(stock, sample_prefab)
+        with zipfile.ZipFile(packages / "shared_content_sandbox-part1.pkg", "w") as archive:
+            archive.writestr(dual, json.dumps({"objects": {"prefab": stock}}))
+        with zipfile.ZipFile(packages / "misc.pkg", "w") as archive:
+            archive.writestr("system/data/gpu_wind.xml", b"stock")
+        entries = blast_wave.entries(str(self.game_dir))
+        replay_stock = blast_wave.REPLAY_PREFAB_ROOT + stock[len(blast_wave.PREFAB_ROOT):]
+        replay_dual = blast_wave.REPLAY_PREFAB_ROOT + dual[len(blast_wave.PREFAB_ROOT):]
+        self.assertEqual(set(entries), {"res/" + replay_stock, "res/" + replay_dual})
+        self.assertEqual(json.loads(entries["res/" + replay_dual])["objects"]["prefab"], replay_stock)
 
     def test_browse_replay_browser_desktop_and_tk_helper(self):
         # Missing token rejected

@@ -13,6 +13,7 @@ APP = TOOL_DIR / "qrenderdoc.exe"  # must keep this name: it picks the settings 
 # Official portable build, MIT licence, pinned.
 URL = "https://renderdoc.org/stable/1.47/RenderDoc_1.47_64.zip"
 SHA256 = "b51712e58d40066b34ca30c7869d15f72e4b5c001b2d92232f6783a636d5a3c1"
+MAX_THUMBNAIL_BYTES = 64 * 1024 * 1024
 
 
 def ready() -> bool:
@@ -43,6 +44,8 @@ def thumbnail(capture: Path) -> bytes:
         if len(head) < 40 or head[:4] != b"RDOC":
             raise ValueError(f"{capture.name} is not a RenderDoc capture")
         size = struct.unpack_from("<I", head, 36)[0]
+        if not 0 < size <= min(MAX_THUMBNAIL_BYTES, os.fstat(file.fileno()).st_size - len(head)):
+            raise ValueError(f"{capture.name} has an invalid screen picture size")
         data = file.read(size)
     if not data.startswith(b"\xff\xd8") or len(data) != size:
         raise ValueError(f"{capture.name} has no screen picture")

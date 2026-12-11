@@ -1,6 +1,8 @@
 """Camera studio panel inside a simulated replay. The fake GUI is as strict as the game's about names and kinds."""
+import ast
 import base64
 import enum
+import functools
 import importlib.util
 import io
 import json
@@ -9,6 +11,7 @@ import sys
 import tempfile
 import types
 import unittest
+from collections import namedtuple
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
@@ -25,6 +28,15 @@ from test_replay_lab import _install_fake_wot_modules  # noqa: E402
 
 STUDIO = ROOT / "unified/replay_lab/studio"
 LEFT_BUTTON, CTRL = 256, 29
+
+
+def with_paths(test):
+    """Camera paths are put away for now. Their tests switch them on, so they stay ready to return."""
+    @functools.wraps(test)
+    def run(self):
+        with mock.patch.object(sys.modules["gui.mods.wotgim_studio.options"], "PATHS", True):
+            test(self)
+    return run
 
 
 def _strict_gui(cursor):
@@ -79,6 +91,9 @@ class StudioTests(unittest.TestCase):
         patcher = mock.patch.dict("os.environ", WOT_GIM_REPLAY_LAB_DIR=folder.name)
         patcher.start()
         self.addCleanup(patcher.stop)
+        patcher = mock.patch.dict(sys.modules, ctypes=None, _ctypes=None)  # the game's Python does not have them
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
         self.cursor, self.down, self.calls = [0.0, 0.0], set(), []
         self.gui = _strict_gui(self.cursor)
@@ -105,6 +120,11 @@ class StudioTests(unittest.TestCase):
         cameras = types.ModuleType("AvatarInputHandler.cameras")
         cameras.getWorldRayAndPoint = lambda _x, _y: (ray, Point())
         projectiles = types.ModuleType("ProjectileMover")
+        class ProjectileMover:
+            def add(self, shot_id, *args):
+                return shot_id
+        projectiles.ProjectileMover = ProjectileMover
+        self.projectile_mover = ProjectileMover()
         self.under_cursor = None
         projectiles.collideDynamicAndStatic = lambda *_: None if self.ahead is None else (
             Point(), self.under_cursor and SimpleNamespace(isVehicle=lambda: True, entity=self.under_cursor))
@@ -140,9 +160,21 @@ class StudioTests(unittest.TestCase):
         self.studio = importlib.util.module_from_spec(spec)
         mods = types.ModuleType("gui.mods")
         mods.wotgim_studio = self.studio
-        modules = {"GUI": self.gui, "AvatarInputHandler.cameras": cameras, "ProjectileMover": projectiles, "gui.mods": mods, "gui.mods.wotgim_studio": self.studio}
+        self.turret_sounds = []
+
+        def sound_object(name, _matrix):
+            sound = SimpleNamespace(name=name, volume=1.0, rtpc={}, playing=[])
+            sound.setRTPC = sound.rtpc.__setitem__
+            sound.play = sound.playing.append
+            sound.stopAll = sound.playing.clear
+            self.turret_sounds.append(sound)
+            return sound
+        sounds = types.ModuleType("SoundGroups")
+        sounds.g_instance = SimpleNamespace(WWgetSoundObject=sound_object)
+        modules = {"SoundGroups": sounds, "GUI": self.gui, "AvatarInputHandler.cameras": cameras, "ProjectileMover": projectiles, "gui.mods": mods, "gui.mods.wotgim_studio": self.studio}
         for name in ("gui.mods.wotgim_studio.panel", "gui.mods.wotgim_studio.effects", "gui.mods.wotgim_studio.motion",
-                     "gui.mods.wotgim_studio.film", "gui.mods.wotgim_studio.path", "gui.mods.wotgim_studio.tank", "replay_lab.mod_wotgim_replay_cam"):
+                     "gui.mods.wotgim_studio.film", "gui.mods.wotgim_studio.path", "gui.mods.wotgim_studio.tank",
+                     "gui.mods.wotgim_studio.options", "gui.mods.wotgim_studio.tabs", "replay_lab.mod_wotgim_replay_cam"):
             sys.modules.pop(name, None)
             self.addCleanup(sys.modules.pop, name, None)
         patcher = mock.patch.dict(sys.modules, modules)
@@ -167,7 +199,7 @@ class StudioTests(unittest.TestCase):
                 if other is not None:
                     place, yaw = tuple(other.translation[i] for i in range(3)), other.yaw
                 self.place, self.yaw = place, yaw
-                self.pitch, self.back = 0.0, False
+                self.pitch, self.roll, self.back = 0.0, 0.0, False
 
             translation = property(lambda self: vector(*self.place))
 
@@ -233,8 +265,8 @@ class StudioTests(unittest.TestCase):
 
     def hold(self, control, across=0.5, panel=None):
         panel = panel or self.window
-        inset = 5 if type(control).__name__ == "Slider" else 0
-        self.point(panel.x + control.x + inset + across * (control.width - 2 * inset), panel.y + control.y + control.height / 2)
+        left, width = (control.bar + 5, control.long - 10) if type(control).__name__ == "Slider" else (control.x, control.width)
+        self.point(panel.x + left + across * width, panel.y + control.y + control.height / 2)
         self.tick()
         self.down.add(LEFT_BUTTON)
         self.tick()
@@ -292,6 +324,61 @@ class StudioTests(unittest.TestCase):
             self.press("F4")
         self.assertEqual({name.split("/")[-1][:-4] for name in seen}, set(studio_art.COLOURS))
 
+    def test_every_text_fits_and_every_control_explains_itself(self):
+        from PIL import ImageFont
+        from replay_lab import studio_art
+        if not studio_art.WINDOWS_FONT.is_file():
+            self.skipTest("needs the Windows font")
+        self.mod._clock = lambda: self.now
+        fonts = {}
+        for style, kind in studio_art.FONT_STYLES.items():
+            fonts[style] = ImageFont.truetype(str(studio_art.WINDOWS_FONT), 22)
+            fonts[style].set_variation_by_name(kind)
+        self.open("Tank")
+        pages = ["Camera", "Audio", "Time", "Look", "Tank", "Lock on", "Circle", "Attach", "Cupola", "Other tanks too"]
+        for page in pages:
+            self.click(page)
+            window = self.window
+            self.assertLess(window.height, 900, page)
+            labels = [part for part in window.parts if hasattr(part, "text")]
+            spans = []
+            for label in labels:
+                long = fonts[label.style].getlength(label.text)
+                left = label.x - {"LEFT": 0, "CENTER": long / 2, "RIGHT": long}[label.piece.horizontalAnchor.name]
+                self.assertTrue(8 <= left and left + long <= window.width - 8, (page, label.text))
+                spans.append((label.y, left, left + long, label.text))
+            for i, (y, left, right, text) in enumerate(spans):
+                for other in spans[i + 1:]:
+                    if abs(other[0] - y) < 16 and text and other[3]:
+                        self.assertTrue(right + 4 <= other[1] or other[2] + 4 <= left, (page, text, other[3]))
+            for control in window.controls:
+                self.assertLessEqual(fonts["text"].getlength(control.hint), window.width - 36, control.hint)
+                kind = type(control).__name__
+                if kind == "Button":
+                    self.assertLessEqual(fonts["text"].getlength(control.label.text) + 8, control.width, control.label.text)
+                if kind == "Slider":
+                    self.assertLess(fonts["text"].getlength(control.label.text), 200, control.label.text)
+        self.assertEqual(self.problems(), "")
+
+    def test_the_hint_line_follows_the_mouse(self):
+        self.open("Camera")
+        window = self.window
+        mouse = self.control("Mouse speed")
+        self.point(window.x + mouse.x + 5, window.y + mouse.y + 20)
+        self.tick()
+        self.assertEqual(window.hint.text, mouse.hint)
+        self.down.add(LEFT_BUTTON)  # on the name, not on the bar
+        before = self.studio.settings["mouse"]
+        self.tick()
+        self.point(window.x + mouse.bar + mouse.long, window.y + mouse.y + 20)
+        self.tick()
+        self.down.discard(LEFT_BUTTON)
+        self.tick()
+        self.assertEqual(self.studio.settings["mouse"], before)
+        self.down.discard(CTRL)
+        self.tick()
+        self.assertIn("Hold Ctrl", window.hint.text)
+
     def test_title_drags_the_window_but_not_off_the_screen(self):
         self.open()
         title = next(control for control in self.window.controls if type(control).__name__ == "Title")
@@ -344,12 +431,12 @@ class StudioTests(unittest.TestCase):
         self.assertFalse(self.press("LCONTROL"))  # the game still gets its Ctrl
         self.click("Studio", panel=self.studio._studio.launcher)
         names = {part.text for part in self.window.parts if hasattr(part, "text")}
-        self.assertTrue({"Time", "Look", "Free cam", "Speed"} <= names)
-        self.assertFalse({"Camera", "Mouse speed"} & names)
+        self.assertTrue({"Time", "Look", "Open the free camera  F3", "Speed"} <= names)
+        self.assertFalse({"Camera", "Tank", "Audio", "Mouse speed"} & names)
         self.click("Look")
         self.click("Dark edges", 1.0)
         self.assertIn(("vignette", (0.0, 0.0, 0.0, 1.0)), self.calls)
-        self.click("Free cam")
+        self.click("Open the free camera  F3")
         self.assertEqual(self.env["aih"].ctrlModeName, "video")
         self.tick()
         self.click("Camera")
@@ -357,7 +444,7 @@ class StudioTests(unittest.TestCase):
         self.click("Leave")
         self.tick()
         self.assertNotEqual(self.env["aih"].ctrlModeName, "video")
-        self.control("Free cam")
+        self.control("Open the free camera  F3")
         self.assertEqual(self.studio._studio.look["vignette"], 1.0)
         self.assertEqual(self.problems(), "")
 
@@ -440,6 +527,8 @@ class StudioTests(unittest.TestCase):
         self.assertTrue(0.5 < speeds[0] < 1.0)
         self.assertEqual(speeds[-1], 0.25)
         self.click("Smooth changes")
+        self.click("0.8x")
+        self.assertEqual(ctrl.playbackSpeed, 0.8)
         self.click("2x")
         self.assertEqual(ctrl.playbackSpeed, 2.0)
         self.click("Pause")
@@ -470,7 +559,43 @@ class StudioTests(unittest.TestCase):
         self.env["replay_events"].onTimeWarpFinish.fire()
         self.assertIsNotNone(self.window)
         self.assertEqual(self.studio._studio.look["vignette"], 1.0)
-        self.assertNotIn("vignette", [call[0] for call in self.calls])
+        self.assertIn(("vignette", (0.0, 0.0, 0.0, 1.0)), self.calls)
+
+    def test_countdown_rewind_retries_until_camera_and_replay_are_ready(self):
+        self.open("Camera")
+        self.click("Flying speed", 0.8)
+        orig = self.camera_at(8.0, 4.0, 3.0, yaw=0.1, pitch=0.3)
+        orig._ypr.z = 0.25
+        self.mod._desired_video_fov = 0.5
+        self.replay._BattleReplay__replayCtrl.playbackSpeed = 0.5
+        studio = self.studio._studio
+        events = self.env["replay_events"]
+        events.onTimeWarpStart.fire()
+
+        self.env["state"]["playing"] = False
+        self.replay.isClientReady = False
+        self.replay.currentTime = 0
+        self.env["aih"].ctrlModeName = "arcade"
+        recreated_camera = type(orig)()
+        self.env["aih"].ctrl.camera = recreated_camera
+        self.replay._BattleReplay__replayCtrl.playbackSpeed = 1.0
+        pending = []
+        with mock.patch.object(self.mod, "_schedule_cb", side_effect=lambda delay, fn, *_: pending.append((delay, fn))):
+            events.onTimeWarpFinish.fire()
+            self.assertIs(self.studio._studio, studio)
+            self.assertIsNone(self.window)
+            self.assertEqual(pending[0][0], 0.1)
+            self.env["state"]["playing"] = True
+            self.replay.isClientReady = True
+            pending[0][1]()
+        self.assertIsNotNone(self.window)
+        self.assertEqual(self.env["aih"].ctrlModeName, "video")
+        self.assertEqual(tuple(recreated_camera._position), (8.0, 4.0, 3.0))
+        self.assertAlmostEqual(recreated_camera._ypr.z, 0.25)
+        self.assertAlmostEqual(recreated_camera._movementSensor.sensitivity, orig._movementSensor.sensitivity)
+        self.assertAlmostEqual(self.mod._desired_video_fov, 0.5)
+        self.assertAlmostEqual(studio.time.speed(), 0.5)
+        self.assertEqual(self.problems(), "")
 
     # --- paths ---
 
@@ -505,6 +630,7 @@ class StudioTests(unittest.TestCase):
         self.put(10.0, 102.0, 0.5)
         self.put(20.0, 104.0)
 
+    @with_paths
     def test_points_are_kept_in_order_and_saved(self):
         self.make_path()
         self.put(5.0, 101.0)
@@ -520,12 +646,13 @@ class StudioTests(unittest.TestCase):
         film = self.studio._studio.film
         self.assertEqual([len(entry["points"]) for entry in film.paths], [3, 1])
         self.assertIsNot(film.paths[0]["points"], None)
-        self.click("Delete all")
-        self.click("Delete all")
-        self.click("Delete all")
+        self.click("Delete path")
+        self.click("Delete path")
+        self.click("Delete path")
         self.assertEqual(json.loads((self.log.parent / "movies.json").read_text()), {})
         self.assertEqual(self.problems(), "")
 
+    @with_paths
     def test_paths_belong_to_their_battle(self):
         self.env["player"].arenaUniqueID = 111
         self.make_path()
@@ -534,6 +661,7 @@ class StudioTests(unittest.TestCase):
         self.open("Path")
         self.assertEqual(self.studio._studio.film.points, [])
 
+    @with_paths
     def test_play_follows_the_path_smoothly(self):
         self.make_path()
         self.press("F6")
@@ -555,6 +683,7 @@ class StudioTests(unittest.TestCase):
         self.assertEqual(self.replay.speed_idxs[-1], 0)  # paused at the end
         self.assertEqual(self.problems(), "")
 
+    @with_paths
     def test_two_points_at_the_same_moment_stop_the_world(self):
         self.mod._clock = lambda: self.now
         self.open("Path")
@@ -571,6 +700,7 @@ class StudioTests(unittest.TestCase):
             time for time, x, speed, _ in seen if speed == 0.0 and x < 19.99)})
         self.assertAlmostEqual(seen[-1][1], 30.0, places=3)
 
+    @with_paths
     def test_recording_hides_everything_and_counts_down(self):
         self.make_path()
         self.press("F7")
@@ -590,6 +720,7 @@ class StudioTests(unittest.TestCase):
         self.assertTrue(self.env["state"]["hud_visible"])
         self.assertEqual(self.problems(), "")
 
+    @with_paths
     def test_recording_survives_the_jump_back(self):
         self.make_path()
         self.press("F7")
@@ -605,6 +736,7 @@ class StudioTests(unittest.TestCase):
         self.replay_runs(14)
         self.assertIsNotNone(self.window)
 
+    @with_paths
     def test_leaving_the_free_camera_ends_the_flight(self):
         self.make_path()
         self.press("F6")
@@ -613,6 +745,282 @@ class StudioTests(unittest.TestCase):
         self.tick()
         self.assertFalse(self.studio._studio.film.active)
 
+    @with_paths
+    def test_clean_playback_ignores_f4_and_restores_a_hidden_hud(self):
+        self.make_path()
+        self.env["state"]["hud_visible"] = False
+        self.press("F7")
+        roots = len(self.gui.roots)
+        self.press("F4")
+        self.assertIsNone(self.window)
+        self.assertEqual(len(self.gui.roots), roots)
+        self.replay_runs(14)
+        self.assertIsNotNone(self.window)
+        self.assertFalse(self.env["state"]["hud_visible"])
+
+    @with_paths
+    def test_4x_path_can_start_on_first_keyframe_and_pause(self):
+        self.mod._clock = lambda: self.now
+        self.open("Path")
+        self.put(0, 100, 4)
+        self.put(20, 112, 4)
+        self.replay.currentTime = 100
+        self.press("F6")
+        self.replay_runs(0.5)
+        self.click("Time")
+        self.click("Pause")
+        self.assertEqual(self.studio._studio.time.speed(), 0.0)
+        pos = self.env["video_cam"]._position.x
+        self.replay_runs(0.75)
+        self.assertAlmostEqual(self.env["video_cam"]._position.x, pos)
+        self.click("Pause")
+        self.replay_runs(4)
+        self.assertAlmostEqual(self.env["video_cam"]._position.x, 20.0)
+        self.assertEqual(self.problems(), "")
+
+    @with_paths
+    def test_path_retime_undo_and_save_retry(self):
+        self.make_path()
+        film = self.studio._studio.film
+        self.replay.currentTime = 101.0
+        self.click("Retime here")
+        self.assertEqual([p["time"] for p in film.points], [100.0, 101.0, 102.0])
+        self.click("Undo")
+        self.assertEqual([p["time"] for p in film.points], [100.0, 102.0, 104.0])
+        with mock.patch.object(film.store, "save", side_effect=OSError("test I/O failure")):
+            self.click("Delete")
+        self.assertTrue(film.changed)
+        self.assertEqual(len(film.store.load()[film.key][0]["points"]), 3)
+        self.tick(seconds=2.1)
+        self.assertFalse(film.changed)
+        self.assertEqual(len(film.store.load()[film.key][0]["points"]), 2)
+
+    @with_paths
+    def test_any_save_failure_keeps_the_point_and_waits_before_retrying(self):
+        self.mod._clock = lambda: self.now
+        self.open("Path")
+        film = self.studio._studio.film
+        with mock.patch.object(film.store, "save", side_effect=ImportError("No module named _ctypes")) as save:
+            self.put(0.0, 100.0)
+            for _ in range(50):
+                self.tick()
+            self.assertEqual(save.call_count, 1)
+        self.assertIn("_ctypes", self.env["state"]["toasts"][-1])
+        self.control("Replace")  # the list shows the point
+        self.tick(seconds=2.1)
+        self.assertFalse(film.changed)
+
+    @with_paths
+    def test_damaged_paths_are_set_aside_and_the_backup_is_used(self):
+        self.make_path()
+        film, saved = self.studio._studio.film, self.log.parent / "movies.json"
+        self.studio.sleep()
+        for damage in ("{oops", "[]"):
+            saved.write_text(damage)
+            self.open("Path")
+            self.assertEqual(len(self.studio._studio.film.points), 2)  # the version before the last point
+            self.assertEqual((self.log.parent / "movies.json.damaged").read_text(), damage)
+            self.put(9.0, 110.0)
+            self.assertEqual(len(json.loads(saved.read_text())[film.key][0]["points"]), 3)
+            self.click("Delete")
+            self.put(9.0, 110.0)
+            self.studio.sleep()
+
+    @with_paths
+    def test_damaged_paths_without_a_backup_do_not_block_saving(self):
+        (self.log.parent / "movies.json").write_text("{oops")
+        self.open("Path")
+        self.put(0.0, 100.0)
+        self.assertFalse(self.studio._studio.film.changed)
+        self.assertEqual(len(json.loads((self.log.parent / "movies.json").read_text())), 1)
+
+    def test_a_failed_swap_keeps_the_old_file(self):
+        target = self.log.parent / "movies.json"
+        self.mod._write_json(str(target), {"old": 1})
+        rename = self.mod.os.rename
+
+        def fail_new(source, to):
+            if source.endswith(".tmp"):
+                raise OSError("locked")
+            rename(source, to)
+        with mock.patch.object(self.mod.os, "rename", fail_new), self.assertRaises(OSError):
+            self.mod._write_json(str(target), {"new": 1})
+        self.assertEqual(json.loads(target.read_text()), {"old": 1})
+        self.assertEqual(list(self.log.parent.glob("*.tmp")), [])
+
+    @with_paths
+    def test_bad_saved_entry_leaves_other_paths_available(self):
+        self.make_path()
+        film = self.studio._studio.film
+        saved = film.store.load()
+        saved[film.key].insert(0, {"points": False})
+        film.store.save(saved)
+        self.studio.sleep()
+        self.open("Path")
+        self.assertEqual(len(self.studio._studio.film.points), 3)
+
+    @with_paths
+    def test_undo_and_redo_go_back_several_steps(self):
+        self.make_path()
+        film = self.studio._studio.film
+        self.click("Delete")
+        self.click("Even speed")
+        self.click("Curve", 0.0)
+        self.assertEqual((len(film.points), film.path["even"], film.path["curve"]), (2, True, 0.0))
+        self.click("Undo")
+        self.assertEqual((len(film.points), film.path["even"], film.path["curve"]), (2, True, 1.0))
+        self.click("Undo")
+        self.click("Undo")
+        self.assertEqual((len(film.points), film.path["even"]), (3, False))
+        for _ in range(3):
+            self.click("Redo")
+        self.assertEqual((len(film.points), film.path["even"], film.path["curve"]), (2, True, 0.0))
+        self.click("Redo")  # nothing left
+        self.click("Undo")
+        self.click("Soft start and stop")  # a new edit ends the redo
+        self.click("Redo")
+        self.assertEqual((film.path["soft"], film.path["curve"]), (False, 1.0))
+        self.assertEqual(film.store.load()[film.key][0]["soft"], False)
+        self.assertEqual(self.problems(), "")
+
+    @with_paths
+    def test_one_drag_is_one_undo_step(self):
+        self.make_path()
+        film = self.studio._studio.film
+        steps = len(film.undone)
+        self.hold(self.control("Curve"), 0.8)
+        for across in (0.6, 0.4, 0.2):
+            slider = self.control("Curve")
+            self.point(self.window.x + slider.bar + 5 + across * (slider.long - 10), self.window.y + slider.y + 20)
+            self.tick()
+        self.down.discard(LEFT_BUTTON)
+        self.tick()
+        self.assertAlmostEqual(film.path["curve"], 0.2, places=2)
+        self.assertEqual(len(film.undone), steps + 1)
+
+    @with_paths
+    def test_preview_moves_the_camera_but_not_the_replay(self):
+        self.make_path()
+        self.click("Soft start and stop")
+        camera = self.env["video_cam"]
+        self.click("Preview", 0.5)
+        self.assertAlmostEqual(camera._position.x, 10.0, delta=0.1)
+        self.click("Preview", 1.0)
+        self.assertAlmostEqual(camera._position.x, 20.0, places=5)
+        self.frames(0.2)
+        self.assertAlmostEqual(camera._position.x, 20.0, places=5)
+        self.assertEqual((self.replay.currentTime, self.replay.warped_to), (104.0, []))
+        self.assertFalse(self.studio._studio.film.active)
+        self.assertEqual(self.problems(), "")
+
+    @with_paths
+    def test_preview_lets_go_of_an_attached_tank(self):
+        self.make_path()
+        self.studio._studio.tank.choose(7)
+        self.studio._studio.tank.set_mode("Ride")
+        self.click("Preview", 1.0)
+        self.frames(0.2)
+        self.assertAlmostEqual(self.env["video_cam"]._position.x, 20.0, places=5)
+
+    @with_paths
+    def test_path_keeps_looking_at_a_tank(self):
+        self.make_path()
+        self.studio._studio.tank.choose(7)
+        self.click("Look at tank")
+        self.studio.sleep()
+        self.open("Path")  # saved with the path
+        film, camera = self.studio._studio.film, self.env["video_cam"]
+        self.assertEqual(film.path["look"], 7)
+
+        def off():
+            spot = self.tanks[7].matrix.place
+            return abs(math.atan2(spot[0] - camera._position.x, spot[2] - camera._position.z) - camera._ypr.x)
+        self.click("Preview", 0.5)
+        self.assertLess(off(), 1e-6)
+        self.press("F6")
+        for step in range(30):
+            self.tanks[7].matrix = self.Matrix(None, (step * 0.5, 0.0, 50.0))
+            self.replay_runs(0.1)
+            self.assertLess(off(), 0.05)
+        turn, hidden = camera._ypr.x, self.tanks.pop(7)
+        self.replay_runs(0.1)
+        self.assertLess(abs(camera._ypr.x - turn), 0.05)  # it aims where the tank was
+        self.tanks[7] = hidden
+        self.assertTrue(film.active)
+        self.assertEqual(self.problems(), "")
+
+    @with_paths
+    def test_a_tank_that_appears_during_the_flight_is_turned_to_softly(self):
+        self.make_path()
+        self.studio._studio.tank.choose(8)
+        self.click("Look at tank")
+        hidden = self.tanks.pop(8)
+        self.press("F6")
+        self.replay_runs(1.5)
+        camera = self.env["video_cam"]
+        saved = self.studio._studio.film.points[0]["ypr"][0]
+        self.assertAlmostEqual(camera._ypr.x, saved)  # not seen yet: the saved view
+        self.tanks[8] = hidden
+        turns = [saved]
+        for _ in range(60):
+            self.replay_runs(1 / 60)
+            turns.append(camera._ypr.x)
+        self.assertLess(max(abs(b - a) for a, b in zip(turns, turns[1:])), 0.3)
+        self.assertGreater(turns[-1], 1.4)
+
+    @with_paths
+    def test_focus_from_points_beats_automatic_focus(self):
+        self.mod._clock = lambda: self.now
+        self.open("Look")
+        self.click("Blur")
+        self.click("Path")
+        self.ahead = 5.0
+        self.put(0.0, 100.0)
+        self.ahead = 50.0
+        self.put(10.0, 104.0)
+        film, look = self.studio._studio.film, self.studio._studio.look
+        self.assertEqual([point["focus"] for point in film.points], [5.0, 50.0])
+        self.assertEqual(look["auto"], "Centre")
+        self.ahead = 150.0
+        self.press("F6")
+        self.replay_runs(3)
+        self.assertGreater(look["focus"], 100.0)  # off: it follows the centre
+        self.press("F6")
+        self.click("Focus from points")
+        self.press("F6")
+        seen = []
+        for _ in range(45):
+            self.replay_runs(0.1)
+            if film.active:
+                seen.append(look["focus"])
+        self.assertAlmostEqual(min(seen), 5.0, delta=0.1)
+        self.assertAlmostEqual(max(seen), 50.0, delta=1.0)
+        self.assertEqual(self.problems(), "")
+
+    @with_paths
+    def test_paths_saved_by_an_older_version_still_open(self):
+        self.make_path()
+        film = self.studio._studio.film
+        saved = film.store.load()
+        saved[film.key] = [{"points": saved[film.key][0]["points"], "curve": 1.0, "soft": True, "tank": 0}]
+        film.store.save(saved)
+        self.studio.sleep()
+        self.open("Path")
+        entry = self.studio._studio.film.path
+        self.assertEqual((len(entry["points"]), entry["even"], entry["look"], entry["rack"]), (3, False, 0, False))
+        self.press("F6")
+        self.assertAlmostEqual(self.replay_runs(12)[-1][1], 20.0, places=3)
+
+    @with_paths
+    def test_the_path_tab_fits_on_the_screen(self):
+        self.make_path()
+        for time in range(106, 120, 2):
+            self.put(1.0, float(time))
+        self.studio._studio.tank.choose(7)
+        self.click("Look at tank")
+        self.assertLess(self.window.height, 1100)
+
+    @with_paths
     def test_one_point_is_not_a_path(self):
         self.open("Path")
         self.put(0.0, 100.0)
@@ -620,6 +1028,7 @@ class StudioTests(unittest.TestCase):
         self.assertFalse(self.studio._studio.film.active)
         self.assertIn("two points", self.env["state"]["toasts"][-1])
 
+    @with_paths
     def test_sliders_save_once_when_let_go(self):
         self.make_path()
         with mock.patch.object(self.mod, "_write_json", side_effect=self.mod._write_json) as write:
@@ -634,6 +1043,7 @@ class StudioTests(unittest.TestCase):
             self.assertEqual(len(movies), 1)
         self.assertEqual(self.studio._studio.film.path["curve"], 0.0)
 
+    @with_paths
     def test_long_lists_show_the_selected_point(self):
         self.open("Path")
         for i in range(12):
@@ -653,6 +1063,7 @@ class StudioTests(unittest.TestCase):
 
     def test_t_locks_on_and_lets_go(self):
         self.open("Tank")
+        self.studio.settings["others"] = True
         camera = self.camera_at(0.0, 3.0, 0.0, yaw=0.2)
         self.press("T")
         self.assertIn("IS-7", self.env["state"]["toasts"][-1])
@@ -673,8 +1084,34 @@ class StudioTests(unittest.TestCase):
         self.assertIn("point the camera", self.env["state"]["toasts"][-1])
         self.assertEqual(self.problems(), "")
 
+    def test_t_finds_the_own_tank_from_anywhere(self):
+        self.open("Tank")
+        camera = self.camera_at(30.0, 3.0, -10.0, yaw=3.0)  # looking away, next to another tank
+        self.press("T")
+        self.assertEqual((self.studio._studio.tank.number, self.studio._studio.tank.mode), (7, "Look"))
+        self.frames(3)
+        self.assertTrue(self.aims_at(camera, 7))
+        self.press("T")
+        self.assertEqual(self.studio._studio.tank.mode, "")
+        self.tanks.pop(7)
+        self.press("T")
+        self.assertIn("not here", self.env["state"]["toasts"][-1])
+        self.assertEqual(self.studio._studio.tank.mode, "")
+        self.assertEqual(self.problems(), "")
+
     def test_choosing_by_click_by_arrows_and_mine(self):
         self.open("Tank")
+        with self.assertRaises(AssertionError):
+            self.control("Mine")  # one tank, nothing to choose
+        self.under_cursor = self.tanks[8]
+        self.point(1500, 700)
+        self.tick()
+        self.down.add(LEFT_BUTTON)
+        self.tick()
+        self.down.discard(LEFT_BUTTON)
+        self.tick()
+        self.assertEqual(self.studio._studio.tank.number, 0)
+        self.click("Other tanks too")
         tank = self.studio._studio.tank
         self.under_cursor = self.tanks[8]
         self.point(1500, 700)
@@ -691,8 +1128,14 @@ class StudioTests(unittest.TestCase):
         self.assertEqual(order, [7, 9, 8])  # our team first, and never the hidden one
         self.click("Mine")
         self.assertEqual(tank.number, 7)
-        self.click("Aim height") if tank.mode else self.click("Lock on  T")
+        self.click("Aim height") if tank.mode else self.click("Lock on")
         self.assertEqual((tank.number, tank.mode), (7, "Look"))
+        self.click(">")
+        self.assertNotEqual(tank.number, 7)
+        self.click("Other tanks too")  # and back to the own one
+        self.assertEqual((tank.number, tank.mode), (7, "Look"))
+        self.assertIn('"others": false', (self.log.parent / "studio.json").read_text())
+        self.assertEqual(self.problems(), "")
 
     def test_circling_keeps_the_distance_and_turns(self):
         self.open("Tank")
@@ -736,6 +1179,7 @@ class StudioTests(unittest.TestCase):
         self.assertLess(camera._position.x, 20)
         self.assertEqual(self.problems(), "")
 
+    @with_paths
     def test_a_path_can_move_with_a_tank(self):
         self.mod._clock = lambda: self.now
         self.open("Tank")
@@ -746,9 +1190,313 @@ class StudioTests(unittest.TestCase):
         self.put(5.0, 104.0)
         self.tanks[7].matrix = self.Matrix(None, (200.0, 0.0, 50.0))  # 200 m further on
         self.press("F6")
-        places = [x for _, x, _, _ in self.replay_runs(8)]
+        places = [x for time, x, _, _ in self.replay_runs(8) if time >= 100.0]
         self.assertAlmostEqual(min(places), 195.0, places=3)
         self.assertAlmostEqual(places[-1], 205.0, places=3)
+        self.assertEqual(self.problems(), "")
+
+    @with_paths
+    def test_missing_path_tank_cancels_clean_playback_and_returns_the_hud(self):
+        self.mod._clock = lambda: self.now
+        self.open("Tank")
+        self.studio._studio.tank.choose(7)
+        self.click("Path")
+        self.click("Move with the chosen tank")
+        self.put(1.0, 10.0)
+        self.put(2.0, 20.0)
+        self.tanks.pop(7)
+        self.press("F7")
+        self.replay_runs(4.0)
+        self.assertFalse(self.studio._studio.film.active)
+        self.assertTrue(self.env["state"]["hud_visible"])
+        self.assertIsNotNone(self.window)
+        self.assertTrue(any("unavailable at the start" in s for s in self.env["state"]["toasts"]))
+
+    def engine(self, number):
+        """The sound of one tank, with a separate object for its tracks (0) and its engine (1)."""
+        sounds = {0: SimpleNamespace(volume=1.0), 1: SimpleNamespace(volume=1.0)}
+        audition = mock.Mock(getSoundObject=sounds.get, sounds=sounds)
+        self.tanks[number].appearance.engineAudition = audition
+        self.tanks[number].typeDescriptor = SimpleNamespace(
+            turret=SimpleNamespace(turretRotatorSoundManual="tur_mech_trav", rotationSpeed=0.5, weight=9000.0))
+        return audition
+
+    def volumes(self, audition):
+        return [round(sound.volume, 2) for sound in audition.sounds.values()]
+
+    def listen(self, seconds=2.0, speed=0.0, number=7):
+        """Let the sounds settle while the tank drives on and the camera rides along."""
+        camera, vector = self.env["video_cam"], sys.modules["Math"].Vector3
+        for _ in range(int(round(seconds / 0.11))):
+            x, y, z = self.tanks[number].matrix.place
+            step = speed * 0.11 * self.replay._BattleReplay__replayCtrl.playbackSpeed
+            self.tanks[number].matrix.place = (x + step, y, z)
+            place = camera._position
+            camera._position = vector(place.x + step, place.y, place.z)
+            self.tick(0.11)
+
+    def test_interior_tank_audio_follows_distance_and_releases_on_rewind(self):
+        self.open("Tank")
+        audition = self.engine(7)
+        self.camera_at(4.7, 0.8, 50.0)  # the hull ends at 1.6: 3.1 m away
+        self.tick(0.11)
+        audition.onCameraChanged.assert_not_called()
+        self.camera_at(4.5, 0.8, 50.0)
+        self.tick(0.11)
+        audition.onCameraChanged.assert_called_once_with("sniper", 7)
+        self.assertTrue(1.0 < self.volumes(audition)[1] < 4.0)  # it comes in softly
+        self.camera_at(5.2, 0.8, 50.0)  # a little further keeps it
+        self.tick(0.11)
+        audition.onCameraChanged.assert_called_once()
+        self.camera_at(5.5, 0.8, 50.0)
+        self.tick(0.11)
+        audition.onCameraChanged.assert_called_with("video", 0)
+        self.assertEqual(self.volumes(audition), [1.0, 1.0])
+        self.camera_at(3.0, 0.8, 50.0)
+        self.tick(0.11)
+        audition.onCameraChanged.assert_called_with("sniper", 7)
+        events = self.env["replay_events"]
+        events.onTimeWarpStart.fire()
+        audition.onCameraChanged.assert_called_with("video", 0)
+        self.assertEqual(self.volumes(audition), [1.0, 1.0])
+        events.onTimeWarpFinish.fire()
+        audition.onCameraChanged.assert_called_with("sniper", 7)
+        self.click("Audio")
+        self.click("Sounds from inside the tank")
+        audition.onCameraChanged.assert_called_with("video", 0)
+        self.assertEqual(self.volumes(audition), [1.0, 1.0])
+        self.assertEqual(self.problems(), "")
+
+    def test_a_standing_tank_keeps_an_audible_engine(self):
+        audition = self.engine(7)
+        self.open("Audio")
+        self.camera_at(0.0, 2.5, 50.0)
+        self.listen()
+        self.assertEqual(self.volumes(audition), [8.0, 6.0])  # at rest
+        self.listen(0.5, speed=10.0)
+        self.assertLess(self.volumes(audition)[1], 2.5)  # the drive is loud by itself, so the lift goes at once
+        self.listen(3.0, speed=10.0)
+        self.assertEqual(self.volumes(audition), [4.0, 1.5])
+        self.replay._BattleReplay__replayCtrl.playbackSpeed = 0.1
+        self.listen(3.0, speed=10.0)
+        self.assertEqual(self.volumes(audition), [4.0, 1.5])  # slow motion is not standing still
+        self.studio._studio.time.pause(True)
+        self.listen(1.0)
+        self.assertEqual(self.volumes(audition), [4.0, 1.5])  # and neither is a pause
+        self.studio._studio.time.pause(False)
+        self.replay._BattleReplay__replayCtrl.playbackSpeed = 1.0
+        self.listen(0.33)
+        self.assertLess(self.volumes(audition)[1], 4.0)  # back little by little
+        self.listen(5.0)
+        self.assertEqual(self.volumes(audition), [8.0, 6.0])
+        self.click("Engine at idle", 0.0)
+        self.tick(0.11)
+        self.assertEqual(self.volumes(audition)[1], 0.0)
+        self.click("Engine at idle", 1.0)
+        self.click("Engine", 1.0)
+        self.tick(0.11)
+        self.assertEqual(self.volumes(audition)[1], 16.0)  # the game takes no more
+        self.assertEqual(self.problems(), "")
+
+    def test_turret_is_loud_and_follows_its_turning_speed(self):
+        self.engine(7)
+        self.open("Tank")
+        self.camera_at(0.0, 2.5, 50.0)
+        control = self.replay._BattleReplay__replayCtrl
+
+        def turn(rate, seconds=2.0):
+            for _ in range(int(seconds / 0.05)):
+                self.turret_yaw += rate * 0.05 * control.playbackSpeed
+                self.tick(0.05)
+            return self.turret_sounds[0].rtpc["RTPC_ext_turret_speed"]
+        self.assertEqual(turn(0.0), 0.0)
+        first, second = self.turret_sounds
+        self.assertEqual((first.playing, first.volume), (["tur_mech_trav"], 16.0))
+        self.assertEqual((second.playing, second.volume), (["tur_mech_trav"], 0.0))
+        self.assertEqual((first.rtpc["RTPC_ext_turret_weight"], first.rtpc["RTPC_ext_turret_damaged"]), (9.0, 0.0))
+        self.assertAlmostEqual(turn(0.5), 1.0, delta=0.03)  # as fast as it can
+        self.assertAlmostEqual(turn(-0.05), 0.4, delta=0.03)  # a tenth of that, either way, and still well heard
+        self.assertAlmostEqual(turn(3.0), 1.0, delta=0.01)
+        control.playbackSpeed = 0.1
+        self.assertAlmostEqual(turn(0.5), 1.0, delta=0.03)  # the same in slow motion
+        self.studio._studio.time.pause(True)
+        self.assertEqual(turn(0.0), 0.0)
+        self.studio._studio.time.pause(False)
+        self.camera_at(30.0, 2.5, 50.0)
+        self.tick(0.11)
+        self.assertEqual((first.playing, second.playing), ([], []))
+        self.assertEqual(len(self.turret_sounds), 2)
+        self.assertEqual(self.problems(), "")
+
+    def test_audio_tab_sets_the_sounds_while_they_play(self):
+        audition = self.engine(7)
+        self.open("Audio")
+        status = lambda: self.studio._studio.audio_status.text  # noqa: E731
+        self.assertIn("within 3.0 m of your tank", status())
+        self.camera_at(3.0, 0.8, 50.0)
+        self.tick(0.11)
+        self.tick()
+        self.assertIn("IS-7", status())
+        self.click("Turret turning", 1.0)
+        self.click("Tracks", 0.0)
+        self.click("Engine", 0.75)
+        self.listen(1.5)
+        self.tick()
+        self.assertEqual([sound.volume for sound in self.turret_sounds], [16.0, 16.0])
+        tracks, engine = self.volumes(audition)
+        self.assertEqual(tracks, 0.0)
+        self.assertAlmostEqual(engine, 9.0, delta=0.1)
+        self.click("Engine", 0.51)  # the middle holds on to 100%
+        self.assertEqual(self.studio.settings["engine"], 1.0)
+        self.click("Heard from", 1.0)
+        self.camera_at(16.0, 0.8, 50.0)  # 14.4 m
+        self.tick(0.11)
+        self.tick()
+        self.assertIn("IS-7", status())
+        self.press("F4")
+        saved = json.loads((self.log.parent / "studio.json").read_text())
+        self.assertEqual((saved["turret"], saved["tracks"], saved["engine"], saved["heard"]), (2.0, 0.0, 1.0, 15.0))
+        self.press("F4")
+        self.click("Reset audio")
+        self.assertEqual([self.studio.settings[name] for name in ("turret", "tracks", "engine", "heard")], [1.0, 1.0, 1.0, 3.0])
+        self.assertIsNone(self.studio._studio.tank_audio.audition)  # 3 m again
+        self.click("Sounds from inside the tank")
+        self.assertIn("Off", status())
+        self.tanks[7].health = 0
+        self.click("Sounds from inside the tank")
+        self.assertIn("destroyed", status())
+        self.assertEqual(self.problems(), "")
+
+    def test_only_the_own_tank_is_heard(self):
+        mine, other = self.engine(7), self.engine(8)
+        self.open("Audio")
+        self.camera_at(30.0, 2.5, 0.0)  # on top of another one
+        self.tick(0.11)
+        other.onCameraChanged.assert_not_called()
+        mine.onCameraChanged.assert_not_called()
+        self.assertEqual(self.turret_sounds, [])
+        self.assertEqual(self.problems(), "")
+
+    def test_turret_sound_failure_keeps_the_interior_sound(self):
+        audition = self.engine(7)
+        self.open("Tank")
+        with mock.patch.object(sys.modules["SoundGroups"].g_instance, "WWgetSoundObject", side_effect=TypeError("no")):
+            self.camera_at(2.0, 0.8, 50.0)
+            for _ in range(20):
+                self.tick(0.11)
+        audition.onCameraChanged.assert_called_once_with("sniper", 7)
+        self.assertEqual(self.volumes(audition), [8.0, 6.0])
+        self.assertEqual(self.problems().count("TypeError"), 1)
+
+    def test_interior_audio_follows_the_nearest_tank_without_choosing_one(self):
+        self.studio.settings["others"] = True
+        mine, other = self.engine(7), self.engine(8)
+        self.tanks[8].matrix = self.Matrix(None, (8.0, 0.0, 50.0))  # hulls 4.8 m apart
+        self.env["video_cam"]._update()  # only the free camera, the window was never opened
+        self.assertIsNone(self.window)
+        self.assertEqual((self.studio._studio.tank.mode, self.studio._studio.tank.number), ("", 0))
+        self.camera_at(3.6, 0.8, 50.0)
+        self.tick(0.11)
+        mine.onCameraChanged.assert_called_once_with("sniper", 7)
+        other.onCameraChanged.assert_not_called()
+        self.camera_at(4.2, 0.8, 50.0)  # just past the middle: no change yet
+        self.tick(0.11)
+        other.onCameraChanged.assert_not_called()
+        self.camera_at(5.0, 0.8, 50.0)
+        self.tick(0.11)
+        mine.onCameraChanged.assert_called_with("video", 0)
+        other.onCameraChanged.assert_called_once_with("sniper", 8)
+        self.assertEqual(self.volumes(mine), [1.0, 1.0])
+        self.assertGreater(self.volumes(other)[1], 2.0)
+        self.tanks[8].health = 0  # destroyed: the other one is 2.9 m away
+        self.camera_at(4.5, 0.8, 50.0)
+        self.tick(0.11)
+        mine.onCameraChanged.assert_called_with("sniper", 7)
+        self.assertEqual(self.problems(), "")
+
+    def test_cupola_seat_can_be_moved_and_stays_on_the_turret(self):
+        self.open("Tank")
+        camera, vector = self.env["video_cam"], sys.modules["Math"].Vector3
+        self.click("Cupola")
+        self.frames(0.1)
+        hatch = camera._position
+
+        def fly(x, y, z, roll=0.0):
+            """One frame in which the player flies and rolls."""
+            before = [vector(*(getattr(v, a) for a in "xyz")) for v in (camera._position, camera._ypr)]
+            camera._position = vector(before[0].x + x, before[0].y + y, before[0].z + z)
+            camera._ypr = vector(before[1].x, before[1].y, before[1].z + roll)
+            self.now += 0.02
+            self.studio.steady(camera, before, 0.02)
+        fly(1.0, 2.0, 0.0)
+        moved = camera._position
+        self.assertAlmostEqual(moved.x - hatch.x, 0.3, places=5)  # slower than free flight
+        self.assertAlmostEqual(moved.y - hatch.y, 0.6, places=5)
+        self.frames(0.5)
+        self.assertAlmostEqual(camera._position.x, moved.x, places=5)  # it stays there
+
+        self.turret_yaw = math.pi / 2
+        self.tanks[7].matrix = self.Matrix(None, (100.0, 0.0, 50.0))
+        self.frames(0.1)
+        part, offset = sys.modules["gui.mods.wotgim_studio.tank"].detect_cupola(self.tanks[7])
+        turn = math.pi / 2 if part == "Turret" else 0.0
+        x, z = offset[0] + 0.3, offset[2]
+        self.assertAlmostEqual(camera._position.x, 100.0 + x * math.cos(turn) + z * math.sin(turn), places=4)
+        self.assertAlmostEqual(camera._position.z, 50.0 + z * math.cos(turn) - x * math.sin(turn), places=4)
+
+        fly(0.0, 0.0, 0.0, roll=0.2)
+        self.frames(0.2)
+        self.assertAlmostEqual(camera._ypr.z, 0.2, places=5)
+        self.click("Back to the hatch")
+        self.frames(0.1)
+        self.assertAlmostEqual(camera._position.y, hatch.y, places=4)
+        self.click("Face forward")
+        self.frames(0.1)
+        self.assertAlmostEqual(camera._ypr.z, 0.0, places=5)
+        self.assertEqual(self.problems(), "")
+
+    def test_cupola_rolls_with_the_tank_only_when_asked(self):
+        self.open("Tank")
+        camera = self.env["video_cam"]
+        self.click("Cupola")
+        self.tanks[7].matrix.roll = 0.15
+        part_matrix = sys.modules["gui.mods.wotgim_studio.tank"].part_matrix
+
+        def leaning(found, part="Hull"):
+            place = part_matrix(found, part)
+            place.roll = 0.15
+            return place
+        with mock.patch.object(sys.modules["gui.mods.wotgim_studio.tank"], "part_matrix", leaning):
+            self.frames(0.1)
+            self.assertAlmostEqual(camera._ypr.z, 0.0)
+            self.click("Keep the horizon level")
+            self.frames(0.5)
+            self.assertAlmostEqual(camera._ypr.z, 0.15, places=5)
+            self.click("Keep the horizon level")
+            self.frames(0.5)
+            self.assertAlmostEqual(camera._ypr.z, 0.0, places=5)
+
+    def test_destroyed_tank_retains_attachment_when_rewound(self):
+        self.open("Tank")
+        camera = self.camera_at(0.0, 2.0, 47.0)
+        self.click("Attach")
+        self.frames(0.1)
+        target = self.tanks[7]
+        target.health = 0
+        target.matrix = self.Matrix(None, (200.0, 0.0, 50.0))
+        self.env["aih"].ctrlModeName = "arcade"
+        self.frames(0.1)
+        self.assertEqual(self.env["aih"].ctrlModeName, "video")
+        self.assertEqual(tuple(camera._position), (0.0, 2.0, 47.0))
+        self.assertIn("destroyed", self.studio._studio.tank_status.text)
+        self.env["replay_events"].onTimeWarpStart.fire()
+        target.health = 100
+        target.matrix = self.Matrix(None, (20.0, 0.0, 50.0))
+        self.env["replay_events"].onTimeWarpFinish.fire()
+        self.frames(0.1)
+        self.assertEqual(tuple(camera._position), (20.0, 2.0, 47.0))
+        tank = self.studio._studio.tank
+        self.assertEqual((tank.mode, tank.number), ("Ride", 7))
         self.assertEqual(self.problems(), "")
 
     def test_blur_can_focus_on_the_tank(self):
@@ -830,53 +1578,32 @@ class StudioTests(unittest.TestCase):
         self.open("Tank")
         self.click("Cupola")
         self.assertEqual(self.studio._studio.tank.mode, "Cupola")
-        self.tick()
+        self.frames(0.1)
+        self.assertEqual(self.studio._studio.tank.cupola_part, "Hull")
+        self.click("Eye height", 0.0)
+        self.assertAlmostEqual(self.studio._studio.tank.cupola_height, -2.0, places=5)
         cam = self.studio._studio.camera()
         self.studio._studio.tank.reset_cupola_view(cam)
         self.assertAlmostEqual(cam._ypr.y, 0.0, places=5)
 
-    def test_max_effects_excludes_aa_and_restores_on_exit(self):
-        gfx_state = {
-            "EFFECTS_QUALITY": 3,
-            "FLORA_QUALITY": 2,
-            "CUSTOM_AA_MODE": 2,
-            "MSAA_QUALITY": 3,
-            "DRR_AUTOSCALER_ENABLED": 0,
-            "TEXTURE_QUALITY": 1,
-            "NEEDS_RESTART_OPT": 1,
-        }
-        commits = [0]
-
-        def get_gfx():
-            opts_5 = [(str(i), True, False) for i in range(5)]
-            return [
-                ("EFFECTS_QUALITY", gfx_state["EFFECTS_QUALITY"], opts_5),
-                ("FLORA_QUALITY", gfx_state["FLORA_QUALITY"], opts_5),
-                ("CUSTOM_AA_MODE", gfx_state["CUSTOM_AA_MODE"], opts_5),
-                ("MSAA_QUALITY", gfx_state["MSAA_QUALITY"], opts_5),
-                ("DRR_AUTOSCALER_ENABLED", gfx_state["DRR_AUTOSCALER_ENABLED"], opts_5),
-                ("TEXTURE_QUALITY", gfx_state["TEXTURE_QUALITY"], [(str(i), True, True) for i in range(4)]),
-            ]
-
-        self.env["bw"].graphicsSettings = get_gfx
-        self.env["bw"].setGraphicsSetting = lambda k, v: gfx_state.__setitem__(k, v)
-        self.env["bw"].commitPendingGraphicsSettings = lambda: commits.__setitem__(0, commits[0] + 1)
-
-        self.open("Camera")
-        self.assertEqual(gfx_state["EFFECTS_QUALITY"], 0)
-        self.assertEqual(gfx_state["FLORA_QUALITY"], 0)
-        self.assertEqual(gfx_state["CUSTOM_AA_MODE"], 2)
-        self.assertEqual(gfx_state["MSAA_QUALITY"], 3)
-        self.assertEqual(gfx_state["DRR_AUTOSCALER_ENABLED"], 0)
-        self.assertEqual(gfx_state["TEXTURE_QUALITY"], 1)
-        self.assertEqual(commits[0], 1)
-
-        # Leaving Free Cam restores original settings
-        self.mod._toggle_free_camera()
-        self.tick()
-        self.assertEqual(gfx_state["EFFECTS_QUALITY"], 3)
-        self.assertEqual(gfx_state["FLORA_QUALITY"], 2)
-        self.assertEqual(commits[0], 2)
+    def test_each_projectile_in_a_burst_kicks_the_mounted_camera(self):
+        self.open("Tank")
+        cam = self.camera_at(0, 0, 0)
+        self.click("Attach")
+        vector = sys.modules["Math"].Vector3
+        muzzle, velocity = vector(0, 0, 2), vector(0, 0, 900)
+        for shot in (10, 11, 12):
+            self.assertEqual(self.projectile_mover.add(shot, None, 0, 0, muzzle, velocity, muzzle, 1000, 0, 120, 7), shot)
+            self.frames(0.08)
+            turn, place = cam.view_provider_calls[-1]
+            self.assertLess(turn.y, -0.02)
+            self.assertLess(place.z, -0.05)
+            self.frames(0.92)
+        self.replay.isTimeWarpInProgress = True
+        impulse = self.studio._studio.impulse
+        impulse.clear()
+        self.projectile_mover.add(13, None, 0, 0, muzzle, velocity, muzzle, 1000, 0, 120, 7)
+        self.assertTrue(impulse.idle)
 
     def test_shot_and_hit_impulse_reactions(self):
         self.open("Camera")
@@ -889,6 +1616,113 @@ class StudioTests(unittest.TestCase):
         cam._update()
         # Base camera position never drifts
         self.assertEqual((cam._position.x, cam._position.y, cam._position.z), base_pos)
+
+    def shown_offset(self):
+        camera = self.env["video_cam"]
+        turn, place = camera.view_provider_calls[-1]
+        return [getattr(place, axis) - getattr(camera._position, axis) for axis in "xyz"] + [
+            getattr(turn, axis) - getattr(camera._ypr, axis) for axis in "xyz"]
+
+    def assertSameMovement(self, first, second):
+        self.assertGreater(max(map(abs, first)), 0.002)
+        for a, b in zip(first, second):  # the sound arrives on a whole frame, up to 0.02 s apart
+            self.assertAlmostEqual(a, b, delta=0.2 * max(map(abs, first)))
+
+    def test_a_distant_shot_shakes_the_camera_in_replay_time(self):
+        self.open("Camera")
+        self.camera_at(0.0, 0.0, 0.0)
+        control = self.replay._BattleReplay__replayCtrl
+        offsets = []
+        for speed in (1.0, 0.1):
+            self.studio._studio.impulse.clear()
+            control.playbackSpeed = speed
+            self.studio.on_shot(8, (0.0, 0.0, 100.0), (0.0, 0.0, -1.0), 150.0)
+            self.frames(0.26 / speed)  # the sound needs 0.29 s of the replay
+            self.assertEqual(max(map(abs, self.shown_offset())), 0.0)
+            self.frames(0.1 / speed)
+            offsets.append(self.shown_offset())
+        self.assertSameMovement(*offsets)
+
+    def test_shot_reaction_stands_still_with_the_world(self):
+        self.open("Camera")
+        self.camera_at(0.0, 0.0, 0.0)
+        control = self.replay._BattleReplay__replayCtrl
+        self.studio.on_shot(8, (0.0, 0.0, 5.0), (0.0, 0.0, -1.0), 120.0)
+        self.frames(0.06)
+        before = self.shown_offset()
+        self.assertGreater(max(map(abs, before)), 0.002)
+        self.studio._studio.time.pause(True)
+        self.frames(1.0)
+        self.assertEqual(self.shown_offset(), before)
+        self.studio._studio.time.pause(False)
+        control.playbackSpeed = 0.0  # how a path stops the world
+        self.frames(1.0)
+        self.assertEqual(self.shown_offset(), before)
+        control.playbackSpeed = 1.0
+        self.frames(3.0)
+        self.assertLess(max(map(abs, self.shown_offset())), 0.0001)
+
+    def test_tank_movement_is_as_strong_in_slow_motion(self):
+        self.open("Tank")
+        self.camera_at(0.0, 2.0, 47.0)
+        self.click("Attach")
+        self.studio.settings["motion"] = 1.0
+        control, peaks = self.replay._BattleReplay__replayCtrl, []
+        for speed in (1.0, 0.1):
+            control.playbackSpeed = speed
+            self.studio._studio.tank_motion.clear()
+            peak = 0.0
+            for frame in range(int(100 / speed)):
+                second = frame * 0.02 * speed
+                matrix = self.Matrix(None, (0.0, 0.0, 50.0 + 8.0 * second))
+                matrix.pitch = 0.05 * math.sin(6.0 * second)
+                self.tanks[7].matrix = matrix
+                with mock.patch.object(self.studio._studio.tank, "reaction_pose",
+                                       lambda _number: (7, matrix.place, (0.0, matrix.pitch, 0.0))):  # noqa: B023
+                    self.frames(0.02)
+                peak = max(peak, abs(self.shown_offset()[4]))
+            peaks.append(peak)
+        self.assertGreater(peaks[0], 0.002)
+        self.assertAlmostEqual(peaks[1] / peaks[0], 1.0, delta=0.1)
+
+    def test_hand_held_shake_keeps_real_time(self):
+        self.open("Camera")
+        self.camera_at(0.0, 0.0, 0.0)
+        self.studio.settings["shake"] = 1.0
+        self.studio._studio.time.pause(True)
+        self.frames(0.1)
+        before = self.shown_offset()
+        self.frames(0.5)
+        self.assertNotEqual(self.shown_offset(), before)
+
+    def test_mounted_recoil_and_nearby_blast_are_distinct(self):
+        self.open("Tank")
+        self.camera_at(0, 0, 0)
+        self.click("Attach")
+        impulse = self.studio._studio.impulse
+        self.studio.on_shot(7, (0.0, 0.0, 2.0), (0.0, 0.0, 1.0), 120.0)
+        self.assertLess(impulse.pvel[2], -2.0)
+        self.assertLess(impulse.avel[1], -1.0)
+        impulse.clear()
+        self.studio.on_shot(8, (0.0, 0.0, 30.0), (0.0, 0.0, -1.0), 120.0)
+        self.assertEqual(impulse.step(0.04)[0], (0.0, 0.0, 0.0))
+        position, angles = impulse.step(0.08)
+        self.assertLess(position[2], -0.02)
+        self.assertLess(angles[1], -0.01)
+
+    def test_reset_camera_restores_tuning_and_keeps_position(self):
+        self.open("Camera")
+        cam = self.camera_at(4.0, 3.0, 2.0)
+        cam._ypr.z = 0.3
+        self.mod._desired_video_fov = 0.32
+        self.click("Flying speed", 0.8)
+        self.click("Tank movement", 1.0)
+        self.click("Reset camera")
+        self.assertEqual(tuple(cam._position), (4.0, 3.0, 2.0))
+        self.assertEqual(cam._ypr.z, 0)
+        self.assertEqual(cam._movementSensor.sensitivity, 10.0)
+        self.assertEqual(self.studio.settings["motion"], 0.25)
+        self.assertAlmostEqual(self.mod._desired_video_fov, self.mod._FOV_DEFAULT)
 
     def test_nothing_is_asked_during_a_jump(self):
         self.open("Look")
@@ -953,9 +1787,180 @@ class StudioTests(unittest.TestCase):
         self.env["bw"].PyCustomizationHelper = mock.Mock(side_effect=RuntimeError("not in a replay"))
         self.click("Blur")
         self.click("Blur strength")
-        self.assertEqual(self.problems().count("not in a replay"), 2)  # once each
+        self.assertEqual(self.problems().count("not in a replay"), 1)
+        self.assertFalse(self.studio._studio.look["blur"])
         self.click("Dark edges", 1.0)
         self.assertIn(("vignette", (0.0, 0.0, 0.0, 1.0)), self.calls)
+
+    def test_look_reset_then_reapply_still_restores_brightness(self):
+        self.open("Look")
+        value = [0.8]
+        self.env["bw"].getColorBrightness = lambda: value[0]
+        self.env["bw"].setColorBrightness = lambda amount: value.__setitem__(0, amount)
+        self.click("Brightness", 1.0)
+        self.click("Reset look")
+        self.assertEqual(value[0], 0.8)
+        self.click("Brightness", 0.8)
+        self.assertGreater(value[0], 0.8)
+        self.studio.sleep()
+        self.assertEqual(value[0], 0.8)
+
+    def test_a_look_can_be_saved_and_used_in_another_replay(self):
+        self.open("Look")
+        self.click("Empty 2")  # nothing saved yet
+        self.assertIn("nothing is saved", self.env["state"]["toasts"][-1])
+        self.click("Blur")
+        self.click("Far only")
+        self.click("Dark edges", 0.5)
+        self.click("Contrast", 1.0)
+        self.click("2.39:1")
+        self.click("Save")
+        self.click("Empty 2")
+        self.control("Look 2")
+        self.studio.sleep(ending=True)
+
+        self.env["player"].arenaUniqueID = 222
+        self.open("Look")
+        look = self.studio._studio.look
+        self.assertEqual((look["blur"], look["bars"], look["Contrast"]), (False, "", 1.0))  # a new replay is neutral
+        self.click("Brightness", 1.0)
+        self.calls.clear()
+        self.click("Look 2")
+        self.assertEqual((look["blur"], look["blur_mode"], look["bars"]), (True, "Far", "2.39:1"))
+        self.assertAlmostEqual(look["vignette"], 0.5, places=2)
+        self.assertEqual((look["Contrast"], look["Brightness"]), (2.0, 1.0))
+        self.assertIn(("setDOFenabled", True), self.calls)
+        self.assertIn(("Brightness", 0.8), self.calls)  # back to the player's own
+        self.assertAlmostEqual(next(c[1] for c in self.calls if c[0] == "Contrast"), 1.6)
+        self.assertTrue(look["hud"])
+        self.calls.clear()
+        self.studio.sleep(ending=True)  # and all of it ends with the replay
+        self.assertIn(("Contrast", 0.8), self.calls)
+        self.assertIn(("setDOFenabled", False), self.calls)
+        self.assertEqual(self.problems(), "")
+
+    def test_paths_are_put_away(self):
+        self.mod._clock = lambda: self.now
+        self.open()
+        for tab in ("Camera", "Tank", "Time", "Look"):
+            self.click(tab)
+            with self.assertRaises(AssertionError):
+                self.control("Path")
+        for key in ("F5", "F6", "F7"):
+            self.assertFalse(self.press(key), key)  # the game may have them
+        self.assertEqual((self.studio._studio.film.points, self.studio._studio.film.active), ([], False))
+        self.studio.settings["tab"] = "Path"  # left there by an older version
+        self.studio._studio.open_window()
+        self.control("Save settings")
+        self.assertEqual(self.problems(), "")
+
+    def test_saved_settings_start_the_next_replay(self):
+        self.mod._clock = lambda: self.now
+        self.open("Look")
+        self.click("Contrast", 1.0)
+        self.click("2.39:1")
+        self.click("Far only")
+        self.click("Tank")
+        self.click("Cupola")
+        self.click("Keep the horizon level")
+        self.click("Eye height", 1.0)
+        self.frames(0.1)
+        self.click("Look")
+        self.click("Blur strength", 1.0)  # of Cupola only
+        self.env["video_cam"]._movementSensor.sensitivity = 25.0
+        self.click("Save settings")
+        self.assertIn("settings saved", self.env["state"]["toasts"][-1])
+        self.assertEqual(self.problems(), "")
+        self.studio.sleep(ending=True)
+
+        self.env["player"].arenaUniqueID = 222
+        self.env["video_cam"]._movementSensor.sensitivity = 10.0
+        self.calls.clear()
+        self.open("Look")
+        studio = self.studio._studio
+        look, tank = studio.look, studio.tank
+        self.assertEqual((look["blur"], look["blur_mode"], look["strength"]), (False, "Far", 0.5))
+        self.assertEqual((look["Contrast"], look["bars"], look["hud"]), (2.0, "2.39:1", True))
+        self.assertIn("Contrast", [call[0] for call in self.calls])
+        self.assertNotIn(("setDOFenabled", True), self.calls)
+        self.assertEqual((tank.mode, tank.number, tank.level), ("", 0, False))  # no tank is chosen for the player
+        self.assertAlmostEqual(tank.cupola_height, 0.8)
+        self.assertEqual(self.env["video_cam"]._movementSensor.sensitivity, 25.0)
+        self.click("Tank")
+        self.click("Cupola")
+        self.frames(0.1)
+        self.assertEqual((look["blur"], look["blur_mode"], look["strength"]), (True, "Near", 1.0))
+        self.assertEqual(self.problems(), "")
+
+    def test_damaged_saved_settings_are_left_out(self):
+        (self.log.parent / "defaults.json").write_text(json.dumps({
+            "look": {"blur": True}, "cupola": 5, "flying": 1e9,
+            "tank": {"cupola_height": 99, "soft": "x", "level": 3, "part": "Moon", "height": 1.5}}))
+        self.open()
+        studio = self.studio._studio
+        fresh = type(studio.tank)()
+        self.assertFalse(studio.look["blur"])
+        self.assertEqual(studio.other_blur, studio.cupola_blur())
+        self.assertIsNone(studio.saved_flying)
+        self.assertEqual(studio.tank.options(), dict(fresh.options(), height=1.5))
+        self.assertEqual(self.problems(), "")
+        self.studio.sleep(ending=True)
+        (self.log.parent / "defaults.json").write_text("[1]")
+        self.env["player"].arenaUniqueID = 222
+        self.open()
+
+    def test_cupola_has_its_own_blur(self):
+        self.mod._clock = lambda: self.now
+        self.open("Tank")
+        look = self.studio._studio.look
+        shown = lambda: (look["blur"], look["blur_mode"], look["strength"])  # noqa: E731
+        self.assertEqual((look["auto"], look["focus"]), ("Centre", 15.0))
+        self.assertEqual(shown(), (False, "Both", 0.5))
+        self.calls.clear()
+        seen = []
+        effects = sys.modules["gui.mods.wotgim_studio.effects"]
+        effects.collideDynamicAndStatic = lambda _start, _end, ignore, *_: seen.append(tuple(ignore))
+        self.click("Cupola")
+        self.frames(0.2)
+        self.assertEqual(shown(), (True, "Near", 0.0))
+        self.assertIn(("setDOFenabled", True), self.calls)
+        self.assertEqual((look["auto"], look["focus"]), ("", 2.0))
+        self.click("Look")
+        self.click("On centre")
+        self.frames(0.2)
+        self.assertIn((7,), seen)  # it looks past its own tank
+        self.click("Blur")  # the player does not want it
+        self.assertEqual(shown(), (False, "Near", 0.0))
+        self.click("Tank")
+        self.click("Cupola")  # out, and in again
+        self.frames(0.1)
+        self.assertEqual(shown(), (False, "Both", 0.5))
+        self.click("Cupola")
+        self.frames(0.1)
+        self.assertEqual(shown(), (False, "Near", 0.0))
+        self.click("Look")
+        self.calls.clear()
+        self.click("Reset look")
+        self.assertEqual(shown(), (True, "Near", 0.0))
+        self.assertEqual([c for c in self.calls if c[0] == "setDOFenabled"][-1], ("setDOFenabled", True))
+        self.click("Tank")
+        self.click("Cupola")
+        self.frames(0.1)
+        self.assertEqual(shown(), (False, "Both", 0.5))
+        self.assertEqual([c for c in self.calls if c[0] == "setDOFenabled"][-1], ("setDOFenabled", False))
+        self.assertEqual(self.problems(), "")
+
+    def test_damaged_saved_looks_are_left_out(self):
+        good = dict(blur=True, blur_mode="?", auto="Tank", focus=15.0, strength=0.5, vignette=0.0, bars="4:3",
+                    Brightness=1.0, Contrast=1.0, Saturation=1.0)
+        (self.log.parent / "looks.json").write_text(json.dumps({
+            "1": good, "2": dict(good, strength=float("nan")), "3": dict(good, focus=-1), "4": "no", "9": good}))
+        self.open("Look")
+        self.assertEqual(sorted(self.studio._studio.looks), ["1"])
+        self.click("Look 1")
+        look = self.studio._studio.look
+        self.assertEqual((look["blur_mode"], look["auto"], look["bars"]), ("Both", "Tank", ""))
+        self.assertEqual(self.problems(), "")
 
     def test_a_crash_leaves_the_free_camera_working(self):
         self.open()
@@ -980,6 +1985,25 @@ class StudioTests(unittest.TestCase):
         self.assertFalse(self.press("F4"))
         self.assertIsNone(self.studio._studio)
         self.assertEqual(len(self.game_keys), 1)
+
+    def test_boosted_gun_assets_are_selected_only_during_replay(self):
+        desc = namedtuple("GunEffect", "explosion groundwave")
+        item = namedtuple("Effect", "prefab")
+        stock_path = "content/EffectPrefabs/regular/shot/simple_shot.prefab"
+        replay_path = "content/EffectPrefabs/wotgim_replay/regular/shot/simple_shot.prefab"
+        stock = desc(item(stock_path), item("content/EffectPrefabs/groundwave.prefab"))
+        exists = mock.Mock(side_effect=lambda path: path == replay_path)
+        select = self.mod._replay_gun_prefab(lambda effect: effect, exists)
+        self.env["state"]["playing"] = False
+        self.assertIs(select(stock), stock)
+        exists.assert_not_called()
+        self.env["state"]["playing"] = True
+        replay_effect = select(stock)
+        self.assertEqual(replay_effect.explosion.prefab, replay_path)
+        self.assertIs(replay_effect.groundwave, stock.groundwave)
+        self.assertEqual(stock.explosion.prefab, stock_path)
+        self.env["state"]["playing"] = False
+        self.assertIs(select(stock), stock)
 
 
 class MotionTests(unittest.TestCase):
@@ -1044,6 +2068,18 @@ class MotionTests(unittest.TestCase):
         self.assertEqual(delayed.step(0.1)[0], (0.0, 0.0, 0.0))
         self.assertNotEqual(delayed.step(0.2)[0], (0.0, 0.0, 0.0))
 
+    def test_tank_motion_responds_to_driving_and_ignores_a_replay_jump(self):
+        peaks = []
+        for rate in (30, 240):
+            suspension = self.motion.TankMotion()
+            samples = [suspension.step((7, (0, 0, 10 * i / rate), (0, 0.12 * i / rate, 0)), 1 / rate)
+                       for i in range(rate)]
+            peaks.append(max(abs(row[4]) for row in samples))
+            self.assertEqual(suspension.step((7, (0, 0, 800), (0, 0, 0)), 1 / rate), (0.0,) * 6)
+        self.assertGreater(min(peaks), 0.001)
+        self.assertLess(max(peaks), 0.003)
+        self.assertAlmostEqual(*peaks, delta=0.0002)
+
 
 class TrackTests(unittest.TestCase):
     def setUp(self):
@@ -1069,6 +2105,50 @@ class TrackTests(unittest.TestCase):
         track = self.path.Track([self.point(0, 0), self.point(1, 4), self.point(3, 0)], 0.0, False)
         self.assertAlmostEqual(track.view(0.5)[0][0], 2.0)
         self.assertAlmostEqual(track.view(2.0)[0][0], 2.0)
+
+    def test_uneven_spacing_preserves_a_stationary_segment(self):
+        points = [self.point(0, 0), self.point(1, 10), self.point(11, 10)]
+        for soft in (True, False):
+            track = self.path.Track(points, 1.0, soft)
+            for tenth in range(10, 111):
+                self.assertAlmostEqual(track.view(tenth / 10)[0][0], 10.0)
+
+    def circle(self, times):
+        points = [self.point(time, 0.0, math.radians(45 * i)) for i, time in enumerate(times)]
+        for i, point in enumerate(points):
+            point["pos"] = [20 * math.sin(math.radians(45 * i)), 5.0, 20 * math.cos(math.radians(45 * i))]
+        return points
+
+    def flown(self, track, steps=1000):
+        places = [track.view(track.length * i / steps)[0] for i in range(steps + 1)]
+        return places, [math.dist(a, b) * steps / track.length for a, b in zip(places, places[1:])]
+
+    def test_a_circle_stays_round(self):
+        places, pace = self.flown(self.path.Track(self.circle((0, 3, 6, 9, 12)), 1.0, False))
+        self.assertTrue(all(19.4 < math.hypot(x, z) < 20.1 for x, _, z in places))
+        self.assertLess(max(pace) / min(pace), 1.1)
+        places, _ = self.flown(self.path.Track(self.circle((0, 1, 6, 8, 12)), 1.0, False))  # in a hurry, then slow
+        self.assertTrue(all(18.5 < math.hypot(x, z) < 21.5 for x, _, z in places))
+
+    def test_even_speed_ignores_uneven_times(self):
+        for soft in (False, True):
+            track = self.path.Track(self.circle((0, 1, 6, 8, 12)), 1.0, soft, True)
+            places, pace = self.flown(track)
+            for at, end in ((0, 0), (-1, 4)):
+                self.assertLess(math.dist(places[at], track.points[end]["pos"]), 1e-6)
+            steady = pace[150:-150]
+            self.assertLess(max(steady) / min(steady), 1.03)
+            self.assertLess(max(abs(b - a) for a, b in zip(pace, pace[1:])), 0.15)
+            if soft:
+                self.assertLess(pace[0] + pace[-1], 0.2)
+
+    def test_even_speed_does_not_jump_over_a_turn_on_the_spot(self):
+        points = [self.point(0, 0), self.point(2, 10), self.point(4, 10, 1.5), self.point(6, 20, 1.5)]
+        track = self.path.Track(points, 1.0, False, True)
+        turns = [track.view(i / 100)[1][0] for i in range(601)]
+        self.assertLess(max(abs(b - a) for a, b in zip(turns, turns[1:])), 0.03)
+        for points in ([self.point(0, 5), self.point(2, 5)], [self.point(0, 5)]):  # nothing moves at all
+            self.assertAlmostEqual(self.path.Track(points, 1.0, True, True).view(1.0)[0][0], 5.0)
 
     def test_turns_the_short_way(self):
         track = self.path.Track([self.point(0, 0, math.radians(179)), self.point(1, 0, math.radians(-179))])
@@ -1097,6 +2177,16 @@ class PackagingTests(unittest.TestCase):
         self.assertEqual(sorted(unified_core.STUDIO_SCRIPTS), sorted(path.name for path in STUDIO.glob("*.py")))
         for path in STUDIO.glob("*.py"):
             check_py27_source_syntax(path.read_text(encoding="utf-8"))
+
+    def test_scripts_only_import_modules_the_game_has(self):
+        # All of these have been seen working in the game. It lacks others, such as ctypes.
+        known = {"copy", "json", "math", "os", "sys", "tempfile", "time", "traceback"}
+        for path in (*STUDIO.glob("*.py"), STUDIO.parent / "mod_wotgim_replay_cam.py"):
+            for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+                names = [alias.name for alias in node.names] if isinstance(node, ast.Import) else (
+                    [node.module] if isinstance(node, ast.ImportFrom) and not node.level else [])
+                used = {name.split(".")[0] for name in names} & sys.stdlib_module_names
+                self.assertLessEqual(used, known, path.name)
 
     def test_letters_match_their_texture(self):
         from replay_lab import studio_art

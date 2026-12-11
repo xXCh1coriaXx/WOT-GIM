@@ -3,18 +3,18 @@ const fs = require("node:fs");
 const vm = require("node:vm");
 const path = require("node:path");
 
-let source = fs.readFileSync(path.join(__dirname, "..", "unified", "gui_static", "app.js"), "utf8");
-source = source.replace(/^import .*\r?\n/, "");
-source = source.replace("  init();", `
+const source = ["state", "api", "core", "vehicles"].map((file) =>
+  fs.readFileSync(path.join(__dirname, "..", "unified", "gui_static", "js", file + ".js"), "utf8")
+).join("\n") + `
   updateCamoControls = () => {};
   renderCamoCatalog = () => {};
   renderVehicleHeader = () => {};
   refreshStatus = async () => {};
   toast = () => {};
-  globalThis.testUI = { state, loadCamoCatalog, saveCamoCatalogSelection,
+  globalThis.testUI = { state, commitSavedConfig, loadCamoCatalog, saveCamoCatalogSelection,
     setApi: (fn) => { apiFetch = fn; }, invalidate: () => { camoGeneration += 1; } };
-`);
-const context = { document: { getElementById: () => ({ textContent: "" }) }, URLSearchParams, console };
+`;
+const context = { window: {}, document: { getElementById: () => ({ textContent: "" }) }, URLSearchParams, console };
 vm.runInNewContext(source, context);
 const ui = context.testUI;
 const deferred = () => { let resolve; const promise = new Promise((r) => { resolve = r; }); return { promise, resolve }; };
@@ -23,7 +23,7 @@ const snapshot = (selected, missing = [], scale = 4) => ({
 });
 
 (async () => {
-  ui.state.config = { tanks: [] };
+  ui.commitSavedConfig({ tanks: [], defaults: { camo_scale: 2 } }, "rev-1");
   ui.state.camoScale = 2; // The default changed before the catalog was loaded.
   ui.setApi(async () => snapshot(["equipped"], ["missing"], 2));
   assert.equal(await ui.loadCamoCatalog(), true);

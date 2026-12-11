@@ -104,6 +104,20 @@ class InspectorRouteTests(unittest.TestCase):
         self.assertEqual(self.call("GET", TOOLS + "/picture?name=..%2Fconfig.json")[0], 404)
         self.assertEqual(self.call("GET", TOOLS + "/picture?name=gone.rdc")[0], 404)
 
+    def test_malformed_sidecars_do_not_break_capture_list(self):
+        frame = self.add_frame("wot_1_frame2.rdc")
+        frame.with_suffix(".json").write_text("null", encoding="utf-8")
+        code, result = self.call("GET", TOOLS)
+        self.assertEqual(code, 200)
+        self.assertEqual(result["captures"][0]["replay"], "")
+
+    def test_existing_replay_becomes_selectable_when_its_header_is_written(self):
+        (self.replays / "running.wotreplay").touch()
+        self.assertEqual(self.call("GET", TOOLS)[1]["replays"], [])
+        self.add_replay("running.wotreplay")
+        self.assertEqual(self.call("GET", TOOLS)[1]["replays"],
+                         [{"name": "running.wotreplay", "label": "Glacier"}])
+
     def test_capture_and_cleanup_of_a_cut_short_one_use_the_helper(self):
         replay = self.add_replay("glacier.wotreplay")
         with mock.patch.object(capture_api, "is_wot_running", return_value=False), \
@@ -230,6 +244,13 @@ class RenderDocSessionTests(unittest.TestCase):
 
 
 class EngineTests(unittest.TestCase):
+    def test_thumbnail_rejects_an_invalid_size_before_reading_the_payload(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            capture = Path(tmp) / "bad.rdc"
+            capture.write_bytes(struct.pack("<4s4xII16sHHI", b"RDOC", 0x102, 0, b"1.47", 640, 360, 0xffffffff))
+            with self.assertRaisesRegex(ValueError, "invalid screen picture size"):
+                engine.thumbnail(capture)
+
     def test_first_start_questions_are_answered_but_a_choice_is_kept(self):
         with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(engine.os.environ, {"APPDATA": tmp}):
             path = Path(tmp) / "qrenderdoc" / "UI.config"

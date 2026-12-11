@@ -11,30 +11,6 @@ from . import motion
 
 COLOUR = ('Brightness', 'Contrast', 'Saturation')
 
-# ULTRA visual settings (excluding AA, DRR, texture quality, and restart-required options)
-MAX_EFFECTS = {
-    'EFFECTS_QUALITY': 0,
-    'SNIPER_MODE_EFFECTS_QUALITY': 0,
-    'POST_PROCESSING_QUALITY': 0,
-    'LIGHTING_QUALITY': 0,
-    'SHADOWS_QUALITY': 0,
-    'TERRAIN_QUALITY': 0,
-    'WATER_QUALITY': 0,
-    'FLORA_QUALITY': 0,
-    'SPEEDTREE_QUALITY': 0,
-    'OBJECT_LOD': 0,
-    'FAR_PLANE': 0,
-    'TRACK_PHYSICS_QUALITY': 0,
-    'MOTION_BLUR_QUALITY': 0,
-    'HAVOK_QUALITY': 0,
-    'VEHICLE_DUST_ENABLED': 1,
-    'VEHICLE_TRACES_ENABLED': 1,
-    'TERRAIN_TESSELLATION_ENABLED': 1,
-    'SNIPER_MODE_GRASS_ENABLED': 1,
-    'SEMITRANSPARENT_LEAVES_ENABLED': 1,
-}
-
-
 class Effects(object):
     def __init__(self):
         self._helper = None
@@ -43,6 +19,9 @@ class Effects(object):
 
     def _change(self, name, undo):
         self._undo.setdefault(name, undo)
+
+    def rebind_camera(self):
+        self._helper = None
 
     def blur_background(self, on, focus=15.0, strength=0.5, mode='Both', half_depth=0.0):
         """Sharp around `focus` metres from the camera, blurred in front of it and/or behind it."""
@@ -54,55 +33,15 @@ class Effects(object):
         helper = self._helper
 
         def undo():
-            helper.setDOFenabled(False)
-            helper.setDOFparams(0.0, 0.0, 0.0, 0.0)
+            if self._helper is not None:
+                self._helper.setDOFenabled(False)
+                self._helper.setDOFparams(0.0, 0.0, 0.0, 0.0)
 
         self._change('blur', undo)
         if on:
             near_start, near_distance, far_start, far_distance = motion.blur_ranges(focus, strength, mode, half_depth)
             helper.setDOFparams(near_start, near_distance, far_start, far_distance)
         helper.setDOFenabled(bool(on))
-
-    def max_quality(self, on):
-        """Maximize all visual effects except anti-aliasing, restoring the player's own settings later."""
-        if not on:
-            if 'max_fx' in self._undo:
-                self.restore(('max_fx',))
-            return
-        if 'max_fx' in self._undo:
-            return
-        saved = {}
-        try:
-            entries = BigWorld.graphicsSettings()
-        except Exception:
-            return
-        for entry in entries:
-            try:
-                label, current, options = entry[0], entry[1], entry[2]
-            except Exception:
-                continue
-            if label not in MAX_EFFECTS:
-                continue
-            target = MAX_EFFECTS[label]
-            if target >= len(options):
-                continue
-            opt = options[target]
-            supported = bool(opt[1]) if len(opt) > 1 else True
-            needs_restart = bool(opt[2]) if len(opt) > 2 else False
-            if not supported or needs_restart:
-                continue
-            if current != target:
-                saved[label] = current
-                BigWorld.setGraphicsSetting(label, target)
-        if saved:
-            BigWorld.commitPendingGraphicsSettings()
-
-            def undo():
-                for lbl, val in saved.items():
-                    BigWorld.setGraphicsSetting(lbl, val)
-                BigWorld.commitPendingGraphicsSettings()
-
-            self._change('max_fx', undo)
 
     def vignette(self, strength):
         settings = BigWorld.WGRenderSettings()
@@ -113,7 +52,7 @@ class Effects(object):
     def colour(self, name, amount):
         """Brightness, contrast or saturation. 1 is the player's own setting."""
         setter = getattr(BigWorld, 'setColor' + name)
-        if name not in self._colours:
+        if name not in self._undo:
             before = self._colours[name] = float(getattr(BigWorld, 'getColor' + name)())
             self._change(name, lambda: setter(before))
         own = self._colours[name]
@@ -124,19 +63,23 @@ class Effects(object):
         problems = []
         for name in sorted(self._undo if names is None else [n for n in names if n in self._undo]):
             try:
-                self._undo.pop(name)()
+                self._undo[name]()
             except Exception as error:
                 problems.append('%s: %s' % (name, error))
+            else:
+                del self._undo[name]
+                self._colours.pop(name, None)
         return problems
 
 
-def hit(x=0.0, y=0.0):
-    """(view-space Z metres, tank or None) of whatever is at this place of the screen, or None for the sky."""
+def hit(x=0.0, y=0.0, ignore=()):
+    """(view-space Z metres, tank or None) of whatever is at this place of the screen, or None for the sky.
+    Looks through the tanks whose numbers are in `ignore`."""
     if BigWorld.player() is None:  # in the middle of a jump in time
         return None
     direction, start = cameras.getWorldRayAndPoint(x, y)
     direction.normalise()
-    found = collideDynamicAndStatic(start, start + direction.scale(2000.0), (), 0)
+    found = collideDynamicAndStatic(start, start + direction.scale(2000.0), ignore, 0)
     if found is None or found[0] is None:
         return None
     tank = found[1].entity if found[1] is not None and found[1].isVehicle() else None
@@ -173,6 +116,10 @@ class Time(object):
     def paused(self):
         return self._replay()._BattleReplay__playbackSpeedIdx == 0
 
+    def pace(self):
+        """How fast the world moves right now: 0 while it stands still."""
+        return 0.0 if self.paused() else self.speed()
+
     def pause(self, on):
         self.target = None
         if on:
@@ -204,6 +151,16 @@ class Time(object):
         control = self._replay()._BattleReplay__replayCtrl
         if abs(control.playbackSpeed - value) > 1e-4:
             control.playbackSpeed = float(value)
+
+    def snapshot(self):
+        return self.paused(), self.speed(), self.target
+
+    def restore(self, state):
+        paused, speed, target = state
+        self.pause(paused)
+        if not paused:
+            self.force(speed)
+            self.target = target
 
     def normal(self):
         replay = self._replay()

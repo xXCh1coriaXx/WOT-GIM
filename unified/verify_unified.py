@@ -4,9 +4,12 @@ verify_unified.py - Unified status, git info, and verification suite for WOT G.I
 """
 
 import argparse
+import locale
 import os
+import stat
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import zipfile
@@ -95,17 +98,22 @@ def get_git_info(repo_dir: str = REPO_ROOT) -> Dict[str, Any]:
 
     def _run(args: List[str]) -> Optional[str]:
         try:
-            res = subprocess.run(
-                ["git", *args],
-                cwd=repo_dir,
-                capture_output=True,
-                text=True,
-                timeout=3,
-                check=False,
-                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-            )
-            if res.returncode == 0:
-                return res.stdout.strip()
+            # A Windows Git helper can inherit a pipe and keep communicate() waiting
+            # after the original process has exited or timed out.
+            with tempfile.TemporaryFile() as output:
+                res = subprocess.run(
+                    ["git", "--no-optional-locks", *args],
+                    cwd=repo_dir,
+                    stdin=subprocess.DEVNULL,
+                    stdout=output,
+                    stderr=subprocess.DEVNULL,
+                    timeout=3,
+                    check=False,
+                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                )
+                if res.returncode == 0:
+                    output.seek(0)
+                    return output.read().decode(locale.getpreferredencoding(False), "replace").strip()
         except (OSError, subprocess.TimeoutExpired):
             pass
         return None
@@ -440,11 +448,36 @@ def _shadow_feature_states(
     return {key: out[key] for key in (*_VFS_FEATURE_KEYS, *NATIVE_FEATURE_KEYS)}
 
 
+def _wotmod_file_sizes(directory: str) -> Optional[Dict[str, int]]:
+    """List package files without opening their archives."""
+    if not directory:
+        return None
+    files = {}
+    try:
+        with os.scandir(directory) as entries:
+            for entry in entries:
+                if not entry.name.casefold().endswith(".wotmod"):
+                    continue
+                try:
+                    info = entry.stat()
+                except FileNotFoundError:
+                    continue  # A build or sync removed the file during this scan.
+                if stat.S_ISREG(info.st_mode):
+                    files[entry.name] = info.st_size
+    except (FileNotFoundError, NotADirectoryError):
+        return {}
+    except OSError:
+        return None
+    return files
+
+
 def get_unified_status(
     game_dir: str,
     out_dir: str,
     config: Dict[str, Any],
     prefs_path: str = DEFAULT_PREFS_FILE,
+    *,
+    include_diagnostics: bool = True,
 ) -> Dict[str, Any]:
     """Return structured status JSON for the Unified Web GUI /api/status endpoint."""
     client_info = detect_client_paths(game_dir)
@@ -598,7 +631,7 @@ def get_unified_status(
         "line": precache_raw.get("line"),
     }
 
-    return {
+    result = {
         "client": {
             "valid": valid_client,
             "version": version,
@@ -610,16 +643,21 @@ def get_unified_status(
         "core": core_status,
         "tanks": tanks_list,
         "camos": camos_status,
-        "attachments": attachments,
+        "attachments": {**attachments, "wotmod": ATTACHMENT_WOTMOD},
         "replay_studio": replay_studio,
+        "wotmod_files": {
+            "output": _wotmod_file_sizes(out_dir),
+            "installed": _wotmod_file_sizes(mods_dir) if valid_client else None,
+        },
         "preferences": {"ok": prefs_ok, "texture_quality": tq_val},
         "game_log_precache": game_log_precache,
         "native_shadow": native_shadow,
         "shadow_features": shadow_features,
-        "compute": hw_compute.detect_compute_devices(),
         "defaults": normalize_defaults(config.get("defaults")),
-        "git": get_git_info(),
     }
+    if include_diagnostics:
+        result.update(compute=hw_compute.detect_compute_devices(), git=get_git_info())
+    return result
 
 
 def _check_unified_core(
