@@ -433,7 +433,7 @@ def _core_config_signature(game_dir: str, config: Dict[str, Any]) -> str:
     for relative in ("unified/unified_core.py", "unified/garage_sync/mod_wotgim_garage.py",
                      "unified/garage_sync/py27_pyc.py",
                      "shadows/ao_kernel.py", "shadows/asm_kernel.py", "shadows/asm_soft.hlsl", "shadows/build.py", "shadows/effect.py",
-                     "shadows/shadow_kernel.py",
+                     "shadows/shadow_kernel.py", "shadows/ao_horizon.hlsl", "shadows/ssr.hlsl",
                      "shadows/validate_shader.py",
                      "shadows/patch_water_effects.py", "shadows/patch_xml_optimizations.py",
                      "textures/scripts/wot_common.py", "textures/scripts/wot_discovery.py"):
@@ -452,7 +452,8 @@ def _core_config_signature(game_dir: str, config: Dict[str, Any]) -> str:
     shader_members = []
     if shadows.get("dynamic_shadows"):
         shader_members += ["shaders/shadow/dynamic_shadows.10.dx11.fxo", "shaders/shadow/dynamic_shadows.11.dx11.fxo",
-                           "shaders/ssao/ao.10.dx11.fxo", "shaders/ssao/ao.11.dx11.fxo"]
+                           "shaders/ssao/ao.10.dx11.fxo", "shaders/ssao/ao.11.dx11.fxo",
+                           "shaders/std_effects/ssr.10.dx11.fxo"]
     if shadows.get("soft_scenery_shadows"):
         shader_members += SCENERY_SHADOW_MEMBERS
     if shader_members:

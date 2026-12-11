@@ -25,7 +25,7 @@ class AmbientOcclusionTests(unittest.TestCase):
     def _slots(self, program):
         return [words[ak._resource_operand(words)] for words in program if sk._opcode(words) == sk.SAMPLE_L]
 
-    def test_every_tap_has_a_stock_and_an_exact_read(self):
+    def test_zoom_redirects_only_the_expected_taps(self):
         with ZipFile(PACKAGE) as package:
             for level in ("10", "11"):
                 with ZipFile(BytesIO(package.read(f"shaders/ssao/ao.{level}.dx11.fxo"))) as archive:
@@ -36,8 +36,13 @@ class AmbientOcclusionTests(unittest.TestCase):
                         before, after = self._slots(stock), self._slots(patched)
                         self.assertEqual(before.count(ak.LOW_PRECISION_DEPTH_SLOT), taps)
                         self.assertEqual(after.count(ak.LOW_PRECISION_DEPTH_SLOT), taps)
-                        self.assertEqual(after.count(ak.HIERARCHICAL_Z_SLOT) - before.count(ak.HIERARCHICAL_Z_SLOT), taps)
-                        # The zoom test comes first, so that every tap can use it.
+                        redirected = after.count(ak.HIERARCHICAL_Z_SLOT) - before.count(ak.HIERARCHICAL_Z_SLOT)
+                        self.assertEqual(redirected, 8 if stage == 3 else taps)
+                        if stage == 3:
+                            self.assertLess(len(patched), len(stock))
+                            self.assertNotIn(0x4B, map(sk._opcode, patched))  # sqrt
+                            continue
+                        # The bytecode patches put their uniform zoom test first.
                         first = next(i for i, words in enumerate(patched) if sk._opcode(words) not in ak.DECLARATIONS)
                         self.assertEqual([sk._opcode(words) for words in patched[first:first + 2]], [sk.MUL, sk.LT])
 

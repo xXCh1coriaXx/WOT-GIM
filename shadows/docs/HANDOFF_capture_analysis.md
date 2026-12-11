@@ -25,7 +25,7 @@ What we tried while improving shadows on EU 2.4.2.1 in December 2026, what worke
 
 Roughly in order of expected value:
 
-1. **Other effects that read the low-precision depth:** reflections (`std_effects/ssr`), water (`half_screen`), light rays and the `bilateral` blurs. They could have the same halos. Ambient shading stages 9–10 also still use it, but weren't active in our captures.
+1. **Depth halos.** Check light rays and bilateral blurs. AO stages 9�10 bind low-precision depth but lack a hierarchical-Z binding. Capture an active draw before attempting a replacement. The SSR and water draws checked in [finding 9](TRACE_CAPTURES.md#finding-9-reflections-and-ambient-shading-on-eu-2421) already use R32F depth.
 2. **Static and distant shadows in sniper zoom.** Compare the sharpness of each shadow distance in captures 140040, 140042, 140128 and 140132.
 3. **Ambient shading strength.** Now that its input is precise, check that corners aren't too dark, and whether it could be cheaper.
 4. **Anti-aliasing and resolution.** The captures were 1280×1360, the user's window size. That limits edge quality more than anything else, so ask before calling it a bug.

@@ -1,4 +1,4 @@
-"""Contact-hardening filter for the scenery shadows ("ASM") of the verified EU shaders.
+"""Compiled pixel shaders for scenery shadows, ambient occlusion and reflections.
 
 Stages 13-18 of ``shadow/asm.{10,11}.dx11.fxo`` resolve the scenery shadow atlas at the highest
 shadow quality, with zero to two cloud layers. The stock filter reaches about one texel however
@@ -6,8 +6,8 @@ high the caster is, and texels are 1 cm wide near the camera, so the top of a to
 an edge as its feet. ``asm_soft.hlsl`` replaces that filter; see the notes there.
 
 The HLSL is compiled with the Direct3D compiler that ships with Windows. Only the program and its
-statistics change: the stock reflection data and signatures stay, and the registers and constant
-offsets come from that reflection data, so the engine binds everything as before.
+statistics change. ASM derives its bindings from stock reflection. The AO and SSR programs
+use the fixed slots of the verified EU effects. All three keep the original signatures.
 """
 
 import ctypes
@@ -17,6 +17,7 @@ from struct import unpack_from
 
 from shadow_kernel import _read_chunks, _write_chunks
 
+SSR_SOURCE = Path(__file__).with_name("ssr.hlsl")
 ASM_SOURCE = Path(__file__).with_name("asm_soft.hlsl")
 # stage: (cloud layers, fades to the distant tiles)
 ASM_STAGES = {13: (0, 1), 14: (0, 0), 15: (1, 1), 16: (1, 0), 17: (2, 1), 18: (2, 0)}
@@ -89,15 +90,15 @@ def _blob_bytes(blob: ctypes.c_void_p) -> bytes:
 
 
 @lru_cache(maxsize=32)
-def _compile(source: bytes) -> bytes:
+def _compile(source: bytes, profile: bytes) -> bytes:
     code, errors = ctypes.c_void_p(), ctypes.c_void_p()
     result = ctypes.WinDLL("d3dcompiler_47.dll").D3DCompile(
-        source, ctypes.c_size_t(len(source)), b"asm_soft.hlsl", None, None, b"main", b"ps_5_0",
+        source, ctypes.c_size_t(len(source)), None, None, None, b"main", profile,
         D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, ctypes.byref(code), ctypes.byref(errors),
     )
     messages = _blob_bytes(errors).decode("utf-8", "replace").strip("\0\n ")
     if result < 0:
-        raise ValueError(f"Could not compile asm_soft.hlsl: {messages}")
+        raise ValueError(f"Could not compile pixel shader: {messages}")
     return _blob_bytes(code)
 
 
@@ -117,13 +118,26 @@ def patch_asm_dxbc(stock: bytes, stage_index: int, overrides: dict[str, str] | N
     chunks = _read_chunks(stock)
     defines = _defines(chunks[b"RDEF"], stage_index) | (overrides or {})
     header = "".join(f"#define {name} {value}\n" for name, value in defines.items())
-    built = _chunks(_compile(header.encode("ascii") + ASM_SOURCE.read_bytes()))
+    return replace_program(chunks, header.encode("ascii") + ASM_SOURCE.read_bytes(), b"ps_5_0")
+
+
+def patch_ssr_dxbc(stock: bytes, stage_index: int) -> bytes:
+    """EU ssr.10 stage 8 has fixed offsets and slots, guarded by the effect digest."""
+    if stage_index != 8:
+        raise ValueError(f"SSR stage {stage_index} has no raymarch patch")
+    return replace_program(_read_chunks(stock), SSR_SOURCE.read_bytes(), b"ps_4_0")
+
+
+def replace_program(chunks, source: bytes, profile: bytes) -> bytes:
+    """Compile the HLSL and keep the original reflection and stage interface."""
+    built = _chunks(_compile(source, profile))
+    program = b"SHDR" if profile == b"ps_4_0" else b"SHEX"
     for name in (b"ISGN", b"OSGN"):
         if _registers(built[name]) != _registers(chunks[name]):
-            raise ValueError(f"The scenery shadow stage {stage_index} signature does not match the game's")
+            raise ValueError(f"The {profile.decode()} signature does not match the game's")
     return _write_chunks({
         b"RDEF": chunks[b"RDEF"], b"ISGN": chunks[b"ISGN"], b"OSGN": chunks[b"OSGN"],
-        b"SHEX": built[b"SHEX"], b"STAT": built[b"STAT"],
+        program: built[program], b"STAT": built[b"STAT"],
     })
 
 

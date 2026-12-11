@@ -1,6 +1,6 @@
 """Full-precision depth for the screen-space ambient occlusion of the verified EU shaders.
 
-Stages 1-4 of ``ssao/ao.{10,11}.dx11.fxo`` take their occlusion taps from
+Stages 1, 2 and 4 of ``ssao/ao.{10,11}.dx11.fxo`` take their occlusion taps from
 ``g_LowPrecisionDepthTexturePOINTSampler`` (t0): a half-resolution R16_FLOAT copy of the
 hierarchical-Z map. Sixteen-bit floats keep about 11 bits of the depth value, so a distant
 surface collapses into a few depth terraces. SSAO reads every terrace step as an occluder:
@@ -12,14 +12,22 @@ Each tap reads it instead, with the same sampler, coordinates and level 0, when 
 zoomed in. The map is eight times larger in memory, which triples the cost of the pass, and
 without zoom the steps are too small to matter: over the saved frames the result then differs by
 1 of 255 steps on average. So wider views keep the stock copy. Every pixel of a frame takes the
-same side of that branch. Reflection, signatures and bindings are unchanged.
+same side of that branch.
+
+Stage 3 uses ao_horizon.hlsl to compute elevation from squared distance. In zoom it reads
+precise depth for the two inner taps in each direction and the copy for the two outer ones.
+Reflection, signatures and bindings are unchanged.
 """
 
+from pathlib import Path
+
+from asm_kernel import replace_program
 from shadow_kernel import (
     DCL_TEMPS, ELSE, ENDIF, IF, LT, MUL, SAMPLE_L, _abs, _constant, _dest, _float_literal, _instruction, _opcode,
     _parse_program, _read_chunks, _temp, _update_stats, _write_chunks, _write_program,
 )
 
+AO_SOURCE = Path(__file__).with_name("ao_horizon.hlsl")
 AO_PATCHED_STAGE_INDICES = frozenset((1, 2, 3, 4))
 LOW_PRECISION_DEPTH_SLOT = 0
 HIERARCHICAL_Z_SLOT = 2
@@ -69,6 +77,8 @@ def patch_ao_dxbc(stock: bytes, stage_index: int) -> bytes:
     if stage_index not in AO_PATCHED_STAGE_INDICES:
         raise ValueError(f"SSAO stage {stage_index} has no full-precision depth patch")
     chunks = _read_chunks(stock)
+    if stage_index == 3:
+        return replace_program(chunks, AO_SOURCE.read_bytes(), b"ps_4_0")
     version, parsed = _parse_program(chunks[b"SHDR"])
     body = next(i for i, instruction in enumerate(parsed) if _opcode(instruction) not in DECLARATIONS)
     temps, = (i for i, instruction in enumerate(parsed[:body]) if _opcode(instruction) == DCL_TEMPS)

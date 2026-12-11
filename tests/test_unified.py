@@ -74,6 +74,7 @@ class TestUnifiedCore(unittest.TestCase):
                 self.assertIn("res/scripts/item_defs/vehicles/common/trackSlip_effects.xml", names)
                 self.assertTrue(any(n.startswith("res/shaders/") for n in names))
                 self.assertIn("res/shaders/shadow/dynamic_shadows.11.dx11.fxo", names)
+                self.assertIn("res/shaders/std_effects/ssr.10.dx11.fxo", names)
                 self.assertFalse(any("ss_shadows" in n for n in names))
 
                 # Verify unified texture_detail_levels.xml has map lodMode=0
