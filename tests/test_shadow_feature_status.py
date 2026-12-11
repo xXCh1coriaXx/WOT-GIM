@@ -91,7 +91,7 @@ class VfsFeatureTests(NativeFixture):
 
 class NativeFeatureTests(NativeFixture):
     def test_applied_pending_removal_off(self):
-        patched = exe(state="SHADOWS_ONLY", dynamic_dist=300.0, tree_dist=50.0)
+        patched = exe(state="SHADOWS_ONLY", dynamic_dist=600.0, tree_dist=12.0)
         applied, _ = self.features(cfg(exe_shadow_patch=True), exe_info=patched)
         self.assertEqual(applied["exe_shadow_patch"]["state"], "applied")
         pending, _ = self.features(cfg(exe_shadow_patch=True))
@@ -115,7 +115,7 @@ class NativeFeatureTests(NativeFixture):
                 only, _ = self.inspect(cfg(), exe_info=exe(state="VISUALS_ONLY", **leftover))
                 self.assertTrue(only["needs_apply"])
                 mixed, _ = self.inspect(cfg(exe_shadow_patch=True), exe_info=exe(
-                    state="PATCHED", dynamic_dist=300.0, tree_dist=50.0, **leftover))
+                    state="PATCHED", dynamic_dist=600.0, tree_dist=12.0, **leftover))
                 self.assertTrue(mixed["needs_apply"])
 
     def test_universal_atlas_requires_proxy_ini_scale_and_caster(self):

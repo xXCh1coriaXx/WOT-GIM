@@ -333,7 +333,7 @@ static void ApplyWotBinaryPatches() {
             const float v = fabsf(denom) > 1e-6f ? (target - linS(farDist)) / denom : lam;
             return v < 0.0f ? 0.0f : (v > 0.99f ? 0.99f : v);
         };
-        const float lambda0 = solveLambda(0.82f, cfg.dynamicShadowDistance);
+        const float lambda0 = solveLambda(0.782f, cfg.dynamicShadowDistance);
         const float lambda1 = solveLambda(0.68f, cfg.dynamicShadowDistance);
         for (uint32_t p = 0; p < 3; ++p) {
             uint8_t* entry = base + 0x3b9a910u + (p * 0x38u);

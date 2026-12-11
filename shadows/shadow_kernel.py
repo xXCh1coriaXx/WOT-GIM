@@ -173,8 +173,8 @@ STOCK_LAYOUTS = {
                     clamp_unit_uv=True,
                     receiver_bias=False),
 }
-PATCHED_STAGE_INDICES = frozenset(STOCK_LAYOUTS)
 TREE_STAGE_INDICES = frozenset((17, 18))
+PATCHED_STAGE_INDICES = frozenset(idx for idx in STOCK_LAYOUTS if idx not in TREE_STAGE_INDICES)
 COVERAGE_STAGE_INDICES = PATCHED_STAGE_INDICES
 
 

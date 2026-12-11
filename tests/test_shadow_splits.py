@@ -31,8 +31,8 @@ class SplitLambdaTests(unittest.TestCase):
         settings = spg.ProxySettings()
         regions = spg._exe_patch_regions(settings, keep_stock_caster=False, keep_stock_distances=False)
         values = spg.struct.unpack("<4f", regions[spg.OFF_PATCH_C[0] + 0x0C])
-        self.assertEqual(values[:2], (300.0, 50.0))
-        expected = spg.split_lambdas(300.0, settings.extend_shadow_detail)
+        self.assertEqual(values[:2], (600.0, 12.0))
+        expected = spg.split_lambdas(600.0, settings.extend_shadow_detail)
         self.assertAlmostEqual(values[2], expected[0], places=5)
         self.assertAlmostEqual(values[3], expected[1], places=5)
 

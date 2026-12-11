@@ -67,15 +67,15 @@ ProxyConfig g_config = {
     true,     // enabled
     true,     // binaryPatch
     3,        // atlasScale
-    2,        // treeAtlasScale
+    1,        // treeAtlasScale
     1,        // sceneryAtlasScale
     true,     // upgradeDepth32
     -1.0f,    // depthBiasScale
     0.20f,    // slopeBiasScale
     0.20f,    // casterBiasScale
     0.0001f,  // casterFixedBiasCancel
-    300.0f,   // dynamicShadowDistance
-    50.0f,    // treeShadowDistance
+    600.0f,   // dynamicShadowDistance
+    12.0f,    // treeShadowDistance
     false,    // wrapAllCallers
     1,        // logLevel
     0,        // frontCullVsCount
@@ -209,7 +209,7 @@ BOOL CALLBACK InitOnceCallback(PINIT_ONCE /*initOnce*/, PVOID param, PVOID* /*co
         g_config.enabled = GetPrivateProfileIntW(L"ShadowProxy", L"Enabled", 1, iniPath) != 0;
         g_config.binaryPatch = GetPrivateProfileIntW(L"ShadowProxy", L"BinaryPatch", 1, iniPath) != 0;
         g_config.atlasScale = ClampScale(GetPrivateProfileIntW(L"ShadowProxy", L"AtlasScale", 3, iniPath));
-        g_config.treeAtlasScale = ClampScale(GetPrivateProfileIntW(L"ShadowProxy", L"TreeAtlasScale", 2, iniPath));
+        g_config.treeAtlasScale = ClampScale(GetPrivateProfileIntW(L"ShadowProxy", L"TreeAtlasScale", 1, iniPath));
         g_config.sceneryAtlasScale = GetPrivateProfileIntW(L"ShadowProxy", L"SceneryAtlasScale", 1, iniPath) == 2 ? 2 : 1;
         g_config.upgradeDepth32 = GetPrivateProfileIntW(L"ShadowProxy", L"UpgradeDepth32", 1, iniPath) != 0;
         g_config.depthBiasScale = ClampFloat(
@@ -221,9 +221,9 @@ BOOL CALLBACK InitOnceCallback(PINIT_ONCE /*initOnce*/, PVOID param, PVOID* /*co
         g_config.casterFixedBiasCancel = ClampFloat(
             ReadIniFloat(iniPath, L"CasterFixedBiasCancel", 0.0001f), 0.0f, 0.01f, 0.0001f);
         g_config.dynamicShadowDistance = ClampFloat(
-            ReadIniFloat(iniPath, L"DynamicShadowDistance", 300.0f), 70.0f, 600.0f, 300.0f);
+            ReadIniFloat(iniPath, L"DynamicShadowDistance", 600.0f), 70.0f, 600.0f, 600.0f);
         g_config.treeShadowDistance = ClampFloat(
-            ReadIniFloat(iniPath, L"TreeShadowDistance", 50.0f), 12.0f, 150.0f, 50.0f);
+            ReadIniFloat(iniPath, L"TreeShadowDistance", 12.0f), 12.0f, 150.0f, 12.0f);
         g_config.wrapAllCallers = GetPrivateProfileIntW(L"ShadowProxy", L"WrapAllCallers", 0, iniPath) != 0;
         g_config.logLevel = static_cast<int>(GetPrivateProfileIntW(L"ShadowProxy", L"LogLevel", 1, iniPath));
         wchar_t list[512] = {};

@@ -18,7 +18,7 @@ Changed your mind? **Restore Previous** undoes the last change, even if it was i
 
 ### Options
 
-- **Executable shadows:** tank shadows reach 300 m and tree shadows 50 m.
+- **Executable shadows:** tank and dynamic object shadows reach 600 m (trees stay at stock 12 m).
 - **Keep detailed shadows farther out:** sharper shadows at a distance.
 - **D32 shadow atlas (2×, 3× or 4×):** higher-resolution shadows. Each step needs more video memory: 96, 216 or 384 MiB per shadow map. If your card can't do it, a smaller size is used.
 - **4K texture streaming:** gives big textures more memory. **Midrange** for 8 GB cards, **Enthusiast** for 16 GB.
@@ -72,11 +72,11 @@ The file is `<game>\win64\eu_shadow_proxy.ini`. The app writes it for you, so yo
 | `Profile` | `Replay` | Which TankPort profile wrote the file |
 | `Enabled` | `1` | `0` turns the proxy off |
 | `BinaryPatch` | `1` | Patch the game in memory at startup. The app patches the EXE file instead and sets this to `0`. |
-| `AtlasScale`, `TreeAtlasScale` | `3`, `2` | Shadow resolution, 1–4 |
+| `AtlasScale`, `TreeAtlasScale` | `3`, `1` | Shadow resolution, 1–4 |
 | `SceneryAtlasScale` | `1` | `2` doubles the resolution of scenery shadows, for about 150 MB more video memory |
 | `UpgradeDepth32` | `1` | Use 32-bit shadow depth instead of 16-bit |
-| `DynamicShadowDistance` | `300.0` | Tank shadow distance, 70–600 m |
-| `TreeShadowDistance` | `50.0` | Tree shadow distance, 12–150 m |
+| `DynamicShadowDistance` | `600.0` | Tank shadow distance, 70–600 m |
+| `TreeShadowDistance` | `12.0` | Tree shadow distance, 12–150 m |
 | `DepthBiasScale` | `-1.0` | Shadow depth bias. Below `0` is automatic, `1.0` is stock. |
 | `SlopeBiasScale` | `0.20` | Shadow slope bias. Below `0` is automatic, `1.0` is stock. |
 | `CasterBiasScale` | `0.20` | Scales the bias the game adds to shadow casters |
