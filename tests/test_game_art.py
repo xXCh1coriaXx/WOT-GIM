@@ -71,7 +71,8 @@ def fake_game(root: Path) -> None:
     (text / "germany_vehicles.mo").write_bytes(make_mo({
         "G73_E50_Ausf_M": "E 50 Ausf. M", "G73_E50_Ausf_M_short": "E 50 M"}))
     with zipfile.ZipFile(packages / "gui-part1.pkg", "w") as zf:
-        zf.writestr("gui/maps/icons/flags/160x100/germany.png", png((1, 2, 3, 255)))
+        zf.writestr("gui/maps/icons/hangar/carousel/cards/flags/x400x300/germany.png", png((1, 2, 3, 255)))
+        zf.writestr("gui/maps/icons/filters/nations/germany.png", png((4, 5, 6, 255)))
     with zipfile.ZipFile(packages / "gui-part2.pkg", "w") as zf:
         zf.writestr("gui/maps/icons/vehicleTypes/white/36x36/heavyTank.png", png((9, 9, 9, 255)))
         zf.writestr("gui/maps/icons/secret.png", png((0, 0, 0, 255)))
@@ -127,6 +128,7 @@ class GameArtRouteTests(unittest.TestCase):
                 self.assertEqual(json.loads(body)["g73_e50_ausf_m"]["tier"], 10)
                 self.assertEqual(self.get(base, "/api/game-art?kind=flag&name=german"), (200, png((1, 2, 3, 255))))
                 self.assertEqual(self.get(base, "/api/game-art?kind=flag&name=germany")[0], 200)
+                self.assertEqual(self.get(base, "/api/game-art?kind=nation&name=german"), (200, png((4, 5, 6, 255))))
                 self.assertEqual(self.get(base, "/api/game-art?kind=class&name=heavyTank"), (200, png((9, 9, 9, 255))))
                 for query in ("kind=flag&name=usa",  # allowed name, not in the packages
                               "kind=class&name=../../secret",

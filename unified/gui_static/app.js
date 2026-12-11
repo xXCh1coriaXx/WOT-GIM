@@ -18,8 +18,8 @@ import { openTextureComparison, bindComparisonDialog } from "/static/comparison.
     try {
       const { tab } = await apiFetch("/api/ui-state");
       if (state.userSwitchedTab) return;
-      // Older versions saved "catalog" and "camos" for what is now a Garage sub-page.
-      const page = tab === "catalog" || tab === "camos" ? "vehicles" : tab;
+      // Older versions saved "catalog" for what is now a Garage sub-page.
+      const page = tab === "catalog" ? "vehicles" : tab;
       if (page && Object.hasOwn(PAGE_TAB, page) && page !== state.page) showPage(page, { restoring: true });
     } catch {
       // Not critical
@@ -57,6 +57,7 @@ import { openTextureComparison, bindComparisonDialog } from "/static/comparison.
     }
 
     loadGarageSnapshot();
+    loadVehicleFacts();
     await statusReady;
     connectSSE();
     const defer = window.requestIdleCallback || ((fn) => setTimeout(fn, 0));

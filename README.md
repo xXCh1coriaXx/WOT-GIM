@@ -32,7 +32,7 @@ It uses AI to add detail to tank and camouflage textures, and gives you extra gr
 ## Improve your first tank
 
 1. **Close World of Tanks.**
-2. In the **Garage**, click **Add tank**, find your tank and click **+ Add to 4K**. Use the **‹ Garage** button to go back.
+2. In the **Garage**, click **Add tank**, search for your tank (the real name works, accents don't matter) or use the flag, tier and class buttons, and click **Add**. With garage data, only your garage tanks show until you search. Use the **‹ Garage** button to go back.
 3. Click **Apply to game** at the top of the Garage (it also shows at the bottom of every other page when there is something to apply). The first build of a tank takes a while. Later builds are much quicker.
 4. Start the game and set **Texture Quality** to **Maximum**.
 

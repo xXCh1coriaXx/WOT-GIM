@@ -8,6 +8,11 @@
         event.target.hidden = true;
         return;
       }
+      // A missing flag, class or tank picture just leaves that spot empty.
+      if (event.target.matches?.(".tank-art, .tank-class-icon, .filter-art")) {
+        event.target.hidden = true;
+        return;
+      }
       if (!event.target.matches?.(".vehicle-preview-image, .catalog-preview-image")) return;
       const fallback = document.createElement("span");
       fallback.className = "muted";
@@ -51,7 +56,6 @@
     }
 
     $("btnSetupRecheck").addEventListener("click", loadSetup);
-    $("btnOpenSetup").addEventListener("click", openSetupAssistant);
     $("setupItems").addEventListener("click", (e) => {
       const btn = e.target.closest("[data-setup-action]");
       if (!btn) return;
@@ -170,35 +174,18 @@
 
     $("btnGoAddVehicle").addEventListener("click", () => {
       state.vehicleView = "catalog";
-      showPage("vehicles", { focusBack: true });
+      showPage("vehicles");
     });
     $("btnOpenAddVehicles").addEventListener("click", () => switchVehicleView("catalog"));
     $("btnEmptyAddVehicle").addEventListener("click", () => switchVehicleView("catalog"));
 
-    // My Tanks Grid Delegation (Dashboard)
-    $("myTanksGrid").addEventListener("click", async (e) => {
+    // Garage: a tank card is one button that opens the tank page.
+    $("myTanksGrid").addEventListener("click", (e) => {
       const card = e.target.closest("[data-tank-key]");
       if (!card || !state.draft) return;
-      const key = card.dataset.tankKey;
-      const tank = (state.draft.tanks || []).find((t) => t.key === key);
-      if (!tank) return;
-
-      if (e.target.closest("[data-manage-tank]")) {
-        state.activeVehicle = key;
-        state.vehicleView = "mine";
-        showPage("vehicles", { focusBack: true });
-      } else if (e.target.closest(".btn-build-single")) {
-        await buildVehicle(key);
-      }
-    });
-
-    $("myTanksGrid").addEventListener("change", (e) => {
-      const card = e.target.closest("[data-tank-key]");
-      if (!card || !state.draft) return;
-      const key = card.dataset.tankKey;
-      if (e.target.classList.contains("chk-tank-enabled")) {
-        mutateDraftTank(key, (t) => { t.enabled = e.target.checked; });
-      }
+      state.activeVehicle = card.dataset.tankKey;
+      state.vehicleView = "mine";
+      showPage("vehicles", { focusBack: true });
     });
 
     // Vehicles Workspace Delegation
@@ -280,35 +267,6 @@
       $(id).addEventListener(id === "vehTexSearch" ? "input" : "change", fn);
     });
 
-    // Camos Card Delegation (Dashboard)
-    $("camosCardContainer").addEventListener("click", async (e) => {
-      if (e.target.closest("#btnInspectCamos")) {
-        $("camoManager").hidden = !$("camoManager").hidden;
-        if (!$("camoManager").hidden) { loadCamoCatalog(); $("camoManager").scrollIntoView({ block: "start" }); }
-      } else if (e.target.closest("#btnBuildCamos")) {
-        try {
-          if (await flushUnsavedEdits()) {
-            if (state.jobRunning) {
-              toast("Storage migration is in progress; wait for it to finish.", "warn");
-              return;
-            }
-            triggerAction("/api/actions/build", { target: "camos", mark: Boolean(state.draft?.camo_mark_badges) }, "Building Selected Camouflages");
-          }
-        } catch (err) {
-          toast(`Build failed: ${err.message}`, "err");
-        }
-      }
-    });
-
-    $("camosCardContainer").addEventListener("change", (e) => {
-      if (e.target.id === "chkCamosEnabled" && state.draft) {
-        state.draft.include_camos = e.target.checked;
-        renderMyTanks();
-        renderSettingsAndGit();
-        updateCamoControls();
-      }
-    });
-
     $("camoOptEnabled").addEventListener("change", (e) => {
       if (!state.draft) return;
       state.draft.include_camos = e.target.checked;
@@ -344,17 +302,31 @@
       if (ok) triggerAction("/api/actions/stock", {}, "Removing everything");
     });
 
-    // Catalog Filters & Actions
-    let searchTimer = null;
-    $("catalogSearch").addEventListener("input", () => {
-      clearTimeout(searchTimer);
-      searchTimer = setTimeout(() => loadCatalog(false), 200);
+    // Add tank: the whole list is loaded once; every filter only re-renders it.
+    const showFirstResults = () => {
+      state.catalogShown = PAGE_SIZE;
+      renderCatalogPage();
+    };
+    $("catalogSearch").addEventListener("input", W.debounce(showFirstResults, 120));
+    $("catalogGarageOnly").addEventListener("change", (e) => {
+      state.catalogGarageOnly = e.target.checked;
+      showFirstResults();
     });
-    $("catalogNation").addEventListener("change", () => loadCatalog(false));
-    $("catalogTier").addEventListener("change", () => loadCatalog(false));
+    $("addTankFilters").addEventListener("click", (e) => {
+      const button = e.target.closest("[data-filter]");
+      if (!button) return;
+      const set = state.catalogFilters[button.dataset.filter];
+      const value = button.dataset.filter === "tiers" ? Number(button.dataset.value) : button.dataset.value;
+      if (set.has(value)) set.delete(value); else set.add(value);
+      showFirstResults();
+    });
+    $("btnCatalogClear").addEventListener("click", () => {
+      Object.values(state.catalogFilters).forEach((set) => set.clear());
+      showFirstResults();
+    });
     $("btnCatalogRescan").addEventListener("click", () => loadCatalog(true));
-    $("catalogGarageOnly")?.addEventListener("change", () => {
-      state.catalogPage = 1;
+    $("btnCatalogMore").addEventListener("click", () => {
+      state.catalogShown += PAGE_SIZE;
       renderCatalogPage();
     });
     const updateAttachmentSelection = (event) => {
@@ -416,25 +388,16 @@
       }
     });
     $("catalogGrid").addEventListener("click", (e) => {
-      const manageBtn = e.target.closest("[data-manage-added-tank]");
-      if (manageBtn) {
-        state.activeVehicle = manageBtn.dataset.manageAddedTank;
+      const openBtn = e.target.closest("[data-open-added-tank]");
+      if (openBtn) {
+        state.activeVehicle = openBtn.dataset.openAddedTank;
         switchVehicleView("mine");
         return;
       }
       const btn = e.target.closest(".btn-add-catalog");
       if (!btn) return;
       addVehicleToConfig(btn.dataset.nation, btn.dataset.dir, btn.dataset.name, btn.dataset.tier);
-    });
-
-    $("catalogPagination").addEventListener("click", (e) => {
-      if (e.target.id === "btnPrevPage" && state.catalogPage > 1) {
-        state.catalogPage -= 1;
-        renderCatalogPage();
-      } else if (e.target.id === "btnNextPage") {
-        state.catalogPage += 1;
-        renderCatalogPage();
-      }
+      $("catalogGrid").querySelector(`[data-open-added-tank="${state.activeVehicle}"]`)?.focus();
     });
 
     // Settings Form

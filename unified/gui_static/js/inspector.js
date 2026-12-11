@@ -108,7 +108,10 @@
     $("btnOpenInspReplay").addEventListener("click", () => runInspectorTool("launch", { replay: inspector.replay }));
     $("btnOpenInspCapture").addEventListener("click", () =>
       runInspectorTool("launch_capture", { replay: inspector.replay, mods: !$("inspWithoutMods").checked }));
-    $("btnInspSetup").addEventListener("click", openSetupAssistant);
+    $("btnInspSetup").addEventListener("click", () => {
+      showPage("settings");
+      $("setupAssistant")?.scrollIntoView({ block: "start" });
+    });
     $("inspReplay").addEventListener("change", (ev) => {
       inspector.replay = ev.target.value;
       renderInspector();

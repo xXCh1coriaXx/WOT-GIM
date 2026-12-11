@@ -1,4 +1,3 @@
-  const ROMAN_TIERS = ["", "I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X", "XI"];
   const SHORT_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
   function formatReplayVehicle(r) {
@@ -15,7 +14,7 @@
   function formatRomanTier(tier) {
     const n = Number(tier);
     if (!Number.isInteger(n) || n < 1) return "";
-    return ROMAN_TIERS[n] || String(n);
+    return romanTier(n) || String(n);
   }
 
   function formatFriendlyDate(r) {
@@ -162,7 +161,7 @@
           </div>
           <div class="replay-item-meta">${escapeHtml(meta || r.filename)}</div>
         </div>
-        <button type="button" class="btn btn-primary btn-sm" data-open-replay="${escapeHtml(r.path)}">Open</button>
+        <button type="button" class="btn btn-secondary btn-sm" data-open-replay="${escapeHtml(r.path)}">Open</button>
       </div>`;
     }).join("");
   }

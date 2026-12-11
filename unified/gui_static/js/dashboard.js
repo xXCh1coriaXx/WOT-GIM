@@ -1,54 +1,20 @@
+  // The graphics pack row inside "Package files".
   function renderCoreSummary() {
-    const cfg = state.config || {};
-    const sh = cfg.shadows || {};
     const core = state.status?.core_wotmod || state.status?.core || {};
     const exists = core.built ?? core.exists ?? core.installed ?? false;
     const synced = core.synced ?? exists;
-
-    $("coreSizePill").textContent = !state.status ? "Checking…" : exists ? formatBytes(core.size) : "Not built";
-    const syncPill = $("coreSyncPill");
-    const activeCore = targetBadgeState("core");
-    if (!state.status) {
-      syncPill.textContent = "Checking…";
-      syncPill.className = "pill-badge pill-neutral";
-    } else if (activeCore) {
-      syncPill.textContent = activeCore.text;
-      syncPill.className = `pill-badge ${activeCore.cls}`;
-    } else if (exists && core.rebuild) {
-      syncPill.textContent = "Rebuild needed";
-      syncPill.className = "pill-badge pill-amber";
-    } else if (exists && synced) {
-      syncPill.textContent = "Synced";
-      syncPill.className = "pill-badge pill-green";
-    } else if (exists) {
-      syncPill.textContent = "Outdated";
-      syncPill.className = "pill-badge pill-amber";
-    } else {
-      syncPill.textContent = "Missing";
-      syncPill.className = "pill-badge pill-red";
-    }
+    const el = $("coreStatus");
+    const active = targetBadgeState("core");
+    let text = "In game";
+    let cls = "pill-green";
+    if (!state.status) [text, cls] = ["Checking…", "pill-neutral"];
+    else if (active) [text, cls] = [active.text, active.cls];
+    else if (!exists) [text, cls] = ["Not built yet", "pill-amber"];
+    else if (core.rebuild || !synced) [text, cls] = ["Ready to apply", "pill-amber"];
+    else if (core.size != null) text = `In game · ${formatBytes(core.size)}`;
+    el.textContent = text;
+    el.className = `pill-badge ${cls}`;
     if ($("btnRebuildCore")) $("btnRebuildCore").disabled = !canQueueTarget("core");
-
-    const features = [
-      { label: `VRAM: ${cfg.profile || "enthusiast"}`, on: (cfg.profile || "enthusiast") !== "stock" },
-      { label: "Dynamic & Tree Shadows", on: Boolean(sh.dynamic_shadows) },
-      { label: "Soft Scenery Shadows", on: Boolean(sh.soft_scenery_shadows) },
-      { label: "Shallow Water Effects", on: Boolean(sh.water_effects) },
-      { label: "Terrain Blending", on: Boolean(sh.terrain_visuals) },
-      { label: "Detailed Ground Relief", on: Boolean(sh.ground_relief) },
-    ];
-    const precache = state.status?.game_log_precache;
-    if (precache?.checked && precache.enabled_zero === false) {
-      features.push({
-        label: "Precache: active (check game.log)",
-        on: false,
-        title: precache.line || "Texture precaching is active in game.log",
-      });
-    }
-
-    $("coreFeaturesList").innerHTML = features
-      .map((f) => `<span class="feature-chip ${f.on ? "on" : ""}"${f.title ? ` title="${escapeHtml(f.title)}"` : ""}>${f.on ? "✓ " : ""}${escapeHtml(f.label)}</span>`)
-      .join("");
   }
 
   function renderWotmodInventory() {
@@ -126,8 +92,8 @@
     const synced = st.synced ?? exists;
     const needsRebuild = Boolean(exists && (st.rebuild || (st.marked != null && Boolean(st.marked) !== Boolean(t.mark_badges))));
     const checking = !state.status;
-    let pillClass = "pill-red";
-    let pillText = "Missing";
+    let pillClass = "pill-amber";
+    let pillText = "Not built yet";
     const activeTank = targetBadgeState(t.key);
     if (checking) {
       pillClass = "pill-neutral";
@@ -135,17 +101,64 @@
     } else if (activeTank) {
       pillClass = activeTank.cls;
       pillText = activeTank.text;
-    } else if (needsRebuild) {
-      pillClass = "pill-amber";
-      pillText = "Rebuild needed";
-    } else if (exists && synced) {
-      pillClass = "pill-green";
-      pillText = "Synced";
+    } else if (t.enabled === false) {
+      pillClass = "pill-neutral";
+      pillText = "Turned off";
+    } else if (needsRebuild || (exists && !synced)) {
+      pillText = "Ready to apply";
     } else if (exists) {
-      pillClass = "pill-amber";
-      pillText = "Outdated";
+      pillClass = "pill-green";
+      pillText = "In game";
     }
     return { st, exists, synced, needsRebuild, checking, pillClass, pillText };
+  }
+
+  // A tank's flag and class picture come from the player's own game. If one is missing the card just has no picture.
+  function gameArtUrl(kind, name) {
+    return `/api/game-art?kind=${kind}&name=${encodeURIComponent(name)}`;
+  }
+
+  function tankCardHtml(t, info) {
+    const { st, exists, pillClass, pillText } = tankStatusInfo(t);
+    const size = exists ? formatBytes(st.size) : "";
+    const label = [info.name, info.roman ? `tier ${info.roman}` : "", info.classLabel.toLowerCase(), pillText, size].filter(Boolean).join(", ");
+    return `
+      <button type="button" class="tank-card ${t.enabled === false ? "is-off" : ""}" data-tank-key="${escapeHtml(t.key)}"
+        style="--flag: url('${escapeHtml(gameArtUrl("flag", t.nation || ""))}')" aria-label="${escapeHtml(label)}. Open tank page">
+        <span class="tank-card-top">
+          ${info.cls ? `<img class="tank-class-icon" alt="" src="${escapeHtml(gameArtUrl("class", info.cls))}">` : ""}
+          <b class="tank-tier">${escapeHtml(info.roman)}</b>
+        </span>
+        <img class="tank-art" alt="" loading="lazy" decoding="async" src="/api/vehicle-icon?vehicle=${encodeURIComponent(t.vehicle_dir)}">
+        <span class="tank-card-name">${escapeHtml(info.name)}</span>
+        <span class="tank-card-status">
+          <span class="pill-badge ${pillClass}" data-tank-badge="${escapeHtml(t.key)}">${escapeHtml(pillText)}</span>
+          <em>${escapeHtml(size)}</em>
+        </span>
+      </button>`;
+  }
+
+  function renderGarageTiles(cfg) {
+    const optionKeys = GRAPHICS_OPTION_KEYS.length;
+    $("tileGraphicsText").textContent = `${countGraphicsOptions(cfg.shadows)} of ${optionKeys} options on`;
+
+    const camosSt = state.status?.camos || {};
+    const garageEquipped = state.garage?.available ? (state.garage.equipped_camo_entries || []) : [];
+    const configuredCamos = new Set(cfg.camo_textures || []);
+    const chosen = state.savedCamoSelection ? state.camoSelection : configuredCamos;
+    const notYet = garageEquipped.filter((e) => !chosen.has(e)).length;
+    const picked = state.savedCamoSelection ? state.camoSelection.size : configuredCamos.size;
+    $("tileCamosText").textContent = cfg.include_camos === false ? "Turned off"
+      : camosSt.error ? "Needs attention"
+      : [`${picked} sharper`, notYet > 0 ? `${notYet} more in your garage` : ""].filter(Boolean).join(" · ");
+
+    const attachments = (cfg.attachment_ids || []).length;
+    $("tileAttachmentsText").textContent = state.status?.attachments?.error ? "Needs attention"
+      : attachments ? `${attachments} sharper` : "None picked yet";
+
+    const studio = state.status?.replay_studio;
+    $("tileStudioText").textContent = cfg.replay_cam_enabled === false ? "Turned off"
+      : studio?.installed ? "Installed · F4 in any replay" : state.status ? "Ready to apply" : "Checking…";
   }
 
   function renderMyTanks() {
@@ -154,105 +167,23 @@
     const cfg = state.config;
     const grid = $("myTanksGrid");
     if (!cfg) {
-      grid.innerHTML = `<p class="muted">Loading configuration...</p>`;
+      grid.innerHTML = `<p class="muted">Loading your tanks…</p>`;
       return;
     }
+    renderGarageTiles(cfg);
 
-    const tanks = cfg.tanks || [];
+    const rows = (cfg.tanks || []).map((t) => ({ t, info: tankInfo(t, state.vehicleFacts) })).sort((a, b) => compareTanks(a.info, b.info));
+    const sizes = new Map((Array.isArray(state.status?.tanks) ? state.status.tanks : []).map((item) => [item.key, item]));
+    const totalBytes = rows.reduce((sum, { t }) => sum + (Number(sizes.get(t.key)?.size) || 0), 0);
+    $("garageSummary").textContent = rows.length
+      ? `${rows.length} ${rows.length === 1 ? "tank" : "tanks"}${totalBytes ? ` · ${formatBytes(totalBytes)}` : ""}` : "";
+    grid.innerHTML = rows.length
+      ? rows.map(({ t, info }) => tankCardHtml(t, info)).join("")
+      : `<p class="muted">No tanks yet. Add one to get sharper textures in the game.</p>`;
 
-    if (tanks.length === 0) {
-      grid.innerHTML = `<div class="card"><p class="muted">No 4K tanks configured yet. Click "+ Add Vehicle" to browse the client catalog.</p></div>`;
-    } else {
-      grid.innerHTML = tanks
-        .map((t) => {
-          const { st, exists, needsRebuild, checking, pillClass, pillText } = tankStatusInfo(t);
-          const { amScale, anmScale } = tankEffectiveScales(t);
-          const scaleLabel = `AM ${amScale}× · ANM ${anmScale === 1 ? "Stock" : `${anmScale}×`}`;
-          const tierLabel = t.tier ? `Tier ${t.tier}` : "";
-          const buildDisabled = !canQueueTarget(t.key);
-          return `
-            <article class="card ${t.enabled === false ? "disabled-card" : ""}" data-tank-key="${escapeHtml(t.key)}">
-              ${vehiclePreview(t.vehicle_dir)}
-              <div class="card-top">
-                <div>
-                  <h3 class="card-title">${escapeHtml(t.display_name || t.vehicle_dir || t.key)}</h3>
-                  <div class="card-meta">
-                    <span>${escapeHtml(t.nation || "—")}</span>
-                    ${tierLabel ? `<span>• ${escapeHtml(tierLabel)}</span>` : ""}
-                    <span>• ${escapeHtml(t.vehicle_dir || "")}</span>
-                  </div>
-                </div>
-                <span class="pill-badge ${pillClass}" data-tank-badge="${escapeHtml(t.key)}">${pillText}</span>
-              </div>
-
-              <div class="card-file">
-                <span>${escapeHtml(t.wotmod || `wotgim_tank_${t.key}.wotmod`)}</span>
-                <span>${scaleLabel} · ${exists ? `${formatBytes(st.size)}${t.include_chassis ? " · Chassis" : ""}${st.marked ? " · MIP badges" : ""}` : checking ? "Checking…" : "Not built"}</span>
-              </div>
-
-              <div class="card-actions">
-                <label class="toggle-row">
-                  <input type="checkbox" class="chk-tank-enabled" ${t.enabled !== false ? "checked" : ""} />
-                  <span>Enabled</span>
-                </label>
-                <button class="btn btn-secondary btn-sm" data-manage-tank="${escapeHtml(t.key)}">Manage</button>
-                <button class="btn btn-primary btn-sm btn-build-single" ${buildDisabled ? "disabled" : ""}>${needsRebuild ? "Rebuild" : "Build &amp; Sync"}</button>
-              </div>
-            </article>
-          `;
-        })
-        .join("");
-    }
-
-    const camosSt = state.status?.camos || {};
-    const camosExists = camosSt.built;
-    const selectedCamos = camosSt.selected_count;
-    const rebuildCamos = selectedCamos > 0 && camosExists && (
-      Boolean(camosSt.rebuild) ||
-      !camosSt.selection_matches ||
-      (camosSt.marked != null && Boolean(camosSt.marked) !== Boolean(cfg.camo_mark_badges))
-    );
-    const activeCamos = targetBadgeState("camos");
-    const camosLabel = activeCamos ? activeCamos.text
-      : selectedCamos == null ? "Checking…"
-      : camosSt.error ? "Check selection"
-      : selectedCamos === 0 ? "None selected"
-      : rebuildCamos ? "Rebuild needed"
-      : camosSt.synced ? "Synced" : camosExists ? "Built" : "Not built";
-    const camosCls = activeCamos ? activeCamos.cls
-      : camosSt.error ? "pill-red" : rebuildCamos ? "pill-amber" : camosSt.synced ? "pill-green" : "pill-neutral";
-    const garageEquipped = state.garage?.available ? (state.garage.equipped_camo_entries || []) : [];
-    const configuredCamos = new Set(cfg.camo_textures || []);
-    const missingGarageCamos = state.savedCamoSelection
-      ? garageEquipped.filter((e) => !state.camoSelection.has(e)).length
-      : garageEquipped.filter((e) => !configuredCamos.has(e)).length;
-    $("camosCardContainer").innerHTML = `
-      <article class="card package-summary ${cfg.include_camos === false ? "disabled-card" : ""}" aria-labelledby="camoSummaryTitle">
-        <div>
-          <div class="core-title-row">
-            <h2 class="card-title" id="camoSummaryTitle">Camouflages &amp; Style Patterns</h2>
-            <span class="pill-badge ${camosCls}" id="camosSummaryBadge">${camosLabel}</span>
-          </div>
-          <div class="card-meta">
-            ${selectedCamos == null ? "" : `<span>${selectedCamos} selected</span>`}
-            ${camosSt.error ? `<span>${escapeHtml(camosSt.error)}</span>` : ""}
-            ${missingGarageCamos > 0 ? `<span class="pill pill-accent">${missingGarageCamos} equipped in garage not selected</span>` : ""}
-            ${camosExists ? `<code>${escapeHtml(camosSt.wotmod || "wotgim_camos.wotmod")}</code><span>${formatBytes(camosSt.size)}${camosSt.marked ? " · MIP badges" : ""}</span>` : ""}
-          </div>
-        </div>
-        <div class="card-actions">
-          <label class="toggle-row">
-            <input type="checkbox" id="chkCamosEnabled" ${cfg.include_camos !== false ? "checked" : ""} />
-            <span>Enabled</span>
-          </label>
-          <button class="btn btn-secondary btn-sm" id="btnInspectCamos">Manage</button>
-          <button class="btn btn-primary btn-sm" id="btnBuildCamos" ${selectedCamos === 0 || !canQueueTarget("camos") ? "disabled" : ""}>${rebuildCamos ? "Rebuild" : "Build &amp; Sync"}</button>
-        </div>
-      </article>
-    `;
     syncVehicleSelectors();
     if ($("panel-vehicles")?.classList.contains("active") && state.vehicleView === "mine") {
-      const activeTank = tanks.find((t) => t.key === state.activeVehicle);
+      const activeTank = (cfg.tanks || []).find((t) => t.key === state.activeVehicle);
       if (activeTank) renderVehicleHeader(activeTank);
     }
   }

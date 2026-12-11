@@ -123,19 +123,11 @@
   }
 
   function updateBuildingBadges() {
-    const corePill = $("coreSyncPill");
-    const activeCore = corePill && targetBadgeState("core");
-    if (corePill && activeCore) {
-      corePill.textContent = activeCore.text;
-      corePill.className = `pill-badge ${activeCore.cls}`;
-    }
-    const camosBadge = $("camosSummaryBadge");
-    if (camosBadge) {
-      const activeCamos = targetBadgeState("camos");
-      if (activeCamos) {
-        camosBadge.textContent = activeCamos.text;
-        camosBadge.className = `pill-badge ${activeCamos.cls}`;
-      }
+    const coreStatus = $("coreStatus");
+    const activeCore = targetBadgeState("core");
+    if (activeCore) {
+      coreStatus.textContent = activeCore.text;
+      coreStatus.className = `pill-badge ${activeCore.cls}`;
     }
     for (const t of state.config?.tanks || []) {
       const badge = document.querySelector(`[data-tank-badge="${t.key}"]`);
@@ -178,13 +170,6 @@
       const tank = (state.config?.tanks || []).find((t) => t.key === state.activeVehicle);
       if (tank) renderVehicleHeader(tank);
     }
-    if ($("btnBuildCamos")) {
-      $("btnBuildCamos").disabled = !canQueueTarget("camos") || !(state.status?.camos?.selected_count);
-    }
-    document.querySelectorAll("[data-tank-key]").forEach((card) => {
-      const btn = card.querySelector(".btn-build-single");
-      if (btn) btn.disabled = !canQueueTarget(card.dataset.tankKey);
-    });
     updateBuildingBadges();
     renderActivityQueue();
     if (running) state.lastOutcome = null;
@@ -195,10 +180,6 @@
     if (!running) {
       $("activityStatusText").textContent = "Ready";
     }
-  }
-
-  function vehiclePreview(vehicle) {
-    return `<div class="vehicle-preview"><img class="vehicle-preview-image" alt="" loading="lazy" decoding="async" src="/api/vehicle-icon?vehicle=${encodeURIComponent(vehicle)}"></div>`;
   }
 
   // =========================================================================

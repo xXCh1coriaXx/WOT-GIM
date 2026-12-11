@@ -497,7 +497,7 @@ function connectSSE() {
     if ($("panel-vehicles")?.classList.contains("active") && state.vehicleView === "mine") {
       loadActiveVehicleTextures(state.activeVehicle, { force: true });
     }
-    if ($("camoManager") && !$("camoManager").hidden && state.camoCatalogLoaded) {
+    if (state.page === "camos" && state.camoCatalogLoaded) {
       loadCamoCatalog(true);
     }
   });
@@ -518,12 +518,23 @@ async function loadGarageSnapshot() {
     if ($("panel-vehicles")?.classList.contains("active") && state.vehicleView === "catalog") {
       renderCatalogPage();
     }
-    if ($("camoManager") && !$("camoManager").hidden && state.camoCatalogLoaded) {
+    if (state.page === "camos" && state.camoCatalogLoaded) {
       renderCamoCatalog();
     }
   } catch {
     // Non-critical: GUI works identically without a garage snapshot.
   }
+}
+
+// The game's own names, tiers and classes. Until they arrive (or if they never do), tankInfo falls back to config data.
+async function loadVehicleFacts() {
+  try {
+    state.vehicleFacts = await apiFetch("/api/vehicle-facts");
+  } catch {
+    return;
+  }
+  renderMyTanks();
+  if (state.page === "vehicles" && state.vehicleView === "catalog") renderCatalogPage();
 }
 
 async function refreshConfig() {
@@ -649,7 +660,7 @@ function renderSetup() {
     if (item.action) {
       const btn = document.createElement("button");
       btn.type = "button";
-      btn.className = `btn btn-sm ${item.state === "action" ? "btn-primary" : "btn-secondary"}`;
+      btn.className = "btn btn-sm btn-secondary";
       btn.textContent = item.action_label || "Install";
       btn.dataset.setupAction = item.action;
       btn.disabled = Boolean(item.blocked) || (state.jobRunning && item.action !== "set-game-dir");
@@ -667,17 +678,5 @@ function renderSetup() {
     li.append(badge, body, actions);
     list.append(li);
   }
-  const pending = setup.items.filter((i) => i.state === "action" && !i.blocked && i.action !== "set-game-dir");
-  if ($("setupBanner")) $("setupBanner").hidden = pending.length === 0;
-  if ($("setupBannerText")) {
-    $("setupBannerText").textContent = pending.length === 1
-      ? `Setup: 1 recommended step for this PC (${pending[0].title}).`
-      : `Setup: ${pending.length} recommended steps for this PC.`;
-  }
   updateApplyArea();
-}
-
-function openSetupAssistant() {
-  showPage("settings");
-  $("setupAssistant")?.scrollIntoView({ block: "start" });
 }

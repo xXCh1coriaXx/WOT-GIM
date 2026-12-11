@@ -1,0 +1,91 @@
+const assert = require("node:assert/strict");
+const test = require("node:test");
+const fs = require("node:fs");
+const vm = require("node:vm");
+const path = require("node:path");
+
+const source = fs.readFileSync(path.join(__dirname, "..", "unified", "gui_static", "js", "tanks.js"), "utf8")
+  + "\nglobalThis.api = { romanTier, nationLabel, normalizeSearch, tankInfo, compareTanks, describeCatalogEntry, filterCatalog };";
+const context = {};
+vm.runInNewContext(source, context);
+const api = context.api;
+
+const facts = {
+  g73_e50_ausf_m: { name: "E 50 Ausf. M", short: "E 50 M", class: "mediumTank", tier: 10 },
+  f_amx29: { name: "AMX 29 Bélier", short: "Bélier", class: "heavyTank", tier: 8 },
+};
+const catalog = [
+  { nation: "german", vehicle_dir: "G73_E50_Ausf_M", display_name: "E50 Ausf M", tier: 10 },
+  { nation: "french", vehicle_dir: "F_AMX29", display_name: "AMX 29", tier: 8 },
+  { nation: "german", vehicle_dir: "G01_Pz_IV", display_name: "Pz IV", tier: 5 },
+  { nation: "german", vehicle_dir: "G00_Bomber_SH", display_name: "Bomber SH", tier: 0 },
+];
+const describe = () => catalog.map((entry) => api.describeCatalogEntry(entry, facts));
+const dirs = (list) => list.map((d) => d.entry.vehicle_dir);
+
+test("Roman tiers, and nothing for tiers that do not exist", () => {
+  assert.deepEqual([1, 4, 8, 10, 11].map(api.romanTier), ["I", "IV", "VIII", "X", "XI"]);
+  assert.deepEqual([0, 12, null, undefined, "x", 2.5].map(api.romanTier), ["", "", "", "", "", ""]);
+});
+
+test("name, tier and class come from the game's facts, else from config or the catalogue", () => {
+  const known = api.tankInfo({ vehicle_dir: "G73_E50_Ausf_M", display_name: "E50 Ausf M", tier: 9 }, facts);
+  assert.equal(known.name, "E 50 Ausf. M");
+  assert.equal(known.short, "E 50 M");
+  assert.equal(known.tier, 10);
+  assert.equal(known.roman, "X");
+  assert.equal(known.cls, "mediumTank");
+  assert.equal(known.classLabel, "Medium tank");
+  const loading = api.tankInfo({ vehicle_dir: "G73_E50_Ausf_M", display_name: "E50 Ausf M", tier: 9 }, null);
+  assert.deepEqual([loading.name, loading.roman, loading.cls], ["E50 Ausf M", "IX", ""]);
+  const missing = api.tankInfo({ vehicle_dir: "X99_Unknown", display_name: "Unknown", nation: "german" }, facts);
+  assert.deepEqual([missing.name, missing.tier, missing.roman, missing.cls, missing.nation], ["Unknown", 0, "", "", "german"]);
+  assert.equal(api.tankInfo({ key: "k" }, facts).name, "k");
+});
+
+test("search ignores accents, case, spaces and punctuation", () => {
+  assert.equal(api.normalizeSearch("AMX 29 Bélier"), "amx29belier");
+  assert.equal(api.normalizeSearch("E 50 Ausf. M"), "e50ausfm");
+  assert.equal(api.normalizeSearch(null), "");
+});
+
+test("the real name finds a tank even when display_name differs", () => {
+  const find = (query, extra = {}) => dirs(api.filterCatalog(describe(), { query, ...extra }));
+  assert.deepEqual(find("E 50 Ausf. M"), ["G73_E50_Ausf_M"]);
+  assert.deepEqual(find("AMX 29 Bélier"), ["F_AMX29"]);
+  assert.deepEqual(find("belier"), ["F_AMX29"]);
+  assert.deepEqual(find("e50"), ["G73_E50_Ausf_M"]);
+  assert.deepEqual(find("G73_E50"), ["G73_E50_Ausf_M"]);
+  assert.deepEqual(find("nothing like it"), []);
+});
+
+test("without a search: tankless entries are hidden, sorted tier high to low then name", () => {
+  const list = api.filterCatalog(describe(), { query: "" });
+  assert.deepEqual(dirs(list), ["G73_E50_Ausf_M", "F_AMX29", "G01_Pz_IV"]);
+  const same = [{ nation: "german", vehicle_dir: "B", display_name: "Bravo", tier: 8 }, { nation: "german", vehicle_dir: "A", display_name: "Alpha", tier: 8 }]
+    .map((e) => api.describeCatalogEntry(e, null));
+  assert.deepEqual(dirs(api.filterCatalog(same, { query: "" })), ["A", "B"]);
+  // A search finds a tank that has no tier.
+  assert.deepEqual(dirs(api.filterCatalog(describe(), { query: "bomber" })), ["G00_Bomber_SH"]);
+});
+
+test("nation, tier and class filters combine", () => {
+  const f = (extra) => dirs(api.filterCatalog(describe(), { query: "", ...extra }));
+  assert.deepEqual(f({ nations: new Set(["german"]) }), ["G73_E50_Ausf_M", "G01_Pz_IV"]);
+  assert.deepEqual(f({ tiers: new Set([8, 10]) }), ["G73_E50_Ausf_M", "F_AMX29"]);
+  assert.deepEqual(f({ classes: new Set(["heavyTank"]) }), ["F_AMX29"]);
+  assert.deepEqual(f({ nations: new Set(["german"]), tiers: new Set([5]) }), ["G01_Pz_IV"]);
+  assert.deepEqual(f({ nations: new Set(), tiers: new Set() }), ["G73_E50_Ausf_M", "F_AMX29", "G01_Pz_IV"]);
+});
+
+test("only my garage applies without a search, and a search looks in all tanks", () => {
+  const garageDirs = new Set(["F_AMX29"]);
+  assert.deepEqual(dirs(api.filterCatalog(describe(), { query: "", onlyGarage: true, garageDirs })), ["F_AMX29"]);
+  assert.deepEqual(dirs(api.filterCatalog(describe(), { query: "pz", onlyGarage: true, garageDirs })), ["G01_Pz_IV"]);
+  // No garage data: the rule cannot apply.
+  assert.equal(api.filterCatalog(describe(), { query: "", onlyGarage: true, garageDirs: null }).length, 3);
+});
+
+test("nation names for the buttons", () => {
+  assert.deepEqual(["american", "russian", "czech", "mars"].map(api.nationLabel), ["USA", "USSR", "Czechoslovakia", "Mars"]);
+});

@@ -193,31 +193,23 @@
   }
 
   function renderAttachmentPackage() {
-    const section = $("attachmentPackage");
     const status = state.status?.attachments;
     const selected = selectedAttachments();
-    section.hidden = !selected.size && !status?.installed && !status?.error;
-    const messages = { build: "Build pending", sync: "Install pending", remove: "Removal pending" };
-    $("attachmentPackageStatus").textContent = status?.error || messages[status?.action]
-      || (status?.installed ? "Synced" : "Apply to game to build selected attachments");
+    const texts = { build: "Not built yet", sync: "Ready to apply", remove: "Ready to apply" };
+    $("attachmentPackageStatus").textContent = status?.error
+      || (status?.action === "remove" ? "They will be removed from the game when you apply." : "")
+      || (selected.size && !status?.installed ? "Apply to game to build the ones you picked." : "");
     const badge = $("attachmentPackageBadge");
-    if (badge) {
-      badge.textContent = status?.error ? "Issue"
-        : status?.action === "build" ? "Not built"
-        : status?.action === "sync" ? "Needs sync"
-        : status?.action === "remove" ? "Removal pending"
-        : status?.installed ? `Synced · ${selected.size}` : `${selected.size} selected`;
-      badge.className = `pill-badge ${
-        status?.error ? "pill-red"
-        : status?.action ? "pill-amber"
-        : status?.installed ? "pill-green"
-        : "pill-neutral"
-      }`;
-    }
+    const [text, cls] = status?.error ? ["Needs attention", "pill-red"]
+      : texts[status?.action] ? [texts[status.action], "pill-amber"]
+      : status?.installed ? ["In game", "pill-green"]
+      : selected.size ? ["Not built yet", "pill-amber"] : ["None picked yet", "pill-neutral"];
+    badge.textContent = text;
+    badge.className = `pill-badge ${cls}`;
     const names = new Map((status?.items || []).map((item) => [item.id, item.name]));
-    $("attachmentPackageItems").innerHTML = [...selected].map((id) =>
+    $("attachmentPackageItems").innerHTML = selected.size ? [...selected].map((id) =>
       `<label class="toggle-row"><input type="checkbox" data-attachment-id="${id}" checked ${state.attachmentSaving ? "disabled" : ""}> ${escapeHtml(names.get(id) || `Attachment ${id}`)}</label>`
-    ).join("");
+    ).join("") : '<p class="muted">Nothing picked yet.</p>';
   }
 
   function renderCurrentAttachmentSelections() {
@@ -361,122 +353,119 @@
   }
 
   let catalogRequest = 0;
+  let described = { catalog: null, facts: null, list: [] };
 
   async function loadCatalog(rescan = false) {
     const request = ++catalogRequest;
-    const q = $("catalogSearch").value.trim();
-    const nation = $("catalogNation").value;
-    const tier = $("catalogTier").value;
-    const qs = new URLSearchParams();
-    if (q) qs.set("q", q);
-    if (nation) qs.set("nation", nation);
-    if (tier) qs.set("tier", tier);
-    if (rescan) qs.set("rescan", "1");
-
-    $("catalogSummary").textContent = "Loading catalog...";
+    $("catalogSummary").textContent = "Loading tanks…";
     try {
-      const data = await apiFetch(`/api/catalog?${qs.toString()}`);
+      // The catalogue is about a thousand entries: it is loaded once and filtered in the browser.
+      const data = await apiFetch(`/api/catalog${rescan ? "?rescan=1" : ""}`);
       if (request !== catalogRequest) return;
       state.catalog = data.vehicles || data.catalog || (Array.isArray(data) ? data : []);
-      state.catalogPage = 1;
-
-      if ($("catalogNation").options.length <= 1 && state.catalog.length > 0) {
-        const nations = [...new Set(state.catalog.map((v) => v.nation).filter(Boolean))].sort();
-        nations.forEach((n) => {
-          const opt = document.createElement("option");
-          opt.value = n;
-          opt.textContent = n;
-          $("catalogNation").appendChild(opt);
-        });
-      }
-      if (!q && !nation && !tier) {
-        $("tabCountCatalog").textContent = String(state.catalog.length);
-      }
+      state.catalogLoaded = true;
+      state.catalogShown = PAGE_SIZE;
       renderCatalogPage();
     } catch (err) {
-      if (request === catalogRequest) $("catalogSummary").textContent = `Catalog error: ${err.message}`;
+      if (request === catalogRequest) $("catalogSummary").textContent = `Could not load the tank list: ${err.message}`;
     }
   }
 
-  function renderCatalogPage() {
-    const garageOnly = Boolean($("catalogGarageOnly")?.checked);
-    const garageVehicles = state.garage?.available ? (state.garage.vehicles || {}) : null;
-    const garageWrap = $("catalogGarageWrap");
-    if (garageWrap) {
-      garageWrap.hidden = !garageVehicles;
-      if (garageVehicles && $("catalogGarageLabel")) {
-        const gCount = state.catalog.filter((v) => Boolean(garageVehicles[v.vehicle_dir])).length;
-        $("catalogGarageLabel").textContent = `In My Garage (${gCount})`;
-      }
+  function describedCatalog() {
+    if (described.catalog !== state.catalog || described.facts !== state.vehicleFacts) {
+      described = { catalog: state.catalog, facts: state.vehicleFacts,
+        list: state.catalog.map((entry) => describeCatalogEntry(entry, state.vehicleFacts)) };
     }
-    const hintBanner = $("garageHintBanner");
-    if (hintBanner) hintBanner.hidden = Boolean(state.garage?.available);
+    return described.list;
+  }
 
-    const items = garageOnly && garageVehicles
-      ? state.catalog.filter((v) => Boolean(garageVehicles[v.vehicle_dir]))
-      : state.catalog;
-    const totalPages = Math.max(1, Math.ceil(items.length / PAGE_SIZE));
-    state.catalogPage = Math.min(state.catalogPage, totalPages);
-    const start = (state.catalogPage - 1) * PAGE_SIZE;
-    const slice = items.slice(start, start + PAGE_SIZE);
+  // Filter buttons are built once per catalogue and then only toggled, so a focused button keeps its focus.
+  function renderFilterGroup(el, kind, options, selected) {
+    const signature = JSON.stringify(options.map((o) => o.value));
+    if (el._signature !== signature) {
+      el._signature = signature;
+      el.innerHTML = options.map((o) => `
+        <button type="button" class="filter-btn" data-filter="${kind}" data-value="${escapeHtml(o.value)}" aria-pressed="false" title="${escapeHtml(o.title)}">
+          ${o.art ? `<img class="filter-art" alt="" src="${escapeHtml(o.art)}">` : ""}<span>${escapeHtml(o.label)}</span>
+        </button>`).join("");
+    }
+    el.hidden = options.length === 0;
+    el.querySelectorAll(".filter-btn").forEach((button) => {
+      const pressed = selected.has(kind === "tiers" ? Number(button.dataset.value) : button.dataset.value);
+      button.setAttribute("aria-pressed", String(pressed));
+      button.classList.toggle("active", pressed);
+    });
+  }
 
-    $("catalogSummary").textContent = `${items.length} vehicle${items.length === 1 ? "" : "s"} • Page ${state.catalogPage} of ${totalPages}`;
+  function renderCatalogPage() {
+    const all = describedCatalog();
+    const query = $("catalogSearch").value;
+    const searching = normalizeSearch(query) !== "";
+    const garageVehicles = state.garage?.available ? (state.garage.vehicles || {}) : null;
+    const garageDirs = garageVehicles ? new Set(Object.keys(garageVehicles)) : null;
+    const filters = state.catalogFilters;
+
+    const nations = [...new Set(all.map((d) => d.entry.nation).filter(Boolean))]
+      .sort((a, b) => nationLabel(a).localeCompare(nationLabel(b)));
+    const tiers = [...new Set(all.map((d) => d.info.tier).filter((t) => t > 0))].sort((a, b) => b - a);
+    const classes = CLASS_ORDER.filter((c) => all.some((d) => d.info.cls === c));
+    renderFilterGroup($("catalogNations"), "nations", nations.map((n) => ({
+      value: n, label: nationLabel(n), title: nationLabel(n), art: gameArtUrl("nation", n) })), filters.nations);
+    renderFilterGroup($("catalogTiers"), "tiers", tiers.map((t) => ({
+      value: String(t), label: romanTier(t), title: `Tier ${romanTier(t)}` })), filters.tiers);
+    renderFilterGroup($("catalogClasses"), "classes", classes.map((c) => ({
+      value: c, label: CLASS_LABELS[c], title: CLASS_LABELS[c], art: gameArtUrl("class", c) })), filters.classes);
+
+    const garageWrap = $("catalogGarageWrap");
+    garageWrap.hidden = !garageDirs;
+    $("catalogGarageOnly").checked = state.catalogGarageOnly;
+    $("catalogGarageOnly").disabled = searching;
+    garageWrap.title = searching ? "Searching looks in all tanks" : "";
+    if (garageDirs) {
+      const inGarage = all.filter((d) => garageDirs.has(d.entry.vehicle_dir) && d.info.tier > 0).length;
+      $("catalogGarageLabel").textContent = `Only my garage (${inGarage})`;
+    }
+    $("garageHintBanner").hidden = Boolean(garageDirs);
+    const anyFilter = filters.nations.size || filters.tiers.size || filters.classes.size;
+    $("btnCatalogClear").hidden = !anyFilter;
+
+    const results = filterCatalog(all, {
+      query, nations: filters.nations, tiers: filters.tiers, classes: filters.classes,
+      garageDirs, onlyGarage: state.catalogGarageOnly,
+    });
+    const shown = results.slice(0, state.catalogShown);
+    $("catalogSummary").textContent = !state.catalogLoaded ? "Loading tanks…"
+      : `${results.length} ${results.length === 1 ? "tank" : "tanks"}${searching ? " found in all tanks" : ""}`;
 
     const configuredByDir = new Map((state.config?.tanks || []).map((t) => [`${t.nation}:${t.vehicle_dir}`, t]));
-    const grid = $("catalogGrid");
+    $("catalogGrid").innerHTML = shown.length ? shown.map(({ entry: v, info }) => {
+      const existingTank = configuredByDir.get(`${v.nation}:${v.vehicle_dir}`);
+      const gVeh = garageVehicles ? garageVehicles[v.vehicle_dir] : null;
+      const equipped3d = (gVeh?.styles || []).filter((s) => s.is_3d);
+      const label = [info.name, info.roman ? `tier ${info.roman}` : "", info.classLabel.toLowerCase()].filter(Boolean).join(", ");
+      return `
+        <article class="tank-card tank-card-add" style="--flag: url('${escapeHtml(gameArtUrl("flag", v.nation || ""))}')" aria-label="${escapeHtml(label)}">
+          <span class="tank-card-top">
+            ${info.cls ? `<img class="tank-class-icon" alt="" src="${escapeHtml(gameArtUrl("class", info.cls))}">` : ""}
+            <b class="tank-tier">${escapeHtml(info.roman)}</b>
+          </span>
+          <img class="tank-art" alt="" loading="lazy" decoding="async" src="/api/vehicle-icon?vehicle=${encodeURIComponent(v.vehicle_dir)}">
+          <span class="tank-card-name">${escapeHtml(info.name)}</span>
+          <span class="tank-card-status">
+            ${gVeh ? '<span class="pill-badge pill-green">In your garage</span>' : "<span></span>"}
+            ${equipped3d.length ? `<em title="Equipped 3D style: ${escapeHtml(equipped3d.map((s) => s.name).join(", "))}">3D style</em>` : ""}
+          </span>
+          ${existingTank
+            ? `<button type="button" class="btn btn-secondary btn-sm" data-open-added-tank="${escapeHtml(existingTank.key)}" aria-label="${escapeHtml(info.name)} is added. Open it">Added ✓ · Open</button>`
+            : `<button type="button" class="btn btn-secondary btn-sm btn-add-catalog" aria-label="Add ${escapeHtml(info.name)}"
+                data-nation="${escapeHtml(v.nation)}" data-dir="${escapeHtml(v.vehicle_dir)}" data-name="${escapeHtml(v.display_name || v.vehicle_dir)}"
+                data-tier="${info.tier || ""}">Add</button>`}
+        </article>`;
+    }).join("") : `<p class="muted">${state.catalogLoaded ? "No tanks match." : ""}</p>`;
 
-    if (slice.length === 0) {
-      grid.innerHTML = `<p class="muted">No matching vehicles found.</p>`;
-    } else {
-      grid.innerHTML = slice
-        .map((v) => {
-          const existingTank = configuredByDir.get(`${v.nation}:${v.vehicle_dir}`);
-          const styleCount = Array.isArray(v.skin_dirs) ? v.skin_dirs.length : 0;
-          const gVeh = garageVehicles ? garageVehicles[v.vehicle_dir] : null;
-          const equipped3d = (gVeh?.styles || []).filter((s) => s.is_3d);
-          const styleBadge = equipped3d.length > 0
-            ? `<span class="pill pill-accent" title="Equipped 3D style: ${escapeHtml(equipped3d.map((s) => s.name).join(", "))}">3D: ${escapeHtml(equipped3d[0].name)}</span>`
-            : "";
-          return `
-            <article class="catalog-card">
-              ${vehiclePreview(v.vehicle_dir)}
-              <div class="catalog-card-head">
-                <div>
-                  <div class="catalog-card-name">${escapeHtml(v.display_name || v.vehicle_dir)}</div>
-                  <div class="catalog-card-dir">${escapeHtml(v.vehicle_dir)}</div>
-                </div>
-                <span class="pill">T${v.tier ?? "?"}</span>
-              </div>
-              <div class="catalog-stats">
-                <span class="pill">${escapeHtml(v.nation)}</span>
-                <span class="pill">${v.hd_texture_count ?? 0} HD tex</span>
-                ${styleCount > 0 ? `<span class="pill">${styleCount} 3D style${styleCount > 1 ? "s" : ""}</span>` : ""}
-                ${gVeh ? '<span class="pill pill-green">In Garage</span>' : ""}
-                ${styleBadge}
-              </div>
-              ${existingTank
-                ? `<button class="btn btn-secondary btn-sm" data-manage-added-tank="${escapeHtml(existingTank.key)}">Manage in My Vehicles</button>`
-                : `<button
-                    class="btn btn-primary btn-sm btn-add-catalog"
-                    data-nation="${escapeHtml(v.nation)}"
-                    data-dir="${escapeHtml(v.vehicle_dir)}"
-                    data-name="${escapeHtml(v.display_name || v.vehicle_dir)}"
-                    data-tier="${v.tier ?? ""}"
-                  >+ Add to 4K</button>`}
-            </article>
-          `;
-        })
-        .join("");
-    }
-
-    $("catalogPagination").innerHTML =
-      totalPages > 1
-        ? `
-        <button class="btn btn-secondary btn-sm" id="btnPrevPage" ${state.catalogPage <= 1 ? "disabled" : ""}>Previous</button>
-        <span class="muted">Page ${state.catalogPage} / ${totalPages}</span>
-        <button class="btn btn-secondary btn-sm" id="btnNextPage" ${state.catalogPage >= totalPages ? "disabled" : ""}>Next</button>
-      `
-        : "";
+    const more = $("btnCatalogMore");
+    more.hidden = results.length <= shown.length;
+    more.textContent = `Show more (${results.length - shown.length})`;
   }
 
   function switchVehicleView(view) {
@@ -490,9 +479,12 @@
     $("vehiclesCatalog").hidden = state.vehicleView !== "catalog";
     if (state.vehicleView === "mine") {
       loadActiveVehicleTextures(state.activeVehicle);
-    } else if (state.catalog.length === 0) {
+    } else if (!state.catalogLoaded) {
       loadCatalog();
+    } else {
+      renderCatalogPage();
     }
+    if (state.vehicleView === "catalog") $("catalogSearch").focus();
   }
 
   function savedTexturePaths(data) {
@@ -574,8 +566,8 @@
     $("btnRemoveMissingCamos").disabled = state.camoSaving;
     $("btnBuildCatalogCamos").disabled = state.camoSaving || state.jobRunning || !state.camoSelection.size || Boolean(unavailable.length);
     const badge = targetBadgeState("camos");
-    $("camoHeaderBadge").textContent = badge?.text || (camoSelectionChanged() ? "Unsaved" : state.status?.camos?.synced ? "Synced" : "Not synced");
-    $("camoHeaderBadge").className = `pill-badge ${badge?.cls || (camoSelectionChanged() ? "pill-amber" : "pill-neutral")}`;
+    $("camoHeaderBadge").textContent = badge?.text || (camoSelectionChanged() ? "Unsaved" : state.status?.camos?.synced ? "In game" : "Not built yet");
+    $("camoHeaderBadge").className = `pill-badge ${badge?.cls || (camoSelectionChanged() || !state.status?.camos?.synced ? "pill-amber" : "pill-green")}`;
     updateApplyArea();
   }
 
@@ -620,6 +612,7 @@
       }
     }
     const catalogRec = state.catalog.find((v) => v.nation === nation && v.vehicle_dir === vehicleDir);
+    const shownName = tankInfo({ vehicle_dir: vehicleDir, display_name: displayName }, state.vehicleFacts).name;
     const catalogSkins = new Set(catalogRec?.skin_dirs || []);
     const garageVeh = state.garage?.available ? state.garage.vehicles?.[vehicleDir] : null;
     const equippedSkinChassis = (garageVeh?.skin_dirs || []).filter((s) => catalogSkins.has(s));
@@ -643,8 +636,8 @@
     updateApplyArea();
     toast(
       equippedSkinChassis.length > 0
-        ? `Added ${displayName} with equipped 3D style chassis . Apply to game to finish.`
-        : `Added ${displayName}. Apply to game to finish.`,
+        ? `Added ${shownName} with its equipped 3D style. Apply to game to finish.`
+        : `Added ${shownName}. Apply to game to finish.`,
       "ok",
     );
   }

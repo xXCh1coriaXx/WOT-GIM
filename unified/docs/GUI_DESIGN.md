@@ -15,14 +15,15 @@ Four tabs sit in the header: **Garage**, **Graphics**, **Replays** and **Setting
 
 | Page | Panel | Tab that stays selected | What belongs there |
 |---|---|---|---|
-| **Garage** | `panel-tanks` (`data-tab="tanks"`) | Garage | The apply area (hero), the WOTMOD inventory for the build output and active game version, and summary cards for the core mod, vehicles, camouflages and attachments. The camouflage **Manage** button opens the list of selected patterns here. |
-| Tank page and Add tank | `panel-vehicles` | Garage, with **‹ Garage** | **My Vehicles** (textures, camouflages and attachments per tank) and **+ Add from Client**. |
+| **Garage** | `panel-tanks` (`data-tab="tanks"`) | Garage | The apply hero, **Your tanks** (count and total size, **+ Add tank**, one card button per tank, sorted by tier then name), four tiles (Graphics, Camouflages, 3D attachments, Camera Studio) and a closed **Package files** `<details>` (the graphics pack row with its **Rebuild** button, and the package table). The hint "N more in your garage" lives only in the Camouflages tile. |
+| Camouflages, 3D attachments | `panel-camos`, `panel-attachments` | Garage, with **‹ Garage** | Opened from their tiles. Camouflages: detail, use in game, size labels, build, rescan, remove unavailable and the chosen patterns. Attachments: status and the chosen ones. Both pick things on a tank's page. |
+| Tank page and Add tank | `panel-vehicles` | Garage, with **‹ Garage** | The tank page (`#myVehiclesView`: textures, camouflages and attachments per tank, plus **Enabled** and **Build & Sync** that the cards no longer carry) and **Add tank** (`#vehiclesCatalog`). |
 | **Graphics** | `panel-shadows` (`data-tab="shadows"`) | Graphics | Graphics options. |
 | **Replays** | `panel-replays` (`data-tab="replays"`) | Replays | Standalone Camera Studio toggle/status (`wotgim_camera_studio.wotmod`), detected PC replays list, and controls guide. |
 | **Settings** | `panel-settings` (`data-tab="settings"`) | Settings | Setup Assistant, game folder, defaults, hardware, storage, window options and Git info. |
 | Frame Inspector | `panel-inspector` | Settings, with **‹ Settings** | Opens a replay for F10 and lists the saved frames. Opened by **Open Frame Inspector** in Settings. Its buttons act at once and change no settings. |
 
-`showPage(page)` (in `js/shell.js`) is the only way to change page. It updates the tab, panel, `aria-selected`, `hidden` and the roving `tabindex`, and remembers the page with `/api/ui-state`. Saved last-page values `vehicles` and `inspector` and the startup tab values `tanks`, `vehicles`, `shadows`, `replays` still work. The tabs answer to the arrow keys, Home and End.
+`showPage(page)` (in `js/shell.js`) is the only way to change page. It updates the tab, panel, `aria-selected`, `hidden` and the roving `tabindex`, and remembers the page with `/api/ui-state`. Saved last-page values `vehicles`, `camos`, `attachments` and `inspector` and the startup tab values `tanks`, `vehicles`, `shadows`, `replays` still work. The tabs answer to the arrow keys, Home and End.
 
 The **header** also holds the game status (`World of Tanks 2.4.2.1 · closed|running`, or a red **Game not found**; the game folder is its tooltip) and the **Tools** menu: **Check installation** (`#btnVerifyAll`), **Rebuild everything** (`#btnRebuildAll`), **Reload app** (`#btnRestartGui`) and **Quit** (`#btnShutdown`). It is a real menu: `aria-expanded`, Escape and a click outside close it, the arrow keys move. Reload and Quit are disabled under the same conditions as before. Quit asks first ("This stops the build.") when a job runs or edits are unsaved.
 
@@ -82,7 +83,15 @@ Use `apiFetch("/api/inspector", ...)`. Load its state when the page opens, and p
 
 It loads the newest 60 replays first (`/api/replay-lab?limit=60`), then all of them. The search covers every replay, but only 60 more are drawn at a time. An amber version badge means the replay was recorded in another game version.
 
-## The Vehicles layout
+## Tank names, Add tank and shared parts
+
+- `js/tanks.js` is pure. `tankInfo(entry, facts)` is the one answer for a tank's name, short name, tier, Roman tier, class and nation: the game's own `/api/vehicle-facts` (loaded once into `state.vehicleFacts`), else `display_name`/`tier` from config or the catalogue. Never read `display_name` directly for what the user sees. Pictures (flag, class icon, tank) come from the player's own game; a missing one is hidden, never a broken image.
+- **Add tank** loads `/api/catalog` once and filters in the browser (`filterCatalog`): accents, case, spaces and punctuation don't matter, and the real name matches ("E 50 Ausf. M", "belier"). Flag, tier and class buttons are toggles (`aria-pressed`) built once and only toggled afterwards, so focus stays. **Only my garage** is on by default when garage data exists; a search looks in all tanks. Tanks without a tier are hidden unless searched for. Sorted tier high to low, 60 at a time with **Show more**. **Add** becomes **Added ✓ · Open**.
+- A Garage tank card is one `<button class="tank-card">` with a spoken name ("AMX 29 Bélier, tier X, medium tank, In game, 128.0 MB. Open tank page"), so it holds no other control. What the old cards had (Enabled, Build & Sync) is on the tank page (`#vehOptEnabled`, `#btnBuildVehicle`).
+- Shared parts, to reuse on every page: `.btn` (neutral; the only orange button is `.btn-go`, Apply to game), `.pill-badge` with `.pill-green|amber|red|neutral` (status: a dot and words), `.card`, `.tile`, `.tank-card`, `.fold` (a closed `<details>`), `.filter-btn` in a `.filter-group`, `.section-row`, `.page-head`, `.control-row`/`.action-row`, `.hint`, switches (`<input type="checkbox" role="switch">`) and `.modal` dialogs. Colours and sizes come from the variables at the top of `styles.css` (`--gold`, `--space-1..6`, `--text-xs..2xl`). Orange marks only the selected tab, a switch that is on, focus and Apply to game. Breakpoints are 900px and 640px.
+- `map-*` and `maps-*` classes left on the tank page are shared styles from an old feature; rename them when that page is rebuilt.
+
+## The tank page layout (until it is rebuilt)
 
 From top to bottom:
 
@@ -94,8 +103,6 @@ From top to bottom:
 6. **Texture gallery,** then equipped camouflages and 3D attachments.
 
 Clicking a texture opens the comparison window (`comparison.js`), limited to the textures that match the current filter.
-
-`map-*` and `maps-*` in class names are left over from an old feature. They're now shared styles.
 
 ## Garage Sync
 

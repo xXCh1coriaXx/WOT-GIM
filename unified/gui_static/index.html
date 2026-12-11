@@ -61,102 +61,83 @@
 
     <!-- Main Content -->
     <main class="main-content">
-      <!-- Tab 1: My 4K Tanks -->
+      <!-- Garage -->
       <section class="tab-panel active" id="panel-tanks" role="tabpanel" aria-labelledby="tab-tanks">
         <section class="apply-area apply-hero" id="applyHero" aria-label="Apply changes" aria-live="polite"></section>
-        <div class="setup-banner" id="setupBanner" hidden>
-          <span id="setupBannerText"></span>
-          <button type="button" class="btn btn-secondary btn-sm" id="btnOpenSetup">Open Setup Assistant</button>
-        </div>
-        <!-- Unified Core Summary Card -->
-        <article class="card core-summary-card" id="coreSummaryCard">
-          <div class="card-top">
-            <div>
-              <div class="core-title-row">
-                <h2 class="card-title">Unified Core Package</h2>
-                <code class="core-filename">zzz_wotgim_core.wotmod</code>
-              </div>
-              <p class="muted">Single VFS-priority core combining 4K streaming budgets, shadows, water &amp; terrain.</p>
-            </div>
-            <div class="core-meta-right">
-              <span class="pill-badge pill-neutral" id="coreSizePill">—</span>
-              <span class="pill-badge pill-neutral" id="coreSyncPill">Checking...</span>
-              <button class="btn btn-secondary btn-sm" id="btnRebuildCore" title="Rebuild zzz_wotgim_core.wotmod">Rebuild</button>
-            </div>
-          </div>
-          <div class="core-features" id="coreFeaturesList">
-            <!-- Populated by app.js -->
-          </div>
-        </article>
 
-        <section class="card wotmod-inventory" aria-labelledby="wotmodInventoryTitle">
-          <div class="section-head">
-            <h2 class="card-title" id="wotmodInventoryTitle">WOTMOD Packages</h2>
+        <section aria-labelledby="garageTitle">
+          <div class="section-row">
+            <h2 id="garageTitle">Your tanks</h2>
+            <span class="muted" id="garageSummary"></span>
+            <button type="button" class="btn btn-secondary section-row-action" id="btnGoAddVehicle">+ Add tank</button>
           </div>
-          <p class="muted" id="wotmodInventoryState" role="status">Checking package files…</p>
-          <div class="wotmod-files" id="wotmodInventoryTable" role="region" aria-labelledby="wotmodInventoryTitle" tabindex="0" hidden>
-            <table>
-              <thead>
-                <tr>
-                  <th scope="col">Package</th>
-                  <th scope="col">Build output</th>
-                  <th scope="col" id="wotmodInstalledHeading">Installed</th>
-                </tr>
-              </thead>
-              <tbody id="wotmodInventoryRows"></tbody>
-            </table>
-          </div>
+          <div class="tank-grid" id="myTanksGrid"></div>
         </section>
 
-        <div class="section-toolbar">
-          <div>
-            <h2>Configured 4K Vehicles</h2>
-            <p class="muted">Quick status, enable toggle, and single-vehicle builds. Open Vehicles for textures and 3D styles.</p>
-          </div>
-          <button class="btn btn-secondary btn-sm" id="btnGoAddVehicle">+ Add Vehicle</button>
+        <div class="tile-grid">
+          <button type="button" class="tile" data-go="shadows"><strong>Graphics</strong><small id="tileGraphicsText"></small></button>
+          <button type="button" class="tile" data-go="camos"><strong>Camouflages</strong><small id="tileCamosText"></small></button>
+          <button type="button" class="tile" data-go="attachments"><strong>3D attachments</strong><small id="tileAttachmentsText"></small></button>
+          <button type="button" class="tile" data-go="replays"><strong>Camera Studio</strong><small id="tileStudioText"></small></button>
         </div>
 
-        <div class="cards-grid" id="myTanksGrid">
-          <!-- Populated by app.js -->
-        </div>
-
-        <div class="section-toolbar">
-          <div>
-            <h2>Camouflages &amp; 3D Attachments</h2>
-            <p class="muted">Manage upscaled camouflage patterns and 3D attachments.</p>
-          </div>
-        </div>
-
-        <div class="package-summaries">
-          <div id="camosCardContainer"></div>
-          <section id="camoManager" hidden aria-label="Selected camouflage patterns">
-            <article class="card map-header-card">
-              <div class="core-title-row"><h2 class="card-title">Selected camouflage patterns</h2><span id="camoHeaderBadge" class="pill-badge"></span></div>
-              <p class="muted">Patterns are shared by all vehicles that use them. Equipped patterns can be selected in Vehicles.</p>
-              <p class="muted" id="camoHeaderMeta"></p>
-              <div class="map-header-controls">
-                <label class="map-control-field" for="camoScale"><span>Resolution</span><select id="camoScale" class="select select-sm"><option value="">Default</option><option value="2">2×</option><option value="4">4×</option></select></label>
-                <label class="toggle-row"><input type="checkbox" id="camoOptEnabled"> Enabled</label>
-                <label class="toggle-row"><input type="checkbox" id="camoOptBadges"> MIP Badges</label>
+        <details class="fold" id="packageFiles">
+          <summary>Package files</summary>
+          <div class="fold-body">
+            <div class="package-core">
+              <div>
+                <strong>Graphics pack</strong> <code>zzz_wotgim_core.wotmod</code>
+                <span class="pill-badge pill-neutral" id="coreStatus">Checking…</span>
               </div>
-              <div class="map-header-actions"><button class="btn btn-primary btn-sm" id="btnBuildCatalogCamos">Build &amp; Sync</button><button class="btn btn-secondary btn-sm" id="btnCamoRescan">Rescan</button><button class="btn btn-secondary btn-sm" id="btnRemoveMissingCamos" hidden>Remove unavailable</button></div>
-              <p class="muted" id="camoSummary" role="status"></p>
-            </article>
-            <div class="catalog-grid" id="camoCatalogGrid"></div>
-          </section>
-          <details class="card attachment-package-card" id="attachmentPackage" hidden>
-            <summary class="attachment-summary-head">
-              <div class="core-title-row">
-                <h2 class="card-title">3D Attachments</h2>
-                <span class="pill-badge pill-neutral" id="attachmentPackageBadge">Checking…</span>
-              </div>
-              <span class="muted" id="attachmentPackageStatus"></span>
-            </summary>
-            <div class="attachment-package-body">
-              <div class="veh-skins-toggles" id="attachmentPackageItems"></div>
+              <button type="button" class="btn btn-secondary btn-sm" id="btnRebuildCore" title="Rebuild zzz_wotgim_core.wotmod">Rebuild</button>
             </div>
-          </details>
-        </div>
+            <h3 class="visually-hidden" id="wotmodInventoryTitle">Package files</h3>
+            <p class="muted" id="wotmodInventoryState" role="status">Checking package files…</p>
+            <div class="wotmod-files" id="wotmodInventoryTable" role="region" aria-labelledby="wotmodInventoryTitle" tabindex="0" hidden>
+              <table>
+                <thead>
+                  <tr>
+                    <th scope="col">Package</th>
+                    <th scope="col">Build output</th>
+                    <th scope="col" id="wotmodInstalledHeading">Installed</th>
+                  </tr>
+                </thead>
+                <tbody id="wotmodInventoryRows"></tbody>
+              </table>
+            </div>
+          </div>
+        </details>
+      </section>
+
+      <!-- Garage sub-page: camouflages -->
+      <section class="tab-panel" id="panel-camos" role="tabpanel" aria-labelledby="tab-tanks" hidden>
+        <button type="button" class="btn btn-ghost btn-sm back-button" data-back-to="tanks">‹ Garage</button>
+        <section id="camoManager" aria-labelledby="camoTitle">
+          <article class="card">
+            <div class="page-head"><h2 id="camoTitle">Camouflages</h2><span class="pill-badge" id="camoHeaderBadge"></span></div>
+            <p class="muted">Patterns are shared by every tank that uses them. Pick them on a tank's page.</p>
+            <p class="muted" id="camoHeaderMeta"></p>
+            <div class="control-row">
+              <label class="field-inline" for="camoScale"><span>Detail</span><select id="camoScale" class="select select-sm"><option value="">Default</option><option value="2">Sharp (2×)</option><option value="4">Sharpest (4×)</option></select></label>
+              <label class="toggle-row"><input type="checkbox" role="switch" id="camoOptEnabled"> Use in game</label>
+              <label class="toggle-row"><input type="checkbox" role="switch" id="camoOptBadges"> Size labels</label>
+            </div>
+            <div class="action-row"><button type="button" class="btn btn-secondary btn-sm" id="btnBuildCatalogCamos">Build &amp; Sync</button><button type="button" class="btn btn-secondary btn-sm" id="btnCamoRescan">Rescan</button><button type="button" class="btn btn-secondary btn-sm" id="btnRemoveMissingCamos" hidden>Remove unavailable</button></div>
+            <p class="muted" id="camoSummary" role="status"></p>
+          </article>
+          <div class="catalog-grid" id="camoCatalogGrid"></div>
+        </section>
+      </section>
+
+      <!-- Garage sub-page: 3D attachments -->
+      <section class="tab-panel" id="panel-attachments" role="tabpanel" aria-labelledby="tab-tanks" hidden>
+        <button type="button" class="btn btn-ghost btn-sm back-button" data-back-to="tanks">‹ Garage</button>
+        <article class="card" id="attachmentPackage" aria-labelledby="attachmentTitle">
+          <div class="page-head"><h2 id="attachmentTitle">3D attachments</h2><span class="pill-badge" id="attachmentPackageBadge"></span></div>
+          <p class="muted">Attachments always get 2× sharper textures. Pick them on a tank's page.</p>
+          <p class="muted" id="attachmentPackageStatus" role="status"></p>
+          <div class="veh-skins-toggles" id="attachmentPackageItems"></div>
+        </article>
       </section>
 
       <!-- Tab 2: Shadows, Visuals & Proxy -->
@@ -279,29 +260,20 @@
       <!-- Tab 2: Vehicles -->
       <section class="tab-panel" id="panel-vehicles" role="tabpanel" aria-labelledby="tab-tanks" hidden>
         <button type="button" class="btn btn-ghost btn-sm back-button" data-back-to="tanks">‹ Garage</button>
-        <div class="catalog-subnav" role="tablist" aria-label="Vehicles workspace">
-          <button class="tab-btn active" role="tab" id="myVehiclesSubtab" data-vehicle-view="mine" aria-selected="true" aria-controls="myVehiclesView">
-            My Vehicles
-          </button>
-          <button class="tab-btn" role="tab" id="addVehiclesSubtab" data-vehicle-view="catalog" aria-selected="false" aria-controls="vehiclesCatalog">
-            + Add from Client <span class="tab-count" id="tabCountCatalog">0</span>
-          </button>
-        </div>
-
-        <div id="myVehiclesView" role="tabpanel" aria-labelledby="myVehiclesSubtab">
+        <div id="myVehiclesView">
           <div class="card maps-workspace-bar">
             <div class="maps-strip" id="vehiclesListStrip" role="tablist" aria-label="Configured vehicles"></div>
             <div class="map-action-primary">
               <button type="button" class="btn btn-secondary btn-sm" id="btnEnableVehicleMipBadges" hidden disabled>Turn On MIP Badges for All</button>
               <button type="button" class="btn btn-secondary btn-sm" id="btnDisableVehicleMipBadges" hidden disabled>Turn Off MIP Badges for All</button>
-              <button class="btn btn-primary btn-sm" id="btnOpenAddVehicles">+ Add Vehicle</button>
+              <button class="btn btn-secondary btn-sm" id="btnOpenAddVehicles">+ Add tank</button>
             </div>
           </div>
 
           <div class="card maps-empty-state" id="vehiclesEmptyState" hidden>
             <h2>No 4K Vehicles Configured Yet</h2>
             <p class="muted">Browse the World of Tanks client catalog to add tanks for 4K AM + ANM upscaling.</p>
-            <button class="btn btn-primary btn-sm" id="btnEmptyAddVehicle" style="margin-top: 14px;">+ Add from Client</button>
+            <button class="btn btn-secondary btn-sm" id="btnEmptyAddVehicle" style="margin-top: 14px;">+ Add tank</button>
           </div>
 
           <div id="vehicleWorkspace" hidden>
@@ -356,7 +328,7 @@
               </div>
               <div class="map-header-actions">
                 <div class="map-action-primary">
-                  <button class="btn btn-primary btn-sm" id="btnBuildVehicle" disabled>Build &amp; Sync</button>
+                  <button class="btn btn-secondary btn-sm" id="btnBuildVehicle" disabled>Build &amp; Sync</button>
                   <button class="btn btn-secondary btn-sm" id="btnVehicleRefresh" title="Reload vehicle textures and cache status">Refresh</button>
                 </div>
                 <div class="map-action-danger">
@@ -396,56 +368,28 @@
           </div>
         </div>
 
-        <div id="vehiclesCatalog" role="tabpanel" aria-labelledby="addVehiclesSubtab" hidden>
-          <div class="setup-banner" id="garageHintBanner" hidden>
-            <span>Garage Sync: Launch World of Tanks into the Hangar once with Unified Core synced to auto-detect your garage tanks, 3D styles, and equipped camos.</span>
+        <div id="vehiclesCatalog" hidden>
+          <div class="section-row">
+            <h2 id="addTankTitle">Add tank</h2>
+            <span class="muted" id="catalogSummary" role="status">Loading tanks…</span>
           </div>
-          <div class="section-toolbar catalog-toolbar">
-            <div class="catalog-filters">
-              <input
-                type="search"
-                id="catalogSearch"
-                class="input"
-                placeholder="Search tank name or directory (e.g. Tiger, E50, GB59)..."
-                autocomplete="off"
-              />
-              <select id="catalogNation" class="select" aria-label="Filter by nation">
-                <option value="">All Nations</option>
-              </select>
-              <select id="catalogTier" class="select" aria-label="Filter by tier">
-                <option value="">All Tiers</option>
-                <option value="11">Tier XI</option>
-                <option value="10">Tier X</option>
-                <option value="9">Tier IX</option>
-                <option value="8">Tier VIII</option>
-                <option value="7">Tier VII</option>
-                <option value="6">Tier VI</option>
-                <option value="5">Tier V</option>
-                <option value="4">Tier IV</option>
-                <option value="3">Tier III</option>
-                <option value="2">Tier II</option>
-                <option value="1">Tier I</option>
-              </select>
-              <button class="btn btn-secondary btn-sm" id="btnCatalogRescan" title="Rescan client .pkg archives">
-                Rescan
-              </button>
-              <label class="toggle-row" id="catalogGarageWrap" hidden>
-                <input type="checkbox" id="catalogGarageOnly" />
-                <span id="catalogGarageLabel">In My Garage</span>
-              </label>
-            </div>
-            <div class="catalog-meta">
-              <span class="muted" id="catalogSummary">Loading catalog...</span>
-            </div>
+          <p class="hint" id="garageHintBanner" hidden>Open the game's Garage once and your tanks show up here.</p>
+          <div class="filter-bar">
+            <input type="search" id="catalogSearch" class="input" aria-label="Search tanks" placeholder="Search by name, e.g. E 50, Bélier, Tiger" autocomplete="off" />
+            <label class="toggle-row" id="catalogGarageWrap" hidden>
+              <input type="checkbox" role="switch" id="catalogGarageOnly" checked />
+              <span id="catalogGarageLabel">Only my garage</span>
+            </label>
+            <button type="button" class="btn btn-secondary btn-sm" id="btnCatalogRescan" title="Read the game's tank list again">Rescan</button>
+            <button type="button" class="btn btn-ghost btn-sm" id="btnCatalogClear" hidden>Clear filters</button>
           </div>
-
-          <div class="catalog-grid" id="catalogGrid">
-            <!-- Populated by app.js -->
+          <div id="addTankFilters">
+          <div class="filter-group" id="catalogNations" role="group" aria-label="Nation"></div>
+          <div class="filter-group" id="catalogTiers" role="group" aria-label="Tier"></div>
+          <div class="filter-group" id="catalogClasses" role="group" aria-label="Class"></div>
           </div>
-
-          <div class="pagination" id="catalogPagination">
-            <!-- Populated by app.js -->
-          </div>
+          <div class="tank-grid" id="catalogGrid"></div>
+          <div class="show-more"><button type="button" class="btn btn-secondary" id="btnCatalogMore" hidden>Show more</button></div>
         </div>
       </section>
 
@@ -471,7 +415,7 @@
 
           <div class="map-header-actions">
             <div class="map-action-primary">
-              <button type="button" class="btn btn-primary btn-sm" id="btnBrowseOpenReplay">Browse .wotreplay…</button>
+              <button type="button" class="btn btn-secondary btn-sm" id="btnBrowseOpenReplay">Browse .wotreplay…</button>
               <button type="button" class="btn btn-secondary btn-sm" id="btnRefreshReplayLab">Refresh</button>
             </div>
           </div>
@@ -550,7 +494,7 @@
               </div>
               <label class="insp-check"><input type="checkbox" id="inspWithoutMods"> Start the game without mods</label>
               <div class="insp-actions">
-                <button type="button" class="btn btn-primary btn-sm" id="btnOpenInspCapture" disabled>Open for F10</button>
+                <button type="button" class="btn btn-secondary btn-sm" id="btnOpenInspCapture" disabled>Open for F10</button>
                 <button type="button" class="btn btn-secondary btn-sm" id="btnOpenInspReplay" disabled>Open normally</button>
               </div>
               <p class="field-hint" id="inspSetupHint" hidden>Saving frames needs RenderDoc, a free tool. <button type="button" class="btn btn-ghost btn-sm" id="btnInspSetup">Install it in Settings</button></p>
@@ -932,7 +876,7 @@
     <div class="modal-footer conflict-footer">
       <button type="button" class="btn btn-secondary btn-sm" id="btnConflictReload">Reload from Disk</button>
       <button type="button" class="btn btn-ghost btn-sm" id="btnConflictKeep">Keep Editing</button>
-      <button type="button" class="btn btn-primary btn-sm" id="btnConflictOverwrite">Overwrite Disk</button>
+      <button type="button" class="btn btn-secondary btn-sm" id="btnConflictOverwrite">Overwrite Disk</button>
     </div>
   </dialog>
 
@@ -973,6 +917,7 @@
   <script defer src="/static/js/api.js"></script>
   <script defer src="/static/js/core.js"></script>
   <script defer src="/static/js/apply.js"></script>
+  <script defer src="/static/js/tanks.js"></script>
   <script defer src="/static/js/draft.js"></script>
   <script defer src="/static/js/shell.js"></script>
   <script defer src="/static/js/dashboard.js"></script>

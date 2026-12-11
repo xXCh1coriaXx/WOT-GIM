@@ -4,7 +4,7 @@ const fs = require("node:fs");
 const vm = require("node:vm");
 const path = require("node:path");
 
-const files = ["state", "api", "core", "apply", "draft", "shell", "dashboard", "vehicles", "shadows", "settings"];
+const files = ["state", "api", "core", "apply", "tanks", "draft", "shell", "dashboard", "vehicles", "shadows", "settings"];
 const source = files.map((file) =>
   fs.readFileSync(path.join(__dirname, "..", "unified", "gui_static", "js", file + ".js"), "utf8")
 ).join("\n") + `

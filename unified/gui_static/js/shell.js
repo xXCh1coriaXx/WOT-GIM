@@ -5,7 +5,7 @@
 // ---- Pages -----------------------------------------------------------------
 
 // Every page and the header tab that stays selected for it.
-const PAGE_TAB = { tanks: "tanks", vehicles: "tanks", shadows: "shadows", replays: "replays", settings: "settings", inspector: "settings" };
+const PAGE_TAB = { tanks: "tanks", vehicles: "tanks", camos: "tanks", attachments: "tanks", shadows: "shadows", replays: "replays", settings: "settings", inspector: "settings" };
 
 function showPage(page, { restoring = false, focusBack = false } = {}) {
   if (!Object.hasOwn(PAGE_TAB, page)) page = "tanks";
@@ -23,6 +23,7 @@ function showPage(page, { restoring = false, focusBack = false } = {}) {
   });
   state.page = page;
   if (page === "vehicles") switchVehicleView(state.vehicleView);
+  if (page === "camos") loadCamoCatalog();
   if (page === "replays") loadReplayLab();
   if (page === "inspector") loadInspector();
   if (page === "settings") {
@@ -54,6 +55,8 @@ function bindTabs() {
   document.addEventListener("click", (event) => {
     const back = event.target.closest("[data-back-to]");
     if (back) showPage(back.dataset.backTo);
+    const go = event.target.closest("[data-go]");
+    if (go) showPage(go.dataset.go, { focusBack: go.dataset.go === "camos" || go.dataset.go === "attachments" });
   });
 }
 
@@ -250,7 +253,7 @@ function currentSyncPlan(diff) {
 function currentApplyState() {
   const diff = computeConfigDiff(state.savedConfig, state.draft);
   const { plan, error } = currentSyncPlan(diff);
-  const tankNames = Object.fromEntries((state.draft?.tanks || []).map((t) => [t.key, t.display_name || t.vehicle_dir || t.key]));
+  const tankNames = Object.fromEntries((state.draft?.tanks || []).map((t) => [t.key, tankInfo(t, state.vehicleFacts).name]));
   return computeApplyState({
     status: state.status, plan, planError: error, diff, jobs: state.jobs, jobRunning: state.jobRunning,
     gameRunning: state.gameRunning, lastOutcome: state.lastOutcome, setup: state.setup,
@@ -279,7 +282,7 @@ function applyAreaHtml(model, { compact }) {
       </div>
     </div>
     <div class="apply-actions">
-      ${primary ? button(primary, "btn-primary apply-main") : ""}
+      ${primary ? button(primary, "btn-go apply-main") : ""}
       <div class="apply-links">${rest.map((b) => button(b, "btn-ghost btn-sm")).join("")}</div>
     </div>`;
 }
@@ -386,7 +389,7 @@ const APPLY_ACTIONS = {
   },
   addTank: () => {
     state.vehicleView = "catalog";
-    showPage("vehicles", { focusBack: true });
+    showPage("vehicles");
   },
   setup: () => runSetupSteps(),
 };

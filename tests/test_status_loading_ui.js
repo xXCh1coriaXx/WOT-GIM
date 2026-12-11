@@ -4,13 +4,13 @@ const fs = require("node:fs");
 const vm = require("node:vm");
 const path = require("node:path");
 
-const files = ["state", "api", "core", "apply", "draft", "shell", "dashboard", "vehicles", "shadows", "settings"];
+const files = ["state", "api", "core", "apply", "tanks", "draft", "shell", "dashboard", "vehicles", "shadows", "settings"];
 const source = files.map((file) =>
   fs.readFileSync(path.join(__dirname, "..", "unified", "gui_static", "js", file + ".js"), "utf8")
 ).join("\n") + `
   globalThis.renderApplyArea = () => {};
   globalThis.testUI = { state, renderCoreSummary, tankStatusInfo, renderGameStatus, syncGamePolling, pollGameRunning,
-    renderActivityQueue, setApi: (fn) => { apiFetch = fn; } };
+    renderActivityQueue, renderMyTanks, setApi: (fn) => { apiFetch = fn; } };
 `;
 
 function load() {
@@ -33,9 +33,8 @@ test("Dashboard shows a neutral Checking before the first status", () => {
   const { ui, element } = load();
   assert.equal(ui.state.status, null);
   ui.renderCoreSummary();
-  assert.equal(element("coreSyncPill").textContent, "Checking…");
-  assert.match(element("coreSyncPill").className, /pill-neutral/);
-  assert.equal(element("coreSizePill").textContent, "Checking…");
+  assert.equal(element("coreStatus").textContent, "Checking…");
+  assert.match(element("coreStatus").className, /pill-neutral/);
   const info = ui.tankStatusInfo({ key: "t1" });
   assert.equal(info.pillText, "Checking…");
   assert.equal(info.pillClass, "pill-neutral");
@@ -45,10 +44,10 @@ test("Dashboard shows real states once status has arrived", () => {
   const { ui, element } = load();
   ui.state.status = { core: { built: false }, tanks: [] };
   ui.renderCoreSummary();
-  assert.equal(element("coreSyncPill").textContent, "Missing");
-  assert.match(element("coreSyncPill").className, /pill-red/);
+  assert.equal(element("coreStatus").textContent, "Not built yet");
+  assert.match(element("coreStatus").className, /pill-amber/);
   const info = ui.tankStatusInfo({ key: "t1" });
-  assert.equal(info.pillText, "Missing");
+  assert.equal(info.pillText, "Not built yet");
 });
 
 test("Header shows the game version and whether the game runs, or Game not found", () => {
@@ -110,4 +109,31 @@ test("The queue under the footer shows only while the log is open", () => {
   ui.renderActivityQueue();
   assert.equal(element("activityQueue").hidden, false);
   assert.match(element("activityQueue").innerHTML, /Tiger/);
+});
+
+test("Garage: tank cards are buttons sorted by tier then name, with a spoken name and the game's own names", () => {
+  const { ui, element } = load();
+  const tank = (key, dir, name, extra = {}) => ({ key, vehicle_dir: dir, display_name: name, nation: "german", enabled: true, ...extra });
+  ui.state.config = { tanks: [tank("a", "G01_A", "Alpha", { tier: 5 }), tank("e", "G73_E50", "E50", { enabled: false }),
+    tank("z", "G02_Z", "Zulu", { tier: 5 })], shadows: {}, attachment_ids: [1, 2] };
+  ui.state.vehicleFacts = { g73_e50: { name: "E 50 Ausf. M", short: "E 50 M", class: "mediumTank", tier: 10 } };
+  ui.state.status = { tanks: [{ key: "e", built: true, synced: true, size: 1048576 }, { key: "a" }, { key: "z" }] };
+  ui.renderMyTanks();
+  const html = element("myTanksGrid").innerHTML;
+  const names = [...html.matchAll(/class="tank-card-name">([^<]+)</g)].map((m) => m[1]);
+  assert.deepEqual(names, ["E 50 Ausf. M", "Alpha", "Zulu"]);
+  assert.equal((html.match(/<button type="button" class="tank-card/g) || []).length, 3);
+  assert.match(html, /aria-label="E 50 Ausf\. M, tier X, medium tank, Turned off, 1\.0 MB\. Open tank page"/);
+  assert.match(html, /tank-card is-off/);
+  assert.match(html, /class="tank-tier">X</);
+  assert.equal(element("garageSummary").textContent, "3 tanks · 1.0 MB");
+  assert.equal(element("tileAttachmentsText").textContent, "2 sharper");
+});
+
+test("Garage: before the game's facts arrive the cards use config names", () => {
+  const { ui, element } = load();
+  ui.state.config = { tanks: [{ key: "a", vehicle_dir: "G01_A", display_name: "Alpha", nation: "german", tier: 8 }], shadows: {} };
+  ui.renderMyTanks();
+  assert.match(element("myTanksGrid").innerHTML, /class="tank-card-name">Alpha</);
+  assert.match(element("myTanksGrid").innerHTML, /class="tank-tier">VIII</);
 });
