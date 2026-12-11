@@ -62,7 +62,6 @@ These are on the **Graphics** tab, except the last one. Click **Apply to game** 
 | Soft Scenery Shadows | Shadows of buildings, bridges and distant trees are sharp where they touch the ground and softer the higher the object is. Needs the game's Shadow Quality on Maximum. |
 | Shallow Water Effects | Every tank leaves wakes in shallow water, not only yours. |
 | Terrain Blending | Uses the RU client's setting for how ground textures mix where they meet. |
-| Detailed Ground Relief (test) | Adds finer bumps to the ground within about 60 m, not only on track marks. Off by default and may lower FPS. Needs Terrain Tessellation on in the game's graphics settings. |
 | EXE Shadow Patch | Shadows reach further: 300 m for tanks, 50 m for trees. |
 | Extended Shadow Detail | Keeps shadows sharp further away. Needs EXE Shadow Patch. |
 | D32 Shadow Atlas | Higher-resolution shadows. 3× is a good start; 4× needs a strong card. |

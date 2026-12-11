@@ -56,7 +56,6 @@ from verify_mod import (  # noqa: E402
 from unified_core import (  # noqa: E402
     ATTACHMENT_WOTMOD,
     CORE_WOTMOD,
-    GROUND_RELIEF_MEMBER,
     SCENERY_SHADOW_MEMBERS,
     NATIVE_FEATURE_KEYS,
     REPLAY_CAM_MOD_ENTRY,
@@ -352,7 +351,7 @@ def _native_shadow_facts(
     }
 
 
-_VFS_FEATURE_KEYS = ("dynamic_shadows", "soft_scenery_shadows", "water_effects", "terrain_visuals", "ground_relief")
+_VFS_FEATURE_KEYS = ("dynamic_shadows", "soft_scenery_shadows", "water_effects", "terrain_visuals")
 _CASTER_ATLAS_VALUES = (0.2, 0.0001)
 _REMOVAL_PENDING = "Removal pending until the next apply"
 
@@ -516,7 +515,6 @@ def get_unified_status(
             "soft_scenery_shadows": bool(shadows_cfg.get("soft_scenery_shadows", True)),
             "water_effects": bool(shadows_cfg.get("water_effects", True)),
             "terrain_visuals": bool(shadows_cfg.get("terrain_visuals", True)),
-            "ground_relief": bool(shadows_cfg.get("ground_relief", False)),
         },
     }
 
@@ -688,8 +686,6 @@ def _check_unified_core(
                 required.add("res/scripts/item_defs/vehicles/common/trackSlip_effects.xml")
             if shadows.get("soft_scenery_shadows", True):
                 required.update(f"res/{member}" for member in SCENERY_SHADOW_MEMBERS)
-            if shadows.get("ground_relief", False):
-                required.add(f"res/{GROUND_RELIEF_MEMBER}")
 
             missing = sorted(required - names)
             if missing:

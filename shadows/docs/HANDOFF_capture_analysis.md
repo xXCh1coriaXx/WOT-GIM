@@ -41,7 +41,7 @@ Roughly in order of expected value:
 
 Read these values from `cb_c17276e2038d5b74_s0_*`. Other passes use the same names with leftover values, such as 32 and 60 m.
 
-**Detailed Ground Relief** (`terrain_kernel.py`) is a test option, off by default. It removes the track-mark condition and moves the boost from 15 m to 60 m. **Its look and FPS cost haven't been checked in game.** Watch for sinking tracks, flickering bumps and odd ground shadows, because the shadow pass still uses the coarse ground.
+**Detailed Ground Relief** (`terrain_kernel.py`) was a test option. It is left out of 1.0; the patch and its tests stay here, unused. It removes the track-mark condition and moves the boost from 15 m to 60 m. **Its look and FPS cost haven't been checked in game.** Watch for sinking tracks, flickering bumps and odd ground shadows, because the shadow pass still uses the coarse ground.
 
 **Parallax.** Shell marks on tanks already use it, with up to 32 steps. Adding it to tanks or buildings would need height maps, which the game doesn't have. Not worth doing.
 

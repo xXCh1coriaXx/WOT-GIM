@@ -171,16 +171,6 @@ class CoreBuildToggleTests(unittest.TestCase):
         self.assertIn(TERRAIN, names)
         self.assertNotIn(TRACKSLIP, names)
 
-    def test_ground_relief_is_off_by_default_and_changes_the_signature(self):
-        self.assertFalse(core.normalize_shadows({})["ground_relief"])
-        member = f"res/{core.GROUND_RELIEF_MEMBER}"
-        sys.modules["build"].make_ground_relief = lambda client: {member: b"fxo"}
-        self.assertNotIn(member, self._build()[0])
-        self.assertIn(member, self._build(ground_relief=True)[0])
-        cfg = {"shadows": {"ground_relief": False}}
-        off = core._core_config_signature(str(self.game), cfg)
-        self.assertNotEqual(off, core._core_config_signature(str(self.game), {"shadows": {"ground_relief": True}}))
-
     def test_soft_scenery_shadows_are_on_by_default_and_change_the_signature(self):
         self.assertTrue(core.normalize_shadows({})["soft_scenery_shadows"])
         members = {f"res/{member}": b"fxo" for member in core.SCENERY_SHADOW_MEMBERS}
@@ -197,16 +187,11 @@ class CoreBuildToggleTests(unittest.TestCase):
             "soft_scenery_shadows": False, "sharp_scenery_shadows": value}}) for value in (False, True)}
         self.assertEqual(len(signatures), 1)
 
-    def test_the_removed_contact_shadow_setting_is_dropped(self):
-        self.assertNotIn("contact_shadows", core.normalize_shadows({"contact_shadows": True}))
-
-    def test_ground_relief_build_error_names_the_option(self):
-        def fail(client):
-            raise ValueError("unexpected SHA-256")
-
-        sys.modules["build"].make_ground_relief = fail
-        with self.assertRaisesRegex(RuntimeError, "Detailed Ground Relief.*SHA-256"):
-            self._build(ground_relief=True)
+    def test_removed_settings_are_dropped(self):
+        for key in ("contact_shadows", "ground_relief"):
+            self.assertNotIn(key, core.normalize_shadows({key: True}))
+        # A config that still has Detailed Ground Relief on builds the same core as one without it.
+        self.assertFalse(any(name.startswith("res/shaders/") for name in self._build(ground_relief=True)[0]))
 
 
 class GroundReliefPatchTests(unittest.TestCase):
