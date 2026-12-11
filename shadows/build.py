@@ -13,7 +13,7 @@ from zipfile import BadZipFile, ZIP_STORED, ZipFile, ZipInfo
 from zlib import crc32
 
 from ao_kernel import AO_PATCHED_STAGE_INDICES, patch_ao_dxbc
-from asm_kernel import ASM_STAGES, patch_asm_dxbc, patch_ssr_dxbc
+from asm_kernel import ASM_STAGES, SSR_SOURCES, patch_asm_dxbc, patch_ssr_dxbc
 from effect import extract_stages, replace_stages
 from resource_probe import MOD_RESOURCE, compile_resource_probe
 from shadow_kernel import COVERAGE_STAGE_INDICES, PATCHED_STAGE_INDICES, patch_dxbc, probe_stage
@@ -58,8 +58,8 @@ def package_recipe(*source_files: str) -> bytes:
 
 
 SHADOW_RECIPE_SOURCES = (
-    "ao_kernel.py", "ao_horizon.hlsl", "asm_kernel.py", "asm_soft.hlsl", "ssr.hlsl", "build.py", "effect.py",
-    "shadow_kernel.py", "terrain_kernel.py", "validate_shader.py",
+    "ao_kernel.py", "ao_horizon.hlsl", "asm_kernel.py", "asm_soft.hlsl", "ssr.hlsl", "ssr_resolve.hlsl",
+    "build.py", "effect.py", "shadow_kernel.py", "terrain_kernel.py", "validate_shader.py",
 )
 SHADOW_PACKAGE_RECIPE = package_recipe(*SHADOW_RECIPE_SOURCES)
 
@@ -118,8 +118,8 @@ EFFECT_SPECS: tuple[EffectSpec, ...] = (
         path="shaders/std_effects/ssr.10.dx11.fxo",
         sha256="5f75e0ab927aa36f65e0add157ec45154e806a38e9fade64d7550dedcd640099",
         stage_count=14,
-        patched_indices=(8,),
-        probe_indices=(8,),
+        patched_indices=frozenset(SSR_SOURCES),
+        probe_indices=frozenset(SSR_SOURCES),
         patch_fn=patch_ssr_dxbc,
         probe_fn=patch_ssr_dxbc,
     ),

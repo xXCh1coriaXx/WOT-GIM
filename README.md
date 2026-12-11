@@ -66,7 +66,7 @@ These are on the **Graphics** tab, except the last one. A switch that is off sho
 | Softer tank and tree shadows | Smoother shadow edges. |
 | Soft building shadows | Shadows of buildings, bridges and distant trees are sharp where they touch the ground and softer the higher the object is. Needs the game's Shadow Quality on Maximum. |
 | Improved ambient occlusion (AO) | Reduces dark bands on surfaces. Uses precise depth for the closest samples when zoomed in. |
-| Extended screen-space reflections (SSR) | Keeps reflections stronger near the screen edges. GPU cost varies by scene. |
+| Extended screen-space reflections (SSR) | Sharpens fine reflection detail and keeps reflections stronger near screen edges. GPU cost varies by scene. |
 | Water trails for every tank | Tracked tanks leave wakes in shallow water. If trails are missing, use **Tools → Rebuild everything**. |
 | Smoother ground blending | Uses the RU client's setting for how ground textures mix where they meet. |
 | Longer shadow distance | Tank and dynamic object shadows reach 600 m. |

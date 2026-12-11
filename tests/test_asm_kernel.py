@@ -24,9 +24,9 @@ def _stages(fxo: bytes) -> list[bytes]:
 
 
 class StageTests(unittest.TestCase):
-    def test_temporal_resolve_is_refused(self):
-        with self.assertRaisesRegex(ValueError, "no raymarch"):
-            asm_kernel.patch_ssr_dxbc(b"", 2)
+    def test_unverified_ssr_variant_is_refused(self):
+        with self.assertRaisesRegex(ValueError, "no reflection patch"):
+            asm_kernel.patch_ssr_dxbc(b"", 3)
 
     def test_other_stages_are_refused(self):
         for stage in (12, 19, 31):  # lower shadow quality, and the variants the game never selects
@@ -52,12 +52,15 @@ class BuildTests(unittest.TestCase):
                     for name in (b"RDEF", b"ISGN", b"OSGN"):
                         self.assertEqual(before[name], after[name])
 
-    def test_only_the_ssr_raymarch_changes(self):
+    def test_only_the_ssr_raymarch_and_temporal_resolve_change(self):
         spec = next(s for s in build.EFFECT_SPECS if s.patch_fn is asm_kernel.patch_ssr_dxbc)
         with ZipFile(PACKAGE) as package:
             stock = package.read(spec.path)
         before, after = _stages(stock), _stages(build.build_effect(spec, stock))
-        self.assertEqual([i for i, (a, b) in enumerate(zip(before, after, strict=True)) if a != b], [8])
+        self.assertEqual([i for i, (a, b) in enumerate(zip(before, after, strict=True)) if a != b], [2, 8])
+        for shader in (before[2], after[2]):
+            resolve = sk._parse_program(sk._read_chunks(shader)[b"SHDR"])[1]
+            self.assertEqual(list(map(sk._opcode, resolve)).count(sk.SAMPLE_L), 11)
         program = sk._parse_program(sk._read_chunks(after[8])[b"SHDR"])[1]
         ops = list(map(sk._opcode, program))
         loop = ops[ops.index(0x30):ops.index(0x16)]  # loop .. endloop

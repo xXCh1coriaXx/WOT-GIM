@@ -17,7 +17,7 @@ from struct import unpack_from
 
 from shadow_kernel import _read_chunks, _write_chunks
 
-SSR_SOURCE = Path(__file__).with_name("ssr.hlsl")
+SSR_SOURCES = {2: Path(__file__).with_name("ssr_resolve.hlsl"), 8: Path(__file__).with_name("ssr.hlsl")}
 ASM_SOURCE = Path(__file__).with_name("asm_soft.hlsl")
 # stage: (cloud layers, fades to the distant tiles)
 ASM_STAGES = {13: (0, 1), 14: (0, 0), 15: (1, 1), 16: (1, 0), 17: (2, 1), 18: (2, 0)}
@@ -122,10 +122,10 @@ def patch_asm_dxbc(stock: bytes, stage_index: int, overrides: dict[str, str] | N
 
 
 def patch_ssr_dxbc(stock: bytes, stage_index: int) -> bytes:
-    """EU ssr.10 stage 8 has fixed offsets and slots, guarded by the effect digest."""
-    if stage_index != 8:
-        raise ValueError(f"SSR stage {stage_index} has no raymarch patch")
-    return replace_program(_read_chunks(stock), SSR_SOURCE.read_bytes(), b"ps_4_0")
+    """EU ssr.10 stages 2 and 8 have fixed offsets and slots, guarded by the effect digest."""
+    if stage_index not in SSR_SOURCES:
+        raise ValueError(f"SSR stage {stage_index} has no reflection patch")
+    return replace_program(_read_chunks(stock), SSR_SOURCES[stage_index].read_bytes(), b"ps_4_0")
 
 
 def replace_program(chunks, source: bytes, profile: bytes) -> bytes:
