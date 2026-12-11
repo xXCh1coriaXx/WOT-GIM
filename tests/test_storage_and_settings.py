@@ -5,6 +5,7 @@ import http.client
 import json
 import os
 import shutil
+import stat
 import sys
 import tempfile
 import threading
@@ -529,6 +530,7 @@ class StorageMigrationTests(unittest.TestCase):
             self.assertTrue(os.path.isfile(src2))
             self.assertGreaterEqual(len(events), 2)
 
+            os.chmod(src2, stat.S_IREAD)  # OpenVINO writes its cached models read-only
             cleanup = unified_core.finalize_storage_migration_cleanup(res["copied_sources"])
             self.assertEqual(cleanup["removed_count"], 2)
             self.assertEqual(cleanup["removed_bytes"], 16)
@@ -689,7 +691,7 @@ class WebGuiStorageAndMaintenanceApiTests(unittest.TestCase):
                 self.assertEqual(st_missing, 400)
                 st_file, err_file = self._req(port, "POST", "/api/open-folder", {"path": src_cache_file}, token=token)
                 self.assertEqual(st_file, 400)
-                self.assertIn("does not exist", err_file["error"])
+                self.assertIn("doesn't exist", err_file["error"])
 
                 with mock.patch.object(web_gui.os, "startfile", create=True) as startfile_mock:
                     st_ok, ok_body = self._req(port, "POST", "/api/open-folder", {"path": old_root}, token=token)

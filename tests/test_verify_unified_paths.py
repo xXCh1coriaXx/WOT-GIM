@@ -15,7 +15,7 @@ class VerifyOutputFolderTests(unittest.TestCase):
             return verify_unified.run_unified_verification(game_dir=tmp, **kwargs)
 
     def _core_detail(self, result):
-        return next(c["detail"] for c in result["checks"] if c["name"] == "Unified Core WOTMOD")
+        return next(c["detail"] for c in result["checks"] if c["name"] == "Graphics pack")
 
     def test_explicit_out_dir_is_used_as_given(self):
         with tempfile.TemporaryDirectory() as tmp:

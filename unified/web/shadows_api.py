@@ -205,7 +205,7 @@ def _dispatch_apply_sync(
     shadows_cfg = normalize_shadows(cfg.get("shadows"))
     plan, native_st = _plan_apply_sync(cfg, out_dir)
     if not plan["valid"]:
-        return 400, {"error": f"Invalid World of Tanks client directory: {cfg['game_dir']}"}
+        return 400, {"error": f"World of Tanks isn't in the game folder: {cfg['game_dir']}"}
 
     if apply_native_raw is None:
         do_native = bool(plan["native_apply"])
@@ -234,7 +234,7 @@ def _dispatch_apply_sync(
 
     subjobs: List[Any] = []
     if plan["core_build"]:
-        subjobs.append(("Unified Core", "core", _build_core))
+        subjobs.append(("Graphics pack", "core", _build_core))
     elif plan["core_sync"]:
         def _sync_core(_pcb, cancel_event):
             rt = _load_runtime_cfg()
@@ -245,7 +245,7 @@ def _dispatch_apply_sync(
                 os.path.join(rt_out, CORE_WOTMOD), CORE_WOTMOD, rt_out, False, rt["mods_dir"],
                 cancel_event=cancel_event, prune_legacy=False,
             )
-        subjobs.append(("Sync Unified Core", "core", _sync_core))
+        subjobs.append(("Sync Graphics pack", "core", _sync_core))
 
     # The current package must be published before removing a working predecessor.
     core_prerequisites = ["core"] if subjobs else []
@@ -269,7 +269,7 @@ def _dispatch_apply_sync(
             deployment.require_current(game_closed=True)
             for line in _wg("apply_native_profile", apply_native_profile)(rt["game_dir"], rt["cfg"], rt["paths"]["out_dir"]):
                 print(f"[NATIVE] {line}")
-        subjobs.append(("Native EXE & Proxy", "native", _run_native,
+        subjobs.append(("Graphics patch", "native", _run_native,
                         {"exclusive": True, "depends_on": core_prerequisites}))
 
     parallel_targets = (
@@ -354,6 +354,6 @@ def start_verify_job(config_path: str, job_mgr: JobManager) -> tuple[bool, str]:
             out_dir=paths["out_dir"], game_dir=cfg["game_dir"], config=cfg, progress_cb=progress_cb,
         )
 
-    if not job_mgr.start("Verify Unified", _run):
+    if not job_mgr.start("Checking the installation", _run):
         return False, "Another job is already running"
     return True, "Verification started"

@@ -55,7 +55,7 @@
       replays.push({ name: inspector.replay, label: `External: ${inspector.replay}` });
     }
     inspector.replay = fillInspSelect("inspReplay", replays, inspector.replay,
-      replays.length ? "Choose a replay" : "No client replays found");
+      replays.length ? "Choose a replay" : "No replays found");
     $("btnOpenInspReplay").disabled = !inspector.replay || busy;
     $("btnOpenInspCapture").disabled = !inspector.replay || busy || !data.renderdoc;
     $("inspSetupHint").hidden = data.renderdoc !== false;
@@ -110,7 +110,8 @@
       runInspectorTool("launch_capture", { replay: inspector.replay, mods: !$("inspWithoutMods").checked }));
     $("btnInspSetup").addEventListener("click", () => {
       showPage("settings");
-      $("setupAssistant")?.scrollIntoView({ block: "start" });
+      showSettingsSection("advanced");
+      $("btnInstallRenderdoc").scrollIntoView({ block: "center" });
     });
     $("inspReplay").addEventListener("change", (ev) => {
       inspector.replay = ev.target.value;

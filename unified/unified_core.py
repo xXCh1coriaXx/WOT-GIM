@@ -13,6 +13,7 @@ import tempfile
 import os
 import re
 import shutil
+import stat
 import sys
 import threading
 import time
@@ -1733,7 +1734,11 @@ def finalize_storage_migration_cleanup(copied_sources: Sequence[Dict[str, Any]])
                     errors.append(f"Destination verification failed before cleanup: {dst_file}")
                     continue
                 if os.path.isfile(src_file) and not os.path.islink(src_file):
-                    os.unlink(src_file)
+                    try:
+                        os.unlink(src_file)
+                    except PermissionError:  # Windows keeps read-only files, such as OpenVINO's cached models
+                        os.chmod(src_file, stat.S_IWRITE)
+                        os.unlink(src_file)
                     removed_count += 1
                     removed_bytes += expected_size
             except OSError as err:

@@ -64,6 +64,11 @@ const state = (W.state = {
   replayFilters: { tank: "", wins: false, ace: false, mine: false, sort: "newest" },
   replayOpening: "",
   setup: null,
+  setupError: "",
+  setupNote: "",
+  firstStart: false, // this session started with no game folder, missing parts or no tanks
+  firstApplyShown: false,
+  settingsSection: "game",
 });
 
 let refreshStatusTimer = null;

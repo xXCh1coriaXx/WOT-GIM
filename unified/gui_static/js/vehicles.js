@@ -189,7 +189,7 @@
       return;
     }
     if (!attachments.length) {
-      list.innerHTML = '<p class="muted">Open the hangar with the updated core mod to detect equipped attachments.</p>';
+      list.innerHTML = '<p class="muted">Open the game\'s Garage once to see the attachments your tanks have equipped.</p>';
       return;
     }
     const selected = selectedAttachments();

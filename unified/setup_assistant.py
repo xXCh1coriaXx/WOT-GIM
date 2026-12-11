@@ -174,34 +174,34 @@ def assess(cfg: Dict[str, Any]) -> Dict[str, Any]:
         items.append(_item("gpu", "Graphics card", "ok", gpu_text))
     else:
         items.append(_item("gpu", "Graphics card", "warning",
-                           "No graphics card was detected; upscaling will run on the CPU and be slow."))
+                           "No graphics card was found. Upscaling will run on the CPU and be slow."))
 
     ov = openvino_version()
     openvino_helps = bool(vendors & {"AMD", "Intel"}) or intel_cpu
     reqs_present = os.path.isfile(OPENVINO_REQUIREMENTS)
     if ov:
         devices = hw_compute.detect_compute_devices().get("openvino_devices") or []
-        detail = f"OpenVINO {ov}" + (f" — devices: {', '.join(devices)}" if devices else "")
-        items.append(_item("openvino", "OpenVINO acceleration", "ok", detail))
+        detail = f"OpenVINO {ov}" + (f" · devices: {', '.join(devices)}" if devices else "")
+        items.append(_item("openvino", "Faster upscaling (OpenVINO)", "ok", detail))
     else:
         users = [a["name"] for a in adapters if a["vendor"] in ("AMD", "Intel")]
         if intel_cpu:
             users.append("your Intel CPU/NPU")
         via = f" ({' and '.join(users)})" if users else ""
-        detail = f"Required for the Albedo upscaler{via}. About 250 MB."
-        items.append(_item("openvino", "OpenVINO acceleration", "action", detail,
+        detail = f"Needed for colour detail{via}. About 250 MB."
+        items.append(_item("openvino", "Faster upscaling (OpenVINO)", "action", detail,
                            action="openvino" if reqs_present else None,
                            action_label="Install OpenVINO", blocked=None if reqs_present else
-                           "requirements-openvino.txt is missing from this copy"))
+                           "This copy of the app has no OpenVINO file list (requirements-openvino.txt)."))
     if (ov or openvino_helps) and not vcredist_installed():
         items.append(_item("vcredist", "Microsoft Visual C++ runtime", "warning",
-                           "OpenVINO needs the Visual C++ 2015-2022 x64 runtime, which is not installed.",
+                           "OpenVINO needs the Visual C++ 2015-2022 x64 runtime, which isn't installed.",
                            link=VCREDIST_URL, link_label="Download from Microsoft"))
 
     tools_missing = missing_tools()
     if tools_missing:
         items.append(_item("tools", "Upscaler tools", "action",
-                           "texconv and Real-ESRGAN (ncnn-vulkan) are missing. About 46 MB from their GitHub releases.",
+                           "texconv and Real-ESRGAN are missing. About 46 MB from their GitHub pages.",
                            action="tools", action_label="Download tools"))
     else:
         items.append(_item("tools", "Upscaler tools", "ok", "texconv and Real-ESRGAN are installed."))
@@ -209,32 +209,31 @@ def assess(cfg: Dict[str, Any]) -> Dict[str, Any]:
     needed = missing_models(cfg, openvino=bool(ov))
     wanted = needed["ncnn"] + needed["openvino"]
     if wanted:
-        names = ", ".join(dict.fromkeys(wanted))
         blocked = "Download the upscaler tools first." if tools_missing else None
         if needed["openvino"] and not ov:
-            blocked = blocked or "Install OpenVINO first (the Albedo model runs on OpenVINO)."
-        items.append(_item("models", "Upscale models", "action",
-                           f"Needed for your settings: {names}. Downloaded from the model authors (about 70-200 MB).",
+            blocked = blocked or "Install OpenVINO first. The colour model runs on it."
+        items.append(_item("models", "AI models", "action",
+                           "Still to download from the model authors. About 70 to 200 MB.",
                            action="models", action_label="Download models", blocked=blocked))
     else:
         import setup_models  # noqa: PLC0415
 
-        detail = f"Ready: {setup_models.SPAN_MODEL_NAME} (albedo), {setup_models.BLENDED_NORMAL_MODEL} (normals)."
-        items.append(_item("models", "Upscale models", "ok", detail))
+        detail = f"{setup_models.SPAN_MODEL_NAME} (colour), {setup_models.BLENDED_NORMAL_MODEL} (surface)"
+        items.append(_item("models", "AI models", "ok", detail))
 
     if frame_engine.ready():
-        items.append(_item("renderdoc", "Frame Inspector (RenderDoc)", "ok", "Ready to save and study frames."))
+        items.append(_item("renderdoc", "Frame Inspector (RenderDoc)", "ok", "Ready to save frames."))
     else:
         items.append(_item("renderdoc", "Frame Inspector (RenderDoc)", "optional",
                            "Only needed to save frames with F10. A free tool from renderdoc.org, 97 MB "
-                           "(204 MB installed).", action="renderdoc", action_label="Download RenderDoc"))
+                           "(204 MB once installed).", action="renderdoc", action_label="Download RenderDoc"))
 
     webview = webview2_version()
     if webview:
         items.append(_item("webview2", "Desktop window (WebView2)", "ok", f"Microsoft Edge WebView2 {webview}"))
     else:
         items.append(_item("webview2", "Desktop window (WebView2)", "warning",
-                           "WebView2 runtime not found; the GUI opens in a browser window instead.",
+                           "WebView2 isn't installed, so the app opens in your browser instead.",
                            link=WEBVIEW2_URL, link_label="Get WebView2"))
 
     game_dir = str(cfg.get("game_dir") or "")
@@ -243,23 +242,23 @@ def assess(cfg: Dict[str, Any]) -> Dict[str, Any]:
         items.append(_item("game", "World of Tanks", "ok", f"{client.get('version') or '?'} at {game_dir}"))
         reason = _shadow_support(game_dir)
         if reason is None:
-            items.append(_item("shadows", "Shadow & EXE features", "ok", "Supported on this client build."))
+            items.append(_item("shadows", "Graphics patch", "ok", "Works with this game version."))
         else:
-            items.append(_item("shadows", "Shadow & EXE features", "info",
-                               f"Unavailable on this client until the mod is updated for it ({reason})."))
+            items.append(_item("shadows", "Graphics patch", "info",
+                               f"Not available for this game version until the mod is updated for it ({reason})."))
     else:
         items.append(_item("game", "World of Tanks", "warning",
-                           f"Not found at {game_dir or '(not set)'}. Set the game folder below.",
+                           f"World of Tanks isn't at {game_dir or '(no folder set)'}. Choose the game folder.",
                            action="set-game-dir", action_label="Set game folder"))
 
     vram = max((a["vram_bytes"] for a in adapters), default=0)
     profile = vram_streaming_profile(vram or None)
     current = str(cfg.get("profile") or "stock")
-    note = f"{_gib(vram)} dedicated VRAM → {profile} streaming profile" if vram else \
-        f"VRAM unknown → {profile} streaming profile"
+    note = f"{_gib(vram)} video memory → {profile} profile" if vram else \
+        f"Video memory unknown → {profile} profile"
     if current != profile:
         note += f" (your setting: {current})"
-    items.append(_item("vram", "Texture streaming", "info", note + "."))
+    items.append(_item("vram", "Video memory", "info", note + "."))
 
     cache_dir = app_paths.resolve_storage_paths(cfg)["cache_dir"]
     try:
@@ -268,15 +267,17 @@ def assess(cfg: Dict[str, Any]) -> Dict[str, Any]:
     except OSError:
         free = None
     if free is None:
-        items.append(_item("disk", "Disk space", "warning", f"Could not read free space for {cache_dir}."))
+        items.append(_item("disk", "Disk space", "warning", "Couldn't read the free space where finished upscales are kept."))
     elif free < MIN_FREE_BYTES:
         items.append(_item("disk", "Disk space", "warning",
-                           f"Only {_gib(free)} free at {cache_dir}; the texture cache can grow to 10+ GB."))
+                           f"Only {_gib(free)} free where finished upscales are kept. They can grow past 10 GB."))
     else:
         items.append(_item("disk", "Disk space", "ok", f"{_gib(free)} free at {cache_dir}."))
 
     pending = [i["id"] for i in items if i["state"] == "action" and i.get("action") in ACTIONS and not i.get("blocked")]
     return {"items": items, "pending": pending, "data_dir": app_paths.DATA_ROOT,
+            "gpus": [{"name": a["name"], "vram_bytes": a["vram_bytes"]} for a in adapters],
+            "streaming_profile": profile,
             "installed": app_paths.is_installed(), "version": app_paths.app_version()}
 
 
@@ -331,7 +332,7 @@ def _download(url: str, sha256: str, dest: str, emit: Callable[[str], None],
                     last_pct = pct
                     emit(f"{os.path.basename(dest)}: {done >> 20} MB" + (f" of {total >> 20} MB" if total else ""))
         if digest.hexdigest() != sha256:
-            raise RuntimeError(f"Checksum mismatch for {url}; the download was discarded")
+            raise RuntimeError(f"Checksum mismatch: the download from {url} was thrown away. Try again.")
         if cancel_event is not None and cancel_event.is_set():
             raise BuildCancelled("Cancelled")
         os.replace(tmp, dest)
@@ -355,7 +356,7 @@ def _install_tools(emit: Callable[[str], None], cancel_event: Optional[threading
                 for member in REALESRGAN_MEMBERS:
                     source = names.get(member)
                     if source is None:
-                        raise RuntimeError(f"{member} is missing from the Real-ESRGAN release archive")
+                        raise RuntimeError(f"The Real-ESRGAN download has no {member}. Try again later.")
                     target = os.path.join(esr_dir, *member.split("/"))
                     os.makedirs(os.path.dirname(target), exist_ok=True)
                     with zf.open(source) as src, open(target + ".tmp", "wb") as dst:
@@ -379,7 +380,7 @@ def _install_renderdoc(emit: Callable[[str], None], cancel_event: Optional[threa
         source = os.path.join(unpacked, top[0]) if len(top) == 1 else unpacked
         for required in (frame_engine.APP.name, frame_engine.DLL.name):
             if not os.path.isfile(os.path.join(source, required)):
-                raise RuntimeError(f"{required} is missing from the RenderDoc archive")
+                raise RuntimeError(f"The RenderDoc download has no {required}. Try again later.")
         if not os.path.isdir(target):
             os.rename(source, target)
         else:
@@ -405,7 +406,7 @@ def _install_renderdoc(emit: Callable[[str], None], cancel_event: Optional[threa
 
 def _install_openvino(emit: Callable[[str], None], cancel_event: Optional[threading.Event]) -> str:
     if not os.path.isfile(OPENVINO_REQUIREMENTS):
-        raise RuntimeError("requirements-openvino.txt is missing")
+        raise RuntimeError("This copy of the app has no OpenVINO file list (requirements-openvino.txt).")
     python = sys.executable
     if os.path.basename(python).lower() == "pythonw.exe":
         console = os.path.join(os.path.dirname(python), "python.exe")
@@ -425,12 +426,12 @@ def _install_openvino(emit: Callable[[str], None], cancel_event: Optional[thread
         if line.strip():
             emit(line.strip()[:300])
     if proc.wait() != 0:
-        raise RuntimeError(f"pip exited with code {proc.returncode}")
+        raise RuntimeError(f"The OpenVINO install did not finish (pip exited with code {proc.returncode}).")
     importlib.invalidate_caches()
     cached = getattr(hw_compute, "_detect_compute_devices_cached", None)
     if cached is not None and hasattr(cached, "cache_clear"):
         cached.cache_clear()
-    return "OpenVINO installed. Restart the GUI to use it for upscaling."
+    return "OpenVINO installed. Restart the app to use it for upscaling."
 
 
 def _install_models(cfg: Dict[str, Any], emit: Callable[[str], None],
@@ -438,7 +439,7 @@ def _install_models(cfg: Dict[str, Any], emit: Callable[[str], None],
     import setup_models  # noqa: PLC0415
 
     if missing_tools():
-        raise RuntimeError("Download the upscaler tools first")
+        raise RuntimeError("Download the upscaler tools first.")
     ov = openvino_version() is not None
     needed = missing_models(cfg, openvino=ov)
     ncnn_dir = Path(_realesrgan_dir()) / "models"
@@ -455,13 +456,13 @@ def _install_models(cfg: Dict[str, Any], emit: Callable[[str], None],
             raise RuntimeError("Cancelled")
         if needed["openvino"] or (ov and missing_models(cfg, openvino=True)["openvino"]):
             if not ov:
-                raise RuntimeError("Install OpenVINO first")
+                raise RuntimeError("Install OpenVINO first.")
             setup_models.install_openvino_models(ncnn_dir, Path(OV_MODELS_DIR))
     sink.flush()
     left = missing_models(cfg, openvino=ov)
     if left["ncnn"] or left["openvino"]:
-        raise RuntimeError(f"Still missing after download: {', '.join(left['ncnn'] + left['openvino'])}")
-    return "Upscale models ready"
+        raise RuntimeError(f"Some AI models are still missing after the download: {', '.join(left['ncnn'] + left['openvino'])}")
+    return "AI models ready"
 
 
 def run_action(action: str, cfg: Dict[str, Any], progress_cb: Optional[ProgressCb] = None,

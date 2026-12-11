@@ -209,7 +209,7 @@
         });
         if (!res.cancelled && res.path) await openReplay(res.path);
       } catch (err) {
-        toast(`Browse failed: ${err.message}`, "err");
+        toast(`Couldn't open the file picker: ${err.message}`, "err");
       }
     });
     $("replaySearchInput").addEventListener("input", W.debounce(filtersChanged, 120));

@@ -135,6 +135,14 @@ class AssessTests(unittest.TestCase):
         self.assertEqual(items["vcredist"]["link"], sa.VCREDIST_URL)
         self.assertEqual(items["webview2"]["state"], "warning")
 
+    def test_the_detected_card_and_fitting_profile_are_reported(self):
+        result = sa.assess(self.cfg)
+        self.assertEqual(result["gpus"], [{"name": AMD["name"], "vram_bytes": 16 * GIB}])
+        self.assertEqual(result["streaming_profile"], "enthusiast")
+        self.mocks["list_gpu_adapters"].return_value = []
+        result = sa.assess(self.cfg)
+        self.assertEqual((result["gpus"], result["streaming_profile"]), ([], "stock"))
+
     def test_vram_note_mentions_profile_mismatch(self):
         items, _ = self._items()
         self.assertIn("enthusiast", items["vram"]["detail"])

@@ -56,6 +56,7 @@ import { openTextureComparison, bindComparisonDialog } from "/static/comparison.
       setReloading(false);
     }
 
+    restoreSettingsSection();
     loadGarageSnapshot();
     loadVehicleFacts();
     await statusReady;

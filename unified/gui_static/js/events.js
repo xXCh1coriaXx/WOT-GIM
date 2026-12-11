@@ -28,12 +28,12 @@
       try {
         if (!(await flushUnsavedEdits())) return;
         if (state.jobRunning) {
-          toast("Storage migration is in progress; wait for it to finish before rebuilding.", "warn");
+          toast("Your files are being moved. Wait for that to finish first.", "warn");
           return;
         }
         triggerAction("/api/actions/build", { target: "all" }, "Rebuilding All");
       } catch (err) {
-        toast(`Rebuild All failed: ${err.message}`, "err");
+        toast(`Couldn't rebuild everything: ${err.message}`, "err");
       }
     });
     $("btnVerifyAll").addEventListener("click", () => triggerAction("/api/actions/verify", {}, "Verifying"));
@@ -52,32 +52,19 @@
           // Old server gone, new one not listening yet.
         }
       }
-      throw new Error("the new GUI did not come up; start it again manually");
+      throw new Error("the app did not come back; start it again yourself");
     }
 
-    $("btnSetupRecheck").addEventListener("click", loadSetup);
-    $("setupItems").addEventListener("click", (e) => {
-      const btn = e.target.closest("[data-setup-action]");
-      if (!btn) return;
-      const action = btn.dataset.setupAction;
-      if (action === "set-game-dir") {
-        $("cfgGameDir").scrollIntoView({ block: "center" });
-        $("cfgGameDir").focus();
-        return;
-      }
-      const item = (state.setup?.items || []).find((i) => i.action === action);
-      triggerAction("/api/setup/run", { action }, item?.action_label || "Setup");
-    });
     $("btnRestartGui").addEventListener("click", async () => {
       if (state.jobRunning) {
-        toast("Wait for the running job to finish (or cancel it) before restarting.", "warn");
+        toast("Wait for the running job to finish, or cancel it, before reloading.", "warn");
         return;
       }
       state.restarting = true;
       $("btnRestartGui").disabled = true;
       try {
-        if (!(await flushUnsavedEdits())) throw new Error("unsaved changes could not be saved");
-        if (state.jobRunning) throw new Error("storage migration is still running");
+        if (!(await flushUnsavedEdits())) throw new Error("your changes couldn't be saved");
+        if (state.jobRunning) throw new Error("your files are still being moved");
         setReloading(true, "Loading the new code");
         const oldToken = await getSession();
         const result = await apiFetch("/api/restart", { method: "POST" });
@@ -91,7 +78,7 @@
         setReloading(false);
         state.restarting = false;
         $("btnRestartGui").disabled = state.jobRunning;
-        toast(`Restart failed: ${err.message}`, "err");
+        toast(`Couldn't reload the app: ${err.message}`, "err");
       }
     });
     $("btnShutdown").addEventListener("click", async () => {
@@ -106,9 +93,9 @@
       }
       try {
         await apiFetch("/api/shutdown", { method: "POST" });
-        toast("Server shutting down. You may close this tab.", "warn");
+        toast("The app is stopping. You can close this tab.", "warn");
       } catch (err) {
-        toast(`Shutdown error: ${err.message}`, "err");
+        toast(`Couldn't stop the app: ${err.message}`, "err");
       }
     });
 
@@ -168,7 +155,7 @@
         }
         await triggerAction("/api/actions/build", { target: key, mark: Boolean(tank.mark_badges) }, `Rebuilding ${tankInfo(tank, state.vehicleFacts).name}`);
       } catch (err) {
-        toast(`Build failed: ${err.message}`, "err");
+        toast(`Couldn't build: ${err.message}`, "err");
       }
     };
 
@@ -376,13 +363,13 @@
       try {
         if (await flushUnsavedEdits()) {
           if (state.jobRunning) {
-            toast("Storage migration is in progress; wait for it to finish.", "warn");
+            toast("Your files are being moved. Wait for that to finish first.", "warn");
             return;
           }
           triggerAction("/api/actions/build", { target: "camos" }, "Building Selected Camouflages");
         }
       } catch (err) {
-        toast(`Build failed: ${err.message}`, "err");
+        toast(`Couldn't build: ${err.message}`, "err");
       }
     });
     $("catalogGrid").addEventListener("click", (e) => {
@@ -398,75 +385,7 @@
       $("catalogGrid").querySelector(`[data-open-added-tank="${state.activeVehicle}"]`)?.focus();
     });
 
-    // Settings Form
-    const onSettingsEdit = (e) => {
-      if (e.target.id === "cfgMoveStorageFiles") return;
-      if (e.target.matches("input, select")) {
-        if (e.target.id === "cfgCustomFolders" && $("customFoldersGroup")) {
-          $("customFoldersGroup").hidden = !e.target.checked;
-        }
-        syncSettingsFormToDraft();
-      }
-    };
-    $("settingsForm").addEventListener("input", onSettingsEdit);
-    $("settingsForm").addEventListener("change", onSettingsEdit);
-
-    $("btnBrowseGameDir")?.addEventListener("click", () => browseIntoInput("cfgGameDir", "Select World of Tanks Client Folder"));
-    $("btnOpenGameDir")?.addEventListener("click", () => openFolderPath($("cfgGameDir")?.value.trim()));
-    $("btnDetectGameDirs")?.addEventListener("click", detectGameDirs);
-    $("detectedGameDirs")?.addEventListener("click", (e) => {
-      const btn = e.target.closest("[data-detected-game-dir]");
-      if (!btn) return;
-      $("cfgGameDir").value = btn.dataset.detectedGameDir;
-      $("detectedGameDirs").hidden = true;
-      syncSettingsFormToDraft();
-    });
-
-    $("btnBrowseStorageRoot")?.addEventListener("click", () => browseIntoInput("cfgStorageRoot", "Select Storage Root Folder", state.storage?.paths?.storage_root));
-    $("btnOpenStorageRoot")?.addEventListener("click", () => openFolderPath($("cfgStorageRoot")?.value.trim() || state.storage?.paths?.storage_root || state.storage?.usage?.storage_root?.path));
-    $("btnResetStoragePaths")?.addEventListener("click", () => {
-      if ($("cfgStorageRoot")) $("cfgStorageRoot").value = "";
-      if ($("cfgCustomFolders")) $("cfgCustomFolders").checked = false;
-      if ($("customFoldersGroup")) $("customFoldersGroup").hidden = true;
-      if ($("cfgCacheDir")) $("cfgCacheDir").value = "";
-      if ($("cfgOutDir")) $("cfgOutDir").value = "";
-      if ($("cfgOvCacheDir")) $("cfgOvCacheDir").value = "";
-      syncSettingsFormToDraft();
-    });
-
-    $("btnBrowseCacheDir")?.addEventListener("click", () => browseIntoInput("cfgCacheDir", "Select Upscaled Texture Cache Folder", state.storage?.paths?.cache_dir || state.storage?.defaults?.cache_dir));
-    $("btnOpenCacheDir")?.addEventListener("click", () => openFolderPath($("cfgCacheDir")?.value.trim() || state.storage?.paths?.cache_dir || state.storage?.defaults?.cache_dir));
-    $("btnBrowseOutDir")?.addEventListener("click", () => browseIntoInput("cfgOutDir", "Select Built Packages Output Folder", state.storage?.paths?.out_dir || state.storage?.defaults?.out_dir));
-    $("btnOpenOutDir")?.addEventListener("click", () => openFolderPath($("cfgOutDir")?.value.trim() || state.storage?.paths?.out_dir || state.storage?.defaults?.out_dir));
-    $("btnBrowseOvCacheDir")?.addEventListener("click", () => browseIntoInput("cfgOvCacheDir", "Select OpenVINO Model Cache Folder", state.storage?.paths?.ov_cache_dir || state.storage?.defaults?.ov_cache_dir));
-    $("btnOpenOvCacheDir")?.addEventListener("click", () => openFolderPath($("cfgOvCacheDir")?.value.trim() || state.storage?.paths?.ov_cache_dir || state.storage?.defaults?.ov_cache_dir));
-
-    $("btnRefreshStorage")?.addEventListener("click", async () => {
-      const btn = $("btnRefreshStorage");
-      if (btn) btn.disabled = true;
-      try {
-        await loadStorage();
-      } finally {
-        if (btn) btn.disabled = false;
-      }
-    });
-    $("btnScanStaleVersions")?.addEventListener("click", scanStaleVersions);
-    $("btnCleanStaleVersions")?.addEventListener("click", cleanStaleVersions);
-    $("btnScanUnusedCache")?.addEventListener("click", scanUnusedCache);
-    $("btnPruneUnusedCache")?.addEventListener("click", pruneUnusedCache);
-
-    $("settingsForm").addEventListener("submit", async (e) => {
-      e.preventDefault();
-      if (!state.draft) return;
-      try {
-        if (await flushUnsavedEdits()) {
-          $("settingsSaveMsg").textContent = "Saved";
-          setTimeout(() => ($("settingsSaveMsg").textContent = ""), 2500);
-        }
-      } catch (err) {
-        toast(`Failed to save settings: ${err.message}`, "err");
-      }
-    });
+    bindSettings();
 
     bindComparisonDialog();
 

@@ -20,8 +20,8 @@ Four tabs sit in the header: **Garage**, **Graphics**, **Replays** and **Setting
 | Tank page and Add tank | `panel-vehicles` | Garage, with **‹ Garage** | The tank page (`#myVehiclesView`: textures, camouflages and attachments per tank, plus **Enabled** and **Build & Sync** that the cards no longer carry) and **Add tank** (`#vehiclesCatalog`). |
 | **Graphics** | `panel-shadows` (`data-tab="shadows"`) | Graphics | Three groups of options (Shadows, Water and ground, Experimental), the "Game program status" fold and **Remove everything** at the bottom. |
 | **Replays** | `panel-replays` (`data-tab="replays"`) | Replays | One Camera Studio line, a sticky toolbar and the replay list grouped by day. |
-| **Settings** | `panel-settings` (`data-tab="settings"`) | Settings | Setup Assistant, game folder, defaults, hardware, storage, window options and Git info. |
-| Frame Inspector | `panel-inspector` | Settings, with **‹ Settings** | Opens a replay for F10 and lists the saved frames. Opened by **Open Frame Inspector** in Settings. Its buttons act at once and change no settings. |
+| **Settings** | `panel-settings` (`data-tab="settings"`) | Settings | A side list with five sections, one on screen at a time: Game, Quality, Storage, App, Advanced (see below). |
+| Frame Inspector | `panel-inspector` | Settings, with **‹ Settings** | Opens a replay for F10 and lists the saved frames. Opened by **Open Frame Inspector** in Settings > Advanced. Its buttons act at once and change no settings. |
 
 `showPage(page)` (in `js/shell.js`) is the only way to change page. It updates the tab, panel, `aria-selected`, `hidden` and the roving `tabindex`, and remembers the page with `/api/ui-state`. Saved last-page values `vehicles`, `camos`, `attachments` and `inspector` and the startup tab values `tanks`, `vehicles`, `shadows`, `replays` still work. The tabs answer to the arrow keys, Home and End.
 
@@ -63,11 +63,27 @@ A thin footer: a dot, **Ready** or the current job, and **Show log**. It is coll
 - There is no Save button. The apply area saves as part of **Apply to game**, and **Save for later** saves without applying. **Never add a save button inside a tab.**
 - Saving patches changed fields (`flushUnsavedEdits()`, `PATCH /api/config`). Edits made while the request runs stay in the draft. If the file changed on disk too, the edits are merged. If both changed the same setting, `#configConflictDialog` asks the user what to do.
 - A draft is never lost silently: changing page, a failed save and a refused conflict dialog leave it alone, **Discard** asks first, and the browser warns before a page reload while it is unsaved.
-- An orange dot (`.tab-dot`) marks tabs with unsaved or pending changes. The Garage dot covers the tank pages too.
+- An orange dot (`.tab-dot`) marks a header tab only for unsaved edits made on that tab (`tabDotStates` in `js/settings_model.js`), never for what the server plan still has to apply. The Garage dot covers the tank pages too. Settings also gets one when the setup check needs something.
 
 **Default values stay live.** An item set to **Default** has no scale of its own, so it follows the global default in Settings. Never save the resolved number into the item.
 
-**AI models aren't a choice.** Settings shows which ones are used, with no dropdowns.
+**AI models aren't a choice.** Settings > Advanced shows which ones are used, with no dropdowns.
+
+## The Settings page
+
+`js/settings_model.js` holds the pure parts (section keys, the setup summary, dots, the compute-mode sentence, video memory, storage rows), `js/settings.js` draws and wires them, and `tests/test_settings_ui.js` tests both. Controls keep their ids and write the same draft keys as before; rendering never changes a saved value.
+
+- **Side list** (`#settingsNav`, a vertical `tablist`; a row under 900 px): Game, Quality, Storage, App, Advanced. One `.settings-section` panel is shown (`showSettingsSection`); the arrow keys, Home and End move and select, and the last section is remembered by `/api/ui-state` (`settings_section`). A dot on a section means an unsaved edit there, a failed setup check (Game; disk space is Storage) or a game folder that isn't found.
+- **Game**: one row with Found / Not found, the version, the folder (`#cfgGameDir`) and Change… / Find it / Open. Under it the setup check is one line, **This PC is ready**, or only the rows that need attention, each with one sentence and its button (`setupSummary`: loading, failed, ready, attention). **Install what's missing** runs `runSetupSteps`. **Show all N checks** is a plain name and value table: versions, device names and paths live only there.
+- **Quality**: colour, surface and camouflage detail as the same radio cards as the tank page (`cfgDefTankAm`, `cfgDefTankAnm`, `cfgDefCamoScale`, saved as `defaults`), **Use sharper camouflages in the game** (`include_camos`), and **Video memory** (`profile`) named by card size with the detected card and the choice that fits it marked (`/api/setup` returns `gpus` and `streaming_profile`). Tanks with their own choice keep it.
+- **Storage**: a bar and a table of finished upscales, built packages and the AI model cache, free space once, paths in the tooltip and behind **Open folder**. **Move…** really moves the files (`/api/storage/migrate`) after a confirmation. **Clean up** has two actions; each says what it deletes, and finished upscales say they can take hours to make again.
+- **App**: start page, window options, version and data folder.
+- **Advanced**: what does the upscaling (`compute_mode`) and **Allow the Intel NPU** (`use_npu`) are shown as one sentence (`computeModeSummary`, the same rule as `effective_compute_mode`); the NPU switch is greyed out, never changed, when the mode has no NPU. Then efficient cores, graphics card number, the fixed AI models, a closed **Folders** fold (the draft `paths`; it doesn't move files), Frame Inspector (with **Download RenderDoc**) and, only when run from source, the Git info.
+- Every destructive or long action asks with `confirmDialog` and says exactly what it does (checked against `clean_stale_version_packages`, `prune_unused_cache` and `migrate_storage_folders`).
+
+## First start
+
+There is no wizard. The Garage hero walks through it: `no-client` (Choose folder) then `setup` (Install what's missing) then `first-tank` (Add tank) then `changes` (Apply to game). `runSetupSteps` runs the recommended steps one after another, stops at the first failure or cancel, never runs a step twice (a step that still shows as needed after it finished stops the loop with a message in `state.setupNote`) and ends when nothing is left. A session that went through those kinds counts as a first start; after its first successful apply the hero adds one line, **Start the game and set Texture Quality to Maximum.**, which goes away with the next change.
 
 ## The Frame Inspector page
 
@@ -114,7 +130,6 @@ All colours and fonts are variables in `styles.css`. Use those, not new values.
 - **Colours:** dark background (`--bg-base`), orange accent (`--accent`), cream text (`--text-main`).
 - **Fonts:** `--font-heading`, `--font-sans` and `--font-mono`.
 - **Corners:** nearly square (`--radius`, 4px).
-- **Settings forms:** two columns per row.
 
 | Status colour | Meaning |
 |---|---|

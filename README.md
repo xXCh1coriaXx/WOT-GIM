@@ -22,19 +22,16 @@ It uses AI to add detail to tank and camouflage textures, and gives you extra gr
 
 ## Set it up (once)
 
-1. Start **WOT G.I.M** from the Start menu and open **Settings**.
-2. The **Setup Assistant** lists anything your PC still needs. Click the buttons it shows:
-   - **Download tools**
-   - **Install OpenVINO**, which makes upscaling faster on AMD and Intel hardware
-   - **Download models**
-3. Check the game folder. It's usually found for you. If not, click **Auto-Detect** or **Browse…**.
+1. Start **WOT G.I.M** from the Start menu. The top of the **Garage** walks you through the first start: choose the game folder, install what's missing, add your first tank, apply.
+2. **Settings > Game** has the same steps. It shows **This PC is ready**, or lists only what is missing. **Install what's missing** runs the steps one after another (the upscaler tools, OpenVINO, which makes upscaling faster on AMD and Intel hardware, and the AI models), and stops if one fails. **Show all checks** lists everything with versions and device names.
+3. Check the game folder in the same place. It's usually found for you. If not, click **Find it** or **Change…**.
 
 ## Improve your first tank
 
 1. **Close World of Tanks.**
 2. In the **Garage**, click **Add tank**, search for your tank (the real name works, accents don't matter) or use the flag, tier and class buttons, and click **Add**. With garage data, only your garage tanks show until you search. Use the **‹ Garage** button to go back.
 3. Click **Apply to game** at the top of the Garage (it also shows at the bottom of every other page when there is something to apply). The first build of a tank takes a while. Later builds are much quicker.
-4. Start the game and set **Texture Quality** to **Maximum**.
+4. Start the game and set **Texture Quality** to **Maximum**. After your first apply, the Garage reminds you of this once.
 
 That's it. Get close to your tank to see the difference.
 
@@ -50,7 +47,9 @@ That's it. Get close to your tank to see the difference.
 
 For films, hold **Ctrl** in a replay and click **Studio** (or press **F4**). The window has any replay speed, jumps in time, and film effects such as a blurred background (**Both**, **Far only**, or **Near only**) and black bars. In the free camera it adds shot/hit camera reactions and amplified cannon blast waves on trees and grass, and includes camera smoothing. Choose **Handheld** for operator sway and a softer recoil recovery, or **Fixed** for a steady view with a brief vibration when the gun fires or the tank takes a hit. **Shot & hit reaction** controls the strength in both modes. **T** locks on to your tank (with **Other tanks too**, the one in the middle of the screen); the **Tank** tab can also circle it, attach to its hull/turret/gun, or place a 1st-person camera on the commander's **Cupola**, where the flying keys move your seat. Cupola has its own blur, which starts on with **Near only**, the nearest focus and 0%. **Reset look** turns the effects off, and they end with the replay. **Save settings**, at the bottom of every tab, makes every later replay start with your current look, Tank options, flying speed and Camera sliders. To keep several looks, press **Save** and a number in the **Look** tab, then press that number in any replay.
 
-**Frame Inspector.** Save everything the game draws in one frame, for you or an AI agent to study. Pick a replay, click **Open for F10**, pause where you want and press **F10**. Agents that work in this project find the saved frames on their own. It uses RenderDoc, which you install once in **Settings** > **Setup Assistant**. Open the Inspector from **Settings** with **Open Frame Inspector**, and use **‹ Settings** to go back.
+**Settings.** A list on the left: **Game** (folder and the PC check), **Quality** (the detail new tanks and camouflages get, and video memory), **Storage** (what is kept where, **Move…**, and clean-up that says what it deletes), **App** (start page, window options, version) and **Advanced** (which hardware upscales, folders, Frame Inspector). An amber dot marks a section that needs you.
+
+**Frame Inspector.** Save everything the game draws in one frame, for you or an AI agent to study. Pick a replay, click **Open for F10**, pause where you want and press **F10**. Agents that work in this project find the saved frames on their own. It uses RenderDoc, which you install once in **Settings > Advanced** (**Download RenderDoc**). Open the Inspector from the same place with **Open Frame Inspector**, and use **‹ Settings** to go back.
 
 ### Graphics options
 
@@ -66,7 +65,7 @@ These are on the **Graphics** tab, except the last one. A switch that is off sho
 | Sharper shadows far away | Keeps shadows sharp further away. Needs Longer shadow distance. |
 | High-resolution shadows | Higher-resolution shadows. 3× is a good start; 4× needs a strong card. |
 | Sharper building shadows (experimental) | Doubles the resolution of building and landscape shadows, for about 150 MB more video memory. Easiest to see when zoomed in on distant places. Off by default. Needs High-resolution shadows. |
-| VRAM Streaming Profile (in **Settings**) | Picked for you. **Enthusiast** for 16 GB cards, **Midrange** for 8–12 GB, **Stock** for less. |
+| Video memory (in **Settings > Quality**) | Picked for you from your card: **16 GB or more**, **8 to 12 GB**, or **Less than 8 GB**. |
 
 The three options that change the game program (Longer shadow distance, Sharper shadows far away, High-resolution shadows) only work on **EU client 2.4.2.1 #1011**. On other versions they stay off until the mod is updated. The texture features work on any version.
 
@@ -93,10 +92,10 @@ Close the game and the app, then uninstall from **Windows Settings → Apps**. T
 
 | Problem | Try this |
 |---|---|
-| The game isn't found | In **Settings**, choose the main World of Tanks folder. |
+| The game isn't found | In **Settings > Game**, choose the main World of Tanks folder. |
 | "File is in use" | Close the game and the Wargaming launcher, then try again. |
 | Textures don't look sharper | Set Texture Quality to **Maximum** and get close to the tank. The game uses smaller textures at a distance on purpose. |
-| I want proof it's working | Turn on **MIP Badges** for the tank and click **Apply to game**. Coloured labels on the tank show which texture size is loaded. Turn them off when you're done. |
+| I want proof it's working | Turn on **Size labels** for the tank and click **Apply to game**. Coloured labels on the tank show which texture size is loaded. Turn them off when you're done. |
 | The uninstaller says the app is running | Close it from the tray icon too. |
 | The app opens in a browser | Install Microsoft Edge WebView2 to get the normal window. |
 

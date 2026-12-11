@@ -256,7 +256,8 @@ function currentApplyState() {
   const tankNames = Object.fromEntries((state.draft?.tanks || []).map((t) => [t.key, tankInfo(t, state.vehicleFacts).name]));
   return computeApplyState({
     status: state.status, plan, planError: error, diff, jobs: state.jobs, jobRunning: state.jobRunning,
-    gameRunning: state.gameRunning, lastOutcome: state.lastOutcome, setup: state.setup,
+    gameRunning: state.gameRunning, lastOutcome: state.lastOutcome, setup: state.setup, setupNote: state.setupNote,
+    setupRunning: state.setupRunning, firstStart: state.firstStart,
     saving: state.savingAll, tankNames, shadows: state.draft?.shadows,
   });
 }
@@ -268,7 +269,7 @@ function applyAreaHtml(model, { compact }) {
     `<button type="button" class="btn ${cls}" data-apply-action="${b.id}"${b.disabled ? " disabled" : ""}>${escapeHtml(b.label)}</button>`;
   const notes = [...model.notes];
   const tq = state.status?.preferences?.texture_quality;
-  if (!compact && tq != null && Number(tq) !== 0) {
+  if (!compact && !model.firstApply && tq != null && Number(tq) !== 0) {
     notes.push("Texture Quality isn't on Maximum in the game's graphics settings, so sharper textures won't show.");
   }
   return `
@@ -312,11 +313,23 @@ function renderApplyInto(el, model, options) {
 // Kinds that need the user's attention on pages other than the Garage.
 const APPLY_BAR_KINDS = new Set(["changes", "save-only", "bad-folder", "game-running", "working", "failed"]);
 
+// A session that begins with no game folder, missing parts or no tanks is a first start. Once the line that follows
+// its first apply has been shown and goes away again, it is over.
+function trackFirstStart(model) {
+  if (["no-client", "setup", "first-tank"].includes(model.kind)) state.firstStart = true;
+  if (model.firstApply) state.firstApplyShown = true;
+  else if (state.firstApplyShown) {
+    state.firstStart = false;
+    state.firstApplyShown = false;
+  }
+}
+
 function renderApplyArea() {
   const hero = $("applyHero");
   const bar = $("applyBar");
   if (!hero || !bar) return;
   const model = currentApplyState();
+  trackFirstStart(model);
   syncGamePolling(model);
   renderApplyInto(hero, model, { compact: false });
   const showBar = state.page !== "tanks" && APPLY_BAR_KINDS.has(model.kind);
@@ -385,6 +398,7 @@ const APPLY_ACTIONS = {
   cancel: () => apiFetch("/api/actions/cancel", { method: "POST" }).catch((err) => toast(`Could not cancel: ${err.message}`, "err")),
   chooseFolder: () => {
     showPage("settings");
+    showSettingsSection("game");
     $("cfgGameDir").focus();
   },
   addTank: () => {
@@ -403,26 +417,53 @@ function bindApplyArea() {
   }
 }
 
-// The first-start button: runs the recommended setup steps one after another and stops at the first failure.
+// The first-start button: runs the recommended setup steps one after another.
+// It stops at the first failure, and it never starts the same step twice: a step that still shows as needed after it
+// finished stops the loop with a message instead of repeating.
 const doneWaiters = [];
 const waitForJobDone = () => new Promise((resolve) => doneWaiters.push(resolve));
 function resolveDoneWaiters(outcome) {
   doneWaiters.splice(0).forEach((resolve) => resolve(outcome));
 }
 
+const MAX_SETUP_STEPS = 6;
+
+// Returns why it stopped ("done" when nothing is left), and leaves a message in state.setupNote when the user needs to know.
 async function runSetupSteps() {
-  if (state.setupRunning || state.jobRunning) return;
+  if (state.setupRunning || state.jobRunning) return "busy";
   state.setupRunning = true;
+  state.setupNote = "";
+  const ran = new Set();
+  const stop = (reason, note = "") => {
+    state.setupNote = note;
+    if (note) toast(note, "warn");
+    return reason;
+  };
   try {
-    for (let step = 0; step < 10; step += 1) {
+    for (let step = 0; step < MAX_SETUP_STEPS; step += 1) {
       await loadSetup();
-      const next = (state.setup?.items || []).find((i) => i.state === "action" && !i.blocked && i.action !== "set-game-dir");
-      if (!next) return;
+      if (state.setupError) return stop("check-failed", "Couldn't check this PC, so setup stopped.");
+      const next = pendingSetupSteps(state.setup)[0];
+      if (!next) {
+        const stuck = (state.setup?.items || []).find((i) => i.state === "action" && i.blocked);
+        return stuck ? stop("blocked", `${stuck.title} can't be installed yet. ${stuck.blocked}`) : "done";
+      }
+      if (ran.has(next.action)) {
+        return stop("stuck", `${next.title} finished, but it still shows as missing. Restart the app, then check again.`);
+      }
+      ran.add(next.action);
       const finished = waitForJobDone();
-      if (!(await triggerAction("/api/setup/run", { action: next.action }, next.action_label || "Setup"))) return;
+      if (!(await triggerAction("/api/setup/run", { action: next.action }, next.action_label || "Setup"))) {
+        doneWaiters.splice(0);
+        return stop("not-started");
+      }
       const outcome = await finished;
-      if (!outcome || outcome.ok === false) return;
+      if (!outcome || outcome.ok === false) {
+        return stop("failed", outcome?.cancelled ? "Setup was cancelled."
+          : `${next.title} didn't finish. The log has the details.`);
+      }
     }
+    return stop("too-many", "Setup stopped after too many steps. Check this PC again.");
   } finally {
     state.setupRunning = false;
     loadSetup();

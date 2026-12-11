@@ -34,6 +34,16 @@ test("loading: no status yet", () => {
   assert.deepEqual(s.buttons, []);
 });
 
+test("without a plan it never claims the game is up to date", () => {
+  for (const status of [okStatus(), okStatus([])]) {
+    assert.equal(run({ status, plan: null }).kind, "loading");
+    const broken = run({ status, plan: null, planError: "No connection" });
+    assert.equal(broken.kind, "plan-error");
+    assert.equal(broken.text, "No connection");
+    assert.deepEqual(ids(broken), ["retryPlan"]);
+  }
+});
+
 test("no client", () => {
   const s = run({ status: { client: { valid: false }, tanks: [] } });
   assert.equal(s.kind, "no-client");
@@ -115,14 +125,14 @@ test("job running: title, stage, percent, Cancel", () => {
   assert.deepEqual(single.progress, { percent: 40, label: "40%" });
   assert.deepEqual(ids(single), ["cancel"]);
   const batch = run({ jobs: [
-    { id: 1, label: "Unified Core", target: "core", status: "done", percent: 100, detail: "" },
+    { id: 1, label: "Graphics pack", target: "core", status: "done", percent: 100, detail: "" },
     { id: 2, label: "Tiger", target: "a", status: "running", percent: null, detail: "" },
     { id: 3, label: "Sync E 50", target: "b", status: "queued", percent: 0, detail: "" },
   ] });
   assert.equal(batch.title, "Applying…");
   assert.equal(batch.text, "Step 2 of 3 · Tiger");
   assert.equal(batch.progress.percent, null);
-  assert.equal(run({ jobs: [{ id: 1, label: "Unified Core", target: "core", status: "running", percent: 5, detail: "" }] }).title,
+  assert.equal(run({ jobs: [{ id: 1, label: "Graphics pack", target: "core", status: "running", percent: 5, detail: "" }] }).title,
     "Building the graphics pack…");
   assert.equal(run({ jobs: [{ id: 1, label: "Verify Unified", target: null, status: "running", percent: 5, detail: "" }] }).title,
     "Verify Unified…");
@@ -206,11 +216,11 @@ test("the progress line names the part and never a texture file", () => {
   const job = (extra) => ({ id: 2, label: "x", target: null, status: "running", percent: 10,
     detail: "Upscaling tiger_hull_AM.dds", ...extra });
   const text = (target, label, done = "Done") => run({ jobs: [
-    { id: 1, label: "Unified Core", target: "core", status: "done", percent: 100, detail: done },
+    { id: 1, label: "Graphics pack", target: "core", status: "done", percent: 100, detail: done },
     job({ target, label }), { id: 3, label: "Sync b", target: "b", status: "queued", percent: 0, detail: "" }] }).text;
   assert.equal(text("attachments", "3D Attachments"), "Step 2 of 3 · 3D attachments");
   assert.equal(text("camos", "Camouflages"), "Step 2 of 3 · Camouflages");
-  assert.equal(text("core", "Unified Core"), "Step 2 of 3 · Graphics pack");
+  assert.equal(text("core", "Graphics pack"), "Step 2 of 3 · Graphics pack");
   assert.equal(text("a", "Sync Tiger"), "Step 2 of 3 · Tiger");
   assert.doesNotMatch(text("a", "Tiger"), /\.dds/);
   const single = run({ jobs: [job({ target: "a", label: "Tiger" })] });

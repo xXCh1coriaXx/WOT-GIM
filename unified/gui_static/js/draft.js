@@ -34,23 +34,13 @@
     syncDirtyUiState(computeConfigDiff(state.savedConfig, state.draft).hasChanges);
   }
 
+  // A tab gets a dot only for edits made on that tab. Settings also gets one when setup needs something.
   function renderTabDots() {
-    const plan = state.status?.sync_plan;
-    const diff = computeConfigDiff(state.savedConfig, state.draft);
-
-    const tanksPending = Boolean(
-      plan && ((plan.tanks_build || []).length || (plan.tanks_sync || []).length || (plan.tanks_remove || []).length)
-    );
-    if ($("tabDotTanks")) $("tabDotTanks").hidden = !(diff.dirtyTabs.vehicles || tanksPending);
-
-    if ($("tabDotShadows")) $("tabDotShadows").hidden = !(diff.dirtyTabs.shadows || Boolean(plan?.native_apply));
-
-    if ($("tabDotReplays")) $("tabDotReplays").hidden = !(diff.dirtyTabs.replays || Boolean(plan?.replay_studio_action));
-
-    const setupPending = Boolean(
-      state.setup?.items?.some((i) => i.state === "action" && !i.blocked && i.action !== "set-game-dir")
-    );
-    if ($("tabDotSettings")) $("tabDotSettings").hidden = !(diff.dirtyTabs.settings || setupPending);
+    const dots = tabDotStates(computeConfigDiff(state.savedConfig, state.draft), state.setup);
+    for (const [name, id] of [["tanks", "tabDotTanks"], ["shadows", "tabDotShadows"], ["replays", "tabDotReplays"], ["settings", "tabDotSettings"]]) {
+      if ($(id)) $(id).hidden = !dots[name];
+    }
+    renderSettingsSectionDots();
   }
 
   // Everything that depends on the draft or the job state: the apply area, the tab dots and the Vehicles buttons.
@@ -184,8 +174,8 @@
 
   // =========================================================================
   function formatConflictValue(val) {
-    if (val === undefined) return "Default (unset)";
-    if (val === null) return "None / Default";
+    if (val === undefined) return "Default";
+    if (val === null) return "Default";
     if (typeof val === "string") return val || '""';
     return JSON.stringify(val);
   }
@@ -206,9 +196,9 @@
     list.innerHTML = `
       <table class="conflict-table">
         <thead>
-          <tr><th>Setting</th><th>Your Draft</th><th>On Disk</th></tr>
+          <tr><th>Setting</th><th>Your edit</th><th>Saved</th></tr>
         </thead>
-        <tbody>${rows || '<tr><td colspan="3" class="muted">Configuration changed externally.</td></tr>'}</tbody>
+        <tbody>${rows || '<tr><td colspan="3" class="muted">The settings were changed somewhere else.</td></tr>'}</tbody>
       </table>
     `;
 

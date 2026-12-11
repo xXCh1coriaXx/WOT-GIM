@@ -88,7 +88,7 @@ function jobTitle(job, total) {
   if (!job) return "Working…";
   if (total > 1) return "Applying…";
   const label = job.label || "";
-  if (/^(Sync |Cleanup|Native|Blocked)/.test(label)) return "Applying…";
+  if (/^(Sync |Cleanup|Graphics patch|Blocked)/.test(label)) return "Applying…";
   if (JOB_PARTS[job.target]) return `Building ${JOB_PARTS[job.target]}…`;
   if (job.target && !job.target.includes(":") && !["cleanup", "native", "deploy"].includes(job.target)) {
     return `Building ${label}…`;
@@ -96,11 +96,19 @@ function jobTitle(job, total) {
   return `${label || "Working"}…`;
 }
 
+// The setup steps the first-start button can run: needed, not blocked by another step, and not "choose the game folder".
+function pendingSetupSteps(setup) {
+  return (setup?.items || []).filter((i) => i.state === "action" && i.action && !i.blocked && i.action !== "set-game-dir");
+}
+
 function isRealFailure(outcome) {
   return Boolean(outcome) && outcome.ok === false && !outcome.cancelled && !outcome.checks;
 }
 
-// input: {status, plan, planError, diff, jobs, jobRunning, gameRunning, lastOutcome, setup, saving, tankNames, shadows}
+const FIRST_APPLY_LINE = "Start the game and set Texture Quality to Maximum.";
+
+// input: {status, plan, planError, diff, jobs, jobRunning, gameRunning, lastOutcome, setup, setupNote, firstStart,
+//         saving, tankNames, shadows}
 function computeApplyState(input) {
   const { status, plan = null, planError = "", gameRunning = false, lastOutcome = null, setup = null } = input;
   const diff = input.diff || { hasChanges: false, items: [], payload: {} };
@@ -108,7 +116,7 @@ function computeApplyState(input) {
   const tankNames = input.tankNames || {};
   const out = {
     kind: "", tone: "neutral", title: "", text: "", notes: [], count: 0, units: [], groups: [],
-    progress: null, buttons: [], pollGame: false,
+    progress: null, buttons: [], pollGame: false, firstApply: false,
   };
   const button = (id, label, role = "secondary", disabled = false) => ({ id, label, role, disabled });
 
@@ -169,6 +177,29 @@ function computeApplyState(input) {
     };
   }
 
+  // A new PC has unbuilt packages from the start. Those are no changes the user made, so before "changes ready"
+  // come the missing parts and the first tank.
+  const noTanks = !(status.tanks || []).length && planReady && !diff.hasChanges && !(pending && isRealFailure(lastOutcome))
+    && !units.some((u) => u.id.startsWith("tank:"));
+  if (noTanks) {
+    const pendingSetup = pendingSetupSteps(setup);
+    if (pendingSetup.length) {
+      return {
+        ...out, kind: "setup", tone: "warn", title: "Get this PC ready",
+        text: pendingSetup.length === 1 ? `1 thing to install first: ${pendingSetup[0].title}.`
+          : `${pendingSetup.length} things to install first.`,
+        notes: input.setupNote ? [...out.notes, input.setupNote] : out.notes,
+        buttons: [button("setup", "Install what's missing", "primary", Boolean(input.setupRunning))],
+      };
+    }
+    return {
+      ...out, kind: "first-tank", tone: "neutral", title: "Pick your first tank",
+      text: "It gets sharper textures in the game.", pollGame: units.length > 0,
+      buttons: [button("addTank", "Add tank", "primary"),
+        ...(units.length ? [button("apply", "Apply without a tank", "link", Boolean(gameRunning)), ...details] : [])],
+    };
+  }
+
   // A new edit supersedes the old failure: the user is already doing something else.
   if (pending && !diff.hasChanges && isRealFailure(lastOutcome)) {
     return {
@@ -209,26 +240,22 @@ function computeApplyState(input) {
     };
   }
 
+  // Right after a save the new plan is still on its way: don't say "up to date" before it is here.
+  if (!plan) {
+    return planError
+      ? { ...out, kind: "plan-error", tone: "bad", title: "Couldn't check for changes", text: planError,
+          buttons: [button("retryPlan", "Try again", "primary")] }
+      : { ...out, kind: "loading", title: "Checking your game…" };
+  }
+
   const tanks = status.tanks || [];
-  const pendingSetup = (setup?.items || []).filter((i) => i.state === "action" && !i.blocked && i.action !== "set-game-dir");
-  if (!tanks.length && pendingSetup.length) {
-    return {
-      ...out, kind: "setup", tone: "warn", title: "Get this PC ready",
-      text: pendingSetup.length === 1 ? `1 thing to install first: ${pendingSetup[0].title}.`
-        : `${pendingSetup.length} things to install first.`,
-      buttons: [button("setup", "Install what's missing", "primary")],
-    };
-  }
-  if (!tanks.length) {
-    return {
-      ...out, kind: "first-tank", tone: "neutral", title: "Pick your first tank",
-      text: "It gets sharper textures in the game.", buttons: [button("addTank", "Add tank", "primary")],
-    };
-  }
   const enabled = tanks.filter((t) => t.enabled !== false).length;
   const graphics = countGraphicsOptions(input.shadows);
+  // After the first apply of a first start, one line says what to do next.
+  const firstApply = Boolean(input.firstStart) && lastOutcome?.ok === true && !lastOutcome.checks;
   return {
     ...out, kind: "up-to-date", tone: "ok", title: "Your game is up to date",
     text: `${enabled} ${enabled === 1 ? "tank" : "tanks"} · ${graphics} graphics ${graphics === 1 ? "option" : "options"} on`,
+    notes: firstApply ? [...out.notes, FIRST_APPLY_LINE] : out.notes, firstApply,
   };
 }
