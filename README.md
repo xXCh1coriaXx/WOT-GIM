@@ -110,7 +110,7 @@ Close the game and the app, then uninstall from **Windows Settings → Apps**. T
 - Texture mods are ordinary `.wotmod` files. **Patching the game EXE and using the D3D11 proxy go beyond what Wargaming allows for mods, so you use those options at your own risk.**
 - Some antivirus programs may flag the proxy file, `d3d11.dll`.
 - This is a fan project. It isn't made, approved or supported by Wargaming. World of Tanks and its pictures belong to Wargaming.net. Nothing from the game is included here: the app reads the files of your own installation.
-- It comes without any warranty. [Third-party notices](THIRD_PARTY_NOTICES.md) lists the tools and AI models it uses, and who made them.
+- The code is free to use, change and share under the [MIT licence](LICENSE), and comes without any warranty. [Third-party notices](THIRD_PARTY_NOTICES.md) lists the tools and AI models it uses, and who made them.
 
 ---
 

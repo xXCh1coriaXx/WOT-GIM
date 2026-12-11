@@ -1,6 +1,6 @@
 # Third-party notices
 
-WOT G.I.M uses the work below. Each part keeps its own licence. The licence texts of the Python packages are in their `.dist-info` folders inside the installed app, under `python\Lib\site-packages`.
+WOT G.I.M's own code is under the [MIT licence](LICENSE). It also uses the work below, and each part keeps its own licence. The licence texts of the Python packages are in their `.dist-info` folders inside the installed app, under `python\Lib\site-packages`.
 
 ## Included in the installer
 
