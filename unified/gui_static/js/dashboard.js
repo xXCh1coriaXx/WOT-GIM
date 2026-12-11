@@ -159,7 +159,6 @@
     }
 
     const tanks = cfg.tanks || [];
-    if ($("tabCountVehicles")) $("tabCountVehicles").textContent = String(tanks.length);
 
     if (tanks.length === 0) {
       grid.innerHTML = `<div class="card"><p class="muted">No 4K tanks configured yet. Click "+ Add Vehicle" to browse the client catalog.</p></div>`;

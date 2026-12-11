@@ -1,39 +1,71 @@
 # Interface guide
 
-Read this before changing anything in `unified/gui_static/`. It keeps the six tabs feeling like one app.
+Read this before changing anything in `unified/gui_static/`. It keeps the pages feeling like one app.
 
 ## The basics
 
 - **Nothing saves by itself.** Every change goes into a draft. The user saves with one button at the top.
 - **Show the truth.** Only say "Built" or "Applied" after checking the real file.
-- **Keep the Dashboard simple.** Details belong in their own tab.
+- **Keep the Garage simple.** Details belong in their own page.
 - **Explain errors in one line.** Never show a wall of backend messages.
 
-## The six tabs
+## The pages
 
-| Tab | `data-tab` | What belongs there |
+Four tabs sit in the header: **Garage**, **Graphics**, **Replays** and **Settings**. Some pages are sub-pages, so their tab stays selected and a back button (`data-back-to`) returns.
+
+| Page | Panel | Tab that stays selected | What belongs there |
+|---|---|---|---|
+| **Garage** | `panel-tanks` (`data-tab="tanks"`) | Garage | The apply area (hero), the WOTMOD inventory for the build output and active game version, and summary cards for the core mod, vehicles, camouflages and attachments. The camouflage **Manage** button opens the list of selected patterns here. |
+| Tank page and Add tank | `panel-vehicles` | Garage, with **‹ Garage** | **My Vehicles** (textures, camouflages and attachments per tank) and **+ Add from Client**. |
+| **Graphics** | `panel-shadows` (`data-tab="shadows"`) | Graphics | Graphics options. |
+| **Replays** | `panel-replays` (`data-tab="replays"`) | Replays | Standalone Camera Studio toggle/status (`wotgim_camera_studio.wotmod`), detected PC replays list, and controls guide. |
+| **Settings** | `panel-settings` (`data-tab="settings"`) | Settings | Setup Assistant, game folder, defaults, hardware, storage, window options and Git info. |
+| Frame Inspector | `panel-inspector` | Settings, with **‹ Settings** | Opens a replay for F10 and lists the saved frames. Opened by **Open Frame Inspector** in Settings. Its buttons act at once and change no settings. |
+
+`showPage(page)` (in `js/shell.js`) is the only way to change page. It updates the tab, panel, `aria-selected`, `hidden` and the roving `tabindex`, and remembers the page with `/api/ui-state`. Saved last-page values `vehicles` and `inspector` and the startup tab values `tanks`, `vehicles`, `shadows`, `replays` still work. The tabs answer to the arrow keys, Home and End.
+
+The **header** also holds the game status (`World of Tanks 2.4.2.1 · closed|running`, or a red **Game not found**; the game folder is its tooltip) and the **Tools** menu: **Check installation** (`#btnVerifyAll`), **Rebuild everything** (`#btnRebuildAll`), **Reload app** (`#btnRestartGui`) and **Quit** (`#btnShutdown`). It is a real menu: `aria-expanded`, Escape and a click outside close it, the arrow keys move. Reload and Quit are disabled under the same conditions as before.
+
+## One way to apply
+
+Nothing reaches the game except through **Apply to game**. There is one state function, `computeApplyState()` in `js/apply.js`. It is pure: its inputs are the status, the plan, the draft diff, the jobs, whether the game runs, the server's last outcome and the setup items. Its output is `{kind, tone, title, text, notes, count, groups, progress, buttons}`. The hero at the top of the Garage (`#applyHero`) and the compact bar stuck above the activity footer on every other page (`#applyBar`, shown only for `changes`, `game-running`, `working` and `failed`) both render that one answer in `js/shell.js`. Change the wording or a state in `apply.js` and its test (`tests/test_apply_state.js`), never in the views.
+
+| Kind | Title | Main button |
 |---|---|---|
-| **Dashboard** | `tanks` | What's pending, the WOTMOD inventory for the build output and active game version, and summary cards for the core mod, vehicles, camouflages and attachments. The camouflage **Manage** button opens the list of selected patterns here. |
-| **Vehicles** | `vehicles` | **My Vehicles** (textures, camouflages and attachments per tank) and **+ Add from Client**. |
-| **Shadows, Visuals & Proxy** | `shadows` | Graphics options. |
-| **Replay Lab** | `replays` | Standalone Camera Studio toggle/status (`wotgim_camera_studio.wotmod`), detected PC replays list, and controls guide. |
-| **Frame Inspector** | `inspector` | Opens a replay for F10 and lists the saved frames. Its buttons act at once and change no settings. |
-| **Settings & Git** | `settings` | Setup Assistant, game folder, defaults, hardware, storage, window options and Git info. |
+| `loading` | Checking your game… | none |
+| `no-client` | World of Tanks not found | Choose folder |
+| `setup` | Get this PC ready (first start, tools missing) | Install what's missing |
+| `first-tank` | Pick your first tank | Add tank |
+| `up-to-date` | Your game is up to date | none |
+| `changes` | 1 change ready / N changes ready | Apply to game |
+| `game-running` | Close World of Tanks to apply | Apply to game, disabled |
+| `working` | Applying… / Building … | Cancel |
+| `failed` | That didn't work | Try again, plus Show log |
+
+- Count what the user sees: each tank, the core, camouflages, attachments, Camera Studio and the graphics patch is one change. A draft edit and the rebuild it causes are one, because the plan already includes the draft. Edits that rebuild nothing (a setting) count one each.
+- **Apply to game** is `flushUnsavedEdits()`, then `POST /api/actions/apply-core` with `{}`. It sends no `apply_native`, so the graphics patch follows the Graphics settings. If saving fails or the user keeps their edits in the conflict dialog, nothing is applied and the draft stays.
+- Under the button: **See details** (the plan groups), and, with unsaved edits, **Save for later** and **Discard** (which asks first).
+- `failed` comes from the server: `last_outcome` in the SSE `state` event and the `done` event. It survives a reload and clears when the next run starts. A cancelled run (`cancelled: true`) and a Verify report (`checks`) are not failures. An old failure is not shown when nothing is left to apply, or while the user has a new edit.
+- While the game runs, `/api/game-running` is polled every 5 s while the page is visible, and the button enables itself.
+- Never claim success before the server says so, and never invent time estimates.
+
+## The activity footer
+
+A thin footer: a dot, **Ready** or the current job, and **Show log**. It is collapsed by default and opens by itself only when a run fails. Verify results open in a dialog (`#verifyDialog`), problems first, one line each. Questions use `confirmDialog({title, text, action, danger})` on a `<dialog>`, with focus on Cancel. Never use `window.confirm`.
 
 ## Saving
 
-- Every control updates `state.draft`. Changing it back to the saved value clears the unsaved mark.
-- **Save** (`#btnSaveConfig`) is always visible: `Saved ✓` when there's nothing to save, `Save Config (N)` when there is. **Discard** (`#btnDiscardConfig`) appears next to it.
-- **Never add a save button inside a tab.**
-- **Review & Apply** opens the Dashboard plan. The preview includes draft changes and shows packages to build, sync, remove, or skip. The Dashboard's **Apply & Sync** saves first, then runs the plan.
+- **Nothing saves by itself.** Every control updates `state.draft`. Changing it back to the saved value clears the unsaved mark.
+- There is no Save button. The apply area saves as part of **Apply to game**, and **Save for later** saves without applying. **Never add a save button inside a tab.**
 - Saving patches changed fields (`flushUnsavedEdits()`, `PATCH /api/config`). Edits made while the request runs stay in the draft. If the file changed on disk too, the edits are merged. If both changed the same setting, `#configConflictDialog` asks the user what to do.
-- An orange dot (`.tab-dot`) marks tabs with unsaved or pending changes.
+- A draft is never lost silently: changing page, a failed save and a refused conflict dialog leave it alone, **Discard** asks first, and the browser warns before a page reload while it is unsaved.
+- An orange dot (`.tab-dot`) marks tabs with unsaved or pending changes. The Garage dot covers the tank pages too.
 
 **Default values stay live.** An item set to **Default** has no scale of its own, so it follows the global default in Settings. Never save the resolved number into the item.
 
 **AI models aren't a choice.** Settings shows which ones are used, with no dropdowns.
 
-## The Frame Inspector tab
+## The Frame Inspector page
 
 These actions run at once and never create configuration drafts.
 
@@ -41,7 +73,7 @@ These actions run at once and never create configuration drafts.
 - Each saved frame shows its picture and **Show in folder**. Agents find the frames themselves, so there's nothing to copy.
 - Agents study frames with `frame_inspector/frame.py`, not through the app.
 
-Use `apiFetch("/api/inspector", ...)`. Load its state when the tab opens, and poll only while a capture replay is active.
+Use `apiFetch("/api/inspector", ...)`. Load its state when the page opens, and poll only while a capture replay is active.
 
 ## The Replay Lab list
 
@@ -69,7 +101,7 @@ A small script inside the game writes `%LOCALAPPDATA%\WOT-GIM\garage_snapshot.js
 - No snapshot yet? Show a hint asking the user to open the Garage once.
 - A camouflage choice applies to every tank that uses the pattern. The interface must say so.
 - Attachments always upscale 2×.
-- The Dashboard must still let users remove an attachment after they unequip it.
+- The Garage must still let users remove an attachment after they unequip it.
 
 ## Reloading
 
@@ -95,11 +127,11 @@ All colours and fonts are variables in `styles.css`. Use those, not new values.
 
 **MIP badges** go only on texture levels larger than the game's own, and show both sizes when the texture isn't square (`4Kx2K MIP0`). If you change the rules, change `BADGE_RULES_TAG` too, so old builds are redone.
 
-**Accessibility:** when a tab or view changes, update `aria-selected`, `hidden` and the roles with it.
+**Accessibility:** when a page or view changes, update `aria-selected`, `hidden`, `tabindex` and the roles with it (`showPage` does this for pages).
 
 ## Before you finish
 
 1. Every `$("...")` ID in the JavaScript exists in `index.html` or in a template.
 2. `python -m unittest discover -s tests -q -b` passes.
-3. If Node is installed, run `node --test tests/test_camo_ui_races.js tests/test_config_draft_ui.js`.
+3. If Node is installed, run `node --test tests/*.js` (the Python suite does this too).
 4. You've opened the app and looked at it.

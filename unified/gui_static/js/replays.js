@@ -92,7 +92,6 @@
     const listEl = $("replayClientList");
     const emptyEl = $("replayClientEmpty");
 
-    if ($("tabCountReplays")) $("tabCountReplays").textContent = state.replayLoading ? "…" : String(replays.length);
     if ($("replayFolderPath")) {
       $("replayFolderPath").textContent = lab?.replays_dir ? `Folder: ${lab.replays_dir}` : "";
     }

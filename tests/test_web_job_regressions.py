@@ -30,6 +30,33 @@ class JobManagerRegressionTests(unittest.TestCase):
         self.assertFalse(deployed)
         self.assertFalse(manager.state()['last_outcome']['ok'])
 
+    def test_last_outcome_tells_failed_from_cancelled_and_clears_on_next_run(self):
+        manager = JobManager(max_parallel=1)
+        def fail(_progress, _cancel):
+            raise RuntimeError('Disk is full')
+        self.assertTrue(manager.start('apply', fail))
+        self.wait_done(manager)
+        failed = manager.state()['last_outcome']
+        self.assertEqual((failed['ok'], failed['message']), (False, 'Disk is full'))
+        self.assertNotIn('cancelled', failed)
+
+        started = threading.Event()
+        def wait_for_cancel(_progress, cancel_event):
+            started.set()
+            cancel_event.wait(5)
+            raise RuntimeError('stopped')
+        self.assertTrue(manager.start('apply', wait_for_cancel))
+        self.assertIsNone(manager.state()['last_outcome'])
+        self.assertTrue(started.wait(2))
+        self.assertTrue(manager.cancel())
+        self.wait_done(manager)
+        cancelled = manager.state()['last_outcome']
+        self.assertEqual((cancelled['ok'], cancelled['cancelled']), (False, True))
+
+        self.assertTrue(manager.start('apply', lambda *_: None))
+        self.wait_done(manager)
+        self.assertTrue(manager.state()['last_outcome']['ok'])
+
     def test_exclusive_barrier_prevents_overtaking(self):
         manager = JobManager(max_parallel=2)
         started = threading.Event()

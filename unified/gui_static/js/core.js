@@ -38,7 +38,7 @@ function syncCamoDraftFromSelection() {
   state.draft.camo_textures = [...state.camoSelection];
   if (state.camoScaleOverride == null) delete state.draft.camo_scale;
   else state.draft.camo_scale = state.camoScaleOverride;
-  updateApplySyncButton();
+  updateApplyArea();
 }
 
 function tankEffectiveScales(tank) {
@@ -244,7 +244,7 @@ async function flushUnsavedEdits() {
   const base = state.savedConfig;
   if (!computeConfigDiff(base, state.draft).hasChanges) return true;
   state.savingAll = true;
-  updateApplySyncButton();
+  updateApplyArea();
 
   async function save(force = false) {
     const submitted = cloneConfig(state.draft);
@@ -290,7 +290,7 @@ async function flushUnsavedEdits() {
   saveInFlight = save().finally(() => {
     state.savingAll = false;
     saveInFlight = null;
-    updateApplySyncButton();
+    updateApplyArea();
   });
   return saveInFlight;
 }
@@ -366,30 +366,6 @@ function appendLog(line, level = "info") {
   tail.scrollTop = tail.scrollHeight;
 }
 
-function renderVerifyResults(checks) {
-  const box = $("verifyResults");
-  if (!box) return;
-  if (!Array.isArray(checks) || checks.length === 0) {
-    box.hidden = true;
-    box.innerHTML = "";
-    return;
-  }
-  box.hidden = false;
-  box.innerHTML = checks
-    .map(
-      (c) => `
-      <div class="verify-item ${c.ok ? "ok" : "fail"}">
-        <span>${c.ok ? "✓" : "✕"}</span>
-        <div>
-          <strong>${escapeHtml(c.name)}</strong>
-          <div class="muted">${escapeHtml(c.detail || "")}</div>
-        </div>
-      </div>
-    `
-    )
-    .join("");
-}
-
 function connectSSE() {
   if (state.eventSource) state.eventSource.close();
   const es = new EventSource("/api/events");
@@ -417,12 +393,12 @@ function connectSSE() {
     acceptEvent(snapshot);
     state.jobs = snapshot.jobs || [];
     setJobRunning(snapshot.running);
+    // The server remembers how the last run ended, so a failure survives a page reload.
+    state.lastOutcome = snapshot.running ? null : snapshot.last_outcome || null;
     renderActivityQueue();
     updateBuildingBadges();
-    if (snapshot.last_outcome?.checks) renderVerifyResults(snapshot.last_outcome.checks);
-    if (!snapshot.running && snapshot.last_outcome && $("activityStatusText")) {
-      $("activityStatusText").textContent = snapshot.last_outcome.message || "Finished";
-    }
+    if (isRealFailure(state.lastOutcome)) $("activityStatusText").textContent = state.lastOutcome.message || "That didn't work";
+    renderApplyArea();
     if (receivedState || snapshot.revision !== state.status?.job_revision) {
       scheduleRefreshStatus();
     }
@@ -447,6 +423,7 @@ function connectSSE() {
       renderActivityQueue();
       updateBuildingBadges();
       if (running !== state.jobRunning) setJobRunning(running);
+      renderApplyArea();
     } catch {
       // ignore malformed queue event
     }
@@ -484,8 +461,6 @@ function connectSSE() {
         updateBuildingBadges();
       }
       setJobRunning(true);
-      if ($("progressFill")) $("progressFill").style.width = `${Math.min(100, Math.max(0, pct))}%`;
-      if ($("progressLabel")) $("progressLabel").textContent = d.label ? `${pct}% — ${d.label}` : `${pct}%`;
       const runningCount = (state.jobs || []).filter((j) => j.status === "running").length;
       const queuedCount = (state.jobs || []).filter((j) => j.status === "queued").length;
       if ($("activityStatusText")) {
@@ -503,11 +478,19 @@ function connectSSE() {
       const d = JSON.parse(ev.data);
       if (!acceptEvent(d)) return;
       setJobRunning(false);
-      if (d.checks) renderVerifyResults(d.checks);
-      const ok = d.ok !== false;
-      toast(d.message || (ok ? "Task completed" : "Task finished with errors"), ok ? "ok" : "err");
+      state.lastOutcome = d;
+      const failed = isRealFailure(d);
+      if (d.checks) showVerifyResults(d.checks, d.ok);
+      else toast(d.message || (d.ok === false ? "Task finished with errors" : "Task completed"), d.ok !== false ? "ok" : d.cancelled ? "warn" : "err");
+      if (failed) {
+        $("activityStatusText").textContent = d.message || "That didn't work";
+        setDrawerOpen(true);
+      }
+      renderApplyArea();
+      resolveDoneWaiters(d);
     } catch {
       toast("Task completed", "ok");
+      resolveDoneWaiters(null);
     }
     scheduleRefreshStatus();
     scheduleRefreshStorage();
@@ -592,7 +575,6 @@ async function triggerAction(url, body = null, label = "Job") {
     }
     setJobRunning(true);
     if ($("activityStatusText")) $("activityStatusText").textContent = `${label}...`;
-    if (url.includes("verify")) renderVerifyResults([]);
     const data = await apiFetch(url, {
       method: "POST",
       body: body ? JSON.stringify(body) : undefined,
@@ -602,11 +584,14 @@ async function triggerAction(url, body = null, label = "Job") {
       setJobRunning(false);
       toast(data.message || "Everything is already up to date", "ok");
       await refreshStatus();
+      return false;
     }
+    return true;
   } catch (err) {
     state.activeBuild = null;
     setJobRunning(false);
     toast(err.status === 409 ? "Another job is already running" : `${label} failed: ${err.message}`, "warn");
+    return false;
   }
 }
 
@@ -617,7 +602,7 @@ function renderAll() {
   renderSettingsAndGit();
   renderAttachmentPackage();
   if (typeof renderReplayCamStatus === "function") renderReplayCamStatus();
-  updateApplySyncButton();
+  updateApplyArea();
 }
 
 async function loadSetup() {
@@ -688,10 +673,10 @@ function renderSetup() {
       ? `Setup: 1 recommended step for this PC (${pending[0].title}).`
       : `Setup: ${pending.length} recommended steps for this PC.`;
   }
-  renderSyncPlanAndTabDots();
+  updateApplyArea();
 }
 
 function openSetupAssistant() {
-  document.querySelector('[data-tab="settings"]')?.click();
+  showPage("settings");
   $("setupAssistant")?.scrollIntoView({ block: "start" });
 }

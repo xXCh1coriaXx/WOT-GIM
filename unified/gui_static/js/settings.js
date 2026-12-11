@@ -180,7 +180,7 @@
     const targetDesc = cur.custom_folders
       ? "the customized folder paths"
       : (cur.storage_root || "the default %LOCALAPPDATA%\\WOT-GIM location");
-    hint.textContent = `Target: ${targetDesc}. When checked, existing cached textures, built .wotmod packages, and OpenVINO caches will be moved on Save Config.`;
+    hint.textContent = `Target: ${targetDesc}. When checked, existing cached textures, built .wotmod packages, and OpenVINO caches will be moved when you save or apply.`;
   }
 
   function formatFolderMeta(u) {
@@ -373,9 +373,11 @@
     const groups = state.staleVersions?.groups || [];
     const totalFiles = groups.reduce((acc, g) => acc + (Array.isArray(g.files) ? g.files.length : Number(g.files) || 0), 0);
     if (!totalFiles) return;
-    if (!window.confirm(`Remove ${totalFiles} stale WOT-GIM .wotmod file(s) from ${groups.length} older WoT version folder(s)? Other mods will not be touched.`)) {
-      return;
-    }
+    if (!(await confirmDialog({
+      title: "Remove old package files?",
+      text: `${totalFiles} WOT G.I.M package file(s) in ${groups.length} older game version folder(s) will be deleted. Other mods are not touched.`,
+      action: "Remove", danger: true,
+    }))) return;
     const cleanBtn = $("btnCleanStaleVersions");
     const scanBtn = $("btnScanStaleVersions");
     if (cleanBtn) cleanBtn.disabled = true;
@@ -442,9 +444,11 @@
     const unusedCount = Number(state.unusedCache?.unused_count || 0);
     const unusedBytes = Number(state.unusedCache?.unused_bytes || 0);
     if (!unusedCount) return;
-    if (!window.confirm(`Delete ${unusedCount} unused cached texture file(s) (${formatBytes(unusedBytes)}) from disk? Active caches for configured tanks, camos, and attachments will be kept.`)) {
-      return;
-    }
+    if (!(await confirmDialog({
+      title: "Delete unused cache files?",
+      text: `${unusedCount} cached texture file(s) (${formatBytes(unusedBytes)}) will be deleted from disk. Caches your tanks, camouflages and attachments use are kept.`,
+      action: "Delete", danger: true,
+    }))) return;
     const pruneBtn = $("btnPruneUnusedCache");
     const scanBtn = $("btnScanUnusedCache");
     if (pruneBtn) pruneBtn.disabled = true;

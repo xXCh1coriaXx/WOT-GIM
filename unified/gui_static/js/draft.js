@@ -1,63 +1,7 @@
-  function clientMissing() {
-    const s = state.status || {};
-    const client = s.client || {};
-    return (client.valid ?? client.game_dir_valid ?? s.game_dir_valid) === false;
-  }
-
   function renderHeader() {
-    const s = state.status;
-    if (!s) return;
-
-    const client = s.client || {};
-    const gameDir = client.game_dir ?? s.game_dir ?? "";
-    const version = client.version ?? s.version;
-    const valid = client.valid ?? client.game_dir_valid ?? s.game_dir_valid;
-    const tq = s.preferences?.texture_quality ?? client.texture_quality ?? s.texture_quality;
-
-    $("headerGamePath").textContent = !gameDir ? "Client path not configured"
-      : valid === false ? `World of Tanks not found at ${gameDir}` : gameDir;
-
-    const verEl = $("pillVersion");
-    verEl.textContent = version ? `WoT v${version}` : "WoT v?";
-    verEl.className = `pill-badge ${valid === false ? "pill-red" : "pill-neutral"}`;
-
-    const syncEl = $("pillSync");
-    const syncRaw = (s.sync_state || s.sync_status || s.sync_health || "").toLowerCase();
-    if (valid === false) {
-      syncEl.textContent = "Game not found";
-      syncEl.className = "pill-badge pill-red";
-    } else if (syncRaw === "synced" || syncRaw === "ok") {
-      syncEl.textContent = "Up to date";
-      syncEl.className = "pill-badge pill-green";
-    } else if (syncRaw === "outdated" || syncRaw === "patch_update_needed" || syncRaw === "stale") {
-      syncEl.textContent = "Changes to apply";
-      syncEl.className = "pill-badge pill-amber";
-    } else {
-      syncEl.textContent = "Not installed";
-      syncEl.className = "pill-badge pill-red";
-    }
-    const precache = s.game_log_precache;
-    const precacheWarn = Boolean(precache?.checked && precache.enabled_zero === false);
-    syncEl.title = precacheWarn
-      ? "Unified Core & Mod Sync State · Precache: active (check game.log)"
-      : "Unified Core & Mod Sync State";
-
-    const tqEl = $("pillTexQuality");
-    if (tq === 0 || tq === "0") {
-      tqEl.textContent = "TQ: Max";
-      tqEl.className = "pill-badge pill-green";
-      tqEl.title = "preferences.xml TEXTURE_QUALITY: 0 (Maximum)";
-    } else if (tq != null) {
-      tqEl.textContent = `TQ: Low (${tq})`;
-      tqEl.className = "pill-badge pill-amber";
-      tqEl.title = `preferences.xml TEXTURE_QUALITY: ${tq} — Set Graphics -> Texture Quality to Maximum in World of Tanks`;
-    } else {
-      tqEl.textContent = "TQ: —";
-      tqEl.className = "pill-badge pill-neutral";
-      tqEl.title = "Set Graphics -> Texture Quality to Maximum in World of Tanks settings";
-    }
-
-    setJobRunning(Boolean(s.job_running ?? state.jobRunning));
+    if (!state.status) return;
+    renderGameStatus();
+    setJobRunning(Boolean(state.status.job_running ?? state.jobRunning));
   }
 
   function hasUnsavedEdits() {
@@ -79,130 +23,25 @@
     }).catch(() => {});
   }
 
-  function updateSaveConfigButton() {
-    const btn = $("btnSaveConfig");
-    const discardBtn = $("btnDiscardConfig");
+  // Keeps the server and the Vehicles page buttons in step with the draft.
+  function updateDraftState() {
     const enableBadges = $("btnEnableVehicleMipBadges");
     const disableBadges = $("btnDisableVehicleMipBadges");
     const tanks = state.draft?.tanks || [];
     enableBadges.hidden = disableBadges.hidden = tanks.length === 0;
     enableBadges.disabled = state.savingAll || tanks.every((tank) => tank.mark_badges);
     disableBadges.disabled = state.savingAll || tanks.every((tank) => !tank.mark_badges);
-    const diff = computeConfigDiff(state.savedConfig, state.draft);
-    const unsaved = diff.items;
-    syncDirtyUiState(diff.hasChanges);
-    if (discardBtn) {
-      discardBtn.hidden = unsaved.length === 0;
-      discardBtn.disabled = state.savingAll;
-    }
-    if (!btn) return;
-    if (unsaved.length > 0) {
-      btn.textContent = state.savingAll ? "Saving…" : `Save Config (${unsaved.length})`;
-      btn.className = "btn btn-save-dirty";
-      btn.disabled = state.savingAll;
-      btn.title = `Save unsaved changes:\n${unsaved.join("\n")}`;
-    } else {
-      btn.textContent = "Saved ✓";
-      btn.className = "btn btn-secondary btn-saved";
-      btn.disabled = true;
-      btn.title = "All configuration changes are saved";
-    }
+    syncDirtyUiState(computeConfigDiff(state.savedConfig, state.draft).hasChanges);
   }
 
-  let syncPlanPreview = null;
-
-  const loadSyncPlanPreview = W.debounce(async (preview, payload, base) => {
-    if (syncPlanPreview !== preview) return;
-    try {
-      const { plan } = await apiFetch("/api/sync-plan", { method: "POST", body: { ...payload, base } });
-      preview.plan = plan;
-    } catch (err) {
-      preview.error = err.message;
-    }
-    if (syncPlanPreview === preview) renderSyncPlanAndTabDots();
-  });
-
-  function retrySyncPlanPreview() {
-    syncPlanPreview = null;
-    renderSyncPlanAndTabDots();
-  }
-
-  function renderSyncPlan(diff) {
-    const status = state.status;
-    const card = $("syncPlanCard");
-    card.hidden = !status || !state.draft;
-    if (card.hidden || !$("panel-tanks").classList.contains("active")) return;
-
-    let plan;
-    let error = "";
-    if (!diff.hasChanges && status.config_revision === state.configRevision) {
-      syncPlanPreview = null;
-      plan = status.sync_plan;
-    } else {
-      const key = JSON.stringify(diff.payload);
-      if (syncPlanPreview?.key !== key || syncPlanPreview.status !== status) {
-        syncPlanPreview = { key, status };
-        loadSyncPlanPreview(syncPlanPreview, diff.payload, state.savedConfig);
-      }
-      ({ plan, error = "" } = syncPlanPreview);
-    }
-
-    const groups = [];
-    if (diff.hasChanges) groups.push(["Save settings", diff.items]);
-    if (plan?.valid) {
-      const labels = new Map((state.draft.tanks || []).map((tank) => [tank.key, tank.display_name || tank.vehicle_dir || tank.key]));
-      const rebuild = [];
-      const sync = [];
-      const remove = [...plan.tanks_remove, ...plan.superseded_remove];
-      const skipped = [];
-      if (plan.core_build) rebuild.push("Unified Core");
-      if (plan.core_sync) sync.push("Unified Core");
-      rebuild.push(...plan.tanks_build.map((key) => labels.get(key) || key));
-      sync.push(...plan.tanks_sync.map((key) => labels.get(key) || key));
-      if (plan.camos_build) rebuild.push("Camouflages");
-      if (plan.camos_sync) sync.push("Camouflages");
-      if (plan.camos_remove) remove.push("Camouflages");
-      const destinations = { build: rebuild, sync, remove };
-      for (const [label, action, reason] of [
-        ["Camouflages", "", plan.camos_error],
-        ["3D Attachments", plan.attachments_action, plan.attachments_error],
-        ["Camera Studio", plan.replay_studio_action, plan.replay_studio_error],
-        ["Native EXE & D3D11 Proxy", "", plan.native_blocked_reason],
-      ]) {
-        if (reason) skipped.push(`${label} — ${reason}`);
-        else if (action) destinations[action].push(label);
-      }
-      for (const path of plan.cleanup_preserved) skipped.push(`Kept ${path} — ownership could not be verified`);
-      groups.push(["Build / rebuild and sync", rebuild], ["Sync existing packages", sync], ["Remove packages", remove]);
-      if (plan.native_apply) groups.push(["Apply native changes", ["Native EXE & D3D11 Proxy"]]);
-      groups.push(["Skipped", skipped, "sync-plan-skipped"]);
-    }
-
-    const message = $("syncPlanMessage");
-    const info = error || (!plan ? "Checking the Apply & Sync plan…"
-      : !plan.valid ? "Choose a valid World of Tanks folder in Settings & Git."
-      : groups.every(([, items]) => !items.length) ? "Everything is up to date." : "");
-    message.textContent = info;
-    message.hidden = !info;
-    $("btnRetrySyncPlan").hidden = !error;
-    $("btnDashboardApplySync").disabled = state.jobRunning || state.savingAll || !plan?.valid
-      || (!diff.hasChanges && !plan.total_actions);
-    $("syncPlanList").innerHTML = groups.filter(([, items]) => items.length).map(([label, items, cls = ""]) => `
-      <section class="sync-plan-group ${cls}">
-        <h3>${label} <span class="muted">(${items.length})</span></h3>
-        <ul>${items.map((item) => `<li>${escapeHtml(item)}</li>`).join("")}</ul>
-      </section>`).join("");
-  }
-
-  function renderSyncPlanAndTabDots() {
+  function renderTabDots() {
     const plan = state.status?.sync_plan;
     const diff = computeConfigDiff(state.savedConfig, state.draft);
-    renderSyncPlan(diff);
 
     const tanksPending = Boolean(
       plan && ((plan.tanks_build || []).length || (plan.tanks_sync || []).length || (plan.tanks_remove || []).length)
     );
-    if ($("tabDotVehicles")) $("tabDotVehicles").hidden = !(diff.dirtyTabs.vehicles || tanksPending);
+    if ($("tabDotTanks")) $("tabDotTanks").hidden = !(diff.dirtyTabs.vehicles || tanksPending);
 
     if ($("tabDotShadows")) $("tabDotShadows").hidden = !(diff.dirtyTabs.shadows || Boolean(plan?.native_apply));
 
@@ -214,15 +53,11 @@
     if ($("tabDotSettings")) $("tabDotSettings").hidden = !(diff.dirtyTabs.settings || setupPending);
   }
 
-  function updateApplySyncButton() {
-    updateSaveConfigButton();
-    const btn = $("btnApplySync");
-    btn.disabled = !state.status || !state.draft;
-    const needsFolder = clientMissing() && state.draft?.game_dir === state.savedConfig?.game_dir;
-    btn.textContent = needsFolder ? "Set game folder" : "Review & Apply";
-    btn.title = needsFolder ? "Choose the World of Tanks folder in Settings & Git."
-      : "Review the Apply & Sync plan on the Dashboard.";
-    renderSyncPlanAndTabDots();
+  // Everything that depends on the draft or the job state: the apply area, the tab dots and the Vehicles buttons.
+  function updateApplyArea() {
+    updateDraftState();
+    renderApplyArea();
+    renderTabDots();
   }
 
   function buildingLabel(pct) {
@@ -337,10 +172,7 @@
     $("btnRestartGui").disabled = running || state.restarting;
     if (state.setup) renderSetup();
     $("btnRebuildCore").disabled = !canQueueTarget("core");
-    $("btnSaveApplyCore").disabled = running;
     $("btnRestoreStock").disabled = running;
-    $("btnCancelJob").hidden = !running;
-    $("progressWrap").hidden = !running;
     updateCamoControls();
     if (state.activeVehicle) {
       const tank = (state.config?.tanks || []).find((t) => t.key === state.activeVehicle);
@@ -355,11 +187,13 @@
     });
     updateBuildingBadges();
     renderActivityQueue();
-    if (changed) renderSyncPlanAndTabDots();
+    if (running) state.lastOutcome = null;
+    if (changed) renderTabDots();
+    renderApplyArea();
     updateMaintenanceButtons();
     $("sseDot").className = running ? "status-dot running" : "status-dot connected";
     if (!running) {
-      $("activityStatusText").textContent = "Idle";
+      $("activityStatusText").textContent = "Ready";
     }
   }
 

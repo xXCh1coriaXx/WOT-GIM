@@ -108,6 +108,7 @@ from unified.web.http_utils import (
     _get_cached_static_asset,
     _negotiate_encoding,
 )
+from unified.web.game_art import game_art, vehicle_facts
 from unified.web.jobs import JobManager
 from unified.web.capture_api import capture_tools_for, picture as capture_picture
 from unified.web.shadows_api import _dispatch_apply_sync, _make_build_runtime, _plan_apply_sync, start_apply_sync_job, start_verify_job
@@ -673,6 +674,30 @@ def make_handler(config_path: str, job_mgr: JobManager):
                 self._send_json(404, {"error": "Vehicle preview unavailable"})
                 return
 
+            if path == "/api/vehicle-facts":
+                cfg = ensure_unified_config(config_path)
+                self._send_json(200, vehicle_facts(cfg["game_dir"]))
+                return
+
+            if path == "/api/game-art":
+                cfg = ensure_unified_config(config_path)
+                art = game_art(cfg["game_dir"], qs.get("kind", [""])[0], qs.get("name", [""])[0])
+                if art is not None:
+                    archive, entry = art
+                    try:
+                        mtime_ns = os.stat(archive).st_mtime_ns
+                        data = _cached_vehicle_icon_png(str(archive), entry, mtime_ns)
+                        self._send_bytes(200, "image/png", data, cache_control="private, max-age=3600")
+                        return
+                    except (OSError, zipfile.BadZipFile, KeyError):
+                        pass
+                self._send_json(404, {"error": "Picture unavailable"})
+                return
+
+            if path == "/api/game-running":
+                self._send_json(200, {"running": bool(_wg("is_wot_running", is_wot_running)())})
+                return
+
             if path == "/api/map-icon":
                 map_name = qs.get("map", [""])[0]
                 cfg = ensure_unified_config(config_path)
@@ -901,7 +926,7 @@ def make_handler(config_path: str, job_mgr: JobManager):
                         disk = _load_canonical_config(config_path)
                     candidate, conflicts, camos_touched, _ = _merge_config_patch(disk, payload)
                     if conflicts:
-                        self._send_json(409, {"error": "Settings changed on disk. Use Save Config to resolve the conflict."})
+                        self._send_json(409, {"error": "Settings changed on disk. Save your changes again to resolve the conflict."})
                         return
                     _validate_and_normalize_config(candidate, disk, config_path, validate_camos=camos_touched)
                     plan, _ = _plan_apply_sync(candidate, _runtime_paths(candidate)["out_dir"])

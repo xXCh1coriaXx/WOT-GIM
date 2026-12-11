@@ -1,31 +1,5 @@
   function bindEvents() {
-    // Tabs
-    const mainTabs = document.querySelectorAll("[data-tab]");
-    mainTabs.forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const tab = btn.dataset.tab;
-        mainTabs.forEach((b) => {
-          b.classList.toggle("active", b === btn);
-          b.setAttribute("aria-selected", String(b === btn));
-        });
-        document.querySelectorAll(".tab-panel").forEach((p) => {
-          p.classList.toggle("active", p.id === `panel-${tab}`);
-        });
-        if (tab === "tanks") renderSyncPlanAndTabDots();
-        if (tab === "vehicles") switchVehicleView(state.vehicleView);
-        if (tab === "replays") loadReplayLab();
-        if (tab === "inspector") loadInspector();
-        if (tab === "settings") {
-          loadStorage();
-          loadDiagnostics();
-        }
-        // Remember the tab so the next launch (or a GUI restart) reopens it.
-        if (!state.restoringTab) {
-          state.userSwitchedTab = true;
-          apiFetch("/api/ui-state", { method: "POST", body: JSON.stringify({ tab }) }).catch(() => {});
-        }
-      });
-    });
+    bindShell();
     document.querySelectorAll("[data-vehicle-view]").forEach((button) => {
       button.addEventListener("click", () => switchVehicleView(button.dataset.vehicleView));
     });
@@ -43,39 +17,7 @@
 
     bindInspectorEvents();
 
-    // Header & Core Actions
-    $("btnDiscardConfig")?.addEventListener("click", discardUnsavedEdits);
-    $("btnSaveConfig").addEventListener("click", async () => {
-      if (state.savingAll) return;
-      try {
-        await flushUnsavedEdits();
-      } catch (err) {
-        toast(`Could not save configuration: ${err.message}`, "err");
-      }
-    });
-    $("btnApplySync").addEventListener("click", () => {
-      if (clientMissing() && state.draft?.game_dir === state.savedConfig?.game_dir) {
-        document.querySelector('[data-tab="settings"]').click();
-        $("cfgGameDir").focus();
-        return;
-      }
-      document.querySelector('[data-tab="tanks"]').click();
-      $("syncPlanCard").focus();
-      refreshStatus();
-    });
-    $("btnRetrySyncPlan").addEventListener("click", retrySyncPlanPreview);
-    $("btnDashboardApplySync").addEventListener("click", async () => {
-      try {
-        if (!(await flushUnsavedEdits())) return;
-        if (state.jobRunning) {
-          toast("Wait for the running job to finish before syncing.", "warn");
-          return;
-        }
-        await triggerAction("/api/actions/apply-core", {}, "Apply & Sync");
-      } catch (err) {
-        toast(`Apply & Sync failed: ${err.message}`, "err");
-      }
-    });
+    // Tools menu and core actions
     $("btnRebuildCore").addEventListener("click", () => triggerAction("/api/actions/build", { target: "core" }, "Rebuilding Core"));
     $("btnRebuildAll").addEventListener("click", async () => {
       try {
@@ -162,17 +104,25 @@
       const tank = (state.draft.tanks || []).find((t) => t.key === key);
       if (!tank) return;
       const label = tank.display_name || key;
-      if (!window.confirm(`Remove "${label}" from configured 4K vehicles? Click Save Config to commit (or Discard to undo).`)) {
-        return;
-      }
+      confirmDialog({
+        title: `Remove ${label}?`,
+        text: "It leaves your Garage when you apply. Discard your changes to bring it back.",
+        action: "Remove tank", danger: true,
+      }).then((ok) => {
+        if (ok) removeConfiguredTank(key, label);
+      });
+    };
+
+    const removeConfiguredTank = (key, label) => {
+      if (!state.draft) return;
       state.draft.tanks = state.draft.tanks.filter((t) => t.key !== key);
       delete state.vehicleTextures[key];
       if (state.activeVehicle === key) state.activeVehicle = "";
       renderMyTanks();
       if (state.catalog.length > 0) renderCatalogPage();
       loadActiveVehicleTextures(state.activeVehicle);
-      updateApplySyncButton();
-      toast(`Removed ${label} (click Save Config to commit)`, "ok");
+      updateApplyArea();
+      toast(`Removed ${label}. Apply to game to finish.`, "ok");
     };
 
     const mutateDraftTank = (key, updater, { refreshTextures = false } = {}) => {
@@ -181,7 +131,7 @@
       if (!tank) return;
       updater(tank);
       renderMyTanks();
-      updateApplySyncButton();
+      updateApplyArea();
       if (refreshTextures) {
         delete state.vehicleTextures[key];
         if ($("panel-vehicles")?.classList.contains("active") && state.vehicleView === "mine" && state.activeVehicle === key) {
@@ -211,7 +161,7 @@
 
     $("btnGoAddVehicle").addEventListener("click", () => {
       state.vehicleView = "catalog";
-      document.querySelector('[data-tab="vehicles"]').click();
+      showPage("vehicles", { focusBack: true });
     });
     $("btnOpenAddVehicles").addEventListener("click", () => switchVehicleView("catalog"));
     $("btnEmptyAddVehicle").addEventListener("click", () => switchVehicleView("catalog"));
@@ -227,7 +177,7 @@
       if (e.target.closest("[data-manage-tank]")) {
         state.activeVehicle = key;
         state.vehicleView = "mine";
-        document.querySelector('[data-tab="vehicles"]').click();
+        showPage("vehicles", { focusBack: true });
       } else if (e.target.closest(".btn-build-single")) {
         await buildVehicle(key);
       }
@@ -292,9 +242,9 @@
       if (!changed.length) return;
       for (const tank of changed) tank.mark_badges = enabled;
       renderMyTanks();
-      updateApplySyncButton();
+      updateApplyArea();
       const vehicleLabel = changed.length === 1 ? "vehicle" : "vehicles";
-      toast(`MIP badges ${enabled ? "on" : "off"} for ${changed.length} ${vehicleLabel} in the draft. Use Review & Apply to update the game.`, "ok");
+      toast(`Size labels ${enabled ? "on" : "off"} for ${changed.length} ${vehicleLabel}. Apply to game to update the game.`, "ok");
     };
     $("btnEnableVehicleMipBadges").addEventListener("click", () => setAllVehicleMipBadges(true));
     $("btnDisableVehicleMipBadges").addEventListener("click", () => setAllVehicleMipBadges(false));
@@ -366,43 +316,23 @@
 
     // Shadows, Visuals & Proxy
     const onShadowsEdit = (e) => {
-      if (e.target.id === "chkApplyNative") return;
       if (e.target.matches("input, select") && state.draft) {
         applyShadowDeps(true);
         state.draft.shadows = collectShadowsConfig();
         renderCoreSummary();
-        updateApplySyncButton();
+        updateApplyArea();
       }
     };
-    $("panel-shadows").addEventListener("click", (e) => {
-      if (e.target.closest("[data-goto-tab]")) {
-        e.preventDefault();
-        document.querySelector(`[data-tab="${e.target.closest("[data-goto-tab]").dataset.gotoTab}"]`)?.click();
-      }
-    });
     $("panel-shadows").addEventListener("input", onShadowsEdit);
     $("panel-shadows").addEventListener("change", onShadowsEdit);
 
-    $("btnSaveApplyCore").addEventListener("click", async () => {
-      if (!state.draft) return;
-      try {
-        if (!(await flushUnsavedEdits())) return;
-        if (state.jobRunning) {
-          toast("Storage migration is in progress; wait for it to finish.", "warn");
-          return;
-        }
-        const applyNative = $("chkApplyNative").checked;
-        await triggerAction("/api/actions/apply-core", { apply_native: applyNative }, "Applying Core");
-      } catch (err) {
-        toast(`Save & Apply failed: ${err.message}`, "err");
-      }
-    });
-
-    $("btnRestoreStock").addEventListener("click", () => {
-      if (!window.confirm("Restore stock World of Tanks EXE and remove the D3D11 shadow proxy? This reverts native shadow patches on the client.")) {
-        return;
-      }
-      triggerAction("/api/actions/stock", {}, "Restoring Stock");
+    $("btnRestoreStock").addEventListener("click", async () => {
+      const ok = await confirmDialog({
+        title: "Restore the original game program?",
+        text: "This puts back the original WorldOfTanks.exe and removes the shadow proxy. Your packages stay in the game.",
+        action: "Restore", danger: true,
+      });
+      if (ok) triggerAction("/api/actions/stock", {}, "Restoring Stock");
     });
 
     // Catalog Filters & Actions
@@ -425,7 +355,7 @@
       if (event.target.checked) selected.add(id); else selected.delete(id);
       state.draft.attachment_ids = [...selected].sort((a, b) => a - b);
       renderCurrentAttachmentSelections();
-      updateApplySyncButton();
+      updateApplyArea();
     };
     $("vehGarageAttachmentsList").addEventListener("change", updateAttachmentSelection);
     $("attachmentPackageItems").addEventListener("change", updateAttachmentSelection);
@@ -590,7 +520,7 @@
     $("chkReplayCamEnabled")?.addEventListener("change", (e) => {
       if (!state.draft) return;
       state.draft.replay_cam_enabled = e.target.checked;
-      updateApplySyncButton();
+      updateApplyArea();
       renderReplayCamStatus();
     });
 
@@ -619,23 +549,13 @@
       if (btn) launchReplay(btn.dataset.openReplay);
     });
 
-    // Drawer Controls
-    $("btnCancelJob").addEventListener("click", () => apiFetch("/api/actions/cancel", { method: "POST" }).catch((err) => toast(`Could not cancel: ${err.message}`, "err")));
+    // Activity footer
     $("btnClearLog").addEventListener("click", () => {
       $("logTail").innerHTML = "";
-      renderVerifyResults([]);
       if (!state.jobRunning) {
         state.jobs = [];
         renderActivityQueue();
       }
     });
-    $("btnToggleDrawer").addEventListener("click", () => {
-      state.drawerCollapsed = !state.drawerCollapsed;
-      $("activityDrawer").classList.toggle("collapsed", state.drawerCollapsed);
-      $("btnToggleDrawer").textContent = state.drawerCollapsed ? "Expand ▲" : "Collapse ▼";
-    });
-    $("drawerHeader").addEventListener("click", (event) => {
-      if (event.target.closest("button")) return;
-      $("btnToggleDrawer").click();
-    });
+    $("btnToggleDrawer").addEventListener("click", () => setDrawerOpen(state.drawerCollapsed));
   }

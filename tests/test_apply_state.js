@@ -1,0 +1,203 @@
+const assert = require("node:assert/strict");
+const test = require("node:test");
+const fs = require("node:fs");
+const vm = require("node:vm");
+const path = require("node:path");
+
+const source = fs.readFileSync(path.join(__dirname, "..", "unified", "gui_static", "js", "apply.js"), "utf8")
+  + `
+  const plain = (fn) => (...args) => JSON.parse(JSON.stringify(fn(...args)));
+  globalThis.api = { computeApplyState: plain(computeApplyState), applyUnits: plain(applyUnits), countGraphicsOptions };`;
+const context = { JSON };
+vm.runInNewContext(source, context);
+const { computeApplyState, applyUnits, countGraphicsOptions } = context.api;
+
+const emptyPlan = () => ({
+  valid: true, total_actions: 0, core_build: false, core_sync: false, tanks_build: [], tanks_sync: [],
+  tanks_remove: [], camos_build: false, camos_sync: false, camos_remove: false, camos_error: "",
+  attachments_action: "", attachments_error: "", replay_studio_action: "", replay_studio_error: "",
+  native_apply: false, native_blocked_reason: "", superseded_remove: [], cleanup_preserved: [],
+});
+const noDiff = { hasChanges: false, items: [], payload: { patch: {} } };
+const tank = (key, extra = {}) => ({ key, enabled: true, ...extra });
+const okStatus = (tanks = [tank("a"), tank("b")]) => ({ client: { valid: true }, tanks });
+const names = { a: "Tiger", b: "E 50", c: "Leopard" };
+const run = (over) => computeApplyState({ status: okStatus(), plan: emptyPlan(), diff: noDiff, jobs: [], tankNames: names,
+  shadows: { dynamic_shadows: true, water_effects: true }, ...over });
+const ids = (state) => state.buttons.map((b) => b.id);
+const main = (state) => state.buttons.find((b) => b.role === "primary");
+
+test("loading: no status yet", () => {
+  const s = computeApplyState({ status: null });
+  assert.equal(s.kind, "loading");
+  assert.equal(s.title, "Checking your game…");
+  assert.deepEqual(s.buttons, []);
+});
+
+test("no client", () => {
+  const s = run({ status: { client: { valid: false }, tanks: [] } });
+  assert.equal(s.kind, "no-client");
+  assert.equal(s.title, "World of Tanks not found");
+  assert.equal(s.text, "Choose the game folder to start.");
+  assert.equal(main(s).label, "Choose folder");
+});
+
+test("no client, but a new game folder is being edited: it counts as a change", () => {
+  const diff = { hasChanges: true, items: ["Game folder"], payload: { patch: { game_dir: "C:/WoT" } } };
+  const s = run({ status: { client: { valid: false }, tanks: [] }, plan: null, diff });
+  assert.equal(s.kind, "changes");
+});
+
+test("no tanks yet and nothing pending: pick your first tank", () => {
+  const s = run({ status: okStatus([]) });
+  assert.equal(s.kind, "first-tank");
+  assert.equal(s.title, "Pick your first tank");
+  assert.equal(s.text, "It gets sharper textures in the game.");
+  assert.equal(main(s).label, "Add tank");
+});
+
+test("first start: missing tools come before the first tank", () => {
+  const setup = { items: [{ state: "action", title: "OpenVINO", action: "install-openvino" },
+    { state: "action", title: "Game folder", action: "set-game-dir" }, { state: "ok", title: "Python" }] };
+  const s = run({ status: okStatus([]), setup });
+  assert.equal(s.kind, "setup");
+  assert.equal(main(s).id, "setup");
+  assert.match(s.text, /OpenVINO/);
+  assert.equal(run({ status: okStatus([tank("a")]), setup }).kind, "up-to-date");
+});
+
+test("nothing to do: quiet, with short counts and no button", () => {
+  const s = run({});
+  assert.equal(s.kind, "up-to-date");
+  assert.equal(s.title, "Your game is up to date");
+  assert.equal(s.text, "2 tanks · 2 graphics options on");
+  assert.deepEqual(s.buttons, []);
+  assert.equal(run({ status: okStatus([tank("a")]), shadows: { dynamic_shadows: true } }).text, "1 tank · 1 graphics option on");
+  assert.equal(run({ status: okStatus([tank("a"), tank("b", { enabled: false })]), shadows: {} }).text, "1 tank · 0 graphics options on");
+});
+
+test("changes ready: singular, plural, button and summary", () => {
+  const one = run({ plan: { ...emptyPlan(), tanks_build: ["a"] } });
+  assert.equal(one.kind, "changes");
+  assert.equal(one.title, "1 change ready");
+  assert.equal(one.text, "Builds Tiger.");
+  assert.equal(main(one).label, "Apply to game");
+  assert.equal(main(one).disabled, false);
+  assert.deepEqual(ids(one), ["apply", "details"]);
+  const three = run({ plan: { ...emptyPlan(), tanks_build: ["a"], tanks_sync: ["b"], core_build: true } });
+  assert.equal(three.title, "3 changes ready");
+  assert.equal(three.text, "Builds Graphics pack and Tiger, copies E 50 into the game.");
+});
+
+test("unsaved edits add Save for later and Discard", () => {
+  const diff = { hasChanges: true, items: ["Vehicle Tiger"], payload: { patch: {} } };
+  const s = run({ diff, plan: { ...emptyPlan(), tanks_build: ["a"] } });
+  assert.deepEqual(ids(s), ["apply", "details", "save", "discard"]);
+  assert.match(s.text, /Saves your settings too\./);
+  assert.equal(run({ plan: { ...emptyPlan(), tanks_build: ["a"] } }).buttons.some((b) => b.id === "save"), false);
+});
+
+test("game running with changes: disabled button, kept changes, polling", () => {
+  const s = run({ gameRunning: true, plan: { ...emptyPlan(), core_build: true } });
+  assert.equal(s.kind, "game-running");
+  assert.equal(s.title, "Close World of Tanks to apply");
+  assert.equal(s.text, "Your changes are kept.");
+  assert.equal(main(s).disabled, true);
+  assert.equal(s.pollGame, true);
+  assert.equal(run({ gameRunning: true }).kind, "up-to-date");
+});
+
+test("job running: title, stage, percent, Cancel", () => {
+  const single = run({ jobs: [{ id: 1, label: "Tiger", target: "a", status: "running", percent: 40, detail: "Upscaling" }] });
+  assert.equal(single.kind, "working");
+  assert.equal(single.title, "Building Tiger…");
+  assert.equal(single.text, "Upscaling");
+  assert.deepEqual(single.progress, { percent: 40, label: "40%" });
+  assert.deepEqual(ids(single), ["cancel"]);
+  const batch = run({ jobs: [
+    { id: 1, label: "Unified Core", target: "core", status: "done", percent: 100, detail: "" },
+    { id: 2, label: "Tiger", target: "a", status: "running", percent: null, detail: "" },
+    { id: 3, label: "Sync E 50", target: "b", status: "queued", percent: 0, detail: "" },
+  ] });
+  assert.equal(batch.title, "Applying…");
+  assert.equal(batch.text, "Step 2 of 3 · Starting…");
+  assert.equal(batch.progress.percent, null);
+  assert.equal(run({ jobs: [{ id: 1, label: "Unified Core", target: "core", status: "running", percent: 5, detail: "" }] }).title,
+    "Building the graphics pack…");
+  assert.equal(run({ jobs: [{ id: 1, label: "Verify Unified", target: null, status: "running", percent: 5, detail: "" }] }).title,
+    "Verify Unified…");
+  assert.equal(run({ jobRunning: true }).kind, "working");
+});
+
+test("job running wins over a running game and pending changes", () => {
+  const s = run({ gameRunning: true, plan: { ...emptyPlan(), core_build: true }, jobRunning: true });
+  assert.equal(s.kind, "working");
+});
+
+test("last run failed: from the server outcome, with Try again and Show log", () => {
+  const failed = { ok: false, message: "Disk is full" };
+  const s = run({ lastOutcome: failed, plan: { ...emptyPlan(), tanks_build: ["a"] } });
+  assert.equal(s.kind, "failed");
+  assert.equal(s.title, "That didn't work");
+  assert.equal(s.text, "Disk is full");
+  assert.deepEqual(ids(s).slice(0, 2), ["apply", "showLog"]);
+  assert.equal(main(s).label, "Try again");
+  assert.equal(run({ lastOutcome: failed, gameRunning: true, plan: { ...emptyPlan(), tanks_build: ["a"] } }).buttons[0].disabled, true);
+});
+
+test("a cancelled run, a successful run and a verify report are not failures", () => {
+  const plan = { ...emptyPlan(), tanks_build: ["a"] };
+  for (const outcome of [{ ok: false, cancelled: true, message: "Build cancelled" }, { ok: true, message: "done" },
+    { ok: false, message: "Verification found issues", checks: [{ ok: false }] }, null]) {
+    assert.equal(run({ lastOutcome: outcome, plan }).kind, "changes");
+  }
+});
+
+test("an old failure disappears when nothing is pending, and a new edit takes over", () => {
+  const failed = { ok: false, message: "Disk is full" };
+  assert.equal(run({ lastOutcome: failed }).kind, "up-to-date");
+  const diff = { hasChanges: true, items: ["Vehicle Tiger"], payload: { patch: {} } };
+  assert.equal(run({ lastOutcome: failed, diff, plan: { ...emptyPlan(), tanks_build: ["a"] } }).kind, "changes");
+});
+
+test("change counting: one per tank, core, camouflages, attachments, studio and patch", () => {
+  const plan = { ...emptyPlan(), core_build: true, tanks_build: ["a", "b"], tanks_sync: ["a", "c"], camos_sync: true,
+    attachments_action: "build", replay_studio_action: "sync", native_apply: true, superseded_remove: ["old.wotmod"] };
+  const units = applyUnits(plan, names);
+  assert.deepEqual(units.map((u) => u.id), ["core", "tank:a", "tank:b", "tank:c", "camos", "attachments", "studio", "old", "patch"]);
+  assert.equal(run({ plan }).title, "9 changes ready");
+  assert.equal(run({ plan: { ...plan, core_build: false, core_sync: true } }).count, 9);
+});
+
+test("a draft edit and the rebuild it causes count once", () => {
+  const diff = { hasChanges: true, items: ["Vehicle Tiger", "Shadow & proxy settings"], payload: { patch: {} } };
+  const s = run({ diff, plan: { ...emptyPlan(), tanks_build: ["a"] } });
+  assert.equal(s.count, 1);
+  assert.equal(s.title, "1 change ready");
+});
+
+test("an edit that rebuilds nothing counts its own items; a loading preview does too", () => {
+  const diff = { hasChanges: true, items: ["GPU device", "NPU"], payload: { patch: {} } };
+  assert.equal(run({ diff }).title, "2 changes ready");
+  const waiting = run({ diff, plan: null });
+  assert.equal(waiting.kind, "changes");
+  assert.equal(waiting.text, "Working out what will change…");
+  assert.equal(main(waiting).disabled, true);
+  const broken = run({ diff, plan: null, planError: "Preview failed" });
+  assert.equal(broken.text, "Preview failed");
+  assert.ok(ids(broken).includes("retryPlan"));
+});
+
+test("blocked parts are listed as notes and details, not counted", () => {
+  const plan = { ...emptyPlan(), camos_error: "Texture missing", native_blocked_reason: "Wrong game version", tanks_build: ["a"] };
+  const s = run({ plan });
+  assert.equal(s.count, 1);
+  assert.deepEqual(s.notes, ["Camouflages: Texture missing", "Graphics patch: Wrong game version"]);
+  assert.equal(s.groups.at(-1).label, "Can't apply");
+  assert.equal(run({ plan: { ...emptyPlan(), camos_error: "x" } }).kind, "up-to-date");
+});
+
+test("graphics options are counted from the settings", () => {
+  assert.equal(countGraphicsOptions({ dynamic_shadows: true, ground_relief: true, atlas_scale: 3 }), 2);
+  assert.equal(countGraphicsOptions(undefined), 0);
+});

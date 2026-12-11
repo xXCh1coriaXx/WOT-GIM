@@ -14,7 +14,6 @@
 
   function syncVehicleSelectors() {
     const tanks = state.config?.tanks || [];
-    if ($("tabCountVehicles")) $("tabCountVehicles").textContent = String(tanks.length);
     if (tanks.length && !tanks.some((t) => t.key === state.activeVehicle)) {
       state.activeVehicle = tanks[0].key;
     } else if (!tanks.length) {
@@ -200,7 +199,7 @@
     section.hidden = !selected.size && !status?.installed && !status?.error;
     const messages = { build: "Build pending", sync: "Install pending", remove: "Removal pending" };
     $("attachmentPackageStatus").textContent = status?.error || messages[status?.action]
-      || (status?.installed ? "Synced" : "Use Apply & Sync to build selected attachments");
+      || (status?.installed ? "Synced" : "Apply to game to build selected attachments");
     const badge = $("attachmentPackageBadge");
     if (badge) {
       badge.textContent = status?.error ? "Issue"
@@ -577,7 +576,7 @@
     const badge = targetBadgeState("camos");
     $("camoHeaderBadge").textContent = badge?.text || (camoSelectionChanged() ? "Unsaved" : state.status?.camos?.synced ? "Synced" : "Not synced");
     $("camoHeaderBadge").className = `pill-badge ${badge?.cls || (camoSelectionChanged() ? "pill-amber" : "pill-neutral")}`;
-    updateApplySyncButton();
+    updateApplyArea();
   }
 
   function renderCamoCatalog() {
@@ -641,11 +640,11 @@
     state.activeVehicle = key;
     renderMyTanks();
     renderCatalogPage();
-    updateApplySyncButton();
+    updateApplyArea();
     toast(
       equippedSkinChassis.length > 0
-        ? `Added ${displayName} with equipped 3D style chassis (click Save Config to save)`
-        : `Added ${displayName} (click Save Config to save)`,
+        ? `Added ${displayName} with equipped 3D style chassis . Apply to game to finish.`
+        : `Added ${displayName}. Apply to game to finish.`,
       "ok",
     );
   }

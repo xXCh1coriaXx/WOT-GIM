@@ -4,11 +4,11 @@ const fs = require("node:fs");
 const vm = require("node:vm");
 const path = require("node:path");
 
-const files = ["state", "api", "core", "draft", "dashboard", "vehicles", "shadows", "settings"];
+const files = ["state", "api", "core", "apply", "draft", "shell", "dashboard", "vehicles", "shadows", "settings"];
 const source = files.map((file) =>
   fs.readFileSync(path.join(__dirname, "..", "unified", "gui_static", "js", file + ".js"), "utf8")
 ).join("\n") + `
-  globalThis.testUI = { state, renderCoreSummary, tankStatusInfo, renderHeader };
+  globalThis.testUI = { state, renderCoreSummary, tankStatusInfo, renderGameStatus };
 `;
 
 function load() {
@@ -16,7 +16,7 @@ function load() {
   const element = (id) => {
     if (!elements.has(id)) {
       elements.set(id, { id, textContent: "", className: "", innerHTML: "", hidden: false, disabled: false,
-        classList: { contains: () => false }, style: {} });
+        classList: { contains: () => false, toggle() {} }, style: {} });
     }
     return elements.get(id);
   };
@@ -47,18 +47,18 @@ test("Dashboard shows real states once status has arrived", () => {
   assert.equal(info.pillText, "Missing");
 });
 
-test("Header sync pill uses plain wording", () => {
+test("Header shows the game version and whether the game runs, or Game not found", () => {
   const cases = [
-    [{ sync_state: "synced", client: { valid: true } }, "Up to date", "pill-green"],
-    [{ sync_state: "outdated", client: { valid: true } }, "Changes to apply", "pill-amber"],
-    [{ sync_state: "missing", client: { valid: true } }, "Not installed", "pill-red"],
-    [{ sync_state: "synced", client: { valid: false } }, "Game not found", "pill-red"],
+    [{ client: { valid: true, version: "2.4.2.1", game_dir: "C:/WoT" } }, false, "World of Tanks 2.4.2.1 · closed"],
+    [{ client: { valid: true, version: "2.4.2.1", game_dir: "C:/WoT" } }, true, "World of Tanks 2.4.2.1 · running"],
+    [{ client: { valid: false, game_dir: "C:/nope" } }, false, "Game not found"],
   ];
-  for (const [status, text, cls] of cases) {
+  for (const [status, running, text] of cases) {
     const { ui, element } = load();
     ui.state.status = status;
-    ui.renderHeader();
-    assert.equal(element("pillSync").textContent, text);
-    assert.match(element("pillSync").className, new RegExp(cls));
+    ui.state.gameRunning = running;
+    ui.renderGameStatus();
+    assert.equal(element("gameStatusText").textContent, text);
+    assert.equal(element("gameStatus").title, status.client.game_dir);
   }
 });

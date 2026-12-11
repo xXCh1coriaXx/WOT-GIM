@@ -463,7 +463,7 @@ class JobManager:
                 last_result = state["last_result"]
                 completed = state["completed"]
                 if state["cancelled"] or self._cancel_event.is_set():
-                    outcome = {"ok": False, "message": "Build cancelled"}
+                    outcome = {"ok": False, "cancelled": True, "message": "Build cancelled"}
                 elif isinstance(last_result, dict) and "checks" in last_result and completed == 1:
                     outcome = {"ok": bool(last_result.get("ok", False)),
                                "message": "Verification passed" if last_result.get("ok") else "Verification found issues",

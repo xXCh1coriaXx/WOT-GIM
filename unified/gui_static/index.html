@@ -23,95 +23,51 @@
     <p class="reload-detail" id="reloadDetail">Scanning the client</p>
   </div>
   <div class="app-shell">
-    <!-- Header & Status Strip -->
+    <!-- Header -->
     <header class="top-header">
-      <div class="header-main">
-        <div class="brand">
-          <div class="brand-emblem" title="Graphics Improvement Mod" aria-hidden="true"></div>
-          <div class="brand-text">
-            <h1>WOT G.I.M</h1>
-            <p class="subtitle" id="headerGamePath">Detecting World of Tanks client...</p>
-          </div>
-        </div>
-
-        <div class="status-pills" id="statusPills">
-          <span class="pill-badge pill-neutral" id="pillVersion" title="WoT Client Version">WoT v—</span>
-          <span class="pill-badge pill-neutral" id="pillSync" title="Unified Core &amp; Mod Sync State">Rescanning client…</span>
-          <span class="pill-badge pill-neutral" id="pillTexQuality" title="preferences.xml TEXTURE_QUALITY">TQ: —</span>
-        </div>
+      <div class="brand">
+        <div class="brand-emblem" title="Graphics Improvement Mod" aria-hidden="true"></div>
+        <h1>WOT G.I.M</h1>
       </div>
+
+      <nav class="tab-nav" role="tablist" aria-label="Main sections">
+        <button class="tab-btn active" role="tab" id="tab-tanks" aria-selected="true" aria-controls="panel-tanks" tabindex="0" data-tab="tanks">
+          Garage<span class="tab-dot" id="tabDotTanks" hidden aria-hidden="true"></span>
+        </button>
+        <button class="tab-btn" role="tab" id="tab-shadows" aria-selected="false" aria-controls="panel-shadows" tabindex="-1" data-tab="shadows">
+          Graphics<span class="tab-dot" id="tabDotShadows" hidden aria-hidden="true"></span>
+        </button>
+        <button class="tab-btn" role="tab" id="tab-replays" aria-selected="false" aria-controls="panel-replays" tabindex="-1" data-tab="replays">
+          Replays<span class="tab-dot" id="tabDotReplays" hidden aria-hidden="true"></span>
+        </button>
+        <button class="tab-btn" role="tab" id="tab-settings" aria-selected="false" aria-controls="panel-settings" tabindex="-1" data-tab="settings">
+          Settings<span class="tab-dot" id="tabDotSettings" hidden aria-hidden="true"></span>
+        </button>
+      </nav>
 
       <div class="header-actions">
-        <button class="btn btn-ghost btn-discard" id="btnDiscardConfig" hidden title="Discard unsaved configuration changes">Discard</button>
-        <button class="btn btn-secondary btn-saved" id="btnSaveConfig" disabled title="All configuration changes are saved">
-          Saved ✓
-        </button>
-        <button class="btn btn-primary" id="btnApplySync" disabled title="Review planned changes before applying them">
-          Review &amp; Apply
-        </button>
-        <button class="btn btn-secondary" id="btnRebuildAll" title="Force-rebuild Core, all enabled 4K tank mods, and camos">
-          Rebuild All
-        </button>
-        <button class="btn btn-secondary" id="btnVerifyAll" title="Verify installed .wotmod archives, core features, and client state">
-          Verify
-        </button>
-        <span class="header-divider" aria-hidden="true"></span>
-        <button class="btn btn-icon" id="btnRestartGui" title="Reload the app to load code updates" aria-label="Reload the app">
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M21 12a9 9 0 1 1-3.1-6.8" />
-            <polyline points="21 3 21 9 15 9" />
-          </svg>
-        </button>
-        <button class="btn btn-icon btn-danger-ghost" id="btnShutdown" title="Stop the local Web GUI server" aria-label="Stop the local Web GUI server">
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M18.36 6.64a9 9 0 1 1-12.73 0" />
-            <line x1="12" y1="2" x2="12" y2="12" />
-          </svg>
-        </button>
+        <span class="game-status" id="gameStatus"><span class="status-dot" id="gameStatusDot"></span><span id="gameStatusText">Checking the game…</span></span>
+        <div class="tools-menu">
+          <button type="button" class="btn btn-secondary" id="btnTools" aria-haspopup="menu" aria-expanded="false" aria-controls="toolsMenu">Tools <span aria-hidden="true">▾</span></button>
+          <div class="tools-popup" id="toolsMenu" role="menu" aria-labelledby="btnTools" hidden>
+            <button type="button" role="menuitem" class="tools-item" id="btnVerifyAll" title="Check the packages, graphics pack and game files">Check installation</button>
+            <button type="button" role="menuitem" class="tools-item" id="btnRebuildAll" title="Rebuild the graphics pack, every tank and the camouflages">Rebuild everything</button>
+            <button type="button" role="menuitem" class="tools-item" id="btnRestartGui" title="Load code updates by reloading the app">Reload app</button>
+            <button type="button" role="menuitem" class="tools-item tools-item-danger" id="btnShutdown" title="Stop the app's local server">Quit</button>
+          </div>
+        </div>
       </div>
     </header>
-
-    <!-- 6-Tab Navigation -->
-    <nav class="tab-nav" role="tablist" aria-label="Main sections">
-      <button class="tab-btn active" role="tab" aria-selected="true" aria-controls="panel-tanks" data-tab="tanks">
-        Dashboard
-      </button>
-      <button class="tab-btn" role="tab" aria-selected="false" aria-controls="panel-vehicles" data-tab="vehicles">
-        Vehicles <span class="tab-count" id="tabCountVehicles">0</span><span class="tab-dot" id="tabDotVehicles" hidden aria-hidden="true"></span>
-      </button>
-      <button class="tab-btn" role="tab" aria-selected="false" aria-controls="panel-shadows" data-tab="shadows">
-        Shadows, Visuals &amp; Proxy<span class="tab-dot" id="tabDotShadows" hidden aria-hidden="true"></span>
-      </button>
-      <button class="tab-btn" role="tab" aria-selected="false" aria-controls="panel-replays" data-tab="replays">
-        Replay Lab <span class="tab-count" id="tabCountReplays">0</span><span class="tab-dot" id="tabDotReplays" hidden aria-hidden="true"></span>
-      </button>
-      <button class="tab-btn" role="tab" aria-selected="false" aria-controls="panel-inspector" data-tab="inspector">
-        Frame Inspector
-      </button>
-      <button class="tab-btn" role="tab" aria-selected="false" aria-controls="panel-settings" data-tab="settings">
-        Settings &amp; Git<span class="tab-dot" id="tabDotSettings" hidden aria-hidden="true"></span>
-      </button>
-    </nav>
 
     <!-- Main Content -->
     <main class="main-content">
       <!-- Tab 1: My 4K Tanks -->
-      <section class="tab-panel active" id="panel-tanks" role="tabpanel">
+      <section class="tab-panel active" id="panel-tanks" role="tabpanel" aria-labelledby="tab-tanks">
+        <section class="apply-area apply-hero" id="applyHero" aria-label="Apply changes" aria-live="polite"></section>
         <div class="setup-banner" id="setupBanner" hidden>
           <span id="setupBannerText"></span>
-          <button type="button" class="btn btn-primary btn-sm" id="btnOpenSetup">Open Setup Assistant</button>
+          <button type="button" class="btn btn-secondary btn-sm" id="btnOpenSetup">Open Setup Assistant</button>
         </div>
-        <section class="card sync-plan-card" id="syncPlanCard" hidden tabindex="-1" aria-labelledby="syncPlanTitle">
-          <div class="sync-plan-head">
-            <h2 class="card-title" id="syncPlanTitle">Apply &amp; Sync plan</h2>
-            <div class="action-buttons-row">
-              <button type="button" class="btn btn-secondary btn-sm" id="btnRetrySyncPlan" hidden>Retry preview</button>
-              <button type="button" class="btn btn-primary btn-sm" id="btnDashboardApplySync" disabled>Apply &amp; Sync</button>
-            </div>
-          </div>
-          <p class="muted" id="syncPlanMessage" role="status" hidden></p>
-          <div class="sync-plan-groups" id="syncPlanList"></div>
-        </section>
         <!-- Unified Core Summary Card -->
         <article class="card core-summary-card" id="coreSummaryCard">
           <div class="card-top">
@@ -204,7 +160,7 @@
       </section>
 
       <!-- Tab 2: Shadows, Visuals & Proxy -->
-      <section class="tab-panel" id="panel-shadows" role="tabpanel">
+      <section class="tab-panel" id="panel-shadows" role="tabpanel" aria-labelledby="tab-shadows" hidden>
         <div class="shadows-layout">
           <!-- VFS Core Toggles -->
           <section class="card">
@@ -312,12 +268,7 @@
             </div>
 
             <div class="shadows-actions">
-              <label class="toggle-row">
-                <input type="checkbox" id="chkApplyNative" checked />
-                <span>Apply Native EXE &amp; D3D11 Proxy on Save</span>
-              </label>
               <div class="action-buttons-row">
-                <button type="button" class="btn btn-primary" id="btnSaveApplyCore">Apply &amp; Sync Core</button>
                 <button type="button" class="btn btn-danger-ghost" id="btnRestoreStock">Restore Stock</button>
               </div>
             </div>
@@ -326,7 +277,8 @@
       </section>
 
       <!-- Tab 2: Vehicles -->
-      <section class="tab-panel" id="panel-vehicles" role="tabpanel">
+      <section class="tab-panel" id="panel-vehicles" role="tabpanel" aria-labelledby="tab-tanks" hidden>
+        <button type="button" class="btn btn-ghost btn-sm back-button" data-back-to="tanks">‹ Garage</button>
         <div class="catalog-subnav" role="tablist" aria-label="Vehicles workspace">
           <button class="tab-btn active" role="tab" id="myVehiclesSubtab" data-vehicle-view="mine" aria-selected="true" aria-controls="myVehiclesView">
             My Vehicles
@@ -498,7 +450,7 @@
       </section>
 
       <!-- Tab 4: Replay Lab -->
-      <section class="tab-panel" id="panel-replays" role="tabpanel">
+      <section class="tab-panel" id="panel-replays" role="tabpanel" aria-labelledby="tab-replays" hidden>
         <article class="card map-header-card replay-header-card">
           <div class="map-header-top">
             <div>
@@ -545,7 +497,7 @@
 
         <article class="card replay-guide-card">
           <h3 class="card-title">How It Works &amp; Controls</h3>
-          <p class="muted">1. Enable <strong>Camera Studio Mod</strong> above and click <strong>Apply &amp; Sync</strong>. &nbsp;2. Open any replay below. &nbsp;3. Press <kbd>F3</kbd> for Free Camera and hold <kbd>Ctrl</kbd> + click <strong>Studio</strong> (or press <kbd>F4</kbd>) to open the filmmaking menu in any camera.</p>
+          <p class="muted">1. Enable <strong>Camera Studio Mod</strong> above and click <strong>Apply to game</strong>. &nbsp;2. Open any replay below. &nbsp;3. Press <kbd>F3</kbd> for Free Camera and hold <kbd>Ctrl</kbd> + click <strong>Studio</strong> (or press <kbd>F4</kbd>) to open the filmmaking menu in any camera.</p>
 
           <div class="replay-guide-grid">
             <section>
@@ -574,7 +526,8 @@
       </section>
 
       <!-- Tab 4: Settings & Git -->
-      <section class="tab-panel" id="panel-inspector" role="tabpanel">
+      <section class="tab-panel" id="panel-inspector" role="tabpanel" aria-labelledby="tab-settings" hidden>
+        <button type="button" class="btn btn-ghost btn-sm back-button" data-back-to="settings">‹ Settings</button>
         <article class="card insp-card" aria-labelledby="inspTitle">
           <div class="card-top">
             <div>
@@ -620,7 +573,7 @@
         </article>
       </section>
 
-      <section class="tab-panel" id="panel-settings" role="tabpanel">
+      <section class="tab-panel" id="panel-settings" role="tabpanel" aria-labelledby="tab-settings" hidden>
         <section class="card setup-card" id="setupAssistant" aria-labelledby="setupTitle">
           <div class="setup-head">
             <div>
@@ -815,12 +768,12 @@
 
               <div class="form-row">
                 <div class="form-group">
-                  <label for="cfgStartupTab">Startup Tab</label>
+                  <label for="cfgStartupTab">Open on start</label>
                   <select id="cfgStartupTab" class="select">
-                    <option value="tanks">Dashboard</option>
-                    <option value="vehicles">Vehicles</option>
-                    <option value="shadows">Shadows, Visuals &amp; Proxy</option>
-                    <option value="replays">Replay Lab</option>
+                    <option value="tanks">Garage</option>
+                    <option value="vehicles">Garage: tank page</option>
+                    <option value="shadows">Graphics</option>
+                    <option value="replays">Replays</option>
                   </select>
                 </div>
               </div>
@@ -883,6 +836,12 @@
             </section>
 
             <section class="card info-card">
+              <h3>Frame Inspector</h3>
+              <p class="muted">Save one frame of a replay for an AI agent to study.</p>
+              <button type="button" class="btn btn-secondary btn-sm" id="btnOpenInspector">Open Frame Inspector</button>
+            </section>
+
+            <section class="card info-card">
               <h3>Git Repository</h3>
               <div class="git-grid" id="gitInfoGrid">
                 <!-- Populated by app.js -->
@@ -893,34 +852,28 @@
       </section>
     </main>
 
-    <!-- Bottom Live Activity Drawer -->
-    <section class="activity-drawer" id="activityDrawer" aria-label="Live Activity">
-      <div class="drawer-header" id="drawerHeader">
-        <div class="drawer-title">
-          <span class="status-dot" id="sseDot"></span>
-          <span>Live Activity</span>
-          <span class="muted" id="activityStatusText">Idle</span>
-        </div>
-        <div class="drawer-controls">
-          <div class="progress-wrap" id="progressWrap" hidden>
-            <div class="progress-bar">
-              <div class="progress-fill" id="progressFill" style="width: 0%"></div>
-            </div>
-            <span class="progress-label" id="progressLabel">0%</span>
+    <!-- Bottom dock: compact apply bar and the activity footer -->
+    <div class="bottom-dock">
+      <section class="apply-area apply-bar" id="applyBar" aria-label="Apply changes" aria-live="polite" hidden></section>
+      <section class="activity-drawer collapsed" id="activityDrawer" aria-label="Activity">
+        <div class="drawer-header">
+          <div class="drawer-title">
+            <span class="status-dot" id="sseDot"></span>
+            <span id="activityStatusText">Ready</span>
           </div>
-          <button class="btn btn-danger btn-xs" id="btnCancelJob" hidden>Cancel</button>
-          <button class="btn btn-ghost btn-xs" id="btnClearLog">Clear</button>
-          <button class="btn btn-ghost btn-xs" id="btnToggleDrawer">Collapse</button>
+          <div class="drawer-controls">
+            <button type="button" class="btn btn-ghost btn-xs" id="btnClearLog" hidden>Clear</button>
+            <button type="button" class="btn btn-ghost btn-xs" id="btnToggleDrawer" aria-expanded="false" aria-controls="drawerBody">Show log</button>
+          </div>
         </div>
-      </div>
 
-      <div class="activity-queue" id="activityQueue" hidden aria-label="Build queue"></div>
+        <div class="activity-queue" id="activityQueue" hidden aria-label="Build queue"></div>
 
-      <div class="drawer-body" id="drawerBody">
-        <div class="verify-results" id="verifyResults" hidden></div>
-        <div class="log-tail" id="logTail" role="log" aria-live="polite"></div>
-      </div>
-    </section>
+        <div class="drawer-body" id="drawerBody">
+          <div class="log-tail" id="logTail" role="log" aria-live="off" tabindex="0" aria-label="Log"></div>
+        </div>
+      </section>
+    </div>
   </div>
 
   <dialog class="modal texture-comparison" id="textureComparison" aria-labelledby="comparisonTitle">
@@ -983,13 +936,45 @@
     </div>
   </dialog>
 
+  <dialog class="modal confirm-dialog" id="confirmDialog" aria-labelledby="confirmTitle" aria-describedby="confirmText">
+    <form method="dialog" class="confirm-form">
+      <div class="modal-header"><h3 id="confirmTitle"></h3></div>
+      <div class="modal-body"><p id="confirmText"></p></div>
+      <div class="modal-footer">
+        <button type="submit" value="cancel" class="btn btn-secondary btn-sm" id="btnConfirmCancel">Cancel</button>
+        <button type="submit" value="ok" class="btn btn-secondary btn-sm" id="btnConfirmOk">OK</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog class="modal details-dialog" id="applyDetailsDialog" aria-labelledby="applyDetailsTitle">
+    <div class="modal-header">
+      <h3 id="applyDetailsTitle">What will happen</h3>
+      <form method="dialog"><button class="btn btn-ghost btn-sm" aria-label="Close">✕</button></form>
+    </div>
+    <div class="modal-body" id="applyDetailsBody"></div>
+  </dialog>
+
+  <dialog class="modal details-dialog" id="verifyDialog" aria-labelledby="verifyDialogTitle">
+    <div class="modal-header">
+      <h3 id="verifyDialogTitle">Installation check</h3>
+      <form method="dialog"><button class="btn btn-ghost btn-sm" aria-label="Close">✕</button></form>
+    </div>
+    <div class="modal-body">
+      <p id="verifyDialogSummary" role="status"></p>
+      <div class="verify-results" id="verifyResults"></div>
+    </div>
+  </dialog>
+
   <!-- Toast Container -->
   <div class="toast-container" id="toastContainer" aria-live="assertive"></div>
 
   <script defer src="/static/js/state.js"></script>
   <script defer src="/static/js/api.js"></script>
   <script defer src="/static/js/core.js"></script>
+  <script defer src="/static/js/apply.js"></script>
   <script defer src="/static/js/draft.js"></script>
+  <script defer src="/static/js/shell.js"></script>
   <script defer src="/static/js/dashboard.js"></script>
   <script defer src="/static/js/vehicles.js"></script>
   <script defer src="/static/js/shadows.js"></script>
