@@ -26,6 +26,9 @@ DefaultDirName={localappdata}\Programs\WOT G.I.M
 DefaultGroupName={#AppName}
 DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
+; Setup never asks for administrator rights, which is what this guard protects. With it on, the
+; uninstaller can't restore a game that was moved to another drive with a folder link (junction).
+RedirectionGuard=no
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 Compression=lzma2/max

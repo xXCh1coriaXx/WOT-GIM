@@ -116,8 +116,11 @@ def stage_python() -> Path:
     zpath = cached_download(PY_EMBED_URL, f"python-{PY_VERSION}-embed-amd64.zip", PY_EMBED_SHA256)
     with zipfile.ZipFile(zpath) as zf:
         zf.extractall(py)
+    # With a ._pth file Python doesn't add a script's own folder, so name the app's folders here.
+    # Without them the uninstaller's restore step and the command-line tools can't start.
     (py / "python312._pth").write_text(
-        "python312.zip\n.\nLib\nLib\\site-packages\nimport site\n", encoding="ascii")
+        "python312.zip\n.\nLib\nLib\\site-packages\n"
+        "..\\unified\n..\\textures\\scripts\n..\\shadows\nimport site\n", encoding="ascii")
     (py / "Lib" / "site-packages").mkdir(parents=True)
 
     # tkinter from the dev Python of the same version
@@ -203,11 +206,19 @@ def smoke_check() -> None:
         "import sys; sys.path[:0]=['unified','textures/scripts','shadows']; "
         "import web_gui, unified_core, verify_unified; print('app imports ok')",
     ]
-    for code in checks:
-        r = subprocess.run([str(py), "-c", code], cwd=STAGE, env=env, capture_output=True, text=True)
-        print(r.stdout.strip())
+    # Started the way the uninstaller, the app and the docs start them: no help with the import path.
+    commands = [["-c", code] for code in checks] + [
+        ["-c", "import uninstall_restore; from unified_core import restore_stock; print('uninstall step ok')"],
+        *([script, "--help"] for script in (
+            "unified/unified_core.py", "unified/verify_unified.py", "unified/web_gui.py",
+            "textures/scripts/build_mod.py", "textures/scripts/setup_models.py",
+            "shadows/shadow_patcher_gui.py", "frame_inspector/frame.py")),
+    ]
+    for command in commands:
+        r = subprocess.run([str(py), *command], cwd=STAGE, env=env, capture_output=True, text=True)
+        print(r.stdout.strip() if command[0] == "-c" else f"{command[0]} starts")
         if r.returncode != 0:
-            die(f"smoke check failed:\n{r.stdout}\n{r.stderr}")
+            die(f"smoke check failed: {command}\n{r.stdout}\n{r.stderr}")
     shutil.rmtree(BUILD / "smoke-data", ignore_errors=True)
     for p in STAGE.rglob("__pycache__"):
         if "python" not in p.relative_to(STAGE).parts[:1]:

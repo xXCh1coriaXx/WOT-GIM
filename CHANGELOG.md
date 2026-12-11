@@ -23,6 +23,7 @@
 - **Settings > Storage > Move…** really moves your finished upscales and packages. The old checkbox did nothing.
 - The app no longer says "up to date" while it is still checking.
 - The installation check reads the folder you chose for built packages.
+- Uninstalling works again. In 0.9.0 it always stopped, so update to 1.0.0 first and then uninstall.
 - Leftover temporary build files are cleaned up.
 
 **Removed**

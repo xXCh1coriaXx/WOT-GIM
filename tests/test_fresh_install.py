@@ -124,6 +124,20 @@ class UninstallRestoreTests(unittest.TestCase):
             core.restore_stock.assert_called_once_with(str(game), core.ensure_unified_config.return_value, out_dir=str(output))
 
 
+class InstallerSettingsTests(unittest.TestCase):
+    """Both faults made every uninstall stop, and neither shows when running from source."""
+
+    def test_installed_python_finds_the_app_scripts(self):
+        text = Path(REPO_ROOT, "installer", "build_installer.py").read_text(encoding="utf-8")
+        for folder in ("..\\\\unified", "..\\\\textures\\\\scripts", "..\\\\shadows"):
+            self.assertIn(folder, text)
+
+    def test_uninstaller_can_follow_a_moved_game_folder(self):
+        script = Path(REPO_ROOT, "installer", "wot-gim.iss").read_text(encoding="utf-8")
+        self.assertIn("RedirectionGuard=no", script)
+        self.assertIn("PrivilegesRequired=lowest", script)
+
+
 class LocateGameDirTests(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
