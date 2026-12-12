@@ -38,13 +38,14 @@ class NormalizeShadowsTests(unittest.TestCase):
     def test_existing_profiles_keep_their_shader_choices(self):
         for enabled in (False, True):
             old = {"dynamic_shadows": enabled}
-            for key in ("ambient_occlusion", "screen_space_reflections"):
-                self.assertEqual(core.normalize_shadows(old)[key], enabled)
-                self.assertEqual(core.normalize_shadows({**old, key: not enabled})[key], not enabled)
+            key = "screen_space_reflections"
+            self.assertEqual(core.normalize_shadows(old)[key], enabled)
+            self.assertEqual(core.normalize_shadows({**old, key: not enabled})[key], not enabled)
 
     def test_removed_settings_are_dropped(self):
         old = {"profile": "universal", "cpu_io_tuning": True, "frame_pacing": True, "p_cores_only": True,
-               "volumetric_godrays": True, "asm_static_shadows": True, "atlas_scale": 4, "exe_shadow_patch": True}
+               "volumetric_godrays": True, "asm_static_shadows": True, "ambient_occlusion": True,
+               "atlas_scale": 4, "exe_shadow_patch": True}
         shadows = core.normalize_shadows(old)
         self.assertEqual(set(shadows), set(core.DEFAULT_SHADOWS_CONFIG))
         self.assertEqual(shadows["atlas_scale"], 4)
@@ -180,14 +181,15 @@ class CoreBuildToggleTests(unittest.TestCase):
 
     def test_shader_switches_are_independent(self):
         signatures = set()
-        for bits in range(8):
+        for bits in range(4):
             options = {key: bool(bits & (1 << i)) for i, key in enumerate(core.SHADER_MEMBERS)}
-            names, _, _ = self._build(**options)
+            names, _, _ = self._build(ambient_occlusion=True, **options)
+            self.assertFalse(any(name.startswith("res/shaders/ssao/") for name in names))
             for key, paths in core.SHADER_MEMBERS.items():
                 for path in paths:
                     self.assertEqual(f"res/{path}" in names, options[key])
             signatures.add(core._core_config_signature(str(self.game), {"shadows": options}))
-        self.assertEqual(len(signatures), 8)
+        self.assertEqual(len(signatures), 4)
 
     def test_soft_scenery_shadows_are_on_by_default_and_change_the_signature(self):
         self.assertTrue(core.normalize_shadows({})["soft_scenery_shadows"])

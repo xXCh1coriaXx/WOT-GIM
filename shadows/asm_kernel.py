@@ -1,4 +1,4 @@
-"""Compiled pixel shaders for scenery shadows, ambient occlusion and reflections.
+"""Compiled pixel shaders for scenery shadows and reflections.
 
 Stages 13-18 of ``shadow/asm.{10,11}.dx11.fxo`` resolve the scenery shadow atlas at the highest
 shadow quality, with zero to two cloud layers. The stock filter reaches about one texel however
@@ -6,8 +6,8 @@ high the caster is, and texels are 1 cm wide near the camera, so the top of a to
 an edge as its feet. ``asm_soft.hlsl`` replaces that filter; see the notes there.
 
 The HLSL is compiled with the Direct3D compiler that ships with Windows. Only the program and its
-statistics change. ASM derives its bindings from stock reflection. The AO and SSR programs
-use the fixed slots of the verified EU effects. All three keep the original signatures.
+statistics change. ASM derives its bindings from stock reflection. SSR uses the fixed slots
+of the verified EU effect. Both patches keep the original signatures.
 """
 
 import ctypes

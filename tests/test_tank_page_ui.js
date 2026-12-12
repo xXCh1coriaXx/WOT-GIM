@@ -103,19 +103,16 @@ test("Graphics: rendering the saved options never changes the draft", () => {
   assert.equal(get("shSharpScenery").checked, false);
 });
 
-test("Graphics: AO and SSR remain independent when tank shadows change", () => {
+test("Graphics: SSR remains independent when tank shadows change", () => {
   const { ui, get } = load();
-  Object.assign(ui.state.draft.shadows, { ambient_occlusion: true, screen_space_reflections: false });
+  Object.assign(ui.state.draft.shadows, { screen_space_reflections: false });
   ui.renderShadows();
-  assert.equal(get("shAO").checked, true);
   assert.equal(get("shSSR").checked, false);
   get("shDynamicShadows").checked = false;
   get("shSSR").checked = true;
-  get("shAO").checked = false;
   ui.applyShadowDeps(true);
   const next = ui.collectShadowsConfig();
   assert.equal(next.dynamic_shadows, false);
-  assert.equal(next.ambient_occlusion, false);
   assert.equal(next.screen_space_reflections, true);
 });
 

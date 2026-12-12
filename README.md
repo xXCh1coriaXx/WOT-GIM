@@ -10,7 +10,7 @@ It uses AI to add detail to tank and camouflage textures, and gives you extra gr
 
 - **Sharper tanks.** Pick the tanks you want, and their textures are upscaled by up to 4× (8K at most).
 - **Sharper camouflages and 3D attachments.**
-- **Better graphics.** Smoother shadows that reach further, softer building shadows, improved ambient occlusion, extended reflections and water wakes for every tank.
+- **Better graphics.** Smoother shadows that reach further, softer building shadows, extended reflections and water wakes for every tank.
 - **Camera Studio.** Fly a free camera through your replays and make films with slow motion, blur and tank-mounted views.
 
 You need Windows 10 or 11 (64-bit) and the EU version of World of Tanks. Upscaling runs on your own PC, on the graphics card, an Intel NPU or the CPU. The [changelog](CHANGELOG.md) lists what's new.
@@ -65,7 +65,6 @@ These are on the **Graphics** tab, except the last one. A switch that is off sho
 |---|---|
 | Softer tank and tree shadows | Smoother shadow edges. |
 | Soft building shadows | Shadows of buildings, bridges and distant trees are sharp where they touch the ground and softer the higher the object is. Needs the game's Shadow Quality on Maximum. |
-| Improved ambient occlusion (AO) | Reduces dark bands on surfaces. Uses precise depth for the closest samples when zoomed in. |
 | Extended screen-space reflections (SSR) | Sharpens fine reflection detail and keeps reflections stronger near screen edges. GPU cost varies by scene. |
 | Water trails for every tank | Tracked tanks leave wakes in shallow water. If trails are missing, use **Tools → Rebuild everything**. |
 | Smoother ground blending | Uses the RU client's setting for how ground textures mix where they meet. |
@@ -75,9 +74,7 @@ These are on the **Graphics** tab, except the last one. A switch that is off sho
 | Sharper building shadows (experimental) | Doubles the resolution of building and landscape shadows, for about 150 MB more video memory. Easiest to see when zoomed in on distant places. Off by default. Needs High-resolution shadows. |
 | Video memory (in **Settings > Quality**) | Picked for you from your card: **16 GB or more**, **8 to 12 GB**, or **Less than 8 GB**. |
 
-![Separate AO and SSR switches in WOT G.I.M](docs/images/shading-reflections.png)
-
-Under **Graphics → Shading and reflections**, AO and SSR work independently of each other, tank shadows and water trails. Both start on for new profiles. Existing profiles keep the old tank-shadow choice for each effect until you change it. Leave the corresponding effect enabled in the game. Turn a switch off and choose **Apply to game** to restore the game's own shader.
+Ambient occlusion uses the game's own shaders and graphics setting. **Graphics → Reflections** controls the SSR mod independently of tank shadows and water trails. It starts on for new profiles. Older profiles without a saved SSR choice inherit the tank-shadow setting. To restore the game's reflections, turn the switch off and choose **Apply to game**.
 
 The three options that change the game program (Longer shadow distance, Sharper shadows far away, High-resolution shadows) only work on **EU client 2.4.2.1 #1011**. On other versions they stay off until the mod is updated. The texture features work on any version.
 

@@ -1,6 +1,6 @@
 """Smooth PCF for the verified World of Tanks EU dynamic-shadow pixel shaders.
 
-The stock projection, atlas bindings, cascade selection and final fade remain in
+The stock projection, atlas bindings, cascade selection and fade range remain in
 the shader. The filter is a box convolved with bilinear weights (4x4 texels for
 dynamic shadows, 6x6 for trees), sized from resinfo on the bound atlas, so shadow
 edges ramp smoothly instead of stair-stepping when a cascade is magnified. The
@@ -9,7 +9,7 @@ texels: 4 and 9 taps in place of 16 and 36, for the same picture. Signatures and
 retained.
 
 Dynamic-shadow stages also sharpen magnified edges, sample up to the real tile
-border and blend cascades over a shorter distance (EU captures of 2026-12-10:
+border and ease cascade transitions (EU captures of 2026-12-10:
 the 6x6 filter was as wide as a handrail, and the stock bounds put solid false
 shadows on the player's own turret in close-ups).
 
@@ -19,8 +19,8 @@ shadow coordinates, and the comparison depth moves toward the light by
 RECEIVER_SLOPE_BIAS texels of that slope (capped near 2 cm). The caster pass bias is
 too small for the filter footprint, so lit armour shadowed itself in a
 per-triangle pattern (EU captures 135158, 140209-140216). The secondary
-cascade's slope is taken before its branch, so derivatives stay in uniform
-control flow.
+cascade takes derivatives before its branch. Only pixels that blend maps
+need the second slope calculation and filter.
 """
 
 from collections import Counter
@@ -76,7 +76,7 @@ class StockLayout:
 
 # Instruction indices in the stock SHDR token streams. The two EU effects
 # contain identical programs at these indices. For blended variants, keep the
-# three instructions at blend_start (test, if and secondary projection fetch)
+# three instructions at blend_start (hoist the projection fetch above test and if)
 # and the three at blend_else (else, default visibility, endif).
 STOCK_LAYOUTS = {
     1: StockLayout("a410cefdc23af8d5fc5334e476f1da42115f3f10e62a083118f8a1712b4f21e4",
@@ -184,9 +184,8 @@ COVERAGE_STAGE_INDICES = PATCHED_STAGE_INDICES
 DYNAMIC_TAPS = 4
 TREE_TAPS = 6
 
-# Dynamic edges are steepened around 50% visibility, up to this factor, but never to
-# less than SHARP_EDGE_PIXELS on screen, so distant shadows are not aliased.
-SHARPEN_LIMIT = 2.0
+# Start easing the visibility curve once the filter spans this many pixels.
+# At twice that width use full smoothstep (peak slope 1.5, no clipping).
 SHARP_EDGE_PIXELS = 1.5
 
 # The stock bounds in cb0[49 + cascade] keep 12 texels of the 2048x3072 atlas free on every
@@ -196,7 +195,7 @@ BOUNDS_MARGIN = (11.5 / 2048, 11.5 / 3072)
 
 # The near cascade blends into the next one over this many metres (stock: 4), because the
 # next one's texels are about ten times larger.
-NEAR_BLEND_METRES = 1.0
+NEAR_BLEND_METRES = 2.0
 STOCK_NEAR_BLEND_METRES = 4.0
 
 ADD = 0x00
@@ -236,16 +235,14 @@ COMPONENTS = "xyzw"
 SCRATCH = 7
 TEXEL = 8
 # Receiver bias: GRADIENT.x carries |dz/du| + |dz/dv| (per texel) from _receiver_slope
-# to its filter, DERIVATIVE is scratch, SECONDARY holds a copy of the secondary
-# cascade projection fetched before its branch. TEXEL.w is the biased comparison depth.
+# to its filter, DERIVATIVE is scratch. TEXEL.w is the biased comparison depth.
 # GRADIENT.y carries the edge sharpening factor, BOUNDS the widened tile bounds.
 GRADIENT = 9
 DERIVATIVE = 10
 BOUNDS = 11
-SECONDARY = 12
 # Weights of the first and last texel pair per axis, and a tap position (tree stages only).
-PAIR = 13
-TAP = 14
+PAIR = 12
+TAP = 13
 
 SATURATE = 0x2000  # opcode flag: clamp the result to [0, 1]
 
@@ -309,20 +306,20 @@ def _abs(operand):
     return operand[0] | 0x80000000, 0x81, *operand[1:]
 
 
-def _receiver_slope(projection, depth_component):
-    """GRADIENT.x = min(RECEIVER_SLOPE_BIAS * (|dz/du| + |dz/dv|), RECEIVER_BIAS_LIMIT) and
-    GRADIENT.y = clamp(edge width in pixels / SHARP_EDGE_PIXELS, 1, SHARPEN_LIMIT).
-
-    Solves the screen Jacobian of (texel u, texel v, depth) for the receiver plane.
-    Must run in uniform control flow (screen derivatives).
-    """
-    a, b = DERIVATIVE, GRADIENT
+def _receiver_derivatives(projection, depth_component):
+    """Keep projected texels for the filter and take derivatives before branching."""
+    uv = _temp(SCRATCH, "xyxx")
     depth = _temp(projection, depth_component)
-    yield _instruction(DIV, _dest(a, "xy"), _temp(projection, "xyxx"), _temp(TEXEL, "xyxx"))
-    yield _instruction(DERIV_RTX, _dest(b, "xy"), _temp(a, "xyxx"))   # du/dx, dv/dx
-    yield _instruction(DERIV_RTY, _dest(a, "zw"), _temp(a, "xxxy"))   # du/dy, dv/dy
-    yield _instruction(DERIV_RTX, _dest(b, "z"), depth)                # dz/dx
-    yield _instruction(DERIV_RTY, _dest(b, "w"), depth)                # dz/dy
+    yield _instruction(DIV, _dest(SCRATCH, "xy"), _temp(projection, "xyxx"), _temp(TEXEL, "xyxx"))
+    yield _instruction(DERIV_RTX, _dest(GRADIENT, "xy"), uv)
+    yield _instruction(DERIV_RTY, _dest(DERIVATIVE, "zw"), _temp(SCRATCH, "xxxy"))
+    yield _instruction(DERIV_RTX, _dest(GRADIENT, "z"), depth)
+    yield _instruction(DERIV_RTY, _dest(GRADIENT, "w"), depth)
+
+
+def _receiver_slope():
+    """Solve the receiver plane for slope bias (x) and sharpening strength (y)."""
+    a, b = DERIVATIVE, GRADIENT
     yield _instruction(MUL, _dest(a, "x"), _temp(b, "x"), _temp(a, "w"))
     yield _instruction(MAD, _dest(a, "x"), _neg(_temp(b, "y")), _temp(a, "z"), _temp(a, "x"))  # det
     yield _instruction(MUL, _dest(a, "y"), _temp(b, "z"), _temp(a, "w"))
@@ -336,21 +333,8 @@ def _receiver_slope(projection, depth_component):
     yield _instruction(MIN, _dest(b, "x"), _temp(b, "x"), _float_literal(RECEIVER_BIAS_LIMIT))
     # The edge is DYNAMIC_TAPS - 1 texels wide, and 1 / sqrt(|det|) is screen pixels per texel.
     yield _instruction(RSQ, _dest(b, "y"), _abs(_temp(a, "x")))
-    yield _instruction(MUL, _dest(b, "y"), _temp(b, "y"),
-                       _float_literal((DYNAMIC_TAPS - 1) / SHARP_EDGE_PIXELS))
-    yield _instruction(MIN, _dest(b, "y"), _temp(b, "y"), _float_literal(SHARPEN_LIMIT))
-    yield _instruction(MAX, _dest(b, "y"), _temp(b, "y"), _float_literal(1.0))
-
-
-def _copy_projection(fetch):
-    """The stock secondary projection fetch, retargeted to SECONDARY (same mask and swizzle)."""
-    words = list(fetch)
-    token = words[1]
-    if (_opcode(words) != MOV or words[0] >> 31 or (token >> 12) & 0xFF != 0
-            or (token >> 20) & 3 != 1 or (token >> 22) & 7 != 0 or token >> 31):
-        raise ValueError("Unexpected secondary projection fetch in stock shader program")
-    words[2] = SECONDARY
-    return tuple(words)
+    yield _instruction(MAD | SATURATE, _dest(b, "y"), _temp(b, "y"),
+                       _float_literal((DYNAMIC_TAPS - 1) / SHARP_EDGE_PIXELS), _float_literal(-1.0))
 
 
 def _pcf(registers, atlas_slot=2, clamp_unit_uv=False, receiver_bias="none"):
@@ -360,8 +344,7 @@ def _pcf(registers, atlas_slot=2, clamp_unit_uv=False, receiver_bias="none"):
     one (1, f) and the others (1, 1), so a linear tap between the two texels, scaled by their sum,
     returns the same value as two point taps. 4x4 texels take 4 taps and 6x6 take 9.
 
-    receiver_bias: "none", "compute" (slope from this projection) or "precomputed"
-    (GRADIENT.x already holds the slope of this projection).
+    "prepared" reuses the secondary derivatives taken before the blend branch.
     """
     taps = TREE_TAPS if clamp_unit_uv else DYNAMIC_TAPS
     first_texel = 1.5 - taps / 2  # centre of the first texel relative to floor(t)
@@ -369,9 +352,10 @@ def _pcf(registers, atlas_slot=2, clamp_unit_uv=False, receiver_bias="none"):
     depth = _temp(registers.projection, registers.depth_component)
     if receiver_bias != "none":
         if receiver_bias == "compute":
-            yield from _receiver_slope(registers.projection, registers.depth_component)
-        elif receiver_bias != "precomputed":
+            yield from _receiver_derivatives(registers.projection, registers.depth_component)
+        elif receiver_bias != "prepared":
             raise ValueError(f"Unsupported receiver_bias {receiver_bias!r}")
+        yield from _receiver_slope()
         yield _instruction(ADD, _dest(TEXEL, "w"), _neg(_temp(GRADIENT, "x")), depth)
         depth = _temp(TEXEL, "w")
     depth_atlas = 0x00107000 | _swizzle("xxxx"), atlas_slot
@@ -380,8 +364,9 @@ def _pcf(registers, atlas_slot=2, clamp_unit_uv=False, receiver_bias="none"):
     sample = _temp(*registers.sample)
 
     # t = uv * size - 0.5; SCRATCH.xy = frac(t), SCRATCH.zw = floor(t).
-    yield _instruction(DIV, _dest(SCRATCH, "xy"),
-                       _temp(registers.projection, "xyxx"), _temp(TEXEL, "xyxx"))
+    if receiver_bias == "none":
+        yield _instruction(DIV, _dest(SCRATCH, "xy"),
+                           _temp(registers.projection, "xyxx"), _temp(TEXEL, "xyxx"))
     yield _instruction(ADD, _dest(SCRATCH, "xy"),
                        _temp(SCRATCH, "xyxx"), _float_literal(-0.5, -0.5, 0.0, 0.0))
     yield _instruction(ROUND_NI, _dest(SCRATCH, "zw"), _temp(SCRATCH, "xxxy"))
@@ -444,9 +429,35 @@ def _pcf(registers, atlas_slot=2, clamp_unit_uv=False, receiver_bias="none"):
     if receiver_bias == "none":
         yield _instruction(MIN, _dest(*registers.result), visibility, _float_literal(1.0))
         return
-    yield _instruction(ADD, _dest(*registers.visibility), visibility, _float_literal(-0.5))
-    yield _instruction(MAD | SATURATE, _dest(*registers.result),
-                       visibility, _temp(GRADIENT, "y"), _float_literal(0.5))
+    # Lerp from v to smoothstep(v). Unlike a clamped contrast gain, this keeps
+    # weak coverage on thin details. Reuse the now-dead row accumulator.
+    yield _instruction(MAD, _dest(TEXEL, "z"), _neg(visibility), visibility, visibility)
+    yield _instruction(MUL, _dest(TEXEL, "z"), row, _temp(GRADIENT, "y"))
+    yield _instruction(MAD, _dest(GRADIENT, "y"), visibility, _float_literal(2.0), _float_literal(-1.0))
+    yield _instruction(MAD | SATURATE, _dest(*registers.result), row, _temp(GRADIENT, "y"), visibility)
+
+
+def _ease_transitions(instructions, blended):
+    """Ease the stock edge weights after the box-distance reduction, before selection."""
+    if blended:
+        _shorten_near_blend(instructions)
+        weights = [(2, "z"), (2, "z"), (4, "z")]
+        distance = _temp(1, "w")
+    else:
+        weights = [(2, "x")]
+        distance = _temp(2, "x")
+    start = 0
+    for reg, component in weights:
+        dst = _dest(reg, component)
+        t = _temp(reg, component)
+        edge = _instruction(ADD, dst, _neg(distance), _float_literal(1.0))
+        start = instructions.index(edge, start) + 1
+        # t*t*(3-2*t) keeps both endpoints and the original far fade range.
+        instructions[start:start] = [
+            _instruction(MAD, _dest(SCRATCH, "x"), t, _float_literal(-2.0), _float_literal(3.0)),
+            _instruction(MUL, dst, t, t),
+            _instruction(MUL, dst, t, _temp(SCRATCH, "x")),
+        ]
 
 
 def _shorten_near_blend(instructions):
@@ -556,26 +567,25 @@ def _patch_program(program, stock_stats, config):
         raise ValueError("Unexpected camera reconstruction instruction in stock shader program")
     temp_count = TAP + 1 if config.clamp_unit_uv else PAIR + 1
     patched = original[:config.filter_start]
-    if config.blend_start:
-        _shorten_near_blend(patched)
     patched[config.temp_declaration_index] = _instruction(DCL_TEMPS, (temp_count,))
+    if config.receiver_bias:
+        _ease_transitions(patched, bool(config.blend_start))
     patched.extend(_atlas_texel_size(config.atlas_slot))
     bias = "compute" if config.receiver_bias else "none"
     patched.extend(_pcf(config.primary_registers, config.atlas_slot, config.clamp_unit_uv, bias))
     if config.blend_start:
         if config.secondary_registers is None:
             raise ValueError("Blended shader layout requires secondary registers")
-        test_if_fetch = original[config.blend_start:config.blend_start + 3]
-        secondary_bias = "none"
-        if config.receiver_bias:
-            # Same projection as the fetch inside the branch, but in uniform control flow.
-            secondary = config.secondary_registers
-            patched.append(_copy_projection(test_if_fetch[2]))
-            patched.extend(_receiver_slope(SECONDARY, secondary.depth_component))
-            secondary_bias = "precomputed"
-        patched.extend(test_if_fetch)
-        patched.extend(_pcf(config.secondary_registers, config.atlas_slot, config.clamp_unit_uv,
-                            secondary_bias))
+        test, branch, fetch = original[config.blend_start:config.blend_start + 3]
+        secondary = config.secondary_registers
+        if _opcode(fetch) != MOV or fetch[2] != secondary.projection:
+            raise ValueError("Unexpected secondary projection fetch in stock shader program")
+        # The verified fetch targets r2.xyz or r3.xyw, preserving the fade in r3.z.
+        # Only the derivatives must run for the whole quad before the branch.
+        patched.append(fetch)
+        patched.extend(_receiver_derivatives(secondary.projection, secondary.depth_component))
+        patched.extend((test, branch))
+        patched.extend(_pcf(secondary, config.atlas_slot, config.clamp_unit_uv, "prepared"))
         patched.extend(original[config.blend_else:config.blend_else + 3])
     if config.tail_fix == "blend_diff":
         patched.append(_instruction(ADD, _dest(0, "x"), _neg(_temp(0, "y")), _temp(0, "z")))

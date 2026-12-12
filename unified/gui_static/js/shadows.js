@@ -2,7 +2,6 @@
     const sh = state.draft?.shadows || {};
     $("shDynamicShadows").checked = Boolean(sh.dynamic_shadows);
     $("shSoftScenery").checked = Boolean(sh.soft_scenery_shadows);
-    $("shAO").checked = Boolean(sh.ambient_occlusion);
     $("shSSR").checked = Boolean(sh.screen_space_reflections);
     $("shWaterEffects").checked = Boolean(sh.water_effects);
     $("shTerrainVisuals").checked = Boolean(sh.terrain_visuals);
@@ -128,7 +127,6 @@
       ...(state.config?.shadows || {}),
       dynamic_shadows: $("shDynamicShadows").checked,
       soft_scenery_shadows: $("shSoftScenery").checked,
-      ambient_occlusion: $("shAO").checked,
       screen_space_reflections: $("shSSR").checked,
       water_effects: $("shWaterEffects").checked,
       terrain_visuals: $("shTerrainVisuals").checked,

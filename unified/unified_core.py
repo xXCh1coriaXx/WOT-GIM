@@ -136,7 +136,6 @@ SUPERSEDED_WOTMODS = (
 DEFAULT_SHADOWS_CONFIG: Dict[str, Any] = {
     "dynamic_shadows": True,
     "soft_scenery_shadows": True,
-    "ambient_occlusion": True,
     "screen_space_reflections": True,
     "water_effects": True,
     "terrain_visuals": True,
@@ -150,7 +149,6 @@ DEFAULT_SHADOWS_CONFIG: Dict[str, Any] = {
 
 SHADER_MEMBERS = {
     "dynamic_shadows": ("shaders/shadow/dynamic_shadows.10.dx11.fxo", "shaders/shadow/dynamic_shadows.11.dx11.fxo"),
-    "ambient_occlusion": ("shaders/ssao/ao.10.dx11.fxo", "shaders/ssao/ao.11.dx11.fxo"),
     "screen_space_reflections": ("shaders/std_effects/ssr.10.dx11.fxo",),
 }
 SCENERY_SHADOW_MEMBERS = ("shaders/shadow/asm.10.dx11.fxo", "shaders/shadow/asm.11.dx11.fxo")
@@ -162,10 +160,9 @@ def normalize_shadows(raw: Any) -> Dict[str, Any]:
     shadows = dict(DEFAULT_SHADOWS_CONFIG)
     if isinstance(raw, dict):
         shadows.update((key, raw[key]) for key in DEFAULT_SHADOWS_CONFIG if key in raw)
-        # Before the split, both effects followed the dynamic shadow switch.
-        for key in ("ambient_occlusion", "screen_space_reflections"):
-            if key not in raw:
-                shadows[key] = shadows["dynamic_shadows"]
+        # Older profiles used the dynamic shadow switch to control reflections.
+        if "screen_space_reflections" not in raw:
+            shadows["screen_space_reflections"] = shadows["dynamic_shadows"]
         if raw.get("profile") == "stock":  # removed setting: it meant "no native features"
             shadows.update(dict.fromkeys(NATIVE_FEATURE_KEYS, False))
     return shadows
@@ -447,8 +444,8 @@ def _core_config_signature(game_dir: str, config: Dict[str, Any]) -> str:
     sources = {}
     for relative in ("unified/unified_core.py", "unified/garage_sync/mod_wotgim_garage.py",
                      "unified/garage_sync/py27_pyc.py",
-                     "shadows/ao_kernel.py", "shadows/asm_kernel.py", "shadows/asm_soft.hlsl", "shadows/build.py", "shadows/effect.py",
-                     "shadows/shadow_kernel.py", "shadows/ao_horizon.hlsl", "shadows/ssr.hlsl", "shadows/ssr_resolve.hlsl",
+                     "shadows/asm_kernel.py", "shadows/asm_soft.hlsl", "shadows/build.py", "shadows/effect.py",
+                     "shadows/shadow_kernel.py", "shadows/ssr.hlsl", "shadows/ssr_resolve.hlsl",
                      "shadows/validate_shader.py",
                      "shadows/patch_water_effects.py", "shadows/patch_xml_optimizations.py",
                      "textures/scripts/wot_common.py", "textures/scripts/wot_discovery.py"):

@@ -12,7 +12,6 @@ import xml.etree.ElementTree as ET
 from zipfile import BadZipFile, ZIP_STORED, ZipFile, ZipInfo
 from zlib import crc32
 
-from ao_kernel import AO_PATCHED_STAGE_INDICES, patch_ao_dxbc
 from asm_kernel import ASM_STAGES, SSR_SOURCES, patch_asm_dxbc, patch_ssr_dxbc
 from effect import extract_stages, replace_stages
 from resource_probe import MOD_RESOURCE, compile_resource_probe
@@ -58,7 +57,7 @@ def package_recipe(*source_files: str) -> bytes:
 
 
 SHADOW_RECIPE_SOURCES = (
-    "ao_kernel.py", "ao_horizon.hlsl", "asm_kernel.py", "asm_soft.hlsl", "ssr.hlsl", "ssr_resolve.hlsl",
+    "asm_kernel.py", "asm_soft.hlsl", "ssr.hlsl", "ssr_resolve.hlsl",
     "build.py", "effect.py", "shadow_kernel.py", "terrain_kernel.py", "validate_shader.py",
 )
 SHADOW_PACKAGE_RECIPE = package_recipe(*SHADOW_RECIPE_SOURCES)
@@ -95,24 +94,6 @@ EFFECT_SPECS: tuple[EffectSpec, ...] = (
         probe_indices=COVERAGE_STAGE_INDICES,
         patch_fn=patch_dxbc,
         probe_fn=probe_stage,
-    ),
-    EffectSpec(
-        path="shaders/ssao/ao.10.dx11.fxo",
-        sha256="b0af452304f81ab2027f5cc6b83afd4c21849f29c820f7615908745a30d03d18",
-        stage_count=14,
-        patched_indices=AO_PATCHED_STAGE_INDICES,
-        probe_indices=AO_PATCHED_STAGE_INDICES,
-        patch_fn=patch_ao_dxbc,
-        probe_fn=patch_ao_dxbc,
-    ),
-    EffectSpec(
-        path="shaders/ssao/ao.11.dx11.fxo",
-        sha256="248e0eaf4e442d88d259f087f49d962f7577df2e95b2ad1e7cd9eed2c8d90bb0",
-        stage_count=14,
-        patched_indices=AO_PATCHED_STAGE_INDICES,
-        probe_indices=AO_PATCHED_STAGE_INDICES,
-        patch_fn=patch_ao_dxbc,
-        probe_fn=patch_ao_dxbc,
     ),
     EffectSpec(
         path="shaders/std_effects/ssr.10.dx11.fxo",

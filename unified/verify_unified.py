@@ -353,7 +353,7 @@ def _native_shadow_facts(
     }
 
 
-_VFS_FEATURE_KEYS = ("dynamic_shadows", "soft_scenery_shadows", "ambient_occlusion",
+_VFS_FEATURE_KEYS = ("dynamic_shadows", "soft_scenery_shadows",
                      "screen_space_reflections", "water_effects", "terrain_visuals")
 _CASTER_ATLAS_VALUES = (0.2, 0.0001)
 _REMOVAL_PENDING = "Goes away at the next apply"

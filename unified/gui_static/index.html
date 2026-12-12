@@ -205,18 +205,8 @@
           </div>
           </section>
 
-          <section class="card option-group" aria-labelledby="grpShading">
-            <h2 id="grpShading">Shading and reflections</h2>
-            <div class="option" data-option="ambient_occlusion">
-              <label class="option-main">
-                <input type="checkbox" role="switch" id="shAO" aria-describedby="shAODesc" />
-                <span class="option-text">
-                  <strong>Improved ambient occlusion (AO)</strong>
-                  <span class="option-desc" id="shAODesc">Reduces dark bands on surfaces when you zoom in. <span class="option-cost">Zoomed views use more GPU time than wide views.</span></span>
-                </span>
-              </label>
-              <div class="sh-state" data-sh-state="ambient_occlusion"></div>
-            </div>
+          <section class="card option-group" aria-labelledby="grpReflections">
+            <h2 id="grpReflections">Reflections</h2>
             <div class="option" data-option="screen_space_reflections">
               <label class="option-main">
                 <input type="checkbox" role="switch" id="shSSR" aria-describedby="shSSRDesc" />
@@ -227,7 +217,7 @@
               </label>
               <div class="sh-state" data-sh-state="screen_space_reflections"></div>
             </div>
-            <p class="hint">Keep AO and SSR enabled in the game. Turn either switch off here to use the game's version.</p>
+            <p class="hint">Keep SSR enabled in the game. Turn this switch off to use the game's reflections.</p>
           </section>
           <section class="card option-group" aria-labelledby="grpWater">
             <h2 id="grpWater">Water and ground</h2>

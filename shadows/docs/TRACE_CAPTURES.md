@@ -66,13 +66,13 @@ Run `index` again after a game update or a shader change.
 
 It was ambient shading, not shadows. The low-precision depth turns a smooth distant surface into steps: the water tower had 551 depth values, and only 15 after conversion. Each step got its own shading band.
 
-**Fix:** `ao_kernel.py` makes stages 1–4 read the precise depth. Our contact shadows, since removed, used it too. Banding fell from 6.47 to 0.10 (captures `135144` and `140059`). The shadow mask itself was clean, so shadow settings couldn't have fixed this. The precise depth is now read only when zoomed in, see [finding 8](#finding-8-cheaper-shadow-and-ambient-shading-passes).
+**Retired patch:** The AO patch made stages 1–4 read precise depth. Our contact shadows, since removed, used it too. Banding fell from 6.47 to 0.10 (captures `135144` and `140059`). The shadow mask itself was clean, so shadow settings couldn't have fixed this. Later builds read precise depth only when zoomed in. See [finding 8](#finding-8-cheaper-shadow-and-ambient-shading-passes). Current builds use stock ambient occlusion.
 
 ## Finding 2: jagged "teeth" on sunlit armour
 
 The armour was shadowing itself. The game adds no offset when it reads the shadow map, and the caster offset (2.0 × 0.20 = 0.4) covers less than half a shadow pixel. Our filter reaches 2.5 pixels each way, so it picks up the armour's own depth. The flatter the sunlight hits the surface, the worse it gets: the false shadow went from 0.03 up to 0.5. See captures `135158`, `140209`, `140212` and `140216`.
 
-**Fix:** `shadow_kernel.py` adds an offset that follows the surface slope in stages 1–16. Replaying the captures on an RX 9070 XT:
+**Earlier fix (superseded by finding 10).** Stages 1-16 used a 4x4 filter, up to 2x contrast on magnified edges, a wider usable tile and a 1 m blend. The following measurements describe that version on an RX 9070 XT.
 
 - false shadow dropped to 0.01–0.05 (0.13 at the flattest angle in `140209`)
 - 95.5–99.8% of real shadow was kept, and no pixel got darker
@@ -166,7 +166,7 @@ The top of a tower cast an edge as hard as its feet. The scenery shadow map has 
 
 **Shadow maps: one read can do the work of four.** The tank and tree filters read the shadow map once per texel: 16 and 36 times per pixel. The game's sampler for that map (`SS_DEPTH_ATLAS`) is linear, so one read placed between two texels returns both, already weighted. 4 and 9 reads now give the same picture: over eight saved frames no pixel differs by more than 2 of 255 steps.
 
-**Ambient shading: exact depth only with zoom.** Reading the full-size precise depth (finding 1) tripled the cost of the pass. The error of the low-precision copy depends on the zoom: on average 1 of 255 steps in the normal camera (53° and wider), 2–6 at 20–30° and 7–16 below 14°. Views wider than 44° now use the copy again. Frames where it seems larger have it under the interface panels, where the game writes a fake depth.
+**Retired ambient shading patch: exact depth only with zoom.** Reading the full-size precise depth (finding 1) tripled the cost of the pass. The error of the low-precision copy depends on the zoom: on average 1 of 255 steps in the normal camera (53° and wider), 2–6 at 20–30° and 7–16 below 14°. Views wider than 44° now use the copy again. Frames where it seems larger have it under the interface panels, where the game writes a fake depth.
 
 GPU time at 2560×1440 on an RX 9070 XT, with the game closed:
 
@@ -197,6 +197,36 @@ Offline at 2560×1440. Each row gives the median of 12 RenderDoc GPU event timin
 
 **Reflection detail.** With the same 16-step march, stage 2 reuses the four adjacent hits to recover contrast. The colour adjustment is capped at 18% per channel and fades with confidence. Coverage and temporal weights keep the original formulas. The resolve went from 120 to 127 DXBC instruction slots with eight temporary registers and 11 texture samples in both versions. Median event times over 12 samples per version were 0.03014 → 0.03100 ms on 4975, 0.02516 → 0.02590 ms on 2521 and 0.02862 → 0.02998 ms on 24375. Water distortion makes the difference subtle. Recheck shimmer during camera movement in game.
 
-**AO.** Stage 3 computes elevation using the squared distance already needed for falloff. In zoom, the two inner taps per direction use full precision. The outer two and all wide-view taps use R16F with a small outward bias. Against the same 16 taps using R32F, mean absolute error in the wide-view AO target (0–255) fell from 1.799 to 1.212 on 24375 and 0.909 to 0.628 on 4975. The zoomed comparison was against the previous all-precise patch. Replay mismatches cover 10.9% of 12313 and 17.4% of 8795, so exclude the marked areas from visual judgments. Check moving silhouettes and high zoom in game.
+**Retired AO patch.** Stage 3 computes elevation using the squared distance already needed for falloff. In zoom, the two inner taps per direction use full precision. The outer two and all wide-view taps use R16F with a small outward bias. Against the same 16 taps using R32F, mean absolute error in the wide-view AO target (0–255) fell from 1.799 to 1.212 on 24375 and 0.909 to 0.628 on 4975. The zoomed comparison was against the previous all-precise patch. Replay mismatches cover 10.9% of 12313 and 17.4% of 8795, so exclude the marked areas from visual judgments. Current builds use stock ambient occlusion.
 
 **Tank contact.** On 31437, rejecting front faces for the skinned caster VS `e5b96c3e05b117b4` left the screen unchanged. Doing so for tracks (`5eeb460ed85b83b4`) removed visible shading. These were pixel-shader discard experiments on the two no-cull draws. The shared pixel shader called `rigid_skinned.10#13` on 24375 does not identify a tank vertex shader.
+
+## Finding 10: small tank shadows and cascade transitions
+
+The previous contrast ramp clipped faint details when magnified. With four bilinear comparison reads per map, the revised filter blends visibility v toward v*v*(3-2*v) as the projected filter width increases from 1.5 to 3 pixels. The curve keeps both endpoints and the midpoint. The nearest maps blend over 2 m. All map weights ease in and out over their respective bands, including the final fade. The configured distance and atlas dimensions stay unchanged.
+
+The secondary projection is fetched once. Each map reuses projected texels for derivatives and filtering. The derivatives stay outside the branch so neighbouring pixels agree. Only pixels that blend maps calculate the second slope bias and sharpening strength. This removed one temporary register and preserved the revised image byte for byte on all six frames below.
+
+### RX 9070 XT capture measurements
+
+RenderDoc event duration for dynamic_shadows stage 7 in milliseconds. Each pair used the same saved frame, replacing just the pixel shader. Values are medians of ten runs after warmup, alternating order. Distances are capture settings.
+
+| Frame | Range | Original | Revised |
+|---|---:|---:|---:|
+| 27845 | 300 m | 0.10486 | 0.10006 |
+| 26762 | 300 m | 0.12366 | 0.12410 |
+| 4975 | 600 m | 0.11984 | 0.11518 |
+| 2521 | 600 m | 0.10556 | 0.10316 |
+| 12313 | 600 m | 0.09720 | 0.09480 |
+| 8795 | 600 m | 0.09828 | 0.09574 |
+
+### Sensitivity to small sample shifts
+
+In the two close-ups, offset the lookup by +/-0.125 atlas texel on each axis separately, holding the scene fixed. For each pixel take the magnitude of the horizontal and vertical differences in the shadow mask on a 0-255 scale. Exclude replay mismatch blocks. The RMS value emphasizes large jumps.
+
+| Frame and crop (x, y, width, height) | RMS before / after | Mean before / after |
+|---|---:|---:|
+| 27845 (1250, 500, 1120, 590) | 14.66 / 11.44 | 5.61 / 5.44 |
+| 26762 (470, 580, 1250, 430) | 7.80 / 6.29 | 1.50 / 1.64 |
+
+Large changes fell in both crops. The second crop had a higher average change as more faint coverage survived. This synthetic test measures sensitivity to sampling position. The captures do not establish live FPS, frame pacing, or stability during camera motion. Check small shadows on both tanks during a slow zoomed pan, then check the final fade near 600 m. Use frames 12313 and 8795 for timing only where replay mismatches affect distant scenery.
