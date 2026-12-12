@@ -46,7 +46,7 @@ class VehicleDataCacheTests(unittest.TestCase):
         entries = {"res/shader.fxo": shader}
         if water:
             entries[cache.TRACKSLIP_WOTMOD_MEMBER] = b"updated trail rules"
-        core.write_wotmod_stored(str(directory / core.CORE_WOTMOD), entries)
+        core.write_wotmod_stored(str(directory / core.CORE_WOTMOD), entries, meta={"id": core.CORE_META_ID})
 
     def plan(self):
         return core.plan_sync(str(self.game), str(self.out), self.cfg)
@@ -211,3 +211,82 @@ class VehicleDataCacheTests(unittest.TestCase):
         self.assertFalse(cache_check()["ok"])
         self.apply()
         self.assertTrue(cache_check()["ok"])
+
+
+class PackageOwnershipPlanTests(unittest.TestCase):
+    """Core, tank and camouflage publication never replaces a package that isn't provably ours."""
+
+    setUp = VehicleDataCacheTests.setUp
+    make_core = VehicleDataCacheTests.make_core
+    plan = VehicleDataCacheTests.plan
+    apply = VehicleDataCacheTests.apply
+
+    def occupy(self, name, meta_id=None, payload=b"theirs"):
+        path = self.mods / name
+        core.write_wotmod_stored(str(path), {"res/other.txt": payload},
+                                 meta=None if meta_id is None else {"id": meta_id})
+        return path
+
+    def test_foreign_or_unlabelled_core_is_reported_and_never_replaced(self):
+        self.make_core(self.out, shader=b"newer shader")
+        for meta_id in ("someone.else.core", None):
+            with self.subTest(meta_id=meta_id):
+                installed = self.occupy(core.CORE_WOTMOD, meta_id)
+                before = installed.read_bytes()
+                plan = self.plan()
+                self.assertFalse(plan["core_sync"] or plan["core_build"])
+                self.assertIn(core.CORE_WOTMOD, plan["package_errors"][0])
+                with self.assertRaisesRegex(ValueError, "Another mod already uses"):
+                    self.apply()
+                self.assertEqual(installed.read_bytes(), before)
+
+    def test_blocked_core_keeps_its_predecessor_and_defers_native_apply(self):
+        self.occupy(core.CORE_WOTMOD, "another.mod")
+        self.occupy(core.SUPERSEDED_WOTMODS[0], core.CORE_META_ID)
+        plan = core.plan_sync(str(self.game), str(self.out), self.cfg,
+                              native_status={"needs_apply": True, "version_match": True})
+        self.assertTrue(plan["package_errors"])
+        self.assertEqual(plan["superseded_remove"], [])
+        self.assertFalse(plan["native_apply"])
+
+    def test_foreign_build_output_blocks_publication_before_build(self):
+        path = self.out / core.CORE_WOTMOD
+        core.write_wotmod_stored(str(path), {"res/file.txt": b"other"}, meta={"id": "other.mod"})
+        plan = self.plan()
+        self.assertIn(str(self.out), plan["package_errors"][0])
+        self.assertFalse(plan["core_build"] or plan["core_sync"])
+
+    def test_unreadable_core_is_preserved(self):
+        self.make_core(self.out, shader=b"newer shader")
+        installed = self.mods / core.CORE_WOTMOD
+        installed.write_bytes(b"not a zip")
+        self.assertIn("can't be read", self.plan()["package_errors"][0])
+        with self.assertRaises(ValueError):
+            self.apply()
+        self.assertEqual(installed.read_bytes(), b"not a zip")
+
+    def test_tank_and_camo_destinations_are_checked_before_publication(self):
+        spec = {"key": "t1", "wotmod": "wotgim_tank_t1.wotmod", "nation": "n", "vehicle_dir": "v", "textures": []}
+        core.write_wotmod_stored(str(self.out / spec["wotmod"]), {"res/a.dds": b"ours"},
+                                 meta={"id": core.tank_meta_id("t1")})
+        self.occupy(spec["wotmod"], core.tank_meta_id("other_tank"))
+        self.enterContext(mock.patch.object(core, "resolve_albedo_tank_specs", return_value={"t1": spec}))
+        self.enterContext(mock.patch.object(core, "tank_archive_matches", return_value=True))
+        plan = self.plan()
+        self.assertEqual(plan["tanks_sync"], [])
+        self.assertTrue(any(spec["wotmod"] in error for error in plan["package_errors"]))
+
+        # Our own older copy of the same package is replaced normally.
+        self.occupy(spec["wotmod"], core.tank_meta_id("t1"), b"older")
+        plan = self.plan()
+        self.assertEqual(plan["tanks_sync"], ["t1"])
+        self.assertEqual(plan["package_errors"], [])
+
+        self.cfg.update(include_camos=True)
+        self.enterContext(mock.patch.object(core, "selected_camo_paths", return_value={"camo.dds"}))
+        self.enterContext(mock.patch.object(core, "resolve_camo_specs", return_value=[]))
+        self.enterContext(mock.patch.object(core, "camo_archive_matches", return_value=False))
+        self.occupy(core.CAMOS_WOTMOD, "someone.else.camos")
+        plan = self.plan()
+        self.assertFalse(plan["camos_build"])
+        self.assertTrue(any(core.CAMOS_WOTMOD in error for error in plan["package_errors"]))

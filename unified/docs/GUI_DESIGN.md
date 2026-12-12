@@ -29,7 +29,7 @@ The **header** also holds the game status (`World of Tanks 2.4.2.1 · closed|run
 
 ## One way to apply
 
-Nothing reaches the game except through **Apply to game**. There is one state function, `computeApplyState()` in `js/apply.js`. It is pure: its inputs are the status, the plan, the draft diff, the jobs, whether the game runs, the server's last outcome and the setup items. Its output is `{kind, tone, title, text, notes, count, groups, progress, buttons}`. The hero at the top of the Garage (`#applyHero`) and the compact bar stuck above the activity footer on every other page (`#applyBar`, shown only for `changes`, `save-only`, `bad-folder`, `game-running`, `working` and `failed`) both render that one answer in `js/shell.js`. Change the wording or a state in `apply.js` and its test (`tests/test_apply_state.js`), never in the views.
+Nothing reaches the game except through **Apply to game**. There is one state function, `computeApplyState()` in `js/apply.js`. It is pure: its inputs are the status, the plan, the draft diff, the jobs, whether the game runs, the server's last outcome and the setup items. Its output is `{kind, tone, title, text, notes, count, groups, progress, buttons}`. The hero at the top of the Garage (`#applyHero`) and the compact bar stuck above the activity footer on every other page (`#applyBar`, shown only for `changes`, `save-only`, `bad-folder`, `game-running`, `working`, `failed` and `blocked`) both render that one answer in `js/shell.js`. Change the wording or a state in `apply.js` and its test (`tests/test_apply_state.js`), never in the views.
 
 | Kind | Title | Main button |
 |---|---|---|
@@ -38,6 +38,7 @@ Nothing reaches the game except through **Apply to game**. There is one state fu
 | `setup` | Get this PC ready (first start, tools missing) | Install what's missing |
 | `first-tank` | Pick your first tank | Add tank |
 | `up-to-date` | Your game is up to date | none |
+| `blocked` | Some changes can't be applied (a package error, a foreign package in the way of ours, or a wanted graphics patch that can't install, with nothing else to run; the first reason is the text) | See details |
 | `changes` | 1 change ready / N changes ready | Apply to game |
 | `save-only` | 1 setting changed / N settings changed (nothing to change in the game) | Save |
 | `bad-folder` | Check the game folder (World of Tanks isn't in that folder.) | Choose folder, plus Discard |

@@ -45,8 +45,11 @@ _NCNN_LOCK = threading.Lock()
 
 from wot_common import (
     STREAMING_WOTMOD,
+    STREAMING_META_ID,
     CAMOS_WOTMOD,
+    CAMOS_META_ID,
     LEGACY_WOTMODS,
+    OWNED_META_ID_PREFIXES,
     TANK_SPECS,
     VRAM_PROFILES,
     BWNode,
@@ -62,6 +65,13 @@ from wot_common import (
     encode_packed_xml,
     write_wotmod_stored,
     detect_wot_version,
+    normalize_tank_wotmod,
+    package_owner_error,
+    read_wotmod_meta,
+    tank_meta_id,
+    tank_package_names,
+    validate_wotmod_name,
+    wotmod_meta_id,
 )
 from wot_lock import mutation_lock, remove_stale_build_temp_files
 from wot_discovery import (
@@ -100,6 +110,7 @@ def resolve_active_tank_specs(
     """Resolves tank specs from config.json via wot_discovery, falling back to TANK_SPECS."""
     if config is None or "tanks" not in config or not isinstance(config["tanks"], list):
         return dict(TANK_SPECS)
+    tank_package_names(config["tanks"])
     specs: Dict[str, Dict[str, Any]] = {}
     for entry in config["tanks"]:
         if not include_disabled and not entry.get("enabled", True):
@@ -334,16 +345,18 @@ def build_streaming_wotmod(
         "res/engine_config.xml": packed_engine,
     }
     tank_names = ", ".join(spec.get("display_name", spec["vehicle_dir"]) for spec in active_specs.values())
-    sz = write_wotmod_stored(
-        out_path,
-        entries,
-        meta={
-            "id": "local.tank4k.streaming",
+    folder = os.path.dirname(os.path.abspath(out_path))
+    os.makedirs(folder, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=folder) as work_dir:
+        staged = os.path.join(work_dir, STREAMING_WOTMOD)
+        sz = write_wotmod_stored(staged, entries, meta={
+            "id": STREAMING_META_ID,
             "version": "1.2.0",
             "name": "Tank 4K Streaming Config",
             "description": f"4K texture streaming and detail-level rules for {tank_names or 'configured tanks'}.",
-        },
-    )
+        })
+        _check_cancel(cancel_event)
+        replace_owned_package(staged, out_path, STREAMING_META_ID)
     _emit_progress(progress_cb, {"phase": "streaming", "current": 4, "total": 4, "message": f"Built {STREAMING_WOTMOD}"})
     print(f"[OK] Wrote {out_path} ({sz} bytes, ZIP_STORED)")
     return out_path
@@ -1737,7 +1750,7 @@ def build_texture_wotmod(
     else:
         raise ValueError(f"Unknown tank_key: {tank_key}")
 
-    out_path = os.path.join(out_dir, spec["wotmod"])
+    out_path = os.path.join(out_dir, normalize_tank_wotmod(tank_key, spec["wotmod"]))
     nation = spec["nation"]
     vehicle_dir = spec["vehicle_dir"]
     textures = spec["textures"]
@@ -1892,7 +1905,7 @@ def build_texture_wotmod(
             sz = write_wotmod_stored(
                 staged, ordered_entries(work_dir),
                 meta={
-                    "id": f"local.tank4k.{tank_key}",
+                    "id": tank_meta_id(tank_key),
                     "version": "1.1.0",
                     "name": f"4K Textures - {vehicle_dir}",
                     "description": f"4K AI-upscaled HD/SD textures for {nation}/{vehicle_dir}.{' [MIP badges] ' + BADGE_RULES_TAG if mark_badges else ''} [recipe:{recipe_digest}]",
@@ -1917,7 +1930,7 @@ def build_texture_wotmod(
                     if (header["width"], header["height"], header["mips"], header["fourcc"]) != (*dims, levels, fourcc) or archive.getinfo(name).file_size != header["expected_size"]:
                         raise ValueError(f"Invalid staged tank texture: {name}")
         _check_cancel(cancel_event)
-        os.replace(staged, out_path)
+        replace_owned_package(staged, out_path, tank_meta_id(tank_key))
     finally:
         for zf in pkg_zips.values():
             zf.close()
@@ -2105,13 +2118,13 @@ def build_camos_wotmod(
         with tempfile.TemporaryDirectory(dir=out_dir) as work_dir:
             temp_archive = os.path.join(work_dir, CAMOS_WOTMOD)
             sz = write_wotmod_stored(temp_archive, camo_entries(work_dir), meta={
-                "id": "local.tank4k.camos",
+                "id": CAMOS_META_ID,
                 "version": "1.1.0",
                 "name": "4K Camouflages",
                 "description": f"Seamless AI-upscaled camouflage textures.{' [MIP badges] ' + BADGE_RULES_TAG if mark_badges else ''}",
             })
             _check_cancel(cancel_event)
-            os.replace(temp_archive, out_path)
+            replace_owned_package(temp_archive, out_path, CAMOS_META_ID)
     finally:
         for zf in pkg_zips.values():
             zf.close()
@@ -2123,18 +2136,73 @@ def build_camos_wotmod(
 # CLI Entrypoint & Cleanup
 # ==============================================================================
 
-def clean_legacy_wotmods(target_dir: str):
-    """Removes legacy 8K .wotmod files from target directory."""
-    if not os.path.isdir(target_dir):
-        return
-    for legacy_name in LEGACY_WOTMODS:
-        legacy_path = os.path.join(target_dir, legacy_name)
-        if os.path.isfile(legacy_path):
+def _ensure_game_closed() -> None:
+    shadows_dir = os.path.join(DEFAULT_MOD_REPO_DIR, "shadows")
+    if shadows_dir not in sys.path:
+        sys.path.insert(0, shadows_dir)
+    import shadow_patcher_gui
+
+    shadow_patcher_gui.ensure_game_closed()
+
+
+def replace_owned_package(staged: str, dst: str, meta_id: str) -> None:
+    """Recheck ownership after the build or copy, just before publication."""
+    conflict = package_owner_error(dst, meta_id)
+    if conflict:
+        raise ValueError(conflict)
+    os.replace(staged, dst)
+
+
+def atomic_copy(src: str, dst: str, *, cancel_event: Optional[threading.Event] = None,
+                publish: Optional[Callable[[str, str], None]] = None) -> None:
+    """Copy src over dst through a flushed temp file in dst's folder, creating that folder if needed."""
+    dst_dir = os.path.dirname(os.path.abspath(dst))
+    os.makedirs(dst_dir, exist_ok=True)
+    fd, tmp_dst = tempfile.mkstemp(prefix=".sync_", suffix=".tmp", dir=dst_dir)
+    os.close(fd)
+    try:
+        shutil.copyfile(src, tmp_dst)
+        # Flush before the rename so a crash can't leave a renamed but truncated package.
+        with open(tmp_dst, "rb+") as handle:
+            handle.flush()
+            os.fsync(handle.fileno())
+        _check_cancel(cancel_event)
+        (publish or os.replace)(tmp_dst, dst)
+    finally:
+        if os.path.exists(tmp_dst):
             try:
-                os.remove(legacy_path)
-                print(f"[CLEANUP] Removed legacy file: {legacy_path}")
-            except OSError as err:
-                print(f"[WARN] Could not remove legacy file {legacy_path}: {err}")
+                os.unlink(tmp_dst)
+            except OSError:
+                pass
+
+
+def remove_owned_package(directory: str, name: str, meta_id: Optional[str] = None) -> bool:
+    """Delete directory/name only if its meta.xml id is `meta_id` (or any WOT G.I.M id when None)."""
+    path = os.path.join(directory, validate_wotmod_name(name))
+    if os.path.islink(path) or not os.path.isfile(path):
+        return False
+    found = wotmod_meta_id(read_wotmod_meta(path)) or ""
+    owned = found == meta_id if meta_id is not None else found.startswith(OWNED_META_ID_PREFIXES)
+    if not owned:
+        print(f"[KEEP] {path} isn't provably a WOT G.I.M package; left in place")
+        return False
+    os.remove(path)
+    print(f"[CLEANUP] Removed {path}")
+    return True
+
+
+def clean_legacy_wotmods(target_dir: str) -> List[str]:
+    """Removes legacy 8K .wotmod files that carry a WOT G.I.M package id."""
+    removed: List[str] = []
+    if not os.path.isdir(target_dir):
+        return removed
+    for legacy_name in LEGACY_WOTMODS:
+        try:
+            if remove_owned_package(target_dir, legacy_name):
+                removed.append(legacy_name)
+        except OSError as err:
+            print(f"[WARN] Could not remove legacy file {os.path.join(target_dir, legacy_name)}: {err}")
+    return removed
 
 
 def _sync_wotmod(
@@ -2145,27 +2213,32 @@ def _sync_wotmod(
     mods_dir: str,
     cancel_event: Optional[threading.Event] = None,
     *,
+    meta_id: str,
     prune_legacy: bool = True,
-):
-    """Copies a built .wotmod to the game client's mods directory unless disabled."""
-    if not no_sync and os.path.isdir(mods_dir) and os.path.abspath(out_dir) != os.path.abspath(mods_dir):
-        _check_cancel(cancel_event)
-        dest = os.path.join(mods_dir, wotmod_name)
-        fd, tmp_dst = tempfile.mkstemp(prefix=f".{wotmod_name}.", suffix=".tmp", dir=mods_dir)
-        os.close(fd)
-        try:
-            shutil.copyfile(src_path, tmp_dst)
-            _check_cancel(cancel_event)
-            os.replace(tmp_dst, dest)
-            if prune_legacy:
-                clean_legacy_wotmods(mods_dir)
-        finally:
-            if os.path.exists(tmp_dst):
-                try:
-                    os.unlink(tmp_dst)
-                except OSError:
-                    pass
-        print(f"[SYNC] Synced to {dest}")
+) -> bool:
+    """Publishes a built .wotmod into the client mods folder (creating it) unless disabled.
+
+    Never replaces a package whose meta.xml id isn't `meta_id`. Returns True when copied.
+    """
+    if no_sync or not mods_dir or (
+            os.path.normcase(os.path.abspath(out_dir)) == os.path.normcase(os.path.abspath(mods_dir))):
+        return False
+    _check_cancel(cancel_event)
+    dest = os.path.join(mods_dir, validate_wotmod_name(wotmod_name))
+    conflict = package_owner_error(dest, meta_id)
+    if conflict:
+        raise ValueError(conflict)
+
+    def publish(staged: str, target: str) -> None:
+        if wotmod_meta_id(read_wotmod_meta(staged)) != meta_id:
+            raise ValueError(f"{src_path} isn't the expected WOT G.I.M package")
+        replace_owned_package(staged, target, meta_id)
+
+    atomic_copy(src_path, dest, cancel_event=cancel_event, publish=publish)
+    if prune_legacy:
+        clean_legacy_wotmods(mods_dir)
+    print(f"[SYNC] Synced to {dest}")
+    return True
 
 
 def patch_sync(
@@ -2184,9 +2257,6 @@ def patch_sync(
 
     mods_dir = client_info["mods_dir"]
     version = client_info["version"]
-    os.makedirs(out_dir, exist_ok=True)
-    os.makedirs(mods_dir, exist_ok=True)
-
     active_specs = resolve_active_tank_specs(config, game_dir, include_disabled=False)
     profile = config.get("profile", "enthusiast")
     am_model = config.get("am_model", DEFAULT_AM_MODEL)
@@ -2194,6 +2264,18 @@ def patch_sync(
     gpu_id = int(config.get("gpu_id", 0))
     include_camos = bool(config.get("include_camos", True))
     mark_badges = bool(config.get("mark_badges", False))
+    enabled_wotmods = {STREAMING_WOTMOD: STREAMING_META_ID}
+    enabled_wotmods.update((spec["wotmod"], tank_meta_id(t_key)) for t_key, spec in active_specs.items())
+    if include_camos:
+        enabled_wotmods[CAMOS_WOTMOD] = CAMOS_META_ID
+    # A foreign package in the way stops the sync before anything is built or changed.
+    for w_name, meta_id in enabled_wotmods.items():
+        conflict = package_owner_error(os.path.join(mods_dir, w_name), meta_id)
+        if conflict:
+            raise ValueError(conflict)
+    _ensure_game_closed()
+    os.makedirs(out_dir, exist_ok=True)
+    os.makedirs(mods_dir, exist_ok=True)
 
     built: List[str] = []
     synced: List[str] = []
@@ -2258,38 +2340,34 @@ def patch_sync(
     # 3. Copy enabled wotmods to mods/<ver>/
     _check_cancel(cancel_event)
     _emit_progress(progress_cb, {"phase": "patch_sync", "current": 2, "total": 4, "message": f"Copying mods to {mods_dir}"})
-    enabled_wotmods = [STREAMING_WOTMOD] + [spec["wotmod"] for spec in active_specs.values()]
-    if include_camos:
-        enabled_wotmods.append(CAMOS_WOTMOD)
-
-    if os.path.abspath(out_dir) != os.path.abspath(mods_dir):
-        for w_name in enabled_wotmods:
-            src = os.path.join(out_dir, w_name)
-            dest = os.path.join(mods_dir, w_name)
-            shutil.copyfile(src, dest)
+    for w_name, meta_id in enabled_wotmods.items():
+        _ensure_game_closed()
+        if _sync_wotmod(os.path.join(out_dir, w_name), w_name, out_dir, False, mods_dir, cancel_event,
+                        meta_id=meta_id, prune_legacy=False):
             synced.append(w_name)
-            print(f"[SYNC] Synced {w_name} -> {dest}")
 
-    # 4. Remove legacy and disabled managed wotmods from mods/<ver>/
+    # 4. Remove legacy and disabled managed wotmods from mods/<ver>/, but only provably ours
+    _check_cancel(cancel_event)
     _emit_progress(progress_cb, {"phase": "patch_sync", "current": 3, "total": 4, "message": "Cleaning legacy & disabled mods"})
+    _ensure_game_closed()
     clean_legacy_wotmods(out_dir)
-    disabled_wotmods = set(LEGACY_WOTMODS)
+    package_names = tank_package_names(config.get("tanks", []))
+    retired: Dict[str, Optional[str]] = dict.fromkeys(LEGACY_WOTMODS)
     for entry in config.get("tanks", []):
-        if not entry.get("enabled", True) and entry.get("wotmod"):
-            disabled_wotmods.add(entry["wotmod"])
+        if not entry.get("enabled", True) and entry.get("key") in package_names:
+            retired[package_names[entry["key"]]] = tank_meta_id(entry["key"])
     if not include_camos:
-        disabled_wotmods.add(CAMOS_WOTMOD)
-    disabled_wotmods -= set(enabled_wotmods)
+        retired[CAMOS_WOTMOD] = CAMOS_META_ID
+    enabled_low = {name.casefold() for name in enabled_wotmods}
 
-    for w_name in sorted(disabled_wotmods):
-        p = os.path.join(mods_dir, w_name)
-        if os.path.isfile(p):
-            try:
-                os.remove(p)
+    for w_name, meta_id in sorted(retired.items()):
+        if w_name.casefold() in enabled_low:
+            continue
+        try:
+            if remove_owned_package(mods_dir, w_name, meta_id):
                 removed.append(w_name)
-                print(f"[CLEANUP] Removed {w_name} from {mods_dir}")
-            except OSError as err:
-                print(f"[WARN] Could not remove {p}: {err}")
+        except OSError as err:
+            print(f"[WARN] Could not remove {os.path.join(mods_dir, w_name)}: {err}")
 
     _emit_progress(progress_cb, {"phase": "patch_sync", "current": 4, "total": 4, "message": f"Patch sync complete (v{version})"})
     return {
@@ -2348,6 +2426,8 @@ def main():
     if not (args.all or args.streaming or args.textures or args.patch_sync):
         parser.print_help()
         sys.exit(1)
+    if args.patch_sync and args.no_sync:
+        parser.error("--patch-sync installs into the game, so it can't be used with --no-sync")
 
     cfg_path = args.config or DEFAULT_CONFIG_PATH
     config = load_config(cfg_path) if (args.config or os.path.isfile(cfg_path)) else None
@@ -2380,6 +2460,11 @@ def main():
         os.makedirs(args.out_dir, exist_ok=True)
         clean_legacy_wotmods(args.out_dir)
 
+        def sync(src: str, name: str, meta_id: str) -> None:
+            if not args.no_sync:
+                _ensure_game_closed()
+            _sync_wotmod(src, name, args.out_dir, args.no_sync, mods_dir=mods_dir, meta_id=meta_id)
+
         if args.all or args.streaming:
             s_out = os.path.join(args.out_dir, STREAMING_WOTMOD)
             build_streaming_wotmod(
@@ -2389,13 +2474,7 @@ def main():
                 mods_dir=mods_dir,
                 tank_specs=active_specs,
             )
-            _sync_wotmod(
-                s_out,
-                STREAMING_WOTMOD,
-                args.out_dir,
-                args.no_sync,
-                mods_dir=mods_dir,
-            )
+            sync(s_out, STREAMING_WOTMOD, STREAMING_META_ID)
 
         if args.all or args.textures:
             include_camos = bool(config.get("include_camos", True)) if config else True
@@ -2429,7 +2508,7 @@ def main():
                     compute_mode=compute_mode,
                     cpu_workers=cpu_workers,
                 )
-                _sync_wotmod(t_out, spec["wotmod"], args.out_dir, args.no_sync, mods_dir=mods_dir)
+                sync(t_out, spec["wotmod"], tank_meta_id(t_key))
 
             if build_camos:
                 c_out = build_camos_wotmod(
@@ -2444,7 +2523,7 @@ def main():
                     compute_mode=compute_mode,
                     cpu_workers=cpu_workers,
                 )
-                _sync_wotmod(c_out, CAMOS_WOTMOD, args.out_dir, args.no_sync, mods_dir=mods_dir)
+                sync(c_out, CAMOS_WOTMOD, CAMOS_META_ID)
 
         print("\n[SUCCESS] Build operations completed successfully.")
 

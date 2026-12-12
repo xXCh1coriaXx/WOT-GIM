@@ -236,8 +236,18 @@ def list_client_replays(game_dir: str, limit: int = 100) -> List[Dict[str, Any]]
     return out
 
 
-def is_wot_running() -> bool:
-    """Return True if WorldOfTanks.exe is currently running."""
+def is_wot_running(*, lightweight: bool = False) -> bool:
+    """Return True if WorldOfTanks.exe is currently running.
+
+    ``lightweight`` is for status/display polling: one in-memory process snapshot, no tasklist subprocess.
+    Anything that installs or mutates keeps the default tasklist check.
+    """
+    if lightweight:
+        import running_instances
+        try:
+            return running_instances.is_process_running("WorldOfTanks.exe")
+        except OSError:
+            return False
     try:
         res = subprocess.run(
             ["tasklist", "/FI", "IMAGENAME eq WorldOfTanks.exe", "/NH"],

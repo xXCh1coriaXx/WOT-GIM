@@ -20,7 +20,7 @@ const source = files.map((file) =>
     showSettingsSection, syncSettingsFormToDraft, renderSettingsAndGit, renderSettingsSectionDots, renderTabDots, renderSetup,
     nextSettingsSection, setupSummary, setupAllLabel, tabDotStates, settingsSectionDots, effectiveComputeMode, computeModeSummary,
     shortCardName, videoMemoryInfo, storageRows, storageFree, runSetupSteps, resolveDoneWaiters, trackFirstStart,
-    cleanStaleVersions, pruneUnusedCache, moveStorage, bindSettings, setRadio, radioValue, SETTINGS_SECTIONS,
+    cleanStaleVersions, pruneUnusedCache, moveStorage, loadStorage, bindSettings, setRadio, radioValue, SETTINGS_SECTIONS,
   };
 `;
 
@@ -312,6 +312,25 @@ test("the detected card is named by size and marks the choice that fits", () => 
   ui.renderSetup();
   assert.equal(page.get("cfgProfileCard").textContent, "Your card: RX 9070 XT, 16 GB");
   assert.deepEqual(["Enthusiast", "Midrange", "Stock"].map((n) => page.get(`cfgProfileTag${n}`).hidden), [false, true, true]);
+});
+
+test("Advanced folder details survive a late lightweight settings request", async () => {
+  const { ui, page } = load();
+  let release;
+  const urls = [];
+  ui.setApi((url) => {
+    urls.push(url);
+    if (url.includes("usage=0")) return new Promise((resolve) => { release = resolve; });
+    return Promise.resolve({ usage: { cache_dir: { path: "E:/Cache", exists: false } } });
+  });
+  const earlier = ui.loadStorage();
+  ui.state.settingsSection = "advanced";
+  page.get("foldersFold").open = true;
+  await ui.loadStorage();
+  release({ paths: {} });
+  await earlier;
+  assert.deepEqual(urls, ["/api/storage?usage=0", "/api/storage"]);
+  assert.match(page.get("cfgCacheDirMeta").textContent, /E:\/Cache/);
 });
 
 test("storage: sizes, shares and free space once", () => {

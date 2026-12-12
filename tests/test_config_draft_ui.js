@@ -25,6 +25,7 @@ const source = ["state", "api", "core", "apply", "tanks", "draft", "shell", "das
     computeConfigDiff,
     applyDiffOnto,
     flushUnsavedEdits,
+    flushBeforeReload,
     discardUnsavedEdits,
     connectSSE,
     setApi: (fn) => { apiFetch = fn; },
@@ -243,6 +244,115 @@ const baseConfig = () => ({
   assert.equal(ui.state.draft.gpu_id, 5);
   assert.equal(ui.state.draft.tanks[0].mark_badges, false);
   assert.equal(ui.state.draft.tanks[0].include_chassis, true);
+  assert.equal(ui.computeConfigDiff(ui.state.savedConfig, ui.state.draft).hasChanges, true);
+
+  // 6. Overwrite after another writer removed an edited vehicle restores the whole vehicle.
+  ui.commitSavedConfig(baseConfig(), "rev-10");
+  ui.state.draft.tanks[0].am_scale = 8;
+  const removedServer = baseConfig();
+  removedServer.tanks = removedServer.tanks.filter((t) => t.key !== "t1");
+  removedServer.tanks.push({ key: "t3", nation: "ussr", vehicle_dir: "R03", enabled: true }); // unrelated concurrent add
+  const sent = [];
+  ui.setApi(async (_url, { body }) => {
+    sent.push(JSON.parse(JSON.stringify(body)));
+    if (sent.length === 1) {
+      const err = new Error("Conflict");
+      err.status = 409;
+      err.data = { code: "config_conflict", conflicts: [{ path: "tanks.t1" }], server_config: removedServer, server_revision: "rev-11" };
+      throw err;
+    }
+    const saved = JSON.parse(JSON.stringify(removedServer));
+    saved.tanks.push(...body.tanks_add);
+    return { config: saved, revision: "rev-12" };
+  });
+  ui.setConflictHandler(async () => "overwrite");
+  assert.equal(await ui.flushUnsavedEdits(), true);
+  assert.equal(sent[1].force, true);
+  assert.equal(sent[1].tanks_patch.t1, undefined);
+  assert.equal(sent[1].tanks_add.length, 1);
+  assert.equal(sent[1].tanks_add[0].key, "t1");
+  assert.equal(sent[1].tanks_add[0].am_scale, 8);
+  assert.deepEqual(sent[1].tanks_remove, []);
+  assert.ok(ui.state.draft.tanks.some((t) => t.key === "t3"), "concurrent add survives");
+  assert.equal(ui.computeConfigDiff(ui.state.savedConfig, ui.state.draft).hasChanges, false);
+
+  // 6b. Keep editing after the same conflict keeps the local edit and sends nothing more.
+  ui.commitSavedConfig(baseConfig(), "rev-20");
+  ui.state.draft.tanks[0].am_scale = 8;
+  let calls = 0;
+  ui.setApi(async () => {
+    calls += 1;
+    const err = new Error("Conflict");
+    err.status = 409;
+    err.data = { code: "config_conflict", conflicts: [{ path: "tanks.t1" }], server_config: removedServer, server_revision: "rev-21" };
+    throw err;
+  });
+  ui.setConflictHandler(async () => "keep");
+  assert.equal(await ui.flushUnsavedEdits(), false);
+  assert.equal(calls, 1);
+  assert.equal(ui.state.draft.tanks.find((t) => t.key === "t1").am_scale, 8);
+  assert.equal(ui.state.configRevision, "rev-21");
+
+  // 6c. A second conflict on the forced retry reports instead of looping the dialog.
+  ui.commitSavedConfig(baseConfig(), "rev-30");
+  ui.state.draft.profile = "midrange";
+  let dialogs = 0;
+  calls = 0;
+  ui.setApi(async () => {
+    calls += 1;
+    const err = new Error("Conflict");
+    err.status = 409;
+    err.data = { code: "config_conflict", conflicts: [], server_config: baseConfig(), server_revision: `rev-3${calls}` };
+    throw err;
+  });
+  ui.setConflictHandler(async () => { dialogs += 1; return "overwrite"; });
+  assert.equal(await ui.flushUnsavedEdits(), false);
+  assert.equal(dialogs, 1);
+  assert.equal(calls, 2);
+  assert.equal(ui.state.configRevision, "rev-30");
+  assert.equal(ui.state.draft.profile, "midrange");
+
+  // 7. Reload: an edit made while the save is in flight is saved before reloading, never dropped.
+  ui.commitSavedConfig(baseConfig(), "rev-40");
+  ui.state.draft.profile = "midrange";
+  const reloadSaves = [];
+  const finishers = [];
+  ui.setApi((_url, { body }) => {
+    reloadSaves.push(body);
+    return new Promise((resolve) => {
+      finishers.push(() => {
+        const cfg = baseConfig();
+        Object.assign(cfg, JSON.parse(JSON.stringify(ui.state.savedConfig)));
+        if (body.patch.profile !== undefined) cfg.profile = body.patch.profile;
+        if (body.patch.gpu_id !== undefined) cfg.gpu_id = body.patch.gpu_id;
+        resolve({ config: cfg, revision: `rev-4${reloadSaves.length}` });
+      });
+    });
+  });
+  const ready = ui.flushBeforeReload();
+  ui.state.draft.gpu_id = 7; // edit during the pending save
+  finishers[0]();
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(reloadSaves.length, 2, "the newer edit gets its own save");
+  assert.equal(reloadSaves[1].patch.gpu_id, 7);
+  finishers[1]();
+  assert.equal(await ready, true);
+  assert.equal(ui.computeConfigDiff(ui.state.savedConfig, ui.state.draft).hasChanges, false);
+
+  // 7b. If edits keep arriving, it gives up (false) with the draft intact rather than looping.
+  ui.commitSavedConfig(baseConfig(), "rev-50");
+  ui.state.draft.profile = "midrange";
+  let n = 0;
+  ui.setApi(async () => {
+    n += 1;
+    ui.state.draft.gpu_id = 10 + n; // a new edit lands during every save
+    const cfg = JSON.parse(JSON.stringify(ui.state.savedConfig));
+    cfg.profile = "midrange";
+    cfg.gpu_id = n === 1 ? cfg.gpu_id : 10 + n - 1;
+    return { config: cfg, revision: `rev-5${n}` };
+  });
+  assert.equal(await ui.flushBeforeReload(3), false);
+  assert.equal(n, 3);
   assert.equal(ui.computeConfigDiff(ui.state.savedConfig, ui.state.draft).hasChanges, true);
 
   console.log("Config draft UI tests passed");

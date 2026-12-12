@@ -2,14 +2,12 @@
 
 import http.client
 import json
-import os
 import sys
 import tempfile
 import threading
 import unittest
 import zipfile
 from pathlib import Path
-from unittest import mock
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 for rel in ("textures/scripts", "shadows", "unified"):
@@ -226,6 +224,91 @@ class ConfigSaveOverhaulTests(unittest.TestCase):
         self.assertEqual(st, 200)
         self.assertFalse(forced_res["merged"])
         self.assertEqual(forced_res["config"]["shadows"]["atlas_scale"], 3)
+
+    def _remove_tank_on_disk(self, key):
+        disk = web_gui._load_canonical_config(self.cfg_path)
+        disk["tanks"] = [t for t in disk["tanks"] if t["key"] != key]
+        wot_discovery.save_config(disk, self.cfg_path)
+
+    def test_forced_overwrite_restores_removed_vehicle_via_tanks_add(self):
+        _, got = self._req("GET", "/api/config")
+        base = got["config"]
+        full = dict(next(t for t in base["tanks"] if t["key"] == "tank_a"), am_scale=4)
+        self._remove_tank_on_disk("tank_a")
+        disk = web_gui._load_canonical_config(self.cfg_path)
+        disk["gpu_id"] = 3  # unrelated concurrent edit
+        wot_discovery.save_config(disk, self.cfg_path)
+        st, conflict = self._req("PATCH", "/api/config", {
+            "base_revision": got["revision"], "base": base, "tanks_patch": {"tank_a": {"am_scale": 4}},
+        }, auth=True)
+        self.assertEqual(st, 409)
+        # Overwrite: base_revision now equals disk, so the server sees a non-diverged forced save.
+        st, res = self._req("PATCH", "/api/config", {
+            "base_revision": conflict["server_revision"], "base": base,
+            "tanks_add": [full], "force": True,
+        }, auth=True)
+        self.assertEqual(st, 200, res)
+        saved = {t["key"]: t for t in res["config"]["tanks"]}
+        self.assertEqual(saved["tank_a"]["am_scale"], 4)
+        self.assertIn("tank_b", saved)
+        self.assertEqual(res["config"]["gpu_id"], 3)
+
+    def test_overwrite_does_not_replace_a_vehicle_restored_after_the_dialog(self):
+        _, got = self._req("GET", "/api/config")
+        base = got["config"]
+        full = dict(next(t for t in base["tanks"] if t["key"] == "tank_a"), am_scale=4)
+        self._remove_tank_on_disk("tank_a")
+        disk = web_gui._load_canonical_config(self.cfg_path)
+        revision = web_gui._config_revision(disk)
+        restored = dict(full, enabled=False)
+        disk["tanks"].append(restored)
+        wot_discovery.save_config(disk, self.cfg_path)
+        st, reply = self._req("PATCH", "/api/config", {
+            "base_revision": revision, "base": base, "tanks_add": [full], "force": True,
+        }, auth=True)
+        self.assertEqual(st, 409, reply)
+        self.assertIn(restored, web_gui._load_canonical_config(self.cfg_path)["tanks"])
+
+    def test_forced_tanks_patch_for_missing_vehicle_is_explicit_conflict(self):
+        _, got = self._req("GET", "/api/config")
+        base = got["config"]
+        self._remove_tank_on_disk("tank_a")
+        # Repeated revision change: stale revision plus force must not silently skip the edit.
+        for rev in (got["revision"], web_gui._config_revision(web_gui._load_canonical_config(self.cfg_path))):
+            st, res = self._req("PATCH", "/api/config", {
+                "base_revision": rev, "base": base,
+                "tanks_patch": {"tank_a": {"am_scale": 4}}, "force": True,
+            }, auth=True)
+            self.assertEqual(st, 409, res)
+            self.assertEqual(res["conflicts"][0]["path"], "tanks.tank_a")
+        disk = web_gui._load_canonical_config(self.cfg_path)
+        self.assertEqual([t["key"] for t in disk["tanks"]], ["tank_b"])
+
+    def test_unforced_unknown_tank_key_without_divergence_still_errors(self):
+        _, got = self._req("GET", "/api/config")
+        st, res = self._req("PATCH", "/api/config", {
+            "base_revision": got["revision"], "base": got["config"],
+            "tanks_patch": {"nope": {"am_scale": 4}},
+        }, auth=True)
+        self.assertEqual(st, 400)
+        self.assertIn("Unknown tank key", res["error"])
+
+    def test_forced_overwrite_of_ordinary_tank_fields_keeps_other_edits(self):
+        _, got = self._req("GET", "/api/config")
+        base = got["config"]
+        disk = web_gui._load_canonical_config(self.cfg_path)
+        disk["tanks"][0]["am_scale"] = 3
+        disk["tanks"][1]["enabled"] = False  # unrelated concurrent edit
+        wot_discovery.save_config(disk, self.cfg_path)
+        payload = {"base_revision": got["revision"], "base": base, "tanks_patch": {"tank_a": {"am_scale": 4}}}
+        st, conflict = self._req("PATCH", "/api/config", payload, auth=True)
+        self.assertEqual(st, 409)
+        payload.update(base_revision=conflict["server_revision"], force=True)
+        st, res = self._req("PATCH", "/api/config", payload, auth=True)
+        self.assertEqual(st, 200, res)
+        saved = {t["key"]: t for t in res["config"]["tanks"]}
+        self.assertEqual(saved["tank_a"]["am_scale"], 4)
+        self.assertFalse(saved["tank_b"]["enabled"])
 
     def test_tank_textures_draft_include_skins_chassis_override(self):
         # Absent query param falls back to saved tank.include_skins_chassis ([Style3D_Alpha])

@@ -44,7 +44,7 @@ function showSettingsSection(name, { focus = false, restoring = false } = {}) {
   document.querySelectorAll(".settings-section").forEach((panel) => {
     panel.hidden = panel.id !== `spanel-${name}`;
   });
-  if (state.page === "settings" && name === "storage") loadStorage();
+  if (state.page === "settings" && storageUsageVisible()) loadStorage();
   if (!restoring) {
     apiFetch("/api/ui-state", { method: "POST", body: JSON.stringify({ settings_section: name }) }).catch(() => {});
   }
@@ -407,11 +407,20 @@ function renderStorage() {
   }
 }
 
+function storageUsageVisible() {
+  return state.settingsSection === "storage" || (state.settingsSection === "advanced" && $("foldersFold").open);
+}
+
+let storageRequest = 0;
 async function loadStorage() {
+  const request = ++storageRequest;
   try {
-    state.storage = await apiFetch("/api/storage");
+    const result = await apiFetch(storageUsageVisible() ? "/api/storage" : "/api/storage?usage=0");
+    if (request !== storageRequest) return;
+    state.storage = result;
     renderStorage();
   } catch {
+    if (request !== storageRequest) return;
     $("storageUsageList").innerHTML = '<tr><td colspan="3" class="muted">Couldn\'t read the storage folders.</td></tr>';
   }
 }
@@ -420,7 +429,7 @@ function scheduleRefreshStorage() {
   clearTimeout(refreshStorageTimer);
   refreshStorageTimer = setTimeout(() => {
     refreshStorageTimer = null;
-    if ($("panel-settings")?.classList.contains("active")) loadStorage();
+    if ($("panel-settings")?.classList.contains("active") && storageUsageVisible()) loadStorage();
   }, 150);
 }
 
@@ -506,8 +515,8 @@ async function detectGameDirs() {
   const box = $("detectedGameDirs");
   btn.disabled = true;
   try {
-    await loadStorage();
-    const dirs = state.storage?.detected_game_dirs || [];
+    const found = await apiFetch("/api/storage?usage=0&game_dirs=1");
+    const dirs = found.detected_game_dirs || [];
     box.hidden = false;
     if (!dirs.length) {
       box.innerHTML = '<span class="muted">No World of Tanks folder was found.</span>';
@@ -648,6 +657,9 @@ async function pruneUnusedCache() {
 // ---- Wiring ------------------------------------------------------------------------------------------
 
 function bindSettings() {
+  $("foldersFold").addEventListener("toggle", () => {
+    if (state.page === "settings" && $("foldersFold").open) loadStorage();
+  });
   const nav = $("settingsNav");
   nav.addEventListener("click", (e) => {
     const tab = e.target.closest("[data-settings-section]");

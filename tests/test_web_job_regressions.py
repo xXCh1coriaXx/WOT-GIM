@@ -121,12 +121,14 @@ class JobManagerRegressionTests(unittest.TestCase):
         cancel_event = threading.Event()
         subjobs = manager.start.call_args.kwargs["subjobs"]
         self.assertEqual([job[1] for job in subjobs], ["tank", "camos"])
-        with mock.patch.object(shadows_api.os.path, "isdir", return_value=True), \
-             mock.patch.object(shadows_api, "_atomic_copy") as copy:
+        with mock.patch.object(shadows_api, "_sync_wotmod") as copy:
             for _, _, sync in subjobs:
                 sync(None, cancel_event)
+        # Sync-only copies go through the ownership-checked publisher with the expected package ids.
         self.assertEqual([call.kwargs["cancel_event"] for call in copy.call_args_list],
                          [cancel_event, cancel_event])
+        self.assertEqual([call.kwargs["meta_id"] for call in copy.call_args_list],
+                         ["local.tank4k.tank", "local.tank4k.camos"])
 
     def test_partial_apply_runs_available_work_and_reports_blocked_changes(self):
         self.apply_plan(core_sync=True, camos_error="Camouflage is missing",

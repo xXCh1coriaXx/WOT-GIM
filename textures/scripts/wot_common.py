@@ -19,8 +19,11 @@ from xml.sax.saxutils import escape as _xml_escape
 # 1. Canonical Mod Names and Multi-Tank Specifications
 # ==============================================================================
 
+CORE_WOTMOD = "zzz_wotgim_core.wotmod"
 STREAMING_WOTMOD = "zzz_wotgim_streaming.wotmod"
 CAMOS_WOTMOD = "wotgim_camos.wotmod"
+ATTACHMENT_WOTMOD = "wotgim_attachments.wotmod"
+REPLAY_STUDIO_WOTMOD = "wotgim_camera_studio.wotmod"
 LEGACY_WOTMODS = (
     "cruiser_iv_8k_textures.wotmod",
     "z_cruiser_iv_8k_streaming.wotmod",
@@ -28,16 +31,148 @@ LEGACY_WOTMODS = (
     "zzz_tank_4k_streaming.wotmod",
     "camos_4k.wotmod",
 )
+# Packages from older builds that Apply retires when it can prove they are ours.
+SUPERSEDED_WOTMODS = (
+    "zzz_wot_unified_v1_core.wotmod",
+    "zz_eu_dynamic_tank_shadows.wotmod",
+    "zz_eu_all_tanks_water_effects.wotmod",
+    "zz_eu_visual_optimizations.wotmod",
+    "zzz_tank_4k_streaming.wotmod",
+    "zzz_wotgim_streaming.wotmod",
+    "z_tank_4k_streaming.wotmod",
+    "zz_shadows_300m.wotmod",
+    "cruiser_iv_8k_textures.wotmod",
+    "z_cruiser_iv_8k_streaming.wotmod",
+    "camos_4k.wotmod",
+)
+# A tank package may never take one of these names.
+RESERVED_WOTMODS = frozenset(name.casefold() for name in (
+    CORE_WOTMOD, STREAMING_WOTMOD, CAMOS_WOTMOD, ATTACHMENT_WOTMOD, REPLAY_STUDIO_WOTMOD,
+    *LEGACY_WOTMODS, *SUPERSEDED_WOTMODS,
+))
+_WINDOWS_DEVICE_NAMES = frozenset(
+    ["CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"]
+    + [f"{port}{n}" for port in ("COM", "LPT") for n in (*"123456789", "¹", "²", "³")]
+)
+_INVALID_FILENAME_CHARS = frozenset('<>:"/\\|?*')
+VEHICLE_DIR_RE = re.compile(r"^[A-Z][A-Za-z]*\d+_")
+
+
+def vehicle_display_name(vehicle_dir: str) -> str:
+    return VEHICLE_DIR_RE.sub("", vehicle_dir).replace("_", " ").strip()
+
+
+def tank_key_for(entry: Dict[str, Any]) -> str:
+    """Old configs can omit the key. Use the same fallback in validation and discovery."""
+    return str(entry.get("key") or vehicle_display_name(entry.get("vehicle_dir", "")).lower().replace(" ", "_"))
+
+
+def validate_wotmod_name(name: Any) -> str:
+    """Return `name` if it is a plain Windows .wotmod file name, else raise ValueError.
+
+    Rejects paths, separators, drive prefixes and alternate data streams (':'),
+    reserved device names and names Windows would silently change.
+    """
+    if not isinstance(name, str) or not name:
+        raise ValueError("Package name must be a .wotmod file name")
+    stem = name[:-len(".wotmod")] if name.lower().endswith(".wotmod") else ""
+    if (not stem.strip(" .") or len(name.encode("utf-16-le")) > 510 or name != name.strip()
+            or any(ch in _INVALID_FILENAME_CHARS or ord(ch) < 32 for ch in name)
+            or name.split(".", 1)[0].rstrip(" ").upper() in _WINDOWS_DEVICE_NAMES):
+        raise ValueError(f"Invalid package file name: {name!r}")
+    return name
 
 
 def tank_wotmod_name(key: str) -> str:
-    return f"wotgim_tank_{key}.wotmod"
+    return validate_wotmod_name(f"wotgim_tank_{key}.wotmod")
 
 
 def normalize_tank_wotmod(key: str, raw: Optional[str]) -> str:
-    if not raw or str(raw).lower() == f"{key}_4k.wotmod".lower():
+    if raw is None or raw == "" or (isinstance(raw, str) and raw.lower() == f"{key}_4k.wotmod".lower()):
         return tank_wotmod_name(key)
-    return str(raw)
+    name = validate_wotmod_name(raw)
+    if name.casefold() in RESERVED_WOTMODS:
+        raise ValueError(f"Vehicle {key} can't use the package name {name}: WOT G.I.M uses it")
+    return name
+
+
+CORE_META_ID = "local.wotunified.v1.core"
+STREAMING_META_ID = "local.tank4k.streaming"
+CAMOS_META_ID = "local.tank4k.camos"
+OWNED_META_ID_PREFIXES = ("local.tank4k.", "local.wotgim.", "local.wotunified.")
+
+
+def tank_meta_id(key: str) -> str:
+    return f"local.tank4k.{key}"
+
+
+def read_wotmod_meta(path: str) -> Optional[str]:
+    """meta.xml text of a .wotmod: "" when it has none, None when the archive can't be read."""
+    try:
+        with zipfile.ZipFile(path) as archive:
+            try:
+                return archive.read("meta.xml").decode("utf-8")
+            except KeyError:
+                return ""
+    except (OSError, RuntimeError, UnicodeDecodeError, zipfile.BadZipFile):
+        return None
+
+
+def wotmod_meta_id(meta_xml: Optional[str]) -> Optional[str]:
+    """The <id> in meta.xml text: "" when there is none, None when the text is unreadable."""
+    if meta_xml is None:
+        return None
+    if not meta_xml:
+        return ""
+    try:
+        ids = ET.fromstring(meta_xml).findall("id")
+        if len(ids) > 1:
+            return None
+        return (ids[0].text or "").strip() if ids else ""
+    except ET.ParseError:
+        return None
+
+
+def package_owner_error(path: str, meta_id: str, read_meta=read_wotmod_meta) -> str:
+    """Return an empty string for a free path or matching package, otherwise a conflict message.
+
+    A foreign, unreadable or unlabelled package is never ours: its file name alone proves nothing.
+    """
+    if not os.path.lexists(path):
+        return ""
+    name = os.path.basename(path)
+    where = os.path.dirname(path)
+    if os.path.islink(path) or not os.path.isfile(path):
+        return f"{name} in {where} isn't a normal file, so WOT G.I.M won't replace it"
+    found = wotmod_meta_id(read_meta(path))
+    if found == meta_id:
+        return ""
+    if found is None:
+        return f"{name} in {where} can't be read, so WOT G.I.M won't replace it. Move it out of the folder"
+    return f"Another mod already uses the name {name} in {where}. Move it out of the folder to install ours"
+
+
+def tank_package_names(tanks: Iterable[Any]) -> Dict[str, str]:
+    """Map every keyed tank entry (enabled or not) to its validated package name.
+
+    Raises ValueError when a name is invalid, reserved for another WOT G.I.M package,
+    or used by two vehicles (Windows names are case-insensitive).
+    """
+    names: Dict[str, str] = {}
+    owners: Dict[str, str] = {}
+    for entry in tanks:
+        if not isinstance(entry, dict):
+            continue
+        key = tank_key_for(entry)
+        if key in names:
+            raise ValueError(f"Duplicate tank key: {key}")
+        name = normalize_tank_wotmod(key, entry.get("wotmod"))
+        folded = name.casefold()
+        if folded in owners:
+            raise ValueError(f"Vehicles {owners[folded]} and {key} would both use the package {name}")
+        owners[folded] = key
+        names[key] = name
+    return names
 
 VRAM_PROFILES: Dict[str, Dict[str, int]] = {
     "enthusiast": {

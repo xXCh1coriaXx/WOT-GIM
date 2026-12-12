@@ -11,13 +11,11 @@ import hashlib
 import json
 import tempfile
 import os
-import re
 import shutil
 import stat
 import sys
 import threading
 import time
-import xml.etree.ElementTree as ET
 import zipfile
 from collections import OrderedDict
 from dataclasses import dataclass
@@ -35,9 +33,13 @@ for _p in (_TEXTURES_SCRIPTS, _SHADOWS_DIR):
 
 import app_paths  # noqa: E402
 import game_data_cache  # noqa: E402
-from game_data_cache import CORE_WOTMOD  # noqa: E402
 from wot_common import (  # noqa: E402
+    CAMOS_META_ID,
     CAMOS_WOTMOD,
+    CORE_META_ID,
+    CORE_WOTMOD,
+    OWNED_META_ID_PREFIXES,
+    SUPERSEDED_WOTMODS,
     TYPE_BOOL,
     TYPE_INT,
     TYPE_SECTION,
@@ -47,8 +49,12 @@ from wot_common import (  # noqa: E402
     bw_path_matches,
     decode_packed_xml,
     encode_packed_xml,
-    normalize_tank_wotmod,
+    package_owner_error,
+    tank_meta_id,
+    tank_package_names,
     tank_wotmod_name,
+    validate_wotmod_name,
+    wotmod_meta_id,
     write_wotmod_stored,
 )
 from wot_discovery import (  # noqa: E402
@@ -77,6 +83,9 @@ from build_mod import (  # noqa: E402
     BADGE_RULES_TAG,
     BuildCancelled,
     DEFAULT_OUT_DIR,
+    _sync_wotmod,
+    atomic_copy,
+    replace_owned_package,
     build_camos_wotmod,
     build_texture_wotmod,
     tank_recipe_digest,
@@ -118,20 +127,6 @@ except ImportError:
     )
 
 GARAGE_MOD_ENTRY = "res/scripts/client/gui/mods/mod_wotgim_garage.pyc"
-
-SUPERSEDED_WOTMODS = (
-    "zzz_wot_unified_v1_core.wotmod",
-    "zz_eu_dynamic_tank_shadows.wotmod",
-    "zz_eu_all_tanks_water_effects.wotmod",
-    "zz_eu_visual_optimizations.wotmod",
-    "zzz_tank_4k_streaming.wotmod",
-    "zzz_wotgim_streaming.wotmod",
-    "z_tank_4k_streaming.wotmod",
-    "zz_shadows_300m.wotmod",
-    "cruiser_iv_8k_textures.wotmod",
-    "z_cruiser_iv_8k_streaming.wotmod",
-    "camos_4k.wotmod",
-)
 
 DEFAULT_SHADOWS_CONFIG: Dict[str, Any] = {
     "dynamic_shadows": True,
@@ -387,7 +382,7 @@ def build_unified_core_wotmod(
     try:
         size = write_wotmod_stored(
         staged, entries, meta={
-            "id": "local.wotunified.v1.core",
+            "id": CORE_META_ID,
             "version": "1.0.0",
             "name": "WoT Unified V1 Core",
             "description": f"Unified TankPort shadows/water/visuals + 4K texture streaming core. [core-sig:{core_sig}]",
@@ -399,7 +394,7 @@ def build_unified_core_wotmod(
                 raise RuntimeError("Staged unified core failed archive validation")
         if cancel_event is not None and cancel_event.is_set():
             raise BuildCancelled()
-        os.replace(staged, out_path)
+        replace_owned_package(staged, out_path, CORE_META_ID)
     finally:
         if os.path.exists(staged):
             os.unlink(staged)
@@ -512,11 +507,11 @@ def _wotmod_metadata(path: str) -> Optional[tuple[str, frozenset[str]]]:
     try:
         with zipfile.ZipFile(path, "r") as zf:
             try:
-                meta_xml = zf.read("meta.xml").decode("utf-8", errors="ignore")
+                meta_xml = zf.read("meta.xml").decode("utf-8")
             except KeyError:
                 meta_xml = ""
             dds_entries = frozenset(n.lower() for n in zf.namelist() if n.lower().endswith(".dds"))
-    except (OSError, RuntimeError, zipfile.BadZipFile):
+    except (OSError, RuntimeError, UnicodeDecodeError, zipfile.BadZipFile):
         return None
     val = (meta_xml, dds_entries)
     with _WOTMOD_META_LOCK:
@@ -534,40 +529,6 @@ def core_archive_matches(path: str, game_dir: str, config: Dict[str, Any]) -> bo
     return f"[core-sig:{_core_config_signature(game_dir, config)}]" in meta[0]
 
 
-_WOTMOD_ENTRY_CACHE: "OrderedDict[tuple[str, int, int, str], bool]" = OrderedDict()
-
-
-def wotmod_has_entry(path: str, entry: str) -> bool:
-    """Return True if a .wotmod archive contains the given member path (cached by stat)."""
-    if not path:
-        return False
-    try:
-        st = os.stat(path)
-    except OSError:
-        return False
-    key = (os.path.normcase(os.path.abspath(path)), st.st_size, st.st_mtime_ns, entry)
-    with _WOTMOD_META_LOCK:
-        cached = _WOTMOD_ENTRY_CACHE.get(key)
-        if cached is not None:
-            _WOTMOD_ENTRY_CACHE.move_to_end(key)
-            return cached
-    try:
-        with zipfile.ZipFile(path, "r") as zf:
-            try:
-                zf.getinfo(entry)
-                present = True
-            except KeyError:
-                present = False
-    except (OSError, zipfile.BadZipFile):
-        return False
-    with _WOTMOD_META_LOCK:
-        _WOTMOD_ENTRY_CACHE[key] = present
-        _WOTMOD_ENTRY_CACHE.move_to_end(key)
-        while len(_WOTMOD_ENTRY_CACHE) > _WOTMOD_META_CACHE_MAX:
-            _WOTMOD_ENTRY_CACHE.popitem(last=False)
-    return present
-
-
 def _any_native_enabled(shadows: Dict[str, Any]) -> bool:
     """True when the native step should install something."""
     shadows = normalize_shadows(shadows)
@@ -575,7 +536,21 @@ def _any_native_enabled(shadows: Dict[str, Any]) -> bool:
 
 
 def _cleanup_filename(name: str) -> bool:
-    return bool(name) and not any(char in name for char in "/\\:") and name.lower().endswith(".wotmod")
+    try:
+        validate_wotmod_name(name)
+    except ValueError:
+        return False
+    return True
+
+
+def _cached_meta_xml(path: str) -> Optional[str]:
+    meta = _wotmod_metadata(path)
+    return None if meta is None else meta[0]
+
+
+def _package_conflict(mods_dir: str, name: str, meta_id: str) -> str:
+    """Why mods_dir/name can't take our package `meta_id`, or "" when it's free or already ours."""
+    return package_owner_error(os.path.join(mods_dir, name), meta_id, read_meta=_cached_meta_xml)
 
 
 def _cleanup_package_owned(directory: str, other_dir: str, name: str) -> bool:
@@ -702,8 +677,7 @@ def tank_archive_matches(path: str, spec: Dict[str, Any], want_badges: bool,
 
 
 def _is_wotgim_tank_archive(path: str) -> bool:
-    meta = _wotmod_metadata(path)
-    return meta is not None and "<id>local.tank4k." in meta[0]
+    return (wotmod_meta_id(_cached_meta_xml(path)) or "").startswith("local.tank4k.")
 
 
 def _orphan_tank_archives(mods_dir: str, enabled_names: set[str]) -> List[str]:
@@ -724,31 +698,8 @@ def _orphan_tank_archives(mods_dir: str, enabled_names: set[str]) -> List[str]:
 _STALE_TMP_AGE_SEC = 3600.0
 
 
-def _atomic_copy(src: str, dst: str, *, cancel_event: Optional[threading.Event] = None) -> None:
-    dst_dir = os.path.dirname(os.path.abspath(dst))
-    os.makedirs(dst_dir, exist_ok=True)
-    fd, tmp_dst = tempfile.mkstemp(prefix=".sync_", suffix=".tmp", dir=dst_dir)
-    os.close(fd)
-    try:
-        shutil.copyfile(src, tmp_dst)
-        # Flush file contents to disk before the rename so a crash cannot leave a
-        # renamed-but-empty/truncated package.
-        with open(tmp_dst, "rb+") as handle:
-            handle.flush()
-            os.fsync(handle.fileno())
-        if cancel_event is not None and cancel_event.is_set():
-            raise BuildCancelled()
-        os.replace(tmp_dst, dst)
-    finally:
-        if os.path.exists(tmp_dst):
-            try:
-                os.unlink(tmp_dst)
-            except OSError:
-                pass
-
-
 def sweep_stale_sync_temps(directory: str, max_age_sec: float = _STALE_TMP_AGE_SEC) -> List[str]:
-    """Remove leftover `.sync_*.tmp` files (from interrupted _atomic_copy) older than max_age_sec."""
+    """Remove leftover `.sync_*.tmp` files (from an interrupted atomic_copy) older than max_age_sec."""
     removed: List[str] = []
     if not directory or not os.path.isdir(directory):
         return removed
@@ -837,7 +788,7 @@ def sync_attachment_package(source: str | Path, mods_dir: str, cancel_event=None
     if not is_attachment_archive(source):
         raise ValueError(f"Attachment archive is missing or unrecognized: {source}")
     if Path(source).resolve() != target.resolve():
-        _atomic_copy(str(source), str(target), cancel_event=cancel_event)
+        atomic_copy(str(source), str(target), cancel_event=cancel_event)
 
 
 @dataclass(frozen=True)
@@ -886,6 +837,7 @@ def plan_sync(
             "native_blocked_reason": "",
             "superseded_remove": [],
             "cleanup_preserved": [],
+            "package_errors": [],
         }
 
     same_dir = os.path.normcase(os.path.abspath(out_dir)) == os.path.normcase(os.path.abspath(mods_dir))
@@ -901,11 +853,25 @@ def plan_sync(
             return True
         return sha256_file(repo_file) != sha256_file(client_file)
 
+    package_names = tank_package_names(config.get("tanks", []))
+    package_errors: List[str] = []
+
+    def publishable(name: str, meta_id: str) -> bool:
+        conflict = _package_conflict(mods_dir, name, meta_id)
+        if not conflict and not same_dir:
+            conflict = _package_conflict(out_dir, name, meta_id)
+        if conflict:
+            package_errors.append(conflict)
+        return not conflict
+
     repo_core = os.path.join(out_dir, CORE_WOTMOD)
     core_matches = (os.path.isfile(repo_core) and core_archive_matches(repo_core, game_dir, config)
                     if archive_facts is None else archive_facts.core_matches)
     core_build = not core_matches
     core_sync = (not core_build) and _needs_copy(CORE_WOTMOD)
+    core_blocked = (core_build or core_sync) and not publishable(CORE_WOTMOD, CORE_META_ID)
+    if core_blocked:
+        core_build = core_sync = False
     version = client_info["version"]
     installed_water = game_data_cache.installed_override(mods_dir)
     next_water = installed_water
@@ -931,8 +897,9 @@ def plan_sync(
         else:
             matches = tank_archive_matches(w_path, spec, tank_badge_map.get(t_key, False), game_dir, config)
         if not matches:
-            tanks_build.append(t_key)
-        elif _needs_copy(w_name):
+            if publishable(w_name, tank_meta_id(t_key)):
+                tanks_build.append(t_key)
+        elif _needs_copy(w_name) and publishable(w_name, tank_meta_id(t_key)):
             tanks_sync.append(t_key)
 
     camo_paths = selected_camo_paths(config) if config.get("include_camos", True) else set()
@@ -952,6 +919,8 @@ def plan_sync(
             camos_error, camos_match = archive_facts.camos_error, archive_facts.camos_match
     camos_build = include_camos and not camos_error and not camos_match
     camos_sync = include_camos and not camos_error and camos_match and _needs_copy(CAMOS_WOTMOD)
+    if (camos_build or camos_sync) and not publishable(CAMOS_WOTMOD, CAMOS_META_ID):
+        camos_build = camos_sync = False
     attachments = attachments_status if attachments_status is not None else attachment_package_status(
         game_dir, out_dir, mods_dir, config,
     )
@@ -980,14 +949,15 @@ def plan_sync(
     legacy_names = set(SUPERSEDED_WOTMODS)
     ignored_tank_names = enabled_names | legacy_names | {CAMOS_WOTMOD}
     disabled_tanks = {
-        entry["wotmod"]
+        package_names[entry["key"]]
         for entry in config.get("tanks", [])
-        if not entry.get("enabled", True) and entry.get("wotmod")
+        if not entry.get("enabled", True) and entry.get("wotmod") and entry.get("key") in package_names
     } - ignored_tank_names
     orphans = set(_orphan_tank_archives(mods_dir, ignored_tank_names))
     tanks_remove = [name for name in sorted(disabled_tanks | orphans) if removable(mods_dir, out_dir, name)]
     superseded_remove = []
-    for name in sorted(SUPERSEDED_WOTMODS):
+    # The previous graphics packages must survive until their replacement can be installed.
+    for name in (() if core_blocked else sorted(SUPERSEDED_WOTMODS)):
         installed_owned = removable(mods_dir, out_dir, name)
         local_owned = removable(out_dir, mods_dir, name)
         if installed_owned or local_owned:
@@ -995,7 +965,7 @@ def plan_sync(
 
     native_apply = False
     native_blocked_reason = ""
-    if native_status and native_status.get("needs_apply"):
+    if not core_blocked and native_status and native_status.get("needs_apply"):
         if native_status.get("version_match") and not native_status.get("blocked_reason"):
             native_apply = True
         else:
@@ -1058,6 +1028,7 @@ def plan_sync(
         "native_blocked_reason": native_blocked_reason,
         "superseded_remove": superseded_remove,
         "cleanup_preserved": sorted(set(cleanup_preserved)),
+        "package_errors": package_errors,
     }
 
 
@@ -1168,18 +1139,16 @@ def apply_unified(
     sweep_stale_sync_temps(mods_dir)
     sweep_stale_sync_temps(out_dir)
 
-    def sync_to_mods(name: str, path: str) -> None:
-        if os.path.isfile(path) and os.path.normcase(os.path.abspath(out_dir)) != os.path.normcase(os.path.abspath(mods_dir)):
+    def sync_to_mods(name: str, path: str, meta_id: str) -> None:
+        if os.path.isfile(path):
             deployment.require_current(game_closed=True)
-            _atomic_copy(path, os.path.join(mods_dir, name), cancel_event=cancel_event)
-            synced.append(name)
-            print(f"[SYNC] Synced {name} -> {os.path.join(mods_dir, name)}")
+            if _sync_wotmod(path, name, out_dir, False, mods_dir, cancel_event, meta_id=meta_id, prune_legacy=False):
+                synced.append(name)
 
     plan = plan_sync(game_dir, out_dir, config)
-    if plan["attachments_error"]:
-        raise ValueError(plan["attachments_error"])
-    if plan.get("replay_studio_error"):
-        raise ValueError(plan["replay_studio_error"])
+    for error in (plan["attachments_error"], plan.get("replay_studio_error"), *plan.get("package_errors", ())):
+        if error:
+            raise ValueError(error)
     active_specs = resolve_albedo_tank_specs(config, game_dir)
 
     built: List[str] = []
@@ -1200,7 +1169,7 @@ def apply_unified(
         }
 
     if plan["core_build"] or plan["core_sync"]:
-        sync_to_mods(CORE_WOTMOD, core_path)
+        sync_to_mods(CORE_WOTMOD, core_path, CORE_META_ID)
 
     if cancel_event is not None and cancel_event.is_set():
         raise BuildCancelled()
@@ -1242,13 +1211,13 @@ def apply_unified(
             )
             built.append(w_name)
         if w_name in built:
-            sync_to_mods(w_name, w_path)
+            sync_to_mods(w_name, w_path, tank_meta_id(t_key))
 
     for t_key in plan["tanks_sync"]:
         spec = active_specs[t_key]
         w_name = spec["wotmod"]
         w_path = os.path.join(out_dir, w_name)
-        sync_to_mods(w_name, w_path)
+        sync_to_mods(w_name, w_path, tank_meta_id(t_key))
 
     if include_camos:
         c_path = os.path.join(out_dir, CAMOS_WOTMOD)
@@ -1272,7 +1241,7 @@ def apply_unified(
             )
             built.append(CAMOS_WOTMOD)
         if plan["camos_sync"] or CAMOS_WOTMOD in built:
-            sync_to_mods(CAMOS_WOTMOD, c_path)
+            sync_to_mods(CAMOS_WOTMOD, c_path, CAMOS_META_ID)
 
     if plan["attachments_action"] in ("build", "sync"):
         attachment_path = Path(out_dir) / ATTACHMENT_WOTMOD
@@ -1323,22 +1292,15 @@ def apply_unified(
     }
 
 
-_OWNED_META_ID_PREFIXES = ("local.tank4k.", "local.wotgim.", "local.wotunified.")
 _VERSION_DIR_CHARS = set("0123456789.")
 
 
 def _owned_meta_id(path: str) -> Optional[bool]:
     """True/False if meta.xml has an id that is/is not ours; None when there is no meta.xml id."""
-    meta = _wotmod_metadata(path)
-    if meta is None:
+    identifier = wotmod_meta_id(_cached_meta_xml(path))
+    if identifier is None:
         return False  # unreadable archive: not provably ours
-    if not meta[0]:
-        return None
-    try:
-        identifier = ET.fromstring(meta[0]).findtext("id", "").strip()
-    except ET.ParseError:
-        return False
-    return identifier.startswith(_OWNED_META_ID_PREFIXES) if identifier else None
+    return identifier.startswith(OWNED_META_ID_PREFIXES) if identifier else None
 
 
 def _known_owned_names(config: Dict[str, Any]) -> set[str]:
@@ -1536,7 +1498,7 @@ def restore_stock(game_dir: str, config: Dict[str, Any], out_dir: str = DEFAULT_
             managed.add(f"{entry['key']}_4k.wotmod")
     removed_mods, native_logs, errors = [], [], []
     for name in sorted(managed):
-        if os.path.basename(name) != name or not name.lower().endswith(".wotmod"):
+        if not _cleanup_filename(name):
             errors.append(f"Invalid mod filename: {name}")
             continue
         # Ownership evidence: a byte-identical local output, or our tank archive meta id

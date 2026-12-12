@@ -221,7 +221,7 @@ class CoreStreamingVerificationTests(unittest.TestCase):
                 zf.writestr("res/streaming_config.xml", b"stream")
                 zf.writestr("res/system/data/texture_detail_levels.xml", b"tdl")
             with mock.patch.object(vu, "decode_packed_xml", side_effect=lambda data: nodes[bytes(data)]):
-                return vu._check_unified_core(tmp, config, {})
+                return vu._check_unified_core(tmp, config, {}, tmp)
 
     def base(self, **shadows):
         return {"profile": "enthusiast", "shadows": {
@@ -241,6 +241,64 @@ class CoreStreamingVerificationTests(unittest.TestCase):
         config["profile"] = "stock"
         ok, detail = self.check(config, "OFF", 0)
         self.assertEqual(detail, f"{self.PAST} in texture_detail_levels.xml")
+
+
+class CoreSignatureVerificationTests(unittest.TestCase):
+    """Full Verify uses the same core signature as Apply, so an outdated graphics pack can't pass."""
+
+    def setUp(self):
+        self.tmp = self.enterContext(tempfile.TemporaryDirectory())
+        self.config = {"profile": "stock", "shadows": {
+            "dynamic_shadows": True, "screen_space_reflections": False, "soft_scenery_shadows": False,
+            "water_effects": False, "terrain_visuals": False}}
+        tdl = FakeNode({})
+        tdl.children = [SimpleNamespace(name="directory", path="content"),
+                        SimpleNamespace(name="directory", path="vehicles", children=[])]
+        nodes = {b"engine": FakeNode({"renderer/StreamedTexturePrecache/Mode": "OFF",
+                                      "renderer/maxDetailDistance": 150}), b"tdl": tdl}
+        self.enterContext(mock.patch.object(vu, "decode_packed_xml", side_effect=lambda data: nodes[bytes(data)]))
+        self.enterContext(mock.patch.object(vu, "bw_path_matches", side_effect=lambda node, path: node.path == path))
+
+    def check(self, signature="current", extra=()):
+        if signature == "current":
+            signature = core._core_config_signature(self.tmp, self.config)
+        sig = f" [core-sig:{signature}]" if signature else ""
+        with zipfile.ZipFile(Path(self.tmp) / core.CORE_WOTMOD, "w", zipfile.ZIP_STORED) as zf:
+            zf.writestr("meta.xml", f"<root><id>{core.CORE_META_ID}</id><description>core{sig}</description></root>")
+            zf.writestr("res/engine_config.xml", b"engine")
+            zf.writestr("res/system/data/texture_detail_levels.xml", b"tdl")
+            for member in (*core.SHADER_MEMBERS["dynamic_shadows"], *extra):
+                zf.writestr(f"res/{member}", b"shader")
+        return vu._check_unified_core(self.tmp, self.config, {}, self.tmp)
+
+    def test_current_signature_passes(self):
+        ok, detail = self.check()
+        self.assertTrue(ok, detail)
+
+    def test_stale_signature_asks_for_a_rebuild(self):
+        ok, detail = self.check("0123456789abcdef")
+        self.assertFalse(ok)
+        self.assertIn("out of date", detail)
+        self.assertIn("Apply to rebuild", detail)
+
+    def test_missing_signature_asks_for_a_rebuild(self):
+        ok, detail = self.check(None)
+        self.assertFalse(ok)
+        self.assertIn("no build signature", detail)
+
+    def test_obsolete_ambient_occlusion_shaders_fail_even_with_a_current_signature(self):
+        ok, detail = self.check(extra=("shaders/ssao/ao.10.dx11.fxo", "shaders/ssao/ao.11.dx11.fxo"))
+        self.assertFalse(ok)
+        self.assertIn("shaders/ssao/ao.10.dx11.fxo", detail)
+
+    def test_feature_membership_is_exact_for_enabled_and_disabled_features(self):
+        ok, detail = self.check(extra=core.SCENERY_SHADOW_MEMBERS)  # soft scenery shadows are off
+        self.assertFalse(ok)
+        self.assertIn("asm.10", detail)
+        self.config["shadows"]["soft_scenery_shadows"] = True  # now on, but missing from the pack
+        ok, detail = self.check()
+        self.assertFalse(ok)
+        self.assertIn("Missing entries", detail)
 
 
 if __name__ == "__main__":

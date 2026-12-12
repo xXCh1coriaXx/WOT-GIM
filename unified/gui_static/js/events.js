@@ -38,6 +38,12 @@
     });
     $("btnVerifyAll").addEventListener("click", () => triggerAction("/api/actions/verify", {}, "Verifying"));
     // The new server issues a new session token; reload once it answers with one.
+    // beforeunload is off while reloading, so a dirty draft must never reach reload().
+    function reloadPage() {
+      if (hasUnsavedEdits()) throw new Error("you changed something while it was reloading; save it and try again");
+      window.location.reload();
+    }
+
     async function reloadWhenRestarted(oldToken) {
       const deadline = Date.now() + 90000;
       while (Date.now() < deadline) {
@@ -45,10 +51,11 @@
         try {
           const res = await fetch("/api/session", { cache: "no-store" });
           if (res.ok && (await res.json()).token !== oldToken) {
-            window.location.reload();
+            reloadPage();
             return;
           }
-        } catch {
+        } catch (err) {
+          if (hasUnsavedEdits()) throw err;
           // Old server gone, new one not listening yet.
         }
       }
@@ -63,13 +70,13 @@
       state.restarting = true;
       $("btnRestartGui").disabled = true;
       try {
-        if (!(await flushUnsavedEdits())) throw new Error("your changes couldn't be saved");
+        if (!(await flushBeforeReload())) throw new Error("your changes couldn't be saved");
         if (state.jobRunning) throw new Error("your files are still being moved");
         setReloading(true, "Loading the new code");
         const oldToken = await getSession();
         const result = await apiFetch("/api/restart", { method: "POST" });
         if (result.reloaded) {
-          window.location.reload();
+          reloadPage();
           return;
         }
         setReloading(true, "Restarting the app");

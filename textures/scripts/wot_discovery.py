@@ -49,7 +49,6 @@ except ImportError:
         normalize_ui_prefs,
     )
 
-_VEHICLE_DIR_RE = re.compile(r"^[A-Z][A-Za-z]*\d+_")
 _LEVEL_PKG_RE = re.compile(r"vehicles_level_(\d+)_hd", re.IGNORECASE)
 _CATALOG_CACHE: Dict[Tuple[str, str], List[Dict[str, Any]]] = {}
 
@@ -125,11 +124,6 @@ def _save_discovery_disk_locked() -> None:
 
 def _discovery_key_hash(obj: Any) -> str:
     return hashlib.sha256(json.dumps(obj, separators=(",", ":")).encode("utf-8")).hexdigest()
-
-
-def _clean_display_name(vehicle_dir: str) -> str:
-    """Strip nation/tier prefix (e.g. GB59_, G73_, It35_) and replace underscores with spaces."""
-    return _VEHICLE_DIR_RE.sub("", vehicle_dir).replace("_", " ").strip()
 
 
 def _is_hd_vehicle_pkg(pkg_name: str) -> bool:
@@ -276,7 +270,7 @@ def scan_vehicle_catalog(game_dir: str, force: bool = False) -> List[Dict[str, A
                 if len(parts) < 4:
                     continue
                 nation, vehicle_dir = parts[1], parts[2]
-                if not _VEHICLE_DIR_RE.match(vehicle_dir):
+                if not wot_common.VEHICLE_DIR_RE.match(vehicle_dir):
                     continue
                 rel_low = "/".join(parts[3:]).lower()
                 if is_excluded_tank_texture(rel_low):
@@ -288,7 +282,7 @@ def scan_vehicle_catalog(game_dir: str, force: bool = False) -> List[Dict[str, A
                     rec = {
                         "nation": nation,
                         "vehicle_dir": vehicle_dir,
-                        "display_name": _clean_display_name(vehicle_dir),
+                        "display_name": wot_common.vehicle_display_name(vehicle_dir),
                         "tier": pkg_tier,
                         "skin_dirs": set(),
                         "has_3d_styles": False,
@@ -921,6 +915,8 @@ CONFIG_IO_LOCK = threading.RLock()
 
 def save_config(cfg: Dict[str, Any], config_path: str = DEFAULT_CONFIG_PATH) -> Dict[str, Any]:
     """Atomically write configuration JSON to config_path."""
+    if isinstance(cfg.get("tanks"), list):
+        wot_common.tank_package_names(cfg["tanks"])
     with CONFIG_IO_LOCK:
         abs_path = os.path.abspath(config_path)
         parent = os.path.dirname(abs_path)
@@ -969,6 +965,7 @@ def load_config(config_path: str = DEFAULT_CONFIG_PATH) -> Dict[str, Any]:
                 if isinstance(t, dict) and t.get("key") and "wotmod" in t else t
                 for t in loaded["tanks"]
             ]
+            wot_common.tank_package_names(merged["tanks"])
         if "paths" in loaded:
             merged["paths"] = normalize_paths(loaded.get("paths"))
         if "ui" in loaded:
@@ -984,9 +981,9 @@ def get_tank_spec_dict(
     """Resolve a tank config entry into a full spec dict with textures."""
     nation = tank_entry["nation"]
     vehicle_dir = tank_entry["vehicle_dir"]
-    key = tank_entry.get("key") or _clean_display_name(vehicle_dir).lower().replace(" ", "_")
+    key = wot_common.tank_key_for(tank_entry)
     wotmod = wot_common.normalize_tank_wotmod(key, tank_entry.get("wotmod"))
-    display_name = tank_entry.get("display_name") or _clean_display_name(vehicle_dir)
+    display_name = tank_entry.get("display_name") or wot_common.vehicle_display_name(vehicle_dir)
     enabled = bool(tank_entry.get("enabled", True))
     include_chassis = bool(tank_entry.get("include_chassis", False))
     include_skins_chassis = list(tank_entry.get("include_skins_chassis") or ())

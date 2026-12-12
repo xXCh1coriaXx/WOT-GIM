@@ -24,6 +24,7 @@ from wot_discovery import (
     scan_camo_catalog,
     selected_camo_paths,
 )
+from wot_common import tank_package_names
 from unified_core import (
     DEFAULT_SHADOWS_CONFIG,
     effective_compute_mode,
@@ -82,6 +83,7 @@ def _validate_and_normalize_config(
             entry.pop("anm_scale", None)
         elif type(anm_s) is not int or anm_s not in (1, 2, 4):
             raise ValueError("Tank ANM scale must be Default, 1×, 2×, or 4×")
+    tank_package_names(tanks)
 
     if "defaults" in cfg_data:
         raw_defs = cfg_data.get("defaults")
@@ -274,12 +276,15 @@ def _merge_config_patch(
 
     disk_rev = _config_revision(disk)
     diverged = base_revision != disk_rev
+    # Overwrite covers only the revision shown in the conflict dialog. If
+    # another writer saved again, merge normally and surface new conflicts.
+    force = force and not diverged
     candidate = copy.deepcopy(disk)
     conflicts: List[Dict[str, Any]] = []
 
     for k, new_val in patch.items():
         if k in _PATCH_SCALAR_KEYS:
-            if diverged and not force:
+            if diverged:
                 disk_val = disk.get(k)
                 base_val = base.get(k)
                 if not _patch_values_equal(k, disk_val, base_val) and not _patch_values_equal(k, disk_val, new_val):
@@ -298,7 +303,7 @@ def _merge_config_patch(
                 cand_sub = {}
                 candidate[k] = cand_sub
             for sub_k, new_sub_v in new_val.items():
-                if diverged and not force:
+                if diverged:
                     disk_v = disk_sub.get(sub_k)
                     base_v = base_sub.get(sub_k)
                     field_path = f"{k}.{sub_k}"
@@ -334,16 +339,17 @@ def _merge_config_patch(
 
     for key, fields in tanks_patch.items():
         if key not in disk_by_key:
-            if diverged and not force:
+            if diverged or force:
+                # Never skip a requested edit: the vehicle is gone, so say so.
                 conflicts.append({"path": f"tanks.{key}", "label": f"Vehicle {key}", "yours": fields, "disk": None})
-            elif not diverged:
+            else:
                 raise ValueError(f"Unknown tank key: {key}")
             continue
         disk_tank = disk_by_key[key]
         base_tank = base_by_key.get(key, {})
         cand_tank = cand_by_key[key]
         for fk, fv in fields.items():
-            if diverged and not force:
+            if diverged:
                 disk_v = disk_tank.get(fk)
                 base_v = base_tank.get(fk)
                 if not _patch_values_equal(fk, disk_v, base_v) and not _patch_values_equal(fk, disk_v, fv):
@@ -388,7 +394,7 @@ def _merge_config_patch(
         if key in disk_by_key:
             disk_tank = disk_by_key[key]
             base_tank = base_by_key.get(key)
-            if diverged and not force:
+            if diverged:
                 if base_tank is None or not _tank_dicts_equal(disk_tank, base_tank):
                     conflicts.append({
                         "path": f"tanks.{key}",
@@ -409,4 +415,4 @@ def _merge_config_patch(
         or ("camo_scale" in patch)
         or (isinstance(patch.get("defaults"), dict) and "camo_scale" in patch["defaults"])
     )
-    return candidate, conflicts, camos_touched, bool(diverged and not force)
+    return candidate, conflicts, camos_touched, diverged

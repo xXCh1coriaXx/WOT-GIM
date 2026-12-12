@@ -610,6 +610,29 @@ class TestReplayLabStore(unittest.TestCase):
             self.assertEqual(res["replay_path"], str(replay))
             popen_mock.assert_called_once()
 
+    def test_lightweight_status_uses_snapshot_not_tasklist(self):
+        with mock.patch("replay_lab.store.subprocess.run") as run_mock, \
+             mock.patch("running_instances.is_process_running", return_value=True) as snap_mock:
+            self.assertTrue(replay_lab.is_wot_running(lightweight=True))
+        run_mock.assert_not_called()
+        snap_mock.assert_called_once_with("WorldOfTanks.exe")
+        with mock.patch("replay_lab.store.subprocess.run") as run_mock, \
+             mock.patch("running_instances.is_process_running", side_effect=OSError):
+            self.assertFalse(replay_lab.is_wot_running(lightweight=True))
+        run_mock.assert_not_called()
+
+    def test_default_check_and_launch_still_use_tasklist(self):
+        with mock.patch("replay_lab.store.subprocess.run", return_value=SimpleNamespace(stdout="")) as run_mock, \
+             mock.patch("running_instances.is_process_running") as snap_mock:
+            self.assertFalse(replay_lab.is_wot_running())
+        run_mock.assert_called_once()
+        snap_mock.assert_not_called()
+        with mock.patch("replay_lab.store.subprocess.run",
+                        return_value=SimpleNamespace(stdout="WorldOfTanks.exe 1 Console")) as run_mock, \
+             self.assertRaises(RuntimeError):
+            replay_lab.launch_replay("C:/nowhere", "C:/nowhere/x.wotreplay")
+        run_mock.assert_called_once()
+
 
 class TestReplayCamModAndPackaging(unittest.TestCase):
     def test_mod_passes_py27_syntax_and_no_os_replace(self):
@@ -1143,8 +1166,8 @@ class TestReplayLabHTTPAPI(unittest.TestCase):
             "game_dir": str(self.game_dir),
             "profile": "high",
             "tanks": [
-                {"key": "ussr:R45_IS-7", "enabled": True},
-                {"key": "germany:G42_Maus", "enabled": False},
+                {"key": "is_7", "enabled": True},
+                {"key": "maus", "enabled": False},
             ],
             "include_camos": True,
             "replay_cam_enabled": True,
@@ -1255,8 +1278,9 @@ class TestReplayLabHTTPAPI(unittest.TestCase):
         res_build = replay_lab.build_camera_studio_wotmod(str(self.out_dir))
         mods_dir = self.game_dir / "mods" / "2.4.2.0"
         replay_lab.sync_camera_studio_package(res_build["path"], str(mods_dir))
-        with mock.patch.object(web_gui, "is_wot_running", return_value=True):
+        with mock.patch.object(web_gui, "is_wot_running", return_value=True) as running_mock:
             status, state2 = self._get("/api/replay-lab")
+        running_mock.assert_called_once_with(lightweight=True)
         self.assertEqual(status, 200)
         self.assertTrue(state2["studio"]["synced"])
         self.assertTrue(state2["wot_running"])

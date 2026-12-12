@@ -58,7 +58,6 @@ from unified_core import (  # noqa: E402
     ATTACHMENT_WOTMOD,
     CORE_WOTMOD,
     SCENERY_SHADOW_MEMBERS,
-    SHADER_MEMBERS,
     NATIVE_FEATURE_KEYS,
     REPLAY_CAM_MOD_ENTRY,
     REPLAY_STUDIO_WOTMOD,
@@ -67,6 +66,7 @@ from unified_core import (  # noqa: E402
     SUPERSEDED_WOTMODS,
     SyncArchiveFacts,
     _any_native_enabled,
+    _shader_members,
     archive_badges_current,
     archive_has_mip_badges,
     attachment_package_status,
@@ -79,7 +79,6 @@ from unified_core import (  # noqa: E402
     stale_version_packages,
     tank_archive_is_valid_tank_pack,
     tank_archive_matches,
-    wotmod_has_entry,
 )
 
 
@@ -615,7 +614,7 @@ def get_unified_status(
         data_cache_stale=sync_plan["data_cache_refresh"],
     )
 
-    if camos_error or attachments["error"] or replay_studio["error"]:
+    if camos_error or attachments["error"] or replay_studio["error"] or sync_plan["package_errors"]:
         sync_state = "outdated"
     elif sync_plan["total_actions"] == 0:
         sync_state = "synced"
@@ -665,6 +664,7 @@ def _check_unified_core(
     out_dir: str,
     config: Dict[str, Any],
     active_specs: Dict[str, Dict[str, Any]],
+    game_dir: str,
 ) -> tuple[bool, str]:
     core_path = os.path.join(out_dir, CORE_WOTMOD)
     if not os.path.isfile(core_path):
@@ -687,17 +687,18 @@ def _check_unified_core(
                 required.add("res/system/data/terrain2.xml")
             if shadows.get("water_effects", True):
                 required.add("res/scripts/item_defs/vehicles/common/trackSlip_effects.xml")
-            if shadows.get("soft_scenery_shadows", True):
-                required.update(f"res/{member}" for member in SCENERY_SHADOW_MEMBERS)
+            # Shaders must match the switches exactly, on or off; anything else is left from an older build.
+            shaders = [*_shader_members(shadows), *(SCENERY_SHADOW_MEMBERS if shadows["soft_scenery_shadows"] else ())]
+            expected_shaders = {f"res/{member}" for member in shaders}
+            required |= expected_shaders
 
             missing = sorted(required - names)
             if missing:
-                return False, f"Missing entries in {CORE_WOTMOD}: {missing}"
-
-            for key, paths in SHADER_MEMBERS.items():
-                for path in paths:
-                    if (f"res/{path}" in names) != shadows[key]:
-                        return False, f"{key} setting does not match {path} in core"
+                return False, f"Missing entries in {CORE_WOTMOD}: {missing}. Apply to rebuild it."
+            obsolete = sorted(n for n in names if n.startswith("res/shaders/") and n not in expected_shaders)
+            if obsolete:
+                return False, (f"{CORE_WOTMOD} still holds shaders that the current settings don't use: {obsolete}. "
+                               "Apply to rebuild it.")
 
             # engine_config.xml
             e_node = decode_packed_xml(zf.read("res/engine_config.xml"))
@@ -737,6 +738,13 @@ def _check_unified_core(
                 t_pats = [r.find_value("pattern") for r in tank_node.children if r.name == "rule"]
                 if ".*" not in t_pats:
                     return False, f"Missing catch-all (.*) rule for {spec['vehicle_dir']}"
+
+            if "[core-sig:" not in zf.read("meta.xml").decode("utf-8", errors="ignore"):
+                return False, f"{CORE_WOTMOD} was made by an older version and has no build signature. Apply to rebuild it."
+        # The same signature Apply plans with: settings, build recipe, and the game files it was made from.
+        if not core_archive_matches(core_path, game_dir, config):
+            return False, (f"{CORE_WOTMOD} is out of date: the settings, the app's build recipe or the game's "
+                           "files changed since it was built. Apply to rebuild it.")
 
         return True, f"ZIP_STORED, {len(names)} entries, TankPort + {len(active_specs)} 4K tank rules verified"
     except Exception as err:
@@ -835,7 +843,7 @@ def run_unified_verification(
     checks.append({"name": "Game settings file", "ok": ok_prefs, "detail": prefs_detail})
 
     _step(2, f"Checking {CORE_WOTMOD}")
-    ok_core, core_detail = _check_unified_core(out_dir, cfg, active_specs)
+    ok_core, core_detail = _check_unified_core(out_dir, cfg, active_specs, gdir)
     checks.append({"name": "Graphics pack", "ok": ok_core, "detail": core_detail})
 
     _step(3, "Checking texture & camo .wotmods")
