@@ -7,6 +7,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "unified"))
 import verify_unified
+from wot_common import CORE_META_ID, write_wotmod_stored
 
 
 class VerifyOutputFolderTests(unittest.TestCase):
@@ -40,9 +41,9 @@ class SyncStateTests(unittest.TestCase):
         os.makedirs(out_dir)
         os.makedirs(mods_dir)
         core = os.path.join(out_dir, verify_unified.CORE_WOTMOD)
-        Path(core).write_bytes(b"core")
+        write_wotmod_stored(core, {"res/engine_config.xml": b"core"}, meta={"id": CORE_META_ID})
         if install_core:
-            Path(mods_dir, verify_unified.CORE_WOTMOD).write_bytes(b"core")
+            Path(mods_dir, verify_unified.CORE_WOTMOD).write_bytes(Path(core).read_bytes())
         client = {"valid": True, "version": "1", "mods_dir": mods_dir, "game_dir": tmp}
         cfg = {"game_dir": tmp, "include_camos": False, "tanks": tanks}
         with (

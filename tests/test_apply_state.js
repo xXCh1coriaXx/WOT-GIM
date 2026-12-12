@@ -27,6 +27,15 @@ const run = (over) => computeApplyState({ status: okStatus(), plan: emptyPlan(),
 const ids = (state) => state.buttons.map((b) => b.id);
 const main = (state) => state.buttons.find((b) => b.role === "primary");
 
+test("graphics-only installs show package conflicts before onboarding or save-only", () => {
+  const plan = { ...emptyPlan(), package_errors: ["Graphics package belongs to another mod"] };
+  const status = okStatus([]);
+  assert.equal(run({ status, plan }).kind, "blocked");
+  const edited = run({ status, plan, diff: { hasChanges: true, items: ["Quality"], payload: {} } });
+  assert.equal(edited.kind, "blocked");
+  assert.deepEqual(ids(edited), ["details", "save", "discard"]);
+});
+
 test("refreshing the vehicle data cache can be the only pending change", () => {
   const plan = { ...emptyPlan(), data_cache_refresh: true, total_actions: 1 };
   const s = run({ status: okStatus([]), plan });
@@ -215,7 +224,49 @@ test("blocked parts are listed as notes and details, not counted", () => {
   assert.equal(s.count, 1);
   assert.deepEqual(s.notes, ["Camouflages: Texture missing", "Graphics patch: Wrong game version"]);
   assert.equal(s.groups.at(-1).label, "Can't apply");
-  assert.equal(run({ plan: { ...emptyPlan(), camos_error: "x" } }).kind, "up-to-date");
+});
+
+test("package errors with nothing to run are a warning, not 'up to date'", () => {
+  const cases = [
+    ["camos_error", "Camouflages: Texture missing"],
+    ["attachments_error", "3D attachments: Bad part"],
+    ["replay_studio_error", "Camera Studio: Build failed"],
+  ];
+  for (const [key, note] of cases) {
+    const s = run({ plan: { ...emptyPlan(), [key]: note.split(": ")[1] } });
+    assert.equal(s.kind, "blocked");
+    assert.equal(s.tone, "warn");
+    assert.equal(s.text, note);
+    assert.deepEqual(ids(s), ["details"]);
+    assert.equal(s.groups.at(-1).label, "Can't apply");
+  }
+  const two = run({ plan: { ...emptyPlan(), camos_error: "a", attachments_error: "b" } });
+  assert.equal(two.text, "Camouflages: a (and 1 more)");
+});
+
+test("a blocked graphics patch warns only when a native feature is switched on", () => {
+  const plan = { ...emptyPlan(), native_blocked_reason: "Client version mismatch" };
+  const wanted = run({ plan, shadows: { exe_shadow_patch: true } });
+  assert.equal(wanted.kind, "blocked");
+  assert.equal(wanted.text, "Graphics patch: Client version mismatch");
+  assert.equal(run({ plan, shadows: { dynamic_shadows: true } }).kind, "up-to-date");
+});
+
+test("a foreign package in the way of ours is a warning with its reason", () => {
+  const reason = "Another mod already uses the name zzz_wotgim_core.wotmod in mods";
+  const s = run({ plan: { ...emptyPlan(), package_errors: [reason] } });
+  assert.equal(s.kind, "blocked");
+  assert.equal(s.text, `Mod package: ${reason}`);
+  const partial = run({ plan: { ...emptyPlan(), package_errors: [reason], tanks_build: ["a"] } });
+  assert.equal(partial.kind, "changes");
+  assert.deepEqual(partial.notes, [`Mod package: ${reason}`]);
+});
+
+test("errors next to runnable work still offer Apply, with the warning shown", () => {
+  const s = run({ plan: { ...emptyPlan(), camos_error: "Texture missing", tanks_build: ["a"] } });
+  assert.equal(s.kind, "changes");
+  assert.equal(main(s).id, "apply");
+  assert.deepEqual(s.notes, ["Camouflages: Texture missing"]);
 });
 
 test("graphics options are counted from the settings", () => {

@@ -368,7 +368,7 @@ def make_handler(config_path: str, job_mgr: JobManager):
                 try:
                     cfg = ensure_unified_config(config_path)
                     resolved = _runtime_paths(cfg)
-                    self._send_json(200, {
+                    body = {
                         "paths": resolved,
                         "config_paths": normalize_paths(cfg.get("paths")),
                         "defaults": {
@@ -376,14 +376,20 @@ def make_handler(config_path: str, job_mgr: JobManager):
                             "cache_dir": _wg("DEFAULT_CACHE_DIR", _wg("DEFAULT_CACHE_DIR", DEFAULT_CACHE_DIR)),
                             "ov_cache_dir": app_paths.OV_CACHE_DIR,
                         },
-                        "usage": {
-                            "cache_dir": app_paths.dir_size_and_free(resolved["cache_dir"]),
-                            "out_dir": app_paths.dir_size_and_free(resolved["out_dir"]),
-                            "ov_cache_dir": app_paths.dir_size_and_free(resolved["ov_cache_dir"]),
-                            "storage_root": app_paths.dir_size_and_free(resolved["storage_root"]),
-                        },
-                        "detected_game_dirs": wot_locate.find_game_dirs(),
-                    })
+                    }
+                    # Usage walks every folder and game detection walks drives: each only runs when asked for.
+                    if qs.get("usage", ["1"])[0] != "0":
+                        scanned: Dict[str, Any] = {}
+                        usage = {}
+                        for key in ("cache_dir", "out_dir", "ov_cache_dir", "storage_root"):
+                            same = os.path.normcase(os.path.abspath(resolved[key] or ""))
+                            if same not in scanned:
+                                scanned[same] = app_paths.dir_size_and_free(resolved[key])
+                            usage[key] = scanned[same]
+                        body["usage"] = usage
+                    if qs.get("game_dirs", ["0"])[0] == "1":
+                        body["detected_game_dirs"] = wot_locate.find_game_dirs()
+                    self._send_json(200, body)
                 except (OSError, ValueError) as err:
                     self._send_json(500, {"error": f"Couldn't read the storage folders: {err}"})
                 return
@@ -784,7 +790,7 @@ def make_handler(config_path: str, job_mgr: JobManager):
                         "replays_dir": replays_dir,
                         "client_replays": replays,
                         "client_version": client_info.get("version", "") if client_info.get("valid") else "",
-                        "wot_running": _wg("is_wot_running", is_wot_running)(),
+                        "wot_running": _wg("is_wot_running", is_wot_running)(lightweight=True),
                     })
                 except (OSError, ValueError) as err:
                     self._send_json(400, {"error": f"Could not load Replay Lab state: {err}"})

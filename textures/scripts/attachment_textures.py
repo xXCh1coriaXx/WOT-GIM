@@ -19,14 +19,13 @@ from build_mod import (
     _decode_dds_as_rgba, _has_ai_model, _normalize_dxt5nm, _resize_rgba_unpremultiplied,
     _texconv_encode, _upscale_rgb,
 )
-from wot_common import build_dds_header, calc_dxt_mip_size, parse_dds_header, write_wotmod_stored
+from wot_common import ATTACHMENT_WOTMOD, build_dds_header, calc_dxt_mip_size, parse_dds_header, write_wotmod_stored
 from wot_discovery import effective_upscale_factor
 
 MODEL = "4x-PBRify_UpscalerSPANV4"
 NORMAL_MODEL = "4x-Normal-RG0-DXT5nm"
 DEFAULT_ATTACHMENT_CACHE_DIR = os.path.join(DEFAULT_CACHE_DIR, "attachments")
 
-ATTACHMENT_WOTMOD = "wotgim_attachments.wotmod"
 _PREFIX = "WOT G.I.M attachment build\n"
 
 

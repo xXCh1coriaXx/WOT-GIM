@@ -8,8 +8,8 @@ from pathlib import Path
 
 from build import write_atomic
 from patch_water_effects import TRACKSLIP_WOTMOD_MEMBER
+from wot_common import CORE_WOTMOD
 
-CORE_WOTMOD = "zzz_wotgim_core.wotmod"
 STOCK = "stock"
 REFRESH_ERROR = "Couldn't refresh the game's data cache. Close World of Tanks and the launcher, then apply again."
 

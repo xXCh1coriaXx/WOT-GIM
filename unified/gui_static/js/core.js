@@ -246,12 +246,26 @@ async function flushUnsavedEdits() {
   state.savingAll = true;
   updateApplyArea();
 
-  async function save(force = false) {
+  async function save(overwrite = null) {
     const submitted = cloneConfig(state.draft);
     const diff = computeConfigDiff(base, submitted);
+    if (overwrite) {
+      // A vehicle another writer removed is restored whole; a field patch has nothing to land on.
+      const onServer = new Set((overwrite.server_config.tanks || []).map((t) => t.key));
+      for (const key of Object.keys(diff.payload.tanks_patch)) {
+        if (onServer.has(key)) continue;
+        const full = (submitted.tanks || []).find((t) => t.key === key);
+        if (!full) continue; // left as a patch, so the server reports the conflict instead of dropping it
+        delete diff.payload.tanks_patch[key];
+        diff.payload.tanks_add.push(full);
+      }
+    }
     try {
       const body = { ...diff.payload, base };
-      if (force) body.force = true;
+      if (overwrite) {
+        body.force = true;
+        body.base_revision = overwrite.server_revision;
+      }
       const res = await apiFetch("/api/config", { method: "PATCH", body });
       const pending = computeConfigDiff(submitted, state.draft);
       commitSavedConfig(res.config, res.revision, res.available_models, pending);
@@ -260,6 +274,11 @@ async function flushUnsavedEdits() {
       return true;
     } catch (err) {
       if (err.status === 409 && err.data?.code === "config_conflict") {
+        if (overwrite) {
+          // The overwrite itself conflicted (the file changed again): report it instead of asking again.
+          toast("Your settings changed again while saving. Review them and save again.", "err");
+          return false;
+        }
         const serverCfg = err.data.server_config;
         const serverRev = err.data.server_revision;
         const choice = await openConfigConflictDialog(err.data.conflicts || []);
@@ -276,10 +295,7 @@ async function flushUnsavedEdits() {
           }
           return false;
         }
-        if (choice === "overwrite") {
-          if (serverRev !== undefined) state.configRevision = serverRev;
-          return save(true);
-        }
+        if (choice === "overwrite" && serverCfg && serverRev) return save(err.data);
         return false;
       }
       toast(err.message || "Couldn't save your settings.", "err");
@@ -293,6 +309,15 @@ async function flushUnsavedEdits() {
     updateApplyArea();
   });
   return saveInFlight;
+}
+
+// Saves until nothing is left unsaved: an edit made during a save is not in that save.
+async function flushBeforeReload(maxPasses = 3) {
+  for (let pass = 0; pass < maxPasses; pass += 1) {
+    if (!(await flushUnsavedEdits())) return false;
+    if (!computeConfigDiff(state.savedConfig, state.draft).hasChanges) return true;
+  }
+  return false;
 }
 
 function discardUnsavedEdits() {
@@ -565,6 +590,10 @@ function setReloading(on, detail = "") {
     root.style.setProperty("--reload-phase", `-${Date.now() % 1200}ms`);
   }
   root.classList.toggle("reloading", on);
+  // The overlay only stops the pointer; inert also stops keyboard edits that the reload would lose.
+  for (const el of document.body?.children || []) {
+    if (el.id !== "reloadOverlay") el.inert = on;
+  }
 }
 
 async function refreshStatus({ rescan = false } = {}) {

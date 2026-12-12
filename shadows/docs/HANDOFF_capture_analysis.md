@@ -6,7 +6,7 @@ What we tried while improving shadows on EU 2.4.2.1 in December 2026, what worke
 
 | Problem | Cause | Fix |
 |---|---|---|
-| Dark arcs on zoomed objects | Ambient shading read a low-precision depth texture | `ao_kernel.py` uses the precise one when zoomed in. Confirmed in game, before it was limited to zoomed views. |
+| Dark arcs on zoomed objects | Ambient shading read a low-precision depth texture | `ao_kernel.py` sampled precise depth. The mod now uses stock ambient occlusion. |
 | Jagged "teeth" on sunlit armour | Armour was shadowing itself | `shadow_kernel.py` adds a small offset that follows the surface slope |
 | Missing shadow between fender and track | That offset was too big | The proxy draws rigid tank parts from their back faces (`FrontCullCasterVS`), so the offset could drop to about 0.5 cm. **Not yet confirmed in game.** |
 | Blurry shadows of a tank on itself, and solid false shadows on the turret in close-ups | The 6×6 filter was as wide as a handrail. Near the border of the sharp shadow map it also read the wrong spot. | `shadow_kernel.py` uses 4×4 taps with sharpened edges, reads up to the border, and blends into the coarser map over 1 m instead of 4 m. See [finding 5](TRACE_CAPTURES.md#finding-5-blurry-shadows-of-a-tank-on-itself). **Not yet confirmed in game.** |
@@ -25,11 +25,10 @@ What we tried while improving shadows on EU 2.4.2.1 in December 2026, what worke
 
 Roughly in order of expected value:
 
-1. **Other effects that read the low-precision depth:** reflections (`std_effects/ssr`), water (`half_screen`), light rays and the `bilateral` blurs. They could have the same halos. Ambient shading stages 9–10 also still use it, but weren't active in our captures.
+1. **Depth halos.** Check light rays and bilateral blurs. AO stages 9–10 bind low-precision depth but lack a hierarchical-Z binding. Capture an active draw before attempting a replacement. The SSR and water draws checked in [finding 9](TRACE_CAPTURES.md#finding-9-reflections-and-ambient-shading-on-eu-2421) already use R32F depth.
 2. **Static and distant shadows in sniper zoom.** Compare the sharpness of each shadow distance in captures 140040, 140042, 140128 and 140132.
-3. **Ambient shading strength.** Now that its input is precise, check that corners aren't too dark, and whether it could be cheaper.
-4. **Anti-aliasing and resolution.** The captures were 1280×1360, the user's window size. That limits edge quality more than anything else, so ask before calling it a bug.
-5. **What each effect costs.** Captures include GPU time per pass (`pass_timings.csv`). Use it before making any claim about speed.
+3. **Anti-aliasing and resolution.** The captures were 1280×1360, the user's window size. That limits edge quality more than anything else, so ask before calling it a bug.
+4. **What each effect costs.** Captures include GPU time per pass (`pass_timings.csv`). Use it before making any claim about speed.
 
 ## Tessellation and parallax
 
@@ -52,5 +51,5 @@ Read these values from `cb_c17276e2038d5b74_s0_*`. Other passes use the same nam
 - Find the cause in a capture or in the shader code. Don't guess.
 - Check which texture is really bound (the `srvs` column in `draws.csv`). Shader names can mislead.
 - Try patches offline first. `shadows/build.py` checks them with Direct3D, without the game.
-- A new shader patch has to be registered in `build.py` (`EFFECT_SPECS`, `SHADOW_RECIPE_SOURCES`) and in `_core_config_signature()` in `unified_core.py`. Use `ao_kernel.py` (small bytecode edit) as a model. For compiled HLSL, see the removed `git show cded181:shadows/ss_shadows_kernel.py`.
+- A new shader patch has to be registered in `build.py` (`EFFECT_SPECS`, `SHADOW_RECIPE_SOURCES`) and in `_core_config_signature()` in `unified_core.py`. Use the dynamic shadow kernel as a model for small bytecode edits. For compiled HLSL, see the removed `git show cded181:shadows/ss_shadows_kernel.py`.
 - Save comparison images in the `analysis` folder next to the captures.

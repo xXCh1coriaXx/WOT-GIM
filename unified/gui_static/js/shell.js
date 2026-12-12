@@ -311,7 +311,7 @@ function renderApplyInto(el, model, options) {
 }
 
 // Kinds that need the user's attention on pages other than the Garage.
-const APPLY_BAR_KINDS = new Set(["changes", "save-only", "bad-folder", "game-running", "working", "failed"]);
+const APPLY_BAR_KINDS = new Set(["changes", "save-only", "bad-folder", "game-running", "working", "failed", "blocked"]);
 
 // A session that begins with no game folder, missing parts or no tanks is a first start. Once the line that follows
 // its first apply has been shown and goes away again, it is over.

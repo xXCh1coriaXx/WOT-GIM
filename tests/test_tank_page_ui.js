@@ -103,6 +103,19 @@ test("Graphics: rendering the saved options never changes the draft", () => {
   assert.equal(get("shSharpScenery").checked, false);
 });
 
+test("Graphics: SSR remains independent when tank shadows change", () => {
+  const { ui, get } = load();
+  Object.assign(ui.state.draft.shadows, { screen_space_reflections: false });
+  ui.renderShadows();
+  assert.equal(get("shSSR").checked, false);
+  get("shDynamicShadows").checked = false;
+  get("shSSR").checked = true;
+  ui.applyShadowDeps(true);
+  const next = ui.collectShadowsConfig();
+  assert.equal(next.dynamic_shadows, false);
+  assert.equal(next.screen_space_reflections, true);
+});
+
 test("Graphics: Longer shadow distance off also turns Sharper shadows far away off, with the reason shown", () => {
   const { ui, get } = load();
   ui.renderShadows();

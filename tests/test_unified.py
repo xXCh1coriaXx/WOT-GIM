@@ -74,6 +74,7 @@ class TestUnifiedCore(unittest.TestCase):
                 self.assertIn("res/scripts/item_defs/vehicles/common/trackSlip_effects.xml", names)
                 self.assertTrue(any(n.startswith("res/shaders/") for n in names))
                 self.assertIn("res/shaders/shadow/dynamic_shadows.11.dx11.fxo", names)
+                self.assertIn("res/shaders/std_effects/ssr.10.dx11.fxo", names)
                 self.assertFalse(any("ss_shadows" in n for n in names))
 
                 # Verify unified texture_detail_levels.xml has map lodMode=0
@@ -112,7 +113,8 @@ class TestUnifiedCore(unittest.TestCase):
             tank_archive = os.path.join(out_dir, "wotgim_tank_cruiser_iv.wotmod")
             am = "res/vehicles/british/GB59_Cruiser_Mk_IV/hull_AM_hd.dds"
             anm = am.replace("_AM_", "_ANM_")
-            wot_common.write_wotmod_stored(tank_archive, {am: b"1", anm: b"old"})
+            tank_meta = {"id": wot_common.tank_meta_id("cruiser_iv")}
+            wot_common.write_wotmod_stored(tank_archive, {am: b"1", anm: b"old"}, meta=tank_meta)
             camo = wot_common.CAMO_SPECS[0][0]
             packages = Path(client_dir) / "res" / "packages"
             packages.mkdir(parents=True)
@@ -122,7 +124,7 @@ class TestUnifiedCore(unittest.TestCase):
             wot_common.write_wotmod_stored(os.path.join(out_dir, wot_common.CAMOS_WOTMOD), {
                 f"res/{camo}": b"2",
                 "camos-source.json": json.dumps(signatures).encode(),
-            })
+            }, meta={"id": wot_common.CAMOS_META_ID})
 
             cfg = {
                 "game_dir": client_dir,
@@ -135,7 +137,7 @@ class TestUnifiedCore(unittest.TestCase):
 
             def _fake_core(game_dir, config, out_dir, progress_cb=None, cancel_event=None):
                 p = os.path.join(out_dir, unified_core.CORE_WOTMOD)
-                wot_common.write_wotmod_stored(p, {"res/engine_config.xml": b"eng"})
+                wot_common.write_wotmod_stored(p, {"res/engine_config.xml": b"eng"}, meta={"id": wot_common.CORE_META_ID})
                 return {"wotmod": unified_core.CORE_WOTMOD, "path": p, "size": 100, "entries": ["res/engine_config.xml"], "warnings": []}
 
             spec = {"wotmod": "wotgim_tank_cruiser_iv.wotmod", "nation": "british", "vehicle_dir": "GB59_Cruiser_Mk_IV",
@@ -144,7 +146,7 @@ class TestUnifiedCore(unittest.TestCase):
 
             def _fake_tank(**kwargs):
                 self.assertEqual([tex[-1] for tex in kwargs["tank_spec"]["textures"]], ["AM", "ANM"])
-                wot_common.write_wotmod_stored(tank_archive, {am: b"1", anm: b"2"})
+                wot_common.write_wotmod_stored(tank_archive, {am: b"1", anm: b"2"}, meta=tank_meta)
                 return tank_archive
 
             with (
@@ -156,7 +158,7 @@ class TestUnifiedCore(unittest.TestCase):
                 res = unified_core.apply_unified(client_dir, cfg, out_dir=out_dir, apply_native=False)
             build.assert_called_once()
             with zipfile.ZipFile(os.path.join(mods_dir, "wotgim_tank_cruiser_iv.wotmod")) as deployed:
-                self.assertEqual(set(deployed.namelist()), {am, anm})
+                self.assertEqual(set(deployed.namelist()), {am, anm, "meta.xml"})
 
             self.assertTrue(res["ok"])
             self.assertIn(unified_core.CORE_WOTMOD, res["synced"])
@@ -298,6 +300,7 @@ class TestUnifiedWebGUI(unittest.TestCase):
                     with (
                         mock.patch.object(unified_web_gui.JobManager, "start", new=run_selected_job),
                         mock.patch.object(unified_web_gui, "build_camos_wotmod") as build,
+                        mock.patch.object(unified_web_gui, "_sync_wotmod") as sync,
                     ):
                         request = urllib.request.Request(f"{base}/api/actions/build", data=b'{"target":"camos"}', headers=_json_hdr)
                         with urllib.request.urlopen(request, timeout=10) as response:
@@ -306,6 +309,8 @@ class TestUnifiedWebGUI(unittest.TestCase):
                         self.assertEqual([spec.entry for spec in specs], [camo])
                         self.assertEqual(specs[0].source, hd)
                         self.assertEqual(specs[0].target_width, 1024)
+                        # The game's mods folder doesn't exist yet: the camouflage build still installs.
+                        self.assertEqual(sync.call_args.kwargs["meta_id"], wot_common.CAMOS_META_ID)
 
                     added = "vehicles/russian/Camouflage/new_with_patch.dds"
                     with zipfile.ZipFile(packages / "patch.pkg", "w") as zf:

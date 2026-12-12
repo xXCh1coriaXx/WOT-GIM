@@ -658,6 +658,24 @@ class WebGuiStorageAndMaintenanceApiTests(unittest.TestCase):
             srv.server_close()
             thread.join(timeout=5)
 
+    def test_storage_refresh_scans_once_per_distinct_folder(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            game_dir = _make_fake_client(os.path.join(tmp, "WoT"))
+            root = os.path.join(tmp, "storage_a")
+            os.makedirs(root)
+            cfg_path = os.path.join(tmp, "config.json")
+            _write_json(cfg_path, {"game_dir": game_dir, "tanks": [], "paths": {"storage_root": root}})
+            real = app_paths.dir_size_and_free
+            with self._running_server(cfg_path) as (srv, port, token):
+                with mock.patch.object(app_paths, "dir_size_and_free", side_effect=real) as scan_mock, \
+                        mock.patch.object(wot_locate, "find_game_dirs") as find_mock:
+                    status, data = self._req(port, "GET", "/api/storage")
+                self.assertEqual(status, 200)
+                find_mock.assert_not_called()
+                self.assertEqual(set(data["usage"]), {"cache_dir", "out_dir", "ov_cache_dir", "storage_root"})
+                scanned = [os.path.normcase(os.path.abspath(c.args[0])) for c in scan_mock.call_args_list]
+                self.assertEqual(len(scanned), len(set(scanned)))
+
     def test_storage_get_open_folder_and_migrate(self):
         with tempfile.TemporaryDirectory() as tmp:
             game_dir = _make_fake_client(os.path.join(tmp, "WoT"))
@@ -677,14 +695,22 @@ class WebGuiStorageAndMaintenanceApiTests(unittest.TestCase):
 
             with self._running_server(cfg_path) as (srv, port, token):
                 # 1. GET /api/storage
-                with mock.patch.object(wot_locate, "find_game_dirs", return_value=[game_dir]):
+                with mock.patch.object(wot_locate, "find_game_dirs", return_value=[game_dir]) as find_mock:
                     status, data = self._req(port, "GET", "/api/storage")
+                    find_mock.assert_not_called()
+                self.assertNotIn("detected_game_dirs", data)
                 self.assertEqual(status, 200)
                 self.assertEqual(data["paths"]["storage_root"], os.path.abspath(old_root))
                 self.assertEqual(data["paths"]["cache_dir"], os.path.join(os.path.abspath(old_root), "cache_upscaled"))
                 self.assertEqual(data["usage"]["cache_dir"]["file_count"], 1)
                 self.assertEqual(data["usage"]["cache_dir"]["used_bytes"], 8)
-                self.assertEqual(data["detected_game_dirs"], [game_dir])
+                with mock.patch.object(wot_locate, "find_game_dirs", return_value=[game_dir]), \
+                        mock.patch.object(app_paths, "dir_size_and_free") as scan_mock:
+                    status, found = self._req(port, "GET", "/api/storage?usage=0&game_dirs=1")
+                self.assertEqual(status, 200)
+                self.assertEqual(found["detected_game_dirs"], [game_dir])
+                self.assertNotIn("usage", found)
+                scan_mock.assert_not_called()
 
                 # 2. POST /api/open-folder rejects missing/non-directory and opens real dir
                 st_missing, _ = self._req(port, "POST", "/api/open-folder", {"path": ""}, token=token)

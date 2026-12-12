@@ -1,3 +1,4 @@
+import json
 import sys
 import tempfile
 import unittest
@@ -9,6 +10,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'unified'))
 import unified_core as core
 import shadow_patcher_gui as spg
+import wot_common
 
 
 class DeploymentSafetyTests(unittest.TestCase):
@@ -310,10 +312,10 @@ class DeploymentSafetyTests(unittest.TestCase):
                'shadows': {'dynamic_shadows': False}}
         core_path = self.out / core.CORE_WOTMOD
         def build(*_args, **_kwargs):
-            core_path.write_bytes(b'new core')
+            core.write_wotmod_stored(str(core_path), {'res/new.txt': b'new core'}, meta={'id': core.CORE_META_ID})
             return {'path': str(core_path)}
         def cleanup(*_args):
-            self.assertEqual((self.mods / core.CORE_WOTMOD).read_bytes(), b'new core')
+            self.assertEqual((self.mods / core.CORE_WOTMOD).read_bytes(), core_path.read_bytes())
             raise RuntimeError('cleanup reached')
         with mock.patch.object(core.ClientDeploymentTarget, 'capture', return_value=mock.Mock()), \
              mock.patch.object(core, 'plan_sync', return_value={'core_build': True, 'core_sync': False, 'attachments_error': ''}), \
@@ -322,6 +324,131 @@ class DeploymentSafetyTests(unittest.TestCase):
              mock.patch.object(core, 'cleanup_sync_packages', side_effect=cleanup):
             with self.assertRaisesRegex(RuntimeError, 'cleanup reached'):
                 core.apply_unified(str(self.game), cfg, str(self.out))
+
+
+class PackageNameValidationTests(unittest.TestCase):
+    def test_only_plain_windows_wotmod_basenames_are_accepted(self):
+        for name in ('wotgim_tank_t1.wotmod', 'My Tank (1).WOTMOD', 'a.b.wotmod'):
+            self.assertEqual(wot_common.validate_wotmod_name(name), name)
+        for name in ('', None, 3, '..\\x.wotmod', '../x.wotmod', 'sub/x.wotmod', 'C:x.wotmod', 'C:\\x.wotmod',
+                     '\\\\server\\x.wotmod', 'x.wotmod:stream', 'x.wotmod::$DATA', 'CON.wotmod', 'nul.wotmod',
+                     'com1.wotmod', 'LPT9 .wotmod', 'x.zip', '.wotmod', ' .wotmod', ' x.wotmod', 'x.wotmod ',
+                     'a<b.wotmod', 'a|b.wotmod', 'a?.wotmod', 'a*.wotmod', 'a"b.wotmod', 'a\x01.wotmod',
+                     'x' * 250 + '.wotmod'):
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                wot_common.validate_wotmod_name(name)
+
+    def test_generated_and_custom_names_are_validated_and_legacy_names_normalized(self):
+        self.assertEqual(wot_common.normalize_tank_wotmod('t1', None), 'wotgim_tank_t1.wotmod')
+        self.assertEqual(wot_common.normalize_tank_wotmod('t1', 'T1_4K.wotmod'), 'wotgim_tank_t1.wotmod')
+        self.assertEqual(wot_common.normalize_tank_wotmod('t1', 'custom.wotmod'), 'custom.wotmod')
+        for key, raw in (('../t1', None), ('t1', '..\\evil.wotmod'), ('t1', 'C:\\evil.wotmod'), ('t1', ['x'])):
+            with self.subTest(key=key, raw=raw), self.assertRaises(ValueError):
+                wot_common.normalize_tank_wotmod(key, raw)
+
+    def test_case_insensitive_duplicates_and_reserved_names_are_rejected(self):
+        ok = wot_common.tank_package_names([{'key': 't1'}, {'key': 't2', 'wotmod': 'custom.wotmod', 'enabled': False}])
+        self.assertEqual(ok, {'t1': 'wotgim_tank_t1.wotmod', 't2': 'custom.wotmod'})
+        cases = (
+            [{'vehicle_dir': 'GB59_Cruiser_Mk_IV', 'wotmod': core.CORE_WOTMOD}],
+            [{'vehicle_dir': 'GB59_Cruiser_Mk_IV'}, {'key': 'cruiser_mk_iv', 'wotmod': 'custom.wotmod'}],
+            [{'vehicle_dir': 'GB59_Cruiser_Mk_IV'}, {'key': 'other', 'wotmod': 'wotgim_tank_cruiser_mk_iv.wotmod'}],
+            [{'key': 't1', 'wotmod': 'same.wotmod'}, {'key': 't2', 'wotmod': 'SAME.wotmod', 'enabled': False}],
+            [{'key': 'T1'}, {'key': 't1'}],
+            [{'key': 't1', 'wotmod': 'wotgim_tank_t2.wotmod'}, {'key': 't2'}],
+            *([{'key': 't1', 'wotmod': name}] for name in (
+                core.CORE_WOTMOD.upper(), core.CAMOS_WOTMOD, wot_common.STREAMING_WOTMOD, core.ATTACHMENT_WOTMOD,
+                core.REPLAY_STUDIO_WOTMOD, wot_common.SUPERSEDED_WOTMODS[0])),
+        )
+        for tanks in cases:
+            with self.subTest(tanks=tanks), self.assertRaises(ValueError):
+                wot_common.tank_package_names(tanks)
+
+    def test_invalid_config_is_rejected_on_load_save_and_build_without_touching_files(self):
+        import build_mod
+        import wot_discovery
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'config.json'
+            bad = {'game_dir': tmp, 'tanks': [{'key': 't1', 'wotmod': '..\\..\\escape.wotmod',
+                                               'nation': 'n', 'vehicle_dir': 'v'}]}
+            with self.assertRaises(ValueError):
+                wot_discovery.save_config(bad, str(path))
+            self.assertEqual(list(Path(tmp).iterdir()), [])
+            path.write_text(json.dumps(bad), encoding='utf-8')
+            with self.assertRaises(ValueError):
+                wot_discovery.load_config(str(path))
+            with self.assertRaises(ValueError):
+                build_mod.resolve_active_tank_specs(bad, tmp)
+            with mock.patch.object(core, 'detect_client_paths',
+                                   return_value={'valid': True, 'mods_dir': tmp, 'version': '1'}), \
+                 self.assertRaises(ValueError):
+                core.plan_sync(tmp, tmp, bad)
+            self.assertEqual(sorted(p.name for p in Path(tmp).iterdir()), ['config.json'])
+
+    def test_settings_save_validation_rejects_package_collisions(self):
+        from unified.web import config_api
+        cfg = {'game_dir': '', 'tanks': [{'key': 't1', 'wotmod': core.CORE_WOTMOD}]}
+        with self.assertRaisesRegex(ValueError, 'WOT G.I.M uses it'):
+            config_api._validate_and_normalize_config(cfg, {}, 'config.json')
+
+
+class IndividualBuildInstallTests(unittest.TestCase):
+    """Tank and camouflage builds install into a missing mods folder on their own, after the game check."""
+
+    def setUp(self):
+        from unified.web import shadows_api
+        self.api = shadows_api
+        tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.mods = tmp / 'game' / 'mods' / '9.9'
+        self.out = tmp / 'out'
+        self.out.mkdir()
+        self.order = []
+        self.deployment = mock.Mock(game_dir=str(tmp / 'game'), mods_dir=str(self.mods))
+        self.deployment.require_current.side_effect = lambda **kw: self.order.append(('check', kw))
+        self.enterContext(mock.patch.object(shadows_api, '_wg', side_effect=lambda _name, default: default))
+        self.enterContext(mock.patch.object(shadows_api, '_runtime_paths', return_value={
+            'out_dir': str(self.out), 'cache_dir': str(self.out), 'ov_cache_dir': str(self.out)}))
+        self.enterContext(mock.patch.object(shadows_api.ov_upscaler, 'set_ov_cache_dir'))
+        self.ops = shadows_api._make_build_runtime({'tanks': []}, self.deployment, mock.Mock(max_parallel=1))
+
+    def built(self, name, meta_id):
+        def build(**_kwargs):
+            path = self.out / name
+            core.write_wotmod_stored(str(path), {'res/a.dds': b'x'}, meta={'id': meta_id})
+            self.order.append(('build', name))
+            return str(path)
+        return build
+
+    def test_single_tank_build_creates_the_missing_mods_folder(self):
+        spec = {'wotmod': 'wotgim_tank_t1.wotmod'}
+        with mock.patch.object(self.api, 'resolve_albedo_tank_specs', return_value={'t1': spec}), \
+             mock.patch.object(self.api, 'build_texture_wotmod',
+                               side_effect=self.built(spec['wotmod'], wot_common.tank_meta_id('t1'))):
+            self.ops['build_single_tank']('t1', None, None)
+        self.assertTrue((self.mods / spec['wotmod']).is_file())
+        self.assertEqual(self.order, [('check', {}), ('build', spec['wotmod']), ('check', {'game_closed': True})])
+
+    def test_camouflage_build_creates_the_missing_mods_folder(self):
+        with mock.patch.object(self.api, 'selected_camo_paths', return_value={'c'}), \
+             mock.patch.object(self.api, 'resolve_camo_specs', return_value=['spec']), \
+             mock.patch.object(self.api, 'build_camos_wotmod',
+                               side_effect=self.built(core.CAMOS_WOTMOD, wot_common.CAMOS_META_ID)):
+            self.ops['build_camos'](None, None)
+        self.assertTrue((self.mods / core.CAMOS_WOTMOD).is_file())
+        self.assertEqual(self.order[-1], ('check', {'game_closed': True}))
+
+    def test_running_game_stops_the_install_before_the_folder_is_created(self):
+        spec = {'wotmod': 'wotgim_tank_t1.wotmod'}
+        def check(**kw):
+            if kw.get('game_closed'):
+                raise RuntimeError('Close World of Tanks')
+        self.deployment.require_current.side_effect = check
+        with mock.patch.object(self.api, 'resolve_albedo_tank_specs', return_value={'t1': spec}), \
+             mock.patch.object(self.api, 'build_texture_wotmod',
+                               side_effect=self.built(spec['wotmod'], wot_common.tank_meta_id('t1'))):
+            with self.assertRaisesRegex(RuntimeError, 'Close World of Tanks'):
+                self.ops['build_single_tank']('t1', None, None)
+        self.assertFalse(self.mods.exists())
 
 
 if __name__ == '__main__':

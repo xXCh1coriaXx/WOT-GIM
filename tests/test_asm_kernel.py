@@ -1,4 +1,4 @@
-"""The soft scenery shadow shaders, built from the game's own shaders when a client is installed."""
+"""The compiled scenery and reflection shaders, built from the game's own shaders when a client is installed."""
 
 from io import BytesIO
 import os
@@ -12,6 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "shadows"))
 
 import asm_kernel  # noqa: E402
 import build  # noqa: E402
+import shadow_kernel as sk  # noqa: E402
 from effect import extract_stages  # noqa: E402
 
 PACKAGE = Path(os.environ.get("WOT_GAME_DIR", r"C:\Games\World_of_Tanks_EU_(2)")) / "res/packages/shaders.pkg"
@@ -23,6 +24,10 @@ def _stages(fxo: bytes) -> list[bytes]:
 
 
 class StageTests(unittest.TestCase):
+    def test_unverified_ssr_variant_is_refused(self):
+        with self.assertRaisesRegex(ValueError, "no reflection patch"):
+            asm_kernel.patch_ssr_dxbc(b"", 3)
+
     def test_other_stages_are_refused(self):
         for stage in (12, 19, 31):  # lower shadow quality, and the variants the game never selects
             with self.assertRaisesRegex(ValueError, "no soft filter"):
@@ -46,6 +51,21 @@ class BuildTests(unittest.TestCase):
                     before, after = asm_kernel._chunks(stock[index]), asm_kernel._chunks(built[index])
                     for name in (b"RDEF", b"ISGN", b"OSGN"):
                         self.assertEqual(before[name], after[name])
+
+    def test_only_the_ssr_raymarch_and_temporal_resolve_change(self):
+        spec = next(s for s in build.EFFECT_SPECS if s.patch_fn is asm_kernel.patch_ssr_dxbc)
+        with ZipFile(PACKAGE) as package:
+            stock = package.read(spec.path)
+        before, after = _stages(stock), _stages(build.build_effect(spec, stock))
+        self.assertEqual([i for i, (a, b) in enumerate(zip(before, after, strict=True)) if a != b], [2, 8])
+        for shader in (before[2], after[2]):
+            resolve = sk._parse_program(sk._read_chunks(shader)[b"SHDR"])[1]
+            self.assertEqual(list(map(sk._opcode, resolve)).count(sk.SAMPLE_L), 11)
+        program = sk._parse_program(sk._read_chunks(after[8])[b"SHDR"])[1]
+        ops = list(map(sk._opcode, program))
+        loop = ops[ops.index(0x30):ops.index(0x16)]  # loop .. endloop
+        self.assertEqual(loop.count(sk.SAMPLE_L), 1)
+        self.assertTrue(set(loop).isdisjoint({sk.DIV, 0x4B, 0x45}))  # div, sqrt, implicit sample
 
     def test_a_shader_with_other_inputs_is_refused(self):
         stock = _stages(self.stock[0][1])[17]

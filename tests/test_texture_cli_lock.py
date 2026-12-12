@@ -56,6 +56,49 @@ class TextureCliLockTests(unittest.TestCase):
             build_mod.main()
         self.assertTrue(sync.call_args.args[3])
 
+    def test_patch_sync_with_no_sync_is_rejected_before_any_mutation(self):
+        args = ['build_mod.py', '--patch-sync', '--no-sync', '--game-dir', self.game, '--out-dir', self.out]
+        with mock.patch.object(sys, 'argv', args), \
+             mock.patch.object(build_mod, 'mutation_lock') as lock, \
+             mock.patch.object(build_mod, 'load_config') as load, \
+             mock.patch.object(build_mod, 'patch_sync') as sync, \
+             mock.patch('sys.stderr'):
+            with self.assertRaises(SystemExit) as raised:
+                build_mod.main()
+        self.assertEqual(raised.exception.code, 2)
+        for called in (lock, load, sync):
+            called.assert_not_called()
+        self.assertFalse(Path(self.game).exists() or Path(self.out).exists())
+
+    def test_patch_sync_stops_at_a_foreign_package_before_building(self):
+        mods = Path(self.game) / 'mods' / '1'
+        mods.mkdir(parents=True)
+        foreign = mods / build_mod.STREAMING_WOTMOD
+        build_mod.write_wotmod_stored(str(foreign), {'res/a.xml': b'x'}, meta={'id': 'someone.else'})
+        before = foreign.read_bytes()
+        with mock.patch.object(build_mod, 'detect_client_paths',
+                               return_value={'valid': True, 'mods_dir': str(mods), 'version': '1'}), \
+             mock.patch.object(build_mod, '_ensure_game_closed') as closed, \
+             mock.patch.object(build_mod, 'build_streaming_wotmod') as build:
+            with self.assertRaisesRegex(ValueError, 'Another mod already uses'):
+                build_mod.patch_sync(self.game, {'tanks': [], 'include_camos': False}, self.out)
+        build.assert_not_called()
+        closed.assert_not_called()
+        self.assertEqual(foreign.read_bytes(), before)
+        self.assertFalse(Path(self.out).exists())
+
+    def test_cli_checks_the_game_is_closed_before_each_install(self):
+        args = ['build_mod.py', '--streaming', '--game-dir', self.game, '--out-dir', self.out]
+        order = []
+        with mock.patch.object(sys, 'argv', args), \
+             mock.patch.object(build_mod, 'detect_client_paths', return_value={'mods_dir': 'fixture'}), \
+             mock.patch.object(build_mod, 'resolve_active_tank_specs', return_value={}), \
+             mock.patch.object(build_mod, 'build_streaming_wotmod'), \
+             mock.patch.object(build_mod, '_ensure_game_closed', side_effect=lambda: order.append('closed')), \
+             mock.patch.object(build_mod, '_sync_wotmod', side_effect=lambda *a, **k: order.append(k['meta_id'])):
+            build_mod.main()
+        self.assertEqual(order, ['closed', build_mod.STREAMING_META_ID])
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -58,7 +58,9 @@ python -B proxy\build_proxy.py        # d3d11.dll, then its tests (--install, --
 ```
 
 - The shader build refuses to run on shaders it doesn't recognise, and checks every result with Direct3D.
-- Tank shadows use a 4×4 filter with sharpened edges, and tree shadows a softer 6×6 one. Both stay smooth when you zoom in. The shadow map is read with a linear sampler, so 4 and 9 reads are enough.
+- Tank shadows use four filtered reads for a 4�4 footprint. Magnified edges gain contrast gradually without a hard cutoff on faint shadows. The nearest two maps blend over 2 m. All transitions ease in and out, including the final fade at the configured range. Tree stages stay stock. See [capture results](docs/TRACE_CAPTURES.md#finding-10-small-tank-shadows-and-cascade-transitions).
+- **Graphics → Reflections** selects the SSR override (`std_effects/ssr.10`). The standalone builder includes it by default. Ambient occlusion uses the game's shaders.
+- `ssr.hlsl` traces up to 16 steps and fades near the screen border. `ssr_resolve.hlsl` sharpens high-confidence reflections using the existing neighbouring samples. See [measurements and limitations](docs/TRACE_CAPTURES.md#finding-9-reflections-and-ambient-shading-on-eu-2421).
 - Scenery shadows are written in HLSL (`asm_soft.hlsl`) and compiled with the Direct3D compiler in Windows. They need Direct3D 11 hardware. The app builds them with the core mod; `build.py` doesn't.
 - The proxy build checks that all 51 functions of the real `d3d11.dll` are there, then tests every atlas size.
 - Undo snapshots are in `<game>\.shadow-port\2.4.2.1`.

@@ -6,7 +6,6 @@ import argparse
 import hashlib
 import json
 import os
-import shutil
 import sys
 import tempfile
 import threading
@@ -25,9 +24,9 @@ for _extra in (
         sys.path.insert(0, _extra)
 
 import app_paths  # noqa: E402
-from build_mod import BuildCancelled  # noqa: E402
+from build_mod import BuildCancelled, atomic_copy  # noqa: E402
 from verify_mod import sha256_file  # noqa: E402
-from wot_common import write_wotmod_stored  # noqa: E402
+from wot_common import REPLAY_STUDIO_WOTMOD, write_wotmod_stored  # noqa: E402
 
 try:
     from garage_sync.py27_pyc import build_py27_exec_pyc  # noqa: E402
@@ -39,7 +38,6 @@ try:
 except ImportError:
     from unified.replay_lab import blast_wave, studio_art  # noqa: E402
 
-REPLAY_STUDIO_WOTMOD = "wotgim_camera_studio.wotmod"
 REPLAY_STUDIO_META_ID = "local.wotgim.camera_studio"
 REPLAY_CAM_MOD_ENTRY = "res/scripts/client/gui/mods/mod_wotgim_replay_cam.pyc"
 STUDIO_PACKAGE = "res/scripts/client/gui/mods/wotgim_studio"
@@ -255,23 +253,7 @@ def sync_camera_studio_package(
     if not is_camera_studio_archive(source):
         raise ValueError(f"Camera Studio archive is missing or unrecognized: {source}")
     if Path(source).resolve() != target.resolve():
-        target.parent.mkdir(parents=True, exist_ok=True)
-        fd, tmp_dst = tempfile.mkstemp(prefix=".sync_", suffix=".tmp", dir=str(target.parent))
-        os.close(fd)
-        try:
-            shutil.copyfile(str(source), tmp_dst)
-            with open(tmp_dst, "rb+") as handle:
-                handle.flush()
-                os.fsync(handle.fileno())
-            if cancel_event is not None and cancel_event.is_set():
-                raise BuildCancelled()
-            os.replace(tmp_dst, target)
-        finally:
-            if os.path.exists(tmp_dst):
-                try:
-                    os.unlink(tmp_dst)
-                except OSError:
-                    pass
+        atomic_copy(str(source), str(target), cancel_event=cancel_event)
 
 
 def main() -> int:

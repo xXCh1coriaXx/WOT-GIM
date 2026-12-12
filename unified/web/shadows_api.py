@@ -7,7 +7,7 @@ import hw_compute
 import ov_upscaler
 from typing import Any, Dict, List, Optional
 
-from wot_common import CAMOS_WOTMOD
+from wot_common import CAMOS_META_ID, CAMOS_WOTMOD, CORE_META_ID, tank_meta_id
 from wot_discovery import (
     CONFIG_IO_LOCK,
     DEFAULT_AM_MODEL,
@@ -33,7 +33,6 @@ from unified_core import (
     ClientDeploymentTarget,
     CORE_WOTMOD,
     REPLAY_STUDIO_WOTMOD,
-    _atomic_copy,
     _any_native_enabled,
     apply_native_profile,
     build_camera_studio_wotmod,
@@ -112,10 +111,11 @@ def _make_build_runtime(
             e_cores_only=rt["e_cores_only"], use_npu=rt["use_npu"], compute_mode=rt["compute_mode"],
             cpu_workers=cpu_workers,
         )
-        if rt["mods_dir"] and os.path.isdir(rt["mods_dir"]):
+        if rt["mods_dir"]:
             deployment.require_current(game_closed=True)
             _wg("_sync_wotmod", _sync_wotmod)(t_out, spec["wotmod"], paths["out_dir"], False, rt["mods_dir"],
-                                               cancel_event=cancel_event, prune_legacy=False)
+                                               cancel_event=cancel_event, meta_id=tank_meta_id(t_key),
+                                               prune_legacy=False)
 
     def _build_core(progress_cb, cancel_event):
         rt = _load_runtime_cfg()
@@ -126,9 +126,8 @@ def _make_build_runtime(
                                         progress_cb=progress_cb, cancel_event=cancel_event)
         if rt["mods_dir"]:
             deployment.require_current(game_closed=True)
-            os.makedirs(rt["mods_dir"], exist_ok=True)
             _wg("_sync_wotmod", _sync_wotmod)(res["path"], CORE_WOTMOD, paths["out_dir"], False, rt["mods_dir"],
-                                               cancel_event=cancel_event, prune_legacy=False)
+                                               cancel_event=cancel_event, meta_id=CORE_META_ID, prune_legacy=False)
 
     def _build_camos(progress_cb, cancel_event, cpu_workers: int = 0):
         rt = _load_runtime_cfg()
@@ -148,10 +147,10 @@ def _make_build_runtime(
             camo_specs=fresh_camo_specs, mark_badges=rt["camo_mark"],
             cpu_workers=cpu_workers,
         )
-        if rt["mods_dir"] and os.path.isdir(rt["mods_dir"]):
+        if rt["mods_dir"]:
             deployment.require_current(game_closed=True)
             _wg("_sync_wotmod", _sync_wotmod)(c_out, CAMOS_WOTMOD, paths["out_dir"], False, rt["mods_dir"],
-                                               cancel_event=cancel_event, prune_legacy=False)
+                                               cancel_event=cancel_event, meta_id=CAMOS_META_ID, prune_legacy=False)
 
     def _build_attachments(progress_cb, cancel_event):
         rt = _load_runtime_cfg()
@@ -209,17 +208,13 @@ def _dispatch_apply_sync(
     if not plan["valid"]:
         return 400, {"error": f"World of Tanks isn't in the game folder: {cfg['game_dir']}"}
 
-    if apply_native_raw is None:
-        do_native = bool(plan["native_apply"])
-    elif bool(apply_native_raw):
-        do_native = bool(native_st.get("needs_apply"))
-        if (do_native or _any_native_enabled(shadows_cfg)) and native_st.get("blocked_reason"):
+    do_native = bool(plan["native_apply"]) and (apply_native_raw is None or bool(apply_native_raw))
+    if apply_native_raw:
+        if (native_st.get("needs_apply") or _any_native_enabled(shadows_cfg)) and native_st.get("blocked_reason"):
             return 400, {"error": native_st["blocked_reason"]}
-    else:
-        do_native = False
 
     blocker_keys = ("camos_error", "attachments_error", "replay_studio_error")
-    blocked = "\n".join(plan[key] for key in blocker_keys if plan.get(key))
+    blocked = "\n".join([*(plan[key] for key in blocker_keys if plan.get(key)), *plan.get("package_errors", [])])
     if plan["total_actions"] == 0 and not do_native:
         if blocked:
             return 400, {"error": blocked}
@@ -253,10 +248,9 @@ def _dispatch_apply_sync(
             rt = _load_runtime_cfg()
             rt_out = rt["paths"]["out_dir"]
             deployment.remember_vehicle_data()
-            os.makedirs(rt["mods_dir"], exist_ok=True)
             _wg("_sync_wotmod", _sync_wotmod)(
                 os.path.join(rt_out, CORE_WOTMOD), CORE_WOTMOD, rt_out, False, rt["mods_dir"],
-                cancel_event=cancel_event, prune_legacy=False,
+                cancel_event=cancel_event, meta_id=CORE_META_ID, prune_legacy=False,
             )
         if not needs_cleanup:
             return _refresh_data_cache(progress_cb, cancel_event)
@@ -306,10 +300,10 @@ def _dispatch_apply_sync(
         spec = all_specs[t_key]
         t_label = f"Sync {spec.get('display_name') or t_key}"
 
-        def _sync_tank(_pcb, cancel_event, name=spec["wotmod"]):
+        def _sync_tank(_pcb, cancel_event, name=spec["wotmod"], meta_id=tank_meta_id(t_key)):
             deployment.require_current(game_closed=True)
-            _atomic_copy(os.path.join(out_dir, name), os.path.join(deployment.mods_dir, name),
-                         cancel_event=cancel_event)
+            _wg("_sync_wotmod", _sync_wotmod)(os.path.join(out_dir, name), name, out_dir, False, deployment.mods_dir,
+                                               cancel_event=cancel_event, meta_id=meta_id, prune_legacy=False)
 
         subjobs.append((t_label, t_key, _sync_tank))
 
@@ -318,10 +312,11 @@ def _dispatch_apply_sync(
     elif plan["camos_sync"]:
         def _sync_camos(_pcb, cancel_event):
             rt = _load_runtime_cfg()
-            if rt["mods_dir"] and os.path.isdir(rt["mods_dir"]):
-                deployment.require_current(game_closed=True)
-                _atomic_copy(os.path.join(rt["paths"]["out_dir"], CAMOS_WOTMOD),
-                             os.path.join(rt["mods_dir"], CAMOS_WOTMOD), cancel_event=cancel_event)
+            rt_out = rt["paths"]["out_dir"]
+            deployment.require_current(game_closed=True)
+            _wg("_sync_wotmod", _sync_wotmod)(os.path.join(rt_out, CAMOS_WOTMOD), CAMOS_WOTMOD, rt_out, False,
+                                               rt["mods_dir"], cancel_event=cancel_event, meta_id=CAMOS_META_ID,
+                                               prune_legacy=False)
         subjobs.append(("Sync Camouflages", "camos", _sync_camos))
 
     if plan.get("attachments_action") == "build":

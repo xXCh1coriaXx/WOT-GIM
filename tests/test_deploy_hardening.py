@@ -1,4 +1,3 @@
-import io
 import os
 import sys
 import tempfile
@@ -44,7 +43,7 @@ class AtomicCopyTests(unittest.TestCase):
             real_fsync, real_replace = os.fsync, os.replace
             with mock.patch('os.fsync', side_effect=lambda fd: (order.append('fsync'), real_fsync(fd))[1]), \
                  mock.patch('os.replace', side_effect=lambda a, b: (order.append('replace'), real_replace(a, b))[1]):
-                core._atomic_copy(str(src), str(tmp / 'dst' / 'a.wotmod'))
+                core.atomic_copy(str(src), str(tmp / 'dst' / 'a.wotmod'))
             self.assertEqual(order, ['fsync', 'replace'])
             old, new, other = tmp / '.sync_old.tmp', tmp / '.sync_new.tmp', tmp / 'keep.tmp'
             for f in (old, new, other):

@@ -4,7 +4,8 @@
 // the Garage page and the compact bar on every other page both render the same answer (see shell.js).
 
 const GRAPHICS_OPTION_KEYS = [
-  "dynamic_shadows", "soft_scenery_shadows", "water_effects", "terrain_visuals",
+  "dynamic_shadows", "soft_scenery_shadows", "screen_space_reflections",
+  "water_effects", "terrain_visuals",
   "exe_shadow_patch", "extend_shadow_detail", "universal_atlas", "sharp_scenery_shadows",
 ];
 
@@ -44,15 +45,18 @@ function applyUnits(plan, tankNames = {}) {
   return units;
 }
 
-function applyBlockers(plan) {
+function applyBlockers(plan, includeNative = true) {
   if (!plan?.valid) return [];
   return [
     ["Camouflages", plan.camos_error],
     ["3D attachments", plan.attachments_error],
     ["Camera Studio", plan.replay_studio_error],
-    ["Graphics patch", plan.native_blocked_reason],
+    ["Graphics patch", includeNative && plan.native_blocked_reason],
+    ...(plan.package_errors || []).map((reason) => ["Mod package", reason]),
   ].filter(([, reason]) => reason).map(([label, reason]) => `${label}: ${reason}`);
 }
+
+const NATIVE_FEATURE_KEYS = ["exe_shadow_patch", "extend_shadow_detail", "universal_atlas"];
 
 function applyDetailGroups(units, plan, diff, tankNames = {}) {
   const labelsFor = (action) => units.filter((u) => u.action === action).map((u) => u.label);
@@ -169,6 +173,16 @@ function computeApplyState(input) {
       ...out, kind: "bad-folder", tone: "bad", title: "Check the game folder", text: "World of Tanks isn't in that folder.",
       buttons: [button("chooseFolder", "Choose folder", "primary"), button("discard", "Discard", "link")],
     };
+  }
+  if (!units.length && out.notes.length) {
+    const blockers = applyBlockers(plan, NATIVE_FEATURE_KEYS.some((key) => input.shadows?.[key]));
+    if (blockers.length) {
+      return {
+        ...out, kind: "blocked", tone: "warn", title: "Some changes can't be applied",
+        text: blockers.length === 1 ? blockers[0] : `${blockers[0]} (and ${blockers.length - 1} more)`,
+        buttons: [button("details", "See details", "link"), ...dirtyButtons],
+      };
+    }
   }
   if (planReady && !units.length && diff.hasChanges) {
     const n = diff.items.length;

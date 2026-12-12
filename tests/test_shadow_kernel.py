@@ -44,6 +44,31 @@ class FilterTests(unittest.TestCase):
         self.assertEqual(sk._opcode(self.tree[-1]), sk.MIN)
         self.assertEqual(_count(self.tree, sk.RSQ), 0)
 
+    def test_magnification_blends_to_smoothstep_without_clipping_faint_edges(self):
+        # The normalized PCF result v is adjusted by strength * v*(1-v)*(2*v-1).
+        v = sk._temp(*sk.PCF_BLEND_PRIMARY_9.visibility)
+        row = sk._temp(sk.TEXEL, "z")
+        strength = sk._temp(sk.GRADIENT, "y")
+        self.assertIn(sk._instruction(sk.MAD | sk.SATURATE, sk._dest(sk.GRADIENT, "y"),
+                                      strength, sk._float_literal(2), sk._float_literal(-1)), self.tank)
+        self.assertEqual(self.tank[-4:], [
+            sk._instruction(sk.MAD, sk._dest(sk.TEXEL, "z"), sk._neg(v), v, v),
+            sk._instruction(sk.MUL, sk._dest(sk.TEXEL, "z"), row, strength),
+            sk._instruction(sk.MAD, sk._dest(sk.GRADIENT, "y"), v, sk._float_literal(2), sk._float_literal(-1)),
+            sk._instruction(sk.MAD | sk.SATURATE, sk._dest(*sk.PCF_BLEND_PRIMARY_9.result), row, strength, v),
+        ])
+
+    def test_secondary_filter_reuses_unconditional_derivatives(self):
+        layout = sk.STOCK_LAYOUTS[7]
+        regs = layout.secondary_registers
+        setup = list(sk._receiver_derivatives(regs.projection, regs.depth_component))
+        branch = _filter(layout, regs, "prepared")
+        self.assertEqual([sk._opcode(op) for op in setup],
+                         [sk.DIV, sk.DERIV_RTX, sk.DERIV_RTY, sk.DERIV_RTX, sk.DERIV_RTY])
+        self.assertEqual(setup + branch, _filter(layout, regs, "compute"))
+        self.assertEqual(_count(branch, sk.SAMPLE_C_LZ), 4)
+        self.assertEqual(_count(branch, sk.RSQ), 1)
+
     def test_tank_bounds_are_read_once_and_stay_inside_the_tile(self):
         relative = [words for words in self.tank if any(word >> 20 == 0x062 for word in words[1:])]
         self.assertEqual([sk._opcode(words) for words in relative], [sk.ADD])
@@ -52,7 +77,7 @@ class FilterTests(unittest.TestCase):
             self.assertLess(margin, 12 / size)
 
     def test_registers_fit_the_declared_temps(self):
-        self.assertEqual(len({sk.SCRATCH, sk.TEXEL, sk.GRADIENT, sk.DERIVATIVE, sk.BOUNDS, sk.SECONDARY, sk.PAIR, sk.TAP}), 8)
+        self.assertEqual(len({sk.SCRATCH, sk.TEXEL, sk.GRADIENT, sk.DERIVATIVE, sk.BOUNDS, sk.PAIR, sk.TAP}), 7)
         for program, last in ((self.tank, sk.PAIR), (self.tree, sk.TAP)):
             written = {words[2] for words in program if words[1] >> 12 == 0x100}
             self.assertEqual(max(written), last)
@@ -67,7 +92,24 @@ class NearBlendTests(unittest.TestCase):
         far = self._mul_sat(1 / 7, 1 / 7, 1 / 7, 0)
         program = [far, self._mul_sat(0.25, 0.25, 0, 0.25)]
         sk._shorten_near_blend(program)
-        self.assertEqual(program, [far, self._mul_sat(1, 1, 0, 1)])
+        self.assertEqual(program, [far, self._mul_sat(0.5, 0.5, 0, 0.5)])
+
+    def test_ease_only_the_distance_weights_in_each_layout(self):
+        for blended in (False, True):
+            with self.subTest(blended=blended):
+                distance = sk._temp(1, "w") if blended else sk._temp(2, "x")
+                weights = [(2, "z"), (2, "z"), (4, "z")] if blended else [(2, "x")]
+                program = [self._mul_sat(0.25, 0.25, 0, 0.25)] if blended else []
+                for target in weights:
+                    program.append(sk._instruction(sk.ADD, sk._dest(*target), sk._neg(distance),
+                                                   sk._float_literal(1)))
+                sk._ease_transitions(program, blended)
+                for i, target in enumerate(weights):
+                    start = int(blended) + 4 * i + 1
+                    curve = program[start:start + 3]
+                    self.assertEqual([sk._opcode(op) for op in curve], [sk.MAD, sk.MUL, sk.MUL])
+                    self.assertEqual(curve[-1][1:3], sk._dest(*target))
+                    self.assertEqual(curve[0][-4:], sk._float_literal(-2) + sk._float_literal(3))
 
     def test_an_unknown_program_is_refused(self):
         with self.assertRaisesRegex(ValueError, "blend distance"):

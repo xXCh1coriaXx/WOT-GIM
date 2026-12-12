@@ -481,14 +481,22 @@ class TestWotDiscovery(unittest.TestCase):
             self.assertFalse(reloaded["include_camos"])
 
             # Pre-create wotgim_tank_cruiser_iv.wotmod in out_dir and a stale disabled mod in mods/2.4.3.0
-            wot_common.write_wotmod_stored(os.path.join(out_dir, "wotgim_tank_cruiser_iv.wotmod"), {"res/a.txt": b"ok"})
-            wot_common.write_wotmod_stored(os.path.join(mods_243, "wotgim_tank_felice.wotmod"), {"res/old.txt": b"old"})
+            wot_common.write_wotmod_stored(os.path.join(out_dir, "wotgim_tank_cruiser_iv.wotmod"), {"res/a.txt": b"ok"},
+                                           meta={"id": wot_common.tank_meta_id("cruiser_iv")})
+            wot_common.write_wotmod_stored(os.path.join(mods_243, "wotgim_tank_felice.wotmod"), {"res/old.txt": b"old"},
+                                           meta={"id": wot_common.tank_meta_id("felice")})
+            # A foreign package under a legacy name is not ours and must survive the cleanup.
+            foreign = os.path.join(mods_243, wot_common.LEGACY_WOTMODS[0])
+            wot_common.write_wotmod_stored(foreign, {"res/x.txt": b"x"}, meta={"id": "someone.else"})
 
-            res = build_mod.patch_sync(game_dir=game_dir, config=reloaded, out_dir=out_dir)
+            with mock.patch.object(build_mod, "_ensure_game_closed") as closed:
+                res = build_mod.patch_sync(game_dir=game_dir, config=reloaded, out_dir=out_dir)
+            closed.assert_called()
             self.assertEqual(res["version"], "2.4.3.0")
             self.assertTrue(os.path.isfile(os.path.join(mods_243, wot_common.STREAMING_WOTMOD)))
             self.assertTrue(os.path.isfile(os.path.join(mods_243, "wotgim_tank_cruiser_iv.wotmod")))
             self.assertFalse(os.path.isfile(os.path.join(mods_243, "wotgim_tank_felice.wotmod")))
+            self.assertTrue(os.path.isfile(foreign))
 
 
 class TestHwCompute(unittest.TestCase):
