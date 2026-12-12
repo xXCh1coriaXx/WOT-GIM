@@ -189,6 +189,21 @@ def keep_shader(state, stage_name, folder):
     return name, {"stage": stage_name, "checksum": code[4:20].hex()}
 
 
+def sampler_settings(used, reflection):
+    """Register, name and every filtering setting of one bound sampler (UsedDescriptor)."""
+    s = used.sampler
+    known = used.access.index < len(reflection.samplers)
+    address = [str(a).split(".")[-1] for a in (s.addressU, s.addressV, s.addressW)]
+    return {"register": reflection.samplers[used.access.index].fixedBindNumber if known else None,
+            "name": reflection.samplers[used.access.index].name if known else None,
+            "filter": str(s.filter.minify).split(".")[-1], "magnify": str(s.filter.magnify).split(".")[-1],
+            "mip": str(s.filter.mip).split(".")[-1], "function": str(s.filter.filter).split(".")[-1],
+            "compare": str(s.compareFunction).split(".")[-1],
+            "address": address[0] if len(set(address)) == 1 else "/".join(address),
+            "max_anisotropy": s.maxAnisotropy, "mip_bias": rounded(s.mipBias),
+            "min_lod": rounded(s.minLOD), "max_lod": rounded(s.maxLOD)}
+
+
 # --- commands -------------------------------------------------------------------------------
 
 def index(frame, job):
@@ -238,13 +253,7 @@ def draw(frame, job):
     out = {"name": action.GetName(frame.structured), "stages": {}}
     for name, stage in frame.stages(state, action).items():
         reflection = state.GetShaderReflection(stage)
-        samplers = []
-        for used in state.GetSamplers(stage):
-            s = used.sampler
-            samplers.append({"register": reflection.samplers[used.access.index].fixedBindNumber
-                             if used.access.index < len(reflection.samplers) else None,
-                             "filter": str(s.filter.minify).split(".")[-1], "function": str(s.filter.filter).split(".")[-1],
-                             "compare": str(s.compareFunction).split(".")[-1], "address": str(s.addressU).split(".")[-1]})
+        samplers = [sampler_settings(used, reflection) for used in state.GetSamplers(stage)]
         out["stages"][name] = {"textures": bound_textures(state, stage), "constants": constants(frame, state, stage, job["limit"]),
                                "samplers": samplers}
     if not action.flags & FLAG.Dispatch:
@@ -263,6 +272,24 @@ def draw(frame, job):
                 blend[0].colorBlend.operation, blend[0].colorBlend.source, blend[0].colorBlend.destination))
                 if blend and blend[0].enabled else "off")}
     return out
+
+
+def samplers(frame, job):
+    """Every sampler object the frame binds, with its settings, and [event, stage, register, object] per use."""
+    objects, uses = {}, []
+    for action in frame.actions:
+        if frame.kind(action) not in ("draw", "dispatch"):
+            continue
+        frame.c.SetFrameEvent(action.eventId, False)
+        state = frame.c.GetPipelineState()
+        for name, stage in frame.stages(state, action).items():
+            reflection = state.GetShaderReflection(stage)
+            for used in state.GetSamplers(stage):
+                key = number(used.sampler.object)
+                settings = sampler_settings(used, reflection)
+                objects.setdefault(key, {k: v for k, v in settings.items() if k not in ("register", "name")})
+                uses.append([action.eventId, name, settings["register"], key, settings["name"]])
+    return {"objects": objects, "uses": uses}
 
 
 def image(frame, job):

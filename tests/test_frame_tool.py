@@ -66,6 +66,23 @@ class ShaderTests(unittest.TestCase):
         self.assertEqual(shaders.unread(text), set())
         self.assertEqual(shaders.unread(text.replace("dcl_temps", "dcl_resource_texture2d (float,float,float,float) t3\ndcl_temps")), {3})
 
+    def test_sampler_uses_join_textures_with_their_bias_lod_or_gradients(self):
+        text = shaders.listing(compiled("""
+            Texture2D<float4> albedo : register(t0); Texture2D<float4> mask : register(t1); Texture2D<float> depth : register(t2);
+            SamplerState aniso : register(s0); SamplerComparisonState shadow : register(s2);
+            float4 main(float4 p : SV_Position, float2 uv : TEXCOORD0) : SV_Target {
+              return albedo.Sample(aniso, uv) + mask.SampleBias(aniso, uv, 2.0) + albedo.SampleGrad(aniso, uv, ddx(uv) * 2, ddy(uv))
+                + mask.SampleLevel(aniso, uv * 3, 0) + depth.SampleCmp(shadow, uv, p.z); }"""))
+        uses = shaders.sampler_uses(text)
+        self.assertEqual({(u["texture"], u["op"]) for u in uses[0]},
+                         {(0, "sample"), (1, "sample_b"), (0, "sample_d"), (1, "sample_l")})
+        self.assertIn({"texture": 1, "op": "sample_b", "extra": "l(2.000000)"}, uses[0])
+        self.assertEqual([u["op"] for u in uses[2]], ["sample_c"])
+        rows = frame._samples(text, 0)
+        self.assertIn("t0 albedo", rows)
+        self.assertIn("t1 mask (sample_b l(2.000000))", rows)
+        self.assertEqual(frame._samples(text, 5), "nothing: bound, but the code never samples through it")
+
     def test_compile_errors_are_reported(self):
         self.assertIn("nothere", shaders.compile_errors("float4 main() : SV_Target { return nothere; }", "ps_5_0"))
 
@@ -132,6 +149,32 @@ class CaptureTests(unittest.TestCase):
             "0123456789": {"stock": [], "mod": []}}}
         self.assertEqual([cap.shader_name(k) for k in (*cap.index["shaders"], None)],
                          ["a/b.10#1 (shared by 2 effects)", "a/b.10#2 [changed by mod]", "a/b.10#4", "unnamed 01234567", "none"])
+
+    def test_samplers_group_one_object_across_shaders_and_cache_the_replay(self):
+        cap = self.capture(Image.new("RGB", (64, 64)))
+        folder = cap.files / "shaders"
+        folder.mkdir()
+        (folder / "aa.dxbc").write_bytes(compiled())
+        (folder / "bb.dxbc").write_bytes(compiled())
+        cap._index = {"stamp": [7], "shaders": {"aa": {"stock": ["tank.10.dx11.fxo#1"], "mod": []},
+                                                "bb": {"stock": ["house.10.dx11.fxo#2"], "mod": []}},
+                      "events": [{"event": 1, "kind": "draw", "ps": "aa"}, {"event": 2, "kind": "draw", "ps": "bb"},
+                                 {"event": 3, "kind": "draw", "ps": "bb"}]}
+        aniso = {"filter": "Anisotropic", "max_anisotropy": 8.0}
+        facts = {"objects": {"95": aniso, "12": {"filter": "Linear", "max_anisotropy": 0.0}},
+                 "uses": [[1, "ps", 0, 95, "g_sampler"], [2, "ps", 0, 95, "g_sampler"], [3, "ps", 0, 95, "g_sampler"],
+                          [3, "ps", 1, 12, "other"]]}
+        args = SimpleNamespace(frame="frame10", anisotropic=True, limit=5)
+        with mock.patch.object(frame, "Capture", return_value=cap), mock.patch.object(cap, "warning", return_value={}), \
+                mock.patch.object(cap, "ask", return_value=facts) as ask:
+            first = frame.cmd_samplers(args)
+            second = frame.cmd_samplers(args)
+        self.assertEqual(ask.call_count, 1)
+        self.assertEqual(first, second)
+        row, = first["samplers"]
+        self.assertEqual((row["object"], row["draws"], row["shaders"]), (95, 3, 2))
+        self.assertEqual([(u["shader"], u["slot"], u["draws"], u["samples"]) for u in row["users"]],
+                         [("house.10#2", "s0", 2, ["t0 g_color"]), ("tank.10#1", "s0", 1, ["t0 g_color"])])
 
     def test_unknown_frame_is_explained(self):
         with mock.patch.object(frame, "frames_folder", return_value=self.folder):

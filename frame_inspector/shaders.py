@@ -81,6 +81,25 @@ def unread(text: str) -> set[int]:
     return declared - {int(n) for line in lines if not line.lstrip().startswith("dcl_") for n in re.findall(r"\bt(\d+)\.", line)}
 
 
+_SAMPLE = re.compile(r"^\s*(?P<op>sample\w*|gather4\w*|lod)\b.*?\bt(?P<t>\d+)\.\w+,\s*s(?P<s>\d+)(?:,\s*(?P<rest>.+?))?\s*$")
+
+
+def sampler_uses(text: str) -> dict[int, list[dict]]:
+    """{sampler slot: [{"texture": slot, "op": instruction, "extra": bias, LOD or gradients}]} from the code itself.
+
+    sample_b carries a bias on top of the sampler's own, sample_l a fixed LOD, sample_d explicit gradients,
+    and sample_c a comparison. Each pair is listed once."""
+    out: dict[int, list[dict]] = {}
+    for line in text.splitlines():
+        if line.lstrip().startswith("//") or not (m := _SAMPLE.match(line)):
+            continue
+        op = m["op"].replace("_indexable", "").split("(")[0]
+        use = {"texture": int(m["t"]), "op": op, **({"extra": m["rest"]} if m["rest"] else {})}
+        if use not in out.setdefault(int(m["s"]), []):
+            out[int(m["s"])].append(use)
+    return out
+
+
 def _disassemble(code: bytes, *, hex_numbers: bool = False) -> str:
     out = ctypes.c_void_p()
     result = ctypes.WinDLL("d3dcompiler_47.dll").D3DDisassemble(

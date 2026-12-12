@@ -35,6 +35,7 @@ RenderDoc draws the frame again from the recording, and sometimes a part comes o
 | `image <frame> <event>` | PNG of what the draw wrote. `--before`, `--texture <number or name>`, `--crop x,y,w,h`, `--range low,high`, `--channel r`, `--mip`, `--slice` |
 | `pixel <frame> <x> <y>` | Every draw that changed this screen pixel, with the colour before and after. `surface_draw` is the object you see. `--texture <number>` follows another colour target, such as a half-size one. `x` and `y` then count its own pixels. |
 | `source <frame> <texture>` | Who wrote and who read a texture |
+| `samplers <frame>` | Every sampler object: filtering, anisotropy, bias and LOD limits, and which shaders sample which textures through it. `--anisotropic` for those only. `draw` shows the same per slot. |
 | `try <frame> <event> <file>` | Replays the whole frame with your shader in that draw's place. `stock` uses the game's own version. Takes `--texture`, `--crop`, `--range` and `--channel` too. |
 | `diff <a> <b>` | Shaders, constants, targets and pictures that differ |
 
@@ -128,4 +129,5 @@ Earlier findings are in [Frame captures](../shadows/docs/TRACE_CAPTURES.md) and 
 - **Depth is reversed in the main view** (near is large) and normal in the shadow atlas. `g_hierarchicalZMap` runs the other way: far is 1.
 - **Pictures are stretched** so you can see something. `black_to_white` gives the range. Use the same `--range` when you compare two by eye.
 - **GPU times** come from the replay, one draw at a time. Use them to find expensive steps, not to promise frame rates.
+- **One sampler serves many materials.** D3D11 gives identical settings one object, so the tank 8x sampler is also every building's. Run `samplers` before changing filtering where samplers are created.
 - **Frames are about 1 GB each.** Don't copy or delete them without asking.

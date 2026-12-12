@@ -441,6 +441,54 @@ def _shader_text(cap: Capture, key: str) -> str:
     return shaders.listing((cap.files / "shaders" / f"{key}.dxbc").read_bytes())
 
 
+def _samples(text: str, register: int | None) -> list[str] | str:
+    """What the code samples through one sampler slot, with any bias, fixed LOD or gradients it adds."""
+    names = {b["register"]: b["name"] for b in shaders.bindings(text)}
+    found = shaders.sampler_uses(text).get(register, [])
+    if not found:
+        return "nothing: bound, but the code never samples through it"
+    return [f"t{u['texture']} {names.get(f't{u['texture']}', '?')}"
+            + ("" if u["op"] == "sample" else f" ({u['op']}{' ' + u['extra'] if 'extra' in u else ''})") for u in found]
+
+
+def cmd_samplers(args) -> dict:
+    """Every sampler object in the frame: its settings, and which shaders sample which textures through it."""
+    cap = Capture(args.frame)
+    cache, stamp = cap.files / "samplers.json", cap.index["stamp"]
+    try:
+        facts = json.loads(cache.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        facts = None
+    if not isinstance(facts, dict) or facts.get("stamp") != stamp:
+        from build import write_atomic  # noqa: PLC0415
+
+        facts = {**cap.ask("samplers"), "stamp": stamp}
+        write_atomic(cache, json.dumps(facts).encode("utf-8"))
+    events = {e["event"]: e for e in cap.index["events"]}
+    groups: dict[str, Counter] = {}
+    for event, stage, register, obj, name in facts["uses"]:
+        groups.setdefault(str(obj), Counter())[(events[event].get(stage), stage, register, name)] += 1
+    texts: dict[str, str] = {}
+    rows = []
+    for obj, counter in groups.items():
+        settings = facts["objects"][obj]
+        if args.anisotropic and settings["filter"] != "Anisotropic":
+            continue
+        users = []
+        for (key, stage, register, name), binds in counter.most_common(args.limit):
+            if key not in texts:
+                texts[key] = _shader_text(cap, key)
+            users.append({"shader": cap.shader_name(key), "stage": stage, "slot": f"s{register}", "sampler_name": name,
+                          "draws": binds, "samples": _samples(texts[key], register)})
+        rows.append({"object": int(obj), **settings, "draws": sum(counter.values()),
+                     "shaders": len({k for k, *_ in counter}), "users": users})
+    rows.sort(key=lambda r: (-r["max_anisotropy"], -r["draws"]))
+    return {**cap.warning(), "samplers": rows,
+            "note": "One object can sit in many slots and serve many materials. D3D11 hands back the same object for "
+                    "identical settings, so a change made where samplers are created reaches every user listed under it.",
+            "next": ["draw <frame> <event>", "find <frame> <effect name>"]}
+
+
 def _used(constants: dict, unused: set[str]) -> dict:
     """Leave out constants the shader never reads."""
     return {name: value for name, value in constants.items() if re.split(r"[.\[]", name)[0] not in unused}
@@ -466,7 +514,8 @@ def cmd_draw(args) -> dict:
             if mip or piece:
                 row["view"] = f"mip {mip}, slice {piece}"
             textures.append(row)
-        stages[name] = {"shader": key, "name": cap.shader_name(key), "textures": textures, "samplers": stage["samplers"],
+        stages[name] = {"shader": key, "name": cap.shader_name(key), "textures": textures,
+                        "samplers": [{**s, "samples": _samples(text, s["register"])} for s in stage["samplers"]],
                         "constants": {buffer: used for buffer, values in stage["constants"].items()
                                       if (used := _used(values, unused))}}
     return {**cap.warning(), "event": args.event, "call": facts["name"], "gpu_ms": event["ms"],
@@ -914,6 +963,9 @@ def main(arguments: list[str] | None = None) -> int:
         command.add_argument("--crop", metavar="X,Y,W,H", help="part of the texture, in its own pixels")
         command.add_argument("--range", metavar="LOW,HIGH", help="values shown as black and white")
         command.add_argument("--channel", choices=tuple(CHANNELS))
+    samplers = add("samplers", cmd_samplers, "every sampler object, its filtering, and what samples through it", frame)
+    samplers.add_argument("--anisotropic", action="store_true", help="only anisotropic samplers")
+    samplers.add_argument("--limit", type=int, default=12, help="users listed per sampler")
     add("diff", cmd_diff, "what changed between two frames", ("first", str, "frame a"), ("second", str, "frame b")
         ).add_argument("--limit", type=int, default=40, help="constants to list")
     args = parser.parse_args(arguments)
