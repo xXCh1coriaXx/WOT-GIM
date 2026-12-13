@@ -1,9 +1,19 @@
 # Changelog
 
-## Unreleased
+## 1.0.2 (13 December 2026)
 
-- Fixed a loss of nearby shadow detail at wide camera angles with **Longer shadow distance** enabled. Use **Apply to game** again to update an existing installation. The 600 m range stays in place.
+**Graphics**
+
+- Tank and dynamic object shadows now reach **600 m**, while trees keep the game's 12 m range. Fixed cascade weights keep nearby shadows detailed at wide camera angles. Use **Apply to game** to update an existing installation.
+- Added an independent **Graphics → Reflections** switch for the SSR enhancement. Ambient occlusion now uses the game's stock shaders and setting.
+- Fixed trembling in the replay Cupola camera.
+
+**Reliability and tools**
+
+- Improved package safety and settings handling during apply, reload and conflicting saves.
 - Added an [offline frame-time report](textures/docs/STREAMING_FRAME_PACING.md) for comparing replay captures. Streaming variant checks now show the stored precache value and its type.
+
+## Unreleased
 
 ## 1.0.1
 
