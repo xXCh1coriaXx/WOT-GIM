@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Fixed a loss of nearby shadow detail at wide camera angles with **Longer shadow distance** enabled. Use **Apply to game** again to update an existing installation. The 600 m range stays in place.
+- Added an [offline frame-time report](textures/docs/STREAMING_FRAME_PACING.md) for comparing replay captures. Streaming variant checks now show the stored precache value and its type.
+
 ## 1.0.1
 
 - Fixed **Water trails for every tank** by refreshing the EU client's vehicle data cache when the installed water rules change. **Tools → Rebuild everything** also refreshes the cache after Safe Mode.

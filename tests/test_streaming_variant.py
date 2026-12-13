@@ -60,9 +60,11 @@ class StreamingVariantTests(unittest.TestCase):
     def test_inspection_reads_values_and_changed_entries_back(self):
         path, _ = sv.make_variant(str(self.core), str(self.stock), str(self.root / "out"), 90, "STOCK")
         self.assertEqual(sv.inspect_variant(str(self.core), path),
-                         {"changed": [sv.STREAMING, sv.ENGINE], "loadrate": 90, "precache": b"\x01D\xce"})
+                         {"changed": [sv.STREAMING, sv.ENGINE], "loadrate": 90, "precache": b"\x01D\xce",
+                          "precache_type": "blob"})
         same, _ = sv.make_variant(str(self.core), str(self.stock), str(self.root / "out"), 120, "OFF")
-        self.assertEqual(sv.inspect_variant(str(self.core), same)["changed"], [])
+        inspected = sv.inspect_variant(str(self.core), same)
+        self.assertEqual((inspected["changed"], inspected["precache"], inspected["precache_type"]), ([], "OFF", "string"))
         short = self.root / "short.wotmod"
         write_wotmod_stored(str(short), self.entries[:2])
         with self.assertRaises(ValueError):

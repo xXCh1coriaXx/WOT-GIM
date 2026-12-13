@@ -19,7 +19,7 @@ from typing import Dict, List, Tuple
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from wot_common import (  # noqa: E402
-    CORE_WOTMOD, TYPE_INT, TYPE_STRING, decode_packed_xml, encode_packed_xml, write_wotmod_stored,
+    CORE_WOTMOD, TYPE_INT, TYPE_NAMES, TYPE_STRING, decode_packed_xml, encode_packed_xml, write_wotmod_stored,
 )
 
 STREAMING, ENGINE, PRECACHE = "res/streaming_config.xml", "res/engine_config.xml", "renderer/StreamedTexturePrecache/Mode"
@@ -96,9 +96,11 @@ def inspect_variant(baseline: str, variant: str) -> Dict[str, object]:
         if var.testzip() is not None or any(i.compress_type != zipfile.ZIP_STORED for i in var.infolist()):
             raise ValueError(f"{variant} isn't a whole stored archive")
         changed = [n for n in names if var.read(n) != base.read(n)]
+        mode = decode_packed_xml(var.read(ENGINE)).find(PRECACHE)
         return {"changed": changed,
                 "loadrate": decode_packed_xml(var.read(STREAMING)).find_value("loadrate"),
-                "precache": decode_packed_xml(var.read(ENGINE)).find_value(PRECACHE)}
+                "precache": None if mode is None else mode.value,
+                "precache_type": None if mode is None else TYPE_NAMES[mode.val_type]}
 
 
 def main() -> None:

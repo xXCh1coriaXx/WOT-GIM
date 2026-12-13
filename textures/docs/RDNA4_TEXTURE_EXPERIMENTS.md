@@ -140,7 +140,7 @@ The six existing variants are in `scratch/rdna4_experiments/streaming/<variant>/
 | 60 / STOCK | engine_config, streaming_config | 60 | AUTO |
 
 **Which limits apply:**
-- On this card, `nolimits` 8192 sits below the 16,304 MB that the card reports. By the static analysis in [ENGINE_NOTES](ENGINE_NOTES.md), that takes the no-limit branch, so the 4096/4096 pools probably don't bind.
+- On this card, `nolimits` 8192 sits below the 16,191 MiB of dedicated memory that game.log reports (`dedicatedVideo 16977985536`). By the static analysis in [ENGINE_NOTES](ENGINE_NOTES.md), that takes the no-limit branch, so the 4096/4096 pools probably don't bind.
 - That comes from disassembly, not measurement.
 - **No pool changes or 4K caps without evidence of memory pressure.**
 
@@ -153,7 +153,7 @@ All results are pending. Hold these fixed for every run: replay, camera path, re
    - Close zoom (mip 0→1) and the next transition out (mip 1→2) are judged separately, including slow low-angle motion.
    - Visual runs use clean textures; MIP-badge builds are for residency only, in separate runs.
 2. **8x against 16x anisotropy.** This needs a temporary proxy build, which isn't part of this work and needs the user's go-ahead. 8x, mip bias, foliage, terrain and shader-specific sampling stay as they are.
-3. **Streaming.**
+3. **Streaming.** The full protocol, commands and analyzer are in [STREAMING_FRAME_PACING.md](STREAMING_FRAME_PACING.md).
    - Setup: textures stay at A.
    - Order: 120, 90, then 60, all with precache OFF. Then OFF against STOCK AUTO at the best rate.
    - Runs: separate the first load from at least 3 warm runs, alternate the order, and report the spread.

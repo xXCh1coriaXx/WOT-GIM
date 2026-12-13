@@ -106,6 +106,7 @@ It holds `config.json`, `MOD/` and `cache_upscaled/`. Those last two, and the Op
 - [GUI design](unified/docs/GUI_DESIGN.md): before editing the interface
 - [Engine notes](textures/docs/ENGINE_NOTES.md): how the game loads textures
 - [Texture experiments](textures/docs/RDNA4_TEXTURE_EXPERIMENTS.md): mip splice, sampler sharing and streaming tests, and what still needs a live check
+- [Streaming and frame pacing](textures/docs/STREAMING_FRAME_PACING.md): what loadrate and nolimits really do, and how to measure combat stutter
 - [Frame Inspector guide](frame_inspector/AGENT_GUIDE.md): before guessing what the game draws, or to test a shader change
 - [Frame findings](shadows/docs/TRACE_CAPTURES.md): what earlier frames showed
 - [Graphics findings](shadows/docs/HANDOFF_capture_analysis.md): what was tried, and what's still open

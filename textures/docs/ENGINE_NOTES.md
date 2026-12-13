@@ -41,7 +41,7 @@ With `renderer/StreamedTexturePrecache/Mode = "OFF"` in `res/engine_config.xml`,
 - Terrain atlas layers must keep their size, or the ground turns blue.
 
 **Streaming settings** (`streaming_config.xml`)
-- `nolimits` works backwards (`0x014bd9a6`, `0x014be7aa`): more video memory than this number means no limit. A 16 GB card reports 16304 MB, so `nolimits=16384` would slow it down.
+- `nolimits` works backwards (`0x014bd9a6`, `0x014be7aa`): more video memory than this number means no limit. This 16 GB card reports 16,191 MiB (`dedicatedVideo` in game.log), so `nolimits=16384` would slow it down. `loadrate` caps load requests per frame. See [STREAMING_FRAME_PACING.md](STREAMING_FRAME_PACING.md).
 - Set every tier in `engine_config` `renderer/streaming` (MAX, HIGH, MEDIUM, LOW, MIN) to 1. Otherwise lower presets shrink the budget.
 - Both profiles use `flatteningFactor 4` and no `minScale`, so only nearby tanks load their biggest level.
 

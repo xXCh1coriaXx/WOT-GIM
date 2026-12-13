@@ -27,7 +27,7 @@ setup_assistant.py: openvino_version:66,webview2_version:88,vcredist_installed:9
 tray_gui.py: open_app_window:277,TrayController:301
 unified_core.py: normalize_shadows:153,effective_compute_mode:166,ensure_unified_config:179,build_unified_core_wotmod:216,+23
 uninstall_restore.py: main:8
-verify_unified.py: get_git_info:90,get_unified_status:478,run_unified_verification:813,main:958
+verify_unified.py: get_git_info:90,get_unified_status:479,run_unified_verification:814,main:959
 web/__init__.py: (none)
 web/capture_api.py: capture_folder:21,picture:64,CaptureTools:88,capture_tools_for:148
 web/capture_session.py: open_replay:32,run_capture:73,run_plain:151
@@ -47,11 +47,12 @@ app_paths.py: is_installed:47,resolve_data_root:52,app_version:62,normalize_path
 attachment_textures.py: checked_dds:56,upscaled_top:81,upscaled_companion:163,is_attachment_archive:310,+2
 build_mod.py: BuildCancelled:91,resolve_active_tank_specs:105,build_streaming_wotmod:189,stamp_mip_badges:389,+18
 cache_report.py: live_tank_keys:35,live_camo_names:60,classify:118,move_orphans:191,+3
+frametime_report.py: Capture:63,nearest_rank:172,parse_ranges:176,merge_ranges:187,+9
 hw_compute.py: detect_cpu_topology:40,pin_current_thread_ecores:136,run_subprocess_ecore:178,list_gpu_adapters:259,+2
 mip_splice_experiment.py: level_dims:32,native_level:36,sd_level_span:45,splice_native_level:53,+26
 ov_upscaler.py: set_ov_cache_dir:43,list_openvino_models:82,has_openvino_model:96,discover_accelerators:188,+5
 setup_models.py: load_legacy_pth_state_dict:150,parse_ncnn_conv_specs:197,extract_conv_pairs:211,write_ncnn_fp16_bin:237,+13
-streaming_variant.py: make_variant:28,inspect_variant:90,main:104
+streaming_variant.py: make_variant:28,inspect_variant:90,main:106
 verify_mod.py: clear_sha256_cache:240,sha256_file:257,check_preferences:284,check_streaming_wotmod:292,+6
 wot_common.py: vehicle_display_name:61,tank_key_for:65,validate_wotmod_name:70,tank_wotmod_name:86,+22
 wot_discovery.py: detect_client_paths:202,is_excluded_tank_texture:220,compute_tank_target:226,scan_vehicle_catalog:245,+25
@@ -67,7 +68,7 @@ patch_xml_optimizations.py: has_4k_texture_mods:167,inspect_engine_config:245,pa
 profile_transaction.py: profile_lock:18,read_file:34,ProfileTransaction:45
 resource_probe.py: compile_resource_probe:43
 shadow_kernel.py: FilterRegisters:40,StockLayout:61,dxbc_checksum:635,patch_dxbc:701,+1
-shadow_patcher_gui.py: split_lambdas:137,ProxySettings:198,BinaryInspection:224,is_wot_running:245,+19
+shadow_patcher_gui.py: split_lambdas:137,ProxySettings:206,BinaryInspection:232,is_wot_running:254,+19
 terrain_kernel.py: patch_terrain_dxbc:27
 trace_analyze.py: fnv1a64:29,dxbc_blobs:36,build_index:61,read_wtrc:74,+7
 validate_shader.py: check_bindings:33,shader_validator:39
