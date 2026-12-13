@@ -18,7 +18,7 @@ Changed your mind? **Restore Previous** undoes the last change, even if it was i
 
 ### Options
 
-- **Executable shadows:** tank and dynamic object shadows reach 600 m (trees stay at stock 12 m).
+- **Executable shadows:** tank and dynamic object shadows reach 600 m (trees stay at stock 12 m). Both camera paths use fixed cascade weights to prevent reversed splits in wide views. Apply again to update older installations.
 - **Keep detailed shadows farther out:** sharper shadows at a distance.
 - **D32 shadow atlas (2×, 3× or 4×):** higher-resolution shadows. Each step needs more video memory: 96, 216 or 384 MiB per shadow map. If your card can't do it, a smaller size is used.
 - **4K texture streaming:** gives big textures more memory. **Midrange** for 8 GB cards, **Enthusiast** for 16 GB.

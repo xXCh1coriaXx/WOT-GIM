@@ -291,6 +291,7 @@ def _native_shadow_facts(
                     exe_info.state == expected_state
                     and exe_info.extended_shadow_detail == extend_shadow_detail
                     and exe_info.target_shadow_focus == extend_shadow_detail
+                    and exe_info.fixed_split_weights == universal_shadow_patch
                     and (exe_info.caster_bias_scale, exe_info.caster_fixed_cancel)
                     == ((0.2, 0.0001) if universal_atlas else (1.0, 0.0))
                 )
@@ -377,7 +378,7 @@ def _native_feature_presence(
     caster = (getattr(exe, "caster_bias_scale", None), getattr(exe, "caster_fixed_cancel", None))
     if key == "exe_shadow_patch":
         present = dyn is not None and dyn > 70.0
-        return present, present
+        return present and exe.fixed_split_weights, present
     if key == "extend_shadow_detail":
         present = bool(getattr(exe, "extended_shadow_detail", False)) and bool(getattr(exe, "target_shadow_focus", False))
         return present, present

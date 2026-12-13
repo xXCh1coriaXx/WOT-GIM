@@ -12,6 +12,24 @@ def _split(lam, near, far, i, n):
 
 
 class SplitLambdaTests(unittest.TestCase):
+    def test_cliff_wide_views_keep_splits_in_front_of_camera(self):
+        # EU Cliff 23081 and 30407, before the camera-target adjustment.
+        weight = spg.split_lambdas(600.0, True)[0]
+        for scale, index, behind in ((1.2812, 1, -31.4), (1.54652, 2, -104.46)):
+            self.assertAlmostEqual(_split(weight * scale, 0.25, 600, index, 3), behind, delta=0.01)
+        for extended in (False, True):
+            for weight in spg.split_lambdas(600.0, extended):
+                first, second = (_split(weight, 0.25, 600, i, 3) for i in (1, 2))
+                self.assertTrue(0.25 < first < second < 600)
+
+    def test_both_camera_paths_use_preset_only_for_tuned_distances(self):
+        for enabled, keep_stock in ((True, False), (True, True), (False, False)):
+            settings = spg.ProxySettings(binary_patch=enabled)
+            regions = spg._exe_patch_regions(settings, keep_stock_caster=True, keep_stock_distances=keep_stock)
+            tuned = enabled and not keep_stock
+            self.assertEqual(regions[0x2AC5E05], bytes.fromhex("0f1f4000" if tuned else "f30f59cf"))
+            self.assertEqual(regions[0x2AC5E4F], bytes.fromhex("f30f107b30" if tuned else "f30f597b30"))
+
     def test_reference_distance_is_identity(self):
         self.assertEqual(spg.split_lambdas(240.0, True), spg.EXTENDED_DETAIL_LAMBDAS)
         self.assertEqual(spg.split_lambdas(240.0, False), (spg.PATCHED_LAMBDA0, spg.PATCHED_LAMBDA1))

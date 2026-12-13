@@ -124,7 +124,7 @@ STOCK_PATCH_C_01 = struct.pack("<4f", 70.0, 12.0, 0.6, 0.4)
 STOCK_PATCH_C_2 = struct.pack("<4f", 70.0, 0.0, 0.6, 0.4)
 PATCHED_LAMBDA0 = 0.782
 PATCHED_LAMBDA1 = 0.68
-# The EU split routine at RVA 0x2ae1690 mixes linear and logarithmic depth.
+# The EU #1011 split routine at RVA 0x2af7d60 mixes linear and logarithmic depth.
 # Lower weights move the calculated interior splits away from the camera.
 EXTENDED_DETAIL_LAMBDAS = (PATCHED_LAMBDA0, 0.56)
 PREVIOUS_DETAIL_LAMBDAS = (0.70, 0.56)
@@ -147,6 +147,14 @@ def split_lambdas(distance: float, extended: bool, lambda0: float = PATCHED_LAMB
         round(min(max((lam * ref_log + (1.0 - lam) * ref_lin - lin_s) / (log_s - lin_s), 0.0), 0.99), 4)
         for lam in pair
     )
+
+# Both callers multiply the preset lambda by a view-dependent scale. Above
+# one the interpolation extrapolates and can place the inner maps behind
+# the camera. Use the already solved weight on both paths, only for CSM.
+SPLIT_WEIGHT_PATCHES = (
+    (0x2AC5E05, bytes.fromhex("f30f59cf"), bytes.fromhex("0f1f4000")),  # keep selected xmm1
+    (0x2AC5E4F, bytes.fromhex("f30f597b30"), bytes.fromhex("f30f107b30")),  # load lambda1 into xmm7
+)
 
 TARGET_SHADOW_FOCUS_RANGE = 28.0
 TARGET_SHADOW_FOCUS_PADDING = 3.0
@@ -232,6 +240,7 @@ class BinaryInspection:
     asm_patched: bool = False
     extended_shadow_detail: bool = False
     target_shadow_focus: bool = False
+    fixed_split_weights: bool = False
 
 
 def _clamp_float(val: float, lo: float, hi: float) -> float:
@@ -298,6 +307,10 @@ def inspect_exe_binary(exe_path: Path) -> BinaryInspection:
         for offset, stock, _ in SHADOW_FOCUS_PATCHES:
             f.seek(offset)
             focus_blocks.append(f.read(len(stock)))
+        weights = []
+        for offset, stock, _ in SPLIT_WEIGHT_PATCHES:
+            f.seek(offset)
+            weights.append(f.read(len(stock)))
         f.seek(OFF_PATCH_D_MAIN)
         d_main = f.read(len(STOCK_PATCH_D_MAIN))
         f.seek(OFF_PATCH_D_STEP)
@@ -378,6 +391,10 @@ def inspect_exe_binary(exe_path: Path) -> BinaryInspection:
     if not (c_stock or c_patched):
         return BinaryInspection("MISMATCH", "Patch C preset values unrecognized")
 
+    fixed_weights = weights == [tuned for _, _, tuned in SPLIT_WEIGHT_PATCHES]
+    if weights != [stock for _, stock, _ in SPLIT_WEIGHT_PATCHES] and not (fixed_weights and b_patched and c_patched):
+        return BinaryInspection("MISMATCH", "Unrecognized dynamic shadow split weights")
+
     focus_stock = all(data == patch[1] for data, patch in zip(focus_blocks, SHADOW_FOCUS_PATCHES, strict=True))
     focus_patched = all(data == patch[2] for data, patch in zip(focus_blocks, SHADOW_FOCUS_PATCHES, strict=True))
     if not (focus_stock or (focus_patched and b_patched and c_patched and extended_shadow_detail)):
@@ -445,6 +462,7 @@ def inspect_exe_binary(exe_path: Path) -> BinaryInspection:
             f"MaxDist={c0_vals[0]:.1f}m, TreeDist={c0_vals[1]:.1f}m, "
             f"Godrays={godray_label}, ASM={asm_label}"
             + (", Detailed shadow range extended" if extended_shadow_detail else "")
+            + (", Fixed split weights" if fixed_weights else "")
             + (f", Camera-target focus={TARGET_SHADOW_FOCUS_RANGE:g}m" if focus_patched else ""),
             dynamic_dist=c0_vals[0],
             tree_dist=c0_vals[1],
@@ -454,6 +472,7 @@ def inspect_exe_binary(exe_path: Path) -> BinaryInspection:
             asm_patched=e_patched,
             extended_shadow_detail=extended_shadow_detail,
             target_shadow_focus=focus_patched,
+            fixed_split_weights=fixed_weights,
         )
     if caster_stock and b_stock and c_stock and d_valid and (d_patched or e_patched):
         return BinaryInspection(
@@ -620,6 +639,7 @@ STOCK_EXE_REGIONS = {
     **{offset: STOCK_PATCH_B for offset in OFF_PATCH_B},
     **dict(zip((offset + 0x0C for offset in OFF_PATCH_C), (STOCK_PATCH_C_01, STOCK_PATCH_C_01, STOCK_PATCH_C_2), strict=True)),
     **{offset: stock for offset, stock, _ in SHADOW_FOCUS_PATCHES},
+    **{offset: stock for offset, stock, _ in SPLIT_WEIGHT_PATCHES},
     OFF_PATCH_D_MAIN: STOCK_PATCH_D_MAIN,
     OFF_PATCH_D_STEP: STOCK_PATCH_D_STEP,
     OFF_PATCH_E_ASM: STOCK_PATCH_E_ASM,
@@ -646,6 +666,7 @@ def _exe_patch_regions(
         dyn_dist = _clamp_float(settings.dynamic_shadow_distance, 70.0, 600.0)
         tree_dist = _clamp_float(settings.tree_shadow_distance, 12.0, 150.0)
         splits = split_lambdas(dyn_dist, settings.extend_shadow_detail)
+        regions.update({offset: tuned for offset, _, tuned in SPLIT_WEIGHT_PATCHES})
         for offset in OFF_PATCH_B:
             regions[offset] = PATCHED_PATCH_B
         for offset, distance in zip(OFF_PATCH_C, (tree_dist, tree_dist, 0.0), strict=True):
@@ -991,6 +1012,7 @@ def stage_client_files(
                 or staged_info.asm_patched
                 or staged_info.extended_shadow_detail != settings.extend_shadow_detail
                 or staged_info.target_shadow_focus != settings.extend_shadow_detail
+                or staged_info.fixed_split_weights != universal_shadow_patch
             )
         ):
             raise ValueError("Staged executable did not verify")

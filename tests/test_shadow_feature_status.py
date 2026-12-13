@@ -17,7 +17,7 @@ from wot_common import VRAM_PROFILES  # noqa: E402
 def exe(**kw):
     base = dict(state="STOCK", details="", dynamic_dist=70.0, tree_dist=12.0, caster_bias_scale=1.0,
                 caster_fixed_cancel=0.0, godrays_patched=False, asm_patched=False,
-                extended_shadow_detail=False, target_shadow_focus=False)
+                extended_shadow_detail=False, target_shadow_focus=False, fixed_split_weights=False)
     base.update(kw)
     return SimpleNamespace(**base)
 
@@ -92,9 +92,12 @@ class VfsFeatureTests(NativeFixture):
 
 class NativeFeatureTests(NativeFixture):
     def test_applied_pending_removal_off(self):
-        patched = exe(state="SHADOWS_ONLY", dynamic_dist=600.0, tree_dist=12.0)
+        patched = exe(state="SHADOWS_ONLY", dynamic_dist=600.0, tree_dist=12.0, fixed_split_weights=True)
         applied, _ = self.features(cfg(exe_shadow_patch=True), exe_info=patched)
         self.assertEqual(applied["exe_shadow_patch"]["state"], "applied")
+        previous = exe(state="SHADOWS_ONLY", dynamic_dist=600.0)
+        upgrade, _ = self.features(cfg(exe_shadow_patch=True), exe_info=previous)
+        self.assertEqual(upgrade["exe_shadow_patch"]["state"], "pending")
         pending, _ = self.features(cfg(exe_shadow_patch=True))
         self.assertEqual(pending["exe_shadow_patch"]["state"], "pending")
         removal, _ = self.features(cfg(exe_shadow_patch=False), exe_info=patched)

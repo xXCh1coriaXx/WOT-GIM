@@ -68,7 +68,7 @@ These are on the **Graphics** tab, except the last one. A switch that is off sho
 | Extended screen-space reflections (SSR) | Sharpens fine reflection detail and keeps reflections stronger near screen edges. GPU cost varies by scene. |
 | Water trails for every tank | Tracked tanks leave wakes in shallow water. If trails are missing, use **Tools → Rebuild everything**. |
 | Smoother ground blending | Uses the RU client's setting for how ground textures mix where they meet. |
-| Longer shadow distance | Tank and dynamic object shadows reach 600 m. |
+| Longer shadow distance | Tank and dynamic object shadows reach 600 m. Fixed cascade weights keep nearby shadows detailed when the view widens. Use **Apply to game** again to update an older installation. |
 | Sharper shadows far away | Keeps shadows sharp further away. Needs Longer shadow distance. |
 | High-resolution shadows | Higher-resolution shadows. 3× is a good start; 4× needs a strong card. |
 | Sharper building shadows (experimental) | Doubles the resolution of building and landscape shadows, for about 150 MB more video memory. Easiest to see when zoomed in on distant places. Off by default. Needs High-resolution shadows. |

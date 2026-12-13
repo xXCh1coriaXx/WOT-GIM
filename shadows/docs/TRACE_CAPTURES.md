@@ -230,3 +230,22 @@ In the two close-ups, offset the lookup by +/-0.125 atlas texel on each axis sep
 | 26762 (470, 580, 1250, 430) | 7.80 / 6.29 | 1.50 / 1.64 |
 
 Large changes fell in both crops. The second crop had a higher average change as more faint coverage survived. This synthetic test measures sensitivity to sampling position. The captures do not establish live FPS, frame pacing, or stability during camera motion. Check small shadows on both tanks during a slow zoomed pan, then check the final fade near 600 m. Use frames 12313 and 8795 for timing only where replay mismatches affect distant scenery.
+
+## Finding 11 — Wide views can put both detailed maps behind the camera
+
+Cliff session `wot_20261213_073503_695f8a70`, EU #1011, 600 m, 3× atlas. Each pair has identical camera XYZ and different orientation and vertical FOV. A stage 7 diagnostic output the primary map index before filtering. The previous filter still showed coarse coverage on 23081.
+
+| Frame | FOV | LOD scale | Original first / second split (m) | Tank primary map |
+|---|---:|---:|---:|---|
+| 23081 | 76.87° | 1.28120 | −31.40 / −17.90 | Far |
+| 23480 | 63.66° | 1.06096 | 8.41 / 53.95 | Near |
+| 29429 | 76.87° | 1.28120 | −31.40 / −17.90 | Near, reversed volume |
+| 30407 | 92.79° | 1.54652 | −79.35 / −104.46 | Near, reversed volume |
+
+These are reconstructed distances before target focus. Using 0.25 m near, three cascades, 600 m far and 0.9183 times the recorded LOD scale reproduces the captured box extents. A weight above one extrapolates beyond the logarithmic split. A reversed box may still overlap visible geometry depending on light direction. Frame 30407 had a 5.9% screen mismatch, so exclude marked regions from colour comparisons.
+
+Both split calls now use the preset directly, predicting 19.43 / 73.84 m on this path. This also removes the multiplier at narrow FOV. Verify both zoom directions and distant subjects in a new replay. Saved frames already contain the old maps. Keep the 600 m range, 3× atlas and filter constant for comparison.
+
+Terrain draws 3047 in 23081 and 2731 in 23480 use the same adaptive mesh vertex shader. It reads `g_lodCameraPos.w`, but `g_tessZoomMode=0` selects the constant 15 m fade in both. Compare mesh selection and virtual texture residency separately if terrain changes persist.
+
+After applying the fix, six Cliff captures from session `wot_20261213_080049_4cc879aa` showed ordered splits at vertical FOVs from 20.53° to 53.44°. The first boundary measured 19.4 m in four views and 22.3 m in the two spawn views. The second stayed near 73.8 m and the last near 600 m. Frame 30777 had a 24.3% replay mismatch. These captures confirm the projection changes at normal and narrow FOVs. The original 76.87° and 92.79° cases still need matching post-fix captures.
