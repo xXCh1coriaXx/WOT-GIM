@@ -127,12 +127,13 @@ You need Windows, Python 3.12 and the EU client.
 
 ```powershell
 pip install numpy pillow pywebview==6.2.1   # exact versions are in requirements.txt
-python unified/web_gui.py --desktop         # run the app (--open uses a browser tab)
+pip install -e .                            # once: makes the app's packages importable
+python -m unified.web_gui --desktop         # run the app (--open uses a browser tab)
 python -m unittest discover -s tests -q -b  # run the tests
 python installer/build_installer.py         # build the installer (needs Inno Setup 6)
 ```
 
-You can also skip the window: `python unified/unified_core.py --apply` does the same as **Apply to game**, and `--stock` the same as **Remove everything**.
+You can also skip the window: `python -m unified.unified_core --apply` does the same as **Apply to game**, and `--stock` the same as **Remove everything**.
 
 When you run from source, your settings, cache and built mods stay in this folder.
 

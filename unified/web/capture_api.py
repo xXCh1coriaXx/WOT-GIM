@@ -141,7 +141,7 @@ class CaptureTools:
         if capture and data.get("mods") is False:
             options.append("--without-mods")
         self.capture = subprocess.Popen(
-            [sys.executable, "-B", str(ROOT / "unified/web/capture_session.py"), str(client), str(replay),
+            [sys.executable, "-B", "-m", "unified.web.capture_session", str(client), str(replay),
              str(status), str(mod_out), *options], cwd=ROOT, stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=DETACHED)
 

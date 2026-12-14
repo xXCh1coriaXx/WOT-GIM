@@ -588,13 +588,13 @@ class ShutdownEndpointTests(unittest.TestCase):
 
 
 class RestartProcessTests(unittest.TestCase):
-    def test_spawn_replacement_launches_entry_script_when_run_as_main(self):
+    def test_spawn_replacement_runs_the_gui_module_when_run_as_main(self):
         # Launched as a script, web_gui is __main__ and absent from sys.modules under its own name.
         shell = web_gui._desktop_shell_mod
         loaded = {k: v for k, v in sys.modules.items() if k not in ("web_gui", "unified.web_gui", "unified_web_gui")}
         with mock.patch.dict(sys.modules, loaded, clear=True), mock.patch.object(shell.subprocess, "Popen") as popen:
             shell._spawn_replacement_gui()
-        self.assertEqual(os.path.normcase(popen.call_args.args[0][1]), os.path.normcase(os.path.abspath(web_gui.__file__)))
+        self.assertEqual(popen.call_args.args[0][1:3], ["-m", "unified.web_gui"])
 
     def test_spawn_replacement_reuses_arguments_and_passes_wait_pid(self):
         argv = ["unified/web_gui.py", "--desktop", "--tray"]
@@ -602,7 +602,7 @@ class RestartProcessTests(unittest.TestCase):
             web_gui._spawn_replacement_gui()
         cmd = popen.call_args.args[0]
         kwargs = popen.call_args.kwargs
-        self.assertEqual(cmd, [sys.executable, os.path.abspath(web_gui.__file__), "--desktop", "--tray"])
+        self.assertEqual(cmd, [sys.executable, "-m", "unified.web_gui", "--desktop", "--tray"])
         self.assertEqual(kwargs["env"][web_gui.RESTART_WAIT_ENV], str(os.getpid()))
         self.assertEqual(kwargs["cwd"], os.getcwd())
         self.assertNotIn(web_gui.RESTART_WAIT_ENV, os.environ)

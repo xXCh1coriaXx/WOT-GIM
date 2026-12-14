@@ -9,7 +9,7 @@
 - Receiver-bias cap: 0.5 cm (`8.5e-6`) with proxy front-culling; 2 cm (`3.5e-5`) below 2500 atlas texels to avoid 1× self-shadow bands. Do not apply 0.5 cm to stock 1×.
 - Client-specific file offsets: preset table `0x3B99310` (RVA `0x3B9A910`); split focus code `0x2AC5B3B`; alternate path `0x2AC5DD2`; focus data `0x4639F30`; caster hook/cave `0x2AC8678`/`0x38389D0`. Validate stock signatures and manifest on every client update. Keep split weights consistent with the patched distance path.
 - FSR replay copy is stock/hash-pinned: atlas scale 1, no D32 or front-cull list; it does not represent the production 3× proxy.
-- Cinema filter follows `wg_color_grading.10` pixel shaders #10–#24 on 8/10-bit targets only while Camera Studio has `cinema_filter.bin` for that game process. UI draws afterward. Cost is unmeasured.
+- Cinema filter follows `wg_color_grading.10` pixel shaders #10–#24 on 8/10-bit targets only while Camera Studio has `cinema_filter.bin` for that game process. UI draws afterward.
 
 ## Active Architecture & Limits
 
@@ -32,15 +32,16 @@
 | Slope bias 0.6/1.0 or more filtering for “teeth” | No visible gain; teeth were self-shadowing and changes cost thin shadows. Keep 0.20 absent new evidence. |
 | Map texture upscaling / blue workaround | Old normal-map upscaler blackened close rocks; preserving blue fixed it, then map textures were removed. Don't restore them. |
 | Front-face caster draw | Saved-frame comparison was much worse; retain targeted back-face rule. |
-| Treat FSR frames as production proxy | FSR copy is stock. Combining AMD routing, shadow proxy and patched EXE requires a lab rebuild and new pinned hashes. |
+| Treat FSR frames as production proxy | Stock copy; mixing AMD routing, proxy and patched EXE needs a lab rebuild and new pinned hashes. |
 | Tank/building parallax or default terrain relief expansion | Height maps are unavailable for those assets; terrain relief has not been visually or performance checked. |
 
 ## Traps & Verification
 
-- Rerun `trace_analyze.py index` per client. Old captures ~1 GB/set. Constructor 0x2AC479F writes 0, skips target query. Grading #10 a08e2541a2268f79.
+- Rerun `trace_analyze.py index` per client. Constructor 0x2AC479F writes 0, skips target query. Grading #10 a08e2541a2268f79.
+- Shader code: `effect.extract_stages`, then `D3DDisassemble`. BGRA8 `o0.x` is byte 2. Mask x: `dynamic_shadows#7/#18`, `volumetric_shadows#1`; y, z: `asm#35`. `ssr.10#8` needs signed water depth, not scene depth.
 - Exclude VS 5a527ae32f546d53 (shared), f70c92547a9fad77 (destructibles), 5eeb460ed85b83b4 (tracks), e5b96c3e05b117b4 (skinned).
 - FSR 1× with 0.5 cm bias showed diagonal self-shadowing. Raising the cap to 2 cm changed 1–4% of some masks, mostly lit tank parts; 3× output stayed identical. Do not generalize across atlas modes.
 - A shader pair does not identify a caster class: pixel shaders are shared. The two VS hashes cover rigid hull/turret; cut-out associations are guesses and remain excluded.
 - Do not infer speed from appearance or one replay. Compare same draw/scene in `pass_timings.csv`, naming device, frame and GPU time. Cinema cost (~11 reads/pixel plus 14 MB copy at 1440p) is unmeasured.
-- **Open:** depth halos/AO bindings; static and distant shadow sharpness in sniper zoom (captures `140040`, `140042`, `140128`, `140132`); scenery artifacts in motion; in-game validation of filtering/casters; cinema GPU cost; atlas visual quality/memory/performance.
+- **Open:** depth halos/AO bindings; static and distant shadow sharpness in sniper zoom; scenery artifacts in motion; in-game validation of filtering/casters; atlas visual quality/memory/performance.
 - **Verify offline:** shader bytecode with `shadows/build.py`; proxy with `shadows/proxy/build_proxy.py` WARP suite; captures with Frame Inspector. New shader patches must update `EFFECT_SPECS`, `SHADOW_RECIPE_SOURCES`, and `_core_config_signature()` as appropriate. Do not install or change production game files during capture analysis.

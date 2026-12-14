@@ -126,7 +126,7 @@ class InspectorRouteTests(unittest.TestCase):
             self.assertIn("Install RenderDoc", answer["error"])
             renderdoc.return_value = True
             self.assertEqual(self.act("launch_capture", replay=replay.name)[0], 200)
-            self.assertEqual(launch.call_args.args[0][3:5], [str(self.root), str(replay)])
+            self.assertEqual(launch.call_args.args[0][2:6], ["-m", "unified.web.capture_session", str(self.root), str(replay)])
             self.assertEqual(launch.call_args.args[0][-2:], ["--capture", str(self.root / "frame_captures")])
             self.assertEqual(self.act("launch_capture", replay=replay.name, mods=False)[0], 200)
             self.assertEqual(launch.call_args.args[0][-1], "--without-mods")

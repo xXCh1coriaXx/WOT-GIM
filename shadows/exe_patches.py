@@ -27,6 +27,7 @@ LEGACY_PROXY_SHA256 = {
 _CLIENT_MANIFEST = json.loads((Path(__file__).resolve().parents[1] / "client_manifest.json").read_text(encoding="utf-8"))
 
 STOCK_EXE_SHA256 = _CLIENT_MANIFEST["STOCK_EXE_SHA256"]
+CLIENT_VERSION = _CLIENT_MANIFEST["CLIENT_VERSION"]  # "v.2.4.2.1 #1011", for messages
 
 OFF_PATCH_A1 = _CLIENT_MANIFEST["OFF_PATCH_A1"]
 
@@ -320,7 +321,7 @@ def inspect_exe_binary(exe_path: Path) -> BinaryInspection:
     if a1_stock and legacy_a2_stock and a2_hook_stock and a2_cave_stock and b_stock and c_stock and d_stock and e_stock:
         return BinaryInspection(
             "STOCK",
-            "All offsets (A-E) match stock EU 2.4.2.1 #1011",
+            f"All offsets (A-E) match stock EU {CLIENT_VERSION}",
             dynamic_dist=70.0,
             tree_dist=12.0,
             caster_bias_scale=1.0,
@@ -462,7 +463,7 @@ def _matches_verified_exe(exe_path: Path, requested: dict[int, bytes]) -> bool:
             digest.update(chunk)
 
     if digest.hexdigest() != STOCK_EXE_SHA256:
-        raise ValueError("Universal shadow tuning requires the verified EU #1011 executable")
+        raise ValueError(f"Universal shadow tuning requires the verified EU {CLIENT_VERSION} executable")
     return True
 
 
@@ -495,5 +496,5 @@ def restore_stock_exe(exe_path: Path) -> str:
     if info.state in ("MISSING", "MISMATCH"):
         raise RuntimeError(f"Cannot restore {exe_path}: {info.details}")
     _write_exe_regions(exe_path, STOCK_EXE_REGIONS)
-    return "Restored WorldOfTanks.exe to exact stock EU 2.4.2.1 #1011 bytes"
+    return f"Restored WorldOfTanks.exe to exact stock EU {CLIENT_VERSION} bytes"
 

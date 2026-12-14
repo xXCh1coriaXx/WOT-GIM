@@ -26,7 +26,6 @@ from unified.web.jobs import JobManager
 
 STATIC_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "gui_static")
 # This module only defines functions, so a restart must launch the entry script, not __file__.
-_GUI_ENTRY = os.path.join(os.path.dirname(STATIC_DIR), "web_gui.py")
 _ASFW_ANY = -1
 _MB_YESNO = 0x00000004
 _MB_ICONWARNING = 0x00000030
@@ -106,7 +105,8 @@ def _spawn_replacement_gui() -> None:
     if os.name == "nt":
         flags = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
     subprocess.Popen(
-        [sys.executable, _GUI_ENTRY, *sys.argv[1:]],
+        # As a module: works from a source checkout without an install, and with the installer's ._pth.
+        [sys.executable, "-m", "unified.web_gui", *sys.argv[1:]],
         cwd=os.getcwd(),
         env=env,
         stdin=subprocess.DEVNULL,

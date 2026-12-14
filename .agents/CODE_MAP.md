@@ -94,7 +94,7 @@ __init__.py: (none)
 asm_kernel.py: patch_asm_dxbc:114,patch_ssr_dxbc:124,+1
 build.py: package_recipe:53,EffectSpec:66,+17
 effect.py: extract_stages:87,replace_stages:92
-exe_patches.py: split_lambdas:76,BinaryInspection:145,+3
+exe_patches.py: split_lambdas:77,BinaryInspection:146,+3
 legacy_tk_gui.py: ShadowPatcherApp:282
 particle_kernel.py: particle_specs:26,patch_dxbc:78
 patch_water_effects.py: count_water_delta_selectors:105,patch_trackslip_bytes:179,+5

@@ -225,6 +225,11 @@ def write_cinema_header() -> Path:
 
 def write_manifest_header() -> None:
     data = json.loads((PROXY_DIR.parents[1] / "client_manifest.json").read_text("utf-8"))
+    write_atomic(PROXY_DIR / "generated_manifest.h", manifest_header(data).encode("ascii"))
+
+
+def manifest_header(data: dict) -> str:
+    """generated_manifest.h for client_manifest.json data; a test keeps the committed copy in step."""
     header = ("// Generated from client_manifest.json by build_proxy.py\n#pragma once\n"
               f"constexpr unsigned kClientTimestamp = {data['pe_timestamp']:#x}u;\n"
               f"constexpr unsigned kClientImageSize = {data['image_size']:#x}u;\n")
@@ -236,7 +241,7 @@ def write_manifest_header() -> None:
             header += f"constexpr unsigned RVA_{key}[] = {{{values}}};\n"
         else:
             header += f"constexpr unsigned RVA_{key} = {offsets + delta:#x}u;\n"
-    write_atomic(PROXY_DIR / "generated_manifest.h", header.encode("ascii"))
+    return header
 
 
 def build_artifacts(zig: Path) -> tuple[Path, Path, Path]:

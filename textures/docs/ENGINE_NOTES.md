@@ -8,7 +8,7 @@
 
 ## Active Architecture & Limits
 
-120/OFF.
+Ships loadrate 120, precache OFF.
 
 | Setting | Enthusiast | Midrange | Meaning |
 |---|---:|---:|---|
