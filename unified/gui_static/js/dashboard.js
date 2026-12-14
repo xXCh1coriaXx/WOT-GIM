@@ -1,3 +1,9 @@
+import { $, escapeHtml, formatBytes, state } from "./state.js";
+import { countGraphicsOptions, GRAPHICS_OPTION_KEYS } from "./apply.js";
+import { compareTanks, sizeLabelReminder, tankInfo } from "./tanks.js";
+import { canQueueTarget, targetBadgeState } from "./draft.js";
+import { renderVehicleHeader, syncVehicleSelectors } from "./vehicles.js";
+
   // The graphics pack row inside "Package files".
   function renderCoreSummary() {
     const core = state.status?.core_wotmod || state.status?.core || {};
@@ -84,7 +90,7 @@
   let indexedTanks;
   let statusByTank = {};
 
-  function tankStatusInfo(t) {
+  export function tankStatusInfo(t) {
     const rawTanks = state.status?.tanks;
     if (rawTanks !== indexedTanks) {
       indexedTanks = rawTanks;
@@ -119,7 +125,7 @@
   }
 
   // A tank's flag and class picture come from the player's own game. If one is missing the card just has no picture.
-  function gameArtUrl(kind, name) {
+  export function gameArtUrl(kind, name) {
     return `/api/game-art?kind=${kind}&name=${encodeURIComponent(name)}`;
   }
 
@@ -143,7 +149,7 @@
       </button>`;
   }
 
-  function renderGarageTiles(cfg) {
+  export function renderGarageTiles(cfg) {
     const optionKeys = GRAPHICS_OPTION_KEYS.length;
     $("tileGraphicsText").textContent = `${countGraphicsOptions(cfg.shadows)} of ${optionKeys} options on`;
 
@@ -166,7 +172,7 @@
       : studio?.installed ? "Installed · F4 in any replay" : state.status ? "Ready to apply" : "Checking…";
   }
 
-  function renderMyTanks() {
+  export function renderMyTanks() {
     renderCoreSummary();
     renderWotmodInventory();
     const cfg = state.config;
@@ -185,6 +191,9 @@
     grid.innerHTML = rows.length
       ? rows.map(({ t, info }) => tankCardHtml(t, info)).join("")
       : `<p class="muted">No tanks yet. Add one to get sharper textures in the game.</p>`;
+    const reminder = sizeLabelReminder(cfg.tanks, state.vehicleFacts);
+    $("garageBadgeReminder").textContent = reminder;
+    $("garageBadgeReminder").hidden = !reminder;
 
     syncVehicleSelectors();
     if ($("panel-vehicles")?.classList.contains("active") && state.vehicleView === "mine") {

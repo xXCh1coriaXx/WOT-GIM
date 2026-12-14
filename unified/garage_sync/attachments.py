@@ -9,8 +9,8 @@ from contextlib import contextmanager
 from copy import deepcopy
 from functools import lru_cache
 
-from wot_common import decode_packed_xml, parse_dds_header
-from wot_discovery import detect_client_paths, effective_upscale_factor
+from textures.scripts.wot_common import decode_packed_xml, parse_dds_header
+from textures.scripts.wot_discovery import detect_client_paths, effective_upscale_factor
 
 _DEFINITIONS = "scripts/item_defs/customization/attachments/list.xml"
 _REFERENCE = re.compile(rb"(?:content|vehicles|objects|particles)/[a-z0-9_./-]+\.(?:model|visual_processed|prefab|dds)", re.I)

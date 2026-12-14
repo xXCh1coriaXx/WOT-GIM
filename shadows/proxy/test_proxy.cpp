@@ -168,6 +168,189 @@ LRESULT CALLBACK DummyWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
 
 }  // namespace
 
+#pragma pack(push, 1)
+struct CinemaFile {  // cinema.h StateFile, as the studio writes it
+    uint32_t magic, version, pid, pulseId;
+    float strength, grain, halation, fringe, warmth, contrast, vignette, pulse;
+    float shadowTint[3], lightTint[3], saturation, reserved;
+};
+#pragma pack(pop)
+
+bool WriteCinemaFile(const wchar_t* path, DWORD pid) {
+    CinemaFile f{};
+    f.magic = 0x46434757u;
+    f.version = 1;
+    f.pid = pid;
+    f.pulseId = 1;
+    f.strength = 1.0f;
+    f.contrast = 1.0f;
+    f.vignette = 1.0f;
+    f.saturation = 1.0f;
+    for (int i = 0; i < 3; ++i) {
+        f.shadowTint[i] = f.lightTint[i] = 0.5f;
+    }
+    HANDLE file = CreateFileW(path, GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_DELETE, nullptr, CREATE_ALWAYS,
+                              FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file == INVALID_HANDLE_VALUE) {
+        return false;
+    }
+    DWORD wrote = 0;
+    const BOOL ok = WriteFile(file, &f, sizeof(f), &wrote, nullptr);
+    CloseHandle(file);
+    Sleep(150);  // the proxy looks at the file about 12 times a second
+    return ok && wrote == sizeof(f);
+}
+
+// Draws nothing with `ps` bound (the cinema pass still follows a grading shader), then reads two texels.
+bool DrawAndRead(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* rtv, ID3D11Texture2D* target,
+                 ID3D11Texture2D* staging, ID3D11PixelShader* ps, uint32_t* centre, uint32_t* corner) {
+    const float grey[4] = {0.5f, 0.45f, 0.4f, 1.0f};
+    ctx->ClearRenderTargetView(rtv, grey);
+    ctx->PSSetShader(ps, nullptr, 0);
+    ctx->Draw(0, 0);
+    ctx->CopyResource(staging, target);
+    D3D11_MAPPED_SUBRESOURCE mapped{};
+    if (FAILED(ctx->Map(staging, 0, D3D11_MAP_READ, 0, &mapped))) {
+        return false;
+    }
+    const uint8_t* base = static_cast<const uint8_t*>(mapped.pData);
+    *centre = *reinterpret_cast<const uint32_t*>(base + 32 * mapped.RowPitch + 32 * 4);
+    *corner = *reinterpret_cast<const uint32_t*>(base);
+    ctx->Unmap(staging, 0);
+    return true;
+}
+
+int CheckCinema(PFN_D3D11CreateDevice pCreateDevice, PFN_D3DCompile pD3DCompile, const wchar_t* gradingPath,
+                const wchar_t* folder) {
+    uint8_t* grading = nullptr;
+    size_t gradingSize = 0;
+    CHECK(ReadFileBytes(gradingPath, &grading, &gradingSize), "Failed to read --check-cinema file");
+    SetEnvironmentVariableW(L"WOT_GIM_REPLAY_LAB_DIR", folder);
+    wchar_t statePath[MAX_PATH]{};
+    std::swprintf(statePath, MAX_PATH, L"%lscinema_filter.bin", folder);
+    DeleteFileW(statePath);
+
+    const D3D_FEATURE_LEVEL level = D3D_FEATURE_LEVEL_11_0;
+    ID3D11Device* device = nullptr;
+    ID3D11DeviceContext* ctx = nullptr;
+    CHECK_HR(pCreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, &level, 1, D3D11_SDK_VERSION, &device,
+                           nullptr, &ctx), "D3D11CreateDevice(WARP) failed");
+    ID3D11PixelShader* gradingPs = nullptr;
+    CHECK_HR(device->CreatePixelShader(grading, gradingSize, nullptr, &gradingPs), "Grading PS rejected");
+    std::free(grading);
+
+    const char* plainSrc = "float4 main() : SV_Target { return 0.25; }";
+    const char* vsSrc = "float4 main(uint id : SV_VertexID) : SV_Position { return float4(0, 0, 0, 1); }";
+    ID3DBlob* blob = nullptr;
+    ID3D11PixelShader* plainPs = nullptr;
+    ID3D11VertexShader* vs = nullptr;
+    CHECK_HR(pD3DCompile(plainSrc, std::strlen(plainSrc), "plain", nullptr, nullptr, "main", "ps_5_0", 0, 0, &blob,
+                         nullptr), "D3DCompile(plain) failed");
+    CHECK_HR(device->CreatePixelShader(blob->GetBufferPointer(), blob->GetBufferSize(), nullptr, &plainPs),
+             "Plain PS failed");
+    SafeRelease(blob);
+    CHECK_HR(pD3DCompile(vsSrc, std::strlen(vsSrc), "vs", nullptr, nullptr, "main", "vs_5_0", 0, 0, &blob, nullptr),
+             "D3DCompile(vs) failed");
+    CHECK_HR(device->CreateVertexShader(blob->GetBufferPointer(), blob->GetBufferSize(), nullptr, &vs), "VS failed");
+    SafeRelease(blob);
+
+    D3D11_TEXTURE2D_DESC desc{};
+    desc.Width = desc.Height = 64;
+    desc.MipLevels = desc.ArraySize = 1;
+    desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+    desc.SampleDesc.Count = 1;
+    desc.Usage = D3D11_USAGE_DEFAULT;
+    desc.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+    ID3D11Texture2D* target = nullptr;
+    ID3D11Texture2D* staging = nullptr;
+    ID3D11RenderTargetView* rtv = nullptr;
+    ID3D11ShaderResourceView* marker = nullptr;
+    CHECK_HR(device->CreateTexture2D(&desc, nullptr, &target), "Target failed");
+    CHECK_HR(device->CreateRenderTargetView(target, nullptr, &rtv), "RTV failed");
+    desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+    ID3D11Texture2D* other = nullptr;
+    CHECK_HR(device->CreateTexture2D(&desc, nullptr, &other), "Marker texture failed");
+    CHECK_HR(device->CreateShaderResourceView(other, nullptr, &marker), "Marker SRV failed");
+    desc.BindFlags = 0;
+    desc.Usage = D3D11_USAGE_STAGING;
+    desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    CHECK_HR(device->CreateTexture2D(&desc, nullptr, &staging), "Staging failed");
+
+    // The game's state around the grading draw, which the cinema pass must give back.
+    D3D11_BLEND_DESC blendDesc{};
+    blendDesc.RenderTarget[0].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
+    ID3D11BlendState* blend = nullptr;
+    CHECK_HR(device->CreateBlendState(&blendDesc, &blend), "Blend failed");
+    const float factor[4] = {0.1f, 0.2f, 0.3f, 0.4f};
+    const D3D11_VIEWPORT half = {0.0f, 0.0f, 32.0f, 64.0f, 0.0f, 1.0f};
+    ctx->OMSetRenderTargets(1, &rtv, nullptr);
+    ctx->OMSetBlendState(blend, factor, 0x0fu);
+    ctx->RSSetViewports(1, &half);
+    ctx->PSSetShaderResources(0, 1, &marker);
+    ctx->VSSetShader(vs, nullptr, 0);
+    ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_POINTLIST);
+
+    const uint32_t clearColour = 0xff807366u;  // B8G8R8A8 of (0.5, 0.45, 0.4, 1)
+    uint32_t centre = 0, corner = 0;
+    CHECK(DrawAndRead(ctx, rtv, target, staging, gradingPs, &centre, &corner), "Read failed");
+    CHECK(centre == clearColour && corner == clearColour, "Picture changed with no cinema file");
+
+    CHECK(WriteCinemaFile(statePath, GetCurrentProcessId()), "Could not write cinema_filter.bin");
+    CHECK(DrawAndRead(ctx, rtv, target, staging, plainPs, &centre, &corner), "Read failed");
+    CHECK(centre == clearColour, "Cinema pass ran after a shader that is not colour grading");
+    CHECK(DrawAndRead(ctx, rtv, target, staging, gradingPs, &centre, &corner), "Read failed");
+    CHECK(centre != clearColour, "Cinema pass did not run while the studio's file is there");
+    const int centreGreen = (centre >> 8) & 0xff;
+    const int cornerGreen = (corner >> 8) & 0xff;
+    CHECK(cornerGreen + 8 < centreGreen, "No vignette in the corner");
+
+    ID3D11PixelShader* ps = nullptr;
+    ID3D11BlendState* gotBlend = nullptr;
+    ID3D11ShaderResourceView* gotSrv = nullptr;
+    float gotFactor[4]{};
+    UINT gotMask = 0, viewports = 4;
+    D3D11_VIEWPORT gotViewports[4]{};
+    D3D11_PRIMITIVE_TOPOLOGY topology{};
+    ctx->PSGetShader(&ps, nullptr, nullptr);
+    ctx->OMGetBlendState(&gotBlend, gotFactor, &gotMask);
+    ctx->PSGetShaderResources(0, 1, &gotSrv);
+    ctx->RSGetViewports(&viewports, gotViewports);
+    ctx->IAGetPrimitiveTopology(&topology);
+    CHECK(gotBlend == blend && gotMask == 0x0fu && gotFactor[3] == 0.4f, "Cinema pass lost the blend state");
+    CHECK(gotSrv == marker, "Cinema pass lost texture slot 0");
+    CHECK(viewports == 1 && gotViewports[0].Width == 32.0f, "Cinema pass lost the viewport");
+    CHECK(topology == D3D11_PRIMITIVE_TOPOLOGY_POINTLIST, "Cinema pass lost the topology");
+    SafeRelease(ps);
+    SafeRelease(gotBlend);
+    SafeRelease(gotSrv);
+
+    CHECK(WriteCinemaFile(statePath, GetCurrentProcessId() + 1), "Could not write cinema_filter.bin");
+    CHECK(DrawAndRead(ctx, rtv, target, staging, gradingPs, &centre, &corner), "Read failed");
+    CHECK(centre == clearColour, "Cinema pass ran from another process's file");
+
+    CHECK(WriteCinemaFile(statePath, GetCurrentProcessId()), "Could not write cinema_filter.bin");
+    CHECK(DrawAndRead(ctx, rtv, target, staging, gradingPs, &centre, &corner), "Read failed");
+    CHECK(centre != clearColour, "Cinema pass did not come back");
+    CHECK(DeleteFileW(statePath), "Could not remove cinema_filter.bin");
+    Sleep(150);
+    CHECK(DrawAndRead(ctx, rtv, target, staging, gradingPs, &centre, &corner), "Read failed");
+    CHECK(centre == clearColour, "Cinema pass still ran after the studio removed its file");
+
+    SafeRelease(blend);
+    SafeRelease(marker);
+    SafeRelease(other);
+    SafeRelease(staging);
+    SafeRelease(rtv);
+    SafeRelease(target);
+    SafeRelease(vs);
+    SafeRelease(plainPs);
+    SafeRelease(gradingPs);
+    SafeRelease(ctx);
+    SafeRelease(device);
+    std::printf("[PASS] cinema filter: runs after colour grading only while this process's file is there\n");
+    return 0;
+}
+
 int main(int argc, char** argv) {
     UINT expectedScale = 2;
     UINT expectedTreeScale = 0;
@@ -177,6 +360,8 @@ int main(int argc, char** argv) {
     const wchar_t* stage7Path = nullptr;
 
     bool checkAtlasFallback = false;
+    wchar_t cinemaPathBuf[MAX_PATH]{};
+    const wchar_t* cinemaPath = nullptr;
     bool printFrontCullHash = false;
     bool expectFrontCull = false;
     bool expectRenderDoc = false;
@@ -199,6 +384,10 @@ int main(int argc, char** argv) {
             expectRenderDoc = true;
         } else if (std::strcmp(argv[i], "--check-atlas-fallback") == 0) {
             checkAtlasFallback = true;
+        } else if (std::strcmp(argv[i], "--check-cinema") == 0 && i + 1 < argc) {
+            int n = MultiByteToWideChar(CP_UTF8, 0, argv[++i], -1, cinemaPathBuf, MAX_PATH);
+            CHECK(n > 0, "Invalid --check-cinema path");
+            cinemaPath = cinemaPathBuf;
         } else if (std::strcmp(argv[i], "--stage7-dxbc") == 0 && i + 1 < argc) {
             int n = MultiByteToWideChar(CP_UTF8, 0, argv[++i], -1, stage7PathBuf, MAX_PATH);
             CHECK(n > 0, "Invalid --stage7-dxbc path");
@@ -261,6 +450,10 @@ int main(int argc, char** argv) {
         GetProcAddress(d3d11Mod, "D3D11CreateDeviceAndSwapChain"));
     CHECK(pCreateDevice != nullptr, "Missing D3D11CreateDevice export");
     CHECK(pCreateDeviceAndSwapChain != nullptr, "Missing D3D11CreateDeviceAndSwapChain export");
+
+    if (cinemaPath) {
+        return CheckCinema(pCreateDevice, pD3DCompile, cinemaPath, exePath);
+    }
 
     if (checkAtlasFallback) {
         const D3D_FEATURE_LEVEL requested = D3D_FEATURE_LEVEL_10_0;

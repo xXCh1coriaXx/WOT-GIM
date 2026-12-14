@@ -61,6 +61,7 @@
 
     <!-- Main Content -->
     <main class="main-content">
+      <p class="patch-banner" id="patchDayBanner" role="status" hidden></p>
       <!-- Garage -->
       <section class="tab-panel active" id="panel-tanks" role="tabpanel" aria-labelledby="tab-tanks">
         <section class="apply-area apply-hero" id="applyHero" aria-label="Apply changes" aria-live="polite"></section>
@@ -72,6 +73,7 @@
             <button type="button" class="btn btn-secondary section-row-action" id="btnGoAddVehicle">+ Add tank</button>
           </div>
           <div class="tank-grid" id="myTanksGrid"></div>
+          <p class="field-hint warn" id="garageBadgeReminder" role="status" hidden></p>
         </section>
 
         <div class="tile-grid">
@@ -143,6 +145,10 @@
       <!-- Graphics -->
       <section class="tab-panel" id="panel-shadows" role="tabpanel" aria-labelledby="tab-shadows" hidden>
         <div class="graphics-page">
+          <div class="action-row graphics-preset">
+            <button type="button" class="btn btn-secondary btn-sm" id="btnStandardPreset" aria-describedby="standardPresetHint">Standard (.wotmod only)</button>
+            <span class="muted" id="standardPresetHint">Turns off every Game program option. Nothing changes in the game until you apply.</span>
+          </div>
           <section class="card option-group" aria-labelledby="grpShadows">
             <h2 id="grpShadows">Shadows</h2>
           <div class="option" data-option="dynamic_shadows">
@@ -256,6 +262,16 @@
               </span>
             </label>
             <div class="sh-state" data-sh-state="sharp_scenery_shadows"></div>
+          </div>
+          <div class="option" data-option="particle_optimization">
+            <label class="option-main">
+              <input type="checkbox" role="switch" id="shParticles" aria-describedby="shParticlesDesc" />
+              <span class="option-text">
+                <strong>Particle optimization V3</strong>
+                <span class="option-desc" id="shParticlesDesc">Smoke and fire skip hidden pixels sooner, so dense effects cost less GPU time. They look the same. <span class="option-cost">Measured on saved frames only. Remove any standalone particle mod first.</span></span>
+              </span>
+            </label>
+            <div class="sh-state" data-sh-state="particle_optimization"></div>
           </div>
           </section>
 
@@ -447,6 +463,19 @@
           </details>
         </div>
 
+        <div class="replay-modes" id="replayModes">
+          <label class="toggle-row" title="Opens replays with RenderDoc, so F10 saves a whole frame for the Frame Inspector">
+            <input type="checkbox" role="switch" id="chkF10Capture" /> <strong>Save frames with F10</strong>
+          </label>
+          <label class="toggle-row" id="fsrModeRow" title="Only for testing. Off when you reopen the app." hidden>
+            <input type="checkbox" role="switch" id="chkFsrReplay" /> <strong>Open replays with FSR 4.1</strong>
+          </label>
+          <label class="toggle-row" id="replayModsRow" hidden>
+            <input type="checkbox" id="chkReplayMods" checked /> Load my mods
+          </label>
+          <span class="muted" id="replayModeNote"></span>
+        </div>
+
         <div class="replay-toolbar" id="replayToolbar">
           <input type="search" id="replaySearchInput" class="input" placeholder="Map or tank" aria-label="Search replays by map or tank" autocomplete="off" />
           <select id="replayTankFilter" class="select" aria-label="Tank" hidden></select>
@@ -494,22 +523,12 @@
 
           <div class="insp-grid">
             <section class="insp-section" aria-labelledby="inspReplayTitle">
-              <div class="insp-heading">
-                <h3 id="inspReplayTitle">1. Save a frame</h3>
-                <span class="pill-badge pill-neutral" id="inspCaptureBadge">Idle</span>
-              </div>
-              <label class="field-label" for="inspReplay">Replay</label>
-              <div class="insp-controls">
-                <select id="inspReplay" class="select"></select>
-                <button type="button" class="btn btn-secondary btn-sm" id="btnBrowseInspReplay">Browse…</button>
-              </div>
-              <label class="insp-check"><input type="checkbox" id="inspWithoutMods"> Start the game without mods</label>
+              <h3 id="inspReplayTitle">1. Save a frame</h3>
+              <p class="field-hint">On the <strong>Replays</strong> page, turn on <strong>Save frames with F10</strong> and click a replay. Choose there whether your mods load. Pause where you want, click inside the game and press F10.</p>
               <div class="insp-actions">
-                <button type="button" class="btn btn-secondary btn-sm" id="btnOpenInspCapture" disabled>Open for F10</button>
-                <button type="button" class="btn btn-secondary btn-sm" id="btnOpenInspReplay" disabled>Open normally</button>
+                <button type="button" class="btn btn-secondary btn-sm" id="btnInspGoReplays">Go to Replays</button>
               </div>
               <p class="field-hint" id="inspSetupHint" hidden>Saving frames needs RenderDoc, a free tool. <button type="button" class="btn btn-ghost btn-sm" id="btnInspSetup">Install it in Settings</button></p>
-              <p class="insp-message" id="inspCaptureMessage" role="status"></p>
             </section>
 
             <section class="insp-section" aria-labelledby="inspTipsTitle">
@@ -650,6 +669,17 @@
                     <button type="button" class="btn btn-danger-ghost btn-sm" id="btnPruneUnusedCache" disabled>Delete…</button>
                   </div>
                 </div>
+                <div class="clean-block">
+                  <div>
+                    <strong>Finished upscales per tank</strong>
+                    <p class="muted">Deletes the finished upscales of one tank. Files another tank also uses stay. The tank needs them again at its next build, which can take hours.</p>
+                    <p class="muted" id="tankCacheSummary" role="status">Check to see how much each tank uses.</p>
+                    <table class="check-table storage-table" id="tankCacheTable" hidden><tbody id="tankCacheList"></tbody></table>
+                  </div>
+                  <div class="action-row">
+                    <button type="button" class="btn btn-secondary btn-sm" id="btnScanTankCache">Check</button>
+                  </div>
+                </div>
               </section>
             </section>
 
@@ -767,6 +797,16 @@
                   </div>
                 </div>
               </details>
+
+              <section class="card" aria-labelledby="diagExportTitle">
+                <h3 class="card-title" id="diagExportTitle">Diagnostics</h3>
+                <p class="muted">Saves the Camera Studio, shadow proxy and FSR logs, your settings and an installation check in one zip file for a bug report. Your Windows user name and home folder are left out.</p>
+                <p class="muted" id="diagExportResult" role="status"></p>
+                <div class="action-row">
+                  <button type="button" class="btn btn-secondary btn-sm" id="btnExportDiagnostics">Export diagnostics</button>
+                  <button type="button" class="btn btn-secondary btn-sm" id="btnOpenDiagnostics" hidden>Open folder</button>
+                </div>
+              </section>
 
               <section class="card" aria-labelledby="inspectorLinkTitle">
                 <h3 class="card-title" id="inspectorLinkTitle">Frame Inspector</h3>
@@ -904,22 +944,6 @@
   <!-- Toast Container -->
   <div class="toast-container" id="toastContainer" aria-live="assertive"></div>
 
-  <script defer src="/static/js/state.js"></script>
-  <script defer src="/static/js/api.js"></script>
-  <script defer src="/static/js/core.js"></script>
-  <script defer src="/static/js/apply.js"></script>
-  <script defer src="/static/js/tanks.js"></script>
-  <script defer src="/static/js/replay_list.js"></script>
-  <script defer src="/static/js/draft.js"></script>
-  <script defer src="/static/js/shell.js"></script>
-  <script defer src="/static/js/dashboard.js"></script>
-  <script defer src="/static/js/vehicles.js"></script>
-  <script defer src="/static/js/shadows.js"></script>
-  <script defer src="/static/js/replays.js"></script>
-  <script defer src="/static/js/inspector.js"></script>
-  <script defer src="/static/js/settings_model.js"></script>
-  <script defer src="/static/js/settings.js"></script>
-  <script defer src="/static/js/events.js"></script>
   <script type="module" src="/app.js"></script>
 </body>
 </html>

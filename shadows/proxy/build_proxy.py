@@ -10,8 +10,10 @@ import shutil
 import struct
 import subprocess
 import sys
-from tempfile import NamedTemporaryFile, TemporaryDirectory
+from tempfile import TemporaryDirectory
 from zipfile import ZipFile
+
+from shadows.build import write_atomic
 
 PROJECT_DIR = Path(__file__).resolve().parent.parent
 PROXY_DIR = PROJECT_DIR / "proxy"
@@ -20,12 +22,7 @@ RENDERDOC_DLL = PROJECT_DIR.parent / "tools" / "renderdoc" / "renderdoc.dll"  # 
 
 def _detected_client() -> Path:
     """WOT_GAME_DIR, a detected client, or the Game Center default (textures/scripts/wot_locate.py)."""
-    import sys  # noqa: PLC0415
-
-    scripts = str(Path(__file__).resolve().parents[2] / "textures" / "scripts")
-    if scripts not in sys.path:
-        sys.path.append(scripts)
-    from wot_locate import default_game_dir  # noqa: PLC0415
+    from textures.scripts.wot_locate import default_game_dir  # noqa: PLC0415
 
     return Path(default_game_dir())
 
@@ -35,21 +32,12 @@ SYSTEM32_D3D11 = Path(r"C:\Windows\System32\d3d11.dll")
 
 STAGE7_FXO_PATH = "shaders/shadow/dynamic_shadows.11.dx11.fxo"
 STAGE7_INDEX = 7
+GRADING_FXO_PATH = "shaders/post_processing/wg_color_grading.10.dx11.fxo"
+GRADING_INDEX = 10  # the pass that writes the finished picture in the captured frames
+CINEMA_HLSL = PROXY_DIR / "cinematic_camera.hlsl"
+GENERATED_DIR = DIST_PROXY_DIR / "generated"
 
 FORBIDDEN_IMPORT_PREFIXES = ("d3d11.dll", "libstdc++", "libgcc", "libwinpthread")
-
-
-def write_atomic(destination: Path, contents: bytes) -> None:
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    temp_path = None
-    try:
-        with NamedTemporaryFile(dir=destination.parent, delete=False, suffix=".tmp") as tmp:
-            temp_path = Path(tmp.name)
-            tmp.write(contents)
-        temp_path.replace(destination)
-    finally:
-        if temp_path is not None:
-            temp_path.unlink(missing_ok=True)
 
 
 def find_zig() -> Path:
@@ -194,15 +182,66 @@ def run_cmd(cmd: list[str], *, env: dict[str, str] | None = None, cwd: Path | No
         cmd,
         env=env,
         cwd=cwd,
+        capture_output=True,
         text=True,
         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
     )
     if result.returncode != 0:
-        raise RuntimeError(f"Command failed (exit {result.returncode}): {' '.join(cmd)}")
+        details = (result.stdout + result.stderr).strip()
+        suffix = f"\n{details}" if details else ""
+        raise RuntimeError(f"Command failed (exit {result.returncode}): {' '.join(cmd)}{suffix}")
+
+
+def compile_hlsl(source: bytes, entry: str, profile: str, name: str) -> bytes:
+    """DXBC for one entry point, from the system's d3dcompiler_47.dll (optimisation level 3)."""
+    import ctypes  # noqa: PLC0415
+
+    from shadows.asm_kernel import _blob_bytes  # noqa: PLC0415
+
+    code, errors = ctypes.c_void_p(), ctypes.c_void_p()
+    result = ctypes.WinDLL("d3dcompiler_47.dll").D3DCompile(
+        source, ctypes.c_size_t(len(source)), name.encode(), None, None, entry.encode(), profile.encode(),
+        1 << 15, 0, ctypes.byref(code), ctypes.byref(errors))
+    messages = _blob_bytes(errors).decode(errors="replace") if errors.value else ""
+    if result != 0 or not code.value:
+        raise RuntimeError(f"Could not compile {name} {entry}: {messages}")
+    return _blob_bytes(code)
+
+
+def write_cinema_header() -> Path:
+    """cinematic_camera.hlsl, compiled into a header the proxy includes."""
+    source = CINEMA_HLSL.read_bytes()
+    lines = ["// Made by build_proxy.py from cinematic_camera.hlsl. Do not edit.", "#pragma once", ""]
+    for symbol, entry, profile in (("kCinemaVs", "vs_main", "vs_5_0"), ("kCinemaPs", "main", "ps_5_0")):
+        code = compile_hlsl(source, entry, profile, CINEMA_HLSL.name)
+        lines.append(f"static const unsigned char {symbol}[{len(code)}] = {{")
+        lines.extend("    " + ", ".join(f"0x{b:02x}" for b in code[i:i + 16]) + "," for i in range(0, len(code), 16))
+        lines.append("};")
+    GENERATED_DIR.mkdir(parents=True, exist_ok=True)
+    header = GENERATED_DIR / "cinematic_camera_dxbc.h"
+    write_atomic(header, ("\n".join(lines) + "\n").encode("ascii"))
+    return header
+
+
+def write_manifest_header() -> None:
+    data = json.loads((PROXY_DIR.parents[1] / "client_manifest.json").read_text("utf-8"))
+    header = ("// Generated from client_manifest.json by build_proxy.py\n#pragma once\n"
+              f"constexpr unsigned kClientTimestamp = {data['pe_timestamp']:#x}u;\n"
+              f"constexpr unsigned kClientImageSize = {data['image_size']:#x}u;\n")
+    for key in ("LEGACY_A2", "PATCH_A1", "PATCH_A2_HOOK", "PATCH_A2_CAVE", "PATCH_B", "PATCH_C"):
+        offsets = data["OFF_" + key]
+        delta = data["preset_rva_delta" if key == "PATCH_C" else "text_rva_delta"]
+        if isinstance(offsets, list):
+            values = ", ".join(f"{n + delta:#x}u" for n in offsets)
+            header += f"constexpr unsigned RVA_{key}[] = {{{values}}};\n"
+        else:
+            header += f"constexpr unsigned RVA_{key} = {offsets + delta:#x}u;\n"
+    write_atomic(PROXY_DIR / "generated_manifest.h", header.encode("ascii"))
 
 
 def build_artifacts(zig: Path) -> tuple[Path, Path, Path]:
     DIST_PROXY_DIR.mkdir(parents=True, exist_ok=True)
+    write_cinema_header()
     out_dll = DIST_PROXY_DIR / "d3d11.dll"
     out_ini = DIST_PROXY_DIR / "eu_shadow_proxy.ini"
     out_test = DIST_PROXY_DIR / "test_proxy.exe"
@@ -210,7 +249,12 @@ def build_artifacts(zig: Path) -> tuple[Path, Path, Path]:
     dll_sources = [
         PROXY_DIR / "dllmain.cpp",
         PROXY_DIR / "proxy_d3d11.cpp",
+        PROXY_DIR / "context_wrap.cpp",
+        PROXY_DIR / "device_wrap.cpp",
+        PROXY_DIR / "shadow_atlas.cpp",
+        PROXY_DIR / "post_process.cpp",
         PROXY_DIR / "config.cpp",
+        PROXY_DIR / "cinema.cpp",
         PROXY_DIR / "exports_fwd.S",
         PROXY_DIR / "d3d11.def",
     ]
@@ -231,6 +275,7 @@ def build_artifacts(zig: Path) -> tuple[Path, Path, Path]:
         "-fno-rtti",
         "-static-libgcc",
         "-static-libstdc++",
+        f"-I{GENERATED_DIR}",
         *(str(s) for s in dll_sources),
         "-luser32",
         "-lshell32",
@@ -278,9 +323,8 @@ def build_artifacts(zig: Path) -> tuple[Path, Path, Path]:
 
 
 def extract_patched_stage7_dxbc(client: Path) -> bytes:
-    sys.path.insert(0, str(PROJECT_DIR))
-    from effect import extract_stages
-    from shadow_kernel import patch_dxbc
+    from shadows.effect import extract_stages
+    from shadows.shadow_kernel import patch_dxbc
 
     shaders_pkg = client / "res" / "packages" / "shaders.pkg"
     if not shaders_pkg.is_file():
@@ -294,7 +338,30 @@ def extract_patched_stage7_dxbc(client: Path) -> bytes:
     return patch_dxbc(stages[STAGE7_INDEX], STAGE7_INDEX)
 
 
+def extract_grading_dxbc(client: Path) -> bytes:
+    from shadows.effect import extract_stages  # noqa: PLC0415
+
+    with ZipFile(client / "res" / "packages" / "shaders.pkg") as pkg, ZipFile(BytesIO(pkg.read(GRADING_FXO_PATH))) as fxo:
+        return extract_stages(fxo.read("effect"))[GRADING_INDEX]
+
+
+def run_cinema_test(out_dll: Path, out_test: Path, client: Path) -> None:
+    with TemporaryDirectory(prefix="eu_shadow_proxy_cinema_") as tmp_dir:
+        tmp = Path(tmp_dir)
+        shutil.copy2(out_dll, tmp / "d3d11.dll")
+        shutil.copy2(out_test, tmp / "test_proxy.exe")
+        (tmp / "eu_shadow_proxy.ini").write_text("[ShadowProxy]\nEnabled=1\nLogLevel=2\n", encoding="ascii")
+        (tmp / "grading.dxbc").write_bytes(extract_grading_dxbc(client))
+        print("--- Running WARP test: cinema filter ---")
+        run_cmd([str(tmp / "test_proxy.exe"), "--check-cinema", str(tmp / "grading.dxbc")],
+                env={**os.environ, "EU_SHADOW_PROXY_TEST": "1"}, cwd=tmp)
+        log = (tmp / "eu_shadow_proxy.log").read_text(encoding="ascii")
+        if "Cinema filter on" not in log or "Cinema filter off" not in log:
+            raise RuntimeError("Proxy did not log the cinema filter turning on and off")
+
+
 def run_warp_tests(out_dll: Path, out_test: Path, client: Path) -> None:
+    run_cinema_test(out_dll, out_test, client)
     stage7_dxbc = extract_patched_stage7_dxbc(client)
     dll_bytes = out_dll.read_bytes()
     test_bytes = out_test.read_bytes()
@@ -476,8 +543,7 @@ def ensure_dll_is_ours(dll: Path, action: str) -> None:
     r"""Refuse to touch a win64\d3d11.dll that this project did not install (ReShade, DXVK, ...)."""
     if not dll.exists():
         return
-    sys.path.insert(0, str(PROJECT_DIR))
-    from shadow_patcher_gui import proxy_artifact_status
+    from shadows.profile_apply import proxy_artifact_status
 
     if proxy_artifact_status(dll)[1]:
         return
@@ -544,6 +610,7 @@ def main() -> None:
             uninstall_proxy(client)
             return
 
+        write_manifest_header()
         zig = find_zig()
         print(f"Using zig: {zig}")
         out_dll, out_ini, out_test = build_artifacts(zig)

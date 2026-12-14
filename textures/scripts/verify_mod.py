@@ -23,7 +23,6 @@ Validates:
 import os
 import sys
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import math
 import json
 import stat
@@ -43,7 +42,7 @@ from typing import Callable, Dict, Any, List, Optional, Tuple
 import numpy as np
 from PIL import Image
 
-from wot_common import (
+from textures.scripts.wot_common import (
     STREAMING_WOTMOD,
     CAMOS_WOTMOD,
     LEGACY_WOTMODS,
@@ -56,7 +55,7 @@ from wot_common import (
     detect_wot_version,
     parse_dds_header,
 )
-from wot_discovery import (
+from textures.scripts.wot_discovery import (
     DEFAULT_CONFIG_PATH,
     CamoTexture,
     detect_client_paths,
@@ -66,7 +65,7 @@ from wot_discovery import (
 
 from pathlib import Path
 
-from wot_locate import default_game_dir
+from textures.scripts.wot_locate import default_game_dir
 
 DEFAULT_GAME_DIR = default_game_dir()
 DEFAULT_CLIENT_MODS_DIR = os.path.join(DEFAULT_GAME_DIR, "mods", detect_wot_version(DEFAULT_GAME_DIR))
@@ -77,7 +76,7 @@ DEFAULT_REPO_DIR = str(
     and ((_script_path.parents[2] / "cache_upscaled").exists() or (_script_path.parents[2] / "textures" / "scripts").exists())
     else _script_path.parents[1]
 )
-from app_paths import CACHE_DIR as _DATA_CACHE_DIR, OUT_DIR as _DATA_OUT_DIR
+from textures.scripts.app_paths import CACHE_DIR as _DATA_CACHE_DIR, OUT_DIR as _DATA_OUT_DIR
 
 DEFAULT_REPO_MODS_DIR = _DATA_OUT_DIR
 DEFAULT_CACHE_DIR = _DATA_CACHE_DIR
@@ -868,8 +867,8 @@ def check_marks(
                         f.write(zf.read(sd_entry))
 
                     # Decompress via texconv to PNG
-                    res_hd = subprocess.run([texconv_path, "-ft", "tga", "-y", "-o", td, hd_tmp], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, creationflags=_SUBPROCESS_FLAGS)
-                    res_sd = subprocess.run([texconv_path, "-ft", "tga", "-y", "-o", td, sd_tmp], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, creationflags=_SUBPROCESS_FLAGS)
+                    subprocess.run([texconv_path, "-ft", "tga", "-y", "-o", td, hd_tmp], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, creationflags=_SUBPROCESS_FLAGS)
+                    subprocess.run([texconv_path, "-ft", "tga", "-y", "-o", td, sd_tmp], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, creationflags=_SUBPROCESS_FLAGS)
 
                     png_hd = os.path.join(td, f"{base_name}_hd.tga")
                     png_sd = os.path.join(td, f"{base_name}.tga")

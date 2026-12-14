@@ -9,9 +9,9 @@ from functools import lru_cache
 from io import BytesIO
 from pathlib import Path
 
-import app_paths
+from textures.scripts import app_paths
 from frame_inspector import engine
-from replay_lab.store import is_wot_running, list_client_replays, parse_wotreplay_metadata
+from unified.replay_lab.store import is_wot_running, list_client_replays, parse_wotreplay_metadata
 from unified.web.capture_session import DETACHED, PROFILE_STATE, REPLAY_PENDING, ROOT, open_replay
 
 LIMIT = 50
@@ -36,7 +36,8 @@ def _captures(folder: Path) -> list[dict]:
         if not isinstance(about, dict):
             about = {}
         found.append({"name": path.name, "path": str(path), "bytes": stat.st_size, "saved": stat.st_mtime,
-                      "replay": about.get("replay", ""), "mods": about.get("mods")})
+                      "replay": about.get("replay", ""), "mods": about.get("mods"),
+                      "fsr": bool(about.get("fsr"))})
     return sorted(found, key=lambda item: item["saved"], reverse=True)[:LIMIT]
 
 

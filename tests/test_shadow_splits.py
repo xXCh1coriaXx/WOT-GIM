@@ -1,10 +1,7 @@
-import os
-import sys
 import unittest
 
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "shadows"))
 
-import shadow_patcher_gui as spg  # noqa: E402
+from shadows import exe_patches as spg  # noqa: E402
 
 
 def _split(lam, near, far, i, n):

@@ -15,16 +15,14 @@ and report.json under --out. --blend t adds variant C: colour level n moved t of
 import argparse
 import json
 import os
-import sys
 import tempfile
 import zipfile
 from typing import Any, Dict, Optional, Tuple
 
 import numpy as np
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import build_mod as b  # noqa: E402
-from wot_common import build_dds_header, calc_dxt_mip_size, parse_dds_header, write_wotmod_stored  # noqa: E402
+from textures.scripts import build_mod as b  # noqa: E402
+from textures.scripts.wot_common import build_dds_header, calc_dxt_mip_size, parse_dds_header, write_wotmod_stored  # noqa: E402
 
 
 # --- chain layout ---------------------------------------------------------------------------

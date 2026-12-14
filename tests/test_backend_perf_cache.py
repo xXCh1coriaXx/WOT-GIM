@@ -1,7 +1,6 @@
 """Unit tests for backend performance caches and (path, mtime_ns, size) invalidation."""
 
 import os
-import sys
 import tempfile
 import unittest
 import zipfile
@@ -9,10 +8,8 @@ from unittest import mock
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SCRIPTS_DIR = os.path.join(REPO_ROOT, "textures", "scripts")
-if SCRIPTS_DIR not in sys.path:
-    sys.path.insert(0, SCRIPTS_DIR)
 
-import wot_common
+from textures.scripts import wot_common
 
 
 class TestZipTocCache(unittest.TestCase):
@@ -32,7 +29,7 @@ class TestZipTocCache(unittest.TestCase):
             pkg = os.path.join(td, "test.pkg")
             self._make_zip(pkg, {"a.txt": b"hello"})
 
-            with mock.patch("wot_common.zipfile.ZipFile", wraps=zipfile.ZipFile) as zf_spy:
+            with mock.patch("textures.scripts.wot_common.zipfile.ZipFile", wraps=zipfile.ZipFile) as zf_spy:
                 toc1 = wot_common.get_zip_toc(pkg)
                 toc2 = wot_common.get_zip_toc(pkg)
                 self.assertIs(toc1, toc2)

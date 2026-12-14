@@ -1,4 +1,3 @@
-import sys
 import tempfile
 import unittest
 import zipfile
@@ -7,11 +6,11 @@ from types import SimpleNamespace
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "unified"))
-import unified_core as core  # noqa: E402
-import verify_unified as vu  # noqa: E402
-import shadow_patcher_gui as spg  # noqa: E402
-from wot_common import VRAM_PROFILES  # noqa: E402
+from unified import unified_core as core  # noqa: E402
+from unified import verify_unified as vu  # noqa: E402
+from shadows import build as shadows_build  # noqa: E402
+from shadows import profile_apply as spg  # noqa: E402
+from textures.scripts.wot_common import VRAM_PROFILES  # noqa: E402
 
 
 def exe(**kw):
@@ -86,8 +85,41 @@ class VfsFeatureTests(NativeFixture):
         feats, _ = self.features(cfg())
         self.assertEqual(list(feats), [
             "dynamic_shadows", "soft_scenery_shadows", "screen_space_reflections",
-            "water_effects", "terrain_visuals",
+            "water_effects", "terrain_visuals", "particle_optimization",
             "exe_shadow_patch", "extend_shadow_detail", "universal_atlas"])
+
+    def test_particle_optimization_states_and_duplicate_standalone_mods(self):
+        off, _ = self.features(cfg())
+        self.assertEqual(off["particle_optimization"]["state"], "off")
+        on, _ = self.features(cfg(particle_optimization=True))
+        self.assertEqual(on["particle_optimization"]["state"], "applied")
+        native, facts = self.inspect(cfg(particle_optimization=True))
+        dup = vu._shadow_feature_states(cfg(particle_optimization=True), True, native, facts,
+                                        particle_duplicates=["WOT-GIM-particles-v3.wotmod"])
+        self.assertEqual(dup["particle_optimization"]["state"], "conflict")
+        self.assertIn("WOT-GIM-particles-v3.wotmod", dup["particle_optimization"]["detail"])
+        ignored = vu._shadow_feature_states(cfg(), True, native, facts, particle_duplicates=["x.wotmod"])
+        self.assertEqual(ignored["particle_optimization"]["state"], "off")
+
+
+class ParticleOverrideConflictTests(unittest.TestCase):
+    def test_finds_standalone_packages_and_loose_files_but_not_our_own(self):
+        tmp = self.enterContext(tempfile.TemporaryDirectory())
+        mods = Path(tmp) / "mods" / "2.4.2.1"
+        mods.mkdir(parents=True)
+        member = "res/" + core.SHADER_MEMBERS["particle_optimization"][0]
+        for name in ("WOT-GIM-particles-v2-EU.wotmod", core.CORE_WOTMOD, "wotgim_tank_x.wotmod", "other.wotmod"):
+            with zipfile.ZipFile(mods / name, "w") as zf:
+                zf.writestr(member if name != "other.wotmod" else "res/readme.txt", b"x")
+        (mods / "broken.wotmod").write_bytes(b"not a zip")
+        self.assertEqual(core.particle_override_conflicts(str(mods)), ["WOT-GIM-particles-v2-EU.wotmod"])
+        loose = Path(tmp) / "res_mods" / "2.4.2.1" / core.SHADER_MEMBERS["particle_optimization"][1]
+        loose.parent.mkdir(parents=True)
+        loose.write_bytes(b"x")
+        self.assertEqual(core.particle_override_conflicts(str(mods))[1],
+                         "res_mods/" + core.SHADER_MEMBERS["particle_optimization"][1])
+        self.assertEqual(core.particle_override_conflicts(""), [])
+        self.assertEqual(core.particle_override_conflicts(str(Path(tmp) / "missing")), [])
 
 
 class NativeFeatureTests(NativeFixture):
@@ -261,6 +293,7 @@ class CoreSignatureVerificationTests(unittest.TestCase):
                                       "renderer/maxDetailDistance": 150}), b"tdl": tdl}
         self.enterContext(mock.patch.object(vu, "decode_packed_xml", side_effect=lambda data: nodes[bytes(data)]))
         self.enterContext(mock.patch.object(vu, "bw_path_matches", side_effect=lambda node, path: node.path == path))
+        self.client_check = self.enterContext(mock.patch.object(shadows_build, "check_client"))
 
     def check(self, signature="current", extra=()):
         if signature == "current":
@@ -277,6 +310,22 @@ class CoreSignatureVerificationTests(unittest.TestCase):
     def test_current_signature_passes(self):
         ok, detail = self.check()
         self.assertTrue(ok, detail)
+
+    def test_patch_day_core_without_client_shaders_passes(self):
+        """A changed client pauses the shaders: a core built without them is current, an old one is not."""
+        self.client_check.side_effect = ValueError("Expected client")
+        ok, detail = self.check()
+        self.assertFalse(ok)
+        self.assertIn("don't use", detail)
+        signature = core._core_config_signature(self.tmp, self.config)
+        with zipfile.ZipFile(Path(self.tmp) / core.CORE_WOTMOD, "w", zipfile.ZIP_STORED) as zf:
+            zf.writestr("meta.xml", f"<root><id>{core.CORE_META_ID}</id><description>core [core-sig:{signature}]"
+                                    "</description></root>")
+            zf.writestr("res/engine_config.xml", b"engine")
+            zf.writestr("res/system/data/texture_detail_levels.xml", b"tdl")
+        ok, detail = vu._check_unified_core(self.tmp, self.config, {}, self.tmp)
+        self.assertTrue(ok, detail)
+        self.assertTrue(self.config["shadows"]["dynamic_shadows"], "the saved setting must stay on")
 
     def test_stale_signature_asks_for_a_rebuild(self):
         ok, detail = self.check("0123456789abcdef")

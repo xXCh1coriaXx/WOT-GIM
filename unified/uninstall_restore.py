@@ -25,7 +25,7 @@ def main(app_dir: Path) -> int:
 
     # app_paths reads this at import time. Uninstall uses this installation's own folder.
     os.environ["WOT_GIM_DATA_DIR"] = str(data_dir)
-    from unified_core import app_paths, ensure_unified_config, mutation_lock, restore_stock
+    from unified.unified_core import app_paths, ensure_unified_config, mutation_lock, restore_stock
 
     config = ensure_unified_config(str(config_path))
     out_dir = app_paths.resolve_storage_paths(config)["out_dir"]

@@ -1,8 +1,6 @@
-"use strict";
-
 let sessionPromise = null;
 
-async function getSession(forceRefresh = false) {
+export async function getSession(forceRefresh = false) {
   if (!sessionPromise || forceRefresh) {
     const pending = fetch("/api/session").then((response) => {
       if (!response.ok) throw new Error("Could not establish local session");
@@ -19,7 +17,7 @@ async function getSession(forceRefresh = false) {
   }
 }
 
-async function apiFetch(url, options = {}, retrySession = true) {
+export async function apiFetch(url, options = {}, retrySession = true) {
   const opts = { ...options, headers: { ...(options.headers || {}) } };
   if (opts.method && opts.method !== "GET") {
     opts.headers["X-Session-Token"] = await getSession();

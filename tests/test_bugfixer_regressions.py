@@ -1,19 +1,13 @@
 """Targeted regression tests for replay_lab, garage_sync, shadows, and installer."""
 
 import json
-import os
 import struct
-import sys
 import tempfile
 import unittest
 import unittest.mock
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-if str(REPO_ROOT) not in sys.path:
-    sys.path.insert(0, str(REPO_ROOT))
-if str(REPO_ROOT / "shadows") not in sys.path:
-    sys.path.insert(0, str(REPO_ROOT / "shadows"))
 
 from unified.replay_lab import store as replay_store
 from unified.garage_sync.py27_pyc import PY27_MAGIC, build_py27_exec_pyc, check_py27_source_syntax
@@ -119,7 +113,7 @@ class TestTerrainBlendingPackage(unittest.TestCase):
     def setUp(self):
         import io
         import zipfile
-        from patch_water_effects import encode_packed_xml, parse_packed_xml
+        from textures.scripts.packed_xml import serialize_packed_xml, parse_packed_xml
         from textures.scripts import wot_common
 
         tmp = tempfile.TemporaryDirectory()
@@ -128,7 +122,7 @@ class TestTerrainBlendingPackage(unittest.TestCase):
         node = wot_common.BWNode("terrain2.xml", wot_common.TYPE_SECTION)
         node.children.append(wot_common.BWNode("blendGlobalThreshold", wot_common.TYPE_FLOAT, 0.5))
         raw = wot_common.encode_packed_xml(node)
-        self.assertEqual(encode_packed_xml(*parse_packed_xml(raw)), raw)
+        self.assertEqual(serialize_packed_xml(*parse_packed_xml(raw)), raw)
         packages = self.client / "res/packages"
         packages.mkdir(parents=True)
         with zipfile.ZipFile(packages / "misc.pkg", "w") as zf:
@@ -136,7 +130,7 @@ class TestTerrainBlendingPackage(unittest.TestCase):
         self.zipfile, self.io = zipfile, io
 
     def _build(self):
-        import patch_xml_optimizations as visuals
+        from shadows import patch_xml_optimizations as visuals
 
         out = self.client / "visual.wotmod"
         with unittest.mock.patch.object(visuals, "check_client"):

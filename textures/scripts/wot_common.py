@@ -615,69 +615,28 @@ def bw_path_matches(node: BWNode, target: str) -> bool:
     return str(val or "") == target
 
 
+from textures.scripts.packed_xml import PackedNode, parse_packed_xml, serialize_packed_xml
+
+
 def decode_packed_xml(data: bytes) -> BWNode:
-    """Decodes BigWorld PackedSection binary bytes into a BWNode tree."""
-    if len(data) < 5 or data[:4] != PACKED_MAGIC:
-        raise ValueError(f"Invalid magic {data[:4]!r}, expected {PACKED_MAGIC!r}")
+    """Expose the lossless tree as editable, named texture settings."""
+    _, table, root = parse_packed_xml(data)
+    names = [name.decode("utf-8", errors="replace") for name in table]
 
-    version = data[4]
-    if version != BW_VERSION:
-        raise ValueError(f"Unsupported PackedSection version {version}")
+    def convert(raw: PackedNode) -> BWNode:
+        idx = raw.name_idx
+        name = names[idx] if 0 <= idx < len(names) else f"str_{idx}"
+        if not raw.is_section:
+            return BWNode(name, raw.ctype, decode_val(raw.ctype, raw.own_data))
+        node = BWNode(val_type=TYPE_SECTION, self_type=raw.own_type)
+        if idx >= 0:
+            node.name = name
+        if raw.own_data:
+            node.self_value = decode_val(raw.own_type, raw.own_data)
+        node.children = [convert(child) for child in raw.children]
+        return node
 
-    offset = 5
-    strings: List[str] = []
-    while True:
-        end = data.find(b"\x00", offset)
-        if end == -1:
-            raise ValueError("Unterminated string table in PackedSection")
-        if end == offset:
-            offset += 1
-            break
-        strings.append(data[offset:end].decode("utf-8", errors="replace"))
-        offset = end + 1
-
-    def parse_section(pos: int) -> Tuple[BWNode, int]:
-        n_children, = struct.unpack_from("<H", data, pos)
-        pos_after_n = pos + 2
-        self_desc, = struct.unpack_from("<I", data, pos_after_n)
-        pos_after_self = pos_after_n + 4
-        self_type = self_desc >> 28
-        self_end = self_desc & 0x0FFFFFFF
-
-        cur_pos = pos_after_self
-        children_meta = []
-        for _ in range(n_children):
-            name_idx, desc = struct.unpack_from("<HI", data, cur_pos)
-            cur_pos += 6
-            c_type = desc >> 28
-            c_end = desc & 0x0FFFFFFF
-            c_name = strings[name_idx] if name_idx < len(strings) else f"str_{name_idx}"
-            children_meta.append((c_name, c_type, c_end))
-
-        data_base = cur_pos
-        node = BWNode(val_type=TYPE_SECTION, self_type=self_type)
-        if self_end > 0:
-            raw_self = data[data_base : data_base + self_end]
-            node.self_value = decode_val(self_type, raw_self)
-
-        prev_end = self_end
-        for c_name, c_type, c_end in children_meta:
-            c_slice = data[data_base + prev_end : data_base + c_end]
-            if c_type == TYPE_SECTION:
-                child_node, _ = parse_section(data_base + prev_end)
-                child_node.name = c_name
-                node.children.append(child_node)
-            else:
-                decoded_val = decode_val(c_type, c_slice)
-                child_node = BWNode(name=c_name, val_type=c_type, value=decoded_val)
-                node.children.append(child_node)
-            prev_end = c_end
-
-        total_consumed = (data_base - pos) + prev_end
-        return node, total_consumed
-
-    root, _ = parse_section(offset)
-    return root
+    return convert(root)
 
 
 def encode_packed_xml(root: BWNode) -> bytes:
@@ -693,40 +652,16 @@ def encode_packed_xml(root: BWNode) -> bytes:
     string_table = sorted(list(strings_set))
     str_map = {s: i for i, s in enumerate(string_table)}
 
-    def serialize_node(node: BWNode) -> bytes:
-        child_records: List[Tuple[str, int, bytes]] = []
-        for c in node.children:
-            if c.val_type == TYPE_SECTION:
-                c_bytes = serialize_node(c)
-            else:
-                c_bytes = encode_val(c.val_type, c.value)
-            child_records.append((c.name, c.val_type, c_bytes))
+    def convert(node: BWNode, idx: int) -> PackedNode:
+        if idx >= 0 and node.val_type != TYPE_SECTION:
+            return PackedNode(idx, node.val_type, node.val_type, encode_val(node.val_type, node.value), [])
+        kind = node.self_type if node.self_value is not None and node.self_type is not None else TYPE_STRING
+        raw = encode_val(kind, node.self_value) if node.self_value is not None else b""
+        return PackedNode(idx, TYPE_SECTION, kind, raw, [convert(c, str_map[c.name]) for c in node.children])
 
-        if node.self_value is not None:
-            self_type = node.self_type if node.self_type is not None else TYPE_STRING
-            self_bytes = encode_val(self_type, node.self_value)
-        else:
-            self_type = 1
-            self_bytes = b""
+    return serialize_packed_xml(PACKED_MAGIC + bytes([BW_VERSION]),
+                                [name.encode("utf-8") for name in string_table], convert(root, -1))
 
-        self_end = len(self_bytes)
-        curr_end = self_end
-        descriptors = []
-        for name, c_type, c_bytes in child_records:
-            curr_end += len(c_bytes)
-            name_idx = str_map[name]
-            desc = (c_type << 28) | (curr_end & 0x0FFFFFFF)
-            descriptors.append(struct.pack("<HI", name_idx, desc))
-
-        self_desc = (self_type << 28) | (self_end & 0x0FFFFFFF)
-        header = struct.pack("<HI", len(node.children), self_desc)
-        data_block = self_bytes + b"".join(r[2] for r in child_records)
-        return header + b"".join(descriptors) + data_block
-
-    st_bytes = b"".join(s.encode("utf-8") + b"\x00" for s in string_table) + b"\x00"
-    header = PACKED_MAGIC + bytes([BW_VERSION]) + st_bytes
-    body = serialize_node(root)
-    return header + body
 
 # ==============================================================================
 # 4. .wotmod Archive Builder (ZIP_STORED)

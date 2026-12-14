@@ -8,6 +8,10 @@
 #include <dxgi.h>
 #include <stdint.h>
 
+#include "cinema.h"
+
+bool GuidEquals(REFGUID a, REFGUID b);
+
 struct ShadowAtlasTag {
     uint32_t origWidth;
     uint32_t origHeight;
@@ -45,6 +49,16 @@ public:
         }
         return false;
     }
+    bool IsGradingPS(ID3D11PixelShader* ps) const {
+        const LONG n = m_gradingPsCount;  // published after its slot is written
+        for (LONG i = 0; i < n; ++i) {
+            if (m_gradingPs[i] == ps) {
+                return true;
+            }
+        }
+        return false;
+    }
+    void AfterGrading(ID3D11DeviceContext* realImmediate) { m_cinema.AfterGrading(m_real, realImmediate); }
 
     // IUnknown (3 methods)
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** ppvObject) override;
@@ -262,6 +276,12 @@ private:
     SRWLOCK m_frontCullLock;
     volatile LONG m_frontCullVsCount;
     ID3D11VertexShader* m_frontCullVs[kMaxFrontCullVs];
+
+    // The game's colour grading pixel shaders: the cinema filter draws after them. Same rules as above.
+    static constexpr LONG kMaxGradingPs = 32;
+    volatile LONG m_gradingPsCount;
+    ID3D11PixelShader* m_gradingPs[kMaxGradingPs];
+    cinema::Filter m_cinema;
 };
 
 class ProxyDXGIDevice final : public IDXGIDevice1 {
@@ -565,6 +585,7 @@ private:
     bool m_inShadowPass;
     bool m_activeShadowUpgraded32;
     bool m_frontCull;  // bound VS is a FrontCullCasterVS
+    bool m_gradingBound;  // bound PS is the game's colour grading (immediate context only)
     ID3D11DepthStencilView* m_lastDsv;
     bool m_lastDsvValid;
     bool m_loggedFirstShadowBind;

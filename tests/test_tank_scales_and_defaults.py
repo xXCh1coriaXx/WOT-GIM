@@ -1,9 +1,6 @@
 """Focused unit tests for independent tank AM/ANM scaling, global defaults, and model consolidation."""
 
-import io
 import json
-import os
-import sys
 import tempfile
 import unittest
 import zipfile
@@ -15,15 +12,13 @@ from PIL import Image
 REPO_ROOT = Path(__file__).resolve().parents[1]
 for rel in ("textures/scripts", "unified"):
     p = str(REPO_ROOT / rel)
-    if p not in sys.path:
-        sys.path.insert(0, p)
 
-import build_mod  # noqa: E402
-import setup_models  # noqa: E402
-import unified_core  # noqa: E402
-import verify_mod  # noqa: E402
-import wot_common  # noqa: E402
-import wot_discovery  # noqa: E402
+from textures.scripts import build_mod  # noqa: E402
+from textures.scripts import setup_models  # noqa: E402
+from unified import unified_core  # noqa: E402
+from textures.scripts import verify_mod  # noqa: E402
+from textures.scripts import wot_common  # noqa: E402
+from textures.scripts import wot_discovery  # noqa: E402
 
 
 def _make_fake_tank_client(root: Path) -> None:
@@ -37,6 +32,8 @@ def _make_fake_tank_client(root: Path) -> None:
         zf.writestr("vehicles/british/GB01_Test/hull_AM_hd.dds", hdr_am)
         zf.writestr("vehicles/british/GB01_Test/hull_ANM_hd.dds", hdr_anm)
 
+
+from textures.scripts import camo_packer as texture_camo_packer, tank_packer as texture_tank_packer  # noqa: E402
 
 class TestTankScalesAndDefaults(unittest.TestCase):
     def test_normalize_defaults_rejects_bools_and_invalid_values(self):
@@ -98,8 +95,8 @@ class TestTankScalesAndDefaults(unittest.TestCase):
                 return bytes(sum(wot_common.calc_dxt_mip_size(max(1, w >> i), max(1, h >> i), fourcc) for i in range(mip_levels)))
 
             with (
-                mock.patch.object(build_mod, "get_source_rgba", return_value=Image.new("RGBA", (32, 32), (10, 20, 30, 255))),
-                mock.patch.object(build_mod, "_texconv_encode", side_effect=_fake_encode),
+                mock.patch.object(texture_tank_packer, "get_source_rgba", return_value=Image.new("RGBA", (32, 32), (10, 20, 30, 255))),
+                mock.patch.object(texture_tank_packer, "_texconv_encode", side_effect=_fake_encode),
             ):
                 wotmod_path = build_mod.build_texture_wotmod(
                     "gb01_test", game_dir=str(root), out_dir=str(out_dir), cache_dir=str(out_dir),
@@ -196,9 +193,9 @@ class TestTankScalesAndDefaults(unittest.TestCase):
                 return wot_common.build_dds_header(w, h, cnt, fourcc) + b"\x00" * total
 
             with (
-                mock.patch.object(build_mod, "get_camo_rgba", return_value=Image.new("RGBA", (32, 32), (20, 30, 40, 255))),
-                mock.patch.object(build_mod, "_texconv_encode", side_effect=_fake_encode),
-                mock.patch.object(build_mod, "stamp_camo_mip_badges", side_effect=lambda im, tt, lvl: calls.append(lvl) or real(im, tt, lvl)),
+                mock.patch.object(texture_camo_packer, "get_camo_rgba", return_value=Image.new("RGBA", (32, 32), (20, 30, 40, 255))),
+                mock.patch.object(texture_camo_packer, "_texconv_encode", side_effect=_fake_encode),
+                mock.patch.object(texture_camo_packer, "stamp_camo_mip_badges", side_effect=lambda im, tt, lvl: calls.append(lvl) or real(im, tt, lvl)),
             ):
                 out_wotmod = build_mod.build_camos_wotmod(
                     game_dir=str(root), out_dir=str(root), cache_dir=str(root),

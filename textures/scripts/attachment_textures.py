@@ -14,13 +14,13 @@ from zipfile import BadZipFile, ZIP_STORED, ZipFile
 import numpy as np
 from PIL import Image
 
-from build_mod import (
+from textures.scripts.build_mod import (
     DEFAULT_CACHE_DIR, DEFAULT_REALESRGAN, DEFAULT_TEXCONV, BuildCancelled, _check_cancel,
     _decode_dds_as_rgba, _has_ai_model, _normalize_dxt5nm, _resize_rgba_unpremultiplied,
     _texconv_encode, _upscale_rgb,
 )
-from wot_common import ATTACHMENT_WOTMOD, build_dds_header, calc_dxt_mip_size, parse_dds_header, write_wotmod_stored
-from wot_discovery import effective_upscale_factor
+from textures.scripts.wot_common import ATTACHMENT_WOTMOD, build_dds_header, calc_dxt_mip_size, parse_dds_header, write_wotmod_stored
+from textures.scripts.wot_discovery import effective_upscale_factor
 
 MODEL = "4x-PBRify_UpscalerSPANV4"
 NORMAL_MODEL = "4x-Normal-RG0-DXT5nm"

@@ -1,19 +1,18 @@
-"use strict";
-
 // The one place that decides what the apply area says. It is a pure function of its inputs, so the hero on
 // the Garage page and the compact bar on every other page both render the same answer (see shell.js).
 
-const GRAPHICS_OPTION_KEYS = [
+export const GRAPHICS_OPTION_KEYS = [
   "dynamic_shadows", "soft_scenery_shadows", "screen_space_reflections",
   "water_effects", "terrain_visuals",
   "exe_shadow_patch", "extend_shadow_detail", "universal_atlas", "sharp_scenery_shadows",
+  "particle_optimization",
 ];
 
-function countGraphicsOptions(shadows) {
+export function countGraphicsOptions(shadows) {
   return GRAPHICS_OPTION_KEYS.filter((key) => Boolean(shadows?.[key])).length;
 }
 
-function joinNames(names, max = 3) {
+export function joinNames(names, max = 3) {
   const shown = names.slice(0, max);
   const rest = names.length - shown.length;
   if (rest > 0) shown.push(`${rest} more`);
@@ -22,7 +21,7 @@ function joinNames(names, max = 3) {
 
 // What the user sees as one change each: a tank, the graphics pack, camouflages, attachments, Camera Studio,
 // the graphics patch and a vehicle data cache refresh. The plan already includes the effect of draft edits.
-function applyUnits(plan, tankNames = {}) {
+export function applyUnits(plan, tankNames = {}) {
   const units = [];
   if (!plan?.valid) return units;
   const name = (key) => tankNames[key] || key;
@@ -45,7 +44,7 @@ function applyUnits(plan, tankNames = {}) {
   return units;
 }
 
-function applyBlockers(plan, includeNative = true) {
+export function applyBlockers(plan, includeNative = true) {
   if (!plan?.valid) return [];
   return [
     ["Camouflages", plan.camos_error],
@@ -56,9 +55,9 @@ function applyBlockers(plan, includeNative = true) {
   ].filter(([, reason]) => reason).map(([label, reason]) => `${label}: ${reason}`);
 }
 
-const NATIVE_FEATURE_KEYS = ["exe_shadow_patch", "extend_shadow_detail", "universal_atlas"];
+export const NATIVE_FEATURE_KEYS = ["exe_shadow_patch", "extend_shadow_detail", "universal_atlas"];
 
-function applyDetailGroups(units, plan, diff, tankNames = {}) {
+export function applyDetailGroups(units, plan, diff, tankNames = {}) {
   const labelsFor = (action) => units.filter((u) => u.action === action).map((u) => u.label);
   const groups = [];
   if (diff?.hasChanges) groups.push({ label: "Your edits", items: diff.items });
@@ -76,21 +75,37 @@ function applyDetailGroups(units, plan, diff, tankNames = {}) {
   return groups.filter((group) => group.items.length);
 }
 
-function currentJob(jobs) {
+export function currentJob(jobs) {
   return jobs.find((j) => j.status === "running") || jobs.find((j) => j.status === "queued") || null;
 }
 
-const JOB_PARTS = { core: "the graphics pack", camos: "camouflages", attachments: "3D attachments", replay_studio: "Camera Studio" };
-const JOB_PART_NAMES = { core: "Graphics pack", camos: "Camouflages", attachments: "3D attachments", replay_studio: "Camera Studio",
+export const JOB_PARTS = { core: "the graphics pack", camos: "camouflages", attachments: "3D attachments", replay_studio: "Camera Studio" };
+export const JOB_PART_NAMES = { core: "Graphics pack", camos: "Camouflages", attachments: "3D attachments", replay_studio: "Camera Studio",
   cleanup: "Cleaning up", native: "Graphics patch", deploy: "Copying into the game" };
 
 // A short name for what a job is working on. The technical stage text (texture file names) stays in the log.
-function jobPartName(job) {
+export function jobPartName(job) {
   if (!job) return "";
   return JOB_PART_NAMES[job.target] || (job.label || "").replace(/^Sync /, "");
 }
 
-function jobTitle(job, total) {
+// "12 of 48 textures" while a tank's textures are made. Counts only: the file names stay in the log.
+export function textureCounter(job) {
+  const total = Number(job?.total) || 0;
+  return job?.tank && total > 0 ? `${Math.min(Number(job.current) || 0, total)} of ${total} textures` : "";
+}
+
+// Patch day: the game changed, so options made for the verified version wait for an app update.
+export function patchDayLine(status) {
+  const patch = status?.client_patch;
+  const paused = (patch?.paused || []).length;
+  if (!patch || patch.match !== false || !paused) return "";
+  const what = paused === 1 ? "1 graphics option is" : `${paused} graphics options are`;
+  return `Game version ${status.client?.version || "unknown"} isn't supported yet: ${what} paused until WOT G.I.M is updated. `
+    + "Tank textures and Camera Studio still work.";
+}
+
+export function jobTitle(job, total) {
   if (!job) return "Working…";
   if (total > 1) return "Applying…";
   const label = job.label || "";
@@ -103,19 +118,19 @@ function jobTitle(job, total) {
 }
 
 // The setup steps the first-start button can run: needed, not blocked by another step, and not "choose the game folder".
-function pendingSetupSteps(setup) {
+export function pendingSetupSteps(setup) {
   return (setup?.items || []).filter((i) => i.state === "action" && i.action && !i.blocked && i.action !== "set-game-dir");
 }
 
-function isRealFailure(outcome) {
+export function isRealFailure(outcome) {
   return Boolean(outcome) && outcome.ok === false && !outcome.cancelled && !outcome.checks;
 }
 
-const FIRST_APPLY_LINE = "Start the game and set Texture Quality to Maximum.";
+export const FIRST_APPLY_LINE = "Start the game and set Texture Quality to Maximum.";
 
 // input: {status, plan, planError, diff, jobs, jobRunning, gameRunning, lastOutcome, setup, setupNote, firstStart,
 //         saving, tankNames, shadows}
-function computeApplyState(input) {
+export function computeApplyState(input) {
   const { status, plan = null, planError = "", gameRunning = false, lastOutcome = null, setup = null } = input;
   const diff = input.diff || { hasChanges: false, items: [], payload: {} };
   const jobs = input.jobs || [];
@@ -135,9 +150,10 @@ function computeApplyState(input) {
     const job = currentJob(jobs);
     const done = jobs.filter((j) => j.status === "done").length;
     const percent = job?.percent != null ? Math.min(100, Math.max(0, Math.round(job.percent))) : null;
+    const counter = textureCounter(job);
     const text = jobs.length > 1
-      ? `Step ${Math.min(done + 1, jobs.length)} of ${jobs.length} · ${jobPartName(job) || "Starting…"}`
-      : percent != null ? `${percent}% done` : "Starting…";
+      ? `Step ${Math.min(done + 1, jobs.length)} of ${jobs.length} · ${jobPartName(job) || "Starting…"}${counter ? ` · ${counter}` : ""}`
+      : percent != null ? `${percent}% done${counter ? ` · ${counter}` : ""}` : "Starting…";
     return {
       ...out, kind: "working", tone: "busy", title: jobTitle(job, jobs.length), text,
       progress: { percent, label: percent != null ? `${percent}%` : "" },

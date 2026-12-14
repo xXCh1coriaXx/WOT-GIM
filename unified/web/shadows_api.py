@@ -3,33 +3,26 @@
 import copy
 import os
 from pathlib import Path
-import hw_compute
-import ov_upscaler
-from typing import Any, Dict, List, Optional
+from textures.scripts import hw_compute
+from textures.scripts import ov_upscaler
+from typing import Any, Dict, List
 
-from wot_common import CAMOS_META_ID, CAMOS_WOTMOD, CORE_META_ID, tank_meta_id
-from wot_discovery import (
+from textures.scripts.wot_common import CAMOS_META_ID, CAMOS_WOTMOD, CORE_META_ID, tank_meta_id
+from textures.scripts.wot_discovery import (
     CONFIG_IO_LOCK,
     DEFAULT_AM_MODEL,
     DEFAULT_ANM_MODEL,
-    DEFAULT_CONFIG_PATH,
-    DEFAULT_MASK_MODEL,
     effective_camo_scale,
-    effective_tank_am_scale,
-    effective_tank_anm_scale,
     resolve_camo_specs,
-    resolve_tank_textures,
     selected_camo_paths,
 )
-from attachment_textures import ATTACHMENT_WOTMOD, DEFAULT_ATTACHMENT_CACHE_DIR, build_attachment_wotmod
-from build_mod import (
-    DEFAULT_CACHE_DIR,
-    DEFAULT_OUT_DIR,
+from textures.scripts.attachment_textures import ATTACHMENT_WOTMOD, build_attachment_wotmod
+from textures.scripts.build_mod import (
     _sync_wotmod,
     build_camos_wotmod,
     build_texture_wotmod,
 )
-from unified_core import (
+from unified.unified_core import (
     ClientDeploymentTarget,
     CORE_WOTMOD,
     REPLAY_STUDIO_WOTMOD,
@@ -37,11 +30,9 @@ from unified_core import (
     apply_native_profile,
     build_camera_studio_wotmod,
     build_unified_core_wotmod,
-    clean_stale_version_packages,
     cleanup_sync_packages,
     effective_compute_mode,
     ensure_unified_config,
-    mutation_lock,
     normalize_shadows,
     plan_sync,
     resolve_albedo_tank_specs,
@@ -50,7 +41,7 @@ from unified_core import (
     sync_attachment_package,
     sync_camera_studio_package,
 )
-from verify_unified import _inspect_native_shadow, run_unified_verification
+from unified.verify_unified import _inspect_native_shadow, run_unified_verification
 from unified.web.desktop_shell import _runtime_paths, _wg
 from unified.web.jobs import JobManager
 

@@ -7,7 +7,7 @@ import struct
 import zipfile
 from pathlib import Path
 
-from trace_analyze import dxbc_blobs
+from shadows.trace_analyze import dxbc_blobs
 
 STOCK = "res/packages/shaders.pkg"
 

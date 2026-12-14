@@ -8,7 +8,7 @@ import struct
 from pathlib import Path
 from typing import Dict
 
-from wot_common import TYPE_BLOB, TYPE_FLOAT, TYPE_INT, TYPE_SECTION, TYPE_STRING, BWNode, encode_packed_xml
+from textures.scripts.wot_common import TYPE_BLOB, TYPE_FLOAT, TYPE_INT, TYPE_SECTION, TYPE_STRING, BWNode, encode_packed_xml
 
 # The app's own colours, from gui_static/styles.css.
 COLOURS = {

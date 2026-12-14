@@ -1,4 +1,3 @@
-import sys
 import threading
 import time
 import unittest
@@ -6,8 +5,7 @@ from pathlib import Path
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / 'shadows'))
-import shadow_patcher_gui as gui
+from shadows import legacy_tk_gui as gui
 
 
 class Widget:

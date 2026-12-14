@@ -749,7 +749,7 @@ def convert_srvgg_ncnn_to_openvino(
     ov.save_model(model, str(out_xml), compress_to_fp16=True)
 
     if verify and esr_exe.is_file() and input_img.is_file():
-        from ov_upscaler import upscale_rgb_openvino
+        from textures.scripts.ov_upscaler import upscale_rgb_openvino
 
         with tempfile.TemporaryDirectory(prefix="wot_ov_verify_") as tmp_dir:
             ncnn_png = Path(tmp_dir) / "ncnn.png"
@@ -885,7 +885,7 @@ def convert_rrdb_ncnn_to_openvino(
     ov.save_model(model, str(out_xml), compress_to_fp16=True)
 
     if verify and input_img.is_file():
-        from ov_upscaler import upscale_rgb_openvino
+        from textures.scripts.ov_upscaler import upscale_rgb_openvino
 
         with Image.open(input_img) as src_im:
             src_rgb = src_im.convert("RGB")

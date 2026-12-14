@@ -20,7 +20,7 @@ Changed your mind? **Restore Previous** undoes the last change, even if it was i
 
 - **Executable shadows:** tank and dynamic object shadows reach 600 m (trees stay at stock 12 m). Both camera paths use fixed cascade weights to prevent reversed splits in wide views. Apply again to update older installations.
 - **Keep detailed shadows farther out:** sharper shadows at a distance.
-- **D32 shadow atlas (2×, 3× or 4×):** higher-resolution shadows. Each step needs more video memory: 96, 216 or 384 MiB per shadow map. If your card can't do it, a smaller size is used.
+- **D32 shadow atlas (2Ã—, 3Ã— or 4Ã—):** higher-resolution shadows. Each step needs more video memory: 96, 216 or 384 MiB per shadow map. If your card can't do it, a smaller size is used.
 - **4K texture streaming:** gives big textures more memory. **Midrange** for 8 GB cards, **Enthusiast** for 16 GB.
 
 **Tip:** to see the newer muzzle flashes and impacts, turn on **Increase effects contrast** in the game's own graphics settings.
@@ -42,7 +42,7 @@ python -B shadow_patcher_gui.py --restore-previous
 ## Check that it works
 
 1. Apply again with `--probe`, start a battle and aim at sunlit ground.
-2. A **3×3** checker near the crosshair means tank shadows work, and **5×5** means tree shadows work.
+2. A **3Ã—3** checker near the crosshair means tank shadows work, and **5Ã—5** means tree shadows work.
 3. No checker? Look for `[eu-shadow-probe]` in `game.log`.
 4. Apply once more without `--probe` to remove the checkers.
 
@@ -58,9 +58,9 @@ python -B proxy\build_proxy.py        # d3d11.dll, then its tests (--install, --
 ```
 
 - The shader build refuses to run on shaders it doesn't recognise, and checks every result with Direct3D.
-- Tank shadows use four filtered reads for a 4�4 footprint. Magnified edges gain contrast gradually without a hard cutoff on faint shadows. The nearest two maps blend over 2 m. All transitions ease in and out, including the final fade at the configured range. Tree stages stay stock. See [capture results](docs/TRACE_CAPTURES.md#finding-10-small-tank-shadows-and-cascade-transitions).
-- **Graphics → Reflections** selects the SSR override (`std_effects/ssr.10`). The standalone builder includes it by default. Ambient occlusion uses the game's shaders.
-- `ssr.hlsl` traces up to 16 steps and fades near the screen border. `ssr_resolve.hlsl` sharpens high-confidence reflections using the existing neighbouring samples. See [measurements and limitations](docs/TRACE_CAPTURES.md#finding-9-reflections-and-ambient-shading-on-eu-2421).
+- Tank shadows use four filtered reads for a 4×4 footprint. Magnified edges gain contrast gradually without a hard cutoff on faint shadows. The nearest two maps blend over 2 m. All transitions ease in and out, including the final fade at the configured range. Tree stages stay stock. See [capture results](docs/FINDINGS.md).
+- **Graphics â†’ Reflections** selects the SSR override (`std_effects/ssr.10`). The standalone builder includes it by default. Ambient occlusion uses the game's shaders.
+- `ssr.hlsl` traces up to 16 steps and fades near the screen border. `ssr_resolve.hlsl` sharpens high-confidence reflections using the existing neighbouring samples. See [measurements and limitations](docs/FINDINGS.md).
 - Scenery shadows are written in HLSL (`asm_soft.hlsl`) and compiled with the Direct3D compiler in Windows. They need Direct3D 11 hardware. The app builds them with the core mod; `build.py` doesn't.
 - The proxy build checks that all 51 functions of the real `d3d11.dll` are there, then tests every atlas size.
 - Undo snapshots are in `<game>\.shadow-port\2.4.2.1`.
@@ -74,15 +74,15 @@ The file is `<game>\win64\eu_shadow_proxy.ini`. The app writes it for you, so yo
 | `Profile` | `Replay` | Which TankPort profile wrote the file |
 | `Enabled` | `1` | `0` turns the proxy off |
 | `BinaryPatch` | `1` | Patch the game in memory at startup. The app patches the EXE file instead and sets this to `0`. |
-| `AtlasScale`, `TreeAtlasScale` | `3`, `1` | Shadow resolution, 1–4 |
+| `AtlasScale`, `TreeAtlasScale` | `3`, `1` | Shadow resolution, 1â€“4 |
 | `SceneryAtlasScale` | `1` | `2` doubles the resolution of scenery shadows, for about 150 MB more video memory |
 | `UpgradeDepth32` | `1` | Use 32-bit shadow depth instead of 16-bit |
-| `DynamicShadowDistance` | `600.0` | Tank shadow distance, 70–600 m |
-| `TreeShadowDistance` | `12.0` | Tree shadow distance, 12–150 m |
+| `DynamicShadowDistance` | `600.0` | Tank shadow distance, 70â€“600 m |
+| `TreeShadowDistance` | `12.0` | Tree shadow distance, 12â€“150 m |
 | `DepthBiasScale` | `-1.0` | Shadow depth bias. Below `0` is automatic, `1.0` is stock. |
 | `SlopeBiasScale` | `0.20` | Shadow slope bias. Below `0` is automatic, `1.0` is stock. |
 | `CasterBiasScale` | `0.20` | Scales the bias the game adds to shadow casters |
 | `CasterFixedBiasCancel` | `0.0001` | Cancels the fixed bias in the tank shaders |
-| `FrontCullCasterVS` | empty | Tank shaders that cast shadows from their back faces, as a list of up to 16 hashes. Recommended: `b3a74bec86f9cb71, be04eb514ea30424`. Why: [TRACE_CAPTURES.md](docs/TRACE_CAPTURES.md). |
+| `FrontCullCasterVS` | empty | Tank shaders that cast shadows from their back faces, as a list of up to 16 hashes. Recommended: `b3a74bec86f9cb71, be04eb514ea30424`. Why: [FINDINGS.md](docs/FINDINGS.md). |
 | `WrapAllCallers` | `0` | `1` also affects the in-game browser and overlays |
 | `LogLevel` | `1` | `0` off, `1` normal, `2` detailed. The log is `win64\eu_shadow_proxy.log`. |

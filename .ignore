@@ -1,0 +1,8 @@
+installer/build/
+installer/.cache/
+tools/
+cache_upscaled*/
+MOD*/
+scratch/
+dist/
+__pycache__/

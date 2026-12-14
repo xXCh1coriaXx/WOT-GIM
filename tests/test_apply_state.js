@@ -1,16 +1,11 @@
-const assert = require("node:assert/strict");
-const test = require("node:test");
-const fs = require("node:fs");
-const vm = require("node:vm");
-const path = require("node:path");
+import assert from "node:assert/strict";
+import test from "node:test";
+import * as apply from "../unified/gui_static/js/apply.js";
 
-const source = fs.readFileSync(path.join(__dirname, "..", "unified", "gui_static", "js", "apply.js"), "utf8")
-  + `
-  const plain = (fn) => (...args) => JSON.parse(JSON.stringify(fn(...args)));
-  globalThis.api = { computeApplyState: plain(computeApplyState), applyUnits: plain(applyUnits), countGraphicsOptions };`;
-const context = { JSON };
-vm.runInNewContext(source, context);
-const { computeApplyState, applyUnits, countGraphicsOptions } = context.api;
+const plain = (fn) => (...args) => JSON.parse(JSON.stringify(fn(...args)));
+const { countGraphicsOptions } = apply;
+const computeApplyState = plain(apply.computeApplyState);
+const applyUnits = plain(apply.applyUnits);
 
 const emptyPlan = () => ({
   valid: true, total_actions: 0, core_build: false, core_sync: false, tanks_build: [], tanks_sync: [],
@@ -157,6 +152,28 @@ test("job running: title, stage, percent, Cancel", () => {
   assert.equal(run({ jobs: [{ id: 1, label: "Verify Unified", target: null, status: "running", percent: 5, detail: "" }] }).title,
     "Verify Unified…");
   assert.equal(run({ jobRunning: true }).kind, "working");
+});
+
+test("job running: a tank's texture counter, never file names", () => {
+  const job = { id: 1, label: "Tiger", target: "a", status: "running", percent: 25, tank: "tiger", current: 12, total: 48,
+    detail: "tiger: hull_AM.dds (4096x4096)" };
+  assert.equal(run({ jobs: [job] }).text, "25% done · 12 of 48 textures");
+  const batch = run({ jobs: [{ ...job, status: "done" }, { ...job, id: 2, current: 60 }] });
+  assert.equal(batch.text, "Step 2 of 2 · Tiger · 48 of 48 textures");
+  assert.equal(apply.textureCounter({ ...job, tank: null }), "", "upscale or core steps have no tank");
+  assert.equal(apply.textureCounter({ ...job, total: 0 }), "");
+});
+
+test("patch day: one line only when the game changed and options are paused", () => {
+  const status = (patch) => ({ client: { version: "2.4.3.0" }, client_patch: patch });
+  assert.equal(apply.patchDayLine(status({ match: true, verified_version: "2.4.2.1", paused: [] })), "");
+  assert.equal(apply.patchDayLine(status({ match: false, verified_version: "2.4.2.1", paused: [] })), "");
+  assert.equal(apply.patchDayLine({ client: {} }), "");
+  assert.equal(apply.patchDayLine(status({ match: false, verified_version: "2.4.2.1", paused: ["water_effects"] })),
+    "Game version 2.4.3.0 isn't supported yet: 1 graphics option is paused until WOT G.I.M is updated. "
+    + "Tank textures and Camera Studio still work.");
+  assert.match(apply.patchDayLine(status({ match: false, paused: ["dynamic_shadows", "exe_shadow_patch"] })),
+    /: 2 graphics options are paused/);
 });
 
 test("job running wins over a running game and pending changes", () => {

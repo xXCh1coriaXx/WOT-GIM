@@ -1,10 +1,7 @@
-"use strict";
+export const $ = (id) => document.getElementById(id);
 
-const W = (window.WotGim = window.WotGim || {});
-const $ = (id) => document.getElementById(id);
-
-const PAGE_SIZE = 60;
-const MAX_LOG_LINES = 300;
+export const PAGE_SIZE = 60;
+export const MAX_LOG_LINES = 300;
 const SETUP_STATE = {
   ok: ["OK", "pill-green"],
   action: ["Recommended", "pill-amber"],
@@ -13,7 +10,7 @@ const SETUP_STATE = {
   info: ["Info", "pill-neutral"],
 };
 
-const state = (W.state = {
+export const state = {
   status: null,
   config: null,
   savedConfig: null,
@@ -69,17 +66,10 @@ const state = (W.state = {
   firstStart: false, // this session started with no game folder, missing parts or no tanks
   firstApplyShown: false,
   settingsSection: "game",
-});
+};
 
-let refreshStatusTimer = null;
-let refreshStorageTimer = null;
-let saveInFlight = null;
-let lastReportedDirty = false;
-let camoLoadPromise = null;
-let camoLoadGeneration = 0;
-let camoGeneration = 0;
 
-function escapeHtml(str) {
+export function escapeHtml(str) {
   return String(str ?? "")
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")
@@ -87,7 +77,7 @@ function escapeHtml(str) {
     .replace(/"/g, "&quot;");
 }
 
-function formatBytes(bytes) {
+export function formatBytes(bytes) {
   if (bytes == null || Number.isNaN(Number(bytes))) return "—";
   const num = Number(bytes);
   if (num === 0) return "0 B";
@@ -96,7 +86,7 @@ function formatBytes(bytes) {
   return `${(num / Math.pow(1024, i)).toFixed(i === 0 ? 0 : 1)} ${units[i]}`;
 }
 
-function toast(message, kind = "ok") {
+export function toast(message, kind = "ok") {
   const el = document.createElement("div");
   el.className = `toast ${kind}`;
   el.textContent = message;
@@ -105,7 +95,7 @@ function toast(message, kind = "ok") {
   setTimeout(() => el.remove(), 4000);
 }
 
-function debounce(fn, delayMs = 150) {
+export function debounce(fn, delayMs = 150) {
   let timer = null;
   return (...args) => {
     if (timer) clearTimeout(timer);
@@ -115,5 +105,3 @@ function debounce(fn, delayMs = 150) {
     }, delayMs);
   };
 }
-
-W.debounce = debounce;

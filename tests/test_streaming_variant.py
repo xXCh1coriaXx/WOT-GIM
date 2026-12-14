@@ -1,4 +1,3 @@
-import sys
 import tempfile
 import unittest
 import zipfile
@@ -6,9 +5,8 @@ from pathlib import Path
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "textures" / "scripts"))
-import streaming_variant as sv  # noqa: E402
-from wot_common import (  # noqa: E402
+from textures.scripts import streaming_variant as sv  # noqa: E402
+from textures.scripts.wot_common import (  # noqa: E402
     TYPE_BLOB, TYPE_INT, TYPE_SECTION, TYPE_STRING, BWNode, decode_packed_xml, encode_packed_xml, write_wotmod_stored,
 )
 

@@ -6,9 +6,9 @@ import time
 import zipfile
 from pathlib import Path
 
-from build import write_atomic
-from patch_water_effects import TRACKSLIP_WOTMOD_MEMBER
-from wot_common import CORE_WOTMOD
+from shadows.build import write_atomic
+from shadows.patch_water_effects import TRACKSLIP_WOTMOD_MEMBER
+from textures.scripts.wot_common import CORE_WOTMOD
 
 STOCK = "stock"
 REFRESH_ERROR = "Couldn't refresh the game's data cache. Close World of Tanks and the launcher, then apply again."

@@ -5,20 +5,17 @@ import json
 import os
 import re
 import subprocess
-import sys
 import time
 import uuid
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-if __name__ == "__main__":
-    sys.path[:0] = [str(ROOT / name) for name in ("", "shadows", "textures/scripts", "unified")]
 
-from build import PROFILE_STATE, write_atomic
+from shadows.build import PROFILE_STATE as PROFILE_STATE, write_atomic
 from frame_inspector import engine
-from profile_transaction import ProfileTransaction, profile_lock, read_file
+from shadows.profile_transaction import ProfileTransaction, profile_lock, read_file
 from shadows.proxy.build_proxy import ensure_dll_is_ours, ensure_wot_not_running
-from wot_lock import mutation_lock
+from textures.scripts.wot_lock import mutation_lock
 
 DLL = Path("win64/d3d11.dll")
 INI = Path("win64/eu_shadow_proxy.ini")

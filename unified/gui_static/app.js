@@ -1,9 +1,14 @@
-import { openTextureComparison, bindComparisonDialog } from "/static/comparison.js";
+import { state } from "/static/js/state.js";
+import { apiFetch } from "/static/js/api.js";
+import { connectSSE, loadGarageSnapshot, loadVehicleFacts, refreshConfig, refreshStatus, setReloading } from "/static/js/core.js";
+import { hasUnsavedEdits } from "/static/js/draft.js";
+import { PAGE_TAB, setDrawerOpen, showPage, startGamePolling } from "/static/js/shell.js";
+import { loadSetup, restoreSettingsSection } from "/static/js/settings.js";
+import { bindEvents } from "/static/js/events.js";
+import { bindComparisonDialog } from "/static/comparison.js";
 
 (() => {
   "use strict";
-
-  Object.assign(window, { openTextureComparison, bindComparisonDialog });
 
   function applyStartupTab() {
     if (state.userSwitchedTab) return false;

@@ -1,6 +1,5 @@
 import os
 import shutil
-import sys
 import tempfile
 import threading
 import unittest
@@ -11,11 +10,14 @@ from unittest import mock
 from PIL import Image
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / 'textures' / 'scripts'))
-import build_mod as b
-import wot_common
-import wot_discovery
+from textures.scripts import build_mod as b
+from textures.scripts import wot_common
+from textures.scripts import wot_discovery
 
+
+from textures.scripts import camo_packer as texture_camo_packer  # noqa: E402
+from textures.scripts import tank_packer as texture_tank_packer  # noqa: E402
+from textures.scripts import upscale_runner as texture_upscale_runner  # noqa: E402
 
 class TextureIntegrityTests(unittest.TestCase):
     def setUp(self):
@@ -52,8 +54,8 @@ class TextureIntegrityTests(unittest.TestCase):
                       cache_dir=str(self.out), game_dir=str(self.root), pkg_zips={},
                       texconv_path='', esr_path='', use_ai=True, rebuild_cache=False,
                       work_dir=str(self.root), src_textures_dir=None, am_model='model')
-        with mock.patch.object(b, 'ov_upscaler', None), \
-             mock.patch.object(b, '_extract_pkg_dds_as_rgba', return_value=Image.new('RGBA', (8,8), (1,2,3,255))):
+        with mock.patch.object(texture_tank_packer, 'ov_upscaler', None), \
+             mock.patch.object(texture_tank_packer, '_extract_pkg_dds_as_rgba', return_value=Image.new('RGBA', (8,8), (1,2,3,255))):
             b.get_source_rgba(**kwargs)
         lanczos = b.tank_cache_path(str(self.root), 'british', 'GB01_Test', 'hull_AM', 'source.pkg', 'lanczos', 16, 16, str(self.out))
         ai = b.tank_cache_path(str(self.root), 'british', 'GB01_Test', 'hull_AM', 'source.pkg', 'model', 16, 16, str(self.out))
@@ -67,8 +69,8 @@ class TextureIntegrityTests(unittest.TestCase):
         def encode(*args, **kwargs):
             cancel.set()
             return bytes(sum(wot_common.calc_dxt_mip_size(max(1,16 >> i), max(1,16 >> i), 'DXT1') for i in range(5)))
-        with mock.patch.object(b, 'get_source_rgba', return_value=Image.new('RGBA', (16,16))), \
-             mock.patch.object(b, '_texconv_encode', side_effect=encode):
+        with mock.patch.object(texture_tank_packer, 'get_source_rgba', return_value=Image.new('RGBA', (16,16))), \
+             mock.patch.object(texture_tank_packer, '_texconv_encode', side_effect=encode):
             with self.assertRaises(b.BuildCancelled):
                 b.build_texture_wotmod('test', game_dir=str(self.root), out_dir=str(self.out),
                                        cache_dir=str(self.out), tank_spec=self.spec, cancel_event=cancel,
@@ -78,8 +80,8 @@ class TextureIntegrityTests(unittest.TestCase):
     def test_successful_tank_has_recipe_and_stored_members(self):
         def encode(*args, **kwargs):
             return bytes(sum(wot_common.calc_dxt_mip_size(max(1,16 >> i), max(1,16 >> i), 'DXT1') for i in range(5)))
-        with mock.patch.object(b, 'get_source_rgba', return_value=Image.new('RGBA', (16,16))), \
-             mock.patch.object(b, '_texconv_encode', side_effect=encode):
+        with mock.patch.object(texture_tank_packer, 'get_source_rgba', return_value=Image.new('RGBA', (16,16))), \
+             mock.patch.object(texture_tank_packer, '_texconv_encode', side_effect=encode):
             result = b.build_texture_wotmod('test', game_dir=str(self.root), out_dir=str(self.out),
                                             cache_dir=str(self.out), tank_spec=self.spec, src_textures_dir=None)
         recipe = b.tank_recipe_digest(str(self.root), self.spec, b.DEFAULT_AM_MODEL, b.DEFAULT_ANM_MODEL, None)
@@ -113,8 +115,8 @@ class TextureIntegrityTests(unittest.TestCase):
             cache_key='test', name='Test', aliases=(), nation='british', split=False,
         )
         header = wot_common.build_dds_header(16, 16, 5, 'DXT1')
-        with mock.patch.object(b, 'get_camo_rgba', return_value=Image.new('RGBA', (16, 16))), \
-             mock.patch.object(b, '_texconv_encode', return_value=header):
+        with mock.patch.object(texture_camo_packer, 'get_camo_rgba', return_value=Image.new('RGBA', (16, 16))), \
+             mock.patch.object(texture_camo_packer, '_texconv_encode', return_value=header):
             with self.assertRaisesRegex(ValueError, 'Invalid encoded camouflage texture'):
                 b.build_camos_wotmod(game_dir=str(self.root), out_dir=str(self.out),
                                      cache_dir=str(self.out), camo_specs=[camo], src_textures_dir=None)
@@ -223,7 +225,7 @@ class TextureIntegrityTests(unittest.TestCase):
             with PILImage.open(src) as image:
                 image.convert('RGB').save(dst)
             return mock.Mock(returncode=0)
-        with mock.patch.object(b, 'run_subprocess_ecore', side_effect=run):
+        with mock.patch.object(texture_upscale_runner, 'run_subprocess_ecore', side_effect=run):
             result = b._run_realesrgan_rgb(Image.new('RGB', (4,4), (128,128,0)), 'fake.exe', 'm', '4')
         self.assertEqual(result.getpixel((0,0)), (128,128,0))
 

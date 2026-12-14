@@ -1,6 +1,7 @@
 """Build a local dynamic-shadow override for World of Tanks EU."""
 
 import argparse
+import json
 from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass, field
 from hashlib import sha256
@@ -12,12 +13,13 @@ import xml.etree.ElementTree as ET
 from zipfile import BadZipFile, ZIP_STORED, ZipFile, ZipInfo
 from zlib import crc32
 
-from asm_kernel import ASM_STAGES, SSR_SOURCES, patch_asm_dxbc, patch_ssr_dxbc
-from effect import extract_stages, replace_stages
-from resource_probe import MOD_RESOURCE, compile_resource_probe
-from shadow_kernel import COVERAGE_STAGE_INDICES, PATCHED_STAGE_INDICES, patch_dxbc, probe_stage
-from terrain_kernel import TERRAIN_LITERALS, patch_terrain_dxbc
-from validate_shader import (
+from shadows.asm_kernel import ASM_STAGES, SSR_SOURCES, patch_asm_dxbc, patch_ssr_dxbc
+from shadows.effect import extract_stages, replace_stages
+from shadows.particle_kernel import particle_specs
+from shadows.resource_probe import MOD_RESOURCE, compile_resource_probe
+from shadows.shadow_kernel import COVERAGE_STAGE_INDICES, PATCHED_STAGE_INDICES, patch_dxbc, probe_stage
+from shadows.terrain_kernel import TERRAIN_LITERALS, patch_terrain_dxbc
+from shadows.validate_shader import (
     CREATE_HULL_SHADER_SLOT,
     CREATE_PIXEL_SHADER_SLOT,
     CREATE_VERTEX_SHADER_SLOT,
@@ -28,9 +30,10 @@ from validate_shader import (
 )
 
 
-CLIENT_VERSION = "v.2.4.2.1 #1011"
-CLIENT_BUILD = "2672068"
-MOD_DIRECTORY = "2.4.2.1"
+_CLIENT_MANIFEST = json.loads((Path(__file__).resolve().parents[1] / "client_manifest.json").read_text(encoding="utf-8"))
+CLIENT_VERSION = _CLIENT_MANIFEST["CLIENT_VERSION"]
+CLIENT_BUILD = _CLIENT_MANIFEST["CLIENT_BUILD"]
+MOD_DIRECTORY = _CLIENT_MANIFEST["MOD_DIRECTORY"]
 PROFILE_STATE = Path(".shadow-port") / MOD_DIRECTORY
 MOD_NAME = "zz_eu_dynamic_tank_shadows.wotmod"
 SUPERSEDED_MOD = "zz_shadows_300m.wotmod"
@@ -38,12 +41,8 @@ PROJECT_DIR = Path(__file__).resolve().parent
 
 def _detected_client() -> Path:
     """WOT_GAME_DIR, a detected client, or the Game Center default (textures/scripts/wot_locate.py)."""
-    import sys  # noqa: PLC0415
 
-    scripts = str(Path(__file__).resolve().parents[1] / "textures" / "scripts")
-    if scripts not in sys.path:
-        sys.path.append(scripts)
-    from wot_locate import default_game_dir  # noqa: PLC0415
+    from textures.scripts.wot_locate import default_game_dir  # noqa: PLC0415
 
     return Path(default_game_dir())
 
@@ -58,7 +57,7 @@ def package_recipe(*source_files: str) -> bytes:
 
 SHADOW_RECIPE_SOURCES = (
     "asm_kernel.py", "asm_soft.hlsl", "ssr.hlsl", "ssr_resolve.hlsl",
-    "build.py", "effect.py", "shadow_kernel.py", "terrain_kernel.py", "validate_shader.py",
+    "build.py", "effect.py", "particle_kernel.py", "shadow_kernel.py", "terrain_kernel.py", "validate_shader.py",
 )
 SHADOW_PACKAGE_RECIPE = package_recipe(*SHADOW_RECIPE_SOURCES)
 
@@ -79,7 +78,7 @@ class EffectSpec:
 EFFECT_SPECS: tuple[EffectSpec, ...] = (
     EffectSpec(
         path="shaders/shadow/dynamic_shadows.10.dx11.fxo",
-        sha256="fc760eca513e74e886654c289b4db3bc32ac6f2fa2e7c8c75a8d037cacd832c5",
+        sha256=_CLIENT_MANIFEST["fxo_sha256"][0],
         stage_count=21,
         patched_indices=PATCHED_STAGE_INDICES,
         probe_indices=COVERAGE_STAGE_INDICES,
@@ -88,7 +87,7 @@ EFFECT_SPECS: tuple[EffectSpec, ...] = (
     ),
     EffectSpec(
         path="shaders/shadow/dynamic_shadows.11.dx11.fxo",
-        sha256="d870c2e3b010f9644a838cd47d88add07ead0c4a5d86074dcfad1af891367df6",
+        sha256=_CLIENT_MANIFEST["fxo_sha256"][1],
         stage_count=21,
         patched_indices=PATCHED_STAGE_INDICES,
         probe_indices=COVERAGE_STAGE_INDICES,
@@ -97,7 +96,7 @@ EFFECT_SPECS: tuple[EffectSpec, ...] = (
     ),
     EffectSpec(
         path="shaders/std_effects/ssr.10.dx11.fxo",
-        sha256="5f75e0ab927aa36f65e0add157ec45154e806a38e9fade64d7550dedcd640099",
+        sha256=_CLIENT_MANIFEST["fxo_sha256"][2],
         stage_count=14,
         patched_indices=frozenset(SSR_SOURCES),
         probe_indices=frozenset(SSR_SOURCES),
@@ -107,9 +106,14 @@ EFFECT_SPECS: tuple[EffectSpec, ...] = (
 )
 
 
+# Opt-in: only an explicit member list selects them, so default and standalone builds are unchanged.
+PARTICLE_SPECS = particle_specs(EffectSpec)
+PARTICLE_RESOURCES = frozenset(f"res/{spec.path}" for spec in PARTICLE_SPECS)
+
+
 GROUND_RELIEF_SPEC = EffectSpec(
     path="shaders/terrain/terrain2_5_adaptive_mesh.10.dx11.fxo",
-    sha256="1c64ec5a04801aa09e5185ad46f7bb47c837b68c5cf83f62dd97b61d55b67b2a",
+    sha256=_CLIENT_MANIFEST["fxo_sha256"][3],
     stage_count=177,
     patched_indices=frozenset(TERRAIN_LITERALS),
     probe_indices=frozenset(TERRAIN_LITERALS),
@@ -131,8 +135,8 @@ SCENERY_SHADOW_SPECS = tuple(
         shader_model_5=True,
     )
     for level, digest in (
-        ("10", "44a407dc1173859affae5324514953ee2e52cb07b8bbb8ac370906549cb534ed"),
-        ("11", "ca45e13d45a241d3d1e64fc190830cdea1fde8954f0d0349e0c89127760d9caa"),
+        ("10", _CLIENT_MANIFEST["fxo_sha256"][4]),
+        ("11", _CLIENT_MANIFEST["fxo_sha256"][5]),
     )
 )
 
@@ -238,7 +242,8 @@ def _build_members(client: Path, specs: Collection[EffectSpec]) -> dict[str, byt
 def make_mod(client: Path, *, probe: bool = False, reuse_verified: bool = False,
              members: Collection[str] | None = None) -> bytes:
     check_client(client)
-    specs = tuple(spec for spec in EFFECT_SPECS if members is None or spec.path in members)
+    specs = EFFECT_SPECS if members is None else tuple(
+        spec for spec in (*EFFECT_SPECS, *PARTICLE_SPECS) if spec.path in members)
     if members is not None and set(members) != {spec.path for spec in specs}:
         raise ValueError("Unknown shader effect requested")
     expected_members = [f"res/{spec.path}" for spec in specs]
@@ -435,11 +440,11 @@ def main() -> None:
         write_atomic(output, result)
         print(f"Wrote {output} ({len(result)} bytes, SHA-256 {sha256(result).hexdigest()})")
         if args.install:
-            from patch_xml_optimizations import (
+            from shadows.patch_xml_optimizations import (
                 STREAMING_MODES,
                 inspect_streaming_config,
             )
-            from shadow_patcher_gui import (
+            from shadows.profile_apply import (
                 EXE_REL_PATH,
                 INI_REL_PATH,
                 MOD_REL_PATH,

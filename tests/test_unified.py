@@ -4,7 +4,6 @@ import importlib.util
 import io
 import json
 import os
-import sys
 import tempfile
 import threading
 import unittest
@@ -24,16 +23,13 @@ REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 UNIFIED_DIR = os.path.join(REPO_ROOT, "unified")
 TEXTURES_SCRIPTS = os.path.join(REPO_ROOT, "textures", "scripts")
 SHADOWS_DIR = os.path.join(REPO_ROOT, "shadows")
-for _p in (TEXTURES_SCRIPTS, SHADOWS_DIR, UNIFIED_DIR):
-    if _p not in sys.path:
-        sys.path.insert(0, _p)
 
-import build_mod  # noqa: E402
-import ov_upscaler  # noqa: E402
-import wot_common  # noqa: E402
-import unified_core  # noqa: E402
-import verify_unified  # noqa: E402
-import wot_discovery  # noqa: E402
+from textures.scripts import build_mod  # noqa: E402
+from textures.scripts import ov_upscaler  # noqa: E402
+from textures.scripts import wot_common  # noqa: E402
+from unified import unified_core  # noqa: E402
+from unified import verify_unified  # noqa: E402
+from textures.scripts import wot_discovery  # noqa: E402
 
 # Load the unified web GUI under a stable module name for test patches.
 _spec = importlib.util.spec_from_file_location("unified_web_gui", os.path.join(UNIFIED_DIR, "web_gui.py"))
@@ -49,6 +45,9 @@ def _auth_headers(base):
 
 GAME_DIR = os.environ.get("WOT_GAME_DIR", r"c:\Games\World_of_Tanks_EU_(2)")
 
+
+from unified.core import deployer as core_deployer, planner as core_planner  # noqa: E402
+from textures.scripts import camo_packer as texture_camo_packer, upscale_runner as texture_upscale_runner  # noqa: E402
 
 class TestUnifiedCore(unittest.TestCase):
     @unittest.skipUnless(os.path.isdir(GAME_DIR), f"WoT client not found at {GAME_DIR}")
@@ -150,10 +149,10 @@ class TestUnifiedCore(unittest.TestCase):
                 return tank_archive
 
             with (
-                mock.patch.object(unified_core, "detect_client_paths", return_value={"valid": True, "version": "2.4.2.0", "mods_dir": mods_dir}),
-                mock.patch.object(unified_core, "resolve_active_tank_specs", return_value={"cruiser_iv": spec}),
-                mock.patch.object(unified_core, "build_unified_core_wotmod", side_effect=_fake_core),
-                mock.patch.object(unified_core, "build_texture_wotmod", side_effect=_fake_tank) as build,
+                mock.patch.object(core_deployer, "detect_client_paths", return_value={"valid": True, "version": "2.4.2.0", "mods_dir": mods_dir}),
+                mock.patch.object(core_planner, "resolve_active_tank_specs", return_value={"cruiser_iv": spec}),
+                mock.patch.object(core_deployer, "build_unified_core_wotmod", side_effect=_fake_core),
+                mock.patch.object(core_deployer, "build_texture_wotmod", side_effect=_fake_tank) as build,
             ):
                 res = unified_core.apply_unified(client_dir, cfg, out_dir=out_dir, apply_native=False)
             build.assert_called_once()
@@ -341,7 +340,7 @@ class TestUnifiedWebGUI(unittest.TestCase):
                 thread.join(timeout=2)
 
     def test_attachment_apply_builds_shared_archive_once_and_preserves_foreign_file(self):
-        import attachment_textures
+        from textures.scripts import attachment_textures
 
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -373,7 +372,7 @@ class TestUnifiedWebGUI(unittest.TestCase):
                 return original, attachment_textures.checked_dds(original), top, attachment_textures.checked_dds(top)
 
             with (
-                mock.patch.object(unified_core, "resolve_attachment_assets", return_value=resolved),
+                mock.patch.object(core_planner, "resolve_attachment_assets", return_value=resolved),
                 mock.patch.object(unified_web_gui, "DEFAULT_OUT_DIR", str(out)),
                 mock.patch.object(unified_web_gui.ClientDeploymentTarget, "require_current"),
                 mock.patch.object(unified_web_gui, "_inspect_native_shadow", return_value={}),
@@ -522,7 +521,7 @@ class TestUnifiedWebGUI(unittest.TestCase):
                 t.join(timeout=2)
 
     def test_legacy_config_wotmod_normalization_and_xml_detection(self):
-        import patch_xml_optimizations as pxo
+        from shadows import patch_xml_optimizations as pxo
 
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -682,7 +681,7 @@ class TestUnifiedWebGUI(unittest.TestCase):
                 t.join(timeout=2)
 
     def test_legacy_config_wotmod_normalization_and_xml_detection(self):
-        import patch_xml_optimizations as pxo
+        from shadows import patch_xml_optimizations as pxo
 
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -711,7 +710,7 @@ class TestUnifiedWebGUI(unittest.TestCase):
             self.assertTrue(pxo.has_4k_texture_mods(root))
 
     def test_legacy_config_wotmod_normalization_and_xml_detection(self):
-        import patch_xml_optimizations as pxo
+        from shadows import patch_xml_optimizations as pxo
 
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -748,7 +747,7 @@ class TestUnifiedWebGUI(unittest.TestCase):
         m0 = build_mod.stamp_camo_mip_badges(rgb_im, "CAMO_RGB", 0)
         m1 = build_mod.stamp_camo_mip_badges(rgb_im.resize((128, 128)), "CAMO_RGB", 1)
         m0_arr = np.asarray(m0)
-        m1_arr = np.asarray(m1)
+        np.asarray(m1)
         self.assertTrue(np.array_equal(m0_arr[:, :, 3], rgb_arr[:, :, 3]))
         self.assertFalse(np.array_equal(m0_arr[:, :, :3], rgb_arr[:, :, :3]))
         self.assertNotEqual(m0.size, m1.size)
@@ -806,8 +805,8 @@ class TestUnifiedWebGUI(unittest.TestCase):
                 payload_size = sum(wot_common.calc_dxt_mip_size(max(1, w >> i), max(1, h >> i), "DXT5") for i in range(cnt))
                 return hdr + (b"\x00" * payload_size)
 
-            with mock.patch.object(build_mod, "get_camo_rgba", return_value=fake_img), \
-                 mock.patch.object(build_mod, "_texconv_encode", side_effect=_fake_texconv):
+            with mock.patch.object(texture_camo_packer, "get_camo_rgba", return_value=fake_img), \
+                 mock.patch.object(texture_camo_packer, "_texconv_encode", side_effect=_fake_texconv):
                 c_out = build_mod.build_camos_wotmod(
                     game_dir=str(game_dir),
                     out_dir=str(out_dir),
@@ -836,7 +835,7 @@ class TestUnifiedWebGUI(unittest.TestCase):
         self.assertEqual(build_mod.resolve_active_tank_specs({"tanks": []}, GAME_DIR), {})
 
         # 2. sha256_file caches by (path, size, mtime_ns) and invalidates when size/content changes
-        import verify_mod
+        from textures.scripts import verify_mod
         with tempfile.TemporaryDirectory() as tmp:
             p = os.path.join(tmp, "sample.bin")
             with open(p, "wb") as f:
@@ -850,7 +849,7 @@ class TestUnifiedWebGUI(unittest.TestCase):
             self.assertNotEqual(d1, d3)
 
         # 3. detect_compute_devices caches OpenVINO probing across calls
-        import hw_compute
+        from textures.scripts import hw_compute
         hw_compute._detect_compute_devices_cached.cache_clear()
         with mock.patch.object(hw_compute, "detect_cpu_topology", return_value={"total_cores": 8, "e_cores": 4, "e_core_mask": 0xF}) as topo_mock:
             a = hw_compute.detect_compute_devices()
@@ -860,7 +859,7 @@ class TestUnifiedWebGUI(unittest.TestCase):
             self.assertNotIn("MUTATED", b["openvino_devices"])
 
         # 4. ov_upscaler.upscale_rgb_openvino aborts promptly when cancel_event is set
-        import ov_upscaler
+        from textures.scripts import ov_upscaler
         cancel = threading.Event()
         cancel.set()
         fake_compiled = mock.MagicMock()
@@ -965,7 +964,7 @@ class TestUnifiedWebGUI(unittest.TestCase):
                 t.join(timeout=2)
 
     def test_legacy_config_wotmod_normalization_and_xml_detection(self):
-        import patch_xml_optimizations as pxo
+        from shadows import patch_xml_optimizations as pxo
 
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -1115,8 +1114,9 @@ class TestUnifiedWebGUI(unittest.TestCase):
                     return {}
                 return {"cruiser_iv": tank_spec_with_chassis if t.get("include_chassis") else tank_spec}
 
-            with mock.patch.object(unified_core, "resolve_albedo_tank_specs", side_effect=_resolve), \
-                 mock.patch.object(unified_core, "build_texture_wotmod", side_effect=fake_build_tank):
+            with mock.patch.object(core_planner, "resolve_albedo_tank_specs", side_effect=_resolve), \
+                 mock.patch.object(core_deployer, "resolve_albedo_tank_specs", side_effect=_resolve), \
+                 mock.patch.object(core_deployer, "build_texture_wotmod", side_effect=fake_build_tank):
                 p0 = unified_core.plan_sync(str(game_dir), str(out_dir), cfg)
                 self.assertTrue(p0["core_build"])
                 self.assertEqual(p0["tanks_build"], ["cruiser_iv"])
@@ -1563,9 +1563,9 @@ class TestUnifiedWebGUI(unittest.TestCase):
 
         with (
             mock.patch.object(ov_upscaler, "has_openvino_model", return_value=True),
-            mock.patch.object(build_mod, "_has_realesrgan_model", return_value=True),
+            mock.patch.object(texture_upscale_runner, "_has_realesrgan_model", return_value=True),
             mock.patch.object(ov_upscaler, "has_hardware_accelerator", return_value=False),
-            mock.patch.object(build_mod, "_run_realesrgan_rgb", return_value=expected_vk) as vk_mock,
+            mock.patch.object(texture_upscale_runner, "_run_realesrgan_rgb", return_value=expected_vk) as vk_mock,
             mock.patch.object(ov_upscaler, "upscale_rgb_openvino", return_value=expected_ov) as ov_mock,
         ):
             out = build_mod._upscale_rgb(im, __file__, "ultrasharp-4x", compute_mode="auto")
@@ -1575,9 +1575,9 @@ class TestUnifiedWebGUI(unittest.TestCase):
 
         with (
             mock.patch.object(ov_upscaler, "has_openvino_model", return_value=True),
-            mock.patch.object(build_mod, "_has_realesrgan_model", return_value=True),
+            mock.patch.object(texture_upscale_runner, "_has_realesrgan_model", return_value=True),
             mock.patch.object(ov_upscaler, "has_hardware_accelerator", return_value=True),
-            mock.patch.object(build_mod, "_run_realesrgan_rgb", return_value=expected_vk) as vk_mock,
+            mock.patch.object(texture_upscale_runner, "_run_realesrgan_rgb", return_value=expected_vk) as vk_mock,
             mock.patch.object(ov_upscaler, "upscale_rgb_openvino", return_value=expected_ov) as ov_mock,
         ):
             out = build_mod._upscale_rgb(im, __file__, "ultrasharp-4x", compute_mode="auto")
@@ -1652,7 +1652,7 @@ class TestUnifiedWebGUI(unittest.TestCase):
                 t.join(timeout=2)
 
     def test_legacy_config_wotmod_normalization_and_xml_detection(self):
-        import patch_xml_optimizations as pxo
+        from shadows import patch_xml_optimizations as pxo
 
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

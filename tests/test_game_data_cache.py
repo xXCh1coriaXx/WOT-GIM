@@ -1,19 +1,20 @@
 import json
 import os
 import shutil
-import sys
 import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "unified"))
-import unified_core as core
-import game_data_cache as cache
-import shadow_patcher_gui as spg
-import verify_unified as verify
+from unified import unified_core as core
+from unified import game_data_cache as cache
+from shadows import build as shadows_build
+from shadows import profile_apply as spg
+from unified import verify_unified as verify
 from unified.web import shadows_api
 
+
+from unified.core import planner as core_planner  # noqa: E402
 
 class VehicleDataCacheTests(unittest.TestCase):
     def setUp(self):
@@ -35,7 +36,8 @@ class VehicleDataCacheTests(unittest.TestCase):
         self.cfg = {"game_dir": str(self.game), "tanks": [], "include_camos": False, "replay_cam_enabled": False,
                     "shadows": {"water_effects": True}}
         self.enterContext(mock.patch.object(spg, "is_wot_running", return_value=False))
-        self.enterContext(mock.patch.object(core, "core_archive_matches", return_value=True))
+        self.client_check = self.enterContext(mock.patch.object(shadows_build, "check_client"))
+        self.enterContext(mock.patch.object(core_planner, "core_archive_matches", return_value=True))
         self.enterContext(mock.patch.object(verify, "core_archive_matches", return_value=True))
         self.make_core(self.mods)
         shutil.copyfile(self.mods / core.CORE_WOTMOD, self.out / core.CORE_WOTMOD)
@@ -202,6 +204,25 @@ class VehicleDataCacheTests(unittest.TestCase):
         self.assertFalse(self.data.exists())
         self.assertEqual(get_status()["shadow_features"]["water_effects"]["state"], "applied")
 
+    def test_patch_day_pauses_client_specific_options_in_status(self):
+        def status():
+            return verify.get_unified_status(str(self.game), str(self.out), self.cfg,
+                                             prefs_path=str(self.game / "preferences.xml"), include_diagnostics=False)
+
+        self.assertEqual(status()["client_patch"], {"match": True, "verified_version": "2.4.2.1", "paused": []})
+        self.client_check.side_effect = ValueError("Expected client")
+        self.cfg["shadows"]["exe_shadow_patch"] = True
+        current = status()
+        self.assertFalse(current["client_patch"]["match"])
+        shadows = core.normalize_shadows(self.cfg["shadows"])
+        expected = [key for key in (*core.SHADER_MEMBERS, "soft_scenery_shadows", "water_effects",
+                                    *core.NATIVE_FEATURE_KEYS) if shadows[key]]
+        self.assertEqual(current["client_patch"]["paused"], expected)
+        self.assertIn("exe_shadow_patch", expected)
+        self.assertNotIn("terrain_visuals", expected)
+        self.assertEqual(current["shadow_features"]["water_effects"]["state"], "paused")
+        self.assertTrue(self.cfg["shadows"]["water_effects"], "the saved setting must stay on")
+
     def test_installation_check_reports_stale_cache(self):
         def cache_check():
             with mock.patch.object(verify, "_read_preferences_tq", return_value=(False, None, "fixture")):
@@ -270,8 +291,8 @@ class PackageOwnershipPlanTests(unittest.TestCase):
         core.write_wotmod_stored(str(self.out / spec["wotmod"]), {"res/a.dds": b"ours"},
                                  meta={"id": core.tank_meta_id("t1")})
         self.occupy(spec["wotmod"], core.tank_meta_id("other_tank"))
-        self.enterContext(mock.patch.object(core, "resolve_albedo_tank_specs", return_value={"t1": spec}))
-        self.enterContext(mock.patch.object(core, "tank_archive_matches", return_value=True))
+        self.enterContext(mock.patch.object(core_planner, "resolve_albedo_tank_specs", return_value={"t1": spec}))
+        self.enterContext(mock.patch.object(core_planner, "tank_archive_matches", return_value=True))
         plan = self.plan()
         self.assertEqual(plan["tanks_sync"], [])
         self.assertTrue(any(spec["wotmod"] in error for error in plan["package_errors"]))
@@ -283,9 +304,9 @@ class PackageOwnershipPlanTests(unittest.TestCase):
         self.assertEqual(plan["package_errors"], [])
 
         self.cfg.update(include_camos=True)
-        self.enterContext(mock.patch.object(core, "selected_camo_paths", return_value={"camo.dds"}))
-        self.enterContext(mock.patch.object(core, "resolve_camo_specs", return_value=[]))
-        self.enterContext(mock.patch.object(core, "camo_archive_matches", return_value=False))
+        self.enterContext(mock.patch.object(core_planner, "selected_camo_paths", return_value={"camo.dds"}))
+        self.enterContext(mock.patch.object(core_planner, "resolve_camo_specs", return_value=[]))
+        self.enterContext(mock.patch.object(core_planner, "camo_archive_matches", return_value=False))
         self.occupy(core.CAMOS_WOTMOD, "someone.else.camos")
         plan = self.plan()
         self.assertFalse(plan["camos_build"])

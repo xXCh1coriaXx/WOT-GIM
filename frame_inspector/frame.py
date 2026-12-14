@@ -20,9 +20,6 @@ from collections import Counter
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-for _part in ("unified", "textures/scripts", "shadows", ""):
-    if str(ROOT / _part) not in sys.path:
-        sys.path.insert(0, str(ROOT / _part))
 
 from frame_inspector import engine, shaders  # noqa: E402
 
@@ -42,7 +39,7 @@ class Problem(Exception):
 # --- finding and opening a frame ------------------------------------------------------------
 
 def _config() -> dict:
-    import app_paths  # noqa: PLC0415
+    from textures.scripts import app_paths  # noqa: PLC0415
 
     try:
         config = json.loads(Path(app_paths.CONFIG_PATH).read_text(encoding="utf-8"))
@@ -52,13 +49,13 @@ def _config() -> dict:
 
 
 def frames_folder() -> Path:
-    import app_paths  # noqa: PLC0415
+    from textures.scripts import app_paths  # noqa: PLC0415
 
     return Path(app_paths.resolve_storage_paths(_config())["storage_root"] or app_paths.DATA_ROOT) / "frame_captures"
 
 
 def game_folder() -> Path:
-    from wot_locate import default_game_dir  # noqa: PLC0415
+    from textures.scripts.wot_locate import default_game_dir  # noqa: PLC0415
 
     return Path(os.environ.get("WOT_GAME_DIR") or _config().get("game_dir") or default_game_dir())
 
@@ -115,7 +112,7 @@ class Capture:
             except (OSError, ValueError):
                 cached = None
             if not isinstance(cached, dict) or cached.get("stamp") != stamp:
-                from build import write_atomic  # noqa: PLC0415
+                from shadows.build import write_atomic  # noqa: PLC0415
 
                 folder, screen = self.files / "shaders", self.files / "screen_replay.png"
                 folder.mkdir(exist_ok=True)
@@ -325,7 +322,7 @@ def cmd_list(args) -> dict:
     rows = []
     for path in sorted(folder.glob("*.rdc"), key=lambda p: p.stat().st_mtime, reverse=True):
         about, row = _about(path), {"frame": path.stem, "gigabytes": round(path.stat().st_size / 1e9, 2)}
-        row.update({key: about[key] for key in ("replay", "mods") if key in about})
+        row.update({key: about[key] for key in ("replay", "mods", "fsr") if key in about})
         try:
             bad = json.loads((path.with_name(path.stem + "_files") / "index.json").read_text(encoding="utf-8"))["mismatch"]
             row["replay_matches_screen"] = f"all but {bad['percent']}%" if bad["areas"] else True
@@ -460,7 +457,7 @@ def cmd_samplers(args) -> dict:
     except (OSError, ValueError):
         facts = None
     if not isinstance(facts, dict) or facts.get("stamp") != stamp:
-        from build import write_atomic  # noqa: PLC0415
+        from shadows.build import write_atomic  # noqa: PLC0415
 
         facts = {**cap.ask("samplers"), "stamp": stamp}
         write_atomic(cache, json.dumps(facts).encode("utf-8"))

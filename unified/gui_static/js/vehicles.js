@@ -1,4 +1,15 @@
-  function getVehicleState(key) {
+import { $, escapeHtml, formatBytes, PAGE_SIZE, state, toast } from "./state.js";
+import { apiFetch } from "./api.js";
+import { defaultScales, loadCamoCatalog, syncCamoDraftFromSelection, tankEffectiveScales } from "./core.js";
+import {
+  attachmentLabel, camoLabels, CLASS_LABELS, CLASS_ORDER, compareTanks, describeCatalogEntry, filterCatalog,
+  nationLabel, normalizeSearch, romanTier, tankInfo,
+} from "./tanks.js";
+import { canQueueTarget, targetBadgeState, updateApplyArea } from "./draft.js";
+import { gameArtUrl, renderMyTanks, tankStatusInfo } from "./dashboard.js";
+import { openTextureComparison } from "../comparison.js";
+
+  export function getVehicleState(key) {
     if (!state.vehicleTextures[key]) {
       state.vehicleTextures[key] = {
         textures: [],
@@ -12,13 +23,13 @@
     return state.vehicleTextures[key];
   }
 
-  function sortedConfigTanks() {
+  export function sortedConfigTanks() {
     return (state.config?.tanks || []).map((t) => ({ t, info: tankInfo(t, state.vehicleFacts) }))
       .sort((a, b) => compareTanks(a.info, b.info));
   }
 
   // The tank switcher: previous, next and a list, in the same order as the Garage.
-  function syncVehicleSelectors() {
+  export function syncVehicleSelectors() {
     const tanks = state.config?.tanks || [];
     if (tanks.length && !tanks.some((t) => t.key === state.activeVehicle)) {
       state.activeVehicle = sortedConfigTanks()[0].t.key;
@@ -44,7 +55,7 @@
     $("btnNextTank").disabled = rows.length < 2;
   }
 
-  function switchActiveTank(key) {
+  export function switchActiveTank(key) {
     if (!key || key === state.activeVehicle) return;
     state.activeVehicle = key;
     loadActiveVehicleTextures(key);
@@ -69,7 +80,7 @@
       : vehState.loading ? "Reading the textures…" : "No texture to compare yet.";
   }
 
-  function renderVehicleHeader(tank) {
+  export function renderVehicleHeader(tank) {
     if (!tank) return;
     const { st, exists, needsRebuild, checking, pillClass, pillText } = tankStatusInfo(tank);
     const info = tankInfo(tank, state.vehicleFacts);
@@ -174,7 +185,7 @@
     $("btnDeleteVehicle").disabled = state.jobRunning;
   }
 
-  function selectedAttachments() {
+  export function selectedAttachments() {
     return new Set(state.draft?.attachment_ids || []);
   }
 
@@ -235,7 +246,7 @@
     return names;
   }
 
-  function renderAttachmentPackage() {
+  export function renderAttachmentPackage() {
     const status = state.status?.attachments;
     const selected = selectedAttachments();
     const texts = { build: "Not built yet", sync: "Ready to apply", remove: "Ready to apply" };
@@ -257,7 +268,7 @@
     }).join("") : '<p class="muted">Nothing picked yet.</p>';
   }
 
-  function renderCurrentAttachmentSelections() {
+  export function renderCurrentAttachmentSelections() {
     const tank = state.config?.tanks.find((item) => item.key === state.activeVehicle);
     renderVehicleAttachments(state.garage?.vehicles?.[tank?.vehicle_dir]);
     renderAttachmentPackage();
@@ -314,7 +325,7 @@
     `).join("");
   }
 
-  function renderActiveVehicleTextures() {
+  export function renderActiveVehicleTextures() {
     const key = state.activeVehicle;
     syncVehicleSelectors();
     const tank = (state.config?.tanks || []).find((t) => t.key === key);
@@ -361,7 +372,7 @@
     };
   }
 
-  async function loadActiveVehicleTextures(tankKey = state.activeVehicle, { force = false } = {}) {
+  export async function loadActiveVehicleTextures(tankKey = state.activeVehicle, { force = false } = {}) {
     syncVehicleSelectors();
     const key = state.activeVehicle;
     const tank = (state.config?.tanks || []).find((t) => t.key === key);
@@ -402,7 +413,7 @@
   let catalogRequest = 0;
   let described = { catalog: null, facts: null, list: [] };
 
-  async function loadCatalog(rescan = false) {
+  export async function loadCatalog(rescan = false) {
     const request = ++catalogRequest;
     $("catalogSummary").textContent = "Loading tanks…";
     try {
@@ -444,7 +455,7 @@
     });
   }
 
-  function renderCatalogPage() {
+  export function renderCatalogPage() {
     const all = describedCatalog();
     const query = $("catalogSearch").value;
     const searching = normalizeSearch(query) !== "";
@@ -515,7 +526,7 @@
     more.textContent = `Show more (${results.length - shown.length})`;
   }
 
-  function switchVehicleView(view) {
+  export function switchVehicleView(view) {
     state.vehicleView = view === "catalog" ? "catalog" : "mine";
     document.querySelectorAll("[data-vehicle-view]").forEach((button) => {
       const active = button.dataset.vehicleView === state.vehicleView;
@@ -534,7 +545,7 @@
     if (state.vehicleView === "catalog") $("catalogSearch").focus();
   }
 
-  function savedTexturePaths(data) {
+  export function savedTexturePaths(data) {
     return new Set([...data.missing, ...data.textures.filter((tex) => tex.selected).map((tex) => tex.entry)]);
   }
 
@@ -576,7 +587,7 @@
     return `${source} → ${tex.vw * eff}×${tex.vh * eff}${suffix}`;
   }
 
-  function unavailableTextures(textures, chosen, scale) {
+  export function unavailableTextures(textures, chosen, scale) {
     if (!chosen.size) return [];
     const available = new Set(textures.filter((tex) => chosen.has(tex.entry) && !textureBuildLimit(tex, scale)).map((tex) => tex.entry));
     return [...chosen].filter((entry) => !available.has(entry));
@@ -586,7 +597,7 @@
     return saved !== null && (savedScale !== scale || saved.size !== chosen.size || [...chosen].some((entry) => !saved.has(entry)));
   }
 
-  function camoSelectionChanged() {
+  export function camoSelectionChanged() {
     if (state.savedCamoSelection === null) return false;
     return selectionChanged(
       state.savedCamoSelection,
@@ -596,7 +607,7 @@
     ) || state.savedCamoScale !== state.camoScale;
   }
 
-  function updateCamoControls() {
+  export function updateCamoControls() {
     if (state.savedCamoSelection === null) return;
     const unavailable = unavailableTextures(state.camoCatalog, state.camoSelection, state.camoScale);
     $("camoScale").options[0].textContent = `Default (${defaultScales().camo_scale}×)`;
@@ -618,7 +629,7 @@
     updateApplyArea();
   }
 
-  function renderCamoCatalog() {
+  export function renderCamoCatalog() {
     if (!state.camoCatalogLoaded) return;
     const items = state.camoCatalog.filter((tex) => state.camoSelection.has(tex.entry));
     const missing = [...state.camoSelection].filter((entry) => !state.camoCatalog.some((tex) => tex.entry === entry));
@@ -643,7 +654,7 @@
     updateCamoControls();
   }
 
-  function addVehicleToConfig(nation, vehicleDir, displayName, tier) {
+  export function addVehicleToConfig(nation, vehicleDir, displayName, tier) {
     if (!state.draft) return;
     const existingKeys = new Set((state.draft.tanks || []).map((t) => t.key));
     const keyBase = vehicleDir.replace(/^[A-Z][A-Za-z]*\d+_/, "").toLowerCase().replace(/[^a-z0-9]+/g, "_") || vehicleDir.toLowerCase();

@@ -1,11 +1,16 @@
-const assert = require("node:assert/strict");
-const fs = require("node:fs");
-const vm = require("node:vm");
-const path = require("node:path");
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import vm from "node:vm";
+import path from "node:path";
 
-const source = ["state", "api", "core", "tanks", "vehicles"].map((file) =>
-  fs.readFileSync(path.join(__dirname, "..", "unified", "gui_static", "js", file + ".js"), "utf8")
-).join("\n") + `
+// The page's ES modules are evaluated as one scope here, so a test can replace a function (a render hook, apiFetch,
+// toast) the way a bare script could: imports are read-only bindings. Imports and `export` are stripped.
+const guiJs = path.join(import.meta.dirname, "..", "unified", "gui_static", "js");
+const readModule = (file) => fs.readFileSync(path.join(guiJs, file + ".js"), "utf8")
+  .replace(/^import\s[^;]*;\r?\n/gm, "").replace(/^(\s*)export\s+/gm, "$1");
+const bundle = (files) => '"use strict";\n' + files.map(readModule).join("\n");
+
+const source = bundle(["state", "api", "core", "tanks", "vehicles"]) + `
   updateCamoControls = () => {};
   renderCamoCatalog = () => {};
   renderVehicleHeader = () => {};

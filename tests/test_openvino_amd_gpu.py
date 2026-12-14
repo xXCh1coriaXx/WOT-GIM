@@ -1,12 +1,10 @@
 import os
-import sys
 import tempfile
 import unittest
 from unittest import mock
 
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "textures", "scripts"))
 
-import ov_upscaler  # noqa: E402
+from textures.scripts import ov_upscaler  # noqa: E402
 
 
 class _FakeCore:

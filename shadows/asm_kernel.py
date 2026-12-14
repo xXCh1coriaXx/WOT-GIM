@@ -15,7 +15,7 @@ from functools import lru_cache
 from pathlib import Path
 from struct import unpack_from
 
-from shadow_kernel import _read_chunks, _write_chunks
+from shadows.shadow_kernel import _read_chunks, _write_chunks
 
 SSR_SOURCES = {2: Path(__file__).with_name("ssr_resolve.hlsl"), 8: Path(__file__).with_name("ssr.hlsl")}
 ASM_SOURCE = Path(__file__).with_name("asm_soft.hlsl")

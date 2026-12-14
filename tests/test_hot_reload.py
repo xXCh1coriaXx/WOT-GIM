@@ -16,8 +16,7 @@ REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 _PRELUDE = r'''
 import functools, http.client, json, os, sys, threading, time
 root = sys.argv[1]
-sys.path.insert(0, os.path.join(root, "unified"))
-import web_gui
+from unified import web_gui
 cfg = os.path.join(root, "data", "config.json")
 server, port = web_gui.start_server(port=0, config_path=cfg)
 server.reload_app = functools.partial(web_gui.reload_app, server, cfg)
@@ -50,6 +49,7 @@ class HotReloadTests(unittest.TestCase):
             shutil.copytree(os.path.join(REPO, *rel.split("/")), os.path.join(self.root, *rel.split("/")),
                             ignore=lambda d, names: [n for n in names if not n.endswith((".py", ".hlsl"))
                                                      and not os.path.isdir(os.path.join(d, n)) or n == "__pycache__"])
+        shutil.copy(os.path.join(REPO, "client_manifest.json"), self.root)
         shutil.copy(os.path.join(REPO, "VERSION"), self.root)
         os.makedirs(os.path.join(self.root, "data"))
 
@@ -64,7 +64,7 @@ class HotReloadTests(unittest.TestCase):
     def test_edit_goes_live_on_the_same_process_port_and_connection(self):
         self._run('''
             import unified.web.handler as old_handler
-            ov = sys.modules["ov_upscaler"]
+            ov = sys.modules["textures.scripts.ov_upscaler"]
             rebound = []
             server.desktop_rebind_jobs = rebound.append
             stream = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
@@ -76,13 +76,13 @@ class HotReloadTests(unittest.TestCase):
                 new = call(conn, "GET", "/api/session")[1]["token"]  # same kept-alive connection
                 assert new != token, "old code answered after the reload"
                 token = new
-                assert sys.modules["wot_discovery"].RELOAD_MARK == value
+                assert sys.modules["textures.scripts.wot_discovery"].RELOAD_MARK == value
             assert events.read().startswith(b"event: state"), "the old event stream must end"
             assert sys.modules["unified.web.handler"] is not old_handler
-            assert sys.modules["ov_upscaler"] is ov, "loaded models must survive"
+            assert sys.modules["textures.scripts.ov_upscaler"] is ov, "loaded models must survive"
             assert first_jobs.subscribe().get_nowait() is None, "a late subscriber must be sent away"
             from unified.web import config_api, desktop_shell, handler, shadows_api
-            for mod in (handler, config_api, shadows_api, sys.modules["wot_discovery"]):
+            for mod in (handler, config_api, shadows_api, sys.modules["textures.scripts.wot_discovery"]):
                 assert mod.CONFIG_IO_LOCK is old_handler.CONFIG_IO_LOCK, mod
             assert desktop_shell._GUI_STATE_LOCK is web_gui._desktop_shell_mod._GUI_STATE_LOCK
             jobs = server.RequestHandlerClass.job_manager

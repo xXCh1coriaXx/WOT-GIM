@@ -3,31 +3,24 @@
 import copy
 import hashlib
 import json
-import os
 from typing import Any, Dict, List
 
-from wot_discovery import (
+from textures.scripts.wot_discovery import (
+    CONFIG_IO_LOCK as CONFIG_IO_LOCK,
     CAMO_ENCODINGS,
-    CONFIG_IO_LOCK,
     DEFAULT_AM_MODEL,
     DEFAULT_ANM_MODEL,
-    DEFAULT_MASK_MODEL,
     effective_camo_scale,
-    effective_tank_am_scale,
-    effective_tank_anm_scale,
-    load_config,
     normalize_defaults,
     normalize_paths,
     normalize_ui_prefs,
-    save_config,
     scaled_dimensions,
     scan_camo_catalog,
     selected_camo_paths,
 )
-from wot_common import tank_package_names
-from unified_core import (
+from textures.scripts.wot_common import tank_package_names
+from unified.unified_core import (
     DEFAULT_SHADOWS_CONFIG,
-    effective_compute_mode,
     ensure_unified_config,
     normalize_shadows,
 )

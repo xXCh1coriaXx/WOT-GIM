@@ -15,15 +15,12 @@ from pathlib import Path
 from unittest import mock
 
 REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
-for _p in (os.path.join(REPO_ROOT, "textures", "scripts"), os.path.join(REPO_ROOT, "shadows"),
-           os.path.join(REPO_ROOT, "unified")):
-    if _p not in sys.path:
-        sys.path.insert(0, _p)
 
-import patch_water_effects  # noqa: E402
-import shadow_patcher_gui as spg  # noqa: E402
-import unified_core as core  # noqa: E402
-import wot_common  # noqa: E402
+from shadows import patch_water_effects  # noqa: E402
+from shadows import profile_apply as spg  # noqa: E402
+import shadows  # noqa: E402
+from unified import unified_core as core  # noqa: E402
+from textures.scripts import wot_common  # noqa: E402
 
 _spec = importlib.util.spec_from_file_location("shadow_controls_web_gui", os.path.join(REPO_ROOT, "unified", "web_gui.py"))
 assert _spec and _spec.loader
@@ -33,6 +30,8 @@ _spec.loader.exec_module(web_gui)
 TERRAIN = "res/system/data/terrain2.xml"
 TRACKSLIP = patch_water_effects.TRACKSLIP_WOTMOD_MEMBER
 
+
+from unified.core import deployer as core_deployer, recipe as core_recipe  # noqa: E402
 
 class NormalizeShadowsTests(unittest.TestCase):
     def test_existing_profiles_keep_their_shader_choices(self):
@@ -114,9 +113,12 @@ class CoreBuildToggleTests(unittest.TestCase):
 
         fake_build = types.ModuleType("build")
         fake_build.make_mod = lambda *a, members, **k: self._zip_bytes({f"res/{path}": b"fxo" for path in members})
+        fake_build.check_client = lambda client: None  # the verified client build
+        self.fake_build = fake_build
         for patcher in (
-            mock.patch.dict(sys.modules, {"build": fake_build}),
-            mock.patch.object(core, "_patch_terrain2_bytes", side_effect=lambda raw: (raw, None)),
+            mock.patch.object(shadows, "build", fake_build, create=True),
+            mock.patch.dict(sys.modules, {"shadows.build": fake_build}),
+            mock.patch.object(core_recipe, "_patch_terrain2_bytes", side_effect=lambda raw: (raw, None)),
             mock.patch.object(patch_water_effects, "verified_water_package",
                               side_effect=lambda client: self._zip_bytes({TRACKSLIP: b"water"})),
         ):
@@ -167,6 +169,22 @@ class CoreBuildToggleTests(unittest.TestCase):
         self.assertIn(TRACKSLIP, names)
         self.assertIn(TERRAIN, names)
 
+    def test_patch_day_build_leaves_out_only_client_specific_parts(self):
+        def fail(client):
+            raise ValueError("Expected client")
+
+        self.fake_build.check_client = fail
+        cfg = {"game_dir": str(self.game), "profile": "enthusiast", "tanks": [], "shadows": {
+            "dynamic_shadows": True, "water_effects": True, "soft_scenery_shadows": True, "terrain_visuals": False}}
+        res = core.build_unified_core_wotmod(str(self.game), cfg, str(self.out))
+        names = set(res["entries"])
+        self.assertFalse([n for n in names if n.startswith("res/shaders/")])
+        self.assertNotIn(TRACKSLIP, names)
+        self.assertIn("res/engine_config.xml", names)
+        self.assertIn("res/system/data/texture_detail_levels.xml", names)
+        self.assertIn("water_effects", res["warnings"][0])
+        self.assertTrue(cfg["shadows"]["dynamic_shadows"], "the saved setting must stay on")
+
     def test_each_toggle_is_independent(self):
         names, _, _ = self._build(dynamic_shadows=True)
         self.assertTrue(any(n.startswith("res/shaders/") for n in names))
@@ -181,7 +199,8 @@ class CoreBuildToggleTests(unittest.TestCase):
 
     def test_shader_switches_are_independent(self):
         signatures = set()
-        for bits in range(4):
+        combinations = 1 << len(core.SHADER_MEMBERS)
+        for bits in range(combinations):
             options = {key: bool(bits & (1 << i)) for i, key in enumerate(core.SHADER_MEMBERS)}
             names, _, _ = self._build(ambient_occlusion=True, **options)
             self.assertFalse(any(name.startswith("res/shaders/ssao/") for name in names))
@@ -189,12 +208,33 @@ class CoreBuildToggleTests(unittest.TestCase):
                 for path in paths:
                     self.assertEqual(f"res/{path}" in names, options[key])
             signatures.add(core._core_config_signature(str(self.game), {"shadows": options}))
-        self.assertEqual(len(signatures), 4)
+        self.assertEqual(len(signatures), combinations)
+
+    def test_particle_optimization_is_off_by_default_and_old_profiles_keep_it_off(self):
+        self.assertFalse(core.DEFAULT_SHADOWS_CONFIG["particle_optimization"])
+        old = {"dynamic_shadows": True, "screen_space_reflections": True, "soft_scenery_shadows": True}
+        self.assertFalse(core.normalize_shadows(old)["particle_optimization"])
+        self.assertTrue(core.normalize_shadows({**old, "particle_optimization": True})["particle_optimization"])
+        particle = {f"res/{path}" for path in core.SHADER_MEMBERS["particle_optimization"]}
+        self.assertFalse(particle & self._build(dynamic_shadows=True)[0])
+        names = self._build(particle_optimization=True)[0]
+        self.assertLessEqual(particle, names)
+        self.assertNotIn("res/shaders/shadow/dynamic_shadows.10.dx11.fxo", names)
+
+    def test_particle_kernel_is_part_of_the_core_fingerprint(self):
+        cfg = {"shadows": {"particle_optimization": True}}
+        before = core._core_config_signature(str(self.game), cfg)
+        real = core._core_source
+        def source(path, *members):
+            return "changed" if path.replace("\\", "/").endswith("shadows/particle_kernel.py") else real(path, *members)
+
+        with mock.patch.object(core_recipe, "_core_source", side_effect=source):
+            self.assertNotEqual(core._core_config_signature(str(self.game), cfg), before)
 
     def test_soft_scenery_shadows_are_on_by_default_and_change_the_signature(self):
         self.assertTrue(core.normalize_shadows({})["soft_scenery_shadows"])
         members = {f"res/{member}": b"fxo" for member in core.SCENERY_SHADOW_MEMBERS}
-        sys.modules["build"].make_soft_scenery_shadows = lambda client: members
+        self.fake_build.make_soft_scenery_shadows = lambda client: members
         self.assertFalse(set(members) & self._build()[0])
         self.assertLessEqual(set(members), self._build(soft_scenery_shadows=True)[0])
         signatures = {core._core_config_signature(str(self.game), {"shadows": {"soft_scenery_shadows": value}})
@@ -217,7 +257,7 @@ class CoreBuildToggleTests(unittest.TestCase):
 class GroundReliefPatchTests(unittest.TestCase):
     def _stage(self, size, literals):
         import struct
-        from shadow_kernel import dxbc_checksum
+        from shadows.shadow_kernel import dxbc_checksum
 
         blob = bytearray(b"DXBC" + bytes(4 * size - 4))
         for position, value in literals.items():
@@ -227,8 +267,8 @@ class GroundReliefPatchTests(unittest.TestCase):
 
     def test_only_the_expected_literals_change(self):
         import struct
-        from shadow_kernel import dxbc_checksum
-        from terrain_kernel import TERRAIN_LITERALS, patch_terrain_dxbc
+        from shadows.shadow_kernel import dxbc_checksum
+        from shadows.terrain_kernel import TERRAIN_LITERALS, patch_terrain_dxbc
 
         for stage, (old, new, positions) in TERRAIN_LITERALS.items():
             stock = self._stage(4700, dict.fromkeys(positions, old))
@@ -240,7 +280,7 @@ class GroundReliefPatchTests(unittest.TestCase):
             self.assertEqual(patched[4:20], dxbc_checksum(patched))
 
     def test_a_changed_shader_is_refused(self):
-        from terrain_kernel import patch_terrain_dxbc
+        from shadows.terrain_kernel import patch_terrain_dxbc
 
         with self.assertRaisesRegex(ValueError, "Unexpected literal"):
             patch_terrain_dxbc(self._stage(4700, {}), 0)
@@ -257,7 +297,7 @@ class ApplyNativeProfileTests(unittest.TestCase):
         self.game = Path(self.temp.name) / "game"
         self.mods = self.game / "mods" / "1"
         self.mods.mkdir(parents=True)
-        patcher = mock.patch.object(core, "detect_client_paths",
+        patcher = mock.patch.object(core_deployer, "detect_client_paths",
                                     return_value={"valid": True, "mods_dir": str(self.mods), "version": "1"})
         patcher.start()
         self.addCleanup(patcher.stop)
@@ -331,7 +371,8 @@ class ProxyIniTests(unittest.TestCase):
 
     def test_shipped_template_is_recognised(self):
         ini = self.root / "eu_shadow_proxy.ini"
-        ini.write_bytes(spg.DIST_PROXY_INI.read_bytes())
+        from shadows.proxy_config import DIST_PROXY_INI
+        ini.write_bytes(DIST_PROXY_INI.read_bytes())
         self.assertTrue(core._proxy_ini_is_generated(spg, ini))
 
 
@@ -347,7 +388,7 @@ class RestoreProxyIniTests(unittest.TestCase):
         self.out.mkdir()
         (self.game / "win64").mkdir()
         self.ini = self.game / "win64" / "eu_shadow_proxy.ini"
-        patcher = mock.patch.object(core, "detect_client_paths",
+        patcher = mock.patch.object(core_deployer, "detect_client_paths",
                                     return_value={"valid": True, "mods_dir": str(self.mods), "version": "1"})
         patcher.start()
         self.addCleanup(patcher.stop)

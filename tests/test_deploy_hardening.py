@@ -1,5 +1,4 @@
 import os
-import sys
 import tempfile
 import time
 import unittest
@@ -8,9 +7,8 @@ from pathlib import Path
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / 'unified'))
-import unified_core as core
-import web_gui
+from unified import unified_core as core
+from unified import web_gui
 
 
 def make_wotmod(path: Path, meta_id=None):
@@ -19,6 +17,8 @@ def make_wotmod(path: Path, meta_id=None):
         if meta_id:
             zf.writestr('meta.xml', f'<root><id>{meta_id}</id></root>')
 
+
+from unified.core import deployer as core_deployer  # noqa: E402
 
 class FrameProtectionTests(unittest.TestCase):
     def test_end_headers_adds_frame_protection(self):
@@ -64,7 +64,7 @@ class StaleVersionTests(unittest.TestCase):
         self.mods = self.game / 'mods'
         self.cur = self.mods / '2.0'
         self.cur.mkdir(parents=True)
-        patcher = mock.patch.object(core, 'detect_client_paths',
+        patcher = mock.patch.object(core_deployer, 'detect_client_paths',
                                     return_value={'valid': True, 'mods_dir': str(self.cur), 'version': '2.0'})
         patcher.start()
         self.addCleanup(patcher.stop)
@@ -93,7 +93,7 @@ class StaleVersionTests(unittest.TestCase):
         self.assertEqual(len(dry['removed']), 4)
         self.assertTrue((old / core.CORE_WOTMOD).exists())
 
-        import shadow_patcher_gui as spg
+        from shadows import profile_apply as spg
         with mock.patch.object(spg, 'ensure_game_closed'):
             res = core.clean_stale_version_packages(str(self.game), {}, dry_run=False)
         self.assertEqual(res['errors'], [])
@@ -106,7 +106,7 @@ class StaleVersionTests(unittest.TestCase):
 
 class RestoreOwnershipTests(unittest.TestCase):
     def test_restore_accepts_tank_meta_id(self):
-        import shadow_patcher_gui as spg
+        from shadows import profile_apply as spg
         with tempfile.TemporaryDirectory() as tmp:
             game = Path(tmp) / 'game'
             mods = game / 'mods' / '1'
@@ -115,7 +115,7 @@ class RestoreOwnershipTests(unittest.TestCase):
             out.mkdir()
             make_wotmod(mods / 'abc_4k.wotmod', 'local.tank4k.abc')   # no matching local copy
             make_wotmod(mods / 'foreign.wotmod', 'x.y')
-            with mock.patch.object(core, 'detect_client_paths',
+            with mock.patch.object(core_deployer, 'detect_client_paths',
                                    return_value={'valid': True, 'mods_dir': str(mods), 'version': '1'}), \
                  mock.patch.object(spg, 'is_wot_running', return_value=False):
                 res = core.restore_stock(str(game), {'tanks': [{'key': 'abc'}]}, str(out))

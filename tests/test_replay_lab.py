@@ -22,16 +22,14 @@ from PIL import Image
 REPO_ROOT = Path(__file__).resolve().parents[1]
 for rel in ("textures/scripts", "shadows", "unified"):
     p = str(REPO_ROOT / rel)
-    if p not in sys.path:
-        sys.path.insert(0, p)
 
-import app_paths  # noqa: E402
-import replay_lab  # noqa: E402
-import unified_core  # noqa: E402
-import verify_unified  # noqa: E402
-import web_gui  # noqa: E402
-import wot_common  # noqa: E402
-from garage_sync.py27_pyc import PY27_MAGIC, build_py27_exec_pyc, check_py27_source_syntax  # noqa: E402
+from textures.scripts import app_paths  # noqa: E402
+from unified import replay_lab  # noqa: E402
+from unified import unified_core  # noqa: E402
+from unified import verify_unified  # noqa: E402
+from unified import web_gui  # noqa: E402
+from textures.scripts import wot_common  # noqa: E402
+from unified.garage_sync.py27_pyc import PY27_MAGIC, build_py27_exec_pyc, check_py27_source_syntax  # noqa: E402
 
 
 def _make_wotreplay_bytes(meta: dict) -> bytes:
@@ -597,13 +595,13 @@ class TestReplayLabStore(unittest.TestCase):
             replay.parent.mkdir(parents=True)
             replay.write_bytes(_make_wotreplay_bytes({"mapName": "01_karelia"}))
 
-            with mock.patch("replay_lab.store.subprocess.run", return_value=SimpleNamespace(stdout="WorldOfTanks.exe   1234 Console")):
+            with mock.patch("unified.replay_lab.store.subprocess.run", return_value=SimpleNamespace(returncode=0, stdout="WorldOfTanks.exe   1234 Console")):
                 self.assertTrue(replay_lab.is_wot_running())
                 with self.assertRaises(RuntimeError):
                     replay_lab.launch_replay(str(game_dir), str(replay))
 
-            with mock.patch("replay_lab.store.is_wot_running", return_value=False), \
-                 mock.patch("replay_lab.store.subprocess.Popen", return_value=SimpleNamespace(pid=4321)) as popen_mock:
+            with mock.patch("unified.replay_lab.store.is_wot_running", return_value=False), \
+                 mock.patch("unified.replay_lab.store.subprocess.Popen", return_value=SimpleNamespace(pid=4321)) as popen_mock:
                 res = replay_lab.launch_replay(str(game_dir), str(replay))
             self.assertTrue(res["ok"])
             self.assertEqual(res["pid"], 4321)
@@ -611,24 +609,24 @@ class TestReplayLabStore(unittest.TestCase):
             popen_mock.assert_called_once()
 
     def test_lightweight_status_uses_snapshot_not_tasklist(self):
-        with mock.patch("replay_lab.store.subprocess.run") as run_mock, \
-             mock.patch("running_instances.is_process_running", return_value=True) as snap_mock:
+        with mock.patch("unified.replay_lab.store.subprocess.run") as run_mock, \
+             mock.patch("unified.running_instances.is_process_running", return_value=True) as snap_mock:
             self.assertTrue(replay_lab.is_wot_running(lightweight=True))
         run_mock.assert_not_called()
         snap_mock.assert_called_once_with("WorldOfTanks.exe")
-        with mock.patch("replay_lab.store.subprocess.run") as run_mock, \
-             mock.patch("running_instances.is_process_running", side_effect=OSError):
+        with mock.patch("unified.replay_lab.store.subprocess.run") as run_mock, \
+             mock.patch("unified.running_instances.is_process_running", side_effect=OSError):
             self.assertFalse(replay_lab.is_wot_running(lightweight=True))
         run_mock.assert_not_called()
 
     def test_default_check_and_launch_still_use_tasklist(self):
-        with mock.patch("replay_lab.store.subprocess.run", return_value=SimpleNamespace(stdout="")) as run_mock, \
-             mock.patch("running_instances.is_process_running") as snap_mock:
+        with mock.patch("unified.replay_lab.store.subprocess.run", return_value=SimpleNamespace(returncode=0, stdout="")) as run_mock, \
+             mock.patch("unified.running_instances.is_process_running") as snap_mock:
             self.assertFalse(replay_lab.is_wot_running())
         run_mock.assert_called_once()
         snap_mock.assert_not_called()
-        with mock.patch("replay_lab.store.subprocess.run",
-                        return_value=SimpleNamespace(stdout="WorldOfTanks.exe 1 Console")) as run_mock, \
+        with mock.patch("unified.replay_lab.store.subprocess.run",
+                        return_value=SimpleNamespace(returncode=0, stdout="WorldOfTanks.exe 1 Console")) as run_mock, \
              self.assertRaises(RuntimeError):
             replay_lab.launch_replay("C:/nowhere", "C:/nowhere/x.wotreplay")
         run_mock.assert_called_once()
@@ -650,8 +648,8 @@ class TestReplayCamModAndPackaging(unittest.TestCase):
 
         env = _install_fake_wot_modules()
         try:
-            sys.modules.pop("replay_lab.mod_wotgim_replay_cam", None)
-            import replay_lab.mod_wotgim_replay_cam as mod
+            sys.modules.pop("unified.replay_lab.mod_wotgim_replay_cam", None)
+            import unified.replay_lab.mod_wotgim_replay_cam as mod
 
             mod.init()
 
@@ -702,11 +700,11 @@ class TestReplayCamModAndPackaging(unittest.TestCase):
             self.assertEqual(env["replay_events"].onTimeWarpFinish.handlers, [])
             self.assertEqual(env["replay_events"].onReplayTerminated.handlers, [])
         finally:
-            sys.modules.pop("replay_lab.mod_wotgim_replay_cam", None)
+            sys.modules.pop("unified.replay_lab.mod_wotgim_replay_cam", None)
             env["cleanup"]()
 
     def test_standalone_camera_studio_packaging_lifecycle(self):
-        with tempfile.TemporaryDirectory() as tmp, mock.patch("shadow_patcher_gui.is_wot_running", return_value=False):
+        with tempfile.TemporaryDirectory() as tmp, mock.patch("shadows.profile_apply.is_wot_running", return_value=False):
             root = Path(tmp)
             pkg_dir = root / "res" / "packages"
             pkg_dir.mkdir(parents=True)
@@ -768,7 +766,7 @@ class TestReplayCamModAndPackaging(unittest.TestCase):
             self.assertEqual(st_before["replay_studio"]["action"], "sync")
 
             # Sync via apply_unified
-            with mock.patch("shadows.shadow_patcher_gui.is_wot_running", return_value=False):
+            with mock.patch("shadows.profile_apply.is_wot_running", return_value=False):
                 unified_core.apply_unified(str(root), cfg, out_dir=str(out_dir), build_missing_textures=False)
             installed_studio = mods_dir / replay_lab.REPLAY_STUDIO_WOTMOD
             self.assertTrue(installed_studio.is_file())
@@ -785,7 +783,7 @@ class TestReplayCamModAndPackaging(unittest.TestCase):
             # restore_stock removes owned archive but preserves unowned archive with same filename
             replay_lab.sync_camera_studio_package(studio_path, str(mods_dir))
             self.assertTrue(installed_studio.is_file())
-            with mock.patch("shadows.shadow_patcher_gui.is_wot_running", return_value=False):
+            with mock.patch("shadows.profile_apply.is_wot_running", return_value=False):
                 res_restore = unified_core.restore_stock(str(root), cfg, out_dir=str(out_dir))
             self.assertIn(replay_lab.REPLAY_STUDIO_WOTMOD, res_restore["removed_mods"])
             self.assertFalse(installed_studio.exists())
@@ -793,7 +791,7 @@ class TestReplayCamModAndPackaging(unittest.TestCase):
             wot_common.write_wotmod_stored(str(installed_studio), {"res/foreign.txt": b"1"}, meta={"id": "other.mod"})
             st_unowned = replay_lab.camera_studio_package_status(str(out_dir), str(mods_dir), cfg)
             self.assertIn("unowned", st_unowned["error"].lower())
-            with mock.patch("shadows.shadow_patcher_gui.is_wot_running", return_value=False):
+            with mock.patch("shadows.profile_apply.is_wot_running", return_value=False):
                 res_unowned = unified_core.restore_stock(str(root), cfg, out_dir=str(out_dir))
             self.assertNotIn(replay_lab.REPLAY_STUDIO_WOTMOD, res_unowned["removed_mods"])
             self.assertTrue(installed_studio.is_file())
@@ -801,8 +799,8 @@ class TestReplayCamModAndPackaging(unittest.TestCase):
     def test_prebattle_f3_bypasses_arena_started_and_passes_view_matrix(self):
         env = _install_fake_wot_modules()
         try:
-            sys.modules.pop("replay_lab.mod_wotgim_replay_cam", None)
-            mod = importlib.import_module("replay_lab.mod_wotgim_replay_cam")
+            sys.modules.pop("unified.replay_lab.mod_wotgim_replay_cam", None)
+            mod = importlib.import_module("unified.replay_lab.mod_wotgim_replay_cam")
             mod.init()
 
             aih = env["aih"]
@@ -857,14 +855,14 @@ class TestReplayCamModAndPackaging(unittest.TestCase):
             self.assertTrue(any("WARN:" in t and "Could not enter video mode" in t for t in new_toasts))
             mod.fini()
         finally:
-            sys.modules.pop("replay_lab.mod_wotgim_replay_cam", None)
+            sys.modules.pop("unified.replay_lab.mod_wotgim_replay_cam", None)
             env["cleanup"]()
 
     def test_mouse_scroll_fov_zoom_and_alt_speed_and_live_gate(self):
         env = _install_fake_wot_modules()
         try:
-            sys.modules.pop("replay_lab.mod_wotgim_replay_cam", None)
-            mod = importlib.import_module("replay_lab.mod_wotgim_replay_cam")
+            sys.modules.pop("unified.replay_lab.mod_wotgim_replay_cam", None)
+            mod = importlib.import_module("unified.replay_lab.mod_wotgim_replay_cam")
             mod.init()
 
             cam = env["video_cam"]
@@ -925,14 +923,14 @@ class TestReplayCamModAndPackaging(unittest.TestCase):
 
             mod.fini()
         finally:
-            sys.modules.pop("replay_lab.mod_wotgim_replay_cam", None)
+            sys.modules.pop("unified.replay_lab.mod_wotgim_replay_cam", None)
             env["cleanup"]()
 
     def test_zoom_glides_and_the_mouse_slows_down_with_it(self):
         env = _install_fake_wot_modules()
         try:
-            sys.modules.pop("replay_lab.mod_wotgim_replay_cam", None)
-            mod = importlib.import_module("replay_lab.mod_wotgim_replay_cam")
+            sys.modules.pop("unified.replay_lab.mod_wotgim_replay_cam", None)
+            mod = importlib.import_module("unified.replay_lab.mod_wotgim_replay_cam")
             mod.init()
             cam, proj = env["video_cam"], env["proj"]
             env["aih"].ctrlModeName = "video"
@@ -970,14 +968,14 @@ class TestReplayCamModAndPackaging(unittest.TestCase):
             self.assertEqual(env["VideoCamera"].mouse_calls[-1][0], 50)
             mod.fini()
         finally:
-            sys.modules.pop("replay_lab.mod_wotgim_replay_cam", None)
+            sys.modules.pop("unified.replay_lab.mod_wotgim_replay_cam", None)
             env["cleanup"]()
 
     def test_continuous_ypr_controls_and_level_roll(self):
         env = _install_fake_wot_modules()
         try:
-            sys.modules.pop("replay_lab.mod_wotgim_replay_cam", None)
-            mod = importlib.import_module("replay_lab.mod_wotgim_replay_cam")
+            sys.modules.pop("unified.replay_lab.mod_wotgim_replay_cam", None)
+            mod = importlib.import_module("unified.replay_lab.mod_wotgim_replay_cam")
             mod.init()
 
             cam = env["video_cam"]
@@ -988,7 +986,7 @@ class TestReplayCamModAndPackaging(unittest.TestCase):
             env["bw"].isKeyDown = lambda k: k in pressed
             now = [1000.0]
 
-            with mock.patch("replay_lab.mod_wotgim_replay_cam._clock", lambda: now[0]):
+            with mock.patch("unified.replay_lab.mod_wotgim_replay_cam._clock", lambda: now[0]):
                 # Prime _last_rot_ts
                 cam._update()
 
@@ -1053,14 +1051,14 @@ class TestReplayCamModAndPackaging(unittest.TestCase):
 
             mod.fini()
         finally:
-            sys.modules.pop("replay_lab.mod_wotgim_replay_cam", None)
+            sys.modules.pop("unified.replay_lab.mod_wotgim_replay_cam", None)
             env["cleanup"]()
 
     def test_battle_replay_handle_mouse_event_scroll_zoom_even_when_controlling_camera(self):
         env = _install_fake_wot_modules()
         try:
-            sys.modules.pop("replay_lab.mod_wotgim_replay_cam", None)
-            mod = importlib.import_module("replay_lab.mod_wotgim_replay_cam")
+            sys.modules.pop("unified.replay_lab.mod_wotgim_replay_cam", None)
+            mod = importlib.import_module("unified.replay_lab.mod_wotgim_replay_cam")
             mod.init()
 
             ctrl = env["ctrl"]
@@ -1131,7 +1129,7 @@ class TestReplayCamModAndPackaging(unittest.TestCase):
             self.assertTrue(ctrl.handleMouseEvent(0, 0, 120))
             self.assertEqual(ctrl.mouse_calls[-1], (0, 0, 120))
         finally:
-            sys.modules.pop("replay_lab.mod_wotgim_replay_cam", None)
+            sys.modules.pop("unified.replay_lab.mod_wotgim_replay_cam", None)
             env["cleanup"]()
 
 
@@ -1292,7 +1290,7 @@ class TestReplayLabHTTPAPI(unittest.TestCase):
         self.assertEqual(self._post("/api/replay-lab/captures/delete", {})[0], 404)
 
     def test_map_icon_and_replay_enrichment_and_blast_wave(self):
-        from replay_lab import blast_wave
+        from unified.replay_lab import blast_wave
 
         # Enrichment adds vehicle_dir, vehicle_display_name, battle_type_name
         enriched = replay_lab.enrich_client_replays([{

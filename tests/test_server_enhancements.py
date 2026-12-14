@@ -5,7 +5,6 @@ import hashlib
 import importlib.util
 import os
 import statistics
-import sys
 import tempfile
 import threading
 import time
@@ -20,14 +19,11 @@ REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 UNIFIED_DIR = os.path.join(REPO_ROOT, "unified")
 TEXTURES_SCRIPTS = os.path.join(REPO_ROOT, "textures", "scripts")
 SHADOWS_DIR = os.path.join(REPO_ROOT, "shadows")
-for _p in (TEXTURES_SCRIPTS, SHADOWS_DIR, UNIFIED_DIR):
-    if _p not in sys.path:
-        sys.path.insert(0, _p)
 
-import tray_gui  # noqa: E402
-import unified_core  # noqa: E402
-import verify_mod  # noqa: E402
-import verify_unified  # noqa: E402
+from unified import tray_gui  # noqa: E402
+from unified import unified_core  # noqa: E402
+from textures.scripts import verify_mod  # noqa: E402
+from unified import verify_unified  # noqa: E402
 
 _spec = importlib.util.spec_from_file_location("unified_web_gui_enh", os.path.join(UNIFIED_DIR, "web_gui.py"))
 assert _spec and _spec.loader
@@ -36,6 +32,8 @@ _spec.loader.exec_module(unified_web_gui)
 
 LIVE_GAME_DIR = os.environ.get("WOT_GAME_DIR", r"C:\Games\World_of_Tanks_EU_(2)")
 
+
+from textures.scripts import dds_pipeline as texture_dds_pipeline  # noqa: E402
 
 class TestSha256DiskCache(unittest.TestCase):
     def setUp(self):
@@ -214,7 +212,7 @@ class TestTrayAndAppWindow(unittest.TestCase):
             wb_mock.assert_called_once_with(url)
 
     def test_open_ui_fallback_opens_browser_only_once(self):
-        import web_gui
+        from unified import web_gui
 
         url = "http://127.0.0.1:8742/"
         with (
@@ -248,8 +246,8 @@ class TestTrayAndAppWindow(unittest.TestCase):
     def test_web_gui_main_tray_instantiation_and_quit(self):
         import json
         import sys
-        import tray_gui
-        import web_gui
+        from unified import tray_gui
+        from unified import web_gui
 
         with tempfile.TemporaryDirectory() as td:
             cfg_path = os.path.join(td, "config.json")
@@ -295,8 +293,8 @@ class TestTrayAndAppWindow(unittest.TestCase):
     def test_openvino_uses_intel_amd_gpu_rejects_nvidia_and_texconv_uses_gpu_for_bc7(self):
         import tempfile
         from PIL import Image
-        import ov_upscaler
-        import build_mod
+        from textures.scripts import ov_upscaler
+        from textures.scripts import build_mod
 
         class _FakeCore:
             def __init__(self, props):
@@ -329,7 +327,7 @@ class TestTrayAndAppWindow(unittest.TestCase):
                     f.write(b"\x00" * 160)
                 return mock.Mock(returncode=0, stdout="", stderr="")
 
-            with mock.patch.object(build_mod, "run_subprocess_ecore", side_effect=_fake_run):
+            with mock.patch.object(texture_dds_pipeline, "run_subprocess_ecore", side_effect=_fake_run):
                 build_mod._texconv_encode(im, "BC7_UNORM", "1", "texconv.exe", td, "t", gpu_id=0)
                 build_mod._texconv_encode(im, "DXT5", "1", "texconv.exe", td, "t", gpu_id=0)
 
@@ -338,7 +336,7 @@ class TestTrayAndAppWindow(unittest.TestCase):
 
     def test_tank_specs_include_anm_and_exclude_destroyed(self):
         import zipfile
-        import wot_discovery
+        from textures.scripts import wot_discovery
 
         self.assertTrue(wot_discovery.is_excluded_tank_texture("crash/Hull_AM_hd.dds"))
         self.assertTrue(wot_discovery.is_excluded_tank_texture("Type64_SH_damage_AM_hd.dds"))

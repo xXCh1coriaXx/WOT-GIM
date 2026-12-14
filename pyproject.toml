@@ -1,0 +1,15 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "wot-gim"
+version = "1.0.2"
+requires-python = ">=3.12"
+
+[tool.setuptools.packages.find]
+include = ["unified*", "textures*", "shadows*", "frame_inspector*"]
+namespaces = false
+
+[tool.ruff.lint]
+select = ["F401", "F821", "F841"]

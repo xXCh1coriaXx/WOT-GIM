@@ -1,6 +1,16 @@
+import { $, debounce, escapeHtml, formatBytes, state, toast } from "./state.js";
+import { apiFetch } from "./api.js";
+import { triggerAction } from "./core.js";
+import {
+  filterReplays, formatThousands, groupByDay, modeNote, replayDate, replayModeView, replayRowLabel, replayTank,
+  replayTankOptions, resultInfo, sortReplays, timeText, usableReplayFilters, versionNote,
+} from "./replay_list.js";
+import { updateApplyArea } from "./draft.js";
+import { confirmDialog, pollGameRunning } from "./shell.js";
+
   const REPLAY_PAGE = 60;
 
-  function renderReplayCamStatus() {
+  export function renderReplayCamStatus() {
     const studio = state.status?.replay_studio || state.replayLab?.studio;
     const enabled = (state.draft?.replay_cam_enabled ?? studio?.enabled ?? state.replayLab?.enabled) !== false;
     if ($("chkReplayCamEnabled")) $("chkReplayCamEnabled").checked = enabled;
@@ -66,7 +76,7 @@
     </button>`;
   }
 
-  function renderReplayList() {
+  export function renderReplayList() {
     const lab = state.replayLab;
     const replays = lab?.client_replays || [];
     const listEl = $("replayClientList");
@@ -142,9 +152,89 @@
     window.scrollTo({ top: scrollY });
   }
 
+  // F10 capture and FSR are test modes for the next replay opened here; neither is saved.
+  const F10_ACTIVE = new Set(["starting", "ready"]);
+  let f10Timer = null;
+
+  export function renderReplayModes() {
+    const view = replayModeView({
+      fsr: state.replayLab?.fsr_replay, renderdoc: state.f10Info?.renderdoc, f10: Boolean(state.replayF10),
+      fsrOn: Boolean(state.replayFsr), mods: state.replayMods !== false,
+      jobRunning: Boolean(state.jobRunning), gameRunning: state.gameRunning === true,
+    });
+    state.replayF10 = view.f10On;
+    state.replayFsr = view.fsrOn;
+    $("chkF10Capture").disabled = view.f10Disabled;
+    $("chkF10Capture").checked = view.f10On;
+    $("fsrModeRow").hidden = view.fsrHidden;
+    $("chkFsrReplay").disabled = view.fsrDisabled;
+    $("chkFsrReplay").checked = view.fsrOn;
+    $("replayModsRow").hidden = view.modsHidden;
+    $("chkReplayMods").checked = view.mods;
+    $("replayModeNote").textContent = view.note;
+  }
+
+  // RenderDoc's presence and the state of a running capture come from the Frame Inspector API.
+  async function loadF10Info() {
+    clearTimeout(f10Timer);
+    try {
+      state.f10Info = await apiFetch("/api/inspector");
+    } catch (err) {
+      setReplayStatus(`Couldn't check frame saving: ${err.message}`);
+      return;
+    }
+    showF10Capture();
+  }
+
+  function showF10Capture() {
+    const capture = state.f10Info?.capture;
+    if (capture && capture.state !== "off" && capture.message) setReplayStatus(capture.message);
+    renderReplayModes();
+    if (F10_ACTIVE.has(capture?.state)) f10Timer = setTimeout(loadF10Info, 1500);
+  }
+
+  async function startF10Capture(path) {
+    if (state.f10Starting) return;
+    state.f10Starting = true;
+    setReplayStatus("Starting the replay for F10. Loading RenderDoc takes a little longer.");
+    try {
+      state.f10Info = await apiFetch("/api/inspector", { method: "POST", body: JSON.stringify(
+        { action: "launch_capture", replay: path, mods: state.replayMods !== false }) });
+      showF10Capture();
+    } catch (err) {
+      setReplayStatus(`Couldn't open the replay for F10: ${err.message}`);
+    } finally {
+      state.f10Starting = false;
+    }
+  }
+
   function renderReplayLab() {
     renderReplayCamStatus();
+    renderReplayModes();
     renderReplayList();
+  }
+
+  async function startFsrReplay(path) {
+    const replay = (state.replayLab?.client_replays || []).find((r) => r.path === path);
+    const name = replay ? replayRowLabel(replay, state.vehicleFacts) : path.split(/[\\/]/).pop();
+    const mods = state.replayMods !== false;
+    const capture = Boolean(state.replayF10);
+    const ok = await confirmDialog({
+      title: "Play this replay with FSR 4.1?",
+      text: `${name}. The lab's own copy of World of Tanks plays a copy of it with the FSR 4.1.2 test proxy `
+        + "(Native AA at 1440p, AMD sharpening 0.15). "
+        + (mods ? "Your mods are copied in for the run, so V3 and your other mods load too. " : "No mods are loaded. ")
+        + (capture ? "RenderDoc loads too: pause, click inside the game and press F10 to save a frame (about 1 GB). " : "")
+        + "Your own game isn't changed. Close the game normally when the replay ends; the app then checks the logs, "
+        + "says whether RTSS drew its overlay, puts the copy's proxy back and removes the copies.",
+      action: "Play with FSR 4.1",
+    });
+    if (!ok) return;
+    try {
+      await triggerAction("/api/replay-lab/fsr", { replay_path: path, mods, capture }, "FSR 4.1 replay");
+    } finally {
+      renderReplayModes();
+    }
   }
 
   function showMoreReplays() {
@@ -170,6 +260,8 @@
       setReplayStatus("World of Tanks is already running. Close it to open a replay.");
       return;
     }
+    if (state.replayFsr) return startFsrReplay(path);
+    if (state.replayF10) return startF10Capture(path);
     state.replayOpening = path;
     setReplayStatus("Starting World of Tanks…");
     renderReplayList();
@@ -193,7 +285,7 @@
     }, started ? 10000 : 0);
   }
 
-  function bindReplayEvents() {
+  export function bindReplayEvents() {
     $("chkReplayCamEnabled").addEventListener("change", (e) => {
       if (!state.draft) return;
       state.draft.replay_cam_enabled = e.target.checked;
@@ -201,6 +293,25 @@
       renderReplayCamStatus();
     });
     $("btnRefreshReplayLab").addEventListener("click", () => loadReplayLab());
+    // Without the lab's capture build only one mode can be on: switching one on switches the other off.
+    const together = () => Boolean(state.replayLab?.fsr_replay?.capture);
+    $("chkF10Capture").addEventListener("change", (e) => {
+      state.replayF10 = e.target.checked;
+      if (state.replayF10) {
+        if (!together()) state.replayFsr = false;
+        loadF10Info();
+      }
+      renderReplayModes();
+    });
+    $("chkFsrReplay").addEventListener("change", (e) => {
+      state.replayFsr = e.target.checked;
+      if (state.replayFsr && !together()) state.replayF10 = false;
+      renderReplayModes();
+    });
+    $("chkReplayMods").addEventListener("change", (e) => {
+      state.replayMods = e.target.checked;
+      renderReplayModes();
+    });
     $("btnBrowseOpenReplay").addEventListener("click", async () => {
       try {
         const gameDir = (state.config?.game_dir || "").trim();
@@ -212,7 +323,7 @@
         toast(`Couldn't open the file picker: ${err.message}`, "err");
       }
     });
-    $("replaySearchInput").addEventListener("input", W.debounce(filtersChanged, 120));
+    $("replaySearchInput").addEventListener("input", debounce(filtersChanged, 120));
     $("replayTankFilter").addEventListener("change", (e) => { state.replayFilters.tank = e.target.value; filtersChanged(); });
     $("replaySort").addEventListener("change", (e) => { state.replayFilters.sort = e.target.value; filtersChanged(); });
     for (const [key, id] of [["wins", "replayFilterWins"], ["ace", "replayFilterAce"], ["mine", "replayFilterMine"]]) {
@@ -229,7 +340,7 @@
 
   let replayLoad = 0;
 
-  async function loadReplayLab() {
+  export async function loadReplayLab() {
     const load = ++replayLoad;  // a newer load replaces this one
     state.replayLoading = true;
     renderReplayList();

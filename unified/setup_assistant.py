@@ -23,19 +23,14 @@ import zipfile
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
-_UNIFIED_DIR = os.path.dirname(os.path.abspath(__file__))
-_REPO_ROOT = os.path.dirname(_UNIFIED_DIR)
-for _p in (_REPO_ROOT, os.path.join(_REPO_ROOT, "textures", "scripts"), os.path.join(_REPO_ROOT, "shadows")):
-    if _p not in sys.path:
-        sys.path.insert(0, _p)
 
-import app_paths  # noqa: E402
-import hw_compute
-from build_mod import BuildCancelled  # noqa: E402
-from build_mod import DEFAULT_REALESRGAN, DEFAULT_TEXCONV  # noqa: E402
+from textures.scripts import app_paths  # noqa: E402
+from textures.scripts import hw_compute
+from textures.scripts.build_mod import BuildCancelled  # noqa: E402
+from textures.scripts.build_mod import DEFAULT_REALESRGAN, DEFAULT_TEXCONV  # noqa: E402
 from frame_inspector import engine as frame_engine  # noqa: E402
-from ov_upscaler import OV_MODELS_DIR  # noqa: E402
-from wot_discovery import detect_client_paths, vram_streaming_profile  # noqa: E402
+from textures.scripts.ov_upscaler import OV_MODELS_DIR  # noqa: E402
+from textures.scripts.wot_discovery import detect_client_paths, vram_streaming_profile  # noqa: E402
 
 ProgressCb = Callable[[Dict[str, Any]], None]
 
@@ -127,7 +122,7 @@ def _pair_missing(base: str, exts: tuple) -> bool:
 
 def missing_models(cfg: Dict[str, Any], *, openvino: bool) -> Dict[str, List[str]]:
     """Fixed 3-model inventory needed by WOT G.I.M: {"ncnn": [...], "openvino": [...], "unmanaged": []}."""
-    import setup_models  # noqa: PLC0415
+    from textures.scripts import setup_models  # noqa: PLC0415
 
     del cfg
     ncnn_dir = os.path.join(_realesrgan_dir(), "models")
@@ -154,7 +149,7 @@ def _item(item_id: str, title: str, state: str, detail: str, **extra: Any) -> Di
 def _shadow_support(game_dir: str) -> Optional[str]:
     """None when the shadow/EXE features support this client, else the reason they don't."""
     try:
-        import build as shadows_build  # noqa: PLC0415
+        from shadows import build as shadows_build  # noqa: PLC0415
 
         shadows_build.check_client(Path(game_dir))
         return None
@@ -216,7 +211,7 @@ def assess(cfg: Dict[str, Any]) -> Dict[str, Any]:
                            "Still to download from the model authors. About 70 to 200 MB.",
                            action="models", action_label="Download models", blocked=blocked))
     else:
-        import setup_models  # noqa: PLC0415
+        from textures.scripts import setup_models  # noqa: PLC0415
 
         detail = f"{setup_models.SPAN_MODEL_NAME} (colour), {setup_models.BLENDED_NORMAL_MODEL} (surface)"
         items.append(_item("models", "AI models", "ok", detail))
@@ -436,7 +431,7 @@ def _install_openvino(emit: Callable[[str], None], cancel_event: Optional[thread
 
 def _install_models(cfg: Dict[str, Any], emit: Callable[[str], None],
                     cancel_event: Optional[threading.Event]) -> str:
-    import setup_models  # noqa: PLC0415
+    from textures.scripts import setup_models  # noqa: PLC0415
 
     if missing_tools():
         raise RuntimeError("Download the upscaler tools first.")

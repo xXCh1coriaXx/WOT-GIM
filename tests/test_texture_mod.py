@@ -2,7 +2,6 @@
 
 import hashlib
 import os
-import sys
 import tempfile
 import unittest
 import zipfile
@@ -11,15 +10,16 @@ from unittest import mock
 TEXTURE_MOD_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 _unified_scripts = os.path.join(TEXTURE_MOD_DIR, "textures", "scripts")
 SCRIPTS_DIR = _unified_scripts if os.path.isdir(_unified_scripts) else os.path.join(TEXTURE_MOD_DIR, "scripts")
-if SCRIPTS_DIR not in sys.path:
-    sys.path.insert(0, SCRIPTS_DIR)
 
-import wot_common  # noqa: E402
-import wot_discovery  # noqa: E402
-import build_mod  # noqa: E402
-import hw_compute  # noqa: E402
-import ov_upscaler  # noqa: E402
+from textures.scripts import wot_common  # noqa: E402
+from textures.scripts import wot_discovery  # noqa: E402
+from textures.scripts import build_mod  # noqa: E402
+from textures.scripts import hw_compute  # noqa: E402
+from textures.scripts import ov_upscaler  # noqa: E402
 
+
+from textures.scripts import dds_pipeline as texture_dds_pipeline, tank_packer as texture_tank_packer  # noqa: E402
+from textures.scripts import upscale_runner as texture_upscale_runner  # noqa: E402
 
 class TestWotCommon(unittest.TestCase):
     def test_dxt_mip_and_total_size(self):
@@ -86,7 +86,7 @@ class TestBuildMod(unittest.TestCase):
                     df.write(b"DDS " + b"\x00" * 140)
                 return mock.MagicMock(returncode=0, stdout="", stderr="")
 
-            with mock.patch.object(build_mod, "run_subprocess_ecore", side_effect=fake_run) as m_run:
+            with mock.patch.object(texture_dds_pipeline, "run_subprocess_ecore", side_effect=fake_run) as m_run:
                 payload = build_mod._texconv_encode(
                     im, "DXT5", "0", "texconv.exe", tmp, "test", wrap=True
                 )
@@ -108,7 +108,7 @@ class TestBuildMod(unittest.TestCase):
                 Image.new("RGB", (64, 64), (128, 37, 0)).save(out_png)
                 return mock.MagicMock(returncode=0, stdout="", stderr="")
 
-            with mock.patch.object(build_mod, "run_subprocess_ecore", side_effect=fake_run):
+            with mock.patch.object(texture_upscale_runner, "run_subprocess_ecore", side_effect=fake_run):
                 with self.assertRaises(RuntimeError) as ctx:
                     build_mod._run_realesrgan_rgb(
                         in_im,
@@ -287,7 +287,7 @@ class TestTexconvEncode(unittest.TestCase):
                 f.write(bytes(160))
             return mock.Mock(returncode=0, stdout="", stderr="")
 
-        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(build_mod, "run_subprocess_ecore", fake_run):
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(texture_dds_pipeline, "run_subprocess_ecore", fake_run):
             build_mod._texconv_encode(Image.new("RGBA", (8, 8)), "DXT5", "1", "texconv.exe", tmp, "t", **kwargs)
         return calls[0]
 
@@ -610,9 +610,9 @@ class TestModelMergingAndParallelBuild(unittest.TestCase):
                 return b"\xaa" * total
 
             with (
-                mock.patch.object(build_mod, "get_source_rgba", side_effect=fake_get_source),
-                mock.patch.object(build_mod, "_texconv_encode", side_effect=fake_texconv),
-                mock.patch.object(build_mod, "pin_current_thread_ecores", return_value=True) as m_pin,
+                mock.patch.object(texture_tank_packer, "get_source_rgba", side_effect=fake_get_source),
+                mock.patch.object(texture_dds_pipeline, "_texconv_encode", side_effect=fake_texconv),
+                mock.patch.object(texture_tank_packer, "pin_current_thread_ecores", return_value=True) as m_pin,
             ):
                 wotmod_path = build_mod.build_texture_wotmod(
                     tank_key="mock_tank",

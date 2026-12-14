@@ -14,3 +14,6 @@ scratch/
 
 installer/.cache/
 installer/build/
+
+*.egg-info/
+.ruff_cache/

@@ -1,12 +1,9 @@
 """The injected shadow filter, checked as instruction streams (no game files needed)."""
 
-from pathlib import Path
-import sys
 import unittest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "shadows"))
 
-import shadow_kernel as sk  # noqa: E402
+from shadows import shadow_kernel as sk  # noqa: E402
 
 
 def _filter(layout, registers, bias):
@@ -75,6 +72,20 @@ class FilterTests(unittest.TestCase):
         # The stock bounds are inset by 12 texels, so some margin must remain.
         for margin, size in zip(sk.BOUNDS_MARGIN, (2048, 3072)):
             self.assertLess(margin, 12 / size)
+
+    def test_bias_cap_follows_the_atlas_width(self):
+        # FSR replays run the stock 2048-texel atlas without front-culled casters: a 0.5 cm cap
+        # striped lit armour there. The proxy's atlases are 4096+ texels and keep the tight cap.
+        limit = sk._temp(sk.DERIVATIVE, "y")
+        self.assertIn(sk._instruction(sk.LT, sk._dest(sk.DERIVATIVE, "y"),
+                                      sk._float_literal(1.0 / sk.SCALED_ATLAS_MIN_WIDTH), sk._temp(sk.TEXEL, "x")), self.tank)
+        self.assertIn(sk._instruction(sk.MOVC, sk._dest(sk.DERIVATIVE, "y"), limit,
+                                      sk._float_literal(sk.STOCK_ATLAS_BIAS_LIMIT),
+                                      sk._float_literal(sk.RECEIVER_BIAS_LIMIT)), self.tank)
+        self.assertIn(sk._instruction(sk.MIN, sk._dest(sk.GRADIENT, "x"), sk._temp(sk.GRADIENT, "x"), limit), self.tank)
+        for width, scaled in ((2048, False), (4096, True), (6144, True), (8192, True)):
+            self.assertEqual(1.0 / sk.SCALED_ATLAS_MIN_WIDTH < 1.0 / width, not scaled, width)
+        self.assertGreater(sk.STOCK_ATLAS_BIAS_LIMIT, sk.RECEIVER_BIAS_LIMIT)
 
     def test_registers_fit_the_declared_temps(self):
         self.assertEqual(len({sk.SCRATCH, sk.TEXEL, sk.GRADIENT, sk.DERIVATIVE, sk.BOUNDS, sk.PAIR, sk.TAP}), 7)

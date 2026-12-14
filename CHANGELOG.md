@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+- **Graphics → Experimental → Particle optimization V3**: off by default. Smoke and fire skip hidden pixels earlier on EU 2.4.2.1 #1011. A standalone particle package installed at the same time shows as **Duplicate mod**.
+- **Replays**: a developer-only **Open replays with FSR 4.1** switch that appears only when the FSR 4.1 lab is next to the app. Any replay recorded in 2.4.2 then plays in the lab's own copy of the game with FSR 4.1.2, with your own mods loaded. The log reports whether RTSS drew its overlay and the FPS it measured.
+- **FSR 4.1 replays** keep upscaling while the replay is paused (FSR used to step aside for paused frames, showing the game's own, blurrier anti-aliasing). A rewind starts FSR's history fresh.
+- **Replays**: **Save frames with F10** moved here from the Frame Inspector page, next to the FSR switch, with one **Load my mods** choice for both. With both switches on (and the lab's capture build present), F10 saves frames in FSR 4.1 replays too. They show as **FSR 4.1** in the Frame Inspector.
+- **Camera Studio → Audio**: the other tanks near the camera are lifted too, by distance, with their turrets turning. New **Nearby tanks** volume and **Nearby range** (10–120 m) sliders. The status line counts them: *You hear LEOX + 3 nearby tanks*.
+- **Camera Studio → Camera**: blasts now shake the free camera in layers, with the ground thump before the air when shells land far away. Shells passing close whip the camera, close blasts punch the lens slightly wider, and destroyed tanks shake hardest. Shells landing near the camera blow the grass and bushes away in every direction, and heavy tanks driving close make the ground rumble. Rebuild Camera Studio to update.
+- **Camera Studio → Film**: five film looks for replays (35mm Film, Fury, 16mm War, Golden, Cold Steel) with Filter strength, Film grain, Halation, Lens fringing and Warmth sliders, plus a **Sharpness** slider that works with or without a film. The graphics proxy draws them over the finished picture, under the interface. Rebuild Camera Studio and use **Apply to game** to update the proxy.
+- **Scenery shadows** no longer show dashed lines along an 8 cm grid on close surfaces, such as boxes in front of the Cupola camera. Rebuild the core mod to update.
+- **Tank shadows on the game's own shadow map** (FSR 4.1 replays, or the proxy turned off) no longer shadow lit armour in diagonal bands: the shader uses a looser bias when the atlas is the stock size. The mod's 2×–4× maps are unchanged.
+
 ## 1.0.2 (13 December 2026)
 
 **Graphics**
@@ -11,9 +23,7 @@
 **Reliability and tools**
 
 - Improved package safety and settings handling during apply, reload and conflicting saves.
-- Added an [offline frame-time report](textures/docs/STREAMING_FRAME_PACING.md) for comparing replay captures. Streaming variant checks now show the stored precache value and its type.
-
-## Unreleased
+- Added an [offline frame-time report](textures/docs/ENGINE_NOTES.md) for comparing replay captures. Streaming variant checks now show the stored precache value and its type.
 
 ## 1.0.1
 

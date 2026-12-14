@@ -1,13 +1,22 @@
-"use strict";
+import { $, debounce, escapeHtml, state, toast } from "./state.js";
+import { apiFetch } from "./api.js";
+import { computeConfigDiff, discardUnsavedEdits, flushUnsavedEdits, loadCamoCatalog, triggerAction } from "./core.js";
+import { computeApplyState, pendingSetupSteps } from "./apply.js";
+import { tankInfo } from "./tanks.js";
+import { renderActivityQueue } from "./draft.js";
+import { switchVehicleView } from "./vehicles.js";
+import { loadReplayLab } from "./replays.js";
+import { inspector, loadInspector } from "./inspector.js";
+import { loadDiagnostics, loadSetup, loadStorage, showSettingsSection } from "./settings.js";
 
 // The page frame: tabs and sub-pages, the Tools menu, the game status, the confirm dialog and the apply area.
 
 // ---- Pages -----------------------------------------------------------------
 
 // Every page and the header tab that stays selected for it.
-const PAGE_TAB = { tanks: "tanks", vehicles: "tanks", camos: "tanks", attachments: "tanks", shadows: "shadows", replays: "replays", settings: "settings", inspector: "settings" };
+export const PAGE_TAB = { tanks: "tanks", vehicles: "tanks", camos: "tanks", attachments: "tanks", shadows: "shadows", replays: "replays", settings: "settings", inspector: "settings" };
 
-function showPage(page, { restoring = false, focusBack = false } = {}) {
+export function showPage(page, { restoring = false, focusBack = false } = {}) {
   if (!Object.hasOwn(PAGE_TAB, page)) page = "tanks";
   const top = PAGE_TAB[page];
   document.querySelectorAll("[data-tab]").forEach((btn) => {
@@ -115,7 +124,7 @@ function bindToolsMenu() {
 
 // ---- Game status -----------------------------------------------------------
 
-function renderGameStatus() {
+export function renderGameStatus() {
   const status = state.status;
   if (!status) return;
   const client = status.client || {};
@@ -135,7 +144,7 @@ function renderGameStatus() {
 
 let gamePollTimer = null;
 
-async function pollGameRunning() {
+export async function pollGameRunning() {
   if (document.visibilityState === "hidden") return;
   try {
     const { running } = await apiFetch("/api/game-running");
@@ -160,7 +169,7 @@ function syncGamePolling(model) {
   }
 }
 
-function startGamePolling() {
+export function startGamePolling() {
   pollGameRunning();
   window.addEventListener("focus", pollGameRunning);
   document.addEventListener("visibilitychange", () => {
@@ -172,7 +181,7 @@ function startGamePolling() {
 // ---- Dialogs ---------------------------------------------------------------
 
 // Resolves true only when the user picks the action; Escape and Cancel resolve false. Focus starts on Cancel.
-function confirmDialog({ title, text, action = "OK", danger = false }) {
+export function confirmDialog({ title, text, action = "OK", danger = false }) {
   const dialog = $("confirmDialog");
   $("confirmTitle").textContent = title;
   $("confirmText").textContent = text;
@@ -199,7 +208,7 @@ function showApplyDetails() {
 }
 
 // Problems first, one line each.
-function showVerifyResults(checks, ok) {
+export function showVerifyResults(checks, ok) {
   if (!Array.isArray(checks) || !checks.length) return;
   const sorted = [...checks].sort((a, b) => Number(a.ok) - Number(b.ok));
   const problems = sorted.filter((c) => !c.ok).length;
@@ -218,7 +227,7 @@ function showVerifyResults(checks, ok) {
 
 let syncPlanPreview = null;
 
-const loadSyncPlanPreview = W.debounce(async (preview, payload, base) => {
+const loadSyncPlanPreview = debounce(async (preview, payload, base) => {
   if (syncPlanPreview !== preview) return;
   try {
     const { plan } = await apiFetch("/api/sync-plan", { method: "POST", body: { ...payload, base } });
@@ -324,7 +333,7 @@ function trackFirstStart(model) {
   }
 }
 
-function renderApplyArea() {
+export function renderApplyArea() {
   const hero = $("applyHero");
   const bar = $("applyBar");
   if (!hero || !bar) return;
@@ -373,7 +382,7 @@ async function saveForLater() {
   if (await flushUnsavedEdits()) toast("Saved. Apply to game when you're ready.", "ok");
 }
 
-function setDrawerOpen(open) {
+export function setDrawerOpen(open) {
   state.drawerCollapsed = !open;
   $("activityDrawer").classList.toggle("collapsed", !open);
   $("btnToggleDrawer").textContent = open ? "Hide log" : "Show log";
@@ -422,14 +431,14 @@ function bindApplyArea() {
 // finished stops the loop with a message instead of repeating.
 const doneWaiters = [];
 const waitForJobDone = () => new Promise((resolve) => doneWaiters.push(resolve));
-function resolveDoneWaiters(outcome) {
+export function resolveDoneWaiters(outcome) {
   doneWaiters.splice(0).forEach((resolve) => resolve(outcome));
 }
 
 const MAX_SETUP_STEPS = 6;
 
 // Returns why it stopped ("done" when nothing is left), and leaves a message in state.setupNote when the user needs to know.
-async function runSetupSteps() {
+export async function runSetupSteps() {
   if (state.setupRunning || state.jobRunning) return "busy";
   state.setupRunning = true;
   state.setupNote = "";
@@ -470,7 +479,7 @@ async function runSetupSteps() {
   }
 }
 
-function bindShell() {
+export function bindShell() {
   bindTabs();
   bindToolsMenu();
   bindApplyArea();

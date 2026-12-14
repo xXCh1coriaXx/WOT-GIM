@@ -1,13 +1,24 @@
-const assert = require("node:assert/strict");
-const test = require("node:test");
-const fs = require("node:fs");
-const vm = require("node:vm");
-const path = require("node:path");
+import assert from "node:assert/strict";
+import test from "node:test";
+import fs from "node:fs";
+import vm from "node:vm";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
+
+// The page's ES modules are evaluated as one scope here, so a test can replace a function (a render hook, apiFetch,
+// toast) the way a bare script could: imports are read-only bindings. Imports and `export` are stripped.
+const guiJs = path.join(import.meta.dirname, "..", "unified", "gui_static", "js");
+const readModule = (file) => fs.readFileSync(path.join(guiJs, file + ".js"), "utf8")
+  .replace(/^import\s[^;]*;\r?\n/gm, "").replace(/^(\s*)export\s+/gm, "$1");
+const bundle = (files) => '"use strict";\n' + files.map(readModule).join("\n");
+
+// The browser loads every module as a real ES module: each import must resolve and evaluate.
+for (const file of fs.readdirSync(guiJs).filter((name) => name.endsWith(".js"))) {
+  await import(pathToFileURL(path.join(guiJs, file)).href);
+}
 
 const files = ["state", "api", "core", "tanks", "shadows"];
-const source = files.map((file) =>
-  fs.readFileSync(path.join(__dirname, "..", "unified", "gui_static", "js", file + ".js"), "utf8")
-).join("\n") + `
+const source = bundle(files) + `
   globalThis.testUI = { state, computeConfigDiff, commitSavedConfig, TANK_EDITS, renderShadows, applyShadowDeps,
     collectShadowsConfig, shadowChipFor, renderShadowFeatureChips };
 `;
@@ -164,4 +175,23 @@ test("Graphics: an option that is off shows no status; on, waiting or blocked do
   assert.equal(chip("dynamic_shadows", { state: "blocked" }), "Can't apply");
   assert.equal(chip("water_effects", { state: "off" }, { ...saved, water_effects: true }), "Ready to apply");
   assert.equal(chip("water_effects", undefined), null);
+});
+
+test("Graphics: Particle optimization V3 is off for old profiles, independent and saved", () => {
+  const { ui, get } = load();
+  ui.renderShadows();
+  assert.equal(get("shParticles").checked, false);
+  get("shParticles").checked = true;
+  get("shDynamicShadows").checked = false;
+  get("shSSR").checked = false;
+  ui.applyShadowDeps(true);
+  const next = ui.collectShadowsConfig();
+  assert.equal(next.particle_optimization, true);
+  assert.equal(next.dynamic_shadows, false);
+  assert.equal(next.screen_space_reflections, false);
+  ui.state.draft.shadows = next;
+  assert.equal(JSON.parse(JSON.stringify(ui.computeConfigDiff(ui.state.savedConfig, ui.state.draft).payload)).patch.shadows.particle_optimization, true);
+  const duplicate = ui.shadowChipFor("particle_optimization", { state: "conflict", detail: "Also replaced by x" },
+    { particle_optimization: true }, { particle_optimization: true });
+  assert.equal(duplicate.chip[1], "Duplicate mod");
 });

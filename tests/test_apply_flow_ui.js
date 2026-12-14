@@ -1,13 +1,18 @@
-const assert = require("node:assert/strict");
-const test = require("node:test");
-const fs = require("node:fs");
-const vm = require("node:vm");
-const path = require("node:path");
+import assert from "node:assert/strict";
+import test from "node:test";
+import fs from "node:fs";
+import vm from "node:vm";
+import path from "node:path";
+
+// The page's ES modules are evaluated as one scope here, so a test can replace a function (a render hook, apiFetch,
+// toast) the way a bare script could: imports are read-only bindings. Imports and `export` are stripped.
+const guiJs = path.join(import.meta.dirname, "..", "unified", "gui_static", "js");
+const readModule = (file) => fs.readFileSync(path.join(guiJs, file + ".js"), "utf8")
+  .replace(/^import\s[^;]*;\r?\n/gm, "").replace(/^(\s*)export\s+/gm, "$1");
+const bundle = (files) => '"use strict";\n' + files.map(readModule).join("\n");
 
 const files = ["state", "api", "core", "apply", "tanks", "draft", "shell", "dashboard", "vehicles", "shadows", "settings"];
-const source = files.map((file) =>
-  fs.readFileSync(path.join(__dirname, "..", "unified", "gui_static", "js", file + ".js"), "utf8")
-).join("\n") + `
+const source = bundle(files) + `
   for (const name of ["renderAll", "renderMyTanks", "renderApplyArea", "renderTabDots", "renderActivityQueue", "updateBuildingBadges",
     "updateCamoControls", "renderVehicleHeader", "updateMaintenanceButtons", "renderSetup", "setDrawerOpen", "renderGameStatus"]) {
     globalThis[name] = () => {};

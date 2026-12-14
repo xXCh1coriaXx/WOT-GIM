@@ -1,4 +1,6 @@
-  function renderShadows() {
+import { $, escapeHtml, state } from "./state.js";
+
+  export function renderShadows() {
     const sh = state.draft?.shadows || {};
     $("shDynamicShadows").checked = Boolean(sh.dynamic_shadows);
     $("shSoftScenery").checked = Boolean(sh.soft_scenery_shadows);
@@ -11,6 +13,7 @@
     $("shUniversalAtlas").checked = Boolean(sh.universal_atlas);
     $("shAtlasScale").value = String(sh.atlas_scale ?? 3);
     $("shSharpScenery").checked = Boolean(sh.sharp_scenery_shadows);
+    $("shParticles").checked = Boolean(sh.particle_optimization);
 
     const ns = state.status?.native_shadow || {};
     const pills = [];
@@ -66,8 +69,10 @@
   // is off and settled shows nothing. A change that isn't saved yet counts as waiting.
   const SHADOW_CHIPS = {
     applied: ["pill-green", "In game"],
+    paused: ["pill-amber", "Paused"],
     pending: ["pill-amber", "Ready to apply"],
     blocked: ["pill-red", "Can't apply"],
+    conflict: ["pill-red", "Duplicate mod"],
   };
 
   function shadowChipFor(key, info, draft, saved) {
@@ -76,7 +81,31 @@
     return chip ? { chip, detail: info.detail } : null;
   }
 
-  function renderShadowFeatureChips() {
+  // Options that change WorldOfTanks.exe or need the d3d11.dll shadow proxy. Everything else is only a .wotmod package.
+  export const GAME_PROGRAM_OPTIONS = ["exe_shadow_patch", "extend_shadow_detail", "universal_atlas", "sharp_scenery_shadows"];
+  const TIERS = {
+    program: ["Game program", "Changes WorldOfTanks.exe or adds the d3d11.dll shadow proxy"],
+    mod: ["Mod package", "Only a .wotmod package in the mods folder"],
+  };
+
+  // Once, at start: a neutral badge after each option's name says which kind it is.
+  export function renderTierBadges() {
+    document.querySelectorAll("#panel-shadows .option[data-option]").forEach((option) => {
+      const [label, title] = TIERS[GAME_PROGRAM_OPTIONS.includes(option.dataset.option) ? "program" : "mod"];
+      option.querySelector(".option-text strong")?.insertAdjacentHTML("beforeend",
+        ` <span class="pill-badge pill-neutral tier-badge" title="${title}">${label}</span>`);
+    });
+  }
+
+  // "Standard (.wotmod only)": switches the Game program options off in the draft; Apply does the rest.
+  export function applyStandardPreset() {
+    for (const key of GAME_PROGRAM_OPTIONS) {
+      const input = document.querySelector(`#panel-shadows .option[data-option="${key}"] input[type="checkbox"]`);
+      if (input) input.checked = false;
+    }
+  }
+
+  export function renderShadowFeatureChips() {
     const features = state.status?.shadow_features;
     document.querySelectorAll("#panel-shadows [data-sh-state]").forEach((el) => {
       const key = el.dataset.shState;
@@ -89,7 +118,7 @@
 
   // Keeps dependent controls consistent. Only a user edit changes values; a render
   // shows the saved config as-is (greyed out with a reason if it is inconsistent).
-  function applyShadowDeps(fromUser) {
+  export function applyShadowDeps(fromUser) {
     const exe = $("shExePatch");
     const extend = $("shExtendDetail");
     const atlas = $("shUniversalAtlas");
@@ -122,7 +151,7 @@
     showHint("shSharpHint", !atlas.checked ? "Turn on High-resolution shadows first." : versionHint(sharp));
   }
 
-  function collectShadowsConfig() {
+  export function collectShadowsConfig() {
     return {
       ...(state.config?.shadows || {}),
       dynamic_shadows: $("shDynamicShadows").checked,
@@ -135,5 +164,6 @@
       universal_atlas: $("shUniversalAtlas").checked,
       atlas_scale: Number($("shAtlasScale").value) || 3,
       sharp_scenery_shadows: $("shSharpScenery").checked,
+      particle_optimization: $("shParticles").checked,
     };
   }

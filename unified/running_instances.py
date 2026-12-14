@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import ctypes
 import os
+import subprocess
 import sys
 from ctypes import wintypes
 
@@ -77,6 +78,26 @@ def is_process_running(image_name: str) -> bool:
         return False
     finally:
         kernel32.CloseHandle(snapshot)
+
+
+def is_wot_running(*, lightweight: bool = False) -> bool:
+    """Fail closed for mutations. Display-only polling uses a process snapshot."""
+    if lightweight:
+        try:
+            return is_process_running("WorldOfTanks.exe")
+        except OSError:
+            return False
+    try:
+        result = subprocess.run(
+            ["tasklist", "/FI", "IMAGENAME eq WorldOfTanks.exe", "/NH"],
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=5,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0), check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired) as error:
+        raise RuntimeError("Could not check whether World of Tanks is running") from error
+    if result.returncode:
+        raise RuntimeError("Could not check whether World of Tanks is running")
+    return "worldoftanks.exe" in (result.stdout or "").lower()
 
 
 def processes_under(folder: str, *, exclude_pid: int | None = None) -> list[tuple[int, str]]:

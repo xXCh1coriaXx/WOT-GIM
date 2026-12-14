@@ -8,6 +8,75 @@ public and test-referenced symbols while keeping cold-import latency minimal.
 """
 
 import argparse
+
+# Public facade used by the desktop shell and automation.
+__all__ = [
+    "AutoShutdownMonitor",
+    "CAMOS_WOTMOD",
+    "ClientDeploymentTarget",
+    "DEFAULT_CACHE_DIR",
+    "DEFAULT_OUT_DIR",
+    "DESKTOP_ACTIVATE_PATH",
+    "DesktopWindowShell",
+    "GUI_STATE_PATH",
+    "JobManager",
+    "STATIC_DIR",
+    "_ASFW_ANY",
+    "_BROTLI_MOD",
+    "_LocalHTTPServer",
+    "_SSELogStream",
+    "_WindowPlacement",
+    "_archive_dds_dims",
+    "_browse_replay_file",
+    "_built_texture_archive",
+    "_cached_thumbnail_png",
+    "_cached_vehicle_icon_png",
+    "_classify_tank_texture",
+    "_compress_bytes",
+    "_config_revision",
+    "_configured_tank",
+    "_confirm_close_while_job_running",
+    "_confirm_close_with_unsaved_edits",
+    "_dispatch_apply_sync",
+    "_encode_texture_png",
+    "_etag_matches",
+    "_get_cached_static_asset",
+    "_inspect_native_shadow",
+    "_is_normal_preview_entry",
+    "_load_canonical_config",
+    "_load_gui_state",
+    "_local_file",
+    "_make_build_runtime",
+    "_merge_config_patch",
+    "_negotiate_encoding",
+    "_normalize_patch_cmp_value",
+    "_patch_label",
+    "_patch_values_equal",
+    "_reconstruct_dxt5nm_preview",
+    "_resolve_initial_dir",
+    "_restores_to_maximized",
+    "_run_tk_file_dialog",
+    "_runtime_paths",
+    "_spawn_replacement_gui",
+    "_strict_equal",
+    "_sync_wotmod",
+    "_tank_dicts_equal",
+    "_tk_browse_folder",
+    "_update_gui_state",
+    "_valid_ui_tab",
+    "_validate_and_normalize_config",
+    "_win_user32",
+    "apply_native_profile",
+    "build_camos_wotmod",
+    "build_texture_wotmod",
+    "build_unified_core_wotmod",
+    "ctypes",
+    "make_handler",
+    "start_apply_sync_job",
+    "start_verify_job",
+    "subprocess",
+]
+
 import ctypes
 import functools
 import os
@@ -15,28 +84,22 @@ import subprocess
 import sys
 import threading
 
-REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
-_TEXTURES_SCRIPTS = os.path.join(REPO_ROOT, "textures", "scripts")
-_SHADOWS_DIR = os.path.join(REPO_ROOT, "shadows")
-for _p in (REPO_ROOT, _TEXTURES_SCRIPTS, _SHADOWS_DIR, os.path.dirname(os.path.abspath(__file__))):
-    if _p not in sys.path:
-        sys.path.insert(0, _p)
 
-from wot_common import CAMOS_WOTMOD  # noqa: E402
-from wot_discovery import DEFAULT_CONFIG_PATH  # noqa: E402
-from build_mod import (  # noqa: E402
+from textures.scripts.wot_common import CAMOS_WOTMOD  # noqa: E402
+from textures.scripts.wot_discovery import DEFAULT_CONFIG_PATH  # noqa: E402
+from textures.scripts.build_mod import (  # noqa: E402
     DEFAULT_CACHE_DIR,
     DEFAULT_OUT_DIR,
     _sync_wotmod,
     build_camos_wotmod,
     build_texture_wotmod,
 )
-from unified_core import (  # noqa: E402
+from unified.unified_core import (  # noqa: E402
     ClientDeploymentTarget,
     apply_native_profile,
     build_unified_core_wotmod,
 )
-from verify_unified import _inspect_native_shadow  # noqa: E402
+from unified.verify_unified import _inspect_native_shadow  # noqa: E402
 
 from unified.web.http_utils import (  # noqa: E402
     _BROTLI_MOD,
@@ -126,8 +189,13 @@ def __getattr__(name: str):
         "parse_wotreplay_metadata",
         "replay_lab_dir",
     ):
-        import replay_lab
+        from unified import replay_lab
         val = getattr(replay_lab, name)
+        globals()[name] = val
+        return val
+    if name in ("fsr_replay_status", "run_fsr_replay"):
+        from unified.replay_lab import fsr_replay
+        val = fsr_replay.status if name == "fsr_replay_status" else fsr_replay.run
         globals()[name] = val
         return val
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
@@ -215,7 +283,7 @@ def main() -> None:
             _attach_auto_shutdown(server, idle_grace)
 
     if args.tray:
-        import tray_gui  # noqa: PLC0415
+        from unified import tray_gui  # noqa: PLC0415
 
         tray = tray_gui.TrayController(
             on_open=lambda: _open_ui(url, app_window),

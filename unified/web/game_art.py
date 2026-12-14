@@ -9,8 +9,8 @@ import zipfile
 from functools import lru_cache
 from typing import Dict, Optional, Tuple
 
-import wot_common
-from wot_discovery import detect_client_paths
+from textures.scripts import wot_common
+from textures.scripts.wot_discovery import detect_client_paths
 
 # App nation folder -> the game's own name.
 GAME_NATIONS = {"american": "usa", "british": "uk", "german": "germany", "russian": "ussr", "french": "france",

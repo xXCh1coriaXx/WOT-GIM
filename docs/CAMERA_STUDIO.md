@@ -27,7 +27,7 @@ Every tab has its own reset button, and a line at the bottom explains what the m
 
 ## Camera
 
-Camera and tracking settings carry through a rewind in the same replay. The free camera reacts to shots and hits, and cannon blasts move the trees and grass around them. Choose **Handheld** for operator sway and a softer recoil recovery, or **Fixed** for a steady view with a brief vibration when the gun fires or the tank takes a hit. **Shot & hit reaction** controls the strength in both modes.
+Camera and tracking settings carry through a rewind in the same replay. The free camera reacts to shots and hits, and cannon blasts move the trees and grass around them. Choose **Handheld** for operator sway and a softer recoil recovery, or **Fixed** for a steady view with a brief vibration when the gun fires or the tank takes a hit. **Shot & hit reaction** controls the strength in both modes. Each blast reaches the camera in layers: a fast rattle, the blast wave, then the slow heave of the ground. Shells that hit the ground thump through the ground first (1200 m/s) and the air arrives later (343 m/s), so a blast 300 m away shakes the camera nearly a second after the flash. A shell that passes within 14 m whips the camera when it goes by, close blasts punch the lens up to 1.8° wider for a moment, and the hand-held sway shivers for about three seconds after something close. Destroyed tanks and ammo-rack explosions shake hardest. Heavy tanks driving within 25 m make the ground rumble. Shells landing within 120 m of the camera blow the grass and bushes away from the impact (at most four a second); this needs a Camera Studio rebuild. Setting **Shot & hit reaction** to 0 turns all of it off.
 
 ## Tank
 
@@ -37,9 +37,17 @@ The camera follows the tank that recorded the replay. Switch on **Other tanks to
 
 Play at any speed, jump in time, blur the background (**Both**, **Far only** or **Near only**) and add black bars. **Reset look** turns the effects off, and they end with the replay.
 
+## Film
+
+The **Film** page lays a film look over the picture: **35mm Film**, **Fury**, **16mm War**, **Golden** or **Cold Steel**. Each one brings its own contrast, colour, dark edges and grain. **Filter strength**, **Film grain**, **Halation** (the glow around bright light), **Lens fringing** and **Warmth** fine-tune it, and the film is saved with the look. **Sharpness** at the top of the page sharpens the picture, with or without a film, and leaves hard edges without halos. The picture flares for a moment when a blast goes off close by. The interface stays as it is.
+
+The film needs the graphics proxy (**Apply to game** with shadows on) and works in replays only: it is off in battles, and whenever the studio rests, for example while a rewind rebuilds the world. Replays opened with FSR 4.1 run the lab's own proxy and show no film yet.
+
 ## Audio
 
 Within 3 m of the tank, the free camera hears it from the inside. In Cupola mode the sound follows your tank, with an engine mix that grows louder as it drives. The **Audio** tab sets how loud the turning turret, the tracks, the engine and the idling engine are, and from how far you hear them.
+
+The other tanks around you keep their outside sounds, lifted by how near they are: the 8 nearest within **Nearby range** (55 m to start with), with half the lift at 12 m and none at the edge of the range. Within 25 m you also hear the 3 nearest turrets turn. **Nearby tanks** sets how loud they are, and works whether **Other tanks too** is on or not. Every sound goes back to the game's own volume when a tank leaves the range or is destroyed, when you rewind, leave the free camera or turn **Sounds from inside the tank** off. The replay itself mutes everything while it is paused, faster than 4× and while it jumps in time.
 
 ## Keep your settings
 

@@ -91,7 +91,12 @@ _orig_vc_update = None
 _orig_projectile_add = None
 _orig_veh_damage_shot = None
 _orig_veh_damage_explosion = None
+_orig_projectile_explosion = None
+_orig_veh_death = None
+_orig_veh_ammo_bay = None
 _blast_prefab_hooks = []
+_FLORA_PREFAB = 'content/EffectPrefabs/wotgim_replay/explosion_flora_blast_%s.prefab'
+_flora_ready = {}  # size: whether the package holds that prefab
 
 
 def _replay_lab_dir():
@@ -163,20 +168,25 @@ def _is_replay_playing():
         return False
 
 
+def _replay_variant(path):
+    """The replay copy of a stock prefab path, or None. blast_wave.replay_path does the same at build time."""
+    for root in ('content/EffectPrefabs/', 'content/CGFPrefabs/'):
+        if path.startswith(root):
+            return root + 'wotgim_replay/' + path[len(root):]
+    return None
+
+
 def _replay_gun_prefab(resolve, is_file):
     def wrapped(gun_effects):
         effect = resolve(gun_effects)
         if effect is None or not _is_replay_playing():
             return effect
-        prefix = 'content/EffectPrefabs/'
         overrides = {}
         for field in ('explosion', 'groundwave'):
             item = getattr(effect, field, None)
-            path = getattr(item, 'prefab', '')
-            if path and path.startswith(prefix):
-                variant = prefix + 'wotgim_replay/' + path[len(prefix):]
-                if is_file(variant):
-                    overrides[field] = item._replace(prefab=variant)
+            variant = _replay_variant(getattr(item, 'prefab', '') or '')
+            if variant and is_file(variant):
+                overrides[field] = item._replace(prefab=variant)
         return effect._replace(**overrides) if overrides else effect
     return wrapped
 
@@ -209,6 +219,19 @@ def _unhook_blast_prefabs():
         if module.resolveGunPrefabEffects is wrapper:
             module.resolveGunPrefabEffects = original
     del _blast_prefab_hooks[:]
+
+
+def _spawn_flora(size, pos):
+    """Push the vegetation around `pos` away, once. The prefab removes itself after a few seconds."""
+    path = _FLORA_PREFAB % size
+    if size not in _flora_ready:
+        import ResMgr
+        _flora_ready[size] = bool(ResMgr.isFile(path))
+    if not _flora_ready[size]:
+        return False
+    import CGF
+    CGF.loadAndCreatePrefab(path, BigWorld.player().spaceID, Math.Vector3(pos[0], pos[1], pos[2]))
+    return True
 
 
 def _notify(msg):
@@ -552,7 +575,8 @@ def _ease_video_fov(dt):
         _shown_video_fov = float(BigWorld.projection().fov)
     left = math.log(_shown_video_fov / _desired_video_fov) * math.exp(-dt / (1.0 / _ZOOM_EASE + (0.0 if studio is None else studio.zoom_delay())))
     _shown_video_fov = _desired_video_fov * math.exp(left) if abs(left) > 1e-4 else _desired_video_fov
-    BigWorld.projection().fov = _shown_video_fov
+    punch = 0.0 if studio is None else studio.fov_punch()
+    BigWorld.projection().fov = max(_FOV_MIN, min(_FOV_MAX, _shown_video_fov + punch))
 
 
 def _wrapped_br_handle_mouse_event(self, dx, dy, dz):
@@ -656,7 +680,9 @@ def _wrapped_vc_update(self):
     res = _orig_vc_update(self) if _orig_vc_update is not None else None
     if builtin_fov_key:
         _desired_video_fov = _shown_video_fov = float(BigWorld.projection().fov)
-    elif _desired_video_fov is not None:
+    elif _desired_video_fov is not None or (studio is not None and studio.fov_punch()):
+        if _desired_video_fov is None:  # a blast punches the lens before any zoom: ease from where it is
+            _desired_video_fov = _shown_video_fov = float(BigWorld.projection().fov)
         _ease_video_fov(dt)
     if alt_rot_keys and saved_pos is not None:
         self._position = saved_pos
@@ -809,8 +835,9 @@ def _wrapped_projectile_add(self, shotID, effectsDescr, prefabEffIndex, gravity,
             velocity = refVelocity if hasattr(refVelocity, 'x') else Math.Vector3(refVelocity)
             length = math.sqrt(velocity.x ** 2 + velocity.y ** 2 + velocity.z ** 2)
             if length:
-                studio.on_shot(attackerID, (muzzle.x, muzzle.y, muzzle.z),
-                               (velocity.x / length, velocity.y / length, velocity.z / length), shellCaliber)
+                start = (muzzle.x, muzzle.y, muzzle.z)
+                studio.on_shot(attackerID, start, (velocity.x / length, velocity.y / length, velocity.z / length), shellCaliber)
+                studio.on_flyby(attackerID, start, (velocity.x, velocity.y, velocity.z), shellCaliber)
         except (AttributeError, TypeError, ValueError):
             pass
     return result
@@ -854,10 +881,46 @@ def _wrapped_veh_damage_explosion(self, *args, **kwargs):
     return res
 
 
+def _wrapped_projectile_explosion(self, position, proj, velocityDir, speed):
+    """A shell that hit the ground, a rock or a wall: `proj` holds its caliber and type."""
+    res = _orig_projectile_explosion(self, position, proj, velocityDir, speed)
+    if studio is not None and _replay_controls_active():
+        try:
+            explosive = 'EXPLOSIVE' in str(proj.get('shellType', '')).upper()
+            studio.on_ground_explosion((float(position.x), float(position.y), float(position.z)),
+                                       float(proj.get('caliber', 100.0) or 100.0), explosive)
+        except Exception:
+            pass
+    return res
+
+
+def _destroyed(vehicle, ammo_rack):
+    if studio is not None and _replay_controls_active():
+        try:
+            pos = vehicle.position
+            studio.on_destroyed(getattr(vehicle, 'id', 0), (float(pos.x), float(pos.y) + 1.0, float(pos.z)), ammo_rack)
+        except Exception:
+            pass
+
+
+def _wrapped_veh_death(self, isDeadStarted=False):
+    res = _orig_veh_death(self, isDeadStarted)
+    if not isDeadStarted:  # it died now, not before the replay showed it
+        _destroyed(self, False)
+    return res
+
+
+def _wrapped_veh_ammo_bay(self, *args, **kwargs):
+    res = _call_orig(_orig_veh_ammo_bay, self, args, kwargs)
+    _destroyed(self, True)
+    return res
+
+
 def init():
     global _hooked
     global _orig_br_handle_mouse_event, _orig_br_handle_key_event, _orig_vc_handle_mouse_event, _orig_vc_update
     global _orig_projectile_add, _orig_veh_damage_shot, _orig_veh_damage_explosion
+    global _orig_projectile_explosion, _orig_veh_death, _orig_veh_ammo_bay
     if _hooked:
         return
     try:
@@ -888,6 +951,16 @@ def init():
         if studio is not None and ProjectileMover is not None:
             _orig_projectile_add = ProjectileMover.add
             ProjectileMover.add = _wrapped_projectile_add
+            if hasattr(ProjectileMover, '_ProjectileMover__addExplosionEffect'):
+                _orig_projectile_explosion = ProjectileMover._ProjectileMover__addExplosionEffect
+                ProjectileMover._ProjectileMover__addExplosionEffect = _wrapped_projectile_explosion
+        if studio is not None and Vehicle is not None:
+            if hasattr(Vehicle, '_Vehicle__onVehicleDeath'):
+                _orig_veh_death = Vehicle._Vehicle__onVehicleDeath
+                Vehicle._Vehicle__onVehicleDeath = _wrapped_veh_death
+            if hasattr(Vehicle, 'showAmmoBayEffect'):
+                _orig_veh_ammo_bay = Vehicle.showAmmoBayEffect
+                Vehicle.showAmmoBayEffect = _wrapped_veh_ammo_bay
         if Vehicle is not None:
             if hasattr(Vehicle, 'showDamageFromShot'):
                 _orig_veh_damage_shot = Vehicle.showDamageFromShot
@@ -909,6 +982,7 @@ def fini():
     global _hooked
     global _orig_br_handle_mouse_event, _orig_br_handle_key_event, _orig_vc_handle_mouse_event, _orig_vc_update
     global _orig_projectile_add, _orig_veh_damage_shot, _orig_veh_damage_explosion
+    global _orig_projectile_explosion, _orig_veh_death, _orig_veh_ammo_bay
     _cleanup_state()
     _unhook_blast_prefabs()
     if _hooked:
@@ -936,8 +1010,14 @@ def fini():
             pass
         if _orig_projectile_add is not None:
             ProjectileMover.add = _orig_projectile_add
+        if _orig_projectile_explosion is not None:
+            ProjectileMover._ProjectileMover__addExplosionEffect = _orig_projectile_explosion
         try:
             if Vehicle is not None:
+                if _orig_veh_death is not None:
+                    Vehicle._Vehicle__onVehicleDeath = _orig_veh_death
+                if _orig_veh_ammo_bay is not None:
+                    Vehicle.showAmmoBayEffect = _orig_veh_ammo_bay
                 if _orig_veh_damage_shot is not None:
                     Vehicle.showDamageFromShot = _orig_veh_damage_shot
                 if _orig_veh_damage_explosion is not None:
@@ -958,4 +1038,6 @@ def fini():
         _orig_projectile_add = None
         _orig_veh_damage_shot = None
         _orig_veh_damage_explosion = None
+        _orig_projectile_explosion = _orig_veh_death = _orig_veh_ammo_bay = None
+        _flora_ready.clear()
         _hooked = False

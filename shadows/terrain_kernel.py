@@ -14,7 +14,7 @@ Both edits replace literals in place; code size, reflection, signatures and bind
 
 from struct import pack
 
-from shadow_kernel import dxbc_checksum
+from shadows.shadow_kernel import dxbc_checksum
 
 NEAR_DETAIL_METRES = 60.0
 # stage: (stock literal, replacement, dword positions in the stock DXBC)

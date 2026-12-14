@@ -7,11 +7,12 @@ from pathlib import Path
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / 'unified'))
-import unified_core as core
-import shadow_patcher_gui as spg
-import wot_common
+from unified import unified_core as core
+from shadows import profile_apply as spg
+from textures.scripts import wot_common
 
+
+from unified.core import deployer as core_deployer, planner as core_planner  # noqa: E402
 
 class DeploymentSafetyTests(unittest.TestCase):
     def setUp(self):
@@ -22,9 +23,9 @@ class DeploymentSafetyTests(unittest.TestCase):
         self.out = Path(self.temp.name) / 'out'
         self.mods.mkdir(parents=True)
         self.out.mkdir()
-        patcher = mock.patch.object(core, 'detect_client_paths', return_value={'valid': True, 'mods_dir': str(self.mods), 'version': '1'})
-        patcher.start()
-        self.addCleanup(patcher.stop)
+        client = {'valid': True, 'mods_dir': str(self.mods), 'version': '1'}
+        for owner in (core_deployer, core_planner):
+            self.enterContext(mock.patch.object(owner, 'detect_client_paths', return_value=client))
 
     def test_running_preflight_preserves_everything(self):
         installed = self.mods / core.CORE_WOTMOD
@@ -76,7 +77,7 @@ class DeploymentSafetyTests(unittest.TestCase):
         (self.mods / current.name).write_bytes(current.read_bytes())
         cfg = {'game_dir': str(self.game), 'include_camos': False, 'replay_cam_enabled': False,
                'tanks': [{'key': 'disabled', 'enabled': False, 'wotmod': foreign.name}]}
-        with mock.patch.object(core, 'core_archive_matches', return_value=True):
+        with mock.patch.object(core_planner, 'core_archive_matches', return_value=True):
             plan = core.plan_sync(str(self.game), str(self.out), cfg)
             self.assertEqual(plan['superseded_remove'], [legacy.name])
             self.assertEqual(plan['cleanup_preserved'], sorted([str(foreign), str(camo)]))
@@ -296,11 +297,11 @@ class DeploymentSafetyTests(unittest.TestCase):
         cfg = {'game_dir': str(self.game), 'tanks': [], 'include_camos': False,
                'shadows': {'dynamic_shadows': True}}
         with mock.patch.object(core.ClientDeploymentTarget, 'capture', return_value=deployment), \
-             mock.patch.object(core, 'plan_sync', return_value={'core_build': True, 'attachments_error': ''}), \
-             mock.patch.object(core, 'resolve_albedo_tank_specs', return_value={}), \
-             mock.patch.object(core, 'build_unified_core_wotmod', side_effect=RuntimeError('build failed')), \
-             mock.patch.object(core, 'apply_native_profile') as native, \
-             mock.patch.object(core, 'cleanup_sync_packages') as cleanup:
+             mock.patch.object(core_deployer, 'plan_sync', return_value={'core_build': True, 'attachments_error': ''}), \
+             mock.patch.object(core_deployer, 'resolve_albedo_tank_specs', return_value={}), \
+             mock.patch.object(core_deployer, 'build_unified_core_wotmod', side_effect=RuntimeError('build failed')), \
+             mock.patch.object(core_deployer, 'apply_native_profile') as native, \
+             mock.patch.object(core_deployer, 'cleanup_sync_packages') as cleanup:
             with self.assertRaisesRegex(RuntimeError, 'build failed'):
                 core.apply_unified(str(self.game), cfg, str(self.out), apply_native=True)
         self.assertEqual(standalone.read_bytes(), b'working shader')
@@ -318,10 +319,10 @@ class DeploymentSafetyTests(unittest.TestCase):
             self.assertEqual((self.mods / core.CORE_WOTMOD).read_bytes(), core_path.read_bytes())
             raise RuntimeError('cleanup reached')
         with mock.patch.object(core.ClientDeploymentTarget, 'capture', return_value=mock.Mock()), \
-             mock.patch.object(core, 'plan_sync', return_value={'core_build': True, 'core_sync': False, 'attachments_error': ''}), \
-             mock.patch.object(core, 'resolve_albedo_tank_specs', return_value={}), \
-             mock.patch.object(core, 'build_unified_core_wotmod', side_effect=build), \
-             mock.patch.object(core, 'cleanup_sync_packages', side_effect=cleanup):
+             mock.patch.object(core_deployer, 'plan_sync', return_value={'core_build': True, 'core_sync': False, 'attachments_error': ''}), \
+             mock.patch.object(core_deployer, 'resolve_albedo_tank_specs', return_value={}), \
+             mock.patch.object(core_deployer, 'build_unified_core_wotmod', side_effect=build), \
+             mock.patch.object(core_deployer, 'cleanup_sync_packages', side_effect=cleanup):
             with self.assertRaisesRegex(RuntimeError, 'cleanup reached'):
                 core.apply_unified(str(self.game), cfg, str(self.out))
 
@@ -365,8 +366,8 @@ class PackageNameValidationTests(unittest.TestCase):
                 wot_common.tank_package_names(tanks)
 
     def test_invalid_config_is_rejected_on_load_save_and_build_without_touching_files(self):
-        import build_mod
-        import wot_discovery
+        from textures.scripts import build_mod
+        from textures.scripts import wot_discovery
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / 'config.json'
             bad = {'game_dir': tmp, 'tanks': [{'key': 't1', 'wotmod': '..\\..\\escape.wotmod',
@@ -379,7 +380,7 @@ class PackageNameValidationTests(unittest.TestCase):
                 wot_discovery.load_config(str(path))
             with self.assertRaises(ValueError):
                 build_mod.resolve_active_tank_specs(bad, tmp)
-            with mock.patch.object(core, 'detect_client_paths',
+            with mock.patch.object(core_planner, 'detect_client_paths',
                                    return_value={'valid': True, 'mods_dir': tmp, 'version': '1'}), \
                  self.assertRaises(ValueError):
                 core.plan_sync(tmp, tmp, bad)

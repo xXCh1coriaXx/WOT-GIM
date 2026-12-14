@@ -3,17 +3,16 @@
 from io import BytesIO
 import os
 from pathlib import Path
-import sys
+from struct import unpack
 import unittest
 from unittest import mock
 from zipfile import ZipFile
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "shadows"))
 
-import asm_kernel  # noqa: E402
-import build  # noqa: E402
-import shadow_kernel as sk  # noqa: E402
-from effect import extract_stages  # noqa: E402
+from shadows import asm_kernel  # noqa: E402
+from shadows import build  # noqa: E402
+from shadows import shadow_kernel as sk  # noqa: E402
+from shadows.effect import extract_stages  # noqa: E402
 
 PACKAGE = Path(os.environ.get("WOT_GAME_DIR", r"C:\Games\World_of_Tanks_EU_(2)")) / "res/packages/shaders.pkg"
 
@@ -21,6 +20,20 @@ PACKAGE = Path(os.environ.get("WOT_GAME_DIR", r"C:\Games\World_of_Tanks_EU_(2)")
 def _stages(fxo: bytes) -> list[bytes]:
     with ZipFile(BytesIO(fxo)) as archive:
         return extract_stages(archive.read("effect"))
+
+
+def _opcodes(program: bytes) -> list[int]:
+    words = unpack(f"<{len(program) // 4}I", program)
+    found, position = [], 2
+    while position < len(words):
+        token = words[position]
+        found.append(token & 0x7FF)
+        size = (token >> 24) & 0x7F
+        position += size or words[position + 1]  # custom data blocks give their length in the next word
+    return found
+
+
+DERIV_COARSE = {0x0B, 0x0C, 0x7A, 0x7C}  # deriv_rtx/rty and their _coarse forms
 
 
 class StageTests(unittest.TestCase):
@@ -51,6 +64,9 @@ class BuildTests(unittest.TestCase):
                     before, after = asm_kernel._chunks(stock[index]), asm_kernel._chunks(built[index])
                     for name in (b"RDEF", b"ISGN", b"OSGN"):
                         self.assertEqual(before[name], after[name])
+                    # Pixels of a 2x2 quad share their blocker search through fine derivatives. A coarse
+                    # one gives both rows the same difference and the texel grid shows as dashed lines.
+                    self.assertFalse(DERIV_COARSE & set(_opcodes(after[b"SHEX"])))
 
     def test_only_the_ssr_raymarch_and_temporal_resolve_change(self):
         spec = next(s for s in build.EFFECT_SPECS if s.patch_fn is asm_kernel.patch_ssr_dxbc)

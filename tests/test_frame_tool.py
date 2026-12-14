@@ -4,7 +4,6 @@ import io
 import json
 import re
 import struct
-import sys
 import tempfile
 import unittest
 import zipfile
@@ -15,7 +14,6 @@ from unittest import mock
 from PIL import Image, ImageDraw
 
 ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT))
 
 from frame_inspector import engine, frame, shaders  # noqa: E402
 

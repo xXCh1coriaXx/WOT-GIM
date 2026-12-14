@@ -1,4 +1,21 @@
-"use strict";
+import { $, escapeHtml, formatBytes, state, toast } from "./state.js";
+import { apiFetch } from "./api.js";
+import {
+  commitSavedConfig, computeConfigDiff, defaultScalesFor, refreshStatus, renderAll, storagePathsDiffers,
+  triggerAction,
+} from "./core.js";
+import { updateApplyArea } from "./draft.js";
+import { confirmDialog, runSetupSteps } from "./shell.js";
+import { renderMyTanks } from "./dashboard.js";
+import { updateCamoControls } from "./vehicles.js";
+import { tankInfo } from "./tanks.js";
+import { applyShadowDeps } from "./shadows.js";
+import {
+  computeModeSummary, nextSettingsSection, SETTINGS_SECTIONS, settingsSectionDots, setupAllLabel, setupSummary,
+  storageFree, storageRows, tankCacheRows, videoMemoryInfo,
+} from "./settings_model.js";
+
+let refreshStorageTimer = null;
 
 // The Settings page: a side list with five sections (Game, Quality, Storage, App, Advanced), the Setup check,
 // storage and clean-up. What each part says is decided in settings_model.js; this file draws it and wires the controls.
@@ -31,7 +48,7 @@ function plural(count, one, many) {
 
 // ---- Sections ----------------------------------------------------------------------------------------
 
-function showSettingsSection(name, { focus = false, restoring = false } = {}) {
+export function showSettingsSection(name, { focus = false, restoring = false } = {}) {
   if (!SETTINGS_SECTIONS.includes(name)) name = "game";
   state.settingsSection = name;
   document.querySelectorAll("[data-settings-section]").forEach((tab) => {
@@ -50,7 +67,7 @@ function showSettingsSection(name, { focus = false, restoring = false } = {}) {
   }
 }
 
-async function restoreSettingsSection() {
+export async function restoreSettingsSection() {
   try {
     const { settings_section: section } = await apiFetch("/api/ui-state");
     if (section && SETTINGS_SECTIONS.includes(section)) showSettingsSection(section, { restoring: true });
@@ -59,7 +76,7 @@ async function restoreSettingsSection() {
   }
 }
 
-function renderSettingsSectionDots() {
+export function renderSettingsSectionDots() {
   const dots = settingsSectionDots(computeConfigDiff(state.savedConfig, state.draft), state.setup, state.status);
   for (const name of SETTINGS_SECTIONS) {
     const dot = $(`sdot${name[0].toUpperCase()}${name.slice(1)}`);
@@ -69,7 +86,7 @@ function renderSettingsSectionDots() {
 
 // ---- Rendering the controls --------------------------------------------------------------------------
 
-function renderSettingsAndGit() {
+export function renderSettingsAndGit() {
   const cfg = state.draft || state.config;
   if (cfg) {
     $("cfgGameDir").value = cfg.game_dir || "";
@@ -167,7 +184,7 @@ function renderDiagnostics() {
   ].map(([name, value]) => `<tr><th scope="row">${name}</th><td>${escapeHtml(value)}</td></tr>`).join("");
 }
 
-async function loadDiagnostics() {
+export async function loadDiagnostics() {
   try {
     state.diagnostics = await apiFetch("/api/diagnostics");
     renderDiagnostics();
@@ -178,7 +195,7 @@ async function loadDiagnostics() {
 
 // ---- Setup check -------------------------------------------------------------------------------------
 
-async function loadSetup() {
+export async function loadSetup() {
   try {
     state.setup = await apiFetch("/api/setup");
     state.setupError = "";
@@ -242,7 +259,7 @@ function setupTableRow(item) {
   return row;
 }
 
-function renderSetup() {
+export function renderSetup() {
   const setup = state.setup;
   const summary = setupSummary(setup, state.setupError);
   const badge = $("setupBadge");
@@ -283,7 +300,7 @@ function renderVideoMemory() {
 
 // ---- Storage -----------------------------------------------------------------------------------------
 
-function normPathStr(p) {
+export function normPathStr(p) {
   return String(p || "").trim().replace(/[\\/]+$/, "").toLowerCase();
 }
 
@@ -412,7 +429,7 @@ function storageUsageVisible() {
 }
 
 let storageRequest = 0;
-async function loadStorage() {
+export async function loadStorage() {
   const request = ++storageRequest;
   try {
     const result = await apiFetch(storageUsageVisible() ? "/api/storage" : "/api/storage?usage=0");
@@ -425,7 +442,7 @@ async function loadStorage() {
   }
 }
 
-function scheduleRefreshStorage() {
+export function scheduleRefreshStorage() {
   clearTimeout(refreshStorageTimer);
   refreshStorageTimer = setTimeout(() => {
     refreshStorageTimer = null;
@@ -433,7 +450,7 @@ function scheduleRefreshStorage() {
   }, 150);
 }
 
-function updateMaintenanceButtons() {
+export function updateMaintenanceButtons() {
   const hasStale = Boolean(
     (state.staleVersions?.groups || []).some((g) => (Array.isArray(g.files) ? g.files.length : Number(g.files) || 0) > 0)
   );
@@ -654,9 +671,83 @@ async function pruneUnusedCache() {
   }
 }
 
+// ---- Finished upscales per tank ----------------------------------------------------------------------
+
+async function scanTankCache() {
+  const btn = $("btnScanTankCache");
+  btn.disabled = true;
+  $("tankCacheSummary").textContent = "Looking…";
+  try {
+    const data = await apiFetch("/api/storage/tanks");
+    const entries = new Map((state.config?.tanks || []).map((t) => [t.key, t]));
+    const rows = tankCacheRows(data.tanks, (key) => (entries.has(key) ? tankInfo(entries.get(key), state.vehicleFacts).name : ""));
+    const total = rows.reduce((sum, r) => sum + r.bytes, 0);
+    const note = (data.warnings || []).length ? " Some files couldn't be checked, so they are kept." : "";
+    $("tankCacheSummary").textContent = rows.length
+      ? `${formatBytes(total)} belongs to one tank alone.${note}` : `No tanks yet.${note}`;
+    $("tankCacheList").innerHTML = rows.map((r) => `
+    <tr>
+      <th scope="row">${escapeHtml(r.name)}</th>
+      <td class="check-value" title="${escapeHtml(plural(r.files, "file", "files") + (r.shared ? `, ${r.shared} shared and kept` : ""))}">${r.files ? escapeHtml(formatBytes(r.bytes)) : "None"}</td>
+      <td class="check-action"><button type="button" class="btn btn-danger-ghost btn-xs" data-clear-tank="${escapeHtml(r.key)}"
+        data-tank-name="${escapeHtml(r.name)}" data-tank-bytes="${r.bytes}"${r.files && !state.jobRunning ? "" : " disabled"}>Delete…</button></td>
+    </tr>`).join("");
+    $("tankCacheTable").hidden = !rows.length;
+  } catch (err) {
+    $("tankCacheSummary").textContent = `Couldn't check: ${err.message}`;
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+async function clearTankCache(btn) {
+  if (state.jobRunning) {
+    toast("Wait for the running job to finish first.", "warn");
+    return;
+  }
+  const name = btn.dataset.tankName;
+  if (!(await confirmDialog({
+    title: `Delete the finished upscales of ${name}?`,
+    text: `This deletes ${formatBytes(Number(btn.dataset.tankBytes))} of finished upscales that only ${name} uses. Files other tanks use stay. `
+      + "Its package in the game is not touched, but its next build has to make them again, which can take hours.",
+    action: "Delete", danger: true,
+  }))) return;
+  try {
+    const res = await apiFetch("/api/storage/tanks/clear", { method: "POST", body: JSON.stringify({ tank: btn.dataset.clearTank }) });
+    const errors = res.errors || [];
+    toast(errors.length
+      ? `Deleted ${res.deleted_files}, but ${plural(errors.length, "file", "files")} couldn't be deleted.`
+      : `Deleted ${plural(res.deleted_files, "finished upscale", "finished upscales")} (${formatBytes(res.deleted_bytes)}).`,
+    errors.length ? "warn" : "ok");
+  } catch (err) {
+    toast(err.status === 409 ? "Another job is running. Try again when it's done." : `Couldn't delete them: ${err.message}`, "err");
+  }
+  state.unusedCache = null;
+  await Promise.all([scanTankCache(), loadStorage()]);
+}
+
+// ---- Diagnostics -------------------------------------------------------------------------------------
+
+async function exportDiagnostics() {
+  const btn = $("btnExportDiagnostics");
+  btn.disabled = true;
+  $("diagExportResult").textContent = "Collecting the logs and checking the installation…";
+  try {
+    const res = await apiFetch("/api/diagnostics/export", { method: "POST", body: JSON.stringify({}) });
+    state.diagnosticsZip = res.path;
+    const missing = (res.missing || []).length ? ` Not found: ${res.missing.join(", ")}.` : "";
+    $("diagExportResult").textContent = `Saved ${res.path}.${missing}`;
+    $("btnOpenDiagnostics").hidden = false;
+  } catch (err) {
+    $("diagExportResult").textContent = `Couldn't export: ${err.message}`;
+  } finally {
+    btn.disabled = false;
+  }
+}
+
 // ---- Wiring ------------------------------------------------------------------------------------------
 
-function bindSettings() {
+export function bindSettings() {
   $("foldersFold").addEventListener("toggle", () => {
     if (state.page === "settings" && $("foldersFold").open) loadStorage();
   });
@@ -718,6 +809,13 @@ function bindSettings() {
   $("btnCleanStaleVersions").addEventListener("click", cleanStaleVersions);
   $("btnScanUnusedCache").addEventListener("click", scanUnusedCache);
   $("btnPruneUnusedCache").addEventListener("click", pruneUnusedCache);
+  $("btnScanTankCache").addEventListener("click", scanTankCache);
+  $("tankCacheList").addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-clear-tank]");
+    if (btn) clearTankCache(btn);
+  });
+  $("btnExportDiagnostics").addEventListener("click", exportDiagnostics);
+  $("btnOpenDiagnostics").addEventListener("click", () => openFolderPath(state.diagnosticsZip?.replace(/[\\/][^\\/]*$/, "")));
   $("btnOpenDataDir").addEventListener("click", () => openFolderPath(state.setup?.data_dir));
 
   $("btnSetupRecheck").addEventListener("click", () => {

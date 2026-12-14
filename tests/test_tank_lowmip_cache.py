@@ -1,5 +1,4 @@
 import os
-import sys
 import tempfile
 import unittest
 import zipfile
@@ -9,15 +8,18 @@ from unittest import mock
 from PIL import Image
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / 'textures' / 'scripts'))
-import build_mod as b
-from wot_common import build_dds_header, calc_dxt_mip_size, parse_dds_header
+from textures.scripts import build_mod as b
+from textures.scripts.wot_common import build_dds_header, calc_dxt_mip_size, parse_dds_header
 
 
 def _vanilla_dds(w, h, mips, fourcc, fill=0xAB):
     size = sum(calc_dxt_mip_size(max(1, w >> i), max(1, h >> i), fourcc) for i in range(mips))
     return build_dds_header(w, h, mips, fourcc) + bytes([fill]) * size
 
+
+from textures.scripts import dds_pipeline as texture_dds_pipeline  # noqa: E402
+from textures.scripts import tank_packer as texture_tank_packer  # noqa: E402
+from textures.scripts import upscale_runner as texture_upscale_runner  # noqa: E402
 
 class VanillaSdPlanTests(unittest.TestCase):
     def test_plan_matches_and_rejects(self):
@@ -58,8 +60,8 @@ class TankBuildFixture(unittest.TestCase):
                     return total
                 w, h = max(1, w // 2), max(1, h // 2)
 
-        with mock.patch.object(b, 'get_source_rgba', return_value=Image.new('RGBA', src_size)), \
-             mock.patch.object(b, '_texconv_encode', side_effect=lambda *a, **k: bytes([0x11]) * (
+        with mock.patch.object(texture_tank_packer, 'get_source_rgba', return_value=Image.new('RGBA', src_size)), \
+             mock.patch.object(texture_tank_packer, '_texconv_encode', side_effect=lambda *a, **k: bytes([0x11]) * (
                  calc_dxt_mip_size(*a[0].size, 'DXT1') if a[2] == '1' else chain(*a[0].size))):
             return b.build_texture_wotmod('test', game_dir=str(self.root), out_dir=str(self.out),
                                           cache_dir=str(self.out), tank_spec=spec or self.spec,
@@ -81,7 +83,7 @@ class TankBuildTests(TankBuildFixture):
         # 2x upscale (8x8 -> 16x16): only MIP0 (16x16) is strictly upscaled; MIP1 (8x8) is vanilla HD.
         calls = []
         real = b.stamp_mip_badges
-        with mock.patch.object(b, 'stamp_mip_badges', side_effect=lambda im, n, lvl, **k: calls.append(lvl) or real(im, n, lvl, **k)):
+        with mock.patch.object(texture_tank_packer, 'stamp_mip_badges', side_effect=lambda im, n, lvl, **k: calls.append(lvl) or real(im, n, lvl, **k)):
             with zipfile.ZipFile(self.build(mark_badges=True)) as archive:
                 sd = archive.read('res/vehicles/british/GB01_Test/hull_AM.dds')
         self.assertEqual(calls, [0])
@@ -93,7 +95,7 @@ class TankBuildTests(TankBuildFixture):
         spec_4x = dict(self.spec, textures=[('hull_AM', 'src_hd.pkg', 8, 8, 32, 32, 'DXT1', 'AM')])
         calls = []
         real = b.stamp_mip_badges
-        with mock.patch.object(b, 'stamp_mip_badges', side_effect=lambda im, n, lvl, **k: calls.append(lvl) or real(im, n, lvl, **k)):
+        with mock.patch.object(texture_tank_packer, 'stamp_mip_badges', side_effect=lambda im, n, lvl, **k: calls.append(lvl) or real(im, n, lvl, **k)):
             with zipfile.ZipFile(self.build(spec_4x, mark_badges=True)) as archive:
                 sd = archive.read('res/vehicles/british/GB01_Test/hull_AM.dds')
         self.assertEqual(sorted(calls), [0, 1])
@@ -135,7 +137,7 @@ class TankCacheIdentityTests(TankBuildFixture):
         (self.root / 'tools' / 'models').mkdir()
         for f in self.models.iterdir():
             (self.root / 'tools' / 'models' / f.name).write_bytes(f.read_bytes())
-        patcher = mock.patch.object(b, 'ov_upscaler', None)
+        patcher = mock.patch.object(texture_tank_packer, 'ov_upscaler', None)
         patcher.start()
         self.addCleanup(patcher.stop)
 
@@ -163,8 +165,8 @@ class TankCacheIdentityTests(TankBuildFixture):
                       cache_dir=str(self.out), game_dir=str(self.root), pkg_zips={},
                       texconv_path='', esr_path=self.esr, use_ai=True, rebuild_cache=False,
                       work_dir=str(self.root), src_textures_dir=None, am_model='am')
-        with mock.patch.object(b, '_has_ai_model', return_value=True), \
-             mock.patch.object(b, '_extract_pkg_dds_as_rgba', side_effect=AssertionError('re-upscaled')):
+        with mock.patch.object(texture_upscale_runner, '_has_ai_model', return_value=True), \
+             mock.patch.object(texture_dds_pipeline, '_extract_pkg_dds_as_rgba', side_effect=AssertionError('re-upscaled')):
             im = b.get_source_rgba(**kwargs)
         self.assertEqual(im.getpixel((0, 0)), (9, 8, 7, 255))
         self.assertTrue(os.path.isfile(new))
@@ -173,7 +175,7 @@ class TankCacheIdentityTests(TankBuildFixture):
 
 class CacheReportTests(unittest.TestCase):
     def test_stem_normalisation_and_safe_move(self):
-        import cache_report as cr
+        from textures.scripts import cache_report as cr
         self.assertEqual(cr._stem_key('Foo_01_AM_hd'), cr._stem_key('foo_01_am'))
         self.assertEqual(cr._stem_key('Foo_01_NM'), cr._stem_key('Foo_01_AM_hd'))
         with tempfile.TemporaryDirectory() as tmp:

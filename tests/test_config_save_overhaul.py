@@ -2,7 +2,6 @@
 
 import http.client
 import json
-import sys
 import tempfile
 import threading
 import unittest
@@ -12,12 +11,10 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[1]
 for rel in ("textures/scripts", "shadows", "unified"):
     p = str(REPO_ROOT / rel)
-    if p not in sys.path:
-        sys.path.insert(0, p)
 
-import web_gui  # noqa: E402
-import wot_common  # noqa: E402
-import wot_discovery  # noqa: E402
+from unified import web_gui  # noqa: E402
+from textures.scripts import wot_common  # noqa: E402
+from textures.scripts import wot_discovery  # noqa: E402
 
 
 def _make_fake_client(root: Path) -> tuple[str, str]:

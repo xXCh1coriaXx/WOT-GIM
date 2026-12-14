@@ -277,7 +277,7 @@ def _pin_ecores_if_available(e_cores_only: bool) -> None:
     if not e_cores_only:
         return
     try:
-        import hw_compute  # type: ignore
+        from textures.scripts import hw_compute  # type: ignore
 
         if hasattr(hw_compute, "pin_current_thread_ecores"):
             hw_compute.pin_current_thread_ecores(True)

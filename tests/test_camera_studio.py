@@ -17,13 +17,11 @@ from types import SimpleNamespace
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
-for part in ("", "unified", "textures/scripts", "shadows", "tests"):
-    sys.path.insert(0, str(ROOT / part))
 
-import replay_lab  # noqa: E402,F401
-import wot_common  # noqa: E402
+from unified import replay_lab  # noqa: E402,F401
+from textures.scripts import wot_common  # noqa: E402
 from PIL import Image  # noqa: E402
-from garage_sync.py27_pyc import check_py27_source_syntax  # noqa: E402
+from unified.garage_sync.py27_pyc import check_py27_source_syntax  # noqa: E402
 from test_replay_lab import _install_fake_wot_modules  # noqa: E402
 
 STUDIO = ROOT / "unified/replay_lab/studio"
@@ -81,6 +79,11 @@ def _strict_gui(cursor):
     return gui
 
 
+def motion_scale(metres, ends=(10.0, 120.0)):
+    """Where a slider on a doubling scale (like Nearby range) sits for this many metres."""
+    return math.log(metres / ends[0]) / math.log(ends[1] / ends[0])
+
+
 class StudioTests(unittest.TestCase):
     def setUp(self):
         self.env = env = _install_fake_wot_modules()
@@ -120,9 +123,25 @@ class StudioTests(unittest.TestCase):
         cameras = types.ModuleType("AvatarInputHandler.cameras")
         cameras.getWorldRayAndPoint = lambda _x, _y: (ray, Point())
         projectiles = types.ModuleType("ProjectileMover")
+        self.game_explosions, self.deaths = [], []
+        explosions, deaths = self.game_explosions, self.deaths
+
         class ProjectileMover:
             def add(self, shot_id, *args):
                 return shot_id
+
+            def _ProjectileMover__addExplosionEffect(self, position, proj, velocityDir, speed):
+                explosions.append(position)
+
+        class Vehicle:
+            def _Vehicle__onVehicleDeath(self, isDeadStarted=False):
+                deaths.append((self.id, isDeadStarted))
+
+            def showAmmoBayEffect(self, mode, fireballVolume, projectedTurretSpeed):
+                deaths.append((self.id, "ammo"))
+        vehicles = types.ModuleType("Vehicle")
+        vehicles.Vehicle = Vehicle
+        self.Vehicle = Vehicle
         projectiles.ProjectileMover = ProjectileMover
         self.projectile_mover = ProjectileMover()
         self.under_cursor = None
@@ -171,7 +190,7 @@ class StudioTests(unittest.TestCase):
             return sound
         sounds = types.ModuleType("SoundGroups")
         sounds.g_instance = SimpleNamespace(WWgetSoundObject=sound_object)
-        modules = {"SoundGroups": sounds, "GUI": self.gui, "AvatarInputHandler.cameras": cameras, "ProjectileMover": projectiles, "gui.mods": mods, "gui.mods.wotgim_studio": self.studio}
+        modules = {"Vehicle": vehicles, "SoundGroups": sounds, "GUI": self.gui, "AvatarInputHandler.cameras": cameras, "ProjectileMover": projectiles, "gui.mods": mods, "gui.mods.wotgim_studio": self.studio}
         for name in ("gui.mods.wotgim_studio.panel", "gui.mods.wotgim_studio.effects", "gui.mods.wotgim_studio.motion",
                      "gui.mods.wotgim_studio.film", "gui.mods.wotgim_studio.path", "gui.mods.wotgim_studio.tank",
                      "gui.mods.wotgim_studio.options", "gui.mods.wotgim_studio.tabs", "replay_lab.mod_wotgim_replay_cam"):
@@ -181,7 +200,11 @@ class StudioTests(unittest.TestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
         spec.loader.exec_module(self.studio)
-        self.mod = importlib.import_module("replay_lab.mod_wotgim_replay_cam")
+        self.mod = importlib.import_module("unified.replay_lab.mod_wotgim_replay_cam")
+        self.flora, self.real_spawn_flora = [], self.mod._spawn_flora
+        patcher = mock.patch.object(self.mod, "_spawn_flora", lambda size, pos: self.flora.append((size, tuple(pos))))
+        patcher.start()
+        self.addCleanup(patcher.stop)
         self.mod.init()
         self.addCleanup(self.mod.fini)
         env["aih"].ctrlModeName = "video"
@@ -312,7 +335,7 @@ class StudioTests(unittest.TestCase):
         self.assertEqual(self.problems(), "")
 
     def test_every_colour_has_a_texture(self):
-        from replay_lab import studio_art
+        from unified.replay_lab import studio_art
         seen = set()
         for tab in ("Camera", "Time", "Look"):
             self.open(tab)
@@ -328,7 +351,7 @@ class StudioTests(unittest.TestCase):
 
     def test_every_text_fits_and_every_control_explains_itself(self):
         from PIL import ImageFont
-        from replay_lab import studio_art
+        from unified.replay_lab import studio_art
         if not studio_art.WINDOWS_FONT.is_file():
             self.skipTest("needs the Windows font")
         self.mod._clock = lambda: self.now
@@ -337,7 +360,7 @@ class StudioTests(unittest.TestCase):
             fonts[style] = ImageFont.truetype(str(studio_art.WINDOWS_FONT), 22)
             fonts[style].set_variation_by_name(kind)
         self.open("Tank")
-        pages = ["Camera", "Audio", "Time", "Look", "Tank", "Lock on", "Circle", "Attach", "Cupola", "Other tanks too"]
+        pages = ["Camera", "Audio", "Time", "Look", "Film", "35mm Film", "Tank", "Lock on", "Circle", "Attach", "Cupola", "Other tanks too"]
         for page in pages:
             self.click(page)
             window = self.window
@@ -360,6 +383,82 @@ class StudioTests(unittest.TestCase):
                     self.assertLessEqual(fonts["text"].getlength(control.label.text) + 8, control.width, control.label.text)
                 if kind == "Slider":
                     self.assertLess(fonts["text"].getlength(control.label.text), 200, control.label.text)
+        self.assertEqual(self.problems(), "")
+
+    def legend_texts(self):
+        texts = [part.text for part in self.window.parts if hasattr(part, "text")]
+        if "Always" not in texts:
+            return None
+        return texts[texts.index("Always"):texts.index("Save settings")]
+
+    def test_the_question_mark_shows_and_hides_the_keys(self):
+        self.open("Camera")
+        self.assertIsNone(self.legend_texts())
+        self.assertIn("Flying speed", [part.text for part in self.window.parts if hasattr(part, "text")])
+        self.click("?")
+        self.assertIsNotNone(self.legend_texts())
+        self.assertNotIn("Flying speed", [part.text for part in self.window.parts if hasattr(part, "text")])
+        self.assertNotIn("Reset camera", [part.text for part in self.window.parts if hasattr(part, "text")])
+        self.click("?")
+        self.assertIsNone(self.legend_texts())
+        self.click("?")
+        self.click("Time")  # a page brings the tabs back
+        self.assertIsNone(self.legend_texts())
+        self.click("?")
+        self.press("F4")  # closing the window puts the keys away
+        self.assertIsNone(self.window)
+        self.press("F4")
+        self.assertIsNone(self.legend_texts())
+        self.assertEqual(self.problems(), "")
+
+    def test_the_keys_are_the_ones_the_code_binds(self):
+        self.open("Camera")
+        self.click("?")
+        lines = self.legend_texts()
+        self.assertEqual(lines, [
+            "Always", "F3", "Free camera on or off", "F4", "Open or close this window", "Ctrl", "Hold it to use the mouse",
+            "In the free camera", "W A S D Q E", "Fly the camera", "Alt + W A S D", "Turn the camera", "[  and  ]", "Tilt the picture",
+            "R", "Level the picture", "Shift + wheel", "Zoom in finer steps", "T", "Lock on to a tank, again lets go"])
+        self.assertFalse(any(key in lines for key in ("F5", "F6", "F7")))
+        # What is bound: F4 and T by the studio, F3, R, [ ] and the wheel by the replay camera mod.
+        keys = self.env["keys"]
+        for name in ("F3", "F4", "T", "R", "LBRACKET", "RBRACKET", "LALT", "LSHIFT"):
+            self.assertTrue(hasattr(keys, "KEY_" + name), name)
+
+    @with_paths
+    def test_path_keys_are_in_the_legend_only_when_paths_are_on(self):
+        self.open("Camera")
+        self.click("?")
+        self.assertEqual(self.legend_texts()[-6:], ["F5", "Add a path point", "F6", "Fly the path", "F7", "Fly the path, clean"])
+
+    def test_every_key_line_fits_the_window(self):
+        from PIL import ImageFont
+        from unified.replay_lab import studio_art
+        if not studio_art.WINDOWS_FONT.is_file():
+            self.skipTest("needs the Windows font")
+        fonts = {}
+        for style, kind in studio_art.FONT_STYLES.items():
+            fonts[style] = ImageFont.truetype(str(studio_art.WINDOWS_FONT), 22)
+            fonts[style].set_variation_by_name(kind)
+        for paths in (False, True):
+            with mock.patch.object(sys.modules["gui.mods.wotgim_studio.options"], "PATHS", paths):
+                self.open("Tank")
+                self.click("?")
+                window = self.window
+                self.assertLess(window.height, 900)
+                self.assertLessEqual(window.y + window.height, 1440)
+                for label in (part for part in window.parts if hasattr(part, "text")):
+                    long = fonts[label.style].getlength(label.text)
+                    left = label.x - {"LEFT": 0, "CENTER": long / 2, "RIGHT": long}[label.piece.horizontalAnchor.name]
+                    self.assertTrue(8 <= left and left + long <= window.width - 8, label.text)
+                keys = [part for part in window.parts if hasattr(part, "text") and part.colour == (249.0, 245.0, 225.0, 255.0)
+                        and part.x == 18.0 and part.style == "text"]
+                self.assertGreaterEqual(len(keys), 9)
+                for key in keys:  # a key's name must stop before the words next to it
+                    self.assertLess(key.x + fonts["text"].getlength(key.text), 18.0 + 170 - 8, key.text)
+                for control in window.controls:
+                    self.assertLessEqual(fonts["text"].getlength(control.hint), window.width - 36, control.hint)
+                self.press("F4")
         self.assertEqual(self.problems(), "")
 
     def test_the_hint_line_follows_the_mouse(self):
@@ -1262,7 +1361,8 @@ class StudioTests(unittest.TestCase):
         self.camera_at(5.5, 0.8, 50.0)
         self.tick(0.11)
         audition.onCameraChanged.assert_called_with("video", 0)
-        self.assertEqual(self.volumes(audition), [1.0, 1.0])
+        tracks, engine = self.volumes(audition)  # outside now, one of the tanks nearby
+        self.assertTrue(1.0 < engine < tracks < 3.0, (tracks, engine))
         self.camera_at(3.0, 0.8, 50.0)
         self.tick(0.11)
         audition.onCameraChanged.assert_called_with("sniper", 7)
@@ -1364,6 +1464,10 @@ class StudioTests(unittest.TestCase):
         audition = self.engine(7)
         self.open("Audio")
         status = lambda: self.studio._studio.audio_status.text  # noqa: E731
+        self.assertEqual("You hear 1 nearby tank", status())  # 50 m away
+        self.click("Nearby range", 0.0)
+        self.tick(0.11)
+        self.tick()
         self.assertIn("within 3.0 m of your tank", status())
         self.camera_at(3.0, 0.8, 50.0)
         self.tick(0.11)
@@ -1390,7 +1494,8 @@ class StudioTests(unittest.TestCase):
         self.assertEqual((saved["turret"], saved["tracks"], saved["engine"], saved["heard"]), (2.0, 0.0, 1.0, 15.0))
         self.press("F4")
         self.click("Reset audio")
-        self.assertEqual([self.studio.settings[name] for name in ("turret", "tracks", "engine", "heard")], [1.0, 1.0, 1.0, 3.0])
+        self.assertEqual([self.studio.settings[name] for name in ("turret", "tracks", "engine", "heard", "nearby_range")],
+                         [1.0, 1.0, 1.0, 3.0, 55.0])
         self.assertIsNone(self.studio._studio.tank_audio.audition)  # 3 m again
         self.click("Sounds from inside the tank")
         self.assertIn("Off", status())
@@ -1399,14 +1504,15 @@ class StudioTests(unittest.TestCase):
         self.assertIn("destroyed", status())
         self.assertEqual(self.problems(), "")
 
-    def test_only_the_own_tank_is_heard(self):
+    def test_only_the_own_tank_is_heard_from_the_inside(self):
         mine, other = self.engine(7), self.engine(8)
         self.open("Audio")
         self.camera_at(30.0, 2.5, 0.0)  # on top of another one
         self.tick(0.11)
         other.onCameraChanged.assert_not_called()
         mine.onCameraChanged.assert_not_called()
-        self.assertEqual(self.turret_sounds, [])
+        self.assertGreater(self.volumes(other)[0], 2.0)  # its outside sounds, lifted
+        self.assertEqual([sound.name for sound in self.turret_sounds], ["wotgim_near_turret_8_0"])
         self.assertEqual(self.problems(), "")
 
     def test_turret_sound_failure_keeps_the_interior_sound(self):
@@ -1438,13 +1544,94 @@ class StudioTests(unittest.TestCase):
         self.tick(0.11)
         mine.onCameraChanged.assert_called_with("video", 0)
         other.onCameraChanged.assert_called_once_with("sniper", 8)
-        self.assertEqual(self.volumes(mine), [1.0, 1.0])
+        self.assertTrue(1.0 < self.volumes(mine)[1] < 2.0)  # outside, 3.4 m away
         self.assertGreater(self.volumes(other)[1], 2.0)
         self.tanks[8].health = 0  # destroyed: the other one is 2.9 m away
         self.camera_at(4.5, 0.8, 50.0)
         self.tick(0.11)
         mine.onCameraChanged.assert_called_with("sniper", 7)
         self.assertEqual(self.problems(), "")
+
+    def test_nearby_tanks_are_lifted_by_distance_and_given_back(self):
+        mine, near, far = self.engine(7), self.engine(8), self.engine(9)
+        self.tanks[8].matrix = self.Matrix(None, (0.0, 0.0, 70.0))
+        self.tanks[9].matrix = self.Matrix(None, (0.0, 0.0, 95.0))
+        self.open("Audio")
+        self.camera_at(3.0, 0.8, 50.0)  # inside our own tank
+        self.listen(1.0)
+        mine.onCameraChanged.assert_called_once_with("sniper", 7)
+        near.onCameraChanged.assert_not_called()
+        far.onCameraChanged.assert_not_called()
+        close, distant = self.volumes(near), self.volumes(far)
+        self.assertTrue(1.0 < distant[0] < close[0] < 3.0, (close, distant))  # 16.8 and 41.8 m from their armour
+        self.assertTrue(1.0 < distant[1] < close[1] < 2.0, (close, distant))
+        self.studio._studio.tick()
+        self.assertEqual(self.studio._studio.audio_status.text, "You hear IS-7  me  + 2 nearby tanks")
+        turrets = [sound.name for sound in self.turret_sounds]
+        self.assertEqual(turrets, ["wotgim_turret_7_0", "wotgim_turret_7_1", "wotgim_near_turret_8_0"])  # 9 is too far
+        self.click("Nearby tanks", 0.0)  # 0% silences them by how near they are
+        self.listen(1.0)
+        self.assertTrue(self.volumes(near)[0] < self.volumes(far)[0] < 1.0)
+        self.click("Nearby tanks", 0.5)
+        self.click("Nearby range", motion_scale(30.0))
+        self.listen(1.0)
+        self.assertEqual(self.volumes(far), [1.0, 1.0])  # out of range
+        self.assertGreater(self.volumes(near)[0], 1.0)
+        self.env["replay_events"].onTimeWarpStart.fire()
+        for audition in (mine, near, far):
+            self.assertEqual(self.volumes(audition), [1.0, 1.0])
+        self.assertTrue(all(sound.playing == [] for sound in self.turret_sounds))
+        self.env["replay_events"].onTimeWarpFinish.fire()
+        self.listen(0.5)
+        self.assertGreater(self.volumes(near)[0], 1.0)
+        self.click("Sounds from inside the tank")
+        for audition in (mine, near, far):
+            self.assertEqual(self.volumes(audition), [1.0, 1.0])
+        self.assertEqual(self.problems(), "")
+
+    def test_nearby_tank_that_leaves_or_dies_is_dropped_quietly(self):
+        self.engine(7)
+        near = self.engine(8)
+        self.tanks[8].matrix = self.Matrix(None, (0.0, 0.0, 60.0))
+        self.open("Audio")
+        self.camera_at(3.0, 0.8, 50.0)
+        self.listen(0.5)
+        self.assertGreater(self.volumes(near)[0], 1.0)
+        self.tanks[8].health = 0
+        self.listen(0.3)
+        self.assertEqual(self.volumes(near), [1.0, 1.0])
+        self.assertEqual(self.turret_sounds[-1].playing, [])
+        del self.tanks[8].health
+        self.listen(0.3)
+        self.assertGreater(self.volumes(near)[0], 1.0)
+        near.__bool__ = mock.Mock(return_value=False)  # the game took it away in the middle of a frame
+        self.tanks.pop(8)
+        self.listen(0.3)
+        self.assertEqual(self.studio._studio.tank_audio.nearby, {})
+        self.assertEqual(self.problems(), "")
+
+    def test_nearby_lift_falls_off_smoothly_and_ends_at_the_range(self):
+        rolloff = sys.modules["gui.mods.wotgim_studio.tank"].rolloff
+        self.assertEqual(rolloff(0.0, 55.0), 1.0)
+        self.assertAlmostEqual(rolloff(12.0, 55.0), 0.5)
+        shares = [rolloff(metres * 0.5, 55.0) for metres in range(0, 112)]
+        self.assertTrue(all(a >= b for a, b in zip(shares, shares[1:])))
+        self.assertTrue(all(a - b < 0.04 for a, b in zip(shares, shares[1:])))  # no step, not even at the edge
+        self.assertEqual((rolloff(55.0, 55.0), rolloff(80.0, 55.0)), (0.0, 0.0))
+
+    def test_only_the_nearest_tanks_are_lifted(self):
+        auditions = [self.engine(number) for number in (7, 8, 9)]
+        self.tanks[8].matrix = self.Matrix(None, (0.0, 0.0, 60.0))
+        self.tanks[9].matrix = self.Matrix(None, (0.0, 0.0, 75.0))
+        tank = sys.modules["gui.mods.wotgim_studio.tank"]
+        self.open("Audio")
+        with mock.patch.object(tank, "NEARBY_COUNT", 1), mock.patch.object(tank, "NEARBY_TURRETS", 0):
+            self.camera_at(0.0, 0.8, 30.0)  # 18.4, 28.4 and 43.4 m from their armour
+            self.listen(0.5)
+        self.assertGreater(self.volumes(auditions[0])[0], 1.0)
+        self.assertEqual(self.volumes(auditions[1]), [1.0, 1.0])
+        self.assertEqual(self.volumes(auditions[2]), [1.0, 1.0])
+        self.assertEqual(self.turret_sounds, [])
 
     def test_cupola_seat_can_be_moved_and_stays_on_the_turret(self):
         self.open("Tank")
@@ -1789,6 +1976,175 @@ class StudioTests(unittest.TestCase):
         self.assertLess(position[2], -0.02)
         self.assertLess(angles[1], -0.01)
 
+    def cinema_file(self):
+        import os
+        import struct
+        path = os.path.join(os.environ["WOT_GIM_REPLAY_LAB_DIR"], "cinema_filter.bin")
+        if not os.path.exists(path):
+            return None
+        with open(path, "rb") as data:
+            return struct.unpack("<4sIII16f", data.read())
+
+    def test_a_film_writes_the_proxy_file_and_it_goes_with_the_studio(self):
+        import os
+        self.open("Film")
+        self.assertIsNone(self.cinema_file())
+        self.click("35mm Film")
+        magic, version, pid, pulse_id, strength, grain, halation, fringe, warmth, *rest = self.cinema_file()
+        self.assertEqual((magic, version, pid, pulse_id), (b"WGCF", 1, os.getpid(), 0))
+        self.assertEqual((strength, grain, warmth), (1.0, 0.5, mock.ANY))
+        self.assertAlmostEqual(warmth, 0.3, places=5)
+        self.assertAlmostEqual(rest[2], 0.0)  # no blast yet
+        self.click("Off")
+        self.assertIsNone(self.cinema_file())
+        self.click("Fury")
+        self.camera_at(0.0, 0.0, 0.0)
+        self.studio.on_ground_explosion((0.0, 0.0, 6.0), 152.0, True)
+        pulse_id, pulse = self.cinema_file()[3], self.cinema_file()[11]
+        self.assertEqual(pulse_id, 1)
+        self.assertGreater(pulse, 0.1)
+        self.studio.sleep(ending=True)
+        self.assertIsNone(self.cinema_file())
+        self.assertEqual(self.problems(), "")
+
+    def test_the_film_strength_slider_at_zero_turns_the_filter_off(self):
+        self.open("Film")
+        self.click("Golden")
+        self.assertIsNotNone(self.cinema_file())
+        self.click("Filter strength", 0.0)
+        self.assertIsNone(self.cinema_file())
+        self.click("Filter strength", 0.5)
+        self.assertAlmostEqual(self.cinema_file()[4], 0.5, delta=0.05)
+        self.studio._studio.suspend()  # a rewind rebuilds the world: the filter rests with the studio
+        self.assertIsNone(self.cinema_file())
+
+    def test_sharpness_works_without_a_film(self):
+        self.open("Film")
+        self.click("Sharpness", 0.6)
+        fields = self.cinema_file()
+        self.assertEqual(fields[4], 0.0)  # no film
+        self.assertAlmostEqual(fields[19], 0.6, delta=0.05)
+        self.click("Fury")
+        self.assertAlmostEqual(self.cinema_file()[19], 0.6, delta=0.05)  # a film keeps it
+        self.click("Off")
+        self.click("Sharpness", 0.0)
+        self.assertIsNone(self.cinema_file())
+        self.assertEqual(self.studio._stored_look(dict(self.studio._studio.look, cinema_sharpen=0.3))["cinema_sharpen"], 0.3)
+
+    def test_looks_saved_before_films_existed_have_no_film(self):
+        old = dict(blur=True, strength=0.4, focus=20.0, vignette=0.2, Brightness=1.0, Contrast=1.0, Saturation=1.0)
+        self.assertEqual(self.studio._stored_look(old)["cinema"], "Off")
+        kept = self.studio._stored_look(dict(old, cinema="Cold Steel", cinema_grain=1.5, cinema_warmth=-3.0))
+        self.assertEqual((kept["cinema"], kept["cinema_grain"]), ("Cold Steel", 1.5))
+        self.assertAlmostEqual(kept["cinema_warmth"], -0.6)  # out of range: the film's own
+        self.assertEqual(self.studio._stored_look(dict(old, cinema="Technicolor"))["cinema"], "Off")
+
+    def test_ground_blast_thumps_through_the_ground_before_the_air_arrives(self):
+        self.open("Camera")
+        self.camera_at(0.0, 0.0, 0.0)
+        impulse, motion = self.studio._studio.impulse, sys.modules["gui.mods.wotgim_studio.motion"]
+        self.studio.on_ground_explosion((0.0, 0.0, 60.0), 152.0, True)  # ground 0.05 s, air 0.175 s
+        impulse.step(0.08)
+        concussion, weight = impulse.layers[motion.CONCUSSION], impulse.layers[motion.WEIGHT]
+        self.assertNotEqual(concussion.pvel[1], 0.0)  # the thump: up and down
+        self.assertEqual(concussion.pvel[2], 0.0)  # the push of the air is still on its way
+        self.assertTrue(weight.idle)
+        impulse.step(0.094)
+        self.assertTrue(weight.idle)
+        impulse.step(0.002)
+        self.assertLess(concussion.pvel[2], 0.0)  # pushed away from the blast
+        self.assertFalse(weight.idle)
+        self.assertEqual(self.flora, [("large", (0.0, 0.0, 60.0))])
+        self.assertEqual(self.problems(), "")
+
+    def test_a_shell_passing_close_whips_the_camera_when_it_goes_by(self):
+        self.open("Camera")
+        self.camera_at(0.0, 0.0, 0.0)
+        impulse, motion = self.studio._studio.impulse, sys.modules["gui.mods.wotgim_studio.motion"]
+        transient = impulse.layers[motion.TRANSIENT]
+        self.studio.on_flyby(8, (4.0, 0.0, -300.0), (0.0, 0.0, 1000.0), 120.0)  # 4 m to the right, 0.3 s away
+        self.assertEqual(len(impulse.queue), 2)
+        impulse.step(0.299)
+        self.assertTrue(transient.idle)
+        impulse.step(0.002)
+        self.assertLess(transient.pvel[0], 0.0)  # away from the shell
+        self.assertGreater(self.studio._studio.adrenaline.level, 0.0)
+        for start in ((40.0, 0.0, -300.0), (4.0, 0.0, -10.0), (4.0, 0.0, 300.0)):  # far, fired close by, flying away
+            impulse.clear()
+            self.studio.on_flyby(8, start, (0.0, 0.0, 1000.0), 120.0)
+            self.assertEqual(impulse.queue, [])
+
+    def test_flora_blasts_are_near_few_and_sized_by_caliber(self):
+        self.open("Camera")
+        self.camera_at(0.0, 0.0, 0.0)
+        studio = self.studio._studio
+        studio.flora((0.0, 0.0, 200.0), 100.0)  # too far
+        for caliber in (37.0, 100.0, 152.0, 30.0, 30.0, 30.0):
+            self.now += 0.13
+            studio.flora((0.0, 0.0, 50.0), caliber)
+        self.assertEqual([size for size, _ in self.flora], ["small", "medium", "large", "small"])  # 4 a second
+        self.now += 1.0
+        self.studio.settings["impact"] = 0.0
+        studio.flora((0.0, 0.0, 50.0), 100.0)
+        self.studio.settings["impact"] = 1.0
+        self.replay.isTimeWarpInProgress = True
+        studio.flora((0.0, 0.0, 50.0), 100.0)
+        self.assertEqual(len(self.flora), 4)
+
+    def test_close_blast_punches_the_lens_wider_and_it_springs_back(self):
+        self.open("Camera")
+        camera = self.camera_at(0.0, 0.0, 0.0)
+        self.frames(0.1)
+        projection = sys.modules["BigWorld"].projection()
+        set_fov = projection.fov
+        self.studio.on_ground_explosion((0.0, 0.0, 6.0), 152.0, True)
+        widest = 0.0
+        for _ in range(40):
+            self.frames(0.02)
+            widest = max(widest, projection.fov - set_fov)
+        self.assertGreater(widest, math.radians(0.3))
+        self.assertLessEqual(widest, math.radians(1.81))
+        self.frames(2.0)
+        self.assertAlmostEqual(projection.fov, set_fov, places=4)
+        self.assertIsNotNone(camera)
+
+    def test_ground_hits_and_destroyed_tanks_reach_the_studio_and_hooks_come_off(self):
+        self.open("Camera")
+        self.camera_at(0.0, 0.0, 0.0)
+        vector = sys.modules["Math"].Vector3
+        self.projectile_mover._ProjectileMover__addExplosionEffect(
+            vector(0.0, 0.0, 20.0), {"caliber": 105.0, "shellType": "HIGH_EXPLOSIVE"}, vector(0.0, 0.0, 1.0), 900.0)
+        self.assertEqual(self.game_explosions[-1].z, 20.0)  # the game's own effect still plays
+        self.assertEqual(self.flora[-1][0], "medium")
+        tank = self.Vehicle()
+        tank.id, tank.position = 8, vector(0.0, 0.0, 30.0)
+        self.now += 1.0
+        tank._Vehicle__onVehicleDeath(True)  # was dead before the replay showed it
+        self.assertEqual(len(self.flora), 1)
+        tank._Vehicle__onVehicleDeath(False)
+        self.assertEqual(self.flora[-1][0], "large")
+        tank.showAmmoBayEffect(0, 1.0, 0.0)
+        self.assertEqual(self.deaths, [(8, True), (8, False), (8, "ammo")])
+        self.assertFalse(self.studio._studio.impulse.idle)
+        self.mod.fini()
+        self.assertEqual(self.Vehicle._Vehicle__onVehicleDeath.__name__, "_Vehicle__onVehicleDeath")
+        self.assertEqual(self.Vehicle.showAmmoBayEffect.__name__, "showAmmoBayEffect")
+        self.assertEqual(type(self.projectile_mover)._ProjectileMover__addExplosionEffect.__name__,
+                         "_ProjectileMover__addExplosionEffect")
+        self.assertEqual(self.problems(), "")
+
+    def test_flora_prefab_spawns_only_when_the_package_has_it(self):
+        spawned = []
+        cgf = types.ModuleType("CGF")
+        cgf.loadAndCreatePrefab = lambda path, space, place: spawned.append((path, space, place.z))
+        resmgr = types.ModuleType("ResMgr")
+        resmgr.isFile = lambda path: path.endswith("_large.prefab")
+        self.env["player"].spaceID = 3
+        with mock.patch.dict(sys.modules, {"CGF": cgf, "ResMgr": resmgr}):
+            self.assertTrue(self.real_spawn_flora("large", (0.0, 0.0, 5.0)))
+            self.assertFalse(self.real_spawn_flora("small", (0.0, 0.0, 5.0)))
+        self.assertEqual(spawned, [("content/EffectPrefabs/wotgim_replay/explosion_flora_blast_large.prefab", 3, 5.0)])
+
     def test_reset_camera_restores_tuning_and_keeps_position(self):
         self.open("Camera")
         cam = self.camera_at(4.0, 3.0, 2.0)
@@ -2091,6 +2447,56 @@ class MotionTests(unittest.TestCase):
         self.motion = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(self.motion)
 
+    def test_noise_is_smooth_repeatable_and_in_range(self):
+        noise, drift = self.motion.noise, self.motion.drift
+        samples = [noise(i * 0.01, 3) for i in range(1000)]
+        self.assertTrue(all(-1.0 <= value <= 1.0 for value in samples))
+        self.assertLess(max(abs(a - b) for a, b in zip(samples, samples[1:])), 0.05)  # no jumps at whole numbers
+        self.assertEqual(samples, [noise(i * 0.01, 3) for i in range(1000)])
+        self.assertNotEqual(samples[:50], [noise(i * 0.01, 4) for i in range(50)])
+        self.assertTrue(all(-1.0 <= drift(i * 0.37, 0.4, 1) <= 1.0 for i in range(500)))
+        self.assertEqual(self.motion.shake(3.0, 0.0), (0.0, 0.0, 0.0))
+        calm, shaken = self.motion.shake(3.0, 1.0), self.motion.shake(3.0, 1.0, 1.0)
+        self.assertNotEqual(calm, shaken)
+        self.assertLess(abs(shaken[0] - calm[0]), math.radians(0.1))
+
+    def test_closest_approach_of_a_shell(self):
+        seconds, miss = self.motion.closest_approach((3.0, 4.0, -500.0), (0.0, 0.0, 1000.0), (0.0, 0.0, 0.0))
+        self.assertAlmostEqual(seconds, 0.5)
+        self.assertAlmostEqual(miss, 5.0)
+        self.assertIsNone(self.motion.closest_approach((0.0, 0.0, 10.0), (0.0, 0.0, 1000.0), (0.0, 0.0, 0.0)))
+        self.assertIsNone(self.motion.closest_approach((0.0, 0.0, 10.0), (0.0, 0.0, 0.0), (0.0, 0.0, 0.0)))
+
+    def test_punch_reaches_the_width_asked_then_settles(self):
+        for rate in (30, 60, 240):
+            punch, widest = self.motion.Punch(), 0.0
+            punch.kick(math.radians(1.2))
+            for _ in range(rate * 2):
+                widest = max(widest, punch.step(1.0 / rate))
+            self.assertAlmostEqual(widest, math.radians(1.2), delta=math.radians(0.05) * (240 / rate))
+            self.assertLess(abs(punch.x), 1e-4)
+
+    def test_adrenaline_holds_then_calms_in_about_three_seconds(self):
+        shaken = self.motion.Adrenaline()
+        shaken.excite(0.8)
+        shaken.excite(0.3)  # a smaller scare does not calm it
+        self.assertEqual(shaken.step(0.4), 0.8)
+        levels = [shaken.step(0.1) for _ in range(30)]
+        self.assertLess(levels[-1], 0.05)
+        self.assertEqual(levels, sorted(levels, reverse=True))
+
+    def test_every_impulse_layer_is_the_same_at_every_frame_rate(self):
+        ends = []
+        for rate in (30, 150):
+            impulse = self.motion.Impulse()
+            for layer in (self.motion.TRANSIENT, self.motion.CONCUSSION, self.motion.WEIGHT):
+                impulse.kick((0.3, 0.2, -0.1), (0.1, -0.2, 0.05), 0.0, 2 * math.pi * 13.0, 0.3, layer)
+            for _ in range(rate // 10):
+                impulse.step(1.0 / rate)
+            ends.append([v for layer in impulse.layers for v in layer.pos + layer.ypr])
+        for a, b in zip(*ends):
+            self.assertAlmostEqual(a, b, places=6)
+
     def test_glide_is_the_same_at_every_frame_rate(self):
         ends = []
         for rate in (30, 240):
@@ -2252,14 +2658,27 @@ class TrackTests(unittest.TestCase):
 
 class PackagingTests(unittest.TestCase):
     def test_scripts_run_on_the_games_python(self):
-        import unified_core
+        from unified import unified_core
         self.assertEqual(sorted(unified_core.STUDIO_SCRIPTS), sorted(path.name for path in STUDIO.glob("*.py")))
         for path in STUDIO.glob("*.py"):
             check_py27_source_syntax(path.read_text(encoding="utf-8"))
 
+    def test_cinema_file_matches_the_proxy(self):
+        import struct
+        spec = importlib.util.spec_from_file_location("studio_cinema", STUDIO / "cinema.py")
+        cinema = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cinema)
+        header = (ROOT / "shadows/proxy/cinema.h").read_text(encoding="utf-8")
+        self.assertEqual(struct.calcsize(cinema.FORMAT), 80)
+        self.assertIn("sizeof(StateFile) == 80", header)
+        self.assertIn("0x46434757u", header)  # WGCF, little-endian
+        self.assertEqual(struct.unpack("<I", cinema.MAGIC)[0], 0x46434757)
+        for name in cinema.NAMES:
+            self.assertEqual(len(cinema.pack(cinema.film(name), 1)), 80)
+
     def test_scripts_only_import_modules_the_game_has(self):
         # All of these have been seen working in the game. It lacks others, such as ctypes.
-        known = {"copy", "json", "math", "os", "sys", "tempfile", "time", "traceback"}
+        known = {"copy", "json", "math", "os", "struct", "sys", "tempfile", "time", "traceback"}
         for path in (*STUDIO.glob("*.py"), STUDIO.parent / "mod_wotgim_replay_cam.py"):
             for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
                 names = [alias.name for alias in node.names] if isinstance(node, ast.Import) else (
@@ -2268,7 +2687,7 @@ class PackagingTests(unittest.TestCase):
                 self.assertLessEqual(used, known, path.name)
 
     def test_letters_match_their_texture(self):
-        from replay_lab import studio_art
+        from unified.replay_lab import studio_art
         if not studio_art.WINDOWS_FONT.is_file():
             self.skipTest("no Windows font")
         description, texture = studio_art.font("text", 22)

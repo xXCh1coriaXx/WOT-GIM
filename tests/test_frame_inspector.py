@@ -4,7 +4,6 @@ import io
 import json
 import re
 import struct
-import sys
 import tempfile
 import threading
 import unittest
@@ -13,13 +12,11 @@ from types import SimpleNamespace
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
-for part in ("unified", "textures/scripts"):
-    sys.path.insert(0, str(ROOT / part))
 
-import web_gui  # noqa: E402
+from unified import web_gui  # noqa: E402
 from PIL import Image  # noqa: E402
 from frame_inspector import engine  # noqa: E402
-from replay_lab.store import WOTREPLAY_MAGIC, WOTREPLAY_MAGIC_CURRENT  # noqa: E402
+from unified.replay_lab.store import WOTREPLAY_MAGIC, WOTREPLAY_MAGIC_CURRENT  # noqa: E402
 from unified.web import capture_api, capture_session  # noqa: E402
 
 TOOLS = "/api/inspector"
@@ -266,11 +263,13 @@ class EngineTests(unittest.TestCase):
 class InspectorPageTests(unittest.TestCase):
     def test_every_id_used_exists(self):
         static = ROOT / "unified" / "gui_static"
+        # The panel itself is shown by shell.js; everything inside it belongs to inspector.js.
         script = (static / "js" / "inspector.js").read_text(encoding="utf-8")
         page = (static / "index.html").read_text(encoding="utf-8")
         ids = set(re.findall(r'id="([\w-]+)"', page))
         self.assertEqual(set(re.findall(r'\$\("([\w-]+)"\)', script)) - ids, set())
-        panel = page[page.index('id="panel-inspector"'):page.index('id="panel-settings"')]
+        # The panel's own id is shown by shell.js; everything inside it belongs to inspector.js.
+        panel = page[page.index('id="panel-inspector"') + 20:page.index('id="panel-settings"')]
         unused = {i for i in re.findall(r'id="([\w-]+)"', panel) if f'"{i}"' not in script and f'="{i}"' not in panel.replace(f'id="{i}"', "", 1)}
         self.assertEqual(unused, set())
 

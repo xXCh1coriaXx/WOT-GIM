@@ -1,10 +1,25 @@
-  function renderHeader() {
+import { $, escapeHtml, state } from "./state.js";
+import { patchDayLine } from "./apply.js";
+import { apiFetch } from "./api.js";
+import { computeConfigDiff } from "./core.js";
+import { renderApplyArea, renderGameStatus } from "./shell.js";
+import { renderVehicleHeader, updateCamoControls } from "./vehicles.js";
+import { renderReplayModes } from "./replays.js";
+import { tabDotStates } from "./settings_model.js";
+import { renderSettingsSectionDots, renderSetup, updateMaintenanceButtons } from "./settings.js";
+
+let lastReportedDirty = false;
+
+  export function renderHeader() {
     if (!state.status) return;
     renderGameStatus();
+    const patchLine = patchDayLine(state.status);
+    $("patchDayBanner").textContent = patchLine;
+    $("patchDayBanner").hidden = !patchLine;
     setJobRunning(Boolean(state.status.job_running ?? state.jobRunning));
   }
 
-  function hasUnsavedEdits() {
+  export function hasUnsavedEdits() {
     return computeConfigDiff(state.savedConfig, state.draft).hasChanges;
   }
 
@@ -44,7 +59,7 @@
   }
 
   // Everything that depends on the draft or the job state: the apply area, the tab dots and the Vehicles buttons.
-  function updateApplyArea() {
+  export function updateApplyArea() {
     updateDraftState();
     renderApplyArea();
     renderTabDots();
@@ -67,14 +82,14 @@
     return null;
   }
 
-  function targetBadgeState(target) {
+  export function targetBadgeState(target) {
     const job = activeJobForTarget(target);
     if (!job) return null;
     if (job.status === "queued") return { text: "Queued", cls: "pill-amber" };
     return { text: buildingLabel(job.percent), cls: "pill-blue" };
   }
 
-  function canQueueTarget(target) {
+  export function canQueueTarget(target) {
     if (!state.jobRunning) return true;
     if (activeJobForTarget(target)) return false;
     if (!state.jobs.length) return false;
@@ -82,7 +97,7 @@
   }
 
   // The queue is part of the log: it shows only while the log is open, so the footer stays one thin line.
-  function renderActivityQueue() {
+  export function renderActivityQueue() {
     const el = $("activityQueue");
     if (!el) return;
     const jobs = state.jobs || [];
@@ -112,7 +127,7 @@
     }).join("");
   }
 
-  function updateBuildingBadges() {
+  export function updateBuildingBadges() {
     const coreStatus = $("coreStatus");
     const activeCore = targetBadgeState("core");
     if (activeCore) {
@@ -145,7 +160,7 @@
     }
   }
 
-  function setJobRunning(running) {
+  export function setJobRunning(running) {
     const changed = state.jobRunning !== running;
     state.jobRunning = running;
     if (!running) state.activeBuild = null;
@@ -155,6 +170,7 @@
     if (state.setup) renderSetup();
     $("btnRebuildCore").disabled = !canQueueTarget("core");
     $("btnRestoreStock").disabled = running;
+    if (typeof renderReplayModes === "function") renderReplayModes();
     updateCamoControls();
     if (state.activeVehicle) {
       const tank = (state.config?.tanks || []).find((t) => t.key === state.activeVehicle);
@@ -180,7 +196,7 @@
     return JSON.stringify(val);
   }
 
-  function openConfigConflictDialog(conflicts) {
+  export function openConfigConflictDialog(conflicts) {
     const dialog = $("configConflictDialog");
     const list = $("conflictDialogList");
     if (!dialog || !list) return Promise.resolve("keep");

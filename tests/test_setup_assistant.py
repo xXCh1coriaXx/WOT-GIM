@@ -16,14 +16,10 @@ from pathlib import Path
 from unittest import mock
 
 REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
-for _p in (os.path.join(REPO_ROOT, "textures", "scripts"), os.path.join(REPO_ROOT, "shadows"),
-           os.path.join(REPO_ROOT, "unified")):
-    if _p not in sys.path:
-        sys.path.insert(0, _p)
 
-import app_paths  # noqa: E402
-import setup_assistant as sa  # noqa: E402
-import web_gui  # noqa: E402
+from textures.scripts import app_paths  # noqa: E402
+from unified import setup_assistant as sa  # noqa: E402
+from unified import web_gui  # noqa: E402
 
 GIB = 1 << 30
 AMD = {"name": "AMD Radeon RX 9070 XT", "vendor": "AMD", "vendor_id": 0x1002, "vram_bytes": 16 * GIB}
@@ -318,7 +314,7 @@ class RunActionTests(unittest.TestCase):
 class RunningInstancesTests(unittest.TestCase):
     def test_finds_child_under_interpreter_folder_and_skips_self(self):
         import subprocess
-        import running_instances
+        from unified import running_instances
 
         folder = os.path.dirname(sys.executable)
         child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
@@ -331,13 +327,13 @@ class RunningInstancesTests(unittest.TestCase):
             child.wait(5)
 
     def test_process_snapshot_finds_this_interpreter_by_name(self):
-        import running_instances
+        from unified import running_instances
 
         self.assertTrue(running_instances.is_process_running(os.path.basename(sys.executable).upper()))
         self.assertFalse(running_instances.is_process_running("no-such-program-wotgim.exe"))
 
     def test_unrelated_folder_reports_nothing(self):
-        import running_instances
+        from unified import running_instances
 
         with tempfile.TemporaryDirectory() as tmp:
             self.assertEqual(running_instances.main([tmp]), 0)

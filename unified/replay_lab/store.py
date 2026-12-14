@@ -166,7 +166,7 @@ def enrich_client_replays(replays: List[Dict[str, Any]], game_dir: str) -> List[
     by_dir: Dict[str, Dict[str, Any]] = {}
     if game_dir:
         try:
-            from wot_discovery import scan_vehicle_catalog  # noqa: PLC0415
+            from textures.scripts.wot_discovery import scan_vehicle_catalog  # noqa: PLC0415
 
             for item in scan_vehicle_catalog(game_dir):
                 vdir = str(item.get("vehicle_dir") or "").casefold()
@@ -237,29 +237,12 @@ def list_client_replays(game_dir: str, limit: int = 100) -> List[Dict[str, Any]]
 
 
 def is_wot_running(*, lightweight: bool = False) -> bool:
-    """Return True if WorldOfTanks.exe is currently running.
-
-    ``lightweight`` is for status/display polling: one in-memory process snapshot, no tasklist subprocess.
-    Anything that installs or mutates keeps the default tasklist check.
-    """
-    if lightweight:
-        import running_instances
-        try:
-            return running_instances.is_process_running("WorldOfTanks.exe")
-        except OSError:
-            return False
+    """Keep replay status available if Windows process enumeration is unavailable."""
+    from unified import running_instances
     try:
-        res = subprocess.run(
-            ["tasklist", "/FI", "IMAGENAME eq WorldOfTanks.exe", "/NH"],
-            capture_output=True,
-            text=True,
-            timeout=5,
-            check=False,
-            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-        )
-    except (OSError, subprocess.TimeoutExpired):
+        return running_instances.is_wot_running(lightweight=lightweight)
+    except RuntimeError:
         return False
-    return "worldoftanks.exe" in (res.stdout or "").lower()
 
 
 def launch_replay(game_dir: str, replay_path: str) -> Dict[str, Any]:

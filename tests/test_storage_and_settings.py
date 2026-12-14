@@ -6,7 +6,6 @@ import json
 import os
 import shutil
 import stat
-import sys
 import tempfile
 import threading
 import time
@@ -19,17 +18,15 @@ REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 TEXTURES_SCRIPTS = os.path.join(REPO_ROOT, "textures", "scripts")
 SHADOWS_DIR = os.path.join(REPO_ROOT, "shadows")
 UNIFIED_DIR = os.path.join(REPO_ROOT, "unified")
-for _p in (TEXTURES_SCRIPTS, SHADOWS_DIR, UNIFIED_DIR):
-    if _p not in sys.path:
-        sys.path.insert(0, _p)
 
-import app_paths  # noqa: E402
-import cache_report  # noqa: E402
-import ov_upscaler  # noqa: E402
-import shadow_patcher_gui as spg  # noqa: E402
-import unified_core  # noqa: E402
-import web_gui  # noqa: E402
-import wot_locate  # noqa: E402
+from textures.scripts import app_paths  # noqa: E402
+from textures.scripts import cache_report  # noqa: E402
+from textures.scripts import ov_upscaler  # noqa: E402
+from shadows import profile_apply as spg  # noqa: E402
+from unified.core import storage
+from unified import unified_core  # noqa: E402
+from unified import web_gui  # noqa: E402
+from textures.scripts import wot_locate  # noqa: E402
 
 _STATE_DIR = tempfile.TemporaryDirectory()
 _STATE_PATCH = mock.patch.object(web_gui, "GUI_STATE_PATH", os.path.join(_STATE_DIR.name, "gui_state.json"))
@@ -601,7 +598,7 @@ class StorageMigrationTests(unittest.TestCase):
             ]
 
             with mock.patch.object(
-                unified_core, "_is_link_or_junction",
+                storage, "_is_link_or_junction",
                 side_effect=lambda p: os.path.normcase(os.path.abspath(p)) == os.path.normcase(os.path.abspath(junc_root)),
             ):
                 res = unified_core.finalize_storage_migration_cleanup(copied_sources)

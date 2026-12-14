@@ -1,4 +1,26 @@
-"use strict";
+import { $, MAX_LOG_LINES, state, toast } from "./state.js";
+import { apiFetch } from "./api.js";
+import { currentJob, isRealFailure, jobPartName } from "./apply.js";
+import { tankInfo } from "./tanks.js";
+import {
+  openConfigConflictDialog, renderActivityQueue, renderHeader, setJobRunning, updateApplyArea,
+  updateBuildingBadges,
+} from "./draft.js";
+import { pollGameRunning, renderApplyArea, resolveDoneWaiters, setDrawerOpen, showVerifyResults } from "./shell.js";
+import { renderMyTanks } from "./dashboard.js";
+import {
+  camoSelectionChanged, loadActiveVehicleTextures, renderAttachmentPackage, renderCamoCatalog,
+  renderCatalogPage, renderVehicleHeader, savedTexturePaths,
+} from "./vehicles.js";
+import { renderShadows } from "./shadows.js";
+import { renderReplayCamStatus, renderReplayList } from "./replays.js";
+import { loadSetup, normPathStr, renderSettingsAndGit, scheduleRefreshStorage } from "./settings.js";
+
+let refreshStatusTimer = null;
+let saveInFlight = null;
+let camoLoadPromise = null;
+let camoLoadGeneration = 0;
+let camoGeneration = 0;
 
 function cloneConfig(obj) {
   return JSON.parse(JSON.stringify(obj));
@@ -8,7 +30,7 @@ function arraysEqual(a, b) {
   return Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((v, i) => v === b[i]);
 }
 
-function defaultScalesFor(cfg) {
+export function defaultScalesFor(cfg) {
   const d = cfg?.defaults || {};
   return {
     tank_am_scale: Number(d.tank_am_scale) || 4,
@@ -17,11 +39,11 @@ function defaultScalesFor(cfg) {
   };
 }
 
-function defaultScales() {
+export function defaultScales() {
   return defaultScalesFor(state.config);
 }
 
-function storagePathsDiffers(a, b) {
+export function storagePathsDiffers(a, b) {
   if (!a || !b) return false;
   if (Boolean(a.custom_folders) !== Boolean(b.custom_folders)) return true;
   if (normPathStr(a.storage_root) !== normPathStr(b.storage_root)) return true;
@@ -33,7 +55,7 @@ function storagePathsDiffers(a, b) {
   );
 }
 
-function syncCamoDraftFromSelection() {
+export function syncCamoDraftFromSelection() {
   if (!state.draft) return;
   state.draft.camo_textures = [...state.camoSelection];
   if (state.camoScaleOverride == null) delete state.draft.camo_scale;
@@ -41,7 +63,7 @@ function syncCamoDraftFromSelection() {
   updateApplyArea();
 }
 
-function tankEffectiveScales(tank) {
+export function tankEffectiveScales(tank) {
   const defs = defaultScales();
   const amOverride = tank && (tank.am_scale === 2 || tank.am_scale === 4) ? tank.am_scale : null;
   const anmOverride = tank && (tank.anm_scale === 1 || tank.anm_scale === 2 || tank.anm_scale === 4) ? tank.anm_scale : null;
@@ -65,7 +87,7 @@ function syncCamoMirrorsFromConfig() {
   state.camoScale = state.camoScaleOverride ?? cfg.defaults?.camo_scale ?? 4;
 }
 
-function commitSavedConfig(cfg, revision, availableModels = null, pending = null) {
+export function commitSavedConfig(cfg, revision, availableModels = null, pending = null) {
   const previous = state.savedConfig;
   if (previous && (previous.game_dir !== cfg.game_dir
       || (Array.isArray(previous.camo_textures) && !Array.isArray(cfg.camo_textures)))) {
@@ -81,7 +103,7 @@ function commitSavedConfig(cfg, revision, availableModels = null, pending = null
   syncCamoMirrorsFromConfig();
 }
 
-function computeConfigDiff(saved, draft) {
+export function computeConfigDiff(saved, draft) {
   const dirtyTabs = { vehicles: false, shadows: false, replays: false, settings: false };
   const payload = {
     base_revision: state.configRevision,
@@ -239,7 +261,7 @@ function applyDiffOnto(targetCfg, diff, editedDraft = null) {
   return out;
 }
 
-async function flushUnsavedEdits() {
+export async function flushUnsavedEdits() {
   if (saveInFlight) return saveInFlight;
   const base = state.savedConfig;
   if (!computeConfigDiff(base, state.draft).hasChanges) return true;
@@ -312,7 +334,7 @@ async function flushUnsavedEdits() {
 }
 
 // Saves until nothing is left unsaved: an edit made during a save is not in that save.
-async function flushBeforeReload(maxPasses = 3) {
+export async function flushBeforeReload(maxPasses = 3) {
   for (let pass = 0; pass < maxPasses; pass += 1) {
     if (!(await flushUnsavedEdits())) return false;
     if (!computeConfigDiff(state.savedConfig, state.draft).hasChanges) return true;
@@ -320,7 +342,7 @@ async function flushBeforeReload(maxPasses = 3) {
   return false;
 }
 
-function discardUnsavedEdits() {
+export function discardUnsavedEdits() {
   if (!state.savedConfig) return;
   state.draft = cloneConfig(state.savedConfig);
   state.config = state.draft;
@@ -328,7 +350,7 @@ function discardUnsavedEdits() {
   renderAll();
 }
 
-async function loadCamoCatalog(rescan = false) {
+export async function loadCamoCatalog(rescan = false) {
   if (camoLoadPromise) {
     const pendingGeneration = camoLoadGeneration;
     const result = await camoLoadPromise;
@@ -391,7 +413,7 @@ function appendLog(line, level = "info") {
   tail.scrollTop = tail.scrollHeight;
 }
 
-function connectSSE() {
+export function connectSSE() {
   if (state.eventSource) state.eventSource.close();
   const es = new EventSource("/api/events");
   state.eventSource = es;
@@ -484,6 +506,7 @@ function connectSSE() {
       if (job) {
         job.percent = pct;
         job.detail = d.label || job.detail;
+        Object.assign(job, { tank: d.tank || null, current: d.current, total: d.total });
         renderActivityQueue();
         updateBuildingBadges();
       }
@@ -539,7 +562,7 @@ function scheduleRefreshStatus() {
   }, 150);
 }
 
-async function loadGarageSnapshot() {
+export async function loadGarageSnapshot() {
   try {
     state.garage = await apiFetch("/api/garage");
     renderMyTanks();
@@ -555,7 +578,7 @@ async function loadGarageSnapshot() {
 }
 
 // The game's own names, tiers and classes. Until they arrive (or if they never do), tankInfo falls back to config data.
-async function loadVehicleFacts() {
+export async function loadVehicleFacts() {
   try {
     state.vehicleFacts = await apiFetch("/api/vehicle-facts");
   } catch {
@@ -566,7 +589,7 @@ async function loadVehicleFacts() {
   if (state.page === "replays") renderReplayList();
 }
 
-async function refreshConfig() {
+export async function refreshConfig() {
   try {
     const data = await apiFetch("/api/config");
     commitSavedConfig(data.config, data.revision, data.available_models || null);
@@ -577,7 +600,7 @@ async function refreshConfig() {
 }
 
 // The flag keeps the overlay up through the page load; --reload-phase keeps the ring turning without a jump.
-function setReloading(on, detail = "") {
+export function setReloading(on, detail = "") {
   const root = document.documentElement;
   try {
     if (on) sessionStorage.setItem("wotgim-reloading", "1");
@@ -596,7 +619,7 @@ function setReloading(on, detail = "") {
   }
 }
 
-async function refreshStatus({ rescan = false } = {}) {
+export async function refreshStatus({ rescan = false } = {}) {
   try {
     state.status = await apiFetch(`/api/status?diagnostics=0${rescan ? "&rescan=1" : ""}`);
     if (state.status.job_revision < state.eventRevision) {
@@ -611,7 +634,7 @@ async function refreshStatus({ rescan = false } = {}) {
   }
 }
 
-async function triggerAction(url, body = null, label = "Job") {
+export async function triggerAction(url, body = null, label = "Job") {
   try {
     if (url === "/api/actions/build") {
       state.activeBuild = { target: body?.target || null, stage: "", percent: null };
@@ -641,7 +664,7 @@ async function triggerAction(url, body = null, label = "Job") {
   }
 }
 
-function renderAll() {
+export function renderAll() {
   renderHeader();
   renderMyTanks();
   renderShadows();

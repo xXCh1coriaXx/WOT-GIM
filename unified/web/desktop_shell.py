@@ -7,7 +7,6 @@ import importlib
 import json
 import msvcrt
 import os
-import secrets
 import subprocess
 import sys
 import tempfile
@@ -17,11 +16,11 @@ import webbrowser
 from http.server import ThreadingHTTPServer
 from typing import Any, Callable, Dict, List, Optional
 
-from attachment_textures import DEFAULT_ATTACHMENT_CACHE_DIR
-from build_mod import DEFAULT_CACHE_DIR, DEFAULT_OUT_DIR
-from wot_discovery import DEFAULT_CONFIG_PATH, load_config, normalize_ui_prefs
-import app_paths
-import ov_upscaler
+from textures.scripts.attachment_textures import DEFAULT_ATTACHMENT_CACHE_DIR
+from textures.scripts.build_mod import DEFAULT_CACHE_DIR, DEFAULT_OUT_DIR
+from textures.scripts.wot_discovery import DEFAULT_CONFIG_PATH, load_config, normalize_ui_prefs
+from textures.scripts import app_paths
+from textures.scripts import ov_upscaler
 from unified.web.jobs import JobManager
 
 
@@ -359,7 +358,7 @@ def start_server(
 def _open_ui(url: str, app_window: bool) -> None:
     if app_window:
         try:
-            import tray_gui  # noqa: PLC0415
+            from unified import tray_gui  # noqa: PLC0415
 
             tray_gui.open_app_window(url)
             return
@@ -751,7 +750,7 @@ def _run_desktop(
     server_thread.start()
     tray = tray_thread = None
     if tray_enabled:
-        import tray_gui  # noqa: PLC0415
+        from unified import tray_gui  # noqa: PLC0415
 
         tray = tray_gui.TrayController(
             on_open=shell.open_ui,

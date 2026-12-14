@@ -1,19 +1,16 @@
 """Background job management and SSE log streaming for WOT G.I.M."""
 
-import io
 import json
-import os
 import queue
-import subprocess
 import sys
 import threading
 import time
 from typing import Any, Callable, Dict, List, Optional
 
-from build_mod import BuildCancelled, DEFAULT_OUT_DIR
-import hw_compute
-from unified_core import mutation_lock
-from wot_lock import remove_stale_build_temp_files
+from textures.scripts.build_mod import BuildCancelled, DEFAULT_OUT_DIR
+from textures.scripts import hw_compute
+from unified.unified_core import mutation_lock
+from textures.scripts.wot_lock import remove_stale_build_temp_files
 
 
 class _SSELogStream:
@@ -94,6 +91,7 @@ class JobManager:
             "status": job["status"],
             "percent": job["percent"],
             "detail": job["detail"],
+            "tank": job.get("tank"),
         }
 
     @staticmethod
@@ -336,13 +334,18 @@ class JobManager:
                     pct = int(round((cur / tot) * 100)) if tot > 0 else 0
                     msg = str(ev.get("message", active_job["label"]))
                     now = time.monotonic()
-                    signature = (pct, msg, ev.get("phase"))
-                    if signature == last_progress[0] or now - last_progress[1] < 0.1:
+                    tank = ev.get("tank")
+                    tank = str(tank) if tank else None
+                    signature = (pct, msg, ev.get("phase"), tank)
+                    previous = last_progress[0]
+                    tank_changed = previous is not None and previous[3] != tank
+                    if signature == previous or (now - last_progress[1] < 0.1 and not tank_changed):
                         return
                     last_progress[:] = [signature, now]
                     with self._lock:
                         active_job["percent"] = pct
                         active_job["detail"] = msg
+                        active_job["tank"] = tank
                         self._revision += 1
                         revision = self._revision
                     self.emit(
@@ -354,6 +357,7 @@ class JobManager:
                             "current": cur,
                             "total": tot,
                             "percent": pct,
+                            "tank": tank,
                             "stage": ev.get("phase", active_job["label"]),
                             "label": msg,
                         },
@@ -367,6 +371,7 @@ class JobManager:
                         job["status"] = "done"
                         job["percent"] = 100
                         job["detail"] = "Done"
+                        job["tank"] = None
                         snap_done = self._queue_payload_locked()
                     with state_lock:
                         state["last_result"] = res

@@ -1,0 +1,231 @@
+
+import tempfile
+import os
+import shutil
+import stat
+import threading
+from typing import Any, Callable, Dict, List, Optional, Sequence
+
+from textures.scripts.build_mod import (
+    BuildCancelled,
+)
+
+
+from unified.core.config import (
+    _emit,
+)
+
+
+_STORAGE_MIGRATE_KEYS = ("cache_dir", "out_dir", "ov_cache_dir")
+_MIGRATION_FREE_MARGIN_BYTES = 512 * 1024 * 1024
+
+
+def _is_link_or_junction(path: str) -> bool:
+    if not path:
+        return False
+    abs_p = os.path.abspath(path)
+    return os.path.islink(abs_p) or (
+        os.path.exists(abs_p) and os.path.normcase(os.path.realpath(abs_p)) != os.path.normcase(abs_p)
+    )
+
+
+def _nearest_existing_parent(path: str) -> str:
+    probe = os.path.abspath(path)
+    while probe and not os.path.exists(probe):
+        parent = os.path.dirname(probe)
+        if parent == probe:
+            return ""
+        probe = parent
+    return probe
+
+
+def migrate_storage_folders(
+    old_paths: Dict[str, Any],
+    new_paths: Dict[str, Any],
+    *,
+    move_files: bool = True,
+    progress_cb: Optional[Callable[[Dict[str, Any]], None]] = None,
+    cancel_event: Optional[threading.Event] = None,
+) -> Dict[str, Any]:
+    """Validate and optionally copy files from changed storage folders without deleting sources."""
+    if cancel_event is not None and cancel_event.is_set():
+        raise BuildCancelled()
+
+    changed: List[tuple[str, str, str]] = []
+    new_norms: Dict[str, tuple[str, str]] = {}
+    for key in _STORAGE_MIGRATE_KEYS:
+        old_raw = str(old_paths.get(key) or "").strip()
+        new_raw = str(new_paths.get(key) or "").strip()
+        if not new_raw:
+            raise ValueError(f"Destination path for {key} cannot be empty")
+        new_abs = os.path.abspath(new_raw)
+        if os.path.exists(new_abs) and not os.path.isdir(new_abs):
+            raise ValueError(f"Destination for {key} is not a directory: {new_abs}")
+        new_real_norm = os.path.normcase(os.path.realpath(new_abs))
+        for prev_key, (prev_abs, prev_norm) in new_norms.items():
+            if new_real_norm == prev_norm or new_real_norm.startswith(prev_norm + os.sep) or prev_norm.startswith(new_real_norm + os.sep):
+                raise ValueError(f"Storage folders {prev_key} and {key} cannot overlap or nest ({prev_abs} <-> {new_abs})")
+        new_norms[key] = (new_abs, new_real_norm)
+
+        if not old_raw:
+            continue
+        old_abs = os.path.abspath(old_raw)
+        old_real_norm = os.path.normcase(os.path.realpath(old_abs))
+        if old_real_norm == new_real_norm:
+            continue
+        old_abs_norm = os.path.normcase(old_abs)
+        new_abs_norm = os.path.normcase(new_abs)
+        if (
+            new_real_norm.startswith(old_real_norm + os.sep)
+            or old_real_norm.startswith(new_real_norm + os.sep)
+            or new_abs_norm.startswith(old_abs_norm + os.sep)
+            or old_abs_norm.startswith(new_abs_norm + os.sep)
+        ):
+            raise ValueError(f"Destination and source cannot be nested for {key}: {old_abs} <-> {new_abs}")
+        changed.append((key, old_abs, new_abs))
+
+    changed_keys = [k for k, _, _ in changed]
+    if not move_files or not changed:
+        return {
+            "moved": False,
+            "changed_keys": changed_keys,
+            "copied_count": 0,
+            "skipped_count": 0,
+            "copied_bytes": 0,
+            "copied_sources": [],
+        }
+
+    plan_groups: List[Dict[str, Any]] = []
+    copy_queue: List[tuple[Dict[str, Any], str, str, str, int]] = []
+    needed_by_mount: Dict[str, tuple[str, int]] = {}
+    skipped_count = 0
+
+    for key, old_dir, new_dir in changed:
+        group: Dict[str, Any] = {"key": key, "src_root": old_dir, "dst_root": new_dir, "files": []}
+        plan_groups.append(group)
+        if not os.path.isdir(old_dir):
+            continue
+        for root, _dirs, filenames in os.walk(old_dir, followlinks=False):
+            if cancel_event is not None and cancel_event.is_set():
+                raise BuildCancelled()
+            for fname in filenames:
+                src_file = os.path.join(root, fname)
+                if os.path.islink(src_file):
+                    continue
+                rel = os.path.relpath(src_file, old_dir)
+                dst_file = os.path.join(new_dir, rel)
+                src_size = os.path.getsize(src_file)
+                if os.path.isfile(dst_file) and not os.path.islink(dst_file) and os.path.getsize(dst_file) == src_size:
+                    skipped_count += 1
+                    group["files"].append((src_file, dst_file, src_size))
+                    continue
+                copy_queue.append((group, rel, src_file, dst_file, src_size))
+                probe = _nearest_existing_parent(new_dir)
+                if probe:
+                    drive = os.path.splitdrive(probe)[0]
+                    mount_key = os.path.normcase(drive) if drive else os.path.normcase(probe)
+                    prev_probe, prev_need = needed_by_mount.get(mount_key, (probe, 0))
+                    needed_by_mount[mount_key] = (prev_probe, prev_need + src_size)
+
+    for _mount_key, (probe, needed) in needed_by_mount.items():
+        if needed <= 0:
+            continue
+        free_bytes = shutil.disk_usage(probe).free
+        required = needed + _MIGRATION_FREE_MARGIN_BYTES
+        if free_bytes < required:
+            raise RuntimeError(
+                f"Insufficient free space at {probe}: need {required} bytes "
+                f"(including 512 MiB buffer), only {free_bytes} bytes available"
+            )
+
+    total_files = len(copy_queue)
+    copied_count = 0
+    copied_bytes = 0
+    _emit(progress_cb, "migrate", 0, max(1, total_files), "Preparing storage migration")
+
+    for idx, (group, rel, src_file, dst_file, src_size) in enumerate(copy_queue, 1):
+        if cancel_event is not None and cancel_event.is_set():
+            raise BuildCancelled()
+        dst_parent = os.path.dirname(dst_file)
+        os.makedirs(dst_parent, exist_ok=True)
+        fd, tmp_dst = tempfile.mkstemp(prefix=".mig_", suffix=".tmp", dir=dst_parent)
+        os.close(fd)
+        try:
+            shutil.copy2(src_file, tmp_dst)
+            if cancel_event is not None and cancel_event.is_set():
+                raise BuildCancelled()
+            os.replace(tmp_dst, dst_file)
+        finally:
+            if os.path.exists(tmp_dst):
+                try:
+                    os.unlink(tmp_dst)
+                except OSError:
+                    pass
+        if not os.path.isfile(dst_file) or os.path.getsize(dst_file) != src_size:
+            raise RuntimeError(f"Copied file verification failed for {dst_file}")
+        group["files"].append((src_file, dst_file, src_size))
+        copied_count += 1
+        copied_bytes += src_size
+        _emit(progress_cb, "migrate", idx, total_files, f"Copied {rel}")
+
+    if total_files == 0:
+        _emit(progress_cb, "migrate", 1, 1, "No files needed copying")
+
+    copied_sources = [g for g in plan_groups if g["files"]]
+    return {
+        "moved": True,
+        "changed_keys": changed_keys,
+        "copied_count": copied_count,
+        "skipped_count": skipped_count,
+        "copied_bytes": copied_bytes,
+        "copied_sources": copied_sources,
+    }
+
+
+def finalize_storage_migration_cleanup(copied_sources: Sequence[Dict[str, Any]]) -> Dict[str, Any]:
+    """Delete verified source files after migration, skipping symlink/junction source roots."""
+    removed_count = 0
+    removed_bytes = 0
+    skipped_junctions: List[str] = []
+    errors: List[str] = []
+
+    for group in copied_sources or ():
+        src_root = str(group.get("src_root") or "")
+        if not src_root:
+            continue
+        if _is_link_or_junction(src_root):
+            print(f"[MIGRATE] Skipping cleanup for symlink/junction source root: {src_root}")
+            skipped_junctions.append(src_root)
+            continue
+        for src_file, dst_file, expected_size in group.get("files") or ():
+            try:
+                if not os.path.isfile(dst_file) or os.path.getsize(dst_file) != expected_size:
+                    errors.append(f"Destination verification failed before cleanup: {dst_file}")
+                    continue
+                if os.path.isfile(src_file) and not os.path.islink(src_file):
+                    try:
+                        os.unlink(src_file)
+                    except PermissionError:  # Windows keeps read-only files, such as OpenVINO's cached models
+                        os.chmod(src_file, stat.S_IWRITE)
+                        os.unlink(src_file)
+                    removed_count += 1
+                    removed_bytes += expected_size
+            except OSError as err:
+                errors.append(f"Could not remove {src_file}: {err}")
+
+        if os.path.isdir(src_root) and not _is_link_or_junction(src_root):
+            for root, _dirs, _files in os.walk(src_root, topdown=False, followlinks=False):
+                if os.path.islink(root):
+                    continue
+                try:
+                    if not os.listdir(root):
+                        os.rmdir(root)
+                except OSError:
+                    pass
+
+    return {
+        "removed_count": removed_count,
+        "removed_bytes": removed_bytes,
+        "skipped_junctions": skipped_junctions,
+        "errors": errors,
+    }

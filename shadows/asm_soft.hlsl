@@ -65,16 +65,28 @@ SamplerState cloudSampler1 : register(REG_s_g_cloudsShadowMap1Sml);
 Texture2D<float4> clouds1 : register(REG_t_g_cloudsShadowMap1Sml);
 #endif
 
+#define TILE_TEXELS 256.0     // stock texels per atlas tile
+
 #ifndef GATHER
 #define GATHER(corner) atlas.GatherRed(pointClamp, (corner) * texel)
 #endif
 
+// Corners whose 2x2 reads stay inside the atlas tile that holds `at`: the next tile is some other place.
+float4 Inside(float2 at, float detail)
+{
+    float span = TILE_TEXELS * detail;
+    float2 lo = span * floor(at / span);
+    return float4(lo + 1.0, lo + (span - 1.0));
+}
+
 // Weighted share of texels that see the sun. `at` is in texels, `slope` in depth per texel, `stride` skips
 // texels on a doubled atlas when the 20 m tile would be too fine for the blur.
-float Filter(const int size, float2 at, float z, float2 slope, float radius, float stride, float2 texel)
+float Filter(const int size, float2 at, float z, float2 slope, float radius, float stride, float2 texel, float detail)
 {
     float block = stride > 1.5 ? 4.0 : 1.0;
     float2 origin = block * floor(at / block + 0.5) - stride * (size - 1);
+    // The 4x4 filter keeps within the tile's border, like the game's own; wider ones may not.
+    float4 bounds = size > 2 ? Inside(at, detail) : float4(-1e9, -1e9, 1e9, 1e9);
     float reach = 1.0 / ((radius + 0.5) * (radius + 0.5) * stride * stride);
     float lit = 0, total = 0;
     [unroll] for (int y = 0; y < size; y++)
@@ -84,7 +96,7 @@ float Filter(const int size, float2 at, float z, float2 slope, float radius, flo
             float2 lo = corner - 0.5 - at, hi = corner + 0.5 - at;
             float4 dx = float4(lo.x, hi.x, hi.x, lo.x), dy = float4(hi.y, hi.y, lo.y, lo.y);
             float4 weight = saturate(1.0 - (dx * dx + dy * dy) * reach);
-            float4 depth = GATHER(corner);
+            float4 depth = GATHER(clamp(corner, bounds.xy, bounds.zw));
             lit += dot(weight, z + dx * slope.x + dy * slope.y <= depth);
             total += dot(weight, 1.0);
         }
@@ -115,7 +127,7 @@ float4 main(Input input) : SV_Target
         float height = heightTiles.SampleLevel(heightSampler, lerp(first, last, q * grid.xy - cell), 0).x;
         P.y = max(min(length(ray) * 0.01, 1.0) * 0.2 + height, P.y);
     }
-    float3 Px = ddx(P), Py = ddy(P);
+    float3 Px = ddx_fine(P), Py = ddy_fine(P);
     if (material == 4)
     {
         float3 normal = cross(Px, Py);
@@ -159,19 +171,34 @@ float4 main(Input input) : SV_Target
     float area = sx.x * sy.y - sx.y * sy.x;
     float2 slope = float2(sx.z * sy.y - sy.z * sx.y, sy.z * sx.x - sx.z * sy.x) * (abs(area) < 1e-20 ? 0.0 : 1.0 / area);
     slope *= min(1.0, (MAX_SLOPE * NEAR_SIZE / DEPTH_RANGE) * rsqrt(max(dot(slope, slope), 1e-18)));
+    // A quad across a crease or a silhouette mixes two planes: follow neither.
+    float3 bend = abs(ddy_fine(Px)) + abs(ddx_fine(Py));
+    slope *= saturate(1.5 - 4.0 * (bend.x + bend.y + bend.z) / max(dot(abs(Px) + abs(Py), 1.0), 1e-12));
 
     // 1. Blockers: 8x8 texels of the 20 m tile. Each pixel of a quad reads a quarter, then they share.
     float2 blockers = 0;                              // summed gap, summed weight
     float rootScale = floor(abs(rootTile.w));
     float2 odd = fmod(floor(input.position.xy), 2.0);
+    float2 rootAt = (rootScale * asmTexel * nearAt.xy + rootTile.xy) * size;
+    // The pixels of a quad share what they find, so all four search from the top-left pixel's
+    // texel; otherwise their quarters come from different 8x8 blocks and the texel grid shows as
+    // dashed lines. Neighbours differ by far less than 2x, so these differences are exact and all
+    // four get the same value. Neighbours on another surface or in another tile search alone.
+    float2 acrossX = ddx_fine(rootAt), quadAt = rootAt - odd.x * acrossX;
+    float2 acrossY = ddy_fine(quadAt);
+    quadAt -= odd.y * acrossY;
+    float3 jump = abs(ddx_fine(nearAt)) + abs(ddy_fine(nearAt));
+    float2 moved = max(abs(acrossX), abs(acrossY));
+    bool share = max(jump.x, jump.y) < 0.5 / NEAR_SIZE && jump.z < 2.0 / DEPTH_RANGE && max(moved.x, moved.y) < 8.0 * detail;
     [branch] if (useNear)
     {
-        float2 at = (rootScale * asmTexel * nearAt.xy + rootTile.xy) * size;
         float z = rootTile.z + nearAt.z;
         float2 tilt = slope / (rootScale * toTexels);
         float unit = NEAR_SIZE / rootScale;           // metres per stock texel
         float block = detail > 1.5 ? 4.0 : 1.0;
-        float2 origin = block * floor(at / block + 0.5) - 3.0 * detail;
+        float2 at = rootAt, start = share ? quadAt : at;
+        float2 origin = block * floor(start / block + 0.5) - 3.0 * detail;
+        float4 bounds = Inside(start, detail);
         float4 gap[4], distance2[4];
         float nearest = 0;
         [unroll] for (int i = 0; i < 4; i++)
@@ -179,7 +206,7 @@ float4 main(Input input) : SV_Target
             float2 corner = origin + 2.0 * detail * (float2(i & 1, i >> 1) * 2.0 + odd);
             float2 lo = corner - 0.5 - at, hi = corner + 0.5 - at;
             float4 dx = float4(lo.x, hi.x, hi.x, lo.x), dy = float4(hi.y, hi.y, lo.y, lo.y);
-            gap[i] = (z + dx * tilt.x + dy * tilt.y - GATHER(corner)) * DEPTH_RANGE;
+            gap[i] = (z + dx * tilt.x + dy * tilt.y - GATHER(clamp(corner, bounds.xy, bounds.zw))) * DEPTH_RANGE;
             distance2[i] = dx * dx + dy * dy;
             nearest = max(nearest, max(max(gap[i].x, gap[i].y), max(gap[i].z, gap[i].w)));
         }
@@ -199,10 +226,7 @@ float4 main(Input input) : SV_Target
     float2 side = 1.0 - 2.0 * odd;
     float2 wide = 2.0 * blockers + side.x * ddx_fine(blockers);
     wide = 2.0 * wide + side.y * ddy_fine(wide);
-    // Neighbours on another surface don't share their blockers.
-    float3 jump = abs(ddx_fine(nearAt)) + abs(ddy_fine(nearAt));
-    if (max(jump.x, jump.y) < 0.5 / NEAR_SIZE && jump.z < 2.0 / DEPTH_RANGE)
-        blockers = wide;
+    blockers = share ? wide : 4.0 * blockers;       // alone, a pixel read a quarter of them
 
     float lit = 1;
     [branch] if (useNear)
@@ -220,11 +244,11 @@ float4 main(Input input) : SV_Target
         float2 tilt = slope / (scale * toTexels);
         // 3. Filter.
         [branch] if (radius <= SMALL_RADIUS)
-            lit = Filter(2, at, tile.z + nearAt.z, tilt, SMALL_RADIUS, 1.0, texel);
+            lit = Filter(2, at, tile.z + nearAt.z, tilt, SMALL_RADIUS, 1.0, texel, detail);
         else
         {
             float stride = radius > LARGE_RADIUS && detail > 1.5 ? 2.0 : 1.0;
-            lit = Filter(4, at, tile.z + nearAt.z, tilt, min(radius / stride, LARGE_RADIUS), stride, texel);
+            lit = Filter(4, at, tile.z + nearAt.z, tilt, min(radius / stride, LARGE_RADIUS), stride, texel, detail);
             // Ease into the next level before switching to it, or thin casters show a seam.
             float ease = level < 3.0 ? saturate((fit - level) * (1.0 / LEVEL_EASE) + 1.0) : 0.0;
             [branch] if (ease > 0)
@@ -232,7 +256,7 @@ float4 main(Input input) : SV_Target
                 tile = nearIndex.SampleLevel(nearIndexSampler, nearAt.xy, level + 1.0);
                 scale = floor(abs(tile.w));
                 at = (scale * asmTexel * nearAt.xy + tile.xy) * size;
-                lit = lerp(lit, Filter(2, at, tile.z + nearAt.z, slope / (scale * toTexels), SMALL_RADIUS, 1.0, texel), ease);
+                lit = lerp(lit, Filter(2, at, tile.z + nearAt.z, slope / (scale * toTexels), SMALL_RADIUS, 1.0, texel, detail), ease);
             }
         }
     }
@@ -241,7 +265,7 @@ float4 main(Input input) : SV_Target
     [branch] if (farShare > 0 && coverage > 0)
     {
         float2 at = (floor(abs(farTile.w)) * asmTexel * farAt.xy + farTile.xy) * size;
-        float distant = Filter(2, at, farTile.z + farAt.z, 0, SMALL_RADIUS, 1.0, texel);
+        float distant = Filter(2, at, farTile.z + farAt.z, 0, SMALL_RADIUS, 1.0, texel, detail);
         lit = lerp(lit, distant, farShare);
     }
     if (useFar)

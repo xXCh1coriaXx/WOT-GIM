@@ -11,15 +11,13 @@ import hashlib
 import json
 import os
 import re
-import sys
 from collections import defaultdict
 from pathlib import Path
 from typing import Any, Dict, Iterable, Optional, Set
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-import build_mod as b  # noqa: E402
-from wot_discovery import resolve_camo_specs, selected_camo_paths, upscale_scale  # noqa: E402
+from textures.scripts import build_mod as b  # noqa: E402
+from textures.scripts.wot_discovery import resolve_camo_specs, selected_camo_paths, upscale_scale  # noqa: E402
 
 _TANK_RE = re.compile(r"^([0-9a-f]{16})_[0-9a-f]{20}_.+_\d+x\d+\.png$")
 _STEM_RE = re.compile(r"^(.*)_[0-9a-f]{12}_.+_\d+x\d+\.png$")
@@ -32,29 +30,136 @@ def _stem_key(stem: str) -> str:
     return re.sub(r"_(AM|NM|GMM|ANM)$", "", stem, flags=re.IGNORECASE).casefold()
 
 
+def _tank_models(config: Dict[str, Any]) -> Set[str]:
+    return {config.get("am_model") or "ultrasharp-4x", config.get("anm_model") or "4x-Normal-RG0-DXT5nm", *_MODEL_TOKENS}
+
+
+def _spec_cache_names(key: str, spec: Dict[str, Any], models: Set[str], game_dir: str, cache_dir: str, esr_path: str):
+    """Returns (exact cache file names, uncertain identity prefixes, warnings) for one tank spec."""
+    names: Set[str] = set()
+    uncertain: Set[str] = set()
+    warnings = []
+    nation, vehicle = spec["nation"], spec["vehicle_dir"]
+    for item in spec["textures"]:
+        rel, pkg, _vw, _vh, tw, th = item[:6]
+        try:
+            for model in sorted(models):
+                for legacy in (False, True):
+                    path = b.tank_cache_path(game_dir, nation, vehicle, rel, pkg, model, tw, th, cache_dir,
+                                             esr_path=esr_path, legacy=legacy)
+                    names.add(os.path.basename(path))
+        except (OSError, ValueError, KeyError) as exc:
+            prefix = f"vehicles/{nation}/{vehicle}/{rel}"
+            for ext in ("_hd.dds", ".dds"):
+                uncertain.add(hashlib.sha256((prefix + ext).casefold().encode()).hexdigest()[:16])
+            warnings.append(f"tank {key}/{rel}: {exc}")
+    return names, uncertain, warnings
+
+
 def live_tank_keys(config: Dict[str, Any], game_dir: str, cache_dir: str, esr_path: str):
     """Returns (exact live file names, identity prefixes whose ownership is uncertain, warnings)."""
     names: Set[str] = set()
     uncertain: Set[str] = set()
     warnings = []
-    models = {config.get("am_model") or "ultrasharp-4x", config.get("anm_model") or "4x-Normal-RG0-DXT5nm", *_MODEL_TOKENS}
+    models = _tank_models(config)
     specs = b.resolve_active_tank_specs(config, game_dir)
     for key, spec in specs.items():
-        nation, vehicle = spec["nation"], spec["vehicle_dir"]
-        for item in spec["textures"]:
-            rel, pkg, _vw, _vh, tw, th = item[:6]
-            try:
-                for model in sorted(models):
-                    for legacy in (False, True):
-                        path = b.tank_cache_path(game_dir, nation, vehicle, rel, pkg, model, tw, th, cache_dir,
-                                                 esr_path=esr_path, legacy=legacy)
-                        names.add(os.path.basename(path))
-            except (OSError, ValueError, KeyError) as exc:
-                prefix = f"vehicles/{nation}/{vehicle}/{rel}"
-                for ext in ("_hd.dds", ".dds"):
-                    uncertain.add(hashlib.sha256((prefix + ext).casefold().encode()).hexdigest()[:16])
-                warnings.append(f"tank {key}/{rel}: {exc}")
+        spec_names, spec_uncertain, spec_warnings = _spec_cache_names(key, spec, models, game_dir, cache_dir, esr_path)
+        names |= spec_names
+        uncertain |= spec_uncertain
+        warnings.extend(spec_warnings)
     return names, uncertain, warnings
+
+
+def tank_cache_ownership(config: Dict[str, Any], cache_dir: str, esr_path: str = b.DEFAULT_REALESRGAN) -> Dict[str, Any]:
+    """Attribute top-level tank cache PNGs to the configured tanks that own them.
+
+    A file belongs to a tank only when its exact name is produced by that tank alone (same hashed
+    identity as `live_tank_keys`). Names produced by several tanks are `shared`; names under an
+    identity prefix whose ownership could not be computed are skipped and reported in warnings.
+    Returns {"tanks": {key: {"name", "files": [(rel, size)], "shared_files"}}, "warnings": [...]}.
+    """
+    game_dir = config.get("game_dir") or b.DEFAULT_GAME_DIR
+    models = _tank_models(config)
+    specs = b.resolve_active_tank_specs(config, game_dir, include_disabled=True)
+    warnings: list[str] = []
+    names_by_tank: Dict[str, Set[str]] = {}
+    uncertain: Set[str] = set()
+    for key, spec in specs.items():
+        names, spec_uncertain, spec_warnings = _spec_cache_names(key, spec, models, game_dir, cache_dir, esr_path)
+        names_by_tank[key] = names
+        uncertain |= spec_uncertain
+        warnings.extend(spec_warnings)
+    owners: Dict[str, list[str]] = defaultdict(list)
+    for key, names in names_by_tank.items():
+        for name in names:
+            owners[name].append(key)
+
+    tanks: Dict[str, Dict[str, Any]] = {
+        key: {"name": spec.get("display_name") or key, "files": [], "shared_files": 0}
+        for key, spec in specs.items()
+    }
+    skipped_uncertain = 0
+    try:
+        entries = list(os.scandir(cache_dir))
+    except OSError:
+        entries = []
+    for entry in entries:
+        match = _TANK_RE.match(entry.name)
+        if match is None or entry.name not in owners:
+            continue
+        try:
+            if entry.is_symlink() or not entry.is_file(follow_symlinks=False):
+                continue
+            size = entry.stat(follow_symlinks=False).st_size
+        except OSError:
+            continue
+        if match.group(1) in uncertain:
+            skipped_uncertain += 1
+            continue
+        keys = owners[entry.name]
+        if len(keys) == 1:
+            tanks[keys[0]]["files"].append((entry.name, size))
+        else:
+            for key in keys:
+                tanks[key]["shared_files"] += 1
+    if skipped_uncertain:
+        warnings.append(f"{skipped_uncertain} cache file(s) have uncertain ownership and were left out")
+    return {"tanks": tanks, "warnings": warnings}
+
+
+def clear_tank_cache(config: Dict[str, Any], cache_dir: str, tank_key: str,
+                     esr_path: str = b.DEFAULT_REALESRGAN) -> Dict[str, Any]:
+    """Delete the cache PNGs owned exclusively by `tank_key`, strictly inside cache_dir.
+
+    Raises KeyError for an unknown tank. Ownership is recomputed here, never taken from a listing.
+    """
+    ownership = tank_cache_ownership(config, cache_dir, esr_path)
+    if tank_key not in ownership["tanks"]:
+        raise KeyError(tank_key)
+    real_cache = os.path.normcase(os.path.realpath(cache_dir))
+    deleted_files = deleted_bytes = 0
+    errors: list[str] = []
+    for name, _size in ownership["tanks"][tank_key]["files"]:
+        target = os.path.join(cache_dir, name)
+        if os.path.islink(target) or getattr(os.path, "isjunction", lambda _p: False)(target):
+            continue
+        real_target = os.path.normcase(os.path.realpath(target))
+        if os.path.dirname(real_target) != real_cache:
+            errors.append(f"Refusing to delete outside cache_dir: {target}")
+            continue
+        if not os.path.isfile(target):
+            continue
+        try:
+            size = os.path.getsize(target)
+            os.unlink(target)
+        except OSError as exc:
+            errors.append(f"Could not remove {target}: {exc}")
+            continue
+        deleted_files += 1
+        deleted_bytes += size
+    return {"deleted_files": deleted_files, "deleted_bytes": deleted_bytes, "errors": errors,
+            "warnings": ownership["warnings"]}
 
 
 def live_camo_names(config: Dict[str, Any], game_dir: str):
@@ -85,16 +190,7 @@ def _attachment_stems(config: Dict[str, Any], game_dir: str) -> tuple[Set[str], 
     if not ids:
         return set(), None
     try:
-        try:
-            from unified.garage_sync.attachments import resolve_attachment_assets  # noqa: PLC0415
-        except ImportError:
-            try:
-                from garage_sync.attachments import resolve_attachment_assets  # noqa: PLC0415
-            except ImportError:
-                repo_root = str(Path(__file__).resolve().parents[2])
-                if repo_root not in sys.path:
-                    sys.path.insert(0, repo_root)
-                from unified.garage_sync.attachments import resolve_attachment_assets  # noqa: PLC0415
+        from unified.garage_sync.attachments import resolve_attachment_assets
         resolved = resolve_attachment_assets(game_dir, ids)
         stems: Set[str] = set()
         unresolved = []
@@ -280,9 +376,9 @@ def format_summary(report: Dict[str, Any]) -> str:
 
 
 def main(argv: Optional[Iterable[str]] = None) -> int:
-    root = Path(__file__).resolve().parents[2]
+    Path(__file__).resolve().parents[2]
     parser = argparse.ArgumentParser(description=__doc__)
-    from app_paths import CONFIG_PATH  # noqa: PLC0415
+    from textures.scripts.app_paths import CONFIG_PATH  # noqa: PLC0415
 
     parser.add_argument("--config", default=CONFIG_PATH)
     parser.add_argument("--cache-dir", default=b.DEFAULT_CACHE_DIR)

@@ -12,12 +12,12 @@ from typing import Any, Dict, Tuple
 
 _REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 _CODE_ROOTS = tuple(os.path.normcase(os.path.join(_REPO_ROOT, *rel)) + os.sep
-                    for rel in (("unified",), ("textures", "scripts"), ("shadows",), ("frame_inspector",)))
+                    for rel in (("unified",), ("textures",), ("shadows",), ("frame_inspector",)))
 # Code that live objects depend on: the window, tray and server loop, or loaded OpenVINO models.
 # Editing any of these needs a new process. desktop_shell is still re-imported for the new
 # handlers; it is listed because the open window keeps running the copy it started with.
 _PROCESS_FILES = tuple(os.path.normcase(os.path.join(_REPO_ROOT, *rel.split("/"))) for rel in (
-    "unified/web_gui.py", "unified/tray_gui.py", "unified/web/hot_reload.py", "unified/web/desktop_shell.py",
+    "client_manifest.json", "unified/web_gui.py", "unified/tray_gui.py", "unified/web/hot_reload.py", "unified/web/desktop_shell.py",
     "textures/scripts/ov_upscaler.py", "textures/scripts/hw_compute.py"))
 _KEEP_FILES = frozenset(p for p in _PROCESS_FILES if not p.endswith("desktop_shell.py"))
 _LOCK = threading.Lock()
@@ -69,7 +69,7 @@ def _release(modules: Dict[str, Any]) -> None:
         for value in list(vars(mod).values()):
             if hasattr(value, "cache_clear") and getattr(value, "__module__", None) == mod.__name__:
                 value.cache_clear()
-    modules["wot_common"].clear_zip_toc_cache()
+    modules["textures.scripts.wot_common"].clear_zip_toc_cache()
     # typing memoizes every Tuple[..., SomeClass], and a class keeps its whole module alive.
     for clear in getattr(typing, "_cleanups", ()):
         clear()
@@ -80,8 +80,7 @@ def _release(modules: Dict[str, Any]) -> None:
 def _check_fresh_start() -> None:
     """Import the app in a throwaway process, so a restart never trades a working app for a broken one."""
     probe = subprocess.run(
-        [sys.executable, "-c", "import sys; sys.path.insert(0, sys.argv[1]); import web_gui",
-         os.path.join(_REPO_ROOT, "unified")],
+        [sys.executable, "-c", "import unified.web_gui"], cwd=_REPO_ROOT,
         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=60,
         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
     )
@@ -110,12 +109,12 @@ def reload_app(server: ThreadingHTTPServer, config_path: str) -> bool:
                 sys.modules.pop(name, None)
             # Requests and the window still running old code must exclude the new code's writes, so
             # both share the old locks. This one is set first: other modules import it by name.
-            importlib.import_module("wot_discovery").CONFIG_IO_LOCK = old_modules["wot_discovery"].CONFIG_IO_LOCK
+            importlib.import_module("textures.scripts.wot_discovery").CONFIG_IO_LOCK = old_modules["textures.scripts.wot_discovery"].CONFIG_IO_LOCK
             handler = importlib.import_module("unified.web.handler")
             shell = importlib.import_module("unified.web.desktop_shell")
             jobs = importlib.import_module("unified.web.jobs").JobManager()
             handler_cls = handler.make_handler(config_path, jobs)
-            importlib.import_module("setup_assistant")  # imported on first use, so check it loads now
+            importlib.import_module("unified.setup_assistant")  # imported on first use, so check it loads now
             shell._GUI_STATE_LOCK = old_modules["unified.web.desktop_shell"]._GUI_STATE_LOCK
             # Last step that can fail: a job may have started during the import.
             if not old_jobs.retire():

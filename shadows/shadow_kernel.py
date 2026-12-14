@@ -16,7 +16,8 @@ shadows on the player's own turret in close-ups).
 Dynamic-shadow stages (not trees) also take a receiver slope-scaled bias: the
 receiver's depth slope per atlas texel comes from screen derivatives of its
 shadow coordinates, and the comparison depth moves toward the light by
-RECEIVER_SLOPE_BIAS texels of that slope (capped near 2 cm). The caster pass bias is
+RECEIVER_SLOPE_BIAS texels of that slope (capped near 0.5 cm on the proxy's atlases, 2 cm on
+the stock one). The caster pass bias is
 too small for the filter footprint, so lit armour shadowed itself in a
 per-triangle pattern (EU captures 135158, 140209-140216). The secondary
 cascade takes derivatives before its branch. Only pixels that blend maps
@@ -250,8 +251,13 @@ SATURATE = 0x2000  # opcode flag: clamp the result to [0, 1]
 RECEIVER_SLOPE_BIAS = 3.0
 # Largest total bias in depth units (EU cascades: ~0.0017 per metre). Grazing receivers and
 # silhouettes would otherwise push it far enough to erase contact shadows (fender on tracks).
-# Rigid tank casters are now front-culled by the proxy (FrontCullCasterVS), so the cap can be tight.
+# Rigid tank casters are front-culled by the proxy (FrontCullCasterVS), so the cap can be tight.
 RECEIVER_BIAS_LIMIT = 8.5e-6  # about 0.5 cm
+# Without the proxy the atlas keeps its stock 2048-texel width, casters keep their front faces and
+# depth stays 24-bit: the tight cap left diagonal stripes on lit armour (FSR replay frames 16734
+# draw 5585, 23460 draw 3814). The shader picks this looser cap from the atlas width it reads.
+STOCK_ATLAS_BIAS_LIMIT = 3.5e-5  # about 2 cm
+SCALED_ATLAS_MIN_WIDTH = 2500  # the proxy's atlases are 4096 texels wide or more
 
 
 def _instruction(opcode, *operands):
@@ -329,8 +335,11 @@ def _receiver_slope():
     yield _instruction(DIV, _dest(b, "xy"), _temp(a, "ywyy"), _temp(a, "xxxx"))
     yield _instruction(ADD, _dest(b, "x"), _abs(_temp(b, "x")), _abs(_temp(b, "y")))
     yield _instruction(MUL, _dest(b, "x"), _temp(b, "x"), _float_literal(RECEIVER_SLOPE_BIAS))
+    yield _instruction(LT, _dest(a, "y"), _float_literal(1.0 / SCALED_ATLAS_MIN_WIDTH), _temp(TEXEL, "x"))
+    yield _instruction(MOVC, _dest(a, "y"), _temp(a, "y"),
+                       _float_literal(STOCK_ATLAS_BIAS_LIMIT), _float_literal(RECEIVER_BIAS_LIMIT))
     # min returns the non-NaN operand, so a degenerate Jacobian ends at the limit.
-    yield _instruction(MIN, _dest(b, "x"), _temp(b, "x"), _float_literal(RECEIVER_BIAS_LIMIT))
+    yield _instruction(MIN, _dest(b, "x"), _temp(b, "x"), _temp(a, "y"))
     # The edge is DYNAMIC_TAPS - 1 texels wide, and 1 / sqrt(|det|) is screen pixels per texel.
     yield _instruction(RSQ, _dest(b, "y"), _abs(_temp(a, "x")))
     yield _instruction(MAD | SATURATE, _dest(b, "y"), _temp(b, "y"),

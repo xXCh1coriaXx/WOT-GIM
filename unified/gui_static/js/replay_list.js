@@ -1,16 +1,16 @@
-"use strict";
+import { normalizeSearch, tankInfo } from "./tanks.js";
 
 // The Replays list: dates, filters, sorting and grouping by day. Pure functions (they need tanks.js for names),
 // so the page code only draws what these return.
 
-const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
-const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October",
+export const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+export const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October",
   "November", "December"];
-const MASTERY_TEXT = { 1: "3rd class", 2: "2nd class", 3: "1st class", 4: "Ace Tanker" };
-const OUTCOME_TEXT = { win: "Victory", loss: "Defeat", draw: "Draw" };
+export const MASTERY_TEXT = { 1: "3rd class", 2: "2nd class", 3: "1st class", 4: "Ace Tanker" };
+export const OUTCOME_TEXT = { win: "Victory", loss: "Defeat", draw: "Draw" };
 
 // The replay's own time ("11.12.2026 00:52:58", local time), else the file's modified time. null when neither is known.
-function replayDate(replay) {
+export function replayDate(replay) {
   const m = /^(\d{2})\.(\d{2})\.(\d{4})\s+(\d{2}):(\d{2})(?::(\d{2}))?/.exec(String(replay?.date_time || "").trim());
   if (m) {
     const date = new Date(Number(m[3]), Number(m[2]) - 1, Number(m[1]), Number(m[4]), Number(m[5]), Number(m[6] || 0));
@@ -20,18 +20,18 @@ function replayDate(replay) {
   return mtime > 0 ? new Date(mtime * 1000) : null;
 }
 
-const pad2 = (n) => String(n).padStart(2, "0");
+export const pad2 = (n) => String(n).padStart(2, "0");
 
-function dayKey(date) {
+export function dayKey(date) {
   return `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}`;
 }
 
-function timeText(date) {
+export function timeText(date) {
   return date ? `${pad2(date.getHours())}:${pad2(date.getMinutes())}` : "";
 }
 
 // "Today", "Yesterday", "Monday 7 December" (with the year when it is not this year). Local dates.
-function dayLabel(date, now) {
+export function dayLabel(date, now) {
   const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
   const day = new Date(date.getFullYear(), date.getMonth(), date.getDate());
   const days = Math.round((today - day) / 86400000);
@@ -41,14 +41,14 @@ function dayLabel(date, now) {
   return day.getFullYear() === today.getFullYear() ? text : `${text} ${day.getFullYear()}`;
 }
 
-function replayTank(replay, facts) {
+export function replayTank(replay, facts) {
   return tankInfo({
     vehicle_dir: replay.vehicle_dir, display_name: replay.vehicle_display_name, tier: replay.vehicle_tier,
     nation: replay.vehicle_nation,
   }, facts);
 }
 
-function replaySearchText(replay, facts) {
+export function replaySearchText(replay, facts) {
   return normalizeSearch([
     replayTank(replay, facts).name, replay.vehicle_display_name, replay.vehicle_dir, replay.map_display_name, replay.map_name,
     replay.battle_type_name, replay.filename, replay.date_time,
@@ -56,7 +56,7 @@ function replaySearchText(replay, facts) {
 }
 
 // What the result column says. null when the battle has no result (not recorded to the end).
-function resultInfo(replay) {
+export function resultInfo(replay) {
   const result = replay?.result;
   if (!result || !OUTCOME_TEXT[result.outcome]) return null;
   const damage = Number(result.damage);
@@ -70,17 +70,17 @@ function resultInfo(replay) {
   };
 }
 
-function formatThousands(n) {
+export function formatThousands(n) {
   return String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
 }
 
 // The last number of a version changes with small updates that still play the replay.
-function shortVersion(version) {
+export function shortVersion(version) {
   return String(version || "").split(".").slice(0, 3).join(".");
 }
 
 // A note only when the replay was recorded in another game version than the installed one.
-function versionNote(replay, gameVersion) {
+export function versionNote(replay, gameVersion) {
   const recorded = shortVersion(replay.replay_version);
   const game = shortVersion(gameVersion);
   if (!recorded || !game || recorded === game) return "";
@@ -88,13 +88,13 @@ function versionNote(replay, gameVersion) {
 }
 
 // Only when it isn't a random battle.
-function modeNote(replay) {
+export function modeNote(replay) {
   const name = replay.battle_type_name || "";
   return name && name !== "Random Battle" ? name : "";
 }
 
 // filters: {query, tank (vehicle_dir or ""), wins, ace, mine (Set of vehicle_dir or null for off)}
-function filterReplays(replays, filters, facts) {
+export function filterReplays(replays, filters, facts) {
   const needle = normalizeSearch(filters.query);
   return replays.filter((r) => {
     if (filters.tank && r.vehicle_dir !== filters.tank) return false;
@@ -106,7 +106,7 @@ function filterReplays(replays, filters, facts) {
 }
 
 // "newest" | "damage" | "kills". Replays without a date or result go last. Equal ones stay newest first.
-function sortReplays(replays, sort) {
+export function sortReplays(replays, sort) {
   const time = (r) => replayDate(r)?.getTime() ?? -Infinity;
   const value = { damage: (r) => resultInfo(r)?.damage ?? -1, kills: (r) => resultInfo(r)?.kills ?? -1 }[sort];
   return [...replays].sort((a, b) => {
@@ -119,7 +119,7 @@ function sortReplays(replays, sort) {
 }
 
 // Groups an already sorted list into days, in order. Replays with no date at all form the last group.
-function groupByDay(replays, now) {
+export function groupByDay(replays, now) {
   const groups = [];
   const byKey = new Map();
   for (const replay of replays) {
@@ -136,7 +136,7 @@ function groupByDay(replays, now) {
 }
 
 // The tanks that occur in the replays, with counts, by name. Only these make the tank list.
-function replayTankOptions(replays, facts) {
+export function replayTankOptions(replays, facts) {
   const counts = new Map();
   for (const r of replays) {
     if (!r.vehicle_dir) continue;
@@ -148,7 +148,7 @@ function replayTankOptions(replays, facts) {
 }
 
 // Which filters can give any result at all. A filter nobody can use is left out of the toolbar.
-function usableReplayFilters(replays, myTanks) {
+export function usableReplayFilters(replays, myTanks) {
   return {
     wins: replays.some((r) => resultInfo(r)?.outcome === "win"),
     ace: replays.some((r) => r.result?.mastery === 4),
@@ -157,11 +157,42 @@ function usableReplayFilters(replays, myTanks) {
   };
 }
 
-function replayRowLabel(replay, facts) {
+export function replayRowLabel(replay, facts) {
   const date = replayDate(replay);
   const result = resultInfo(replay);
   const stats = result ? [result.outcomeText, result.damage != null ? `${formatThousands(result.damage)} damage` : "",
     result.kills != null ? `${result.kills} ${result.kills === 1 ? "kill" : "kills"}` : "", result.mastery].filter(Boolean).join(", ") : "";
   return [replayTank(replay, facts).name, replay.map_display_name || replay.map_name || "", stats,
     date ? `${dayLabel(date, new Date())} ${timeText(date)}` : ""].filter(Boolean).join(", ");
+}
+
+// The replay mode row: F10 frame capture, the FSR 4.1 test (only with the lab) and whether either loads the
+// player's mods. Pure, so the rules are testable. Both modes can be on together when the lab has its capture
+// build (fsr.capture); otherwise F10 wins, as only that proxy can load RenderDoc.
+export function replayModeView({ fsr, renderdoc, f10 = false, fsrOn = false, mods = true, jobRunning = false,
+  gameRunning = false } = {}) {
+  const fsrShown = Boolean(fsr?.installed);
+  const fsrUsable = fsrShown && Boolean(fsr.available);
+  const together = fsrUsable && Boolean(fsr.capture);
+  const f10Usable = renderdoc !== false;
+  const f10On = f10Usable && f10;
+  const view = {
+    fsrHidden: !fsrShown, fsrDisabled: !fsrUsable, fsrOn: fsrUsable && fsrOn && (!f10On || together),
+    f10Disabled: !f10Usable, f10On, modsHidden: true, mods, note: "",
+  };
+  view.modsHidden = !(view.fsrOn || view.f10On);
+  const withMods = mods ? "with your mods" : "without mods";
+  const pressF10 = "Pause, click inside the game and press F10.";
+  if (gameRunning) view.note = "Close World of Tanks first.";
+  else if (view.fsrOn && jobRunning) view.note = "Wait for the current task to finish.";
+  else if (view.fsrOn) {
+    view.note = `Click a replay to play it with FSR 4.1 ${withMods}, in the lab's own copy of the game. `
+      + (view.f10On ? pressF10 : "2.4.2 replays only.");
+  } else if (view.f10On) view.note = `Click a replay to open it ${withMods}. ${pressF10}`;
+  else if (fsrShown && !fsrUsable) view.note = fsr.reason || "The FSR 4.1 lab didn't pass its checks.";
+  else if (!f10Usable) view.note = "Saving frames needs RenderDoc. Install it in Settings > Advanced.";
+  else if (fsrShown && !together) {
+    view.note = `One at a time: FSR replays can't save F10 frames. ${fsr.capture_reason || ""}`.trim();
+  } else view.note = fsrShown ? "Test tools. Turn both on to save F10 frames in an FSR replay." : "";
+  return view;
 }

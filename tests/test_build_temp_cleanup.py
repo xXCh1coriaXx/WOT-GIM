@@ -1,15 +1,12 @@
 import os
-import sys
 import tempfile
 import time
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "unified"))
-sys.path.insert(0, str(ROOT / "textures" / "scripts"))
-from web_gui import JobManager
-from wot_lock import remove_stale_build_temp_files
+from unified.web_gui import JobManager
+from textures.scripts.wot_lock import remove_stale_build_temp_files
 
 OURS = (".tank-ab12.wotmod.tmp", ".unified-core-x9.tmp", ".camera-studio-q.tmp")
 KEEP = ("zzz_wotgim_core.wotmod", ".tank-ab12.wotmod", ".tank-ab12.tmp", "tank-ab12.wotmod.tmp",

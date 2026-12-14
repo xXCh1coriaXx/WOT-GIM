@@ -1,18 +1,15 @@
-import json
 import os
 import struct
-import sys
 import tempfile
 import unittest
 import zipfile
 from pathlib import Path
 from unittest import mock
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "unified"))
-import unified_core as core
-import verify_mod
-import verify_unified
-import web_gui
+from unified import unified_core as core
+from textures.scripts import verify_mod
+from unified import verify_unified
+from unified import web_gui
 
 
 class StatusEfficiencyTests(unittest.TestCase):

@@ -5,7 +5,6 @@ import ast
 import json
 import os
 import struct
-import sys
 import tempfile
 import threading
 import unittest
@@ -19,13 +18,11 @@ from PIL import Image
 REPO_ROOT = Path(__file__).resolve().parents[1]
 for rel in ("textures/scripts", "unified"):
     p = str(REPO_ROOT / rel)
-    if p not in sys.path:
-        sys.path.insert(0, p)
 
-import unified_core  # noqa: E402
-import web_gui  # noqa: E402
-import wot_common  # noqa: E402
-from garage_sync import (  # noqa: E402
+from unified import unified_core  # noqa: E402
+from unified import web_gui  # noqa: E402
+from textures.scripts import wot_common  # noqa: E402
+from unified.garage_sync import (  # noqa: E402
     PY27_MAGIC,
     build_py27_exec_pyc,
     check_py27_source_syntax,
@@ -113,7 +110,7 @@ class TestGarageSync(unittest.TestCase):
             self.assertTrue(high['split'])
             self.assertEqual(high['low']['entry'], 'content/demo/a_AM.dds')
             self.assertEqual(high['width'], 32)
-            from garage_sync.attachments import _resolve_item
+            from unified.garage_sync.attachments import _resolve_item
             before = _resolve_item.cache_info().hits
             resolve_attachment_assets(str(root), [1005])
             self.assertGreater(_resolve_item.cache_info().hits, before)

@@ -1,14 +1,6 @@
-const assert = require("node:assert/strict");
-const test = require("node:test");
-const fs = require("node:fs");
-const vm = require("node:vm");
-const path = require("node:path");
-
-const source = fs.readFileSync(path.join(__dirname, "..", "unified", "gui_static", "js", "tanks.js"), "utf8")
-  + "\nglobalThis.api = { romanTier, nationLabel, normalizeSearch, tankInfo, compareTanks, describeCatalogEntry, filterCatalog };";
-const context = {};
-vm.runInNewContext(source, context);
-const api = context.api;
+import assert from "node:assert/strict";
+import test from "node:test";
+import * as api from "../unified/gui_static/js/tanks.js";
 
 const facts = {
   g73_e50_ausf_m: { name: "E 50 Ausf. M", short: "E 50 M", class: "mediumTank", tier: 10 },
@@ -91,22 +83,36 @@ test("nation names for the buttons", () => {
 });
 
 test("attachments get a readable name, with the raw id kept for the tooltip", () => {
-  const pretty = (raw) => context.prettyAttachmentName(raw);
+  const pretty = (raw) => api.prettyAttachmentName(raw);
   assert.equal(pretty("Cus_72_OTG_Projector"), "OTG projector");
   assert.equal(pretty("Cus_117_Historical_CrewStuff"), "Historical crew stuff");
   assert.equal(pretty(""), "");
   const names = new Map([[1186, "Modified Machine Gun"]]);
-  assert.deepEqual(JSON.parse(JSON.stringify(context.attachmentLabel(1186, "Cus_215_LS_Machinegun", names))),
+  assert.deepEqual(JSON.parse(JSON.stringify(api.attachmentLabel(1186, "Cus_215_LS_Machinegun", names))),
     { text: "Modified Machine Gun", tip: "Cus_215_LS_Machinegun" });
-  assert.equal(context.attachmentLabel(1057, "Cus_72_OTG_Projector", names).text, "OTG projector");
+  assert.equal(api.attachmentLabel(1057, "Cus_72_OTG_Projector", names).text, "OTG projector");
 });
 
 test("camouflages with the same name are told apart by nation, then file", () => {
-  const labels = context.camoLabels([
+  const labels = api.camoLabels([
     { name: "Map Pattern", entry: "vehicles/russian/Camouflage/a1.dds" },
     { name: "Map Pattern", entry: "vehicles/german/Camouflage/b2.dds" },
     { name: "Map Pattern", entry: "vehicles/german/Camouflage/b3.dds" },
     { name: "Winter", entry: "vehicles/french/Camouflage/w.dds" },
   ]).map((l) => l.text);
   assert.deepEqual(labels, ["Map Pattern (USSR)", "Map Pattern (Germany, b2)", "Map Pattern (Germany, b3)", "Winter"]);
+});
+
+test("the Garage reminds about size labels left on enabled tanks only", () => {
+  const tanks = [
+    { vehicle_dir: "G73_E50_Ausf_M", enabled: true, mark_badges: true },
+    { vehicle_dir: "F_AMX29", enabled: false, mark_badges: true },
+    { vehicle_dir: "G01_Pz_IV", enabled: true, mark_badges: false },
+  ];
+  assert.equal(api.sizeLabelReminder(tanks, facts),
+    "Size labels are still on for E 50 M. Turn them off on the tank page when you're done checking.");
+  assert.equal(api.sizeLabelReminder(tanks.slice(1), facts), "");
+  assert.equal(api.sizeLabelReminder([], facts), "");
+  const many = ["A", "B", "C", "D", "E"].map((d) => ({ vehicle_dir: d, mark_badges: true }));
+  assert.match(api.sizeLabelReminder(many, {}), /still on for A, B, C and 2 more\./);
 });

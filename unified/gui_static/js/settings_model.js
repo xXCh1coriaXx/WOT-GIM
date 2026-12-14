@@ -1,12 +1,12 @@
-"use strict";
+import { pendingSetupSteps } from "./apply.js";
 
 // What the Settings page shows, decided in pure functions (no DOM), so tests can run them directly.
 // settings.js draws their answers. Server values are never changed here.
 
-const SETTINGS_SECTIONS = ["game", "quality", "storage", "app", "advanced"];
+export const SETTINGS_SECTIONS = ["game", "quality", "storage", "app", "advanced"];
 
 // The section a key press moves to inside the side list (Up/Left go back, Down/Right forward, Home and End jump).
-function nextSettingsSection(current, key) {
+export function nextSettingsSection(current, key) {
   const at = Math.max(0, SETTINGS_SECTIONS.indexOf(current));
   const last = SETTINGS_SECTIONS.length - 1;
   const target = {
@@ -20,12 +20,12 @@ function nextSettingsSection(current, key) {
 // ---- The setup check ----------------------------------------------------------------------------
 
 // A check needs the user when something is missing (action) or wrong (warning). Optional and info rows never do.
-function setupNeedsAttention(item) {
+export function setupNeedsAttention(item) {
   return item.state === "action" || item.state === "warning";
 }
 
 // kind: loading | failed | ready | attention. Only the rows that need attention are listed; the rest sit behind "Show all".
-function setupSummary(setup, error = "") {
+export function setupSummary(setup, error = "") {
   if (error) {
     return { kind: "failed", tone: "red", title: "Couldn't check this PC", text: error, rows: [], total: 0, canInstall: false };
   }
@@ -44,14 +44,14 @@ function setupSummary(setup, error = "") {
   };
 }
 
-function setupAllLabel(total) {
+export function setupAllLabel(total) {
   return total ? `Show all ${total} checks` : "Show all checks";
 }
 
 // ---- Dots -----------------------------------------------------------------------------------------
 
 // The four header tabs get a dot only for edits made on that tab. Settings also gets one when setup needs something.
-function tabDotStates(diff, setup) {
+export function tabDotStates(diff, setup) {
   const dirty = diff?.dirtyTabs || {};
   return {
     tanks: Boolean(dirty.vehicles),
@@ -62,7 +62,7 @@ function tabDotStates(diff, setup) {
 }
 
 // Which Settings section each edited setting lives in (see index.html).
-const SETTINGS_PATCH_SECTION = {
+export const SETTINGS_PATCH_SECTION = {
   game_dir: "game",
   profile: "quality", include_camos: "quality", defaults: "quality",
   gpu_id: "advanced", e_cores_only: "advanced", use_npu: "advanced", compute_mode: "advanced", paths: "advanced",
@@ -71,7 +71,7 @@ const SETTINGS_PATCH_SECTION = {
 
 // A section gets a dot when something there needs the user: an unsaved edit, a failed setup check (disk space belongs
 // to Storage, everything else to Game), or a game folder that isn't found.
-function settingsSectionDots(diff, setup, status) {
+export function settingsSectionDots(diff, setup, status) {
   const dots = Object.fromEntries(SETTINGS_SECTIONS.map((name) => [name, false]));
   for (const key of Object.keys(diff?.payload?.patch || {})) {
     const section = SETTINGS_PATCH_SECTION[key];
@@ -88,18 +88,18 @@ function settingsSectionDots(diff, setup, status) {
 
 // The same rule as effective_compute_mode in unified_core.py: with the NPU off, "auto" stays automatic
 // but skips it, and "npu" is dropped from any list (an empty list means the graphics card).
-function effectiveComputeMode(mode, useNpu) {
+export function effectiveComputeMode(mode, useNpu) {
   const normalized = String(mode || "auto").split("+").map((part) => part.trim().toLowerCase()).filter(Boolean).join("+") || "auto";
   if (normalized === "auto") return useNpu ? "auto" : "auto-no-npu";
   if (useNpu) return normalized;
   return normalized.split("+").filter((part) => part !== "npu").join("+") || "gpu";
 }
 
-const COMPUTE_DEVICE_NAMES = { gpu: "the graphics card", npu: "the NPU", cpu: "the CPU" };
+export const COMPUTE_DEVICE_NAMES = { gpu: "the graphics card", npu: "the NPU", cpu: "the CPU" };
 
 // What the two controls (mode and NPU switch) add up to, said once and without contradicting each other.
 // npuRelevant is false when the chosen mode never uses an NPU, so the switch has nothing to do.
-function computeModeSummary(mode, useNpu) {
+export function computeModeSummary(mode, useNpu) {
   const normalized = effectiveComputeMode(mode, true);
   const parts = normalized.split("+");
   const npuRelevant = normalized === "auto" || parts.includes("npu");
@@ -120,12 +120,12 @@ function computeModeSummary(mode, useNpu) {
 // ---- Quality ----------------------------------------------------------------------------------------
 
 // "AMD Radeon RX 9070 XT" -> "RX 9070 XT"
-function shortCardName(name) {
+export function shortCardName(name) {
   return String(name || "").replace(/^(AMD|NVIDIA|Intel\(R\)|Intel)\s+/i, "").replace(/^(Radeon|GeForce)\s+/i, "").trim();
 }
 
 // The detected card and the video memory choice that fits it, from the Setup check (null when no card was found).
-function videoMemoryInfo(setup) {
+export function videoMemoryInfo(setup) {
   const cards = setup?.gpus || [];
   if (!cards.length) return null;
   const card = cards.reduce((best, next) => (next.vram_bytes > best.vram_bytes ? next : best));
@@ -135,14 +135,14 @@ function videoMemoryInfo(setup) {
 
 // ---- Storage --------------------------------------------------------------------------------------
 
-const STORAGE_ROWS = [
+export const STORAGE_ROWS = [
   { key: "cache_dir", label: "Finished upscales" },
   { key: "out_dir", label: "Built packages" },
   { key: "ov_cache_dir", label: "AI model cache" },
 ];
 
 // One row per kept folder with its size and its share of the total, for the bar and the table.
-function storageRows(usage) {
+export function storageRows(usage) {
   const rows = STORAGE_ROWS.filter((r) => usage?.[r.key]).map((r) => {
     const u = usage[r.key];
     return { ...r, bytes: u.exists ? Number(u.used_bytes) || 0 : 0, path: u.path || "", realpath: u.is_link ? u.realpath || "" : "", exists: Boolean(u.exists) };
@@ -152,7 +152,15 @@ function storageRows(usage) {
 }
 
 // Free space once: on the drive of the finished upscales (the biggest folder), else the first folder that reports it.
-function storageFree(usage) {
+export function storageFree(usage) {
   const u = [usage?.cache_dir, usage?.out_dir, usage?.ov_cache_dir].find((entry) => entry && entry.free_bytes != null);
   return u ? { bytes: u.free_bytes, drive: u.drive || "" } : null;
+}
+
+// "Finished upscales per tank": largest first. `nameFor(key)` gives the shown name (tankInfo); the server's name is a fallback.
+export function tankCacheRows(tanks, nameFor = () => "") {
+  return (tanks || []).map((t) => ({
+    key: t.key, name: nameFor(t.key) || t.name || t.key,
+    files: Number(t.files) || 0, bytes: Number(t.bytes) || 0, shared: Number(t.shared_files) || 0,
+  })).sort((a, b) => b.bytes - a.bytes || a.name.localeCompare(b.name));
 }

@@ -6,7 +6,6 @@ import argparse
 import hashlib
 import json
 import os
-import sys
 import tempfile
 import threading
 import zipfile
@@ -15,33 +14,20 @@ from pathlib import Path
 from typing import Any, Callable, Dict, Optional
 
 REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
-for _extra in (
-    os.path.join(REPO_ROOT, "textures", "scripts"),
-    os.path.join(REPO_ROOT, "unified"),
-    REPO_ROOT,
-):
-    if _extra not in sys.path:
-        sys.path.insert(0, _extra)
 
-import app_paths  # noqa: E402
-from build_mod import BuildCancelled, atomic_copy  # noqa: E402
-from verify_mod import sha256_file  # noqa: E402
-from wot_common import REPLAY_STUDIO_WOTMOD, write_wotmod_stored  # noqa: E402
+from textures.scripts import app_paths  # noqa: E402
+from textures.scripts.build_mod import BuildCancelled, atomic_copy  # noqa: E402
+from textures.scripts.verify_mod import sha256_file  # noqa: E402
+from textures.scripts.wot_common import REPLAY_STUDIO_WOTMOD, write_wotmod_stored  # noqa: E402
 
-try:
-    from garage_sync.py27_pyc import build_py27_exec_pyc  # noqa: E402
-except ImportError:
-    from unified.garage_sync.py27_pyc import build_py27_exec_pyc  # noqa: E402
+from unified.garage_sync.py27_pyc import build_py27_exec_pyc  # noqa: E402
 
-try:
-    from replay_lab import blast_wave, studio_art  # noqa: E402
-except ImportError:
-    from unified.replay_lab import blast_wave, studio_art  # noqa: E402
+from unified.replay_lab import blast_wave, studio_art  # noqa: E402
 
 REPLAY_STUDIO_META_ID = "local.wotgim.camera_studio"
 REPLAY_CAM_MOD_ENTRY = "res/scripts/client/gui/mods/mod_wotgim_replay_cam.pyc"
 STUDIO_PACKAGE = "res/scripts/client/gui/mods/wotgim_studio"
-STUDIO_SCRIPTS = ("__init__.py", "effects.py", "film.py", "motion.py", "options.py", "panel.py", "path.py",
+STUDIO_SCRIPTS = ("__init__.py", "cinema.py", "effects.py", "film.py", "motion.py", "options.py", "panel.py", "path.py",
                   "tabs.py", "tank.py")
 
 

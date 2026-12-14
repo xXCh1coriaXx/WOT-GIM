@@ -20,10 +20,7 @@ from dataclasses import asdict, dataclass, replace
 from functools import lru_cache
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
-try:
-    from . import wot_common
-except ImportError:
-    import wot_common
+from . import wot_common
 
 
 def _resolve_repo_root() -> str:
@@ -34,20 +31,12 @@ def _resolve_repo_root() -> str:
 
 
 REPO_ROOT = _resolve_repo_root()
-try:
-    from .app_paths import (
-        CONFIG_PATH as DEFAULT_CONFIG_PATH,
-        OUT_DIR as _DATA_OUT_DIR,
-        normalize_paths,
-        normalize_ui_prefs,
-    )
-except ImportError:
-    from app_paths import (
-        CONFIG_PATH as DEFAULT_CONFIG_PATH,
-        OUT_DIR as _DATA_OUT_DIR,
-        normalize_paths,
-        normalize_ui_prefs,
-    )
+from .app_paths import (
+    CONFIG_PATH as DEFAULT_CONFIG_PATH,
+    OUT_DIR as _DATA_OUT_DIR,
+    normalize_paths,
+    normalize_ui_prefs,
+)
 
 _LEVEL_PKG_RE = re.compile(r"vehicles_level_(\d+)_hd", re.IGNORECASE)
 _CATALOG_CACHE: Dict[Tuple[str, str], List[Dict[str, Any]]] = {}
@@ -862,10 +851,7 @@ def default_config(game_dir: Optional[str] = None) -> Dict[str, Any]:
 
     Nothing here may describe one particular PC; first_run_config() adds what is detected.
     """
-    try:
-        from .wot_locate import FALLBACK_GAME_DIR
-    except ImportError:
-        from wot_locate import FALLBACK_GAME_DIR
+    from .wot_locate import FALLBACK_GAME_DIR
     return {
         "game_dir": game_dir or FALLBACK_GAME_DIR,
         "profile": "stock",
@@ -896,12 +882,8 @@ def vram_streaming_profile(vram_bytes: Optional[int]) -> str:
 
 def first_run_config() -> Dict[str, Any]:
     """Defaults for a brand-new install, with this PC's game folder and VRAM detected."""
-    try:
-        from .wot_locate import default_game_dir
-        from .hw_compute import detect_dedicated_vram_bytes
-    except ImportError:
-        from wot_locate import default_game_dir
-        from hw_compute import detect_dedicated_vram_bytes
+    from .wot_locate import default_game_dir
+    from .hw_compute import detect_dedicated_vram_bytes
     cfg = default_config(default_game_dir())
     cfg["profile"] = vram_streaming_profile(detect_dedicated_vram_bytes())
     # Start with no camouflages. This key stays out of default_config(): older configs
@@ -1051,10 +1033,7 @@ def list_installed_models(esr_path: str) -> List[str]:
             models |= (bins & params)
 
     try:
-        try:
-            from . import ov_upscaler
-        except ImportError:
-            import ov_upscaler
+        from . import ov_upscaler
         models |= set(ov_upscaler.list_openvino_models())
     except ImportError:
         pass

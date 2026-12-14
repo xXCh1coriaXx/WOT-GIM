@@ -12,13 +12,11 @@ the game for a live test is the user's step, and the app's Apply restores the sh
 
 import argparse
 import os
-import sys
 import tempfile
 import zipfile
 from typing import Dict, List, Tuple
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from wot_common import (  # noqa: E402
+from textures.scripts.wot_common import (  # noqa: E402
     CORE_WOTMOD, TYPE_INT, TYPE_NAMES, TYPE_STRING, decode_packed_xml, encode_packed_xml, write_wotmod_stored,
 )
 
@@ -104,7 +102,7 @@ def inspect_variant(baseline: str, variant: str) -> Dict[str, object]:
 
 
 def main() -> None:
-    import build_mod as b
+    from textures.scripts import build_mod as b
 
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--loadrate", type=int)
@@ -121,7 +119,7 @@ def main() -> None:
         return
     if args.loadrate is None or not args.out:
         parser.error("--loadrate and --out are required unless --check is given")
-    from mip_splice_experiment import read_config
+    from textures.scripts.mip_splice_experiment import read_config
     config = read_config(b.DEFAULT_CONFIG_PATH)
     game_dir = config.get("game_dir") or b.DEFAULT_GAME_DIR
     out = os.path.abspath(args.out)

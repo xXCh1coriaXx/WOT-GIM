@@ -1,7 +1,6 @@
 """Offline frame-time report: synthetic PresentMon and typeperf files only, never a real capture."""
 import csv
 import os
-import sys
 import tempfile
 import unittest
 from datetime import datetime, timedelta
@@ -9,8 +8,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "textures" / "scripts"))
-import frametime_report as fr  # noqa: E402
+from textures.scripts import frametime_report as fr  # noqa: E402
 
 V2 = ["Application", "ProcessID", "SwapChainAddress", "PresentMode", "CPUStartQPC", "FrameTime", "CPUBusy",
       "GPUBusy", "DisplayedTime"]

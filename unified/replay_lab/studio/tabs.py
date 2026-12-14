@@ -7,11 +7,12 @@ import BigWorld
 import GUI
 import Math
 
+from . import cinema
 from . import motion
 from . import options
 from . import panel as ui
 from .effects import COLOUR
-from .options import BARS, DEFAULTS, FOCUS, HEARD, LOOKS, settings
+from .options import BARS, DEFAULTS, FOCUS, HEARD, LOOKS, NEARBY_RANGE, settings
 from .path import frozen
 from .tank import ABOUT, FAR, NEAR, PARTS, own_tank
 
@@ -20,17 +21,44 @@ FLYING = (0.5, 60.0)
 ROWS = 7  # points the list shows at once
 WIDTH = 560.0
 HELP = 'Hold Ctrl to use the mouse here. F4 closes this.'
+# (keys, what they do) for the ? page. Each is bound in __init__.py (on_key) or in mod_wotgim_replay_cam.py.
+KEYS_ALWAYS = (
+    ('F3', 'Free camera on or off'),
+    ('F4', 'Open or close this window'),
+    ('Ctrl', 'Hold it to use the mouse'))
+KEYS_FREE = (
+    ('W A S D Q E', 'Fly the camera'),
+    ('Alt + W A S D', 'Turn the camera'),
+    ('[  and  ]', 'Tilt the picture'),
+    ('R', 'Level the picture'),
+    ('Shift + wheel', 'Zoom in finer steps'),
+    ('T', 'Lock on to a tank, again lets go'))
+KEYS_PATH = (  # only while camera paths are switched on
+    ('F5', 'Add a path point'),
+    ('F6', 'Fly the path'),
+    ('F7', 'Fly the path, clean'))
 
 
 class Tabs(object):
     """The part of the studio that builds its window. The studio itself gives it host, safely and the rest."""
 
+    legend = False  # the ? page of keys shows instead of the tab
+
     def toggle_window(self):
         if self.window is None:
             self.open_window()
         else:
-            self.close_window()
+            self.dismiss_window()
         self.reopen = False
+
+    def dismiss_window(self):
+        """The player closes the window: the keys page goes too."""
+        self.legend = False
+        self.close_window()
+
+    def toggle_legend(self):
+        self.legend = not self.legend
+        self.open_window()
 
     def close_window(self):
         window, self.window = self.window, None
@@ -44,8 +72,9 @@ class Tabs(object):
         self.close_window()
         if tab is not None:
             self.saving_look = False
+            self.legend = False
             settings['tab'] = tab
-        build = {'Time': self.time_tab, 'Look': self.look_tab}
+        build = {'Time': self.time_tab, 'Look': self.look_tab, 'Film': self.film_tab}
         if self.free:
             build.update(Camera=self.camera_tab, Tank=self.tank_tab, Audio=self.audio_tab)
             if options.PATHS:
@@ -56,18 +85,20 @@ class Tabs(object):
         try:
             back = ui.Box(window, 0, 0, WIDTH, 100, 'back', 0.09)
             ui.Title(window, WIDTH, 46, 'CAMERA STUDIO')
-            ui.Button(window, WIDTH - 44, 4, 38, 'x', self.close_window).hint = 'Close (F4)'
-            names = [name for name in ('Camera', 'Path', 'Tank', 'Audio', 'Time', 'Look') if name in build]
+            ui.Button(window, WIDTH - 44, 4, 38, 'x', self.dismiss_window).hint = 'Close (F4)'
+            ui.Button(window, WIDTH - 88, 4, 38, '?', lambda: self.safely('keys', self.toggle_legend), lambda: self.legend).hint = 'Show the keys'
+            names = [name for name in ('Camera', 'Path', 'Tank', 'Audio', 'Time', 'Look', 'Film') if name in build]
             for i, name in enumerate(names):
                 ui.Tab(window, x + i * width / len(names), 52, width / len(names), name,
-                       lambda name=name: self.safely(name, lambda: self.open_window(name)), lambda name=name: tab == name)
+                       lambda name=name: self.safely(name, lambda: self.open_window(name)),
+                       lambda name=name: tab == name and not self.legend)
             y = 106.0
             if not self.free:
                 y = self.buttons(window, x, y, width, (
                     ('Open the free camera  F3', self.free_camera, None, 'For the Camera, Tank and Audio pages'),))
-            y = build[tab](window, x, y, width) + 8.0
+            y = (self.legend_page if self.legend else build[tab])(window, x, y, width) + 8.0
             ui.Box(window, 0, y, WIDTH, 1, 'line', 0.08)
-            y = self.buttons(window, x, y + 12, width, self.resets(tab) + [
+            y = self.buttons(window, x, y + 12, width, ([] if self.legend else self.resets(tab)) + [
                 ('Save settings', self.save_start, None, 'Every replay will start with these settings')])
             window.hint, window.hint_text = ui.Label(window, x, y + 10, HELP, ui.MUTED), HELP
             window.height = y + 32.0
@@ -78,11 +109,22 @@ class Tabs(object):
             window.close()
             raise
 
+    def legend_page(self, window, x, y, width):
+        """The keys, in two groups. The flying keys only work in the free camera."""
+        for title, keys in (('Always', KEYS_ALWAYS), ('In the free camera', KEYS_FREE + (KEYS_PATH if options.PATHS else ()))):
+            y = self.section(window, x, y, width, title)
+            for name, text in keys:
+                ui.Label(window, x, y + 12, name, ui.TEXT)
+                ui.Label(window, x + 170, y + 12, text, ui.MUTED)
+                y += 28
+            y += 4
+        return y
+
     def resets(self, tab):
         return {
             'Camera': [('Reset camera', self.reset_camera, None, 'Speeds, shake, zoom and tilt go back to normal')],
             'Tank': [('Reset tank camera', self.reset_tank, None, 'The tank camera goes back to how it started')],
-            'Audio': [('Reset audio', self.reset_audio, None, 'All volumes go back to 100%')],
+            'Audio': [('Reset audio', self.reset_audio, None, 'All volumes back to 100%, distances back to start')],
             'Time': [('Reset time', self.reset_time, None, 'Back to normal speed')],
             'Look': [('Reset look', self.reset_look, None, 'Turns all the effects off')]}.get(tab, [])
 
@@ -339,10 +381,15 @@ class Tabs(object):
         y = volume('tracks', 'Tracks', 'Tracks, wheels and the ground', y)
         y = volume('engine', 'Engine', 'Engine and gearbox', y)
         y = volume('idle', 'Engine at idle', 'How well you hear it while the tank stands still', y)
+        y = volume('nearby', 'Nearby tanks', "Other tanks' tracks, engines and turrets", y)
         y = self.section(window, x, y, width, 'Distance')
-        return self.slider(window, x, y, width, 'Heard from', lambda value: settings.__setitem__('heard', motion.from_scale(value, HEARD)),
-                           lambda: motion.on_scale(settings['heard'], HEARD), lambda _: '%.1f m' % settings['heard'],
-                           hint='How close to its armour you have to be')
+        y = self.slider(window, x, y, width, 'Heard from', lambda value: settings.__setitem__('heard', motion.from_scale(value, HEARD)),
+                        lambda: motion.on_scale(settings['heard'], HEARD), lambda _: '%.1f m' % settings['heard'],
+                        hint='How close to its armour you have to be')
+        return self.slider(window, x, y, width, 'Nearby range',
+                           lambda value: settings.__setitem__('nearby_range', motion.from_scale(value, NEARBY_RANGE)),
+                           lambda: motion.on_scale(settings['nearby_range'], NEARBY_RANGE), lambda _: '%d m' % settings['nearby_range'],
+                           hint='How far other tanks are lifted')
 
     def reset_time(self):
         settings['ramp'] = DEFAULTS['ramp']
@@ -394,6 +441,39 @@ class Tabs(object):
                         lambda value: '%s / %s' % (motion.clock(value * clock.end()), motion.clock(clock.end())), True,
                         hint='The replay jumps when you let go', wide=True)
         return self.buttons(window, x, y, width, [hop(seconds) for seconds in (-10, -3, 3, 10)])
+
+    def film_tab(self, window, x, y, width):
+        """Cinema camera: a film look the graphics proxy draws over the picture. It is saved with the look."""
+        look = self.look
+
+        def percent(value):
+            return '%d%%' % round(value * 100)
+
+        y = self.slider(window, x, y, width, 'Sharpness', lambda value: (look.__setitem__('cinema_sharpen', value), self.update_cinema()),
+                        lambda: look['cinema_sharpen'], percent, hint='Crisper detail, with or without a film')
+        y = self.section(window, x, y, width, 'Cinema camera')
+
+        def film(name):
+            return name, lambda: (look.update(cinema.film(name)), self.update_cinema(), self.open_window()), \
+                lambda: look['cinema'] == name, 'No film look' if name == 'Off' else 'A film look over the picture, replays only'
+
+        def grade(name):
+            def change(value):
+                look[name] = value
+                self.update_cinema()
+            return change
+
+        y = self.choice(window, x, y, width, [film(name) for name in cinema.NAMES[:3]])
+        y = self.choice(window, x, y, width, [film(name) for name in cinema.NAMES[3:]])
+        if look['cinema'] != 'Off':
+            y = self.slider(window, x, y, width, 'Filter strength', grade('cinema_strength'), lambda: look['cinema_strength'], percent)
+            for name, text in (('cinema_grain', 'Film grain'), ('cinema_halation', 'Halation'), ('cinema_fringe', 'Lens fringing')):
+                y = self.slider(window, x, y, width, text, lambda value, name=name: grade(name)(value * 2.0),
+                                lambda name=name: look[name] / 2.0, lambda _, name=name: percent(look[name]))
+            y = self.slider(window, x, y, width, 'Warmth', lambda value: grade('cinema_warmth')(value * 2.0 - 1.0),
+                            lambda: (look['cinema_warmth'] + 1.0) / 2.0, lambda _: '%+d%%' % round(look['cinema_warmth'] * 100),
+                            hint='Cooler to the left, warmer to the right')
+        return y
 
     def look_tab(self, window, x, y, width):
         look = self.look

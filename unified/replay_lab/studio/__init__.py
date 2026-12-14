@@ -17,6 +17,7 @@ import Keys
 import Math
 from gui import GUI_CTRL_MODE_FLAG
 
+from . import cinema
 from . import motion
 from . import options
 from . import panel as ui
@@ -24,7 +25,7 @@ from .effects import COLOUR, Effects, Time, hit
 from .film import Film
 from .options import BARS, BLUR, DEFAULTS, FOCUS, LIMITS, LOOKS, settings
 from .tabs import FLYING, Tabs
-from .tank import Tank, TankAudio, clear_cache, destroyed, own_tank, vehicle
+from .tank import Tank, TankAudio, clear_cache, destroyed, ground_rumble, own_tank, vehicle
 
 _host = None
 _studio = None
@@ -154,6 +155,26 @@ def on_explosion(veh_id, pos, caliber):
         _safely('explosion reaction', lambda: _studio.on_explosion(veh_id, pos, caliber))
 
 
+def on_flyby(veh_id, start, velocity, caliber):
+    if _studio is not None and _studio.awake:
+        _safely('shell fly-by', lambda: _studio.on_flyby(veh_id, start, velocity, caliber))
+
+
+def on_ground_explosion(pos, caliber, explosive):
+    if _studio is not None and _studio.awake:
+        _safely('ground explosion', lambda: _studio.on_ground_explosion(pos, caliber, explosive))
+
+
+def on_destroyed(veh_id, pos, ammo_rack):
+    if _studio is not None and _studio.awake:
+        _safely('tank destroyed', lambda: _studio.on_destroyed(veh_id, pos, ammo_rack))
+
+
+def fov_punch():
+    """Radians the lens is wider than set, just now: a blast punching it. 0 most of the time."""
+    return _studio.fov_punch() if _studio is not None and _studio.awake else 0.0
+
+
 def _file(name):
     return os.path.join(_host._replay_lab_dir(), name)
 
@@ -205,6 +226,7 @@ def _stored_look(saved):
     for name, known, standard in (('blur_mode', ('Both', 'Far', 'Near'), 'Both'), ('auto', ('', 'Centre', 'Tank'), 'Centre'),
                                   ('bars', BARS, '')):
         look[name] = saved.get(name) if saved.get(name) in known else standard
+    look.update(cinema.stored(saved))
     return look
 
 
@@ -218,6 +240,9 @@ class _Store(object):
         _host._write_json(_file('movies.json'), saved)
 
 
+FLORA_REACH, FLORA_PER_SECOND, FLORA_GAP = 120.0, 4, 0.12  # metres from the camera, blasts a second, seconds apart
+
+
 class _Studio(Tabs):
     safely = staticmethod(_safely)
 
@@ -226,6 +251,8 @@ class _Studio(Tabs):
         self.awake, self.our_cursor, self.reopen, self.free = False, False, False, False
         self.launcher = self.window = self.frame = self.count = None
         self.effects, self.time, self.glide, self.impulse = Effects(), Time(), motion.Glide(), motion.Impulse()
+        self.punch, self.adrenaline, self.rumble_check = motion.Punch(), motion.Adrenaline(), 0.0
+        self.flora_times = []
         self.tank_motion = motion.TankMotion()
         self.tank_audio = TankAudio()
         self.audio_check = self.audio_at = 0.0
@@ -241,6 +268,7 @@ class _Studio(Tabs):
         self.look = self.look_defaults()
         self.in_cupola, self.other_blur = False, dict(self.cupola_blur())  # the blur of the view not shown now
         self.looks, self.saving_look = {}, False
+        self.cinema = cinema.Filter(_file('cinema_filter.bin'))
         _safely('saved looks', self.load_looks)
         self.film, self.tank, self.was_down = Film(self, _host, _Store()), Tank(), True
         self.saved_flying = None
@@ -353,11 +381,12 @@ class _Studio(Tabs):
         """Release the old player's GUI objects and keep the filming session in memory."""
         self.cancel_tick()
         self.reopen, self.awake = self.window is not None or self.reopen, False
-        self.impulse.clear()
+        self.calm()
         self.tank_motion.clear()
         _safely('tank audio', self.release_tank_audio)
         self.hold_cursor(False)
         self.close_window()
+        _safely('cinema camera', self.cinema.remove)
         for panel in (self.launcher, self.frame, self.count):
             if panel is not None:
                 panel.close()
@@ -401,14 +430,14 @@ class _Studio(Tabs):
             self.resume_free = True
             self.tank.suspend()
             self.tank_motion.clear()
-            self.impulse.clear()
+            self.calm()
             _safely('free camera', self.restore_camera)
             in_video = _host._in_video_mode()
         self.left_free = False
         if self.free != in_video:
             self.free = in_video
             self.glide = motion.Glide()
-            self.impulse.clear()
+            self.calm()
             self.tank_motion.clear()
             self.tank.suspend()
             if not self.free:
@@ -449,6 +478,13 @@ class _Studio(Tabs):
             if now >= self.audio_check:
                 self.audio_check = now + 0.1
                 _safely('tank audio', self.update_tank_audio)
+                _safely('ground rumble', self.update_rumble)
+
+    def update_rumble(self):
+        camera = self.camera()
+        position = getattr(camera, '_position', None)
+        strength = 0.0 if settings['impact'] <= 0.01 or position is None else settings['impact']
+        self.impulse.rumble(min(1.0, ground_rumble(position) * strength) if strength else 0.0)
 
     def update_tank_audio(self):
         now = _clock()
@@ -469,15 +505,19 @@ class _Studio(Tabs):
         """What the Audio tab says about the sound of now, and its colour."""
         if not settings['interior_audio']:
             return 'Off: the tank sounds as the game plays it.', ui.MUTED
+        others = self.tank_audio.heard_nearby()
+        nearby = '%d nearby tank%s' % (others, '' if others == 1 else 's') if others else ''
         if self.tank_audio.audition is not None:
-            return 'You hear ' + self.tank.name(self.tank_audio.number)[:36], ui.ACCENT
+            return 'You hear ' + self.tank.name(self.tank_audio.number)[:36] + ('  + ' + nearby if nearby else ''), ui.ACCENT
+        if nearby:
+            return 'You hear ' + nearby, ui.ACCENT
         own = None if settings['others'] else vehicle(own_tank())
         if own is not None and destroyed(own):
             return 'Your tank is destroyed, so it is silent.', ui.MUTED
         return 'Fly within %.1f m of %s to hear it.' % (settings['heard'], 'a tank' if settings['others'] else 'your tank'), ui.MUTED
 
     def reset_audio(self):
-        settings.update((name, DEFAULTS[name]) for name in ('interior_audio', 'turret', 'tracks', 'engine', 'idle', 'heard'))
+        settings.update((name, DEFAULTS[name]) for name in options.AUDIO)
         self.update_tank_audio()
         self.save_settings()
 
@@ -490,7 +530,7 @@ class _Studio(Tabs):
         self.open_window()
 
     def release_tank_audio(self):
-        if self.tank_audio.audition is None:
+        if not self.tank_audio.active:
             return
         handler = _host._get_input_handler()
         mode = getattr(handler, 'ctrlModeName', None) or 'video'
@@ -556,9 +596,11 @@ class _Studio(Tabs):
         """Only what is shown moves. The camera itself stays where it is.
 
         The hand that holds the camera keeps real time. Shots and the tank belong to the world, so they follow its speed."""
-        turn, shaken = camera._ypr, motion.shake(_clock(), strength)
         world_dt = dt * self.time.pace()
+        tremor = self.adrenaline.step(dt)  # the operator calms down in real time
+        turn, shaken = camera._ypr, motion.shake(_clock(), strength * (1.0 + 0.6 * tremor), tremor)
         imp_pos, imp_ypr = self.impulse.step(world_dt)
+        self.punch.step(world_dt)
         mounted = self.tank.mode in ('Ride', 'Cupola')
         amount = settings['motion'] if mounted or path_tank else 0.0
         sample = self.tank.reaction_pose(path_tank) if amount else None
@@ -569,74 +611,187 @@ class _Studio(Tabs):
             Math.Vector3(turn.x + shaken[0] + angles[0], turn.y + shaken[1] + angles[1], turn.z + shaken[2] + angles[2]),
             Math.Vector3(camera._position.x + position[0], camera._position.y + position[1], camera._position.z + position[2]))
 
-    def kick(self, position, angles, omega, zeta, delay=0.0):
-        if settings['fixed']:
-            # A rigid mount flexes briefly and transmits less rotation than an operator's arms.
-            position = tuple(value * 0.8 for value in position)
-            angles = tuple(value * 0.55 for value in angles)
-            omega *= 1.5
-            zeta = 0.68
-        self.impulse.kick(position, angles, delay, omega, zeta)
+    def calm(self):
+        """Every reaction stops: a jump in time, another camera, or a reset."""
+        self.impulse.clear()
+        self.punch.clear()
+        self.adrenaline = motion.Adrenaline()
+        self.flora_times = []
 
-    def on_shot(self, veh_id, pos, direction, caliber):
-        if not self.free or settings['impact'] <= 0.01 or _host._is_time_warp_in_progress():
+    def flora(self, pos, caliber):
+        """Blow the vegetation around a blast away: near the camera only, and a few times a second at most,
+        so an autocannon does not fill the scene. The size follows the caliber."""
+        if settings['impact'] <= 0.01 or _host._is_time_warp_in_progress():
             return
+        cam, cpos = self._camera_place()
+        if cam is None or motion.length(cpos, pos) > FLORA_REACH:
+            return
+        now = _clock()
+        self.flora_times = [t for t in self.flora_times if now - t < 1.0]
+        if len(self.flora_times) >= FLORA_PER_SECOND or (self.flora_times and now - self.flora_times[-1] < FLORA_GAP):
+            return
+        self.flora_times.append(now)
+        _host._spawn_flora('small' if caliber < 60.0 else 'medium' if caliber < 130.0 else 'large', pos)
+
+    def kick(self, position, angles, omega, zeta, delay=0.0, layer=motion.WEIGHT):
+        """A hand-held camera sways with the blast. A fixed mount (hull or tripod) rattles and flexes instead."""
+        if settings['fixed']:
+            if layer == motion.WEIGHT:
+                position = tuple(value * 0.8 for value in position)
+                angles = tuple(value * 0.55 for value in angles)
+                omega *= 1.5
+                zeta = 0.68
+            elif layer == motion.TRANSIENT:
+                position = tuple(value * 1.4 for value in position)
+                angles = tuple(value * 1.3 for value in angles)
+            else:
+                angles = tuple(value * 0.6 for value in angles)
+        elif layer == motion.TRANSIENT:
+            position = tuple(value * 0.7 for value in position)  # arms take the sharpest part
+        self.impulse.kick(position, angles, delay, omega, zeta, layer)
+
+    def _blast_layers(self, amp, toward, side, delay_ground, delay_air, close):
+        """The fast layers of a blast `amp` strong: a thump through the ground, then the push of the air."""
+        rx, ry, rz = toward
+        hz = 2.0 * math.pi
+        if delay_ground is not None:
+            self.kick((0.0, 0.9 * amp, 0.0), (0.0, -0.5 * amp, 0.25 * side * amp),
+                      hz * motion.CONCUSSION_HZ * 1.2, 0.3, delay_ground, motion.CONCUSSION)
+        self.kick((rx * 1.2 * amp, (0.2 + 0.4 * ry) * amp, rz * 1.2 * amp), (0.3 * side * amp, -0.35 * amp, 0.9 * side * amp),
+                  hz * motion.CONCUSSION_HZ, 0.3, delay_air, motion.CONCUSSION)
+        if close:
+            snap = min(1.5, amp) * close
+            self.kick((rx * 0.8 * snap, 0.5 * snap, rz * 0.8 * snap), (0.9 * side * snap, -0.6 * snap, 1.1 * side * snap),
+                      hz * motion.TRANSIENT_HZ, 0.16, delay_air, motion.TRANSIENT)
+
+    def _startle(self, amount, widest_degrees):
+        """The operator flinches and the lens punches a little wider, then springs back."""
+        if amount <= 0.0:
+            return
+        self.adrenaline.excite(min(1.0, amount))
+        _safely('cinema camera', lambda: self.cinema.pulse(min(1.0, amount)))
+        self.punch.kick(math.radians(min(1.8, max(0.3, widest_degrees * amount))))
+
+    def fov_punch(self):
+        return self.punch.x
+
+    def _camera_place(self):
         cam = self.camera()
         if cam is None or not hasattr(cam, '_position'):
+            return None, None
+        return cam, (float(cam._position.x), float(cam._position.y), float(cam._position.z))
+
+    def _reacting(self):
+        return self.free and settings['impact'] > 0.01 and not _host._is_time_warp_in_progress()
+
+    def on_shot(self, veh_id, pos, direction, caliber):
+        if not self._reacting():
             return
-        cpos = (float(cam._position.x), float(cam._position.y), float(cam._position.z))
+        cam, cpos = self._camera_place()
+        if cam is None:
+            return
         dist = motion.length(cpos, pos)
         mounted = self.tank.mode in ('Ride', 'Cupola') and self.tank.number == veh_id
         scale = (min(220.0, max(20.0, float(caliber))) / 100.0) ** 1.2 * settings['impact'] * 1.4
+        yaw = float(cam._ypr.x)
         if mounted:
             dx, dy, dz = direction
-            yaw = float(cam._ypr.x)
             side = dx * math.cos(yaw) - dz * math.sin(yaw)
             forward = dx * math.sin(yaw) + dz * math.cos(yaw)
             self.kick((-dx * 2.3 * scale, (0.48 - dy * 2.3) * scale, -dz * 2.3 * scale),
                       (-0.45 * side * scale, -1.15 * forward * scale, 0.7 * side * scale), omega=23.0, zeta=0.4)
+            # The breech slams back: a crisp snap on top of the heavy squat of the suspension.
+            self.kick((-dx * 0.9 * scale, 0.5 * scale, -dz * 0.9 * scale), (0.4 * side * scale, -1.2 * scale, 0.8 * side * scale),
+                      2.0 * math.pi * motion.TRANSIENT_HZ, 0.16, layer=motion.TRANSIENT)
+            self._startle(0.35 * scale, 0.9)
         elif dist < 220.0:
             falloff = (1.0 - (dist / 220.0) ** 2) / (1.0 + (dist / 32.0) ** 1.6)
-            delay = 0.0 if dist < 8.0 else dist / 343.0
+            delay = 0.0 if dist < 8.0 else dist / motion.AIR_WAVE
             rx, ry, rz = ((cpos[i] - pos[i]) / max(0.5, dist) for i in range(3))
             forward = max(0.0, rx * direction[0] + ry * direction[1] + rz * direction[2])
             amp = scale * falloff * (0.8 + 0.45 * forward)
-            yaw = float(cam._ypr.x)
             side = rx * math.cos(yaw) - rz * math.sin(yaw)
             self.kick((rx * 1.8 * amp, (0.8 * ry + 0.48) * amp, rz * 1.8 * amp),
                       (0.35 * side * amp, -0.78 * amp, 0.5 * side * amp), delay=delay, omega=18.0, zeta=0.44)
+            # A muzzle blast travels through the air only.
+            self._blast_layers(0.6 * amp, (rx, ry, rz), side, None, delay, max(0.0, 1.0 - dist / 30.0))
+            if dist < 40.0:
+                self._startle(amp * (1.0 - dist / 40.0), 1.2)
+
+    def on_flyby(self, veh_id, start, velocity, caliber):
+        """A shell that passes close cracks past the camera: a sharp whip away from it when it goes by."""
+        if not self._reacting():
+            return
+        cam, cpos = self._camera_place()
+        if cam is None or motion.length(cpos, start) < 15.0:
+            return  # fired right next to the camera: the muzzle blast covers it
+        if self.tank.mode in ('Ride', 'Cupola') and self.tank.number == veh_id:
+            return
+        passing = motion.closest_approach(start, velocity, cpos)
+        if passing is None or not 1.0 <= passing[1] <= 14.0:
+            return
+        seconds, miss = passing
+        nearest = [s + v * seconds for s, v in zip(start, velocity)]
+        away = [(c - n) / max(0.01, miss) for c, n in zip(cpos, nearest)]
+        yaw = float(cam._ypr.x)
+        side = away[0] * math.cos(yaw) - away[2] * math.sin(yaw)
+        amp = (min(220.0, max(20.0, float(caliber))) / 100.0) * settings['impact'] * (1.0 - miss / 14.0) ** 1.5 * 1.6
+        self.kick((away[0] * 0.8 * amp, away[1] * 0.5 * amp, away[2] * 0.8 * amp), (-1.6 * side * amp, -0.3 * amp, 2.2 * side * amp),
+                  2.0 * math.pi * motion.TRANSIENT_HZ, 0.18, seconds, motion.TRANSIENT)
+        self.kick((away[0] * 0.4 * amp, 0.0, away[2] * 0.4 * amp), (-0.4 * side * amp, 0.0, 0.6 * side * amp),
+                  2.0 * math.pi * motion.CONCUSSION_HZ, 0.3, seconds, motion.CONCUSSION)
+        self.adrenaline.excite(min(1.0, 0.8 * amp))
 
     def on_hit(self, veh_id, pos, direction, caliber):
         self._blast_impulse(veh_id, pos, caliber, 1.5, direction)
 
     def on_explosion(self, veh_id, pos, caliber):
         self._blast_impulse(veh_id, pos, caliber, 1.7)
+        self.flora(pos, caliber)
 
-    def _blast_impulse(self, veh_id, pos, caliber, mult, direction=None):
-        if not self.free or settings['impact'] <= 0.01 or _host._is_time_warp_in_progress():
+    def on_ground_explosion(self, pos, caliber, explosive):
+        """A shell that hit the ground, a rock or a wall."""
+        self._blast_impulse(0, pos, caliber, 1.4 if explosive else 0.8, ground=True)
+        self.flora(pos, caliber if explosive else caliber * 0.6)
+
+    def on_destroyed(self, veh_id, pos, ammo_rack):
+        """A tank blows up: a heavy blast, then the second wave of what burns inside."""
+        self.flora(pos, 200.0)
+        mult = 4.5 if ammo_rack else 3.0
+        self._blast_impulse(veh_id, pos, 150.0, mult, ground=True)
+        self._blast_impulse(veh_id, pos, 120.0, mult * 0.45, ground=True, later=0.22)
+
+    def _blast_impulse(self, veh_id, pos, caliber, mult, direction=None, ground=False, later=0.0):
+        if not self._reacting():
             return
-        cam = self.camera()
-        if cam is None or not hasattr(cam, '_position'):
+        cam, cpos = self._camera_place()
+        if cam is None:
             return
-        cpos = (float(cam._position.x), float(cam._position.y), float(cam._position.z))
         dist = motion.length(cpos, pos)
         mounted = self.tank.mode in ('Ride', 'Cupola') and self.tank.number == veh_id
         scale = (min(220.0, max(20.0, float(caliber))) / 100.0) ** 1.1 * settings['impact'] * mult
+        yaw = float(cam._ypr.x)
         if mounted or dist < 8.0:
             dx, dy, dz = direction or tuple((eye - source) / max(0.5, dist) for eye, source in zip(cpos, pos))
-            yaw = float(cam._ypr.x)
             side = dx * math.cos(yaw) - dz * math.sin(yaw)
             forward = dx * math.sin(yaw) + dz * math.cos(yaw)
             self.kick((dx * 1.6 * scale, (0.65 + dy) * scale, dz * 1.6 * scale),
                       (0.48 * side * scale, -(0.3 + 0.75 * forward) * scale, -0.85 * side * scale),
-                      omega=21.0, zeta=0.44)
+                      omega=21.0, zeta=0.44, delay=later)
+            self._blast_layers(0.8 * scale, (dx, dy, dz), side, later if ground else None, later, 1.0)
+            self._startle(0.5 * scale, 1.2)
         elif dist < 180.0:
             falloff = (1.0 - (dist / 180.0) ** 2) / (1.0 + (dist / 23.0) ** 1.5)
-            delay = 0.0 if dist < 12.0 else min(0.50, dist / 343.0)
+            delay = later + (0.0 if dist < 12.0 else min(0.50, dist / motion.AIR_WAVE))
             rx, ry, rz = ((cpos[i] - pos[i]) / max(0.5, dist) for i in range(3))
             amp = scale * falloff
+            side = rx * math.cos(yaw) - rz * math.sin(yaw)
             self.kick((rx * 1.6 * amp, (0.8 * ry + 0.44) * amp, rz * 1.6 * amp),
                       (0.18 * amp, -0.56 * amp, 0.36 * amp), delay=delay, omega=20.0, zeta=0.42)
+            thump = later + (0.0 if dist < 12.0 else dist / motion.GROUND_WAVE) if ground else None
+            self._blast_layers(0.7 * amp, (rx, ry, rz), side, thump, delay, max(0.0, 1.0 - dist / 30.0))
+            if dist < 45.0:
+                self._startle(amp * (1.0 - dist / 45.0), 1.4)
 
     def camera(self):
         return _host._get_video_camera(_host._get_input_handler())
@@ -765,7 +920,7 @@ class _Studio(Tabs):
         if self.fly_default is not None and camera is not None and hasattr(camera, '_movementSensor'):
             camera._movementSensor.sensitivity = self.fly_default
         self.glide = motion.Glide()
-        self.impulse.clear()
+        self.calm()
         self.tank_motion.clear()
         _host._reset_video_fov()
         _host._reset_video_roll()
@@ -776,7 +931,7 @@ class _Studio(Tabs):
     def look_defaults(self):
         return dict(blur=False, blur_mode='Both', auto='Centre', focus=15.0, half_depth=0.0, strength=0.5,
                     vignette=0.0, bars='', grid=False, hud=self.hud_baseline is not False,
-                    **dict((name, 1.0) for name in COLOUR))
+                    cinema_sharpen=0.0, **dict(cinema.film('Off'), **dict((name, 1.0) for name in COLOUR)))
 
     @staticmethod
     def cupola_blur():
@@ -823,11 +978,15 @@ class _Studio(Tabs):
     def apply_look(self):
         look = self.look
         _safely('blur', lambda: self.apply_blur(look))
+        self.update_cinema()
         if look['vignette']:
             _safely('dark edges', lambda: self.effects.vignette(look['vignette']))
         for name in COLOUR:
             if look[name] != 1.0:
                 _safely(name, lambda: self.effects.colour(name, look[name]))
+
+    def update_cinema(self):
+        _safely('cinema camera', lambda: self.cinema.show(self.look) if self.awake else self.cinema.remove())
 
     def focus_target(self):
         """(distance, half depth) the automatic focus wants, or None while its tank is out of sight."""
@@ -889,6 +1048,7 @@ class _Studio(Tabs):
                 defaults[key] = self.look[key]
         self.show_hud(defaults['hud'])
         self.look.update(defaults)
+        self.update_cinema()
         if self.look['blur']:
             self.apply_blur(self.look)
         self.draw_frame()

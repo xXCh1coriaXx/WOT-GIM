@@ -2,16 +2,12 @@
 
 import json
 import os
-import sys
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 _REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
-_TEXTURES_SCRIPTS = os.path.join(_REPO_ROOT, "textures", "scripts")
-if _TEXTURES_SCRIPTS not in sys.path:
-    sys.path.insert(0, _TEXTURES_SCRIPTS)
 
-from wot_discovery import detect_client_paths, scan_camo_catalog  # noqa: E402
+from textures.scripts.wot_discovery import detect_client_paths, scan_camo_catalog  # noqa: E402
 from .attachments import resolve_attachment_assets
 
 DEFAULT_GARAGE_SNAPSHOT_PATH = os.path.join(

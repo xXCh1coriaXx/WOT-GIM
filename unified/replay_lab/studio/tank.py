@@ -24,6 +24,12 @@ IDLE, CRAWL = 4.0, 2.0             # how much louder the engine gets at a stands
 FADE = 1.2                         # metres in which the sounds come in, on the way to the tank
 CHASSIS_SOUND, ENGINE_SOUND = 0, 1  # the game's TankSoundObjectsIndexes
 CUPOLA_PACE = 0.3                  # share of the flying speed, for small corrections at the hatch
+# Other tanks nearby keep their outside sounds, lifted by how near they are. Volumes at the armour for 100%.
+NEARBY_TRACKS, NEARBY_ENGINE, NEARBY_TURRET = 3.0, 2.0, 6.0
+NEARBY_HALF = 12.0                 # metres at which a nearby tank gets half its lift
+NEARBY_COUNT = 8                   # the nearest ones; more would only blur together
+NEARBY_TURRETS, TURRET_REACH = 3, 25.0  # turrets heard turning, and from how far
+NEARBY_STAY = 3.0                  # metres a turret is heard further than it starts
 _PART_INDEX = {'Chassis': 0, 'Hull': 1, 'Turret': 2, 'Gun': 3}
 _FALLBACK_BOUNDS = {
     'Hull': ((-1.6, 0.0, -3.2), (1.6, 1.5, 3.2)),
@@ -223,6 +229,42 @@ def own_tank():
     return getattr(BigWorld.player(), 'playerVehicleID', 0)
 
 
+def rolloff(distance, reach):
+    """Share of a nearby tank's lift: 1 at its armour, half at NEARBY_HALF metres, and none from `reach` on.
+    The last fifth of the way fades out, so a tank leaves the mix without a step."""
+    if distance >= reach:
+        return 0.0
+    near = 1.0 / (1.0 + (max(0.0, distance) / NEARBY_HALF) ** 1.35)
+    return near * min(1.0, (reach - distance) / (0.2 * reach))
+
+
+RUMBLE_REACH, RUMBLE_HEIGHT = 25.0, 3.0  # metres from a driving tank, and above its tracks, that the ground shakes
+RUMBLE_SPEED, RUMBLE_TONNES = 10.0, 60.0  # a tank this fast and this heavy shakes it fully at its side
+
+
+def ground_rumble(camera_position):
+    """0 to 1: how much heavy tanks driving close to a camera low on the ground shake it."""
+    here = _vec_tuple(camera_position)
+    total = 0.0
+    for number in getattr(getattr(BigWorld.player(), 'arena', None), 'vehicles', None) or ():
+        found = vehicle(number)
+        if found is None or destroyed(found):
+            continue
+        place = _vec_tuple(part_matrix(found).translation)
+        distance = motion.length(here, place)
+        if distance >= RUMBLE_REACH or here[1] - place[1] > RUMBLE_HEIGHT:
+            continue
+        try:
+            speed = abs(float(found.getSpeed()))
+        except (AttributeError, TypeError, IndexError, ValueError):
+            continue
+        physics = getattr(getattr(found, 'typeDescriptor', None), 'physics', None)
+        weight = physics.get('weight') if isinstance(physics, dict) else getattr(physics, 'weight', None)
+        tonnes = float(weight or RUMBLE_TONNES * 700.0) / 1000.0
+        total += min(1.0, speed / RUMBLE_SPEED) * min(1.5, math.sqrt(tonnes / RUMBLE_TONNES)) * (1.0 - distance / RUMBLE_REACH) ** 2
+    return min(1.0, total)
+
+
 class TurretSound(object):
     """The turning turret of one tank, much louder. The game plays this sound only for the player's own tank, and
     keeps it out of reach, so this is another one with the same event. Two of them, as one can only be so loud."""
@@ -230,7 +272,7 @@ class TurretSound(object):
     def __init__(self):
         self.sounds = []
 
-    def start(self, found):
+    def start(self, found, name='wotgim_turret', copies=2):
         self.stop()
         turret = found.typeDescriptor.turret
         event = getattr(turret, 'turretRotatorSoundManual', None)
@@ -238,8 +280,8 @@ class TurretSound(object):
             return
         self.yaw, self.speed = None, 0.0
         self.fastest = max(0.05, float(getattr(turret, 'rotationSpeed', 0.0) or 0.5))  # radians per second
-        for copy in range(2):
-            sound = SoundGroups.g_instance.WWgetSoundObject('wotgim_turret_%d_%d' % (found.id, copy), found.matrix)
+        for copy in range(copies):
+            sound = SoundGroups.g_instance.WWgetSoundObject('%s_%d_%d' % (name, found.id, copy), found.matrix)
             if sound is None:
                 continue
             self.sounds.append(sound)
@@ -249,8 +291,8 @@ class TurretSound(object):
             sound.setRTPC('RTPC_ext_turret_speed', 0.0)  # silent until it turns
             sound.play(event)
 
-    def follow(self, found, seconds, near):
-        """`seconds` of the replay since the last call: 0 while it is paused. `near` is 0 at the edge of hearing, 1 inside."""
+    def follow(self, found, seconds, volume):
+        """`seconds` of the replay since the last call: 0 while it is paused. `volume` while it turns at full speed."""
         if not self.sounds:
             return
         yaw = float(part_matrix(found, 'Turret').yaw) - float(part_matrix(found).yaw)
@@ -260,7 +302,6 @@ class TurretSound(object):
         self.speed += (wanted - self.speed) * 0.6  # no hard steps between two calls
         # The game makes a slow turret almost silent: 18 dB less at a tenth of its speed. A real drive is loud at once.
         heard = self.speed ** 0.4 if self.speed > 0.02 else 0.0
-        volume = TURRET * settings['turret'] * near
         for copy, sound in enumerate(self.sounds):
             sound.volume = min(LOUDEST, max(0.0, volume - copy * LOUDEST))
             sound.setRTPC('RTPC_ext_turret_speed', heard)
@@ -271,53 +312,89 @@ class TurretSound(object):
             sound.stopAll()
 
 
+class _Nearby(object):
+    """One tank of the nearby mix: its sounds, its smoothed lift, and its turret if it is near enough."""
+
+    def __init__(self, audition):
+        self.audition, self.share, self.turret = audition, 0.0, None
+
+
 class TankAudio(object):
     """Near a tank, its sounds play as they are heard from the inside, as loud as the Audio tab says.
 
-    The game's own mix is for a battle: an idling engine almost disappears. Here the quiet moments are lifted."""
+    The game's own mix is for a battle: an idling engine almost disappears. Here the quiet moments are lifted.
+    The other tanks around keep their outside sounds, lifted by how near they are, so a fight sounds full."""
 
     def __init__(self):
         self.audition, self.number = None, 0
         self.turret = TurretSound()
+        self.nearby = {}  # tank number: _Nearby
+
+    @property
+    def active(self):
+        return self.audition is not None or bool(self.nearby)
+
+    def heard_nearby(self):
+        """How many other tanks are lifted now."""
+        return sum(1 for entry in self.nearby.values() if entry.share > 0.01)
 
     def clear(self, camera_mode='video', vehicle_id=0):
+        """Give every sound back to the game, as it was."""
+        self._clear_primary(camera_mode, vehicle_id)
+        for number in list(self.nearby):
+            self._drop(number)
+
+    def _clear_primary(self, camera_mode='video', vehicle_id=0):
         self.turret.stop()
         audition, self.audition, self.number = self.audition, None, 0
         if audition:  # false once the game has taken the tank away
             audition.onCameraChanged(camera_mode, vehicle_id)
             self._volume(audition, 1.0, 1.0)
 
+    def _drop(self, number):
+        entry = self.nearby.pop(number)
+        if entry.turret is not None:
+            entry.turret.stop()
+        if entry.audition:
+            self._volume(entry.audition, 1.0, 1.0)
+
     def follow(self, camera_position, seconds, cupola):
-        """Listen to the tank that recorded the replay, or to the nearest one if the player wants the others too.
-        `seconds` of the replay since the last call."""
-        best = None
-        if cupola:
-            numbers = (cupola,)
-        elif settings['others']:
-            numbers = getattr(getattr(BigWorld.player(), 'arena', None), 'vehicles', None) or ()
-        else:
-            numbers = (own_tank(),)
-        for number in numbers:
+        """Listen from the inside to the tank that recorded the replay, or to the nearest one if the player wants
+        the others too, and lift the others nearby. `seconds` of the replay since the last call."""
+        here = _vec_tuple(camera_position)
+        allowed = (cupola,) if cupola else None if settings['others'] else (own_tank(),)
+        reach = settings['nearby_range']
+        best, around = None, []
+        for number in getattr(getattr(BigWorld.player(), 'arena', None), 'vehicles', None) or ():
             found = vehicle(number)
             audition = None if found is None or destroyed(found) else getattr(found.appearance, 'engineAudition', None)
             if not audition:
                 continue
-            if cupola:
+            if number == cupola:
                 best = (0.0, audition, found, 0.0)
-                break
-            if motion.length(_vec_tuple(camera_position), _vec_tuple(part_matrix(found).translation)) > settings['heard'] + 17.0:
+                continue
+            if motion.length(here, _vec_tuple(part_matrix(found).translation)) > max(settings['heard'], reach) + 17.0:
                 continue  # its hull cannot be close enough
             away = distance = min(_distance_to_part(camera_position, found, part) for part in ('Hull', 'Turret'))
+            around.append((away, number, found, audition))
+            if cupola or (allowed is not None and number not in allowed):
+                continue
             if audition is self.audition:
                 distance -= HEARD_STAY  # so the sound does not switch to and fro at the edge, or between two tanks
             if distance <= settings['heard'] and (best is None or distance < best[0]):
                 best = distance, audition, found, away
+        self._follow_primary(best, seconds, cupola)
+        self._follow_nearby([item for item in around if item[3] is not self.audition], seconds, reach)
+
+    def _follow_primary(self, best, seconds, cupola):
         if best is None:
-            self.clear()
+            self._clear_primary()
             return
         _, audition, found, away = best
         if audition is not self.audition:
-            self.clear()
+            self._clear_primary()
+            if found.id in self.nearby:
+                self._drop(found.id)  # now heard from the inside
             self.audition, self.number = audition, found.id
             self.near, self.rest, self.place = 0.0, 1.0, None
             # For the game the camera now sits in this tank, so it plays the full sounds instead of the simple far ones.
@@ -332,7 +409,37 @@ class TankAudio(object):
         else:
             engine += (engine * IDLE * settings['idle'] - engine) * self.rest
         self._volume(audition, 1.0 + (tracks - 1.0) * self.near, 1.0 + (engine - 1.0) * self.near)
-        self.turret.follow(found, seconds, self.near)
+        self.turret.follow(found, seconds, TURRET * settings['turret'] * self.near)
+
+    def _follow_nearby(self, around, seconds, reach):
+        """Lift the nearest other tanks: tracks and engine by distance, and the turrets of the closest ones."""
+        around.sort(key=lambda item: item[0])
+        chosen = [item for item in around if item[0] < reach][:NEARBY_COUNT]
+        kept = set(item[1] for item in chosen)
+        for number in [number for number in self.nearby if number not in kept]:
+            self._drop(number)
+        lift = settings['nearby']
+        turrets = 0
+        for distance, number, found, audition in chosen:
+            entry = self.nearby.get(number)
+            if entry is None or entry.audition is not audition:
+                if entry is not None:
+                    self._drop(number)
+                entry = self.nearby[number] = _Nearby(audition)
+            share = rolloff(distance, reach)
+            entry.share = share if abs(share - entry.share) < 0.02 else (share + entry.share) * 0.5
+            self._volume(audition, 1.0 + (NEARBY_TRACKS * lift - 1.0) * entry.share,
+                         1.0 + (NEARBY_ENGINE * lift - 1.0) * entry.share)
+            keep = TURRET_REACH + (NEARBY_STAY if entry.turret is not None else 0.0)
+            if turrets < NEARBY_TURRETS and distance <= keep:
+                turrets += 1
+                if entry.turret is None:
+                    entry.turret = TurretSound()  # kept even if it fails, so a failure is not tried again every time
+                    entry.turret.start(found, 'wotgim_near_turret', 1)
+                entry.turret.follow(found, seconds, NEARBY_TURRET * lift * entry.share)
+            elif entry.turret is not None:
+                entry.turret.stop()
+                entry.turret = None
 
     def _listen(self, found, seconds, near):
         """Follow how near the camera is, and how much the tank stands still: 1 at rest, 0 when it drives or turns."""
@@ -351,7 +458,7 @@ class TankAudio(object):
         for part, volume in ((CHASSIS_SOUND, tracks), (ENGINE_SOUND, engine)):
             sound = audition.getSoundObject(part)
             if sound is not None:
-                sound.volume = min(LOUDEST, volume)
+                sound.volume = min(LOUDEST, max(0.0, volume))
 
 
 class Frame(object):

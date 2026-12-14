@@ -6,10 +6,9 @@ from pathlib import Path
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / 'unified'))
-import unified_core as core
-import build_mod
-from wot_lock import mutation_lock
+from unified import unified_core as core
+from textures.scripts import build_mod
+from textures.scripts.wot_lock import mutation_lock
 
 
 class TextureCliLockTests(unittest.TestCase):
@@ -21,8 +20,8 @@ class TextureCliLockTests(unittest.TestCase):
 
     def test_lock_excludes_another_process(self):
         command = (
-            "import sys; sys.path.insert(0, sys.argv[1]); "
-            "from wot_lock import mutation_lock; "
+            "import sys; "
+            "from textures.scripts.wot_lock import mutation_lock; "
             "lock = mutation_lock(sys.argv[2], sys.argv[3]); lock.__enter__()"
         )
         with core.mutation_lock(self.game, self.out):

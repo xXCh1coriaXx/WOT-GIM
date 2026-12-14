@@ -41,7 +41,7 @@ LICENSES = {
     "Real-ESRGAN-ncnn-vulkan-LICENSE.txt": "https://raw.githubusercontent.com/xinntao/Real-ESRGAN-ncnn-vulkan/master/LICENSE",
 }
 
-EXCLUDE_PREFIXES = ("tests/", ".agents/", "installer/")
+EXCLUDE_PREFIXES = ("docs/archive/", "scripts/dev/", "tests/", ".agents/", "installer/")
 EXCLUDE_FILES = {"AGENTS.md", "GEMINI.md", ".gitignore", "launch_unified.bat"}
 
 TOOL_FILES = [
@@ -120,7 +120,7 @@ def stage_python() -> Path:
     # Without them the uninstaller's restore step and the command-line tools can't start.
     (py / "python312._pth").write_text(
         "python312.zip\n.\nLib\nLib\\site-packages\n"
-        "..\\unified\n..\\textures\\scripts\n..\\shadows\nimport site\n", encoding="ascii")
+        "..\nimport site\n", encoding="ascii")
     (py / "Lib" / "site-packages").mkdir(parents=True)
 
     # tkinter from the dev Python of the same version
@@ -187,7 +187,7 @@ def stage_app() -> None:
     lic.mkdir(parents=True, exist_ok=True)
     for name, url in LICENSES.items():
         (lic / name).write_bytes(cached_download(url, name).read_bytes())
-    for rel in ("VERSION", "unified/web_gui.py", "unified/unified_core.py", "unified/uninstall_restore.py",
+    for rel in ("VERSION", "client_manifest.json", "unified/web_gui.py", "unified/unified_core.py", "unified/uninstall_restore.py",
                 "shadows/shadow_patcher_gui.py", "unified/gui_static/favicon.ico"):
         if not (STAGE / rel).is_file():
             die(f"stage is missing {rel}")
@@ -203,12 +203,11 @@ def smoke_check() -> None:
     checks = [
         "import numpy, PIL, webview, tkinter, pip; "
         "print('imports ok, tcl', tkinter.Tcl().eval('info patchlevel'))",
-        "import sys; sys.path[:0]=['unified','textures/scripts','shadows']; "
-        "import web_gui, unified_core, verify_unified; print('app imports ok')",
+        "from unified import web_gui, unified_core, verify_unified; print('app imports ok')",
     ]
     # Started the way the uninstaller, the app and the docs start them: no help with the import path.
     commands = [["-c", code] for code in checks] + [
-        ["-c", "import uninstall_restore; from unified_core import restore_stock; print('uninstall step ok')"],
+        ["-c", "from unified import uninstall_restore; from unified.unified_core import restore_stock; print('uninstall step ok')"],
         *([script, "--help"] for script in (
             "unified/unified_core.py", "unified/verify_unified.py", "unified/web_gui.py",
             "textures/scripts/build_mod.py", "textures/scripts/setup_models.py",

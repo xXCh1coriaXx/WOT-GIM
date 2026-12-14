@@ -1,0 +1,168 @@
+from __future__ import annotations
+
+import math
+import re
+from dataclasses import dataclass
+from pathlib import Path
+
+from shadows.build import write_atomic
+
+DIST_PROXY_INI = Path(__file__).resolve().parent / "dist" / "proxy" / "eu_shadow_proxy.ini"
+RETIRED_INI_KEYS = frozenset({"volumetricgodrays", "asmstaticshadows", "upgradeasmdepth32", "pcoresonly",
+                              "maxframelatency", "trace", "tracedraws", "tracecaptureps"})
+
+def _clamp_float(val: float, lo: float, hi: float) -> float:
+    return max(lo, min(hi, float(val)))
+
+def _clamp_int(val: int, lo: int, hi: int) -> int:
+    return max(lo, min(hi, int(val)))
+
+@dataclass
+class ProxySettings:
+    enabled: bool = True
+    binary_patch: bool = True
+    patch_disk: bool = True
+    atlas_scale: int = 3
+    tree_atlas_scale: int = 1
+    scenery_atlas_scale: int = 1
+    upgrade_depth32: bool = True
+    depth_bias_scale: float = -1.0
+    slope_bias_scale: float = 0.20
+    caster_bias_scale: float = 0.20
+    caster_fixed_bias_cancel: float = 0.0001
+    dynamic_shadow_distance: float = 600.0
+    tree_shadow_distance: float = 12.0
+    streaming_mode: str | None = None
+    wrap_all_callers: bool = False
+    log_level: int = 1
+    use_wotmod: bool = True
+    use_water_mod: bool = True
+    use_visual_mod: bool = True
+    universal_shadow_patch: bool = True
+    extend_shadow_detail: bool = False
+    universal_atlas: bool = False
+
+def load_ini(ini_path: Path) -> ProxySettings:
+    s = ProxySettings()
+    if not ini_path.is_file():
+        return s
+    kv: dict[str, str] = {}
+    in_section = False
+    for raw_line in ini_path.read_text(encoding="utf-8", errors="replace").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith((";", "#")):
+            continue
+        if line.startswith("[") and line.endswith("]"):
+            in_section = line[1:-1].strip().lower() == "shadowproxy"
+            continue
+        if in_section and "=" in line:
+            k, v = line.split("=", 1)
+            kv[k.strip().lower()] = v.strip()
+
+    def _bool(key: str, default: bool) -> bool:
+        val = kv.get(key.lower())
+        if val is None:
+            return default
+        try:
+            return int(val) != 0
+        except ValueError:
+            return val.lower() in ("true", "yes", "on")
+
+    def _int(key: str, default: int, lo: int, hi: int) -> int:
+        val = kv.get(key.lower())
+        if val is None:
+            return default
+        try:
+            return _clamp_int(int(float(val)), lo, hi)
+        except ValueError:
+            return default
+
+    def _float(key: str, default: float, lo: float, hi: float) -> float:
+        val = kv.get(key.lower())
+        if val is None:
+            return default
+        try:
+            parsed = float(val)
+        except ValueError:
+            return default
+        return _clamp_float(parsed, lo, hi) if math.isfinite(parsed) else default
+
+    s.enabled = _bool("Enabled", s.enabled)
+    s.binary_patch = _bool("BinaryPatch", s.binary_patch)
+    s.atlas_scale = _int("AtlasScale", s.atlas_scale, 1, 4)
+    s.tree_atlas_scale = _int("TreeAtlasScale", s.tree_atlas_scale, 1, 4)
+    s.scenery_atlas_scale = _int("SceneryAtlasScale", s.scenery_atlas_scale, 1, 2)
+    s.upgrade_depth32 = _bool("UpgradeDepth32", s.upgrade_depth32)
+    s.depth_bias_scale = _float("DepthBiasScale", s.depth_bias_scale, -1.0, 10.0)
+    s.slope_bias_scale = _float("SlopeBiasScale", s.slope_bias_scale, -1.0, 10.0)
+    s.caster_bias_scale = _float("CasterBiasScale", s.caster_bias_scale, 0.0, 2.0)
+    s.caster_fixed_bias_cancel = _float("CasterFixedBiasCancel", s.caster_fixed_bias_cancel, 0.0, 0.01)
+    s.dynamic_shadow_distance = _float("DynamicShadowDistance", s.dynamic_shadow_distance, 70.0, 600.0)
+    s.tree_shadow_distance = _float("TreeShadowDistance", s.tree_shadow_distance, 12.0, 150.0)
+    s.wrap_all_callers = _bool("WrapAllCallers", s.wrap_all_callers)
+    s.log_level = _int("LogLevel", s.log_level, 0, 2)
+    s.universal_atlas = kv.get("profile", "").casefold() == "universal"
+    return s
+
+def save_ini(ini_path: Path, s: ProxySettings) -> None:
+    updates = {
+        "Profile": "Universal" if s.universal_atlas else "Replay",
+        "Enabled": "1" if s.enabled else "0",
+        "BinaryPatch": "1" if s.binary_patch else "0",
+        "AtlasScale": str(_clamp_int(s.atlas_scale, 1, 4)),
+        "TreeAtlasScale": str(_clamp_int(s.tree_atlas_scale, 1, 4)),
+        "SceneryAtlasScale": str(_clamp_int(s.scenery_atlas_scale, 1, 2)),
+        "UpgradeDepth32": "1" if s.upgrade_depth32 else "0",
+        "DepthBiasScale": f"{_clamp_float(s.depth_bias_scale, -1.0, 10.0):.2f}",
+        "SlopeBiasScale": f"{_clamp_float(s.slope_bias_scale, -1.0, 10.0):.2f}",
+        "CasterBiasScale": f"{_clamp_float(s.caster_bias_scale, 0.0, 2.0):.2f}",
+        "CasterFixedBiasCancel": f"{_clamp_float(s.caster_fixed_bias_cancel, 0.0, 0.01):.4f}",
+        "DynamicShadowDistance": f"{_clamp_float(s.dynamic_shadow_distance, 70.0, 600.0):.1f}",
+        "TreeShadowDistance": f"{_clamp_float(s.tree_shadow_distance, 12.0, 150.0):.1f}",
+        "WrapAllCallers": "1" if s.wrap_all_callers else "0",
+        "LogLevel": str(_clamp_int(s.log_level, 0, 2)),
+    }
+
+    source = ini_path if ini_path.is_file() else DIST_PROXY_INI
+    lines = source.read_text(encoding="utf-8").splitlines() if source.is_file() else []
+    if not any(line.strip().casefold() == "[shadowproxy]" for line in lines):
+        lines.extend(("", "[ShadowProxy]"))
+
+    seen: set[str] = set()
+    out_lines: list[str] = []
+    in_section = False
+    section_end_idx = None
+    kv_re = re.compile(r"^([A-Za-z0-9_]+)\s*=")
+
+    for line in lines:
+        stripped = line.strip()
+        if stripped.startswith("[") and stripped.endswith("]"):
+            if in_section and section_end_idx is None:
+                section_end_idx = len(out_lines)
+            in_section = stripped[1:-1].strip().lower() == "shadowproxy"
+            out_lines.append(line)
+            continue
+        if in_section:
+            m = kv_re.match(stripped)
+            if m:
+                raw_key = m.group(1)
+                if raw_key.lower() in RETIRED_INI_KEYS:
+                    while out_lines and out_lines[-1].lstrip().startswith((";", "#")):
+                        out_lines.pop()
+                    continue
+                match_key = next((k for k in updates if k.lower() == raw_key.lower()), None)
+                if match_key is not None:
+                    out_lines.append(f"{match_key}={updates[match_key]}")
+                    seen.add(match_key)
+                    continue
+        out_lines.append(line)
+
+    if in_section or section_end_idx is None:
+        section_end_idx = len(out_lines)
+
+    missing = [f"{k}={v}" for k, v in updates.items() if k not in seen]
+    if missing:
+        out_lines[section_end_idx:section_end_idx] = missing
+
+    write_atomic(ini_path, ("\n".join(out_lines) + "\n").encode("utf-8"))
+

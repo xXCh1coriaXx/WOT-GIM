@@ -11,13 +11,10 @@ from pathlib import Path
 from unittest import mock
 
 REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
-for _p in (os.path.join(REPO_ROOT, "textures", "scripts"), os.path.join(REPO_ROOT, "shadows")):
-    if _p not in sys.path:
-        sys.path.insert(0, _p)
 
-import hw_compute  # noqa: E402
-import wot_discovery  # noqa: E402
-import wot_locate  # noqa: E402
+from textures.scripts import hw_compute  # noqa: E402
+from textures.scripts import wot_discovery  # noqa: E402
+from textures.scripts import wot_locate  # noqa: E402
 
 GIB = 1 << 30
 
@@ -111,7 +108,7 @@ class UninstallRestoreTests(unittest.TestCase):
                 mutation_lock=mock.Mock(side_effect=lambda *args: contextlib.nullcontext()),
                 restore_stock=mock.Mock(return_value={"errors": [], "ok": True}),
             )
-            with mock.patch.dict(sys.modules, {"unified_core": core}), \
+            with mock.patch.dict(sys.modules, {"unified.unified_core": core}), \
                     mock.patch.dict(os.environ, {"WOT_GAME_DIR": str(root), "WOT_GIM_DATA_DIR": str(root)}):
                 config.write_text("{}", encoding="utf-8")
                 self.assertEqual(main(root), 0)
@@ -129,8 +126,7 @@ class InstallerSettingsTests(unittest.TestCase):
 
     def test_installed_python_finds_the_app_scripts(self):
         text = Path(REPO_ROOT, "installer", "build_installer.py").read_text(encoding="utf-8")
-        for folder in ("..\\\\unified", "..\\\\textures\\\\scripts", "..\\\\shadows"):
-            self.assertIn(folder, text)
+        self.assertIn('"..\\nimport site\\n"', text)
 
     def test_uninstaller_can_follow_a_moved_game_folder(self):
         script = Path(REPO_ROOT, "installer", "wot-gim.iss").read_text(encoding="utf-8")
@@ -217,7 +213,7 @@ class LocateGameDirTests(unittest.TestCase):
 
 class ToolDefaultsTests(unittest.TestCase):
     def test_shadow_tools_use_detected_client(self):
-        import build as shadows_build  # noqa: PLC0415
+        from shadows import build as shadows_build  # noqa: PLC0415
 
         with mock.patch.dict(os.environ, {"WOT_GAME_DIR": r"Q:\Client"}):
             self.assertEqual(str(shadows_build._detected_client()), r"Q:\Client")

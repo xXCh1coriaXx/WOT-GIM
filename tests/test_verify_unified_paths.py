@@ -1,13 +1,11 @@
 import os
-import sys
 import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "unified"))
-import verify_unified
-from wot_common import CORE_META_ID, write_wotmod_stored
+from unified import verify_unified
+from textures.scripts.wot_common import CORE_META_ID, write_wotmod_stored
 
 
 class VerifyOutputFolderTests(unittest.TestCase):

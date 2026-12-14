@@ -1,13 +1,18 @@
-const assert = require("node:assert/strict");
-const test = require("node:test");
-const fs = require("node:fs");
-const vm = require("node:vm");
-const path = require("node:path");
+import assert from "node:assert/strict";
+import test from "node:test";
+import fs from "node:fs";
+import vm from "node:vm";
+import path from "node:path";
+
+// The page's ES modules are evaluated as one scope here, so a test can replace a function (a render hook, apiFetch,
+// toast) the way a bare script could: imports are read-only bindings. Imports and `export` are stripped.
+const guiJs = path.join(import.meta.dirname, "..", "unified", "gui_static", "js");
+const readModule = (file) => fs.readFileSync(path.join(guiJs, file + ".js"), "utf8")
+  .replace(/^import\s[^;]*;\r?\n/gm, "").replace(/^(\s*)export\s+/gm, "$1");
+const bundle = (files) => '"use strict";\n' + files.map(readModule).join("\n");
 
 const files = ["state", "api", "core", "apply", "tanks", "draft", "shell", "dashboard", "vehicles", "shadows", "settings_model", "settings"];
-const source = files.map((file) =>
-  fs.readFileSync(path.join(__dirname, "..", "unified", "gui_static", "js", file + ".js"), "utf8")
-).join("\n") + `
+const source = bundle(files) + `
   for (const name of ["renderAll", "renderMyTanks", "renderApplyArea", "renderActivityQueue", "updateBuildingBadges", "updateCamoControls",
     "renderVehicleHeader", "applyShadowDeps", "renderAttachmentPackage", "setDrawerOpen", "renderGameStatus", "renderDiagnostics"]) {
     globalThis[name] = () => {};
@@ -21,6 +26,8 @@ const source = files.map((file) =>
     nextSettingsSection, setupSummary, setupAllLabel, tabDotStates, settingsSectionDots, effectiveComputeMode, computeModeSummary,
     shortCardName, videoMemoryInfo, storageRows, storageFree, runSetupSteps, resolveDoneWaiters, trackFirstStart,
     cleanStaleVersions, pruneUnusedCache, moveStorage, loadStorage, bindSettings, setRadio, radioValue, SETTINGS_SECTIONS,
+    scanTankCache, clearTankCache, exportDiagnostics, tankCacheRows,
+    applyStandardPreset, renderTierBadges, renderShadowFeatureChips, GAME_PROGRAM_OPTIONS,
   };
 `;
 
@@ -374,6 +381,89 @@ test("removing old packages and deleting finished upscales say what they do, and
   assert.equal(prune.danger, true);
 });
 
+test("per-tank upscales: biggest first, shown names, shared files kept", () => {
+  const { ui } = load();
+  const rows = JSON.parse(JSON.stringify(ui.tankCacheRows([
+    { key: "a", name: "server A", files: 2, bytes: 10, shared_files: 1 },
+    { key: "b", name: "server B", files: 5, bytes: 500, shared_files: 0 },
+  ], (key) => (key === "b" ? "Tiger" : ""))));
+  assert.deepEqual(rows, [
+    { key: "b", name: "Tiger", files: 5, bytes: 500, shared: 0 },
+    { key: "a", name: "server A", files: 2, bytes: 10, shared: 1 },
+  ]);
+});
+
+test("deleting one tank's upscales asks first, names the tank and size, and does nothing when declined", async () => {
+  const { ui, page, context } = load();
+  const calls = [];
+  ui.setApi(async (url, opts = {}) => {
+    calls.push([opts.method || "GET", url, opts.body]);
+    if (url === "/api/storage/tanks") return { cache_dir: "C:/cache", tanks: [{ key: "t1", name: "x", files: 3, bytes: 3 * 1048576, shared_files: 1 }], warnings: [] };
+    if (url === "/api/storage/tanks/clear") return { ok: true, tank: "t1", deleted_files: 3, deleted_bytes: 3 * 1048576, errors: [] };
+    return {};
+  });
+  await ui.scanTankCache();
+  assert.match(page.get("tankCacheList").innerHTML, /<th scope="row">Tiger<\/th>/);
+  assert.match(page.get("tankCacheList").innerHTML, /data-clear-tank="t1"/);
+  assert.doesNotMatch(page.get("tankCacheList").innerHTML, / disabled>/);
+  assert.equal(page.get("tankCacheTable").hidden, false);
+  const button = { dataset: { clearTank: "t1", tankName: "Tiger", tankBytes: String(3 * 1048576) } };
+  context.confirmAnswer = false;
+  calls.length = 0;
+  await ui.clearTankCache(button);
+  assert.equal(calls.length, 0);
+  const asked = context.confirms.at(-1);
+  assert.equal(asked.title, "Delete the finished upscales of Tiger?");
+  assert.match(asked.text, /deletes 3\.0 MB of finished upscales that only Tiger uses/);
+  assert.match(asked.text, /can take hours/);
+  assert.equal(asked.danger, true);
+  context.confirmAnswer = true;
+  await ui.clearTankCache(button);
+  assert.deepEqual(calls[0], ["POST", "/api/storage/tanks/clear", JSON.stringify({ tank: "t1" })]);
+  assert.ok(calls.some(([, url]) => url === "/api/storage/tanks"), "the list is checked again");
+  assert.deepEqual([...context.toasts.at(-1)], ["Deleted 3 finished upscales (3.0 MB).", "ok"]);
+  ui.state.jobRunning = true;
+  calls.length = 0;
+  await ui.clearTankCache(button);
+  assert.equal(calls.length, 0, "nothing is deleted while a job runs");
+});
+
+test("export diagnostics saves one zip and says where, and what was missing", async () => {
+  const { ui, page } = load();
+  const calls = [];
+  ui.setApi(async (url, opts = {}) => {
+    calls.push([opts.method || "GET", url]);
+    return { ok: true, path: "D:\\data\\diagnostics\\wotgim-diagnostics-1.zip", files: ["config.json", "verify.txt"], missing: ["studio.log"] };
+  });
+  await ui.exportDiagnostics();
+  assert.deepEqual(calls, [["POST", "/api/diagnostics/export"]]);
+  assert.equal(page.get("diagExportResult").textContent, "Saved D:\\data\\diagnostics\\wotgim-diagnostics-1.zip. Not found: studio.log.");
+  assert.equal(page.get("btnOpenDiagnostics").hidden, false);
+  assert.equal(page.get("btnExportDiagnostics").disabled, false);
+});
+test("Graphics: badges say which options change the game program; Standard turns only those off; paused shows amber", () => {
+  const { ui, page } = load();
+  const keys = ["dynamic_shadows", "water_effects", "exe_shadow_patch", "extend_shadow_detail", "universal_atlas", "sharp_scenery_shadows"];
+  const options = keys.map((key) => {
+    const strong = { html: "", insertAdjacentHTML(_where, html) { this.html += html; } };
+    const input = { checked: true };
+    return { key, strong, input, dataset: { option: key }, querySelector: (sel) => (sel.includes("strong") ? strong : input) };
+  });
+  const chips = keys.map((key) => ({ dataset: { shState: key }, innerHTML: "" }));
+  page.document.querySelectorAll = (sel) => (sel.includes("[data-sh-state]") ? chips : sel.includes(".option[data-option]") ? options : []);
+  page.document.querySelector = (sel) => options.find((o) => sel.includes(`"${o.key}"`))?.input || null;
+  ui.renderTierBadges();
+  const badge = (key) => options.find((o) => o.key === key).strong.html;
+  assert.match(badge("dynamic_shadows"), />Mod package</);
+  assert.match(badge("water_effects"), />Mod package</);
+  for (const key of ui.GAME_PROGRAM_OPTIONS) assert.match(badge(key), />Game program</);
+  ui.applyStandardPreset();
+  assert.deepEqual(options.filter((o) => !o.input.checked).map((o) => o.key), [...ui.GAME_PROGRAM_OPTIONS]);
+  assert.ok(options.find((o) => o.key === "dynamic_shadows").input.checked, ".wotmod options stay on");
+  ui.state.status = { shadow_features: { water_effects: { state: "paused", detail: "Paused until WOT G.I.M supports this game version" } } };
+  ui.renderShadowFeatureChips();
+  assert.match(chips.find((c) => c.dataset.shState === "water_effects").innerHTML, /pill-amber"[^>]*>Paused</);
+});
 test("moving storage asks first, says it deletes the old copies, and changes nothing when declined", async () => {
   const { ui, context, page } = load();
   const calls = [];

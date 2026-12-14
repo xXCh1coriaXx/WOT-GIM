@@ -1,13 +1,9 @@
-const assert = require("node:assert/strict");
-const test = require("node:test");
-const fs = require("node:fs");
-const vm = require("node:vm");
-const path = require("node:path");
+import assert from "node:assert/strict";
+import test from "node:test";
+import * as tanks from "../unified/gui_static/js/tanks.js";
+import * as replayList from "../unified/gui_static/js/replay_list.js";
 
-const read = (file) => fs.readFileSync(path.join(__dirname, "..", "unified", "gui_static", "js", file), "utf8");
-const context = {};
-vm.runInNewContext(`${read("tanks.js")}\n${read("replay_list.js")}`, context);
-const api = context;
+const api = { ...tanks, ...replayList };
 const plain = (value) => JSON.parse(JSON.stringify(value));
 
 const facts = { g73_e50_ausf_m: { name: "E 50 Ausf. M", short: "E 50 M", class: "mediumTank", tier: 10 } };
@@ -118,4 +114,38 @@ test("the row's spoken name has tank, map, result and time", () => {
   const label = api.replayRowLabel(replay({ result: result("win", 3421, 4, 4), date_time: "01.01.2020 10:30:00" }), facts);
   assert.match(label, /^E 50 Ausf\. M, Ruinberg, Victory, 3,421 damage, 4 kills, Ace Tanker, .*10:30$/);
   assert.match(api.replayRowLabel(replay({}), facts), /^E 50 Ausf\. M, Ruinberg, /);
+});
+
+test("replay modes: F10 capture, the FSR test and the mods choice", () => {
+  const view = (opts) => plain(api.replayModeView(opts));
+  const ready = { installed: true, available: true, reason: "" };
+  // Without the lab only F10 shows; without RenderDoc it can't be turned on.
+  assert.equal(view({ fsr: undefined }).fsrHidden, true);
+  assert.equal(view({ fsr: { installed: false } }).note, "");
+  const noRd = view({ fsr: undefined, renderdoc: false, f10: true });
+  assert.deepEqual([noRd.f10Disabled, noRd.f10On, noRd.modsHidden], [true, false, true]);
+  assert.match(noRd.note, /needs RenderDoc/);
+  // F10 on: the mods choice appears, and its note follows it.
+  const f10 = view({ fsr: ready, renderdoc: true, f10: true });
+  assert.deepEqual([f10.f10On, f10.fsrOn, f10.modsHidden], [true, false, false]);
+  assert.match(f10.note, /with your mods. Pause, click inside the game and press F10/);
+  assert.match(view({ renderdoc: true, f10: true, mods: false }).note, /without mods/);
+  // Without the lab's capture build FSR can't save frames, so F10 wins if both come in on.
+  assert.equal(view({ fsr: ready, renderdoc: true, f10: true, fsrOn: true }).fsrOn, false);
+  assert.match(view({ fsr: { ...ready, capture: false, capture_reason: "No capture build." }, renderdoc: true }).note,
+    /One at a time: FSR replays can't save F10 frames. No capture build./);
+  // With it both stay on, and the note says to press F10 in the FSR replay.
+  const both = view({ fsr: { ...ready, capture: true }, renderdoc: true, f10: true, fsrOn: true });
+  assert.deepEqual([both.f10On, both.fsrOn, both.modsHidden], [true, true, false]);
+  assert.match(both.note, /play it with FSR 4.1 with your mods.*Pause, click inside the game and press F10/);
+  assert.match(view({ fsr: { ...ready, capture: true }, renderdoc: true }).note, /Turn both on/);
+  const fsr = view({ fsr: ready, fsrOn: true, mods: false });
+  assert.deepEqual([fsr.fsrOn, fsr.modsHidden, fsr.mods], [true, false, false]);
+  assert.match(fsr.note, /FSR 4.1 without mods/);
+  assert.match(view({ fsr: ready }).note, /One at a time/);
+  const failed = view({ fsr: { installed: true, available: false, reason: "fsr41c2.exe isn't the verified version." }, fsrOn: true });
+  assert.deepEqual([failed.fsrHidden, failed.fsrDisabled, failed.fsrOn, failed.note],
+    [false, true, false, "fsr41c2.exe isn't the verified version."]);
+  assert.equal(view({ fsr: ready, fsrOn: true, gameRunning: true }).note, "Close World of Tanks first.");
+  assert.equal(view({ fsr: ready, fsrOn: true, jobRunning: true }).note, "Wait for the current task to finish.");
 });

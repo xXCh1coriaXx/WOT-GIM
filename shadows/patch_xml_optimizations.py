@@ -9,6 +9,7 @@ Terrain blending (zz_eu_visual_optimizations.wotmod via VFS override):
 from __future__ import annotations
 
 import argparse
+import json
 from hashlib import sha256
 from io import BytesIO
 from pathlib import Path
@@ -16,16 +17,14 @@ import struct
 import xml.etree.ElementTree as ET
 import zipfile
 
-from build import (
+from shadows.build import (
     CLIENT_VERSION, DEFAULT_CLIENT, MOD_DIRECTORY, PROFILE_STATE, ModPackageIndex, check_client,
     validate_mod_package, write_atomic,
 )
-from patch_water_effects import (
-    PackedNode,
+from textures.scripts.packed_xml import PackedNode, parse_packed_xml, serialize_packed_xml
+from shadows.patch_water_effects import (
     _decode_leaf,
     _node_name,
-    encode_packed_xml,
-    parse_packed_xml,
 )
 
 DEFAULT_VISUAL_WOTMOD = Path(__file__).resolve().parent / "dist/zz_eu_visual_optimizations.wotmod"
@@ -33,8 +32,9 @@ TDL_PKG_MEMBER = "system/data/texture_detail_levels.xml"
 TERRAIN2_PKG_MEMBER = "system/data/terrain2.xml"
 ENGINE_BACKUP = PROFILE_STATE / "engine_config.xml.bak"
 STREAMING_BACKUP = PROFILE_STATE / "streaming_config.xml.bak"
-STOCK_ENGINE_SHA256 = "3c17faff73370936db1caef05adf01a5915e516101fe2812d891e04395981fb7"
-STOCK_STREAMING_SHA256 = "2efc2270258a170522e3853017ad1bb589c9552ed67437014c99d72de6f43553"
+_CLIENT_MANIFEST = json.loads((Path(__file__).resolve().parents[1] / "client_manifest.json").read_text(encoding="utf-8"))
+STOCK_ENGINE_SHA256 = _CLIENT_MANIFEST["STOCK_ENGINE_SHA256"]
+STOCK_STREAMING_SHA256 = _CLIENT_MANIFEST["STOCK_STREAMING_SHA256"]
 
 STREAMING_MODES = ("stock", "midrange", "enthusiast")
 STREAMING_PRECACHE_DEFAULT = "OFF"
@@ -335,16 +335,16 @@ def patch_engine_config(client: Path, *, streaming_mode: str = "stock") -> str:
     bak_path = client / ENGINE_BACKUP
     raw = _verified_config_baseline(cfg_path, bak_path, STOCK_ENGINE_SHA256)
     magic, strings, root = parse_packed_xml(raw)
-    if encode_packed_xml(magic, strings, root) != raw:
+    if serialize_packed_xml(magic, strings, root) != raw:
         raise RuntimeError("engine_config.xml PackedSection round-trip mismatch")
 
     str_names = [s.decode("latin1", errors="replace") for s in strings]
     _apply_engine_streaming_tuning(root, str_names)
 
-    patched = encode_packed_xml(magic, strings, root)
+    patched = serialize_packed_xml(magic, strings, root)
 
     v_magic, v_strings, v_root = parse_packed_xml(patched)
-    if encode_packed_xml(v_magic, v_strings, v_root) != patched:
+    if serialize_packed_xml(v_magic, v_strings, v_root) != patched:
         raise RuntimeError("Patched engine_config.xml round-trip check failed")
     v_names = [s.decode("latin1", errors="replace") for s in v_strings]
     if (
@@ -477,17 +477,17 @@ def patch_streaming_config(client: Path, mode: str = "enthusiast") -> str:
     bak_path = client / STREAMING_BACKUP
     raw = _verified_config_baseline(cfg_path, bak_path, STOCK_STREAMING_SHA256)
     magic, strings, root = parse_packed_xml(raw)
-    if encode_packed_xml(magic, strings, root) != raw:
+    if serialize_packed_xml(magic, strings, root) != raw:
         raise RuntimeError("streaming_config.xml PackedSection round-trip mismatch")
 
     str_names = [s.decode("latin1", errors="replace") for s in strings]
     _strip_children_named(root, str_names, "minScale")
     target = STREAMING_TARGETS[mode]
     _apply_streaming_values(root, str_names, target)
-    patched = encode_packed_xml(magic, strings, root)
+    patched = serialize_packed_xml(magic, strings, root)
 
     v_magic, v_strings, v_root = parse_packed_xml(patched)
-    if encode_packed_xml(v_magic, v_strings, v_root) != patched:
+    if serialize_packed_xml(v_magic, v_strings, v_root) != patched:
         raise RuntimeError("Patched streaming_config.xml round-trip check failed")
     v_names = [s.decode("latin1", errors="replace") for s in v_strings]
     if _read_streaming_values(v_root, v_names) != target or _has_child_named(v_root, v_names, "minScale"):
@@ -509,7 +509,7 @@ def restore_streaming_config(client: Path) -> str:
 
 def _patch_terrain2_bytes(raw: bytes) -> tuple[bytes, float]:
     magic, strings, root = parse_packed_xml(raw)
-    if encode_packed_xml(magic, strings, root) != raw:
+    if serialize_packed_xml(magic, strings, root) != raw:
         raise RuntimeError("terrain2.xml PackedSection round-trip mismatch")
 
     str_names = [s.decode("latin1", errors="replace") for s in strings]
@@ -522,9 +522,9 @@ def _patch_terrain2_bytes(raw: bytes) -> tuple[bytes, float]:
     leaf.own_type = new_ctype
     leaf.own_data = new_data
 
-    patched = encode_packed_xml(magic, strings, root)
+    patched = serialize_packed_xml(magic, strings, root)
     v_magic, v_strings, v_root = parse_packed_xml(patched)
-    if encode_packed_xml(v_magic, v_strings, v_root) != patched:
+    if serialize_packed_xml(v_magic, v_strings, v_root) != patched:
         raise RuntimeError("Patched terrain2.xml round-trip check failed")
     v_names = [s.decode("latin1", errors="replace") for s in v_strings]
     v_leaf = _get_leaf_by_path(v_root, v_names, ("blendGlobalThreshold",))
@@ -576,7 +576,7 @@ def verify_visual_wotmod_bytes(client: Path, contents: bytes) -> dict[str, bool]
         names = [s.decode("latin1", errors="replace") for s in strings]
         leaf = _get_leaf_by_path(root, names, ("blendGlobalThreshold",))
         if (
-            encode_packed_xml(magic, strings, root) != terrain_bytes
+            serialize_packed_xml(magic, strings, root) != terrain_bytes
             or leaf is None
             or leaf.is_section
             or abs(float(_decode_leaf(leaf.ctype, leaf.own_data)) - 1.0) > 1e-4

@@ -1,7 +1,6 @@
 import io
 import json
 import struct
-import sys
 import tempfile
 import threading
 import unittest
@@ -14,9 +13,8 @@ from unittest import mock
 from PIL import Image
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "unified"))
-import web_gui as unified_web_gui
-import wot_common
+from unified import web_gui as unified_web_gui
+from textures.scripts import wot_common
 from unified.web import game_art
 
 
@@ -139,7 +137,7 @@ class GameArtRouteTests(unittest.TestCase):
                     with self.subTest(query=query):
                         self.assertEqual(self.get(base, "/api/game-art?" + query)[0], 404)
                 for running in (True, False):
-                    with mock.patch("running_instances.is_process_running", return_value=running) as probe:
+                    with mock.patch("unified.running_instances.is_process_running", return_value=running) as probe:
                         status, body = self.get(base, "/api/game-running")
                     self.assertEqual((status, json.loads(body)), (200, {"running": running}))
                     probe.assert_called_once_with("WorldOfTanks.exe")

@@ -1,4 +1,28 @@
-  function bindEvents() {
+import { $, PAGE_SIZE, debounce, state, toast } from "./state.js";
+import { apiFetch, getSession } from "./api.js";
+import {
+  defaultScales, flushBeforeReload, flushUnsavedEdits, loadCamoCatalog, setReloading,
+  syncCamoDraftFromSelection, triggerAction,
+} from "./core.js";
+import { TANK_EDITS, tankInfo } from "./tanks.js";
+import { hasUnsavedEdits, renderActivityQueue, updateApplyArea } from "./draft.js";
+import { bindShell, confirmDialog, setDrawerOpen, showPage } from "./shell.js";
+import { renderGarageTiles, renderMyTanks } from "./dashboard.js";
+import {
+  addVehicleToConfig, getVehicleState, loadActiveVehicleTextures, loadCatalog, renderActiveVehicleTextures,
+  renderCamoCatalog, renderCatalogPage, renderCurrentAttachmentSelections, renderVehicleHeader,
+  selectedAttachments, sortedConfigTanks, switchActiveTank, switchVehicleView, unavailableTextures,
+  updateCamoControls,
+} from "./vehicles.js";
+import {
+  applyShadowDeps, applyStandardPreset, collectShadowsConfig, renderShadowFeatureChips, renderTierBadges,
+} from "./shadows.js";
+import { bindReplayEvents } from "./replays.js";
+import { bindInspectorEvents } from "./inspector.js";
+import { bindSettings, renderSettingsAndGit } from "./settings.js";
+import { bindComparisonDialog, openTextureComparison } from "../comparison.js";
+
+  export function bindEvents() {
     bindShell();
     document.querySelectorAll("[data-vehicle-view]").forEach((button) => {
       button.addEventListener("click", () => switchVehicleView(button.dataset.vehicleView));
@@ -254,7 +278,7 @@
       if (state.activeVehicle) deleteConfiguredTank(state.activeVehicle);
     });
     ["vehTexSearch", "vehTexType", "vehTexBuiltOnly", "vehTexCachedOnly"].forEach((id) => {
-      const fn = id === "vehTexSearch" ? W.debounce(() => W.renderActiveVehicleTextures(), 150) : () => W.renderActiveVehicleTextures();
+      const fn = id === "vehTexSearch" ? debounce(() => renderActiveVehicleTextures(), 150) : () => renderActiveVehicleTextures();
       $(id).addEventListener(id === "vehTexSearch" ? "input" : "change", fn);
     });
 
@@ -284,6 +308,12 @@
     };
     $("panel-shadows").addEventListener("input", onShadowsEdit);
     $("panel-shadows").addEventListener("change", onShadowsEdit);
+    renderTierBadges();
+    $("btnStandardPreset").addEventListener("click", () => {
+      if (!state.draft) return;
+      applyStandardPreset();
+      onShadowsEdit({ target: $("shExePatch") });
+    });
 
     $("btnRestoreStock").addEventListener("click", async () => {
       const ok = await confirmDialog({
@@ -299,7 +329,7 @@
       state.catalogShown = PAGE_SIZE;
       renderCatalogPage();
     };
-    $("catalogSearch").addEventListener("input", W.debounce(showFirstResults, 120));
+    $("catalogSearch").addEventListener("input", debounce(showFirstResults, 120));
     $("catalogGarageOnly").addEventListener("change", (e) => {
       state.catalogGarageOnly = e.target.checked;
       showFirstResults();

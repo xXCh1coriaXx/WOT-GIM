@@ -20,13 +20,9 @@ from io import StringIO
 from unittest import mock
 
 REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
-for _p in (os.path.join(REPO_ROOT, "textures", "scripts"), os.path.join(REPO_ROOT, "shadows"),
-           os.path.join(REPO_ROOT, "unified")):
-    if _p not in sys.path:
-        sys.path.insert(0, _p)
 
-import tray_gui  # noqa: E402
-import web_gui  # noqa: E402
+from unified import tray_gui  # noqa: E402
+from unified import web_gui  # noqa: E402
 
 _STATE_DIR = tempfile.TemporaryDirectory()
 _STATE_PATCH = mock.patch.object(web_gui, "GUI_STATE_PATH", os.path.join(_STATE_DIR.name, "gui_state.json"))

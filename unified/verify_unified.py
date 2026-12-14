@@ -5,10 +5,10 @@ verify_unified.py - Unified status, git info, and verification suite for WOT G.I
 
 import argparse
 import locale
+import json
 import os
 import stat
 import subprocess
-import sys
 import tempfile
 import threading
 import time
@@ -16,24 +16,20 @@ import zipfile
 from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional
+from unified.types import Status
+from typing import Any, Callable, Dict, List, Optional, Sequence
 
 REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
-_TEXTURES_SCRIPTS = os.path.join(REPO_ROOT, "textures", "scripts")
-_SHADOWS_DIR = os.path.join(REPO_ROOT, "shadows")
-for _p in (_TEXTURES_SCRIPTS, _SHADOWS_DIR, REPO_ROOT, os.path.dirname(os.path.abspath(__file__))):
-    if _p not in sys.path:
-        sys.path.insert(0, _p)
 
-import game_data_cache  # noqa: E402
-from wot_common import (  # noqa: E402
+from unified import game_data_cache  # noqa: E402
+from textures.scripts.wot_common import (  # noqa: E402
     CAMOS_WOTMOD,
     VRAM_PROFILES,
     bw_path_matches,
     decode_packed_xml,
     normalize_tank_wotmod,
 )
-from wot_discovery import (  # noqa: E402
+from textures.scripts.wot_discovery import (  # noqa: E402
     DEFAULT_CONFIG_PATH,
     camo_archive_matches,
     detect_client_paths,
@@ -44,17 +40,18 @@ from wot_discovery import (  # noqa: E402
     resolve_camo_specs,
     selected_camo_paths,
 )
-import hw_compute  # noqa: E402
-from build_mod import DEFAULT_TEXCONV  # noqa: E402
-from shadows.build import MOD_DIRECTORY as SHADOW_CLIENT_VERSION  # noqa: E402
-from verify_mod import (  # noqa: E402
+from textures.scripts import hw_compute  # noqa: E402
+from textures.scripts.build_mod import DEFAULT_TEXCONV  # noqa: E402
+SHADOW_CLIENT_VERSION = json.loads((Path(__file__).resolve().parents[1] / "client_manifest.json").read_text(encoding="utf-8"))["MOD_DIRECTORY"]
+from textures.scripts.verify_mod import (  # noqa: E402
     DEFAULT_PREFS_FILE,
     _check_game_log_precache,
     _read_preferences_tq,
     check_texture_wotmods,
     sha256_file,
 )
-from unified_core import (  # noqa: E402
+from unified.core.recipe import CLIENT_SPECIFIC_KEYS, client_matches_manifest, effective_core_shadows  # noqa: E402
+from unified.unified_core import (  # noqa: E402
     ATTACHMENT_WOTMOD,
     CORE_WOTMOD,
     SCENERY_SHADOW_MEMBERS,
@@ -74,6 +71,7 @@ from unified_core import (  # noqa: E402
     core_archive_matches,
     ensure_unified_config,
     normalize_shadows,
+    particle_override_conflicts,
     plan_sync,
     resolve_albedo_tank_specs,
     stale_version_packages,
@@ -266,7 +264,7 @@ def _native_shadow_facts(
 
     if exe_present:
         try:
-            import shadow_patcher_gui as spg
+            from shadows import profile_apply as spg
 
             exe_info = _inspect_exe_cached(spg, exe_path)
             exe_state = exe_info.state
@@ -314,7 +312,7 @@ def _native_shadow_facts(
             inspect_failed = True
     elif dll_path.is_file():
         try:
-            import shadow_patcher_gui as spg
+            from shadows import profile_apply as spg
 
             current_proxy, recognized_proxy = _proxy_status_cached(spg, dll_path)
         except Exception:
@@ -354,9 +352,10 @@ def _native_shadow_facts(
 
 
 _VFS_FEATURE_KEYS = ("dynamic_shadows", "soft_scenery_shadows",
-                     "screen_space_reflections", "water_effects", "terrain_visuals")
+                     "screen_space_reflections", "water_effects", "terrain_visuals", "particle_optimization")
 _CASTER_ATLAS_VALUES = (0.2, 0.0001)
 _REMOVAL_PENDING = "Goes away at the next apply"
+PAUSED_DETAIL = "Paused until WOT G.I.M supports this game version"
 
 
 def _scenery_scale_matches(ini: Any, shadows_cfg: Dict[str, Any]) -> bool:
@@ -404,6 +403,8 @@ def _shadow_feature_states(
     facts: Dict[str, Any],
     *,
     data_cache_stale: bool = False,
+    particle_duplicates: Sequence[str] = (),
+    paused: Sequence[str] = (),
 ) -> Dict[str, Dict[str, str]]:
     """Per-control applied state, derived from already-collected status data (no extra I/O)."""
     out: Dict[str, Dict[str, str]] = {}
@@ -420,6 +421,12 @@ def _shadow_feature_states(
         else:
             put(key, "off" if synced else "pending",
                 "Not in the graphics pack" if synced else _REMOVAL_PENDING)
+    if particle_duplicates and shadows_cfg.get("particle_optimization"):
+        put("particle_optimization", "conflict",
+            "Also replaced by " + ", ".join(particle_duplicates) + ". Remove that standalone particle mod.")
+    for key in paused:
+        if key in out:
+            put(key, "paused", PAUSED_DETAIL)
 
     blocked = str(native.get("blocked_reason") or "")
     failed = bool(facts.get("inspect_failed"))
@@ -483,7 +490,7 @@ def get_unified_status(
     prefs_path: str = DEFAULT_PREFS_FILE,
     *,
     include_diagnostics: bool = True,
-) -> Dict[str, Any]:
+) -> Status:
     """Return structured status JSON for the Unified Web GUI /api/status endpoint."""
     client_info = detect_client_paths(game_dir)
     mods_dir = client_info.get("mods_dir", "")
@@ -596,6 +603,10 @@ def get_unified_status(
         enabled_checks.append(camos_insp)
 
     native_shadow, native_facts = _native_shadow_facts(game_dir, shadows_cfg, client_version=version)
+    # Patch day: client-specific graphics wait for an app update; textures and Camera Studio keep working.
+    client_match = not valid_client or client_matches_manifest(game_dir)
+    paused = [] if client_match else [key for key in (*CLIENT_SPECIFIC_KEYS, *NATIVE_FEATURE_KEYS)
+                                      if shadows_cfg.get(key)]
     archive_facts = SyncArchiveFacts(
         client_info=client_info,
         matching_copies=matching_copies,
@@ -613,6 +624,8 @@ def get_unified_status(
     shadow_features = _shadow_feature_states(
         shadows_cfg, bool(core_insp["synced"]), native_shadow, native_facts,
         data_cache_stale=sync_plan["data_cache_refresh"],
+        particle_duplicates=particle_override_conflicts(mods_dir) if shadows_cfg["particle_optimization"] else (),
+        paused=[key for key in paused if key in CLIENT_SPECIFIC_KEYS],
     )
 
     if camos_error or attachments["error"] or replay_studio["error"] or sync_plan["package_errors"]:
@@ -654,6 +667,7 @@ def get_unified_status(
         "game_log_precache": game_log_precache,
         "native_shadow": native_shadow,
         "shadow_features": shadow_features,
+        "client_patch": {"match": client_match, "verified_version": SHADOW_CLIENT_VERSION, "paused": paused},
         "defaults": normalize_defaults(config.get("defaults")),
     }
     if include_diagnostics:
@@ -671,7 +685,7 @@ def _check_unified_core(
     if not os.path.isfile(core_path):
         return False, f"Missing {core_path}"
 
-    shadows = normalize_shadows(config.get("shadows"))
+    shadows, _ = effective_core_shadows(game_dir, normalize_shadows(config.get("shadows")))
     profile = config.get("profile", "enthusiast")
 
     try:
@@ -821,7 +835,7 @@ def run_unified_verification(
     cfg = config if config is not None else ensure_unified_config()
     gdir = game_dir or cfg.get("game_dir", "")
     if out_dir is None:
-        from app_paths import resolve_storage_paths  # noqa: PLC0415
+        from textures.scripts.app_paths import resolve_storage_paths  # noqa: PLC0415
 
         out_dir = resolve_storage_paths(cfg)["out_dir"]
 
@@ -850,8 +864,11 @@ def run_unified_verification(
     _step(3, "Checking texture & camo .wotmods")
     try:
         camo_specs = resolve_camo_specs(gdir, camo_paths, effective_camo_scale(cfg)) if include_camos else []
-        ok_tex = check_texture_wotmods(out_dir, target_tank="all", texconv_path=DEFAULT_TEXCONV,
-                                      tank_specs=active_specs, include_camos=include_camos, camo_specs=camo_specs)
+        # A graphics-only profile has no texture archives to inspect.
+        ok_tex = True
+        if active_specs or include_camos:
+            ok_tex = check_texture_wotmods(out_dir, target_tank="all", texconv_path=DEFAULT_TEXCONV,
+                                          tank_specs=active_specs, include_camos=include_camos, camo_specs=camo_specs)
         if include_camos and not camo_archive_matches(os.path.join(out_dir, CAMOS_WOTMOD), camo_specs):
             print("[FAIL] Camouflage build does not match the current selection and client sources.")
             ok_tex = False

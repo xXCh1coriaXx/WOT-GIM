@@ -1,6 +1,5 @@
 import json
 import os
-import sys
 import tempfile
 import unittest
 import zipfile
@@ -9,9 +8,8 @@ from pathlib import Path
 import numpy as np
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "textures" / "scripts"))
-import mip_splice_experiment as x  # noqa: E402
-from wot_common import build_dds_header, calc_dxt_mip_size, write_wotmod_stored  # noqa: E402
+from textures.scripts import mip_splice_experiment as x  # noqa: E402
+from textures.scripts.wot_common import build_dds_header, calc_dxt_mip_size, write_wotmod_stored  # noqa: E402
 
 
 def sd_chain(w, h, fourcc):

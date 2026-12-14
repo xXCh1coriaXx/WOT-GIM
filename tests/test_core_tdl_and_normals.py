@@ -1,4 +1,3 @@
-import sys
 import tempfile
 import unittest
 import zipfile
@@ -9,14 +8,14 @@ from PIL import Image
 
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "textures" / "scripts"))
-sys.path.insert(0, str(ROOT / "unified"))
 
-import build_mod  # noqa: E402
-import unified_core as core  # noqa: E402
-import web_gui  # noqa: E402
-import wot_common  # noqa: E402
+from textures.scripts import build_mod  # noqa: E402
+from unified import unified_core as core  # noqa: E402
+from unified import web_gui  # noqa: E402
+from textures.scripts import wot_common  # noqa: E402
 
+
+from textures.scripts import upscale_runner as texture_upscale_runner  # noqa: E402
 
 class TestCoreTdlAndNormalPreviews(unittest.TestCase):
     def test_core_tdl_patches_vegetation_and_bam_lodmode(self):
@@ -68,11 +67,11 @@ class TestCoreTdlAndNormalPreviews(unittest.TestCase):
         vk_out = Image.new("RGB", (128, 128), (11, 22, 33))
         ov_out = Image.new("RGB", (128, 128), (44, 55, 66))
         with (
-            mock.patch.object(build_mod, "_should_use_openvino", return_value=True),
-            mock.patch.object(build_mod, "_has_realesrgan_model", return_value=True),
-            mock.patch.object(build_mod, "_has_non_intel_openvino_gpu", return_value=True),
-            mock.patch.object(build_mod, "_has_openvino_npu", return_value=True),
-            mock.patch.object(build_mod, "_run_ncnn_locked", return_value=vk_out) as ncnn_mock,
+            mock.patch.object(texture_upscale_runner, "_should_use_openvino", return_value=True),
+            mock.patch.object(texture_upscale_runner, "_has_realesrgan_model", return_value=True),
+            mock.patch.object(texture_upscale_runner, "_has_non_intel_openvino_gpu", return_value=True),
+            mock.patch.object(texture_upscale_runner, "_has_openvino_npu", return_value=True),
+            mock.patch.object(texture_upscale_runner, "_run_ncnn_locked", return_value=vk_out) as ncnn_mock,
             mock.patch.object(build_mod.ov_upscaler, "upscale_rgb_openvino", return_value=ov_out) as ov_mock,
         ):
             out1 = build_mod._upscale_rgb(im, __file__, "4x-Normal-RG0-DXT5nm", compute_mode="gpu+npu")

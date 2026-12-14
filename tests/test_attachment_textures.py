@@ -1,4 +1,3 @@
-import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -6,9 +5,8 @@ from unittest import mock
 from zipfile import ZIP_STORED, ZipFile
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "textures" / "scripts"))
-import attachment_textures as attachments
-from wot_common import build_dds_header, calc_dxt_mip_size
+from textures.scripts import attachment_textures as attachments
+from textures.scripts.wot_common import build_dds_header, calc_dxt_mip_size
 
 
 def dds(width, height, mips, marker, *, hd=False):

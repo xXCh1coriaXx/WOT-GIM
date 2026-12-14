@@ -9,7 +9,7 @@ import msvcrt
 import os
 from zipfile import ZIP_STORED, ZipFile
 
-from build import PROFILE_STATE, write_atomic
+from shadows.build import PROFILE_STATE, write_atomic
 
 ROLLBACK_GUARDS = "rollback-guards.json"
 
