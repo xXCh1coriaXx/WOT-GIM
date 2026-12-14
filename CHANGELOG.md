@@ -1,7 +1,15 @@
 # Changelog
 
-## Unreleased
+## 1.1.0 (14 December 2026, pre-release)
 
+- **Game updates**: when the game is newer than WOT G.I.M supports, the shader and water options pause by themselves instead of failing the whole build, and a line at the top of the app says so. Tank textures, engine and streaming settings and Camera Studio keep working, and your settings stay as they are.
+- **Graphics**: every option is marked **Mod package** or **Game program**, and **Standard (.wotmod only)** turns the Game program options off in one click.
+- **Settings → Advanced → Export diagnostics** saves the Camera Studio, proxy and FSR logs, your settings and an installation check in one zip for bug reports, without your Windows user name or home folder.
+- **Settings → Storage → Finished upscales per tank** shows how much each tank uses and deletes one tank's files after asking. Files another tank also uses stay.
+- Building a tank shows how far it is: *25% done · 12 of 48 textures*.
+- The Garage reminds you when an enabled tank still has **Size labels** on.
+- **Camera Studio**: a **?** button next to the window's **x** lists the keys. Rebuild Camera Studio to update.
+- For developers: the app is now a Python package (`pip install -e .`, then `python -m unified.web_gui`), with smaller modules, native ES modules in the interface and a quick check script (`scripts/dev/quick_check.py`).
 - **Graphics → Experimental → Particle optimization V3**: off by default. Smoke and fire skip hidden pixels earlier on EU 2.4.2.1 #1011. A standalone particle package installed at the same time shows as **Duplicate mod**.
 - **Replays**: a developer-only **Open replays with FSR 4.1** switch that appears only when the FSR 4.1 lab is next to the app. Any replay recorded in 2.4.2 then plays in the lab's own copy of the game with FSR 4.1.2, with your own mods loaded. The log reports whether RTSS drew its overlay and the FPS it measured.
 - **FSR 4.1 replays** keep upscaling while the replay is paused (FSR used to step aside for paused frames, showing the game's own, blurrier anti-aliasing). A rewind starts FSR's history fresh.

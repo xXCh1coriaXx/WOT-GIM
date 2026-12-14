@@ -53,7 +53,7 @@ That's it. Get close to your tank to see the difference.
 
 **Camera Studio.** In a replay, press **F3** to fly a free camera and **F4** to open the film window. The [Camera Studio guide](docs/CAMERA_STUDIO.md) explains every tab. It only runs in replays, never in a battle.
 
-**Settings.** A list on the left: **Game** (folder and the PC check), **Quality** (the detail new tanks and camouflages get, and video memory), **Storage** (what is kept where, **Move…**, and clean-up that says what it deletes), **App** (start page, window options, version) and **Advanced** (which hardware upscales, folders, Frame Inspector). An amber dot marks a section that needs you.
+**Settings.** A list on the left: **Game** (folder and the PC check), **Quality** (the detail new tanks and camouflages get, and video memory), **Storage** (what is kept where, **Move…**, clean-up that says what it deletes, and each tank's finished upscales), **App** (start page, window options, version) and **Advanced** (which hardware upscales, folders, **Export diagnostics** for bug reports, Frame Inspector). An amber dot marks a section that needs you.
 
 **Frame Inspector.** Save everything the game draws in one frame, for you or an AI agent to study. On the **Replays** page, turn on **Save frames with F10** (and untick **Load my mods** for a stock frame), click a replay, pause where you want and press **F10**. Agents that work in this project find the saved frames on their own. It uses RenderDoc, which you install once in **Settings > Advanced** (**Download RenderDoc**). Open the Inspector from the same place with **Open Frame Inspector**, and use **‹ Settings** to go back.
 
@@ -61,7 +61,7 @@ That's it. Get close to your tank to see the difference.
 
 ![The Graphics page with the shadow options](docs/images/graphics.jpg)
 
-These are on the **Graphics** tab, except the last one. A switch that is off shows no status; one that is on shows **In game**, and **Ready to apply** while a change waits. Click **Apply to game** after changing them.
+These are on the **Graphics** tab, except the last one. A switch that is off shows no status; one that is on shows **In game**, and **Ready to apply** while a change waits. Click **Apply to game** after changing them. Each option is marked **Mod package** (only a `.wotmod` file) or **Game program** (changes `WorldOfTanks.exe` or adds the shadow proxy); **Standard (.wotmod only)** at the top turns the Game program ones off.
 
 | Option | What it does |
 |---|---|
@@ -95,6 +95,8 @@ The three options that change the game program (Longer shadow distance, Sharper 
 ## After a game update
 
 Close the game, open the app and click **Apply to game**. That's all.
+
+If the new game version isn't supported yet, a line at the top of the app says how many graphics options are paused. They are left out of the game until WOT G.I.M is updated, without changing your settings; tank textures and Camera Studio keep working.
 
 ## Uninstall
 

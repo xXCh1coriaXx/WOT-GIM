@@ -25,6 +25,8 @@ Every tab has its own reset button, and a line at the bottom explains what the m
 | **R** | Level the horizon |
 | **T** | Lock on to a tank |
 
+In the game, click **?** next to the window's **x** to see the keys.
+
 ## Camera
 
 Camera and tracking settings carry through a rewind in the same replay. The free camera reacts to shots and hits, and cannon blasts move the trees and grass around them. Choose **Handheld** for operator sway and a softer recoil recovery, or **Fixed** for a steady view with a brief vibration when the gun fires or the tank takes a hit. **Shot & hit reaction** controls the strength in both modes. Each blast reaches the camera in layers: a fast rattle, the blast wave, then the slow heave of the ground. Shells that hit the ground thump through the ground first (1200 m/s) and the air arrives later (343 m/s), so a blast 300 m away shakes the camera nearly a second after the flash. A shell that passes within 14 m whips the camera when it goes by, close blasts punch the lens up to 1.8° wider for a moment, and the hand-held sway shivers for about three seconds after something close. Destroyed tanks and ammo-rack explosions shake hardest. Heavy tanks driving within 25 m make the ground rumble. Shells landing within 120 m of the camera blow the grass and bushes away from the impact (at most four a second); this needs a Camera Studio rebuild. Setting **Shot & hit reaction** to 0 turns all of it off.
