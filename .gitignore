@@ -4,9 +4,19 @@ __pycache__/
 *.wotmod
 *.log
 *.bak
+*.pdb
+*.rdc
+*.wotreplay
+*.pkg
+*.dll
+*.exe
 config.json
 cache_upscaled/
+cache_upscaled.before-e-move/
+cache_upscaled*/
 MOD/
+MOD.before-e-move/
+MOD*/
 dist/
 tools/
 scratch/
@@ -14,6 +24,9 @@ scratch/
 
 installer/.cache/
 installer/build/
+
+rust/target/
+docs/findings/images/
 
 *.egg-info/
 .ruff_cache/

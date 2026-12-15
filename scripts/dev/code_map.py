@@ -10,13 +10,18 @@ ROOT = Path(__file__).resolve().parents[2]
 OUT_PATH = ROOT / ".agents" / "CODE_MAP.md"
 PY_DIRS = ("unified", "textures/scripts", "shadows", "frame_inspector")
 JS_DIR = ROOT / "unified" / "gui_static"
-SKIP_PARTS = {"__pycache__", ".venv", "dist", "build", "proxy"}
+RUST_DIR = ROOT / "rust" / "crates"
+SKIP_PARTS = {"__pycache__", ".venv", "dist", "build", "proxy", "target"}
 MAX_SYMS_PER_FILE = 2
 
 _JS_FN_RE = re.compile(
     r"^(?:export\s+)?(?:async\s+)?function\s+([A-Za-z_$][\w$]*)\s*\(|"
     r"^(?:export\s+)?(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*(?:async\s+)?"
     r"(?:function\b|(?:\([^)]*\)|[A-Za-z_$][\w$]*)\s*=>)"
+)
+_RS_ITEM_RE = re.compile(
+    r"^\s*(?:pub(?:\s*\([^)]*\))?\s+(?:async\s+)?(?:unsafe\s+)?"
+    r"(?:fn|struct|enum|trait|type)\s+([A-Za-z_]\w*)|fn\s+(main)\b)"
 )
 
 
@@ -47,9 +52,18 @@ def _index_js(path: Path) -> list[str]:
     return items
 
 
+def _index_rs(path: Path) -> list[str]:
+    items: list[str] = []
+    for lineno, line in enumerate(path.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
+        m = _RS_ITEM_RE.match(line)
+        if m:
+            items.append(f"{m.group(1) or m.group(2)}:{lineno}")
+    return items
+
+
 def _format_entry(rel_name: str, items: list[str]) -> str:
     if not items:
-        return f"{rel_name}: (none)"
+        return f"{rel_name}: -"
     if len(items) > MAX_SYMS_PER_FILE:
         shown = ",".join(items[:MAX_SYMS_PER_FILE])
         return f"{rel_name}: {shown},+{len(items) - MAX_SYMS_PER_FILE}"
@@ -66,8 +80,11 @@ def generate_code_map() -> str:
         for p in sorted(base.rglob("*.py")):
             if any(part in SKIP_PARTS for part in p.parts):
                 continue
+            items = _index_py(p)
+            if p.name == "__init__.py" and not items:
+                continue
             rel = p.relative_to(base).as_posix()
-            lines.append(_format_entry(rel, _index_py(p)))
+            lines.append(_format_entry(rel, items))
         lines.append("")
 
     if JS_DIR.is_dir():
@@ -75,6 +92,15 @@ def generate_code_map() -> str:
         for p in sorted(JS_DIR.rglob("*.js")):
             rel = p.relative_to(JS_DIR).as_posix()
             lines.append(_format_entry(rel, _index_js(p)))
+        lines.append("")
+
+    if RUST_DIR.is_dir():
+        lines.append("## rust/crates/")
+        for p in sorted(RUST_DIR.rglob("*.rs")):
+            if any(part in SKIP_PARTS for part in p.parts):
+                continue
+            rel = p.relative_to(RUST_DIR).as_posix()
+            lines.append(_format_entry(rel, _index_rs(p)))
         lines.append("")
 
     return "\n".join(lines)
