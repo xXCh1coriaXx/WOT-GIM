@@ -80,7 +80,7 @@ class ExportTests(unittest.TestCase):
         (self.lab / "studio.log").write_text(f"error at {HOME}\\file by Tester", encoding="utf-8")
         body = self._export()
         self.assertTrue(body["ok"])
-        self.assertEqual(body["missing"], ["eu_shadow_proxy.log", "fsr_replay.log"])
+        self.assertEqual(body["missing"], ["eu_shadow_proxy.log", "wot_cpu_opt.log", "fsr_replay.log"])
         self.assertEqual(body["files"], ["studio.log", "config.json", "verify.txt"])
         self.assertEqual(Path(body["path"]).parent, self.data / "diagnostics")
         self.assertRegex(Path(body["path"]).name, r"^wotgim-diagnostics-\d{8}-\d{6}\.zip$")
@@ -96,13 +96,17 @@ class ExportTests(unittest.TestCase):
     def test_logs_truncated_to_last_mib(self):
         big = b"A" * 2048 + b"B" * diagnostics.MAX_LOG_BYTES
         (self.game / "win64" / "eu_shadow_proxy.log").write_bytes(big)
+        (self.game / "win64" / "wot_cpu_opt.log").write_text(f"log at {HOME}\\win64 by Tester", encoding="utf-8")
         body = self._export()
         self.assertIn("eu_shadow_proxy.log", body["files"])
+        self.assertIn("wot_cpu_opt.log", body["files"])
         with zipfile.ZipFile(body["path"]) as archive:
             text = archive.read("eu_shadow_proxy.log").decode()
+            cpu_log = archive.read("wot_cpu_opt.log").decode()
         self.assertTrue(text.startswith("[truncated"))
         self.assertNotIn("A", text.split("\n", 1)[1])
         self.assertEqual(len(text.split("\n", 1)[1]), diagnostics.MAX_LOG_BYTES)
+        self.assertEqual(cpu_log, "log at %USERPROFILE%\\win64 by <user>")
 
     def test_verification_error_is_recorded(self):
         with mock.patch("unified.verify_unified.run_unified_verification", side_effect=RuntimeError("boom")):

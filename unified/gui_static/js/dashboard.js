@@ -1,6 +1,6 @@
 import { $, escapeHtml, formatBytes, state } from "./state.js";
 import { countGraphicsOptions, GRAPHICS_OPTION_KEYS } from "./apply.js";
-import { compareTanks, sizeLabelReminder, tankInfo } from "./tanks.js";
+import { compareTanks, sizeLabelReminderInfo, tankInfo } from "./tanks.js";
 import { canQueueTarget, targetBadgeState } from "./draft.js";
 import { renderVehicleHeader, syncVehicleSelectors } from "./vehicles.js";
 
@@ -191,9 +191,16 @@ import { renderVehicleHeader, syncVehicleSelectors } from "./vehicles.js";
     grid.innerHTML = rows.length
       ? rows.map(({ t, info }) => tankCardHtml(t, info)).join("")
       : `<p class="muted">No tanks yet. Add one to get sharper textures in the game.</p>`;
-    const reminder = sizeLabelReminder(cfg.tanks, state.vehicleFacts);
-    $("garageBadgeReminder").textContent = reminder;
-    $("garageBadgeReminder").hidden = !reminder;
+    const reminder = sizeLabelReminderInfo(cfg.tanks, state.vehicleFacts, state.status?.tanks);
+    const reminderEl = $("garageBadgeReminder");
+    reminderEl.hidden = !reminder.text;
+    if (reminder.text) {
+      reminderEl.innerHTML = `<span>${escapeHtml(reminder.text)}</span>${reminder.action
+        ? `<button type="button" class="link-button badge-reminder-action" data-open-size-labels="${escapeHtml(reminder.action.key)}" data-size-labels-target="${escapeHtml(reminder.action.target)}">${escapeHtml(reminder.action.label)}</button>`
+        : ""}`;
+    } else {
+      reminderEl.textContent = "";
+    }
 
     syncVehicleSelectors();
     if ($("panel-vehicles")?.classList.contains("active") && state.vehicleView === "mine") {

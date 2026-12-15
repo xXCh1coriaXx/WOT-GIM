@@ -138,8 +138,14 @@ def make_handler(config_path: str, job_mgr: JobManager):
             image: Any,
             thumbnail: bool = False,
             cache_control: Optional[str] = None,
+            palette: tuple[tuple[int, int, int, int], ...] = (),
         ) -> None:
-            self._send_bytes(200, "image/png", _encode_texture_png(image, thumbnail=thumbnail), cache_control=cache_control)
+            self._send_bytes(
+                200,
+                "image/png",
+                _encode_texture_png(image, thumbnail=thumbnail, palette=palette),
+                cache_control=cache_control,
+            )
 
         def _serve_static(self, rel_path: str) -> None:
             clean = rel_path.lstrip("/")

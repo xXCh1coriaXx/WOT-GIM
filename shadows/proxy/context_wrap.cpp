@@ -30,12 +30,15 @@ ProxyContext::ProxyContext(ProxyDevice* device, ID3D11DeviceContext* realContext
       m_pyramidPending(false),
       m_lastDsv(nullptr),
       m_lastDsvValid(false),
+      m_lastVS(nullptr),
       m_loggedFirstShadowBind(false),
       m_loggedViewportCount(0),
       m_numViewports(0),
       m_rawViewports{},
       m_numScissors(0),
       m_rawScissors{},
+      m_rsFastCache{},
+      m_activeRS(nullptr),
       m_rawRS(nullptr),
       m_mappedPerViewRes(nullptr),
       m_mappedPerViewData(nullptr),
@@ -46,10 +49,14 @@ ProxyContext::ProxyContext(ProxyDevice* device, ID3D11DeviceContext* realContext
 }
 
 ProxyContext::~ProxyContext() {
-    if (m_rawRS) {
-        m_rawRS->Release();
-        m_rawRS = nullptr;
+    for (size_t i = 0; i < kRsFastCacheSize; ++i) {
+        if (m_rsFastCache[i].stockRS) {
+            m_rsFastCache[i].stockRS->Release();
+            m_rsFastCache[i].stockRS = nullptr;
+        }
     }
+    m_rawRS = nullptr;
+    m_activeRS = nullptr;
     if (m_real) {
         m_real->Release();
         m_real = nullptr;
@@ -143,13 +150,23 @@ void ProxyContext::ApplyScaledRS() {
     if (!m_rawRS) {
         return;
     }
-    if (m_inShadowPass) {
-        ID3D11RasterizerState* adj =
-            m_device->GetBiasAdjustedRS(m_rawRS, m_activeShadowScale, m_activeShadowUpgraded32, m_frontCull);
-        m_real->RSSetState(adj ? adj : m_rawRS);
-    } else {
+    if (!m_inShadowPass) {
         m_real->RSSetState(m_rawRS);
+        return;
     }
+    RsFastEntry& e = *m_activeRS;
+    if (e.scale != m_activeShadowScale || e.upgraded32 != m_activeShadowUpgraded32) {
+        e.scale = m_activeShadowScale;
+        e.upgraded32 = m_activeShadowUpgraded32;
+        e.adjRS[0] = e.adjRS[1] = nullptr;
+    }
+    // Adjusted states are retained by the device cache.
+    auto& adjusted = e.adjRS[m_frontCull ? 1 : 0];
+    if (!adjusted) {
+        adjusted = m_device->GetBiasAdjustedRS(m_rawRS, e.scale, e.upgraded32, m_frontCull);
+        if (!adjusted) adjusted = m_rawRS;
+    }
+    m_real->RSSetState(adjusted);
 }
 
 void ProxyContext::ResetTrackedState() {
@@ -164,12 +181,11 @@ void ProxyContext::ResetTrackedState() {
     m_pyramidPending = false;
     m_lastDsv = nullptr;
     m_lastDsvValid = false;
+    m_lastVS = nullptr;
     m_numViewports = 0;
     m_numScissors = 0;
-    if (m_rawRS) {
-        m_rawRS->Release();
-        m_rawRS = nullptr;
-    }
+    m_rawRS = nullptr;
+    m_activeRS = nullptr;
     m_mappedPerViewRes = nullptr;
     m_mappedPerViewData = nullptr;
 }
@@ -243,31 +259,61 @@ void STDMETHODCALLTYPE ProxyContext::PSSetSamplers(
 void STDMETHODCALLTYPE ProxyContext::VSSetShader(
     ID3D11VertexShader* pVertexShader, ID3D11ClassInstance* const* ppClassInstances, UINT NumClassInstances) {
     m_real->VSSetShader(pVertexShader, ppClassInstances, NumClassInstances);
-    const bool frontCull = m_device->IsFrontCullVS(pVertexShader);
-    if (frontCull != m_frontCull) {
-        m_frontCull = frontCull;
-        if (m_inShadowPass) {
+    m_lastVS = pVertexShader;
+    if (m_inShadowPass) {
+        const bool frontCull = m_device->IsFrontCullVS(pVertexShader);
+        if (frontCull != m_frontCull) {
+            m_frontCull = frontCull;
             ApplyScaledRS();
         }
     }
 }
 
+namespace {
+LONG redirected = 0;
+LONG slowWrites = 0;
+LONGLONG maxWriteTicks = 0;
+}
+
+void LogSlowMaps() {
+    ProxyLog(1, "Staging redirected=%ld slowWrites=%ld maxWriteTicks=%lld",
+             redirected, slowWrites, maxWriteTicks);
+}
+
 HRESULT STDMETHODCALLTYPE ProxyContext::Map(
     ID3D11Resource* pResource, UINT Subresource, D3D11_MAP MapType, UINT MapFlags,
     D3D11_MAPPED_SUBRESOURCE* pMappedResource) {
+    if (m_isImmediate && MapType == D3D11_MAP_WRITE && !Subresource && !MapFlags && pMappedResource) {
+        LARGE_INTEGER before, after;
+        QueryPerformanceCounter(&before);
+        bool routed = m_upload.begin(m_real, pResource, pMappedResource);
+        HRESULT result = routed ? S_OK : m_real->Map(pResource, Subresource, MapType, MapFlags, pMappedResource);
+        QueryPerformanceCounter(&after);
+        if (routed) ++redirected;
+        else m_upload.invalidate(pResource);
+        LONGLONG ticks = after.QuadPart - before.QuadPart;
+        if (ticks >= 3000) ++slowWrites;
+        if (ticks > maxWriteTicks) maxWriteTicks = ticks;
+        return result;
+    }
+    if (MapType != D3D11_MAP_READ) m_upload.invalidate(pResource);
     HRESULT hr = m_real->Map(pResource, Subresource, MapType, MapFlags, pMappedResource);
     // Per-view CBs are dynamic: only DISCARD/NO_OVERWRITE maps can target them. The
     // GetPrivateData lookup is last because it is the only non-trivial check.
     if (!g_binaryPatchAActive && SUCCEEDED(hr) && Subresource == 0 &&
         (MapType == D3D11_MAP_WRITE_DISCARD || MapType == D3D11_MAP_WRITE_NO_OVERWRITE) &&
-        pMappedResource && pMappedResource->pData && IsPerViewConstantBuffer(pResource)) {
-        m_mappedPerViewRes = pResource;
-        m_mappedPerViewData = pMappedResource->pData;
+        pMappedResource && pMappedResource->pData) {
+        bool overflow = false;
+        if (m_device->IsPerViewCbFast(pResource, &overflow) || (overflow && IsPerViewConstantBuffer(pResource))) {
+            m_mappedPerViewRes = pResource;
+            m_mappedPerViewData = pMappedResource->pData;
+        }
     }
     return hr;
 }
 
 void STDMETHODCALLTYPE ProxyContext::Unmap(ID3D11Resource* pResource, UINT Subresource) {
+    if (!Subresource && m_upload.finish(m_real, pResource)) return;
     if (Subresource == 0 && pResource && pResource == m_mappedPerViewRes && m_mappedPerViewData) {
         if (m_inShadowPass) {
             PatchPerViewShadowBias(m_mappedPerViewData, m_activeShadowScale, &m_loggedPerViewBiasCount);
@@ -369,7 +415,7 @@ bool ProxyContext::UpdateShadowPassState(ID3D11DepthStencilView* pDepthStencilVi
     m_lastDsvValid = true;
 
     ShadowAtlasTag tag = {};
-    const bool tagged = QueryShadowTag(pDepthStencilView, &tag);
+    const bool tagged = pDepthStencilView ? m_device->QueryShadowTagFast(pDepthStencilView, &tag) : false;
     // The scenery atlas only gets more pixels. Its casters keep the game's bias, culling and constants.
     bool newInShadow = tagged && tag.kind != kSceneryAtlas;
     uint32_t newScale = tagged ? tag.scale : 1u;
@@ -384,6 +430,11 @@ bool ProxyContext::UpdateShadowPassState(ID3D11DepthStencilView* pDepthStencilVi
     m_activeAtlasWidth = tag.origWidth;
     m_activeAtlasHeight = tag.origHeight;
     m_activeShadowUpgraded32 = newUpgraded32;
+    if (newInShadow && changed) {
+        m_frontCull = m_lastVS ? m_device->IsFrontCullVS(m_lastVS) : false;
+    } else if (!newInShadow) {
+        m_frontCull = false;
+    }
 
     if (newInShadow && !m_loggedFirstShadowBind) {
         m_loggedFirstShadowBind = true;
@@ -474,19 +525,24 @@ void STDMETHODCALLTYPE ProxyContext::DispatchIndirect(
 
 void STDMETHODCALLTYPE ProxyContext::RSSetState(ID3D11RasterizerState* pRasterizerState) {
     if (pRasterizerState != m_rawRS) {
+        // A slot owns one reference. Rebinding a cached state requires no COM traffic.
+        m_activeRS = nullptr;
         if (pRasterizerState) {
-            pRasterizerState->AddRef();
-        }
-        if (m_rawRS) {
-            m_rawRS->Release();
+            uintptr_t key = reinterpret_cast<uintptr_t>(pRasterizerState);
+            auto& e = m_rsFastCache[((key >> 5) ^ (key >> 12)) % kRsFastCacheSize];
+            if (e.stockRS != pRasterizerState) {
+                pRasterizerState->AddRef();
+                if (e.stockRS) e.stockRS->Release();
+                e = {};
+                e.stockRS = pRasterizerState;
+            }
+            m_activeRS = &e;
         }
         m_rawRS = pRasterizerState;
     }
 
     if (m_inShadowPass && pRasterizerState) {
-        ID3D11RasterizerState* adj =
-            m_device->GetBiasAdjustedRS(pRasterizerState, m_activeShadowScale, m_activeShadowUpgraded32, m_frontCull);
-        m_real->RSSetState(adj ? adj : pRasterizerState);
+        ApplyScaledRS();
     } else {
         m_real->RSSetState(pRasterizerState);
     }
@@ -537,17 +593,20 @@ void STDMETHODCALLTYPE ProxyContext::RSSetScissorRects(UINT NumRects, const D3D1
 void STDMETHODCALLTYPE ProxyContext::CopySubresourceRegion(
     ID3D11Resource* pDstResource, UINT DstSubresource, UINT DstX, UINT DstY, UINT DstZ,
     ID3D11Resource* pSrcResource, UINT SrcSubresource, const D3D11_BOX* pSrcBox) {
+    m_upload.invalidate(pDstResource);
     m_real->CopySubresourceRegion(
         pDstResource, DstSubresource, DstX, DstY, DstZ, pSrcResource, SrcSubresource, pSrcBox);
 }
 
 void STDMETHODCALLTYPE ProxyContext::CopyResource(ID3D11Resource* pDstResource, ID3D11Resource* pSrcResource) {
+    m_upload.invalidate(pDstResource);
     m_real->CopyResource(pDstResource, pSrcResource);
 }
 
 void STDMETHODCALLTYPE ProxyContext::UpdateSubresource(
     ID3D11Resource* pDstResource, UINT DstSubresource, const D3D11_BOX* pDstBox,
     const void* pSrcData, UINT SrcRowPitch, UINT SrcDepthPitch) {
+    m_upload.invalidate(pDstResource);
     if (!g_binaryPatchAActive && m_inShadowPass && DstSubresource == 0 && !pDstBox && pSrcData &&
         IsPerViewConstantBuffer(pDstResource)) {
         alignas(16) uint8_t tempBuf[kPerViewCbSize];
@@ -561,6 +620,7 @@ void STDMETHODCALLTYPE ProxyContext::UpdateSubresource(
 
 void STDMETHODCALLTYPE ProxyContext::CopyStructureCount(
     ID3D11Buffer* pDstBuffer, UINT DstAlignedByteOffset, ID3D11UnorderedAccessView* pSrcView) {
+    m_upload.invalidate(pDstBuffer);
     m_real->CopyStructureCount(pDstBuffer, DstAlignedByteOffset, pSrcView);
 }
 
@@ -604,6 +664,7 @@ void STDMETHODCALLTYPE ProxyContext::ResolveSubresource(
 
 void STDMETHODCALLTYPE ProxyContext::ExecuteCommandList(
     ID3D11CommandList* pCommandList, WINBOOL RestoreContextState) {
+    m_upload.invalidate();
     m_real->ExecuteCommandList(pCommandList, RestoreContextState);
     if (!RestoreContextState) {
         ResetTrackedState();

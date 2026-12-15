@@ -295,6 +295,7 @@ def handle_api_texture_image(self, data):
         self._send_json(400, {"error": "Invalid texture selection"})
         return
 
+    camo_palette: tuple[tuple[int, int, int, int], ...] = ()
     if attachment_id:
         if not attachment_id.isascii() or not attachment_id.isdecimal() or len(attachment_id) > 10:
             self._send_json(400, {"error": "Invalid 3D attachment ID"})
@@ -315,6 +316,7 @@ def handle_api_texture_image(self, data):
         if camo is None:
             self._send_json(404, {"error": "This camouflage texture isn't in the game files"})
             return
+        camo_palette = camo.palette
         if variant == "vanilla":
             archive, entry = camo.package, camo.source
         else:
@@ -337,7 +339,7 @@ def handle_api_texture_image(self, data):
         is_normal = _is_normal_preview_entry(entry)
         if thumb:
             mtime_ns = os.stat(archive).st_mtime_ns
-            data = _cached_thumbnail_png(str(archive), entry, mtime_ns, normal_map=is_normal)
+            data = _cached_thumbnail_png(str(archive), entry, mtime_ns, normal_map=is_normal, palette=camo_palette)
             self._send_bytes(200, "image/png", data, cache_control="private, max-age=300")
         else:
             if not self.texture_preview_slots.acquire(timeout=2):
@@ -346,7 +348,7 @@ def handle_api_texture_image(self, data):
             try:
                 from PIL import Image
                 with zipfile.ZipFile(archive) as zf, zf.open(entry) as dds, Image.open(dds) as image:
-                    data = _encode_texture_png(image, normal_map=is_normal)
+                    data = _encode_texture_png(image, normal_map=is_normal, palette=camo_palette)
             finally:
                 self.texture_preview_slots.release()
             self._send_bytes(200, "image/png", data, cache_control="private, max-age=300")
@@ -369,7 +371,13 @@ def handle_api_preview(self, data):
         self._send_json(400, {"error": "Invalid preview filename"})
         return
     try:
-        if data.get("full") == ["1"] and full.suffix.lower() == ".png":
+        camo_entry = (data.get("entry", [""])[0] or "").strip()
+        camo_palette: tuple[tuple[int, int, int, int], ...] = ()
+        if camo_entry and is_camo_entry(camo_entry) and cfg.get("game_dir"):
+            camo = scan_camo_catalog(cfg["game_dir"]).get(camo_entry)
+            if camo is not None:
+                camo_palette = camo.palette
+        if data.get("full") == ["1"] and full.suffix.lower() == ".png" and not camo_palette:
             self._send_bytes(200, "image/png", full.read_bytes(), cache_control="private, max-age=300")
         else:
             from PIL import Image
@@ -378,6 +386,7 @@ def handle_api_preview(self, data):
                     im,
                     thumbnail=data.get("full") != ["1"],
                     cache_control="private, max-age=300",
+                    palette=camo_palette,
                 )
     except FileNotFoundError:
         self._send_json(404, {"error": "Preview file not found"})

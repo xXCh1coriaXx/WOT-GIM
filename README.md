@@ -1,149 +1,148 @@
 # WOT G.I.M
 
-**Graphics Improvement Mod for World of Tanks (EU).** Sharper tanks, better shadows, nicer water.
+**Graphics Improvement Mod for World of Tanks (EU).** Sharper tanks, deeper shadows, nicer water, and smoother frame times—built for your own PC.
 
-It uses AI to add detail to tank and camouflage textures, and gives you extra graphics options the game doesn't have. Don't like the result? One click puts the game back to normal.
+WOT G.I.M uses local AI upscaling to bring out crisp detail on your favourite tanks and camouflages, and adds extra graphics and CPU tuning options the game doesn't have. Everything stays non-destructive: one click puts World of Tanks back to stock.
 
 ![The Garage page with eight tanks, all up to date in the game](docs/images/garage.jpg)
 
 ## What you get
 
-- **Sharper tanks.** Pick the tanks you want, and their textures are upscaled by up to 4× (8K at most).
-- **Sharper camouflages and 3D attachments.**
-- **Better graphics.** Smoother shadows that reach further, softer building shadows, extended reflections and water wakes for every tank.
-- **Camera Studio.** Fly a free camera through your replays and make films with slow motion, blur and tank-mounted views.
+- **4× sharper tanks (up to 8K):** Pick only the tanks you drive and upscale their hull, turret, gun, and tracks locally on your GPU, Intel NPU, or CPU.
+<!-- ![Before and after 4x tank texture upscale in the garage](docs/images/showcase-tank-4x.jpg) -->
+- **Sharper camouflages & 3D attachments:** Enhance equipped camo patterns and 3D attachments (2×) per tank.
+- **Extended shadows & sniper focus:** Tank shadows reach 600 m with stable cascade fit, softer edges, sharper distant shadows, and a sniper-view shadow focus.
+<!-- ![Extended 600 m tank shadows and sniper-view shadow focus](docs/images/showcase-shadows-sniper.jpg) -->
+- **Reflections & water trails:** Stronger screen-space reflections (SSR), smoother ground blending, and water wakes for every tracked tank.
+<!-- ![Extended screen-space reflections and tank water trails](docs/images/showcase-reflections-water.jpg) -->
+- **CPU & frame-time optimizer (`win64\version.dll`):** V16 reduces frame-time spikes on hybrid CPUs and Python 2.7 tank re-entry with cleanup-safe Scaleform AS3 playlist traversal, guarded perk snapshot caching, non-recording warmup timing, P/E-core thread pinning, and UI pacing.
+- **Camera Studio & Replays:** Browse battles by day, damage, or mastery, and press **F3**/**F4** in replays for a free camera, slow motion, depth blur, and 5 film looks.
+<!-- ![Camera Studio free camera with film look in a replay](docs/images/showcase-camera-studio-film.jpg) -->
 
-You need Windows 10 or 11 (64-bit) and the EU version of World of Tanks. Upscaling runs on your own PC, on the graphics card, an Intel NPU or the CPU. The [changelog](CHANGELOG.md) lists what's new.
+> **Requirements:** Windows 10 or 11 (64-bit) and the EU version of World of Tanks. See the [changelog](CHANGELOG.md) for what's new in **1.2.0**.
 
-## Install
+---
 
-1. Download `WOT-GIM-Setup-<version>.exe` from the [latest release](https://github.com/xXCh1coriaXx/WOT-GIM/releases/latest) and run it. You don't need administrator rights.
-2. Windows may say the app is unrecognized, because the installer isn't signed. Click **More info → Run anyway**.
-3. Choose a **data folder** on a drive with plenty of space. It can grow past 10 GB.
-4. If the installer offers to add something missing (WebView2 or Visual C++), say yes.
+## Install & set up in 3 steps
 
-## Set it up (once)
-
-1. Start **WOT G.I.M** from the Start menu. The top of the **Garage** walks you through the first start: choose the game folder, install what's missing, add your first tank, apply.
-2. **Settings > Game** has the same steps. It shows **This PC is ready**, or lists only what is missing. **Install what's missing** runs the steps one after another (the upscaler tools, OpenVINO, which makes upscaling faster on AMD and Intel hardware, and the AI models), and stops if one fails. **Show all checks** lists everything with versions and device names.
-3. Check the game folder in the same place. It's usually found for you. If not, click **Find it** or **Change…**.
-
-## Improve your first tank
-
-1. **Close World of Tanks.**
-2. In the **Garage**, click **Add tank**, search for your tank (the real name works, accents don't matter) or use the flag, tier and class buttons, and click **Add**. With garage data, only your garage tanks show until you search. Use the **‹ Garage** button to go back.
-3. Click **Apply to game** at the top of the Garage (it also shows at the bottom of every other page when there is something to apply). The first build of a tank takes a while. Later builds are much quicker.
-4. Start the game and set **Texture Quality** to **Maximum**. After your first apply, the Garage reminds you of this once.
+1. **Install WOT G.I.M:** Download `WOT-GIM-Setup-<version>.exe` from the [latest release](https://github.com/xXCh1coriaXx/WOT-GIM/releases/latest) and run it (no admin rights needed). If Windows SmartScreen warns that the installer isn't signed, click **More info → Run anyway**. Pick a **data folder** on a drive with plenty of free space (it can grow past 10 GB) and accept WebView2 or Visual C++ if offered.
+2. **Run the first-start check:** Open **WOT G.I.M** from the Start menu. The **Garage** guides you through confirming your World of Tanks folder (or click **Find it** / **Change…** in **Settings > Game**) and clicking **Install what's missing** to fetch the local AI models, upscaler tools, and OpenVINO.
+3. **Improve your first tank:**
+   - **Close World of Tanks.**
+   - In the **Garage**, click **Add tank**, search by name (accents don't matter) or filter by flag, tier, and class, then click **Add**.
+   - Click **Apply to game** at the top of the Garage (the first build takes a little while; later updates are much faster).
+   - Launch World of Tanks and set **Texture Quality** to **Maximum**.
 
 ![The Add tank page with flag, tier and class buttons](docs/images/add-tank.jpg)
 
-That's it. Get close to your tank to see the difference.
+Get close to your tank in the garage or battle to see the difference.
+
+---
 
 ## More you can do
 
-**Camouflages.** In the **Garage**, open a tank and turn on **Make sharper** for the patterns it has equipped.
+- **Camouflages & 3D attachments:** Open any tank in the **Garage** and enable **Make sharper** on its equipped camouflages. For 3D attachments, click **Apply to game** once, load the in-game Garage so WOT G.I.M sees what is mounted, then enable **Make sharper (2×)** per attachment.
+- **Before & after texture viewer:** Click any texture on a tank's page to open the comparison slider. Press **V** to toggle original vs. upscaled, and **[** / **]** to cycle textures.
+<!-- ![Interactive before and after tank texture comparison viewer](docs/images/showcase-texture-compare.jpg) -->
+- **Replays:** The **Replays** tab groups your battles by day with tank, map, damage, kills, and mastery badges. Filter by wins, Ace Tanker, or your own tanks, and click any row to launch it (close World of Tanks first).
+- **Camera Studio:** Switch it on at the top of **Replays**, click **Apply to game**, then open a replay and press **F3** (free camera) and **F4** (film window). See the [Camera Studio guide](docs/CAMERA_STUDIO.md) for every tab and keybind. Runs in replays only, never in live battles.
+- **Settings & Frame Inspector:** Configure game paths (**Game**), default upscale quality & VRAM tier (**Quality**), disk usage & per-tank cleanup (**Storage**), startup/window options (**App**), and hardware device, diagnostics zip export, or RenderDoc-based **Frame Inspector** (**Advanced**). To capture a frame, enable **Save frames with F10** on **Replays**, pause in a replay, and press **F10**.
 
-**3D attachments.** Click **Apply to game** once, start the game and wait for the Garage to load. The app then knows what your tanks have equipped, and you can turn on **Make sharper (2×)** for each attachment on the tank's page.
+---
 
-**Compare before and after.** Click any texture on a tank's page. Drag the slider, press **V** to switch between the original and upscaled version, and use **[** and **]** to change texture.
-
-**Replays.** The **Replays** tab lists your battles by day, with the tank, map and (for battles recorded to the end) the result. Search, or filter by tank, wins, Ace Tanker and your own tanks, and sort by newest, damage or kills. Click a row to open that replay: it starts World of Tanks, which must be closed first.
-
-**FSR 4.1 replays (developers only).** On a PC that has the FSR 4.1 lab (`fsr41-lab`, `fsr41-evaluation` and the `FSR41-Replay-C1` replay copy next to this folder), the Replays tab shows an **Open replays with FSR 4.1** switch. While it's on, clicking a replay (or **Open another replay…**) asks for confirmation and then plays it in that separate copy of the game with AMD FSR 4.1.2 Native AA (1440p, TSSAA Maximum, AMD sharpening 0.15, the game's sharpening off on FSR frames) and stock TSSAA as fallback. The switch is off whenever the app starts, and normal play and **Apply to game** never use FSR. The copy is EU 2.4.2.1, so only replays recorded in 2.4.2 can play; others are refused with the reason. The app copies the exact replay into the copy's `replays` folder for the run and removes it afterwards, and it never overwrites a different file with the same name. Your own mods (everything in the game's `mods\2.4.2.1` and `res_mods\2.4.2.1` folders, including the G.I.M graphics pack with Particle optimization V3) are copied into the copy after the lab's checks pass and removed when the run ends, so the first seconds of each run go to copying them (about 1.7 GB here). FSR keeps upscaling while the replay is paused. Turn on **Save frames with F10** as well to save frames with FSR in them; this needs the lab's capture build (`fsr41-lab/gate-c/build_capture.py`). At the end, the log says whether RivaTuner Statistics Server hooked the game and drew its overlay, with the FPS RTSS measured. Before starting, the app checks the lab files against the versions that passed testing, refuses links and a copy that overlaps your game folder, and waits until World of Tanks and the FSR worker are closed. The lab's own checks then run as before. FSR was only tested on the lab's Cliff replay; other maps fall back to stock TSSAA where the lab can't verify a frame. Close the game normally when the replay ends; the result and whether the copy's original proxy was put back appear in the log, and the full output is saved as `fsr_replay.log` in the data folder. The switch is hidden when the lab isn't there. Installed copies don't include the lab or any AMD files.
-
-**Camera Studio.** In a replay, press **F3** to fly a free camera and **F4** to open the film window. The [Camera Studio guide](docs/CAMERA_STUDIO.md) explains every tab. It only runs in replays, never in a battle.
-
-**Settings.** A list on the left: **Game** (folder and the PC check), **Quality** (the detail new tanks and camouflages get, and video memory), **Storage** (what is kept where, **Move…**, clean-up that says what it deletes, and each tank's finished upscales), **App** (start page, window options, version) and **Advanced** (which hardware upscales, folders, **Export diagnostics** for bug reports, Frame Inspector). An amber dot marks a section that needs you.
-
-**Frame Inspector.** Save everything the game draws in one frame, for you or an AI agent to study. On the **Replays** page, turn on **Save frames with F10** (and untick **Load my mods** for a stock frame), click a replay, pause where you want and press **F10**. Agents that work in this project find the saved frames on their own. It uses RenderDoc, which you install once in **Settings > Advanced** (**Download RenderDoc**). Open the Inspector from the same place with **Open Frame Inspector**, and use **‹ Settings** to go back.
-
-### Graphics options
+## Graphics & CPU optimizer options
 
 ![The Graphics page with the shadow options](docs/images/graphics.jpg)
 
-These are on the **Graphics** tab, except the last one. A switch that is off shows no status; one that is on shows **In game**, and **Ready to apply** while a change waits. Click **Apply to game** after changing them. Each option is marked **Mod package** (only a `.wotmod` file) or **Game program** (changes `WorldOfTanks.exe` or adds the shadow proxy); **Standard (.wotmod only)** at the top turns the Game program ones off.
+All options below live on the **Graphics** tab (except Video memory, in **Settings > Quality**). Active switches show **In game**, or **Ready to apply** while pending. Each option is tagged **Mod package** (`.wotmod` only) or **Game program** (patches `WorldOfTanks.exe` or adds a native proxy DLL); click **Standard (.wotmod only)** at the top to turn all Game program options off in one click.
 
-| Option | What it does |
+| Option | Type | What it does |
+|---|---|---|
+| **Softer tank and tree shadows** | Mod package | Smoother shadow edges on tanks and foliage. |
+| **Soft building shadows** | Mod package | Contact-hardening shadows on buildings, bridges, and distant trees. Needs **Shadow Quality: Maximum**. |
+| **Extended screen-space reflections (SSR)** | Mod package | Finer reflection detail and stronger reflections near screen edges (independent of tank shadows). |
+| **Water trails for every tank** | Mod package | Tracked tanks leave wakes in shallow water. If missing, run **Tools → Rebuild everything**. |
+| **Smoother ground blending** | Mod package | Uses the RU client's terrain blending setting for smoother ground transitions. |
+| **Longer shadow distance** | Game program | Extends tank and dynamic shadows to 600 m with fixed cascade weights and stable cascade fit (`EU 2.4.2.1 #1011`). |
+| **Sharper shadows far away** | Game program | Keeps shadows crisp at distance with sniper-view tank focus (`EU 2.4.2.1 #1011`). Needs *Longer shadow distance*. |
+| **High-resolution shadows** | Game program | 2×–4× shadow atlas resolution (`EU 2.4.2.1 #1011`). Start with 3×; 4× needs a strong GPU. |
+| **Sharper building shadows (experimental)** | Game program | Doubles building/landscape shadow resolution (~150 MB extra VRAM). Off by default; needs *High-resolution shadows*. |
+| **CPU & frame-time optimizer** | Game program | `win64\version.dll` (V16): P/E-core pinning, TBB cap (`TbbThreads=4`), Wwise async SoundBank preload, cleanup-safe GFx AS3 playlist traversal, guarded perk snapshot fast-path, non-recording warmup clock, and UI pacing (`EU 2.4.2.1 #1011`). On by default for new profiles; off in Safe Mode (`-safe`). |
+| **Particle optimization V3 (experimental)** | Mod package | Smoke and fire skip hidden pixels earlier (`EU 2.4.2.1 #1011`). Off by default; remove standalone `WOT-GIM-particles` mods if flagged **Duplicate mod**. |
+| **Video memory** (*Settings > Quality*) | App setting | Auto-detected from your GPU (**16 GB+**, **8–12 GB**, or **< 8 GB**) to tune texture streaming. |
+
+> **Client version note:** **Game program** options target **EU client 2.4.2.1 #1011**. After a game update, if the new client isn't supported yet, those options pause automatically while tank textures and Camera Studio keep working.
+
+### Quick actions
+
+| Button | What it does |
 |---|---|
-| Softer tank and tree shadows | Smoother shadow edges. |
-| Soft building shadows | Shadows of buildings, bridges and distant trees are sharp where they touch the ground and softer the higher the object is. Needs the game's Shadow Quality on Maximum. |
-| Extended screen-space reflections (SSR) | Sharpens fine reflection detail and keeps reflections stronger near screen edges. GPU cost varies by scene. |
-| Water trails for every tank | Tracked tanks leave wakes in shallow water. If trails are missing, use **Tools → Rebuild everything**. |
-| Smoother ground blending | Uses the RU client's setting for how ground textures mix where they meet. |
-| Longer shadow distance | Tank and dynamic object shadows reach 600 m. Fixed cascade weights keep nearby shadows detailed when the view widens. Use **Apply to game** again to update an older installation. |
-| Sharper shadows far away | Keeps shadows sharp further away. Needs Longer shadow distance. |
-| High-resolution shadows | Higher-resolution shadows. 3× is a good start; 4× needs a strong card. |
-| Sharper building shadows (experimental) | Doubles the resolution of building and landscape shadows, for about 150 MB more video memory. Easiest to see when zoomed in on distant places. Off by default. Needs High-resolution shadows. |
-| Particle optimization V3 (experimental) | Smoke and fire skip hidden pixels earlier, so dense effects cost less GPU time; they should look the same. Off by default, EU 2.4.2.1 #1011 only. Measured on saved Steppes frames (up to 0.3 ms less particle time on an RX 9070 XT), not yet in live play. Remove any standalone `WOT-GIM-particles` package first: the option shows **Duplicate mod** while one is installed. |
-| Video memory (in **Settings > Quality**) | Picked for you from your card: **16 GB or more**, **8 to 12 GB**, or **Less than 8 GB**. |
+| **Apply to game** | Saves changes, builds new/changed packs, and installs them (waits if World of Tanks is running). |
+| **Save for later / Discard** | Keeps pending edits without applying, or drops them. |
+| **Tools → Rebuild everything** | Rebuilds all packages from scratch if something looks off. |
+| **Tools → Check installation** | Verifies all installed mod files and proxies. |
+| **Remove everything** | Removes all WOT G.I.M files from the game and restores stock executables (keeps your settings and texture cache). |
 
-Ambient occlusion uses the game's own shaders and graphics setting. **Graphics → Reflections** controls the SSR mod independently of tank shadows and water trails. It starts on for new profiles. Older profiles without a saved SSR choice inherit the tank-shadow setting. To restore the game's reflections, turn the switch off and choose **Apply to game**.
+---
 
-The three options that change the game program (Longer shadow distance, Sharper shadows far away, High-resolution shadows) only work on **EU client 2.4.2.1 #1011**. On other versions they stay off until the mod is updated. The texture features work on any version.
+## After a game update & uninstall
 
-### The buttons
+- **After a WoT patch:** Close the game, open **WOT G.I.M**, and click **Apply to game**. Unsupported EXE/proxy options pause safely until WOT G.I.M is updated.
+- **Uninstall:** Close the game and WOT G.I.M (including the system tray icon), then uninstall from **Windows Settings → Apps**. The uninstaller restores the game folder and keeps your data folder (settings, saved frames, and texture cache).
 
-| Button | Use it to |
-|---|---|
-| **Apply to game** | Save your changes, build what's new or changed and put it in the game. It waits while World of Tanks is running. **Save for later** keeps your changes without applying them, and **Discard** drops them. |
-| **Tools → Rebuild everything** | Build everything again if something looks wrong. |
-| **Tools → Check installation** | Check that everything is installed correctly. |
-| **Tools → Reload app** | Reload the app. |
-| **Tools → Quit** | Stop the app. |
-| **Remove everything** | Remove all WOT G.I.M packages from the game and put the original game files back (on the Graphics tab). Your settings and finished upscales stay on this PC. |
-
-## After a game update
-
-Close the game, open the app and click **Apply to game**. That's all.
-
-If the new game version isn't supported yet, a line at the top of the app says how many graphics options are paused. They are left out of the game until WOT G.I.M is updated, without changing your settings; tank textures and Camera Studio keep working.
-
-## Uninstall
-
-Close the game and the app, then uninstall from **Windows Settings → Apps**. The uninstaller restores the configured game and keeps the data folder with your settings, saved frames and texture cache.
+---
 
 ## Something not right?
 
 | Problem | Try this |
 |---|---|
-| The game isn't found | In **Settings > Game**, choose the main World of Tanks folder. |
-| "File is in use" | Close the game and the Wargaming launcher, then try again. |
-| Textures don't look sharper | Set Texture Quality to **Maximum** and get close to the tank. The game uses smaller textures at a distance on purpose. |
-| Water trails are missing on other tracked tanks | Close the game and use **Tools → Rebuild everything**. The next game start takes a little longer. |
-| I want proof it's working | Turn on **Size labels** for the tank and click **Apply to game**. Coloured labels on the tank show which texture size is loaded. Turn them off when you're done. |
-| The uninstaller says the app is running | Close it from the tray icon too. |
-| The app opens in a browser | Install Microsoft Edge WebView2 to get the normal window. |
+| The game isn't found | In **Settings > Game**, select your main World of Tanks folder. |
+| "File is in use" | Close World of Tanks and the Wargaming Game Center, then retry. |
+| Textures don't look sharper | Set in-game **Texture Quality** to **Maximum** and zoom in close. |
+| Water trails missing on other tanks | Close the game and run **Tools → Rebuild everything**. |
+| Want proof upscaling is active? | Enable **Size labels** on a tank, click **Apply to game**, check the coloured mip labels in-game, then turn them off. |
+| Uninstaller says the app is running | Quit WOT G.I.M from the system tray icon. |
+| App opens in a browser | Install **Microsoft Edge WebView2** for the desktop window. |
+
+---
 
 ## Before you use it
 
-- Texture mods are ordinary `.wotmod` files. **Patching the game EXE and using the D3D11 proxy go beyond what Wargaming allows for mods, so you use those options at your own risk.**
-- Some antivirus programs may flag the proxy file, `d3d11.dll`.
-- This is a fan project. It isn't made, approved or supported by Wargaming. World of Tanks and its pictures belong to Wargaming.net. Nothing from the game is included here: the app reads the files of your own installation.
-- The code is free to use, change and share under the [MIT licence](LICENSE), and comes without any warranty. [Third-party notices](THIRD_PARTY_NOTICES.md) lists the tools and AI models it uses, and who made them.
+- Texture mods are standard `.wotmod` packages. **Patching `WorldOfTanks.exe` and loading native proxy DLLs (`d3d11.dll`, `version.dll`) go beyond what Wargaming officially allows for mods—use those options at your own risk.**
+- Some antivirus tools may flag unsigned native proxy DLLs (`d3d11.dll`, `version.dll`).
+- WOT G.I.M is an independent fan project, not affiliated with or endorsed by Wargaming.net. No game assets are distributed; everything is built from your own installation.
+- Released under the [MIT licence](LICENSE) with no warranty. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for included tools and AI models.
 
 ---
 
 ## For developers
 
-You need Windows, Python 3.12 and the EU client.
+Requires Windows 10/11, Python 3.12, and the EU client. When running from source, settings, cache, and built mods stay inside the repository.
 
 ```powershell
-pip install numpy pillow pywebview==6.2.1   # exact versions are in requirements.txt
-pip install -e .                            # once: makes the app's packages importable
-python -m unified.web_gui --desktop         # run the app (--open uses a browser tab)
-python -m unittest discover -s tests -q -b  # run the tests
-python installer/build_installer.py         # build the installer (needs Inno Setup 6)
+pip install numpy pillow pywebview==6.2.1   # exact versions in requirements.txt
+pip install -e .                            # once: makes packages importable
+python -m unified.web_gui --desktop         # launch desktop UI (--open for browser)
+python scripts/dev/quick_check.py --fast    # smoke tests, JS, syntax, DOM, lint, doc budgets
+python -m unittest discover -s tests -q -b  # full Python test suite
+python installer/build_installer.py         # build installer (requires Inno Setup 6)
 ```
 
-You can also skip the window: `python -m unified.unified_core --apply` does the same as **Apply to game**, and `--stock` the same as **Remove everything**.
+CLI shortcuts: `python -m unified.unified_core --apply` (same as **Apply to game**) and `--stock` (same as **Remove everything**).
 
-When you run from source, your settings, cache and built mods stay in this folder.
+<details>
+<summary>FSR 4.1 replays (developers only — hidden unless external lab is present)</summary>
 
-**More to read**
+When the external FSR 4.1 lab (`fsr41-lab`, `fsr41-evaluation`, and `FSR41-Replay-C1`) sits next to this repo, **Replays** shows an **Open replays with FSR 4.1** switch (always off at startup; never used by normal play or **Apply to game**; never shipped in installers).
 
-- [Texture tools](textures/README.md)
-- [Shadow, water and proxy tools](shadows/README.md)
-- [Use your own textures](src_textures/README.md)
-- [How the game loads textures](textures/docs/ENGINE_NOTES.md)
-- [Graphics findings](shadows/docs/FINDINGS.md) and [frame analysis](frame_inspector/AGENT_GUIDE.md)
-- [AGENTS.md](AGENTS.md): how the code is organised, and the rules for changing it
+- Plays EU 2.4.2 replays in the isolated `FSR41-Replay-C1` copy with AMD FSR 4.1.2 Native AA (1440p, TSSAA Maximum, AMD sharpening 0.15, game sharpening off on FSR frames, stock TSSAA fallback on unverified maps).
+- Copies the replay and your `mods\2.4.2.1` + `res_mods\2.4.2.1` (~1.7 GB) after lab hash/link checks pass, and removes them on exit.
+- Keeps upscaling while paused; combine with **Save frames with F10** (requires `fsr41-lab/gate-c/build_capture.py`) to inspect FSR frames, and logs RTSS overlay/FPS plus proxy restoration in `fsr_replay.log`.
+
+</details>
+
+**Further reading**
+
+- [Texture tools](textures/README.md) · [Shadow, water & proxy tools](shadows/README.md) · [Custom textures](src_textures/README.md)
+- [Engine texture loading](textures/docs/ENGINE_NOTES.md) · [Graphics findings](shadows/docs/FINDINGS.md) · [Frame analysis](frame_inspector/AGENT_GUIDE.md)
+- [AGENTS.md](AGENTS.md) — repository rules and module boundaries

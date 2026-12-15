@@ -80,6 +80,17 @@ import { openTextureComparison } from "../comparison.js";
       : vehState.loading ? "Reading the textures…" : "No texture to compare yet.";
   }
 
+  export function openVehicleSizeLabels(target = "single") {
+    const fold = $("vehAdvanced");
+    if (fold) fold.open = true;
+    const bulkBtn = $("btnDisableVehicleMipBadges");
+    const focusEl = target === "bulk" && bulkBtn && !bulkBtn.hidden && !bulkBtn.disabled
+      ? bulkBtn
+      : $("vehOptBadges");
+    focusEl?.scrollIntoView?.({ block: "nearest" });
+    focusEl?.focus?.();
+  }
+
   export function renderVehicleHeader(tank) {
     if (!tank) return;
     const { st, exists, needsRebuild, checking, pillClass, pillText } = tankStatusInfo(tank);
@@ -102,7 +113,9 @@ import { openTextureComparison } from "../comparison.js";
       : [
         exists ? `${formatBytes(st.size)} built` : checking ? "Checking…" : "Not built yet",
         vehState.loaded ? `${vehState.textures.length} textures` : "",
-        st.marked ? "Size labels on" : "",
+        st.marked && tank.enabled !== false
+          ? (tank.mark_badges ? "Size labels in game" : "Size labels in game (Apply to remove)")
+          : (tank.enabled !== false && tank.mark_badges ? "Size labels pending" : ""),
         state.garage?.available && !state.garage.vehicles?.[tank.vehicle_dir] ? "Not in the garage you last opened" : "",
       ].filter(Boolean).join(" · ");
 

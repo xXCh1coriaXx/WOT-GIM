@@ -620,7 +620,7 @@ def plan_sync(
         label = {"build": "Build & sync", "sync": "Sync", "remove": "Remove"}[replay_studio["action"]]
         summary.append(f"{label} Camera Studio")
     if native_apply:
-        summary.append("Apply Native EXE & D3D11 Proxy")
+        summary.append("Apply Native EXE, Proxy & CPU Optimizer")
 
     return {
         "valid": True,

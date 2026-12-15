@@ -5,7 +5,7 @@ export const GRAPHICS_OPTION_KEYS = [
   "dynamic_shadows", "soft_scenery_shadows", "screen_space_reflections",
   "water_effects", "terrain_visuals",
   "exe_shadow_patch", "extend_shadow_detail", "universal_atlas", "sharp_scenery_shadows",
-  "particle_optimization",
+  "particle_optimization", "cpu_opt",
 ];
 
 export function countGraphicsOptions(shadows) {
@@ -20,12 +20,71 @@ export function joinNames(names, max = 3) {
 }
 
 // What the user sees as one change each: a tank, the graphics pack, camouflages, attachments, Camera Studio,
-// the graphics patch and a vehicle data cache refresh. The plan already includes the effect of draft edits.
-export function applyUnits(plan, tankNames = {}) {
+// the native game program changes and a vehicle data cache refresh. The plan already includes the effect of draft edits.
+const SHADOW_NATIVE_KEYS = ["exe_shadow_patch", "extend_shadow_detail", "universal_atlas"];
+const SHADOW_NATIVE_EDIT_KEYS = ["exe_shadow_patch", "extend_shadow_detail", "universal_atlas", "atlas_scale", "sharp_scenery_shadows"];
+
+export function describeNativeChange(status, diff, shadows) {
+  const neutral = { label: "Game program changes", action: "apply", verb: "applies game program changes", detail: "Game program changes" };
+  const ns = status?.native_shadow;
+  const reliable = Boolean(
+    ns && ns.exe_state && !["MISSING", "UNKNOWN", "MISMATCH"].includes(ns.exe_state)
+    && ns.proxy_state != null && ns.cpu_opt_state != null && shadows
+  );
+  if (!reliable) return neutral;
+
+  const exePatched = ["PATCHED", "SHADOWS_ONLY", "CASTER_ONLY", "VISUALS_ONLY"].includes(ns.exe_state);
+  const proxyInstalled = ns.proxy_state === "current" || ns.proxy_state === "outdated";
+  const shadowInstalled = exePatched || proxyInstalled;
+  const cpuInstalled = ns.cpu_opt_state === "current" || ns.cpu_opt_state === "outdated";
+
+  const shadowPatch = diff?.payload?.patch?.shadows || {};
+  const shadowEdited = SHADOW_NATIVE_EDIT_KEYS.some((k) => Object.hasOwn(shadowPatch, k));
+  const cpuEdited = Object.hasOwn(shadowPatch, "cpu_opt");
+  const wantShadow = SHADOW_NATIVE_KEYS.some((k) => Boolean(shadows[k]));
+  const wantCpu = Boolean(shadows.cpu_opt);
+
+  const shadowChanging = shadowEdited
+    ? (wantShadow || shadowInstalled)
+    : ((ns.exe_matches === false || ns.proxy_matches === false) && (wantShadow || shadowInstalled));
+  const cpuChanging = cpuEdited
+    ? (wantCpu !== cpuInstalled)
+    : (ns.cpu_opt_matches === false && (wantCpu || cpuInstalled));
+  const shadowRemoving = shadowChanging && !wantShadow && shadowInstalled;
+  const shadowInstalling = shadowChanging && wantShadow && !shadowInstalled;
+  const cpuRemoving = cpuChanging && !wantCpu && cpuInstalled;
+  const cpuInstalling = cpuChanging && wantCpu && !cpuInstalled;
+
+  if (cpuChanging && !shadowChanging) {
+    if (cpuRemoving) return { label: "CPU optimizer", action: "remove", detail: "CPU optimizer" };
+    if (cpuInstalling) return { label: "CPU optimizer", action: "apply", verb: "installs the CPU optimizer", detail: "Install CPU optimizer" };
+    return { label: "CPU optimizer", action: "apply", verb: "updates the CPU optimizer", detail: "Update CPU optimizer" };
+  }
+  if (shadowChanging && !cpuChanging) {
+    if (shadowRemoving) return { label: "Shadow program patch", action: "remove", detail: "Shadow program patch" };
+    if (shadowInstalling) return { label: "Shadow program patch", action: "apply", verb: "installs the shadow program patch", detail: "Install shadow program patch" };
+    return { label: "Shadow program patch", action: "apply", verb: "updates the shadow program patch", detail: "Update shadow program patch" };
+  }
+  if (shadowRemoving && cpuRemoving) {
+    return { label: "Game program changes", action: "remove", detail: "Shadow program patch and CPU optimizer" };
+  }
+  return neutral;
+}
+
+function nativeBlockerLabel(shadows) {
+  if (!shadows) return "Game program changes";
+  const wantShadow = SHADOW_NATIVE_KEYS.some((k) => Boolean(shadows[k]));
+  const wantCpu = Boolean(shadows.cpu_opt);
+  if (wantCpu && !wantShadow) return "CPU optimizer";
+  if (wantShadow && !wantCpu) return "Shadow program patch";
+  return "Game program changes";
+}
+
+export function applyUnits(plan, tankNames = {}, context = null) {
   const units = [];
   if (!plan?.valid) return units;
   const name = (key) => tankNames[key] || key;
-  const add = (id, label, action) => units.push({ id, label, action });
+  const add = (id, label, action, extra = {}) => units.push({ id, label, action, ...extra });
   const tankActions = new Map();
   for (const key of plan.tanks_build || []) tankActions.set(key, "build");
   for (const key of plan.tanks_sync || []) if (!tankActions.has(key)) tankActions.set(key, "sync");
@@ -40,34 +99,37 @@ export function applyUnits(plan, tankNames = {}) {
   if (plan.attachments_action && !plan.attachments_error) add("attachments", "3D attachments", plan.attachments_action);
   if (plan.replay_studio_action && !plan.replay_studio_error) add("studio", "Camera Studio", plan.replay_studio_action);
   if ((plan.superseded_remove || []).length) add("old", "Old packages", "remove");
-  if (plan.native_apply) add("patch", "Graphics patch", "apply");
+  if (plan.native_apply) {
+    const native = describeNativeChange(context?.status, context?.diff, context?.shadows);
+    add("patch", native.label, native.action, { verb: native.verb, detail: native.detail });
+  }
   return units;
 }
 
-export function applyBlockers(plan, includeNative = true) {
+export function applyBlockers(plan, includeNative = true, shadows = null) {
   if (!plan?.valid) return [];
   return [
     ["Camouflages", plan.camos_error],
     ["3D attachments", plan.attachments_error],
     ["Camera Studio", plan.replay_studio_error],
-    ["Graphics patch", includeNative && plan.native_blocked_reason],
+    [nativeBlockerLabel(shadows), includeNative && plan.native_blocked_reason],
     ...(plan.package_errors || []).map((reason) => ["Mod package", reason]),
   ].filter(([, reason]) => reason).map(([label, reason]) => `${label}: ${reason}`);
 }
 
-export const NATIVE_FEATURE_KEYS = ["exe_shadow_patch", "extend_shadow_detail", "universal_atlas"];
+export const NATIVE_FEATURE_KEYS = ["exe_shadow_patch", "extend_shadow_detail", "universal_atlas", "cpu_opt"];
 
-export function applyDetailGroups(units, plan, diff, tankNames = {}) {
-  const labelsFor = (action) => units.filter((u) => u.action === action).map((u) => u.label);
+export function applyDetailGroups(units, plan, diff, tankNames = {}, shadows = null) {
+  const labelsFor = (action) => units.filter((u) => u.action === action).map((u) => u.detail || u.label);
   const groups = [];
   if (diff?.hasChanges) groups.push({ label: "Your edits", items: diff.items });
   groups.push(
     { label: "Will be built", items: labelsFor("build") },
     { label: "Will be copied into the game", items: labelsFor("sync") },
     { label: "Will be removed", items: labelsFor("remove") },
-    { label: "Graphics patch", items: labelsFor("apply") },
+    { label: "Game program changes", items: labelsFor("apply") },
     { label: "Will be refreshed", items: labelsFor("refresh") },
-    { label: "Can't apply", items: applyBlockers(plan), cls: "warn" },
+    { label: "Can't apply", items: applyBlockers(plan, true, shadows), cls: "warn" },
   );
   for (const path of plan?.cleanup_preserved || []) {
     groups[groups.length - 1].items.push(`Kept ${path}: could not confirm it is ours`);
@@ -81,7 +143,7 @@ export function currentJob(jobs) {
 
 export const JOB_PARTS = { core: "the graphics pack", camos: "camouflages", attachments: "3D attachments", replay_studio: "Camera Studio" };
 export const JOB_PART_NAMES = { core: "Graphics pack", camos: "Camouflages", attachments: "3D attachments", replay_studio: "Camera Studio",
-  cleanup: "Cleaning up", native: "Graphics patch", deploy: "Copying into the game" };
+  cleanup: "Cleaning up", native: "Game program", deploy: "Copying into the game" };
 
 // A short name for what a job is working on. The technical stage text (texture file names) stays in the log.
 export function jobPartName(job) {
@@ -109,7 +171,7 @@ export function jobTitle(job, total) {
   if (!job) return "Working…";
   if (total > 1) return "Applying…";
   const label = job.label || "";
-  if (/^(Sync |Cleanup|Graphics patch|Blocked)/.test(label) || job.target === "data_cache") return "Applying…";
+  if (/^(Sync |Cleanup|Graphics patch|Game program|Blocked)/.test(label) || job.target === "data_cache") return "Applying…";
   if (JOB_PARTS[job.target]) return `Building ${JOB_PARTS[job.target]}…`;
   if (job.target && !job.target.includes(":") && !["cleanup", "native", "deploy"].includes(job.target)) {
     return `Building ${label}…`;
@@ -126,7 +188,31 @@ export function isRealFailure(outcome) {
   return Boolean(outcome) && outcome.ok === false && !outcome.cancelled && !outcome.checks;
 }
 
-export const FIRST_APPLY_LINE = "Start the game and set Texture Quality to Maximum.";
+function isTankApplied(tank) {
+  if (!tank || tank.enabled === false) return false;
+  if (tank.synced !== undefined) return Boolean(tank.synced);
+  if (tank.installed !== undefined) return Boolean(tank.installed);
+  if (tank.built !== undefined) return Boolean(tank.built);
+  return true;
+}
+
+export function firstApplyReminder(status) {
+  if (!status) return "";
+  const hasTextures = (status.tanks || []).some(isTankApplied)
+    || Boolean(status.camos?.enabled && status.camos?.synced)
+    || Boolean(status.attachments?.installed && !status.attachments?.error && status.attachments?.action !== "remove");
+  const features = status.shadow_features || {};
+  const hasSoftShadows = features.soft_scenery_shadows?.state === "applied";
+  const hasSSR = features.screen_space_reflections?.state === "applied";
+
+  const maxSettings = [];
+  if (hasTextures) maxSettings.push("Texture Quality");
+  if (hasSoftShadows) maxSettings.push("Shadow Quality");
+  const parts = [];
+  if (maxSettings.length) parts.push(`set ${maxSettings.join(" and ")} to Maximum`);
+  if (hasSSR) parts.push("keep SSR on");
+  return parts.length ? `In WoT, ${parts.join(" and ")}.` : "";
+}
 
 // input: {status, plan, planError, diff, jobs, jobRunning, gameRunning, lastOutcome, setup, setupNote, firstStart,
 //         saving, tankNames, shadows}
@@ -174,10 +260,10 @@ export function computeApplyState(input) {
     };
   }
 
-  const units = applyUnits(plan, tankNames);
+  const units = applyUnits(plan, tankNames, { status, diff, shadows: input.shadows });
   out.units = units;
-  out.notes = applyBlockers(plan);
-  out.groups = applyDetailGroups(units, plan, diff, tankNames);
+  out.notes = applyBlockers(plan, true, input.shadows);
+  out.groups = applyDetailGroups(units, plan, diff, tankNames, input.shadows);
   const planReady = Boolean(plan?.valid);
   const pending = units.length > 0 || diff.hasChanges;
   const count = units.length || (diff.hasChanges ? diff.items.length : 0);
@@ -191,12 +277,20 @@ export function computeApplyState(input) {
     };
   }
   if (!units.length && out.notes.length) {
-    const blockers = applyBlockers(plan, NATIVE_FEATURE_KEYS.some((key) => input.shadows?.[key]));
+    const includeNative = NATIVE_FEATURE_KEYS.some((key) => input.shadows?.[key]);
+    const blockers = applyBlockers(plan, includeNative, input.shadows);
     if (blockers.length) {
+      const navCandidates = (plan.package_errors || []).length ? [] : [
+        includeNative && plan.native_blocked_reason ? button("openGraphics", "Open Graphics") : null,
+        plan.camos_error ? button("openCamos", "Open Camouflages") : null,
+        plan.attachments_error ? button("openAttachments", "Open 3D attachments") : null,
+        plan.replay_studio_error ? button("openReplays", "Open Replays") : null,
+      ].filter(Boolean);
+      const navButtons = navCandidates.length === 1 ? navCandidates : [];
       return {
         ...out, kind: "blocked", tone: "warn", title: "Some changes can't be applied",
         text: blockers.length === 1 ? blockers[0] : `${blockers[0]} (and ${blockers.length - 1} more)`,
-        buttons: [button("details", "See details", "link"), ...dirtyButtons],
+        buttons: [...navButtons, button("details", "See details", "link"), ...dirtyButtons],
       };
     }
   }
@@ -208,6 +302,9 @@ export function computeApplyState(input) {
       buttons: [button("save", input.saving ? "Saving…" : "Save", "primary", Boolean(input.saving)), button("discard", "Discard", "link")],
     };
   }
+
+  const firstApply = !pending && Boolean(input.firstStart) && lastOutcome?.ok === true && !lastOutcome.checks;
+  const firstApplyNote = firstApply ? firstApplyReminder(status) : "";
 
   // A new PC has unbuilt packages from the start. Those are no changes the user made, so before "changes ready"
   // come the missing parts and the first tank.
@@ -228,6 +325,7 @@ export function computeApplyState(input) {
     return {
       ...out, kind: "first-tank", tone: "neutral", title: "Pick your first tank",
       text: "It gets sharper textures in the game.", pollGame: units.length > 0,
+      notes: firstApplyNote ? [...out.notes, firstApplyNote] : out.notes, firstApply,
       buttons: [button("addTank", "Add tank", "primary"),
         ...(units.length ? [button("apply", "Apply without a tank", "link", Boolean(gameRunning)), ...details] : [])],
     };
@@ -250,7 +348,9 @@ export function computeApplyState(input) {
     if (named("build").length) verbs.push(`builds ${joinNames(named("build"))}`);
     if (named("sync").length) verbs.push(`copies ${joinNames(named("sync"))} into the game`);
     if (named("remove").length) verbs.push(`removes ${joinNames(named("remove"))}`);
-    if (named("apply").length) verbs.push("updates the graphics patch");
+    for (const u of units) {
+      if (u.action === "apply") verbs.push(u.verb || "applies game program changes");
+    }
     if (named("refresh").length) verbs.push("refreshes the game's vehicle data cache");
     let text = verbs.length ? `${verbs.join(", ")}.`.replace(/^./, (c) => c.toUpperCase()) : "Saves your settings.";
     if (verbs.length && diff.hasChanges) text += " Saves your settings too.";
@@ -286,10 +386,9 @@ export function computeApplyState(input) {
   const enabled = tanks.filter((t) => t.enabled !== false).length;
   const graphics = countGraphicsOptions(input.shadows);
   // After the first apply of a first start, one line says what to do next.
-  const firstApply = Boolean(input.firstStart) && lastOutcome?.ok === true && !lastOutcome.checks;
   return {
     ...out, kind: "up-to-date", tone: "ok", title: "Your game is up to date",
     text: `${enabled} ${enabled === 1 ? "tank" : "tanks"} · ${graphics} graphics ${graphics === 1 ? "option" : "options"} on`,
-    notes: firstApply ? [...out.notes, FIRST_APPLY_LINE] : out.notes, firstApply,
+    notes: firstApplyNote ? [...out.notes, firstApplyNote] : out.notes, firstApply,
   };
 }

@@ -20,15 +20,44 @@ for (const file of fs.readdirSync(guiJs).filter((name) => name.endsWith(".js")))
 const files = ["state", "api", "core", "tanks", "shadows"];
 const source = bundle(files) + `
   globalThis.testUI = { state, computeConfigDiff, commitSavedConfig, TANK_EDITS, renderShadows, applyShadowDeps,
-    collectShadowsConfig, shadowChipFor, renderShadowFeatureChips };
+    applyStandardPreset, collectShadowsConfig, shadowChipFor, renderShadowFeatureChips };
+`;
+
+const tankPageFiles = ["state", "api", "core", "apply", "tanks", "draft", "shell", "dashboard", "vehicles", "shadows", "settings"];
+const tankPageSource = bundle(tankPageFiles) + `
+  globalThis.openTextureComparison = () => {};
+  globalThis.testTankUI = { state, commitSavedConfig, renderVehicleHeader, openVehicleSizeLabels };
 `;
 
 function fakeElements() {
   const elements = new Map();
-  const make = (id) => ({ id, checked: false, disabled: false, hidden: false, value: "", textContent: "", innerHTML: "", className: "",
-    dataset: {}, classList: { toggle() {}, contains: () => false }, closest() { return { classList: { toggle() {} } }; } });
+  const stateObj = { focused: null };
+  const make = (id) => ({ id, checked: false, disabled: false, hidden: false, open: false, value: "", textContent: "", innerHTML: "", className: "",
+    options: [{ textContent: "" }],
+    style: { setProperty() {} },
+    focus() { stateObj.focused = id; },
+    scrollIntoView() {},
+    replaceChildren() {},
+    dataset: {}, classList: { toggle() {}, contains: () => false }, closest() { return { classList: { toggle() {} }, style: { setProperty() {} } }; } });
   const get = (id) => { if (!elements.has(id)) elements.set(id, make(id)); return elements.get(id); };
-  return { get, elements };
+  return { get, elements, stateObj };
+}
+
+function loadTankPage() {
+  const { get, elements, stateObj } = fakeElements();
+  const context = { document: { getElementById: get, querySelectorAll: () => [], querySelector: () => null }, window: {}, URLSearchParams, console };
+  vm.runInNewContext(tankPageSource, context);
+  const ui = context.testTankUI;
+  const config = {
+    game_dir: "C:/WoT", defaults: { tank_am_scale: 4, tank_anm_scale: 2, camo_scale: 4 },
+    shadows: { dynamic_shadows: true },
+    tanks: [
+      { key: "t1", nation: "german", vehicle_dir: "G01_Tiger", display_name: "Tiger", enabled: true, mark_badges: true },
+      { key: "t2", nation: "german", vehicle_dir: "G02_Panther", display_name: "Panther", enabled: true, mark_badges: false },
+    ],
+  };
+  ui.commitSavedConfig(config, "rev-1");
+  return { ui, get, elements, stateObj };
 }
 
 function load() {
@@ -194,4 +223,125 @@ test("Graphics: Particle optimization V3 is off for old profiles, independent an
   const duplicate = ui.shadowChipFor("particle_optimization", { state: "conflict", detail: "Also replaced by x" },
     { particle_optimization: true }, { particle_optimization: true });
   assert.equal(duplicate.chip[1], "Duplicate mod");
+});
+
+test("Graphics: CPU & frame-time optimizer toggles and is gated by version", () => {
+  const { ui, get } = load();
+  ui.state.draft.shadows.cpu_opt = true;
+  ui.state.status = { native_shadow: { version_match: true } };
+  ui.renderShadows();
+  assert.equal(get("shCpuOpt").checked, true);
+  assert.equal(get("shCpuOpt").disabled, false);
+  get("shCpuOpt").checked = false;
+  ui.applyShadowDeps(true);
+  assert.equal(ui.collectShadowsConfig().cpu_opt, false);
+  ui.state.draft.shadows.cpu_opt = false;
+  ui.state.status = { client: { version: "2.5.0.0" }, native_shadow: { version_match: false, expected_version: "2.4.2.1" } };
+  ui.renderShadows();
+  assert.equal(get("shCpuOpt").disabled, true);
+  assert.match(get("shCpuOptHint").textContent, /2\.4\.2\.1/);
+});
+
+test("Graphics: turning High-resolution shadows off also clears Sharper building shadows while keeping atlas scale", () => {
+  for (const scale of ["2", "3", "4"]) {
+    const { ui, get } = load();
+    ui.state.status = { native_shadow: { version_match: true } };
+    ui.state.draft.shadows.atlas_scale = Number(scale);
+    ui.renderShadows();
+    ui.commitSavedConfig({ ...ui.state.savedConfig, shadows: ui.collectShadowsConfig() }, "rev-1");
+    let next = apply(ui, get, { shUniversalAtlas: true, shSharpScenery: true });
+    assert.equal(next.universal_atlas, true);
+    assert.equal(next.sharp_scenery_shadows, true);
+    assert.equal(next.atlas_scale, Number(scale));
+
+    get("shUniversalAtlas").checked = false;
+    ui.applyShadowDeps(true);
+    next = ui.collectShadowsConfig();
+    assert.equal(get("shSharpScenery").checked, false);
+    assert.equal(get("shSharpScenery").disabled, true);
+    assert.equal(next.universal_atlas, false);
+    assert.equal(next.sharp_scenery_shadows, false);
+    assert.equal(next.atlas_scale, Number(scale));
+
+    ui.state.draft.shadows = next;
+    assert.equal(ui.computeConfigDiff(ui.state.savedConfig, ui.state.draft).hasChanges, false);
+    ui.renderShadows();
+    assert.equal(get("shSharpScenery").checked, false);
+  }
+});
+
+test("Graphics: turning High-resolution shadows off on an unsupported game version clears Sharper building shadows too", () => {
+  const { ui, get } = load();
+  ui.state.draft.shadows.universal_atlas = true;
+  ui.state.draft.shadows.sharp_scenery_shadows = true;
+  ui.state.status = { client: { version: "2.5.0.0" }, native_shadow: { version_match: false, expected_version: "2.4.2.1" } };
+  ui.renderShadows();
+  assert.equal(get("shUniversalAtlas").disabled, false);
+  get("shUniversalAtlas").checked = false;
+  ui.applyShadowDeps(true);
+  const next = ui.collectShadowsConfig();
+  assert.equal(next.universal_atlas, false);
+  assert.equal(next.sharp_scenery_shadows, false);
+});
+
+test("Graphics: Standard (.wotmod only) clears Game program options without touching .wotmod effects or atlas scale", () => {
+  const { ui } = load();
+  const inputs = new Map([
+    ["exe_shadow_patch", { checked: true }],
+    ["extend_shadow_detail", { checked: true }],
+    ["universal_atlas", { checked: true }],
+    ["sharp_scenery_shadows", { checked: true }],
+    ["cpu_opt", { checked: true }],
+  ]);
+  const origQuery = ui.applyStandardPreset;
+  assert.equal(typeof origQuery, "function");
+  const { get } = load();
+  const ctx = {
+    document: {
+      getElementById: get,
+      querySelectorAll: () => [],
+      querySelector: (sel) => {
+        for (const [key, inp] of inputs) if (sel.includes(`"${key}"`)) return inp;
+        return null;
+      },
+    },
+    window: {}, URLSearchParams, console,
+  };
+  vm.runInNewContext(source, ctx);
+  ctx.testUI.commitSavedConfig({
+    game_dir: "C:/WoT",
+    defaults: { tank_am_scale: 4, tank_anm_scale: 2, camo_scale: 4 },
+    shadows: { dynamic_shadows: true, exe_shadow_patch: true, extend_shadow_detail: true, universal_atlas: true, sharp_scenery_shadows: true, cpu_opt: true, atlas_scale: 4 },
+    tanks: [],
+  }, "rev-1");
+  ctx.testUI.renderShadows();
+  get("shAtlasScale").value = "4";
+  ctx.testUI.applyStandardPreset();
+  for (const inp of inputs.values()) assert.equal(inp.checked, false);
+  assert.equal(get("shAtlasScale").value, "4");
+  assert.equal(get("shDynamicShadows").checked, true);
+});
+
+test("Tank page: openVehicleSizeLabels expands Advanced and focuses single or bulk control, and header distinguishes installed vs pending", () => {
+  const { ui, get, stateObj } = loadTankPage();
+  ui.state.status = { tanks: [{ key: "t1", built: true, synced: false, marked: true }, { key: "t2", built: true, synced: true, marked: false }] };
+  ui.renderVehicleHeader(ui.state.draft.tanks[0]);
+  assert.match(get("vehHeaderFacts").textContent, /Size labels in game/);
+
+  ui.state.draft.tanks[0].mark_badges = false;
+  ui.renderVehicleHeader(ui.state.draft.tanks[0]);
+  assert.match(get("vehHeaderFacts").textContent, /Size labels in game \(Apply to remove\)/);
+
+  ui.state.draft.tanks[1].mark_badges = true;
+  ui.renderVehicleHeader(ui.state.draft.tanks[1]);
+  assert.match(get("vehHeaderFacts").textContent, /Size labels pending/);
+
+  ui.openVehicleSizeLabels("single");
+  assert.equal(get("vehAdvanced").open, true);
+  assert.equal(stateObj.focused, "vehOptBadges");
+
+  get("btnDisableVehicleMipBadges").hidden = false;
+  get("btnDisableVehicleMipBadges").disabled = false;
+  ui.openVehicleSizeLabels("bulk");
+  assert.equal(stateObj.focused, "btnDisableVehicleMipBadges");
 });

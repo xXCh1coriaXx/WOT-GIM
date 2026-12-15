@@ -391,6 +391,27 @@
 
 .field-hint.err { color: var(--red); }
 
+.badge-reminder {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin: var(--space-2) 0 0;
+}
+
+.badge-reminder[hidden] {
+  display: none;
+}
+
+.badge-reminder-action {
+  margin-left: 0;
+  color: var(--amber);
+}
+
+.badge-reminder-action:hover {
+  color: var(--text-main);
+}
+
 /* Activity Drawer */
 
 .bottom-dock {

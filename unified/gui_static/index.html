@@ -73,7 +73,7 @@
             <button type="button" class="btn btn-secondary section-row-action" id="btnGoAddVehicle">+ Add tank</button>
           </div>
           <div class="tank-grid" id="myTanksGrid"></div>
-          <p class="field-hint warn" id="garageBadgeReminder" role="status" hidden></p>
+          <div class="field-hint warn badge-reminder" id="garageBadgeReminder" role="status" hidden></div>
         </section>
 
         <div class="tile-grid">
@@ -246,6 +246,22 @@
               </span>
             </label>
             <div class="sh-state" data-sh-state="terrain_visuals"></div>
+          </div>
+          </section>
+
+          <section class="card option-group" aria-labelledby="grpPerformance">
+            <h2 id="grpPerformance">CPU &amp; frame pacing</h2>
+            <p class="hint" id="cpuOptNote">Uses <code>win64\version.dll</code> to reduce frame-time spikes. Works only with game version <span id="cpuOptNoteVersion">2.4.2.1</span>, goes beyond what Wargaming allows for mods, and is used at your own risk.</p>
+          <div class="option" data-option="cpu_opt">
+            <label class="option-main">
+              <input type="checkbox" role="switch" id="shCpuOpt" aria-describedby="shCpuOptDesc" />
+              <span class="option-text">
+                <strong>CPU &amp; frame-time optimizer</strong>
+                <span class="option-desc" id="shCpuOptDesc">Pins main/render/TBB threads to P-cores, offloads background noise to E-cores, caps TBB workers, caches tank outfits/stickers on re-entry, and paces UI updates.</span>
+                <small class="field-hint warn" id="shCpuOptHint" hidden></small>
+              </span>
+            </label>
+            <div class="sh-state" data-sh-state="cpu_opt"></div>
           </div>
           </section>
 

@@ -15,6 +15,7 @@ class ShadowsConfig(TypedDict, total=False):
     atlas_scale: int
     sharp_scenery_shadows: bool
     particle_optimization: bool
+    cpu_opt: bool
 
 
 class Config(TypedDict, total=False):

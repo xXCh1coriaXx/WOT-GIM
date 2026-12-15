@@ -443,7 +443,7 @@ test("export diagnostics saves one zip and says where, and what was missing", as
 });
 test("Graphics: badges say which options change the game program; Standard turns only those off; paused shows amber", () => {
   const { ui, page } = load();
-  const keys = ["dynamic_shadows", "water_effects", "exe_shadow_patch", "extend_shadow_detail", "universal_atlas", "sharp_scenery_shadows"];
+  const keys = ["dynamic_shadows", "water_effects", "exe_shadow_patch", "extend_shadow_detail", "universal_atlas", "sharp_scenery_shadows", "cpu_opt"];
   const options = keys.map((key) => {
     const strong = { html: "", insertAdjacentHTML(_where, html) { this.html += html; } };
     const input = { checked: true };
@@ -521,7 +521,7 @@ test("first start: no folder, then missing parts, then no tanks, then the first 
   const tank = { key: "t1", enabled: true };
   s = run({ status: okStatus([tank]), plan: plan(), lastOutcome: { ok: true, message: "done" }, firstStart: true, shadows: {} });
   assert.equal(s.kind, "up-to-date");
-  assert.deepEqual([...s.notes], ["Start the game and set Texture Quality to Maximum."]);
+  assert.deepEqual([...s.notes], ["In WoT, set Texture Quality to Maximum."]);
   assert.equal(s.firstApply, true);
 
   s = run({ status: okStatus([tank]), plan: plan(), lastOutcome: { ok: true }, firstStart: false, shadows: {} });

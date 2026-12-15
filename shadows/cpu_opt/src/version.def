@@ -1,0 +1,19 @@
+LIBRARY "version"
+EXPORTS
+    GetFileVersionInfoA = proxy_fwd_GetFileVersionInfoA @1
+    GetFileVersionInfoByHandle = proxy_fwd_GetFileVersionInfoByHandle @2
+    GetFileVersionInfoExA = proxy_fwd_GetFileVersionInfoExA @3
+    GetFileVersionInfoExW = proxy_fwd_GetFileVersionInfoExW @4
+    GetFileVersionInfoSizeA = proxy_fwd_GetFileVersionInfoSizeA @5
+    GetFileVersionInfoSizeExA = proxy_fwd_GetFileVersionInfoSizeExA @6
+    GetFileVersionInfoSizeExW = proxy_fwd_GetFileVersionInfoSizeExW @7
+    GetFileVersionInfoSizeW = proxy_fwd_GetFileVersionInfoSizeW @8
+    GetFileVersionInfoW = proxy_fwd_GetFileVersionInfoW @9
+    VerFindFileA = proxy_fwd_VerFindFileA @10
+    VerFindFileW = proxy_fwd_VerFindFileW @11
+    VerInstallFileA = proxy_fwd_VerInstallFileA @12
+    VerInstallFileW = proxy_fwd_VerInstallFileW @13
+    VerLanguageNameA = proxy_fwd_VerLanguageNameA @14
+    VerLanguageNameW = proxy_fwd_VerLanguageNameW @15
+    VerQueryValueA = proxy_fwd_VerQueryValueA @16
+    VerQueryValueW = proxy_fwd_VerQueryValueW @17

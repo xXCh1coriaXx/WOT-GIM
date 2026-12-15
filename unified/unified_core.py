@@ -94,6 +94,7 @@ from unified.core.deployer import (
     stale_version_packages as stale_version_packages,
     clean_stale_version_packages,
     _proxy_ini_is_generated as _proxy_ini_is_generated,
+    _cpu_opt_ini_is_generated as _cpu_opt_ini_is_generated,
     _restore_stock_native_files as _restore_stock_native_files,
     restore_stock,
 )

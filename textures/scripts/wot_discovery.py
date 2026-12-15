@@ -77,7 +77,7 @@ def _load_discovery_disk_locked() -> None:
     try:
         with open(_DISCOVERY_CACHE_FILE, "r", encoding="utf-8") as f:
             data = json.load(f)
-        if isinstance(data, dict) and data.get("version") == 2:
+        if isinstance(data, dict) and data.get("version") == 3:
             if isinstance(data.get("tanks"), dict):
                 _DISCOVERY_DISK_DATA["tanks"] = data["tanks"]
             if isinstance(data.get("camos"), dict):
@@ -92,7 +92,7 @@ def _save_discovery_disk_locked() -> None:
         if not os.path.isdir(parent):
             return
         payload = {
-            "version": 2,
+            "version": 3,
             "tanks": dict(list(_DISCOVERY_DISK_DATA["tanks"].items())[-64:]),
             "camos": dict(list(_DISCOVERY_DISK_DATA["camos"].items())[-8:]),
         }
@@ -478,13 +478,47 @@ class CamoTexture:
     aliases: tuple[str, ...]
     nation: str
     split: bool
+    palette: tuple[tuple[int, int, int, int], ...] = ()
 
     @property
     def output_entries(self) -> tuple[str, ...]:
         return (self.entry, self.source) if self.split else (self.entry,)
 
 
-def _camo_labels(data: bytes, labels: Dict[str, set[str]], messages: Path) -> None:
+_IDENTITY_CAMO_PALETTE_RGB = ((255, 0, 0, 255), (0, 255, 0, 255), (0, 0, 255, 255))
+
+
+def _parse_camo_palette(camo_node: Any) -> tuple[tuple[int, int, int, int], ...]:
+    pals = camo_node.find("palettes")
+    if not pals or not pals.children:
+        return ()
+    pal = pals.children[0]
+    colors: list[tuple[int, int, int, int]] = []
+    for idx in range(4):
+        raw = pal.find_value(f"c{idx}")
+        if raw is None:
+            colors.append((0, 0, 0, 0))
+            continue
+        parts = str(raw).strip().split()
+        if len(parts) != 4:
+            return ()
+        try:
+            rgba = tuple(max(0, min(255, int(p))) for p in parts)
+        except ValueError:
+            return ()
+        colors.append((rgba[0], rgba[1], rgba[2], rgba[3]))
+    result = tuple(colors)
+    if result[:3] == _IDENTITY_CAMO_PALETTE_RGB:
+        return ()
+    return result
+
+
+def _camo_labels(
+    data: bytes,
+    labels: Dict[str, set[str]],
+    messages: Path,
+    palettes: Optional[Dict[str, tuple[tuple[int, int, int, int], ...]]] = None,
+) -> None:
     def translate(key: str) -> str:
         domain, sep, message = key.lstrip("#").partition(":")
         if not sep or not re.fullmatch(r"[\w.]+", domain):
@@ -512,6 +546,10 @@ def _camo_labels(data: bytes, labels: Dict[str, set[str]], messages: Path) -> No
                 label = translate(key)
                 if label:
                     labels.setdefault(texture.casefold(), set()).add(label)
+            if palettes is not None and isinstance(texture, str):
+                parsed = _parse_camo_palette(camo)
+                if parsed:
+                    palettes.setdefault(texture.casefold(), parsed)
 
 
 @lru_cache(maxsize=2)
@@ -527,7 +565,11 @@ def _scan_camos(game_dir: str, _version: str,
             if isinstance(cached, dict):
                 try:
                     return {
-                        k: CamoTexture(**{**v, "aliases": tuple(v.get("aliases", ()))})
+                        k: CamoTexture(**{
+                            **v,
+                            "aliases": tuple(v.get("aliases", ())),
+                            "palette": tuple(tuple(c) for c in v.get("palette", ())),
+                        })
                         for k, v in cached.items()
                     }
                 except (TypeError, ValueError):
@@ -535,6 +577,7 @@ def _scan_camos(game_dir: str, _version: str,
 
     entries: Dict[str, tuple[str, str, int, int, str, int]] = {}
     labels: Dict[str, set[str]] = {}
+    palettes: Dict[str, tuple[tuple[int, int, int, int], ...]] = {}
     messages = Path(game_dir) / "res" / "text" / "lc_messages"
     for pkg, _, _ in packages:
         try:
@@ -544,7 +587,7 @@ def _scan_camos(game_dir: str, _version: str,
                     key = entry.casefold()
                     if key.endswith("scripts/item_defs/customization/camouflages/list.xml"):
                         try:
-                            _camo_labels(zf.read(member), labels, messages)
+                            _camo_labels(zf.read(member), labels, messages, palettes)
                         except (ValueError, OSError, IndexError, struct.error):
                             pass
                     if key in entries or not key.endswith(".dds") or "/camouflage/" not in key or not is_camo_entry(entry):
@@ -582,12 +625,14 @@ def _scan_camos(game_dir: str, _version: str,
         cache_key = f"{stem}_{path_hash}_{crc:08x}"
         nation = _CAMO_ENTRY_RE.fullmatch(entry)["nation"]
         result[entry] = CamoTexture(entry, source, package, width, height, *target, encoding, texture_type,
-                                   cache_key, aliases[0] if aliases else stem, aliases, nation, hd is not None)
+                                   cache_key, aliases[0] if aliases else stem, aliases, nation, hd is not None,
+                                   palettes.get(key, ()))
     if use_disk and result:
         with _DISCOVERY_CACHE_LOCK:
             _load_discovery_disk_locked()
             _DISCOVERY_DISK_DATA["camos"][disk_key] = {
-                k: {**asdict(v), "aliases": list(v.aliases)} for k, v in result.items()
+                k: {**asdict(v), "aliases": list(v.aliases), "palette": [list(c) for c in v.palette]}
+                for k, v in result.items()
             }
             _save_discovery_disk_locked()
     return result

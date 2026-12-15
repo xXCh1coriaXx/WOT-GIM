@@ -3,8 +3,9 @@ import { apiFetch } from "./api.js";
 import { triggerAction } from "./core.js";
 import {
   filterReplays, formatThousands, groupByDay, modeNote, replayDate, replayModeView, replayRowLabel, replayTank,
-  replayTankOptions, resultInfo, sortReplays, timeText, usableReplayFilters, versionNote,
+  replayTankOptions, resultInfo, shortVersion, sortReplays, timeText, usableReplayFilters, versionNote,
 } from "./replay_list.js";
+import { gameArtUrl } from "./dashboard.js";
 import { updateApplyArea } from "./draft.js";
 import { confirmDialog, pollGameRunning } from "./shell.js";
 

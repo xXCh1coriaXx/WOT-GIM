@@ -184,6 +184,17 @@ HRESULT STDMETHODCALLTYPE ProxyDevice::CreateBuffer(
             static_cast<uint32_t>(pDesc->Usage)
         };
         (*ppBuffer)->SetPrivateData(GUID_EU_PERVIEW_CB, sizeof(tag), &tag);
+        LONG slot = m_perViewCbCacheCount;
+        if (slot < kMaxPerViewCbs) {
+            AcquireSRWLockExclusive(&m_frontCullLock);
+            if (m_perViewCbCacheCount < kMaxPerViewCbs) {
+                (*ppBuffer)->AddRef();
+                m_perViewCbCache[m_perViewCbCacheCount] = *ppBuffer;
+                MemoryBarrier();
+                InterlockedIncrement(&m_perViewCbCacheCount);
+            }
+            ReleaseSRWLockExclusive(&m_frontCullLock);
+        }
         LONG idx = InterlockedIncrement(&m_loggedPerViewCbCount) - 1;
         if (idx < 4) {
             ProxyLog(1, "Tagged PerView CB [%ld]: ByteWidth=%u, Usage=%u, CPUAccess=0x%x",
@@ -403,6 +414,7 @@ HRESULT STDMETHODCALLTYPE ProxyDevice::CreateDepthStencilView(
     if (SUCCEEDED(hr) && hasTag && (tag.scale > 1 || tag.upgradedFormat != 0) &&
         ppDepthStencilView && *ppDepthStencilView) {
         (*ppDepthStencilView)->SetPrivateData(GUID_EU_SHADOW_ATLAS, sizeof(tag), &tag);
+        RecordShadowDsvFast(*ppDepthStencilView, tag);
         ProxyLog(2, "Tagged shadow atlas DSV (kind=%u, scale=%u, d32=%u)",
                  tag.kind, tag.scale, tag.upgradedFormat);
     }

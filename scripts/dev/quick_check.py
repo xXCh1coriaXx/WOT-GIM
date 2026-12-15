@@ -128,6 +128,7 @@ def main():
     print(f"Checks {elapsed:.2f}s (target {budget}s)")
     if args.full:
         ok = run("Proxy", sys.executable, "-B", "shadows/proxy/build_proxy.py") and ok
+        ok = run("CPU Opt", sys.executable, "-B", "shadows/cpu_opt/build_cpu_opt.py") and ok
     return int(not ok or elapsed > budget)
 
 

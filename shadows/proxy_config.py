@@ -8,6 +8,12 @@ from pathlib import Path
 from shadows.build import write_atomic
 
 DIST_PROXY_INI = Path(__file__).resolve().parent / "dist" / "proxy" / "eu_shadow_proxy.ini"
+CPU_OPT_INI_KEYS = frozenset({
+    "enabled", "loglevel", "recordframes", "profile", "spikethresholdms",
+    "timerres05ms", "disableecoqos", "pinthreads", "tbboptimize", "tbbthreads",
+    "customallocator", "pythongcopt", "pythonenteropt", "rendersyncopt",
+    "uipaceopt", "autoexitbattlesec",
+})
 RETIRED_INI_KEYS = frozenset({"volumetricgodrays", "asmstaticshadows", "upgradeasmdepth32", "pcoresonly",
                               "maxframelatency", "trace", "tracedraws", "tracecaptureps"})
 
@@ -41,6 +47,7 @@ class ProxySettings:
     universal_shadow_patch: bool = True
     extend_shadow_detail: bool = False
     universal_atlas: bool = False
+    cpu_opt: bool = False
 
 def load_ini(ini_path: Path) -> ProxySettings:
     s = ProxySettings()

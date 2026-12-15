@@ -49,11 +49,42 @@ export function tankInfo(entry, facts) {
 }
 
 // Size labels are for checking textures; an enabled tank that keeps them shows them in battle too.
-export function sizeLabelReminder(tanks, facts) {
-  const names = (tanks || []).filter((t) => t.enabled !== false && t.mark_badges).map((t) => tankInfo(t, facts).short);
-  if (!names.length) return "";
-  const shown = names.length > 3 ? `${names.slice(0, 3).join(", ")} and ${names.length - 3} more` : names.join(", ");
-  return `Size labels are still on for ${shown}. Turn them off on the tank page when you're done checking.`;
+export function sizeLabelReminderInfo(tanks, facts, statusTanks = null) {
+  const statusList = Array.isArray(statusTanks) ? statusTanks : Object.values(statusTanks || {});
+  const statusByKey = new Map(statusList.map((item) => [item.key, item]));
+  const enabled = (tanks || [])
+    .filter((t) => t.enabled !== false)
+    .map((t) => ({ t, info: tankInfo(t, facts) }))
+    .sort((a, b) => compareTanks(a.info, b.info));
+
+  const active = enabled.filter(({ t }) => Boolean(t.mark_badges));
+  const removing = enabled.filter(({ t }) => !t.mark_badges && Boolean(statusByKey.get(t.key)?.marked));
+  const shortList = (list) => {
+    const names = list.map(({ info }) => info.short);
+    return names.length > 3 ? `${names.slice(0, 3).join(", ")} and ${names.length - 3} more` : names.join(", ");
+  };
+
+  if (active.length === 1) {
+    const pendingNote = removing.length ? ` Pending removal for ${shortList(removing)} on Apply.` : "";
+    return {
+      text: `Size labels are still on for ${active[0].info.short}.${pendingNote}`,
+      action: { key: active[0].t.key, target: "single", label: "Open Size labels" },
+    };
+  }
+  if (active.length > 1) {
+    const pendingNote = removing.length ? ` Pending removal for ${shortList(removing)} on Apply.` : "";
+    return {
+      text: `Size labels are still on for ${shortList(active)}.${pendingNote}`,
+      action: { key: active[0].t.key, target: "bulk", label: "Review Size labels" },
+    };
+  }
+  if (removing.length) {
+    return {
+      text: `Size labels are still in the game for ${shortList(removing)}. Apply to game to remove them.`,
+      action: null,
+    };
+  }
+  return { text: "", action: null };
 }
 
 // Tier high to low, then name.

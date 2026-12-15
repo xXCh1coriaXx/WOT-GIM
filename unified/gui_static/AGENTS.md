@@ -1,10 +1,10 @@
 # GUI static subsystem
 
-Read [GUI design](../docs/GUI_DESIGN.md) before changing this directory; it defines page behavior, shared components, accessibility and draft/save rules.
+Read [GUI design](../docs/GUI_DESIGN.md) first (page contracts, accessibility, draft/save rules).
 
-- Keep `computeApplyState()` in `js/apply.js` as the single source for the Garage hero and apply bar.
-- Keep tank naming and catalogue filtering in `js/tanks.js`; preserve accessibility state when changing views or controls.
-- Do not claim a build or apply succeeded until the server confirms the resulting files/state.
-- `js/*.js` are native ES modules (`app.js` is the entry): share code with `import`/`export`, no globals or `window.WotGim`. A `let` written by another module lives in the module that owns it.
-- `styles.css` only `@import`s `css/` (tokens, base, components, pages) in cascade order; edit those files.
-- Run the GUI checks with `python scripts/dev/quick_check.py --fast`.
+- `computeApplyState()` in `js/apply.js` is the sole source for the Garage hero and apply bar.
+- Keep tank naming/catalogue filtering in `js/tanks.js`; preserve ARIA/focus state across view/control changes.
+- Claim Built/Applied only after server confirmation of files/state.
+- `js/*.js` are native ES modules (`app.js` entry): use `import`/`export`, no globals/`window.WotGim`; a `let` belongs in its owning module.
+- `styles.css` only `@import`s `css/` (tokens, base, components, pages) in order; edit those files.
+- Verify with `python scripts/dev/quick_check.py --fast`.

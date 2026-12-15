@@ -1,0 +1,339 @@
+#include "frame_tracker.h"
+#include "config.h"
+#include "hook_utils.h"
+#include "os_sched.h"
+
+#include <dxgi1_2.h>
+#include <d3d11.h>
+#include <stdio.h>
+#include <string.h>
+
+namespace {
+
+struct FrameRecord {
+    uint64_t idx;
+    uint64_t qpcStart;
+    double frameMs;
+    double workMs;
+    double presentMs;
+    DWORD tid;
+};
+
+static constexpr size_t kMaxFrames = 524288;
+static FrameRecord* g_frames = nullptr;
+static volatile LONG64 g_writeIdx = 0;
+static volatile LONG64 g_flushIdx = 0;
+
+static LARGE_INTEGER g_qpcFreq = {};
+static volatile uint64_t g_prevEnterQpc = 0;
+static volatile uint64_t g_prevExitQpc = 0;
+static volatile DWORD g_renderTid = 0;
+static DWORD g_mainTid = 0;
+
+static HANDLE g_writerThread = nullptr;
+static HANDLE g_stopEvent = nullptr;
+static FILE* g_csvFile = nullptr;
+
+using PFN_GetProcAddress = FARPROC(WINAPI*)(HMODULE, LPCSTR);
+using PFN_CreateDXGIFactory = HRESULT(WINAPI*)(REFIID, void**);
+using PFN_CreateDXGIFactory1 = HRESULT(WINAPI*)(REFIID, void**);
+using PFN_CreateDXGIFactory2 = HRESULT(WINAPI*)(UINT, REFIID, void**);
+using PFN_D3D11CreateDeviceAndSwapChain = HRESULT(WINAPI*)(
+    IDXGIAdapter*, D3D_DRIVER_TYPE, HMODULE, UINT, const D3D_FEATURE_LEVEL*, UINT, UINT,
+    const DXGI_SWAP_CHAIN_DESC*, IDXGISwapChain**, ID3D11Device**, D3D_FEATURE_LEVEL*, ID3D11DeviceContext**);
+
+using PFN_CreateSwapChain = HRESULT(STDMETHODCALLTYPE*)(IDXGIFactory*, IUnknown*, DXGI_SWAP_CHAIN_DESC*, IDXGISwapChain**);
+using PFN_CreateSwapChainForHwnd = HRESULT(STDMETHODCALLTYPE*)(
+    IDXGIFactory2*, IUnknown*, HWND, const DXGI_SWAP_CHAIN_DESC1*, const DXGI_SWAP_CHAIN_FULLSCREEN_DESC*,
+    IDXGIOutput*, IDXGISwapChain1**);
+using PFN_Present = HRESULT(STDMETHODCALLTYPE*)(IDXGISwapChain*, UINT, UINT);
+using PFN_Present1 = HRESULT(STDMETHODCALLTYPE*)(IDXGISwapChain1*, UINT, UINT, const DXGI_PRESENT_PARAMETERS*);
+
+static PFN_GetProcAddress g_origGetProcAddress = nullptr;
+static PFN_CreateDXGIFactory g_origCreateDXGIFactory = nullptr;
+static PFN_CreateDXGIFactory1 g_origCreateDXGIFactory1 = nullptr;
+static PFN_CreateDXGIFactory2 g_origCreateDXGIFactory2 = nullptr;
+static PFN_D3D11CreateDeviceAndSwapChain g_origD3D11CreateDeviceAndSwapChain = nullptr;
+
+static PFN_CreateSwapChain g_origCreateSwapChain = nullptr;
+static PFN_CreateSwapChainForHwnd g_origCreateSwapChainForHwnd = nullptr;
+static PFN_Present g_origPresent = nullptr;
+static PFN_Present1 g_origPresent1 = nullptr;
+
+static volatile LONG g_factoryHooked = 0;
+static volatile LONG g_swapChainHooked = 0;
+
+static void RecordFramePresent(uint64_t enterQpc, uint64_t exitQpc) {
+    DWORD curTid = GetCurrentThreadId();
+    if (g_renderTid == 0 || (g_renderTid == g_mainTid && curTid != g_mainTid)) {
+        g_renderTid = curTid;
+        NotifyRenderThreadDiscovered(curTid);
+        OptLog(1, "Render thread discovered: tid=%lu (mainTid=%lu)",
+               static_cast<unsigned long>(g_renderTid), static_cast<unsigned long>(g_mainTid));
+    }
+
+    uint64_t prevEnter = InterlockedExchange64(reinterpret_cast<volatile LONG64*>(&g_prevEnterQpc), static_cast<LONG64>(enterQpc));
+    uint64_t prevExit = InterlockedExchange64(reinterpret_cast<volatile LONG64*>(&g_prevExitQpc), static_cast<LONG64>(exitQpc));
+
+    if (prevEnter == 0) return;
+    if (!g_frames) {
+        // UI pacing and audio warmup use this clock even without CSV recording.
+        InterlockedIncrement64(&g_writeIdx);
+        return;
+    }
+
+    LONG64 idx = g_writeIdx;
+    if (static_cast<size_t>(idx) >= kMaxFrames) return;
+
+    const double invFreqMs = 1000.0 / static_cast<double>(g_qpcFreq.QuadPart);
+    FrameRecord& rec = g_frames[idx];
+    rec.idx = static_cast<uint64_t>(idx);
+    rec.qpcStart = prevEnter;
+    rec.frameMs = static_cast<double>(enterQpc - prevEnter) * invFreqMs;
+    rec.workMs = static_cast<double>(enterQpc - prevExit) * invFreqMs;
+    rec.presentMs = static_cast<double>(exitQpc - enterQpc) * invFreqMs;
+    rec.tid = g_renderTid;
+    // Single Present producer. Publish only after the CSV row is complete.
+    InterlockedIncrement64(&g_writeIdx);
+}
+
+// The swap chain can still be changing mode at the first loading sample.
+static void CheckFullscreen(IDXGISwapChain* chain) {
+    const auto frame = g_writeIdx;
+    if (frame != 120 && (frame == 0 || (frame & 2047) != 0)) return;
+    BOOL fs = FALSE;
+    const HRESULT hr = chain->GetFullscreenState(&fs, nullptr);
+    OptLog(1, "DXGI SwapChain FullscreenState=%d frame=%lld", SUCCEEDED(hr) && fs ? 1 : 0, frame);
+}
+
+static HRESULT STDMETHODCALLTYPE Hook_Present(IDXGISwapChain* self, UINT SyncInterval, UINT Flags) {
+    CheckFullscreen(self);
+    LARGE_INTEGER t0, t1;
+    QueryPerformanceCounter(&t0);
+    HRESULT hr = g_origPresent(self, SyncInterval, Flags);
+    QueryPerformanceCounter(&t1);
+    RecordFramePresent(static_cast<uint64_t>(t0.QuadPart), static_cast<uint64_t>(t1.QuadPart));
+    return hr;
+}
+
+static HRESULT STDMETHODCALLTYPE Hook_Present1(
+    IDXGISwapChain1* self, UINT SyncInterval, UINT PresentFlags, const DXGI_PRESENT_PARAMETERS* pParams) {
+    CheckFullscreen(self);
+    LARGE_INTEGER t0, t1;
+    QueryPerformanceCounter(&t0);
+    HRESULT hr = g_origPresent1(self, SyncInterval, PresentFlags, pParams);
+    QueryPerformanceCounter(&t1);
+    RecordFramePresent(static_cast<uint64_t>(t0.QuadPart), static_cast<uint64_t>(t1.QuadPart));
+    return hr;
+}
+
+static void HookSwapChainObject(IDXGISwapChain* sc) {
+    if (!sc) return;
+    if (InterlockedCompareExchange(&g_swapChainHooked, 1, 0) != 0) return;
+
+    void* origP = nullptr;
+    if (HookVtableSlot(sc, 8, reinterpret_cast<void*>(&Hook_Present), &origP)) {
+        g_origPresent = reinterpret_cast<PFN_Present>(origP);
+        OptLog(1, "Hooked IDXGISwapChain::Present");
+    }
+
+    IDXGISwapChain1* sc1 = nullptr;
+    const GUID kIID_IDXGISwapChain1 = {0x790a45f7, 0x0d42, 0x4876, {0x98, 0x3a, 0x0a, 0x55, 0xcf, 0xe6, 0xf4, 0xaa}};
+    if (SUCCEEDED(sc->QueryInterface(kIID_IDXGISwapChain1, reinterpret_cast<void**>(&sc1))) && sc1) {
+        void* origP1 = nullptr;
+        if (HookVtableSlot(sc1, 22, reinterpret_cast<void*>(&Hook_Present1), &origP1)) {
+            g_origPresent1 = reinterpret_cast<PFN_Present1>(origP1);
+            OptLog(1, "Hooked IDXGISwapChain1::Present1");
+        }
+        sc1->Release();
+    }
+}
+
+static HRESULT STDMETHODCALLTYPE Hook_CreateSwapChain(
+    IDXGIFactory* self, IUnknown* pDevice, DXGI_SWAP_CHAIN_DESC* pDesc, IDXGISwapChain** ppSwapChain) {
+    HRESULT hr = g_origCreateSwapChain(self, pDevice, pDesc, ppSwapChain);
+    if (SUCCEEDED(hr) && ppSwapChain && *ppSwapChain) {
+        HookSwapChainObject(*ppSwapChain);
+    }
+    return hr;
+}
+
+static HRESULT STDMETHODCALLTYPE Hook_CreateSwapChainForHwnd(
+    IDXGIFactory2* self, IUnknown* pDevice, HWND hWnd, const DXGI_SWAP_CHAIN_DESC1* pDesc,
+    const DXGI_SWAP_CHAIN_FULLSCREEN_DESC* pFullscreenDesc, IDXGIOutput* pRestrictToOutput,
+    IDXGISwapChain1** ppSwapChain) {
+    HRESULT hr = g_origCreateSwapChainForHwnd(
+        self, pDevice, hWnd, pDesc, pFullscreenDesc, pRestrictToOutput, ppSwapChain);
+    if (SUCCEEDED(hr) && ppSwapChain && *ppSwapChain) {
+        HookSwapChainObject(*ppSwapChain);
+    }
+    return hr;
+}
+
+static void HookFactoryObject(void* factory) {
+    if (!factory) return;
+    if (InterlockedCompareExchange(&g_factoryHooked, 1, 0) != 0) return;
+
+    auto* unk = static_cast<IUnknown*>(factory);
+    void* origCS = nullptr;
+    if (HookVtableSlot(unk, 10, reinterpret_cast<void*>(&Hook_CreateSwapChain), &origCS)) {
+        g_origCreateSwapChain = reinterpret_cast<PFN_CreateSwapChain>(origCS);
+        OptLog(1, "Hooked IDXGIFactory::CreateSwapChain");
+    }
+
+    IDXGIFactory2* f2 = nullptr;
+    const GUID kIID_IDXGIFactory2 = {0x50c83a1c, 0xe072, 0x4c48, {0x87, 0xb0, 0x36, 0x30, 0xfa, 0x36, 0xa6, 0xd0}};
+    if (SUCCEEDED(unk->QueryInterface(kIID_IDXGIFactory2, reinterpret_cast<void**>(&f2))) && f2) {
+        void* origCSF = nullptr;
+        if (HookVtableSlot(f2, 15, reinterpret_cast<void*>(&Hook_CreateSwapChainForHwnd), &origCSF)) {
+            g_origCreateSwapChainForHwnd = reinterpret_cast<PFN_CreateSwapChainForHwnd>(origCSF);
+            OptLog(1, "Hooked IDXGIFactory2::CreateSwapChainForHwnd");
+        }
+        f2->Release();
+    }
+}
+
+static HRESULT WINAPI Hook_CreateDXGIFactory(REFIID riid, void** ppFactory) {
+    HRESULT hr = g_origCreateDXGIFactory(riid, ppFactory);
+    if (SUCCEEDED(hr) && ppFactory && *ppFactory) HookFactoryObject(*ppFactory);
+    return hr;
+}
+
+static HRESULT WINAPI Hook_CreateDXGIFactory1(REFIID riid, void** ppFactory) {
+    HRESULT hr = g_origCreateDXGIFactory1(riid, ppFactory);
+    if (SUCCEEDED(hr) && ppFactory && *ppFactory) HookFactoryObject(*ppFactory);
+    return hr;
+}
+
+static HRESULT WINAPI Hook_CreateDXGIFactory2(UINT Flags, REFIID riid, void** ppFactory) {
+    HRESULT hr = g_origCreateDXGIFactory2(Flags, riid, ppFactory);
+    if (SUCCEEDED(hr) && ppFactory && *ppFactory) HookFactoryObject(*ppFactory);
+    return hr;
+}
+
+static HRESULT WINAPI Hook_D3D11CreateDeviceAndSwapChain(
+    IDXGIAdapter* pAdapter, D3D_DRIVER_TYPE DriverType, HMODULE Software, UINT Flags,
+    const D3D_FEATURE_LEVEL* pFeatureLevels, UINT FeatureLevels, UINT SDKVersion,
+    const DXGI_SWAP_CHAIN_DESC* pSwapChainDesc, IDXGISwapChain** ppSwapChain,
+    ID3D11Device** ppDevice, D3D_FEATURE_LEVEL* pFeatureLevel, ID3D11DeviceContext** ppImmediateContext) {
+    HRESULT hr = g_origD3D11CreateDeviceAndSwapChain(
+        pAdapter, DriverType, Software, Flags, pFeatureLevels, FeatureLevels, SDKVersion,
+        pSwapChainDesc, ppSwapChain, ppDevice, pFeatureLevel, ppImmediateContext);
+    if (SUCCEEDED(hr) && ppSwapChain && *ppSwapChain) {
+        HookSwapChainObject(*ppSwapChain);
+    }
+    return hr;
+}
+
+static FARPROC WINAPI Hook_GetProcAddress(HMODULE hModule, LPCSTR lpProcName) {
+    FARPROC fn = g_origGetProcAddress(hModule, lpProcName);
+    if (!fn || reinterpret_cast<uintptr_t>(lpProcName) <= 0xFFFF) return fn;
+
+    if (strcmp(lpProcName, "CreateDXGIFactory") == 0 && !g_origCreateDXGIFactory) {
+        g_origCreateDXGIFactory = reinterpret_cast<PFN_CreateDXGIFactory>(fn);
+        return reinterpret_cast<FARPROC>(&Hook_CreateDXGIFactory);
+    }
+    if (strcmp(lpProcName, "CreateDXGIFactory1") == 0 && !g_origCreateDXGIFactory1) {
+        g_origCreateDXGIFactory1 = reinterpret_cast<PFN_CreateDXGIFactory1>(fn);
+        return reinterpret_cast<FARPROC>(&Hook_CreateDXGIFactory1);
+    }
+    if (strcmp(lpProcName, "CreateDXGIFactory2") == 0 && !g_origCreateDXGIFactory2) {
+        g_origCreateDXGIFactory2 = reinterpret_cast<PFN_CreateDXGIFactory2>(fn);
+        return reinterpret_cast<FARPROC>(&Hook_CreateDXGIFactory2);
+    }
+    if (strcmp(lpProcName, "D3D11CreateDeviceAndSwapChain") == 0 && !g_origD3D11CreateDeviceAndSwapChain) {
+        g_origD3D11CreateDeviceAndSwapChain = reinterpret_cast<PFN_D3D11CreateDeviceAndSwapChain>(fn);
+        return reinterpret_cast<FARPROC>(&Hook_D3D11CreateDeviceAndSwapChain);
+    }
+    return fn;
+}
+
+static void FlushFramesToCsv() {
+    if (!g_csvFile || !g_frames) return;
+    LONG64 target = g_writeIdx;
+    if (target > static_cast<LONG64>(kMaxFrames)) target = static_cast<LONG64>(kMaxFrames);
+    while (g_flushIdx < target) {
+        const FrameRecord& r = g_frames[g_flushIdx];
+        fprintf(g_csvFile, "%llu,%llu,%.4f,%.4f,%.4f,%lu\n",
+                static_cast<unsigned long long>(r.idx),
+                static_cast<unsigned long long>(r.qpcStart),
+                r.frameMs, r.workMs, r.presentMs,
+                static_cast<unsigned long>(r.tid));
+        ++g_flushIdx;
+    }
+    fflush(g_csvFile);
+}
+
+static DWORD WINAPI FrameWriterThread(LPVOID) {
+    while (WaitForSingleObject(g_stopEvent, 1000) == WAIT_TIMEOUT) {
+        FlushFramesToCsv();
+    }
+    FlushFramesToCsv();
+    return 0;
+}
+
+} // namespace
+
+void InitFrameTracker(DWORD mainThreadId) {
+    g_mainTid = mainThreadId;
+    QueryPerformanceFrequency(&g_qpcFreq);
+
+    if (GetCpuOptConfig().recordFrames) {
+        g_frames = static_cast<FrameRecord*>(
+            VirtualAlloc(nullptr, kMaxFrames * sizeof(FrameRecord), MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE));
+        wchar_t csvPath[MAX_PATH] = {};
+        _snwprintf_s(csvPath, MAX_PATH, _TRUNCATE, L"%s\\wot_cpu_opt_frames.csv", GetWin64Dir());
+        g_csvFile = _wfopen(csvPath, L"wb");
+        if (g_csvFile) {
+            fprintf(g_csvFile, "frame_idx,qpc_start,frame_ms,work_ms,present_ms,tid\n");
+            fflush(g_csvFile);
+        }
+        g_stopEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+        g_writerThread = CreateThread(nullptr, 0, FrameWriterThread, nullptr, 0, nullptr);
+    }
+
+    HMODULE hExe = GetModuleHandleW(nullptr);
+    void* origGPA = nullptr;
+    if (HookModuleIAT(hExe, "KERNEL32.dll", "GetProcAddress", reinterpret_cast<void*>(&Hook_GetProcAddress), &origGPA)) {
+        g_origGetProcAddress = reinterpret_cast<PFN_GetProcAddress>(origGPA);
+        OptLog(1, "Hooked WorldOfTanks.exe!GetProcAddress IAT");
+    } else {
+        OptLog(1, "WARNING: Failed to hook WorldOfTanks.exe!GetProcAddress IAT");
+    }
+}
+
+void ShutdownFrameTracker() {
+    if (g_stopEvent) {
+        SetEvent(g_stopEvent);
+    }
+    if (g_writerThread) {
+        WaitForSingleObject(g_writerThread, 2000);
+        CloseHandle(g_writerThread);
+        g_writerThread = nullptr;
+    }
+    if (g_stopEvent) {
+        CloseHandle(g_stopEvent);
+        g_stopEvent = nullptr;
+    }
+    FlushFramesToCsv();
+    if (g_csvFile) {
+        fclose(g_csvFile);
+        g_csvFile = nullptr;
+    }
+    if (g_frames) {
+        VirtualFree(g_frames, 0, MEM_RELEASE);
+        g_frames = nullptr;
+    }
+}
+
+uint64_t GetCurrentFrameStartQpc() { return static_cast<uint64_t>(g_prevEnterQpc); }
+uint64_t GetCurrentFrameWorkStartQpc() { return static_cast<uint64_t>(g_prevExitQpc); }
+uint64_t GetQpcFreq() { return static_cast<uint64_t>(g_qpcFreq.QuadPart); }
+uint64_t GetFrameCount() { return static_cast<uint64_t>(g_writeIdx); }
+DWORD GetRenderThreadId() { return g_renderTid; }
+DWORD GetMainThreadId() { return g_mainTid; }
+void SetDiscoveredRenderThreadId(DWORD tid) {
+    if (tid != 0 && tid != g_mainTid) {
+        g_renderTid = tid;
+    }
+}

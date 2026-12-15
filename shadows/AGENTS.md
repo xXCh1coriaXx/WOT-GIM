@@ -1,7 +1,7 @@
 # Shadow subsystem
 
-- Treat shader sources, builders and proxy as build inputs; changes can require rebuilding the core package. Check `_core_config_signature()` in `unified/core/recipe.py`.
-- Keep `.wotmod` output uncompressed (`ZIP_STORED`). Never patch the live game or deploy as part of development checks.
-- For proxy changes, use the repository's proxy build and tests only with a scratch setup. Consult [findings](docs/FINDINGS.md) for capture findings and known limits.
-- Do not remove legacy patch byte tables: they restore executables patched by older releases.
-- Patch day: when `check_client()` rejects the game, `effective_core_shadows()` leaves the client-specific options (`CLIENT_SPECIFIC_KEYS`) out of the build, signature, verify and status without touching saved settings. Update `client_manifest.json`, not those switches.
+- Shader sources, builders, and proxy are build inputs; check `_core_config_signature()` in `unified/core/recipe.py`.
+- `.wotmod` must use `ZIP_STORED`. Never patch/deploy to the live game in dev checks.
+- Test proxy changes with `shadows/proxy/build_proxy.py` and scratch setups only. See [findings](docs/FINDINGS.md).
+- Keep legacy patch byte tables to restore older patched EXEs.
+- Patch day: when `check_client()` rejects the client, `effective_core_shadows()` omits `CLIENT_SPECIFIC_KEYS` from build, signature, verify, and status without mutating saved config. Update `client_manifest.json`, not those switches.

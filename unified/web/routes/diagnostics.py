@@ -79,6 +79,7 @@ def _log_sources(game_dir: str) -> List[Tuple[str, str]]:
     return [
         ("studio.log", str(replay_lab_dir() / "studio.log")),
         ("eu_shadow_proxy.log", os.path.join(game_dir, "win64", "eu_shadow_proxy.log") if game_dir else ""),
+        ("wot_cpu_opt.log", os.path.join(game_dir, "win64", "wot_cpu_opt.log") if game_dir else ""),
         ("fsr_replay.log", str(fsr_replay._log_path())),
     ]
 

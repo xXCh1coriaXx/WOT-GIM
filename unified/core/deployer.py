@@ -124,10 +124,13 @@ def apply_native_profile(game_dir: str, config: Dict[str, Any], out_dir: str = D
         raise RuntimeError(f"Invalid World of Tanks client directory: {game_dir}")
     if not _any_native_enabled(shadows):
         dll = Path(game_dir) / spg.DLL_REL_PATH
+        cpu_dll = Path(game_dir) / spg.CPU_OPT_DLL_REL_PATH
         exe = Path(game_dir) / spg.EXE_REL_PATH
         known_patch = exe.is_file() and spg.inspect_exe_binary(exe).state in (
             "PATCHED", "SHADOWS_ONLY", "CASTER_ONLY", "VISUALS_ONLY")
-        if not known_patch and not (dll.is_file() and spg.proxy_artifact_status(dll)[1]):
+        if (not known_patch
+                and not (dll.is_file() and spg.proxy_artifact_status(dll)[1])
+                and not (cpu_dll.is_file() and spg.cpu_opt_artifact_status(cpu_dll)[1])):
             return []
     installed = Path(client_info["mods_dir"]) / CORE_WOTMOD
     local = Path(out_dir) / CORE_WOTMOD
@@ -144,6 +147,7 @@ def apply_native_profile(game_dir: str, config: Dict[str, Any], out_dir: str = D
         universal_atlas=bool(shadows.get("universal_atlas", False)),
         atlas_scale=int(shadows.get("atlas_scale", 3)),
         scenery_atlas_scale=2 if shadows.get("sharp_scenery_shadows", False) else 1,
+        cpu_opt=bool(shadows.get("cpu_opt", False)),
     )
     return spg.apply_profile(Path(game_dir), "universal", settings,
                              excluded_conflict=excluded)
@@ -421,6 +425,21 @@ def clean_stale_version_packages(game_dir: str, config: Optional[Dict[str, Any]]
     return {"dry_run": dry_run, "groups": groups, "removed": removed, "removed_dirs": removed_dirs, "errors": errors}
 
 
+def _ini_structure(text: str) -> tuple[set[str], set[str]]:
+    sections, keys = set(), set()
+    for line in text.splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith((";", "#")):
+            continue
+        if stripped.startswith("[") and stripped.endswith("]"):
+            sections.add(stripped[1:-1].strip().lower())
+        elif "=" in stripped:
+            keys.add(stripped.split("=", 1)[0].strip().lower())
+        else:
+            keys.add(stripped.lower())  # unparseable line: never one of ours
+    return sections, keys
+
+
 def _proxy_ini_is_generated(spg: Any, ini_path: Path) -> bool:
     """True when the ini only holds our proxy's [ShadowProxy] keys.
 
@@ -428,40 +447,37 @@ def _proxy_ini_is_generated(spg: Any, ini_path: Path) -> bool:
     differ in comments and key placement but are still ours. A foreign section or key
     means someone else's file, which is preserved.
     """
-    def _structure(text: str) -> tuple[set[str], set[str]]:
-        sections, keys = set(), set()
-        for line in text.splitlines():
-            stripped = line.strip()
-            if not stripped or stripped.startswith((";", "#")):
-                continue
-            if stripped.startswith("[") and stripped.endswith("]"):
-                sections.add(stripped[1:-1].strip().lower())
-            elif "=" in stripped:
-                keys.add(stripped.split("=", 1)[0].strip().lower())
-            else:
-                keys.add(stripped.lower())  # unparseable line: never one of ours
-        return sections, keys
-
     try:
         with tempfile.TemporaryDirectory(prefix="wotgim-ini-") as tmp:
             reference = Path(tmp) / "eu_shadow_proxy.ini"
             spg.save_ini(reference, spg.ProxySettings())
-            _, known_keys = _structure(reference.read_text(encoding="utf-8"))
-        sections, keys = _structure(ini_path.read_text(encoding="utf-8"))
+            _, known_keys = _ini_structure(reference.read_text(encoding="utf-8"))
+        sections, keys = _ini_structure(ini_path.read_text(encoding="utf-8"))
     except Exception:
         return False
     return sections == {"shadowproxy"} and bool(keys) and keys <= known_keys | spg.RETIRED_INI_KEYS
 
 
+def _cpu_opt_ini_is_generated(spg: Any, ini_path: Path) -> bool:
+    """True when the ini only holds our CPU optimizer's [CpuOpt] keys."""
+    try:
+        sections, keys = _ini_structure(ini_path.read_text(encoding="utf-8"))
+    except Exception:
+        return False
+    return sections == {"cpuopt"} and bool(keys) and keys <= spg.CPU_OPT_INI_KEYS
+
+
 def _restore_stock_native_files(spg: Any, client_path: Path, native_logs: List[str], errors: List[str]) -> None:
-    """Return WorldOfTanks.exe to verified stock bytes and remove our own proxy files.
+    """Return WorldOfTanks.exe to verified stock bytes and remove our own native DLL/INI files.
 
     The EXE is restored on a staged copy and only swapped in once it hashes to stock.
-    Proxy files are removed only when they are verifiably ours.
+    Proxy and CPU-optimizer files are removed only when they are verifiably ours.
     """
     exe_path = client_path / "win64" / "WorldOfTanks.exe"
     dll_path = client_path / "win64" / "d3d11.dll"
     ini_path = client_path / "win64" / "eu_shadow_proxy.ini"
+    cpu_dll_path = client_path / spg.CPU_OPT_DLL_REL_PATH
+    cpu_ini_path = client_path / spg.CPU_OPT_INI_REL_PATH
     try:
         if (exe_path.is_file() and spg._file_sha256(exe_path) != spg.STOCK_EXE_SHA256
                 and spg.inspect_exe_binary(exe_path).state != "STOCK"):
@@ -481,20 +497,19 @@ def _restore_stock_native_files(spg: Any, client_path: Path, native_logs: List[s
                 native_logs.append(message)
             finally:
                 staged.unlink(missing_ok=True)
-        if dll_path.is_file():
-            if spg.proxy_artifact_status(dll_path)[1]:
-                spg.ensure_game_closed()
-                dll_path.unlink()
-                native_logs.append(f"Removed {dll_path.relative_to(client_path)}")
-            else:
-                errors.append(f"Preserved unowned native file: {dll_path}")
-        if ini_path.is_file():
-            if _proxy_ini_is_generated(spg, ini_path):
-                spg.ensure_game_closed()
-                ini_path.unlink()
-                native_logs.append(f"Removed {ini_path.relative_to(client_path)}")
-            else:
-                errors.append(f"Preserved unowned native file: {ini_path}")
+        for path, is_ours in (
+            (dll_path, lambda p: spg.proxy_artifact_status(p)[1]),
+            (ini_path, lambda p: _proxy_ini_is_generated(spg, p)),
+            (cpu_dll_path, lambda p: spg.cpu_opt_artifact_status(p)[1]),
+            (cpu_ini_path, lambda p: _cpu_opt_ini_is_generated(spg, p)),
+        ):
+            if path.is_file():
+                if is_ours(path):
+                    spg.ensure_game_closed()
+                    path.unlink()
+                    native_logs.append(f"Removed {path.relative_to(client_path)}")
+                else:
+                    errors.append(f"Preserved unowned native file: {path}")
     except Exception as err:
         errors.append(f"Native restore: {err}")
 
@@ -575,7 +590,9 @@ def restore_stock(game_dir: str, config: Dict[str, Any], out_dir: str = DEFAULT_
             remaining = []
             if not exe_path.is_file() or spg._file_sha256(exe_path) != spg.STOCK_EXE_SHA256:
                 remaining.append("executable is not the verified stock build")
-            for path in (spg.DLL_REL_PATH, spg.INI_REL_PATH, spg.MOD_REL_PATH,
+            for path in (spg.DLL_REL_PATH, spg.INI_REL_PATH,
+                         spg.CPU_OPT_DLL_REL_PATH, spg.CPU_OPT_INI_REL_PATH,
+                         spg.MOD_REL_PATH,
                          spg.WATER_MOD_REL_PATH, spg.VISUAL_MOD_REL_PATH,
                          spg.LOOSE_TDL_REL_PATH, spg.LOOSE_TDL_HASH):
                 if (client_path / path).exists():

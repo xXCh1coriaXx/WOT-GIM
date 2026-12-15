@@ -1,7 +1,19 @@
 # Changelog
 
+## 1.2.0 (15 December 2026)
+
+Consolidates everything from the `1.1.0` pre-release and adds V16 CPU/frame-time, shadow, UI, installer, and documentation updates:
+
+- **CPU & frame-time optimizer (`win64\version.dll`, V16):** Adds cleanup-safe Scaleform AS3 `MarkPlayList` traversal (reloading links after cleanup callbacks), a guarded Py2.7 perk snapshot fast-path, and a non-recording frame-clock warmup counter so UI pacing and audio warmup stay active without CSV capture—building on V13 hybrid P/E-core pinning, `TbbThreads=4`, Wwise async SoundBank preload, `O(N)` GFx playlist rebuild, and UI spike pacing.
+- **Stable tank shadows & sniper focus:** Extends sunward cascade reach (`0xFF` stable mask) and adds GPU-assisted sniper-view tank shadow focus so zoomed-in tank shadows stay sharp without cascade crawling.
+- **D3D11 proxy fast paths:** 32 KB `StagingUpload` partial-write redirect, lock-free shadow DSV tag cache, 16-slot `ProxyContext` rasterizer-state cache, and 32-slot `ProxyDevice` PerView constant-buffer pointer cache.
+- **UI/UX & installer polish:** Refined Garage, Graphics, Replays, and Settings flows, Game program vs. Mod package tagging with one-click **Standard (.wotmod only)**, **Settings → Advanced → Export diagnostics**, and per-tank storage cleanup. Updated the Windows installer to exclude dev/test files and `__pycache__` from staged builds, clean up module `__pycache__` directories on upgrade/uninstall, read UTF-8 BOM config paths reliably, and validate UNC/drive data paths.
+- **Documentation overhaul:** Rewrote `README.md` with a 3-step install & first-tank guide, added `docs/images/CAPTURE_CHECKLIST.md` with showcase image slots, and tightened all subsystem agent guides.
+
 ## 1.1.0 (14 December 2026, pre-release)
 
+- **CPU & frame-time optimizer (`win64\version.dll`, V13)**: on by default for new profiles (off in Safe Mode and legacy Stock profiles). Adds Wwise async SoundBank preload/unload, `O(N)` Scaleform GFx playlist rebuild + AS3 `MarkPlayList` read-only guard, Render Command Thread boost, Scaleform/Cohtml `3.8 ms` + `5.2 ms` emergency spike pacer (`battleCrosshairsApp` exempt), and Py2.7 FIFO HUD/ribbon/message/postmortem/action-marker pacing alongside hybrid P/E-core scheduling, TBB worker capping (`TbbThreads=4`), GC control, AoI outfit/sticker caching, and hidden `TabView` deferral.
+- **D3D11 proxy fast paths**: added 32 KB `StagingUpload` partial-write redirect, lock-free shadow DSV tag cache, 16-slot rasterizer-state fast cache on `ProxyContext`, and 32-slot PerView constant-buffer pointer cache on `ProxyDevice`.
 - **Game updates**: when the game is newer than WOT G.I.M supports, the shader and water options pause by themselves instead of failing the whole build, and a line at the top of the app says so. Tank textures, engine and streaming settings and Camera Studio keep working, and your settings stay as they are.
 - **Graphics**: every option is marked **Mod package** or **Game program**, and **Standard (.wotmod only)** turns the Game program options off in one click.
 - **Settings → Advanced → Export diagnostics** saves the Camera Studio, proxy and FSR logs, your settings and an installation check in one zip for bug reports, without your Windows user name or home folder.

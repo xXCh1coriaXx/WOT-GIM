@@ -56,6 +56,13 @@ class NormalizeShadowsTests(unittest.TestCase):
         self.assertFalse(any(shadows[k] for k in core.NATIVE_FEATURE_KEYS))
         self.assertTrue(shadows["water_effects"])
 
+    def test_cpu_opt_defaults_on_for_new_and_old_configs(self):
+        self.assertTrue(core.DEFAULT_SHADOWS_CONFIG["cpu_opt"])
+        self.assertTrue(core.normalize_shadows({})["cpu_opt"])
+        self.assertTrue(core.normalize_shadows({"dynamic_shadows": True})["cpu_opt"])
+        self.assertFalse(core.normalize_shadows({"dynamic_shadows": True, "cpu_opt": False})["cpu_opt"])
+        self.assertFalse(core.normalize_shadows({"profile": "stock"})["cpu_opt"])
+
     def test_non_dict_gives_defaults_and_does_not_mutate_defaults(self):
         for raw in (None, [], "x", 5):
             self.assertEqual(core.normalize_shadows(raw), core.DEFAULT_SHADOWS_CONFIG)
@@ -71,7 +78,8 @@ class AnyNativeEnabledTests(unittest.TestCase):
 
     def test_removed_features_do_not(self):
         self.assertFalse(core._any_native_enabled(
-            {"cpu_io_tuning": True, "p_cores_only": True, "volumetric_godrays": True, "asm_static_shadows": True}))
+            {"cpu_opt": False, "cpu_io_tuning": True, "p_cores_only": True,
+             "volumetric_godrays": True, "asm_static_shadows": True}))
 
 
 class CoreBuildToggleTests(unittest.TestCase):
@@ -310,8 +318,10 @@ class ApplyNativeProfileTests(unittest.TestCase):
 
     def test_native_settings_passed(self):
         s = self._apply({"exe_shadow_patch": True, "extend_shadow_detail": True, "universal_atlas": True,
-                         "atlas_scale": 4, "max_frame_latency": 7})  # a removed setting
+                         "atlas_scale": 4, "cpu_opt": False, "max_frame_latency": 7})  # a removed setting
         self.assertTrue(s.universal_shadow_patch and s.extend_shadow_detail and s.universal_atlas)
+        self.assertFalse(s.cpu_opt)
+        self.assertTrue(self._apply({"cpu_opt": True}).cpu_opt)
         self.assertEqual(s.atlas_scale, 4)
         self.assertEqual(s.scenery_atlas_scale, 1)
         self.assertEqual(self._apply({"universal_atlas": True, "sharp_scenery_shadows": True}).scenery_atlas_scale, 2)
@@ -388,6 +398,8 @@ class RestoreProxyIniTests(unittest.TestCase):
         self.out.mkdir()
         (self.game / "win64").mkdir()
         self.ini = self.game / "win64" / "eu_shadow_proxy.ini"
+        self.cpu_dll = self.game / "win64" / "version.dll"
+        self.cpu_ini = self.game / "win64" / "wot_cpu_opt.ini"
         patcher = mock.patch.object(core_deployer, "detect_client_paths",
                                     return_value={"valid": True, "mods_dir": str(self.mods), "version": "1"})
         patcher.start()
@@ -400,18 +412,31 @@ class RestoreProxyIniTests(unittest.TestCase):
 
     def test_generated_ini_is_removed(self):
         spg.save_ini(self.ini, spg.ProxySettings(atlas_scale=2))
+        self.cpu_dll.write_bytes(b"MZ" + "wot_cpu_opt.ini".encode("utf-16-le"))
+        self.cpu_ini.write_text("[CpuOpt]\nEnabled=1\nRecordFrames=0\n", encoding="utf-8")
         result = self._restore()
         self.assertFalse(self.ini.exists(), result)
+        self.assertFalse(self.cpu_dll.exists(), result)
+        self.assertFalse(self.cpu_ini.exists(), result)
         self.assertTrue(any("eu_shadow_proxy.ini" in line for line in result["native_logs"]))
-        self.assertFalse(any("eu_shadow_proxy.ini" in line for line in result["errors"]))
+        self.assertTrue(any("version.dll" in line for line in result["native_logs"]))
+        self.assertTrue(any("wot_cpu_opt.ini" in line for line in result["native_logs"]))
+        self.assertFalse(result["errors"])
 
     def test_foreign_ini_is_preserved_with_error(self):
         spg.save_ini(self.ini, spg.ProxySettings())
         edited = self.ini.read_bytes() + b"SomeOtherTool=1\n"
         self.ini.write_bytes(edited)
+        self.cpu_dll.write_bytes(b"foreign version.dll")
+        self.cpu_ini.write_text("[CpuOpt]\nEnabled=1\nForeignKey=1\n", encoding="utf-8")
         result = self._restore()
         self.assertEqual(self.ini.read_bytes(), edited)
+        self.assertEqual(self.cpu_dll.read_bytes(), b"foreign version.dll")
         self.assertTrue(any("Preserved unowned native file" in e and "eu_shadow_proxy.ini" in e
+                            for e in result["errors"]), result["errors"])
+        self.assertTrue(any("Preserved unowned native file" in e and "version.dll" in e
+                            for e in result["errors"]), result["errors"])
+        self.assertTrue(any("Preserved unowned native file" in e and "wot_cpu_opt.ini" in e
                             for e in result["errors"]), result["errors"])
 
 

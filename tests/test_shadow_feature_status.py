@@ -35,7 +35,7 @@ class NativeFixture(unittest.TestCase):
     """Temp client with dummy EXE/DLL/INI; the spg inspection functions are mocked."""
 
     def setUp(self):
-        for cache in (vu._NATIVE_EXE_CACHE, vu._NATIVE_INI_CACHE, vu._NATIVE_PROXY_CACHE):
+        for cache in (vu._NATIVE_EXE_CACHE, vu._NATIVE_INI_CACHE, vu._NATIVE_PROXY_CACHE, vu._NATIVE_CPU_OPT_CACHE):
             cache.clear()
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -44,21 +44,28 @@ class NativeFixture(unittest.TestCase):
         (self.game / "win64" / "WorldOfTanks.exe").write_bytes(b"exe")
         self.dll = self.game / "win64" / "d3d11.dll"
         self.ini_path = self.game / "win64" / "eu_shadow_proxy.ini"
+        self.cpu_dll = self.game / "win64" / "version.dll"
+        self.cpu_ini_path = self.game / "win64" / "wot_cpu_opt.ini"
 
-    def inspect(self, shadows, exe_info=None, ini_cfg=None, proxy=None):
-        """Run the facts collector. proxy: None (no DLL) or (current, recognized)."""
-        for cache in (vu._NATIVE_EXE_CACHE, vu._NATIVE_INI_CACHE, vu._NATIVE_PROXY_CACHE):
+    def inspect(self, shadows, exe_info=None, ini_cfg=None, proxy=None, cpu_opt=None, cpu_ini="[CpuOpt]\nEnabled=1\n"):
+        """Run the facts collector. proxy/cpu_opt: None (no DLL) or (current, recognized)."""
+        for cache in (vu._NATIVE_EXE_CACHE, vu._NATIVE_INI_CACHE, vu._NATIVE_PROXY_CACHE, vu._NATIVE_CPU_OPT_CACHE):
             cache.clear()
-        for path in (self.dll, self.ini_path):
+        for path in (self.dll, self.ini_path, self.cpu_dll, self.cpu_ini_path):
             path.unlink(missing_ok=True)
         if proxy is not None:
             self.dll.write_bytes(b"dll")
         if ini_cfg is not None:
             self.ini_path.write_text("[ShadowProxy]\n", encoding="utf-8")
+        if cpu_opt is not None:
+            self.cpu_dll.write_bytes(b"version")
+            if cpu_ini is not None:
+                self.cpu_ini_path.write_text(cpu_ini, encoding="utf-8")
         with (
             mock.patch.object(spg, "inspect_exe_binary", return_value=exe_info or exe()),
             mock.patch.object(spg, "load_ini", return_value=ini_cfg),
             mock.patch.object(spg, "proxy_artifact_status", return_value=proxy or (False, False)),
+            mock.patch.object(spg, "cpu_opt_artifact_status", return_value=cpu_opt or (False, False)),
         ):
             return vu._native_shadow_facts(str(self.game), shadows, client_version=vu.SHADOW_CLIENT_VERSION)
 
@@ -86,7 +93,7 @@ class VfsFeatureTests(NativeFixture):
         self.assertEqual(list(feats), [
             "dynamic_shadows", "soft_scenery_shadows", "screen_space_reflections",
             "water_effects", "terrain_visuals", "particle_optimization",
-            "exe_shadow_patch", "extend_shadow_detail", "universal_atlas"])
+            "exe_shadow_patch", "extend_shadow_detail", "universal_atlas", "cpu_opt"])
 
     def test_particle_optimization_states_and_duplicate_standalone_mods(self):
         off, _ = self.features(cfg())
@@ -171,17 +178,37 @@ class NativeFeatureTests(NativeFixture):
         caster = exe(state="CASTER_ONLY", caster_bias_scale=0.2, caster_fixed_cancel=0.0001)
         for wanted in (False, True):
             for installed in (1, 2):
-                shadows = cfg(universal_atlas=True, sharp_scenery_shadows=wanted)
+                shadows = cfg(universal_atlas=True, sharp_scenery_shadows=wanted, cpu_opt=False)
                 feats, native = self.features(shadows, exe_info=caster, proxy=(True, True),
                                               ini_cfg=ini(enabled=True, scenery_atlas_scale=installed))
                 matches = (installed == 2) == wanted
                 self.assertEqual(feats["universal_atlas"]["state"], "applied" if matches else "pending")
                 self.assertEqual(native["needs_apply"], not matches)
 
+    def test_cpu_opt_states(self):
+        pending, native_p = self.features(cfg(cpu_opt=True))
+        self.assertEqual(pending["cpu_opt"]["state"], "pending")
+        self.assertTrue(native_p["needs_apply"])
+        applied, native_ok = self.features(cfg(cpu_opt=True), cpu_opt=(True, True))
+        self.assertEqual(applied["cpu_opt"]["state"], "applied")
+        self.assertFalse(native_ok["needs_apply"])
+        self.assertEqual(native_ok["cpu_opt_state"], "current")
+        outdated, native_old = self.features(cfg(cpu_opt=True), cpu_opt=(False, True))
+        self.assertEqual(outdated["cpu_opt"]["state"], "pending")
+        self.assertTrue(native_old["needs_apply"])
+        self.assertEqual(native_old["cpu_opt_state"], "outdated")
+        removal, native_rem = self.features(cfg(cpu_opt=False), cpu_opt=(True, True))
+        self.assertEqual(removal["cpu_opt"]["state"], "pending")
+        self.assertEqual(removal["cpu_opt"]["detail"], "Goes away at the next apply")
+        self.assertTrue(native_rem["needs_apply"])
+        off, native_off = self.features(cfg(cpu_opt=False))
+        self.assertEqual(off["cpu_opt"]["state"], "off")
+        self.assertFalse(native_off["needs_apply"])
+
     def test_shadow_profile_stock_is_off_unless_effect_remains(self):
         clean, native = self.features(cfg(profile="stock", exe_shadow_patch=True, universal_atlas=True))
         self.assertFalse(native["any_enabled"])
-        for key in ("exe_shadow_patch", "universal_atlas", "extend_shadow_detail"):
+        for key in ("exe_shadow_patch", "universal_atlas", "extend_shadow_detail", "cpu_opt"):
             self.assertEqual(clean[key]["state"], "off", key)
         patched = exe(state="SHADOWS_ONLY", dynamic_dist=300.0)
         leftover, _ = self.features(cfg(profile="stock", exe_shadow_patch=True), exe_info=patched)

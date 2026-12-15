@@ -109,28 +109,62 @@ def _reconstruct_dxt5nm_preview(image: Any) -> Any:
     return Image.fromarray(rgb, mode="RGB")
 
 
-def _encode_texture_png(image: Any, thumbnail: bool = False, normal_map: bool = False) -> bytes:
+_CAMO_PREVIEW_BASE_RGB = (42.0, 44.0, 41.0)
+
+
+def _apply_camo_palette_preview(image: Any, palette: tuple[tuple[int, int, int, int], ...]) -> Any:
+    """Render a WoT RGBA channel-weight camo mask using its 4-color (c0..c3) palette."""
+    import numpy as np
+    from PIL import Image
+
+    arr = np.asarray(image.convert("RGBA"), dtype=np.float32) / 255.0
+    colors = np.asarray(palette, dtype=np.float32) / 255.0
+    c_rgb = colors[:, :3]
+    c_a = colors[:, 3]
+    alpha = np.clip(np.tensordot(arr, c_a, axes=([2], [0])), 0.0, 1.0)
+    camo_rgb = np.tensordot(arr, c_rgb * c_a[:, None], axes=([2], [0]))
+    base = np.asarray(_CAMO_PREVIEW_BASE_RGB, dtype=np.float32) / 255.0
+    out = np.clip(base * (1.0 - alpha[:, :, None]) + camo_rgb, 0.0, 1.0)
+    return Image.fromarray((out * 255.0 + 0.5).astype(np.uint8), mode="RGB")
+
+
+def _encode_texture_png(
+    image: Any,
+    thumbnail: bool = False,
+    normal_map: bool = False,
+    palette: tuple[tuple[int, int, int, int], ...] = (),
+) -> bytes:
     from PIL import Image
 
     if image.width * image.height > 64 * 1024 * 1024:
         raise ValueError("Texture is too large to preview")
     buf = io.BytesIO()
-    image.thumbnail((112, 112) if thumbnail else (2048, 2048), Image.Resampling.LANCZOS)
-    if normal_map:
+    if len(palette) == 4:
+        preview = _apply_camo_palette_preview(image, palette)
+        preview.thumbnail((112, 112) if thumbnail else (2048, 2048), Image.Resampling.LANCZOS)
+    elif normal_map:
+        image.thumbnail((112, 112) if thumbnail else (2048, 2048), Image.Resampling.LANCZOS)
         preview = _reconstruct_dxt5nm_preview(image)
     else:
+        image.thumbnail((112, 112) if thumbnail else (2048, 2048), Image.Resampling.LANCZOS)
         preview = image if image.mode == "RGB" else image.convert("RGB")
     preview.save(buf, format="PNG", compress_level=1)
     return buf.getvalue()
 
 
 @functools.lru_cache(maxsize=256)
-def _cached_thumbnail_png(archive: str, entry: str, mtime_ns: int, normal_map: bool = False) -> bytes:
+def _cached_thumbnail_png(
+    archive: str,
+    entry: str,
+    mtime_ns: int,
+    normal_map: bool = False,
+    palette: tuple[tuple[int, int, int, int], ...] = (),
+) -> bytes:
     from PIL import Image
 
     del mtime_ns
     with zipfile.ZipFile(archive) as zf, zf.open(entry) as dds, Image.open(dds) as image:
-        return _encode_texture_png(image, thumbnail=True, normal_map=normal_map)
+        return _encode_texture_png(image, thumbnail=True, normal_map=normal_map, palette=palette)
 
 
 @functools.lru_cache(maxsize=256)

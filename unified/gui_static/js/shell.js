@@ -262,7 +262,16 @@ function currentSyncPlan(diff) {
 function currentApplyState() {
   const diff = computeConfigDiff(state.savedConfig, state.draft);
   const { plan, error } = currentSyncPlan(diff);
-  const tankNames = Object.fromEntries((state.draft?.tanks || []).map((t) => [t.key, tankInfo(t, state.vehicleFacts).name]));
+  const tankNames = {};
+  const addTankName = (entry, wotmod = entry?.wotmod) => {
+    if (!entry) return;
+    const label = tankInfo(entry, state.vehicleFacts).name;
+    if (entry.key) tankNames[entry.key] = label;
+    if (wotmod) tankNames[wotmod] = label;
+  };
+  for (const t of state.status?.tanks || []) addTankName(t, t.wotmod);
+  for (const t of state.savedConfig?.tanks || []) addTankName(t);
+  for (const t of state.draft?.tanks || []) addTankName(t);
   return computeApplyState({
     status: state.status, plan, planError: error, diff, jobs: state.jobs, jobRunning: state.jobRunning,
     gameRunning: state.gameRunning, lastOutcome: state.lastOutcome, setup: state.setup, setupNote: state.setupNote,
@@ -271,9 +280,19 @@ function currentApplyState() {
   });
 }
 
+const PAGE_NAV_ACTIONS = {
+  openGraphics: "shadows",
+  openCamos: "camos",
+  openAttachments: "attachments",
+  openReplays: "replays",
+};
+
 function applyAreaHtml(model, { compact }) {
-  const primary = model.buttons.find((b) => b.role === "primary");
-  const rest = model.buttons.filter((b) => b !== primary);
+  const buttons = compact
+    ? model.buttons.filter((b) => PAGE_NAV_ACTIONS[b.id] !== state.page)
+    : model.buttons;
+  const primary = buttons.find((b) => b.role === "primary");
+  const rest = buttons.filter((b) => b !== primary);
   const button = (b, cls) =>
     `<button type="button" class="btn ${cls}" data-apply-action="${b.id}"${b.disabled ? " disabled" : ""}>${escapeHtml(b.label)}</button>`;
   const notes = [...model.notes];
@@ -413,6 +432,18 @@ const APPLY_ACTIONS = {
   addTank: () => {
     state.vehicleView = "catalog";
     showPage("vehicles");
+  },
+  openGraphics: () => {
+    showPage("shadows");
+    const target = $("btnStandardPreset");
+    target?.scrollIntoView?.({ block: "nearest" });
+    target?.focus?.();
+  },
+  openCamos: () => showPage("camos", { focusBack: true }),
+  openAttachments: () => showPage("attachments", { focusBack: true }),
+  openReplays: () => {
+    showPage("replays");
+    $("chkReplayCamEnabled")?.focus?.();
   },
   setup: () => runSetupSteps(),
 };

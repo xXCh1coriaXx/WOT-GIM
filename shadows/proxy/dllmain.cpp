@@ -158,6 +158,7 @@ extern "C" BOOL WINAPI DllMain(HINSTANCE hinstDLL, DWORD fdwReason, LPVOID lpvRe
         g_selfModule = hinstDLL;
         DisableThreadLibraryCalls(hinstDLL);
     } else if (fdwReason == DLL_PROCESS_DETACH) {
+        LogSlowMaps();
         if (!lpvReserved) {
             ShutdownProxyLog();
         }

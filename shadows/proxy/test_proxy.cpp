@@ -556,6 +556,43 @@ int main(int argc, char** argv) {
     device->GetImmediateContext(&immCtx);
     CHECK(immCtx != nullptr, "device2->GetImmediateContext returned null");
 
+    {
+        BYTE expected[32768] = {};
+        memset(expected, 0x5a, sizeof(expected));
+        D3D11_BUFFER_DESC desc = {};
+        desc.ByteWidth = sizeof(expected);
+        desc.Usage = D3D11_USAGE_STAGING;
+        desc.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+        D3D11_SUBRESOURCE_DATA init = {expected, 0, 0};
+        ID3D11Buffer *dst = nullptr, *readback = nullptr;
+        CHECK_HR(device->CreateBuffer(&desc, &init, &dst), "create upload destination");
+        desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+        CHECK_HR(device->CreateBuffer(&desc, nullptr, &readback), "create readback");
+        D3D11_MAPPED_SUBRESOURCE mapped = {};
+        for (UINT n = 0; n < 128; ++n) {
+            UINT offset = n == 127 ? 32761 : (n * 1291) % 32000;
+            UINT size = n == 127 ? 7 : 251;
+            if (n == 64) {
+                memset(expected, 0x92, sizeof(expected));
+                ID3D11Buffer* replacement = nullptr;
+                CHECK_HR(device->CreateBuffer(&desc, &init, &replacement), "create replacement");
+                immCtx->CopyResource(dst, replacement);
+                SafeRelease(replacement);
+            }
+            CHECK_HR(immCtx->Map(dst, 0, D3D11_MAP_WRITE, 0, &mapped), "upload map");
+            memset(static_cast<BYTE*>(mapped.pData) + offset, n, size);
+            memset(expected + offset, n, size);
+            immCtx->Unmap(dst, 0);
+        }
+        immCtx->CopyResource(readback, dst);
+        CHECK_HR(immCtx->Map(readback, 0, D3D11_MAP_READ, 0, &mapped), "upload readback");
+        CHECK(!memcmp(mapped.pData, expected, sizeof(expected)), "partial staging write changed other bytes");
+        immCtx->Unmap(readback, 0);
+        SafeRelease(readback);
+        SafeRelease(dst);
+        std::printf("[PASS] 128 partial staging writes and untouched bytes\n");
+    }
+
     DXGI_SWAP_CHAIN_DESC scDesc{};
     scDesc.BufferCount = 1;
     scDesc.BufferDesc.Width = 64;
@@ -1196,7 +1233,13 @@ int main(int argc, char** argv) {
         constexpr UINT kShadowAlgoXIdx = 1136 / sizeof(float);          // 284 (cb1[71].x)
         const bool proxyEnabled = (expectedScale > 1);
         const float origBias = 0.00025f;
-        const float expectedPatchedBias = proxyEnabled ? -0.00005f : origBias;
+        wchar_t iniPath[MAX_PATH]{}, scaleText[32]{}, cancelText[32]{};
+        std::swprintf(iniPath, MAX_PATH, L"%lseu_shadow_proxy.ini", exePath);
+        GetPrivateProfileStringW(L"ShadowProxy", L"CasterBiasScale", L"0.20", scaleText, 32, iniPath);
+        GetPrivateProfileStringW(L"ShadowProxy", L"CasterFixedBiasCancel", L"0.0001", cancelText, 32, iniPath);
+        const float expectedPatchedBias = proxyEnabled
+            ? origBias * std::wcstof(scaleText, nullptr) - std::wcstof(cancelText, nullptr)
+            : origBias;
 
         D3D11_BUFFER_DESC dynDesc{};
         dynDesc.ByteWidth = kPerViewBytes;

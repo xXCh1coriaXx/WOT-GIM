@@ -181,33 +181,66 @@ def _load_ini_cached(spg: Any, ini_path: Path) -> Any:
 
 
 _NATIVE_PROXY_CACHE: "OrderedDict[tuple, tuple[bool, bool]]" = OrderedDict()
+_NATIVE_CPU_OPT_CACHE: "OrderedDict[tuple, tuple[bool, bool]]" = OrderedDict()
 
 
-def _proxy_status_cached(spg: Any, dll_path: Path) -> tuple[bool, bool]:
-    """proxy_artifact_status hashes the DLL; cache by file identity (and the built proxy's identity)."""
+def _artifact_status_cached(
+    cache: "OrderedDict[tuple, tuple[bool, bool]]",
+    status_fn: Any,
+    dist_path: Any,
+    dll_path: Path,
+) -> tuple[bool, bool]:
     try:
         st = dll_path.stat()
     except OSError:
         return False, False
     try:
-        dist = getattr(spg, "DIST_PROXY_DLL", None)
-        dist_st = dist.stat() if dist is not None and dist.is_file() else None
+        dist_st = dist_path.stat() if dist_path is not None and dist_path.is_file() else None
         dist_key = (dist_st.st_size, dist_st.st_mtime_ns) if dist_st else None
     except (OSError, AttributeError):
         dist_key = None
     key = (os.path.normcase(os.path.abspath(str(dll_path))), st.st_size, st.st_mtime_ns, dist_key)
     with _NATIVE_CACHE_LOCK:
-        cached = _NATIVE_PROXY_CACHE.get(key)
+        cached = cache.get(key)
         if cached is not None:
-            _NATIVE_PROXY_CACHE.move_to_end(key)
+            cache.move_to_end(key)
             return cached
-    status = spg.proxy_artifact_status(dll_path)
+    status = status_fn(dll_path)
     with _NATIVE_CACHE_LOCK:
-        _NATIVE_PROXY_CACHE[key] = status
-        _NATIVE_PROXY_CACHE.move_to_end(key)
-        while len(_NATIVE_PROXY_CACHE) > _NATIVE_CACHE_MAX:
-            _NATIVE_PROXY_CACHE.popitem(last=False)
+        cache[key] = status
+        cache.move_to_end(key)
+        while len(cache) > _NATIVE_CACHE_MAX:
+            cache.popitem(last=False)
     return status
+
+
+def _proxy_status_cached(spg: Any, dll_path: Path) -> tuple[bool, bool]:
+    """proxy_artifact_status hashes the DLL; cache by file identity (and the built proxy's identity)."""
+    return _artifact_status_cached(_NATIVE_PROXY_CACHE, spg.proxy_artifact_status, getattr(spg, "DIST_PROXY_DLL", None), dll_path)
+
+
+def _cpu_opt_status_cached(spg: Any, dll_path: Path) -> tuple[bool, bool]:
+    """cpu_opt_artifact_status hashes version.dll; cache by file identity."""
+    return _artifact_status_cached(_NATIVE_CPU_OPT_CACHE, spg.cpu_opt_artifact_status, getattr(spg, "DIST_CPU_OPT_DLL", None), dll_path)
+
+
+def _cpu_opt_ini_enabled(ini_path: Path) -> bool:
+    if not ini_path.is_file():
+        return False
+    in_section = False
+    for raw_line in ini_path.read_text(encoding="utf-8", errors="replace").splitlines():
+        line = raw_line.split(";", 1)[0].split("#", 1)[0].strip()
+        if not line:
+            continue
+        if line.startswith("[") and line.endswith("]"):
+            in_section = line[1:-1].strip().lower() == "cpuopt"
+            continue
+        if in_section and "=" in line:
+            k, v = line.split("=", 1)
+            if k.strip().lower() == "enabled":
+                val = v.strip().lower()
+                return val not in ("0", "false", "no", "off")
+    return True
 
 
 def _inspect_native_shadow(
@@ -230,6 +263,8 @@ def _native_shadow_facts(
     exe_path = client_path / "win64" / "WorldOfTanks.exe"
     dll_path = client_path / "win64" / "d3d11.dll"
     ini_path = client_path / "win64" / "eu_shadow_proxy.ini"
+    cpu_dll_path = client_path / "win64" / "version.dll"
+    cpu_ini_path = client_path / "win64" / "wot_cpu_opt.ini"
     invalid_atlas_scale = False
     try:
         atlas_scale = int(shadows_cfg.get("atlas_scale", 3))
@@ -245,13 +280,18 @@ def _native_shadow_facts(
     exe_state = "MISSING"
     exe_matches = not any_enabled
     proxy_matches = not any_enabled
+    cpu_opt_matches = not any_enabled
     blocked_reason = "Invalid configured shadow atlas scale" if invalid_atlas_scale else ""
 
     universal_shadow_patch = bool(shadows_cfg.get("exe_shadow_patch", False))
     extend_shadow_detail = bool(shadows_cfg.get("extend_shadow_detail", False))
     universal_atlas = bool(shadows_cfg.get("universal_atlas", False))
+    cpu_opt_enabled = bool(shadows_cfg.get("cpu_opt", False))
     recognized_proxy = False
     current_proxy = False
+    recognized_cpu_opt = False
+    current_cpu_opt = False
+    cpu_ini_ok = False
     recognized_patch = False
     exe_info = None
     ini_cfg = None
@@ -277,6 +317,8 @@ def _native_shadow_facts(
                     blocked_reason = f"WorldOfTanks.exe build does not match verified {expected_version} offsets ({exe_state})"
             ini_cfg = _load_ini_cached(spg, ini_path) if ini_path.is_file() else None
             current_proxy, recognized_proxy = _proxy_status_cached(spg, dll_path)
+            current_cpu_opt, recognized_cpu_opt = _cpu_opt_status_cached(spg, cpu_dll_path)
+            cpu_ini_ok = _cpu_opt_ini_enabled(cpu_ini_path)
             if ini_cfg is not None:
                 atlas_scale = int(ini_cfg.atlas_scale)
 
@@ -303,50 +345,76 @@ def _native_shadow_facts(
                     )
                 else:
                     proxy_matches = not dll_path.is_file()
-            elif recognized_proxy:
-                proxy_matches = False
+                if cpu_opt_enabled:
+                    cpu_opt_matches = current_cpu_opt and cpu_ini_ok
+                else:
+                    cpu_opt_matches = not recognized_cpu_opt
+            else:
+                if recognized_proxy:
+                    proxy_matches = False
+                if recognized_cpu_opt:
+                    cpu_opt_matches = False
         except Exception:
             exe_state = "UNKNOWN"
             exe_matches = False
             proxy_matches = False
+            cpu_opt_matches = False
             inspect_failed = True
-    elif dll_path.is_file():
-        try:
-            from shadows import profile_apply as spg
-
-            current_proxy, recognized_proxy = _proxy_status_cached(spg, dll_path)
-        except Exception:
-            inspect_failed = True
-
-    if not dll_path.is_file():
-        proxy_state = "absent"
-    elif current_proxy:
-        proxy_state = "current"
-    elif recognized_proxy:
-        proxy_state = "outdated"
     else:
-        proxy_state = "unrecognized"
+        if dll_path.is_file():
+            try:
+                from shadows import profile_apply as spg
 
-    needs_apply = bool(exe_present and ((any_enabled and (not exe_matches or not proxy_matches))
-                                       or (not any_enabled and (recognized_proxy or recognized_patch))))
+                current_proxy, recognized_proxy = _proxy_status_cached(spg, dll_path)
+            except Exception:
+                inspect_failed = True
+        if cpu_dll_path.is_file():
+            try:
+                from shadows import profile_apply as spg
+
+                current_cpu_opt, recognized_cpu_opt = _cpu_opt_status_cached(spg, cpu_dll_path)
+                cpu_ini_ok = _cpu_opt_ini_enabled(cpu_ini_path)
+            except Exception:
+                inspect_failed = True
+
+    def _dll_state(path: Path, current: bool, recognized: bool) -> str:
+        if not path.is_file():
+            return "absent"
+        if current:
+            return "current"
+        return "outdated" if recognized else "unrecognized"
+
+    proxy_state = _dll_state(dll_path, current_proxy, recognized_proxy)
+    cpu_opt_state = _dll_state(cpu_dll_path, current_cpu_opt, recognized_cpu_opt)
+
+    needs_apply = bool(exe_present and (
+        (any_enabled and (not exe_matches or not proxy_matches or not cpu_opt_matches))
+        or (not any_enabled and (recognized_proxy or recognized_cpu_opt or recognized_patch))
+    ))
     return {
         "exe_state": exe_state,
         "proxy_installed": dll_path.is_file(),
+        "cpu_opt_installed": cpu_dll_path.is_file(),
         "atlas_scale": atlas_scale,
         "expected_version": expected_version,
         "version_match": version_match,
         "any_enabled": any_enabled,
         "exe_matches": exe_matches,
         "proxy_matches": proxy_matches,
+        "cpu_opt_matches": cpu_opt_matches,
         "needs_apply": needs_apply,
         "blocked_reason": blocked_reason,
         "proxy_state": proxy_state,
+        "cpu_opt_state": cpu_opt_state,
     }, {
         "exe_present": exe_present,
         "exe_info": exe_info,
         "ini": ini_cfg,
         "current_proxy": current_proxy,
         "recognized_proxy": recognized_proxy,
+        "current_cpu_opt": current_cpu_opt,
+        "recognized_cpu_opt": recognized_cpu_opt,
+        "cpu_opt_ini_ok": cpu_ini_ok,
         "inspect_failed": inspect_failed,
     }
 
@@ -392,6 +460,10 @@ def _native_feature_presence(
             (recognized and ini is not None and ini.enabled)
             or (caster[0] is not None and caster != (1.0, 0.0))
         )
+        return full, effect or full
+    if key == "cpu_opt":
+        full = bool(facts.get("current_cpu_opt") and facts.get("cpu_opt_ini_ok"))
+        effect = bool(facts.get("recognized_cpu_opt"))
         return full, effect or full
     return False, False
 
@@ -952,7 +1024,12 @@ def run_unified_verification(
     checks.append({
         "name": "Graphics patch",
         "ok": ok_native,
-        "detail": f"Game program: {native['exe_state']}. Proxy: {'installed' if native['proxy_installed'] else 'not installed'}. High-resolution shadows: {native['atlas_scale']}×.",
+        "detail": (
+            f"Game program: {native['exe_state']}. "
+            f"Shadow proxy: {'installed' if native['proxy_installed'] else 'not installed'}. "
+            f"CPU optimizer: {'installed' if native.get('cpu_opt_installed') else 'not installed'}. "
+            f"High-resolution shadows: {native['atlas_scale']}×."
+        ),
     })
 
     # Read-only informational check: never fails verification.

@@ -136,6 +136,7 @@ async function renderTextureComparison() {
     const url = `/api/preview?${new URLSearchParams({
       file: tex.cache_file,
       full: "1",
+      ...(tex.entry ? { entry: tex.entry } : {}),
       ...(tex.attachment ? { scope: "attachments" } : {}),
     })}`;
     const image = await loadTextureImage(url, "Finished sharper texture", signal);

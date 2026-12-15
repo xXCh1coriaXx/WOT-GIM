@@ -149,3 +149,35 @@ test("replay modes: F10 capture, the FSR test and the mods choice", () => {
   assert.equal(view({ fsr: ready, fsrOn: true, gameRunning: true }).note, "Close World of Tanks first.");
   assert.equal(view({ fsr: ready, fsrOn: true, jobRunning: true }).note, "Wait for the current task to finish.");
 });
+
+test("renderReplayList renders rows as a real ES module when class icons and version mismatches are present", async () => {
+  const elements = new Map();
+  const make = (id) => ({
+    id, value: "", textContent: "", innerHTML: "", hidden: false, options: [],
+    classList: { toggle() {}, contains: () => false },
+    setAttribute() {},
+  });
+  const get = (id) => { if (!elements.has(id)) elements.set(id, make(id)); return elements.get(id); };
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  globalThis.document = { getElementById: get, activeElement: null };
+  globalThis.window = { scrollY: 0, scrollTo() {} };
+  try {
+    const { renderReplayList } = await import("../unified/gui_static/js/replays.js");
+    const { state } = await import("../unified/gui_static/js/state.js");
+    state.vehicleFacts = facts;
+    state.replayLab = {
+      client_version: "2.4.2.1",
+      replays_dir: "C:\\WoT\\replays",
+      client_replays: [replay({ replay_version: "2.4.1.0", result: result("win", 2500, 2, 4) })],
+    };
+    renderReplayList();
+    const html = get("replayClientList").innerHTML;
+    assert.match(html, /class="replay-row"/);
+    assert.match(html, /\/api\/game-art\?kind=class&amp;name=mediumTank/);
+    assert.match(html, /Recorded in 2\.4\.1/);
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+  }
+});

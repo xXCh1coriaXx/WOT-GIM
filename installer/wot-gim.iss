@@ -57,6 +57,20 @@ Source: "{#StageDir}\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubdir
 ; Left behind by 0.8.0, which offered the WoT Perf companion app.
 Type: filesandordirs; Name: "{app}\wot-perf"
 Type: files; Name: "{app}\shadows\dist\proxy\d3d11.pdb"
+; Clear stale bytecode when upgrading over 1.0.x / 1.1.0.
+Type: filesandordirs; Name: "{app}\unified\__pycache__"
+Type: filesandordirs; Name: "{app}\unified\core\__pycache__"
+Type: filesandordirs; Name: "{app}\unified\web\__pycache__"
+Type: filesandordirs; Name: "{app}\unified\web\routes\__pycache__"
+Type: filesandordirs; Name: "{app}\unified\garage_sync\__pycache__"
+Type: filesandordirs; Name: "{app}\unified\replay_lab\__pycache__"
+Type: filesandordirs; Name: "{app}\unified\replay_lab\studio\__pycache__"
+Type: filesandordirs; Name: "{app}\textures\__pycache__"
+Type: filesandordirs; Name: "{app}\textures\scripts\__pycache__"
+Type: filesandordirs; Name: "{app}\shadows\__pycache__"
+Type: filesandordirs; Name: "{app}\shadows\proxy\__pycache__"
+Type: filesandordirs; Name: "{app}\shadows\cpu_opt\__pycache__"
+Type: filesandordirs; Name: "{app}\frame_inspector\__pycache__"
 
 [Icons]
 Name: "{autoprograms}\{#AppName}"; Filename: "{app}\python\pythonw.exe"; \
@@ -77,9 +91,18 @@ Type: filesandordirs; Name: "{app}\tools"
 Type: filesandordirs; Name: "{app}\shadows\dist"
 Type: files; Name: "{app}\install.json"
 Type: filesandordirs; Name: "{app}\unified\__pycache__"
+Type: filesandordirs; Name: "{app}\unified\core\__pycache__"
+Type: filesandordirs; Name: "{app}\unified\web\__pycache__"
+Type: filesandordirs; Name: "{app}\unified\web\routes\__pycache__"
+Type: filesandordirs; Name: "{app}\unified\garage_sync\__pycache__"
+Type: filesandordirs; Name: "{app}\unified\replay_lab\__pycache__"
+Type: filesandordirs; Name: "{app}\unified\replay_lab\studio\__pycache__"
+Type: filesandordirs; Name: "{app}\textures\__pycache__"
 Type: filesandordirs; Name: "{app}\textures\scripts\__pycache__"
 Type: filesandordirs; Name: "{app}\shadows\__pycache__"
 Type: filesandordirs; Name: "{app}\shadows\proxy\__pycache__"
+Type: filesandordirs; Name: "{app}\shadows\cpu_opt\__pycache__"
+Type: filesandordirs; Name: "{app}\frame_inspector\__pycache__"
 
 [Code]
 const
@@ -97,14 +120,16 @@ var
 
 function ReadJsonString(const FileName, Key: String): String;
 var
-  Raw: AnsiString;
+  Lines: TArrayOfString;
   S: String;
-  P, I: Integer;
+  P, I, L: Integer;
   Ch: Char;
 begin
   Result := '';
-  if not LoadStringFromFile(FileName, Raw) then Exit;
-  S := String(Raw);
+  if not LoadStringsFromFile(FileName, Lines) then Exit;
+  S := '';
+  for L := 0 to GetArrayLength(Lines) - 1 do
+    S := S + Lines[L];
   P := Pos('"' + Key + '"', S);
   if P = 0 then Exit;
   I := P + Length(Key) + 2;
@@ -245,7 +270,7 @@ begin
     'Where should {#AppName} keep your data?',
     'This folder holds your settings, the mods you build and the upscaled-texture cache. ' +
     'The cache can grow to 10 GB or more, so choose a drive with plenty of free space.' + #13#10#13#10 +
-    'It is kept when you uninstall or update unless you choose otherwise.',
+    'It is kept when you update or uninstall.',
     False, '');
   DataPage.Add('Data folder:');
 
@@ -270,14 +295,37 @@ begin
   SetPreviousData(PreviousDataKey, 'DataDir', DataPage.Values[0]);
 end;
 
+function IsAbsolutePath(const Dir: String): Boolean;
+var
+  C: Char;
+  Rest: String;
+begin
+  Result := False;
+  if Length(Dir) >= 3 then
+  begin
+    C := UpCase(Dir[1]);
+    if (C >= 'A') and (C <= 'Z') and (Dir[2] = ':') and (Dir[3] = '\') then
+    begin
+      Result := True;
+      Exit;
+    end;
+  end;
+  { Allow UNC paths like \\server\share\WOT-GIM }
+  if (Length(Dir) >= 5) and (Dir[1] = '\') and (Dir[2] = '\') and (Dir[3] <> '\') then
+  begin
+    Rest := Copy(Dir, 3, Length(Dir));
+    Result := Pos('\', Rest) > 1;
+  end;
+end;
+
 function ValidateDataDir(var Err: String): Boolean;
 var
   Dir, AppDir: String;
 begin
   Result := False;
   Dir := RemoveBackslashUnlessRoot(Trim(DataPage.Values[0]));
-  AppDir := RemoveBackslashUnlessRoot(ExpandFileName(ExpandConstant('{app}')));
-  if (Length(Dir) < 3) or (Dir[2] <> ':') or (Dir[3] <> '\') then
+  AppDir := RemoveBackslashUnlessRoot(ExpandFileName(WizardDirValue));
+  if not IsAbsolutePath(Dir) then
   begin
     Err := 'Please enter a full folder path, for example C:\WOT-GIM.';
     Exit;
@@ -307,11 +355,15 @@ begin
       Result := False;
       Exit;
     end;
-    Drive := ExtractFileDrive(DataPage.Values[0]) + '\';
-    if GetSpaceOnDisk(Drive, True, FreeMB, TotalMB) and (FreeMB < MinFreeGB * 1024) then
-      Result := MsgBox(Format('Drive %s has only %d GB free. The texture cache can grow beyond 10 GB, ' +
-        'and %d GB or more is recommended.'#13#10#13#10'Use this folder anyway?', [Drive, FreeMB div 1024, MinFreeGB]),
-        mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES;
+    Drive := ExtractFileDrive(DataPage.Values[0]);
+    if Drive <> '' then
+    begin
+      Drive := AddBackslash(Drive);
+      if GetSpaceOnDisk(Drive, True, FreeMB, TotalMB) and (FreeMB < MinFreeGB * 1024) then
+        Result := MsgBox(Format('Drive %s has only %d GB free. The texture cache can grow beyond 10 GB, ' +
+          'and %d GB or more is recommended.'#13#10#13#10'Use this folder anyway?', [Drive, FreeMB div 1024, MinFreeGB]),
+          mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES;
+    end;
   end;
 end;
 
@@ -376,7 +428,7 @@ begin
   end;
 
   { Removing files under a running interpreter leaves a half-deleted install, so stop here instead. }
-  if Exec(Py, '"' + ExpandConstant('{app}\unified\running_instances.py') + '" "' + ExpandConstant('{app}\python') + '"',
+  if Exec(Py, '-B "' + ExpandConstant('{app}\unified\running_instances.py') + '" "' + RemoveBackslashUnlessRoot(ExpandConstant('{app}\python')) + '"',
           ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, Code) and (Code = 3) then
   begin
     SuppressibleMsgBox('{#AppName} is still running.'#13#10#13#10 +

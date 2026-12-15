@@ -239,33 +239,39 @@ test("blocked parts are listed as notes and details, not counted", () => {
   const plan = { ...emptyPlan(), camos_error: "Texture missing", native_blocked_reason: "Wrong game version", tanks_build: ["a"] };
   const s = run({ plan });
   assert.equal(s.count, 1);
-  assert.deepEqual(s.notes, ["Camouflages: Texture missing", "Graphics patch: Wrong game version"]);
+  assert.deepEqual(s.notes, ["Camouflages: Texture missing", "Game program changes: Wrong game version"]);
   assert.equal(s.groups.at(-1).label, "Can't apply");
 });
 
 test("package errors with nothing to run are a warning, not 'up to date'", () => {
   const cases = [
-    ["camos_error", "Camouflages: Texture missing"],
-    ["attachments_error", "3D attachments: Bad part"],
-    ["replay_studio_error", "Camera Studio: Build failed"],
+    ["camos_error", "Camouflages: Texture missing", "openCamos"],
+    ["attachments_error", "3D attachments: Bad part", "openAttachments"],
+    ["replay_studio_error", "Camera Studio: Build failed", "openReplays"],
   ];
-  for (const [key, note] of cases) {
+  for (const [key, note, navId] of cases) {
     const s = run({ plan: { ...emptyPlan(), [key]: note.split(": ")[1] } });
     assert.equal(s.kind, "blocked");
     assert.equal(s.tone, "warn");
     assert.equal(s.text, note);
-    assert.deepEqual(ids(s), ["details"]);
+    assert.deepEqual(ids(s), [navId, "details"]);
     assert.equal(s.groups.at(-1).label, "Can't apply");
   }
   const two = run({ plan: { ...emptyPlan(), camos_error: "a", attachments_error: "b" } });
   assert.equal(two.text, "Camouflages: a (and 1 more)");
+  assert.deepEqual(ids(two), ["details"]);
 });
 
 test("a blocked graphics patch warns only when a native feature is switched on", () => {
   const plan = { ...emptyPlan(), native_blocked_reason: "Client version mismatch" };
   const wanted = run({ plan, shadows: { exe_shadow_patch: true } });
   assert.equal(wanted.kind, "blocked");
-  assert.equal(wanted.text, "Graphics patch: Client version mismatch");
+  assert.equal(wanted.text, "Shadow program patch: Client version mismatch");
+  assert.deepEqual(ids(wanted), ["openGraphics", "details"]);
+  const cpuWanted = run({ plan, shadows: { cpu_opt: true } });
+  assert.equal(cpuWanted.kind, "blocked");
+  assert.equal(cpuWanted.text, "CPU optimizer: Client version mismatch");
+  assert.deepEqual(ids(cpuWanted), ["openGraphics", "details"]);
   assert.equal(run({ plan, shadows: { dynamic_shadows: true } }).kind, "up-to-date");
 });
 
@@ -330,6 +336,146 @@ test("a draft with a game folder that has no game says so, instead of waiting fo
   assert.equal(main(s).label, "Choose folder");
   // Still waiting for the plan: no verdict yet.
   assert.equal(run({ status: { client: { valid: false }, tanks: [] }, plan: null, diff }).kind, "changes");
+});
+
+test("first-Apply reminder adapts to applied textures, soft building shadows and SSR, and stays silent on unconfirmed state", () => {
+  const done = { ok: true, message: "Done" };
+  const syncedTank = tank("a", { synced: true });
+  const features = (soft, ssr) => ({
+    soft_scenery_shadows: { state: soft },
+    screen_space_reflections: { state: ssr },
+  });
+
+  // Texture-only (tank, camos, or attachments)
+  const texOnly = run({ status: okStatus([syncedTank]), lastOutcome: done, firstStart: true, shadows: {} });
+  assert.equal(texOnly.firstApply, true);
+  assert.deepEqual(texOnly.notes, ["In WoT, set Texture Quality to Maximum."]);
+  const camosOnly = run({
+    status: { ...okStatus([tank("a", { enabled: false })]), camos: { enabled: true, synced: true } },
+    lastOutcome: done, firstStart: true,
+  });
+  assert.deepEqual(camosOnly.notes, ["In WoT, set Texture Quality to Maximum."]);
+  const attachOnly = run({
+    status: { ...okStatus([tank("a", { enabled: false })]), attachments: { installed: true, error: "" } },
+    lastOutcome: done, firstStart: true,
+  });
+  assert.deepEqual(attachOnly.notes, ["In WoT, set Texture Quality to Maximum."]);
+
+  // Graphics-only (0 tanks after "Apply without a tank" -> first-tank state)
+  const gfxBoth = run({
+    status: { ...okStatus([]), shadow_features: features("applied", "applied") },
+    lastOutcome: done, firstStart: true, shadows: {},
+  });
+  assert.equal(gfxBoth.kind, "first-tank");
+  assert.equal(gfxBoth.firstApply, true);
+  assert.deepEqual(gfxBoth.notes, ["In WoT, set Shadow Quality to Maximum and keep SSR on."]);
+
+  const gfxShadow = run({
+    status: { ...okStatus([tank("a", { enabled: false })]), shadow_features: features("applied", "off") },
+    lastOutcome: done, firstStart: true,
+  });
+  assert.deepEqual(gfxShadow.notes, ["In WoT, set Shadow Quality to Maximum."]);
+
+  const gfxSsr = run({
+    status: { ...okStatus([tank("a", { enabled: false })]), shadow_features: features("off", "applied") },
+    lastOutcome: done, firstStart: true,
+  });
+  assert.deepEqual(gfxSsr.notes, ["In WoT, keep SSR on."]);
+
+  // Mixed textures + soft building shadows + SSR
+  const mixed = run({
+    status: { ...okStatus([syncedTank]), shadow_features: features("applied", "applied") },
+    lastOutcome: done, firstStart: true,
+  });
+  assert.deepEqual(mixed.notes, ["In WoT, set Texture Quality and Shadow Quality to Maximum and keep SSR on."]);
+
+  // Neither (e.g. only water/CPU opt) -> no misleading advice
+  const neither = run({
+    status: { ...okStatus([tank("a", { synced: false })]), shadow_features: features("pending", "paused") },
+    lastOutcome: done, firstStart: true,
+    shadows: { soft_scenery_shadows: true, screen_space_reflections: true },
+  });
+  assert.deepEqual(neither.notes, []);
+
+  // Pending edit, missing shadow_features, or failed build never triggers advice
+  const pendingEdit = run({
+    status: { ...okStatus([syncedTank]), shadow_features: features("applied", "applied") },
+    diff: { hasChanges: true, items: ["Quality"], payload: {} },
+    lastOutcome: done, firstStart: true,
+  });
+  assert.equal(pendingEdit.firstApply, false);
+  const failed = run({
+    status: { ...okStatus([syncedTank]), shadow_features: features("applied", "applied") },
+    plan: { ...emptyPlan(), tanks_build: ["a"] },
+    lastOutcome: { ok: false, message: "Build failed" }, firstStart: true,
+  });
+  assert.equal(failed.kind, "failed");
+  assert.deepEqual(failed.notes, []);
+  const noFeatures = run({
+    status: okStatus([tank("a", { enabled: false })]),
+    lastOutcome: done, firstStart: true,
+    shadows: { soft_scenery_shadows: true, screen_space_reflections: true },
+  });
+  assert.deepEqual(noFeatures.notes, []);
+});
+
+test("native apply wording distinguishes CPU optimizer, shadow patch, removals and ambiguous plans", () => {
+  const nsBase = { exe_state: "STOCK", proxy_state: "absent", cpu_opt_state: "absent",
+    exe_matches: true, proxy_matches: true, cpu_opt_matches: true };
+
+  // CPU optimizer install, update, removal
+  const cpuInstall = run({
+    status: { ...okStatus(), native_shadow: { ...nsBase, cpu_opt_matches: false } },
+    plan: { ...emptyPlan(), native_apply: true },
+    shadows: { cpu_opt: true },
+  });
+  assert.equal(cpuInstall.text, "Installs the CPU optimizer.");
+  assert.deepEqual(cpuInstall.groups, [{ label: "Game program changes", items: ["Install CPU optimizer"] }]);
+
+  const cpuUpdate = run({
+    status: { ...okStatus(), native_shadow: { ...nsBase, cpu_opt_state: "outdated", cpu_opt_matches: false } },
+    plan: { ...emptyPlan(), native_apply: true },
+    shadows: { cpu_opt: true },
+  });
+  assert.equal(cpuUpdate.text, "Updates the CPU optimizer.");
+  assert.deepEqual(cpuUpdate.groups, [{ label: "Game program changes", items: ["Update CPU optimizer"] }]);
+
+  const cpuRemove = run({
+    status: { ...okStatus(), native_shadow: { ...nsBase, cpu_opt_state: "current", cpu_opt_matches: false } },
+    plan: { ...emptyPlan(), native_apply: true },
+    shadows: { cpu_opt: false },
+  });
+  assert.equal(cpuRemove.text, "Removes CPU optimizer.");
+  assert.deepEqual(cpuRemove.groups, [{ label: "Will be removed", items: ["CPU optimizer"] }]);
+
+  // Shadow patch install, update, removal (even when cpu_opt was saved on and turned off in draft)
+  const shadowInstall = run({
+    status: { ...okStatus(), native_shadow: { ...nsBase, exe_matches: false, cpu_opt_matches: false } },
+    plan: { ...emptyPlan(), native_apply: true },
+    diff: { hasChanges: true, items: ["Graphics options"], payload: { patch: { shadows: { exe_shadow_patch: true, cpu_opt: false } } } },
+    shadows: { exe_shadow_patch: true, cpu_opt: false },
+  });
+  assert.equal(shadowInstall.text, "Installs the shadow program patch. Saves your settings too.");
+
+  const shadowRemove = run({
+    status: { ...okStatus(), native_shadow: { ...nsBase, exe_state: "SHADOWS_ONLY", exe_matches: false } },
+    plan: { ...emptyPlan(), native_apply: true },
+    shadows: { exe_shadow_patch: false, cpu_opt: false },
+  });
+  assert.equal(shadowRemove.text, "Removes Shadow program patch.");
+  assert.deepEqual(shadowRemove.groups, [{ label: "Will be removed", items: ["Shadow program patch"] }]);
+
+  // Ambiguous / missing native_shadow falls back to neutral wording
+  const ambiguous = run({
+    status: okStatus(),
+    plan: { ...emptyPlan(), native_apply: true },
+    shadows: { cpu_opt: true },
+  });
+  assert.equal(ambiguous.text, "Applies game program changes.");
+  assert.deepEqual(ambiguous.groups, [{ label: "Game program changes", items: ["Game program changes"] }]);
+
+  // Job part name for native
+  assert.equal(apply.jobPartName({ target: "native", label: "Graphics patch" }), "Game program");
 });
 
 test("settings that touch nothing in the game: Save, not Apply to game", () => {

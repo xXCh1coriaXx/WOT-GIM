@@ -9,10 +9,10 @@ import { hasUnsavedEdits, renderActivityQueue, updateApplyArea } from "./draft.j
 import { bindShell, confirmDialog, setDrawerOpen, showPage } from "./shell.js";
 import { renderGarageTiles, renderMyTanks } from "./dashboard.js";
 import {
-  addVehicleToConfig, getVehicleState, loadActiveVehicleTextures, loadCatalog, renderActiveVehicleTextures,
-  renderCamoCatalog, renderCatalogPage, renderCurrentAttachmentSelections, renderVehicleHeader,
-  selectedAttachments, sortedConfigTanks, switchActiveTank, switchVehicleView, unavailableTextures,
-  updateCamoControls,
+  addVehicleToConfig, getVehicleState, loadActiveVehicleTextures, loadCatalog, openVehicleSizeLabels,
+  renderActiveVehicleTextures, renderCamoCatalog, renderCatalogPage, renderCurrentAttachmentSelections,
+  renderVehicleHeader, selectedAttachments, sortedConfigTanks, switchActiveTank, switchVehicleView,
+  unavailableTextures, updateCamoControls,
 } from "./vehicles.js";
 import {
   applyShadowDeps, applyStandardPreset, collectShadowsConfig, renderShadowFeatureChips, renderTierBadges,
@@ -204,6 +204,14 @@ import { bindComparisonDialog, openTextureComparison } from "../comparison.js";
       state.activeVehicle = card.dataset.tankKey;
       state.vehicleView = "mine";
       showPage("vehicles", { focusBack: true });
+    });
+    $("garageBadgeReminder").addEventListener("click", (e) => {
+      const btn = e.target.closest("[data-open-size-labels]");
+      if (!btn || !state.draft) return;
+      state.activeVehicle = btn.dataset.openSizeLabels;
+      state.vehicleView = "mine";
+      showPage("vehicles");
+      openVehicleSizeLabels(btn.dataset.sizeLabelsTarget);
     });
 
     // Tank page

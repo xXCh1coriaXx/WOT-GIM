@@ -103,16 +103,35 @@ test("camouflages with the same name are told apart by nation, then file", () =>
   assert.deepEqual(labels, ["Map Pattern (USSR)", "Map Pattern (Germany, b2)", "Map Pattern (Germany, b3)", "Winter"]);
 });
 
-test("the Garage reminds about size labels left on enabled tanks only", () => {
+test("the Garage reminds about size labels left on enabled tanks only and links to single/bulk controls", () => {
   const tanks = [
-    { vehicle_dir: "G73_E50_Ausf_M", enabled: true, mark_badges: true },
-    { vehicle_dir: "F_AMX29", enabled: false, mark_badges: true },
-    { vehicle_dir: "G01_Pz_IV", enabled: true, mark_badges: false },
+    { key: "e50", vehicle_dir: "G73_E50_Ausf_M", enabled: true, mark_badges: true },
+    { key: "amx", vehicle_dir: "F_AMX29", enabled: true, mark_badges: false },
+    { key: "pz", vehicle_dir: "G01_Pz_IV", enabled: false, mark_badges: true },
   ];
-  assert.equal(api.sizeLabelReminder(tanks, facts),
-    "Size labels are still on for E 50 M. Turn them off on the tank page when you're done checking.");
-  assert.equal(api.sizeLabelReminder(tanks.slice(1), facts), "");
-  assert.equal(api.sizeLabelReminder([], facts), "");
-  const many = ["A", "B", "C", "D", "E"].map((d) => ({ vehicle_dir: d, mark_badges: true }));
-  assert.match(api.sizeLabelReminder(many, {}), /still on for A, B, C and 2 more\./);
+  assert.deepEqual(api.sizeLabelReminderInfo([], facts, []), { text: "", action: null });
+  assert.deepEqual(api.sizeLabelReminderInfo([tanks[2]], facts, [{ key: "pz", marked: true }]), { text: "", action: null });
+
+  const one = api.sizeLabelReminderInfo(tanks, facts, []);
+  assert.equal(one.text, "Size labels are still on for E 50 M.");
+  assert.deepEqual(one.action, { key: "e50", target: "single", label: "Open Size labels" });
+
+  const pendingRemoval = api.sizeLabelReminderInfo(
+    [{ ...tanks[0], mark_badges: false }],
+    facts,
+    [{ key: "e50", marked: true }],
+  );
+  assert.equal(pendingRemoval.text, "Size labels are still in the game for E 50 M. Apply to game to remove them.");
+  assert.equal(pendingRemoval.action, null);
+
+  const many5 = ["A", "B", "C", "D", "E"].map((d) => ({ key: d, vehicle_dir: d, mark_badges: true }));
+  assert.match(api.sizeLabelReminderInfo(many5, {}, []).text, /still on for A, B, C and 2 more\./);
+
+  const many = api.sizeLabelReminderInfo(
+    [{ ...tanks[0], mark_badges: true }, { ...tanks[1], mark_badges: true }],
+    facts,
+    [],
+  );
+  assert.equal(many.text, "Size labels are still on for E 50 M, Bélier.");
+  assert.deepEqual(many.action, { key: "e50", target: "bulk", label: "Review Size labels" });
 });

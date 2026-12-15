@@ -23,12 +23,19 @@ from shadows.patch_xml_optimizations import (
     build_visual_xml_wotmod, has_4k_texture_mods, inspect_engine_config, inspect_streaming_config,
     patch_engine_config, patch_streaming_config, restore_streaming_config, verify_visual_wotmod_bytes,
 )
-from shadows.proxy_config import RETIRED_INI_KEYS as RETIRED_INI_KEYS, ProxySettings, load_ini, save_ini
+from shadows.proxy_config import (
+    CPU_OPT_INI_KEYS as CPU_OPT_INI_KEYS,
+    RETIRED_INI_KEYS as RETIRED_INI_KEYS,
+    ProxySettings,
+    load_ini,
+    save_ini,
+)
 from shadows.exe_patches import (
     LEGACY_PROXY_SHA256, STOCK_EXE_SHA256, TARGET_SHADOW_FOCUS_RANGE, _exe_patch_regions,
     _file_sha256, _matches_verified_exe, is_wot_running,
     inspect_exe_binary, patch_exe_on_disk, restore_stock_exe,
 )
+from shadows.cpu_opt.build_cpu_opt import verify_cpu_opt_pe
 from shadows.proxy.build_proxy import verify_proxy_pe
 
 MOD_FOLDER = Path("mods") / MOD_DIRECTORY
@@ -41,14 +48,20 @@ DIST_WOTMOD = PROJECT_DIR / "dist" / MOD_NAME
 DIST_WATER_WOTMOD = PROJECT_DIR / "dist" / WATER_MOD_REL_PATH.name
 DIST_VISUAL_WOTMOD = PROJECT_DIR / "dist" / VISUAL_MOD_REL_PATH.name
 DIST_PROXY_DLL = PROJECT_DIR / "dist/proxy/d3d11.dll"
+DIST_CPU_OPT_DLL = PROJECT_DIR / "dist/cpu_opt/version.dll"
+DIST_CPU_OPT_INI = PROJECT_DIR / "dist/cpu_opt/wot_cpu_opt.ini"
 EXE_REL_PATH = Path("win64/WorldOfTanks.exe")
 EXE_BACKUP = PROFILE_STATE / "WorldOfTanks.exe.bak"
 DLL_REL_PATH = Path("win64/d3d11.dll")
 INI_REL_PATH = Path("win64/eu_shadow_proxy.ini")
+CPU_OPT_DLL_REL_PATH = Path("win64/version.dll")
+CPU_OPT_INI_REL_PATH = Path("win64/wot_cpu_opt.ini")
 ENGINE_REL_PATH = Path("res/engine_config.xml")
 STREAMING_REL_PATH = Path("res/streaming_config.xml")
 MANAGED_FILES = {
-    EXE_REL_PATH, EXE_BACKUP, DLL_REL_PATH, INI_REL_PATH, ENGINE_REL_PATH, ENGINE_BACKUP,
+    EXE_REL_PATH, EXE_BACKUP, DLL_REL_PATH, INI_REL_PATH,
+    CPU_OPT_DLL_REL_PATH, CPU_OPT_INI_REL_PATH,
+    ENGINE_REL_PATH, ENGINE_BACKUP,
     STREAMING_REL_PATH, STREAMING_BACKUP, MOD_REL_PATH, WATER_MOD_REL_PATH, VISUAL_MOD_REL_PATH,
     LOOSE_TDL_REL_PATH, LOOSE_TDL_HASH,
 }
@@ -57,6 +70,7 @@ TEXTURE_RESOURCE = f"res/{TDL_PKG_MEMBER}"
 TERRAIN_RESOURCE = f"res/{TERRAIN2_PKG_MEMBER}"
 UNIVERSAL_ATLAS_SCALES = (2, 3, 4)
 PROXY_INI_MARKER = "eu_shadow_proxy.ini".encode("utf-16-le")
+CPU_OPT_INI_MARKER = "wot_cpu_opt.ini".encode("utf-16-le")
 
 OLD_CONTACT_RESOURCES = {f"res/shaders/std_effects/ss_shadows.{level}.dx11.fxo" for level in (10, 11)}
 
@@ -95,6 +109,15 @@ def proxy_artifact_status(path: Path) -> tuple[bool, bool]:
     ours = current or installed in LEGACY_PROXY_SHA256 or PROXY_INI_MARKER in path.read_bytes()
     return current, ours
 
+
+def cpu_opt_artifact_status(path: Path) -> tuple[bool, bool]:
+    if not path.is_file():
+        return False, False
+    installed = _file_sha256(path)
+    current = DIST_CPU_OPT_DLL.is_file() and installed == _file_sha256(DIST_CPU_OPT_DLL)
+    ours = current or CPU_OPT_INI_MARKER in path.read_bytes()
+    return current, ours
+
 def _loose_tdl_digest(contents: bytes) -> bytes:
     return sha256(contents).hexdigest().encode("ascii")
 
@@ -118,6 +141,8 @@ def collect_status(client: Path) -> dict[str, object]:
     bak_path = client / EXE_BACKUP
     dll_path = client / "win64/d3d11.dll"
     ini_path = client / "win64/eu_shadow_proxy.ini"
+    cpu_dll_path = client / CPU_OPT_DLL_REL_PATH
+    cpu_ini_path = client / CPU_OPT_INI_REL_PATH
     mod_path = client / MOD_REL_PATH
     water_mod_path = client / WATER_MOD_REL_PATH
     visual_mod_path = client / VISUAL_MOD_REL_PATH
@@ -125,6 +150,7 @@ def collect_status(client: Path) -> dict[str, object]:
     exe_info = inspect_exe_binary(exe_path)
     ini_settings = load_ini(ini_path)
     dll_ok, dll_recognized = proxy_artifact_status(dll_path)
+    cpu_dll_ok, cpu_dll_recognized = cpu_opt_artifact_status(cpu_dll_path)
     water_mod_ok = matches_artifact(water_mod_path, DIST_WATER_WOTMOD)
     engine_cfg = inspect_engine_config(client)
     streaming_cfg = inspect_streaming_config(client)
@@ -172,6 +198,10 @@ def collect_status(client: Path) -> dict[str, object]:
         "dll_up_to_date": dll_ok,
         "dll_recognized": dll_recognized,
         "ini_exists": ini_path.is_file(),
+        "cpu_opt_installed": cpu_dll_path.is_file(),
+        "cpu_opt_up_to_date": cpu_dll_ok,
+        "cpu_opt_recognized": cpu_dll_recognized,
+        "cpu_opt_ini_exists": cpu_ini_path.is_file(),
         "ini": ini_settings,
         "mod_installed": mod_path.is_file(),
         "mod_up_to_date": mod_ok,
@@ -211,6 +241,9 @@ def check_managed_assets(client: Path) -> None:
     dll = client / DLL_REL_PATH
     if dll.exists() and not proxy_artifact_status(dll)[1]:
         raise ValueError(f"Cannot identify {dll} as this project's proxy. Move it out of win64 before switching.")
+    cpu_dll = client / CPU_OPT_DLL_REL_PATH
+    if cpu_dll.exists() and not cpu_opt_artifact_status(cpu_dll)[1]:
+        raise ValueError(f"Cannot identify {cpu_dll} as this project's CPU optimizer. Move it out of win64 before switching.")
     if (client / MOD_REL_PATH).exists() and not shader_variant(client / MOD_REL_PATH)[1]:
         raise ValueError(f"Unrecognized shader package at {client / MOD_REL_PATH}")
     water = read_file(client / WATER_MOD_REL_PATH)
@@ -238,9 +271,23 @@ def stage_client_files(
     if streaming["state"] in ("MISSING", "MISMATCH"):
         raise ValueError(f"Cannot validate streaming_config.xml: {streaming['details']}")
 
-    desired = {DLL_REL_PATH: None, INI_REL_PATH: None}
+    desired = {
+        DLL_REL_PATH: None,
+        INI_REL_PATH: None,
+        CPU_OPT_DLL_REL_PATH: None,
+        CPU_OPT_INI_REL_PATH: None,
+    }
     replay = profile == "replay"
     universal = profile == "universal"
+    if universal and settings.cpu_opt:
+        try:
+            verify_cpu_opt_pe(DIST_CPU_OPT_DLL)
+        except (FileNotFoundError, struct.error, IndexError, UnicodeError, ValueError) as error:
+            raise ValueError(f"Invalid CPU optimizer DLL: {DIST_CPU_OPT_DLL}") from error
+        if not DIST_CPU_OPT_INI.is_file():
+            raise ValueError(f"Missing CPU optimizer INI: {DIST_CPU_OPT_INI}")
+        desired[CPU_OPT_DLL_REL_PATH] = DIST_CPU_OPT_DLL.read_bytes()
+        desired[CPU_OPT_INI_REL_PATH] = DIST_CPU_OPT_INI.read_bytes()
     universal_atlas = universal and settings.universal_atlas
     if universal_atlas and settings.atlas_scale not in UNIVERSAL_ATLAS_SCALES:
         raise ValueError("Choose a 2×, 3×, or 4× atlas for Universal.")
@@ -462,6 +509,8 @@ def apply_profile(client: Path, profile: str, settings: ProxySettings, *, probe:
             logs.append(f"Camera-target shadow focus up to {TARGET_SHADOW_FOCUS_RANGE:g} m.")
     if profile == "universal" and settings.universal_atlas:
         logs.append(f"Universal atlas proxy ({settings.atlas_scale}× D32 requested) with executable caster alignment.")
+    if profile == "universal" and settings.cpu_opt:
+        logs.append("CPU & Frame-Time Optimizer (version.dll + wot_cpu_opt.ini).")
     if enabled and eff_streaming_mode != "stock":
         logs.append(f"4K texture streaming profile ({eff_streaming_mode}).")
     logs.extend(tuning_changes)

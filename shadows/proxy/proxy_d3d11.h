@@ -10,6 +10,7 @@
 
 #include "cinema.h"
 #include "sniper_focus.h"
+#include "staging_upload.h"
 
 bool GuidEquals(REFGUID a, REFGUID b);
 
@@ -27,6 +28,8 @@ struct PerViewCbTag {
     uint32_t usage;
 };
 
+struct ShadowAtlasTag;
+bool QueryShadowTag(ID3D11DepthStencilView* pDSV, ShadowAtlasTag* outTag);
 class ProxyContext;
 class ProxyDXGIDevice;
 
@@ -67,6 +70,52 @@ public:
             if (m_gradingPs[i] == ps) {
                 return true;
             }
+        }
+        return false;
+    }
+    bool IsPerViewCbFast(ID3D11Resource* res, bool* outOverflow) const {
+        const LONG n = m_perViewCbCacheCount;
+        if (n >= kMaxPerViewCbs) {
+            *outOverflow = true;
+            return false;
+        }
+        *outOverflow = false;
+        for (LONG i = 0; i < n; ++i) {
+            if (m_perViewCbCache[i] == res) {
+                return true;
+            }
+        }
+        return false;
+    }
+    void RecordShadowDsvFast(ID3D11DepthStencilView* dsv, const ShadowAtlasTag& tag) {
+        if (!dsv || tag.scale <= 1) {
+            return;
+        }
+        LONG idx = InterlockedIncrement(&m_shadowDsvFastCount) - 1;
+        if (idx >= 0 && idx < kShadowDsvFastCap) {
+            m_shadowDsvFast[idx].tag = tag;
+            MemoryBarrier();
+            InterlockedExchangePointer(reinterpret_cast<PVOID volatile*>(&m_shadowDsvFast[idx].dsv), dsv);
+        } else {
+            InterlockedExchange(&m_shadowDsvFastOverflow, 1);
+        }
+    }
+    bool QueryShadowTagFast(ID3D11DepthStencilView* dsv, ShadowAtlasTag* outTag) const {
+        if (!dsv || !outTag) {
+            return false;
+        }
+        LONG n = m_shadowDsvFastCount;
+        if (n > kShadowDsvFastCap) n = kShadowDsvFastCap;
+        for (LONG i = 0; i < n; ++i) {
+            ID3D11DepthStencilView* cached = m_shadowDsvFast[i].dsv;
+            if (cached == dsv) {
+                MemoryBarrier();
+                *outTag = m_shadowDsvFast[i].tag;
+                return true;
+            }
+        }
+        if (m_shadowDsvFastOverflow != 0) {
+            return QueryShadowTag(dsv, outTag);
         }
         return false;
     }
@@ -299,6 +348,17 @@ private:
     volatile LONG m_depthPyramidPsCount;
     ID3D11PixelShader* m_depthPyramidPs[kMaxDepthPyramidPs];
     sniper_focus::AimProbe m_aimProbe;
+    static constexpr LONG kMaxPerViewCbs = 32;
+    volatile LONG m_perViewCbCacheCount;
+    ID3D11Resource* m_perViewCbCache[kMaxPerViewCbs];
+    static constexpr LONG kShadowDsvFastCap = 16;
+    struct ShadowDsvFastEntry {
+        ID3D11DepthStencilView* volatile dsv;
+        ShadowAtlasTag tag;
+    };
+    volatile LONG m_shadowDsvFastCount;
+    volatile LONG m_shadowDsvFastOverflow;
+    ShadowDsvFastEntry m_shadowDsvFast[kShadowDsvFastCap];
     cinema::Filter m_cinema;
 };
 
@@ -608,12 +668,23 @@ private:
     bool m_pyramidPending;  // first pyramid draw of this run not seen yet
     ID3D11DepthStencilView* m_lastDsv;
     bool m_lastDsvValid;
+    ID3D11VertexShader* m_lastVS;
     bool m_loggedFirstShadowBind;
     uint32_t m_loggedViewportCount;
     UINT m_numViewports;
     D3D11_VIEWPORT m_rawViewports[D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE];
     UINT m_numScissors;
     D3D11_RECT m_rawScissors[D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE];
+    struct RsFastEntry {
+        ID3D11RasterizerState* stockRS;
+        ID3D11RasterizerState* adjRS[2];
+        uint32_t scale;
+        bool upgraded32;
+    };
+    static constexpr size_t kRsFastCacheSize = 16;
+    RsFastEntry m_rsFastCache[kRsFastCacheSize];
+    StagingUpload m_upload;
+    RsFastEntry* m_activeRS;
     ID3D11RasterizerState* m_rawRS;
     ID3D11Resource* m_mappedPerViewRes;
     void* m_mappedPerViewData;
@@ -621,3 +692,5 @@ private:
 };
 
 void WrapD3D11Device(ID3D11Device** ppDevice, ID3D11DeviceContext** ppImmediateContext);
+
+void LogSlowMaps();

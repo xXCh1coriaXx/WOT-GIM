@@ -129,7 +129,12 @@ ProxyDevice::ProxyDevice(ID3D11Device* realDevice, ID3D11DeviceContext* realImme
       m_gradingPsCount(0),
       m_gradingPs(),
       m_depthPyramidPsCount(0),
-      m_depthPyramidPs() {
+      m_depthPyramidPs(),
+      m_perViewCbCacheCount(0),
+      m_perViewCbCache(),
+      m_shadowDsvFastCount(0),
+      m_shadowDsvFastOverflow(0),
+      m_shadowDsvFast() {
     if (m_real) {
         IDXGIDevice1* realDxgi1 = nullptr;
         IDXGIDevice* realDxgi = nullptr;
@@ -165,6 +170,10 @@ ProxyDevice::~ProxyDevice() {
         m_depthPyramidPs[i]->Release();
     }
     m_depthPyramidPsCount = 0;
+    for (LONG i = 0; i < m_perViewCbCacheCount; ++i) {
+        m_perViewCbCache[i]->Release();
+    }
+    m_perViewCbCacheCount = 0;
 
     if (m_rsCache) {
         for (size_t i = 0; i < m_rsCacheCount; ++i) {

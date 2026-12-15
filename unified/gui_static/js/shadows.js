@@ -14,6 +14,7 @@ import { $, escapeHtml, state } from "./state.js";
     $("shAtlasScale").value = String(sh.atlas_scale ?? 3);
     $("shSharpScenery").checked = Boolean(sh.sharp_scenery_shadows);
     $("shParticles").checked = Boolean(sh.particle_optimization);
+    $("shCpuOpt").checked = Boolean(sh.cpu_opt);
 
     const ns = state.status?.native_shadow || {};
     const pills = [];
@@ -39,6 +40,12 @@ import { $, escapeHtml, state } from "./state.js";
     } else if (ns.proxy_installed != null) {
       pills.push(`<span class="pill-badge ${ns.proxy_installed ? "pill-green" : "pill-neutral"}">Shadow proxy: ${ns.proxy_installed ? "Installed" : "Not installed"}</span>`);
     }
+    if (proxyStates[ns.cpu_opt_state]) {
+      const [cls, text] = proxyStates[ns.cpu_opt_state];
+      pills.push(`<span class="pill-badge ${cls}">CPU optimizer: ${text}</span>`);
+    } else if (ns.cpu_opt_installed != null) {
+      pills.push(`<span class="pill-badge ${ns.cpu_opt_installed ? "pill-green" : "pill-neutral"}">CPU optimizer: ${ns.cpu_opt_installed ? "Installed" : "Not installed"}</span>`);
+    }
     if (ns.atlas_scale != null) {
       pills.push(`<span class="pill-badge pill-neutral">Detail: ${escapeHtml(ns.atlas_scale)}×</span>`);
     }
@@ -47,7 +54,10 @@ import { $, escapeHtml, state } from "./state.js";
     }
     $("nativeStatusStrip").innerHTML = pills.join("");
 
-    if (ns.expected_version) $("nativeNoteVersion").textContent = ns.expected_version;
+    if (ns.expected_version) {
+      $("nativeNoteVersion").textContent = ns.expected_version;
+      $("cpuOptNoteVersion").textContent = ns.expected_version;
+    }
     const warnEl = $("nativeVersionWarn");
     if (versionBlocksNative()) {
       warnEl.textContent = `Your game is version ${state.status?.client?.version || "unknown"}, so these options can't be turned on.`;
@@ -81,10 +91,10 @@ import { $, escapeHtml, state } from "./state.js";
     return chip ? { chip, detail: info.detail } : null;
   }
 
-  // Options that change WorldOfTanks.exe or need the d3d11.dll shadow proxy. Everything else is only a .wotmod package.
-  export const GAME_PROGRAM_OPTIONS = ["exe_shadow_patch", "extend_shadow_detail", "universal_atlas", "sharp_scenery_shadows"];
+  // Options that change WorldOfTanks.exe or add native proxy DLLs. Everything else is only a .wotmod package.
+  export const GAME_PROGRAM_OPTIONS = ["exe_shadow_patch", "extend_shadow_detail", "universal_atlas", "sharp_scenery_shadows", "cpu_opt"];
   const TIERS = {
-    program: ["Game program", "Changes WorldOfTanks.exe or adds the d3d11.dll shadow proxy"],
+    program: ["Game program", "Changes WorldOfTanks.exe or adds a native proxy DLL"],
     mod: ["Mod package", "Only a .wotmod package in the mods folder"],
   };
 
@@ -123,8 +133,12 @@ import { $, escapeHtml, state } from "./state.js";
     const extend = $("shExtendDetail");
     const atlas = $("shUniversalAtlas");
     const sharp = $("shSharpScenery");
+    const cpuOpt = $("shCpuOpt");
     if (fromUser && !exe.checked && extend.checked) {
       extend.checked = false;
+    }
+    if (fromUser && !atlas.checked && sharp.checked) {
+      sharp.checked = false;
     }
     // On a game version we can't patch an option can still be turned off, but not on.
     const versionBlocked = versionBlocksNative();
@@ -136,6 +150,7 @@ import { $, escapeHtml, state } from "./state.js";
     setOff(extend, !exe.checked || (versionBlocked && !extend.checked));
     setOff(atlas, versionBlocked && !atlas.checked);
     setOff(sharp, !atlas.checked || (versionBlocked && !sharp.checked));
+    setOff(cpuOpt, versionBlocked && !cpuOpt.checked);
     $("shAtlasScale").disabled = !atlas.checked;
 
     const showHint = (id, text) => {
@@ -149,6 +164,7 @@ import { $, escapeHtml, state } from "./state.js";
     showHint("shExtendDetailHint", !exe.checked ? "Turn on Longer shadow distance first." : versionHint(extend));
     showHint("shAtlasHint", versionHint(atlas));
     showHint("shSharpHint", !atlas.checked ? "Turn on High-resolution shadows first." : versionHint(sharp));
+    showHint("shCpuOptHint", versionHint(cpuOpt));
   }
 
   export function collectShadowsConfig() {
@@ -165,5 +181,6 @@ import { $, escapeHtml, state } from "./state.js";
       atlas_scale: Number($("shAtlasScale").value) || 3,
       sharp_scenery_shadows: $("shSharpScenery").checked,
       particle_optimization: $("shParticles").checked,
+      cpu_opt: $("shCpuOpt").checked,
     };
   }

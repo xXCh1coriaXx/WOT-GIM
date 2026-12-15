@@ -41,8 +41,9 @@ LICENSES = {
     "Real-ESRGAN-ncnn-vulkan-LICENSE.txt": "https://raw.githubusercontent.com/xinntao/Real-ESRGAN-ncnn-vulkan/master/LICENSE",
 }
 
-EXCLUDE_PREFIXES = ("docs/archive/", "scripts/dev/", "tests/", ".agents/", "installer/")
-EXCLUDE_FILES = {"AGENTS.md", "GEMINI.md", ".gitignore", "launch_unified.bat"}
+EXCLUDE_PREFIXES = ("docs/archive/", "scripts/dev/", "tests/", ".agents/", ".claude/", "installer/", "shadows/cpu_opt/tests/")
+EXCLUDE_FILES = {"AGENTS.md", "GEMINI.md", ".gitignore", "launch_unified.bat", "shadows/proxy/test_proxy.cpp"}
+EXCLUDE_FILENAMES = {"AGENTS.md", "GEMINI.md", ".gitignore"}
 
 TOOL_FILES = [
     "tools/texconv.exe",
@@ -50,7 +51,12 @@ TOOL_FILES = [
     "tools/realesrgan/vcomp140.dll",
     "tools/realesrgan/models/realesrgan-x4plus.param",
 ]
-PROXY_FILES = ["shadows/dist/proxy/d3d11.dll", "shadows/dist/proxy/eu_shadow_proxy.ini"]
+PROXY_FILES = [
+    "shadows/dist/proxy/d3d11.dll",
+    "shadows/dist/proxy/eu_shadow_proxy.ini",
+    "shadows/dist/cpu_opt/version.dll",
+    "shadows/dist/cpu_opt/wot_cpu_opt.ini",
+]
 
 ISCC_DIRS = [
     os.path.join(os.environ.get("LOCALAPPDATA", ""), "Programs", "Inno Setup 6"),
@@ -157,7 +163,13 @@ def app_files() -> list[str]:
         if not rel or rel in seen:
             continue
         seen.add(rel)
-        if rel in EXCLUDE_FILES or rel.startswith(EXCLUDE_PREFIXES):
+        if (
+            rel in EXCLUDE_FILES
+            or Path(rel).name in EXCLUDE_FILENAMES
+            or rel.startswith(EXCLUDE_PREFIXES)
+            or rel.endswith((".pyc", ".pyo"))
+            or "/__pycache__/" in f"/{rel}"
+        ):
             continue
         if (ROOT / rel).is_file():
             files.append(rel)
@@ -207,7 +219,7 @@ def smoke_check() -> None:
     ]
     # Started the way the uninstaller, the app and the docs start them: no help with the import path.
     commands = [["-c", code] for code in checks] + [
-        ["-c", "from unified import uninstall_restore; from unified.unified_core import restore_stock; print('uninstall step ok')"],
+        ["-c", "from unified import running_instances, uninstall_restore; from unified.unified_core import restore_stock; print('uninstall step ok')"],
         *([script, "--help"] for script in (
             "unified/unified_core.py", "unified/verify_unified.py", "unified/web_gui.py",
             "textures/scripts/build_mod.py", "textures/scripts/setup_models.py",

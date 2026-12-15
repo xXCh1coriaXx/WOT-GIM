@@ -30,6 +30,7 @@ DEFAULT_SHADOWS_CONFIG: Dict[str, Any] = {
     "atlas_scale": 3,
     "sharp_scenery_shadows": False,
     "particle_optimization": False,
+    "cpu_opt": True,
 }
 
 
@@ -40,7 +41,7 @@ SHADER_MEMBERS = {
                               "shaders/gpu_particles/six_way_r.10.dx11.fxo"),
 }
 SCENERY_SHADOW_MEMBERS = ("shaders/shadow/asm.10.dx11.fxo", "shaders/shadow/asm.11.dx11.fxo")
-NATIVE_FEATURE_KEYS = ("exe_shadow_patch", "extend_shadow_detail", "universal_atlas")
+NATIVE_FEATURE_KEYS = ("exe_shadow_patch", "extend_shadow_detail", "universal_atlas", "cpu_opt")
 
 
 def normalize_shadows(raw: Any) -> ShadowsConfig:

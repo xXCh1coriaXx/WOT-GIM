@@ -158,3 +158,17 @@ test("the done event records failure, cancel and success; verify results open th
   es.emit("done", { ok: false, message: "Verification found issues", checks: [{ name: "x", ok: false }], revision: 9 });
   assert.equal(context.verifyShown.length, 1);
 });
+
+test("currentApplyState resolves removed tank .wotmod names using saved/status tank names", () => {
+  const { ui } = load();
+  ui.state.status = {
+    client: { valid: true },
+    config_revision: ui.state.configRevision,
+    tanks: [{ key: "t1", display_name: "Tiger", wotmod: "wotgim_tank_t1.wotmod", enabled: false }],
+    sync_plan: { valid: true, tanks_remove: ["wotgim_tank_t1.wotmod"] },
+  };
+  ui.state.draft.tanks[0].enabled = false;
+  ui.state.savedConfig.tanks[0].enabled = false;
+  const s = ui.currentApplyState();
+  assert.equal(s.text, "Removes Tiger.");
+});
