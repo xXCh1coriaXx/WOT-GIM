@@ -297,14 +297,12 @@ end;
 
 function IsAbsolutePath(const Dir: String): Boolean;
 var
-  C: Char;
   Rest: String;
 begin
   Result := False;
   if Length(Dir) >= 3 then
   begin
-    C := UpCase(Dir[1]);
-    if (C >= 'A') and (C <= 'Z') and (Dir[2] = ':') and (Dir[3] = '\') then
+    if (((Dir[1] >= 'A') and (Dir[1] <= 'Z')) or ((Dir[1] >= 'a') and (Dir[1] <= 'z'))) and (Dir[2] = ':') and (Dir[3] = '\') then
     begin
       Result := True;
       Exit;
