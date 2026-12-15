@@ -255,7 +255,8 @@ class _Studio(Tabs):
         self.flora_times = []
         self.tank_motion = motion.TankMotion()
         self.tank_audio = TankAudio()
-        self.audio_check = self.audio_at = 0.0
+        self.audio_check = self.audio_at = self.rumble_check = 0.0
+        self.burst, self.slow_logged = '', 0
         self.tank_status = self.audio_status = None
         self.last = _clock()
         self.await_warp = False
@@ -282,6 +283,7 @@ class _Studio(Tabs):
         _safely('free camera', self.restore_camera)
         self.awake, self.last, self.free = True, _clock(), _host._in_video_mode()
         self.audio_check = 0.0
+        self.rumble_check = 0.05
         if self.free and not self.resume_free:
             self.remember_camera()
         self.launcher = ui.Panel(GUI.screenResolution(), 60.0, 130.0, 130.0, 40.0)
@@ -407,6 +409,7 @@ class _Studio(Tabs):
         self.callback = None
         if not self.awake or self is not _studio:
             return
+        started = _clock()
         try:
             if _host._is_time_warp_in_progress() or not _ready():
                 self.suspend()
@@ -415,6 +418,7 @@ class _Studio(Tabs):
             self.follow()
             if self.awake and self.callback is None:
                 self.callback = _host._schedule_cb(0.0, self.tick, True)
+            self.note_slow(started)
         except Exception:
             _fail('stopped')
 
@@ -475,10 +479,23 @@ class _Studio(Tabs):
             _safely('automatic focus', lambda: self.focus_ahead(dt))
         if self.free and not self.resume_free:
             self.remember_camera()
+            # Two loops over every tank: kept on different frames so neither adds to the other's frame.
             if now >= self.audio_check:
                 self.audio_check = now + 0.1
+                self.burst = 'tank audio'
                 _safely('tank audio', self.update_tank_audio)
+            elif now >= self.rumble_check:
+                self.rumble_check = now + 0.1
+                self.burst = 'ground rumble'
                 _safely('ground rumble', self.update_rumble)
+
+    def note_slow(self, started):
+        """Writes the few frames where the studio itself took long to studio.log, to find microstutter."""
+        spent = (_clock() - started) * 1000.0
+        burst, self.burst = self.burst, ''
+        if spent >= 4.0 and self.slow_logged < 20:
+            self.slow_logged += 1
+            _log('slow studio frame: %.1f ms%s' % (spent, ' (with %s)' % burst if burst else ''))
 
     def update_rumble(self):
         camera = self.camera()

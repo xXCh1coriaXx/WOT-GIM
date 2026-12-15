@@ -255,6 +255,12 @@ class CoreBuildToggleTests(unittest.TestCase):
             "soft_scenery_shadows": False, "sharp_scenery_shadows": value}}) for value in (False, True)}
         self.assertEqual(len(signatures), 1)
 
+    def test_own_tank_sss_is_off_by_default_and_not_part_of_the_core(self):
+        self.assertFalse(core.normalize_shadows({})["own_tank_sss"])
+        signatures = {core._core_config_signature(str(self.game), {"shadows": {
+            "soft_scenery_shadows": False, "own_tank_sss": value}}) for value in (False, True)}
+        self.assertEqual(len(signatures), 1)
+
     def test_removed_settings_are_dropped(self):
         for key in ("contact_shadows", "ground_relief"):
             self.assertNotIn(key, core.normalize_shadows({key: True}))
@@ -324,7 +330,9 @@ class ApplyNativeProfileTests(unittest.TestCase):
         self.assertTrue(self._apply({"cpu_opt": True}).cpu_opt)
         self.assertEqual(s.atlas_scale, 4)
         self.assertEqual(s.scenery_atlas_scale, 1)
+        self.assertFalse(s.own_tank_sss)
         self.assertEqual(self._apply({"universal_atlas": True, "sharp_scenery_shadows": True}).scenery_atlas_scale, 2)
+        self.assertTrue(self._apply({"universal_atlas": True, "own_tank_sss": True}).own_tank_sss)
         self.assertNotIn("max_frame_latency", core.normalize_shadows({"max_frame_latency": 7}))
 
 
@@ -344,6 +352,11 @@ class ProxyIniTests(unittest.TestCase):
             spg.save_ini(ini, spg.ProxySettings(scenery_atlas_scale=scenery))
             self.assertIn(f"SceneryAtlasScale={scenery}", ini.read_text(encoding="utf-8"))
             self.assertEqual(spg.load_ini(ini).scenery_atlas_scale, scenery)
+        for own_tank in (False, True):
+            ini = self.root / f"own_tank_{int(own_tank)}.ini"
+            spg.save_ini(ini, spg.ProxySettings(own_tank_sss=own_tank))
+            self.assertIn(f"OwnTankSSS={1 if own_tank else 0}", ini.read_text(encoding="utf-8"))
+            self.assertEqual(spg.load_ini(ini).own_tank_sss, own_tank)
 
     def test_saving_over_an_older_ini_drops_removed_keys(self):
         ini = self.root / "old.ini"

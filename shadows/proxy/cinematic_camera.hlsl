@@ -72,13 +72,23 @@ float4 main(Fullscreen i) : SV_Target
         shown = saturate(raw + (raw - 0.25 * (n + s + e + w)) * room * (g_shadows.w * 1.6));
     }
 
+    // Sharpen-only mode (strength == 0) skips CA, halation, film curve, and grain.
+    [branch] if (g_look.x <= 0.001)
+    {
+        return float4(shown, 1.0);
+    }
+
     float2 centred = (uv - 0.5) * float2(g_screen.z, 1.0);
     float r2 = dot(centred, centred);
 
     // Lateral chromatic aberration: red out, blue in, growing to the corners.
-    float2 fringe = (uv - 0.5) * (g_look.w * 0.004 * r2);
-    float3 c = shown + float3(g_picture.SampleLevel(g_linear, uv + fringe, 0).r - raw.r, 0.0,
-                              g_picture.SampleLevel(g_linear, uv - fringe, 0).b - raw.b);
+    float3 c = shown;
+    [branch] if (g_look.w > 0.001)
+    {
+        float2 fringe = (uv - 0.5) * (g_look.w * 0.004 * r2);
+        c += float3(g_picture.SampleLevel(g_linear, uv + fringe, 0).r - raw.r, 0.0,
+                    g_picture.SampleLevel(g_linear, uv - fringe, 0).b - raw.b);
+    }
 
     // Halation: bright light bleeds red-orange into the film base around it.
     [branch] if (g_look.z > 0.001)

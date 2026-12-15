@@ -7,6 +7,7 @@ import argparse
 import locale
 import json
 import os
+import re
 import stat
 import subprocess
 import tempfile
@@ -342,11 +343,14 @@ def _native_shadow_facts(
                         and bool(ini_cfg.enabled)
                         and int(ini_cfg.atlas_scale) == int(shadows_cfg.get("atlas_scale", 3))
                         and _scenery_scale_matches(ini_cfg, shadows_cfg)
+                        and _own_tank_sss_matches(ini_cfg, shadows_cfg)
+                        and _logs_match(getattr(ini_cfg, "log_level", 1), shadows_cfg)
                     )
                 else:
                     proxy_matches = not dll_path.is_file()
                 if cpu_opt_enabled:
-                    cpu_opt_matches = current_cpu_opt and cpu_ini_ok
+                    cpu_opt_matches = (current_cpu_opt and cpu_ini_ok
+                                       and _logs_match(_cpu_opt_ini_log_level(cpu_ini_path), shadows_cfg))
                 else:
                     cpu_opt_matches = not recognized_cpu_opt
             else:
@@ -430,6 +434,25 @@ def _scenery_scale_matches(ini: Any, shadows_cfg: Dict[str, Any]) -> bool:
     return int(getattr(ini, "scenery_atlas_scale", 1)) == (2 if shadows_cfg.get("sharp_scenery_shadows") else 1)
 
 
+def _logs_match(log_level: Any, shadows_cfg: Dict[str, Any]) -> bool:
+    try:
+        on = int(log_level) > 0
+    except (ValueError, TypeError):
+        on = True
+    return on == bool(shadows_cfg.get("diagnostic_logs", True))
+
+
+def _cpu_opt_ini_log_level(ini_path: Path) -> int:
+    if not ini_path.is_file():
+        return 1
+    m = re.search(r"(?mi)^\s*LogLevel\s*=\s*(\d+)", ini_path.read_text(encoding="utf-8", errors="replace"))
+    return int(m.group(1)) if m else 1
+
+
+def _own_tank_sss_matches(ini: Any, shadows_cfg: Dict[str, Any]) -> bool:
+    return bool(getattr(ini, "own_tank_sss", False)) == bool(shadows_cfg.get("own_tank_sss", False))
+
+
 def _native_feature_presence(
     key: str, shadows_cfg: Dict[str, Any], facts: Dict[str, Any],
 ) -> tuple[bool, bool]:
@@ -452,7 +475,8 @@ def _native_feature_presence(
     if key == "universal_atlas":
         try:
             scale_ok = (ini is not None and int(ini.atlas_scale) == int(shadows_cfg.get("atlas_scale", 3))
-                        and _scenery_scale_matches(ini, shadows_cfg))
+                        and _scenery_scale_matches(ini, shadows_cfg)
+                        and _own_tank_sss_matches(ini, shadows_cfg))
         except (ValueError, TypeError, OverflowError):
             scale_ok = False
         full = bool(ini_usable and ini.enabled and scale_ok and caster == _CASTER_ATLAS_VALUES)

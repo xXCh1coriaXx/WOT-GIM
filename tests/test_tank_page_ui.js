@@ -67,7 +67,7 @@ function load() {
   const ui = context.testUI;
   const config = {
     game_dir: "C:/WoT", defaults: { tank_am_scale: 4, tank_anm_scale: 2, camo_scale: 4 },
-    shadows: { dynamic_shadows: true, exe_shadow_patch: true, extend_shadow_detail: true, universal_atlas: false, sharp_scenery_shadows: false, atlas_scale: 3 },
+    shadows: { dynamic_shadows: true, exe_shadow_patch: true, extend_shadow_detail: true, universal_atlas: false, sharp_scenery_shadows: false, own_tank_sss: false, atlas_scale: 3 },
     tanks: [{ key: "t1", vehicle_dir: "G01_Tiger", display_name: "Tiger", enabled: true, am_scale: 2 },
       { key: "t2", vehicle_dir: "G02_Panther", display_name: "Panther", enabled: true }],
   };
@@ -141,6 +141,7 @@ test("Graphics: rendering the saved options never changes the draft", () => {
   assert.equal(JSON.stringify(ui.state.draft), before);
   assert.equal(get("shExePatch").checked, true);
   assert.equal(get("shSharpScenery").checked, false);
+  assert.equal(get("shOwnTankSSS").checked, false);
 });
 
 test("Graphics: SSR remains independent when tank shadows change", () => {
@@ -167,19 +168,25 @@ test("Graphics: Longer shadow distance off also turns Sharper shadows far away o
   assert.match(get("shExtendDetailHint").textContent, /Longer shadow distance/);
 });
 
-test("Graphics: High-resolution shadows gate the scale and Sharper building shadows; render only greys them out", () => {
+test("Graphics: High-resolution shadows gate the scale, Sharper building shadows and Crisp own-tank shadows; render only greys them out", () => {
   const { ui, get } = load();
   ui.renderShadows();
   assert.equal(get("shAtlasScale").disabled, true);
   assert.equal(get("shSharpScenery").disabled, true);
+  assert.equal(get("shOwnTankSSS").disabled, true);
   assert.match(get("shSharpHint").textContent, /High-resolution shadows/);
+  assert.match(get("shOwnTankSSSHint").textContent, /High-resolution shadows/);
   ui.state.draft.shadows.sharp_scenery_shadows = true; // inconsistent saved value: shown, not rewritten
+  ui.state.draft.shadows.own_tank_sss = true;
   ui.renderShadows();
   assert.equal(get("shSharpScenery").checked, true);
+  assert.equal(get("shOwnTankSSS").checked, true);
   assert.equal(ui.state.draft.shadows.sharp_scenery_shadows, true);
+  assert.equal(ui.state.draft.shadows.own_tank_sss, true);
   const cfg = apply(ui, get, { shUniversalAtlas: true });
   assert.equal(get("shAtlasScale").disabled, false);
   assert.equal(get("shSharpScenery").disabled, false);
+  assert.equal(get("shOwnTankSSS").disabled, false);
   assert.equal(cfg.universal_atlas, true);
 });
 
@@ -192,6 +199,7 @@ test("Graphics: on another game version the program options can be turned off bu
   assert.match(get("shAtlasHint").textContent, /2\.4\.2\.1/);
   assert.equal(get("nativeVersionWarn").hidden, false);
   assert.equal(get("shSharpScenery").disabled, true);
+  assert.equal(get("shOwnTankSSS").disabled, true);
 });
 
 test("Graphics: an option that is off shows no status; on, waiting or blocked does", () => {
@@ -242,16 +250,17 @@ test("Graphics: CPU & frame-time optimizer toggles and is gated by version", () 
   assert.match(get("shCpuOptHint").textContent, /2\.4\.2\.1/);
 });
 
-test("Graphics: turning High-resolution shadows off also clears Sharper building shadows while keeping atlas scale", () => {
+test("Graphics: turning High-resolution shadows off also clears Sharper building shadows and Crisp own-tank shadows while keeping atlas scale", () => {
   for (const scale of ["2", "3", "4"]) {
     const { ui, get } = load();
     ui.state.status = { native_shadow: { version_match: true } };
     ui.state.draft.shadows.atlas_scale = Number(scale);
     ui.renderShadows();
     ui.commitSavedConfig({ ...ui.state.savedConfig, shadows: ui.collectShadowsConfig() }, "rev-1");
-    let next = apply(ui, get, { shUniversalAtlas: true, shSharpScenery: true });
+    let next = apply(ui, get, { shUniversalAtlas: true, shSharpScenery: true, shOwnTankSSS: true });
     assert.equal(next.universal_atlas, true);
     assert.equal(next.sharp_scenery_shadows, true);
+    assert.equal(next.own_tank_sss, true);
     assert.equal(next.atlas_scale, Number(scale));
 
     get("shUniversalAtlas").checked = false;
@@ -259,21 +268,26 @@ test("Graphics: turning High-resolution shadows off also clears Sharper building
     next = ui.collectShadowsConfig();
     assert.equal(get("shSharpScenery").checked, false);
     assert.equal(get("shSharpScenery").disabled, true);
+    assert.equal(get("shOwnTankSSS").checked, false);
+    assert.equal(get("shOwnTankSSS").disabled, true);
     assert.equal(next.universal_atlas, false);
     assert.equal(next.sharp_scenery_shadows, false);
+    assert.equal(next.own_tank_sss, false);
     assert.equal(next.atlas_scale, Number(scale));
 
     ui.state.draft.shadows = next;
     assert.equal(ui.computeConfigDiff(ui.state.savedConfig, ui.state.draft).hasChanges, false);
     ui.renderShadows();
     assert.equal(get("shSharpScenery").checked, false);
+    assert.equal(get("shOwnTankSSS").checked, false);
   }
 });
 
-test("Graphics: turning High-resolution shadows off on an unsupported game version clears Sharper building shadows too", () => {
+test("Graphics: turning High-resolution shadows off on an unsupported game version clears Sharper building shadows and Crisp own-tank shadows too", () => {
   const { ui, get } = load();
   ui.state.draft.shadows.universal_atlas = true;
   ui.state.draft.shadows.sharp_scenery_shadows = true;
+  ui.state.draft.shadows.own_tank_sss = true;
   ui.state.status = { client: { version: "2.5.0.0" }, native_shadow: { version_match: false, expected_version: "2.4.2.1" } };
   ui.renderShadows();
   assert.equal(get("shUniversalAtlas").disabled, false);
@@ -282,6 +296,7 @@ test("Graphics: turning High-resolution shadows off on an unsupported game versi
   const next = ui.collectShadowsConfig();
   assert.equal(next.universal_atlas, false);
   assert.equal(next.sharp_scenery_shadows, false);
+  assert.equal(next.own_tank_sss, false);
 });
 
 test("Graphics: Standard (.wotmod only) clears Game program options without touching .wotmod effects or atlas scale", () => {
@@ -291,6 +306,7 @@ test("Graphics: Standard (.wotmod only) clears Game program options without touc
     ["extend_shadow_detail", { checked: true }],
     ["universal_atlas", { checked: true }],
     ["sharp_scenery_shadows", { checked: true }],
+    ["own_tank_sss", { checked: true }],
     ["cpu_opt", { checked: true }],
   ]);
   const origQuery = ui.applyStandardPreset;
@@ -311,7 +327,7 @@ test("Graphics: Standard (.wotmod only) clears Game program options without touc
   ctx.testUI.commitSavedConfig({
     game_dir: "C:/WoT",
     defaults: { tank_am_scale: 4, tank_anm_scale: 2, camo_scale: 4 },
-    shadows: { dynamic_shadows: true, exe_shadow_patch: true, extend_shadow_detail: true, universal_atlas: true, sharp_scenery_shadows: true, cpu_opt: true, atlas_scale: 4 },
+    shadows: { dynamic_shadows: true, exe_shadow_patch: true, extend_shadow_detail: true, universal_atlas: true, sharp_scenery_shadows: true, own_tank_sss: true, cpu_opt: true, atlas_scale: 4 },
     tanks: [],
   }, "rev-1");
   ctx.testUI.renderShadows();

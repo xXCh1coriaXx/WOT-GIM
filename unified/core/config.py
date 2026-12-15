@@ -29,8 +29,10 @@ DEFAULT_SHADOWS_CONFIG: Dict[str, Any] = {
     "universal_atlas": False,
     "atlas_scale": 3,
     "sharp_scenery_shadows": False,
+    "own_tank_sss": False,
     "particle_optimization": False,
     "cpu_opt": True,
+    "diagnostic_logs": True,
 }
 
 

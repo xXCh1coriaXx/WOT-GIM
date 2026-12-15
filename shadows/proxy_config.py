@@ -31,6 +31,7 @@ class ProxySettings:
     atlas_scale: int = 3
     tree_atlas_scale: int = 1
     scenery_atlas_scale: int = 1
+    own_tank_sss: bool = False
     upgrade_depth32: bool = True
     depth_bias_scale: float = -1.0
     slope_bias_scale: float = 0.20
@@ -99,6 +100,7 @@ def load_ini(ini_path: Path) -> ProxySettings:
     s.atlas_scale = _int("AtlasScale", s.atlas_scale, 1, 4)
     s.tree_atlas_scale = _int("TreeAtlasScale", s.tree_atlas_scale, 1, 4)
     s.scenery_atlas_scale = _int("SceneryAtlasScale", s.scenery_atlas_scale, 1, 2)
+    s.own_tank_sss = _bool("OwnTankSSS", s.own_tank_sss)
     s.upgrade_depth32 = _bool("UpgradeDepth32", s.upgrade_depth32)
     s.depth_bias_scale = _float("DepthBiasScale", s.depth_bias_scale, -1.0, 10.0)
     s.slope_bias_scale = _float("SlopeBiasScale", s.slope_bias_scale, -1.0, 10.0)
@@ -119,6 +121,7 @@ def save_ini(ini_path: Path, s: ProxySettings) -> None:
         "AtlasScale": str(_clamp_int(s.atlas_scale, 1, 4)),
         "TreeAtlasScale": str(_clamp_int(s.tree_atlas_scale, 1, 4)),
         "SceneryAtlasScale": str(_clamp_int(s.scenery_atlas_scale, 1, 2)),
+        "OwnTankSSS": "1" if s.own_tank_sss else "0",
         "UpgradeDepth32": "1" if s.upgrade_depth32 else "0",
         "DepthBiasScale": f"{_clamp_float(s.depth_bias_scale, -1.0, 10.0):.2f}",
         "SlopeBiasScale": f"{_clamp_float(s.slope_bias_scale, -1.0, 10.0):.2f}",

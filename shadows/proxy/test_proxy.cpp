@@ -351,6 +351,337 @@ int CheckCinema(PFN_D3D11CreateDevice pCreateDevice, PFN_D3DCompile pD3DCompile,
     return 0;
 }
 
+// ---- Own-tank screen-space shadows (own_tank_sss.cpp) ----
+
+struct SssShm {  // own_tank_sss.h OwnTankShm, as mod_wotgim_own_tank.py writes it
+    uint32_t magic, version, pid, seq;
+    uint64_t timestampMs;
+    uint32_t active, obbCount;
+    float obbs[3][16];
+};
+static_assert(sizeof(SssShm) == 224, "SssShm must match the 224-byte tracker layout");
+
+constexpr UINT kSssW = 640;
+constexpr UINT kSssH = 360;
+constexpr float kSssFar = 25000.0f;
+
+// One receiver patch at 5 m (60 x 20 px) with a closer tank occluder strip 3..15 px toward the sun.
+struct SssPatch {
+    int x, y;          // receiver's left edge and top row (the probed pixel is (x, y + 10))
+    uint8_t matId;     // receiver material (5 = live tank)
+    float normalX;     // receiver world normal = (normalX, 0, 0); the sun is toward -X
+};
+
+void FillSssScene(uint32_t* gb0, uint32_t* gb1, float* hiz, const SssPatch* patches, int count) {
+    for (UINT i = 0; i < kSssW * kSssH; ++i) {
+        gb0[i] = 0x00808080u;  // material 0
+        gb1[i] = 0x00808080u;  // normal (0, 0, 0): never read for material 0
+        hiz[i] = 50.0f / kSssFar;
+    }
+    auto encodeNormal = [](float nx) {
+        const uint32_t r = static_cast<uint32_t>(std::lround((nx * 0.5f + 0.5f) * 255.0f));
+        return (r << 16) | (128u << 8) | 128u;  // B8G8R8A8: byte 2 = R = x, G = y, B = z
+    };
+    for (int p = 0; p < count; ++p) {
+        const SssPatch& patch = patches[p];
+        for (int y = patch.y; y < patch.y + 20; ++y) {
+            for (int x = patch.x - 15; x < patch.x + 60; ++x) {
+                const size_t i = static_cast<size_t>(y) * kSssW + static_cast<size_t>(x);
+                const bool occluder = x < patch.x - 3;
+                if (x >= patch.x - 3 && x < patch.x) {
+                    continue;  // gap between occluder and receiver keeps the background
+                }
+                gb0[i] = (static_cast<uint32_t>(occluder ? 5u : patch.matId) << 24) | 0x808080u;
+                gb1[i] = encodeNormal(occluder ? -1.0f : patch.normalX);
+                hiz[i] = (occluder ? 4.965f : 5.0f) / kSssFar;
+            }
+        }
+    }
+}
+
+struct SssRig {
+    ID3D11Device* device = nullptr;
+    ID3D11DeviceContext* ctx = nullptr;
+    ID3D11Texture2D* gb[4] = {};
+    ID3D11RenderTargetView* gbRtv[4] = {};
+    ID3D11Texture2D* hizTex = nullptr;
+    ID3D11ShaderResourceView* hiz = nullptr;
+    ID3D11Texture2D* atlasTex = nullptr;
+    ID3D11ShaderResourceView* atlas = nullptr;
+    ID3D11Texture2D* target = nullptr;
+    ID3D11RenderTargetView* targetRtv = nullptr;
+    ID3D11Texture2D* staging = nullptr;
+    ID3D11Buffer* perFrame = nullptr;
+    ID3D11Buffer* perView = nullptr;
+    ID3D11VertexShader* vs = nullptr;
+    ID3D11PixelShader* stockPs = nullptr;  // stands in for dynamic_shadows: R = 0 (lit), G = 0.5, B = 0.25
+
+    ~SssRig() {
+        for (int i = 0; i < 4; ++i) {
+            SafeRelease(gbRtv[i]);
+            SafeRelease(gb[i]);
+        }
+        SafeRelease(hiz);
+        SafeRelease(hizTex);
+        SafeRelease(atlas);
+        SafeRelease(atlasTex);
+        SafeRelease(targetRtv);
+        SafeRelease(target);
+        SafeRelease(staging);
+        SafeRelease(perFrame);
+        SafeRelease(perView);
+        SafeRelease(vs);
+        SafeRelease(stockPs);
+        SafeRelease(ctx);
+        SafeRelease(device);
+    }
+};
+
+enum class SssEnd { TargetChange, PlainDraw };
+
+// G-buffer pass, then two dynamic-shadow draws (the second overwrites the first), then the run ends.
+// Reads back the target's B8G8R8A8 texels at the probes.
+bool RunSssFrame(SssRig& rig, SssEnd end, const int (*probes)[2], int probeCount, uint32_t* out) {
+    ID3D11DeviceContext* ctx = rig.ctx;
+    ctx->OMSetRenderTargets(4, rig.gbRtv, nullptr);
+    ctx->OMSetRenderTargets(1, &rig.targetRtv, nullptr);
+    const D3D11_VIEWPORT vp = {0.0f, 0.0f, static_cast<float>(kSssW), static_cast<float>(kSssH), 0.0f, 1.0f};
+    ID3D11ShaderResourceView* srvs[3] = {rig.hiz, rig.atlas, rig.atlas};
+    ID3D11Buffer* cbs[2] = {rig.perFrame, rig.perView};
+    ctx->RSSetViewports(1, &vp);
+    ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    ctx->VSSetShader(rig.vs, nullptr, 0);
+    ctx->PSSetShader(rig.stockPs, nullptr, 0);
+    ctx->PSSetShaderResources(0, 3, srvs);
+    ctx->PSSetConstantBuffers(1, 2, cbs);
+    ctx->OMSetBlendState(nullptr, nullptr, 0xffffffffu);
+    ctx->Draw(3, 0);
+    ctx->Draw(3, 0);
+    if (end == SssEnd::PlainDraw) {
+        ID3D11ShaderResourceView* none[2] = {};
+        ctx->PSSetShaderResources(1, 2, none);
+        ctx->Draw(0, 0);
+    } else {
+        ctx->OMSetRenderTargets(0, nullptr, nullptr);
+    }
+    ctx->CopyResource(rig.staging, rig.target);
+    if (end == SssEnd::PlainDraw) {
+        ctx->OMSetRenderTargets(0, nullptr, nullptr);  // must not run the pass a second time
+    }
+    D3D11_MAPPED_SUBRESOURCE mapped{};
+    if (FAILED(ctx->Map(rig.staging, 0, D3D11_MAP_READ, 0, &mapped))) {
+        return false;
+    }
+    const uint8_t* base = static_cast<const uint8_t*>(mapped.pData);
+    for (int i = 0; i < probeCount; ++i) {
+        out[i] = *reinterpret_cast<const uint32_t*>(
+            base + static_cast<size_t>(probes[i][1]) * mapped.RowPitch + static_cast<size_t>(probes[i][0]) * 4);
+    }
+    ctx->Unmap(rig.staging, 0);
+    return true;
+}
+
+int SssRed(uint32_t texel) { return static_cast<int>((texel >> 16) & 0xffu); }
+
+int CheckOwnTankSss(PFN_D3D11CreateDevice pCreateDevice, PFN_D3DCompile pD3DCompile, bool enabled) {
+    wchar_t shmName[64]{};
+    std::swprintf(shmName, 64, L"Local\\WotGimOwnTankTest_%lu", GetCurrentProcessId());
+    SetEnvironmentVariableW(L"WOTGIM_OWN_TANK_SHM", shmName);
+
+    SssRig rig;
+    const D3D_FEATURE_LEVEL level = D3D_FEATURE_LEVEL_11_0;
+    CHECK_HR(pCreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, &level, 1, D3D11_SDK_VERSION, &rig.device,
+                           nullptr, &rig.ctx), "D3D11CreateDevice(WARP) failed");
+    ID3D11Device* device = rig.device;
+
+    const char* vsSrc =
+        "float4 main(uint id : SV_VertexID) : SV_Position {\n"
+        "    float2 uv = float2((id << 1) & 2, id & 2);\n"
+        "    return float4(uv * float2(2.0, -2.0) + float2(-1.0, 1.0), 0.0, 1.0);\n"
+        "}\n";
+    const char* psSrc = "float4 main() : SV_Target { return float4(0.0, 0.5, 0.25, 1.0); }";
+    ID3DBlob* blob = nullptr;
+    CHECK_HR(pD3DCompile(vsSrc, std::strlen(vsSrc), "vs", nullptr, nullptr, "main", "vs_5_0", 0, 0, &blob, nullptr),
+             "D3DCompile(vs) failed");
+    CHECK_HR(device->CreateVertexShader(blob->GetBufferPointer(), blob->GetBufferSize(), nullptr, &rig.vs), "VS failed");
+    SafeRelease(blob);
+    CHECK_HR(pD3DCompile(psSrc, std::strlen(psSrc), "ps", nullptr, nullptr, "main", "ps_5_0", 0, 0, &blob, nullptr),
+             "D3DCompile(ps) failed");
+    CHECK_HR(device->CreatePixelShader(blob->GetBufferPointer(), blob->GetBufferSize(), nullptr, &rig.stockPs),
+             "PS failed");
+    SafeRelease(blob);
+
+    // Scene: own tank (inside the OBB), enemy tank (outside it), non-tank and back-facing receivers inside it.
+    const SssPatch patches[4] = {
+        {200, 100, 5, -1.0f},  // A: own tank, lit, occluded
+        {440, 100, 5, -1.0f},  // B: tank outside the OBB (world X ~ +1.9 m)
+        {200, 140, 0, -1.0f},  // C: non-tank receiver inside the OBB
+        {200, 60, 5, 1.0f},    // D: own tank facing away from the sun
+    };
+    const int probes[5][2] = {{200, 110}, {440, 110}, {200, 150}, {200, 70}, {235, 110}};
+    uint32_t* gb0 = static_cast<uint32_t*>(std::malloc(kSssW * kSssH * 4));
+    uint32_t* gb1 = static_cast<uint32_t*>(std::malloc(kSssW * kSssH * 4));
+    float* hizData = static_cast<float*>(std::malloc(kSssW * kSssH * 4));
+    CHECK(gb0 && gb1 && hizData, "Out of memory");
+    FillSssScene(gb0, gb1, hizData, patches, 4);
+
+    D3D11_TEXTURE2D_DESC desc{};
+    desc.Width = kSssW;
+    desc.Height = kSssH;
+    desc.MipLevels = desc.ArraySize = 1;
+    desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+    desc.SampleDesc.Count = 1;
+    desc.Usage = D3D11_USAGE_DEFAULT;
+    desc.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+    for (int i = 0; i < 4; ++i) {
+        CHECK_HR(device->CreateTexture2D(&desc, nullptr, &rig.gb[i]), "G-buffer texture failed");
+        CHECK_HR(device->CreateRenderTargetView(rig.gb[i], nullptr, &rig.gbRtv[i]), "G-buffer RTV failed");
+    }
+    rig.ctx->UpdateSubresource(rig.gb[0], 0, nullptr, gb0, kSssW * 4, 0);
+    rig.ctx->UpdateSubresource(rig.gb[1], 0, nullptr, gb1, kSssW * 4, 0);
+    CHECK_HR(device->CreateTexture2D(&desc, nullptr, &rig.target), "Shadow mask texture failed");
+    CHECK_HR(device->CreateRenderTargetView(rig.target, nullptr, &rig.targetRtv), "Shadow mask RTV failed");
+    desc.BindFlags = 0;
+    desc.Usage = D3D11_USAGE_STAGING;
+    desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    CHECK_HR(device->CreateTexture2D(&desc, nullptr, &rig.staging), "Staging failed");
+
+    desc.Format = DXGI_FORMAT_R32_FLOAT;
+    desc.Usage = D3D11_USAGE_DEFAULT;
+    desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+    desc.CPUAccessFlags = 0;
+    CHECK_HR(device->CreateTexture2D(&desc, nullptr, &rig.hizTex), "Hi-Z texture failed");
+    CHECK_HR(device->CreateShaderResourceView(rig.hizTex, nullptr, &rig.hiz), "Hi-Z SRV failed");
+    rig.ctx->UpdateSubresource(rig.hizTex, 0, nullptr, hizData, kSssW * 4, 0);
+    std::free(gb0);
+    std::free(gb1);
+    std::free(hizData);
+
+    D3D11_TEXTURE2D_DESC atlasDesc{};
+    atlasDesc.Width = 2048;
+    atlasDesc.Height = 3072;
+    atlasDesc.MipLevels = atlasDesc.ArraySize = 1;
+    atlasDesc.Format = DXGI_FORMAT_R16_TYPELESS;
+    atlasDesc.SampleDesc.Count = 1;
+    atlasDesc.Usage = D3D11_USAGE_DEFAULT;
+    atlasDesc.BindFlags = D3D11_BIND_DEPTH_STENCIL | D3D11_BIND_SHADER_RESOURCE;
+    CHECK_HR(device->CreateTexture2D(&atlasDesc, nullptr, &rig.atlasTex), "Dynamic atlas failed");
+    D3D11_SHADER_RESOURCE_VIEW_DESC atlasSrv{};
+    atlasSrv.Format = DXGI_FORMAT_R16_UNORM;
+    atlasSrv.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
+    atlasSrv.Texture2D.MipLevels = 1;
+    CHECK_HR(device->CreateShaderResourceView(rig.atlasTex, &atlasSrv, &rig.atlas), "Dynamic atlas SRV failed");
+
+    // PerFrame (c37 = direction from the sun) and PerView (identity view, 90 degree projection).
+    float frame[38][4]{};
+    frame[8][0] = frame[8][1] = 1.0f;  // DRR at full resolution
+    frame[37][0] = 1.0f;               // sunlight travels +X: the sun is toward -X
+    float view[71][4]{};
+    for (int r = 0; r < 4; ++r) {
+        view[r][r] = 1.0f;      // g_viewMat
+        view[4 + r][r] = 1.0f;  // g_invViewMat
+    }
+    view[28][0] = 1.0f;
+    view[29][1] = static_cast<float>(kSssW) / static_cast<float>(kSssH);
+    view[30][2] = 1.0f;
+    view[30][3] = 1.0f;
+    view[31][2] = -0.1f;
+    view[70][0] = kSssFar;
+    D3D11_BUFFER_DESC cbDesc{};
+    cbDesc.Usage = D3D11_USAGE_DEFAULT;
+    cbDesc.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+    D3D11_SUBRESOURCE_DATA init{};
+    cbDesc.ByteWidth = sizeof(frame);
+    init.pSysMem = frame;
+    CHECK_HR(device->CreateBuffer(&cbDesc, &init, &rig.perFrame), "PerFrame buffer failed");
+    cbDesc.ByteWidth = sizeof(view);
+    init.pSysMem = view;
+    CHECK_HR(device->CreateBuffer(&cbDesc, &init, &rig.perView), "PerView buffer failed");
+
+    uint32_t px[5]{};
+    auto lit = [](uint32_t t) { return SssRed(t) == 0; };
+    auto shadowed = [](uint32_t t) { return SssRed(t) >= 200; };
+    auto keptGb = [](uint32_t t) { return ((t >> 8) & 0xffu) == 128u && (t & 0xffu) == 64u && (t >> 24) == 255u; };
+
+    if (!enabled) {
+        CHECK(RunSssFrame(rig, SssEnd::TargetChange, probes, 5, px), "Read failed");
+        CHECK(lit(px[0]) && lit(px[1]) && keptGb(px[0]), "OwnTankSSS=0 still drew the pass");
+        std::printf("[PASS] own-tank SSS: OwnTankSSS=0 leaves the shadow mask untouched\n");
+        return 0;
+    }
+
+    // (f) No shared memory: close-range fallback shades every lit, occluded tank pixel.
+    CHECK(RunSssFrame(rig, SssEnd::TargetChange, probes, 5, px), "Read failed");
+    CHECK(shadowed(px[0]), "Fallback: occluded own-tank pixel not darkened");
+    CHECK(shadowed(px[1]), "Fallback: occluded close tank pixel not darkened");
+    CHECK(lit(px[2]), "Fallback: non-tank pixel darkened");
+    CHECK(lit(px[3]), "Fallback: back-facing tank pixel darkened");
+    CHECK(lit(px[4]), "Fallback: unoccluded tank pixel darkened");
+    for (int i = 0; i < 5; ++i) {
+        CHECK(keptGb(px[i]), "Pass changed G, B or A of the shadow mask");
+    }
+    CHECK(RunSssFrame(rig, SssEnd::PlainDraw, probes, 5, px), "Read failed");
+    CHECK(shadowed(px[0]) && lit(px[4]), "Pass did not run when the dynamic-shadow run ended with a draw");
+
+    // The proxy restored the game's state after the pass.
+    ID3D11PixelShader* gotPs = nullptr;
+    ID3D11ShaderResourceView* gotSrv = nullptr;
+    ID3D11Buffer* gotCb = nullptr;
+    rig.ctx->PSGetShader(&gotPs, nullptr, nullptr);
+    rig.ctx->PSGetShaderResources(0, 1, &gotSrv);
+    rig.ctx->PSGetConstantBuffers(2, 1, &gotCb);
+    CHECK(gotPs == rig.stockPs && gotSrv == rig.hiz && gotCb == rig.perView, "Pass did not restore PS state");
+    SafeRelease(gotPs);
+    SafeRelease(gotSrv);
+    SafeRelease(gotCb);
+
+    // Shared memory with one OBB around the own tank: X -3..0, Y 0..2, Z 4..6 metres.
+    HANDLE map = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, 256, shmName);
+    CHECK(map != nullptr, "CreateFileMappingW failed");
+    SssShm* shm = static_cast<SssShm*>(MapViewOfFile(map, FILE_MAP_ALL_ACCESS, 0, 0, 256));
+    CHECK(shm != nullptr, "MapViewOfFile failed");
+    auto publish = [&](uint32_t active, uint64_t ageMs) {
+        shm->seq += 1;  // odd: writing
+        MemoryBarrier();
+        shm->magic = 0x544F4757u;
+        shm->version = 1;
+        shm->pid = GetCurrentProcessId();
+        FILETIME ft;
+        GetSystemTimeAsFileTime(&ft);
+        shm->timestampMs = ((static_cast<uint64_t>(ft.dwHighDateTime) << 32 | ft.dwLowDateTime) - 116444736000000000ull) / 10000ull - ageMs;
+        shm->active = active;
+        shm->obbCount = active ? 1u : 0u;
+        const float obb[16] = {-1.5f, 1.0f, 5.0f, 0.0f, 1.0f, 0.0f, 0.0f, 1.0f / 1.5f,
+                               0.0f, 1.0f, 0.0f, 1.0f, 0.0f, 0.0f, 1.0f, 1.0f};
+        std::memcpy(shm->obbs[0], obb, sizeof(obb));
+        MemoryBarrier();
+        shm->seq += 1;  // even: stable
+    };
+    publish(1, 0);
+    Sleep(1100);  // the proxy retries opening the mapping once a second
+
+    // (a)-(d) OBB mode.
+    CHECK(RunSssFrame(rig, SssEnd::TargetChange, probes, 5, px), "Read failed");
+    CHECK(shadowed(px[0]) && keptGb(px[0]), "OBB: occluded own-tank pixel not darkened");
+    CHECK(lit(px[1]), "OBB: tank outside the own-tank OBB darkened");
+    CHECK(lit(px[2]), "OBB: non-tank pixel inside the OBB darkened");
+    CHECK(lit(px[3]), "OBB: back-facing own-tank pixel darkened");
+    CHECK(lit(px[4]), "OBB: unoccluded own-tank pixel darkened");
+
+    // Fresh memory with no own tank skips the pass; stale memory falls back to close range.
+    publish(0, 0);
+    CHECK(RunSssFrame(rig, SssEnd::TargetChange, probes, 5, px), "Read failed");
+    CHECK(lit(px[0]) && lit(px[1]), "Pass ran while the tracker reports no own tank");
+    publish(1, 5000);
+    CHECK(RunSssFrame(rig, SssEnd::TargetChange, probes, 5, px), "Read failed");
+    CHECK(shadowed(px[0]) && shadowed(px[1]), "Stale shared memory did not fall back to close range");
+
+    UnmapViewOfFile(shm);
+    CloseHandle(map);
+    std::printf("[PASS] own-tank SSS: OBB, fallback, skip, non-tank, back-face and state restore\n");
+    return 0;
+}
+
 int main(int argc, char** argv) {
     UINT expectedScale = 2;
     UINT expectedTreeScale = 0;
@@ -360,6 +691,7 @@ int main(int argc, char** argv) {
     const wchar_t* stage7Path = nullptr;
 
     bool checkAtlasFallback = false;
+    int checkOwnTankSss = -1;
     wchar_t cinemaPathBuf[MAX_PATH]{};
     const wchar_t* cinemaPath = nullptr;
     bool printFrontCullHash = false;
@@ -382,6 +714,8 @@ int main(int argc, char** argv) {
             expectFrontCull = true;
         } else if (std::strcmp(argv[i], "--expect-renderdoc") == 0) {
             expectRenderDoc = true;
+        } else if (std::strcmp(argv[i], "--check-own-tank-sss") == 0 && i + 1 < argc) {
+            checkOwnTankSss = std::atoi(argv[++i]);
         } else if (std::strcmp(argv[i], "--check-atlas-fallback") == 0) {
             checkAtlasFallback = true;
         } else if (std::strcmp(argv[i], "--check-cinema") == 0 && i + 1 < argc) {
@@ -453,6 +787,10 @@ int main(int argc, char** argv) {
 
     if (cinemaPath) {
         return CheckCinema(pCreateDevice, pD3DCompile, cinemaPath, exePath);
+    }
+
+    if (checkOwnTankSss >= 0) {
+        return CheckOwnTankSss(pCreateDevice, pD3DCompile, checkOwnTankSss != 0);
     }
 
     if (checkAtlasFallback) {

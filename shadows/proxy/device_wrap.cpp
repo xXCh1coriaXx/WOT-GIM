@@ -134,7 +134,9 @@ ProxyDevice::ProxyDevice(ID3D11Device* realDevice, ID3D11DeviceContext* realImme
       m_perViewCbCache(),
       m_shadowDsvFastCount(0),
       m_shadowDsvFastOverflow(0),
-      m_shadowDsvFast() {
+      m_shadowDsvFast(),
+      m_dynAtlasSrvCount(0),
+      m_dynAtlasSrvs() {
     if (m_real) {
         IDXGIDevice1* realDxgi1 = nullptr;
         IDXGIDevice* realDxgi = nullptr;
@@ -161,6 +163,7 @@ ProxyDevice::~ProxyDevice() {
     }
     m_frontCullVsCount = 0;
     m_cinema.Release();
+    m_ownTankSSS.Release();
     for (LONG i = 0; i < m_gradingPsCount; ++i) {
         m_gradingPs[i]->Release();
     }

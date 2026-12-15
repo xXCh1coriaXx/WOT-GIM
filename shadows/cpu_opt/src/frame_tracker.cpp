@@ -3,6 +3,7 @@
 #include "hook_utils.h"
 #include "os_sched.h"
 
+#include <intrin.h>
 #include <dxgi1_2.h>
 #include <d3d11.h>
 #include <stdio.h>
@@ -25,6 +26,8 @@ static volatile LONG64 g_writeIdx = 0;
 static volatile LONG64 g_flushIdx = 0;
 
 static LARGE_INTEGER g_qpcFreq = {};
+static double g_invFreqMs = 0.0;
+static volatile LONG64 g_frameCount = 0;
 static volatile uint64_t g_prevEnterQpc = 0;
 static volatile uint64_t g_prevExitQpc = 0;
 static volatile DWORD g_renderTid = 0;
@@ -72,29 +75,35 @@ static void RecordFramePresent(uint64_t enterQpc, uint64_t exitQpc) {
                static_cast<unsigned long>(g_renderTid), static_cast<unsigned long>(g_mainTid));
     }
 
-    uint64_t prevEnter = InterlockedExchange64(reinterpret_cast<volatile LONG64*>(&g_prevEnterQpc), static_cast<LONG64>(enterQpc));
-    uint64_t prevExit = InterlockedExchange64(reinterpret_cast<volatile LONG64*>(&g_prevExitQpc), static_cast<LONG64>(exitQpc));
+    // Single Present producer on x86-64: aligned 64-bit stores are atomic without lock xchg.
+    uint64_t prevEnter = g_prevEnterQpc;
+    uint64_t prevExit = g_prevExitQpc;
+    g_prevEnterQpc = enterQpc;
+    g_prevExitQpc = exitQpc;
+    _WriteBarrier();
+    g_frameCount = g_frameCount + 1;
 
-    if (prevEnter == 0 || !g_frames) return;
+    if (!g_frames || prevEnter == 0) return;
 
     LONG64 idx = g_writeIdx;
     if (static_cast<size_t>(idx) >= kMaxFrames) return;
 
-    const double invFreqMs = 1000.0 / static_cast<double>(g_qpcFreq.QuadPart);
     FrameRecord& rec = g_frames[idx];
     rec.idx = static_cast<uint64_t>(idx);
     rec.qpcStart = prevEnter;
-    rec.frameMs = static_cast<double>(enterQpc - prevEnter) * invFreqMs;
-    rec.workMs = static_cast<double>(enterQpc - prevExit) * invFreqMs;
-    rec.presentMs = static_cast<double>(exitQpc - enterQpc) * invFreqMs;
+    rec.frameMs = static_cast<double>(enterQpc - prevEnter) * g_invFreqMs;
+    rec.workMs = static_cast<double>(enterQpc - prevExit) * g_invFreqMs;
+    rec.presentMs = static_cast<double>(exitQpc - enterQpc) * g_invFreqMs;
     rec.tid = g_renderTid;
     // Single Present producer. Publish only after the CSV row is complete.
-    InterlockedIncrement64(&g_writeIdx);
+    _WriteBarrier();
+    g_writeIdx = idx + 1;
 }
 
 // The swap chain can still be changing mode at the first loading sample.
 static void CheckFullscreen(IDXGISwapChain* chain) {
-    const auto frame = g_writeIdx;
+    if (GetCpuOptConfig().logLevel < 1) return;
+    const auto frame = g_frameCount;
     if (frame != 120 && (frame == 0 || (frame & 2047) != 0)) return;
     BOOL fs = FALSE;
     const HRESULT hr = chain->GetFullscreenState(&fs, nullptr);
@@ -103,22 +112,32 @@ static void CheckFullscreen(IDXGISwapChain* chain) {
 
 static HRESULT STDMETHODCALLTYPE Hook_Present(IDXGISwapChain* self, UINT SyncInterval, UINT Flags) {
     CheckFullscreen(self);
-    LARGE_INTEGER t0, t1;
-    QueryPerformanceCounter(&t0);
+    uint64_t enterQpc = 0;
+    if (g_frames) {
+        LARGE_INTEGER t0;
+        QueryPerformanceCounter(&t0);
+        enterQpc = static_cast<uint64_t>(t0.QuadPart);
+    }
     HRESULT hr = g_origPresent(self, SyncInterval, Flags);
+    LARGE_INTEGER t1;
     QueryPerformanceCounter(&t1);
-    RecordFramePresent(static_cast<uint64_t>(t0.QuadPart), static_cast<uint64_t>(t1.QuadPart));
+    RecordFramePresent(enterQpc, static_cast<uint64_t>(t1.QuadPart));
     return hr;
 }
 
 static HRESULT STDMETHODCALLTYPE Hook_Present1(
     IDXGISwapChain1* self, UINT SyncInterval, UINT PresentFlags, const DXGI_PRESENT_PARAMETERS* pParams) {
     CheckFullscreen(self);
-    LARGE_INTEGER t0, t1;
-    QueryPerformanceCounter(&t0);
+    uint64_t enterQpc = 0;
+    if (g_frames) {
+        LARGE_INTEGER t0;
+        QueryPerformanceCounter(&t0);
+        enterQpc = static_cast<uint64_t>(t0.QuadPart);
+    }
     HRESULT hr = g_origPresent1(self, SyncInterval, PresentFlags, pParams);
+    LARGE_INTEGER t1;
     QueryPerformanceCounter(&t1);
-    RecordFramePresent(static_cast<uint64_t>(t0.QuadPart), static_cast<uint64_t>(t1.QuadPart));
+    RecordFramePresent(enterQpc, static_cast<uint64_t>(t1.QuadPart));
     return hr;
 }
 
@@ -222,21 +241,24 @@ static HRESULT WINAPI Hook_D3D11CreateDeviceAndSwapChain(
 
 static FARPROC WINAPI Hook_GetProcAddress(HMODULE hModule, LPCSTR lpProcName) {
     FARPROC fn = g_origGetProcAddress(hModule, lpProcName);
-    if (!fn || reinterpret_cast<uintptr_t>(lpProcName) <= 0xFFFF) return fn;
+    if (!fn || g_swapChainHooked || reinterpret_cast<uintptr_t>(lpProcName) <= 0xFFFF) return fn;
+    const char c0 = lpProcName[0];
+    if (c0 != 'C' && c0 != 'D') return fn;
 
-    if (strcmp(lpProcName, "CreateDXGIFactory") == 0 && !g_origCreateDXGIFactory) {
-        g_origCreateDXGIFactory = reinterpret_cast<PFN_CreateDXGIFactory>(fn);
-        return reinterpret_cast<FARPROC>(&Hook_CreateDXGIFactory);
-    }
-    if (strcmp(lpProcName, "CreateDXGIFactory1") == 0 && !g_origCreateDXGIFactory1) {
-        g_origCreateDXGIFactory1 = reinterpret_cast<PFN_CreateDXGIFactory1>(fn);
-        return reinterpret_cast<FARPROC>(&Hook_CreateDXGIFactory1);
-    }
-    if (strcmp(lpProcName, "CreateDXGIFactory2") == 0 && !g_origCreateDXGIFactory2) {
-        g_origCreateDXGIFactory2 = reinterpret_cast<PFN_CreateDXGIFactory2>(fn);
-        return reinterpret_cast<FARPROC>(&Hook_CreateDXGIFactory2);
-    }
-    if (strcmp(lpProcName, "D3D11CreateDeviceAndSwapChain") == 0 && !g_origD3D11CreateDeviceAndSwapChain) {
+    if (c0 == 'C') {
+        if (strcmp(lpProcName, "CreateDXGIFactory") == 0 && !g_origCreateDXGIFactory) {
+            g_origCreateDXGIFactory = reinterpret_cast<PFN_CreateDXGIFactory>(fn);
+            return reinterpret_cast<FARPROC>(&Hook_CreateDXGIFactory);
+        }
+        if (strcmp(lpProcName, "CreateDXGIFactory1") == 0 && !g_origCreateDXGIFactory1) {
+            g_origCreateDXGIFactory1 = reinterpret_cast<PFN_CreateDXGIFactory1>(fn);
+            return reinterpret_cast<FARPROC>(&Hook_CreateDXGIFactory1);
+        }
+        if (strcmp(lpProcName, "CreateDXGIFactory2") == 0 && !g_origCreateDXGIFactory2) {
+            g_origCreateDXGIFactory2 = reinterpret_cast<PFN_CreateDXGIFactory2>(fn);
+            return reinterpret_cast<FARPROC>(&Hook_CreateDXGIFactory2);
+        }
+    } else if (strcmp(lpProcName, "D3D11CreateDeviceAndSwapChain") == 0 && !g_origD3D11CreateDeviceAndSwapChain) {
         g_origD3D11CreateDeviceAndSwapChain = reinterpret_cast<PFN_D3D11CreateDeviceAndSwapChain>(fn);
         return reinterpret_cast<FARPROC>(&Hook_D3D11CreateDeviceAndSwapChain);
     }
@@ -272,6 +294,7 @@ static DWORD WINAPI FrameWriterThread(LPVOID) {
 void InitFrameTracker(DWORD mainThreadId) {
     g_mainTid = mainThreadId;
     QueryPerformanceFrequency(&g_qpcFreq);
+    g_invFreqMs = (g_qpcFreq.QuadPart > 0) ? (1000.0 / static_cast<double>(g_qpcFreq.QuadPart)) : 0.0;
 
     if (GetCpuOptConfig().recordFrames) {
         g_frames = static_cast<FrameRecord*>(
@@ -324,7 +347,7 @@ void ShutdownFrameTracker() {
 uint64_t GetCurrentFrameStartQpc() { return static_cast<uint64_t>(g_prevEnterQpc); }
 uint64_t GetCurrentFrameWorkStartQpc() { return static_cast<uint64_t>(g_prevExitQpc); }
 uint64_t GetQpcFreq() { return static_cast<uint64_t>(g_qpcFreq.QuadPart); }
-uint64_t GetFrameCount() { return static_cast<uint64_t>(g_writeIdx); }
+uint64_t GetFrameCount() { return static_cast<uint64_t>(g_frameCount); }
 DWORD GetRenderThreadId() { return g_renderTid; }
 DWORD GetMainThreadId() { return g_mainTid; }
 void SetDiscoveredRenderThreadId(DWORD tid) {

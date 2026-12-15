@@ -36,6 +36,7 @@ GRADING_FXO_PATH = "shaders/post_processing/wg_color_grading.10.dx11.fxo"
 GRADING_INDEX = 10  # the pass that writes the finished picture in the captured frames
 CINEMA_HLSL = PROXY_DIR / "cinematic_camera.hlsl"
 TANK_PROBE_HLSL = PROXY_DIR / "tank_probe.hlsl"
+OWN_TANK_SSS_HLSL = PROXY_DIR / "own_tank_sss.hlsl"
 GENERATED_DIR = DIST_PROXY_DIR / "generated"
 
 FORBIDDEN_IMPORT_PREFIXES = ("d3d11.dll", "libstdc++", "libgcc", "libwinpthread")
@@ -239,6 +240,21 @@ def write_tank_probe_header() -> Path:
     return header
 
 
+def write_own_tank_sss_header() -> Path:
+    """own_tank_sss.hlsl, compiled into a header the proxy includes."""
+    source = OWN_TANK_SSS_HLSL.read_bytes()
+    lines = ["// Made by build_proxy.py from own_tank_sss.hlsl. Do not edit.", "#pragma once", ""]
+    for symbol, entry, profile in (("kOwnTankSssVs", "vs_main", "vs_5_0"), ("kOwnTankSssPs", "main", "ps_5_0")):
+        code = compile_hlsl(source, entry, profile, OWN_TANK_SSS_HLSL.name)
+        lines.append(f"static const unsigned char {symbol}[{len(code)}] = {{")
+        lines.extend("    " + ", ".join(f"0x{b:02x}" for b in code[i:i + 16]) + "," for i in range(0, len(code), 16))
+        lines.append("};")
+    GENERATED_DIR.mkdir(parents=True, exist_ok=True)
+    header = GENERATED_DIR / "own_tank_sss_dxbc.h"
+    write_atomic(header, ("\n".join(lines) + "\n").encode("ascii"))
+    return header
+
+
 def write_manifest_header() -> None:
     data = json.loads((PROXY_DIR.parents[1] / "client_manifest.json").read_text("utf-8"))
     write_atomic(PROXY_DIR / "generated_manifest.h", manifest_header(data).encode("ascii"))
@@ -265,6 +281,7 @@ def build_artifacts(zig: Path) -> tuple[Path, Path, Path]:
     DIST_PROXY_DIR.mkdir(parents=True, exist_ok=True)
     write_cinema_header()
     write_tank_probe_header()
+    write_own_tank_sss_header()
     out_dll = DIST_PROXY_DIR / "d3d11.dll"
     out_ini = DIST_PROXY_DIR / "eu_shadow_proxy.ini"
     out_test = DIST_PROXY_DIR / "test_proxy.exe"
@@ -279,6 +296,7 @@ def build_artifacts(zig: Path) -> tuple[Path, Path, Path]:
         PROXY_DIR / "config.cpp",
         PROXY_DIR / "cinema.cpp",
         PROXY_DIR / "sniper_focus.cpp",
+        PROXY_DIR / "own_tank_sss.cpp",
         PROXY_DIR / "exports_fwd.S",
         PROXY_DIR / "d3d11.def",
     ]
@@ -384,8 +402,28 @@ def run_cinema_test(out_dll: Path, out_test: Path, client: Path) -> None:
             raise RuntimeError("Proxy did not log the cinema filter turning on and off")
 
 
+def run_own_tank_sss_test(out_dll: Path, out_test: Path) -> None:
+    for own_tank_sss in (1, 0):
+        with TemporaryDirectory(prefix="eu_shadow_proxy_sss_") as tmp_dir:
+            tmp = Path(tmp_dir)
+            shutil.copy2(out_dll, tmp / "d3d11.dll")
+            shutil.copy2(out_test, tmp / "test_proxy.exe")
+            (tmp / "eu_shadow_proxy.ini").write_text(
+                f"[ShadowProxy]\nEnabled=1\nAtlasScale=2\nUpgradeDepth32=1\nOwnTankSSS={own_tank_sss}\nLogLevel=2\n",
+                encoding="ascii")
+            print(f"--- Running WARP test: own-tank screen-space shadows (OwnTankSSS={own_tank_sss}) ---")
+            run_cmd([str(tmp / "test_proxy.exe"), "--check-own-tank-sss", str(own_tank_sss)],
+                    env={**os.environ, "EU_SHADOW_PROXY_TEST": "1"}, cwd=tmp)
+            log = (tmp / "eu_shadow_proxy.log").read_text(encoding="ascii")
+            if f"OwnTankSSS={own_tank_sss}" not in log:
+                raise RuntimeError("Proxy did not log the OwnTankSSS setting")
+            if own_tank_sss and ("mode=fallback" not in log or "mode=OBB" not in log):
+                raise RuntimeError("Proxy did not log both own-tank SSS modes")
+
+
 def run_warp_tests(out_dll: Path, out_test: Path, client: Path) -> None:
     run_cinema_test(out_dll, out_test, client)
+    run_own_tank_sss_test(out_dll, out_test)
     stage7_dxbc = extract_patched_stage7_dxbc(client)
     dll_bytes = out_dll.read_bytes()
     test_bytes = out_test.read_bytes()

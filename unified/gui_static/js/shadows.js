@@ -13,8 +13,10 @@ import { $, escapeHtml, state } from "./state.js";
     $("shUniversalAtlas").checked = Boolean(sh.universal_atlas);
     $("shAtlasScale").value = String(sh.atlas_scale ?? 3);
     $("shSharpScenery").checked = Boolean(sh.sharp_scenery_shadows);
+    $("shOwnTankSSS").checked = Boolean(sh.own_tank_sss);
     $("shParticles").checked = Boolean(sh.particle_optimization);
     $("shCpuOpt").checked = Boolean(sh.cpu_opt);
+    $("shDiagnosticLogs").checked = sh.diagnostic_logs !== false;
 
     const ns = state.status?.native_shadow || {};
     const pills = [];
@@ -92,7 +94,7 @@ import { $, escapeHtml, state } from "./state.js";
   }
 
   // Options that change WorldOfTanks.exe or add native proxy DLLs. Everything else is only a .wotmod package.
-  export const GAME_PROGRAM_OPTIONS = ["exe_shadow_patch", "extend_shadow_detail", "universal_atlas", "sharp_scenery_shadows", "cpu_opt"];
+  export const GAME_PROGRAM_OPTIONS = ["exe_shadow_patch", "extend_shadow_detail", "universal_atlas", "sharp_scenery_shadows", "own_tank_sss", "cpu_opt"];
   const TIERS = {
     program: ["Game program", "Changes WorldOfTanks.exe or adds a native proxy DLL"],
     mod: ["Mod package", "Only a .wotmod package in the mods folder"],
@@ -133,12 +135,16 @@ import { $, escapeHtml, state } from "./state.js";
     const extend = $("shExtendDetail");
     const atlas = $("shUniversalAtlas");
     const sharp = $("shSharpScenery");
+    const ownTankSss = $("shOwnTankSSS");
     const cpuOpt = $("shCpuOpt");
     if (fromUser && !exe.checked && extend.checked) {
       extend.checked = false;
     }
     if (fromUser && !atlas.checked && sharp.checked) {
       sharp.checked = false;
+    }
+    if (fromUser && !atlas.checked && ownTankSss.checked) {
+      ownTankSss.checked = false;
     }
     // On a game version we can't patch an option can still be turned off, but not on.
     const versionBlocked = versionBlocksNative();
@@ -150,6 +156,7 @@ import { $, escapeHtml, state } from "./state.js";
     setOff(extend, !exe.checked || (versionBlocked && !extend.checked));
     setOff(atlas, versionBlocked && !atlas.checked);
     setOff(sharp, !atlas.checked || (versionBlocked && !sharp.checked));
+    setOff(ownTankSss, !atlas.checked || (versionBlocked && !ownTankSss.checked));
     setOff(cpuOpt, versionBlocked && !cpuOpt.checked);
     $("shAtlasScale").disabled = !atlas.checked;
 
@@ -164,6 +171,7 @@ import { $, escapeHtml, state } from "./state.js";
     showHint("shExtendDetailHint", !exe.checked ? "Turn on Longer shadow distance first." : versionHint(extend));
     showHint("shAtlasHint", versionHint(atlas));
     showHint("shSharpHint", !atlas.checked ? "Turn on High-resolution shadows first." : versionHint(sharp));
+    showHint("shOwnTankSSSHint", !atlas.checked ? "Turn on High-resolution shadows first." : versionHint(ownTankSss));
     showHint("shCpuOptHint", versionHint(cpuOpt));
   }
 
@@ -180,7 +188,9 @@ import { $, escapeHtml, state } from "./state.js";
       universal_atlas: $("shUniversalAtlas").checked,
       atlas_scale: Number($("shAtlasScale").value) || 3,
       sharp_scenery_shadows: $("shSharpScenery").checked,
+      own_tank_sss: $("shOwnTankSSS").checked,
       particle_optimization: $("shParticles").checked,
       cpu_opt: $("shCpuOpt").checked,
+      diagnostic_logs: $("shDiagnosticLogs").checked,
     };
   }

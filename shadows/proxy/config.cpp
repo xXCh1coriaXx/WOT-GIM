@@ -81,7 +81,8 @@ ProxyConfig g_config = {
     1,        // logLevel
     0,        // frontCullVsCount
     {},       // frontCullVs
-    true      // sniperShadowFocus
+    true,     // sniperShadowFocus
+    false     // ownTankSSS
 };
 
 INIT_ONCE g_initOnce = INIT_ONCE_STATIC_INIT;
@@ -228,6 +229,7 @@ BOOL CALLBACK InitOnceCallback(PINIT_ONCE /*initOnce*/, PVOID param, PVOID* /*co
         g_config.wrapAllCallers = GetPrivateProfileIntW(L"ShadowProxy", L"WrapAllCallers", 0, iniPath) != 0;
         g_config.logLevel = static_cast<int>(GetPrivateProfileIntW(L"ShadowProxy", L"LogLevel", 1, iniPath));
         g_config.sniperShadowFocus = GetPrivateProfileIntW(L"ShadowProxy", L"SniperShadowFocus", 1, iniPath) != 0;
+        g_config.ownTankSSS = GetPrivateProfileIntW(L"ShadowProxy", L"OwnTankSSS", 0, iniPath) != 0;
         wchar_t list[512] = {};
         GetPrivateProfileStringW(L"ShadowProxy", L"FrontCullCasterVS", L"", list, 512, iniPath);
         for (wchar_t* p = list; *p && g_config.frontCullVsCount < 16;) {
@@ -277,7 +279,7 @@ BOOL CALLBACK InitOnceCallback(PINIT_ONCE /*initOnce*/, PVOID param, PVOID* /*co
 
     ProxyLog(
         1,
-        "Config: Enabled=%d, BinaryPatch=%d, AtlasScale=%u, TreeAtlasScale=%u, SceneryAtlasScale=%u, UpgradeDepth32=%d, DepthBiasScale=%.2f, SlopeBiasScale=%.2f, CasterBiasScale=%.2f, CasterFixedBiasCancel=%.6f, DynamicShadowDistance=%.1f, TreeShadowDistance=%.1f, WrapAllCallers=%d, LogLevel=%d",
+        "Config: Enabled=%d, BinaryPatch=%d, AtlasScale=%u, TreeAtlasScale=%u, SceneryAtlasScale=%u, UpgradeDepth32=%d, DepthBiasScale=%.2f, SlopeBiasScale=%.2f, CasterBiasScale=%.2f, CasterFixedBiasCancel=%.6f, DynamicShadowDistance=%.1f, TreeShadowDistance=%.1f, OwnTankSSS=%d, WrapAllCallers=%d, LogLevel=%d",
         g_config.enabled ? 1 : 0,
         g_config.binaryPatch ? 1 : 0,
         g_config.atlasScale,
@@ -290,6 +292,7 @@ BOOL CALLBACK InitOnceCallback(PINIT_ONCE /*initOnce*/, PVOID param, PVOID* /*co
         static_cast<double>(g_config.casterFixedBiasCancel),
         static_cast<double>(g_config.dynamicShadowDistance),
         static_cast<double>(g_config.treeShadowDistance),
+        g_config.ownTankSSS ? 1 : 0,
         g_config.wrapAllCallers ? 1 : 0,
         g_config.logLevel);
     for (uint32_t i = 0; i < g_config.frontCullVsCount; ++i) {

@@ -28,6 +28,9 @@ ProxyContext::ProxyContext(ProxyDevice* device, ID3D11DeviceContext* realContext
       m_gradingBound(false),
       m_pyramidBound(false),
       m_pyramidPending(false),
+      m_ownTankSSS(isImmediate && GetProxyConfig().ownTankSSS),
+      m_dynAtlasBound(0),
+      m_sssState(0),
       m_lastDsv(nullptr),
       m_lastDsvValid(false),
       m_lastVS(nullptr),
@@ -179,6 +182,8 @@ void ProxyContext::ResetTrackedState() {
     m_gradingBound = false;
     m_pyramidBound = false;
     m_pyramidPending = false;
+    m_dynAtlasBound = 0;
+    m_sssState = 0;
     m_lastDsv = nullptr;
     m_lastDsvValid = false;
     m_lastVS = nullptr;
@@ -249,6 +254,19 @@ void STDMETHODCALLTYPE ProxyContext::VSSetConstantBuffers(
 void STDMETHODCALLTYPE ProxyContext::PSSetShaderResources(
     UINT StartSlot, UINT NumViews, ID3D11ShaderResourceView* const* ppShaderResourceViews) {
     m_real->PSSetShaderResources(StartSlot, NumViews, ppShaderResourceViews);
+    if (m_ownTankSSS && NumViews > 0 && StartSlot <= 2u && StartSlot + NumViews > 1u) {
+        const UINT end = StartSlot + NumViews;
+        for (UINT slot = (StartSlot > 1u ? StartSlot : 1u); slot < end && slot <= 2u; ++slot) {
+            ID3D11ShaderResourceView* srv =
+                ppShaderResourceViews ? ppShaderResourceViews[slot - StartSlot] : nullptr;
+            const uint8_t bit = static_cast<uint8_t>(1u << (slot - 1u));
+            if (srv && m_device->IsDynShadowAtlasSrv(srv)) {
+                m_dynAtlasBound |= bit;
+            } else {
+                m_dynAtlasBound &= static_cast<uint8_t>(~bit);
+            }
+        }
+    }
 }
 
 void STDMETHODCALLTYPE ProxyContext::PSSetSamplers(
@@ -284,16 +302,19 @@ HRESULT STDMETHODCALLTYPE ProxyContext::Map(
     ID3D11Resource* pResource, UINT Subresource, D3D11_MAP MapType, UINT MapFlags,
     D3D11_MAPPED_SUBRESOURCE* pMappedResource) {
     if (m_isImmediate && MapType == D3D11_MAP_WRITE && !Subresource && !MapFlags && pMappedResource) {
-        LARGE_INTEGER before, after;
-        QueryPerformanceCounter(&before);
+        const bool timeMap = GetProxyConfig().logLevel >= 2;
+        LARGE_INTEGER before = {}, after = {};
+        if (timeMap) QueryPerformanceCounter(&before);
         bool routed = m_upload.begin(m_real, pResource, pMappedResource);
         HRESULT result = routed ? S_OK : m_real->Map(pResource, Subresource, MapType, MapFlags, pMappedResource);
-        QueryPerformanceCounter(&after);
         if (routed) ++redirected;
         else m_upload.invalidate(pResource);
-        LONGLONG ticks = after.QuadPart - before.QuadPart;
-        if (ticks >= 3000) ++slowWrites;
-        if (ticks > maxWriteTicks) maxWriteTicks = ticks;
+        if (timeMap) {
+            QueryPerformanceCounter(&after);
+            LONGLONG ticks = after.QuadPart - before.QuadPart;
+            if (ticks >= 3000) ++slowWrites;
+            if (ticks > maxWriteTicks) maxWriteTicks = ticks;
+        }
         return result;
     }
     if (MapType != D3D11_MAP_READ) m_upload.invalidate(pResource);
@@ -347,12 +368,18 @@ void STDMETHODCALLTYPE ProxyContext::IASetIndexBuffer(
 void STDMETHODCALLTYPE ProxyContext::DrawIndexedInstanced(
     UINT IndexCountPerInstance, UINT InstanceCount, UINT StartIndexLocation,
     INT BaseVertexLocation, UINT StartInstanceLocation) {
+    if (m_sssState == 1) {
+        FlushOwnTankSSS();
+    }
     m_real->DrawIndexedInstanced(
         IndexCountPerInstance, InstanceCount, StartIndexLocation, BaseVertexLocation, StartInstanceLocation);
 }
 
 void STDMETHODCALLTYPE ProxyContext::DrawInstanced(
     UINT VertexCountPerInstance, UINT InstanceCount, UINT StartVertexLocation, UINT StartInstanceLocation) {
+    if (m_sssState == 1) {
+        FlushOwnTankSSS();
+    }
     m_real->DrawInstanced(VertexCountPerInstance, InstanceCount, StartVertexLocation, StartInstanceLocation);
 }
 
@@ -446,6 +473,7 @@ bool ProxyContext::UpdateShadowPassState(ID3D11DepthStencilView* pDepthStencilVi
 
 void STDMETHODCALLTYPE ProxyContext::OMSetRenderTargets(
     UINT NumViews, ID3D11RenderTargetView* const* ppRenderTargetViews, ID3D11DepthStencilView* pDepthStencilView) {
+    FlushOwnTankSSS();
     bool changed = UpdateShadowPassState(pDepthStencilView);
 
     m_real->OMSetRenderTargets(NumViews, ppRenderTargetViews, pDepthStencilView);
@@ -465,6 +493,7 @@ void STDMETHODCALLTYPE ProxyContext::OMSetRenderTargetsAndUnorderedAccessViews(
     UINT UAVStartSlot, UINT NumUAVs, ID3D11UnorderedAccessView* const* ppUnorderedAccessViews,
     const UINT* pUAVInitialCounts) {
     if (NumRTVs != D3D11_KEEP_RENDER_TARGETS_AND_DEPTH_STENCIL) {
+        FlushOwnTankSSS();
         bool changed = UpdateShadowPassState(pDepthStencilView);
 
         m_real->OMSetRenderTargetsAndUnorderedAccessViews(
@@ -665,6 +694,7 @@ void STDMETHODCALLTYPE ProxyContext::ResolveSubresource(
 void STDMETHODCALLTYPE ProxyContext::ExecuteCommandList(
     ID3D11CommandList* pCommandList, WINBOOL RestoreContextState) {
     m_upload.invalidate();
+    FlushOwnTankSSS();
     m_real->ExecuteCommandList(pCommandList, RestoreContextState);
     if (!RestoreContextState) {
         ResetTrackedState();
@@ -963,6 +993,7 @@ void STDMETHODCALLTYPE ProxyContext::CSGetConstantBuffers(
 }
 
 void STDMETHODCALLTYPE ProxyContext::ClearState() {
+    FlushOwnTankSSS();
     ResetTrackedState();
     if (m_isImmediate && m_device) {
         m_device->ReleaseBorrowedTargets();

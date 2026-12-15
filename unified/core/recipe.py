@@ -44,6 +44,7 @@ from unified.core.config import (
 
 
 GARAGE_MOD_ENTRY = "res/scripts/client/gui/mods/mod_wotgim_garage.pyc"
+OWN_TANK_MOD_ENTRY = "res/scripts/client/gui/mods/mod_wotgim_own_tank.pyc"
 
 
 def _shader_members(shadows):
@@ -166,12 +167,16 @@ def build_unified_core_wotmod(
         with open(orig_streaming, "rb") as f:
             entries["res/streaming_config.xml"] = streaming_settings(f.read(), vram)
 
-    # 6. Read-only Hangar Garage Sync exporter (Python 2.7 .pyc)
-    garage_src_path = os.path.join(REPO_ROOT, "unified", "garage_sync", "mod_wotgim_garage.py")
-    if os.path.isfile(garage_src_path):
-        with open(garage_src_path, "r", encoding="utf-8") as fh:
-            garage_src = fh.read()
-        entries[GARAGE_MOD_ENTRY] = build_py27_exec_pyc(garage_src, filename="mod_wotgim_garage.py")
+    # 6. Read-only Hangar Garage Sync exporter & Own-Tank SSS tracker (Python 2.7 .pyc)
+    for src_name, entry_name in (
+        ("mod_wotgim_garage.py", GARAGE_MOD_ENTRY),
+        ("mod_wotgim_own_tank.py", OWN_TANK_MOD_ENTRY),
+    ):
+        mod_src_path = os.path.join(REPO_ROOT, "unified", "garage_sync", src_name)
+        if os.path.isfile(mod_src_path):
+            with open(mod_src_path, "r", encoding="utf-8") as fh:
+                mod_src = fh.read()
+            entries[entry_name] = build_py27_exec_pyc(mod_src, filename=src_name)
 
     _emit(progress_cb, "core", 4, 5, f"Writing {CORE_WOTMOD}")
     if _core_config_signature(game_dir, config) != core_sig:
@@ -240,6 +245,7 @@ def _core_config_signature(game_dir: str, config: Dict[str, Any]) -> str:
     # Include both the builder recipe and current client inputs, not just settings.
     sources = {}
     for relative in ("unified/core_recipe.py", "unified/garage_sync/mod_wotgim_garage.py",
+                     "unified/garage_sync/mod_wotgim_own_tank.py",
                      "unified/garage_sync/py27_pyc.py",
                      "shadows/asm_kernel.py", "shadows/asm_soft.hlsl", "shadows/build.py", "shadows/effect.py",
                      "shadows/particle_kernel.py", "shadows/shadow_kernel.py",

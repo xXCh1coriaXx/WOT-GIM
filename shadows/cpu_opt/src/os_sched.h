@@ -8,7 +8,6 @@
 struct CpuTopology {
     DWORD pCoreIds[64];
     int pCoreCount;
-    DWORD eCoreIds[64];
     int eCoreCount;
     ULONG_PTR pCoreMask;
     ULONG_PTR eCoreMask;
@@ -20,4 +19,3 @@ void NotifyRenderThreadDiscovered(DWORD renderThreadId);
 void BoostRenderCommandThreadCurrent();
 const CpuTopology& GetCpuTopology();
 void PinThreadToPCores(HANDLE hThread);
-void PinThreadToECores(HANDLE hThread);

@@ -3,6 +3,7 @@
 #include <windows.h>
 #include <stdio.h>
 
+void SetBattleUiActive(bool) {}
 DWORD GetRenderThreadId() { return 0; }
 uint64_t GetCurrentFrameWorkStartQpc() { return 0; }
 uint64_t GetQpcFreq() { return 10000000ULL; }
@@ -12,7 +13,7 @@ using PFN_Py_Finalize = void(__cdecl*)();
 using PFN_PyRun_SimpleString = int(__cdecl*)(const char*);
 
 static const char* const kTestHarnessPy = R"PYTEST(
-import sys, gc, time
+import sys, gc
 
 _ModType = type(sys)
 def make_mod(name):
@@ -45,7 +46,10 @@ m_vam = make_mod('vehicle_systems.components.vehicle_assembly_manager')
 m_stats = make_mod('gui.Scaleform.daapi.view.battle.shared.stats_exchange.stats_ctrl')
 class _BSDC(object):
     def updateVehiclesStats(self, x, dp): _delivered.append(("stats", x))
-    def updateVehiclesInfo(self, x, dp): _delivered.append(("info", x))
+    def updateVehiclesInfo(self, x, dp):
+        _delivered.append(("info", x))
+        if dp is not None:
+            dp()
     def stopControl(self): pass
 def _hud(self, data, *args):
     _delivered.append(('hud', data))
@@ -62,6 +66,8 @@ m_bw = make_mod('BigWorld')
 _callbacks, _delivered = [], []
 m_bw.callback = lambda d, fn: _callbacks.append(fn)
 _cost = [0.0]
+_battle_events = []
+sys._wot_battle_ui = _battle_events.append
 sys._wot_work_ms = lambda: _cost[0]
 
 class DefaultAppearanceCacheController(object):
@@ -279,29 +285,50 @@ m_msg.PlayerMessages = PlayerMessages
 panel.PostmortemPanel = PostmortemPanel
 m_vmk.VehicleMarkerPlugin = VehicleMarkerPlugin
 
-ca_b = CompoundAppearance()
-v_b = Vehicle()
-t0 = time.clock()
-for _ in xrange(2000):
-    v_b._Vehicle__onAppearanceReady(ca_b)
-    ca_b._CompoundAppearance__applyVehicleOutfit()
-    v_b._Vehicle__setDamageStickers(True)
-    ca_b._detachStickers()
-    ca_b._attachStickers(None)
-t_before = (time.clock() - t0) * 1000.0
-print('BEFORE 2000 AoI re-entries: %.2f ms (outfit=%d, attach=%d, update_stickers=%d, dmg=%d)' % (
-    t_before, ca_b.outfit_rebuilds, ca_b.sticker_attaches, ca_b.update_stickers_calls, v_b.dmg_rebuilds))
 )PYTEST";
 
 static const char* const kTestVerifyPy = R"PYVERIFY(
+_copy_mod = make_mod('copy')
+_fallback = object()
+_copy_mod.deepcopy = lambda *a, **kw: _fallback
+_perk_mod = make_mod('gui.battle_control.controllers.perk_ctrl')
+_perk_mod.deepcopy = _copy_mod.deepcopy
 _wot_cpu_opt_install(True, True, r'test_py_opt.log')
+_row = {'state': 1, 'name': u'abc', 'ok': True, 'end': None}
+for data in ([_row], {0: _row}):
+    cp = _perk_mod.deepcopy(data)
+    assert cp == data and cp is not data and cp[0] is not _row
+    cp[0]['state'] = 7
+    assert _row['state'] == 1
+assert _perk_mod.deepcopy([_row, _row]) is _fallback
+assert _perk_mod.deepcopy([{'k': []}]) is _fallback
+assert _perk_mod.deepcopy([_row], {}) is _fallback
+assert _perk_mod.deepcopy([type('D',(dict,),{})()]) is _fallback
+_cycle = {}
+_cycle['ref'] = _cycle
+assert _perk_mod.deepcopy([_cycle]) is _fallback
+assert _perk_mod.deepcopy({0: _row, 1: _row}) is _fallback
+assert _copy_mod.deepcopy([_row]) is _fallback
+assert sys._wot_cpu_opt_stats['perk_fast'] == 2
+assert sys._wot_cpu_opt_stats['perk_fallback'] == 6
 
 ctrl = m_ctrl.DefaultAppearanceCacheController()
+gc.set_threshold(811, 11, 12)
+assert ctrl.stopControl() == 'stopped' and not _battle_events
+assert ctrl.arenaLoadCompleted() == 'loaded'
 ctrl.arenaLoadCompleted()
+m_ctrl.DefaultAppearanceCacheController().stopControl()
+assert _battle_events == [True]
 assert _warm == [('html_templates:battle/postmortemMessages', 'other', {'name': '', 'health': 100})]
 assert gc.get_threshold() == (50000, 20, 20), 'GC threshold not raised'
 ctrl.stopControl()
-assert gc.get_threshold() == (700, 10, 10), 'GC threshold not restored'
+ctrl.stopControl()
+assert _battle_events == [True, False]
+assert sys._wot_cpu_opt_stats['gc_exit'] == 1
+assert gc.get_threshold() == (811, 11, 12)
+ctrl.arenaLoadCompleted()
+ctrl.stopControl()
+assert _battle_events == [True, False, True, False]
 
 # A queued preload cannot suppress the first setVehicle pass.
 loaded = CompoundAppearance()
@@ -383,16 +410,14 @@ assert ca.sticker_detaches == 2
 
 ca_a = m_ca.CompoundAppearance()
 v_a = m_veh.Vehicle()
-t0 = time.clock()
-for _ in xrange(2000):
+for _ in xrange(3):
     v_a._Vehicle__onAppearanceReady(ca_a)
     ca_a._CompoundAppearance__applyVehicleOutfit()
     v_a._Vehicle__setDamageStickers(True)
     ca_a._detachStickers()
     ca_a._attachStickers(None)
-t_after = (time.clock() - t0) * 1000.0
-print('AFTER  2000 AoI re-entries: %.2f ms (outfit=%d, attach=%d, update_stickers=%d, dmg=%d)' % (
-    t_after, ca_a.outfit_rebuilds, ca_a.sticker_attaches, ca_a.update_stickers_calls, v_a.dmg_rebuilds))
+assert ca_a.outfit_rebuilds == 1 and ca_a.sticker_attaches == 0
+assert ca_a.update_stickers_calls == 0 and v_a.dmg_rebuilds == 1
 
 # TabView deferral (__slots__ safe) + FULL_STATS(isDown=True) flush verification
 tv = m_tab.TabView()
@@ -565,6 +590,69 @@ assert _amk_delivered == [('a0',), ('a1',), ('a2',)] and not _callbacks
 assert sys._wot_cpu_opt_stats['postmortem_queued'] == 3 and sys._wot_cpu_opt_stats['action_markers_queued'] == 3
 
 assert sys._wot_cpu_opt_stats['errors'] == []
+# A callback may enqueue again, cancel its own queue or raise.
+ctrl = _BSDC()
+_cost[0] = 4.0
+ctrl.updateVehiclesInfo(101, lambda: ctrl.updateVehiclesStats(103, None))
+ctrl.updateVehiclesStats(102, None)
+_cost[0] = 0.0
+_callbacks.pop()()
+assert _delivered[-3:] == [('info',101), ('stats',102), ('stats',103)] and not _callbacks
+_cost[0] = 4.0
+ctrl.updateVehiclesInfo(104, ctrl.stopControl)
+ctrl.updateVehiclesStats(105, None)
+_cost[0] = 0.0
+_callbacks.pop()()
+assert _delivered[-1] == ('info',104) and not _callbacks
+
+def _raise(*args):
+    raise ValueError('test')
+_cost[0] = 4.0
+ctrl.updateVehiclesInfo(106, _raise)
+_cost[0] = 0.0
+try:
+    _callbacks.pop()()
+    assert False
+except ValueError:
+    pass
+_saved_callback = m_bw.callback
+m_bw.callback = _raise
+_cost[0] = 4.0
+try:
+    ctrl.updateVehiclesStats(107, None)
+    assert False
+except ValueError:
+    pass
+m_bw.callback = _saved_callback
+_cost[0] = 0.0
+ctrl.updateVehiclesStats(108, None)
+assert _delivered[-1] == ('stats',108) and not _callbacks
+
+# No batch should keep an owner alive until the next cyclic collection.
+import _weakref as weakref
+gc.disable()
+_refs = []
+for _cancel in (False, True):
+    _cost[0] = 4.0
+    for _i in range(32):
+        _owner = _BSDC()
+        _view = BattleRibbonsPanel()
+        _refs.extend([weakref.ref(_owner), weakref.ref(_view)])
+        _owner.updateVehiclesInfo(_i, None)
+        _view.as_addBattleEfficiencyEventS(_i)
+        if _cancel:
+            _owner.stopControl()
+            _view._dispose()
+        _cost[0] = 0.0
+        del _owner, _view
+        if _cancel:
+            assert _refs[-1]() is None and _refs[-2]() is None
+        while _callbacks:
+            _callbacks.pop()()
+        _cost[0] = 4.0
+print('retained before collection: %d / %d' % (sum(r() is not None for r in _refs), len(_refs)))
+assert all(r() is None for r in _refs)
+gc.enable()
 print('ALL PYTHON 2.7 UNIT TESTS PASSED')
 )PYVERIFY";
 

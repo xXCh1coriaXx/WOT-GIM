@@ -294,6 +294,22 @@ HRESULT STDMETHODCALLTYPE ProxyDevice::CreateTexture2D(
                 }
                 return hr;
             }
+            if (kind == 1) {
+                HRESULT hr = m_real->CreateTexture2D(pDesc, pInitialData, ppTexture2D);
+                if (SUCCEEDED(hr) && ppTexture2D && *ppTexture2D) {
+                    ShadowAtlasTag tag = {
+                        pDesc->Width,
+                        pDesc->Height,
+                        1u,
+                        kind,
+                        0u
+                    };
+                    (*ppTexture2D)->SetPrivateData(GUID_EU_SHADOW_ATLAS, sizeof(tag), &tag);
+                    ProxyLog(2, "Tagged unscaled dynamic shadow atlas tex: %ux%u (fmt=%u)",
+                             pDesc->Width, pDesc->Height, static_cast<unsigned>(pDesc->Format));
+                }
+                return hr;
+            }
         }
     }
 
@@ -318,12 +334,18 @@ HRESULT STDMETHODCALLTYPE ProxyDevice::CreateShaderResourceView(
     ID3D11Resource* pResource,
     const D3D11_SHADER_RESOURCE_VIEW_DESC* pDesc,
     ID3D11ShaderResourceView** ppSRView) {
-    // Only D32-upgraded atlases need special handling. Explicit color and BC
+    // Only shadow depth atlases need special handling. Explicit color and BC
     // views can go straight to D3D11 without querying the resource's tag.
     if (pDesc && pDesc->Format != DXGI_FORMAT_R16_UNORM &&
         pDesc->Format != DXGI_FORMAT_R16_FLOAT && pDesc->Format != DXGI_FORMAT_R32_FLOAT &&
+        pDesc->Format != DXGI_FORMAT_R24_UNORM_X8_TYPELESS &&
+        pDesc->Format != DXGI_FORMAT_R32_FLOAT_X8X24_TYPELESS &&
         pDesc->Format != DXGI_FORMAT_UNKNOWN) {
-        return m_real->CreateShaderResourceView(pResource, pDesc, ppSRView);
+        HRESULT hr = m_real->CreateShaderResourceView(pResource, pDesc, ppSRView);
+        if (SUCCEEDED(hr) && ppSRView && *ppSRView && m_dynAtlasSrvCount > 0) {
+            ForgetDynShadowAtlasSrv(*ppSRView);
+        }
+        return hr;
     }
 
     ShadowAtlasTag tag = {};
@@ -348,6 +370,9 @@ HRESULT STDMETHODCALLTYPE ProxyDevice::CreateShaderResourceView(
         }
         HRESULT hr = m_real->CreateShaderResourceView(pResource, &modSrv, ppSRView);
         if (SUCCEEDED(hr) && ppSRView && *ppSRView) {
+            if (tag.kind == 1) {
+                RecordDynShadowAtlasSrv(*ppSRView);
+            }
             ProxyLog(1, "Upgraded shadow atlas SRV (kind=%u): fmt %u -> R32_FLOAT",
                      tag.kind, pDesc ? static_cast<unsigned>(pDesc->Format) : 0u);
         } else if (FAILED(hr)) {
@@ -358,7 +383,15 @@ HRESULT STDMETHODCALLTYPE ProxyDevice::CreateShaderResourceView(
         return hr;
     }
 
-    return m_real->CreateShaderResourceView(pResource, pDesc, ppSRView);
+    HRESULT hr = m_real->CreateShaderResourceView(pResource, pDesc, ppSRView);
+    if (SUCCEEDED(hr) && ppSRView && *ppSRView) {
+        if (hasTag && tag.kind == 1) {
+            RecordDynShadowAtlasSrv(*ppSRView);
+        } else if (m_dynAtlasSrvCount > 0) {
+            ForgetDynShadowAtlasSrv(*ppSRView);
+        }
+    }
+    return hr;
 }
 
 HRESULT STDMETHODCALLTYPE ProxyDevice::CreateUnorderedAccessView(

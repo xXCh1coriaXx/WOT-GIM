@@ -1,0 +1,492 @@
+# -*- coding: utf-8 -*-
+"""Own-tank world-space OBB publisher for WOT G.I.M Own-Tank SSS (WoT Python 2.7)."""
+
+import math
+import mmap
+import os
+import struct
+import time
+
+try:
+    import BigWorld
+except ImportError:
+    BigWorld = None
+
+try:
+    import Math
+except ImportError:
+    Math = None
+
+try:
+    from debug_utils import LOG_WARNING
+except ImportError:
+    def LOG_WARNING(_msg):
+        pass
+
+try:
+    from helpers import dependency
+    from skeletons.gui.shared.utils import IHangarSpace
+except ImportError:
+    dependency = None
+    IHangarSpace = None
+
+SHM_MAGIC = b'WGOT'
+SHM_VERSION = 1
+SHM_MAP_SIZE = 256
+SHM_STRUCT_FORMAT = '<4sIIIQII48f'
+SHM_STRUCT_SIZE = struct.calcsize(SHM_STRUCT_FORMAT)
+SHM_SEQ_OFFSET = 12
+SHM_OBB_MAX = 3
+SHM_FLOATS_PER_OBB = 16
+SHM_TOTAL_FLOATS = SHM_OBB_MAX * SHM_FLOATS_PER_OBB
+
+_ACTIVE_INTERVAL = 0.0
+_IDLE_INTERVAL = 0.25
+
+
+# Generous local-space padding (neg_xyz, pos_xyz) in metres so 70 km/h 1-frame motion
+# and tall 3D attachments (lamp cages, roof MGs, stowage boxes) never clip.
+PART_PADDING = {
+    'Hull': ((0.65, 0.55, 0.75), (0.65, 0.55, 0.75)),
+    'Turret': ((0.75, 0.40, 0.85), (0.75, 1.35, 0.85)),
+    'Gun': ((0.40, 0.40, 0.65), (0.40, 0.40, 0.65)),
+}
+
+_FALLBACK_BOUNDS = {
+    'Hull': ((-1.6, 0.0, -3.2), (1.6, 1.5, 3.2)),
+    'Turret': ((-1.3, 0.0, -1.8), (1.3, 1.3, 1.4)),
+    'Gun': ((-0.35, -0.35, -0.5), (0.35, 0.35, 4.5)),
+}
+
+_HEADER_STRUCT = struct.Struct('<4sIIIQII')
+_OBB_STRUCT = struct.Struct('<16f')
+_ZERO_OBB = (0.0,) * SHM_FLOATS_PER_OBB
+
+
+def shm_mapping_name(pid=None):
+    if pid is None:
+        pid = os.getpid()
+    return u'Local\\WotGimOwnTank_%d' % int(pid)
+
+
+def _is_finite(val):
+    return not (math.isnan(val) or math.isinf(val))
+
+
+def _vec3(v):
+    if hasattr(v, 'x'):
+        return (float(v.x), float(v.y), float(v.z))
+    return (float(v[0]), float(v[1]), float(v[2]))
+
+
+def _valid_bounds(bmin, bmax):
+    if (not _is_finite(bmin[0]) or not _is_finite(bmin[1]) or not _is_finite(bmin[2]) or
+            not _is_finite(bmax[0]) or not _is_finite(bmax[1]) or not _is_finite(bmax[2])):
+        return False
+    dx = bmax[0] - bmin[0]
+    dy = bmax[1] - bmin[1]
+    dz = bmax[2] - bmin[2]
+    if dx < 0.0 or dy < 0.0 or dz < 0.0:
+        return False
+    return dx > 0.01 or dy > 0.01 or dz > 0.01
+
+
+def merge_bounds(bounds_a, bounds_b):
+    if bounds_a is None:
+        return bounds_b
+    if bounds_b is None:
+        return bounds_a
+    amin, amax = bounds_a
+    bmin, bmax = bounds_b
+    return (
+        (min(amin[0], bmin[0]), min(amin[1], bmin[1]), min(amin[2], bmin[2])),
+        (max(amax[0], bmax[0]), max(amax[1], bmax[1]), max(amax[2], bmax[2])),
+    )
+
+
+def _normalize3(x, y, z):
+    length = math.sqrt(x * x + y * y + z * z)
+    if length <= 1e-6 or not _is_finite(length):
+        return None
+    inv = 1.0 / length
+    return (x * inv, y * inv, z * inv, length)
+
+
+def build_obb_floats(origin, basis_x, basis_y, basis_z, bmin, bmax, pad_neg, pad_pos):
+    """Build 16-float OBB payload: center.xyz/0, axisX.xyz/(1/hx), axisY.xyz/(1/hy), axisZ.xyz/(1/hz)."""
+    min_x = bmin[0] - pad_neg[0]
+    min_y = bmin[1] - pad_neg[1]
+    min_z = bmin[2] - pad_neg[2]
+    max_x = bmax[0] + pad_pos[0]
+    max_y = bmax[1] + pad_pos[1]
+    max_z = bmax[2] + pad_pos[2]
+
+    lcx = 0.5 * (min_x + max_x)
+    lcy = 0.5 * (min_y + max_y)
+    lcz = 0.5 * (min_z + max_z)
+
+    hx = max(0.05, 0.5 * (max_x - min_x))
+    hy = max(0.05, 0.5 * (max_y - min_y))
+    hz = max(0.05, 0.5 * (max_z - min_z))
+
+    nx = _normalize3(basis_x[0], basis_x[1], basis_x[2])
+    ny = _normalize3(basis_y[0], basis_y[1], basis_y[2])
+    nz = _normalize3(basis_z[0], basis_z[1], basis_z[2])
+    if nx is None or ny is None or nz is None:
+        return None
+
+    cx = origin[0] + lcx * basis_x[0] + lcy * basis_y[0] + lcz * basis_z[0]
+    cy = origin[1] + lcx * basis_x[1] + lcy * basis_y[1] + lcz * basis_z[1]
+    cz = origin[2] + lcx * basis_x[2] + lcy * basis_y[2] + lcz * basis_z[2]
+    if not (_is_finite(cx) and _is_finite(cy) and _is_finite(cz)):
+        return None
+
+    inv_hx = 1.0 / (hx * nx[3])
+    inv_hy = 1.0 / (hy * ny[3])
+    inv_hz = 1.0 / (hz * nz[3])
+
+    return (
+        cx, cy, cz, 0.0,
+        nx[0], nx[1], nx[2], inv_hx,
+        ny[0], ny[1], ny[2], inv_hy,
+        nz[0], nz[1], nz[2], inv_hz,
+    )
+
+
+def pack_shm_bytes(pid, seq, timestamp_ms, active, obbs):
+    """Serialize OwnTankShm payload into exact 224-byte '<4sIIIQII48f' wire layout."""
+    count = min(len(obbs), SHM_OBB_MAX) if active else 0
+    parts = [
+        _HEADER_STRUCT.pack(
+            SHM_MAGIC,
+            SHM_VERSION,
+            int(pid) & 0xFFFFFFFF,
+            int(seq) & 0xFFFFFFFF,
+            int(timestamp_ms) & 0xFFFFFFFFFFFFFFFF,
+            1 if active else 0,
+            count,
+        )
+    ]
+    for idx in range(SHM_OBB_MAX):
+        obb = obbs[idx] if idx < count else _ZERO_OBB
+        parts.append(_OBB_STRUCT.pack(
+            obb[0], obb[1], obb[2], obb[3],
+            obb[4], obb[5], obb[6], obb[7],
+            obb[8], obb[9], obb[10], obb[11],
+            obb[12], obb[13], obb[14], obb[15],
+        ))
+    return b''.join(parts)
+
+
+def _matrix_basis(mat):
+    origin = _vec3(mat.translation)
+    bx = _vec3(mat.applyVector(Math.Vector3(1.0, 0.0, 0.0)))
+    by = _vec3(mat.applyVector(Math.Vector3(0.0, 1.0, 0.0)))
+    bz = _vec3(mat.applyVector(Math.Vector3(0.0, 0.0, 1.0)))
+    return origin, bx, by, bz
+
+
+def transform_bounds_to_target(src_bounds, src_mat, dst_inv_mat):
+    """Transform an AABB from src_mat space into dst_inv_mat's local space."""
+    smin, smax = src_bounds
+    min_x = min_y = min_z = None
+    max_x = max_y = max_z = None
+    for x in (smin[0], smax[0]):
+        for y in (smin[1], smax[1]):
+            for z in (smin[2], smax[2]):
+                w = src_mat.applyPoint(Math.Vector3(x, y, z))
+                lp = _vec3(dst_inv_mat.applyPoint(w))
+                if min_x is None:
+                    min_x = max_x = lp[0]
+                    min_y = max_y = lp[1]
+                    min_z = max_z = lp[2]
+                else:
+                    if lp[0] < min_x:
+                        min_x = lp[0]
+                    elif lp[0] > max_x:
+                        max_x = lp[0]
+                    if lp[1] < min_y:
+                        min_y = lp[1]
+                    elif lp[1] > max_y:
+                        max_y = lp[1]
+                    if lp[2] < min_z:
+                        min_z = lp[2]
+                    elif lp[2] > max_z:
+                        max_z = lp[2]
+    res = ((min_x, min_y, min_z), (max_x, max_y, max_z))
+    return res if _valid_bounds(res[0], res[1]) else None
+
+
+def _get_part_node(cm, primary, fallback):
+    node_fn = getattr(cm, 'node', None)
+    if node_fn is None:
+        return None
+    for name in (primary, fallback):
+        try:
+            node = node_fn(name)
+            if node is not None:
+                return node
+        except Exception:
+            pass
+    return None
+
+
+def _read_part_bounds(cm, app, part_idx):
+    if cm is not None and hasattr(cm, 'getBoundsForPart'):
+        try:
+            b = cm.getBoundsForPart(part_idx)
+            if b is not None and len(b) >= 2:
+                bmin, bmax = _vec3(b[0]), _vec3(b[1])
+                if _valid_bounds(bmin, bmax):
+                    return (bmin, bmax)
+        except Exception:
+            pass
+    cols = getattr(app, 'collisions', None)
+    if cols is not None and hasattr(cols, 'getBoundingBox'):
+        try:
+            b = cols.getBoundingBox(part_idx)
+            if b is not None and len(b) >= 2:
+                bmin, bmax = _vec3(b[0]), _vec3(b[1])
+                if _valid_bounds(bmin, bmax):
+                    return (bmin, bmax)
+        except Exception:
+            pass
+    return None
+
+
+# Part bounds in each part's local space only change with the model: cache them for the own tank
+# so the per-frame tick costs 3 node matrix reads instead of 4 bound queries and 8 point transforms.
+_bounds_cache = {'cm': None, 'bounds': None}
+
+
+def _local_part_bounds(cm, app):
+    """(hull+chassis bounds in hull space, turret bounds, gun bounds) for this compound model."""
+    if _bounds_cache['cm'] is cm:
+        return _bounds_cache['bounds']
+    hull_bounds = _read_part_bounds(cm, app, 1)
+    chassis_bounds = _read_part_bounds(cm, app, 0)
+    if chassis_bounds is not None:
+        chassis_node = _get_part_node(cm, 'Chassis', 'chassis')
+        hull_node = _get_part_node(cm, 'Hull', 'hull')
+        if chassis_node is not None and hull_node is not None:
+            try:
+                hull_inv = Math.Matrix(hull_node)
+                hull_inv.invert()
+                chassis_in_hull = transform_bounds_to_target(chassis_bounds, Math.Matrix(chassis_node), hull_inv)
+                if chassis_in_hull is not None:
+                    hull_bounds = merge_bounds(hull_bounds, chassis_in_hull)
+            except Exception:
+                hull_bounds = merge_bounds(hull_bounds, chassis_bounds)
+        else:
+            hull_bounds = merge_bounds(hull_bounds, chassis_bounds)
+    bounds = (
+        hull_bounds or _FALLBACK_BOUNDS['Hull'],
+        _read_part_bounds(cm, app, 2) or _FALLBACK_BOUNDS['Turret'],
+        _read_part_bounds(cm, app, 3) or _FALLBACK_BOUNDS['Gun'],
+    )
+    _bounds_cache['cm'] = cm
+    _bounds_cache['bounds'] = bounds
+    return bounds
+
+
+def extract_vehicle_obbs(veh):
+    """Extract up to 3 padded world-space OBBs (Hull+Chassis, Turret, Gun) from a vehicle."""
+    if veh is None or Math is None:
+        return []
+    app = getattr(veh, 'appearance', None)
+    cm = getattr(app, 'compoundModel', None) if app is not None else None
+    if cm is None:
+        return []
+
+    try:
+        part_bounds = _local_part_bounds(cm, app)
+    except Exception:
+        return []
+
+    obbs = []
+    hull_node = _get_part_node(cm, 'Hull', 'hull')
+    if hull_node is None:
+        hull_node = getattr(cm, 'matrix', None) or getattr(veh, 'matrix', None)
+    parts = (
+        ('Hull', hull_node, part_bounds[0]),
+        ('Turret', _get_part_node(cm, 'Turret', 'turret'), part_bounds[1]),
+        ('Gun', _get_part_node(cm, 'Gun', 'gun'), part_bounds[2]),
+    )
+    for part_name, node, bounds in parts:
+        if node is None:
+            continue
+        try:
+            origin, bx, by, bz = _matrix_basis(Math.Matrix(node))
+            pad_neg, pad_pos = PART_PADDING[part_name]
+            obb = build_obb_floats(origin, bx, by, bz, bounds[0], bounds[1], pad_neg, pad_pos)
+            if obb is not None:
+                obbs.append(obb)
+        except Exception:
+            pass
+    return obbs
+
+
+def _find_own_vehicle():
+    if BigWorld is None:
+        return None
+    player = None
+    try:
+        player = BigWorld.player()
+    except Exception:
+        player = None
+    if player is not None:
+        veh = None
+        get_attached = getattr(player, 'getVehicleAttached', None)
+        if callable(get_attached):
+            try:
+                veh = get_attached()
+            except Exception:
+                veh = None
+        if veh is None:
+            vid = getattr(player, 'playerVehicleID', None)
+            if vid:
+                try:
+                    veh = BigWorld.entity(vid)
+                except Exception:
+                    veh = None
+        if veh is not None:
+            app = getattr(veh, 'appearance', None)
+            if app is not None and getattr(app, 'compoundModel', None) is not None:
+                return veh
+
+    if dependency is not None and IHangarSpace is not None:
+        try:
+            hangar = dependency.instance(IHangarSpace)
+            space = getattr(hangar, 'space', None) if hangar is not None else None
+            get_veh = getattr(space, 'getVehicleEntity', None) if space is not None else None
+            if callable(get_veh):
+                veh = get_veh()
+                if veh is not None:
+                    app = getattr(veh, 'appearance', None)
+                    if app is not None and getattr(app, 'compoundModel', None) is not None:
+                        return veh
+        except Exception:
+            pass
+    return None
+
+
+def _now_ms():
+    """Wall-clock Unix milliseconds. The proxy reads the same clock; WoT's Python cannot call GetTickCount64."""
+    return int(time.time() * 1000.0)
+
+
+_SEQ_STRUCT = struct.Struct('<I')
+
+
+class _ShmPublisher(object):
+    """Named shared memory (mmap tagname, no file I/O) with a seqlock. WoT's Python has mmap but no Win32 FFI."""
+
+    def __init__(self, pid=None, name=None):
+        self._map = None
+        self._seq = 0
+        self._pid = int(os.getpid() if pid is None else pid) & 0xFFFFFFFF
+        self._name = shm_mapping_name(self._pid) if name is None else name
+
+    def open(self):
+        if self._map is not None:
+            return True
+        try:
+            view = mmap.mmap(-1, SHM_MAP_SIZE, str(self._name))
+        except (EnvironmentError, ValueError):
+            return False
+        view[0:SHM_STRUCT_SIZE] = pack_shm_bytes(self._pid, 0, _now_ms(), False, ())
+        self._map = view
+        self._seq = 0
+        return True
+
+    def write(self, active, obbs):
+        view = self._map
+        if view is None:
+            return
+        odd = (self._seq + 1) & 0xFFFFFFFF
+        if (odd & 1) == 0:
+            odd = (odd + 1) & 0xFFFFFFFF
+        view[SHM_SEQ_OFFSET:SHM_SEQ_OFFSET + 4] = _SEQ_STRUCT.pack(odd)
+        # Bytes 16..223 (timestamp, active, count, OBBs); the header and seq are left alone.
+        view[16:SHM_STRUCT_SIZE] = pack_shm_bytes(self._pid, odd, _now_ms(), active, obbs)[16:]
+        even = (odd + 1) & 0xFFFFFFFF
+        self._seq = even
+        view[SHM_SEQ_OFFSET:SHM_SEQ_OFFSET + 4] = _SEQ_STRUCT.pack(even)
+
+    def close(self):
+        if self._map is not None:
+            try:
+                self.write(False, ())
+            except Exception:
+                pass
+            try:
+                self._map.close()
+            except Exception:
+                pass
+        self._map = None
+
+
+_publisher = None
+_cb_id = None
+_running = False
+
+
+def _tick():
+    global _cb_id
+    _cb_id = None
+    if not _running or _publisher is None:
+        return
+    next_delay = _IDLE_INTERVAL
+    try:
+        veh = _find_own_vehicle()
+        if veh is not None:
+            obbs = extract_vehicle_obbs(veh)
+            _publisher.write(bool(obbs), obbs)
+            next_delay = _ACTIVE_INTERVAL
+        else:
+            _publisher.write(False, ())
+            _bounds_cache['cm'] = _bounds_cache['bounds'] = None  # do not keep a dead model alive
+    except Exception:
+        try:
+            _publisher.write(False, ())
+        except Exception:
+            pass
+    if _running and BigWorld is not None:
+        try:
+            _cb_id = BigWorld.callback(next_delay, _tick)
+        except Exception:
+            _cb_id = None
+
+
+def init():
+    global _publisher, _cb_id, _running
+    if _running:
+        return
+    try:
+        pub = _ShmPublisher()
+        if not pub.open():
+            LOG_WARNING('[WOT-GIM] Own-tank SHM open failed')
+            return
+        _publisher = pub
+        _running = True
+        if BigWorld is not None:
+            _cb_id = BigWorld.callback(_IDLE_INTERVAL, _tick)
+    except Exception as exc:
+        LOG_WARNING('[WOT-GIM] Own-tank tracker init failed: %s' % (exc,))
+
+
+def fini():
+    global _publisher, _cb_id, _running
+    _running = False
+    if _cb_id is not None and BigWorld is not None:
+        try:
+            BigWorld.cancelCallback(_cb_id)
+        except Exception:
+            pass
+        _cb_id = None
+    if _publisher is not None:
+        try:
+            _publisher.close()
+        except Exception:
+            pass
+        _publisher = None

@@ -33,6 +33,20 @@ constexpr uint64_t kDepthPyramidPs = 0x433ba88fb1ce5e05ull;
 // cascade (preset mask 0xFF), otherwise a cascade never reaches the hooks.
 void Install(uint8_t* exeBase);
 
+// Focus pull on the band: feed one pick per frame (0 = none). Tank picks apply at once and hold
+// for a moment after the tanks leave; scene picks refocus after a short hold and glide there.
+// snap: follow at once (not zoomed, or just zoomed in).
+struct FocusPull {
+    float targetNear = 0.0f, targetFar = 0.0f;
+    float smoothNear = 0.0f, smoothFar = 0.0f;
+    float candNear = 0.0f, candFar = 0.0f;
+    ULONGLONG candidateSince = 0;
+    ULONGLONG last = 0;
+    ULONGLONG tankSeen = 0;
+    bool tankHeld = false;
+    void Update(float pickNear, float pickFar, bool tankLock, ULONGLONG nowMs, bool snap);
+};
+
 // Right after the depth pyramid is built, reduces the whole view on the GPU into a 160 x 90 grid
 // (tank_probe.hlsl: tank share and depth, scene share and depth per cell, from the pyramid and
 // the G-buffer's material flags), reads the grid back two frames late without waiting, picks the
@@ -63,6 +77,7 @@ private:
     ID3D11Texture2D* m_staging[kRing] = {};
     UINT m_next = 0;
     UINT m_filled = 0;
+    FocusPull m_pull;
     ID3D11Texture2D* m_depthTex = nullptr;  // identity of the pyramid the SRV below views
     ID3D11ShaderResourceView* m_depthSrv = nullptr;
     ID3D11RenderTargetView* m_lastGBufferView = nullptr;  // identity only, not held
@@ -104,19 +119,5 @@ struct Cell {
 // around the weighted median and at most twice as deep (then the deepest-weighted window).
 bool PickBand(const Cell* cells, int width, int height, float tanHalf, float* bandNear, float* bandFar,
               bool* tankLock);
-
-// Focus pull on the band: feed one pick per frame (0 = none). Tank picks apply at once and hold
-// for a moment after the tanks leave; scene picks refocus after a short hold and glide there.
-// snap: follow at once (not zoomed, or just zoomed in).
-struct FocusPull {
-    float targetNear = 0.0f, targetFar = 0.0f;
-    float smoothNear = 0.0f, smoothFar = 0.0f;
-    float candNear = 0.0f, candFar = 0.0f;
-    ULONGLONG candidateSince = 0;
-    ULONGLONG last = 0;
-    ULONGLONG tankSeen = 0;
-    bool tankHeld = false;
-    void Update(float pickNear, float pickFar, bool tankLock, ULONGLONG nowMs, bool snap);
-};
 
 }  // namespace sniper_focus

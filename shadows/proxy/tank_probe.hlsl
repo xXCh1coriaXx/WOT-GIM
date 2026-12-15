@@ -16,8 +16,8 @@ cbuffer Params : register(b0)
 };
 
 static const float kPyramidFar = 25000.0;
-static const float kMinDepth = 15.0;
-static const float kMaxDepth = 1200.0;
+static const float kMinNorm = 15.0 / 25000.0;
+static const float kMaxNorm = 1200.0 / 25000.0;
 static const uint kTankFlag = 5;
 
 float4 vs_main(uint id : SV_VertexID) : SV_Position
@@ -44,12 +44,12 @@ float4 main(float4 position : SV_Position) : SV_Target
                 continue;
             }
             samples += 1.0;
-            const float depth = abs(g_depth.Load(int3(p, 0))) * kPyramidFar;
-            if (!(depth >= kMinDepth && depth < kMaxDepth))
+            const float d = abs(g_depth.Load(int3(p, 0)));
+            if (!(d >= kMinNorm && d < kMaxNorm))
             {
                 continue;
             }
-            const float l = log(depth);
+            const float l = log2(d);
             sceneCount += 1.0;
             sceneLog += l;
             if ((uint)round(g_flags.Load(int3(p, 0)).a * 255.0) == kTankFlag)
@@ -60,6 +60,6 @@ float4 main(float4 position : SV_Position) : SV_Target
         }
     }
     const float inv = samples > 0.0 ? 1.0 / samples : 0.0;
-    return float4(tankCount * inv, tankCount > 0.0 ? exp(tankLog / tankCount) : 0.0,
-                  sceneCount * inv, sceneCount > 0.0 ? exp(sceneLog / sceneCount) : 0.0);
+    return float4(tankCount * inv, tankCount > 0.0 ? exp2(tankLog / tankCount) * kPyramidFar : 0.0,
+                  sceneCount * inv, sceneCount > 0.0 ? exp2(sceneLog / sceneCount) * kPyramidFar : 0.0);
 }

@@ -265,6 +265,19 @@
           </div>
           </section>
 
+          <section class="card option-group" aria-labelledby="grpLogging">
+            <h2 id="grpLogging">Logging</h2>
+          <div class="option">
+            <label class="option-main">
+              <input type="checkbox" role="switch" id="shDiagnosticLogs" aria-describedby="shDiagnosticLogsDesc" />
+              <span class="option-text">
+                <strong>Diagnostic logs</strong>
+                <span class="option-desc" id="shDiagnosticLogsDesc">Lets the shadow proxy and CPU optimizer write short log files in the game folder (about 30 lines a session). Turn off to stop all mod logging in the game; frame captures still log while they run. <span class="option-cost">No measurable FPS effect either way.</span></span>
+              </span>
+            </label>
+          </div>
+          </section>
+
           <section class="card option-group" aria-labelledby="grpExperimental">
             <h2 id="grpExperimental">Experimental</h2>
             <p class="muted">Still being tested. Off by default.</p>
@@ -278,6 +291,17 @@
               </span>
             </label>
             <div class="sh-state" data-sh-state="sharp_scenery_shadows"></div>
+          </div>
+          <div class="option" data-option="own_tank_sss">
+            <label class="option-main">
+              <input type="checkbox" role="switch" id="shOwnTankSSS" aria-describedby="shOwnTankSSSDesc" />
+              <span class="option-text">
+                <strong>Crisp own-tank shadows</strong>
+                <span class="option-desc" id="shOwnTankSSSDesc">Adds fine contact shadows on your own tank for turrets, guns, hatches and 3D attachments. <span class="option-cost">Light GPU cost (only on your tank's pixels). Needs High-resolution shadows.</span></span>
+            <small class="field-hint warn" id="shOwnTankSSSHint" hidden></small>
+              </span>
+            </label>
+            <div class="sh-state" data-sh-state="own_tank_sss"></div>
           </div>
           <div class="option" data-option="particle_optimization">
             <label class="option-main">

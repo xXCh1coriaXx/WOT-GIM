@@ -9,6 +9,7 @@
 #include <stdint.h>
 
 #include "cinema.h"
+#include "own_tank_sss.h"
 #include "sniper_focus.h"
 #include "staging_upload.h"
 
@@ -63,8 +64,73 @@ public:
         return false;
     }
     void AfterDepthPyramid(ID3D11DeviceContext* realImmediate) { m_aimProbe.AfterPyramidDraw(m_real, realImmediate); }
-    void NoteRenderTargets(UINT count, ID3D11RenderTargetView* const* views) { m_aimProbe.NoteRenderTargets(count, views); }
-    void ReleaseBorrowedTargets() { m_aimProbe.ReleaseBorrowedTargets(); }
+    bool NoteDynamicShadowsDraw(ID3D11DeviceContext* realImmediate) {
+        return m_ownTankSSS.NoteDynamicShadowsDraw(m_real, realImmediate);
+    }
+    void FlushOwnTankSSS(ID3D11DeviceContext* realImmediate) { m_ownTankSSS.Flush(realImmediate); }
+    void NoteRenderTargets(UINT count, ID3D11RenderTargetView* const* views) {
+        m_aimProbe.NoteRenderTargets(count, views);
+        m_ownTankSSS.NoteRenderTargets(count, views);
+    }
+    void ReleaseBorrowedTargets() {
+        m_aimProbe.ReleaseBorrowedTargets();
+        m_ownTankSSS.ReleaseBorrowedTargets();
+    }
+    bool IsDynShadowAtlasSrv(ID3D11ShaderResourceView* srv) const {
+        if (!srv) {
+            return false;
+        }
+        const LONG n = m_dynAtlasSrvCount;
+        for (LONG i = 0; i < n; ++i) {
+            if (m_dynAtlasSrvs[i] == srv) {
+                return true;
+            }
+        }
+        return false;
+    }
+    void RecordDynShadowAtlasSrv(ID3D11ShaderResourceView* srv) {
+        if (!srv) {
+            return;
+        }
+        AcquireSRWLockExclusive(&m_frontCullLock);
+        const LONG n = m_dynAtlasSrvCount;
+        LONG emptySlot = -1;
+        for (LONG i = 0; i < n; ++i) {
+            ID3D11ShaderResourceView* cur = m_dynAtlasSrvs[i];
+            if (cur == srv) {
+                ReleaseSRWLockExclusive(&m_frontCullLock);
+                return;
+            }
+            if (!cur && emptySlot < 0) {
+                emptySlot = i;
+            }
+        }
+        if (emptySlot >= 0) {
+            InterlockedExchangePointer(reinterpret_cast<PVOID volatile*>(&m_dynAtlasSrvs[emptySlot]), srv);
+        } else if (n < kMaxDynAtlasSrvs) {
+            InterlockedExchangePointer(reinterpret_cast<PVOID volatile*>(&m_dynAtlasSrvs[n]), srv);
+            InterlockedExchange(&m_dynAtlasSrvCount, n + 1);
+        }
+        ReleaseSRWLockExclusive(&m_frontCullLock);
+    }
+    void ForgetDynShadowAtlasSrv(ID3D11ShaderResourceView* srv) {
+        if (!srv) {
+            return;
+        }
+        const LONG n = m_dynAtlasSrvCount;
+        for (LONG i = 0; i < n; ++i) {
+            if (m_dynAtlasSrvs[i] == srv) {
+                AcquireSRWLockExclusive(&m_frontCullLock);
+                for (LONG j = 0; j < m_dynAtlasSrvCount; ++j) {
+                    if (m_dynAtlasSrvs[j] == srv) {
+                        InterlockedExchangePointer(reinterpret_cast<PVOID volatile*>(&m_dynAtlasSrvs[j]), nullptr);
+                    }
+                }
+                ReleaseSRWLockExclusive(&m_frontCullLock);
+                return;
+            }
+        }
+    }
     bool IsGradingPS(ID3D11PixelShader* ps) const {
         const LONG n = m_gradingPsCount;  // published after its slot is written
         for (LONG i = 0; i < n; ++i) {
@@ -110,7 +176,7 @@ public:
         for (LONG i = 0; i < n; ++i) {
             ID3D11DepthStencilView* cached = m_shadowDsvFast[i].dsv;
             if (cached == dsv) {
-                MemoryBarrier();
+                asm volatile("" ::: "memory");
                 *outTag = m_shadowDsvFast[i].tag;
                 return true;
             }
@@ -360,6 +426,10 @@ private:
     volatile LONG m_shadowDsvFastCount;
     volatile LONG m_shadowDsvFastOverflow;
     ShadowDsvFastEntry m_shadowDsvFast[kShadowDsvFastCap];
+    static constexpr LONG kMaxDynAtlasSrvs = 16;
+    volatile LONG m_dynAtlasSrvCount;
+    ID3D11ShaderResourceView* volatile m_dynAtlasSrvs[kMaxDynAtlasSrvs];
+    own_tank_sss::Pass m_ownTankSSS;
     cinema::Filter m_cinema;
 };
 
@@ -667,6 +737,11 @@ private:
     bool m_gradingBound;  // bound PS is the game's colour grading (immediate context only)
     bool m_pyramidBound;  // bound PS builds the depth pyramid (immediate context only)
     bool m_pyramidPending;  // first pyramid draw of this run not seen yet
+    bool m_ownTankSSS;  // immediate context && GetProxyConfig().ownTankSSS
+    uint8_t m_dynAtlasBound;  // bit 0 = PS t1, bit 1 = PS t2 bound to dynamic shadow atlas SRV
+    // Own-tank SSS for the current render-target binding: 0 = unchecked, 1 = pending, 2 = rejected.
+    uint8_t m_sssState;
+    void FlushOwnTankSSS();
     ID3D11DepthStencilView* m_lastDsv;
     bool m_lastDsvValid;
     ID3D11VertexShader* m_lastVS;

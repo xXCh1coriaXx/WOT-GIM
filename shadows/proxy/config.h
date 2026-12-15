@@ -27,6 +27,8 @@ struct ProxyConfig {
     uint64_t frontCullVs[16];
     // Sniper focus band and sunward cascade reach (sniper_focus.cpp).
     bool sniperShadowFocus;
+    // Full-resolution own-tank screen-space shadows (own_tank_sss.cpp).
+    bool ownTankSSS;
 };
 
 constexpr unsigned int FWD_EXPORT_COUNT = 49;

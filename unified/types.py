@@ -14,8 +14,10 @@ class ShadowsConfig(TypedDict, total=False):
     universal_atlas: bool
     atlas_scale: int
     sharp_scenery_shadows: bool
+    own_tank_sss: bool
     particle_optimization: bool
     cpu_opt: bool
+    diagnostic_logs: bool
 
 
 class Config(TypedDict, total=False):

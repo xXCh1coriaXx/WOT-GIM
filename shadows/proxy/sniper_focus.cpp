@@ -405,10 +405,8 @@ void BandFromHistogram(const float* hist, float weight, float tanHalf, float low
     *bandFar = hi;
 }
 
-int BinOf(float depth) {
-    const float logMin = logf(kMinFocus);
-    const float logSpan = logf(kMaxFocus) - logMin;
-    const int bin = static_cast<int>((logf(depth) - logMin) / logSpan * kBins);
+int BinOf(float depth, float logMin, float invLogSpan) {
+    const int bin = static_cast<int>((logf(depth) - logMin) * invLogSpan);
     return bin < 0 ? 0 : (bin >= kBins ? kBins - 1 : bin);
 }
 
@@ -428,23 +426,40 @@ bool PickBand(const Cell* cells, int width, int height, float tanHalf, float* ba
     float sceneTotal = 0.0f;
     const float cx = 0.5f * static_cast<float>(width - 1);
     const float cy = 0.5f * static_cast<float>(height - 1);
+    const float invHalfW = 1.0f / (0.5f * static_cast<float>(width));
+    const float invHalfH = 1.0f / (0.5f * static_cast<float>(height));
     const float inv2s2 = 1.0f / (2.0f * kSceneSigma * kSceneSigma);
-    for (int y = 0; y < height; ++y) {
-        const float v = (static_cast<float>(y) - cy) / (0.5f * static_cast<float>(height));
+    const float logMin = logf(kMinFocus);
+    const float invLogSpan = static_cast<float>(kBins) / (logf(kMaxFocus) - logMin);
+
+    // Separable Gaussian LUT: width + height expf calls instead of width * height.
+    float gx[AimProbe::kGridW];
+    const bool useLut = (width <= static_cast<int>(AimProbe::kGridW));
+    if (useLut) {
         for (int x = 0; x < width; ++x) {
-            const float u = (static_cast<float>(x) - cx) / (0.5f * static_cast<float>(width));
-            const float r2 = u * u + v * v;
-            const Cell& c = cells[y * width + x];
+            const float u = (static_cast<float>(x) - cx) * invHalfW;
+            gx[x] = expf(-(u * u) * inv2s2);
+        }
+    }
+    for (int y = 0; y < height; ++y) {
+        const float v = (static_cast<float>(y) - cy) * invHalfH;
+        const float v2 = v * v;
+        const float gy = expf(-v2 * inv2s2);
+        const Cell* row = cells + y * width;
+        for (int x = 0; x < width; ++x) {
+            const float u = (static_cast<float>(x) - cx) * invHalfW;
+            const float r2 = u * u + v2;
+            const Cell& c = row[x];
             if (c.tankShare >= kTankCellShare && c.tankDepth >= kMinFocus && c.tankDepth < kMaxFocus) {
                 const float w = c.tankShare / (1.0f + 2.0f * r2);
-                tankHist[BinOf(c.tankDepth)] += w;
+                tankHist[BinOf(c.tankDepth, logMin, invLogSpan)] += w;
                 tankWeight += w;
                 tankCells += c.tankShare;
             }
-            const float g = expf(-r2 * inv2s2);
+            const float g = useLut ? (gx[x] * gy) : expf(-r2 * inv2s2);
             sceneTotal += g;
             if (c.sceneShare > 0.0f && c.sceneDepth >= kMinFocus && c.sceneDepth < kMaxFocus) {
-                sceneHist[BinOf(c.sceneDepth)] += g * c.sceneShare;
+                sceneHist[BinOf(c.sceneDepth, logMin, invLogSpan)] += g * c.sceneShare;
                 sceneWeight += g * c.sceneShare;
             }
         }
@@ -734,6 +749,20 @@ void AimProbe::Reduce(ID3D11DeviceContext* ctx, ID3D11ShaderResourceView* depth,
 }
 
 void AimProbe::AfterPyramidDraw(ID3D11Device* device, ID3D11DeviceContext* ctx) {
+    // Only zoomed views use the focus band: skip GPU reduce, staging DMA, and CPU histogram in arcade/garage.
+    const ULONGLONG now = GetTickCount64();
+    const LONG64 zoomTick = g_zoomTick;
+    if (zoomTick == 0 || now - static_cast<ULONGLONG>(zoomTick) > kZoomGoneMs) {
+        if (m_filled > 0) {
+            m_filled = 0;
+            m_next = 0;
+            m_pull = FocusPull();
+            StoreFloat(g_bandNearBits, 0.0f);
+            StoreFloat(g_bandFarBits, 0.0f);
+        }
+        return;
+    }
+
     ID3D11RenderTargetView* rtv = nullptr;
     ctx->OMGetRenderTargets(1, &rtv, nullptr);
     if (!rtv) {
@@ -810,15 +839,12 @@ void AimProbe::AfterPyramidDraw(ID3D11Device* device, ID3D11DeviceContext* ctx) 
         if (!PickBand(cells, kGridW, kGridH, LoadFloat(g_tanBits), &pickNear, &pickFar, &tankLock)) {
             pickNear = pickFar = 0.0f;
         }
-        static FocusPull pull;  // render thread only
-        const ULONGLONG now = GetTickCount64();
-        const LONG64 zoomTick = g_zoomTick;
         const LONG64 zoomStart = g_zoomStartTick;
         const bool snap = now - static_cast<ULONGLONG>(zoomTick) > kZoomGoneMs ||
                           now - static_cast<ULONGLONG>(zoomStart) < kZoomSnapMs;
-        pull.Update(pickNear, pickFar, tankLock, now, snap);
-        StoreFloat(g_bandNearBits, pull.smoothNear);
-        StoreFloat(g_bandFarBits, pull.smoothFar);
+        m_pull.Update(pickNear, pickFar, tankLock, now, snap);
+        StoreFloat(g_bandNearBits, m_pull.smoothNear);
+        StoreFloat(g_bandFarBits, m_pull.smoothFar);
         if (tankLock && InterlockedCompareExchange(&g_loggedTank, 1, 0) == 0) {
             ProxyLog(1, "Sniper focus: tank lock %.1f-%.1f m", static_cast<double>(pickNear),
                      static_cast<double>(pickFar));
@@ -856,6 +882,7 @@ void AimProbe::Release() {
         SafeRelease(m_staging[i]);
     }
     m_next = m_filled = 0;
+    m_pull = FocusPull();
     ReleaseBorrowedTargets();
 }
 

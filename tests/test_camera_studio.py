@@ -1345,6 +1345,23 @@ class StudioTests(unittest.TestCase):
             camera._position = vector(place.x + step, place.y, place.z)
             self.tick(0.11)
 
+    def test_tank_audio_and_ground_rumble_never_share_a_frame(self):
+        """Both loop over every tank; on one frame together they made a microstutter every 0.1 s."""
+        self.open("Tank")
+        self.camera_at(4.5, 0.8, 50.0)
+        studio, ran = self.studio._studio, []
+        for name in ("update_tank_audio", "update_rumble"):
+            real = getattr(studio, name)
+            setattr(studio, name, lambda real=real, name=name: (ran.append((self.now, name)), real()))
+        self.frames(2.0)
+        frames = {}
+        for when, name in ran:
+            frames.setdefault(when, set()).add(name)
+        self.assertTrue(all(len(names) == 1 for names in frames.values()), frames)
+        for name in ("update_tank_audio", "update_rumble"):
+            self.assertTrue(14 <= sum(1 for _, n in ran if n == name) <= 21, ran)
+        self.assertEqual(self.problems(), "")
+
     def test_interior_tank_audio_follows_distance_and_releases_on_rewind(self):
         self.open("Tank")
         audition = self.engine(7)

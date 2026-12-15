@@ -6,6 +6,7 @@ from dataclasses import replace
 from hashlib import sha256
 from io import BytesIO
 from pathlib import Path
+import re
 import shutil
 import struct
 from tempfile import TemporaryDirectory
@@ -287,7 +288,7 @@ def stage_client_files(
         if not DIST_CPU_OPT_INI.is_file():
             raise ValueError(f"Missing CPU optimizer INI: {DIST_CPU_OPT_INI}")
         desired[CPU_OPT_DLL_REL_PATH] = DIST_CPU_OPT_DLL.read_bytes()
-        desired[CPU_OPT_INI_REL_PATH] = DIST_CPU_OPT_INI.read_bytes()
+        desired[CPU_OPT_INI_REL_PATH] = cpu_opt_ini_with_log_level(DIST_CPU_OPT_INI.read_bytes(), settings.log_level)
     universal_atlas = universal and settings.universal_atlas
     if universal_atlas and settings.atlas_scale not in UNIVERSAL_ATLAS_SCALES:
         raise ValueError("Choose a 2×, 3×, or 4× atlas for Universal.")
@@ -306,6 +307,8 @@ def stage_client_files(
             binary_patch=False,
             atlas_scale=settings.atlas_scale,
             scenery_atlas_scale=settings.scenery_atlas_scale,
+            own_tank_sss=settings.own_tank_sss,
+            log_level=settings.log_level,
             caster_bias_scale=1.0,
             caster_fixed_bias_cancel=0.0,
         )
@@ -405,6 +408,14 @@ def stage_client_files(
             desired[STREAMING_BACKUP] = (stage / STREAMING_BACKUP).read_bytes()
 
     return desired
+
+def cpu_opt_ini_with_log_level(raw: bytes, log_level: int) -> bytes:
+    """The shipped CPU optimizer INI with its LogLevel set (0 turns off its diagnostic logs)."""
+    text, count = re.subn(rb"(?mi)^(\s*LogLevel\s*=\s*)\d+", rb"\g<1>" + str(max(0, min(2, int(log_level)))).encode(), raw, count=1)
+    if not count:
+        raise ValueError("CPU optimizer INI has no LogLevel line")
+    return text
+
 
 def apply_profile(client: Path, profile: str, settings: ProxySettings, *, probe: bool = False,
                   shader_package: bytes | None = None, preview: bool = False,

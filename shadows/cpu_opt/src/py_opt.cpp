@@ -1,3 +1,4 @@
+#include "exe_opt.h"
 #include "py_opt.h"
 #include "config.h"
 #include "frame_tracker.h"
@@ -29,31 +30,43 @@ def _wot_cpu_opt_install(enable_gc, enable_enter, log_path=None):
         'errors': []
     }
     sys._wot_cpu_opt_stats = stats
-    _log_path = log_path or 'wot_cpu_opt_py.log'
+    _log_path = 'wot_cpu_opt_py.log' if log_path is None else log_path  # '' = diagnostic logs off
     _work_ms = getattr(sys, '_wot_work_ms', lambda: 0.0)
 
     def _flush_stats():
+        if not _log_path:
+            return
         try:
             with open(_log_path, 'wb') as f:
                 f.write(repr(stats) + '\n')
         except Exception:
             pass
 
+    _arena = [None]
+    _set_battle = getattr(sys, '_wot_battle_ui', None)
     if enable_gc:
         try:
             import gc
+            _saved_threshold = [None]
             from gui.battle_control.controllers.appearance_cache_ctrls.default_appearance_cache_ctrl import DefaultAppearanceCacheController
             _orig_arena_done = DefaultAppearanceCacheController.arenaLoadCompleted
             _orig_stop_ctrl = DefaultAppearanceCacheController.stopControl
 
             def _opt_arena_done(self, *args, **kwargs):
+                result = _orig_arena_done(self, *args, **kwargs)
+                if _arena[0] is self:
+                    return result
+                if _arena[0] is None:
+                    _saved_threshold[0] = gc.get_threshold()
+                _arena[0] = self
+                if _set_battle:
+                    _set_battle(True)
                 try:
                     gc.set_threshold(50000, 20, 20)
                     stats['gc_enter'] += 1
                     _flush_stats()
                 except Exception as e:
                     stats['errors'].append('gc_enter:' + repr(e))
-                result = _orig_arena_done(self, *args, **kwargs)
                 # Load the spectator template before the first camera switch.
                 # makeHtmlString returns a string only. No UI call or player change.
                 if enable_enter:
@@ -68,8 +81,13 @@ def _wot_cpu_opt_install(enable_gc, enable_enter, log_path=None):
                 return result
 
             def _opt_stop_ctrl(self, *args, **kwargs):
+                if _arena[0] is not self:
+                    return _orig_stop_ctrl(self, *args, **kwargs)
+                _arena[0] = None
+                if _set_battle:
+                    _set_battle(False)
                 try:
-                    gc.set_threshold(700, 10, 10)
+                    gc.set_threshold(*_saved_threshold[0])
                     gc.collect()
                     stats['gc_exit'] += 1
                     _flush_stats()
@@ -264,7 +282,6 @@ def _wot_cpu_opt_install(enable_gc, enable_enter, log_path=None):
                     if _orig_updateBoosters is not None:
                         _orig_updateBoosters(tv)
                     stats['tab_flushes'] += 1
-                    _flush_stats()
                 except Exception as e:
                     if len(stats['errors']) < 8:
                         stats['errors'].append('tab_flush:' + repr(e))
@@ -304,17 +321,14 @@ def _wot_cpu_opt_install(enable_gc, enable_enter, log_path=None):
                                 g_eventBus.addListener(ev, _on_full_stats, scope=EVENT_BUS_SCOPE.BATTLE)
                         _tab_state['bus_ok'] = True
                     stats['tab_loaded'] += 1
-                    _flush_stats()
                 except Exception as e:
                     if len(stats['errors']) < 8:
                         stats['errors'].append('tab_load:' + repr(e))
-                    _flush_stats()
                 return res
 
             def _opt_tab_finalize(self, *args, **kwargs):
                 _tab_meta.pop(id(self), None)
                 _tab_state['open'] = False
-                _flush_stats()
                 return _orig_tab_finalize(self, *args, **kwargs)
 
             def _opt_tab_handle_change(self, *args, **kwargs):
@@ -452,12 +466,68 @@ def _wot_cpu_opt_install(enable_gc, enable_enter, log_path=None):
         try:
             import BigWorld as _BW
             from gui.Scaleform.daapi.view.battle.shared.stats_exchange.stats_ctrl import BattleStatisticsDataController as _BSDC
+            # One independent callback per owner. A recursive local function
+            # would keep the owner and delivered payloads until cyclic GC.
+            class _Delivery(object):
+                __slots__ = ('pending', 'owner', 'items', 'remaining')
+
+                def __init__(self, pending, owner, item):
+                    self.pending = pending
+                    self.owner = owner
+                    self.items = [item]
+                    self.remaining = 3
+
+                def cancel(self):
+                    if self.owner is not None:
+                        del self.pending[id(self.owner)]
+                        self.owner = None
+                        del self.items[:]
+
+                def schedule(self):
+                    try:
+                        _BW.callback(0.001, self)
+                    except BaseException:
+                        self.cancel()
+                        raise
+
+                def __call__(self):
+                    if self.owner is None:
+                        return
+                    try:
+                        for i, (fn, a, kw) in enumerate(self.items):
+                            if i or self.remaining:
+                                limit = 1.5 if i else 2.5
+                                if _work_ms() >= limit:
+                                    del self.items[:i]
+                                    if i and self.pending is _pending:
+                                        stats['hud_splits'] += 1
+                                    if self.remaining:
+                                        self.remaining -= 1
+                                    self.schedule()
+                                    return
+                            fn(self.owner, *a, **kw)
+                            if self.owner is None:
+                                return
+                    except BaseException:
+                        self.cancel()
+                        raise
+                    self.cancel()
+
+            def _enqueue(pending, owner, batch, item):
+                if batch is not None:
+                    batch.items.append(item)
+                    return
+                batch = pending[id(owner)] = _Delivery(pending, owner, item)
+                batch.schedule()
+
             # Stats/info carry deltas, so preserve every call in arrival order.
             _pending = {}
             _orig_bsdc_stop = _BSDC.stopControl
 
             def _opt_bsdc_stop(self, *args, **kwargs):
-                _pending.pop(id(self), None)
+                batch = _pending.get(id(self))
+                if batch is not None:
+                    batch.cancel()
                 return _orig_bsdc_stop(self, *args, **kwargs)
 
             _BSDC.stopControl = _opt_bsdc_stop
@@ -466,40 +536,13 @@ def _wot_cpu_opt_install(enable_gc, enable_enter, log_path=None):
                 snapshot = mname.startswith('as_')
                 orig = getattr(_BSDC, mname)
                 def _wrapped(self, *args, **kwargs):
-                    sid = id(self)
-                    batch = _pending.get(sid)
+                    batch = _pending.get(id(self))
                     if batch is None and _work_ms() < 2.5:
                         return orig(self, *args, **kwargs)
                     stats['sf_py_deferred'] += 1
                     if snapshot:
                         stats['hud_queued'] += 1
-                    if batch is not None:
-                        batch.append((orig, args, kwargs))
-                        return
-                    batch = _pending[sid] = [(orig, args, kwargs)]
-                    def _drain(rem=3):
-                        if _pending.get(sid) is not batch:
-                            return
-                        # Keep arrival order with a 3-callback deadline; yield after
-                        # slicing when frame budget is tight so Flash doesn't spike.
-                        try:
-                            for i, (fn, a, kw) in enumerate(batch):
-                                if _pending.get(sid) is not batch:
-                                    return
-                                if (i > 0 and _work_ms() >= 1.5) or (rem > 0 and _work_ms() >= 2.5):
-                                    del batch[:i]
-                                    if i:
-                                        stats['hud_splits'] += 1
-                                    _BW.callback(0.001, lambda: _drain(max(rem - 1, 0)))
-                                    return
-                                fn(self, *a, **kw)
-                        except BaseException:
-                            if _pending.get(sid) is batch:
-                                del _pending[sid]
-                            raise
-                        if _pending.get(sid) is batch:
-                            del _pending[sid]
-                    _BW.callback(0.001, _drain)
+                    _enqueue(_pending, self, batch, (orig, args, kwargs))
                 setattr(_BSDC, mname, _wrapped)
 
             _wrap_bsdc_method('updateVehiclesStats')
@@ -520,37 +563,16 @@ def _wot_cpu_opt_install(enable_gc, enable_enter, log_path=None):
                     return
                 qmap = {}
                 def _opt_disp(self, *args, **kwargs):
-                    qmap.pop(id(self), None)
+                    batch = qmap.get(id(self))
+                    if batch is not None:
+                        batch.cancel()
                     return orig_disp(self, *args, **kwargs)
                 def _opt_fn(self, *args, **kwargs):
-                    sid = id(self)
-                    q = qmap.get(sid)
-                    if q is None and _work_ms() < 2.5:
+                    batch = qmap.get(id(self))
+                    if batch is None and _work_ms() < 2.5:
                         return orig_fn(self, *args, **kwargs)
                     stats[stat_key] += 1
-                    if q is not None:
-                        q.append((args, kwargs))
-                        return
-                    q = qmap[sid] = [(args, kwargs)]
-                    def _drain_q(rem=3):
-                        if qmap.get(sid) is not q:
-                            return
-                        try:
-                            for i, (a, kw) in enumerate(q):
-                                if qmap.get(sid) is not q:
-                                    return
-                                if (i > 0 and _work_ms() >= 1.5) or (rem > 0 and _work_ms() >= 2.5):
-                                    del q[:i]
-                                    _BW.callback(0.001, lambda: _drain_q(max(rem - 1, 0)))
-                                    return
-                                orig_fn(self, *a, **kw)
-                        except BaseException:
-                            if qmap.get(sid) is q:
-                                del qmap[sid]
-                            raise
-                        if qmap.get(sid) is q:
-                            del qmap[sid]
-                    _BW.callback(0.001, _drain_q)
+                    _enqueue(qmap, self, batch, (orig_fn, args, kwargs))
                 setattr(cls, dispose_name, _opt_disp)
                 setattr(cls, method_name, _opt_fn)
 
@@ -579,7 +601,7 @@ def _wot_cpu_opt_install(enable_gc, enable_enter, log_path=None):
             if _dirt_sys is not None and hasattr(_dirt_sys, 'update'):
                 _orig_dirt_sys_upd = _dirt_sys.update
                 def _opt_dirt_sys_upd(self, *args, **kwargs):
-                    if _work_ms() >= 3.2:
+                    if _arena[0] is not None and _work_ms() >= 3.2:
                         stats['dirt_skips'] += 1
                         return
                     return _orig_dirt_sys_upd(self, *args, **kwargs)
@@ -588,7 +610,7 @@ def _wot_cpu_opt_install(enable_gc, enable_enter, log_path=None):
             if _upd_sys is not None and hasattr(_upd_sys, 'update'):
                 _orig_upd_sys = _upd_sys.update
                 def _opt_upd_sys(self, *args, **kwargs):
-                    if _work_ms() >= 4.2:
+                    if _arena[0] is not None and _work_ms() >= 4.2:
                         stats['upd_skips'] += 1
                         return
                     return _orig_upd_sys(self, *args, **kwargs)
@@ -602,7 +624,7 @@ def _wot_cpu_opt_install(enable_gc, enable_enter, log_path=None):
             if _CA_cls is not None and hasattr(_CA_cls, 'updateDirt'):
                 _orig_ca_dirt = _CA_cls.updateDirt
                 def _opt_ca_dirt(self, *args, **kwargs):
-                    if _work_ms() >= 3.2:
+                    if _arena[0] is not None and _work_ms() >= 3.2:
                         stats['dirt_skips'] += 1
                         return
                     return _orig_ca_dirt(self, *args, **kwargs)
@@ -616,7 +638,7 @@ def _wot_cpu_opt_install(enable_gc, enable_enter, log_path=None):
             if _ADCls is not None and hasattr(_ADCls, '_AreaDestructibles__update'):
                 _orig_ad_upd = _ADCls._AreaDestructibles__update
                 def _opt_ad_upd(self, *args, **kwargs):
-                    if _work_ms() >= 4.0:
+                    if _arena[0] is not None and _work_ms() >= 4.0:
                         stats['destr_skips'] += 1
                         return
                     return _orig_ad_upd(self, *args, **kwargs)
@@ -624,6 +646,44 @@ def _wot_cpu_opt_install(enable_gc, enable_enter, log_path=None):
         except Exception:
             pass
 
+        # perk_ctrl imports deepcopy directly. Only specialize its local binding.
+        _perk = sys.modules.get('gui.battle_control.controllers.perk_ctrl')
+        _copy = sys.modules.get('copy')
+        if (_copy is not None and _perk is not None and
+                getattr(_perk, 'deepcopy', None) is _copy.deepcopy):
+            _original_copy = _copy.deepcopy
+            _atoms = (int, long, bool, float, str, unicode, type(None))
+            stats['perk_fast'] = stats['perk_fallback'] = 0
+
+            def _snapshot(data):
+                # Shared rows, cycles and custom values need the original memo semantics.
+                indexed = type(data) is dict
+                if not indexed and type(data) is not list:
+                    return None
+                out = {} if indexed else []
+                seen = set()
+                for key, row in (data.iteritems() if indexed else enumerate(data)):
+                    if type(key) not in _atoms or type(row) is not dict or id(row) in seen:
+                        return None
+                    for field, value in row.iteritems():
+                        if type(field) not in _atoms or type(value) not in _atoms:
+                            return None
+                    seen.add(id(row))
+                    if indexed:
+                        out[key] = row.copy()
+                    else:
+                        out.append(row.copy())
+                return out
+
+            def _perk_copy(*args, **kwargs):
+                if len(args) == 1 and not kwargs:
+                    result = _snapshot(args[0])
+                    if result is not None:
+                        stats['perk_fast'] += 1
+                        return result
+                stats['perk_fallback'] += 1
+                return _original_copy(*args, **kwargs)
+            _perk.deepcopy = _perk_copy
 )PYCODE";
 
 struct PyMethodDef27 {
@@ -668,6 +728,17 @@ static void* __cdecl Py_WotWorkMs(void*, void*) {
     return g_pyFloatFromDouble(ms);
 }
 
+static void (__cdecl* g_pyDecRef)(void*) = nullptr;
+static void* g_pyTrue = nullptr;
+static void* __cdecl Py_BattleUi(void*, void* value) {
+    SetBattleUiActive(value == g_pyTrue);
+    return g_pyFloatFromDouble(0);
+}
+
+static PyMethodDef27 g_battleDef = {
+    "_wot_battle_ui", reinterpret_cast<void*>(&Py_BattleUi), 0x0008 /* METH_O */, nullptr
+};
+
 static PyMethodDef27 g_workMsDef = {
     "_wot_work_ms",
     reinterpret_cast<void*>(&Py_WotWorkMs),
@@ -698,9 +769,15 @@ static void* __cdecl Hook_PyObject_Call(void* callable, void* args, void* kw) {
                 }
                 if (g_pyFloatFromDouble && g_pyCFunctionNewEx && g_pyImportAddModule && g_pyObjectSetAttrString) {
                     void* sysMod = g_pyImportAddModule("sys");
-                    void* fnObj = g_pyCFunctionNewEx(&g_workMsDef, nullptr, nullptr);
-                    if (sysMod && fnObj) {
-                        g_pyObjectSetAttrString(sysMod, "_wot_work_ms", fnObj);
+                    auto publish = [sysMod](PyMethodDef27* def) {
+                        if (void* fn = g_pyCFunctionNewEx(def, nullptr, nullptr)) {
+                            g_pyObjectSetAttrString(sysMod, def->ml_name, fn);
+                            g_pyDecRef(fn);
+                        }
+                    };
+                    if (sysMod && g_pyDecRef) {
+                        publish(&g_workMsDef);
+                        if (g_pyTrue && cfg.uiPaceOpt) publish(&g_battleDef);
                     }
                 }
                 char buf[sizeof(kWotCpuOptPyCode) + MAX_PATH + 96];
@@ -709,7 +786,7 @@ static void* __cdecl Hook_PyObject_Call(void* callable, void* args, void* kw) {
                             kWotCpuOptPyCode,
                             cfg.pythonGcOpt ? "True" : "False",
                             cfg.pythonEnterOpt ? "True" : "False",
-                            logPath);
+                            cfg.logLevel > 0 ? logPath : "");
                 int rc = g_pyRunSimpleStringFlags(buf, nullptr);
                 OptLog(1, "Injected Python 2.7 optimizer (gc=%d, enter=%d, rc=%d)",
                        cfg.pythonGcOpt ? 1 : 0, cfg.pythonEnterOpt ? 1 : 0, rc);
@@ -735,6 +812,8 @@ void InitPythonOptimizer() {
         return;
     }
 
+    g_pyDecRef = reinterpret_cast<decltype(g_pyDecRef)>(GetProcAddress(hPy, "Py_DecRef"));
+    g_pyTrue = reinterpret_cast<void*>(GetProcAddress(hPy, "_Py_TrueStruct"));
     g_pyGetModuleDict = reinterpret_cast<PFN_PyImport_GetModuleDict>(GetProcAddress(hPy, "PyImport_GetModuleDict"));
     g_pyDictGetItemString = reinterpret_cast<PFN_PyDict_GetItemString>(GetProcAddress(hPy, "PyDict_GetItemString"));
     g_pyRunSimpleStringFlags = reinterpret_cast<PFN_PyRun_SimpleStringFlags>(GetProcAddress(hPy, "PyRun_SimpleStringFlags"));

@@ -147,7 +147,9 @@ def apply_native_profile(game_dir: str, config: Dict[str, Any], out_dir: str = D
         universal_atlas=bool(shadows.get("universal_atlas", False)),
         atlas_scale=int(shadows.get("atlas_scale", 3)),
         scenery_atlas_scale=2 if shadows.get("sharp_scenery_shadows", False) else 1,
+        own_tank_sss=bool(shadows.get("own_tank_sss", False)),
         cpu_opt=bool(shadows.get("cpu_opt", False)),
+        log_level=1 if shadows.get("diagnostic_logs", True) else 0,
     )
     return spg.apply_profile(Path(game_dir), "universal", settings,
                              excluded_conflict=excluded)

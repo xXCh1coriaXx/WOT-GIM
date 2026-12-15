@@ -185,6 +185,17 @@ class NativeFeatureTests(NativeFixture):
                 self.assertEqual(feats["universal_atlas"]["state"], "applied" if matches else "pending")
                 self.assertEqual(native["needs_apply"], not matches)
 
+    def test_own_tank_sss_needs_the_matching_proxy_setting(self):
+        caster = exe(state="CASTER_ONLY", caster_bias_scale=0.2, caster_fixed_cancel=0.0001)
+        for wanted in (False, True):
+            for installed in (False, True):
+                shadows = cfg(universal_atlas=True, own_tank_sss=wanted, cpu_opt=False)
+                feats, native = self.features(shadows, exe_info=caster, proxy=(True, True),
+                                              ini_cfg=ini(enabled=True, own_tank_sss=installed))
+                matches = installed == wanted
+                self.assertEqual(feats["universal_atlas"]["state"], "applied" if matches else "pending")
+                self.assertEqual(native["needs_apply"], not matches)
+
     def test_cpu_opt_states(self):
         pending, native_p = self.features(cfg(cpu_opt=True))
         self.assertEqual(pending["cpu_opt"]["state"], "pending")

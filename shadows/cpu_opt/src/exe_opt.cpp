@@ -1,3 +1,4 @@
+#include "playlist.h"
 #include "exe_opt.h"
 #include "config.h"
 #include "frame_tracker.h"
@@ -24,6 +25,7 @@ using PFN_CohtmlModelSync = void(__fastcall*)(void* self);
 using PFN_ScaleformUpdate = void(__fastcall*)(void* self, float dt);
 using PFN_CndWake = int(__cdecl*)(void* cnd);
 
+static bool g_battleUi = false;
 static DWORD g_uiMainTid = 0;
 static PFN_CohtmlModelSync g_origCohtmlSync = nullptr;
 static PFN_ScaleformUpdate g_origScaleformUpdate = nullptr;
@@ -58,10 +60,11 @@ static void __cdecl NoopWwiseBankCb(uint32_t, const void*, int, void*) {}
 using PFN_GfxAdvancePlayList = void(__fastcall*)(void* movieImpl, uint8_t nextFrame, float frameCatchUp);
 using PFN_GfxAddToOptPlayList = void(__fastcall*)(void* node);
 using PFN_GfxRemoveFromList = void(__fastcall*)(void* node);
-using PFN_As3MarkPlayList = void(__fastcall*)(void* node);
 using PFN_As3NotifyHash = void(__fastcall*)(void* hash, uint32_t key);
 using PFN_As3GotoCleanup = void(__fastcall*)(void* sub, int frame);
 
+static PFN_GfxAdvancePlayList g_origAdvance = nullptr;
+static void (__fastcall* g_origMark)(void*) = nullptr;
 static PFN_GfxAddToOptPlayList g_fnAddToOptPlayList = nullptr;
 static PFN_GfxRemoveFromList g_origRemoveFromPlayList = nullptr;
 static PFN_GfxRemoveFromList g_origRemoveFromOptPlayList = nullptr;
@@ -140,7 +143,8 @@ static void CheckCrosshairMovie(SfSlot* slot, void* self) {
 }
 
 static void __fastcall Hook_CohtmlModelSync(void* self) {
-    if (GetCurrentThreadId() == g_uiMainTid && GetFrameCount() >= 600) {
+    if (GetCurrentThreadId() != g_uiMainTid) return g_origCohtmlSync(self);
+    if (g_battleUi && GetFrameCount() >= 600) {
         const double workMs = GetFrameWorkMs();
         if ((workMs >= 3.8 && g_cohtmlSkipStreak < 2) || (workMs >= 5.2 && g_cohtmlSkipStreak < 6)) {
             ++g_cohtmlSkipStreak;
@@ -153,7 +157,7 @@ static void __fastcall Hook_CohtmlModelSync(void* self) {
 }
 
 static void __fastcall Hook_ScaleformUpdate(void* self, float dt) {
-    if (!self || GetCurrentThreadId() != g_uiMainTid || GetFrameCount() < 600) {
+    if (!self || GetCurrentThreadId() != g_uiMainTid || !g_battleUi || GetFrameCount() < 600) {
         g_origScaleformUpdate(self, dt);
         return;
     }
@@ -366,6 +370,8 @@ static void __fastcall Hook_RemoveFromOptPlayList(void* node) {
 }
 
 static void __fastcall Hook_GfxAdvancePlayList(void* rawMovieImpl, uint8_t nextFrame, float frameCatchUp) {
+    if (GetCurrentThreadId() != g_uiMainTid || !g_battleUi)
+        return g_origAdvance(rawMovieImpl, nextFrame, frameCatchUp);
     auto* movieImpl = static_cast<uint8_t*>(rawMovieImpl);
     if (!movieImpl) return;
 
@@ -504,6 +510,7 @@ static void __fastcall Hook_GfxAdvancePlayList(void* rawMovieImpl, uint8_t nextF
 }
 
 static void __fastcall Hook_As3MarkPlayList(void* rawNode) {
+    if (GetCurrentThreadId() != g_uiMainTid || !g_battleUi) return g_origMark(rawNode);
     auto* node = static_cast<uint8_t*>(rawNode);
     if (!node) return;
     ++g_sfMarkCalls;
@@ -513,32 +520,28 @@ static void __fastcall Hook_As3MarkPlayList(void* rawNode) {
     uint8_t* movieRoot = *reinterpret_cast<uint8_t* const*>(movieImpl + 0x18);
     g_fnAs3NotifyHash(movieRoot + 0x188, 0x1000015u);
 
-    size_t linkOff = ((*reinterpret_cast<const uint32_t*>(movieImpl + 0x5340) >> 19) & 1u) ? 0x90u : 0xa8u;
-    uint8_t* cur = *reinterpret_cast<uint8_t* const*>(node + linkOff);
-    while (cur != nullptr) {
-        uint8_t* next = *reinterpret_cast<uint8_t* const*>(cur + linkOff);
-        if (next != nullptr) {
-            _mm_prefetch(reinterpret_cast<const char*>(next + 0x60), _MM_HINT_T0);
-            _mm_prefetch(reinterpret_cast<const char*>(next + linkOff), _MM_HINT_T0);
-            uint8_t* next2 = *reinterpret_cast<uint8_t* const*>(next + linkOff);
-            if (next2 != nullptr) {
-                _mm_prefetch(reinterpret_cast<const char*>(next2 + linkOff), _MM_HINT_T0);
-            }
-        }
-        uint8_t* sub = cur + static_cast<size_t>(*(cur + 0x6d)) * 4u;
-        if ((*(sub + 0x34) & 2u) == 0) {
-            *(sub + 0x34) |= 2u;
-        }
-        if (((*reinterpret_cast<const uint16_t*>(cur + 0x6a)) & 0x400u) && (*(sub + 0x68) & 2u)) {
-            void* obj = *reinterpret_cast<void* const*>(sub + 0x18);
-            using PFN_Vtbl360 = int(__fastcall*)(void*);
-            int frame = (*reinterpret_cast<PFN_Vtbl360**>(obj))[0x360 / 8](obj);
-            g_fnAs3GotoCleanup(sub, frame);
-            *(sub + 0x68) &= static_cast<uint8_t>(~2u);
-        }
-        cur = next;
-    }
+    // Notification can rebind the playlist. Keep the original root for the closing notify.
+    movieImpl = playlist::Link(playlist::Link(node, 0x20), 0x10);
+    auto cleanup = [](uint8_t* sub) {
+        void* obj = playlist::Link(sub, 0x18);
+        using Frame = int(__fastcall*)(void*);
+        int frame = (*reinterpret_cast<Frame**>(obj))[0x360 / 8](obj);
+        g_fnAs3GotoCleanup(sub, frame);
+    };
+    if (movieImpl[0x5342] & 8)
+        playlist::MarkTail<0x90>(node, cleanup);
+    else
+        playlist::MarkTail<0xa8>(node, cleanup);
     g_fnAs3NotifyHash(movieRoot + 0x188, 0x1000016u);
+}
+
+void SetBattleUiActive(bool active) {
+    if (GetCurrentThreadId() != g_uiMainTid || active == g_battleUi) return;
+    g_battleUi = active;
+    // Movie addresses and accumulated dt belong to one arena only.
+    g_sfSlotCount = 0;
+    g_cohtmlSkipStreak = 0;
+    OptLog(1, "Battle UI pacing active=%d", active);
 }
 
 void InitUiPacer(DWORD mainThreadId) {
@@ -680,6 +683,7 @@ void InitUiPacer(DWORD mainThreadId) {
         if (InstallDetour64(remListTarget, reinterpret_cast<void*>(&Hook_RemoveFromPlayList), sizeof(kRemListPrologue), &tRem) &&
             InstallDetour64(remOptTarget,  reinterpret_cast<void*>(&Hook_RemoveFromOptPlayList), sizeof(kRemOptPrologue), &tRemOpt) &&
             InstallDetour64(advListTarget, reinterpret_cast<void*>(&Hook_GfxAdvancePlayList), sizeof(kAdvListPrologue), &tAdv)) {
+            g_origAdvance = reinterpret_cast<PFN_GfxAdvancePlayList>(tAdv);
             g_origRemoveFromPlayList = reinterpret_cast<PFN_GfxRemoveFromList>(tRem);
             g_origRemoveFromOptPlayList = reinterpret_cast<PFN_GfxRemoveFromList>(tRemOpt);
             g_fnAddToOptPlayList = reinterpret_cast<PFN_GfxAddToOptPlayList>(imgBase + 0x184c910);
@@ -689,18 +693,19 @@ void InitUiPacer(DWORD mainThreadId) {
         OptLog(1, "WARNING: GFx AdvancePlayList prologue mismatch; skipping O(N) rebuild");
     }
 
-    // V11 #3b: Scaleform AS3 MarkPlayList read-only guard & prefetch (0x19deaf0)
+    // Scaleform AS3 MarkPlayList with link reload after cleanup (0x19deaf0)
     static const uint8_t kMarkListPrologue[15] = {
         0x48, 0x89, 0x5c, 0x24, 0x08, 0x48, 0x89, 0x74, 0x24, 0x10, 0x57, 0x48, 0x83, 0xec, 0x20
     };
     void* markListTarget = reinterpret_cast<void*>(imgBase + 0x19deaf0);
     if (memcmp(markListTarget, kMarkListPrologue, sizeof(kMarkListPrologue)) == 0) {
+        g_fnAs3NotifyHash = reinterpret_cast<PFN_As3NotifyHash>(imgBase + 0x19d1650);
+        g_fnAs3GotoCleanup = reinterpret_cast<PFN_As3GotoCleanup>(imgBase + 0x19cde30);
         void* tMark = nullptr;
         if (InstallDetour64(markListTarget, reinterpret_cast<void*>(&Hook_As3MarkPlayList),
                             sizeof(kMarkListPrologue), &tMark)) {
-            g_fnAs3NotifyHash = reinterpret_cast<PFN_As3NotifyHash>(imgBase + 0x19d1650);
-            g_fnAs3GotoCleanup = reinterpret_cast<PFN_As3GotoCleanup>(imgBase + 0x19cde30);
-            OptLog(1, "Detoured AS3 MarkPlayList (0x19deaf0 read-only guard + prefetch)");
+            g_origMark = reinterpret_cast<decltype(g_origMark)>(tMark);
+            OptLog(1, "Detoured AS3 MarkPlayList (0x19deaf0 cleanup-safe traversal)");
         }
     } else {
         OptLog(1, "WARNING: AS3 MarkPlayList prologue mismatch; skipping");

@@ -120,8 +120,18 @@ void STDMETHODCALLTYPE ProxyContext::PSSetShader(
     m_pyramidBound = pyramid;
 }
 
+void ProxyContext::FlushOwnTankSSS() {
+    if (m_sssState == 1) {
+        m_device->FlushOwnTankSSS(m_real);
+    }
+    m_sssState = 0;
+}
+
 void STDMETHODCALLTYPE ProxyContext::DrawIndexed(
     UINT IndexCount, UINT StartIndexLocation, INT BaseVertexLocation) {
+    if (m_sssState == 1 && !m_dynAtlasBound) {
+        FlushOwnTankSSS();  // the dynamic-shadow run ended on this target
+    }
     m_real->DrawIndexed(IndexCount, StartIndexLocation, BaseVertexLocation);
     if (m_gradingBound) {
         m_device->AfterGrading(m_real);
@@ -130,9 +140,15 @@ void STDMETHODCALLTYPE ProxyContext::DrawIndexed(
         m_pyramidPending = false;
         m_device->AfterDepthPyramid(m_real);
     }
+    if (m_dynAtlasBound && !m_inShadowPass && !m_sssState) {
+        m_sssState = m_device->NoteDynamicShadowsDraw(m_real) ? 1 : 2;
+    }
 }
 
 void STDMETHODCALLTYPE ProxyContext::Draw(UINT VertexCount, UINT StartVertexLocation) {
+    if (m_sssState == 1 && !m_dynAtlasBound) {
+        FlushOwnTankSSS();  // the dynamic-shadow run ended on this target
+    }
     m_real->Draw(VertexCount, StartVertexLocation);
     if (m_gradingBound) {
         m_device->AfterGrading(m_real);
@@ -140,6 +156,9 @@ void STDMETHODCALLTYPE ProxyContext::Draw(UINT VertexCount, UINT StartVertexLoca
     if (m_pyramidPending) {
         m_pyramidPending = false;
         m_device->AfterDepthPyramid(m_real);
+    }
+    if (m_dynAtlasBound && !m_inShadowPass && !m_sssState) {
+        m_sssState = m_device->NoteDynamicShadowsDraw(m_real) ? 1 : 2;
     }
 }
 

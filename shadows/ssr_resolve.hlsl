@@ -35,22 +35,29 @@ float4 reflection(float4 hit)
 
 float4 main(float4 position : SV_Position, float3 unused : TEXCOORD0, float2 uv : TEXCOORD1) : SV_Target
 {
+    // Batch the 5 compact hit reads first so non-reflective tiles skip the neighbour colour and history taps.
     float4 hit = hits.SampleLevel(pointHit, saturate(uv) * sourceScale, 0);
+    float4 h0 = hits.SampleLevel(pointHit, saturate(uv + float2(0, texel.y)) * sourceScale, 0);
+    float4 h1 = hits.SampleLevel(pointHit, saturate(uv + float2(0, -texel.y)) * sourceScale, 0);
+    float4 h2 = hits.SampleLevel(pointHit, saturate(uv + float2(texel.x, 0)) * sourceScale, 0);
+    float4 h3 = hits.SampleLevel(pointHit, saturate(uv + float2(-texel.x, 0)) * sourceScale, 0);
+    float weight = h0.w + h1.w + h2.w + h3.w;
     float4 center = reflection(hit);
-    float4 sum = 0;
-    float weight = 0;
-    float low = dot(center.rgb, 0.33), high = low;
-    float2 offsets[4] = {float2(0, texel.y), float2(0, -texel.y), float2(texel.x, 0), float2(-texel.x, 0)};
-    [unroll] for (int i = 0; i < 4; ++i)
-    {
-        float2 at = saturate(uv + offsets[i]) * sourceScale;
-        float4 tap = reflection(hits.SampleLevel(pointHit, at, 0));
-        sum += tap * tap.w;
-        weight += tap.w;
-        float luma = dot(tap.rgb, 0.33);
-        low = min(low, luma);
-        high = max(high, luma);
-    }
+    // Same result as the full path there: depth 0 forces motion = 1, so the output is the clamped centre colour.
+    [branch] if (hit.w + weight <= 0 && hit.z <= 0) return clamp(float4(center.rgb, 0), 0, 100);
+
+    float4 t0 = reflection(h0);
+    float4 t1 = reflection(h1);
+    float4 t2 = reflection(h2);
+    float4 t3 = reflection(h3);
+    float4 sum = t0 * t0.w + t1 * t1.w + t2 * t2.w + t3 * t3.w;
+    float cLuma = dot(center.rgb, 0.33);
+    float l0 = dot(t0.rgb, 0.33);
+    float l1 = dot(t1.rgb, 0.33);
+    float l2 = dot(t2.rgb, 0.33);
+    float l3 = dot(t3.rgb, 0.33);
+    float low = min(cLuma, min(min(l0, l1), min(l2, l3)));
+    float high = max(cLuma, max(max(l0, l1), max(l2, l3)));
     float4 mean = sum / max(weight, 0.001);
     float4 current = lerp(center, mean, saturate(weight * 0.5) * (1 - center.w));
 

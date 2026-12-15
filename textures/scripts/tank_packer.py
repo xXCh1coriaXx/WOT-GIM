@@ -133,16 +133,15 @@ def tank_cache_path(game_dir: str, nation: str, vehicle_dir: str, rel_base_no_ex
                     pkg_name: str, model: str, target_w: int, target_h: int,
                     cache_dir: str = DEFAULT_CACHE_DIR, *, esr_path: str = DEFAULT_REALESRGAN,
                     legacy: bool = False) -> str:
-    import zipfile
     pkg_path = os.path.abspath(os.path.join(game_dir, "res", "packages", pkg_name))
     st = os.stat(pkg_path)
     names = (f"vehicles/{nation}/{vehicle_dir}/{rel_base_no_ext}_hd.dds",
              f"vehicles/{nation}/{vehicle_dir}/{rel_base_no_ext}.dds")
-    with zipfile.ZipFile(pkg_path) as archive:
-        info = next((archive.getinfo(name) for name in names if name in archive.NameToInfo), None)
-        if info is None:
-            raise FileNotFoundError(f"None of {names} found in {pkg_path}")
-        member, crc, size = info.filename, info.CRC, info.file_size
+    index = _package_index(pkg_path, st)  # cached: callers ask ~16x per texture
+    member = next((name for name in names if name in index), None)
+    if member is None:
+        raise FileNotFoundError(f"None of {names} found in {pkg_path}")
+    crc, size = index[member]
     digest = _tank_source_digest(pkg_path, (st.st_size, st.st_mtime_ns, st.st_ctime_ns), member, crc, size)
     identity = hashlib.sha256(member.casefold().encode("utf-8")).hexdigest()[:16]
     model_id = (_legacy_tank_model_identity if legacy else _tank_model_identity)(model, esr_path)
@@ -190,10 +189,18 @@ def _tank_package_index(pkg_path: str, stamp: tuple) -> Dict[str, tuple[int, int
         return {info.filename: (info.CRC, info.file_size) for info in archive.infolist()}
 
 
+def _package_index(pkg_path: str, st: os.stat_result) -> Dict[str, tuple[int, int]]:
+    """{member: (CRC, size)}, cached by file identity; very recent writes are read fresh."""
+    stamp = (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
+    # Very recent writes can share Windows timestamp granularity; inspect them freshly.
+    if time.time_ns() - st.st_mtime_ns < 2_000_000_000:
+        return _tank_package_index.__wrapped__(pkg_path, stamp)
+    return _tank_package_index(pkg_path, stamp)
+
+
 def tank_recipe_digest(game_dir: str, spec: Dict[str, Any], am_model: str, anm_model: str,
                        src_textures_dir: Optional[str] = DEFAULT_SRC_TEXTURES_DIR, *,
                        esr_path: str = DEFAULT_REALESRGAN) -> str:
-    import zipfile
     nation, vehicle = spec["nation"], spec["vehicle_dir"]
     sources = []
     archives = {}
@@ -204,14 +211,7 @@ def tank_recipe_digest(game_dir: str, spec: Dict[str, Any], am_model: str, anm_m
         names = [f"vehicles/{nation}/{vehicle}/{rel}_hd.dds", f"vehicles/{nation}/{vehicle}/{rel}.dds"]
         if package not in archives:
             pkg_path = os.path.abspath(os.path.join(game_dir, "res", "packages", package))
-            st = os.stat(pkg_path)
-            stamp = (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
-            # Very recent writes can share Windows timestamp granularity; inspect them freshly.
-            if time.time_ns() - st.st_mtime_ns < 2_000_000_000:
-                with zipfile.ZipFile(pkg_path) as archive:
-                    archives[package] = {info.filename: (info.CRC, info.file_size) for info in archive.infolist()}
-            else:
-                archives[package] = _tank_package_index(pkg_path, stamp)
+            archives[package] = _package_index(pkg_path, os.stat(pkg_path))
         index = archives[package]
         name = next((name for name in names if name in index), None)
         if name is None:

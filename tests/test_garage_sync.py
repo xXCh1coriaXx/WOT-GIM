@@ -7,8 +7,10 @@ import os
 import struct
 import tempfile
 import threading
+import time
 import unittest
 from types import SimpleNamespace
+from unittest import mock
 import urllib.request
 import zipfile
 from pathlib import Path
@@ -151,6 +153,155 @@ class TestGarageSync(unittest.TestCase):
         with self.assertRaises(ValueError):
             check_py27_source_syntax("def f(x: int) -> int:\n    return x\n")
 
+    def test_mod_wotgim_own_tank_is_valid_python27_and_builds_pyc(self):
+        src_path = REPO_ROOT / "unified" / "garage_sync" / "mod_wotgim_own_tank.py"
+        src = src_path.read_text(encoding="utf-8")
+        check_py27_source_syntax(src)
+
+        pyc1 = build_py27_exec_pyc(src, filename="mod_wotgim_own_tank.py")
+        pyc2 = build_py27_exec_pyc(src, filename="mod_wotgim_own_tank.py")
+        self.assertEqual(pyc1, pyc2)
+        self.assertEqual(pyc1[:4], PY27_MAGIC)
+        self.assertEqual(struct.unpack_from("<I", pyc1, 4)[0], 0)
+        self.assertEqual(chr(pyc1[8]), "c")
+        self.assertIn(b"def init():", pyc1)
+        self.assertIn(b"def fini():", pyc1)
+        self.assertIn(b"WotGimOwnTank_", pyc1)
+
+    def test_own_tank_shm_layout_obb_math_and_win32_roundtrip(self):
+        from unified.garage_sync import mod_wotgim_own_tank as ot
+
+        self.assertEqual(ot.SHM_STRUCT_FORMAT, "<4sIIIQII48f")
+        self.assertEqual(ot.SHM_STRUCT_SIZE, 224)
+        header = struct.pack("<4sIIIQII", b"WGOT", 1, 2, 3, 4, 5, 6)
+        self.assertEqual(header[12:16], struct.pack("<I", 3))  # seq at SHM_SEQ_OFFSET
+        self.assertEqual(header[16:24], struct.pack("<Q", 4))  # timestampMs at 16, obbs start at 32
+        self.assertEqual((ot.SHM_SEQ_OFFSET, len(header)), (12, 32))
+        self.assertEqual(ot.shm_mapping_name(4242), "Local\\WotGimOwnTank_4242")
+
+        # Asymmetric Turret padding (y: -0.40..+1.35) rotated 90 deg around +Y (local +X -> -Z, local +Z -> +X)
+        pad_neg, pad_pos = ot.PART_PADDING["Turret"]
+        self.assertEqual((pad_neg, pad_pos), ((0.75, 0.40, 0.85), (0.75, 1.35, 0.85)))
+        turret_obb = ot.build_obb_floats(
+            origin=(10.0, 2.0, 20.0),
+            basis_x=(0.0, 0.0, -1.0),
+            basis_y=(0.0, 1.0, 0.0),
+            basis_z=(1.0, 0.0, 0.0),
+            bmin=(-1.0, 0.0, -1.5),
+            bmax=(1.0, 1.0, 1.5),
+            pad_neg=pad_neg,
+            pad_pos=pad_pos,
+        )
+        self.assertIsNotNone(turret_obb)
+        # Local Y spans [-0.40, 2.35] -> center 0.975, half 1.375
+        self.assertAlmostEqual(turret_obb[0], 10.0, places=5)
+        self.assertAlmostEqual(turret_obb[1], 2.975, places=5)
+        self.assertAlmostEqual(turret_obb[2], 20.0, places=5)
+        self.assertEqual(turret_obb[3], 0.0)
+        self.assertAlmostEqual(turret_obb[7], 1.0 / 1.75, places=5)
+        self.assertAlmostEqual(turret_obb[11], 1.0 / 1.375, places=5)
+        self.assertAlmostEqual(turret_obb[15], 1.0 / 2.35, places=5)
+
+        # Boundary point on +Y roof (world y = 2.0 + 1.0 + 1.35 = 4.35) projects to +1.0
+        dy = 4.35 - turret_obb[1]
+        self.assertAlmostEqual(dy * turret_obb[9] * turret_obb[11], 1.0, places=5)
+
+        # Verify Chassis+Hull merge transforms Chassis bounds (y=0..1.0) into Hull local space (offset y=+0.9)
+        class FakeVec3:
+            def __init__(self, x, y, z):
+                self.x, self.y, self.z = float(x), float(y), float(z)
+
+        class FakeMatrix:
+            def __init__(self, src):
+                if isinstance(src, FakeMatrix):
+                    self.tx, self.ty, self.tz = src.tx, src.ty, src.tz
+                else:
+                    self.tx, self.ty, self.tz = src
+                self.translation = FakeVec3(self.tx, self.ty, self.tz)
+
+            def invert(self):
+                self.tx, self.ty, self.tz = -self.tx, -self.ty, -self.tz
+                self.translation = FakeVec3(self.tx, self.ty, self.tz)
+
+            def applyPoint(self, v):
+                return FakeVec3(v.x + self.tx, v.y + self.ty, v.z + self.tz)
+
+            def applyVector(self, v):
+                return FakeVec3(v.x, v.y, v.z)
+
+        fake_math = SimpleNamespace(Matrix=FakeMatrix, Vector3=FakeVec3)
+        nodes = {
+            "Chassis": (5.0, 0.0, 0.0),
+            "Hull": (5.0, 0.9, 0.0),
+            "Turret": (5.0, 2.0, 0.0),
+            "Gun": (5.0, 2.2, 1.0),
+        }
+        bounds = {
+            0: ((-1.7, 0.0, -3.2), (1.7, 1.0, 3.2)),
+            1: ((-1.5, 0.0, -3.0), (1.5, 1.2, 3.0)),
+            2: ((-1.2, 0.0, -1.5), (1.2, 1.1, 1.2)),
+            3: ((-0.2, -0.2, -0.3), (0.2, 0.2, 4.0)),
+        }
+        cm = SimpleNamespace(node=lambda name: nodes.get(name), getBoundsForPart=lambda idx: bounds.get(idx))
+        veh = SimpleNamespace(appearance=SimpleNamespace(compoundModel=cm))
+        with mock.patch.object(ot, "Math", fake_math):
+            obbs = ot.extract_vehicle_obbs(veh)
+        self.assertEqual(len(obbs), 3)
+        # Merged Hull+Chassis spans world Y [0.0 - 0.55, 2.1 + 0.55] = [-0.55, 2.65] -> center 1.05, half 1.60
+        self.assertAlmostEqual(obbs[0][1], 1.05, places=5)
+        self.assertAlmostEqual(obbs[0][11], 1.0 / 1.60, places=5)
+
+        # pack_shm_bytes exact 224-byte layout with zero-filled unused slots
+        packed = ot.pack_shm_bytes(1234, 4, 987654321, True, [obbs[0]])
+        self.assertEqual(len(packed), 224)
+        unpacked = struct.unpack("<4sIIIQII48f", packed)
+        self.assertEqual(unpacked[:7], (b"WGOT", 1, 1234, 4, 987654321, 1, 1))
+        self.assertAlmostEqual(unpacked[7 + 1], 1.05, places=5)
+        self.assertTrue(all(v == 0.0 for v in unpacked[7 + 16:]))
+
+        # Real Win32 shared-memory publisher write + seqlock readback
+        test_name = f"Local\\WotGimOwnTankTest_{os.getpid()}_{id(self)}"
+        pub = ot._ShmPublisher(pid=5555, name=test_name)
+        self.assertTrue(pub.open())
+        try:
+            pub.write(True, obbs[:2])
+            raw = pub._map[:ot.SHM_STRUCT_SIZE]
+            fields = struct.unpack("<4sIIIQII48f", raw)
+            self.assertEqual(fields[0], b"WGOT")
+            self.assertEqual(fields[1], 1)
+            self.assertEqual(fields[2], 5555)
+            self.assertEqual(fields[3], 2)  # seqlock incremented to odd(1) then even(2)
+            self.assertLess(abs(fields[4] - time.time() * 1000), 5000)  # Unix ms, same clock as the proxy
+            self.assertEqual(fields[5], 1)
+            self.assertEqual(fields[6], 2)
+            self.assertAlmostEqual(fields[7 + 1], 1.05, places=5)
+            self.assertTrue(all(v == 0.0 for v in fields[7 + 32:]))
+
+            pub.write(False, ())
+            raw2 = pub._map[:ot.SHM_STRUCT_SIZE]
+            fields2 = struct.unpack("<4sIIIQII48f", raw2)
+            self.assertEqual(fields2[3], 4)
+            self.assertEqual(fields2[5], 0)
+            self.assertEqual(fields2[6], 0)
+            self.assertTrue(all(v == 0.0 for v in fields2[7:]))
+        finally:
+            pub.close()
+        self.assertIsNone(pub._map)
+
+    def test_own_tank_mod_imports_without_ctypes(self):
+        """WoT's Python 2.7 has no _ctypes (game.log 2026-12-15); the mod must load and publish without it."""
+        import importlib
+        import sys
+        with mock.patch.dict(sys.modules, {"ctypes": None}):
+            sys.modules.pop("unified.garage_sync.mod_wotgim_own_tank", None)
+            ot = importlib.import_module("unified.garage_sync.mod_wotgim_own_tank")
+            pub = ot._ShmPublisher(pid=7, name=f"Local\\WotGimOwnTankNoCtypes_{os.getpid()}")
+            self.assertTrue(pub.open())
+            pub.write(True, [(0.0,) * 16])
+            self.assertEqual(struct.unpack_from("<I", pub._map, 12)[0], 2)
+            pub.close()
+        sys.modules.pop("unified.garage_sync.mod_wotgim_own_tank", None)
+
     def test_match_garage_snapshot_and_missing_snapshot(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -229,11 +380,23 @@ class TestGarageSync(unittest.TestCase):
             }
             cfg_path.write_text(json.dumps(cfg), encoding="utf-8")
 
+            from unified.core import recipe as core_recipe
+
             core_res = unified_core.build_unified_core_wotmod(str(root), cfg, out_dir=str(out_dir))
             with zipfile.ZipFile(core_res["path"]) as zf:
-                info = zf.getinfo(unified_core.GARAGE_MOD_ENTRY)
-                self.assertEqual(info.compress_type, zipfile.ZIP_STORED)
-                self.assertEqual(zf.read(unified_core.GARAGE_MOD_ENTRY)[:4], PY27_MAGIC)
+                for mod_entry in (unified_core.GARAGE_MOD_ENTRY, core_recipe.OWN_TANK_MOD_ENTRY):
+                    info = zf.getinfo(mod_entry)
+                    self.assertEqual(info.compress_type, zipfile.ZIP_STORED)
+                    self.assertEqual(zf.read(mod_entry)[:4], PY27_MAGIC)
+
+            before_sig = unified_core._core_config_signature(str(root), cfg)
+            real_src = core_recipe._core_source
+            with mock.patch.object(
+                core_recipe,
+                "_core_source",
+                side_effect=lambda p, *m: "changed" if p.replace("\\", "/").endswith("mod_wotgim_own_tank.py") else real_src(p, *m),
+            ):
+                self.assertNotEqual(unified_core._core_config_signature(str(root), cfg), before_sig)
 
             snap_path = root / "garage_snapshot.json"
             snap_path.write_text(json.dumps({
