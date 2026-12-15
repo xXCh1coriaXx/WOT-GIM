@@ -595,7 +595,7 @@ class TestReplayLabStore(unittest.TestCase):
             replay.parent.mkdir(parents=True)
             replay.write_bytes(_make_wotreplay_bytes({"mapName": "01_karelia"}))
 
-            with mock.patch("unified.replay_lab.store.subprocess.run", return_value=SimpleNamespace(returncode=0, stdout="WorldOfTanks.exe   1234 Console")):
+            with mock.patch("unified.running_instances.is_process_running", return_value=True):
                 self.assertTrue(replay_lab.is_wot_running())
                 with self.assertRaises(RuntimeError):
                     replay_lab.launch_replay(str(game_dir), str(replay))
@@ -619,17 +619,19 @@ class TestReplayLabStore(unittest.TestCase):
             self.assertFalse(replay_lab.is_wot_running(lightweight=True))
         run_mock.assert_not_called()
 
-    def test_default_check_and_launch_still_use_tasklist(self):
-        with mock.patch("unified.replay_lab.store.subprocess.run", return_value=SimpleNamespace(returncode=0, stdout="")) as run_mock, \
-             mock.patch("unified.running_instances.is_process_running") as snap_mock:
+    def test_default_check_and_launch_use_snapshot_and_fail_closed(self):
+        with mock.patch("unified.replay_lab.store.subprocess.run") as run_mock, \
+             mock.patch("unified.running_instances.is_process_running", return_value=False) as snap_mock:
             self.assertFalse(replay_lab.is_wot_running())
-        run_mock.assert_called_once()
-        snap_mock.assert_not_called()
-        with mock.patch("unified.replay_lab.store.subprocess.run",
-                        return_value=SimpleNamespace(returncode=0, stdout="WorldOfTanks.exe 1 Console")) as run_mock, \
+        run_mock.assert_not_called()
+        snap_mock.assert_called_once_with("WorldOfTanks.exe")
+        with mock.patch("unified.running_instances.is_process_running", return_value=True), \
              self.assertRaises(RuntimeError):
             replay_lab.launch_replay("C:/nowhere", "C:/nowhere/x.wotreplay")
-        run_mock.assert_called_once()
+        from unified import running_instances
+        with mock.patch("unified.running_instances.is_process_running", side_effect=OSError), \
+             self.assertRaises(RuntimeError):
+            running_instances.is_wot_running()
 
 
 class TestReplayCamModAndPackaging(unittest.TestCase):

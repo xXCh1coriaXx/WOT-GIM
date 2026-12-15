@@ -28,6 +28,7 @@ from textures.scripts.wot_common import (
 from textures.scripts.wot_discovery import (
     DEFAULT_AM_MODEL,
     DEFAULT_ANM_MODEL,
+    batch_discovery_cache,
     camo_archive_matches,
     detect_client_paths,
     effective_camo_scale,
@@ -40,7 +41,7 @@ from textures.scripts.attachment_textures import (
     attachment_archive_matches,
     is_attachment_archive,
 )
-from textures.scripts.verify_mod import sha256_file
+from textures.scripts.verify_mod import batch_sha256_cache, sha256_file
 from textures.scripts.build_mod import (
     BADGE_RULES_TAG,
     BuildCancelled,
@@ -228,7 +229,8 @@ def cleanup_sync_packages(mods_dir: str, out_dir: str, plan: Dict[str, Any]) -> 
 def resolve_albedo_tank_specs(config: Dict[str, Any], game_dir: str,
                               include_disabled: bool = False) -> Dict[str, Dict[str, Any]]:
     """Resolve active tank specs with AM + ANM textures, excluding destroyed/crash entries."""
-    specs = resolve_active_tank_specs(config, game_dir, include_disabled=include_disabled)
+    with batch_discovery_cache():
+        specs = resolve_active_tank_specs(config, game_dir, include_disabled=include_disabled)
     return {
         key: {
             **spec,
@@ -419,6 +421,28 @@ class SyncArchiveFacts:
 
 
 def plan_sync(
+    game_dir: str,
+    out_dir: str,
+    config: Dict[str, Any],
+    native_status: Optional[Dict[str, Any]] = None,
+    *,
+    attachments_status: Optional[dict] = None,
+    replay_studio_status: Optional[dict] = None,
+    archive_facts: Optional[SyncArchiveFacts] = None,
+) -> ApplyPlan:
+    with batch_sha256_cache(), batch_discovery_cache():
+        return _plan_sync_impl(
+            game_dir,
+            out_dir,
+            config,
+            native_status=native_status,
+            attachments_status=attachments_status,
+            replay_studio_status=replay_studio_status,
+            archive_facts=archive_facts,
+        )
+
+
+def _plan_sync_impl(
     game_dir: str,
     out_dir: str,
     config: Dict[str, Any],

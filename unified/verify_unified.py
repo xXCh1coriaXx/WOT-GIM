@@ -32,6 +32,7 @@ from textures.scripts.wot_common import (  # noqa: E402
 )
 from textures.scripts.wot_discovery import (  # noqa: E402
     DEFAULT_CONFIG_PATH,
+    batch_discovery_cache,
     camo_archive_matches,
     detect_client_paths,
     effective_camo_scale,
@@ -48,6 +49,7 @@ from textures.scripts.verify_mod import (  # noqa: E402
     DEFAULT_PREFS_FILE,
     _check_game_log_precache,
     _read_preferences_tq,
+    batch_sha256_cache,
     check_texture_wotmods,
     sha256_file,
 )
@@ -588,6 +590,20 @@ def get_unified_status(
     include_diagnostics: bool = True,
 ) -> Status:
     """Return structured status JSON for the Unified Web GUI /api/status endpoint."""
+    with batch_sha256_cache(), batch_discovery_cache():
+        return _get_unified_status_impl(
+            game_dir, out_dir, config, prefs_path=prefs_path, include_diagnostics=include_diagnostics,
+        )
+
+
+def _get_unified_status_impl(
+    game_dir: str,
+    out_dir: str,
+    config: Dict[str, Any],
+    prefs_path: str = DEFAULT_PREFS_FILE,
+    *,
+    include_diagnostics: bool = True,
+) -> Status:
     client_info = detect_client_paths(game_dir)
     mods_dir = client_info.get("mods_dir", "")
     version = client_info.get("version", "")
@@ -928,6 +944,16 @@ def run_unified_verification(
     progress_cb: Optional[Callable[[Dict[str, Any]], None]] = None,
 ) -> Dict[str, Any]:
     """Run all unified verification checks and return {"ok": bool, "checks": [...]}."""
+    with batch_sha256_cache(), batch_discovery_cache():
+        return _run_unified_verification_impl(out_dir=out_dir, game_dir=game_dir, config=config, progress_cb=progress_cb)
+
+
+def _run_unified_verification_impl(
+    out_dir: Optional[str] = None,
+    game_dir: Optional[str] = None,
+    config: Optional[Dict[str, Any]] = None,
+    progress_cb: Optional[Callable[[Dict[str, Any]], None]] = None,
+) -> Dict[str, Any]:
     cfg = config if config is not None else ensure_unified_config()
     gdir = game_dir or cfg.get("game_dir", "")
     if out_dir is None:

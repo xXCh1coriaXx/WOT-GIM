@@ -9,6 +9,7 @@ import struct
 import base64
 import threading
 import zipfile
+from collections import OrderedDict
 from dataclasses import dataclass
 from itertools import chain
 import xml.etree.ElementTree as ET
@@ -709,17 +710,15 @@ def write_wotmod_stored(
 
 @dataclass(frozen=True)
 class ZipToc:
-    """Cached central directory metadata for a zip/.pkg/.wotmod archive."""
+    """Compact cached central directory metadata for a zip/.pkg/.wotmod archive."""
 
     namelist: Tuple[str, ...]
     nameset: frozenset
-    infolist: Tuple[zipfile.ZipInfo, ...]
-    info_by_name: Dict[str, zipfile.ZipInfo]
-    lower_to_name: Dict[str, str]
 
 
 _ZIP_TOC_LOCK = threading.Lock()
-_ZIP_TOC_CACHE: Dict[str, Tuple[Tuple[int, int], ZipToc]] = {}
+_ZIP_TOC_CACHE_MAX = 32
+_ZIP_TOC_CACHE: "OrderedDict[str, Tuple[Tuple[int, int], ZipToc]]" = OrderedDict()
 
 
 def get_zip_toc(archive_path: str) -> ZipToc:
@@ -730,19 +729,19 @@ def get_zip_toc(archive_path: str) -> ZipToc:
     with _ZIP_TOC_LOCK:
         cached = _ZIP_TOC_CACHE.get(norm_path)
         if cached is not None and cached[0] == sig:
+            _ZIP_TOC_CACHE.move_to_end(norm_path)
             return cached[1]
     with zipfile.ZipFile(norm_path, "r") as zf:
-        infos = tuple(zf.infolist())
-    names = tuple(zi.filename for zi in infos)
+        names = tuple(zf.namelist())
     toc = ZipToc(
         namelist=names,
         nameset=frozenset(names),
-        infolist=infos,
-        info_by_name={zi.filename: zi for zi in infos},
-        lower_to_name={zi.filename.lower(): zi.filename for zi in infos},
     )
     with _ZIP_TOC_LOCK:
         _ZIP_TOC_CACHE[norm_path] = (sig, toc)
+        _ZIP_TOC_CACHE.move_to_end(norm_path)
+        while len(_ZIP_TOC_CACHE) > _ZIP_TOC_CACHE_MAX:
+            _ZIP_TOC_CACHE.popitem(last=False)
     return toc
 
 

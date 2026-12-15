@@ -256,9 +256,16 @@ def assess(cfg: Dict[str, Any]) -> Dict[str, Any]:
     items.append(_item("vram", "Video memory", "info", note + "."))
 
     cache_dir = app_paths.resolve_storage_paths(cfg)["cache_dir"]
+    free = None
     try:
-        os.makedirs(cache_dir, exist_ok=True)
-        free = shutil.disk_usage(cache_dir).free
+        probe_dir = cache_dir
+        while probe_dir and not os.path.exists(probe_dir):
+            parent = os.path.dirname(probe_dir)
+            if parent == probe_dir:
+                break
+            probe_dir = parent
+        if probe_dir and os.path.exists(probe_dir):
+            free = shutil.disk_usage(probe_dir).free
     except OSError:
         free = None
     if free is None:
@@ -423,9 +430,13 @@ def _install_openvino(emit: Callable[[str], None], cancel_event: Optional[thread
     if proc.wait() != 0:
         raise RuntimeError(f"The OpenVINO install did not finish (pip exited with code {proc.returncode}).")
     importlib.invalidate_caches()
-    cached = getattr(hw_compute, "_detect_compute_devices_cached", None)
-    if cached is not None and hasattr(cached, "cache_clear"):
-        cached.cache_clear()
+    clear_probe = getattr(hw_compute, "clear_compute_probe_cache", None)
+    if clear_probe is not None:
+        clear_probe()
+    else:
+        cached = getattr(hw_compute, "_detect_compute_devices_cached", None)
+        if cached is not None and hasattr(cached, "cache_clear"):
+            cached.cache_clear()
     return "OpenVINO installed. Restart the app to use it for upscaling."
 
 

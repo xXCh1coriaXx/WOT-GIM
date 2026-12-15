@@ -1,11 +1,13 @@
+from __future__ import annotations
+
 import os
 
 import tempfile
 import threading
-from typing import Optional
+from typing import TYPE_CHECKING, Optional
 
-import numpy as np
-from PIL import Image
+if TYPE_CHECKING:
+    from PIL import Image
 
 from textures.scripts.hw_compute import (
     run_subprocess_ecore,
@@ -63,6 +65,9 @@ def _run_realesrgan_rgb(
     e_cores_only: bool = True,
 ) -> Image.Image:
     """Runs realesrgan-ncnn-vulkan.exe on an RGB image with explicit GPU ID and tile-size fallback."""
+    import numpy as np
+    from PIL import Image
+
     owned_tmp: Optional[tempfile.TemporaryDirectory] = None
     if work_dir is None:
         os.makedirs(DEFAULT_CACHE_DIR, exist_ok=True)
@@ -152,6 +157,9 @@ def _run_realesrgan_rgb_tileable(
     e_cores_only: bool = True,
 ) -> Image.Image:
     """Wrap-pads an RGB tile texture before Real-ESRGAN upscaling and crops margins for seamless UV tiling."""
+    import numpy as np
+    from PIL import Image
+
     if pad_px <= 0:
         return _run_realesrgan_rgb(
             rgb_im, esr_path, model, scale, tile_size, work_dir, tag, gpu_id=gpu_id, e_cores_only=e_cores_only

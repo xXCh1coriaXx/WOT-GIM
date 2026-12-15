@@ -1,7 +1,8 @@
 from unified.web.router import route
 from pathlib import Path
 from textures.scripts.wot_discovery import detect_client_paths
-from unified.replay_lab import camera_studio_package_status, enrich_client_replays, is_wot_running, launch_replay, list_client_replays, parse_wotreplay_metadata
+from unified.replay_lab import camera_studio_package_status, enrich_client_replays, is_wot_running, launch_replay, parse_wotreplay_metadata
+from unified.replay_lab.store import list_client_replays_page
 from unified.replay_lab.fsr_replay import CLIENT as FSR_CLIENT, check_replay as check_fsr_replay, run as run_fsr_replay, status as fsr_replay_status
 from unified.web.config_api import _load_canonical_config
 from unified.web.desktop_shell import _browse_replay_file, _runtime_paths, _wg
@@ -18,14 +19,17 @@ def handle_api_replay_lab(self, data):
         studio = camera_studio_package_status(paths["out_dir"], mods_dir, cfg, game_dir=cfg.get("game_dir", ""))
         replays_dir = str(Path(cfg["game_dir"]) / "replays") if cfg.get("game_dir") else ""
         limit = int(data.get("limit", ["0"])[0])
-        if limit < 0:
-            raise ValueError("limit must be 0 or more")
-        replays = enrich_client_replays(list_client_replays(cfg["game_dir"], limit), cfg["game_dir"])
+        offset = int(data.get("offset", ["0"])[0])
+        if limit < 0 or offset < 0:
+            raise ValueError("limit and offset must be 0 or more")
+        raw_replays, total = list_client_replays_page(cfg["game_dir"], limit=limit, offset=offset)
+        replays = enrich_client_replays(raw_replays, cfg["game_dir"])
         self._send_json(200, {
             "enabled": studio["enabled"],
             "studio": studio,
             "replays_dir": replays_dir,
             "client_replays": replays,
+            "total": total,
             "client_version": client_info.get("version", "") if client_info.get("valid") else "",
             "wot_running": _wg("is_wot_running", is_wot_running)(lightweight=True),
             "fsr_replay": _wg("fsr_replay_status", fsr_replay_status)(cfg.get("game_dir", "")),
@@ -57,12 +61,12 @@ def post_api_replay_lab_browse_replay(self, data):
 @route("POST", "/api/replay-lab/fsr")
 def post_api_replay_lab_fsr(self, data):
     # Separate from normal replays: the lab's own copy of the game plays a copy of the chosen replay.
-    cfg = _load_canonical_config(self.config_file_path)
-    game_dir = cfg.get("game_dir", "")
     replay_path = str(data.get("replay_path") or "").strip()
     mods = data.get("mods", True)
     capture = data.get("capture", False)
     try:
+        cfg = _load_canonical_config(self.config_file_path)
+        game_dir = cfg.get("game_dir", "")
         if not isinstance(mods, bool) or not isinstance(capture, bool):
             raise ValueError("mods and capture must be true or false")
         fsr = _wg("fsr_replay_status", fsr_replay_status)(game_dir)
@@ -71,7 +75,7 @@ def post_api_replay_lab_fsr(self, data):
         if capture and not fsr.get("capture"):
             raise ValueError(fsr.get("capture_reason") or "F10 frames aren't available in FSR replays.")
         metadata = check_fsr_replay(replay_path)
-    except ValueError as err:
+    except (OSError, ValueError) as err:
         self._send_json(400, {"error": str(err)})
         return
     runner = _wg("run_fsr_replay", run_fsr_replay)

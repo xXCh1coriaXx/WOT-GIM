@@ -273,12 +273,14 @@ class FsrRunTests(FakeLab):
         self.assertFalse((self.client / "replays/battle.wotreplay").exists())
 
     def test_busy_check_names_running_clients_and_workers(self):
-        listing = mock.Mock(stdout="WorldOfTanks.exe 1 Console\nfsr41c2.exe 2 Console\n")
-        with mock.patch.object(fsr_replay.subprocess, "run", return_value=listing):
+        from unified import running_instances
+
+        with mock.patch.object(running_instances, "running_process_names",
+                               return_value={"worldoftanks.exe", "fsr41c2.exe"}):
             reason = BUSY_CHECK()
         self.assertIn("worldoftanks.exe", reason)
         self.assertIn("fsr41c2.exe", reason)
-        with mock.patch.object(fsr_replay.subprocess, "run", return_value=mock.Mock(stdout="explorer.exe")):
+        with mock.patch.object(running_instances, "running_process_names", return_value={"explorer.exe"}):
             self.assertEqual(BUSY_CHECK(), "")
 
     def test_launch_failure_reports_the_lab_reason_restoration_and_removes_the_copy(self):

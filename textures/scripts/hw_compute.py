@@ -11,15 +11,60 @@ from __future__ import annotations
 
 import ctypes
 import functools
+import importlib.metadata
+import importlib.util
+import json
 import os
 import subprocess
 import sys
+import tempfile
+import threading
+from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Union
 
 BELOW_NORMAL_PRIORITY_CLASS = 0x00004000
 THREAD_PRIORITY_BELOW_NORMAL = -1
 RELATION_PROCESSOR_CORE = 0
 ERROR_INSUFFICIENT_BUFFER = 122
+
+_KERNEL32_LOCK = threading.Lock()
+_KERNEL32_MOD: Any = None
+
+
+def get_kernel32() -> Any:
+    """Return ctypes WinDLL('kernel32') with argtypes/restype initialized once under a lock."""
+    global _KERNEL32_MOD
+    with _KERNEL32_LOCK:
+        if _KERNEL32_MOD is None:
+            from ctypes import wintypes
+
+            k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+            k32.GetLogicalProcessorInformationEx.argtypes = [
+                wintypes.DWORD, ctypes.c_void_p, ctypes.POINTER(wintypes.DWORD),
+            ]
+            k32.GetLogicalProcessorInformationEx.restype = wintypes.BOOL
+            k32.GetCurrentThread.argtypes = []
+            k32.GetCurrentThread.restype = wintypes.HANDLE
+            k32.GetCurrentProcess.argtypes = []
+            k32.GetCurrentProcess.restype = wintypes.HANDLE
+            k32.GetProcessAffinityMask.argtypes = [
+                wintypes.HANDLE, ctypes.POINTER(ctypes.c_size_t), ctypes.POINTER(ctypes.c_size_t),
+            ]
+            k32.GetProcessAffinityMask.restype = wintypes.BOOL
+            k32.SetThreadAffinityMask.argtypes = [wintypes.HANDLE, ctypes.c_size_t]
+            k32.SetThreadAffinityMask.restype = ctypes.c_size_t
+            k32.SetThreadPriority.argtypes = [wintypes.HANDLE, ctypes.c_int]
+            k32.SetThreadPriority.restype = wintypes.BOOL
+            k32.SetProcessAffinityMask.argtypes = [wintypes.HANDLE, ctypes.c_size_t]
+            k32.SetProcessAffinityMask.restype = wintypes.BOOL
+            k32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+            k32.OpenProcess.restype = wintypes.HANDLE
+            k32.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+            k32.WaitForSingleObject.restype = wintypes.DWORD
+            k32.CloseHandle.argtypes = [wintypes.HANDLE]
+            k32.CloseHandle.restype = wintypes.BOOL
+            _KERNEL32_MOD = k32
+        return _KERNEL32_MOD
 
 
 def _fallback_topology() -> Dict[str, Any]:
@@ -45,10 +90,8 @@ def detect_cpu_topology() -> Dict[str, Any]:
     try:
         from ctypes import wintypes
 
-        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32 = get_kernel32()
         get_lpi = kernel32.GetLogicalProcessorInformationEx
-        get_lpi.argtypes = [wintypes.DWORD, ctypes.c_void_p, ctypes.POINTER(wintypes.DWORD)]
-        get_lpi.restype = wintypes.BOOL
 
         buf_len = wintypes.DWORD(0)
         ok = get_lpi(RELATION_PROCESSOR_CORE, None, ctypes.byref(buf_len))
@@ -143,23 +186,10 @@ def pin_current_thread_ecores(e_cores_only: bool = True) -> bool:
         return False
 
     try:
-        from ctypes import wintypes
-
-        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-        get_thread = kernel32.GetCurrentThread
-        get_thread.restype = wintypes.HANDLE
-
-        set_affinity = kernel32.SetThreadAffinityMask
-        set_affinity.argtypes = [wintypes.HANDLE, ctypes.c_size_t]
-        set_affinity.restype = ctypes.c_size_t
-
-        set_priority = kernel32.SetThreadPriority
-        set_priority.argtypes = [wintypes.HANDLE, ctypes.c_int]
-        set_priority.restype = wintypes.BOOL
-
-        hthread = get_thread()
-        prev_mask = set_affinity(hthread, topo["e_core_mask"])
-        set_priority(hthread, THREAD_PRIORITY_BELOW_NORMAL)
+        kernel32 = get_kernel32()
+        hthread = kernel32.GetCurrentThread()
+        prev_mask = kernel32.SetThreadAffinityMask(hthread, topo["e_core_mask"])
+        kernel32.SetThreadPriority(hthread, THREAD_PRIORITY_BELOW_NORMAL)
         return bool(prev_mask)
     except Exception:
         return False
@@ -168,11 +198,8 @@ def pin_current_thread_ecores(e_cores_only: bool = True) -> bool:
 def _set_process_affinity(handle: int, mask: int) -> None:
     from ctypes import wintypes
 
-    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-    set_proc_affinity = kernel32.SetProcessAffinityMask
-    set_proc_affinity.argtypes = [wintypes.HANDLE, ctypes.c_size_t]
-    set_proc_affinity.restype = wintypes.BOOL
-    set_proc_affinity(wintypes.HANDLE(handle), mask)
+    kernel32 = get_kernel32()
+    kernel32.SetProcessAffinityMask(wintypes.HANDLE(handle), mask)
 
 
 def run_subprocess_ecore(
@@ -208,10 +235,41 @@ def run_subprocess_ecore(
     return subprocess.CompletedProcess(cmd, proc.returncode, stdout, stderr)
 
 
-@functools.lru_cache(maxsize=1)
-def _detect_compute_devices_cached() -> Dict[str, Any]:
-    """Probes CPU topology and OpenVINO NPU / iGPU device availability once."""
-    info = dict(detect_cpu_topology())
+_PROBE_CACHE_LOCK = threading.Lock()
+
+
+def _probe_cache_path() -> Path:
+    from textures.scripts import app_paths
+
+    if os.environ.get(app_paths.DATA_DIR_ENV, "").strip() or app_paths.is_installed():
+        return Path(app_paths.resolve_data_root()) / "compute_probe_cache.json"
+    base = os.environ.get("LOCALAPPDATA") or os.path.expanduser("~")
+    return Path(base) / "WOT-GIM" / "compute_probe_cache.json"
+
+
+def _openvino_pkg_version() -> Optional[str]:
+    if importlib.util.find_spec("openvino") is None:
+        return None
+    try:
+        return importlib.metadata.version("openvino")
+    except importlib.metadata.PackageNotFoundError:
+        return "unknown"
+
+
+def _compute_probe_signature() -> Dict[str, Any]:
+    adapters = [
+        {
+            "name": a.get("name", ""),
+            "vendor_id": a.get("vendor_id", 0),
+            "vram_bytes": a.get("vram_bytes", 0),
+        }
+        for a in list_gpu_adapters()
+    ]
+    return {"openvino_version": _openvino_pkg_version(), "adapters": adapters}
+
+
+def probe_openvino_inprocess() -> Dict[str, Any]:
+    """Run OpenVINO ov.Core() device discovery in the current process (called by worker subprocess)."""
     openvino_devices: List[str] = []
     npu_available = False
     igpu_available = False
@@ -245,11 +303,122 @@ def _detect_compute_devices_cached() -> Dict[str, Any]:
     except Exception:
         pass
 
-    info["openvino_devices"] = openvino_devices
-    info["npu_available"] = npu_available
-    info["igpu_available"] = igpu_available
+    out: Dict[str, Any] = {
+        "openvino_devices": openvino_devices,
+        "npu_available": npu_available,
+        "igpu_available": igpu_available,
+    }
     if dgpu_name:
-        info["dgpu_name"] = dgpu_name
+        out["dgpu_name"] = dgpu_name
+    return out
+
+
+def _load_probe_disk_cache(sig: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    cache_file = _probe_cache_path()
+    if not cache_file.is_file():
+        return None
+    try:
+        data = json.loads(cache_file.read_text(encoding="utf-8"))
+        if isinstance(data, dict) and data.get("version") == 1 and data.get("signature") == sig:
+            res = data.get("result")
+            if isinstance(res, dict) and isinstance(res.get("openvino_devices"), list):
+                return res
+    except (OSError, ValueError, TypeError):
+        pass
+    return None
+
+
+def _save_probe_disk_cache(sig: Dict[str, Any], result: Dict[str, Any]) -> None:
+    cache_file = _probe_cache_path()
+    try:
+        cache_file.parent.mkdir(parents=True, exist_ok=True)
+        payload = {"version": 1, "signature": sig, "result": result}
+        fd, tmp_path = tempfile.mkstemp(prefix=".probe_", suffix=".tmp", dir=str(cache_file.parent))
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                json.dump(payload, fh, separators=(",", ":"))
+            os.replace(tmp_path, cache_file)
+        finally:
+            if os.path.exists(tmp_path):
+                try:
+                    os.unlink(tmp_path)
+                except OSError:
+                    pass
+    except OSError:
+        pass
+
+
+def clear_compute_probe_cache() -> None:
+    _detect_compute_devices_cached.cache_clear()
+    try:
+        cache_file = _probe_cache_path()
+        if cache_file.is_file():
+            cache_file.unlink()
+    except OSError:
+        pass
+
+
+def _probe_openvino_via_subprocess() -> Dict[str, Any]:
+    """Probe OpenVINO devices in a short-lived child process so the GUI never loads OpenVINO DLLs."""
+    sig = _compute_probe_signature()
+    if sig["openvino_version"] is None:
+        return {"openvino_devices": [], "npu_available": False, "igpu_available": False}
+
+    with _PROBE_CACHE_LOCK:
+        cached = _load_probe_disk_cache(sig)
+    if cached is not None:
+        return cached
+
+    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if sys.platform == "win32" else 0
+    result: Dict[str, Any] = {"openvino_devices": [], "npu_available": False, "igpu_available": False}
+    try:
+        proc = subprocess.run(
+            [sys.executable, "-m", "unified.worker", "probe-compute", "--no-cache"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=20,
+            check=False,
+            creationflags=flags,
+        )
+        if proc.returncode == 0 and proc.stdout:
+            for line in proc.stdout.splitlines():
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    ev = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(ev, dict) and ev.get("event") == "result" and isinstance(ev.get("data"), dict):
+                    payload = ev["data"]
+                    result = {
+                        "openvino_devices": list(payload.get("openvino_devices") or []),
+                        "npu_available": bool(payload.get("npu_available", False)),
+                        "igpu_available": bool(payload.get("igpu_available", False)),
+                    }
+                    if payload.get("dgpu_name"):
+                        result["dgpu_name"] = str(payload["dgpu_name"])
+                    break
+    except (OSError, subprocess.SubprocessError):
+        return result
+
+    with _PROBE_CACHE_LOCK:
+        _save_probe_disk_cache(sig, result)
+    return result
+
+
+@functools.lru_cache(maxsize=1)
+def _detect_compute_devices_cached() -> Dict[str, Any]:
+    """Probes CPU topology and OpenVINO NPU / iGPU device availability once (via cached subprocess probe)."""
+    info = dict(detect_cpu_topology())
+    probe = _probe_openvino_via_subprocess()
+    info["openvino_devices"] = list(probe.get("openvino_devices") or [])
+    info["npu_available"] = bool(probe.get("npu_available", False))
+    info["igpu_available"] = bool(probe.get("igpu_available", False))
+    if probe.get("dgpu_name"):
+        info["dgpu_name"] = probe["dgpu_name"]
     return info
 
 

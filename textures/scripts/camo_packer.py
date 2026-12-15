@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import os
 
 import math
@@ -7,10 +9,10 @@ import threading
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import Callable, Dict, List, Optional, Tuple, Any
+from typing import TYPE_CHECKING, Callable, Dict, List, Optional, Tuple, Any
 
-import numpy as np
-from PIL import Image
+if TYPE_CHECKING:
+    from PIL import Image
 
 from textures.scripts.hw_compute import (
     pin_current_thread_ecores,
@@ -104,6 +106,9 @@ def get_camo_rgba(
     cancel_event: Optional[threading.Event] = None,
 ) -> Image.Image:
     """Retrieves custom override, cached 4K/2K PNG, or extracts and seamlessly wrap-upscales a vanilla camouflage DDS."""
+    import numpy as np
+    from PIL import Image
+
     base_name = Path(vfs_rel_dds).stem
     tag = work_tag or base_name
     override = _find_custom_override(src_textures_dir, base_name, texconv_path, work_dir, e_cores_only=e_cores_only)

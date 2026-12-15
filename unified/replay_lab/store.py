@@ -9,9 +9,14 @@ import re
 import stat
 import struct
 import subprocess
+import tempfile
+import threading
+from collections import OrderedDict
 from functools import lru_cache
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Tuple
+
+from textures.scripts import app_paths
 
 WOTREPLAY_MAGIC = 0x11323212
 WOTREPLAY_MAGIC_CURRENT = 0x11343212
@@ -199,15 +204,102 @@ def enrich_client_replays(replays: List[Dict[str, Any]], game_dir: str) -> List[
     return enriched
 
 
-@lru_cache(maxsize=20000)  # a full folder can hold thousands, and reading them again takes seconds
+_REPLAY_META_LOCK = threading.Lock()
+_REPLAY_META_MEM_MAX = 2048
+_REPLAY_META_DISK_MAX = 4096
+_REPLAY_META_MEM: "OrderedDict[Tuple[str, int, int], Dict[str, Any]]" = OrderedDict()
+_REPLAY_DISK_LOADED_PATH: str | None = None
+_REPLAY_DISK_DATA: "OrderedDict[str, Dict[str, Any]]" = OrderedDict()
+
+
+def _replay_meta_cache_path() -> Path:
+    if os.environ.get("WOT_GIM_REPLAY_LAB_DIR"):
+        return Path(os.environ["WOT_GIM_REPLAY_LAB_DIR"]) / "replay_meta_cache.json"
+    if os.environ.get(app_paths.DATA_DIR_ENV, "").strip() or app_paths.is_installed():
+        return Path(app_paths.resolve_data_root()) / "replay_meta_cache.json"
+    return replay_lab_dir() / "replay_meta_cache.json"
+
+
+def _should_persist_replays(replays_dir: Path) -> bool:
+    if os.environ.get("WOT_GIM_REPLAY_LAB_DIR") or os.environ.get(app_paths.DATA_DIR_ENV, "").strip():
+        return True
+    tmp = os.path.normcase(os.path.abspath(tempfile.gettempdir()))
+    norm = os.path.normcase(os.path.abspath(str(replays_dir)))
+    return not (norm == tmp or norm.startswith(tmp + os.sep))
+
+
+def _replay_disk_key(filename: str, size: int, mtime_ns: int) -> str:
+    return f"{filename}\0{size}\0{mtime_ns}"
+
+
+def _load_replay_disk_locked(cache_file: Path) -> None:
+    global _REPLAY_DISK_LOADED_PATH
+    key_path = str(cache_file)
+    if _REPLAY_DISK_LOADED_PATH == key_path:
+        return
+    _REPLAY_DISK_LOADED_PATH = key_path
+    _REPLAY_DISK_DATA.clear()
+    if not cache_file.is_file():
+        return
+    try:
+        raw = json.loads(cache_file.read_text(encoding="utf-8"))
+        if not isinstance(raw, dict) or raw.get("version") != 1:
+            return
+        entries = raw.get("entries")
+        if not isinstance(entries, dict):
+            return
+        for k, v in list(entries.items())[-_REPLAY_META_DISK_MAX:]:
+            if isinstance(k, str) and isinstance(v, dict):
+                _REPLAY_DISK_DATA[k] = v
+    except (OSError, ValueError, TypeError):
+        pass
+
+
+def _save_replay_disk_locked(cache_file: Path) -> None:
+    try:
+        cache_file.parent.mkdir(parents=True, exist_ok=True)
+        while len(_REPLAY_DISK_DATA) > _REPLAY_META_DISK_MAX:
+            _REPLAY_DISK_DATA.popitem(last=False)
+        payload = {"version": 1, "entries": dict(_REPLAY_DISK_DATA)}
+        fd, tmp_path = tempfile.mkstemp(prefix=".replay_meta_", suffix=".tmp", dir=str(cache_file.parent))
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                json.dump(payload, fh, separators=(",", ":"))
+            os.replace(tmp_path, cache_file)
+        finally:
+            if os.path.exists(tmp_path):
+                try:
+                    os.unlink(tmp_path)
+                except OSError:
+                    pass
+    except OSError:
+        pass
+
+
+def clear_replay_metadata_cache() -> None:
+    global _REPLAY_DISK_LOADED_PATH
+    with _REPLAY_META_LOCK:
+        _REPLAY_META_MEM.clear()
+        _REPLAY_DISK_DATA.clear()
+        _REPLAY_DISK_LOADED_PATH = None
+        _listed_metadata.cache_clear()
+        try:
+            cache_file = _replay_meta_cache_path()
+            if cache_file.is_file():
+                cache_file.unlink()
+        except OSError:
+            pass
+
+
+@lru_cache(maxsize=2048)  # bounded LRU; full folder persists across restarts via replay_meta_cache.json
 def _listed_metadata(path: Path, size: int, _mtime_ns: int) -> Dict[str, Any]:
     return _parse_metadata(path, size)
 
 
-def list_client_replays(game_dir: str, limit: int = 100) -> List[Dict[str, Any]]:
-    """Scan <game_dir>/replays/*.wotreplay newest-first and parse metadata. A limit of 0 lists them all."""
+def list_client_replays_page(game_dir: str, limit: int = 100, offset: int = 0) -> Tuple[List[Dict[str, Any]], int]:
+    """Scan <game_dir>/replays/*.wotreplay newest-first, returning (page, total). limit=0 returns all."""
     if not game_dir:
-        return []
+        return [], 0
     replays_dir = Path(game_dir) / "replays"
     candidates: List[tuple[os.stat_result, Path]] = []
     try:
@@ -222,18 +314,76 @@ def list_client_replays(game_dir: str, limit: int = 100) -> List[Dict[str, Any]]
                 if stat.S_ISREG(info.st_mode):
                     candidates.append((info, Path(entry.path)))
     except OSError:
-        return []
+        return [], 0
+    total = len(candidates)
     candidates.sort(key=lambda pair: pair[0].st_mtime_ns, reverse=True)
+    if offset > 0:
+        candidates = candidates[offset:]
     if limit > 0:
         candidates = candidates[:limit]
+
+    use_disk = _should_persist_replays(replays_dir)
+    cache_file = _replay_meta_cache_path()
+    if use_disk:
+        with _REPLAY_META_LOCK:
+            _load_replay_disk_locked(cache_file)
+
     out: List[Dict[str, Any]] = []
+    disk_dirty = False
+    new_disk_entries: List[Tuple[str, Dict[str, Any]]] = []
+
     for info, entry in candidates:
-        try:
-            metadata = _listed_metadata(entry, info.st_size, info.st_mtime_ns)
-        except OSError:
-            metadata = _parse_metadata(entry, 0)
+        mem_key = (entry.name, info.st_size, info.st_mtime_ns)
+        metadata: Dict[str, Any] | None = None
+        with _REPLAY_META_LOCK:
+            cached_mem = _REPLAY_META_MEM.get(mem_key)
+            if cached_mem is not None:
+                _REPLAY_META_MEM.move_to_end(mem_key)
+                metadata = {**cached_mem, "path": str(entry)}
+            elif use_disk:
+                dkey = _replay_disk_key(entry.name, info.st_size, info.st_mtime_ns)
+                cached_disk = _REPLAY_DISK_DATA.get(dkey)
+                if cached_disk is not None:
+                    _REPLAY_DISK_DATA.move_to_end(dkey)
+                    metadata = {**cached_disk, "path": str(entry)}
+                    _REPLAY_META_MEM[mem_key] = metadata
+                    _REPLAY_META_MEM.move_to_end(mem_key)
+                    while len(_REPLAY_META_MEM) > _REPLAY_META_MEM_MAX:
+                        _REPLAY_META_MEM.popitem(last=False)
+
+        if metadata is None:
+            try:
+                metadata = _parse_metadata(entry, info.st_size)
+            except OSError:
+                metadata = _parse_metadata(entry, 0)
+            with _REPLAY_META_LOCK:
+                _REPLAY_META_MEM[mem_key] = metadata
+                _REPLAY_META_MEM.move_to_end(mem_key)
+                while len(_REPLAY_META_MEM) > _REPLAY_META_MEM_MAX:
+                    _REPLAY_META_MEM.popitem(last=False)
+            if use_disk:
+                dkey = _replay_disk_key(entry.name, info.st_size, info.st_mtime_ns)
+                compact = {k: v for k, v in metadata.items() if k != "path"}
+                new_disk_entries.append((dkey, compact))
+                disk_dirty = True
+
         out.append({**metadata, "mtime": info.st_mtime})
-    return out
+
+    if use_disk and disk_dirty:
+        with _REPLAY_META_LOCK:
+            _load_replay_disk_locked(cache_file)
+            for dkey, compact in new_disk_entries:
+                _REPLAY_DISK_DATA[dkey] = compact
+                _REPLAY_DISK_DATA.move_to_end(dkey)
+            _save_replay_disk_locked(cache_file)
+
+    return out, total
+
+
+def list_client_replays(game_dir: str, limit: int = 100, offset: int = 0) -> List[Dict[str, Any]]:
+    """Scan <game_dir>/replays/*.wotreplay newest-first and parse metadata. A limit of 0 lists them all."""
+    replays, _total = list_client_replays_page(game_dir, limit=limit, offset=offset)
+    return replays
 
 
 def is_wot_running(*, lightweight: bool = False) -> bool:

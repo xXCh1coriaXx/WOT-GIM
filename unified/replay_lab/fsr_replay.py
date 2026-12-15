@@ -133,11 +133,12 @@ def _log_path() -> Path:
 
 def _busy() -> str:
     try:
-        listing = subprocess.run(["tasklist.exe", "/NH"], capture_output=True, text=True, timeout=10, check=True,
-                                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).stdout.lower()
-    except (OSError, subprocess.SubprocessError) as err:
+        from unified import running_instances  # noqa: PLC0415
+
+        names = running_instances.running_process_names()
+    except OSError as err:
         return f"Can't check running programs: {err}."
-    running = [name for name in BUSY if name in listing]
+    running = [name for name in BUSY if name in names]
     return f"Close {', '.join(running)} first." if running else ""
 
 

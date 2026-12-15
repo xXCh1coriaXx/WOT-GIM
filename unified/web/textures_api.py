@@ -6,8 +6,10 @@ import zipfile
 from pathlib import Path
 from typing import Any, Dict, Optional
 
-from textures.scripts.build_mod import DEFAULT_OUT_DIR
+from textures.scripts import app_paths
 from textures.scripts.wot_common import normalize_tank_wotmod, parse_dds_header
+
+DEFAULT_OUT_DIR = app_paths.OUT_DIR
 
 def _classify_tank_texture(rel_base: str) -> tuple[str, str, Optional[str]]:
     """Return (part_id, part_label, skin_name) for a tank texture rel_base."""

@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import os
 
 import math
@@ -10,10 +12,10 @@ from collections import deque
 from functools import lru_cache
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import Callable, Collection, Dict, Optional, Tuple, Any
+from typing import TYPE_CHECKING, Callable, Collection, Dict, Optional, Tuple, Any
 
-import numpy as np
-from PIL import Image
+if TYPE_CHECKING:
+    from PIL import Image
 
 from textures.scripts.hw_compute import (
     pin_current_thread_ecores,
@@ -281,6 +283,9 @@ def get_source_rgba(
     Retrieves or generates target RGBA image for texture.
     Checks qualified custom override and source-aware cache before upscaling vanilla textures.
     """
+    import numpy as np
+    from PIL import Image
+
     base_name = Path(rel_base_no_ext).name
     tag = work_tag or base_name
     override_dir = "/".join((nation, vehicle_dir, *rel_base_no_ext.replace("\\", "/").split("/")[:-1]))

@@ -11,12 +11,14 @@ from pathlib import Path
 from typing import Any, Dict, Optional
 from urllib.parse import parse_qs, urlparse
 
+from textures.scripts import app_paths
 from textures.scripts.wot_discovery import (
     CONFIG_IO_LOCK as CONFIG_IO_LOCK,
 )
 from unified.web.desktop_shell import (
     DESKTOP_ACTIVATE_PATH,
     STATIC_DIR,
+    _runtime_paths,
     _spawn_replacement_gui,
     _tk_browse_folder,
     _wg,
@@ -36,6 +38,41 @@ from unified.web import routes as _registered_routes  # noqa: F401
 from unified.web.textures_api import (
     _encode_texture_png,
 )
+
+
+def _is_allowed_open_folder(config_path: str, real_target: Path) -> bool:
+    """Restrict /api/open-folder to WOT G.I.M storage/app/replay/capture folders and configured game_dir."""
+    roots: list[str] = [app_paths.APP_ROOT, app_paths.DATA_ROOT]
+    try:
+        from unified.replay_lab.store import replay_lab_dir  # noqa: PLC0415
+
+        roots.append(str(replay_lab_dir()))
+    except Exception:
+        pass
+    try:
+        from unified.unified_core import ensure_unified_config  # noqa: PLC0415
+        from unified.web.capture_api import capture_folder  # noqa: PLC0415
+
+        cfg = ensure_unified_config(config_path) if config_path and os.path.isfile(config_path) else {}
+        if cfg.get("game_dir"):
+            roots.append(str(cfg["game_dir"]))
+        paths = _runtime_paths(cfg)
+        for key in ("storage_root", "cache_dir", "out_dir", "ov_cache_dir", "attachment_cache_dir"):
+            if paths.get(key):
+                roots.append(str(paths[key]))
+        roots.append(str(capture_folder(cfg)))
+    except Exception:
+        pass
+    for raw in roots:
+        if not raw:
+            continue
+        try:
+            root = Path(os.path.realpath(os.path.abspath(raw)))
+            if real_target == root or real_target.is_relative_to(root):
+                return True
+        except OSError:
+            continue
+    return False
 
 def make_handler(config_path: str, job_mgr: JobManager):
     session_token = secrets.token_urlsafe(32)
@@ -376,9 +413,13 @@ def make_handler(config_path: str, job_mgr: JobManager):
                 if not os.path.isdir(target):
                     self._send_json(400, {"error": f"That folder doesn't exist yet: {target}"})
                     return
+                real_target = Path(os.path.realpath(target))
+                if not _is_allowed_open_folder(self.config_file_path, real_target):
+                    self._send_json(403, {"error": "That folder is outside WOT G.I.M and game directories"})
+                    return
                 try:
                     if hasattr(os, "startfile"):
-                        os.startfile(os.path.realpath(target))
+                        os.startfile(str(real_target))
                     self._send_json(200, {"ok": True})
                 except OSError as err:
                     self._send_json(500, {"error": f"Could not open folder: {err}"})

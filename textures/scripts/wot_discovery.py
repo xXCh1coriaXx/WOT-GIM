@@ -15,6 +15,7 @@ import struct
 import xml.etree.ElementTree as ET
 import zipfile
 from collections import OrderedDict
+from contextlib import contextmanager
 from pathlib import Path
 from dataclasses import asdict, dataclass, replace
 from functools import lru_cache
@@ -39,7 +40,9 @@ from .app_paths import (
 )
 
 _LEVEL_PKG_RE = re.compile(r"vehicles_level_(\d+)_hd", re.IGNORECASE)
-_CATALOG_CACHE: Dict[Tuple[str, str], List[Dict[str, Any]]] = {}
+_CATALOG_CACHE_LOCK = threading.Lock()
+_CATALOG_CACHE_MAX = 16
+_CATALOG_CACHE: "OrderedDict[Tuple[str, str], List[Dict[str, Any]]]" = OrderedDict()
 
 DEFAULT_AM_MODEL = "4x-PBRify_UpscalerSPANV4"
 DEFAULT_ANM_MODEL = "4x-Normal-RG0-DXT5nm"
@@ -53,7 +56,11 @@ DEFAULT_SCALES: Dict[str, int] = {
 _DISCOVERY_CACHE_LOCK = threading.Lock()
 _DISCOVERY_CACHE_FILE = os.path.join(_DATA_OUT_DIR, ".discovery_cache.json")
 _DISCOVERY_DISK_LOADED = False
-_DISCOVERY_DISK_DATA: Dict[str, Dict[str, Any]] = {"tanks": {}, "camos": {}}
+_DISCOVERY_DISK_TANKS_MAX = 64
+_DISCOVERY_DISK_CAMOS_MAX = 8
+_DISCOVERY_BATCH_DEPTH = 0
+_DISCOVERY_DISK_DIRTY = False
+_DISCOVERY_DISK_DATA: Dict[str, OrderedDict[str, Any]] = {"tanks": OrderedDict(), "camos": OrderedDict()}
 
 
 def _is_temp_dir_path(path: str) -> bool:
@@ -79,28 +86,38 @@ def _load_discovery_disk_locked() -> None:
             data = json.load(f)
         if isinstance(data, dict) and data.get("version") == 3:
             if isinstance(data.get("tanks"), dict):
-                _DISCOVERY_DISK_DATA["tanks"] = data["tanks"]
+                _DISCOVERY_DISK_DATA["tanks"] = OrderedDict(list(data["tanks"].items())[-_DISCOVERY_DISK_TANKS_MAX:])
             if isinstance(data.get("camos"), dict):
-                _DISCOVERY_DISK_DATA["camos"] = data["camos"]
+                _DISCOVERY_DISK_DATA["camos"] = OrderedDict(list(data["camos"].items())[-_DISCOVERY_DISK_CAMOS_MAX:])
     except Exception:
         pass
 
 
+def _trim_discovery_disk_locked() -> None:
+    while len(_DISCOVERY_DISK_DATA["tanks"]) > _DISCOVERY_DISK_TANKS_MAX:
+        _DISCOVERY_DISK_DATA["tanks"].popitem(last=False)
+    while len(_DISCOVERY_DISK_DATA["camos"]) > _DISCOVERY_DISK_CAMOS_MAX:
+        _DISCOVERY_DISK_DATA["camos"].popitem(last=False)
+
+
 def _save_discovery_disk_locked() -> None:
+    global _DISCOVERY_DISK_DIRTY
+    _trim_discovery_disk_locked()
     try:
         parent = os.path.dirname(os.path.abspath(_DISCOVERY_CACHE_FILE))
         if not os.path.isdir(parent):
             return
         payload = {
             "version": 3,
-            "tanks": dict(list(_DISCOVERY_DISK_DATA["tanks"].items())[-64:]),
-            "camos": dict(list(_DISCOVERY_DISK_DATA["camos"].items())[-8:]),
+            "tanks": dict(_DISCOVERY_DISK_DATA["tanks"]),
+            "camos": dict(_DISCOVERY_DISK_DATA["camos"]),
         }
         fd, tmp_path = tempfile.mkstemp(prefix=".disc_cache_", suffix=".tmp", dir=parent)
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as f:
                 json.dump(payload, f, separators=(",", ":"))
             os.replace(tmp_path, _DISCOVERY_CACHE_FILE)
+            _DISCOVERY_DISK_DIRTY = False
         finally:
             if os.path.exists(tmp_path):
                 try:
@@ -109,6 +126,30 @@ def _save_discovery_disk_locked() -> None:
                     pass
     except Exception:
         pass
+
+
+def _mark_or_flush_discovery_disk_locked() -> None:
+    global _DISCOVERY_DISK_DIRTY
+    _trim_discovery_disk_locked()
+    if _DISCOVERY_BATCH_DEPTH > 0:
+        _DISCOVERY_DISK_DIRTY = True
+    else:
+        _save_discovery_disk_locked()
+
+
+@contextmanager
+def batch_discovery_cache():
+    """Defer .discovery_cache.json disk flushes until the outermost batch completes."""
+    global _DISCOVERY_BATCH_DEPTH
+    with _DISCOVERY_CACHE_LOCK:
+        _DISCOVERY_BATCH_DEPTH += 1
+    try:
+        yield
+    finally:
+        with _DISCOVERY_CACHE_LOCK:
+            _DISCOVERY_BATCH_DEPTH = max(0, _DISCOVERY_BATCH_DEPTH - 1)
+            if _DISCOVERY_BATCH_DEPTH == 0 and _DISCOVERY_DISK_DIRTY:
+                _save_discovery_disk_locked()
 
 
 def _discovery_key_hash(obj: Any) -> str:
@@ -238,8 +279,12 @@ def scan_vehicle_catalog(game_dir: str, force: bool = False) -> List[Dict[str, A
         return []
 
     cache_key = (info["game_dir"], info["version"])
-    if not force and cache_key in _CATALOG_CACHE:
-        return [dict(item, skin_dirs=list(item["skin_dirs"])) for item in _CATALOG_CACHE[cache_key]]
+    if not force:
+        with _CATALOG_CACHE_LOCK:
+            cached = _CATALOG_CACHE.get(cache_key)
+            if cached is not None:
+                _CATALOG_CACHE.move_to_end(cache_key)
+                return [dict(item, skin_dirs=list(item["skin_dirs"])) for item in cached]
 
     catalog: Dict[Tuple[str, str], Dict[str, Any]] = {}
     hd_pkgs = [p for p in info["packages"] if _is_hd_vehicle_pkg(os.path.basename(p))]
@@ -302,7 +347,11 @@ def scan_vehicle_catalog(game_dir: str, force: bool = False) -> List[Dict[str, A
         })
 
     result.sort(key=lambda r: (r["tier"], r["nation"], r["display_name"]))
-    _CATALOG_CACHE[cache_key] = result
+    with _CATALOG_CACHE_LOCK:
+        _CATALOG_CACHE[cache_key] = result
+        _CATALOG_CACHE.move_to_end(cache_key)
+        while len(_CATALOG_CACHE) > _CATALOG_CACHE_MAX:
+            _CATALOG_CACHE.popitem(last=False)
     return [dict(item, skin_dirs=list(item["skin_dirs"])) for item in result]
 
 
@@ -389,7 +438,8 @@ def _resolve_tank_textures_cached(
         with _DISCOVERY_CACHE_LOCK:
             _load_discovery_disk_locked()
             _DISCOVERY_DISK_DATA["tanks"][disk_key] = [list(r) for r in out]
-            _save_discovery_disk_locked()
+            _DISCOVERY_DISK_DATA["tanks"].move_to_end(disk_key)
+            _mark_or_flush_discovery_disk_locked()
     return out
 
 
@@ -634,7 +684,8 @@ def _scan_camos(game_dir: str, _version: str,
                 k: {**asdict(v), "aliases": list(v.aliases), "palette": [list(c) for c in v.palette]}
                 for k, v in result.items()
             }
-            _save_discovery_disk_locked()
+            _DISCOVERY_DISK_DATA["camos"].move_to_end(disk_key)
+            _mark_or_flush_discovery_disk_locked()
     return result
 
 
@@ -655,7 +706,8 @@ def rescan_client_catalogs(game_dir: str) -> None:
     if not detect_client_paths(game_dir)["valid"]:
         return
 
-    _CATALOG_CACHE.clear()
+    with _CATALOG_CACHE_LOCK:
+        _CATALOG_CACHE.clear()
     _resolve_tank_textures_cached.cache_clear()
     _tank_members_by_vehicle.cache_clear()
     _resolve_camo_specs_cached.cache_clear()
@@ -667,8 +719,9 @@ def rescan_client_catalogs(game_dir: str) -> None:
             entries.clear()
         _save_discovery_disk_locked()
 
-    scan_vehicle_catalog(game_dir)
-    scan_camo_catalog(game_dir)
+    with batch_discovery_cache():
+        scan_vehicle_catalog(game_dir)
+        scan_camo_catalog(game_dir)
 
 
 def scan_camo_catalog(game_dir: str, force: bool = False) -> Dict[str, CamoTexture]:

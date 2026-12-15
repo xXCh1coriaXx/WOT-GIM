@@ -1,18 +1,21 @@
 """Build and validate the shared attachment texture WOTMOD."""
 
+from __future__ import annotations
+
 import json
 import os
 import threading
 import xml.etree.ElementTree as ET
+from collections import OrderedDict
 from contextlib import ExitStack
 from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from typing import Optional
+from typing import TYPE_CHECKING, Optional
 from zipfile import BadZipFile, ZIP_STORED, ZipFile
 
-import numpy as np
-from PIL import Image
+if TYPE_CHECKING:
+    from PIL import Image
 
 from textures.scripts.build_mod import (
     DEFAULT_CACHE_DIR, DEFAULT_REALESRGAN, DEFAULT_TEXCONV, BuildCancelled, _check_cancel,
@@ -43,14 +46,26 @@ def _normal_model() -> str:
 
 
 _CACHE_LOCKS_GUARD = threading.Lock()
-_CACHE_LOCKS: dict[str, threading.Lock] = {}
+_CACHE_LOCKS_MAX = 256
+_CACHE_LOCKS: "OrderedDict[str, threading.Lock]" = OrderedDict()
 
 
 def _cache_lock_for(path: Path) -> threading.Lock:
     """Per-cache-file lock so concurrent builds share one AI upscale."""
     key = os.path.normcase(os.path.abspath(str(path)))
     with _CACHE_LOCKS_GUARD:
-        return _CACHE_LOCKS.setdefault(key, threading.Lock())
+        lock = _CACHE_LOCKS.get(key)
+        if lock is None:
+            lock = threading.Lock()
+            _CACHE_LOCKS[key] = lock
+        _CACHE_LOCKS.move_to_end(key)
+        if len(_CACHE_LOCKS) > _CACHE_LOCKS_MAX:
+            for old_key in list(_CACHE_LOCKS):
+                if old_key != key and not _CACHE_LOCKS[old_key].locked():
+                    del _CACHE_LOCKS[old_key]
+                    if len(_CACHE_LOCKS) <= _CACHE_LOCKS_MAX:
+                        break
+        return lock
 
 
 def checked_dds(data: bytes) -> dict:
@@ -82,6 +97,8 @@ def upscaled_top(packages, package, entry, work, tag, wrap, compute_mode="auto",
                  e_cores_only=True, model=MODEL, cache_dir=None, cancel_event: Optional[threading.Event] = None,
                  eff_scale_override: Optional[int] = None):
     """Upscale an albedo texture; returns (source, info, encoded top mips, encoded info)."""
+    from PIL import Image
+
     _check_cancel(cancel_event)
     source = packages[package].read(entry)
     info = checked_dds(source)
@@ -130,6 +147,9 @@ def upscaled_top(packages, package, entry, work, tag, wrap, compute_mode="auto",
 
 def _upscale_dxt5nm(src: Image.Image, size, model, work, tag, compute_mode, e_cores_only, cancel_event) -> Image.Image:
     """AI-upscale a WoT DXT5nm normal (X in alpha, Y in green, red mask) the way tank ANMs are."""
+    import numpy as np
+    from PIL import Image
+
     arr = np.asarray(src.convert("RGBA"))
     packed = np.stack([arr[:, :, 3], arr[:, :, 1], np.zeros(arr.shape[:2], dtype=np.uint8)], axis=2)
     try:
@@ -153,6 +173,8 @@ def _upscale_dxt5nm(src: Image.Image, size, model, work, tag, compute_mode, e_co
 
 def _with_source_blue(target: Image.Image, source: Image.Image) -> Image.Image:
     """Put the source's blue channel back into an upscaled DXT5nm normal (the AI pass zeroes it)."""
+    from PIL import Image
+
     blue = source.convert("RGBA").getchannel("B")
     lo, hi = blue.getextrema()
     blue = Image.new("L", target.size, lo) if lo == hi else blue.resize(target.size, Image.Resampling.LANCZOS)
@@ -164,6 +186,8 @@ def upscaled_companion(packages, package, entry, work, tag, compute_mode="auto",
                        e_cores_only=True, cache_dir=None, cancel_event: Optional[threading.Event] = None,
                        eff_scale_override: Optional[int] = None):
     """Upscale a DXT5nm normal with the tank ANM model (Lanczos when it is not installed)."""
+    from PIL import Image
+
     _check_cancel(cancel_event)
     source = packages[package].read(entry)
     info = checked_dds(source)
@@ -217,7 +241,8 @@ def _dds_header(archive, member):
 
 
 _PKG_DDS_LOCK = threading.Lock()
-_PKG_DDS_HEADER_CACHE: dict[tuple[str, int, int, str], tuple[int, int, dict]] = {}
+_PKG_DDS_HEADER_CACHE_MAX = 512
+_PKG_DDS_HEADER_CACHE: "OrderedDict[tuple[str, int, int, str], tuple[int, int, dict]]" = OrderedDict()
 
 
 def _cached_dds_header(package: str, member: str, archive_map: dict, stack: ExitStack):
@@ -225,8 +250,9 @@ def _cached_dds_header(package: str, member: str, archive_map: dict, stack: Exit
     key = (package, st.st_mtime_ns, st.st_size, member)
     with _PKG_DDS_LOCK:
         cached = _PKG_DDS_HEADER_CACHE.get(key)
-    if cached is not None:
-        return cached
+        if cached is not None:
+            _PKG_DDS_HEADER_CACHE.move_to_end(key)
+            return cached
     archive = archive_map.get(package)
     if archive is None:
         archive = stack.enter_context(ZipFile(package))
@@ -235,6 +261,9 @@ def _cached_dds_header(package: str, member: str, archive_map: dict, stack: Exit
     val = (info.CRC, info.file_size, dds)
     with _PKG_DDS_LOCK:
         _PKG_DDS_HEADER_CACHE[key] = val
+        _PKG_DDS_HEADER_CACHE.move_to_end(key)
+        while len(_PKG_DDS_HEADER_CACHE) > _PKG_DDS_HEADER_CACHE_MAX:
+            _PKG_DDS_HEADER_CACHE.popitem(last=False)
     return val
 
 

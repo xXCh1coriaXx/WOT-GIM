@@ -7,13 +7,18 @@ away from shell explosions and dying tanks. The game resolves gun effects to the
 
 from __future__ import annotations
 
-import glob
+import fnmatch
 import json
 import os
+import tempfile
+import threading
 import uuid
 import zipfile
 from functools import lru_cache
+from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
+
+from textures.scripts import app_paths
 
 PREFAB_ROOT = "content/EffectPrefabs/"
 REPLAY_PREFAB_ROOT = PREFAB_ROOT + "wotgim_replay/"
@@ -255,46 +260,155 @@ def amplify_shot_prefab(raw_bytes: bytes) -> bytes:
     return json.dumps(data, ensure_ascii=False, indent="\t").encode("utf-8")
 
 
-@lru_cache(maxsize=64)
-def _pkg_has_member(norm_pkg: str, size: int, mtime_ns: int, member: str) -> bool:
+_SOURCE_CACHE_LOCK = threading.Lock()
+
+
+def _source_cache_path() -> Path:
+    if os.environ.get(app_paths.DATA_DIR_ENV, "").strip() or app_paths.is_installed():
+        return Path(app_paths.resolve_data_root()) / "blast_wave_sources.json"
+    base = os.environ.get("LOCALAPPDATA") or os.path.expanduser("~")
+    return Path(base) / "WOT-GIM" / "blast_wave_sources.json"
+
+
+def _should_persist_cache(norm_pkgs_dir: str) -> bool:
+    if os.environ.get(app_paths.DATA_DIR_ENV, "").strip():
+        return True
+    tmp = os.path.normcase(os.path.abspath(tempfile.gettempdir()))
+    return not (norm_pkgs_dir == tmp or norm_pkgs_dir.startswith(tmp + os.sep))
+
+
+def _scan_pkg_for_sources(pkg_path: str, pkg_name: str) -> Tuple[List[str], List[str]]:
+    wanted_shots = [
+        member for pkg_pattern, member in SHOT_PREFAB_TARGETS
+        if fnmatch.fnmatchcase(pkg_name.lower(), pkg_pattern.lower())
+    ]
+    found_shots: List[str] = []
+    groundwaves: List[str] = []
     try:
-        with zipfile.ZipFile(norm_pkg, "r") as zf:
-            try:
-                zf.getinfo(member)
-                return True
-            except KeyError:
-                return False
+        with zipfile.ZipFile(pkg_path, "r") as zf:
+            names = zf.namelist()
+            name_set = set(names)
+            for member in wanted_shots:
+                if member in name_set:
+                    found_shots.append(member)
+            for name in names:
+                if name.startswith(GROUNDWAVE_FOLDER) and name.endswith(".prefab"):
+                    groundwaves.append(name)
     except (OSError, zipfile.BadZipFile):
-        return False
+        return [], []
+    return found_shots, groundwaves
+
+
+def _load_source_disk_cache(cache_file: Path) -> Dict[str, Any]:
+    if not cache_file.is_file():
+        return {"version": 1, "dirs": {}}
+    try:
+        data = json.loads(cache_file.read_text(encoding="utf-8"))
+        if isinstance(data, dict) and data.get("version") == 1 and isinstance(data.get("dirs"), dict):
+            return data
+    except (OSError, ValueError, TypeError):
+        pass
+    return {"version": 1, "dirs": {}}
+
+
+def _save_source_disk_cache(cache_file: Path, payload: Dict[str, Any]) -> None:
+    try:
+        cache_file.parent.mkdir(parents=True, exist_ok=True)
+        fd, tmp_path = tempfile.mkstemp(prefix=".bw_src_", suffix=".tmp", dir=str(cache_file.parent))
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                json.dump(payload, fh, separators=(",", ":"))
+            os.replace(tmp_path, cache_file)
+        finally:
+            if os.path.exists(tmp_path):
+                try:
+                    os.unlink(tmp_path)
+                except OSError:
+                    pass
+    except OSError:
+        pass
 
 
 @lru_cache(maxsize=8)
-def _locate_sources_cached(norm_pkgs_dir: str, _mtime_ns: int) -> Tuple[Tuple[str, int, int, str], ...]:
+def _locate_sources_cached(
+    norm_pkgs_dir: str,
+    pkg_stamps: Tuple[Tuple[str, int, int], ...],
+) -> Tuple[Tuple[str, int, int, str], ...]:
+    use_disk = _should_persist_cache(norm_pkgs_dir)
+    cache_file = _source_cache_path()
+    disk_data: Dict[str, Any] = {"version": 1, "dirs": {}}
+    cached_pkgs: Dict[str, Any] = {}
+    if use_disk:
+        with _SOURCE_CACHE_LOCK:
+            disk_data = _load_source_disk_cache(cache_file)
+            dir_rec = disk_data["dirs"].get(norm_pkgs_dir)
+            if isinstance(dir_rec, dict) and isinstance(dir_rec.get("pkgs"), dict):
+                cached_pkgs = dir_rec["pkgs"]
+
+    per_pkg: Dict[str, Tuple[str, int, int, List[str], List[str]]] = {}
+    new_pkgs_json: Dict[str, Any] = {}
+    dirty = False
+
+    for pkg_name, size, mtime_ns in pkg_stamps:
+        pkg_path = os.path.join(norm_pkgs_dir, pkg_name)
+        rec = cached_pkgs.get(pkg_name)
+        if (
+            isinstance(rec, dict)
+            and rec.get("size") == size
+            and rec.get("mtime_ns") == mtime_ns
+            and isinstance(rec.get("shots"), list)
+            and isinstance(rec.get("groundwaves"), list)
+        ):
+            shots = [str(s) for s in rec["shots"]]
+            gws = [str(g) for g in rec["groundwaves"]]
+        else:
+            shots, gws = _scan_pkg_for_sources(pkg_path, pkg_name)
+            dirty = True
+        per_pkg[pkg_name] = (pkg_path, size, mtime_ns, shots, gws)
+        new_pkgs_json[pkg_name] = {
+            "size": size,
+            "mtime_ns": mtime_ns,
+            "shots": shots,
+            "groundwaves": gws,
+        }
+
+    if len(cached_pkgs) != len(new_pkgs_json):
+        dirty = True
+
+    if use_disk and dirty:
+        with _SOURCE_CACHE_LOCK:
+            latest = _load_source_disk_cache(cache_file)
+            latest["dirs"][norm_pkgs_dir] = {"pkgs": new_pkgs_json}
+            if len(latest["dirs"]) > 8:
+                for old_key in list(latest["dirs"].keys())[:-8]:
+                    del latest["dirs"][old_key]
+            _save_source_disk_cache(cache_file, latest)
+
     found: List[Tuple[str, int, int, str]] = []
     for pkg_pattern, member in SHOT_PREFAB_TARGETS:
-        for pkg_path in sorted(glob.glob(os.path.join(norm_pkgs_dir, pkg_pattern))):
-            try:
-                st = os.stat(pkg_path)
-                norm = os.path.normcase(os.path.abspath(pkg_path))
-                if _pkg_has_member(norm, st.st_size, st.st_mtime_ns, member):
-                    found.append((pkg_path, st.st_size, st.st_mtime_ns, member))
-                    break
-            except OSError:
-                continue
-    # Tanks with their own groundwave prefab keep it in their own package.
+        pat_low = pkg_pattern.lower()
+        for pkg_name, (pkg_path, size, mtime_ns, shots, _gws) in per_pkg.items():
+            if fnmatch.fnmatchcase(pkg_name.lower(), pat_low) and member in shots:
+                found.append((pkg_path, size, mtime_ns, member))
+                break
+
     have = {member for *_, member in found}
-    for pkg_path in sorted(glob.glob(os.path.join(norm_pkgs_dir, "*.pkg"))):
-        try:
-            st = os.stat(pkg_path)
-            with zipfile.ZipFile(pkg_path, "r") as zf:
-                members = [name for name in zf.namelist()
-                           if name.startswith(GROUNDWAVE_FOLDER) and name.endswith(".prefab") and name not in have]
-        except (OSError, zipfile.BadZipFile):
-            continue
-        for member in members:
-            have.add(member)
-            found.append((pkg_path, st.st_size, st.st_mtime_ns, member))
+    for pkg_name, (pkg_path, size, mtime_ns, _shots, gws) in per_pkg.items():
+        for member in gws:
+            if member not in have:
+                have.add(member)
+                found.append((pkg_path, size, mtime_ns, member))
     return tuple(found)
+
+
+def clear_source_cache() -> None:
+    _locate_sources_cached.cache_clear()
+    try:
+        cache_file = _source_cache_path()
+        if cache_file.is_file():
+            cache_file.unlink()
+    except OSError:
+        pass
 
 
 def _locate_sources(game_dir: Optional[str]) -> List[Tuple[str, int, int, str]]:
@@ -302,12 +416,22 @@ def _locate_sources(game_dir: Optional[str]) -> List[Tuple[str, int, int, str]]:
     if not game_dir:
         return []
     pkgs_dir = os.path.join(game_dir, "res", "packages")
+    norm_pkgs_dir = os.path.normcase(os.path.abspath(pkgs_dir))
+    stamps: List[Tuple[str, int, int]] = []
     try:
-        st = os.stat(pkgs_dir)
+        with os.scandir(norm_pkgs_dir) as entries:
+            for entry in entries:
+                if not entry.name.lower().endswith(".pkg"):
+                    continue
+                try:
+                    st = entry.stat()
+                except OSError:
+                    continue
+                stamps.append((entry.name, st.st_size, st.st_mtime_ns))
     except OSError:
         return []
-    norm_pkgs_dir = os.path.normcase(os.path.abspath(pkgs_dir))
-    return list(_locate_sources_cached(norm_pkgs_dir, st.st_mtime_ns))
+    stamps.sort(key=lambda item: item[0].lower())
+    return list(_locate_sources_cached(norm_pkgs_dir, tuple(stamps)))
 
 
 def source_fingerprint(game_dir: Optional[str]) -> List[Tuple[str, int, int]]:

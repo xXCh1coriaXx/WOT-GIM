@@ -15,10 +15,11 @@ import os
 import threading
 import time
 from pathlib import Path
-from typing import Any, Deque, Dict, FrozenSet, List, Optional, Tuple
+from typing import TYPE_CHECKING, Any, Deque, Dict, FrozenSet, List, Optional, Tuple
 
-import numpy as np
-from PIL import Image
+if TYPE_CHECKING:
+    import numpy as np
+    from PIL import Image
 
 _script_path = Path(__file__).resolve()
 REPO_ROOT = str(
@@ -263,6 +264,8 @@ def _resolve_devices(compute_mode: str) -> List[str]:
 
 def _pad_image_for_tiling(arr: np.ndarray, pad: int, wrap: bool) -> np.ndarray:
     """Pads HxWx3 float32 array by `pad` pixels on all sides using wrap or reflect mode."""
+    import numpy as np
+
     if pad <= 0:
         return arr
     mode = "wrap" if wrap else "reflect"
@@ -293,13 +296,9 @@ def _set_worker_affinity(e_cores_only: bool) -> None:
         return
     try:
         import ctypes
-        from ctypes import wintypes
-        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
-        kernel.GetCurrentProcess.restype = wintypes.HANDLE
-        kernel.GetCurrentThread.restype = wintypes.HANDLE
-        kernel.GetProcessAffinityMask.argtypes = [wintypes.HANDLE, ctypes.POINTER(ctypes.c_size_t), ctypes.POINTER(ctypes.c_size_t)]
-        kernel.SetThreadAffinityMask.argtypes = [wintypes.HANDLE, ctypes.c_size_t]
-        kernel.SetThreadPriority.argtypes = [wintypes.HANDLE, ctypes.c_int]
+        from textures.scripts.hw_compute import get_kernel32
+
+        kernel = get_kernel32()
         process_mask, system_mask = ctypes.c_size_t(), ctypes.c_size_t()
         if kernel.GetProcessAffinityMask(kernel.GetCurrentProcess(), ctypes.byref(process_mask), ctypes.byref(system_mask)):
             kernel.SetThreadAffinityMask(kernel.GetCurrentThread(), process_mask.value)
@@ -346,6 +345,8 @@ def _run_tile(
     job: _ImageJob,
     task: Tuple[int, int, int, int, int, int],
 ) -> None:
+    import numpy as np
+
     y0, x0, valid_h, valid_w, py0, px0 = task
     tile_size = job.tile_size
     pad = job.pad
@@ -560,6 +561,9 @@ def upscale_rgb_openvino(
     Uses reflection (or wrap when wrap=True) padding around each tile to eliminate
     tile boundary seams, and dispatches tiles through the global per-device scheduler.
     """
+    import numpy as np
+    from PIL import Image
+
     if pad < 0 or pad * 2 >= tile_size:
         raise ValueError(f"Invalid pad={pad} for tile_size={tile_size}")
     if cancel_event is not None and cancel_event.is_set():

@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import os
 
 import io
@@ -5,10 +7,10 @@ import re
 import tempfile
 import threading
 from pathlib import Path
-from typing import Callable, Dict, List, Optional, Tuple, Any
+from typing import TYPE_CHECKING, Callable, Dict, List, Optional, Tuple, Any
 
-import numpy as np
-from PIL import Image, ImageDraw, ImageFont
+if TYPE_CHECKING:
+    from PIL import Image, ImageFont
 
 from textures.scripts.hw_compute import (
     detect_cpu_topology,
@@ -23,9 +25,6 @@ from textures.scripts.wot_common import (
 from textures.scripts.wot_discovery import (
     get_tank_spec_dict,
 )
-
-
-from textures.scripts.wot_locate import default_game_dir
 
 from textures.scripts.app_paths import CACHE_DIR as _DATA_CACHE_DIR, OUT_DIR as _DATA_OUT_DIR
 
@@ -63,7 +62,16 @@ def resolve_active_tank_specs(
         specs[spec["key"]] = spec
     return specs
 
-DEFAULT_GAME_DIR = default_game_dir()
+def __getattr__(name: str) -> Any:
+    if name == "DEFAULT_GAME_DIR":
+        from textures.scripts.wot_locate import default_game_dir
+
+        val = default_game_dir()
+        globals()["DEFAULT_GAME_DIR"] = val
+        return val
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
 _script_path = Path(__file__).resolve()
 DEFAULT_MOD_REPO_DIR = str(
     _script_path.parents[2]
@@ -125,6 +133,8 @@ BADGE_RULES_TAG = "[badge-rules:2]"
 # ==============================================================================
 
 def _find_bold_font(size: int) -> ImageFont.ImageFont:
+    from PIL import ImageFont
+
     for path in [r"C:\Windows\Fonts\arialbd.ttf", r"C:\Windows\Fonts\segoeuib.ttf", "arialbd.ttf"]:
         try:
             return ImageFont.truetype(path, size=max(8, size))
@@ -147,6 +157,8 @@ def _compute_mip_badge_tag(size: Tuple[int, int], mip_level: int) -> str:
 
 def stamp_mip_badges(im: Image.Image, tex_name: str, mip_level: int, *, label: str = "") -> Image.Image:
     """Stamps color-coded resolution badges onto exterior flat plates."""
+    from PIL import ImageDraw
+
     if mip_level not in MIP_BADGE_STYLES:
         return im
     style = MIP_BADGE_STYLES[mip_level]
@@ -192,6 +204,9 @@ def stamp_mip_badges(im: Image.Image, tex_name: str, mip_level: int, *, label: s
 
 def stamp_camo_mip_badges(im: Image.Image, tex_type: str, mip_level: int) -> Image.Image:
     """Blends camo-harmonized stencil MIP badges into CAMO_RGB or CAMO_MASK textures."""
+    import numpy as np
+    from PIL import Image, ImageDraw
+
     if mip_level not in MIP_BADGE_STYLES:
         return im
 
@@ -286,6 +301,9 @@ def stamp_camo_mip_badges(im: Image.Image, tex_type: str, mip_level: int) -> Ima
 
 def _normalize_dxt5nm(im: Image.Image) -> Image.Image:
     """Clamps WoT DXT5nm normal vectors (X in Alpha, Y in Green) to unit circle, preserving Red cutout mask."""
+    import numpy as np
+    from PIL import Image
+
     arr = np.array(im.convert("RGBA"), dtype=np.uint8, copy=True)
     x = (arr[:, :, 3].astype(np.float32) / 255.0) * 2.0 - 1.0
     y = (arr[:, :, 1].astype(np.float32) / 255.0) * 2.0 - 1.0
@@ -303,6 +321,8 @@ def _normalize_dxt5nm(im: Image.Image) -> Image.Image:
 
 def _resize_rgba_unpremultiplied(im: Image.Image, size: Tuple[int, int]) -> Image.Image:
     """Resizes RGB and Alpha channels independently so Alpha=0 does not zero out RGB channels."""
+    from PIL import Image
+
     rgba = im.convert("RGBA")
     if rgba.size == size:
         return rgba
@@ -350,6 +370,8 @@ def _extract_pkg_dds_as_rgba(
 
 def _decode_dds_as_rgba(raw_dds: bytes, texconv_path: str, work_dir: str, base_name: str,
                         *, e_cores_only: bool = True) -> Image.Image:
+    from PIL import Image
+
     if len(raw_dds) >= 88 and raw_dds[84:88] != b"DX10":
         try:
             with Image.open(io.BytesIO(raw_dds)) as opened:
@@ -383,6 +405,8 @@ def _find_custom_override(
     identity: Optional[str] = None,
 ) -> Optional[Tuple[str, Image.Image]]:
     """Checks src_textures/ for a user-supplied custom override texture."""
+    from PIL import Image
+
     if not src_textures_dir or not os.path.isdir(src_textures_dir):
         return None
     candidates = [

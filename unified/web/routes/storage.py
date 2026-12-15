@@ -6,11 +6,13 @@ from textures.scripts import cache_report
 from textures.scripts import ov_upscaler
 from textures.scripts import wot_locate
 from textures.scripts.wot_discovery import CONFIG_IO_LOCK, normalize_paths, save_config
-from textures.scripts.build_mod import DEFAULT_CACHE_DIR, DEFAULT_OUT_DIR
 from textures.scripts.wot_common import tank_key_for
 from unified.unified_core import ensure_unified_config, finalize_storage_migration_cleanup, migrate_storage_folders, mutation_lock
 from unified.web.config_api import _config_revision, _load_canonical_config
 from unified.web.desktop_shell import _runtime_paths, _wg
+
+DEFAULT_CACHE_DIR = app_paths.CACHE_DIR
+DEFAULT_OUT_DIR = app_paths.OUT_DIR
 
 
 @route("GET", "/api/storage")
@@ -94,7 +96,11 @@ def post_api_storage_tanks_clear(self, data):
     if not isinstance(key, str) or not key:
         self._send_json(400, {"error": "tank is required"})
         return
-    cfg = ensure_unified_config(self.config_file_path)
+    try:
+        cfg = ensure_unified_config(self.config_file_path)
+    except (OSError, ValueError) as err:
+        self._send_json(400, {"error": str(err)})
+        return
     if key not in {tank_key_for(t) for t in cfg.get("tanks", []) if isinstance(t, dict)}:
         self._send_json(400, {"error": f"Unknown tank: {key}"})
         return
@@ -126,15 +132,15 @@ def post_api_storage_migrate(self, data):
         self._send_json(400, {"error": "paths object is required"})
         return
     move_files = bool(data.get("move_files", True))
-    with CONFIG_IO_LOCK:
-        cfg = ensure_unified_config(self.config_file_path)
-        old_paths = _runtime_paths(cfg)
-        norm_paths = normalize_paths(raw_paths)
-        new_cfg = {**cfg, "paths": norm_paths}
-        new_paths = _runtime_paths(new_cfg)
     try:
+        with CONFIG_IO_LOCK:
+            cfg = ensure_unified_config(self.config_file_path)
+            old_paths = _runtime_paths(cfg)
+            norm_paths = normalize_paths(raw_paths)
+            new_cfg = {**cfg, "paths": norm_paths}
+            new_paths = _runtime_paths(new_cfg)
         migrate_storage_folders(old_paths, new_paths, move_files=False)
-    except ValueError as err:
+    except (OSError, ValueError) as err:
         self._send_json(400, {"error": str(err)})
         return
 
@@ -203,14 +209,14 @@ def post_api_storage_migrate(self, data):
 
 @route("POST", "/api/maintenance/prune-unused-cache")
 def post_api_maintenance_prune_unused_cache(self, data):
-    cfg = ensure_unified_config(self.config_file_path)
-    paths = _runtime_paths(cfg)
     try:
+        cfg = ensure_unified_config(self.config_file_path)
+        paths = _runtime_paths(cfg)
         with mutation_lock(cfg["game_dir"], paths["out_dir"]):
             res = cache_report.prune_unused_cache(cfg, paths["cache_dir"])
         self._send_json(200, res)
     except RuntimeError as err:
         self._send_json(409, {"error": str(err)})
-    except OSError as err:
-        self._send_json(500, {"error": str(err)})
+    except (OSError, ValueError) as err:
+        self._send_json(400 if isinstance(err, ValueError) else 500, {"error": str(err)})
     return

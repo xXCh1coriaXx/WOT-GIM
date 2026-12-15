@@ -1,16 +1,17 @@
 from unified.web.textures_api import _cached_thumbnail_png, _encode_texture_png, _is_normal_preview_entry, _local_file
 from unified.garage_sync.attachments import resolve_attachment_assets
-from textures.scripts.attachment_textures import ATTACHMENT_WOTMOD
+from textures.scripts.wot_common import ATTACHMENT_WOTMOD, CAMOS_WOTMOD, camo_archive_paths
 from textures.scripts.wot_discovery import _mounted_hd_vehicle_pkgs, is_camo_entry
 from unified.web.router import route
 import copy
 import os
 import zipfile
 from pathlib import Path
-from textures.scripts.wot_common import CAMOS_WOTMOD, camo_archive_paths
+from textures.scripts import app_paths
 from textures.scripts.wot_discovery import CAMO_ENCODINGS, CONFIG_IO_LOCK, DEFAULT_AM_MODEL, DEFAULT_ANM_MODEL, effective_camo_scale, effective_tank_am_scale, effective_tank_anm_scale, map_icon, resolve_tank_textures, save_config, scan_camo_catalog, scan_vehicle_catalog, selected_camo_paths, vehicle_icon
-from textures.scripts.build_mod import DEFAULT_REALESRGAN, camo_cache_model, find_tank_cache_path
 from unified.unified_core import ensure_unified_config
+
+DEFAULT_REALESRGAN = os.path.join(app_paths.APP_ROOT, "tools", "realesrgan", "realesrgan-ncnn-vulkan.exe")
 from unified.garage_sync.reader import match_garage_snapshot
 from unified.web.config_api import _config_revision, _load_canonical_config, _validate_and_normalize_config
 from unified.web.desktop_shell import _runtime_paths
@@ -20,12 +21,16 @@ from unified.web.textures_api import _archive_dds_dims, _built_texture_archive, 
 
 @route("GET", "/api/catalog")
 def handle_api_catalog(self, data):
-    cfg = ensure_unified_config(self.config_file_path)
-    q_str = (data.get("q", [""])[0] or "").strip().lower()
-    nation = (data.get("nation", [""])[0] or "").strip().lower()
-    tier_str = (data.get("tier", [""])[0] or "").strip()
-    rescan = (data.get("rescan", ["0"])[0] or "0") == "1"
-    vehicles = scan_vehicle_catalog(cfg["game_dir"], force=rescan)
+    try:
+        cfg = ensure_unified_config(self.config_file_path)
+        q_str = (data.get("q", [""])[0] or "").strip().lower()
+        nation = (data.get("nation", [""])[0] or "").strip().lower()
+        tier_str = (data.get("tier", [""])[0] or "").strip()
+        rescan = (data.get("rescan", ["0"])[0] or "0") == "1"
+        vehicles = scan_vehicle_catalog(cfg["game_dir"], force=rescan)
+    except (OSError, ValueError) as err:
+        self._send_json(400, {"error": str(err)})
+        return
     filtered = []
     for v in vehicles:
         if nation and v.get("nation", "").lower() != nation:
@@ -45,8 +50,12 @@ def handle_api_catalog(self, data):
 
 @route("GET", "/api/tank-textures")
 def handle_api_tank_textures(self, data):
-    cfg = ensure_unified_config(self.config_file_path)
-    paths = _runtime_paths(cfg)
+    try:
+        cfg = ensure_unified_config(self.config_file_path)
+        paths = _runtime_paths(cfg)
+    except (OSError, ValueError) as err:
+        self._send_json(400, {"error": str(err)})
+        return
     nation = (data.get("nation", [""])[0] or "").strip()
     vehicle_dir = (data.get("vehicle_dir", [""])[0] or "").strip()
     include_chassis = (data.get("include_chassis", ["0"])[0] or "0") in ("1", "true", "True")
@@ -91,6 +100,8 @@ def handle_api_tank_textures(self, data):
             cached_file = None
         else:
             try:
+                from textures.scripts.tank_packer import find_tank_cache_path
+
                 cached_path = find_tank_cache_path(cfg["game_dir"], nation, vehicle_dir, rel_base,
                                                   pkg_name, model, tw, th, cached_names=cached_names,
                                                   cache_dir=paths["cache_dir"])
@@ -140,18 +151,24 @@ def handle_api_tank_textures(self, data):
 
 @route("GET", "/api/camo-textures")
 def handle_api_camo_textures(self, data):
-    cfg = ensure_unified_config(self.config_file_path)
-    paths = _runtime_paths(cfg)
-    selected = selected_camo_paths(cfg)
-    scale = effective_camo_scale(cfg)
-    scale_override = cfg.get("camo_scale") if type(cfg.get("camo_scale")) is int and cfg.get("camo_scale") in (2, 4) else None
-    camos_path = Path(paths["out_dir"]) / CAMOS_WOTMOD
-    built = camo_archive_paths(str(camos_path)) or set()
-    built_dims = _archive_dds_dims(camos_path)
-    am_model = cfg.get("am_model", DEFAULT_AM_MODEL)
-    use_npu = bool(cfg.get("use_npu", True))
-    catalog = scan_camo_catalog(cfg["game_dir"], force=data.get("rescan") == ["1"])
+    try:
+        cfg = ensure_unified_config(self.config_file_path)
+        paths = _runtime_paths(cfg)
+        selected = selected_camo_paths(cfg)
+        scale = effective_camo_scale(cfg)
+        scale_override = cfg.get("camo_scale") if type(cfg.get("camo_scale")) is int and cfg.get("camo_scale") in (2, 4) else None
+        camos_path = Path(paths["out_dir"]) / CAMOS_WOTMOD
+        built = camo_archive_paths(str(camos_path)) or set()
+        built_dims = _archive_dds_dims(camos_path)
+        am_model = cfg.get("am_model", DEFAULT_AM_MODEL)
+        use_npu = bool(cfg.get("use_npu", True))
+        catalog = scan_camo_catalog(cfg["game_dir"], force=data.get("rescan") == ["1"])
+    except (OSError, ValueError) as err:
+        self._send_json(400, {"error": str(err)})
+        return
     items = []
+    from textures.scripts.camo_packer import camo_cache_model
+
     models = {kind: camo_cache_model(kind, am_model, DEFAULT_REALESRGAN, use_npu)
               for kind in ("CAMO_MASK", "CAMO_RGB")}
     cache_path_obj = Path(paths["cache_dir"])
@@ -178,15 +195,22 @@ def handle_api_camo_textures(self, data):
 
 @route("GET", "/api/garage")
 def handle_api_garage(self, data):
-    cfg = ensure_unified_config(self.config_file_path)
-    self._send_json(200, match_garage_snapshot(cfg["game_dir"]))
+    try:
+        cfg = ensure_unified_config(self.config_file_path)
+        self._send_json(200, match_garage_snapshot(cfg["game_dir"]))
+    except (OSError, ValueError) as err:
+        self._send_json(400, {"error": str(err)})
     return
 
 
 @route("GET", "/api/vehicle-icon")
 def handle_api_vehicle_icon(self, data):
     vehicle = data.get("vehicle", [""])[0]
-    cfg = ensure_unified_config(self.config_file_path)
+    try:
+        cfg = ensure_unified_config(self.config_file_path)
+    except (OSError, ValueError) as err:
+        self._send_json(400, {"error": str(err)})
+        return
     icon = vehicle_icon(cfg["game_dir"], vehicle)
     if icon is not None:
         archive, entry = icon
@@ -203,14 +227,21 @@ def handle_api_vehicle_icon(self, data):
 
 @route("GET", "/api/vehicle-facts")
 def handle_api_vehicle_facts(self, data):
-    cfg = ensure_unified_config(self.config_file_path)
-    self._send_json(200, vehicle_facts(cfg["game_dir"]))
+    try:
+        cfg = ensure_unified_config(self.config_file_path)
+        self._send_json(200, vehicle_facts(cfg["game_dir"]))
+    except (OSError, ValueError) as err:
+        self._send_json(400, {"error": str(err)})
     return
 
 
 @route("GET", "/api/game-art")
 def handle_api_game_art(self, data):
-    cfg = ensure_unified_config(self.config_file_path)
+    try:
+        cfg = ensure_unified_config(self.config_file_path)
+    except (OSError, ValueError) as err:
+        self._send_json(400, {"error": str(err)})
+        return
     art = game_art(cfg["game_dir"], data.get("kind", [""])[0], data.get("name", [""])[0])
     if art is not None:
         archive, entry = art
@@ -228,7 +259,11 @@ def handle_api_game_art(self, data):
 @route("GET", "/api/map-icon")
 def handle_api_map_icon(self, data):
     map_name = data.get("map", [""])[0]
-    cfg = ensure_unified_config(self.config_file_path)
+    try:
+        cfg = ensure_unified_config(self.config_file_path)
+    except (OSError, ValueError) as err:
+        self._send_json(400, {"error": str(err)})
+        return
     icon = map_icon(cfg["game_dir"], map_name)
     if icon is not None:
         archive, entry = icon
@@ -280,8 +315,12 @@ def post_api_camo_selection(self, data):
 
 @route("GET", "/api/texture-image")
 def handle_api_texture_image(self, data):
-    cfg = ensure_unified_config(self.config_file_path)
-    paths = _runtime_paths(cfg)
+    try:
+        cfg = ensure_unified_config(self.config_file_path)
+        paths = _runtime_paths(cfg)
+    except (OSError, ValueError) as err:
+        self._send_json(400, {"error": str(err)})
+        return
     entry = data.get("entry", [""])[0]
     variant = data.get("variant", [""])[0]
     parts = entry.split("/")
@@ -361,8 +400,12 @@ def handle_api_texture_image(self, data):
 
 @route("GET", "/api/preview")
 def handle_api_preview(self, data):
-    cfg = ensure_unified_config(self.config_file_path) if self.config_file_path and os.path.isfile(self.config_file_path) else {}
-    paths = _runtime_paths(cfg)
+    try:
+        cfg = ensure_unified_config(self.config_file_path) if self.config_file_path and os.path.isfile(self.config_file_path) else {}
+        paths = _runtime_paths(cfg)
+    except (OSError, ValueError) as err:
+        self._send_json(400, {"error": str(err)})
+        return
     fname = (data.get("file", [""])[0] or "").strip()
     scope = (data.get("scope", [""])[0] or "").strip().lower()
     preview_root = paths["attachment_cache_dir"] if scope == "attachments" else paths["cache_dir"]

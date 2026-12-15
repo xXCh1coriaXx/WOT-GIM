@@ -1,9 +1,12 @@
+import os
 from unified.web.router import route
+from textures.scripts import app_paths
 from textures.scripts.wot_discovery import CONFIG_IO_LOCK, DEFAULT_AM_MODEL, DEFAULT_ANM_MODEL, DEFAULT_MASK_MODEL, list_installed_models, save_config
-from textures.scripts.build_mod import DEFAULT_REALESRGAN
 from unified.web.config_api import _config_revision, _load_canonical_config, _merge_config_patch, _validate_and_normalize_config
 from unified.web.desktop_shell import _runtime_paths
 from unified.web.shadows_api import _plan_apply_sync
+
+DEFAULT_REALESRGAN = os.path.join(app_paths.APP_ROOT, "tools", "realesrgan", "realesrgan-ncnn-vulkan.exe")
 
 
 @route("GET", "/api/config")

@@ -1,16 +1,21 @@
 """Background job management and SSE log streaming for WOT G.I.M."""
 
 import json
+import os
 import queue
+import subprocess
 import sys
 import threading
 import time
 from typing import Any, Callable, Dict, List, Optional
 
-from textures.scripts.build_mod import BuildCancelled, DEFAULT_OUT_DIR
+from textures.scripts import app_paths
+from textures.scripts.dds_pipeline import BuildCancelled
 from textures.scripts import hw_compute
 from unified.unified_core import mutation_lock
 from textures.scripts.wot_lock import remove_stale_build_temp_files
+
+DEFAULT_OUT_DIR = app_paths.OUT_DIR
 
 
 class _SSELogStream:
@@ -81,6 +86,7 @@ class JobManager:
         self._last_outcome = None
         self._revision = 0
         self._lock_key = None
+        self._worker_proc: Optional[subprocess.Popen] = None
 
     @staticmethod
     def _public_job(job: Dict[str, Any]) -> Dict[str, Any]:
@@ -219,16 +225,24 @@ class JobManager:
                 self._subscribers.remove(q)
 
     def cancel(self) -> bool:
+        proc: Optional[subprocess.Popen] = None
         with self._cond:
             if not self._running:
                 return False
             self._cancel_event.set()
+            proc = self._worker_proc
             for item in self._pending:
                 item["job"]["status"] = "cancelled"
                 item["job"]["detail"] = "Cancelled"
             self._pending.clear()
             snap = self._queue_payload_locked()
             self._cond.notify_all()
+        if proc is not None and proc.stdin is not None:
+            try:
+                proc.stdin.write('{"cmd":"cancel"}\n')
+                proc.stdin.flush()
+            except OSError:
+                pass
         self.emit("log", {"line": "[CANCEL] Cancellation requested...", "level": "warn"})
         self.emit("queue", snap)
         return True
@@ -290,7 +304,11 @@ class JobManager:
                         operation_lock.__enter__()
                     except RuntimeError:
                         return False
-                    remove_stale_build_temp_files(lock_out)
+                    try:
+                        remove_stale_build_temp_files(lock_out)
+                    except BaseException:
+                        operation_lock.__exit__(None, None, None)
+                        raise
                 self._lock_key = effective_lock_key
                 self._running = True
                 self._batch_queueable = queueable
@@ -309,10 +327,6 @@ class JobManager:
             return True
 
         def _coordinator_loop() -> None:
-            orig_out, orig_err = sys.stdout, sys.stderr
-            stream = _SSELogStream(self.emit, orig_out)
-            sys.stdout = stream  # type: ignore[assignment]
-            sys.stderr = stream  # type: ignore[assignment]
             state_lock = threading.Lock()
             state: Dict[str, Any] = {
                 "last_result": None,
@@ -366,7 +380,6 @@ class JobManager:
                 try:
                     self.emit("log", {"line": f"[JOB] Starting: {job['label']}"})
                     res = job_fn(_progress_cb, self._cancel_event)
-                    stream.flush()
                     with self._lock:
                         job["status"] = "done"
                         job["percent"] = 100
@@ -381,7 +394,6 @@ class JobManager:
                     self.emit("queue", snap_done)
                     self.emit("job_done", {"target": job["target"], "ok": True})
                 except BuildCancelled:
-                    stream.flush()
                     with state_lock:
                         state["cancelled"] = True
                     with self._cond:
@@ -397,7 +409,6 @@ class JobManager:
                     self.emit("queue", snap_cancel)
                     self.emit("job_done", {"target": job["target"], "ok": False})
                 except Exception as err:
-                    stream.flush()
                     with state_lock:
                         state["had_error"] = True
                     with self._lock:
@@ -437,7 +448,8 @@ class JobManager:
                                     self._pending.pop(idx)
                                     candidate["job"]["status"] = "skipped"
                                     candidate["job"]["detail"] = "Prerequisite failed or was cancelled"
-                                    state["had_error"] = True
+                                    with state_lock:
+                                        state["had_error"] = True
                                     snap_start = self._queue_payload_locked()
                                     continue
                                 if self._can_run_locked(candidate):
@@ -485,12 +497,6 @@ class JobManager:
                 if state["data_cache_refreshed"]:
                     outcome["data_cache_refreshed"] = True
             finally:
-                try:
-                    stream.flush()
-                except Exception:
-                    pass
-                sys.stdout = orig_out
-                sys.stderr = orig_err
                 if operation_lock is not None:
                     operation_lock.__exit__(None, None, None)
                 with self._cond:
@@ -504,4 +510,170 @@ class JobManager:
                     self._on_activity_change()
 
         threading.Thread(target=_coordinator_loop, daemon=True).start()
+        return True
+
+    def start_worker(
+        self,
+        label: str,
+        worker_args: List[str],
+        *,
+        config_path: Optional[str] = None,
+        target: Optional[str] = None,
+        lock_key: Any = None,
+        lock_out_dir: Any = None,
+    ) -> bool:
+        """Run a unified.worker subprocess without hijacking process-global sys.stdout/sys.stderr."""
+        lock_out = DEFAULT_OUT_DIR if lock_out_dir is None else lock_out_dir
+        effective_lock_key = (lock_key, lock_out) if lock_out_dir is not None else lock_key
+
+        with self._cond:
+            if self._closing or self._running:
+                return False
+            operation_lock = None
+            if lock_key is not None:
+                operation_lock = mutation_lock(lock_key, lock_out)
+                try:
+                    operation_lock.__enter__()
+                except RuntimeError:
+                    return False
+                try:
+                    remove_stale_build_temp_files(lock_out)
+                except BaseException:
+                    operation_lock.__exit__(None, None, None)
+                    raise
+            self._lock_key = effective_lock_key
+            self._running = True
+            self._batch_queueable = False
+            self._cancel_event.clear()
+            self._jobs = []
+            self._pending = []
+            self._last_outcome = None
+            self._active_count = 1
+            self._exclusive_running = False
+            snap = self._enqueue_locked([{"label": label, "target": target, "fn": None, "meta": {}}])
+            job = self._jobs[0]
+            self._pending.clear()
+            job["status"] = "running"
+            job["detail"] = "Starting..."
+
+        self.emit("queue", snap)
+
+        def _worker_loop() -> None:
+            outcome: Dict[str, Any] = {"ok": False, "message": "The worker stopped unexpectedly"}
+            cmd = [sys.executable, "-m", "unified.worker"]
+            if config_path:
+                cmd.extend(["--config", config_path])
+            cmd.extend(worker_args)
+            flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
+            proc: Optional[subprocess.Popen] = None
+            try:
+                proc = subprocess.Popen(
+                    cmd,
+                    stdin=subprocess.PIPE,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    creationflags=flags,
+                )
+                with self._cond:
+                    self._worker_proc = proc
+                assert proc.stdout is not None
+                result_ev: Optional[Dict[str, Any]] = None
+                error_ev: Optional[Dict[str, Any]] = None
+                for raw in proc.stdout:
+                    line = raw.strip()
+                    if not line:
+                        continue
+                    try:
+                        ev = json.loads(line)
+                    except ValueError:
+                        self.emit("log", {"line": line})
+                        continue
+                    kind = ev.get("event")
+                    if kind == "log":
+                        self.emit("log", {"line": str(ev.get("line", "")), "level": str(ev.get("level", "info"))})
+                    elif kind == "progress":
+                        pct = int(ev.get("percent", 0))
+                        msg = str(ev.get("message", label))
+                        tank = ev.get("tank")
+                        with self._lock:
+                            job["percent"] = pct
+                            job["detail"] = msg
+                            job["tank"] = tank
+                            self._revision += 1
+                            rev = self._revision
+                        self.emit("progress", {
+                            "job_id": job["id"],
+                            "revision": rev,
+                            "target": ev.get("target") or job["target"],
+                            "current": int(ev.get("current", 0)),
+                            "total": int(ev.get("total", 0)),
+                            "percent": pct,
+                            "tank": tank,
+                            "stage": str(ev.get("stage") or label),
+                            "label": msg,
+                        })
+                    elif kind == "result":
+                        result_ev = ev
+                    elif kind == "error":
+                        error_ev = ev
+                rc = proc.wait()
+                if error_ev is not None:
+                    if error_ev.get("cancelled"):
+                        with self._lock:
+                            job["status"] = "cancelled"
+                            job["detail"] = "Cancelled"
+                            snap_done = self._queue_payload_locked()
+                        outcome = {"ok": False, "cancelled": True, "message": str(error_ev.get("message") or "Cancelled")}
+                    else:
+                        msg = str(error_ev.get("message") or "Worker error")
+                        with self._lock:
+                            job["status"] = "error"
+                            job["detail"] = msg
+                            snap_done = self._queue_payload_locked()
+                        outcome = {"ok": False, "message": msg}
+                elif result_ev is not None:
+                    with self._lock:
+                        job["status"] = "done"
+                        job["percent"] = 100
+                        job["detail"] = "Done"
+                        job["tank"] = None
+                        snap_done = self._queue_payload_locked()
+                    outcome = {k: v for k, v in result_ev.items() if k != "event"}
+                else:
+                    msg = f"Worker exited with code {rc}"
+                    with self._lock:
+                        job["status"] = "error" if rc != 0 else "done"
+                        job["detail"] = msg if rc != 0 else "Done"
+                        snap_done = self._queue_payload_locked()
+                    outcome = {"ok": rc == 0, "message": msg if rc != 0 else f"{label} completed"}
+                self.emit("queue", snap_done)
+                self.emit("job_done", {"target": job["target"], "ok": bool(outcome.get("ok"))})
+            except Exception as err:
+                with self._lock:
+                    job["status"] = "error"
+                    job["detail"] = str(err)
+                    snap_err = self._queue_payload_locked()
+                self.emit("log", {"line": f"[ERROR] {err}", "level": "err"})
+                self.emit("queue", snap_err)
+                self.emit("job_done", {"target": job["target"], "ok": False})
+                outcome = {"ok": False, "message": str(err)}
+            finally:
+                with self._cond:
+                    self._worker_proc = None
+                    self._active_count = 0
+                    self._running = False
+                    self._revision += 1
+                    outcome["revision"] = self._revision
+                    self._last_outcome = outcome
+                    self.emit("done", outcome)
+                    self._cond.notify_all()
+                if operation_lock is not None:
+                    operation_lock.__exit__(None, None, None)
+                if self._on_activity_change is not None:
+                    self._on_activity_change()
+
+        threading.Thread(target=_worker_loop, daemon=True).start()
         return True

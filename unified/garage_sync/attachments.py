@@ -1,61 +1,252 @@
 """Resolve customization attachment definitions to verified client texture members."""
 
+import json
 import os
 import re
 import struct
+import tempfile
 import threading
 import zipfile
 from contextlib import contextmanager
 from copy import deepcopy
 from functools import lru_cache
+from pathlib import Path
 
+from textures.scripts import app_paths
 from textures.scripts.wot_common import decode_packed_xml, parse_dds_header
 from textures.scripts.wot_discovery import detect_client_paths, effective_upscale_factor
 
 _DEFINITIONS = "scripts/item_defs/customization/attachments/list.xml"
 _REFERENCE = re.compile(rb"(?:content|vehicles|objects|particles)/[a-z0-9_./-]+\.(?:model|visual_processed|prefab|dds)", re.I)
 
+_INDEX_LOCK = threading.Lock()
+_INDEX_MEM: dict[tuple, dict] = {}
 
-_POOL = threading.local()
+
+def _cache_path() -> Path:
+    if os.environ.get(app_paths.DATA_DIR_ENV, "").strip() or app_paths.is_installed():
+        return Path(app_paths.resolve_data_root()) / "attachment_index.json"
+    base = os.environ.get("LOCALAPPDATA") or os.path.expanduser("~")
+    return Path(base) / "WOT-GIM" / "attachment_index.json"
 
 
-@contextmanager
-def _shared_archives():
-    """Keep each package open for one lookup: parsing a package's directory again per read took ~10 s."""
-    _POOL.archives = {}
-    try:
-        yield
-    finally:
-        archives, _POOL.archives = _POOL.archives, None
-        for archive in archives.values():
-            archive.close()
+def _should_persist(stamps) -> bool:
+    if os.environ.get(app_paths.DATA_DIR_ENV, "").strip():
+        return True
+    if not stamps:
+        return False
+    tmp = os.path.normcase(os.path.abspath(tempfile.gettempdir()))
+    first = os.path.normcase(os.path.abspath(stamps[0][0]))
+    return not (first == tmp or first.startswith(tmp + os.sep))
+
+
+def _stamp_signature(stamps) -> list[list]:
+    return [
+        [os.path.basename(p), int(sz), int(mt), os.path.normcase(os.path.abspath(p))]
+        for p, sz, mt in stamps
+    ]
 
 
 @contextmanager
 def _archive(path):
-    archives = getattr(_POOL, "archives", None)
-    if archives is None:
-        with zipfile.ZipFile(path) as archive:
-            yield archive
-        return
-    if path not in archives:
-        archives[path] = zipfile.ZipFile(path)
-    yield archives[path]
+    with zipfile.ZipFile(path) as archive:
+        yield archive
 
 
-@lru_cache(maxsize=4)
-def _index(stamps):
-    entries = {}
-    for path, _size, _mtime in stamps:
+def _extract_references(key: str, data: bytes) -> list[str]:
+    refs: list[str] = []
+    if key.endswith(".prefab"):
+        refs.extend(m.decode("ascii") for m in _REFERENCE.findall(data))
+    else:
         try:
-            with _archive(path) as archive:
-                for member in archive.infolist():
-                    key = member.filename.lower()
-                    if key == _DEFINITIONS or key.endswith(('.prefab', '.model', '.visual_processed', '.dds')):
-                        entries.setdefault(key, (path, member.filename, member.CRC, member.file_size))
-        except (OSError, zipfile.BadZipFile):
+            root = decode_packed_xml(data)
+            for field, value in _strings(root):
+                if field in ("nodefullVisual", "nodelessVisual") and "/" in value:
+                    refs.append(value + ".visual_processed")
+                elif field == "parent" and "/" in value:
+                    refs.append(value + ".model")
+                elif field == "Texture" and value.lower().endswith(".dds"):
+                    refs.append(value)
+        except (ValueError, IndexError, UnicodeError, struct.error):
+            return []
+    out: list[str] = []
+    for raw in refs:
+        norm = raw.replace("\\", "/").lstrip("/").lower()
+        if not norm:
             continue
+        out.append(norm)
+        if norm.endswith(".dds") and not norm.endswith("_hd.dds"):
+            out.append(norm[:-4] + "_hd.dds")
+    return out
+
+
+def _parse_definitions_bytes(data: bytes) -> dict:
+    try:
+        root = decode_packed_xml(data)
+    except (ValueError, IndexError, UnicodeError, struct.error):
+        return {}
+    result = {}
+    for group in root.children:
+        for node in group.children:
+            if node.name != "attachment":
+                continue
+            fields = {child.name: child.value for child in node.children if not child.children}
+            try:
+                item_id = int(fields.get("id", 0))
+            except (TypeError, ValueError):
+                continue
+            if item_id > 0:
+                models = [fields[k] for k in ("modelName", "leftModelName", "rightModelName") if isinstance(fields.get(k), str)]
+                result[item_id] = (str(fields.get("name") or item_id), models)
+    return result
+
+
+def _load_disk_index(stamps) -> dict | None:
+    if not _should_persist(stamps):
+        return None
+    cache_file = _cache_path()
+    if not cache_file.is_file():
+        return None
+    try:
+        data = json.loads(cache_file.read_text(encoding="utf-8"))
+        if not isinstance(data, dict) or data.get("version") != 1:
+            return None
+        if data.get("packages") != _stamp_signature(stamps):
+            return None
+        raw_entries = data.get("entries")
+        if not isinstance(raw_entries, dict):
+            return None
+        return {
+            str(k): (str(v[0]), str(v[1]), int(v[2]), int(v[3]))
+            for k, v in raw_entries.items()
+            if isinstance(v, list) and len(v) == 4
+        }
+    except (OSError, ValueError, TypeError, KeyError):
+        return None
+
+
+def _save_disk_index(stamps, entries: dict) -> None:
+    if not _should_persist(stamps):
+        return
+    cache_file = _cache_path()
+    try:
+        cache_file.parent.mkdir(parents=True, exist_ok=True)
+        payload = {
+            "version": 1,
+            "packages": _stamp_signature(stamps),
+            "entries": {k: [v[0], v[1], v[2], v[3]] for k, v in entries.items()},
+        }
+        fd, tmp_path = tempfile.mkstemp(prefix=".att_idx_", suffix=".tmp", dir=str(cache_file.parent))
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                json.dump(payload, fh, separators=(",", ":"))
+            os.replace(tmp_path, cache_file)
+        finally:
+            if os.path.exists(tmp_path):
+                try:
+                    os.unlink(tmp_path)
+                except OSError:
+                    pass
+    except OSError:
+        pass
+
+
+def _scan_relevant_entries(stamps) -> dict:
+    """Scan .pkg archives one at a time, retaining only attachment list.xml + referenced assets."""
+    entries: dict = {}
+    defs_data: bytes | None = None
+
+    # Check scripts.pkg first since WoT always keeps item_defs there.
+    ordered_for_defs = sorted(
+        stamps,
+        key=lambda item: (0 if os.path.basename(item[0]).lower() == "scripts.pkg" else 1),
+    )
+    for path, _size, _mtime in ordered_for_defs:
+        try:
+            with zipfile.ZipFile(path) as archive:
+                for member in archive.infolist():
+                    if member.filename.lower() == _DEFINITIONS:
+                        entries[_DEFINITIONS] = (path, member.filename, member.CRC, member.file_size)
+                        defs_data = archive.read(member.filename)
+                        break
+        except (OSError, zipfile.BadZipFile, KeyError):
+            continue
+        if defs_data is not None:
+            break
+
+    if not defs_data:
+        return entries
+
+    definitions = _parse_definitions_bytes(defs_data)
+    frontier: set[str] = set()
+    for _name, models in definitions.values():
+        for model in models:
+            norm = model.replace("\\", "/").lstrip("/").lower()
+            if norm:
+                frontier.add(norm)
+                if norm.endswith(".dds") and not norm.endswith("_hd.dds"):
+                    frontier.add(norm[:-4] + "_hd.dds")
+
+    visited_refs: set[str] = set()
+    pkg_prefixes: dict[str, set[str]] = {}
+    wave = 0
+    while frontier and wave < 12:
+        wave += 1
+        wanted_prefixes = {
+            (f.split("/", 1)[0] + "/") if "/" in f else ""
+            for f in frontier
+        }
+        next_frontier: set[str] = set()
+        for path, _size, _mtime in stamps:
+            if wave > 1:
+                known = pkg_prefixes.get(path)
+                if known is not None and not (known & wanted_prefixes):
+                    continue
+            try:
+                with zipfile.ZipFile(path) as archive:
+                    prefixes = set() if wave == 1 else None
+                    for member in archive.infolist():
+                        key = member.filename.lower()
+                        if prefixes is not None:
+                            prefixes.add((key.split("/", 1)[0] + "/") if "/" in key else "")
+                        if key in frontier:
+                            if key not in entries:
+                                entries[key] = (path, member.filename, member.CRC, member.file_size)
+                            if (
+                                key not in visited_refs
+                                and entries[key][0] == path
+                                and key.endswith((".prefab", ".model", ".visual_processed"))
+                            ):
+                                visited_refs.add(key)
+                                try:
+                                    raw = archive.read(member.filename)
+                                except (OSError, KeyError, zipfile.BadZipFile):
+                                    continue
+                                for ref in _extract_references(key, raw):
+                                    if ref not in entries and ref not in frontier:
+                                        next_frontier.add(ref)
+                    if prefixes is not None:
+                        pkg_prefixes[path] = prefixes
+            except (OSError, zipfile.BadZipFile):
+                continue
+        frontier = next_frontier - set(entries.keys())
     return entries
+
+
+def _index(stamps):
+    with _INDEX_LOCK:
+        cached = _INDEX_MEM.get(stamps)
+        if cached is not None:
+            return cached
+    disk = _load_disk_index(stamps)
+    if disk is None:
+        disk = _scan_relevant_entries(stamps)
+        _save_disk_index(stamps, disk)
+    with _INDEX_LOCK:
+        if len(_INDEX_MEM) >= 1 and stamps not in _INDEX_MEM:
+            _INDEX_MEM.clear()
+        _INDEX_MEM[stamps] = disk
+        return disk
 
 
 def _read(index, name):
@@ -198,7 +389,14 @@ def _resolve_item(stamps, item_id):
 def clear_attachment_discovery_cache():
     _resolve_item.cache_clear()
     _definition_cache.cache_clear()
-    _index.cache_clear()
+    with _INDEX_LOCK:
+        _INDEX_MEM.clear()
+    try:
+        cache_file = _cache_path()
+        if cache_file.is_file():
+            cache_file.unlink()
+    except OSError:
+        pass
 
 
 def resolve_attachment_assets(game_dir, ids):
@@ -222,7 +420,6 @@ def resolve_attachment_assets(game_dir, ids):
             continue
     stamps = tuple(stamps)
     result = {}
-    with _shared_archives():
-        for item_id in sorted(requested):
-            result[item_id] = deepcopy(_resolve_item(stamps, item_id))
+    for item_id in sorted(requested):
+        result[item_id] = deepcopy(_resolve_item(stamps, item_id))
     return result

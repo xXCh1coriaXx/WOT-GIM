@@ -38,45 +38,53 @@ def _stat(path: str) -> Optional[Tuple[int, int]]:
     return st.st_size, st.st_mtime_ns
 
 
-@lru_cache(maxsize=16)
-def _nation_facts(scripts_pkg: str, scripts_stat: tuple, mo_path: str, mo_stat: Optional[tuple], nation: str) -> dict:
-    del scripts_stat  # Cache key only: it changes when the file does.
+@lru_cache(maxsize=4)
+def _all_nation_facts(
+    scripts_pkg: str,
+    scripts_stat: tuple,
+    mo_entries: tuple[tuple[str, str, Optional[tuple]], ...],
+) -> Dict[str, dict]:
+    del scripts_stat  # Cache key only: it changes when scripts.pkg changes.
     facts: Dict[str, dict] = {}
     try:
         with zipfile.ZipFile(scripts_pkg) as zf:
-            root = wot_common.decode_packed_xml(zf.read(f"scripts/item_defs/vehicles/{nation}/list.xml"))
-    except (OSError, KeyError, ValueError, zipfile.BadZipFile):
+            for nation, mo_path, mo_stat in mo_entries:
+                try:
+                    root = wot_common.decode_packed_xml(zf.read(f"scripts/item_defs/vehicles/{nation}/list.xml"))
+                except (KeyError, ValueError):
+                    continue
+                translations = None
+                if mo_stat is not None:
+                    try:
+                        with open(mo_path, "rb") as handle:
+                            translations = gettext.GNUTranslations(handle)
+                    except (OSError, ValueError, EOFError):
+                        translations = None
+
+                def lookup(ref, trans=translations) -> str:
+                    if trans is None or not isinstance(ref, str) or ":" not in ref:
+                        return ""
+                    key = ref.split(":", 1)[1]
+                    text = trans.gettext(key)
+                    return "" if text == key else text
+
+                for child in root.children:
+                    values = {sub.name: sub.value for sub in child.children}
+                    fact = {}
+                    name = lookup(values.get("userString"))
+                    if name:
+                        fact["name"] = name
+                        short_ref = values.get("shortUserString") or f"{values.get('userString')}_short"
+                        fact["short"] = lookup(short_ref) or name
+                    tags = values.get("tags")
+                    if isinstance(tags, str) and tags.split():
+                        fact["class"] = tags.split()[0]
+                    if isinstance(values.get("level"), int):
+                        fact["tier"] = values["level"]
+                    if fact:
+                        facts[child.name.lower()] = fact
+    except (OSError, ValueError, zipfile.BadZipFile):
         return facts
-    translations = None
-    if mo_stat is not None:
-        try:
-            with open(mo_path, "rb") as handle:
-                translations = gettext.GNUTranslations(handle)
-        except (OSError, ValueError, EOFError):
-            translations = None
-
-    def lookup(ref) -> str:
-        if translations is None or not isinstance(ref, str) or ":" not in ref:
-            return ""
-        key = ref.split(":", 1)[1]
-        text = translations.gettext(key)
-        return "" if text == key else text
-
-    for child in root.children:
-        values = {sub.name: sub.value for sub in child.children}
-        fact = {}
-        name = lookup(values.get("userString"))
-        if name:
-            fact["name"] = name
-            short_ref = values.get("shortUserString") or f"{values.get('userString')}_short"
-            fact["short"] = lookup(short_ref) or name
-        tags = values.get("tags")
-        if isinstance(tags, str) and tags.split():
-            fact["class"] = tags.split()[0]
-        if isinstance(values.get("level"), int):
-            fact["tier"] = values["level"]
-        if fact:
-            facts[child.name.lower()] = fact
     return facts
 
 
@@ -91,11 +99,12 @@ def vehicle_facts(game_dir: str) -> Dict[str, dict]:
     scripts_stat = _stat(scripts_pkg)
     if scripts_stat is None:
         return {}
-    result: Dict[str, dict] = {}
-    for nation in NATIONS:
-        mo_path = os.path.join(game_dir, "res", "text", "lc_messages", f"{nation}_vehicles.mo")
-        result.update(_nation_facts(scripts_pkg, scripts_stat, mo_path, _stat(mo_path), nation))
-    return result
+    mo_entries = tuple(
+        (nation, mo_path, _stat(mo_path))
+        for nation in NATIONS
+        for mo_path in (os.path.join(game_dir, "res", "text", "lc_messages", f"{nation}_vehicles.mo"),)
+    )
+    return dict(_all_nation_facts(scripts_pkg, scripts_stat, mo_entries))
 
 
 @lru_cache(maxsize=8)

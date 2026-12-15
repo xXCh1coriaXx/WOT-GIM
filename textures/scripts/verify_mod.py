@@ -20,6 +20,8 @@ Validates:
    - All _ANM textures have B == 0 and unit-circle (X=Alpha, Y=Green) tangent normals.
 """
 
+from __future__ import annotations
+
 import os
 import sys
 
@@ -34,13 +36,11 @@ import tempfile
 import subprocess
 from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from functools import lru_cache
 from pathlib import Path
 import xml.etree.ElementTree as ET
 from typing import Callable, Dict, Any, List, Optional, Tuple
-
-import numpy as np
-from PIL import Image
 
 from textures.scripts.wot_common import (
     STREAMING_WOTMOD,
@@ -67,8 +67,23 @@ from pathlib import Path
 
 from textures.scripts.wot_locate import default_game_dir
 
-DEFAULT_GAME_DIR = default_game_dir()
-DEFAULT_CLIENT_MODS_DIR = os.path.join(DEFAULT_GAME_DIR, "mods", detect_wot_version(DEFAULT_GAME_DIR))
+
+def __getattr__(name: str) -> Any:
+    if name == "DEFAULT_GAME_DIR":
+        val = default_game_dir()
+        globals()["DEFAULT_GAME_DIR"] = val
+        return val
+    if name == "DEFAULT_CLIENT_MODS_DIR":
+        g = globals().get("DEFAULT_GAME_DIR")
+        if g is None:
+            g = default_game_dir()
+            globals()["DEFAULT_GAME_DIR"] = g
+        val = os.path.join(g, "mods", detect_wot_version(g))
+        globals()["DEFAULT_CLIENT_MODS_DIR"] = val
+        return val
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
 _script_path = Path(__file__).resolve()
 DEFAULT_REPO_DIR = str(
     _script_path.parents[2]
@@ -155,6 +170,8 @@ _SHA256_CACHE: "OrderedDict[Tuple[str, int, int], str]" = OrderedDict()
 _SHA256_CACHE_MAX = 512
 _SHA256_CACHE_FILE: Optional[str] = None
 _SHA256_CACHE_LOADED_PATH: Optional[str] = None
+_SHA256_BATCH_DEPTH = 0
+_SHA256_CACHE_DIRTY = False
 
 
 def _sha256_cache_path() -> str:
@@ -237,10 +254,11 @@ def _save_sha256_cache_locked(cache_path: str) -> None:
 
 
 def clear_sha256_cache(remove_disk: bool = False) -> None:
-    global _SHA256_CACHE_LOADED_PATH
+    global _SHA256_CACHE_LOADED_PATH, _SHA256_CACHE_DIRTY
     with _SHA256_LOCK:
         _SHA256_CACHE.clear()
         _SHA256_CACHE_LOADED_PATH = None
+        _SHA256_CACHE_DIRTY = False
         if remove_disk:
             cache_path = _sha256_cache_path()
             try:
@@ -250,10 +268,35 @@ def clear_sha256_cache(remove_disk: bool = False) -> None:
                 pass
 
 
+def flush_sha256_cache() -> None:
+    global _SHA256_CACHE_DIRTY
+    with _SHA256_LOCK:
+        if _SHA256_CACHE_DIRTY:
+            _save_sha256_cache_locked(_sha256_cache_path())
+            _SHA256_CACHE_DIRTY = False
+
+
+@contextmanager
+def batch_sha256_cache():
+    global _SHA256_BATCH_DEPTH
+    with _SHA256_LOCK:
+        _SHA256_BATCH_DEPTH += 1
+    try:
+        yield
+    finally:
+        with _SHA256_LOCK:
+            _SHA256_BATCH_DEPTH = max(0, _SHA256_BATCH_DEPTH - 1)
+            should_flush = _SHA256_BATCH_DEPTH == 0 and _SHA256_CACHE_DIRTY
+            if should_flush:
+                _save_sha256_cache_locked(_sha256_cache_path())
+                globals()["_SHA256_CACHE_DIRTY"] = False
+
+
 _SUBPROCESS_FLAGS = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 
 def sha256_file(path: str) -> str:
+    global _SHA256_CACHE_DIRTY
     st = os.stat(path)
     key = (os.path.normcase(os.path.abspath(path)), st.st_size, st.st_mtime_ns)
     cache_path = _sha256_cache_path()
@@ -276,7 +319,11 @@ def sha256_file(path: str) -> str:
         _SHA256_CACHE.move_to_end(key)
         while len(_SHA256_CACHE) > _SHA256_CACHE_MAX:
             _SHA256_CACHE.popitem(last=False)
-        _save_sha256_cache_locked(cache_path)
+        if _SHA256_BATCH_DEPTH > 0:
+            _SHA256_CACHE_DIRTY = True
+        else:
+            _save_sha256_cache_locked(cache_path)
+            _SHA256_CACHE_DIRTY = False
     return digest
 
 
@@ -475,6 +522,9 @@ def _check_camo_dds(spec, dds_bytes: bytes, td: str, texconv_path: str, presets)
     if res.returncode != 0 or not os.path.isfile(tmp_png):
         out.append(f"    [FAIL] texconv decode failed for {vfs_entry}")
         return out, False, 0
+
+    import numpy as np
+    from PIL import Image
 
     with Image.open(tmp_png) as im_dec:
         arr = np.asarray(im_dec.convert("RGBA"))
@@ -714,7 +764,7 @@ def check_texture_wotmods(
 
 def check_sync(
     mod_dir: str = DEFAULT_REPO_MODS_DIR,
-    game_mod_dir: str = DEFAULT_CLIENT_MODS_DIR,
+    game_mod_dir: Optional[str] = None,
     target_tank: Optional[str] = None,
     no_sync_check: bool = False,
     tank_specs: Optional[Dict[str, Dict[str, Any]]] = None,
@@ -725,6 +775,9 @@ def check_sync(
     Verify SHA256 match for built .wotmods, assert none of LEGACY_WOTMODS remain in MOD/ or client mods,
     and check for cross-package VFS path collisions across all *.wotmod in game_mod_dir.
     """
+    if game_mod_dir is None:
+        gdir = default_game_dir()
+        game_mod_dir = os.path.join(gdir, "mods", detect_wot_version(gdir))
     active_specs = tank_specs if tank_specs is not None else TANK_SPECS
     print(f"\n[CHECK 4/5] Verifying Sync & Legacy Cleanliness...")
     if no_sync_check:
@@ -753,22 +806,23 @@ def check_sync(
         if include_camos:
             wotmods_to_check.append(CAMOS_WOTMOD)
 
-    for wotmod_name in wotmods_to_check:
-        f_repo = os.path.join(mod_dir, wotmod_name)
-        f_client = os.path.join(game_mod_dir, wotmod_name)
-        if not os.path.isfile(f_repo):
-            print(f"  [FAIL] {wotmod_name} missing from repo dir: {f_repo}")
-            all_clean = False
-        elif not os.path.isfile(f_client):
-            print(f"  [FAIL] {wotmod_name} missing from game client dir: {f_client}")
-            all_clean = False
-        else:
-            h_repo = sha256_file(f_repo)
-            h_client = sha256_file(f_client)
-            match = h_repo == h_client
-            print(f"  {wotmod_name}: match={match} ({h_repo[:16]}...)")
-            if not match:
+    with batch_sha256_cache():
+        for wotmod_name in wotmods_to_check:
+            f_repo = os.path.join(mod_dir, wotmod_name)
+            f_client = os.path.join(game_mod_dir, wotmod_name)
+            if not os.path.isfile(f_repo):
+                print(f"  [FAIL] {wotmod_name} missing from repo dir: {f_repo}")
                 all_clean = False
+            elif not os.path.isfile(f_client):
+                print(f"  [FAIL] {wotmod_name} missing from game client dir: {f_client}")
+                all_clean = False
+            else:
+                h_repo = sha256_file(f_repo)
+                h_client = sha256_file(f_client)
+                match = h_repo == h_client
+                print(f"  {wotmod_name}: match={match} ({h_repo[:16]}...)")
+                if not match:
+                    all_clean = False
 
     # Cross-package VFS collision check across all *.wotmod in game_mod_dir
     if os.path.isdir(game_mod_dir):
@@ -825,6 +879,9 @@ def check_marks(
     if not os.path.isfile(texconv_path):
         print(f"  [FAIL] texconv.exe not found at: {texconv_path}")
         return False
+
+    import numpy as np
+    from PIL import Image
 
     tanks_to_check = [target_tank] if target_tank and target_tank != "all" else list(active_specs.keys())
     all_passed = True
@@ -969,6 +1026,9 @@ def _vanilla_anm_has_cutout(
     res = subprocess.run([texconv_path, "-ft", "tga", "-y", "-o", work_dir, tmp_dds], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, creationflags=_SUBPROCESS_FLAGS)
     has_cutout = False
     if res.returncode == 0 and os.path.isfile(tmp_png):
+        import numpy as np
+        from PIL import Image
+
         with Image.open(tmp_png) as im_van:
             van_arr = np.asarray(im_van.convert("RGBA"))
             has_cutout = int(van_arr[:, :, 0].max()) > 0
@@ -986,7 +1046,7 @@ def check_anm_channels(
     texconv_path: str = DEFAULT_TEXCONV,
     target_tank: Optional[str] = None,
     tank_specs: Optional[Dict[str, Dict[str, Any]]] = None,
-    game_dir: str = DEFAULT_GAME_DIR,
+    game_dir: Optional[str] = None,
 ) -> bool:
     """
     5. check_anm_channels(mod_dir, texconv_path): decodes all _ANM _hd.dds textures
@@ -995,6 +1055,8 @@ def check_anm_channels(
       - Vanilla _ANM textures with Red == 0: decoded Red channel == 0 (R_min == 0 and R_max == 0).
       - All _ANM textures: Blue channel == 0 (B_max == 0) and unit-circle (X=Alpha, Y=Green) normals.
     """
+    if game_dir is None:
+        game_dir = default_game_dir()
     active_specs = tank_specs if tank_specs is not None else TANK_SPECS
     print(f"\n[CHECK 5/5] Validating _ANM Channels, Cutout Masks & Unit-Circle Normals in {mod_dir}...")
     if target_tank == "camos":
@@ -1003,6 +1065,9 @@ def check_anm_channels(
     if not os.path.isfile(texconv_path):
         print(f"  [FAIL] texconv.exe not found at: {texconv_path}")
         return False
+
+    import numpy as np
+    from PIL import Image
 
     tanks_to_check = [target_tank] if target_tank and target_tank != "all" else list(active_specs.keys())
     all_passed = True
@@ -1241,7 +1306,7 @@ def main():
 
     cfg_path = args.config or DEFAULT_CONFIG_PATH
     config = load_config(cfg_path) if (args.config or os.path.isfile(cfg_path)) else None
-    game_dir = args.game_dir or (config.get("game_dir") if config else None) or DEFAULT_GAME_DIR
+    game_dir = args.game_dir or (config.get("game_dir") if config else None) or default_game_dir()
     profile = args.profile or (config.get("profile") if config else None) or "enthusiast"
 
     result = run_full_verification(

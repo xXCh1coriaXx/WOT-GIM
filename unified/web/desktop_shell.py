@@ -16,12 +16,15 @@ import webbrowser
 from http.server import ThreadingHTTPServer
 from typing import Any, Callable, Dict, List, Optional
 
-from textures.scripts.attachment_textures import DEFAULT_ATTACHMENT_CACHE_DIR
-from textures.scripts.build_mod import DEFAULT_CACHE_DIR, DEFAULT_OUT_DIR
-from textures.scripts.wot_discovery import DEFAULT_CONFIG_PATH, load_config, normalize_ui_prefs
 from textures.scripts import app_paths
+from textures.scripts import hw_compute
 from textures.scripts import ov_upscaler
+from textures.scripts.wot_discovery import DEFAULT_CONFIG_PATH, load_config, normalize_ui_prefs
 from unified.web.jobs import JobManager
+
+DEFAULT_CACHE_DIR = app_paths.CACHE_DIR
+DEFAULT_OUT_DIR = app_paths.OUT_DIR
+DEFAULT_ATTACHMENT_CACHE_DIR = os.path.join(DEFAULT_CACHE_DIR, "attachments")
 
 
 STATIC_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "gui_static")
@@ -122,12 +125,7 @@ def _wait_for_process_exit(pid: int, timeout: float) -> bool:
     if pid <= 0 or pid == os.getpid():
         return True
     if os.name == "nt":
-        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-        kernel32.OpenProcess.restype = ctypes.c_void_p
-        kernel32.OpenProcess.argtypes = (ctypes.c_uint32, ctypes.c_int, ctypes.c_uint32)
-        kernel32.WaitForSingleObject.argtypes = (ctypes.c_void_p, ctypes.c_uint32)
-        kernel32.WaitForSingleObject.restype = ctypes.c_uint32
-        kernel32.CloseHandle.argtypes = (ctypes.c_void_p,)
+        kernel32 = hw_compute.get_kernel32()
         synchronize = 0x00100000
         handle = kernel32.OpenProcess(synchronize, False, pid)
         if not handle:
