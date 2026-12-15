@@ -2,10 +2,10 @@
 
 ## 1.2.0 (15 December 2026)
 
-Consolidates everything from the `1.1.0` pre-release and adds V16 CPU/frame-time, shadow, UI, installer, and documentation updates:
+Consolidates everything from the `1.1.0` pre-release with verified V13 CPU/frame-time optimization, stable tank shadows, UI/installer polish, and documentation updates:
 
-- **CPU & frame-time optimizer (`win64\version.dll`, V16):** Adds cleanup-safe Scaleform AS3 `MarkPlayList` traversal (reloading links after cleanup callbacks), a guarded Py2.7 perk snapshot fast-path, and a non-recording frame-clock warmup counter so UI pacing and audio warmup stay active without CSV capture—building on V13 hybrid P/E-core pinning, `TbbThreads=4`, Wwise async SoundBank preload, `O(N)` GFx playlist rebuild, and UI spike pacing.
-- **Stable tank shadows & sniper focus:** Extends sunward cascade reach (`0xFF` stable mask) and adds GPU-assisted sniper-view tank shadow focus so zoomed-in tank shadows stay sharp without cascade crawling.
+- **CPU & frame-time optimizer (`win64\version.dll`, V13):** Hybrid P/E-core thread pinning, `TbbThreads=4` + 2048-cycle spin, Wwise async SoundBank preload/unload, `O(N)` Scaleform GFx playlist rebuild + AS3 `MarkPlayList` read-only guard, Render Command Thread boost, `3.8 / 5.2 ms` UI spike pacing (`battleCrosshairsApp` exempt), and Py2.7 AoI/GC/TabView/FIFO HUD pacing.
+- **Stable tank shadows & sniper focus:** Extends sunward cascade reach (`0xFF` stable mask), adds GPU-assisted sniper-view tank shadow focus so zoomed-in tank shadows stay sharp without cascade crawling, and ensures `AimProbe` never retains swapchain backbuffers across `ResizeBuffers` / `ClearState`.
 - **D3D11 proxy fast paths:** 32 KB `StagingUpload` partial-write redirect, lock-free shadow DSV tag cache, 16-slot `ProxyContext` rasterizer-state cache, and 32-slot `ProxyDevice` PerView constant-buffer pointer cache.
 - **UI/UX & installer polish:** Refined Garage, Graphics, Replays, and Settings flows, Game program vs. Mod package tagging with one-click **Standard (.wotmod only)**, **Settings → Advanced → Export diagnostics**, and per-tank storage cleanup. Updated the Windows installer to exclude dev/test files and `__pycache__` from staged builds, clean up module `__pycache__` directories on upgrade/uninstall, read UTF-8 BOM config paths reliably, and validate UNC/drive data paths.
 - **Documentation overhaul:** Rewrote `README.md` with a 3-step install & first-tank guide, added `docs/images/CAPTURE_CHECKLIST.md` with showcase image slots, and tightened all subsystem agent guides.

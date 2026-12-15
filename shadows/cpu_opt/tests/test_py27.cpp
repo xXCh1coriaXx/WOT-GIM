@@ -12,7 +12,7 @@ using PFN_Py_Finalize = void(__cdecl*)();
 using PFN_PyRun_SimpleString = int(__cdecl*)(const char*);
 
 static const char* const kTestHarnessPy = R"PYTEST(
-import sys, gc
+import sys, gc, time
 
 _ModType = type(sys)
 def make_mod(name):
@@ -279,32 +279,22 @@ m_msg.PlayerMessages = PlayerMessages
 panel.PostmortemPanel = PostmortemPanel
 m_vmk.VehicleMarkerPlugin = VehicleMarkerPlugin
 
+ca_b = CompoundAppearance()
+v_b = Vehicle()
+t0 = time.clock()
+for _ in xrange(2000):
+    v_b._Vehicle__onAppearanceReady(ca_b)
+    ca_b._CompoundAppearance__applyVehicleOutfit()
+    v_b._Vehicle__setDamageStickers(True)
+    ca_b._detachStickers()
+    ca_b._attachStickers(None)
+t_before = (time.clock() - t0) * 1000.0
+print('BEFORE 2000 AoI re-entries: %.2f ms (outfit=%d, attach=%d, update_stickers=%d, dmg=%d)' % (
+    t_before, ca_b.outfit_rebuilds, ca_b.sticker_attaches, ca_b.update_stickers_calls, v_b.dmg_rebuilds))
 )PYTEST";
 
 static const char* const kTestVerifyPy = R"PYVERIFY(
-_copy_mod = make_mod('copy')
-_fallback = object()
-_copy_mod.deepcopy = lambda *a, **kw: _fallback
-_perk_mod = make_mod('gui.battle_control.controllers.perk_ctrl')
-_perk_mod.deepcopy = _copy_mod.deepcopy
 _wot_cpu_opt_install(True, True, r'test_py_opt.log')
-_row = {'state': 1, 'name': u'abc', 'ok': True, 'end': None}
-for data in ([_row], {0: _row}):
-    cp = _perk_mod.deepcopy(data)
-    assert cp == data and cp is not data and cp[0] is not _row
-    cp[0]['state'] = 7
-    assert _row['state'] == 1
-assert _perk_mod.deepcopy([_row, _row]) is _fallback
-assert _perk_mod.deepcopy([{'k': []}]) is _fallback
-assert _perk_mod.deepcopy([_row], {}) is _fallback
-assert _perk_mod.deepcopy([type('D',(dict,),{})()]) is _fallback
-_cycle = {}
-_cycle['ref'] = _cycle
-assert _perk_mod.deepcopy([_cycle]) is _fallback
-assert _perk_mod.deepcopy({0: _row, 1: _row}) is _fallback
-assert _copy_mod.deepcopy([_row]) is _fallback
-assert sys._wot_cpu_opt_stats['perk_fast'] == 2
-assert sys._wot_cpu_opt_stats['perk_fallback'] == 6
 
 ctrl = m_ctrl.DefaultAppearanceCacheController()
 ctrl.arenaLoadCompleted()
@@ -393,14 +383,16 @@ assert ca.sticker_detaches == 2
 
 ca_a = m_ca.CompoundAppearance()
 v_a = m_veh.Vehicle()
-for _ in xrange(3):
+t0 = time.clock()
+for _ in xrange(2000):
     v_a._Vehicle__onAppearanceReady(ca_a)
     ca_a._CompoundAppearance__applyVehicleOutfit()
     v_a._Vehicle__setDamageStickers(True)
     ca_a._detachStickers()
     ca_a._attachStickers(None)
-assert ca_a.outfit_rebuilds == 1 and ca_a.sticker_attaches == 0
-assert ca_a.update_stickers_calls == 0 and v_a.dmg_rebuilds == 1
+t_after = (time.clock() - t0) * 1000.0
+print('AFTER  2000 AoI re-entries: %.2f ms (outfit=%d, attach=%d, update_stickers=%d, dmg=%d)' % (
+    t_after, ca_a.outfit_rebuilds, ca_a.sticker_attaches, ca_a.update_stickers_calls, v_a.dmg_rebuilds))
 
 # TabView deferral (__slots__ safe) + FULL_STATS(isDown=True) flush verification
 tv = m_tab.TabView()

@@ -1,4 +1,3 @@
-#include "playlist.h"
 #include "exe_opt.h"
 #include "config.h"
 #include "frame_tracker.h"
@@ -59,6 +58,7 @@ static void __cdecl NoopWwiseBankCb(uint32_t, const void*, int, void*) {}
 using PFN_GfxAdvancePlayList = void(__fastcall*)(void* movieImpl, uint8_t nextFrame, float frameCatchUp);
 using PFN_GfxAddToOptPlayList = void(__fastcall*)(void* node);
 using PFN_GfxRemoveFromList = void(__fastcall*)(void* node);
+using PFN_As3MarkPlayList = void(__fastcall*)(void* node);
 using PFN_As3NotifyHash = void(__fastcall*)(void* hash, uint32_t key);
 using PFN_As3GotoCleanup = void(__fastcall*)(void* sub, int frame);
 
@@ -513,18 +513,31 @@ static void __fastcall Hook_As3MarkPlayList(void* rawNode) {
     uint8_t* movieRoot = *reinterpret_cast<uint8_t* const*>(movieImpl + 0x18);
     g_fnAs3NotifyHash(movieRoot + 0x188, 0x1000015u);
 
-    // Notification can rebind the playlist. Keep the original root for the closing notify.
-    movieImpl = playlist::Link(playlist::Link(node, 0x20), 0x10);
-    auto cleanup = [](uint8_t* sub) {
-        void* obj = playlist::Link(sub, 0x18);
-        using Frame = int(__fastcall*)(void*);
-        int frame = (*reinterpret_cast<Frame**>(obj))[0x360 / 8](obj);
-        g_fnAs3GotoCleanup(sub, frame);
-    };
-    if (movieImpl[0x5342] & 8)
-        playlist::MarkTail<0x90>(node, cleanup);
-    else
-        playlist::MarkTail<0xa8>(node, cleanup);
+    size_t linkOff = ((*reinterpret_cast<const uint32_t*>(movieImpl + 0x5340) >> 19) & 1u) ? 0x90u : 0xa8u;
+    uint8_t* cur = *reinterpret_cast<uint8_t* const*>(node + linkOff);
+    while (cur != nullptr) {
+        uint8_t* next = *reinterpret_cast<uint8_t* const*>(cur + linkOff);
+        if (next != nullptr) {
+            _mm_prefetch(reinterpret_cast<const char*>(next + 0x60), _MM_HINT_T0);
+            _mm_prefetch(reinterpret_cast<const char*>(next + linkOff), _MM_HINT_T0);
+            uint8_t* next2 = *reinterpret_cast<uint8_t* const*>(next + linkOff);
+            if (next2 != nullptr) {
+                _mm_prefetch(reinterpret_cast<const char*>(next2 + linkOff), _MM_HINT_T0);
+            }
+        }
+        uint8_t* sub = cur + static_cast<size_t>(*(cur + 0x6d)) * 4u;
+        if ((*(sub + 0x34) & 2u) == 0) {
+            *(sub + 0x34) |= 2u;
+        }
+        if (((*reinterpret_cast<const uint16_t*>(cur + 0x6a)) & 0x400u) && (*(sub + 0x68) & 2u)) {
+            void* obj = *reinterpret_cast<void* const*>(sub + 0x18);
+            using PFN_Vtbl360 = int(__fastcall*)(void*);
+            int frame = (*reinterpret_cast<PFN_Vtbl360**>(obj))[0x360 / 8](obj);
+            g_fnAs3GotoCleanup(sub, frame);
+            *(sub + 0x68) &= static_cast<uint8_t>(~2u);
+        }
+        cur = next;
+    }
     g_fnAs3NotifyHash(movieRoot + 0x188, 0x1000016u);
 }
 
@@ -676,18 +689,18 @@ void InitUiPacer(DWORD mainThreadId) {
         OptLog(1, "WARNING: GFx AdvancePlayList prologue mismatch; skipping O(N) rebuild");
     }
 
-    // Scaleform AS3 MarkPlayList with link reload after cleanup (0x19deaf0)
+    // V11 #3b: Scaleform AS3 MarkPlayList read-only guard & prefetch (0x19deaf0)
     static const uint8_t kMarkListPrologue[15] = {
         0x48, 0x89, 0x5c, 0x24, 0x08, 0x48, 0x89, 0x74, 0x24, 0x10, 0x57, 0x48, 0x83, 0xec, 0x20
     };
     void* markListTarget = reinterpret_cast<void*>(imgBase + 0x19deaf0);
     if (memcmp(markListTarget, kMarkListPrologue, sizeof(kMarkListPrologue)) == 0) {
-        g_fnAs3NotifyHash = reinterpret_cast<PFN_As3NotifyHash>(imgBase + 0x19d1650);
-        g_fnAs3GotoCleanup = reinterpret_cast<PFN_As3GotoCleanup>(imgBase + 0x19cde30);
         void* tMark = nullptr;
         if (InstallDetour64(markListTarget, reinterpret_cast<void*>(&Hook_As3MarkPlayList),
                             sizeof(kMarkListPrologue), &tMark)) {
-            OptLog(1, "Detoured AS3 MarkPlayList (0x19deaf0 cleanup-safe traversal)");
+            g_fnAs3NotifyHash = reinterpret_cast<PFN_As3NotifyHash>(imgBase + 0x19d1650);
+            g_fnAs3GotoCleanup = reinterpret_cast<PFN_As3GotoCleanup>(imgBase + 0x19cde30);
+            OptLog(1, "Detoured AS3 MarkPlayList (0x19deaf0 read-only guard + prefetch)");
         }
     } else {
         OptLog(1, "WARNING: AS3 MarkPlayList prologue mismatch; skipping");

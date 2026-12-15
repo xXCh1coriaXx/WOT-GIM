@@ -75,12 +75,7 @@ static void RecordFramePresent(uint64_t enterQpc, uint64_t exitQpc) {
     uint64_t prevEnter = InterlockedExchange64(reinterpret_cast<volatile LONG64*>(&g_prevEnterQpc), static_cast<LONG64>(enterQpc));
     uint64_t prevExit = InterlockedExchange64(reinterpret_cast<volatile LONG64*>(&g_prevExitQpc), static_cast<LONG64>(exitQpc));
 
-    if (prevEnter == 0) return;
-    if (!g_frames) {
-        // UI pacing and audio warmup use this clock even without CSV recording.
-        InterlockedIncrement64(&g_writeIdx);
-        return;
-    }
+    if (prevEnter == 0 || !g_frames) return;
 
     LONG64 idx = g_writeIdx;
     if (static_cast<size_t>(idx) >= kMaxFrames) return;

@@ -624,44 +624,6 @@ def _wot_cpu_opt_install(enable_gc, enable_enter, log_path=None):
         except Exception:
             pass
 
-        # perk_ctrl imports deepcopy directly. Only specialize its local binding.
-        _perk = sys.modules.get('gui.battle_control.controllers.perk_ctrl')
-        _copy = sys.modules.get('copy')
-        if (_copy is not None and _perk is not None and
-                getattr(_perk, 'deepcopy', None) is _copy.deepcopy):
-            _original_copy = _copy.deepcopy
-            _atoms = (int, long, bool, float, str, unicode, type(None))
-            stats['perk_fast'] = stats['perk_fallback'] = 0
-
-            def _snapshot(data):
-                # Shared rows, cycles and custom values need the original memo semantics.
-                indexed = type(data) is dict
-                if not indexed and type(data) is not list:
-                    return None
-                out = {} if indexed else []
-                seen = set()
-                for key, row in (data.iteritems() if indexed else enumerate(data)):
-                    if type(key) not in _atoms or type(row) is not dict or id(row) in seen:
-                        return None
-                    for field, value in row.iteritems():
-                        if type(field) not in _atoms or type(value) not in _atoms:
-                            return None
-                    seen.add(id(row))
-                    if indexed:
-                        out[key] = row.copy()
-                    else:
-                        out.append(row.copy())
-                return out
-
-            def _perk_copy(*args, **kwargs):
-                if len(args) == 1 and not kwargs:
-                    result = _snapshot(args[0])
-                    if result is not None:
-                        stats['perk_fast'] += 1
-                        return result
-                stats['perk_fallback'] += 1
-                return _original_copy(*args, **kwargs)
-            _perk.deepcopy = _perk_copy
 )PYCODE";
 
 struct PyMethodDef27 {

@@ -263,17 +263,6 @@ def main() -> None:
 
         if not args.skip_tests:
             run_smoke_tests(out_dll, out_ini, out_test, client, python27=args.python27)
-            with TemporaryDirectory(prefix="wot_cpu_tests_") as tmp:
-                for name in ("test_playlist", "test_frame_clock"):
-                    binary = Path(tmp) / (name + ".exe")
-                    sources = [TESTS_DIR / (name + ".cpp")]
-                    if name == "test_frame_clock":
-                        sources.extend(SRC_DIR / f"{unit}.cpp" for unit in ("config", "hook_utils", "os_sched"))
-                    run_cmd([str(zig), "c++", "-target", "x86_64-windows-gnu", "-O2", "-UNDEBUG",
-                             f"-I{PROXY_DIR}", *map(str, sources), "-lavrt", "-luser32", "-lshell32",
-                             "-o", str(binary)], cwd=PROJECT_DIR)
-                    run_cmd([str(binary)], cwd=Path(tmp))
-                    print(f"[PASS] {name}")
 
         if args.install:
             install_cpu_opt(client, out_dll, out_ini, overwrite_ini=args.overwrite_ini)

@@ -15,7 +15,7 @@ WOT G.I.M uses local AI upscaling to bring out crisp detail on your favourite ta
 <!-- ![Extended 600 m tank shadows and sniper-view shadow focus](docs/images/showcase-shadows-sniper.jpg) -->
 - **Reflections & water trails:** Stronger screen-space reflections (SSR), smoother ground blending, and water wakes for every tracked tank.
 <!-- ![Extended screen-space reflections and tank water trails](docs/images/showcase-reflections-water.jpg) -->
-- **CPU & frame-time optimizer (`win64\version.dll`):** V16 reduces frame-time spikes on hybrid CPUs and Python 2.7 tank re-entry with cleanup-safe Scaleform AS3 playlist traversal, guarded perk snapshot caching, non-recording warmup timing, P/E-core thread pinning, and UI pacing.
+- **CPU & frame-time optimizer (`win64\version.dll`):** V13 reduces frame-time spikes on hybrid CPUs and Python 2.7 tank re-entry with P/E-core thread pinning, `TbbThreads=4`, Wwise async SoundBank preload/unload, `O(N)` GFx playlist rebuild, and UI spike pacing.
 - **Camera Studio & Replays:** Browse battles by day, damage, or mastery, and press **F3**/**F4** in replays for a free camera, slow motion, depth blur, and 5 film looks.
 <!-- ![Camera Studio free camera with film look in a replay](docs/images/showcase-camera-studio-film.jpg) -->
 
@@ -67,7 +67,7 @@ All options below live on the **Graphics** tab (except Video memory, in **Settin
 | **Sharper shadows far away** | Game program | Keeps shadows crisp at distance with sniper-view tank focus (`EU 2.4.2.1 #1011`). Needs *Longer shadow distance*. |
 | **High-resolution shadows** | Game program | 2×–4× shadow atlas resolution (`EU 2.4.2.1 #1011`). Start with 3×; 4× needs a strong GPU. |
 | **Sharper building shadows (experimental)** | Game program | Doubles building/landscape shadow resolution (~150 MB extra VRAM). Off by default; needs *High-resolution shadows*. |
-| **CPU & frame-time optimizer** | Game program | `win64\version.dll` (V16): P/E-core pinning, TBB cap (`TbbThreads=4`), Wwise async SoundBank preload, cleanup-safe GFx AS3 playlist traversal, guarded perk snapshot fast-path, non-recording warmup clock, and UI pacing (`EU 2.4.2.1 #1011`). On by default for new profiles; off in Safe Mode (`-safe`). |
+| **CPU & frame-time optimizer** | Game program | `win64\version.dll` (V13): P/E-core pinning, TBB cap (`TbbThreads=4`), Wwise async SoundBank preload/unload, `O(N)` GFx playlist rebuild + AS3 `MarkPlayList` guard, Py2.7 AoI/GC/TabView caching, and UI spike pacing (`EU 2.4.2.1 #1011`). On by default for new profiles; off in Safe Mode (`-safe`). |
 | **Particle optimization V3 (experimental)** | Mod package | Smoke and fire skip hidden pixels earlier (`EU 2.4.2.1 #1011`). Off by default; remove standalone `WOT-GIM-particles` mods if flagged **Duplicate mod**. |
 | **Video memory** (*Settings > Quality*) | App setting | Auto-detected from your GPU (**16 GB+**, **8–12 GB**, or **< 8 GB**) to tune texture streaming. |
 
