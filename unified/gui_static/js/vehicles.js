@@ -6,6 +6,7 @@ import {
   nationLabel, normalizeSearch, romanTier, tankInfo,
 } from "./tanks.js";
 import { canQueueTarget, targetBadgeState, updateApplyArea } from "./draft.js";
+import { pushHistoryState } from "./shell.js";
 import { gameArtUrl, renderMyTanks, tankStatusInfo } from "./dashboard.js";
 import { openTextureComparison } from "../comparison.js";
 
@@ -55,9 +56,27 @@ import { openTextureComparison } from "../comparison.js";
     $("btnNextTank").disabled = rows.length < 2;
   }
 
+  function updateVehiclesBackButton() {
+    const btn = document.querySelector?.("#panel-vehicles [data-back-to]");
+    if (!btn) return;
+    const tank = state.catalogReturnTo === "mine"
+      ? (state.config?.tanks || []).find((t) => t.key === state.activeVehicle)
+      : null;
+    if (state.vehicleView === "catalog" && tank) {
+      btn.textContent = `‹ ${tankInfo(tank, state.vehicleFacts).short}`;
+      btn.title = "Return to tank";
+    } else {
+      btn.textContent = "‹ Garage";
+      btn.title = "";
+    }
+  }
+
   export function switchActiveTank(key) {
     if (!key || key === state.activeVehicle) return;
     state.activeVehicle = key;
+    if (state.page === "vehicles" && state.vehicleView === "mine" && typeof pushHistoryState === "function") {
+      pushHistoryState();
+    }
     loadActiveVehicleTextures(key);
   }
 
@@ -330,12 +349,15 @@ import { openTextureComparison } from "../comparison.js";
     ].filter((p) => p.id === "all" || p.count > 0);
     if (skinCount > 0) defs.push({ id: "skins", label: "3D Styles", count: skinCount });
     if (!defs.some((p) => p.id === vehState.category)) vehState.category = "all";
-    bar.innerHTML = defs.map((p) => `
-      <button type="button" class="cat-pill ${vehState.category === p.id ? "active" : ""}" role="tab" aria-selected="${vehState.category === p.id}" data-veh-cat="${escapeHtml(p.id)}">
+    bar.innerHTML = defs.map((p) => {
+      const active = vehState.category === p.id;
+      return `
+      <button type="button" class="cat-pill ${active ? "active" : ""}" role="tab" aria-selected="${active}" tabindex="${active ? "0" : "-1"}" data-veh-cat="${escapeHtml(p.id)}">
         <span>${escapeHtml(p.label)}</span>
         <span class="cat-count">${p.count}</span>
       </button>
-    `).join("");
+    `;
+    }).join("");
   }
 
   export function renderActiveVehicleTextures() {
@@ -515,7 +537,8 @@ import { openTextureComparison } from "../comparison.js";
       const equipped3d = (gVeh?.styles || []).filter((s) => s.is_3d);
       const label = [info.name, info.roman ? `tier ${info.roman}` : "", info.classLabel.toLowerCase()].filter(Boolean).join(", ");
       return `
-        <article class="tank-card tank-card-add" style="--flag: url('${escapeHtml(gameArtUrl("flag", v.nation || ""))}')" aria-label="${escapeHtml(label)}">
+        <article class="tank-card tank-card-add" aria-label="${escapeHtml(label)}">
+          ${v.nation ? `<img class="tank-flag" alt="" loading="lazy" decoding="async" src="${escapeHtml(gameArtUrl("flag", v.nation))}">` : ""}
           <span class="tank-card-top">
             ${info.cls ? `<img class="tank-class-icon" alt="" src="${escapeHtml(gameArtUrl("class", info.cls))}">` : ""}
             <b class="tank-tier">${escapeHtml(info.roman)}</b>
@@ -539,15 +562,14 @@ import { openTextureComparison } from "../comparison.js";
     more.textContent = `Show more (${results.length - shown.length})`;
   }
 
-  export function switchVehicleView(view) {
+  export function switchVehicleView(view, { fromHistory = false } = {}) {
     state.vehicleView = view === "catalog" ? "catalog" : "mine";
-    document.querySelectorAll("[data-vehicle-view]").forEach((button) => {
-      const active = button.dataset.vehicleView === state.vehicleView;
-      button.classList.toggle("active", active);
-      button.setAttribute("aria-selected", String(active));
-    });
     $("myVehiclesView").hidden = state.vehicleView !== "mine";
     $("vehiclesCatalog").hidden = state.vehicleView !== "catalog";
+    updateVehiclesBackButton();
+    if (!fromHistory && state.page === "vehicles" && typeof pushHistoryState === "function") {
+      pushHistoryState();
+    }
     if (state.vehicleView === "mine") {
       loadActiveVehicleTextures(state.activeVehicle);
     } else if (!state.catalogLoaded) {

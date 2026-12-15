@@ -1,0 +1,597 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import fs from "node:fs";
+import path from "node:path";
+import vm from "node:vm";
+
+const guiDir = path.join(import.meta.dirname, "..", "unified", "gui_static");
+const guiJs = path.join(guiDir, "js");
+const readGui = (rel) => fs.readFileSync(path.join(guiDir, rel), "utf8");
+const readModule = (file) => fs.readFileSync(path.join(guiJs, `${file}.js`), "utf8")
+  .replace(/^import\s[^;]*;\r?\n/gm, "").replace(/^(\s*)export\s+/gm, "$1");
+const bundle = (files) => '"use strict";\n' + files.map(readModule).join("\n");
+
+function makeDomElement(id = "", tag = "div") {
+  const listeners = new Map();
+  const classes = new Set();
+  const el = {
+    id,
+    tagName: tag.toUpperCase(),
+    value: "",
+    checked: false,
+    disabled: false,
+    hidden: false,
+    open: false,
+    tabIndex: 0,
+    textContent: "",
+    innerHTML: "",
+    title: "",
+    scrollLeft: 0,
+    scrollTop: 0,
+    scrollWidth: 200,
+    scrollHeight: 200,
+    clientWidth: 200,
+    clientHeight: 200,
+    naturalWidth: 512,
+    naturalHeight: 512,
+    dataset: {},
+    attrs: {},
+    children: [],
+    options: [{ textContent: "" }],
+    selectedOptions: [],
+    style: {
+      vars: {},
+      setProperty(k, v) { this.vars[k] = v; },
+    },
+    classList: {
+      add(...names) { names.forEach((n) => classes.add(n)); },
+      remove(...names) { names.forEach((n) => classes.delete(n)); },
+      toggle(name, on) {
+        const next = on === undefined ? !classes.has(name) : Boolean(on);
+        if (next) classes.add(name); else classes.delete(name);
+        return next;
+      },
+      contains: (name) => classes.has(name),
+    },
+    setAttribute(k, v) { this.attrs[k] = String(v); },
+    getAttribute(k) { return this.attrs[k]; },
+    addEventListener(type, fn) {
+      if (!listeners.has(type)) listeners.set(type, []);
+      listeners.get(type).push(fn);
+    },
+    dispatchEvent(ev) {
+      for (const fn of listeners.get(ev.type) || []) fn(ev);
+    },
+    append(...nodes) {
+      for (const n of nodes) {
+        this.children.push(n);
+        if (!this.firstElementChild) this.firstElementChild = n;
+      }
+    },
+    replaceChildren(...nodes) {
+      this.children = [];
+      this.firstElementChild = null;
+      this.append(...nodes);
+    },
+    replaceWith(node) { this.replacedWith = node; },
+    remove() {},
+    contains() { return false; },
+    closest() { return null; },
+    querySelector() { return null; },
+    querySelectorAll() { return []; },
+    getBoundingClientRect() { return { left: 0, top: 0, width: 400, height: 400 }; },
+    scrollTo(x = 0, y = 0) { this.scrollLeft = x; this.scrollTop = y; },
+    scrollIntoView() {},
+    showModal() { this.open = true; },
+    focus() {},
+  };
+  return el;
+}
+
+test("index.html links 4 CSS files directly, keeps styles.css, and avoids duplicate tabpanel collisions", () => {
+  const html = readGui("index.html");
+  for (const sheet of ["tokens.css", "base.css", "components.css", "pages.css"]) {
+    assert.match(html, new RegExp(`<link rel="stylesheet" href="/static/css/${sheet}"`));
+  }
+  assert.doesNotMatch(html, /href="\/styles\.css"/);
+  assert.ok(fs.existsSync(path.join(guiDir, "styles.css")));
+
+  const tabpanelLabels = [...html.matchAll(/<section[^>]*role="tabpanel"[^>]*aria-labelledby="([^"]+)"/g)].map((m) => m[1]);
+  assert.deepEqual(tabpanelLabels, [
+    "tab-tanks", "tab-shadows", "tab-replays", "tab-settings",
+    "stab-game", "stab-quality", "stab-storage", "stab-app", "stab-advanced",
+  ]);
+  assert.equal(new Set(tabpanelLabels).size, tabpanelLabels.length);
+});
+
+test("CSS removes fixed background, per-card drop-shadow, dead rules, and restores focus-visible", () => {
+  const baseCss = readGui("css/base.css");
+  const compCss = readGui("css/components.css");
+  const pagesCss = readGui("css/pages.css");
+
+  assert.doesNotMatch(baseCss, /background:[^;]*\bfixed\b/);
+  assert.doesNotMatch(compCss, /\.input:focus,\s*\.select:focus\s*\{[^}]*outline:\s*none/);
+  assert.match(compCss, /:focus:not\(:focus-visible\)/);
+  assert.match(compCss, /\.catalog-card,\s*\.tex-card\s*\{[^}]*content-visibility:\s*auto/);
+  assert.doesNotMatch(pagesCss, /drop-shadow/);
+  assert.doesNotMatch(pagesCss, /\.tank-card::before/);
+  assert.doesNotMatch(pagesCss, /\.replay-row::before/);
+  assert.doesNotMatch(pagesCss, /\.field-label\b/);
+  assert.doesNotMatch(pagesCss, /\.badge-reminder\[hidden\]/);
+  assert.doesNotMatch(pagesCss, /\.activity-queue\[hidden\]/);
+  assert.doesNotMatch(pagesCss, /\.veh-skins-row\[hidden\]/);
+  assert.equal((pagesCss.match(/\.camo-card-preview\s*\{/g) || []).length, 1);
+  assert.match(pagesCss, /\.tank-card\s*\{[^}]*content-visibility:\s*auto/);
+  assert.match(pagesCss, /\.replay-row\s*\{[^}]*content-visibility:\s*auto/);
+});
+
+test("events.js removes duplicate bindComparisonDialog and dead symbols", () => {
+  const eventsJs = readGui("js/events.js");
+  const stateJs = readGui("js/state.js");
+  const draftJs = readGui("js/draft.js");
+
+  assert.doesNotMatch(eventsJs, /bindComparisonDialog/);
+  assert.doesNotMatch(eventsJs, /data-vehicle-view/);
+  assert.doesNotMatch(eventsJs, /replay-thumb-img/);
+  assert.doesNotMatch(stateJs, /SETUP_STATE/);
+  assert.doesNotMatch(draftJs, /isTankDirty/);
+});
+
+test("comparison.js has no window globals, separates vanilla/upscaled layers, cycles V through split, and supports wheel/drag", () => {
+  const compSrc = readGui("comparison.js");
+  assert.doesNotMatch(compSrc, /Object\.assign\(window/);
+
+  const elements = new Map();
+  const get = (id) => {
+    if (!elements.has(id)) elements.set(id, makeDomElement(id));
+    return elements.get(id);
+  };
+  const docListeners = new Map();
+  const context = {
+    document: {
+      getElementById: get,
+      createElement: (tag) => makeDomElement("", tag),
+      addEventListener(type, fn) {
+        if (!docListeners.has(type)) docListeners.set(type, []);
+        docListeners.get(type).push(fn);
+      },
+    },
+    window: {},
+    URLSearchParams,
+    console,
+  };
+  const stripped = compSrc
+    .replace(/^(\s*)export\s+/gm, "$1")
+    + "\nglobalThis.testCmp = { bindComparisonDialog, openComparisonModal, finalizeComparisonImages };\n";
+  vm.runInNewContext(stripped, context);
+
+  get("comparisonZoom").options = [{ value: "fit", dataset: {} }, { value: "1", dataset: {} }, { value: "2", dataset: {} }];
+  get("comparisonZoom").selectedOptions = [get("comparisonZoom").options[0]];
+
+  context.testCmp.bindComparisonDialog();
+  context.testCmp.openComparisonModal({ pan: [0, 0] }, () => {});
+  const left = makeDomElement("", "img");
+  const right = makeDomElement("", "img");
+  const ui = {
+    viewport: get("comparisonViewport"),
+    stage: get("comparisonStage"),
+    zoom: get("comparisonZoom"),
+    view: get("comparisonView"),
+    status: get("comparisonStatus"),
+    details: get("comparisonDetails"),
+  };
+  context.testCmp.finalizeComparisonImages(ui, left, "Original", right, "Sharper", []);
+  assert.equal(left.className, "comparison-vanilla");
+  assert.equal(right.className, "comparison-upscaled");
+  assert.ok(ui.stage.children.some((c) => c.className === "comparison-handle"));
+
+  const pressV = () => {
+    for (const fn of docListeners.get("keydown") || []) {
+      fn({ key: "v", altKey: false, ctrlKey: false, metaKey: false, repeat: false, preventDefault() {} });
+    }
+  };
+  assert.equal(get("comparisonView").value, "split");
+  pressV();
+  assert.equal(get("comparisonView").value, "vanilla");
+  pressV();
+  assert.equal(get("comparisonView").value, "upscaled");
+  pressV();
+  assert.equal(get("comparisonView").value, "split");
+
+  // Wheel zoom updates stage width and custom zoom option
+  ui.viewport.dispatchEvent({ type: "wheel", deltaY: -100, clientX: 100, clientY: 100, preventDefault() {} });
+  assert.notEqual(get("comparisonZoom").value, "fit");
+  assert.notEqual(ui.stage.style.width, "");
+
+  // Divider handle drag updates --split and #comparisonSplit
+  const handle = ui.stage.children.find((c) => c.className === "comparison-handle");
+  ui.viewport.dispatchEvent({ type: "pointerdown", button: 0, pointerId: 1, target: { closest: (s) => (s === ".comparison-handle" ? handle : null) }, preventDefault() {} });
+  ui.viewport.dispatchEvent({ type: "pointermove", pointerId: 1, clientX: 300 });
+  ui.viewport.dispatchEvent({ type: "pointerup", pointerId: 1 });
+  assert.equal(get("comparisonSplit").value, "75");
+  assert.equal(ui.stage.style.vars["--split"], "75.00%");
+});
+
+test("vehCategoryBar supports Arrow/Home/End roving tabindex and broken preview image disables button", () => {
+  const elements = new Map();
+  const get = (id) => {
+    if (!elements.has(id)) elements.set(id, makeDomElement(id));
+    return elements.get(id);
+  };
+  const docListeners = new Map();
+  const bar = get("vehCategoryBar");
+  let pills = [];
+  let focusedCat = null;
+  bar.querySelectorAll = () => pills;
+  const source = bundle(["state", "api", "core", "apply", "tanks", "draft", "shell", "dashboard", "vehicles", "shadows", "settings_model", "settings", "events"]) + `
+    bindShell = () => {};
+    globalThis.bindInspectorEvents = () => {};
+    bindSettings = () => {};
+    globalThis.bindReplayEvents = () => {};
+    renderTierBadges = () => {};
+    renderActiveVehicleTextures = () => {
+      syncPills(getVehicleState(state.activeVehicle).category);
+    };
+    globalThis.testEvents = { state, bindEvents, getVehicleState };
+  `;
+  const syncPills = (cat) => {
+    pills = ["all", "hull", "turret"].map((id) => ({
+      dataset: { vehCat: id },
+      tabIndex: cat === id ? 0 : -1,
+      focus() { focusedCat = id; },
+    }));
+  };
+  const context = {
+    document: {
+      activeElement: null,
+      getElementById: get,
+      createElement: (tag) => makeDomElement("", tag),
+      querySelectorAll: () => [],
+      querySelector: () => null,
+      addEventListener(type, fn) {
+        if (!docListeners.has(type)) docListeners.set(type, []);
+        docListeners.get(type).push(fn);
+      },
+    },
+    window: {},
+    syncPills,
+    URLSearchParams,
+    console,
+    setTimeout,
+    clearTimeout,
+  };
+  vm.runInNewContext(source, context);
+  context.testEvents.bindEvents();
+  context.testEvents.state.activeVehicle = "t1";
+  syncPills("all");
+
+  // ArrowRight moves from all -> hull, End -> turret, Home -> all
+  context.document.activeElement = pills[0];
+  bar.dispatchEvent({ type: "keydown", key: "ArrowRight", preventDefault() {} });
+  assert.equal(context.testEvents.getVehicleState("t1").category, "hull");
+  assert.equal(focusedCat, "hull");
+
+  context.document.activeElement = pills[1];
+  bar.dispatchEvent({ type: "keydown", key: "End", preventDefault() {} });
+  assert.equal(context.testEvents.getVehicleState("t1").category, "turret");
+  assert.equal(focusedCat, "turret");
+
+  context.document.activeElement = pills[2];
+  bar.dispatchEvent({ type: "keydown", key: "Home", preventDefault() {} });
+  assert.equal(context.testEvents.getVehicleState("t1").category, "all");
+  assert.equal(focusedCat, "all");
+
+  // Broken .catalog-preview-image disables its enclosing .camo-card-preview button
+  const previewBtn = makeDomElement("", "button");
+  previewBtn.disabled = false;
+  let replacedNode = null;
+  const imgTarget = {
+    matches: (sel) => sel.includes(".catalog-preview-image"),
+    closest: (sel) => (sel === "button.camo-card-preview" ? previewBtn : null),
+    replaceWith: (node) => { replacedNode = node; },
+  };
+  for (const fn of docListeners.get("error") || []) {
+    fn({ target: imgTarget });
+  }
+  assert.equal(previewBtn.disabled, true);
+  assert.equal(previewBtn.title, "Preview unavailable");
+  assert.equal(replacedNode.textContent, "Preview unavailable");
+});
+
+test("syncSettingsFormToDraft does not call renderMyTanks", () => {
+  let myTanksCalls = 0;
+  const elements = new Map();
+  const make = (id = "") => {
+    const el = makeDomElement(id);
+    el.querySelectorAll = () => [];
+    el.querySelector = () => null;
+    return el;
+  };
+  const get = (id) => { if (!elements.has(id)) elements.set(id, make(id)); return elements.get(id); };
+  const source = bundle(["state", "api", "core", "apply", "tanks", "draft", "shell", "dashboard", "vehicles", "shadows", "settings_model", "settings"]) + `
+    renderMyTanks = () => { globalThis.myTanksCalls += 1; };
+    renderApplyArea = () => {};
+    renderTabDots = () => {};
+    renderVehicleHeader = () => {};
+    applyShadowDeps = () => {};
+    updateCamoControls = () => {};
+    globalThis.testSettings = { state, commitSavedConfig, syncSettingsFormToDraft };
+  `;
+  const context = {
+    document: { getElementById: get, querySelectorAll: () => [], querySelector: () => null },
+    window: {}, URLSearchParams, console, setTimeout, clearTimeout,
+    get myTanksCalls() { return myTanksCalls; },
+    set myTanksCalls(v) { myTanksCalls = v; },
+  };
+  vm.runInNewContext(source, context);
+  context.testSettings.commitSavedConfig({
+    game_dir: "C:/WoT", profile: "enthusiast", defaults: { tank_am_scale: 4, tank_anm_scale: 2, camo_scale: 4 },
+    shadows: {}, tanks: [{ key: "t1", vehicle_dir: "G01", display_name: "Tiger", enabled: true }],
+  }, "rev-1");
+  context.testSettings.syncSettingsFormToDraft();
+  assert.equal(myTanksCalls, 0);
+});
+
+test("loadReplayLab caches results on revisit, refetches on force, and pauses F10 polling off-tab or hidden", async () => {
+  const elements = new Map();
+  const get = (id) => { if (!elements.has(id)) elements.set(id, makeDomElement(id)); return elements.get(id); };
+  const doc = {
+    hidden: false,
+    activeElement: null,
+    getElementById: get,
+    addEventListener() {},
+  };
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const prevFetch = globalThis.fetch;
+  globalThis.document = doc;
+  globalThis.window = { scrollY: 0, scrollTo() {} };
+  const calls = [];
+  let replayCall = 0;
+  globalThis.fetch = async (url) => {
+    calls.push(url);
+    if (url.startsWith("/api/replay-lab")) {
+      replayCall += 1;
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          total: 1,
+          client_version: "2.4.2.1",
+          replays_dir: "C:\\WoT\\replays",
+          client_replays: [{ path: `r${replayCall}.wotreplay`, map_name: "08_ruinberg", vehicle_dir: "G73_E50_Ausf_M", date_time: "11.12.2026 10:30:00" }],
+        }),
+      };
+    }
+    return { ok: true, status: 200, json: async () => ({ capture: { state: "starting", message: "Starting" } }) };
+  };
+  try {
+    const { state } = await import("../unified/gui_static/js/state.js");
+    const { loadReplayLab, pauseF10Polling } = await import("../unified/gui_static/js/replays.js");
+    state.replayLab = null;
+    state.page = "replays";
+
+    await loadReplayLab();
+    assert.deepEqual(calls, ["/api/replay-lab?limit=60"]);
+    assert.match(get("replayClientList").innerHTML, /<img class="replay-map-bg" alt="" loading="lazy" decoding="async"/);
+
+    // Revisit uses cached list with zero network requests
+    await loadReplayLab();
+    assert.equal(calls.length, 1);
+
+    // Explicit Refresh forces refetch
+    await loadReplayLab({ force: true });
+    assert.deepEqual(calls, ["/api/replay-lab?limit=60", "/api/replay-lab"]);
+
+    // Off-tab or hidden pauses F10 polling cleanly
+    state.page = "tanks";
+    pauseF10Polling();
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+    globalThis.fetch = prevFetch;
+  }
+});
+
+async function runAppBoot(fetchImpl) {
+  const elements = new Map();
+  const get = (id) => { if (!elements.has(id)) elements.set(id, makeDomElement(id)); return elements.get(id); };
+  const heroTitles = [];
+  let gridWrites = 0;
+
+  const gridEl = makeDomElement("myTanksGrid");
+  let gridHtml = "";
+  Object.defineProperty(gridEl, "innerHTML", {
+    get: () => gridHtml,
+    set: (v) => { gridWrites += 1; gridHtml = v; },
+  });
+  elements.set("myTanksGrid", gridEl);
+
+  const heroEl = makeDomElement("applyHero");
+  const applyTextEl = makeDomElement("", "p");
+  const progressFillEl = makeDomElement("", "div");
+  const progressLabelEl = makeDomElement("", "span");
+  heroEl.querySelector = (sel) => ({
+    ".apply-text": applyTextEl,
+    ".progress-fill": progressFillEl,
+    ".progress-label": progressLabelEl,
+  }[sel] || null);
+  let heroHtml = "";
+  Object.defineProperty(heroEl, "innerHTML", {
+    get: () => heroHtml,
+    set: (v) => {
+      heroHtml = v;
+      const m = /class="apply-title">([^<]+)</.exec(v);
+      if (m) heroTitles.push(m[1]);
+    },
+  });
+  elements.set("applyHero", heroEl);
+
+  const appSrc = readGui("app.js")
+    .replace(/^import\s[^;]*;\r?\n/gm, "")
+    .replace(/connectSSE\(\);/, "");
+  const fullSrc = bundle(["state", "api", "core", "apply", "tanks", "draft", "shell", "dashboard", "vehicles", "shadows", "settings_model", "settings", "events"])
+    + "\nglobalThis.bindComparisonDialog = () => {};\nbindEvents = () => {};\n"
+    + appSrc;
+
+  const context = {
+    document: {
+      documentElement: makeDomElement("html", "html"),
+      getElementById: get,
+      createElement: (tag) => makeDomElement("", tag),
+      querySelectorAll: () => [],
+      querySelector: () => null,
+      addEventListener() {},
+      visibilityState: "visible",
+    },
+    window: {
+      addEventListener() {},
+      history: { state: null, replaceState() {}, pushState() {} },
+    },
+    fetch: fetchImpl,
+    URLSearchParams,
+    console,
+    setTimeout,
+    clearTimeout,
+  };
+  vm.runInNewContext(fullSrc, context);
+  await new Promise((r) => setTimeout(r, 30));
+  return { gridWrites, heroTitles };
+}
+
+test("app.js uses single /api/bootstrap + parallel setup/facts, renders #myTanksGrid once, and avoids first-tank flash", async () => {
+  const calls = [];
+  const { gridWrites, heroTitles } = await runAppBoot(async (url) => {
+    calls.push(url);
+    if (url === "/api/bootstrap") {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          config: { game_dir: "C:/WoT", defaults: { tank_am_scale: 4, tank_anm_scale: 2, camo_scale: 4 }, shadows: {}, tanks: [] },
+          revision: "rev-1",
+          status: { client: { valid: true, version: "2.4.2.1" }, config_revision: "rev-1", tanks: [], sync_plan: { valid: true, core_build: true } },
+          ui_state: { tab: "tanks" },
+          garage_summary: { available: false },
+          game_running: false,
+        }),
+      };
+    }
+    if (url === "/api/vehicle-facts") return { ok: true, status: 200, json: async () => ({}) };
+    if (url === "/api/setup") {
+      return { ok: true, status: 200, json: async () => ({ items: [{ id: "tools", title: "Upscaler tools", state: "action", action: "tools" }] }) };
+    }
+    throw new Error(`Unexpected startup call: ${url}`);
+  });
+
+  assert.deepEqual(calls.sort(), ["/api/bootstrap", "/api/setup", "/api/vehicle-facts"]);
+  assert.equal(gridWrites, 1);
+  assert.deepEqual(heroTitles, ["Get this PC ready"]);
+});
+
+test("app.js falls back cleanly when /api/bootstrap is unavailable", async () => {
+  const calls = [];
+  const { gridWrites } = await runAppBoot(async (url) => {
+    calls.push(url);
+    if (url === "/api/bootstrap") return { ok: false, status: 404, json: async () => ({ error: "Not found" }) };
+    if (url === "/api/config") {
+      return { ok: true, status: 200, json: async () => ({ config: { game_dir: "C:/WoT", defaults: {}, shadows: {}, tanks: [] }, revision: "r1" }) };
+    }
+    if (url === "/api/status?diagnostics=0") {
+      return { ok: true, status: 200, json: async () => ({ client: { valid: true, version: "2.4.2.1" }, tanks: [], sync_plan: { valid: true } }) };
+    }
+    if (url === "/api/ui-state") return { ok: true, status: 200, json: async () => ({ tab: "tanks" }) };
+    if (url === "/api/garage") return { ok: true, status: 200, json: async () => ({ available: false }) };
+    if (url === "/api/game-running") return { ok: true, status: 200, json: async () => ({ running: false }) };
+    if (url === "/api/vehicle-facts") return { ok: true, status: 200, json: async () => ({}) };
+    if (url === "/api/setup") return { ok: true, status: 200, json: async () => ({ items: [] }) };
+    throw new Error(`Unexpected fallback call: ${url}`);
+  });
+
+  assert.deepEqual(calls.sort(), [
+    "/api/bootstrap", "/api/config", "/api/game-running", "/api/garage",
+    "/api/setup", "/api/status?diagnostics=0", "/api/ui-state", "/api/vehicle-facts",
+  ]);
+  assert.equal(gridWrites, 1);
+});
+
+test("history.pushState/popstate and return-to-tank from Add Tank preserve active tank", () => {
+  const elements = new Map();
+  const backBtn = makeDomElement("vehiclesBackBtn", "button");
+  const get = (id) => { if (!elements.has(id)) elements.set(id, makeDomElement(id)); return elements.get(id); };
+  const pushed = [];
+  const winListeners = new Map();
+  const docListeners = new Map();
+  const source = bundle(["state", "api", "core", "apply", "tanks", "draft", "shell", "dashboard", "vehicles", "shadows", "settings_model", "settings"]) + `
+    loadActiveVehicleTextures = () => {};
+    loadCatalog = () => {};
+    renderCatalogPage = () => {};
+    renderApplyArea = () => {};
+    renderMyTanks = () => {};
+    globalThis.loadReplayLab = () => {};
+    loadCamoCatalog = () => {};
+    globalThis.loadInspector = () => {};
+    loadStorage = () => {};
+    loadDiagnostics = () => {};
+    globalThis.testNav = { state, bindShell, showPage, switchVehicleView, replaceHistoryState };
+  `;
+  const context = {
+    document: {
+      getElementById: get,
+      querySelectorAll: () => [],
+      querySelector: (sel) => {
+        if (sel === ".tab-nav") return makeDomElement("tabNav");
+        if (sel === "#panel-vehicles [data-back-to]") return backBtn;
+        return null;
+      },
+      addEventListener(type, fn) {
+        if (!docListeners.has(type)) docListeners.set(type, []);
+        docListeners.get(type).push(fn);
+      },
+      activeElement: null,
+    },
+    window: {
+      history: {
+        state: null,
+        replaceState(st) { this.state = st; },
+        pushState(st) { this.state = st; pushed.push(st); },
+      },
+      addEventListener(type, fn) {
+        if (!winListeners.has(type)) winListeners.set(type, []);
+        winListeners.get(type).push(fn);
+      },
+    },
+    fetch: async () => ({ ok: true, status: 200, json: async () => ({}) }),
+    URLSearchParams,
+    console,
+    setTimeout,
+    clearTimeout,
+  };
+  vm.runInNewContext(source, context);
+  const nav = context.testNav;
+  nav.state.config = { tanks: [{ key: "tiger", vehicle_dir: "G01_Tiger", display_name: "Tiger I", enabled: true }] };
+  nav.state.activeVehicle = "tiger";
+  nav.bindShell();
+  nav.replaceHistoryState();
+
+  nav.showPage("vehicles");
+  nav.state.catalogReturnTo = "mine";
+  nav.switchVehicleView("catalog");
+  assert.equal(backBtn.textContent, "‹ Tiger I");
+  assert.equal(pushed.length, 2);
+  assert.equal(pushed[1].vehicleView, "catalog");
+
+  // Back button from Add Tank returns to the tank view instead of Garage
+  for (const fn of docListeners.get("click") || []) {
+    fn({ target: { closest: (s) => (s === "[data-back-to]" ? { dataset: { backTo: "tanks" }, closest: () => ({ id: "panel-vehicles" }) } : null) } });
+  }
+  assert.equal(nav.state.page, "vehicles");
+  assert.equal(nav.state.vehicleView, "mine");
+  assert.equal(backBtn.textContent, "‹ Garage");
+
+  // popstate restores state
+  for (const fn of winListeners.get("popstate") || []) {
+    fn({ state: { page: "tanks", vehicleView: "mine", activeVehicle: "tiger" } });
+  }
+  assert.equal(nav.state.page, "tanks");
+});

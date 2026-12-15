@@ -6,7 +6,6 @@ import {
 } from "./core.js";
 import { updateApplyArea } from "./draft.js";
 import { confirmDialog, runSetupSteps } from "./shell.js";
-import { renderMyTanks } from "./dashboard.js";
 import { updateCamoControls } from "./vehicles.js";
 import { tankInfo } from "./tanks.js";
 import { applyShadowDeps } from "./shadows.js";
@@ -67,9 +66,9 @@ export function showSettingsSection(name, { focus = false, restoring = false } =
   }
 }
 
-export async function restoreSettingsSection() {
+export async function restoreSettingsSection(uiState = null) {
   try {
-    const { settings_section: section } = await apiFetch("/api/ui-state");
+    const { settings_section: section } = uiState || await apiFetch("/api/ui-state");
     if (section && SETTINGS_SECTIONS.includes(section)) showSettingsSection(section, { restoring: true });
   } catch {
     // Not critical: the page opens on Game.
@@ -259,7 +258,7 @@ function setupTableRow(item) {
   return row;
 }
 
-export function renderSetup() {
+export function renderSetup({ skipApply = false } = {}) {
   const setup = state.setup;
   const summary = setupSummary(setup, state.setupError);
   const badge = $("setupBadge");
@@ -286,7 +285,7 @@ export function renderSetup() {
   }
   $("gitCard").hidden = !(setup && setup.installed === false);
   renderVideoMemory();
-  updateApplyArea();
+  if (!skipApply) updateApplyArea();
 }
 
 // The detected card, and the video memory choice that fits it.
@@ -367,9 +366,9 @@ function syncSettingsFormToDraft() {
   }
   renderGameFolderStatus();
   renderComputeNote();
-  renderMyTanks();
   applyShadowDeps(false);
   updateCamoControls();
+  if (state.savedCamoSelection === null) updateApplyArea();
 }
 
 // What the Advanced folder fields show under each path: where it is, how big it is, how much room is left.

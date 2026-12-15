@@ -1,4 +1,5 @@
 const $ = (id) => document.getElementById(id);
+const VIEW_ORDER = ["split", "vanilla", "upscaled"];
 let comparison;
 
 async function loadTextureImage(url, alt, signal) {
@@ -17,17 +18,50 @@ async function loadTextureImage(url, alt, signal) {
   }
 }
 
+function syncViewportPannable() {
+  const viewport = $("comparisonViewport");
+  viewport.classList.toggle(
+    "is-pannable",
+    viewport.scrollWidth > viewport.clientWidth + 1 || viewport.scrollHeight > viewport.clientHeight + 1,
+  );
+}
+
+function getCurrentZoomFactor(stage, image) {
+  if (comparison?.zoomFactor != null) return comparison.zoomFactor;
+  const zoom = $("comparisonZoom").value;
+  if (zoom !== "fit") return Number(zoom) || 1;
+  if (stage.clientWidth > 0 && image.naturalWidth > 0) return stage.clientWidth / image.naturalWidth;
+  return 1;
+}
+
+function syncZoomSelect(factor) {
+  const select = $("comparisonZoom");
+  select.querySelector("[data-custom-zoom]")?.remove();
+  const preset = ["1", "2", "4"].find((v) => Math.abs(Number(v) - factor) < 0.02);
+  if (preset) {
+    select.value = preset;
+    return;
+  }
+  const opt = document.createElement("option");
+  opt.value = String(factor);
+  opt.textContent = `${Math.round(factor * 100)}%`;
+  opt.dataset.customZoom = "1";
+  select.append(opt);
+  select.value = opt.value;
+}
+
 function updateComparisonZoom() {
   const stage = $("comparisonStage");
   const image = stage.firstElementChild;
   if (!image) return;
-  const zoom = $("comparisonZoom").value;
+  const zoom = comparison?.zoomFactor != null ? String(comparison.zoomFactor) : $("comparisonZoom").value;
   const ratio = image.naturalWidth / image.naturalHeight;
   stage.dataset.zoom = zoom;
   stage.style.aspectRatio = ratio;
   stage.style.width = zoom === "fit"
     ? `min(100%, ${image.naturalWidth}px, ${58 * ratio}vh)`
-    : `${image.naturalWidth * Number(zoom)}px`;
+    : `${Math.round(image.naturalWidth * Number(zoom))}px`;
+  syncViewportPannable();
 }
 
 function updateComparisonView() {
@@ -43,7 +77,9 @@ function openComparisonModal(nextState, renderFn) {
   const stage = $("comparisonStage");
   stage.hidden = true;
   stage.style.setProperty("--split", "50%");
-  $("comparisonZoom").value = "fit";
+  const zoomSelect = $("comparisonZoom");
+  zoomSelect.querySelector("[data-custom-zoom]")?.remove();
+  zoomSelect.value = "fit";
   $("comparisonView").value = "split";
   $("textureComparison").showModal();
   renderFn();
@@ -86,6 +122,7 @@ function prepareComparisonRender(titleText, statusText) {
 function finalizeComparisonImages({ viewport, stage, zoom, view, status, details }, leftImg, leftLabelText, rightImg, rightLabelText, messages) {
   const labels = [];
   if (rightImg) {
+    rightImg.className = "comparison-upscaled";
     stage.append(rightImg);
     labels.push(rightLabelText);
   }
@@ -93,6 +130,12 @@ function finalizeComparisonImages({ viewport, stage, zoom, view, status, details
     leftImg.className = "comparison-vanilla";
     stage.append(leftImg);
     labels.unshift(leftLabelText);
+  }
+  if (leftImg && rightImg) {
+    const handle = document.createElement("div");
+    handle.className = "comparison-handle";
+    handle.setAttribute("aria-hidden", "true");
+    stage.append(handle);
   }
   details.textContent = labels.join("  |  ");
   status.textContent = messages.join(" ");
@@ -174,10 +217,87 @@ export function bindComparisonDialog() {
   $("comparisonSplit").addEventListener("input", (e) => {
     $("comparisonStage").style.setProperty("--split", `${e.target.value}%`);
   });
-  $("comparisonZoom").addEventListener("change", updateComparisonZoom);
+  $("comparisonZoom").addEventListener("change", (e) => {
+    if (comparison) comparison.zoomFactor = null;
+    if (!e.target.selectedOptions[0]?.dataset.customZoom) {
+      e.target.querySelector("[data-custom-zoom]")?.remove();
+    }
+    updateComparisonZoom();
+  });
   $("comparisonView").addEventListener("change", updateComparisonView);
   $("comparisonPrevious").addEventListener("click", () => navigateComparison(-1));
   $("comparisonNext").addEventListener("click", () => navigateComparison(1));
+
+  const viewport = $("comparisonViewport");
+  viewport.addEventListener("wheel", (e) => {
+    const stage = $("comparisonStage");
+    const image = stage.firstElementChild;
+    if ($("comparisonZoom").disabled || !image || stage.hidden) return;
+    e.preventDefault();
+    const prevW = stage.clientWidth || image.naturalWidth;
+    const prevH = stage.clientHeight || image.naturalHeight;
+    const rect = viewport.getBoundingClientRect();
+    const mx = e.clientX - rect.left;
+    const my = e.clientY - rect.top;
+    const relX = prevW > 0 ? (viewport.scrollLeft + mx) / prevW : 0.5;
+    const relY = prevH > 0 ? (viewport.scrollTop + my) / prevH : 0.5;
+    const cur = getCurrentZoomFactor(stage, image);
+    const next = Math.min(8, Math.max(0.25, cur * (e.deltaY < 0 ? 1.25 : 0.8)));
+    if (comparison) comparison.zoomFactor = next;
+    syncZoomSelect(next);
+    updateComparisonZoom();
+    const newW = stage.clientWidth || prevW;
+    const newH = stage.clientHeight || prevH;
+    viewport.scrollTo(Math.max(0, relX * newW - mx), Math.max(0, relY * newH - my));
+    syncViewportPannable();
+  }, { passive: false });
+
+  let drag = null;
+  viewport.addEventListener("pointerdown", (e) => {
+    if (e.button !== 0 || $("comparisonStage").hidden) return;
+    if (e.target.closest(".comparison-handle")) {
+      drag = { mode: "split", pointerId: e.pointerId };
+      viewport.setPointerCapture?.(e.pointerId);
+      e.preventDefault();
+      return;
+    }
+    if (viewport.scrollWidth > viewport.clientWidth + 1 || viewport.scrollHeight > viewport.clientHeight + 1) {
+      drag = {
+        mode: "pan",
+        pointerId: e.pointerId,
+        startX: e.clientX,
+        startY: e.clientY,
+        scrollLeft: viewport.scrollLeft,
+        scrollTop: viewport.scrollTop,
+      };
+      viewport.classList.add("is-panning");
+      viewport.setPointerCapture?.(e.pointerId);
+      e.preventDefault();
+    }
+  });
+  viewport.addEventListener("pointermove", (e) => {
+    if (!drag || e.pointerId !== drag.pointerId) return;
+    if (drag.mode === "split") {
+      const stage = $("comparisonStage");
+      const rect = stage.getBoundingClientRect();
+      if (rect.width <= 0) return;
+      const pct = Math.min(100, Math.max(0, ((e.clientX - rect.left) / rect.width) * 100));
+      stage.style.setProperty("--split", `${pct.toFixed(2)}%`);
+      $("comparisonSplit").value = String(Math.round(pct));
+    } else if (drag.mode === "pan") {
+      viewport.scrollLeft = drag.scrollLeft - (e.clientX - drag.startX);
+      viewport.scrollTop = drag.scrollTop - (e.clientY - drag.startY);
+    }
+  });
+  const endDrag = (e) => {
+    if (!drag || e.pointerId !== drag.pointerId) return;
+    viewport.classList.remove("is-panning");
+    if (viewport.hasPointerCapture?.(e.pointerId)) viewport.releasePointerCapture(e.pointerId);
+    drag = null;
+  };
+  viewport.addEventListener("pointerup", endDrag);
+  viewport.addEventListener("pointercancel", endDrag);
+
   const comparisonDialog = $("textureComparison");
   document.addEventListener("keydown", (e) => {
     if (!comparisonDialog.open || e.altKey || e.ctrlKey || e.metaKey) return;
@@ -188,7 +308,7 @@ export function bindComparisonDialog() {
       const view = $("comparisonView");
       if (view.disabled) return;
       e.preventDefault();
-      view.value = view.value === "vanilla" ? "upscaled" : "vanilla";
+      view.value = VIEW_ORDER[(VIEW_ORDER.indexOf(view.value) + 1) % VIEW_ORDER.length];
       updateComparisonView();
     }
   });
@@ -196,11 +316,9 @@ export function bindComparisonDialog() {
     if (comparisonDialog.open) return;
     comparison?.controller?.abort();
     comparison = undefined;
+    drag = null;
+    viewport.classList.remove("is-panning", "is-pannable");
+    $("comparisonZoom").querySelector("[data-custom-zoom]")?.remove();
     $("comparisonStage").replaceChildren();
   });
-
-}
-
-if (typeof window !== "undefined") {
-  Object.assign(window, { openTextureComparison, bindComparisonDialog });
 }

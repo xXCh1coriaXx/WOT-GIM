@@ -23,11 +23,6 @@ let lastReportedDirty = false;
     return computeConfigDiff(state.savedConfig, state.draft).hasChanges;
   }
 
-  function isTankDirty(key) {
-    const diff = computeConfigDiff(state.savedConfig, state.draft);
-    return Boolean(diff.payload.tanks_patch[key] || diff.payload.tanks_add.some((t) => t.key === key));
-  }
-
   function syncDirtyUiState(dirty) {
     const next = Boolean(dirty);
     if (next === lastReportedDirty) return;

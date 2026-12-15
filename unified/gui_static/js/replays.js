@@ -60,10 +60,13 @@ import { confirmDialog, pollGameRunning } from "./shell.js";
     const sub = starting ? "Starting World of Tanks…" : [r.map_display_name || r.map_name || "", timeText(date), mode].filter(Boolean).join(" · ");
     const stats = result ? [result.damage != null ? `${formatThousands(result.damage)} damage` : "",
       result.kills != null ? `${result.kills} ${result.kills === 1 ? "kill" : "kills"}` : "", result.mastery].filter(Boolean).join(" · ") : "";
-    const art = r.map_name ? `style="--map: url('/api/map-icon?map=${encodeURIComponent(r.map_name)}')"` : "";
-    return `<button type="button" class="replay-row${starting ? " is-starting" : ""}" data-open-replay="${escapeHtml(r.path)}" ${art}
+    const mapBg = r.map_name
+      ? `<img class="replay-map-bg" alt="" loading="lazy" decoding="async" src="/api/map-icon?map=${encodeURIComponent(r.map_name)}">`
+      : "";
+    return `<button type="button" class="replay-row${starting ? " is-starting" : ""}" data-open-replay="${escapeHtml(r.path)}"
         aria-label="${escapeHtml(replayRowLabel(r, state.vehicleFacts))}${starting ? ", starting" : ""}"
         title="${escapeHtml([r.filename, r.size ? formatBytes(r.size) : ""].filter(Boolean).join(" · "))}">
+      ${mapBg}
       <span class="replay-art">${r.vehicle_dir ? `<img class="tank-art" alt="" loading="lazy" decoding="async" src="/api/vehicle-icon?vehicle=${encodeURIComponent(r.vehicle_dir)}">` : ""}</span>
       <span class="replay-main">
         <span class="replay-tank">
@@ -176,8 +179,20 @@ import { confirmDialog, pollGameRunning } from "./shell.js";
   }
 
   // RenderDoc's presence and the state of a running capture come from the Frame Inspector API.
-  async function loadF10Info() {
+  export function pauseF10Polling() {
     clearTimeout(f10Timer);
+    f10Timer = null;
+  }
+
+  export function resumeF10Polling() {
+    if (state.page === "replays" && !document.hidden && F10_ACTIVE.has(state.f10Info?.capture?.state)) {
+      loadF10Info();
+    }
+  }
+
+  async function loadF10Info() {
+    pauseF10Polling();
+    if (state.page !== "replays" || document.hidden) return;
     try {
       state.f10Info = await apiFetch("/api/inspector");
     } catch (err) {
@@ -191,7 +206,9 @@ import { confirmDialog, pollGameRunning } from "./shell.js";
     const capture = state.f10Info?.capture;
     if (capture && capture.state !== "off" && capture.message) setReplayStatus(capture.message);
     renderReplayModes();
-    if (F10_ACTIVE.has(capture?.state)) f10Timer = setTimeout(loadF10Info, 1500);
+    if (F10_ACTIVE.has(capture?.state) && state.page === "replays" && !document.hidden) {
+      f10Timer = setTimeout(loadF10Info, 1500);
+    }
   }
 
   async function startF10Capture(path) {
@@ -293,7 +310,11 @@ import { confirmDialog, pollGameRunning } from "./shell.js";
       updateApplyArea();
       renderReplayCamStatus();
     });
-    $("btnRefreshReplayLab").addEventListener("click", () => loadReplayLab());
+    $("btnRefreshReplayLab").addEventListener("click", () => loadReplayLab({ force: true }));
+    document.addEventListener("visibilitychange", () => {
+      if (document.hidden) pauseF10Polling();
+      else resumeF10Polling();
+    });
     // Without the lab's capture build only one mode can be on: switching one on switches the other off.
     const together = () => Boolean(state.replayLab?.fsr_replay?.capture);
     $("chkF10Capture").addEventListener("change", (e) => {
@@ -341,7 +362,12 @@ import { confirmDialog, pollGameRunning } from "./shell.js";
 
   let replayLoad = 0;
 
-  export async function loadReplayLab() {
+  export async function loadReplayLab({ force = false } = {}) {
+    if (state.replayLab && !force) {
+      renderReplayLab();
+      resumeF10Polling();
+      return;
+    }
     const load = ++replayLoad;  // a newer load replaces this one
     state.replayLoading = true;
     renderReplayList();
@@ -350,6 +376,10 @@ import { confirmDialog, pollGameRunning } from "./shell.js";
         const first = await apiFetch(`/api/replay-lab?limit=${REPLAY_PAGE}`);
         if (load !== replayLoad) return;
         state.replayLab = first;
+        const more = first.total != null
+          ? (first.client_replays?.length || 0) < first.total
+          : (first.client_replays?.length || 0) >= REPLAY_PAGE;
+        if (!more) return;
         renderReplayLab();
       }
       const all = await apiFetch("/api/replay-lab");
@@ -360,6 +390,7 @@ import { confirmDialog, pollGameRunning } from "./shell.js";
       if (load === replayLoad) {
         state.replayLoading = false;
         renderReplayLab();
+        resumeF10Polling();
       }
     }
   }

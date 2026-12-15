@@ -32,7 +32,7 @@ code {
   display: flex;
   flex-direction: column;
   min-height: 100vh;
-  background: radial-gradient(ellipse 900px 480px at 50% 120px, #39342a 0, #1c1a16 55%, var(--bg-base) 100%) fixed var(--bg-base);
+  background: radial-gradient(ellipse 900px 480px at 50% 120px, #39342a 0, #1c1a16 55%, var(--bg-base) 100%) var(--bg-base);
 }
 
 .brand h1,

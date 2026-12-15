@@ -5,7 +5,10 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>WOT G.I.M</title>
   <link rel="icon" href="/favicon.ico" />
-  <link rel="stylesheet" href="/styles.css" />
+  <link rel="stylesheet" href="/static/css/tokens.css" />
+  <link rel="stylesheet" href="/static/css/base.css" />
+  <link rel="stylesheet" href="/static/css/components.css" />
+  <link rel="stylesheet" href="/static/css/pages.css" />
   <script>
     // Carry the reload overlay across the page load, before the first paint (see setReloading in js/core.js).
     try {
@@ -112,7 +115,7 @@
       </section>
 
       <!-- Garage sub-page: camouflages -->
-      <section class="tab-panel" id="panel-camos" role="tabpanel" aria-labelledby="tab-tanks" hidden>
+      <section class="tab-panel" id="panel-camos" role="region" aria-labelledby="camoTitle" hidden>
         <button type="button" class="btn btn-ghost btn-sm back-button" data-back-to="tanks">‹ Garage</button>
         <section id="camoManager" aria-labelledby="camoTitle">
           <article class="card">
@@ -132,7 +135,7 @@
       </section>
 
       <!-- Garage sub-page: 3D attachments -->
-      <section class="tab-panel" id="panel-attachments" role="tabpanel" aria-labelledby="tab-tanks" hidden>
+      <section class="tab-panel" id="panel-attachments" role="region" aria-labelledby="attachmentTitle" hidden>
         <button type="button" class="btn btn-ghost btn-sm back-button" data-back-to="tanks">‹ Garage</button>
         <article class="card" id="attachmentPackage" aria-labelledby="attachmentTitle">
           <div class="page-head"><h2 id="attachmentTitle">3D attachments</h2><span class="pill-badge" id="attachmentPackageBadge"></span></div>
@@ -329,7 +332,7 @@
       </section>
 
       <!-- Tab 2: Vehicles -->
-      <section class="tab-panel" id="panel-vehicles" role="tabpanel" aria-labelledby="tab-tanks" hidden>
+      <section class="tab-panel" id="panel-vehicles" role="region" aria-labelledby="tab-tanks" hidden>
         <button type="button" class="btn btn-ghost btn-sm back-button" data-back-to="tanks">‹ Garage</button>
         <div id="myVehiclesView">
           <div class="card empty-state" id="vehiclesEmptyState" hidden>
@@ -550,7 +553,7 @@
       </section>
 
       <!-- Frame Inspector (a sub-page of Settings) -->
-      <section class="tab-panel" id="panel-inspector" role="tabpanel" aria-labelledby="tab-settings" hidden>
+      <section class="tab-panel" id="panel-inspector" role="region" aria-labelledby="tab-settings" hidden>
         <button type="button" class="btn btn-ghost btn-sm back-button" data-back-to="settings">‹ Settings</button>
         <article class="card insp-card" aria-labelledby="inspTitle">
           <div class="card-top">
@@ -918,6 +921,7 @@
             <option value="fit">Fit</option>
             <option value="1">100%</option>
             <option value="2">200%</option>
+            <option value="4">400%</option>
           </select>
         </label>
       </div>
@@ -927,7 +931,7 @@
         <span>Sharper</span>
       </div>
       <p id="comparisonStatus" role="status" hidden></p>
-      <div class="comparison-viewport" id="comparisonViewport" tabindex="0" aria-label="Texture preview, scroll to pan when zoomed">
+      <div class="comparison-viewport" id="comparisonViewport" tabindex="0" aria-label="Texture preview, scroll wheel to zoom, drag to pan">
         <div class="comparison-stage" id="comparisonStage" hidden></div>
       </div>
     </div>

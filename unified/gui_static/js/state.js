@@ -2,13 +2,6 @@ export const $ = (id) => document.getElementById(id);
 
 export const PAGE_SIZE = 60;
 export const MAX_LOG_LINES = 300;
-const SETUP_STATE = {
-  ok: ["OK", "pill-green"],
-  action: ["Recommended", "pill-amber"],
-  optional: ["Optional", "pill-neutral"],
-  warning: ["Attention", "pill-red"],
-  info: ["Info", "pill-neutral"],
-};
 
 export const state = {
   status: null,
@@ -29,6 +22,7 @@ export const state = {
   catalogGarageOnly: true,
   garage: null,
   vehicleView: "mine",
+  catalogReturnTo: "tanks",
   activeVehicle: "",
   vehicleTextures: {},
   attachmentSaving: false,

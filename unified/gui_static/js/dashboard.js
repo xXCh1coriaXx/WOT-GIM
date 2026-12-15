@@ -135,7 +135,8 @@ import { renderVehicleHeader, syncVehicleSelectors } from "./vehicles.js";
     const label = [info.name, info.roman ? `tier ${info.roman}` : "", info.classLabel.toLowerCase(), pillText, size].filter(Boolean).join(", ");
     return `
       <button type="button" class="tank-card ${t.enabled === false ? "is-off" : ""}" data-tank-key="${escapeHtml(t.key)}"
-        style="--flag: url('${escapeHtml(gameArtUrl("flag", t.nation || ""))}')" aria-label="${escapeHtml(label)}. Open tank page">
+        aria-label="${escapeHtml(label)}. Open tank page">
+        ${t.nation ? `<img class="tank-flag" alt="" loading="lazy" decoding="async" src="${escapeHtml(gameArtUrl("flag", t.nation))}">` : ""}
         <span class="tank-card-top">
           ${info.cls ? `<img class="tank-class-icon" alt="" src="${escapeHtml(gameArtUrl("class", info.cls))}">` : ""}
           <b class="tank-tier">${escapeHtml(info.roman)}</b>

@@ -95,6 +95,9 @@ export function commitSavedConfig(cfg, revision, availableModels = null, pending
     state.camoCatalog = [];
     state.camoCatalogLoaded = false;
   }
+  if (previous && previous.game_dir !== cfg.game_dir) {
+    state.replayLab = null;
+  }
   state.savedConfig = cloneConfig(cfg);
   state.draft = pending?.hasChanges ? applyDiffOnto(cfg, pending, state.draft) : cloneConfig(cfg);
   state.config = state.draft;

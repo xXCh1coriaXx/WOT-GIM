@@ -1,9 +1,9 @@
-import { state } from "/static/js/state.js";
+import { state, toast } from "/static/js/state.js";
 import { apiFetch } from "/static/js/api.js";
-import { connectSSE, loadGarageSnapshot, loadVehicleFacts, refreshConfig, refreshStatus, setReloading } from "/static/js/core.js";
+import { commitSavedConfig, connectSSE, renderAll, setReloading } from "/static/js/core.js";
 import { hasUnsavedEdits } from "/static/js/draft.js";
-import { PAGE_TAB, setDrawerOpen, showPage, startGamePolling } from "/static/js/shell.js";
-import { loadSetup, restoreSettingsSection } from "/static/js/settings.js";
+import { PAGE_TAB, replaceHistoryState, setDrawerOpen, showPage, startGamePolling } from "/static/js/shell.js";
+import { renderSetup, restoreSettingsSection } from "/static/js/settings.js";
 import { bindEvents } from "/static/js/events.js";
 import { bindComparisonDialog } from "/static/comparison.js";
 
@@ -14,20 +14,60 @@ import { bindComparisonDialog } from "/static/comparison.js";
     if (state.userSwitchedTab) return false;
     const tab = state.config?.ui?.startup_tab;
     if (!tab || !Object.hasOwn(PAGE_TAB, tab)) return false;
-    if (state.page !== tab) showPage(tab, { restoring: true });
+    if (state.page !== tab) showPage(tab, { restoring: true, skipApplyRender: true });
     return true;
   }
 
-  async function restoreLastTab() {
+  function restoreLastTab(uiState) {
     if (state.userSwitchedTab) return;
+    const tab = uiState?.tab;
+    // Older versions saved "catalog" for what is now a Garage sub-page.
+    const page = tab === "catalog" ? "vehicles" : tab;
+    if (page && Object.hasOwn(PAGE_TAB, page) && page !== state.page) {
+      showPage(page, { restoring: true, skipApplyRender: true });
+    }
+  }
+
+  async function fetchBootstrap(reloaded) {
     try {
-      const { tab } = await apiFetch("/api/ui-state");
-      if (state.userSwitchedTab) return;
-      // Older versions saved "catalog" for what is now a Garage sub-page.
-      const page = tab === "catalog" ? "vehicles" : tab;
-      if (page && Object.hasOwn(PAGE_TAB, page) && page !== state.page) showPage(page, { restoring: true });
+      const data = await apiFetch(`/api/bootstrap${reloaded ? "?rescan=1" : ""}`);
+      const missingUi = data.ui_state === undefined ? apiFetch("/api/ui-state").catch(() => ({})) : Promise.resolve(data.ui_state);
+      const missingGame = data.game_running === undefined
+        ? apiFetch("/api/game-running").then((r) => Boolean(r?.running)).catch(() => null)
+        : Promise.resolve(Boolean(data.game_running));
+      const missingGarage = data.garage !== undefined
+        ? Promise.resolve(data.garage)
+        : data.garage_summary?.available === false
+          ? Promise.resolve({ available: false })
+          : apiFetch("/api/garage").catch(() => null);
+      const [uiState, gameRunning, garage] = await Promise.all([missingUi, missingGame, missingGarage]);
+      return {
+        config: data.config,
+        revision: data.revision,
+        availableModels: data.available_models || null,
+        status: data.status,
+        uiState,
+        gameRunning,
+        garage,
+      };
     } catch {
-      // Not critical
+      // Fallback when /api/bootstrap is unavailable.
+      const [cfgRes, statusRes, uiState, garage, gameRes] = await Promise.all([
+        apiFetch("/api/config").catch((err) => { toast(err.message || "Couldn't load your settings.", "err"); return null; }),
+        apiFetch(`/api/status?diagnostics=0${reloaded ? "&rescan=1" : ""}`).catch((err) => { toast(err.message || "Couldn't read the game's status.", "err"); return null; }),
+        apiFetch("/api/ui-state").catch(() => ({})),
+        apiFetch("/api/garage").catch(() => null),
+        apiFetch("/api/game-running").catch(() => null),
+      ]);
+      return {
+        config: cfgRes?.config || null,
+        revision: cfgRes?.revision ?? null,
+        availableModels: cfgRes?.available_models || null,
+        status: statusRes,
+        uiState,
+        gameRunning: gameRes ? Boolean(gameRes.running) : null,
+        garage,
+      };
     }
   }
 
@@ -47,29 +87,50 @@ import { bindComparisonDialog } from "/static/comparison.js";
     bindComparisonDialog();
     bindEvents();
     setDrawerOpen(false);
-    startGamePolling();
+    startGamePolling({ initialPoll: false });
 
-    // Keep a deliberate Reload's catalog refresh ahead of tab and garage reads.
     const reloaded = document.documentElement.classList.contains("reloading");
-    const statusReady = refreshStatus({ rescan: reloaded });
+    const bootPromise = fetchBootstrap(reloaded);
+    const factsPromise = apiFetch("/api/vehicle-facts").catch(() => null);
+    const setupPromise = apiFetch("/api/setup")
+      .then((data) => ({ data, error: "" }))
+      .catch((err) => ({ data: null, error: err.message || "Unknown error" }));
+
     try {
-      await refreshConfig();
-      if (reloaded) await statusReady;
+      const [boot, facts, setupRes] = await Promise.all([bootPromise, factsPromise, setupPromise]);
+      if (boot.config) {
+        commitSavedConfig(boot.config, boot.revision, boot.availableModels);
+      }
+      if (boot.status) {
+        if (boot.status.config_revision == null && boot.revision != null) {
+          boot.status.config_revision = boot.revision;
+        }
+        state.status = boot.status;
+        if (state.status.job_revision < state.eventRevision) {
+          state.status.job_running = state.jobRunning;
+        } else if (Array.isArray(state.status.jobs)) {
+          state.jobs = state.status.jobs;
+        }
+      }
+      if (boot.gameRunning !== null && boot.gameRunning !== undefined) {
+        state.gameRunning = Boolean(boot.gameRunning);
+      }
+      if (boot.garage) state.garage = boot.garage;
+      if (facts) state.vehicleFacts = facts;
+      state.setup = setupRes.data;
+      state.setupError = setupRes.error;
+
+      await restoreSettingsSection(boot.uiState || {});
       // The startup tab is for launches; a reload goes back to the tab that was open.
-      if (reloaded || !applyStartupTab()) await restoreLastTab();
+      if (reloaded || !applyStartupTab()) restoreLastTab(boot.uiState);
+      renderSetup({ skipApply: true });
+      renderAll();
+      replaceHistoryState();
     } finally {
       setReloading(false);
     }
 
-    restoreSettingsSection();
-    loadGarageSnapshot();
-    loadVehicleFacts();
-    await statusReady;
     connectSSE();
-    const defer = window.requestIdleCallback || ((fn) => setTimeout(fn, 0));
-    defer(() => {
-      loadSetup();
-    });
   }
 
   init();

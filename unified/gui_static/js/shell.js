@@ -4,8 +4,9 @@ import { computeConfigDiff, discardUnsavedEdits, flushUnsavedEdits, loadCamoCata
 import { computeApplyState, pendingSetupSteps } from "./apply.js";
 import { tankInfo } from "./tanks.js";
 import { renderActivityQueue } from "./draft.js";
+import { renderMyTanks } from "./dashboard.js";
 import { switchVehicleView } from "./vehicles.js";
-import { loadReplayLab } from "./replays.js";
+import { loadReplayLab, pauseF10Polling } from "./replays.js";
 import { inspector, loadInspector } from "./inspector.js";
 import { loadDiagnostics, loadSetup, loadStorage, showSettingsSection } from "./settings.js";
 
@@ -16,7 +17,31 @@ import { loadDiagnostics, loadSetup, loadStorage, showSettingsSection } from "./
 // Every page and the header tab that stays selected for it.
 export const PAGE_TAB = { tanks: "tanks", vehicles: "tanks", camos: "tanks", attachments: "tanks", shadows: "shadows", replays: "replays", settings: "settings", inspector: "settings" };
 
-export function showPage(page, { restoring = false, focusBack = false } = {}) {
+function historyPayload() {
+  return {
+    page: state.page,
+    vehicleView: state.vehicleView,
+    catalogReturnTo: state.catalogReturnTo,
+    activeVehicle: state.activeVehicle,
+    settingsSection: state.settingsSection,
+  };
+}
+
+export function replaceHistoryState() {
+  window.history?.replaceState?.(historyPayload(), "");
+}
+
+export function pushHistoryState() {
+  if (!window.history?.pushState) return;
+  const next = historyPayload();
+  const cur = window.history.state;
+  if (cur && cur.page === next.page && cur.vehicleView === next.vehicleView && cur.activeVehicle === next.activeVehicle) {
+    return;
+  }
+  window.history.pushState(next, "");
+}
+
+export function showPage(page, { restoring = false, focusBack = false, fromHistory = false, skipApplyRender = false } = {}) {
   if (!Object.hasOwn(PAGE_TAB, page)) page = "tanks";
   const top = PAGE_TAB[page];
   document.querySelectorAll("[data-tab]").forEach((btn) => {
@@ -31,7 +56,11 @@ export function showPage(page, { restoring = false, focusBack = false } = {}) {
     panel.hidden = !active;
   });
   state.page = page;
-  if (page === "vehicles") switchVehicleView(state.vehicleView);
+  if (page !== "replays" && typeof pauseF10Polling === "function") pauseF10Polling();
+  if (page === "tanks" && !restoring && !skipApplyRender && state.config && typeof renderMyTanks === "function") {
+    renderMyTanks();
+  }
+  if (page === "vehicles") switchVehicleView(state.vehicleView, { fromHistory: true });
   if (page === "camos") loadCamoCatalog();
   if (page === "replays") loadReplayLab();
   if (page === "inspector") loadInspector();
@@ -39,8 +68,9 @@ export function showPage(page, { restoring = false, focusBack = false } = {}) {
     loadStorage();
     loadDiagnostics();
   }
-  renderApplyArea();
+  if (!skipApplyRender) renderApplyArea();
   if (focusBack) document.querySelector(`#panel-${page} [data-back-to]`)?.focus();
+  if (!restoring && !fromHistory) pushHistoryState();
   // Remember the page so the next launch (or a reload) reopens it.
   if (!restoring) {
     state.userSwitchedTab = true;
@@ -63,9 +93,25 @@ function bindTabs() {
   });
   document.addEventListener("click", (event) => {
     const back = event.target.closest("[data-back-to]");
-    if (back) showPage(back.dataset.backTo);
+    if (back) {
+      if (back.closest("#panel-vehicles") && state.vehicleView === "catalog" && state.catalogReturnTo === "mine"
+          && (state.config?.tanks || []).some((t) => t.key === state.activeVehicle)) {
+        switchVehicleView("mine");
+      } else {
+        showPage(back.dataset.backTo);
+      }
+    }
     const go = event.target.closest("[data-go]");
     if (go) showPage(go.dataset.go, { focusBack: go.dataset.go === "camos" || go.dataset.go === "attachments" });
+  });
+  window.addEventListener?.("popstate", (event) => {
+    const st = event.state;
+    if (!st?.page || !Object.hasOwn(PAGE_TAB, st.page)) return;
+    if (st.activeVehicle !== undefined) state.activeVehicle = st.activeVehicle;
+    if (st.vehicleView) state.vehicleView = st.vehicleView;
+    if (st.catalogReturnTo) state.catalogReturnTo = st.catalogReturnTo;
+    if (st.settingsSection) showSettingsSection(st.settingsSection, { restoring: true });
+    showPage(st.page, { restoring: false, fromHistory: true });
   });
 }
 
@@ -169,8 +215,8 @@ function syncGamePolling(model) {
   }
 }
 
-export function startGamePolling() {
-  pollGameRunning();
+export function startGamePolling({ initialPoll = true } = {}) {
+  if (initialPoll) pollGameRunning();
   window.addEventListener("focus", pollGameRunning);
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "visible") pollGameRunning();
@@ -430,6 +476,7 @@ const APPLY_ACTIONS = {
     $("cfgGameDir").focus();
   },
   addTank: () => {
+    state.catalogReturnTo = "tanks";
     state.vehicleView = "catalog";
     showPage("vehicles");
   },

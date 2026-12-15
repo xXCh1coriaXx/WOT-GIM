@@ -20,24 +20,22 @@ import {
 import { bindReplayEvents } from "./replays.js";
 import { bindInspectorEvents } from "./inspector.js";
 import { bindSettings, renderSettingsAndGit } from "./settings.js";
-import { bindComparisonDialog, openTextureComparison } from "../comparison.js";
+import { openTextureComparison } from "../comparison.js";
 
   export function bindEvents() {
     bindShell();
-    document.querySelectorAll("[data-vehicle-view]").forEach((button) => {
-      button.addEventListener("click", () => switchVehicleView(button.dataset.vehicleView));
-    });
     document.addEventListener("error", (event) => {
-      if (event.target.matches?.(".replay-thumb-img")) {
-        event.target.hidden = true;
-        return;
-      }
-      // A missing flag, class or tank picture just leaves that spot empty.
-      if (event.target.matches?.(".tank-art, .tank-class-icon, .filter-art")) {
+      // A missing flag, class, map or tank picture just leaves that spot empty.
+      if (event.target.matches?.(".tank-art, .tank-class-icon, .filter-art, .tank-flag, .replay-map-bg, #vehCompareThumb")) {
         event.target.hidden = true;
         return;
       }
       if (!event.target.matches?.(".vehicle-preview-image, .catalog-preview-image")) return;
+      const previewBtn = event.target.closest("button.camo-card-preview");
+      if (previewBtn) {
+        previewBtn.disabled = true;
+        previewBtn.title = "Preview unavailable";
+      }
       const fallback = document.createElement("span");
       fallback.className = "muted";
       fallback.textContent = "Preview unavailable";
@@ -191,16 +189,24 @@ import { bindComparisonDialog, openTextureComparison } from "../comparison.js";
     };
 
     $("btnGoAddVehicle").addEventListener("click", () => {
+      state.catalogReturnTo = "tanks";
       state.vehicleView = "catalog";
       showPage("vehicles");
     });
-    $("btnOpenAddVehicles").addEventListener("click", () => switchVehicleView("catalog"));
-    $("btnEmptyAddVehicle").addEventListener("click", () => switchVehicleView("catalog"));
+    $("btnOpenAddVehicles").addEventListener("click", () => {
+      state.catalogReturnTo = "mine";
+      switchVehicleView("catalog");
+    });
+    $("btnEmptyAddVehicle").addEventListener("click", () => {
+      state.catalogReturnTo = "tanks";
+      switchVehicleView("catalog");
+    });
 
     // Garage: a tank card is one button that opens the tank page.
     $("myTanksGrid").addEventListener("click", (e) => {
       const card = e.target.closest("[data-tank-key]");
       if (!card || !state.draft) return;
+      state.catalogReturnTo = "tanks";
       state.activeVehicle = card.dataset.tankKey;
       state.vehicleView = "mine";
       showPage("vehicles", { focusBack: true });
@@ -233,6 +239,24 @@ import { bindComparisonDialog, openTextureComparison } from "../comparison.js";
       if (!pill || !state.activeVehicle) return;
       getVehicleState(state.activeVehicle).category = pill.dataset.vehCat;
       renderActiveVehicleTextures();
+    });
+    $("vehCategoryBar").addEventListener("keydown", (e) => {
+      const bar = $("vehCategoryBar");
+      const pills = [...bar.querySelectorAll('[role="tab"][data-veh-cat]')];
+      const idx = pills.indexOf(document.activeElement);
+      if (idx < 0 || !state.activeVehicle) return;
+      const target = {
+        ArrowRight: (idx + 1) % pills.length,
+        ArrowLeft: (idx + pills.length - 1) % pills.length,
+        Home: 0,
+        End: pills.length - 1,
+      }[e.key];
+      if (target === undefined) return;
+      e.preventDefault();
+      const cat = pills[target].dataset.vehCat;
+      getVehicleState(state.activeVehicle).category = cat;
+      renderActiveVehicleTextures();
+      bar.querySelectorAll('[role="tab"][data-veh-cat]')[target]?.focus();
     });
 
     // Default means no value of its own: the draft loses am_scale instead of getting a number.
@@ -431,8 +455,6 @@ import { bindComparisonDialog, openTextureComparison } from "../comparison.js";
     });
 
     bindSettings();
-
-    bindComparisonDialog();
 
     bindReplayEvents();
 

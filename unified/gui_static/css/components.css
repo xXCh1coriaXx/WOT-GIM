@@ -403,8 +403,18 @@
 
 .input:focus,
 .select:focus {
-  outline: none;
   border-color: var(--accent);
+}
+
+.input:focus:not(:focus-visible),
+.select:focus:not(:focus-visible) {
+  outline: none;
+}
+
+.catalog-card,
+.tex-card {
+  content-visibility: auto;
+  contain-intrinsic-size: 260px 210px;
 }
 
 #catalogSearch,
