@@ -64,6 +64,7 @@ public:
     }
     void AfterDepthPyramid(ID3D11DeviceContext* realImmediate) { m_aimProbe.AfterPyramidDraw(m_real, realImmediate); }
     void NoteRenderTargets(UINT count, ID3D11RenderTargetView* const* views) { m_aimProbe.NoteRenderTargets(count, views); }
+    void ReleaseBorrowedTargets() { m_aimProbe.ReleaseBorrowedTargets(); }
     bool IsGradingPS(ID3D11PixelShader* ps) const {
         const LONG n = m_gradingPsCount;  // published after its slot is written
         for (LONG i = 0; i < n; ++i) {

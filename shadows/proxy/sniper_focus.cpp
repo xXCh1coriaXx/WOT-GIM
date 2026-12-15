@@ -564,7 +564,8 @@ void SafeRelease(T*& p) {
 }
 
 void AimProbe::NoteRenderTargets(UINT count, ID3D11RenderTargetView* const* views) {
-    if (count < 4 || !views || !views[0] || views[0] == m_lastGBufferView) {
+    if (count < 4 || !views || !views[0] || !views[1] || !views[2] || !views[3] ||
+        views[0] == m_lastGBufferView) {
         return;
     }
     m_lastGBufferView = views[0];
@@ -579,7 +580,9 @@ void AimProbe::NoteRenderTargets(UINT count, ID3D11RenderTargetView* const* view
     D3D11_TEXTURE2D_DESC desc;
     tex->GetDesc(&desc);
     const bool bgra = desc.Format == DXGI_FORMAT_B8G8R8A8_UNORM || desc.Format == DXGI_FORMAT_B8G8R8A8_TYPELESS;
-    if (!bgra || desc.SampleDesc.Count != 1 || desc.Width < 640 || tex == m_gbuffer) {
+    constexpr UINT kGBufferBind = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+    if (!bgra || (desc.BindFlags & kGBufferBind) != kGBufferBind ||
+        desc.SampleDesc.Count != 1 || desc.Width < 640 || tex == m_gbuffer) {
         tex->Release();
         return;
     }
@@ -834,6 +837,14 @@ void AimProbe::AfterPyramidDraw(ID3D11Device* device, ID3D11DeviceContext* ctx) 
     }
 }
 
+void AimProbe::ReleaseBorrowedTargets() {
+    SafeRelease(m_depthSrv);
+    m_depthTex = nullptr;
+    SafeRelease(m_flagSrv);
+    SafeRelease(m_gbuffer);
+    m_lastGBufferView = nullptr;
+}
+
 void AimProbe::Release() {
     SafeRelease(m_vs);
     SafeRelease(m_ps);
@@ -845,11 +856,7 @@ void AimProbe::Release() {
         SafeRelease(m_staging[i]);
     }
     m_next = m_filled = 0;
-    SafeRelease(m_depthSrv);
-    m_depthTex = nullptr;
-    SafeRelease(m_flagSrv);
-    SafeRelease(m_gbuffer);
-    m_lastGBufferView = nullptr;
+    ReleaseBorrowedTargets();
 }
 
 }  // namespace sniper_focus

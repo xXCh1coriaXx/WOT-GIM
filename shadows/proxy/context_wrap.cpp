@@ -964,6 +964,9 @@ void STDMETHODCALLTYPE ProxyContext::CSGetConstantBuffers(
 
 void STDMETHODCALLTYPE ProxyContext::ClearState() {
     ResetTrackedState();
+    if (m_isImmediate && m_device) {
+        m_device->ReleaseBorrowedTargets();
+    }
     m_real->ClearState();
 }
 

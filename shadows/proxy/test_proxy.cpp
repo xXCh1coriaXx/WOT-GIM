@@ -1440,6 +1440,51 @@ int main(int argc, char** argv) {
         std::printf("[PASS] RenderDoc saved a frame\n");
     }
 
+    // 5b) Regression: binding swapchain backbuffer via OMSetRenderTargets(8, {bbRtv, nullptr...})
+    // must not retain a COM ref that breaks ResizeBuffers; ClearState() must release borrowed G-buffers.
+    {
+        CHECK_HR(swapChain->ResizeBuffers(1, 640, 360, DXGI_FORMAT_B8G8R8A8_UNORM, 0),
+                 "ResizeBuffers(640x360) setup failed");
+        ID3D11Texture2D* bb = nullptr;
+        ID3D11RenderTargetView* bbRtv = nullptr;
+        CHECK_HR(swapChain->GetBuffer(0, IID_PPV_ARGS(&bb)), "GetBuffer(0) failed");
+        CHECK_HR(device->CreateRenderTargetView(bb, nullptr, &bbRtv), "CreateRenderTargetView(bb) failed");
+        ID3D11RenderTargetView* rtvs[8] = {bbRtv};
+        immCtx->OMSetRenderTargets(8, rtvs, nullptr);
+        immCtx->OMSetRenderTargets(0, nullptr, nullptr);
+        SafeRelease(bbRtv);
+        SafeRelease(bb);
+        CHECK_HR(swapChain->ResizeBuffers(1, 800, 450, DXGI_FORMAT_B8G8R8A8_UNORM, 0),
+                 "ResizeBuffers(800x450) failed after backbuffer bind");
+
+        D3D11_TEXTURE2D_DESC gbDesc{};
+        gbDesc.Width = 640;
+        gbDesc.Height = 360;
+        gbDesc.MipLevels = 1;
+        gbDesc.ArraySize = 1;
+        gbDesc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+        gbDesc.SampleDesc.Count = 1;
+        gbDesc.Usage = D3D11_USAGE_DEFAULT;
+        gbDesc.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+        ID3D11Texture2D* gbTex[4] = {};
+        ID3D11RenderTargetView* gbRtv[4] = {};
+        for (int i = 0; i < 4; ++i) {
+            CHECK_HR(device->CreateTexture2D(&gbDesc, nullptr, &gbTex[i]), "CreateTexture2D(gbuffer) failed");
+            CHECK_HR(device->CreateRenderTargetView(gbTex[i], nullptr, &gbRtv[i]), "CreateRTV(gbuffer) failed");
+        }
+        immCtx->OMSetRenderTargets(4, gbRtv, nullptr);
+        immCtx->ClearState();
+        for (int i = 0; i < 4; ++i) {
+            SafeRelease(gbRtv[i]);
+            ULONG rc = gbTex[i]->Release();
+            gbTex[i] = nullptr;
+            if (i == 0) {
+                CHECK(rc == 0, "ClearState() did not release borrowed G-buffer target");
+            }
+        }
+        std::printf("[PASS] SwapChain ResizeBuffers + ClearState borrowed-target release\n");
+    }
+
     // 6) Clean COM Release lifecycle down to refcount 0.
     immCtx->ClearState();
     immCtx->Flush();

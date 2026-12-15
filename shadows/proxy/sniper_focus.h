@@ -42,6 +42,7 @@ public:
     // The G-buffer pass binds 4 render targets; target 0 holds the material flags in alpha.
     void NoteRenderTargets(UINT count, ID3D11RenderTargetView* const* views);
     void AfterPyramidDraw(ID3D11Device* device, ID3D11DeviceContext* ctx);
+    void ReleaseBorrowedTargets();
     void Release();
 
     static constexpr UINT kGridW = 160;
