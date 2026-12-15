@@ -1142,10 +1142,160 @@
   to { transform: rotate(360deg); }
 }
 
+/* Startup splash: covers first paint until initial bootstrap completes */
+
+.startup-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 68;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  background: radial-gradient(circle at 50% 42%, rgba(242, 83, 34, 0.12), transparent 55%), var(--bg-base);
+  opacity: 0;
+  transform: scale(1.025);
+  visibility: hidden;
+  pointer-events: none;
+  transition: opacity 0.28s ease, transform 0.28s ease, visibility 0.28s;
+}
+
+.booting .startup-overlay {
+  opacity: 1;
+  transform: scale(1);
+  visibility: visible;
+  pointer-events: all;
+}
+
+.booting .app-shell {
+  opacity: 0;
+  transform: translateY(6px);
+}
+
+.app-shell {
+  transition: opacity 0.28s ease, transform 0.28s ease;
+}
+
+.startup-emblem-wrap {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 108px;
+  height: 108px;
+  margin-bottom: 20px;
+}
+
+.startup-ring {
+  position: absolute;
+  border-radius: 50%;
+  border: 2px solid transparent;
+}
+
+.startup-ring-outer {
+  inset: 0;
+  border-top-color: var(--accent);
+  border-right-color: rgba(242, 83, 34, 0.35);
+  border-bottom-color: rgba(255, 255, 255, 0.06);
+}
+
+.startup-ring-inner {
+  inset: 11px;
+  border-left-color: var(--accent);
+  border-bottom-color: rgba(242, 83, 34, 0.28);
+  border-top-color: rgba(255, 255, 255, 0.05);
+}
+
+.booting .startup-ring-outer {
+  animation: startup-orbit 1.4s cubic-bezier(0.45, 0.15, 0.55, 0.85) infinite;
+}
+
+.booting .startup-ring-inner {
+  animation: startup-orbit-rev 2.1s linear infinite;
+}
+
+.startup-emblem {
+  width: 48px;
+  height: 48px;
+  box-shadow: 0 0 28px rgba(242, 83, 34, 0.32);
+}
+
+.booting .startup-emblem {
+  animation: startup-emblem-in 0.38s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.startup-wordmark {
+  margin: 0;
+  font-family: var(--font-heading);
+  font-size: 26px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--text-main);
+}
+
+.startup-sub {
+  margin: 4px 0 18px;
+  font-size: 12px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.startup-bar {
+  position: relative;
+  width: 196px;
+  height: 3px;
+  border-radius: 999px;
+  background: var(--border);
+  overflow: hidden;
+}
+
+.startup-bar-fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 42%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, transparent, var(--accent), #ffb895);
+}
+
+.booting .startup-bar-fill {
+  animation: startup-sweep 1.15s ease-in-out infinite;
+}
+
+.startup-detail {
+  margin: 12px 0 0;
+  font-size: 12.5px;
+  color: var(--text-muted);
+}
+
+@keyframes startup-orbit {
+  to { transform: rotate(360deg); }
+}
+
+@keyframes startup-orbit-rev {
+  to { transform: rotate(-360deg); }
+}
+
+@keyframes startup-emblem-in {
+  from { opacity: 0; transform: scale(0.84); }
+  to { opacity: 1; transform: scale(1); }
+}
+
+@keyframes startup-sweep {
+  0% { transform: translateX(-110%); }
+  100% { transform: translateX(260%); }
+}
+
 @media (prefers-reduced-motion: reduce) {
   /* The ring still turns: it is small and the only sign that the app is working. */
 
-  .reload-overlay { transition: none; }
+  .reload-overlay,
+  .startup-overlay,
+  .app-shell { transition: none; transform: none; }
+  .booting .startup-ring-outer,
+  .booting .startup-ring-inner,
+  .booting .startup-emblem,
+  .booting .startup-bar-fill { animation: none; }
 }
 
 /* Frame Inspector */

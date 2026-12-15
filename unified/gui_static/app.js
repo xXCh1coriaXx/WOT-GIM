@@ -72,6 +72,11 @@ import { bindComparisonDialog } from "/static/comparison.js";
   }
 
   async function init() {
+    const bootStart = Date.now();
+    const startupDetail = document.getElementById("startupDetail");
+    const startupOverlay = document.getElementById("startupOverlay");
+    const setBootDetail = (text) => { if (startupDetail) startupDetail.textContent = text; };
+
     window.addEventListener("beforeunload", (e) => {
       if (!state.restarting && hasUnsavedEdits()) {
         e.preventDefault();
@@ -90,6 +95,7 @@ import { bindComparisonDialog } from "/static/comparison.js";
     startGamePolling({ initialPoll: false });
 
     const reloaded = document.documentElement.classList.contains("reloading");
+    setBootDetail(reloaded ? "Refreshing your mods…" : "Loading your garage…");
     const bootPromise = fetchBootstrap(reloaded);
     const factsPromise = apiFetch("/api/vehicle-facts").catch(() => null);
     const setupPromise = apiFetch("/api/setup")
@@ -98,6 +104,7 @@ import { bindComparisonDialog } from "/static/comparison.js";
 
     try {
       const [boot, facts, setupRes] = await Promise.all([bootPromise, factsPromise, setupPromise]);
+      setBootDetail("Preparing interface…");
       if (boot.config) {
         commitSavedConfig(boot.config, boot.revision, boot.availableModels);
       }
@@ -128,6 +135,14 @@ import { bindComparisonDialog } from "/static/comparison.js";
       replaceHistoryState();
     } finally {
       setReloading(false);
+      if (document.documentElement.classList.contains("booting")) {
+        const remaining = Math.max(0, 260 - (Date.now() - bootStart));
+        if (remaining > 0) {
+          await new Promise((resolve) => setTimeout(resolve, remaining));
+        }
+        document.documentElement.classList.remove("booting");
+        if (startupOverlay) startupOverlay.setAttribute("aria-hidden", "true");
+      }
     }
 
     connectSSE();

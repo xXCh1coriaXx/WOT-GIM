@@ -595,3 +595,16 @@ test("history.pushState/popstate and return-to-tank from Add Tank preserve activ
   }
   assert.equal(nav.state.page, "tanks");
 });
+
+test("startup splash overlay is wired before first paint and clears in init finally", () => {
+  const html = readGui("index.html");
+  const css = readGui("css/pages.css");
+  const app = readGui("app.js");
+
+  assert.match(html, /id="startupOverlay"/);
+  assert.match(html, /id="startupDetail"/);
+  assert.match(html, /documentElement\.classList\.add\("booting"\)/);
+  assert.match(css, /\.booting\s+\.startup-overlay\b/);
+  assert.match(css, /@media\s*\(prefers-reduced-motion:\s*reduce\)/);
+  assert.match(app, /finally\s*\{[\s\S]*classList\.remove\("booting"\)/);
+});

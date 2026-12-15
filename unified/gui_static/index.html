@@ -10,16 +10,31 @@
   <link rel="stylesheet" href="/static/css/components.css" />
   <link rel="stylesheet" href="/static/css/pages.css" />
   <script>
-    // Carry the reload overlay across the page load, before the first paint (see setReloading in js/core.js).
+    // Carry the reload overlay or startup splash across the page load before first paint.
     try {
       if (sessionStorage.getItem("wotgim-reloading")) {
         document.documentElement.classList.add("reloading");
         document.documentElement.style.setProperty("--reload-phase", `-${Date.now() % 1200}ms`);
+      } else {
+        document.documentElement.classList.add("booting");
       }
-    } catch { /* storage unavailable: no overlay */ }
+    } catch {
+      document.documentElement.classList.add("booting");
+    }
   </script>
 </head>
 <body>
+  <div class="startup-overlay" id="startupOverlay" role="status" aria-live="polite">
+    <div class="startup-emblem-wrap" aria-hidden="true">
+      <div class="startup-ring startup-ring-outer"></div>
+      <div class="startup-ring startup-ring-inner"></div>
+      <div class="brand-emblem startup-emblem"></div>
+    </div>
+    <p class="startup-wordmark">WOT G.I.M</p>
+    <p class="startup-sub">Graphics Improvement Mod</p>
+    <div class="startup-bar" aria-hidden="true"><div class="startup-bar-fill"></div></div>
+    <p class="startup-detail" id="startupDetail">Loading your garage…</p>
+  </div>
   <div class="reload-overlay" id="reloadOverlay" role="status" aria-live="polite">
     <div class="reload-mark" aria-hidden="true"><div class="brand-emblem"></div></div>
     <p class="reload-title">Reloading</p>

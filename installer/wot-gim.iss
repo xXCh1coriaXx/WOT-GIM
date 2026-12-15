@@ -73,15 +73,15 @@ Type: filesandordirs; Name: "{app}\shadows\cpu_opt\__pycache__"
 Type: filesandordirs; Name: "{app}\frame_inspector\__pycache__"
 
 [Icons]
-Name: "{autoprograms}\{#AppName}"; Filename: "{app}\python\pythonw.exe"; \
-  Parameters: """{app}\unified\web_gui.py"" --desktop --tray"; WorkingDir: "{app}"; \
+Name: "{autoprograms}\{#AppName}"; Filename: "{app}\wot-gim.exe"; \
+  Parameters: "--tray"; WorkingDir: "{app}"; \
   IconFilename: "{app}\unified\gui_static\favicon.ico"; AppUserModelID: "{#AppUserModelID}"
-Name: "{autodesktop}\{#AppName}"; Filename: "{app}\python\pythonw.exe"; \
-  Parameters: """{app}\unified\web_gui.py"" --desktop --tray"; WorkingDir: "{app}"; \
+Name: "{autodesktop}\{#AppName}"; Filename: "{app}\wot-gim.exe"; \
+  Parameters: "--tray"; WorkingDir: "{app}"; \
   IconFilename: "{app}\unified\gui_static\favicon.ico"; AppUserModelID: "{#AppUserModelID}"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\python\pythonw.exe"; Parameters: """{app}\unified\web_gui.py"" --desktop --tray"; \
+Filename: "{app}\wot-gim.exe"; Parameters: "--tray"; \
   WorkingDir: "{app}"; Description: "Launch {#AppName}"; Flags: nowait postinstall skipifsilent
 
 [UninstallDelete]
@@ -425,9 +425,11 @@ begin
     Exit;
   end;
 
-  { Removing files under a running interpreter leaves a half-deleted install, so stop here instead. }
-  if Exec(Py, '-B "' + ExpandConstant('{app}\unified\running_instances.py') + '" "' + RemoveBackslashUnlessRoot(ExpandConstant('{app}\python')) + '"',
-          ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, Code) and (Code = 3) then
+  { Removing files under a running interpreter or host leaves a half-deleted install, so stop here instead. }
+  if (Exec(Py, '-B "' + ExpandConstant('{app}\unified\running_instances.py') + '" "' + RemoveBackslashUnlessRoot(ExpandConstant('{app}\python')) + '"',
+           ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, Code) and (Code = 3)) or
+     (Exec(Py, '-B -c "import sys; from unified.running_instances import is_process_running; sys.exit(3 if is_process_running(''wot-gim.exe'') else 0)"',
+           ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, Code) and (Code = 3)) then
   begin
     SuppressibleMsgBox('{#AppName} is still running.'#13#10#13#10 +
       'Close it (including the tray icon and the shadow tool), then run the uninstaller again.',

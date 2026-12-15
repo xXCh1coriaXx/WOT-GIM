@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.3.0 (15 December 2026)
+
+Major architecture, performance, and UX upgrade featuring a native Rust desktop host, ~10× lower idle RAM & startup latency, a branded startup splash animation, and organized research documentation:
+
+- **Native Rust + WebView2 host (`wot-gim.exe`, `wotgim-core`):** Replaces the Python HTTP server and `pythonnet`/.NET CLR bridge with a 2.15 MiB native Rust host (`tao` + `wry` + `tray-icon` + native Win32 dialogs). Scanning 1,017 HD tanks, 1,277 vehicle facts, and 2,655 replays runs natively in milliseconds at **~11 MB Private / ~18 MB Working Set** (and **0 MB Python RAM at idle**), with WebView2 destroyed while minimized to tray.
+- **On-demand Python worker (`unified.worker`):** OpenVINO/Real-ESRGAN upscaling, DXBC shader patching, and setup installs run in a short-lived child process with JSON-lines progress streaming and exit cleanly when finished.
+- **~10× faster Python backend & leak fixes:** Eliminated the 409 MB `attachments._index` RAM leak, 4.6 s `blast_wave` `.pkg` scan, 2.88 s replay-lab re-parse, 552 MB eager `numpy`/OpenBLAS import, and 636 MB in-process OpenVINO load via disk-persisted indexes and bounded LRU caches.
+- **UI/UX, startup splash & comparison fixes:** Added a branded **WOT G.I.M** startup splash animation before first paint, collapsed the 9-request boot waterfall into `GET /api/bootstrap`, fixed the comparison viewer `V` hotkey double-bind and alpha bleed-through (plus wheel-zoom, click-drag pan, and draggable divider), paused off-tab F10 polling, and improved ARIA/keyboard navigation and browser history.
+- **Shadows, CPU optimizer & diagnostics:** Added experimental own-tank subsurface scattering (`own_tank_sss`), CPU optimizer `playlist` & `frame_clock` improvements, diagnostic log export enhancements, and organized all research findings under `docs/findings/`.
+
 ## 1.2.0 (15 December 2026)
 
 Consolidates everything from the `1.1.0` pre-release with verified V13 CPU/frame-time optimization, stable tank shadows, UI/installer polish, and documentation updates:

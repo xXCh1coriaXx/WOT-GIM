@@ -326,6 +326,17 @@ fn run_readonly_benchmarks(app_root: &Path, data_root: &Path, config_path: &Path
 }
 
 fn main() {
+    for arg in std::env::args().skip(1) {
+        if arg == "--help" || arg == "-h" {
+            println!("wot-gim {} (native Rust + WebView2 host)", env!("CARGO_PKG_VERSION"));
+            println!("Options: --port <N> --config <path> --headless --bench --version");
+            return;
+        }
+        if arg == "--version" || arg == "-V" {
+            println!("wot-gim {}", env!("CARGO_PKG_VERSION"));
+            return;
+        }
+    }
     let cli = parse_cli();
     let app_root = resolve_app_root();
     let data_root = resolve_data_root(&app_root);

@@ -41,7 +41,7 @@ LICENSES = {
     "Real-ESRGAN-ncnn-vulkan-LICENSE.txt": "https://raw.githubusercontent.com/xinntao/Real-ESRGAN-ncnn-vulkan/master/LICENSE",
 }
 
-EXCLUDE_PREFIXES = ("docs/archive/", "scripts/dev/", "tests/", ".agents/", ".claude/", "installer/", "shadows/cpu_opt/tests/")
+EXCLUDE_PREFIXES = ("docs/archive/", "docs/findings/", "scripts/dev/", "tests/", ".agents/", ".claude/", "installer/", "rust/", "shadows/cpu_opt/tests/")
 EXCLUDE_FILES = {"AGENTS.md", "GEMINI.md", ".gitignore", "launch_unified.bat", "shadows/proxy/test_proxy.cpp"}
 EXCLUDE_FILENAMES = {"AGENTS.md", "GEMINI.md", ".gitignore"}
 
@@ -199,10 +199,26 @@ def stage_app() -> None:
     lic.mkdir(parents=True, exist_ok=True)
     for name, url in LICENSES.items():
         (lic / name).write_bytes(cached_download(url, name).read_bytes())
-    for rel in ("VERSION", "client_manifest.json", "unified/web_gui.py", "unified/unified_core.py", "unified/uninstall_restore.py",
+    for rel in ("VERSION", "client_manifest.json", "unified/web_gui.py", "unified/unified_core.py", "unified/worker.py", "unified/uninstall_restore.py",
                 "shadows/shadow_patcher_gui.py", "unified/gui_static/favicon.ico"):
         if not (STAGE / rel).is_file():
             die(f"stage is missing {rel}")
+
+
+def stage_rust_host() -> None:
+    release_dir = ROOT / "rust" / "target" / "release"
+    exe = release_dir / "wot-gim.exe"
+    loader = release_dir / "WebView2Loader.dll"
+    if not exe.is_file() or not loader.is_file():
+        cargo = shutil.which("cargo")
+        if not cargo:
+            die("cargo is required to build wot-gim.exe")
+        run([cargo, "build", "--manifest-path", ROOT / "rust" / "Cargo.toml", "--release"])
+    for artifact in (exe, loader):
+        if not artifact.is_file():
+            die(f"Rust release artifact missing: {artifact}")
+        shutil.copy2(artifact, STAGE / artifact.name)
+    log("staged wot-gim.exe + WebView2Loader.dll")
 
 
 def smoke_check() -> None:
@@ -221,7 +237,7 @@ def smoke_check() -> None:
     commands = [["-c", code] for code in checks] + [
         ["-c", "from unified import running_instances, uninstall_restore; from unified.unified_core import restore_stock; print('uninstall step ok')"],
         *([script, "--help"] for script in (
-            "unified/unified_core.py", "unified/verify_unified.py", "unified/web_gui.py",
+            "unified/unified_core.py", "unified/verify_unified.py", "unified/web_gui.py", "unified/worker.py",
             "textures/scripts/build_mod.py", "textures/scripts/setup_models.py",
             "shadows/shadow_patcher_gui.py", "frame_inspector/frame.py")),
     ]
@@ -230,6 +246,10 @@ def smoke_check() -> None:
         print(r.stdout.strip() if command[0] == "-c" else f"{command[0]} starts")
         if r.returncode != 0:
             die(f"smoke check failed: {command}\n{r.stdout}\n{r.stderr}")
+    rust_ver = subprocess.run([str(STAGE / "wot-gim.exe"), "--version"], cwd=STAGE, env=env, capture_output=True, text=True)
+    if rust_ver.returncode != 0:
+        die(f"wot-gim.exe smoke check failed:\n{rust_ver.stdout}\n{rust_ver.stderr}")
+    print(rust_ver.stdout.strip())
     shutil.rmtree(BUILD / "smoke-data", ignore_errors=True)
     for p in STAGE.rglob("__pycache__"):
         if "python" not in p.relative_to(STAGE).parts[:1]:
@@ -260,6 +280,7 @@ def main() -> None:
     py = stage_python()
     stage_packages(py)
     stage_app()
+    stage_rust_host()
     smoke_check()
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     base = f"WOT-GIM-Setup-{version}"
