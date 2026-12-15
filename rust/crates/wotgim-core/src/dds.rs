@@ -1,0 +1,747 @@
+//! Pure-Rust DDS header parser, BC1 (DXT1) & BC3 (DXT5) block decoder, WoT DXT5nm normal-map
+//! RGB reconstruction, 4-color camo palette preview renderer, PNG encoder/decoder, and bounded
+//! LRU preview cache.
+
+use std::collections::{HashMap, VecDeque};
+use std::fs::File;
+use std::io::{Cursor, Read};
+use std::path::Path;
+use std::sync::{Mutex, OnceLock};
+
+#[derive(Debug, Clone)]
+pub struct DdsHeader {
+    pub width: u32,
+    pub height: u32,
+    pub mips: u32,
+    pub raw_mipmaps: u32,
+    pub fourcc: String,
+    pub dxgi_format: Option<u32>,
+    pub pf_flags: u32,
+    pub rgb_bitcount: u32,
+    pub data_offset: usize,
+}
+
+impl DdsHeader {
+    pub fn encoding_name(&self) -> String {
+        if self.fourcc == "DX10" {
+            match self.dxgi_format {
+                Some(98) => "BC7_UNORM".to_string(),
+                Some(99) => "BC7_UNORM_SRGB".to_string(),
+                Some(71) => "DXT1".to_string(),
+                Some(74) => "DXT3".to_string(),
+                Some(77) => "DXT5".to_string(),
+                Some(id) => format!("DXGI {id}"),
+                None => "DX10".to_string(),
+            }
+        } else {
+            self.fourcc.clone()
+        }
+    }
+}
+
+pub fn calc_dxt_mip_size(width: u32, height: u32, fourcc: &str) -> usize {
+    let bw = width.div_ceil(4).max(1) as usize;
+    let bh = height.div_ceil(4).max(1) as usize;
+    let block_bytes = if fourcc == "DXT1" { 8 } else { 16 };
+    bw * bh * block_bytes
+}
+
+pub fn parse_dds_header(data: &[u8]) -> Result<DdsHeader, String> {
+    if data.len() < 128 {
+        return Err(format!("DDS data truncated: only {} bytes", data.len()));
+    }
+    if &data[..4] != b"DDS " {
+        return Err("Invalid DDS magic".into());
+    }
+    let u32le = |off: usize| -> u32 {
+        u32::from_le_bytes([data[off], data[off + 1], data[off + 2], data[off + 3]])
+    };
+    let size = u32le(4);
+    if size != 124 {
+        return Err(format!("Invalid DDS dwSize: {size}"));
+    }
+    let height = u32le(12);
+    let width = u32le(16);
+    let raw_mipmaps = u32le(28);
+    let pf_flags = u32le(80);
+    let fourcc = String::from_utf8_lossy(&data[84..88]).into_owned();
+    let rgb_bitcount = u32le(88);
+
+    let (dxgi_format, data_offset) = if fourcc == "DX10" && data.len() >= 148 {
+        (Some(u32le(128)), 148)
+    } else {
+        (None, 128)
+    };
+
+    Ok(DdsHeader {
+        width,
+        height,
+        mips: raw_mipmaps.max(1),
+        raw_mipmaps,
+        fourcc,
+        dxgi_format,
+        pf_flags,
+        rgb_bitcount,
+        data_offset,
+    })
+}
+
+pub fn is_normal_preview_entry(entry: &str) -> bool {
+    let low = entry.to_ascii_lowercase();
+    [
+        "_anm_hd.dds",
+        "_anm.dds",
+        "_nm_hd.dds",
+        "_nm.dds",
+        "_banm_hd.dds",
+        "_banm.dds",
+        "_bnm_hd.dds",
+        "_bnm.dds",
+    ]
+    .iter()
+    .any(|suf| low.ends_with(suf))
+}
+
+#[derive(Debug, Clone)]
+pub struct RgbaImage {
+    pub width: u32,
+    pub height: u32,
+    pub data: Vec<u8>,
+}
+
+#[inline(always)]
+fn rgb565_to_rgb8(c: u16) -> [u8; 3] {
+    let r = ((c >> 11) & 0x1F) as u8;
+    let g = ((c >> 5) & 0x3F) as u8;
+    let b = (c & 0x1F) as u8;
+    [(r << 3) | (r >> 2), (g << 2) | (g >> 4), (b << 3) | (b >> 2)]
+}
+
+/// Decode BC1 (DXT1) mip0 into RGBA8888.
+pub fn decode_bc1(width: u32, height: u32, src: &[u8]) -> Result<RgbaImage, String> {
+    let bw = width.div_ceil(4) as usize;
+    let bh = height.div_ceil(4) as usize;
+    let need = bw * bh * 8;
+    if src.len() < need {
+        return Err(format!("BC1 buffer truncated: {} < {}", src.len(), need));
+    }
+    let w = width as usize;
+    let h = height as usize;
+    let mut out = vec![0u8; w * h * 4];
+
+    for by in 0..bh {
+        for bx in 0..bw {
+            let block = &src[(by * bw + bx) * 8..];
+            let c0 = u16::from_le_bytes([block[0], block[1]]);
+            let c1 = u16::from_le_bytes([block[2], block[3]]);
+            let rgb0 = rgb565_to_rgb8(c0);
+            let rgb1 = rgb565_to_rgb8(c1);
+            let mut pal = [[0u8; 4]; 4];
+            pal[0] = [rgb0[0], rgb0[1], rgb0[2], 255];
+            pal[1] = [rgb1[0], rgb1[1], rgb1[2], 255];
+            if c0 > c1 {
+                pal[2] = [
+                    ((2 * rgb0[0] as u16 + rgb1[0] as u16 + 1) / 3) as u8,
+                    ((2 * rgb0[1] as u16 + rgb1[1] as u16 + 1) / 3) as u8,
+                    ((2 * rgb0[2] as u16 + rgb1[2] as u16 + 1) / 3) as u8,
+                    255,
+                ];
+                pal[3] = [
+                    ((rgb0[0] as u16 + 2 * rgb1[0] as u16 + 1) / 3) as u8,
+                    ((rgb0[1] as u16 + 2 * rgb1[1] as u16 + 1) / 3) as u8,
+                    ((rgb0[2] as u16 + 2 * rgb1[2] as u16 + 1) / 3) as u8,
+                    255,
+                ];
+            } else {
+                pal[2] = [
+                    ((rgb0[0] as u16 + rgb1[0] as u16) / 2) as u8,
+                    ((rgb0[1] as u16 + rgb1[1] as u16) / 2) as u8,
+                    ((rgb0[2] as u16 + rgb1[2] as u16) / 2) as u8,
+                    255,
+                ];
+                pal[3] = [0, 0, 0, 0];
+            }
+            let bits = u32::from_le_bytes([block[4], block[5], block[6], block[7]]);
+            for py in 0..4 {
+                let y = by * 4 + py;
+                if y >= h {
+                    break;
+                }
+                for px in 0..4 {
+                    let x = bx * 4 + px;
+                    if x >= w {
+                        break;
+                    }
+                    let idx = ((bits >> (2 * (py * 4 + px))) & 0x3) as usize;
+                    let dst = (y * w + x) * 4;
+                    out[dst..dst + 4].copy_from_slice(&pal[idx]);
+                }
+            }
+        }
+    }
+    Ok(RgbaImage {
+        width,
+        height,
+        data: out,
+    })
+}
+
+/// Decode BC3 (DXT5) mip0 into RGBA8888 (preserving alpha accurately for DXT5nm and camo masks).
+pub fn decode_bc3(width: u32, height: u32, src: &[u8]) -> Result<RgbaImage, String> {
+    let bw = width.div_ceil(4) as usize;
+    let bh = height.div_ceil(4) as usize;
+    let need = bw * bh * 16;
+    if src.len() < need {
+        return Err(format!("BC3 buffer truncated: {} < {}", src.len(), need));
+    }
+    let w = width as usize;
+    let h = height as usize;
+    let mut out = vec![0u8; w * h * 4];
+
+    for by in 0..bh {
+        for bx in 0..bw {
+            let block = &src[(by * bw + bx) * 16..];
+            let a0 = block[0];
+            let a1 = block[1];
+            let mut apal = [0u8; 8];
+            apal[0] = a0;
+            apal[1] = a1;
+            if a0 > a1 {
+                for i in 1..7 {
+                    apal[1 + i] = (((7 - i) as u16 * a0 as u16 + i as u16 * a1 as u16 + 3) / 7) as u8;
+                }
+            } else {
+                for i in 1..5 {
+                    apal[1 + i] = (((5 - i) as u16 * a0 as u16 + i as u16 * a1 as u16 + 2) / 5) as u8;
+                }
+                apal[6] = 0;
+                apal[7] = 255;
+            }
+            let abits: u64 = (block[2] as u64)
+                | ((block[3] as u64) << 8)
+                | ((block[4] as u64) << 16)
+                | ((block[5] as u64) << 24)
+                | ((block[6] as u64) << 32)
+                | ((block[7] as u64) << 40);
+
+            let c0 = u16::from_le_bytes([block[8], block[9]]);
+            let c1 = u16::from_le_bytes([block[10], block[11]]);
+            let rgb0 = rgb565_to_rgb8(c0);
+            let rgb1 = rgb565_to_rgb8(c1);
+            let mut cpal = [[0u8; 3]; 4];
+            cpal[0] = rgb0;
+            cpal[1] = rgb1;
+            cpal[2] = [
+                ((2 * rgb0[0] as u16 + rgb1[0] as u16 + 1) / 3) as u8,
+                ((2 * rgb0[1] as u16 + rgb1[1] as u16 + 1) / 3) as u8,
+                ((2 * rgb0[2] as u16 + rgb1[2] as u16 + 1) / 3) as u8,
+            ];
+            cpal[3] = [
+                ((rgb0[0] as u16 + 2 * rgb1[0] as u16 + 1) / 3) as u8,
+                ((rgb0[1] as u16 + 2 * rgb1[1] as u16 + 1) / 3) as u8,
+                ((rgb0[2] as u16 + 2 * rgb1[2] as u16 + 1) / 3) as u8,
+            ];
+            let cbits = u32::from_le_bytes([block[12], block[13], block[14], block[15]]);
+
+            for py in 0..4 {
+                let y = by * 4 + py;
+                if y >= h {
+                    break;
+                }
+                for px in 0..4 {
+                    let x = bx * 4 + px;
+                    if x >= w {
+                        break;
+                    }
+                    let p = py * 4 + px;
+                    let ci = ((cbits >> (2 * p)) & 0x3) as usize;
+                    let ai = ((abits >> (3 * p)) & 0x7) as usize;
+                    let dst = (y * w + x) * 4;
+                    out[dst] = cpal[ci][0];
+                    out[dst + 1] = cpal[ci][1];
+                    out[dst + 2] = cpal[ci][2];
+                    out[dst + 3] = apal[ai];
+                }
+            }
+        }
+    }
+    Ok(RgbaImage {
+        width,
+        height,
+        data: out,
+    })
+}
+
+/// Decode BC2 (DXT3) mip0 into RGBA8888.
+pub fn decode_bc2(width: u32, height: u32, src: &[u8]) -> Result<RgbaImage, String> {
+    let bw = width.div_ceil(4) as usize;
+    let bh = height.div_ceil(4) as usize;
+    let need = bw * bh * 16;
+    if src.len() < need {
+        return Err(format!("BC2 buffer truncated: {} < {}", src.len(), need));
+    }
+    let w = width as usize;
+    let h = height as usize;
+    let mut out = vec![0u8; w * h * 4];
+    for by in 0..bh {
+        for bx in 0..bw {
+            let block = &src[(by * bw + bx) * 16..];
+            let c0 = u16::from_le_bytes([block[8], block[9]]);
+            let c1 = u16::from_le_bytes([block[10], block[11]]);
+            let rgb0 = rgb565_to_rgb8(c0);
+            let rgb1 = rgb565_to_rgb8(c1);
+            let cpal = [
+                rgb0,
+                rgb1,
+                [
+                    ((2 * rgb0[0] as u16 + rgb1[0] as u16 + 1) / 3) as u8,
+                    ((2 * rgb0[1] as u16 + rgb1[1] as u16 + 1) / 3) as u8,
+                    ((2 * rgb0[2] as u16 + rgb1[2] as u16 + 1) / 3) as u8,
+                ],
+                [
+                    ((rgb0[0] as u16 + 2 * rgb1[0] as u16 + 1) / 3) as u8,
+                    ((rgb0[1] as u16 + 2 * rgb1[1] as u16 + 1) / 3) as u8,
+                    ((rgb0[2] as u16 + 2 * rgb1[2] as u16 + 1) / 3) as u8,
+                ],
+            ];
+            let cbits = u32::from_le_bytes([block[12], block[13], block[14], block[15]]);
+            for py in 0..4 {
+                let y = by * 4 + py;
+                if y >= h {
+                    break;
+                }
+                let arow = u16::from_le_bytes([block[py * 2], block[py * 2 + 1]]);
+                for px in 0..4 {
+                    let x = bx * 4 + px;
+                    if x >= w {
+                        break;
+                    }
+                    let p = py * 4 + px;
+                    let ci = ((cbits >> (2 * p)) & 0x3) as usize;
+                    let a4 = ((arow >> (4 * px)) & 0xF) as u8;
+                    let dst = (y * w + x) * 4;
+                    out[dst] = cpal[ci][0];
+                    out[dst + 1] = cpal[ci][1];
+                    out[dst + 2] = cpal[ci][2];
+                    out[dst + 3] = (a4 << 4) | a4;
+                }
+            }
+        }
+    }
+    Ok(RgbaImage {
+        width,
+        height,
+        data: out,
+    })
+}
+
+/// Decode a DDS byte slice (selecting a lower mip when generating small thumbnails for speed!).
+pub fn decode_dds(data: &[u8], max_edge: u32) -> Result<RgbaImage, String> {
+    let hdr = parse_dds_header(data)?;
+    if hdr.width == 0 || hdr.height == 0 {
+        return Err("DDS has zero dimensions".into());
+    }
+    if (hdr.width as u64) * (hdr.height as u64) > 64 * 1024 * 1024 {
+        return Err("Texture is too large to preview".into());
+    }
+    let enc = hdr.encoding_name();
+    if matches!(enc.as_str(), "DXT1" | "DXT3" | "DXT5") {
+        // Fast path: if DDS has mipmaps, skip down to the smallest mip >= max_edge!
+        let mut off = hdr.data_offset;
+        let mut w = hdr.width;
+        let mut h = hdr.height;
+        let mut chosen_off = off;
+        let mut chosen_w = w;
+        let mut chosen_h = h;
+        for _ in 0..hdr.mips {
+            let sz = calc_dxt_mip_size(w, h, &enc);
+            if off + sz > data.len() {
+                break;
+            }
+            chosen_off = off;
+            chosen_w = w;
+            chosen_h = h;
+            if w.max(h) <= max_edge * 2 {
+                break;
+            }
+            off += sz;
+            w = (w / 2).max(1);
+            h = (h / 2).max(1);
+        }
+        let slice = &data[chosen_off..];
+        match enc.as_str() {
+            "DXT1" => decode_bc1(chosen_w, chosen_h, slice),
+            "DXT3" => decode_bc2(chosen_w, chosen_h, slice),
+            "DXT5" => decode_bc3(chosen_w, chosen_h, slice),
+            _ => unreachable!(),
+        }
+    } else if (hdr.pf_flags & 0x40) != 0 && hdr.rgb_bitcount == 32 {
+        let need = (hdr.width as usize) * (hdr.height as usize) * 4;
+        if data.len() < hdr.data_offset + need {
+            return Err("Uncompressed RGBA DDS truncated".into());
+        }
+        Ok(RgbaImage {
+            width: hdr.width,
+            height: hdr.height,
+            data: data[hdr.data_offset..hdr.data_offset + need].to_vec(),
+        })
+    } else {
+        Err(format!("Unsupported DDS format for native preview: {enc}"))
+    }
+}
+
+/// Resize RGBA image preserving aspect ratio so max(w, h) <= max_edge (area-average / bilinear).
+pub fn downscale_rgba(img: &RgbaImage, max_edge: u32) -> RgbaImage {
+    if img.width <= max_edge && img.height <= max_edge {
+        return img.clone();
+    }
+    let scale = (max_edge as f64) / (img.width.max(img.height) as f64);
+    let nw = ((img.width as f64 * scale).round() as u32).max(1);
+    let nh = ((img.height as f64 * scale).round() as u32).max(1);
+    let mut out = vec![0u8; (nw * nh * 4) as usize];
+    let sw = img.width as usize;
+    let sh = img.height as usize;
+
+    for y in 0..nh as usize {
+        let y0 = (y * sh) / nh as usize;
+        let y1 = (((y + 1) * sh) / nh as usize).max(y0 + 1).min(sh);
+        for x in 0..nw as usize {
+            let x0 = (x * sw) / nw as usize;
+            let x1 = (((x + 1) * sw) / nw as usize).max(x0 + 1).min(sw);
+            let mut sum = [0u32; 4];
+            let mut cnt = 0u32;
+            for sy in y0..y1 {
+                let row = sy * sw;
+                for sx in x0..x1 {
+                    let idx = (row + sx) * 4;
+                    sum[0] += img.data[idx] as u32;
+                    sum[1] += img.data[idx + 1] as u32;
+                    sum[2] += img.data[idx + 2] as u32;
+                    sum[3] += img.data[idx + 3] as u32;
+                    cnt += 1;
+                }
+            }
+            let dst = (y * nw as usize + x) * 4;
+            let half = cnt / 2;
+            for c in 0..4 {
+                out[dst + c] = ((sum[c] + half) / cnt) as u8;
+            }
+        }
+    }
+    RgbaImage {
+        width: nw,
+        height: nh,
+        data: out,
+    }
+}
+
+/// Reconstruct tangent-space RGB normal preview from WoT DXT5nm (X=Alpha, Y=Green).
+pub fn reconstruct_dxt5nm_rgb(img: &RgbaImage) -> Vec<u8> {
+    let px_count = (img.width as usize) * (img.height as usize);
+    let mut rgb = vec![0u8; px_count * 3];
+    for i in 0..px_count {
+        let g = img.data[i * 4 + 1] as f32 / 255.0;
+        let a = img.data[i * 4 + 3] as f32 / 255.0;
+        let nx = a * 2.0 - 1.0;
+        let ny = g * 2.0 - 1.0;
+        let nz = (1.0 - nx * nx - ny * ny).clamp(0.0, 1.0).sqrt();
+        rgb[i * 3] = ((nx * 0.5 + 0.5) * 255.0 + 0.5).clamp(0.0, 255.0) as u8;
+        rgb[i * 3 + 1] = ((ny * 0.5 + 0.5) * 255.0 + 0.5).clamp(0.0, 255.0) as u8;
+        rgb[i * 3 + 2] = ((nz * 0.5 + 0.5) * 255.0 + 0.5).clamp(0.0, 255.0) as u8;
+    }
+    rgb
+}
+
+/// Apply 4-color WoT camo palette to RGBA channel-weight mask, matching `_apply_camo_palette_preview`.
+pub fn apply_camo_palette_rgb(img: &RgbaImage, palette: &[[u8; 4]]) -> Vec<u8> {
+    let px_count = (img.width as usize) * (img.height as usize);
+    let mut rgb = vec![0u8; px_count * 3];
+    let base = [42.0f32 / 255.0, 44.0 / 255.0, 41.0 / 255.0];
+    let mut c_rgb = [[0.0f32; 3]; 4];
+    let mut c_a = [0.0f32; 4];
+    for ch in 0..4 {
+        let p = palette.get(ch).copied().unwrap_or([0, 0, 0, 0]);
+        c_a[ch] = p[3] as f32 / 255.0;
+        c_rgb[ch] = [
+            (p[0] as f32 / 255.0) * c_a[ch],
+            (p[1] as f32 / 255.0) * c_a[ch],
+            (p[2] as f32 / 255.0) * c_a[ch],
+        ];
+    }
+    for i in 0..px_count {
+        let w = [
+            img.data[i * 4] as f32 / 255.0,
+            img.data[i * 4 + 1] as f32 / 255.0,
+            img.data[i * 4 + 2] as f32 / 255.0,
+            img.data[i * 4 + 3] as f32 / 255.0,
+        ];
+        let alpha = (w[0] * c_a[0] + w[1] * c_a[1] + w[2] * c_a[2] + w[3] * c_a[3]).clamp(0.0, 1.0);
+        let inv = 1.0 - alpha;
+        for col in 0..3 {
+            let camo = w[0] * c_rgb[0][col]
+                + w[1] * c_rgb[1][col]
+                + w[2] * c_rgb[2][col]
+                + w[3] * c_rgb[3][col];
+            let v = (base[col] * inv + camo).clamp(0.0, 1.0);
+            rgb[i * 3 + col] = (v * 255.0 + 0.5).clamp(0.0, 255.0) as u8;
+        }
+    }
+    rgb
+}
+
+pub fn encode_rgb_png(width: u32, height: u32, rgb: &[u8]) -> Result<Vec<u8>, String> {
+    let mut out = Vec::new();
+    {
+        let mut encoder = png::Encoder::new(Cursor::new(&mut out), width, height);
+        encoder.set_color(png::ColorType::Rgb);
+        encoder.set_depth(png::BitDepth::Eight);
+        encoder.set_compression(png::Compression::Fast);
+        let mut writer = encoder.write_header().map_err(|e| e.to_string())?;
+        writer.write_image_data(rgb).map_err(|e| e.to_string())?;
+    }
+    Ok(out)
+}
+
+pub fn decode_png_to_rgba(png_bytes: &[u8]) -> Result<RgbaImage, String> {
+    let mut decoder = png::Decoder::new(Cursor::new(png_bytes));
+    decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
+    let mut reader = decoder.read_info().map_err(|e| e.to_string())?;
+    let mut buf = vec![0u8; reader.output_buffer_size()];
+    let info = reader.next_frame(&mut buf).map_err(|e| e.to_string())?;
+    let bytes = &buf[..info.buffer_size()];
+    let px = (info.width as usize) * (info.height as usize);
+    let rgba = match info.color_type {
+        png::ColorType::Rgba => bytes.to_vec(),
+        png::ColorType::Rgb => {
+            let mut out = Vec::with_capacity(px * 4);
+            for chunk in bytes.chunks_exact(3) {
+                out.extend_from_slice(&[chunk[0], chunk[1], chunk[2], 255]);
+            }
+            out
+        }
+        png::ColorType::GrayscaleAlpha => {
+            let mut out = Vec::with_capacity(px * 4);
+            for chunk in bytes.chunks_exact(2) {
+                out.extend_from_slice(&[chunk[0], chunk[0], chunk[0], chunk[1]]);
+            }
+            out
+        }
+        png::ColorType::Grayscale => {
+            let mut out = Vec::with_capacity(px * 4);
+            for &g in bytes {
+                out.extend_from_slice(&[g, g, g, 255]);
+            }
+            out
+        }
+        other => return Err(format!("Unsupported PNG color type: {other:?}")),
+    };
+    Ok(RgbaImage {
+        width: info.width,
+        height: info.height,
+        data: rgba,
+    })
+}
+
+pub fn render_rgba_preview_png(
+    img: &RgbaImage,
+    thumbnail: bool,
+    normal_map: bool,
+    palette: &[[u8; 4]],
+) -> Result<Vec<u8>, String> {
+    let max_edge = if thumbnail { 112 } else { 2048 };
+    let scaled = downscale_rgba(img, max_edge);
+    let rgb = if palette.len() == 4 {
+        apply_camo_palette_rgb(&scaled, palette)
+    } else if normal_map {
+        reconstruct_dxt5nm_rgb(&scaled)
+    } else {
+        let mut out = Vec::with_capacity((scaled.width * scaled.height * 3) as usize);
+        for chunk in scaled.data.chunks_exact(4) {
+            out.extend_from_slice(&chunk[..3]);
+        }
+        out
+    };
+    encode_rgb_png(scaled.width, scaled.height, &rgb)
+}
+
+pub fn render_dds_preview_png(
+    dds_bytes: &[u8],
+    thumbnail: bool,
+    normal_map: bool,
+    palette: &[[u8; 4]],
+) -> Result<Vec<u8>, String> {
+    let max_edge = if thumbnail { 112 } else { 2048 };
+    let rgba = decode_dds(dds_bytes, max_edge)?;
+    render_rgba_preview_png(&rgba, thumbnail, normal_map, palette)
+}
+
+// ============================================================================
+// Bounded LRU Preview & Icon Cache (256 entries max)
+// ============================================================================
+
+struct LruBytesCache {
+    cap: usize,
+    map: HashMap<String, Vec<u8>>,
+    order: VecDeque<String>,
+}
+
+impl LruBytesCache {
+    fn new(cap: usize) -> Self {
+        Self {
+            cap,
+            map: HashMap::new(),
+            order: VecDeque::new(),
+        }
+    }
+
+    fn get(&mut self, key: &str) -> Option<Vec<u8>> {
+        let val = self.map.get(key)?.clone();
+        if let Some(pos) = self.order.iter().position(|k| k == key) {
+            self.order.remove(pos);
+        }
+        self.order.push_back(key.to_string());
+        Some(val)
+    }
+
+    fn put(&mut self, key: String, val: Vec<u8>) {
+        if self.map.contains_key(&key) {
+            if let Some(pos) = self.order.iter().position(|k| k == &key) {
+                self.order.remove(pos);
+            }
+        } else if self.map.len() >= self.cap {
+            if let Some(old) = self.order.pop_front() {
+                self.map.remove(&old);
+            }
+        }
+        self.order.push_back(key.clone());
+        self.map.insert(key, val);
+    }
+}
+
+static PREVIEW_LRU: OnceLock<Mutex<LruBytesCache>> = OnceLock::new();
+
+fn lru() -> &'static Mutex<LruBytesCache> {
+    PREVIEW_LRU.get_or_init(|| Mutex::new(LruBytesCache::new(256)))
+}
+
+/// Read an archive entry (`.png`) with bounded LRU caching keyed by `(archive, entry, mtime)`.
+pub fn cached_archive_png(archive_path: &str, entry: &str) -> Result<Vec<u8>, String> {
+    let (sz, mt) = crate::paths::file_stat_token(Path::new(archive_path))
+        .ok_or_else(|| "Archive not found".to_string())?;
+    let key = format!("raw|{archive_path}|{entry}|{sz}|{mt}");
+    if let Ok(mut g) = lru().lock() {
+        if let Some(hit) = g.get(&key) {
+            return Ok(hit);
+        }
+    }
+    let file = File::open(archive_path).map_err(|e| e.to_string())?;
+    let mut zip = zip::ZipArchive::new(file).map_err(|e| e.to_string())?;
+    let mut zf = zip.by_name(entry).map_err(|e| e.to_string())?;
+    let mut buf = Vec::new();
+    zf.read_to_end(&mut buf).map_err(|e| e.to_string())?;
+    if let Ok(mut g) = lru().lock() {
+        g.put(key, buf.clone());
+    }
+    Ok(buf)
+}
+
+/// Decode a DDS entry from a `.pkg`/`.wotmod` into PNG bytes (caching thumbnails in the LRU).
+pub fn render_archive_dds_png(
+    archive_path: &str,
+    entry: &str,
+    thumbnail: bool,
+    normal_map: bool,
+    palette: &[[u8; 4]],
+) -> Result<Vec<u8>, String> {
+    let (sz, mt) = crate::paths::file_stat_token(Path::new(archive_path))
+        .ok_or_else(|| "Texture archive not found".to_string())?;
+    let key = format!(
+        "dds|{archive_path}|{entry}|{sz}|{mt}|{thumbnail}|{normal_map}|{palette:?}"
+    );
+    if thumbnail {
+        if let Ok(mut g) = lru().lock() {
+            if let Some(hit) = g.get(&key) {
+                return Ok(hit);
+            }
+        }
+    }
+    let file = File::open(archive_path).map_err(|e| e.to_string())?;
+    let mut zip = zip::ZipArchive::new(file).map_err(|e| e.to_string())?;
+    let mut zf = zip.by_name(entry).map_err(|e| e.to_string())?;
+    let mut raw = Vec::new();
+    zf.read_to_end(&mut raw).map_err(|e| e.to_string())?;
+    let png = render_dds_preview_png(&raw, thumbnail, normal_map, palette)?;
+    if thumbnail {
+        if let Ok(mut g) = lru().lock() {
+            g.put(key, png.clone());
+        }
+    }
+    Ok(png)
+}
+
+/// Read DDS `(width, height)` for all `.dds` entries inside a built `.wotmod`.
+pub fn archive_dds_dims(archive_path: &Path) -> HashMap<String, (u32, u32)> {
+    let mut out = HashMap::new();
+    let Ok(file) = File::open(archive_path) else {
+        return out;
+    };
+    let Ok(mut zip) = zip::ZipArchive::new(file) else {
+        return out;
+    };
+    let len = zip.len();
+    for i in 0..len {
+        let Ok(mut zf) = zip.by_index(i) else {
+            continue;
+        };
+        let name = zf.name().to_string();
+        if !name.to_ascii_lowercase().ends_with(".dds") {
+            continue;
+        }
+        let mut buf = [0u8; 128];
+        if zf.read_exact(&mut buf).is_ok() {
+            if let Ok(hdr) = parse_dds_header(&buf) {
+                out.insert(name, (hdr.width, hdr.height));
+            }
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn make_synthetic_dds(fourcc: &[u8; 4], w: u32, h: u32, payload: &[u8]) -> Vec<u8> {
+        let mut buf = vec![0u8; 128];
+        buf[0..4].copy_from_slice(b"DDS ");
+        buf[4..8].copy_from_slice(&124u32.to_le_bytes());
+        buf[12..16].copy_from_slice(&h.to_le_bytes());
+        buf[16..20].copy_from_slice(&w.to_le_bytes());
+        buf[28..32].copy_from_slice(&1u32.to_le_bytes());
+        buf[76..80].copy_from_slice(&32u32.to_le_bytes());
+        buf[80..84].copy_from_slice(&4u32.to_le_bytes());
+        buf[84..88].copy_from_slice(fourcc);
+        buf.extend_from_slice(payload);
+        buf
+    }
+
+    #[test]
+    fn decodes_bc1_and_bc3_dxt5nm_to_valid_png() {
+        // 4x4 DXT1 solid white block (c0=0xFFFF, c1=0x0000, all indices=0)
+        let dds1 = make_synthetic_dds(b"DXT1", 4, 4, &[0xFF, 0xFF, 0x00, 0x00, 0, 0, 0, 0]);
+        let png1 = render_dds_preview_png(&dds1, false, false, &[]).unwrap();
+        assert_eq!(&png1[..8], b"\x89PNG\r\n\x1a\n");
+
+        // 4x4 DXT5 flat normal (A=128, G=128 => nx~0, ny~0, nz~1 => blue ~255)
+        let mut blk = [0u8; 16];
+        blk[0] = 128;
+        blk[1] = 128;
+        blk[8..10].copy_from_slice(&0x0400u16.to_le_bytes()); // mid-green
+        let dds5 = make_synthetic_dds(b"DXT5", 4, 4, &blk);
+        let rgba = decode_dds(&dds5, 112).unwrap();
+        let rgb = reconstruct_dxt5nm_rgb(&rgba);
+        assert!(rgb[2] > 240, "expected blue Z channel near 255, got {}", rgb[2]);
+        let png5 = render_dds_preview_png(&dds5, true, true, &[]).unwrap();
+        assert_eq!(&png5[..8], b"\x89PNG\r\n\x1a\n");
+    }
+}

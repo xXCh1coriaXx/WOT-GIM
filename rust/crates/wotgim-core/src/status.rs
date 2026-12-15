@@ -1,0 +1,1375 @@
+//! Native status, sync_plan, garage snapshot matching, storage usage scanner, setup assessment,
+//! and `/api/bootstrap` payload builder matching `unified/gui_static/`'s exact JSON contract.
+
+use crate::config::{
+    config_revision, effective_camo_scale, effective_tank_am_scale, effective_tank_anm_scale,
+    fixed_models_json, hex_lower, list_installed_models, load_canonical_config, normalize_defaults,
+    normalize_shadows, normalize_tank_wotmod, selected_attachment_ids, selected_camo_paths,
+    tank_key_for, ATTACHMENT_WOTMOD, CAMOS_WOTMOD, CORE_WOTMOD, NATIVE_FEATURE_KEYS,
+    REPLAY_STUDIO_WOTMOD, SUPERSEDED_WOTMODS,
+};
+use crate::paths::{
+    default_storage_dirs, detect_client_paths, dir_size_and_free, file_stat_token, find_game_dirs,
+    load_gui_state, local_appdata_wotgim, normcase, normalize_paths_value, resolve_storage_paths,
+    valid_ui_tab,
+};
+use crate::pkg_index::{
+    clear_all_pkg_caches, resolve_attachment_assets, scan_camo_catalog, scan_vehicle_catalog,
+};
+use crate::win32::{hardware_gpus, is_wot_running};
+use serde_json::{json, Map, Value};
+use sha2::{Digest, Sha256};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::fs::{self, File};
+use std::io::{BufReader, Read};
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
+
+const VFS_FEATURE_KEYS: &[&str] = &[
+    "dynamic_shadows",
+    "soft_scenery_shadows",
+    "screen_space_reflections",
+    "water_effects",
+    "terrain_visuals",
+    "particle_optimization",
+];
+
+// ============================================================================
+// Fast Cached File SHA-256 & .wotmod Metadata Inspector
+// ============================================================================
+
+static SHA256_CACHE: OnceLock<Mutex<HashMap<(String, u64, u128), String>>> = OnceLock::new();
+static SHA256_DISK_LOADED: OnceLock<Mutex<bool>> = OnceLock::new();
+
+fn sha256_cache_file() -> PathBuf {
+    local_appdata_wotgim()
+        .join("rust_index_cache")
+        .join("sha256_cache.json")
+}
+
+fn ensure_sha256_disk_loaded() {
+    let flag = SHA256_DISK_LOADED.get_or_init(|| Mutex::new(false));
+    let mut loaded = flag.lock().unwrap_or_else(|e| e.into_inner());
+    if *loaded {
+        return;
+    }
+    *loaded = true;
+    if let Ok(raw) = fs::read(sha256_cache_file()) {
+        if let Ok(map) = serde_json::from_slice::<HashMap<String, (u64, u128, String)>>(&raw) {
+            let cache = SHA256_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+            if let Ok(mut g) = cache.lock() {
+                for (path, (sz, mt, hex)) in map {
+                    g.insert((path, sz, mt), hex);
+                }
+            }
+        }
+    }
+}
+
+fn persist_sha256_cache(map: &HashMap<(String, u64, u128), String>) {
+    let path = sha256_cache_file();
+    if let Some(parent) = path.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    let flat: HashMap<String, (u64, u128, String)> = map
+        .iter()
+        .take(512)
+        .map(|((p, sz, mt), h)| (p.clone(), (*sz, *mt, h.clone())))
+        .collect();
+    if let Ok(bytes) = serde_json::to_vec(&flat) {
+        let tmp = path.with_extension(format!("json.{}.tmp", std::process::id()));
+        if fs::write(&tmp, bytes).is_ok() {
+            if fs::rename(&tmp, &path).is_err() {
+                let _ = fs::copy(&tmp, &path);
+                let _ = fs::remove_file(&tmp);
+            }
+        }
+    }
+}
+
+pub fn sha256_file_cached(path: &Path) -> Option<String> {
+    ensure_sha256_disk_loaded();
+    let (sz, mt) = file_stat_token(path)?;
+    let key = (normcase(&path.to_string_lossy()), sz, mt);
+    let cache = SHA256_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Ok(g) = cache.lock() {
+        if let Some(hit) = g.get(&key) {
+            return Some(hit.clone());
+        }
+    }
+    let f = File::open(path).ok()?;
+    let mut reader = BufReader::with_capacity(256 * 1024, f);
+    let mut hasher = Sha256::new();
+    let mut buf = [0u8; 65536];
+    loop {
+        let n = reader.read(&mut buf).ok()?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+    }
+    let hex = hex_lower(&hasher.finalize());
+    if let Ok(mut g) = cache.lock() {
+        if g.len() > 512 {
+            g.clear();
+        }
+        g.insert(key, hex.clone());
+        persist_sha256_cache(&g);
+    }
+    Some(hex)
+}
+
+#[derive(Debug, Clone)]
+pub struct WotmodMeta {
+    pub meta_xml: String,
+    pub meta_id: String,
+    pub has_mip_badges: bool,
+    pub dds_entries: Vec<String>,
+}
+
+static WOTMOD_META_CACHE: OnceLock<Mutex<HashMap<(String, u64, u128), WotmodMeta>>> =
+    OnceLock::new();
+
+pub fn read_wotmod_meta(path: &Path) -> Option<WotmodMeta> {
+    let (sz, mt) = file_stat_token(path)?;
+    let key = (normcase(&path.to_string_lossy()), sz, mt);
+    let cache = WOTMOD_META_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Ok(g) = cache.lock() {
+        if let Some(hit) = g.get(&key) {
+            return Some(hit.clone());
+        }
+    }
+    let file = File::open(path).ok()?;
+    let mut zip = zip::ZipArchive::new(file).ok()?;
+    let mut dds_entries = Vec::new();
+    for name in zip.file_names() {
+        let low = name.to_ascii_lowercase();
+        if low.starts_with("res/") && low.ends_with(".dds") {
+            dds_entries.push(low);
+        }
+    }
+    let meta_xml = match zip.by_name("meta.xml") {
+        Ok(mut f) => {
+            let mut s = String::new();
+            let _ = f.read_to_string(&mut s);
+            s
+        }
+        Err(_) => String::new(),
+    };
+    let meta_id = extract_xml_tag_text(&meta_xml, "id").unwrap_or_default();
+    let has_mip_badges = meta_xml.contains("[MIP badges]");
+    let meta = WotmodMeta {
+        meta_xml,
+        meta_id,
+        has_mip_badges,
+        dds_entries,
+    };
+    if let Ok(mut g) = cache.lock() {
+        if g.len() > 256 {
+            g.clear();
+        }
+        g.insert(key, meta.clone());
+    }
+    Some(meta)
+}
+
+fn extract_xml_tag_text(xml: &str, tag: &str) -> Option<String> {
+    let open = format!("<{tag}>");
+    let close = format!("</{tag}>");
+    let start = xml.find(&open)? + open.len();
+    let end = xml[start..].find(&close)?;
+    Some(xml[start..start + end].trim().to_string())
+}
+
+fn is_owned_meta_id(id: &str) -> bool {
+    id.starts_with("local.tank4k.")
+        || id.starts_with("local.wotgim.")
+        || id.starts_with("local.wotunified.")
+}
+
+// ============================================================================
+// Garage Snapshot Reader & Matcher
+// ============================================================================
+
+pub fn garage_snapshot_path() -> PathBuf {
+    if let Ok(p) = std::env::var("WOT_GIM_GARAGE_SNAPSHOT") {
+        if !p.trim().is_empty() {
+            return PathBuf::from(p.trim());
+        }
+    }
+    local_appdata_wotgim().join("garage_snapshot.json")
+}
+
+pub fn load_garage_snapshot() -> Option<Value> {
+    let path = garage_snapshot_path();
+    let raw = fs::read_to_string(&path).ok()?;
+    let data: Value = serde_json::from_str(&raw).ok()?;
+    if data.get("version").and_then(|v| v.as_i64()) != Some(1) {
+        return None;
+    }
+    if !data.get("vehicles").map(|v| v.is_array()).unwrap_or(false) {
+        return None;
+    }
+    Some(data)
+}
+
+pub fn garage_summary() -> Value {
+    let Some(snap) = load_garage_snapshot() else {
+        return json!({
+            "available": false,
+            "vehicle_count": 0,
+            "captured_at": Value::Null,
+        });
+    };
+    let mut dirs = HashSet::new();
+    if let Some(arr) = snap.get("vehicles").and_then(|v| v.as_array()) {
+        for v in arr {
+            if let Some(d) = v.get("vehicle_dir").and_then(|s| s.as_str()) {
+                let t = d.trim();
+                if !t.is_empty() {
+                    dirs.insert(t.to_string());
+                }
+            }
+        }
+    }
+    json!({
+        "available": true,
+        "vehicle_count": dirs.len(),
+        "captured_at": snap.get("updated_at").cloned().unwrap_or(Value::Null),
+    })
+}
+
+pub fn match_garage_snapshot(game_dir: &str) -> Value {
+    let Some(snap) = load_garage_snapshot() else {
+        return json!({
+            "available": false,
+            "attachments_available": false,
+            "updated_at": Value::Null,
+            "vehicle_count": 0,
+            "vehicles": {},
+            "equipped_camos": {},
+            "equipped_camo_entries": [],
+            "missing_equipped_camos": [],
+        });
+    };
+    let vehicles_arr = snap
+        .get("vehicles")
+        .and_then(|v| v.as_array())
+        .cloned()
+        .unwrap_or_default();
+
+    // Collect all attachment IDs once
+    let mut all_attach_ids = BTreeSet::new();
+    for raw in &vehicles_arr {
+        if let Some(atts) = raw.get("attachments").and_then(|v| v.as_array()) {
+            for a in atts {
+                if let Some(id) = a.get("id").and_then(|v| v.as_i64()) {
+                    if id > 0 {
+                        all_attach_ids.insert(id);
+                    }
+                }
+            }
+        }
+    }
+    let attach_vec: Vec<i64> = all_attach_ids.into_iter().collect();
+    let attach_catalog = resolve_attachment_assets(game_dir, &attach_vec);
+
+    // Lazy camo lookup
+    let mut camo_lookup: Option<HashMap<String, String>> = None;
+    let mut vehicles_out = Map::new();
+    let mut equipped_camos: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    let mut missing_camos: BTreeSet<String> = BTreeSet::new();
+
+    for raw in &vehicles_arr {
+        let Some(obj) = raw.as_object() else {
+            continue;
+        };
+        let vdir = obj
+            .get("vehicle_dir")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim();
+        if vdir.is_empty() {
+            continue;
+        }
+        let display_name = obj
+            .get("display_name")
+            .and_then(|v| v.as_str())
+            .map(|s| s.trim())
+            .filter(|s| !s.is_empty())
+            .unwrap_or(vdir)
+            .to_string();
+        let tier = obj.get("tier").and_then(|v| v.as_i64()).unwrap_or(0);
+
+        let mut styles = Vec::new();
+        let mut skin_dirs = Vec::new();
+        let mut seen_skins = HashSet::new();
+        if let Some(st_arr) = obj.get("styles").and_then(|v| v.as_array()) {
+            for st in st_arr {
+                let Some(so) = st.as_object() else { continue };
+                let models_set = so
+                    .get("models_set")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .trim()
+                    .to_string();
+                let is_3d = so.get("is_3d").and_then(|v| v.as_bool()).unwrap_or(false)
+                    || !models_set.is_empty();
+                let sname = so
+                    .get("name")
+                    .and_then(|v| v.as_str())
+                    .filter(|s| !s.is_empty())
+                    .map(|s| s.to_string())
+                    .unwrap_or_else(|| {
+                        if models_set.is_empty() {
+                            "Style".to_string()
+                        } else {
+                            models_set.clone()
+                        }
+                    });
+                styles.push(json!({
+                    "id": so.get("id").and_then(|v| v.as_i64()).unwrap_or(0),
+                    "name": sname,
+                    "is_3d": is_3d,
+                    "models_set": models_set,
+                }));
+                if is_3d && !models_set.is_empty() && seen_skins.insert(models_set.clone()) {
+                    skin_dirs.push(models_set);
+                }
+            }
+        }
+
+        let mut veh_camos = Vec::new();
+        let mut seen_camos = HashSet::new();
+        if let Some(c_arr) = obj.get("camos").and_then(|v| v.as_array()) {
+            for c in c_arr {
+                let Some(co) = c.as_object() else { continue };
+                let raw_tex = co
+                    .get("texture")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .replace('\\', "/");
+                let raw_tex = raw_tex.trim_start_matches('/');
+                if raw_tex.is_empty() {
+                    continue;
+                }
+                let map = camo_lookup.get_or_insert_with(|| {
+                    let mut m = HashMap::new();
+                    for (entry, camo) in scan_camo_catalog(game_dir, false) {
+                        for cand in std::iter::once(entry.as_str())
+                            .chain(std::iter::once(camo.source.as_str()))
+                        {
+                            let norm = cand.replace('\\', "/").trim_start_matches('/').to_ascii_lowercase();
+                            m.entry(norm.clone()).or_insert_with(|| entry.clone());
+                            if let Some(base) = norm.strip_suffix("_hd.dds") {
+                                m.entry(format!("{base}.dds")).or_insert_with(|| entry.clone());
+                            } else if let Some(base) = norm.strip_suffix(".dds") {
+                                m.entry(format!("{base}_hd.dds")).or_insert_with(|| entry.clone());
+                            }
+                        }
+                    }
+                    m
+                });
+                match map.get(&raw_tex.to_ascii_lowercase()) {
+                    Some(canonical) => {
+                        equipped_camos
+                            .entry(canonical.clone())
+                            .or_default()
+                            .insert(display_name.clone());
+                        if seen_camos.insert(canonical.clone()) {
+                            let cname = co
+                                .get("name")
+                                .and_then(|v| v.as_str())
+                                .filter(|s| !s.is_empty())
+                                .map(|s| s.to_string())
+                                .unwrap_or_else(|| {
+                                    Path::new(canonical)
+                                        .file_stem()
+                                        .and_then(|s| s.to_str())
+                                        .unwrap_or(canonical)
+                                        .to_string()
+                                });
+                            veh_camos.push(json!({"entry": canonical, "name": cname}));
+                        }
+                    }
+                    None => {
+                        missing_camos.insert(raw_tex.to_string());
+                    }
+                }
+            }
+        }
+
+        let mut veh_attachments = Vec::new();
+        if let Some(a_arr) = obj.get("attachments").and_then(|v| v.as_array()) {
+            let mut seen_a = HashSet::new();
+            for a in a_arr {
+                let Some(ao) = a.as_object() else { continue };
+                let id = ao.get("id").and_then(|v| v.as_i64()).unwrap_or(0);
+                if id <= 0 || !seen_a.insert(id) {
+                    continue;
+                }
+                if let Some(asset) = attach_catalog.get(&id) {
+                    let mut val = serde_json::to_value(asset).unwrap_or_else(|_| json!({}));
+                    if let Some(aname) = ao.get("name").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) {
+                        if let Some(vo) = val.as_object_mut() {
+                            vo.insert("name".into(), Value::String(aname.to_string()));
+                        }
+                    }
+                    veh_attachments.push(val);
+                }
+            }
+        }
+
+        vehicles_out.insert(
+            vdir.to_string(),
+            json!({
+                "in_garage": true,
+                "display_name": display_name,
+                "tier": tier,
+                "styles": styles,
+                "skin_dirs": skin_dirs,
+                "camos": veh_camos,
+                "attachments": veh_attachments,
+            }),
+        );
+    }
+
+    let equipped_map: Map<String, Value> = equipped_camos
+        .iter()
+        .map(|(k, set)| {
+            (
+                k.clone(),
+                Value::Array(set.iter().map(|s| Value::String(s.clone())).collect()),
+            )
+        })
+        .collect();
+    let equipped_entries: Vec<Value> = equipped_camos
+        .keys()
+        .map(|k| Value::String(k.clone()))
+        .collect();
+    let missing_vec: Vec<Value> = missing_camos
+        .into_iter()
+        .map(Value::String)
+        .collect();
+
+    json!({
+        "available": true,
+        "attachments_available": snap.get("attachments_available").and_then(|v| v.as_bool()).unwrap_or(false),
+        "updated_at": snap.get("updated_at").cloned().unwrap_or(Value::Null),
+        "vehicle_count": vehicles_out.len(),
+        "vehicles": Value::Object(vehicles_out),
+        "equipped_camos": Value::Object(equipped_map),
+        "equipped_camo_entries": equipped_entries,
+        "missing_equipped_camos": missing_vec,
+    })
+}
+
+// ============================================================================
+// Unified Status & Sync Plan Builder
+// ============================================================================
+
+fn wotmod_file_sizes(dir: &str) -> Option<Map<String, Value>> {
+    if dir.is_empty() {
+        return None;
+    }
+    let p = Path::new(dir);
+    if !p.exists() {
+        return Some(Map::new());
+    }
+    let rd = fs::read_dir(p).ok()?;
+    let mut out = Map::new();
+    for entry in rd.flatten() {
+        let name = entry.file_name().to_string_lossy().to_string();
+        if !name.to_ascii_lowercase().ends_with(".wotmod") {
+            continue;
+        }
+        if let Ok(meta) = entry.metadata() {
+            if meta.is_file() {
+                out.insert(name, Value::from(meta.len()));
+            }
+        }
+    }
+    Some(out)
+}
+
+fn read_preferences_tq() -> (bool, Value) {
+    let appdata = std::env::var("APPDATA").unwrap_or_default();
+    if appdata.is_empty() {
+        return (true, Value::Null);
+    }
+    let prefs = Path::new(&appdata)
+        .join("Wargaming.net")
+        .join("WorldOfTanks")
+        .join("preferences.xml");
+    let Ok(text) = fs::read_to_string(&prefs) else {
+        return (true, Value::Null);
+    };
+    // Look for <label>TEXTURE_QUALITY</label> ... <activeOption>N</activeOption>
+    if let Some(pos) = text.find("TEXTURE_QUALITY") {
+        let tail = &text[pos..text.len().min(pos + 512)];
+        if let Some(val_str) = extract_xml_tag_text(tail, "activeOption") {
+            if let Ok(n) = val_str.parse::<i64>() {
+                return (n == 0, Value::from(n));
+            }
+        }
+    }
+    (true, Value::Null)
+}
+
+fn check_game_log_precache(game_dir: &str) -> Value {
+    let log_path = Path::new(game_dir).join("game.log");
+    if !log_path.is_file() {
+        return json!({"checked": false, "enabled_zero": Value::Null, "line": Value::Null});
+    }
+    // Read tail (last 128 KiB) for fast check
+    let Ok(mut f) = File::open(&log_path) else {
+        return json!({"checked": true, "enabled_zero": Value::Null, "line": Value::Null});
+    };
+    let len = f.metadata().map(|m| m.len()).unwrap_or(0);
+    let read_len = len.min(128 * 1024);
+    if len > read_len {
+        use std::io::{Seek, SeekFrom};
+        let _ = f.seek(SeekFrom::End(-(read_len as i64)));
+    }
+    let mut buf = Vec::with_capacity(read_len as usize);
+    let _ = f.read_to_end(&mut buf);
+    let text = String::from_utf8_lossy(&buf);
+    for line in text.lines().rev() {
+        if line.contains("StreamedTexturePrecache") || line.contains("TexturePrecache") {
+            let enabled_zero = line.contains("enabled=0") || line.contains("Mode=OFF");
+            return json!({"checked": true, "enabled_zero": enabled_zero, "line": line.trim()});
+        }
+    }
+    json!({"checked": true, "enabled_zero": Value::Null, "line": Value::Null})
+}
+
+fn read_client_manifest_version(app_root: &Path) -> String {
+    let manifest = app_root.join("client_manifest.json");
+    if let Ok(raw) = fs::read_to_string(&manifest) {
+        if let Ok(v) = serde_json::from_str::<Value>(&raw) {
+            if let Some(ver) = v.get("version").and_then(|s| s.as_str()) {
+                return ver.to_string();
+            }
+        }
+    }
+    "2.4.2.0".to_string()
+}
+
+fn inspect_native_shadow(game_dir: &str, shadows: &Map<String, Value>, version: &str, verified_ver: &str) -> (Value, Map<String, Value>) {
+    let win64 = Path::new(game_dir).join("win64");
+    let exe_present = win64.join("WorldOfTanks.exe").is_file();
+    let proxy_dll = win64.join("d3d11.dll").is_file();
+    let proxy_ini_path = win64.join("eu_shadow_proxy.ini");
+    let cpu_dll = win64.join("wot_cpu_opt.dll").is_file();
+    let cpu_ini_path = win64.join("wot_cpu_opt.ini");
+
+    let proxy_ini = fs::read_to_string(&proxy_ini_path).unwrap_or_default();
+    let cpu_ini = fs::read_to_string(&cpu_ini_path).unwrap_or_default();
+
+    let version_match = version.is_empty() || version == verified_ver;
+    let blocked_reason = if !version_match {
+        format!("Game version {version} does not match verified {verified_ver}")
+    } else {
+        String::new()
+    };
+
+    let want_atlas = shadows.get("universal_atlas").and_then(|v| v.as_bool()).unwrap_or(false);
+    let want_cpu = shadows.get("cpu_opt").and_then(|v| v.as_bool()).unwrap_or(true);
+    let want_exe = shadows.get("exe_shadow_patch").and_then(|v| v.as_bool()).unwrap_or(false);
+    let want_ext = shadows.get("extend_shadow_detail").and_then(|v| v.as_bool()).unwrap_or(false);
+    let any_want = want_atlas || want_cpu || want_exe || want_ext;
+
+    let ini_has_enabled = proxy_ini.to_ascii_lowercase().contains("enabled=1")
+        || proxy_ini.to_ascii_lowercase().contains("enabled = 1");
+    let atlas_active = proxy_dll && ini_has_enabled;
+    let cpu_active = cpu_dll && !cpu_ini.is_empty();
+
+    let needs_apply = exe_present
+        && ((want_atlas && !atlas_active)
+            || (!want_atlas && atlas_active)
+            || (want_cpu && !cpu_active)
+            || (!want_cpu && cpu_dll));
+
+    let native_shadow = json!({
+        "supported": true,
+        "exe_present": exe_present,
+        "version_match": version_match,
+        "verified_version": verified_ver,
+        "blocked_reason": blocked_reason,
+        "any_enabled": any_want,
+        "proxy_installed": proxy_dll,
+        "cpu_opt_installed": cpu_dll,
+        "needs_apply": needs_apply,
+    });
+
+    let mut feature_states = Map::new();
+    for key in NATIVE_FEATURE_KEYS {
+        let want = shadows.get(*key).and_then(|v| v.as_bool()).unwrap_or(false);
+        let active = match *key {
+            "universal_atlas" => atlas_active,
+            "cpu_opt" => cpu_active,
+            _ => false,
+        };
+        let (st, detail) = if want && !blocked_reason.is_empty() {
+            ("blocked", blocked_reason.as_str())
+        } else if !exe_present {
+            if want {
+                ("pending", "WorldOfTanks.exe wasn't found")
+            } else {
+                ("off", "Not turned on")
+            }
+        } else if want {
+            if active {
+                ("applied", "Active in the game")
+            } else {
+                ("pending", "Apply to game to use this")
+            }
+        } else if active {
+            ("pending", "Goes away at the next apply")
+        } else {
+            ("off", "Not turned on")
+        };
+        feature_states.insert((*key).to_string(), json!({"state": st, "detail": detail}));
+    }
+
+    (native_shadow, feature_states)
+}
+
+pub fn get_unified_status(
+    game_dir: &str,
+    out_dir: &str,
+    cfg: &Value,
+    app_root: &Path,
+    include_diagnostics: bool,
+) -> Value {
+    let client_info = detect_client_paths(game_dir);
+    let mods_dir = &client_info.mods_dir;
+    let version = &client_info.version;
+    let valid_client = client_info.valid;
+
+    let shadows_cfg = normalize_shadows(cfg.get("shadows"));
+    let camo_paths = selected_camo_paths(cfg);
+    let include_camos = cfg
+        .get("include_camos")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(true)
+        && !camo_paths.is_empty();
+
+    let inspect_pkg = |w_name: &str| -> (bool, bool, bool, u64) {
+        let repo_p = Path::new(out_dir).join(w_name);
+        let client_p = if mods_dir.is_empty() {
+            PathBuf::new()
+        } else {
+            Path::new(mods_dir).join(w_name)
+        };
+        let built = repo_p.is_file();
+        let client_exists = !mods_dir.is_empty() && client_p.is_file();
+        let repo_size = if built {
+            fs::metadata(&repo_p).map(|m| m.len()).unwrap_or(0)
+        } else {
+            0
+        };
+        let client_size = if client_exists {
+            fs::metadata(&client_p).map(|m| m.len()).unwrap_or(0)
+        } else {
+            0
+        };
+        let size = if built { repo_size } else { client_size };
+        let synced = built
+            && client_exists
+            && repo_size == client_size
+            && sha256_file_cached(&repo_p)
+                .zip(sha256_file_cached(&client_p))
+                .map(|(a, b)| a == b)
+                .unwrap_or(false);
+        (built, synced, client_exists, size)
+    };
+
+    // Core package
+    let (core_built, core_copy_synced, core_client_exists, core_size) = inspect_pkg(CORE_WOTMOD);
+    let core_meta = if core_built {
+        read_wotmod_meta(&Path::new(out_dir).join(CORE_WOTMOD))
+    } else {
+        None
+    };
+    let core_sig_ok = core_meta
+        .as_ref()
+        .map(|m| m.meta_xml.contains("[core-sig:"))
+        .unwrap_or(false);
+    let core_rebuild = core_built && !core_sig_ok;
+    let core_synced = core_copy_synced && core_sig_ok;
+    let mut core_features = Map::new();
+    for k in VFS_FEATURE_KEYS {
+        core_features.insert(
+            (*k).to_string(),
+            Value::Bool(shadows_cfg.get(*k).and_then(|v| v.as_bool()).unwrap_or(false)),
+        );
+    }
+    let core_status = json!({
+        "wotmod": CORE_WOTMOD,
+        "built": core_built,
+        "synced": core_synced,
+        "rebuild": core_rebuild,
+        "size": core_size,
+        "features": core_features,
+    });
+
+    // Tanks
+    let mut tanks_list = Vec::new();
+    let mut tanks_build = Vec::new();
+    let mut tanks_sync = Vec::new();
+    let mut enabled_wotmods = HashSet::new();
+    enabled_wotmods.insert(CORE_WOTMOD.to_ascii_lowercase());
+
+    if let Some(arr) = cfg.get("tanks").and_then(|v| v.as_array()) {
+        for item in arr {
+            let Some(entry) = item.as_object() else { continue };
+            let key = tank_key_for(entry);
+            let raw_w = entry.get("wotmod").and_then(|v| v.as_str());
+            let w_name = normalize_tank_wotmod(&key, raw_w)
+                .unwrap_or_else(|_| format!("wotgim_tank_{key}.wotmod"));
+            let enabled = entry.get("enabled").and_then(|v| v.as_bool()).unwrap_or(true);
+            let (built, copy_synced, _ce, size) = inspect_pkg(&w_name);
+            let w_path = Path::new(out_dir).join(&w_name);
+            let meta = if built { read_wotmod_meta(&w_path) } else { None };
+            let marked = meta.as_ref().map(|m| m.has_mip_badges).unwrap_or(false);
+            let want_badges = entry
+                .get("mark_badges")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            let has_dds = meta.as_ref().map(|m| !m.dds_entries.is_empty()).unwrap_or(false);
+            let matches = built && has_dds && marked == want_badges;
+            let rebuild = built && !matches;
+            let synced = copy_synced && matches;
+
+            if enabled {
+                enabled_wotmods.insert(w_name.to_ascii_lowercase());
+                if !matches {
+                    tanks_build.push(key.clone());
+                } else if !copy_synced {
+                    tanks_sync.push(key.clone());
+                }
+            }
+
+            let am_override = entry
+                .get("am_scale")
+                .and_then(|v| v.as_i64())
+                .filter(|&v| v == 2 || v == 4);
+            let anm_override = entry
+                .get("anm_scale")
+                .and_then(|v| v.as_i64())
+                .filter(|&v| v == 1 || v == 2 || v == 4);
+            let display = entry
+                .get("display_name")
+                .and_then(|v| v.as_str())
+                .or_else(|| entry.get("vehicle_dir").and_then(|v| v.as_str()))
+                .unwrap_or(&key);
+            tanks_list.push(json!({
+                "key": key,
+                "display_name": display,
+                "nation": entry.get("nation").and_then(|v| v.as_str()).unwrap_or(""),
+                "vehicle_dir": entry.get("vehicle_dir").and_then(|v| v.as_str()).unwrap_or(""),
+                "wotmod": w_name,
+                "enabled": enabled,
+                "built": built,
+                "synced": synced,
+                "size": size,
+                "marked": marked,
+                "rebuild": rebuild,
+                "am_scale": effective_tank_am_scale(entry, cfg),
+                "anm_scale": effective_tank_anm_scale(entry, cfg),
+                "am_scale_override": am_override,
+                "anm_scale_override": anm_override,
+            }));
+        }
+    }
+
+    // Camos
+    let (camos_built, camos_copy_synced, camos_client_exists, camos_size) =
+        inspect_pkg(CAMOS_WOTMOD);
+    let c_meta = if camos_built {
+        read_wotmod_meta(&Path::new(out_dir).join(CAMOS_WOTMOD))
+    } else {
+        None
+    };
+    let camos_marked = c_meta.as_ref().map(|m| m.has_mip_badges).unwrap_or(false);
+    let want_camo_badges = cfg
+        .get("camo_mark_badges")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    let selection_matches = include_camos
+        && camos_built
+        && c_meta.as_ref().map(|m| !m.dds_entries.is_empty()).unwrap_or(false);
+    let camos_rebuild = camos_built && include_camos && (!selection_matches || camos_marked != want_camo_badges);
+    let camos_synced = camos_copy_synced && selection_matches && !camos_rebuild;
+    let camo_scale_override = cfg
+        .get("camo_scale")
+        .and_then(|v| v.as_i64())
+        .filter(|&v| v == 2 || v == 4);
+    let camos_status = json!({
+        "enabled": include_camos,
+        "wotmod": CAMOS_WOTMOD,
+        "built": camos_built,
+        "synced": camos_synced,
+        "size": camos_size,
+        "selected_count": camo_paths.len(),
+        "selection_matches": selection_matches,
+        "error": "",
+        "marked": camos_marked,
+        "mark_badges": want_camo_badges,
+        "rebuild": camos_rebuild,
+        "scale": effective_camo_scale(cfg),
+        "scale_override": camo_scale_override,
+    });
+
+    // Attachments
+    let att_ids = selected_attachment_ids(cfg);
+    let (att_built, att_synced, att_client_exists, att_size) = inspect_pkg(ATTACHMENT_WOTMOD);
+    let att_action = if !att_ids.is_empty() {
+        if !att_built {
+            "build"
+        } else if !att_synced {
+            "sync"
+        } else {
+            ""
+        }
+    } else if att_client_exists {
+        "remove"
+    } else {
+        ""
+    };
+    let attachments_status = json!({
+        "enabled": !att_ids.is_empty(),
+        "wotmod": ATTACHMENT_WOTMOD,
+        "selected_count": att_ids.len(),
+        "built": att_built,
+        "synced": att_synced,
+        "size": att_size,
+        "action": att_action,
+        "error": "",
+    });
+
+    // Camera Studio
+    let studio_enabled = cfg
+        .get("replay_cam_enabled")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(true);
+    let (st_built, st_synced, st_client_exists, st_size) = inspect_pkg(REPLAY_STUDIO_WOTMOD);
+    let st_action = if studio_enabled {
+        if !st_built {
+            "build"
+        } else if !st_synced {
+            "sync"
+        } else {
+            ""
+        }
+    } else if st_client_exists {
+        "remove"
+    } else {
+        ""
+    };
+    let replay_studio = json!({
+        "enabled": studio_enabled,
+        "wotmod": REPLAY_STUDIO_WOTMOD,
+        "built": st_built,
+        "synced": st_synced,
+        "size": st_size,
+        "action": st_action,
+        "error": "",
+    });
+
+    // Native shadow & client patch version check
+    let verified_ver = read_client_manifest_version(app_root);
+    let (native_shadow, native_feature_states) =
+        inspect_native_shadow(game_dir, &shadows_cfg, version, &verified_ver);
+    let client_match = !valid_client || version == &verified_ver;
+
+    let mut shadow_features = Map::new();
+    for key in VFS_FEATURE_KEYS {
+        let want = shadows_cfg.get(*key).and_then(|v| v.as_bool()).unwrap_or(false);
+        let (st, detail) = if want {
+            if core_synced {
+                ("applied", "In the graphics pack")
+            } else {
+                ("pending", "Apply to game to use this")
+            }
+        } else if core_synced {
+            ("off", "Not in the graphics pack")
+        } else {
+            ("pending", "Goes away at the next apply")
+        };
+        shadow_features.insert((*key).to_string(), json!({"state": st, "detail": detail}));
+    }
+    for (k, v) in native_feature_states {
+        shadow_features.insert(k, v);
+    }
+
+    // Superseded / orphan cleanup check
+    let mut superseded_remove = Vec::new();
+    if valid_client {
+        for &legacy in SUPERSEDED_WOTMODS {
+            let in_mods = Path::new(mods_dir).join(legacy).is_file();
+            let in_out = Path::new(out_dir).join(legacy).is_file();
+            if in_mods || in_out {
+                let p = if in_mods {
+                    Path::new(mods_dir).join(legacy)
+                } else {
+                    Path::new(out_dir).join(legacy)
+                };
+                if read_wotmod_meta(&p)
+                    .map(|m| is_owned_meta_id(&m.meta_id))
+                    .unwrap_or(false)
+                {
+                    superseded_remove.push(legacy.to_string());
+                }
+            }
+        }
+    }
+
+    let core_build = !core_sig_ok;
+    let core_sync = !core_build && !core_copy_synced;
+    let camos_build = include_camos && !selection_matches;
+    let camos_sync = include_camos && selection_matches && !camos_copy_synced;
+    let camos_remove = !include_camos && camos_client_exists;
+    let native_apply = native_shadow
+        .get("needs_apply")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false)
+        && native_shadow
+            .get("version_match")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
+
+    let mut summary = Vec::new();
+    if !superseded_remove.is_empty() || camos_remove {
+        summary.push("Clean up outdated packages".to_string());
+    }
+    if core_build {
+        summary.push(format!("Build & sync {CORE_WOTMOD}"));
+    } else if core_sync {
+        summary.push(format!("Sync {CORE_WOTMOD}"));
+    }
+    for k in &tanks_build {
+        summary.push(format!("Build & sync {k}"));
+    }
+    for k in &tanks_sync {
+        summary.push(format!("Sync {k}"));
+    }
+    if camos_build {
+        summary.push(format!("Build & sync {CAMOS_WOTMOD}"));
+    } else if camos_sync {
+        summary.push(format!("Sync {CAMOS_WOTMOD}"));
+    }
+    if !att_action.is_empty() {
+        summary.push(format!("{} 3D Attachments", att_action));
+    }
+    if !st_action.is_empty() {
+        summary.push(format!("{} Camera Studio", st_action));
+    }
+    if native_apply {
+        summary.push("Apply Native EXE, Proxy & CPU Optimizer".to_string());
+    }
+
+    let total_actions = summary.len();
+    let sync_state = if total_actions == 0 {
+        "synced"
+    } else if !core_built || !core_client_exists {
+        "missing"
+    } else {
+        "outdated"
+    };
+
+    let sync_plan = json!({
+        "valid": valid_client,
+        "total_actions": total_actions,
+        "summary": summary,
+        "core_build": core_build,
+        "core_sync": core_sync,
+        "data_cache_refresh": false,
+        "tanks_build": tanks_build,
+        "tanks_sync": tanks_sync,
+        "tanks_remove": [],
+        "camos_build": camos_build,
+        "camos_sync": camos_sync,
+        "camos_remove": camos_remove,
+        "camos_error": "",
+        "attachments_action": att_action,
+        "attachments_error": "",
+        "replay_studio_action": st_action,
+        "replay_studio_error": "",
+        "native_apply": native_apply,
+        "native_blocked_reason": native_shadow["blocked_reason"],
+        "superseded_remove": superseded_remove,
+        "cleanup_preserved": [],
+        "package_errors": [],
+    });
+
+    let (prefs_ok, tq_val) = read_preferences_tq();
+    let game_log_precache = check_game_log_precache(game_dir);
+
+    let mut result = json!({
+        "client": {
+            "valid": valid_client,
+            "version": version,
+            "mods_dir": mods_dir,
+            "game_dir": game_dir,
+        },
+        "sync_state": sync_state,
+        "sync_plan": sync_plan,
+        "core": core_status,
+        "tanks": tanks_list,
+        "camos": camos_status,
+        "attachments": attachments_status,
+        "replay_studio": replay_studio,
+        "wotmod_files": {
+            "output": wotmod_file_sizes(out_dir),
+            "installed": if valid_client { wotmod_file_sizes(mods_dir) } else { None },
+        },
+        "preferences": {"ok": prefs_ok, "texture_quality": tq_val},
+        "game_log_precache": game_log_precache,
+        "native_shadow": native_shadow,
+        "shadow_features": shadow_features,
+        "client_patch": {
+            "match": client_match,
+            "verified_version": verified_ver,
+            "paused": [],
+        },
+        "defaults": normalize_defaults(cfg.get("defaults")),
+    });
+
+    if include_diagnostics {
+        if let Some(obj) = result.as_object_mut() {
+            obj.insert("compute".into(), native_compute_info(app_root));
+            obj.insert("git".into(), git_info_fast(app_root));
+        }
+    }
+    result
+}
+
+/// Fast native GPU + CPU diagnostics via DXGI (matching `settings.js` `compute` schema).
+pub fn native_compute_info(app_root: &Path) -> Value {
+    let hw_gpus = hardware_gpus();
+    let mut dgpu_name: Option<String> = None;
+    let mut igpu_available = false;
+    let mut igpu_name: Option<String> = None;
+    let gpus: Vec<Value> = hw_gpus
+        .iter()
+        .map(|g| {
+            let is_intel = g.vendor_id == 0x8086;
+            if is_intel && g.dedicated_vram_mb < 2048 {
+                igpu_available = true;
+                if igpu_name.is_none() {
+                    igpu_name = Some(g.name.clone());
+                }
+            } else if dgpu_name.is_none() {
+                dgpu_name = Some(g.name.clone());
+            }
+            json!({
+                "id": g.index,
+                "name": g.name,
+                "vram_mb": g.dedicated_vram_mb,
+                "vendor_id": g.vendor_id,
+                "device_id": g.device_id,
+            })
+        })
+        .collect();
+    if dgpu_name.is_none() {
+        dgpu_name = hw_gpus.first().map(|g| g.name.clone());
+    }
+    let logical_cpus = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(4);
+    let models = list_installed_models(app_root);
+    json!({
+        "hybrid": false,
+        "e_cores": [],
+        "total_cores": logical_cpus,
+        "logical_cpus": logical_cpus,
+        "recommended_workers": (logical_cpus / 2).clamp(1, 8),
+        "igpu_available": igpu_available,
+        "igpu_name": igpu_name,
+        "dgpu_name": dgpu_name,
+        "npu_available": false,
+        "gpus": gpus,
+        "available_models": models,
+        "backend": "rust-dxgi",
+    })
+}
+
+pub fn git_info_fast(app_root: &Path) -> Value {
+    let head_path = app_root.join(".git").join("HEAD");
+    let mut branch = String::new();
+    let mut commit = String::new();
+    if let Ok(head) = fs::read_to_string(&head_path) {
+        let trimmed = head.trim();
+        if let Some(ref_path) = trimmed.strip_prefix("ref: ") {
+            branch = ref_path
+                .rsplit('/')
+                .next()
+                .unwrap_or(ref_path)
+                .to_string();
+            let full_ref = app_root.join(".git").join(ref_path);
+            if let Ok(sha) = fs::read_to_string(&full_ref) {
+                commit = sha.trim().chars().take(7).collect();
+            }
+        } else {
+            commit = trimmed.chars().take(7).collect();
+        }
+    }
+    json!({
+        "branch": branch,
+        "commit": commit,
+        "version": crate::paths::app_version(app_root),
+    })
+}
+
+/// Build the exact `GET /api/bootstrap` payload matching `@backend-perf`'s #10 schema.
+pub fn bootstrap_payload(
+    config_path: &Path,
+    app_root: &Path,
+    data_root: &Path,
+    job_state: &Value,
+    rescan: bool,
+) -> Result<Value, String> {
+    let cfg = load_canonical_config(config_path)?;
+    let rev = config_revision(&cfg);
+    let paths = resolve_storage_paths(&cfg, app_root, data_root);
+    let game_dir = cfg.get("game_dir").and_then(|v| v.as_str()).unwrap_or("");
+    if rescan {
+        clear_all_pkg_caches();
+        let _ = scan_vehicle_catalog(game_dir, true);
+    }
+    let mut status = get_unified_status(game_dir, &paths.out_dir, &cfg, app_root, false);
+    if let Some(so) = status.as_object_mut() {
+        so.insert(
+            "job_running".into(),
+            job_state
+                .get("running")
+                .cloned()
+                .unwrap_or(Value::Bool(false)),
+        );
+        so.insert(
+            "jobs".into(),
+            job_state
+                .get("jobs")
+                .cloned()
+                .unwrap_or_else(|| Value::Array(Vec::new())),
+        );
+        so.insert(
+            "job_revision".into(),
+            job_state
+                .get("revision")
+                .cloned()
+                .unwrap_or(Value::from(0)),
+        );
+        so.insert("config_revision".into(), Value::String(rev.clone()));
+    }
+
+    let gui_state = load_gui_state();
+    let tab = gui_state
+        .get("tab")
+        .and_then(|v| v.as_str())
+        .filter(|t| valid_ui_tab(t))
+        .map(|s| Value::String(s.to_string()))
+        .unwrap_or(Value::Null);
+    let mut ui_state = Map::new();
+    ui_state.insert("tab".into(), tab);
+    if let Some(sec) = gui_state
+        .get("settings_section")
+        .and_then(|v| v.as_str())
+        .filter(|s| valid_ui_tab(s))
+    {
+        ui_state.insert("settings_section".into(), Value::String(sec.to_string()));
+    }
+
+    Ok(json!({
+        "config": cfg,
+        "revision": rev,
+        "status": status,
+        "ui_state": Value::Object(ui_state),
+        "garage_summary": garage_summary(),
+        "game_running": is_wot_running(),
+        "available_models": list_installed_models(app_root),
+        "fixed_models": fixed_models_json(),
+    }))
+}
+
+/// Build `GET /api/storage` payload natively.
+pub fn storage_payload(
+    cfg: &Value,
+    app_root: &Path,
+    data_root: &Path,
+    include_usage: bool,
+    include_game_dirs: bool,
+) -> Value {
+    let resolved = resolve_storage_paths(cfg, app_root, data_root);
+    let (def_out, def_cache, def_ov) = default_storage_dirs(app_root, data_root);
+    let mut body = json!({
+        "paths": resolved,
+        "config_paths": normalize_paths_value(cfg.get("paths")),
+        "defaults": {
+            "out_dir": def_out,
+            "cache_dir": def_cache,
+            "ov_cache_dir": def_ov,
+        },
+    });
+    if include_usage {
+        let mut scanned: HashMap<String, Value> = HashMap::new();
+        let mut usage = Map::new();
+        for (key, dir) in [
+            ("cache_dir", resolved.cache_dir.as_str()),
+            ("out_dir", resolved.out_dir.as_str()),
+            ("ov_cache_dir", resolved.ov_cache_dir.as_str()),
+            ("storage_root", resolved.storage_root.as_str()),
+        ] {
+            let norm = normcase(dir);
+            let entry = scanned.entry(norm).or_insert_with(|| {
+                serde_json::to_value(dir_size_and_free(dir)).unwrap_or_else(|_| json!({}))
+            });
+            usage.insert(key.to_string(), entry.clone());
+        }
+        body.as_object_mut()
+            .unwrap()
+            .insert("usage".into(), Value::Object(usage));
+    }
+    if include_game_dirs {
+        body.as_object_mut().unwrap().insert(
+            "detected_game_dirs".into(),
+            Value::Array(find_game_dirs().into_iter().map(Value::String).collect()),
+        );
+    }
+    body
+}
+
+/// Scan `<game_dir>/mods/<old_version>/` for stale WOT G.I.M `.wotmod` packages.
+pub fn stale_version_packages(game_dir: &str) -> Vec<Value> {
+    let info = detect_client_paths(game_dir);
+    if !info.valid {
+        return Vec::new();
+    }
+    let mods_root = Path::new(&info.game_dir).join("mods");
+    let Ok(rd) = fs::read_dir(&mods_root) else {
+        return Vec::new();
+    };
+    let mut groups = Vec::new();
+    for entry in rd.flatten() {
+        let path = entry.path();
+        if !path.is_dir() {
+            continue;
+        }
+        let ver = entry.file_name().to_string_lossy().to_string();
+        if ver == info.version || !ver.chars().next().map(|c| c.is_ascii_digit()).unwrap_or(false) {
+            continue;
+        }
+        let mut owned = Vec::new();
+        let mut total_bytes = 0u64;
+        if let Ok(sub) = fs::read_dir(&path) {
+            for f in sub.flatten() {
+                let fp = f.path();
+                if fp
+                    .extension()
+                    .and_then(|s| s.to_str())
+                    .map(|s| s.eq_ignore_ascii_case("wotmod"))
+                    .unwrap_or(false)
+                {
+                    if let Some(meta) = read_wotmod_meta(&fp) {
+                        if is_owned_meta_id(&meta.meta_id) {
+                            let sz = fs::metadata(&fp).map(|m| m.len()).unwrap_or(0);
+                            total_bytes += sz;
+                            owned.push(f.file_name().to_string_lossy().to_string());
+                        }
+                    }
+                }
+            }
+        }
+        if !owned.is_empty() {
+            owned.sort();
+            groups.push(json!({
+                "version": ver,
+                "dir": path.to_string_lossy(),
+                "files": owned,
+                "bytes": total_bytes,
+            }));
+        }
+    }
+    groups
+}
+
+/// Remove verified WOT G.I.M-owned `.wotmod` files from stale `<game_dir>/mods/<old_version>/` folders.
+pub fn clean_stale_version_packages(game_dir: &str) -> Result<Value, String> {
+    let groups = stale_version_packages(game_dir);
+    let mut removed_files = Vec::new();
+    let mut removed_bytes = 0u64;
+    let mut removed_dirs = Vec::new();
+    let mut errors = Vec::new();
+
+    for grp in groups {
+        let dir_str = grp.get("dir").and_then(|v| v.as_str()).unwrap_or("");
+        let dir = Path::new(dir_str);
+        if let Some(files) = grp.get("files").and_then(|v| v.as_array()) {
+            for f in files {
+                let Some(fname) = f.as_str() else { continue };
+                let fp = dir.join(fname);
+                let sz = fs::metadata(&fp).map(|m| m.len()).unwrap_or(0);
+                match fs::remove_file(&fp) {
+                    Ok(()) => {
+                        removed_files.push(fp.to_string_lossy().to_string());
+                        removed_bytes += sz;
+                    }
+                    Err(err) => errors.push(format!("Could not remove {}: {err}", fp.display())),
+                }
+            }
+        }
+        // Remove now-empty stale version folder if nothing else remains.
+        if fs::read_dir(dir)
+            .map(|mut it| it.next().is_none())
+            .unwrap_or(false)
+        {
+            if fs::remove_dir(dir).is_ok() {
+                removed_dirs.push(dir_str.to_string());
+            }
+        }
+    }
+
+    Ok(json!({
+        "ok": errors.is_empty(),
+        "removed_files": removed_files,
+        "removed_count": removed_files.len(),
+        "removed_bytes": removed_bytes,
+        "removed_dirs": removed_dirs,
+        "errors": errors,
+    }))
+}
+
+/// Fast native readiness check matching `GET /api/setup` (no directory creation on GET!).
+pub fn setup_assessment(cfg: &Value, app_root: &Path) -> Value {
+    let game_dir = cfg.get("game_dir").and_then(|v| v.as_str()).unwrap_or("");
+    let client_ok = detect_client_paths(game_dir).valid;
+    let tools_dir = app_root.join("tools");
+    let realesrgan_ok = tools_dir.join("realesrgan").join("realesrgan-ncnn-vulkan.exe").is_file();
+    let texconv_ok = tools_dir.join("texconv.exe").is_file()
+        || tools_dir.join("directxtex").join("texconv.exe").is_file();
+    let models = list_installed_models(app_root);
+    let models_ok = models.iter().any(|m| m == crate::config::DEFAULT_AM_MODEL)
+        && models.iter().any(|m| m == crate::config::DEFAULT_ANM_MODEL);
+    let renderdoc_ok = tools_dir.join("renderdoc").join("renderdoccmd.exe").is_file();
+    let gpus = hardware_gpus();
+
+    let steps = vec![
+        json!({"id": "game", "label": "World of Tanks folder", "ok": client_ok, "required": true}),
+        json!({"id": "tools", "label": "Upscaler tools", "ok": realesrgan_ok && texconv_ok, "required": true, "action": "tools"}),
+        json!({"id": "models", "label": "AI texture models", "ok": models_ok, "required": true, "action": "models"}),
+        json!({"id": "renderdoc", "label": "RenderDoc (optional)", "ok": renderdoc_ok, "required": false, "action": "renderdoc"}),
+    ];
+    let ready = client_ok && realesrgan_ok && texconv_ok && models_ok;
+    json!({
+        "ready": ready,
+        "steps": steps,
+        "client_valid": client_ok,
+        "tools_ready": realesrgan_ok && texconv_ok,
+        "models_ready": models_ok,
+        "renderdoc_ready": renderdoc_ok,
+        "gpus": gpus,
+        "host": "rust-native",
+    })
+}

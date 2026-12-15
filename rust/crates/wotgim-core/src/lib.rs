@@ -1,0 +1,15 @@
+//! Pure-Rust core engine for WOT G.I.M (zero UI dependency).
+
+pub mod config;
+pub mod dds;
+pub mod packed_xml;
+pub mod paths;
+pub mod pkg_index;
+pub mod replays;
+pub mod status;
+pub mod win32;
+pub mod worker;
+
+pub fn version() -> &'static str {
+    env!("CARGO_PKG_VERSION")
+}

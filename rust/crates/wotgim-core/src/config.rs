@@ -1,0 +1,1204 @@
+//! Canonical config.json read/write, normalization, revision hashing (byte-identical to Python),
+//! validation, and stateless 3-way merge for PATCH /api/config.
+
+use crate::paths::{normalize_paths_value, normalize_ui_prefs_value};
+use serde_json::{json, Map, Value};
+use sha2::{Digest, Sha256};
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::fs;
+use std::path::Path;
+use std::sync::{Mutex, OnceLock};
+
+pub const DEFAULT_AM_MODEL: &str = "4x-PBRify_UpscalerSPANV4";
+pub const DEFAULT_ANM_MODEL: &str = "4x-Normal-RG0-DXT5nm";
+pub const DEFAULT_MASK_MODEL: &str = "4xLSDIRCompactC3";
+
+pub const CORE_WOTMOD: &str = "zzz_wotgim_core.wotmod";
+pub const STREAMING_WOTMOD: &str = "zzz_wotgim_streaming.wotmod";
+pub const CAMOS_WOTMOD: &str = "wotgim_camos.wotmod";
+pub const ATTACHMENT_WOTMOD: &str = "wotgim_attachments.wotmod";
+pub const REPLAY_STUDIO_WOTMOD: &str = "wotgim_camera_studio.wotmod";
+
+pub const SUPERSEDED_WOTMODS: &[&str] = &[
+    "zzz_wot_unified_v1_core.wotmod",
+    "zz_eu_dynamic_tank_shadows.wotmod",
+    "zz_eu_all_tanks_water_effects.wotmod",
+    "zz_eu_visual_optimizations.wotmod",
+    "zzz_tank_4k_streaming.wotmod",
+    "zzz_wotgim_streaming.wotmod",
+    "z_tank_4k_streaming.wotmod",
+    "zz_shadows_300m.wotmod",
+    "cruiser_iv_8k_textures.wotmod",
+    "z_cruiser_iv_8k_streaming.wotmod",
+    "camos_4k.wotmod",
+];
+
+const RESERVED_WOTMODS_LOWER: &[&str] = &[
+    "zzz_wotgim_core.wotmod",
+    "zzz_wotgim_streaming.wotmod",
+    "wotgim_camos.wotmod",
+    "wotgim_attachments.wotmod",
+    "wotgim_camera_studio.wotmod",
+    "cruiser_iv_8k_textures.wotmod",
+    "z_cruiser_iv_8k_streaming.wotmod",
+    "z_tank_4k_streaming.wotmod",
+    "zzz_tank_4k_streaming.wotmod",
+    "camos_4k.wotmod",
+    "zzz_wot_unified_v1_core.wotmod",
+    "zz_eu_dynamic_tank_shadows.wotmod",
+    "zz_eu_all_tanks_water_effects.wotmod",
+    "zz_eu_visual_optimizations.wotmod",
+    "zz_shadows_300m.wotmod",
+];
+
+pub const NATIVE_FEATURE_KEYS: &[&str] = &[
+    "exe_shadow_patch",
+    "extend_shadow_detail",
+    "universal_atlas",
+    "cpu_opt",
+];
+
+static CONFIG_IO_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+
+pub fn config_io_lock() -> &'static Mutex<()> {
+    CONFIG_IO_LOCK.get_or_init(|| Mutex::new(()))
+}
+
+pub fn fixed_models_json() -> Value {
+    json!({
+        "am": DEFAULT_AM_MODEL,
+        "anm": DEFAULT_ANM_MODEL,
+        "mask": DEFAULT_MASK_MODEL,
+    })
+}
+
+pub fn default_shadows_map() -> Map<String, Value> {
+    let mut m = Map::new();
+    m.insert("dynamic_shadows".into(), Value::Bool(true));
+    m.insert("soft_scenery_shadows".into(), Value::Bool(true));
+    m.insert("screen_space_reflections".into(), Value::Bool(true));
+    m.insert("water_effects".into(), Value::Bool(true));
+    m.insert("terrain_visuals".into(), Value::Bool(true));
+    m.insert("exe_shadow_patch".into(), Value::Bool(false));
+    m.insert("extend_shadow_detail".into(), Value::Bool(false));
+    m.insert("universal_atlas".into(), Value::Bool(false));
+    m.insert("atlas_scale".into(), Value::from(3));
+    m.insert("sharp_scenery_shadows".into(), Value::Bool(false));
+    m.insert("own_tank_sss".into(), Value::Bool(false));
+    m.insert("particle_optimization".into(), Value::Bool(false));
+    m.insert("cpu_opt".into(), Value::Bool(true));
+    m.insert("diagnostic_logs".into(), Value::Bool(true));
+    m
+}
+
+pub fn normalize_shadows(raw: Option<&Value>) -> Map<String, Value> {
+    let mut shadows = default_shadows_map();
+    if let Some(obj) = raw.and_then(|v| v.as_object()) {
+        let known_keys: Vec<String> = shadows.keys().cloned().collect();
+        for key in known_keys {
+            if let Some(val) = obj.get(&key) {
+                shadows.insert(key, val.clone());
+            }
+        }
+        if !obj.contains_key("screen_space_reflections") {
+            let dyn_val = shadows
+                .get("dynamic_shadows")
+                .cloned()
+                .unwrap_or(Value::Bool(true));
+            shadows.insert("screen_space_reflections".into(), dyn_val);
+        }
+        if obj.get("profile").and_then(|v| v.as_str()) == Some("stock") {
+            for k in NATIVE_FEATURE_KEYS {
+                shadows.insert((*k).to_string(), Value::Bool(false));
+            }
+        }
+    }
+    shadows
+}
+
+pub fn normalize_defaults(raw: Option<&Value>) -> Map<String, Value> {
+    let mut out = Map::new();
+    let obj = raw.and_then(|v| v.as_object());
+    let am = obj
+        .and_then(|o| o.get("tank_am_scale"))
+        .and_then(|v| v.as_i64())
+        .filter(|&v| v == 2 || v == 4)
+        .unwrap_or(4);
+    let anm = obj
+        .and_then(|o| o.get("tank_anm_scale"))
+        .and_then(|v| v.as_i64())
+        .filter(|&v| v == 1 || v == 2 || v == 4)
+        .unwrap_or(2);
+    let camo = obj
+        .and_then(|o| o.get("camo_scale"))
+        .and_then(|v| v.as_i64())
+        .filter(|&v| v == 2 || v == 4)
+        .unwrap_or(4);
+    out.insert("tank_am_scale".into(), Value::from(am));
+    out.insert("tank_anm_scale".into(), Value::from(anm));
+    out.insert("camo_scale".into(), Value::from(camo));
+    out
+}
+
+pub fn vehicle_display_name(vehicle_dir: &str) -> String {
+    let stripped = strip_vehicle_prefix(vehicle_dir);
+    stripped.replace('_', " ").trim().to_string()
+}
+
+pub fn strip_vehicle_prefix(vehicle_dir: &str) -> &str {
+    // Matches ^[A-Z][A-Za-z]*\d+_
+    let bytes = vehicle_dir.as_bytes();
+    if bytes.is_empty() || !bytes[0].is_ascii_uppercase() {
+        return vehicle_dir;
+    }
+    let mut i = 1;
+    while i < bytes.len() && bytes[i].is_ascii_alphabetic() {
+        i += 1;
+    }
+    let digit_start = i;
+    while i < bytes.len() && bytes[i].is_ascii_digit() {
+        i += 1;
+    }
+    if i > digit_start && i < bytes.len() && bytes[i] == b'_' {
+        &vehicle_dir[i + 1..]
+    } else {
+        vehicle_dir
+    }
+}
+
+pub fn is_valid_vehicle_dir(vehicle_dir: &str) -> bool {
+    strip_vehicle_prefix(vehicle_dir).len() < vehicle_dir.len()
+}
+
+pub fn tank_key_for(entry: &Map<String, Value>) -> String {
+    if let Some(k) = entry.get("key").and_then(|v| v.as_str()) {
+        if !k.is_empty() {
+            return k.to_string();
+        }
+    }
+    let vdir = entry
+        .get("vehicle_dir")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    vehicle_display_name(vdir).to_lowercase().replace(' ', "_")
+}
+
+fn is_windows_device_name(stem: &str) -> bool {
+    let up = stem.trim_end_matches(' ').to_ascii_uppercase();
+    if matches!(
+        up.as_str(),
+        "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
+    ) {
+        return true;
+    }
+    for prefix in ["COM", "LPT"] {
+        if let Some(rest) = up.strip_prefix(prefix) {
+            if rest.len() == 1 && matches!(rest.as_bytes()[0], b'1'..=b'9') {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+pub fn validate_wotmod_name(name: &str) -> Result<String, String> {
+    if name.is_empty() {
+        return Err("Package name must be a .wotmod file name".into());
+    }
+    let lower = name.to_ascii_lowercase();
+    let stem = lower.strip_suffix(".wotmod").unwrap_or("");
+    if stem.trim_matches(|c| c == ' ' || c == '.').is_empty()
+        || name.encode_utf16().count() * 2 > 510
+        || name != name.trim()
+        || name
+            .chars()
+            .any(|c| (c as u32) < 32 || "<>:\"/\\|?*".contains(c))
+        || is_windows_device_name(name.split('.').next().unwrap_or(""))
+    {
+        return Err(format!("Invalid package file name: {name:?}"));
+    }
+    Ok(name.to_string())
+}
+
+pub fn tank_wotmod_name(key: &str) -> Result<String, String> {
+    validate_wotmod_name(&format!("wotgim_tank_{key}.wotmod"))
+}
+
+pub fn normalize_tank_wotmod(key: &str, raw: Option<&str>) -> Result<String, String> {
+    let legacy = format!("{key}_4k.wotmod");
+    match raw {
+        None | Some("") => tank_wotmod_name(key),
+        Some(r) if r.eq_ignore_ascii_case(&legacy) => tank_wotmod_name(key),
+        Some(r) => {
+            let valid = validate_wotmod_name(r)?;
+            let low = valid.to_ascii_lowercase();
+            if RESERVED_WOTMODS_LOWER.contains(&low.as_str()) {
+                return Err(format!(
+                    "Vehicle {key} can't use the package name {valid}: WOT G.I.M uses it"
+                ));
+            }
+            Ok(valid)
+        }
+    }
+}
+
+pub fn tank_package_names(tanks: &[Value]) -> Result<HashMap<String, String>, String> {
+    let mut names = HashMap::new();
+    let mut owners: HashMap<String, String> = HashMap::new();
+    for item in tanks {
+        let Some(entry) = item.as_object() else {
+            continue;
+        };
+        let key = tank_key_for(entry);
+        if names.contains_key(&key) {
+            return Err(format!("Duplicate tank key: {key}"));
+        }
+        let raw_w = entry.get("wotmod").and_then(|v| v.as_str());
+        let name = normalize_tank_wotmod(&key, raw_w)?;
+        let folded = name.to_ascii_lowercase();
+        if let Some(prev) = owners.get(&folded) {
+            return Err(format!(
+                "Vehicles {prev} and {key} would both use the package {name}"
+            ));
+        }
+        owners.insert(folded, key.clone());
+        names.insert(key, name);
+    }
+    Ok(names)
+}
+
+/// Produce canonical JSON matching Python's `json.dumps(obj, sort_keys=True, separators=(",", ":"))`
+/// so SHA-256 config revisions match Python byte-for-byte.
+pub fn canonical_json_string(value: &Value) -> String {
+    let mut out = String::new();
+    write_canonical_json(value, &mut out);
+    out
+}
+
+fn write_canonical_json(value: &Value, out: &mut String) {
+    match value {
+        Value::Null => out.push_str("null"),
+        Value::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
+        Value::Number(n) => out.push_str(&n.to_string()),
+        Value::String(s) => {
+            // Python json.dumps default ensure_ascii=True escapes non-ASCII as \uXXXX.
+            out.push('"');
+            for ch in s.chars() {
+                match ch {
+                    '"' => out.push_str("\\\""),
+                    '\\' => out.push_str("\\\\"),
+                    '\x08' => out.push_str("\\b"),
+                    '\x0c' => out.push_str("\\f"),
+                    '\n' => out.push_str("\\n"),
+                    '\r' => out.push_str("\\r"),
+                    '\t' => out.push_str("\\t"),
+                    c if (c as u32) < 0x20 => {
+                        out.push_str(&format!("\\u{:04x}", c as u32));
+                    }
+                    c if (c as u32) > 0x7F => {
+                        let mut buf = [0u16; 2];
+                        for unit in c.encode_utf16(&mut buf) {
+                            out.push_str(&format!("\\u{:04x}", unit));
+                        }
+                    }
+                    c => out.push(c),
+                }
+            }
+            out.push('"');
+        }
+        Value::Array(arr) => {
+            out.push('[');
+            for (i, item) in arr.iter().enumerate() {
+                if i > 0 {
+                    out.push(',');
+                }
+                write_canonical_json(item, out);
+            }
+            out.push(']');
+        }
+        Value::Object(map) => {
+            let sorted: BTreeMap<&String, &Value> = map.iter().collect();
+            out.push('{');
+            for (i, (k, v)) in sorted.into_iter().enumerate() {
+                if i > 0 {
+                    out.push(',');
+                }
+                write_canonical_json(&Value::String(k.clone()), out);
+                out.push(':');
+                write_canonical_json(v, out);
+            }
+            out.push('}');
+        }
+    }
+}
+
+pub fn config_revision(config: &Value) -> String {
+    let canonical = canonical_json_string(config);
+    let digest = Sha256::digest(canonical.as_bytes());
+    hex_lower(&digest)
+}
+
+pub fn hex_lower(bytes: &[u8]) -> String {
+    let mut s = String::with_capacity(bytes.len() * 2);
+    for &b in bytes {
+        use std::fmt::Write;
+        let _ = write!(&mut s, "{b:02x}");
+    }
+    s
+}
+
+pub fn default_config() -> Value {
+    json!({
+        "game_dir": crate::paths::default_game_dir(),
+        "profile": "enthusiast",
+        "am_model": DEFAULT_AM_MODEL,
+        "anm_model": DEFAULT_ANM_MODEL,
+        "gpu_id": 0,
+        "e_cores_only": true,
+        "use_npu": true,
+        "compute_mode": "auto",
+        "include_camos": true,
+        "camo_mark_badges": false,
+        "replay_cam_enabled": true,
+        "defaults": normalize_defaults(None),
+        "shadows": normalize_shadows(None),
+        "paths": normalize_paths_value(None),
+        "ui": normalize_ui_prefs_value(None),
+        "tanks": [],
+    })
+}
+
+pub fn load_canonical_config(config_path: &Path) -> Result<Value, String> {
+    let mut cfg = if config_path.is_file() {
+        let raw = fs::read_to_string(config_path)
+            .map_err(|e| format!("Failed to read {}: {e}", config_path.display()))?;
+        let clean = raw.trim_start_matches('\u{feff}');
+        serde_json::from_str::<Value>(clean)
+            .map_err(|e| format!("Invalid JSON in {}: {e}", config_path.display()))?
+    } else {
+        default_config()
+    };
+
+    let obj = cfg
+        .as_object_mut()
+        .ok_or_else(|| "config.json must contain a JSON object".to_string())?;
+
+    if !obj.contains_key("game_dir") {
+        obj.insert("game_dir".into(), Value::String(crate::paths::default_game_dir()));
+    }
+    if !obj.contains_key("profile") {
+        obj.insert("profile".into(), Value::String("enthusiast".into()));
+    }
+    if !obj.contains_key("tanks") {
+        obj.insert("tanks".into(), Value::Array(Vec::new()));
+    }
+    if !obj.contains_key("include_camos") {
+        obj.insert("include_camos".into(), Value::Bool(true));
+    }
+    if !obj.contains_key("replay_cam_enabled") {
+        obj.insert("replay_cam_enabled".into(), Value::Bool(true));
+    }
+    let defs = normalize_defaults(obj.get("defaults"));
+    let sh = normalize_shadows(obj.get("shadows"));
+    let paths = normalize_paths_value(obj.get("paths"));
+    let ui = normalize_ui_prefs_value(obj.get("ui"));
+
+    obj.insert("defaults".into(), Value::Object(defs));
+    obj.insert("am_model".into(), Value::String(DEFAULT_AM_MODEL.into()));
+    obj.insert("anm_model".into(), Value::String(DEFAULT_ANM_MODEL.into()));
+    obj.insert("shadows".into(), Value::Object(sh));
+    obj.insert("paths".into(), Value::Object(paths));
+    obj.insert("ui".into(), Value::Object(ui));
+    obj.remove("mark_badges");
+
+    Ok(cfg)
+}
+
+pub fn save_config_atomic(config_path: &Path, cfg: &Value) -> Result<(), String> {
+    if let Some(parent) = config_path.parent() {
+        fs::create_dir_all(parent)
+            .map_err(|e| format!("Could not create config directory: {e}"))?;
+    }
+    let serialized = serde_json::to_string_pretty(cfg)
+        .map_err(|e| format!("Could not serialize config: {e}"))?;
+    let tmp = config_path.with_extension(format!("json.{}.tmp", std::process::id()));
+    fs::write(&tmp, serialized.as_bytes())
+        .map_err(|e| format!("Could not write temporary config: {e}"))?;
+    if let Err(_rename_err) = fs::rename(&tmp, config_path) {
+        fs::copy(&tmp, config_path)
+            .map_err(|e| format!("Could not save config to {}: {e}", config_path.display()))?;
+        let _ = fs::remove_file(&tmp);
+    }
+    Ok(())
+}
+
+pub fn effective_tank_am_scale(tank: &Map<String, Value>, cfg: &Value) -> i64 {
+    if let Some(v) = tank.get("am_scale").and_then(|v| v.as_i64()) {
+        if v == 2 || v == 4 {
+            return v;
+        }
+    }
+    cfg.get("defaults")
+        .and_then(|d| d.get("tank_am_scale"))
+        .and_then(|v| v.as_i64())
+        .filter(|&v| v == 2 || v == 4)
+        .unwrap_or(4)
+}
+
+pub fn effective_tank_anm_scale(tank: &Map<String, Value>, cfg: &Value) -> i64 {
+    if let Some(v) = tank.get("anm_scale").and_then(|v| v.as_i64()) {
+        if v == 1 || v == 2 || v == 4 {
+            return v;
+        }
+    }
+    cfg.get("defaults")
+        .and_then(|d| d.get("tank_anm_scale"))
+        .and_then(|v| v.as_i64())
+        .filter(|&v| v == 1 || v == 2 || v == 4)
+        .unwrap_or(2)
+}
+
+pub fn effective_camo_scale(cfg: &Value) -> i64 {
+    if let Some(v) = cfg.get("camo_scale").and_then(|v| v.as_i64()) {
+        if v == 2 || v == 4 {
+            return v;
+        }
+    }
+    cfg.get("defaults")
+        .and_then(|d| d.get("camo_scale"))
+        .and_then(|v| v.as_i64())
+        .filter(|&v| v == 2 || v == 4)
+        .unwrap_or(4)
+}
+
+pub fn selected_camo_paths(cfg: &Value) -> Vec<String> {
+    if let Some(arr) = cfg.get("camo_textures").and_then(|v| v.as_array()) {
+        let mut set: Vec<String> = arr
+            .iter()
+            .filter_map(|v| v.as_str().map(|s| s.to_string()))
+            .collect();
+        set.sort();
+        set.dedup();
+        return set;
+    }
+    Vec::new()
+}
+
+pub fn selected_attachment_ids(cfg: &Value) -> Vec<i64> {
+    let mut ids: Vec<i64> = cfg
+        .get("attachment_ids")
+        .and_then(|v| v.as_array())
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|v| v.as_i64())
+                .filter(|&id| id > 0 && id <= i32::MAX as i64)
+                .collect()
+        })
+        .unwrap_or_default();
+    ids.sort_unstable();
+    ids.dedup();
+    ids
+}
+
+pub fn validate_and_normalize_config(cfg_data: &mut Value, current: &Value) -> Result<(), String> {
+    let obj = cfg_data
+        .as_object_mut()
+        .ok_or_else(|| "Expected a config object".to_string())?;
+
+    if !obj.get("game_dir").map(|v| v.is_string()).unwrap_or(false) {
+        return Err("Game directory must be a string".into());
+    }
+    for key in [
+        "e_cores_only",
+        "use_npu",
+        "include_camos",
+        "camo_mark_badges",
+        "replay_cam_enabled",
+    ] {
+        if let Some(v) = obj.get(key) {
+            if !v.is_boolean() {
+                return Err(format!("Invalid configuration setting: {key}"));
+            }
+        }
+    }
+    if let Some(sh) = obj.get("shadows") {
+        if !sh.is_object() {
+            return Err("Shadows must be an object".into());
+        }
+    }
+
+    {
+        let tanks = obj
+            .get_mut("tanks")
+            .and_then(|v| v.as_array_mut())
+            .ok_or_else(|| "Tanks must be a list of objects".to_string())?;
+        let mut seen_keys = HashSet::new();
+        for item in tanks.iter_mut() {
+            let entry = item
+                .as_object_mut()
+                .ok_or_else(|| "Tanks must be a list of objects".to_string())?;
+            if let Some(k) = entry.get("key").filter(|v| !v.is_null()) {
+                let ks = k
+                    .as_str()
+                    .map(|s| s.to_string())
+                    .unwrap_or_else(|| k.to_string());
+                if !seen_keys.insert(ks.clone()) {
+                    return Err(format!("Duplicate tank key: {ks}"));
+                }
+            }
+            if let Some(v) = entry.get("am_scale").cloned() {
+                if v.is_null() {
+                    entry.remove("am_scale");
+                } else if v.as_i64().filter(|&n| n == 2 || n == 4).is_none() || v.is_boolean() {
+                    return Err("Tank AM scale must be Default, 2×, or 4×".into());
+                }
+            }
+            if let Some(v) = entry.get("anm_scale").cloned() {
+                if v.is_null() {
+                    entry.remove("anm_scale");
+                } else if v.as_i64().filter(|&n| n == 1 || n == 2 || n == 4).is_none()
+                    || v.is_boolean()
+                {
+                    return Err("Tank ANM scale must be Default, 1×, 2×, or 4×".into());
+                }
+            }
+        }
+        tank_package_names(tanks)?;
+    }
+
+    if let Some(raw_defs) = obj.get("defaults") {
+        let map = raw_defs
+            .as_object()
+            .ok_or_else(|| "Defaults must be an object".to_string())?;
+        for (k, allowed) in [
+            ("tank_am_scale", &[2i64, 4][..]),
+            ("tank_anm_scale", &[1i64, 2, 4][..]),
+            ("camo_scale", &[2i64, 4][..]),
+        ] {
+            if let Some(v) = map.get(k) {
+                if v.is_boolean() || v.as_i64().map(|n| !allowed.contains(&n)).unwrap_or(true) {
+                    return Err(format!("Invalid default scale for {k}"));
+                }
+            }
+        }
+        let norm = normalize_defaults(Some(raw_defs));
+        obj.insert("defaults".into(), Value::Object(norm));
+    } else {
+        obj.insert(
+            "defaults".into(),
+            Value::Object(normalize_defaults(current.get("defaults"))),
+        );
+    }
+
+    if let Some(ids_val) = obj.get("attachment_ids") {
+        let arr = ids_val
+            .as_array()
+            .ok_or_else(|| "Attachment IDs must be positive integers".to_string())?;
+        let mut ids = Vec::with_capacity(arr.len());
+        for v in arr {
+            if v.is_boolean() {
+                return Err("Attachment IDs must be positive integers".into());
+            }
+            let Some(n) = v.as_i64() else {
+                return Err("Attachment IDs must be positive integers".into());
+            };
+            if n <= 0 || n > i32::MAX as i64 {
+                return Err("Attachment IDs must be positive integers".into());
+            }
+            ids.push(n);
+        }
+        ids.sort_unstable();
+        ids.dedup();
+        obj.insert(
+            "attachment_ids".into(),
+            Value::Array(ids.into_iter().map(Value::from).collect()),
+        );
+    }
+
+    if let Some(c_s) = obj.get("camo_scale").cloned() {
+        if c_s.is_null() {
+            obj.remove("camo_scale");
+        } else if c_s.is_boolean() || c_s.as_i64().filter(|&n| n == 2 || n == 4).is_none() {
+            return Err("Camo scale must be Default, 2×, or 4×".into());
+        }
+    }
+
+    obj.insert("am_model".into(), Value::String(DEFAULT_AM_MODEL.into()));
+    obj.insert("anm_model".into(), Value::String(DEFAULT_ANM_MODEL.into()));
+
+    let shadows = normalize_shadows(obj.get("shadows"));
+    let atlas_ok = shadows
+        .get("atlas_scale")
+        .and_then(|v| v.as_i64())
+        .map(|n| matches!(n, 2 | 3 | 4))
+        .unwrap_or(false);
+    if !atlas_ok {
+        return Err("Atlas scale must be 2, 3, or 4".into());
+    }
+    for (k, def_v) in default_shadows_map() {
+        if def_v.is_boolean() && !shadows.get(&k).map(|v| v.is_boolean()).unwrap_or(false) {
+            return Err(format!("Invalid shadow setting: {k}"));
+        }
+    }
+    obj.insert("shadows".into(), Value::Object(shadows));
+
+    if let Some(p) = obj.get("paths") {
+        if !p.is_object() {
+            return Err("Paths must be an object".into());
+        }
+        let norm = normalize_paths_value(Some(p));
+        obj.insert("paths".into(), Value::Object(norm));
+    } else if let Some(cur_p) = current.get("paths") {
+        obj.insert(
+            "paths".into(),
+            Value::Object(normalize_paths_value(Some(cur_p))),
+        );
+    }
+
+    if let Some(u) = obj.get("ui") {
+        if !u.is_object() {
+            return Err("UI preferences must be an object".into());
+        }
+        let norm = normalize_ui_prefs_value(Some(u));
+        obj.insert("ui".into(), Value::Object(norm));
+    } else if let Some(cur_u) = current.get("ui") {
+        obj.insert(
+            "ui".into(),
+            Value::Object(normalize_ui_prefs_value(Some(cur_u))),
+        );
+    }
+
+    if let Some(camo_arr) = obj.get("camo_textures") {
+        let arr = camo_arr
+            .as_array()
+            .ok_or_else(|| "A list of texture paths is required".to_string())?;
+        let mut sorted: Vec<String> = Vec::with_capacity(arr.len());
+        for entry in arr {
+            let s = entry
+                .as_str()
+                .ok_or_else(|| "A list of texture paths is required".to_string())?;
+            sorted.push(s.to_string());
+        }
+        sorted.sort();
+        sorted.dedup();
+        obj.insert(
+            "camo_textures".into(),
+            Value::Array(sorted.into_iter().map(Value::String).collect()),
+        );
+    }
+
+    obj.remove("mark_badges");
+    Ok(())
+}
+
+const PATCH_SCALAR_KEYS: &[&str] = &[
+    "game_dir",
+    "profile",
+    "gpu_id",
+    "e_cores_only",
+    "use_npu",
+    "compute_mode",
+    "include_camos",
+    "camo_mark_badges",
+    "replay_cam_enabled",
+    "camo_textures",
+    "camo_scale",
+    "attachment_ids",
+];
+const PATCH_DICT_KEYS: &[&str] = &["shadows", "defaults", "paths", "ui"];
+
+fn patch_label(path: &str) -> String {
+    match path {
+        "game_dir" => "Game folder".into(),
+        "profile" => "VRAM streaming profile".into(),
+        "gpu_id" => "GPU adapter".into(),
+        "e_cores_only" => "E-cores only".into(),
+        "use_npu" => "Use Intel NPU".into(),
+        "compute_mode" => "Compute mode".into(),
+        "include_camos" => "Include camouflages".into(),
+        "camo_mark_badges" => "Camouflage watermark badges".into(),
+        "replay_cam_enabled" => "Camera Studio Mod".into(),
+        "camo_textures" => "Camouflage selection".into(),
+        "camo_scale" => "Camouflage upscale factor".into(),
+        "attachment_ids" => "3D attachments".into(),
+        "defaults.tank_am_scale" => "Default tank AM scale".into(),
+        "defaults.tank_anm_scale" => "Default tank ANM scale".into(),
+        "defaults.camo_scale" => "Default camo scale".into(),
+        other => {
+            if let Some((sec, sub)) = other.split_once('.') {
+                format!("{}: {}", title_word(sec), title_words(sub))
+            } else {
+                title_words(other)
+            }
+        }
+    }
+}
+
+fn title_word(s: &str) -> String {
+    let mut chars = s.chars();
+    match chars.next() {
+        None => String::new(),
+        Some(c) => c.to_uppercase().collect::<String>() + chars.as_str(),
+    }
+}
+
+fn title_words(s: &str) -> String {
+    s.split('_').map(title_word).collect::<Vec<_>>().join(" ")
+}
+
+fn normalize_cmp_value(key: &str, val: Option<&Value>) -> Value {
+    let Some(v) = val else {
+        return Value::Null;
+    };
+    if matches!(
+        key,
+        "camo_textures" | "attachment_ids" | "include_skins_chassis"
+    ) {
+        if let Some(arr) = v.as_array() {
+            if arr.iter().all(|x| x.is_string()) {
+                let mut list: Vec<String> = arr
+                    .iter()
+                    .filter_map(|x| x.as_str().map(|s| s.to_string()))
+                    .collect();
+                list.sort();
+                list.dedup();
+                return Value::Array(list.into_iter().map(Value::String).collect());
+            }
+            if arr.iter().all(|x| x.is_i64()) {
+                let mut list: Vec<i64> = arr.iter().filter_map(|x| x.as_i64()).collect();
+                list.sort_unstable();
+                list.dedup();
+                return Value::Array(list.into_iter().map(Value::from).collect());
+            }
+        }
+    }
+    v.clone()
+}
+
+fn patch_values_equal(key: &str, a: Option<&Value>, b: Option<&Value>) -> bool {
+    normalize_cmp_value(key, a) == normalize_cmp_value(key, b)
+}
+
+fn tank_maps_equal(a: &Map<String, Value>, b: &Map<String, Value>) -> bool {
+    let mut keys: HashSet<&String> = a.keys().collect();
+    keys.extend(b.keys());
+    keys.into_iter()
+        .all(|k| patch_values_equal(k, a.get(k), b.get(k)))
+}
+
+pub struct MergeResult {
+    pub candidate: Value,
+    pub conflicts: Vec<Value>,
+    pub camos_touched: bool,
+    pub diverged: bool,
+}
+
+/// Stateless 3-way merge of a `PATCH /api/config` payload onto disk config.
+pub fn merge_config_patch(disk: &Value, payload: &Value) -> Result<MergeResult, String> {
+    let pobj = payload
+        .as_object()
+        .ok_or_else(|| "Expected a JSON object".to_string())?;
+    let base_rev = pobj
+        .get("base_revision")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| "base_revision is required".to_string())?;
+
+    let empty_obj = Map::new();
+    let base = match pobj.get("base") {
+        None => &empty_obj,
+        Some(v) => v
+            .as_object()
+            .ok_or_else(|| "base must be an object".to_string())?,
+    };
+    let patch = match pobj.get("patch") {
+        None => &empty_obj,
+        Some(v) => v
+            .as_object()
+            .ok_or_else(|| "patch must be an object".to_string())?,
+    };
+    let tanks_patch = match pobj.get("tanks_patch") {
+        None => &empty_obj,
+        Some(v) => v
+            .as_object()
+            .ok_or_else(|| "tanks_patch must be an object".to_string())?,
+    };
+    for (k, v) in tanks_patch {
+        if k.is_empty() || !v.is_object() {
+            return Err("Invalid tanks_patch entry".into());
+        }
+    }
+    let empty_arr = Vec::new();
+    let tanks_add = match pobj.get("tanks_add") {
+        None => &empty_arr,
+        Some(v) => {
+            let a = v
+                .as_array()
+                .ok_or_else(|| "tanks_add must be a list of objects".to_string())?;
+            if a.iter().any(|item| !item.is_object()) {
+                return Err("tanks_add must be a list of objects".into());
+            }
+            a
+        }
+    };
+    let tanks_remove = match pobj.get("tanks_remove") {
+        None => &empty_arr,
+        Some(v) => {
+            let a = v
+                .as_array()
+                .ok_or_else(|| "tanks_remove must be a list of tank keys".to_string())?;
+            if a.iter().any(|x| x.as_str().map(|s| s.is_empty()).unwrap_or(true)) {
+                return Err("tanks_remove must be a list of tank keys".into());
+            }
+            a
+        }
+    };
+    let force_raw = match pobj.get("force") {
+        None => false,
+        Some(v) => v
+            .as_bool()
+            .ok_or_else(|| "force must be a boolean".to_string())?,
+    };
+
+    let disk_rev = config_revision(disk);
+    let diverged = base_rev != disk_rev;
+    let force = force_raw && !diverged;
+
+    let mut candidate = disk.clone();
+    let cand_obj = candidate
+        .as_object_mut()
+        .ok_or_else(|| "Disk config must be an object".to_string())?;
+    let disk_obj = disk
+        .as_object()
+        .ok_or_else(|| "Disk config must be an object".to_string())?;
+    let mut conflicts: Vec<Value> = Vec::new();
+
+    for (k, new_val) in patch {
+        if PATCH_SCALAR_KEYS.contains(&k.as_str()) {
+            if diverged {
+                let disk_val = disk_obj.get(k);
+                let base_val = base.get(k);
+                if !patch_values_equal(k, disk_val, base_val)
+                    && !patch_values_equal(k, disk_val, Some(new_val))
+                {
+                    conflicts.push(json!({
+                        "path": k,
+                        "label": patch_label(k),
+                        "yours": new_val,
+                        "disk": disk_val.cloned().unwrap_or(Value::Null),
+                    }));
+                }
+            }
+            if k == "camo_scale" && new_val.is_null() {
+                cand_obj.remove("camo_scale");
+            } else {
+                cand_obj.insert(k.clone(), new_val.clone());
+            }
+        } else if PATCH_DICT_KEYS.contains(&k.as_str()) {
+            let sub_patch = new_val
+                .as_object()
+                .ok_or_else(|| format!("{k} patch must be an object"))?;
+            let disk_sub = disk_obj
+                .get(k)
+                .and_then(|v| v.as_object())
+                .unwrap_or(&empty_obj);
+            let base_sub = base
+                .get(k)
+                .and_then(|v| v.as_object())
+                .unwrap_or(&empty_obj);
+            if !cand_obj.get(k).map(|v| v.is_object()).unwrap_or(false) {
+                cand_obj.insert(k.clone(), Value::Object(Map::new()));
+            }
+            let cand_sub = cand_obj.get_mut(k).and_then(|v| v.as_object_mut()).unwrap();
+            for (sub_k, new_sub_v) in sub_patch {
+                if diverged {
+                    let disk_v = disk_sub.get(sub_k);
+                    let base_v = base_sub.get(sub_k);
+                    let field_path = format!("{k}.{sub_k}");
+                    if !patch_values_equal(&field_path, disk_v, base_v)
+                        && !patch_values_equal(&field_path, disk_v, Some(new_sub_v))
+                    {
+                        conflicts.push(json!({
+                            "path": field_path,
+                            "label": patch_label(&field_path),
+                            "yours": new_sub_v,
+                            "disk": disk_v.cloned().unwrap_or(Value::Null),
+                        }));
+                    }
+                }
+                cand_sub.insert(sub_k.clone(), new_sub_v.clone());
+            }
+        } else {
+            return Err(format!("Unsupported patch key: {k}"));
+        }
+    }
+
+    let disk_tanks = disk_obj
+        .get("tanks")
+        .and_then(|v| v.as_array())
+        .unwrap_or(&empty_arr);
+    let mut disk_by_key: HashMap<String, &Map<String, Value>> = HashMap::new();
+    for t in disk_tanks {
+        if let Some(m) = t.as_object() {
+            if let Some(k) = m.get("key").and_then(|v| v.as_str()) {
+                disk_by_key.insert(k.to_string(), m);
+            }
+        }
+    }
+
+    let mut base_by_key: HashMap<String, &Map<String, Value>> = HashMap::new();
+    if let Some(tbk) = base.get("tanks_by_key") {
+        let m = tbk
+            .as_object()
+            .ok_or_else(|| "base.tanks_by_key must be an object".to_string())?;
+        for (k, v) in m {
+            if let Some(tm) = v.as_object() {
+                base_by_key.insert(k.clone(), tm);
+            }
+        }
+    } else if let Some(bt) = base.get("tanks") {
+        let arr = bt
+            .as_array()
+            .ok_or_else(|| "base.tanks must be a list".to_string())?;
+        for t in arr {
+            if let Some(tm) = t.as_object() {
+                if let Some(k) = tm.get("key").and_then(|v| v.as_str()) {
+                    base_by_key.insert(k.to_string(), tm);
+                }
+            }
+        }
+    }
+
+    if !cand_obj.get("tanks").map(|v| v.is_array()).unwrap_or(false) {
+        cand_obj.insert("tanks".into(), Value::Array(Vec::new()));
+    }
+    let cand_tanks = cand_obj
+        .get_mut("tanks")
+        .and_then(|v| v.as_array_mut())
+        .unwrap();
+
+    for (key, fields_val) in tanks_patch {
+        let fields = fields_val.as_object().unwrap();
+        let Some(&disk_tank) = disk_by_key.get(key) else {
+            if diverged || force {
+                conflicts.push(json!({
+                    "path": format!("tanks.{key}"),
+                    "label": format!("Vehicle {key}"),
+                    "yours": fields_val,
+                    "disk": Value::Null,
+                }));
+                continue;
+            }
+            return Err(format!("Unknown tank key: {key}"));
+        };
+        let base_tank = base_by_key.get(key).copied().unwrap_or(&empty_obj);
+        if let Some(cand_tank) = cand_tanks.iter_mut().find_map(|t| {
+            let m = t.as_object_mut()?;
+            if m.get("key").and_then(|v| v.as_str()) == Some(key.as_str()) {
+                Some(m)
+            } else {
+                None
+            }
+        }) {
+            for (fk, fv) in fields {
+                if diverged {
+                    let disk_v = disk_tank.get(fk);
+                    let base_v = base_tank.get(fk);
+                    if !patch_values_equal(fk, disk_v, base_v)
+                        && !patch_values_equal(fk, disk_v, Some(fv))
+                    {
+                        conflicts.push(json!({
+                            "path": format!("tanks.{key}.{fk}"),
+                            "label": format!("Vehicle {key}: {fk}"),
+                            "yours": fv,
+                            "disk": disk_v.cloned().unwrap_or(Value::Null),
+                        }));
+                    }
+                }
+                if (fk == "am_scale" || fk == "anm_scale") && fv.is_null() {
+                    cand_tank.remove(fk);
+                } else {
+                    cand_tank.insert(fk.clone(), fv.clone());
+                }
+            }
+        }
+    }
+
+    for added in tanks_add {
+        let added_map = added.as_object().unwrap();
+        let key = added_map
+            .get("key")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| "Added tank must have a string key".to_string())?;
+        if let Some(&disk_tank) = disk_by_key.get(key) {
+            if !tank_maps_equal(disk_tank, added_map) && !force {
+                conflicts.push(json!({
+                    "path": format!("tanks.{key}"),
+                    "label": format!("Vehicle {key}"),
+                    "yours": added,
+                    "disk": Value::Object(disk_tank.clone()),
+                }));
+                continue;
+            }
+            if let Some(slot) = cand_tanks.iter_mut().find(|t| {
+                t.as_object()
+                    .and_then(|m| m.get("key"))
+                    .and_then(|v| v.as_str())
+                    == Some(key)
+            }) {
+                *slot = added.clone();
+            }
+        } else {
+            let already = cand_tanks.iter().any(|t| {
+                t.as_object()
+                    .and_then(|m| m.get("key"))
+                    .and_then(|v| v.as_str())
+                    == Some(key)
+            });
+            if already {
+                return Err(format!("Duplicate tank key: {key}"));
+            }
+            cand_tanks.push(added.clone());
+        }
+    }
+
+    let mut remove_set = HashSet::new();
+    for key_val in tanks_remove {
+        let key = key_val.as_str().unwrap();
+        if let Some(&disk_tank) = disk_by_key.get(key) {
+            if diverged {
+                let base_tank = base_by_key.get(key).copied();
+                if base_tank.map(|bt| !tank_maps_equal(disk_tank, bt)).unwrap_or(true) {
+                    conflicts.push(json!({
+                        "path": format!("tanks.{key}"),
+                        "label": format!("Vehicle {key}"),
+                        "yours": Value::Null,
+                        "disk": Value::Object(disk_tank.clone()),
+                    }));
+                    continue;
+                }
+            }
+            remove_set.insert(key.to_string());
+        }
+    }
+    if !remove_set.is_empty() {
+        cand_tanks.retain(|t| {
+            t.as_object()
+                .and_then(|m| m.get("key"))
+                .and_then(|v| v.as_str())
+                .map(|k| !remove_set.contains(k))
+                .unwrap_or(true)
+        });
+    }
+
+    let camos_touched = patch.contains_key("camo_textures")
+        || patch.contains_key("camo_scale")
+        || patch
+            .get("defaults")
+            .and_then(|v| v.as_object())
+            .map(|d| d.contains_key("camo_scale"))
+            .unwrap_or(false);
+
+    Ok(MergeResult {
+        candidate,
+        conflicts,
+        camos_touched,
+        diverged,
+    })
+}
+
+/// List installed RealESRGAN NCNN models matching `wot_discovery.list_installed_models`.
+pub fn list_installed_models(app_root: &Path) -> Vec<String> {
+    let models_dir = app_root.join("tools").join("realesrgan").join("models");
+    let Ok(rd) = fs::read_dir(&models_dir) else {
+        return Vec::new();
+    };
+    let mut params = HashSet::new();
+    let mut bins = HashSet::new();
+    for entry in rd.flatten() {
+        let path = entry.path();
+        let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
+            continue;
+        };
+        match path.extension().and_then(|s| s.to_str()) {
+            Some(e) if e.eq_ignore_ascii_case("param") => {
+                params.insert(stem.to_string());
+            }
+            Some(e) if e.eq_ignore_ascii_case("bin") => {
+                bins.insert(stem.to_string());
+            }
+            _ => {}
+        }
+    }
+    let mut both: Vec<String> = params.intersection(&bins).cloned().collect();
+    both.sort();
+    both
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn canonical_revision_matches_python() {
+        let val = json!({"b": 1, "a": [true, "hi"], "c": {"z": 0, "y": "×"}});
+        let s = canonical_json_string(&val);
+        assert_eq!(s, r#"{"a":[true,"hi"],"b":1,"c":{"y":"\u00d7","z":0}}"#);
+        let rev = config_revision(&val);
+        assert_eq!(rev.len(), 64);
+    }
+
+    #[test]
+    fn three_way_merge_detects_conflict_and_merges_non_conflicting() {
+        let disk = json!({
+            "game_dir": "C:\\Games\\WoT",
+            "profile": "midrange",
+            "tanks": [{"key": "e50m", "enabled": true}],
+            "shadows": {"dynamic_shadows": true, "cpu_opt": true}
+        });
+        let base_cfg = json!({
+            "game_dir": "C:\\Games\\WoT",
+            "profile": "enthusiast",
+            "tanks": [{"key": "e50m", "enabled": true}],
+            "shadows": {"dynamic_shadows": true, "cpu_opt": true}
+        });
+        let base_rev = config_revision(&base_cfg);
+        // Non-conflicting edit to shadows.cpu_opt
+        let payload = json!({
+            "base_revision": base_rev,
+            "base": base_cfg,
+            "patch": {"shadows": {"cpu_opt": false}}
+        });
+        let res = merge_config_patch(&disk, &payload).unwrap();
+        assert!(res.diverged);
+        assert!(res.conflicts.is_empty());
+        assert_eq!(res.candidate["profile"], "midrange");
+        assert_eq!(res.candidate["shadows"]["cpu_opt"], false);
+
+        // Conflicting edit to profile
+        let payload2 = json!({
+            "base_revision": base_rev,
+            "base": base_cfg,
+            "patch": {"profile": "stock"}
+        });
+        let res2 = merge_config_patch(&disk, &payload2).unwrap();
+        assert_eq!(res2.conflicts.len(), 1);
+        assert_eq!(res2.conflicts[0]["path"], "profile");
+    }
+
+    #[test]
+    fn wotmod_name_validation() {
+        assert_eq!(
+            normalize_tank_wotmod("e50m", None).unwrap(),
+            "wotgim_tank_e50m.wotmod"
+        );
+        assert_eq!(
+            normalize_tank_wotmod("e50m", Some("e50m_4k.wotmod")).unwrap(),
+            "wotgim_tank_e50m.wotmod"
+        );
+        assert!(normalize_tank_wotmod("e50m", Some("zzz_wotgim_core.wotmod")).is_err());
+        assert!(validate_wotmod_name("../evil.wotmod").is_err());
+        assert!(validate_wotmod_name("CON.wotmod").is_err());
+    }
+}
