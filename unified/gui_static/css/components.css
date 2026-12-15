@@ -58,6 +58,22 @@
   font-weight: 700;
 }
 
+.brand-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: var(--radius);
+  border: 1px solid rgba(212, 166, 86, 0.38);
+  background: rgba(212, 166, 86, 0.1);
+  color: var(--gold);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  line-height: 1.3;
+  white-space: nowrap;
+}
+
 /* Status: a dot and words. Green is fine, amber is waiting, red is broken, grey is off. */
 
 .pill-badge {

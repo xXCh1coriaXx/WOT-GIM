@@ -1,6 +1,6 @@
 # WOT G.I.M
 
-**Graphics Improvement Mod for World of Tanks (EU).** Sharper tanks, deeper shadows, nicer water, and smoother frame times—built for your own PC.
+**WoT 2.5 — Graphics & Performance Overhaul for World of Tanks (EU).** Sharper tanks, deeper shadows, nicer water, and smoother frame times—built for your own PC.
 
 WOT G.I.M uses local AI upscaling to bring out crisp detail on your favourite tanks and camouflages, and adds extra graphics and CPU tuning options the game doesn't have. Everything stays non-destructive: one click puts World of Tanks back to stock.
 
@@ -19,7 +19,7 @@ WOT G.I.M uses local AI upscaling to bring out crisp detail on your favourite ta
 - **Camera Studio & Replays:** Browse battles by day, damage, or mastery, and press **F3**/**F4** in replays for a free camera, slow motion, depth blur, and 5 film looks.
 <!-- ![Camera Studio free camera with film look in a replay](docs/images/showcase-camera-studio-film.jpg) -->
 
-> **Requirements:** Windows 10 or 11 (64-bit) and the EU version of World of Tanks. See the [changelog](CHANGELOG.md) for what's new in **1.3.0**.
+> **Requirements:** Windows 10 or 11 (64-bit) and the EU version of World of Tanks. See the [changelog](CHANGELOG.md) for what's new in **1.3.1**.
 
 ---
 

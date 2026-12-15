@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.3.1 (15 December 2026)
+
+- **Native Task Manager name & icon:** Embedded Windows PE `VERSIONINFO` (`FileDescription: WOT G.I.M — WoT 2.5`) and `favicon.ico` directly into `wot-gim.exe` so Task Manager, Explorer, and the Taskbar show the mod's name and icon cleanly.
+- **Tactical `WoT 2.5` branding:** Added `WoT 2.5` branding to the window title, header badge, startup splash subtitle, and README while preserving all `WOT-GIM` paths and upgrade compatibility.
+
 ## 1.3.0 (15 December 2026)
 
 Major architecture, performance, and UX upgrade featuring a native Rust desktop host, ~10× lower idle RAM & startup latency, a branded startup splash animation, and organized research documentation:
