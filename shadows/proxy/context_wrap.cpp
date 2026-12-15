@@ -26,6 +26,8 @@ ProxyContext::ProxyContext(ProxyDevice* device, ID3D11DeviceContext* realContext
       m_activeShadowUpgraded32(false),
       m_frontCull(false),
       m_gradingBound(false),
+      m_pyramidBound(false),
+      m_pyramidPending(false),
       m_lastDsv(nullptr),
       m_lastDsvValid(false),
       m_loggedFirstShadowBind(false),
@@ -158,6 +160,8 @@ void ProxyContext::ResetTrackedState() {
     m_activeShadowUpgraded32 = false;
     m_frontCull = false;
     m_gradingBound = false;
+    m_pyramidBound = false;
+    m_pyramidPending = false;
     m_lastDsv = nullptr;
     m_lastDsvValid = false;
     m_numViewports = 0;
@@ -394,6 +398,9 @@ void STDMETHODCALLTYPE ProxyContext::OMSetRenderTargets(
     bool changed = UpdateShadowPassState(pDepthStencilView);
 
     m_real->OMSetRenderTargets(NumViews, ppRenderTargetViews, pDepthStencilView);
+    if (m_isImmediate && NumViews >= 4) {
+        m_device->NoteRenderTargets(NumViews, ppRenderTargetViews);
+    }
 
     if (changed) {
         ApplyScaledViewports();

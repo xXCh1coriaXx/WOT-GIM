@@ -80,7 +80,8 @@ ProxyConfig g_config = {
     false,    // wrapAllCallers
     1,        // logLevel
     0,        // frontCullVsCount
-    {}        // frontCullVs
+    {},       // frontCullVs
+    true      // sniperShadowFocus
 };
 
 INIT_ONCE g_initOnce = INIT_ONCE_STATIC_INIT;
@@ -226,6 +227,7 @@ BOOL CALLBACK InitOnceCallback(PINIT_ONCE /*initOnce*/, PVOID param, PVOID* /*co
             ReadIniFloat(iniPath, L"TreeShadowDistance", 12.0f), 12.0f, 150.0f, 12.0f);
         g_config.wrapAllCallers = GetPrivateProfileIntW(L"ShadowProxy", L"WrapAllCallers", 0, iniPath) != 0;
         g_config.logLevel = static_cast<int>(GetPrivateProfileIntW(L"ShadowProxy", L"LogLevel", 1, iniPath));
+        g_config.sniperShadowFocus = GetPrivateProfileIntW(L"ShadowProxy", L"SniperShadowFocus", 1, iniPath) != 0;
         wchar_t list[512] = {};
         GetPrivateProfileStringW(L"ShadowProxy", L"FrontCullCasterVS", L"", list, 512, iniPath);
         for (wchar_t* p = list; *p && g_config.frontCullVsCount < 16;) {

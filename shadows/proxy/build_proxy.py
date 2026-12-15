@@ -35,6 +35,7 @@ STAGE7_INDEX = 7
 GRADING_FXO_PATH = "shaders/post_processing/wg_color_grading.10.dx11.fxo"
 GRADING_INDEX = 10  # the pass that writes the finished picture in the captured frames
 CINEMA_HLSL = PROXY_DIR / "cinematic_camera.hlsl"
+TANK_PROBE_HLSL = PROXY_DIR / "tank_probe.hlsl"
 GENERATED_DIR = DIST_PROXY_DIR / "generated"
 
 FORBIDDEN_IMPORT_PREFIXES = ("d3d11.dll", "libstdc++", "libgcc", "libwinpthread")
@@ -223,6 +224,21 @@ def write_cinema_header() -> Path:
     return header
 
 
+def write_tank_probe_header() -> Path:
+    """tank_probe.hlsl, compiled into a header the proxy includes."""
+    source = TANK_PROBE_HLSL.read_bytes()
+    lines = ["// Made by build_proxy.py from tank_probe.hlsl. Do not edit.", "#pragma once", ""]
+    for symbol, entry, profile in (("kTankProbeVs", "vs_main", "vs_5_0"), ("kTankProbePs", "main", "ps_5_0")):
+        code = compile_hlsl(source, entry, profile, TANK_PROBE_HLSL.name)
+        lines.append(f"static const unsigned char {symbol}[{len(code)}] = {{")
+        lines.extend("    " + ", ".join(f"0x{b:02x}" for b in code[i:i + 16]) + "," for i in range(0, len(code), 16))
+        lines.append("};")
+    GENERATED_DIR.mkdir(parents=True, exist_ok=True)
+    header = GENERATED_DIR / "tank_probe_dxbc.h"
+    write_atomic(header, ("\n".join(lines) + "\n").encode("ascii"))
+    return header
+
+
 def write_manifest_header() -> None:
     data = json.loads((PROXY_DIR.parents[1] / "client_manifest.json").read_text("utf-8"))
     write_atomic(PROXY_DIR / "generated_manifest.h", manifest_header(data).encode("ascii"))
@@ -233,7 +249,8 @@ def manifest_header(data: dict) -> str:
     header = ("// Generated from client_manifest.json by build_proxy.py\n#pragma once\n"
               f"constexpr unsigned kClientTimestamp = {data['pe_timestamp']:#x}u;\n"
               f"constexpr unsigned kClientImageSize = {data['image_size']:#x}u;\n")
-    for key in ("LEGACY_A2", "PATCH_A1", "PATCH_A2_HOOK", "PATCH_A2_CAVE", "PATCH_B", "PATCH_C"):
+    for key in ("LEGACY_A2", "PATCH_A1", "PATCH_A2_HOOK", "PATCH_A2_CAVE", "PATCH_B", "PATCH_C",
+                "SNIPER_CORNER_CALL", "SNIPER_RANGE_CALL", "FIT_CORNERS"):
         offsets = data["OFF_" + key]
         delta = data["preset_rva_delta" if key == "PATCH_C" else "text_rva_delta"]
         if isinstance(offsets, list):
@@ -247,6 +264,7 @@ def manifest_header(data: dict) -> str:
 def build_artifacts(zig: Path) -> tuple[Path, Path, Path]:
     DIST_PROXY_DIR.mkdir(parents=True, exist_ok=True)
     write_cinema_header()
+    write_tank_probe_header()
     out_dll = DIST_PROXY_DIR / "d3d11.dll"
     out_ini = DIST_PROXY_DIR / "eu_shadow_proxy.ini"
     out_test = DIST_PROXY_DIR / "test_proxy.exe"
@@ -260,6 +278,7 @@ def build_artifacts(zig: Path) -> tuple[Path, Path, Path]:
         PROXY_DIR / "post_process.cpp",
         PROXY_DIR / "config.cpp",
         PROXY_DIR / "cinema.cpp",
+        PROXY_DIR / "sniper_focus.cpp",
         PROXY_DIR / "exports_fwd.S",
         PROXY_DIR / "d3d11.def",
     ]

@@ -25,6 +25,8 @@ struct ProxyConfig {
     // here are rasterized with front faces culled (back-face casters).
     uint32_t frontCullVsCount;
     uint64_t frontCullVs[16];
+    // Sniper focus band and sunward cascade reach (sniper_focus.cpp).
+    bool sniperShadowFocus;
 };
 
 constexpr unsigned int FWD_EXPORT_COUNT = 49;

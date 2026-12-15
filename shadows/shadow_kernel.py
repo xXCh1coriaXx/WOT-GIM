@@ -188,16 +188,25 @@ TREE_TAPS = 6
 # Start easing the visibility curve once the filter spans this many pixels.
 # At twice that width use full smoothstep (peak slope 1.5, no clipping).
 SHARP_EDGE_PIXELS = 1.5
+# Up to this many smoothsteps in a row on magnified edges: 2 reaches peak slope 2.25 at three
+# times SHARP_EDGE_PIXELS, still monotonic. The stable own-vehicle cascade (7.5 mm texels,
+# EU captures 2026-12-15) is ~4 px per texel in close-ups, so one smoothstep left soft edges.
+SHARPEN_PASSES = 2.0
 
 # The stock bounds in cb0[49 + cascade] keep 12 texels of the 2048x3072 atlas free on every
 # side for its wide filter. Clamping there moves the taps of receivers near the border onto
 # unrelated texels. Give back all but half a texel.
 BOUNDS_MARGIN = (11.5 / 2048, 11.5 / 3072)
 
-# The near cascade blends into the next one over this many metres (stock: 4), because the
-# next one's texels are about ten times larger.
-NEAR_BLEND_METRES = 2.0
+# The near cascade blends into the next one over this share of its box half-size (stock: a flat
+# 4 m), kept between these limits: ~2 m on the arcade box (half ~14 m), where the next cascade's
+# texels are ten times larger, and several metres on the sniper focus band (half 30-40 m),
+# where a 2 m fade left a visible seam (EU captures 16278, 22623).
+NEAR_BLEND_SHARE = 0.15
+NEAR_BLEND_MIN_METRES = 2.0
+NEAR_BLEND_MAX_METRES = 8.0
 STOCK_NEAR_BLEND_METRES = 4.0
+NEAR_CASCADE_HALF_ROW = 29  # cb0: g_cascadeData[7 * 2 + 6], the near cascade box half-extents
 
 ADD = 0x00
 AND = 0x01
@@ -342,8 +351,10 @@ def _receiver_slope():
     yield _instruction(MIN, _dest(b, "x"), _temp(b, "x"), _temp(a, "y"))
     # The edge is DYNAMIC_TAPS - 1 texels wide, and 1 / sqrt(|det|) is screen pixels per texel.
     yield _instruction(RSQ, _dest(b, "y"), _abs(_temp(a, "x")))
-    yield _instruction(MAD | SATURATE, _dest(b, "y"), _temp(b, "y"),
+    yield _instruction(MAD, _dest(b, "y"), _temp(b, "y"),
                        _float_literal((DYNAMIC_TAPS - 1) / SHARP_EDGE_PIXELS), _float_literal(-1.0))
+    yield _instruction(MAX, _dest(b, "y"), _temp(b, "y"), _float_literal(0.0))
+    yield _instruction(MIN, _dest(b, "y"), _temp(b, "y"), _float_literal(SHARPEN_PASSES))
 
 
 def _pcf(registers, atlas_slot=2, clamp_unit_uv=False, receiver_bias="none"):
@@ -438,12 +449,18 @@ def _pcf(registers, atlas_slot=2, clamp_unit_uv=False, receiver_bias="none"):
     if receiver_bias == "none":
         yield _instruction(MIN, _dest(*registers.result), visibility, _float_literal(1.0))
         return
-    # Lerp from v to smoothstep(v). Unlike a clamped contrast gain, this keeps
-    # weak coverage on thin details. Reuse the now-dead row accumulator.
-    yield _instruction(MAD, _dest(TEXEL, "z"), _neg(visibility), visibility, visibility)
-    yield _instruction(MUL, _dest(TEXEL, "z"), row, _temp(GRADIENT, "y"))
-    yield _instruction(MAD, _dest(GRADIENT, "y"), visibility, _float_literal(2.0), _float_literal(-1.0))
-    yield _instruction(MAD | SATURATE, _dest(*registers.result), row, _temp(GRADIENT, "y"), visibility)
+    # Lerp from v to smoothstep(v), then from that to smoothstep(smoothstep(v)): weights
+    # min(s, 1) and s - min(s, 1). Unlike a clamped contrast gain, this keeps weak coverage on
+    # thin details. Reuse the now-dead row accumulator and pair weights.
+    first, second, eased = _temp(PAIR, "x"), _temp(PAIR, "y"), _temp(PAIR, "z")
+    yield _instruction(MIN, _dest(PAIR, "x"), _temp(GRADIENT, "y"), _float_literal(1.0))
+    yield _instruction(ADD, _dest(PAIR, "y"), _temp(GRADIENT, "y"), _neg(first))
+    for weight, source, target in ((first, visibility, _dest(PAIR, "z")),
+                                   (second, eased, _dest(*registers.result))):
+        yield _instruction(MAD, _dest(TEXEL, "z"), _neg(source), source, source)
+        yield _instruction(MUL, _dest(TEXEL, "z"), row, weight)
+        yield _instruction(MAD, _dest(GRADIENT, "y"), source, _float_literal(2.0), _float_literal(-1.0))
+        yield _instruction(MAD | SATURATE, target, row, _temp(GRADIENT, "y"), source)
 
 
 def _ease_transitions(instructions, blended):
@@ -470,15 +487,29 @@ def _ease_transitions(instructions, blended):
 
 
 def _shorten_near_blend(instructions):
-    """Scale the near cascade's blend distance: the one `mul_sat r, r, 0.25` per stage."""
+    """Size the near cascade's blend from its box: the one `mul_sat r, r, 0.25` per stage.
+
+    SCRATCH.x = 1 / clamp(NEAR_BLEND_SHARE * max(half.x, half.y), min, max) replaces the literal.
+    """
     stock, = _float_literal(1.0 / STOCK_NEAR_BLEND_METRES)[1:]
-    wanted, = _float_literal(1.0 / NEAR_BLEND_METRES)[1:]
     matches = [i for i, words in enumerate(instructions)
                if _opcode(words) == MUL and words[0] & SATURATE and words.count(stock) == 3]
     if len(matches) != 1:
         raise ValueError("Unexpected near-cascade blend distance in stock shader program")
-    words = instructions[matches[0]]
-    instructions[matches[0]] = tuple(wanted if word == stock else word for word in words)
+    index = matches[0]
+    words = instructions[index]
+    if len(words) != 10 or words[5] != 0x4002:  # dst (2) + temp source (2) + vec4 literal (5)
+        raise ValueError("Unexpected near-cascade blend operands in stock shader program")
+    blend = _temp(SCRATCH, "x")
+    instructions[index:index + 1] = [
+        _instruction(MAX, _dest(SCRATCH, "x"), _constant(0, NEAR_CASCADE_HALF_ROW, "x"),
+                     _constant(0, NEAR_CASCADE_HALF_ROW, "y")),
+        _instruction(MUL, _dest(SCRATCH, "x"), blend, _float_literal(NEAR_BLEND_SHARE)),
+        _instruction(MAX, _dest(SCRATCH, "x"), blend, _float_literal(NEAR_BLEND_MIN_METRES)),
+        _instruction(MIN, _dest(SCRATCH, "x"), blend, _float_literal(NEAR_BLEND_MAX_METRES)),
+        _instruction(DIV, _dest(SCRATCH, "x"), _float_literal(1.0), blend),
+        _instruction(MUL | SATURATE, (words[1], words[2]), (words[3], words[4]), _temp(SCRATCH, "xxxx")),
+    ]
 
 
 def _checker_bounds(cell, masks, uv_scale, uv_offset, cell_count):

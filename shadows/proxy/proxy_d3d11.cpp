@@ -238,6 +238,11 @@ void ApplyWotBinaryPatches() {
                 }
                 memcpy(entry + 0x14u, &lambda0, sizeof(float));
                 memcpy(entry + 0x18u, &lambda1, sizeof(float));
+                // +0x1D: per-cascade stable-fit mask. Stock 0xFE leaves the nearest
+                // (own-vehicle) cascade unsnapped and camera-sized, so it crawls.
+                if (entry[0x1du] == 0xFEu) {
+                    entry[0x1du] = 0xFFu;
+                }
                 DWORD dummy = 0;
                 VirtualProtect(entry, 0x38u, oldProt, &dummy);
             } else {
@@ -245,7 +250,7 @@ void ApplyWotBinaryPatches() {
             }
         }
         if (patchedAny) {
-            ProxyLog(1, "Binary patch C applied: DynamicShadows presets 0..2 maxDist->%.1fm, treeDist->%.1fm, lambda=%.4f/%.4f at RVA 0x3b9a910",
+            ProxyLog(1, "Binary patch C applied: DynamicShadows presets 0..2 maxDist->%.1fm, treeDist->%.1fm, lambda=%.4f/%.4f, stable near cascade at RVA 0x3b9a910",
                      static_cast<double>(cfg.dynamicShadowDistance),
                      static_cast<double>(cfg.treeShadowDistance),
                      static_cast<double>(lambda0), static_cast<double>(lambda1));
@@ -257,6 +262,23 @@ void ApplyWotBinaryPatches() {
         g_binaryPatchAActive = true;
         ProxyLog(1, "Detected on-disk Patch A trampoline at RVA 0x2ac9278; PerView CB fast-path active");
     }  // if (cfg.binaryPatch)
+
+    // Stable fit for the nearest (own-vehicle) cascade, in memory, so it does not depend on the
+    // on-disk exe patch: preset byte +0x1D is the per-cascade stable-fit mask (stock 0xFE).
+    // The sniper focus hook lives in that fit, so it needs this too.
+    uint32_t stabilized = 0;
+    for (uint32_t p = 0; p < 3; ++p) {
+        uint8_t* mask = base + RVA_PATCH_C[p] + 0x1du;
+        DWORD oldProt = 0;
+        if ((*mask == 0xFEu || *mask == 0xFFu) && VirtualProtect(mask, 1, PAGE_READWRITE, &oldProt)) {
+            *mask = 0xFFu;
+            DWORD dummy = 0;
+            VirtualProtect(mask, 1, oldProt, &dummy);
+            ++stabilized;
+        }
+    }
+    ProxyLog(1, "Stable near shadow cascade: %u/3 presets", stabilized);
+    sniper_focus::Install(base);
 }
 
 

@@ -42,18 +42,43 @@ class FilterTests(unittest.TestCase):
         self.assertEqual(_count(self.tree, sk.RSQ), 0)
 
     def test_magnification_blends_to_smoothstep_without_clipping_faint_edges(self):
-        # The normalized PCF result v is adjusted by strength * v*(1-v)*(2*v-1).
+        # Strength s in [0, SHARPEN_PASSES]: v eases toward smoothstep(v) with weight min(s, 1),
+        # then toward smoothstep of that with weight s - min(s, 1).
         v = sk._temp(*sk.PCF_BLEND_PRIMARY_9.visibility)
         row = sk._temp(sk.TEXEL, "z")
         strength = sk._temp(sk.GRADIENT, "y")
-        self.assertIn(sk._instruction(sk.MAD | sk.SATURATE, sk._dest(sk.GRADIENT, "y"),
-                                      strength, sk._float_literal(2), sk._float_literal(-1)), self.tank)
-        self.assertEqual(self.tank[-4:], [
-            sk._instruction(sk.MAD, sk._dest(sk.TEXEL, "z"), sk._neg(v), v, v),
-            sk._instruction(sk.MUL, sk._dest(sk.TEXEL, "z"), row, strength),
-            sk._instruction(sk.MAD, sk._dest(sk.GRADIENT, "y"), v, sk._float_literal(2), sk._float_literal(-1)),
-            sk._instruction(sk.MAD | sk.SATURATE, sk._dest(*sk.PCF_BLEND_PRIMARY_9.result), row, strength, v),
+        first, second, eased = sk._temp(sk.PAIR, "x"), sk._temp(sk.PAIR, "y"), sk._temp(sk.PAIR, "z")
+        self.assertIn(sk._instruction(sk.MIN, sk._dest(sk.GRADIENT, "y"), strength,
+                                      sk._float_literal(sk.SHARPEN_PASSES)), self.tank)
+        ease = []
+        for weight, source, target in ((first, v, sk._dest(sk.PAIR, "z")),
+                                       (second, eased, sk._dest(*sk.PCF_BLEND_PRIMARY_9.result))):
+            ease += [
+                sk._instruction(sk.MAD, sk._dest(sk.TEXEL, "z"), sk._neg(source), source, source),
+                sk._instruction(sk.MUL, sk._dest(sk.TEXEL, "z"), row, weight),
+                sk._instruction(sk.MAD, sk._dest(sk.GRADIENT, "y"), source, sk._float_literal(2),
+                                sk._float_literal(-1)),
+                sk._instruction(sk.MAD | sk.SATURATE, target, row, strength, source),
+            ]
+        self.assertEqual(self.tank[-10:], [
+            sk._instruction(sk.MIN, sk._dest(sk.PAIR, "x"), strength, sk._float_literal(1)),
+            sk._instruction(sk.ADD, sk._dest(sk.PAIR, "y"), strength, sk._neg(first)),
+            *ease,
         ])
+
+        def curve(x, s):
+            for w in (min(s, 1.0), s - min(s, 1.0)):
+                x = min(max(x + w * x * (1 - x) * (2 * x - 1), 0.0), 1.0)
+            return x
+
+        smooth = lambda x: x * x * (3 - 2 * x)  # noqa: E731
+        xs = [i / 200 for i in range(201)]
+        for s in (0.0, 0.5, 1.0, 1.5, sk.SHARPEN_PASSES):
+            ys = [curve(x, s) for x in xs]
+            self.assertTrue(all(b >= a - 1e-12 for a, b in zip(ys, ys[1:])), s)  # monotonic, no clipping
+            self.assertGreater(curve(0.05, s), 0.0)  # faint coverage survives
+        for x in xs:
+            self.assertAlmostEqual(curve(x, 2.0), smooth(smooth(x)))
 
     def test_secondary_filter_reuses_unconditional_derivatives(self):
         layout = sk.STOCK_LAYOUTS[7]
@@ -103,7 +128,21 @@ class NearBlendTests(unittest.TestCase):
         far = self._mul_sat(1 / 7, 1 / 7, 1 / 7, 0)
         program = [far, self._mul_sat(0.25, 0.25, 0, 0.25)]
         sk._shorten_near_blend(program)
-        self.assertEqual(program, [far, self._mul_sat(0.5, 0.5, 0, 0.5)])
+        self.assertEqual(program[0], far)
+        blend = sk._temp(sk.SCRATCH, "x")
+        self.assertEqual(program[1], sk._instruction(
+            sk.MAX, sk._dest(sk.SCRATCH, "x"), sk._constant(0, 29, "x"), sk._constant(0, 29, "y")))
+        self.assertEqual(program[-2], sk._instruction(sk.DIV, sk._dest(sk.SCRATCH, "x"),
+                                                      sk._float_literal(1), blend))
+        self.assertEqual(program[-1], sk._instruction(sk.MUL | sk.SATURATE, sk._dest(3, "xyw"),
+                                                      sk._temp(3, "xyxw"), sk._temp(sk.SCRATCH, "xxxx")))
+
+    def test_near_blend_scales_with_the_box(self):
+        def blend(half):
+            return min(max(sk.NEAR_BLEND_SHARE * half, sk.NEAR_BLEND_MIN_METRES), sk.NEAR_BLEND_MAX_METRES)
+        self.assertAlmostEqual(blend(14.0), 2.1)  # arcade near box: about the old 2 m
+        self.assertGreater(blend(35.0), 5.0)  # sniper focus band
+        self.assertEqual(blend(400.0), sk.NEAR_BLEND_MAX_METRES)
 
     def test_ease_only_the_distance_weights_in_each_layout(self):
         for blended in (False, True):
@@ -116,7 +155,7 @@ class NearBlendTests(unittest.TestCase):
                                                    sk._float_literal(1)))
                 sk._ease_transitions(program, blended)
                 for i, target in enumerate(weights):
-                    start = int(blended) + 4 * i + 1
+                    start = 6 * int(blended) + 4 * i + 1
                     curve = program[start:start + 3]
                     self.assertEqual([sk._opcode(op) for op in curve], [sk.MAD, sk.MUL, sk.MUL])
                     self.assertEqual(curve[-1][1:3], sk._dest(*target))

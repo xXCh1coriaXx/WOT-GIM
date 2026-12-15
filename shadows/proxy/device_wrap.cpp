@@ -127,7 +127,9 @@ ProxyDevice::ProxyDevice(ID3D11Device* realDevice, ID3D11DeviceContext* realImme
       m_frontCullVsCount(0),
       m_frontCullVs(),
       m_gradingPsCount(0),
-      m_gradingPs() {
+      m_gradingPs(),
+      m_depthPyramidPsCount(0),
+      m_depthPyramidPs() {
     if (m_real) {
         IDXGIDevice1* realDxgi1 = nullptr;
         IDXGIDevice* realDxgi = nullptr;
@@ -158,6 +160,11 @@ ProxyDevice::~ProxyDevice() {
         m_gradingPs[i]->Release();
     }
     m_gradingPsCount = 0;
+    m_aimProbe.Release();
+    for (LONG i = 0; i < m_depthPyramidPsCount; ++i) {
+        m_depthPyramidPs[i]->Release();
+    }
+    m_depthPyramidPsCount = 0;
 
     if (m_rsCache) {
         for (size_t i = 0; i < m_rsCacheCount; ++i) {

@@ -79,8 +79,23 @@ HRESULT STDMETHODCALLTYPE ProxyDevice::CreatePixelShader(
     ID3D11ClassLinkage* pClassLinkage,
     ID3D11PixelShader** ppPixelShader) {
     HRESULT hr = m_real->CreatePixelShader(pShaderBytecode, BytecodeLength, pClassLinkage, ppPixelShader);
-    if (FAILED(hr) || !ppPixelShader || !*ppPixelShader || !pShaderBytecode || !GetProxyConfig().enabled ||
-        !cinema::IsGradingShader(ShaderBytecodeHash(pShaderBytecode, BytecodeLength))) {
+    if (FAILED(hr) || !ppPixelShader || !*ppPixelShader || !pShaderBytecode || !GetProxyConfig().enabled) {
+        return hr;
+    }
+    const uint64_t hash = ShaderBytecodeHash(pShaderBytecode, BytecodeLength);
+    if (hash == sniper_focus::kDepthPyramidPs && GetProxyConfig().sniperShadowFocus) {
+        AcquireSRWLockExclusive(&m_frontCullLock);
+        const LONG n = m_depthPyramidPsCount;
+        if (n < kMaxDepthPyramidPs) {
+            (*ppPixelShader)->AddRef();
+            m_depthPyramidPs[n] = *ppPixelShader;
+            InterlockedExchange(&m_depthPyramidPsCount, n + 1);
+        }
+        ReleaseSRWLockExclusive(&m_frontCullLock);
+        ProxyLog(1, "Depth pyramid PS registered (%ld, sniper focus)", static_cast<long>(n + 1));
+        return hr;
+    }
+    if (!cinema::IsGradingShader(hash)) {
         return hr;
     }
     AcquireSRWLockExclusive(&m_frontCullLock);
@@ -99,6 +114,10 @@ void STDMETHODCALLTYPE ProxyContext::PSSetShader(
     ID3D11PixelShader* pPixelShader, ID3D11ClassInstance* const* ppClassInstances, UINT NumClassInstances) {
     m_real->PSSetShader(pPixelShader, ppClassInstances, NumClassInstances);
     m_gradingBound = m_isImmediate && pPixelShader && m_device->IsGradingPS(pPixelShader);
+    const bool pyramid = m_isImmediate && m_device->IsDepthPyramidPS(pPixelShader);
+    // Mip 0 is complete when the mip builder first runs: read it once per run of pyramid draws.
+    m_pyramidPending = pyramid && (m_pyramidPending || !m_pyramidBound);
+    m_pyramidBound = pyramid;
 }
 
 void STDMETHODCALLTYPE ProxyContext::DrawIndexed(
@@ -107,12 +126,20 @@ void STDMETHODCALLTYPE ProxyContext::DrawIndexed(
     if (m_gradingBound) {
         m_device->AfterGrading(m_real);
     }
+    if (m_pyramidPending) {
+        m_pyramidPending = false;
+        m_device->AfterDepthPyramid(m_real);
+    }
 }
 
 void STDMETHODCALLTYPE ProxyContext::Draw(UINT VertexCount, UINT StartVertexLocation) {
     m_real->Draw(VertexCount, StartVertexLocation);
     if (m_gradingBound) {
         m_device->AfterGrading(m_real);
+    }
+    if (m_pyramidPending) {
+        m_pyramidPending = false;
+        m_device->AfterDepthPyramid(m_real);
     }
 }
 

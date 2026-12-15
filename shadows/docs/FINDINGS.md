@@ -3,7 +3,7 @@
 ## Invariants
 
 - Measure the bound resources (`srvs`) and GPU pass timings; shader names alone can mislead. Replay timings are not live FPS. The user supplies in-game checks; do not control the game.
-- Dynamic shadow stages 1–16 use 4×4 taps, sharpen magnified edges, read to the atlas border, and blend over 1 m. Trees are unchanged.
+- Dynamic shadow stages 1–16 use 4×4 taps, ease magnified edges by up to 2 smoothsteps (`SHARPEN_PASSES`), read to the atlas border, and blend the near cascade over 15% of its box (2–8 m, cb0[29]). Trees are unchanged.
 - `asm_soft.hlsl` widens scenery filtering with blocker distance and coarse atlas levels; clamp reads to each 256-texel tile.
 - Front-cull proxy targets rigid tank casters by **vertex** shader hash: `b3a74bec86f9cb71` (`PBS_tank_colourised`) and `be04eb514ea30424` (`PBS_tank`). Never select by their shared pixel shader. One-sided cut-out parts stay excluded. WARP coverage exists; in-game check remains open.
 - Receiver-bias cap: 0.5 cm (`8.5e-6`) with proxy front-culling; 2 cm (`3.5e-5`) below 2500 atlas texels to avoid 1× self-shadow bands. Do not apply 0.5 cm to stock 1×.
@@ -19,6 +19,7 @@
 | Scenery filtering | Blocker-distance widening; coarse mips avoid extra reads. | Dashes/dotted grid in some saved frames; check motion and tile edges. |
 | Tank casters | Back-face draw permits lower bias; only two rigid VS hashes are targeted. | Skinned, track and destructible casters are not covered. Confirm affected parts. |
 | Cascades | Stock target query can collapse the nearest cascade in Cupola. Patch uses `max(calculated, target distance + 3 m)` only before cascade 2; alternate path at `0x2AC5DD2` skips query. | Very wide FOV makes the normal 19.4 m split cover a wide view. FOV rewrite needs ~24 bytes; only 22 bytes remained after caster-bias cave. No change made. |
+| Cascades (stable fit) | Preset +0x1D is the stable-fit mask; the proxy sets `0xFF` (stock `0xFE` sized the near cascade by camera offset, unsnapped: it crawled). Fit 0x2af7100 puts the near plane radius + arg7 (500 m) + 15 m before the sphere centre, so far cascades reached less sunward and the airship shadow flipped with distance (32334-33585). `sniper_focus.cpp` hooks both corner calls (cascade = (arg9 - arg6 + 0xA38) / 36; engine jobs use several threads), extends arg7 so every near plane reaches the camera, and while zoomed puts the sharp tile on a band: any tank in view (GPU 160×90 grid, G-buffer 0 alpha 5/255) at once, else central depths. A crosshair-point window popped (19888-22637). | Confirmed in game 2026-12-15. |
 | Atlas modes | Dynamic atlas scale 2–4 tested with WARP; tree scale independent. | User review of visuals, memory and performance. |
 | AO / SSR | Stock AO restored. SSR/water draws examined bind R32F; AO stages 9–10 use low-precision depth without Hi-Z. | Capture active draw and bindings before any depth-halo replacement. |
 | Terrain | Captures show displacement fade to 120 m, tessellation up to 17 near camera fading by 70 m, gated by track marks. | Detailed Ground Relief is an unshipped experiment; look, track contact, shadows and cost unverified. |

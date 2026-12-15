@@ -9,6 +9,7 @@
 #include <stdint.h>
 
 #include "cinema.h"
+#include "sniper_focus.h"
 
 bool GuidEquals(REFGUID a, REFGUID b);
 
@@ -49,6 +50,17 @@ public:
         }
         return false;
     }
+    bool IsDepthPyramidPS(ID3D11PixelShader* ps) const {
+        const LONG n = m_depthPyramidPsCount;  // published after its slot is written
+        for (LONG i = 0; i < n; ++i) {
+            if (ps && m_depthPyramidPs[i] == ps) {
+                return true;
+            }
+        }
+        return false;
+    }
+    void AfterDepthPyramid(ID3D11DeviceContext* realImmediate) { m_aimProbe.AfterPyramidDraw(m_real, realImmediate); }
+    void NoteRenderTargets(UINT count, ID3D11RenderTargetView* const* views) { m_aimProbe.NoteRenderTargets(count, views); }
     bool IsGradingPS(ID3D11PixelShader* ps) const {
         const LONG n = m_gradingPsCount;  // published after its slot is written
         for (LONG i = 0; i < n; ++i) {
@@ -281,6 +293,12 @@ private:
     static constexpr LONG kMaxGradingPs = 32;
     volatile LONG m_gradingPsCount;
     ID3D11PixelShader* m_gradingPs[kMaxGradingPs];
+    // The depth pyramid's mip builder: the sniper focus reduces the view right after it.
+    // The .10 and .11 effects may each create an object from identical bytecode.
+    static constexpr LONG kMaxDepthPyramidPs = 8;
+    volatile LONG m_depthPyramidPsCount;
+    ID3D11PixelShader* m_depthPyramidPs[kMaxDepthPyramidPs];
+    sniper_focus::AimProbe m_aimProbe;
     cinema::Filter m_cinema;
 };
 
@@ -586,6 +604,8 @@ private:
     bool m_activeShadowUpgraded32;
     bool m_frontCull;  // bound VS is a FrontCullCasterVS
     bool m_gradingBound;  // bound PS is the game's colour grading (immediate context only)
+    bool m_pyramidBound;  // bound PS builds the depth pyramid (immediate context only)
+    bool m_pyramidPending;  // first pyramid draw of this run not seen yet
     ID3D11DepthStencilView* m_lastDsv;
     bool m_lastDsvValid;
     bool m_loggedFirstShadowBind;

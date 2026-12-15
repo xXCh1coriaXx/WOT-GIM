@@ -114,6 +114,19 @@ SHADOW_FOCUS_PATCHES = (
      bytes.fromhex("ebbe f30f5f7544 f30f117544 eb42 f30f104548 0f2fc6 7638 ebe8")),
 )
 
+# Preset byte +0x1D is the engine's per-cascade "stable fit" bitmask (bit i = cascade i,
+# nearest first). Stock 0xFE leaves the nearest (own-vehicle) cascade on the tight
+# per-frame fit, whose size follows the camera and is not texel-snapped, so tank
+# shadows crawl whenever the camera or vehicle moves. 0xFF gives it the engine's own
+# bounding-sphere fit with texel snapping (EU captures 2026-12-15).
+STABLE_CASCADE_MASK_OFFSET = 0x1D
+STOCK_STABLE_CASCADE_MASK = b"\xfe"
+PATCHED_STABLE_CASCADE_MASK = b"\xff"
+STABLE_NEAR_CASCADE_PATCHES = tuple(
+    (offset + STABLE_CASCADE_MASK_OFFSET, STOCK_STABLE_CASCADE_MASK, PATCHED_STABLE_CASCADE_MASK)
+    for offset in OFF_PATCH_C
+)
+
 OFF_PATCH_D_MAIN = _CLIENT_MANIFEST["OFF_PATCH_D_MAIN"]
 
 STOCK_PATCH_D_MAIN = struct.pack("<IIfIIf", 1, 256, 100.0, 0, 0, 0.0)
@@ -155,6 +168,7 @@ class BinaryInspection:
     extended_shadow_detail: bool = False
     target_shadow_focus: bool = False
     fixed_split_weights: bool = False
+    stable_near_cascade: bool = False
 
 def _file_sha256(path: Path) -> str:
     h = sha256()
@@ -281,6 +295,11 @@ def inspect_exe_binary(exe_path: Path) -> BinaryInspection:
     if weights != [stock for _, stock, _ in SPLIT_WEIGHT_PATCHES] and not (fixed_weights and b_patched and c_patched):
         return BinaryInspection("MISMATCH", "Unrecognized dynamic shadow split weights")
 
+    masks = [c[STABLE_CASCADE_MASK_OFFSET:STABLE_CASCADE_MASK_OFFSET + 1] for c in cs]
+    stable_near = masks == [PATCHED_STABLE_CASCADE_MASK] * len(masks)
+    if masks != [STOCK_STABLE_CASCADE_MASK] * len(masks) and not (stable_near and c_patched):
+        return BinaryInspection("MISMATCH", "Unrecognized shadow cascade stability mask")
+
     focus_stock = all(data == patch[1] for data, patch in zip(focus_blocks, SHADOW_FOCUS_PATCHES, strict=True))
     focus_patched = all(data == patch[2] for data, patch in zip(focus_blocks, SHADOW_FOCUS_PATCHES, strict=True))
     if not (focus_stock or (focus_patched and b_patched and c_patched and extended_shadow_detail)):
@@ -349,7 +368,8 @@ def inspect_exe_binary(exe_path: Path) -> BinaryInspection:
             f"Godrays={godray_label}, ASM={asm_label}"
             + (", Detailed shadow range extended" if extended_shadow_detail else "")
             + (", Fixed split weights" if fixed_weights else "")
-            + (f", Camera-target focus={TARGET_SHADOW_FOCUS_RANGE:g}m" if focus_patched else ""),
+            + (f", Camera-target focus={TARGET_SHADOW_FOCUS_RANGE:g}m" if focus_patched else "")
+            + (", Stable near cascade" if stable_near else ""),
             dynamic_dist=c0_vals[0],
             tree_dist=c0_vals[1],
             caster_bias_scale=round(caster_scale, 4),
@@ -359,6 +379,7 @@ def inspect_exe_binary(exe_path: Path) -> BinaryInspection:
             extended_shadow_detail=extended_shadow_detail,
             target_shadow_focus=focus_patched,
             fixed_split_weights=fixed_weights,
+            stable_near_cascade=stable_near,
         )
     if caster_stock and b_stock and c_stock and d_valid and (d_patched or e_patched):
         return BinaryInspection(
@@ -395,6 +416,7 @@ STOCK_EXE_REGIONS = {
     **dict(zip((offset + 0x0C for offset in OFF_PATCH_C), (STOCK_PATCH_C_01, STOCK_PATCH_C_01, STOCK_PATCH_C_2), strict=True)),
     **{offset: stock for offset, stock, _ in SHADOW_FOCUS_PATCHES},
     **{offset: stock for offset, stock, _ in SPLIT_WEIGHT_PATCHES},
+    **{offset: stock for offset, stock, _ in STABLE_NEAR_CASCADE_PATCHES},
     OFF_PATCH_D_MAIN: STOCK_PATCH_D_MAIN,
     OFF_PATCH_D_STEP: STOCK_PATCH_D_STEP,
     OFF_PATCH_E_ASM: STOCK_PATCH_E_ASM,
@@ -422,6 +444,7 @@ def _exe_patch_regions(
         tree_dist = _clamp_float(settings.tree_shadow_distance, 12.0, 150.0)
         splits = split_lambdas(dyn_dist, settings.extend_shadow_detail)
         regions.update({offset: tuned for offset, _, tuned in SPLIT_WEIGHT_PATCHES})
+        regions.update({offset: tuned for offset, _, tuned in STABLE_NEAR_CASCADE_PATCHES})
         for offset in OFF_PATCH_B:
             regions[offset] = PATCHED_PATCH_B
         for offset, distance in zip(OFF_PATCH_C, (tree_dist, tree_dist, 0.0), strict=True):

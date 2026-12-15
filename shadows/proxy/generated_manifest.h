@@ -8,3 +8,6 @@ constexpr unsigned RVA_PATCH_A2_HOOK = 0x2ac9278u;
 constexpr unsigned RVA_PATCH_A2_CAVE = 0x38395d0u;
 constexpr unsigned RVA_PATCH_B[] = {0x2ac6a09u, 0x2ac6a59u, 0x2ac9090u};
 constexpr unsigned RVA_PATCH_C[] = {0x3b9a910u, 0x3b9a948u, 0x3b9a980u};
+constexpr unsigned RVA_SNIPER_CORNER_CALL = 0x2af7387u;
+constexpr unsigned RVA_SNIPER_RANGE_CALL = 0x2af793du;
+constexpr unsigned RVA_FIT_CORNERS = 0x2af6630u;
