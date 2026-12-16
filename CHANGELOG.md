@@ -13,7 +13,7 @@ Major architecture, performance, and UX upgrade featuring a native Rust desktop 
 - **On-demand Python worker (`unified.worker`):** OpenVINO/Real-ESRGAN upscaling, DXBC shader patching, and setup installs run in a short-lived child process with JSON-lines progress streaming and exit cleanly when finished.
 - **~10× faster Python backend & leak fixes:** Eliminated the 409 MB `attachments._index` RAM leak, 4.6 s `blast_wave` `.pkg` scan, 2.88 s replay-lab re-parse, 552 MB eager `numpy`/OpenBLAS import, and 636 MB in-process OpenVINO load via disk-persisted indexes and bounded LRU caches.
 - **UI/UX, startup splash & comparison fixes:** Added a branded **WOT G.I.M** startup splash animation before first paint, collapsed the 9-request boot waterfall into `GET /api/bootstrap`, fixed the comparison viewer `V` hotkey double-bind and alpha bleed-through (plus wheel-zoom, click-drag pan, and draggable divider), paused off-tab F10 polling, and improved ARIA/keyboard navigation and browser history.
-- **Shadows, CPU optimizer & diagnostics:** Added experimental own-tank subsurface scattering (`own_tank_sss`), CPU optimizer `playlist` & `frame_clock` improvements, diagnostic log export enhancements, and organized all research findings under `docs/findings/`.
+- **Shadows, CPU optimizer & diagnostics:** Added experimental own-tank subsurface scattering (`own_tank_sss`), CPU optimizer **V18** (`playlist` & `frame_clock` improvements, battle-only UI pacing, background threads left to Windows instead of E-core pinning), diagnostic log export enhancements, and organized all research findings under `docs/findings/`.
 
 ## 1.2.0 (15 December 2026)
 
