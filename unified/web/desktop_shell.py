@@ -39,7 +39,7 @@ _SW_RESTORE = 9
 _DESKTOP_APP_ID = "WotGim.Desktop.1"
 _CLOSE_WHILE_JOB_PROMPT = "A build or verification job is still running. Cancel it and close WOT G.I.M?"
 _CLOSE_WITH_UNSAVED_PROMPT = "You have unsaved configuration changes. Discard them and close WOT G.I.M?"
-_DESKTOP_TITLE = "WOT G.I.M — WoT 2.5"
+_DESKTOP_TITLE = "WOT G.I.M — WoT 3.0"
 _DESKTOP_ICON = os.path.join(STATIC_DIR, "favicon.ico")
 DESKTOP_ACTIVATE_PATH = "/api/desktop/activate"
 # Set on the replacement process started by /api/restart: the PID it must outlive before binding.

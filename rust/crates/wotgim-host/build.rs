@@ -124,11 +124,11 @@ BEGIN
         BLOCK "040904B0"
         BEGIN
             VALUE "CompanyName", "WOT G.I.M\0"
-            VALUE "FileDescription", "WOT G.I.M — WoT 2.5\0"
+            VALUE "FileDescription", "WOT G.I.M — WoT 3.0\0"
             VALUE "FileVersion", "{ver_dots}\0"
             VALUE "InternalName", "wot-gim\0"
             VALUE "OriginalFilename", "wot-gim.exe\0"
-            VALUE "ProductName", "WOT G.I.M (WoT 2.5)\0"
+            VALUE "ProductName", "WOT G.I.M (WoT 3.0)\0"
             VALUE "ProductVersion", "{ver_dots}\0"
         END
     END

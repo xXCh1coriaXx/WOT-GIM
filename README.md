@@ -1,6 +1,6 @@
 # WOT G.I.M
 
-**WoT 2.5 — Graphics & Performance Overhaul for World of Tanks (EU).** Sharper tanks, deeper shadows, nicer water, and smoother frame times—built for your own PC.
+**WoT 3.0 — Graphics & Performance Overhaul for World of Tanks (EU).** Sharper tanks, deeper shadows, nicer water, and smoother frame times—built for your own PC.
 
 WOT G.I.M uses local AI upscaling to bring out crisp detail on your favourite tanks and camouflages, and adds extra graphics and CPU tuning options the game doesn't have. Everything stays non-destructive: one click puts World of Tanks back to stock.
 

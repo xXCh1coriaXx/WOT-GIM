@@ -35,7 +35,7 @@ use wotgim_core::win32::{
 use wotgim_core::worker::JobManager;
 use wry::WebViewBuilder;
 
-const APP_TITLE: &str = "WOT G.I.M — WoT 2.5";
+const APP_TITLE: &str = "WOT G.I.M — WoT 3.0";
 const DEFAULT_PORT: u16 = 8742;
 const CLOSE_JOB_PROMPT: &str =
     "A build or verification job is still running. Cancel it and close WOT G.I.M?";
