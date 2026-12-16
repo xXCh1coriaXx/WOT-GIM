@@ -116,6 +116,27 @@ test("The queue under the footer shows only while the log is open", () => {
   assert.match(element("activityQueue").innerHTML, /Tiger/);
 });
 
+test("Garage limits the initial grid and searches and sorts beyond the first batch", () => {
+  const { ui, element } = load();
+  const tanks = Array.from({length: 100}, (_, i) => ({key: "v" + i, display_name: "Tank " + i, tier: 5}));
+  ui.state.config = {tanks, shadows: {}};
+  ui.state.status = {tanks: [{key: "v99", built: true, synced: true, size: 800}]};
+  const cards = () => element("myTanksGrid").innerHTML;
+  ui.renderMyTanks();
+  assert.equal((cards().match(/data-tank-key=/g) || []).length, 60);
+  assert.equal(element("garageMore").hidden, false);
+  element("garageSort").value = "size";
+  ui.renderMyTanks();
+  assert.ok(cards().indexOf("v99") < cards().indexOf("v0"));
+  element("garageSearch").value = "tank-99";
+  ui.renderMyTanks();
+  assert.match(cards(), /Tank 99/);
+  assert.equal(element("garageMore").hidden, true);
+  element("garagePending").checked = true;
+  ui.renderMyTanks();
+  assert.match(cards(), /No tanks match/);
+});
+
 test("Garage: tank cards are buttons sorted by tier then name, with a spoken name and the game's own names", () => {
   const { ui, element } = load();
   const tank = (key, dir, name, extra = {}) => ({ key, vehicle_dir: dir, display_name: name, nation: "german", enabled: true, ...extra });

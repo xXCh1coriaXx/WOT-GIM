@@ -1,9 +1,9 @@
 import { $, debounce, escapeHtml, state, toast } from "./state.js";
 import { apiFetch } from "./api.js";
-import { computeConfigDiff, discardUnsavedEdits, flushUnsavedEdits, loadCamoCatalog, triggerAction } from "./core.js";
+import { computeConfigDiff, discardUnsavedEdits, flushPendingLog, flushUnsavedEdits, loadCamoCatalog, renderPendingPage, triggerAction } from "./core.js";
 import { computeApplyState, pendingSetupSteps } from "./apply.js";
 import { tankInfo } from "./tanks.js";
-import { renderActivityQueue } from "./draft.js";
+import { renderActivityQueue, updateBuildingBadges } from "./draft.js";
 import { renderMyTanks } from "./dashboard.js";
 import { switchVehicleView } from "./vehicles.js";
 import { loadReplayLab, pauseF10Polling } from "./replays.js";
@@ -57,7 +57,8 @@ export function showPage(page, { restoring = false, focusBack = false, fromHisto
   });
   state.page = page;
   if (page !== "replays" && typeof pauseF10Polling === "function") pauseF10Polling();
-  if (page === "tanks" && !restoring && !skipApplyRender && state.config && typeof renderMyTanks === "function") {
+  const renderedPending = renderPendingPage(page);
+  if (page === "tanks" && !renderedPending && !restoring && !skipApplyRender && state.config && typeof renderMyTanks === "function") {
     renderMyTanks();
   }
   if (page === "vehicles") switchVehicleView(state.vehicleView, { fromHistory: true });
@@ -219,7 +220,15 @@ export function startGamePolling({ initialPoll = true } = {}) {
   if (initialPoll) pollGameRunning();
   window.addEventListener("focus", pollGameRunning);
   document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "visible") pollGameRunning();
+    if (document.visibilityState === "visible") {
+      if (!state.drawerCollapsed) flushPendingLog();
+      if (state.jobRunning) {
+        updateBuildingBadges();
+        renderActivityQueue();
+        renderApplyArea();
+      }
+      pollGameRunning();
+    }
     syncGamePolling(currentApplyState());
   });
 }
@@ -306,6 +315,8 @@ function currentSyncPlan(diff) {
 }
 
 function currentApplyState() {
+  // Job progress only needs the live queue, never a full diff or a new plan.
+  if (state.jobRunning) return computeApplyState({ status: state.status, jobs: state.jobs, jobRunning: true });
   const diff = computeConfigDiff(state.savedConfig, state.draft);
   const { plan, error } = currentSyncPlan(diff);
   const tankNames = {};
@@ -343,7 +354,7 @@ function applyAreaHtml(model, { compact }) {
     `<button type="button" class="btn ${cls}" data-apply-action="${b.id}"${b.disabled ? " disabled" : ""}>${escapeHtml(b.label)}</button>`;
   const notes = [...model.notes];
   const tq = state.status?.preferences?.texture_quality;
-  if (!compact && !model.firstApply && tq != null && Number(tq) !== 0) {
+  if (model.kind !== "working" && !model.firstApply && tq != null && Number(tq) !== 0) {
     notes.push("Texture Quality isn't on Maximum in the game's graphics settings, so sharper textures won't show.");
   }
   return `
@@ -405,7 +416,7 @@ export function renderApplyArea() {
   const model = currentApplyState();
   trackFirstStart(model);
   syncGamePolling(model);
-  renderApplyInto(hero, model, { compact: false });
+  if (state.page === "tanks") renderApplyInto(hero, model, { compact: false });
   const showBar = state.page !== "tanks" && APPLY_BAR_KINDS.has(model.kind);
   bar.hidden = !showBar;
   if (showBar) renderApplyInto(bar, model, { compact: true });
@@ -449,6 +460,7 @@ async function saveForLater() {
 
 export function setDrawerOpen(open) {
   state.drawerCollapsed = !open;
+  if (open) flushPendingLog();
   $("activityDrawer").classList.toggle("collapsed", !open);
   $("btnToggleDrawer").textContent = open ? "Hide log" : "Show log";
   $("btnToggleDrawer").setAttribute("aria-expanded", String(open));

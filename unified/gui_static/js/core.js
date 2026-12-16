@@ -399,9 +399,31 @@ export async function loadCamoCatalog(rescan = false) {
   }
 }
 
-function appendLog(line, level = "info") {
+let pendingLog = [];
+
+export function clearPendingLog() { pendingLog = []; }
+
+export function flushPendingLog() {
+  const lines = pendingLog;
+  pendingLog = [];
+  if (!lines.length) return;
   const tail = $("logTail");
-  if (!tail) return;
+  const fragment = document.createDocumentFragment();
+  for (const [line, level] of lines) fragment.appendChild(logLine(line, level));
+  appendLogNodes(tail, fragment);
+}
+
+function appendLog(line, level = "info") {
+  if (state.drawerCollapsed || document.hidden) {
+    pendingLog.push([line, level]);
+    if (pendingLog.length > MAX_LOG_LINES) pendingLog.shift();
+    return;
+  }
+  const tail = $("logTail");
+  if (tail) appendLogNodes(tail, logLine(line, level));
+}
+
+function logLine(line, level) {
   const div = document.createElement("div");
   let cls = "log-info";
   if (level === "ok" || /\[OK\]|SUCCESS|PASS/i.test(line)) cls = "log-ok";
@@ -409,11 +431,34 @@ function appendLog(line, level = "info") {
   else if (level === "err" || level === "error" || /\[ERR\]|ERROR|FAIL/i.test(line)) cls = "log-err";
   div.className = `log-line ${cls}`;
   div.textContent = line;
-  tail.appendChild(div);
+  return div;
+}
+
+function appendLogNodes(tail, nodes) {
+  tail.appendChild(nodes);
   while (tail.childElementCount > MAX_LOG_LINES) {
     tail.firstElementChild.remove();
   }
   tail.scrollTop = tail.scrollHeight;
+}
+
+let progressTimer = null;
+function scheduleProgressRender() {
+  if (document.hidden || progressTimer !== null) return;
+  progressTimer = setTimeout(() => {
+    progressTimer = null;
+    if (!state.jobRunning || document.hidden) return;
+    const runningCount = (state.jobs || []).filter((j) => j.status === "running").length;
+    const queuedCount = (state.jobs || []).filter((j) => j.status === "queued").length;
+    if ($("activityStatusText")) {
+      $("activityStatusText").textContent = runningCount + queuedCount > 1
+        ? `${runningCount} running · ${queuedCount} queued`
+        : (jobPartName(currentJob(state.jobs)) || "Working…");
+    }
+    renderActivityQueue();
+    updateBuildingBadges();
+    renderApplyArea();
+  }, 100);
 }
 
 export function connectSSE() {
@@ -510,17 +555,9 @@ export function connectSSE() {
         job.percent = pct;
         job.detail = d.label || job.detail;
         Object.assign(job, { tank: d.tank || null, current: d.current, total: d.total });
-        renderActivityQueue();
-        updateBuildingBadges();
       }
-      setJobRunning(true);
-      const runningCount = (state.jobs || []).filter((j) => j.status === "running").length;
-      const queuedCount = (state.jobs || []).filter((j) => j.status === "queued").length;
-      if ($("activityStatusText")) {
-        $("activityStatusText").textContent = runningCount + queuedCount > 1
-          ? `${runningCount} running · ${queuedCount} queued`
-          : (jobPartName(currentJob(state.jobs)) || "Working…");
-      }
+      if (!state.jobRunning) setJobRunning(true);
+      scheduleProgressRender();
     } catch {
       // ignore malformed progress
     }
@@ -667,12 +704,29 @@ export async function triggerAction(url, body = null, label = "Job") {
   }
 }
 
+const pendingPageRenders = new Set();
+const pageRenderers = {
+  tanks: () => renderMyTanks(),
+  shadows: () => renderShadows(),
+  settings: () => renderSettingsAndGit(),
+  attachments: () => renderAttachmentPackage(),
+  replays: () => renderReplayCamStatus(),
+};
+
+// A status refresh invalidates all page views; only paint the visible one now.
+export function renderPendingPage(page) {
+  if (!pendingPageRenders.delete(page)) return false;
+  pageRenderers[page]?.();
+  return true;
+}
+
 export function renderAll() {
   renderHeader();
-  renderMyTanks();
-  renderShadows();
-  renderSettingsAndGit();
-  renderAttachmentPackage();
-  if (typeof renderReplayCamStatus === "function") renderReplayCamStatus();
+  for (const page of Object.keys(pageRenderers)) pendingPageRenders.add(page);
+  renderPendingPage(state.page);
+  if (state.page === "vehicles" && state.vehicleView === "mine") {
+    const tank = state.config?.tanks?.find((item) => item.key === state.activeVehicle);
+    if (tank) renderVehicleHeader(tank);
+  }
   updateApplyArea();
 }

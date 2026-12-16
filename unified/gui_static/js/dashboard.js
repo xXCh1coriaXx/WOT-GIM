@@ -1,6 +1,6 @@
-import { $, escapeHtml, formatBytes, state } from "./state.js";
+import { $, escapeHtml, formatBytes, PAGE_SIZE, state } from "./state.js";
 import { countGraphicsOptions, GRAPHICS_OPTION_KEYS } from "./apply.js";
-import { compareTanks, sizeLabelReminderInfo, tankInfo } from "./tanks.js";
+import { compareTanks, nationLabel, normalizeSearch, sizeLabelReminderInfo, tankInfo } from "./tanks.js";
 import { canQueueTarget, targetBadgeState } from "./draft.js";
 import { renderVehicleHeader, syncVehicleSelectors } from "./vehicles.js";
 
@@ -173,25 +173,80 @@ import { renderVehicleHeader, syncVehicleSelectors } from "./vehicles.js";
       : studio?.installed ? "Installed · F4 in any replay" : state.status ? "Ready to apply" : "Checking…";
   }
 
+  let garageLimit = PAGE_SIZE;
+
+  export function bindGarageFilters() {
+    const filter = () => {
+      garageLimit = PAGE_SIZE;
+      renderGarageCards();
+    };
+    $("garageSearch").addEventListener("input", filter);
+    $("garageSort").addEventListener("change", filter);
+    $("garagePending").addEventListener("change", filter);
+    $("garageMore").addEventListener("click", () => {
+      const firstNew = garageLimit;
+      garageLimit += PAGE_SIZE;
+      renderGarageCards();
+      $("myTanksGrid").children[firstNew]?.focus({ preventScroll: true });
+    });
+  }
+
+  function renderGarageCards() {
+    const tanks = state.config?.tanks || [];
+    const query = normalizeSearch($("garageSearch").value);
+    const pending = $("garagePending").checked;
+    const sort = $("garageSort").value;
+    const rows = [];
+    let totalBytes = 0;
+    for (const t of tanks) {
+      const { st, exists, synced, needsRebuild } = tankStatusInfo(t);
+      const size = Number(st.size) || 0;
+      totalBytes += size;
+      if (pending && (t.enabled === false || (exists && synced && !needsRebuild))) continue;
+      const info = tankInfo(t, state.vehicleFacts);
+      if (query && !normalizeSearch([info.name, info.short, nationLabel(info.nation), t.vehicle_dir].join(" ")).includes(query)) continue;
+      rows.push({ t, info, size });
+    }
+    rows.sort((a, b) => sort === "name" ? a.info.name.localeCompare(b.info.name)
+      : (sort === "size" && b.size - a.size) || compareTanks(a.info, b.info));
+    $("garageFilters").hidden = !tanks.length;
+    const count = rows.length === tanks.length ? tanks.length : rows.length + " of " + tanks.length;
+    $("garageSummary").textContent = tanks.length
+      ? count + (tanks.length === 1 ? " tank" : " tanks") + (totalBytes ? " · " + formatBytes(totalBytes) + (rows.length === tanks.length ? "" : " total") : "") : "";
+    const grid = $("myTanksGrid");
+    const html = rows.length ? rows.slice(0, garageLimit).map(({ t, info }) => tankCardHtml(t, info)).join("")
+      : '<p class="muted">' + (tanks.length ? "No tanks match these filters." : "No tanks yet. Add one to get sharper textures in the game.") + '</p>';
+    if (grid._cards !== html) {
+      const focused = document.activeElement?.dataset?.tankKey;
+      grid.innerHTML = html;
+      grid._cards = html;
+      if (focused) grid.querySelector('[data-tank-key="' + CSS.escape(focused) + '"]')?.focus({ preventScroll: true });
+    }
+    $("garageMore").hidden = rows.length <= garageLimit;
+    $("garageMore").textContent = "Show more (" + Math.max(0, rows.length - garageLimit) + ")";
+  }
+
   export function renderMyTanks() {
+    if (state.page !== "tanks") {
+      if (state.page === "vehicles") {
+        syncVehicleSelectors();
+        const activeTank = state.config?.tanks?.find((t) => t.key === state.activeVehicle);
+        if (state.vehicleView === "mine" && activeTank) renderVehicleHeader(activeTank);
+      }
+      return;
+    }
     renderCoreSummary();
     renderWotmodInventory();
     const cfg = state.config;
     const grid = $("myTanksGrid");
     if (!cfg) {
+      grid._cards = null;
       grid.innerHTML = `<p class="muted">Loading your tanks…</p>`;
       return;
     }
     renderGarageTiles(cfg);
 
-    const rows = (cfg.tanks || []).map((t) => ({ t, info: tankInfo(t, state.vehicleFacts) })).sort((a, b) => compareTanks(a.info, b.info));
-    const sizes = new Map((Array.isArray(state.status?.tanks) ? state.status.tanks : []).map((item) => [item.key, item]));
-    const totalBytes = rows.reduce((sum, { t }) => sum + (Number(sizes.get(t.key)?.size) || 0), 0);
-    $("garageSummary").textContent = rows.length
-      ? `${rows.length} ${rows.length === 1 ? "tank" : "tanks"}${totalBytes ? ` · ${formatBytes(totalBytes)}` : ""}` : "";
-    grid.innerHTML = rows.length
-      ? rows.map(({ t, info }) => tankCardHtml(t, info)).join("")
-      : `<p class="muted">No tanks yet. Add one to get sharper textures in the game.</p>`;
+    renderGarageCards();
     const reminder = sizeLabelReminderInfo(cfg.tanks, state.vehicleFacts, state.status?.tanks);
     const reminderEl = $("garageBadgeReminder");
     reminderEl.hidden = !reminder.text;
@@ -201,11 +256,5 @@ import { renderVehicleHeader, syncVehicleSelectors } from "./vehicles.js";
         : ""}`;
     } else {
       reminderEl.textContent = "";
-    }
-
-    syncVehicleSelectors();
-    if ($("panel-vehicles")?.classList.contains("active") && state.vehicleView === "mine") {
-      const activeTank = (cfg.tanks || []).find((t) => t.key === state.activeVehicle);
-      if (activeTank) renderVehicleHeader(activeTank);
     }
   }

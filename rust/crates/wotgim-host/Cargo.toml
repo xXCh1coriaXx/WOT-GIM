@@ -14,5 +14,7 @@ flate2 = { version = "1", default-features = false, features = ["rust_backend"] 
 sha2 = "0.10"
 tao = "0.31"
 wry = "0.48"
+webview2-com = "0.34"
+windows-core = "0.58"
 tray-icon = "0.19"
 rfd = { version = "0.15", default-features = false }

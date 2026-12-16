@@ -118,6 +118,14 @@ import { $, escapeHtml, state } from "./state.js";
   }
 
   export function renderShadowFeatureChips() {
+    for (const group of document.querySelectorAll("#panel-shadows .option-group")) {
+      const heading = group.querySelector("h2");
+      const switches = group.querySelectorAll('.option input[role="switch"]');
+      if (!heading || !switches.length) continue;
+      const count = heading.querySelector("small") || heading.appendChild(document.createElement("small"));
+      count.className = "muted";
+      count.textContent = " " + [...switches].filter((input) => input.checked).length + " of " + switches.length + " on";
+    }
     const features = state.status?.shadow_features;
     document.querySelectorAll("#panel-shadows [data-sh-state]").forEach((el) => {
       const key = el.dataset.shState;

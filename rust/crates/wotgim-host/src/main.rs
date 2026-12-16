@@ -47,6 +47,7 @@ enum UserEvent {
     ActivateWindow,
     RequestQuit,
     TrayClick,
+    ReleaseHidden(u64),
     MenuAction(MenuId),
 }
 
@@ -120,8 +121,40 @@ impl HostCallbacks for DesktopCallbacks {
 
 struct ActiveWindow {
     window: Window,
-    #[allow(dead_code)]
     webview: wry::WebView,
+    minimized: bool,
+}
+
+impl ActiveWindow {
+    fn sync_minimized(&mut self) {
+        use webview2_com::Microsoft::Web::WebView2::Win32::{
+            ICoreWebView2_19, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW,
+            COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL,
+        };
+        use windows_core::Interface;
+        use wry::WebViewExtWindows;
+
+        let minimized = self.window.is_minimized();
+        if self.minimized == minimized {
+            return;
+        }
+        self.minimized = minimized;
+        let _ = self.webview.set_visible(!minimized);
+        // Keep the document alive. Older runtimes can still hide the controller.
+        // SAFETY: this runs on the owning UI thread with a live controller.
+        unsafe {
+            if let Ok(view) = self.webview.controller().CoreWebView2()
+                .and_then(|view| view.cast::<ICoreWebView2_19>())
+            {
+                let level = if minimized {
+                    COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW
+                } else {
+                    COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL
+                };
+                let _ = view.SetMemoryUsageTargetLevel(level);
+            }
+        }
+    }
 }
 
 /// Generate a crisp 32x32 RGBA shield/tank badge icon (used for both window & tray).
@@ -231,7 +264,7 @@ fn create_webview_window(
         .build(&window)
         .map_err(|e| format!("Failed to initialize WebView2: {e}"))?;
 
-    Ok(ActiveWindow { window, webview })
+    Ok(ActiveWindow { window, webview, minimized: false })
 }
 
 fn workspace_digest(config_path: &Path) -> String {
@@ -470,6 +503,7 @@ fn main() {
     let mut active_window: Option<ActiveWindow> =
         create_webview_window(&event_loop, &app_url, remember_initial, &icon_rgba).ok();
 
+    let mut visibility_epoch = 0u64;
     let server_state = server.state.clone();
     let port_file_cleanup = port_file.clone();
 
@@ -502,7 +536,8 @@ fn main() {
             *cf = ControlFlow::Exit;
         };
 
-        let show_or_recreate = |active: &mut Option<ActiveWindow>| {
+        let mut show_or_recreate = |active: &mut Option<ActiveWindow>| {
+            visibility_epoch += 1;
             if let Some(ref a) = active {
                 a.window.set_minimized(false);
                 a.window.set_visible(true);
@@ -522,6 +557,11 @@ fn main() {
             Event::UserEvent(UserEvent::ActivateWindow) | Event::UserEvent(UserEvent::TrayClick) => {
                 show_or_recreate(&mut active_window);
             }
+            Event::UserEvent(UserEvent::ReleaseHidden(epoch)) => {
+                if epoch == visibility_epoch {
+                    active_window = None;
+                }
+            }
             Event::UserEvent(UserEvent::RequestQuit) => {
                 try_quit(&mut active_window, control_flow);
             }
@@ -533,19 +573,38 @@ fn main() {
                 }
             }
             Event::WindowEvent {
+                event: WindowEvent::Resized(_),
+                ..
+            } => {
+                if let Some(active) = &mut active_window {
+                    active.sync_minimized();
+                }
+            }
+            Event::WindowEvent {
                 event: WindowEvent::CloseRequested,
                 ..
             } => {
                 let (min_tray, remember) = read_ui_prefs(&config_path);
                 if tray_enabled && min_tray {
-                    // TRAY RAM SUPERPOWER: Destroy WebView2 completely while keeping Rust tray
-                    // + loopback state daemon alive (~8-15 MB RAM while playing WoT!).
-                    if remember {
-                        if let Some(ref a) = active_window {
+                    if let Some(a) = &active_window {
+                        if remember {
                             capture_and_save_placement(&a.window);
                         }
+                        // Hide first so no edit can race the acknowledgement. On a missing
+                        // response keep the draft alive. Reopening invalidates old replies.
+                        a.window.set_visible(false);
+                        visibility_epoch += 1;
+                        let epoch = visibility_epoch;
+                        let sender = proxy.clone();
+                        let _ = a.webview.evaluate_script_with_callback(
+                            "!document.dispatchEvent(new Event('gim-can-release',{cancelable:true}))",
+                            move |result| {
+                                if result == "true" {
+                                    let _ = sender.send_event(UserEvent::ReleaseHidden(epoch));
+                                }
+                            },
+                        );
                     }
-                    active_window = None;
                 } else {
                     try_quit(&mut active_window, control_flow);
                 }

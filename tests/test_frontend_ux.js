@@ -381,7 +381,7 @@ test("loadReplayLab caches results on revisit, refetches on force, and pauses F1
 
     // Explicit Refresh forces refetch
     await loadReplayLab({ force: true });
-    assert.deepEqual(calls, ["/api/replay-lab?limit=60", "/api/replay-lab"]);
+    assert.deepEqual(calls, ["/api/replay-lab?limit=60", "/api/replay-lab?limit=60"]);
 
     // Off-tab or hidden pauses F10 polling cleanly
     state.page = "tanks";

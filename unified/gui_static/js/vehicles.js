@@ -93,7 +93,12 @@ import { openTextureComparison } from "../comparison.js";
     const thumb = $("vehCompareThumb");
     thumb.hidden = !tex;
     if (tex) {
-      thumb.src = `/api/texture-image?${new URLSearchParams({ entry: tex.entry, variant: "vanilla", pkg: tex.pkg, thumb: "1" })}`;
+      const params = new URLSearchParams({ entry: tex.entry, variant: "vanilla", thumb: "1" });
+      if (tex.pkg) params.set("pkg", tex.pkg);
+      const src = `/api/texture-image?${params}`;
+      if (thumb.getAttribute("src") !== src) thumb.src = src;
+    } else if (thumb.src) {
+      thumb.removeAttribute("src");
     }
     $("vehCompareHint").textContent = tex ? "Compares the colour texture of the hull with the original."
       : vehState.loading ? "Reading the textures…" : "No texture to compare yet.";
@@ -142,9 +147,9 @@ import { openTextureComparison } from "../comparison.js";
     document.querySelectorAll('input[name="vehQuality"]').forEach((radio) => {
       radio.checked = radio.value === (amOverride == null ? "" : String(amOverride));
     });
-    $("vehQualityDefault").textContent = `Now ${QUALITY_NAMES[defs.tank_am_scale] || `${defs.tank_am_scale}×`}.`;
+    $("vehQualityDefault").textContent = `Uses global quality: ${QUALITY_NAMES[defs.tank_am_scale] || `${defs.tank_am_scale}×`}.`;
     const anmSel = $("vehAnmScale");
-    anmSel.options[0].textContent = defs.tank_anm_scale === 1 ? "Default (original, 1×)" : `Default (${defs.tank_anm_scale}×)`;
+    anmSel.options[0].textContent = defs.tank_anm_scale === 1 ? "Use global (original, 1×)" : `Use global (${defs.tank_anm_scale}×)`;
     anmSel.value = anmOverride == null ? "" : String(anmOverride);
 
     $("vehOptEnabled").checked = tank.enabled !== false;
@@ -645,7 +650,7 @@ import { openTextureComparison } from "../comparison.js";
   export function updateCamoControls() {
     if (state.savedCamoSelection === null) return;
     const unavailable = unavailableTextures(state.camoCatalog, state.camoSelection, state.camoScale);
-    $("camoScale").options[0].textContent = `Default (${defaultScales().camo_scale}×)`;
+    $("camoScale").options[0].textContent = `Use global (${defaultScales().camo_scale}×)`;
     $("camoScale").value = state.camoScaleOverride == null ? "" : String(state.camoScaleOverride);
     $("camoScale").disabled = state.camoSaving;
     $("btnCamoRescan").disabled = state.camoSaving;

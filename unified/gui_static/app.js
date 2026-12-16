@@ -146,6 +146,12 @@ import { bindComparisonDialog } from "/static/comparison.js";
     }
 
     connectSSE();
+    // Only a fully initialized, clean view may be discarded by the tray host.
+    document.addEventListener("gim-can-release", (event) => {
+      if (state.config && !state.savingAll && !state.applying && !state.setupRunning &&
+          !state.restarting && !state.replayOpening && !document.querySelector("dialog[open]") &&
+          !hasUnsavedEdits()) event.preventDefault();
+    });
   }
 
   init();

@@ -47,10 +47,34 @@ struct InnerState {
     cancel_requested: bool,
 }
 
+type Listeners = Mutex<Vec<(Arc<()>, mpsc::SyncSender<Option<String>>)>>;
+
+// Disconnecting a tray window must free its queue even if no more jobs run.
+pub struct Subscription<'a> {
+    listeners: &'a Listeners,
+    id: Arc<()>,
+    receiver: mpsc::Receiver<Option<String>>,
+}
+
+impl std::ops::Deref for Subscription<'_> {
+    type Target = mpsc::Receiver<Option<String>>;
+    fn deref(&self) -> &Self::Target {
+        &self.receiver
+    }
+}
+
+impl Drop for Subscription<'_> {
+    fn drop(&mut self) {
+        if let Ok(mut listeners) = self.listeners.lock() {
+            listeners.retain(|(id, _)| !Arc::ptr_eq(id, &self.id));
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct JobManager {
     inner: Arc<Mutex<InnerState>>,
-    subscribers: Arc<Mutex<Vec<mpsc::SyncSender<Option<String>>>>>,
+    subscribers: Arc<Listeners>,
     streams_closed: Arc<AtomicBool>,
     app_root: PathBuf,
 }
@@ -92,22 +116,23 @@ impl JobManager {
         })
     }
 
-    pub fn subscribe(&self) -> mpsc::Receiver<Option<String>> {
-        let (tx, rx) = mpsc::sync_channel(256);
-        if self.streams_closed.load(Ordering::Acquire) {
-            let _ = tx.try_send(None);
-            return rx;
-        }
+    pub fn subscribe(&self) -> Subscription<'_> {
+        let (tx, receiver) = mpsc::sync_channel(256);
+        let id = Arc::new(());
         if let Ok(mut subs) = self.subscribers.lock() {
-            subs.push(tx);
+            if self.streams_closed.load(Ordering::Acquire) {
+                let _ = tx.try_send(None);
+            } else {
+                subs.push((id.clone(), tx));
+            }
         }
-        rx
+        Subscription { listeners: &self.subscribers, id, receiver }
     }
 
     pub fn emit(&self, event: &str, payload: &Value) {
         let msg = format!("event: {event}\ndata: {payload}\n\n");
         if let Ok(mut subs) = self.subscribers.lock() {
-            subs.retain(|tx| match tx.try_send(Some(msg.clone())) {
+            subs.retain(|(_, tx)| match tx.try_send(Some(msg.clone())) {
                 Ok(()) => true,
                 Err(mpsc::TrySendError::Full(_)) => {
                     let _ = tx.try_send(None);
@@ -121,7 +146,7 @@ impl JobManager {
     pub fn close_streams(&self) {
         self.streams_closed.store(true, Ordering::Release);
         if let Ok(mut subs) = self.subscribers.lock() {
-            for tx in subs.drain(..) {
+            for (_, tx) in subs.drain(..) {
                 let _ = tx.try_send(None);
             }
         }
@@ -563,6 +588,19 @@ pub fn run_python_json_helper(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn idle_disconnect_removes_only_its_queue() {
+        let mgr = JobManager::new(PathBuf::from("."));
+        let live = mgr.subscribe();
+        for _ in 0..20 {
+            drop(mgr.subscribe());
+        }
+        assert_eq!(mgr.subscribers.lock().unwrap().len(), 1);
+        mgr.close_streams();
+        assert_eq!(live.recv().unwrap(), None);
+        assert_eq!(mgr.subscribe().recv().unwrap(), None);
+    }
 
     #[test]
     fn job_manager_initial_state_and_sse_broadcast() {

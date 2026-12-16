@@ -85,22 +85,32 @@
       <section class="tab-panel active" id="panel-tanks" role="tabpanel" aria-labelledby="tab-tanks">
         <section class="apply-area apply-hero" id="applyHero" aria-label="Apply changes" aria-live="polite"></section>
 
-        <section aria-labelledby="garageTitle">
-          <div class="section-row">
-            <h2 id="garageTitle">Your tanks</h2>
-            <span class="muted" id="garageSummary"></span>
-            <button type="button" class="btn btn-secondary section-row-action" id="btnGoAddVehicle">+ Add tank</button>
-          </div>
-          <div class="tank-grid" id="myTanksGrid"></div>
-          <div class="field-hint warn badge-reminder" id="garageBadgeReminder" role="status" hidden></div>
-        </section>
-
         <div class="tile-grid">
           <button type="button" class="tile" data-go="shadows"><strong>Graphics</strong><small id="tileGraphicsText"></small></button>
           <button type="button" class="tile" data-go="camos"><strong>Camouflages</strong><small id="tileCamosText"></small></button>
           <button type="button" class="tile" data-go="attachments"><strong>3D attachments</strong><small id="tileAttachmentsText"></small></button>
           <button type="button" class="tile" data-go="replays"><strong>Camera Studio</strong><small id="tileStudioText"></small></button>
         </div>
+
+        <section aria-labelledby="garageTitle">
+          <div class="section-row">
+            <h2 id="garageTitle">Your tanks</h2>
+            <span class="muted" id="garageSummary"></span>
+            <button type="button" class="btn btn-secondary section-row-action" id="btnGoAddVehicle">+ Add tank</button>
+          </div>
+          <div class="filter-bar" id="garageFilters" hidden>
+            <input id="garageSearch" type="search" class="input" placeholder="Find a tank or nation" aria-label="Search your tanks">
+            <select id="garageSort" class="select select-sm" aria-label="Sort your tanks">
+              <option value="tier">Highest tier</option>
+              <option value="name">Name</option>
+              <option value="size">Largest package</option>
+            </select>
+            <label class="choice-inline"><input type="checkbox" id="garagePending"> Needs a build or update</label>
+          </div>
+          <div class="tank-grid" id="myTanksGrid"></div>
+          <button type="button" class="btn btn-secondary btn-sm" id="garageMore" hidden>Show more</button>
+          <div class="field-hint warn badge-reminder" id="garageBadgeReminder" role="status" hidden></div>
+        </section>
 
         <details class="fold" id="packageFiles">
           <summary>Package files</summary>
@@ -384,7 +394,7 @@
               <div class="choice-row" role="radiogroup" aria-labelledby="vehQualityTitle" id="vehQuality">
                 <label class="choice"><input type="radio" name="vehQuality" value="2"><span><strong>Sharp (2×)</strong><small>Twice the detail. Lighter on disk and memory.</small></span></label>
                 <label class="choice"><input type="radio" name="vehQuality" value="4"><span><strong>Sharpest (4×)</strong><small>Four times the detail. The biggest files.</small></span></label>
-                <label class="choice"><input type="radio" name="vehQuality" value=""><span><strong>Default (from Settings)</strong><small id="vehQualityDefault"></small></span></label>
+                <label class="choice"><input type="radio" name="vehQuality" value=""><span><strong>Use global (from Settings)</strong><small id="vehQualityDefault"></small></span></label>
               </div>
               <div class="compare-row">
                 <button type="button" class="btn btn-secondary" id="btnVehCompare" disabled>
@@ -492,9 +502,10 @@
             <input type="checkbox" role="switch" id="chkReplayCamEnabled" checked /> <strong>Camera Studio</strong>
           </label>
           <span class="pill-badge pill-neutral" id="replayCamStatusBadge">Checking…</span>
-          <span class="muted">Press F4 in any replay to open it.</span>
+          <span class="muted" id="studioHint">Checking Camera Studio...</span>
           <details class="guide" id="replayGuide">
             <summary>Controls</summary>
+            <p class="muted">Hold <kbd>Ctrl</kbd> to use the mouse in Studio. Add two camera points with <kbd>F5</kbd>, then preview with <kbd>F6</kbd>.</p>
             <p class="muted">1. Turn on <strong>Camera Studio</strong> and click <strong>Apply to game</strong>. &nbsp;2. Open a replay below. &nbsp;3. Press <kbd>F3</kbd> for the free camera, and <kbd>F4</kbd> (or hold <kbd>Ctrl</kbd> and click <strong>Studio</strong>) to open the filmmaking window in any camera.</p>
             <div class="replay-guide-grid">
             <section>
@@ -649,7 +660,8 @@
             <!-- Quality -->
             <section class="settings-section" id="spanel-quality" role="tabpanel" aria-labelledby="stab-quality" hidden>
               <h2>Quality</h2>
-              <p class="muted">What tanks and camouflages get when they have no choice of their own. A tank with its own choice keeps it.</p>
+              <p class="muted">Choose the default detail for tanks and camouflages.</p>
+              <p class="muted" id="cfgQualityScope"></p>
 
               <section class="card" aria-labelledby="cfgDefTankAmTitle">
                 <h3 class="card-title" id="cfgDefTankAmTitle">Colour detail</h3>
@@ -761,6 +773,7 @@
                 <p class="muted">These only apply when the app opens in its own window, not in a browser tab.</p>
                 <label class="toggle-row"><input type="checkbox" role="switch" id="cfgRememberWindow"> Remember the window's size and position</label>
                 <label class="toggle-row" title="The installed shortcuts start the tray icon"><input type="checkbox" role="switch" id="cfgMinimizeToTray"> Closing the window keeps the app in the tray</label>
+                <p class="field-hint">Close to free memory while playing. Unsaved changes and setup in progress keep the window in memory. Minimize for a quick return.</p>
               </section>
               <section class="card" aria-labelledby="appAboutTitle">
                 <h3 class="card-title" id="appAboutTitle">About</h3>

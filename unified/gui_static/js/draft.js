@@ -107,11 +107,25 @@ let lastReportedDirty = false;
       return;
     }
     el.hidden = false;
+    const percent = (j) => Math.min(100, Math.max(0, Number(j.percent ?? 0)));
+    const runningText = (j, pct) => j.detail ? `${pct}% — ${j.detail}` : `${pct}%`;
+    // Percentages change much more often than queue membership.
+    const signature = JSON.stringify(jobs.map((j) => [j.id, j.label, j.status, j.status === "running" ? null : [j.detail, j.percent]]));
+    if (el.childElementCount === jobs.length && el._queue === signature) {
+      jobs.forEach((j, i) => {
+        if (j.status !== "running") return;
+        const row = el.children[i];
+        const pct = percent(j);
+        row.querySelector(".queue-fill").style.width = pct + "%";
+        const detail = row.querySelector(".queue-detail");
+        detail.title = detail.textContent = runningText(j, pct);
+      });
+      return;
+    }
+    el._queue = signature;
     el.innerHTML = jobs.map((j) => {
-      const pct = Math.min(100, Math.max(0, Number(j.percent ?? 0)));
-      const detailText = j.status === "running"
-        ? (j.detail ? `${pct}% — ${j.detail}` : `${pct}%`)
-        : (j.detail || j.status);
+      const pct = percent(j);
+      const detailText = j.status === "running" ? runningText(j, pct) : (j.detail || j.status);
       return `
         <div class="queue-row">
           <span class="queue-dot ${escapeHtml(j.status)}" aria-hidden="true"></span>
@@ -129,10 +143,16 @@ let lastReportedDirty = false;
       coreStatus.textContent = activeCore.text;
       coreStatus.className = `pill-badge ${activeCore.cls}`;
     }
-    for (const t of state.config?.tanks || []) {
-      const badge = document.querySelector(`[data-tank-badge="${t.key}"]`);
-      const activeTank = badge && targetBadgeState(t.key);
+    const targets = new Set((state.jobs || [])
+      .filter((job) => job.status === "running" || job.status === "queued")
+      .map((job) => job.target).filter(Boolean));
+    if (state.jobRunning && state.activeBuild?.target) targets.add(state.activeBuild.target);
+    if (state.jobRunning && state.activeBuild?.stage) targets.add(state.activeBuild.stage);
+    for (const target of targets) {
+      const badge = document.querySelector(`[data-tank-badge="${CSS.escape(target)}"]`);
+      const activeTank = badge && targetBadgeState(target);
       if (badge && activeTank) {
+        $("myTanksGrid")._cards = null;
         badge.textContent = activeTank.text;
         badge.className = `pill-badge ${activeTank.cls}`;
       }

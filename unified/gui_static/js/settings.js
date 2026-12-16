@@ -76,10 +76,20 @@ export async function restoreSettingsSection(uiState = null) {
 }
 
 export function renderSettingsSectionDots() {
-  const dots = settingsSectionDots(computeConfigDiff(state.savedConfig, state.draft), state.setup, state.status);
+  const edits = settingsSectionDots(computeConfigDiff(state.savedConfig, state.draft));
+  const warnings = settingsSectionDots(null, state.setup, state.status);
   for (const name of SETTINGS_SECTIONS) {
     const dot = $(`sdot${name[0].toUpperCase()}${name.slice(1)}`);
-    if (dot) dot.hidden = !dots[name];
+    if (!dot) continue;
+    const failure = name === "game" && (state.setupError || state.status?.client?.valid === false);
+    const reason = failure ? "Check game setup" : warnings[name] ? "Needs attention" : "";
+    const label = [reason, edits[name] ? "Unsaved changes" : ""].filter(Boolean).join(" and ");
+    dot.hidden = !label;
+    dot.dataset.kind = failure ? "error" : reason ? "warning" : "edit";
+    dot.textContent = reason ? "!" : "";
+    const tab = $("stab-" + name);
+    tab.title = label;
+    tab.setAttribute("aria-description", label);
   }
 }
 
@@ -97,6 +107,10 @@ export function renderSettingsAndGit() {
     $("cfgIncludeCamos").checked = cfg.include_camos !== false;
 
     const defs = defaultScalesFor(cfg);
+    const custom = (cfg.tanks || []).filter(t => t.am_scale != null || t.anm_scale != null).length;
+    $("cfgQualityScope").textContent = custom
+      ? `${custom} ${custom === 1 ? "tank has" : "tanks have"} custom detail settings. Only settings marked Use global follow these defaults.`
+      : "These defaults apply to all your tanks. You can change individual tanks in the Garage.";
     setRadio("cfgDefTankAm", defs.tank_am_scale);
     setRadio("cfgDefTankAnm", defs.tank_anm_scale);
     setRadio("cfgDefCamoScale", defs.camo_scale);

@@ -88,8 +88,10 @@ export function sizeLabelReminderInfo(tanks, facts, statusTanks = null) {
 }
 
 // Tier high to low, then name.
+const tankNames = new Intl.Collator(undefined, { sensitivity: "base", numeric: true });
+
 export function compareTanks(a, b) {
-  return (b.tier - a.tier) || a.name.localeCompare(b.name, undefined, { sensitivity: "base", numeric: true });
+  return (b.tier - a.tier) || tankNames.compare(a.name, b.name);
 }
 
 // One entry of the Add tank list: the catalogue entry plus what is known about it.

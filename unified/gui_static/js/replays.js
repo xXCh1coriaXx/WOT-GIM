@@ -10,12 +10,26 @@ import { updateApplyArea } from "./draft.js";
 import { confirmDialog, pollGameRunning } from "./shell.js";
 
   const REPLAY_PAGE = 60;
+  let replayLoad = 0;
+  let replayComplete = false;
+  let replayRequest = null;
+  let replayFullRequest = null;
+
+  function studioHintText(studio, enabled) {
+    if (!studio) return "Checking Camera Studio…";
+    if (studio.error) return "Camera Studio needs attention before it can be applied.";
+    if (!enabled) return studio.installed ? "Camera Studio is set to turn off when you apply." : "Turn on Camera Studio and apply to use it in replays.";
+    if (studio.synced) return "In a replay, press F4 to open Camera Studio.";
+    return "Apply to game to use Camera Studio, then press F4 in a replay.";
+  }
 
   export function renderReplayCamStatus() {
     const studio = state.status?.replay_studio || state.replayLab?.studio;
     const enabled = (state.draft?.replay_cam_enabled ?? studio?.enabled ?? state.replayLab?.enabled) !== false;
     if ($("chkReplayCamEnabled")) $("chkReplayCamEnabled").checked = enabled;
 
+    const hint = $("studioHint");
+    if (hint) hint.textContent = studioHintText(studio, enabled);
     const badge = $("replayCamStatusBadge");
     if (!badge) return;
     badge.title = "";
@@ -89,7 +103,8 @@ import { confirmDialog, pollGameRunning } from "./shell.js";
     $("replayFolderPath").textContent = lab?.replays_dir ? `Folder: ${lab.replays_dir}` : "";
 
     // Controls: only the filters that can give a result are offered.
-    const usable = usableReplayFilters(replays, new Set((state.config?.tanks || []).map((t) => t.vehicle_dir)));
+    const usable = replayComplete ? usableReplayFilters(replays, new Set((state.config?.tanks || []).map((t) => t.vehicle_dir)))
+      : { wins: true, ace: true, mine: true, results: true };
     for (const [key, id] of [["wins", "replayFilterWins"], ["ace", "replayFilterAce"], ["mine", "replayFilterMine"]]) {
       if (!usable[key]) f[key] = false;
       $(id).hidden = !usable[key];
@@ -98,15 +113,15 @@ import { confirmDialog, pollGameRunning } from "./shell.js";
     }
     const options = replayTankOptions(replays, state.vehicleFacts);
     const select = $("replayTankFilter");
-    const signature = JSON.stringify(options);
+    const signature = JSON.stringify([replayComplete, options]);
     if (select._signature !== signature) {
       select._signature = signature;
       select.innerHTML = `<option value="">All tanks</option>${options.map((o) =>
-        `<option value="${escapeHtml(o.dir)}">${escapeHtml(o.name)} (${o.count})</option>`).join("")}`;
+        `<option value="${escapeHtml(o.dir)}">${escapeHtml(o.name)}${replayComplete ? ` (${o.count})` : ""}</option>`).join("")}`;
     }
-    if (f.tank && !options.some((o) => o.dir === f.tank)) f.tank = "";
+    if (replayComplete && f.tank && !options.some((o) => o.dir === f.tank)) f.tank = "";
     select.value = f.tank;
-    select.hidden = options.length < 2;
+    select.hidden = replayComplete && options.length < 2;
     for (const option of $("replaySort").options) option.hidden = option.value !== "newest" && !usable.results;
     if (!usable.results) f.sort = "newest";
     $("replaySort").value = f.sort;
@@ -117,15 +132,18 @@ import { confirmDialog, pollGameRunning } from "./shell.js";
     $("btnClearReplayFilters").hidden = !anyFilter;
     $("replayResultsHint").hidden = !replays.length || replays.every((r) => resultInfo(r));
 
-    const reading = state.replayLoading ? " · reading the rest…" : "";
+    const reading = state.replayLoading ? " · loading…" : replayComplete ? "" : " · recently modified first";
     $("replayListCount").textContent = !replays.length ? (state.replayLoading ? "Reading your replays…" : "")
-      : (anyFilter ? `${filtered.length} of ${replays.length} replays` : `${replays.length} replays`) + reading;
+      : (anyFilter ? `${filtered.length} of ${replays.length} replays` : `${replayComplete ? replays.length : (lab?.total ?? replays.length)} replays`) + reading;
 
     const emptyEl = $("replayClientEmpty");
     const shown = filtered.slice(0, state.replayShown);
     emptyEl.hidden = true;
-    $("btnMoreReplays").hidden = shown.length >= filtered.length;
-    $("btnMoreReplays").textContent = `Show more (${filtered.length - shown.length})`;
+    const moreBtn = $("btnMoreReplays");
+    const remaining = replayComplete ? filtered.length - shown.length : Math.max(0, (lab?.total ?? replays.length) - shown.length);
+    moreBtn.hidden = remaining === 0;
+    moreBtn.disabled = state.replayLoading;
+    moreBtn.textContent = `Show more (${remaining})`;
 
     const focusedPath = document.activeElement?.dataset?.openReplay;
     const scrollY = window.scrollY;
@@ -255,13 +273,22 @@ import { confirmDialog, pollGameRunning } from "./shell.js";
     }
   }
 
-  function showMoreReplays() {
+  async function showMoreReplays() {
+    if (!replayComplete && state.replayShown >= (state.replayLab?.client_replays?.length || 0)) {
+      await loadReplayPage();
+      return;
+    }
     state.replayShown += REPLAY_PAGE;
     renderReplayList();
   }
 
   function filtersChanged() {
     state.replayShown = REPLAY_PAGE;
+    const f = state.replayFilters;
+    if (!replayComplete && (f.tank || f.wins || f.ace || f.mine || f.sort !== "newest" || $("replaySearchInput").value.trim())) {
+      loadAllReplays();
+      return;
+    }
     renderReplayList();
   }
 
@@ -346,6 +373,7 @@ import { confirmDialog, pollGameRunning } from "./shell.js";
       }
     });
     $("replaySearchInput").addEventListener("input", debounce(filtersChanged, 120));
+    $("replayTankFilter").addEventListener("focus", () => { if (!replayComplete) loadAllReplays(); });
     $("replayTankFilter").addEventListener("change", (e) => { state.replayFilters.tank = e.target.value; filtersChanged(); });
     $("replaySort").addEventListener("change", (e) => { state.replayFilters.sort = e.target.value; filtersChanged(); });
     for (const [key, id] of [["wins", "replayFilterWins"], ["ace", "replayFilterAce"], ["mine", "replayFilterMine"]]) {
@@ -360,7 +388,70 @@ import { confirmDialog, pollGameRunning } from "./shell.js";
     });
   }
 
-  let replayLoad = 0;
+  function loadAllReplays() {
+    if (replayComplete) return Promise.resolve();
+    if (replayFullRequest) return replayFullRequest;
+    const request = readAllReplays();
+    replayFullRequest = request;
+    request.finally(() => { if (replayFullRequest === request) replayFullRequest = null; });
+    return request;
+  }
+
+  async function readAllReplays() {
+    if (replayRequest) {
+      const current = replayLoad;
+      await replayRequest;
+      if (current !== replayLoad || replayComplete) return;
+    }
+    const load = ++replayLoad;
+    state.replayLoading = true;
+    renderReplayList();
+    const request = (async () => {
+      try {
+        const all = await apiFetch("/api/replay-lab");
+        if (load !== replayLoad) return;
+        state.replayLab = all;
+        replayComplete = true;
+      } catch (err) {
+        if (load === replayLoad) toast(`Could not read your replays: ${err.message}`, "err");
+      } finally {
+        if (load === replayLoad) { state.replayLoading = false; renderReplayLab(); }
+      }
+    })();
+    replayRequest = request;
+    await request;
+    if (replayRequest === request) replayRequest = null;
+  }
+
+  async function loadReplayPage() {
+    if (state.replayLoading || !state.replayLab) return;
+    const load = ++replayLoad;
+    const offset = state.replayLab.client_replays.length;
+    state.replayLoading = true;
+    renderReplayList();
+    const request = (async () => {
+      try {
+        const page = await apiFetch(`/api/replay-lab?limit=${REPLAY_PAGE}&offset=${offset}`);
+        if (load !== replayLoad) return;
+        // A changed folder invalidates offsets; reload to avoid duplicate or missing rows.
+        if (page.total !== state.replayLab.total || page.client_replays.some((r) => state.replayLab.client_replays.some((old) => old.path === r.path))) {
+          replayRequest = null;
+          await loadReplayLab({ force: true });
+          return;
+        }
+        state.replayLab = { ...page, client_replays: [...state.replayLab.client_replays, ...page.client_replays] };
+        state.replayShown += REPLAY_PAGE;
+        replayComplete = state.replayLab.client_replays.length >= page.total;
+      } catch (err) {
+        if (load === replayLoad) toast(`Could not read your replays: ${err.message}`, "err");
+      } finally {
+        if (load === replayLoad) { state.replayLoading = false; renderReplayLab(); }
+      }
+    })();
+    replayRequest = request;
+    await request;
+    if (replayRequest === request) replayRequest = null;
+  }
 
   export async function loadReplayLab({ force = false } = {}) {
     if (state.replayLab && !force) {
@@ -368,29 +459,28 @@ import { confirmDialog, pollGameRunning } from "./shell.js";
       resumeF10Polling();
       return;
     }
-    const load = ++replayLoad;  // a newer load replaces this one
+    if (replayRequest && !force) return replayRequest;
+    if (force) replayFullRequest = null;
+    const load = ++replayLoad;
+    replayComplete = false;
     state.replayLoading = true;
     renderReplayList();
-    try {
-      if (!state.replayLab) {  // the newest ones at once, as reading a full folder takes a while
+    const request = (async () => {
+      try {
         const first = await apiFetch(`/api/replay-lab?limit=${REPLAY_PAGE}`);
         if (load !== replayLoad) return;
         state.replayLab = first;
-        const more = first.total != null
-          ? (first.client_replays?.length || 0) < first.total
-          : (first.client_replays?.length || 0) >= REPLAY_PAGE;
-        if (!more) return;
-        renderReplayLab();
+        state.replayShown = REPLAY_PAGE;
+        replayComplete = (first.client_replays?.length || 0) >= (first.total ?? Infinity);
+      } catch (err) {
+        if (load === replayLoad) toast(`Could not read your replays: ${err.message}`, "err");
+      } finally {
+        if (load === replayLoad) { state.replayLoading = false; renderReplayLab(); }
       }
-      const all = await apiFetch("/api/replay-lab");
-      if (load === replayLoad) state.replayLab = all;
-    } catch (err) {
-      if (load === replayLoad) toast(`Could not read your replays: ${err.message}`, "err");
-    } finally {
-      if (load === replayLoad) {
-        state.replayLoading = false;
-        renderReplayLab();
-        resumeF10Polling();
-      }
-    }
+    })();
+    replayRequest = request;
+    await request;
+    if (replayRequest === request) replayRequest = null;
+    if (load === replayLoad) resumeF10Polling();
+    if (load === replayLoad && !replayComplete) filtersChanged();
   }

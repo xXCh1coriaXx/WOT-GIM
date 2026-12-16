@@ -1,13 +1,13 @@
 import { $, PAGE_SIZE, debounce, state, toast } from "./state.js";
 import { apiFetch, getSession } from "./api.js";
 import {
-  defaultScales, flushBeforeReload, flushUnsavedEdits, loadCamoCatalog, setReloading,
+  clearPendingLog, defaultScales, flushBeforeReload, flushUnsavedEdits, loadCamoCatalog, setReloading,
   syncCamoDraftFromSelection, triggerAction,
 } from "./core.js";
 import { TANK_EDITS, tankInfo } from "./tanks.js";
 import { hasUnsavedEdits, renderActivityQueue, updateApplyArea } from "./draft.js";
 import { bindShell, confirmDialog, setDrawerOpen, showPage } from "./shell.js";
-import { renderGarageTiles, renderMyTanks } from "./dashboard.js";
+import { bindGarageFilters, renderGarageTiles, renderMyTanks } from "./dashboard.js";
 import {
   addVehicleToConfig, getVehicleState, loadActiveVehicleTextures, loadCatalog, openVehicleSizeLabels,
   renderActiveVehicleTextures, renderCamoCatalog, renderCatalogPage, renderCurrentAttachmentSelections,
@@ -23,6 +23,7 @@ import { bindSettings, renderSettingsAndGit } from "./settings.js";
 import { openTextureComparison } from "../comparison.js";
 
   export function bindEvents() {
+    bindGarageFilters();
     bindShell();
     document.addEventListener("error", (event) => {
       // A missing flag, class, map or tank picture just leaves that spot empty.
@@ -338,7 +339,6 @@ import { openTextureComparison } from "../comparison.js";
         updateApplyArea();
       }
     };
-    $("panel-shadows").addEventListener("input", onShadowsEdit);
     $("panel-shadows").addEventListener("change", onShadowsEdit);
     renderTierBadges();
     $("btnStandardPreset").addEventListener("click", () => {
@@ -460,6 +460,7 @@ import { openTextureComparison } from "../comparison.js";
 
     // Activity footer
     $("btnClearLog").addEventListener("click", () => {
+      clearPendingLog();
       $("logTail").innerHTML = "";
       if (!state.jobRunning) {
         state.jobs = [];

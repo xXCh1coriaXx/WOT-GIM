@@ -3251,6 +3251,8 @@ dependencies = [
  "sha2",
  "tao",
  "tray-icon",
+ "webview2-com",
+ "windows-core",
  "wotgim-core",
  "wry",
 ]
