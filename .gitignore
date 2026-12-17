@@ -26,7 +26,12 @@ installer/.cache/
 installer/build/
 
 rust/target/
-docs/findings/images/
+# Local research, handoffs and screenshot planning
+/docs/archive/
+/docs/findings/*
+!/docs/findings/asm/
+/docs/images/CAPTURE_CHECKLIST.md
+/directml_check.json
 
 *.egg-info/
 .ruff_cache/
