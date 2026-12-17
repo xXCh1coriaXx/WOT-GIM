@@ -1774,6 +1774,12 @@ fn vram_streaming_profile(vram_bytes: u64) -> &'static str {
     }
 }
 
+/// RenderDoc readiness check matching `frame_inspector/engine.py:ready`.
+pub fn renderdoc_ready(app_root: &Path) -> bool {
+    let dir = app_root.join("tools").join("renderdoc");
+    dir.join("renderdoc.dll").is_file() && dir.join("qrenderdoc.exe").is_file()
+}
+
 /// Fast native readiness check matching `unified/setup_assistant.py:assess` JSON contract.
 pub fn setup_assessment(cfg: &Value, app_root: &Path, data_root: &Path, runtime_ok: bool) -> Value {
     let game_dir = cfg.get("game_dir").and_then(|v| v.as_str()).unwrap_or("");
@@ -1786,8 +1792,8 @@ pub fn setup_assessment(cfg: &Value, app_root: &Path, data_root: &Path, runtime_
     let models = list_installed_models(app_root);
     let has = |name| models.iter().any(|m| m == name);
     let models_ok = fast || (has(crate::config::DEFAULT_AM_MODEL)
-        && (mode == "light" || (has(crate::config::DEFAULT_ANM_MODEL) && has("4xLSDIRCompactC3"))));
-    let renderdoc_ok = tools_dir.join("renderdoc").join("renderdoccmd.exe").is_file();
+        && (mode == "light" || (has(crate::config::DEFAULT_ANM_MODEL) && has(crate::config::DEFAULT_MASK_MODEL))));
+    let renderdoc_ok = renderdoc_ready(app_root);
     let hw_gpus = hardware_gpus();
 
     let gpus: Vec<Value> = hw_gpus
@@ -1866,10 +1872,10 @@ pub fn setup_assessment(cfg: &Value, app_root: &Path, data_root: &Path, runtime_
             "detail": "All required models are installed."
         }));
     } else if !fast {
-        let blocked = if !runtime_ok {
+        let blocked = if !tools_ok {
+            Value::String("Download the texture converter first.".into())
+        } else if !runtime_ok {
             json!("Install DirectML first.")
-        } else if !tools_ok {
-            Value::String("Download the upscaler tools first.".into())
         } else {
             Value::Null
         };
@@ -1949,7 +1955,7 @@ pub fn setup_assessment(cfg: &Value, app_root: &Path, data_root: &Path, runtime_
 
     let storage = resolve_storage_paths(cfg, data_root);
     let usage = dir_size_and_free(&storage.cache_dir);
-    let min_free = 10u64 * 1024 * 1024 * 1024;
+    let min_free = 20u64 * 1024 * 1024 * 1024;
     match usage.free_bytes {
         None => items.push(json!({
             "id": "disk",
@@ -2079,6 +2085,50 @@ mod tests {
         assert!(setup["items"].is_array());
         assert!(setup["version"].is_string());
         assert!(setup["streaming_profile"].is_string());
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn renderdoc_ready_matches_python_engine_files() {
+        let tmp = std::env::temp_dir().join(format!("wotgim_renderdoc_test_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        let rd_dir = tmp.join("tools").join("renderdoc");
+        fs::create_dir_all(&rd_dir).unwrap();
+
+        fs::write(rd_dir.join("renderdoccmd.exe"), b"cmd").unwrap();
+        assert!(!renderdoc_ready(&tmp));
+
+        fs::write(rd_dir.join("renderdoc.dll"), b"dll").unwrap();
+        assert!(!renderdoc_ready(&tmp));
+
+        fs::write(rd_dir.join("qrenderdoc.exe"), b"app").unwrap();
+        assert!(renderdoc_ready(&tmp));
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn setup_assessment_models_blocked_order_and_modes() {
+        let tmp = std::env::temp_dir().join(format!("wotgim_setup_test_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        let app_root = tmp.join("app");
+        fs::create_dir_all(app_root.join("tools")).unwrap();
+
+        let cfg = json!({"game_dir": ""});
+        let s1 = setup_assessment(&cfg, &app_root, &tmp, false);
+        let models1 = s1["items"].as_array().unwrap().iter().find(|i| i["id"] == "models").unwrap();
+        assert_eq!(models1["blocked"], "Download the texture converter first.");
+
+        fs::write(app_root.join("tools").join("texconv.exe"), b"exe").unwrap();
+        let s2 = setup_assessment(&cfg, &app_root, &tmp, false);
+        let models2 = s2["items"].as_array().unwrap().iter().find(|i| i["id"] == "models").unwrap();
+        assert_eq!(models2["blocked"], "Install DirectML first.");
+
+        let s_fast = setup_assessment(&json!({"game_dir": "", "upscale_mode": "fast"}), &app_root, &tmp, false);
+        let models_fast = s_fast["items"].as_array().unwrap().iter().find(|i| i["id"] == "models").unwrap();
+        assert_eq!(models_fast["state"], "optional");
+        assert_eq!(s_fast["models_ready"], true);
 
         let _ = fs::remove_dir_all(&tmp);
     }

@@ -9,18 +9,51 @@ import subprocess
 import sys
 import tempfile
 import urllib.parse
+import warnings
 from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
 
+def _newest_rust_source(exe_mtime: float) -> Optional[Path]:
+    rust_root = REPO_ROOT / "rust"
+    candidates = [rust_root / "Cargo.toml"]
+    crates_dir = rust_root / "crates"
+    if crates_dir.is_dir():
+        candidates.extend(crates_dir.rglob("*.rs"))
+    newest_path: Optional[Path] = None
+    newest_mtime = exe_mtime + 1.0
+    for src in candidates:
+        try:
+            mtime = src.stat().st_mtime
+        except OSError:
+            continue
+        if mtime > newest_mtime:
+            newest_mtime = mtime
+            newest_path = src
+    return newest_path
+
+
 def find_wot_gim_exe() -> Path:
-    for profile in ("release", "debug"):
-        cand = REPO_ROOT / "rust" / "target" / profile / "wot-gim.exe"
-        if cand.is_file():
-            return cand
-    raise FileNotFoundError("wot-gim.exe not built; run `cargo build --manifest-path rust/Cargo.toml --release`")
+    candidates = [
+        REPO_ROOT / "rust" / "target" / profile / "wot-gim.exe"
+        for profile in ("release", "debug")
+    ]
+    existing = [p for p in candidates if p.is_file()]
+    if not existing:
+        raise FileNotFoundError("wot-gim.exe not built; run `cargo build --manifest-path rust/Cargo.toml --release`")
+    chosen = max(existing, key=lambda p: (p.stat().st_mtime, 1 if p.parent.name == "release" else 0))
+    newest_src = _newest_rust_source(chosen.stat().st_mtime)
+    if newest_src is not None:
+        msg = (
+            f"wot-gim.exe ({chosen}) is older than Rust source {newest_src}; "
+            "rebuild with dev_build(target='app') or cargo build --manifest-path rust/Cargo.toml --release"
+        )
+        if os.environ.get("WOT_GIM_STRICT_RUST_FRESH") == "1":
+            raise RuntimeError(msg)
+        warnings.warn(msg, RuntimeWarning, stacklevel=2)
+    return chosen
 
 
 class RustHostServer:

@@ -42,8 +42,8 @@ use wotgim_core::replays::{
 };
 use wotgim_core::schema::{config_texture_schema, graphics_schema_json};
 use wotgim_core::status::{
-    bootstrap_payload_result, clean_stale_version_packages, get_unified_status, git_info_fast,
-    equipped_styles, match_garage_snapshot, native_compute_info, setup_assessment,
+    bootstrap_payload_result, clean_stale_version_packages, equipped_styles, get_unified_status,
+    git_info_fast, match_garage_snapshot, native_compute_info, renderdoc_ready, setup_assessment,
     stale_version_packages, storage_payload,
 };
 use wotgim_core::win32::{is_wot_running, open_folder_in_explorer};
@@ -2020,10 +2020,13 @@ fn handle_mutating(
         }
 
         ("POST", "/api/storage/tanks/clear") => {
-            let tank_key = match payload.get("tank").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) {
+            let tank_key = match payload.get("tank").and_then(|v| v.as_str()).map(str::trim).filter(|s| !s.is_empty()) {
                 Some(k) => k,
                 None => return send_json(stream, 400, &json!({"error": "tank is required"}), false, close),
             };
+            if tank_key.starts_with('-') {
+                return send_json(stream, 400, &json!({"error": "Invalid tank key"}), false, close);
+            }
             if state.job_mgr.is_running() {
                 return send_json(stream, 409, &json!({"error": "Another job is already running"}), false, close);
             }
@@ -2154,12 +2157,7 @@ fn inspector_status_native(state: &ServerState) -> Value {
     let cfg = load_canonical_config(&state.config_path).unwrap_or_else(|_| json!({}));
     let game_dir = cfg.get("game_dir").and_then(|v| v.as_str()).unwrap_or("");
     let cap_dir = capture_folder_for_state(state);
-    let renderdoc_ready = state
-        .app_root
-        .join("tools")
-        .join("renderdoc")
-        .join("renderdoccmd.exe")
-        .is_file();
+    let renderdoc_ready = renderdoc_ready(&state.app_root);
 
     let mut captures: Vec<(f64, Value)> = Vec::new();
     if let Ok(rd) = fs::read_dir(&cap_dir) {
