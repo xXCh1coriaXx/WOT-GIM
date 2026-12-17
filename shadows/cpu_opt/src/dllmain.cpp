@@ -61,7 +61,7 @@ extern "C" void* resolve_version_export(unsigned int idx) {
     return fn;
 }
 
-BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID) {
+BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID lpvReserved) {
     if (reason == DLL_PROCESS_ATTACH) {
         g_selfModule = hModule;
         DisableThreadLibraryCalls(hModule);
@@ -79,7 +79,10 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID) {
             InitSpikeProfiler();
         }
     } else if (reason == DLL_PROCESS_DETACH) {
-        if (IsTargetGameExe()) {
+        // When lpvReserved != nullptr the process is terminating and OS has already
+        // killed background threads (possibly while holding CRT/heap/log locks).
+        // Never wait on threads, flush FILE* streams, or VirtualFree shared buffers here.
+        if (lpvReserved == nullptr && IsTargetGameExe()) {
             ShutdownSpikeProfiler();
             ShutdownFrameTracker();
             ShutdownPythonOptimizer();

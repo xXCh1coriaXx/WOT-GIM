@@ -183,7 +183,11 @@ def inspect_exe_binary(exe_path: Path) -> BinaryInspection:
         return BinaryInspection("MISSING", f"Not found: {exe_path}")
 
     size = exe_path.stat().st_size
-    if size < OFF_PATCH_E_ASM + len(STOCK_PATCH_E_ASM):
+    min_size = max(
+        OFF_PATCH_E_ASM + len(STOCK_PATCH_E_ASM),
+        *(offset + len(stock) for offset, stock, _ in SHADOW_FOCUS_PATCHES),
+    )
+    if size < min_size:
         return BinaryInspection("MISMATCH", f"Unexpected executable size ({size} bytes)")
 
     with exe_path.open("rb") as f:
@@ -393,7 +397,7 @@ def inspect_exe_binary(exe_path: Path) -> BinaryInspection:
             asm_patched=e_patched,
         )
     a2_trampoline_patched = a2_hook_patched and a2_cave_patched
-    legacy_note = ", LegacyA2=NEEDS_HEAL (0x2ab3ff1)" if legacy_a2_old else ""
+    legacy_note = f", LegacyA2=NEEDS_HEAL (0x{OFF_LEGACY_A2:x})" if legacy_a2_old else ""
     return BinaryInspection(
         "PARTIAL",
         f"Mixed state (A1={a1_patched}, A2Trampoline={a2_trampoline_patched}, B={b_patched}, C={c_patched}, "

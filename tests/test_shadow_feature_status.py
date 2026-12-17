@@ -177,11 +177,11 @@ class NativeFeatureTests(NativeFixture):
     def test_sharper_scenery_shadows_need_the_matching_proxy_setting(self):
         caster = exe(state="CASTER_ONLY", caster_bias_scale=0.2, caster_fixed_cancel=0.0001)
         for wanted in (False, True):
-            for installed in (1, 2):
+            for installed in (False, True):
                 shadows = cfg(universal_atlas=True, sharp_scenery_shadows=wanted, cpu_opt=False)
                 feats, native = self.features(shadows, exe_info=caster, proxy=(True, True),
-                                              ini_cfg=ini(enabled=True, scenery_atlas_scale=installed))
-                matches = (installed == 2) == wanted
+                                              ini_cfg=ini(enabled=True, scenery_distance_detail=installed))
+                matches = installed == wanted
                 self.assertEqual(feats["universal_atlas"]["state"], "applied" if matches else "pending")
                 self.assertEqual(native["needs_apply"], not matches)
 

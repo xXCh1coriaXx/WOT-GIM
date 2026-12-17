@@ -39,7 +39,7 @@ bool QueryShadowTag(ID3D11DepthStencilView* pDSV, ShadowAtlasTag* outTag) {
     UINT sz = sizeof(tag);
     if (SUCCEEDED(pDSV->GetPrivateData(GUID_EU_SHADOW_ATLAS, &sz, &tag)) &&
         sz == sizeof(tag) &&
-        tag.scale > 1) {
+        (tag.scale > 1 || tag.upgradedFormat != 0)) {
         *outTag = tag;
         return true;
     }
@@ -81,8 +81,8 @@ void PatchPerViewShadowBias(void* data, uint32_t scale, uint32_t* loggedCount) {
 }
 
 ID3D11RasterizerState* ProxyDevice::GetBiasAdjustedRS(
-    ID3D11RasterizerState* stockRS, uint32_t scale, bool upgraded32, bool frontCull) {
-    if (!stockRS || (scale <= 1 && !frontCull)) {
+    ID3D11RasterizerState* stockRS, uint32_t scale, bool upgraded32, int casterCull) {
+    if (!stockRS || (scale <= 1 && casterCull == 0)) {
         return stockRS;
     }
 
@@ -101,8 +101,15 @@ ID3D11RasterizerState* ProxyDevice::GetBiasAdjustedRS(
         desc.DepthBias = static_cast<INT>(lroundf(static_cast<float>(origDepthBias) * dbMul));
         desc.SlopeScaledDepthBias = origSlopeBias * sbMul;
     }
-    if (frontCull) {
+    if (casterCull == 1) {
         desc.CullMode = D3D11_CULL_FRONT;  // back faces cast: lit faces cannot self-shadow
+    } else if (casterCull == 2) {
+        // Fill pass: the lit faces again, about 10 cm deeper. Depth keeps the nearer of the two, so a
+        // closed part still casts from its back faces and only a single-sided shell (a gun mantlet),
+        // which has no back face there, casts from this one. One unit is about 0.04 mm in every
+        // cascade on a float atlas (measured on frame 17335) and 1/65536 of the range on D16.
+        desc.CullMode = D3D11_CULL_BACK;
+        desc.DepthBias += upgraded32 ? 3000 : 12;
     }
 
     if (desc.DepthBias == origDepthBias && desc.SlopeScaledDepthBias == origSlopeBias &&
@@ -124,6 +131,10 @@ ID3D11RasterizerState* ProxyDevice::GetBiasAdjustedRS(
     HRESULT hr = m_real->CreateRasterizerState(&desc, &created);
     if (FAILED(hr) || !created) {
         return stockRS;
+    }
+    if (casterCull == 2) {
+        ProxyLog(1, "Caster fill state: float atlas=%d, depth bias %d, slope %.2f", upgraded32 ? 1 : 0,
+                 desc.DepthBias, static_cast<double>(desc.SlopeScaledDepthBias));
     }
 
     AcquireSRWLockExclusive(&m_rsLock);
@@ -216,6 +227,16 @@ HRESULT STDMETHODCALLTYPE ProxyDevice::CreateTexture2D(
     const D3D11_TEXTURE2D_DESC* pDesc,
     const D3D11_SUBRESOURCE_DATA* pInitialData,
     ID3D11Texture2D** ppTexture2D) {
+    // Scenery distance detail: log the scenery atlas (R16 depth) and index (RGBA32F, mipped)
+    // sizes, so the log shows whether the engine picked up the wider setup (16384x12288, 256).
+    if (pDesc && ppTexture2D && GetProxyConfig().sceneryDistanceDetail && pDesc->ArraySize == 1 &&
+        ((pDesc->Format == DXGI_FORMAT_R16_TYPELESS && pDesc->Width >= 4096 && pDesc->Height >= 4096 &&
+          (pDesc->BindFlags & D3D11_BIND_DEPTH_STENCIL)) ||
+         (pDesc->Format == DXGI_FORMAT_R32G32B32A32_FLOAT && pDesc->MipLevels > 1 &&
+          pDesc->Width == pDesc->Height && pDesc->Width >= 32 && pDesc->Width <= 256))) {
+        ProxyLog(1, "Scenery shadow %s %ux%u, %u mips", pDesc->Format == DXGI_FORMAT_R16_TYPELESS ? "atlas" : "index",
+                 pDesc->Width, pDesc->Height, pDesc->MipLevels);
+    }
     if (pDesc &&
         !pInitialData &&
         pDesc->MipLevels == 1 &&
@@ -237,10 +258,6 @@ HRESULT STDMETHODCALLTYPE ProxyDevice::CreateTexture2D(
         } else if (pDesc->Width == 512 && pDesc->Height == 1024) {
             scale = cfg.treeAtlasScale;
             kind = 2;
-        } else if (cfg.sceneryAtlasScale > 1 && pDesc->Height == 4096 && pDesc->Format == DXGI_FORMAT_R16_TYPELESS &&
-                   (pDesc->Width == 4096 || pDesc->Width == 6144 || pDesc->Width == 8192)) {
-            scale = cfg.sceneryAtlasScale;
-            kind = kSceneryAtlas;
         }
 
         if (kind != 0) {
@@ -264,7 +281,7 @@ HRESULT STDMETHODCALLTYPE ProxyDevice::CreateTexture2D(
             }
 
             const bool wantUpgrade32 =
-                cfg.upgradeDepth32 && kind != kSceneryAtlas &&
+                cfg.upgradeDepth32 &&
                 (pDesc->Format == DXGI_FORMAT_R16_TYPELESS || pDesc->Format == DXGI_FORMAT_D16_UNORM);
 
             if (scale > 1 || wantUpgrade32) {

@@ -41,3 +41,9 @@ Read this table first (~2 KB) instead of opening the 19 full reports.
 | Particles V3 | Adds `six_way_r` #151/#152 and moves depth read before colour atlas reads on #186–#188 (658/672 draws) | [WOT-GIM-particles-v3.md](particles/WOT-GIM-particles-v3.md) |
 | NEON + Hydrogen | Player UX sprint goals: visible graphics clarity, predictable shadow controls, debug-marking reminders | [WOT-GIM-GEMINI-NEON-HYDROGEN-PLAN.md](handoffs/WOT-GIM-GEMINI-NEON-HYDROGEN-PLAN.md) |
 | Opus 5.5 Gate 2 | Dec 14 checkpoint before diagnostics export, Size labels reminder, Studio legend, per-tank storage clear | [WOT-GIM-OPUS-5.5-HANDOFF.md](handoffs/WOT-GIM-OPUS-5.5-HANDOFF.md) |
+
+## Scenery shadows (`asm/`)
+
+| Topic | 1-line takeaway | File |
+|---|---|---|
+| ASM detail decode | Detail-by-distance is 2 `.rdata` tables (near 8/24/32 m, distant 300/800 m) + ±70 m preset; >70 m drops 8.3→42 cm texels; verified on frame 1474 | [WOT-GIM-ASM-detail-decode.md](asm/WOT-GIM-ASM-detail-decode.md) |

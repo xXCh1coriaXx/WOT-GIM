@@ -780,13 +780,24 @@ static void* __cdecl Hook_PyObject_Call(void* callable, void* args, void* kw) {
                         if (g_pyTrue && cfg.uiPaceOpt) publish(&g_battleDef);
                     }
                 }
-                char buf[sizeof(kWotCpuOptPyCode) + MAX_PATH + 96];
+                char escapedLogPath[MAX_PATH * 2] = {};
+                if (cfg.logLevel > 0) {
+                    size_t dst = 0;
+                    for (size_t i = 0; logPath[i] != '\0' && dst + 2 < sizeof(escapedLogPath); ++i) {
+                        if (logPath[i] == '\\' || logPath[i] == '\'') {
+                            escapedLogPath[dst++] = '\\';
+                        }
+                        escapedLogPath[dst++] = logPath[i];
+                    }
+                    escapedLogPath[dst] = '\0';
+                }
+                char buf[sizeof(kWotCpuOptPyCode) + sizeof(escapedLogPath) + 96];
                 _snprintf_s(buf, sizeof(buf), _TRUNCATE,
-                            "%s\n_wot_cpu_opt_install(%s, %s, r'%s')\n",
+                            "%s\n_wot_cpu_opt_install(%s, %s, '%s')\n",
                             kWotCpuOptPyCode,
                             cfg.pythonGcOpt ? "True" : "False",
                             cfg.pythonEnterOpt ? "True" : "False",
-                            cfg.logLevel > 0 ? logPath : "");
+                            escapedLogPath);
                 int rc = g_pyRunSimpleStringFlags(buf, nullptr);
                 OptLog(1, "Injected Python 2.7 optimizer (gc=%d, enter=%d, rc=%d)",
                        cfg.pythonGcOpt ? 1 : 0, cfg.pythonEnterOpt ? 1 : 0, rc);

@@ -11,7 +11,6 @@ struct ProxyConfig {
     bool binaryPatch;
     uint32_t atlasScale;
     uint32_t treeAtlasScale;
-    uint32_t sceneryAtlasScale;
     bool upgradeDepth32;
     float depthBiasScale;
     float slopeBiasScale;
@@ -27,6 +26,8 @@ struct ProxyConfig {
     uint64_t frontCullVs[16];
     // Sniper focus band and sunward cascade reach (sniper_focus.cpp).
     bool sniperShadowFocus;
+    // Scenery shadow detail that falls off more slowly with distance (scenery_detail.cpp).
+    bool sceneryDistanceDetail;
     // Full-resolution own-tank screen-space shadows (own_tank_sss.cpp).
     bool ownTankSSS;
 };

@@ -3,7 +3,6 @@
 #include "proxy_d3d11.h"
 
 constexpr uint32_t kPerViewCbSize = 1184u;
-constexpr uint32_t kSceneryAtlas = 3u;
 
 extern bool g_binaryPatchAActive;
 bool GuidEquals(REFGUID a, REFGUID b);

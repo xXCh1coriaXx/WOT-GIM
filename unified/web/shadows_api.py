@@ -154,7 +154,7 @@ def _make_build_runtime(
         output = build_attachment_wotmod(
             rt["game_dir"], paths["out_dir"], assets, compute_mode=rt["attachment_compute_mode"],
             e_cores_only=rt["e_cores_only"], progress_cb=progress_cb, cancel_event=cancel_event,
-            cache_dir=paths["attachment_cache_dir"],
+            cache_dir=paths["attachment_cache_dir"], gpu_id=rt["gpu_id"],
         )
         deployment.require_current(game_closed=True)
         sync_attachment_package(output, deployment.mods_dir, cancel_event)
@@ -257,6 +257,8 @@ def _dispatch_apply_sync(
         def _run_cleanup(_pcb, _ce, snap_plan=plan):
             rt = _load_runtime_cfg()
             deployment.require_current(game_closed=True)
+            if needs_refresh and not (snap_plan["core_build"] or snap_plan["core_sync"]):
+                deployment.remember_vehicle_data()
             cleanup_sync_packages(rt["mods_dir"], rt["paths"]["out_dir"], snap_plan)
             return _refresh_data_cache(_pcb, _ce) if needs_refresh else None
         subjobs.append(("Cleanup", "cleanup", _run_cleanup,
@@ -264,17 +266,27 @@ def _dispatch_apply_sync(
         if needs_refresh:
             core_prerequisites = ["cleanup"]
     elif needs_refresh and not core_prerequisites:
-        subjobs.append(("Refresh vehicle data cache", "data_cache", _refresh_data_cache,
+        def _run_refresh(_pcb, _ce):
+            deployment.remember_vehicle_data()
+            return _refresh_data_cache(_pcb, _ce)
+        subjobs.append(("Refresh vehicle data cache", "data_cache", _run_refresh,
                         {"exclusive": True}))
         core_prerequisites = ["data_cache"]
 
     if do_native:
+        only_cpu_opt = (
+            bool(native_st.get("exe_matches"))
+            and bool(native_st.get("proxy_matches"))
+            and native_st.get("cpu_opt_matches") is False
+            and (native_st.get("any_enabled") or native_st.get("exe_state") not in ("PATCHED", "SHADOWS_ONLY", "CASTER_ONLY", "VISUALS_ONLY"))
+        )
+        native_label = "CPU optimizer" if only_cpu_opt else "Graphics patch"
         def _run_native(_pcb, _ce):
             rt = _load_runtime_cfg()
             deployment.require_current(game_closed=True)
             for line in _wg("apply_native_profile", apply_native_profile)(rt["game_dir"], rt["cfg"], rt["paths"]["out_dir"]):
                 print(f"[NATIVE] {line}")
-        subjobs.append(("Graphics patch", "native", _run_native,
+        subjobs.append((native_label, "native", _run_native,
                         {"exclusive": True, "depends_on": core_prerequisites}))
 
     parallel_targets = (

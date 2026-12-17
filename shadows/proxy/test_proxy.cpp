@@ -11,6 +11,8 @@
 #include <d3dcompiler.h>
 #include <dxgi.h>
 #include "renderdoc_app.h"
+#include "generated_manifest.h"
+#include "scenery_detail.h"
 
 #include <cmath>
 #include <cstdint>
@@ -18,6 +20,27 @@
 #include <cstdlib>
 #include <cstring>
 #include <cwchar>
+
+#include "cinema.h"
+
+void ProxyLog(int, const char*, ...) {}
+
+namespace cinema {
+struct FilterTest {
+    static bool released(const Filter& filter) {
+        return !filter.m_scene.texture && !filter.m_cb && !bloom(filter);
+    }
+    static bool bloom(const Filter& filter) { return filter.m_bloomA.texture || filter.m_bloomB.texture; }
+    static bool quarterSize(const Filter& filter) {
+        D3D11_TEXTURE2D_DESC desc{};
+        if (!filter.m_bloomA.texture || !filter.m_bloomB.texture) return false;
+        filter.m_bloomA.texture->GetDesc(&desc);
+        return desc.Width == 16 && desc.Height == 16 && desc.Format == DXGI_FORMAT_R11G11B10_FLOAT;
+    }
+    static bool redirected(const Filter& filter) { return filter.m_redirect; }
+    static uint32_t pulse(const Filter& filter) { return filter.m_pulseId; }
+};
+}
 
 namespace {
 
@@ -168,37 +191,19 @@ LRESULT CALLBACK DummyWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
 
 }  // namespace
 
-#pragma pack(push, 1)
-struct CinemaFile {  // cinema.h StateFile, as the studio writes it
-    uint32_t magic, version, pid, pulseId;
-    float strength, grain, halation, fringe, warmth, contrast, vignette, pulse;
-    float shadowTint[3], lightTint[3], saturation, reserved;
-};
-#pragma pack(pop)
-
-bool WriteCinemaFile(const wchar_t* path, DWORD pid) {
-    CinemaFile f{};
-    f.magic = 0x46434757u;
-    f.version = 1;
-    f.pid = pid;
-    f.pulseId = 1;
-    f.strength = 1.0f;
-    f.contrast = 1.0f;
-    f.vignette = 1.0f;
-    f.saturation = 1.0f;
-    for (int i = 0; i < 3; ++i) {
-        f.shadowTint[i] = f.lightTint[i] = 0.5f;
-    }
-    HANDLE file = CreateFileW(path, GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_DELETE, nullptr, CREATE_ALWAYS,
-                              FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (file == INVALID_HANDLE_VALUE) {
-        return false;
-    }
-    DWORD wrote = 0;
-    const BOOL ok = WriteFile(file, &f, sizeof(f), &wrote, nullptr);
-    CloseHandle(file);
-    Sleep(150);  // the proxy looks at the file about 12 times a second
-    return ok && wrote == sizeof(f);
+void Publish(volatile cinema::StateShm* view, DWORD pid, bool active = true, float glow = 0) {
+    ++view->seq;
+    MemoryBarrier();
+    view->magic = cinema::kMagic;
+    view->version = cinema::kVersion;
+    view->pid = pid;
+    view->active = active;
+    view->halation = glow;
+    ++view->pulseId;
+    view->strength = view->contrast = view->vignette = view->saturation = 1.0f;
+    for (int i = 0; i < 3; ++i) view->shadowTint[i] = view->lightTint[i] = 0.5f;
+    MemoryBarrier();
+    ++view->seq;
 }
 
 // Draws nothing with `ps` bound (the cinema pass still follows a grading shader), then reads two texels.
@@ -220,15 +225,16 @@ bool DrawAndRead(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* rtv, ID3D11Te
     return true;
 }
 
-int CheckCinema(PFN_D3D11CreateDevice pCreateDevice, PFN_D3DCompile pD3DCompile, const wchar_t* gradingPath,
-                const wchar_t* folder) {
+int CheckCinema(PFN_D3D11CreateDevice pCreateDevice, PFN_D3DCompile pD3DCompile, const wchar_t* gradingPath) {
     uint8_t* grading = nullptr;
     size_t gradingSize = 0;
     CHECK(ReadFileBytes(gradingPath, &grading, &gradingSize), "Failed to read --check-cinema file");
-    SetEnvironmentVariableW(L"WOT_GIM_REPLAY_LAB_DIR", folder);
-    wchar_t statePath[MAX_PATH]{};
-    std::swprintf(statePath, MAX_PATH, L"%lscinema_filter.bin", folder);
-    DeleteFileW(statePath);
+    wchar_t name[64];
+    std::swprintf(name, 64, L"Local\\WotGimCinema_%lu", GetCurrentProcessId());
+    HANDLE mapping = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, 96, name);
+    CHECK(mapping, "Cinema mapping failed");
+    volatile auto* state = static_cast<cinema::StateShm*>(MapViewOfFile(mapping, FILE_MAP_ALL_ACCESS, 0, 0, 96));
+    CHECK(state, "Cinema view failed");
 
     const D3D_FEATURE_LEVEL level = D3D_FEATURE_LEVEL_11_0;
     ID3D11Device* device = nullptr;
@@ -287,19 +293,20 @@ int CheckCinema(PFN_D3D11CreateDevice pCreateDevice, PFN_D3DCompile pD3DCompile,
     ctx->OMSetBlendState(blend, factor, 0x0fu);
     ctx->RSSetViewports(1, &half);
     ctx->PSSetShaderResources(0, 1, &marker);
+    ctx->PSSetShaderResources(1, 1, &marker);
     ctx->VSSetShader(vs, nullptr, 0);
     ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_POINTLIST);
 
     const uint32_t clearColour = 0xff807366u;  // B8G8R8A8 of (0.5, 0.45, 0.4, 1)
     uint32_t centre = 0, corner = 0;
     CHECK(DrawAndRead(ctx, rtv, target, staging, gradingPs, &centre, &corner), "Read failed");
-    CHECK(centre == clearColour && corner == clearColour, "Picture changed with no cinema file");
+    CHECK(centre == clearColour && corner == clearColour, "Picture changed with no active studio");
 
-    CHECK(WriteCinemaFile(statePath, GetCurrentProcessId()), "Could not write cinema_filter.bin");
+    Publish(state, GetCurrentProcessId());
     CHECK(DrawAndRead(ctx, rtv, target, staging, plainPs, &centre, &corner), "Read failed");
     CHECK(centre == clearColour, "Cinema pass ran after a shader that is not colour grading");
     CHECK(DrawAndRead(ctx, rtv, target, staging, gradingPs, &centre, &corner), "Read failed");
-    CHECK(centre != clearColour, "Cinema pass did not run while the studio's file is there");
+    CHECK(centre != clearColour, "Cinema pass did not run with active studio");
     const int centreGreen = (centre >> 8) & 0xff;
     const int cornerGreen = (corner >> 8) & 0xff;
     CHECK(cornerGreen + 8 < centreGreen, "No vignette in the corner");
@@ -323,19 +330,75 @@ int CheckCinema(PFN_D3D11CreateDevice pCreateDevice, PFN_D3DCompile pD3DCompile,
     SafeRelease(ps);
     SafeRelease(gotBlend);
     SafeRelease(gotSrv);
+    ctx->PSGetShaderResources(1, 1, &gotSrv);
+    CHECK(gotSrv == marker, "Cinema pass lost texture slot 1");
+    SafeRelease(gotSrv);
 
-    CHECK(WriteCinemaFile(statePath, GetCurrentProcessId() + 1), "Could not write cinema_filter.bin");
+    Publish(state, GetCurrentProcessId() + 1);
     CHECK(DrawAndRead(ctx, rtv, target, staging, gradingPs, &centre, &corner), "Read failed");
-    CHECK(centre == clearColour, "Cinema pass ran from another process's file");
+    CHECK(centre == clearColour, "Cinema pass ran from a foreign PID");
 
-    CHECK(WriteCinemaFile(statePath, GetCurrentProcessId()), "Could not write cinema_filter.bin");
+    Publish(state, GetCurrentProcessId());
     CHECK(DrawAndRead(ctx, rtv, target, staging, gradingPs, &centre, &corner), "Read failed");
     CHECK(centre != clearColour, "Cinema pass did not come back");
-    CHECK(DeleteFileW(statePath), "Could not remove cinema_filter.bin");
-    Sleep(150);
+    Publish(state, GetCurrentProcessId(), false);
     CHECK(DrawAndRead(ctx, rtv, target, staging, gradingPs, &centre, &corner), "Read failed");
-    CHECK(centre == clearColour, "Cinema pass still ran after the studio removed its file");
+    CHECK(centre == clearColour, "Cinema pass still ran after deactivation");
 
+    // Exercise the same filter directly with a deterministic grading output.
+    ctx->PSSetShader(plainPs, nullptr, 0);
+    const D3D11_VIEWPORT full = {0, 0, 64, 64, 0, 1};
+    ctx->RSSetViewports(1, &full);
+    cinema::Filter filter;
+    using Test = cinema::FilterTest;
+    uint32_t square[64][64] = {};
+    for (int y = 24; y < 40; ++y)
+        for (int x = 24; x < 40; ++x) square[y][x] = 0xffffffff;
+    for (int i = 0; i < 4; ++i) {
+        Publish(state, GetCurrentProcessId(), true, i == 3 ? 0 : 1);
+        auto* output = filter.BeforeGrading(device, ctx);
+        CHECK(output && Test::redirected(filter), "Expected zero-copy grading");
+        ID3D11RenderTargetView* redirected = nullptr;
+        ctx->OMGetRenderTargets(1, &redirected, nullptr);
+        CHECK(redirected && redirected != output, "Original target still bound");
+        ID3D11Resource* scene = nullptr;
+        redirected->GetResource(&scene);
+        ctx->UpdateSubresource(scene, 0, nullptr, square, 256, 0);
+        SafeRelease(scene);
+        SafeRelease(redirected);
+        filter.AfterGrading(ctx, output);
+        CHECK(state->proxyAck == state->seq && Test::pulse(filter) == state->pulseId, "Lost cinema pulse");
+        CHECK(Test::bloom(filter) == (i != 3), "Incorrect bloom lifetime");
+        ctx->CopyResource(staging, target);
+        D3D11_MAPPED_SUBRESOURCE read{};
+        CHECK_HR(ctx->Map(staging, 0, D3D11_MAP_READ, 0, &read), "Cinema readback failed");
+        auto* row = static_cast<uint8_t*>(read.pData) + 32 * read.RowPitch;
+        CHECK(row[32*4+2] > 245 && row[2] < 15, "Graded square not preserved");
+        if (i != 3) {
+            CHECK(row[42*4+2] > row[42*4+1] && row[42*4+1] > row[42*4], "Expected warm halo");
+            for (int x = 40; x < 56; ++x)
+                CHECK(row[x*4+2] >= row[x*4+6], "Non-monotone halo");
+        } else {
+            CHECK(row[42*4+2] < 15, "Glow remained with halation off");
+        }
+        ctx->Unmap(staging, 0);
+    }
+    Publish(state, GetCurrentProcessId(), true, 1);
+    auto* output = filter.BeforeGrading(device, ctx);
+    CHECK(output && Test::quarterSize(filter), "Missing quarter-resolution float targets");
+    filter.AfterGrading(ctx, output);
+    ++state->seq;
+    state->active = 0;
+    output = filter.BeforeGrading(device, ctx);
+    CHECK(output, "Torn publication replaced stable state");
+    filter.AfterGrading(ctx, output);
+    MemoryBarrier();
+    ++state->seq;
+    CHECK(!filter.BeforeGrading(device, ctx) && Test::released(filter), "Cinema VRAM retained");
+    filter.Release();
+    std::printf("[PASS] grading redirect, quarter-res halo, pulse sequence and target release\n");
+    UnmapViewOfFile(const_cast<cinema::StateShm*>(state));
+    CloseHandle(mapping);
     SafeRelease(blend);
     SafeRelease(marker);
     SafeRelease(other);
@@ -347,7 +410,7 @@ int CheckCinema(PFN_D3D11CreateDevice pCreateDevice, PFN_D3DCompile pD3DCompile,
     SafeRelease(gradingPs);
     SafeRelease(ctx);
     SafeRelease(device);
-    std::printf("[PASS] cinema filter: runs after colour grading only while this process's file is there\n");
+    std::printf("[PASS] cinema filter: runs after colour grading only with active replay mapping\n");
     return 0;
 }
 
@@ -682,6 +745,54 @@ int CheckOwnTankSss(PFN_D3D11CreateDevice pCreateDevice, PFN_D3DCompile pD3DComp
     return 0;
 }
 
+// The scenery detail patch on the real WorldOfTanks.exe, mapped as an image (copy-on-write).
+static int CheckSceneryDetail(const char* exeArg) {
+    using scenery_detail::Result;
+    wchar_t path[MAX_PATH]{};
+    CHECK(MultiByteToWideChar(CP_UTF8, 0, exeArg, -1, path, MAX_PATH) > 0, "Invalid --check-scenery-detail path");
+    HMODULE image = LoadLibraryExW(path, nullptr, LOAD_LIBRARY_AS_IMAGE_RESOURCE);
+    CHECK(image != nullptr, "Could not map WorldOfTanks.exe as an image");
+    uint8_t* base = reinterpret_cast<uint8_t*>(reinterpret_cast<uintptr_t>(image) & ~static_cast<uintptr_t>(3));
+    auto poke = [&](uint32_t rva, const void* bytes, size_t n) {
+        DWORD old = 0, dummy = 0;
+        const bool ok = VirtualProtect(base + rva, n, PAGE_READWRITE, &old) != 0;
+        if (ok) {
+            std::memcpy(base + rva, bytes, n);
+            VirtualProtect(base + rva, n, old, &dummy);
+        }
+        return ok;
+    };
+    auto u32 = [&](uint32_t rva) { uint32_t v; std::memcpy(&v, base + rva, 4); return v; };
+    auto f32 = [&](uint32_t rva) { float v; std::memcpy(&v, base + rva, 4); return v; };
+    CHECK(scenery_detail::Check(base) == Result::Stock, "stock WorldOfTanks.exe does not match the scenery detail sites");
+
+    // One foreign value: nothing is written.
+    const float foreign = 1.0f, padding = 0.0f;
+    const uint32_t farSlot3 = RVA_ASM_SPLIT_TABLES[1] + 12;
+    CHECK(poke(farSlot3, &foreign, 4), "could not edit the mapped image");
+    CHECK(scenery_detail::Apply(base) == Result::Mismatch, "a foreign byte must stop the scenery detail patch");
+    CHECK(u32(RVA_ASM_ATLAS_SIZE[1] + 6) == 0x1000u && f32(RVA_ASM_SPLIT_TABLES[0] + 4) == 1024.0f,
+          "a refused scenery detail patch wrote something");
+    CHECK(poke(farSlot3, &padding, 4), "could not restore the mapped image");
+
+    CHECK(scenery_detail::Apply(base) == Result::Applied, "scenery detail patch did not apply");
+    CHECK(u32(RVA_PATCH_E_ASM + 4) == 310u && u32(RVA_PATCH_E_ASM + 8) == 32u && base[RVA_PATCH_E_ASM + 0x1c] == 3,
+          "highest-quality ASM preset not widened");
+    CHECK(f32(RVA_ASM_SPLIT_TABLES[0] + 4) == 16384.0f && f32(RVA_ASM_SPLIT_TABLES[0] + 8) == 4096.0f &&
+              f32(RVA_ASM_SPLIT_TABLES[1] + 4) == 2560000.0f && f32(RVA_ASM_SPLIT_TABLES[1] + 8) == 640000.0f &&
+              f32(RVA_ASM_SPLIT_TABLES[1] + 12) == 160000.0f,
+          "split rings not widened");
+    CHECK(u32(RVA_ASM_ATLAS_SIZE[0] + 1) == 0x4000u && u32(RVA_ASM_ATLAS_SIZE[1] + 6) == 0x3000u, "atlas not 16384x12288");
+    int32_t disp = 0;
+    std::memcpy(&disp, base + RVA_ASM_RADIUS_LOAD + 4, 4);
+    CHECK(f32(static_cast<uint32_t>(RVA_ASM_RADIUS_LOAD + 8 + disp)) == 1.0f, "near radius still doubles");
+    CHECK(scenery_detail::Check(base) == Result::AlreadyApplied && scenery_detail::Apply(base) == Result::AlreadyApplied,
+          "a second scenery detail patch must change nothing");
+    FreeLibrary(image);
+    std::printf("[PASS] Scenery distance detail patch on the real WorldOfTanks.exe\n");
+    return 0;
+}
+
 int main(int argc, char** argv) {
     UINT expectedScale = 2;
     UINT expectedTreeScale = 0;
@@ -697,15 +808,15 @@ int main(int argc, char** argv) {
     bool printFrontCullHash = false;
     bool expectFrontCull = false;
     bool expectRenderDoc = false;
-    UINT expectedSceneryScale = 1;
     for (int i = 1; i < argc; ++i) {
+        if (std::strcmp(argv[i], "--check-scenery-detail") == 0 && i + 1 < argc) {
+            return CheckSceneryDetail(argv[i + 1]);
+        }
         if (std::strcmp(argv[i], "--expected-scale") == 0 && i + 1 < argc) {
             expectedScale = static_cast<UINT>(std::strtoul(argv[++i], nullptr, 10));
         } else if (std::strcmp(argv[i], "--expected-tree-scale") == 0 && i + 1 < argc) {
             expectedTreeScale = static_cast<UINT>(std::strtoul(argv[++i], nullptr, 10));
             hasTreeScale = true;
-        } else if (std::strcmp(argv[i], "--expected-scenery-scale") == 0 && i + 1 < argc) {
-            expectedSceneryScale = static_cast<UINT>(std::strtoul(argv[++i], nullptr, 10));
         } else if (std::strcmp(argv[i], "--expect-d32") == 0 && i + 1 < argc) {
             expectD32 = static_cast<UINT>(std::strtoul(argv[++i], nullptr, 10));
         } else if (std::strcmp(argv[i], "--print-front-cull-vs-hash") == 0) {
@@ -786,7 +897,7 @@ int main(int argc, char** argv) {
     CHECK(pCreateDeviceAndSwapChain != nullptr, "Missing D3D11CreateDeviceAndSwapChain export");
 
     if (cinemaPath) {
-        return CheckCinema(pCreateDevice, pD3DCompile, cinemaPath, exePath);
+        return CheckCinema(pCreateDevice, pD3DCompile, cinemaPath);
     }
 
     if (checkOwnTankSss >= 0) {
@@ -1294,8 +1405,13 @@ int main(int argc, char** argv) {
         CHECK(ReadDepth24TwoPixels(immCtx, mainAtlas, atlasStaging, 1024 * expectedScale + 16, 16, &cullDepth,
                                    16, 16, &unused),
               "ReadDepth24TwoPixels(front cull) failed");
-        CHECK(expectFrontCull ? cullDepth > 0.999f : (cullDepth > 0.49f && cullDepth < 0.51f),
-              expectFrontCull ? "Listed VS was not front-face culled in the shadow pass"
+        // A listed VS casts from its back faces; a single-sided quad has none, so the fill pass draws
+        // its lit face a little deeper instead of nothing (this atlas is not float, so the push is small).
+        if (expectFrontCull && !(cullDepth > 0.500001f && cullDepth < 0.501f)) {
+            std::fprintf(stderr, "  cullDepth=%.6f\n", cullDepth);
+        }
+        CHECK(expectFrontCull ? (cullDepth > 0.500001f && cullDepth < 0.501f) : (cullDepth > 0.49f && cullDepth < 0.51f),
+              expectFrontCull ? "Listed VS did not cast from its fill pass (front culled, lit face pushed deeper)"
                               : "Unlisted VS changed culling in the shadow pass");
 
         // Switching to an unlisted VS mid-pass restores the game's cull mode.
@@ -1685,22 +1801,23 @@ int main(int argc, char** argv) {
         SafeRelease(dynamicPerViewBuf);
     }
 
-    // 5f) The scenery shadow atlas keeps its format and gets only the configured extra pixels.
-    for (UINT w = 4096; w <= 8192; w += 2048) {
-        ID3D11Texture2D* asmTex = makeTex2D(
-            w, 4096, DXGI_FORMAT_R16_TYPELESS, D3D11_BIND_DEPTH_STENCIL | D3D11_BIND_SHADER_RESOURCE);
-        CHECK(asmTex, "static shadow map creation failed");
-        D3D11_TEXTURE2D_DESC asmDesc{};
-        asmTex->GetDesc(&asmDesc);
-        SafeRelease(asmTex);
-        CHECK(asmDesc.Width == w * expectedSceneryScale && asmDesc.Height == 4096 * expectedSceneryScale &&
-                  asmDesc.Format == DXGI_FORMAT_R16_TYPELESS,
-              "scenery shadow atlas size or format is wrong");
+    // 5f) The scenery shadow atlas, stock or 16384x12288 with scenery distance detail, is left alone.
+    for (UINT h = 4096; h <= 8192; h += 4096) {
+        for (UINT w = 4096; w <= 8192; w += 1024) {
+            ID3D11Texture2D* asmTex = makeTex2D(
+                w, h, DXGI_FORMAT_R16_TYPELESS, D3D11_BIND_DEPTH_STENCIL | D3D11_BIND_SHADER_RESOURCE);
+            CHECK(asmTex, "static shadow map creation failed");
+            D3D11_TEXTURE2D_DESC asmDesc{};
+            asmTex->GetDesc(&asmDesc);
+            SafeRelease(asmTex);
+            CHECK(asmDesc.Width == w && asmDesc.Height == h && asmDesc.Format == DXGI_FORMAT_R16_TYPELESS,
+                  "scenery shadow atlas size or format changed");
+        }
     }
     {
         // One 256-pixel tile, drawn with the game's bias, next to the same draw on an ordinary depth texture.
         const UINT bind = D3D11_BIND_DEPTH_STENCIL | D3D11_BIND_SHADER_RESOURCE;
-        const UINT s = expectedSceneryScale;
+        const UINT s = 1;
         ID3D11Texture2D* scenery = makeTex2D(6144, 4096, DXGI_FORMAT_R16_TYPELESS, bind);
         ID3D11Texture2D* plain = makeTex2D(256, 256, DXGI_FORMAT_R16_TYPELESS, bind);
         ID3D11Texture2D* sceneryCopy = makeTex2D(6144 * s, 4096 * s, DXGI_FORMAT_R16_TYPELESS, 0, D3D11_USAGE_STAGING, D3D11_CPU_ACCESS_READ);
@@ -1760,7 +1877,7 @@ int main(int argc, char** argv) {
         SafeRelease(plainCopy);
         SafeRelease(scenery);
         SafeRelease(plain);
-        std::printf("[PASS] Scenery shadow atlas at %ux\n", s);
+        std::printf("[PASS] Scenery shadow atlas untouched\n");
     }
 
     if (renderdocApi) {

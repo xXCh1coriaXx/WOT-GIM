@@ -295,7 +295,7 @@ def stage_client_files(
     if replay or universal_atlas:
         try:
             verify_proxy_pe(DIST_PROXY_DLL)
-        except (struct.error, IndexError, UnicodeError) as error:
+        except (FileNotFoundError, struct.error, IndexError, UnicodeError, ValueError) as error:
             raise ValueError(f"Invalid proxy DLL: {DIST_PROXY_DLL}") from error
         desired[DLL_REL_PATH] = DIST_PROXY_DLL.read_bytes()
         staged_ini = stage / INI_REL_PATH
@@ -306,7 +306,7 @@ def stage_client_files(
             universal_atlas=True,
             binary_patch=False,
             atlas_scale=settings.atlas_scale,
-            scenery_atlas_scale=settings.scenery_atlas_scale,
+            scenery_distance_detail=settings.scenery_distance_detail,
             own_tank_sss=settings.own_tank_sss,
             log_level=settings.log_level,
             caster_bias_scale=1.0,

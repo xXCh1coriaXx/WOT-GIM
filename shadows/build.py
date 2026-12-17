@@ -469,6 +469,7 @@ def main() -> None:
             strm_mode = str(strm_info.get("mode", "stock"))
             streaming_mode = strm_mode if (has_existing_install and strm_mode in STREAMING_MODES) else None
 
+            cpu_opt_installed = (client / "win64" / "version.dll").is_file() and (client / "win64" / "wot_cpu_opt.ini").is_file()
             settings = ProxySettings(
                 universal_shadow_patch=not args.no_universal_shadow_patch,
                 extend_shadow_detail=exe_info.extended_shadow_detail and not args.no_universal_shadow_patch,
@@ -478,6 +479,10 @@ def main() -> None:
                     if installed_ini.universal_atlas and installed_ini.atlas_scale in UNIVERSAL_ATLAS_SCALES
                     else ProxySettings().atlas_scale
                 ),
+                scenery_distance_detail=installed_ini.scenery_distance_detail if ini_path.is_file() else False,
+                own_tank_sss=installed_ini.own_tank_sss if ini_path.is_file() else False,
+                cpu_opt=cpu_opt_installed,
+                log_level=installed_ini.log_level if ini_path.is_file() else ProxySettings().log_level,
                 streaming_mode=streaming_mode,
                 use_water_mod=(client / WATER_MOD_REL_PATH).is_file(),
                 use_visual_mod=(client / VISUAL_MOD_REL_PATH).is_file(),

@@ -7,6 +7,7 @@
 #include <wchar.h>
 
 #include "generated_manifest.h"
+#include "scenery_detail.h"
 
 struct ExtIfaceIid {
     GUID iid;
@@ -266,18 +267,30 @@ void ApplyWotBinaryPatches() {
     // Stable fit for the nearest (own-vehicle) cascade, in memory, so it does not depend on the
     // on-disk exe patch: preset byte +0x1D is the per-cascade stable-fit mask (stock 0xFE).
     // The sniper focus hook lives in that fit, so it needs this too.
-    uint32_t stabilized = 0;
-    for (uint32_t p = 0; p < 3; ++p) {
-        uint8_t* mask = base + RVA_PATCH_C[p] + 0x1du;
-        DWORD oldProt = 0;
-        if ((*mask == 0xFEu || *mask == 0xFFu) && VirtualProtect(mask, 1, PAGE_READWRITE, &oldProt)) {
-            *mask = 0xFFu;
-            DWORD dummy = 0;
-            VirtualProtect(mask, 1, oldProt, &dummy);
-            ++stabilized;
+    if (cfg.binaryPatch || cfg.sniperShadowFocus) {
+        uint32_t stabilized = 0;
+        for (uint32_t p = 0; p < 3; ++p) {
+            uint8_t* mask = base + RVA_PATCH_C[p] + 0x1du;
+            DWORD oldProt = 0;
+            if ((*mask == 0xFEu || *mask == 0xFFu) && VirtualProtect(mask, 1, PAGE_READWRITE, &oldProt)) {
+                *mask = 0xFFu;
+                DWORD dummy = 0;
+                VirtualProtect(mask, 1, oldProt, &dummy);
+                ++stabilized;
+            }
         }
+        ProxyLog(1, "Stable near shadow cascade: %u/3 presets", stabilized);
     }
-    ProxyLog(1, "Stable near shadow cascade: %u/3 presets", stabilized);
+
+    // Not under BinaryPatch: the Universal profile turns that off but keeps this option.
+    if (cfg.sceneryDistanceDetail) {
+        static const char* const kResult[] = {"stock", "applied", "already applied",
+                                              "skipped: stock byte signature mismatch",
+                                              "skipped: VirtualProtect failed"};
+        const scenery_detail::Result r = scenery_detail::Apply(base);
+        ProxyLog(1, "Scenery distance detail (16384x12288 ASM atlas, near 640 m, rings 128/64/16 m, distant 1600/800/400 m): %s",
+                 kResult[static_cast<int>(r)]);
+    }
     sniper_focus::Install(base);
 }
 

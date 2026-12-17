@@ -2,8 +2,9 @@
 // asm_kernel.py compiles this for each stock variant; it supplies the registers (REG_*), the
 // constant offsets (C_*) and CLOUDS (0-2 cloud layers) and FAR_BLEND (0/1).
 //
-// The game keeps scenery depth in an atlas of tiles. The near index covers 160 m with a quadtree:
-// mip 0 finds the finest tile (down to 1 cm texels), mip 3 always finds the 20 m tile (8.3 cm).
+// The game keeps scenery depth in an atlas of tiles. The near index covers NEAR_SIZE metres (160 m
+// stock) with a quadtree: mip 0 finds the finest tile (down to 1 cm texels), mip 3 always finds the
+// 20 m tile (8.3 cm).
 // 1. Search the 20 m tile for blockers and average their height above the receiver.
 // 2. That gives the penumbra width. Pick the quadtree level whose texels fit it.
 // 3. Filter there, so a wide blur costs the same as a narrow one.
@@ -20,7 +21,6 @@
 #define SOFTNESS_RAMP 60.0
 #define SUN_RADIUS 0.00465     // tangent of the sun's angular radius
 #define DEPTH_RANGE 6000.0     // metres in one unit of shadow depth
-#define NEAR_SIZE 160.0        // metres covered by the near index
 #define FINEST_TEXEL (2.5 / 240.0)
 #define CONTACT_GAP 0.35       // blockers nearer than this (metres) are the surface itself
 #define MAX_SLOPE 3.0          // steepest receiver the wide filter follows
@@ -43,6 +43,10 @@ cbuffer PerView : register(REG_PerView) { row_major float4x4 V[C_PerView_size / 
 #define viewAxis V[C_g_invViewMat / 4][2].xyz
 #define distantMat V[C_g_asmDistantIndexTexMat / 4]
 #define nearMat V[C_g_asmIndexTexMat / 4]
+// Metres covered by the near index, read from the engine: 160 stock, 320 with the wider near area
+// of "Sharper building shadows". The matrix maps world metres to index UV, so its x column is 1/size.
+#define NEAR_INV length(float3(nearMat[0].x, nearMat[1].x, nearMat[2].x))   // 1 / metres
+#define NEAR_SIZE (1.0 / NEAR_INV)
 
 SamplerState pointClamp : register(REG_s_SS_FILTER_POINT_ADDRESS_CLAMP);
 SamplerState nearIndexSampler : register(REG_s_g_asmIndexSampler);
@@ -189,7 +193,7 @@ float4 main(Input input) : SV_Target
     quadAt -= odd.y * acrossY;
     float3 jump = abs(ddx_fine(nearAt)) + abs(ddy_fine(nearAt));
     float2 moved = max(abs(acrossX), abs(acrossY));
-    bool share = max(jump.x, jump.y) < 0.5 / NEAR_SIZE && jump.z < 2.0 / DEPTH_RANGE && max(moved.x, moved.y) < 8.0 * detail;
+    bool share = max(jump.x, jump.y) < 0.5 * NEAR_INV && jump.z < 2.0 / DEPTH_RANGE && max(moved.x, moved.y) < 8.0 * detail;
     [branch] if (useNear)
     {
         float z = rootTile.z + nearAt.z;
@@ -239,7 +243,7 @@ float4 main(Input input) : SV_Target
         float level = clamp(ceil(fit), 0.0, 3.0);
         float4 tile = nearIndex.SampleLevel(nearIndexSampler, nearAt.xy, level);
         float scale = floor(abs(tile.w));
-        float radius = max(width * scale * detail / NEAR_SIZE, SMALL_RADIUS);
+        float radius = max(width * scale * detail * NEAR_INV, SMALL_RADIUS);
         float2 at = (scale * asmTexel * nearAt.xy + tile.xy) * size;
         float2 tilt = slope / (scale * toTexels);
         // 3. Filter.

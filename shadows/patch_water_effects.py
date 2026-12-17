@@ -161,14 +161,14 @@ def _strip_water_from_simple_trees(raw: bytes) -> dict[str, object]:
     _, strings, root = parse_packed_xml(raw)
     str_names = [s.decode("latin1", errors="replace") for s in strings]
 
-    def walk(node: PackedNode, in_water: bool = False):
+    def walk(node: PackedNode):
         if any(not c.is_section and _node_name(c, str_names) == "key" and _decode_leaf(c.ctype, c.own_data) == "water" for c in node.children):
             return ("WATER_PLACEHOLDER",)
         out = []
         for c in node.children:
             cname = _node_name(c, str_names)
             if c.is_section:
-                out.append((cname, walk(c, in_water)))
+                out.append((cname, walk(c)))
             else:
                 out.append((cname, _decode_leaf(c.ctype, c.own_data)))
         return out

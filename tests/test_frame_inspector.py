@@ -88,7 +88,7 @@ class InspectorRouteTests(unittest.TestCase):
         frame = self.add_frame("wot_1_frame2.rdc")
         with mock.patch.object(capture_api.subprocess, "Popen") as explorer:
             self.assertEqual(self.act("show", name=frame.name)[0], 200)
-            explorer.assert_called_once_with(f'explorer /select,"{frame}"', creationflags=capture_api.DETACHED)
+            explorer.assert_called_once_with(["explorer", f"/select,{frame}"], creationflags=capture_api.DETACHED)
             for bad in ("gone.rdc", "../config.json", 'a" & calc.rdc', None):
                 self.assertEqual(self.act("show", name=bad)[0], 400)
             explorer.assert_called_once()

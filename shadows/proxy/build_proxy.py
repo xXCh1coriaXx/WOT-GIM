@@ -214,7 +214,11 @@ def write_cinema_header() -> Path:
     """cinematic_camera.hlsl, compiled into a header the proxy includes."""
     source = CINEMA_HLSL.read_bytes()
     lines = ["// Made by build_proxy.py from cinematic_camera.hlsl. Do not edit.", "#pragma once", ""]
-    for symbol, entry, profile in (("kCinemaVs", "vs_main", "vs_5_0"), ("kCinemaPs", "main", "ps_5_0")):
+    for symbol, entry, profile in (
+        ("kCinemaVs", "vs_main", "vs_5_0"), ("kCinemaPs", "main", "ps_5_0"),
+        ("kExtract", "ps_halation_extract", "ps_5_0"),
+        ("kBlurH", "ps_halation_blur_h", "ps_5_0"), ("kBlurV", "ps_halation_blur_v", "ps_5_0"),
+    ):
         code = compile_hlsl(source, entry, profile, CINEMA_HLSL.name)
         lines.append(f"static const unsigned char {symbol}[{len(code)}] = {{")
         lines.extend("    " + ", ".join(f"0x{b:02x}" for b in code[i:i + 16]) + "," for i in range(0, len(code), 16))
@@ -265,10 +269,14 @@ def manifest_header(data: dict) -> str:
     header = ("// Generated from client_manifest.json by build_proxy.py\n#pragma once\n"
               f"constexpr unsigned kClientTimestamp = {data['pe_timestamp']:#x}u;\n"
               f"constexpr unsigned kClientImageSize = {data['image_size']:#x}u;\n")
+    # File offset -> RVA: .rdata and .data sit at other deltas than .text.
+    rdata, data_section = data["preset_rva_delta"], data["data_rva_delta"]
     for key in ("LEGACY_A2", "PATCH_A1", "PATCH_A2_HOOK", "PATCH_A2_CAVE", "PATCH_B", "PATCH_C",
-                "SNIPER_CORNER_CALL", "SNIPER_RANGE_CALL", "FIT_CORNERS"):
+                "SNIPER_CORNER_CALL", "SNIPER_RANGE_CALL", "FIT_CORNERS",
+                "PATCH_E_ASM", "ASM_RADIUS_LOAD", "ASM_ONE_CONST", "ASM_ATLAS_SIZE", "ASM_SPLIT_TABLES"):
         offsets = data["OFF_" + key]
-        delta = data["preset_rva_delta" if key == "PATCH_C" else "text_rva_delta"]
+        delta = {"PATCH_C": rdata, "ASM_ONE_CONST": rdata, "ASM_SPLIT_TABLES": rdata,
+                 "PATCH_E_ASM": data_section}.get(key, data["text_rva_delta"])
         if isinstance(offsets, list):
             values = ", ".join(f"{n + delta:#x}u" for n in offsets)
             header += f"constexpr unsigned RVA_{key}[] = {{{values}}};\n"
@@ -297,6 +305,7 @@ def build_artifacts(zig: Path) -> tuple[Path, Path, Path]:
         PROXY_DIR / "cinema.cpp",
         PROXY_DIR / "sniper_focus.cpp",
         PROXY_DIR / "own_tank_sss.cpp",
+        PROXY_DIR / "scenery_detail.cpp",
         PROXY_DIR / "exports_fwd.S",
         PROXY_DIR / "d3d11.def",
     ]
@@ -348,7 +357,11 @@ def build_artifacts(zig: Path) -> tuple[Path, Path, Path]:
         "-fno-rtti",
         "-static-libgcc",
         "-static-libstdc++",
+        f"-I{PROXY_DIR}",
+        f"-I{GENERATED_DIR}",
         str(test_src),
+        str(PROXY_DIR / "cinema.cpp"),
+        str(PROXY_DIR / "scenery_detail.cpp"),
         "-luser32",
         "-lkernel32",
         "-ldxgi",
@@ -402,6 +415,12 @@ def run_cinema_test(out_dll: Path, out_test: Path, client: Path) -> None:
             raise RuntimeError("Proxy did not log the cinema filter turning on and off")
 
 
+def run_scenery_detail_test(out_test: Path, client: Path) -> None:
+    """The scenery detail patch against the real exe, mapped copy-on-write (the file is not changed)."""
+    print("--- Running test: scenery distance detail patch ---")
+    run_cmd([str(out_test), "--check-scenery-detail", str(client / "win64" / "WorldOfTanks.exe")], cwd=out_test.parent)
+
+
 def run_own_tank_sss_test(out_dll: Path, out_test: Path) -> None:
     for own_tank_sss in (1, 0):
         with TemporaryDirectory(prefix="eu_shadow_proxy_sss_") as tmp_dir:
@@ -424,6 +443,7 @@ def run_own_tank_sss_test(out_dll: Path, out_test: Path) -> None:
 def run_warp_tests(out_dll: Path, out_test: Path, client: Path) -> None:
     run_cinema_test(out_dll, out_test, client)
     run_own_tank_sss_test(out_dll, out_test)
+    run_scenery_detail_test(out_test, client)
     stage7_dxbc = extract_patched_stage7_dxbc(client)
     dll_bytes = out_dll.read_bytes()
     test_bytes = out_test.read_bytes()
@@ -435,7 +455,6 @@ def run_warp_tests(out_dll: Path, out_test: Path, client: Path) -> None:
         ("AtlasScale=2+NoD32", 1, 2, 2, 0, 0.0, 0.0, 2, 2, 0, False),
         ("Enabled=0", 0, 3, 2, 1, -1.0, 0.20, 1, 1, 0, False),
     ]
-    scenery_scales = {"AtlasScale=3+D32": 2, "AtlasScale=2+NoD32": 2}
 
     for (
         label,
@@ -450,7 +469,6 @@ def run_warp_tests(out_dll: Path, out_test: Path, client: Path) -> None:
         expect_d32,
         test_log_rotation,
     ) in scenarios:
-        scenery_scale = scenery_scales.get(label, 1)
         with TemporaryDirectory(prefix="eu_shadow_proxy_test_") as tmp_dir:
             tmp = Path(tmp_dir)
             (tmp / "d3d11.dll").write_bytes(dll_bytes)
@@ -462,7 +480,6 @@ def run_warp_tests(out_dll: Path, out_test: Path, client: Path) -> None:
                 f"Enabled={enabled}\n"
                 f"AtlasScale={atlas_scale}\n"
                 f"TreeAtlasScale={tree_scale}\n"
-                f"SceneryAtlasScale={scenery_scale}\n"
                 f"UpgradeDepth32={upgrade_d32}\n"
                 f"DepthBiasScale={depth_bias_scale:.2f}\n"
                 f"SlopeBiasScale={slope_bias_scale:.2f}\n"
@@ -488,8 +505,6 @@ def run_warp_tests(out_dll: Path, out_test: Path, client: Path) -> None:
                     str(expected_scale),
                     "--expected-tree-scale",
                     str(expected_tree_scale),
-                    "--expected-scenery-scale",
-                    str(scenery_scale),
                     "--expect-d32",
                     str(expect_d32),
                     "--stage7-dxbc",
@@ -512,7 +527,7 @@ def run_warp_tests(out_dll: Path, out_test: Path, client: Path) -> None:
             if RENDERDOC_DLL.is_file():
                 run_cmd(
                     [str(tmp / "test_proxy.exe"), "--expected-scale", str(expected_scale),
-                     "--expected-tree-scale", str(expected_tree_scale), "--expected-scenery-scale", str(scenery_scale),
+                     "--expected-tree-scale", str(expected_tree_scale),
                      "--expect-d32", str(expect_d32), "--expect-renderdoc"],
                     env={**env, "WOTGIM_RENDERDOC": str(RENDERDOC_DLL), "WOTGIM_RENDERDOC_OUT": str(tmp / "frame")},
                     cwd=out_dll.parent,  # its crash helper outlives the test and would keep tmp in use
@@ -535,7 +550,7 @@ def run_warp_tests(out_dll: Path, out_test: Path, client: Path) -> None:
                 run_cmd(
                     [
                         str(tmp / "test_proxy.exe"), "--expected-scale", str(expected_scale),
-                        "--expected-tree-scale", str(expected_tree_scale), "--expected-scenery-scale", str(scenery_scale),
+                        "--expected-tree-scale", str(expected_tree_scale),
                         "--expect-d32", str(expect_d32),
                         "--stage7-dxbc", str(dxbc_path), "--expect-front-cull",
                     ],

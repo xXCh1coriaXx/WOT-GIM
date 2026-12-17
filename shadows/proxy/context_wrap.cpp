@@ -161,15 +161,37 @@ void ProxyContext::ApplyScaledRS() {
     if (e.scale != m_activeShadowScale || e.upgraded32 != m_activeShadowUpgraded32) {
         e.scale = m_activeShadowScale;
         e.upgraded32 = m_activeShadowUpgraded32;
-        e.adjRS[0] = e.adjRS[1] = nullptr;
+        e.adjRS[0] = e.adjRS[1] = e.adjRS[2] = nullptr;
     }
     // Adjusted states are retained by the device cache.
     auto& adjusted = e.adjRS[m_frontCull ? 1 : 0];
     if (!adjusted) {
-        adjusted = m_device->GetBiasAdjustedRS(m_rawRS, e.scale, e.upgraded32, m_frontCull);
+        adjusted = m_device->GetBiasAdjustedRS(m_rawRS, e.scale, e.upgraded32, m_frontCull ? 1 : 0);
         if (!adjusted) adjusted = m_rawRS;
     }
     m_real->RSSetState(adjusted);
+}
+
+// After a front-culled caster draw: bind the fill state so the caller can draw it again. The caller
+// restores the caster state with ApplyScaledRS().
+bool ProxyContext::BindCasterFill() {
+    if (!m_inShadowPass || !m_frontCull || !m_rawRS || !m_activeRS) {
+        return false;
+    }
+    RsFastEntry& e = *m_activeRS;
+    if (e.scale != m_activeShadowScale || e.upgraded32 != m_activeShadowUpgraded32) {
+        return false;  // ApplyScaledRS has not seen this pass yet
+    }
+    auto& fill = e.adjRS[2];
+    if (!fill) {
+        fill = m_device->GetBiasAdjustedRS(m_rawRS, e.scale, e.upgraded32, 2);
+        if (!fill) fill = m_rawRS;
+    }
+    if (fill == m_rawRS) {
+        return false;
+    }
+    m_real->RSSetState(fill);
+    return true;
 }
 
 void ProxyContext::ResetTrackedState() {
@@ -373,6 +395,11 @@ void STDMETHODCALLTYPE ProxyContext::DrawIndexedInstanced(
     }
     m_real->DrawIndexedInstanced(
         IndexCountPerInstance, InstanceCount, StartIndexLocation, BaseVertexLocation, StartInstanceLocation);
+    if (BindCasterFill()) {
+        m_real->DrawIndexedInstanced(
+            IndexCountPerInstance, InstanceCount, StartIndexLocation, BaseVertexLocation, StartInstanceLocation);
+        ApplyScaledRS();
+    }
 }
 
 void STDMETHODCALLTYPE ProxyContext::DrawInstanced(
@@ -381,6 +408,10 @@ void STDMETHODCALLTYPE ProxyContext::DrawInstanced(
         FlushOwnTankSSS();
     }
     m_real->DrawInstanced(VertexCountPerInstance, InstanceCount, StartVertexLocation, StartInstanceLocation);
+    if (BindCasterFill()) {
+        m_real->DrawInstanced(VertexCountPerInstance, InstanceCount, StartVertexLocation, StartInstanceLocation);
+        ApplyScaledRS();
+    }
 }
 
 void STDMETHODCALLTYPE ProxyContext::GSSetConstantBuffers(
@@ -443,8 +474,7 @@ bool ProxyContext::UpdateShadowPassState(ID3D11DepthStencilView* pDepthStencilVi
 
     ShadowAtlasTag tag = {};
     const bool tagged = pDepthStencilView ? m_device->QueryShadowTagFast(pDepthStencilView, &tag) : false;
-    // The scenery atlas only gets more pixels. Its casters keep the game's bias, culling and constants.
-    bool newInShadow = tagged && tag.kind != kSceneryAtlas;
+    bool newInShadow = tagged;
     uint32_t newScale = tagged ? tag.scale : 1u;
     bool newUpgraded32 = newInShadow ? (tag.upgradedFormat != 0) : false;
     bool changed = (newInShadow != m_inShadowPass) ||
@@ -499,6 +529,9 @@ void STDMETHODCALLTYPE ProxyContext::OMSetRenderTargetsAndUnorderedAccessViews(
         m_real->OMSetRenderTargetsAndUnorderedAccessViews(
             NumRTVs, ppRenderTargetViews, pDepthStencilView,
             UAVStartSlot, NumUAVs, ppUnorderedAccessViews, pUAVInitialCounts);
+        if (m_isImmediate && NumRTVs >= 4) {
+            m_device->NoteRenderTargets(NumRTVs, ppRenderTargetViews);
+        }
 
         if (changed) {
             ApplyScaledViewports();

@@ -75,7 +75,7 @@ The file is `<game>\win64\eu_shadow_proxy.ini`. The app writes it for you, so yo
 | `Enabled` | `1` | `0` turns the proxy off |
 | `BinaryPatch` | `1` | Patch the game in memory at startup. The app patches the EXE file instead and sets this to `0`. |
 | `AtlasScale`, `TreeAtlasScale` | `3`, `1` | Shadow resolution, 1â€“4 |
-| `SceneryAtlasScale` | `1` | `2` doubles the resolution of scenery shadows, for about 150 MB more video memory |
+| `SceneryDistanceDetail` | `0` | `1` keeps scenery shadows sharp further out: wider sharp area, detail stays fine further out, about 340 MB more video memory, sharp out to about 320 m |
 | `UpgradeDepth32` | `1` | Use 32-bit shadow depth instead of 16-bit |
 | `DynamicShadowDistance` | `600.0` | Tank shadow distance, 70â€“600 m |
 | `TreeShadowDistance` | `12.0` | Tree shadow distance, 12â€“150 m |

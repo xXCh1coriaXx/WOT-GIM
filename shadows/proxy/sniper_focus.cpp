@@ -557,6 +557,7 @@ void Install(uint8_t* base) {
     uint8_t* lo = calls[0] + 1;
     const SIZE_T span = static_cast<SIZE_T>(calls[1] + 5 - lo);
     if (!VirtualProtect(lo, span, PAGE_EXECUTE_READWRITE, &old)) {
+        VirtualFree(stubs, 0, MEM_RELEASE);
         ProxyLog(1, "Shadow cascade hooks skipped: VirtualProtect failed (error=%lu)", GetLastError());
         return;
     }

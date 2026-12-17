@@ -122,6 +122,51 @@ static void FormatModuleRva(DWORD64 rip, char* outMod, size_t outModCap, uint64_
     }
 }
 
+// Lock-free PE .pdata binary search so we never invoke RtlLookupFunctionEntry
+// (which acquires internal loader/dynamic-function-table locks) while a game
+// thread is suspended.
+static PRUNTIME_FUNCTION LookupPdataLockFree(DWORD64 rip, DWORD64* outImgBase) {
+    if (!rip || !outImgBase) return nullptr;
+    MEMORY_BASIC_INFORMATION mbi = {};
+    if (VirtualQuery(reinterpret_cast<LPCVOID>(rip), &mbi, sizeof(mbi)) == 0 ||
+        !mbi.AllocationBase || mbi.Type != MEM_IMAGE) {
+        return nullptr;
+    }
+    auto* base = static_cast<const uint8_t*>(mbi.AllocationBase);
+    auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(base);
+    if (dos->e_magic != IMAGE_DOS_SIGNATURE || dos->e_lfanew < 0 || dos->e_lfanew > 0x10000) {
+        return nullptr;
+    }
+    auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS64*>(base + dos->e_lfanew);
+    if (nt->Signature != IMAGE_NT_SIGNATURE ||
+        nt->OptionalHeader.Magic != IMAGE_NT_OPTIONAL_HDR64_MAGIC) {
+        return nullptr;
+    }
+    const IMAGE_DATA_DIRECTORY& dir = nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_EXCEPTION];
+    if (!dir.VirtualAddress || dir.Size < sizeof(RUNTIME_FUNCTION)) {
+        return nullptr;
+    }
+    const DWORD64 imgBase = reinterpret_cast<DWORD64>(base);
+    if (rip < imgBase) return nullptr;
+    const DWORD rva = static_cast<DWORD>(rip - imgBase);
+    auto* table = reinterpret_cast<const RUNTIME_FUNCTION*>(base + dir.VirtualAddress);
+    size_t lo = 0;
+    size_t hi = dir.Size / sizeof(RUNTIME_FUNCTION);
+    while (lo < hi) {
+        size_t mid = lo + (hi - lo) / 2;
+        const RUNTIME_FUNCTION& entry = table[mid];
+        if (rva < entry.BeginAddress) {
+            hi = mid;
+        } else if (rva >= entry.EndAddress) {
+            lo = mid + 1;
+        } else {
+            *outImgBase = imgBase;
+            return const_cast<PRUNTIME_FUNCTION>(&table[mid]);
+        }
+    }
+    return nullptr;
+}
+
 static int CaptureThreadStack(HANDLE hThread, uint64_t* outRips, int maxDepth, bool capturePy, PyFrameInfo* outPy, int* outPyDepth) {
     if (!hThread || maxDepth <= 0) return 0;
     CONTEXT ctx = {};
@@ -137,7 +182,7 @@ static int CaptureThreadStack(HANDLE hThread, uint64_t* outRips, int maxDepth, b
             if (ctx.Rip == 0) break;
             outRips[count++] = ctx.Rip;
             DWORD64 imgBase = 0;
-            PRUNTIME_FUNCTION rf = RtlLookupFunctionEntry(ctx.Rip, &imgBase, nullptr);
+            PRUNTIME_FUNCTION rf = LookupPdataLockFree(ctx.Rip, &imgBase);
             if (!rf) {
                 DWORD64 retAddr = 0;
                 SIZE_T bytesRead = 0;

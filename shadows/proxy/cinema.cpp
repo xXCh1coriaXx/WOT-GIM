@@ -17,7 +17,6 @@ constexpr uint64_t kGradingShaders[] = {
     0xff1dfada21c36769ull, 0xebb9bb5ea9f3813cull, 0x882f49bae8d18f96ull,
 };
 
-constexpr ULONGLONG kPollMs = 80;        // about 12 times a second
 constexpr double kPulseSeconds = 0.18;   // how fast a blast flare fades
 
 bool ViewFormatOk(DXGI_FORMAT format) {
@@ -58,82 +57,99 @@ bool IsGradingShader(uint64_t bytecodeHash) {
     return false;
 }
 
-void Filter::Release() {
+void Target::Release() {
+    SafeRelease(srv);
+    SafeRelease(rtv);
+    SafeRelease(texture);
+}
+
+bool Target::Create(ID3D11Device* device, UINT w, UINT h, DXGI_FORMAT format) {
+    D3D11_TEXTURE2D_DESC desc = {};
+    desc.Width = w;
+    desc.Height = h;
+    desc.Format = format;
+    desc.MipLevels = desc.ArraySize = desc.SampleDesc.Count = 1;
+    desc.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+    if (FAILED(device->CreateTexture2D(&desc, nullptr, &texture)) ||
+        FAILED(device->CreateRenderTargetView(texture, nullptr, &rtv)) ||
+        FAILED(device->CreateShaderResourceView(texture, nullptr, &srv))) {
+        Release();
+        return false;
+    }
+    return true;
+}
+
+void Filter::ReleaseTargets() {
+    m_scene.Release();
+    m_bloomA.Release();
+    m_bloomB.Release();
+    SafeRelease(m_extract);
+    SafeRelease(m_blurH);
+    SafeRelease(m_blurV);
     SafeRelease(m_vs);
     SafeRelease(m_ps);
     SafeRelease(m_cb);
     SafeRelease(m_sampler);
     SafeRelease(m_depth);
-    SafeRelease(m_copySrv);
-    SafeRelease(m_copy);
+}
+
+void Filter::Release() {
+    ReleaseTargets();
+    if (m_view) UnmapViewOfFile(const_cast<StateShm*>(m_view));
+    if (m_shmHandle) CloseHandle(m_shmHandle);
+    m_view = nullptr;
+    m_shmHandle = nullptr;
+    m_active = false;
+    m_lastSeq = 0;
 }
 
 bool Filter::Poll() {
-    const ULONGLONG now = GetTickCount64();
-    if (now < m_nextPoll) {
-        return m_active;
+    if (!m_view) {
+        const auto now = GetTickCount64();
+        if (now < m_nextOpenRetry) return false;
+        m_nextOpenRetry = now + 500;
+        wchar_t name[64];
+        swprintf(name, 64, L"Local\\WotGimCinema_%lu", GetCurrentProcessId());
+        const DWORD access = FILE_MAP_READ | FILE_MAP_WRITE;
+        m_shmHandle = OpenFileMappingW(access, FALSE, name);
+        if (!m_shmHandle) return false;
+        m_view = static_cast<StateShm*>(MapViewOfFile(m_shmHandle, access, 0, 0, sizeof(StateShm)));
+        if (!m_view) {
+            CloseHandle(m_shmHandle);
+            m_shmHandle = nullptr;
+            return false;
+        }
     }
-    m_nextPoll = now + kPollMs;
-    if (!m_pathReady) {
-        wchar_t base[MAX_PATH] = {};
-        DWORD n = GetEnvironmentVariableW(L"WOT_GIM_REPLAY_LAB_DIR", base, MAX_PATH);
-        if (n > 0 && n < MAX_PATH) {
-            swprintf(m_path, MAX_PATH, L"%ls\\cinema_filter.bin", base);
+    for (int attempt = 0; attempt < 2; ++attempt) {
+        const uint32_t seq = m_view->seq;
+        if (seq == m_lastSeq) return m_active;
+        if (seq & 1) continue;
+        MemoryBarrier();
+        StateShm state;
+        memcpy(&state, const_cast<const StateShm*>(m_view), sizeof(state));
+        MemoryBarrier();
+        if (m_view->seq != seq) continue;
+        m_lastSeq = seq;
+        const bool wasActive = m_active;
+        m_active = state.magic == kMagic && state.version == kVersion && state.pid == GetCurrentProcessId() &&
+                   state.active == 1 && (state.strength > 0.001f || state.sharpen > 0.001f);
+        if (!m_active) {
+            ReleaseTargets();
+            m_pulseAmount = 0;
         } else {
-            n = GetEnvironmentVariableW(L"LOCALAPPDATA", base, MAX_PATH);
-            if (n == 0 || n >= MAX_PATH) {
-                m_failed = true;
-                return false;
+            m_state = state;
+            if (!(state.strength > 0.001f && state.halation > 0.001f)) {
+                m_bloomA.Release();
+                m_bloomB.Release();
             }
-            swprintf(m_path, MAX_PATH, L"%ls\\WOT-GIM\\replay_lab\\cinema_filter.bin", base);
+            if (state.pulseId != m_pulseId) {
+                m_pulseId = state.pulseId;
+                m_pulseStart = Seconds();
+                m_pulseAmount = Clamp(state.pulse, 0.0f, 1.0f);
+            }
         }
-        m_pathReady = true;
-    }
-
-    WIN32_FILE_ATTRIBUTE_DATA info;
-    if (!GetFileAttributesExW(m_path, GetFileExInfoStandard, &info)) {
-        if (m_active) {
-            ProxyLog(1, "Cinema filter off");
-        }
-        m_active = false;
-        m_stamp = FILETIME{};
-        return false;
-    }
-    if (info.nFileSizeHigh != 0 || info.nFileSizeLow != sizeof(StateFile)) {
-        return m_active;  // being written: look again next time
-    }
-    if (CompareFileTime(&info.ftLastWriteTime, &m_stamp) == 0) {
-        return m_active;
-    }
-
-    HANDLE file = CreateFileW(m_path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                              nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (file == INVALID_HANDLE_VALUE) {
-        return m_active;
-    }
-    StateFile state;
-    DWORD got = 0;
-    const BOOL ok = ReadFile(file, &state, sizeof(state), &got, nullptr);
-    CloseHandle(file);
-    if (!ok || got != sizeof(state)) {
-        return m_active;
-    }
-    m_stamp = info.ftLastWriteTime;
-
-    const bool wasActive = m_active;
-    // A file left by an earlier game (it crashed before the studio could remove it) belongs to another process.
-    m_active = state.magic == kMagic && state.version == kVersion && state.pid == GetCurrentProcessId() &&
-               (state.strength > 0.001f || state.sharpen > 0.001f);
-    if (m_active) {
-        m_state = state;
-        if (state.pulseId != m_pulseId) {
-            m_pulseId = state.pulseId;
-            m_pulseStart = Seconds();
-            m_pulseAmount = Clamp(state.pulse, 0.0f, 1.0f);
-        }
-    }
-    if (m_active != wasActive) {
-        ProxyLog(1, m_active ? "Cinema filter on (strength %.2f)" : "Cinema filter off", state.strength);
+        if (m_active != wasActive) ProxyLog(1, m_active ? "Cinema filter on" : "Cinema filter off");
+        break;
     }
     return m_active;
 }
@@ -157,6 +173,9 @@ bool Filter::EnsurePipeline(ID3D11Device* device) {
     depth.DepthFunc = D3D11_COMPARISON_ALWAYS;
     if (FAILED(device->CreateVertexShader(kCinemaVs, sizeof(kCinemaVs), nullptr, &m_vs)) ||
         FAILED(device->CreatePixelShader(kCinemaPs, sizeof(kCinemaPs), nullptr, &m_ps)) ||
+        FAILED(device->CreatePixelShader(kExtract, sizeof(kExtract), nullptr, &m_extract)) ||
+        FAILED(device->CreatePixelShader(kBlurH, sizeof(kBlurH), nullptr, &m_blurH)) ||
+        FAILED(device->CreatePixelShader(kBlurV, sizeof(kBlurV), nullptr, &m_blurV)) ||
         FAILED(device->CreateBuffer(&cb, nullptr, &m_cb)) ||
         FAILED(device->CreateSamplerState(&sampler, &m_sampler)) ||
         FAILED(device->CreateDepthStencilState(&depth, &m_depth))) {
@@ -168,73 +187,98 @@ bool Filter::EnsurePipeline(ID3D11Device* device) {
     return true;
 }
 
-bool Filter::EnsureCopy(ID3D11Device* device, const D3D11_TEXTURE2D_DESC& desc, DXGI_FORMAT viewFormat) {
-    if (m_copy && m_copyDesc.Width == desc.Width && m_copyDesc.Height == desc.Height &&
-        m_copyDesc.Format == desc.Format && m_copyViewFormat == viewFormat) {
-        return true;
-    }
-    SafeRelease(m_copySrv);
-    SafeRelease(m_copy);
-    D3D11_TEXTURE2D_DESC copy = {};
-    copy.Width = desc.Width;
-    copy.Height = desc.Height;
-    copy.MipLevels = 1;
-    copy.ArraySize = 1;
-    copy.Format = desc.Format;  // CopyResource needs the same format; typeless is fine
-    copy.SampleDesc.Count = 1;
-    copy.Usage = D3D11_USAGE_DEFAULT;
-    copy.BindFlags = D3D11_BIND_SHADER_RESOURCE;
-    D3D11_SHADER_RESOURCE_VIEW_DESC view = {};
-    view.Format = viewFormat;
-    view.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
-    view.Texture2D.MipLevels = 1;
-    if (FAILED(device->CreateTexture2D(&copy, nullptr, &m_copy)) ||
-        FAILED(device->CreateShaderResourceView(m_copy, &view, &m_copySrv))) {
-        SafeRelease(m_copySrv);
-        SafeRelease(m_copy);
-        return false;
-    }
-    m_copyDesc = copy;
-    m_copyViewFormat = viewFormat;
-    return true;
-}
-
-void Filter::AfterGrading(ID3D11Device* device, ID3D11DeviceContext* ctx) {
-    if (m_failed || !Poll()) {
-        return;
-    }
-    ID3D11RenderTargetView* rtv = nullptr;
-    ctx->OMGetRenderTargets(1, &rtv, nullptr);
-    if (!rtv) {
-        return;
-    }
-    D3D11_RENDER_TARGET_VIEW_DESC view;
-    rtv->GetDesc(&view);
-    ID3D11Resource* target = nullptr;
-    rtv->GetResource(&target);
-    rtv->Release();
-    D3D11_RESOURCE_DIMENSION kind = D3D11_RESOURCE_DIMENSION_UNKNOWN;
-    target->GetType(&kind);
-    if (kind == D3D11_RESOURCE_DIMENSION_TEXTURE2D && view.ViewDimension == D3D11_RTV_DIMENSION_TEXTURE2D &&
-        view.Texture2D.MipSlice == 0 && ViewFormatOk(view.Format)) {
-        D3D11_TEXTURE2D_DESC desc;
-        static_cast<ID3D11Texture2D*>(target)->GetDesc(&desc);
-        if (desc.SampleDesc.Count == 1 && desc.MipLevels == 1 && desc.ArraySize == 1 &&
-            EnsurePipeline(device) && EnsureCopy(device, desc, view.Format)) {
-            ctx->CopyResource(m_copy, target);
-            Draw(ctx, desc.Width, desc.Height);
+ID3D11RenderTargetView* Filter::BeforeGrading(ID3D11Device* device, ID3D11DeviceContext* ctx) {
+    if (m_failed || !Poll()) return nullptr;
+    ctx->OMGetRenderTargets(8, m_saved, &m_dsv);
+    auto* original = m_saved[0];
+    if (original) {
+        D3D11_RENDER_TARGET_VIEW_DESC view;
+        original->GetDesc(&view);
+        if (view.ViewDimension == D3D11_RTV_DIMENSION_TEXTURE2D && ViewFormatOk(view.Format)) {
+            ID3D11Resource* resource;
+            original->GetResource(&resource);
+            D3D11_TEXTURE2D_DESC desc;
+            static_cast<ID3D11Texture2D*>(resource)->GetDesc(&desc);
+            resource->Release();
+            if (desc.SampleDesc.Count == 1 && desc.MipLevels == 1 && desc.ArraySize == 1 &&
+                Prepare(device, ctx, desc.Width, desc.Height, view.Format)) {
+                m_viewportCount = D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE;
+                ctx->RSGetViewports(&m_viewportCount, m_viewports);
+                ctx->RSGetState(&m_raster);
+                ctx->OMGetBlendState(&m_blend, m_factor, &m_mask);
+                m_targetCount = 1;
+                for (UINT i = 1; i < 8; ++i) if (m_saved[i]) m_targetCount = i + 1;
+                // Redirect only complete overwrites. Partial or blended draws need the old colour.
+                const auto& vp = m_viewports[0];
+                m_redirect = desc.Format == view.Format && m_targetCount == 1 && m_viewportCount == 1 &&
+                             !vp.TopLeftX && !vp.TopLeftY && vp.Width == desc.Width && vp.Height == desc.Height &&
+                             (m_mask & 1);
+                if (m_redirect && m_blend) {
+                    D3D11_BLEND_DESC blend;
+                    m_blend->GetDesc(&blend);
+                    const auto& rt = blend.RenderTarget[0];
+                    m_redirect = !rt.BlendEnable && rt.RenderTargetWriteMask == D3D11_COLOR_WRITE_ENABLE_ALL;
+                }
+                if (m_redirect && m_raster) {
+                    D3D11_RASTERIZER_DESC raster;
+                    m_raster->GetDesc(&raster);
+                    if (raster.ScissorEnable) {
+                        UINT count = 1;
+                        D3D11_RECT rect = {};
+                        ctx->RSGetScissorRects(&count, &rect);
+                        m_redirect = count == 1 && rect.left <= 0 && rect.top <= 0 &&
+                                     rect.right >= LONG(desc.Width) && rect.bottom >= LONG(desc.Height);
+                    }
+                }
+                if (m_redirect) ctx->OMSetRenderTargets(1, &m_scene.rtv, m_dsv);
+                return original;
+            }
         }
     }
-    target->Release();
+    for (auto& view : m_saved) SafeRelease(view);
+    SafeRelease(m_dsv);
+    return nullptr;
 }
 
-void Filter::Draw(ID3D11DeviceContext* ctx, UINT width, UINT height) {
+void Filter::AfterGrading(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* original) {
+    if (!m_redirect) {
+        ID3D11Resource* resource;
+        original->GetResource(&resource);
+        ctx->CopyResource(m_scene.texture, resource);
+        resource->Release();
+    }
+    Draw(ctx, original);
+    if (m_targetCount > 1 || m_dsv) ctx->OMSetRenderTargets(m_targetCount, m_saved, m_dsv);
+    for (auto& view : m_saved) SafeRelease(view);
+    SafeRelease(m_dsv);
+    if (m_view->proxyAck != m_lastSeq) m_view->proxyAck = m_lastSeq;
+}
+
+bool Filter::Prepare(ID3D11Device* device, ID3D11DeviceContext* ctx, UINT width, UINT height, DXGI_FORMAT format) {
+    if (!EnsurePipeline(device)) return false;
+    if (!m_scene.texture || width != m_width || height != m_height || format != m_format) {
+        m_scene.Release();
+        m_bloomA.Release();
+        m_bloomB.Release();
+        if (!m_scene.Create(device, width, height, format)) return false;
+        m_width = width;
+        m_height = height;
+        m_format = format;
+    }
+    if (m_state.strength > 0.001f && m_state.halation > 0.001f && !m_bloomA.texture) {
+        const UINT w = (width + 3) / 4, h = (height + 3) / 4;
+        if (!m_bloomA.Create(device, w, h, DXGI_FORMAT_R11G11B10_FLOAT) ||
+            !m_bloomB.Create(device, w, h, DXGI_FORMAT_R11G11B10_FLOAT)) {
+            m_bloomA.Release();
+            m_bloomB.Release();
+        }
+    }
     const double since = Seconds() - m_pulseStart;
     const float pulse = since >= 0.0 && since < 1.5 ? m_pulseAmount * static_cast<float>(exp(-since / kPulseSeconds))
                                                     : 0.0f;
-    const StateFile& s = m_state;
+    const StateShm& s = m_state;
     const float constants[20] = {
-        Clamp(s.strength, 0.0f, 1.0f), Clamp(s.grain, 0.0f, 2.0f), Clamp(s.halation, 0.0f, 2.0f),
+        Clamp(s.strength, 0.0f, 1.0f), Clamp(s.grain, 0.0f, 2.0f), m_bloomA.texture ? Clamp(s.halation, 0.0f, 2.0f) : 0.0f,
         Clamp(s.fringe, 0.0f, 2.0f),
         Clamp(s.warmth, -1.0f, 1.0f), Clamp(s.contrast, 0.0f, 1.0f), Clamp(s.vignette, 0.0f, 1.0f), pulse,
         Clamp(s.shadowTint[0], 0.0f, 1.0f), Clamp(s.shadowTint[1], 0.0f, 1.0f), Clamp(s.shadowTint[2], 0.0f, 1.0f),
@@ -246,11 +290,14 @@ void Filter::Draw(ID3D11DeviceContext* ctx, UINT width, UINT height) {
     };
     D3D11_MAPPED_SUBRESOURCE mapped;
     if (FAILED(ctx->Map(m_cb, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped))) {
-        return;
+        return false;
     }
     memcpy(mapped.pData, constants, sizeof(constants));
     ctx->Unmap(m_cb, 0);
+    return true;
+}
 
+void Filter::Draw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* original) {
     // Keep the game's state: everything set here goes back as it was.
     ID3D11InputLayout* layout = nullptr;
     D3D11_PRIMITIVE_TOPOLOGY topology;
@@ -259,17 +306,11 @@ void Filter::Draw(ID3D11DeviceContext* ctx, UINT width, UINT height) {
     ID3D11DomainShader* ds = nullptr;
     ID3D11GeometryShader* gs = nullptr;
     ID3D11PixelShader* ps = nullptr;
-    ID3D11ShaderResourceView* srv = nullptr;
+    ID3D11ShaderResourceView* srv[2] = {};
     ID3D11SamplerState* sampler = nullptr;
     ID3D11Buffer* cb = nullptr;
-    ID3D11BlendState* blend = nullptr;
-    FLOAT blendFactor[4];
-    UINT sampleMask = 0;
     ID3D11DepthStencilState* depth = nullptr;
     UINT stencilRef = 0;
-    ID3D11RasterizerState* raster = nullptr;
-    UINT viewports = D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE;
-    D3D11_VIEWPORT saved[D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE];
     ctx->IAGetInputLayout(&layout);
     ctx->IAGetPrimitiveTopology(&topology);
     ctx->VSGetShader(&vs, nullptr, nullptr);
@@ -277,57 +318,72 @@ void Filter::Draw(ID3D11DeviceContext* ctx, UINT width, UINT height) {
     ctx->DSGetShader(&ds, nullptr, nullptr);
     ctx->GSGetShader(&gs, nullptr, nullptr);
     ctx->PSGetShader(&ps, nullptr, nullptr);
-    ctx->PSGetShaderResources(0, 1, &srv);
+    ctx->PSGetShaderResources(0, 2, srv);
     ctx->PSGetSamplers(0, 1, &sampler);
     ctx->PSGetConstantBuffers(0, 1, &cb);
-    ctx->OMGetBlendState(&blend, blendFactor, &sampleMask);
     ctx->OMGetDepthStencilState(&depth, &stencilRef);
-    ctx->RSGetState(&raster);
-    ctx->RSGetViewports(&viewports, saved);
 
-    const D3D11_VIEWPORT whole = {0.0f, 0.0f, static_cast<float>(width), static_cast<float>(height), 0.0f, 1.0f};
+    const D3D11_VIEWPORT whole = {0.0f, 0.0f, static_cast<float>(m_width), static_cast<float>(m_height), 0.0f, 1.0f};
     ctx->IASetInputLayout(nullptr);
     ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
     ctx->VSSetShader(m_vs, nullptr, 0);
-    ctx->HSSetShader(nullptr, nullptr, 0);
-    ctx->DSSetShader(nullptr, nullptr, 0);
-    ctx->GSSetShader(nullptr, nullptr, 0);
-    ctx->PSSetShader(m_ps, nullptr, 0);
-    ctx->PSSetShaderResources(0, 1, &m_copySrv);
+    if (hs) ctx->HSSetShader(nullptr, nullptr, 0);
+    if (ds) ctx->DSSetShader(nullptr, nullptr, 0);
+    if (gs) ctx->GSSetShader(nullptr, nullptr, 0);
     ctx->PSSetSamplers(0, 1, &m_sampler);
     ctx->PSSetConstantBuffers(0, 1, &m_cb);
     ctx->OMSetBlendState(nullptr, nullptr, 0xffffffffu);
     ctx->OMSetDepthStencilState(m_depth, 0);
     ctx->RSSetState(nullptr);
+    if (m_bloomA.texture) {
+        const D3D11_VIEWPORT small = {0, 0, float((m_width + 3) / 4), float((m_height + 3) / 4), 0, 1};
+        ctx->RSSetViewports(1, &small);
+        auto pass = [&](ID3D11PixelShader* shader, Target& src, Target& dst) {
+            ctx->OMSetRenderTargets(1, &dst.rtv, nullptr);
+            ctx->PSSetShaderResources(0, 1, &src.srv);
+            ctx->PSSetShader(shader, nullptr, 0);
+            ctx->Draw(3, 0);
+            ID3D11ShaderResourceView* empty = nullptr;
+            ctx->PSSetShaderResources(0, 1, &empty);
+        };
+        pass(m_extract, m_scene, m_bloomA);
+        pass(m_blurH, m_bloomA, m_bloomB);
+        pass(m_blurV, m_bloomB, m_bloomA);
+    }
+    ctx->OMSetRenderTargets(1, &original, nullptr);
+    ID3D11ShaderResourceView* inputs[] = {m_scene.srv, m_bloomA.srv};
+    ctx->PSSetShaderResources(0, 2, inputs);
+    ctx->PSSetShader(m_ps, nullptr, 0);
     ctx->RSSetViewports(1, &whole);
     ctx->Draw(3, 0);
 
     ctx->IASetInputLayout(layout);
     ctx->IASetPrimitiveTopology(topology);
     ctx->VSSetShader(vs, nullptr, 0);
-    ctx->HSSetShader(hs, nullptr, 0);
-    ctx->DSSetShader(ds, nullptr, 0);
-    ctx->GSSetShader(gs, nullptr, 0);
+    if (hs) ctx->HSSetShader(hs, nullptr, 0);
+    if (ds) ctx->DSSetShader(ds, nullptr, 0);
+    if (gs) ctx->GSSetShader(gs, nullptr, 0);
     ctx->PSSetShader(ps, nullptr, 0);
-    ctx->PSSetShaderResources(0, 1, &srv);
+    ctx->PSSetShaderResources(0, 2, srv);
     ctx->PSSetSamplers(0, 1, &sampler);
     ctx->PSSetConstantBuffers(0, 1, &cb);
-    ctx->OMSetBlendState(blend, blendFactor, sampleMask);
+    ctx->OMSetBlendState(m_blend, m_factor, m_mask);
     ctx->OMSetDepthStencilState(depth, stencilRef);
-    ctx->RSSetState(raster);
-    ctx->RSSetViewports(viewports, saved);
+    ctx->RSSetState(m_raster);
+    ctx->RSSetViewports(m_viewportCount, m_viewports);
     SafeRelease(layout);
     SafeRelease(vs);
     SafeRelease(hs);
     SafeRelease(ds);
     SafeRelease(gs);
     SafeRelease(ps);
-    SafeRelease(srv);
+    SafeRelease(srv[0]);
+    SafeRelease(srv[1]);
     SafeRelease(sampler);
     SafeRelease(cb);
-    SafeRelease(blend);
+    SafeRelease(m_blend);
     SafeRelease(depth);
-    SafeRelease(raster);
+    SafeRelease(m_raster);
 }
 
 }  // namespace cinema

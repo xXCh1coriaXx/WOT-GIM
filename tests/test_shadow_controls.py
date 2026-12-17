@@ -329,9 +329,9 @@ class ApplyNativeProfileTests(unittest.TestCase):
         self.assertFalse(s.cpu_opt)
         self.assertTrue(self._apply({"cpu_opt": True}).cpu_opt)
         self.assertEqual(s.atlas_scale, 4)
-        self.assertEqual(s.scenery_atlas_scale, 1)
+        self.assertFalse(s.scenery_distance_detail)
         self.assertFalse(s.own_tank_sss)
-        self.assertEqual(self._apply({"universal_atlas": True, "sharp_scenery_shadows": True}).scenery_atlas_scale, 2)
+        self.assertTrue(self._apply({"universal_atlas": True, "sharp_scenery_shadows": True}).scenery_distance_detail)
         self.assertTrue(self._apply({"universal_atlas": True, "own_tank_sss": True}).own_tank_sss)
         self.assertNotIn("max_frame_latency", core.normalize_shadows({"max_frame_latency": 7}))
 
@@ -347,11 +347,14 @@ class ProxyIniTests(unittest.TestCase):
             ini = self.root / f"p_{atlas}.ini"
             spg.save_ini(ini, spg.ProxySettings(atlas_scale=atlas))
             self.assertEqual(spg.load_ini(ini).atlas_scale, atlas)
-        for scenery in (1, 2):
-            ini = self.root / f"scenery_{scenery}.ini"
-            spg.save_ini(ini, spg.ProxySettings(scenery_atlas_scale=scenery))
-            self.assertIn(f"SceneryAtlasScale={scenery}", ini.read_text(encoding="utf-8"))
-            self.assertEqual(spg.load_ini(ini).scenery_atlas_scale, scenery)
+        for scenery in (False, True):
+            ini = self.root / f"scenery_{int(scenery)}.ini"
+            ini.write_text("[ShadowProxy]\n; old 2x atlas\nSceneryAtlasScale=2\n", encoding="utf-8")
+            spg.save_ini(ini, spg.ProxySettings(scenery_distance_detail=scenery))
+            text = ini.read_text(encoding="utf-8")
+            self.assertIn(f"SceneryDistanceDetail={int(scenery)}", text)
+            self.assertNotIn("SceneryAtlasScale", text)
+            self.assertEqual(spg.load_ini(ini).scenery_distance_detail, scenery)
         for own_tank in (False, True):
             ini = self.root / f"own_tank_{int(own_tank)}.ini"
             spg.save_ini(ini, spg.ProxySettings(own_tank_sss=own_tank))

@@ -29,7 +29,6 @@ static bool g_battleUi = false;
 static DWORD g_uiMainTid = 0;
 static PFN_CohtmlModelSync g_origCohtmlSync = nullptr;
 static PFN_ScaleformUpdate g_origScaleformUpdate = nullptr;
-static PFN_RenderSystemDeviceAccess g_origRenderCondvarFn = nullptr;
 static PFN_CndWake g_origCndBroadcast = nullptr;
 static PFN_CndWake g_origCndSignal = nullptr;
 static void* volatile g_renderCondvar = nullptr;
@@ -204,11 +203,19 @@ static DWORD WINAPI Hook_WaitForSingleObject(HANDLE hHandle, DWORD dwMillisecond
     return g_origWFSO(hHandle, dwMilliseconds);
 }
 
-// fn_2a24880 (RenderSystemDeviceAccess): lock-free user-mode pre-spin on [self+0x98]
-// for up to ~35us before entering _Mtx_lock + _Cnd_wait so Render Thread drains without
-// mutex contention or kernel sleep/wake penalty.
+static volatile LONG g_enableRenderPreSpin = 0;
+static volatile LONG g_enableCondvarRecord = 0;
+static volatile LONG g_fn2a24880Hooked = 0;
+
+// Shared fn_2a24880 (RenderSystemDeviceAccess) detour so both RenderSyncOpt
+// (35us lock-free pre-spin) and UiPaceOpt (render condvar capture for boost)
+// can run simultaneously without colliding on the same prologue.
 static void* __fastcall Hook_RenderSystemDeviceAccess(void* self, int arg2) {
-    if (self && g_spinBudgetTicks > 0) {
+    if (g_enableCondvarRecord && g_renderCondvar == nullptr && self != nullptr) {
+        void* cnd = static_cast<uint8_t*>(self) + 0xf0;
+        InterlockedCompareExchangePointer(&g_renderCondvar, cnd, nullptr);
+    }
+    if (g_enableRenderPreSpin && self && g_spinBudgetTicks > 0) {
         auto* devPtr = *reinterpret_cast<void* const*>(static_cast<const uint8_t*>(self) + 0x8);
         if (devPtr) {
             auto* pending = reinterpret_cast<volatile uint64_t*>(static_cast<uint8_t*>(self) + 0x98);
@@ -224,6 +231,31 @@ static void* __fastcall Hook_RenderSystemDeviceAccess(void* self, int arg2) {
         }
     }
     return g_origRenderSystemDeviceAccess(self, arg2);
+}
+
+static bool EnsureFn2a24880Detoured(uintptr_t imgBase) {
+    if (InterlockedCompareExchange(&g_fn2a24880Hooked, 0, 0) != 0) {
+        return true;
+    }
+    static const uint8_t kExpectedPrologue[20] = {
+        0x48, 0x89, 0x5c, 0x24, 0x08,
+        0x48, 0x89, 0x6c, 0x24, 0x10,
+        0x48, 0x89, 0x74, 0x24, 0x18,
+        0x57, 0x41, 0x56, 0x41, 0x57
+    };
+    void* target = reinterpret_cast<void*>(imgBase + 0x2a24880);
+    if (memcmp(target, kExpectedPrologue, sizeof(kExpectedPrologue)) != 0) {
+        OptLog(1, "WARNING: fn_2a24880 prologue mismatch; skipping detour");
+        return false;
+    }
+    void* tramp = nullptr;
+    if (!InstallDetour64(target, reinterpret_cast<void*>(&Hook_RenderSystemDeviceAccess),
+                         sizeof(kExpectedPrologue), &tramp)) {
+        return false;
+    }
+    g_origRenderSystemDeviceAccess = reinterpret_cast<PFN_RenderSystemDeviceAccess>(tramp);
+    InterlockedExchange(&g_fn2a24880Hooked, 1);
+    return true;
 }
 
 } // namespace
@@ -247,35 +279,13 @@ void InitExeOptimizer(DWORD mainThreadId) {
         OptLog(1, "Hooked WorldOfTanks.exe!WaitForSingleObject (hybrid micro-spin on Main Thread)");
     }
 
-    // Verify exact 20-byte prologue at 0x2a24880
-    static const uint8_t kExpectedPrologue[20] = {
-        0x48, 0x89, 0x5c, 0x24, 0x08,
-        0x48, 0x89, 0x6c, 0x24, 0x10,
-        0x48, 0x89, 0x74, 0x24, 0x18,
-        0x57, 0x41, 0x56, 0x41, 0x57
-    };
-    void* target = reinterpret_cast<void*>(imgBase + 0x2a24880);
-    if (memcmp(target, kExpectedPrologue, sizeof(kExpectedPrologue)) == 0) {
-        void* tramp = nullptr;
-        if (InstallDetour64(target, reinterpret_cast<void*>(&Hook_RenderSystemDeviceAccess),
-                            sizeof(kExpectedPrologue), &tramp)) {
-            g_origRenderSystemDeviceAccess = reinterpret_cast<PFN_RenderSystemDeviceAccess>(tramp);
-            OptLog(1, "Detoured fn_2a24880 (RenderSystemDeviceAccess 35us lock-free pre-spin)");
-        }
-    } else {
-        OptLog(1, "WARNING: fn_2a24880 prologue mismatch; skipping detour");
+    InterlockedExchange(&g_enableRenderPreSpin, 1);
+    if (EnsureFn2a24880Detoured(imgBase)) {
+        OptLog(1, "Detoured fn_2a24880 (RenderSystemDeviceAccess 35us lock-free pre-spin)");
     }
 }
 
 void ShutdownExeOptimizer() {
-}
-
-static void* __fastcall Hook_RecordRenderCondvar(void* self, int arg2) {
-    if (g_renderCondvar == nullptr && self != nullptr) {
-        void* cnd = static_cast<uint8_t*>(self) + 0xf0;
-        InterlockedCompareExchangePointer(&g_renderCondvar, cnd, nullptr);
-    }
-    return g_origRenderCondvarFn(self, arg2);
 }
 
 static void TryBoostFromCnd(void* cnd) {
@@ -574,28 +584,17 @@ void InitUiPacer(DWORD mainThreadId) {
                                        oldWalk, newWalk, sizeof(oldWalk));
     OptLog(1, "GFx sibling prefetch=%d", prefetched);
 
-    static const uint8_t kCndPrologue[20] = {
-        0x48, 0x89, 0x5c, 0x24, 0x08,
-        0x48, 0x89, 0x6c, 0x24, 0x10,
-        0x48, 0x89, 0x74, 0x24, 0x18,
-        0x57, 0x41, 0x56, 0x41, 0x57
-    };
-    void* cndTarget = reinterpret_cast<void*>(imgBase + 0x2a24880);
-    if (memcmp(cndTarget, kCndPrologue, sizeof(kCndPrologue)) == 0) {
-        void* tramp = nullptr;
-        if (InstallDetour64(cndTarget, reinterpret_cast<void*>(&Hook_RecordRenderCondvar),
-                            sizeof(kCndPrologue), &tramp)) {
-            g_origRenderCondvarFn = reinterpret_cast<PFN_RenderSystemDeviceAccess>(tramp);
-            if (HookModuleIAT(hExe, "MSVCP140.dll", "_Cnd_broadcast",
-                              reinterpret_cast<void*>(&Hook_CndBroadcast), &orig) && orig) {
-                g_origCndBroadcast = reinterpret_cast<PFN_CndWake>(orig);
-            }
-            if (HookModuleIAT(hExe, "MSVCP140.dll", "_Cnd_signal",
-                              reinterpret_cast<void*>(&Hook_CndSignal), &orig) && orig) {
-                g_origCndSignal = reinterpret_cast<PFN_CndWake>(orig);
-            }
-            OptLog(1, "Hooked fn_2a24880 + _Cnd_broadcast/_Cnd_signal for Render Command Thread boost");
+    InterlockedExchange(&g_enableCondvarRecord, 1);
+    if (EnsureFn2a24880Detoured(imgBase)) {
+        if (HookModuleIAT(hExe, "MSVCP140.dll", "_Cnd_broadcast",
+                          reinterpret_cast<void*>(&Hook_CndBroadcast), &orig) && orig) {
+            g_origCndBroadcast = reinterpret_cast<PFN_CndWake>(orig);
         }
+        if (HookModuleIAT(hExe, "MSVCP140.dll", "_Cnd_signal",
+                          reinterpret_cast<void*>(&Hook_CndSignal), &orig) && orig) {
+            g_origCndSignal = reinterpret_cast<PFN_CndWake>(orig);
+        }
+        OptLog(1, "Hooked fn_2a24880 + _Cnd_broadcast/_Cnd_signal for Render Command Thread boost");
     }
 
     static const uint8_t kCohtmlPrologue[14] = {
@@ -680,14 +679,34 @@ void InitUiPacer(DWORD mainThreadId) {
         memcmp(remListTarget, kRemListPrologue, sizeof(kRemListPrologue)) == 0 &&
         memcmp(remOptTarget,  kRemOptPrologue,  sizeof(kRemOptPrologue))  == 0) {
         void *tAdv = nullptr, *tRem = nullptr, *tRemOpt = nullptr;
-        if (InstallDetour64(remListTarget, reinterpret_cast<void*>(&Hook_RemoveFromPlayList), sizeof(kRemListPrologue), &tRem) &&
-            InstallDetour64(remOptTarget,  reinterpret_cast<void*>(&Hook_RemoveFromOptPlayList), sizeof(kRemOptPrologue), &tRemOpt) &&
-            InstallDetour64(advListTarget, reinterpret_cast<void*>(&Hook_GfxAdvancePlayList), sizeof(kAdvListPrologue), &tAdv)) {
+        auto restorePrologue = [](void* addr, const uint8_t* bytes, size_t len) {
+            DWORD oldProt = 0;
+            if (VirtualProtect(addr, len, PAGE_EXECUTE_READWRITE, &oldProt)) {
+                memcpy(addr, bytes, len);
+                FlushInstructionCache(GetCurrentProcess(), addr, len);
+                DWORD dummy = 0;
+                VirtualProtect(addr, len, oldProt, &dummy);
+            }
+        };
+        bool okRem = InstallDetour64(remListTarget, reinterpret_cast<void*>(&Hook_RemoveFromPlayList), sizeof(kRemListPrologue), &tRem);
+        if (okRem) g_origRemoveFromPlayList = reinterpret_cast<PFN_GfxRemoveFromList>(tRem);
+        bool okRemOpt = okRem && InstallDetour64(remOptTarget, reinterpret_cast<void*>(&Hook_RemoveFromOptPlayList), sizeof(kRemOptPrologue), &tRemOpt);
+        if (okRemOpt) g_origRemoveFromOptPlayList = reinterpret_cast<PFN_GfxRemoveFromList>(tRemOpt);
+        bool okAdv = okRemOpt && InstallDetour64(advListTarget, reinterpret_cast<void*>(&Hook_GfxAdvancePlayList), sizeof(kAdvListPrologue), &tAdv);
+        if (okAdv) {
             g_origAdvance = reinterpret_cast<PFN_GfxAdvancePlayList>(tAdv);
-            g_origRemoveFromPlayList = reinterpret_cast<PFN_GfxRemoveFromList>(tRem);
-            g_origRemoveFromOptPlayList = reinterpret_cast<PFN_GfxRemoveFromList>(tRemOpt);
             g_fnAddToOptPlayList = reinterpret_cast<PFN_GfxAddToOptPlayList>(imgBase + 0x184c910);
             OptLog(1, "Detoured GFx AdvancePlayList (0x17e9d70 O(N) tail rebuild) + Remove hooks");
+        } else {
+            if (okRemOpt) {
+                restorePrologue(remOptTarget, kRemOptPrologue, sizeof(kRemOptPrologue));
+                g_origRemoveFromOptPlayList = nullptr;
+            }
+            if (okRem) {
+                restorePrologue(remListTarget, kRemListPrologue, sizeof(kRemListPrologue));
+                g_origRemoveFromPlayList = nullptr;
+            }
+            OptLog(1, "WARNING: GFx AdvancePlayList partial detour failed; rolled back");
         }
     } else {
         OptLog(1, "WARNING: GFx AdvancePlayList prologue mismatch; skipping O(N) rebuild");

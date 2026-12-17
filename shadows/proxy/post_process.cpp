@@ -132,9 +132,14 @@ void STDMETHODCALLTYPE ProxyContext::DrawIndexed(
     if (m_sssState == 1 && !m_dynAtlasBound) {
         FlushOwnTankSSS();  // the dynamic-shadow run ended on this target
     }
+    auto* original = m_gradingBound ? m_device->BeforeGrading(m_real) : nullptr;
     m_real->DrawIndexed(IndexCount, StartIndexLocation, BaseVertexLocation);
-    if (m_gradingBound) {
-        m_device->AfterGrading(m_real);
+    if (original) {
+        m_device->AfterGrading(m_real, original);
+    }
+    if (BindCasterFill()) {
+        m_real->DrawIndexed(IndexCount, StartIndexLocation, BaseVertexLocation);
+        ApplyScaledRS();
     }
     if (m_pyramidPending) {
         m_pyramidPending = false;
@@ -149,9 +154,14 @@ void STDMETHODCALLTYPE ProxyContext::Draw(UINT VertexCount, UINT StartVertexLoca
     if (m_sssState == 1 && !m_dynAtlasBound) {
         FlushOwnTankSSS();  // the dynamic-shadow run ended on this target
     }
+    auto* original = m_gradingBound ? m_device->BeforeGrading(m_real) : nullptr;
     m_real->Draw(VertexCount, StartVertexLocation);
-    if (m_gradingBound) {
-        m_device->AfterGrading(m_real);
+    if (original) {
+        m_device->AfterGrading(m_real, original);
+    }
+    if (BindCasterFill()) {
+        m_real->Draw(VertexCount, StartVertexLocation);
+        ApplyScaledRS();
     }
     if (m_pyramidPending) {
         m_pyramidPending = false;

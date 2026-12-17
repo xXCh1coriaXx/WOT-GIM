@@ -63,9 +63,6 @@ static PFN_CreateSwapChainForHwnd g_origCreateSwapChainForHwnd = nullptr;
 static PFN_Present g_origPresent = nullptr;
 static PFN_Present1 g_origPresent1 = nullptr;
 
-static volatile LONG g_factoryHooked = 0;
-static volatile LONG g_swapChainHooked = 0;
-
 static void RecordFramePresent(uint64_t enterQpc, uint64_t exitQpc) {
     DWORD curTid = GetCurrentThreadId();
     if (g_renderTid == 0 || (g_renderTid == g_mainTid && curTid != g_mainTid)) {
@@ -141,26 +138,53 @@ static HRESULT STDMETHODCALLTYPE Hook_Present1(
     return hr;
 }
 
+static SRWLOCK g_dxgiHookLock = SRWLOCK_INIT;
+static void* g_hookedSwapChainVtables[8] = {};
+static int g_hookedSwapChainVtableCount = 0;
+static void* g_hookedFactoryVtables[8] = {};
+static int g_hookedFactoryVtableCount = 0;
+
+static bool TrackNewVtable(void* obj, void** list, int* count, int cap) {
+    if (!obj) return false;
+    void* vtbl = *reinterpret_cast<void**>(obj);
+    if (!vtbl) return false;
+    for (int i = 0; i < *count; ++i) {
+        if (list[i] == vtbl) return false;
+    }
+    if (*count < cap) {
+        list[(*count)++] = vtbl;
+        return true;
+    }
+    return false;
+}
+
 static void HookSwapChainObject(IDXGISwapChain* sc) {
     if (!sc) return;
-    if (InterlockedCompareExchange(&g_swapChainHooked, 1, 0) != 0) return;
-
-    void* origP = nullptr;
-    if (HookVtableSlot(sc, 8, reinterpret_cast<void*>(&Hook_Present), &origP)) {
-        g_origPresent = reinterpret_cast<PFN_Present>(origP);
-        OptLog(1, "Hooked IDXGISwapChain::Present");
-    }
-
-    IDXGISwapChain1* sc1 = nullptr;
-    const GUID kIID_IDXGISwapChain1 = {0x790a45f7, 0x0d42, 0x4876, {0x98, 0x3a, 0x0a, 0x55, 0xcf, 0xe6, 0xf4, 0xaa}};
-    if (SUCCEEDED(sc->QueryInterface(kIID_IDXGISwapChain1, reinterpret_cast<void**>(&sc1))) && sc1) {
-        void* origP1 = nullptr;
-        if (HookVtableSlot(sc1, 22, reinterpret_cast<void*>(&Hook_Present1), &origP1)) {
-            g_origPresent1 = reinterpret_cast<PFN_Present1>(origP1);
-            OptLog(1, "Hooked IDXGISwapChain1::Present1");
+    AcquireSRWLockExclusive(&g_dxgiHookLock);
+    const bool isNew = TrackNewVtable(sc, g_hookedSwapChainVtables, &g_hookedSwapChainVtableCount, 8);
+    if (isNew) {
+        void* origP = nullptr;
+        if (HookVtableSlot(sc, 8, reinterpret_cast<void*>(&Hook_Present), &origP)) {
+            if (origP && origP != reinterpret_cast<void*>(&Hook_Present) && !g_origPresent) {
+                g_origPresent = reinterpret_cast<PFN_Present>(origP);
+            }
+            OptLog(1, "Hooked IDXGISwapChain::Present");
         }
-        sc1->Release();
+
+        IDXGISwapChain1* sc1 = nullptr;
+        const GUID kIID_IDXGISwapChain1 = {0x790a45f7, 0x0d42, 0x4876, {0x98, 0x3a, 0x0a, 0x55, 0xcf, 0xe6, 0xf4, 0xaa}};
+        if (SUCCEEDED(sc->QueryInterface(kIID_IDXGISwapChain1, reinterpret_cast<void**>(&sc1))) && sc1) {
+            void* origP1 = nullptr;
+            if (HookVtableSlot(sc1, 22, reinterpret_cast<void*>(&Hook_Present1), &origP1)) {
+                if (origP1 && origP1 != reinterpret_cast<void*>(&Hook_Present1) && !g_origPresent1) {
+                    g_origPresent1 = reinterpret_cast<PFN_Present1>(origP1);
+                }
+                OptLog(1, "Hooked IDXGISwapChain1::Present1");
+            }
+            sc1->Release();
+        }
     }
+    ReleaseSRWLockExclusive(&g_dxgiHookLock);
 }
 
 static HRESULT STDMETHODCALLTYPE Hook_CreateSwapChain(
@@ -186,25 +210,32 @@ static HRESULT STDMETHODCALLTYPE Hook_CreateSwapChainForHwnd(
 
 static void HookFactoryObject(void* factory) {
     if (!factory) return;
-    if (InterlockedCompareExchange(&g_factoryHooked, 1, 0) != 0) return;
-
-    auto* unk = static_cast<IUnknown*>(factory);
-    void* origCS = nullptr;
-    if (HookVtableSlot(unk, 10, reinterpret_cast<void*>(&Hook_CreateSwapChain), &origCS)) {
-        g_origCreateSwapChain = reinterpret_cast<PFN_CreateSwapChain>(origCS);
-        OptLog(1, "Hooked IDXGIFactory::CreateSwapChain");
-    }
-
-    IDXGIFactory2* f2 = nullptr;
-    const GUID kIID_IDXGIFactory2 = {0x50c83a1c, 0xe072, 0x4c48, {0x87, 0xb0, 0x36, 0x30, 0xfa, 0x36, 0xa6, 0xd0}};
-    if (SUCCEEDED(unk->QueryInterface(kIID_IDXGIFactory2, reinterpret_cast<void**>(&f2))) && f2) {
-        void* origCSF = nullptr;
-        if (HookVtableSlot(f2, 15, reinterpret_cast<void*>(&Hook_CreateSwapChainForHwnd), &origCSF)) {
-            g_origCreateSwapChainForHwnd = reinterpret_cast<PFN_CreateSwapChainForHwnd>(origCSF);
-            OptLog(1, "Hooked IDXGIFactory2::CreateSwapChainForHwnd");
+    AcquireSRWLockExclusive(&g_dxgiHookLock);
+    const bool isNew = TrackNewVtable(factory, g_hookedFactoryVtables, &g_hookedFactoryVtableCount, 8);
+    if (isNew) {
+        auto* unk = static_cast<IUnknown*>(factory);
+        void* origCS = nullptr;
+        if (HookVtableSlot(unk, 10, reinterpret_cast<void*>(&Hook_CreateSwapChain), &origCS)) {
+            if (origCS && origCS != reinterpret_cast<void*>(&Hook_CreateSwapChain) && !g_origCreateSwapChain) {
+                g_origCreateSwapChain = reinterpret_cast<PFN_CreateSwapChain>(origCS);
+            }
+            OptLog(1, "Hooked IDXGIFactory::CreateSwapChain");
         }
-        f2->Release();
+
+        IDXGIFactory2* f2 = nullptr;
+        const GUID kIID_IDXGIFactory2 = {0x50c83a1c, 0xe072, 0x4c48, {0x87, 0xb0, 0x36, 0x30, 0xfa, 0x36, 0xa6, 0xd0}};
+        if (SUCCEEDED(unk->QueryInterface(kIID_IDXGIFactory2, reinterpret_cast<void**>(&f2))) && f2) {
+            void* origCSF = nullptr;
+            if (HookVtableSlot(f2, 15, reinterpret_cast<void*>(&Hook_CreateSwapChainForHwnd), &origCSF)) {
+                if (origCSF && origCSF != reinterpret_cast<void*>(&Hook_CreateSwapChainForHwnd) && !g_origCreateSwapChainForHwnd) {
+                    g_origCreateSwapChainForHwnd = reinterpret_cast<PFN_CreateSwapChainForHwnd>(origCSF);
+                }
+                OptLog(1, "Hooked IDXGIFactory2::CreateSwapChainForHwnd");
+            }
+            f2->Release();
+        }
     }
+    ReleaseSRWLockExclusive(&g_dxgiHookLock);
 }
 
 static HRESULT WINAPI Hook_CreateDXGIFactory(REFIID riid, void** ppFactory) {
@@ -241,25 +272,27 @@ static HRESULT WINAPI Hook_D3D11CreateDeviceAndSwapChain(
 
 static FARPROC WINAPI Hook_GetProcAddress(HMODULE hModule, LPCSTR lpProcName) {
     FARPROC fn = g_origGetProcAddress(hModule, lpProcName);
-    if (!fn || g_swapChainHooked || reinterpret_cast<uintptr_t>(lpProcName) <= 0xFFFF) return fn;
+    if (!fn || reinterpret_cast<uintptr_t>(lpProcName) <= 0xFFFF) return fn;
     const char c0 = lpProcName[0];
     if (c0 != 'C' && c0 != 'D') return fn;
 
     if (c0 == 'C') {
-        if (strcmp(lpProcName, "CreateDXGIFactory") == 0 && !g_origCreateDXGIFactory) {
-            g_origCreateDXGIFactory = reinterpret_cast<PFN_CreateDXGIFactory>(fn);
+        if (strcmp(lpProcName, "CreateDXGIFactory") == 0) {
+            if (!g_origCreateDXGIFactory) g_origCreateDXGIFactory = reinterpret_cast<PFN_CreateDXGIFactory>(fn);
             return reinterpret_cast<FARPROC>(&Hook_CreateDXGIFactory);
         }
-        if (strcmp(lpProcName, "CreateDXGIFactory1") == 0 && !g_origCreateDXGIFactory1) {
-            g_origCreateDXGIFactory1 = reinterpret_cast<PFN_CreateDXGIFactory1>(fn);
+        if (strcmp(lpProcName, "CreateDXGIFactory1") == 0) {
+            if (!g_origCreateDXGIFactory1) g_origCreateDXGIFactory1 = reinterpret_cast<PFN_CreateDXGIFactory1>(fn);
             return reinterpret_cast<FARPROC>(&Hook_CreateDXGIFactory1);
         }
-        if (strcmp(lpProcName, "CreateDXGIFactory2") == 0 && !g_origCreateDXGIFactory2) {
-            g_origCreateDXGIFactory2 = reinterpret_cast<PFN_CreateDXGIFactory2>(fn);
+        if (strcmp(lpProcName, "CreateDXGIFactory2") == 0) {
+            if (!g_origCreateDXGIFactory2) g_origCreateDXGIFactory2 = reinterpret_cast<PFN_CreateDXGIFactory2>(fn);
             return reinterpret_cast<FARPROC>(&Hook_CreateDXGIFactory2);
         }
-    } else if (strcmp(lpProcName, "D3D11CreateDeviceAndSwapChain") == 0 && !g_origD3D11CreateDeviceAndSwapChain) {
-        g_origD3D11CreateDeviceAndSwapChain = reinterpret_cast<PFN_D3D11CreateDeviceAndSwapChain>(fn);
+    } else if (strcmp(lpProcName, "D3D11CreateDeviceAndSwapChain") == 0) {
+        if (!g_origD3D11CreateDeviceAndSwapChain) {
+            g_origD3D11CreateDeviceAndSwapChain = reinterpret_cast<PFN_D3D11CreateDeviceAndSwapChain>(fn);
+        }
         return reinterpret_cast<FARPROC>(&Hook_D3D11CreateDeviceAndSwapChain);
     }
     return fn;

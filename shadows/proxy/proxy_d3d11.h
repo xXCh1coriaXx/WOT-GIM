@@ -7,6 +7,7 @@
 #include <d3d11.h>
 #include <dxgi.h>
 #include <stdint.h>
+#include <new>
 
 #include "cinema.h"
 #include "own_tank_sss.h"
@@ -43,8 +44,9 @@ public:
     ProxyDevice& operator=(const ProxyDevice&) = delete;
 
     ID3D11DeviceContext* GetProxyImmediateContextNoAddRef() const;
+    // casterCull: 0 stock, 1 front faces culled, 2 the fill pass of a front-culled caster.
     ID3D11RasterizerState* GetBiasAdjustedRS(ID3D11RasterizerState* stockRS, uint32_t scale, bool upgraded32,
-                                             bool frontCull);
+                                             int casterCull);
     bool IsFrontCullVS(ID3D11VertexShader* vs) const {
         const LONG n = m_frontCullVsCount;  // published after its slot is written
         for (LONG i = 0; i < n; ++i) {
@@ -80,9 +82,13 @@ public:
         if (!srv) {
             return false;
         }
-        const LONG n = m_dynAtlasSrvCount;
+        const LONG n = InterlockedCompareExchange(const_cast<volatile LONG*>(&m_dynAtlasSrvCount), 0, 0);
         for (LONG i = 0; i < n; ++i) {
-            if (m_dynAtlasSrvs[i] == srv) {
+            ID3D11ShaderResourceView* cur = static_cast<ID3D11ShaderResourceView*>(
+                InterlockedCompareExchangePointer(
+                    const_cast<PVOID volatile*>(reinterpret_cast<PVOID const volatile*>(&m_dynAtlasSrvs[i])),
+                    nullptr, nullptr));
+            if (cur == srv) {
                 return true;
             }
         }
@@ -155,17 +161,87 @@ public:
         return false;
     }
     void RecordShadowDsvFast(ID3D11DepthStencilView* dsv, const ShadowAtlasTag& tag) {
-        if (!dsv || tag.scale <= 1) {
+        if (!dsv || (tag.scale <= 1 && tag.upgradedFormat == 0)) {
             return;
         }
-        LONG idx = InterlockedIncrement(&m_shadowDsvFastCount) - 1;
-        if (idx >= 0 && idx < kShadowDsvFastCap) {
-            m_shadowDsvFast[idx].tag = tag;
+        // Weak destroy-notifier attached to the DSV via SetPrivateDataInterface
+        // evicts its slot when the game releases the DSV (prevents heap-reuse ABA
+        // without holding a strong reference that could block ResizeBuffers).
+        class DsvEvictNotifier final : public IUnknown {
+        public:
+            DsvEvictNotifier(ProxyDevice* dev, ID3D11DepthStencilView* target)
+                : m_ref(1), m_dev(dev), m_target(target) {}
+            HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** ppv) override {
+                if (!ppv) return E_POINTER;
+                if (riid == IID_IUnknown) {
+                    *ppv = static_cast<IUnknown*>(this);
+                    AddRef();
+                    return S_OK;
+                }
+                *ppv = nullptr;
+                return E_NOINTERFACE;
+            }
+            ULONG STDMETHODCALLTYPE AddRef() override { return InterlockedIncrement(&m_ref); }
+            ULONG STDMETHODCALLTYPE Release() override {
+                ULONG r = InterlockedDecrement(&m_ref);
+                if (r == 0) {
+                    m_dev->EvictShadowDsvFast(m_target);
+                    delete this;
+                }
+                return r;
+            }
+        private:
+            volatile LONG m_ref;
+            ProxyDevice* m_dev;
+            ID3D11DepthStencilView* m_target;
+        };
+        static const GUID kGuidDsvEvict = {
+            0x71c9c53a, 0x9b42, 0x4f78, {0x8e, 0x2c, 0x3b, 0x15, 0x67, 0xd4, 0x9a, 0x02}
+        };
+        AcquireSRWLockExclusive(&m_frontCullLock);
+        LONG n = m_shadowDsvFastCount;
+        if (n > kShadowDsvFastCap) n = kShadowDsvFastCap;
+        LONG slot = -1;
+        for (LONG i = 0; i < n; ++i) {
+            if (m_shadowDsvFast[i].dsv == dsv) {
+                m_shadowDsvFast[i].tag = tag;
+                ReleaseSRWLockExclusive(&m_frontCullLock);
+                return;
+            }
+            if (m_shadowDsvFast[i].dsv == nullptr && slot < 0) {
+                slot = i;
+            }
+        }
+        if (slot >= 0) {
+            m_shadowDsvFast[slot].tag = tag;
             MemoryBarrier();
-            InterlockedExchangePointer(reinterpret_cast<PVOID volatile*>(&m_shadowDsvFast[idx].dsv), dsv);
+            InterlockedExchangePointer(reinterpret_cast<PVOID volatile*>(&m_shadowDsvFast[slot].dsv), dsv);
+        } else if (n < kShadowDsvFastCap) {
+            m_shadowDsvFast[n].tag = tag;
+            MemoryBarrier();
+            InterlockedExchangePointer(reinterpret_cast<PVOID volatile*>(&m_shadowDsvFast[n].dsv), dsv);
+            InterlockedExchange(&m_shadowDsvFastCount, n + 1);
         } else {
             InterlockedExchange(&m_shadowDsvFastOverflow, 1);
         }
+        ReleaseSRWLockExclusive(&m_frontCullLock);
+        auto* notifier = new (std::nothrow) DsvEvictNotifier(this, dsv);
+        if (notifier) {
+            dsv->SetPrivateDataInterface(kGuidDsvEvict, notifier);
+            notifier->Release();
+        }
+    }
+    void EvictShadowDsvFast(ID3D11DepthStencilView* dsv) {
+        if (!dsv) return;
+        AcquireSRWLockExclusive(&m_frontCullLock);
+        LONG n = m_shadowDsvFastCount;
+        if (n > kShadowDsvFastCap) n = kShadowDsvFastCap;
+        for (LONG i = 0; i < n; ++i) {
+            if (m_shadowDsvFast[i].dsv == dsv) {
+                InterlockedExchangePointer(reinterpret_cast<PVOID volatile*>(&m_shadowDsvFast[i].dsv), nullptr);
+            }
+        }
+        ReleaseSRWLockExclusive(&m_frontCullLock);
     }
     bool QueryShadowTagFast(ID3D11DepthStencilView* dsv, ShadowAtlasTag* outTag) const {
         if (!dsv || !outTag) {
@@ -186,7 +262,8 @@ public:
         }
         return false;
     }
-    void AfterGrading(ID3D11DeviceContext* realImmediate) { m_cinema.AfterGrading(m_real, realImmediate); }
+    ID3D11RenderTargetView* BeforeGrading(ID3D11DeviceContext* ctx) { return m_cinema.BeforeGrading(m_real, ctx); }
+    void AfterGrading(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* original) { m_cinema.AfterGrading(ctx, original); }
 
     // IUnknown (3 methods)
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** ppvObject) override;
@@ -721,6 +798,7 @@ private:
     void ApplyScaledViewports();
     void ApplyScaledScissors();
     void ApplyScaledRS();
+    bool BindCasterFill();
     void ResetTrackedState();
 
     volatile LONG m_refCount;
@@ -753,7 +831,7 @@ private:
     D3D11_RECT m_rawScissors[D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE];
     struct RsFastEntry {
         ID3D11RasterizerState* stockRS;
-        ID3D11RasterizerState* adjRS[2];
+        ID3D11RasterizerState* adjRS[3];
         uint32_t scale;
         bool upgraded32;
     };

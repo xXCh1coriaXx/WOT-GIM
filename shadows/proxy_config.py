@@ -15,7 +15,8 @@ CPU_OPT_INI_KEYS = frozenset({
     "uipaceopt", "autoexitbattlesec",
 })
 RETIRED_INI_KEYS = frozenset({"volumetricgodrays", "asmstaticshadows", "upgradeasmdepth32", "pcoresonly",
-                              "maxframelatency", "trace", "tracedraws", "tracecaptureps"})
+                              "maxframelatency", "trace", "tracedraws", "tracecaptureps",
+                              "sceneryatlasscale"})
 
 def _clamp_float(val: float, lo: float, hi: float) -> float:
     return max(lo, min(hi, float(val)))
@@ -30,7 +31,7 @@ class ProxySettings:
     patch_disk: bool = True
     atlas_scale: int = 3
     tree_atlas_scale: int = 1
-    scenery_atlas_scale: int = 1
+    scenery_distance_detail: bool = False
     own_tank_sss: bool = False
     upgrade_depth32: bool = True
     depth_bias_scale: float = -1.0
@@ -99,7 +100,7 @@ def load_ini(ini_path: Path) -> ProxySettings:
     s.binary_patch = _bool("BinaryPatch", s.binary_patch)
     s.atlas_scale = _int("AtlasScale", s.atlas_scale, 1, 4)
     s.tree_atlas_scale = _int("TreeAtlasScale", s.tree_atlas_scale, 1, 4)
-    s.scenery_atlas_scale = _int("SceneryAtlasScale", s.scenery_atlas_scale, 1, 2)
+    s.scenery_distance_detail = _bool("SceneryDistanceDetail", s.scenery_distance_detail)
     s.own_tank_sss = _bool("OwnTankSSS", s.own_tank_sss)
     s.upgrade_depth32 = _bool("UpgradeDepth32", s.upgrade_depth32)
     s.depth_bias_scale = _float("DepthBiasScale", s.depth_bias_scale, -1.0, 10.0)
@@ -120,7 +121,7 @@ def save_ini(ini_path: Path, s: ProxySettings) -> None:
         "BinaryPatch": "1" if s.binary_patch else "0",
         "AtlasScale": str(_clamp_int(s.atlas_scale, 1, 4)),
         "TreeAtlasScale": str(_clamp_int(s.tree_atlas_scale, 1, 4)),
-        "SceneryAtlasScale": str(_clamp_int(s.scenery_atlas_scale, 1, 2)),
+        "SceneryDistanceDetail": "1" if s.scenery_distance_detail else "0",
         "OwnTankSSS": "1" if s.own_tank_sss else "0",
         "UpgradeDepth32": "1" if s.upgrade_depth32 else "0",
         "DepthBiasScale": f"{_clamp_float(s.depth_bias_scale, -1.0, 10.0):.2f}",

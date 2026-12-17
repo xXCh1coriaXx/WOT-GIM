@@ -78,6 +78,8 @@ def post_api_actions_build(self, data):
                 return _rebuild_core(progress_cb, cancel_event)
             elif target == "camos":
                 _build_camos(progress_cb, cancel_event)
+            elif target == "attachments":
+                ops["build_attachments"](progress_cb, cancel_event)
             elif target == "replay_studio":
                 ops["build_replay_studio"](progress_cb, cancel_event)
             elif target != "core":
@@ -92,6 +94,9 @@ def post_api_actions_build(self, data):
         elif target == "core":
             job_label = "Graphics pack"
             job_target = "core"
+        elif target == "attachments":
+            job_label = "3D Attachments"
+            job_target = "attachments"
         elif target == "replay_studio":
             job_label = "Camera Studio"
             job_target = "replay_studio"
