@@ -33,6 +33,7 @@ from typing import Any, Callable, Dict, List, Optional
 
 from textures.scripts import app_paths, hw_compute
 from textures.scripts.wot_discovery import DEFAULT_CONFIG_PATH, load_config
+from unified.core.errors import GimError
 
 
 class _JsonLineEmitter:
@@ -43,7 +44,7 @@ class _JsonLineEmitter:
         self._lock = threading.Lock()
 
     def emit(self, event: str, **payload: Any) -> None:
-        record = {"event": event, **payload}
+        record = {"v": 1, "event": event, **payload}
         line = json.dumps(record, ensure_ascii=False, default=str) + "\n"
         with self._lock:
             self._out.write(line)
@@ -97,6 +98,7 @@ def _make_progress_cb(
     emitter: _JsonLineEmitter,
     default_target: Optional[str],
     default_stage: str,
+    job_id: Optional[int] = None,
 ) -> Callable[[Dict[str, Any]], None]:
     last_lock = threading.Lock()
     last_state: List[Any] = [None, 0.0]
@@ -121,6 +123,7 @@ def _make_progress_cb(
             last_state[1] = now
         emitter.emit(
             "progress",
+            job_id=job_id,
             target=target,
             stage=stage,
             current=cur,
@@ -128,6 +131,7 @@ def _make_progress_cb(
             percent=pct,
             message=msg,
             tank=tank_val,
+            **{k: ev[k] for k in ("texture_stage", "cache_hits", "elapsed_s", "eta_s") if k in ev},
         )
 
     return _cb
@@ -222,12 +226,24 @@ def _run_subjobs(
     cond = threading.Condition()
     pending: List[Dict[str, Any]] = []
     statuses: Dict[str, str] = {}
-    for item in subjobs:
+    plan_jobs: List[Dict[str, Any]] = []
+    for idx, item in enumerate(subjobs, start=1):
         s_label, s_target, s_fn = item[:3]
         s_meta = dict(item[3]) if len(item) > 3 else {}
-        pending.append({"label": s_label, "target": s_target, "fn": s_fn, "meta": s_meta})
+        pending.append({"id": idx, "label": s_label, "target": s_target, "fn": s_fn, "meta": s_meta})
         if s_target:
             statuses[s_target] = "queued"
+        plan_jobs.append({
+            "id": idx,
+            "label": s_label,
+            "target": s_target,
+            "status": "queued",
+            "percent": 0,
+            "detail": "Queued",
+            "tank": None,
+        })
+    if plan_jobs:
+        emitter.emit("plan", jobs=plan_jobs)
 
     active_count = 0
     exclusive_running = False
@@ -235,7 +251,8 @@ def _run_subjobs(
 
     def _run_one(entry: Dict[str, Any]) -> None:
         nonlocal active_count, exclusive_running
-        pcb = _make_progress_cb(emitter, entry["target"], entry["label"])
+        pcb = _make_progress_cb(emitter, entry["target"], entry["label"], job_id=entry["id"])
+        emitter.emit("subjob", id=entry["id"], target=entry["target"], label=entry["label"], status="running", detail="Running...")
         try:
             emitter.emit("log", line=f"[JOB] Starting: {entry['label']}", level="info")
             res = entry["fn"](pcb, cancel_event)
@@ -244,17 +261,20 @@ def _run_subjobs(
                     statuses[entry["target"]] = "done"
                 if isinstance(res, dict) and res.get("data_cache_refreshed") is True:
                     state["data_cache_refreshed"] = True
+            emitter.emit("subjob", id=entry["id"], target=entry["target"], label=entry["label"], status="done", percent=100, detail="Done")
         except BuildCancelled:
             with cond:
                 if entry["target"]:
                     statuses[entry["target"]] = "cancelled"
                 state["cancelled"] = True
+            emitter.emit("subjob", id=entry["id"], target=entry["target"], label=entry["label"], status="cancelled", detail="Cancelled")
         except Exception as err:
             emitter.emit("log", line=f"[ERROR] {err}", level="err")
             with cond:
                 if entry["target"]:
                     statuses[entry["target"]] = "error"
                 state["errors"].append(str(err))
+            emitter.emit("subjob", id=entry["id"], target=entry["target"], label=entry["label"], status="error", detail=str(err))
         finally:
             with cond:
                 active_count -= 1
@@ -276,6 +296,7 @@ def _run_subjobs(
                         pending.pop(idx)
                         if cand["target"]:
                             statuses[cand["target"]] = "skipped"
+                        emitter.emit("subjob", id=cand["id"], target=cand["target"], label=cand["label"], status="skipped", detail="Skipped due to earlier failure")
                         continue
                     if any(statuses.get(d) != "done" for d in deps):
                         idx += 1
@@ -781,7 +802,7 @@ def _run_migrate(args: argparse.Namespace, emitter: _JsonLineEmitter, cancel_eve
 def _run_fsr_replay(args: argparse.Namespace, emitter: _JsonLineEmitter) -> int:
     from unified.replay_lab.fsr_replay import CLIENT as FSR_CLIENT, check_replay, run as run_fsr, status as fsr_status
     from unified.unified_core import ensure_unified_config, mutation_lock
-    from unified.web.capture_api import capture_folder
+    from unified.inspector.capture_api import capture_folder
 
     cfg = ensure_unified_config(args.config)
     game_dir = cfg.get("game_dir", "")
@@ -795,6 +816,135 @@ def _run_fsr_replay(args: argparse.Namespace, emitter: _JsonLineEmitter) -> int:
     with mutation_lock(str(FSR_CLIENT), str(FSR_CLIENT)):
         res = run_fsr(game_dir, args.replay_path, args.mods, frames)
     emitter.emit("result", ok=True, message=f"FSR replay finished: {meta['filename']}", data=res)
+    return 0
+
+
+def _run_cache_report(args: argparse.Namespace, emitter: _JsonLineEmitter) -> int:
+    from textures.scripts import cache_report
+    from unified.unified_core import ensure_unified_config
+
+    cfg = ensure_unified_config(args.config)
+    paths = _runtime_paths(cfg)
+    report = cache_report.classify(cfg, paths["cache_dir"])
+    totals = report.get("totals", {})
+    body = {
+        "cache_dir": paths["cache_dir"],
+        "unused_count": sum(t.get("orphan_files", 0) for t in totals.values()),
+        "unused_bytes": sum(t.get("orphan_bytes", 0) for t in totals.values()),
+        "live_count": sum(t.get("live_files", 0) for t in totals.values()),
+        "live_bytes": sum(t.get("live_bytes", 0) for t in totals.values()),
+        "by_category": totals,
+        "warnings": report.get("warnings", []),
+    }
+    emitter.emit("result", ok=True, message="ok", data=body)
+    return 0
+
+
+def _run_storage_tanks(args: argparse.Namespace, emitter: _JsonLineEmitter) -> int:
+    from textures.scripts import cache_report
+    from unified.unified_core import ensure_unified_config
+
+    cfg = ensure_unified_config(args.config)
+    paths = _runtime_paths(cfg)
+    owned = cache_report.tank_cache_ownership(cfg, paths["cache_dir"])
+    tanks = [
+        {
+            "key": k,
+            "name": info["name"],
+            "files": len(info["files"]),
+            "bytes": sum(sz for _n, sz in info["files"]),
+            "shared_files": info["shared_files"],
+        }
+        for k, info in owned["tanks"].items()
+    ]
+    emitter.emit("result", ok=True, message="ok", data={"cache_dir": paths["cache_dir"], "tanks": tanks, "warnings": owned["warnings"]})
+    return 0
+
+
+def _run_prune_cache(args: argparse.Namespace, emitter: _JsonLineEmitter) -> int:
+    from textures.scripts import cache_report
+    from unified.unified_core import ensure_unified_config, mutation_lock
+
+    cfg = ensure_unified_config(args.config)
+    paths = _runtime_paths(cfg)
+    with mutation_lock(cfg["game_dir"], paths["out_dir"]):
+        res = cache_report.prune_unused_cache(cfg, paths["cache_dir"])
+    emitter.emit("result", ok=True, message="Unused cache pruned", data=res)
+    return 0
+
+
+def _run_clear_tank_cache(args: argparse.Namespace, emitter: _JsonLineEmitter) -> int:
+    from textures.scripts import cache_report
+    from textures.scripts.wot_common import tank_key_for
+    from unified.core.errors import ValidationError
+    from unified.unified_core import ensure_unified_config, mutation_lock
+
+    cfg = ensure_unified_config(args.config)
+    key = str(args.tank or "")
+    if key not in {tank_key_for(t) for t in cfg.get("tanks", []) if isinstance(t, dict)}:
+        raise ValidationError(f"Unknown tank: {key}")
+    paths = _runtime_paths(cfg)
+    with mutation_lock(cfg["game_dir"], paths["out_dir"]):
+        res = cache_report.clear_tank_cache(cfg, paths["cache_dir"], key)
+    body = {
+        "ok": True,
+        "tank": key,
+        "deleted_files": res["deleted_files"],
+        "deleted_bytes": res["deleted_bytes"],
+        "errors": res["errors"],
+    }
+    emitter.emit("result", ok=True, message=f"Cleared cache for {key}", data=body)
+    return 0
+
+
+def _run_diagnostics_export(args: argparse.Namespace, emitter: _JsonLineEmitter) -> int:
+    from unified.diagnostics import export_diagnostics
+
+    body = export_diagnostics(args.config)
+    emitter.emit("result", ok=True, message="Diagnostics exported", data=body)
+    return 0
+
+
+def _run_inspector_picture(args: argparse.Namespace, emitter: _JsonLineEmitter) -> int:
+    import base64
+    from unified.core.errors import NotFoundError
+    from unified.core.migrations import load_and_migrate_config
+    from unified.inspector.capture_api import picture
+
+    cfg = load_and_migrate_config(args.config)
+    try:
+        raw = picture(cfg, args.name)
+    except (OSError, ValueError) as err:
+        raise NotFoundError(str(err)) from err
+    emitter.emit("result", ok=True, message="ok", data={"png_b64": base64.b64encode(raw).decode("ascii")})
+    return 0
+
+
+def _run_inspector_action(args: argparse.Namespace, emitter: _JsonLineEmitter) -> int:
+    from unified.core.migrations import load_and_migrate_config
+    from unified.inspector.capture_api import capture_tools_for
+
+    raw_in = sys.stdin.read() if sys.stdin is not None else "{}"
+    payload = json.loads(raw_in or "{}")
+    if not isinstance(payload, dict):
+        raise ValueError("Expected JSON object on stdin")
+
+    class _DummyServer:
+        pass
+
+    cfg = load_and_migrate_config(args.config)
+    res = capture_tools_for(_DummyServer()).action(cfg, payload)
+    emitter.emit("result", ok=True, message="ok", data=res)
+    return 0
+
+
+def _run_fsr_status(args: argparse.Namespace, emitter: _JsonLineEmitter) -> int:
+    from unified.replay_lab import fsr_replay
+
+    game_dir = args.game_dir or ""
+    if not game_dir and os.path.isfile(args.config):
+        game_dir = load_config(args.config).get("game_dir") or ""
+    emitter.emit("result", ok=True, message="ok", data=fsr_replay.status(game_dir))
     return 0
 
 
@@ -840,6 +990,23 @@ def build_parser() -> argparse.ArgumentParser:
     p_fsr.add_argument("--no-mods", dest="mods", action="store_false")
     p_fsr.add_argument("--capture", dest="capture", action="store_true", default=False)
     p_fsr.add_argument("--no-capture", dest="capture", action="store_false")
+
+    sub.add_parser("cache-report", help="Classify upscaled cache usage")
+    sub.add_parser("storage-tanks", help="Inspect per-tank cache ownership")
+    sub.add_parser("prune-cache", help="Prune unused upscaled cache files")
+
+    p_clear_tank = sub.add_parser("clear-tank-cache", help="Clear upscaled cache for a tank")
+    p_clear_tank.add_argument("--tank", required=True)
+
+    sub.add_parser("diagnostics-export", help="Export sanitized diagnostics zip")
+
+    p_insp_pic = sub.add_parser("inspector-picture", help="Extract .rdc capture thumbnail")
+    p_insp_pic.add_argument("--name", required=True)
+
+    sub.add_parser("inspector-action", help="Execute Frame Inspector action (JSON on stdin)")
+
+    p_fsr_st = sub.add_parser("fsr-status", help="Inspect FSR 4.1 replay lab status")
+    p_fsr_st.add_argument("--game-dir", default="")
     return parser
 
 
@@ -880,9 +1047,35 @@ def main(argv: Optional[List[str]] = None) -> int:
             rc = _run_migrate(args, emitter, cancel_event)
         elif cmd == "fsr-replay":
             rc = _run_fsr_replay(args, emitter)
+        elif cmd == "cache-report":
+            rc = _run_cache_report(args, emitter)
+        elif cmd == "storage-tanks":
+            rc = _run_storage_tanks(args, emitter)
+        elif cmd == "prune-cache":
+            rc = _run_prune_cache(args, emitter)
+        elif cmd == "clear-tank-cache":
+            rc = _run_clear_tank_cache(args, emitter)
+        elif cmd == "diagnostics-export":
+            rc = _run_diagnostics_export(args, emitter)
+        elif cmd == "inspector-picture":
+            rc = _run_inspector_picture(args, emitter)
+        elif cmd == "inspector-action":
+            rc = _run_inspector_action(args, emitter)
+        elif cmd == "fsr-status":
+            rc = _run_fsr_status(args, emitter)
         else:
             emitter.emit("error", message=f"Unknown command: {cmd}", code="validation_error", cancelled=False)
             rc = 1
+    except GimError as err:
+        is_cancel = err.code == "cancelled" or cancel_event.is_set()
+        emitter.emit(
+            "error",
+            message=err.message,
+            code=err.code,
+            cancelled=is_cancel,
+            **({"details": err.details} if err.details else {}),
+        )
+        rc = 2 if is_cancel else 1
     except ValueError as err:
         emitter.emit("error", message=str(err), code="validation_error", cancelled=False)
         rc = 1
@@ -892,9 +1085,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         emitter.emit("error", message=msg, code=code, cancelled=False)
         rc = 1
     except Exception as err:
-        from textures.scripts.dds_pipeline import BuildCancelled
-
-        if isinstance(err, BuildCancelled) or cancel_event.is_set():
+        if cancel_event.is_set():
             emitter.emit("error", message=str(err) or "Cancelled", code="cancelled", cancelled=True)
             rc = 2
         else:

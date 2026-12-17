@@ -2,15 +2,11 @@
 
 import os
 import shutil
-import subprocess
-import sys
 import tempfile
 import threading
-import time
 import unittest
 import zipfile
 from pathlib import Path
-from types import SimpleNamespace
 from unittest import mock
 
 from PIL import Image
@@ -23,154 +19,92 @@ from textures.scripts import (
     wot_common,
     wot_discovery,
 )
+from unified import worker
 from unified.core import deployer, planner, storage
-from unified.web import jobs, shadows_api
-from unified.web.routes import shadows as shadows_routes
 
 
-class WorkerJobManagerTests(unittest.TestCase):
-    def _wait_done(self, mgr: jobs.JobManager) -> None:
-        deadline = time.monotonic() + 10.0
-        while mgr.is_running() and time.monotonic() < deadline:
-            time.sleep(0.02)
-        self.assertFalse(mgr.is_running())
+class WorkerProtocolTests(unittest.TestCase):
+    def test_worker_subjobs_emits_plan_and_subjob_events_with_v1(self):
+        emitted = []
 
-    def test_start_worker_heavy_stderr_does_not_deadlock(self):
-        mgr = jobs.JobManager(max_parallel=1)
-        self.addCleanup(mgr.shutdown)
-        logs = []
-        mgr.emit = lambda ev, payload: logs.append(payload) if ev == "log" else None
+        class _Emitter:
+            def emit(self, event, **payload):
+                emitted.append({"v": 1, "event": event, **payload})
 
-        # Emit >128 KiB on stderr before writing the stdout JSON result line.
-        child_code = (
-            "import json, sys\n"
-            "for i in range(1500):\n"
-            "    sys.stderr.write(f'stderr-warning-{i:04d}-' + 'x'*100 + '\\n')\n"
-            "sys.stderr.flush()\n"
-            "sys.stdout.write(json.dumps({'event':'result','ok':True,'message':'done'}) + '\\n')\n"
-            "sys.stdout.flush()\n"
-        )
-        real_popen = subprocess.Popen
-
-        def spawn_script(_cmd, **kwargs):
-            return real_popen([sys.executable, "-c", child_code], **kwargs)
-
-        with mock.patch.object(jobs.subprocess, "Popen", side_effect=spawn_script):
-            self.assertTrue(mgr.start_worker("Heavy stderr", ["verify"]))
-            self._wait_done(mgr)
-
-        state = mgr.state()
-        self.assertTrue(state["last_outcome"]["ok"])
-        warn_lines = [entry for entry in logs if entry.get("level") == "warn" and "stderr-warning-" in entry.get("line", "")]
-        self.assertEqual(len(warn_lines), 1500)
-
-    def test_start_worker_early_cancel_delivers_cancel_to_stdin(self):
-        mgr = jobs.JobManager(max_parallel=1)
-        self.addCleanup(mgr.shutdown)
-
-        child_code = (
-            "import json, sys\n"
-            "line = sys.stdin.readline()\n"
-            "got = json.loads(line) if line else {}\n"
-            "cancelled = got.get('cmd') == 'cancel'\n"
-            "if cancelled:\n"
-            "    sys.stdout.write(json.dumps({'event':'error','message':'Cancelled','cancelled':True}) + '\\n')\n"
-            "else:\n"
-            "    sys.stdout.write(json.dumps({'event':'result','ok':True}) + '\\n')\n"
-            "sys.stdout.flush()\n"
-        )
-        real_popen = subprocess.Popen
-
-        def spawn_and_race_cancel(_cmd, **kwargs):
-            proc = real_popen([sys.executable, "-c", child_code], **kwargs)
-            # Trigger cancel before _worker_loop sets self._worker_proc = proc.
-            mgr.cancel()
-            return proc
-
-        with mock.patch.object(jobs.subprocess, "Popen", side_effect=spawn_and_race_cancel):
-            self.assertTrue(mgr.start_worker("Early cancel", ["verify"]))
-            self._wait_done(mgr)
-
-        outcome = mgr.state()["last_outcome"]
-        self.assertFalse(outcome["ok"])
-        self.assertTrue(outcome.get("cancelled"))
+        subjobs = [
+            ("Core", "core", lambda pcb, ce: {"ok": True}),
+            ("Tank A", "tank_a", lambda pcb, ce: pcb({"current": 1, "total": 2, "message": "step"}), {"depends_on": ["core"]}),
+        ]
+        res = worker._run_subjobs(subjobs, _Emitter(), threading.Event())
+        self.assertEqual(res["errors"], [])
+        self.assertFalse(res["cancelled"])
+        plan_ev = next(e for e in emitted if e["event"] == "plan")
+        self.assertEqual([j["target"] for j in plan_ev["jobs"]], ["core", "tank_a"])
+        sub_events = [e for e in emitted if e["event"] == "subjob"]
+        self.assertTrue(any(e["target"] == "core" and e["status"] == "done" for e in sub_events))
+        self.assertTrue(any(e["target"] == "tank_a" and e["status"] == "done" for e in sub_events))
 
 
 class ShadowsRoutesAndApiTests(unittest.TestCase):
-    def test_build_route_dispatches_attachments_target(self):
+    def test_build_attachments_target_invokes_build_attachments(self):
+        from argparse import Namespace
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             game = root / "game"
             (game / "res" / "packages").mkdir(parents=True)
             (game / "mods" / "2.4.2.1").mkdir(parents=True)
             (game / "paths.xml").write_text('<root><Path mask="*.wotmod">mods/2.4.2.1</Path></root>', encoding="utf-8")
-            cfg = {"game_dir": str(game), "tanks": [], "attachment_ids": [10]}
-            sent = []
-            jm = mock.Mock()
-            jm.start.return_value = True
-            req = SimpleNamespace(
-                config_file_path=str(root / "config.json"),
-                job_manager=jm,
-                _send_json=lambda code, body: sent.append((code, body)),
-            )
+            cfg_path = root / "config.json"
+            cfg = {"schema_version": 1, "game_dir": str(game), "tanks": [], "attachment_ids": [10]}
+            cfg_path.write_text(__import__("json").dumps(cfg), encoding="utf-8")
             build_att = mock.Mock()
             ops = {
-                "balanced_cpu_workers": lambda _n: 1,
-                "build_single_tank": mock.Mock(side_effect=AssertionError("should not build tank")),
+                "load_rt": mock.Mock(),
+                "balanced_cpu": lambda _n: 1,
+                "build_tank": mock.Mock(side_effect=AssertionError("should not build tank")),
                 "build_core": mock.Mock(),
                 "build_camos": mock.Mock(),
                 "build_attachments": build_att,
                 "build_replay_studio": mock.Mock(),
             }
-            with mock.patch.object(shadows_routes, "ensure_unified_config", return_value=cfg), \
-                 mock.patch.object(shadows_routes, "_runtime_paths", return_value={"out_dir": str(root / "MOD")}), \
-                 mock.patch.object(shadows_routes, "_make_build_runtime", return_value=ops):
-                shadows_routes.post_api_actions_build(req, {"target": "attachments"})
+            emitter = mock.Mock()
+            with mock.patch.object(worker, "_build_runtime", return_value=ops), \
+                 mock.patch.object(worker, "_runtime_paths", return_value={"out_dir": str(root / "MOD"), "cache_dir": str(root / "cache")}):
+                rc = worker._run_build(Namespace(config=str(cfg_path), target="attachments", mark=None), emitter, threading.Event())
+            self.assertEqual(rc, 0)
+            build_att.assert_called_once()
 
-            self.assertEqual(sent, [(202, {"ok": True, "started": "build:attachments"})])
-            self.assertEqual(jm.start.call_args.args[0], "3D Attachments")
-            self.assertEqual(jm.start.call_args.kwargs["target"], "attachments")
-            run_fn = jm.start.call_args.args[1]
-            pcb = mock.Mock()
-            ce = threading.Event()
-            run_fn(pcb, ce)
-            build_att.assert_called_once_with(pcb, ce)
-
-    def test_apply_sync_cleanup_only_remembers_vehicle_data_and_labels_cpu_opt(self):
-        cfg = {"game_dir": "client", "tanks": [], "shadows": {"cpu_opt": True}}
-        deployment = mock.Mock(game_dir="client", mods_dir="client/mods")
-        plan = dict(
-            valid=True, native_apply=True, total_actions=1, core_build=False, core_sync=False,
-            data_cache_refresh=True, superseded_remove=["zz_eu_all_tanks_water_effects.wotmod"],
-            tanks_remove=[], camos_remove=False, tanks_build=[], tanks_sync=[],
-            camos_build=False, camos_sync=False,
-        )
-        native_st = {"exe_matches": True, "proxy_matches": True, "cpu_opt_matches": False, "any_enabled": True}
-        jm = mock.Mock()
-        jm.start.return_value = True
-
-        with mock.patch.object(shadows_api, "ensure_unified_config", return_value=cfg), \
-             mock.patch.object(shadows_api, "_runtime_paths", return_value={"out_dir": "out"}), \
-             mock.patch.object(shadows_api.ClientDeploymentTarget, "capture", return_value=deployment), \
-             mock.patch.object(shadows_api, "_wg", side_effect=lambda _n, d: d), \
-             mock.patch.object(shadows_api, "_inspect_native_shadow", return_value=native_st), \
-             mock.patch.object(shadows_api, "plan_sync", return_value=plan), \
-             mock.patch.object(shadows_api, "resolve_albedo_tank_specs", return_value={}), \
-             mock.patch.object(shadows_api, "cleanup_sync_packages") as cleanup_mock:
-            status, _ = shadows_api._dispatch_apply_sync("config.json", jm)
-            self.assertEqual(status, 202)
-            subjobs = jm.start.call_args.kwargs["subjobs"]
-            cleanup_job = next(j for j in subjobs if j[1] == "cleanup")
-            native_job = next(j for j in subjobs if j[1] == "native")
-            self.assertEqual(native_job[0], "CPU optimizer")
-
+    def test_apply_sync_cleanup_only_remembers_vehicle_data(self):
+        from argparse import Namespace
+        from unified import unified_core, verify_unified
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cfg_path = root / "config.json"
+            cfg = {"schema_version": 1, "game_dir": "client", "tanks": [], "shadows": {"cpu_opt": True}}
+            cfg_path.write_text(__import__("json").dumps(cfg), encoding="utf-8")
+            deployment = mock.Mock(game_dir="client", mods_dir="client/mods")
+            plan = dict(
+                valid=True, native_apply=True, total_actions=1, core_build=False, core_sync=False,
+                data_cache_refresh=True, superseded_remove=["zz_eu_all_tanks_water_effects.wotmod"],
+                tanks_remove=[], camos_remove=False, tanks_build=[], tanks_sync=[],
+                camos_build=False, camos_sync=False,
+            )
+            native_st = {"exe_matches": True, "proxy_matches": True, "cpu_opt_matches": False, "any_enabled": True}
             call_order = []
             deployment.remember_vehicle_data.side_effect = lambda: call_order.append("remember")
-            cleanup_mock.side_effect = lambda *_a: call_order.append("cleanup")
             deployment.refresh_vehicle_data.side_effect = lambda: call_order.append("refresh") or True
-            res = cleanup_job[2](None, threading.Event())
-        self.assertEqual(res, {"data_cache_refreshed": True})
-        self.assertEqual(call_order, ["remember", "cleanup", "refresh"])
+
+            with mock.patch.object(unified_core, "ensure_unified_config", return_value=cfg), \
+                 mock.patch.object(worker, "_runtime_paths", return_value={"out_dir": str(root / "out"), "cache_dir": str(root / "cache")}), \
+                 mock.patch.object(unified_core.ClientDeploymentTarget, "capture", return_value=deployment), \
+                 mock.patch.object(verify_unified, "_inspect_native_shadow", return_value=native_st), \
+                 mock.patch.object(unified_core, "plan_sync", return_value=plan), \
+                 mock.patch.object(unified_core, "resolve_albedo_tank_specs", return_value={}), \
+                 mock.patch.object(unified_core, "cleanup_sync_packages", side_effect=lambda *_a: call_order.append("cleanup")), \
+                 mock.patch.object(unified_core, "apply_native_profile", return_value=[]):
+                rc = worker._run_apply_core(Namespace(config=str(cfg_path), apply_native=True), mock.Mock(), threading.Event())
+            self.assertEqual(rc, 0)
+            self.assertEqual(call_order, ["remember", "cleanup", "refresh"])
 
 
 class DeployerPlannerStorageTests(unittest.TestCase):

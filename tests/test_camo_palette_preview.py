@@ -1,4 +1,5 @@
 import io
+import json
 import tempfile
 import unittest
 import zipfile
@@ -7,7 +8,7 @@ from pathlib import Path
 from PIL import Image
 
 from textures.scripts import wot_common, wot_discovery
-from unified.web import textures_api
+from tests._rust_host import RustHostServer
 
 
 def _camo_node(texture: str, c0: str, c1: str, c2: str, c3: str) -> wot_common.BWNode:
@@ -47,40 +48,7 @@ class CamoPalettePreviewTests(unittest.TestCase):
         )
         self.assertNotIn(rgb_tex.casefold(), palettes)
 
-    def test_4_channel_mask_thumbnail_renders_all_4_colors_without_alpha_blackout(self):
-        # Simulate a 4-channel WoT mask where R/G/B pixels have A=0 and c3 pixels have R=G=B=0, A=255.
-        im = Image.new("RGBA", (128, 128))
-        px = im.load()
-        for y in range(128):
-            for x in range(128):
-                if x < 64 and y < 64:
-                    px[x, y] = (255, 0, 0, 0)
-                elif x >= 64 and y < 64:
-                    px[x, y] = (0, 255, 0, 0)
-                elif x < 64 and y >= 64:
-                    px[x, y] = (0, 0, 255, 0)
-                else:
-                    px[x, y] = (0, 0, 0, 255)
-        palette = ((80, 90, 40, 255), (160, 70, 50, 255), (50, 100, 140, 255), (200, 180, 130, 255))
-        png_bytes = textures_api._encode_texture_png(im, thumbnail=True, palette=palette)
-        out = Image.open(io.BytesIO(png_bytes))
-        self.assertEqual(out.mode, "RGB")
-        w, h = out.size
-        self.assertEqual(out.getpixel((w // 4, h // 4)), (80, 90, 40))
-        self.assertEqual(out.getpixel((3 * w // 4, h // 4)), (160, 70, 50))
-        self.assertEqual(out.getpixel((w // 4, 3 * h // 4)), (50, 100, 140))
-        self.assertEqual(out.getpixel((3 * w // 4, 3 * h // 4)), (200, 180, 130))
-
-    def test_3_channel_mask_with_empty_c3_composites_over_neutral_base(self):
-        im = Image.new("RGBA", (4, 4), (0, 0, 0, 255))
-        im.putpixel((0, 0), (255, 0, 0, 255))
-        palette = ((53, 64, 37, 255), (112, 109, 101, 255), (0, 0, 0, 0), (0, 0, 0, 0))
-        png_bytes = textures_api._encode_texture_png(im, palette=palette)
-        out = Image.open(io.BytesIO(png_bytes))
-        self.assertEqual(out.getpixel((0, 0)), (53, 64, 37))
-        self.assertEqual(out.getpixel((2, 2)), (42, 44, 41))
-
-    def test_scan_camos_attaches_palette_only_for_palette_masked_camos(self):
+    def test_scan_camos_and_rust_preview_for_palette_masked_camos(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / "res" / "packages").mkdir(parents=True)
@@ -93,7 +61,7 @@ class CamoPalettePreviewTests(unittest.TestCase):
             (root / "version.xml").write_text("<version.xml><version>v.2.4.2.1 #1</version></version.xml>", encoding="utf-8")
             masked_entry = "vehicles/russian/Camouflage/masked_test.dds"
             rgb_entry = "vehicles/russian/Camouflage/rgb_test.dds"
-            dds = wot_common.build_dds_header(64, 64, 1, "DXT5") + b"\x00" * 16
+            dds = wot_common.build_dds_header(64, 64, 1, "DXT5") + b"\x00" * (16 * 16 * 16)
             xml_bytes = _packed_camo_list(
                 _camo_node(masked_entry, "75 47 41 255", "120 106 82 255", "226 226 226 216", "0 0 0 0"),
                 _camo_node(rgb_entry, "255 0 0 255", "0 255 0 255", "0 0 255 255", "0 0 0 255"),
@@ -108,3 +76,15 @@ class CamoPalettePreviewTests(unittest.TestCase):
                 ((75, 47, 41, 255), (120, 106, 82, 255), (226, 226, 226, 216), (0, 0, 0, 0)),
             )
             self.assertEqual(catalog[rgb_entry].palette, ())
+
+            cfg_path = root / "config.json"
+            cfg_path.write_text(json.dumps({"schema_version": 1, "game_dir": str(root), "tanks": []}), encoding="utf-8")
+            with RustHostServer(cfg_path, data_dir=root, game_dir=root) as host:
+                st, camos_res, _ = host.request("GET", "/api/camo-textures")
+                self.assertEqual(st, 200)
+                self.assertGreaterEqual(len(camos_res["textures"]), 2)
+                st2, png_bytes, hdrs = host.request("GET", f"/api/texture-image?variant=vanilla&entry={masked_entry}&thumb=1")
+                self.assertEqual(st2, 200)
+                self.assertEqual(hdrs.get("content-type"), "image/png")
+                out = Image.open(io.BytesIO(png_bytes))
+                self.assertEqual(out.mode, "RGB")

@@ -41,6 +41,10 @@ from unified.core.config import (
     normalize_shadows,
     _emit,
 )
+from unified.core.schema import (
+    CLIENT_SPECIFIC_KEYS,
+    CORE_SIG_SHADOW_KEYS,
+)
 
 
 GARAGE_MOD_ENTRY = "res/scripts/client/gui/mods/mod_wotgim_garage.pyc"
@@ -49,10 +53,6 @@ OWN_TANK_MOD_ENTRY = "res/scripts/client/gui/mods/mod_wotgim_own_tank.pyc"
 
 def _shader_members(shadows):
     return [path for key, paths in SHADER_MEMBERS.items() if shadows[key] for path in paths]
-
-
-# Built from verified stock shaders and item_defs of one client build (shadows.build.check_client).
-CLIENT_SPECIFIC_KEYS = (*SHADER_MEMBERS, "soft_scenery_shadows", "water_effects")
 
 
 def client_matches_manifest(game_dir: str) -> bool:
@@ -282,12 +282,7 @@ def _core_config_signature(game_dir: str, config: Dict[str, Any]) -> str:
         "profile": str(config.get("profile", "enthusiast")),
         "shadows": {
             k: bool(shadows.get(k, DEFAULT_SHADOWS_CONFIG[k]))
-            for k in (
-                *SHADER_MEMBERS,
-                "soft_scenery_shadows",
-                "water_effects",
-                "terrain_visuals",
-            )
+            for k in CORE_SIG_SHADOW_KEYS
         },
         "enabled_tanks": sorted(
             (str(t.get("nation", "")), str(t.get("vehicle_dir", "")))

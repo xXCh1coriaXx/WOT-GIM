@@ -51,6 +51,8 @@ async function request(url, options, retrySession = true) {
     const err = new Error(data.error || `HTTP ${res.status}`);
     err.status = res.status;
     err.data = data;
+    err.code = data.code || "";
+    err.details = data.details ?? null;
     throw err;
   }
   return data;

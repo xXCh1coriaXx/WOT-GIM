@@ -6,6 +6,7 @@ use crate::config::{hex_lower, is_valid_vehicle_dir, vehicle_display_name};
 use crate::dds::parse_dds_header;
 use crate::packed_xml::{decode_packed_xml, BwNode, MoCatalog};
 use crate::paths::{detect_client_paths, file_stat_token, local_appdata_wotgim, normcase};
+use crate::schema::config_texture_schema;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -14,7 +15,6 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
-pub const TANK_MAX_EDGE: u32 = 8192;
 pub const CAMO_ENCODINGS: &[&str] = &["DXT1", "DXT3", "DXT5", "BC7_UNORM", "BC7_UNORM_SRGB"];
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -185,13 +185,18 @@ fn save_persisted<T: Serialize>(name: &str, fp: &str, version: u32, data: &T) {
 
 pub fn is_hd_vehicle_pkg(pkg_name: &str) -> bool {
     let low = pkg_name.to_ascii_lowercase();
-    (low.starts_with("vehicles_level_") && low.contains("_hd") && low.ends_with(".pkg"))
-        || low == "particles_hd.pkg"
+    let rules = &config_texture_schema().texture_rules;
+    (low.starts_with(&rules.hd_vehicle_pkg_prefix)
+        && low.contains(&rules.hd_vehicle_pkg_marker)
+        && low.ends_with(".pkg"))
+        || rules.hd_vehicle_extra_pkgs.iter().any(|p| p == &low)
 }
 
 pub fn is_excluded_tank_texture(rel_path: &str) -> bool {
     let low = rel_path.replace('\\', "/").to_ascii_lowercase();
-    ["crash", "_proxy_", "_damage_", "/damage/", "destroyed"]
+    config_texture_schema()
+        .texture_rules
+        .excluded_tank_tokens
         .iter()
         .any(|tok| low.contains(tok))
 }
@@ -200,8 +205,9 @@ pub fn compute_tank_target(vw: u32, vh: u32, scale: u32) -> Option<(u32, u32)> {
     if scale == 1 {
         return None;
     }
+    let max_edge = config_texture_schema().texture_rules.tank_max_edge;
     let mut s = scale;
-    while s > 1 && vw.max(vh).saturating_mul(s) > TANK_MAX_EDGE {
+    while s > 1 && vw.max(vh).saturating_mul(s) > max_edge {
         s /= 2;
     }
     Some((vw * s, vh * s))
@@ -218,25 +224,23 @@ fn parse_level_from_pkg(pkg_name: &str) -> u32 {
 }
 
 pub fn classify_tank_texture(rel_base: &str) -> (&'static str, &'static str, Option<String>) {
+    let rules = &config_texture_schema().texture_rules;
     let norm = rel_base.replace('\\', "/");
     let parts: Vec<&str> = norm.split('/').collect();
-    let skin = if parts.len() >= 3 && (parts[0].eq_ignore_ascii_case("_skin") || parts[0].eq_ignore_ascii_case("_skins")) {
+    let skin = if parts.len() >= 3
+        && rules.skin_dirs.iter().any(|sd| parts[0].eq_ignore_ascii_case(sd))
+    {
         Some(parts[1].to_string())
     } else {
         None
     };
     let stem = parts.last().copied().unwrap_or("").to_ascii_lowercase();
-    if stem.contains("hull") {
-        ("hull", "Hull", skin)
-    } else if stem.contains("turret") {
-        ("turret", "Turret", skin)
-    } else if stem.contains("gun") || stem.contains("cannon") {
-        ("gun", "Gun", skin)
-    } else if stem.contains("chassis") || stem.contains("track") {
-        ("chassis", "Chassis", skin)
-    } else {
-        ("other", "Other", skin)
+    for rule in &rules.part_rules {
+        if rule.keywords.is_empty() || rule.keywords.iter().any(|kw| stem.contains(kw)) {
+            return (rule.id.as_str(), rule.label.as_str(), skin);
+        }
     }
+    ("other", "Other", skin)
 }
 
 pub fn is_camo_entry(entry: &str) -> bool {
@@ -804,7 +808,8 @@ pub fn scan_camo_catalog(game_dir: &str, force: bool) -> HashMap<String, CamoTex
         let hd = entries.get(&hd_key);
         let src = hd.unwrap_or(row);
         let max_dim = src.w.max(src.h).max(1);
-        let scale = (4096 / max_dim).clamp(1, 4);
+        let camo_max = config_texture_schema().texture_rules.camo_max_edge;
+        let scale = (camo_max / max_dim).clamp(1, 4);
         let mut aliases: Vec<String> = labels
             .get(low)
             .map(|s| s.iter().cloned().collect())

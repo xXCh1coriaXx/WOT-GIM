@@ -6,6 +6,8 @@ import msvcrt
 import os
 import tempfile
 
+from unified.core.errors import BusyError
+
 
 @contextmanager
 def mutation_lock(game_dir: str, out_dir: str, *extra_dirs: str):
@@ -23,7 +25,7 @@ def mutation_lock(game_dir: str, out_dir: str, *extra_dirs: str):
             try:
                 msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
             except OSError as err:
-                raise RuntimeError("Another WOT G.I.M operation is using this client or output directory") from err
+                raise BusyError("Another WOT G.I.M operation is using this client or output directory") from err
             def unlock(handle=lock):
                 handle.seek(0)
                 msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)

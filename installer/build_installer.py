@@ -3,9 +3,9 @@
 
 Run with the dev Python 3.12 (stdlib only):  python installer/build_installer.py
 
-Steps: download + stage an embedded Python 3.12.10 (with tkinter copied from the dev Python),
+Steps: download + stage an embedded Python 3.12.10,
 install the hash-pinned requirements, copy the app files and the local tools, smoke-test the
-stage with the staged interpreter, then compile installer/wot-gim.iss with Inno Setup 6.
+stage with the staged interpreter and wot-gim.exe, then compile installer/wot-gim.iss with Inno Setup 6.
 """
 from __future__ import annotations
 
@@ -14,7 +14,6 @@ import os
 import shutil
 import subprocess
 import sys
-import tarfile
 import urllib.request
 import zipfile
 from pathlib import Path
@@ -30,11 +29,6 @@ PY_VERSION = "3.12.10"
 PY_EMBED_URL = f"https://www.python.org/ftp/python/{PY_VERSION}/python-{PY_VERSION}-embed-amd64.zip"
 # Trust-on-first-use: computed from the first download of the official file (2026-12-07).
 PY_EMBED_SHA256 = "4acbed6dd1c744b0376e3b1cf57ce906f9dc9e95e68824584c8099a63025a3c3"
-
-# pywebview needs proxy_tools, which is published as an sdist only (single pure-Python package).
-PROXY_TOOLS_URL = ("https://files.pythonhosted.org/packages/f2/cf/77d3e19b7fabd03895caca7857ef51e4c409e0ca6b37ee6e9f7daa50b642/"
-                   "proxy_tools-0.1.0.tar.gz")
-PROXY_TOOLS_SHA256 = "ccb3751f529c047e2d8a58440d86b205303cf0fe8146f784d1cbcd94f0a28010"
 
 LICENSES = {
     "DirectXTex-LICENSE.txt": "https://raw.githubusercontent.com/microsoft/DirectXTex/main/LICENSE",
@@ -106,13 +100,6 @@ def run(cmd: list, **kw) -> subprocess.CompletedProcess:
     return subprocess.run([str(c) for c in cmd], check=True, **kw)
 
 
-def dev_python_home() -> Path:
-    base = Path(sys.base_prefix)
-    if sys.version_info[:2] != (3, 12) or not (base / "DLLs" / "_tkinter.pyd").exists():
-        die("run this script with Python 3.12 that includes tkinter")
-    return base
-
-
 def stage_python() -> Path:
     py = STAGE / "python"
     zpath = cached_download(PY_EMBED_URL, f"python-{PY_VERSION}-embed-amd64.zip", PY_EMBED_SHA256)
@@ -124,15 +111,6 @@ def stage_python() -> Path:
         "python312.zip\n.\nLib\nLib\\site-packages\n"
         "..\nimport site\n", encoding="ascii")
     (py / "Lib" / "site-packages").mkdir(parents=True)
-
-    # tkinter from the dev Python of the same version
-    home = dev_python_home()
-    shutil.copytree(home / "Lib" / "tkinter", py / "Lib" / "tkinter",
-                    ignore=shutil.ignore_patterns("__pycache__", "test", "tests"))
-    for rel in ("DLLs/_tkinter.pyd", "DLLs/tcl86t.dll", "DLLs/tk86t.dll", "DLLs/zlib1.dll"):
-        shutil.copy2(home / rel, py / Path(rel).name)
-    shutil.copytree(home / "tcl", py / "tcl",
-                    ignore=shutil.ignore_patterns("nmake", "*.lib", "*.sh"))
     return py
 
 
@@ -143,12 +121,6 @@ def stage_packages(py: Path) -> None:
          "--implementation", "cp", "--no-deps", "--no-compile", "--disable-pip-version-check",
          "-r", ROOT / "requirements.txt"])
     shutil.rmtree(site / "bin", ignore_errors=True)  # pip.exe & friends: not needed
-
-    tgz = cached_download(PROXY_TOOLS_URL, "proxy_tools-0.1.0.tar.gz", PROXY_TOOLS_SHA256)
-    with tarfile.open(tgz) as tf:
-        member = tf.extractfile("proxy_tools-0.1.0/proxy_tools/__init__.py")
-        (site / "proxy_tools").mkdir()
-        (site / "proxy_tools" / "__init__.py").write_bytes(member.read())
 
 
 def app_files() -> list[str]:
@@ -195,8 +167,9 @@ def stage_app() -> None:
     lic.mkdir(parents=True, exist_ok=True)
     for name, url in LICENSES.items():
         (lic / name).write_bytes(cached_download(url, name).read_bytes())
-    for rel in ("VERSION", "client_manifest.json", "unified/web_gui.py", "unified/unified_core.py", "unified/worker.py", "unified/uninstall_restore.py",
-                "shadows/shadow_patcher_gui.py", "unified/gui_static/favicon.ico"):
+    for rel in ("VERSION", "client_manifest.json", "schema/graphics_settings.json", "schema/config_and_textures.json",
+                "unified/unified_core.py", "unified/worker.py", "unified/diagnostics.py", "unified/uninstall_restore.py",
+                "unified/gui_static/favicon.ico"):
         if not (STAGE / rel).is_file():
             die(f"stage is missing {rel}")
 
@@ -225,17 +198,16 @@ def smoke_check() -> None:
     env["PYTHONDONTWRITEBYTECODE"] = "1"
     env["WOT_GIM_DATA_DIR"] = str(BUILD / "smoke-data")
     checks = [
-        "import numpy, PIL, webview, tkinter, pip; "
-        "print('imports ok, tcl', tkinter.Tcl().eval('info patchlevel'))",
-        "from unified import web_gui, unified_core, verify_unified; print('app imports ok')",
+        "import numpy, PIL, pip; print('imports ok')",
+        "from unified import unified_core, verify_unified, worker, diagnostics; print('app imports ok')",
     ]
     # Started the way the uninstaller, the app and the docs start them: no help with the import path.
     commands = [["-c", code] for code in checks] + [
         ["-c", "from unified import running_instances, uninstall_restore; from unified.unified_core import restore_stock; print('uninstall step ok')"],
         *([script, "--help"] for script in (
-            "unified/unified_core.py", "unified/verify_unified.py", "unified/web_gui.py", "unified/worker.py",
+            "unified/unified_core.py", "unified/verify_unified.py", "unified/worker.py",
             "textures/scripts/build_mod.py", "textures/scripts/setup_models.py",
-            "shadows/shadow_patcher_gui.py", "frame_inspector/frame.py")),
+            "frame_inspector/frame.py")),
     ]
     for command in commands:
         r = subprocess.run([str(py), *command], cwd=STAGE, env=env, capture_output=True, text=True)

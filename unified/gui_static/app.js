@@ -45,6 +45,7 @@ import { bindComparisonDialog } from "/static/comparison.js";
         config: data.config,
         revision: data.revision,
         availableModels: data.available_models || null,
+        graphicsSchema: data.graphics_schema || null,
         status: data.status,
         uiState,
         gameRunning,
@@ -107,6 +108,9 @@ import { bindComparisonDialog } from "/static/comparison.js";
       setBootDetail("Preparing interface…");
       if (boot.config) {
         commitSavedConfig(boot.config, boot.revision, boot.availableModels);
+      }
+      if (boot.graphicsSchema) {
+        state.graphicsSchema = boot.graphicsSchema;
       }
       if (boot.status) {
         if (boot.status.config_revision == null && boot.revision != null) {

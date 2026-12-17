@@ -1,7 +1,12 @@
 //! Canonical config.json read/write, normalization, revision hashing (byte-identical to Python),
 //! validation, and stateless 3-way merge for PATCH /api/config.
 
+use crate::error::AppResult;
 use crate::paths::{normalize_paths_value, normalize_ui_prefs_value};
+use crate::schema::{
+    config_texture_schema, current_schema_version, default_shadows_map as schema_default_shadows_map,
+    native_feature_keys, reserved_wotmods_lower,
+};
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -33,24 +38,6 @@ pub const SUPERSEDED_WOTMODS: &[&str] = &[
     "camos_4k.wotmod",
 ];
 
-const RESERVED_WOTMODS_LOWER: &[&str] = &[
-    "zzz_wotgim_core.wotmod",
-    "zzz_wotgim_streaming.wotmod",
-    "wotgim_camos.wotmod",
-    "wotgim_attachments.wotmod",
-    "wotgim_camera_studio.wotmod",
-    "cruiser_iv_8k_textures.wotmod",
-    "z_cruiser_iv_8k_streaming.wotmod",
-    "z_tank_4k_streaming.wotmod",
-    "zzz_tank_4k_streaming.wotmod",
-    "camos_4k.wotmod",
-    "zzz_wot_unified_v1_core.wotmod",
-    "zz_eu_dynamic_tank_shadows.wotmod",
-    "zz_eu_all_tanks_water_effects.wotmod",
-    "zz_eu_visual_optimizations.wotmod",
-    "zz_shadows_300m.wotmod",
-];
-
 pub const NATIVE_FEATURE_KEYS: &[&str] = &[
     "exe_shadow_patch",
     "extend_shadow_detail",
@@ -75,22 +62,7 @@ pub fn fixed_models_json() -> Value {
 }
 
 pub fn default_shadows_map() -> Map<String, Value> {
-    let mut m = Map::new();
-    m.insert("dynamic_shadows".into(), Value::Bool(true));
-    m.insert("soft_scenery_shadows".into(), Value::Bool(true));
-    m.insert("screen_space_reflections".into(), Value::Bool(true));
-    m.insert("water_effects".into(), Value::Bool(true));
-    m.insert("terrain_visuals".into(), Value::Bool(true));
-    m.insert("exe_shadow_patch".into(), Value::Bool(false));
-    m.insert("extend_shadow_detail".into(), Value::Bool(false));
-    m.insert("universal_atlas".into(), Value::Bool(false));
-    m.insert("atlas_scale".into(), Value::from(3));
-    m.insert("sharp_scenery_shadows".into(), Value::Bool(false));
-    m.insert("own_tank_sss".into(), Value::Bool(false));
-    m.insert("particle_optimization".into(), Value::Bool(false));
-    m.insert("cpu_opt".into(), Value::Bool(true));
-    m.insert("diagnostic_logs".into(), Value::Bool(true));
-    m
+    schema_default_shadows_map()
 }
 
 pub fn normalize_shadows(raw: Option<&Value>) -> Map<String, Value> {
@@ -110,7 +82,7 @@ pub fn normalize_shadows(raw: Option<&Value>) -> Map<String, Value> {
             shadows.insert("screen_space_reflections".into(), dyn_val);
         }
         if obj.get("profile").and_then(|v| v.as_str()) == Some("stock") {
-            for k in NATIVE_FEATURE_KEYS {
+            for k in native_feature_keys() {
                 shadows.insert((*k).to_string(), Value::Bool(false));
             }
         }
@@ -243,7 +215,7 @@ pub fn normalize_tank_wotmod(key: &str, raw: Option<&str>) -> Result<String, Str
         Some(r) => {
             let valid = validate_wotmod_name(r)?;
             let low = valid.to_ascii_lowercase();
-            if RESERVED_WOTMODS_LOWER.contains(&low.as_str()) {
+            if reserved_wotmods_lower().contains(&low) {
                 return Err(format!(
                     "Vehicle {key} can't use the package name {valid}: WOT G.I.M uses it"
                 ));
@@ -360,6 +332,7 @@ pub fn hex_lower(bytes: &[u8]) -> String {
 
 pub fn default_config() -> Value {
     json!({
+        "schema_version": current_schema_version(),
         "game_dir": crate::paths::default_game_dir(),
         "profile": "enthusiast",
         "am_model": DEFAULT_AM_MODEL,
@@ -379,77 +352,32 @@ pub fn default_config() -> Value {
     })
 }
 
-fn normalize_upscaling(obj: &mut Map<String, Value>) {
+pub fn normalize_upscaling(obj: &mut Map<String, Value>) {
     obj.remove("use_npu");
+    let legacy_cpu = &config_texture_schema().legacy_cpu_compute_modes;
     let compute = match obj.get("compute_mode").and_then(Value::as_str) {
-        Some("cpu" | "npu" | "npu+cpu") => "cpu",
+        Some(m) if legacy_cpu.iter().any(|x| x == m) => "cpu",
         Some("gpu") => "gpu",
         _ => "auto",
     };
     obj.insert("compute_mode".into(), json!(compute));
-    if !matches!(obj.get("upscale_mode").and_then(Value::as_str), Some("ai" | "light" | "fast")) {
+    let valid_upscale = &config_texture_schema().upscale_modes;
+    if !obj
+        .get("upscale_mode")
+        .and_then(Value::as_str)
+        .map(|m| valid_upscale.iter().any(|x| x == m))
+        .unwrap_or(false)
+    {
         obj.insert("upscale_mode".into(), json!("ai"));
     }
 }
 
+pub fn load_canonical_config_result(config_path: &Path) -> AppResult<Value> {
+    crate::migrate::load_and_migrate_config(config_path, true)
+}
+
 pub fn load_canonical_config(config_path: &Path) -> Result<Value, String> {
-    let mut cfg = if config_path.is_file() {
-        let raw = fs::read_to_string(config_path)
-            .map_err(|e| format!("Failed to read {}: {e}", config_path.display()))?;
-        let clean = raw.trim_start_matches('\u{feff}');
-        serde_json::from_str::<Value>(clean)
-            .map_err(|e| format!("Invalid JSON in {}: {e}", config_path.display()))?
-    } else {
-        default_config()
-    };
-
-    let obj = cfg
-        .as_object_mut()
-        .ok_or_else(|| "config.json must contain a JSON object".to_string())?;
-
-    if !obj.contains_key("game_dir") {
-        obj.insert("game_dir".into(), Value::String(crate::paths::default_game_dir()));
-    }
-    if !obj.contains_key("profile") {
-        obj.insert("profile".into(), Value::String("enthusiast".into()));
-    }
-    if !obj.contains_key("tanks") {
-        obj.insert("tanks".into(), Value::Array(Vec::new()));
-    }
-    if !obj.contains_key("include_camos") {
-        obj.insert("include_camos".into(), Value::Bool(true));
-    }
-    if !obj.contains_key("replay_cam_enabled") {
-        obj.insert("replay_cam_enabled".into(), Value::Bool(true));
-    }
-    normalize_upscaling(obj);
-    let mut defs = normalize_defaults(obj.get("defaults"));
-    if obj["upscale_mode"] == "fast" {
-        for key in ["tank_am_scale", "camo_scale"] {
-            if obj.get("defaults").and_then(|d| d.get(key)).is_none() {
-                defs.insert(key.into(), json!(2));
-            }
-        }
-    }
-    let sh = normalize_shadows(obj.get("shadows"));
-    let has_paths = obj.contains_key("paths");
-    let has_ui = obj.contains_key("ui");
-
-    obj.insert("defaults".into(), Value::Object(defs));
-    obj.insert("am_model".into(), Value::String(DEFAULT_AM_MODEL.into()));
-    obj.insert("anm_model".into(), Value::String(DEFAULT_ANM_MODEL.into()));
-    obj.insert("shadows".into(), Value::Object(sh));
-    if has_paths {
-        let paths = normalize_paths_value(obj.get("paths"));
-        obj.insert("paths".into(), Value::Object(paths));
-    }
-    if has_ui {
-        let ui = normalize_ui_prefs_value(obj.get("ui"));
-        obj.insert("ui".into(), Value::Object(ui));
-    }
-    obj.remove("mark_badges");
-
-    Ok(cfg)
+    load_canonical_config_result(config_path).map_err(|e| e.message)
 }
 
 pub fn save_config_atomic(config_path: &Path, cfg: &Value) -> Result<(), String> {
@@ -729,6 +657,7 @@ pub fn validate_and_normalize_config(cfg_data: &mut Value, current: &Value) -> R
         );
     }
 
+    obj.insert("schema_version".into(), json!(current_schema_version()));
     obj.remove("mark_badges");
     Ok(())
 }

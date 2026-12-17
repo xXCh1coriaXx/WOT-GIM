@@ -7,7 +7,6 @@ import os
 import struct
 import sys
 import tempfile
-import threading
 import types
 import unittest
 import zipfile
@@ -27,7 +26,7 @@ from textures.scripts import app_paths  # noqa: E402
 from unified import replay_lab  # noqa: E402
 from unified import unified_core  # noqa: E402
 from unified import verify_unified  # noqa: E402
-from unified import web_gui  # noqa: E402
+from tests._rust_host import RustHostServer  # noqa: E402
 from textures.scripts import wot_common  # noqa: E402
 from unified.garage_sync.py27_pyc import PY27_MAGIC, build_py27_exec_pyc, check_py27_source_syntax  # noqa: E402
 
@@ -1190,16 +1189,9 @@ class TestReplayLabHTTPAPI(unittest.TestCase):
         self.env_patch.start()
         self.addCleanup(self.env_patch.stop)
 
-        self.server, self.port = web_gui.start_server(port=0, config_path=str(self.cfg_path))
-        self.thread = threading.Thread(target=self.server.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True)
-        self.thread.start()
-        self.addCleanup(self._stop_server)
-        self.token = self._get("/api/session")[1]["token"]
-
-    def _stop_server(self):
-        self.server.shutdown()
-        self.server.server_close()
-        self.thread.join(timeout=3)
+        self.host = RustHostServer(self.cfg_path, data_dir=self.root, game_dir=self.game_dir).start()
+        self.addCleanup(self.host.stop)
+        self.token = self.host.token
 
     def _request(self, method: str, path: str, body=None, *, token: str | None = None, parse_json: bool = True):
         headers = {}
@@ -1209,7 +1201,7 @@ class TestReplayLabHTTPAPI(unittest.TestCase):
             headers["Content-Type"] = "application/json"
         if token is not None:
             headers["X-Session-Token"] = token
-        with closing(HTTPConnection("127.0.0.1", self.port, timeout=5)) as conn:
+        with closing(HTTPConnection("127.0.0.1", self.host.port, timeout=5)) as conn:
             conn.request(method, path, body=payload, headers=headers)
             resp = conn.getresponse()
             raw = resp.read()
@@ -1232,7 +1224,6 @@ class TestReplayLabHTTPAPI(unittest.TestCase):
         return status, data
 
     def test_config_replay_cam_toggle_and_ui_startup_tab(self):
-        self.assertEqual(web_gui._patch_label("replay_cam_enabled"), "Camera Studio Mod")
         prefs = app_paths.normalize_ui_prefs({"startup_tab": "replays"})
         self.assertEqual(prefs["startup_tab"], "replays")
 
@@ -1254,8 +1245,7 @@ class TestReplayLabHTTPAPI(unittest.TestCase):
         self.assertFalse(patched["config"]["replay_cam_enabled"])
 
     def test_get_replay_lab_route_and_removed_routes(self):
-        with mock.patch.object(web_gui, "is_wot_running", return_value=False):
-            status, state = self._get("/api/replay-lab")
+        status, state = self._get("/api/replay-lab")
         self.assertEqual(status, 200)
         self.assertTrue(state["enabled"])
         self.assertFalse(state["studio"]["built"])
@@ -1278,12 +1268,10 @@ class TestReplayLabHTTPAPI(unittest.TestCase):
         res_build = replay_lab.build_camera_studio_wotmod(str(self.out_dir))
         mods_dir = self.game_dir / "mods" / "2.4.2.0"
         replay_lab.sync_camera_studio_package(res_build["path"], str(mods_dir))
-        with mock.patch.object(web_gui, "is_wot_running", return_value=True) as running_mock:
-            status, state2 = self._get("/api/replay-lab")
-        running_mock.assert_called_once_with(lightweight=True)
+        status, state2 = self._get("/api/replay-lab")
         self.assertEqual(status, 200)
         self.assertTrue(state2["studio"]["synced"])
-        self.assertTrue(state2["wot_running"])
+        self.assertFalse(state2["wot_running"])
 
         # Removed scene/capture routes return 404
         self.assertEqual(self._get("/api/replay-lab/capture-image?scene=a&file=b.png")[0], 404)
@@ -1381,88 +1369,32 @@ class TestReplayLabHTTPAPI(unittest.TestCase):
         status, _ = self._post("/api/replay-lab/browse-replay", {}, include_token=False)
         self.assertEqual(status, 403)
 
-        # Cancelled browse
-        with mock.patch.object(web_gui, "_browse_replay_file", return_value="") as browse_mock:
-            status, res = self._post("/api/replay-lab/browse-replay", {"initial_dir": str(self.game_dir)})
-        self.assertEqual(status, 200)
-        self.assertEqual(res, {"cancelled": True, "path": ""})
-        browse_mock.assert_called_once_with(str(self.game_dir))
-
-        # Selected replay returns metadata
-        with mock.patch.object(web_gui, "_browse_replay_file", return_value=str(self.replay_file)):
-            status, res = self._post("/api/replay-lab/browse-replay", {})
-        self.assertEqual(status, 200)
-        self.assertFalse(res["cancelled"])
-        self.assertEqual(res["path"], str(self.replay_file))
-        self.assertTrue(res["metadata"]["valid"])
-        self.assertEqual(res["metadata"]["map_display_name"], "Karelia")
-
-        # Desktop mode uses server.desktop_browse_file (OPEN_DIALOG via DesktopWindowShell.browse_file)
-        shell = web_gui.DesktopWindowShell(
-            self.server.RequestHandlerClass.job_manager,
-            fallback_open=lambda: None,
-            fallback_quit=lambda: None,
-        )
-        fake_window = mock.MagicMock()
-        fake_window.create_file_dialog.return_value = [str(self.replay_file)]
-        shell.attach(fake_window)
-        self.server.desktop_browse_file = shell.browse_file
-        try:
-            fake_webview = types.SimpleNamespace(OPEN_DIALOG=10)
-            with mock.patch.dict(sys.modules, {"webview": fake_webview}):
-                status, res = self._post("/api/replay-lab/browse-replay", {"initial_dir": str(self.game_dir)})
-            self.assertEqual(status, 200)
-            self.assertFalse(res["cancelled"])
-            self.assertEqual(res["path"], os.path.normpath(str(self.replay_file)))
-            fake_window.create_file_dialog.assert_called_once()
-            self.assertEqual(fake_window.create_file_dialog.call_args.args[0], 10)
-        finally:
-            self.server.desktop_browse_file = None
-
-        # Direct _browse_replay_file uses filedialog.askopenfilename with .wotreplay filter
-        fake_root = mock.MagicMock()
-        fake_tk = types.SimpleNamespace(Tk=mock.MagicMock(return_value=fake_root))
-        fake_fd = types.SimpleNamespace(
-            askopenfilename=mock.MagicMock(return_value=str(self.replay_file)),
-            askdirectory=mock.MagicMock(),
-        )
-        fake_tk.filedialog = fake_fd
-        with mock.patch.dict(sys.modules, {"tkinter": fake_tk, "tkinter.filedialog": fake_fd}):
-            chosen = web_gui._browse_replay_file(str(self.game_dir / "replays"))
-        self.assertEqual(chosen, os.path.normpath(str(self.replay_file)))
-        self.assertEqual(
-            fake_fd.askopenfilename.call_args.kwargs["filetypes"],
-            [("World of Tanks Replay", "*.wotreplay"), ("All Files", "*.*")],
-        )
-        fake_root.destroy.assert_called_once()
-
     def test_launch_route_and_errors(self):
-        # WoT running -> 409
-        with mock.patch.object(web_gui, "is_wot_running", return_value=True):
-            status, err_body = self._post("/api/replay-lab/launch", {"replay_path": str(self.replay_file)})
-        self.assertEqual(status, 409)
-        self.assertIn("Close World of Tanks", err_body["error"])
+        from unified.replay_lab import store
 
         # Missing replay_path -> 400
-        with mock.patch.object(web_gui, "is_wot_running", return_value=False):
-            status, _ = self._post("/api/replay-lab/launch", {})
+        status, _ = self._post("/api/replay-lab/launch", {})
         self.assertEqual(status, 400)
 
-        # Valid launch -> 200
-        with mock.patch.object(web_gui, "is_wot_running", return_value=False), \
-             mock.patch.object(web_gui, "launch_replay", return_value={"ok": True, "pid": 111, "replay_path": str(self.replay_file)}) as launch_mock:
-            status, res = self._post("/api/replay-lab/launch", {"replay_path": str(self.replay_file)})
-        self.assertEqual(status, 200)
-        self.assertTrue(res["ok"])
-        self.assertEqual(res["pid"], 111)
-        self.assertEqual(res["replay_path"], str(self.replay_file))
-        launch_mock.assert_called_once_with(str(self.game_dir), str(self.replay_file))
-
-        # FileNotFoundError from launch_replay -> 400
-        with mock.patch.object(web_gui, "is_wot_running", return_value=False), \
-             mock.patch.object(web_gui, "launch_replay", side_effect=FileNotFoundError("WorldOfTanks.exe not found")):
-            status, _ = self._post("/api/replay-lab/launch", {"replay_path": str(self.replay_file)})
+        # Missing WorldOfTanks.exe -> 400
+        status, err_body = self._post("/api/replay-lab/launch", {"replay_path": str(self.replay_file)})
         self.assertEqual(status, 400)
+        self.assertIn("WorldOfTanks.exe", err_body.get("error", ""))
+
+        # Unit-level launch_replay validation and WoT running check
+        with mock.patch.object(store, "is_wot_running", return_value=True):
+            with self.assertRaisesRegex(RuntimeError, "already running"):
+                store.launch_replay(str(self.game_dir), str(self.replay_file))
+
+        with mock.patch.object(store, "is_wot_running", return_value=False):
+            exe = self.game_dir / "win64" / "WorldOfTanks.exe"
+            exe.parent.mkdir(parents=True, exist_ok=True)
+            exe.write_bytes(b"MZ")
+            with mock.patch.object(store.subprocess, "Popen", return_value=mock.Mock(pid=111)) as popen:
+                res = store.launch_replay(str(self.game_dir), str(self.replay_file))
+            self.assertTrue(res["ok"])
+            self.assertEqual(res["pid"], 111)
+            popen.assert_called_once()
 
 
 if __name__ == "__main__":

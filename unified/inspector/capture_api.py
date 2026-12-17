@@ -12,7 +12,7 @@ from pathlib import Path
 from textures.scripts import app_paths
 from frame_inspector import engine
 from unified.replay_lab.store import is_wot_running, list_client_replays, parse_wotreplay_metadata
-from unified.web.capture_session import DETACHED, PROFILE_STATE, REPLAY_PENDING, ROOT, open_replay
+from unified.inspector.capture_session import DETACHED, PROFILE_STATE, REPLAY_PENDING, ROOT, open_replay
 
 LIMIT = 50
 CAPTURE_STATUS = PROFILE_STATE / "replay-capture.json"
@@ -141,7 +141,7 @@ class CaptureTools:
         if capture and data.get("mods") is False:
             options.append("--without-mods")
         self.capture = subprocess.Popen(
-            [sys.executable, "-B", "-m", "unified.web.capture_session", str(client), str(replay),
+            [sys.executable, "-B", "-m", "unified.inspector.capture_session", str(client), str(replay),
              str(status), str(mod_out), *options], cwd=ROOT, stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=DETACHED)
 

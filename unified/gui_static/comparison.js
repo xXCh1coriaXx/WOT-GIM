@@ -80,6 +80,7 @@ function openComparisonModal(nextState, renderFn) {
   const zoomSelect = $("comparisonZoom");
   zoomSelect.querySelector("[data-custom-zoom]")?.remove();
   zoomSelect.value = "fit";
+  $("comparisonMip").value = "0";
   $("comparisonView").value = "split";
   $("textureComparison").showModal();
   renderFn();
@@ -167,8 +168,13 @@ async function renderTextureComparison() {
   const ui = prepareComparisonRender(tex.name, "Loading full-resolution textures…");
   const { signal } = ui;
 
+  const mipSelect = $("comparisonMip");
+  mipSelect.disabled = !tex.built;
+  if (!tex.built) mipSelect.value = "0";
+  const mip = Number(mipSelect.value);
   const imageUrl = (variant) => {
     const params = new URLSearchParams({ entry: tex.entry, variant });
+    if (mip && variant === "built") params.set("mip", String(mip));
     if (tex.pkg) params.set("pkg", tex.pkg);
     if (tex.attachment) params.set("attachment", tex.attachment);
     return `/api/texture-image?${params}`;
@@ -179,7 +185,7 @@ async function renderTextureComparison() {
         const image = await loadTextureImage(imageUrl("built"), "Built sharper texture", signal);
         return { image, source: "local build" };
       } catch (err) {
-        if (signal.aborted || !tex.cache_file) throw err;
+        if (signal.aborted || mip || !tex.cache_file) throw err;
       }
     }
     if (!tex.cache_file) return null;
@@ -203,7 +209,7 @@ async function renderTextureComparison() {
   const messages = [];
   if (!result) {
     messages.push(upscaled.status === "rejected"
-      ? "The sharper image couldn't be loaded."
+      ? (mip ? "This built mip is unavailable. Select Full or a larger level." : "The sharper image couldn't be loaded.")
       : "There's no sharper image yet. Build this texture to compare it.");
   }
   if (!original) {
@@ -221,6 +227,7 @@ async function renderTextureComparison() {
 }
 
 export function bindComparisonDialog() {
+  $("comparisonMip").addEventListener("change", renderTextureComparison);
   $("comparisonSplit").addEventListener("input", (e) => {
     $("comparisonStage").style.setProperty("--split", `${e.target.value}%`);
   });

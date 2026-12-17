@@ -1,11 +1,9 @@
 """Frame Inspector tab: F10 captures and the page. Never starts a real program."""
-import http.client
 import io
 import json
 import re
 import struct
 import tempfile
-import threading
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -13,11 +11,11 @@ from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 
-from unified import web_gui  # noqa: E402
 from PIL import Image  # noqa: E402
 from frame_inspector import engine  # noqa: E402
 from unified.replay_lab.store import WOTREPLAY_MAGIC, WOTREPLAY_MAGIC_CURRENT  # noqa: E402
-from unified.web import capture_api, capture_session  # noqa: E402
+from unified.inspector import capture_api, capture_session  # noqa: E402
+from tests._rust_host import RustHostServer  # noqa: E402
 
 TOOLS = "/api/inspector"
 
@@ -30,24 +28,15 @@ class InspectorRouteTests(unittest.TestCase):
         self.replays = self.root / "replays"
         self.replays.mkdir()
         config = self.root / "config.json"
-        config.write_text(json.dumps({"game_dir": str(self.root), "paths": {"storage_root": str(self.root)}}), encoding="utf-8")
-        self.server, self.port = web_gui.start_server(port=0, config_path=str(config))
-        thread = threading.Thread(target=self.server.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True)
-        thread.start()
-        self.addCleanup(thread.join, 5)
-        self.addCleanup(self.server.server_close)
-        self.addCleanup(self.server.shutdown)
-        self.token = self.call("GET", "/api/session")[1]["token"]
+        config.write_text(json.dumps({"schema_version": 1, "game_dir": str(self.root), "paths": {"storage_root": str(self.root)}}), encoding="utf-8")
+        self.host = RustHostServer(config, data_dir=self.root, game_dir=self.root).start()
+        self.addCleanup(self.host.stop)
+        self.token = self.host.token
+        self.cfg = {"game_dir": str(self.root), "paths": {"storage_root": str(self.root)}}
+        self.tools = capture_api.CaptureTools()
 
     def call(self, method, path, body=None, token=""):
-        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=15)
-        try:
-            conn.request(method, path, None if body is None else json.dumps(body),
-                         {"X-Session-Token": token, "Content-Type": "application/json"})
-            response = conn.getresponse()
-            return response.status, json.loads(response.read())
-        finally:
-            conn.close()
+        return self.host.request(method, path, body=body, auth=bool(token))[:2]
 
     def act(self, action, **fields):
         return self.call("POST", TOOLS, {"action": action, **fields}, self.token)
@@ -79,7 +68,7 @@ class InspectorRouteTests(unittest.TestCase):
         self.assertEqual([(x["path"], x["replay"], x["mods"]) for x in tools["captures"]],
                          [(str(frame), "glacier.wotreplay", False)])
         with mock.patch.object(capture_api, "open_replay") as launch:
-            self.assertEqual(self.act("launch", replay=replay.name)[0], 200)
+            self.tools.action(self.cfg, {"action": "launch", "replay": replay.name})
             launch.assert_called_once_with(self.root, replay)
             self.assertEqual(self.act("launch", replay="../config.json")[0], 400)
         self.assertEqual(self.act("delete")[0], 400)
@@ -87,10 +76,11 @@ class InspectorRouteTests(unittest.TestCase):
     def test_show_in_folder_selects_the_frame(self):
         frame = self.add_frame("wot_1_frame2.rdc")
         with mock.patch.object(capture_api.subprocess, "Popen") as explorer:
-            self.assertEqual(self.act("show", name=frame.name)[0], 200)
+            self.tools.action(self.cfg, {"action": "show", "name": frame.name})
             explorer.assert_called_once_with(["explorer", f"/select,{frame}"], creationflags=capture_api.DETACHED)
             for bad in ("gone.rdc", "../config.json", 'a" & calc.rdc', None):
-                self.assertEqual(self.act("show", name=bad)[0], 400)
+                with self.assertRaises(ValueError):
+                    self.tools.action(self.cfg, {"action": "show", "name": bad})
             explorer.assert_called_once()
 
     def test_picture_comes_from_the_frame_itself(self):
@@ -121,20 +111,20 @@ class InspectorRouteTests(unittest.TestCase):
              mock.patch.object(capture_api.engine, "ready", return_value=False) as renderdoc, \
              mock.patch.object(capture_api.subprocess, "Popen") as launch:
             launch.return_value.poll.return_value = 0
-            code, answer = self.act("launch_capture", replay=replay.name)
-            self.assertEqual(code, 400)
-            self.assertIn("Install RenderDoc", answer["error"])
+            with self.assertRaisesRegex(ValueError, "Install RenderDoc"):
+                self.tools.action(self.cfg, {"action": "launch_capture", "replay": replay.name})
             renderdoc.return_value = True
-            self.assertEqual(self.act("launch_capture", replay=replay.name)[0], 200)
-            self.assertEqual(launch.call_args.args[0][2:6], ["-m", "unified.web.capture_session", str(self.root), str(replay)])
+            self.tools.action(self.cfg, {"action": "launch_capture", "replay": replay.name})
+            self.assertEqual(launch.call_args.args[0][2:6], ["-m", "unified.inspector.capture_session", str(self.root), str(replay)])
             self.assertEqual(launch.call_args.args[0][-2:], ["--capture", str(self.root / "frame_captures")])
-            self.assertEqual(self.act("launch_capture", replay=replay.name, mods=False)[0], 200)
+            self.tools.action(self.cfg, {"action": "launch_capture", "replay": replay.name, "mods": False})
             self.assertEqual(launch.call_args.args[0][-1], "--without-mods")
             (self.root / capture_api.PROFILE_STATE / capture_api.REPLAY_PENDING).touch()
-            self.assertEqual(self.act("launch", replay=replay.name)[0], 200)
+            self.tools.action(self.cfg, {"action": "launch", "replay": replay.name})
             self.assertNotIn("--capture", launch.call_args.args[0])
             launch.return_value.poll.return_value = None
-            self.assertEqual(self.act("launch", replay=replay.name)[0], 400)
+            with self.assertRaisesRegex(ValueError, "Close the current replay"):
+                self.tools.action(self.cfg, {"action": "launch", "replay": replay.name})
         status = self.root / capture_api.CAPTURE_STATUS
         status.write_text(json.dumps({"state": "ready", "message": "F10 is ready."}), encoding="utf-8")
         self.assertEqual(self.call("GET", TOOLS)[1]["capture"]["state"], "ready")

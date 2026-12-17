@@ -22,6 +22,20 @@ from functools import lru_cache
 from typing import Any, Collection, Dict, List, Optional, Sequence, Tuple
 
 from . import wot_common
+from unified.core.schema import (
+    CAMO_ENCODINGS as CAMO_ENCODINGS,
+    CAMO_MAX_EDGE as CAMO_MAX_EDGE,
+    CURRENT_SCHEMA_VERSION as CURRENT_SCHEMA_VERSION,
+    DEFAULT_AM_MODEL as DEFAULT_AM_MODEL,
+    DEFAULT_ANM_MODEL as DEFAULT_ANM_MODEL,
+    DEFAULT_MASK_MODEL as DEFAULT_MASK_MODEL,
+    DEFAULT_SCALES as DEFAULT_SCALES,
+    EXCLUDED_TANK_TOKENS as _EXCLUDED_TANK_TEX_TOKENS,
+    HD_VEHICLE_EXTRA_PKGS as HD_VEHICLE_EXTRA_PKGS,
+    HD_VEHICLE_PKG_MARKER as HD_VEHICLE_PKG_MARKER,
+    HD_VEHICLE_PKG_PREFIX as HD_VEHICLE_PKG_PREFIX,
+    TANK_MAX_EDGE as TANK_MAX_EDGE,
+)
 
 
 def _resolve_repo_root() -> str:
@@ -36,7 +50,6 @@ from .app_paths import (
     CONFIG_PATH as DEFAULT_CONFIG_PATH,
     OUT_DIR as _DATA_OUT_DIR,
     normalize_paths,
-    normalize_ui_prefs,
 )
 
 _LEVEL_PKG_RE = re.compile(r"vehicles_level_(\d+)_hd", re.IGNORECASE)
@@ -44,16 +57,6 @@ _CATALOG_CACHE_LOCK = threading.Lock()
 _CATALOG_CACHE_MAX = 16
 _CATALOG_CACHE: "OrderedDict[Tuple[str, str], List[Dict[str, Any]]]" = OrderedDict()
 
-DEFAULT_AM_MODEL = "4x-PBRify_UpscalerSPANV4"
-DEFAULT_ANM_MODEL = "4x-Normal-RG0-DXT5nm"
-DEFAULT_MASK_MODEL = "4xLSDIRCompactC3"
-TANK_MAX_EDGE = 8192
-DEFAULT_SCALES: Dict[str, int] = {
-    "tank_am_scale": 4,
-    "tank_anm_scale": 2,
-    "camo_scale": 4,
-    "attachment_scale": 2,
-}
 _DISCOVERY_CACHE_LOCK = threading.Lock()
 _DISCOVERY_CACHE_FILE = os.path.join(_DATA_OUT_DIR, ".discovery_cache.json")
 _DISCOVERY_DISK_LOADED = False
@@ -160,7 +163,7 @@ def _discovery_key_hash(obj: Any) -> str:
 
 def _is_hd_vehicle_pkg(pkg_name: str) -> bool:
     low = pkg_name.lower()
-    return (low.startswith("vehicles_level_") and "_hd" in low and low.endswith(".pkg")) or low == "particles_hd.pkg"
+    return (low.startswith(HD_VEHICLE_PKG_PREFIX) and HD_VEHICLE_PKG_MARKER in low and low.endswith(".pkg")) or low in HD_VEHICLE_EXTRA_PKGS
 
 
 def _stat_token(path: str) -> Optional[Tuple[int, int]]:
@@ -244,9 +247,6 @@ def detect_client_paths(game_dir: str) -> Dict[str, Any]:
     )
     cached = _detect_client_paths_cached(norm_key, norm_dir, paths_stat, version_stat, pkg_dir_stat)
     return {**cached, "packages": list(cached["packages"])}
-
-
-_EXCLUDED_TANK_TEX_TOKENS = ("crash", "_proxy_", "_damage_", "/damage/", "destroyed")
 
 
 def is_excluded_tank_texture(rel_path: str) -> bool:
@@ -507,10 +507,10 @@ def upscale_scale(config: Dict[str, Any], key: str, default: int) -> int:
 
 
 def effective_upscale_factor(width: int, height: int, scale: int) -> int:
-    if scale == 4 and max(width, height) * 4 > 4096 and max(width, height) * 2 <= 4096:
+    if scale == 4 and max(width, height) * 4 > CAMO_MAX_EDGE and max(width, height) * 2 <= CAMO_MAX_EDGE:
         return 2
-    if max(width, height) * scale > 4096:
-        raise ValueError(f"{scale}× would exceed the 4096-pixel limit for a {width}×{height} source")
+    if max(width, height) * scale > CAMO_MAX_EDGE:
+        raise ValueError(f"{scale}× would exceed the {CAMO_MAX_EDGE}-pixel limit for a {width}×{height} source")
     return scale
 
 
@@ -859,12 +859,16 @@ def resolve_camo_specs(game_dir: str, paths: Optional[set[str]] = None, scale: O
 
 # Bump when camo encoding changes so Patch Sync rebuilds archives made by older recipes.
 # 2: uniform BC weighting for CAMO_MASK textures.
-CAMO_RECIPE_VERSION = 2
+CAMO_RECIPE_VERSION = 3
 
 
 def camo_source_signatures(specs: list[CamoTexture], upscale_mode="ai") -> dict[str, str]:
+    from textures.scripts.camo_packer import camo_cache_model
+
+    tokens = {kind: camo_cache_model(kind, DEFAULT_AM_MODEL, upscale_mode)[0]
+              for kind in {item.texture_type for item in specs}}
     return {
-        item.entry: f"{item.cache_key}:{item.target_width}x{item.target_height}:{item.encoding}:r{CAMO_RECIPE_VERSION}" + ("" if upscale_mode == "ai" else f":{upscale_mode}")
+        item.entry: f"{tokens[item.texture_type]}:{item.cache_key}:{item.target_width}x{item.target_height}:{item.encoding}:r{CAMO_RECIPE_VERSION}" + ("" if upscale_mode == "ai" else f":{upscale_mode}")
         for item in specs
     }
 
@@ -911,22 +915,9 @@ def camo_archive_matches(archive: str, specs: list[CamoTexture], upscale_mode="a
 
 def normalize_defaults(raw: Any, upscale_mode="ai") -> Dict[str, int]:
     """Return global default scales merged over DEFAULT_SCALES with strict int validation."""
-    out = dict(DEFAULT_SCALES)
-    if upscale_mode == "fast":
-        out.update(tank_am_scale=2, camo_scale=2)
-    if not isinstance(raw, dict):
-        return out
-    valid_choices = {
-        "tank_am_scale": (2, 4),
-        "tank_anm_scale": (1, 2, 4),
-        "camo_scale": (2, 4),
-        "attachment_scale": (2, 4),
-    }
-    for key, allowed in valid_choices.items():
-        val = raw.get(key)
-        if type(val) is int and val in allowed:
-            out[key] = val
-    return out
+    from unified.core.migrations import _normalize_defaults_dict
+
+    return _normalize_defaults_dict(raw, str(upscale_mode or "ai"))
 
 
 def effective_tank_am_scale(tank_entry: Dict[str, Any], config: Optional[Dict[str, Any]] = None) -> int:
@@ -966,6 +957,7 @@ def default_config(game_dir: Optional[str] = None) -> Dict[str, Any]:
     """
     from .wot_locate import FALLBACK_GAME_DIR
     return {
+        "schema_version": CURRENT_SCHEMA_VERSION,
         "game_dir": game_dir or FALLBACK_GAME_DIR,
         "profile": "stock",
         "am_model": DEFAULT_AM_MODEL,
@@ -975,7 +967,6 @@ def default_config(game_dir: Optional[str] = None) -> Dict[str, Any]:
         "upscale_mode": "ai",
         "compute_mode": "auto",
         "include_camos": True,
-        "mark_badges": False,
         "defaults": dict(DEFAULT_SCALES),
         "tanks": [],
     }
@@ -1009,12 +1000,9 @@ CONFIG_IO_LOCK = threading.RLock()
 
 
 def normalize_upscaling(cfg):
-    from textures.scripts.upscale_runner import effective_texture_compute_mode
+    from unified.core.migrations import _normalize_upscaling_dict
 
-    cfg.pop("use_npu", None)
-    cfg["compute_mode"] = effective_texture_compute_mode(cfg.get("compute_mode"))
-    if cfg.get("upscale_mode") not in ("ai", "light", "fast"):
-        cfg["upscale_mode"] = "ai"
+    _normalize_upscaling_dict(cfg)
 
 
 def save_config(cfg: Dict[str, Any], config_path: str = DEFAULT_CONFIG_PATH) -> Dict[str, Any]:
@@ -1048,38 +1036,10 @@ def save_config(cfg: Dict[str, Any], config_path: str = DEFAULT_CONFIG_PATH) -> 
 
 
 def load_config(config_path: str = DEFAULT_CONFIG_PATH) -> Dict[str, Any]:
-    """Load config.json, creating it from first_run_config() if missing and merging missing keys."""
-    with CONFIG_IO_LOCK:
-        if not os.path.isfile(config_path):
-            return save_config(first_run_config(), config_path)
-        defaults = default_config()
+    """Load config.json, creating it from first_run_config() if missing and migrating older schemas."""
+    from unified.core.migrations import load_and_migrate_config
 
-        with open(config_path, "r", encoding="utf-8") as f:
-            loaded = json.load(f)
-
-        if not isinstance(loaded, dict):
-            loaded = {}
-
-        merged = dict(defaults)
-        merged.update(loaded)
-        normalize_upscaling(merged)
-        merged["defaults"] = normalize_defaults(loaded.get("defaults"), merged["upscale_mode"])
-        merged["am_model"] = DEFAULT_AM_MODEL
-        merged["anm_model"] = DEFAULT_ANM_MODEL
-        if "tanks" not in loaded or not isinstance(loaded["tanks"], list):
-            merged["tanks"] = defaults["tanks"]
-        else:
-            merged["tanks"] = [
-                {**t, "wotmod": wot_common.normalize_tank_wotmod(t["key"], t.get("wotmod"))}
-                if isinstance(t, dict) and t.get("key") and "wotmod" in t else t
-                for t in loaded["tanks"]
-            ]
-            wot_common.tank_package_names(merged["tanks"])
-        if "paths" in loaded:
-            merged["paths"] = normalize_paths(loaded.get("paths"))
-        if "ui" in loaded:
-            merged["ui"] = normalize_ui_prefs(loaded.get("ui"))
-        return merged
+    return load_and_migrate_config(config_path)
 
 
 def get_tank_spec_dict(

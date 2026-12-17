@@ -20,37 +20,16 @@ from xml.sax.saxutils import escape as _xml_escape
 # 1. Canonical Mod Names and Multi-Tank Specifications
 # ==============================================================================
 
-CORE_WOTMOD = "zzz_wotgim_core.wotmod"
-STREAMING_WOTMOD = "zzz_wotgim_streaming.wotmod"
-CAMOS_WOTMOD = "wotgim_camos.wotmod"
-ATTACHMENT_WOTMOD = "wotgim_attachments.wotmod"
-REPLAY_STUDIO_WOTMOD = "wotgim_camera_studio.wotmod"
-LEGACY_WOTMODS = (
-    "cruiser_iv_8k_textures.wotmod",
-    "z_cruiser_iv_8k_streaming.wotmod",
-    "z_tank_4k_streaming.wotmod",
-    "zzz_tank_4k_streaming.wotmod",
-    "camos_4k.wotmod",
+from unified.core.schema import (
+    ATTACHMENT_WOTMOD as ATTACHMENT_WOTMOD,
+    CAMOS_WOTMOD as CAMOS_WOTMOD,
+    CORE_WOTMOD as CORE_WOTMOD,
+    LEGACY_WOTMODS as LEGACY_WOTMODS,
+    RESERVED_WOTMODS as RESERVED_WOTMODS,
+    REPLAY_STUDIO_WOTMOD as REPLAY_STUDIO_WOTMOD,
+    STREAMING_WOTMOD as STREAMING_WOTMOD,
+    SUPERSEDED_WOTMODS as SUPERSEDED_WOTMODS,
 )
-# Packages from older builds that Apply retires when it can prove they are ours.
-SUPERSEDED_WOTMODS = (
-    "zzz_wot_unified_v1_core.wotmod",
-    "zz_eu_dynamic_tank_shadows.wotmod",
-    "zz_eu_all_tanks_water_effects.wotmod",
-    "zz_eu_visual_optimizations.wotmod",
-    "zzz_tank_4k_streaming.wotmod",
-    "zzz_wotgim_streaming.wotmod",
-    "z_tank_4k_streaming.wotmod",
-    "zz_shadows_300m.wotmod",
-    "cruiser_iv_8k_textures.wotmod",
-    "z_cruiser_iv_8k_streaming.wotmod",
-    "camos_4k.wotmod",
-)
-# A tank package may never take one of these names.
-RESERVED_WOTMODS = frozenset(name.casefold() for name in (
-    CORE_WOTMOD, STREAMING_WOTMOD, CAMOS_WOTMOD, ATTACHMENT_WOTMOD, REPLAY_STUDIO_WOTMOD,
-    *LEGACY_WOTMODS, *SUPERSEDED_WOTMODS,
-))
 _WINDOWS_DEVICE_NAMES = frozenset(
     ["CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"]
     + [f"{port}{n}" for port in ("COM", "LPT") for n in (*"123456789", "¹", "²", "³")]

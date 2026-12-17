@@ -10,7 +10,7 @@ const readModule = (file) => fs.readFileSync(path.join(guiJs, file + ".js"), "ut
   .replace(/^import\s[^;]*;\r?\n/gm, "").replace(/^(\s*)export\s+/gm, "$1");
 const bundle = (files) => '"use strict";\n' + files.map(readModule).join("\n");
 
-const source = bundle(["state", "api", "core", "apply", "tanks", "draft", "shell", "dashboard", "vehicles", "shadows", "settings"]) + `
+const source = bundle(["state", "api", "core", "graphics_schema", "apply", "tanks", "draft", "shell", "dashboard", "vehicles", "shadows", "settings"]) + `
   renderAll = () => {};
   renderMyTanks = () => {};
   renderCatalogPage = () => {};

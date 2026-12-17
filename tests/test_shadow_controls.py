@@ -1,11 +1,9 @@
 """Shadow/native control semantics: config migration, core toggles, native settings, proxy ini ownership."""
 
-import importlib.util
 import json
 import os
 import sys
 import tempfile
-import threading
 import types
 import unittest
 import urllib.error
@@ -21,11 +19,7 @@ from shadows import profile_apply as spg  # noqa: E402
 import shadows  # noqa: E402
 from unified import unified_core as core  # noqa: E402
 from textures.scripts import wot_common  # noqa: E402
-
-_spec = importlib.util.spec_from_file_location("shadow_controls_web_gui", os.path.join(REPO_ROOT, "unified", "web_gui.py"))
-assert _spec and _spec.loader
-web_gui = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(web_gui)
+from tests._rust_host import RustHostServer  # noqa: E402
 
 TERRAIN = "res/system/data/terrain2.xml"
 TRACKSLIP = patch_water_effects.TRACKSLIP_WOTMOD_MEMBER
@@ -462,18 +456,10 @@ class ConfigEndpointTests(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.cfg_path = os.path.join(self.temp.name, "config.json")
         with open(self.cfg_path, "w", encoding="utf-8") as f:
-            json.dump({"game_dir": self.temp.name, "profile": "enthusiast", "tanks": []}, f)
-        self.server, port = web_gui.start_server(port=0, config_path=self.cfg_path)
-        self.base = f"http://127.0.0.1:{port}"
-        thread = threading.Thread(target=self.server.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True)
-        thread.start()
-        self.addCleanup(self._stop, thread)
-
-    def _stop(self, thread):
-        self.server.shutdown()
-        thread.join(5)
-        self.server.RequestHandlerClass.job_manager.shutdown()
-        self.server.server_close()
+            json.dump({"schema_version": 1, "game_dir": self.temp.name, "profile": "enthusiast", "tanks": []}, f)
+        self.host = RustHostServer(self.cfg_path, data_dir=self.temp.name).start()
+        self.addCleanup(self.host.stop)
+        self.base = f"http://127.0.0.1:{self.host.port}"
 
     def _post(self, mutate):
         current = json.load(urllib.request.urlopen(f"{self.base}/api/config", timeout=5))

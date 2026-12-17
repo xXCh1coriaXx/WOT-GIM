@@ -236,7 +236,9 @@ def matches_artifact(installed: Path, artifact: Path) -> bool:
 
 def ensure_game_closed() -> None:
     if is_wot_running():
-        raise RuntimeError("Close World of Tanks before switching profiles")
+        from unified.core.errors import GameRunningError
+
+        raise GameRunningError("Close World of Tanks before switching profiles")
 
 def check_managed_assets(client: Path) -> None:
     dll = client / DLL_REL_PATH

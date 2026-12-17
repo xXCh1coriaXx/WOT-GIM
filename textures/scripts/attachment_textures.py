@@ -19,10 +19,11 @@ if TYPE_CHECKING:
 
 from textures.scripts.build_mod import (
     DEFAULT_CACHE_DIR, DEFAULT_TEXCONV, BuildCancelled, _check_cancel,
-    _decode_dds_as_rgba, _normalize_dxt5nm, _resize_rgba_unpremultiplied,
+    _decode_dds_as_rgba, _normalize_dxt5nm,
     _texconv_encode, _upscale_rgb,
 )
-from textures.scripts.dds_pipeline import check_package_size
+from textures.scripts.dds_pipeline import check_package_size, _resize_dxt5nm, TextureProgress
+from textures.scripts.tank_packer import _load_cache_png, _save_cache_png, _tank_model_identity
 from textures.scripts.wot_common import ATTACHMENT_WOTMOD, build_dds_header, calc_dxt_mip_size, parse_dds_header, write_wotmod_stored
 from textures.scripts.wot_discovery import DEFAULT_AM_MODEL as MODEL, DEFAULT_ANM_MODEL as NORMAL_MODEL, effective_upscale_factor
 
@@ -69,6 +70,7 @@ def checked_dds(data: bytes) -> dict:
 def _cached_png(cache_dir, stem, src_hash, model, info, scale):
     """Return (exact cache path, existing candidates); a 4x PNG also serves a 2x target."""
     size = (info["width"] * scale, info["height"] * scale)
+    model = _tank_model_identity(model)
     path = Path(cache_dir) / f"{stem}_{src_hash}_{model}_{size[0]}x{size[1]}.png"
     candidates = [path]
     w4, h4 = info["width"] * 4, info["height"] * 4
@@ -79,9 +81,12 @@ def _cached_png(cache_dir, stem, src_hash, model, info, scale):
 
 def _save_png(image: Image.Image, path: Path) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(f"{path.stem}.{threading.get_ident()}.tmp.png")
-    image.save(tmp, format="PNG", compress_level=1)
-    os.replace(tmp, path)
+    _save_cache_png(image, str(path))
+
+
+def _read_candidate(candidate, exact, size, mode):
+    expected = size if candidate == exact else tuple(dim * 2 for dim in size)
+    return _load_cache_png(candidate, expected, mode)
 
 
 def upscaled_top(packages, package, entry, work, tag, wrap, compute_mode="auto", scale=2, *, upscale_mode="ai",
@@ -103,16 +108,17 @@ def upscaled_top(packages, package, entry, work, tag, wrap, compute_mode="auto",
     stem = Path(entry).stem
     cache_path, _ = _cached_png(cdir, stem, digest, resolved_model, info, eff_scale)
     target = rgba = None
+    cache_hit = False
     with _cache_lock_for(cache_path):
         _, candidates = _cached_png(cdir, stem, digest, resolved_model, info, eff_scale)
         for cand in candidates:
             try:
-                with Image.open(cand) as cached:
-                    rgb = cached.convert("RGB")
+                rgb = _read_candidate(cand, cache_path, size, "RGB")
                 target = rgb if rgb.size == size else rgb.resize(size, Image.Resampling.LANCZOS)
+                cache_hit = True
                 print(f"[CACHE HIT] {cand.name}", flush=True)
                 break
-            except Exception:
+            except OSError:
                 target = None
         if target is None:
             rgba = _decode_dds_as_rgba(source, DEFAULT_TEXCONV, work, tag, e_cores_only=e_cores_only)
@@ -131,6 +137,7 @@ def upscaled_top(packages, package, entry, work, tag, wrap, compute_mode="auto",
     encoded = _texconv_encode(target, fourcc, str(extra_mips), DEFAULT_TEXCONV, work, tag,
                               wrap=wrap, e_cores_only=e_cores_only, include_header=True, gpu_id=gpu_id)
     result = checked_dds(encoded)
+    result["cache_hit"] = cache_hit
     if (result["width"], result["height"], result["mips"], result["fourcc"]) != (*size, extra_mips, fourcc):
         raise ValueError(f"Unexpected encoded top mip for {entry}: {result}")
     print(f"{entry}: {info['width']}x{info['height']} -> {size[0]}x{size[1]} {fourcc}", flush=True)
@@ -140,28 +147,14 @@ def upscaled_top(packages, package, entry, work, tag, wrap, compute_mode="auto",
 def _upscale_dxt5nm(src: Image.Image, size, model, compute_mode, e_cores_only, cancel_event,
                     gpu_id: int = 0) -> Image.Image:
     """AI-upscale a WoT DXT5nm normal (X in alpha, Y in green, red mask) the way tank ANMs are."""
-    import numpy as np
-    from PIL import Image
+    from textures.scripts.dds_pipeline import _ai_normal
 
-    arr = np.asarray(src.convert("RGBA"))
-    packed = np.stack([arr[:, :, 3], arr[:, :, 1], np.zeros(arr.shape[:2], dtype=np.uint8)], axis=2)
     try:
-        up = np.asarray(_upscale_rgb(
-            Image.fromarray(packed, "RGB"), model,
-            gpu_id=gpu_id, compute_mode=compute_mode, e_cores_only=e_cores_only, cancel_event=cancel_event,
-        ).resize(size, Image.Resampling.LANCZOS))
+        return _ai_normal(src, size, lambda image: _upscale_rgb(
+            image, model, gpu_id=gpu_id, compute_mode=compute_mode,
+            e_cores_only=e_cores_only, cancel_event=cancel_event))
     except InterruptedError as exc:
         raise BuildCancelled(str(exc)) from exc
-    if np.any(packed != packed[0, 0]) and bool(np.all(up == up[0, 0])):
-        raise RuntimeError("Refusing to use flat degenerate normal-map output")
-    out = np.zeros((size[1], size[0], 4), dtype=np.uint8)
-    out[:, :, 3], out[:, :, 1] = up[:, :, 0], up[:, :, 1]
-    red = arr[:, :, 0]
-    if red.min() == red.max():
-        out[:, :, 0] = red[0, 0]
-    else:
-        out[:, :, 0] = np.asarray(Image.fromarray(red).resize(size, Image.Resampling.NEAREST))
-    return Image.fromarray(out, "RGBA")
 
 
 def _with_source_blue(target: Image.Image, source: Image.Image) -> Image.Image:
@@ -179,8 +172,6 @@ def upscaled_companion(packages, package, entry, work, tag, compute_mode="auto",
                        e_cores_only=True, cache_dir=None, cancel_event: Optional[threading.Event] = None,
                        eff_scale_override: Optional[int] = None, gpu_id: int = 0):
     """Upscale a DXT5nm normal with the tank ANM model (Lanczos when it is not installed)."""
-    from PIL import Image
-
     _check_cancel(cancel_event)
     source = packages[package].read(entry)
     info = checked_dds(source)
@@ -193,20 +184,22 @@ def upscaled_companion(packages, package, entry, work, tag, compute_mode="auto",
     stem = Path(entry).stem
     cache_path, _ = _cached_png(cdir, stem, digest, model, info, eff_scale)
     target = None
-    rgba = _decode_dds_as_rgba(source, DEFAULT_TEXCONV, work, tag, e_cores_only=e_cores_only)
+    rgba = None
+    cache_hit = False
     with _cache_lock_for(cache_path):
         _, candidates = _cached_png(cdir, stem, digest, model, info, eff_scale)
         for cand in candidates:
             try:
-                with Image.open(cand) as cached:
-                    target = cached.convert("RGBA")
+                target = _read_candidate(cand, cache_path, size, "RGBA")
                 if target.size != size:
-                    target = _normalize_dxt5nm(_resize_rgba_unpremultiplied(target, size))
+                    target = _resize_dxt5nm(target, size)
+                cache_hit = True
                 print(f"[CACHE HIT] {cand.name}", flush=True)
                 break
-            except Exception:
+            except OSError:
                 target = None
         if target is None:
+            rgba = _decode_dds_as_rgba(source, DEFAULT_TEXCONV, work, tag, e_cores_only=e_cores_only)
             if model == "lanczos":
                 from textures.scripts.fast_upscaler import upscale_dxt5nm_fast
 
@@ -216,12 +209,22 @@ def upscaled_companion(packages, package, entry, work, tag, compute_mode="auto",
                                          gpu_id=gpu_id)
             target = _normalize_dxt5nm(target)
             _save_png(target, cache_path)
-    if Path(entry).stem.lower().removesuffix("_hd").endswith("_nm"):
-        target = _with_source_blue(target, rgba)
+    keep_blue = Path(entry).stem.lower().removesuffix("_hd").endswith("_nm")
+    if keep_blue and rgba is None:
+        rgba = _decode_dds_as_rgba(source, DEFAULT_TEXCONV, work, tag, e_cores_only=e_cores_only)
     fourcc = info["fourcc"]
-    encoded = _texconv_encode(target, fourcc, str(extra_mips), DEFAULT_TEXCONV, work, tag,
-                              wrap=False, e_cores_only=e_cores_only, include_header=True, gpu_id=gpu_id, uniform=True)
+    parts = [build_dds_header(*size, extra_mips, fourcc)]
+    for level in range(extra_mips):
+        _check_cancel(cancel_event)
+        dims = tuple(max(1, dim >> level) for dim in size)
+        image = _resize_dxt5nm(target, dims) if level else target
+        if keep_blue:
+            image = _with_source_blue(image, rgba)
+        parts.append(_texconv_encode(image, fourcc, "1", DEFAULT_TEXCONV, work, f"{tag}_m{level}",
+                                     wrap=False, e_cores_only=e_cores_only, gpu_id=gpu_id, uniform=True))
+    encoded = b"".join(parts)
     result = checked_dds(encoded)
+    result["cache_hit"] = cache_hit
     if (result["width"], result["height"], result["mips"], result["fourcc"]) != (*size, extra_mips, fourcc):
         raise ValueError(f"Unexpected encoded top mip for {entry}: {result}")
     print(f"{entry}: {info['width']}x{info['height']} -> {size[0]}x{size[1]} {fourcc} ({model})", flush=True)
@@ -281,8 +284,8 @@ def _assets_and_recipe(assets, scale, model, *, upscale_mode="ai", verify_member
         records[entry] = asset
     if not records:
         raise ValueError("Select attachment textures to build")
-    recipe = {"version": 1, "scale": scale, "upscale_mode": upscale_mode, "model": "fast" if upscale_mode == "fast" else model,
-              "normal_model": NORMAL_MODEL if upscale_mode == "ai" else "lanczos", "sources": {}}
+    recipe = {"version": 2, "scale": scale, "upscale_mode": upscale_mode, "model": _tank_model_identity("fast" if upscale_mode == "fast" else model),
+              "normal_model": _tank_model_identity(NORMAL_MODEL if upscale_mode == "ai" else "lanczos"), "sources": {}}
     members = set()
     with ExitStack() as stack:
         packages = {}
@@ -405,6 +408,7 @@ def build_attachment_wotmod(game_dir, out_dir, assets, *, upscale_mode="ai", com
     if output.exists() and not is_attachment_archive(output):
         raise ValueError(f"Refusing to overwrite an unrecognized archive: {output}")
     def entries(work):
+        stats = TextureProgress(len(records))
         with ExitStack() as stack:
             packages = {}
             def package(path):
@@ -445,7 +449,7 @@ def build_attachment_wotmod(game_dir, out_dir, assets, *, upscale_mode="ai", com
                     checked_dds(data)
                     yield "res/" + entry, data
                 if progress_cb:
-                    progress_cb({"phase": "attachments", "current": index, "total": len(records), "message": Path(entry).stem})
+                    progress_cb({"phase": "attachments", "current": index, "total": len(records), **stats.completed(index, Path(entry).stem, top.get("cache_hit", False))})
             yield "meta.xml", _metadata(recipe)
     with TemporaryDirectory(dir=output.parent) as work:
         staged = Path(work) / ATTACHMENT_WOTMOD

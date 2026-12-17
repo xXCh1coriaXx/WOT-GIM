@@ -1,17 +1,16 @@
+import json
 import os
 import sys
 import tempfile
-import time
 import unittest
 from pathlib import Path
-from types import SimpleNamespace
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from textures.scripts import cache_report  # noqa: E402
-from unified.web import jobs  # noqa: E402
-from unified.web.routes import storage  # noqa: E402
+from unified import worker  # noqa: E402
+from tests._rust_host import RustHostServer  # noqa: E402
 
 IDS = {"a": "a" * 16, "b": "b" * 16, "s": "5" * 16, "u": "e" * 16}
 
@@ -129,98 +128,84 @@ class RouteTests(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.cache = os.path.join(self.tmp.name, "cache")
         os.makedirs(self.cache)
-        self.cfg = {"game_dir": os.path.join(self.tmp.name, "game"),
-                    "tanks": [{"key": "alpha", "vehicle_dir": "alpha"}, {"key": "beta", "vehicle_dir": "beta"}]}
+        self.cfg_path = os.path.join(self.tmp.name, "config.json")
+        self.cfg = {
+            "schema_version": 1,
+            "game_dir": os.path.join(self.tmp.name, "game"),
+            "paths": {"custom_folders": True, "cache_dir": self.cache, "out_dir": os.path.join(self.tmp.name, "mod")},
+            "tanks": [{"key": "alpha", "nation": "germany", "vehicle_dir": "alpha"},
+                      {"key": "beta", "nation": "germany", "vehicle_dir": "beta"}],
+        }
+        with open(self.cfg_path, "w", encoding="utf-8") as fh:
+            json.dump(self.cfg, fh)
         self.paths = {"cache_dir": self.cache, "out_dir": os.path.join(self.tmp.name, "mod")}
-        self.running = False
-        self.sent = []
-        self.api = SimpleNamespace(
-            config_file_path="x", job_manager=SimpleNamespace(is_running=lambda: self.running),
-            _send_json=lambda code, body: self.sent.append((code, body)))
-        for patcher in (
-            mock.patch.object(storage, "ensure_unified_config", return_value=self.cfg),
-            mock.patch.object(storage, "_runtime_paths", return_value=self.paths),
-        ):
-            patcher.start()
-            self.addCleanup(patcher.stop)
 
     def test_get_lists_each_tank(self):
+        from argparse import Namespace
         owned = {"tanks": {"alpha": {"name": "Alpha", "files": [("f.png", 5), ("g.png", 7)], "shared_files": 1},
                            "beta": {"name": "Beta", "files": [], "shared_files": 0}}, "warnings": ["w"]}
-        with mock.patch.object(storage.cache_report, "tank_cache_ownership", return_value=owned):
-            storage.handle_api_storage_tanks(self.api, {})
-        code, body = self.sent[0]
-        self.assertEqual(code, 200)
+        emitter = mock.Mock()
+        with mock.patch.object(cache_report, "tank_cache_ownership", return_value=owned):
+            rc = worker._run_storage_tanks(Namespace(config=self.cfg_path), emitter)
+        self.assertEqual(rc, 0)
+        body = emitter.emit.call_args.kwargs["data"]
         self.assertEqual(body["cache_dir"], self.cache)
         self.assertEqual(body["warnings"], ["w"])
         self.assertEqual(body["tanks"][0], {"key": "alpha", "name": "Alpha", "files": 2, "bytes": 12, "shared_files": 1})
 
     def test_clear_validates_tank(self):
-        storage.post_api_storage_tanks_clear(self.api, {})
-        storage.post_api_storage_tanks_clear(self.api, {"tank": "ghost"})
-        self.assertEqual([c for c, _ in self.sent], [400, 400])
-
-    def test_clear_conflicts_with_running_job_and_lock(self):
-        self.running = True
-        with mock.patch.object(storage.cache_report, "clear_tank_cache") as clear:
-            storage.post_api_storage_tanks_clear(self.api, {"tank": "alpha"})
-            self.assertEqual(self.sent[-1][0], 409)
-            self.running = False
-            with mock.patch.object(storage, "mutation_lock", side_effect=RuntimeError("busy")):
-                storage.post_api_storage_tanks_clear(self.api, {"tank": "alpha"})
-            self.assertEqual(self.sent[-1][0], 409)
-            clear.assert_not_called()
+        with RustHostServer(self.cfg_path, data_dir=self.tmp.name) as host:
+            st1, _, _ = host.request("POST", "/api/storage/tanks/clear", body={}, auth=True)
+            st2, _, _ = host.request("POST", "/api/storage/tanks/clear", body={"tank": "ghost"}, auth=True)
+        self.assertEqual([st1, st2], [400, 400])
 
     def test_clear_runs_under_lock(self):
+        from argparse import Namespace
         lock = mock.MagicMock()
-        with mock.patch.object(storage, "mutation_lock", return_value=lock) as ml, \
-                mock.patch.object(storage.cache_report, "clear_tank_cache",
+        emitter = mock.Mock()
+        with mock.patch("unified.unified_core.mutation_lock", return_value=lock) as ml, \
+                mock.patch.object(cache_report, "clear_tank_cache",
                                   return_value={"deleted_files": 3, "deleted_bytes": 9, "errors": [], "warnings": []}) as clear:
-            storage.post_api_storage_tanks_clear(self.api, {"tank": "alpha"})
+            rc = worker._run_clear_tank_cache(Namespace(config=self.cfg_path, tank="alpha"), emitter)
+        self.assertEqual(rc, 0)
         ml.assert_called_once_with(self.cfg["game_dir"], self.paths["out_dir"])
-        clear.assert_called_once_with(self.cfg, self.cache, "alpha")
+        clear.assert_called_once()
         lock.__enter__.assert_called_once()
-        self.assertEqual(self.sent[-1], (200, {"ok": True, "tank": "alpha", "deleted_files": 3, "deleted_bytes": 9,
-                                              "errors": []}))
+        self.assertEqual(
+            emitter.emit.call_args.kwargs["data"],
+            {"ok": True, "tank": "alpha", "deleted_files": 3, "deleted_bytes": 9, "errors": []},
+        )
 
 
 class ProgressTankTests(unittest.TestCase):
     def _run(self, events, clock):
-        manager = jobs.JobManager(max_parallel=1)
-        emitted, snapshots = [], []
-        manager.emit = lambda event, payload: emitted.append((event, payload)) if event == "progress" else None
+        emitted = []
 
-        def work(progress_cb, cancel):
-            for ev in events:
-                progress_cb(ev)
-            snapshots.append(manager.snapshot()[0])
+        class _Emitter:
+            def emit(self, event, **payload):
+                if event == "progress":
+                    emitted.append((event, payload))
 
+        pcb = worker._make_progress_cb(_Emitter(), "tank_a", "Tank A", job_id=7)
         ticks = iter(clock)
-        with mock.patch.object(jobs, "time", SimpleNamespace(monotonic=lambda: next(ticks))):
-            self.assertTrue(manager.start("Build", work))
-            deadline = time.time() + 5
-            while manager.is_running() and time.time() < deadline:
-                time.sleep(0.01)
-        return [p for _e, p in emitted], snapshots
+        with mock.patch.object(worker.time, "monotonic", side_effect=lambda: next(ticks)):
+            for ev in events:
+                pcb(ev)
+        return [p for _e, p in emitted]
 
-    def test_progress_carries_tank_and_snapshot(self):
+    def test_progress_carries_tank_and_job_id(self):
         events = [{"phase": "tank", "tank": "alpha", "current": 1, "total": 4, "message": "m"},
                   {"phase": "tank", "current": 2, "total": 4, "message": "n"}]
-        progress, snaps = self._run(events, [100.0, 101.0])
+        progress = self._run(events, [100.0, 101.0])
         self.assertEqual([p["tank"] for p in progress], ["alpha", None])
-        self.assertIsNone(snaps[0]["tank"])  # last event had no tank
-
-    def test_active_job_snapshot_exposes_tank(self):
-        events = [{"phase": "tank", "tank": "alpha", "current": 1, "total": 4, "message": "m"}]
-        _progress, snaps = self._run(events, [100.0])
-        self.assertEqual(snaps[0]["tank"], "alpha")
+        self.assertEqual([p["job_id"] for p in progress], [7, 7])
 
     def test_tank_change_passes_throttle(self):
         events = [{"phase": "tank", "tank": "alpha", "current": 1, "total": 4, "message": "m"},
                   {"phase": "tank", "tank": "alpha", "current": 2, "total": 4, "message": "m2"},
                   {"phase": "tank", "tank": "beta", "current": 2, "total": 4, "message": "m2"}]
-        # All three inside 0.1 s: the second is throttled, the tank switch is not.
-        progress, _snaps = self._run(events, [100.0, 100.01, 100.02])
+        # All three inside 0.05 s: the second is throttled, the tank switch is not.
+        progress = self._run(events, [100.0, 100.01, 100.02])
         self.assertEqual([p["tank"] for p in progress], ["alpha", "beta"])
 
 

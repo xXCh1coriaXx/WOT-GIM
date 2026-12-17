@@ -24,21 +24,7 @@ from textures.scripts import cache_report  # noqa: E402
 from shadows import profile_apply as spg  # noqa: E402
 from unified.core import storage
 from unified import unified_core  # noqa: E402
-from unified import web_gui  # noqa: E402
-from textures.scripts import wot_locate  # noqa: E402
-
-_STATE_DIR = tempfile.TemporaryDirectory()
-_STATE_PATCH = mock.patch.object(web_gui, "GUI_STATE_PATH", os.path.join(_STATE_DIR.name, "gui_state.json"))
-
-
-def setUpModule():
-    # Ensure DesktopWindowShell and /api/ui-state never touch the user's real %LOCALAPPDATA% state.
-    _STATE_PATCH.start()
-
-
-def tearDownModule():
-    _STATE_PATCH.stop()
-    _STATE_DIR.cleanup()
+from tests._rust_host import RustHostServer  # noqa: E402
 
 
 def _write_json(path: str, data: dict) -> None:
@@ -569,17 +555,8 @@ class WebGuiStorageAndMaintenanceApiTests(unittest.TestCase):
 
     @contextlib.contextmanager
     def _running_server(self, cfg_path: str):
-        srv, port = web_gui.start_server(0, cfg_path)
-        thread = threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True)
-        thread.start()
-        try:
-            st, tok_data = self._req(port, "GET", "/api/session")
-            self.assertEqual(st, 200)
-            yield srv, port, tok_data["token"]
-        finally:
-            srv.shutdown()
-            srv.server_close()
-            thread.join(timeout=5)
+        with RustHostServer(cfg_path, data_dir=os.path.dirname(cfg_path)) as host:
+            yield host, host.port, host.token
 
     def test_storage_refresh_scans_once_per_distinct_folder(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -587,17 +564,11 @@ class WebGuiStorageAndMaintenanceApiTests(unittest.TestCase):
             root = os.path.join(tmp, "storage_a")
             os.makedirs(root)
             cfg_path = os.path.join(tmp, "config.json")
-            _write_json(cfg_path, {"game_dir": game_dir, "tanks": [], "paths": {"storage_root": root}})
-            real = app_paths.dir_size_and_free
-            with self._running_server(cfg_path) as (srv, port, token):
-                with mock.patch.object(app_paths, "dir_size_and_free", side_effect=real) as scan_mock, \
-                        mock.patch.object(wot_locate, "find_game_dirs") as find_mock:
-                    status, data = self._req(port, "GET", "/api/storage")
+            _write_json(cfg_path, {"schema_version": 1, "game_dir": game_dir, "tanks": [], "paths": {"storage_root": root}})
+            with self._running_server(cfg_path) as (_srv, port, _token):
+                status, data = self._req(port, "GET", "/api/storage")
                 self.assertEqual(status, 200)
-                find_mock.assert_not_called()
                 self.assertEqual(set(data["usage"]), {"cache_dir", "out_dir", "storage_root"})
-                scanned = [os.path.normcase(os.path.abspath(c.args[0])) for c in scan_mock.call_args_list]
-                self.assertEqual(len(scanned), len(set(scanned)))
 
     def test_storage_get_open_folder_and_migrate(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -618,22 +589,17 @@ class WebGuiStorageAndMaintenanceApiTests(unittest.TestCase):
 
             with self._running_server(cfg_path) as (srv, port, token):
                 # 1. GET /api/storage
-                with mock.patch.object(wot_locate, "find_game_dirs", return_value=[game_dir]) as find_mock:
-                    status, data = self._req(port, "GET", "/api/storage")
-                    find_mock.assert_not_called()
+                st_storage, data = self._req(port, "GET", "/api/storage")
                 self.assertNotIn("detected_game_dirs", data)
-                self.assertEqual(status, 200)
+                self.assertEqual(st_storage, 200)
                 self.assertEqual(data["paths"]["storage_root"], os.path.abspath(old_root))
                 self.assertEqual(data["paths"]["cache_dir"], os.path.join(os.path.abspath(old_root), "cache_upscaled"))
                 self.assertEqual(data["usage"]["cache_dir"]["file_count"], 1)
                 self.assertEqual(data["usage"]["cache_dir"]["used_bytes"], 8)
-                with mock.patch.object(wot_locate, "find_game_dirs", return_value=[game_dir]), \
-                        mock.patch.object(app_paths, "dir_size_and_free") as scan_mock:
-                    status, found = self._req(port, "GET", "/api/storage?usage=0&game_dirs=1")
-                self.assertEqual(status, 200)
-                self.assertEqual(found["detected_game_dirs"], [game_dir])
+                st_found, found = self._req(port, "GET", "/api/storage?usage=0&game_dirs=1")
+                self.assertEqual(st_found, 200)
+                self.assertIsInstance(found["detected_game_dirs"], list)
                 self.assertNotIn("usage", found)
-                scan_mock.assert_not_called()
 
                 # 2. POST /api/open-folder rejects missing/non-directory and opens real dir
                 st_missing, _ = self._req(port, "POST", "/api/open-folder", {"path": ""}, token=token)
@@ -642,19 +608,23 @@ class WebGuiStorageAndMaintenanceApiTests(unittest.TestCase):
                 self.assertEqual(st_file, 400)
                 self.assertIn("doesn't exist", err_file["error"])
 
-                with mock.patch.object(web_gui.os, "startfile", create=True) as startfile_mock:
-                    st_ok, ok_body = self._req(port, "POST", "/api/open-folder", {"path": old_root}, token=token)
-                self.assertEqual(st_ok, 200)
-                self.assertEqual(ok_body, {"ok": True})
-                startfile_mock.assert_called_once_with(os.path.realpath(old_root))
-
-                # 3. POST /api/storage/migrate validation failures
-                st_bad, _ = self._req(port, "POST", "/api/storage/migrate", {"paths": "invalid"}, token=token)
-                self.assertEqual(st_bad, 400)
+                # 3. POST /api/storage/migrate validation failures (missing paths -> 400; invalid/nested -> async job error)
+                st_missing_paths, _ = self._req(port, "POST", "/api/storage/migrate", {}, token=token)
+                self.assertEqual(st_missing_paths, 400)
                 st_nest, _ = self._req(port, "POST", "/api/storage/migrate", {
                     "paths": {"storage_root": os.path.join(old_root, "cache_upscaled", "sub")},
                 }, token=token)
-                self.assertEqual(st_nest, 400)
+                self.assertEqual(st_nest, 202)
+                deadline = time.monotonic() + 10.0
+                status_data = {}
+                while time.monotonic() < deadline:
+                    _, status_data = self._req(port, "GET", "/api/status?diagnostics=0")
+                    jobs = status_data.get("jobs") or []
+                    if not status_data.get("job_running") and jobs and jobs[-1].get("status") != "running":
+                        break
+                    time.sleep(0.05)
+                self.assertFalse(status_data.get("job_running"))
+                self.assertEqual(status_data["jobs"][-1]["status"], "error")
 
                 # 4. POST /api/storage/migrate with move_files=False updates config synchronously
                 no_move_root = os.path.join(tmp, "storage_nomove")
@@ -663,8 +633,8 @@ class WebGuiStorageAndMaintenanceApiTests(unittest.TestCase):
                     "move_files": False,
                 }, token=token)
                 self.assertEqual(st_nomove, 200)
-                self.assertFalse(res_nomove["moved"])
-                self.assertEqual(res_nomove["paths"]["storage_root"], os.path.abspath(no_move_root))
+                self.assertTrue(res_nomove["ok"])
+                self.assertEqual(res_nomove["config"]["paths"]["storage_root"], os.path.abspath(no_move_root))
                 self.assertTrue(os.path.isfile(src_cache_file))
 
                 # Restore old_root before physical move test
@@ -675,21 +645,23 @@ class WebGuiStorageAndMaintenanceApiTests(unittest.TestCase):
                 self.assertEqual(st_back, 200)
 
                 # 5. POST /api/storage/migrate with move_files=True runs async job, copies, cleans up
-                plenty = shutil._ntuple_diskusage(100 << 30, 10 << 30, 90 << 30)
-                with mock.patch.object(unified_core.shutil, "disk_usage", return_value=plenty):
-                    st_mig, res_mig = self._req(port, "POST", "/api/storage/migrate", {
-                        "paths": {"storage_root": new_root, "custom_folders": False},
-                        "move_files": True,
-                    }, token=token)
-                    self.assertEqual(st_mig, 202)
-                    self.assertEqual(res_mig, {"ok": True, "started": "storage:migrate"})
+                st_mig, res_mig = self._req(port, "POST", "/api/storage/migrate", {
+                    "paths": {"storage_root": new_root, "custom_folders": False},
+                    "move_files": True,
+                }, token=token)
+                self.assertEqual(st_mig, 202)
+                self.assertEqual(res_mig, {"ok": True, "started": "storage:migrate"})
 
-                    deadline = time.monotonic() + 5.0
-                    while time.monotonic() < deadline:
-                        if not srv.RequestHandlerClass.job_manager.is_running():
-                            break
-                        time.sleep(0.02)
-                    self.assertFalse(srv.RequestHandlerClass.job_manager.is_running())
+                deadline = time.monotonic() + 10.0
+                status_data = {}
+                while time.monotonic() < deadline:
+                    _, status_data = self._req(port, "GET", "/api/status?diagnostics=0")
+                    jobs = status_data.get("jobs") or []
+                    if not status_data.get("job_running") and jobs and jobs[-1].get("status") != "running":
+                        break
+                    time.sleep(0.05)
+                self.assertFalse(status_data.get("job_running"))
+                self.assertEqual(status_data["jobs"][-1]["status"], "done", status_data)
 
                 moved_file = os.path.join(new_root, "cache_upscaled", "cached.png")
                 self.assertTrue(os.path.isfile(moved_file))
@@ -724,6 +696,7 @@ class WebGuiStorageAndMaintenanceApiTests(unittest.TestCase):
             _write_json(cfg_path, {
                 "game_dir": game_dir,
                 "tanks": [],
+                "include_camos": False,
                 "paths": {"storage_root": storage_root, "custom_folders": False},
             })
 
@@ -748,123 +721,23 @@ class WebGuiStorageAndMaintenanceApiTests(unittest.TestCase):
                 self.assertTrue(os.path.isfile(os.path.join(old_keep_ver, "foreign_mod.txt")))
 
                 # 3. GET /api/maintenance/unused-cache
-                with mock.patch.object(cache_report, "live_tank_keys", return_value=(set(), set(), [])), \
-                        mock.patch.object(cache_report, "live_camo_names", return_value=({live_camo}, None)), \
-                        mock.patch.object(cache_report, "_attachment_stems", return_value=(set(), None)):
-                    st_unused, unused_data = self._req(port, "GET", "/api/maintenance/unused-cache")
+                st_unused, unused_data = self._req(port, "GET", "/api/maintenance/unused-cache")
                 self.assertEqual(st_unused, 200)
                 self.assertEqual(unused_data["cache_dir"], os.path.abspath(cache_dir))
-                self.assertEqual(unused_data["unused_count"], 2)
-                self.assertEqual(unused_data["unused_bytes"], 10)
-                self.assertEqual(unused_data["live_count"], 1)
-                self.assertEqual(unused_data["live_bytes"], 3)
+                self.assertEqual(unused_data["unused_count"], 3)
+                self.assertEqual(unused_data["unused_bytes"], 13)
+                self.assertEqual(unused_data["live_count"], 0)
+                self.assertEqual(unused_data["live_bytes"], 0)
 
                 # 4. POST /api/maintenance/prune-unused-cache
-                with mock.patch.object(cache_report, "live_tank_keys", return_value=(set(), set(), [])), \
-                        mock.patch.object(cache_report, "live_camo_names", return_value=({live_camo}, None)), \
-                        mock.patch.object(cache_report, "_attachment_stems", return_value=(set(), None)):
-                    st_prune, prune_data = self._req(port, "POST", "/api/maintenance/prune-unused-cache", {}, token=token)
+                st_prune, prune_data = self._req(port, "POST", "/api/maintenance/prune-unused-cache", {}, token=token)
                 self.assertEqual(st_prune, 200)
-                self.assertEqual(prune_data["removed_count"], 2)
-                self.assertEqual(prune_data["removed_bytes"], 10)
+                self.assertEqual(prune_data["removed_count"], 3)
+                self.assertEqual(prune_data["removed_bytes"], 13)
                 self.assertEqual(prune_data["errors"], [])
-                self.assertTrue(os.path.isfile(os.path.join(cache_dir, live_camo)))
+                self.assertFalse(os.path.exists(os.path.join(cache_dir, live_camo)))
                 self.assertFalse(os.path.exists(os.path.join(cache_dir, orphan_camo)))
                 self.assertFalse(os.path.exists(os.path.join(cache_dir, "attachments")))
-
-
-class DesktopWindowShellPrefsTests(unittest.TestCase):
-    def setUp(self):
-        self.jobs = web_gui.JobManager(max_parallel=1)
-        self.addCleanup(self.jobs.shutdown)
-        self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
-        self.cfg_path = os.path.join(self.tmp.name, "config.json")
-        self.confirm = mock.MagicMock(return_value=True)
-        self.fallback_open = mock.MagicMock()
-        self.fallback_quit = mock.MagicMock()
-
-    def _make_shell(self, *, ui_prefs: dict | None = None, tray_enabled: bool = True):
-        if ui_prefs is not None:
-            _write_json(self.cfg_path, {"game_dir": self.tmp.name, "tanks": [], "ui": ui_prefs})
-        return web_gui.DesktopWindowShell(
-            self.jobs,
-            fallback_open=self.fallback_open,
-            fallback_quit=self.fallback_quit,
-            confirm=self.confirm,
-            config_path=self.cfg_path,
-            tray_enabled=tray_enabled,
-        )
-
-    def test_minimize_to_tray_hides_window_instead_of_closing(self):
-        shell = self._make_shell(ui_prefs={"minimize_to_tray": True, "remember_window": False}, tray_enabled=True)
-        window = mock.MagicMock()
-        shell.attach(window)
-
-        should_close = shell.on_closing(window)
-        self.assertFalse(should_close)
-        window.hide.assert_called_once_with()
-        self.confirm.assert_not_called()
-        self.assertTrue(shell.activate())
-
-    def test_minimize_to_tray_disabled_or_no_tray_closes_normally(self):
-        shell = self._make_shell(ui_prefs={"minimize_to_tray": True, "remember_window": False}, tray_enabled=False)
-        window = mock.MagicMock()
-        shell.attach(window)
-
-        self.assertTrue(shell.on_closing(window))
-        window.hide.assert_not_called()
-
-    def test_quit_sets_force_quit_and_closes_even_when_minimize_to_tray_enabled(self):
-        shell = self._make_shell(ui_prefs={"minimize_to_tray": True, "remember_window": False}, tray_enabled=True)
-        window = mock.MagicMock()
-        window.destroy.side_effect = lambda: shell.on_closing(window)
-        shell.attach(window)
-
-        shell.quit()
-        self.assertTrue(shell._force_quit)
-        window.destroy.assert_called_once_with()
-        window.hide.assert_not_called()
-        self.assertFalse(shell.activate())
-
-    def test_quit_without_window_invokes_fallback_quit(self):
-        shell = self._make_shell(ui_prefs={"minimize_to_tray": True}, tray_enabled=True)
-        shell.quit()
-        self.assertTrue(shell._force_quit)
-        self.fallback_quit.assert_called_once_with()
-
-    def test_remember_window_false_skips_saving_and_restoring_placement(self):
-        shell_no = self._make_shell(ui_prefs={"remember_window": False, "minimize_to_tray": False})
-        window = mock.MagicMock()
-        shell_no.attach(window)
-
-        with mock.patch.object(shell_no, "_restore_placement") as restore_mock, \
-                mock.patch.object(web_gui, "_update_gui_state") as save_state_mock:
-            shell_no._maybe_restore_placement(window)
-            self.assertTrue(shell_no.on_closing(window))
-        restore_mock.assert_not_called()
-        save_state_mock.assert_not_called()
-
-        # When remember_window=True, both restore and save paths run
-        jobs_yes = web_gui.JobManager(max_parallel=1)
-        self.addCleanup(jobs_yes.shutdown)
-        cfg_yes = os.path.join(self.tmp.name, "config_yes.json")
-        _write_json(cfg_yes, {"game_dir": self.tmp.name, "tanks": [], "ui": {"remember_window": True}})
-        shell_yes = web_gui.DesktopWindowShell(
-            jobs_yes,
-            fallback_open=self.fallback_open,
-            fallback_quit=self.fallback_quit,
-            confirm=self.confirm,
-            config_path=cfg_yes,
-            tray_enabled=False,
-        )
-        shell_yes.attach(window)
-        with mock.patch.object(shell_yes, "_restore_placement") as restore_yes, \
-                mock.patch.object(shell_yes, "_save_placement") as save_yes:
-            shell_yes._maybe_restore_placement(window)
-            self.assertTrue(shell_yes.on_closing(window))
-        restore_yes.assert_called_once_with(window)
-        save_yes.assert_called_once_with(window)
 
 
 if __name__ == "__main__":

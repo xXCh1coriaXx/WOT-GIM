@@ -17,13 +17,13 @@ for (const file of fs.readdirSync(guiJs).filter((name) => name.endsWith(".js")))
   await import(pathToFileURL(path.join(guiJs, file)).href);
 }
 
-const files = ["state", "api", "core", "tanks", "shadows"];
+const files = ["state", "api", "core", "tanks", "graphics_schema", "shadows"];
 const source = bundle(files) + `
   globalThis.testUI = { state, computeConfigDiff, commitSavedConfig, TANK_EDITS, renderShadows, applyShadowDeps,
     applyStandardPreset, collectShadowsConfig, shadowChipFor, renderShadowFeatureChips };
 `;
 
-const tankPageFiles = ["state", "api", "core", "apply", "tanks", "draft", "shell", "dashboard", "vehicles", "shadows", "settings"];
+const tankPageFiles = ["state", "api", "core", "graphics_schema", "apply", "tanks", "draft", "shell", "dashboard", "vehicles", "shadows", "settings"];
 const tankPageSource = bundle(tankPageFiles) + `
   globalThis.openTextureComparison = () => {};
   globalThis.testTankUI = { state, commitSavedConfig, renderVehicleHeader, openVehicleSizeLabels };

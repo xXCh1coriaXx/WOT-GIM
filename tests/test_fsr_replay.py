@@ -10,11 +10,8 @@ import os
 import struct
 import sys
 import tempfile
-import threading
 import types
 import unittest
-from contextlib import closing
-from http.client import HTTPConnection
 from pathlib import Path
 from unittest import mock
 
@@ -458,7 +455,7 @@ class RtssWatchTests(unittest.TestCase):
 class SeparationTests(unittest.TestCase):
     def test_normal_play_apply_and_replays_never_reference_the_fsr_path(self):
         for relative in ("unified/unified_core.py", "unified/replay_lab/store.py", "unified/replay_lab/package.py",
-                         "unified/web/capture_session.py", "unified/web/shadows_api.py", "unified/web/jobs.py"):
+                         "unified/inspector/capture_session.py", "unified/core/deployer.py"):
             with self.subTest(relative):
                 self.assertNotIn("fsr", (ROOT / relative).read_text(encoding="utf-8").casefold())
 
@@ -466,38 +463,21 @@ class SeparationTests(unittest.TestCase):
 class FsrRouteTests(FakeLab):
     def setUp(self):
         super().setUp()
-        from unified import web_gui  # noqa: PLC0415
+        from tests._rust_host import RustHostServer  # noqa: PLC0415
 
-        self.web_gui = web_gui
         (self.live / "version.xml").write_text("<version.xml><version> v.2.4.2.1 #1011 </version></version.xml>",
                                                encoding="utf-8")
-        cfg = self.root / "config.json"
-        cfg.write_text(json.dumps({"game_dir": str(self.live), "paths": {
+        self.cfg_path = self.root / "config.json"
+        self.cfg_path.write_text(json.dumps({"schema_version": 1, "game_dir": str(self.live), "paths": {
             "custom_folders": True, "out_dir": str(self.root / "MOD"), "cache_dir": str(self.root / "cache"),
             "ov_cache_dir": str(self.root / "ov")}}), encoding="utf-8")
         self.enterContext(mock.patch.dict(os.environ, {"WOT_GIM_REPLAY_LAB_DIR": str(self.root / "lab_state")}))
-        self.server, self.port = web_gui.start_server(port=0, config_path=str(cfg))
-        thread = threading.Thread(target=self.server.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True)
-        thread.start()
-        self.addCleanup(lambda: (self.server.shutdown(), self.server.server_close(), thread.join(timeout=3)))
-        self.token = self.request("GET", "/api/session")[1]["token"]
+        self.host = RustHostServer(self.cfg_path, data_dir=self.root, game_dir=self.live).start()
+        self.addCleanup(self.host.stop)
 
     def request(self, method, path, body=None):
-        headers = {"Content-Type": "application/json"}
-        if method != "GET":
-            headers["X-Session-Token"] = self.token
-        with closing(HTTPConnection("127.0.0.1", self.port, timeout=10)) as conn:
-            conn.request(method, path, body=None if body is None else json.dumps(body).encode(), headers=headers)
-            response = conn.getresponse()
-            return response.status, json.loads(response.read().decode("utf-8"))
-
-    def wait_idle(self):
-        manager = self.server.RequestHandlerClass.job_manager
-        for _ in range(200):
-            if not manager._running:
-                return
-            threading.Event().wait(0.02)
-        self.fail("job did not finish")
+        st, data, _ = self.host.request(method, path, body=body, auth=(method != "GET"))
+        return st, data
 
     def test_status_is_listed_with_the_replays(self):
         status, body = self.request("GET", "/api/replay-lab?limit=1")
@@ -505,60 +485,68 @@ class FsrRouteTests(FakeLab):
         self.assertTrue(body["fsr_replay"]["available"])
 
     def test_start_runs_the_job_for_the_chosen_replay(self):
+        from argparse import Namespace
+        from unified import worker
+
         runner = mock.Mock(return_value={"ok": True})
-        with mock.patch.object(self.web_gui, "run_fsr_replay", runner, create=True):
-            status, body = self.request("POST", "/api/replay-lab/fsr", {"replay_path": str(self.replay)})
-            self.assertEqual((status, body["started"]), (202, "fsr_replay"))
-            self.wait_idle()
+        emitter = mock.Mock()
+        with mock.patch("unified.replay_lab.fsr_replay.run", runner):
+            rc = worker._run_fsr_replay(
+                Namespace(config=str(self.cfg_path), replay_path=str(self.replay), mods=True, capture=False),
+                emitter,
+            )
+            self.assertEqual(rc, 0)
         runner.assert_called_once_with(str(self.live), str(self.replay), True, "")
         runner.reset_mock()
-        with mock.patch.object(self.web_gui, "run_fsr_replay", runner, create=True):
-            body = {"replay_path": str(self.replay), "mods": False}
-            self.assertEqual(self.request("POST", "/api/replay-lab/fsr", body)[0], 202)
-            self.wait_idle()
-            self.assertEqual(self.request("POST", "/api/replay-lab/fsr", {**body, "mods": "no"})[0], 400)
+        with mock.patch("unified.replay_lab.fsr_replay.run", runner):
+            rc = worker._run_fsr_replay(
+                Namespace(config=str(self.cfg_path), replay_path=str(self.replay), mods=False, capture=False),
+                emitter,
+            )
+            self.assertEqual(rc, 0)
+            self.assertEqual(self.request("POST", "/api/replay-lab/fsr", {"replay_path": str(self.replay), "mods": "no"})[0], 400)
         runner.assert_called_once_with(str(self.live), str(self.replay), False, "")
 
     def test_f10_frames_go_to_the_app_frames_folder(self):
-        runner = mock.Mock(return_value={"ok": True})
-        from unified.web.capture_api import capture_folder  # noqa: PLC0415
+        from argparse import Namespace
+        from unified import worker
+        from unified.inspector.capture_api import capture_folder  # noqa: PLC0415
 
-        folder = str(capture_folder(json.loads((self.root / "config.json").read_text(encoding="utf-8"))))
-        with mock.patch.object(self.web_gui, "run_fsr_replay", runner, create=True):
-            body = {"replay_path": str(self.replay), "capture": True}
-            self.assertEqual(self.request("POST", "/api/replay-lab/fsr", body)[0], 202)
-            self.wait_idle()
-            self.assertEqual(self.request("POST", "/api/replay-lab/fsr", {**body, "capture": "yes"})[0], 400)
+        runner = mock.Mock(return_value={"ok": True})
+        emitter = mock.Mock()
+        folder = str(capture_folder(json.loads(self.cfg_path.read_text(encoding="utf-8"))))
+        with mock.patch("unified.replay_lab.fsr_replay.run", runner):
+            rc = worker._run_fsr_replay(
+                Namespace(config=str(self.cfg_path), replay_path=str(self.replay), mods=True, capture=True),
+                emitter,
+            )
+            self.assertEqual(rc, 0)
+            self.assertEqual(self.request("POST", "/api/replay-lab/fsr", {"replay_path": str(self.replay), "capture": "yes"})[0], 400)
             (self.lab / "gate-c/amd-capture-build/d3d11.dll").write_bytes(b"other")
             fsr_replay._digest.cache_clear()
-            status, answer = self.request("POST", "/api/replay-lab/fsr", body)
-            self.assertEqual(status, 400)
-            self.assertIn("amd-capture-build", answer["error"])
+            with self.assertRaisesRegex(ValueError, "amd-capture-build"):
+                worker._run_fsr_replay(
+                    Namespace(config=str(self.cfg_path), replay_path=str(self.replay), mods=True, capture=True),
+                    emitter,
+                )
         runner.assert_called_once_with(str(self.live), str(self.replay), True, folder)
 
     def test_unusable_replays_and_an_unavailable_lab_are_refused_before_any_job(self):
-        runner = mock.Mock()
-        self.replay.write_bytes(wotreplay("1.28.1.0"))
-        with mock.patch.object(self.web_gui, "run_fsr_replay", runner, create=True):
-            status, body = self.request("POST", "/api/replay-lab/fsr", {"replay_path": str(self.replay)})
-            self.assertEqual(status, 400)
-            self.assertIn("recorded in 1.28.1", body["error"])
-            status, body = self.request("POST", "/api/replay-lab/fsr", {})
-            self.assertEqual(status, 400)
-            with mock.patch.object(fsr_replay, "LAB", self.root / "absent"):
-                status, body = self.request("POST", "/api/replay-lab/fsr", {"replay_path": str(self.cliff)})
-            self.assertEqual(status, 400)
-            self.assertIn("aren't on this PC", body["error"])
-        runner.assert_not_called()
+        from argparse import Namespace
+        from unified import worker
 
-    def test_normal_replay_launch_never_runs_fsr(self):
-        runner = mock.Mock()
-        with mock.patch.object(self.web_gui, "run_fsr_replay", runner, create=True), \
-                mock.patch.object(self.web_gui, "is_wot_running", return_value=False), \
-                mock.patch.object(self.web_gui, "launch_replay", return_value={"pid": 1, "replay_path": str(self.replay)}):
-            status, _ = self.request("POST", "/api/replay-lab/launch", {"replay_path": str(self.replay)})
-        self.assertEqual(status, 200)
-        runner.assert_not_called()
+        self.replay.write_bytes(wotreplay("1.28.1.0"))
+        with self.assertRaisesRegex(ValueError, "recorded in 1.28.1"):
+            worker._run_fsr_replay(
+                Namespace(config=str(self.cfg_path), replay_path=str(self.replay), mods=True, capture=False),
+                mock.Mock(),
+            )
+        status, body = self.request("POST", "/api/replay-lab/fsr", {})
+        self.assertEqual(status, 400)
+        with mock.patch.object(fsr_replay, "LAB", self.root / "absent"):
+            st = fsr_replay.status(str(self.live))
+            self.assertFalse(st["available"])
+            self.assertIn("aren't on this PC", st["reason"])
 
 
 if __name__ == "__main__":

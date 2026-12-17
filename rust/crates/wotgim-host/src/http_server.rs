@@ -18,14 +18,15 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use wotgim_core::config::{
     config_io_lock, config_revision, effective_camo_scale, effective_tank_am_scale,
     effective_tank_anm_scale, fixed_models_json, hex_lower, list_installed_models,
-    load_canonical_config, merge_config_patch, normalize_tank_wotmod, save_config_atomic,
-    selected_camo_paths, tank_key_for, validate_and_normalize_config, ATTACHMENT_WOTMOD,
-    CAMOS_WOTMOD, DEFAULT_AM_MODEL,
+    load_canonical_config, load_canonical_config_result, merge_config_patch, normalize_tank_wotmod,
+    save_config_atomic, selected_camo_paths, tank_key_for, validate_and_normalize_config,
+    ATTACHMENT_WOTMOD, CAMOS_WOTMOD, DEFAULT_AM_MODEL,
 };
 use wotgim_core::dds::{
     archive_dds_dims, cached_archive_png, decode_png_to_rgba, is_normal_preview_entry,
     render_archive_dds_png, render_rgba_preview_png,
 };
+use wotgim_core::error::AppError;
 use wotgim_core::packed_xml::vehicle_facts;
 use wotgim_core::paths::{
     detect_client_paths, expand_env_vars, load_gui_state, normcase, resolve_storage_paths,
@@ -39,13 +40,14 @@ use wotgim_core::pkg_index::{
 use wotgim_core::replays::{
     launch_replay, list_and_enrich_replays, parse_wotreplay_metadata, replay_lab_dir,
 };
+use wotgim_core::schema::{config_texture_schema, graphics_schema_json};
 use wotgim_core::status::{
-    bootstrap_payload, clean_stale_version_packages, get_unified_status, git_info_fast,
-    equipped_styles, match_garage_snapshot, native_compute_info, setup_assessment, stale_version_packages,
-    storage_payload,
+    bootstrap_payload_result, clean_stale_version_packages, get_unified_status, git_info_fast,
+    equipped_styles, match_garage_snapshot, native_compute_info, setup_assessment,
+    stale_version_packages, storage_payload,
 };
 use wotgim_core::win32::{is_wot_running, open_folder_in_explorer};
-use wotgim_core::worker::{run_python_json_helper, run_worker_sync, JobManager};
+use wotgim_core::worker::{run_worker_sync, run_worker_sync_with_stdin, JobManager};
 
 pub const DESKTOP_ACTIVATE_PATH: &str = "/api/desktop/activate";
 const COMPRESS_MIN_BYTES: usize = 1024;
@@ -289,7 +291,11 @@ fn handle_connection(stream: TcpStream, state: Arc<ServerState>) {
                 );
                 break;
             }
-            handle_sse(&mut write_stream, &state);
+            let last_id = req
+                .headers
+                .get("last-event-id")
+                .and_then(|v| v.trim().parse::<u64>().ok());
+            handle_sse(&mut write_stream, &state, last_id);
             break;
         }
 
@@ -558,13 +564,17 @@ fn send_json(stream: &mut TcpStream, code: u16, data: &Value, gzip: bool, close:
     )
 }
 
-fn handle_sse(stream: &mut TcpStream, state: &ServerState) {
+fn send_error(stream: &mut TcpStream, err: &AppError, close: bool) -> bool {
+    send_json(stream, err.http_status(), &err.to_json(), false, close)
+}
+
+fn handle_sse(stream: &mut TcpStream, state: &ServerState, last_id: Option<u64>) {
     let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
     let hdr = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nConnection: keep-alive\r\nX-Frame-Options: DENY\r\nContent-Security-Policy: frame-ancestors 'none'\r\n\r\n";
     if stream.write_all(hdr.as_bytes()).is_err() {
         return;
     }
-    let rx = state.job_mgr.subscribe();
+    let rx = state.job_mgr.subscribe_since(last_id);
     let initial = format!("event: state\ndata: {}\n\n", state.job_mgr.state());
     if stream.write_all(initial.as_bytes()).is_err() || stream.flush().is_err() {
         return;
@@ -721,19 +731,33 @@ fn handle_get(
     match req.path.as_str() {
         "/api/session" => send_json(stream, 200, &json!({"token": state.session_token}), false, close),
 
+        "/api/schema" => send_json(
+            stream,
+            200,
+            &json!({
+                "graphics": graphics_schema_json(),
+                "config_and_textures": {
+                    "schema_version": config_texture_schema().schema_version,
+                    "fixed_models": fixed_models_json(),
+                },
+            }),
+            gzip,
+            close,
+        ),
+
         "/api/bootstrap" => {
             let rescan = q("rescan") == "1";
             let job_st = state.job_mgr.state();
-            match bootstrap_payload(&state.config_path, &state.app_root, &state.data_root, &job_st, rescan) {
+            match bootstrap_payload_result(&state.config_path, &state.app_root, &state.data_root, &job_st, rescan) {
                 Ok(body) => send_json(stream, 200, &body, gzip, close),
-                Err(err) => send_json(stream, 400, &json!({"error": format!("Could not load bootstrap state: {err}")}), false, close),
+                Err(err) => send_error(stream, &err, close),
             }
         }
 
         "/api/status" => {
-            let cfg = match load_canonical_config(&state.config_path) {
+            let cfg = match load_canonical_config_result(&state.config_path) {
                 Ok(c) => c,
-                Err(err) => return send_json(stream, 400, &json!({"error": err}), false, close),
+                Err(err) => return send_error(stream, &err, close),
             };
             let paths = resolve_storage_paths(&cfg, &state.data_root);
             let game_dir = cfg.get("game_dir").and_then(|v| v.as_str()).unwrap_or("");
@@ -752,7 +776,7 @@ fn handle_get(
             send_json(stream, 200, &st, gzip, close)
         }
 
-        "/api/config" => match load_canonical_config(&state.config_path) {
+        "/api/config" => match load_canonical_config_result(&state.config_path) {
             Ok(cfg) => send_json(
                 stream,
                 200,
@@ -765,7 +789,7 @@ fn handle_get(
                 gzip,
                 close,
             ),
-            Err(err) => send_json(stream, 400, &json!({"error": format!("Couldn't read your settings: {err}")}), false, close),
+            Err(err) => send_error(stream, &err, close),
         },
 
         "/api/ui-state" => {
@@ -958,7 +982,7 @@ fn handle_get(
             } else {
                 Path::new(game_dir).join("replays").to_string_lossy().to_string()
             };
-            let fsr_replay = probe_fsr_replay_status(&state.app_root, game_dir);
+            let fsr_replay = probe_fsr_replay_status(&state.app_root, &state.config_path, game_dir);
             send_json(
                 stream,
                 200,
@@ -996,65 +1020,16 @@ fn handle_get(
         },
 
         "/api/maintenance/unused-cache" => {
-            let py = r#"import json, sys
-from textures.scripts import cache_report
-from unified.unified_core import ensure_unified_config
-from unified.web.desktop_shell import _runtime_paths
-req = json.loads(sys.stdin.read())
-try:
-    cfg = ensure_unified_config(req["config_path"])
-    paths = _runtime_paths(cfg)
-    report = cache_report.classify(cfg, paths["cache_dir"])
-    totals = report.get("totals", {})
-    body = {
-        "cache_dir": paths["cache_dir"],
-        "unused_count": sum(t.get("orphan_files", 0) for t in totals.values()),
-        "unused_bytes": sum(t.get("orphan_bytes", 0) for t in totals.values()),
-        "live_count": sum(t.get("live_files", 0) for t in totals.values()),
-        "live_bytes": sum(t.get("live_bytes", 0) for t in totals.values()),
-        "by_category": totals,
-        "warnings": report.get("warnings", []),
-    }
-    print(json.dumps({"_status": 200, "_body": body}))
-except Exception as err:
-    print(json.dumps({"_status": 500, "_body": {"error": f"Couldn't check the finished upscales: {err}"}}))
-"#;
-            match run_python_json_helper(
-                &state.app_root,
-                py,
-                &json!({"config_path": state.config_path.to_string_lossy()}),
-            ) {
-                Ok((code, body)) => send_json(stream, code, &body, gzip, close),
-                Err(err) => send_json(stream, 500, &json!({"error": err}), false, close),
+            match run_worker_sync(&state.app_root, &state.config_path, &["cache-report"]) {
+                Ok(res) => send_json(stream, 200, &res["data"], gzip, close),
+                Err(err) => send_error(stream, &err, close),
             }
         }
 
         "/api/storage/tanks" => {
-            let py = r#"import json, sys
-from textures.scripts import cache_report
-from unified.unified_core import ensure_unified_config
-from unified.web.desktop_shell import _runtime_paths
-req = json.loads(sys.stdin.read())
-try:
-    cfg = ensure_unified_config(req["config_path"])
-    paths = _runtime_paths(cfg)
-    owned = cache_report.tank_cache_ownership(cfg, paths["cache_dir"])
-    tanks = [
-        {"key": k, "name": info["name"], "files": len(info["files"]),
-         "bytes": sum(sz for _n, sz in info["files"]), "shared_files": info["shared_files"]}
-        for k, info in owned["tanks"].items()
-    ]
-    print(json.dumps({"_status": 200, "_body": {"cache_dir": paths["cache_dir"], "tanks": tanks, "warnings": owned["warnings"]}}))
-except Exception as err:
-    print(json.dumps({"_status": 500, "_body": {"error": f"Couldn't measure the tank upscales: {err}"}}))
-"#;
-            match run_python_json_helper(
-                &state.app_root,
-                py,
-                &json!({"config_path": state.config_path.to_string_lossy()}),
-            ) {
-                Ok((code, body)) => send_json(stream, code, &body, gzip, close),
-                Err(err) => send_json(stream, 500, &json!({"error": err}), false, close),
+            match run_worker_sync(&state.app_root, &state.config_path, &["storage-tanks"]) {
+                Ok(res) => send_json(stream, 200, &res["data"], gzip, close),
+                Err(err) => send_error(stream, &err, close),
             }
         }
 
@@ -1077,32 +1052,20 @@ except Exception as err:
                     Err(_) => send_json(stream, 404, &json!({"error": "Picture not found"}), false, close),
                 }
             } else if name.to_ascii_lowercase().ends_with(".rdc") {
-                let py = r#"import base64, json, sys
-from unified.web.capture_api import picture
-from unified.web.config_api import _load_canonical_config
-req = json.loads(sys.stdin.read())
-try:
-    cfg = _load_canonical_config(req["config_path"])
-    raw = picture(cfg, req["name"])
-    print(json.dumps({"_status": 200, "_body": {"png_b64": base64.b64encode(raw).decode("ascii")}}))
-except Exception as err:
-    print(json.dumps({"_status": 404, "_body": {"error": str(err)}}))
-"#;
-                match run_python_json_helper(
+                match run_worker_sync(
                     &state.app_root,
-                    py,
-                    &json!({"config_path": state.config_path.to_string_lossy(), "name": name}),
+                    &state.config_path,
+                    &["inspector-picture", "--name", name],
                 ) {
-                    Ok((200, body)) => {
-                        if let Some(b64) = body.get("png_b64").and_then(|v| v.as_str()) {
+                    Ok(res) => {
+                        if let Some(b64) = res.get("data").and_then(|d| d.get("png_b64")).and_then(|v| v.as_str()) {
                             if let Some(png) = decode_base64_simple(b64) {
                                 return send_bytes(stream, 200, "image/png", &png, Some("private, max-age=300"), None, false, close);
                             }
                         }
                         send_json(stream, 404, &json!({"error": "Picture not found"}), false, close)
                     }
-                    Ok((code, body)) => send_json(stream, code, &body, false, close),
-                    Err(err) => send_json(stream, 500, &json!({"error": err}), false, close),
+                    Err(err) => send_error(stream, &err, close),
                 }
             } else {
                 send_json(stream, 404, &json!({"error": "Invalid picture name"}), false, close)
@@ -1494,7 +1457,14 @@ fn handle_texture_image(
     };
 
     let is_normal = is_normal_preview_entry(&target_entry);
-    match render_archive_dds_png(&archive_path, &target_entry, thumb, is_normal, &palette) {
+    let mip = match q("mip") {
+        "" => 0,
+        v => match v.parse::<u32>() {
+            Ok(level) if level <= 13 => level,
+            _ => return send_json(stream, 400, &json!({"error":"Invalid mip"}), false, close),
+        },
+    };
+    match render_archive_dds_png(mip, &archive_path, &target_entry, thumb, is_normal, &palette) {
         Ok(png) => send_bytes(stream, 200, "image/png", &png, Some("private, max-age=300"), None, false, close),
         Err(err) if err.contains("not found") || err.contains("No such file") => {
             send_json(stream, 404, &json!({"error": err}), false, close)
@@ -2030,29 +2000,9 @@ fn handle_mutating(
             if state.job_mgr.is_running() {
                 return send_json(stream, 409, &json!({"error": "Another job is already running"}), false, close);
             }
-            let py = r#"import json, sys
-from textures.scripts import cache_report
-from unified.unified_core import ensure_unified_config, mutation_lock
-from unified.web.desktop_shell import _runtime_paths
-req = json.loads(sys.stdin.read())
-try:
-    cfg = ensure_unified_config(req["config_path"])
-    paths = _runtime_paths(cfg)
-    with mutation_lock(cfg["game_dir"], paths["out_dir"]):
-        res = cache_report.prune_unused_cache(cfg, paths["cache_dir"])
-    print(json.dumps({"_status": 200, "_body": res}))
-except RuntimeError as err:
-    print(json.dumps({"_status": 409, "_body": {"error": str(err)}}))
-except Exception as err:
-    print(json.dumps({"_status": 500, "_body": {"error": str(err)}}))
-"#;
-            match run_python_json_helper(
-                &state.app_root,
-                py,
-                &json!({"config_path": state.config_path.to_string_lossy()}),
-            ) {
-                Ok((code, body)) => send_json(stream, code, &body, gzip, close),
-                Err(err) => send_json(stream, 500, &json!({"error": err}), false, close),
+            match run_worker_sync(&state.app_root, &state.config_path, &["prune-cache"]) {
+                Ok(res) => send_json(stream, 200, &res["data"], gzip, close),
+                Err(err) => send_error(stream, &err, close),
             }
         }
 
@@ -2064,106 +2014,32 @@ except Exception as err:
             if state.job_mgr.is_running() {
                 return send_json(stream, 409, &json!({"error": "Another job is already running"}), false, close);
             }
-            let py = r#"import json, sys
-from textures.scripts import cache_report
-from textures.scripts.wot_common import tank_key_for
-from unified.unified_core import ensure_unified_config, mutation_lock
-from unified.web.desktop_shell import _runtime_paths
-req = json.loads(sys.stdin.read())
-key = req["tank"]
-try:
-    cfg = ensure_unified_config(req["config_path"])
-    if key not in {tank_key_for(t) for t in cfg.get("tanks", []) if isinstance(t, dict)}:
-        print(json.dumps({"_status": 400, "_body": {"error": f"Unknown tank: {key}"}}))
-    else:
-        paths = _runtime_paths(cfg)
-        with mutation_lock(cfg["game_dir"], paths["out_dir"]):
-            res = cache_report.clear_tank_cache(cfg, paths["cache_dir"], key)
-        print(json.dumps({"_status": 200, "_body": {
-            "ok": True, "tank": key,
-            "deleted_files": res["deleted_files"], "deleted_bytes": res["deleted_bytes"], "errors": res["errors"],
-        }}))
-except RuntimeError as err:
-    print(json.dumps({"_status": 409, "_body": {"error": str(err)}}))
-except Exception as err:
-    print(json.dumps({"_status": 500, "_body": {"error": str(err)}}))
-"#;
-            match run_python_json_helper(
+            match run_worker_sync(
                 &state.app_root,
-                py,
-                &json!({"config_path": state.config_path.to_string_lossy(), "tank": tank_key}),
+                &state.config_path,
+                &["clear-tank-cache", "--tank", tank_key],
             ) {
-                Ok((code, body)) => send_json(stream, code, &body, gzip, close),
-                Err(err) => send_json(stream, 500, &json!({"error": err}), false, close),
+                Ok(res) => send_json(stream, 200, &res["data"], gzip, close),
+                Err(err) => send_error(stream, &err, close),
             }
         }
 
         ("POST", "/api/diagnostics/export") => {
-            let py = r#"import json, os, sys, zipfile
-from datetime import datetime
-from textures.scripts import app_paths
-from unified.unified_core import ensure_unified_config
-from unified.web.desktop_shell import _runtime_paths
-from unified.web.routes.diagnostics import _log_sources, _read_tail, _verify_summary, sanitize_config, sanitizer
-req = json.loads(sys.stdin.read())
-clean = sanitizer()
-try:
-    try:
-        cfg = ensure_unified_config(req["config_path"])
-        paths = _runtime_paths(cfg)
-        config_text = json.dumps(sanitize_config(cfg, clean), indent=2, ensure_ascii=False, default=str)
-    except Exception as err:
-        cfg, paths = {}, {"out_dir": ""}
-        config_text = clean(f"Config could not be read: {err}")
-    members, missing = [], []
-    for name, path in _log_sources(cfg.get("game_dir", "")):
-        text = _read_tail(path) if path else None
-        if text is None:
-            missing.append(name)
-        else:
-            members.append((name, clean(text)))
-    members.append(("config.json", config_text))
-    members.append(("verify.txt", clean(_verify_summary(cfg, paths["out_dir"]))))
-    folder = os.path.join(app_paths.DATA_ROOT, "diagnostics")
-    os.makedirs(folder, exist_ok=True)
-    zip_path = os.path.abspath(os.path.join(folder, f"wotgim-diagnostics-{datetime.now():%Y%m%d-%H%M%S}.zip"))
-    with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as zf:
-        for name, text in members:
-            zf.writestr(name, text.encode("utf-8"))
-    print(json.dumps({"_status": 200, "_body": {"ok": True, "path": zip_path, "files": [n for n, _ in members], "missing": missing}}))
-except Exception as err:
-    print(json.dumps({"_status": 500, "_body": {"error": f"Couldn't write the diagnostics file: {err}"}}))
-"#;
-            match run_python_json_helper(
-                &state.app_root,
-                py,
-                &json!({"config_path": state.config_path.to_string_lossy()}),
-            ) {
-                Ok((code, body)) => send_json(stream, code, &body, gzip, close),
-                Err(err) => send_json(stream, 500, &json!({"error": err}), false, close),
+            match run_worker_sync(&state.app_root, &state.config_path, &["diagnostics-export"]) {
+                Ok(res) => send_json(stream, 200, &res["data"], gzip, close),
+                Err(err) => send_error(stream, &err, close),
             }
         }
 
         ("POST", "/api/inspector") => {
-            let py = r#"import json, sys
-from unified.web.capture_api import capture_tools_for
-from unified.web.config_api import _load_canonical_config
-req = json.loads(sys.stdin.read())
-class _DummyServer: pass
-try:
-    cfg = _load_canonical_config(req["config_path"])
-    res = capture_tools_for(_DummyServer()).action(cfg, req["payload"])
-    print(json.dumps({"_status": 200, "_body": res}))
-except Exception as err:
-    print(json.dumps({"_status": 400, "_body": {"error": str(err)}}))
-"#;
-            match run_python_json_helper(
+            match run_worker_sync_with_stdin(
                 &state.app_root,
-                py,
-                &json!({"config_path": state.config_path.to_string_lossy(), "payload": payload}),
+                &state.config_path,
+                &["inspector-action"],
+                Some(&payload),
             ) {
-                Ok((code, body)) => send_json(stream, code, &body, gzip, close),
-                Err(err) => send_json(stream, 400, &json!({"error": err}), false, close),
+                Ok(res) => send_json(stream, 200, &res["data"], gzip, close),
+                Err(err) => send_error(stream, &err, close),
             }
         }
 
@@ -2250,22 +2126,14 @@ fn capture_folder_for_state(state: &ServerState) -> PathBuf {
     base.join("frame_captures")
 }
 
-fn probe_fsr_replay_status(app_root: &Path, game_dir: &str) -> Value {
+fn probe_fsr_replay_status(app_root: &Path, config_path: &Path, game_dir: &str) -> Value {
     let parent = app_root.parent().unwrap_or(app_root);
     if !parent.join("fsr41-lab").is_dir() || !parent.join("FSR41-Replay-C1").is_dir() {
         return json!({"available": false, "reason": "FSR replay lab requires configured lab client"});
     }
-    let py = r#"import json, sys
-from unified.replay_lab import fsr_replay
-req = json.loads(sys.stdin.read())
-try:
-    print(json.dumps({"_status": 200, "_body": fsr_replay.status(req["game_dir"])}))
-except Exception as err:
-    print(json.dumps({"_status": 200, "_body": {"available": False, "reason": str(err)}}))
-"#;
-    match run_python_json_helper(app_root, py, &json!({"game_dir": game_dir})) {
-        Ok((200, body)) => body,
-        _ => json!({"available": false, "reason": "FSR replay lab unavailable"}),
+    match run_worker_sync(app_root, config_path, &["fsr-status", "--game-dir", game_dir]) {
+        Ok(res) => res.get("data").cloned().unwrap_or_else(|| json!({"available": false, "reason": "FSR replay lab unavailable"})),
+        Err(_) => json!({"available": false, "reason": "FSR replay lab unavailable"}),
     }
 }
 
@@ -2329,9 +2197,30 @@ fn inspector_status_native(state: &ServerState) -> Value {
 
     let mut capture_state = json!({"state": "off", "message": ""});
     if !game_dir.is_empty() {
-        let status_file = Path::new(game_dir)
+        let ver = detect_client_paths(game_dir).version;
+        let versioned = Path::new(game_dir)
+            .join(".shadow-port")
+            .join(&ver)
+            .join("replay-capture.json");
+        let manifest_ver = fs::read_to_string(state.app_root.join("client_manifest.json"))
+            .ok()
+            .and_then(|raw_m| serde_json::from_str::<Value>(&raw_m).ok())
+            .and_then(|m| m.get("MOD_DIRECTORY").and_then(|v| v.as_str()).map(|s| s.to_string()))
+            .unwrap_or_default();
+        let manifest_versioned = Path::new(game_dir)
+            .join(".shadow-port")
+            .join(&manifest_ver)
+            .join("replay-capture.json");
+        let legacy = Path::new(game_dir)
             .join(".shadow-port")
             .join("replay-capture.json");
+        let status_file = if versioned.is_file() {
+            versioned
+        } else if !manifest_ver.is_empty() && manifest_versioned.is_file() {
+            manifest_versioned
+        } else {
+            legacy
+        };
         if let Ok(raw) = fs::read_to_string(&status_file) {
             if let Ok(saved) = serde_json::from_str::<Value>(&raw) {
                 if matches!(

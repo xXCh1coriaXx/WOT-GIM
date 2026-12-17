@@ -5,45 +5,21 @@ from unified.types import Config
 from typing import Any, Callable, Dict, Optional
 
 from textures.scripts.wot_discovery import (
-    DEFAULT_AM_MODEL,
-    DEFAULT_ANM_MODEL,
     DEFAULT_CONFIG_PATH,
-    load_config,
     normalize_defaults,
 )
-
-
-
+from unified.core.migrations import load_and_migrate_config
+from unified.core.schema import (
+    DEFAULT_AM_MODEL as DEFAULT_AM_MODEL,
+    DEFAULT_ANM_MODEL as DEFAULT_ANM_MODEL,
+    DEFAULT_SHADOWS_CONFIG as DEFAULT_SHADOWS_CONFIG,
+    NATIVE_FEATURE_KEYS as NATIVE_FEATURE_KEYS,
+    SCENERY_SHADOW_MEMBERS as SCENERY_SHADOW_MEMBERS,
+    SHADER_MEMBERS as SHADER_MEMBERS,
+)
 
 REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 _SHADOWS_DIR = os.path.join(REPO_ROOT, "shadows")
-
-DEFAULT_SHADOWS_CONFIG: Dict[str, Any] = {
-    "dynamic_shadows": True,
-    "soft_scenery_shadows": True,
-    "screen_space_reflections": True,
-    "water_effects": True,
-    "terrain_visuals": True,
-    "exe_shadow_patch": False,
-    "extend_shadow_detail": False,
-    "universal_atlas": False,
-    "atlas_scale": 3,
-    "sharp_scenery_shadows": False,
-    "own_tank_sss": False,
-    "particle_optimization": False,
-    "cpu_opt": True,
-    "diagnostic_logs": True,
-}
-
-
-SHADER_MEMBERS = {
-    "dynamic_shadows": ("shaders/shadow/dynamic_shadows.10.dx11.fxo", "shaders/shadow/dynamic_shadows.11.dx11.fxo"),
-    "screen_space_reflections": ("shaders/std_effects/ssr.10.dx11.fxo",),
-    "particle_optimization": ("shaders/wg_particles/default_particles.10.dx11.fxo",
-                              "shaders/gpu_particles/six_way_r.10.dx11.fxo"),
-}
-SCENERY_SHADOW_MEMBERS = ("shaders/shadow/asm.10.dx11.fxo", "shaders/shadow/asm.11.dx11.fxo")
-NATIVE_FEATURE_KEYS = ("exe_shadow_patch", "extend_shadow_detail", "universal_atlas", "cpu_opt")
 
 
 def normalize_shadows(raw: Any) -> ShadowsConfig:
@@ -66,9 +42,9 @@ def effective_compute_mode(compute_mode: str) -> str:
 
 
 def ensure_unified_config(config_path: str = DEFAULT_CONFIG_PATH) -> Config:
-    """Load config.json and ensure defaults, locked AI models, and shadows exist."""
-    cfg = load_config(config_path)
-    cfg["defaults"] = normalize_defaults(cfg.get("defaults"))
+    """Load and migrate config.json, ensuring defaults, locked AI models, and shadows exist."""
+    cfg = load_and_migrate_config(config_path)
+    cfg["defaults"] = normalize_defaults(cfg.get("defaults"), cfg.get("upscale_mode", "ai"))
     cfg["am_model"] = DEFAULT_AM_MODEL
     cfg["anm_model"] = DEFAULT_ANM_MODEL
     cfg["shadows"] = normalize_shadows(cfg.get("shadows"))

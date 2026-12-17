@@ -24,21 +24,46 @@ from textures.scripts.wot_common import (
     tank_package_names,
 )
 from textures.scripts.wot_discovery import (
+    batch_discovery_cache,
     get_tank_spec_dict,
+    is_excluded_tank_texture,
 )
 
 from textures.scripts.app_paths import CACHE_DIR as _DATA_CACHE_DIR, OUT_DIR as _DATA_OUT_DIR
+from unified.core.errors import CancelledError
 
 
-
-
-class BuildCancelled(Exception):
+class BuildCancelled(CancelledError):
     """Raised when a build or sync operation is cancelled via cancel_event."""
+
+    def __init__(self, message: str = "Operation cancelled by user", **kwargs: Any) -> None:
+        super().__init__(message, **kwargs)
 
 
 def _check_cancel(cancel_event: Optional[threading.Event]) -> None:
     if cancel_event is not None and cancel_event.is_set():
         raise BuildCancelled("Operation cancelled by user")
+
+
+class TextureProgress:
+    """Called under each packer's completion lock."""
+    def __init__(self, total):
+        from time import monotonic
+        self.started = monotonic()
+        self.total = total
+        self.hits = 0
+
+    def completed(self, current, name, hit):
+        from time import monotonic
+        self.hits += int(hit)
+        elapsed = monotonic() - self.started
+        remaining = self.total - current
+        eta = round(elapsed * remaining / current) if current >= 3 and remaining else None
+        message = f"{name} | {self.hits} cached, {remaining} left"
+        if eta is not None:
+            message += f" (~{eta}s)"
+        return dict(message=message, cache_hits=self.hits, elapsed_s=round(elapsed, 2),
+                    eta_s=eta, texture_stage="encoded")
 
 
 def _emit_progress(progress_cb: Optional[Callable[[Dict[str, Any]], None]], event: Dict[str, Any]) -> None:
@@ -51,7 +76,7 @@ def resolve_active_tank_specs(
     game_dir: str,
     include_disabled: bool = False,
 ) -> Dict[str, Dict[str, Any]]:
-    """Resolves tank specs from config.json via wot_discovery, falling back to TANK_SPECS."""
+    """Resolves canonical AM+ANM tank specs from config.json via wot_discovery, falling back to TANK_SPECS."""
     if config is None or "tanks" not in config or not isinstance(config["tanks"], list):
         return dict(TANK_SPECS)
     tank_package_names(config["tanks"])
@@ -59,11 +84,16 @@ def resolve_active_tank_specs(
 
     styles = equipped_styles()
     specs: Dict[str, Dict[str, Any]] = {}
-    for entry in config["tanks"]:
-        if not include_disabled and not entry.get("enabled", True):
-            continue
-        spec = get_tank_spec_dict(entry, game_dir, config=config, equipped=styles.get(entry["vehicle_dir"], set()))
-        specs[spec["key"]] = spec
+    with batch_discovery_cache():
+        for entry in config["tanks"]:
+            if not include_disabled and not entry.get("enabled", True):
+                continue
+            spec = get_tank_spec_dict(entry, game_dir, config=config, equipped=styles.get(entry["vehicle_dir"], set()))
+            spec["textures"] = [
+                item for item in spec["textures"]
+                if item[-1] in ("AM", "ANM") and not is_excluded_tank_texture(item[0])
+            ]
+            specs[spec["key"]] = spec
     return specs
 
 def __getattr__(name: str) -> Any:
@@ -302,12 +332,14 @@ def stamp_camo_mip_badges(im: Image.Image, tex_type: str, mip_level: int) -> Ima
     return Image.fromarray(np.clip(np.round(arr), 0, 255).astype(np.uint8), "RGBA")
 
 
-def _normalize_dxt5nm(im: Image.Image) -> Image.Image:
-    """Clamps WoT DXT5nm normal vectors (X in Alpha, Y in Green) to unit circle, preserving Red cutout mask."""
+@functools.lru_cache(maxsize=1)
+def _normal_table():
+    """Compute the original float32 clamp once for all 65,536 packed X/Y pairs."""
     import numpy as np
-    from PIL import Image
 
-    arr = np.array(im.convert("RGBA"), dtype=np.uint8, copy=True)
+    arr = np.zeros((256, 256, 4), dtype=np.uint8)
+    arr[:, :, 3] = np.arange(256, dtype=np.uint8)[:, None]
+    arr[:, :, 1] = np.arange(256, dtype=np.uint8)
     x = (arr[:, :, 3].astype(np.float32) / 255.0) * 2.0 - 1.0
     y = (arr[:, :, 1].astype(np.float32) / 255.0) * 2.0 - 1.0
     len_sq = x * x + y * y
@@ -318,8 +350,35 @@ def _normalize_dxt5nm(im: Image.Image) -> Image.Image:
         y[mask] *= scale
         arr[:, :, 3] = np.clip(np.round((x + 1.0) * 127.5), 0, 255).astype(np.uint8)
         arr[:, :, 1] = np.clip(np.round((y + 1.0) * 127.5), 0, 255).astype(np.uint8)
+    return arr[:, :, 3].copy(), arr[:, :, 1].copy()
+
+
+def _normalize_dxt5nm(im: Image.Image) -> Image.Image:
+    from PIL import Image
+    import numpy as np
+
+    arr = np.array(im if im.mode == "RGBA" else im.convert("RGBA"), copy=True)
+    tx, ty = _normal_table()
+    for start in range(0, im.height, 256):
+        block = arr[start:start + 256]
+        x, y = block[:, :, 3], block[:, :, 1]
+        x[:], y[:] = tx[x, y], ty[x, y]
     arr[:, :, 2] = 0
     return Image.fromarray(arr, "RGBA")
+
+
+def _ai_normal(src, size, upscale):
+    """Pack X/Y for the fixed RG0 model, then restore the independent cutout mask."""
+    from PIL import Image
+
+    packed = Image.merge("RGB", (src.getchannel("A"), src.getchannel("G"), Image.new("L", src.size)))
+    up = upscale(packed)
+    if up.size != size:
+        up = up.resize(size, Image.Resampling.LANCZOS)
+    if all(lo == hi for lo, hi in up.getextrema()) and any(lo != hi for lo, hi in packed.getextrema()):
+        raise RuntimeError("Refusing to use flat degenerate normal-map output")
+    red = src.getchannel("R").resize(size, Image.Resampling.NEAREST)
+    return Image.merge("RGBA", (red, up.getchannel("G"), Image.new("L", size), up.getchannel("R")))
 
 
 def _resize_rgba_unpremultiplied(im: Image.Image, size: Tuple[int, int]) -> Image.Image:

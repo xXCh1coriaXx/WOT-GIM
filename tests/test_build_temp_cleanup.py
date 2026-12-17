@@ -1,12 +1,10 @@
 import os
 import tempfile
-import time
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-from unified.web_gui import JobManager
-from textures.scripts.wot_lock import remove_stale_build_temp_files
+from textures.scripts.wot_lock import mutation_lock, remove_stale_build_temp_files
 
 OURS = (".tank-ab12.wotmod.tmp", ".unified-core-x9.tmp", ".camera-studio-q.tmp")
 KEEP = ("zzz_wotgim_core.wotmod", ".tank-ab12.wotmod", ".tank-ab12.tmp", "tank-ab12.wotmod.tmp",
@@ -41,15 +39,10 @@ class BuildTempCleanupTests(unittest.TestCase):
     def test_build_job_cleans_the_output_folder_once_it_holds_the_lock(self):
         with tempfile.TemporaryDirectory() as out, tempfile.TemporaryDirectory() as game:
             self._make(out)
-            seen = []
-            manager = JobManager(max_parallel=1)
-            started = manager.start("build", lambda *_: seen.append(sorted(os.listdir(out))),
-                                    lock_key=game, lock_out_dir=out)
-            self.assertTrue(started)
-            deadline = time.monotonic() + 5
-            while manager.is_running() and time.monotonic() < deadline:
-                time.sleep(0.01)
-            self.assertEqual(seen, [sorted(KEEP)])
+            with mutation_lock(game, out):
+                remove_stale_build_temp_files(out)
+                seen = sorted(os.listdir(out))
+            self.assertEqual(seen, sorted(KEEP))
 
 
 if __name__ == "__main__":

@@ -1,15 +1,22 @@
 //! On-demand Python child worker runner (`python -m unified.worker <cmd>`) + thread-safe
-//! `JobManager` with SSE broadcast. Python is spawned ONLY for heavy tasks (`apply-core`,
-//! `build`, `verify`, `stock`, `setup-run`, `migrate`, `fsr-replay`, `probe-compute`) and
-//! exits cleanly when finished so idle Python RAM is literally 0 MB.
+//! `JobManager` with SSE broadcast & `Last-Event-ID` replay. Python is spawned ONLY for
+//! heavy tasks and exits cleanly when finished so idle Python RAM is 0 MB.
 
+use crate::error::{AppError, AppResult, ErrorCode};
 use serde_json::{json, Value};
+use std::collections::VecDeque;
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::thread;
+use std::time::Duration;
+
+const SSE_HISTORY_CAP: usize = 256;
+const SYNC_WORKER_TIMEOUT: Duration = Duration::from_secs(60);
+const CANCEL_GRACE_PERIOD: Duration = Duration::from_secs(15);
+const SHUTDOWN_GRACE_PERIOD: Duration = Duration::from_secs(2);
 
 #[derive(Debug, Clone)]
 pub struct JobRecord {
@@ -44,14 +51,29 @@ struct InnerState {
     jobs: Vec<JobRecord>,
     last_outcome: Option<Value>,
     active_stdin: Option<ChildStdin>,
+    active_child_pid: Option<u32>,
     cancel_requested: bool,
 }
 
-type Listeners = Mutex<Vec<(Arc<()>, mpsc::SyncSender<Option<String>>)>>;
+struct SseHub {
+    next_seq: u64,
+    history: VecDeque<(u64, String)>,
+    listeners: Vec<(Arc<()>, mpsc::SyncSender<Option<String>>)>,
+}
+
+impl SseHub {
+    fn new() -> Self {
+        Self {
+            next_seq: 1,
+            history: VecDeque::with_capacity(SSE_HISTORY_CAP),
+            listeners: Vec::new(),
+        }
+    }
+}
 
 // Disconnecting a tray window must free its queue even if no more jobs run.
 pub struct Subscription<'a> {
-    listeners: &'a Listeners,
+    hub: &'a Mutex<SseHub>,
     id: Arc<()>,
     receiver: mpsc::Receiver<Option<String>>,
 }
@@ -65,8 +87,8 @@ impl std::ops::Deref for Subscription<'_> {
 
 impl Drop for Subscription<'_> {
     fn drop(&mut self) {
-        if let Ok(mut listeners) = self.listeners.lock() {
-            listeners.retain(|(id, _)| !Arc::ptr_eq(id, &self.id));
+        if let Ok(mut hub) = self.hub.lock() {
+            hub.listeners.retain(|(id, _)| !Arc::ptr_eq(id, &self.id));
         }
     }
 }
@@ -74,7 +96,7 @@ impl Drop for Subscription<'_> {
 #[derive(Clone)]
 pub struct JobManager {
     inner: Arc<Mutex<InnerState>>,
-    subscribers: Arc<Listeners>,
+    hub: Arc<Mutex<SseHub>>,
     streams_closed: Arc<AtomicBool>,
     app_root: PathBuf,
 }
@@ -90,9 +112,10 @@ impl JobManager {
                 jobs: Vec::new(),
                 last_outcome: None,
                 active_stdin: None,
+                active_child_pid: None,
                 cancel_requested: false,
             })),
-            subscribers: Arc::new(Mutex::new(Vec::new())),
+            hub: Arc::new(Mutex::new(SseHub::new())),
             streams_closed: Arc::new(AtomicBool::new(false)),
             app_root,
         }
@@ -117,22 +140,43 @@ impl JobManager {
     }
 
     pub fn subscribe(&self) -> Subscription<'_> {
+        self.subscribe_since(None)
+    }
+
+    pub fn subscribe_since(&self, last_id: Option<u64>) -> Subscription<'_> {
         let (tx, receiver) = mpsc::sync_channel(256);
         let id = Arc::new(());
-        if let Ok(mut subs) = self.subscribers.lock() {
+        if let Ok(mut hub) = self.hub.lock() {
             if self.streams_closed.load(Ordering::Acquire) {
                 let _ = tx.try_send(None);
             } else {
-                subs.push((id.clone(), tx));
+                if let Some(since) = last_id {
+                    for (seq, frame) in &hub.history {
+                        if *seq > since {
+                            let _ = tx.try_send(Some(frame.clone()));
+                        }
+                    }
+                }
+                hub.listeners.push((id.clone(), tx));
             }
         }
-        Subscription { listeners: &self.subscribers, id, receiver }
+        Subscription {
+            hub: &self.hub,
+            id,
+            receiver,
+        }
     }
 
     pub fn emit(&self, event: &str, payload: &Value) {
-        let msg = format!("event: {event}\ndata: {payload}\n\n");
-        if let Ok(mut subs) = self.subscribers.lock() {
-            subs.retain(|(_, tx)| match tx.try_send(Some(msg.clone())) {
+        if let Ok(mut hub) = self.hub.lock() {
+            let seq = hub.next_seq;
+            hub.next_seq += 1;
+            let msg = format!("id: {seq}\nevent: {event}\ndata: {payload}\n\n");
+            if hub.history.len() >= SSE_HISTORY_CAP {
+                hub.history.pop_front();
+            }
+            hub.history.push_back((seq, msg.clone()));
+            hub.listeners.retain(|(_, tx)| match tx.try_send(Some(msg.clone())) {
                 Ok(()) => true,
                 Err(mpsc::TrySendError::Full(_)) => {
                     let _ = tx.try_send(None);
@@ -145,8 +189,8 @@ impl JobManager {
 
     pub fn close_streams(&self) {
         self.streams_closed.store(true, Ordering::Release);
-        if let Ok(mut subs) = self.subscribers.lock() {
-            for (_, tx) in subs.drain(..) {
+        if let Ok(mut hub) = self.hub.lock() {
+            for (_, tx) in hub.listeners.drain(..) {
                 let _ = tx.try_send(None);
             }
         }
@@ -156,11 +200,15 @@ impl JobManager {
         if let Ok(mut g) = self.inner.lock() {
             g.closing = true;
         }
-        let _ = self.cancel();
+        let _ = self.cancel_with_grace(SHUTDOWN_GRACE_PERIOD);
     }
 
     pub fn cancel(&self) -> bool {
-        let snap = {
+        self.cancel_with_grace(CANCEL_GRACE_PERIOD)
+    }
+
+    fn cancel_with_grace(&self, grace: Duration) -> bool {
+        let (snap, pid_to_watch) = {
             let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             if !g.running {
                 return false;
@@ -171,11 +219,25 @@ impl JobManager {
                 let _ = stdin.flush();
             }
             g.revision += 1;
-            json!({
+            let snap = json!({
                 "jobs": g.jobs.iter().map(JobRecord::to_json).collect::<Vec<_>>(),
                 "revision": g.revision,
-            })
+            });
+            (snap, g.active_child_pid)
         };
+        if let Some(pid) = pid_to_watch {
+            let inner = self.inner.clone();
+            thread::spawn(move || {
+                thread::sleep(grace);
+                let still_same = inner
+                    .lock()
+                    .map(|g| g.running && g.cancel_requested && g.active_child_pid == Some(pid))
+                    .unwrap_or(false);
+                if still_same {
+                    kill_process_by_pid(pid);
+                }
+            });
+        }
         self.emit(
             "log",
             &json!({"line": "[CANCEL] Cancellation requested...", "level": "warn"}),
@@ -228,6 +290,100 @@ impl JobManager {
         true
     }
 
+    fn apply_plan_event(&self, ev: &Value) {
+        let Some(arr) = ev.get("jobs").and_then(|v| v.as_array()) else {
+            return;
+        };
+        if arr.is_empty() {
+            return;
+        }
+        let snap = {
+            let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            let mut next_jobs = Vec::with_capacity(arr.len());
+            for item in arr {
+                let id = item.get("id").and_then(|v| v.as_u64()).unwrap_or_else(|| {
+                    g.next_id += 1;
+                    g.next_id
+                });
+                let label = item
+                    .get("label")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("Task")
+                    .to_string();
+                let target = item
+                    .get("target")
+                    .and_then(|v| v.as_str())
+                    .map(|s| s.to_string());
+                let status = item
+                    .get("status")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("queued")
+                    .to_string();
+                let percent = item.get("percent").and_then(|v| v.as_i64()).unwrap_or(0);
+                let detail = item
+                    .get("detail")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("Queued")
+                    .to_string();
+                let tank = item
+                    .get("tank")
+                    .and_then(|v| v.as_str())
+                    .map(|s| s.to_string());
+                next_jobs.push(JobRecord {
+                    id,
+                    label,
+                    target,
+                    status,
+                    percent,
+                    detail,
+                    tank,
+                });
+            }
+            g.jobs = next_jobs;
+            g.revision += 1;
+            json!({
+                "jobs": g.jobs.iter().map(JobRecord::to_json).collect::<Vec<_>>(),
+                "revision": g.revision,
+            })
+        };
+        self.emit("queue", &snap);
+    }
+
+    fn apply_subjob_event(&self, ev: &Value) {
+        let sub_id = ev.get("id").and_then(|v| v.as_u64());
+        let sub_target = ev.get("target").and_then(|v| v.as_str());
+        let status = ev.get("status").and_then(|v| v.as_str()).unwrap_or("running");
+        let detail = ev.get("detail").and_then(|v| v.as_str()).unwrap_or("");
+        let percent = ev.get("percent").and_then(|v| v.as_i64());
+
+        let snap = {
+            let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            let found = g.jobs.iter_mut().find(|j| {
+                sub_id.map(|id| j.id == id).unwrap_or(false)
+                    || (sub_id.is_none()
+                        && sub_target.is_some()
+                        && j.target.as_deref() == sub_target)
+            });
+            if let Some(job) = found {
+                job.status = status.to_string();
+                if !detail.is_empty() {
+                    job.detail = detail.to_string();
+                }
+                if let Some(p) = percent {
+                    job.percent = p.clamp(0, 100);
+                } else if status == "done" {
+                    job.percent = 100;
+                }
+            }
+            g.revision += 1;
+            json!({
+                "jobs": g.jobs.iter().map(JobRecord::to_json).collect::<Vec<_>>(),
+                "revision": g.revision,
+            })
+        };
+        self.emit("queue", &snap);
+    }
+
     fn run_worker_thread(
         &self,
         job_id: u64,
@@ -271,10 +427,12 @@ impl JobManager {
             }
         };
 
+        let child_pid = child.id();
         let stdin = child.stdin.take();
         {
             let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             g.active_stdin = stdin;
+            g.active_child_pid = Some(child_pid);
             if g.cancel_requested {
                 if let Some(ref mut s) = g.active_stdin {
                     let _ = writeln!(s, r#"{{"cmd":"cancel"}}"#);
@@ -309,8 +467,14 @@ impl JobManager {
                 }
                 match serde_json::from_str::<Value>(trimmed) {
                     Ok(ev) => match ev.get("event").and_then(|v| v.as_str()) {
+                        Some("plan") => self.apply_plan_event(&ev),
+                        Some("subjob") => self.apply_subjob_event(&ev),
                         Some("progress") => {
-                            let pct = ev.get("percent").and_then(|v| v.as_i64()).unwrap_or(0).clamp(0, 100);
+                            let pct = ev
+                                .get("percent")
+                                .and_then(|v| v.as_i64())
+                                .unwrap_or(0)
+                                .clamp(0, 100);
                             let msg = ev
                                 .get("message")
                                 .and_then(|v| v.as_str())
@@ -329,13 +493,25 @@ impl JobManager {
                                 .filter(|s| !s.is_empty())
                                 .unwrap_or(&label)
                                 .to_string();
+                            let ev_job_id = ev.get("job_id").and_then(|v| v.as_u64());
                             let (prog_ev, snap) = {
                                 let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
                                 let mut job_target = ev
                                     .get("target")
                                     .and_then(|v| v.as_str())
                                     .map(|s| s.to_string());
-                                if let Some(job) = g.jobs.iter_mut().find(|j| j.id == job_id) {
+                                let target_id = ev_job_id.unwrap_or(job_id);
+                                let idx = g
+                                    .jobs
+                                    .iter()
+                                    .position(|j| j.id == target_id)
+                                    .or_else(|| {
+                                        job_target.as_deref().and_then(|t| {
+                                            g.jobs.iter().position(|j| j.target.as_deref() == Some(t))
+                                        })
+                                    })
+                                    .or_else(|| g.jobs.iter().position(|j| j.status == "running"));
+                                let matched_id = if let Some(job) = idx.and_then(|i| g.jobs.get_mut(i)) {
                                     job.percent = pct;
                                     if !msg.is_empty() {
                                         job.detail = msg.clone();
@@ -346,11 +522,14 @@ impl JobManager {
                                     if job_target.is_none() {
                                         job_target = job.target.clone();
                                     }
-                                }
+                                    job.id
+                                } else {
+                                    target_id
+                                };
                                 g.revision += 1;
                                 let rev = g.revision;
                                 let prog = json!({
-                                    "job_id": job_id,
+                                    "job_id": matched_id,
                                     "revision": rev,
                                     "target": job_target,
                                     "current": current,
@@ -406,9 +585,9 @@ impl JobManager {
         let status = child.wait().ok();
         let exit_code = status.and_then(|s| s.code()).unwrap_or(1);
 
-        // Drop active stdin handle cleanly
         if let Ok(mut g) = self.inner.lock() {
             g.active_stdin = None;
+            g.active_child_pid = None;
         }
 
         if let Some((err_msg, cancelled)) = final_error {
@@ -447,7 +626,7 @@ impl JobManager {
         let mut outcome_map = serde_json::Map::new();
         if let Some(Value::Object(res_obj)) = result_payload {
             for (k, v) in res_obj {
-                if k != "event" {
+                if k != "event" && k != "v" {
                     outcome_map.insert(k, v);
                 }
             }
@@ -460,28 +639,42 @@ impl JobManager {
             let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             let mut job_target: Option<String> = None;
             let mut job_label = String::new();
-            if let Some(job) = g.jobs.iter_mut().find(|j| j.id == job_id) {
-                job.status = if cancelled {
-                    "cancelled".to_string()
-                } else if ok {
-                    "done".to_string()
-                } else {
-                    "error".to_string()
-                };
-                if ok {
-                    job.percent = 100;
+            let multi = g.jobs.len() > 1;
+            for job in g.jobs.iter_mut() {
+                if job.id == job_id || (multi && job.status == "running") {
+                    job.status = if cancelled {
+                        "cancelled".to_string()
+                    } else if ok {
+                        "done".to_string()
+                    } else {
+                        "error".to_string()
+                    };
+                    if ok {
+                        job.percent = 100;
+                    }
+                    job.detail = message.to_string();
                 }
-                job.detail = message.to_string();
-                job_target = job.target.clone();
-                job_label = job.label.clone();
+                if job.id == job_id {
+                    job_target = job.target.clone();
+                    job_label = job.label.clone();
+                }
+            }
+            if job_label.is_empty() {
+                if let Some(first) = g.jobs.first() {
+                    job_target = first.target.clone();
+                    job_label = first.label.clone();
+                }
             }
             g.running = false;
             g.active_stdin = None;
+            g.active_child_pid = None;
             g.revision += 1;
             let rev = g.revision;
             outcome_map.insert("revision".into(), Value::from(rev));
             if let Some(ref t) = job_target {
-                outcome_map.entry("target".to_string()).or_insert_with(|| Value::String(t.clone()));
+                outcome_map
+                    .entry("target".to_string())
+                    .or_insert_with(|| Value::String(t.clone()));
             }
             let outcome = Value::Object(outcome_map);
             g.last_outcome = Some(outcome.clone());
@@ -506,6 +699,27 @@ impl JobManager {
     }
 }
 
+fn kill_process_by_pid(pid: u32) {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::Foundation::CloseHandle;
+        use windows_sys::Win32::System::Threading::{
+            OpenProcess, TerminateProcess, PROCESS_TERMINATE,
+        };
+        unsafe {
+            let handle = OpenProcess(PROCESS_TERMINATE, 0, pid);
+            if !handle.is_null() {
+                let _ = TerminateProcess(handle, 2);
+                CloseHandle(handle);
+            }
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = pid;
+    }
+}
+
 /// Find the best Python executable (bundled venv/runtime first, then PATH `python`).
 pub fn find_python_executable(app_root: &Path) -> String {
     if let Ok(env_py) = std::env::var("WOT_GIM_PYTHON") {
@@ -526,9 +740,14 @@ pub fn find_python_executable(app_root: &Path) -> String {
     "python".to_string()
 }
 
-/// Run a short-lived synchronous `python -m unified.worker <args...>` command and return the
-/// parsed `result` JSON event (Python exits immediately after).
-pub fn run_worker_sync(app_root: &Path, config_path: &Path, args: &[&str]) -> Result<Value, String> {
+/// Run a short-lived synchronous `python -m unified.worker <args...>` command with optional
+/// JSON on stdin and return the parsed `result` JSON event (or structured `AppError`).
+pub fn run_worker_sync_with_stdin(
+    app_root: &Path,
+    config_path: &Path,
+    args: &[&str],
+    stdin_payload: Option<&Value>,
+) -> AppResult<Value> {
     let python = find_python_executable(app_root);
     let mut cmd = Command::new(&python);
     cmd.arg("-u")
@@ -539,66 +758,11 @@ pub fn run_worker_sync(app_root: &Path, config_path: &Path, args: &[&str]) -> Re
         .args(args)
         .current_dir(app_root)
         .env("PYTHONIOENCODING", "utf-8")
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        cmd.creation_flags(CREATE_NO_WINDOW);
-    }
-
-    let output = cmd.output().map_err(|e| format!("Failed to launch worker: {e}"))?;
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let mut last_result: Option<Value> = None;
-    let mut last_error: Option<String> = None;
-    for line in stdout.lines() {
-        let trimmed = line.trim();
-        if trimmed.is_empty() {
-            continue;
-        }
-        if let Ok(ev) = serde_json::from_str::<Value>(trimmed) {
-            match ev.get("event").and_then(|v| v.as_str()) {
-                Some("result") => last_result = Some(ev),
-                Some("error") => {
-                    last_error = ev
-                        .get("message")
-                        .and_then(|v| v.as_str())
-                        .map(|s| s.to_string());
-                }
-                _ => {}
-            }
-        }
-    }
-    if let Some(res) = last_result {
-        return Ok(res);
-    }
-    if let Some(err) = last_error {
-        return Err(err);
-    }
-    Err(format!(
-        "Worker exited with status {:?}: {}",
-        output.status.code(),
-        String::from_utf8_lossy(&output.stderr).trim()
-    ))
-}
-
-/// Run a short-lived Python snippet on demand with a JSON object on stdin and a single JSON
-/// object on stdout, exiting immediately so Python uses 0 MB RAM when idle.
-pub fn run_python_json_helper(
-    app_root: &Path,
-    py_code: &str,
-    stdin_payload: &Value,
-) -> Result<(u16, Value), String> {
-    let python = find_python_executable(app_root);
-    let mut cmd = Command::new(&python);
-    cmd.arg("-c")
-        .arg(py_code)
-        .current_dir(app_root)
-        .env("PYTHONIOENCODING", "utf-8")
-        .stdin(Stdio::piped())
+        .stdin(if stdin_payload.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
 
@@ -611,35 +775,78 @@ pub fn run_python_json_helper(
 
     let mut child = cmd
         .spawn()
-        .map_err(|e| format!("Failed to launch Python helper ({python}): {e}"))?;
-    if let Some(mut stdin) = child.stdin.take() {
-        let bytes = serde_json::to_vec(stdin_payload).unwrap_or_else(|_| b"{}".to_vec());
-        let _ = stdin.write_all(&bytes);
+        .map_err(|e| AppError::worker(format!("Failed to launch worker: {e}")))?;
+
+    if let Some(payload) = stdin_payload {
+        if let Some(mut stdin) = child.stdin.take() {
+            let bytes = serde_json::to_vec(payload).unwrap_or_else(|_| b"{}".to_vec());
+            let _ = stdin.write_all(&bytes);
+        }
     }
-    let output = child
-        .wait_with_output()
-        .map_err(|e| format!("Python helper failed: {e}"))?;
+
+    let (tx, rx) = mpsc::channel();
+    thread::spawn(move || {
+        let _ = tx.send(child.wait_with_output());
+    });
+
+    let output = match rx.recv_timeout(SYNC_WORKER_TIMEOUT) {
+        Ok(Ok(out)) => out,
+        Ok(Err(e)) => return Err(AppError::worker(format!("Worker wait failed: {e}"))),
+        Err(_) => {
+            return Err(AppError::worker(format!(
+                "Worker timed out after {}s",
+                SYNC_WORKER_TIMEOUT.as_secs()
+            )))
+        }
+    };
+
     let stdout = String::from_utf8_lossy(&output.stdout);
-    for line in stdout.lines().rev() {
+    let mut last_result: Option<Value> = None;
+    let mut last_error: Option<AppError> = None;
+    for line in stdout.lines() {
         let trimmed = line.trim();
         if trimmed.is_empty() {
             continue;
         }
-        if let Ok(parsed) = serde_json::from_str::<Value>(trimmed) {
-            let status = parsed
-                .get("_status")
-                .and_then(|v| v.as_u64())
-                .map(|n| n as u16)
-                .unwrap_or(if output.status.success() { 200 } else { 500 });
-            let body = parsed.get("_body").cloned().unwrap_or(parsed);
-            return Ok((status, body));
+        if let Ok(ev) = serde_json::from_str::<Value>(trimmed) {
+            match ev.get("event").and_then(|v| v.as_str()) {
+                Some("result") => last_result = Some(ev),
+                Some("error") => {
+                    let msg = ev
+                        .get("message")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("Worker failed")
+                        .to_string();
+                    let code = ev
+                        .get("code")
+                        .and_then(|v| v.as_str())
+                        .map(ErrorCode::from_wire)
+                        .unwrap_or(ErrorCode::WorkerError);
+                    let mut err = AppError::new(code, msg);
+                    if let Some(details) = ev.get("details") {
+                        err = err.with_details(details.clone());
+                    }
+                    last_error = Some(err);
+                }
+                _ => {}
+            }
         }
     }
-    Err(format!(
-        "Python helper returned no JSON (exit {:?}): {}",
+    if let Some(res) = last_result {
+        return Ok(res);
+    }
+    if let Some(err) = last_error {
+        return Err(err);
+    }
+    Err(AppError::worker(format!(
+        "Worker exited with status {:?}: {}",
         output.status.code(),
         String::from_utf8_lossy(&output.stderr).trim()
-    ))
+    )))
+}
+
+pub fn run_worker_sync(app_root: &Path, config_path: &Path, args: &[&str]) -> AppResult<Value> {
+    run_worker_sync_with_stdin(app_root, config_path, args, None)
 }
 
 #[cfg(test)]
@@ -653,14 +860,14 @@ mod tests {
         for _ in 0..20 {
             drop(mgr.subscribe());
         }
-        assert_eq!(mgr.subscribers.lock().unwrap().len(), 1);
+        assert_eq!(mgr.hub.lock().unwrap().listeners.len(), 1);
         mgr.close_streams();
         assert_eq!(live.recv().unwrap(), None);
         assert_eq!(mgr.subscribe().recv().unwrap(), None);
     }
 
     #[test]
-    fn job_manager_initial_state_and_sse_broadcast() {
+    fn job_manager_initial_state_and_sse_replay() {
         let mgr = JobManager::new(PathBuf::from("."));
         assert!(!mgr.is_running());
         let st = mgr.state();
@@ -669,8 +876,31 @@ mod tests {
 
         let rx = mgr.subscribe();
         mgr.emit("log", &json!({"line": "hello", "level": "info"}));
-        let msg = rx.recv().unwrap().unwrap();
-        assert!(msg.starts_with("event: log\n"));
-        assert!(msg.contains("hello"));
+        mgr.emit("log", &json!({"line": "world", "level": "info"}));
+        let msg1 = rx.recv().unwrap().unwrap();
+        assert!(msg1.starts_with("id: 1\nevent: log\n"));
+        assert!(msg1.contains("hello"));
+
+        let replayed = mgr.subscribe_since(Some(1));
+        let missed = replayed.recv().unwrap().unwrap();
+        assert!(missed.starts_with("id: 2\nevent: log\n"));
+        assert!(missed.contains("world"));
+    }
+
+    #[test]
+    fn plan_and_subjob_events_update_jobs_list() {
+        let mgr = JobManager::new(PathBuf::from("."));
+        mgr.apply_plan_event(&json!({
+            "jobs": [
+                {"id": 1, "label": "Core", "target": "core", "status": "queued"},
+                {"id": 2, "label": "Tank A", "target": "tank_a", "status": "queued"}
+            ]
+        }));
+        let st = mgr.state();
+        assert_eq!(st["jobs"].as_array().unwrap().len(), 2);
+        mgr.apply_subjob_event(&json!({"id": 2, "status": "done", "detail": "Built"}));
+        let st2 = mgr.state();
+        assert_eq!(st2["jobs"][1]["status"], "done");
+        assert_eq!(st2["jobs"][1]["percent"], 100);
     }
 }

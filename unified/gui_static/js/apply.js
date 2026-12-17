@@ -1,12 +1,9 @@
+import { graphicsOptionKeys, programOptionKeys } from "./graphics_schema.js";
+
 // The one place that decides what the apply area says. It is a pure function of its inputs, so the hero on
 // the Garage page and the compact bar on every other page both render the same answer (see shell.js).
 
-export const GRAPHICS_OPTION_KEYS = [
-  "dynamic_shadows", "soft_scenery_shadows", "screen_space_reflections",
-  "water_effects", "terrain_visuals",
-  "exe_shadow_patch", "extend_shadow_detail", "universal_atlas", "sharp_scenery_shadows", "own_tank_sss",
-  "particle_optimization", "cpu_opt",
-];
+export const GRAPHICS_OPTION_KEYS = graphicsOptionKeys();
 
 export function countGraphicsOptions(shadows) {
   return GRAPHICS_OPTION_KEYS.filter((key) => Boolean(shadows?.[key])).length;
@@ -120,7 +117,7 @@ export function applyBlockers(plan, includeNative = true, shadows = null) {
   ].filter(([, reason]) => reason).map(([label, reason]) => `${label}: ${reason}`);
 }
 
-export const NATIVE_FEATURE_KEYS = ["exe_shadow_patch", "extend_shadow_detail", "universal_atlas", "cpu_opt"];
+export const NATIVE_FEATURE_KEYS = programOptionKeys();
 
 export function applyDetailGroups(units, plan, diff, tankNames = {}, shadows = null) {
   const labelsFor = (action) => units.filter((u) => u.action === action).map((u) => u.detail || u.label);

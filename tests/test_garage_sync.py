@@ -6,12 +6,10 @@ import json
 import os
 import struct
 import tempfile
-import threading
 import time
 import unittest
 from types import SimpleNamespace
 from unittest import mock
-import urllib.request
 import zipfile
 from pathlib import Path
 
@@ -22,8 +20,8 @@ for rel in ("textures/scripts", "unified"):
     p = str(REPO_ROOT / rel)
 
 from unified import unified_core  # noqa: E402
-from unified import web_gui  # noqa: E402
 from textures.scripts import wot_common  # noqa: E402
+from tests._rust_host import RustHostServer  # noqa: E402
 from unified.garage_sync import (  # noqa: E402
     PY27_MAGIC,
     build_py27_exec_pyc,
@@ -415,18 +413,12 @@ class TestGarageSync(unittest.TestCase):
             old_env = os.environ.get("WOT_GIM_GARAGE_SNAPSHOT")
             os.environ["WOT_GIM_GARAGE_SNAPSHOT"] = str(snap_path)
             try:
-                server, port = web_gui.start_server(port=0, config_path=str(cfg_path))
-                thread = threading.Thread(target=server.serve_forever, daemon=True)
-                thread.start()
-                try:
-                    with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/garage", timeout=5) as resp:
-                        data = json.load(resp)
+                with RustHostServer(cfg_path, data_dir=tmp) as host:
+                    st, data, _ = host.request("GET", "/api/garage")
+                    self.assertEqual(st, 200)
                     self.assertTrue(data["available"])
                     self.assertEqual(data["equipped_camo_entries"], [camo_entry])
                     self.assertIn("GB59_Cruiser_Mk_IV", data["vehicles"])
-                finally:
-                    server.shutdown()
-                    server.server_close()
             finally:
                 if old_env is None:
                     os.environ.pop("WOT_GIM_GARAGE_SNAPSHOT", None)

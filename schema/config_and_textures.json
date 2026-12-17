@@ -1,0 +1,75 @@
+{
+  "schema_version": 1,
+  "fixed_models": {
+    "am": "4x-PBRify_UpscalerSPANV4",
+    "anm": "4x-Normal-RG0-DXT5nm",
+    "mask": "4xLSDIRCompactC3"
+  },
+  "defaults": {
+    "tank_am_scale": 4,
+    "tank_anm_scale": 2,
+    "camo_scale": 4,
+    "attachment_scale": 2
+  },
+  "scale_choices": {
+    "tank_am_scale": [2, 4],
+    "tank_anm_scale": [1, 2, 4],
+    "camo_scale": [2, 4],
+    "attachment_scale": [2, 4]
+  },
+  "fast_mode_defaults": {
+    "tank_am_scale": 2,
+    "camo_scale": 2
+  },
+  "upscale_modes": ["ai", "light", "fast"],
+  "compute_modes": ["auto", "gpu", "cpu"],
+  "legacy_cpu_compute_modes": ["cpu", "npu", "npu+cpu"],
+  "texture_rules": {
+    "tank_max_edge": 8192,
+    "camo_max_edge": 4096,
+    "camo_encodings": ["DXT1", "DXT3", "DXT5", "BC7_UNORM", "BC7_UNORM_SRGB"],
+    "excluded_tank_tokens": ["crash", "_proxy_", "_damage_", "/damage/", "destroyed"],
+    "hd_vehicle_pkg_prefix": "vehicles_level_",
+    "hd_vehicle_pkg_marker": "_hd",
+    "hd_vehicle_extra_pkgs": ["particles_hd.pkg"],
+    "tank_suffixes": {
+      "AM": "_AM_hd.dds",
+      "ANM": "_ANM_hd.dds"
+    },
+    "skin_dirs": ["_skin", "_skins"],
+    "part_rules": [
+      {"id": "hull", "label": "Hull", "keywords": ["hull"]},
+      {"id": "turret", "label": "Turret", "keywords": ["turret"]},
+      {"id": "gun", "label": "Gun", "keywords": ["gun", "cannon"]},
+      {"id": "chassis", "label": "Chassis", "keywords": ["chassis", "track"]},
+      {"id": "other", "label": "Other", "keywords": []}
+    ]
+  },
+  "packages": {
+    "core": "zzz_wotgim_core.wotmod",
+    "streaming": "zzz_wotgim_streaming.wotmod",
+    "camos": "wotgim_camos.wotmod",
+    "attachments": "wotgim_attachments.wotmod",
+    "replay_studio": "wotgim_camera_studio.wotmod",
+    "legacy": [
+      "cruiser_iv_8k_textures.wotmod",
+      "z_cruiser_iv_8k_streaming.wotmod",
+      "z_tank_4k_streaming.wotmod",
+      "zzz_tank_4k_streaming.wotmod",
+      "camos_4k.wotmod"
+    ],
+    "superseded": [
+      "zzz_wot_unified_v1_core.wotmod",
+      "zz_eu_dynamic_tank_shadows.wotmod",
+      "zz_eu_all_tanks_water_effects.wotmod",
+      "zz_eu_visual_optimizations.wotmod",
+      "zzz_tank_4k_streaming.wotmod",
+      "zzz_wotgim_streaming.wotmod",
+      "z_tank_4k_streaming.wotmod",
+      "zz_shadows_300m.wotmod",
+      "cruiser_iv_8k_textures.wotmod",
+      "z_cruiser_iv_8k_streaming.wotmod",
+      "camos_4k.wotmod"
+    ]
+  }
+}

@@ -80,6 +80,7 @@ fn parse_cli() -> CliArgs {
                 }
             }
             "--headless" | "--no-window" => headless = true,
+            "--tray" => {}
             "--bench" => bench = true,
             _ => {}
         }
@@ -382,6 +383,34 @@ fn main() {
         return;
     }
 
+    let job_mgr = JobManager::new(app_root.clone());
+
+    if cli.headless {
+        let quit_flag = Arc::new(AtomicBool::new(false));
+        let server = match LoopbackServer::start(
+            cli.port,
+            app_root,
+            data_root,
+            config_path,
+            job_mgr,
+            Arc::new(HeadlessCallbacks::new(quit_flag.clone())),
+        ) {
+            Ok(s) => s,
+            Err(err) => {
+                eprintln!("[WOT-GIM] Failed to start server: {err}");
+                std::process::exit(1);
+            }
+        };
+        use std::io::Write;
+        println!("http://127.0.0.1:{}/", server.port);
+        let _ = std::io::stdout().flush();
+        while !quit_flag.load(Ordering::Acquire) {
+            std::thread::sleep(std::time::Duration::from_millis(200));
+        }
+        server.shutdown();
+        return;
+    }
+
     let digest = workspace_digest(&config_path);
     let port_file = port_file_path(&digest);
 
@@ -405,34 +434,6 @@ fn main() {
             None
         }
     };
-
-    let job_mgr = JobManager::new(app_root.clone());
-
-    if cli.headless {
-        let quit_flag = Arc::new(AtomicBool::new(false));
-        let server = match LoopbackServer::start(
-            cli.port,
-            app_root,
-            data_root,
-            config_path,
-            job_mgr,
-            Arc::new(HeadlessCallbacks::new(quit_flag.clone())),
-        ) {
-            Ok(s) => s,
-            Err(err) => {
-                eprintln!("[WOT-GIM] Failed to start server: {err}");
-                std::process::exit(1);
-            }
-        };
-        let _ = fs::write(&port_file, server.port.to_string());
-        println!("http://127.0.0.1:{}/", server.port);
-        while !quit_flag.load(Ordering::Acquire) {
-            std::thread::sleep(std::time::Duration::from_millis(200));
-        }
-        server.shutdown();
-        let _ = fs::remove_file(&port_file);
-        return;
-    }
 
     // Native Desktop WebView2 + System Tray Host
     let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();

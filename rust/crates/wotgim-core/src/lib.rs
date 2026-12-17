@@ -2,10 +2,13 @@
 
 pub mod config;
 pub mod dds;
+pub mod error;
+pub mod migrate;
 pub mod packed_xml;
 pub mod paths;
 pub mod pkg_index;
 pub mod replays;
+pub mod schema;
 pub mod status;
 pub mod win32;
 pub mod worker;

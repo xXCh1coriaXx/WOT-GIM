@@ -337,7 +337,14 @@ pub fn decode_bc2(width: u32, height: u32, src: &[u8]) -> Result<RgbaImage, Stri
 
 /// Decode a DDS byte slice (selecting a lower mip when generating small thumbnails for speed!).
 pub fn decode_dds(data: &[u8], max_edge: u32) -> Result<RgbaImage, String> {
+    decode_level(data, max_edge, None)
+}
+
+fn decode_level(data: &[u8], max_edge: u32, mip: Option<u32>) -> Result<RgbaImage, String> {
     let hdr = parse_dds_header(data)?;
+    if mip.is_some_and(|level| level >= hdr.mips || level > 13) {
+        return Err("Missing DDS mip".into());
+    }
     if hdr.width == 0 || hdr.height == 0 {
         return Err("DDS has zero dimensions".into());
     }
@@ -353,15 +360,16 @@ pub fn decode_dds(data: &[u8], max_edge: u32) -> Result<RgbaImage, String> {
         let mut chosen_off = off;
         let mut chosen_w = w;
         let mut chosen_h = h;
-        for _ in 0..hdr.mips {
+        for level in 0..hdr.mips {
             let sz = calc_dxt_mip_size(w, h, &enc);
             if off + sz > data.len() {
+                if mip.is_some() { return Err("Truncated DDS mip".into()); }
                 break;
             }
             chosen_off = off;
             chosen_w = w;
             chosen_h = h;
-            if w.max(h) <= max_edge.saturating_mul(2) {
+            if mip.map_or(w.max(h) <= max_edge.saturating_mul(2), |n| n == level) {
                 break;
             }
             off += sz;
@@ -375,6 +383,8 @@ pub fn decode_dds(data: &[u8], max_edge: u32) -> Result<RgbaImage, String> {
             "DXT5" => decode_bc3(chosen_w, chosen_h, slice),
             _ => unreachable!(),
         }
+    } else if mip.unwrap_or(0) > 0 {
+        Err("Unsupported mip format".into())
     } else if (hdr.pf_flags & 0x40) != 0 && hdr.rgb_bitcount == 32 {
         let need = (hdr.width as usize) * (hdr.height as usize) * 4;
         if data.len() < hdr.data_offset + need {
@@ -652,16 +662,24 @@ pub fn cached_archive_png(archive_path: &str, entry: &str) -> Result<Vec<u8>, St
 
 /// Decode a DDS entry from a `.pkg`/`.wotmod` into PNG bytes (caching thumbnails in the LRU).
 pub fn render_archive_dds_png(
+    mip: u32,
     archive_path: &str,
     entry: &str,
     thumbnail: bool,
     normal_map: bool,
     palette: &[[u8; 4]],
 ) -> Result<Vec<u8>, String> {
+    let lower;
+    let (entry, level) = if mip > 0 && entry.to_ascii_lowercase().ends_with("_hd.dds") {
+        lower = format!("{}.dds", &entry[..entry.len() - 7]);
+        (lower.as_str(), mip - 1)
+    } else {
+        (entry, mip)
+    };
     let (sz, mt) = crate::paths::file_stat_token(Path::new(archive_path))
         .ok_or_else(|| "Texture archive not found".to_string())?;
     let key = format!(
-        "dds|{archive_path}|{entry}|{sz}|{mt}|{thumbnail}|{normal_map}|{palette:?}"
+        "dds|{mip}|{archive_path}|{entry}|{sz}|{mt}|{thumbnail}|{normal_map}|{palette:?}"
     );
     if thumbnail {
         if let Ok(mut g) = lru().lock() {
@@ -675,7 +693,12 @@ pub fn render_archive_dds_png(
     let mut zf = zip.by_name(entry).map_err(|e| e.to_string())?;
     let mut raw = Vec::new();
     zf.read_to_end(&mut raw).map_err(|e| e.to_string())?;
-    let png = render_dds_preview_png(&raw, thumbnail, normal_map, palette)?;
+    let png = if mip == 0 {
+        render_dds_preview_png(&raw, thumbnail, normal_map, palette)?
+    } else {
+        let rgba = decode_level(&raw, u32::MAX, Some(level))?;
+        render_rgba_preview_png(&rgba, thumbnail, normal_map, palette)?
+    };
     if thumbnail {
         if let Ok(mut g) = lru().lock() {
             g.put(key, png.clone());
@@ -728,6 +751,16 @@ mod tests {
         buf[84..88].copy_from_slice(fourcc);
         buf.extend_from_slice(payload);
         buf
+    }
+
+    #[test]
+    fn exact_mip_checks_dimensions_and_bounds() {
+        let mut dds = make_synthetic_dds(b"DXT1", 8, 8, &[0; 40]);
+        dds[28..32].copy_from_slice(&2u32.to_le_bytes());
+        assert_eq!(decode_level(&dds, u32::MAX, Some(1)).unwrap().width, 4);
+        assert!(decode_level(&dds, u32::MAX, Some(2)).is_err());
+        dds.pop();
+        assert!(decode_level(&dds, u32::MAX, Some(1)).is_err());
     }
 
     #[test]

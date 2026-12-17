@@ -1,5 +1,14 @@
 # Guide for agents
 
+## MCP Development
+
+Use `wot_gim` MCP + **Development** tab as shared work record (never edit DB/seed directly):
+
+1. `roadmap_get`/`task_list` -> `task_get` -> `task_claim` (reuse IDs; `task_create` once if new).
+2. Use MCP for applicable builds/tests/inspection/UI. Use local tools for edits and safe checks MCP cannot run.
+3. Use `task_update`, tick verified criteria with `task_check`, then tick the task via `task_complete` with evidence. Read back via `task_get`.
+4. Stop/handoff via `task_handoff` (evidence, next step); never tick unverified boxes.
+
 Windows-only Python 3.12 + Rust (`x86_64-pc-windows-gnu`) app for World of Tanks (EU) mods. Shell: PowerShell 5.1 (`;` to chain).
 
 ## Navigation (read minimal files)
@@ -23,6 +32,9 @@ Windows-only Python 3.12 + Rust (`x86_64-pc-windows-gnu`) app for World of Tanks
 ## Build & config invariants
 
 - `.wotmod` archives must use `ZIP_STORED`.
+- Consolidated host: Rust (`wot-gim.exe`) owns HTTP/WebView2/tray/SSE; Python `unified.worker` runs jobs via JSONL `"v": 1`.
+- SSoT schemas: `schema/{graphics_settings,config_and_textures}.json`; config `schema_version` (`1`) auto-migrates + `config.v{N}.bak.json` (422 if >1).
+- Structured errors: `unified/core/errors.py` (`GimError`) & `wotgim-core/src/error.rs` (`AppError`).
 - Check `_core_config_signature()` before editing Python, in-game, or shader build inputs.
 - Keep fixed AI models and config semantics: `Default` = no tank override; never add `camo_textures` to default config.
 - Keep old config compatibility: `normalize_shadows()` drops removed options; legacy stock profiles disable EXE/proxy options.

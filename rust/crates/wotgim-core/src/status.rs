@@ -3,10 +3,14 @@
 
 use crate::config::{
     config_revision, effective_camo_scale, effective_tank_am_scale, effective_tank_anm_scale,
-    fixed_models_json, hex_lower, list_installed_models, load_canonical_config, normalize_defaults,
-    normalize_shadows, normalize_tank_wotmod, selected_attachment_ids, selected_camo_paths,
-    tank_key_for, ATTACHMENT_WOTMOD, CAMOS_WOTMOD, CORE_WOTMOD, NATIVE_FEATURE_KEYS,
-    REPLAY_STUDIO_WOTMOD, SUPERSEDED_WOTMODS,
+    fixed_models_json, hex_lower, list_installed_models,
+    load_canonical_config_result, normalize_defaults, normalize_shadows, normalize_tank_wotmod,
+    selected_attachment_ids, selected_camo_paths, tank_key_for, ATTACHMENT_WOTMOD, CAMOS_WOTMOD,
+    CORE_WOTMOD, REPLAY_STUDIO_WOTMOD, SUPERSEDED_WOTMODS,
+};
+use crate::error::AppResult;
+use crate::schema::{
+    client_specific_vfs_keys, graphics_schema_json, native_feature_keys, vfs_feature_keys,
 };
 use crate::paths::{
     default_storage_dirs, detect_client_paths, dir_size_and_free, file_stat_token, find_game_dirs,
@@ -24,15 +28,6 @@ use std::fs::{self, File};
 use std::io::{BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
-
-const VFS_FEATURE_KEYS: &[&str] = &[
-    "dynamic_shadows",
-    "soft_scenery_shadows",
-    "screen_space_reflections",
-    "water_effects",
-    "terrain_visuals",
-    "particle_optimization",
-];
 
 // ============================================================================
 // Fast Cached File SHA-256 & .wotmod Metadata Inspector
@@ -913,7 +908,7 @@ fn inspect_native_shadow(
     });
 
     let mut feature_states = Map::new();
-    for key in NATIVE_FEATURE_KEYS {
+    for key in native_feature_keys() {
         let want = shadows.get(*key).and_then(|v| v.as_bool()).unwrap_or(false);
         let active = match *key {
             "exe_shadow_patch" => exe_insp.shadow_patched,
@@ -1025,7 +1020,7 @@ pub fn get_unified_status(
     let core_rebuild = core_built && !core_sig_ok;
     let core_synced = core_copy_synced && core_sig_ok;
     let mut core_features = Map::new();
-    for k in VFS_FEATURE_KEYS {
+    for k in vfs_feature_keys() {
         core_features.insert(
             (*k).to_string(),
             Value::Bool(shadows_cfg.get(*k).and_then(|v| v.as_bool()).unwrap_or(false)),
@@ -1246,11 +1241,11 @@ pub fn get_unified_status(
     }
 
     let mut shadow_features = Map::new();
-    for key in VFS_FEATURE_KEYS {
+    for key in vfs_feature_keys() {
         let want = shadows_cfg.get(*key).and_then(|v| v.as_bool()).unwrap_or(false);
         let (st, detail) = if *key == "particle_optimization" && want && !particle_conflicts.is_empty() {
             ("conflict", "Duplicate standalone particle mod found in mods folder")
-        } else if *key == "particle_optimization" && want && !client_match {
+        } else if client_specific_vfs_keys().contains(key) && want && !client_match {
             ("paused", "Paused until WOT G.I.M supports this game version")
         } else if want {
             if core_synced {
@@ -1519,14 +1514,14 @@ pub fn git_info_fast(app_root: &Path) -> Value {
 }
 
 /// Build the exact `GET /api/bootstrap` payload matching `@backend-perf`'s #10 schema.
-pub fn bootstrap_payload(
+pub fn bootstrap_payload_result(
     config_path: &Path,
     app_root: &Path,
     data_root: &Path,
     job_state: &Value,
     rescan: bool,
-) -> Result<Value, String> {
-    let cfg = load_canonical_config(config_path)?;
+) -> AppResult<Value> {
+    let cfg = load_canonical_config_result(config_path)?;
     let rev = config_revision(&cfg);
     let paths = resolve_storage_paths(&cfg, data_root);
     let game_dir = cfg.get("game_dir").and_then(|v| v.as_str()).unwrap_or("");
@@ -1586,7 +1581,19 @@ pub fn bootstrap_payload(
         "game_running": is_wot_running(),
         "available_models": list_installed_models(app_root),
         "fixed_models": fixed_models_json(),
+        "graphics_schema": graphics_schema_json(),
     }))
+}
+
+pub fn bootstrap_payload(
+    config_path: &Path,
+    app_root: &Path,
+    data_root: &Path,
+    job_state: &Value,
+    rescan: bool,
+) -> Result<Value, String> {
+    bootstrap_payload_result(config_path, app_root, data_root, job_state, rescan)
+        .map_err(|e| e.message)
 }
 
 /// Build `GET /api/storage` payload natively.

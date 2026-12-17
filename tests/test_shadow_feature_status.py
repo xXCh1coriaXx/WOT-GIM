@@ -93,7 +93,8 @@ class VfsFeatureTests(NativeFixture):
         self.assertEqual(list(feats), [
             "dynamic_shadows", "soft_scenery_shadows", "screen_space_reflections",
             "water_effects", "terrain_visuals", "particle_optimization",
-            "exe_shadow_patch", "extend_shadow_detail", "universal_atlas", "cpu_opt"])
+            "exe_shadow_patch", "extend_shadow_detail", "universal_atlas",
+            "sharp_scenery_shadows", "own_tank_sss", "cpu_opt"])
 
     def test_particle_optimization_states_and_duplicate_standalone_mods(self):
         off, _ = self.features(cfg())

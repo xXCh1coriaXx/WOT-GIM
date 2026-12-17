@@ -278,7 +278,10 @@ class DeploymentSafetyTests(unittest.TestCase):
 
     def test_core_cancel_keeps_previous_archive(self):
         import threading
-        from test_unified import TestUnifiedWebGUI
+        try:
+            from tests.test_unified import TestUnifiedWebGUI
+        except ImportError:
+            from test_unified import TestUnifiedWebGUI
         game, _ = TestUnifiedWebGUI()._make_synthetic_client(Path(self.temp.name) / 'synthetic')
         cfg = {'game_dir': str(game), 'profile': 'stock', 'tanks': [],
                'shadows': {'dynamic_shadows': False, 'soft_scenery_shadows': False, 'water_effects': False, 'terrain_visuals': False}}
@@ -387,18 +390,28 @@ class PackageNameValidationTests(unittest.TestCase):
             self.assertEqual(sorted(p.name for p in Path(tmp).iterdir()), ['config.json'])
 
     def test_settings_save_validation_rejects_package_collisions(self):
-        from unified.web import config_api
-        cfg = {'game_dir': '', 'tanks': [{'key': 't1', 'wotmod': core.CORE_WOTMOD}]}
-        with self.assertRaisesRegex(ValueError, 'WOT G.I.M uses it'):
-            config_api._validate_and_normalize_config(cfg, {}, 'config.json')
+        from tests._rust_host import RustHostServer
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg_path = Path(tmp) / "config.json"
+            cfg_path.write_text('{"schema_version": 1, "game_dir": "", "tanks": []}', encoding="utf-8")
+            with RustHostServer(cfg_path, data_dir=tmp) as host:
+                _, cur, _ = host.request("GET", "/api/config")
+                st, data, _ = host.request(
+                    "POST",
+                    "/api/config",
+                    body={"config": {"game_dir": "", "tanks": [{"key": "t1", "wotmod": core.CORE_WOTMOD}]}, "revision": cur["revision"]},
+                    auth=True,
+                )
+                self.assertEqual(st, 400)
+                self.assertIn("WOT G.I.M uses it", data["error"])
 
 
 class IndividualBuildInstallTests(unittest.TestCase):
     """Tank and camouflage builds install into a missing mods folder on their own, after the game check."""
 
     def setUp(self):
-        from unified.web import shadows_api
-        self.api = shadows_api
+        from unified import worker
+        self.worker = worker
         tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.mods = tmp / 'game' / 'mods' / '9.9'
         self.out = tmp / 'out'
@@ -406,10 +419,8 @@ class IndividualBuildInstallTests(unittest.TestCase):
         self.order = []
         self.deployment = mock.Mock(game_dir=str(tmp / 'game'), mods_dir=str(self.mods))
         self.deployment.require_current.side_effect = lambda **kw: self.order.append(('check', kw))
-        self.enterContext(mock.patch.object(shadows_api, '_wg', side_effect=lambda _name, default: default))
-        self.enterContext(mock.patch.object(shadows_api, '_runtime_paths', return_value={
+        self.enterContext(mock.patch.object(worker, '_runtime_paths', return_value={
             'out_dir': str(self.out), 'cache_dir': str(self.out)}))
-        self.ops = shadows_api._make_build_runtime({'tanks': []}, self.deployment, mock.Mock(max_parallel=1))
 
     def built(self, name, meta_id):
         def build(**_kwargs):
@@ -420,34 +431,45 @@ class IndividualBuildInstallTests(unittest.TestCase):
         return build
 
     def test_single_tank_build_creates_the_missing_mods_folder(self):
+        import threading
+        from textures.scripts import build_mod
+        from unified import unified_core
         spec = {'wotmod': 'wotgim_tank_t1.wotmod'}
-        with mock.patch.object(self.api, 'resolve_albedo_tank_specs', return_value={'t1': spec}), \
-             mock.patch.object(self.api, 'build_texture_wotmod',
+        with mock.patch.object(unified_core, 'resolve_albedo_tank_specs', return_value={'t1': spec}), \
+             mock.patch.object(build_mod, 'build_texture_wotmod',
                                side_effect=self.built(spec['wotmod'], wot_common.tank_meta_id('t1'))):
-            self.ops['build_single_tank']('t1', None, None)
+            ops = self.worker._build_runtime({'tanks': []}, self.deployment)
+            ops['build_tank']('t1', None, threading.Event())
         self.assertTrue((self.mods / spec['wotmod']).is_file())
         self.assertEqual(self.order, [('check', {}), ('build', spec['wotmod']), ('check', {'game_closed': True})])
 
     def test_camouflage_build_creates_the_missing_mods_folder(self):
-        with mock.patch.object(self.api, 'selected_camo_paths', return_value={'c'}), \
-             mock.patch.object(self.api, 'resolve_camo_specs', return_value=['spec']), \
-             mock.patch.object(self.api, 'build_camos_wotmod',
+        import threading
+        from textures.scripts import build_mod, wot_discovery
+        with mock.patch.object(wot_discovery, 'selected_camo_paths', return_value={'c'}), \
+             mock.patch.object(wot_discovery, 'resolve_camo_specs', return_value=['spec']), \
+             mock.patch.object(build_mod, 'build_camos_wotmod',
                                side_effect=self.built(core.CAMOS_WOTMOD, wot_common.CAMOS_META_ID)):
-            self.ops['build_camos'](None, None)
+            ops = self.worker._build_runtime({'tanks': []}, self.deployment)
+            ops['build_camos'](None, threading.Event())
         self.assertTrue((self.mods / core.CAMOS_WOTMOD).is_file())
         self.assertEqual(self.order[-1], ('check', {'game_closed': True}))
 
     def test_running_game_stops_the_install_before_the_folder_is_created(self):
+        import threading
+        from textures.scripts import build_mod
+        from unified import unified_core
         spec = {'wotmod': 'wotgim_tank_t1.wotmod'}
         def check(**kw):
             if kw.get('game_closed'):
                 raise RuntimeError('Close World of Tanks')
         self.deployment.require_current.side_effect = check
-        with mock.patch.object(self.api, 'resolve_albedo_tank_specs', return_value={'t1': spec}), \
-             mock.patch.object(self.api, 'build_texture_wotmod',
+        with mock.patch.object(unified_core, 'resolve_albedo_tank_specs', return_value={'t1': spec}), \
+             mock.patch.object(build_mod, 'build_texture_wotmod',
                                side_effect=self.built(spec['wotmod'], wot_common.tank_meta_id('t1'))):
+            ops = self.worker._build_runtime({'tanks': []}, self.deployment)
             with self.assertRaisesRegex(RuntimeError, 'Close World of Tanks'):
-                self.ops['build_single_tank']('t1', None, None)
+                ops['build_tank']('t1', None, threading.Event())
         self.assertFalse(self.mods.exists())
 
 

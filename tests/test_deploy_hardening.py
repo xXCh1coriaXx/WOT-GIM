@@ -1,3 +1,4 @@
+import json
 import os
 import tempfile
 import time
@@ -8,7 +9,7 @@ from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 from unified import unified_core as core
-from unified import web_gui
+from tests._rust_host import RustHostServer
 
 
 def make_wotmod(path: Path, meta_id=None):
@@ -22,15 +23,14 @@ from unified.core import deployer as core_deployer  # noqa: E402
 
 class FrameProtectionTests(unittest.TestCase):
     def test_end_headers_adds_frame_protection(self):
-        handler_type = web_gui.make_handler('', web_gui.JobManager())
-        handler = handler_type.__new__(handler_type)
-        sent = []
-        handler.send_header = lambda k, v: sent.append((k, v))
-        with mock.patch('http.server.BaseHTTPRequestHandler.end_headers') as base:
-            handler.end_headers()
-        base.assert_called_once()
-        self.assertIn(('X-Frame-Options', 'DENY'), sent)
-        self.assertIn(('Content-Security-Policy', "frame-ancestors 'none'"), sent)
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg_path = Path(tmp) / "config.json"
+            cfg_path.write_text(json.dumps({"schema_version": 1, "game_dir": tmp, "tanks": []}), encoding="utf-8")
+            with RustHostServer(cfg_path, data_dir=tmp) as host:
+                st, _body, hdrs = host.request("GET", "/api/session")
+                self.assertEqual(st, 200)
+                self.assertEqual(hdrs.get("x-frame-options"), "DENY")
+                self.assertEqual(hdrs.get("content-security-policy"), "frame-ancestors 'none'")
 
 
 class AtomicCopyTests(unittest.TestCase):

@@ -1,15 +1,11 @@
-import os
-import struct
 import tempfile
 import unittest
-import zipfile
 from pathlib import Path
 from unittest import mock
 
 from unified import unified_core as core
 from textures.scripts import verify_mod
 from unified import verify_unified
-from unified import web_gui
 
 
 class StatusEfficiencyTests(unittest.TestCase):
@@ -55,28 +51,6 @@ class StatusEfficiencyTests(unittest.TestCase):
             self.assertEqual(status["replay_studio"]["wotmod"], core.REPLAY_STUDIO_WOTMOD)
             self.assertEqual(status["attachments"]["wotmod"], core.ATTACHMENT_WOTMOD)
 
-    def test_texture_dimensions_refresh_when_archive_is_replaced(self):
-        def write_archive(path, width):
-            dds = bytearray(128)
-            dds[:4] = b"DDS "
-            struct.pack_into("<IIIIIII", dds, 4, 124, 0x81007, 4, width, 16, 0, 1)
-            struct.pack_into("<II4s", dds, 76, 32, 4, b"DXT5")
-            with zipfile.ZipFile(path, "w") as archive:
-                archive.writestr("texture.dds", dds)
-
-        with tempfile.TemporaryDirectory() as temp_dir:
-            path = Path(temp_dir, "test.wotmod")
-            replacement = path.with_suffix(".tmp")
-            write_archive(path, 4)
-            first = web_gui._archive_dds_dims(path)
-            self.assertEqual(first, {"texture.dds": (4, 4)})
-            self.assertIs(web_gui._archive_dds_dims(path), first)
-            stamp = path.stat()
-            write_archive(replacement, 8)
-            os.utime(replacement, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
-            replacement.replace(path)
-            self.assertEqual(web_gui._archive_dds_dims(path), {"texture.dds": (8, 4)})
-
     def test_precache_log_reuses_stamp_and_tracks_replacement_and_append(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             log = Path(temp_dir) / "game.log"
@@ -103,17 +77,6 @@ class StatusEfficiencyTests(unittest.TestCase):
             metadata.write_text("build number two", encoding="utf-8")
             with self.assertRaisesRegex(RuntimeError, "client changed"):
                 target.require_current()
-
-    def test_duplicate_workspace_reports_existing_bound_port(self):
-        with tempfile.TemporaryDirectory() as temp_dir:
-            config = str(Path(temp_dir) / "config.json")
-            server, port = web_gui.start_server(0, config)
-            try:
-                with self.assertRaises(web_gui.WorkspaceAlreadyOpen) as duplicate:
-                    web_gui.start_server(0, config)
-                self.assertEqual(duplicate.exception.port, port)
-            finally:
-                server.server_close()
 
 
 if __name__ == "__main__":

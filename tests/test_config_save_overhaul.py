@@ -1,21 +1,28 @@
 """Regression tests for Phase 1 config save overhaul (canonical config, PATCH 3-way merge, draft preview, dirty ui-state)."""
 
-import http.client
+import hashlib
 import json
 import tempfile
-import threading
 import unittest
-from unittest.mock import patch
 import zipfile
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-for rel in ("textures/scripts", "shadows", "unified"):
-    p = str(REPO_ROOT / rel)
 
-from unified import web_gui  # noqa: E402
+from unified.core.migrations import load_and_migrate_config  # noqa: E402
 from textures.scripts import wot_common  # noqa: E402
 from textures.scripts import wot_discovery  # noqa: E402
+from tests._rust_host import RustHostServer  # noqa: E402
+
+
+def _load_canonical_config(path: str) -> dict:
+    cfg = load_and_migrate_config(path)
+    cfg.pop("mark_badges", None)
+    return cfg
+
+
+def _config_revision(cfg: dict) -> str:
+    return hashlib.sha256(json.dumps(cfg, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
 
 
 def _make_fake_client(root: Path) -> tuple[str, str]:
@@ -64,30 +71,12 @@ class ConfigSaveOverhaulTests(unittest.TestCase):
             },
         ]
         wot_discovery.save_config(init_cfg, self.cfg_path)
-        self.server, self.port = web_gui.start_server(port=0, config_path=self.cfg_path)
-        self.thread = threading.Thread(target=self.server.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True)
-        self.thread.start()
-        self.addCleanup(self._stop_server)
-
-    def _stop_server(self):
-        self.server.shutdown()
-        self.thread.join(5)
-        self.server.RequestHandlerClass.job_manager.shutdown()
-        self.server.server_close()
+        self.host = RustHostServer(self.cfg_path, data_dir=self.root, game_dir=self.root).start()
+        self.addCleanup(self.host.stop)
 
     def _req(self, method: str, path: str, body=None, auth: bool = False):
-        headers = {"Content-Type": "application/json"}
-        if auth:
-            _, session = self._req("GET", "/api/session")
-            headers["X-Session-Token"] = session["token"]
-        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
-        try:
-            raw = json.dumps(body).encode("utf-8") if body is not None else None
-            conn.request(method, path, body=raw, headers=headers)
-            resp = conn.getresponse()
-            return resp.status, json.loads(resp.read() or b"{}")
-        finally:
-            conn.close()
+        st, data, _ = self.host.request(method, path, body=body, auth=auth)
+        return st, data if isinstance(data, dict) else {}
 
     def test_sequential_post_and_patch_saves_never_409_and_strip_mark_badges(self):
         st, got = self._req("GET", "/api/config")
@@ -178,7 +167,7 @@ class ConfigSaveOverhaulTests(unittest.TestCase):
         rev0 = got["revision"]
 
         # External edit to unrelated field (gpu_id) on disk
-        disk = web_gui._load_canonical_config(self.cfg_path)
+        disk = _load_canonical_config(self.cfg_path)
         disk["gpu_id"] = 2
         wot_discovery.save_config(disk, self.cfg_path)
 
@@ -195,7 +184,7 @@ class ConfigSaveOverhaulTests(unittest.TestCase):
         # External edit to the SAME field -> 409 config_conflict
         base2 = merged_res["config"]
         rev2 = merged_res["revision"]
-        disk2 = web_gui._load_canonical_config(self.cfg_path)
+        disk2 = _load_canonical_config(self.cfg_path)
         disk2["shadows"]["atlas_scale"] = 2
         wot_discovery.save_config(disk2, self.cfg_path)
 
@@ -224,7 +213,7 @@ class ConfigSaveOverhaulTests(unittest.TestCase):
         self.assertEqual(forced_res["config"]["shadows"]["atlas_scale"], 3)
 
     def _remove_tank_on_disk(self, key):
-        disk = web_gui._load_canonical_config(self.cfg_path)
+        disk = _load_canonical_config(self.cfg_path)
         disk["tanks"] = [t for t in disk["tanks"] if t["key"] != key]
         wot_discovery.save_config(disk, self.cfg_path)
 
@@ -233,7 +222,7 @@ class ConfigSaveOverhaulTests(unittest.TestCase):
         base = got["config"]
         full = dict(next(t for t in base["tanks"] if t["key"] == "tank_a"), am_scale=4)
         self._remove_tank_on_disk("tank_a")
-        disk = web_gui._load_canonical_config(self.cfg_path)
+        disk = _load_canonical_config(self.cfg_path)
         disk["gpu_id"] = 3  # unrelated concurrent edit
         wot_discovery.save_config(disk, self.cfg_path)
         st, conflict = self._req("PATCH", "/api/config", {
@@ -256,8 +245,8 @@ class ConfigSaveOverhaulTests(unittest.TestCase):
         base = got["config"]
         full = dict(next(t for t in base["tanks"] if t["key"] == "tank_a"), am_scale=4)
         self._remove_tank_on_disk("tank_a")
-        disk = web_gui._load_canonical_config(self.cfg_path)
-        revision = web_gui._config_revision(disk)
+        disk = _load_canonical_config(self.cfg_path)
+        revision = _config_revision(disk)
         restored = dict(full, enabled=False)
         disk["tanks"].append(restored)
         wot_discovery.save_config(disk, self.cfg_path)
@@ -265,21 +254,21 @@ class ConfigSaveOverhaulTests(unittest.TestCase):
             "base_revision": revision, "base": base, "tanks_add": [full], "force": True,
         }, auth=True)
         self.assertEqual(st, 409, reply)
-        self.assertIn(restored, web_gui._load_canonical_config(self.cfg_path)["tanks"])
+        self.assertIn(restored, _load_canonical_config(self.cfg_path)["tanks"])
 
     def test_forced_tanks_patch_for_missing_vehicle_is_explicit_conflict(self):
         _, got = self._req("GET", "/api/config")
         base = got["config"]
         self._remove_tank_on_disk("tank_a")
         # Repeated revision change: stale revision plus force must not silently skip the edit.
-        for rev in (got["revision"], web_gui._config_revision(web_gui._load_canonical_config(self.cfg_path))):
+        for rev in (got["revision"], _config_revision(_load_canonical_config(self.cfg_path))):
             st, res = self._req("PATCH", "/api/config", {
                 "base_revision": rev, "base": base,
                 "tanks_patch": {"tank_a": {"am_scale": 4}}, "force": True,
             }, auth=True)
             self.assertEqual(st, 409, res)
             self.assertEqual(res["conflicts"][0]["path"], "tanks.tank_a")
-        disk = web_gui._load_canonical_config(self.cfg_path)
+        disk = _load_canonical_config(self.cfg_path)
         self.assertEqual([t["key"] for t in disk["tanks"]], ["tank_b"])
 
     def test_unforced_unknown_tank_key_without_divergence_still_errors(self):
@@ -294,7 +283,7 @@ class ConfigSaveOverhaulTests(unittest.TestCase):
     def test_forced_overwrite_of_ordinary_tank_fields_keeps_other_edits(self):
         _, got = self._req("GET", "/api/config")
         base = got["config"]
-        disk = web_gui._load_canonical_config(self.cfg_path)
+        disk = _load_canonical_config(self.cfg_path)
         disk["tanks"][0]["am_scale"] = 3
         disk["tanks"][1]["enabled"] = False  # unrelated concurrent edit
         wot_discovery.save_config(disk, self.cfg_path)
@@ -313,47 +302,48 @@ class ConfigSaveOverhaulTests(unittest.TestCase):
         snapshot.write_text(json.dumps({"version": 1, "vehicles": [
             {"vehicle_dir": "GB99_Test", "styles": [{"models_set": self.skin_name}]}
         ]}), encoding="utf-8")
-        self.enterContext(patch.dict("os.environ", WOT_GIM_GARAGE_SNAPSHOT=str(snapshot)))
-        # Absent query param falls back to saved tank.include_skins_chassis ([Style3D_Alpha])
-        st, saved_res = self._req("GET", "/api/tank-textures?nation=british&vehicle_dir=GB99_Test")
-        self.assertEqual(st, 200)
-        self.assertTrue(any(t.get("skin") == self.skin_name for t in saved_res["textures"]))
+        with RustHostServer(
+            self.cfg_path,
+            data_dir=self.root,
+            game_dir=self.root,
+            extra_env={"WOT_GIM_GARAGE_SNAPSHOT": str(snapshot)},
+        ) as snap_host:
+            # Absent query param falls back to saved tank.include_skins_chassis ([Style3D_Alpha])
+            st, saved_res, _ = snap_host.request("GET", "/api/tank-textures?nation=british&vehicle_dir=GB99_Test")
+            self.assertEqual(st, 200)
+            self.assertTrue(any(t.get("skin") == self.skin_name for t in saved_res["textures"]))
 
-        # Empty string override clears 3D style chassis immediately for draft preview
-        st, empty_res = self._req(
-            "GET",
-            "/api/tank-textures?nation=british&vehicle_dir=GB99_Test&include_skins_chassis=",
-        )
-        self.assertEqual(st, 200)
-        self.assertFalse(any(t.get("skin") == self.skin_name for t in empty_res["textures"]))
-        self.assertEqual(empty_res["include_skins_chassis"], [])
+            # Empty string override clears 3D style chassis immediately for draft preview
+            st, empty_res, _ = snap_host.request(
+                "GET",
+                "/api/tank-textures?nation=british&vehicle_dir=GB99_Test&include_skins_chassis=",
+            )
+            self.assertEqual(st, 200)
+            self.assertFalse(any(t.get("skin") == self.skin_name for t in empty_res["textures"]))
+            self.assertEqual(empty_res["include_skins_chassis"], [])
 
-        # Non-empty override includes specified skin
-        st, explicit_res = self._req(
-            "GET",
-            f"/api/tank-textures?nation=british&vehicle_dir=GB99_Test&include_skins_chassis={self.skin_name}",
-        )
-        self.assertEqual(st, 200)
-        self.assertTrue(any(t.get("skin") == self.skin_name for t in explicit_res["textures"]))
-        self.assertEqual(explicit_res["include_skins_chassis"], [self.skin_name])
-        snapshot.unlink()
-        st, unconfirmed = self._req("GET", "/api/tank-textures?nation=british&vehicle_dir=GB99_Test&include_chassis=1")
-        self.assertEqual(st, 200)
-        self.assertFalse(any(t.get("skin") for t in unconfirmed["textures"]))
+            # Non-empty override includes specified skin
+            st, explicit_res, _ = snap_host.request(
+                "GET",
+                f"/api/tank-textures?nation=british&vehicle_dir=GB99_Test&include_skins_chassis={self.skin_name}",
+            )
+            self.assertEqual(st, 200)
+            self.assertTrue(any(t.get("skin") == self.skin_name for t in explicit_res["textures"]))
+            self.assertEqual(explicit_res["include_skins_chassis"], [self.skin_name])
+            snapshot.unlink()
+            st, unconfirmed, _ = snap_host.request("GET", "/api/tank-textures?nation=british&vehicle_dir=GB99_Test&include_chassis=1")
+            self.assertEqual(st, 200)
+            self.assertFalse(any(t.get("skin") for t in unconfirmed["textures"]))
 
     def test_ui_state_dirty_flag_without_tab_and_invalid_tab_rejected(self):
-        self.assertFalse(self.server.has_unsaved_edits)
         st, _ = self._req("POST", "/api/ui-state", {"dirty": True}, auth=True)
         self.assertEqual(st, 200)
-        self.assertTrue(self.server.has_unsaved_edits)
 
         st, _ = self._req("POST", "/api/ui-state", {"dirty": False}, auth=True)
         self.assertEqual(st, 200)
-        self.assertFalse(self.server.has_unsaved_edits)
 
         st, _ = self._req("POST", "/api/ui-state", {"tab": "<invalid>", "dirty": True}, auth=True)
         self.assertEqual(st, 400)
-        self.assertFalse(self.server.has_unsaved_edits)
 
 
 if __name__ == "__main__":

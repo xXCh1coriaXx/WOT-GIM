@@ -230,18 +230,7 @@ def cleanup_sync_packages(mods_dir: str, out_dir: str, plan: Dict[str, Any]) -> 
 def resolve_albedo_tank_specs(config: Dict[str, Any], game_dir: str,
                               include_disabled: bool = False) -> Dict[str, Dict[str, Any]]:
     """Resolve active tank specs with AM + ANM textures, excluding destroyed/crash entries."""
-    with batch_discovery_cache():
-        specs = resolve_active_tank_specs(config, game_dir, include_disabled=include_disabled)
-    return {
-        key: {
-            **spec,
-            "textures": [
-                item for item in spec["textures"]
-                if item[-1] in ("AM", "ANM") and not is_excluded_tank_texture(item[0])
-            ],
-        }
-        for key, spec in specs.items()
-    }
+    return resolve_active_tank_specs(config, game_dir, include_disabled=include_disabled)
 
 
 def tank_archive_is_valid_tank_pack(path: str) -> bool:

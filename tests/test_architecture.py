@@ -1,4 +1,4 @@
-"""Regression checks for the package boundary and core rebuild inputs."""
+"""Regression checks for the package boundary, core rebuild inputs, and host consolidation."""
 
 import sys
 import tempfile
@@ -7,14 +7,15 @@ from pathlib import Path
 from unittest.mock import patch
 
 from textures.scripts import wot_common
-from unified import unified_core
+from unified import unified_core, worker
 from unified.core import recipe
-from unified.web import handler, router
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
 
 
 class ArchitectureTests(unittest.TestCase):
     def test_import_identity(self):
-        for module in (wot_common, unified_core, handler):
+        for module in (wot_common, unified_core, worker):
             self.assertEqual([name for name, value in tuple(sys.modules.items())
                               if getattr(value, "__file__", None) == module.__file__], [module.__name__])
 
@@ -25,12 +26,17 @@ class ArchitectureTests(unittest.TestCase):
             sources = {Path(c.args[0]).name for c in read.call_args_list}
             self.assertIn("core_recipe.py", sources)
             self.assertFalse({"unified_core.py", "planner.py", "deployer.py", "storage.py",
-                              "handler.py", "wot_discovery.py"} & sources)
+                              "worker.py", "wot_discovery.py"} & sources)
             with patch.object(recipe, "_core_source", side_effect=lambda path, *args:
                               "changed" if Path(path).name == "core_recipe.py" else "same"):
                 self.assertNotEqual(signature, recipe._core_config_signature(game, {}))
 
-    def test_duplicate_routes_are_rejected(self):
-        with self.assertRaises(ValueError):
-            router.route("GET", "/api/status")(lambda handler, query: None)
-        self.assertFalse(router.dispatch(None, "GET", "/api/status/extra", {}))
+    def test_legacy_python_web_and_tk_hosts_removed(self):
+        for rel in (
+            "unified/web_gui.py",
+            "unified/tray_gui.py",
+            "unified/web",
+            "shadows/legacy_tk_gui.py",
+            "shadows/shadow_patcher_gui.py",
+        ):
+            self.assertFalse((REPO_ROOT / rel).exists(), f"{rel} should have been removed")

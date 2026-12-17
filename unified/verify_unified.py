@@ -54,6 +54,7 @@ from textures.scripts.verify_mod import (  # noqa: E402
     sha256_file,
 )
 from unified.core.recipe import CLIENT_SPECIFIC_KEYS, client_matches_manifest, effective_core_shadows  # noqa: E402
+from unified.core.schema import VFS_FEATURE_KEYS as _VFS_FEATURE_KEYS  # noqa: E402
 from unified.unified_core import (  # noqa: E402
     ATTACHMENT_WOTMOD,
     CORE_WOTMOD,
@@ -425,8 +426,6 @@ def _native_shadow_facts(
     }
 
 
-_VFS_FEATURE_KEYS = ("dynamic_shadows", "soft_scenery_shadows",
-                     "screen_space_reflections", "water_effects", "terrain_visuals", "particle_optimization")
 _CASTER_ATLAS_VALUES = (0.2, 0.0001)
 _REMOVAL_PENDING = "Goes away at the next apply"
 PAUSED_DETAIL = "Paused until WOT G.I.M supports this game version"
@@ -487,6 +486,14 @@ def _native_feature_presence(
             or (caster[0] is not None and caster != (1.0, 0.0))
         )
         return full, effect or full
+    if key == "sharp_scenery_shadows":
+        present = bool(ini_usable and ini.enabled and getattr(ini, "scenery_distance_detail", False))
+        effect = bool(recognized and ini is not None and ini.enabled and getattr(ini, "scenery_distance_detail", False))
+        return present, effect or present
+    if key == "own_tank_sss":
+        present = bool(ini_usable and ini.enabled and getattr(ini, "own_tank_sss", False))
+        effect = bool(recognized and ini is not None and ini.enabled and getattr(ini, "own_tank_sss", False))
+        return present, effect or present
     if key == "cpu_opt":
         full = bool(facts.get("current_cpu_opt") and facts.get("cpu_opt_ini_ok"))
         effect = bool(facts.get("recognized_cpu_opt"))

@@ -1,0 +1,151 @@
+"""Reusable headless Rust host (`wot-gim.exe --headless`) fixture for Python integration tests."""
+
+from __future__ import annotations
+
+import http.client
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import urllib.parse
+from pathlib import Path
+from typing import Any, Dict, Optional, Tuple
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+
+
+def find_wot_gim_exe() -> Path:
+    for profile in ("release", "debug"):
+        cand = REPO_ROOT / "rust" / "target" / profile / "wot-gim.exe"
+        if cand.is_file():
+            return cand
+    raise FileNotFoundError("wot-gim.exe not built; run `cargo build --manifest-path rust/Cargo.toml --release`")
+
+
+class RustHostServer:
+    """Manages an isolated `wot-gim.exe --headless --port 0` instance."""
+
+    def __init__(
+        self,
+        config_path: str | Path,
+        *,
+        data_dir: Optional[str | Path] = None,
+        game_dir: Optional[str | Path] = None,
+        extra_env: Optional[Dict[str, str]] = None,
+    ) -> None:
+        self.config_path = str(config_path)
+        self._own_tmp = None
+        if data_dir is None:
+            self._own_tmp = tempfile.TemporaryDirectory()
+            self.data_dir = self._own_tmp.name
+        else:
+            self.data_dir = str(data_dir)
+        self.game_dir = str(game_dir) if game_dir is not None else ""
+        self.extra_env = dict(extra_env or {})
+        self.proc: Optional[subprocess.Popen[str]] = None
+        self.port: int = 0
+        self.token: str = ""
+
+    def start(self) -> "RustHostServer":
+        exe = find_wot_gim_exe()
+        env = dict(os.environ)
+        env["PYTHONIOENCODING"] = "utf-8"
+        env["WOT_GIM_DATA_DIR"] = self.data_dir
+        env["WOT_GIM_PYTHON"] = sys.executable
+        if self.game_dir:
+            env["WOT_GAME_DIR"] = self.game_dir
+        else:
+            env.pop("WOT_GAME_DIR", None)
+        env.update(self.extra_env)
+
+        self.proc = subprocess.Popen(
+            [str(exe), "--headless", "--port", "0", "--config", self.config_path],
+            cwd=str(REPO_ROOT),
+            env=env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+        )
+        assert self.proc.stdout is not None
+        line = self.proc.stdout.readline().strip()
+        if not line.startswith("http://127.0.0.1:"):
+            err = self.proc.stderr.read() if self.proc.stderr else ""
+            self.stop()
+            raise RuntimeError(f"Rust host failed to start: {line!r} stderr={err!r}")
+        parsed = urllib.parse.urlparse(line)
+        self.port = int(parsed.port or 0)
+        status, data, _ = self.request("GET", "/api/session")
+        if status != 200 or not isinstance(data, dict) or not data.get("token"):
+            self.stop()
+            raise RuntimeError(f"Failed to acquire session token: {status} {data}")
+        self.token = str(data["token"])
+        return self
+
+    def stop(self) -> None:
+        if self.proc is not None:
+            if self.proc.poll() is None:
+                try:
+                    self.request("POST", "/api/shutdown", body={}, auth=True)
+                except Exception:
+                    pass
+                try:
+                    self.proc.wait(timeout=3)
+                except subprocess.TimeoutExpired:
+                    self.proc.kill()
+                    self.proc.wait(timeout=3)
+            for pipe in (self.proc.stdout, self.proc.stderr):
+                if pipe is not None:
+                    try:
+                        pipe.close()
+                    except OSError:
+                        pass
+            self.proc = None
+        if self._own_tmp is not None:
+            self._own_tmp.cleanup()
+            self._own_tmp = None
+
+    def __enter__(self) -> "RustHostServer":
+        return self.start()
+
+    def __exit__(self, *args: Any) -> None:
+        self.stop()
+
+    def request(
+        self,
+        method: str,
+        path: str,
+        body: Any = None,
+        *,
+        auth: bool = False,
+        headers: Optional[Dict[str, str]] = None,
+    ) -> Tuple[int, Any, Dict[str, str]]:
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=15)
+        req_headers: Dict[str, str] = dict(headers or {})
+        raw_body: Optional[bytes] = None
+        if body is not None:
+            if isinstance(body, (bytes, bytearray)):
+                raw_body = bytes(body)
+            elif isinstance(body, str):
+                raw_body = body.encode("utf-8")
+            else:
+                raw_body = json.dumps(body).encode("utf-8")
+                req_headers.setdefault("Content-Type", "application/json")
+        if auth:
+            req_headers["X-Session-Token"] = self.token
+        try:
+            conn.request(method, path, body=raw_body, headers=req_headers)
+            resp = conn.getresponse()
+            raw = resp.read()
+            resp_headers = {k.lower(): v for k, v in resp.getheaders()}
+            ctype = resp_headers.get("content-type", "")
+            if "application/json" in ctype:
+                try:
+                    return resp.status, json.loads(raw.decode("utf-8")), resp_headers
+                except ValueError:
+                    return resp.status, raw, resp_headers
+            return resp.status, raw, resp_headers
+        finally:
+            conn.close()

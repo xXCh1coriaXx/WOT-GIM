@@ -2,14 +2,11 @@
 
 import gzip
 import hashlib
-import importlib.util
 import os
 import statistics
 import tempfile
-import threading
 import time
 import unittest
-import webbrowser
 from contextlib import closing
 from http.client import HTTPConnection
 from pathlib import Path
@@ -20,15 +17,9 @@ UNIFIED_DIR = os.path.join(REPO_ROOT, "unified")
 TEXTURES_SCRIPTS = os.path.join(REPO_ROOT, "textures", "scripts")
 SHADOWS_DIR = os.path.join(REPO_ROOT, "shadows")
 
-from unified import tray_gui  # noqa: E402
 from unified import unified_core  # noqa: E402
 from textures.scripts import verify_mod  # noqa: E402
-from unified import verify_unified  # noqa: E402
-
-_spec = importlib.util.spec_from_file_location("unified_web_gui_enh", os.path.join(UNIFIED_DIR, "web_gui.py"))
-assert _spec and _spec.loader
-unified_web_gui = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(unified_web_gui)
+from tests._rust_host import RustHostServer  # noqa: E402
 
 LIVE_GAME_DIR = os.environ.get("WOT_GAME_DIR", r"C:\Games\World_of_Tanks_EU_(2)")
 
@@ -93,16 +84,15 @@ class TestServerCompressionAndEtag(unittest.TestCase):
                 body = resp.read()
                 return resp.status, dict(resp.getheaders()), body
 
-    def test_gzip_brotli_identity_etag_and_exclusions(self):
+    def test_gzip_identity_etag_security_and_exclusions(self):
         with tempfile.TemporaryDirectory() as tmp:
             cfg_path = os.path.join(tmp, "config.json")
             with open(cfg_path, "w", encoding="utf-8") as f:
                 f.write('{"game_dir": "", "profile": "enthusiast", "tanks": [], "note": "' + ("x" * 256) + '"}')
 
-            srv, port = unified_web_gui.start_server(port=0, config_path=cfg_path)
-            t = threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True)
-            t.start()
-            try:
+            with RustHostServer(cfg_path, data_dir=tmp) as host:
+                port = host.port
+
                 # 1. /app.js, /api/status, /api/config with gzip vs identity
                 for path in ("/app.js", "/api/status", "/api/config"):
                     with self.subTest(path=path):
@@ -123,16 +113,7 @@ class TestServerCompressionAndEtag(unittest.TestCase):
                 disk_app = Path(UNIFIED_DIR, "gui_static", "app.js").read_bytes()
                 self.assertEqual(app_raw, disk_app)
 
-                # 3. Brotli preferred when _BROTLI_MOD is available
-                fake_br = mock.MagicMock()
-                fake_br.compress.side_effect = lambda data, quality=4: b"BR:" + data
-                with mock.patch.object(unified_web_gui, "_BROTLI_MOD", fake_br):
-                    st_br, hdr_br, br_body = self._request(port, "/app.js", {"Accept-Encoding": "br, gzip"})
-                self.assertEqual(st_br, 200)
-                self.assertEqual(hdr_br.get("Content-Encoding"), "br")
-                self.assertEqual(br_body, b"BR:" + disk_app)
-
-                # 4. ETag / If-None-Match -> 304 Not Modified with empty body
+                # 3. ETag / If-None-Match -> 304 Not Modified with empty body
                 st_first, hdr_first, _ = self._request(port, "/app.js", {"Accept-Encoding": "gzip"})
                 self.assertEqual(st_first, 200)
                 etag = hdr_first.get("ETag")
@@ -143,125 +124,32 @@ class TestServerCompressionAndEtag(unittest.TestCase):
                 self.assertEqual(st_304, 304)
                 self.assertEqual(body_304, b"")
 
-                # 5. /favicon.ico is NOT compressed
+                # 4. /favicon.ico is NOT compressed
                 st_fav, hdr_fav, _ = self._request(port, "/favicon.ico", {"Accept-Encoding": "gzip"})
                 self.assertEqual(st_fav, 200)
                 self.assertIsNone(hdr_fav.get("Content-Encoding"))
 
-                # 6. /api/events (SSE) is NOT compressed
+                # 5. /api/events (SSE) is NOT compressed and supports Last-Event-ID
                 with closing(HTTPConnection("127.0.0.1", port, timeout=10)) as conn:
-                    conn.request("GET", "/api/events", headers={"Accept-Encoding": "gzip"})
+                    conn.request("GET", "/api/events", headers={"Accept-Encoding": "gzip", "Last-Event-ID": "0"})
                     with closing(conn.getresponse()) as resp:
                         self.assertEqual(resp.status, 200)
                         self.assertEqual(resp.getheader("Content-Type"), "text/event-stream")
                         self.assertIsNone(resp.getheader("Content-Encoding"))
-            finally:
-                srv.shutdown()
-                srv.server_close()
-                t.join(timeout=2)
+
+                # 6. Security: missing/wrong X-Session-Token -> 403; invalid Host -> 403
+                st_notok, _, _ = host.request("POST", "/api/config", {"profile": "stock"}, auth=False)
+                self.assertEqual(st_notok, 403)
+                st_badtok, _, _ = host.request(
+                    "POST", "/api/config", {"profile": "stock"},
+                    headers={"X-Session-Token": "wrong-token"},
+                )
+                self.assertEqual(st_badtok, 403)
+                st_host, _, _ = self._request(port, "/api/session", {"Host": "evil.example.com"})
+                self.assertEqual(st_host, 403)
 
 
-class TestTrayAndAppWindow(unittest.TestCase):
-    def test_tray_controller_dispatch_commands(self):
-        ev_open = threading.Event()
-        ev_apply = threading.Event()
-        ev_verify = threading.Event()
-        ev_quit = threading.Event()
-
-        ctrl = tray_gui.TrayController(
-            on_open=ev_open.set,
-            on_apply_sync=ev_apply.set,
-            on_verify=ev_verify.set,
-            on_quit=ev_quit.set,
-        )
-        for cmd_id, ev in (
-            (tray_gui.ID_OPEN, ev_open),
-            (tray_gui.ID_APPLY_SYNC, ev_apply),
-            (tray_gui.ID_VERIFY, ev_verify),
-            (tray_gui.ID_QUIT, ev_quit),
-        ):
-            self.assertTrue(ctrl.dispatch_command(cmd_id))
-            self.assertTrue(ev.wait(timeout=2.0), f"Callback for cmd_id={cmd_id} did not fire")
-
-        self.assertFalse(ctrl.dispatch_command(99999))
-
-    def test_open_app_window_browser_and_fallback(self):
-        url = "http://127.0.0.1:8742"
-        fake_exe = r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"
-
-        with (
-            mock.patch.object(tray_gui.shutil, "which", side_effect=lambda n: fake_exe if "msedge" in n else None),
-            mock.patch.object(tray_gui.os.path, "isfile", side_effect=lambda p: p == fake_exe),
-            mock.patch.object(tray_gui.subprocess, "Popen") as popen_mock,
-            mock.patch.object(webbrowser, "open") as wb_mock,
-        ):
-            self.assertTrue(tray_gui.open_app_window(url))
-            popen_mock.assert_called_once()
-            self.assertEqual(
-                popen_mock.call_args[0][0],
-                [fake_exe, f"--app={url}", "--window-size=1360,860"],
-            )
-            wb_mock.assert_not_called()
-
-        with (
-            mock.patch.object(tray_gui.shutil, "which", return_value=None),
-            mock.patch.object(tray_gui.os.path, "isfile", return_value=False),
-            mock.patch.object(webbrowser, "open") as wb_mock,
-        ):
-            self.assertFalse(tray_gui.open_app_window(url))
-            wb_mock.assert_called_once_with(url)
-
-    def test_open_ui_fallback_opens_browser_only_once(self):
-        from unified import web_gui
-
-        url = "http://127.0.0.1:8742/"
-        with (
-            mock.patch.object(tray_gui, "_find_app_browser", return_value=None),
-            mock.patch.object(webbrowser, "open") as wb_mock,
-        ):
-            web_gui._open_ui(url, app_window=True)
-            wb_mock.assert_called_once_with(url)
-
-    def test_find_app_browser_detects_brave(self):
-        url = "http://127.0.0.1:8742"
-        local_app = r"C:\Users\Test\AppData\Local"
-        brave_exe = os.path.join(local_app, "BraveSoftware", "Brave-Browser", "Application", "brave.exe")
-
-        with (
-            mock.patch.object(tray_gui.shutil, "which", return_value=None),
-            mock.patch.dict(tray_gui.os.environ, {"LOCALAPPDATA": local_app, "ProgramFiles": "", "ProgramFiles(x86)": ""}, clear=False),
-            mock.patch.object(tray_gui.os.path, "isfile", side_effect=lambda p: p == brave_exe),
-            mock.patch.object(tray_gui.subprocess, "Popen") as popen_mock,
-            mock.patch.object(webbrowser, "open") as wb_mock,
-        ):
-            self.assertEqual(tray_gui._find_app_browser(), brave_exe)
-            self.assertTrue(tray_gui.open_app_window(url))
-            popen_mock.assert_called_once()
-            self.assertEqual(
-                popen_mock.call_args[0][0],
-                [brave_exe, f"--app={url}", "--window-size=1360,860"],
-            )
-            wb_mock.assert_not_called()
-
-    def test_web_gui_main_tray_instantiation_and_quit(self):
-        import json
-        import sys
-        from unified import tray_gui
-        from unified import web_gui
-
-        with tempfile.TemporaryDirectory() as td:
-            cfg_path = os.path.join(td, "config.json")
-            with open(cfg_path, "w", encoding="utf-8") as f:
-                json.dump({"game_dir": td, "tanks": []}, f)
-
-            def _run_and_quit(tray_self):
-                tray_self._on_quit()
-
-            with (
-                mock.patch.object(sys, "argv", ["web_gui.py", "--tray", "--no-open", "--port", "0", "--config", cfg_path]),
-                mock.patch.object(tray_gui.TrayController, "run", _run_and_quit),
-            ):
-                web_gui.main()
+class TestSubprocessAndTextureRules(unittest.TestCase):
 
     def test_all_subprocess_calls_pass_creationflags(self):
         import ast
@@ -353,23 +241,38 @@ class TestTrayAndAppWindow(unittest.TestCase):
 class TestWarmStatusLatency(unittest.TestCase):
     @unittest.skipUnless(os.path.isdir(LIVE_GAME_DIR), f"Live WoT client not found at {LIVE_GAME_DIR}")
     def test_warm_api_status_latency_under_10ms(self):
-        cfg = unified_core.ensure_unified_config()
-        out_dir = os.path.join(REPO_ROOT, "MOD")
+        import json as _json
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg_path = os.path.join(tmp, "config.json")
+            with open(cfg_path, "w", encoding="utf-8") as f:
+                _json.dump({
+                    "game_dir": LIVE_GAME_DIR,
+                    "tanks": [],
+                    "paths": {"storage_root": tmp, "custom_folders": False},
+                }, f)
 
-        # Warm caches
-        verify_unified.get_unified_status(LIVE_GAME_DIR, out_dir, cfg)
+            with RustHostServer(cfg_path, data_dir=tmp, game_dir=LIVE_GAME_DIR) as host:
+                with closing(HTTPConnection("127.0.0.1", host.port, timeout=10)) as conn:
+                    # Warm caches
+                    conn.request("GET", "/api/status?diagnostics=0", headers={"Accept-Encoding": "identity"})
+                    with closing(conn.getresponse()) as resp:
+                        self.assertEqual(resp.status, 200)
+                        resp.read()
 
-        samples_ms = []
-        for _ in range(5):
-            t0 = time.perf_counter()
-            st = verify_unified.get_unified_status(LIVE_GAME_DIR, out_dir, cfg)
-            dt_ms = (time.perf_counter() - t0) * 1000.0
-            self.assertIn("core", st)
-            samples_ms.append(dt_ms)
+                    samples_ms = []
+                    for _ in range(5):
+                        t0 = time.perf_counter()
+                        conn.request("GET", "/api/status?diagnostics=0", headers={"Accept-Encoding": "identity"})
+                        with closing(conn.getresponse()) as resp:
+                            self.assertEqual(resp.status, 200)
+                            st = _json.loads(resp.read().decode("utf-8"))
+                        dt_ms = (time.perf_counter() - t0) * 1000.0
+                        self.assertIn("core", st)
+                        samples_ms.append(dt_ms)
 
-        median_ms = statistics.median(samples_ms)
-        print(f"[BENCH] warm get_unified_status median={median_ms:.2f} ms (samples={[round(x, 2) for x in samples_ms]})")
-        self.assertLess(median_ms, 10.0)
+                median_ms = statistics.median(samples_ms)
+                print(f"[BENCH] warm Rust /api/status median={median_ms:.2f} ms (samples={[round(x, 2) for x in samples_ms]})")
+                self.assertLess(median_ms, 10.0)
 
 
 if __name__ == "__main__":

@@ -140,6 +140,11 @@ def resolve_storage_paths(
     }
 
 
+def runtime_paths(cfg: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    """Resolve storage paths for worker/runtime execution."""
+    return resolve_storage_paths(cfg, default_out_dir=OUT_DIR, default_cache_dir=CACHE_DIR)
+
+
 def _scan_dir_usage(root: str) -> tuple[int, int]:
     """Safely sum file bytes and file count under root without following symlinked dirs."""
     used_bytes = 0

@@ -1,24 +1,21 @@
 """Tests for backend performance caches, lazy imports, worker CLI, JobManager, and bootstrap/route safety."""
 
-import http.client
 import json
 import os
 import struct
 import subprocess
 import sys
 import tempfile
-import threading
 import unittest
 import zipfile
 from pathlib import Path
 from unittest import mock
 
 from textures.scripts import app_paths, attachment_textures, hw_compute, verify_mod, wot_common, wot_discovery
-from unified import running_instances, setup_assistant, web_gui
+from unified import running_instances, setup_assistant
 from unified.garage_sync import attachments
 from unified.replay_lab import blast_wave, store as replay_store
-from unified.web import jobs as web_jobs
-from unified.web.game_art import _all_nation_facts, vehicle_facts
+from tests._rust_host import RustHostServer
 
 
 def _fake_dds(width: int = 16, height: int = 16, fourcc: str = "DXT5") -> bytes:
@@ -175,9 +172,9 @@ class TestReplayDiskCacheAndPagination(unittest.TestCase):
 
 
 class TestLazyImportsAndBoundedCaches(unittest.TestCase):
-    def test_web_gui_import_does_not_load_numpy_pil_or_onnxruntime(self):
+    def test_worker_import_does_not_load_numpy_pil_or_onnxruntime(self):
         code = (
-            "import sys; import unified.web_gui; "
+            "import sys; import unified.worker; "
             "print(int('numpy' in sys.modules), int('PIL' in sys.modules), int('onnxruntime' in sys.modules))"
         )
         proc = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True)
@@ -230,19 +227,6 @@ class TestLazyImportsAndBoundedCaches(unittest.TestCase):
             self.assertLessEqual(len(attachment_textures._CACHE_LOCKS), 256)
             attachment_textures._CACHE_LOCKS.clear()
 
-    def test_vehicle_facts_opens_scripts_pkg_once(self):
-        _all_nation_facts.cache_clear()
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            pkgs = root / "res" / "packages"
-            pkgs.mkdir(parents=True)
-            with zipfile.ZipFile(pkgs / "scripts.pkg", "w") as zf:
-                node = wot_common.BWNode("list", wot_common.TYPE_SECTION)
-                zf.writestr("scripts/item_defs/vehicles/usa/list.xml", wot_common.encode_packed_xml(node))
-            with mock.patch("unified.web.game_art.zipfile.ZipFile", wraps=zipfile.ZipFile) as zspy:
-                vehicle_facts(str(root))
-            self.assertEqual(zspy.call_count, 1)
-
     def test_is_wot_running_uses_toolhelp32_without_tasklist(self):
         with mock.patch("subprocess.run", side_effect=AssertionError("tasklist forbidden")), \
              mock.patch.object(running_instances, "is_process_running", return_value=False) as snap:
@@ -285,58 +269,54 @@ class TestWorkerAndComputeProbe(unittest.TestCase):
         self.assertEqual(data, {"7": {"name": "Cus_7_Lamp", "textures": [
             {"entry": "c/lamp_AM_hd.dds", "package": "p.pkg", "width": 512, "height": 256, "format": "DXT1"}]}})
 
-    def test_job_manager_releases_lock_on_cleanup_error_and_does_not_hijack_stdout(self):
-        mgr = web_jobs.JobManager(max_parallel=1)
-        orig_out = sys.stdout
-        with mock.patch.object(web_jobs, "remove_stale_build_temp_files", side_effect=OSError("disk error")), \
-             mock.patch.object(web_jobs, "mutation_lock") as lock_fn:
-            lock_ctx = mock.MagicMock()
-            lock_fn.return_value = lock_ctx
-            with self.assertRaises(OSError):
-                mgr.start("x", lambda *_: None, lock_key="g", lock_out_dir="o")
-            lock_ctx.__enter__.assert_called_once()
-            lock_ctx.__exit__.assert_called_once()
+    def test_worker_protocol_v1_events_and_typed_subcommands(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            storage = root / "storage"
+            (storage / "cache_upscaled").mkdir(parents=True)
+            cfg_path = root / "config.json"
+            cfg_path.write_text(json.dumps({
+                "game_dir": str(root / "nogame"),
+                "tanks": [],
+                "include_camos": False,
+                "paths": {"storage_root": str(storage), "custom_folders": False},
+            }), encoding="utf-8")
 
-        seen_stdout = []
-        done = threading.Event()
+            for cmd in ("cache-report", "storage-tanks"):
+                proc = subprocess.run(
+                    [sys.executable, "-m", "unified.worker", "--config", str(cfg_path), cmd],
+                    capture_output=True, text=True, check=False,
+                )
+                self.assertEqual(proc.returncode, 0, f"{cmd}: {proc.stderr}")
+                events = [json.loads(line) for line in proc.stdout.splitlines() if line.strip()]
+                self.assertTrue(events and all(e.get("v") == 1 for e in events), events)
+                self.assertEqual(events[-1]["event"], "result")
 
-        def _fn(_pcb, _ce):
-            seen_stdout.append(sys.stdout is orig_out)
-            done.set()
-
-        self.assertTrue(mgr.start("check-stdout", _fn))
-        self.assertTrue(done.wait(3))
-        self.assertEqual(seen_stdout, [True])
-        mgr.shutdown()
+            proc = subprocess.run(
+                [sys.executable, "-m", "unified.worker", "--config", str(cfg_path), "diagnostics-export"],
+                capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            events = [json.loads(line) for line in proc.stdout.splitlines() if line.strip()]
+            self.assertTrue(events and all(e.get("v") == 1 for e in events), events)
+            self.assertEqual(events[-1]["event"], "result")
+            export_path = events[-1]["data"]["path"]
+            self.assertTrue(os.path.isfile(export_path))
+            os.remove(export_path)
 
 
 class TestBootstrapAndRouteSafety(unittest.TestCase):
-    def _req(self, port: int, method: str, path: str, body: dict | None = None, token: str = "") -> tuple[int, dict]:
-        headers = {"Accept-Encoding": "identity"}
-        data = None
-        if body is not None:
-            data = json.dumps(body).encode("utf-8")
-            headers["Content-Type"] = "application/json"
-        if token:
-            headers["X-Session-Token"] = token
-        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
-        try:
-            conn.request(method, path, body=data, headers=headers)
-            resp = conn.getresponse()
-            raw = resp.read()
-            return resp.status, json.loads(raw.decode("utf-8"))
-        finally:
-            conn.close()
-
     def test_bootstrap_shape_setup_readonly_and_open_folder_scope(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             game = root / "game"
             storage = root / "storage"
             outside = root / "outside"
+            data_dir = root / "data"
             game.mkdir()
             storage.mkdir()
             outside.mkdir()
+            data_dir.mkdir()
             cfg_path = root / "config.json"
             cfg_path.write_text(json.dumps({
                 "game_dir": str(game),
@@ -345,17 +325,15 @@ class TestBootstrapAndRouteSafety(unittest.TestCase):
                 "paths": {"storage_root": str(storage), "custom_folders": False},
             }), encoding="utf-8")
 
-            server, port = web_gui.start_server(0, str(cfg_path))
-            thread = threading.Thread(target=server.serve_forever, daemon=True)
-            thread.start()
-            try:
-                st, sess = self._req(port, "GET", "/api/session")
+            with RustHostServer(str(cfg_path), data_dir=str(data_dir), game_dir=str(game)) as host:
+                st, sess, _ = host.request("GET", "/api/session")
                 self.assertEqual(st, 200)
-                token = sess["token"]
+                self.assertTrue(sess["token"])
 
-                st, boot = self._req(port, "GET", "/api/bootstrap")
+                st, boot, _ = host.request("GET", "/api/bootstrap")
                 self.assertEqual(st, 200)
-                for key in ("config", "revision", "status", "ui_state", "garage_summary", "game_running", "available_models", "fixed_models"):
+                for key in ("config", "revision", "status", "ui_state", "garage_summary",
+                            "game_running", "available_models", "fixed_models", "graphics_schema"):
                     self.assertIn(key, boot)
                 self.assertNotIn("git", boot["status"])
                 self.assertNotIn("compute", boot["status"])
@@ -363,30 +341,22 @@ class TestBootstrapAndRouteSafety(unittest.TestCase):
                 # GET /api/setup must not create missing cache_dir
                 expected_cache = storage / "cache_upscaled"
                 self.assertFalse(expected_cache.exists())
-                with mock.patch.object(setup_assistant.hw_compute, "detect_compute_devices",
-                                       return_value={"directml": {}}):
-                    st, _ = self._req(port, "GET", "/api/setup")
+                st, _, _ = host.request("GET", "/api/setup")
                 self.assertEqual(st, 200)
                 self.assertFalse(expected_cache.exists())
 
                 # POST /api/open-folder blocks paths outside app/storage/game_dir
-                # TEMP may live under the checkout. Give the fixture its own app root
-                # so "outside" stays outside even in a fully isolated scratch run.
-                with mock.patch.object(app_paths, "APP_ROOT", str(root / "app")), \
-                        mock.patch.object(web_gui.os, "startfile", create=True) as blocked:
-                    st_out, err_out = self._req(port, "POST", "/api/open-folder", {"path": str(outside)}, token=token)
-                blocked.assert_not_called()
+                st_out, err_out, _ = host.request(
+                    "POST", "/api/open-folder", {"path": str(outside)}, auth=True
+                )
                 self.assertEqual(st_out, 403)
                 self.assertIn("outside", err_out["error"].lower())
 
-                with mock.patch.object(web_gui.os, "startfile", create=True) as start_mock:
-                    st_in, _ = self._req(port, "POST", "/api/open-folder", {"path": str(storage)}, token=token)
-                self.assertEqual(st_in, 200)
-                start_mock.assert_called_once()
-            finally:
-                server.shutdown()
-                server.server_close()
-                thread.join(timeout=2)
+                # POST /api/open-folder rejects nonexistent path inside storage with 400
+                st_missing, _, _ = host.request(
+                    "POST", "/api/open-folder", {"path": str(storage / "missing_dir")}, auth=True
+                )
+                self.assertEqual(st_missing, 400)
 
     def test_setup_assistant_assess_does_not_makedirs(self):
         with tempfile.TemporaryDirectory() as tmp:

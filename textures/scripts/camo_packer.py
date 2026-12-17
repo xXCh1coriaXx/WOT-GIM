@@ -56,7 +56,7 @@ from textures.scripts.dds_pipeline import (
 )
 from textures.scripts.upscale_runner import _upscale_rgb
 from textures.scripts.tank_packer import (
-    _save_cache_png,
+    _load_cache_png, _save_cache_png,
     _tank_model_identity, texture_model, migrate_legacy_tank_cache,
 )
 
@@ -115,20 +115,18 @@ def get_camo_rgba(
 
     if not rebuild_cache and migrate_legacy_tank_cache(cached_png):
         try:
-            with Image.open(cached_png) as f:
-                f.load()
-                loaded = f.convert("RGBA")
+            loaded = _load_cache_png(cached_png, (target_w, target_h))
             print(f"    [CACHE HIT] Loaded {os.path.basename(cached_png)}")
+            loaded.info["gim_cache_hit"] = True
             return loaded
         except (OSError, UnidentifiedImageError) as exc:
             print(f"    [WARN] Corrupt cached PNG {os.path.basename(cached_png)} ({exc}); rebuilding...")
 
     if not rebuild_cache and allow_legacy_fallback and os.path.isfile(legacy_cached_png):
         try:
-            with Image.open(legacy_cached_png) as f:
-                f.load()
-                loaded = f.convert("RGBA")
+            loaded = _load_cache_png(legacy_cached_png, (target_w, target_h))
             print(f"    [CACHE HIT LEGACY] Loaded {os.path.basename(legacy_cached_png)}")
+            loaded.info["gim_cache_hit"] = True
             return loaded
         except (OSError, UnidentifiedImageError) as exc:
             print(f"    [WARN] Corrupt cached PNG {os.path.basename(legacy_cached_png)} ({exc}); rebuilding...")
@@ -150,9 +148,10 @@ def get_camo_rgba(
     mask_model = texture_model("CAMO_MASK", upscale_mode)
 
     def upscale(image, model):
-        return _upscale_rgb(image.convert("RGB"), model, scale=scale, gpu_id=gpu_id, wrap=True,
+        result = _upscale_rgb(image.convert("RGB"), model, scale=scale, gpu_id=gpu_id, wrap=True,
                             e_cores_only=e_cores_only, compute_mode=compute_mode,
-                            cancel_event=cancel_event).resize(size, Image.Resampling.LANCZOS)
+                            cancel_event=cancel_event)
+        return result if result.size == size else result.resize(size, Image.Resampling.LANCZOS)
 
     def mask(channel):
         low, high = channel.getextrema()
@@ -213,6 +212,8 @@ def build_camos_wotmod(
     pkg_zips: Dict[str, zipfile.ZipFile] = {}
     pkg_lock = threading.Lock()
     progress_lock = threading.Lock()
+    from textures.scripts.dds_pipeline import TextureProgress
+    stats = TextureProgress(len(camos))
     completed_count = 0
 
     def _process_camo(idx: int, item: CamoTexture, work_dir: str) -> list[tuple[str, bytes]]:
@@ -310,7 +311,7 @@ def build_camos_wotmod(
                     "phase": "camos",
                     "current": completed_count,
                     "total": len(camos),
-                    "message": f"camo: {base_name} ({target_w}x{target_h})",
+                    **stats.completed(completed_count, f"camo: {base_name} ({target_w}x{target_h})", im.info.get("gim_cache_hit") is True),
                 },
             )
         return outputs

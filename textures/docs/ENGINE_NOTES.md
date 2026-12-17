@@ -50,3 +50,10 @@ Object 95 is shared; global 16× changes hard surfaces with tanks (per-draw swap
 - `--mark` badges mark above-native mips only: MIP0 green, 1 yellow, 2 red, 3 purple (`verify_mod.py --check-marks`; `PBS_tank` `t8`=_AM, `t9`=_ANM).
 - Old 165 FPS baseline (12 runs): p99 7.81–8.09 ms, p99.9 13.11–13.88 (±2%/±3%). First map load median 5.38 s. ~215 s CPU hitch = vehicle entry.
 - Use `streaming_variant.py` + `frametime_report.py` (≥3 warm runs, ≥1000 frames/run for p99). Recheck RVAs per game build.
+
+## 1.6 offline checks
+
+- Bench: `python scripts/dev/texture_bench.py --mode ai|light|fast` on `scratch/upscale_bench` (MBT B, 4x AM/2x ANM, ~1 GB/run); compare DDS digests before accepting optimizations.
+- Mip previews (`mip=1..4`) read built DDS (split SD top for level 1), never full-res PNG fallbacks.
+- Attachment recipe 2 / camo recipe 3 include model ID; attachment NM preserves source blue per level; ANM blue = 0.
+- Normal clamping uses tabulated float32 rules; see `tests.test_texture_overhaul`.

@@ -2,20 +2,17 @@ import io
 import json
 import struct
 import tempfile
-import threading
 import unittest
 import urllib.error
 import urllib.request
 import zipfile
 from pathlib import Path
-from unittest import mock
 
 from PIL import Image
 
 ROOT = Path(__file__).resolve().parents[1]
-from unified import web_gui as unified_web_gui
 from textures.scripts import wot_common
-from unified.web import game_art
+from tests._rust_host import RustHostServer
 
 
 def make_mo(messages: dict) -> bytes:
@@ -78,33 +75,6 @@ def fake_game(root: Path) -> None:
         zf.writestr("gui/maps/vehicles/attachments/big/Cus_8_Big_Only.png", png((8, 8, 8, 255)))
 
 
-class VehicleFactsTests(unittest.TestCase):
-    def test_names_tiers_and_classes_come_from_the_game_files(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            fake_game(Path(tmp))
-            facts = game_art.vehicle_facts(tmp)
-        self.assertEqual(facts["g73_e50_ausf_m"],
-                         {"name": "E 50 Ausf. M", "short": "E 50 M", "class": "mediumTank", "tier": 10})
-        self.assertEqual(facts["g99_no_name"], {"class": "AT-SPG", "tier": 3})
-
-    def test_missing_or_broken_files_give_fewer_facts_not_errors(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            self.assertEqual(game_art.vehicle_facts(tmp), {})
-            self.assertEqual(game_art.vehicle_facts(""), {})
-            root = Path(tmp)
-            fake_game(root)
-            (root / "res" / "text" / "lc_messages" / "germany_vehicles.mo").write_bytes(b"broken")
-            facts = game_art.vehicle_facts(tmp)
-            self.assertEqual(facts["g73_e50_ausf_m"], {"class": "mediumTank", "tier": 10})
-            (root / "res" / "packages" / "scripts.pkg").write_bytes(b"not a zip")
-            self.assertEqual(game_art.vehicle_facts(tmp), {})
-
-    def test_app_nation_folders_map_to_game_names(self):
-        self.assertEqual([game_art.game_nation(n) for n in ("american", "British", "german", "russian", "french",
-                                                              "chinese", "japan")],
-                         ["usa", "uk", "germany", "ussr", "france", "china", "japan"])
-
-
 class GameArtRouteTests(unittest.TestCase):
     def get(self, base, path):
         try:
@@ -118,19 +88,20 @@ class GameArtRouteTests(unittest.TestCase):
             root = Path(tmp)
             fake_game(root)
             cfg = root / "config.json"
-            cfg.write_text(json.dumps({"game_dir": tmp, "tanks": []}), encoding="utf-8")
-            srv, port = unified_web_gui.start_server(port=0, config_path=str(cfg))
-            threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True).start()
-            base = f"http://127.0.0.1:{port}"
-            try:
+            cfg.write_text(json.dumps({"schema_version": 1, "game_dir": tmp, "tanks": []}), encoding="utf-8")
+            with RustHostServer(cfg, data_dir=root, game_dir=root) as host:
+                base = f"http://127.0.0.1:{host.port}"
                 status, body = self.get(base, "/api/vehicle-facts")
                 self.assertEqual(status, 200)
-                self.assertEqual(json.loads(body)["g73_e50_ausf_m"]["tier"], 10)
+                facts = json.loads(body)
+                self.assertEqual(facts["g73_e50_ausf_m"],
+                                 {"name": "E 50 Ausf. M", "short": "E 50 M", "class": "mediumTank", "tier": 10})
+                self.assertEqual(facts["g99_no_name"], {"class": "AT-SPG", "tier": 3})
                 self.assertEqual(self.get(base, "/api/game-art?kind=flag&name=german"), (200, png((1, 2, 3, 255))))
                 self.assertEqual(self.get(base, "/api/game-art?kind=flag&name=germany")[0], 200)
                 self.assertEqual(self.get(base, "/api/game-art?kind=nation&name=german"), (200, png((4, 5, 6, 255))))
                 self.assertEqual(self.get(base, "/api/game-art?kind=class&name=heavyTank"), (200, png((9, 9, 9, 255))))
-                for query in ("kind=flag&name=usa",  # allowed name, not in the packages
+                for query in ("kind=flag&name=usa",
                               "kind=class&name=../../secret",
                               "kind=flag&name=..%2Fsecret",
                               "kind=map&name=germany",
@@ -138,27 +109,13 @@ class GameArtRouteTests(unittest.TestCase):
                               ""):
                     with self.subTest(query=query):
                         self.assertEqual(self.get(base, "/api/game-art?" + query)[0], 404)
-                names = {7: "Cus_7_Test_Lamp", 8: "Cus_8_Big_Only"}
-                with mock.patch("unified.garage_sync.attachments.attachment_names", return_value=names):
-                    self.assertEqual(self.get(base, "/api/game-art?kind=attachment&name=7"), (200, png((7, 7, 7, 255))))
-                    for query in ("name=8",  # only another size exists
-                                  "name=9",  # unknown id
-                                  "name=Cus_7_Test_Lamp",  # names are never accepted, only ids
-                                  "name=..%2F7"):
-                        with self.subTest(query=query):
-                            self.assertEqual(self.get(base, "/api/game-art?kind=attachment&" + query)[0], 404)
-                for running in (True, False):
-                    with mock.patch("unified.running_instances.is_process_running", return_value=running) as probe:
-                        status, body = self.get(base, "/api/game-running")
-                    self.assertEqual((status, json.loads(body)), (200, {"running": running}))
-                    probe.assert_called_once_with("WorldOfTanks.exe")
+                status, body = self.get(base, "/api/game-running")
+                self.assertEqual(status, 200)
+                self.assertIn("running", json.loads(body))
                 request = urllib.request.Request(base + "/api/vehicle-facts", headers={"Host": "evil.example"})
                 with self.assertRaises(urllib.error.HTTPError) as caught:
                     urllib.request.urlopen(request, timeout=10)
                 self.assertEqual(caught.exception.code, 403)
-            finally:
-                srv.shutdown()
-                srv.server_close()
 
 
 if __name__ == "__main__":

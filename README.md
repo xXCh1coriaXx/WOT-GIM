@@ -122,12 +122,13 @@ All options below live on the **Graphics** tab (except Video memory, in **Settin
 Requires Windows 10/11, Python 3.12, and the EU client. When running from source, settings, cache, and built mods stay inside the repository.
 
 ```powershell
-pip install numpy pillow pywebview==6.2.1   # exact versions in requirements.txt
-pip install -e .                            # once: makes packages importable
-python -m unified.web_gui --desktop         # launch desktop UI (--open for browser)
-python scripts/dev/quick_check.py --fast    # smoke tests, JS, syntax, DOM, lint, doc budgets
-python -m unittest discover -s tests -q -b  # full Python test suite
-python installer/build_installer.py         # build installer (requires Inno Setup 6)
+pip install -r requirements.txt              # numpy, pillow
+pip install -e .                             # once: makes packages importable
+cargo build --manifest-path rust/Cargo.toml --release
+.\rust\target\release\wot-gim.exe            # launch Rust WebView2/tray host (or .\launch_unified.bat)
+python scripts/dev/quick_check.py --fast     # smoke tests, JS, syntax, DOM, lint, doc budgets
+python scripts/dev/quick_check.py            # full Python + Rust test suite
+python installer/build_installer.py          # build installer (requires Inno Setup 6)
 ```
 
 CLI shortcuts: `python -m unified.unified_core --apply` (same as **Apply to game**) and `--stock` (same as **Remove everything**).

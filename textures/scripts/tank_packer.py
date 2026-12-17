@@ -142,8 +142,11 @@ def migrate_legacy_tank_cache(path: str) -> bool:
         except OSError:
             if not os.path.isfile(path):
                 try:
-                    with old.open("rb") as src, open(path, "xb") as dst:
-                        shutil.copyfileobj(src, dst)
+                    with tempfile.TemporaryDirectory(dir=old.parent) as stage:
+                        copied = Path(stage) / "legacy.png"
+                        shutil.copyfile(old, copied)
+                        # Windows rename fails if a concurrent build already published the PNG.
+                        os.rename(copied, path)
                 except OSError:
                     return os.path.isfile(path)
         return True
@@ -220,6 +223,16 @@ def tank_recipe_digest(game_dir: str, spec: Dict[str, Any], am_model: str, anm_m
     return hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
+def _load_cache_png(path, size, mode="RGBA"):
+    from PIL import Image
+
+    with Image.open(path, formats=("PNG",)) as image:
+        if image.size != size or image.mode != mode:
+            raise OSError(f"Expected {size} {mode}, got {image.size} {image.mode}")
+        image.load()
+        return image
+
+
 def _save_cache_png(image: Image.Image, path: str) -> None:
     fd, staged = tempfile.mkstemp(prefix=".texture-cache-", suffix=".png", dir=os.path.dirname(path))
     os.close(fd)
@@ -261,7 +274,6 @@ def get_source_rgba(
     Retrieves or generates target RGBA image for texture.
     Checks qualified custom override and source-aware cache before upscaling vanilla textures.
     """
-    import numpy as np
     from PIL import Image, UnidentifiedImageError
 
     base_name = Path(rel_base_no_ext).name
@@ -282,10 +294,9 @@ def get_source_rgba(
                                  model_token, target_w, target_h, cache_dir)
     if not rebuild_cache and migrate_legacy_tank_cache(cached_png):
         try:
-            with Image.open(cached_png) as f:
-                f.load()
-                loaded = f.convert("RGBA")
+            loaded = _load_cache_png(cached_png, (target_w, target_h))
             print(f"    [CACHE HIT] Loaded {os.path.basename(cached_png)}")
+            loaded.info["gim_cache_hit"] = True
             return loaded
         except (OSError, UnidentifiedImageError) as exc:
             print(f"    [WARN] Corrupt cached PNG {os.path.basename(cached_png)} ({exc}); rebuilding...")
@@ -311,32 +322,17 @@ def get_source_rgba(
     scale = max(1, target_w // src_w, target_h // src_h)
 
     def upscale(image, model):
-        return _upscale_rgb(image, model, scale=scale, gpu_id=gpu_id, e_cores_only=e_cores_only,
-                            compute_mode=compute_mode, cancel_event=cancel_event).resize(size, Image.Resampling.LANCZOS)
+        result = _upscale_rgb(image, model, scale=scale, gpu_id=gpu_id, e_cores_only=e_cores_only,
+                            compute_mode=compute_mode, cancel_event=cancel_event)
+        return result if result.size == size else result.resize(size, Image.Resampling.LANCZOS)
 
     if tex_type == "ANM" and model_token == "lanczos":
         from textures.scripts.fast_upscaler import upscale_dxt5nm_fast
 
         im = upscale_dxt5nm_fast(src_im, size)
     elif tex_type == "ANM":
-        # Packed RG0 normal map: X in Alpha (R), Y in Green (G), Blue=0
-        src_arr = np.asarray(src_im)
-        packed_rgb = np.stack(
-            [src_arr[:, :, 3], src_arr[:, :, 1], np.zeros(src_arr.shape[:2], dtype=np.uint8)],
-            axis=2,
-        )
-        packed_im = Image.fromarray(packed_rgb, "RGB")
-        up_rgb = upscale(packed_im, model_token)
-        up_arr = np.asarray(up_rgb)
-        if np.any(packed_rgb != packed_rgb[0, 0]) and bool(np.all(up_arr == up_arr[0, 0])):
-            raise RuntimeError(f"Refusing to cache flat degenerate ANM output for {base_name}")
-        res_arr = np.zeros((up_arr.shape[0], up_arr.shape[1], 4), dtype=np.uint8)
-        res_arr[:, :, 3] = up_arr[:, :, 0]  # X
-        res_arr[:, :, 1] = up_arr[:, :, 1]  # Y
-        res_arr[:, :, 2] = 0                # Blue = 0
-
-        res_arr[:, :, 0] = np.asarray(src_im.getchannel("R").resize(size, Image.Resampling.NEAREST))
-        im = _normalize_dxt5nm(Image.fromarray(res_arr))
+        from textures.scripts.dds_pipeline import _ai_normal
+        im = _normalize_dxt5nm(_ai_normal(src_im, size, lambda image: upscale(image, model_token)))
     else:
         rgb = upscale(src_im.convert("RGB"), model_token)
         alpha = src_im.getchannel("A")
@@ -398,6 +394,8 @@ def build_texture_wotmod(
     pkg_zips: Dict[str, zipfile.ZipFile] = {}
     pkg_lock = threading.Lock()
     progress_lock = threading.Lock()
+    from textures.scripts.dds_pipeline import TextureProgress
+    stats = TextureProgress(len(textures))
     completed_count = 0
 
     def _process_one(idx: int, item: Tuple[Any, ...], work_dir: str) -> Tuple[int, str, bytes, str, bytes]:
@@ -508,7 +506,7 @@ def build_texture_wotmod(
                     "tank": tank_key,
                     "current": completed_count,
                     "total": len(textures),
-                    "message": f"{tank_key}: {base_name} ({target_w}x{target_h})",
+                    **stats.completed(completed_count, f"{tank_key}: {base_name} ({target_w}x{target_h})", im.info.get("gim_cache_hit") is True),
                 },
             )
         return idx, vfs_hd, hd_hdr + mip0_payload, vfs_sd, sd_hdr + sd_payload

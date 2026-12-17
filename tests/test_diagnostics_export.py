@@ -5,12 +5,12 @@ import tempfile
 import unittest
 import zipfile
 from pathlib import Path
-from types import SimpleNamespace
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from unified.web.routes import diagnostics  # noqa: E402
+from unified import diagnostics  # noqa: E402
+from tests._rust_host import RustHostServer
 
 HOME = "C:\\Users\\Tester"
 
@@ -50,17 +50,14 @@ class ExportTests(unittest.TestCase):
         self.lab = root / "lab"
         self.lab.mkdir()
         self.data = root / "data"
-        self.sent = []
-        self.api = SimpleNamespace(config_file_path="x",
-                                   job_manager=SimpleNamespace(is_running=lambda: True),
-                                   _send_json=lambda code, body: self.sent.append((code, body)))
+        self.cfg_path = str(root / "config.json")
         self.cfg = {"game_dir": str(self.game), "secret_key": "s", "note": f"{HOME}\\mods"}
         from unified.replay_lab import fsr_replay
         for patcher in (
             mock.patch.object(diagnostics.os.path, "expanduser", return_value=HOME),
             mock.patch.object(diagnostics, "_username", return_value="Tester"),
             mock.patch.object(diagnostics, "ensure_unified_config", return_value=self.cfg),
-            mock.patch.object(diagnostics, "_runtime_paths", return_value={"out_dir": str(root / "mod")}),
+            mock.patch.object(diagnostics.app_paths, "runtime_paths", return_value={"out_dir": str(root / "mod")}),
             mock.patch.object(diagnostics.app_paths, "DATA_ROOT", str(self.data)),
             mock.patch.dict(os.environ, {"WOT_GIM_REPLAY_LAB_DIR": str(self.lab)}),
             mock.patch.object(fsr_replay, "_log_path", return_value=root / "fsr_replay.log"),
@@ -71,10 +68,7 @@ class ExportTests(unittest.TestCase):
             self.addCleanup(patcher.stop)
 
     def _export(self):
-        diagnostics.post_api_diagnostics_export(self.api, {})
-        code, body = self.sent[-1]
-        self.assertEqual(code, 200, body)
-        return body
+        return diagnostics.export_diagnostics(self.cfg_path)
 
     def test_zip_contents_missing_and_works_during_job(self):
         (self.lab / "studio.log").write_text(f"error at {HOME}\\file by Tester", encoding="utf-8")
@@ -114,11 +108,20 @@ class ExportTests(unittest.TestCase):
         with zipfile.ZipFile(body["path"]) as archive:
             self.assertIn("could not run: RuntimeError: boom", archive.read("verify.txt").decode())
 
-    def test_oserror_returns_500(self):
+    def test_oserror_propagates_and_rust_route_exports(self):
         with mock.patch.object(diagnostics.os, "makedirs", side_effect=OSError("disk full")):
-            diagnostics.post_api_diagnostics_export(self.api, {})
-        self.assertEqual(self.sent[-1][0], 500)
-        self.assertIn("disk full", self.sent[-1][1]["error"])
+            with self.assertRaisesRegex(OSError, "disk full"):
+                diagnostics.export_diagnostics(self.cfg_path)
+
+    def test_rust_host_diagnostics_export_endpoint(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg_path = Path(tmp) / "config.json"
+            cfg_path.write_text(json.dumps({"schema_version": 1, "game_dir": tmp, "tanks": []}), encoding="utf-8")
+            with RustHostServer(cfg_path, data_dir=tmp) as host:
+                st, body, _ = host.request("POST", "/api/diagnostics/export", body={}, auth=True)
+                self.assertEqual(st, 200, body)
+                self.assertTrue(body["ok"])
+                self.assertTrue(Path(body["path"]).is_file())
 
 
 if __name__ == "__main__":

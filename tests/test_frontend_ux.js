@@ -249,7 +249,7 @@ test("vehCategoryBar supports Arrow/Home/End roving tabindex and broken preview 
   let pills = [];
   let focusedCat = null;
   bar.querySelectorAll = () => pills;
-  const source = bundle(["state", "api", "core", "apply", "tanks", "draft", "shell", "dashboard", "vehicles", "shadows", "settings_model", "settings", "events"]) + `
+  const source = bundle(["state", "api", "core", "graphics_schema", "apply", "tanks", "draft", "shell", "dashboard", "vehicles", "shadows", "settings_model", "settings", "events"]) + `
     bindShell = () => {};
     globalThis.bindInspectorEvents = () => {};
     bindSettings = () => {};
@@ -334,7 +334,7 @@ test("syncSettingsFormToDraft does not call renderMyTanks", () => {
     return el;
   };
   const get = (id) => { if (!elements.has(id)) elements.set(id, make(id)); return elements.get(id); };
-  const source = bundle(["state", "api", "core", "apply", "tanks", "draft", "shell", "dashboard", "vehicles", "shadows", "settings_model", "settings"]) + `
+  const source = bundle(["state", "api", "core", "graphics_schema", "apply", "tanks", "draft", "shell", "dashboard", "vehicles", "shadows", "settings_model", "settings"]) + `
     renderMyTanks = () => { globalThis.myTanksCalls += 1; };
     renderApplyArea = () => {};
     renderTabDots = () => {};
@@ -459,7 +459,7 @@ async function runAppBoot(fetchImpl) {
   const appSrc = readGui("app.js")
     .replace(/^import\s[^;]*;\r?\n/gm, "")
     .replace(/connectSSE\(\);/, "");
-  const fullSrc = bundle(["state", "api", "core", "apply", "tanks", "draft", "shell", "dashboard", "vehicles", "shadows", "settings_model", "settings", "events"])
+  const fullSrc = bundle(["state", "api", "core", "graphics_schema", "apply", "tanks", "draft", "shell", "dashboard", "vehicles", "shadows", "settings_model", "settings", "events"])
     + "\nglobalThis.bindComparisonDialog = () => {};\nbindEvents = () => {};\n"
     + appSrc;
 
@@ -551,7 +551,7 @@ test("history.pushState/popstate and return-to-tank from Add Tank preserve activ
   const pushed = [];
   const winListeners = new Map();
   const docListeners = new Map();
-  const source = bundle(["state", "api", "core", "apply", "tanks", "draft", "shell", "dashboard", "vehicles", "shadows", "settings_model", "settings"]) + `
+  const source = bundle(["state", "api", "core", "graphics_schema", "apply", "tanks", "draft", "shell", "dashboard", "vehicles", "shadows", "settings_model", "settings"]) + `
     loadActiveVehicleTextures = () => {};
     loadCatalog = () => {};
     renderCatalogPage = () => {};

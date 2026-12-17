@@ -11,7 +11,7 @@ const readModule = (file) => fs.readFileSync(path.join(guiJs, file + ".js"), "ut
   .replace(/^import\s[^;]*;\r?\n/gm, "").replace(/^(\s*)export\s+/gm, "$1");
 const bundle = (files) => '"use strict";\n' + files.map(readModule).join("\n");
 
-const files = ["state", "api", "core", "apply", "tanks", "draft", "shell", "dashboard", "vehicles", "shadows", "settings_model", "settings"];
+const files = ["state", "api", "core", "graphics_schema", "apply", "tanks", "draft", "shell", "dashboard", "vehicles", "shadows", "settings_model", "settings"];
 const source = bundle(files) + `
   const realRenderAttachmentPackage = renderAttachmentPackage;
   for (const name of ["renderAll", "renderMyTanks", "renderApplyArea", "renderActivityQueue", "updateBuildingBadges", "updateCamoControls",

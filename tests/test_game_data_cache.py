@@ -11,7 +11,7 @@ from unified import game_data_cache as cache
 from shadows import build as shadows_build
 from shadows import profile_apply as spg
 from unified import verify_unified as verify
-from unified.web import shadows_api
+from unified import worker
 
 
 from unified.core import planner as core_planner  # noqa: E402
@@ -194,13 +194,24 @@ class VehicleDataCacheTests(unittest.TestCase):
         self.assertEqual(before["sync_plan"]["total_actions"], 1)
         self.assertEqual(before["shadow_features"]["water_effects"],
                          {"state": "pending", "detail": "Apply to game to use this"})
-        manager = mock.Mock()
-        with mock.patch.object(shadows_api, "ensure_unified_config", return_value=self.cfg), \
-             mock.patch.object(shadows_api, "_runtime_paths", return_value={"out_dir": str(self.out)}):
-            self.assertEqual(shadows_api._dispatch_apply_sync("config.json", manager)[0], 202)
-        [(_label, target, refresh, _options)] = manager.start.call_args.kwargs["subjobs"]
-        self.assertEqual(target, "data_cache")
-        self.assertEqual(refresh(None, None), {"data_cache_refreshed": True})
+        from argparse import Namespace
+        seen_subjobs = []
+
+        def fake_run_subjobs(subjobs, emitter, cancel_event):
+            seen_subjobs.extend(subjobs)
+            for item in subjobs:
+                res = item[2](None, cancel_event)
+            return {"data_cache_refreshed": bool(res and res.get("data_cache_refreshed")), "errors": [], "cancelled": False}
+
+        emitter = mock.Mock()
+        with mock.patch.object(worker, "ensure_unified_config", return_value=self.cfg, create=True), \
+             mock.patch("unified.unified_core.ensure_unified_config", return_value=self.cfg), \
+             mock.patch.object(worker, "_runtime_paths", return_value={"out_dir": str(self.out), "cache_dir": str(self.out)}), \
+             mock.patch.object(worker, "_run_subjobs", side_effect=fake_run_subjobs):
+            rc = worker._run_apply_core(Namespace(config="config.json", apply_native=False), emitter, mock.Mock(is_set=lambda: False))
+        self.assertEqual(rc, 0)
+        self.assertEqual(len(seen_subjobs), 1)
+        self.assertEqual(seen_subjobs[0][1], "data_cache")
         self.assertFalse(self.data.exists())
         self.assertEqual(get_status()["shadow_features"]["water_effects"]["state"], "applied")
 
@@ -214,9 +225,9 @@ class VehicleDataCacheTests(unittest.TestCase):
         self.cfg["shadows"]["exe_shadow_patch"] = True
         current = status()
         self.assertFalse(current["client_patch"]["match"])
+        from unified.core.schema import CLIENT_SPECIFIC_KEYS, NATIVE_FEATURE_KEYS
         shadows = core.normalize_shadows(self.cfg["shadows"])
-        expected = [key for key in (*core.SHADER_MEMBERS, "soft_scenery_shadows", "water_effects",
-                                    *core.NATIVE_FEATURE_KEYS) if shadows[key]]
+        expected = [key for key in (*CLIENT_SPECIFIC_KEYS, *NATIVE_FEATURE_KEYS) if shadows[key]]
         self.assertEqual(current["client_patch"]["paused"], expected)
         self.assertIn("exe_shadow_patch", expected)
         self.assertNotIn("terrain_visuals", expected)

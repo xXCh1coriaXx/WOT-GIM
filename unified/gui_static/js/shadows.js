@@ -1,24 +1,18 @@
 import { $, escapeHtml, state } from "./state.js";
+import { getGraphicsSchema, programOptionKeys } from "./graphics_schema.js";
 
   export function renderShadows() {
     const sh = state.draft?.shadows || {};
-    $("shDynamicShadows").checked = Boolean(sh.dynamic_shadows);
-    $("shSoftScenery").checked = Boolean(sh.soft_scenery_shadows);
-    $("shSSR").checked = Boolean(sh.screen_space_reflections);
-    $("shWaterEffects").checked = Boolean(sh.water_effects);
-    $("shTerrainVisuals").checked = Boolean(sh.terrain_visuals);
-
-    $("shExePatch").checked = Boolean(sh.exe_shadow_patch);
-    $("shExtendDetail").checked = Boolean(sh.extend_shadow_detail);
-    $("shUniversalAtlas").checked = Boolean(sh.universal_atlas);
-    for (const radio of document.querySelectorAll('input[name="atlasScale"]')) {
-      radio.checked = Number(radio.value) === (sh.atlas_scale ?? 3);
+    const schema = getGraphicsSchema(state);
+    for (const opt of schema.options) {
+      if (opt.key === "atlas_scale") {
+        for (const radio of document.querySelectorAll('input[name="atlasScale"]')) {
+          radio.checked = Number(radio.value) === (sh.atlas_scale ?? opt.default ?? 3);
+        }
+      } else if (opt.type === "bool" && opt.dom_id && $(opt.dom_id)) {
+        $(opt.dom_id).checked = opt.default === true ? sh[opt.key] !== false && Boolean(sh[opt.key] ?? true) : Boolean(sh[opt.key]);
+      }
     }
-    $("shSharpScenery").checked = Boolean(sh.sharp_scenery_shadows);
-    $("shOwnTankSSS").checked = Boolean(sh.own_tank_sss);
-    $("shParticles").checked = Boolean(sh.particle_optimization);
-    $("shCpuOpt").checked = Boolean(sh.cpu_opt);
-    $("shDiagnosticLogs").checked = sh.diagnostic_logs !== false;
 
     const ns = state.status?.native_shadow || {};
     const pills = [];
@@ -96,7 +90,7 @@ import { $, escapeHtml, state } from "./state.js";
   }
 
   // Options that change WorldOfTanks.exe or add native proxy DLLs. Everything else is only a .wotmod package.
-  export const GAME_PROGRAM_OPTIONS = ["exe_shadow_patch", "extend_shadow_detail", "universal_atlas", "sharp_scenery_shadows", "own_tank_sss", "cpu_opt"];
+  export const GAME_PROGRAM_OPTIONS = programOptionKeys();
   const TIERS = {
     program: ["Game program", "Changes WorldOfTanks.exe or adds a native proxy DLL"],
     mod: ["Mod package", "Only a .wotmod package in the mods folder"],
@@ -141,66 +135,62 @@ import { $, escapeHtml, state } from "./state.js";
   // Keeps dependent controls consistent. Only a user edit changes values; a render
   // shows the saved config as-is (greyed out with a reason if it is inconsistent).
   export function applyShadowDeps(fromUser) {
-    const exe = $("shExePatch");
-    const extend = $("shExtendDetail");
-    const atlas = $("shUniversalAtlas");
-    const sharp = $("shSharpScenery");
-    const ownTankSss = $("shOwnTankSSS");
-    const cpuOpt = $("shCpuOpt");
-    if (fromUser && !exe.checked && extend.checked) {
-      extend.checked = false;
+    const schema = getGraphicsSchema(state);
+    const byKey = new Map(schema.options.map((o) => [o.key, o]));
+    const elFor = (key) => {
+      const id = byKey.get(key)?.dom_id;
+      return id ? $(id) : null;
+    };
+
+    for (const opt of schema.options) {
+      if (!fromUser || opt.type !== "bool" || !opt.requires?.length) continue;
+      const el = elFor(opt.key);
+      if (el && el.checked && opt.requires.some((req) => !elFor(req)?.checked)) {
+        el.checked = false;
+      }
     }
-    if (fromUser && !atlas.checked && sharp.checked) {
-      sharp.checked = false;
-    }
-    if (fromUser && !atlas.checked && ownTankSss.checked) {
-      ownTankSss.checked = false;
-    }
+
     // On a game version we can't patch an option can still be turned off, but not on.
     const versionBlocked = versionBlocksNative();
+    const version = state.status?.native_shadow?.expected_version || "the verified one";
     const setOff = (el, off) => {
+      if (!el) return;
       el.disabled = off;
       el.closest(".option")?.classList.toggle("is-disabled", off);
     };
-    setOff(exe, versionBlocked && !exe.checked);
-    setOff(extend, !exe.checked || (versionBlocked && !extend.checked));
-    setOff(atlas, versionBlocked && !atlas.checked);
-    setOff(sharp, !atlas.checked || (versionBlocked && !sharp.checked));
-    setOff(ownTankSss, !atlas.checked || (versionBlocked && !ownTankSss.checked));
-    setOff(cpuOpt, versionBlocked && !cpuOpt.checked);
-    $("shAtlasScale").disabled = !atlas.checked;
-
     const showHint = (id, text) => {
-      const el = $(id);
+      const el = id ? $(id) : null;
+      if (!el) return;
       el.textContent = text || "";
       el.hidden = !text;
     };
-    const version = state.status?.native_shadow?.expected_version || "the verified one";
-    const versionHint = (el) => (versionBlocked && !el.checked ? `Works only with game version ${version}.` : "");
-    showHint("shExePatchHint", versionHint(exe));
-    showHint("shExtendDetailHint", !exe.checked ? "Turn on Longer shadow distance first." : versionHint(extend));
-    showHint("shAtlasHint", versionHint(atlas));
-    showHint("shSharpHint", !atlas.checked ? "Turn on High-resolution shadows first." : versionHint(sharp));
-    showHint("shOwnTankSSSHint", !atlas.checked ? "Turn on High-resolution shadows first." : versionHint(ownTankSss));
-    showHint("shCpuOptHint", versionHint(cpuOpt));
+
+    for (const opt of schema.options) {
+      if (opt.tier !== "program") continue;
+      const el = elFor(opt.key);
+      if (!el) continue;
+      const missingReq = (opt.requires || []).some((req) => !elFor(req)?.checked);
+      if (opt.type === "int") {
+        el.disabled = missingReq;
+        continue;
+      }
+      setOff(el, missingReq || (versionBlocked && !el.checked));
+      if (opt.hint_id) {
+        const vHint = versionBlocked && !el.checked ? `Works only with game version ${version}.` : "";
+        showHint(opt.hint_id, missingReq ? (opt.dependency_hint || "") : vHint);
+      }
+    }
   }
 
   export function collectShadowsConfig() {
-    return {
-      ...(state.config?.shadows || {}),
-      dynamic_shadows: $("shDynamicShadows").checked,
-      soft_scenery_shadows: $("shSoftScenery").checked,
-      screen_space_reflections: $("shSSR").checked,
-      water_effects: $("shWaterEffects").checked,
-      terrain_visuals: $("shTerrainVisuals").checked,
-      exe_shadow_patch: $("shExePatch").checked,
-      extend_shadow_detail: $("shExtendDetail").checked,
-      universal_atlas: $("shUniversalAtlas").checked,
-      atlas_scale: Number(document.querySelector('input[name="atlasScale"]:checked')?.value) || 3,
-      sharp_scenery_shadows: $("shSharpScenery").checked,
-      own_tank_sss: $("shOwnTankSSS").checked,
-      particle_optimization: $("shParticles").checked,
-      cpu_opt: $("shCpuOpt").checked,
-      diagnostic_logs: $("shDiagnosticLogs").checked,
-    };
+    const out = { ...(state.config?.shadows || {}) };
+    const schema = getGraphicsSchema(state);
+    for (const opt of schema.options) {
+      if (opt.key === "atlas_scale") {
+        out.atlas_scale = Number(document.querySelector('input[name="atlasScale"]:checked')?.value) || opt.default || 3;
+      } else if (opt.type === "bool" && opt.dom_id && $(opt.dom_id)) {
+        out[opt.key] = $(opt.dom_id).checked;
+      }
+    }
+    return out;
   }

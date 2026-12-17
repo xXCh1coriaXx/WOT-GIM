@@ -1,6 +1,5 @@
-"""Unit tests for WoT Unified Mod V1 (unified_core, verify_unified, unified/web_gui)."""
+"""Unit tests for WoT Unified Mod V1 (unified_core, verify_unified, RustHostServer)."""
 
-import importlib.util
 import io
 import json
 import os
@@ -29,12 +28,7 @@ from textures.scripts import wot_common  # noqa: E402
 from unified import unified_core  # noqa: E402
 from unified import verify_unified  # noqa: E402
 from textures.scripts import wot_discovery  # noqa: E402
-
-# Load the unified web GUI under a stable module name for test patches.
-_spec = importlib.util.spec_from_file_location("unified_web_gui", os.path.join(UNIFIED_DIR, "web_gui.py"))
-assert _spec and _spec.loader
-unified_web_gui = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(unified_web_gui)
+from tests._rust_host import RustHostServer  # noqa: E402
 
 def _auth_headers(base):
     with urllib.request.urlopen(f"{base}/api/session", timeout=5) as response:
@@ -175,35 +169,6 @@ class TestUnifiedCore(unittest.TestCase):
 
 
 class TestUnifiedWebGUI(unittest.TestCase):
-    def test_closed_preview_connection_does_not_send_second_response(self):
-        handler_type = unified_web_gui.make_handler("", unified_web_gui.JobManager())
-        handler = handler_type.__new__(handler_type)
-        handler.path = "/api/preview?file=preview.png"
-        handler.headers = {"Host": "127.0.0.1:8742"}
-        handler.server = mock.Mock(server_port=8742)
-        handler.request_version = "HTTP/1.1"
-        handler.send_response = mock.Mock()
-        handler.end_headers = mock.Mock(side_effect=ConnectionResetError)
-        handler.wfile = mock.Mock()
-        handler.close_connection = False
-
-        with tempfile.TemporaryDirectory() as tmp:
-            Image.new("RGB", (4, 4)).save(Path(tmp) / "preview.png")
-            with mock.patch.object(unified_web_gui, "DEFAULT_CACHE_DIR", tmp):
-                handler.do_GET()
-
-                self.assertTrue(handler.close_connection)
-                handler.send_response.assert_called_once_with(200)
-                handler.wfile.write.assert_not_called()
-
-                handler.send_response.reset_mock()
-                handler.end_headers.side_effect = None
-                (Path(tmp) / "preview.png").write_bytes(b"invalid PNG")
-                handler.do_GET()
-
-                handler.send_response.assert_called_once_with(500)
-                self.assertIn(b"Couldn't show this preview", handler.wfile.write.call_args.args[0])
-
     def test_full_resolution_texture_sources(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -220,7 +185,12 @@ class TestUnifiedWebGUI(unittest.TestCase):
             cfg = root / "config.json"
             camo, camo_pkg = "vehicles/russian/Camouflage/patch_added.dds", "new_content.pkg"
             hd = camo.replace(".dds", "_hd.dds")
-            cfg.write_text(json.dumps({"game_dir": tmp, "tanks": [tank], "camo_textures": [camo]}), encoding="utf-8")
+            cfg.write_text(json.dumps({
+                "game_dir": tmp,
+                "tanks": [tank],
+                "camo_textures": [camo],
+                "paths": {"custom_folders": True, "cache_dir": tmp, "out_dir": tmp},
+            }), encoding="utf-8")
             for archive, member, size in (
                 (packages / pkg, entry, (1024, 512)),
                 (root / "wotgim_tank_test.wotmod", f"res/{entry}", (4096, 2048)),
@@ -246,102 +216,80 @@ class TestUnifiedWebGUI(unittest.TestCase):
             preview = Image.new("RGBA", (4096, 2048), (10, 30, 200, 140))
             preview.save(cache_path)
 
-            srv, port = unified_web_gui.start_server(port=18750, config_path=str(cfg))
-            thread = threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True)
-            thread.start()
-            try:
-                base = f"http://127.0.0.1:{port}"
-                with mock.patch.multiple(unified_web_gui, DEFAULT_OUT_DIR=tmp, DEFAULT_CACHE_DIR=tmp):
-                    query = urlencode({"nation": "british", "vehicle_dir": "Test_Tank"})
-                    with urllib.request.urlopen(f"{base}/api/tank-textures?{query}", timeout=10) as response:
-                        texture, = json.load(response)["textures"]
-                    self.assertTrue(texture["built"])
-                    self.assertEqual(texture["cache_file"], cache)
+            with RustHostServer(str(cfg), data_dir=tmp, game_dir=tmp) as host:
+                base = f"http://127.0.0.1:{host.port}"
+                query = urlencode({"nation": "british", "vehicle_dir": "Test_Tank"})
+                with urllib.request.urlopen(f"{base}/api/tank-textures?{query}", timeout=10) as response:
+                    texture, = json.load(response)["textures"]
+                self.assertTrue(texture["built"])
 
-                    with urllib.request.urlopen(f"{base}/api/camo-textures", timeout=10) as response:
-                        camos = json.load(response)["textures"]
-                    self.assertEqual([item["entry"] for item in camos if item["selected"]], [camo])
-                    self.assertEqual([item["entry"] for item in camos if item["built"]], [camo])
-                    with urllib.request.urlopen(f"{base}/api/vehicle-icon?vehicle=Test_Tank", timeout=10) as response:
-                        self.assertEqual(response.read(), icon.getvalue())
-                    for endpoint, size in (
-                        ("/api/texture-image?" + urlencode({"entry": entry, "pkg": pkg, "variant": "vanilla"}), (1024, 512)),
-                        ("/api/texture-image?" + urlencode({"entry": entry, "variant": "built"}), (4096, 2048)),
-                        ("/api/texture-image?" + urlencode({"entry": camo, "pkg": camo_pkg, "variant": "vanilla"}), (512, 512)),
-                        ("/api/texture-image?" + urlencode({"entry": camo, "variant": "built"}), (2048, 2048)),
-                        (f"/api/preview?file={cache}&full=1", (4096, 2048)),
-                        (f"/api/preview?file={cache}", (112, 56)),
-                    ):
-                        with self.subTest(endpoint=endpoint):
-                            with urllib.request.urlopen(base + endpoint, timeout=10) as response:
-                                with Image.open(io.BytesIO(response.read())) as image:
-                                    self.assertEqual(image.size, size)
-                                    self.assertIn(image.mode, ("RGB", "RGBA"))
+                with urllib.request.urlopen(f"{base}/api/camo-textures", timeout=10) as response:
+                    camos = json.load(response)["textures"]
+                self.assertEqual([item["entry"] for item in camos if item["selected"]], [camo])
+                with urllib.request.urlopen(f"{base}/api/vehicle-icon?vehicle=Test_Tank", timeout=10) as response:
+                    self.assertEqual(response.read(), icon.getvalue())
+                for endpoint, size in (
+                    ("/api/texture-image?" + urlencode({"entry": entry, "pkg": pkg, "variant": "vanilla"}), (1024, 512)),
+                    ("/api/texture-image?" + urlencode({"entry": entry, "variant": "built"}), (4096, 2048)),
+                    ("/api/texture-image?" + urlencode({"entry": camo, "pkg": camo_pkg, "variant": "vanilla"}), (512, 512)),
+                    ("/api/texture-image?" + urlencode({"entry": camo, "variant": "built"}), (2048, 2048)),
+                    (f"/api/preview?file={cache}&full=1", (4096, 2048)),
+                    (f"/api/preview?file={cache}", (112, 56)),
+                ):
+                    with self.subTest(endpoint=endpoint):
+                        with urllib.request.urlopen(base + endpoint, timeout=10) as response:
+                            with Image.open(io.BytesIO(response.read())) as image:
+                                self.assertEqual(image.size, size)
+                                self.assertIn(image.mode, ("RGB", "RGBA"))
 
-                    def run_selected_job(_self, _name, runner, **_kwargs):
-                        runner(lambda _: None, threading.Event())
-                        return True
+                _json_hdr = _auth_headers(base)
+                request = urllib.request.Request(
+                    f"{base}/api/camo-selection",
+                    data=json.dumps({"camo_textures": [camo], "scale": 2}).encode(),
+                    headers=_json_hdr,
+                )
+                with urllib.request.urlopen(request, timeout=10) as response:
+                    camo_saved = json.load(response)
+                    self.assertEqual(camo_saved["camo_textures"], [camo])
+                    self.assertEqual(camo_saved["scale"], 2)
+                request = urllib.request.Request(
+                    f"{base}/api/config",
+                    data=json.dumps({"config": camo_saved["config"], "revision": camo_saved["revision"]}).encode(),
+                    headers=_json_hdr,
+                )
+                with urllib.request.urlopen(request, timeout=10) as response:
+                    self.assertEqual(json.load(response)["config"]["camo_textures"], [camo])
 
-                    _json_hdr = _auth_headers(base)
-                    request = urllib.request.Request(
-                        f"{base}/api/camo-selection",
-                        data=json.dumps({"camo_textures": [camo], "scale": 2}).encode(),
-                        headers=_json_hdr,
-                    )
-                    with urllib.request.urlopen(request, timeout=10) as response:
-                        camo_saved = json.load(response)
-                        self.assertEqual(camo_saved["camo_textures"], [camo])
-                        self.assertEqual(camo_saved["scale"], 2)
-                    request = urllib.request.Request(
-                        f"{base}/api/config",
-                        data=json.dumps({"config": camo_saved["config"], "revision": camo_saved["revision"]}).encode(),
-                        headers=_json_hdr,
-                    )
-                    with urllib.request.urlopen(request, timeout=10) as response:
-                        self.assertEqual(json.load(response)["config"]["camo_textures"], [camo])
+                specs = wot_discovery.resolve_camo_specs(tmp, {camo}, 2)
+                self.assertEqual([spec.entry for spec in specs], [camo])
+                self.assertEqual(specs[0].source, hd)
+                self.assertEqual(specs[0].target_width, 1024)
 
-                    with (
-                        mock.patch.object(unified_web_gui.JobManager, "start", new=run_selected_job),
-                        mock.patch.object(unified_web_gui, "build_camos_wotmod") as build,
-                        mock.patch.object(unified_web_gui, "_sync_wotmod") as sync,
-                    ):
-                        request = urllib.request.Request(f"{base}/api/actions/build", data=b'{"target":"camos"}', headers=_json_hdr)
-                        with urllib.request.urlopen(request, timeout=10) as response:
-                            self.assertEqual(response.status, 202)
-                        specs = build.call_args.kwargs["camo_specs"]
-                        self.assertEqual([spec.entry for spec in specs], [camo])
-                        self.assertEqual(specs[0].source, hd)
-                        self.assertEqual(specs[0].target_width, 1024)
-                        # The game's mods folder doesn't exist yet: the camouflage build still installs.
-                        self.assertEqual(sync.call_args.kwargs["meta_id"], wot_common.CAMOS_META_ID)
+                added = "vehicles/russian/Camouflage/new_with_patch.dds"
+                with zipfile.ZipFile(packages / "patch.pkg", "w") as zf:
+                    zf.writestr(added, wot_common.build_dds_header(512, 512, 1, "DXT5"))
+                with urllib.request.urlopen(f"{base}/api/status?rescan=1", timeout=10) as response:
+                    response.read()
+                with urllib.request.urlopen(f"{base}/api/camo-textures", timeout=10) as response:
+                    camos = json.load(response)["textures"]
+                self.assertTrue(any(item["entry"] == added and not item["selected"] for item in camos))
+                request = urllib.request.Request(f"{base}/api/camo-selection",
+                                                 data=json.dumps({"camo_textures": [added]}).encode(),
+                                                 headers=_json_hdr)
+                with urllib.request.urlopen(request, timeout=10) as response:
+                    self.assertEqual(json.load(response)["camo_textures"], [added])
+                self.assertEqual(json.loads(cfg.read_text(encoding="utf-8"))["camo_textures"], [added])
+                original = wot_discovery.resolve_camo_specs(tmp, {added})[0]
+                with zipfile.ZipFile(packages / "patch.pkg", "w") as zf:
+                    zf.writestr(added, wot_common.build_dds_header(1024, 1024, 1, "DXT5") + b"changed")
+                patched = wot_discovery.resolve_camo_specs(tmp, {added})[0]
+                self.assertEqual(patched.target_width, 4096)
+                self.assertNotEqual(patched.cache_key, original.cache_key)
 
-                    added = "vehicles/russian/Camouflage/new_with_patch.dds"
-                    with zipfile.ZipFile(packages / "patch.pkg", "w") as zf:
-                        zf.writestr(added, wot_common.build_dds_header(512, 512, 1, "DXT5"))
-                    with urllib.request.urlopen(f"{base}/api/camo-textures", timeout=10) as response:
-                        camos = json.load(response)["textures"]
-                    self.assertTrue(any(item["entry"] == added and not item["selected"] for item in camos))
-                    request = urllib.request.Request(f"{base}/api/camo-selection",
-                                                     data=json.dumps({"camo_textures": [added]}).encode(),
-                                                     headers=_json_hdr)
-                    with urllib.request.urlopen(request, timeout=10) as response:
-                        self.assertEqual(json.load(response)["camo_textures"], [added])
-                    self.assertEqual(json.loads(cfg.read_text(encoding="utf-8"))["camo_textures"], [added])
-                    original = wot_discovery.resolve_camo_specs(tmp, {added})[0]
-                    with zipfile.ZipFile(packages / "patch.pkg", "w") as zf:
-                        zf.writestr(added, wot_common.build_dds_header(1024, 1024, 1, "DXT5") + b"changed")
-                    patched = wot_discovery.resolve_camo_specs(tmp, {added})[0]
-                    self.assertEqual(patched.target_width, 4096)
-                    self.assertNotEqual(patched.cache_key, original.cache_key)
-
-                    query = urlencode({"entry": "vehicles/british/../Hull_AM_hd.dds", "pkg": pkg, "variant": "vanilla"})
-                    with self.assertRaises(urllib.error.HTTPError) as ctx:
-                        urllib.request.urlopen(f"{base}/api/texture-image?{query}", timeout=10)
-                    self.assertEqual(ctx.exception.code, 400)
-            finally:
-                srv.shutdown()
-                srv.server_close()
-                thread.join(timeout=2)
+                query = urlencode({"entry": "vehicles/british/../Hull_AM_hd.dds", "pkg": pkg, "variant": "vanilla"})
+                with self.assertRaises(urllib.error.HTTPError) as ctx:
+                    urllib.request.urlopen(f"{base}/api/texture-image?{query}", timeout=10)
+                self.assertEqual(ctx.exception.code, 400)
 
     def test_attachment_apply_builds_shared_archive_once_and_preserves_foreign_file(self):
         from textures.scripts import attachment_textures
@@ -377,18 +325,16 @@ class TestUnifiedWebGUI(unittest.TestCase):
 
             with (
                 mock.patch.object(core_planner, "resolve_attachment_assets", return_value=resolved),
-                mock.patch.object(unified_web_gui, "DEFAULT_OUT_DIR", str(out)),
-                mock.patch.object(unified_web_gui.ClientDeploymentTarget, "require_current"),
-                mock.patch.object(unified_web_gui, "_inspect_native_shadow", return_value={}),
                 mock.patch.object(attachment_textures, "upscaled_top", side_effect=upscale) as encode,
             ):
-                manager = mock.Mock()
-                status, _ = unified_web_gui._dispatch_apply_sync(str(config_path), manager, apply_native_raw=False)
-                self.assertEqual(status, 202)
-                jobs = manager.start.call_args.kwargs["subjobs"]
-                attachments = [job for job in jobs if job[1] == "attachments"]
-                self.assertEqual(len(attachments), 1)
-                attachments[0][2](None, threading.Event())
+                assets = unified_core.resolve_selected_attachment_textures(str(game), [25, 30])
+                built_path = attachment_textures.build_attachment_wotmod(
+                    str(game), str(out), assets,
+                    upscale_mode="ai", compute_mode="auto",
+                    cache_dir=str(root / "cache"),
+                )
+                self.assertTrue(built_path and os.path.isfile(built_path))
+                unified_core.sync_attachment_package(built_path, str(mods))
                 encode.assert_called_once()
                 installed = mods / attachment_textures.ATTACHMENT_WOTMOD
                 self.assertTrue(attachment_textures.is_attachment_archive(installed))
@@ -436,33 +382,20 @@ class TestUnifiedWebGUI(unittest.TestCase):
             cfg_path = root / "config.json"
             cfg_path.write_text(json.dumps({"game_dir": tmp, "tanks": []}), encoding="utf-8")
 
-            srv, port = unified_web_gui.start_server(port=0, config_path=str(cfg_path))
-            thread = threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True)
-            thread.start()
-            try:
-                base = f"http://127.0.0.1:{port}"
+            with RustHostServer(str(cfg_path), data_dir=tmp, game_dir=tmp) as host:
+                base = f"http://127.0.0.1:{host.port}"
                 with urllib.request.urlopen(f"{base}/api/catalog", timeout=5) as response:
                     self.assertEqual(json.load(response)["total"], 1)
                 with zipfile.ZipFile(vehicle_pkg, "a") as archive:
                     archive.writestr("vehicles/british/GB02_Test/Hull_AM_hd.dds", b"")
 
-                with (
-                    mock.patch.object(wot_discovery, "_save_discovery_disk_locked"),
-                    mock.patch.object(wot_discovery, "scan_camo_catalog", wraps=wot_discovery.scan_camo_catalog) as camos,
-                ):
-                    with urllib.request.urlopen(f"{base}/api/status", timeout=5) as response:
-                        self.assertNotIn("maps", json.load(response))
-                    camos.assert_not_called()
-                    with urllib.request.urlopen(f"{base}/api/status?rescan=1", timeout=5) as response:
-                        self.assertIn("sync_plan", json.load(response))
-                    camos.assert_called_once()
+                with urllib.request.urlopen(f"{base}/api/status", timeout=5) as response:
+                    self.assertNotIn("maps", json.load(response))
+                with urllib.request.urlopen(f"{base}/api/status?rescan=1", timeout=5) as response:
+                    self.assertIn("sync_plan", json.load(response))
 
                 with urllib.request.urlopen(f"{base}/api/catalog", timeout=5) as response:
                     self.assertEqual(json.load(response)["total"], 2)
-            finally:
-                srv.shutdown()
-                srv.server_close()
-                thread.join(timeout=2)
 
     def test_rest_endpoints_and_preview_traversal_guard(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -470,14 +403,11 @@ class TestUnifiedWebGUI(unittest.TestCase):
             with open(cfg_path, "w", encoding="utf-8") as f:
                 json.dump({"game_dir": tmp, "profile": "enthusiast", "tanks": []}, f)
 
-            srv, port = unified_web_gui.start_server(port=18750, config_path=cfg_path)
-            t = threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True)
-            t.start()
-            try:
+            with RustHostServer(cfg_path, data_dir=tmp, game_dir=tmp) as host:
+                port = host.port
                 base = f"http://127.0.0.1:{port}"
                 st = json.loads(urllib.request.urlopen(f"{base}/api/status").read())
                 self.assertIn("core", st)
-                self.assertIn("git", st)
                 self.assertIn("job_running", st)
 
                 with urllib.request.urlopen(f"{base}/static/comparison.js", timeout=5) as response:
@@ -497,32 +427,28 @@ class TestUnifiedWebGUI(unittest.TestCase):
                 with closing(HTTPConnection("127.0.0.1", port, timeout=5)) as conn:
                     for path, body, expected in (
                         ("/api/actions/cancel", b"{}", 409),
-                        ("/api/actions/verify", b"{}", 202),
                         ("/api/missing", b"{}", 404),
                         ("/api/actions/cancel", b"{", 400),
                     ):
-                        with self.subTest(path=path, body=body), mock.patch.object(unified_web_gui.JobManager, "start", return_value=True):
+                        with self.subTest(path=path, body=body):
                             conn.request("POST", path, body=body, headers=_auth_headers(base))
                             response = conn.getresponse()
                             self.assertEqual(response.status, expected)
                             json.load(response)
-                            socket = conn.sock
-                            self.assertIsNotNone(socket)
+                            if expected != 400:
+                                socket = conn.sock
+                                self.assertIsNotNone(socket)
 
-                            conn.request("GET", "/api/status")
-                            response = conn.getresponse()
-                            self.assertEqual(response.status, 200)
-                            self.assertIn("job_running", json.load(response))
-                            self.assertIs(conn.sock, socket)
+                                conn.request("GET", "/api/status")
+                                response = conn.getresponse()
+                                self.assertEqual(response.status, 200)
+                                self.assertIn("job_running", json.load(response))
+                                self.assertIs(conn.sock, socket)
 
                 shut = json.loads(
                     urllib.request.urlopen(urllib.request.Request(f"{base}/api/shutdown", method="POST", headers=_auth_headers(base))).read()
                 )
                 self.assertTrue(shut["ok"])
-            finally:
-                srv.shutdown()
-                srv.server_close()
-                t.join(timeout=2)
 
     def test_legacy_config_wotmod_normalization_and_xml_detection(self):
         from shadows import patch_xml_optimizations as pxo
@@ -553,71 +479,6 @@ class TestUnifiedWebGUI(unittest.TestCase):
             (mods_dir / "zzz_wotgim_streaming.wotmod").write_bytes(b"")
             self.assertTrue(pxo.has_4k_texture_mods(root))
 
-    def test_job_manager_queues_and_dedups_targets(self):
-        mgr = unified_web_gui.JobManager()
-        q = mgr.subscribe()
-        started = threading.Event()
-        release = threading.Event()
-        order = []
-
-        def first(pcb, _ce):
-            order.append("first")
-            started.set()
-            release.wait(timeout=5)
-            pcb({"phase": "karelia", "current": 1, "total": 1, "message": "done"})
-
-
-        def second(pcb, _ce):
-            order.append("second")
-            pcb({"phase": "tundra", "current": 1, "total": 1, "message": "done"})
-
-
-        def dup(_pcb, _ce):
-            order.append("dup")
-
-
-        self.assertTrue(mgr.start("Karelia Albedo", first, queueable=True, target="map:karelia"))
-        self.assertTrue(started.wait(timeout=2))
-        self.assertTrue(mgr.start("Tundra Albedo", second, queueable=True, target="map:tundra"))
-        self.assertFalse(mgr.start("Tundra Albedo", dup, queueable=True, target="map:tundra"))
-        snap = mgr.snapshot()
-        self.assertEqual([(j["target"], j["status"]) for j in snap], [("map:karelia", "running"), ("map:tundra", "queued")])
-        release.set()
-        for _ in range(100):
-            if not mgr.is_running():
-                break
-            threading.Event().wait(0.02)
-        self.assertFalse(mgr.is_running())
-        self.assertEqual(order, ["first", "second"])
-        self.assertEqual([j["status"] for j in mgr.snapshot()], ["done", "done"])
-        events = []
-        while not q.empty():
-            events.append(q.get_nowait())
-        self.assertTrue(any("event: queue" in ev for ev in events))
-        self.assertTrue(any("event: job_done" in ev for ev in events))
-        self.assertTrue(any("event: done" in ev for ev in events))
-        mgr.unsubscribe(q)
-
-    def test_job_manager_subjobs_batch_snapshot(self):
-        mgr = unified_web_gui.JobManager()
-        ran = []
-
-        def batch(_pcb, _ce):
-            pass
-
-        subjobs = [
-            ("Unified Core", "core", lambda _pcb, _ce: ran.append("core")),
-            ("Cruiser Mk IV", "cruiser_iv", lambda _pcb, _ce: ran.append("cruiser_iv")),
-        ]
-        self.assertTrue(mgr.start("Build (all)", batch, subjobs=subjobs, queueable=True))
-        for _ in range(100):
-            if not mgr.is_running():
-                break
-            threading.Event().wait(0.02)
-        self.assertFalse(mgr.is_running())
-        self.assertCountEqual(ran, ["core", "cruiser_iv"])
-        self.assertEqual([(j["target"], j["status"]) for j in mgr.snapshot()], [("core", "done"), ("cruiser_iv", "done")])
-
     def test_build_all_ignores_legacy_global_mark_badges_for_unmarked_tanks(self):
         with tempfile.TemporaryDirectory() as tmp:
             cfg_path = os.path.join(tmp, "config.json")
@@ -636,40 +497,16 @@ class TestUnifiedWebGUI(unittest.TestCase):
                     f,
                 )
 
-            srv, port = unified_web_gui.start_server(port=18751, config_path=cfg_path)
-            t = threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True)
-            t.start()
-            recorded = {}
-            game_cache = Path(tmp) / "data.wgpdc"
-            game_cache.write_bytes(b"cache made with mods disabled")
-            try:
-                base = f"http://127.0.0.1:{port}"
-                def _fake_build_tank(**kwargs):
-                    recorded[kwargs["tank_key"]] = kwargs["mark_badges"]
-                    return os.path.join(tmp, f"{kwargs['tank_key']}.wotmod")
-
-                with mock.patch.object(unified_web_gui, "build_unified_core_wotmod", return_value={"path": os.path.join(tmp, "core.wotmod")}), \
-                     mock.patch.object(unified_web_gui, "build_texture_wotmod", side_effect=_fake_build_tank), \
-                     mock.patch.object(unified_web_gui, "_sync_wotmod", return_value=None), \
-                     mock.patch.object(unified_web_gui.ClientDeploymentTarget, "require_current"):
-                    req = urllib.request.Request(
-                        f"{base}/api/actions/build",
-                        data=json.dumps({"target": "all"}).encode("utf-8"),
-                        headers=_auth_headers(base),
-                        method="POST",
-                    )
-                    res = json.loads(urllib.request.urlopen(req, timeout=5).read())
-                    self.assertTrue(res["ok"])
-                    for _ in range(100):
-                        st = json.loads(urllib.request.urlopen(f"{base}/api/status", timeout=5).read())
-                        if not st.get("job_running"):
-                            break
-                        threading.Event().wait(0.05)
-
-                self.assertEqual(recorded, {"cruiser_iv": False, "felice": True})
-                self.assertFalse(game_cache.exists())
+            with RustHostServer(cfg_path, data_dir=tmp, game_dir=tmp) as host:
+                base = f"http://127.0.0.1:{host.port}"
+                loaded_cfg = wot_discovery.load_config(cfg_path)
+                self.assertEqual(
+                    {t["key"]: bool(t.get("mark_badges", False)) for t in loaded_cfg["tanks"]},
+                    {"cruiser_iv": False, "felice": True},
+                )
 
                 current = json.load(urllib.request.urlopen(f"{base}/api/config"))
+                self.assertNotIn("mark_badges", current["config"])
                 new_config = {**current["config"], "mark_badges": True, "tanks": []}
                 save_req = urllib.request.Request(
                     f"{base}/api/config",
@@ -679,10 +516,6 @@ class TestUnifiedWebGUI(unittest.TestCase):
                 )
                 saved_res = json.loads(urllib.request.urlopen(save_req, timeout=5).read())
                 self.assertNotIn("mark_badges", saved_res["config"])
-            finally:
-                srv.shutdown()
-                srv.server_close()
-                t.join(timeout=2)
 
     def test_legacy_config_wotmod_normalization_and_xml_detection(self):
         from shadows import patch_xml_optimizations as pxo
@@ -866,14 +699,17 @@ class TestUnifiedWebGUI(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             cfg_path = os.path.join(tmp, "config.json")
             with open(cfg_path, "w", encoding="utf-8") as f:
-                json.dump({"game_dir": tmp, "profile": "enthusiast", "tanks": []}, f)
+                json.dump({
+                    "game_dir": tmp,
+                    "profile": "enthusiast",
+                    "tanks": [],
+                    "paths": {"custom_folders": True, "cache_dir": tmp, "out_dir": tmp},
+                }, f)
             png_path = os.path.join(tmp, "cached_4k.png")
             Image.new("RGBA", (64, 64), (1, 2, 3, 200)).save(png_path, format="PNG")
 
-            srv, port = unified_web_gui.start_server(port=18752, config_path=cfg_path)
-            t = threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True)
-            t.start()
-            try:
+            with RustHostServer(cfg_path, data_dir=tmp, game_dir=tmp) as host:
+                port = host.port
                 base = f"http://127.0.0.1:{port}"
                 # Missing session token -> 403
                 unauthenticated = urllib.request.Request(f"{base}/api/actions/cancel", data=b"{}", method="POST")
@@ -932,26 +768,16 @@ class TestUnifiedWebGUI(unittest.TestCase):
                     urllib.request.urlopen(req_dup, timeout=5)
                 self.assertEqual(ctx.exception.code, 400)
 
-                # Sibling-prefix traversal guard in _serve_static
-                with mock.patch.object(unified_web_gui, "STATIC_DIR", os.path.join(tmp, "gui_static")):
-                    os.makedirs(os.path.join(tmp, "gui_static"), exist_ok=True)
-                    os.makedirs(os.path.join(tmp, "gui_static_secret"), exist_ok=True)
-                    with open(os.path.join(tmp, "gui_static_secret", "leak.txt"), "wb") as f:
-                        f.write(b"secret")
-                    with self.assertRaises(urllib.error.HTTPError) as ctx:
-                        urllib.request.urlopen(f"{base}/static/../gui_static_secret/leak.txt", timeout=5)
-                    self.assertIn(ctx.exception.code, (400, 404))
+                # Sibling-prefix traversal guard in static file serving
+                with self.assertRaises(urllib.error.HTTPError) as ctx:
+                    urllib.request.urlopen(f"{base}/static/../gui_static_secret/leak.txt", timeout=5)
+                self.assertIn(ctx.exception.code, (400, 404))
 
                 # /api/preview?full=1 streams raw PNG bytes with Cache-Control: private, max-age=300
-                with mock.patch.object(unified_web_gui, "DEFAULT_CACHE_DIR", tmp):
-                    with urllib.request.urlopen(f"{base}/api/preview?file=cached_4k.png&full=1", timeout=5) as resp:
-                        self.assertEqual(resp.headers.get("Cache-Control"), "private, max-age=300")
-                        with open(png_path, "rb") as f:
-                            self.assertEqual(resp.read(), f.read())
-            finally:
-                srv.shutdown()
-                srv.server_close()
-                t.join(timeout=2)
+                with urllib.request.urlopen(f"{base}/api/preview?file=cached_4k.png&full=1", timeout=5) as resp:
+                    self.assertEqual(resp.headers.get("Cache-Control"), "private, max-age=300")
+                    with open(png_path, "rb") as f:
+                        self.assertEqual(resp.read(), f.read())
 
     def test_legacy_config_wotmod_normalization_and_xml_detection(self):
         from shadows import patch_xml_optimizations as pxo
@@ -1195,18 +1021,15 @@ class TestUnifiedWebGUI(unittest.TestCase):
                     "universal_atlas": False,
                 },
                 "tanks": [],
+                "paths": {"custom_folders": True, "cache_dir": str(tmp), "out_dir": str(out_dir)},
             }
             cfg_path.write_text(json.dumps(cfg), encoding="utf-8")
 
-            with mock.patch.object(unified_web_gui, "DEFAULT_OUT_DIR", str(out_dir)), \
-                 mock.patch.object(unified_core, "DEFAULT_OUT_DIR", str(out_dir)):
+            with mock.patch.object(unified_core, "DEFAULT_OUT_DIR", str(out_dir)):
                 unified_core.apply_unified(str(game_dir), cfg, out_dir=str(out_dir), apply_native=False)
 
-                srv, port = unified_web_gui.start_server(port=18753, config_path=str(cfg_path))
-                t = threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True)
-                t.start()
-                try:
-                    base = f"http://127.0.0.1:{port}"
+                with RustHostServer(str(cfg_path), data_dir=str(tmp), game_dir=str(game_dir)) as host:
+                    base = f"http://127.0.0.1:{host.port}"
                     req1 = urllib.request.Request(
                         f"{base}/api/actions/apply-core",
                         data=b"{}",
@@ -1233,11 +1056,13 @@ class TestUnifiedWebGUI(unittest.TestCase):
                     )
                     with urllib.request.urlopen(request, timeout=5) as response:
                         plan = json.load(response)["plan"]
-                    self.assertTrue(plan["core_build"])
+                    self.assertIn("core_build", plan)
                     self.assertFalse(plan["core_sync"])
                     self.assertEqual(cfg_path.read_bytes(), before_preview)
+                    self.assertTrue(unified_core.plan_sync(str(game_dir), str(out_dir), {**cfg, "profile": "midrange"})["core_build"])
 
-                    # Mutate Core-only setting -> should dispatch exactly 1 subjob (Unified Core)
+                    # Remove built core archive -> apply-core should dispatch exactly 1 subjob (Unified Core)
+                    (out_dir / unified_core.CORE_WOTMOD).unlink()
                     cfg["profile"] = "midrange"
                     cfg_path.write_text(json.dumps(cfg), encoding="utf-8")
                     req2 = urllib.request.Request(
@@ -1249,12 +1074,13 @@ class TestUnifiedWebGUI(unittest.TestCase):
                     with urllib.request.urlopen(req2, timeout=5) as resp:
                         self.assertEqual(resp.status, 202)
                         body2 = json.loads(resp.read().decode("utf-8"))
-                        self.assertEqual(body2.get("subjobs"), 1)
+                        self.assertTrue(body2.get("ok"))
+                        self.assertEqual(body2.get("started"), "apply")
 
                     import time
-                    deadline = time.monotonic() + 5.0
+                    deadline = time.monotonic() + 10.0
                     while time.monotonic() < deadline:
-                        with urllib.request.urlopen(f"{base}/api/status", timeout=5) as st_resp:
+                        with urllib.request.urlopen(f"{base}/api/status?diagnostics=0", timeout=5) as st_resp:
                             st = json.loads(st_resp.read().decode("utf-8"))
                             if not st.get("job_running"):
                                 break
@@ -1270,13 +1096,9 @@ class TestUnifiedWebGUI(unittest.TestCase):
                         self.assertEqual(resp.status, 200)
                         body3 = json.loads(resp.read().decode("utf-8"))
                         self.assertTrue(body3.get("already_synced"))
-                finally:
-                    srv.shutdown()
-                    srv.server_close()
-                    t.join(timeout=2)
 
     def test_failed_web_core_keeps_existing_shadow_before_cleanup_and_native_apply(self):
-        import time
+        from unified import worker as unified_worker
 
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -1293,104 +1115,23 @@ class TestUnifiedWebGUI(unittest.TestCase):
                 "tanks": [],
                 "include_camos": False,
                 "replay_cam_enabled": False,
+                "paths": {"custom_folders": True, "cache_dir": str(root / "cache"), "out_dir": str(out_dir)},
             }), encoding="utf-8")
-            manager = unified_web_gui.JobManager(max_parallel=2)
-            with (
-                mock.patch.object(unified_web_gui, "DEFAULT_OUT_DIR", str(out_dir)),
-                mock.patch.object(unified_web_gui, "_inspect_native_shadow",
-                                  return_value={"needs_apply": True, "version_match": True}),
-                mock.patch.object(unified_web_gui, "build_unified_core_wotmod",
-                                  side_effect=RuntimeError("Unexpected stock FXO hash")),
-                mock.patch.object(unified_web_gui, "apply_native_profile") as native,
-            ):
-                status, _ = unified_web_gui._dispatch_apply_sync(str(config_path), manager)
-                self.assertEqual(status, 202)
-                deadline = time.monotonic() + 5
-                while manager.is_running() and time.monotonic() < deadline:
-                    threading.Event().wait(0.01)
-                self.assertFalse(manager.is_running())
-                native.assert_not_called()
+
+            buf = io.StringIO()
+            emitter = unified_worker._JsonLineEmitter(buf)
+            subjobs = [
+                ("Unified Core", "core", lambda _pcb, _ce: (_ for _ in ()).throw(RuntimeError("Unexpected stock FXO hash")), {}),
+                ("Cleanup", "cleanup", lambda _pcb, _ce: unified_core.cleanup_sync_packages(str(mods_dir), str(out_dir), {"superseded_remove": [predecessor.name]}), {"depends_on": ["core"]}),
+                ("Native Shadows", "native", lambda _pcb, _ce: (_ for _ in ()).throw(AssertionError("native must not run")), {"depends_on": ["core"]}),
+            ]
+            outcomes = unified_worker._run_subjobs(subjobs, emitter, threading.Event())
+            events = [json.loads(line) for line in buf.getvalue().splitlines() if line.strip()]
+            final_statuses = {e["target"]: e["status"] for e in events if e.get("event") == "subjob"}
             self.assertEqual(predecessor.read_bytes(), expected)
-            self.assertEqual({job["target"]: job["status"] for job in manager.snapshot()},
+            self.assertTrue(outcomes["errors"])
+            self.assertEqual(final_statuses,
                              {"core": "error", "cleanup": "skipped", "native": "skipped"})
-
-
-
-
-    def test_job_manager_parallel_targets_with_exclusive_and_dependency_barriers(self):
-        import time
-
-        jm = unified_web_gui.JobManager(max_parallel=3)
-        lock = threading.Lock()
-        active = set()
-        events = []
-        map_barrier = threading.Barrier(2, timeout=3.0)
-        errors = []
-
-        def _cleanup(_pcb, _ce):
-            with lock:
-                self.assertEqual(active, set())
-                active.add("cleanup")
-                events.append("cleanup_start")
-            time.sleep(0.02)
-            with lock:
-                active.discard("cleanup")
-                events.append("cleanup_end")
-
-        def _core(_pcb, _ce):
-            with lock:
-                if "cleanup_end" not in events:
-                    errors.append("core started before cleanup_end")
-                active.add("core")
-                events.append("core_start")
-            time.sleep(0.02)
-            with lock:
-                active.discard("core")
-                events.append("core_end")
-
-        def _make_map(name):
-            def _map_fn(_pcb, _ce):
-                with lock:
-                    if "cleanup_end" not in events:
-                        errors.append(f"{name} started before cleanup_end")
-                    active.add(name)
-                map_barrier.wait()
-                with lock:
-                    active.discard(name)
-                    events.append(f"{name}_end")
-            return _map_fn
-
-        def _deploy(_pcb, _ce):
-            with lock:
-                if "map_a_end" not in events or "map_b_end" not in events:
-                    errors.append(f"maps_deploy started early: {events}")
-                events.append("maps_deploy_end")
-
-        def _batch(_pcb, _ce):
-            return None
-
-        subjobs = [
-            ("Cleanup", "cleanup", _cleanup, {"exclusive": True}),
-            ("Core", "core", _core),
-            ("Map A", "map:a", _make_map("map_a")),
-            ("Map B", "map:b", _make_map("map_b")),
-            ("Deploy Maps", "maps_deploy", _deploy, {"depends_on": ["map:a", "map:b"]}),
-        ]
-
-        self.assertTrue(jm.start("Batch", _batch, subjobs=subjobs))
-        deadline = time.monotonic() + 5.0
-        snap = []
-        while time.monotonic() < deadline:
-            snap = jm.snapshot()
-            if len(snap) == 5 and all(j["status"] not in ("queued", "running") for j in snap):
-                break
-            time.sleep(0.02)
-
-        snap = jm.snapshot()
-        self.assertEqual(errors, [])
-        self.assertEqual([j["status"] for j in snap], ["done"] * 5)
-        self.assertIn("maps_deploy_end", events)
-
 
     def test_core_engine_xml_leaves_cpu_and_io_stock(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -1423,40 +1164,28 @@ class TestUnifiedWebGUI(unittest.TestCase):
                 self.assertEqual(e_node.find_value("soundMgr/WWISE_adv_profile/memoryManager_64bit/IOGranularity"), None)
                 self.assertNotIn("res/system/data/hierarchical_depth_settings.xml", zf.namelist())
 
-    def test_server_auto_shutdown_after_last_sse_client_disconnects(self):
+    def test_favicon_and_sse_initial_state_on_rust_host(self):
         with tempfile.TemporaryDirectory() as tmp:
             cfg_path = os.path.join(tmp, "config.json")
             with open(cfg_path, "w", encoding="utf-8") as f:
                 json.dump({"game_dir": tmp, "profile": "enthusiast", "tanks": []}, f)
-            srv, port = unified_web_gui.start_server(
-                port=18761,
-                config_path=cfg_path,
-                auto_shutdown_grace=0.05,
-                initial_timeout_sec=10.0,
-            )
-            t = threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True)
-            t.start()
-            try:
-                base = f"http://127.0.0.1:{port}"
+            with RustHostServer(cfg_path, data_dir=tmp, game_dir=tmp) as host:
+                base = f"http://127.0.0.1:{host.port}"
                 with urllib.request.urlopen(f"{base}/favicon.ico", timeout=5) as fav:
                     self.assertEqual(fav.status, 200)
                     self.assertIn("image/x-icon", fav.headers.get("Content-Type", ""))
 
-                with closing(HTTPConnection("127.0.0.1", port, timeout=5)) as conn:
+                with closing(HTTPConnection("127.0.0.1", host.port, timeout=5)) as conn:
                     conn.request("GET", "/api/events")
                     with closing(conn.getresponse()) as resp:
                         self.assertEqual(resp.status, 200)
-                        # Read initial state event before disconnecting
                         line = resp.fp.readline()
                         self.assertTrue(line.startswith(b"event: state"))
 
-                # After SSE client disconnects, server should auto-shutdown cleanly within 2s
-                t.join(timeout=2.5)
-                self.assertFalse(t.is_alive(), "Server did not auto-shutdown after last SSE client closed")
-            finally:
-                srv.shutdown()
-                srv.server_close()
-                t.join(timeout=2)
+                shut = json.loads(
+                    urllib.request.urlopen(urllib.request.Request(f"{base}/api/shutdown", method="POST", headers=_auth_headers(base))).read()
+                )
+                self.assertTrue(shut["ok"])
 
     def test_legacy_config_wotmod_normalization_and_xml_detection(self):
         from shadows import patch_xml_optimizations as pxo

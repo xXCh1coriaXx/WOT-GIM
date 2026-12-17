@@ -2,14 +2,12 @@
 
 import contextlib
 import hashlib
-import http.client
 import io
 import json
 import os
 import sys
 import tempfile
 import threading
-import time
 import unittest
 import zipfile
 from pathlib import Path
@@ -19,7 +17,7 @@ REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 
 from textures.scripts import app_paths  # noqa: E402
 from unified import setup_assistant as sa  # noqa: E402
-from unified import web_gui  # noqa: E402
+from tests._rust_host import RustHostServer  # noqa: E402
 
 GIB = 1 << 30
 AMD = {"name": "AMD Radeon RX 9070 XT", "vendor": "AMD", "vendor_id": 0x1002, "vram_bytes": 16 * GIB}
@@ -317,62 +315,45 @@ class SetupEndpointTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
-        state = mock.patch.object(web_gui, "GUI_STATE_PATH", os.path.join(self.tmp.name, "gui_state.json"))
-        state.start()
-        self.addCleanup(state.stop)
         cfg = os.path.join(self.tmp.name, "config.json")
         with open(cfg, "w", encoding="utf-8") as fh:
-            json.dump({"game_dir": os.path.join(self.tmp.name, "no_game"), "tanks": []}, fh)
-        self.server, self.port = web_gui.start_server(port=0, config_path=cfg)
-        self.jobs = self.server.RequestHandlerClass.job_manager
-        self.thread = threading.Thread(target=self.server.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True)
-        self.thread.start()
-        self.addCleanup(self._stop)
-
-    def _stop(self):
-        self.server.shutdown()
-        self.thread.join(5)
-        self.jobs.shutdown()
-        self.server.server_close()
+            json.dump({"schema_version": 1, "game_dir": os.path.join(self.tmp.name, "no_game"), "tanks": []}, fh)
+        self.host = RustHostServer(cfg, data_dir=self.tmp.name).start()
+        self.addCleanup(self.host.stop)
 
     def _request(self, method, path, body=None, token=True):
-        headers = {"Content-Type": "application/json"}
-        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
-        try:
-            if token:
-                conn.request("GET", "/api/session")
-                headers["X-Session-Token"] = json.loads(conn.getresponse().read())["token"]
-            conn.request(method, path, body=json.dumps(body).encode() if body is not None else None, headers=headers)
-            resp = conn.getresponse()
-            return resp.status, json.loads(resp.read() or b"{}")
-        finally:
-            conn.close()
+        st, data, _ = self.host.request(method, path, body=body, auth=token)
+        return st, data
 
     def test_get_setup_returns_checklist(self):
-        with mock.patch.object(sa, "assess", return_value={"items": [{"id": "gpu"}], "pending": []}) as assess:
-            status, data = self._request("GET", "/api/setup")
-        self.assertEqual((status, data["items"][0]["id"]), (200, "gpu"))
-        self.assertEqual(assess.call_args.args[0]["game_dir"], os.path.join(self.tmp.name, "no_game"))
+        status, data = self._request("GET", "/api/setup")
+        self.assertEqual(status, 200)
+        self.assertIn("items", data)
+        self.assertTrue(any(item.get("id") == "game" for item in data["items"]))
 
     def test_run_rejects_unknown_and_unauthenticated(self):
         self.assertEqual(self._request("POST", "/api/setup/run", {"action": "rm"})[0], 400)
         self.assertEqual(self._request("POST", "/api/setup/run", {"action": "tools"}, token=False)[0], 403)
 
     def test_run_starts_a_job(self):
-        ran = threading.Event()
+        from argparse import Namespace
+        from unified import worker
+
+        called = []
 
         def fake_run(action, cfg, progress_cb=None, cancel_event=None):
-            self.assertEqual(action, "models")
-            ran.set()
+            called.append(action)
             return {"ok": True, "message": "done"}
 
+        emitter = mock.Mock()
         with mock.patch.object(sa, "run_action", side_effect=fake_run):
-            self.assertEqual(self._request("POST", "/api/setup/run", {"action": "models"})[0], 202)
-            self.assertTrue(ran.wait(5))
-            deadline = time.monotonic() + 5
-            while self.jobs.is_running() and time.monotonic() < deadline:
-                time.sleep(0.02)
-        self.assertFalse(self.jobs.is_running())
+            rc = worker._run_setup(
+                Namespace(config=os.path.join(self.tmp.name, "config.json"), action="models"),
+                emitter,
+                threading.Event(),
+            )
+        self.assertEqual(rc, 0)
+        self.assertEqual(called, ["models"])
 
 
 if __name__ == "__main__":

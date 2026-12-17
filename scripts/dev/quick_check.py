@@ -117,6 +117,8 @@ def main():
                         if args.fast else ["test*.py"]):
             jobs.append(pool.submit(run, pattern, sys.executable, "-m", "unittest", "discover",
                                     "-s", "tests", "-p", pattern, "-q", "-b"))
+        if not args.fast and shutil.which("cargo"):
+            jobs.append(pool.submit(run, "cargo test", "cargo", "test", "--manifest-path", "rust/Cargo.toml", "--quiet"))
         if shutil.which("ruff"):
             jobs.append(pool.submit(run, "ruff", "ruff", "check", "--select", "F401,F821,F841",
                                     "unified", "textures/scripts", "shadows", "frame_inspector", "tests", "scripts/dev"))
