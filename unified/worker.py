@@ -712,8 +712,9 @@ def _run_cache_check(args: argparse.Namespace, emitter: _JsonLineEmitter, cancel
         moved = (cache_integrity.quarantine(report, os.path.join(os.path.dirname(paths["cache_dir"]), "cache_quarantine"))
                  if args.quarantine else None)
     damaged = len(report["damaged"])
-    if moved:
-        msg = f"Set aside {moved['moved']} damaged upscale(s); the next Apply remakes them"
+    if moved and (moved["moved"] or moved["removed_temps"]):
+        msg = (f"Set aside {moved['moved']} damaged upscale(s) and removed {moved['removed_temps']} leftover file(s); "
+               "the next Apply remakes them")
     elif damaged or report["temps"]:
         msg = f"{damaged} damaged upscale(s) and {len(report['temps'])} leftover file(s) found"
     else:

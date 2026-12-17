@@ -176,6 +176,18 @@ test("patch day: one line only when the game changed and options are paused", ()
     /: 2 graphics options are paused/);
 });
 
+test("install health: first problem plus a count, nothing when healthy", () => {
+  assert.equal(apply.installHealthLine({}), "");
+  assert.equal(apply.installHealthLine({ install_health: { problems: [] } }), "");
+  assert.equal(apply.installHealthLine({ install_health: { problems: ["a.wotmod is missing from the game"] } }),
+    "a.wotmod is missing from the game.");
+  assert.equal(apply.installHealthLine({ install_health: { problems: ["One", "Two", "Three"] } }), "One (+2 more).");
+});
+
+test("the install step reads as Applying", () => {
+  assert.equal(apply.jobTitle({ label: "Install into the game", target: "deploy" }, 1), "Applying…");
+});
+
 test("job running wins over a running game and pending changes", () => {
   const s = run({ gameRunning: true, plan: { ...emptyPlan(), core_build: true }, jobRunning: true });
   assert.equal(s.kind, "working");

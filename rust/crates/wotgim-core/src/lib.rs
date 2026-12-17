@@ -2,6 +2,7 @@
 
 pub mod config;
 pub mod dds;
+pub mod install_health;
 pub mod packed_xml;
 pub mod paths;
 pub mod pkg_index;

@@ -61,7 +61,7 @@ web/routes/tanks.py: handle_api_catalog:21,handle_api_tank_textures:50,+9
 web/shadows_api.py: start_apply_sync_job:222,start_verify_job:232
 web/textures_api.py: -
 web_gui.py: main:202
-worker.py: build_parser:725,main:773
+worker.py: build_parser:726,main:774
 
 ## textures/scripts/
 app_paths.py: is_installed:46,resolve_data_root:51,+5
@@ -117,7 +117,7 @@ shaders.py: game_files:26,stock_shader:39,+7
 app.js: -
 comparison.js: loadTextureImage:5,syncViewportPannable:21,+11
 js/api.js: getSession:3,apiFetch:22,+1
-js/apply.js: countGraphicsOptions:11,joinNames:15,+15
+js/apply.js: countGraphicsOptions:11,joinNames:15,+16
 js/core.js: cloneConfig:26,arraysEqual:30,+29
 js/dashboard.js: -
 js/draft.js: -
@@ -136,7 +136,8 @@ js/vehicles.js: -
 ## rust/crates/
 wotgim-core/src/config.rs: config_io_lock:65,fixed_models_json:69,+26
 wotgim-core/src/dds.rs: DdsHeader:12,encoding_name:25,+18
-wotgim-core/src/lib.rs: version:13
+wotgim-core/src/install_health.rs: install_health:19
+wotgim-core/src/lib.rs: version:14
 wotgim-core/src/packed_xml.rs: BwValue:23,as_str:34,+14
 wotgim-core/src/paths.rs: StoragePaths:16,DirUsage:25,+27
 wotgim-core/src/pkg_index.rs: VehicleCatalogEntry:21,TankTextureInfo:32,+19

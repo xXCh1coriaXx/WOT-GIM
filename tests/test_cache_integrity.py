@@ -64,3 +64,38 @@ class CacheIntegrityTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CacheCheckCommandTests(unittest.TestCase):
+    """The worker command's result message, with and without damage."""
+
+    def run_check(self, cache):
+        import argparse
+        import contextlib
+        import io
+        import json
+        import threading
+        from unittest import mock
+
+        from unified import worker
+
+        out = io.StringIO()
+        paths = {"cache_dir": str(cache), "attachment_cache_dir": "", "out_dir": str(cache.parent / "out")}
+        with mock.patch("unified.unified_core.ensure_unified_config", return_value={}), \
+                mock.patch.object(worker, "_runtime_paths", return_value=paths), \
+                mock.patch("unified.unified_core.mutation_lock", return_value=contextlib.nullcontext()):
+            worker._run_cache_check(argparse.Namespace(config="", quarantine=True),
+                                    worker._JsonLineEmitter(out), threading.Event())
+        return [json.loads(line) for line in out.getvalue().splitlines() if '"result"' in line][-1]
+
+    def test_messages(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        cache = root / "cache_upscaled"
+        cache.mkdir()
+        Image.new("RGBA", (8, 8)).save(cache / "aaaa_model_8x8.png")
+        self.assertEqual(self.run_check(cache)["message"], "All 1 upscales are intact")
+        (cache / "bbbb_model_8x8.png").write_bytes(b"")
+        result = self.run_check(cache)
+        self.assertTrue(result["ok"])
+        self.assertTrue(result["message"].startswith("Set aside 1 damaged upscale(s)"), result["message"])
+        self.assertFalse((cache / "bbbb_model_8x8.png").exists())
