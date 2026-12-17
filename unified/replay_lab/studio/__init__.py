@@ -21,7 +21,7 @@ from . import cinema
 from . import motion
 from . import options
 from . import panel as ui
-from .effects import COLOUR, Effects, Time, hit
+from .effects import COLOUR, Effects, Time, hit, hit_cross
 from .film import Film
 from .options import BARS, BLUR, DEFAULTS, FOCUS, LIMITS, LOOKS, settings
 from .tabs import FLYING, Tabs
@@ -251,11 +251,11 @@ class _Studio(Tabs):
         self.awake, self.our_cursor, self.reopen, self.free = False, False, False, False
         self.launcher = self.window = self.frame = self.count = None
         self.effects, self.time, self.glide, self.impulse = Effects(), Time(), motion.Glide(), motion.Impulse()
-        self.punch, self.adrenaline, self.rumble_check = motion.Punch(), motion.Adrenaline(), 0.0
+        self.punch, self.adrenaline = motion.Punch(), motion.Adrenaline()
         self.flora_times = []
         self.tank_motion = motion.TankMotion()
         self.tank_audio = TankAudio()
-        self.audio_check = self.audio_at = self.rumble_check = 0.0
+        self.audio_at = 0.0
         self.burst, self.slow_logged = '', 0
         self.tank_status = self.audio_status = None
         self.last = _clock()
@@ -269,7 +269,9 @@ class _Studio(Tabs):
         self.look = self.look_defaults()
         self.in_cupola, self.other_blur = False, dict(self.cupola_blur())  # the blur of the view not shown now
         self.looks, self.saving_look = {}, False
-        self.cinema = cinema.Filter(_file('cinema_filter.bin'))
+        self.comparing = False
+        self.film_status = None
+        self.cinema = cinema.Filter()
         _safely('saved looks', self.load_looks)
         self.film, self.tank, self.was_down = Film(self, _host, _Store()), Tank(), True
         self.saved_flying = None
@@ -282,11 +284,15 @@ class _Studio(Tabs):
         self.cancel_tick()
         _safely('free camera', self.restore_camera)
         self.awake, self.last, self.free = True, _clock(), _host._in_video_mode()
+        self.ui_check = self.camera_check = self.focus_check = 0.0
+        self._af_target = None
+        self.ramp_dt = 0.0
         self.audio_check = 0.0
         self.rumble_check = 0.05
         if self.free and not self.resume_free:
             self.remember_camera()
-        self.launcher = ui.Panel(GUI.screenResolution(), 60.0, 130.0, 130.0, 40.0)
+        self._last_resolution = tuple(GUI.screenResolution())
+        self.launcher = ui.Panel(self._last_resolution, 60.0, 130.0, 130.0, 40.0)
         ui.Button(self.launcher, 0, 0, 130, 'Studio', self.toggle_window, lambda: self.window is not None, 40)
         self.launcher.show(False)
         if rebuilding:
@@ -449,18 +455,22 @@ class _Studio(Tabs):
             if self.window is not None:
                 self.open_window()
         if not self.hidden():
-            hud = _host._hud_visible()
-            if hud is not None:
-                self.look['hud'] = hud
-            self.mouse()
+            refresh = self.mouse(now)
             if not self.awake:
                 return
-            if self.tank_status is not None:
+            if refresh:
+                hud = _host._hud_visible()
+                if hud is not None:
+                    self.look['hud'] = hud
+            if refresh and self.film_status is not None:
+                self.show_film_status()
+            if refresh and self.tank_status is not None:
                 _safely('tank status', lambda: self.tank_status.set(self.tank.status()))
-            if self.audio_status is not None:
+            if refresh and self.audio_status is not None:
                 _safely('audio status', self.show_heard)
         resolution = tuple(GUI.screenResolution())
-        if self.frame is not None and resolution != (self.frame.screen.width, self.frame.screen.height):
+        if resolution != self._last_resolution:
+            self._last_resolution = resolution
             self.draw_frame()
             self.refresh_countdown()
             self.launcher.resize(resolution)
@@ -475,19 +485,26 @@ class _Studio(Tabs):
         self.last_time_state = self.time.snapshot()
         if self.in_cupola != (self.free and self.tank.mode == 'Cupola'):
             _safely('blur', self.swap_blur)
-        if self.look['blur'] and self.look['auto'] and not self.film.focusing:
-            _safely('automatic focus', lambda: self.focus_ahead(dt))
+        if not self.comparing and self.look['blur'] and self.look['auto'] and not self.film.focusing:
+            _safely('automatic focus', lambda: self.focus_ahead(dt, now))
         if self.free and not self.resume_free:
-            self.remember_camera()
+            if now >= self.camera_check:
+                self.camera_check = now + 0.1
+                self.remember_camera()
             # Two loops over every tank: kept on different frames so neither adds to the other's frame.
-            if now >= self.audio_check:
+            if now >= self.audio_check and (settings['interior_audio'] or self.tank_audio.active):
                 self.audio_check = now + 0.1
                 self.burst = 'tank audio'
                 _safely('tank audio', self.update_tank_audio)
-            elif now >= self.rumble_check:
+            elif now >= self.rumble_check and (settings['impact'] > 0.01 or self.impulse.ground > 0.0):
                 self.rumble_check = now + 0.1
                 self.burst = 'ground rumble'
                 _safely('ground rumble', self.update_rumble)
+            if self.tank_audio.active:
+                self.ramp_dt += dt
+                if self.ramp_dt >= 1.0 / 30.0:
+                    _safely('volume ramp', lambda: self.tank_audio.ramp(self.ramp_dt))
+                    self.ramp_dt = 0.0
 
     def note_slow(self, started):
         """Writes the few frames where the studio itself took long to studio.log, to find microstutter."""
@@ -543,7 +560,6 @@ class _Studio(Tabs):
         settings['others'] = not settings['others']
         if not settings['others'] and self.tank.number not in (0, own_tank()):
             self.tank.choose(own_tank())
-        self.save_settings()
         self.open_window()
 
     def release_tank_audio(self):
@@ -555,7 +571,7 @@ class _Studio(Tabs):
         vehicle = attached() if callable(attached) and mode != 'video' else None
         self.tank_audio.clear(mode, getattr(vehicle, 'id', 0))
 
-    def mouse(self):
+    def mouse(self, now):
         player = BigWorld.player()
         ctrl = bool(BigWorld.isKeyDown(Keys.KEY_LCONTROL) or BigWorld.isKeyDown(Keys.KEY_RCONTROL))
         if not ctrl:
@@ -563,12 +579,16 @@ class _Studio(Tabs):
         elif not player.isForcedGuiControlMode():
             self.hold_cursor(True)
         cursor = bool(player.isForcedGuiControlMode())
+        had_cursor = self.launcher.visible
+        self.launcher.show(cursor)
+        if not cursor and not had_cursor and now < self.ui_check and not self.was_down:
+            return False
+        self.ui_check = now + 0.065
         position = GUI.mcursor().position
         down = bool(BigWorld.isKeyDown(Keys.KEY_LEFTMOUSE))
-        self.launcher.show(cursor)
         covered = self.window is not None and self.window.under(position[0], position[1])
         for panel in (self.launcher, self.window):
-            if panel is not None:
+            if panel is not None and panel.visible:
                 if cursor and not (covered and panel is self.launcher):
                     panel.tick(position[0], position[1], down)
                 else:
@@ -577,6 +597,7 @@ class _Studio(Tabs):
                 and not self.launcher.under(position[0], position[1]):
             _safely('choosing a tank', lambda: self.pick(position[0], position[1]))
         self.was_down = down
+        return True
 
     def hold_cursor(self, on):
         """Ctrl shows the cursor in a replay. This is for when the game doesn't do it itself."""
@@ -614,7 +635,7 @@ class _Studio(Tabs):
 
         The hand that holds the camera keeps real time. Shots and the tank belong to the world, so they follow its speed."""
         world_dt = dt * self.time.pace()
-        tremor = self.adrenaline.step(dt)  # the operator calms down in real time
+        tremor = self.adrenaline.step(dt, world_dt)  # the operator calms down in real time
         turn, shaken = camera._ypr, motion.shake(_clock(), strength * (1.0 + 0.6 * tremor), tremor)
         imp_pos, imp_ypr = self.impulse.step(world_dt)
         self.punch.step(world_dt)
@@ -681,13 +702,13 @@ class _Studio(Tabs):
             self.kick((rx * 0.8 * snap, 0.5 * snap, rz * 0.8 * snap), (0.9 * side * snap, -0.6 * snap, 1.1 * side * snap),
                       hz * motion.TRANSIENT_HZ, 0.16, delay_air, motion.TRANSIENT)
 
-    def _startle(self, amount, widest_degrees):
+    def _startle(self, amount, widest_degrees, delay=0.0):
         """The operator flinches and the lens punches a little wider, then springs back."""
         if amount <= 0.0:
             return
-        self.adrenaline.excite(min(1.0, amount))
+        self.adrenaline.excite(min(1.0, amount), delay)
         _safely('cinema camera', lambda: self.cinema.pulse(min(1.0, amount)))
-        self.punch.kick(math.radians(min(1.8, max(0.3, widest_degrees * amount))))
+        self.punch.kick(math.radians(min(1.8, max(0.3, widest_degrees * amount))), delay)
 
     def fov_punch(self):
         return self.punch.x
@@ -733,7 +754,7 @@ class _Studio(Tabs):
             # A muzzle blast travels through the air only.
             self._blast_layers(0.6 * amp, (rx, ry, rz), side, None, delay, max(0.0, 1.0 - dist / 30.0))
             if dist < 40.0:
-                self._startle(amp * (1.0 - dist / 40.0), 1.2)
+                self._startle(amp * (1.0 - dist / 40.0), 1.2, delay)
 
     def on_flyby(self, veh_id, start, velocity, caliber):
         """A shell that passes close cracks past the camera: a sharp whip away from it when it goes by."""
@@ -757,7 +778,7 @@ class _Studio(Tabs):
                   2.0 * math.pi * motion.TRANSIENT_HZ, 0.18, seconds, motion.TRANSIENT)
         self.kick((away[0] * 0.4 * amp, 0.0, away[2] * 0.4 * amp), (-0.4 * side * amp, 0.0, 0.6 * side * amp),
                   2.0 * math.pi * motion.CONCUSSION_HZ, 0.3, seconds, motion.CONCUSSION)
-        self.adrenaline.excite(min(1.0, 0.8 * amp))
+        self.adrenaline.excite(min(1.0, 0.8 * amp), seconds)
 
     def on_hit(self, veh_id, pos, direction, caliber):
         self._blast_impulse(veh_id, pos, caliber, 1.5, direction)
@@ -796,10 +817,10 @@ class _Studio(Tabs):
                       (0.48 * side * scale, -(0.3 + 0.75 * forward) * scale, -0.85 * side * scale),
                       omega=21.0, zeta=0.44, delay=later)
             self._blast_layers(0.8 * scale, (dx, dy, dz), side, later if ground else None, later, 1.0)
-            self._startle(0.5 * scale, 1.2)
+            self._startle(0.5 * scale, 1.2, later + (0.0 if mounted else dist / motion.AIR_WAVE))
         elif dist < 180.0:
             falloff = (1.0 - (dist / 180.0) ** 2) / (1.0 + (dist / 23.0) ** 1.5)
-            delay = later + (0.0 if dist < 12.0 else min(0.50, dist / motion.AIR_WAVE))
+            delay = later + dist / motion.AIR_WAVE
             rx, ry, rz = ((cpos[i] - pos[i]) / max(0.5, dist) for i in range(3))
             amp = scale * falloff
             side = rx * math.cos(yaw) - rz * math.sin(yaw)
@@ -808,7 +829,7 @@ class _Studio(Tabs):
             thump = later + (0.0 if dist < 12.0 else dist / motion.GROUND_WAVE) if ground else None
             self._blast_layers(0.7 * amp, (rx, ry, rz), side, thump, delay, max(0.0, 1.0 - dist / 30.0))
             if dist < 45.0:
-                self._startle(amp * (1.0 - dist / 45.0), 1.4)
+                self._startle(amp * (1.0 - dist / 45.0), 1.4, delay)
 
     def camera(self):
         return _host._get_video_camera(_host._get_input_handler())
@@ -964,6 +985,9 @@ class _Studio(Tabs):
         self.apply_blur(self.look)
 
     def apply_blur(self, look):
+        self.focus_check, self._af_target = 0.0, None
+        if self.comparing:
+            return
         self.effects.blur_background(look['blur'], look['focus'], look['strength'], look['blur_mode'], look['half_depth'])
 
     def load_looks(self):
@@ -1002,8 +1026,18 @@ class _Studio(Tabs):
             if look[name] != 1.0:
                 _safely(name, lambda: self.effects.colour(name, look[name]))
 
+    def compare(self, held):
+        self.comparing = held
+        if held:
+            self.cinema.remove()
+            self.effects.restore(('blur', 'vignette') + COLOUR)
+        elif self.awake:
+            self.apply_look()
+        if self.frame is not None:
+            self.frame.show(not held)
+
     def update_cinema(self):
-        _safely('cinema camera', lambda: self.cinema.show(self.look) if self.awake else self.cinema.remove())
+        _safely('cinema camera', lambda: self.cinema.show(self.look) if self.awake and not self.comparing else self.cinema.remove())
 
     def focus_target(self):
         """(distance, half depth) the automatic focus wants, or None while its tank is out of sight."""
@@ -1014,7 +1048,7 @@ class _Studio(Tabs):
                 return None
             far, half_depth = bounds
         else:
-            ahead = hit(ignore=(self.tank.number,) if self.in_cupola else ())  # not its own gun or roof
+            ahead = hit_cross(ignore=(self.tank.number,) if self.in_cupola else ())  # not its own gun or roof
             if ahead is not None:
                 far = ahead[0]
         return min(FOCUS[1], max(FOCUS[0], far)), half_depth
@@ -1024,8 +1058,16 @@ class _Studio(Tabs):
         target = self.focus_target() if self.look['auto'] else None
         return float(self.look['focus'] if target is None else target[0])
 
-    def focus_ahead(self, dt):
-        target = self.focus_target()
+    def focus_ahead(self, dt, now):
+        if now >= self.focus_check:
+            self.focus_check = now + 0.04
+            target = self.focus_target()
+            if target and self._af_target:
+                old = self._af_target[0]
+                if abs(target[0] - old) < max(0.15, 0.03 * old):
+                    target = old, target[1]
+            self._af_target = target
+        target = self._af_target
         if target is None:
             return  # out of sight: stay where the focus was
         wanted, half_depth = target
@@ -1051,6 +1093,11 @@ class _Studio(Tabs):
             _host._set_hud_visible(self.clean_hud)
         elif self.hud_changed:
             _host._set_hud_visible(self.hud_baseline is not False)
+
+    def reset_film(self):
+        self.look.update(cinema.stored({}))
+        self.update_cinema()
+        self.open_window()
 
     def reset_look(self):
         defaults = self.look_defaults()
@@ -1091,3 +1138,4 @@ class _Studio(Tabs):
             for third in (1, 2):
                 ui.Box(frame, side + picture[0] * third / 3.0 - 1, top, 2, picture[1], 'grid', 0.094)
                 ui.Box(frame, side, top + picture[1] * third / 3.0 - 1, picture[0], 2, 'grid', 0.094)
+        frame.show(not self.comparing)

@@ -1,15 +1,13 @@
 # -*- coding: utf-8 -*-
 """Cinema camera: film looks the graphics proxy draws over the finished picture, in replays only.
 
-The studio tells the proxy what to draw in a small file, cinema_filter.bin, next to its other files.
-The proxy draws only while the file is there and names this game process, so a file left behind
-by a crash never colours a later game. The studio removes it whenever it rests or the replay ends."""
-
+A process-local mapping lives only while the studio or its graphics proxy holds it."""
+import mmap
 import os
 import struct
 
-MAGIC, VERSION = b'WGCF', 1
-FORMAT = '<4sIII16f'  # shadows/proxy/cinema.h StateFile: 80 bytes
+MAGIC, VERSION = b'WGCF', 2
+FORMAT = '<4s7I16f'  # cinema.h StateShm
 NAMES = ('Off', '35mm Film', 'Fury', '16mm War', 'Golden', 'Cold Steel')
 SLIDERS = ('cinema_grain', 'cinema_halation', 'cinema_fringe', 'cinema_warmth', 'cinema_sharpen')
 LIMITS = {'cinema_sharpen': (0.0, 1.0), 'cinema_strength': (0.0, 1.0), 'cinema_grain': (0.0, 2.0), 'cinema_halation': (0.0, 2.0),
@@ -48,14 +46,14 @@ def stored(saved):
     return look
 
 
-def pack(look, pid, pulse_id=0, pulse=0.0):
+def pack(look, pid, pulse_id=0, pulse=0.0, enabled=True):
     contrast, vignette, saturation, shadows, lights = _FILMS[look['cinema']][4:]
     strength = look['cinema_strength'] if look['cinema'] != 'Off' else 0.0  # Off: sharpening only
-    return struct.pack(FORMAT, MAGIC, VERSION, pid, pulse_id & 0xffffffff,
+    return struct.pack(FORMAT, MAGIC, VERSION, pid, 0, int(enabled), pulse_id & 0xffffffff, 0, 0,
                        strength, look['cinema_grain'], look['cinema_halation'], look['cinema_fringe'],
                        look['cinema_warmth'], contrast, vignette, min(1.0, max(0.0, pulse)),
-                       shadows[0], shadows[1], shadows[2], lights[0], lights[1], lights[2], saturation,
-                       look.get('cinema_sharpen', 0.0))
+                       shadows[0], shadows[1], shadows[2], look.get('cinema_sharpen', 0.0),
+                       lights[0], lights[1], lights[2], saturation)
 
 
 def active(look):
@@ -64,32 +62,44 @@ def active(look):
 
 
 class Filter(object):
-    """Keeps the proxy's file in step with the look."""
-
-    def __init__(self, path):
-        self.path, self.look, self.pulse_id = path, None, 0
+    def __init__(self):
+        self.mapping = self.look = None
+        self.pulse_id = self.seq = self.pulse_amount = 0
 
     def show(self, look):
         if not active(look):
             self.remove()
             return
-        self.look = dict((key, look[key]) for key in ('cinema', 'cinema_strength') + SLIDERS)
-        self._write(0.0)
+        if self.mapping is None:
+            self.mapping = mmap.mmap(-1, 96, tagname='Local\\WotGimCinema_%d' % os.getpid())
+            self.seq = struct.unpack_from('<I', self.mapping, 12)[0] & 0xfffffffe
+        values = dict((key, look[key]) for key in ('cinema', 'cinema_strength') + SLIDERS)
+        if values != self.look:
+            self.look = values
+            self._write(self.pulse_amount)  # a slider change must not erase a pending flash
+
+    def acknowledged(self):
+        return self.mapping is not None and struct.unpack_from('<I', self.mapping, 24)[0] == self.seq
 
     def pulse(self, amount):
         """A blast close by: the picture flares for a moment."""
         if self.look is not None and amount > 0.02:
             self.pulse_id += 1
+            self.pulse_amount = amount
             self._write(amount)
 
     def remove(self):
-        self.look = None
-        if os.path.exists(self.path):
-            os.remove(self.path)
+        if self.mapping is not None:
+            self._write(0.0, False)
+            self.mapping.close()
+            self.pulse_amount = 0.0
+            self.mapping = self.look = None
 
-    def _write(self, pulse):
-        folder = os.path.dirname(self.path)
-        if folder and not os.path.isdir(folder):
-            os.makedirs(folder)
-        with open(self.path, 'wb') as out:  # one write: the proxy never sees half a file as a look
-            out.write(pack(self.look, os.getpid(), self.pulse_id, pulse))
+    def _write(self, pulse, enabled=True):
+        data = pack(self.look, os.getpid(), self.pulse_id, pulse, enabled)
+        view = self.mapping
+        # The renderer owns bytes 24..27. Never clobber its acknowledgement.
+        view[12:16] = struct.pack('<I', self.seq + 1)
+        view[:12], view[16:24], view[28:] = data[:12], data[16:24], data[28:]
+        self.seq = ((self.seq + 2) & 0xffffffff) or 2
+        view[12:16] = struct.pack('<I', self.seq)

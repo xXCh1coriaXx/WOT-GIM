@@ -101,6 +101,7 @@ class StudioTests(unittest.TestCase):
         self.cursor, self.down, self.calls = [0.0, 0.0], set(), []
         self.gui = _strict_gui(self.cursor)
         keys = env["keys"]
+        keys.KEY_RIGHTMOUSE = 257
         keys.KEY_F4, keys.KEY_F5, keys.KEY_F6, keys.KEY_F7, keys.KEY_LEFTMOUSE, keys.KEY_T = 62, 63, 64, 65, LEFT_BUTTON, 20
         bw = env["bw"]
         bw.isKeyDown = lambda key: key in self.down
@@ -342,6 +343,10 @@ class StudioTests(unittest.TestCase):
             if tab == "Look":
                 self.click("Grid")
                 self.click("2.39:1")
+                self.hold(self.control("Dark edges"))
+                seen |= self.textures()
+                self.down.discard(LEFT_BUTTON)
+                self.tick()
             for control in list(self.window.controls):
                 for hover in (True, False):
                     control.paint(hover)
@@ -1244,6 +1249,7 @@ class StudioTests(unittest.TestCase):
         self.assertNotEqual(tank.number, 7)
         self.click("Other tanks too")  # and back to the own one
         self.assertEqual((tank.number, tank.mode), (7, "Look"))
+        self.press("F4")
         self.assertIn('"others": false', (self.log.parent / "studio.json").read_text())
         self.assertEqual(self.problems(), "")
 
@@ -1440,10 +1446,12 @@ class StudioTests(unittest.TestCase):
         self.assertEqual(self.volumes(audition), [8.0, 6.0])
         self.click("Engine at idle", 0.0)
         self.tick(0.11)
+        self.assertTrue(0.0 < self.volumes(audition)[1] < 6.0)
+        self.frames(0.5)
         self.assertEqual(self.volumes(audition)[1], 0.0)
         self.click("Engine at idle", 1.0)
         self.click("Engine", 1.0)
-        self.tick(0.11)
+        self.frames(0.7)
         self.assertEqual(self.volumes(audition)[1], 16.0)  # the game takes no more
         self.assertEqual(self.problems(), "")
 
@@ -1528,6 +1536,7 @@ class StudioTests(unittest.TestCase):
         self.tick(0.11)
         other.onCameraChanged.assert_not_called()
         mine.onCameraChanged.assert_not_called()
+        self.frames(0.1)
         self.assertGreater(self.volumes(other)[0], 2.0)  # its outside sounds, lifted
         self.assertEqual([sound.name for sound in self.turret_sounds], ["wotgim_near_turret_8_0"])
         self.assertEqual(self.problems(), "")
@@ -1816,7 +1825,12 @@ class StudioTests(unittest.TestCase):
             typeDescriptor=SimpleNamespace(turret=SimpleNamespace(name="T2", tags=(), materials={})),
             appearance=SimpleNamespace(collisions=_ColsT2()),
         )
-        part2, pos2 = tank_mod.detect_cupola(veh_t2)
+        cols = veh_t2.appearance.collisions
+        with mock.patch.object(cols, "collideLocal", wraps=cols.collideLocal) as rays:
+            part2, pos2 = tank_mod.detect_cupola(veh_t2)
+            self.assertEqual(rays.call_count, 34)
+            tank_mod.detect_cupola(veh_t2)
+            self.assertEqual(rays.call_count, 34)
         self.assertEqual(part2, "Turret")
         self.assertGreater(pos2[0], 0.05)
 
@@ -1955,7 +1969,9 @@ class StudioTests(unittest.TestCase):
         self.open("Camera")
         self.studio.settings["shake"] = 1.0
         self.click("Fixed")
+        self.press("F4")
         self.assertTrue(json.loads((self.log.parent / "studio.json").read_text())["fixed"])
+        self.press("F4")
         self.camera_at(0, 0, 0)
         self.click("Tank")
         self.click("Attach")
@@ -1993,59 +2009,172 @@ class StudioTests(unittest.TestCase):
         self.assertLess(position[2], -0.02)
         self.assertLess(angles[1], -0.01)
 
-    def cinema_file(self):
+    def test_compare_reset_and_internal_redraw_do_not_save(self):
+        self.open("Look")
+        studio = self.studio._studio
+        with mock.patch.object(studio, "save_settings") as save:
+            self.click("Blur")
+            self.click("By hand")
+            self.click("Dark edges", 0.6)
+            self.click("2.39:1")
+            self.click("Film")
+            self.click("Golden")
+            self.click("Sharpness", 0.4)
+            before = dict(studio.look)
+            self.hold(self.control("Compare"))
+            self.assertTrue(studio.comparing)
+            self.assertIsNone(self.cinema_state())
+            self.assertFalse(studio.frame.visible)
+            self.assertNotIn("blur", studio.effects._undo)
+            self.down.discard(LEFT_BUTTON)
+            self.tick()
+            self.assertFalse(studio.comparing)
+            self.assertIsNotNone(self.cinema_state())
+            self.assertTrue(studio.frame.visible)
+            self.assertIn("blur", studio.effects._undo)
+            self.assertEqual(studio.look, before)
+            self.click("Reset film")
+            self.assertIsNone(self.cinema_state())
+            for key, value in before.items():
+                if not key.startswith("cinema"):
+                    self.assertEqual(studio.look[key], value)
+            save.assert_not_called()
+            self.press("F4")
+            save.assert_called_once()
+        self.assertEqual(self.problems(), "")
+
+    def test_slider_fine_drag_and_right_click(self):
+        self.open("Film")
+        slider = self.control("Sharpness")
+        self.down.add(self.env["keys"].KEY_LSHIFT)
+        self.hold(slider, 0.2)
+        self.cursor[0] += 0.4 * (slider.long - 10) * 2 / 2560
+        self.tick()
+        self.assertAlmostEqual(slider.read(), 0.1, places=3)
+        self.assertEqual(self.window.backdrop.colour, "back_drag")
+        self.down.discard(LEFT_BUTTON)
+        self.tick()
+        self.assertEqual(self.window.backdrop.colour, "back")
+        self.down.add(self.env["keys"].KEY_RIGHTMOUSE)
+        self.tick()
+        self.assertEqual(slider.read(), 0.0)
+
+    def test_camera_tab_during_null_camera_and_resize_without_frame(self):
+        self.open()
+        studio = self.studio._studio
+        with mock.patch.object(studio, "camera", return_value=None):
+            studio.open_window("Camera")
+            self.click("Tilt")
+            self.click("Flying speed")
+        studio.frame.close()
+        studio.frame = None
+        with mock.patch.object(self.gui, "screenResolution", return_value=(1920, 1080)):
+            self.tick()
+            self.assertEqual((self.window.screen.width, studio.launcher.screen.height), (1920, 1080))
+        self.assertEqual(self.problems(), "")
+
+    def test_cross_focus_and_sample_rate(self):
+        effects = sys.modules["gui.mods.wotgim_studio.effects"]
+        with mock.patch.object(effects, "hit", side_effect=[(v, None) for v in (2, 50, 49, 51, 52)]):
+            self.assertEqual(effects.hit_cross(), (50, None))
+        tank = object()
+        with mock.patch.object(effects, "hit", side_effect=[(3, tank)] + [(50, None)] * 4):
+            self.assertEqual(effects.hit_cross(), (3, tank))
+        self.open("Look")
+        self.click("Blur")
+        studio = self.studio._studio
+        studio.focus_check = 0
+        with mock.patch.object(studio, "focus_target", return_value=(55, 0)) as target:
+            for i in range(165):
+                studio.focus_ahead(1 / 165, i / 165)
+            self.assertTrue(23 <= target.call_count <= 25)
+            target.return_value = (56, 0)
+            studio.focus_ahead(0.1, 2)
+            self.assertEqual(studio._af_target[0], 55)
+
+    def test_focus_includes_gun_and_handles_missing_gun(self):
+        self.open("Tank")
+        tank = sys.modules["gui.mods.wotgim_studio.tank"]
+        self.tanks[7].appearance.compoundModel = object()
+        matrix = SimpleNamespace(translation=(0, 0, 0), applyVector=lambda v: v)
+        def corners(found, part):
+            return [(0, 0, {"Hull": 10, "Turret": 12, "Gun": 20}[part])]
+        with mock.patch.object(tank.Math, "Matrix", return_value=matrix), \
+                mock.patch.object(tank, "_part_world_corners", side_effect=corners) as parts:
+            self.assertEqual(self.studio._studio.tank.focus_bounds(), (15, 5))
+            parts.side_effect = lambda v, p: [] if p == "Gun" else corners(v, p)
+            self.assertEqual(self.studio._studio.tank.focus_bounds(), (11, 1))
+
+    def test_shared_mapping_ack_and_deactivation(self):
+        import mmap
         import os
         import struct
-        path = os.path.join(os.environ["WOT_GIM_REPLAY_LAB_DIR"], "cinema_filter.bin")
-        if not os.path.exists(path):
-            return None
-        with open(path, "rb") as data:
-            return struct.unpack("<4sIII16f", data.read())
+        self.open("Film")
+        before = set(self.log.parent.iterdir())
+        self.click("35mm Film")
+        with mmap.mmap(-1, 96, tagname=r"Local\WotGimCinema_%d" % os.getpid()) as view:
+            seq = struct.unpack_from("<I", view, 12)[0]
+            self.assertEqual(seq % 2, 0)
+            self.assertFalse(self.studio._studio.cinema.acknowledged())
+            struct.pack_into("<I", view, 24, seq)
+            self.tick()
+            self.assertEqual(self.studio._studio.film_status.text, "Film filter active")
+            self.click("Off")
+            self.assertEqual(struct.unpack_from("<II", view, 12), (seq + 2, 0))
+            self.assertEqual(struct.unpack_from("<I", view, 24)[0], seq)
+        self.assertEqual(set(self.log.parent.iterdir()), before)
 
-    def test_a_film_writes_the_proxy_file_and_it_goes_with_the_studio(self):
+    def cinema_state(self):
+        import struct
+        view = self.studio._studio and self.studio._studio.cinema.mapping
+        if view is not None:
+            return struct.unpack("<4s7I16f", view[:])
+
+    def test_a_film_publishes_to_the_proxy_and_rests_with_the_studio(self):
         import os
         self.open("Film")
-        self.assertIsNone(self.cinema_file())
+        self.assertIsNone(self.cinema_state())
         self.click("35mm Film")
-        magic, version, pid, pulse_id, strength, grain, halation, fringe, warmth, *rest = self.cinema_file()
-        self.assertEqual((magic, version, pid, pulse_id), (b"WGCF", 1, os.getpid(), 0))
+        magic, version, pid, seq, active, pulse_id, ack, _, strength, grain, halation, fringe, warmth, *rest = self.cinema_state()
+        self.assertEqual((magic, version, pid, pulse_id), (b"WGCF", 2, os.getpid(), 0))
+        self.assertEqual((seq % 2, active), (0, 1))
         self.assertEqual((strength, grain, warmth), (1.0, 0.5, mock.ANY))
         self.assertAlmostEqual(warmth, 0.3, places=5)
         self.assertAlmostEqual(rest[2], 0.0)  # no blast yet
         self.click("Off")
-        self.assertIsNone(self.cinema_file())
+        self.assertIsNone(self.cinema_state())
         self.click("Fury")
         self.camera_at(0.0, 0.0, 0.0)
         self.studio.on_ground_explosion((0.0, 0.0, 6.0), 152.0, True)
-        pulse_id, pulse = self.cinema_file()[3], self.cinema_file()[11]
+        pulse_id, pulse = self.cinema_state()[5], self.cinema_state()[15]
         self.assertEqual(pulse_id, 1)
         self.assertGreater(pulse, 0.1)
         self.studio.sleep(ending=True)
-        self.assertIsNone(self.cinema_file())
+        self.assertIsNone(self.cinema_state())
         self.assertEqual(self.problems(), "")
 
     def test_the_film_strength_slider_at_zero_turns_the_filter_off(self):
         self.open("Film")
         self.click("Golden")
-        self.assertIsNotNone(self.cinema_file())
+        self.assertIsNotNone(self.cinema_state())
         self.click("Filter strength", 0.0)
-        self.assertIsNone(self.cinema_file())
+        self.assertIsNone(self.cinema_state())
         self.click("Filter strength", 0.5)
-        self.assertAlmostEqual(self.cinema_file()[4], 0.5, delta=0.05)
+        self.assertAlmostEqual(self.cinema_state()[8], 0.5, delta=0.05)
         self.studio._studio.suspend()  # a rewind rebuilds the world: the filter rests with the studio
-        self.assertIsNone(self.cinema_file())
+        self.assertIsNone(self.cinema_state())
 
     def test_sharpness_works_without_a_film(self):
         self.open("Film")
         self.click("Sharpness", 0.6)
-        fields = self.cinema_file()
-        self.assertEqual(fields[4], 0.0)  # no film
+        fields = self.cinema_state()
+        self.assertEqual(fields[8], 0.0)  # no film
         self.assertAlmostEqual(fields[19], 0.6, delta=0.05)
         self.click("Fury")
-        self.assertAlmostEqual(self.cinema_file()[19], 0.6, delta=0.05)  # a film keeps it
+        self.assertAlmostEqual(self.cinema_state()[19], 0.6, delta=0.05)  # a film keeps it
         self.click("Off")
         self.click("Sharpness", 0.0)
-        self.assertIsNone(self.cinema_file())
+        self.assertIsNone(self.cinema_state())
         self.assertEqual(self.studio._stored_look(dict(self.studio._studio.look, cinema_sharpen=0.3))["cinema_sharpen"], 0.3)
 
     def test_looks_saved_before_films_existed_have_no_film(self):
@@ -2081,6 +2210,9 @@ class StudioTests(unittest.TestCase):
         transient = impulse.layers[motion.TRANSIENT]
         self.studio.on_flyby(8, (4.0, 0.0, -300.0), (0.0, 0.0, 1000.0), 120.0)  # 4 m to the right, 0.3 s away
         self.assertEqual(len(impulse.queue), 2)
+        adrenaline = self.studio._studio.adrenaline
+        self.assertEqual(adrenaline.step(0.299), 0.0)
+        adrenaline.step(0.002)
         impulse.step(0.299)
         self.assertTrue(transient.idle)
         impulse.step(0.002)
@@ -2238,7 +2370,7 @@ class StudioTests(unittest.TestCase):
         self.open("Look")
         self.env["bw"].PyCustomizationHelper = mock.Mock(side_effect=RuntimeError("not in a replay"))
         self.click("Blur")
-        self.click("Blur strength")
+        self.click("Blur")  # retry while the unavailable controls stay collapsed
         self.assertEqual(self.problems().count("not in a replay"), 1)
         self.assertFalse(self.studio._studio.look["blur"])
         self.click("Dark edges", 1.0)
@@ -2311,7 +2443,9 @@ class StudioTests(unittest.TestCase):
         self.open("Look")
         self.click("Contrast", 1.0)
         self.click("2.39:1")
+        self.click("Blur")
         self.click("Far only")
+        self.click("Blur")
         self.click("Tank")
         self.click("Cupola")
         self.click("Keep the horizon level")
@@ -2483,6 +2617,18 @@ class MotionTests(unittest.TestCase):
         self.assertAlmostEqual(miss, 5.0)
         self.assertIsNone(self.motion.closest_approach((0.0, 0.0, 10.0), (0.0, 0.0, 1000.0), (0.0, 0.0, 0.0)))
         self.assertIsNone(self.motion.closest_approach((0.0, 0.0, 10.0), (0.0, 0.0, 0.0), (0.0, 0.0, 0.0)))
+
+    def test_delayed_punch_and_adrenaline(self):
+        punch, operator = self.motion.Punch(), self.motion.Adrenaline()
+        punch.kick(0.02, 0.25)
+        operator.excite(0.7, 0.25)
+        self.assertEqual(punch.step(0.24), 0.0)
+        self.assertEqual(operator.step(0.4, 0.24), 0.0)
+        self.assertGreater(punch.step(0.02), 0.0)
+        self.assertEqual(operator.step(0.02), 0.7)
+        punch.kick(0.02, 0.1)
+        punch.clear()
+        self.assertEqual(punch.step(0.12), 0.0)
 
     def test_punch_reaches_the_width_asked_then_settles(self):
         for rate in (30, 60, 240):
@@ -2680,22 +2826,22 @@ class PackagingTests(unittest.TestCase):
         for path in STUDIO.glob("*.py"):
             check_py27_source_syntax(path.read_text(encoding="utf-8"))
 
-    def test_cinema_file_matches_the_proxy(self):
+    def test_cinema_state_matches_the_proxy(self):
         import struct
         spec = importlib.util.spec_from_file_location("studio_cinema", STUDIO / "cinema.py")
         cinema = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(cinema)
         header = (ROOT / "shadows/proxy/cinema.h").read_text(encoding="utf-8")
-        self.assertEqual(struct.calcsize(cinema.FORMAT), 80)
-        self.assertIn("sizeof(StateFile) == 80", header)
+        self.assertEqual(struct.calcsize(cinema.FORMAT), 96)
+        self.assertIn("sizeof(StateShm) == 96", header)
         self.assertIn("0x46434757u", header)  # WGCF, little-endian
         self.assertEqual(struct.unpack("<I", cinema.MAGIC)[0], 0x46434757)
         for name in cinema.NAMES:
-            self.assertEqual(len(cinema.pack(cinema.film(name), 1)), 80)
+            self.assertEqual(len(cinema.pack(cinema.film(name), 1)), 96)
 
     def test_scripts_only_import_modules_the_game_has(self):
         # All of these have been seen working in the game. It lacks others, such as ctypes.
-        known = {"copy", "json", "math", "os", "struct", "sys", "tempfile", "time", "traceback"}
+        known = {"mmap", "copy", "json", "math", "os", "struct", "sys", "tempfile", "time", "traceback"}
         for path in (*STUDIO.glob("*.py"), STUDIO.parent / "mod_wotgim_replay_cam.py"):
             for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
                 names = [alias.name for alias in node.names] if isinstance(node, ast.Import) else (

@@ -402,7 +402,18 @@ def _toggle_free_camera(notify=True):
             _notify('WOT G.I.M: Free Camera OFF')
 
 
+_battle_page = None
+
+
 def _get_battle_page():
+    global _battle_page
+    disposed = getattr(_battle_page, 'isDisposed', False)
+    if _battle_page is None or (disposed() if callable(disposed) else disposed):
+        _battle_page = _find_battle_page()
+    return _battle_page
+
+
+def _find_battle_page():
     try:
         app_loader = dependency.instance(IAppLoader)
         if app_loader is None:
@@ -459,26 +470,39 @@ def _set_hud_visible(visible):
         LOG_WARNING('[WOT-GIM Replay] setComponentsVisibility failed: %s' % (exc,))
 
 
-def _is_key_pressed(key_name):
-    code = getattr(Keys, key_name, None)
-    if code is None:
-        return False
-    try:
-        return bool(BigWorld.isKeyDown(code))
-    except Exception:
-        return False
+_K_A = getattr(Keys, 'KEY_A', None)
+_K_D = getattr(Keys, 'KEY_D', None)
+_K_DELETE = getattr(Keys, 'KEY_DELETE', None)
+_K_E = getattr(Keys, 'KEY_E', None)
+_K_F = getattr(Keys, 'KEY_F', None)
+_K_INSERT = getattr(Keys, 'KEY_INSERT', None)
+_K_LALT = getattr(Keys, 'KEY_LALT', None)
+_K_LBRACKET = getattr(Keys, 'KEY_LBRACKET', None)
+_K_LCONTROL = getattr(Keys, 'KEY_LCONTROL', None)
+_K_LSHIFT = getattr(Keys, 'KEY_LSHIFT', None)
+_K_Q = getattr(Keys, 'KEY_Q', None)
+_K_RALT = getattr(Keys, 'KEY_RALT', None)
+_K_RBRACKET = getattr(Keys, 'KEY_RBRACKET', None)
+_K_RCONTROL = getattr(Keys, 'KEY_RCONTROL', None)
+_K_RSHIFT = getattr(Keys, 'KEY_RSHIFT', None)
+_K_S = getattr(Keys, 'KEY_S', None)
+_K_W = getattr(Keys, 'KEY_W', None)
+
+
+def _is_key_down(code):
+    return code is not None and BigWorld.isKeyDown(code)
 
 
 def _is_ctrl_down(event):
     if hasattr(event, 'isCtrlDown'):
         return bool(event.isCtrlDown())
-    return bool(_is_key_pressed('KEY_LCONTROL') or _is_key_pressed('KEY_RCONTROL'))
+    return bool(_is_key_down(_K_LCONTROL) or _is_key_down(_K_RCONTROL))
 
 
 def _is_alt_down(event):
     if hasattr(event, 'isAltDown'):
         return bool(event.isAltDown())
-    return bool(_is_key_pressed('KEY_LALT') or _is_key_pressed('KEY_RALT'))
+    return bool(_is_key_down(_K_LALT) or _is_key_down(_K_RALT))
 
 
 def _wrap_angle_pi(angle):
@@ -538,8 +562,8 @@ def _handle_video_scroll(dz, cam=None):
     if aih is None or getattr(aih, 'ctrlModeName', None) != getattr(CTRL_MODE_NAME, 'VIDEO', 'video'):
         return False
     steps = max(-4.0, min(4.0, float(dz) / 120.0)) if abs(dz) >= 20 else (1.0 if dz > 0 else -1.0)
-    alt_down = _is_key_pressed('KEY_LALT') or _is_key_pressed('KEY_RALT')
-    shift_down = _is_key_pressed('KEY_LSHIFT') or _is_key_pressed('KEY_RSHIFT')
+    alt_down = _is_key_down(_K_LALT) or _is_key_down(_K_RALT)
+    shift_down = _is_key_down(_K_LSHIFT) or _is_key_down(_K_RSHIFT)
     if not alt_down:
         base = 0.975 if shift_down else 0.91
         cur_fov = float(_desired_video_fov if _desired_video_fov is not None else BigWorld.projection().fov)
@@ -642,26 +666,23 @@ def _wrapped_vc_update(self):
     zoom_vel = float(getattr(zoom_sensor, 'currentVelocity', 0.0) or 0.0) if zoom_sensor is not None else 0.0
     builtin_fov_key = (
         abs(zoom_vel) > 1e-6
-        or _is_key_pressed('KEY_INSERT')
-        or _is_key_pressed('KEY_DELETE')
-        or _is_key_pressed('KEY_F')
+        or _is_key_down(_K_INSERT)
+        or _is_key_down(_K_DELETE)
+        or _is_key_down(_K_F)
     )
 
-    alt_down = _is_key_pressed('KEY_LALT') or _is_key_pressed('KEY_RALT')
-    shift_down = _is_key_pressed('KEY_LSHIFT') or _is_key_pressed('KEY_RSHIFT')
+    alt_down = _is_key_down(_K_LALT) or _is_key_down(_K_RALT)
+    shift_down = _is_key_down(_K_LSHIFT) or _is_key_down(_K_RSHIFT)
 
-    roll_ccw = _is_key_pressed('KEY_LBRACKET') or (alt_down and _is_key_pressed('KEY_Q'))
-    roll_cw = _is_key_pressed('KEY_RBRACKET') or (alt_down and _is_key_pressed('KEY_E'))
-    yaw_left = alt_down and _is_key_pressed('KEY_A')
-    yaw_right = alt_down and _is_key_pressed('KEY_D')
-    pitch_up = alt_down and _is_key_pressed('KEY_W')
-    pitch_down = alt_down and _is_key_pressed('KEY_S')
-
-    alt_rot_keys = alt_down and (
-        _is_key_pressed('KEY_W') or _is_key_pressed('KEY_S')
-        or _is_key_pressed('KEY_A') or _is_key_pressed('KEY_D')
-        or _is_key_pressed('KEY_Q') or _is_key_pressed('KEY_E')
-    )
+    roll_ccw_alt = alt_down and _is_key_down(_K_Q)
+    roll_cw_alt = alt_down and _is_key_down(_K_E)
+    roll_ccw = roll_ccw_alt or _is_key_down(_K_LBRACKET)
+    roll_cw = roll_cw_alt or _is_key_down(_K_RBRACKET)
+    yaw_left = alt_down and _is_key_down(_K_A)
+    yaw_right = alt_down and _is_key_down(_K_D)
+    pitch_up = alt_down and _is_key_down(_K_W)
+    pitch_down = alt_down and _is_key_down(_K_S)
+    alt_rot_keys = yaw_left or yaw_right or pitch_up or pitch_down or roll_ccw_alt or roll_cw_alt
     saved_pos = None
     if alt_rot_keys:
         if hasattr(self, '_position'):
@@ -687,12 +708,14 @@ def _wrapped_vc_update(self):
     if alt_rot_keys and saved_pos is not None:
         self._position = saved_pos
 
-    rate = _ROT_BASE_SPEED * (_ROT_FINE_MULT if shift_down else 1.0) * _zoom_scale()
+    rate = _ROT_BASE_SPEED * (_ROT_FINE_MULT if shift_down else 1.0)
     d_yaw = ((1.0 if yaw_right else 0.0) - (1.0 if yaw_left else 0.0)) * rate * dt
     d_pitch = ((1.0 if pitch_down else 0.0) - (1.0 if pitch_up else 0.0)) * rate * dt
     d_roll = ((1.0 if roll_cw else 0.0) - (1.0 if roll_ccw else 0.0)) * rate * dt
 
     if (d_yaw != 0.0 or d_pitch != 0.0 or d_roll != 0.0) and hasattr(self, '_ypr'):
+        scale = _zoom_scale()
+        d_yaw, d_pitch, d_roll = d_yaw * scale, d_pitch * scale, d_roll * scale
         cur = self._ypr
         new_yaw = _wrap_angle_pi(float(cur.x) + d_yaw)
         new_pitch = max(-_PITCH_LIMIT, min(_PITCH_LIMIT, float(cur.y) + d_pitch))
@@ -715,7 +738,7 @@ def _on_key_down(event):
     alt_down = _is_alt_down(event)
 
     if key == Keys.KEY_F3 and not ctrl_down and not alt_down:
-        if hasattr(Keys, 'KEY_CAPSLOCK') and _is_key_pressed('KEY_CAPSLOCK'):
+        if _is_key_down(getattr(Keys, 'KEY_CAPSLOCK', None)):
             if getattr(_get_input_handler(), 'ctrlModeName', None) == getattr(CTRL_MODE_NAME, 'VIDEO', 'video'):
                 return
         _toggle_free_camera()
@@ -747,6 +770,8 @@ def _on_time_warp_finish(*_args, **_kwargs):
 
 
 def _on_time_warp_start(*_args, **_kwargs):
+    global _battle_page
+    _battle_page = None
     if studio is not None:
         resume_free = studio.seek_started()
         # The client snapshots this mode immediately after the start event.
@@ -756,10 +781,11 @@ def _on_time_warp_start(*_args, **_kwargs):
 
 
 def _cleanup_state(*_args, **_kwargs):
-    global _prev_mode, _last_rot_ts, _desired_video_fov, _shown_video_fov
+    global _battle_page, _prev_mode, _last_rot_ts, _desired_video_fov, _shown_video_fov
     if studio is not None:
         studio.sleep(ending=True)
     _cancel_all_cbs()
+    _battle_page = None
     _prev_mode = None
     _last_rot_ts = None
     _desired_video_fov = _shown_video_fov = None

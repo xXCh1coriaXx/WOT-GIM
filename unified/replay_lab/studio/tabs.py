@@ -20,7 +20,7 @@ SPEEDS = (0.05, 4.0)
 FLYING = (0.5, 60.0)
 ROWS = 7  # points the list shows at once
 WIDTH = 560.0
-HELP = 'Hold Ctrl to use the mouse here. F4 closes this.'
+HELP = 'Hold Ctrl. Shift-drag fine. Right-click resets.'
 # (keys, what they do) for the ? page. Each is bound in __init__.py (on_key) or in mod_wotgim_replay_cam.py.
 KEYS_ALWAYS = (
     ('F3', 'Free camera on or off'),
@@ -60,16 +60,28 @@ class Tabs(object):
         self.legend = not self.legend
         self.open_window()
 
-    def close_window(self):
+    def close_window(self, save=True):
         window, self.window = self.window, None
-        self.tank_status = self.audio_status = None
+        self.tank_status = self.audio_status = self.film_status = None
         if window is not None:
             settings['x'], settings['y'] = window.x, window.y
             window.close()
-            self.safely('saving Studio settings', self.save_settings)
+            if save:
+                self.safely('saving Studio settings', self.save_settings)
+
+    def tab_active(self, name):
+        if name == 'Tank':
+            return bool(self.tank.mode)
+        if name == 'Time':
+            return self.time.paused() or abs(self.time.speed() - 1.0) > 0.001
+        if name == 'Film':
+            return cinema.active(self.look)
+        if name == 'Look':
+            return self.look['blur'] or self.look['bars'] or self.look['vignette'] or any(self.look[c] != 1 for c in COLOUR)
+        return False
 
     def open_window(self, tab=None):
-        self.close_window()
+        self.close_window(save=False)
         if tab is not None:
             self.saving_look = False
             self.legend = False
@@ -84,6 +96,8 @@ class Tabs(object):
         x, width = 18.0, WIDTH - 36
         try:
             back = ui.Box(window, 0, 0, WIDTH, 100, 'back', 0.09)
+            if tab in ('Camera', 'Look', 'Film'):
+                window.backdrop = back
             ui.Title(window, WIDTH, 46, 'CAMERA STUDIO')
             ui.Button(window, WIDTH - 44, 4, 38, 'x', self.dismiss_window).hint = 'Close (F4)'
             ui.Button(window, WIDTH - 88, 4, 38, '?', lambda: self.safely('keys', self.toggle_legend), lambda: self.legend).hint = 'Show the keys'
@@ -91,11 +105,14 @@ class Tabs(object):
             for i, name in enumerate(names):
                 ui.Tab(window, x + i * width / len(names), 52, width / len(names), name,
                        lambda name=name: self.safely(name, lambda: self.open_window(name)),
-                       lambda name=name: tab == name and not self.legend)
+                       lambda name=name: tab == name and not self.legend, lambda name=name: self.tab_active(name))
             y = 106.0
             if not self.free:
                 y = self.buttons(window, x, y, width, (
                     ('Open the free camera  F3', self.free_camera, None, 'For the Camera, Tank and Audio pages'),))
+            if not self.legend and tab in ('Look', 'Film'):
+                ui.Compare(window, x, y, width, lambda held: self.safely('compare', lambda: self.compare(held)))
+                y += 46
             y = (self.legend_page if self.legend else build[tab])(window, x, y, width) + 8.0
             ui.Box(window, 0, y, WIDTH, 1, 'line', 0.08)
             y = self.buttons(window, x, y + 12, width, ([] if self.legend else self.resets(tab)) + [
@@ -126,6 +143,7 @@ class Tabs(object):
             'Tank': [('Reset tank camera', self.reset_tank, None, 'The tank camera goes back to how it started')],
             'Audio': [('Reset audio', self.reset_audio, None, 'All volumes back to 100%, distances back to start')],
             'Time': [('Reset time', self.reset_time, None, 'Back to normal speed')],
+            'Film': [('Reset film', self.reset_film, None, 'Turns sharpening and film look off')],
             'Look': [('Reset look', self.reset_look, None, 'Turns all the effects off')]}.get(tab, [])
 
     # Every piece below returns where the next one starts.
@@ -135,8 +153,8 @@ class Tabs(object):
         ui.Label(window, x, y + 20, text, style='bold')
         return y + 38
 
-    def slider(self, window, x, y, width, name, action, read, show, on_release=False, hint='', wide=False):
-        made = ui.Slider(window, x, y, width, name, lambda value: self.safely(name, lambda: action(value)), read, show, on_release, wide)
+    def slider(self, window, x, y, width, name, action, read, show, on_release=False, hint='', wide=False, default=0.5):
+        made = ui.Slider(window, x, y, width, name, lambda value: self.safely(name, lambda: action(value)), read, show, on_release, wide, default)
         made.hint = hint
         return y + made.height + (4 if wide else 0)
 
@@ -167,7 +185,16 @@ class Tabs(object):
         camera = self.camera
 
         def flying():
-            return min(FLYING[1], max(FLYING[0], float(camera()._movementSensor.sensitivity)))
+            sensor = getattr(camera(), '_movementSensor', None)
+            return min(FLYING[1], max(FLYING[0], float(getattr(sensor, 'sensitivity', self.fly_default or FLYING[0]))))
+
+        def set_flying(value):
+            sensor = getattr(camera(), '_movementSensor', None)
+            if sensor is not None:
+                sensor.sensitivity = motion.from_scale(value, FLYING)
+
+        def tilt():
+            return math.degrees(getattr(getattr(camera(), '_ypr', None), 'z', 0.0))
 
         def zoom():
             wanted = self.host._desired_video_fov
@@ -178,35 +205,42 @@ class Tabs(object):
 
         def roll(value):
             angle = 0.0 if abs(value - 0.5) < 0.015 else math.radians(90.0 * (value - 0.5))
-            turn = camera()._ypr
-            self.host._apply_vc_ypr_and_view(camera(), Math.Vector3(float(turn.x), float(turn.y), angle))
+            cam = camera()
+            if cam is None:
+                return
+            turn = cam._ypr
+            self.host._apply_vc_ypr_and_view(cam, Math.Vector3(float(turn.x), float(turn.y), angle))
 
         y = self.slider(window, x, y, width, 'Flying speed',
-                        lambda value: setattr(camera()._movementSensor, 'sensitivity', motion.from_scale(value, FLYING)),
-                        lambda: motion.on_scale(flying(), FLYING), lambda _: '%.1f' % flying(), hint='Also Alt + mouse wheel')
+                        set_flying,
+                        lambda: motion.on_scale(flying(), FLYING), lambda _: '%.1f' % flying(), hint='Also Alt + mouse wheel', default=motion.on_scale(self.fly_default or flying(), FLYING))
         y = self.slider(window, x, y, width, 'Mouse speed', lambda value: keep('mouse')(max(0.02, value * 1.5)),
-                        lambda: settings['mouse'] / 1.5, lambda _: percent(settings['mouse']), hint='How fast the mouse turns the camera')
+                        lambda: settings['mouse'] / 1.5, lambda _: percent(settings['mouse']), hint='How fast the mouse turns the camera', default=DEFAULTS['mouse'] / 1.5)
         y = self.slider(window, x, y, width, 'Smooth movement', keep('smooth'), lambda: settings['smooth'], percent,
-                        hint='The camera starts and stops softly')
+                        hint='The camera starts and stops softly', default=DEFAULTS['smooth'])
         def rig(fixed):
             settings['fixed'] = fixed
-            self.save_settings()
+            self.open_window()
 
         y = self.choice(window, x, y, width, (
             ('Handheld', lambda: rig(False), lambda: not settings['fixed'], 'Operator sway and a softer recoil recovery'),
             ('Fixed', lambda: rig(True), lambda: settings['fixed'], 'Steady until a shot or hit shakes the mount')))
-        y = self.slider(window, x, y, width, 'Hand-held shake', keep('shake'), lambda: settings['shake'], percent,
-                        hint='Idle sway in Handheld mode')
+        if settings['fixed']:
+            ui.Label(window, x, y + 20, 'Hand-held shake (Handheld only)', ui.MUTED)
+            y += 40
+        else:
+            y = self.slider(window, x, y, width, 'Hand-held shake', keep('shake'), lambda: settings['shake'], percent,
+                            hint='Idle sway in Handheld mode', default=DEFAULTS['shake'])
         y = self.slider(window, x, y, width, 'Tank movement', keep('motion'), lambda: settings['motion'],
-                        lambda _: percent(settings['motion']), hint='How much the tank rocks you in Attach and Cupola')
+                        lambda _: percent(settings['motion']), hint='How much the tank rocks you in Attach and Cupola', default=DEFAULTS['motion'])
         y = self.slider(window, x, y, width, 'Shot & hit reaction', lambda value: keep('impact')(value * 2.0),
                         lambda: settings['impact'] / 2.0, lambda _: percent(settings['impact']), hint='The jolt of shots, hits and blasts')
         y = self.section(window, x, y, width, 'Lens')
         y = self.slider(window, x, y, width, 'Zoom', set_zoom,
                         lambda: 1.0 - motion.on_scale(zoom(), (self.host._FOV_MIN, self.host._FOV_MAX)),
-                        lambda _: '%d deg' % round(math.degrees(zoom())), hint='Also the mouse wheel. Shift makes it finer')
-        y = self.slider(window, x, y, width, 'Tilt', roll, lambda: 0.5 + math.degrees(camera()._ypr.z) / 90.0,
-                        lambda _: '%d deg' % round(math.degrees(camera()._ypr.z)), hint='Also the [ and ] keys')
+                        lambda _: '%d deg' % round(math.degrees(zoom())), hint='Also the mouse wheel. Shift makes it finer', default=1.0 - motion.on_scale(self.host._FOV_DEFAULT, (self.host._FOV_MIN, self.host._FOV_MAX)))
+        y = self.slider(window, x, y, width, 'Tilt', roll, lambda: 0.5 + tilt() / 90.0,
+                        lambda _: '%d deg' % round(tilt()), hint='Also the [ and ] keys')
         return self.buttons(window, x, y + 4, width, (
             ('Normal zoom', self.host._reset_video_fov, None, 'Also the F key'), ('Level', self.host._reset_video_roll, None, 'Also the R key'),
             ('Leave', self.free_camera, None, 'Back to the normal replay camera (F3)')))
@@ -334,7 +368,7 @@ class Tabs(object):
         if tank.mode == 'Cupola':
             y = self.slider(window, x, y, width, 'Eye height', keep('cupola_height', lambda value: -2.0 + 2.8 * value),
                             lambda: (tank.cupola_height + 2.0) / 2.8, lambda _: '%+.2f m' % tank.cupola_height,
-                            hint='The flying keys move your seat too')
+                            hint='The flying keys move your seat too', default=2.0 / 2.8)
             y = level(y)
             y = self.buttons(window, x, y + 4, width, (
                 ('Back to the hatch', tank.reset_cupola_place, None, 'Undoes how you moved your seat'),
@@ -347,13 +381,13 @@ class Tabs(object):
         elif tank.mode:
             if tank.mode == 'Orbit':
                 y = self.slider(window, x, y, width, 'Distance', keep('distance', lambda value: motion.from_scale(value, (NEAR, FAR))),
-                                lambda: motion.on_scale(tank.distance, (NEAR, FAR)), lambda _: '%.1f m' % tank.distance)
+                                lambda: motion.on_scale(tank.distance, (NEAR, FAR)), lambda _: '%.1f m' % tank.distance, default=motion.on_scale(15.0, (NEAR, FAR)))
                 y = self.slider(window, x, y, width, 'Turning', keep('spin', spin), lambda: math.degrees(tank.spin) / 120.0 + 0.5,
                                 lambda _: '%d deg/s' % round(math.degrees(tank.spin)), hint='How fast the camera goes around')
             y = self.slider(window, x, y, width, 'Aim height', keep('height', lambda value: 4.0 * value),
-                            lambda: tank.height / 4.0, lambda _: '%.1f m' % tank.height, hint='Which height of the tank is in the middle')
+                            lambda: tank.height / 4.0, lambda _: '%.1f m' % tank.height, hint='Which height of the tank is in the middle', default=1.5 / 4.0)
             y = self.slider(window, x, y, width, 'Softness', keep('soft'), lambda: tank.soft, lambda value: '%d%%' % round(value * 100),
-                            hint='How slowly the camera follows')
+                            hint='How slowly the camera follows', default=0.2)
             if tank.mode == 'Orbit':
                 y = self.switch(window, x, y, width, 'Turn with the tank', flip('with_tank'), lambda: tank.with_tank,
                                 'When the tank turns, the camera turns along')
@@ -385,11 +419,11 @@ class Tabs(object):
         y = self.section(window, x, y, width, 'Distance')
         y = self.slider(window, x, y, width, 'Heard from', lambda value: settings.__setitem__('heard', motion.from_scale(value, HEARD)),
                         lambda: motion.on_scale(settings['heard'], HEARD), lambda _: '%.1f m' % settings['heard'],
-                        hint='How close to its armour you have to be')
+                        hint='How close to its armour you have to be', default=motion.on_scale(DEFAULTS['heard'], HEARD))
         return self.slider(window, x, y, width, 'Nearby range',
                            lambda value: settings.__setitem__('nearby_range', motion.from_scale(value, NEARBY_RANGE)),
                            lambda: motion.on_scale(settings['nearby_range'], NEARBY_RANGE), lambda _: '%d m' % settings['nearby_range'],
-                           hint='How far other tanks are lifted')
+                           hint='How far other tanks are lifted', default=motion.on_scale(DEFAULTS['nearby_range'], NEARBY_RANGE))
 
     def reset_time(self):
         settings['ramp'] = DEFAULTS['ramp']
@@ -430,7 +464,7 @@ class Tabs(object):
                 clock.force(0.0 if run.done else run.speed)
 
         y = self.slider(window, x, y, width, 'Speed', drag, lambda: motion.on_scale(speed(), SPEEDS),
-                        lambda _: 'paused' if clock.paused() else '%.2fx' % clock.speed())
+                        lambda _: 'paused' if clock.paused() else '%.2fx' % clock.speed(), default=motion.on_scale(1.0, SPEEDS))
         y = self.choice(window, x, y + 2, width, [preset(value) for value in (0.1, 0.25, 0.5, 0.8, 1.0, 2.0)])
         y = self.buttons(window, x, y, width, (('Pause', toggle_pause, clock.paused),))
         y = self.switch(window, x, y, width, 'Smooth changes', lambda: settings.__setitem__('ramp', not settings['ramp']),
@@ -439,8 +473,18 @@ class Tabs(object):
         y = self.slider(window, x, y, width, 'Position', lambda value: jump(value * clock.end()),
                         lambda: clock.now() / max(1.0, clock.end()),
                         lambda value: '%s / %s' % (motion.clock(value * clock.end()), motion.clock(clock.end())), True,
-                        hint='The replay jumps when you let go', wide=True)
+                        hint='The replay jumps when you let go', default=0.0, wide=True)
         return self.buttons(window, x, y, width, [hop(seconds) for seconds in (-10, -3, 3, 10)])
+
+    def show_film_status(self):
+        if self.comparing:
+            self.film_status.set('Comparing with original', ui.MUTED)
+        elif not cinema.active(self.look):
+            self.film_status.set('Film filter off', ui.MUTED)
+        elif self.cinema.acknowledged():
+            self.film_status.set('Film filter active', ui.ACCENT)
+        else:
+            self.film_status.set('Graphics proxy not loaded - apply with shadows on', ui.MUTED)
 
     def film_tab(self, window, x, y, width):
         """Cinema camera: a film look the graphics proxy draws over the picture. It is saved with the look."""
@@ -449,8 +493,11 @@ class Tabs(object):
         def percent(value):
             return '%d%%' % round(value * 100)
 
+        self.film_status = ui.Label(window, x, y + 12, '', ui.MUTED)
+        self.show_film_status()
+        y += 32
         y = self.slider(window, x, y, width, 'Sharpness', lambda value: (look.__setitem__('cinema_sharpen', value), self.update_cinema()),
-                        lambda: look['cinema_sharpen'], percent, hint='Crisper detail, with or without a film')
+                        lambda: look['cinema_sharpen'], percent, hint='Crisper detail, with or without a film', default=0.0)
         y = self.section(window, x, y, width, 'Cinema camera')
 
         def film(name):
@@ -466,14 +513,32 @@ class Tabs(object):
         y = self.choice(window, x, y, width, [film(name) for name in cinema.NAMES[:3]])
         y = self.choice(window, x, y, width, [film(name) for name in cinema.NAMES[3:]])
         if look['cinema'] != 'Off':
-            y = self.slider(window, x, y, width, 'Filter strength', grade('cinema_strength'), lambda: look['cinema_strength'], percent)
+            preset = cinema.film(look['cinema'])
+            y = self.slider(window, x, y, width, 'Filter strength', grade('cinema_strength'), lambda: look['cinema_strength'], percent, default=1.0)
             for name, text in (('cinema_grain', 'Film grain'), ('cinema_halation', 'Halation'), ('cinema_fringe', 'Lens fringing')):
                 y = self.slider(window, x, y, width, text, lambda value, name=name: grade(name)(value * 2.0),
-                                lambda name=name: look[name] / 2.0, lambda _, name=name: percent(look[name]))
+                                lambda name=name: look[name] / 2.0, lambda _, name=name: percent(look[name]), default=preset[name] / 2.0)
             y = self.slider(window, x, y, width, 'Warmth', lambda value: grade('cinema_warmth')(value * 2.0 - 1.0),
                             lambda: (look['cinema_warmth'] + 1.0) / 2.0, lambda _: '%+d%%' % round(look['cinema_warmth'] * 100),
-                            hint='Cooler to the left, warmer to the right')
+                            hint='Cooler to the left, warmer to the right', default=(preset['cinema_warmth'] + 1.0) / 2.0)
         return y
+
+    def look_hint(self, slot):
+        saved = self.looks.get(slot)
+        if not saved:
+            return 'Empty - press Save, then ' + slot
+        items = []
+        if saved['cinema'] != 'Off' and saved['cinema_strength']:
+            items.append(saved['cinema'])
+        if saved['cinema_sharpen']:
+            items.append('Sharp')
+        if saved['blur']:
+            items.append('Blur')
+        if saved['bars']:
+            items.append(saved['bars'])
+        if saved['vignette'] or any(saved[c] != 1 for c in COLOUR):
+            items.append('Graded')
+        return ' / '.join(items) or 'Original picture'
 
     def look_tab(self, window, x, y, width):
         look = self.look
@@ -485,6 +550,8 @@ class Tabs(object):
             next_look = dict(look, **changes)
             self.apply_blur(next_look)
             look.update(changes)
+            if 'blur' in changes:
+                self.open_window()
 
         def vignette(value):
             self.effects.vignette(value)
@@ -509,19 +576,21 @@ class Tabs(object):
             return text, lambda: blur(blur_mode=name), lambda: look['blur_mode'] == name, hint
 
         y = self.switch(window, x, y, width, 'Blur', lambda: blur(blur=not look['blur']), lambda: look['blur'], 'Cupola has its own blur')
-        y = self.choice(window, x, y, width, (
-            blur_mode('Both', 'Both', 'Blur before and behind the focus'), blur_mode('Far', 'Far only', 'Blur what is behind the focus'),
-            blur_mode('Near', 'Near only', 'Blur what is before the focus')))
-        y = self.choice(window, x, y, width, (
-            focus_on('', 'By hand', 'Set the focus with the slider below'),
-            focus_on('Centre', 'On centre', 'Focus on what is in the middle'), focus_on('Tank', 'On tank', 'The focus stays on the tank')))
-        y = self.slider(window, x, y, width, 'Focus',
-                        lambda value: blur(auto='', half_depth=0.0, focus=motion.from_scale(value, FOCUS)),
-                        lambda: motion.on_scale(look['focus'], FOCUS), lambda _: '%.1f m' % look['focus'], hint='What is this far away is sharp')
-        y = self.slider(window, x, y, width, 'Blur strength', lambda value: blur(strength=value), lambda: look['strength'], percent,
-                        hint='0% is the softest blur, not off')
+        if look['blur']:
+            y = self.choice(window, x, y, width, (
+                blur_mode('Both', 'Both', 'Blur before and behind the focus'), blur_mode('Far', 'Far only', 'Blur what is behind the focus'),
+                blur_mode('Near', 'Near only', 'Blur what is before the focus')))
+            y = self.choice(window, x, y, width, (
+                focus_on('', 'By hand', 'Set the focus with the slider below'),
+                focus_on('Centre', 'On centre', 'Focus on what is in the middle'), focus_on('Tank', 'On tank', 'The focus stays on the tank')))
+            y = self.slider(window, x, y, width, 'Focus',
+                            lambda value: blur(auto='', half_depth=0.0, focus=motion.from_scale(value, FOCUS)),
+                            lambda: motion.on_scale(look['focus'], FOCUS), lambda _: '%.1f m' % look['focus'] + (' (auto)' if look['auto'] else ''),
+                            hint='What is this far away is sharp', wide=True, default=motion.on_scale(FOCUS[0] if self.in_cupola else 15.0, FOCUS))
+            y = self.slider(window, x, y, width, 'Blur strength', lambda value: blur(strength=value), lambda: look['strength'], percent,
+                            hint='0% is the softest blur, not off', default=0.0 if self.in_cupola else 0.5)
         y = self.section(window, x, y, width, 'Picture')
-        y = self.slider(window, x, y, width, 'Dark edges', vignette, lambda: look['vignette'], percent)
+        y = self.slider(window, x, y, width, 'Dark edges', vignette, lambda: look['vignette'], percent, default=0.0)
         for name in COLOUR:
             y = self.slider(window, x, y, width, name, lambda value, name=name: colour(name, value),
                             lambda name=name: look[name] / 2.0, lambda _, name=name: percent(look[name]))
@@ -535,4 +604,4 @@ class Tabs(object):
         return self.buttons(window, x, y, width, [
             ('Save', lambda: setattr(self, 'saving_look', not self.saving_look), lambda: self.saving_look, 'Press this, then a number')] + [
             (('Look ' if slot in self.looks else 'Empty ') + slot, lambda slot=slot: self.press_look(slot), None,
-             'Use this look' if slot in self.looks else 'Nothing saved here yet') for slot in LOOKS])
+             self.look_hint(slot)) for slot in LOOKS])

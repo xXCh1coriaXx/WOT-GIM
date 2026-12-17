@@ -116,7 +116,7 @@ class CaptureTools:
             with self.lock:
                 self._launch(config, client, data, capture=action == "launch_capture")
         elif action == "show":
-            subprocess.Popen(f'explorer /select,"{_frame(config, data.get("name"))}"', creationflags=DETACHED)
+            subprocess.Popen(["explorer", f"/select,{_frame(config, data.get('name'))}"], creationflags=DETACHED)
         else:
             raise ValueError("Unknown inspector action")
         return self.status(config)

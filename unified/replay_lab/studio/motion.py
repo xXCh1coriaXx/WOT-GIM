@@ -82,12 +82,21 @@ class Adrenaline(object):
 
     def __init__(self):
         self.level, self.held = 0.0, 0.0
+        self.queue = []
 
-    def excite(self, level):
+    def excite(self, level, delay=0.0):
+        if delay > 0.0:
+            self.queue.append((delay, level))
+            return
         if level > self.level:
             self.level, self.held = min(1.0, level), self.HOLD
 
-    def step(self, dt):
+    def step(self, dt, world_dt=None):
+        if self.queue:
+            elapsed = dt if world_dt is None else world_dt
+            pending, self.queue = self.queue, []
+            for delay, level in pending:
+                self.excite(level, delay - elapsed)
         if self.held > 0.0:
             self.held -= dt
         elif self.level > 0.0:
@@ -344,14 +353,32 @@ class Punch(object):
 
     def clear(self):
         self.x = self.v = 0.0
+        self.queue = []
 
-    def kick(self, widest):
+    def kick(self, widest, delay=0.0):
+        if delay > 0.0:
+            self.queue.append((delay, widest))
+            return
         damped = self.OMEGA * math.sqrt(1.0 - self.ZETA ** 2)
         peak = math.atan2(damped, self.ZETA * self.OMEGA) / damped
         reach = math.exp(-self.ZETA * self.OMEGA * peak) * math.sin(damped * peak) / damped  # per unit of speed
         self.v += widest / reach
 
     def step(self, dt):
+        if self.queue:
+            pending, self.queue = self.queue, []
+            elapsed = 0.0
+            for delay, widest in sorted(pending):
+                if delay > dt:
+                    self.queue.append((delay - dt, widest))
+                else:
+                    self._advance(delay - elapsed)
+                    self.kick(widest)
+                    elapsed = delay
+            dt -= elapsed
+        return self._advance(dt)
+
+    def _advance(self, dt):
         if dt > 0.0 and (abs(self.x) > 1e-6 or abs(self.v) > 1e-5):
             self.x, self.v = _spring_step(self.x, self.v, self.OMEGA, self.ZETA, dt)
         elif dt > 0.0:

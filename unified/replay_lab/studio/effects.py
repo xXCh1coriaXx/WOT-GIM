@@ -101,6 +101,18 @@ def hit(x=0.0, y=0.0, ignore=()):
     return depth, tank
 
 
+def hit_cross(ignore=()):
+    samples = [hit(x, y, ignore) for x, y in ((0, 0), (-0.025, 0), (0.025, 0), (0, -0.025), (0, 0.025))]
+    centre = samples[0]
+    valid = [sample for sample in samples if sample is not None]
+    if not valid:
+        return None
+    if centre and centre[1] is not None:
+        valid = [sample for sample in valid if sample[1] is centre[1]]
+    valid.sort(key=lambda sample: sample[0])
+    return valid[len(valid) // 2]
+
+
 class Time(object):
     """The replay's clock. Its own keys only know 1/16, 1/8, 1/4 and so on."""
 

@@ -5,7 +5,9 @@ Everything is placed in pixels of a 1440-line screen, from the top left of its w
 The game is never asked for clicks: tick() gets the cursor and the button state on every frame.
 Colours are the textures studio_art.py made, because the engine ignores the colour of a box."""
 
+import BigWorld
 import GUI
+import Keys
 
 LINES = 1440.0
 FONT_SIZES = (17, 22, 33)
@@ -163,6 +165,16 @@ class Button(Control):
         self.action()
 
 
+class Compare(Button):
+    def __init__(self, panel, x, y, width, compare):
+        Button.__init__(self, panel, x, y, width, 'Compare', lambda: compare(True), lambda: panel.held is self)
+        self.compare = compare
+        self.hint = 'Hold to see the picture without Film or Look'
+
+    def release(self):
+        self.compare(False)
+
+
 class Row(Control):
     """A line of a list, with its texts at fixed places."""
 
@@ -185,14 +197,17 @@ class Row(Control):
 class Tab(Control):
     """The name of a page, underlined when it is the one that shows."""
 
-    def __init__(self, panel, x, y, width, text, action, read):
+    def __init__(self, panel, x, y, width, text, action, read, active):
         Control.__init__(self, panel, x, y, width, 42)
+        self.active = active
+        self.dot = Box(panel, x + width / 2 - 2, y + 32, 4, 4, 'back', 0.075)
         self.box = Box(panel, x, y + 39, width, 3, 'line', 0.075)
         self.label = Label(panel, x + width / 2.0, y + 19, text, MUTED, 'bold', 'CENTER')
         self.action, self.read = action, read
 
     def paint(self, hover):
         shown = self.read()
+        self.dot.paint('accent' if self.active() else 'back')
         self.box.paint('accent' if shown else 'line')
         self.label.set(self.label.text, ACCENT if shown else TEXT if hover else MUTED)
 
@@ -231,7 +246,7 @@ class Slider(Control):
     HEIGHT, WIDE = 40, 58
     NAME, VALUE = 206, 86  # what the texts need left and right of the bar
 
-    def __init__(self, panel, x, y, width, name, action, read, show, on_release=False, wide=False):
+    def __init__(self, panel, x, y, width, name, action, read, show, on_release=False, wide=False, default_value=0.5):
         Control.__init__(self, panel, x, y, width, self.WIDE if wide else self.HEIGHT)
         self.bar, self.long = (x, width) if wide else (x + self.NAME, width - self.NAME - self.VALUE)
         text, middle = y + (13 if wide else 20), y + (41 if wide else 20)
@@ -241,6 +256,7 @@ class Slider(Control):
         self.fill = Box(panel, self.bar, middle - 3, 0, 6, 'accent', 0.07)
         self.knob = Box(panel, self.bar, middle - 10, 10, 20, 'knob', 0.065)
         self.action, self.read, self.text, self.on_release = action, read, show, on_release
+        self.default_value = default_value
         self.value, self.held = None, False
         self.show(read())
 
@@ -251,7 +267,7 @@ class Slider(Control):
             along = value * (self.long - 10)
             self.fill.move(self.bar, self.fill.y, along, 6)
             self.knob.move(self.bar + along, self.knob.y, 10, 20)
-        self.value_label.set(self.text(value))
+        self.value_label.set(self.text(value), ACCENT if self.held else TEXT)
 
     def paint(self, hover):
         if not self.held:
@@ -260,12 +276,19 @@ class Slider(Control):
         self.label.set(self.label.text, TEXT if hover else MUTED)
 
     def press(self, x, y):
+        self.grab_x, self.grab_value = x, self.read()
         self.held = self.bar - 8 <= x < self.bar + self.long + 8  # its name and its value are no part of the bar
         self.drag(x, y)
 
     def drag(self, x, y):
         if self.held:
-            self.show(round((x - self.bar - 5) / float(self.long - 10), 4))  # so that the ends are exact
+            if BigWorld.isKeyDown(Keys.KEY_LSHIFT) or BigWorld.isKeyDown(Keys.KEY_RSHIFT):
+                value = self.grab_value + 0.25 * (x - self.grab_x) / (self.long - 10)
+            else:
+                value = (x - self.bar - 5) / float(self.long - 10)
+            self.show(round(value, 4))
+            if self.panel.backdrop is not None:
+                self.panel.backdrop.paint('back_drag')
             if not self.on_release:
                 self.action(self.value)
 
@@ -273,6 +296,8 @@ class Slider(Control):
         if self.held and self.on_release:
             self.action(self.value)
         self.held = False
+        if self.panel.backdrop is not None:
+            self.panel.backdrop.paint('back')
 
 
 class Panel(object):
@@ -281,6 +306,7 @@ class Panel(object):
     def __init__(self, resolution, x=0.0, y=0.0, width=0.0, height=0.0):
         self.screen = Screen(resolution[0], resolution[1])
         self.x, self.y, self.width, self.height = x, y, width, height
+        self.backdrop, self.was_right = None, False
         self.parts, self.controls = [], []
         self.held, self.was_down, self.visible = None, True, True  # a button already down is not a press
         self.hint, self.hint_text = None, ''  # a label for the hints, and what it says without one
@@ -319,6 +345,10 @@ class Panel(object):
         for control in self.controls:
             if control.holds(x, y):
                 over = control
+        right = BigWorld.isKeyDown(Keys.KEY_RIGHTMOUSE)
+        if right and not self.was_right and not down and self.held is None and isinstance(over, Slider):
+            over.action(over.default_value)
+        self.was_right = right
         pressed, self.was_down = down and not self.was_down, down
         if pressed:
             self.held = over
@@ -346,13 +376,15 @@ class Panel(object):
     def idle(self):
         """A frame without the mouse."""
         self._let_go()
-        self.was_down = True
+        self.was_down = self.was_right = True
         for control in self.controls:
             control.paint(False)
         if self.hint is not None:
             self.hint.set(self.hint_text)
 
     def close(self):
+        if isinstance(self.held, Compare):
+            self._let_go()
         for part in self.parts:
             GUI.delRoot(part.piece)
         self.parts, self.controls, self.held, self.hint = [], [], None, None

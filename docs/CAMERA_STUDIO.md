@@ -8,7 +8,9 @@ Camera Studio adds a free camera and a film window to World of Tanks replays. It
 2. Close World of Tanks, then click a replay in the list.
 3. Press **F3** for the free camera, and **F4** for the film window (or hold **Ctrl** and click **Studio**). Hold **Ctrl** to use the window.
 
-Every tab has its own reset button, and a line at the bottom explains what the mouse is on.
+Hold **Shift** as you drag a slider for quarter-speed adjustments. Right-click a slider to reset it. Film sliders return to the selected film's values. A dot marks tabs with active effects. Hover over a control for help or over a saved look for its contents.
+
+Hold **Compare** on Look or Film to see the picture without either tab's effects. Release it to restore your settings.
 
 ## Keys
 
@@ -29,7 +31,7 @@ In the game, click **?** next to the window's **x** to see the keys.
 
 ## Camera
 
-Camera and tracking settings carry through a rewind in the same replay. The free camera reacts to shots and hits, and cannon blasts move the trees and grass around them. Choose **Handheld** for operator sway and a softer recoil recovery, or **Fixed** for a steady view with a brief vibration when the gun fires or the tank takes a hit. **Shot & hit reaction** controls the strength in both modes. Each blast reaches the camera in layers: a fast rattle, the blast wave, then the slow heave of the ground. Shells that hit the ground thump through the ground first (1200 m/s) and the air arrives later (343 m/s), so a blast 300 m away shakes the camera nearly a second after the flash. A shell that passes within 14 m whips the camera when it goes by, close blasts punch the lens up to 1.8° wider for a moment, and the hand-held sway shivers for about three seconds after something close. Destroyed tanks and ammo-rack explosions shake hardest. Heavy tanks driving within 25 m make the ground rumble. Shells landing within 120 m of the camera blow the grass and bushes away from the impact (at most four a second); this needs a Camera Studio rebuild. Setting **Shot & hit reaction** to 0 turns all of it off.
+Camera and tracking settings carry through a rewind in the same replay. The free camera reacts to shots and hits, and cannon blasts move the trees and grass around them. Choose **Handheld** for operator sway and a softer recoil recovery, or **Fixed** for a steady view with a brief vibration when the gun fires or the tank takes a hit. **Shot & hit reaction** controls the strength in both modes. Each blast reaches the camera in layers: a fast rattle, the blast wave, then the slow heave of the ground. Shells that hit the ground thump through the ground first (1200 m/s) and the air arrives later (343 m/s), so the shock follows the flash. A shell that passes within 14 m whips the camera when it goes by, close blasts punch the lens up to 1.8° wider for a moment, and the hand-held sway shivers for about three seconds after something close. Destroyed tanks and ammo-rack explosions shake hardest. Heavy tanks driving within 25 m make the ground rumble. Shells landing within 120 m of the camera blow the grass and bushes away from the impact (at most four a second); this needs a Camera Studio rebuild. Setting **Shot & hit reaction** to 0 turns all of it off.
 
 ## Tank
 
@@ -37,13 +39,15 @@ The camera follows the tank that recorded the replay. Switch on **Other tanks to
 
 ## Time and look
 
-Play at any speed, jump in time, blur the background (**Both**, **Far only** or **Near only**) and add black bars. **Reset look** turns the effects off, and they end with the replay.
+Play at any speed, jump in time, blur the background (**Both**, **Far only** or **Near only**) and add black bars. Turn **Blur** on to see the focus controls. **On centre** samples five nearby points to steady the focus. **On tank** includes the barrel when its bounds are available. **Reset look** turns the effects off, and they end with the replay.
 
 ## Film
 
 The **Film** page lays a film look over the picture: **35mm Film**, **Fury**, **16mm War**, **Golden** or **Cold Steel**. Each one brings its own contrast, colour, dark edges and grain. **Filter strength**, **Film grain**, **Halation** (the glow around bright light), **Lens fringing** and **Warmth** fine-tune it, and the film is saved with the look. **Sharpness** at the top of the page sharpens the picture, with or without a film, and leaves hard edges without halos. The picture flares for a moment when a blast goes off close by. The interface stays as it is.
 
-The film needs the graphics proxy (**Apply to game** with shadows on) and works in replays only: it is off in battles, and whenever the studio rests, for example while a rewind rebuilds the world. Replays opened with FSR 4.1 run the lab's own proxy and show no film yet.
+**Reset film** turns off both the film and sharpening, keeping your blur, bars, colour and HUD settings. **Off** in the film list keeps independent sharpening. The filter releases its render targets when both effects are off.
+
+**Film filter active** means the graphics proxy acknowledged the grade. The film needs the graphics proxy (**Apply to game** with shadows on) and works in replays only: it is off in battles, and whenever the studio rests, for example while a rewind rebuilds the world. Replays opened with FSR 4.1 run the lab's own proxy and show no film yet.
 
 ## Audio
 

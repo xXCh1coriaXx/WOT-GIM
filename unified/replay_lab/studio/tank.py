@@ -36,10 +36,14 @@ _FALLBACK_BOUNDS = {
     'Turret': ((-1.3, 0.0, -1.8), (1.3, 1.3, 1.4)),
 }
 _cupola_cache = {}
+_bounds_cache = {}
+_mass_cache = {}
 
 
 def clear_cache():
     _cupola_cache.clear()
+    _bounds_cache.clear()
+    _mass_cache.clear()
 
 
 def _vec_tuple(v):
@@ -50,6 +54,9 @@ def _vec_tuple(v):
 
 def _part_bounds(found, part):
     """Return ((min_x, min_y, min_z), (max_x, max_y, max_z)) in local part coordinates."""
+    key = (found.id, part)
+    if key in _bounds_cache:
+        return _bounds_cache[key]
     idx = _PART_INDEX.get(part, 1)
     app = getattr(found, 'appearance', None)
     if app is not None:
@@ -58,7 +65,8 @@ def _part_bounds(found, part):
             try:
                 b = cm.getBoundsForPart(idx)
                 if b is not None and len(b) >= 2:
-                    return _vec_tuple(b[0]), _vec_tuple(b[1])
+                    _bounds_cache[key] = _vec_tuple(b[0]), _vec_tuple(b[1])
+                    return _bounds_cache[key]
             except Exception:
                 pass
         cols = getattr(app, 'collisions', None)
@@ -66,14 +74,18 @@ def _part_bounds(found, part):
             try:
                 b = cols.getBoundingBox(idx)
                 if b is not None and len(b) >= 2:
-                    return _vec_tuple(b[0]), _vec_tuple(b[1])
+                    _bounds_cache[key] = _vec_tuple(b[0]), _vec_tuple(b[1])
+                    return _bounds_cache[key]
             except Exception:
                 pass
-    return _FALLBACK_BOUNDS.get(part, _FALLBACK_BOUNDS['Hull'])
+    return _FALLBACK_BOUNDS.get(part)
 
 
 def _part_world_corners(found, part):
-    bmin, bmax = _part_bounds(found, part)
+    bounds = _part_bounds(found, part)
+    if not bounds or any(not (-1e4 < lo < hi < 1e4) for lo, hi in zip(bounds[0], bounds[1])):
+        return []
+    bmin, bmax = bounds
     mat = part_matrix(found, part)
     corners = []
     for x in (bmin[0], bmax[0]):
@@ -139,26 +151,33 @@ def detect_cupola(found):
         y_bot = bmin[1] - 0.1
         mid_y = (bmin[1] + bmax[1]) * 0.5
         z_mantlet = bmax[2] * 0.72
-        grid = 9
-        for ix in range(grid):
-            px = x0 + dx * ix / float(grid - 1)
-            for iz in range(grid):
-                pz = z0 + dz * iz / float(grid - 1)
-                try:
-                    hit = cols.collideLocal(idx, Math.Vector3(px, y_top, pz), Math.Vector3(px, y_bot, pz))
-                except Exception:
-                    hit = None
-                if hit is None or len(hit) < 1:
-                    continue
-                dist = float(hit[0])
-                hy = y_top - dist
-                if hy < mid_y:
-                    continue
-                mk = hit[2] if len(hit) > 2 else None
-                if mk is not None and mk in survey_mks:
-                    survey_hits.append((px, hy, pz))
-                elif pz <= z_mantlet:
-                    roof_hits.append((px, hy, pz))
+        def scan(grid, x0, z0, dx, dz):
+            for ix in range(grid):
+                px = x0 + dx * ix / float(grid - 1)
+                for iz in range(grid):
+                    pz = z0 + dz * iz / float(grid - 1)
+                    try:
+                        hit = cols.collideLocal(idx, Math.Vector3(px, y_top, pz), Math.Vector3(px, y_bot, pz))
+                    except Exception:
+                        hit = None
+                    if hit is None or len(hit) < 1:
+                        continue
+                    dist = float(hit[0])
+                    hy = y_top - dist
+                    if hy < mid_y:
+                        continue
+                    mk = hit[2] if len(hit) > 2 else None
+                    if mk is not None and mk in survey_mks:
+                        survey_hits.append((px, hy, pz))
+                    elif pz <= z_mantlet:
+                        roof_hits.append((px, hy, pz))
+
+        scan(5, x0, z0, dx, dz)
+        # Prefer interior roof samples over isolated antenna hits on the rim.
+        candidates = survey_hits or [h for h in roof_hits if x0 < h[0] < x0 + dx and z0 < h[2] < z0 + dz] or roof_hits
+        if candidates:
+            x, _, z = max(candidates, key=lambda point: point[1])
+            scan(3, x - dx / 8, z - dz / 8, dx / 4, dz / 4)
 
     if survey_hits:
         cx = sum(h[0] for h in survey_hits) / float(len(survey_hits))
@@ -242,6 +261,14 @@ RUMBLE_REACH, RUMBLE_HEIGHT = 25.0, 3.0  # metres from a driving tank, and above
 RUMBLE_SPEED, RUMBLE_TONNES = 10.0, 60.0  # a tank this fast and this heavy shakes it fully at its side
 
 
+def _nearby_position(found, here, cutoff_sq):
+    pos = getattr(found, 'position', None)
+    place = _vec_tuple(pos if pos is not None else part_matrix(found).translation)
+    dx, dy, dz = here[0] - place[0], here[1] - place[1], here[2] - place[2]
+    if dx * dx + dy * dy + dz * dz <= cutoff_sq:
+        return place
+
+
 def ground_rumble(camera_position):
     """0 to 1: how much heavy tanks driving close to a camera low on the ground shake it."""
     here = _vec_tuple(camera_position)
@@ -250,7 +277,9 @@ def ground_rumble(camera_position):
         found = vehicle(number)
         if found is None or destroyed(found):
             continue
-        place = _vec_tuple(part_matrix(found).translation)
+        place = _nearby_position(found, here, RUMBLE_REACH ** 2)
+        if place is None:
+            continue
         distance = motion.length(here, place)
         if distance >= RUMBLE_REACH or here[1] - place[1] > RUMBLE_HEIGHT:
             continue
@@ -258,11 +287,22 @@ def ground_rumble(camera_position):
             speed = abs(float(found.getSpeed()))
         except (AttributeError, TypeError, IndexError, ValueError):
             continue
-        physics = getattr(getattr(found, 'typeDescriptor', None), 'physics', None)
-        weight = physics.get('weight') if isinstance(physics, dict) else getattr(physics, 'weight', None)
-        tonnes = float(weight or RUMBLE_TONNES * 700.0) / 1000.0
+        if number not in _mass_cache:
+            physics = getattr(getattr(found, 'typeDescriptor', None), 'physics', None)
+            weight = physics.get('weight') if isinstance(physics, dict) else getattr(physics, 'weight', None)
+            _mass_cache[number] = float(weight or RUMBLE_TONNES * 700.0) / 1000.0
+        tonnes = _mass_cache[number]
         total += min(1.0, speed / RUMBLE_SPEED) * min(1.5, math.sqrt(tonnes / RUMBLE_TONNES)) * (1.0 - distance / RUMBLE_REACH) ** 2
     return min(1.0, total)
+
+
+def _set_volume(sound, volume, mix):
+    target = min(LOUDEST, max(0.0, volume))
+    if mix < 1.0:
+        current = sound.volume
+        if abs(target - current) > 0.001:
+            target = current + (target - current) * mix
+    sound.volume = target
 
 
 class TurretSound(object):
@@ -270,7 +310,7 @@ class TurretSound(object):
     keeps it out of reach, so this is another one with the same event. Two of them, as one can only be so loud."""
 
     def __init__(self):
-        self.sounds = []
+        self.sounds, self.volume = [], 0.0
 
     def start(self, found, name='wotgim_turret', copies=2):
         self.stop()
@@ -302,9 +342,13 @@ class TurretSound(object):
         self.speed += (wanted - self.speed) * 0.6  # no hard steps between two calls
         # The game makes a slow turret almost silent: 18 dB less at a tenth of its speed. A real drive is loud at once.
         heard = self.speed ** 0.4 if self.speed > 0.02 else 0.0
-        for copy, sound in enumerate(self.sounds):
-            sound.volume = min(LOUDEST, max(0.0, volume - copy * LOUDEST))
+        self.volume = volume
+        for sound in self.sounds:
             sound.setRTPC('RTPC_ext_turret_speed', heard)
+
+    def ramp(self, mix):
+        for copy, sound in enumerate(self.sounds):
+            _set_volume(sound, self.volume - copy * LOUDEST, mix)
 
     def stop(self):
         sounds, self.sounds = self.sounds, []
@@ -364,6 +408,7 @@ class TankAudio(object):
         here = _vec_tuple(camera_position)
         allowed = (cupola,) if cupola else None if settings['others'] else (own_tank(),)
         reach = settings['nearby_range']
+        cutoff_sq = (max(settings['heard'], reach) + 17.0) ** 2
         best, around = None, []
         for number in getattr(getattr(BigWorld.player(), 'arena', None), 'vehicles', None) or ():
             found = vehicle(number)
@@ -373,7 +418,7 @@ class TankAudio(object):
             if number == cupola:
                 best = (0.0, audition, found, 0.0)
                 continue
-            if motion.length(here, _vec_tuple(part_matrix(found).translation)) > max(settings['heard'], reach) + 17.0:
+            if _nearby_position(found, here, cutoff_sq) is None:
                 continue  # its hull cannot be close enough
             away = distance = min(_distance_to_part(camera_position, found, part) for part in ('Hull', 'Turret'))
             around.append((away, number, found, audition))
@@ -408,7 +453,7 @@ class TankAudio(object):
             engine *= driving + (idle - driving) * self.rest
         else:
             engine += (engine * IDLE * settings['idle'] - engine) * self.rest
-        self._volume(audition, 1.0 + (tracks - 1.0) * self.near, 1.0 + (engine - 1.0) * self.near)
+        self.target = (1.0 + (tracks - 1.0) * self.near, 1.0 + (engine - 1.0) * self.near)
         self.turret.follow(found, seconds, TURRET * settings['turret'] * self.near)
 
     def _follow_nearby(self, around, seconds, reach):
@@ -428,8 +473,8 @@ class TankAudio(object):
                 entry = self.nearby[number] = _Nearby(audition)
             share = rolloff(distance, reach)
             entry.share = share if abs(share - entry.share) < 0.02 else (share + entry.share) * 0.5
-            self._volume(audition, 1.0 + (NEARBY_TRACKS * lift - 1.0) * entry.share,
-                         1.0 + (NEARBY_ENGINE * lift - 1.0) * entry.share)
+            entry.target = (1.0 + (NEARBY_TRACKS * lift - 1.0) * entry.share,
+                            1.0 + (NEARBY_ENGINE * lift - 1.0) * entry.share)
             keep = TURRET_REACH + (NEARBY_STAY if entry.turret is not None else 0.0)
             if turrets < NEARBY_TURRETS and distance <= keep:
                 turrets += 1
@@ -453,12 +498,23 @@ class TankAudio(object):
         rest = 1.0 - min(1.0, max(speed / 4.0, turning / 0.35))  # 4 m/s is 14 km/h
         self.rest += (rest - self.rest) * (0.5 if rest < self.rest else 0.15)  # gone at once when it drives off, back slowly
 
+    def ramp(self, dt):
+        mix = 1.0 - math.exp(-dt / 0.06)
+        if self.audition:
+            self._volume(self.audition, self.target[0], self.target[1], mix)
+            self.turret.ramp(mix)
+        for entry in self.nearby.values():
+            if entry.audition:
+                self._volume(entry.audition, entry.target[0], entry.target[1], mix)
+                if entry.turret is not None:
+                    entry.turret.ramp(mix)
+
     @staticmethod
-    def _volume(audition, tracks, engine):
+    def _volume(audition, tracks, engine, mix=1.0):
         for part, volume in ((CHASSIS_SOUND, tracks), (ENGINE_SOUND, engine)):
             sound = audition.getSoundObject(part)
             if sound is not None:
-                sound.volume = min(LOUDEST, max(0.0, volume))
+                _set_volume(sound, volume, mix)
 
 
 class Frame(object):
@@ -570,7 +626,10 @@ class Tank(object):
         found = vehicle(self.number or own_tank())
         if found is None:
             return None
-        inv = Math.Matrix(BigWorld.camera().invViewMatrix)
+        camera = BigWorld.camera()
+        if camera is None:
+            return None
+        inv = Math.Matrix(camera.invViewMatrix)
         eye = _vec_tuple(inv.translation)
         app = getattr(found, 'appearance', None)
         has_bounds = (
@@ -586,6 +645,12 @@ class Tank(object):
         flen = math.sqrt(fx * fx + fy * fy + fz * fz) or 1.0
         fwd = (fx / flen, fy / flen, fz / flen)
         corners = _part_world_corners(found, 'Hull') + _part_world_corners(found, 'Turret')
+        try:
+            corners += _part_world_corners(found, 'Gun')
+        except (AttributeError, TypeError, ValueError, RuntimeError):
+            pass  # missing gun matrix on some vehicles
+        if not corners:
+            return None
         zs = []
         for cx, cy, cz in corners:
             z = (cx - eye[0]) * fwd[0] + (cy - eye[1]) * fwd[1] + (cz - eye[2]) * fwd[2]

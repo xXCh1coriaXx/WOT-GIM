@@ -12,6 +12,7 @@ from textures.scripts.wot_common import TYPE_BLOB, TYPE_FLOAT, TYPE_INT, TYPE_SE
 
 # The app's own colours, from gui_static/styles.css.
 COLOURS = {
+    "back_drag": (16, 15, 13, 125),
     "back": (16, 15, 13, 240), "title": (27, 27, 25, 255), "control": (40, 40, 36, 255), "hover": (60, 59, 54, 255),
     "accent": (253, 81, 2, 255), "accent_hover": (255, 117, 55, 255), "knob": (249, 245, 225, 255),
     "line": (74, 73, 66, 255), "black": (0, 0, 0, 255), "grid": (255, 255, 255, 110),
