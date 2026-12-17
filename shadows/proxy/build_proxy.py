@@ -434,12 +434,14 @@ def run_own_tank_sss_test(out_dll: Path, out_test: Path) -> None:
             shutil.copy2(out_dll, tmp / "d3d11.dll")
             shutil.copy2(out_test, tmp / "test_proxy.exe")
             (tmp / "eu_shadow_proxy.ini").write_text(
-                f"[ShadowProxy]\nEnabled=1\nAtlasScale=2\nUpgradeDepth32=1\nOwnTankSSS={own_tank_sss}\nLogLevel=2\n",
+                f"[ShadowProxy]\nEnabled=1\nAtlasScale=2\nUpgradeDepth32=1\nOwnTankSSS={own_tank_sss}\nSniperShadowFocus={1 - own_tank_sss}\nLogLevel=2\n",
                 encoding="ascii")
             print(f"--- Running WARP test: own-tank screen-space shadows (OwnTankSSS={own_tank_sss}) ---")
             run_cmd([str(tmp / "test_proxy.exe"), "--check-own-tank-sss", str(own_tank_sss)],
                     env={**os.environ, "EU_SHADOW_PROXY_TEST": "1"}, cwd=tmp)
             log = (tmp / "eu_shadow_proxy.log").read_text(encoding="ascii")
+            if f"SniperShadowFocus={1 - own_tank_sss}" not in log:
+                raise RuntimeError("Proxy did not read the sniper focus setting")
             if f"OwnTankSSS={own_tank_sss}" not in log:
                 raise RuntimeError("Proxy did not log the OwnTankSSS setting")
             if own_tank_sss and ("mode=fallback" not in log or "mode=OBB" not in log):

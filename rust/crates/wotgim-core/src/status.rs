@@ -810,6 +810,7 @@ fn inspect_native_shadow(
     let want_exe = shadows.get("exe_shadow_patch").and_then(|v| v.as_bool()).unwrap_or(false);
     let want_ext = shadows.get("extend_shadow_detail").and_then(|v| v.as_bool()).unwrap_or(false);
     let want_sharp = shadows.get("sharp_scenery_shadows").and_then(|v| v.as_bool()).unwrap_or(false);
+    let want_focus = shadows.get("sniper_shadow_focus").and_then(|v| v.as_bool()).unwrap_or(want_atlas);
     let want_sss = shadows.get("own_tank_sss").and_then(|v| v.as_bool()).unwrap_or(false);
     let want_logs = shadows.get("diagnostic_logs").and_then(|v| v.as_bool()).unwrap_or(true);
     let want_scale = shadows.get("atlas_scale").and_then(|v| v.as_i64()).unwrap_or(3);
@@ -844,6 +845,7 @@ fn inspect_native_shadow(
     let ini_enabled = ini_present && ini_bool(&proxy_kv, "enabled", false);
     let ini_atlas_scale = ini_i64(&proxy_kv, "atlasscale", 3);
     let ini_scenery_detail = ini_bool(&proxy_kv, "scenerydistancedetail", false);
+    let ini_sniper_shadow_focus = ini_bool(&proxy_kv, "snipershadowfocus", true);
     let ini_own_tank_sss = ini_bool(&proxy_kv, "owntanksss", false);
     let ini_proxy_log_level = ini_i64(&proxy_kv, "loglevel", 1);
 
@@ -867,6 +869,7 @@ fn inspect_native_shadow(
             && ini_enabled
             && ini_atlas_scale == want_scale
             && ini_scenery_detail == want_sharp
+            && ini_sniper_shadow_focus == want_focus
             && ini_own_tank_sss == want_sss
             && ini_proxy_log_level == expected_log_level
     } else {
@@ -886,6 +889,7 @@ fn inspect_native_shadow(
     let atlas_active = proxy_dll && ini_enabled;
     let cpu_active = cpu_dll && cpu_ini_ok;
     let sharp_active = atlas_active && ini_scenery_detail;
+    let focus_active = atlas_active && ini_sniper_shadow_focus;
     let sss_active = atlas_active && ini_own_tank_sss;
 
     let native_shadow = json!({
@@ -916,6 +920,7 @@ fn inspect_native_shadow(
             "extend_shadow_detail" => exe_insp.extend_detail,
             "universal_atlas" => atlas_active,
             "sharp_scenery_shadows" => sharp_active,
+            "sniper_shadow_focus" => focus_active,
             "own_tank_sss" => sss_active,
             "cpu_opt" => cpu_active,
             _ => false,
@@ -925,6 +930,7 @@ fn inspect_native_shadow(
             "extend_shadow_detail" => exe_insp.extend_detail == want && (!want || exe_matches),
             "universal_atlas" => proxy_matches && atlas_active == want,
             "sharp_scenery_shadows" => proxy_matches && sharp_active == want,
+            "sniper_shadow_focus" => proxy_matches && focus_active == want,
             "own_tank_sss" => proxy_matches && sss_active == want,
             "cpu_opt" => cpu_opt_matches && cpu_active == want,
             _ => active == want,

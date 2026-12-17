@@ -423,7 +423,7 @@ test("export diagnostics saves one zip and says where, and what was missing", as
 });
 test("Graphics: badges say which options change the game program; Standard turns only those off; paused shows amber", () => {
   const { ui, page } = load();
-  const keys = ["dynamic_shadows", "water_effects", "exe_shadow_patch", "extend_shadow_detail", "universal_atlas", "sharp_scenery_shadows", "own_tank_sss", "cpu_opt"];
+  const keys = ["dynamic_shadows", "water_effects", "exe_shadow_patch", "extend_shadow_detail", "universal_atlas", "sharp_scenery_shadows", "sniper_shadow_focus", "own_tank_sss", "cpu_opt"];
   const options = keys.map((key) => {
     const strong = { html: "", insertAdjacentHTML(_where, html) { this.html += html; } };
     const input = { checked: true };

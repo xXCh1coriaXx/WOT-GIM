@@ -27,6 +27,9 @@ def normalize_shadows(raw: Any) -> ShadowsConfig:
     shadows = dict(DEFAULT_SHADOWS_CONFIG)
     if isinstance(raw, dict):
         shadows.update((key, raw[key]) for key in DEFAULT_SHADOWS_CONFIG if key in raw)
+        # Old proxy INIs implicitly enabled focus whenever the atlas was installed.
+        if "sniper_shadow_focus" not in raw:
+            shadows["sniper_shadow_focus"] = bool(shadows["universal_atlas"])
         # Older profiles used the dynamic shadow switch to control reflections.
         if "screen_space_reflections" not in raw:
             shadows["screen_space_reflections"] = shadows["dynamic_shadows"]

@@ -324,6 +324,9 @@ class ApplyNativeProfileTests(unittest.TestCase):
         self.assertTrue(self._apply({"cpu_opt": True}).cpu_opt)
         self.assertEqual(s.atlas_scale, 4)
         self.assertFalse(s.scenery_distance_detail)
+        self.assertTrue(s.sniper_shadow_focus)
+        self.assertFalse(self._apply({"universal_atlas": True, "sniper_shadow_focus": False}).sniper_shadow_focus)
+        self.assertFalse(core.normalize_shadows({"profile": "stock", "universal_atlas": True})["sniper_shadow_focus"])
         self.assertFalse(s.own_tank_sss)
         self.assertTrue(self._apply({"universal_atlas": True, "sharp_scenery_shadows": True}).scenery_distance_detail)
         self.assertTrue(self._apply({"universal_atlas": True, "own_tank_sss": True}).own_tank_sss)
@@ -349,6 +352,11 @@ class ProxyIniTests(unittest.TestCase):
             self.assertIn(f"SceneryDistanceDetail={int(scenery)}", text)
             self.assertNotIn("SceneryAtlasScale", text)
             self.assertEqual(spg.load_ini(ini).scenery_distance_detail, scenery)
+        for focus in (False, True):
+            ini = self.root / f"focus_{int(focus)}.ini"
+            spg.save_ini(ini, spg.ProxySettings(sniper_shadow_focus=focus))
+            self.assertIn(f"SniperShadowFocus={int(focus)}", ini.read_text(encoding="utf-8"))
+            self.assertEqual(spg.load_ini(ini).sniper_shadow_focus, focus)
         for own_tank in (False, True):
             ini = self.root / f"own_tank_{int(own_tank)}.ini"
             spg.save_ini(ini, spg.ProxySettings(own_tank_sss=own_tank))
@@ -474,6 +482,11 @@ class ConfigEndpointTests(unittest.TestCase):
             method="POST",
         )
         return urllib.request.urlopen(req, timeout=5)
+
+    def test_sniper_focus_round_trip(self):
+        for enabled in (True, False):
+            with self._post(lambda s: s.update(universal_atlas=True, sniper_shadow_focus=enabled)) as response:
+                self.assertEqual(json.load(response)["config"]["shadows"]["sniper_shadow_focus"], enabled)
 
     def test_removed_settings_are_dropped_on_save(self):
         with self._post(lambda s: s.update(profile="universal", cpu_io_tuning=True, p_cores_only="yes")) as response:

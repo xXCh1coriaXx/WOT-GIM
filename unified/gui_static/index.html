@@ -193,16 +193,18 @@
           </div>
           <div class="graphics-layout">
             <div class="graphics-options">
-          <section class="card option-group" role="tabpanel" id="gpanelShadows" aria-labelledby="gtabShadows">
-            <h2 id="grpShadows">Shadows</h2>
-            <p class="hint" id="nativeNote">The next three change the game program itself. They work only with game version <span id="nativeNoteVersion">2.4.2.1</span>, go beyond what Wargaming allows for mods, and are used at your own risk.</p>
+          <section role="tabpanel" id="gpanelShadows" aria-labelledby="gtabShadows">
+          <section class="card option-group" aria-labelledby="grpShadows">
+            <h2 id="grpShadows">Dynamic Shadows (CSM)</h2>
+            <p class="hint">Cascaded Shadow Mapping divides the view into depth ranges for moving objects and terrain.</p>
+            <p class="hint" id="nativeNote">Settings marked Game program work only with game version <span id="nativeNoteVersion">2.4.2.1</span>, go beyond what Wargaming allows for mods, and are used at your own risk.</p>
             <div class="field-hint warn" id="nativeVersionWarn" hidden></div>
           <div class="option" data-option="universal_atlas">
             <label class="option-main">
               <input type="checkbox" role="switch" id="shUniversalAtlas" aria-describedby="shUniversalAtlasDesc" />
               <span class="option-text">
-                <strong>High-resolution shadows</strong>
-                <span class="option-desc" id="shUniversalAtlasDesc">Shadows are drawn at a higher resolution. <span class="option-cost">3× is a good start; 4× needs a strong card.</span></span>
+                <strong>High-resolution shadows (D32)</strong>
+                <span class="option-desc" id="shUniversalAtlasDesc">Uses 32-bit depth (D32) and larger shadow maps. <span class="option-cost">3× is a good start; 4× needs a strong card.</span></span>
             <small class="field-hint warn" id="shAtlasHint" hidden></small>
               </span>
             </label>
@@ -213,6 +215,16 @@
               <label><input type="radio" name="atlasScale" value="4"><span>4×</span></label>
             </fieldset>
             <div class="sh-state" data-sh-state="universal_atlas"></div>
+          </div>
+          <div class="option" data-option="dynamic_shadows">
+            <label class="option-main">
+              <input type="checkbox" role="switch" id="shDynamicShadows" aria-describedby="shDynamicShadowsDesc" />
+              <span class="option-text">
+                <strong>Improved shadow filtering (PCF)</strong>
+                <span class="option-desc" id="shDynamicShadowsDesc">Percentage-closer filtering (PCF) smooths jagged edges while keeping tank and tree shadows sharp and stable.</span>
+              </span>
+            </label>
+            <div class="sh-state" data-sh-state="dynamic_shadows"></div>
           </div>
           <div class="option" data-option="exe_shadow_patch">
             <label class="option-main">
@@ -229,33 +241,61 @@
             <label class="option-main">
               <input type="checkbox" role="switch" id="shExtendDetail" aria-describedby="shExtendDetailDesc" />
               <span class="option-text">
-                <strong>Sharper shadows far away</strong>
+                <strong>Sharper distant shadows</strong>
                 <span class="option-desc" id="shExtendDetailDesc">Shadows stay sharp further away. <span class="option-cost">Needs Longer shadow distance.</span></span>
             <small class="field-hint warn" id="shExtendDetailHint" hidden></small>
               </span>
             </label>
             <div class="sh-state" data-sh-state="extend_shadow_detail"></div>
           </div>
-          <div class="option" data-option="dynamic_shadows">
+          <div class="option" data-option="sniper_shadow_focus">
             <label class="option-main">
-              <input type="checkbox" role="switch" id="shDynamicShadows" aria-describedby="shDynamicShadowsDesc" />
+              <input type="checkbox" role="switch" id="shSniperShadowFocus" aria-describedby="shSniperShadowFocusDesc" />
               <span class="option-text">
-                <strong>Softer tank and tree shadows</strong>
-                <span class="option-desc" id="shDynamicShadowsDesc">Tank and tree shadows get smoother edges.</span>
+                <strong>Adaptive sniper shadows</strong>
+                <span class="option-desc" id="shSniperShadowFocusDesc">Shifts detail smoothly between tanks and nearby objects as you aim. <span class="option-cost">Needs High-resolution shadows. Also enables extended caster reach in all views.</span></span>
+            <small class="field-hint warn" id="shSniperShadowFocusHint" hidden></small>
               </span>
             </label>
-            <div class="sh-state" data-sh-state="dynamic_shadows"></div>
+            <div class="sh-state" data-sh-state="sniper_shadow_focus"></div>
           </div>
+          <div class="option" data-option="own_tank_sss">
+            <label class="option-main">
+              <input type="checkbox" role="switch" id="shOwnTankSSS" aria-describedby="shOwnTankSSSDesc" />
+              <span class="option-text">
+                <strong>Crisp own-tank shadows</strong>
+                <span class="option-desc" id="shOwnTankSSSDesc">Experimental. Adds fine contact shadows on your own tank for turrets, guns, hatches and 3D attachments. <span class="option-cost">Light GPU cost (only on your tank's pixels). Needs High-resolution shadows.</span></span>
+            <small class="field-hint warn" id="shOwnTankSSSHint" hidden></small>
+              </span>
+            </label>
+            <div class="sh-state" data-sh-state="own_tank_sss"></div>
+          </div>
+          </section>
+          <section class="card option-group" aria-labelledby="grpStaticShadows">
+            <h2 id="grpStaticShadows">Static Shadows (ASM)</h2>
+            <p class="hint">Adaptive Shadow Maps store shadows for buildings and scenery.</p>
           <div class="option" data-option="soft_scenery_shadows">
             <label class="option-main">
               <input type="checkbox" role="switch" id="shSoftScenery" aria-describedby="shSoftSceneryDesc" />
               <span class="option-text">
-                <strong>Soft building shadows</strong>
-                <span class="option-desc" id="shSoftSceneryDesc">Shadows of buildings, bridges and distant trees stay sharp where they touch the ground and get softer higher up. <span class="option-cost">Needs Shadow Quality on Maximum in the game.</span></span>
+                <strong>Realistic soft shadows</strong>
+                <span class="option-desc" id="shSoftSceneryDesc">Contact hardening uses a percentage-closer soft shadow (PCSS) approach. Shadows soften as the gap between the object and the ground grows. <span class="option-cost">Needs Shadow Quality on Maximum in the game.</span></span>
               </span>
             </label>
             <div class="sh-state" data-sh-state="soft_scenery_shadows"></div>
           </div>
+          <div class="option" data-option="sharp_scenery_shadows">
+            <label class="option-main">
+              <input type="checkbox" role="switch" id="shSharpScenery" aria-describedby="shSharpSceneryDesc" />
+              <span class="option-text">
+                <strong>Extended scenery detail</strong>
+                <span class="option-desc" id="shSharpSceneryDesc">Experimental. Keeps building and landscape shadows detailed farther away. Use Maximum Shadow Quality. <span class="option-cost">About 340 MB more video memory. Sharp shadows reach about 320 m. Needs High-resolution shadows.</span></span>
+            <small class="field-hint warn" id="shSharpHint" hidden></small>
+              </span>
+            </label>
+            <div class="sh-state" data-sh-state="sharp_scenery_shadows"></div>
+          </div>
+          </section>
           </section>
 
           <section class="card option-group" role="tabpanel" id="gpanelReflections" aria-labelledby="gtabReflections" hidden>
@@ -328,28 +368,6 @@
           <section class="card option-group" role="tabpanel" id="gpanelExperimental" aria-labelledby="gtabExperimental" hidden>
             <h2 id="grpExperimental">Experimental</h2>
             <p class="muted">Still being tested. Off by default.</p>
-          <div class="option" data-option="sharp_scenery_shadows">
-            <label class="option-main">
-              <input type="checkbox" role="switch" id="shSharpScenery" aria-describedby="shSharpSceneryDesc" />
-              <span class="option-text">
-                <strong>Sharper building shadows</strong>
-                <span class="option-desc" id="shSharpSceneryDesc">Building and landscape shadows stay sharp further away: a wider sharp area around you and detail that stays fine further out. Best at the highest Shadow Quality. <span class="option-cost">About 340 MB more video memory. Sharp shadows reach about 320 m. Needs High-resolution shadows.</span></span>
-            <small class="field-hint warn" id="shSharpHint" hidden></small>
-              </span>
-            </label>
-            <div class="sh-state" data-sh-state="sharp_scenery_shadows"></div>
-          </div>
-          <div class="option" data-option="own_tank_sss">
-            <label class="option-main">
-              <input type="checkbox" role="switch" id="shOwnTankSSS" aria-describedby="shOwnTankSSSDesc" />
-              <span class="option-text">
-                <strong>Crisp own-tank shadows</strong>
-                <span class="option-desc" id="shOwnTankSSSDesc">Adds fine contact shadows on your own tank for turrets, guns, hatches and 3D attachments. <span class="option-cost">Light GPU cost (only on your tank's pixels). Needs High-resolution shadows.</span></span>
-            <small class="field-hint warn" id="shOwnTankSSSHint" hidden></small>
-              </span>
-            </label>
-            <div class="sh-state" data-sh-state="own_tank_sss"></div>
-          </div>
           <div class="option" data-option="particle_optimization">
             <label class="option-main">
               <input type="checkbox" role="switch" id="shParticles" aria-describedby="shParticlesDesc" />

@@ -346,7 +346,7 @@ def _native_shadow_facts(
                         and bool(ini_cfg.enabled)
                         and int(ini_cfg.atlas_scale) == int(shadows_cfg.get("atlas_scale", 3))
                         and _scenery_detail_matches(ini_cfg, shadows_cfg)
-                        and _own_tank_sss_matches(ini_cfg, shadows_cfg)
+                        and _proxy_detail_matches(ini_cfg, shadows_cfg)
                         and _logs_match(getattr(ini_cfg, "log_level", 1), shadows_cfg)
                     )
                 else:
@@ -450,8 +450,10 @@ def _cpu_opt_ini_log_level(ini_path: Path) -> int:
     return int(m.group(1)) if m else 1
 
 
-def _own_tank_sss_matches(ini: Any, shadows_cfg: Dict[str, Any]) -> bool:
-    return bool(getattr(ini, "own_tank_sss", False)) == bool(shadows_cfg.get("own_tank_sss", False))
+def _proxy_detail_matches(ini: Any, shadows_cfg: Dict[str, Any]) -> bool:
+    return (bool(getattr(ini, "own_tank_sss", False)) == bool(shadows_cfg.get("own_tank_sss", False))
+            and bool(getattr(ini, "sniper_shadow_focus", True)) ==
+            bool(shadows_cfg.get("sniper_shadow_focus", shadows_cfg.get("universal_atlas", False))))
 
 
 def _native_feature_presence(
@@ -477,7 +479,7 @@ def _native_feature_presence(
         try:
             scale_ok = (ini is not None and int(ini.atlas_scale) == int(shadows_cfg.get("atlas_scale", 3))
                         and _scenery_detail_matches(ini, shadows_cfg)
-                        and _own_tank_sss_matches(ini, shadows_cfg))
+                        and _proxy_detail_matches(ini, shadows_cfg))
         except (ValueError, TypeError, OverflowError):
             scale_ok = False
         full = bool(ini_usable and ini.enabled and scale_ok and caster == _CASTER_ATLAS_VALUES)
@@ -490,6 +492,9 @@ def _native_feature_presence(
         present = bool(ini_usable and ini.enabled and getattr(ini, "scenery_distance_detail", False))
         effect = bool(recognized and ini is not None and ini.enabled and getattr(ini, "scenery_distance_detail", False))
         return present, effect or present
+    if key == "sniper_shadow_focus":
+        enabled = ini is not None and ini.enabled and getattr(ini, key, True)
+        return bool(current and enabled), bool((recognized or current) and enabled)
     if key == "own_tank_sss":
         present = bool(ini_usable and ini.enabled and getattr(ini, "own_tank_sss", False))
         effect = bool(recognized and ini is not None and ini.enabled and getattr(ini, "own_tank_sss", False))
