@@ -698,6 +698,30 @@ def _run_fsr_replay(args: argparse.Namespace, emitter: _JsonLineEmitter) -> int:
     return 0
 
 
+def _run_cache_check(args: argparse.Namespace, emitter: _JsonLineEmitter, cancel_event: threading.Event) -> int:
+    from textures.scripts import cache_integrity
+    from unified.unified_core import ensure_unified_config, mutation_lock
+
+    cfg = ensure_unified_config(args.config)
+    paths = _runtime_paths(cfg)
+    dirs = [paths["cache_dir"], paths.get("attachment_cache_dir", "")]
+    pcb = _make_progress_cb(emitter, "cache-check", "cache-check")
+    # Hold the build lock: a running build's staging files must not count as leftovers.
+    with mutation_lock(cfg.get("game_dir", ""), paths["out_dir"]):
+        report = cache_integrity.scan(dirs, progress_cb=pcb, cancel_event=cancel_event)
+        moved = (cache_integrity.quarantine(report, os.path.join(os.path.dirname(paths["cache_dir"]), "cache_quarantine"))
+                 if args.quarantine else None)
+    damaged = len(report["damaged"])
+    if moved:
+        msg = f"Set aside {moved['moved']} damaged upscale(s); the next Apply remakes them"
+    elif damaged or report["temps"]:
+        msg = f"{damaged} damaged upscale(s) and {len(report['temps'])} leftover file(s) found"
+    else:
+        msg = f"All {report['checked']} upscales are intact"
+    emitter.emit("result", ok=not damaged or bool(moved), message=msg, data={**report, "quarantine": moved})
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="python -m unified.worker", description="WOT G.I.M headless worker")
     parser.add_argument("--config", default=DEFAULT_CONFIG_PATH, help="Path to config.json")
@@ -721,6 +745,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_verify.add_argument("--game-dir", default=None)
 
     sub.add_parser("stock", help="Restore stock game files")
+
+    p_cache = sub.add_parser("cache-check", help="Find damaged texture-cache files")
+    p_cache.add_argument("--quarantine", action="store_true", help="Move damaged files aside and delete leftovers")
 
     p_setup = sub.add_parser("setup-run", help="Run a setup assistant action")
     p_setup.add_argument("--action", required=True, choices=("tools", "directml", "models", "renderdoc"))
@@ -774,6 +801,8 @@ def main(argv: Optional[List[str]] = None) -> int:
             rc = _run_verify(args, emitter)
         elif cmd == "stock":
             rc = _run_stock(args, emitter)
+        elif cmd == "cache-check":
+            rc = _run_cache_check(args, emitter, cancel_event)
         elif cmd == "setup-run":
             rc = _run_setup(args, emitter, cancel_event)
         elif cmd == "migrate":

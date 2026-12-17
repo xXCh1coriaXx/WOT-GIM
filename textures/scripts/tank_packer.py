@@ -285,8 +285,11 @@ def get_source_rgba(
             with Image.open(cached_png) as f:
                 f.load()
                 loaded = f.convert("RGBA")
-            print(f"    [CACHE HIT] Loaded {os.path.basename(cached_png)}")
-            return loaded
+            if loaded.size == (target_w, target_h):
+                print(f"    [CACHE HIT] Loaded {os.path.basename(cached_png)}")
+                return loaded
+            print(f"    [WARN] Cached PNG {os.path.basename(cached_png)} is {loaded.size[0]}x{loaded.size[1]}, "
+                  f"expected {target_w}x{target_h}; rebuilding...")
         except (OSError, UnidentifiedImageError) as exc:
             print(f"    [WARN] Corrupt cached PNG {os.path.basename(cached_png)} ({exc}); rebuilding...")
 

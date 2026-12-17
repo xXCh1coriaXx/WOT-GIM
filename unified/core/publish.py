@@ -280,9 +280,13 @@ def publish(
     `deployment` is a ClientDeploymentTarget. Ownership of `removals` is the caller's
     proof (sync cleanup rules); installs check `Package.owned` again on the live file.
     """
+    from unified.core.planner import sweep_stale_sync_temps
+
     deployment.require_current(game_closed=True)
     logs = recover(deployment.mods_dir)
     os.makedirs(deployment.mods_dir, exist_ok=True)
+    # Callers hold mutation_lock, so any staged copy left in the mods folder is from a dead run.
+    sweep_stale_sync_temps(deployment.mods_dir, max_age_sec=0)
     deployment.remember_vehicle_data()
     txn = PackageTransaction(deployment.mods_dir)
     txn.begin()
@@ -378,3 +382,42 @@ def deploy_subjob(
         return res
 
     return ("Install into the game", "deploy", _deploy, {"exclusive": True, "depends_on": list(depends_on)})
+
+
+def verify_installed(game_dir: str, mods_dir: str) -> Dict[str, Any]:
+    """Compare the client with the install manifest: interrupted installs, game updates, missing or changed packages.
+
+    Works without out_dir, so it still checks the game after the output folder was cleared.
+    Returns {"ok", "game_updated", "problems": [...], "detail"}.
+    """
+    from textures.scripts.verify_mod import sha256_file
+
+    problems: List[str] = []
+    if interrupted_install(game_dir):
+        problems.append("An install was interrupted. The next Apply or Restore puts the previous files back")
+    manifest = read_manifest(game_dir)
+    if manifest is None:
+        return {"ok": not problems, "game_updated": False, "problems": problems,
+                "detail": "; ".join(problems) or "No install record yet. The next Apply creates it"}
+    game_updated = False
+    current = client_identity(game_dir)
+    recorded = manifest.get("client") or {}
+    if (recorded.get("version"), recorded.get("build")) != (current["version"], current["build"]):
+        game_updated = True
+        problems.append(f"The game was updated since the last Apply ({recorded.get('version') or 'unknown'} -> "
+                        f"{current['version'] or 'unknown'}). Apply again")
+    folder = Path(mods_dir).name if mods_dir else ""
+    if manifest.get("mods_folder") != folder:
+        game_updated = True
+        problems.append(f"The game now loads mods from {folder or 'an unknown folder'}, not "
+                        f"{manifest.get('mods_folder')}. Apply again")
+    else:
+        for name, facts in manifest["packages"].items():
+            path = Path(mods_dir) / name
+            if not _is_regular(path):
+                problems.append(f"{name} is missing from the game")
+            elif path.stat().st_size != facts.get("size") or sha256_file(str(path)) != facts.get("sha256"):
+                problems.append(f"{name} was changed or damaged after it was installed")
+    count = len(manifest["packages"])
+    return {"ok": not problems, "game_updated": game_updated, "problems": problems,
+            "detail": "; ".join(problems) or f"{count} installed package(s) match what was installed"}
