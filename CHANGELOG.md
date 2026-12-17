@@ -4,7 +4,7 @@
 
 ### Release note
 
-- **Tested with:** World of Tanks EU **v.2.4.2.1 #1011** (client build 2672068). **Not yet supported: v.2.4.2.2 #1018** (released 17 December 2026). On that client the **Game program** options and the client-specific shader options (softer shadows, soft building shadows, SSR, water trails) pause by themselves, and a line under the header says so. Tank textures, camouflages, attachments and Camera Studio keep working.
+- **Tested with:** World of Tanks EU **v.2.4.2.2 #1018** (client build 2683203, released 17 December 2026). After a future game update the **Game program** options and the client-specific shader options (softer shadows, soft building shadows, SSR, water trails) pause by themselves until WOT G.I.M supports it, and a line under the header says so. Tank textures, camouflages, attachments and Camera Studio keep working.
 - **Quick start:** run `WOT-GIM-Setup-<version>.exe`, open WOT G.I.M and finish the Garage's first-start check, close World of Tanks, then click **Apply to game**. **Tools → Check installation** confirms what was installed. **Graphics → Remove everything from the game** puts the game back to stock. Uninstall from **Windows Settings → Apps** with WOT G.I.M closed. See the [README](README.md#install--set-up-in-3-steps) for details.
 - **Release check:** the installer was installed, applied, restarted, checked, and removed on a scratch copy of the client. Stock files and other people's mods stayed byte-identical.
 - **Known limitations:**
@@ -20,6 +20,7 @@
 - **Install status in the app:** a line under the header names an interrupted install, a game update since the last Apply, or a missing or changed package, with a **Check installation** button.
 - **Pending changes** mark experimental options *(experimental)* before Apply.
 - **Patch day:** the line naming the paused options after a game update shows again (the native host always reported none).
+- **Game client 2.4.2.2 #1018** supported: EXE patch sites, the shadow proxy and the CPU optimizer moved to the new build. Shaders and game configs were unchanged. The CPU optimizer's hook addresses now come from `client_manifest.json` too.
 - **Installer:** fixed a damaged `pillow` hash pin in `requirements.txt` that stopped the installer from building.
 - **Texture cache check** (**Tools → Check texture cache**, or `python -m unified.worker cache-check [--quarantine]`): finds empty, truncated, damaged or wrong-size upscales and leftover files; damaged files are moved aside, never deleted. Builds remake a cached upscale whose size doesn't match its name.
 
@@ -60,7 +61,7 @@ Consolidates everything from the `1.1.0` pre-release with verified V13 CPU/frame
 - The Garage reminds you when an enabled tank still has **Size labels** on.
 - **Camera Studio**: a **?** button next to the window's **x** lists the keys. Rebuild Camera Studio to update.
 - For developers: the app is now a Python package (`pip install -e .`, then `python -m unified.web_gui`), with smaller modules, native ES modules in the interface and a quick check script (`scripts/dev/quick_check.py`).
-- **Graphics → Experimental → Particle optimization V3**: off by default. Smoke and fire skip hidden pixels earlier on EU 2.4.2.1 #1011. A standalone particle package installed at the same time shows as **Duplicate mod**.
+- **Graphics → Experimental → Particle optimization V3**: off by default. Smoke and fire skip hidden pixels earlier on EU 2.4.2.2 #1018. A standalone particle package installed at the same time shows as **Duplicate mod**.
 - **Replays**: a developer-only **Open replays with FSR 4.1** switch that appears only when the FSR 4.1 lab is next to the app. Any replay recorded in 2.4.2 then plays in the lab's own copy of the game with FSR 4.1.2, with your own mods loaded. The log reports whether RTSS drew its overlay and the FPS it measured.
 - **FSR 4.1 replays** keep upscaling while the replay is paused (FSR used to step aside for paused frames, showing the game's own, blurrier anti-aliasing). A rewind starts FSR's history fresh.
 - **Replays**: **Save frames with F10** moved here from the Frame Inspector page, next to the FSR switch, with one **Load my mods** choice for both. With both switches on (and the lab's capture build present), F10 saves frames in FSR 4.1 replays too. They show as **FSR 4.1** in the Frame Inspector.

@@ -3,6 +3,7 @@
 #include "config.h"
 #include "frame_tracker.h"
 #include "hook_utils.h"
+#include "generated_manifest.h"
 #include "os_sched.h"
 
 #include <intrin.h>
@@ -243,7 +244,7 @@ static bool EnsureFn2a24880Detoured(uintptr_t imgBase) {
         0x48, 0x89, 0x74, 0x24, 0x18,
         0x57, 0x41, 0x56, 0x41, 0x57
     };
-    void* target = reinterpret_cast<void*>(imgBase + 0x2a24880);
+    void* target = reinterpret_cast<void*>(imgBase + RVA_CPU_RENDER_DEVICE_ACCESS);
     if (memcmp(target, kExpectedPrologue, sizeof(kExpectedPrologue)) != 0) {
         OptLog(1, "WARNING: fn_2a24880 prologue mismatch; skipping detour");
         return false;
@@ -580,7 +581,7 @@ void InitUiPacer(DWORD mainThreadId) {
         0x41,0x8b,0xd5, 0x83,0xe2,0x40, 0x41,0xf6,0x46,0x0b,0x02
     };
     static_assert(sizeof(oldWalk) == sizeof(newWalk), "GFx loop length");
-    bool prefetched = PatchMemoryBytes(reinterpret_cast<void*>(imgBase + 0x18a79e7),
+    bool prefetched = PatchMemoryBytes(reinterpret_cast<void*>(imgBase + RVA_CPU_PREFETCH_PATCH),
                                        oldWalk, newWalk, sizeof(oldWalk));
     OptLog(1, "GFx sibling prefetch=%d", prefetched);
 
@@ -600,7 +601,7 @@ void InitUiPacer(DWORD mainThreadId) {
     static const uint8_t kCohtmlPrologue[14] = {
         0x48, 0x89, 0x5c, 0x24, 0x08, 0x57, 0x48, 0x83, 0xec, 0x20, 0x48, 0x8b, 0x79, 0x18
     };
-    void* cohtmlTarget = reinterpret_cast<void*>(imgBase + 0x004e7f70);
+    void* cohtmlTarget = reinterpret_cast<void*>(imgBase + RVA_CPU_COHTML_TICK);
     if (memcmp(cohtmlTarget, kCohtmlPrologue, sizeof(kCohtmlPrologue)) == 0) {
         void* tramp = nullptr;
         if (InstallDetour64(cohtmlTarget, reinterpret_cast<void*>(&Hook_CohtmlModelSync),
@@ -615,7 +616,7 @@ void InitUiPacer(DWORD mainThreadId) {
     static const uint8_t kSfPrologue[14] = {
         0x40, 0x53, 0x48, 0x83, 0xec, 0x30, 0x0f, 0x29, 0x74, 0x24, 0x20, 0x48, 0x8b, 0xd9
     };
-    void* sfTarget = reinterpret_cast<void*>(imgBase + 0x02372cd0);
+    void* sfTarget = reinterpret_cast<void*>(imgBase + RVA_CPU_SCALEFORM_TICK);
     if (memcmp(sfTarget, kSfPrologue, sizeof(kSfPrologue)) == 0) {
         void* tramp = nullptr;
         if (InstallDetour64(sfTarget, reinterpret_cast<void*>(&Hook_ScaleformUpdate),
@@ -629,12 +630,12 @@ void InitUiPacer(DWORD mainThreadId) {
 
     // V11 #1: Wwise background SoundBank preload (Sound::ResourceLoader vtable[+0x08] at 0x3b45d90)
     static const uint8_t kLoadVecHead[10] = {0x48, 0x89, 0x5c, 0x24, 0x10, 0x48, 0x89, 0x6c, 0x24, 0x18};
-    uint64_t expectedResBg = static_cast<uint64_t>(imgBase + 0x25e3070);
+    uint64_t expectedResBg = static_cast<uint64_t>(imgBase + RVA_CPU_SOUND_RES_BG);
     uint64_t hookResBg = reinterpret_cast<uint64_t>(&Hook_SoundResourceLoaderBg);
-    if (memcmp(reinterpret_cast<void*>(imgBase + 0x25dfd10), kLoadVecHead, sizeof(kLoadVecHead)) == 0 &&
-        PatchMemoryBytes(reinterpret_cast<void*>(imgBase + 0x3b45d90), &expectedResBg, &hookResBg, sizeof(expectedResBg))) {
-        g_fnLoadBankVector = reinterpret_cast<PFN_LoadBankVector>(imgBase + 0x25dfd10);
-        g_origSoundResLoaderBg = reinterpret_cast<PFN_SoundResLoaderBg>(imgBase + 0x25e3070);
+    if (memcmp(reinterpret_cast<void*>(imgBase + RVA_CPU_LOAD_BANK_VECTOR), kLoadVecHead, sizeof(kLoadVecHead)) == 0 &&
+        PatchMemoryBytes(reinterpret_cast<void*>(imgBase + RVA_CPU_SOUND_RES_LOADER_VTBL_BG), &expectedResBg, &hookResBg, sizeof(expectedResBg))) {
+        g_fnLoadBankVector = reinterpret_cast<PFN_LoadBankVector>(imgBase + RVA_CPU_LOAD_BANK_VECTOR);
+        g_origSoundResLoaderBg = reinterpret_cast<PFN_SoundResLoaderBg>(imgBase + RVA_CPU_SOUND_RES_BG);
         OptLog(1, "Hooked Sound::ResourceLoader::doBackgroundTask (vtable 0x3b45d90 -> bg SoundBank preload)");
     } else {
         OptLog(1, "WARNING: Sound::ResourceLoader vtable/target mismatch; skipping bg SoundBank preload");
@@ -646,14 +647,14 @@ void InitUiPacer(DWORD mainThreadId) {
         0x48, 0x89, 0x74, 0x24, 0x20, 0x57, 0x41, 0x56, 0x41, 0x57
     };
     static const uint8_t kUnloadAsyncHead[10] = {0x48, 0x8b, 0xc4, 0x48, 0x81, 0xec, 0x98, 0x00, 0x00, 0x00};
-    void* unloadVecTarget = reinterpret_cast<void*>(imgBase + 0x25e03a0);
+    void* unloadVecTarget = reinterpret_cast<void*>(imgBase + RVA_CPU_UNLOAD_BANK_VECTOR);
     if (memcmp(unloadVecTarget, kUnloadVecPrologue, sizeof(kUnloadVecPrologue)) == 0 &&
-        memcmp(reinterpret_cast<void*>(imgBase + 0x3449580), kUnloadAsyncHead, sizeof(kUnloadAsyncHead)) == 0) {
+        memcmp(reinterpret_cast<void*>(imgBase + RVA_CPU_WWISE_UNLOAD_ASYNC), kUnloadAsyncHead, sizeof(kUnloadAsyncHead)) == 0) {
         void* tramp = nullptr;
         if (InstallDetour64(unloadVecTarget, reinterpret_cast<void*>(&Hook_WwiseUnloadBankVector),
                             sizeof(kUnloadVecPrologue), &tramp)) {
             g_origUnloadBankVector = reinterpret_cast<PFN_UnloadBankVector>(tramp);
-            g_fnWwiseUnloadBankAsync = reinterpret_cast<PFN_WwiseUnloadBankAsync>(imgBase + 0x3449580);
+            g_fnWwiseUnloadBankAsync = reinterpret_cast<PFN_WwiseUnloadBankAsync>(imgBase + RVA_CPU_WWISE_UNLOAD_ASYNC);
             OptLog(1, "Detoured fn_25e03a0 (Wwise async UnloadBank)");
         }
     } else {
@@ -672,9 +673,9 @@ void InitUiPacer(DWORD mainThreadId) {
     static const uint8_t kRemOptPrologue[14] = {
         0x48, 0x8b, 0x41, 0x20, 0x8b, 0x91, 0xb8, 0x00, 0x00, 0x00, 0x4c, 0x8b, 0x40, 0x10
     };
-    void* advListTarget = reinterpret_cast<void*>(imgBase + 0x17e9d70);
-    void* remListTarget = reinterpret_cast<void*>(imgBase + 0x184ca80);
-    void* remOptTarget  = reinterpret_cast<void*>(imgBase + 0x184cb90);
+    void* advListTarget = reinterpret_cast<void*>(imgBase + RVA_CPU_GFX_ADVANCE_PLAYLIST);
+    void* remListTarget = reinterpret_cast<void*>(imgBase + RVA_CPU_GFX_REMOVE_PLAYLIST);
+    void* remOptTarget  = reinterpret_cast<void*>(imgBase + RVA_CPU_GFX_REMOVE_OPT_PLAYLIST);
     if (memcmp(advListTarget, kAdvListPrologue, sizeof(kAdvListPrologue)) == 0 &&
         memcmp(remListTarget, kRemListPrologue, sizeof(kRemListPrologue)) == 0 &&
         memcmp(remOptTarget,  kRemOptPrologue,  sizeof(kRemOptPrologue))  == 0) {
@@ -695,7 +696,7 @@ void InitUiPacer(DWORD mainThreadId) {
         bool okAdv = okRemOpt && InstallDetour64(advListTarget, reinterpret_cast<void*>(&Hook_GfxAdvancePlayList), sizeof(kAdvListPrologue), &tAdv);
         if (okAdv) {
             g_origAdvance = reinterpret_cast<PFN_GfxAdvancePlayList>(tAdv);
-            g_fnAddToOptPlayList = reinterpret_cast<PFN_GfxAddToOptPlayList>(imgBase + 0x184c910);
+            g_fnAddToOptPlayList = reinterpret_cast<PFN_GfxAddToOptPlayList>(imgBase + RVA_CPU_GFX_ADD_OPT_PLAYLIST);
             OptLog(1, "Detoured GFx AdvancePlayList (0x17e9d70 O(N) tail rebuild) + Remove hooks");
         } else {
             if (okRemOpt) {
@@ -716,10 +717,10 @@ void InitUiPacer(DWORD mainThreadId) {
     static const uint8_t kMarkListPrologue[15] = {
         0x48, 0x89, 0x5c, 0x24, 0x08, 0x48, 0x89, 0x74, 0x24, 0x10, 0x57, 0x48, 0x83, 0xec, 0x20
     };
-    void* markListTarget = reinterpret_cast<void*>(imgBase + 0x19deaf0);
+    void* markListTarget = reinterpret_cast<void*>(imgBase + RVA_CPU_AS3_MARK_PLAYLIST);
     if (memcmp(markListTarget, kMarkListPrologue, sizeof(kMarkListPrologue)) == 0) {
-        g_fnAs3NotifyHash = reinterpret_cast<PFN_As3NotifyHash>(imgBase + 0x19d1650);
-        g_fnAs3GotoCleanup = reinterpret_cast<PFN_As3GotoCleanup>(imgBase + 0x19cde30);
+        g_fnAs3NotifyHash = reinterpret_cast<PFN_As3NotifyHash>(imgBase + RVA_CPU_AS3_NOTIFY_HASH);
+        g_fnAs3GotoCleanup = reinterpret_cast<PFN_As3GotoCleanup>(imgBase + RVA_CPU_AS3_GOTO_CLEANUP);
         void* tMark = nullptr;
         if (InstallDetour64(markListTarget, reinterpret_cast<void*>(&Hook_As3MarkPlayList),
                             sizeof(kMarkListPrologue), &tMark)) {

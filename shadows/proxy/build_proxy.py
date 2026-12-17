@@ -282,6 +282,12 @@ def manifest_header(data: dict) -> str:
             header += f"constexpr unsigned RVA_{key}[] = {{{values}}};\n"
         else:
             header += f"constexpr unsigned RVA_{key} = {offsets + delta:#x}u;\n"
+    # Layout-dependent displacements: the A2 jumps (both ends in .text) and the stock ASM radius load.
+    header += (f"constexpr int kPatchA2HookRel = {data['OFF_PATCH_A2_CAVE'] - (data['OFF_PATCH_A2_HOOK'] + 5)};\n"
+               f"constexpr int kPatchA2BackRel = {(data['OFF_PATCH_A2_HOOK'] + 8) - (data['OFF_PATCH_A2_CAVE'] + 26)};\n"
+               f"constexpr int kAsmRadiusStockDisp = {data['ASM_RADIUS_STOCK_DISP']};\n")
+    for name, rva in data["cpu_opt_rva"].items():  # CPU optimizer hooks, already RVAs
+        header += f"constexpr unsigned RVA_CPU_{name} = {rva:#x}u;\n"
     return header
 
 

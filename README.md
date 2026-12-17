@@ -65,16 +65,16 @@ All options below live on the **Graphics** tab (except Video memory, in **Settin
 | **Extended screen-space reflections (SSR)** | Mod package | Finer reflection detail and stronger reflections near screen edges (independent of tank shadows). |
 | **Water trails for every tank** | Mod package | Tracked tanks leave wakes in shallow water. If missing, run **Tools → Rebuild everything**. |
 | **Smoother ground blending** | Mod package | Uses the RU client's terrain blending setting for smoother ground transitions. |
-| **Longer shadow distance** | Game program | Extends tank and dynamic shadows to 600 m with fixed cascade weights and stable cascade fit (`EU 2.4.2.1 #1011`). |
-| **Sharper shadows far away** | Game program | Keeps shadows crisp at distance with sniper-view tank focus (`EU 2.4.2.1 #1011`). Needs *Longer shadow distance*. |
-| **High-resolution shadows** | Game program | 2×–4× shadow atlas resolution (`EU 2.4.2.1 #1011`). Start with 3×; 4× needs a strong GPU. |
+| **Longer shadow distance** | Game program | Extends tank and dynamic shadows to 600 m with fixed cascade weights and stable cascade fit (`EU 2.4.2.2 #1018`). |
+| **Sharper shadows far away** | Game program | Keeps shadows crisp at distance with sniper-view tank focus (`EU 2.4.2.2 #1018`). Needs *Longer shadow distance*. |
+| **High-resolution shadows** | Game program | 2×–4× shadow atlas resolution (`EU 2.4.2.2 #1018`). Start with 3×; 4× needs a strong GPU. |
 | **Sharper building shadows (experimental)** | Game program | Keeps building/landscape shadows sharp further away: wider sharp area, detail stays fine further out (~340 MB extra VRAM, sharp out to ~320 m, best at the highest Shadow Quality). Off by default; needs *High-resolution shadows*. |
-| **CPU & frame-time optimizer** | Game program | `win64\version.dll` (V18): P-core Main/Render/TBB pinning, TBB cap (`TbbThreads=4`), Wwise async SoundBank preload/unload, `O(N)` GFx playlist rebuild + AS3 `MarkPlayList` guard, Py2.7 AoI/GC/TabView caching, and UI spike pacing (`EU 2.4.2.1 #1011`). On by default for new profiles; off in Safe Mode (`-safe`). |
+| **CPU & frame-time optimizer** | Game program | `win64\version.dll` (V18): P-core Main/Render/TBB pinning, TBB cap (`TbbThreads=4`), Wwise async SoundBank preload/unload, `O(N)` GFx playlist rebuild + AS3 `MarkPlayList` guard, Py2.7 AoI/GC/TabView caching, and UI spike pacing (`EU 2.4.2.2 #1018`). On by default for new profiles; off in Safe Mode (`-safe`). |
 | **Crisp own-tank shadows (experimental)** | Game program | Adds fine contact shadows on your own tank (turrets, guns, hatches, 3D attachments). Off by default; needs *High-resolution shadows*. |
-| **Particle optimization V3 (experimental)** | Mod package | Smoke and fire skip hidden pixels earlier (`EU 2.4.2.1 #1011`). Off by default; remove standalone `WOT-GIM-particles` mods if flagged **Duplicate mod**. |
+| **Particle optimization V3 (experimental)** | Mod package | Smoke and fire skip hidden pixels earlier (`EU 2.4.2.2 #1018`). Off by default; remove standalone `WOT-GIM-particles` mods if flagged **Duplicate mod**. |
 | **Video memory** (*Settings > Quality*) | App setting | Auto-detected from your GPU (**16 GB+**, **8–12 GB**, or **< 8 GB**) to tune texture streaming. |
 
-> **Client version note:** **Game program** options target **EU client 2.4.2.1 #1011**. After a game update, if the new client isn't supported yet, those options pause automatically while tank textures and Camera Studio keep working.
+> **Client version note:** **Game program** options target **EU client 2.4.2.2 #1018**. After a game update, if the new client isn't supported yet, those options pause automatically while tank textures and Camera Studio keep working.
 
 ### Quick actions
 
@@ -142,7 +142,7 @@ CLI shortcuts: `python -m unified.unified_core --apply` (same as **Apply to game
 When the external FSR 4.1 lab (`fsr41-lab`, `fsr41-evaluation`, and `FSR41-Replay-C1`) sits next to this repo, **Replays** shows an **Open replays with FSR 4.1** switch (always off at startup; never used by normal play or **Apply to game**; never shipped in installers).
 
 - Plays EU 2.4.2 replays in the isolated `FSR41-Replay-C1` copy with AMD FSR 4.1.2 Native AA (1440p, TSSAA Maximum, AMD sharpening 0.15, game sharpening off on FSR frames, stock TSSAA fallback on unverified maps).
-- Copies the replay and your `mods\2.4.2.1` + `res_mods\2.4.2.1` (~1.7 GB) after lab hash/link checks pass, and removes them on exit.
+- Copies the replay and your `mods\2.4.2.2` + `res_mods\2.4.2.2` (~1.7 GB) after lab hash/link checks pass, and removes them on exit.
 - Keeps upscaling while paused; combine with **Save frames with F10** (requires `fsr41-lab/gate-c/build_capture.py`) to inspect FSR frames, and logs RTSS overlay/FPS plus proxy restoration in `fsr_replay.log`.
 
 </details>

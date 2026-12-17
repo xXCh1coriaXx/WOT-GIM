@@ -13,6 +13,8 @@ from shadows import profile_apply as spg
 from unified import verify_unified as verify
 from unified import worker
 
+SUPPORTED_MODS = json.loads((Path(__file__).resolve().parents[1] / "client_manifest.json").read_text("utf-8"))["MOD_DIRECTORY"]
+
 
 from unified.core import planner as core_planner  # noqa: E402
 
@@ -222,7 +224,7 @@ class VehicleDataCacheTests(unittest.TestCase):
             return verify.get_unified_status(str(self.game), str(self.out), self.cfg,
                                              prefs_path=str(self.game / "preferences.xml"), include_diagnostics=False)
 
-        self.assertEqual(status()["client_patch"], {"match": True, "verified_version": "2.4.2.1", "paused": []})
+        self.assertEqual(status()["client_patch"], {"match": True, "verified_version": SUPPORTED_MODS, "paused": []})
         self.client_check.side_effect = ValueError("Expected client")
         self.cfg["shadows"]["exe_shadow_patch"] = True
         current = status()
@@ -352,7 +354,7 @@ class RustPatchDayStatusTests(unittest.TestCase):
         return data
 
     def test_paused_options_listed_only_after_a_game_update(self):
-        self.assertEqual(self.status_for("2.4.2.1")["client_patch"]["paused"], [])
+        self.assertEqual(self.status_for(SUPPORTED_MODS)["client_patch"]["paused"], [])
         patch = self.status_for("9.9.9.9")["client_patch"]
         self.assertFalse(patch["match"])
         self.assertIn("water_effects", patch["paused"])

@@ -43,13 +43,15 @@ OFF_PATCH_A2_HOOK = _CLIENT_MANIFEST["OFF_PATCH_A2_HOOK"]
 
 STOCK_PATCH_A2_HOOK = bytes.fromhex("488b5d80f30f1103")
 
-PATCHED_PATCH_A2_HOOK = bytes.fromhex("e95303d700909090")
-
 OFF_PATCH_A2_CAVE = _CLIENT_MANIFEST["OFF_PATCH_A2_CAVE"]
+
+# Hook and cave both sit in .text, so file-offset distances equal RVA distances.
+PATCHED_PATCH_A2_HOOK = b"\xe9" + struct.pack("<i", OFF_PATCH_A2_CAVE - (OFF_PATCH_A2_HOOK + 5)) + b"\x90" * 3
 
 STOCK_PATCH_A2_CAVE = bytes(26)
 
-PATCHED_A2_CAVE_TAIL = bytes.fromhex("660f6ec8f30f58c1488b5d80f30f1103e996fc28ff")
+PATCHED_A2_CAVE_TAIL = (bytes.fromhex("660f6ec8f30f58c1488b5d80f30f1103e9")  # ...; jmp back to hook + 8
+                        + struct.pack("<i", (OFF_PATCH_A2_HOOK + 8) - (OFF_PATCH_A2_CAVE + 26)))
 
 OFF_PATCH_B = tuple(_CLIENT_MANIFEST["OFF_PATCH_B"])
 
@@ -95,11 +97,14 @@ SPLIT_WEIGHT_PATCHES = (
 
 TARGET_SHADOW_FOCUS_RANGE = 28.0
 
+_FOCUS_LOAD_DISP = struct.pack("<i", _CLIENT_MANIFEST["SHADOW_FOCUS_LOAD_DISP"])  # rip-relative, moves per client
+
 TARGET_SHADOW_FOCUS_PADDING = 3.0
 
 SHADOW_FOCUS_PATCHES = (
     # Read the camera-target cutoff directly instead of scaling it by the map cap.
-    (_CLIENT_MANIFEST["OFF_SHADOW_FOCUS_PATCHES"][0], bytes.fromhex("f30f5905ca55b701"), bytes.fromhex("f30f1005ca55b701")),
+    (_CLIENT_MANIFEST["OFF_SHADOW_FOCUS_PATCHES"][0], bytes.fromhex("f30f5905") + _FOCUS_LOAD_DISP,
+     bytes.fromhex("f30f1005") + _FOCUS_LOAD_DISP),
     (_CLIENT_MANIFEST["OFF_SHADOW_FOCUS_PATCHES"][1], struct.pack("<2f", 12.0, 0.5),
      struct.pack("<2f", TARGET_SHADOW_FOCUS_RANGE, TARGET_SHADOW_FOCUS_PADDING)),
     # Alternate camera path bypasses the new first-split check.

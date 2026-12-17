@@ -2,7 +2,7 @@
 
 TankPort is the part of WOT G.I.M that improves shadows and water. **In the app, you control it from the Graphics tab, so you don't need this page.** It's here if you want to run TankPort by itself or work on its code.
 
-> Works only with **World of Tanks EU 2.4.2.1 #1011**. After a game update, wait for a new version of the mod.
+> Works only with **World of Tanks EU 2.4.2.2 #1018**. After a game update, wait for a new version of the mod.
 
 ## Run it by itself
 
@@ -63,7 +63,7 @@ python -B proxy\build_proxy.py        # d3d11.dll, then its tests (--install, --
 - `ssr.hlsl` traces up to 16 steps and fades near the screen border. `ssr_resolve.hlsl` sharpens high-confidence reflections using the existing neighbouring samples. See [measurements and limitations](docs/FINDINGS.md).
 - Scenery shadows are written in HLSL (`asm_soft.hlsl`) and compiled with the Direct3D compiler in Windows. They need Direct3D 11 hardware. The app builds them with the core mod; `build.py` doesn't.
 - The proxy build checks that all 51 functions of the real `d3d11.dll` are there, then tests every atlas size.
-- Undo snapshots are in `<game>\.shadow-port\2.4.2.1`.
+- Undo snapshots are in `<game>\.shadow-port\2.4.2.2`.
 
 ### Proxy settings
 

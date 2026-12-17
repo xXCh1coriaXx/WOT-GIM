@@ -733,7 +733,8 @@ fn inspect_exe_light(exe_path: &Path, manifest: &ClientManifestInfo) -> LightExe
     let b0_patched = b0.as_slice() == [0x0f, 0x1f, 0x40, 0x00];
 
     let f0 = read_at(&mut f, off_f0, 8).unwrap_or_default();
-    let focus_patched = f0.as_slice() == [0xf3, 0x0f, 0x10, 0x05, 0xca, 0x55, 0xb7, 0x01];
+    // movss (patched) vs mulss (stock); the rip displacement after it moves with each client.
+    let focus_patched = f0.len() == 8 && f0[0..4] == [0xf3, 0x0f, 0x10, 0x05];
 
     let state = if b0_patched {
         "SHADOWS_ONLY"

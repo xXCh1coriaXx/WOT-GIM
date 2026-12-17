@@ -56,12 +56,12 @@ void ApplyWotBinaryPatches() {
     }
     uint8_t* base = reinterpret_cast<uint8_t*>(hExe);
 
-    static const uint8_t kPatchedHook[8] = {
-        0xE9, 0x53, 0x03, 0xD7, 0x00, 0x90, 0x90, 0x90
+    static const uint8_t kPatchedHook[8] = {  // jmp cave
+        0xE9, static_cast<uint8_t>(static_cast<uint32_t>(kPatchA2HookRel) >> 0), static_cast<uint8_t>(static_cast<uint32_t>(kPatchA2HookRel) >> 8), static_cast<uint8_t>(static_cast<uint32_t>(kPatchA2HookRel) >> 16), static_cast<uint8_t>(static_cast<uint32_t>(kPatchA2HookRel) >> 24), 0x90, 0x90, 0x90
     };
 
     if (cfg.binaryPatch) {
-    // Patch A Legacy Heal: restore RVA 0x2abf6d1 to stock if previously patched by legacy epilogue hook
+    // Patch A Legacy Heal: restore RVA_LEGACY_A2 to stock if previously patched by legacy epilogue hook
     static const uint8_t kStockBiasEpilogue[15] = {
         0x0F, 0x28, 0xC4, 0xC3,
         0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC
@@ -79,13 +79,13 @@ void ApplyWotBinaryPatches() {
             DWORD dummy = 0;
             VirtualProtect(epilogueBytes, sizeof(kStockBiasEpilogue), oldProtHeal, &dummy);
             FlushInstructionCache(GetCurrentProcess(), epilogueBytes, sizeof(kStockBiasEpilogue));
-            ProxyLog(1, "Binary patch A legacy heal: restored RVA 0x2abf6d1 to stock for ASM static shadows");
+            ProxyLog(1, "Binary patch A legacy heal: restored RVA 0x%x to stock for ASM static shadows", RVA_LEGACY_A2);
         }
     }
 
     // Patch A1 & A2: DynamicShadows-only CPU Caster Vertex-Shader Bias Cancellation
-    // A1: RVA 0x2ac9248 (21 bytes) scales per-cascade bias factors
-    // A2: RVA 0x2ac9278 (8 bytes) -> RVA 0x38395d0 (26 bytes) trampoline in .text trailing slack
+    // A1: RVA_PATCH_A1 (21 bytes) scales per-cascade bias factors
+    // A2: RVA_PATCH_A2_HOOK (8 bytes) -> RVA_PATCH_A2_CAVE (26 bytes) trampoline in .text trailing slack
     static const uint8_t kStockHook[8] = {
         0x48, 0x8B, 0x5D, 0x80, 0xF3, 0x0F, 0x11, 0x03
     };
@@ -95,7 +95,7 @@ void ApplyWotBinaryPatches() {
         0xF3, 0x0F, 0x58, 0xC1, // addss xmm0, xmm1
         0x48, 0x8B, 0x5D, 0x80, // mov rbx, [rbp-0x80]
         0xF3, 0x0F, 0x11, 0x03, // movss [rbx], xmm0
-        0xE9, 0x96, 0xFC, 0x28, 0xFF // jmp 0x2ac9280
+        0xE9, static_cast<uint8_t>(static_cast<uint32_t>(kPatchA2BackRel) >> 0), static_cast<uint8_t>(static_cast<uint32_t>(kPatchA2BackRel) >> 8), static_cast<uint8_t>(static_cast<uint32_t>(kPatchA2BackRel) >> 16), static_cast<uint8_t>(static_cast<uint32_t>(kPatchA2BackRel) >> 24) // jmp hook + 8
     };
 
     const uint8_t* callerBytes = base + RVA_PATCH_A1;
@@ -157,7 +157,8 @@ void ApplyWotBinaryPatches() {
             }
         }
         if (allWritable) {
-            ProxyLog(1, "Binary patch A applied: DynamicShadows-only trampoline 0x2ac9278->0x38395d0 (scale=%.2f, offset=-%.6f, ASM 0x2abf6c0 kept stock)",
+            ProxyLog(1, "Binary patch A applied: DynamicShadows-only trampoline 0x%x->0x%x (scale=%.2f, offset=-%.6f, ASM epilogue kept stock)",
+                     RVA_PATCH_A2_HOOK, RVA_PATCH_A2_CAVE,
                      static_cast<double>(cfg.casterBiasScale),
                      static_cast<double>(cfg.casterFixedBiasCancel));
         } else {
@@ -167,7 +168,7 @@ void ApplyWotBinaryPatches() {
         ProxyLog(1, "Binary patch A skipped: stock/patched byte signature mismatch");
     }
 
-    // Patch B: Remove 100m environment.xml Dynamic Shadow Cap (RVA 0x2ac6a09, 0x2ac6a59, 0x2ac9090)
+    // Patch B: Remove 100m environment.xml Dynamic Shadow Cap (RVA_PATCH_B)
     static const uint8_t kStockCmovb[4] = { 0x48, 0x0F, 0x42, 0xC8 };
     static const uint8_t kNop4[4] = { 0x0F, 0x1F, 0x40, 0x00 };
 
@@ -194,13 +195,14 @@ void ApplyWotBinaryPatches() {
             }
         }
         if (allPatched) {
-            ProxyLog(1, "Binary patch B applied: Bypassed 100m environment.xml dynamic shadow cap at RVAs 0x2ac6a09, 0x2ac6a59, 0x2ac9090");
+            ProxyLog(1, "Binary patch B applied: Bypassed 100m environment.xml dynamic shadow cap at RVAs 0x%x, 0x%x, 0x%x",
+                     RVA_PATCH_B[0], RVA_PATCH_B[1], RVA_PATCH_B[2]);
         }
     } else {
         ProxyLog(1, "Binary patch B skipped: stock/patched byte signature mismatch");
     }
 
-    // Patch C: Upgrade DynamicShadows Preset Table (RVA 0x3b9a910, stride 0x38, presets 0..2)
+    // Patch C: Upgrade DynamicShadows Preset Table (RVA_PATCH_C, stride 0x38, presets 0..2)
     bool allPresetsValid = true;
     for (uint32_t p = 0; p < 3; ++p) {
         uint8_t* entry = base + RVA_PATCH_C[p];
@@ -251,17 +253,17 @@ void ApplyWotBinaryPatches() {
             }
         }
         if (patchedAny) {
-            ProxyLog(1, "Binary patch C applied: DynamicShadows presets 0..2 maxDist->%.1fm, treeDist->%.1fm, lambda=%.4f/%.4f, stable near cascade at RVA 0x3b9a910",
+            ProxyLog(1, "Binary patch C applied: DynamicShadows presets 0..2 maxDist->%.1fm, treeDist->%.1fm, lambda=%.4f/%.4f, stable near cascade at RVA 0x%x",
                      static_cast<double>(cfg.dynamicShadowDistance),
                      static_cast<double>(cfg.treeShadowDistance),
-                     static_cast<double>(lambda0), static_cast<double>(lambda1));
+                     static_cast<double>(lambda0), static_cast<double>(lambda1), RVA_PATCH_C[0]);
         }
     } else {
         ProxyLog(1, "Binary patch C skipped: stock/patched preset signature mismatch");
     }
     } else if (memcmp(base + RVA_PATCH_A2_HOOK, kPatchedHook, sizeof(kPatchedHook)) == 0) {
         g_binaryPatchAActive = true;
-        ProxyLog(1, "Detected on-disk Patch A trampoline at RVA 0x2ac9278; PerView CB fast-path active");
+        ProxyLog(1, "Detected on-disk Patch A trampoline at RVA 0x%x; PerView CB fast-path active", RVA_PATCH_A2_HOOK);
     }  // if (cfg.binaryPatch)
 
     // Stable fit for the nearest (own-vehicle) cascade, in memory, so it does not depend on the

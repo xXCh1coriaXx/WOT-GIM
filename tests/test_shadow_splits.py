@@ -24,8 +24,8 @@ class SplitLambdaTests(unittest.TestCase):
             settings = spg.ProxySettings(binary_patch=enabled)
             regions = spg._exe_patch_regions(settings, keep_stock_caster=True, keep_stock_distances=keep_stock)
             tuned = enabled and not keep_stock
-            self.assertEqual(regions[0x2AC5E05], bytes.fromhex("0f1f4000" if tuned else "f30f59cf"))
-            self.assertEqual(regions[0x2AC5E4F], bytes.fromhex("f30f107b30" if tuned else "f30f597b30"))
+            self.assertEqual(regions[spg.SPLIT_WEIGHT_PATCHES[0][0]], bytes.fromhex("0f1f4000" if tuned else "f30f59cf"))
+            self.assertEqual(regions[spg.SPLIT_WEIGHT_PATCHES[1][0]], bytes.fromhex("f30f107b30" if tuned else "f30f597b30"))
 
     def test_near_cascade_uses_stable_fit_only_with_tuned_distances(self):
         # Preset byte +0x1D: bit 0 = nearest (own-vehicle) cascade, EU captures 2026-12-15.

@@ -42,7 +42,8 @@ void Bytes(Site& s, uint32_t rva, const uint8_t* stock, uint32_t n) {
 }
 
 // movss xmm6, [rip+disp] at RVA_ASM_RADIUS_LOAD; its stock target holds 2.0.
-constexpr uint8_t kRadiusLoad[8] = {0xF3, 0x0F, 0x10, 0x35, 0x88, 0xEA, 0xDA, 0x00};
+constexpr uint8_t kRadiusLoad[8] = {0xF3, 0x0F, 0x10, 0x35,
+    static_cast<uint8_t>(static_cast<uint32_t>(kAsmRadiusStockDisp) >> 0), static_cast<uint8_t>(static_cast<uint32_t>(kAsmRadiusStockDisp) >> 8), static_cast<uint8_t>(static_cast<uint32_t>(kAsmRadiusStockDisp) >> 16), static_cast<uint8_t>(static_cast<uint32_t>(kAsmRadiusStockDisp) >> 24)};
 
 void BuildSites(Site* s) {
     memset(s, 0, sizeof(Site) * kSiteCount);

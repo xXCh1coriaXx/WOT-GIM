@@ -19,6 +19,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 from textures.scripts import app_paths  # noqa: E402
 from unified.replay_lab import fsr_mods, fsr_replay, rtss_watch  # noqa: E402
+V = fsr_mods.VERSION
 
 FAKE_SESSION = """
 import os, pathlib, sys
@@ -64,7 +65,7 @@ class FakeLab(unittest.TestCase):
                            (self.client / "win64/d3d11.dll", b"observer"), (self.cliff, wotreplay("2.4.2.0"))):
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(data)
-        for name in ("mods/2.4.2.1", "res_mods/2.4.2.1"):
+        for name in (f"mods/{V}", f"res_mods/{V}"):
             (self.client / name).mkdir(parents=True)
         self.live = self.root / "live_game"
         (self.live / "replays").mkdir(parents=True)
@@ -128,8 +129,8 @@ class FsrStatusTests(FakeLab):
         for live in (self.client, self.client / "win64", self.root):
             with self.subTest(live=live):
                 self.assertIn("overlaps the game folder", fsr_replay.problem(str(live)))
-        (self.client / "mods/2.4.2.1/zzz_wotgim_core.wotmod").write_bytes(b"x")
-        self.assertIn("must be empty, but they have mods/2.4.2.1/zzz_wotgim_core.wotmod",
+        (self.client / f"mods/{V}/zzz_wotgim_core.wotmod").write_bytes(b"x")
+        self.assertIn(f"must be empty, but they have mods/{V}/zzz_wotgim_core.wotmod",
                       fsr_replay.problem(str(self.live)))
 
 
@@ -230,9 +231,9 @@ class FsrRunTests(FakeLab):
                                                      f"{sha(self.replay.read_bytes())} "))
 
     def test_mod_copies_left_by_an_interrupted_run_are_removed_first(self):
-        leftover = self.client / "mods/2.4.2.1/zzz_wotgim_core.wotmod"
+        leftover = self.client / f"mods/{V}/zzz_wotgim_core.wotmod"
         leftover.write_bytes(b"core")
-        (self.client / fsr_mods.MANIFEST).write_text(json.dumps({"mods/2.4.2.1/zzz_wotgim_core.wotmod": 4}),
+        (self.client / fsr_mods.MANIFEST).write_text(json.dumps({f"mods/{V}/zzz_wotgim_core.wotmod": 4}),
                                                      encoding="utf-8")
         self.assertEqual(fsr_replay.problem(str(self.live)), "")
         self.run_fsr()
@@ -298,12 +299,12 @@ class LabWrapperTests(unittest.TestCase):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         self.client = self.root / "client"
         (self.client / "replays").mkdir(parents=True)
-        for name in ("mods/2.4.2.1", "res_mods/2.4.2.1"):
+        for name in (f"mods/{V}", f"res_mods/{V}"):
             (self.client / name).mkdir(parents=True)
         self.live = self.root / "live"
-        (self.live / "mods/2.4.2.1/configs").mkdir(parents=True)
-        (self.live / "mods/2.4.2.1/zzz_wotgim_core.wotmod").write_bytes(b"core")
-        (self.live / "mods/2.4.2.1/configs/x.json").write_bytes(b"{}")
+        (self.live / f"mods/{V}/configs").mkdir(parents=True)
+        (self.live / f"mods/{V}/zzz_wotgim_core.wotmod").write_bytes(b"core")
+        (self.live / f"mods/{V}/configs/x.json").write_bytes(b"{}")
         self.cliff = self.client / "replays/cliff.wotreplay"
         self.chosen = self.client / "replays/battle.wotreplay"
         self.cliff.write_bytes(b"cliff")
@@ -321,7 +322,7 @@ class LabWrapperTests(unittest.TestCase):
             lab.preflight()
             self.seen.append(("replay", lab.REPLAY, runner.BUILD,
                               sorted(fsr_mods._manifest(self.client)),
-                              (self.client / "mods/2.4.2.1/zzz_wotgim_core.wotmod").is_file()))
+                              (self.client / f"mods/{V}/zzz_wotgim_core.wotmod").is_file()))
             if self.fail_replay:
                 raise RuntimeError("Client exit 3")
 
@@ -341,7 +342,7 @@ class LabWrapperTests(unittest.TestCase):
         self.assertEqual(self.seen, [
             ("preflight", self.cliff),
             ("replay", self.chosen, self.root / "gate-c/amd-build",
-             ["mods/2.4.2.1/configs/x.json", "mods/2.4.2.1/zzz_wotgim_core.wotmod"], True)])
+             [f"mods/{V}/configs/x.json", f"mods/{V}/zzz_wotgim_core.wotmod"], True)])
         self.assertEqual(self.lab.REPLAY, self.chosen)
 
     def test_capture_uses_the_capture_build_and_nothing_else_is_accepted(self):
@@ -359,10 +360,10 @@ class LabWrapperTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "Client exit 3"):
             self.main()
         self.assertEqual([p for p in (self.client / "mods").rglob("*") if p.is_file()], [])
-        self.assertFalse((self.client / "mods/2.4.2.1/configs").exists())
-        self.assertTrue((self.client / "mods/2.4.2.1").is_dir())
+        self.assertFalse((self.client / f"mods/{V}/configs").exists())
+        self.assertTrue((self.client / f"mods/{V}").is_dir())
         self.assertFalse((self.client / fsr_mods.MANIFEST).exists())
-        self.assertTrue((self.live / "mods/2.4.2.1/zzz_wotgim_core.wotmod").is_file())
+        self.assertTrue((self.live / f"mods/{V}/zzz_wotgim_core.wotmod").is_file())
 
     def test_the_chosen_replay_must_be_the_verified_file_in_the_copy(self):
         self.assertEqual(self.wrapper.chosen_replay_problem(self.chosen, sha(b"battle")), "")
@@ -380,43 +381,43 @@ class ModStagingTests(unittest.TestCase):
     def setUp(self):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         self.client, self.live = self.root / "client", self.root / "live"
-        (self.client / "mods/2.4.2.1").mkdir(parents=True)
-        (self.live / "mods/2.4.2.1").mkdir(parents=True)
-        (self.live / "res_mods/2.4.2.1/scripts").mkdir(parents=True)
-        (self.live / "mods/2.4.2.1/a.wotmod").write_bytes(b"a" * 10)
-        (self.live / "res_mods/2.4.2.1/scripts/b.pyc").write_bytes(b"b")
+        (self.client / f"mods/{V}").mkdir(parents=True)
+        (self.live / f"mods/{V}").mkdir(parents=True)
+        (self.live / f"res_mods/{V}/scripts").mkdir(parents=True)
+        (self.live / f"mods/{V}/a.wotmod").write_bytes(b"a" * 10)
+        (self.live / f"res_mods/{V}/scripts/b.pyc").write_bytes(b"b")
 
     def test_stage_copies_both_folders_and_unstage_removes_only_those_copies(self):
-        self.assertEqual(fsr_mods.stage(self.client, self.live, "2.4.2.1"), (2, 11))
-        self.assertEqual((self.client / "res_mods/2.4.2.1/scripts/b.pyc").read_bytes(), b"b")
+        self.assertEqual(fsr_mods.stage(self.client, self.live, V), (2, 11))
+        self.assertEqual((self.client / f"res_mods/{V}/scripts/b.pyc").read_bytes(), b"b")
         self.assertEqual(fsr_mods.foreign_files(self.client), [])
-        (self.client / "mods/2.4.2.1/someone_elses.wotmod").write_bytes(b"x")
-        self.assertEqual(fsr_mods.foreign_files(self.client), ["mods/2.4.2.1/someone_elses.wotmod"])
+        (self.client / f"mods/{V}/someone_elses.wotmod").write_bytes(b"x")
+        self.assertEqual(fsr_mods.foreign_files(self.client), [f"mods/{V}/someone_elses.wotmod"])
         self.assertEqual(fsr_mods.unstage(self.client), 2)
-        self.assertTrue((self.client / "mods/2.4.2.1/someone_elses.wotmod").is_file())
-        self.assertFalse((self.client / "res_mods/2.4.2.1/scripts").exists())
+        self.assertTrue((self.client / f"mods/{V}/someone_elses.wotmod").is_file())
+        self.assertFalse((self.client / f"res_mods/{V}/scripts").exists())
         self.assertEqual(fsr_mods.unstage(self.client), 0)
 
     def test_a_file_already_in_the_copy_is_never_overwritten(self):
-        (self.client / "mods/2.4.2.1/a.wotmod").write_bytes(b"mine")
-        with self.assertRaisesRegex(ValueError, "already has mods/2.4.2.1/a.wotmod"):
-            fsr_mods.stage(self.client, self.live, "2.4.2.1")
-        self.assertEqual((self.client / "mods/2.4.2.1/a.wotmod").read_bytes(), b"mine")
+        (self.client / f"mods/{V}/a.wotmod").write_bytes(b"mine")
+        with self.assertRaisesRegex(ValueError, f"already has mods/{V}/a.wotmod"):
+            fsr_mods.stage(self.client, self.live, V)
+        self.assertEqual((self.client / f"mods/{V}/a.wotmod").read_bytes(), b"mine")
 
     def test_a_changed_copy_or_an_unsafe_manifest_entry_is_left_alone(self):
-        fsr_mods.stage(self.client, self.live, "2.4.2.1")
-        (self.client / "mods/2.4.2.1/a.wotmod").write_bytes(b"edited")
+        fsr_mods.stage(self.client, self.live, V)
+        (self.client / f"mods/{V}/a.wotmod").write_bytes(b"edited")
         outside = self.root / "keep.txt"
         outside.write_bytes(b"k")
         manifest = json.loads((self.client / fsr_mods.MANIFEST).read_text(encoding="utf-8"))
         manifest["mods/../../keep.txt"] = 1
         (self.client / fsr_mods.MANIFEST).write_text(json.dumps(manifest), encoding="utf-8")
         self.assertEqual(fsr_mods.unstage(self.client), 1)
-        self.assertEqual((self.client / "mods/2.4.2.1/a.wotmod").read_bytes(), b"edited")
+        self.assertEqual((self.client / f"mods/{V}/a.wotmod").read_bytes(), b"edited")
         self.assertTrue(outside.is_file())
 
     def test_a_game_without_mods_loads_nothing(self):
-        self.assertEqual(fsr_mods.stage(self.client, self.root / "empty", "2.4.2.1"), (0, 0))
+        self.assertEqual(fsr_mods.stage(self.client, self.root / "empty", V), (0, 0))
         self.assertEqual(fsr_mods.describe(0, 0), "no mod files")
         self.assertEqual(fsr_mods.describe(2, 1024 ** 3), "2 mod files (1.0 GB)")
 
