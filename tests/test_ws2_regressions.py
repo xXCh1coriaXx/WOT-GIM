@@ -45,6 +45,31 @@ class WorkerProtocolTests(unittest.TestCase):
         self.assertTrue(any(e["target"] == "tank_a" and e["status"] == "done" for e in sub_events))
 
 
+    def test_core_build_finishes_before_gpu_jobs_start(self):
+        """The core's D3D11 WARP shader checks overlapping DirectML reset the GPU and stalled Apply."""
+        events, lock = [], threading.Lock()
+
+        def job(name, secs):
+            def run(pcb, ce):
+                with lock:
+                    events.append(("start", name))
+                threading.Event().wait(secs)
+                with lock:
+                    events.append(("end", name))
+            return run
+
+        class _Emitter:
+            def emit(self, event, **payload):
+                pass
+
+        subjobs = [("Graphics pack", "core", job("core", 0.2), worker._CORE_ALONE),
+                   ("Tank", "tank_a", job("tank_a", 0.01)), ("Camouflages", "camos", job("camos", 0.01))]
+        with mock.patch.object(worker.hw_compute, "detect_cpu_topology", return_value={"recommended_workers": 9}):
+            res = worker._run_subjobs(subjobs, _Emitter(), threading.Event())
+        self.assertEqual(res["errors"], [])
+        self.assertEqual(events[:2], [("start", "core"), ("end", "core")])
+        self.assertEqual(len(events), 6)
+
 class ShadowsRoutesAndApiTests(unittest.TestCase):
     def test_build_attachments_target_invokes_build_attachments(self):
         from argparse import Namespace

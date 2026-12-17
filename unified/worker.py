@@ -212,6 +212,12 @@ def _run_attachment_assets(args: argparse.Namespace, emitter: _JsonLineEmitter) 
     return 0
 
 
+# The core build validates shaders on a Direct3D 11 WARP device; starting that while DirectML
+# opens its GPU session (tanks, camouflages) can reset the graphics device, which stalled or
+# crashed Apply (2026-12-17). The core takes seconds, so it runs alone and first.
+_CORE_ALONE = {"exclusive": True}
+
+
 def _run_subjobs(
     subjobs: List[tuple],
     emitter: _JsonLineEmitter,
@@ -483,7 +489,7 @@ def _run_apply_core(args: argparse.Namespace, emitter: _JsonLineEmitter, cancel_
     # Build everything into out_dir first; the game is touched only by the final deploy step.
     subjobs: List[tuple] = []
     if plan["core_build"]:
-        subjobs.append(("Graphics pack", "core", ops["build_core"]))
+        subjobs.append(("Graphics pack", "core", ops["build_core"], _CORE_ALONE))
     balanced = ops["balanced_cpu"](len(plan["tanks_build"]) + (1 if plan["camos_build"] else 0))
     for t_key in plan["tanks_build"]:
         t_label = all_specs[t_key].get("display_name") or t_key
@@ -555,7 +561,7 @@ def _run_build(args: argparse.Namespace, emitter: _JsonLineEmitter, cancel_event
     if target == "all":
         active_tanks = resolve_albedo_tank_specs(cfg, cfg["game_dir"])
         balanced = ops["balanced_cpu"](len(active_tanks) + (1 if camo_specs else 0))
-        subjobs: List[tuple] = [("Graphics pack", "core", ops["build_core"])]
+        subjobs: List[tuple] = [("Graphics pack", "core", ops["build_core"], _CORE_ALONE)]
         for t_key, spec in active_tanks.items():
             t_label = spec.get("display_name") or t_key
             subjobs.append((t_label, t_key, lambda pcb, ce, k=t_key, cw=balanced: ops["build_tank"](k, pcb, ce, cpu_workers=cw)))
@@ -566,7 +572,7 @@ def _run_build(args: argparse.Namespace, emitter: _JsonLineEmitter, cancel_event
         if cfg.get("replay_cam_enabled", True):
             subjobs.append(("Camera Studio", "replay_studio", ops["build_replay_studio"], {"exclusive": True}))
     elif target == "core":
-        subjobs = [("Graphics pack", "core", ops["build_core"])]
+        subjobs = [("Graphics pack", "core", ops["build_core"], _CORE_ALONE)]
     elif target == "camos":
         subjobs = [("Camouflages", "camos", ops["build_camos"])]
     elif target == "replay_studio":
