@@ -227,6 +227,18 @@ class TransactionTests(unittest.TestCase):
         journal = json.loads((self.game / "mods" / publish.TXN_DIR_NAME / publish.JOURNAL_NAME).read_text())
         self.assertEqual(journal["steps"][0]["name"], "t9.wotmod")
 
+    def test_repeated_steps_on_one_name_still_roll_back_to_the_original(self):
+        make_pkg(self.mods / "t1.wotmod", payload=b"old")
+        before = self.snapshot()
+        for steps in (("install", "install"), ("install", "remove"), ("remove", "install")):
+            txn = publish.PackageTransaction(str(self.mods))
+            txn.begin()
+            for kind in steps:
+                txn.install(self.pkg(payload=kind.encode())) if kind == "install" else txn.remove("t1.wotmod")
+            txn.rollback()
+            self.assertEqual(self.snapshot(), before, steps)
+        self.assertNoLeftovers()
+
     def test_staged_copy_left_by_a_killed_install_is_swept(self):
         (self.mods / ".sync_abc.tmp").write_bytes(b"half a package")
         publish.publish(self.deployment, [self.pkg()])

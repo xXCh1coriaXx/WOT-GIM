@@ -118,10 +118,11 @@ class PackageTransaction:
                 raise ValueError(f"{package.source} isn't the expected WOT G.I.M package")
             if cancel_event is not None and cancel_event.is_set():
                 raise BuildCancelled()
-            had_previous = _is_regular(target)
-            self.steps.append({"kind": "install", "name": name, "backup": had_previous})
+            # Back up only the original: a second step on the same name must not overwrite its backup.
+            backup = _is_regular(target) and not (self.backup_dir / name).exists()
+            self.steps.append({"kind": "install", "name": name, "backup": backup})
             self._write_journal()
-            if had_previous:
+            if backup:
                 os.replace(target, self.backup_dir / name)
             os.replace(staged, target)
         finally:
@@ -138,9 +139,13 @@ class PackageTransaction:
         target = Path(self.mods_dir) / name
         if not _is_regular(target):
             return
-        self.steps.append({"kind": "remove", "name": name, "backup": True})
+        backup = not (self.backup_dir / name).exists()
+        self.steps.append({"kind": "remove", "name": name, "backup": backup})
         self._write_journal()
-        os.replace(target, self.backup_dir / name)
+        if backup:
+            os.replace(target, self.backup_dir / name)
+        else:
+            target.unlink()  # our own file from an earlier step; the original is already backed up
         self.removed.append(name)
         print(f"[CLEANUP] Removed {name} from {self.mods_dir}")
 
