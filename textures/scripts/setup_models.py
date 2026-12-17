@@ -15,6 +15,8 @@ Installs into tools/realesrgan/models/:
     - 4x-Normal-RG0-BC1
     - 4x-Normal-RG0
     - 4x-Normal-RG0-DXT5nm (50/50 float32 weight-space blend of BC1 + RG0)
+
+  DirectML: --onnx re-exports the OpenVINO IR as dynamic-shape FP32 ONNX into tools/onnx_models/.
 """
 
 from __future__ import annotations
@@ -986,6 +988,166 @@ def install_openvino_models(
             print(f"  [OK] {BLENDED_NORMAL_MODEL:<26} (cached)")
 
 
+DEFAULT_ONNX_MODELS_DIR = REPO_ROOT / "tools" / "onnx_models"
+
+
+def convert_openvino_to_onnx(xml_path: Path, onnx_path: Path) -> None:
+    """Re-emits a static OpenVINO IR upscaler as dynamic-shape ONNX (needs `onnx`).
+
+    I/O is uint8 NHWC [N,H,W,3] -> [N,4H,4W,3]: scaling, layout and rounding run on the GPU.
+    """
+    import onnx
+    import openvino as ov
+    from onnx import TensorProto, helper, numpy_helper
+
+    model = ov.Core().read_model(str(xml_path))
+    names: Dict[Tuple[str, int], str] = {}
+    consts: Dict[Tuple[str, int], np.ndarray] = {}
+    nodes: List = []
+    inits: List = []
+    counter = [0]
+
+    def fresh(prefix: str) -> str:
+        counter[0] += 1
+        return f"{prefix}_{counter[0]}"
+
+    def init(arr: np.ndarray, prefix: str = "c") -> str:
+        name = fresh(prefix)
+        inits.append(numpy_helper.from_array(np.ascontiguousarray(arr), name))
+        return name
+
+    def src(node, idx: int):
+        out = node.input(idx).get_source_output()
+        return out.get_node(), out.get_index()
+
+    def inp(node, idx: int) -> str:
+        sn, si = src(node, idx)
+        key = (sn.get_friendly_name(), si)
+        if key in names:
+            return names[key]
+        if key in consts:
+            arr = consts[key]
+            return init(arr.astype(np.float32) if arr.dtype.kind == "f" else arr)
+        raise KeyError(key)
+
+    for n in model.get_ordered_ops():
+        t = n.get_type_name()
+        key = (n.get_friendly_name(), 0)
+        if t == "Parameter":
+            nodes += [
+                helper.make_node("Cast", ["input"], ["in_f"], to=TensorProto.FLOAT),
+                helper.make_node("Mul", ["in_f", init(np.array(1.0 / 255.0, np.float32))], ["in_s"]),
+                helper.make_node("Transpose", ["in_s"], ["in_nchw"], perm=[0, 3, 1, 2]),
+            ]
+            names[key] = "in_nchw"
+            continue
+        if t == "Constant":
+            consts[key] = np.array(n.get_data())
+            continue
+        if t == "Convert":
+            sn, si = src(n, 0)
+            skey = (sn.get_friendly_name(), si)
+            if skey in consts:
+                consts[key] = consts[skey].astype(np.float32)
+                continue
+            raise NotImplementedError("non-constant Convert")
+        if t == "Result":
+            nodes += [
+                helper.make_node("Transpose", [inp(n, 0)], ["o_nhwc"], perm=[0, 2, 3, 1]),
+                helper.make_node("Mul", ["o_nhwc", init(np.array(255.0, np.float32))], ["o_s"]),
+                helper.make_node("Add", ["o_s", init(np.array(0.5, np.float32))], ["o_r"]),
+                helper.make_node("Clip", ["o_r", init(np.array(0.0, np.float32)), init(np.array(255.0, np.float32))], ["o_c"]),
+                helper.make_node("Floor", ["o_c"], ["o_f"]),
+                helper.make_node("Cast", ["o_f"], ["output"], to=TensorProto.UINT8),
+            ]
+            continue
+        out = fresh(t)
+        names[key] = out
+        a = n.get_attributes()
+        if t == "Convolution":
+            pb, pe = list(a["pads_begin"]), list(a["pads_end"])
+            nodes.append(helper.make_node(
+                "Conv", [inp(n, 0), inp(n, 1)], [out],
+                strides=list(a["strides"]), dilations=list(a["dilations"]), pads=pb + pe,
+            ))
+        elif t in ("Add", "Multiply", "Subtract"):
+            op = {"Add": "Add", "Multiply": "Mul", "Subtract": "Sub"}[t]
+            nodes.append(helper.make_node(op, [inp(n, 0), inp(n, 1)], [out]))
+        elif t == "Sigmoid":
+            nodes.append(helper.make_node("Sigmoid", [inp(n, 0)], [out]))
+        elif t == "Swish":
+            x = inp(n, 0)
+            beta = 1.0
+            if n.get_input_size() > 1:
+                sn, si = src(n, 1)
+                beta = float(consts[(sn.get_friendly_name(), si)].reshape(()))
+            s_in = x
+            if beta != 1.0:
+                s_in = fresh("sb")
+                nodes.append(helper.make_node("Mul", [x, init(np.array(beta, np.float32))], [s_in]))
+            sig = fresh("sig")
+            nodes.append(helper.make_node("Sigmoid", [s_in], [sig]))
+            nodes.append(helper.make_node("Mul", [x, sig], [out]))
+        elif t == "PRelu":
+            sn, si = src(n, 1)
+            slope = consts[(sn.get_friendly_name(), si)].astype(np.float32).reshape(-1, 1, 1)
+            nodes.append(helper.make_node("PRelu", [inp(n, 0), init(slope)], [out]))
+        elif t == "Concat":
+            ins = [inp(n, i) for i in range(n.get_input_size())]
+            nodes.append(helper.make_node("Concat", ins, [out], axis=int(a["axis"])))
+        elif t == "DepthToSpace":
+            mode = {"blocks_first": "DCR", "depth_first": "CRD"}[a["mode"]]
+            nodes.append(helper.make_node("DepthToSpace", [inp(n, 0)], [out], blocksize=int(a["block_size"]), mode=mode))
+        elif t == "Interpolate":
+            assert a["mode"] == "nearest" and a["coordinate_transformation_mode"] == "asymmetric"
+            in_shape = [d.get_length() for d in n.get_input_partial_shape(0)]
+            sn, si = src(n, 1)
+            sizes = consts[(sn.get_friendly_name(), si)].astype(np.int64)
+            sn, si = src(n, 2)
+            axes = consts[(sn.get_friendly_name(), si)].astype(np.int64)
+            scales = np.ones(4, np.float32)
+            for ax, sz in zip(axes, sizes):
+                scales[int(ax)] = float(sz) / float(in_shape[int(ax)])
+            nodes.append(helper.make_node(
+                "Resize", [inp(n, 0), "", init(scales, "scales")], [out],
+                mode="nearest", coordinate_transformation_mode="asymmetric", nearest_mode="floor",
+            ))
+        else:
+            raise NotImplementedError(t)
+
+    graph = helper.make_graph(
+        nodes, model.get_friendly_name() or "upscaler",
+        [helper.make_tensor_value_info("input", TensorProto.UINT8, ["N", "H", "W", 3])],
+        [helper.make_tensor_value_info("output", TensorProto.UINT8, ["N", "H4", "W4", 3])],
+        initializer=inits,
+    )
+    m = helper.make_model(graph, opset_imports=[helper.make_opsetid("", 17)], producer_name="wot-gim")
+    m.ir_version = 8
+    onnx.checker.check_model(m)
+    onnx.save(m, str(onnx_path))
+
+
+
+def export_onnx_models(ov_models_dir: Path, onnx_dir: Path = DEFAULT_ONNX_MODELS_DIR, force: bool = False) -> None:
+    """Exports the installed OpenVINO IR models to dynamic-shape ONNX for the DirectML backend."""
+    try:
+        import onnx  # noqa: F401
+    except ImportError:
+        print("[ONNX] Skipped: `pip install onnx` to export DirectML models.")
+        return
+    onnx_dir.mkdir(parents=True, exist_ok=True)
+    for name in (SPAN_MODEL_NAME, SRVGG_MODEL_NAME, BLENDED_NORMAL_MODEL):
+        xml = ov_models_dir / f"{name}.xml"
+        if not xml.is_file():
+            continue
+        dest = onnx_dir / f"{name}.onnx"
+        if force or not dest.is_file():
+            tmp = dest.with_suffix(".tmp")
+            convert_openvino_to_onnx(xml, tmp)
+            os.replace(tmp, dest)
+        print(f"  [OK] {name:<26} -> {dest.name} ({dest.stat().st_size:,}B)")
+
+
 def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description="Install, convert, and smoke-test World of Tanks NCNN & OpenVINO upscaling models."
@@ -997,6 +1159,7 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
     parser.add_argument("--gpu-id", type=int, default=0, help="Vulkan GPU device index (default: 0)")
     parser.add_argument("--force", action="store_true", help="Re-download and reconvert models even if present")
     parser.add_argument("--openvino", action="store_true", help="Only install/convert OpenVINO FP16 IR models")
+    parser.add_argument("--onnx", action="store_true", help="Only export DirectML ONNX models from the OpenVINO IR")
     parser.add_argument("--smoke-test", action="store_true", help="Only run smoke tests on already-installed models")
     parser.add_argument("--no-smoke-test", action="store_true", help="Skip smoke tests after installation")
     return parser.parse_args(argv)
@@ -1013,6 +1176,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         install_openvino_models(models_dir, ov_models_dir, force=args.force, verify=True)
         return 0
 
+    if args.onnx:
+        export_onnx_models(ov_models_dir, force=args.force)
+        return 0
+
     if args.smoke_test:
         smoke_test_models(esr_exe, models_dir, input_img, gpu_id=args.gpu_id)
         return 0
@@ -1020,6 +1187,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     install_preconverted_models(models_dir, force=args.force)
     install_normal_models(models_dir, force=args.force)
     install_openvino_models(models_dir, ov_models_dir, force=args.force, verify=True)
+    export_onnx_models(ov_models_dir, force=args.force)
 
     if not args.no_smoke_test:
         smoke_test_models(esr_exe, models_dir, input_img, gpu_id=args.gpu_id)

@@ -51,6 +51,7 @@ from textures.scripts.dds_pipeline import (
     BADGE_RULES_TAG,
     stamp_mip_badges,
     _normalize_dxt5nm,
+    _resize_dxt5nm,
     _resize_rgba_unpremultiplied,
     _extract_pkg_dds_as_rgba,
     _find_custom_override,
@@ -284,7 +285,7 @@ def get_source_rgba(
     Checks qualified custom override and source-aware cache before upscaling vanilla textures.
     """
     import numpy as np
-    from PIL import Image
+    from PIL import Image, UnidentifiedImageError
 
     base_name = Path(rel_base_no_ext).name
     tag = work_tag or base_name
@@ -307,9 +308,14 @@ def get_source_rgba(
     if not rebuild_cache and migrate_legacy_tank_cache(
             cached_png, game_dir, nation, vehicle_dir, rel_base_no_ext, pkg_name,
             model_token, target_w, target_h, cache_dir, esr_path=esr_path):
-        print(f"    [CACHE HIT] Loaded {os.path.basename(cached_png)}")
-        with Image.open(cached_png) as f:
-            return f.convert("RGBA")
+        try:
+            with Image.open(cached_png) as f:
+                f.load()
+                loaded = f.convert("RGBA")
+            print(f"    [CACHE HIT] Loaded {os.path.basename(cached_png)}")
+            return loaded
+        except (OSError, UnidentifiedImageError) as exc:
+            print(f"    [WARN] Corrupt cached PNG {os.path.basename(cached_png)} ({exc}); rebuilding...")
 
     # 3. Extract vanilla source from .pkg
     src_im = _extract_pkg_dds_as_rgba(
@@ -579,6 +585,12 @@ def build_texture_wotmod(
             # Badges mark ONLY strictly upscaled levels above vanilla HD (0 <= i < extra_mips).
             # Levels at or below vanilla HD resolution stay unbadged.
             levels = [_enc(_level_image(i, i < extra_mips), "1", f"m{i}") for i in range(added_sd + 1)]
+            mip0_payload = levels[0]
+            sd_payload = b"".join(levels[1:]) + vanilla_sd[128:]
+        elif added_sd is not None and tex_type == "ANM":
+            # Each new SD level is resized and unit-clamped on its own, then encoded alone.
+            levels = [_enc(im if i == 0 else _resize_dxt5nm(im, (max(1, target_w >> i), max(1, target_h >> i))),
+                           "1", f"m{i}") for i in range(added_sd + 1)]
             mip0_payload = levels[0]
             sd_payload = b"".join(levels[1:]) + vanilla_sd[128:]
         elif added_sd is not None:

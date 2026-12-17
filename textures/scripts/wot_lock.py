@@ -8,9 +8,13 @@ import tempfile
 
 
 @contextmanager
-def mutation_lock(game_dir: str, out_dir: str):
-    """Serialize mutations sharing either the client or output directory across processes."""
-    keys = sorted({os.path.normcase(os.path.realpath(os.path.abspath(path))) for path in (game_dir, out_dir)})
+def mutation_lock(game_dir: str, out_dir: str, *extra_dirs: str):
+    """Serialize mutations sharing any locked client, output, or storage directory across processes."""
+    keys = sorted({
+        os.path.normcase(os.path.realpath(os.path.abspath(path)))
+        for path in (game_dir, out_dir, *extra_dirs)
+        if path
+    })
     with ExitStack() as stack:
         for key in keys:
             digest = hashlib.sha256(key.encode("utf-8")).hexdigest()

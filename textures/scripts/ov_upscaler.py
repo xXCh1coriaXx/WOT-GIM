@@ -15,7 +15,7 @@ import os
 import threading
 import time
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Deque, Dict, FrozenSet, List, Optional, Tuple
+from typing import TYPE_CHECKING, Any, Callable, Deque, Dict, FrozenSet, List, Optional, Tuple
 
 if TYPE_CHECKING:
     import numpy as np
@@ -336,6 +336,7 @@ class _ImageJob:
         self.done_event = threading.Event()
         self.cancel_event = cancel_event
         self.cancelled = False
+        self.aborted = False
         self.error: Optional[BaseException] = None
 
 
@@ -344,6 +345,8 @@ def _run_tile(
     infer_req: Any,
     job: _ImageJob,
     task: Tuple[int, int, int, int, int, int],
+    *,
+    cpu_fallback_req: Optional[Callable[[], Any]] = None,
 ) -> None:
     import numpy as np
 
@@ -358,7 +361,11 @@ def _run_tile(
     out_nchw = next(iter(res.values()))
     if not np.isfinite(out_nchw).all() or (tile_nonflat and float(np.max(np.ptp(out_nchw, axis=(2, 3)))) < 1e-4):
         if dev != "CPU":
-            cpu_req = _get_compiled_model(job.model_name, "CPU", models_dir=job.models_dir).create_infer_request()
+            cpu_req = (
+                cpu_fallback_req()
+                if cpu_fallback_req is not None
+                else _get_compiled_model(job.model_name, "CPU", models_dir=job.models_dir).create_infer_request()
+            )
             out_nchw = next(iter(cpu_req.infer({0: inp}).values()))
         if not np.isfinite(out_nchw).all() or (tile_nonflat and float(np.max(np.ptp(out_nchw, axis=(2, 3)))) < 1e-4):
             raise RuntimeError(f"OpenVINO model {job.model_name} produced flat/non-finite output on {dev}")
@@ -415,7 +422,7 @@ class _GlobalDeviceScheduler:
         matching_pending = sum(
             1
             for (_, pm, pa, pj, _) in self._pending
-            if pm == model_name and not pj.cancelled and pj.error is None and (pa & faster_set)
+            if pm == model_name and not pj.cancelled and not pj.aborted and pj.error is None and (pa & faster_set)
         )
         return (matching_pending / faster_rate) < my_ewma * 0.85
 
@@ -427,7 +434,7 @@ class _GlobalDeviceScheduler:
             m_dir, m_name, allowed_devs, job, _task = item
             if dev not in allowed_devs:
                 continue
-            if job.cancelled or job.error is not None or (job.cancel_event is not None and job.cancel_event.is_set()):
+            if job.cancelled or job.aborted or job.error is not None or (job.cancel_event is not None and job.cancel_event.is_set()):
                 del self._pending[idx]
                 return item
             if self._should_yield_to_faster_locked(dev, m_name, allowed_devs):
@@ -439,6 +446,19 @@ class _GlobalDeviceScheduler:
     def _worker_loop(self, dev: str) -> None:
         affinity = None
         infer_requests: Dict[Tuple[Any, ...], Any] = {}
+
+        def _get_infer_request(target_dev: str, model_dir: str, model_name: str, stamp: Any) -> Any:
+            req_key = (model_dir, model_name, stamp, target_dev)
+            req = infer_requests.get(req_key)
+            if req is None:
+                compiled = _get_compiled_model(model_name, target_dev, models_dir=model_dir)
+                req = compiled.create_infer_request()
+                for old_key in list(infer_requests):
+                    if old_key[:2] == req_key[:2] and old_key[3] == target_dev and old_key != req_key:
+                        del infer_requests[old_key]
+                infer_requests[req_key] = req
+            return req
+
         while True:
             with self._cond:
                 while not self._stopped:
@@ -450,36 +470,37 @@ class _GlobalDeviceScheduler:
                     return
 
                 m_dir, m_name, _allowed_devs, job, task = popped
-                if job.cancelled or job.error is not None or (job.cancel_event is not None and job.cancel_event.is_set()):
+                if job.cancelled or job.aborted or job.error is not None or (job.cancel_event is not None and job.cancel_event.is_set()):
                     if job.cancel_event is not None and job.cancel_event.is_set():
                         job.cancelled = True
                     job.remaining -= 1
                     if job.remaining == 0:
                         job.done_event.set()
+                        self._cond.notify_all()
                     continue
 
             try:
                 if affinity != job.e_cores_only:
                     _set_worker_affinity(job.e_cores_only)
                     affinity = job.e_cores_only
-                req_key = (m_dir, m_name, job.model_stamp)
-                infer_req = infer_requests.get(req_key)
-                if infer_req is None:
-                    compiled = _get_compiled_model(m_name, dev, models_dir=m_dir)
-                    infer_req = compiled.create_infer_request()
-                    for old_key in list(infer_requests):
-                        if old_key[:2] == req_key[:2] and old_key != req_key:
-                            del infer_requests[old_key]
-                    infer_requests[req_key] = infer_req
+                infer_req = _get_infer_request(dev, m_dir, m_name, job.model_stamp)
                 t0 = time.perf_counter()
-                _run_tile(dev, infer_req, job, task)
+                _run_tile(
+                    dev,
+                    infer_req,
+                    job,
+                    task,
+                    cpu_fallback_req=lambda d=m_dir, n=m_name, s=job.model_stamp: _get_infer_request("CPU", d, n, s),
+                )
                 dt = time.perf_counter() - t0
             except BaseException as exc:
                 with self._cond:
                     if job.error is None:
                         job.error = exc
+                    job.aborted = True
                     job.remaining -= 1
-                    job.done_event.set()
+                    if job.remaining == 0:
+                        job.done_event.set()
                     self._cond.notify_all()
             else:
                 with self._cond:

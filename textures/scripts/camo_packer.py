@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 
+import hashlib
 import math
 import json
 import tempfile
@@ -61,6 +62,7 @@ from textures.scripts.upscale_runner import (
 )
 from textures.scripts.tank_packer import (
     _save_cache_png,
+    _tank_model_identity,
 )
 
 
@@ -71,11 +73,16 @@ def _camo_mask_model(esr_path: str, use_npu: bool) -> Optional[str]:
 
 
 def camo_cache_model(tex_type: str, am_model: str, esr_path: str, use_npu: bool) -> Tuple[str, bool]:
+    mask_model = _camo_mask_model(esr_path, use_npu)
     if tex_type == "CAMO_MASK":
-        mask_model = _camo_mask_model(esr_path, use_npu)
-        return (mask_model, True) if mask_model else ("lanczos", False)
+        return (_tank_model_identity(mask_model, esr_path), True) if mask_model else ("lanczos", False)
     if _has_ai_model(esr_path, am_model, use_npu=use_npu):
-        return am_model, False
+        am_id = _tank_model_identity(am_model, esr_path)
+        if mask_model:
+            mask_id = _tank_model_identity(mask_model, esr_path)
+            combined = hashlib.sha256(f"{am_id}|{mask_id}".encode("utf-8")).hexdigest()[:16]
+            return f"{am_model}~{combined}", False
+        return am_id, False
     return "lanczos", False
 
 def get_camo_rgba(
@@ -107,7 +114,7 @@ def get_camo_rgba(
 ) -> Image.Image:
     """Retrieves custom override, cached 4K/2K PNG, or extracts and seamlessly wrap-upscales a vanilla camouflage DDS."""
     import numpy as np
-    from PIL import Image
+    from PIL import Image, UnidentifiedImageError
 
     base_name = Path(vfs_rel_dds).stem
     tag = work_tag or base_name
@@ -128,14 +135,24 @@ def get_camo_rgba(
     legacy_cached_png = os.path.join(cache_dir, f"{cache_key}_{target_w}x{target_h}.png")
 
     if not rebuild_cache and os.path.isfile(cached_png):
-        print(f"    [CACHE HIT] Loaded {os.path.basename(cached_png)}")
-        with Image.open(cached_png) as f:
-            return f.convert("RGBA")
+        try:
+            with Image.open(cached_png) as f:
+                f.load()
+                loaded = f.convert("RGBA")
+            print(f"    [CACHE HIT] Loaded {os.path.basename(cached_png)}")
+            return loaded
+        except (OSError, UnidentifiedImageError) as exc:
+            print(f"    [WARN] Corrupt cached PNG {os.path.basename(cached_png)} ({exc}); rebuilding...")
 
     if not rebuild_cache and allow_legacy_fallback and os.path.isfile(legacy_cached_png):
-        print(f"    [CACHE HIT LEGACY] Loaded {os.path.basename(legacy_cached_png)}")
-        with Image.open(legacy_cached_png) as f:
-            return f.convert("RGBA")
+        try:
+            with Image.open(legacy_cached_png) as f:
+                f.load()
+                loaded = f.convert("RGBA")
+            print(f"    [CACHE HIT LEGACY] Loaded {os.path.basename(legacy_cached_png)}")
+            return loaded
+        except (OSError, UnidentifiedImageError) as exc:
+            print(f"    [WARN] Corrupt cached PNG {os.path.basename(legacy_cached_png)} ({exc}); rebuilding...")
 
     src_im = _extract_pkg_dds_as_rgba(
         pkg_zips=pkg_zips,
@@ -337,7 +354,7 @@ def build_camos_wotmod(
         def encode(image: Image.Image, levels: int, tag: str) -> bytes:
             data = _texconv_encode(image, encoding, str(levels), texconv_path, work_dir, tag,
                                    wrap=True, e_cores_only=e_cores_only, include_header=True,
-                                   uniform=tex_type == "CAMO_MASK")
+                                   gpu_id=gpu_id, uniform=tex_type == "CAMO_MASK")
             header = parse_dds_header(data[:128])
             expected_mips = levels or max(image.size).bit_length()
             if ((header["width"], header["height"], header["mips"], header["fourcc"])

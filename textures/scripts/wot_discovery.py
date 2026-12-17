@@ -105,8 +105,9 @@ def _save_discovery_disk_locked() -> None:
     _trim_discovery_disk_locked()
     try:
         parent = os.path.dirname(os.path.abspath(_DISCOVERY_CACHE_FILE))
-        if not os.path.isdir(parent):
+        if not parent:
             return
+        os.makedirs(parent, exist_ok=True)
         payload = {
             "version": 3,
             "tanks": dict(_DISCOVERY_DISK_DATA["tanks"]),

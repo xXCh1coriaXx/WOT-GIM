@@ -171,11 +171,16 @@ def live_camo_names(config: Dict[str, Any], game_dir: str):
     except Exception as exc:  # unknown client/selection: stay conservative
         return None, f"{type(exc).__name__}: {exc}"
     models = {config.get("am_model") or "ultrasharp-4x", *_MODEL_TOKENS}
+    hashed_models = set(models)
+    for tt in ("CAMO_RGB", "CAMO_MASK"):
+        for model in models:
+            for use_npu in (True, False):
+                hashed_models.add(b.camo_cache_model(tt, model, b.DEFAULT_REALESRGAN, use_npu)[0])
     names = set()
     for item in specs:
         size = f"{item.target_width}x{item.target_height}"
         names.add(f"{item.cache_key}_{size}.png")
-        names.update(f"{item.cache_key}_{model}_{size}.png" for model in models)
+        names.update(f"{item.cache_key}_{model}_{size}.png" for model in hashed_models)
     return names, None
 
 

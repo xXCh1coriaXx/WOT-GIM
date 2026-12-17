@@ -1,0 +1,10 @@
+# Optional DirectML upscaling backend (discrete AMD / NVIDIA / Intel Arc GPUs, Windows).
+# onnxruntime-directml replaces the plain onnxruntime wheel (same `onnxruntime` namespace):
+#   python -m pip uninstall -y onnxruntime
+#   python -m pip install --only-binary=:all: -r requirements-directml.txt
+#   python -m textures.scripts.setup_models --onnx
+# onnx is only needed to export tools/onnx_models/ from the installed OpenVINO IR models.
+# Tested on Python 3.12 / RX 9070 XT: FP32 output within 1/255 of the CPU reference.
+
+onnxruntime-directml==1.24.4
+onnx==1.23.2

@@ -464,6 +464,8 @@ def _install_models(cfg: Dict[str, Any], emit: Callable[[str], None],
             if not ov:
                 raise RuntimeError("Install OpenVINO first.")
             setup_models.install_openvino_models(ncnn_dir, Path(OV_MODELS_DIR))
+        if ov:
+            setup_models.export_onnx_models(Path(OV_MODELS_DIR))  # no-op without the optional `onnx` package
     sink.flush()
     left = missing_models(cfg, openvino=ov)
     if left["ncnn"] or left["openvino"]:

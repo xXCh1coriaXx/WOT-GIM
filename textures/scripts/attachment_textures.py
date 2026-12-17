@@ -95,7 +95,7 @@ def _save_png(image: Image.Image, path: Path) -> None:
 
 def upscaled_top(packages, package, entry, work, tag, wrap, compute_mode="auto", scale=2, *,
                  e_cores_only=True, model=MODEL, cache_dir=None, cancel_event: Optional[threading.Event] = None,
-                 eff_scale_override: Optional[int] = None):
+                 eff_scale_override: Optional[int] = None, gpu_id: int = 0):
     """Upscale an albedo texture; returns (source, info, encoded top mips, encoded info)."""
     from PIL import Image
 
@@ -127,7 +127,8 @@ def upscaled_top(packages, package, entry, work, tag, wrap, compute_mode="auto",
             rgba = _decode_dds_as_rgba(source, DEFAULT_TEXCONV, work, tag, e_cores_only=e_cores_only)
             try:
                 rgb = _upscale_rgb(rgba.convert("RGB"), DEFAULT_REALESRGAN, resolved_model, compute_mode=compute_mode,
-                                   wrap=wrap, e_cores_only=e_cores_only, cancel_event=cancel_event)
+                                   work_dir=work, tag=tag, gpu_id=gpu_id, wrap=wrap, e_cores_only=e_cores_only,
+                                   cancel_event=cancel_event)
             except InterruptedError as exc:
                 raise BuildCancelled(str(exc)) from exc
             target = rgb if rgb.size == size else rgb.resize(size, Image.Resampling.LANCZOS)
@@ -137,7 +138,7 @@ def upscaled_top(packages, package, entry, work, tag, wrap, compute_mode="auto",
             rgba = _decode_dds_as_rgba(source, DEFAULT_TEXCONV, work, tag, e_cores_only=e_cores_only)
         target.putalpha(rgba.getchannel("A").resize(size, Image.Resampling.LANCZOS))
     encoded = _texconv_encode(target, fourcc, str(extra_mips), DEFAULT_TEXCONV, work, tag,
-                              wrap=wrap, e_cores_only=e_cores_only, include_header=True)
+                              wrap=wrap, e_cores_only=e_cores_only, include_header=True, gpu_id=gpu_id)
     result = checked_dds(encoded)
     if (result["width"], result["height"], result["mips"], result["fourcc"]) != (*size, extra_mips, fourcc):
         raise ValueError(f"Unexpected encoded top mip for {entry}: {result}")
@@ -145,7 +146,8 @@ def upscaled_top(packages, package, entry, work, tag, wrap, compute_mode="auto",
     return source, info, encoded, result
 
 
-def _upscale_dxt5nm(src: Image.Image, size, model, work, tag, compute_mode, e_cores_only, cancel_event) -> Image.Image:
+def _upscale_dxt5nm(src: Image.Image, size, model, work, tag, compute_mode, e_cores_only, cancel_event,
+                    gpu_id: int = 0) -> Image.Image:
     """AI-upscale a WoT DXT5nm normal (X in alpha, Y in green, red mask) the way tank ANMs are."""
     import numpy as np
     from PIL import Image
@@ -155,7 +157,7 @@ def _upscale_dxt5nm(src: Image.Image, size, model, work, tag, compute_mode, e_co
     try:
         up = np.asarray(_upscale_rgb(
             Image.fromarray(packed, "RGB"), DEFAULT_REALESRGAN, model, "4", 256, work, tag,
-            compute_mode=compute_mode, e_cores_only=e_cores_only, cancel_event=cancel_event,
+            gpu_id=gpu_id, compute_mode=compute_mode, e_cores_only=e_cores_only, cancel_event=cancel_event,
         ).resize(size, Image.Resampling.LANCZOS))
     except InterruptedError as exc:
         raise BuildCancelled(str(exc)) from exc
@@ -184,7 +186,7 @@ def _with_source_blue(target: Image.Image, source: Image.Image) -> Image.Image:
 
 def upscaled_companion(packages, package, entry, work, tag, compute_mode="auto", scale=2, *,
                        e_cores_only=True, cache_dir=None, cancel_event: Optional[threading.Event] = None,
-                       eff_scale_override: Optional[int] = None):
+                       eff_scale_override: Optional[int] = None, gpu_id: int = 0):
     """Upscale a DXT5nm normal with the tank ANM model (Lanczos when it is not installed)."""
     from PIL import Image
 
@@ -217,13 +219,14 @@ def upscaled_companion(packages, package, entry, work, tag, compute_mode="auto",
             if model == "lanczos":
                 target = _resize_rgba_unpremultiplied(rgba, size)
             else:
-                target = _upscale_dxt5nm(rgba, size, model, work, tag, compute_mode, e_cores_only, cancel_event)
+                target = _upscale_dxt5nm(rgba, size, model, work, tag, compute_mode, e_cores_only, cancel_event,
+                                         gpu_id=gpu_id)
             target = _normalize_dxt5nm(target)
             _save_png(target, cache_path)
     target = _with_source_blue(target, rgba)
     fourcc = info["fourcc"]
     encoded = _texconv_encode(target, fourcc, str(extra_mips), DEFAULT_TEXCONV, work, tag,
-                              wrap=False, e_cores_only=e_cores_only, include_header=True, uniform=True)
+                              wrap=False, e_cores_only=e_cores_only, include_header=True, gpu_id=gpu_id, uniform=True)
     result = checked_dds(encoded)
     if (result["width"], result["height"], result["mips"], result["fourcc"]) != (*size, extra_mips, fourcc):
         raise ValueError(f"Unexpected encoded top mip for {entry}: {result}")
@@ -400,7 +403,7 @@ def attachment_archive_matches(path, assets, *, scale=2, model=MODEL, verify_mem
 
 
 def build_attachment_wotmod(game_dir, out_dir, assets, *, compute_mode="auto", e_cores_only=True,
-                            progress_cb=None, cancel_event=None, scale=2, model=MODEL, cache_dir=None):
+                            progress_cb=None, cancel_event=None, scale=2, model=MODEL, cache_dir=None, gpu_id: int = 0):
     """Build one shared archive and atomically replace it only after validation."""
     records, recipe = _assets_and_recipe(assets, scale, model)
     output = Path(out_dir) / ATTACHMENT_WOTMOD
@@ -426,12 +429,12 @@ def build_attachment_wotmod(game_dir, out_dir, assets, *, compute_mode="auto", e
                     original, info, top_data, top = upscaled_companion(
                         packages, asset["package"], entry, work, tag, compute_mode, scale,
                         e_cores_only=e_cores_only, cancel_event=cancel_event, eff_scale_override=factor,
-                        cache_dir=cache_dir)
+                        cache_dir=cache_dir, gpu_id=gpu_id)
                 else:
                     original, info, top_data, top = upscaled_top(
                         packages, asset["package"], entry, work, tag, False, compute_mode, scale,
                         e_cores_only=e_cores_only, cancel_event=cancel_event, model=model, eff_scale_override=factor,
-                        cache_dir=cache_dir)
+                        cache_dir=cache_dir, gpu_id=gpu_id)
                 extra = factor.bit_length() - 1
                 width, height, fourcc = top["width"], top["height"], info["fourcc"]
                 payload = top_data[128:] + original[128:] + low_data[128:]

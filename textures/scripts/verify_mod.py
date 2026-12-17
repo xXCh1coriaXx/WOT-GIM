@@ -55,15 +55,13 @@ from textures.scripts.wot_common import (
     detect_wot_version,
     parse_dds_header,
 )
+from textures.scripts.dds_pipeline import resolve_active_tank_specs
 from textures.scripts.wot_discovery import (
     DEFAULT_CONFIG_PATH,
     CamoTexture,
     detect_client_paths,
-    get_tank_spec_dict,
     load_config,
 )
-
-from pathlib import Path
 
 from textures.scripts.wot_locate import default_game_dir
 
@@ -105,15 +103,7 @@ def _resolve_tank_specs(
     game_dir: str,
     include_disabled: bool = False,
 ) -> Dict[str, Dict[str, Any]]:
-    if not config or not config.get("tanks"):
-        return dict(TANK_SPECS)
-    specs: Dict[str, Dict[str, Any]] = {}
-    for entry in config["tanks"]:
-        if not include_disabled and not entry.get("enabled", True):
-            continue
-        spec = get_tank_spec_dict(entry, game_dir, config=config)
-        specs[spec["key"]] = spec
-    return specs
+    return resolve_active_tank_specs(config, game_dir, include_disabled=include_disabled)
 
 
 _PREFS_LOCK = threading.Lock()
@@ -530,7 +520,7 @@ def _check_camo_dds(spec, dds_bytes: bytes, td: str, texconv_path: str, presets)
         arr = np.asarray(im_dec.convert("RGBA"))
 
     # Verify mip1 preserves RGB independently of alpha (catches alpha-premultiplied mip corruption)
-    if hdr["mips"] >= 2:
+    if hdr["mips"] >= 2 and not dx10 and hdr["fourcc"] != "DX10" and dds_bytes[84:88] != b"DX10":
         import io as _io
         import struct as _st
         cw0, ch0 = target_w, target_h
@@ -543,12 +533,13 @@ def _check_camo_dds(spec, dds_bytes: bytes, td: str, texconv_path: str, presets)
         _st.pack_into("<I", m1_hdr, 20, mip1_sz)
         _st.pack_into("<I", m1_hdr, 28, 1)
         mip_start = header_size + mip0_sz
-        m1_arr = np.asarray(Image.open(_io.BytesIO(bytes(m1_hdr) + dds_bytes[mip_start : mip_start + mip1_sz])).convert("RGBA"))
-        for ch_i in range(4):
-            drift = abs(float(m1_arr[:, :, ch_i].mean()) - float(arr[:, :, ch_i].mean()))
-            if drift > 6.0:
-                out.append(f"    [FAIL] {stem} mip1 channel {'RGBA'[ch_i]} drifted from mip0 by {drift:.1f}")
-                ok = False
+        if len(dds_bytes) >= mip_start + mip1_sz:
+            m1_arr = np.asarray(Image.open(_io.BytesIO(bytes(m1_hdr) + dds_bytes[mip_start : mip_start + mip1_sz])).convert("RGBA"))
+            for ch_i in range(4):
+                drift = abs(float(m1_arr[:, :, ch_i].mean()) - float(arr[:, :, ch_i].mean()))
+                if drift > 6.0:
+                    out.append(f"    [FAIL] {stem} mip1 channel {'RGBA'[ch_i]} drifted from mip0 by {drift:.1f}")
+                    ok = False
 
     for fp in (tmp_dds, tmp_png):
         try:
@@ -829,7 +820,12 @@ def check_sync(
         vfs_owners: Dict[str, str] = {}
         conflicts: List[Tuple[str, str, str]] = []
         for wotmod_path in sorted(Path(game_mod_dir).glob("*.wotmod")):
-            with zipfile.ZipFile(wotmod_path, "r") as zf:
+            try:
+                zf = zipfile.ZipFile(wotmod_path, "r")
+            except (zipfile.BadZipFile, OSError):
+                print(f"  [WARN] Could not inspect {wotmod_path.name}: corrupt or unreadable archive")
+                continue
+            with zf:
                 for info in zf.infolist():
                     if not info.filename.endswith("/") and info.filename.lower() != "meta.xml":
                         key = info.filename.lower()

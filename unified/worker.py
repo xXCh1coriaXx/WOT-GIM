@@ -197,6 +197,7 @@ def _run_probe_compute(args: argparse.Namespace, emitter: _JsonLineEmitter) -> i
         }
         if probe.get("dgpu_name"):
             data["dgpu_name"] = probe["dgpu_name"]
+        data["directml"] = hw_compute.directml_status()
     else:
         data = hw_compute.detect_compute_devices()
     emitter.emit("result", ok=True, message="ok", data=data)
@@ -408,6 +409,7 @@ def _build_runtime(cfg: Dict[str, Any], deployment: Any, explicit_mark: Any = No
         output = build_attachment_wotmod(
             rt["game_dir"], paths["out_dir"], assets, compute_mode=rt["attachment_compute_mode"],
             e_cores_only=rt["e_cores_only"], progress_cb=pcb, cancel_event=ce, cache_dir=paths["attachment_cache_dir"],
+            gpu_id=rt["gpu_id"],
         )
         deployment.require_current(game_closed=True)
         sync_attachment_package(output, deployment.mods_dir, ce)
@@ -515,6 +517,8 @@ def _run_apply_core(args: argparse.Namespace, emitter: _JsonLineEmitter, cancel_
         def _run_cleanup(pcb: Any, ce: threading.Event) -> Optional[Dict[str, Any]]:
             rt = ops["load_rt"]()
             deployment.require_current(game_closed=True)
+            if needs_refresh and not (plan["core_build"] or plan["core_sync"]):
+                deployment.remember_vehicle_data()
             cleanup_sync_packages(rt["mods_dir"], rt["paths"]["out_dir"], plan)
             return _refresh_data_cache(pcb, ce) if needs_refresh else None
 
@@ -522,7 +526,11 @@ def _run_apply_core(args: argparse.Namespace, emitter: _JsonLineEmitter, cancel_
         if needs_refresh:
             core_prereqs = ["cleanup"]
     elif needs_refresh and not core_prereqs:
-        subjobs.append(("Refresh vehicle data cache", "data_cache", _refresh_data_cache, {"exclusive": True}))
+        def _run_refresh(pcb: Any, ce: threading.Event) -> Dict[str, Any]:
+            deployment.remember_vehicle_data()
+            return _refresh_data_cache(pcb, ce)
+
+        subjobs.append(("Refresh vehicle data cache", "data_cache", _run_refresh, {"exclusive": True}))
         core_prereqs = ["data_cache"]
 
     if do_native:
@@ -714,7 +722,6 @@ def _run_setup(args: argparse.Namespace, emitter: _JsonLineEmitter, cancel_event
 
 
 def _run_migrate(args: argparse.Namespace, emitter: _JsonLineEmitter, cancel_event: threading.Event) -> int:
-    from textures.scripts import ov_upscaler
     from textures.scripts.wot_discovery import CONFIG_IO_LOCK, normalize_paths, save_config
     from unified.unified_core import (
         ensure_unified_config,
@@ -753,7 +760,6 @@ def _run_migrate(args: argparse.Namespace, emitter: _JsonLineEmitter, cancel_eve
             fresh = ensure_unified_config(args.config)
             fresh["paths"] = norm_paths
             save_config(fresh, args.config)
-        ov_upscaler.set_ov_cache_dir(new_paths["ov_cache_dir"])
         emitter.emit("result", ok=True, moved=False, paths=new_paths, message="Storage folders updated")
         return 0
 
@@ -764,7 +770,6 @@ def _run_migrate(args: argparse.Namespace, emitter: _JsonLineEmitter, cancel_eve
             fresh["paths"] = norm_paths
             save_config(fresh, args.config)
         cleanup = finalize_storage_migration_cleanup(res["copied_sources"])
-    ov_upscaler.set_ov_cache_dir(new_paths["ov_cache_dir"])
     emitter.emit("result", ok=True, moved=True, paths=new_paths, message="Storage folders moved",
                  data={**res, "cleanup": cleanup})
     return 0

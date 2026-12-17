@@ -426,7 +426,7 @@ _GPU_VENDORS = {0x10DE: "NVIDIA", 0x1002: "AMD", 0x1022: "AMD", 0x8086: "Intel"}
 
 
 def list_gpu_adapters() -> List[Dict[str, Any]]:
-    """Hardware DXGI adapters: [{"name", "vendor", "vendor_id", "vram_bytes"}]; [] when unknown.
+    """Hardware DXGI adapters: [{"index", "name", "vendor", "vendor_id", "vram_bytes", "driver"}]; [] when unknown.
 
     DedicatedVideoMemory is used instead of the registry because integrated GPUs report shared
     system memory there (an iGPU can show 11+ GB), while their dedicated memory stays small.
@@ -450,6 +450,8 @@ def list_gpu_adapters() -> List[Dict[str, Any]]:
         return ctypes.WINFUNCTYPE(restype, ctypes.c_void_p, *argtypes)(vtable[index])
 
     dxgi_adapter_flag_software = 2
+    # IID_IDXGIDevice {54ec77fa-1377-44e6-8c32-88fd5f44c84c}: CheckInterfaceSupport returns the UMD driver version.
+    iid_dxgi_device = _Guid(0x54EC77FA, 0x1377, 0x44E6, (ctypes.c_ubyte * 8)(0x8C, 0x32, 0x88, 0xFD, 0x5F, 0x44, 0xC8, 0x4C))
     # IID_IDXGIFactory1 {770aae78-f26f-4dba-a829-253c83d1b387}
     iid = _Guid(0x770AAE78, 0xF26F, 0x4DBA, (ctypes.c_ubyte * 8)(0xA8, 0x29, 0x25, 0x3C, 0x83, 0xD1, 0xB3, 0x87))
     try:
@@ -472,11 +474,16 @@ def list_gpu_adapters() -> List[Dict[str, Any]]:
                 desc = _AdapterDesc1()
                 get_desc1 = _method(adapter, 10, ctypes.c_long, ctypes.POINTER(_AdapterDesc1))
                 if get_desc1(adapter, ctypes.byref(desc)) == 0 and not desc.Flags & dxgi_adapter_flag_software:
+                    umd = ctypes.c_int64()
+                    check = _method(adapter, 9, ctypes.c_long, ctypes.POINTER(_Guid), ctypes.POINTER(ctypes.c_int64))
+                    v = umd.value if check(adapter, ctypes.byref(iid_dxgi_device), ctypes.byref(umd)) == 0 else 0
                     adapters.append({
+                        "index": index,  # DXGI enumeration order = DirectML device_id
                         "name": desc.Description.strip(),
                         "vendor": _GPU_VENDORS.get(int(desc.VendorId), "Other"),
                         "vendor_id": int(desc.VendorId),
                         "vram_bytes": int(desc.DedicatedVideoMemory),
+                        "driver": ".".join(str(v >> sh & 0xFFFF) for sh in (48, 32, 16, 0)) if v else "",
                     })
             finally:
                 _method(adapter, 2, ctypes.c_ulong)(adapter)
@@ -497,4 +504,15 @@ def detect_compute_devices() -> Dict[str, Any]:
     """Returns CPU topology and safely probes OpenVINO NPU / iGPU device availability."""
     info = dict(_detect_compute_devices_cached())
     info["openvino_devices"] = list(info["openvino_devices"])
+    info["directml"] = directml_status()
     return info
+
+
+def directml_status() -> Dict[str, Any]:
+    """DirectML readiness, never cached: installing the wheel or models must show without a restart."""
+    try:
+        from textures.scripts import dml_upscaler
+
+        return dml_upscaler.status()
+    except Exception as exc:
+        return {"ready": False, "gpu": None, "reason": f"DirectML check failed: {exc}"}

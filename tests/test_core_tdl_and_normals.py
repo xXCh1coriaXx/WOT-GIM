@@ -67,6 +67,7 @@ class TestCoreTdlAndNormalPreviews(unittest.TestCase):
         vk_out = Image.new("RGB", (128, 128), (11, 22, 33))
         ov_out = Image.new("RGB", (128, 128), (44, 55, 66))
         with (
+            mock.patch.object(texture_upscale_runner, "_should_use_dml", return_value=False),
             mock.patch.object(texture_upscale_runner, "_should_use_openvino", return_value=True),
             mock.patch.object(texture_upscale_runner, "_has_realesrgan_model", return_value=True),
             mock.patch.object(texture_upscale_runner, "_has_non_intel_openvino_gpu", return_value=True),

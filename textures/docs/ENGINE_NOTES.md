@@ -8,6 +8,8 @@
 
 ## Active Architecture & Limits
 
+Upscaling: optional DirectML (`requirements-directml.txt`, FP32 `tools/onnx_models/`, ≤1/255 vs CPU) owns dGPU inference, else OpenVINO/NCNN. Tiles ≤1024² (bigger single passes corrupt); RRDB 512 (1024 hit TDR), shrunk when a batch nears TDR; sessions 3/2/1 by VRAM (more overcommits). Each model is CPU-checked once per card+driver (`directml_check.json`); a device reset turns DML off until restart. New `_ANM` SD levels: per-level Lanczos X/Y + clamp, box red (seam −5–7% vs texconv).
+
 Ships `loadrate` 120, precache OFF.
 
 | Setting | Enthusiast | Midrange | Meaning |
@@ -41,6 +43,7 @@ Object 95 is shared; global 16× changes hard surfaces with tanks (per-draw swap
 - Do not enable AUTO or loadrate 60/90 without warm runs (2026-12-09 badge showed 8K MIP0 under AUTO/60).
 - Do not raise pools or set `nolimits` ≥16191 (limit gate `0x014bd9a6/0x014be7aa`; engine ignores DXGI budget). AMD RMV/RGP/RDP don't support this D3D11 game.
 - Map upscaling removed (`PBS_tiled_atlas_global` uses `2×blue`; rocks need `_AM`, `_GBMT`, half `_MAO`).
+- Linear-light `_AM` mips: stock SD is gamma-made (4/4 MBT-B); linear raised splice colour shift 12–26%. DML FP16 is ≤3/255 off.
 
 ## Traps & Verification
 

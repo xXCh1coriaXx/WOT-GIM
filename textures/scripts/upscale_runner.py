@@ -29,6 +29,11 @@ try:
 except ImportError:
     ov_upscaler = None
 
+try:
+    from textures.scripts import dml_upscaler
+except ImportError:
+    dml_upscaler = None
+
 _NCNN_LOCK = threading.Lock()
 
 def _has_realesrgan_model(esr_path: str, model_name: str) -> bool:
@@ -42,15 +47,27 @@ def _has_realesrgan_model(esr_path: str, model_name: str) -> bool:
     )
 
 
+def _openvino_importable() -> bool:
+    try:
+        import openvino  # noqa: F401
+        return True
+    except Exception:
+        return False
+
+
 def _has_ai_model(esr_path: str, model_name: str, use_npu: bool = True) -> bool:
-    """Returns True if model_name is available via OpenVINO or NCNN."""
+    """Returns True if model_name is available via DirectML, OpenVINO or NCNN."""
+    if _has_realesrgan_model(esr_path, model_name):
+        return True
+    if dml_upscaler is not None and dml_upscaler.can_run(model_name):
+        return True
     if ov_upscaler is not None:
         try:
-            if ov_upscaler.has_openvino_model(model_name):
+            if ov_upscaler.has_openvino_model(model_name) and _openvino_importable():
                 return True
         except Exception:
             pass
-    return _has_realesrgan_model(esr_path, model_name)
+    return False
 
 
 def _run_realesrgan_rgb(
@@ -76,11 +93,12 @@ def _run_realesrgan_rgb(
     else:
         actual_work_dir = work_dir
 
-    in_arr = np.asarray(rgb_im.convert("RGB"))
+    rgb_only = rgb_im.convert("RGB")
+    in_arr = np.asarray(rgb_only)
     in_is_nonflat = bool(np.any(in_arr != in_arr[0, 0]))
     in_png = os.path.join(actual_work_dir, f"{tag}_in.png")
     out_png = os.path.join(actual_work_dir, f"{tag}_out.png")
-    rgb_im.save(in_png, format="PNG", compress_level=1)
+    rgb_only.save(in_png, format="PNG", compress_level=1)
 
     tile_candidates = [tile_size]
     for fallback_tile in (128, 64):
@@ -213,6 +231,19 @@ def effective_texture_compute_mode(compute_mode: str, use_npu: bool) -> str:
     return "+".join(part for part in mode.split("+") if part != "npu") or "gpu"
 
 
+def _should_use_dml(model: str, compute_mode: str, gpu_id: int) -> bool:
+    """DirectML owns discrete-GPU inference whenever the GPU is allowed and the ONNX model exists."""
+    if dml_upscaler is None or gpu_id < 0:
+        return False
+    mode = (compute_mode or "auto").strip().lower()
+    if not (mode.startswith("auto") or "gpu" in mode.split("+")):
+        return False
+    try:
+        return dml_upscaler.can_run(model)
+    except Exception:
+        return False
+
+
 def _should_use_openvino(model: str, esr_path: str, use_npu: bool, compute_mode: str) -> bool:
     """Decides whether to route AI upscaling to OpenVINO vs Vulkan NCNN."""
     if ov_upscaler is None or not ov_upscaler.has_openvino_model(model):
@@ -295,11 +326,20 @@ def _upscale_rgb(
     compute_mode: str = "auto",
     cancel_event: Optional[threading.Event] = None,
 ) -> Image.Image:
-    """Routes RGB AI upscaling across Intel NPU (OpenVINO) and dGPU (Vulkan NCNN) in parallel."""
+    """Routes RGB AI upscaling: DirectML on a discrete GPU, else OpenVINO (NPU/iGPU/CPU) and Vulkan NCNN."""
     global _OV_INFLIGHT
     _check_cancel(cancel_event)
     compute_mode = effective_texture_compute_mode(compute_mode, use_npu)
     mode = compute_mode
+    if _should_use_dml(model, mode, gpu_id):
+        try:
+            return dml_upscaler.upscale_rgb_dml(
+                rgb_im, model, wrap=wrap, pad=max(pad_px, dml_upscaler.TILE_PAD), cancel_event=cancel_event
+            )
+        except InterruptedError as exc:
+            raise BuildCancelled(str(exc)) from exc
+        except Exception as exc:
+            print(f"      [WARN] DirectML failed on {tag} ({exc}); falling back to OpenVINO/NCNN.")
     use_ov = _should_use_openvino(model, esr_path, use_npu, compute_mode)
     has_ncnn = bool(esr_path and os.path.isfile(esr_path) and _has_realesrgan_model(esr_path, model))
     if not use_ov and mode in ("cpu", "npu", "npu+cpu", "cpu+npu"):
