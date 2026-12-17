@@ -70,6 +70,13 @@ class WorkerProtocolTests(unittest.TestCase):
         self.assertEqual(events[:2], [("start", "core"), ("end", "core")])
         self.assertEqual(len(events), 6)
 
+    def test_max_parallel_subjobs_bounds(self):
+        self.assertEqual(worker._max_parallel_subjobs(4), 1)
+        self.assertEqual(worker._max_parallel_subjobs(7), 1)
+        self.assertEqual(worker._max_parallel_subjobs(8), 2)
+        self.assertEqual(worker._max_parallel_subjobs(10), 2)
+        self.assertEqual(worker._max_parallel_subjobs(16), 2)
+
 class ShadowsRoutesAndApiTests(unittest.TestCase):
     def test_build_attachments_target_invokes_build_attachments(self):
         from argparse import Namespace

@@ -345,11 +345,18 @@ function currentSyncPlan(diff) {
   return { plan: syncPlanPreview.plan ?? null, error: syncPlanPreview.error ?? "" };
 }
 
+function needsVerifiedCoreRepair() {
+  return Boolean(state.verifiedCoreRepair && state.verifiedCoreRepair === state.draft?.game_dir);
+}
+
 function currentApplyState() {
   // Job progress only needs the live queue, never a full diff or a new plan.
   if (state.jobRunning) return computeApplyState({ status: state.status, jobs: state.jobs, jobRunning: true });
   const diff = computeConfigDiff(state.savedConfig, state.draft);
-  const { plan, error } = currentSyncPlan(diff);
+  let { plan, error } = currentSyncPlan(diff);
+  if (needsVerifiedCoreRepair() && plan?.valid && !plan.package_errors?.length) {
+    plan = { ...plan, core_build: true, core_sync: false };
+  }
   const tankNames = {};
   const addTankName = (entry, wotmod = entry?.wotmod) => {
     if (!entry) return;
@@ -461,6 +468,9 @@ function renderGraphicsChanges(model) {
   const saved = state.savedConfig?.shadows;
   const draft = state.draft?.shadows;
   const rows = [];
+  if (model.units?.some((unit) => unit.id === "core" && unit.action === "build")) {
+    rows.push(["Graphics pack", "Rebuild"]);
+  }
   if (saved && draft) {
     for (const option of document.querySelectorAll("#panel-shadows [data-option]")) {
       const key = option.dataset.option;
@@ -490,6 +500,15 @@ export function renderApplyArea() {
   if (!hero || !bar) return;
   const model = currentApplyState();
   if (state.page === "shadows") renderGraphicsChanges(model);
+  if ($("verifyDialog")?.open) {
+    const repair = model.units.some((unit) => unit.id === "core");
+    $("verifyRepair").hidden = !repair;
+    const apply = model.buttons.find((button) => button.id === "apply");
+    $("verifyApply").disabled = !apply || apply.disabled || state.gameRunning !== false;
+    $("verifyRepairNote").textContent = state.gameRunning
+      ? "Close World of Tanks to apply."
+      : "Apply updates the graphics pack and all other pending changes.";
+  }
   trackFirstStart(model);
   syncGamePolling(model);
   if (state.page === "tanks") renderApplyInto(hero, model, { compact: false });
@@ -509,7 +528,10 @@ async function applyToGame() {
       return;
     }
     // No apply_native: the graphics patch follows the Graphics settings, as the old Dashboard button did.
-    await triggerAction("/api/actions/apply-core", {}, "Applying");
+    // Skip only the host's already_synced shortcut. The worker plans and
+    // validates the actual work, including ownership and game-running checks.
+    const options = needsVerifiedCoreRepair() ? { force: true } : {};
+    await triggerAction("/api/actions/apply-core", options, "Applying");
   } catch (err) {
     toast(`Could not apply: ${err.message}`, "err");
   } finally {
@@ -590,6 +612,11 @@ const APPLY_ACTIONS = {
 };
 
 function bindApplyArea() {
+  $("verifyApply").addEventListener("click", () => {
+    if (state.gameRunning !== false || state.jobRunning) return;
+    $("verifyDialog").close();
+    applyToGame();
+  });
   for (const id of ["applyHero", "applyBar"]) {
     $(id).addEventListener("click", (event) => {
       const button = event.target.closest("[data-apply-action]");

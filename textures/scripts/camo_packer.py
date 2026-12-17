@@ -118,6 +118,7 @@ def get_camo_rgba(
             loaded = _load_cache_png(cached_png, (target_w, target_h))
             print(f"    [CACHE HIT] Loaded {os.path.basename(cached_png)}")
             loaded.info["gim_cache_hit"] = True
+            loaded.info["gim_cache_path"] = cached_png
             return loaded
         except (OSError, UnidentifiedImageError) as exc:
             print(f"    [WARN] Corrupt cached PNG {os.path.basename(cached_png)} ({exc}); rebuilding...")
@@ -127,6 +128,7 @@ def get_camo_rgba(
             loaded = _load_cache_png(legacy_cached_png, (target_w, target_h))
             print(f"    [CACHE HIT LEGACY] Loaded {os.path.basename(legacy_cached_png)}")
             loaded.info["gim_cache_hit"] = True
+            loaded.info["gim_cache_path"] = legacy_cached_png
             return loaded
         except (OSError, UnidentifiedImageError) as exc:
             print(f"    [WARN] Corrupt cached PNG {os.path.basename(legacy_cached_png)} ({exc}); rebuilding...")
@@ -166,6 +168,7 @@ def get_camo_rgba(
         im = Image.merge("RGBA", (*rgb.split(), mask(src_im.getchannel("A"))))
 
     _save_cache_png(im, cached_png)
+    im.info["gim_cache_path"] = cached_png
     return im
 
 # ==============================================================================

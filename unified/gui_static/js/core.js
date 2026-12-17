@@ -525,6 +525,19 @@ export function connectSSE() {
     return null;
   }
 
+  // The host's fast status checks for a signature marker. Verify compares
+  // the actual recipe, so a routine status refresh cannot clear this result.
+  function rememberCoreCheck(outcome) {
+    const core = outcome?.checks?.find((check) => check.name === "Graphics pack");
+    if (core) {
+      state.verifiedCoreRepair = !core.ok && core.repair === "core_build"
+        ? state.savedConfig?.game_dir : null;
+    } else if (outcome?.ok && (["apply", "stock"].includes(outcome.action)
+        || (outcome.action === "rebuild" && ["core", "all"].includes(outcome.target)))) {
+      state.verifiedCoreRepair = null;
+    }
+  }
+
   let receivedState = false;
   es.addEventListener("state", (ev) => {
     const snapshot = JSON.parse(ev.data);
@@ -547,6 +560,7 @@ export function connectSSE() {
       state.lastOutcome = null;
     }
     // A first-start setup step waiting for its job to end (after a dropped connection) gets the outcome the server kept.
+    if (!snapshot.running) rememberCoreCheck(state.lastOutcome);
     if (!snapshot.running) resolveDoneWaiters(state.lastOutcome);
     renderActivityQueue();
     updateBuildingBadges();
@@ -629,6 +643,7 @@ export function connectSSE() {
       state.lastOutcome = inferred && !d.action ? { ...inferred, ...d } : d;
       lastActionInfo = null;
       const failed = isRealFailure(state.lastOutcome);
+      rememberCoreCheck(state.lastOutcome);
       if (d.checks) showVerifyResults(d.checks);
       else toast(d.message || (d.ok === false ? "That didn't finish." : "Done."), d.ok !== false ? "ok" : d.cancelled ? "warn" : "err");
       if (d.data_cache_refreshed) toast("The next game start takes a little longer.");

@@ -200,6 +200,7 @@ def stamp_mip_badges(im: Image.Image, tex_name: str, mip_level: int, *, label: s
         return im
 
     out = im.copy()
+    out.info.pop("gim_cache_path", None)
     draw = ImageDraw.Draw(out)
     w, h = out.size
     tag = _compute_mip_badge_tag(out.size, mip_level)
@@ -532,14 +533,24 @@ def _texconv_encode(
     ``uniform`` disables texconv's perceptual (luminance) channel weighting for BC1-3; use it
     for data textures (packed normals, camo masks) whose channels are not colour.
     """
-    # Uncompressed TGA feeds texconv byte-identical pixels ~10x faster than writing a PNG.
-    if im.mode in ("RGB", "RGBA"):
-        in_png = os.path.join(work_dir, f"{tag}_tc_in.tga")
-        im.save(in_png, format="TGA")
+    cached_src = im.info.get("gim_cache_path")
+    created_input = True
+    if isinstance(cached_src, str) and os.path.isfile(cached_src):
+        in_png = cached_src
+        created_input = False
+        prefix = f"{tag}_"
+        out_dds = os.path.join(work_dir, f"{prefix}{Path(cached_src).stem}.dds")
     else:
-        in_png = os.path.join(work_dir, f"{tag}_tc_in.png")
-        im.save(in_png, format="PNG", compress_level=1)
-    out_dds = os.path.join(work_dir, f"{tag}_tc_in.dds")
+        prefix = ""
+        # Uncompressed TGA feeds texconv byte-identical pixels ~10x faster than writing a PNG.
+        if im.mode in ("RGB", "RGBA"):
+            in_png = os.path.join(work_dir, f"{tag}_tc_in.tga")
+            src_im = im.convert("RGB") if (fourcc.upper() == "DXT1" and im.mode == "RGBA") else im
+            src_im.save(in_png, format="TGA")
+        else:
+            in_png = os.path.join(work_dir, f"{tag}_tc_in.png")
+            im.save(in_png, format="PNG", compress_level=1)
+        out_dds = os.path.join(work_dir, f"{tag}_tc_in.dds")
     cmd = [texconv_path, "-f", fourcc, "-m", mips_arg, "-sepalpha"]
     if fourcc.upper().startswith(("BC7", "BC6H")):
         cmd.extend(["-gpu", str(gpu_id)])
@@ -547,6 +558,8 @@ def _texconv_encode(
         cmd.append("-wrap")
     if uniform:
         cmd.extend(["-bc", "u"])
+    if prefix:
+        cmd.extend(["-px", prefix])
     cmd.extend(["-y", "-o", work_dir, in_png])
     res = run_subprocess_ecore(cmd, e_cores_only=e_cores_only, text=True)
     if res.returncode != 0 or not os.path.isfile(out_dds):
@@ -554,7 +567,8 @@ def _texconv_encode(
     with open(out_dds, "rb") as f:
         data = f.read()
     try:
-        os.remove(in_png)
+        if created_input:
+            os.remove(in_png)
         os.remove(out_dds)
     except OSError:
         pass

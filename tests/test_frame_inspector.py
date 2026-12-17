@@ -70,8 +70,12 @@ class InspectorRouteTests(unittest.TestCase):
         with mock.patch.object(capture_api, "open_replay") as launch:
             self.tools.action(self.cfg, {"action": "launch", "replay": replay.name})
             launch.assert_called_once_with(self.root, replay)
-            self.assertEqual(self.act("launch", replay="../config.json")[0], 400)
-        self.assertEqual(self.act("delete")[0], 400)
+            code, body = self.act("launch", replay="../config.json")
+            self.assertEqual(code, 400)
+            self.assertIn("Choose a replay", body.get("error", ""))
+        code, body = self.act("delete")
+        self.assertEqual(code, 400)
+        self.assertEqual(body.get("error"), "Unknown inspector action")
 
     def test_show_in_folder_selects_the_frame(self):
         frame = self.add_frame("wot_1_frame2.rdc")
@@ -128,6 +132,14 @@ class InspectorRouteTests(unittest.TestCase):
         status = self.root / capture_api.CAPTURE_STATUS
         status.write_text(json.dumps({"state": "ready", "message": "F10 is ready."}), encoding="utf-8")
         self.assertEqual(self.call("GET", TOOLS)[1]["capture"]["state"], "ready")
+
+    def test_post_inspector_preserves_stdin_payload_through_worker(self):
+        code, body = self.act("launch_capture", replay="missing.wotreplay", mods=True)
+        self.assertEqual(code, 400)
+        self.assertEqual(body.get("error"), "The replay file is missing or invalid")
+        code, body = self.act("show", name="gone.rdc")
+        self.assertEqual(code, 400)
+        self.assertEqual(body.get("error"), "This frame is gone. Click Refresh")
 
 
 class CaptureSessionTests(unittest.TestCase):

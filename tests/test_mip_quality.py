@@ -49,7 +49,7 @@ def fake_source(**kw):
 
 
 def _levels(w, h, mips_arg):
-    count = 1 if mips_arg == '1' else int(max(w, h)).bit_length()
+    count = int(max(w, h)).bit_length() if str(mips_arg) == '0' else int(mips_arg)
     return [(max(1, w >> i), max(1, h >> i)) for i in range(count)]
 
 
@@ -164,9 +164,9 @@ class AnmSdPathTests(unittest.TestCase):
         self.assertEqual(sd_anm[128:128 + len(anm[1]['payload'])], anm[1]['payload'])
         self.assertTrue(sd_anm.endswith(vanilla['T_hull_ANM'][128:]))
 
-        # AM: single full-chain encode (mips "0") is still used.
+        # AM: single encode of only the 2 newly generated mips (0..added_sd -> mips "2").
         am = [c for c in calls if 'T_hull_AM' in c['tag']]
-        self.assertEqual([(c['size'], c['mips']) for c in am], [((64, 32), '0')])
+        self.assertEqual([(c['size'], c['mips']) for c in am], [((64, 32), '2')])
         self.assertTrue(sd_am.endswith(vanilla['T_hull_AM'][128:]))
         self.assertEqual(parse_dds_header(sd_am[:128])['expected_size'], len(sd_am))
 

@@ -247,21 +247,22 @@ def _session(path: str, device_id: int) -> Any:
         if sess is not None:
             _SESSIONS[key] = sess  # most recently used last
             return sess
-        for old in [k for k in _SESSIONS if k[:2] == key[:2]]:
-            del _SESSIONS[old]
         limit = max_sessions((best_adapter(device_id) or {}).get("vram_bytes", 0))
-        while len(_SESSIONS) >= limit:
-            del _SESSIONS[next(iter(_SESSIONS))]
-        opts = ort.SessionOptions()
-        opts.enable_mem_pattern = False  # required by the DirectML EP
-        opts.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
-        opts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
-        opts.log_severity_level = 3
-        sess = ort.InferenceSession(path, opts, providers=[("DmlExecutionProvider", {"device_id": device_id})])
-        if "DmlExecutionProvider" not in sess.get_providers():
-            raise RuntimeError("DirectML provider unavailable")
-        _SESSIONS[key] = sess
-        return sess
+        with _GPU_LOCK:
+            for old in [k for k in _SESSIONS if k[:2] == key[:2]]:
+                del _SESSIONS[old]
+            while len(_SESSIONS) >= limit:
+                del _SESSIONS[next(iter(_SESSIONS))]
+            opts = ort.SessionOptions()
+            opts.enable_mem_pattern = False  # required by the DirectML EP
+            opts.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
+            opts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
+            opts.log_severity_level = 3
+            sess = ort.InferenceSession(path, opts, providers=[("DmlExecutionProvider", {"device_id": device_id})])
+            if "DmlExecutionProvider" not in sess.get_providers():
+                raise RuntimeError("DirectML provider unavailable")
+            _SESSIONS[key] = sess
+            return sess
 
 
 def _cpu_session(model_name, models_dir, e_cores_only=True):
@@ -285,9 +286,10 @@ def _cpu_session(model_name, models_dir, e_cores_only=True):
 def release_sessions() -> None:
     """Drops every cached session so DirectML frees its VRAM."""
     with _LOCK:
-        _SESSIONS.clear()
-        _CPU_SESSIONS.clear()
-        _WARM_SHAPES.clear()
+        with _GPU_LOCK:
+            _SESSIONS.clear()
+            _CPU_SESSIONS.clear()
+            _WARM_SHAPES.clear()
 
 
 def _is_device_lost(exc: BaseException) -> bool:
@@ -445,46 +447,53 @@ def upscale_rgb_dml(
         raise
     if not verdict["ok"]:
         raise RuntimeError(f"DirectML failed its accuracy check for {model_name} ({verdict['max_diff']}/255)")
-    sess = _session(path, device_id)
+    sess = None
+    try:
+        sess = _session(path, device_id)
 
-    arr = np.asarray(rgb_im.convert("RGB"), dtype=np.uint8)
-    h, w = arr.shape[:2]
-    plan_tile, plan_batch = plan_tiling(model_name, w, h, adapter["vram_bytes"] if adapter else 0)
-    batch = max(1, plan_batch if not batch_size else batch_size)
-    if tile_size is None:
-        tile = fit_tile(plan_tile, batch, float(verdict.get("ms") or 0))
-        cap = _TILE_CAP.get(model_name)
-        if cap and (not tile or tile > cap):
-            tile = cap
-    else:
-        tile = tile_size
-    out_arr = np.empty((h * SCALE, w * SCALE, 3), dtype=np.uint8)
-    cpu_fallback = lambda: _cpu_session(model_name, models_dir)  # noqa: E731
+        arr = np.asarray(rgb_im.convert("RGB"), dtype=np.uint8)
+        h, w = arr.shape[:2]
+        plan_tile, plan_batch = plan_tiling(model_name, w, h, adapter["vram_bytes"] if adapter else 0)
+        batch = max(1, plan_batch if not batch_size else batch_size)
+        if tile_size is None:
+            tile = fit_tile(plan_tile, batch, float(verdict.get("ms") or 0))
+            cap = _TILE_CAP.get(model_name)
+            if cap and (not tile or tile > cap):
+                tile = cap
+        else:
+            tile = tile_size
+        out_arr = np.empty((h * SCALE, w * SCALE, 3), dtype=np.uint8)
+        cpu_fallback = lambda: _cpu_session(model_name, models_dir)  # noqa: E731
 
-    while True:
-        padded, tasks, th, tw, pad_eff = _tiles(arr, tile, pad, wrap)
-        try:
-            slowest = _run_tiles(sess, padded, out_arr, tasks, (th, tw), pad_eff, batch, cpu_fallback, cancel_event)
-            if slowest > BATCH_BUDGET_S and max(th, tw) > MIN_TILE and tile_size is None:
-                with _LOCK:
-                    _TILE_CAP[model_name] = max(MIN_TILE, max(th, tw) // 2)
-                print(f"      [WARN] DirectML batch took {slowest:.2f} s; {model_name} uses "
-                      f"{_TILE_CAP[model_name]} px tiles from now on")
-            return Image.fromarray(out_arr, "RGB")
-        except InterruptedError:
-            raise
-        except Exception as exc:
-            release_sessions()  # a removed/reset device leaves every cached session unusable
-            if _is_device_lost(exc):
-                _disable(exc)
+        while True:
+            padded, tasks, th, tw, pad_eff = _tiles(arr, tile, pad, wrap)
+            try:
+                slowest = _run_tiles(sess, padded, out_arr, tasks, (th, tw), pad_eff, batch, cpu_fallback, cancel_event)
+                if slowest > BATCH_BUDGET_S and max(th, tw) > MIN_TILE and tile_size is None:
+                    with _LOCK:
+                        _TILE_CAP[model_name] = max(MIN_TILE, max(th, tw) // 2)
+                    print(f"      [WARN] DirectML batch took {slowest:.2f} s; {model_name} uses "
+                          f"{_TILE_CAP[model_name]} px tiles from now on")
+                return Image.fromarray(out_arr, "RGB")
+            except InterruptedError:
                 raise
-            if not _is_alloc_failure(exc):
-                raise
-            if batch > 1:
-                batch = 1
-            elif max(th, tw) > MIN_TILE:
-                tile = max(MIN_TILE, max(th, tw) // 2)
-            else:
-                raise
-            print(f"      [WARN] DirectML allocation failed; retrying with tile={tile} batch={batch}")
-            sess = _session(path, device_id)
+            except Exception as exc:
+                release_sessions()  # a removed/reset device leaves every cached session unusable
+                if _is_device_lost(exc):
+                    _disable(exc)
+                    raise
+                if not _is_alloc_failure(exc):
+                    raise
+                if batch > 1:
+                    batch = 1
+                elif max(th, tw) > MIN_TILE:
+                    tile = max(MIN_TILE, max(th, tw) // 2)
+                else:
+                    raise
+                print(f"      [WARN] DirectML allocation failed; retrying with tile={tile} batch={batch}")
+                with _GPU_LOCK:
+                    sess = None
+                sess = _session(path, device_id)
+    finally:
+        with _GPU_LOCK:
+            sess = None

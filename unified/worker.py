@@ -136,7 +136,10 @@ def _make_progress_cb(
     return _cb
 
 
-def _install_cancellation(cancel_event: threading.Event) -> None:
+_STDIN_PAYLOAD_COMMANDS = frozenset({"inspector-action"})
+
+
+def _install_cancellation(cancel_event: threading.Event, *, watch_stdin: bool = True) -> None:
     def _on_sig(_signum: int, _frame: Any) -> None:
         cancel_event.set()
 
@@ -147,6 +150,9 @@ def _install_cancellation(cancel_event: threading.Event) -> None:
                 signal.signal(sig, _on_sig)
             except (OSError, ValueError):
                 pass
+
+    if not watch_stdin:
+        return
 
     stdin = sys.stdin
     if stdin is not None and not getattr(stdin, "isatty", lambda: True)():
@@ -256,6 +262,11 @@ def _run_attachment_assets(args: argparse.Namespace, emitter: _JsonLineEmitter) 
 _CORE_ALONE = {"exclusive": True}
 
 
+def _max_parallel_subjobs(recommended_workers: int) -> int:
+    """Cap concurrent tank/camo subjobs to 2 so GPU tails overlap without 3-way RAM/disk contention."""
+    return min(2, max(1, int(recommended_workers) // 4))
+
+
 def _run_subjobs(
     subjobs: List[tuple],
     emitter: _JsonLineEmitter,
@@ -265,7 +276,7 @@ def _run_subjobs(
     from textures.scripts.dds_pipeline import BuildCancelled
 
     recommended = hw_compute.detect_cpu_topology()["recommended_workers"]
-    max_parallel = min(3, max(1, recommended // 3))
+    max_parallel = _max_parallel_subjobs(recommended)
     cond = threading.Condition()
     pending: List[Dict[str, Any]] = []
     statuses: Dict[str, str] = {}
@@ -387,7 +398,7 @@ def _build_runtime(cfg: Dict[str, Any], deployment: Any, explicit_mark: Any = No
     )
 
     recommended = hw_compute.detect_cpu_topology()["recommended_workers"]
-    max_parallel = min(3, max(1, recommended // 3))
+    max_parallel = _max_parallel_subjobs(recommended)
 
     def _load_rt() -> Dict[str, Any]:
         deployment.require_current()
@@ -989,13 +1000,14 @@ def main(argv: Optional[List[str]] = None) -> int:
     out_log = _LogStream(emitter, "info")
     err_log = _LogStream(emitter, "err")
     cancel_event = threading.Event()
-    _install_cancellation(cancel_event)
 
     try:
         parser = build_parser()
         args = parser.parse_args(argv)
     except SystemExit as exc:
         return int(exc.code) if isinstance(exc.code, int) else 2
+
+    _install_cancellation(cancel_event, watch_stdin=args.command not in _STDIN_PAYLOAD_COMMANDS)
 
     sys.stdout = out_log  # type: ignore[assignment]
     sys.stderr = err_log  # type: ignore[assignment]

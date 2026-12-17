@@ -48,6 +48,7 @@ struct InnerState {
     closing: bool,
     next_id: u64,
     revision: u64,
+    has_plan: bool,
     jobs: Vec<JobRecord>,
     last_outcome: Option<Value>,
     active_stdin: Option<ChildStdin>,
@@ -109,6 +110,7 @@ impl JobManager {
                 closing: false,
                 next_id: 1,
                 revision: 0,
+                has_plan: false,
                 jobs: Vec::new(),
                 last_outcome: None,
                 active_stdin: None,
@@ -262,6 +264,7 @@ impl JobManager {
             }
             g.running = true;
             g.cancel_requested = false;
+            g.has_plan = false;
             g.last_outcome = None;
             let id = g.next_id;
             g.next_id += 1;
@@ -339,6 +342,7 @@ impl JobManager {
                     tank,
                 });
             }
+            g.has_plan = true;
             g.jobs = next_jobs;
             g.revision += 1;
             json!({
@@ -500,11 +504,15 @@ impl JobManager {
                                     .get("target")
                                     .and_then(|v| v.as_str())
                                     .map(|s| s.to_string());
-                                let target_id = ev_job_id.unwrap_or(job_id);
-                                let idx = g
-                                    .jobs
-                                    .iter()
-                                    .position(|j| j.id == target_id)
+                                let idx = ev_job_id
+                                    .and_then(|id| g.jobs.iter().position(|j| j.id == id))
+                                    .or_else(|| {
+                                        if g.has_plan {
+                                            None
+                                        } else {
+                                            g.jobs.iter().position(|j| j.id == job_id)
+                                        }
+                                    })
                                     .or_else(|| {
                                         job_target.as_deref().and_then(|t| {
                                             g.jobs.iter().position(|j| j.target.as_deref() == Some(t))
@@ -524,7 +532,7 @@ impl JobManager {
                                     }
                                     job.id
                                 } else {
-                                    target_id
+                                    ev_job_id.unwrap_or(job_id)
                                 };
                                 g.revision += 1;
                                 let rev = g.revision;
@@ -639,9 +647,14 @@ impl JobManager {
             let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             let mut job_target: Option<String> = None;
             let mut job_label = String::new();
-            let multi = g.jobs.len() > 1;
+            let has_plan = g.has_plan;
             for job in g.jobs.iter_mut() {
-                if job.id == job_id || (multi && job.status == "running") {
+                let should_update = if has_plan {
+                    job.status == "running"
+                } else {
+                    job.id == job_id
+                };
+                if should_update {
                     job.status = if cancelled {
                         "cancelled".to_string()
                     } else if ok {
@@ -654,7 +667,7 @@ impl JobManager {
                     }
                     job.detail = message.to_string();
                 }
-                if job.id == job_id {
+                if !has_plan && job.id == job_id {
                     job_target = job.target.clone();
                     job_label = job.label.clone();
                 }
@@ -902,5 +915,76 @@ mod tests {
         let st2 = mgr.state();
         assert_eq!(st2["jobs"][1]["status"], "done");
         assert_eq!(st2["jobs"][1]["percent"], 100);
+    }
+
+    #[test]
+    fn finish_job_does_not_overwrite_completed_subjob_on_id_collision() {
+        let mgr = JobManager::new(PathBuf::from("."));
+        mgr.apply_plan_event(&json!({
+            "jobs": [
+                {"id": 1, "label": "Core", "target": "core", "status": "queued"},
+                {"id": 2, "label": "Pz Kpfw 55", "target": "pz_kpfw_55", "status": "queued"},
+                {"id": 3, "label": "SFAC 105", "target": "sfac_105", "status": "queued"},
+                {"id": 4, "label": "Camos", "target": "camos", "status": "queued"}
+            ]
+        }));
+        mgr.apply_subjob_event(&json!({"id": 1, "status": "done", "detail": "Done"}));
+        mgr.apply_subjob_event(&json!({"id": 2, "status": "done", "detail": "Done"}));
+        mgr.apply_subjob_event(&json!({"id": 3, "status": "running", "detail": "Running..."}));
+
+        // Parent job_id=2 collides with subjob id=2 ("Pz Kpfw 55", already done).
+        mgr.finish_job(
+            2,
+            false,
+            false,
+            "Apply to game exited with code -1073741819",
+            None,
+        );
+        let st = mgr.state();
+        let jobs = st["jobs"].as_array().unwrap();
+        assert_eq!(jobs[0]["status"], "done");
+        assert_eq!(jobs[1]["status"], "done");
+        assert_eq!(jobs[1]["detail"], "Done");
+        assert_eq!(jobs[2]["status"], "error");
+        assert_eq!(
+            jobs[2]["detail"],
+            "Apply to game exited with code -1073741819"
+        );
+        assert_eq!(jobs[3]["status"], "queued");
+    }
+
+    #[test]
+    fn finish_job_updates_single_planned_subjob_and_unplanned_job() {
+        let mgr = JobManager::new(PathBuf::from("."));
+        mgr.apply_plan_event(&json!({
+            "jobs": [
+                {"id": 1, "label": "Camos", "target": "camos", "status": "running"}
+            ]
+        }));
+        mgr.finish_job(5, false, false, "crashed", None);
+        let st = mgr.state();
+        assert_eq!(st["jobs"][0]["status"], "error");
+        assert_eq!(st["jobs"][0]["detail"], "crashed");
+
+        // Unplanned single job: has_plan is false and job id matches parent job_id.
+        let mgr2 = JobManager::new(PathBuf::from("."));
+        {
+            let mut g = mgr2.inner.lock().unwrap();
+            g.running = true;
+            g.has_plan = false;
+            g.jobs = vec![JobRecord {
+                id: 5,
+                label: "Verify".to_string(),
+                target: Some("verify".to_string()),
+                status: "running".to_string(),
+                percent: 0,
+                detail: "Running...".to_string(),
+                tank: None,
+            }];
+        }
+        mgr2.finish_job(5, false, false, "failed", None);
+        let st2 = mgr2.state();
+        assert_eq!(st2["jobs"][0]["status"], "error");
+        assert_eq!(st2["jobs"][0]["detail"], "failed");
     }
 }

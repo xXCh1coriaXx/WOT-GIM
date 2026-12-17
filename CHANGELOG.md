@@ -4,13 +4,26 @@
 
 ### Release note
 
-- **Tested with:** World of Tanks EU **v.2.4.2.2 #1018** (client build 2683203, released 17 December 2026). After a future game update the **Game program** options and the client-specific shader options (softer shadows, soft building shadows, SSR, water trails) pause by themselves until WOT G.I.M supports it, and a line under the header says so. Tank textures, camouflages, attachments and Camera Studio keep working.
-- **Quick start:** run `WOT-GIM-Setup-<version>.exe`, open WOT G.I.M and finish the Garage's first-start check, close World of Tanks, then click **Apply to game**. **Tools → Check installation** confirms what was installed. **Graphics → Remove everything from the game** puts the game back to stock. Uninstall from **Windows Settings → Apps** with WOT G.I.M closed. See the [README](README.md#install--set-up-in-3-steps) for details.
-- **Release check:** the installer was installed, applied, restarted, checked, and removed on a scratch copy of the client. Stock files and other people's mods stayed byte-identical.
+- **Tested with:** World of Tanks EU **v.2.4.2.2 #1018** (client build 2683203, released 17 December 2026), verified in game and on fresh scratch copies of the client. After a future game update, **Game program** options and client-specific shader/water options (softer shadows, soft building shadows, SSR, water trails, particle optimization) pause automatically until WOT G.I.M supports the new build, and a line under the header names them. Tank textures, camouflages, attachments, smoother ground blending, and Camera Studio keep working.
+- **Available features:**
+  - Local AI or **Fast (No AI)** tank texture upscaling (up to 8K), camouflages, and 3D attachments (2×), with a before/after viewer.
+  - **Graphics (Mod package):** softer tank and tree shadows, soft building shadows, extended SSR, water trails for every tank, and smoother ground blending.
+  - **Graphics (Game program, optional — one-click *Standard (.wotmod only)* turns all off):** 600 m shadows, sniper-view shadow focus, 2×–4× shadow atlas, and the V18 CPU & frame-time optimizer (`win64\version.dll`).
+  - **Replays & Camera Studio:** battle browser, replay-only free camera (**F3**) and film/audio window (**F4**), plus RenderDoc **Frame Inspector** under **Settings → Advanced**.
+  - **Safety & recovery:** transactional all-or-nothing installs, **Tools → Check installation**, **Tools → Check texture cache**, **Graphics → Remove everything from the game**, and **Settings → Advanced → Export diagnostics**.
+- **Quick start:**
+  1. Run `WOT-GIM-Setup-<version>.exe` (no admin rights needed; pick a data folder with 20 GB+ free space).
+  2. Open **WOT G.I.M**, finish the Garage's first-start check (**Install what's missing** if prompted), and add any tanks you want to upscale.
+  3. Close World of Tanks, click **Apply to game**, then set in-game **Texture Quality** to **Maximum**.
+  4. Use **Tools → Check installation** to confirm installed packages and game files.
+  5. To revert, close World of Tanks and use **Graphics → Remove everything from the game → Remove everything…**. To uninstall, close World of Tanks and WOT G.I.M (including the system tray icon) and uninstall from **Windows Settings → Apps**. See [README.md](README.md#install--set-up-in-3-steps) for details.
+- **Release check:** The installer, Apply, restart, Check installation, and Remove everything were checked on fresh scratch copies of the client (stock files and third-party mods stayed byte-identical), and EU `v.2.4.2.2 #1018` was verified in game (`d3d11.dll` / `version.dll` loaded, all 8 CPU optimizer hooks active, 600 m shadows active, 19 packages loaded).
 - **Known limitations:**
-  - Options under **Graphics → Experimental** are off by default and marked *(experimental)* in the changes list before Apply.
+  - Windows 10 or 11 (64-bit) and the **EU** client only.
+  - Options under **Graphics → Experimental** (sharper building shadows, crisp own-tank shadows, particle optimization V3) are off by default and marked *(experimental)* in the pending-changes list before Apply.
+  - The installer and native proxy DLLs (`d3d11.dll`, `version.dll`) are unsigned and may trigger Windows SmartScreen or antivirus warnings; **Game program** options go beyond standard `.wotmod` packages and are optional.
   - **Remove everything** keeps a small undo snapshot of the graphics patch (`.shadow-port\<version>\previous.zip`) in the game folder.
-  - The uninstaller stops while any copy of WOT G.I.M is running, including another installed copy.
+  - The uninstaller stops while any copy of WOT G.I.M is running (including the system tray icon or another installed copy).
 
 ### Changes
 
@@ -21,6 +34,8 @@
 - **Pending changes** mark experimental options *(experimental)* before Apply.
 - **Patch day:** the line naming the paused options after a game update shows again (the native host always reported none).
 - **Game client 2.4.2.2 #1018** supported: EXE patch sites, the shadow proxy and the CPU optimizer moved to the new build. Shaders and game configs were unchanged. The CPU optimizer's hook addresses now come from `client_manifest.json` too.
+- **Apply stability:** the graphics pack now builds alone before GPU texture upscales start, avoiding a Direct3D WARP / DirectML GPU reset that could stall Apply or force CPU fallback.
+- **Verification & desktop window:** fixed a pipe deadlock during large installation checks, improved Aero Snap / multi-monitor window placement restoration, and added WebView2 crash recovery.
 - **Installer:** fixed a damaged `pillow` hash pin in `requirements.txt` that stopped the installer from building.
 - **Texture cache check** (**Tools → Check texture cache**, or `python -m unified.worker cache-check [--quarantine]`): finds empty, truncated, damaged or wrong-size upscales and leftover files; damaged files are moved aside, never deleted. Builds remake a cached upscale whose size doesn't match its name.
 

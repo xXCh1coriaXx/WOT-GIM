@@ -43,6 +43,7 @@ export const state = {
   page: "tanks",
   gameRunning: null, // unknown until /api/game-running has answered
   lastOutcome: null,
+  verifiedCoreRepair: null,
   applying: false,
   setupRunning: false,
   restarting: false,

@@ -39,7 +39,7 @@ def fake_source(**kw):
 
 
 def _levels(w, h, mips_arg):
-    count = 1 if mips_arg == '1' else int(max(w, h)).bit_length()
+    count = int(max(w, h)).bit_length() if str(mips_arg) == '0' else int(mips_arg)
     return [(max(1, w >> i), max(1, h >> i)) for i in range(count)]
 
 

@@ -19,7 +19,7 @@ WOT G.I.M uses local AI upscaling to bring out crisp detail on your favourite ta
 - **Camera Studio & Replays:** Browse battles by day, damage, or mastery, and press **F3**/**F4** in replays for a free camera, slow motion, depth blur, and 5 film looks.
 <!-- ![Camera Studio free camera with film look in a replay](docs/images/showcase-camera-studio-film.jpg) -->
 
-> **Requirements:** Windows 10 or 11 (64-bit) and the EU version of World of Tanks. See the [changelog](CHANGELOG.md) for what's new in **1.3.1**.
+> **Requirements:** Windows 10 or 11 (64-bit) and the EU version of World of Tanks. See the [changelog](CHANGELOG.md) for the release note and recent changes.
 
 ---
 
@@ -74,7 +74,7 @@ All options below live on the **Graphics** tab (except Video memory, in **Settin
 | **Particle optimization V3 (experimental)** | Mod package | Smoke and fire skip hidden pixels earlier (`EU 2.4.2.2 #1018`). Off by default; remove standalone `WOT-GIM-particles` mods if flagged **Duplicate mod**. |
 | **Video memory** (*Settings > Quality*) | App setting | Auto-detected from your GPU (**16 GB+**, **8–12 GB**, or **< 8 GB**) to tune texture streaming. |
 
-> **Client version note:** **Game program** options target **EU client 2.4.2.2 #1018**. After a game update, if the new client isn't supported yet, those options pause automatically while tank textures and Camera Studio keep working.
+> **Client version note:** **Game program** options and client-specific shader/water options target **EU client 2.4.2.2 #1018**. After a game update, if the new client isn't supported yet, those options pause automatically while tank textures, smoother ground blending, and Camera Studio keep working.
 
 ### Quick actions
 
@@ -85,13 +85,13 @@ All options below live on the **Graphics** tab (except Video memory, in **Settin
 | **Tools → Rebuild everything** | Rebuilds all packages from scratch if something looks off. |
 | **Tools → Check installation** | Verifies installed packages against what was installed, the game program files, and whether the game was updated since the last Apply. |
 | **Tools → Check texture cache** | Finds damaged or unfinished upscales and moves them aside (never deletes them); the next Apply remakes them. |
-| **Remove everything** | Removes all WOT G.I.M files from the game and restores stock executables (keeps your settings and texture cache). |
+| **Graphics → Remove everything from the game** | Removes all WOT G.I.M files from the game and restores stock executables (keeps your settings and texture cache). |
 
 ---
 
 ## After a game update & uninstall
 
-- **After a WoT patch:** Close the game, open **WOT G.I.M**, and click **Apply to game** (a line under the header says when the game changed since your last Apply). Unsupported EXE/proxy options pause safely until WOT G.I.M is updated.
+- **After a WoT patch:** Close the game, open **WOT G.I.M**, and click **Apply to game** (a line under the header says when the game changed since your last Apply). Unsupported EXE/proxy and client-specific shader/water options pause safely until WOT G.I.M is updated.
 - **If Apply stops or the PC crashes mid-install:** nothing is left half-installed. The next **Apply to game** or **Remove everything** puts the previous files back first.
 - **Uninstall:** Close the game and WOT G.I.M (including the system tray icon), then uninstall from **Windows Settings → Apps**. The uninstaller restores the game folder and keeps your data folder (settings, saved frames, and texture cache).
 

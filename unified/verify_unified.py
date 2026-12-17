@@ -988,7 +988,15 @@ def _run_unified_verification_impl(
 
     _step(2, f"Checking {CORE_WOTMOD}")
     ok_core, core_detail = _check_unified_core(out_dir, cfg, active_specs, gdir)
-    checks.append({"name": "Graphics pack", "ok": ok_core, "detail": core_detail})
+    core_check = {"name": "Graphics pack", "ok": ok_core, "detail": core_detail}
+    if not ok_core:
+        # Offer Apply only for packs the planner would actually rebuild.
+        try:
+            if not core_archive_matches(os.path.join(out_dir, CORE_WOTMOD), gdir, cfg):
+                core_check["repair"] = "core_build"
+        except (OSError, ValueError, KeyError):
+            pass  # Keep the original diagnostic if the recipe cannot be read.
+    checks.append(core_check)
 
     _step(3, "Checking texture & camo .wotmods")
     try:

@@ -297,6 +297,7 @@ def get_source_rgba(
             loaded = _load_cache_png(cached_png, (target_w, target_h))
             print(f"    [CACHE HIT] Loaded {os.path.basename(cached_png)}")
             loaded.info["gim_cache_hit"] = True
+            loaded.info["gim_cache_path"] = cached_png
             return loaded
         except (OSError, UnidentifiedImageError) as exc:
             print(f"    [WARN] Corrupt cached PNG {os.path.basename(cached_png)} ({exc}); rebuilding...")
@@ -343,6 +344,7 @@ def get_source_rgba(
         im = Image.merge("RGBA", (*rgb.split(), alpha))
 
     _save_cache_png(im, cached_png)
+    im.info["gim_cache_path"] = cached_png
     return im
 
 
@@ -475,7 +477,7 @@ def build_texture_wotmod(
             mip0_payload = levels[0]
             sd_payload = b"".join(levels[1:]) + vanilla_sd[128:]
         elif added_sd is not None:
-            full_payload = _texconv_encode(im, fourcc, "0", texconv_path, work_dir, work_tag,
+            full_payload = _texconv_encode(im, fourcc, str(1 + added_sd), texconv_path, work_dir, work_tag,
                                            e_cores_only=e_cores_only, uniform=tex_type == "ANM")
             mip0_payload = full_payload[: mip_sizes[0]]
             new_end = mip_sizes[0] + sum(mip_sizes[1:1 + added_sd])

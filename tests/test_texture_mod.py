@@ -92,6 +92,66 @@ class TestBuildMod(unittest.TestCase):
                 called_cmd = m_run.call_args[0][0]
                 self.assertIn("-wrap", called_cmd)
 
+    def test_texconv_encode_uses_cached_png_without_tga_write(self):
+        from PIL import Image
+
+        with tempfile.TemporaryDirectory() as tmp:
+            cache_dir = os.path.join(tmp, "cache")
+            work_dir = os.path.join(tmp, "work")
+            os.makedirs(cache_dir, exist_ok=True)
+            os.makedirs(work_dir, exist_ok=True)
+            png_path = os.path.join(cache_dir, "cached_tex.png")
+            im = Image.new("RGBA", (8, 8), (10, 20, 30, 255))
+            im.save(png_path, format="PNG")
+            im.info["gim_cache_path"] = png_path
+            expected_dds = os.path.join(work_dir, "001_test_cached_tex.dds")
+
+            def fake_run(cmd, **_kwargs):
+                self.assertFalse(any(name.endswith(".tga") for name in os.listdir(work_dir)))
+                with open(expected_dds, "wb") as df:
+                    df.write(b"DDS " + b"\x00" * 140)
+                return mock.MagicMock(returncode=0, stdout="", stderr="")
+
+            with mock.patch.object(texture_dds_pipeline, "run_subprocess_ecore", side_effect=fake_run) as m_run:
+                payload = build_mod._texconv_encode(
+                    im, "DXT1", "2", "texconv.exe", work_dir, "001_test"
+                )
+            self.assertEqual(len(payload), 16)
+            called_cmd = m_run.call_args[0][0]
+            self.assertIn("-px", called_cmd)
+            self.assertIn("001_test_", called_cmd)
+            self.assertIn(png_path, called_cmd)
+            self.assertTrue(os.path.isfile(png_path))
+            self.assertFalse(os.path.exists(expected_dds))
+
+    def test_texconv_encode_dxt1_fallback_writes_rgb_tga(self):
+        from PIL import Image
+
+        with tempfile.TemporaryDirectory() as tmp:
+            im = Image.new("RGBA", (8, 8), (10, 20, 30, 255))
+            tga_path = os.path.join(tmp, "fallback_tc_in.tga")
+            dds_path = os.path.join(tmp, "fallback_tc_in.dds")
+            seen_modes = []
+
+            def fake_run(cmd, **_kwargs):
+                with Image.open(tga_path) as opened:
+                    seen_modes.append(opened.mode)
+                with open(dds_path, "wb") as df:
+                    df.write(b"DDS " + b"\x00" * 140)
+                return mock.MagicMock(returncode=0, stdout="", stderr="")
+
+            with mock.patch.object(texture_dds_pipeline, "run_subprocess_ecore", side_effect=fake_run):
+                build_mod._texconv_encode(im, "DXT1", "1", "texconv.exe", tmp, "fallback")
+            self.assertEqual(seen_modes, ["RGB"])
+
+    def test_stamp_mip_badges_clears_cached_path(self):
+        from PIL import Image
+
+        im = Image.new("RGBA", (64, 64), (20, 40, 60, 255))
+        im.info["gim_cache_path"] = "C:/fake/cache.png"
+        badged = texture_dds_pipeline.stamp_mip_badges(im, "Hull_AM", 0)
+        self.assertNotIn("gim_cache_path", badged.info)
+
 
     def test_src_textures_override_and_anm_normalization(self):
         from PIL import Image

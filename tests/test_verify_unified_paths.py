@@ -20,6 +20,8 @@ class VerifyOutputFolderTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             packages = os.path.join(tmp, "packages")
             result = self._verify(tmp, config={"game_dir": tmp, "tanks": [], "include_camos": False}, out_dir=packages)
+            check = next(c for c in result["checks"] if c["name"] == "Graphics pack")
+            self.assertEqual(check["repair"], "core_build")
             self.assertIn(packages, self._core_detail(result))
             self.assertNotIn(os.path.join(packages, "MOD"), self._core_detail(result))
 

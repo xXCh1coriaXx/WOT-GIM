@@ -97,7 +97,7 @@ class TestTankScalesAndDefaults(unittest.TestCase):
 
             def _fake_encode(im, fourcc, mips, *args, **kwargs):
                 w, h = im.size
-                mip_levels = 1 if str(mips) == "1" else 6
+                mip_levels = 6 if str(mips) == "0" else int(mips)
                 return bytes(sum(wot_common.calc_dxt_mip_size(max(1, w >> i), max(1, h >> i), fourcc) for i in range(mip_levels)))
 
             with (

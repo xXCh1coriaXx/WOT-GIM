@@ -349,5 +349,65 @@ class TestRunnerRouting(unittest.TestCase):
             self.run_mode("auto")
 
 
+class TestSessionLocking(DmlTestBase):
+    def test_session_creation_waits_for_gpu_lock(self):
+        import sys
+        import types
+
+        created = threading.Event()
+        observed_locked = []
+
+        class FakeSessionOptions:
+            pass
+
+        class FakeExecMode:
+            ORT_SEQUENTIAL = 0
+
+        class FakeOptLevel:
+            ORT_ENABLE_ALL = 99
+
+        def fake_inference_session(path, opts, providers=None):
+            observed_locked.append(dml_upscaler._GPU_LOCK.locked())
+            created.set()
+            sess = mock.MagicMock()
+            sess.get_providers.return_value = ["DmlExecutionProvider"]
+            return sess
+
+        fake_ort = types.SimpleNamespace(
+            SessionOptions=FakeSessionOptions,
+            ExecutionMode=FakeExecMode,
+            GraphOptimizationLevel=FakeOptLevel,
+            InferenceSession=fake_inference_session,
+        )
+        model_file = os.path.join(self.dir, f"{MODEL}.onnx")
+        with mock.patch.dict(sys.modules, {"onnxruntime": fake_ort}):
+            with mock.patch.dict(dml_upscaler._SESSIONS, clear=True):
+                with mock.patch.object(dml_upscaler, "best_adapter", return_value=VRAM_16G):
+                    dml_upscaler._GPU_LOCK.acquire()
+                    try:
+                        t = threading.Thread(target=dml_upscaler._session, args=(model_file, 0))
+                        t.start()
+                        self.assertFalse(created.wait(timeout=0.1))
+                    finally:
+                        dml_upscaler._GPU_LOCK.release()
+                    t.join(timeout=2.0)
+                    self.assertFalse(t.is_alive())
+                    self.assertEqual(observed_locked, [True])
+
+    def test_release_sessions_waits_for_gpu_lock(self):
+        with mock.patch.dict(dml_upscaler._SESSIONS, {("dummy", 0, 1): object()}, clear=True):
+            dml_upscaler._GPU_LOCK.acquire()
+            try:
+                t = threading.Thread(target=dml_upscaler.release_sessions)
+                t.start()
+                threading.Event().wait(0.05)
+                self.assertEqual(len(dml_upscaler._SESSIONS), 1)
+            finally:
+                dml_upscaler._GPU_LOCK.release()
+            t.join(timeout=2.0)
+            self.assertFalse(t.is_alive())
+            self.assertEqual(len(dml_upscaler._SESSIONS), 0)
+
+
 if __name__ == "__main__":
     unittest.main()

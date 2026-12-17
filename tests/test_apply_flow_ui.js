@@ -229,3 +229,46 @@ test("Texture Quality warning is hidden for graphics-only installs and shown whe
   ui.renderApplyArea();
   assert.match(element("applyHero").innerHTML, /Texture Quality isn't on Maximum/);
 });
+
+test("Verify keeps a stale pack actionable through refresh and game exit until repaired", () => {
+  const { ui, element } = load();
+  ui.state.page = "shadows";
+  ui.state.status = {
+    client: { valid: true }, config_revision: ui.state.configRevision,
+    tanks: ui.state.savedConfig.tanks, sync_plan: { valid: true, core_build: false },
+  };
+  ui.connectSSE();
+  const es = FakeEventSource.latest;
+  const checks = [{ name: "Graphics pack", ok: false, repair: "core_build" }];
+  ui.state.gameRunning = true;
+  es.emit("done", { ok: false, checks, revision: 1 });
+  element("verifyDialog").open = true;
+  ui.renderApplyArea();
+  assert.equal(element("verifyApply").disabled, true);
+  assert.match(element("graphicsChanges").innerHTML, /Graphics pack.*Rebuild/);
+  ui.state.status = { ...ui.state.status };
+  ui.state.gameRunning = false;
+  ui.renderApplyArea();
+  assert.equal(element("verifyApply").disabled, false);
+  assert.equal(ui.currentApplyState().kind, "changes");
+  assert.equal(ui.state.status.sync_plan.core_build, false);
+  es.emit("done", { action: "apply", ok: false, revision: 2 });
+  assert.equal(ui.currentApplyState().units[0].id, "core");
+  es.emit("done", { action: "apply", ok: true, revision: 3 });
+  assert.equal(ui.currentApplyState().kind, "up-to-date");
+  es.emit("done", { ok: false, checks, revision: 4 });
+  es.emit("done", { ok: true, checks: [{ name: "Graphics pack", ok: true }], revision: 5 });
+  ui.renderApplyArea();
+  assert.equal(element("verifyRepair").hidden, true);
+});
+
+test("verified repair reaches the worker despite a zero-action fast plan", async () => {
+  const { ui } = load();
+  const log = calls(ui, () => ({ ok: true }));
+  ui.connectSSE();
+  FakeEventSource.latest.emit("done", { ok: false, revision: 1,
+    checks: [{ name: "Graphics pack", ok: false, repair: "core_build" }] });
+  await ui.applyToGame();
+  assert.equal(log[0].url, "/api/actions/apply-core");
+  assert.equal(JSON.parse(log[0].body).force, true);
+});
