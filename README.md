@@ -25,7 +25,7 @@ WOT G.I.M uses local AI upscaling to bring out crisp detail on your favourite ta
 
 ## Install & set up in 3 steps
 
-1. **Install WOT G.I.M:** Download `WOT-GIM-Setup-<version>.exe` from the [latest release](https://github.com/xXCh1coriaXx/WOT-GIM/releases/latest) and run it (no admin rights needed). If Windows SmartScreen warns that the installer isn't signed, click **More info → Run anyway**. Pick a **data folder** on a drive with plenty of free space (it can grow past 10 GB) and accept WebView2 or Visual C++ if offered.
+1. **Install WOT G.I.M:** Download `WOT-GIM-Setup-<version>.exe` from the [newest pre-release on the Releases page](https://github.com/xXCh1coriaXx/WOT-GIM/releases) and run it (no admin rights needed). If Windows SmartScreen warns that the installer isn't signed, click **More info → Run anyway**. Pick a **data folder** on a drive with plenty of free space (it can grow past 10 GB) and accept WebView2 or Visual C++ if offered.
 2. **Run the first-start check:** Open **WOT G.I.M** from the Start menu. The **Garage** guides you through confirming your World of Tanks folder (or click **Find it** / **Change…** in **Settings > Game**) and clicking **Install what's missing** to fetch the texture converter and any AI downloads needed for your chosen quality.
 
    In **Settings > Quality**, choose **Full AI** for colour and surface detail, **Light AI** for AI colour only, or **Fast (No AI)** to resize and sharpen without AI downloads. Automatic mode tries DirectML first and falls back to the CPU.
