@@ -59,7 +59,6 @@ __all__ = [
     "_runtime_paths",
     "_spawn_replacement_gui",
     "_strict_equal",
-    "_sync_wotmod",
     "_tank_dicts_equal",
     "_tk_browse_folder",
     "_update_gui_state",
@@ -90,7 +89,6 @@ from textures.scripts.wot_discovery import DEFAULT_CONFIG_PATH  # noqa: E402
 from textures.scripts.build_mod import (  # noqa: E402
     DEFAULT_CACHE_DIR,
     DEFAULT_OUT_DIR,
-    _sync_wotmod,
     build_camos_wotmod,
     build_texture_wotmod,
 )

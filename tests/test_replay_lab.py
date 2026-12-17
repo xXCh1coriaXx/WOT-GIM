@@ -4,6 +4,7 @@ import importlib
 import json
 import math
 import os
+import shutil
 import struct
 import sys
 import tempfile
@@ -783,7 +784,7 @@ class TestReplayCamModAndPackaging(unittest.TestCase):
             self.assertFalse(installed_studio.exists())
 
             # restore_stock removes owned archive but preserves unowned archive with same filename
-            replay_lab.sync_camera_studio_package(studio_path, str(mods_dir))
+            shutil.copyfile(studio_path, installed_studio)
             self.assertTrue(installed_studio.is_file())
             with mock.patch("shadows.profile_apply.is_wot_running", return_value=False):
                 res_restore = unified_core.restore_stock(str(root), cfg, out_dir=str(out_dir))
@@ -1277,7 +1278,8 @@ class TestReplayLabHTTPAPI(unittest.TestCase):
         (self.game_dir / "res" / "packages" / "misc.pkg").write_bytes(b"")
         res_build = replay_lab.build_camera_studio_wotmod(str(self.out_dir))
         mods_dir = self.game_dir / "mods" / "2.4.2.0"
-        replay_lab.sync_camera_studio_package(res_build["path"], str(mods_dir))
+        mods_dir.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(res_build["path"], mods_dir / replay_lab.REPLAY_STUDIO_WOTMOD)
         with mock.patch.object(web_gui, "is_wot_running", return_value=True) as running_mock:
             status, state2 = self._get("/api/replay-lab")
         running_mock.assert_called_once_with(lightweight=True)

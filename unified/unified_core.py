@@ -15,7 +15,6 @@ from unified.replay_lab.package import STUDIO_PACKAGE as STUDIO_PACKAGE
 from unified.replay_lab.package import STUDIO_SCRIPTS as STUDIO_SCRIPTS
 from unified.replay_lab.package import build_camera_studio_wotmod as build_camera_studio_wotmod
 from unified.replay_lab.package import camera_studio_package_status as camera_studio_package_status
-from unified.replay_lab.package import sync_camera_studio_package as sync_camera_studio_package
 import argparse
 
 import sys
@@ -79,7 +78,6 @@ from unified.core.planner import (
     _selected_attachment_textures as _selected_attachment_textures,
     resolve_selected_attachment_textures as resolve_selected_attachment_textures,
     attachment_package_status as attachment_package_status,
-    sync_attachment_package as sync_attachment_package,
     SyncArchiveFacts as SyncArchiveFacts,
     plan_sync as plan_sync,
     _owned_meta_id as _owned_meta_id,

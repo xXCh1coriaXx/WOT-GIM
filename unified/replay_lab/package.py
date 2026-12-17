@@ -16,7 +16,7 @@ from typing import Any, Callable, Dict, Optional
 REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 
 from textures.scripts import app_paths  # noqa: E402
-from textures.scripts.build_mod import BuildCancelled, atomic_copy  # noqa: E402
+from textures.scripts.build_mod import BuildCancelled  # noqa: E402
 from textures.scripts.verify_mod import sha256_file  # noqa: E402
 from textures.scripts.wot_common import REPLAY_STUDIO_WOTMOD, write_wotmod_stored  # noqa: E402
 
@@ -223,23 +223,6 @@ def camera_studio_package_status(
 
     status["synced"] = bool(built and (status["installed"] or same_dir) and not status["action"])
     return status
-
-
-def sync_camera_studio_package(
-    source: str | Path,
-    mods_dir: str,
-    cancel_event: Optional[threading.Event] = None,
-) -> None:
-    """Atomically copy an owned Camera Studio .wotmod into the client mods directory."""
-    if cancel_event is not None and cancel_event.is_set():
-        raise BuildCancelled()
-    target = Path(mods_dir) / REPLAY_STUDIO_WOTMOD
-    if target.is_file() and not is_camera_studio_archive(target):
-        raise ValueError(f"An unowned package uses the name {REPLAY_STUDIO_WOTMOD}")
-    if not is_camera_studio_archive(source):
-        raise ValueError(f"Camera Studio archive is missing or unrecognized: {source}")
-    if Path(source).resolve() != target.resolve():
-        atomic_copy(str(source), str(target), cancel_event=cancel_event)
 
 
 def main() -> int:

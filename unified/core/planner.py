@@ -45,8 +45,6 @@ from textures.scripts.attachment_textures import (
 from textures.scripts.verify_mod import batch_sha256_cache, sha256_file
 from textures.scripts.build_mod import (
     BADGE_RULES_TAG,
-    BuildCancelled,
-    atomic_copy,
     tank_recipe_digest,
     resolve_active_tank_specs,
 )
@@ -409,18 +407,6 @@ def attachment_package_status(game_dir: str, out_dir: str, mods_dir: str, config
     except (OSError, ValueError, zipfile.BadZipFile) as err:
         status["error"] = str(err)
     return status
-
-
-def sync_attachment_package(source: str | Path, mods_dir: str, cancel_event=None) -> None:
-    if cancel_event is not None and cancel_event.is_set():
-        raise BuildCancelled()
-    target = Path(mods_dir) / ATTACHMENT_WOTMOD
-    if target.is_file() and not is_attachment_archive(target):
-        raise ValueError(f"An unowned package uses the name {ATTACHMENT_WOTMOD}")
-    if not is_attachment_archive(source):
-        raise ValueError(f"Attachment archive is missing or unrecognized: {source}")
-    if Path(source).resolve() != target.resolve():
-        atomic_copy(str(source), str(target), cancel_event=cancel_event)
 
 
 @dataclass(frozen=True)

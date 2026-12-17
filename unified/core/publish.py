@@ -352,9 +352,9 @@ def plan_packages(plan: Dict[str, Any], out_dir: str, specs: Dict[str, Dict[str,
     if plan.get("camos_build") or plan.get("camos_sync"):
         packages.append(Package(CAMOS_WOTMOD, at(CAMOS_WOTMOD), meta_owner(CAMOS_META_ID)))
     if plan.get("attachments_action") in ("build", "sync"):
-        packages.append(Package(ATTACHMENT_WOTMOD, at(ATTACHMENT_WOTMOD), lambda p: is_attachment_archive(p)))
+        packages.append(Package(ATTACHMENT_WOTMOD, at(ATTACHMENT_WOTMOD), is_attachment_archive))
     if plan.get("replay_studio_action") in ("build", "sync"):
-        packages.append(Package(REPLAY_STUDIO_WOTMOD, at(REPLAY_STUDIO_WOTMOD), lambda p: is_camera_studio_archive(p)))
+        packages.append(Package(REPLAY_STUDIO_WOTMOD, at(REPLAY_STUDIO_WOTMOD), is_camera_studio_archive))
     return packages
 
 
@@ -377,8 +377,10 @@ def deploy_subjob(
         res = publish(deployment, packages, removals, force_refresh=force_refresh, native=native,
                       cancel_event=cancel_event, progress_cb=progress_cb)
         _remove_files(out_dir, retired)
-        for line in (*res["logs"], *res["native_logs"]):
-            print(f"[NATIVE] {line}" if line in res["native_logs"] else line)
+        for line in res["logs"]:
+            print(line)
+        for line in res["native_logs"]:
+            print(f"[NATIVE] {line}")
         return res
 
     return ("Install into the game", "deploy", _deploy, {"exclusive": True, "depends_on": list(depends_on)})

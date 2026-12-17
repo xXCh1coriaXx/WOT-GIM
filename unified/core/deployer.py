@@ -49,7 +49,7 @@ from unified.core.config import (
 from unified.core.recipe import (
     build_unified_core_wotmod,
 )
-from unified.core.publish import plan_packages, publish, update_manifest
+from unified.core.publish import plan_packages, publish, read_manifest, update_manifest
 from unified.core.publish import recover as recover_install
 from unified.core.planner import (
     _remove_files,
@@ -179,7 +179,6 @@ def apply_unified(
     mods_dir = client_info["mods_dir"]
     version = client_info["version"]
     os.makedirs(out_dir, exist_ok=True)
-    sweep_stale_sync_temps(mods_dir)
     sweep_stale_sync_temps(out_dir)
 
     plan = plan_sync(game_dir, out_dir, config)
@@ -495,12 +494,14 @@ def restore_stock(game_dir: str, config: Dict[str, Any], out_dir: str = DEFAULT_
         if entry.get("key"):
             managed.add(tank_wotmod_name(entry["key"]))
             managed.add(f"{entry['key']}_4k.wotmod")
+    manifest = read_manifest(game_dir)
+    recorded = manifest["packages"] if manifest and manifest.get("mods_folder") == Path(mods_dir).name else {}
     for name in sorted(managed):
         if not _cleanup_filename(name):
             errors.append(f"Invalid mod filename: {name}")
             continue
-        # Ownership evidence: a byte-identical local output, or our tank archive meta id
-        # (the same rule sync cleanup uses for orphan tank archives).
+        # Ownership evidence: a byte-identical local output, the install manifest's hash of
+        # exactly this file, or our tank archive meta id (the sync cleanup rule for orphan tanks).
         installed = Path(mods_dir) / name
         local = Path(out_dir) / name
         if not installed.is_file():
@@ -521,7 +522,8 @@ def restore_stock(game_dir: str, config: Dict[str, Any], out_dir: str = DEFAULT_
                 and name in (CORE_WOTMOD, CAMOS_WOTMOD, *SUPERSEDED_WOTMODS)
                 and _owned_meta_id(str(installed)) is True
             )
-            if not matches_local and not owned_by_meta:
+            matches_record = bool(recorded.get(name)) and sha256_file(str(installed)) == recorded[name].get("sha256")
+            if not matches_local and not owned_by_meta and not matches_record:
                 errors.append(f"Preserved unowned or modified package: {installed}")
                 continue
             if name == CORE_WOTMOD:
