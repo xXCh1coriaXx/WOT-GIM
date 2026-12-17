@@ -1,9 +1,0 @@
-# Parallel assignment for Claude Opus 5.5 Medium
-
-Codex owns the experimental graphics proxy, GPU bridge and integration tests. Own only the independent replay comparison tools. Work in a new folder D:\World of Tanks MOD\fsr41-evaluation. You may read the sibling fsr41-lab README, WOT-GIM-FSR41-plan.md, WOT-GIM-FSR41-GateB-Opus.md, and wot-unified-v1/textures/scripts/frametime_report.py. Respect AGENTS.md. Do not edit the mod repo, fsr41-lab, proxy, game, settings, driver or any existing results. No game launch, deployment, capture, commits or pushes.
-
-Build a small offline CLI and tests for a matched TSSAA vs FSR 4.1.2 Native AA replay comparison on RX 9070 XT at 2560×1440, cap 165 FPS. Consume PresentMon CSVs from paired runs through a simple manifest with mode, replay, settings, warm/cold status and matched time window. Require explicit evidence from the operator that the experimental path was active. Label missing evidence inconclusive. Keep stock, observation-only and FSR runs distinct. Never treat the lab scenes or older captures as live FSR.
-
-Report per-run frame-time and GPU-busy median, p95, p99, p99.9 where supported, intervals above 6.061 and 12.121 ms, CPU stalls, display pacing separately, run spread and paired differences. Flag mismatched replay windows, mixed swap chains, missing columns and too few independent repetitions. Avoid declaring a win from averages. Include tests with fixtures for missing data, split chains, a known regression and a neutral result. Reuse existing analysis logic if practical without editing it.
-
-Write a short manual test card for visual A/B checks in motion including tracks, foliage, wires, smoke, zoom, HUD, seek and recovery. No runtime monitoring or system changes. Return exact commands, test results and limitations. Leave all real measurements pending. Keep the scope small and do a YAGNI pass.
