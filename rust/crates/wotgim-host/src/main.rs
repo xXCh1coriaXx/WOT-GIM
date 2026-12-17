@@ -388,7 +388,7 @@ fn main() {
     // Single-instance check via Windows Named Mutex
     let mutex_name = format!("Local\\WotGimHost_{}", &digest[..16]);
     let _instance_guard = match SingleInstanceGuard::acquire(&mutex_name) {
-        Ok(Some(guard)) => guard,
+        Ok(Some(guard)) => Some(guard),
         Ok(None) => {
             // Activate existing instance and exit cleanly!
             allow_any_foreground_window();
@@ -402,20 +402,21 @@ fn main() {
         Err(err) => {
             eprintln!("[WOT-GIM] Mutex warning: {err}");
             // Proceed anyway if mutex could not be created
-            return;
+            None
         }
     };
 
     let job_mgr = JobManager::new(app_root.clone());
 
     if cli.headless {
+        let quit_flag = Arc::new(AtomicBool::new(false));
         let server = match LoopbackServer::start(
             cli.port,
             app_root,
             data_root,
             config_path,
             job_mgr,
-            Arc::new(HeadlessCallbacks),
+            Arc::new(HeadlessCallbacks::new(quit_flag.clone())),
         ) {
             Ok(s) => s,
             Err(err) => {
@@ -425,9 +426,12 @@ fn main() {
         };
         let _ = fs::write(&port_file, server.port.to_string());
         println!("http://127.0.0.1:{}/", server.port);
-        loop {
-            std::thread::sleep(std::time::Duration::from_secs(60));
+        while !quit_flag.load(Ordering::Acquire) {
+            std::thread::sleep(std::time::Duration::from_millis(200));
         }
+        server.shutdown();
+        let _ = fs::remove_file(&port_file);
+        return;
     }
 
     // Native Desktop WebView2 + System Tray Host

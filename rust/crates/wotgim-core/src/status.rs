@@ -21,7 +21,7 @@ use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs::{self, File};
-use std::io::{BufReader, Read};
+use std::io::{BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
@@ -543,56 +543,338 @@ fn check_game_log_precache(game_dir: &str) -> Value {
     json!({"checked": true, "enabled_zero": Value::Null, "line": Value::Null})
 }
 
-fn read_client_manifest_version(app_root: &Path) -> String {
+struct ClientManifestInfo {
+    version: String,
+    off_patch_a1: Option<u64>,
+    off_patch_b0: Option<u64>,
+    off_patch_c0: Option<u64>,
+    off_focus0: Option<u64>,
+    off_patch_e_asm: Option<u64>,
+}
+
+fn read_client_manifest(app_root: &Path) -> ClientManifestInfo {
     let manifest = app_root.join("client_manifest.json");
     if let Ok(raw) = fs::read_to_string(&manifest) {
         if let Ok(v) = serde_json::from_str::<Value>(&raw) {
-            if let Some(ver) = v.get("version").and_then(|s| s.as_str()) {
-                return ver.to_string();
+            let version = v
+                .get("MOD_DIRECTORY")
+                .or_else(|| v.get("version"))
+                .and_then(|s| s.as_str())
+                .unwrap_or("2.4.2.1")
+                .to_string();
+            let off_patch_a1 = v.get("OFF_PATCH_A1").and_then(|x| x.as_u64());
+            let off_patch_b0 = v
+                .get("OFF_PATCH_B")
+                .and_then(|x| x.as_array())
+                .and_then(|a| a.first())
+                .and_then(|x| x.as_u64());
+            let off_patch_c0 = v
+                .get("OFF_PATCH_C")
+                .and_then(|x| x.as_array())
+                .and_then(|a| a.first())
+                .and_then(|x| x.as_u64());
+            let off_focus0 = v
+                .get("OFF_SHADOW_FOCUS_PATCHES")
+                .and_then(|x| x.as_array())
+                .and_then(|a| a.first())
+                .and_then(|x| x.as_u64());
+            let off_patch_e_asm = v.get("OFF_PATCH_E_ASM").and_then(|x| x.as_u64());
+            return ClientManifestInfo {
+                version,
+                off_patch_a1,
+                off_patch_b0,
+                off_patch_c0,
+                off_focus0,
+                off_patch_e_asm,
+            };
+        }
+    }
+    ClientManifestInfo {
+        version: "2.4.2.1".to_string(),
+        off_patch_a1: None,
+        off_patch_b0: None,
+        off_patch_c0: None,
+        off_focus0: None,
+        off_patch_e_asm: None,
+    }
+}
+
+fn parse_ini_kv(raw: &str) -> HashMap<String, String> {
+    let mut map = HashMap::new();
+    for line in raw.lines() {
+        let t = line.trim();
+        if t.is_empty() || t.starts_with(';') || t.starts_with('#') || t.starts_with('[') {
+            continue;
+        }
+        if let Some((k, v)) = t.split_once('=') {
+            let val = v.split([';', '#']).next().unwrap_or(v).trim();
+            map.insert(k.trim().to_ascii_lowercase(), val.to_string());
+        }
+    }
+    map
+}
+
+fn ini_bool(kv: &HashMap<String, String>, key: &str, default: bool) -> bool {
+    match kv.get(key).map(|s| s.to_ascii_lowercase()).as_deref() {
+        Some("1" | "true" | "yes" | "on") => true,
+        Some("0" | "false" | "no" | "off") => false,
+        _ => default,
+    }
+}
+
+fn ini_i64(kv: &HashMap<String, String>, key: &str, default: i64) -> i64 {
+    kv.get(key)
+        .and_then(|s| s.parse::<i64>().ok())
+        .unwrap_or(default)
+}
+
+#[derive(Debug, Default)]
+struct LightExeInspection {
+    state: String,
+    shadow_patched: bool,
+    extend_detail: bool,
+}
+
+fn inspect_exe_light(exe_path: &Path, manifest: &ClientManifestInfo) -> LightExeInspection {
+    if !exe_path.is_file() {
+        return LightExeInspection {
+            state: "MISSING".to_string(),
+            ..Default::default()
+        };
+    }
+    let (Some(off_a1), Some(off_b0), Some(off_c0), Some(off_f0)) = (
+        manifest.off_patch_a1,
+        manifest.off_patch_b0,
+        manifest.off_patch_c0,
+        manifest.off_focus0,
+    ) else {
+        return LightExeInspection {
+            state: "STOCK".to_string(),
+            ..Default::default()
+        };
+    };
+    let min_size = manifest
+        .off_patch_e_asm
+        .unwrap_or(off_c0)
+        .max(off_f0)
+        + 16;
+    let Ok(meta) = fs::metadata(exe_path) else {
+        return LightExeInspection {
+            state: "UNKNOWN".to_string(),
+            ..Default::default()
+        };
+    };
+    if meta.len() < min_size {
+        return LightExeInspection {
+            state: "MISMATCH".to_string(),
+            ..Default::default()
+        };
+    }
+    let Ok(mut f) = File::open(exe_path) else {
+        return LightExeInspection {
+            state: "UNKNOWN".to_string(),
+            ..Default::default()
+        };
+    };
+
+    let read_at = |file: &mut File, off: u64, len: usize| -> Option<Vec<u8>> {
+        file.seek(SeekFrom::Start(off)).ok()?;
+        let mut buf = vec![0u8; len];
+        file.read_exact(&mut buf).ok()?;
+        Some(buf)
+    };
+
+    let stock_a1: [u8; 21] = [
+        0xc7, 0x45, 0x20, 0x00, 0x00, 0xc0, 0x3f, 0xc7, 0x45, 0x24, 0x00, 0x00, 0xc0, 0x3f, 0xc7,
+        0x45, 0x28, 0x00, 0x00, 0x80, 0x3f,
+    ];
+    let Some(a1) = read_at(&mut f, off_a1, 21) else {
+        return LightExeInspection {
+            state: "UNKNOWN".to_string(),
+            ..Default::default()
+        };
+    };
+    let a1_stock = a1.as_slice() == stock_a1;
+    let a1_patched = !a1_stock
+        && a1[0..3] == [0xc7, 0x45, 0x20]
+        && a1[7..10] == [0xc7, 0x45, 0x24]
+        && a1[14..17] == [0xc7, 0x45, 0x28];
+    if !a1_stock && !a1_patched {
+        return LightExeInspection {
+            state: "MISMATCH".to_string(),
+            ..Default::default()
+        };
+    }
+
+    let b0 = read_at(&mut f, off_b0, 4).unwrap_or_default();
+    let b0_patched = b0.as_slice() == [0x0f, 0x1f, 0x40, 0x00];
+
+    let f0 = read_at(&mut f, off_f0, 8).unwrap_or_default();
+    let focus_patched = f0.as_slice() == [0xf3, 0x0f, 0x10, 0x05, 0xca, 0x55, 0xb7, 0x01];
+
+    let state = if b0_patched {
+        "SHADOWS_ONLY"
+    } else if a1_patched {
+        "CASTER_ONLY"
+    } else {
+        "STOCK"
+    };
+    LightExeInspection {
+        state: state.to_string(),
+        shadow_patched: b0_patched,
+        extend_detail: focus_patched,
+    }
+}
+
+fn dll_install_state(installed_path: &Path, dist_path: &Path) -> (&'static str, bool, bool) {
+    if !installed_path.is_file() {
+        return ("absent", false, false);
+    }
+    if dist_path.is_file() {
+        if let (Some(a), Some(b)) = (sha256_file_cached(installed_path), sha256_file_cached(dist_path)) {
+            if a == b {
+                return ("current", true, true);
             }
         }
     }
-    "2.4.2.0".to_string()
+    // Present on disk; treat as recognized if it looks like our deployment (sibling INI or dist match)
+    ("outdated", false, true)
 }
 
-fn inspect_native_shadow(game_dir: &str, shadows: &Map<String, Value>, version: &str, verified_ver: &str) -> (Value, Map<String, Value>) {
+fn inspect_native_shadow(
+    game_dir: &str,
+    shadows: &Map<String, Value>,
+    version: &str,
+    manifest: &ClientManifestInfo,
+    app_root: &Path,
+) -> (Value, Map<String, Value>) {
+    let verified_ver = manifest.version.as_str();
     let win64 = Path::new(game_dir).join("win64");
-    let exe_present = win64.join("WorldOfTanks.exe").is_file();
-    let proxy_dll = win64.join("d3d11.dll").is_file();
+    let exe_path = win64.join("WorldOfTanks.exe");
+    let exe_present = exe_path.is_file();
+    let proxy_dll_path = win64.join("d3d11.dll");
+    let proxy_dll = proxy_dll_path.is_file();
     let proxy_ini_path = win64.join("eu_shadow_proxy.ini");
-    let cpu_dll = win64.join("wot_cpu_opt.dll").is_file();
+    let cpu_dll_path = win64.join("version.dll");
+    let cpu_dll = cpu_dll_path.is_file();
     let cpu_ini_path = win64.join("wot_cpu_opt.ini");
 
-    let proxy_ini = fs::read_to_string(&proxy_ini_path).unwrap_or_default();
-    let cpu_ini = fs::read_to_string(&cpu_ini_path).unwrap_or_default();
+    let proxy_ini_raw = fs::read_to_string(&proxy_ini_path).unwrap_or_default();
+    let cpu_ini_raw = fs::read_to_string(&cpu_ini_path).unwrap_or_default();
+    let proxy_kv = parse_ini_kv(&proxy_ini_raw);
+    let cpu_kv = parse_ini_kv(&cpu_ini_raw);
 
-    let version_match = version.is_empty() || version == verified_ver;
-    let blocked_reason = if !version_match {
-        format!("Game version {version} does not match verified {verified_ver}")
+    let exe_insp = inspect_exe_light(&exe_path, manifest);
+    let mut version_match = version.is_empty() || version == verified_ver;
+    let mut blocked_reason = if !version_match {
+        format!("Client v{version} != verified v{verified_ver}")
     } else {
         String::new()
     };
+    if matches!(exe_insp.state.as_str(), "MISMATCH" | "UNKNOWN") {
+        version_match = false;
+        if blocked_reason.is_empty() {
+            blocked_reason = format!(
+                "WorldOfTanks.exe build does not match verified {verified_ver} offsets ({})",
+                exe_insp.state
+            );
+        }
+    }
 
     let want_atlas = shadows.get("universal_atlas").and_then(|v| v.as_bool()).unwrap_or(false);
     let want_cpu = shadows.get("cpu_opt").and_then(|v| v.as_bool()).unwrap_or(true);
     let want_exe = shadows.get("exe_shadow_patch").and_then(|v| v.as_bool()).unwrap_or(false);
     let want_ext = shadows.get("extend_shadow_detail").and_then(|v| v.as_bool()).unwrap_or(false);
+    let want_sharp = shadows.get("sharp_scenery_shadows").and_then(|v| v.as_bool()).unwrap_or(false);
+    let want_sss = shadows.get("own_tank_sss").and_then(|v| v.as_bool()).unwrap_or(false);
+    let want_logs = shadows.get("diagnostic_logs").and_then(|v| v.as_bool()).unwrap_or(true);
+    let want_scale = shadows.get("atlas_scale").and_then(|v| v.as_i64()).unwrap_or(3);
+    let expected_log_level = if want_logs { 1 } else { 0 };
     let any_want = want_atlas || want_cpu || want_exe || want_ext;
 
-    let ini_has_enabled = proxy_ini.to_ascii_lowercase().contains("enabled=1")
-        || proxy_ini.to_ascii_lowercase().contains("enabled = 1");
-    let atlas_active = proxy_dll && ini_has_enabled;
-    let cpu_active = cpu_dll && !cpu_ini.is_empty();
+    let dist_proxy = app_root.join("shadows").join("dist").join("proxy").join("d3d11.dll");
+    let dist_cpu = app_root.join("shadows").join("dist").join("cpu_opt").join("version.dll");
+    let (proxy_state, current_proxy, recognized_proxy) = if proxy_dll {
+        if dist_proxy.is_file() {
+            dll_install_state(&proxy_dll_path, &dist_proxy)
+        } else {
+            // Without a local dist build to hash-compare against, treat proxy+INI as current
+            let has_ini = proxy_ini_path.is_file();
+            if has_ini { ("current", true, true) } else { ("unrecognized", false, false) }
+        }
+    } else {
+        ("absent", false, false)
+    };
+    let (cpu_opt_state, current_cpu, recognized_cpu) = if cpu_dll {
+        if dist_cpu.is_file() {
+            dll_install_state(&cpu_dll_path, &dist_cpu)
+        } else {
+            let has_ini = cpu_ini_path.is_file();
+            if has_ini { ("current", true, true) } else { ("unrecognized", false, false) }
+        }
+    } else {
+        ("absent", false, false)
+    };
 
+    let ini_present = proxy_ini_path.is_file() && !proxy_ini_raw.is_empty();
+    let ini_enabled = ini_present && ini_bool(&proxy_kv, "enabled", false);
+    let ini_atlas_scale = ini_i64(&proxy_kv, "atlasscale", 3);
+    let ini_scenery_detail = ini_bool(&proxy_kv, "scenerydistancedetail", false);
+    let ini_own_tank_sss = ini_bool(&proxy_kv, "owntanksss", false);
+    let ini_proxy_log_level = ini_i64(&proxy_kv, "loglevel", 1);
+
+    let cpu_ini_ok = cpu_ini_path.is_file() && ini_bool(&cpu_kv, "enabled", true);
+    let cpu_ini_log_level = ini_i64(&cpu_kv, "loglevel", 1);
+
+    let expected_exe_state = if want_exe {
+        "SHADOWS_ONLY"
+    } else if want_atlas {
+        "CASTER_ONLY"
+    } else {
+        "STOCK"
+    };
+    let exe_matches = if any_want {
+        exe_insp.state == expected_exe_state && exe_insp.extend_detail == want_ext
+    } else {
+        exe_insp.state == "STOCK"
+    };
+    let proxy_matches = if want_atlas {
+        current_proxy
+            && ini_enabled
+            && ini_atlas_scale == want_scale
+            && ini_scenery_detail == want_sharp
+            && ini_own_tank_sss == want_sss
+            && ini_proxy_log_level == expected_log_level
+    } else {
+        !recognized_proxy
+    };
+    let cpu_opt_matches = if want_cpu {
+        current_cpu && cpu_ini_ok && cpu_ini_log_level == expected_log_level
+    } else {
+        !recognized_cpu
+    };
+
+    let recognized_patch = matches!(exe_insp.state.as_str(), "SHADOWS_ONLY" | "CASTER_ONLY");
     let needs_apply = exe_present
-        && ((want_atlas && !atlas_active)
-            || (!want_atlas && atlas_active)
-            || (want_cpu && !cpu_active)
-            || (!want_cpu && cpu_dll));
+        && ((any_want && (!exe_matches || !proxy_matches || !cpu_opt_matches))
+            || (!any_want && (recognized_proxy || recognized_cpu || recognized_patch)));
+
+    let atlas_active = proxy_dll && ini_enabled;
+    let cpu_active = cpu_dll && cpu_ini_ok;
+    let sharp_active = atlas_active && ini_scenery_detail;
+    let sss_active = atlas_active && ini_own_tank_sss;
 
     let native_shadow = json!({
         "supported": true,
         "exe_present": exe_present,
+        "exe_state": exe_insp.state,
+        "proxy_state": proxy_state,
+        "cpu_opt_state": cpu_opt_state,
+        "exe_matches": exe_matches,
+        "proxy_matches": proxy_matches,
+        "cpu_opt_matches": cpu_opt_matches,
+        "atlas_scale": if ini_present { Value::from(ini_atlas_scale) } else { Value::Null },
+        "expected_version": verified_ver,
         "version_match": version_match,
         "verified_version": verified_ver,
         "blocked_reason": blocked_reason,
@@ -606,12 +888,25 @@ fn inspect_native_shadow(game_dir: &str, shadows: &Map<String, Value>, version: 
     for key in NATIVE_FEATURE_KEYS {
         let want = shadows.get(*key).and_then(|v| v.as_bool()).unwrap_or(false);
         let active = match *key {
+            "exe_shadow_patch" => exe_insp.shadow_patched,
+            "extend_shadow_detail" => exe_insp.extend_detail,
             "universal_atlas" => atlas_active,
+            "sharp_scenery_shadows" => sharp_active,
+            "own_tank_sss" => sss_active,
             "cpu_opt" => cpu_active,
             _ => false,
         };
-        let (st, detail) = if want && !blocked_reason.is_empty() {
-            ("blocked", blocked_reason.as_str())
+        let matches = match *key {
+            "exe_shadow_patch" => exe_insp.shadow_patched == want && (!want || exe_matches),
+            "extend_shadow_detail" => exe_insp.extend_detail == want && (!want || exe_matches),
+            "universal_atlas" => proxy_matches && atlas_active == want,
+            "sharp_scenery_shadows" => proxy_matches && sharp_active == want,
+            "own_tank_sss" => proxy_matches && sss_active == want,
+            "cpu_opt" => cpu_opt_matches && cpu_active == want,
+            _ => active == want,
+        };
+        let (st, detail) = if want && !version_match {
+            ("paused", "Paused until WOT G.I.M supports this game version")
         } else if !exe_present {
             if want {
                 ("pending", "WorldOfTanks.exe wasn't found")
@@ -619,7 +914,7 @@ fn inspect_native_shadow(game_dir: &str, shadows: &Map<String, Value>, version: 
                 ("off", "Not turned on")
             }
         } else if want {
-            if active {
+            if active && matches {
                 ("applied", "Active in the game")
             } else {
                 ("pending", "Apply to game to use this")
@@ -872,6 +1167,7 @@ pub fn get_unified_status(
         "enabled": studio_enabled,
         "wotmod": REPLAY_STUDIO_WOTMOD,
         "built": st_built,
+        "installed": st_client_exists,
         "synced": st_synced,
         "size": st_size,
         "action": st_action,
@@ -879,15 +1175,37 @@ pub fn get_unified_status(
     });
 
     // Native shadow & client patch version check
-    let verified_ver = read_client_manifest_version(app_root);
+    let manifest = read_client_manifest(app_root);
+    let verified_ver = manifest.version.clone();
     let (native_shadow, native_feature_states) =
-        inspect_native_shadow(game_dir, &shadows_cfg, version, &verified_ver);
-    let client_match = !valid_client || version == &verified_ver;
+        inspect_native_shadow(game_dir, &shadows_cfg, version, &manifest, app_root);
+    let client_match = native_shadow
+        .get("version_match")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(!valid_client || version == &verified_ver);
+
+    // Detect standalone WOT-GIM-particles*.wotmod conflicts in mods_dir
+    let mut particle_conflicts = Vec::new();
+    if valid_client {
+        if let Ok(rd) = fs::read_dir(mods_dir) {
+            for entry in rd.flatten() {
+                let name = entry.file_name().to_string_lossy().to_string();
+                let low = name.to_ascii_lowercase();
+                if low.ends_with(".wotmod") && low.contains("particles") && low.contains("wot-gim") {
+                    particle_conflicts.push(name);
+                }
+            }
+        }
+    }
 
     let mut shadow_features = Map::new();
     for key in VFS_FEATURE_KEYS {
         let want = shadows_cfg.get(*key).and_then(|v| v.as_bool()).unwrap_or(false);
-        let (st, detail) = if want {
+        let (st, detail) = if *key == "particle_optimization" && want && !particle_conflicts.is_empty() {
+            ("conflict", "Duplicate standalone particle mod found in mods folder")
+        } else if *key == "particle_optimization" && want && !client_match {
+            ("paused", "Paused until WOT G.I.M supports this game version")
+        } else if want {
             if core_synced {
                 ("applied", "In the graphics pack")
             } else {
@@ -902,6 +1220,36 @@ pub fn get_unified_status(
     }
     for (k, v) in native_feature_states {
         shadow_features.insert(k, v);
+    }
+
+    // Detect disabled or orphan owned tank .wotmod files installed in mods_dir
+    let mut tanks_remove = Vec::new();
+    if valid_client {
+        if let Ok(rd) = fs::read_dir(mods_dir) {
+            for entry in rd.flatten() {
+                let fp = entry.path();
+                if !fp.is_file() {
+                    continue;
+                }
+                let fname = entry.file_name().to_string_lossy().to_string();
+                let low = fname.to_ascii_lowercase();
+                if !low.ends_with(".wotmod")
+                    || enabled_wotmods.contains(&low)
+                    || low == CAMOS_WOTMOD
+                    || low == ATTACHMENT_WOTMOD
+                    || low == REPLAY_STUDIO_WOTMOD
+                    || SUPERSEDED_WOTMODS.iter().any(|s| s.eq_ignore_ascii_case(&low))
+                {
+                    continue;
+                }
+                if let Some(meta) = read_wotmod_meta(&fp) {
+                    if meta.meta_id.starts_with("local.tank4k.") {
+                        tanks_remove.push(fname);
+                    }
+                }
+            }
+        }
+        tanks_remove.sort();
     }
 
     // Superseded / orphan cleanup check
@@ -928,8 +1276,8 @@ pub fn get_unified_status(
 
     let core_build = !core_sig_ok;
     let core_sync = !core_build && !core_copy_synced;
-    let camos_build = include_camos && !selection_matches;
-    let camos_sync = include_camos && selection_matches && !camos_copy_synced;
+    let camos_build = include_camos && (!selection_matches || camos_rebuild);
+    let camos_sync = include_camos && selection_matches && !camos_rebuild && !camos_copy_synced;
     let camos_remove = !include_camos && camos_client_exists;
     let native_apply = native_shadow
         .get("needs_apply")
@@ -941,7 +1289,7 @@ pub fn get_unified_status(
             .unwrap_or(false);
 
     let mut summary = Vec::new();
-    if !superseded_remove.is_empty() || camos_remove {
+    if !superseded_remove.is_empty() || camos_remove || !tanks_remove.is_empty() {
         summary.push("Clean up outdated packages".to_string());
     }
     if core_build {
@@ -988,7 +1336,7 @@ pub fn get_unified_status(
         "data_cache_refresh": false,
         "tanks_build": tanks_build,
         "tanks_sync": tanks_sync,
-        "tanks_remove": [],
+        "tanks_remove": tanks_remove,
         "camos_build": camos_build,
         "camos_sync": camos_sync,
         "camos_remove": camos_remove,
@@ -1262,6 +1610,7 @@ pub fn stale_version_packages(game_dir: &str) -> Vec<Value> {
             continue;
         }
         let mut owned = Vec::new();
+        let mut other_files = 0usize;
         let mut total_bytes = 0u64;
         if let Ok(sub) = fs::read_dir(&path) {
             for f in sub.flatten() {
@@ -1277,9 +1626,11 @@ pub fn stale_version_packages(game_dir: &str) -> Vec<Value> {
                             let sz = fs::metadata(&fp).map(|m| m.len()).unwrap_or(0);
                             total_bytes += sz;
                             owned.push(f.file_name().to_string_lossy().to_string());
+                            continue;
                         }
                     }
                 }
+                other_files += 1;
             }
         }
         if !owned.is_empty() {
@@ -1288,6 +1639,7 @@ pub fn stale_version_packages(game_dir: &str) -> Vec<Value> {
                 "version": ver,
                 "dir": path.to_string_lossy(),
                 "files": owned,
+                "other_files": other_files,
                 "bytes": total_bytes,
             }));
         }
@@ -1333,6 +1685,7 @@ pub fn clean_stale_version_packages(game_dir: &str) -> Result<Value, String> {
 
     Ok(json!({
         "ok": errors.is_empty(),
+        "removed": removed_files,
         "removed_files": removed_files,
         "removed_count": removed_files.len(),
         "removed_bytes": removed_bytes,
@@ -1341,35 +1694,292 @@ pub fn clean_stale_version_packages(game_dir: &str) -> Result<Value, String> {
     }))
 }
 
-/// Fast native readiness check matching `GET /api/setup` (no directory creation on GET!).
-pub fn setup_assessment(cfg: &Value, app_root: &Path) -> Value {
+fn fmt_gib(bytes: u64) -> String {
+    format!("{:.1} GB", bytes as f64 / (1024.0 * 1024.0 * 1024.0))
+}
+
+fn vram_streaming_profile(vram_bytes: u64) -> &'static str {
+    let gib = vram_bytes as f64 / (1024.0 * 1024.0 * 1024.0);
+    if vram_bytes == 0 || gib >= 15.0 {
+        "enthusiast"
+    } else if gib >= 7.5 {
+        "midrange"
+    } else {
+        "stock"
+    }
+}
+
+/// Fast native readiness check matching `unified/setup_assistant.py:assess` JSON contract.
+pub fn setup_assessment(cfg: &Value, app_root: &Path, data_root: &Path) -> Value {
     let game_dir = cfg.get("game_dir").and_then(|v| v.as_str()).unwrap_or("");
-    let client_ok = detect_client_paths(game_dir).valid;
+    let client = detect_client_paths(game_dir);
+    let client_ok = client.valid;
     let tools_dir = app_root.join("tools");
     let realesrgan_ok = tools_dir.join("realesrgan").join("realesrgan-ncnn-vulkan.exe").is_file();
     let texconv_ok = tools_dir.join("texconv.exe").is_file()
         || tools_dir.join("directxtex").join("texconv.exe").is_file();
+    let tools_ok = realesrgan_ok && texconv_ok;
     let models = list_installed_models(app_root);
     let models_ok = models.iter().any(|m| m == crate::config::DEFAULT_AM_MODEL)
         && models.iter().any(|m| m == crate::config::DEFAULT_ANM_MODEL);
     let renderdoc_ok = tools_dir.join("renderdoc").join("renderdoccmd.exe").is_file();
-    let gpus = hardware_gpus();
+    let hw_gpus = hardware_gpus();
 
-    let steps = vec![
-        json!({"id": "game", "label": "World of Tanks folder", "ok": client_ok, "required": true}),
-        json!({"id": "tools", "label": "Upscaler tools", "ok": realesrgan_ok && texconv_ok, "required": true, "action": "tools"}),
-        json!({"id": "models", "label": "AI texture models", "ok": models_ok, "required": true, "action": "models"}),
-        json!({"id": "renderdoc", "label": "RenderDoc (optional)", "ok": renderdoc_ok, "required": false, "action": "renderdoc"}),
-    ];
-    let ready = client_ok && realesrgan_ok && texconv_ok && models_ok;
+    let gpus: Vec<Value> = hw_gpus
+        .iter()
+        .map(|g| {
+            let vram_bytes = g.dedicated_vram_mb.saturating_mul(1024 * 1024);
+            json!({
+                "name": g.name,
+                "vram_bytes": vram_bytes,
+                "dedicated_vram_bytes": vram_bytes,
+                "vram_mb": g.dedicated_vram_mb,
+            })
+        })
+        .collect();
+
+    let max_vram_bytes = hw_gpus
+        .iter()
+        .map(|g| g.dedicated_vram_mb.saturating_mul(1024 * 1024))
+        .max()
+        .unwrap_or(0);
+    let streaming_profile = vram_streaming_profile(max_vram_bytes);
+    let current_profile = cfg.get("profile").and_then(|v| v.as_str()).unwrap_or("stock");
+
+    let mut items = Vec::new();
+    if !hw_gpus.is_empty() {
+        let gpu_text = hw_gpus
+            .iter()
+            .map(|g| format!("{} ({})", g.name, fmt_gib(g.dedicated_vram_mb.saturating_mul(1024 * 1024))))
+            .collect::<Vec<_>>()
+            .join(", ");
+        items.push(json!({"id": "gpu", "title": "Graphics card", "state": "ok", "detail": gpu_text}));
+    } else {
+        items.push(json!({
+            "id": "gpu",
+            "title": "Graphics card",
+            "state": "warning",
+            "detail": "No graphics card was found. Upscaling will run on the CPU and be slow."
+        }));
+    }
+
+    if tools_ok {
+        items.push(json!({
+            "id": "tools",
+            "title": "Upscaler tools",
+            "state": "ok",
+            "detail": "texconv and Real-ESRGAN are installed."
+        }));
+    } else {
+        items.push(json!({
+            "id": "tools",
+            "title": "Upscaler tools",
+            "state": "action",
+            "detail": "texconv and Real-ESRGAN are missing. About 46 MB from their GitHub pages.",
+            "action": "tools",
+            "action_label": "Download tools"
+        }));
+    }
+
+    if models_ok {
+        items.push(json!({
+            "id": "models",
+            "title": "AI models",
+            "state": "ok",
+            "detail": format!("{} (colour), {} (surface)", crate::config::DEFAULT_AM_MODEL, crate::config::DEFAULT_ANM_MODEL)
+        }));
+    } else {
+        let blocked = if !tools_ok {
+            Value::String("Download the upscaler tools first.".into())
+        } else {
+            Value::Null
+        };
+        items.push(json!({
+            "id": "models",
+            "title": "AI models",
+            "state": "action",
+            "detail": "Still to download from the model authors. About 70 to 200 MB.",
+            "action": "models",
+            "action_label": "Download models",
+            "blocked": blocked
+        }));
+    }
+
+    if renderdoc_ok {
+        items.push(json!({
+            "id": "renderdoc",
+            "title": "Frame Inspector (RenderDoc)",
+            "state": "ok",
+            "detail": "Ready to save frames."
+        }));
+    } else {
+        items.push(json!({
+            "id": "renderdoc",
+            "title": "Frame Inspector (RenderDoc)",
+            "state": "optional",
+            "detail": "Only needed to save frames with F10. A free tool from renderdoc.org, 97 MB (204 MB once installed).",
+            "action": "renderdoc",
+            "action_label": "Download RenderDoc"
+        }));
+    }
+
+    if client_ok {
+        items.push(json!({
+            "id": "game",
+            "title": "World of Tanks",
+            "state": "ok",
+            "detail": format!("{} at {}", client.version, game_dir)
+        }));
+        let manifest = read_client_manifest(app_root);
+        if client.version == manifest.version {
+            items.push(json!({
+                "id": "shadows",
+                "title": "Graphics patch",
+                "state": "ok",
+                "detail": "Works with this game version."
+            }));
+        } else {
+            items.push(json!({
+                "id": "shadows",
+                "title": "Graphics patch",
+                "state": "info",
+                "detail": format!("Not available for this game version until the mod is updated for it (Client v{} != verified v{}).", client.version, manifest.version)
+            }));
+        }
+    } else {
+        items.push(json!({
+            "id": "game",
+            "title": "World of Tanks",
+            "state": "warning",
+            "detail": format!("World of Tanks isn't at {}. Choose the game folder.", if game_dir.is_empty() { "(no folder set)" } else { game_dir }),
+            "action": "set-game-dir",
+            "action_label": "Set game folder"
+        }));
+    }
+
+    let mut vram_note = if max_vram_bytes > 0 {
+        format!("{} video memory → {} profile", fmt_gib(max_vram_bytes), streaming_profile)
+    } else {
+        format!("Video memory unknown → {} profile", streaming_profile)
+    };
+    if current_profile != streaming_profile {
+        vram_note.push_str(&format!(" (your setting: {current_profile})"));
+    }
+    vram_note.push('.');
+    items.push(json!({"id": "vram", "title": "Video memory", "state": "info", "detail": vram_note}));
+
+    let storage = resolve_storage_paths(cfg, app_root, data_root);
+    let usage = dir_size_and_free(&storage.cache_dir);
+    let min_free = 10u64 * 1024 * 1024 * 1024;
+    match usage.free_bytes {
+        None => items.push(json!({
+            "id": "disk",
+            "title": "Disk space",
+            "state": "warning",
+            "detail": "Couldn't read the free space where finished upscales are kept."
+        })),
+        Some(free) if free < min_free => items.push(json!({
+            "id": "disk",
+            "title": "Disk space",
+            "state": "warning",
+            "detail": format!("Only {} free where finished upscales are kept. They can grow past 10 GB.", fmt_gib(free))
+        })),
+        Some(free) => items.push(json!({
+            "id": "disk",
+            "title": "Disk space",
+            "state": "ok",
+            "detail": format!("{} free at {}.", fmt_gib(free), storage.cache_dir)
+        })),
+    }
+
+    let pending: Vec<String> = items
+        .iter()
+        .filter(|i| {
+            i.get("state").and_then(|s| s.as_str()) == Some("action")
+                && i.get("action").and_then(|s| s.as_str()).is_some()
+                && i.get("blocked").map(|b| b.is_null()).unwrap_or(true)
+        })
+        .filter_map(|i| i.get("id").and_then(|s| s.as_str()).map(|s| s.to_string()))
+        .collect();
+
+    let installed = normcase(&app_root.to_string_lossy()) != normcase(&data_root.to_string_lossy());
+    let ready = client_ok && tools_ok && models_ok;
     json!({
+        "items": items,
+        "pending": pending,
+        "data_dir": data_root.to_string_lossy(),
+        "gpus": gpus,
+        "streaming_profile": streaming_profile,
+        "installed": installed,
+        "version": crate::paths::app_version(app_root),
         "ready": ready,
-        "steps": steps,
         "client_valid": client_ok,
-        "tools_ready": realesrgan_ok && texconv_ok,
+        "tools_ready": tools_ok,
         "models_ready": models_ok,
         "renderdoc_ready": renderdoc_ok,
-        "gpus": gpus,
         "host": "rust-native",
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn manifest_reads_mod_directory_and_native_checks_version_dll() {
+        let tmp = std::env::temp_dir().join(format!("wotgim_status_test_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        let app_root = tmp.join("app");
+        let game_dir = tmp.join("game");
+        let win64 = game_dir.join("win64");
+        fs::create_dir_all(&app_root).unwrap();
+        fs::create_dir_all(&win64).unwrap();
+        fs::write(
+            app_root.join("client_manifest.json"),
+            r#"{"MOD_DIRECTORY":"2.4.2.1","CLIENT_VERSION":"v.2.4.2.1 #1011"}"#,
+        )
+        .unwrap();
+        fs::write(win64.join("WorldOfTanks.exe"), b"dummy").unwrap();
+        fs::write(win64.join("d3d11.dll"), b"proxy").unwrap();
+        fs::write(
+            win64.join("eu_shadow_proxy.ini"),
+            "Enabled=1\nAtlasScale=3\nSceneryDistanceDetail=1\nOwnTankSSS=0\nLogLevel=1\n",
+        )
+        .unwrap();
+        fs::write(win64.join("version.dll"), b"cpuopt").unwrap();
+        fs::write(win64.join("wot_cpu_opt.ini"), "Enabled=1\nLogLevel=1\n").unwrap();
+
+        let manifest = read_client_manifest(&app_root);
+        assert_eq!(manifest.version, "2.4.2.1");
+
+        let shadows = crate::config::normalize_shadows(Some(&json!({
+            "universal_atlas": true,
+            "atlas_scale": 3,
+            "sharp_scenery_shadows": true,
+            "own_tank_sss": false,
+            "cpu_opt": true,
+            "diagnostic_logs": true
+        })));
+        let (ns, features) = inspect_native_shadow(
+            &game_dir.to_string_lossy(),
+            &shadows,
+            "2.4.2.1",
+            &manifest,
+            &app_root,
+        );
+        assert_eq!(ns["version_match"], true);
+        assert_eq!(ns["cpu_opt_installed"], true);
+        assert_eq!(ns["proxy_matches"], true);
+        assert_eq!(ns["cpu_opt_matches"], true);
+        assert_eq!(ns["expected_version"], "2.4.2.1");
+        assert_eq!(features["sharp_scenery_shadows"]["state"], "applied");
+        assert_eq!(features["cpu_opt"]["state"], "applied");
+
+        let setup = setup_assessment(&json!({"game_dir": game_dir.to_string_lossy()}), &app_root, &tmp);
+        assert!(setup["items"].is_array());
+        assert!(setup["version"].is_string());
+        assert!(setup["streaming_profile"].is_string());
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
 }

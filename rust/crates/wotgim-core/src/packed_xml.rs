@@ -442,56 +442,6 @@ pub fn vehicle_facts(game_dir: &str) -> HashMap<String, VehicleFact> {
     result
 }
 
-/// Inspect `engine_config.xml` and `streaming_config.xml` inside a built core `.wotmod`.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct CoreConfigInspection {
-    pub precache_mode: Option<String>,
-    pub max_detail_distance: Option<i64>,
-    pub streaming_loadrate: Option<i64>,
-    pub streaming_textures_tanks: Option<i64>,
-    pub has_min_scale: bool,
-}
-
-pub fn inspect_core_configs(core_wotmod: &Path) -> Result<CoreConfigInspection, String> {
-    let file = File::open(core_wotmod).map_err(|e| e.to_string())?;
-    let mut archive = zip::ZipArchive::new(file).map_err(|e| e.to_string())?;
-
-    let mut precache_mode = None;
-    let mut max_detail_distance = None;
-    if let Ok(mut zf) = archive.by_name("res/engine_config.xml") {
-        let mut buf = Vec::new();
-        zf.read_to_end(&mut buf).map_err(|e| e.to_string())?;
-        let node = decode_packed_xml(&buf)?;
-        precache_mode = node
-            .find_value("renderer/StreamedTexturePrecache/Mode")
-            .and_then(|v| v.as_str())
-            .map(|s| s.to_string());
-        max_detail_distance = node
-            .find_value("renderer/maxDetailDistance")
-            .and_then(|v| v.as_i64());
-    }
-
-    let mut streaming_loadrate = None;
-    let mut streaming_textures_tanks = None;
-    let mut has_min_scale = false;
-    if let Ok(mut zf) = archive.by_name("res/streaming_config.xml") {
-        let mut buf = Vec::new();
-        zf.read_to_end(&mut buf).map_err(|e| e.to_string())?;
-        let node = decode_packed_xml(&buf)?;
-        has_min_scale = node.find("minScale").is_some();
-        streaming_loadrate = node.find_value("loadrate").and_then(|v| v.as_i64());
-        streaming_textures_tanks = node.find_value("textures/tanks").and_then(|v| v.as_i64());
-    }
-
-    Ok(CoreConfigInspection {
-        precache_mode,
-        max_detail_distance,
-        streaming_loadrate,
-        streaming_textures_tanks,
-        has_min_scale,
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

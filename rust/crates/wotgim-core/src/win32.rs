@@ -2,7 +2,6 @@
 //! named-mutex single-instance lock, ShellExecuteW explorer open, and MessageBoxW.
 
 use serde::{Deserialize, Serialize};
-use std::path::Path;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct DxgiAdapterInfo {
@@ -490,14 +489,4 @@ pub fn hardware_gpus() -> Vec<DxgiAdapterInfo> {
         .collect();
     gpus.sort_by(|a, b| b.dedicated_vram_bytes.cmp(&a.dedicated_vram_bytes));
     gpus
-}
-
-/// Open folder safely, rejecting empty or non-existent paths.
-pub fn safe_open_folder(raw: &str) -> Result<(), String> {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        return Err("Folder path is required".to_string());
-    }
-    let expanded = crate::paths::expand_env_vars(trimmed);
-    open_folder_in_explorer(Path::new(&expanded))
 }

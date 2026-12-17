@@ -310,34 +310,64 @@ impl JobManager {
                 match serde_json::from_str::<Value>(trimmed) {
                     Ok(ev) => match ev.get("event").and_then(|v| v.as_str()) {
                         Some("progress") => {
-                            let pct = ev.get("percent").and_then(|v| v.as_i64()).unwrap_or(0);
+                            let pct = ev.get("percent").and_then(|v| v.as_i64()).unwrap_or(0).clamp(0, 100);
                             let msg = ev
                                 .get("message")
                                 .and_then(|v| v.as_str())
-                                .unwrap_or("")
+                                .filter(|s| !s.is_empty())
+                                .unwrap_or(&label)
                                 .to_string();
                             let tank = ev
                                 .get("tank")
                                 .and_then(|v| v.as_str())
                                 .map(|s| s.to_string());
-                            let snap = {
+                            let current = ev.get("current").and_then(|v| v.as_i64()).unwrap_or(0);
+                            let total = ev.get("total").and_then(|v| v.as_i64()).unwrap_or(0);
+                            let stage = ev
+                                .get("stage")
+                                .and_then(|v| v.as_str())
+                                .filter(|s| !s.is_empty())
+                                .unwrap_or(&label)
+                                .to_string();
+                            let (prog_ev, snap) = {
                                 let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+                                let mut job_target = ev
+                                    .get("target")
+                                    .and_then(|v| v.as_str())
+                                    .map(|s| s.to_string());
                                 if let Some(job) = g.jobs.iter_mut().find(|j| j.id == job_id) {
-                                    job.percent = pct.clamp(0, 100);
+                                    job.percent = pct;
                                     if !msg.is_empty() {
                                         job.detail = msg.clone();
                                     }
                                     if tank.is_some() {
                                         job.tank = tank.clone();
                                     }
+                                    if job_target.is_none() {
+                                        job_target = job.target.clone();
+                                    }
                                 }
                                 g.revision += 1;
-                                json!({
+                                let rev = g.revision;
+                                let prog = json!({
+                                    "job_id": job_id,
+                                    "revision": rev,
+                                    "target": job_target,
+                                    "current": current,
+                                    "total": total,
+                                    "percent": pct,
+                                    "tank": tank,
+                                    "stage": stage,
+                                    "label": msg,
+                                    "message": msg,
+                                });
+                                let snap = json!({
                                     "jobs": g.jobs.iter().map(JobRecord::to_json).collect::<Vec<_>>(),
-                                    "revision": g.revision,
-                                })
+                                    "revision": rev,
+                                });
+                                (prog, snap)
                             };
-                            self.emit("progress", &ev);
+                            self.emit("progress", &prog_ev);
                             self.emit("queue", &snap);
                         }
                         Some("log") => {
@@ -414,14 +444,22 @@ impl JobManager {
         message: &str,
         result_payload: Option<Value>,
     ) {
-        let outcome = json!({
-            "ok": ok,
-            "cancelled": cancelled,
-            "message": message,
-            "result": result_payload,
-        });
-        let snap = {
+        let mut outcome_map = serde_json::Map::new();
+        if let Some(Value::Object(res_obj)) = result_payload {
+            for (k, v) in res_obj {
+                if k != "event" {
+                    outcome_map.insert(k, v);
+                }
+            }
+        }
+        outcome_map.insert("ok".into(), Value::Bool(ok));
+        outcome_map.insert("cancelled".into(), Value::Bool(cancelled));
+        outcome_map.insert("message".into(), Value::String(message.to_string()));
+
+        let (snap, job_done_ev, outcome) = {
             let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            let mut job_target: Option<String> = None;
+            let mut job_label = String::new();
             if let Some(job) = g.jobs.iter_mut().find(|j| j.id == job_id) {
                 job.status = if cancelled {
                     "cancelled".to_string()
@@ -434,17 +472,36 @@ impl JobManager {
                     job.percent = 100;
                 }
                 job.detail = message.to_string();
+                job_target = job.target.clone();
+                job_label = job.label.clone();
             }
             g.running = false;
             g.active_stdin = None;
-            g.last_outcome = Some(outcome.clone());
             g.revision += 1;
-            json!({
+            let rev = g.revision;
+            outcome_map.insert("revision".into(), Value::from(rev));
+            if let Some(ref t) = job_target {
+                outcome_map.entry("target".to_string()).or_insert_with(|| Value::String(t.clone()));
+            }
+            let outcome = Value::Object(outcome_map);
+            g.last_outcome = Some(outcome.clone());
+            let snap = json!({
                 "jobs": g.jobs.iter().map(JobRecord::to_json).collect::<Vec<_>>(),
-                "revision": g.revision,
-            })
+                "revision": rev,
+            });
+            let job_done = json!({
+                "job_id": job_id,
+                "label": job_label,
+                "target": job_target,
+                "ok": ok,
+                "cancelled": cancelled,
+                "message": message,
+                "revision": rev,
+            });
+            (snap, job_done, outcome)
         };
         self.emit("queue", &snap);
+        self.emit("job_done", &job_done_ev);
         self.emit("done", &outcome);
     }
 }

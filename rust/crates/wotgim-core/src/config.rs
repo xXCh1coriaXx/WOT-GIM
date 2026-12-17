@@ -55,6 +55,8 @@ pub const NATIVE_FEATURE_KEYS: &[&str] = &[
     "exe_shadow_patch",
     "extend_shadow_detail",
     "universal_atlas",
+    "sharp_scenery_shadows",
+    "own_tank_sss",
     "cpu_opt",
 ];
 
@@ -193,8 +195,11 @@ fn is_windows_device_name(stem: &str) -> bool {
     }
     for prefix in ["COM", "LPT"] {
         if let Some(rest) = up.strip_prefix(prefix) {
-            if rest.len() == 1 && matches!(rest.as_bytes()[0], b'1'..=b'9') {
-                return true;
+            let mut chars = rest.chars();
+            if let (Some(c), None) = (chars.next(), chars.next()) {
+                if matches!(c, '1'..='9' | '\u{00b9}' | '\u{00b2}' | '\u{00b3}') {
+                    return true;
+                }
             }
         }
     }
@@ -400,15 +405,21 @@ pub fn load_canonical_config(config_path: &Path) -> Result<Value, String> {
     }
     let defs = normalize_defaults(obj.get("defaults"));
     let sh = normalize_shadows(obj.get("shadows"));
-    let paths = normalize_paths_value(obj.get("paths"));
-    let ui = normalize_ui_prefs_value(obj.get("ui"));
+    let has_paths = obj.contains_key("paths");
+    let has_ui = obj.contains_key("ui");
 
     obj.insert("defaults".into(), Value::Object(defs));
     obj.insert("am_model".into(), Value::String(DEFAULT_AM_MODEL.into()));
     obj.insert("anm_model".into(), Value::String(DEFAULT_ANM_MODEL.into()));
     obj.insert("shadows".into(), Value::Object(sh));
-    obj.insert("paths".into(), Value::Object(paths));
-    obj.insert("ui".into(), Value::Object(ui));
+    if has_paths {
+        let paths = normalize_paths_value(obj.get("paths"));
+        obj.insert("paths".into(), Value::Object(paths));
+    }
+    if has_ui {
+        let ui = normalize_ui_prefs_value(obj.get("ui"));
+        obj.insert("ui".into(), Value::Object(ui));
+    }
     obj.remove("mark_badges");
 
     Ok(cfg)
@@ -1108,32 +1119,68 @@ pub fn merge_config_patch(disk: &Value, payload: &Value) -> Result<MergeResult, 
     })
 }
 
-/// List installed RealESRGAN NCNN models matching `wot_discovery.list_installed_models`.
+/// List installed RealESRGAN NCNN & OpenVINO IR models matching `wot_discovery.list_installed_models`.
 pub fn list_installed_models(app_root: &Path) -> Vec<String> {
+    let mut found = HashSet::new();
     let models_dir = app_root.join("tools").join("realesrgan").join("models");
-    let Ok(rd) = fs::read_dir(&models_dir) else {
-        return Vec::new();
-    };
-    let mut params = HashSet::new();
-    let mut bins = HashSet::new();
-    for entry in rd.flatten() {
-        let path = entry.path();
-        let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
-            continue;
-        };
-        match path.extension().and_then(|s| s.to_str()) {
-            Some(e) if e.eq_ignore_ascii_case("param") => {
-                params.insert(stem.to_string());
+    if let Ok(rd) = fs::read_dir(&models_dir) {
+        let mut params = HashSet::new();
+        let mut bins = HashSet::new();
+        for entry in rd.flatten() {
+            let path = entry.path();
+            let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
+                continue;
+            };
+            match path.extension().and_then(|s| s.to_str()) {
+                Some(e) if e.eq_ignore_ascii_case("param") => {
+                    params.insert(stem.to_string());
+                }
+                Some(e) if e.eq_ignore_ascii_case("bin") => {
+                    bins.insert(stem.to_string());
+                }
+                _ => {}
             }
-            Some(e) if e.eq_ignore_ascii_case("bin") => {
-                bins.insert(stem.to_string());
-            }
-            _ => {}
+        }
+        for name in params.intersection(&bins) {
+            found.insert(name.clone());
         }
     }
-    let mut both: Vec<String> = params.intersection(&bins).cloned().collect();
-    both.sort();
-    both
+    let ov_dir = app_root.join("tools").join("openvino_models");
+    if let Ok(rd) = fs::read_dir(&ov_dir) {
+        let mut xmls = HashSet::new();
+        let mut bins = HashSet::new();
+        for entry in rd.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                if let Some(dir_name) = path.file_name().and_then(|s| s.to_str()) {
+                    if path.join(format!("{dir_name}.xml")).is_file()
+                        && path.join(format!("{dir_name}.bin")).is_file()
+                    {
+                        found.insert(dir_name.to_string());
+                    }
+                }
+                continue;
+            }
+            let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
+                continue;
+            };
+            match path.extension().and_then(|s| s.to_str()) {
+                Some(e) if e.eq_ignore_ascii_case("xml") => {
+                    xmls.insert(stem.to_string());
+                }
+                Some(e) if e.eq_ignore_ascii_case("bin") => {
+                    bins.insert(stem.to_string());
+                }
+                _ => {}
+            }
+        }
+        for name in xmls.intersection(&bins) {
+            found.insert(name.clone());
+        }
+    }
+    let mut all: Vec<String> = found.into_iter().collect();
+    all.sort();
+    all
 }
 
 #[cfg(test)]

@@ -58,12 +58,31 @@ pub trait HostCallbacks: Send + Sync {
     fn browse_replay(&self, initial_dir: &str) -> String;
 }
 
-pub struct HeadlessCallbacks;
+pub struct HeadlessCallbacks {
+    quit: Arc<AtomicBool>,
+}
+
+impl HeadlessCallbacks {
+    pub fn new(quit: Arc<AtomicBool>) -> Self {
+        Self { quit }
+    }
+}
+
+impl Default for HeadlessCallbacks {
+    fn default() -> Self {
+        Self {
+            quit: Arc::new(AtomicBool::new(false)),
+        }
+    }
+}
+
 impl HostCallbacks for HeadlessCallbacks {
     fn activate_window(&self) -> bool {
         true
     }
-    fn request_quit(&self) {}
+    fn request_quit(&self) {
+        self.quit.store(true, Ordering::Release);
+    }
     fn browse_folder(&self, initial_dir: &str, title: &str) -> String {
         native_browse_folder(initial_dir, title)
     }
@@ -298,7 +317,7 @@ fn read_http_request(reader: &mut BufReader<TcpStream>) -> Result<Option<HttpReq
         Some((p, q)) => (p, q),
         None => (raw_target, ""),
     };
-    let path = percent_decode(raw_path);
+    let path = percent_decode(raw_path, false);
     let query = parse_query_string(raw_query);
 
     let mut headers = HashMap::new();
@@ -346,7 +365,7 @@ fn read_http_request(reader: &mut BufReader<TcpStream>) -> Result<Option<HttpReq
     }))
 }
 
-fn percent_decode(s: &str) -> String {
+fn percent_decode(s: &str, plus_as_space: bool) -> String {
     let bytes = s.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;
@@ -359,7 +378,7 @@ fn percent_decode(s: &str) -> String {
                     continue;
                 }
             }
-        } else if bytes[i] == b'+' {
+        } else if plus_as_space && bytes[i] == b'+' {
             out.push(b' ');
             i += 1;
             continue;
@@ -380,8 +399,8 @@ fn parse_query_string(qs: &str) -> HashMap<String, String> {
             continue;
         }
         let (k, v) = match pair.split_once('=') {
-            Some((k, v)) => (percent_decode(k), percent_decode(v)),
-            None => (percent_decode(pair), String::new()),
+            Some((k, v)) => (percent_decode(k, true), percent_decode(v, true)),
+            None => (percent_decode(pair, true), String::new()),
         };
         map.entry(k).or_insert(v);
     }
@@ -771,23 +790,29 @@ fn handle_get(
         "/api/game-running" => send_json(stream, 200, &json!({"running": is_wot_running()}), false, close),
 
         "/api/setup" => match load_canonical_config(&state.config_path) {
-            Ok(cfg) => send_json(stream, 200, &setup_assessment(&cfg, &state.app_root), gzip, close),
+            Ok(cfg) => send_json(stream, 200, &setup_assessment(&cfg, &state.app_root, &state.data_root), gzip, close),
             Err(err) => send_json(stream, 500, &json!({"error": format!("Could not check this PC: {err}")}), false, close),
         },
 
         "/api/diagnostics" => {
-            let compute = {
-                let mut g = state.compute_cache.lock().unwrap_or_else(|e| e.into_inner());
-                if let Some(ref hit) = *g {
-                    hit.clone()
-                } else {
-                    let probed = run_worker_sync(&state.app_root, &state.config_path, &["probe-compute"])
-                        .ok()
-                        .and_then(|v| v.get("data").cloned())
-                        .filter(|v| v.is_object() && v.get("total_cores").is_some());
-                    let c = probed.unwrap_or_else(|| native_compute_info(&state.app_root));
+            let cached = {
+                let g = state.compute_cache.lock().unwrap_or_else(|e| e.into_inner());
+                g.clone()
+            };
+            let compute = if let Some(hit) = cached {
+                hit
+            } else {
+                let probed = run_worker_sync(&state.app_root, &state.config_path, &["probe-compute"])
+                    .ok()
+                    .and_then(|v| v.get("data").cloned())
+                    .filter(|v| v.is_object() && v.get("total_cores").is_some());
+                if let Some(c) = probed {
+                    let mut g = state.compute_cache.lock().unwrap_or_else(|e| e.into_inner());
                     *g = Some(c.clone());
                     c
+                } else {
+                    // Do not permanently cache fallback when Python probe failed
+                    native_compute_info(&state.app_root)
                 }
             };
             send_json(
@@ -925,6 +950,7 @@ fn handle_get(
             } else {
                 Path::new(game_dir).join("replays").to_string_lossy().to_string()
             };
+            let fsr_replay = probe_fsr_replay_status(&state.app_root, game_dir);
             send_json(
                 stream,
                 200,
@@ -936,7 +962,7 @@ fn handle_get(
                     "total": listed.total,
                     "client_version": if info.valid { info.version } else { String::new() },
                     "wot_running": is_wot_running(),
-                    "fsr_replay": {"available": false, "reason": "FSR replay lab requires configured lab client"},
+                    "fsr_replay": fsr_replay,
                 }),
                 gzip,
                 close,
@@ -1026,31 +1052,59 @@ except Exception as err:
 
         "/api/inspector/picture" => {
             let name = q("name").trim();
-            if name.is_empty()
-                || !name.to_ascii_lowercase().ends_with(".png")
-                || name.contains("..")
-                || name.contains('/')
-                || name.contains('\\')
-                || name.contains(':')
-                || name.contains('\0')
-            {
+            let valid_name = !name.is_empty()
+                && !name.contains("..")
+                && !name.contains('/')
+                && !name.contains('\\')
+                && !name.contains(':')
+                && !name.contains('\0');
+            if !valid_name {
                 return send_json(stream, 404, &json!({"error": "Invalid picture name"}), false, close);
             }
-            let cap_dir = capture_folder_for_state(state);
-            let full = cap_dir.join(name);
-            match fs::read(&full) {
-                Ok(png) => send_bytes(stream, 200, "image/png", &png, Some("private, max-age=300"), None, false, close),
-                Err(_) => send_json(stream, 404, &json!({"error": "Picture not found"}), false, close),
+            if name.to_ascii_lowercase().ends_with(".png") {
+                let cap_dir = capture_folder_for_state(state);
+                let full = cap_dir.join(name);
+                match fs::read(&full) {
+                    Ok(png) => send_bytes(stream, 200, "image/png", &png, Some("private, max-age=300"), None, false, close),
+                    Err(_) => send_json(stream, 404, &json!({"error": "Picture not found"}), false, close),
+                }
+            } else if name.to_ascii_lowercase().ends_with(".rdc") {
+                let py = r#"import base64, json, sys
+from unified.web.capture_api import picture
+from unified.web.config_api import _load_canonical_config
+req = json.loads(sys.stdin.read())
+try:
+    cfg = _load_canonical_config(req["config_path"])
+    raw = picture(cfg, req["name"])
+    print(json.dumps({"_status": 200, "_body": {"png_b64": base64.b64encode(raw).decode("ascii")}}))
+except Exception as err:
+    print(json.dumps({"_status": 404, "_body": {"error": str(err)}}))
+"#;
+                match run_python_json_helper(
+                    &state.app_root,
+                    py,
+                    &json!({"config_path": state.config_path.to_string_lossy(), "name": name}),
+                ) {
+                    Ok((200, body)) => {
+                        if let Some(b64) = body.get("png_b64").and_then(|v| v.as_str()) {
+                            if let Some(png) = decode_base64_simple(b64) {
+                                return send_bytes(stream, 200, "image/png", &png, Some("private, max-age=300"), None, false, close);
+                            }
+                        }
+                        send_json(stream, 404, &json!({"error": "Picture not found"}), false, close)
+                    }
+                    Ok((code, body)) => send_json(stream, code, &body, false, close),
+                    Err(err) => send_json(stream, 500, &json!({"error": err}), false, close),
+                }
+            } else {
+                send_json(stream, 404, &json!({"error": "Invalid picture name"}), false, close)
             }
         }
 
-        "/api/inspector" => send_json(
-            stream,
-            200,
-            &json!({"available": false, "captures": [], "running": false}),
-            false,
-            close,
-        ),
+        "/api/inspector" => {
+            let body = inspector_status_native(state);
+            send_json(stream, 200, &body, gzip, close)
+        }
 
         p if p == "/"
             || matches!(p, "/index.html" | "/styles.css" | "/app.js" | "/comparison.js" | "/favicon.ico")
@@ -1145,6 +1199,17 @@ fn handle_tank_textures(
         .map(|w| archive_dds_dims(&Path::new(&paths.out_dir).join(w)))
         .unwrap_or_default();
 
+    let mut cached_pngs: HashMap<String, String> = HashMap::new();
+    if let Ok(rd) = fs::read_dir(&paths.cache_dir) {
+        for e in rd.flatten() {
+            let n = e.file_name().to_string_lossy().to_string();
+            let low = n.to_ascii_lowercase();
+            if low.ends_with(".png") {
+                cached_pngs.insert(low, n);
+            }
+        }
+    }
+
     let mut skin_dirs: std::collections::BTreeSet<String> =
         include_skins_chassis.iter().cloned().collect();
     let mut items = Vec::with_capacity(raw_tex.len());
@@ -1160,7 +1225,15 @@ fn handle_tank_textures(
             .and_then(|s| s.to_str())
             .unwrap_or(&t.rel_base)
             .to_string();
-        let built = !skipped && built_dims.get(&format!("res/{entry}")) == Some(&(t.tw, t.th));
+        let entry_key = format!("res/{entry}").to_ascii_lowercase();
+        let built = !skipped && built_dims.get(&entry_key) == Some(&(t.tw, t.th));
+        let rel_stem = t.rel_base.replace(['/', '\\'], "_").to_ascii_lowercase();
+        let suffix = format!("_{}x{}.png", t.tw, t.th);
+        let cache_file = cached_pngs
+            .iter()
+            .find(|(low, _)| low.ends_with(&suffix) && low.contains(&rel_stem))
+            .map(|(_, orig)| Value::String(orig.clone()))
+            .unwrap_or(Value::Null);
         items.push(json!({
             "rel_base": t.rel_base,
             "name": base_name,
@@ -1173,7 +1246,7 @@ fn handle_tank_textures(
             "part": part_id,
             "part_label": part_label,
             "skin": skin_name,
-            "cache_file": Value::Null,
+            "cache_file": cache_file,
             "built": built,
         }));
     }
@@ -1256,11 +1329,19 @@ fn handle_camo_textures(
             am_model
         };
         let cname = format!("{}_{}_{}x{}.png", item.cache_key, model, tw, th);
+        let legacy_cname = format!("{}_{}x{}.png", item.cache_key, tw, th);
         let built = item
             .output_entries()
             .iter()
-            .all(|e| built_dims.contains_key(&format!("res/{e}")))
-            && built_dims.get(&format!("res/{}", item.source)) == Some(&(tw, th));
+            .all(|e| built_dims.contains_key(&format!("res/{e}").to_ascii_lowercase()))
+            && built_dims.get(&format!("res/{}", item.source).to_ascii_lowercase()) == Some(&(tw, th));
+        let found_cache = if cached_names.contains(&cname) {
+            Value::String(cname)
+        } else if cached_names.contains(&legacy_cname) {
+            Value::String(legacy_cname)
+        } else {
+            Value::Null
+        };
         items.push(json!({
             "entry": item.entry,
             "name": item.name,
@@ -1275,7 +1356,7 @@ fn handle_camo_textures(
             "tex_type": item.texture_type,
             "supported": CAMO_ENCODINGS.contains(&item.encoding.as_str()),
             "built": built,
-            "cache_file": if cached_names.contains(&cname) { Value::String(cname) } else { Value::Null },
+            "cache_file": found_cache,
             "selected": selected.contains(&item.entry),
         }));
     }
@@ -1440,6 +1521,14 @@ fn handle_preview(
     let full = Path::new(root_dir).join(fname);
     if !full.is_file() {
         return send_json(stream, 404, &json!({"error": "Preview file not found"}), false, close);
+    }
+    let (Ok(real_root), Ok(real_full)) = (fs::canonicalize(root_dir), fs::canonicalize(&full)) else {
+        return send_json(stream, 404, &json!({"error": "Preview file not found"}), false, close);
+    };
+    let root_norm = normcase(&real_root.to_string_lossy());
+    let full_norm = normcase(&real_full.to_string_lossy());
+    if !(full_norm == root_norm || full_norm.starts_with(&format!("{root_norm}\\")) || full_norm.starts_with(&format!("{root_norm}/"))) {
+        return send_json(stream, 400, &json!({"error": "Invalid preview filename"}), false, close);
     }
 
     let camo_entry = q("entry");
@@ -1620,7 +1709,7 @@ fn handle_mutating(
                     obj.insert("camo_scale".into(), Value::from(s));
                     Some(s)
                 }
-                _ => return send_json(stream, 400, &json!({"error": "Upscale factor must be Default, 2Ã—, or 4Ã—"}), false, close),
+                _ => return send_json(stream, 400, &json!({"error": "Upscale factor must be Default, 2×, or 4×"}), false, close),
             };
             obj.insert("camo_textures".into(), Value::Array(paths_arr.clone()));
             if let Err(e) = validate_and_normalize_config(&mut cfg_data, &current) {
@@ -1678,6 +1767,16 @@ fn handle_mutating(
         }
 
         ("POST", "/api/actions/apply-core") => {
+            if let Ok(cfg) = load_canonical_config(&state.config_path) {
+                let paths = resolve_storage_paths(&cfg, &state.app_root, &state.data_root);
+                let game_dir = cfg.get("game_dir").and_then(|v| v.as_str()).unwrap_or("");
+                let st = get_unified_status(game_dir, &paths.out_dir, &cfg, &state.app_root, false);
+                let total = st["sync_plan"]["total_actions"].as_u64().unwrap_or(1);
+                let force = payload.get("force").and_then(|v| v.as_bool()).unwrap_or(false);
+                if total == 0 && !force {
+                    return send_json(stream, 200, &json!({"ok": true, "already_synced": true}), false, close);
+                }
+            }
             let mut args = vec!["apply-core".to_string()];
             if let Some(b) = payload.get("apply_native").and_then(|v| v.as_bool()) {
                 args.push(if b { "--apply-native" } else { "--no-apply-native" }.to_string());
@@ -1699,7 +1798,11 @@ fn handle_mutating(
                 .get("target")
                 .and_then(|v| v.as_str())
                 .unwrap_or("all")
+                .trim()
                 .to_string();
+            if target.is_empty() || target.starts_with('-') {
+                return send_json(stream, 400, &json!({"error": "Invalid build target"}), false, close);
+            }
             let mut args = vec!["build".to_string(), "--target".to_string(), target.clone()];
             if let Some(m) = payload.get("mark").and_then(|v| v.as_bool()) {
                 args.push(if m { "--mark" } else { "--no-mark" }.to_string());
@@ -1708,6 +1811,7 @@ fn handle_mutating(
                 "all" => "Rebuild All".to_string(),
                 "core" => "Graphics pack".to_string(),
                 "camos" => "Camouflages".to_string(),
+                "attachments" => "3D Attachments".to_string(),
                 "replay_studio" => "Camera Studio".to_string(),
                 other => format!("Build ({other})"),
             };
@@ -1779,12 +1883,32 @@ fn handle_mutating(
                 return send_json(stream, 400, &json!({"error": "paths object is required"}), false, close);
             };
             let move_files = payload.get("move_files").and_then(|v| v.as_bool()).unwrap_or(true);
+            if !move_files {
+                let _lock = config_io_lock().lock().unwrap_or_else(|e| e.into_inner());
+                let current = match load_canonical_config(&state.config_path) {
+                    Ok(c) => c,
+                    Err(e) => return send_json(stream, 400, &json!({"error": e}), false, close),
+                };
+                let mut cfg_data = current.clone();
+                if let Some(obj) = cfg_data.as_object_mut() {
+                    obj.insert("paths".into(), paths_obj.clone());
+                }
+                if let Err(e) = validate_and_normalize_config(&mut cfg_data, &current) {
+                    return send_json(stream, 400, &json!({"error": e}), false, close);
+                }
+                if let Err(e) = save_config_atomic(&state.config_path, &cfg_data) {
+                    return send_json(stream, 400, &json!({"error": e}), false, close);
+                }
+                let saved = load_canonical_config(&state.config_path).unwrap_or(cfg_data);
+                let rev = config_revision(&saved);
+                return send_json(stream, 200, &json!({"ok": true, "config": saved, "revision": rev}), gzip, close);
+            }
             let paths_json = serde_json::to_string(paths_obj).unwrap_or_else(|_| "{}".to_string());
             let args = vec![
                 "migrate".to_string(),
                 "--paths-json".to_string(),
                 paths_json,
-                if move_files { "--move-files" } else { "--no-move-files" }.to_string(),
+                "--move-files".to_string(),
             ];
             if state.job_mgr.start_worker_job(
                 "Moving your files".to_string(),
@@ -2114,7 +2238,158 @@ fn capture_folder_for_state(state: &ServerState) -> PathBuf {
     } else {
         state.data_root.clone()
     };
-    base.join("frames")
+    base.join("frame_captures")
+}
+
+fn probe_fsr_replay_status(app_root: &Path, game_dir: &str) -> Value {
+    let parent = app_root.parent().unwrap_or(app_root);
+    if !parent.join("fsr41-lab").is_dir() || !parent.join("FSR41-Replay-C1").is_dir() {
+        return json!({"available": false, "reason": "FSR replay lab requires configured lab client"});
+    }
+    let py = r#"import json, sys
+from unified.replay_lab import fsr_replay
+req = json.loads(sys.stdin.read())
+try:
+    print(json.dumps({"_status": 200, "_body": fsr_replay.status(req["game_dir"])}))
+except Exception as err:
+    print(json.dumps({"_status": 200, "_body": {"available": False, "reason": str(err)}}))
+"#;
+    match run_python_json_helper(app_root, py, &json!({"game_dir": game_dir})) {
+        Ok((200, body)) => body,
+        _ => json!({"available": false, "reason": "FSR replay lab unavailable"}),
+    }
+}
+
+fn inspector_status_native(state: &ServerState) -> Value {
+    let cfg = load_canonical_config(&state.config_path).unwrap_or_else(|_| json!({}));
+    let game_dir = cfg.get("game_dir").and_then(|v| v.as_str()).unwrap_or("");
+    let cap_dir = capture_folder_for_state(state);
+    let renderdoc_ready = state
+        .app_root
+        .join("tools")
+        .join("renderdoc")
+        .join("renderdoccmd.exe")
+        .is_file();
+
+    let mut captures: Vec<(f64, Value)> = Vec::new();
+    if let Ok(rd) = fs::read_dir(&cap_dir) {
+        for entry in rd.flatten() {
+            let p = entry.path();
+            let is_rdc = p
+                .extension()
+                .and_then(|s| s.to_str())
+                .map(|s| s.eq_ignore_ascii_case("rdc"))
+                .unwrap_or(false);
+            if !is_rdc || !p.is_file() {
+                continue;
+            }
+            let Ok(meta) = fs::metadata(&p) else { continue };
+            let saved = meta
+                .modified()
+                .ok()
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|d| d.as_secs_f64())
+                .unwrap_or(0.0);
+            let sidecar = p.with_extension("json");
+            let about: Value = fs::read_to_string(&sidecar)
+                .ok()
+                .and_then(|raw| serde_json::from_str(&raw).ok())
+                .filter(|v: &Value| v.is_object())
+                .unwrap_or_else(|| json!({}));
+            let name = p
+                .file_name()
+                .and_then(|s| s.to_str())
+                .unwrap_or("")
+                .to_string();
+            captures.push((
+                saved,
+                json!({
+                    "name": name,
+                    "path": p.to_string_lossy(),
+                    "bytes": meta.len(),
+                    "saved": saved,
+                    "replay": about.get("replay").and_then(|v| v.as_str()).unwrap_or(""),
+                    "mods": about.get("mods").cloned().unwrap_or(Value::Null),
+                    "fsr": about.get("fsr").and_then(|v| v.as_bool()).unwrap_or(false),
+                }),
+            ));
+        }
+    }
+    captures.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
+    let captures_json: Vec<Value> = captures.into_iter().take(50).map(|(_, v)| v).collect();
+
+    let mut capture_state = json!({"state": "off", "message": ""});
+    if !game_dir.is_empty() {
+        let status_file = Path::new(game_dir)
+            .join(".shadow-port")
+            .join("replay-capture.json");
+        if let Ok(raw) = fs::read_to_string(&status_file) {
+            if let Ok(saved) = serde_json::from_str::<Value>(&raw) {
+                if matches!(
+                    saved.get("state").and_then(|v| v.as_str()),
+                    Some("starting" | "ready" | "finished" | "error")
+                ) {
+                    capture_state = saved;
+                }
+            }
+        }
+    }
+
+    let listed = list_and_enrich_replays(game_dir, 50, 0);
+    let replays: Vec<Value> = listed
+        .replays
+        .into_iter()
+        .filter(|r| r.valid)
+        .map(|r| {
+            let label = if r.map_display_name.is_empty() {
+                r.filename.clone()
+            } else {
+                r.map_display_name
+            };
+            json!({"name": r.filename, "label": label})
+        })
+        .collect();
+
+    json!({
+        "available": renderdoc_ready,
+        "renderdoc": renderdoc_ready,
+        "replays": replays,
+        "captures": captures_json,
+        "capture": capture_state,
+        "running": matches!(capture_state.get("state").and_then(|v| v.as_str()), Some("starting" | "ready")),
+    })
+}
+
+fn decode_base64_simple(input: &str) -> Option<Vec<u8>> {
+    let val = |b: u8| -> Option<u8> {
+        match b {
+            b'A'..=b'Z' => Some(b - b'A'),
+            b'a'..=b'z' => Some(b - b'a' + 26),
+            b'0'..=b'9' => Some(b - b'0' + 52),
+            b'+' => Some(62),
+            b'/' => Some(63),
+            _ => None,
+        }
+    };
+    let clean: Vec<u8> = input.bytes().filter(|b| !b.is_ascii_whitespace()).collect();
+    if clean.len() % 4 != 0 {
+        return None;
+    }
+    let mut out = Vec::with_capacity(clean.len() * 3 / 4);
+    for chunk in clean.chunks_exact(4) {
+        let a = val(chunk[0])?;
+        let b = val(chunk[1])?;
+        out.push((a << 2) | (b >> 4));
+        if chunk[2] != b'=' {
+            let c = val(chunk[2])?;
+            out.push((b << 4) | (c >> 2));
+            if chunk[3] != b'=' {
+                let d = val(chunk[3])?;
+                out.push((c << 6) | d);
+            }
+        }
+    }
+    Some(out)
 }
 
 /// Enforce the same allowed-roots boundary as `unified/web/handler.py:_is_allowed_open_folder`.
@@ -2192,6 +2467,7 @@ mod tests {
         )
         .unwrap();
 
+        let quit_flag = Arc::new(AtomicBool::new(false));
         let job_mgr = JobManager::new(tmp.clone());
         let srv = LoopbackServer::start(
             18742,
@@ -2199,7 +2475,7 @@ mod tests {
             tmp.clone(),
             cfg_path.clone(),
             job_mgr,
-            Arc::new(HeadlessCallbacks),
+            Arc::new(HeadlessCallbacks::new(quit_flag.clone())),
         )
         .unwrap();
         let port = srv.port;
@@ -2348,7 +2624,7 @@ mod tests {
         );
         assert!(fsr_resp.starts_with("HTTP/1.1 400"), "expected 400 for empty replay_path, got: {fsr_resp}");
 
-        // 11. Maintenance clean-stale-versions returns 200 (not 404)
+        // 11. Maintenance clean-stale-versions returns 200 with removed list
         let stale_resp = http_roundtrip(
             port,
             &format!(
@@ -2356,6 +2632,58 @@ mod tests {
             ),
         );
         assert!(stale_resp.starts_with("HTTP/1.1 200"), "expected 200 for clean-stale-versions, got: {stale_resp}");
+        let stale_body: Value = serde_json::from_str(stale_resp.split("\r\n\r\n").nth(1).unwrap()).unwrap();
+        assert!(stale_body["removed"].is_array());
+
+        // 12. GET /api/setup returns full UI schema (items, version, streaming_profile, data_dir)
+        let setup_resp = http_roundtrip(
+            port,
+            &format!("GET /api/setup HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n"),
+        );
+        assert!(setup_resp.starts_with("HTTP/1.1 200 OK"));
+        let setup_body: Value = serde_json::from_str(setup_resp.split("\r\n\r\n").nth(1).unwrap()).unwrap();
+        assert!(setup_body["items"].is_array());
+        assert!(setup_body["streaming_profile"].is_string());
+        assert!(setup_body["data_dir"].is_string());
+        assert!(setup_body["version"].is_string());
+
+        // 13. GET /api/inspector returns capture/renderdoc/captures keys
+        let insp_resp = http_roundtrip(
+            port,
+            &format!("GET /api/inspector HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n"),
+        );
+        assert!(insp_resp.starts_with("HTTP/1.1 200 OK"));
+        let insp_body: Value = serde_json::from_str(insp_resp.split("\r\n\r\n").nth(1).unwrap()).unwrap();
+        assert!(insp_body["captures"].is_array());
+        assert!(insp_body["capture"].is_object());
+        assert!(insp_body["renderdoc"].is_boolean());
+
+        // 14. POST /api/actions/build rejects option-like targets
+        let bad_build_body = r#"{"target":"--help"}"#;
+        let bad_build_resp = http_roundtrip(
+            port,
+            &format!(
+                "POST /api/actions/build HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nX-Session-Token: {token}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{bad_build_body}",
+                bad_build_body.len()
+            ),
+        );
+        assert!(bad_build_resp.starts_with("HTTP/1.1 400"), "expected 400 for flag target, got: {bad_build_resp}");
+
+        // 15. POST /api/shutdown triggers HeadlessCallbacks quit flag
+        let shut_resp = http_roundtrip(
+            port,
+            &format!(
+                "POST /api/shutdown HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nX-Session-Token: {token}\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}"
+            ),
+        );
+        assert!(shut_resp.starts_with("HTTP/1.1 200"));
+        for _ in 0..20 {
+            if quit_flag.load(Ordering::Acquire) {
+                break;
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+        assert!(quit_flag.load(Ordering::Acquire), "expected shutdown to set quit_flag");
 
         srv.shutdown();
         let _ = fs::remove_dir_all(&tmp);

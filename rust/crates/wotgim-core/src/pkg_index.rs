@@ -1150,48 +1150,6 @@ pub fn resolve_attachment_assets(game_dir: &str, ids: &[i64]) -> HashMap<i64, At
     out
 }
 
-// ============================================================================
-// Blast-wave Source Index (compact disk cache, <15 ms warm)
-// ============================================================================
-
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
-pub struct BlastWaveSources {
-    pub packages: HashMap<String, Vec<String>>,
-}
-
-pub fn locate_blast_wave_sources(game_dir: &str) -> BlastWaveSources {
-    let info = detect_client_paths(game_dir);
-    if !info.valid {
-        return BlastWaveSources::default();
-    }
-    let fp = pkg_fingerprint(&info.game_dir, &info.version, &info.packages);
-    if let Some(hit) = load_persisted::<BlastWaveSources>("blast_wave_sources.json", &fp, 1) {
-        return hit;
-    }
-    let mut packages: HashMap<String, Vec<String>> = HashMap::new();
-    for pkg_path in &info.packages {
-        let Ok(file) = File::open(pkg_path) else {
-            continue;
-        };
-        let Ok(archive) = zip::ZipArchive::new(file) else {
-            continue;
-        };
-        let mut matches = Vec::new();
-        for name in archive.file_names() {
-            let low = name.to_ascii_lowercase();
-            if low.contains("blast_wave") || low.contains("blastwave") {
-                matches.push(name.to_string());
-            }
-        }
-        if !matches.is_empty() {
-            packages.insert(pkg_path.clone(), matches);
-        }
-    }
-    let res = BlastWaveSources { packages };
-    save_persisted("blast_wave_sources.json", &fp, 1, &res);
-    res
-}
-
 pub fn clear_all_pkg_caches() {
     crate::paths::clear_client_paths_cache();
     crate::packed_xml::clear_vehicle_facts_cache();
@@ -1224,7 +1182,6 @@ pub fn clear_all_pkg_caches() {
         "camo_catalog.json",
         "gui_art_index.json",
         "attachment_index.json",
-        "blast_wave_sources.json",
     ] {
         let _ = fs::remove_file(cache_dir().join(fname));
     }

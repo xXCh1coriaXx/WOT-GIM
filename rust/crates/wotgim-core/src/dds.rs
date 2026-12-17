@@ -700,7 +700,7 @@ pub fn archive_dds_dims(archive_path: &Path) -> HashMap<String, (u32, u32)> {
         let mut buf = [0u8; 128];
         if zf.read_exact(&mut buf).is_ok() {
             if let Ok(hdr) = parse_dds_header(&buf) {
-                out.insert(name, (hdr.width, hdr.height));
+                out.insert(name.to_ascii_lowercase(), (hdr.width, hdr.height));
             }
         }
     }
