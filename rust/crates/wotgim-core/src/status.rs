@@ -1394,6 +1394,12 @@ pub fn get_unified_status(
         "package_errors": [],
     });
 
+    // Patch day: the options waiting for an app update, which the header banner names.
+    let paused: Vec<&String> = shadow_features
+        .iter()
+        .filter(|(_, v)| v["state"] == "paused")
+        .map(|(k, _)| k)
+        .collect();
     let (prefs_ok, tq_val) = read_preferences_tq();
     let game_log_precache = check_game_log_precache(game_dir);
 
@@ -1423,7 +1429,7 @@ pub fn get_unified_status(
         "client_patch": {
             "match": client_match,
             "verified_version": verified_ver,
-            "paused": [],
+            "paused": paused,
         },
         "defaults": normalize_defaults(cfg.get("defaults")),
     });

@@ -324,3 +324,37 @@ class PackageOwnershipPlanTests(unittest.TestCase):
         plan = self.plan()
         self.assertFalse(plan["camos_build"])
         self.assertTrue(any(core.CAMOS_WOTMOD in error for error in plan["package_errors"]))
+
+
+class RustPatchDayStatusTests(unittest.TestCase):
+    """The Rust host lists the paused options, so the patch-day banner shows after a game update."""
+
+    def status_for(self, mods_version):
+        import tempfile
+        from tests._rust_host import RustHostServer
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        game = root / "game"
+        (game / "res" / "packages").mkdir(parents=True)
+        (game / "res" / "packages" / "dummy.pkg").write_bytes(b"PK")
+        (game / "mods" / mods_version).mkdir(parents=True)
+        (game / "paths.xml").write_text(f'<root><Paths><Path mask="*.wotmod">mods/{mods_version}</Path></Paths>'
+                                        '<Packages><Package>res/packages/dummy.pkg</Package></Packages></root>',
+                                        encoding="utf-8")
+        (game / "version.xml").write_text(f"<version.xml><version> v.{mods_version} #1 </version></version.xml>",
+                                          encoding="utf-8")
+        cfg = root / "config.json"
+        cfg.write_text(json.dumps({"schema_version": 1, "game_dir": str(game), "tanks": [],
+                                   "shadows": {"water_effects": True, "cpu_opt": True, "terrain_visuals": True}}),
+                       encoding="utf-8")
+        with RustHostServer(cfg, data_dir=root / "data", game_dir=game) as host:
+            status, data, _ = host.request("GET", "/api/status")
+        self.assertEqual(status, 200)
+        return data
+
+    def test_paused_options_listed_only_after_a_game_update(self):
+        self.assertEqual(self.status_for("2.4.2.1")["client_patch"]["paused"], [])
+        patch = self.status_for("9.9.9.9")["client_patch"]
+        self.assertFalse(patch["match"])
+        self.assertIn("water_effects", patch["paused"])
+        self.assertIn("cpu_opt", patch["paused"])
+        self.assertNotIn("terrain_visuals", patch["paused"])  # not tied to the client version

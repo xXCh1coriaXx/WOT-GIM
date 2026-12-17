@@ -4,7 +4,7 @@
 
 ### Release note
 
-- **Tested with:** World of Tanks EU **v.2.4.2.1 #1011** (client build 2672068). After a game update, the **Game program** options pause by themselves until WOT G.I.M supports the new client. Tank textures, camouflages, attachments and Camera Studio keep working.
+- **Tested with:** World of Tanks EU **v.2.4.2.1 #1011** (client build 2672068). **Not yet supported: v.2.4.2.2 #1018** (released 17 December 2026). On that client the **Game program** options and the client-specific shader options (softer shadows, soft building shadows, SSR, water trails) pause by themselves, and a line under the header says so. Tank textures, camouflages, attachments and Camera Studio keep working.
 - **Quick start:** run `WOT-GIM-Setup-<version>.exe`, open WOT G.I.M and finish the Garage's first-start check, close World of Tanks, then click **Apply to game**. **Tools → Check installation** confirms what was installed. **Graphics → Remove everything from the game** puts the game back to stock. Uninstall from **Windows Settings → Apps** with WOT G.I.M closed. See the [README](README.md#install--set-up-in-3-steps) for details.
 - **Release check:** the installer was installed, applied, restarted, checked, and removed on a scratch copy of the client. Stock files and other people's mods stayed byte-identical.
 - **Known limitations:**
@@ -19,6 +19,7 @@
 - **Remove everything** also removes our packages when the output folder holds a newer build than the game.
 - **Install status in the app:** a line under the header names an interrupted install, a game update since the last Apply, or a missing or changed package, with a **Check installation** button.
 - **Pending changes** mark experimental options *(experimental)* before Apply.
+- **Patch day:** the line naming the paused options after a game update shows again (the native host always reported none).
 - **Installer:** fixed a damaged `pillow` hash pin in `requirements.txt` that stopped the installer from building.
 - **Texture cache check** (**Tools → Check texture cache**, or `python -m unified.worker cache-check [--quarantine]`): finds empty, truncated, damaged or wrong-size upscales and leftover files; damaged files are moved aside, never deleted. Builds remake a cached upscale whose size doesn't match its name.
 
