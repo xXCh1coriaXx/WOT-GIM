@@ -2,10 +2,25 @@
 
 ## Unreleased
 
+### Release note
+
+- **Tested with:** World of Tanks EU **v.2.4.2.1 #1011** (client build 2672068). After a game update, the **Game program** options pause by themselves until WOT G.I.M supports the new client. Tank textures, camouflages, attachments and Camera Studio keep working.
+- **Quick start:** run `WOT-GIM-Setup-<version>.exe`, open WOT G.I.M and finish the Garage's first-start check, close World of Tanks, then click **Apply to game**. **Tools → Check installation** confirms what was installed. **Graphics → Remove everything from the game** puts the game back to stock. Uninstall from **Windows Settings → Apps** with WOT G.I.M closed. See the [README](README.md#install--set-up-in-3-steps) for details.
+- **Release check:** the installer was installed, applied, restarted, checked, and removed on a scratch copy of the client. Stock files and other people's mods stayed byte-identical.
+- **Known limitations:**
+  - Options under **Graphics → Experimental** are off by default and marked *(experimental)* in the changes list before Apply.
+  - **Remove everything** keeps a small undo snapshot of the graphics patch (`.shadow-port\<version>\previous.zip`) in the game folder.
+  - The uninstaller stops while any copy of WOT G.I.M is running, including another installed copy.
+
+### Changes
+
 - **All-or-nothing installs:** Apply and Build now make every package in the output folder first, then install them in one step. Each staged copy must pass a structural and CRC check (stored members, safe unique names, `meta.xml`). A failure, cancel, crash or graphics-patch error puts back exactly the files that were there before. An interrupted install is rolled back before the next Apply or Remove everything.
 - **Installation check:** Compares the game's packages with a record of what was installed (missing, changed or damaged files), reports an interrupted install, and says when the game was updated since the last Apply.
 - **Remove everything** also removes our packages when the output folder holds a newer build than the game.
-- **Texture cache check:** `python -m unified.worker cache-check [--quarantine]` finds empty, truncated, damaged or wrong-size upscales and leftover files; damaged files are moved aside, never deleted. Builds remake a cached upscale whose size doesn't match its name.
+- **Install status in the app:** a line under the header names an interrupted install, a game update since the last Apply, or a missing or changed package, with a **Check installation** button.
+- **Pending changes** mark experimental options *(experimental)* before Apply.
+- **Installer:** fixed a damaged `pillow` hash pin in `requirements.txt` that stopped the installer from building.
+- **Texture cache check** (**Tools → Check texture cache**, or `python -m unified.worker cache-check [--quarantine]`): finds empty, truncated, damaged or wrong-size upscales and leftover files; damaged files are moved aside, never deleted. Builds remake a cached upscale whose size doesn't match its name.
 
 ## 1.3.1 (15 December 2026)
 

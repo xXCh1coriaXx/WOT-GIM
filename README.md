@@ -70,6 +70,7 @@ All options below live on the **Graphics** tab (except Video memory, in **Settin
 | **High-resolution shadows** | Game program | 2×–4× shadow atlas resolution (`EU 2.4.2.1 #1011`). Start with 3×; 4× needs a strong GPU. |
 | **Sharper building shadows (experimental)** | Game program | Keeps building/landscape shadows sharp further away: wider sharp area, detail stays fine further out (~340 MB extra VRAM, sharp out to ~320 m, best at the highest Shadow Quality). Off by default; needs *High-resolution shadows*. |
 | **CPU & frame-time optimizer** | Game program | `win64\version.dll` (V18): P-core Main/Render/TBB pinning, TBB cap (`TbbThreads=4`), Wwise async SoundBank preload/unload, `O(N)` GFx playlist rebuild + AS3 `MarkPlayList` guard, Py2.7 AoI/GC/TabView caching, and UI spike pacing (`EU 2.4.2.1 #1011`). On by default for new profiles; off in Safe Mode (`-safe`). |
+| **Crisp own-tank shadows (experimental)** | Game program | Adds fine contact shadows on your own tank (turrets, guns, hatches, 3D attachments). Off by default; needs *High-resolution shadows*. |
 | **Particle optimization V3 (experimental)** | Mod package | Smoke and fire skip hidden pixels earlier (`EU 2.4.2.1 #1011`). Off by default; remove standalone `WOT-GIM-particles` mods if flagged **Duplicate mod**. |
 | **Video memory** (*Settings > Quality*) | App setting | Auto-detected from your GPU (**16 GB+**, **8–12 GB**, or **< 8 GB**) to tune texture streaming. |
 
@@ -82,14 +83,16 @@ All options below live on the **Graphics** tab (except Video memory, in **Settin
 | **Apply to game** | Saves changes, builds new/changed packs, and installs them (waits if World of Tanks is running). |
 | **Save for later / Discard** | Keeps pending edits without applying, or drops them. |
 | **Tools → Rebuild everything** | Rebuilds all packages from scratch if something looks off. |
-| **Tools → Check installation** | Verifies all installed mod files and proxies. |
+| **Tools → Check installation** | Verifies installed packages against what was installed, the game program files, and whether the game was updated since the last Apply. |
+| **Tools → Check texture cache** | Finds damaged or unfinished upscales and moves them aside (never deletes them); the next Apply remakes them. |
 | **Remove everything** | Removes all WOT G.I.M files from the game and restores stock executables (keeps your settings and texture cache). |
 
 ---
 
 ## After a game update & uninstall
 
-- **After a WoT patch:** Close the game, open **WOT G.I.M**, and click **Apply to game**. Unsupported EXE/proxy options pause safely until WOT G.I.M is updated.
+- **After a WoT patch:** Close the game, open **WOT G.I.M**, and click **Apply to game** (a line under the header says when the game changed since your last Apply). Unsupported EXE/proxy options pause safely until WOT G.I.M is updated.
+- **If Apply stops or the PC crashes mid-install:** nothing is left half-installed. The next **Apply to game** or **Remove everything** puts the previous files back first.
 - **Uninstall:** Close the game and WOT G.I.M (including the system tray icon), then uninstall from **Windows Settings → Apps**. The uninstaller restores the game folder and keeps your data folder (settings, saved frames, and texture cache).
 
 ---

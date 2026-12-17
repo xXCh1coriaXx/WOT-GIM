@@ -466,7 +466,9 @@ function renderGraphicsChanges(model) {
       const key = option.dataset.option;
       if (Boolean(saved[key]) === Boolean(draft[key])) continue;
       const label = option.querySelector("strong").firstChild.textContent.trim();
-      rows.push([label, draft[key] ? "Off → On" : "On → Off"]);
+      // Experimental options stay marked in the last summary before Apply.
+      const tag = option.closest("#gpanelExperimental") ? " (experimental)" : "";
+      rows.push([label + tag, draft[key] ? "Off → On" : "On → Off"]);
     }
     const before = saved.atlas_scale ?? 3;
     const after = draft.atlas_scale ?? 3;
