@@ -1,6 +1,7 @@
 import threading
 import time
 import unittest
+from textures.scripts import wot_common as core_names
 from unittest import mock
 
 from unified.web_gui import JobManager
@@ -111,34 +112,37 @@ class JobManagerRegressionTests(unittest.TestCase):
                                            return_value={"tank": {"wotmod": "tank.wotmod"}}))
 
     def test_apply_sync_only_copies_use_the_job_cancel_event(self):
+        from unified.core import planner, publish
         self.apply_plan(tanks_sync=["tank"], camos_sync=True)
         manager = mock.Mock()
         status, _ = shadows_api._dispatch_apply_sync("config.json", manager)
         self.assertEqual(status, 202)
         cancel_event = threading.Event()
         subjobs = manager.start.call_args.kwargs["subjobs"]
-        self.assertEqual([job[1] for job in subjobs], ["tank", "camos"])
-        with mock.patch.object(shadows_api, "_sync_wotmod") as copy:
-            for _, _, sync in subjobs:
-                sync(None, cancel_event)
-        # Sync-only copies go through the ownership-checked publisher with the expected package ids.
-        self.assertEqual([call.kwargs["cancel_event"] for call in copy.call_args_list],
-                         [cancel_event, cancel_event])
-        self.assertEqual([call.kwargs["meta_id"] for call in copy.call_args_list],
-                         ["local.tank4k.tank", "local.tank4k.camos"])
+        self.assertEqual([job[1] for job in subjobs], ["deploy"])
+        result = {"logs": [], "native_logs": [], "installed": [], "removed": [], "data_cache_refreshed": False}
+        with mock.patch.object(publish, "publish", return_value=result) as install, \
+             mock.patch.object(planner, "sync_cleanup_names", return_value=([], [])):
+            subjobs[0][2](None, cancel_event)
+        # Sync-only copies go through one ownership-checked install with the job's cancel event.
+        packages = install.call_args.args[1]
+        self.assertIs(install.call_args.kwargs["cancel_event"], cancel_event)
+        self.assertEqual([p.name for p in packages], ["tank.wotmod", core_names.CAMOS_WOTMOD])
 
     def test_partial_apply_runs_available_work_and_reports_blocked_changes(self):
         self.apply_plan(core_sync=True, camos_error="Camouflage is missing",
                         attachments_error="Attachment is missing")
         manager = JobManager(max_parallel=2)
+        from unified.core import planner, publish
+        result = {"logs": [], "native_logs": [], "installed": [], "removed": [], "data_cache_refreshed": False}
         with mock.patch.object(jobs, "mutation_lock"), \
-             mock.patch.object(shadows_api.os, "makedirs"), \
-             mock.patch.object(shadows_api, "_sync_wotmod") as sync:
+             mock.patch.object(publish, "publish", return_value=result) as install, \
+             mock.patch.object(planner, "sync_cleanup_names", return_value=([], [])):
             status, _ = shadows_api._dispatch_apply_sync("config.json", manager)
             self.assertEqual(status, 202)
             self.wait_done(manager)
-        sync.assert_called_once()
-        self.assertFalse(sync.call_args.kwargs["prune_legacy"])
+        install.assert_called_once()
+        self.assertEqual([p.name for p in install.call_args.args[1]], [core_names.CORE_WOTMOD])
         self.assertEqual([job["status"] for job in manager.snapshot()], ["done", "error"])
         outcome = manager.state()["last_outcome"]
         self.assertFalse(outcome["ok"])

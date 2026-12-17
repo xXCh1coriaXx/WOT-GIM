@@ -174,6 +174,28 @@ class TestUnifiedCore(unittest.TestCase):
             self.assertTrue(ok_sync, detail)
 
 
+class _NoopTransaction:
+    """Stands in for the package transaction when a test builds fake (unwritten) packages."""
+
+    def __init__(self, _mods_dir):
+        self.installed, self.removed = {}, []
+
+    def begin(self):
+        pass
+
+    def install(self, *_args):
+        pass
+
+    def remove(self, *_args):
+        pass
+
+    def commit(self):
+        pass
+
+    def rollback(self):
+        return []
+
+
 class TestUnifiedWebGUI(unittest.TestCase):
     def test_closed_preview_connection_does_not_send_second_response(self):
         handler_type = unified_web_gui.make_handler("", unified_web_gui.JobManager())
@@ -278,8 +300,13 @@ class TestUnifiedWebGUI(unittest.TestCase):
                                     self.assertEqual(image.size, size)
                                     self.assertIn(image.mode, ("RGB", "RGBA"))
 
-                    def run_selected_job(_self, _name, runner, **_kwargs):
-                        runner(lambda _: None, threading.Event())
+                    started = []
+
+                    def run_selected_job(_self, _name, runner=None, *, subjobs=None, **_kwargs):
+                        started[:] = subjobs or []
+                        for item in subjobs or [(None, None, runner)]:
+                            if item[1] != "deploy":  # build steps only; installing is tested elsewhere
+                                item[2](lambda _: None, threading.Event())
                         return True
 
                     _json_hdr = _auth_headers(base)
@@ -303,7 +330,6 @@ class TestUnifiedWebGUI(unittest.TestCase):
                     with (
                         mock.patch.object(unified_web_gui.JobManager, "start", new=run_selected_job),
                         mock.patch.object(unified_web_gui, "build_camos_wotmod") as build,
-                        mock.patch.object(unified_web_gui, "_sync_wotmod") as sync,
                     ):
                         request = urllib.request.Request(f"{base}/api/actions/build", data=b'{"target":"camos"}', headers=_json_hdr)
                         with urllib.request.urlopen(request, timeout=10) as response:
@@ -312,8 +338,8 @@ class TestUnifiedWebGUI(unittest.TestCase):
                         self.assertEqual([spec.entry for spec in specs], [camo])
                         self.assertEqual(specs[0].source, hd)
                         self.assertEqual(specs[0].target_width, 1024)
-                        # The game's mods folder doesn't exist yet: the camouflage build still installs.
-                        self.assertEqual(sync.call_args.kwargs["meta_id"], wot_common.CAMOS_META_ID)
+                        # The game's mods folder doesn't exist yet: the camouflage build still gets an install step.
+                        self.assertEqual([item[1] for item in started], ["camos", "deploy"])
 
                     added = "vehicles/russian/Camouflage/new_with_patch.dds"
                     with zipfile.ZipFile(packages / "patch.pkg", "w") as zf:
@@ -389,6 +415,9 @@ class TestUnifiedWebGUI(unittest.TestCase):
                 attachments = [job for job in jobs if job[1] == "attachments"]
                 self.assertEqual(len(attachments), 1)
                 attachments[0][2](None, threading.Event())
+                from unified.core import publish
+                publish.publish(unified_core.ClientDeploymentTarget.capture(str(game)),
+                                publish.plan_packages({"attachments_action": "build"}, str(out), {}))
                 encode.assert_called_once()
                 installed = mods / attachment_textures.ATTACHMENT_WOTMOD
                 self.assertTrue(attachment_textures.is_attachment_archive(installed))
@@ -650,7 +679,7 @@ class TestUnifiedWebGUI(unittest.TestCase):
 
                 with mock.patch.object(unified_web_gui, "build_unified_core_wotmod", return_value={"path": os.path.join(tmp, "core.wotmod")}), \
                      mock.patch.object(unified_web_gui, "build_texture_wotmod", side_effect=_fake_build_tank), \
-                     mock.patch.object(unified_web_gui, "_sync_wotmod", return_value=None), \
+                     mock.patch("unified.core.publish.PackageTransaction", _NoopTransaction), \
                      mock.patch.object(unified_web_gui.ClientDeploymentTarget, "require_current"):
                     req = urllib.request.Request(
                         f"{base}/api/actions/build",
@@ -1249,7 +1278,7 @@ class TestUnifiedWebGUI(unittest.TestCase):
                     with urllib.request.urlopen(req2, timeout=5) as resp:
                         self.assertEqual(resp.status, 202)
                         body2 = json.loads(resp.read().decode("utf-8"))
-                        self.assertEqual(body2.get("subjobs"), 1)
+                        self.assertEqual(body2.get("subjobs"), 2)  # build core, then install
 
                     import time
                     deadline = time.monotonic() + 5.0
@@ -1312,7 +1341,7 @@ class TestUnifiedWebGUI(unittest.TestCase):
                 native.assert_not_called()
             self.assertEqual(predecessor.read_bytes(), expected)
             self.assertEqual({job["target"]: job["status"] for job in manager.snapshot()},
-                             {"core": "error", "cleanup": "skipped", "native": "skipped"})
+                             {"core": "error", "deploy": "skipped"})
 
 
 

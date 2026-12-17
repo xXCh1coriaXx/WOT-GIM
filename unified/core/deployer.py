@@ -9,12 +9,9 @@ from typing import Any, Callable, Dict, List, Optional
 
 from unified import game_data_cache
 from textures.scripts.wot_common import (
-    CAMOS_META_ID,
     CAMOS_WOTMOD,
-    CORE_META_ID,
     CORE_WOTMOD,
     SUPERSEDED_WOTMODS,
-    tank_meta_id,
     tank_wotmod_name,
 )
 from textures.scripts.wot_discovery import (
@@ -35,7 +32,6 @@ from textures.scripts.verify_mod import sha256_file
 from textures.scripts.build_mod import (
     BuildCancelled,
     DEFAULT_OUT_DIR,
-    _sync_wotmod,
     build_camos_wotmod,
     build_texture_wotmod,
 )
@@ -44,7 +40,6 @@ from unified.replay_lab.package import (
     REPLAY_STUDIO_WOTMOD,
     build_camera_studio_wotmod,
     is_camera_studio_archive,
-    sync_camera_studio_package,
 )
 
 from unified.core.config import (
@@ -54,17 +49,19 @@ from unified.core.config import (
 from unified.core.recipe import (
     build_unified_core_wotmod,
 )
+from unified.core.publish import plan_packages, publish, update_manifest
+from unified.core.publish import recover as recover_install
 from unified.core.planner import (
+    _remove_files,
+    sync_cleanup_names,
     _any_native_enabled,
     _cleanup_filename,
-    cleanup_sync_packages,
     resolve_albedo_tank_specs,
     _is_wotgim_tank_archive,
     _orphan_tank_archives,
     sweep_stale_sync_temps,
     selected_attachment_ids,
     resolve_selected_attachment_textures,
-    sync_attachment_package,
     plan_sync,
     _owned_meta_id,
 )
@@ -165,7 +162,11 @@ def apply_unified(
     progress_cb: Optional[Callable[[Dict[str, Any]], None]] = None,
     cancel_event: Optional[threading.Event] = None,
 ) -> Dict[str, Any]:
-    """Build unified core, sync enabled 4K wotmods, clean superseded/disabled mods, and optionally apply native EXE/proxy."""
+    """Build what the plan needs into out_dir, then install it all (or nothing) as one transaction.
+
+    Native EXE/proxy changes run last inside that transaction, so a failure anywhere leaves the
+    client as it was before the call.
+    """
     client_info = detect_client_paths(game_dir)
     if not client_info.get("valid") or not client_info.get("mods_dir"):
         raise RuntimeError(f"Invalid World of Tanks client directory: {game_dir}")
@@ -175,19 +176,11 @@ def apply_unified(
 
     camo_paths = selected_camo_paths(config) if config.get("include_camos", True) else set()
     camo_specs = resolve_camo_specs(game_dir, camo_paths, effective_camo_scale(config))
-    include_camos = bool(camo_specs)
     mods_dir = client_info["mods_dir"]
     version = client_info["version"]
     os.makedirs(out_dir, exist_ok=True)
-    os.makedirs(mods_dir, exist_ok=True)
     sweep_stale_sync_temps(mods_dir)
     sweep_stale_sync_temps(out_dir)
-
-    def sync_to_mods(name: str, path: str, meta_id: str) -> None:
-        if os.path.isfile(path):
-            deployment.require_current(game_closed=True)
-            if _sync_wotmod(path, name, out_dir, False, mods_dir, cancel_event, meta_id=meta_id, prune_legacy=False):
-                synced.append(name)
 
     plan = plan_sync(game_dir, out_dir, config)
     for error in (plan["attachments_error"], plan.get("replay_studio_error"), *plan.get("package_errors", ())):
@@ -196,13 +189,10 @@ def apply_unified(
     active_specs = resolve_albedo_tank_specs(config, game_dir)
 
     built: List[str] = []
-    synced: List[str] = []
     core_path = os.path.join(out_dir, CORE_WOTMOD)
-    if plan["core_build"] or plan["core_sync"]:
-        deployment.remember_vehicle_data()
     if plan["core_build"]:
         core_res = build_unified_core_wotmod(game_dir, config, out_dir=out_dir, progress_cb=progress_cb,
-                                               cancel_event=cancel_event)
+                                             cancel_event=cancel_event)
         built.append(CORE_WOTMOD)
     else:
         core_res = {
@@ -212,115 +202,74 @@ def apply_unified(
             "skipped": True,
         }
 
-    if plan["core_build"] or plan["core_sync"]:
-        sync_to_mods(CORE_WOTMOD, core_path, CORE_META_ID)
-
-    if cancel_event is not None and cancel_event.is_set():
-        raise BuildCancelled()
-    deployment.require_current(game_closed=True)
-    removed = cleanup_sync_packages(mods_dir, out_dir, plan)
-    data_cache_refreshed = deployment.refresh_vehicle_data()
-
-    # Build missing enabled tank/camo wotmods (NEVER --rebuild-cache) and sync
+    # Build missing enabled tank/camo/attachment/studio packages (NEVER --rebuild-cache).
     am_model = config.get("am_model", DEFAULT_AM_MODEL)
     anm_model = config.get("anm_model", DEFAULT_ANM_MODEL)
     gpu_id = int(config.get("gpu_id", 0))
     e_cores_only = bool(config.get("e_cores_only", True))
     upscale_mode = config.get("upscale_mode", "ai")
     compute_mode = str(config.get("compute_mode", "auto"))
-
     tank_badge_map = {t.get("key"): bool(t.get("mark_badges", False)) for t in config.get("tanks", []) if t.get("key")}
-    for t_key in plan["tanks_build"]:
+    install = dict(plan)
+    install["tanks_build"] = []
+    for t_key in plan["tanks_build"] if build_missing_textures else ():
         spec = active_specs[t_key]
-        w_name = spec["wotmod"]
-        w_path = os.path.join(out_dir, w_name)
+        print(f"[SYNC] Building {spec['wotmod']} (AM+ANM)...")
+        build_texture_wotmod(
+            tank_key=t_key, game_dir=game_dir, out_dir=out_dir, mark_badges=tank_badge_map.get(t_key, False),
+            rebuild_cache=False, am_model=am_model, anm_model=anm_model, gpu_id=gpu_id, tank_spec=spec,
+            progress_cb=progress_cb, cancel_event=cancel_event, e_cores_only=e_cores_only,
+            upscale_mode=upscale_mode, compute_mode=compute_mode,
+        )
+        built.append(spec["wotmod"])
+        install["tanks_build"].append(t_key)
+
+    if not camo_specs:
+        install["camos_build"] = install["camos_sync"] = False
+    elif plan["camos_build"]:
+        install["camos_build"] = build_missing_textures
         if build_missing_textures:
-            print(f"[SYNC] Building {w_name} (AM+ANM)...")
-            build_texture_wotmod(
-                tank_key=t_key,
-                game_dir=game_dir,
-                out_dir=out_dir,
-                mark_badges=tank_badge_map.get(t_key, False),
-                rebuild_cache=False,
-                am_model=am_model,
-                anm_model=anm_model,
-                gpu_id=gpu_id,
-                tank_spec=spec,
-                progress_cb=progress_cb,
-                cancel_event=cancel_event,
-                e_cores_only=e_cores_only,
-                upscale_mode=upscale_mode,
-                compute_mode=compute_mode,
-            )
-            built.append(w_name)
-        if w_name in built:
-            sync_to_mods(w_name, w_path, tank_meta_id(t_key))
-
-    for t_key in plan["tanks_sync"]:
-        spec = active_specs[t_key]
-        w_name = spec["wotmod"]
-        w_path = os.path.join(out_dir, w_name)
-        sync_to_mods(w_name, w_path, tank_meta_id(t_key))
-
-    if include_camos:
-        c_path = os.path.join(out_dir, CAMOS_WOTMOD)
-        want_camo_badges = bool(config.get("camo_mark_badges", False))
-        if plan["camos_build"] and build_missing_textures:
             print(f"[SYNC] Building {CAMOS_WOTMOD} for the selected textures...")
             build_camos_wotmod(
-                game_dir=game_dir,
-                out_dir=out_dir,
-                rebuild_cache=False,
-                am_model=am_model,
-                gpu_id=gpu_id,
-                progress_cb=progress_cb,
-                cancel_event=cancel_event,
-                e_cores_only=e_cores_only,
-                upscale_mode=upscale_mode,
-                compute_mode=compute_mode,
-                camo_specs=camo_specs,
-                mark_badges=want_camo_badges,
+                game_dir=game_dir, out_dir=out_dir, rebuild_cache=False, am_model=am_model, gpu_id=gpu_id,
+                progress_cb=progress_cb, cancel_event=cancel_event, e_cores_only=e_cores_only,
+                upscale_mode=upscale_mode, compute_mode=compute_mode, camo_specs=camo_specs,
+                mark_badges=bool(config.get("camo_mark_badges", False)),
             )
             built.append(CAMOS_WOTMOD)
-        if plan["camos_sync"] or CAMOS_WOTMOD in built:
-            sync_to_mods(CAMOS_WOTMOD, c_path, CAMOS_META_ID)
 
-    if plan["attachments_action"] in ("build", "sync"):
-        attachment_path = Path(out_dir) / ATTACHMENT_WOTMOD
-        if plan["attachments_action"] == "build" and build_missing_textures:
+    if plan["attachments_action"] == "build":
+        if build_missing_textures:
             assets = resolve_selected_attachment_textures(game_dir, selected_attachment_ids(config))
-            attachment_path = build_attachment_wotmod(
+            build_attachment_wotmod(
                 game_dir, out_dir, assets, upscale_mode=upscale_mode, compute_mode=effective_compute_mode(compute_mode),
                 e_cores_only=e_cores_only, progress_cb=progress_cb, cancel_event=cancel_event, gpu_id=gpu_id,
                 scale=effective_attachment_scale(config),
             )
             built.append(ATTACHMENT_WOTMOD)
-        if plan["attachments_action"] == "sync" or ATTACHMENT_WOTMOD in built:
-            deployment.require_current(game_closed=True)
-            sync_attachment_package(attachment_path, mods_dir, cancel_event)
-            synced.append(ATTACHMENT_WOTMOD)
+        else:
+            install["attachments_action"] = None
 
-    if plan.get("replay_studio_action") in ("build", "sync"):
-        studio_path = Path(out_dir) / REPLAY_STUDIO_WOTMOD
-        if plan.get("replay_studio_action") == "build" and build_missing_textures:
-            res_studio = build_camera_studio_wotmod(out_dir, progress_cb=progress_cb, cancel_event=cancel_event, game_dir=game_dir)
-            studio_path = Path(res_studio["path"])
+    if plan.get("replay_studio_action") == "build":
+        if build_missing_textures:
+            build_camera_studio_wotmod(out_dir, progress_cb=progress_cb, cancel_event=cancel_event, game_dir=game_dir)
             built.append(REPLAY_STUDIO_WOTMOD)
-        if plan.get("replay_studio_action") == "sync" or REPLAY_STUDIO_WOTMOD in built:
-            deployment.require_current(game_closed=True)
-            sync_camera_studio_package(studio_path, mods_dir, cancel_event)
-            synced.append(REPLAY_STUDIO_WOTMOD)
+        else:
+            install["replay_studio_action"] = None
 
-    # Native EXE/proxy changes go last so a failure above never leaves them applied
-    # without the packages they accompany.
-    native_logs: List[str] = []
-    if apply_native:
-        if cancel_event is not None and cancel_event.is_set():
-            raise BuildCancelled()
-        deployment.require_current(game_closed=True)
-        native_logs = apply_native_profile(game_dir, config, out_dir)
-        for line in native_logs:
-            print(f"[NATIVE] {line}")
+    if cancel_event is not None and cancel_event.is_set():
+        raise BuildCancelled()
+    retired, removals = sync_cleanup_names(mods_dir, out_dir, plan)
+    result = publish(
+        deployment, plan_packages(install, out_dir, active_specs), removals,
+        native=(lambda: apply_native_profile(game_dir, config, out_dir)) if apply_native else None,
+        cancel_event=cancel_event, progress_cb=progress_cb,
+    )
+    _remove_files(out_dir, retired)
+    for line in result["logs"]:
+        print(line)
+    for line in result["native_logs"]:
+        print(f"[NATIVE] {line}")
 
     return {
         "ok": True,
@@ -328,12 +277,11 @@ def apply_unified(
         "mods_dir": mods_dir,
         "core": core_res,
         "built": built,
-        "synced": synced,
-        "removed": removed,
-        "data_cache_refreshed": data_cache_refreshed,
-        "native_logs": native_logs,
+        "synced": result["installed"],
+        "removed": result["removed"],
+        "data_cache_refreshed": result["data_cache_refreshed"],
+        "native_logs": result["native_logs"],
     }
-
 
 _VERSION_DIR_CHARS = set("0123456789.")
 
@@ -530,6 +478,11 @@ def restore_stock(game_dir: str, config: Dict[str, Any], out_dir: str = DEFAULT_
         return {"ok": False, "removed_mods": [], "native_logs": [], "errors": [str(err)]}
 
     mods_dir = client_info["mods_dir"]
+    removed_mods, native_logs, errors = [], [], []
+    try:
+        native_logs.extend(recover_install(mods_dir))
+    except (OSError, RuntimeError) as err:
+        return {"ok": False, "removed_mods": [], "native_logs": [], "errors": [str(err)]}
     installed_water = game_data_cache.installed_override(mods_dir)
     managed = {CORE_WOTMOD, CAMOS_WOTMOD, *SUPERSEDED_WOTMODS, *_orphan_tank_archives(mods_dir, set())}
     if is_attachment_archive(Path(mods_dir) / ATTACHMENT_WOTMOD):
@@ -542,7 +495,6 @@ def restore_stock(game_dir: str, config: Dict[str, Any], out_dir: str = DEFAULT_
         if entry.get("key"):
             managed.add(tank_wotmod_name(entry["key"]))
             managed.add(f"{entry['key']}_4k.wotmod")
-    removed_mods, native_logs, errors = [], [], []
     for name in sorted(managed):
         if not _cleanup_filename(name):
             errors.append(f"Invalid mod filename: {name}")
@@ -579,6 +531,10 @@ def restore_stock(game_dir: str, config: Dict[str, Any], out_dir: str = DEFAULT_
             removed_mods.append(name)
         except (OSError, RuntimeError) as err:
             errors.append(f"Could not remove {installed}: {err}")
+    try:
+        update_manifest(game_dir, mods_dir, {}, removed_mods)
+    except OSError as err:
+        errors.append(f"Could not update the install record: {err}")
     if not os.path.lexists(os.path.join(mods_dir, CORE_WOTMOD)):
         try:
             spg.ensure_game_closed()

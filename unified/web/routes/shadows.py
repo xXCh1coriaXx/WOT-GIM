@@ -4,6 +4,7 @@ from textures.scripts.wot_discovery import CONFIG_IO_LOCK, effective_camo_scale,
 from unified.unified_core import ClientDeploymentTarget, clean_stale_version_packages, ensure_unified_config, mutation_lock, resolve_albedo_tank_specs, restore_stock, selected_attachment_ids, stale_version_packages
 from unified.replay_lab import is_wot_running
 from unified.web.desktop_shell import _runtime_paths, _wg
+from unified.core.publish import deploy_subjob, plan_packages
 from unified.web.shadows_api import _dispatch_apply_sync, _make_build_runtime, start_verify_job
 
 
@@ -69,13 +70,9 @@ def post_api_actions_build(self, data):
         _build_core = ops["build_core"]
         _build_camos = ops["build_camos"]
 
-        def _rebuild_core(progress_cb, cancel_event):
-            _build_core(progress_cb, cancel_event)
-            return {"data_cache_refreshed": deployment.refresh_vehicle_data(force=target == "all")}
-
         def _run(progress_cb, cancel_event):
-            if target in ("all", "core"):
-                return _rebuild_core(progress_cb, cancel_event)
+            if target == "core":
+                _build_core(progress_cb, cancel_event)
             elif target == "camos":
                 _build_camos(progress_cb, cancel_event)
             elif target == "attachments":
@@ -103,7 +100,7 @@ def post_api_actions_build(self, data):
         elif target == "all":
             active_tanks = resolve_albedo_tank_specs(cfg, cfg["game_dir"])
             balanced_workers = _balanced_cpu_workers(len(active_tanks) + (1 if camo_specs else 0))
-            subjobs: List[Any] = [("Graphics pack", "core", _rebuild_core)]
+            subjobs: List[Any] = [("Graphics pack", "core", _build_core)]
             for t_key, spec in active_tanks.items():
                 t_label = spec.get("display_name") or t_key
                 subjobs.append((
@@ -128,11 +125,25 @@ def post_api_actions_build(self, data):
             job_target = target
 
         paths = _runtime_paths(cfg)
+        if subjobs is None:
+            subjobs = [(job_label, job_target, _run)]
+        if deployment.mods_dir:
+            # Install only after every build succeeded, as one transaction.
+            built = {item[1] for item in subjobs}
+            specs = resolve_albedo_tank_specs(cfg, cfg["game_dir"], include_disabled=True)
+            packages = plan_packages({
+                "core_build": "core" in built, "tanks_build": sorted(k for k in built if k in specs),
+                "camos_build": "camos" in built,
+                "attachments_action": "build" if "attachments" in built else None,
+                "replay_studio_action": "build" if "replay_studio" in built else None,
+            }, paths["out_dir"], specs)
+            subjobs.append(deploy_subjob(deployment, paths["out_dir"], packages, depends_on=sorted(built),
+                                         force_refresh=target == "all"))
     except (OSError, ValueError, TypeError, KeyError) as err:
         self._send_json(400, {"error": str(err)})
         return
 
-    if not self.job_manager.start(job_label, _run, subjobs=subjobs, queueable=True, target=job_target,
+    if not self.job_manager.start(job_label, subjobs=subjobs, queueable=True,
                          lock_key=cfg["game_dir"], lock_out_dir=paths["out_dir"]):
         self._send_json(409, {"error": f"{job_label} is already queued or another task is running"})
         return

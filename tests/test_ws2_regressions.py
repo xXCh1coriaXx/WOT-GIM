@@ -129,14 +129,16 @@ class ShadowsRoutesAndApiTests(unittest.TestCase):
 
             self.assertEqual(sent, [(202, {"ok": True, "started": "build:attachments"})])
             self.assertEqual(jm.start.call_args.args[0], "3D Attachments")
-            self.assertEqual(jm.start.call_args.kwargs["target"], "attachments")
-            run_fn = jm.start.call_args.args[1]
+            subjobs = jm.start.call_args.kwargs["subjobs"]
+            self.assertEqual([job[1] for job in subjobs], ["attachments", "deploy"])
+            self.assertEqual(subjobs[1][3]["depends_on"], ["attachments"])
+            run_fn = subjobs[0][2]
             pcb = mock.Mock()
             ce = threading.Event()
             run_fn(pcb, ce)
             build_att.assert_called_once_with(pcb, ce)
 
-    def test_apply_sync_cleanup_only_remembers_vehicle_data_and_labels_cpu_opt(self):
+    def test_apply_sync_cleanup_only_remembers_vehicle_data_and_runs_native_in_deploy(self):
         cfg = {"game_dir": "client", "tanks": [], "shadows": {"cpu_opt": True}}
         deployment = mock.Mock(game_dir="client", mods_dir="client/mods")
         plan = dict(
@@ -156,20 +158,27 @@ class ShadowsRoutesAndApiTests(unittest.TestCase):
              mock.patch.object(shadows_api, "_inspect_native_shadow", return_value=native_st), \
              mock.patch.object(shadows_api, "plan_sync", return_value=plan), \
              mock.patch.object(shadows_api, "resolve_albedo_tank_specs", return_value={}), \
-             mock.patch.object(shadows_api, "cleanup_sync_packages") as cleanup_mock:
+             mock.patch.object(shadows_api, "apply_native_profile", return_value=["cpu"]), \
+             mock.patch("unified.core.planner.sync_cleanup_names",
+                        return_value=([], ["zz_eu_all_tanks_water_effects.wotmod"])), \
+             mock.patch("unified.core.publish.PackageTransaction") as txn_cls:
             status, _ = shadows_api._dispatch_apply_sync("config.json", jm)
             self.assertEqual(status, 202)
             subjobs = jm.start.call_args.kwargs["subjobs"]
-            cleanup_job = next(j for j in subjobs if j[1] == "cleanup")
-            native_job = next(j for j in subjobs if j[1] == "native")
-            self.assertEqual(native_job[0], "CPU optimizer")
+            self.assertEqual([j[1] for j in subjobs], ["deploy"])
 
             call_order = []
+            txn = txn_cls.return_value
+            txn.installed, txn.removed = {}, ["zz_eu_all_tanks_water_effects.wotmod"]
             deployment.remember_vehicle_data.side_effect = lambda: call_order.append("remember")
-            cleanup_mock.side_effect = lambda *_a: call_order.append("cleanup")
-            deployment.refresh_vehicle_data.side_effect = lambda: call_order.append("refresh") or True
-            res = cleanup_job[2](None, threading.Event())
-        self.assertEqual(res, {"data_cache_refreshed": True})
+            txn.remove.side_effect = lambda *_a: call_order.append("cleanup")
+            deployment.refresh_vehicle_data.side_effect = lambda **_k: call_order.append("refresh") or True
+            with mock.patch("unified.core.publish.recover", return_value=[]), \
+                 mock.patch("unified.core.publish.update_manifest"), \
+                 mock.patch("unified.core.publish.os.makedirs"):
+                res = subjobs[0][2](None, threading.Event())
+        self.assertTrue(res["data_cache_refreshed"])
+        self.assertEqual(res["native_logs"], ["cpu"])
         self.assertEqual(call_order, ["remember", "cleanup", "refresh"])
 
 

@@ -213,7 +213,8 @@ def _remove_files(directory: str, filenames: List[str]) -> List[str]:
     return removed
 
 
-def cleanup_sync_packages(mods_dir: str, out_dir: str, plan: Dict[str, Any]) -> List[str]:
+def sync_cleanup_names(mods_dir: str, out_dir: str, plan: Dict[str, Any]) -> tuple[List[str], List[str]]:
+    """(superseded names to retire from out_dir, provably owned names to remove from mods_dir), checked now."""
     retired = [name for name in plan["superseded_remove"] if _cleanup_package_owned(out_dir, mods_dir, name)]
     names = set(plan["superseded_remove"]) | set(plan["tanks_remove"])
     if plan["camos_remove"]:
@@ -223,8 +224,16 @@ def cleanup_sync_packages(mods_dir: str, out_dir: str, plan: Dict[str, Any]) -> 
         names.add(ATTACHMENT_WOTMOD)
     if plan.get("replay_studio_action") == "remove" and is_camera_studio_archive(Path(mods_dir) / REPLAY_STUDIO_WOTMOD):
         names.add(REPLAY_STUDIO_WOTMOD)
+    for name in (*retired, *names):
+        if not _cleanup_filename(name):
+            raise ValueError(f"Invalid mod filename: {name}")
+    return retired, sorted(names)
+
+
+def cleanup_sync_packages(mods_dir: str, out_dir: str, plan: Dict[str, Any]) -> List[str]:
+    retired, names = sync_cleanup_names(mods_dir, out_dir, plan)
     _remove_files(out_dir, retired)
-    return _remove_files(mods_dir, sorted(names))
+    return _remove_files(mods_dir, names)
 
 
 def resolve_albedo_tank_specs(config: Dict[str, Any], game_dir: str,

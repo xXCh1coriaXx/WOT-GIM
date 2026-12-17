@@ -198,9 +198,9 @@ class VehicleDataCacheTests(unittest.TestCase):
         with mock.patch.object(shadows_api, "ensure_unified_config", return_value=self.cfg), \
              mock.patch.object(shadows_api, "_runtime_paths", return_value={"out_dir": str(self.out)}):
             self.assertEqual(shadows_api._dispatch_apply_sync("config.json", manager)[0], 202)
-        [(_label, target, refresh, _options)] = manager.start.call_args.kwargs["subjobs"]
-        self.assertEqual(target, "data_cache")
-        self.assertEqual(refresh(None, None), {"data_cache_refreshed": True})
+        [(_label, target, deploy, _options)] = manager.start.call_args.kwargs["subjobs"]
+        self.assertEqual(target, "deploy")
+        self.assertTrue(deploy(None, None)["data_cache_refreshed"])
         self.assertFalse(self.data.exists())
         self.assertEqual(get_status()["shadow_features"]["water_effects"]["state"], "applied")
 

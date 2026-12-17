@@ -119,6 +119,39 @@ def read_wotmod_meta(path: str) -> Optional[str]:
         return None
 
 
+def validate_wotmod_archive(path: str) -> None:
+    """Raise ValueError unless `path` is a whole, game-loadable .wotmod.
+
+    Checks what the game's loader and our ownership rules rely on: a readable central
+    directory, meta.xml present, safe and unique member names (Windows folds case),
+    every member ZIP_STORED and unencrypted, and every member's CRC.
+    """
+    try:
+        with zipfile.ZipFile(path) as archive:
+            seen = set()
+            for info in archive.infolist():
+                name = info.filename
+                parts = name.split("/")
+                if (not name or name.startswith("/") or "\\" in name or ":" in name
+                        or any(part in ("", ".", "..") for part in parts[:-1]) or parts[-1] in (".", "..")):
+                    raise ValueError(f"unsafe member name {name!r}")
+                folded = name.casefold()
+                if folded in seen:
+                    raise ValueError(f"duplicate member {name!r}")
+                seen.add(folded)
+                if info.compress_type != zipfile.ZIP_STORED:
+                    raise ValueError(f"member {name!r} is compressed; the game needs stored members")
+                if info.flag_bits & 0x1:
+                    raise ValueError(f"member {name!r} is encrypted")
+            if "meta.xml" not in seen:
+                raise ValueError("meta.xml is missing")
+            bad = archive.testzip()
+            if bad is not None:
+                raise ValueError(f"member {bad!r} fails its CRC check")
+    except (OSError, RuntimeError, EOFError, zipfile.BadZipFile) as err:
+        raise ValueError(f"unreadable archive ({err})") from err
+
+
 def wotmod_meta_id(meta_xml: Optional[str]) -> Optional[str]:
     """The <id> in meta.xml text: "" when there is none, None when the text is unreadable."""
     if meta_xml is None:
