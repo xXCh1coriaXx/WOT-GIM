@@ -116,22 +116,32 @@ def is_wot_running(*, lightweight: bool = False) -> bool:
         raise RuntimeError("Could not check whether World of Tanks is running") from error
 
 
-def processes_under(folder: str, *, exclude_pid: int | None = None) -> list[tuple[int, str]]:
-    """(pid, image path) of every process whose executable lives inside ``folder``."""
-    prefix = os.path.normcase(os.path.abspath(folder)).rstrip("\\/") + os.sep
+def processes_matching(targets: list[str], *, exclude_pid: int | None = None) -> list[tuple[int, str]]:
+    """(pid, image path) of every process matching any exact executable path or folder in ``targets``."""
+    normalized = [os.path.normcase(os.path.abspath(t)).rstrip("\\/") for t in targets]
+    exact = set(normalized)
+    prefixes = tuple(t + os.sep for t in normalized)
     found = []
     for pid in _all_pids():
         if pid in (0, exclude_pid):
             continue
         path = _image_path(pid)
-        if path and os.path.normcase(path).startswith(prefix):
+        if not path:
+            continue
+        norm = os.path.normcase(path)
+        if norm in exact or norm.startswith(prefixes):
             found.append((pid, path))
     return found
 
 
+def processes_under(folder: str, *, exclude_pid: int | None = None) -> list[tuple[int, str]]:
+    """(pid, image path) of every process whose executable lives inside ``folder``."""
+    return processes_matching([folder], exclude_pid=exclude_pid)
+
+
 def main(argv: list[str]) -> int:
-    folder = argv[0] if argv else os.path.dirname(sys.executable)
-    running = processes_under(folder, exclude_pid=os.getpid())
+    targets = argv if argv else [os.path.dirname(sys.executable)]
+    running = processes_matching(targets, exclude_pid=os.getpid())
     for pid, path in running:
         print(f"{pid}\t{path}")
     return EXIT_RUNNING if running else 0

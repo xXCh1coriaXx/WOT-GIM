@@ -310,6 +310,20 @@ class RunningInstancesTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             self.assertEqual(running_instances.main([tmp]), 0)
 
+    def test_exact_executable_target_scopes_to_path(self):
+        import subprocess
+        from unified import running_instances
+
+        child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+        try:
+            self.assertEqual(running_instances.main([sys.executable]), running_instances.EXIT_RUNNING)
+            with tempfile.TemporaryDirectory() as tmp:
+                other = os.path.join(tmp, os.path.basename(sys.executable))
+                self.assertEqual(running_instances.main([other]), 0)
+        finally:
+            child.kill()
+            child.wait(5)
+
 
 class SetupEndpointTests(unittest.TestCase):
     def setUp(self):

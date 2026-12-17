@@ -133,6 +133,11 @@ class InstallerSettingsTests(unittest.TestCase):
         self.assertIn("RedirectionGuard=no", script)
         self.assertIn("PrivilegesRequired=lowest", script)
 
+    def test_uninstaller_scopes_running_host_check_to_app_dir(self):
+        script = Path(REPO_ROOT, "installer", "wot-gim.iss").read_text(encoding="utf-8")
+        self.assertIn(r"{app}\wot-gim.exe", script)
+        self.assertNotIn("is_process_running(''wot-gim.exe'')", script)
+
 
 class LocateGameDirTests(unittest.TestCase):
     def setUp(self):
