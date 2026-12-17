@@ -66,7 +66,7 @@ All options below live on the **Graphics** tab (except Video memory, in **Settin
 | **Longer shadow distance** | Game program | Extends tank and dynamic shadows to 600 m with fixed cascade weights and stable cascade fit (`EU 2.4.2.1 #1011`). |
 | **Sharper shadows far away** | Game program | Keeps shadows crisp at distance with sniper-view tank focus (`EU 2.4.2.1 #1011`). Needs *Longer shadow distance*. |
 | **High-resolution shadows** | Game program | 2×–4× shadow atlas resolution (`EU 2.4.2.1 #1011`). Start with 3×; 4× needs a strong GPU. |
-| **Sharper building shadows (experimental)** | Game program | Doubles building/landscape shadow resolution (~150 MB extra VRAM). Off by default; needs *High-resolution shadows*. |
+| **Sharper building shadows (experimental)** | Game program | Keeps building/landscape shadows sharp further away: wider sharp area, detail stays fine further out (~340 MB extra VRAM, sharp out to ~320 m, best at the highest Shadow Quality). Off by default; needs *High-resolution shadows*. |
 | **CPU & frame-time optimizer** | Game program | `win64\version.dll` (V18): P-core Main/Render/TBB pinning, TBB cap (`TbbThreads=4`), Wwise async SoundBank preload/unload, `O(N)` GFx playlist rebuild + AS3 `MarkPlayList` guard, Py2.7 AoI/GC/TabView caching, and UI spike pacing (`EU 2.4.2.1 #1011`). On by default for new profiles; off in Safe Mode (`-safe`). |
 | **Particle optimization V3 (experimental)** | Mod package | Smoke and fire skip hidden pixels earlier (`EU 2.4.2.1 #1011`). Off by default; remove standalone `WOT-GIM-particles` mods if flagged **Duplicate mod**. |
 | **Video memory** (*Settings > Quality*) | App setting | Auto-detected from your GPU (**16 GB+**, **8–12 GB**, or **< 8 GB**) to tune texture streaming. |

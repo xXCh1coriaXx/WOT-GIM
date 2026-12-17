@@ -22,7 +22,7 @@ export function joinNames(names, max = 3) {
 // What the user sees as one change each: a tank, the graphics pack, camouflages, attachments, Camera Studio,
 // the native game program changes and a vehicle data cache refresh. The plan already includes the effect of draft edits.
 const SHADOW_NATIVE_KEYS = ["exe_shadow_patch", "extend_shadow_detail", "universal_atlas"];
-const SHADOW_NATIVE_EDIT_KEYS = ["exe_shadow_patch", "extend_shadow_detail", "universal_atlas", "atlas_scale", "sharp_scenery_shadows", "own_tank_sss", "diagnostic_logs"];
+const SHADOW_NATIVE_EDIT_KEYS = ["exe_shadow_patch", "extend_shadow_detail", "universal_atlas", "atlas_scale", "sharp_scenery_shadows", "own_tank_sss"];
 
 export function describeNativeChange(status, diff, shadows) {
   const neutral = { label: "Game program changes", action: "apply", verb: "applies game program changes", detail: "Game program changes" };
@@ -39,7 +39,8 @@ export function describeNativeChange(status, diff, shadows) {
   const cpuInstalled = ns.cpu_opt_state === "current" || ns.cpu_opt_state === "outdated";
 
   const shadowPatch = diff?.payload?.patch?.shadows || {};
-  const shadowEdited = SHADOW_NATIVE_EDIT_KEYS.some((k) => Object.hasOwn(shadowPatch, k));
+  const diagEdited = Object.hasOwn(shadowPatch, "diagnostic_logs");
+  const shadowEdited = SHADOW_NATIVE_EDIT_KEYS.some((k) => Object.hasOwn(shadowPatch, k)) || diagEdited;
   const cpuEdited = Object.hasOwn(shadowPatch, "cpu_opt");
   const wantShadow = SHADOW_NATIVE_KEYS.some((k) => Boolean(shadows[k]));
   const wantCpu = Boolean(shadows.cpu_opt);
@@ -48,8 +49,10 @@ export function describeNativeChange(status, diff, shadows) {
     ? (wantShadow || shadowInstalled)
     : ((ns.exe_matches === false || ns.proxy_matches === false) && (wantShadow || shadowInstalled));
   const cpuChanging = cpuEdited
-    ? (wantCpu !== cpuInstalled)
-    : (ns.cpu_opt_matches === false && (wantCpu || cpuInstalled));
+    ? (wantCpu !== cpuInstalled || (diagEdited && (wantCpu || cpuInstalled)) || (ns.cpu_opt_matches === false && wantCpu && cpuInstalled))
+    : diagEdited
+      ? (wantCpu || cpuInstalled)
+      : (ns.cpu_opt_matches === false && (wantCpu || cpuInstalled));
   const shadowRemoving = shadowChanging && !wantShadow && shadowInstalled;
   const shadowInstalling = shadowChanging && wantShadow && !shadowInstalled;
   const cpuRemoving = cpuChanging && !wantCpu && cpuInstalled;
@@ -202,12 +205,13 @@ export function firstApplyReminder(status) {
     || Boolean(status.camos?.enabled && status.camos?.synced)
     || Boolean(status.attachments?.installed && !status.attachments?.error && status.attachments?.action !== "remove");
   const features = status.shadow_features || {};
-  const hasSoftShadows = features.soft_scenery_shadows?.state === "applied";
+  const hasMaxShadows = features.soft_scenery_shadows?.state === "applied"
+    || features.sharp_scenery_shadows?.state === "applied";
   const hasSSR = features.screen_space_reflections?.state === "applied";
 
   const maxSettings = [];
   if (hasTextures) maxSettings.push("Texture Quality");
-  if (hasSoftShadows) maxSettings.push("Shadow Quality");
+  if (hasMaxShadows) maxSettings.push("Shadow Quality");
   const parts = [];
   if (maxSettings.length) parts.push(`set ${maxSettings.join(" and ")} to Maximum`);
   if (hasSSR) parts.push("keep SSR on");
@@ -306,20 +310,28 @@ export function computeApplyState(input) {
   const firstApply = !pending && Boolean(input.firstStart) && lastOutcome?.ok === true && !lastOutcome.checks;
   const firstApplyNote = firstApply ? firstApplyReminder(status) : "";
 
+  const outcomeAction = lastOutcome?.action;
+  const setupFailure = isRealFailure(lastOutcome) && outcomeAction === "setup";
+
   // A new PC has unbuilt packages from the start. Those are no changes the user made, so before "changes ready"
   // come the missing parts and the first tank.
-  const noTanks = !(status.tanks || []).length && planReady && !diff.hasChanges && !(pending && isRealFailure(lastOutcome))
+  const noTanks = !(status.tanks || []).length && planReady && !diff.hasChanges
+    && !(pending && isRealFailure(lastOutcome) && !setupFailure)
     && !(units.length === 1 && units[0].id === "data_cache")
     && !units.some((u) => u.id.startsWith("tank:"));
   if (noTanks) {
     const pendingSetup = pendingSetupSteps(setup);
     if (pendingSetup.length) {
+      const setupMsg = input.setupNote || (setupFailure ? lastOutcome.message : "");
       return {
         ...out, kind: "setup", tone: "warn", title: "Get this PC ready",
         text: pendingSetup.length === 1 ? `1 thing to install first: ${pendingSetup[0].title}.`
           : `${pendingSetup.length} things to install first.`,
-        notes: input.setupNote ? [...out.notes, input.setupNote] : out.notes,
-        buttons: [button("setup", "Install what's missing", "primary", Boolean(input.setupRunning))],
+        notes: setupMsg ? [...out.notes, setupMsg] : out.notes,
+        buttons: [
+          button("setup", "Install what's missing", "primary", Boolean(input.setupRunning)),
+          ...(setupFailure ? [button("showLog", "Show log")] : []),
+        ],
       };
     }
     return {
@@ -332,13 +344,24 @@ export function computeApplyState(input) {
   }
 
   // A new edit supersedes the old failure: the user is already doing something else.
-  if (pending && !diff.hasChanges && isRealFailure(lastOutcome)) {
+  if (!diff.hasChanges && isRealFailure(lastOutcome) && (pending || outcomeAction === "rebuild" || outcomeAction === "stock")) {
+    let retryBtn = null;
+    if (!outcomeAction || outcomeAction === "apply") {
+      retryBtn = button("apply", "Try again", "primary", Boolean(gameRunning));
+    } else if (outcomeAction === "rebuild" && lastOutcome.target) {
+      retryBtn = button("rebuild", "Try again", "primary");
+    } else if (outcomeAction === "setup" && pendingSetupSteps(setup).length) {
+      retryBtn = button("setup", "Install what's missing", "primary", Boolean(input.setupRunning));
+    }
     return {
       ...out, kind: "failed", tone: "bad", title: "That didn't work",
       text: lastOutcome.message || "The last run did not finish.",
-      pollGame: true,
-      buttons: [button("apply", "Try again", "primary", Boolean(gameRunning)),
-        button("showLog", "Show log"), ...details],
+      pollGame: pending,
+      buttons: [
+        ...(retryBtn ? [retryBtn] : []),
+        button("showLog", "Show log", retryBtn ? "secondary" : "primary"),
+        ...details,
+      ],
     };
   }
 

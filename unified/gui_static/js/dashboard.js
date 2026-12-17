@@ -247,12 +247,21 @@ import { renderVehicleHeader, syncVehicleSelectors } from "./vehicles.js";
     renderGarageTiles(cfg);
 
     renderGarageCards();
-    const reminder = sizeLabelReminderInfo(cfg.tanks, state.vehicleFacts, state.status?.tanks);
+    const reminder = sizeLabelReminderInfo(
+      cfg.tanks,
+      state.vehicleFacts,
+      state.status?.tanks,
+      {
+        enabled: cfg.include_camos !== false,
+        mark_badges: Boolean(cfg.camo_mark_badges),
+        marked: Boolean(state.status?.camos?.marked),
+      },
+    );
     const reminderEl = $("garageBadgeReminder");
     reminderEl.hidden = !reminder.text;
     if (reminder.text) {
       reminderEl.innerHTML = `<span>${escapeHtml(reminder.text)}</span>${reminder.action
-        ? `<button type="button" class="link-button badge-reminder-action" data-open-size-labels="${escapeHtml(reminder.action.key)}" data-size-labels-target="${escapeHtml(reminder.action.target)}">${escapeHtml(reminder.action.label)}</button>`
+        ? `<button type="button" class="link-button badge-reminder-action" data-open-size-labels="${escapeHtml(reminder.action.key || "")}" data-size-labels-target="${escapeHtml(reminder.action.target)}">${escapeHtml(reminder.action.label)}</button>`
         : ""}`;
     } else {
       reminderEl.textContent = "";

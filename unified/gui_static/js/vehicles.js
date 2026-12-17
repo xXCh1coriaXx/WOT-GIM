@@ -189,6 +189,8 @@ import { openTextureComparison } from "../comparison.js";
         garageCamosList.innerHTML = '<p class="muted">Open the game\'s Garage once and its camouflages show up here.</p>';
       } else if (!vehCamos.length) {
         garageCamosList.innerHTML = '<p class="muted">This tank has no camouflage equipped in your garage.</p>';
+      } else if (state.camoCatalogError) {
+        garageCamosList.innerHTML = `<p class="muted">Could not load camouflage patterns: ${escapeHtml(state.camoCatalogError)}</p>`;
       } else if (!state.camoCatalogLoaded) {
         garageCamosList.innerHTML = '<p class="muted">Loading camouflages…</p>';
         loadCamoCatalog();
@@ -205,7 +207,7 @@ import { openTextureComparison } from "../comparison.js";
             <button type="button" class="camo-card-preview" data-vehicle-camo-preview="${textures.indexOf(tex)}" aria-label="Inspect ${escapeHtml(labels[i].text)}"><img class="catalog-preview-image" src="/api/texture-image?${escapeHtml(params)}" alt="" loading="lazy" decoding="async"></button>
             <div class="catalog-card-name" title="${escapeHtml(labels[i].tip)}">${escapeHtml(labels[i].text)}</div>
             <div class="catalog-stats"><span class="pill">${escapeHtml(textureTargetLabel(tex, state.camoScale, reason))}</span>${tex.built ? '<span class="pill pill-green">Built</span>' : tex.cache_file ? '<span class="pill">Sharpened before</span>' : ''}</div>
-            <label class="toggle-row"><input type="checkbox" data-vehicle-camo="${escapeHtml(tex.entry)}" data-blocked="${Boolean(reason)}" ${selected ? 'checked' : ''} ${state.camoSaving || (reason && !selected) ? 'disabled' : ''}> ${escapeHtml(reason || 'Make sharper')}</label>
+            <label class="toggle-row"><input type="checkbox" data-vehicle-camo="${escapeHtml(tex.entry)}" data-blocked="${Boolean(reason)}" ${selected ? 'checked' : ''} ${reason && !selected ? 'disabled' : ''}> ${escapeHtml(reason || 'Make sharper')}</label>
           </article>`;
         }).join("");
         garageCamosList.onclick = (event) => {
@@ -263,7 +265,7 @@ import { openTextureComparison } from "../comparison.js";
       return `<article class="catalog-card camo-card">
         <div class="catalog-card-name" title="${escapeHtml(label.tip)}">${escapeHtml(label.text)}</div>
         ${previewButtons}
-        <label class="toggle-row"><input type="checkbox" data-attachment-id="${item.id}" ${checked ? "checked" : ""} ${state.attachmentSaving || (!checked && !assets.length) ? "disabled" : ""}>
+        <label class="toggle-row"><input type="checkbox" data-attachment-id="${item.id}" ${checked ? "checked" : ""} ${!checked && !assets.length ? "disabled" : ""}>
           ${assets.length ? "Make sharper (2×)" : escapeHtml(item.blocked_reason || "No supported textures")}
         </label>
       </article>`;
@@ -301,7 +303,7 @@ import { openTextureComparison } from "../comparison.js";
     const garageNames = garageAttachmentNames();
     $("attachmentPackageItems").innerHTML = selected.size ? [...selected].map((id) => {
       const label = attachmentLabel(id, names.get(id), garageNames);
-      return `<label class="toggle-row" title="${escapeHtml(label.tip)}"><input type="checkbox" data-attachment-id="${id}" checked ${state.attachmentSaving ? "disabled" : ""}> ${escapeHtml(label.text)}</label>`;
+      return `<label class="toggle-row" title="${escapeHtml(label.tip)}"><input type="checkbox" data-attachment-id="${id}" checked> ${escapeHtml(label.text)}</label>`;
     }).join("") : '<p class="muted">Nothing picked yet.</p>';
   }
 
@@ -383,7 +385,8 @@ import { openTextureComparison } from "../comparison.js";
     const shown = vehicleShownTextures(key);
     summary.textContent = `${shown.length} of ${vehState.textures.length} textures`;
     grid.innerHTML = shown.map((tex, idx) => {
-      const params = new URLSearchParams({ entry: tex.entry, variant: "vanilla", pkg: tex.pkg, thumb: "1" });
+      const params = new URLSearchParams({ entry: tex.entry, variant: "vanilla", thumb: "1" });
+      if (tex.pkg) params.set("pkg", tex.pkg);
       const subLabel = tex.skin ? `${tex.part_label} · 3D: ${tex.skin}` : (tex.part_label || tex.pkg);
       const statusPill = tex.skipped
         ? '<span class="pill">Original (1×)</span>'
@@ -412,6 +415,9 @@ import { openTextureComparison } from "../comparison.js";
     };
   }
 
+  let vehicleTexRequest = 0;
+  let activeTexLoad = null;
+
   export async function loadActiveVehicleTextures(tankKey = state.activeVehicle, { force = false } = {}) {
     syncVehicleSelectors();
     const key = state.activeVehicle;
@@ -419,35 +425,46 @@ import { openTextureComparison } from "../comparison.js";
     if (!tank) return;
     const vehState = getVehicleState(key);
     renderVehicleHeader(tank);
+    if (!force && vehState.loading && activeTexLoad?.key === key) {
+      return activeTexLoad.promise;
+    }
+    const request = ++vehicleTexRequest;
     if (vehState.loaded && !force) {
       renderActiveVehicleTextures();
       return;
     }
     vehState.loading = true;
     renderActiveVehicleTextures();
-    try {
-      const { amScale, anmScale } = tankEffectiveScales(tank);
-      const qs = new URLSearchParams({
-        nation: tank.nation,
-        vehicle_dir: tank.vehicle_dir,
-        include_chassis: tank.include_chassis ? "1" : "0",
-        include_skins_chassis: (tank.include_skins_chassis || []).join(","),
-        am_scale: String(amScale),
-        anm_scale: String(anmScale),
-      });
-      const data = await apiFetch(`/api/tank-textures?${qs}`);
-      vehState.textures = data.textures || [];
-      vehState.skinDirs = data.skin_dirs || [];
-      vehState.includeSkinsChassis = data.include_skins_chassis || [];
-      vehState.loaded = true;
-      vehState.error = "";
-    } catch (err) {
-      vehState.error = err.message;
-      $("vehTexSummary").textContent = `Could not read the textures: ${err.message}`;
-    } finally {
-      vehState.loading = false;
-      renderActiveVehicleTextures();
-    }
+    const promise = (async () => {
+      try {
+        const { amScale, anmScale } = tankEffectiveScales(tank);
+        const qs = new URLSearchParams({
+          nation: tank.nation,
+          vehicle_dir: tank.vehicle_dir,
+          include_chassis: tank.include_chassis ? "1" : "0",
+          include_skins_chassis: (tank.include_skins_chassis || []).join(","),
+          am_scale: String(amScale),
+          anm_scale: String(anmScale),
+        });
+        const data = await apiFetch(`/api/tank-textures?${qs}`);
+        if (request !== vehicleTexRequest) return;
+        vehState.textures = data.textures || [];
+        vehState.skinDirs = data.skin_dirs || [];
+        vehState.includeSkinsChassis = data.include_skins_chassis || [];
+        vehState.loaded = true;
+        vehState.error = "";
+      } catch (err) {
+        if (request !== vehicleTexRequest) return;
+        vehState.error = err.message;
+        $("vehTexSummary").textContent = `Could not read the textures: ${err.message}`;
+      } finally {
+        if (request === vehicleTexRequest || state.activeVehicle !== key) vehState.loading = false;
+        if (activeTexLoad?.request === request) activeTexLoad = null;
+        if (request === vehicleTexRequest) renderActiveVehicleTextures();
+      }
+    })();
+    activeTexLoad = { key, request, promise };
+    return promise;
   }
 
   let catalogRequest = 0;
@@ -563,8 +580,13 @@ import { openTextureComparison } from "../comparison.js";
     }).join("") : `<p class="muted">${state.catalogLoaded ? "No tanks match." : ""}</p>`;
 
     const more = $("btnCatalogMore");
+    const wasMoreFocused = document.activeElement === more;
     more.hidden = results.length <= shown.length;
     more.textContent = `Show more (${results.length - shown.length})`;
+    if (wasMoreFocused && more.hidden) {
+      const buttons = $("catalogGrid")?.querySelectorAll?.(".tank-card-add button") || [];
+      (buttons[buttons.length - 1] || $("catalogSearch"))?.focus?.();
+    }
   }
 
   export function switchVehicleView(view, { fromHistory = false } = {}) {
@@ -652,17 +674,13 @@ import { openTextureComparison } from "../comparison.js";
     const unavailable = unavailableTextures(state.camoCatalog, state.camoSelection, state.camoScale);
     $("camoScale").options[0].textContent = `Use global (${defaultScales().camo_scale}×)`;
     $("camoScale").value = state.camoScaleOverride == null ? "" : String(state.camoScaleOverride);
-    $("camoScale").disabled = state.camoSaving;
-    $("btnCamoRescan").disabled = state.camoSaving;
-    $("camoCatalogGrid").querySelectorAll("[data-camo-remove]").forEach((el) => { el.disabled = state.camoSaving; });
-    $("vehGarageCamosList").querySelectorAll("[data-vehicle-camo]").forEach((el) => { el.disabled = state.camoSaving || (el.dataset.blocked === "true" && !el.checked); });
+    $("vehGarageCamosList").querySelectorAll("[data-vehicle-camo]").forEach((el) => { el.disabled = el.dataset.blocked === "true" && !el.checked; });
     $("camoOptEnabled").checked = state.config?.include_camos !== false;
     $("camoOptBadges").checked = Boolean(state.config?.camo_mark_badges);
     $("camoHeaderMeta").textContent = `${state.camoSelection.size} selected · ${state.camoScale}×`;
     $("camoSummary").textContent = unavailable.length ? `${unavailable.length} selected pattern(s) not available at this detail. Remove them before building.` : "";
     $("btnRemoveMissingCamos").hidden = !unavailable.length;
-    $("btnRemoveMissingCamos").disabled = state.camoSaving;
-    $("btnBuildCatalogCamos").disabled = state.camoSaving || state.jobRunning || !state.camoSelection.size || Boolean(unavailable.length);
+    $("btnBuildCatalogCamos").disabled = state.jobRunning || !state.camoSelection.size || Boolean(unavailable.length);
     const badge = targetBadgeState("camos");
     $("camoHeaderBadge").textContent = badge?.text || (camoSelectionChanged() ? "Unsaved" : state.status?.camos?.synced ? "In game" : "Not built yet");
     $("camoHeaderBadge").className = `pill-badge ${badge?.cls || (camoSelectionChanged() || !state.status?.camos?.synced ? "pill-amber" : "pill-green")}`;
@@ -684,7 +702,7 @@ import { openTextureComparison } from "../comparison.js";
       const preview = event.target.closest("[data-camo-preview]");
       if (preview) openTextureComparison(items, Number(preview.dataset.camoPreview));
       const remove = event.target.closest("button[data-camo-remove]");
-      if (remove && !state.camoSaving) {
+      if (remove) {
         state.camoSelection.delete(remove.dataset.camoRemove);
         syncCamoDraftFromSelection();
         renderCamoCatalog();

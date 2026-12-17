@@ -48,8 +48,8 @@ export function tankInfo(entry, facts) {
   };
 }
 
-// Size labels are for checking textures; an enabled tank that keeps them shows them in battle too.
-export function sizeLabelReminderInfo(tanks, facts, statusTanks = null) {
+// Size labels are for checking textures; an enabled tank or camouflage package that keeps them shows them in battle too.
+export function sizeLabelReminderInfo(tanks, facts, statusTanks = null, camos = null) {
   const statusList = Array.isArray(statusTanks) ? statusTanks : Object.values(statusTanks || {});
   const statusByKey = new Map(statusList.map((item) => [item.key, item]));
   const enabled = (tanks || [])
@@ -59,28 +59,36 @@ export function sizeLabelReminderInfo(tanks, facts, statusTanks = null) {
 
   const active = enabled.filter(({ t }) => Boolean(t.mark_badges));
   const removing = enabled.filter(({ t }) => !t.mark_badges && Boolean(statusByKey.get(t.key)?.marked));
-  const shortList = (list) => {
-    const names = list.map(({ info }) => info.short);
-    return names.length > 3 ? `${names.slice(0, 3).join(", ")} and ${names.length - 3} more` : names.join(", ");
-  };
+  const camoEnabled = Boolean(camos && camos.enabled !== false);
+  const camoActive = Boolean(camoEnabled && camos.mark_badges);
+  const camoRemoving = Boolean(camoEnabled && !camos.mark_badges && camos.marked);
 
-  if (active.length === 1) {
-    const pendingNote = removing.length ? ` Pending removal for ${shortList(removing)} on Apply.` : "";
+  const activeNames = [...active.map(({ info }) => info.short), ...(camoActive ? ["Camouflages"] : [])];
+  const removingNames = [...removing.map(({ info }) => info.short), ...(camoRemoving ? ["Camouflages"] : [])];
+  const shortList = (names) => (names.length > 3 ? `${names.slice(0, 3).join(", ")} and ${names.length - 3} more` : names.join(", "));
+  const pendingNote = removingNames.length ? ` Pending removal for ${shortList(removingNames)} on Apply.` : "";
+
+  if (activeNames.length === 1) {
+    if (active.length === 1) {
+      return {
+        text: `Size labels are still on for ${active[0].info.short}.${pendingNote}`,
+        action: { key: active[0].t.key, target: "single", label: "Open Size labels" },
+      };
+    }
     return {
-      text: `Size labels are still on for ${active[0].info.short}.${pendingNote}`,
-      action: { key: active[0].t.key, target: "single", label: "Open Size labels" },
+      text: `Size labels are still on for Camouflages.${pendingNote}`,
+      action: { key: "", target: "camos", label: "Open Camouflages" },
     };
   }
-  if (active.length > 1) {
-    const pendingNote = removing.length ? ` Pending removal for ${shortList(removing)} on Apply.` : "";
+  if (activeNames.length > 1) {
     return {
-      text: `Size labels are still on for ${shortList(active)}.${pendingNote}`,
+      text: `Size labels are still on for ${shortList(activeNames)}.${pendingNote}`,
       action: { key: active[0].t.key, target: "bulk", label: "Review Size labels" },
     };
   }
-  if (removing.length) {
+  if (removingNames.length) {
     return {
-      text: `Size labels are still in the game for ${shortList(removing)}. Apply to game to remove them.`,
+      text: `Size labels are still in the game for ${shortList(removingNames)}. Apply to game to remove them.`,
       action: null,
     };
   }

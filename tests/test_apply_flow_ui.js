@@ -13,6 +13,7 @@ const bundle = (files) => '"use strict";\n' + files.map(readModule).join("\n");
 
 const files = ["state", "api", "core", "apply", "tanks", "draft", "shell", "dashboard", "vehicles", "shadows", "settings"];
 const source = bundle(files) + `
+  const realRenderApplyArea = renderApplyArea;
   for (const name of ["renderAll", "renderMyTanks", "renderApplyArea", "renderTabDots", "renderActivityQueue", "updateBuildingBadges",
     "updateCamoControls", "renderVehicleHeader", "updateMaintenanceButtons", "renderSetup", "setDrawerOpen", "renderGameStatus"]) {
     globalThis[name] = () => {};
@@ -26,7 +27,7 @@ const source = bundle(files) + `
   openConfigConflictDialog = async () => globalThis.conflictAnswer;
   globalThis.testUI = {
     state, flushUnsavedEdits, commitSavedConfig, computeConfigDiff, applyToGame, discardWithConfirm, saveForLater,
-    connectSSE, setJobRunning, currentApplyState, setApi: (fn) => { apiFetch = fn; },
+    connectSSE, setJobRunning, currentApplyState, renderApplyArea: realRenderApplyArea, setApi: (fn) => { apiFetch = fn; },
   };
 `;
 
@@ -38,11 +39,28 @@ class FakeEventSource {
 }
 
 function load() {
-  const element = () => ({ classList: { contains: () => false, toggle() {} }, hidden: false, textContent: "", style: {},
-    setAttribute() {}, disabled: false });
+  const elements = new Map();
+  const make = (id) => ({
+    id,
+    classList: { contains: () => false, toggle() {} },
+    hidden: false,
+    textContent: "",
+    innerHTML: "",
+    dataset: {},
+    style: {},
+    setAttribute() {},
+    contains: () => false,
+    querySelector: () => null,
+    disabled: false,
+  });
+  const element = (id) => {
+    if (!elements.has(id)) elements.set(id, make(id));
+    return elements.get(id);
+  };
   const context = {
     document: { getElementById: element, querySelectorAll: () => [], querySelector: () => null },
     window: {}, URLSearchParams, EventSource: FakeEventSource, console, setTimeout, clearTimeout,
+    setInterval: () => 0, clearInterval: () => {},
     toasts: [], verifyShown: [], confirms: [], confirmAnswer: true, conflictAnswer: "keep",
   };
   vm.runInNewContext(source, context);
@@ -52,7 +70,7 @@ function load() {
     shadows: {}, tanks: [{ key: "t1", display_name: "Tiger", enabled: true }],
   };
   ui.commitSavedConfig(config, "rev-1");
-  return { ui, context };
+  return { ui, context, element };
 }
 
 const calls = (ui, handler) => {
@@ -171,4 +189,43 @@ test("currentApplyState resolves removed tank .wotmod names using saved/status t
   ui.state.savedConfig.tanks[0].enabled = false;
   const s = ui.currentApplyState();
   assert.equal(s.text, "Removes Tiger.");
+});
+
+test("Texture Quality warning is hidden for graphics-only installs and shown when textures are active", () => {
+  const { ui, element } = load();
+  ui.commitSavedConfig({
+    game_dir: "C:/WoT", profile: "enthusiast", include_camos: false, attachment_ids: [],
+    defaults: { tank_am_scale: 4, tank_anm_scale: 2, camo_scale: 4 },
+    shadows: { dynamic_shadows: true }, tanks: [],
+  }, "rev-1");
+  ui.state.status = {
+    client: { valid: true },
+    config_revision: "rev-1",
+    tanks: [],
+    camos: { enabled: false, selected_count: 0 },
+    attachments: { installed: false },
+    preferences: { texture_quality: 2 },
+    sync_plan: { valid: true },
+  };
+  ui.renderApplyArea();
+  assert.doesNotMatch(element("applyHero").innerHTML, /Texture Quality isn't on Maximum/);
+
+  // Adding an attachment shows the warning
+  ui.state.draft.attachment_ids = [10];
+  ui.renderApplyArea();
+  assert.match(element("applyHero").innerHTML, /Texture Quality isn't on Maximum/);
+
+  // Removing attachment and enabling camos with selected textures shows the warning
+  ui.state.draft.attachment_ids = [];
+  ui.state.draft.include_camos = true;
+  ui.state.draft.camo_textures = ["camo/a.dds"];
+  ui.renderApplyArea();
+  assert.match(element("applyHero").innerHTML, /Texture Quality isn't on Maximum/);
+
+  // Clearing camos and adding an enabled tank shows the warning
+  ui.state.draft.include_camos = false;
+  ui.state.draft.camo_textures = [];
+  ui.state.draft.tanks = [{ key: "t1", display_name: "Tiger", enabled: true }];
+  ui.renderApplyArea();
+  assert.match(element("applyHero").innerHTML, /Texture Quality isn't on Maximum/);
 });

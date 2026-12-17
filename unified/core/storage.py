@@ -1,4 +1,7 @@
 
+import ctypes
+from ctypes import wintypes
+import hashlib
 import tempfile
 import os
 import shutil
@@ -37,6 +40,31 @@ def _nearest_existing_parent(path: str) -> str:
             return ""
         probe = parent
     return probe
+
+
+def _volume_mount_key(probe: str) -> str:
+    """Return canonical volume root (handling Windows mount points) or drive fallback."""
+    if os.name == "nt":
+        try:
+            kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+            get_vol = kernel32.GetVolumePathNameW
+            get_vol.argtypes = [wintypes.LPCWSTR, wintypes.LPWSTR, wintypes.DWORD]
+            get_vol.restype = wintypes.BOOL
+            buf = ctypes.create_unicode_buffer(max(len(probe) + 2, 260))
+            if get_vol(probe, buf, len(buf)):
+                return os.path.normcase(buf.value)
+        except (OSError, AttributeError):
+            pass
+    drive = os.path.splitdrive(probe)[0]
+    return os.path.normcase(drive) if drive else os.path.normcase(probe)
+
+
+def _file_sha256(path: str) -> str:
+    digest = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for chunk in iter(lambda: fh.read(1 << 20), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
 
 
 def migrate_storage_folders(
@@ -105,6 +133,8 @@ def migrate_storage_folders(
         plan_groups.append(group)
         if not os.path.isdir(old_dir):
             continue
+        probe = _nearest_existing_parent(new_dir)
+        mount_key = _volume_mount_key(probe) if probe else ""
         for root, _dirs, filenames in os.walk(old_dir, followlinks=False):
             if cancel_event is not None and cancel_event.is_set():
                 raise BuildCancelled()
@@ -115,15 +145,17 @@ def migrate_storage_folders(
                 rel = os.path.relpath(src_file, old_dir)
                 dst_file = os.path.join(new_dir, rel)
                 src_size = os.path.getsize(src_file)
-                if os.path.isfile(dst_file) and not os.path.islink(dst_file) and os.path.getsize(dst_file) == src_size:
+                if (
+                    os.path.isfile(dst_file)
+                    and not os.path.islink(dst_file)
+                    and os.path.getsize(dst_file) == src_size
+                    and _file_sha256(src_file) == _file_sha256(dst_file)
+                ):
                     skipped_count += 1
                     group["files"].append((src_file, dst_file, src_size))
                     continue
                 copy_queue.append((group, rel, src_file, dst_file, src_size))
-                probe = _nearest_existing_parent(new_dir)
                 if probe:
-                    drive = os.path.splitdrive(probe)[0]
-                    mount_key = os.path.normcase(drive) if drive else os.path.normcase(probe)
                     prev_probe, prev_need = needed_by_mount.get(mount_key, (probe, 0))
                     needed_by_mount[mount_key] = (prev_probe, prev_need + src_size)
 

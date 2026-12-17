@@ -99,13 +99,17 @@ export const COMPUTE_DEVICE_NAMES = { gpu: "the graphics card", npu: "the NPU", 
 
 // What the two controls (mode and NPU switch) add up to, said once and without contradicting each other.
 // npuRelevant is false when the chosen mode never uses an NPU, so the switch has nothing to do.
-export function computeModeSummary(mode, useNpu) {
+// directml: the probe found DirectML ready, which then does all AI upscaling whenever the mode allows the card.
+export function computeModeSummary(mode, useNpu, directml = false) {
   const normalized = effectiveComputeMode(mode, true);
   const parts = normalized.split("+");
   const npuRelevant = normalized === "auto" || parts.includes("npu");
   const effective = effectiveComputeMode(mode, useNpu);
   let text;
-  if (effective === "auto") text = "Upscaling uses the best devices on this PC, including the NPU if there is one.";
+  if (directml && (effective.startsWith("auto") || effective.split("+").includes("gpu"))) {
+    text = "Upscaling runs on the graphics card with DirectML.";
+    if (npuRelevant && useNpu) text += " The NPU is only used if DirectML fails.";
+  } else if (effective === "auto") text = "Upscaling uses the best devices on this PC, including the NPU if there is one.";
   else if (effective === "auto-no-npu") text = "Upscaling uses the best devices on this PC, except the NPU.";
   else {
     const names = effective.split("+").map((part) => COMPUTE_DEVICE_NAMES[part] || part);

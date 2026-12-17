@@ -206,6 +206,16 @@ test("the mode and the NPU switch are said once, without contradicting each othe
   assert.equal(s("gpu+npu+cpu", false).text, "Upscaling uses the graphics card and the CPU. The NPU is switched off.");
 });
 
+test("with DirectML ready, any mode that allows the card says DirectML does the upscaling", () => {
+  const { ui } = load();
+  const d = (mode, npu) => ui.computeModeSummary(mode, npu, true);
+  assert.equal(d("auto", true).text, "Upscaling runs on the graphics card with DirectML. The NPU is only used if DirectML fails.");
+  assert.equal(d("auto", false).text, "Upscaling runs on the graphics card with DirectML.");
+  assert.match(d("gpu", true).text, /^Upscaling runs on the graphics card with DirectML\. The NPU switch has no effect/);
+  assert.equal(d("npu", true).text, ui.computeModeSummary("npu", true).text);
+  assert.equal(d("cpu", false).text, ui.computeModeSummary("cpu", false).text);
+});
+
 test("the NPU switch is greyed out for a mode without an NPU, and its saved value stays", () => {
   const { ui, page } = load();
   ui.renderSettingsAndGit();

@@ -263,7 +263,7 @@ function showApplyDetails() {
 }
 
 // Problems first, one line each.
-export function showVerifyResults(checks, ok) {
+export function showVerifyResults(checks) {
   if (!Array.isArray(checks) || !checks.length) return;
   const sorted = [...checks].sort((a, b) => Number(a.ok) - Number(b.ok));
   const problems = sorted.filter((c) => !c.ok).length;
@@ -344,6 +344,23 @@ const PAGE_NAV_ACTIONS = {
   openReplays: "replays",
 };
 
+function hasActiveTextures() {
+  if ((state.draft?.tanks || []).some((t) => t.enabled !== false)) return true;
+  if ((state.status?.tanks || []).some((t) => t.enabled !== false && (t.synced || t.installed || t.built))) return true;
+  const camosEnabled = state.draft ? state.draft.include_camos !== false : Boolean(state.status?.camos?.enabled);
+  if (camosEnabled) {
+    if (Array.isArray(state.draft?.camo_textures)) {
+      if (state.draft.camo_textures.length > 0) return true;
+    } else if (state.camoCatalogLoaded) {
+      if (state.camoSelection.size > 0) return true;
+    } else if (state.status?.camos?.enabled && ((state.status.camos.selected_count ?? 0) > 0 || state.status.camos.built || state.status.camos.synced)) {
+      return true;
+    }
+  }
+  if ((state.draft?.attachment_ids || []).length > 0) return true;
+  return Boolean(state.status?.attachments?.installed && state.status?.attachments?.action !== "remove");
+}
+
 function applyAreaHtml(model, { compact }) {
   const buttons = compact
     ? model.buttons.filter((b) => PAGE_NAV_ACTIONS[b.id] !== state.page)
@@ -354,7 +371,7 @@ function applyAreaHtml(model, { compact }) {
     `<button type="button" class="btn ${cls}" data-apply-action="${b.id}"${b.disabled ? " disabled" : ""}>${escapeHtml(b.label)}</button>`;
   const notes = [...model.notes];
   const tq = state.status?.preferences?.texture_quality;
-  if (model.kind !== "working" && !model.firstApply && tq != null && Number(tq) !== 0) {
+  if (model.kind !== "working" && !model.firstApply && tq != null && Number(tq) !== 0 && hasActiveTextures()) {
     notes.push("Texture Quality isn't on Maximum in the game's graphics settings, so sharper textures won't show.");
   }
   return `
@@ -375,7 +392,7 @@ function applyAreaHtml(model, { compact }) {
 
 function renderApplyInto(el, model, options) {
   const signature = JSON.stringify([model.kind, model.title, model.buttons, model.notes,
-    model.kind === "working" ? "" : model.text, state.status?.preferences?.texture_quality]);
+    model.kind === "working" ? "" : model.text, state.status?.preferences?.texture_quality, hasActiveTextures()]);
   if (el._applySignature === signature) {
     // Only the progress changed: update in place so a focused button keeps its focus.
     el.querySelector(".apply-text").textContent = model.text;
@@ -476,6 +493,12 @@ function openLogDrawer() {
 
 const APPLY_ACTIONS = {
   apply: applyToGame,
+  rebuild: () => {
+    const target = state.lastOutcome?.target;
+    if (!target) return;
+    const body = state.lastOutcome?.mark != null ? { target, mark: Boolean(state.lastOutcome.mark) } : { target };
+    triggerAction("/api/actions/build", body, `Rebuilding ${target}`);
+  },
   save: saveForLater,
   discard: discardWithConfirm,
   details: showApplyDetails,

@@ -493,8 +493,12 @@ def _plan_sync_impl(
             return True
         return sha256_file(repo_file) != sha256_file(client_file)
 
-    package_names = tank_package_names(config.get("tanks", []))
     package_errors: List[str] = []
+    try:
+        package_names = tank_package_names(config.get("tanks", []))
+    except ValueError as exc:
+        package_names = {}
+        package_errors.append(str(exc))
 
     def publishable(name: str, meta_id: str) -> bool:
         conflict = _package_conflict(mods_dir, name, meta_id)

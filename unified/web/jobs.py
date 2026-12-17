@@ -7,7 +7,7 @@ import subprocess
 import sys
 import threading
 import time
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Sequence
 
 from textures.scripts import app_paths
 from textures.scripts.dds_pipeline import BuildCancelled
@@ -224,6 +224,15 @@ class JobManager:
             for q in dead:
                 self._subscribers.remove(q)
 
+    @staticmethod
+    def _send_worker_cancel(proc: Optional[subprocess.Popen]) -> None:
+        if proc is not None and proc.stdin is not None:
+            try:
+                proc.stdin.write('{"cmd":"cancel"}\n')
+                proc.stdin.flush()
+            except (OSError, ValueError):
+                pass
+
     def cancel(self) -> bool:
         proc: Optional[subprocess.Popen] = None
         with self._cond:
@@ -237,12 +246,7 @@ class JobManager:
             self._pending.clear()
             snap = self._queue_payload_locked()
             self._cond.notify_all()
-        if proc is not None and proc.stdin is not None:
-            try:
-                proc.stdin.write('{"cmd":"cancel"}\n')
-                proc.stdin.flush()
-            except OSError:
-                pass
+        self._send_worker_cancel(proc)
         self.emit("log", {"line": "[CANCEL] Cancellation requested...", "level": "warn"})
         self.emit("queue", snap)
         return True
@@ -261,7 +265,7 @@ class JobManager:
                 target_ids[job["target"]] = job["id"]
         return self._queue_payload_locked()
 
-    def start(self, label: str, fn: Optional[Callable] = None, *, subjobs=None, queueable=False, target=None, lock_key=None, lock_out_dir=None) -> bool:
+    def start(self, label: str, fn: Optional[Callable] = None, *, subjobs=None, queueable=False, target=None, lock_key=None, lock_out_dir=None, extra_lock_dirs: Sequence[str] = ()) -> bool:
         if subjobs is None and fn is None:
             raise ValueError("A job function or explicit subjobs are required")
         entries = ([self._normalize_subjob(item) for item in subjobs]
@@ -299,7 +303,7 @@ class JobManager:
             else:
                 operation_lock = None
                 if lock_key is not None:
-                    operation_lock = mutation_lock(lock_key, lock_out)
+                    operation_lock = mutation_lock(lock_key, lock_out, *extra_lock_dirs)
                     try:
                         operation_lock.__enter__()
                     except RuntimeError:
@@ -566,6 +570,7 @@ class JobManager:
             cmd.extend(worker_args)
             flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
             proc: Optional[subprocess.Popen] = None
+            stderr_thread: Optional[threading.Thread] = None
             try:
                 proc = subprocess.Popen(
                     cmd,
@@ -577,8 +582,26 @@ class JobManager:
                     errors="replace",
                     creationflags=flags,
                 )
+
+                def _drain_stderr() -> None:
+                    assert proc is not None and proc.stderr is not None
+                    try:
+                        for raw_err in proc.stderr:
+                            err_line = raw_err.strip()
+                            if err_line:
+                                self.emit("log", {"line": err_line, "level": "warn"})
+                    except (OSError, ValueError):
+                        pass
+
+                if proc.stderr is not None:
+                    stderr_thread = threading.Thread(target=_drain_stderr, daemon=True)
+                    stderr_thread.start()
+
                 with self._cond:
                     self._worker_proc = proc
+                    early_cancel = self._cancel_event.is_set()
+                if early_cancel:
+                    self._send_worker_cancel(proc)
                 assert proc.stdout is not None
                 result_ev: Optional[Dict[str, Any]] = None
                 error_ev: Optional[Dict[str, Any]] = None
@@ -620,6 +643,8 @@ class JobManager:
                     elif kind == "error":
                         error_ev = ev
                 rc = proc.wait()
+                if stderr_thread is not None:
+                    stderr_thread.join(timeout=2.0)
                 if error_ev is not None:
                     if error_ev.get("cancelled"):
                         with self._lock:
@@ -661,6 +686,15 @@ class JobManager:
                 self.emit("job_done", {"target": job["target"], "ok": False})
                 outcome = {"ok": False, "message": str(err)}
             finally:
+                if proc is not None:
+                    for stream in (proc.stdin, proc.stdout, proc.stderr):
+                        if stream is not None:
+                            try:
+                                stream.close()
+                            except (OSError, ValueError):
+                                pass
+                if stderr_thread is not None and stderr_thread.is_alive():
+                    stderr_thread.join(timeout=1.0)
                 with self._cond:
                     self._worker_proc = None
                     self._active_count = 0

@@ -372,7 +372,12 @@ class TestBootstrapAndRouteSafety(unittest.TestCase):
                 self.assertFalse(expected_cache.exists())
 
                 # POST /api/open-folder blocks paths outside app/storage/game_dir
-                st_out, err_out = self._req(port, "POST", "/api/open-folder", {"path": str(outside)}, token=token)
+                # TEMP may live under the checkout. Give the fixture its own app root
+                # so "outside" stays outside even in a fully isolated scratch run.
+                with mock.patch.object(app_paths, "APP_ROOT", str(root / "app")), \
+                        mock.patch.object(web_gui.os, "startfile", create=True) as blocked:
+                    st_out, err_out = self._req(port, "POST", "/api/open-folder", {"path": str(outside)}, token=token)
+                blocked.assert_not_called()
                 self.assertEqual(st_out, 403)
                 self.assertIn("outside", err_out["error"].lower())
 

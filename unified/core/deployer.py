@@ -146,7 +146,7 @@ def apply_native_profile(game_dir: str, config: Dict[str, Any], out_dir: str = D
         extend_shadow_detail=bool(shadows.get("extend_shadow_detail", False)),
         universal_atlas=bool(shadows.get("universal_atlas", False)),
         atlas_scale=int(shadows.get("atlas_scale", 3)),
-        scenery_atlas_scale=2 if shadows.get("sharp_scenery_shadows", False) else 1,
+        scenery_distance_detail=bool(shadows.get("sharp_scenery_shadows", False)),
         own_tank_sss=bool(shadows.get("own_tank_sss", False)),
         cpu_opt=bool(shadows.get("cpu_opt", False)),
         log_level=1 if shadows.get("diagnostic_logs", True) else 0,
@@ -292,7 +292,7 @@ def apply_unified(
             assets = resolve_selected_attachment_textures(game_dir, selected_attachment_ids(config))
             attachment_path = build_attachment_wotmod(
                 game_dir, out_dir, assets, compute_mode=effective_compute_mode(compute_mode, use_npu),
-                e_cores_only=e_cores_only, progress_cb=progress_cb, cancel_event=cancel_event,
+                e_cores_only=e_cores_only, progress_cb=progress_cb, cancel_event=cancel_event, gpu_id=gpu_id,
             )
             built.append(ATTACHMENT_WOTMOD)
         if plan["attachments_action"] == "sync" or ATTACHMENT_WOTMOD in built:
@@ -562,7 +562,14 @@ def restore_stock(game_dir: str, config: Dict[str, Any], out_dir: str = DEFAULT_
                 installed.unlink()
                 removed_mods.append(name)
                 continue
-            if installed.resolve() == local.resolve() or not local.is_file() or sha256_file(str(installed)) != sha256_file(str(local)):
+            same_path = installed.resolve() == local.resolve()
+            matches_local = (not same_path) and local.is_file() and sha256_file(str(installed)) == sha256_file(str(local))
+            owned_by_meta = (
+                (same_path or not local.is_file())
+                and name in (CORE_WOTMOD, CAMOS_WOTMOD, *SUPERSEDED_WOTMODS)
+                and _owned_meta_id(str(installed)) is True
+            )
+            if not matches_local and not owned_by_meta:
                 errors.append(f"Preserved unowned or modified package: {installed}")
                 continue
             if name == CORE_WOTMOD:

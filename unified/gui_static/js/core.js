@@ -13,7 +13,7 @@ import {
   renderCatalogPage, renderVehicleHeader, savedTexturePaths,
 } from "./vehicles.js";
 import { renderShadows } from "./shadows.js";
-import { renderReplayCamStatus, renderReplayList } from "./replays.js";
+import { renderReplayCamStatus } from "./replays.js";
 import { loadSetup, normPathStr, renderSettingsAndGit, scheduleRefreshStorage } from "./settings.js";
 
 let refreshStatusTimer = null;
@@ -21,6 +21,7 @@ let saveInFlight = null;
 let camoLoadPromise = null;
 let camoLoadGeneration = 0;
 let camoGeneration = 0;
+let lastActionInfo = null;
 
 function cloneConfig(obj) {
   return JSON.parse(JSON.stringify(obj));
@@ -28,6 +29,10 @@ function cloneConfig(obj) {
 
 function arraysEqual(a, b) {
   return Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((v, i) => v === b[i]);
+}
+
+function sortedStrings(arr) {
+  return [...(arr || [])].sort();
 }
 
 export function defaultScalesFor(cfg) {
@@ -57,7 +62,13 @@ export function storagePathsDiffers(a, b) {
 
 export function syncCamoDraftFromSelection() {
   if (!state.draft) return;
-  state.draft.camo_textures = [...state.camoSelection];
+  const catalogSet = new Set((state.camoCatalog || []).map((t) => t.entry));
+  const matchesAllCatalog = state.savedConfig?.camo_textures === undefined
+    && catalogSet.size > 0
+    && state.camoSelection.size === catalogSet.size
+    && [...state.camoSelection].every((e) => catalogSet.has(e));
+  if (matchesAllCatalog) delete state.draft.camo_textures;
+  else state.draft.camo_textures = [...state.camoSelection].sort();
   if (state.camoScaleOverride == null) delete state.draft.camo_scale;
   else state.draft.camo_scale = state.camoScaleOverride;
   updateApplyArea();
@@ -94,6 +105,7 @@ export function commitSavedConfig(cfg, revision, availableModels = null, pending
     camoGeneration += 1;
     state.camoCatalog = [];
     state.camoCatalogLoaded = false;
+    state.camoCatalogError = "";
   }
   if (previous && previous.game_dir !== cfg.game_dir) {
     state.replayLab = null;
@@ -150,8 +162,9 @@ export function computeConfigDiff(saved, draft) {
     items.push("Camera Studio");
   }
 
-  if (!arraysEqual(saved.camo_textures || [], draft.camo_textures || [])) {
-    payload.patch.camo_textures = [...(draft.camo_textures || [])];
+  const sortedDraftCamos = sortedStrings(draft.camo_textures);
+  if (!arraysEqual(sortedStrings(saved.camo_textures), sortedDraftCamos)) {
+    payload.patch.camo_textures = sortedDraftCamos;
     dirtyTabs.vehicles = true;
     items.push("Camouflages");
   }
@@ -295,6 +308,7 @@ export async function flushUnsavedEdits() {
       const pending = computeConfigDiff(submitted, state.draft);
       commitSavedConfig(res.config, res.revision, res.available_models, pending);
       renderAll();
+      refreshActiveSubpages();
       scheduleRefreshStatus();
       return true;
     } catch (err) {
@@ -308,8 +322,10 @@ export async function flushUnsavedEdits() {
         const serverRev = err.data.server_revision;
         const choice = await openConfigConflictDialog(err.data.conflicts || []);
         if (choice === "reload" && serverCfg) {
+          state.vehicleTextures = {};
           commitSavedConfig(serverCfg, serverRev, null);
           renderAll();
+          refreshActiveSubpages();
           return false;
         }
         if (choice === "keep") {
@@ -317,6 +333,7 @@ export async function flushUnsavedEdits() {
             const pending = computeConfigDiff(base, state.draft);
             commitSavedConfig(serverCfg, serverRev, null, pending);
             renderAll();
+            refreshActiveSubpages();
           }
           return false;
         }
@@ -345,12 +362,28 @@ export async function flushBeforeReload(maxPasses = 3) {
   return false;
 }
 
+function refreshActiveSubpages() {
+  if (state.page === "camos" || $("panel-camos")?.classList.contains("active")) {
+    renderCamoCatalog();
+  }
+  if (state.page === "vehicles" || $("panel-vehicles")?.classList.contains("active")) {
+    if (state.vehicleView === "catalog" || ($("vehiclesCatalog") && !$("vehiclesCatalog").hidden)) {
+      renderCatalogPage();
+    } else if (state.activeVehicle) {
+      loadActiveVehicleTextures(state.activeVehicle, { force: true });
+    }
+  }
+}
+
 export function discardUnsavedEdits() {
   if (!state.savedConfig) return;
   state.draft = cloneConfig(state.savedConfig);
   state.config = state.draft;
+  state.lastOutcome = null;
+  state.vehicleTextures = {};
   syncCamoMirrorsFromConfig();
   renderAll();
+  refreshActiveSubpages();
 }
 
 export async function loadCamoCatalog(rescan = false) {
@@ -365,6 +398,7 @@ export async function loadCamoCatalog(rescan = false) {
   if (!rescan && state.camoCatalogLoaded) return true;
   camoLoadGeneration = camoGeneration;
   const requestGeneration = camoLoadGeneration;
+  state.camoCatalogError = "";
   camoLoadPromise = (async () => {
     if ($("camoSummary")) $("camoSummary").textContent = "Scanning camouflage textures…";
     try {
@@ -373,6 +407,7 @@ export async function loadCamoCatalog(rescan = false) {
       const dirty = camoSelectionChanged();
       state.camoCatalog = data.textures || [];
       state.camoCatalogLoaded = true;
+      state.camoCatalogError = "";
       state.savedCamoSelection = savedTexturePaths(data);
       state.savedCamoScale = data.scale;
       state.savedCamoScaleOverride = data.scale_override ?? null;
@@ -386,6 +421,7 @@ export async function loadCamoCatalog(rescan = false) {
       if (tank) renderVehicleHeader(tank);
       return true;
     } catch (err) {
+      if (requestGeneration === camoGeneration) state.camoCatalogError = err.message || "Unknown error";
       if ($("camoSummary")) $("camoSummary").textContent = `Camouflage catalog error: ${err.message}`;
       const list = $("vehGarageCamosList");
       if (list) list.textContent = `Could not load camouflage patterns: ${err.message}`;
@@ -481,6 +517,14 @@ export function connectSSE() {
     return true;
   }
 
+  function outcomeAction(jobs = state.jobs) {
+    if (lastActionInfo?.action) return lastActionInfo;
+    if ((jobs || []).some((j) => j.target?.startsWith("setup:"))) return { action: "setup" };
+    if ((jobs || []).some((j) => j.label === "Removing everything")) return { action: "stock" };
+    if ((jobs || []).some((j) => /^FSR 4\.1 replay/.test(j.label || ""))) return { action: "fsr" };
+    return null;
+  }
+
   let receivedState = false;
   es.addEventListener("state", (ev) => {
     const snapshot = JSON.parse(ev.data);
@@ -489,7 +533,19 @@ export function connectSSE() {
     state.jobs = snapshot.jobs || [];
     setJobRunning(snapshot.running);
     // The server remembers how the last run ended, so a failure survives a page reload.
-    state.lastOutcome = snapshot.running ? null : snapshot.last_outcome || null;
+    if (snapshot.running) {
+      state.lastOutcome = null;
+    } else if (snapshot.last_outcome) {
+      const prevAction = state.lastOutcome?.revision === snapshot.last_outcome.revision && state.lastOutcome?.action
+        ? { action: state.lastOutcome.action, ...(state.lastOutcome.target ? { target: state.lastOutcome.target } : {}), ...(state.lastOutcome.mark != null ? { mark: state.lastOutcome.mark } : {}) }
+        : null;
+      const inferred = prevAction || outcomeAction(snapshot.jobs);
+      state.lastOutcome = inferred && !snapshot.last_outcome.action
+        ? { ...inferred, ...snapshot.last_outcome }
+        : snapshot.last_outcome;
+    } else {
+      state.lastOutcome = null;
+    }
     // A first-start setup step waiting for its job to end (after a dropped connection) gets the outcome the server kept.
     if (!snapshot.running) resolveDoneWaiters(state.lastOutcome);
     renderActivityQueue();
@@ -567,10 +623,13 @@ export function connectSSE() {
     try {
       const d = JSON.parse(ev.data);
       if (!acceptEvent(d)) return;
+      state.unusedCache = null;
       setJobRunning(false);
-      state.lastOutcome = d;
-      const failed = isRealFailure(d);
-      if (d.checks) showVerifyResults(d.checks, d.ok);
+      const inferred = outcomeAction(state.jobs);
+      state.lastOutcome = inferred && !d.action ? { ...inferred, ...d } : d;
+      lastActionInfo = null;
+      const failed = isRealFailure(state.lastOutcome);
+      if (d.checks) showVerifyResults(d.checks);
       else toast(d.message || (d.ok === false ? "That didn't finish." : "Done."), d.ok !== false ? "ok" : d.cancelled ? "warn" : "err");
       if (d.data_cache_refreshed) toast("The next game start takes a little longer.");
       if (failed) {
@@ -578,8 +637,9 @@ export function connectSSE() {
         setDrawerOpen(true);
       }
       renderApplyArea();
-      resolveDoneWaiters(d);
+      resolveDoneWaiters(state.lastOutcome);
     } catch {
+      lastActionInfo = null;
       toast("Done.", "ok");
       resolveDoneWaiters(null);
     }
@@ -600,43 +660,6 @@ function scheduleRefreshStatus() {
     refreshStatusTimer = null;
     refreshStatus();
   }, 150);
-}
-
-export async function loadGarageSnapshot() {
-  try {
-    state.garage = await apiFetch("/api/garage");
-    renderMyTanks();
-    if ($("panel-vehicles")?.classList.contains("active") && state.vehicleView === "catalog") {
-      renderCatalogPage();
-    }
-    if (state.page === "camos" && state.camoCatalogLoaded) {
-      renderCamoCatalog();
-    }
-  } catch {
-    // Non-critical: GUI works identically without a garage snapshot.
-  }
-}
-
-// The game's own names, tiers and classes. Until they arrive (or if they never do), tankInfo falls back to config data.
-export async function loadVehicleFacts() {
-  try {
-    state.vehicleFacts = await apiFetch("/api/vehicle-facts");
-  } catch {
-    return;
-  }
-  renderMyTanks();
-  if (state.page === "vehicles" && state.vehicleView === "catalog") renderCatalogPage();
-  if (state.page === "replays") renderReplayList();
-}
-
-export async function refreshConfig() {
-  try {
-    const data = await apiFetch("/api/config");
-    commitSavedConfig(data.config, data.revision, data.available_models || null);
-    renderAll();
-  } catch (err) {
-    toast(err.message || "Couldn't load your settings.", "err");
-  }
 }
 
 // The flag keeps the overlay up through the page load; --reload-phase keeps the ring turning without a jump.
@@ -674,8 +697,25 @@ export async function refreshStatus({ rescan = false } = {}) {
   }
 }
 
+function actionInfoFor(url, body) {
+  if (url === "/api/actions/apply-core") return { action: "apply" };
+  if (url === "/api/setup/run") return { action: "setup", step: body?.action || null };
+  if (url === "/api/actions/stock") return { action: "stock" };
+  if (url === "/api/actions/build") {
+    return {
+      action: "rebuild",
+      target: body?.target || "all",
+      ...(body?.mark != null ? { mark: Boolean(body.mark) } : {}),
+    };
+  }
+  if (url === "/api/replay-lab/fsr") return { action: "fsr" };
+  if (url === "/api/actions/verify") return { action: "verify" };
+  return null;
+}
+
 export async function triggerAction(url, body = null, label = "Job") {
   try {
+    lastActionInfo = actionInfoFor(url, body);
     if (url === "/api/actions/build") {
       state.activeBuild = { target: body?.target || null, stage: "", percent: null };
     } else {
@@ -689,6 +729,7 @@ export async function triggerAction(url, body = null, label = "Job") {
       body: body ? JSON.stringify(body) : undefined,
     });
     if (data && data.already_synced) {
+      lastActionInfo = null;
       state.activeBuild = null;
       setJobRunning(false);
       toast(data.message || "Everything is already up to date.", "ok");
@@ -697,6 +738,7 @@ export async function triggerAction(url, body = null, label = "Job") {
     }
     return true;
   } catch (err) {
+    lastActionInfo = null;
     state.activeBuild = null;
     setJobRunning(false);
     toast(err.status === 409 ? "Another job is already running." : `${label} didn't work: ${err.message}`, "warn");

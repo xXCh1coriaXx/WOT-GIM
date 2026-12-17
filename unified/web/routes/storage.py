@@ -150,13 +150,28 @@ def post_api_storage_migrate(self, data):
         for k in ("cache_dir", "out_dir", "ov_cache_dir")
     )
 
+    extra_locks = (
+        old_paths["cache_dir"], new_paths["cache_dir"],
+        old_paths["ov_cache_dir"], new_paths["ov_cache_dir"],
+    )
+
+    def _same_storage_paths(left: Dict[str, Any], right: Dict[str, Any]) -> bool:
+        return all(
+            os.path.normcase(os.path.realpath(left[k])) == os.path.normcase(os.path.realpath(right[k]))
+            for k in ("cache_dir", "out_dir", "ov_cache_dir")
+        )
+
     if not needs_physical_move:
         if self.job_manager.is_running():
             self._send_json(409, {"error": "Another job is already running"})
             return
         try:
-            with mutation_lock(old_paths["out_dir"], new_paths["out_dir"]), CONFIG_IO_LOCK:
+            with mutation_lock(old_paths["out_dir"], new_paths["out_dir"], *extra_locks), CONFIG_IO_LOCK:
                 fresh_cfg = _load_canonical_config(self.config_file_path)
+                locked_old = _runtime_paths(fresh_cfg)
+                if not _same_storage_paths(locked_old, old_paths):
+                    self._send_json(409, {"error": "Storage folders changed concurrently. Please try again."})
+                    return
                 fresh_cfg["paths"] = norm_paths
                 save_config(fresh_cfg, self.config_file_path)
                 saved = _load_canonical_config(self.config_file_path)
@@ -175,8 +190,13 @@ def post_api_storage_migrate(self, data):
         return
 
     def _run_migrate(progress_cb, cancel_event):
+        with CONFIG_IO_LOCK:
+            locked_cfg = ensure_unified_config(self.config_file_path)
+            locked_old = _runtime_paths(locked_cfg)
+        if not _same_storage_paths(locked_old, old_paths):
+            raise RuntimeError("Storage folders changed before migration started. Please try again.")
         res = migrate_storage_folders(
-            old_paths,
+            locked_old,
             new_paths,
             move_files=True,
             progress_cb=progress_cb,
@@ -200,6 +220,7 @@ def post_api_storage_migrate(self, data):
         target="storage:migrate",
         lock_key=old_paths["out_dir"],
         lock_out_dir=new_paths["out_dir"],
+        extra_lock_dirs=extra_locks,
     ):
         self._send_json(409, {"error": "Another job is already running"})
         return

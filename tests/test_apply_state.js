@@ -376,6 +376,15 @@ test("first-Apply reminder adapts to applied textures, soft building shadows and
   });
   assert.deepEqual(gfxShadow.notes, ["In WoT, set Shadow Quality to Maximum."]);
 
+  const gfxSharpShadow = run({
+    status: {
+      ...okStatus([tank("a", { enabled: false })]),
+      shadow_features: { ...features("off", "off"), sharp_scenery_shadows: { state: "applied" } },
+    },
+    lastOutcome: done, firstStart: true,
+  });
+  assert.deepEqual(gfxSharpShadow.notes, ["In WoT, set Shadow Quality to Maximum."]);
+
   const gfxSsr = run({
     status: { ...okStatus([tank("a", { enabled: false })]), shadow_features: features("off", "applied") },
     lastOutcome: done, firstStart: true,
@@ -476,6 +485,66 @@ test("native apply wording distinguishes CPU optimizer, shadow patch, removals a
 
   // Job part name for native
   assert.equal(apply.jobPartName({ target: "native", label: "Graphics patch" }), "Game program");
+
+  // diagnostic_logs change on CPU-opt-only profile describes CPU optimizer, not generic game program changes
+  const diagCpuOnly = run({
+    status: { ...okStatus(), native_shadow: { ...nsBase, cpu_opt_state: "current" } },
+    plan: { ...emptyPlan(), native_apply: true },
+    diff: { hasChanges: true, items: ["Graphics options"], payload: { patch: { shadows: { diagnostic_logs: false } } } },
+    shadows: { cpu_opt: true, diagnostic_logs: false },
+  });
+  assert.equal(diagCpuOnly.text, "Updates the CPU optimizer. Saves your settings too.");
+  assert.deepEqual(diagCpuOnly.groups, [
+    { label: "Your edits", items: ["Graphics options"] },
+    { label: "Game program changes", items: ["Update CPU optimizer"] },
+  ]);
+});
+
+test("failed setup, rebuild, and stock outcomes never misroute Try again to applyToGame", () => {
+  // Failed setup keeps the setup CTA with failure message visible
+  const setup = { items: [{ state: "action", title: "OpenVINO", action: "openvino" }] };
+  const setupFail = run({
+    status: okStatus([]),
+    plan: { ...emptyPlan(), core_build: true },
+    setup,
+    lastOutcome: { ok: false, action: "setup", message: "OpenVINO download failed" },
+  });
+  assert.equal(setupFail.kind, "setup");
+  assert.equal(main(setupFail).id, "setup");
+  assert.equal(ids(setupFail).includes("apply"), false);
+  assert.ok(setupFail.notes.includes("OpenVINO download failed"));
+
+  // Failed manual rebuild surfaces its error even when pending === false, and does not route to apply
+  const rebuildClean = run({
+    lastOutcome: { ok: false, action: "rebuild", target: "core", message: "Core build failed" },
+  });
+  assert.equal(rebuildClean.kind, "failed");
+  assert.equal(rebuildClean.text, "Core build failed");
+  assert.equal(main(rebuildClean).id, "rebuild");
+  assert.equal(ids(rebuildClean).includes("apply"), false);
+
+  const rebuildNoTarget = run({
+    plan: { ...emptyPlan(), tanks_build: ["a"] },
+    lastOutcome: { ok: false, action: "rebuild", message: "Build failed" },
+  });
+  assert.equal(rebuildNoTarget.kind, "failed");
+  assert.equal(ids(rebuildNoTarget).includes("apply"), false);
+  assert.equal(main(rebuildNoTarget).id, "showLog");
+
+  // Failed stock never offers apply as Try again
+  const stockClean = run({
+    lastOutcome: { ok: false, action: "stock", message: "File locked" },
+  });
+  assert.equal(stockClean.kind, "failed");
+  assert.equal(ids(stockClean).includes("apply"), false);
+  assert.equal(main(stockClean).id, "showLog");
+
+  const stockPending = run({
+    plan: { ...emptyPlan(), core_build: true },
+    lastOutcome: { ok: false, action: "stock", message: "File locked" },
+  });
+  assert.equal(stockPending.kind, "failed");
+  assert.equal(ids(stockPending).includes("apply"), false);
 });
 
 test("settings that touch nothing in the game: Save, not Apply to game", () => {

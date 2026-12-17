@@ -140,6 +140,7 @@ import { confirmDialog, pollGameRunning } from "./shell.js";
     const shown = filtered.slice(0, state.replayShown);
     emptyEl.hidden = true;
     const moreBtn = $("btnMoreReplays");
+    const wasMoreFocused = document.activeElement === moreBtn;
     const remaining = replayComplete ? filtered.length - shown.length : Math.max(0, (lab?.total ?? replays.length) - shown.length);
     moreBtn.hidden = remaining === 0;
     moreBtn.disabled = state.replayLoading;
@@ -170,6 +171,9 @@ import { confirmDialog, pollGameRunning } from "./shell.js";
     // A second load or a new filter redraws the rows: keep the focused one and the scroll position.
     if (focusedPath) {
       [...listEl.querySelectorAll("[data-open-replay]")].find((el) => el.dataset.openReplay === focusedPath)?.focus({ preventScroll: true });
+    } else if (wasMoreFocused && moreBtn.hidden) {
+      const rows = listEl.querySelectorAll("[data-open-replay]");
+      rows[rows.length - 1]?.focus?.({ preventScroll: true });
     }
     window.scrollTo({ top: scrollY });
   }
@@ -232,15 +236,26 @@ import { confirmDialog, pollGameRunning } from "./shell.js";
   async function startF10Capture(path) {
     if (state.f10Starting) return;
     state.f10Starting = true;
+    state.replayOpening = path;
     setReplayStatus("Starting the replay for F10. Loading RenderDoc takes a little longer.");
+    renderReplayList();
+    let started = false;
     try {
       state.f10Info = await apiFetch("/api/inspector", { method: "POST", body: JSON.stringify(
         { action: "launch_capture", replay: path, mods: state.replayMods !== false }) });
+      started = true;
       showF10Capture();
+      setTimeout(pollGameRunning, 3000);
     } catch (err) {
       setReplayStatus(`Couldn't open the replay for F10: ${err.message}`);
     } finally {
       state.f10Starting = false;
+      setTimeout(() => {
+        if (state.replayOpening === path) {
+          state.replayOpening = "";
+          renderReplayList();
+        }
+      }, started ? 10000 : 0);
     }
   }
 
@@ -278,8 +293,14 @@ import { confirmDialog, pollGameRunning } from "./shell.js";
       await loadReplayPage();
       return;
     }
+    const wasFocused = document.activeElement === $("btnMoreReplays");
+    const prevCount = state.replayShown;
     state.replayShown += REPLAY_PAGE;
     renderReplayList();
+    if (wasFocused && $("btnMoreReplays").hidden) {
+      const rows = $("replayClientList")?.querySelectorAll?.("[data-open-replay]") || [];
+      (rows[prevCount] || rows[rows.length - 1])?.focus?.();
+    }
   }
 
   function filtersChanged() {
@@ -456,13 +477,14 @@ import { confirmDialog, pollGameRunning } from "./shell.js";
   export async function loadReplayLab({ force = false } = {}) {
     if (state.replayLab && !force) {
       renderReplayLab();
-      resumeF10Polling();
+      await loadF10Info();
       return;
     }
     if (replayRequest && !force) return replayRequest;
     if (force) replayFullRequest = null;
     const load = ++replayLoad;
     replayComplete = false;
+    const f10Promise = loadF10Info();
     state.replayLoading = true;
     renderReplayList();
     const request = (async () => {
@@ -481,6 +503,6 @@ import { confirmDialog, pollGameRunning } from "./shell.js";
     replayRequest = request;
     await request;
     if (replayRequest === request) replayRequest = null;
-    if (load === replayLoad) resumeF10Polling();
+    await f10Promise;
     if (load === replayLoad && !replayComplete) filtersChanged();
   }

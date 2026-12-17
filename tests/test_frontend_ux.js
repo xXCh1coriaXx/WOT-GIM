@@ -95,6 +95,8 @@ test("index.html links 4 CSS files directly, keeps styles.css, and avoids duplic
   }
   assert.doesNotMatch(html, /href="\/styles\.css"/);
   assert.ok(fs.existsSync(path.join(guiDir, "styles.css")));
+  assert.match(html, /id="panel-inspector"[^>]*aria-labelledby="tab-settings"/);
+  assert.match(html, /class="card insp-card"[^>]*aria-labelledby="inspTitle"/);
 
   const tabpanelLabels = [...html.matchAll(/<section[^>]*role="tabpanel"[^>]*aria-labelledby="([^"]+)"/g)].map((m) => m[1]);
   assert.deepEqual(tabpanelLabels, [
@@ -129,12 +131,17 @@ test("events.js removes duplicate bindComparisonDialog and dead symbols", () => 
   const eventsJs = readGui("js/events.js");
   const stateJs = readGui("js/state.js");
   const draftJs = readGui("js/draft.js");
+  const coreJs = readGui("js/core.js");
+  const vehiclesJs = readGui("js/vehicles.js");
 
   assert.doesNotMatch(eventsJs, /bindComparisonDialog/);
   assert.doesNotMatch(eventsJs, /data-vehicle-view/);
   assert.doesNotMatch(eventsJs, /replay-thumb-img/);
-  assert.doesNotMatch(stateJs, /SETUP_STATE/);
+  assert.doesNotMatch(stateJs, /SETUP_STATE|attachmentSaving|camoSaving/);
+  assert.doesNotMatch(eventsJs, /attachmentSaving|camoSaving/);
+  assert.doesNotMatch(vehiclesJs, /attachmentSaving|camoSaving/);
   assert.doesNotMatch(draftJs, /isTankDirty/);
+  assert.doesNotMatch(coreJs, /\b(loadGarageSnapshot|loadVehicleFacts|refreshConfig)\b/);
 });
 
 test("comparison.js has no window globals, separates vanilla/upscaled layers, cycles V through split, and supports wheel/drag", () => {
@@ -210,6 +217,23 @@ test("comparison.js has no window globals, separates vanilla/upscaled layers, cy
   ui.viewport.dispatchEvent({ type: "pointerup", pointerId: 1 });
   assert.equal(get("comparisonSplit").value, "75");
   assert.equal(ui.stage.style.vars["--split"], "75.00%");
+
+  // Hotkeys V/[/] are ignored when an input/select/textarea/contentEditable is focused
+  const prevView = get("comparisonView").value;
+  context.document.activeElement = { tagName: "SELECT", isContentEditable: false };
+  pressV();
+  assert.equal(get("comparisonView").value, prevView);
+
+  // +, -, 0 zoom shortcuts work when #comparisonViewport is focused
+  context.document.activeElement = ui.viewport;
+  for (const fn of docListeners.get("keydown") || []) {
+    fn({ key: "+", altKey: false, ctrlKey: false, metaKey: false, repeat: false, preventDefault() {} });
+  }
+  assert.notEqual(get("comparisonZoom").value, "fit");
+  for (const fn of docListeners.get("keydown") || []) {
+    fn({ key: "0", altKey: false, ctrlKey: false, metaKey: false, repeat: false, preventDefault() {} });
+  }
+  assert.equal(get("comparisonZoom").value, "fit");
 });
 
 test("vehCategoryBar supports Arrow/Home/End roving tabindex and broken preview image disables button", () => {
@@ -372,16 +396,18 @@ test("loadReplayLab caches results on revisit, refetches on force, and pauses F1
     state.page = "replays";
 
     await loadReplayLab();
-    assert.deepEqual(calls, ["/api/replay-lab?limit=60"]);
+    assert.deepEqual(calls.filter((u) => u.startsWith("/api/replay-lab")), ["/api/replay-lab?limit=60"]);
+    assert.ok(calls.includes("/api/inspector"));
     assert.match(get("replayClientList").innerHTML, /<img class="replay-map-bg" alt="" loading="lazy" decoding="async"/);
 
-    // Revisit uses cached list with zero network requests
+    // Revisit uses cached list with zero replay-lab requests
+    const beforeRevisit = calls.filter((u) => u.startsWith("/api/replay-lab")).length;
     await loadReplayLab();
-    assert.equal(calls.length, 1);
+    assert.equal(calls.filter((u) => u.startsWith("/api/replay-lab")).length, beforeRevisit);
 
     // Explicit Refresh forces refetch
     await loadReplayLab({ force: true });
-    assert.deepEqual(calls, ["/api/replay-lab?limit=60", "/api/replay-lab?limit=60"]);
+    assert.deepEqual(calls.filter((u) => u.startsWith("/api/replay-lab")), ["/api/replay-lab?limit=60", "/api/replay-lab?limit=60"]);
 
     // Off-tab or hidden pauses F10 polling cleanly
     state.page = "tanks";

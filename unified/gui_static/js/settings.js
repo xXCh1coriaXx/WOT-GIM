@@ -10,7 +10,7 @@ import { updateCamoControls } from "./vehicles.js";
 import { tankInfo } from "./tanks.js";
 import { applyShadowDeps } from "./shadows.js";
 import {
-  computeModeSummary, nextSettingsSection, SETTINGS_SECTIONS, settingsSectionDots, setupAllLabel, setupSummary,
+  computeModeSummary, nextSettingsSection, SETTINGS_SECTIONS, settingsSectionDots, setupAllLabel, setupSummary, shortCardName,
   storageFree, storageRows, tankCacheRows, videoMemoryInfo,
 } from "./settings_model.js";
 
@@ -167,7 +167,8 @@ function renderGameFolderStatus() {
 // The compute mode and the NPU switch say one thing together. The switch is greyed out, never changed, when the mode has no NPU.
 function renderComputeNote() {
   const cfg = state.draft || state.config;
-  const summary = computeModeSummary(cfg.compute_mode || "auto", cfg.use_npu !== false);
+  const summary = computeModeSummary(cfg.compute_mode || "auto", cfg.use_npu !== false,
+    Boolean(state.diagnostics?.compute?.directml?.ready));
   $("computeNote").textContent = summary.text;
   $("cfgUseNpu").disabled = !summary.npuRelevant;
   $("cfgUseNpuRow").classList.toggle("is-disabled", !summary.npuRelevant);
@@ -185,6 +186,7 @@ function renderDiagnostics() {
       `<span class="pill-badge pill-neutral">${escapeHtml(cpuLabel)}</span>`,
       `<span class="pill-badge ${compute.npu_available ? "pill-green" : "pill-neutral"}">${compute.npu_available ? "NPU found" : "No NPU"}</span>`,
       `<span class="pill-badge ${gpuReady ? "pill-green" : "pill-neutral"}">${gpuReady ? "Graphics card found" : "No graphics card for OpenVINO"}</span>`,
+      directmlBadge(compute.directml),
     ].join("");
   } else {
     badgesEl.innerHTML = '<span class="pill-badge pill-neutral">Checking this PC…</span>';
@@ -197,10 +199,18 @@ function renderDiagnostics() {
   ].map(([name, value]) => `<tr><th scope="row">${name}</th><td>${escapeHtml(value)}</td></tr>`).join("");
 }
 
+// Older hosts send no directml field: show nothing rather than a misleading "off".
+function directmlBadge(dml) {
+  if (!dml) return "";
+  const label = dml.ready ? `DirectML on ${shortCardName(dml.gpu)}` : "No DirectML";
+  return `<span class="pill-badge ${dml.ready ? "pill-green" : "pill-neutral"}" title="${escapeHtml(dml.reason || "")}">${escapeHtml(label)}</span>`;
+}
+
 export async function loadDiagnostics() {
   try {
     state.diagnostics = await apiFetch("/api/diagnostics");
     renderDiagnostics();
+    if (state.draft || state.config) renderComputeNote();
   } catch (err) {
     $("computeStatusBadges").textContent = `Couldn't check the hardware: ${err.message}`;
   }
@@ -470,6 +480,11 @@ export function updateMaintenanceButtons() {
   const hasUnused = Number(state.unusedCache?.unused_count || 0) > 0;
   $("btnCleanStaleVersions").disabled = state.jobRunning || !hasStale;
   $("btnPruneUnusedCache").disabled = state.jobRunning || !hasUnused;
+  if ($("btnMoveStorage")) $("btnMoveStorage").disabled = Boolean(state.jobRunning);
+  $("tankCacheList")?.querySelectorAll?.("[data-clear-tank]").forEach((btn) => {
+    const hasFiles = Number(btn.dataset.tankFiles ?? (Number(btn.dataset.tankBytes) > 0 ? 1 : 0)) > 0;
+    btn.disabled = Boolean(state.jobRunning) || !hasFiles || btn.dataset.clearing === "1";
+  });
 }
 
 // Move everything to a new storage folder. Unlike the folder fields in Advanced, this copies the files too.
@@ -703,7 +718,7 @@ async function scanTankCache() {
       <th scope="row">${escapeHtml(r.name)}</th>
       <td class="check-value" title="${escapeHtml(plural(r.files, "file", "files") + (r.shared ? `, ${r.shared} shared and kept` : ""))}">${r.files ? escapeHtml(formatBytes(r.bytes)) : "None"}</td>
       <td class="check-action"><button type="button" class="btn btn-danger-ghost btn-xs" data-clear-tank="${escapeHtml(r.key)}"
-        data-tank-name="${escapeHtml(r.name)}" data-tank-bytes="${r.bytes}"${r.files && !state.jobRunning ? "" : " disabled"}>Delete…</button></td>
+        data-tank-name="${escapeHtml(r.name)}" data-tank-bytes="${r.bytes}" data-tank-files="${r.files}"${r.files && !state.jobRunning ? "" : " disabled"}>Delete…</button></td>
     </tr>`).join("");
     $("tankCacheTable").hidden = !rows.length;
   } catch (err) {
@@ -714,8 +729,8 @@ async function scanTankCache() {
 }
 
 async function clearTankCache(btn) {
-  if (state.jobRunning) {
-    toast("Wait for the running job to finish first.", "warn");
+  if (state.jobRunning || btn.disabled) {
+    if (state.jobRunning) toast("Wait for the running job to finish first.", "warn");
     return;
   }
   const name = btn.dataset.tankName;
@@ -725,6 +740,8 @@ async function clearTankCache(btn) {
       + "Its package in the game is not touched, but its next build has to make them again, which can take hours.",
     action: "Delete", danger: true,
   }))) return;
+  btn.dataset.clearing = "1";
+  btn.disabled = true;
   try {
     const res = await apiFetch("/api/storage/tanks/clear", { method: "POST", body: JSON.stringify({ tank: btn.dataset.clearTank }) });
     const errors = res.errors || [];
@@ -734,6 +751,9 @@ async function clearTankCache(btn) {
     errors.length ? "warn" : "ok");
   } catch (err) {
     toast(err.status === 409 ? "Another job is running. Try again when it's done." : `Couldn't delete them: ${err.message}`, "err");
+  } finally {
+    delete btn.dataset.clearing;
+    updateMaintenanceButtons();
   }
   state.unusedCache = null;
   await Promise.all([scanTankCache(), loadStorage()]);
@@ -765,6 +785,12 @@ export function bindSettings() {
     if (state.page === "settings" && $("foldersFold").open) loadStorage();
   });
   const nav = $("settingsNav");
+  const mql = window.matchMedia?.("(max-width: 900px)");
+  if (mql) {
+    const syncOrientation = () => nav.setAttribute("aria-orientation", mql.matches ? "horizontal" : "vertical");
+    syncOrientation();
+    mql.addEventListener?.("change", syncOrientation);
+  }
   nav.addEventListener("click", (e) => {
     const tab = e.target.closest("[data-settings-section]");
     if (tab) showSettingsSection(tab.dataset.settingsSection);

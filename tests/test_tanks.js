@@ -134,4 +134,22 @@ test("the Garage reminds about size labels left on enabled tanks only and links 
   );
   assert.equal(many.text, "Size labels are still on for E 50 M, Bélier.");
   assert.deepEqual(many.action, { key: "e50", target: "bulk", label: "Review Size labels" });
+
+  // Camouflage size labels
+  assert.deepEqual(
+    api.sizeLabelReminderInfo([], facts, [], { enabled: true, mark_badges: true, marked: false }),
+    { text: "Size labels are still on for Camouflages.", action: { key: "", target: "camos", label: "Open Camouflages" } },
+  );
+  assert.deepEqual(
+    api.sizeLabelReminderInfo([], facts, [], { enabled: true, mark_badges: false, marked: true }),
+    { text: "Size labels are still in the game for Camouflages. Apply to game to remove them.", action: null },
+  );
+  assert.deepEqual(
+    api.sizeLabelReminderInfo([], facts, [], { enabled: false, mark_badges: true, marked: true }),
+    { text: "", action: null },
+  );
+  assert.deepEqual(
+    api.sizeLabelReminderInfo([tanks[0]], facts, [], { enabled: true, mark_badges: true, marked: false }),
+    { text: "Size labels are still on for E 50 M, Camouflages.", action: { key: "e50", target: "bulk", label: "Review Size labels" } },
+  );
 });

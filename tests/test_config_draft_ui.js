@@ -29,6 +29,7 @@ const source = bundle(["state", "api", "core", "apply", "tanks", "draft", "shell
     commitSavedConfig,
     computeConfigDiff,
     applyDiffOnto,
+    syncCamoDraftFromSelection,
     flushUnsavedEdits,
     flushBeforeReload,
     discardUnsavedEdits,
@@ -129,14 +130,38 @@ const baseConfig = () => ({
   ui.state.draft.attachment_ids = [10];
   assert.equal(ui.computeConfigDiff(ui.state.savedConfig, ui.state.draft).hasChanges, false);
 
-  // 2. discardUnsavedEdits resets draft and clears dirty state
+  // 2. discardUnsavedEdits resets draft and clears dirty state & lastOutcome
   ui.state.draft.profile = "midrange";
   ui.state.draft.tanks.pop();
+  ui.state.lastOutcome = { ok: false, message: "Old error" };
   assert.equal(ui.computeConfigDiff(ui.state.savedConfig, ui.state.draft).hasChanges, true);
   ui.discardUnsavedEdits();
   assert.equal(ui.computeConfigDiff(ui.state.savedConfig, ui.state.draft).hasChanges, false);
   assert.equal(ui.state.draft.profile, "enthusiast");
   assert.equal(ui.state.draft.tanks.length, 2);
+  assert.equal(ui.state.lastOutcome, null);
+
+  // 2b. Camo draft dirty-state bug: toggling off and back on returns to clean state when saved camo_textures is undefined
+  const defaultCamoCfg = baseConfig();
+  delete defaultCamoCfg.camo_textures;
+  ui.commitSavedConfig(defaultCamoCfg, "rev-1b");
+  ui.state.camoCatalog = [{ entry: "camo/b.dds" }, { entry: "camo/a.dds" }];
+  ui.state.camoCatalogLoaded = true;
+  ui.state.savedCamoSelection = new Set(["camo/b.dds", "camo/a.dds"]);
+  ui.state.camoSelection = new Set(["camo/b.dds"]);
+  ui.syncCamoDraftFromSelection();
+  assert.deepEqual([...ui.state.draft.camo_textures], ["camo/b.dds"]);
+  assert.equal(ui.computeConfigDiff(ui.state.savedConfig, ui.state.draft).hasChanges, true);
+  ui.state.camoSelection.add("camo/a.dds");
+  ui.syncCamoDraftFromSelection();
+  assert.equal(Object.hasOwn(ui.state.draft, "camo_textures"), false);
+  assert.equal(ui.computeConfigDiff(ui.state.savedConfig, ui.state.draft).hasChanges, false);
+
+  // Order-insensitive comparison when saved camo_textures is an explicit unsorted array
+  ui.commitSavedConfig({ ...baseConfig(), camo_textures: ["camo/b.dds", "camo/a.dds"] }, "rev-1c");
+  ui.state.draft.camo_textures = ["camo/a.dds", "camo/b.dds"];
+  assert.equal(ui.computeConfigDiff(ui.state.savedConfig, ui.state.draft).hasChanges, false);
+  ui.commitSavedConfig(baseConfig(), "rev-1");
 
   // 3. Single-request atomic flushUnsavedEdits() sends ONE PATCH for multi-tab edits
   ui.state.draft.shadows.atlas_scale = 2;

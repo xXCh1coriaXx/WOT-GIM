@@ -27,7 +27,7 @@ import { openTextureComparison } from "../comparison.js";
     bindShell();
     document.addEventListener("error", (event) => {
       // A missing flag, class, map or tank picture just leaves that spot empty.
-      if (event.target.matches?.(".tank-art, .tank-class-icon, .filter-art, .tank-flag, .replay-map-bg, #vehCompareThumb")) {
+      if (event.target.matches?.(".tank-art, .tank-class-icon, .filter-art, .tank-flag, .replay-map-bg, #vehCompareThumb, .insp-thumb")) {
         event.target.hidden = true;
         return;
       }
@@ -212,13 +212,22 @@ import { openTextureComparison } from "../comparison.js";
       state.vehicleView = "mine";
       showPage("vehicles", { focusBack: true });
     });
-    $("garageBadgeReminder").addEventListener("click", (e) => {
+    $("garageBadgeReminder").addEventListener("click", async (e) => {
       const btn = e.target.closest("[data-open-size-labels]");
       if (!btn || !state.draft) return;
+      const target = btn.dataset.sizeLabelsTarget;
+      if (target === "camos") {
+        showPage("camos");
+        await loadCamoCatalog();
+        $("camoOptBadges")?.scrollIntoView?.({ block: "nearest" });
+        $("camoOptBadges")?.focus?.();
+        return;
+      }
       state.activeVehicle = btn.dataset.openSizeLabels;
       state.vehicleView = "mine";
       showPage("vehicles");
-      openVehicleSizeLabels(btn.dataset.sizeLabelsTarget);
+      await loadActiveVehicleTextures(state.activeVehicle);
+      openVehicleSizeLabels(target);
     });
 
     // Tank page
@@ -289,6 +298,10 @@ import { openTextureComparison } from "../comparison.js";
       if (state.savingAll) return;
       const changed = (state.draft?.tanks || []).filter((tank) => Boolean(tank.mark_badges) !== enabled);
       if (!changed.length) return;
+      const activeBtn = enabled ? $("btnEnableVehicleMipBadges") : $("btnDisableVehicleMipBadges");
+      if (document.activeElement === activeBtn) {
+        ($("vehOptBadges") || $("vehAdvanced")?.querySelector?.("summary"))?.focus?.();
+      }
       for (const tank of changed) tank.mark_badges = enabled;
       renderMyTanks();
       updateApplyArea();
@@ -380,12 +393,18 @@ import { openTextureComparison } from "../comparison.js";
     });
     $("btnCatalogRescan").addEventListener("click", () => loadCatalog(true));
     $("btnCatalogMore").addEventListener("click", () => {
+      const wasFocused = document.activeElement === $("btnCatalogMore");
+      const prevCount = state.catalogShown;
       state.catalogShown += PAGE_SIZE;
       renderCatalogPage();
+      if (wasFocused && $("btnCatalogMore").hidden) {
+        const buttons = $("catalogGrid")?.querySelectorAll?.(".tank-card-add button") || [];
+        (buttons[prevCount] || buttons[buttons.length - 1] || $("catalogSearch"))?.focus?.();
+      }
     });
     const updateAttachmentSelection = (event) => {
       const id = Number(event.target.dataset.attachmentId);
-      if (!Number.isInteger(id) || id <= 0 || !state.draft || state.attachmentSaving) return;
+      if (!Number.isInteger(id) || id <= 0 || !state.draft) return;
       const selected = new Set(selectedAttachments());
       if (event.target.checked) selected.add(id); else selected.delete(id);
       state.draft.attachment_ids = [...selected].sort((a, b) => a - b);
@@ -396,14 +415,13 @@ import { openTextureComparison } from "../comparison.js";
     $("attachmentPackageItems").addEventListener("change", updateAttachmentSelection);
     $("vehGarageCamosList").addEventListener("change", (event) => {
       const entry = event.target.dataset.vehicleCamo;
-      if (!entry || state.savedCamoSelection === null || state.camoSaving) return;
+      if (!entry || state.savedCamoSelection === null) return;
       if (event.target.checked) state.camoSelection.add(entry); else state.camoSelection.delete(entry);
       syncCamoDraftFromSelection();
       renderCamoCatalog();
       renderMyTanks();
     });
     $("camoScale").addEventListener("change", (event) => {
-      if (state.camoSaving) return;
       state.camoScaleOverride = event.target.value ? Number(event.target.value) : null;
       state.camoScale = state.camoScaleOverride ?? defaultScales().camo_scale;
       syncCamoDraftFromSelection();
@@ -413,7 +431,7 @@ import { openTextureComparison } from "../comparison.js";
     });
     $("camoCatalogGrid").addEventListener("change", (event) => {
       const entry = event.target.dataset.camoRemove;
-      if (entry && !event.target.checked && !state.camoSaving) {
+      if (entry && !event.target.checked) {
         state.camoSelection.delete(entry);
         syncCamoDraftFromSelection();
         renderCamoCatalog();
@@ -421,7 +439,6 @@ import { openTextureComparison } from "../comparison.js";
       }
     });
     $("btnRemoveMissingCamos").addEventListener("click", () => {
-      if (state.camoSaving) return;
       for (const entry of unavailableTextures(state.camoCatalog, state.camoSelection, state.camoScale)) state.camoSelection.delete(entry);
       syncCamoDraftFromSelection();
       renderCamoCatalog();

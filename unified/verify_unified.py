@@ -344,7 +344,7 @@ def _native_shadow_facts(
                         and ini_cfg is not None
                         and bool(ini_cfg.enabled)
                         and int(ini_cfg.atlas_scale) == int(shadows_cfg.get("atlas_scale", 3))
-                        and _scenery_scale_matches(ini_cfg, shadows_cfg)
+                        and _scenery_detail_matches(ini_cfg, shadows_cfg)
                         and _own_tank_sss_matches(ini_cfg, shadows_cfg)
                         and _logs_match(getattr(ini_cfg, "log_level", 1), shadows_cfg)
                     )
@@ -432,8 +432,8 @@ _REMOVAL_PENDING = "Goes away at the next apply"
 PAUSED_DETAIL = "Paused until WOT G.I.M supports this game version"
 
 
-def _scenery_scale_matches(ini: Any, shadows_cfg: Dict[str, Any]) -> bool:
-    return int(getattr(ini, "scenery_atlas_scale", 1)) == (2 if shadows_cfg.get("sharp_scenery_shadows") else 1)
+def _scenery_detail_matches(ini: Any, shadows_cfg: Dict[str, Any]) -> bool:
+    return bool(getattr(ini, "scenery_distance_detail", False)) == bool(shadows_cfg.get("sharp_scenery_shadows"))
 
 
 def _logs_match(log_level: Any, shadows_cfg: Dict[str, Any]) -> bool:
@@ -477,7 +477,7 @@ def _native_feature_presence(
     if key == "universal_atlas":
         try:
             scale_ok = (ini is not None and int(ini.atlas_scale) == int(shadows_cfg.get("atlas_scale", 3))
-                        and _scenery_scale_matches(ini, shadows_cfg)
+                        and _scenery_detail_matches(ini, shadows_cfg)
                         and _own_tank_sss_matches(ini, shadows_cfg))
         except (ValueError, TypeError, OverflowError):
             scale_ok = False
@@ -639,7 +639,6 @@ def _get_unified_status_impl(
     }
 
     tanks_list: List[Dict[str, Any]] = []
-    enabled_checks = [core_insp]
     all_tank_specs = resolve_albedo_tank_specs(config, game_dir, include_disabled=True)
     for entry in config.get("tanks", []):
         key = entry.get("key") or entry.get("vehicle_dir", "")
@@ -677,8 +676,6 @@ def _get_unified_status_impl(
             "am_scale_override": am_override,
             "anm_scale_override": anm_override,
         })
-        if enabled:
-            enabled_checks.append(insp)
 
     camos_insp = _inspect(CAMOS_WOTMOD)
     c_path = os.path.join(out_dir, CAMOS_WOTMOD)
@@ -711,8 +708,6 @@ def _get_unified_status_impl(
         "scale": effective_camo_scale(config),
         "scale_override": config.get("camo_scale") if type(config.get("camo_scale")) is int and config.get("camo_scale") in (2, 4) else None,
     }
-    if include_camos:
-        enabled_checks.append(camos_insp)
 
     native_shadow, native_facts = _native_shadow_facts(game_dir, shadows_cfg, client_version=version)
     # Patch day: client-specific graphics wait for an app update; textures and Camera Studio keep working.
