@@ -43,13 +43,15 @@ pub struct ClientPaths {
     pub source: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct WindowPlacement {
     pub x: i32,
     pub y: i32,
     pub width: u32,
     pub height: u32,
     pub maximized: bool,
+    #[serde(default)]
+    pub workspace_coords: bool,
 }
 
 static GUI_STATE_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
@@ -777,5 +779,25 @@ mod tests {
         assert!(!valid_ui_tab(""));
         assert!(!valid_ui_tab("BadTab"));
         assert!(!valid_ui_tab("../etc"));
+    }
+
+    #[test]
+    fn window_placement_backwards_compat_and_roundtrip() {
+        let legacy = r#"{"x":-7,"y":0,"width":1278,"height":1360,"maximized":false}"#;
+        let parsed: WindowPlacement = serde_json::from_str(legacy).unwrap();
+        assert!(!parsed.workspace_coords);
+        assert_eq!(parsed.width, 1278);
+
+        let modern = WindowPlacement {
+            x: 2600,
+            y: 40,
+            width: 1400,
+            height: 900,
+            maximized: true,
+            workspace_coords: true,
+        };
+        let encoded = serde_json::to_string(&modern).unwrap();
+        let decoded: WindowPlacement = serde_json::from_str(&encoded).unwrap();
+        assert_eq!(decoded, modern);
     }
 }

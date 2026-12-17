@@ -1,6 +1,6 @@
 # Agent Routing Index
 
-Need to edit or inspect X? Read **ONLY** the 1–2 files listed below before touching code.
+Follow AGENTS.md first. Start with the relevant row and expand only as needed. Verify generated map locations against source. For release work read the current Development task, checks and handoff before selecting a subsystem.
 
 | Task / area | Read first (1–2 files) | Primary code |
 |---|---|---|
@@ -10,7 +10,7 @@ Need to edit or inspect X? Read **ONLY** the 1–2 files listed below before tou
 | Backend HTTP routes, bootstrap, jobs | `rust/crates/wotgim-host/src/http_server.rs` | `rust/crates/wotgim-core/src/worker.rs`, `status.rs` |
 | Shared schemas, migrations, errors | `schema/graphics_settings.json`, `schema/config_and_textures.json` | `unified/core/{schema,migrations,errors}.py`, `rust/crates/wotgim-core/src/{schema,migrate,error}.rs` |
 | On-demand Python worker CLI | `unified/worker.py` | `unified/worker.py`, `unified/unified_core.py`, `unified/diagnostics.py` |
-| Rust core & native WebView2 tray host | `docs/findings/ARCHITECTURE_AUDIT_2026-12.md` | `rust/crates/wotgim-core/src/`, `rust/crates/wotgim-host/src/` |
+| Rust core & native WebView2 tray host | `rust/crates/wotgim-host/src/main.rs` | `rust/crates/wotgim-core/src/`, `rust/crates/wotgim-host/src/` |
 | Tank upscaling, cache, camo/attachments | `textures/docs/ENGINE_NOTES.md` | `textures/scripts/dds_pipeline.py`, `tank_packer.py`, `dml_upscaler.py`, `fast_upscaler.py` |
 | Garage sync & attachments index | `.agents/CODE_MAP.md` | `unified/garage_sync/attachments.py`, `mod_wotgim_garage.py` |
 | Shadows, particles, water, proxy, CPU opt | `shadows/AGENTS.md`, `shadows/docs/FINDINGS.md` | `shadows/build.py`, `*_kernel.py`, `shadows/proxy/`, `shadows/cpu_opt/` |

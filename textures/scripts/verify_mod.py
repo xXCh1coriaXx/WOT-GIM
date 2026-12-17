@@ -508,7 +508,19 @@ def _check_camo_dds(spec, dds_bytes: bytes, td: str, texconv_path: str, presets)
     tmp_png = os.path.join(td, f"{stem}.tga")  # TGA decodes pixel-identical to PNG, ~4x faster
     with open(tmp_dds, "wb") as f:
         f.write(dds_bytes)
-    res = subprocess.run([texconv_path, "-ft", "tga", "-y", "-o", td, tmp_dds], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, creationflags=_SUBPROCESS_FLAGS)
+    try:
+        res = subprocess.run(
+            [texconv_path, "-ft", "tga", "-y", "-o", td, tmp_dds],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            timeout=30,
+            creationflags=_SUBPROCESS_FLAGS,
+        )
+    except subprocess.TimeoutExpired:
+        out.append(f"    [FAIL] texconv timed out for {vfs_entry}")
+        return out, False, 0
     if res.returncode != 0 or not os.path.isfile(tmp_png):
         out.append(f"    [FAIL] texconv decode failed for {vfs_entry}")
         return out, False, 0
@@ -617,6 +629,12 @@ def _check_camos_wotmod(mod_dir: str, texconv_path: str = DEFAULT_TEXCONV,
                 all_passed = False
                 continue
             jobs.append((spec, zf.read(vfs_entry)))
+
+    # Pre-import numpy and PIL on the main thread before spawning worker threads:
+    # importing numpy/OpenBLAS concurrently from a ThreadPoolExecutor on Windows can
+    # deadlock between Python's importlib lock and the Windows PE Loader Lock.
+    import numpy as _np  # noqa: F401
+    from PIL import Image as _Image  # noqa: F401
 
     # texconv decodes are independent subprocesses: run them concurrently (one work dir each, since
     # stems can repeat across folders) and report in spec order.
@@ -920,8 +938,8 @@ def check_marks(
                         f.write(zf.read(sd_entry))
 
                     # Decompress via texconv to PNG
-                    subprocess.run([texconv_path, "-ft", "tga", "-y", "-o", td, hd_tmp], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, creationflags=_SUBPROCESS_FLAGS)
-                    subprocess.run([texconv_path, "-ft", "tga", "-y", "-o", td, sd_tmp], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, creationflags=_SUBPROCESS_FLAGS)
+                    subprocess.run([texconv_path, "-ft", "tga", "-y", "-o", td, hd_tmp], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=30, creationflags=_SUBPROCESS_FLAGS)
+                    subprocess.run([texconv_path, "-ft", "tga", "-y", "-o", td, sd_tmp], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=30, creationflags=_SUBPROCESS_FLAGS)
 
                     png_hd = os.path.join(td, f"{base_name}_hd.tga")
                     png_sd = os.path.join(td, f"{base_name}.tga")

@@ -27,8 +27,8 @@ mod imp {
     use std::os::windows::ffi::OsStrExt;
     use std::path::Path;
     use windows_sys::Win32::Foundation::{
-        CloseHandle, FreeLibrary, GetLastError, ERROR_ALREADY_EXISTS, HANDLE, INVALID_HANDLE_VALUE,
-        MAX_PATH,
+        CloseHandle, FreeLibrary, GetLastError, ERROR_ALREADY_EXISTS, HANDLE, HWND,
+        INVALID_HANDLE_VALUE, MAX_PATH, RECT,
     };
     use windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
     use windows_sys::Win32::System::Diagnostics::ToolHelp::{
@@ -43,8 +43,9 @@ mod imp {
     use windows_sys::Win32::System::Threading::{CreateMutexW, GetCurrentProcess, ReleaseMutex};
     use windows_sys::Win32::UI::Shell::ShellExecuteW;
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        AllowSetForegroundWindow, MessageBoxW, ASFW_ANY, IDYES, MB_DEFBUTTON2, MB_ICONWARNING,
-        MB_YESNO, SW_SHOWNORMAL,
+        AllowSetForegroundWindow, GetWindowPlacement, MessageBoxW, SetWindowPlacement, ASFW_ANY,
+        IDYES, MB_DEFBUTTON2, MB_ICONWARNING, MB_YESNO, SW_SHOWNORMAL, SW_SHOWMAXIMIZED,
+        SW_SHOWMINIMIZED, WINDOWPLACEMENT, WPF_RESTORETOMAXIMIZED,
     };
 
     pub fn to_wide_null(s: &str) -> Vec<u16> {
@@ -434,6 +435,58 @@ mod imp {
             info
         }
     }
+
+    pub fn get_window_placement(hwnd: isize) -> Option<crate::paths::WindowPlacement> {
+        if hwnd == 0 {
+            return None;
+        }
+        unsafe {
+            let mut wp: WINDOWPLACEMENT = std::mem::zeroed();
+            wp.length = std::mem::size_of::<WINDOWPLACEMENT>() as u32;
+            if GetWindowPlacement(hwnd as HWND, &mut wp) == 0 {
+                return None;
+            }
+            let rc = wp.rcNormalPosition;
+            let width = (rc.right - rc.left).max(0) as u32;
+            let height = (rc.bottom - rc.top).max(0) as u32;
+            if width < 300 || height < 200 {
+                return None;
+            }
+            let maximized = wp.showCmd == SW_SHOWMAXIMIZED as u32
+                || (wp.showCmd == SW_SHOWMINIMIZED as u32
+                    && (wp.flags & WPF_RESTORETOMAXIMIZED) != 0);
+            Some(crate::paths::WindowPlacement {
+                x: rc.left,
+                y: rc.top,
+                width,
+                height,
+                maximized,
+                workspace_coords: true,
+            })
+        }
+    }
+
+    pub fn set_window_placement(hwnd: isize, p: &crate::paths::WindowPlacement) -> bool {
+        if hwnd == 0 || p.width < 300 || p.height < 200 {
+            return false;
+        }
+        unsafe {
+            let mut wp: WINDOWPLACEMENT = std::mem::zeroed();
+            wp.length = std::mem::size_of::<WINDOWPLACEMENT>() as u32;
+            wp.showCmd = if p.maximized {
+                SW_SHOWMAXIMIZED as u32
+            } else {
+                SW_SHOWNORMAL as u32
+            };
+            wp.rcNormalPosition = RECT {
+                left: p.x,
+                top: p.y,
+                right: p.x.saturating_add(p.width as i32),
+                bottom: p.y.saturating_add(p.height as i32),
+            };
+            SetWindowPlacement(hwnd as HWND, &wp) != 0
+        }
+    }
 }
 
 #[cfg(not(windows))]
@@ -469,12 +522,18 @@ mod imp {
     pub fn current_process_memory() -> ProcessMemoryInfo {
         ProcessMemoryInfo::default()
     }
+    pub fn get_window_placement(_hwnd: isize) -> Option<crate::paths::WindowPlacement> {
+        None
+    }
+    pub fn set_window_placement(_hwnd: isize, _p: &crate::paths::WindowPlacement) -> bool {
+        false
+    }
 }
 
 pub use imp::{
     allow_any_foreground_window, confirm_yes_no_warning, current_process_memory, disk_free_bytes,
-    enumerate_dxgi_adapters, is_process_running, open_folder_in_explorer,
-    registry_wot_install_locations, SingleInstanceGuard,
+    enumerate_dxgi_adapters, get_window_placement, is_process_running, open_folder_in_explorer,
+    registry_wot_install_locations, set_window_placement, SingleInstanceGuard,
 };
 
 pub fn is_wot_running() -> bool {

@@ -153,5 +153,50 @@ class TestTerrainBlendingPackage(unittest.TestCase):
                          {"valid": True, "up_to_date": False})
 
 
+class VerifyCamoDeadlockGuardTests(unittest.TestCase):
+    def test_check_camos_preimports_before_pool_and_detaches_texconv_stdin(self):
+        import inspect
+        from textures.scripts import verify_mod
+
+        pool_src = inspect.getsource(verify_mod._check_camos_wotmod)
+        dds_src = inspect.getsource(verify_mod._check_camo_dds)
+        self.assertLess(pool_src.index("import numpy"), pool_src.index("with ThreadPoolExecutor"))
+        self.assertLess(pool_src.index("from PIL import Image"), pool_src.index("with ThreadPoolExecutor"))
+        self.assertIn("stdin=subprocess.DEVNULL", dds_src)
+        self.assertIn("timeout=30", dds_src)
+
+    def test_worker_stdin_watcher_does_not_deadlock_numpy_and_handles_cancel(self):
+        import subprocess
+        import sys
+
+        code = (
+            "import threading; from unified import worker; "
+            "ev = threading.Event(); worker._install_cancellation(ev); "
+            "import numpy; print('NP_OK', flush=True); "
+            "assert ev.wait(timeout=4), 'cancel not received'; print('CANCEL_OK', flush=True)"
+        )
+        p = subprocess.Popen(
+            [sys.executable, "-u", "-c", code],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        try:
+            line1 = p.stdout.readline().strip()
+            self.assertEqual(line1, "NP_OK")
+            p.stdin.write('{"cmd":"cancel"}\n')
+            p.stdin.flush()
+            line2 = p.stdout.readline().strip()
+            self.assertEqual(line2, "CANCEL_OK")
+            self.assertEqual(p.wait(timeout=5), 0)
+        finally:
+            if p.poll() is None:
+                p.kill()
+            for pipe in (p.stdin, p.stdout, p.stderr):
+                if pipe is not None:
+                    pipe.close()
+
+
 if __name__ == "__main__":
     unittest.main()

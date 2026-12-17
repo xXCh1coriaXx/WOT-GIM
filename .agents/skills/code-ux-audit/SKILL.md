@@ -1,19 +1,19 @@
 ---
 name: code-ux-audit
-description: Independent read-only audit of WOT G.I.M (UX, architecture, YAGNI, performance, security, edge cases) by a fresh subagent with no prior context. Use on request or before a release.
+description: Independent read-only audit of WOT G.I.M (UX, architecture, YAGNI, performance, security, edge cases) by a fresh subagent with no prior context. Use when requested. Optional for releases.
 ---
 
 # Code and UX audit
 
-Get a second opinion from a fresh subagent that hasn't seen the conversation. A different or cheaper model than the one that wrote the code works best. Give it everything below.
+Follow AGENTS.md and limit review to the requested area. Delegate only when requested. Reviewers send evidence to the task owner for MCP updates.
 
 ## The rules
 
 This is **read-only**. You may:
 
 - read the code and `AGENTS.md`
-- run `python -m unittest discover -s tests -q -b`
-- open `http://127.0.0.1:8742/api/status`
+- review existing test evidence and MCP task details
+- inspect status through `wot_gim` `gim_read` only after `dev_instance` confirms the intended preview is running
 
 Don't edit, create or delete files, change `config.json`, run builds, or stop or change the running app.
 
@@ -26,4 +26,4 @@ Don't edit, create or delete files, change `config.json`, run builds, or stop or
 
 ## What to report
 
-Group findings into High, Medium and Low impact. For each one, give the `file:line`, why it matters and how to fix it. Finish with the five best quick wins.
+Group findings into High, Medium and Low impact. For each one, give the `file:line`, why it matters and how to fix it. Separate release blockers from optional improvements. Skip speculative work.

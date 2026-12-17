@@ -12,7 +12,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use tao::dpi::{LogicalPosition, LogicalSize};
 use tao::event::{Event, WindowEvent};
 use tao::event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy};
@@ -29,8 +29,8 @@ use wotgim_core::pkg_index::{clear_all_pkg_caches, scan_vehicle_catalog};
 use wotgim_core::replays::list_and_enrich_replays;
 use wotgim_core::status::{bootstrap_payload, get_unified_status};
 use wotgim_core::win32::{
-    allow_any_foreground_window, confirm_yes_no_warning, current_process_memory, hardware_gpus,
-    is_wot_running, SingleInstanceGuard,
+    allow_any_foreground_window, confirm_yes_no_warning, current_process_memory,
+    get_window_placement, hardware_gpus, is_wot_running, set_window_placement, SingleInstanceGuard,
 };
 use wotgim_core::worker::JobManager;
 use wry::WebViewBuilder;
@@ -212,6 +212,13 @@ fn window_hwnd(_window: &Window) -> isize {
 }
 
 fn capture_and_save_placement(window: &Window) {
+    if window.is_minimized() {
+        return;
+    }
+    if let Some(p) = get_window_placement(window_hwnd(window)) {
+        save_window_placement(&p);
+        return;
+    }
     let maximized = window.is_maximized();
     let scale = window.scale_factor().max(1.0);
     let size = window.inner_size().to_logical::<u32>(scale);
@@ -226,6 +233,7 @@ fn capture_and_save_placement(window: &Window) {
             width: size.width,
             height: size.height,
             maximized,
+            workspace_coords: false,
         });
     }
 }
@@ -245,19 +253,28 @@ fn create_webview_window(
         wb = wb.with_window_icon(Some(icon));
     }
 
-    let mut maximize = false;
-    if remember_window {
-        if let Some(p) = load_window_placement() {
+    let placement = if remember_window {
+        load_window_placement()
+    } else {
+        None
+    };
+    let mut legacy_maximize = false;
+    if let Some(ref p) = placement {
+        if !p.workspace_coords {
             wb = wb
                 .with_inner_size(LogicalSize::new(p.width as f64, p.height as f64))
                 .with_position(LogicalPosition::new(p.x as f64, p.y as f64));
-            maximize = p.maximized;
+            legacy_maximize = p.maximized;
         }
     }
 
     let window = wb.build(target).map_err(|e| e.to_string())?;
-    if maximize {
-        window.set_maximized(true);
+    if let Some(ref p) = placement {
+        if p.workspace_coords {
+            let _ = set_window_placement(window_hwnd(&window), p);
+        } else if legacy_maximize {
+            window.set_maximized(true);
+        }
     }
 
     let webview = WebViewBuilder::new()
@@ -509,6 +526,9 @@ fn main() {
         create_webview_window(&event_loop, &app_url, remember_initial, &icon_rgba).ok();
 
     let mut visibility_epoch = 0u64;
+    let mut window_created_at = Instant::now();
+    let mut placement_dirty = false;
+    let mut placement_dirty_since = Instant::now();
     let server_state = server.state.clone();
     let port_file_cleanup = port_file.clone();
 
@@ -541,7 +561,7 @@ fn main() {
             *cf = ControlFlow::Exit;
         };
 
-        let mut show_or_recreate = |active: &mut Option<ActiveWindow>| {
+        let mut show_or_recreate = |active: &mut Option<ActiveWindow>, created_at: &mut Instant| {
             visibility_epoch += 1;
             if let Some(ref a) = active {
                 a.window.set_minimized(false);
@@ -554,13 +574,14 @@ fn main() {
                 {
                     created.window.set_focus();
                     *active = Some(created);
+                    *created_at = Instant::now();
                 }
             }
         };
 
         match event {
             Event::UserEvent(UserEvent::ActivateWindow) | Event::UserEvent(UserEvent::TrayClick) => {
-                show_or_recreate(&mut active_window);
+                show_or_recreate(&mut active_window, &mut window_created_at);
             }
             Event::UserEvent(UserEvent::ReleaseHidden(epoch)) => {
                 if epoch == visibility_epoch {
@@ -568,13 +589,28 @@ fn main() {
                 }
             }
             Event::UserEvent(UserEvent::RequestQuit) => {
+                placement_dirty = false;
                 try_quit(&mut active_window, control_flow);
             }
             Event::UserEvent(UserEvent::MenuAction(id)) => {
                 if id == open_id {
-                    show_or_recreate(&mut active_window);
+                    show_or_recreate(&mut active_window, &mut window_created_at);
                 } else if id == quit_id {
+                    placement_dirty = false;
                     try_quit(&mut active_window, control_flow);
+                }
+            }
+            Event::WindowEvent {
+                event: WindowEvent::Moved(_),
+                ..
+            } => {
+                if let Some(active) = &active_window {
+                    if window_created_at.elapsed() >= Duration::from_millis(600)
+                        && !active.window.is_minimized()
+                    {
+                        placement_dirty = true;
+                        placement_dirty_since = Instant::now();
+                    }
                 }
             }
             Event::WindowEvent {
@@ -583,12 +619,30 @@ fn main() {
             } => {
                 if let Some(active) = &mut active_window {
                     active.sync_minimized();
+                    if window_created_at.elapsed() >= Duration::from_millis(600)
+                        && !active.window.is_minimized()
+                    {
+                        placement_dirty = true;
+                        placement_dirty_since = Instant::now();
+                    }
+                }
+            }
+            Event::MainEventsCleared => {
+                if placement_dirty && placement_dirty_since.elapsed() >= Duration::from_millis(400) {
+                    placement_dirty = false;
+                    let (_, remember) = read_ui_prefs(&config_path);
+                    if remember {
+                        if let Some(ref a) = active_window {
+                            capture_and_save_placement(&a.window);
+                        }
+                    }
                 }
             }
             Event::WindowEvent {
                 event: WindowEvent::CloseRequested,
                 ..
             } => {
+                placement_dirty = false;
                 let (min_tray, remember) = read_ui_prefs(&config_path);
                 if tray_enabled && min_tray {
                     if let Some(a) = &active_window {

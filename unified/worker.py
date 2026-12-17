@@ -150,23 +150,61 @@ def _install_cancellation(cancel_event: threading.Event) -> None:
 
     stdin = sys.stdin
     if stdin is not None and not getattr(stdin, "isatty", lambda: True)():
+        def _handle_line(raw: str) -> bool:
+            text = raw.strip()
+            if not text:
+                return False
+            if text.lower() == "cancel":
+                cancel_event.set()
+                return True
+            try:
+                msg = json.loads(text)
+                if isinstance(msg, dict) and (msg.get("cmd") == "cancel" or msg.get("event") == "cancel"):
+                    cancel_event.set()
+                    return True
+            except ValueError:
+                pass
+            return False
+
         def _watch_stdin() -> None:
             try:
-                for raw in stdin:
-                    text = raw.strip()
-                    if not text:
-                        continue
-                    if text.lower() == "cancel":
-                        cancel_event.set()
-                        return
-                    try:
-                        msg = json.loads(text)
-                        if isinstance(msg, dict) and (msg.get("cmd") == "cancel" or msg.get("event") == "cancel"):
-                            cancel_event.set()
+                if os.name == "nt":
+                    import ctypes
+                    import ctypes.wintypes as wt
+                    import msvcrt
+
+                    fd = stdin.fileno()
+                    handle = msvcrt.get_osfhandle(fd)
+                    k32 = ctypes.windll.kernel32
+                    k32.PeekNamedPipe.argtypes = [
+                        wt.HANDLE, wt.LPVOID, wt.DWORD,
+                        ctypes.POINTER(wt.DWORD), ctypes.POINTER(wt.DWORD), ctypes.POINTER(wt.DWORD),
+                    ]
+                    k32.PeekNamedPipe.restype = wt.BOOL
+                    if k32.GetFileType(handle) == 3:  # FILE_TYPE_PIPE
+                        avail = wt.DWORD()
+                        buf = b""
+                        while not cancel_event.is_set():
+                            if not k32.PeekNamedPipe(handle, None, 0, None, ctypes.byref(avail), None):
+                                break
+                            if avail.value > 0:
+                                chunk = os.read(fd, min(avail.value, 4096))
+                                if not chunk:
+                                    break
+                                buf += chunk
+                                while b"\n" in buf:
+                                    line, buf = buf.split(b"\n", 1)
+                                    if _handle_line(line.decode("utf-8", "replace")):
+                                        return
+                            else:
+                                cancel_event.wait(0.05)
+                        if buf and _handle_line(buf.decode("utf-8", "replace")):
                             return
-                    except ValueError:
-                        continue
-            except OSError:
+                        return
+                for raw in stdin:
+                    if _handle_line(raw):
+                        return
+            except (OSError, ValueError):
                 pass
 
         threading.Thread(target=_watch_stdin, daemon=True).start()
