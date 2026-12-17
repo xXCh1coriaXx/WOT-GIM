@@ -151,6 +151,7 @@ test("Garage: tank cards are buttons sorted by tier then name, with a spoken nam
   assert.equal((html.match(/<button type="button" class="tank-card/g) || []).length, 3);
   assert.match(html, /aria-label="E 50 Ausf\. M, tier X, medium tank, Turned off, 1\.0 MB\. Open tank page"/);
   assert.match(html, /tank-card is-off/);
+  assert.equal((html.match(/class="tank-flag"[^>]*kind=flag&amp;name=german/g) || []).length, 3);
   assert.match(html, /class="tank-tier">X</);
   assert.equal(element("garageSummary").textContent, "3 tanks · 1.0 MB");
   assert.equal(element("tileAttachmentsText").textContent, "2 sharper");

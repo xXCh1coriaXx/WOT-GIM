@@ -3,7 +3,6 @@ import os
 from typing import Any, Dict
 from textures.scripts import app_paths
 from textures.scripts import cache_report
-from textures.scripts import ov_upscaler
 from textures.scripts import wot_locate
 from textures.scripts.wot_discovery import CONFIG_IO_LOCK, normalize_paths, save_config
 from textures.scripts.wot_common import tank_key_for
@@ -26,14 +25,13 @@ def handle_api_storage(self, data):
             "defaults": {
                 "out_dir": _wg("DEFAULT_OUT_DIR", DEFAULT_OUT_DIR),
                 "cache_dir": _wg("DEFAULT_CACHE_DIR", DEFAULT_CACHE_DIR),
-                "ov_cache_dir": app_paths.OV_CACHE_DIR,
             },
         }
         # Usage walks every folder and game detection walks drives: each only runs when asked for.
         if data.get("usage", ["1"])[0] != "0":
             scanned: Dict[str, Any] = {}
             usage = {}
-            for key in ("cache_dir", "out_dir", "ov_cache_dir", "storage_root"):
+            for key in ("cache_dir", "out_dir", "storage_root"):
                 same = os.path.normcase(os.path.abspath(resolved[key] or ""))
                 if same not in scanned:
                     scanned[same] = app_paths.dir_size_and_free(resolved[key])
@@ -147,18 +145,17 @@ def post_api_storage_migrate(self, data):
     needs_physical_move = move_files and any(
         os.path.normcase(os.path.realpath(old_paths[k])) != os.path.normcase(os.path.realpath(new_paths[k]))
         and os.path.isdir(old_paths[k])
-        for k in ("cache_dir", "out_dir", "ov_cache_dir")
+        for k in ("cache_dir", "out_dir")
     )
 
     extra_locks = (
         old_paths["cache_dir"], new_paths["cache_dir"],
-        old_paths["ov_cache_dir"], new_paths["ov_cache_dir"],
     )
 
     def _same_storage_paths(left: Dict[str, Any], right: Dict[str, Any]) -> bool:
         return all(
             os.path.normcase(os.path.realpath(left[k])) == os.path.normcase(os.path.realpath(right[k]))
-            for k in ("cache_dir", "out_dir", "ov_cache_dir")
+            for k in ("cache_dir", "out_dir")
         )
 
     if not needs_physical_move:
@@ -175,7 +172,6 @@ def post_api_storage_migrate(self, data):
                 fresh_cfg["paths"] = norm_paths
                 save_config(fresh_cfg, self.config_file_path)
                 saved = _load_canonical_config(self.config_file_path)
-            ov_upscaler.set_ov_cache_dir(new_paths["ov_cache_dir"])
             self._send_json(200, {
                 "ok": True,
                 "moved": False,
@@ -211,7 +207,6 @@ def post_api_storage_migrate(self, data):
             print(f"[MIGRATE] Preserved symlink/junction folder: {junc}")
         for err_msg in cleanup_res.get("errors", []):
             print(f"[WARN] {err_msg}")
-        ov_upscaler.set_ov_cache_dir(new_paths["ov_cache_dir"])
         return {**res, "cleanup": cleanup_res, "paths": new_paths}
 
     if not self.job_manager.start(

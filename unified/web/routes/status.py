@@ -1,7 +1,7 @@
 from unified.web.desktop_shell import _load_gui_state, _runtime_paths, _update_gui_state, _valid_ui_tab
 from unified import running_instances
 from unified.web.router import route
-from textures.scripts import app_paths, hw_compute
+from textures.scripts import hw_compute
 from textures.scripts.wot_discovery import (
     DEFAULT_AM_MODEL,
     DEFAULT_ANM_MODEL,
@@ -14,9 +14,7 @@ from unified.garage_sync.attachments import clear_attachment_discovery_cache
 from unified.verify_unified import get_git_info, get_unified_status
 from unified.web.config_api import _config_revision, _load_canonical_config
 from unified.garage_sync.reader import load_garage_snapshot
-import os
 
-_DEFAULT_REALESRGAN = os.path.join(app_paths.APP_ROOT, "tools", "realesrgan", "realesrgan-ncnn-vulkan.exe")
 
 
 def _garage_summary():
@@ -75,7 +73,7 @@ def handle_api_bootstrap(self, data):
         "ui_state": _ui_state_payload(),
         "garage_summary": _garage_summary(),
         "game_running": game_running,
-        "available_models": list_installed_models(_DEFAULT_REALESRGAN),
+        "available_models": list_installed_models(),
         "fixed_models": {"am": DEFAULT_AM_MODEL, "anm": DEFAULT_ANM_MODEL, "mask": DEFAULT_MASK_MODEL},
     })
     return
@@ -108,7 +106,7 @@ def handle_api_status(self, data):
 @route("GET", "/api/diagnostics")
 def handle_api_diagnostics(self, data):
     self._send_json(200, {
-        "compute": hw_compute.detect_compute_devices(),
+        "compute": hw_compute.detect_compute_devices(_load_canonical_config(self.config_file_path).get("upscale_mode", "ai")),
         "git": get_git_info(),
     })
     return
@@ -144,7 +142,7 @@ def post_api_setup_run(self, data):
     except (OSError, ValueError) as err:
         self._send_json(400, {"error": f"Couldn't read your settings: {err}"})
         return
-    labels = {"tools": "Download upscaler tools", "openvino": "Install OpenVINO",
+    labels = {"tools": "Download upscaler tools", "directml": "Install DirectML",
               "models": "Download AI models", "renderdoc": "Download RenderDoc"}
 
     def _run(progress_cb, cancel_event):

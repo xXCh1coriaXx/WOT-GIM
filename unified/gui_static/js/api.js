@@ -17,7 +17,20 @@ export async function getSession(forceRefresh = false) {
   }
 }
 
-export async function apiFetch(url, options = {}, retrySession = true) {
+let pendingRequests = 0;
+
+export async function apiFetch(url, options = {}) {
+  if (url === "/api/game-running" || url === "/api/ui-state" ||
+      (url === "/api/inspector" && !options.method)) return request(url, options);
+  if (++pendingRequests === 1) document.documentElement.classList.add("request-pending");
+  try {
+    return await request(url, options);
+  } finally {
+    if (--pendingRequests === 0) document.documentElement.classList.remove("request-pending");
+  }
+}
+
+async function request(url, options, retrySession = true) {
   const opts = { ...options, headers: { ...(options.headers || {}) } };
   if (opts.method && opts.method !== "GET") {
     opts.headers["X-Session-Token"] = await getSession();
@@ -31,7 +44,7 @@ export async function apiFetch(url, options = {}, retrySession = true) {
   const res = await fetch(url, opts);
   if (res.status === 403 && retrySession && opts.method && opts.method !== "GET") {
     sessionPromise = null;
-    return apiFetch(url, options, false);
+    return request(url, options, false);
   }
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {

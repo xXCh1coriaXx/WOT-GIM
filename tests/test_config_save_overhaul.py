@@ -5,6 +5,7 @@ import json
 import tempfile
 import threading
 import unittest
+from unittest.mock import patch
 import zipfile
 from pathlib import Path
 
@@ -308,6 +309,11 @@ class ConfigSaveOverhaulTests(unittest.TestCase):
         self.assertFalse(saved["tank_b"]["enabled"])
 
     def test_tank_textures_draft_include_skins_chassis_override(self):
+        snapshot = self.root / "garage.json"
+        snapshot.write_text(json.dumps({"version": 1, "vehicles": [
+            {"vehicle_dir": "GB99_Test", "styles": [{"models_set": self.skin_name}]}
+        ]}), encoding="utf-8")
+        self.enterContext(patch.dict("os.environ", WOT_GIM_GARAGE_SNAPSHOT=str(snapshot)))
         # Absent query param falls back to saved tank.include_skins_chassis ([Style3D_Alpha])
         st, saved_res = self._req("GET", "/api/tank-textures?nation=british&vehicle_dir=GB99_Test")
         self.assertEqual(st, 200)
@@ -330,6 +336,10 @@ class ConfigSaveOverhaulTests(unittest.TestCase):
         self.assertEqual(st, 200)
         self.assertTrue(any(t.get("skin") == self.skin_name for t in explicit_res["textures"]))
         self.assertEqual(explicit_res["include_skins_chassis"], [self.skin_name])
+        snapshot.unlink()
+        st, unconfirmed = self._req("GET", "/api/tank-textures?nation=british&vehicle_dir=GB99_Test&include_chassis=1")
+        self.assertEqual(st, 200)
+        self.assertFalse(any(t.get("skin") for t in unconfirmed["textures"]))
 
     def test_ui_state_dirty_flag_without_tab_and_invalid_tab_rejected(self):
         self.assertFalse(self.server.has_unsaved_edits)

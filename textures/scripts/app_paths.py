@@ -25,7 +25,6 @@ DEFAULT_PATHS: Dict[str, Any] = {
     "custom_folders": False,
     "cache_dir": "",
     "out_dir": "",
-    "ov_cache_dir": "",
 }
 DEFAULT_UI_PREFS: Dict[str, Any] = {
     "minimize_to_tray": False,
@@ -71,7 +70,6 @@ DATA_ROOT = resolve_data_root()
 CONFIG_PATH = os.path.join(DATA_ROOT, "config.json")
 OUT_DIR = os.path.join(DATA_ROOT, "MOD")
 CACHE_DIR = os.path.join(DATA_ROOT, "cache_upscaled")
-OV_CACHE_DIR = os.path.join(APP_ROOT, "tools", "openvino_models", "cache")
 
 
 def normalize_paths(raw: Any) -> Dict[str, Any]:
@@ -80,7 +78,7 @@ def normalize_paths(raw: Any) -> Dict[str, Any]:
     if not isinstance(raw, dict):
         return out
     out["custom_folders"] = bool(raw.get("custom_folders", False))
-    for key in ("storage_root", "cache_dir", "out_dir", "ov_cache_dir"):
+    for key in ("storage_root", "cache_dir", "out_dir"):
         val = raw.get(key)
         out[key] = val.strip() if isinstance(val, str) else ""
     return out
@@ -112,32 +110,26 @@ def resolve_storage_paths(
     *,
     default_out_dir: str = OUT_DIR,
     default_cache_dir: str = CACHE_DIR,
-    default_ov_cache_dir: str = OV_CACHE_DIR,
 ) -> Dict[str, Any]:
-    """Resolve effective cache, mod output, and OpenVINO cache folders from config."""
+    """Resolve effective cache and mod output folders from config."""
     raw_paths = cfg.get("paths") if isinstance(cfg, dict) else None
     paths = normalize_paths(raw_paths)
     root = _expand_abspath(paths["storage_root"])
     if root:
         cache_dir = os.path.join(root, "cache_upscaled")
         out_dir = os.path.join(root, "MOD")
-        ov_cache_dir = os.path.join(root, "openvino_cache")
     else:
         cache_dir = _expand_abspath(default_cache_dir) or default_cache_dir
         out_dir = _expand_abspath(default_out_dir) or default_out_dir
-        ov_cache_dir = _expand_abspath(default_ov_cache_dir) or default_ov_cache_dir
 
     custom = bool(paths["custom_folders"])
     if custom:
         custom_cache = _expand_abspath(paths["cache_dir"])
         custom_out = _expand_abspath(paths["out_dir"])
-        custom_ov = _expand_abspath(paths["ov_cache_dir"])
         if custom_cache:
             cache_dir = custom_cache
         if custom_out:
             out_dir = custom_out
-        if custom_ov:
-            ov_cache_dir = custom_ov
 
     return {
         "storage_root": root,
@@ -145,7 +137,6 @@ def resolve_storage_paths(
         "cache_dir": cache_dir,
         "attachment_cache_dir": os.path.join(cache_dir, "attachments"),
         "out_dir": out_dir,
-        "ov_cache_dir": ov_cache_dir,
     }
 
 

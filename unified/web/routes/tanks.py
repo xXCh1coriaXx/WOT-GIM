@@ -7,12 +7,10 @@ import copy
 import os
 import zipfile
 from pathlib import Path
-from textures.scripts import app_paths
 from textures.scripts.wot_discovery import CAMO_ENCODINGS, CONFIG_IO_LOCK, DEFAULT_AM_MODEL, DEFAULT_ANM_MODEL, effective_camo_scale, effective_tank_am_scale, effective_tank_anm_scale, map_icon, resolve_tank_textures, save_config, scan_camo_catalog, scan_vehicle_catalog, selected_camo_paths, vehicle_icon
 from unified.unified_core import ensure_unified_config
 
-DEFAULT_REALESRGAN = os.path.join(app_paths.APP_ROOT, "tools", "realesrgan", "realesrgan-ncnn-vulkan.exe")
-from unified.garage_sync.reader import match_garage_snapshot
+from unified.garage_sync.reader import equipped_styles, match_garage_snapshot
 from unified.web.config_api import _config_revision, _load_canonical_config, _validate_and_normalize_config
 from unified.web.desktop_shell import _runtime_paths
 from unified.web.game_art import game_art, vehicle_facts
@@ -81,6 +79,7 @@ def handle_api_tank_textures(self, data):
     raw_tex = resolve_tank_textures(
         cfg["game_dir"], nation, vehicle_dir,
         include_chassis=include_chassis, include_skins_chassis=include_skins_chassis,
+        equipped=equipped_styles().get(vehicle_dir, set()),
         am_scale=am_scale, anm_scale=anm_scale, include_skipped=True,
     )
     archive = _built_texture_archive(tank, paths["out_dir"])
@@ -95,7 +94,8 @@ def handle_api_tank_textures(self, data):
             continue
         skipped = (tex_type == "ANM" and anm_scale == 1)
         base_name = Path(rel_base).name
-        model = anm_model if tex_type == "ANM" else am_model
+        from textures.scripts.tank_packer import texture_model
+        model = texture_model(tex_type, cfg.get("upscale_mode", "ai"), am_model, anm_model)
         if skipped:
             cached_file = None
         else:
@@ -161,7 +161,7 @@ def handle_api_camo_textures(self, data):
         built = camo_archive_paths(str(camos_path)) or set()
         built_dims = _archive_dds_dims(camos_path)
         am_model = cfg.get("am_model", DEFAULT_AM_MODEL)
-        use_npu = bool(cfg.get("use_npu", True))
+        upscale_mode = cfg.get("upscale_mode", "ai")
         catalog = scan_camo_catalog(cfg["game_dir"], force=data.get("rescan") == ["1"])
     except (OSError, ValueError) as err:
         self._send_json(400, {"error": str(err)})
@@ -169,7 +169,7 @@ def handle_api_camo_textures(self, data):
     items = []
     from textures.scripts.camo_packer import camo_cache_model
 
-    models = {kind: camo_cache_model(kind, am_model, DEFAULT_REALESRGAN, use_npu)
+    models = {kind: camo_cache_model(kind, am_model, upscale_mode)
               for kind in ("CAMO_MASK", "CAMO_RGB")}
     cache_path_obj = Path(paths["cache_dir"])
     cached_names = {item.name for item in cache_path_obj.glob("*.png")} if cache_path_obj.is_dir() else set()
@@ -177,6 +177,11 @@ def handle_api_camo_textures(self, data):
         model, _ = models[item.texture_type]
         tw, th = item.width * scale, item.height * scale
         cache_name = f"{item.cache_key}_{model}_{tw}x{th}.png"
+        if cache_name not in cached_names and "~onnx-" in model:
+            from textures.scripts.tank_packer import legacy_cache_paths
+            legacy = next(legacy_cache_paths(cache_path_obj / cache_name), None)
+            if legacy:
+                cache_name = legacy.name
         items.append({
             "entry": item.entry, "name": item.name, "pkg": os.path.basename(item.package),
             "aliases": item.aliases, "nation": item.nation,

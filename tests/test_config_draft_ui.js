@@ -13,6 +13,7 @@ const bundle = (files) => '"use strict";\n' + files.map(readModule).join("\n");
 const source = bundle(["state", "api", "core", "apply", "tanks", "draft", "shell", "dashboard", "vehicles", "shadows", "settings"]) + `
   renderAll = () => {};
   renderMyTanks = () => {};
+  renderCatalogPage = () => {};
   renderShadows = () => {};
   renderSettingsAndGit = () => {};
   renderAttachmentPackage = () => {};
@@ -25,6 +26,7 @@ const source = bundle(["state", "api", "core", "apply", "tanks", "draft", "shell
   scheduleRefreshStorage = () => {};
   scheduleRefreshStatus = () => {};
   globalThis.testUI = {
+    addVehicleToConfig,
     state,
     commitSavedConfig,
     computeConfigDiff,
@@ -77,7 +79,7 @@ const baseConfig = () => ({
   profile: "enthusiast",
   gpu_id: 0,
   e_cores_only: true,
-  use_npu: true,
+  upscale_mode: "ai",
   compute_mode: "auto",
   include_camos: true,
   camo_mark_badges: false,
@@ -385,5 +387,39 @@ const baseConfig = () => ({
   assert.equal(n, 3);
   assert.equal(ui.computeConfigDiff(ui.state.savedConfig, ui.state.draft).hasChanges, true);
 
+  ui.commitSavedConfig(baseConfig(), "extras");
+  const camos = (...names) => names.map(entry => ({ entry, vw: 512, vh: 512 }));
+  const gear = (...ids) => ids.map(id => ({ id, textures: [{ entry: id + ".dds" }] }));
+  ui.state.garage = { available: true, vehicles: {
+    GB01: { camos: camos("shared"), attachments: gear(21) },
+    GB03: { camos: camos("new", "shared", "blocked", "missing"),
+      attachments: [...gear(21, 22, 22), { id: 23, textures: [] }],
+      skin_dirs: ["equipped"] },
+    GB04: { camos: camos("new", "other"), attachments: gear(22, 24) },
+  }};
+  ui.state.catalog = [{ vehicle_dir: "GB03", nation: "british", skin_dirs: ["Equipped", "Unused"] }];
+  ui.state.camoCatalogLoaded = true;
+  ui.state.camoCatalog = [...camos("camo/a.dds", "new", "shared", "other"), { entry: "blocked", supported: false }];
+  await ui.addVehicleToConfig("british", "GB03", "Three", 8);
+  assert.deepEqual([...ui.state.draft.attachment_ids], [10, 22]);
+  assert.deepEqual([...ui.state.draft.camo_textures], ["camo/a.dds", "new"]);
+  assert.deepEqual([...ui.state.draft.tanks.at(-1).include_skins_chassis], ["Equipped"]);
+  assert.equal(ui.state.savedConfig.tanks.length, 2);
+  assert.deepEqual([...ui.state.savedConfig.attachment_ids], [10]);
+  ui.state.camoSelection.delete("new");
+  ui.syncCamoDraftFromSelection();
+  ui.state.draft.attachment_ids = [10];
+  await ui.addVehicleToConfig("british", "GB04", "Four", 8);
+  assert.deepEqual([...ui.state.draft.attachment_ids], [10, 24]);
+  assert.deepEqual([...ui.state.draft.camo_textures], ["camo/a.dds", "other"]);
+  ui.commitSavedConfig({ ...baseConfig(), include_camos: false }, "off");
+  await ui.addVehicleToConfig("british", "GB03", "Three", 8);
+  assert.deepEqual([...ui.state.draft.camo_textures], ["camo/a.dds"]);
+  assert.deepEqual([...ui.state.draft.attachment_ids], [10, 22]);
+  ui.commitSavedConfig(defaultCamoCfg, "presets");
+  ui.state.savedCamoSelection = new Set(["preset"]);
+  ui.state.camoSelection.clear();
+  ui.syncCamoDraftFromSelection();
+  assert.deepEqual([...ui.computeConfigDiff(ui.state.savedConfig, ui.state.draft).payload.patch.camo_textures], []);
   console.log("Config draft UI tests passed");
 })().catch((err) => { console.error(err); process.exitCode = 1; });

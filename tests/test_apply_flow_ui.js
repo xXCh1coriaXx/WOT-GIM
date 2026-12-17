@@ -50,7 +50,7 @@ function load() {
     style: {},
     setAttribute() {},
     contains: () => false,
-    querySelector: () => null,
+    querySelector: selector => selector === ".apply-text" ? element(id + "-text") : null,
     disabled: false,
   });
   const element = (id) => {

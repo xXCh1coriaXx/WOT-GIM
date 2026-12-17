@@ -60,9 +60,17 @@ function loadTankPage() {
   return { ui, get, elements, stateObj };
 }
 
+function atlasRadios() {
+  const scales = ["2", "3", "4"].map(value => ({ value, checked: false }));
+  return {
+    querySelectorAll: sel => sel === 'input[name="atlasScale"]' ? scales : [],
+    querySelector: sel => sel === 'input[name="atlasScale"]:checked' ? scales.find(r => r.checked) : null,
+  };
+}
+
 function load() {
   const { get, elements } = fakeElements();
-  const context = { document: { getElementById: get, querySelectorAll: () => [], querySelector: () => null }, window: {}, URLSearchParams, console };
+  const context = { document: { getElementById: get, ...atlasRadios() }, window: {}, URLSearchParams, console };
   vm.runInNewContext(source, context);
   const ui = context.testUI;
   const config = {
@@ -309,16 +317,17 @@ test("Graphics: Standard (.wotmod only) clears Game program options without touc
     ["own_tank_sss", { checked: true }],
     ["cpu_opt", { checked: true }],
   ]);
+  const radios = atlasRadios();
   const origQuery = ui.applyStandardPreset;
   assert.equal(typeof origQuery, "function");
   const { get } = load();
   const ctx = {
     document: {
       getElementById: get,
-      querySelectorAll: () => [],
+      querySelectorAll: radios.querySelectorAll,
       querySelector: (sel) => {
         for (const [key, inp] of inputs) if (sel.includes(`"${key}"`)) return inp;
-        return null;
+        return radios.querySelector(sel);
       },
     },
     window: {}, URLSearchParams, console,
@@ -331,10 +340,9 @@ test("Graphics: Standard (.wotmod only) clears Game program options without touc
     tanks: [],
   }, "rev-1");
   ctx.testUI.renderShadows();
-  get("shAtlasScale").value = "4";
   ctx.testUI.applyStandardPreset();
   for (const inp of inputs.values()) assert.equal(inp.checked, false);
-  assert.equal(get("shAtlasScale").value, "4");
+  assert.equal(ctx.testUI.collectShadowsConfig().atlas_scale, 4);
   assert.equal(get("shDynamicShadows").checked, true);
 });
 

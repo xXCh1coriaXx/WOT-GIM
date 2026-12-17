@@ -1,12 +1,9 @@
-import os
 from unified.web.router import route
-from textures.scripts import app_paths
 from textures.scripts.wot_discovery import CONFIG_IO_LOCK, DEFAULT_AM_MODEL, DEFAULT_ANM_MODEL, DEFAULT_MASK_MODEL, list_installed_models, save_config
 from unified.web.config_api import _config_revision, _load_canonical_config, _merge_config_patch, _validate_and_normalize_config
 from unified.web.desktop_shell import _runtime_paths
 from unified.web.shadows_api import _plan_apply_sync
 
-DEFAULT_REALESRGAN = os.path.join(app_paths.APP_ROOT, "tools", "realesrgan", "realesrgan-ncnn-vulkan.exe")
 
 
 @route("GET", "/api/config")
@@ -19,7 +16,7 @@ def handle_api_config(self, data):
     self._send_json(200, {
         "config": cfg,
         "revision": _config_revision(cfg),
-        "available_models": list_installed_models(DEFAULT_REALESRGAN),
+        "available_models": list_installed_models(),
         "fixed_models": {"am": DEFAULT_AM_MODEL, "anm": DEFAULT_ANM_MODEL, "mask": DEFAULT_MASK_MODEL},
     })
     return
@@ -58,7 +55,7 @@ def post_api_config(self, data):
         self._send_json(200, {
             "config": saved,
             "revision": _config_revision(saved),
-            "available_models": list_installed_models(DEFAULT_REALESRGAN),
+            "available_models": list_installed_models(),
             "fixed_models": {"am": DEFAULT_AM_MODEL, "anm": DEFAULT_ANM_MODEL, "mask": DEFAULT_MASK_MODEL},
         })
     except Exception as err:
@@ -89,7 +86,7 @@ def patch_config(self, payload):
             "config": saved,
             "revision": _config_revision(saved),
             "merged": merged,
-            "available_models": list_installed_models(DEFAULT_REALESRGAN),
+            "available_models": list_installed_models(),
             "fixed_models": {"am": DEFAULT_AM_MODEL, "anm": DEFAULT_ANM_MODEL, "mask": DEFAULT_MASK_MODEL},
         })
     except Exception as err:

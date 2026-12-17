@@ -2,20 +2,17 @@ import tempfile
 import unittest
 import zipfile
 from pathlib import Path
-from unittest import mock
 
 from PIL import Image
 
 
 ROOT = Path(__file__).resolve().parents[1]
 
-from textures.scripts import build_mod  # noqa: E402
 from unified import unified_core as core  # noqa: E402
 from unified import web_gui  # noqa: E402
 from textures.scripts import wot_common  # noqa: E402
 
 
-from textures.scripts import upscale_runner as texture_upscale_runner  # noqa: E402
 
 class TestCoreTdlAndNormalPreviews(unittest.TestCase):
     def test_core_tdl_patches_vegetation_and_bam_lodmode(self):
@@ -62,40 +59,6 @@ class TestCoreTdlAndNormalPreviews(unittest.TestCase):
             cont = next(c for c in patched.children if c.name == "directory" and wot_common.bw_path_matches(c, "content"))
             self.assertEqual(cont.children[1].find_value("lodMode"), 0)
 
-    def test_hybrid_amd_vulkan_and_npu_routing_for_normals(self):
-        im = Image.new("RGB", (32, 32), (10, 20, 30))
-        vk_out = Image.new("RGB", (128, 128), (11, 22, 33))
-        ov_out = Image.new("RGB", (128, 128), (44, 55, 66))
-        with (
-            mock.patch.object(texture_upscale_runner, "_should_use_dml", return_value=False),
-            mock.patch.object(texture_upscale_runner, "_should_use_openvino", return_value=True),
-            mock.patch.object(texture_upscale_runner, "_has_realesrgan_model", return_value=True),
-            mock.patch.object(texture_upscale_runner, "_has_non_intel_openvino_gpu", return_value=True),
-            mock.patch.object(texture_upscale_runner, "_has_openvino_npu", return_value=True),
-            mock.patch.object(texture_upscale_runner, "_run_ncnn_locked", return_value=vk_out) as ncnn_mock,
-            mock.patch.object(build_mod.ov_upscaler, "upscale_rgb_openvino", return_value=ov_out) as ov_mock,
-        ):
-            out1 = build_mod._upscale_rgb(im, __file__, "4x-Normal-RG0-DXT5nm", compute_mode="gpu+npu")
-            self.assertIs(out1, vk_out)
-            ncnn_mock.assert_called_once()
-            ov_mock.assert_not_called()
-
-            # When Vulkan lock is busy, concurrent normal overflows to NPU-only (never OpenCL GPU)
-            build_mod._NCNN_LOCK.acquire()
-            try:
-                out2 = build_mod._upscale_rgb(im, __file__, "4x-Normal-RG0-DXT5nm", compute_mode="gpu+npu")
-            finally:
-                build_mod._NCNN_LOCK.release()
-            self.assertIs(out2, ov_out)
-            self.assertEqual(ov_mock.call_args.kwargs["compute_mode"], "npu")
-
-            # Lightweight albedo model continues using OpenVINO gpu+npu directly
-            ncnn_mock.reset_mock()
-            ov_mock.reset_mock()
-            out3 = build_mod._upscale_rgb(im, __file__, "4x-PBRify_UpscalerSPANV4", compute_mode="gpu+npu")
-            self.assertIs(out3, ov_out)
-            ncnn_mock.assert_not_called()
-            self.assertEqual(ov_mock.call_args.kwargs["compute_mode"], "gpu+npu")
 
     def test_reconstruct_dxt5nm_preview_handles_standard_and_birch_blue_channels(self):
         self.assertTrue(web_gui._is_normal_preview_entry("content/Buildings/Wall_ANM_hd.dds"))

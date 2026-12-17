@@ -361,7 +361,7 @@ pub fn decode_dds(data: &[u8], max_edge: u32) -> Result<RgbaImage, String> {
             chosen_off = off;
             chosen_w = w;
             chosen_h = h;
-            if w.max(h) <= max_edge * 2 {
+            if w.max(h) <= max_edge.saturating_mul(2) {
                 break;
             }
             off += sz;
@@ -548,12 +548,17 @@ pub fn render_rgba_preview_png(
     normal_map: bool,
     palette: &[[u8; 4]],
 ) -> Result<Vec<u8>, String> {
-    let max_edge = if thumbnail { 112 } else { 2048 };
-    let scaled = downscale_rgba(img, max_edge);
+    let thumb;
+    let scaled = if thumbnail {
+        thumb = downscale_rgba(img, 112);
+        &thumb
+    } else {
+        img
+    };
     let rgb = if palette.len() == 4 {
-        apply_camo_palette_rgb(&scaled, palette)
+        apply_camo_palette_rgb(scaled, palette)
     } else if normal_map {
-        reconstruct_dxt5nm_rgb(&scaled)
+        reconstruct_dxt5nm_rgb(scaled)
     } else {
         let mut out = Vec::with_capacity((scaled.width * scaled.height * 3) as usize);
         for chunk in scaled.data.chunks_exact(4) {
@@ -570,7 +575,7 @@ pub fn render_dds_preview_png(
     normal_map: bool,
     palette: &[[u8; 4]],
 ) -> Result<Vec<u8>, String> {
-    let max_edge = if thumbnail { 112 } else { 2048 };
+    let max_edge = if thumbnail { 112 } else { u32::MAX };
     let rgba = decode_dds(dds_bytes, max_edge)?;
     render_rgba_preview_png(&rgba, thumbnail, normal_map, palette)
 }
@@ -723,6 +728,16 @@ mod tests {
         buf[84..88].copy_from_slice(fourcc);
         buf.extend_from_slice(payload);
         buf
+    }
+
+    #[test]
+    fn full_preview_keeps_top_mip_while_thumbnail_stays_small() {
+        let mut dds = make_synthetic_dds(b"DXT1", 8192, 8, &vec![0; 40960]);
+        dds[28..32].copy_from_slice(&2u32.to_le_bytes());
+        for (thumb, width) in [(false, 8192u32), (true, 112)] {
+            let png = render_dds_preview_png(&dds, thumb, false, &[]).unwrap();
+            assert_eq!(png[16..20], width.to_be_bytes());
+        }
     }
 
     #[test]

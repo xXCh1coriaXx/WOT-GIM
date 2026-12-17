@@ -13,15 +13,12 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
-import numpy as np
 from PIL import Image
 
 from textures.scripts import (
     attachment_textures,
     camo_packer,
-    ov_upscaler,
     tank_packer,
-    upscale_runner,
     verify_mod,
     wot_common,
     wot_discovery,
@@ -315,64 +312,6 @@ class TexturePipelineRobustnessTests(unittest.TestCase):
             )
             self.assertTrue(ok)
 
-    def test_ov_upscaler_drains_workers_on_tile_error_and_caches_cpu_fallback(self):
-        ov_upscaler.reset_tile_pools()
-        self.addCleanup(ov_upscaler.reset_tile_pools)
-
-        # 1. Multi-tile error: ensure queued/in-flight tiles drain so job.remaining == 0 when error raises.
-        in_flight_started = threading.Event()
-        allow_finish = threading.Event()
-
-        def fake_run_tile(dev, infer_req, job, task, **_kwargs):
-            y0, x0 = task[0], task[1]
-            if (y0, x0) == (0, 0):
-                in_flight_started.wait(timeout=2.0)
-                raise RuntimeError("tile 0 failed")
-            in_flight_started.set()
-            allow_finish.wait(timeout=2.0)
-            job.out_arr[0, 0] = 1
-
-        src = Image.new("RGB", (400, 200), (10, 20, 30))
-        with mock.patch.object(ov_upscaler, "_resolve_devices", return_value=["GPU.0", "GPU.1"]), \
-             mock.patch.object(ov_upscaler, "_get_compiled_model", return_value=mock.Mock(create_infer_request=lambda: mock.Mock())), \
-             mock.patch.object(ov_upscaler, "_run_tile", side_effect=fake_run_tile):
-            # Release second worker shortly after tile 0 fails; upscale_rgb_openvino must wait for it.
-            threading.Timer(0.05, allow_finish.set).start()
-            with self.assertRaisesRegex(RuntimeError, "tile 0 failed"):
-                ov_upscaler.upscale_rgb_openvino(src, "m", tile_size=256, pad=16, e_cores_only=False)
-        self.assertTrue(allow_finish.is_set())
-
-        # 2. CPU fallback InferRequest is cached per worker across multiple NaN GPU tiles.
-        ov_upscaler.reset_tile_pools()
-        cpu_create_calls = 0
-
-        class _NanReq:
-            def infer(self, feeds):
-                inp = feeds[0]
-                return {0: np.full((1, 3, inp.shape[2] * 4, inp.shape[3] * 4), np.nan, dtype=np.float32)}
-
-        class _OkReq:
-            def infer(self, feeds):
-                inp = feeds[0]
-                return {0: np.repeat(np.repeat(inp, 4, axis=2), 4, axis=3)}
-
-        def fake_get_compiled(model_name, dev, models_dir=None):
-            if dev == "CPU":
-                def make_cpu():
-                    nonlocal cpu_create_calls
-                    cpu_create_calls += 1
-                    return _OkReq()
-                return mock.Mock(create_infer_request=make_cpu)
-            return mock.Mock(create_infer_request=lambda: _NanReq())
-
-        nonflat = Image.new("RGB", (300, 100), (10, 20, 30))
-        nonflat.putpixel((0, 0), (200, 210, 220))
-        nonflat.putpixel((299, 99), (200, 210, 220))
-        with mock.patch.object(ov_upscaler, "_resolve_devices", return_value=["GPU"]), \
-             mock.patch.object(ov_upscaler, "_get_compiled_model", side_effect=fake_get_compiled):
-            out = ov_upscaler.upscale_rgb_openvino(nonflat, "m", tile_size=256, pad=16, e_cores_only=False)
-        self.assertEqual(out.size, (1200, 400))
-        self.assertEqual(cpu_create_calls, 1)
 
     def test_corrupt_cached_png_rebuilds_in_camo_and_tank_packers(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -383,14 +322,13 @@ class TexturePipelineRobustnessTests(unittest.TestCase):
             work.mkdir()
 
             # Camo corrupt cache rebuild
-            corrupt_camo = cache / "camo_key_lanczos_16x16.png"
+            corrupt_camo = cache / "camo_key_fast_16x16.png"
             corrupt_camo.write_bytes(b"\x89PNG\r\n\x1a\ncorrupt")
-            with mock.patch.object(camo_packer, "_find_custom_override", return_value=None), \
-                 mock.patch.object(camo_packer, "_extract_pkg_dds_as_rgba", return_value=Image.new("RGBA", (8, 8), (1, 2, 3, 255))):
+            with mock.patch.object(camo_packer, "_extract_pkg_dds_as_rgba", return_value=Image.new("RGBA", (8, 8), (1, 2, 3, 255))):
                 im = camo_packer.get_camo_rgba(
                     "vehicles/russian/Camouflage/c.dds", "p.pkg", 16, 16, "CAMO_RGB",
-                    str(cache), str(root), {}, "texconv.exe", "esr.exe",
-                    use_ai=False, rebuild_cache=False, work_dir=str(work), src_textures_dir=None,
+                    str(cache), str(root), {}, "texconv.exe",
+                    upscale_mode="fast", rebuild_cache=False, work_dir=str(work), src_textures_dir=None,
                     cache_key="camo_key",
                 )
             self.assertEqual(im.size, (16, 16))
@@ -403,20 +341,20 @@ class TexturePipelineRobustnessTests(unittest.TestCase):
             with zipfile.ZipFile(pkg_dir / "t.pkg", "w") as zf:
                 zf.writestr("vehicles/british/GB01_Test/hull_AM_hd.dds", b"DDS ")
             tank_cache = tank_packer.tank_cache_path(
-                str(root), "british", "GB01_Test", "hull_AM", "t.pkg", "lanczos", 16, 16, str(cache)
+                str(root), "british", "GB01_Test", "hull_AM", "t.pkg", "fast", 16, 16, str(cache)
             )
             Path(tank_cache).write_bytes(b"corrupt png")
             with mock.patch.object(tank_packer, "_extract_pkg_dds_as_rgba", return_value=Image.new("RGBA", (8, 8), (4, 5, 6, 255))):
                 t_im = tank_packer.get_source_rgba(
                     "hull_AM", "t.pkg", "british", "GB01_Test", 16, 16, "AM",
-                    str(cache), str(root), {}, "texconv.exe", "esr.exe",
-                    use_ai=False, rebuild_cache=False, work_dir=str(work), src_textures_dir=None,
+                    str(cache), str(root), {}, "texconv.exe",
+                    upscale_mode="fast", rebuild_cache=False, work_dir=str(work), src_textures_dir=None,
                 )
             self.assertEqual(t_im.size, (16, 16))
             with Image.open(tank_cache) as rebuilt_t:
                 self.assertEqual(rebuilt_t.size, (16, 16))
 
-    def test_attachment_forwards_work_tag_gpu_and_upscale_runner_checks_ov_import(self):
+    def test_attachment_forwards_gpu_and_scale(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             pkg = root / "p.pkg"
@@ -432,14 +370,11 @@ class TexturePipelineRobustnessTests(unittest.TestCase):
                         {str(pkg): zf}, str(pkg), entry, str(root), "att_tag", False,
                         cache_dir=str(root / "cache"), eff_scale_override=2, gpu_id=3,
                     )
-            self.assertEqual(up_mock.call_args.kwargs["work_dir"], str(root))
-            self.assertEqual(up_mock.call_args.kwargs["tag"], "att_tag")
+            self.assertEqual(up_mock.call_args.kwargs["scale"], 2)
+
             self.assertEqual(up_mock.call_args.kwargs["gpu_id"], 3)
 
-        with mock.patch.object(upscale_runner.ov_upscaler, "has_openvino_model", return_value=True), \
-             mock.patch.object(upscale_runner, "_has_realesrgan_model", return_value=False), \
-             mock.patch.object(upscale_runner, "_openvino_importable", return_value=False):
-            self.assertFalse(upscale_runner._has_ai_model("esr.exe", "m"))
+
 
     def test_discovery_cache_creates_missing_parent_dir(self):
         with tempfile.TemporaryDirectory() as tmp:

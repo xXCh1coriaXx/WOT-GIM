@@ -21,7 +21,7 @@ from textures.scripts.wot_discovery import resolve_camo_specs, selected_camo_pat
 
 _TANK_RE = re.compile(r"^([0-9a-f]{16})_[0-9a-f]{20}_.+_\d+x\d+\.png$")
 _STEM_RE = re.compile(r"^(.*)_[0-9a-f]{12}_.+_\d+x\d+\.png$")
-_MODEL_TOKENS = ("lanczos", "realesrgan-x4plus", "realesr-animevideov3", "realesr-animevideov3-x2",
+_MODEL_TOKENS = ("fast", "lanczos", "ultrasharp-4x", "realesrgan-x4plus", "realesr-animevideov3", "realesr-animevideov3-x2",
                  "4xLSDIRCompactC3", "fallback-anm")
 
 
@@ -31,10 +31,23 @@ def _stem_key(stem: str) -> str:
 
 
 def _tank_models(config: Dict[str, Any]) -> Set[str]:
-    return {config.get("am_model") or "ultrasharp-4x", config.get("anm_model") or "4x-Normal-RG0-DXT5nm", *_MODEL_TOKENS}
+    return {config.get("am_model") or b.DEFAULT_AM_MODEL, config.get("anm_model") or "4x-Normal-RG0-DXT5nm", *_MODEL_TOKENS}
 
 
-def _spec_cache_names(key: str, spec: Dict[str, Any], models: Set[str], game_dir: str, cache_dir: str, esr_path: str):
+def _legacy_keys(names):
+    # Index once per report instead of scanning the directory for every model and texture.
+    return {name.partition("~onnx-")[0] + "_" + name.rsplit("_", 1)[1]
+            for name in names if "~onnx-" in name}
+
+
+def _legacy_key(name):
+    prefix, sep, tail = name.rpartition("~")
+    if sep and "_" in tail and not tail.startswith("onnx-"):
+        return prefix + "_" + tail.rsplit("_", 1)[1]
+    return None
+
+
+def _spec_cache_names(key: str, spec: Dict[str, Any], models: Set[str], game_dir: str, cache_dir: str):
     """Returns (exact cache file names, uncertain identity prefixes, warnings) for one tank spec."""
     names: Set[str] = set()
     uncertain: Set[str] = set()
@@ -44,10 +57,9 @@ def _spec_cache_names(key: str, spec: Dict[str, Any], models: Set[str], game_dir
         rel, pkg, _vw, _vh, tw, th = item[:6]
         try:
             for model in sorted(models):
-                for legacy in (False, True):
-                    path = b.tank_cache_path(game_dir, nation, vehicle, rel, pkg, model, tw, th, cache_dir,
-                                             esr_path=esr_path, legacy=legacy)
-                    names.add(os.path.basename(path))
+                path = b.tank_cache_path(game_dir, nation, vehicle, rel, pkg, model, tw, th, cache_dir)
+                names.add(os.path.basename(path))
+
         except (OSError, ValueError, KeyError) as exc:
             prefix = f"vehicles/{nation}/{vehicle}/{rel}"
             for ext in ("_hd.dds", ".dds"):
@@ -56,7 +68,7 @@ def _spec_cache_names(key: str, spec: Dict[str, Any], models: Set[str], game_dir
     return names, uncertain, warnings
 
 
-def live_tank_keys(config: Dict[str, Any], game_dir: str, cache_dir: str, esr_path: str):
+def live_tank_keys(config: Dict[str, Any], game_dir: str, cache_dir: str):
     """Returns (exact live file names, identity prefixes whose ownership is uncertain, warnings)."""
     names: Set[str] = set()
     uncertain: Set[str] = set()
@@ -64,14 +76,14 @@ def live_tank_keys(config: Dict[str, Any], game_dir: str, cache_dir: str, esr_pa
     models = _tank_models(config)
     specs = b.resolve_active_tank_specs(config, game_dir)
     for key, spec in specs.items():
-        spec_names, spec_uncertain, spec_warnings = _spec_cache_names(key, spec, models, game_dir, cache_dir, esr_path)
+        spec_names, spec_uncertain, spec_warnings = _spec_cache_names(key, spec, models, game_dir, cache_dir)
         names |= spec_names
         uncertain |= spec_uncertain
         warnings.extend(spec_warnings)
     return names, uncertain, warnings
 
 
-def tank_cache_ownership(config: Dict[str, Any], cache_dir: str, esr_path: str = b.DEFAULT_REALESRGAN) -> Dict[str, Any]:
+def tank_cache_ownership(config: Dict[str, Any], cache_dir: str) -> Dict[str, Any]:
     """Attribute top-level tank cache PNGs to the configured tanks that own them.
 
     A file belongs to a tank only when its exact name is produced by that tank alone (same hashed
@@ -86,7 +98,7 @@ def tank_cache_ownership(config: Dict[str, Any], cache_dir: str, esr_path: str =
     names_by_tank: Dict[str, Set[str]] = {}
     uncertain: Set[str] = set()
     for key, spec in specs.items():
-        names, spec_uncertain, spec_warnings = _spec_cache_names(key, spec, models, game_dir, cache_dir, esr_path)
+        names, spec_uncertain, spec_warnings = _spec_cache_names(key, spec, models, game_dir, cache_dir)
         names_by_tank[key] = names
         uncertain |= spec_uncertain
         warnings.extend(spec_warnings)
@@ -94,6 +106,11 @@ def tank_cache_ownership(config: Dict[str, Any], cache_dir: str, esr_path: str =
     for key, names in names_by_tank.items():
         for name in names:
             owners[name].append(key)
+
+    legacy_owners = defaultdict(list)
+    for key, names in names_by_tank.items():
+        for name in _legacy_keys(names):
+            legacy_owners[name].append(key)
 
     tanks: Dict[str, Dict[str, Any]] = {
         key: {"name": spec.get("display_name") or key, "files": [], "shared_files": 0}
@@ -106,7 +123,8 @@ def tank_cache_ownership(config: Dict[str, Any], cache_dir: str, esr_path: str =
         entries = []
     for entry in entries:
         match = _TANK_RE.match(entry.name)
-        if match is None or entry.name not in owners:
+        keys = owners.get(entry.name) or legacy_owners.get(_legacy_key(entry.name))
+        if match is None or not keys:
             continue
         try:
             if entry.is_symlink() or not entry.is_file(follow_symlinks=False):
@@ -117,7 +135,6 @@ def tank_cache_ownership(config: Dict[str, Any], cache_dir: str, esr_path: str =
         if match.group(1) in uncertain:
             skipped_uncertain += 1
             continue
-        keys = owners[entry.name]
         if len(keys) == 1:
             tanks[keys[0]]["files"].append((entry.name, size))
         else:
@@ -128,13 +145,12 @@ def tank_cache_ownership(config: Dict[str, Any], cache_dir: str, esr_path: str =
     return {"tanks": tanks, "warnings": warnings}
 
 
-def clear_tank_cache(config: Dict[str, Any], cache_dir: str, tank_key: str,
-                     esr_path: str = b.DEFAULT_REALESRGAN) -> Dict[str, Any]:
+def clear_tank_cache(config: Dict[str, Any], cache_dir: str, tank_key: str) -> Dict[str, Any]:
     """Delete the cache PNGs owned exclusively by `tank_key`, strictly inside cache_dir.
 
     Raises KeyError for an unknown tank. Ownership is recomputed here, never taken from a listing.
     """
-    ownership = tank_cache_ownership(config, cache_dir, esr_path)
+    ownership = tank_cache_ownership(config, cache_dir)
     if tank_key not in ownership["tanks"]:
         raise KeyError(tank_key)
     real_cache = os.path.normcase(os.path.realpath(cache_dir))
@@ -170,12 +186,12 @@ def live_camo_names(config: Dict[str, Any], game_dir: str):
         specs = resolve_camo_specs(game_dir, selected_camo_paths(config), upscale_scale(config, "camo_scale", 4))
     except Exception as exc:  # unknown client/selection: stay conservative
         return None, f"{type(exc).__name__}: {exc}"
-    models = {config.get("am_model") or "ultrasharp-4x", *_MODEL_TOKENS}
+    models = {config.get("am_model") or b.DEFAULT_AM_MODEL, *_MODEL_TOKENS}
     hashed_models = set(models)
     for tt in ("CAMO_RGB", "CAMO_MASK"):
         for model in models:
-            for use_npu in (True, False):
-                hashed_models.add(b.camo_cache_model(tt, model, b.DEFAULT_REALESRGAN, use_npu)[0])
+            for mode in ("ai", "light", "fast"):
+                hashed_models.add(b.camo_cache_model(tt, model, mode)[0])
     names = set()
     for item in specs:
         size = f"{item.target_width}x{item.target_height}"
@@ -216,12 +232,14 @@ def _attachment_stems(config: Dict[str, Any], game_dir: str) -> tuple[Set[str], 
         return set(), f"{type(exc).__name__}: {exc}"
 
 
-def classify(config: Dict[str, Any], cache_dir: str, esr_path: str = b.DEFAULT_REALESRGAN) -> Dict[str, Any]:
+def classify(config: Dict[str, Any], cache_dir: str) -> Dict[str, Any]:
     game_dir = config.get("game_dir") or b.DEFAULT_GAME_DIR
     warnings = []
-    tank_names, tank_uncertain, tank_warn = live_tank_keys(config, game_dir, cache_dir, esr_path)
+    tank_names, tank_uncertain, tank_warn = live_tank_keys(config, game_dir, cache_dir)
     warnings.extend(tank_warn)
     camo_names, camo_error = live_camo_names(config, game_dir)
+    legacy_tanks = _legacy_keys(tank_names)
+    legacy_camos = _legacy_keys(camo_names or ())
     if camo_error:
         warnings.append(f"camo selection unresolved, all non-tank root files kept live: {camo_error}")
     att_stems, att_error = _attachment_stems(config, game_dir)
@@ -253,7 +271,7 @@ def classify(config: Dict[str, Any], cache_dir: str, esr_path: str = b.DEFAULT_R
                 category, live, reason = "other", True, "outside managed cache folders"
             elif tank:
                 category = "tank"
-                if name in tank_names:
+                if name in tank_names or _legacy_key(name) in legacy_tanks:
                     live, reason = True, "current tank key (new or legacy identity)"
                 elif tank.group(1) in tank_uncertain:
                     live, reason = True, "tank texture could not be keyed"
@@ -267,7 +285,7 @@ def classify(config: Dict[str, Any], cache_dir: str, esr_path: str = b.DEFAULT_R
                     live, reason = False, "abandoned staging file"
                 elif camo_names is None:
                     live, reason = True, "camo selection unresolved"
-                elif name in camo_names:
+                elif name in camo_names or _legacy_key(name) in legacy_camos:
                     live, reason = True, "current camo key"
                 else:
                     live, reason = False, "no selected camo/tank maps to this name (old key format or deselected)"
@@ -309,11 +327,9 @@ def move_orphans(report: Dict[str, Any], dest: str) -> int:
 def prune_unused_cache(
     config: Dict[str, Any],
     cache_dir: str,
-    *,
-    esr_path: str = b.DEFAULT_REALESRGAN,
 ) -> Dict[str, Any]:
     """Delete only provably orphaned cache files strictly inside cache_dir and prune empty subdirs."""
-    report = classify(config, cache_dir, esr_path)
+    report = classify(config, cache_dir)
     real_cache = os.path.realpath(cache_dir)
     real_cache_norm = os.path.normcase(real_cache)
     removed_count = 0
@@ -387,14 +403,13 @@ def main(argv: Optional[Iterable[str]] = None) -> int:
 
     parser.add_argument("--config", default=CONFIG_PATH)
     parser.add_argument("--cache-dir", default=b.DEFAULT_CACHE_DIR)
-    parser.add_argument("--esr-path", default=b.DEFAULT_REALESRGAN)
     parser.add_argument("--json", metavar="PATH", help="write the full report (incl. orphan list) as JSON")
     parser.add_argument("--move-to", metavar="DIR", help="move orphans here (preserving relative paths)")
     args = parser.parse_args(list(argv) if argv is not None else None)
 
     with open(args.config, "r", encoding="utf-8") as handle:
         config = json.load(handle)
-    report = classify(config, os.path.abspath(args.cache_dir), args.esr_path)
+    report = classify(config, os.path.abspath(args.cache_dir))
     print(format_summary(report))
     if args.json:
         with open(args.json, "w", encoding="utf-8") as handle:

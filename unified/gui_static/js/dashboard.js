@@ -180,6 +180,10 @@ import { renderVehicleHeader, syncVehicleSelectors } from "./vehicles.js";
       garageLimit = PAGE_SIZE;
       renderGarageCards();
     };
+    $("garageList").addEventListener("click", (event) => {
+      const compact = $("myTanksGrid").classList.toggle("compact");
+      event.currentTarget.setAttribute("aria-pressed", String(compact));
+    });
     $("garageSearch").addEventListener("input", filter);
     $("garageSort").addEventListener("change", filter);
     $("garagePending").addEventListener("change", filter);

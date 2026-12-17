@@ -64,7 +64,7 @@ class HotReloadTests(unittest.TestCase):
     def test_edit_goes_live_on_the_same_process_port_and_connection(self):
         self._run('''
             import unified.web.handler as old_handler
-            ov = sys.modules["textures.scripts.ov_upscaler"]
+            dml = sys.modules["textures.scripts.dml_upscaler"]
             rebound = []
             server.desktop_rebind_jobs = rebound.append
             stream = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
@@ -79,7 +79,7 @@ class HotReloadTests(unittest.TestCase):
                 assert sys.modules["textures.scripts.wot_discovery"].RELOAD_MARK == value
             assert events.read().startswith(b"event: state"), "the old event stream must end"
             assert sys.modules["unified.web.handler"] is not old_handler
-            assert sys.modules["textures.scripts.ov_upscaler"] is ov, "loaded models must survive"
+            assert sys.modules["textures.scripts.dml_upscaler"] is dml, "loaded models must survive"
             assert first_jobs.subscribe().get_nowait() is None, "a late subscriber must be sent away"
             from unified.web import config_api, desktop_shell, handler, shadows_api
             for mod in (handler, config_api, shadows_api, sys.modules["textures.scripts.wot_discovery"]):

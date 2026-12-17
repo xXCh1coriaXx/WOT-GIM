@@ -100,7 +100,9 @@ test("index.html links 4 CSS files directly, keeps styles.css, and avoids duplic
 
   const tabpanelLabels = [...html.matchAll(/<section[^>]*role="tabpanel"[^>]*aria-labelledby="([^"]+)"/g)].map((m) => m[1]);
   assert.deepEqual(tabpanelLabels, [
-    "tab-tanks", "tab-shadows", "tab-replays", "tab-settings",
+    "tab-tanks", "tab-shadows",
+    "gtabShadows", "gtabReflections", "gtabWater", "gtabPerformance", "gtabLogging", "gtabExperimental",
+    "tab-replays", "tab-settings",
     "stab-game", "stab-quality", "stab-storage", "stab-app", "stab-advanced",
   ]);
   assert.equal(new Set(tabpanelLabels).size, tabpanelLabels.length);
@@ -360,6 +362,7 @@ test("loadReplayLab caches results on revisit, refetches on force, and pauses F1
   const elements = new Map();
   const get = (id) => { if (!elements.has(id)) elements.set(id, makeDomElement(id)); return elements.get(id); };
   const doc = {
+    documentElement: get("html"),
     hidden: false,
     activeElement: null,
     getElementById: get,
@@ -631,6 +634,7 @@ test("startup splash overlay is wired before first paint and clears in init fina
   assert.match(html, /id="startupDetail"/);
   assert.match(html, /documentElement\.classList\.add\("booting"\)/);
   assert.match(css, /\.booting\s+\.startup-overlay\b/);
-  assert.match(css, /@media\s*\(prefers-reduced-motion:\s*reduce\)/);
+  assert.match(css, /\.booting \.startup-ring-outer\s*\{\s*animation: startup-orbit [^;]*infinite;/);
+  assert.match(css, /@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{[\s\S]*?\.booting \.startup-ring-outer\s*\{\s*animation-duration: [\d.]+s;/);
   assert.match(app, /finally\s*\{[\s\S]*classList\.remove\("booting"\)/);
 });

@@ -53,12 +53,17 @@ def _validate_and_normalize_config(
         raise ValueError("Tanks must be a list of objects")
     if not isinstance(cfg_data.get("game_dir"), str):
         raise ValueError("Game directory must be a string")
-    for key in ("e_cores_only", "use_npu", "include_camos", "camo_mark_badges", "replay_cam_enabled"):
+    for key in ("e_cores_only", "include_camos", "camo_mark_badges", "replay_cam_enabled"):
         if key in cfg_data and type(cfg_data[key]) is not bool:
             raise ValueError(f"Invalid configuration setting: {key}")
     if not isinstance(cfg_data.get("shadows", {}), dict):
         raise ValueError("Shadows must be an object")
 
+    from textures.scripts.wot_discovery import normalize_upscaling
+
+    if cfg_data.get("upscale_mode", "ai") not in ("ai", "light", "fast"):
+        raise ValueError("Invalid upscaling mode")
+    normalize_upscaling(cfg_data)
     seen_keys: set[str] = set()
     for entry in tanks:
         if entry.get("key") is not None:
@@ -166,7 +171,7 @@ _PATCH_SCALAR_KEYS = frozenset({
     "profile",
     "gpu_id",
     "e_cores_only",
-    "use_npu",
+    "upscale_mode",
     "compute_mode",
     "include_camos",
     "camo_mark_badges",
@@ -181,7 +186,7 @@ _PATCH_FIELD_LABELS = {
     "profile": "VRAM streaming profile",
     "gpu_id": "GPU adapter",
     "e_cores_only": "E-cores only",
-    "use_npu": "Use Intel NPU",
+    "upscale_mode": "Upscaling mode",
     "compute_mode": "Compute mode",
     "include_camos": "Include camouflages",
     "camo_mark_badges": "Camouflage watermark badges",

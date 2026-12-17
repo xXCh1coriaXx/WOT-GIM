@@ -685,7 +685,7 @@ def _get_unified_status_impl(
         try:
             camo_specs = resolve_camo_specs(game_dir, camo_paths, effective_camo_scale(config))
             if camos_insp["built"]:
-                selection_matches = camo_archive_matches(c_path, camo_specs)
+                selection_matches = camo_archive_matches(c_path, camo_specs, config.get("upscale_mode", "ai"))
         except ValueError as err:
             camos_error = str(err)
     camos_marked = archive_has_mip_badges(c_path) if camos_insp["built"] else False
@@ -778,7 +778,7 @@ def _get_unified_status_impl(
         "defaults": normalize_defaults(config.get("defaults")),
     }
     if include_diagnostics:
-        result.update(compute=hw_compute.detect_compute_devices(), git=get_git_info())
+        result.update(compute=hw_compute.detect_compute_devices(config.get("upscale_mode", "ai")), git=get_git_info())
     return result
 
 
@@ -986,7 +986,7 @@ def _run_unified_verification_impl(
         if active_specs or include_camos:
             ok_tex = check_texture_wotmods(out_dir, target_tank="all", texconv_path=DEFAULT_TEXCONV,
                                           tank_specs=active_specs, include_camos=include_camos, camo_specs=camo_specs)
-        if include_camos and not camo_archive_matches(os.path.join(out_dir, CAMOS_WOTMOD), camo_specs):
+        if include_camos and not camo_archive_matches(os.path.join(out_dir, CAMOS_WOTMOD), camo_specs, cfg.get("upscale_mode", "ai")):
             print("[FAIL] Camouflage build does not match the current selection and client sources.")
             ok_tex = False
     except ValueError as err:

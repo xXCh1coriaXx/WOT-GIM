@@ -1,8 +1,8 @@
 """Setup Assistant: detect what this PC needs for upscaling and install only that.
 
 assess() inspects the PC and the config and returns a checklist; run_action() performs one
-install step ("tools", "openvino", "models" or "renderdoc") as a GUI job. Downloads are pinned by URL and
-SHA-256 (tools) or by pip --require-hashes (OpenVINO); models come from setup_models.py.
+install step ("tools", "directml", "models" or "renderdoc") as a GUI job. Downloads are pinned by URL and
+SHA-256 (tools) or by pip --require-hashes (DirectML); models come from setup_models.py.
 """
 
 from __future__ import annotations
@@ -27,9 +27,9 @@ from typing import Any, Callable, Dict, List, Optional
 from textures.scripts import app_paths  # noqa: E402
 from textures.scripts import hw_compute
 from textures.scripts.build_mod import BuildCancelled  # noqa: E402
-from textures.scripts.build_mod import DEFAULT_REALESRGAN, DEFAULT_TEXCONV  # noqa: E402
+from textures.scripts.build_mod import DEFAULT_TEXCONV  # noqa: E402
 from frame_inspector import engine as frame_engine  # noqa: E402
-from textures.scripts.ov_upscaler import OV_MODELS_DIR  # noqa: E402
+from textures.scripts.dml_upscaler import ONNX_MODELS_DIR  # noqa: E402
 from textures.scripts.wot_discovery import detect_client_paths, vram_streaming_profile  # noqa: E402
 
 ProgressCb = Callable[[Dict[str, Any]], None]
@@ -37,17 +37,11 @@ ProgressCb = Callable[[Dict[str, Any]], None]
 # Official releases, pinned (identical to the copies the mod was developed with).
 TEXCONV_URL = "https://github.com/microsoft/DirectXTex/releases/download/may2026/texconv.exe"
 TEXCONV_SHA256 = "dcfdec10244e02cf5037fba089c55fb7e1326b1c8181742d77d15fa5cb5eef06"
-REALESRGAN_ZIP_URL = ("https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.5.0/"
-                      "realesrgan-ncnn-vulkan-20220424-windows.zip")
-REALESRGAN_ZIP_SHA256 = "abc02804e17982a3be33675e4d471e91ea374e65b70167abc09e31acb412802d"
-REALESRGAN_MEMBERS = ("realesrgan-ncnn-vulkan.exe", "vcomp140.dll", "models/realesrgan-x4plus.param")
-TEMPLATE_PARAM = "realesrgan-x4plus.param"
-
-OPENVINO_REQUIREMENTS = os.path.join(app_paths.APP_ROOT, "requirements-openvino.txt")
+DIRECTML_REQUIREMENTS = os.path.join(app_paths.APP_ROOT, "requirements-directml.txt")
 VCREDIST_URL = "https://aka.ms/vs/17/release/vc_redist.x64.exe"
 WEBVIEW2_URL = "https://go.microsoft.com/fwlink/p/?LinkId=2124703"
 MIN_FREE_BYTES = 20 * (1 << 30)
-ACTIONS = ("tools", "openvino", "models", "renderdoc")
+ACTIONS = ("tools", "directml", "models", "renderdoc")
 
 _ACTION_LOCK = threading.Lock()
 
@@ -58,13 +52,13 @@ def _gib(n: int) -> str:
     return f"{n / (1 << 30):.0f} GB"
 
 
-def openvino_version() -> Optional[str]:
-    if importlib.util.find_spec("openvino") is None:
-        return None
+def directml_version() -> Optional[str]:
     try:
-        return importlib.metadata.version("openvino")
+        version = importlib.metadata.version("onnxruntime-directml")
+        importlib.metadata.version("onnx")
+        return version
     except importlib.metadata.PackageNotFoundError:
-        return "unknown"
+        return None
 
 
 def _registry_value(hive_name: str, path: str, name: str) -> Any:
@@ -99,46 +93,19 @@ def vcredist_installed() -> bool:
     return os.path.isfile(os.path.join(system_root, "System32", "msvcp140.dll"))
 
 
-def cpu_name() -> str:
-    name = _registry_value("HKEY_LOCAL_MACHINE", r"HARDWARE\DESCRIPTION\System\CentralProcessor\0",
-                           "ProcessorNameString")
-    return name.strip() if isinstance(name, str) else ""
-
-
-def _realesrgan_dir() -> str:
-    return os.path.dirname(DEFAULT_REALESRGAN)
-
-
 def missing_tools() -> List[str]:
-    models = os.path.join(_realesrgan_dir(), "models")
-    wanted = [DEFAULT_TEXCONV, DEFAULT_REALESRGAN, os.path.join(_realesrgan_dir(), "vcomp140.dll"),
-              os.path.join(models, TEMPLATE_PARAM)]
-    return [path for path in wanted if not os.path.isfile(path)]
+    return [] if os.path.isfile(DEFAULT_TEXCONV) else [DEFAULT_TEXCONV]
 
 
-def _pair_missing(base: str, exts: tuple) -> bool:
-    return not all(os.path.isfile(base + ext) and os.path.getsize(base + ext) > 0 for ext in exts)
+def missing_models(cfg):
+    from textures.scripts.setup_models import MODELS, SPAN_MODEL_NAME
 
-
-def missing_models(cfg: Dict[str, Any], *, openvino: bool) -> Dict[str, List[str]]:
-    """Fixed 3-model inventory needed by WOT G.I.M: {"ncnn": [...], "openvino": [...], "unmanaged": []}."""
-    from textures.scripts import setup_models  # noqa: PLC0415
-
-    del cfg
-    ncnn_dir = os.path.join(_realesrgan_dir(), "models")
-    out: Dict[str, List[str]] = {"ncnn": [], "openvino": [], "unmanaged": []}
-
-    span = setup_models.SPAN_MODEL_NAME
-    if _pair_missing(os.path.join(OV_MODELS_DIR, span), (".xml", ".bin")):
-        out["openvino"].append(span)
-
-    for model_name in (setup_models.BLENDED_NORMAL_MODEL, setup_models.SRVGG_MODEL_NAME):
-        if _pair_missing(os.path.join(ncnn_dir, model_name), (".param", ".bin")):
-            out["ncnn"].append(model_name)
-        if openvino and _pair_missing(os.path.join(OV_MODELS_DIR, model_name), (".xml", ".bin")):
-            out["openvino"].append(model_name)
-
-    return out
+    mode = cfg.get("upscale_mode")
+    if mode == "fast":
+        return []
+    required = (SPAN_MODEL_NAME,) if mode == "light" else MODELS
+    installed = {p.stem for p in Path(ONNX_MODELS_DIR).glob("*.onnx") if p.is_file() and p.stat().st_size}
+    return [name for name in required if name not in installed]
 
 
 def _item(item_id: str, title: str, state: str, detail: str, **extra: Any) -> Dict[str, Any]:
@@ -160,61 +127,36 @@ def _shadow_support(game_dir: str) -> Optional[str]:
 def assess(cfg: Dict[str, Any]) -> Dict[str, Any]:
     items: List[Dict[str, Any]] = []
     adapters = hw_compute.list_gpu_adapters()
-    vendors = {adapter["vendor"] for adapter in adapters}
-    cpu = cpu_name()
-    intel_cpu = "intel" in cpu.lower()
-
+    fast = cfg.get("upscale_mode") == "fast"
     if adapters:
         gpu_text = ", ".join(f"{a['name']} ({_gib(a['vram_bytes'])})" for a in adapters)
         items.append(_item("gpu", "Graphics card", "ok", gpu_text))
-    else:
+    elif not fast:
         items.append(_item("gpu", "Graphics card", "warning",
                            "No graphics card was found. Upscaling will run on the CPU and be slow."))
 
-    ov = openvino_version()
-    openvino_helps = bool(vendors & {"AMD", "Intel"}) or intel_cpu
-    reqs_present = os.path.isfile(OPENVINO_REQUIREMENTS)
-    if ov:
-        devices = hw_compute.detect_compute_devices().get("openvino_devices") or []
-        detail = f"OpenVINO {ov}" + (f" · devices: {', '.join(devices)}" if devices else "")
-        items.append(_item("openvino", "Faster upscaling (OpenVINO)", "ok", detail))
+    tools = missing_tools()
+    items.append(_item("tools", "Texture converter", "action" if tools else "ok",
+                       "Download texconv from Microsoft." if tools else "texconv is installed.",
+                       action="tools" if tools else None, action_label="Download tools"))
+    if fast:
+        for key, title in (("directml", "AI upscaling"), ("models", "AI models")):
+            items.append(_item(key, title, "optional", "Fast mode needs no AI downloads."))
     else:
-        users = [a["name"] for a in adapters if a["vendor"] in ("AMD", "Intel")]
-        if intel_cpu:
-            users.append("your Intel CPU/NPU")
-        via = f" ({' and '.join(users)})" if users else ""
-        detail = f"Needed for colour detail{via}. About 250 MB."
-        items.append(_item("openvino", "Faster upscaling (OpenVINO)", "action", detail,
-                           action="openvino" if reqs_present else None,
-                           action_label="Install OpenVINO", blocked=None if reqs_present else
-                           "This copy of the app has no OpenVINO file list (requirements-openvino.txt)."))
-    if (ov or openvino_helps) and not vcredist_installed():
-        items.append(_item("vcredist", "Microsoft Visual C++ runtime", "warning",
-                           "OpenVINO needs the Visual C++ 2015-2022 x64 runtime, which isn't installed.",
-                           link=VCREDIST_URL, link_label="Download from Microsoft"))
-
-    tools_missing = missing_tools()
-    if tools_missing:
-        items.append(_item("tools", "Upscaler tools", "action",
-                           "texconv and Real-ESRGAN are missing. About 46 MB from their GitHub pages.",
-                           action="tools", action_label="Download tools"))
-    else:
-        items.append(_item("tools", "Upscaler tools", "ok", "texconv and Real-ESRGAN are installed."))
-
-    needed = missing_models(cfg, openvino=bool(ov))
-    wanted = needed["ncnn"] + needed["openvino"]
-    if wanted:
-        blocked = "Download the upscaler tools first." if tools_missing else None
-        if needed["openvino"] and not ov:
-            blocked = blocked or "Install OpenVINO first. The colour model runs on it."
-        items.append(_item("models", "AI models", "action",
-                           "Still to download from the model authors. About 70 to 200 MB.",
-                           action="models", action_label="Download models", blocked=blocked))
-    else:
-        from textures.scripts import setup_models  # noqa: PLC0415
-
-        detail = f"{setup_models.SPAN_MODEL_NAME} (colour), {setup_models.BLENDED_NORMAL_MODEL} (surface)"
-        items.append(_item("models", "AI models", "ok", detail))
+        version = directml_version()
+        blocked = None if os.path.isfile(DIRECTML_REQUIREMENTS) else "Missing requirements-directml.txt."
+        items.append(_item("directml", "AI upscaling", "ok" if version else "action",
+                           f"DirectML {version}" if version else "Install support for graphics card and CPU upscaling.",
+                           action=None if version else "directml", action_label="Install DirectML", blocked=blocked if not version else None))
+        if not vcredist_installed():
+            items.append(_item("vcredist", "Microsoft Visual C++ runtime", "warning",
+                               "DirectML and ONNX Runtime need Visual C++ 2015-2022 x64.",
+                               link=VCREDIST_URL, link_label="Download from Microsoft"))
+        needed = missing_models(cfg)
+        blocked = "Download the texture converter first." if tools else "Install DirectML first." if not version else None
+        items.append(_item("models", "AI models", "action" if needed else "ok",
+                           ", ".join(needed) if needed else "All required models are installed.",
+                           action="models" if needed else None, action_label="Download models", blocked=blocked if needed else None))
 
     if frame_engine.ready():
         items.append(_item("renderdoc", "Frame Inspector (RenderDoc)", "ok", "Ready to save frames."))
@@ -344,27 +286,10 @@ def _download(url: str, sha256: str, dest: str, emit: Callable[[str], None],
 
 
 def _install_tools(emit: Callable[[str], None], cancel_event: Optional[threading.Event]) -> str:
-    esr_dir = _realesrgan_dir()
     if not os.path.isfile(DEFAULT_TEXCONV):
         emit("Downloading texconv (Microsoft DirectXTex)")
         _download(TEXCONV_URL, TEXCONV_SHA256, DEFAULT_TEXCONV, emit, cancel_event)
-    if any(not os.path.isfile(os.path.join(esr_dir, member)) for member in REALESRGAN_MEMBERS):
-        emit("Downloading Real-ESRGAN ncnn-vulkan")
-        with tempfile.TemporaryDirectory(prefix="wotgim-esr-") as tmp:
-            archive = os.path.join(tmp, "realesrgan.zip")
-            _download(REALESRGAN_ZIP_URL, REALESRGAN_ZIP_SHA256, archive, emit, cancel_event)
-            with zipfile.ZipFile(archive) as zf:
-                names = {name.replace("\\", "/").lstrip("/"): name for name in zf.namelist()}
-                for member in REALESRGAN_MEMBERS:
-                    source = names.get(member)
-                    if source is None:
-                        raise RuntimeError(f"The Real-ESRGAN download has no {member}. Try again later.")
-                    target = os.path.join(esr_dir, *member.split("/"))
-                    os.makedirs(os.path.dirname(target), exist_ok=True)
-                    with zf.open(source) as src, open(target + ".tmp", "wb") as dst:
-                        shutil.copyfileobj(src, dst)
-                    os.replace(target + ".tmp", target)
-    return "Upscaler tools installed"
+    return "Texture converter installed."
 
 
 def _install_renderdoc(emit: Callable[[str], None], cancel_event: Optional[threading.Event]) -> str:
@@ -406,16 +331,22 @@ def _install_renderdoc(emit: Callable[[str], None], cancel_event: Optional[threa
     return "RenderDoc installed"
 
 
-def _install_openvino(emit: Callable[[str], None], cancel_event: Optional[threading.Event]) -> str:
-    if not os.path.isfile(OPENVINO_REQUIREMENTS):
-        raise RuntimeError("This copy of the app has no OpenVINO file list (requirements-openvino.txt).")
+def _install_directml(emit: Callable[[str], None], cancel_event: Optional[threading.Event]) -> str:
+    if not os.path.isfile(DIRECTML_REQUIREMENTS):
+        raise RuntimeError("This copy of the app has no DirectML file list (requirements-directml.txt).")
+    try:
+        importlib.metadata.version("onnxruntime")
+    except importlib.metadata.PackageNotFoundError:
+        pass
+    else:
+        raise RuntimeError("Remove the plain onnxruntime package before installing DirectML.")
     python = sys.executable
     if os.path.basename(python).lower() == "pythonw.exe":
         console = os.path.join(os.path.dirname(python), "python.exe")
         python = console if os.path.isfile(console) else python
     cmd = [python, "-m", "pip", "install", "--disable-pip-version-check", "--no-input", "--require-hashes",
-           "--only-binary=:all:", "--no-deps", "-r", OPENVINO_REQUIREMENTS]
-    emit("Installing OpenVINO with pip (hash-verified)")
+           "--only-binary=:all:", "--no-deps", "-r", DIRECTML_REQUIREMENTS]
+    emit("Installing DirectML with pip (hash-verified)")
     flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
     proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
                             encoding="utf-8", errors="replace", creationflags=flags)
@@ -428,49 +359,26 @@ def _install_openvino(emit: Callable[[str], None], cancel_event: Optional[thread
         if line.strip():
             emit(line.strip()[:300])
     if proc.wait() != 0:
-        raise RuntimeError(f"The OpenVINO install did not finish (pip exited with code {proc.returncode}).")
+        raise RuntimeError(f"The DirectML install did not finish (pip exited with code {proc.returncode}).")
     importlib.invalidate_caches()
-    clear_probe = getattr(hw_compute, "clear_compute_probe_cache", None)
-    if clear_probe is not None:
-        clear_probe()
-    else:
-        cached = getattr(hw_compute, "_detect_compute_devices_cached", None)
-        if cached is not None and hasattr(cached, "cache_clear"):
-            cached.cache_clear()
-    return "OpenVINO installed. Restart the app to use it for upscaling."
+    return "DirectML installed."
 
 
-def _install_models(cfg: Dict[str, Any], emit: Callable[[str], None],
-                    cancel_event: Optional[threading.Event]) -> str:
-    from textures.scripts import setup_models  # noqa: PLC0415
+def _install_models(cfg, emit, cancel_event):
+    from textures.scripts import setup_models
 
-    if missing_tools():
-        raise RuntimeError("Download the upscaler tools first.")
-    ov = openvino_version() is not None
-    needed = missing_models(cfg, openvino=ov)
-    ncnn_dir = Path(_realesrgan_dir()) / "models"
-    sink = _LineForwarder(emit)
-    with contextlib.redirect_stdout(sink):
-        preconverted = [m for m in needed["ncnn"] if m in setup_models.PRECONVERTED_MODELS]
-        if preconverted:
-            setup_models.install_preconverted_models(ncnn_dir, names=preconverted)
-        if cancel_event is not None and cancel_event.is_set():
-            raise RuntimeError("Cancelled")
-        if setup_models.BLENDED_NORMAL_MODEL in needed["ncnn"]:
-            setup_models.install_normal_models(ncnn_dir)
-        if cancel_event is not None and cancel_event.is_set():
-            raise RuntimeError("Cancelled")
-        if needed["openvino"] or (ov and missing_models(cfg, openvino=True)["openvino"]):
-            if not ov:
-                raise RuntimeError("Install OpenVINO first.")
-            setup_models.install_openvino_models(ncnn_dir, Path(OV_MODELS_DIR))
-        if ov:
-            setup_models.export_onnx_models(Path(OV_MODELS_DIR))  # no-op without the optional `onnx` package
-    sink.flush()
-    left = missing_models(cfg, openvino=ov)
-    if left["ncnn"] or left["openvino"]:
-        raise RuntimeError(f"Some AI models are still missing after the download: {', '.join(left['ncnn'] + left['openvino'])}")
-    return "AI models ready"
+    needed = missing_models(cfg)
+    if needed and (missing_tools() or not directml_version()):
+        raise RuntimeError("Install the texture converter and DirectML first.")
+    with contextlib.redirect_stdout(_LineForwarder(emit)):
+        for name in needed:
+            if cancel_event is not None and cancel_event.is_set():
+                raise BuildCancelled("Cancelled")
+            emit(f"Downloading {name}")
+            setup_models.install_onnx_models(ONNX_MODELS_DIR, models=[name])
+    if missing_models(cfg):
+        raise RuntimeError("Some AI models are still missing.")
+    return "AI models installed."
 
 
 def run_action(action: str, cfg: Dict[str, Any], progress_cb: Optional[ProgressCb] = None,
@@ -492,8 +400,8 @@ def run_action(action: str, cfg: Dict[str, Any], progress_cb: Optional[ProgressC
     try:
         if action == "tools":
             message = _install_tools(emit, cancel_event)
-        elif action == "openvino":
-            message = _install_openvino(emit, cancel_event)
+        elif action == "directml":
+            message = _install_directml(emit, cancel_event)
         elif action == "renderdoc":
             message = _install_renderdoc(emit, cancel_event)
         else:

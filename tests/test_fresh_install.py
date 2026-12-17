@@ -86,7 +86,7 @@ class DefaultConfigTests(unittest.TestCase):
                 cfg = wot_discovery.load_config(path)
         find_dir.assert_not_called()
         find_vram.assert_not_called()
-        for key, value in mine.items():
+        for key, value in {**mine, "compute_mode": "auto"}.items():
             self.assertEqual(cfg[key], value)
         self.assertEqual(cfg["anm_model"], "4x-Normal-RG0-DXT5nm")  # missing keys still filled in
 

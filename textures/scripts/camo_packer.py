@@ -10,7 +10,7 @@ import threading
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import TYPE_CHECKING, Callable, Dict, List, Optional, Tuple, Any
+from typing import TYPE_CHECKING, Callable, Dict, List, Optional, Any
 
 if TYPE_CHECKING:
     from PIL import Image
@@ -28,7 +28,6 @@ from textures.scripts.wot_common import (
 )
 from textures.scripts.wot_discovery import (
     DEFAULT_AM_MODEL,
-    DEFAULT_MASK_MODEL,
     CamoTexture,
     camo_source_signatures,
     resolve_camo_specs,
@@ -45,7 +44,6 @@ from textures.scripts.dds_pipeline import (
     DEFAULT_OUT_DIR,
     DEFAULT_SRC_TEXTURES_DIR,
     DEFAULT_TEXCONV,
-    DEFAULT_REALESRGAN,
     DEFAULT_CACHE_DIR,
     BADGE_RULES_TAG,
     stamp_camo_mip_badges,
@@ -56,34 +54,22 @@ from textures.scripts.dds_pipeline import (
     _resolve_worker_count,
     replace_owned_package,
 )
-from textures.scripts.upscale_runner import (
-    _has_ai_model,
-    _upscale_rgb,
-)
+from textures.scripts.upscale_runner import _upscale_rgb
 from textures.scripts.tank_packer import (
     _save_cache_png,
-    _tank_model_identity,
+    _tank_model_identity, texture_model, migrate_legacy_tank_cache,
 )
 
 
-def _camo_mask_model(esr_path: str, use_npu: bool) -> Optional[str]:
-    if _has_ai_model(esr_path, DEFAULT_MASK_MODEL, use_npu=use_npu):
-        return DEFAULT_MASK_MODEL
-    return None
+def camo_cache_model(tex_type, am_model, upscale_mode="ai"):
+    model = texture_model(tex_type, upscale_mode, am_model)
+    token = _tank_model_identity(model)
+    if tex_type != "CAMO_MASK" and model != "fast":
+        mask = _tank_model_identity(texture_model("CAMO_MASK", upscale_mode))
+        digest = hashlib.sha256(f"{token}|{mask}".encode()).hexdigest()[:16]
+        token = f"{model}~onnx-{digest}"
+    return token, tex_type == "CAMO_MASK" and upscale_mode == "ai"
 
-
-def camo_cache_model(tex_type: str, am_model: str, esr_path: str, use_npu: bool) -> Tuple[str, bool]:
-    mask_model = _camo_mask_model(esr_path, use_npu)
-    if tex_type == "CAMO_MASK":
-        return (_tank_model_identity(mask_model, esr_path), True) if mask_model else ("lanczos", False)
-    if _has_ai_model(esr_path, am_model, use_npu=use_npu):
-        am_id = _tank_model_identity(am_model, esr_path)
-        if mask_model:
-            mask_id = _tank_model_identity(mask_model, esr_path)
-            combined = hashlib.sha256(f"{am_id}|{mask_id}".encode("utf-8")).hexdigest()[:16]
-            return f"{am_model}~{combined}", False
-        return am_id, False
-    return "lanczos", False
 
 def get_camo_rgba(
     vfs_rel_dds: str,
@@ -95,17 +81,14 @@ def get_camo_rgba(
     game_dir: str,
     pkg_zips: Dict[str, Any],
     texconv_path: str,
-    esr_path: str,
-    use_ai: bool,
     rebuild_cache: bool,
     work_dir: str,
     am_model: str = DEFAULT_AM_MODEL,
     gpu_id: int = 0,
     src_textures_dir: Optional[str] = DEFAULT_SRC_TEXTURES_DIR,
     e_cores_only: bool = True,
-    use_npu: bool = True,
+    upscale_mode: str = "ai",
     compute_mode: str = "auto",
-    cpu_workers: int = 0,
     work_tag: Optional[str] = None,
     pkg_lock: Optional[threading.Lock] = None,
     source_entry: Optional[str] = None,
@@ -113,7 +96,6 @@ def get_camo_rgba(
     cancel_event: Optional[threading.Event] = None,
 ) -> Image.Image:
     """Retrieves custom override, cached 4K/2K PNG, or extracts and seamlessly wrap-upscales a vanilla camouflage DDS."""
-    import numpy as np
     from PIL import Image, UnidentifiedImageError
 
     base_name = Path(vfs_rel_dds).stem
@@ -126,15 +108,12 @@ def get_camo_rgba(
         print(f"    [CUSTOM OVERRIDE] Using {os.path.basename(override_path)} ({target_w}x{target_h})")
         return im
 
-    model_token, allow_legacy_fallback = (
-        camo_cache_model(tex_type, am_model, esr_path, use_npu) if use_ai else ("lanczos", False)
-    )
-
+    model_token, allow_legacy_fallback = camo_cache_model(tex_type, am_model, upscale_mode)
     cache_key = cache_key or base_name
     cached_png = os.path.join(cache_dir, f"{cache_key}_{model_token}_{target_w}x{target_h}.png")
     legacy_cached_png = os.path.join(cache_dir, f"{cache_key}_{target_w}x{target_h}.png")
 
-    if not rebuild_cache and os.path.isfile(cached_png):
+    if not rebuild_cache and migrate_legacy_tank_cache(cached_png):
         try:
             with Image.open(cached_png) as f:
                 f.load()
@@ -166,95 +145,26 @@ def get_camo_rgba(
         e_cores_only=e_cores_only,
     )
     src_w, src_h = src_im.size
-    ai_available = use_ai and model_token != "lanczos" and _has_ai_model(esr_path, model_token, use_npu=use_npu)
+    size = (target_w, target_h)
+    scale = max(1, target_w // src_w, target_h // src_h)
+    mask_model = texture_model("CAMO_MASK", upscale_mode)
 
-    if not ai_available:
-        print(f"    [LANCZOS] Upscaling camo {base_name} ({src_w}x{src_h} -> {target_w}x{target_h})...")
-        im = _resize_rgba_unpremultiplied(src_im, (target_w, target_h))
-        _save_cache_png(im, os.path.join(cache_dir, f"{cache_key}_lanczos_{target_w}x{target_h}.png"))
-        return im
+    def upscale(image, model):
+        return _upscale_rgb(image.convert("RGB"), model, scale=scale, gpu_id=gpu_id, wrap=True,
+                            e_cores_only=e_cores_only, compute_mode=compute_mode,
+                            cancel_event=cancel_event).resize(size, Image.Resampling.LANCZOS)
 
-    print(f"    [AI UPSCALE CAMO] {base_name} ({src_w}x{src_h} -> {target_w}x{target_h}, type={tex_type})...")
+    def mask(channel):
+        low, high = channel.getextrema()
+        if low == high:
+            return Image.new("L", size, low)
+        return upscale(channel, mask_model).getchannel("R")
 
     if tex_type == "CAMO_MASK":
-        src_arr = np.asarray(src_im)
-        res_arr = np.zeros((target_h, target_w, 4), dtype=np.uint8)
-        for ch_idx in range(4):
-            ch = src_arr[:, :, ch_idx]
-            if ch.min() == ch.max():
-                res_arr[:, :, ch_idx] = ch[0, 0]
-            else:
-                up_ch = _upscale_rgb(
-                    Image.fromarray(ch).convert("RGB"),
-                    esr_path,
-                    model_token,
-                    "4",
-                    tile_size=256,
-                    work_dir=work_dir,
-                    tag=f"{tag}_c{ch_idx}",
-                    gpu_id=gpu_id,
-                    wrap=True,
-                    pad_px=16,
-                    e_cores_only=e_cores_only,
-                    use_npu=use_npu,
-                    compute_mode=compute_mode,
-                    cancel_event=cancel_event,
-                )
-                if up_ch.size != (target_w, target_h):
-                    up_ch = up_ch.resize((target_w, target_h), Image.Resampling.LANCZOS)
-                res_arr[:, :, ch_idx] = np.asarray(up_ch)[:, :, 0]
-        im = Image.fromarray(res_arr, "RGBA")
+        im = Image.merge("RGBA", tuple(mask(c) for c in src_im.split()))
     else:
-        out_rgb = _upscale_rgb(
-            src_im.convert("RGB"),
-            esr_path,
-            am_model,
-            "4",
-            tile_size=256,
-            work_dir=work_dir,
-            tag=f"{tag}_rgb",
-            gpu_id=gpu_id,
-            wrap=True,
-            pad_px=16,
-            e_cores_only=e_cores_only,
-            use_npu=use_npu,
-            compute_mode=compute_mode,
-            cancel_event=cancel_event,
-        )
-        src_alpha = np.asarray(src_im)[:, :, 3]
-        mask_model = _camo_mask_model(esr_path, use_npu)
-        if src_alpha.min() == src_alpha.max():
-            alpha_im = Image.new("L", out_rgb.size, int(src_alpha[0, 0]))
-            out_rgba = Image.merge("RGBA", (*out_rgb.split(), alpha_im))
-        elif src_alpha.min() < 250 and mask_model:
-            up_a = _upscale_rgb(
-                Image.fromarray(src_alpha).convert("RGB"),
-                esr_path,
-                mask_model,
-                "4",
-                tile_size=256,
-                work_dir=work_dir,
-                tag=f"{tag}_a",
-                gpu_id=gpu_id,
-                wrap=True,
-                pad_px=16,
-                e_cores_only=e_cores_only,
-                use_npu=use_npu,
-                compute_mode=compute_mode,
-                cancel_event=cancel_event,
-            )
-            if up_a.size != out_rgb.size:
-                up_a = up_a.resize(out_rgb.size, Image.Resampling.LANCZOS)
-            out_rgba = Image.merge("RGBA", (*out_rgb.split(), up_a.split()[0]))
-        elif src_alpha.min() < 250:
-            up_a = src_im.getchannel("A").resize(out_rgb.size, Image.Resampling.LANCZOS)
-            out_rgba = Image.merge("RGBA", (*out_rgb.split(), up_a))
-        else:
-            out_rgba = out_rgb.convert("RGBA")
-
-        if out_rgba.size != (target_w, target_h):
-            out_rgba = _resize_rgba_unpremultiplied(out_rgba, (target_w, target_h))
-        im = out_rgba
+        rgb = upscale(src_im, texture_model("CAMO_RGB", upscale_mode, am_model))
+        im = Image.merge("RGBA", (*rgb.split(), mask(src_im.getchannel("A"))))
 
     _save_cache_png(im, cached_png)
     return im
@@ -268,8 +178,6 @@ def build_camos_wotmod(
     out_dir: str = DEFAULT_OUT_DIR,
     cache_dir: str = DEFAULT_CACHE_DIR,
     texconv_path: str = DEFAULT_TEXCONV,
-    esr_path: str = DEFAULT_REALESRGAN,
-    use_ai: bool = True,
     rebuild_cache: bool = False,
     am_model: str = DEFAULT_AM_MODEL,
     gpu_id: int = 0,
@@ -278,7 +186,7 @@ def build_camos_wotmod(
     progress_cb: Optional[Callable[[Dict[str, Any]], None]] = None,
     cancel_event: Optional[threading.Event] = None,
     e_cores_only: bool = True,
-    use_npu: bool = True,
+    upscale_mode: str = "ai",
     compute_mode: str = "auto",
     cpu_workers: int = 0,
     mark_badges: bool = False,
@@ -296,7 +204,7 @@ def build_camos_wotmod(
     workers = _resolve_worker_count(cpu_workers, e_cores_only, len(camos))
     print(
         f"\n[BUILD] Generating {out_path} ({len(camos)} camos, "
-        f"mark={mark_badges}, use_ai={use_ai}, am={am_model}, gpu={gpu_id}, workers={workers}, "
+        f"mark={mark_badges}, mode={upscale_mode}, am={am_model}, gpu={gpu_id}, workers={workers}, "
         f"e_cores_only={e_cores_only}, compute={compute_mode})..."
     )
     os.makedirs(cache_dir, exist_ok=True)
@@ -327,17 +235,14 @@ def build_camos_wotmod(
             game_dir=game_dir,
             pkg_zips=pkg_zips,
             texconv_path=texconv_path,
-            esr_path=esr_path,
-            use_ai=use_ai,
             rebuild_cache=rebuild_cache,
             work_dir=work_dir,
             am_model=am_model,
             gpu_id=gpu_id,
             src_textures_dir=src_textures_dir,
             e_cores_only=e_cores_only,
-            use_npu=use_npu,
+            upscale_mode=upscale_mode,
             compute_mode=compute_mode,
-            cpu_workers=cpu_workers,
             work_tag=work_tag,
             pkg_lock=pkg_lock,
             source_entry=item.source,
@@ -434,7 +339,7 @@ def build_camos_wotmod(
                 for pending in in_flight:
                     pending.cancel()
                 raise
-        yield "camos-source.json", json.dumps(camo_source_signatures(camos), sort_keys=True).encode("utf-8")
+        yield "camos-source.json", json.dumps(camo_source_signatures(camos, upscale_mode), sort_keys=True).encode("utf-8")
 
     try:
         with tempfile.TemporaryDirectory(dir=out_dir) as work_dir:
@@ -443,7 +348,7 @@ def build_camos_wotmod(
                 "id": CAMOS_META_ID,
                 "version": "1.1.0",
                 "name": "4K Camouflages",
-                "description": f"Seamless AI-upscaled camouflage textures.{' [MIP badges] ' + BADGE_RULES_TAG if mark_badges else ''}",
+                "description": f"Seamless upscaled camouflage textures. [upscale:{upscale_mode}]{' [MIP badges] ' + BADGE_RULES_TAG if mark_badges else ''}",
             })
             _check_cancel(cancel_event)
             replace_owned_package(temp_archive, out_path, CAMOS_META_ID)

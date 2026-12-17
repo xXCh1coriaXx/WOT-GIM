@@ -4,22 +4,17 @@ hw_compute.py - Hardware compute topology, E-core affinity pinning, and device d
 
 Detects Intel hybrid P-core / E-core topology on Windows via GetLogicalProcessorInformationEx,
 pins worker threads and subprocesses to E-cores at below-normal priority so P-cores stay
-responsive, and safely probes OpenVINO NPU / iGPU availability.
+responsive, and enumerates DXGI adapters.
 """
 
 from __future__ import annotations
 
 import ctypes
 import functools
-import importlib.metadata
-import importlib.util
-import json
 import os
 import subprocess
 import sys
-import tempfile
 import threading
-from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Union
 
 BELOW_NORMAL_PRIORITY_CLASS = 0x00004000
@@ -235,196 +230,10 @@ def run_subprocess_ecore(
     return subprocess.CompletedProcess(cmd, proc.returncode, stdout, stderr)
 
 
-_PROBE_CACHE_LOCK = threading.Lock()
-
-
-def _probe_cache_path() -> Path:
-    from textures.scripts import app_paths
-
-    if os.environ.get(app_paths.DATA_DIR_ENV, "").strip() or app_paths.is_installed():
-        return Path(app_paths.resolve_data_root()) / "compute_probe_cache.json"
-    base = os.environ.get("LOCALAPPDATA") or os.path.expanduser("~")
-    return Path(base) / "WOT-GIM" / "compute_probe_cache.json"
-
-
-def _openvino_pkg_version() -> Optional[str]:
-    if importlib.util.find_spec("openvino") is None:
-        return None
-    try:
-        return importlib.metadata.version("openvino")
-    except importlib.metadata.PackageNotFoundError:
-        return "unknown"
-
-
-def _compute_probe_signature() -> Dict[str, Any]:
-    adapters = [
-        {
-            "name": a.get("name", ""),
-            "vendor_id": a.get("vendor_id", 0),
-            "vram_bytes": a.get("vram_bytes", 0),
-        }
-        for a in list_gpu_adapters()
-    ]
-    return {"openvino_version": _openvino_pkg_version(), "adapters": adapters}
-
-
-def probe_openvino_inprocess() -> Dict[str, Any]:
-    """Run OpenVINO ov.Core() device discovery in the current process (called by worker subprocess)."""
-    openvino_devices: List[str] = []
-    npu_available = False
-    igpu_available = False
-    dgpu_name: Optional[str] = None
-
-    try:
-        import openvino as ov
-
-        core = ov.Core()
-        openvino_devices = list(core.available_devices)
-        npu_available = "NPU" in openvino_devices
-        for dev in openvino_devices:
-            if not (dev == "GPU" or dev.startswith("GPU.")):
-                continue
-            arch = ""
-            name = ""
-            try:
-                arch = str(core.get_property(dev, "DEVICE_ARCHITECTURE") or "")
-            except Exception:
-                pass
-            try:
-                name = str(core.get_property(dev, "FULL_DEVICE_NAME") or "")
-            except Exception:
-                pass
-            combined = f"{arch} {name}".lower()
-            if any(tok in combined for tok in ("1002", "10de", "amd", "radeon", "nvidia", "geforce", "gfx")) and "intel" not in combined:
-                if dgpu_name is None and name:
-                    dgpu_name = name
-            else:
-                igpu_available = True
-    except Exception:
-        pass
-
-    out: Dict[str, Any] = {
-        "openvino_devices": openvino_devices,
-        "npu_available": npu_available,
-        "igpu_available": igpu_available,
-    }
-    if dgpu_name:
-        out["dgpu_name"] = dgpu_name
-    return out
-
-
-def _load_probe_disk_cache(sig: Dict[str, Any]) -> Optional[Dict[str, Any]]:
-    cache_file = _probe_cache_path()
-    if not cache_file.is_file():
-        return None
-    try:
-        data = json.loads(cache_file.read_text(encoding="utf-8"))
-        if isinstance(data, dict) and data.get("version") == 1 and data.get("signature") == sig:
-            res = data.get("result")
-            if isinstance(res, dict) and isinstance(res.get("openvino_devices"), list):
-                return res
-    except (OSError, ValueError, TypeError):
-        pass
-    return None
-
-
-def _save_probe_disk_cache(sig: Dict[str, Any], result: Dict[str, Any]) -> None:
-    cache_file = _probe_cache_path()
-    try:
-        cache_file.parent.mkdir(parents=True, exist_ok=True)
-        payload = {"version": 1, "signature": sig, "result": result}
-        fd, tmp_path = tempfile.mkstemp(prefix=".probe_", suffix=".tmp", dir=str(cache_file.parent))
-        try:
-            with os.fdopen(fd, "w", encoding="utf-8") as fh:
-                json.dump(payload, fh, separators=(",", ":"))
-            os.replace(tmp_path, cache_file)
-        finally:
-            if os.path.exists(tmp_path):
-                try:
-                    os.unlink(tmp_path)
-                except OSError:
-                    pass
-    except OSError:
-        pass
-
-
-def clear_compute_probe_cache() -> None:
-    _detect_compute_devices_cached.cache_clear()
-    try:
-        cache_file = _probe_cache_path()
-        if cache_file.is_file():
-            cache_file.unlink()
-    except OSError:
-        pass
-
-
-def _probe_openvino_via_subprocess() -> Dict[str, Any]:
-    """Probe OpenVINO devices in a short-lived child process so the GUI never loads OpenVINO DLLs."""
-    sig = _compute_probe_signature()
-    if sig["openvino_version"] is None:
-        return {"openvino_devices": [], "npu_available": False, "igpu_available": False}
-
-    with _PROBE_CACHE_LOCK:
-        cached = _load_probe_disk_cache(sig)
-    if cached is not None:
-        return cached
-
-    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if sys.platform == "win32" else 0
-    result: Dict[str, Any] = {"openvino_devices": [], "npu_available": False, "igpu_available": False}
-    try:
-        proc = subprocess.run(
-            [sys.executable, "-m", "unified.worker", "probe-compute", "--no-cache"],
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=20,
-            check=False,
-            creationflags=flags,
-        )
-        if proc.returncode == 0 and proc.stdout:
-            for line in proc.stdout.splitlines():
-                line = line.strip()
-                if not line:
-                    continue
-                try:
-                    ev = json.loads(line)
-                except ValueError:
-                    continue
-                if isinstance(ev, dict) and ev.get("event") == "result" and isinstance(ev.get("data"), dict):
-                    payload = ev["data"]
-                    result = {
-                        "openvino_devices": list(payload.get("openvino_devices") or []),
-                        "npu_available": bool(payload.get("npu_available", False)),
-                        "igpu_available": bool(payload.get("igpu_available", False)),
-                    }
-                    if payload.get("dgpu_name"):
-                        result["dgpu_name"] = str(payload["dgpu_name"])
-                    break
-    except (OSError, subprocess.SubprocessError):
-        return result
-
-    with _PROBE_CACHE_LOCK:
-        _save_probe_disk_cache(sig, result)
-    return result
-
-
-@functools.lru_cache(maxsize=1)
-def _detect_compute_devices_cached() -> Dict[str, Any]:
-    """Probes CPU topology and OpenVINO NPU / iGPU device availability once (via cached subprocess probe)."""
-    info = dict(detect_cpu_topology())
-    probe = _probe_openvino_via_subprocess()
-    info["openvino_devices"] = list(probe.get("openvino_devices") or [])
-    info["npu_available"] = bool(probe.get("npu_available", False))
-    info["igpu_available"] = bool(probe.get("igpu_available", False))
-    if probe.get("dgpu_name"):
-        info["dgpu_name"] = probe["dgpu_name"]
-    return info
-
-
 _GPU_VENDORS = {0x10DE: "NVIDIA", 0x1002: "AMD", 0x1022: "AMD", 0x8086: "Intel"}
 
 
+@functools.lru_cache(maxsize=1)
 def list_gpu_adapters() -> List[Dict[str, Any]]:
     """Hardware DXGI adapters: [{"index", "name", "vendor", "vendor_id", "vram_bytes", "driver"}]; [] when unknown.
 
@@ -477,12 +286,23 @@ def list_gpu_adapters() -> List[Dict[str, Any]]:
                     umd = ctypes.c_int64()
                     check = _method(adapter, 9, ctypes.c_long, ctypes.POINTER(_Guid), ctypes.POINTER(ctypes.c_int64))
                     v = umd.value if check(adapter, ctypes.byref(iid_dxgi_device), ctypes.byref(umd)) == 0 else 0
+                    # D3D12CreateDevice with a null output pointer checks support without creating a device.
+                    iid_device = _Guid(0x189819F1, 0x1DB6, 0x4B57, (ctypes.c_ubyte * 8)(
+                        0xBE, 0x54, 0x18, 0x21, 0x33, 0x9B, 0x85, 0xF7))
+                    try:
+                        dx12 = ctypes.windll.d3d12.D3D12CreateDevice(
+                            adapter, 0xB000, ctypes.byref(iid_device), None) >= 0
+                    except (AttributeError, OSError):
+                        dx12 = False
                     adapters.append({
+                        "dx12": dx12,
+                        "integrated": desc.DedicatedVideoMemory < 2**30,
                         "index": index,  # DXGI enumeration order = DirectML device_id
                         "name": desc.Description.strip(),
                         "vendor": _GPU_VENDORS.get(int(desc.VendorId), "Other"),
                         "vendor_id": int(desc.VendorId),
                         "vram_bytes": int(desc.DedicatedVideoMemory),
+                        "shared_bytes": int(desc.SharedSystemMemory),
                         "driver": ".".join(str(v >> sh & 0xFFFF) for sh in (48, 32, 16, 0)) if v else "",
                     })
             finally:
@@ -500,19 +320,17 @@ def detect_dedicated_vram_bytes() -> Optional[int]:
     return max(sizes) if sizes else None
 
 
-def detect_compute_devices() -> Dict[str, Any]:
-    """Returns CPU topology and safely probes OpenVINO NPU / iGPU device availability."""
-    info = dict(_detect_compute_devices_cached())
-    info["openvino_devices"] = list(info["openvino_devices"])
-    info["directml"] = directml_status()
+def detect_compute_devices(upscale_mode="ai") -> Dict[str, Any]:
+    info = dict(detect_cpu_topology())
+    info["directml"] = directml_status(upscale_mode)
     return info
 
 
-def directml_status() -> Dict[str, Any]:
+def directml_status(upscale_mode="ai") -> Dict[str, Any]:
     """DirectML readiness, never cached: installing the wheel or models must show without a restart."""
     try:
         from textures.scripts import dml_upscaler
 
-        return dml_upscaler.status()
+        return dml_upscaler.status(upscale_mode)
     except Exception as exc:
         return {"ready": False, "gpu": None, "reason": f"DirectML check failed: {exc}"}

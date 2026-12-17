@@ -17,9 +17,7 @@ def _vanilla_dds(w, h, mips, fourcc, fill=0xAB):
     return build_dds_header(w, h, mips, fourcc) + bytes([fill]) * size
 
 
-from textures.scripts import dds_pipeline as texture_dds_pipeline  # noqa: E402
 from textures.scripts import tank_packer as texture_tank_packer  # noqa: E402
-from textures.scripts import upscale_runner as texture_upscale_runner  # noqa: E402
 
 class VanillaSdPlanTests(unittest.TestCase):
     def test_plan_matches_and_rejects(self):
@@ -128,49 +126,37 @@ class TankCacheIdentityTests(TankBuildFixture):
         super().setUp()
         self.models = self.root / 'models'
         self.models.mkdir()
-        self.esr = str(self.root / 'tools' / 'esr.exe')
-        for name in ('am', 'other'):
-            (self.models / f'{name}.param').write_bytes(name.encode() + b'-param')
-            (self.models / f'{name}.bin').write_bytes(name.encode() + b'-bin')
-        (self.root / 'tools').mkdir()
-        (self.root / 'tools' / 'esr.exe').write_bytes(b'x')
-        (self.root / 'tools' / 'models').mkdir()
-        for f in self.models.iterdir():
-            (self.root / 'tools' / 'models' / f.name).write_bytes(f.read_bytes())
-        patcher = mock.patch.object(texture_tank_packer, 'ov_upscaler', None)
-        patcher.start()
-        self.addCleanup(patcher.stop)
+        for name in ("am", "other"):
+            (self.models / f"{name}.onnx").write_bytes(name.encode())
+        self.enterContext(mock.patch.object(texture_tank_packer.dml_upscaler, "model_path",
+                                            side_effect=lambda name: str(self.models / f"{name}.onnx")))
 
     def test_identity_ignores_unrelated_models(self):
-        before = b._tank_model_identity('am', self.esr)
-        other = self.root / 'tools' / 'models' / 'other.bin'
-        other.write_bytes(b'changed')
-        os.utime(other, ns=(1, 1))
-        (self.root / 'tools' / 'models' / 'brand_new.bin').write_bytes(b'x')
-        self.assertEqual(before, b._tank_model_identity('am', self.esr))
-        (self.root / 'tools' / 'models' / 'am.bin').write_bytes(b'different weights')
-        self.assertNotEqual(before, b._tank_model_identity('am', self.esr))
+        before = b._tank_model_identity("am")
+        (self.models / "other.onnx").write_bytes(b"changed")
+        self.assertEqual(before, b._tank_model_identity("am"))
+        (self.models / "am.onnx").write_bytes(b"different weights")
+        self.assertNotEqual(before, b._tank_model_identity("am"))
 
     def test_legacy_cache_is_migrated_not_regenerated(self):
         args = (str(self.root), 'british', 'GB01_Test', 'hull_AM', 'src_hd.pkg', 'am', 16, 16, str(self.out))
-        new = b.tank_cache_path(*args, esr_path=self.esr)
-        legacy = b.tank_cache_path(*args, esr_path=self.esr, legacy=True)
+        new = b.tank_cache_path(*args)
+        legacy = new.split("~onnx-")[0] + "~abcdef0123456789_16x16.png"
         self.assertNotEqual(new, legacy)
         Image.new('RGBA', (16, 16), (9, 8, 7, 255)).save(legacy)
         self.assertEqual(os.path.basename(b.find_tank_cache_path(
-            *args[:-1], cached_names={os.path.basename(legacy)}, cache_dir=str(self.out), esr_path=self.esr)),
+            *args[:-1], cached_names={os.path.basename(legacy)}, cache_dir=str(self.out))),
             os.path.basename(legacy))
         kwargs = dict(rel_base_no_ext='hull_AM', pkg_name='src_hd.pkg', nation='british',
                       vehicle_dir='GB01_Test', target_w=16, target_h=16, tex_type='AM',
                       cache_dir=str(self.out), game_dir=str(self.root), pkg_zips={},
-                      texconv_path='', esr_path=self.esr, use_ai=True, rebuild_cache=False,
+                      texconv_path='', rebuild_cache=False,
                       work_dir=str(self.root), src_textures_dir=None, am_model='am')
-        with mock.patch.object(texture_upscale_runner, '_has_ai_model', return_value=True), \
-             mock.patch.object(texture_dds_pipeline, '_extract_pkg_dds_as_rgba', side_effect=AssertionError('re-upscaled')):
+        with mock.patch.object(texture_tank_packer, '_extract_pkg_dds_as_rgba', side_effect=AssertionError('re-upscaled')):
             im = b.get_source_rgba(**kwargs)
         self.assertEqual(im.getpixel((0, 0)), (9, 8, 7, 255))
         self.assertTrue(os.path.isfile(new))
-        self.assertFalse(os.path.exists(legacy))
+        self.assertEqual(Path(legacy).read_bytes(), Path(new).read_bytes())
 
 
 class CacheReportTests(unittest.TestCase):

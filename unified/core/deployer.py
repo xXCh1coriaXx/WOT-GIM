@@ -226,7 +226,7 @@ def apply_unified(
     anm_model = config.get("anm_model", DEFAULT_ANM_MODEL)
     gpu_id = int(config.get("gpu_id", 0))
     e_cores_only = bool(config.get("e_cores_only", True))
-    use_npu = bool(config.get("use_npu", True))
+    upscale_mode = config.get("upscale_mode", "ai")
     compute_mode = str(config.get("compute_mode", "auto"))
 
     tank_badge_map = {t.get("key"): bool(t.get("mark_badges", False)) for t in config.get("tanks", []) if t.get("key")}
@@ -240,7 +240,6 @@ def apply_unified(
                 tank_key=t_key,
                 game_dir=game_dir,
                 out_dir=out_dir,
-                use_ai=True,
                 mark_badges=tank_badge_map.get(t_key, False),
                 rebuild_cache=False,
                 am_model=am_model,
@@ -250,7 +249,7 @@ def apply_unified(
                 progress_cb=progress_cb,
                 cancel_event=cancel_event,
                 e_cores_only=e_cores_only,
-                use_npu=use_npu,
+                upscale_mode=upscale_mode,
                 compute_mode=compute_mode,
             )
             built.append(w_name)
@@ -271,14 +270,13 @@ def apply_unified(
             build_camos_wotmod(
                 game_dir=game_dir,
                 out_dir=out_dir,
-                use_ai=True,
                 rebuild_cache=False,
                 am_model=am_model,
                 gpu_id=gpu_id,
                 progress_cb=progress_cb,
                 cancel_event=cancel_event,
                 e_cores_only=e_cores_only,
-                use_npu=use_npu,
+                upscale_mode=upscale_mode,
                 compute_mode=compute_mode,
                 camo_specs=camo_specs,
                 mark_badges=want_camo_badges,
@@ -292,7 +290,7 @@ def apply_unified(
         if plan["attachments_action"] == "build" and build_missing_textures:
             assets = resolve_selected_attachment_textures(game_dir, selected_attachment_ids(config))
             attachment_path = build_attachment_wotmod(
-                game_dir, out_dir, assets, compute_mode=effective_compute_mode(compute_mode, use_npu),
+                game_dir, out_dir, assets, upscale_mode=upscale_mode, compute_mode=effective_compute_mode(compute_mode),
                 e_cores_only=e_cores_only, progress_cb=progress_cb, cancel_event=cancel_event, gpu_id=gpu_id,
                 scale=effective_attachment_scale(config),
             )

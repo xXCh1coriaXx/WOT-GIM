@@ -27,7 +27,7 @@ import { openTextureComparison } from "../comparison.js";
     bindShell();
     document.addEventListener("error", (event) => {
       // A missing flag, class, map or tank picture just leaves that spot empty.
-      if (event.target.matches?.(".tank-art, .tank-class-icon, .filter-art, .tank-flag, .replay-map-bg, #vehCompareThumb, .insp-thumb")) {
+      if (event.target.matches?.(".tank-art, .slot-art, .tank-class-icon, .filter-art, .tank-flag, .replay-map-bg, #vehCompareThumb, .insp-thumb")) {
         event.target.hidden = true;
         return;
       }
@@ -232,6 +232,10 @@ import { openTextureComparison } from "../comparison.js";
 
     // Tank page
     $("vehSwitcher").addEventListener("change", (e) => switchActiveTank(e.target.value));
+    $("vehicleRail").addEventListener("click", (e) => {
+      const button = e.target.closest("[data-vehicle-key]");
+      if (button) switchActiveTank(button.dataset.vehicleKey);
+    });
     const stepTank = (delta) => {
       const keys = sortedConfigTanks().map(({ t }) => t.key);
       if (keys.length < 2) return;
@@ -464,7 +468,7 @@ import { openTextureComparison } from "../comparison.js";
         toast(`Couldn't build: ${err.message}`, "err");
       }
     });
-    $("catalogGrid").addEventListener("click", (e) => {
+    $("catalogGrid").addEventListener("click", async (e) => {
       const openBtn = e.target.closest("[data-open-added-tank]");
       if (openBtn) {
         state.activeVehicle = openBtn.dataset.openAddedTank;
@@ -473,8 +477,15 @@ import { openTextureComparison } from "../comparison.js";
       }
       const btn = e.target.closest(".btn-add-catalog");
       if (!btn) return;
-      addVehicleToConfig(btn.dataset.nation, btn.dataset.dir, btn.dataset.name, btn.dataset.tier);
-      $("catalogGrid").querySelector(`[data-open-added-tank="${state.activeVehicle}"]`)?.focus();
+      btn.disabled = true;
+      try {
+        await addVehicleToConfig(btn.dataset.nation, btn.dataset.dir, btn.dataset.name, btn.dataset.tier);
+      } finally {
+        btn.disabled = false;
+      }
+      if (state.vehicleView === "catalog" && state.page === "vehicles") {
+        $("catalogGrid").querySelector(`[data-open-added-tank="${state.activeVehicle}"]`)?.focus();
+      }
     });
 
     bindSettings();

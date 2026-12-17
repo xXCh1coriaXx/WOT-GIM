@@ -19,7 +19,6 @@ pub struct StoragePaths {
     pub cache_dir: String,
     pub attachment_cache_dir: String,
     pub out_dir: String,
-    pub ov_cache_dir: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -275,7 +274,7 @@ pub fn normalize_paths_value(raw: Option<&Value>) -> Map<String, Value> {
         .and_then(|v| v.as_bool())
         .unwrap_or(false);
     out.insert("custom_folders".to_string(), Value::Bool(custom));
-    for key in ["storage_root", "cache_dir", "out_dir", "ov_cache_dir"] {
+    for key in ["storage_root", "cache_dir", "out_dir"] {
         let val = obj
             .and_then(|o| o.get(key))
             .and_then(|v| v.as_str())
@@ -308,20 +307,14 @@ pub fn normalize_ui_prefs_value(raw: Option<&Value>) -> Map<String, Value> {
     out
 }
 
-pub fn default_storage_dirs(app_root: &Path, data_root: &Path) -> (String, String, String) {
+pub fn default_storage_dirs(data_root: &Path) -> (String, String) {
     let out_dir = data_root.join("MOD").to_string_lossy().to_string();
     let cache_dir = data_root.join("cache_upscaled").to_string_lossy().to_string();
-    let ov_cache_dir = app_root
-        .join("tools")
-        .join("openvino_models")
-        .join("cache")
-        .to_string_lossy()
-        .to_string();
-    (out_dir, cache_dir, ov_cache_dir)
+    (out_dir, cache_dir)
 }
 
-pub fn resolve_storage_paths(cfg: &Value, app_root: &Path, data_root: &Path) -> StoragePaths {
-    let (default_out, default_cache, default_ov) = default_storage_dirs(app_root, data_root);
+pub fn resolve_storage_paths(cfg: &Value, data_root: &Path) -> StoragePaths {
+    let (default_out, default_cache) = default_storage_dirs(data_root);
     let paths = normalize_paths_value(cfg.get("paths"));
     let root_raw = paths
         .get("storage_root")
@@ -329,18 +322,16 @@ pub fn resolve_storage_paths(cfg: &Value, app_root: &Path, data_root: &Path) -> 
         .unwrap_or("");
     let root = normalize_path_str(root_raw);
 
-    let (mut cache_dir, mut out_dir, mut ov_cache_dir) = if !root.is_empty() {
+    let (mut cache_dir, mut out_dir) = if !root.is_empty() {
         let r = Path::new(&root);
         (
             r.join("cache_upscaled").to_string_lossy().to_string(),
             r.join("MOD").to_string_lossy().to_string(),
-            r.join("openvino_cache").to_string_lossy().to_string(),
         )
     } else {
         (
             normalize_path_str(&default_cache),
             normalize_path_str(&default_out),
-            normalize_path_str(&default_ov),
         )
     };
 
@@ -361,12 +352,6 @@ pub fn resolve_storage_paths(cfg: &Value, app_root: &Path, data_root: &Path) -> 
                 out_dir = n;
             }
         }
-        if let Some(ov) = paths.get("ov_cache_dir").and_then(|v| v.as_str()) {
-            let n = normalize_path_str(ov);
-            if !n.is_empty() {
-                ov_cache_dir = n;
-            }
-        }
     }
 
     let attachment_cache_dir = Path::new(&cache_dir)
@@ -380,7 +365,6 @@ pub fn resolve_storage_paths(cfg: &Value, app_root: &Path, data_root: &Path) -> 
         cache_dir,
         attachment_cache_dir,
         out_dir,
-        ov_cache_dir,
     }
 }
 

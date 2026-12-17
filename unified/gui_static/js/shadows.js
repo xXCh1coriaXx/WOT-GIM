@@ -11,7 +11,9 @@ import { $, escapeHtml, state } from "./state.js";
     $("shExePatch").checked = Boolean(sh.exe_shadow_patch);
     $("shExtendDetail").checked = Boolean(sh.extend_shadow_detail);
     $("shUniversalAtlas").checked = Boolean(sh.universal_atlas);
-    $("shAtlasScale").value = String(sh.atlas_scale ?? 3);
+    for (const radio of document.querySelectorAll('input[name="atlasScale"]')) {
+      radio.checked = Number(radio.value) === (sh.atlas_scale ?? 3);
+    }
     $("shSharpScenery").checked = Boolean(sh.sharp_scenery_shadows);
     $("shOwnTankSSS").checked = Boolean(sh.own_tank_sss);
     $("shParticles").checked = Boolean(sh.particle_optimization);
@@ -194,7 +196,7 @@ import { $, escapeHtml, state } from "./state.js";
       exe_shadow_patch: $("shExePatch").checked,
       extend_shadow_detail: $("shExtendDetail").checked,
       universal_atlas: $("shUniversalAtlas").checked,
-      atlas_scale: Number($("shAtlasScale").value) || 3,
+      atlas_scale: Number(document.querySelector('input[name="atlasScale"]:checked')?.value) || 3,
       sharp_scenery_shadows: $("shSharpScenery").checked,
       own_tank_sss: $("shOwnTankSSS").checked,
       particle_optimization: $("shParticles").checked,

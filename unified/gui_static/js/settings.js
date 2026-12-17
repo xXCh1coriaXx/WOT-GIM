@@ -102,7 +102,7 @@ export function renderSettingsAndGit() {
     setRadio("cfgProfile", cfg.profile || "enthusiast");
     $("cfgGpuId").value = cfg.gpu_id ?? 0;
     $("cfgECoresOnly").checked = cfg.e_cores_only !== false;
-    $("cfgUseNpu").checked = cfg.use_npu !== false;
+    setRadio("cfgUpscaleMode", cfg.upscale_mode || "ai");
     setSelectValue($("cfgComputeMode"), cfg.compute_mode || "auto");
     $("cfgIncludeCamos").checked = cfg.include_camos !== false;
 
@@ -123,7 +123,6 @@ export function renderSettingsAndGit() {
     $("customFoldersGroup").hidden = !customFolders;
     $("cfgCacheDir").value = paths.cache_dir || "";
     $("cfgOutDir").value = paths.out_dir || "";
-    $("cfgOvCacheDir").value = paths.ov_cache_dir || "";
 
     const ui = cfg.ui || {};
     $("cfgStartupTab").value = ["tanks", "vehicles", "shadows", "replays"].includes(ui.startup_tab) ? ui.startup_tab : "tanks";
@@ -165,14 +164,13 @@ function renderGameFolderStatus() {
   $("cfgGameVersion").textContent = version;
 }
 
-// The compute mode and the NPU switch say one thing together. The switch is greyed out, never changed, when the mode has no NPU.
 function renderComputeNote() {
   const cfg = state.draft || state.config;
-  const summary = computeModeSummary(cfg.compute_mode || "auto", cfg.use_npu !== false,
+  const summary = computeModeSummary(cfg.compute_mode || "auto",
     Boolean(state.diagnostics?.compute?.directml?.ready));
-  $("computeNote").textContent = summary.text;
-  $("cfgUseNpu").disabled = !summary.npuRelevant;
-  $("cfgUseNpuRow").classList.toggle("is-disabled", !summary.npuRelevant);
+  const fast = cfg.upscale_mode === "fast";
+  $("cfgComputeMode").disabled = fast;
+  $("computeNote").textContent = fast ? "Fast mode uses the CPU without AI." : summary.text;
 }
 
 function renderDiagnostics() {
@@ -182,11 +180,8 @@ function renderDiagnostics() {
     const cpuLabel = compute.hybrid
       ? plural((compute.e_cores || []).length, "efficient core", "efficient cores")
       : plural(compute.total_cores ?? 0, "CPU core", "CPU cores");
-    const gpuReady = compute.igpu_available || Boolean(compute.dgpu_name);
     badgesEl.innerHTML = [
       `<span class="pill-badge pill-neutral">${escapeHtml(cpuLabel)}</span>`,
-      `<span class="pill-badge ${compute.npu_available ? "pill-green" : "pill-neutral"}">${compute.npu_available ? "NPU found" : "No NPU"}</span>`,
-      `<span class="pill-badge ${gpuReady ? "pill-green" : "pill-neutral"}">${gpuReady ? "Graphics card found" : "No graphics card for OpenVINO"}</span>`,
       directmlBadge(compute.directml),
     ].join("");
   } else {
@@ -334,7 +329,6 @@ function collectStoragePaths() {
     custom_folders: $("cfgCustomFolders").checked,
     cache_dir: $("cfgCacheDir").value.trim(),
     out_dir: $("cfgOutDir").value.trim(),
-    ov_cache_dir: $("cfgOvCacheDir").value.trim(),
   };
 }
 
@@ -345,7 +339,6 @@ function savedStoragePaths() {
     custom_folders: Boolean(p.custom_folders),
     cache_dir: String(p.cache_dir || "").trim(),
     out_dir: String(p.out_dir || "").trim(),
-    ov_cache_dir: String(p.ov_cache_dir || "").trim(),
   };
 }
 
@@ -361,7 +354,7 @@ function syncSettingsFormToDraft() {
   const gpuVal = parseInt($("cfgGpuId").value, 10);
   state.draft.gpu_id = Number.isFinite(gpuVal) ? Math.max(0, gpuVal) : 0;
   state.draft.e_cores_only = $("cfgECoresOnly").checked;
-  state.draft.use_npu = $("cfgUseNpu").checked;
+  state.draft.upscale_mode = radioValue("cfgUpscaleMode") || "ai";
   state.draft.compute_mode = $("cfgComputeMode").value;
   state.draft.include_camos = $("cfgIncludeCamos").checked;
   state.draft.defaults = {
@@ -421,11 +414,9 @@ function renderStorage() {
 
   if (defaults.cache_dir) $("cfgCacheDir").placeholder = defaults.cache_dir;
   if (defaults.out_dir) $("cfgOutDir").placeholder = defaults.out_dir;
-  if (defaults.ov_cache_dir) $("cfgOvCacheDir").placeholder = defaults.ov_cache_dir;
   $("storageRootMeta").textContent = formatFolderMeta(usage.storage_root);
   $("cfgCacheDirMeta").textContent = formatFolderMeta(usage.cache_dir);
   $("cfgOutDirMeta").textContent = formatFolderMeta(usage.out_dir);
-  $("cfgOvCacheDirMeta").textContent = formatFolderMeta(usage.ov_cache_dir);
 
   const { rows, total } = storageRows(usage);
   $("storageBar").innerHTML = rows.filter((r) => r.share > 0).map((r, i) =>
@@ -450,7 +441,6 @@ function renderStorage() {
     $("customFoldersGroup").hidden = !custom;
     $("cfgCacheDir").value = p.cache_dir || "";
     $("cfgOutDir").value = p.out_dir || "";
-    $("cfgOvCacheDir").value = p.ov_cache_dir || "";
   }
 }
 
@@ -518,7 +508,7 @@ async function moveStorage() {
       action: "Move", danger: true,
     });
     if (!ok) return;
-    const paths = { storage_root: picked.path, custom_folders: false, cache_dir: "", out_dir: "", ov_cache_dir: "" };
+    const paths = { storage_root: picked.path, custom_folders: false, cache_dir: "", out_dir: "" };
     const res = await apiFetch("/api/storage/migrate", { method: "POST", body: JSON.stringify({ paths, move_files: true }) });
     if (res.config) {
       // Nothing needed copying: the new folder is already saved.
@@ -837,10 +827,9 @@ export function bindSettings() {
     $("customFoldersGroup").hidden = true;
     $("cfgCacheDir").value = "";
     $("cfgOutDir").value = "";
-    $("cfgOvCacheDir").value = "";
     syncSettingsFormToDraft();
   });
-  for (const [name, key, title] of [["CacheDir", "cache_dir", "finished upscales"], ["OutDir", "out_dir", "built packages"], ["OvCacheDir", "ov_cache_dir", "AI model cache"]]) {
+  for (const [name, key, title] of [["CacheDir", "cache_dir", "finished upscales"], ["OutDir", "out_dir", "built packages"]]) {
     const fallback = () => state.storage?.paths?.[key] || state.storage?.defaults?.[key];
     $(`btnBrowse${name}`).addEventListener("click", () => browseIntoInput(`cfg${name}`, `Choose the folder for ${title}`, fallback()));
     $(`btnOpen${name}`).addEventListener("click", () => openFolderPath($(`cfg${name}`).value.trim() || fallback()));

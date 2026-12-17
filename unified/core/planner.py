@@ -289,7 +289,7 @@ def tank_archive_matches(path: str, spec: Dict[str, Any], want_badges: bool,
         return False
     try:
         digest = tank_recipe_digest(game_dir, spec, config.get("am_model", DEFAULT_AM_MODEL),
-                                    config.get("anm_model", DEFAULT_ANM_MODEL))
+                                    config.get("anm_model", DEFAULT_ANM_MODEL), upscale_mode=config.get("upscale_mode", "ai"))
     except (OSError, KeyError, ValueError, zipfile.BadZipFile):
         return False
     return f"[recipe:{digest}]" in meta_xml
@@ -392,7 +392,7 @@ def attachment_package_status(game_dir: str, out_dir: str, mods_dir: str, config
         ]} for item_id, item in selected.items()]
         assets = _selected_attachment_textures(ids, selected)
         status["built"] = local.is_file() and attachment_archive_matches(
-            local, assets, scale=effective_attachment_scale(config), verify_members=verify_members)[0]
+            local, assets, upscale_mode=config.get("upscale_mode", "ai"), scale=effective_attachment_scale(config), verify_members=verify_members)[0]
         if not status["built"]:
             status["action"] = "build"
         elif not status["installed"] or sha256_file(str(local)) != sha256_file(str(installed)):
@@ -561,7 +561,7 @@ def _plan_sync_impl(
                 c_path = os.path.join(out_dir, CAMOS_WOTMOD)
                 want_badges = bool(config.get("camo_mark_badges", False))
                 badges_ok = archive_badges_current(c_path) if want_badges else not archive_has_mip_badges(c_path)
-                camos_match = camo_archive_matches(c_path, camo_specs) and badges_ok
+                camos_match = camo_archive_matches(c_path, camo_specs, config.get("upscale_mode", "ai")) and badges_ok
             except ValueError as err:
                 camos_error = str(err)
         else:

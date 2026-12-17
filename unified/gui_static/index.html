@@ -43,6 +43,7 @@
   <div class="app-shell">
     <!-- Header -->
     <header class="top-header">
+      <span class="request-track" aria-hidden="true"></span>
       <div class="brand">
         <div class="brand-emblem" title="WoT 3.0 · Graphics Improvement Mod" aria-hidden="true"></div>
         <h1>WOT G.I.M</h1>
@@ -106,6 +107,7 @@
               <option value="size">Largest package</option>
             </select>
             <label class="choice-inline"><input type="checkbox" id="garagePending"> Needs a build or update</label>
+            <button type="button" class="btn btn-secondary btn-sm" id="garageList" aria-controls="myTanksGrid" aria-pressed="false">List view</button>
           </div>
           <div class="tank-grid" id="myTanksGrid"></div>
           <button type="button" class="btn btn-secondary btn-sm" id="garageMore" hidden>Show more</button>
@@ -146,7 +148,7 @@
         <section id="camoManager" aria-labelledby="camoTitle">
           <article class="card">
             <div class="page-head"><h2 id="camoTitle">Camouflages</h2><span class="pill-badge" id="camoHeaderBadge"></span></div>
-            <p class="muted">Patterns are shared by every tank that uses them. Pick them on a tank's page.</p>
+            <p class="muted">Patterns are shared by every tank that uses them. Uncheck a pattern to leave it at original detail.</p>
             <p class="muted" id="camoHeaderMeta"></p>
             <div class="control-row">
               <label class="field-inline" for="camoScale"><span>Detail</span><select id="camoScale" class="select select-sm"><option value="">Default</option><option value="2">Sharp (2×)</option><option value="4">Sharpest (4×)</option></select></label>
@@ -166,7 +168,7 @@
         <article class="card" id="attachmentPackage" aria-labelledby="attachmentTitle">
           <div class="page-head"><h2 id="attachmentTitle">3D attachments</h2><span class="pill-badge" id="attachmentPackageBadge"></span></div>
           <p class="muted" id="attachmentHeaderMeta"></p>
-          <p class="muted">Attachments use the 3D attachment detail from Settings, Quality. Pick them on a tank's page.</p>
+          <p class="muted">Attachments use the detail level in Settings, Quality. Uncheck an attachment to leave it at original detail.</p>
           <p class="muted" id="attachmentPackageStatus" role="status"></p>
           <div class="veh-skins-toggles" id="attachmentPackageItems"></div>
         </article>
@@ -175,34 +177,38 @@
       <!-- Graphics -->
       <section class="tab-panel" id="panel-shadows" role="tabpanel" aria-labelledby="tab-shadows" hidden>
         <div class="graphics-page">
-          <div class="action-row graphics-preset">
-            <button type="button" class="btn btn-secondary btn-sm" id="btnStandardPreset" aria-describedby="standardPresetHint">Standard (.wotmod only)</button>
-            <span class="muted" id="standardPresetHint">Turns off every Game program option. Nothing changes in the game until you apply.</span>
+          <div class="page-head"><h2>Graphics</h2><span class="muted">These settings affect every tank.</span></div>
+          <div class="graphics-nav" id="graphicsNav" role="tablist" aria-label="Graphics sections">
+            <button type="button" role="tab" id="gtabShadows" aria-controls="gpanelShadows" aria-selected="true" tabindex="0">Shadows</button>
+            <button type="button" role="tab" id="gtabReflections" aria-controls="gpanelReflections" aria-selected="false" tabindex="-1">Reflections</button>
+            <button type="button" role="tab" id="gtabWater" aria-controls="gpanelWater" aria-selected="false" tabindex="-1">Water and ground</button>
+            <button type="button" role="tab" id="gtabPerformance" aria-controls="gpanelPerformance" aria-selected="false" tabindex="-1">CPU &amp; frame pacing</button>
+            <button type="button" role="tab" id="gtabLogging" aria-controls="gpanelLogging" aria-selected="false" tabindex="-1">Logging</button>
+            <button type="button" role="tab" id="gtabExperimental" aria-controls="gpanelExperimental" aria-selected="false" tabindex="-1">Experimental</button>
           </div>
-          <section class="card option-group" aria-labelledby="grpShadows">
+          <div class="graphics-layout">
+            <div class="graphics-options">
+          <section class="card option-group" role="tabpanel" id="gpanelShadows" aria-labelledby="gtabShadows">
             <h2 id="grpShadows">Shadows</h2>
-          <div class="option" data-option="dynamic_shadows">
-            <label class="option-main">
-              <input type="checkbox" role="switch" id="shDynamicShadows" aria-describedby="shDynamicShadowsDesc" />
-              <span class="option-text">
-                <strong>Softer tank and tree shadows</strong>
-                <span class="option-desc" id="shDynamicShadowsDesc">Tank and tree shadows get smoother edges.</span>
-              </span>
-            </label>
-            <div class="sh-state" data-sh-state="dynamic_shadows"></div>
-          </div>
-          <div class="option" data-option="soft_scenery_shadows">
-            <label class="option-main">
-              <input type="checkbox" role="switch" id="shSoftScenery" aria-describedby="shSoftSceneryDesc" />
-              <span class="option-text">
-                <strong>Soft building shadows</strong>
-                <span class="option-desc" id="shSoftSceneryDesc">Shadows of buildings, bridges and distant trees stay sharp where they touch the ground and get softer higher up. <span class="option-cost">Needs Shadow Quality on Maximum in the game.</span></span>
-              </span>
-            </label>
-            <div class="sh-state" data-sh-state="soft_scenery_shadows"></div>
-          </div>
             <p class="hint" id="nativeNote">The next three change the game program itself. They work only with game version <span id="nativeNoteVersion">2.4.2.1</span>, go beyond what Wargaming allows for mods, and are used at your own risk.</p>
             <div class="field-hint warn" id="nativeVersionWarn" hidden></div>
+          <div class="option" data-option="universal_atlas">
+            <label class="option-main">
+              <input type="checkbox" role="switch" id="shUniversalAtlas" aria-describedby="shUniversalAtlasDesc" />
+              <span class="option-text">
+                <strong>High-resolution shadows</strong>
+                <span class="option-desc" id="shUniversalAtlasDesc">Shadows are drawn at a higher resolution. <span class="option-cost">3× is a good start; 4× needs a strong card.</span></span>
+            <small class="field-hint warn" id="shAtlasHint" hidden></small>
+              </span>
+            </label>
+            <fieldset class="atlas-scale-wrap" id="shAtlasScale">
+              <legend>Shadow detail</legend>
+              <label><input type="radio" name="atlasScale" value="2"><span>2×</span></label>
+              <label><input type="radio" name="atlasScale" value="3" checked><span>3×</span></label>
+              <label><input type="radio" name="atlasScale" value="4"><span>4×</span></label>
+            </fieldset>
+            <div class="sh-state" data-sh-state="universal_atlas"></div>
+          </div>
           <div class="option" data-option="exe_shadow_patch">
             <label class="option-main">
               <input type="checkbox" role="switch" id="shExePatch" aria-describedby="shExePatchDesc" />
@@ -225,23 +231,29 @@
             </label>
             <div class="sh-state" data-sh-state="extend_shadow_detail"></div>
           </div>
-          <div class="option" data-option="universal_atlas">
+          <div class="option" data-option="dynamic_shadows">
             <label class="option-main">
-              <input type="checkbox" role="switch" id="shUniversalAtlas" aria-describedby="shUniversalAtlasDesc" />
+              <input type="checkbox" role="switch" id="shDynamicShadows" aria-describedby="shDynamicShadowsDesc" />
               <span class="option-text">
-                <strong>High-resolution shadows</strong>
-                <span class="option-desc" id="shUniversalAtlasDesc">Shadows are drawn at a higher resolution. <span class="option-cost">3× is a good start; 4× needs a strong card.</span></span>
-            <small class="field-hint warn" id="shAtlasHint" hidden></small>
+                <strong>Softer tank and tree shadows</strong>
+                <span class="option-desc" id="shDynamicShadowsDesc">Tank and tree shadows get smoother edges.</span>
               </span>
             </label>
-            <label class="field-inline atlas-scale-wrap" for="shAtlasScale"><span>Detail</span>
-              <select id="shAtlasScale" class="select select-sm"><option value="2">2×</option><option value="3">3×</option><option value="4">4×</option></select>
+            <div class="sh-state" data-sh-state="dynamic_shadows"></div>
+          </div>
+          <div class="option" data-option="soft_scenery_shadows">
+            <label class="option-main">
+              <input type="checkbox" role="switch" id="shSoftScenery" aria-describedby="shSoftSceneryDesc" />
+              <span class="option-text">
+                <strong>Soft building shadows</strong>
+                <span class="option-desc" id="shSoftSceneryDesc">Shadows of buildings, bridges and distant trees stay sharp where they touch the ground and get softer higher up. <span class="option-cost">Needs Shadow Quality on Maximum in the game.</span></span>
+              </span>
             </label>
-            <div class="sh-state" data-sh-state="universal_atlas"></div>
+            <div class="sh-state" data-sh-state="soft_scenery_shadows"></div>
           </div>
           </section>
 
-          <section class="card option-group" aria-labelledby="grpReflections">
+          <section class="card option-group" role="tabpanel" id="gpanelReflections" aria-labelledby="gtabReflections" hidden>
             <h2 id="grpReflections">Reflections</h2>
             <div class="option" data-option="screen_space_reflections">
               <label class="option-main">
@@ -255,7 +267,7 @@
             </div>
             <p class="hint">Keep SSR enabled in the game. Turn this switch off to use the game's reflections.</p>
           </section>
-          <section class="card option-group" aria-labelledby="grpWater">
+          <section class="card option-group" role="tabpanel" id="gpanelWater" aria-labelledby="gtabWater" hidden>
             <h2 id="grpWater">Water and ground</h2>
           <div class="option" data-option="water_effects">
             <label class="option-main">
@@ -279,7 +291,7 @@
           </div>
           </section>
 
-          <section class="card option-group" aria-labelledby="grpPerformance">
+          <section class="card option-group" role="tabpanel" id="gpanelPerformance" aria-labelledby="gtabPerformance" hidden>
             <h2 id="grpPerformance">CPU &amp; frame pacing</h2>
             <p class="hint" id="cpuOptNote">Uses <code>win64\version.dll</code> to reduce frame-time spikes. Works only with game version <span id="cpuOptNoteVersion">2.4.2.1</span>, goes beyond what Wargaming allows for mods, and is used at your own risk.</p>
           <div class="option" data-option="cpu_opt">
@@ -295,7 +307,7 @@
           </div>
           </section>
 
-          <section class="card option-group" aria-labelledby="grpLogging">
+          <section class="card option-group" role="tabpanel" id="gpanelLogging" aria-labelledby="gtabLogging" hidden>
             <h2 id="grpLogging">Logging</h2>
           <div class="option">
             <label class="option-main">
@@ -308,7 +320,7 @@
           </div>
           </section>
 
-          <section class="card option-group" aria-labelledby="grpExperimental">
+          <section class="card option-group" role="tabpanel" id="gpanelExperimental" aria-labelledby="gtabExperimental" hidden>
             <h2 id="grpExperimental">Experimental</h2>
             <p class="muted">Still being tested. Off by default.</p>
           <div class="option" data-option="sharp_scenery_shadows">
@@ -345,16 +357,33 @@
           </div>
           </section>
 
+            </div>
+            <aside class="graphics-side">
+              <section class="card">
+                <h3 class="card-title">Pending changes</h3>
+                <div id="graphicsChanges"></div>
+              </section>
+              <section class="card">
+                <h3 class="card-title">Before you apply</h3>
+                <p class="muted" id="graphicsHint"></p>
+                <button type="button" class="btn btn-secondary btn-sm" id="btnStandardPreset" aria-describedby="standardPresetHint">Standard (.wotmod only)</button>
+                <small class="muted" id="standardPresetHint">Turns off all Game program options in your draft.</small>
+              </section>
+            </aside>
+          </div>
+
           <details class="fold" id="nativeStatusFold">
             <summary>Game program status</summary>
             <div class="fold-body"><div class="native-status-strip" id="nativeStatusStrip"></div></div>
           </details>
 
-          <section class="card danger-zone" aria-labelledby="grpRemove">
-            <h2 id="grpRemove">Remove everything from the game</h2>
+          <details class="fold danger-zone">
+            <summary>Remove everything from the game</summary>
+            <div class="fold-body">
             <p class="muted">Removes all WOT G.I.M packages and puts the original game files back. Your settings and finished upscales stay on this PC.</p>
             <div><button type="button" class="btn btn-danger-ghost" id="btnRestoreStock">Remove everything…</button></div>
-          </section>
+            </div>
+          </details>
         </div>
       </section>
 
@@ -376,6 +405,8 @@
               <span class="muted" id="vehSwitcherCount"></span>
               <button type="button" class="btn btn-secondary btn-sm section-row-action" id="btnOpenAddVehicles">+ Add tank</button>
             </div>
+
+            <div class="vehicle-rail" id="vehicleRail" role="group" aria-label="Nearby tanks"></div>
 
             <article class="card tank-head">
               <div id="vehHeaderIcon" class="vehicle-header-icon"></div>
@@ -433,7 +464,7 @@
                   <label class="toggle-row" title="Stamp coloured size labels on the textures to check them in the game"><input type="checkbox" role="switch" id="vehOptBadges"> Size labels</label>
                 </div>
                 <div class="veh-skins-row" id="vehSkinsRow" hidden>
-                  <span class="muted">3D style chassis:</span>
+                  <span class="muted">Equipped 3D style chassis</span>
                   <div class="veh-skins-toggles" id="vehSkinsToggles"></div>
                 </div>
                 <div class="action-row">
@@ -476,6 +507,7 @@
             <span class="muted" id="catalogSummary" role="status">Loading tanks…</span>
           </div>
           <p class="hint" id="garageHintBanner" hidden>Open the game's Garage once and your tanks show up here.</p>
+          <p class="muted">Adding a tank selects its supported equipped camouflages and 3D attachments by default. Existing choices stay unchanged. Uncheck items on the tank page before applying. Only 3D styles equipped in the last Garage snapshot are upscaled.</p>
           <div class="filter-bar">
             <input type="search" id="catalogSearch" class="input" aria-label="Search tanks" placeholder="Search by name, e.g. E 50, Bélier, Tiger" autocomplete="off" />
             <label class="toggle-row" id="catalogGarageWrap" hidden>
@@ -664,6 +696,14 @@
               <p class="muted">Choose the default detail for tanks and camouflages.</p>
               <p class="muted" id="cfgQualityScope"></p>
 
+              <section class="card" aria-labelledby="cfgUpscaleModeTitle">
+                <h3 class="card-title" id="cfgUpscaleModeTitle">Upscaling mode</h3>
+                <div class="choice-row" role="radiogroup" aria-labelledby="cfgUpscaleModeTitle" id="cfgUpscaleMode">
+                  <label class="choice"><input type="radio" name="cfgUpscaleMode" value="ai"><span><strong>Full AI</strong><small>Use AI for colour and surface detail. Downloads three models.</small></span></label>
+                  <label class="choice"><input type="radio" name="cfgUpscaleMode" value="light"><span><strong>Light AI</strong><small>Use AI for colour only. Downloads one small model.</small></span></label>
+                  <label class="choice"><input type="radio" name="cfgUpscaleMode" value="fast"><span><strong>Fast (No AI)</strong><small>Resize and sharpen locally. No AI downloads.</small></span></label>
+                </div>
+              </section>
               <section class="card" aria-labelledby="cfgDefTankAmTitle">
                 <h3 class="card-title" id="cfgDefTankAmTitle">Colour detail</h3>
                 <div class="choice-row" role="radiogroup" aria-labelledby="cfgDefTankAmTitle" id="cfgDefTankAm">
@@ -804,27 +844,23 @@
                 </div>
                 <label class="field-stack" for="cfgComputeMode"><span>What does the upscaling</span>
                   <select id="cfgComputeMode" class="select">
-                    <option value="auto">Automatic (recommended)</option>
-                    <option value="gpu+npu">Graphics card and NPU</option>
-                    <option value="gpu+npu+cpu">Graphics card, NPU and CPU</option>
-                    <option value="gpu">Graphics card only</option>
-                    <option value="npu">NPU only</option>
+                    <option value="auto">Automatic (Graphics card, CPU fallback)</option>
+                    <option value="gpu">Graphics card (DirectML)</option>
                     <option value="cpu">CPU only</option>
                   </select>
                 </label>
-                <label class="toggle-row" id="cfgUseNpuRow"><input type="checkbox" role="switch" id="cfgUseNpu" aria-describedby="computeNote"> Allow the Intel NPU</label>
                 <p class="muted" id="computeNote" role="status"></p>
                 <label class="toggle-row"><input type="checkbox" role="switch" id="cfgECoresOnly" aria-describedby="cfgECoresHint"> Use only the efficient CPU cores</label>
                 <p class="muted" id="cfgECoresHint">Keeps the upscaler off the fast cores so the PC stays usable. It only matters on Intel CPUs that have them.</p>
                 <label class="field-stack" for="cfgGpuId"><span>Graphics card number</span>
                   <input type="number" id="cfgGpuId" class="input input-number" min="0" max="15" step="1" aria-describedby="cfgGpuHint" />
                 </label>
-                <p class="muted" id="cfgGpuHint">Which card the Vulkan upscaler uses when the PC has more than one. 0 is the first.</p>
+                <p class="muted" id="cfgGpuHint">Choose a card for Graphics card mode. 0 is the first.</p>
               </section>
 
               <section class="card" aria-labelledby="modelsTitle">
                 <h3 class="card-title" id="modelsTitle">AI models</h3>
-                <p class="muted">Fixed. They are the ones that gave the best results.</p>
+                <p class="muted">Light AI uses only the colour model. Fast mode skips all three.</p>
                 <table class="check-table"><tbody>
                   <tr><th scope="row">Colour</th><td><code>4x-PBRify_UpscalerSPANV4</code></td></tr>
                   <tr><th scope="row">Surface</th><td><code>4x-Normal-RG0-DXT5nm</code></td></tr>
@@ -865,15 +901,6 @@
                         <button type="button" class="btn btn-secondary btn-sm" id="btnOpenOutDir">Open</button>
                       </div>
                       <div class="path-meta" id="cfgOutDirMeta"></div>
-                    </div>
-                    <div class="form-group">
-                      <label for="cfgOvCacheDir">AI model cache</label>
-                      <div class="path-input-row">
-                        <input type="text" id="cfgOvCacheDir" class="input" placeholder="Default (in the storage folder)" />
-                        <button type="button" class="btn btn-secondary btn-sm" id="btnBrowseOvCacheDir">Change…</button>
-                        <button type="button" class="btn btn-secondary btn-sm" id="btnOpenOvCacheDir">Open</button>
-                      </div>
-                      <div class="path-meta" id="cfgOvCacheDirMeta"></div>
                     </div>
                   </div>
                 </div>

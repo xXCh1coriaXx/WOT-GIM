@@ -14,7 +14,6 @@ for rel in ("textures/scripts", "unified"):
     p = str(REPO_ROOT / rel)
 
 from textures.scripts import build_mod  # noqa: E402
-from textures.scripts import setup_models  # noqa: E402
 from unified import unified_core  # noqa: E402
 from textures.scripts import verify_mod  # noqa: E402
 from textures.scripts import wot_common  # noqa: E402
@@ -107,12 +106,14 @@ class TestTankScalesAndDefaults(unittest.TestCase):
             ):
                 wotmod_path = build_mod.build_texture_wotmod(
                     "gb01_test", game_dir=str(root), out_dir=str(out_dir), cache_dir=str(out_dir),
-                    tank_spec=spec, src_textures_dir=None, use_ai=False,
+                    tank_spec=spec, src_textures_dir=None, upscale_mode="fast",
                 )
 
             with zipfile.ZipFile(wotmod_path) as zf:
                 names = zf.namelist()
             self.assertFalse(any("_anm" in n.lower() for n in names))
+            self.assertFalse(unified_core.tank_archive_matches(wotmod_path, spec, False, str(root), cfg))
+            cfg["upscale_mode"] = "fast"
             self.assertTrue(unified_core.tank_archive_matches(wotmod_path, spec, False, str(root), cfg))
 
             self.assertTrue(verify_mod.check_texture_wotmods(
@@ -130,21 +131,6 @@ class TestTankScalesAndDefaults(unittest.TestCase):
             self.assertEqual([t[7] for t in spec_with_anm["textures"]], ["AM", "ANM"])
             self.assertFalse(unified_core.tank_archive_matches(wotmod_path, spec_with_anm, False, str(root), cfg))
 
-    def test_install_normal_models_prunes_intermediate_files(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            mdir = Path(tmp)
-            (mdir / setup_models.TEMPLATE_PARAM_NAME).write_text("magic\n", encoding="utf-8")
-            (mdir / f"{setup_models.BLENDED_NORMAL_MODEL}.param").write_text("p", encoding="utf-8")
-            (mdir / f"{setup_models.BLENDED_NORMAL_MODEL}.bin").write_bytes(b"x" * setup_models.EXPECTED_RRDB_BIN_SIZE)
-            for old in setup_models.NORMAL_PTH_SOURCES:
-                (mdir / f"{old}.param").write_text("old", encoding="utf-8")
-                (mdir / f"{old}.bin").write_bytes(b"old")
-
-            setup_models.install_normal_models(mdir, force=False)
-            for old in setup_models.NORMAL_PTH_SOURCES:
-                self.assertFalse((mdir / f"{old}.param").exists())
-                self.assertFalse((mdir / f"{old}.bin").exists())
-            self.assertTrue((mdir / f"{setup_models.BLENDED_NORMAL_MODEL}.bin").is_file())
 
     def test_old_marked_tank_archive_invalidated_without_badge_rules_tag(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -206,7 +192,7 @@ class TestTankScalesAndDefaults(unittest.TestCase):
             ):
                 out_wotmod = build_mod.build_camos_wotmod(
                     game_dir=str(root), out_dir=str(root), cache_dir=str(root),
-                    camo_specs=[camo], mark_badges=True, use_ai=False, src_textures_dir=None,
+                    camo_specs=[camo], mark_badges=True, upscale_mode="fast", src_textures_dir=None,
                 )
             self.assertEqual(calls, [0])
             self.assertTrue(unified_core.archive_badges_current(out_wotmod))

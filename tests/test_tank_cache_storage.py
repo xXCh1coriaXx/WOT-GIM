@@ -17,6 +17,7 @@ IDS = {"a": "a" * 16, "b": "b" * 16, "s": "5" * 16, "u": "e" * 16}
 
 
 def _name(tag: str, model: str = "ultrasharp-4x") -> str:
+    model = {"new": "am~onnx-123", "legacy": "am~abc"}.get(model, model)
     return f"{IDS[tag]}_{'0' * 20}_{model}_2048x2048.png"
 
 
@@ -28,10 +29,10 @@ def _spec(key, rels):
 SPECS = {"alpha": _spec("alpha", ["a", "s"]), "beta": _spec("beta", ["b", "s"]), "gamma": _spec("gamma", ["u"])}
 
 
-def _fake_cache_path(game_dir, nation, vehicle, rel, pkg, model, tw, th, cache_dir, esr_path=None, legacy=False):
+def _fake_cache_path(game_dir, nation, vehicle, rel, pkg, model, tw, th, cache_dir):
     if rel == "u":
         raise OSError("package missing")
-    return os.path.join(cache_dir, _name(rel, "legacy" if legacy else "new"))
+    return os.path.join(cache_dir, _name(rel, "new"))
 
 
 class OwnershipTests(unittest.TestCase):

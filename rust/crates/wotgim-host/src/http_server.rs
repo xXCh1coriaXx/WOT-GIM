@@ -41,7 +41,7 @@ use wotgim_core::replays::{
 };
 use wotgim_core::status::{
     bootstrap_payload, clean_stale_version_packages, get_unified_status, git_info_fast,
-    match_garage_snapshot, native_compute_info, setup_assessment, stale_version_packages,
+    equipped_styles, match_garage_snapshot, native_compute_info, setup_assessment, stale_version_packages,
     storage_payload,
 };
 use wotgim_core::win32::{is_wot_running, open_folder_in_explorer};
@@ -735,7 +735,7 @@ fn handle_get(
                 Ok(c) => c,
                 Err(err) => return send_json(stream, 400, &json!({"error": err}), false, close),
             };
-            let paths = resolve_storage_paths(&cfg, &state.app_root, &state.data_root);
+            let paths = resolve_storage_paths(&cfg, &state.data_root);
             let game_dir = cfg.get("game_dir").and_then(|v| v.as_str()).unwrap_or("");
             if q("rescan") == "1" {
                 clear_all_pkg_caches();
@@ -791,7 +791,14 @@ fn handle_get(
         "/api/game-running" => send_json(stream, 200, &json!({"running": is_wot_running()}), false, close),
 
         "/api/setup" => match load_canonical_config(&state.config_path) {
-            Ok(cfg) => send_json(stream, 200, &setup_assessment(&cfg, &state.app_root, &state.data_root), gzip, close),
+            Ok(cfg) => {
+                // Setup may have installed the runtime or changed the required models.
+                *state.compute_cache.lock().unwrap_or_else(|e| e.into_inner()) = None;
+                let runtime_ok = cfg["upscale_mode"] == "fast"
+                    || run_worker_sync(&state.app_root, &state.config_path, &["probe-compute", "--runtime-only"])
+                        .is_ok_and(|v| v["data"]["installed"] == true);
+                send_json(stream, 200, &setup_assessment(&cfg, &state.app_root, &state.data_root, runtime_ok), gzip, close)
+            }
             Err(err) => send_json(stream, 500, &json!({"error": format!("Could not check this PC: {err}")}), false, close),
         },
 
@@ -932,7 +939,7 @@ fn handle_get(
                 Ok(c) => c,
                 Err(err) => return send_json(stream, 400, &json!({"error": err}), false, close),
             };
-            let paths = resolve_storage_paths(&cfg, &state.app_root, &state.data_root);
+            let paths = resolve_storage_paths(&cfg, &state.data_root);
             let game_dir = cfg.get("game_dir").and_then(|v| v.as_str()).unwrap_or("");
             let info = detect_client_paths(game_dir);
             let limit: usize = if q("limit").is_empty() {
@@ -974,7 +981,7 @@ fn handle_get(
             Ok(cfg) => {
                 let usage = q("usage") != "0";
                 let game_dirs = q("game_dirs") == "1";
-                let body = storage_payload(&cfg, &state.app_root, &state.data_root, usage, game_dirs);
+                let body = storage_payload(&cfg, &state.data_root, usage, game_dirs);
                 send_json(stream, 200, &body, gzip, close)
             }
             Err(err) => send_json(stream, 500, &json!({"error": err}), false, close),
@@ -1132,7 +1139,7 @@ fn handle_tank_textures(
         Ok(c) => c,
         Err(err) => return send_json(stream, 400, &json!({"error": err}), false, close),
     };
-    let paths = resolve_storage_paths(&cfg, &state.app_root, &state.data_root);
+    let paths = resolve_storage_paths(&cfg, &state.data_root);
     let nation = q("nation");
     let vehicle_dir = q("vehicle_dir");
     if nation.is_empty() || vehicle_dir.is_empty() {
@@ -1188,6 +1195,7 @@ fn handle_tank_textures(
         vehicle_dir,
         include_chassis,
         &include_skins_chassis,
+        &equipped_styles().remove(vehicle_dir).unwrap_or_default(),
         am_scale,
         anm_scale,
         true,
@@ -1289,7 +1297,7 @@ fn handle_camo_textures(
         Ok(c) => c,
         Err(err) => return send_json(stream, 400, &json!({"error": err}), false, close),
     };
-    let paths = resolve_storage_paths(&cfg, &state.app_root, &state.data_root);
+    let paths = resolve_storage_paths(&cfg, &state.data_root);
     let selected: std::collections::HashSet<String> = selected_camo_paths(&cfg).into_iter().collect();
     let scale = effective_camo_scale(&cfg) as u32;
     let scale_override = cfg.get("camo_scale").and_then(|v| v.as_i64()).filter(|&n| n == 2 || n == 4);
@@ -1390,7 +1398,7 @@ fn handle_texture_image(
     let Ok(cfg) = load_canonical_config(&state.config_path) else {
         return send_json(stream, 400, &json!({"error": "Invalid config"}), false, close);
     };
-    let paths = resolve_storage_paths(&cfg, &state.app_root, &state.data_root);
+    let paths = resolve_storage_paths(&cfg, &state.data_root);
     let game_dir = cfg.get("game_dir").and_then(|v| v.as_str()).unwrap_or("");
     let entry_raw = q("entry");
     let variant = q("variant");
@@ -1503,7 +1511,7 @@ fn handle_preview(
 ) -> bool {
     let q = |k: &str| req.query.get(k).map(|s| s.as_str()).unwrap_or("").trim();
     let cfg = load_canonical_config(&state.config_path).unwrap_or_else(|_| json!({}));
-    let paths = resolve_storage_paths(&cfg, &state.app_root, &state.data_root);
+    let paths = resolve_storage_paths(&cfg, &state.data_root);
     let fname = q("file");
     if !fname.to_ascii_lowercase().ends_with(".png")
         || fname.contains("..")
@@ -1674,7 +1682,7 @@ fn handle_mutating(
             if let Err(e) = validate_and_normalize_config(&mut merged.candidate, &disk) {
                 return send_json(stream, 400, &json!({"error": e}), false, close);
             }
-            let paths = resolve_storage_paths(&merged.candidate, &state.app_root, &state.data_root);
+            let paths = resolve_storage_paths(&merged.candidate, &state.data_root);
             let game_dir = merged
                 .candidate
                 .get("game_dir")
@@ -1769,7 +1777,7 @@ fn handle_mutating(
 
         ("POST", "/api/actions/apply-core") => {
             if let Ok(cfg) = load_canonical_config(&state.config_path) {
-                let paths = resolve_storage_paths(&cfg, &state.app_root, &state.data_root);
+                let paths = resolve_storage_paths(&cfg, &state.data_root);
                 let game_dir = cfg.get("game_dir").and_then(|v| v.as_str()).unwrap_or("");
                 let st = get_unified_status(game_dir, &paths.out_dir, &cfg, &state.app_root, false);
                 let total = st["sync_plan"]["total_actions"].as_u64().unwrap_or(1);
@@ -1864,7 +1872,7 @@ fn handle_mutating(
 
         ("POST", "/api/setup/run") => {
             let action = payload.get("action").and_then(|v| v.as_str()).unwrap_or("");
-            if !matches!(action, "tools" | "openvino" | "models" | "renderdoc") {
+            if !matches!(action, "tools" | "directml" | "models" | "renderdoc") {
                 return send_json(stream, 400, &json!({"error": "Unknown setup step"}), false, close);
             }
             if state.job_mgr.start_worker_job(
@@ -2233,7 +2241,7 @@ except Exception as err:
 
 fn capture_folder_for_state(state: &ServerState) -> PathBuf {
     let cfg = load_canonical_config(&state.config_path).unwrap_or_else(|_| json!({}));
-    let paths = resolve_storage_paths(&cfg, &state.app_root, &state.data_root);
+    let paths = resolve_storage_paths(&cfg, &state.data_root);
     let base = if !paths.storage_root.is_empty() {
         PathBuf::from(&paths.storage_root)
     } else {
@@ -2400,7 +2408,7 @@ fn is_allowed_open_folder(state: &ServerState, real_target: &Path) -> bool {
         return false;
     }
     let cfg = load_canonical_config(&state.config_path).unwrap_or_else(|_| json!({}));
-    let paths = resolve_storage_paths(&cfg, &state.app_root, &state.data_root);
+    let paths = resolve_storage_paths(&cfg, &state.data_root);
     let mut roots: Vec<PathBuf> = vec![
         state.app_root.clone(),
         state.data_root.clone(),
@@ -2417,7 +2425,6 @@ fn is_allowed_open_folder(state: &ServerState, real_target: &Path) -> bool {
         &paths.cache_dir,
         &paths.attachment_cache_dir,
         &paths.out_dir,
-        &paths.ov_cache_dir,
     ] {
         if !p.trim().is_empty() {
             roots.push(PathBuf::from(p));
@@ -2612,7 +2619,7 @@ mod tests {
         );
         assert!(diag_resp.starts_with("HTTP/1.1 200 OK"));
         let diag: Value = serde_json::from_str(diag_resp.split("\r\n\r\n").nth(1).unwrap()).unwrap();
-        for key in ["hybrid", "e_cores", "total_cores", "igpu_available", "npu_available"] {
+        for key in ["hybrid", "e_cores", "total_cores", "directml"] {
             assert!(diag["compute"].get(key).is_some(), "missing compute.{key}");
         }
 

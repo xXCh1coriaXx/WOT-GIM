@@ -59,17 +59,10 @@ def normalize_shadows(raw: Any) -> ShadowsConfig:
     return shadows
 
 
-def effective_compute_mode(compute_mode: str, use_npu: bool) -> str:
-    """Return effective compute mode string, defaulting to 'auto' and handling use_npu=False."""
-    normalized = "+".join(part.strip().lower() for part in (compute_mode or "auto").split("+") if part.strip())
-    if not normalized:
-        normalized = "auto"
-    if normalized == "auto":
-        return "auto" if use_npu else "auto-no-npu"
-    if use_npu:
-        return normalized
-    parts = [part for part in normalized.split("+") if part != "npu"]
-    return "+".join(parts) if parts else "gpu"
+def effective_compute_mode(compute_mode: str) -> str:
+    from textures.scripts.upscale_runner import effective_texture_compute_mode
+
+    return effective_texture_compute_mode(compute_mode)
 
 
 def ensure_unified_config(config_path: str = DEFAULT_CONFIG_PATH) -> Config:

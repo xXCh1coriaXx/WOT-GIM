@@ -175,10 +175,10 @@ class TestReplayDiskCacheAndPagination(unittest.TestCase):
 
 
 class TestLazyImportsAndBoundedCaches(unittest.TestCase):
-    def test_web_gui_import_does_not_load_numpy_pil_or_openvino(self):
+    def test_web_gui_import_does_not_load_numpy_pil_or_onnxruntime(self):
         code = (
             "import sys; import unified.web_gui; "
-            "print(int('numpy' in sys.modules), int('PIL' in sys.modules), int('openvino' in sys.modules))"
+            "print(int('numpy' in sys.modules), int('PIL' in sys.modules), int('onnxruntime' in sys.modules))"
         )
         proc = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True)
         self.assertEqual(proc.stdout.strip(), "0 0 0")
@@ -251,27 +251,10 @@ class TestLazyImportsAndBoundedCaches(unittest.TestCase):
 
 
 class TestWorkerAndComputeProbe(unittest.TestCase):
-    def test_probe_compute_subprocess_and_disk_cache(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            with mock.patch.dict(os.environ, {app_paths.DATA_DIR_ENV: tmp}):
-                hw_compute.clear_compute_probe_cache()
-                fake_sig = {"openvino_version": "2026.0.0", "adapters": [{"name": "TestGPU", "vendor_id": 0x8086, "vram_bytes": 1 << 30}]}
-                fake_stdout = json.dumps({"event": "result", "ok": True, "data": {
-                    "openvino_devices": ["CPU", "GPU"], "npu_available": False, "igpu_available": True,
-                }}) + "\n"
-                with mock.patch.object(hw_compute, "_compute_probe_signature", return_value=fake_sig), \
-                     mock.patch.object(hw_compute.subprocess, "run", return_value=mock.Mock(returncode=0, stdout=fake_stdout)) as run_mock:
-                    first = hw_compute.detect_compute_devices()
-                    self.assertEqual(first["openvino_devices"], ["CPU", "GPU"])
-                    self.assertTrue(first["igpu_available"])
-                    self.assertEqual(run_mock.call_count, 1)
-
-                    # Cold memory cache, warm disk cache -> no subprocess spawned
-                    hw_compute._detect_compute_devices_cached.cache_clear()
-                    second = hw_compute.detect_compute_devices()
-                    self.assertEqual(second["openvino_devices"], ["CPU", "GPU"])
-                    self.assertEqual(run_mock.call_count, 1)
-                hw_compute.clear_compute_probe_cache()
+    def test_compute_probe_reflects_runtime_install(self):
+        with mock.patch.object(hw_compute, "directml_status", side_effect=[{"ready": False}, {"ready": True}]):
+            self.assertFalse(hw_compute.detect_compute_devices()["directml"]["ready"])
+            self.assertTrue(hw_compute.detect_compute_devices()["directml"]["ready"])
 
     def test_worker_cli_probe_compute_and_verify_json_lines(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -381,7 +364,7 @@ class TestBootstrapAndRouteSafety(unittest.TestCase):
                 expected_cache = storage / "cache_upscaled"
                 self.assertFalse(expected_cache.exists())
                 with mock.patch.object(setup_assistant.hw_compute, "detect_compute_devices",
-                                       return_value={"openvino_devices": []}):
+                                       return_value={"directml": {}}):
                     st, _ = self._req(port, "GET", "/api/setup")
                 self.assertEqual(st, 200)
                 self.assertFalse(expected_cache.exists())
@@ -410,7 +393,7 @@ class TestBootstrapAndRouteSafety(unittest.TestCase):
             missing_cache = Path(tmp) / "missing_parent" / "cache_upscaled"
             cfg = {"game_dir": "", "profile": "stock", "paths": {"custom_folders": True, "cache_dir": str(missing_cache)}}
             with mock.patch.object(setup_assistant.hw_compute, "list_gpu_adapters", return_value=[]), \
-                 mock.patch.object(setup_assistant, "openvino_version", return_value=None):
+                 mock.patch.object(setup_assistant, "directml_version", return_value=None):
                 setup_assistant.assess(cfg)
             self.assertFalse(missing_cache.parent.exists())
 

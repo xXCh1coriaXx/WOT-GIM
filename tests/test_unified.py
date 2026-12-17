@@ -25,7 +25,6 @@ TEXTURES_SCRIPTS = os.path.join(REPO_ROOT, "textures", "scripts")
 SHADOWS_DIR = os.path.join(REPO_ROOT, "shadows")
 
 from textures.scripts import build_mod  # noqa: E402
-from textures.scripts import ov_upscaler  # noqa: E402
 from textures.scripts import wot_common  # noqa: E402
 from unified import unified_core  # noqa: E402
 from unified import verify_unified  # noqa: E402
@@ -47,10 +46,10 @@ GAME_DIR = os.environ.get("WOT_GAME_DIR", r"c:\Games\World_of_Tanks_EU_(2)")
 
 
 from unified.core import deployer as core_deployer, planner as core_planner  # noqa: E402
-from textures.scripts import camo_packer as texture_camo_packer, upscale_runner as texture_upscale_runner  # noqa: E402
+from textures.scripts import camo_packer as texture_camo_packer  # noqa: E402
 
 class TestUnifiedCore(unittest.TestCase):
-    @unittest.skipUnless(os.path.isdir(GAME_DIR), f"WoT client not found at {GAME_DIR}")
+    @unittest.skipUnless(os.path.isfile(os.path.join(GAME_DIR, "res", "packages", "misc.pkg")), "Requires client misc.pkg")
     def test_build_unified_core_wotmod(self):
         cfg = unified_core.ensure_unified_config()
         cfg = {**cfg, "shadows": dict(unified_core.DEFAULT_SHADOWS_CONFIG)}
@@ -212,6 +211,11 @@ class TestUnifiedWebGUI(unittest.TestCase):
             packages.mkdir(parents=True)
             pkg = "vehicles_level_04_hd.pkg"
             entry = "vehicles/british/Test_Tank/_skin/Test/Hull_AM_hd.dds"
+            snapshot = root / "garage.json"
+            snapshot.write_text(json.dumps({"version": 1, "vehicles": [
+                {"vehicle_dir": "Test_Tank", "styles": [{"models_set": "Test"}]}
+            ]}), encoding="utf-8")
+            self.enterContext(mock.patch.dict(os.environ, WOT_GIM_GARAGE_SNAPSHOT=str(snapshot)))
             tank = {"key": "test", "nation": "british", "vehicle_dir": "Test_Tank"}
             cfg = root / "config.json"
             camo, camo_pkg = "vehicles/russian/Camouflage/patch_added.dds", "new_content.pkg"
@@ -262,7 +266,7 @@ class TestUnifiedWebGUI(unittest.TestCase):
                         self.assertEqual(response.read(), icon.getvalue())
                     for endpoint, size in (
                         ("/api/texture-image?" + urlencode({"entry": entry, "pkg": pkg, "variant": "vanilla"}), (1024, 512)),
-                        ("/api/texture-image?" + urlencode({"entry": entry, "variant": "built"}), (2048, 1024)),
+                        ("/api/texture-image?" + urlencode({"entry": entry, "variant": "built"}), (4096, 2048)),
                         ("/api/texture-image?" + urlencode({"entry": camo, "pkg": camo_pkg, "variant": "vanilla"}), (512, 512)),
                         ("/api/texture-image?" + urlencode({"entry": camo, "variant": "built"}), (2048, 2048)),
                         (f"/api/preview?file={cache}&full=1", (4096, 2048)),
@@ -848,29 +852,15 @@ class TestUnifiedWebGUI(unittest.TestCase):
             d3 = verify_mod.sha256_file(p)
             self.assertNotEqual(d1, d3)
 
-        # 3. detect_compute_devices caches OpenVINO probing across calls
-        from textures.scripts import hw_compute
-        hw_compute._detect_compute_devices_cached.cache_clear()
-        with mock.patch.object(hw_compute, "detect_cpu_topology", return_value={"total_cores": 8, "e_cores": 4, "e_core_mask": 0xF}) as topo_mock:
-            a = hw_compute.detect_compute_devices()
-            b = hw_compute.detect_compute_devices()
-            self.assertEqual(topo_mock.call_count, 1)
-            a["openvino_devices"].append("MUTATED")
-            self.assertNotIn("MUTATED", b["openvino_devices"])
-
-        # 4. ov_upscaler.upscale_rgb_openvino aborts promptly when cancel_event is set
-        from textures.scripts import ov_upscaler
+        from textures.scripts import dml_upscaler
         cancel = threading.Event()
         cancel.set()
-        fake_compiled = mock.MagicMock()
-        with mock.patch.object(ov_upscaler, "_resolve_devices", return_value=["CPU"]), \
-             mock.patch.object(ov_upscaler, "_get_compiled_model", return_value=fake_compiled):
-            with self.assertRaises(InterruptedError):
-                ov_upscaler.upscale_rgb_openvino(
-                    Image.new("RGB", (32, 32), (10, 20, 30)),
-                    "4x-PBRify_UpscalerSPANV4",
-                    cancel_event=cancel,
-                )
+        with self.assertRaises(InterruptedError):
+            dml_upscaler.upscale_rgb_cpu(None, "test", cancel_event=cancel)
+
+    def test_legacy_compute_migration(self):
+        for mode in ("gpu+npu", "gpu+npu+cpu", "gpu+cpu", "auto-no-npu", "npu", "npu+cpu"):
+            self.assertEqual(unified_core.effective_compute_mode(mode), "cpu" if mode.startswith("npu") else "auto")
 
     def test_security_hardening_preview_cache_and_duplicate_tank_keys(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -1324,163 +1314,8 @@ class TestUnifiedWebGUI(unittest.TestCase):
             self.assertEqual({job["target"]: job["status"] for job in manager.snapshot()},
                              {"core": "error", "cleanup": "skipped", "native": "skipped"})
 
-    def test_ov_upscaler_shared_pool_concurrent_callers_and_cancel(self):
-        ov_upscaler.reset_tile_pools()
-        try:
-            dev_calls = {"GPU": 0, "NPU": 0, "CPU": 0}
-            dev_lock = threading.Lock()
-            cancel_target = threading.Event()
-            cancel_started = threading.Event()
 
-            class _FakeInferReq:
-                def __init__(self, dev):
-                    self.dev = dev
 
-                def infer(self, inputs):
-                    inp = next(iter(inputs.values()))
-                    with dev_lock:
-                        dev_calls[self.dev] = dev_calls.get(self.dev, 0) + 1
-                    # Detect caller #2 by its distinct red channel (20/255) for deterministic cancel test
-                    if abs(float(inp[0, 0, 0, 0]) - (20.0 / 255.0)) < 0.01:
-                        cancel_started.set()
-                        cancel_target.wait(timeout=1.0)
-                    out = np.repeat(np.repeat(inp, 4, axis=2), 4, axis=3)
-                    return {0: out}
-
-            class _FakeCompiled:
-                def __init__(self, dev):
-                    self.dev = dev
-
-                def create_infer_request(self):
-                    return _FakeInferReq(self.dev)
-
-            def fake_resolve(mode):
-                return ["GPU", "NPU", "CPU"] if "cpu" in mode else ["GPU", "NPU"]
-
-            def fake_compile(_model, dev, **_kwargs):
-                return _FakeCompiled(dev)
-
-            with mock.patch.object(ov_upscaler, "_resolve_devices", side_effect=fake_resolve), \
-                 mock.patch.object(ov_upscaler, "_get_compiled_model", side_effect=fake_compile):
-
-                # 1) 6 concurrent callers on gpu+npu, cancelling caller index 2 mid-flight
-                results = {}
-                errors = {}
-                call_events = {i: (cancel_target if i == 2 else threading.Event()) for i in range(1, 7)}
-
-                def _worker(idx):
-                    color = (idx * 10, idx * 20, idx * 30)
-                    im = Image.new("RGB", (64, 64), color)
-                    try:
-                        results[idx] = ov_upscaler.upscale_rgb_openvino(
-                            im, "dummy-model", compute_mode="gpu+npu", cancel_event=call_events[idx],
-                        )
-                    except BaseException as exc:
-                        errors[idx] = exc
-
-                threads = [threading.Thread(target=_worker, args=(i,)) for i in range(1, 7)]
-                for th in threads:
-                    th.start()
-                self.assertTrue(cancel_started.wait(timeout=2.0))
-                cancel_target.set()
-                for th in threads:
-                    th.join(timeout=5.0)
-
-                self.assertIsInstance(errors.get(2), InterruptedError)
-                for idx in (1, 3, 4, 5, 6):
-                    self.assertNotIn(idx, errors)
-                    out_im = results[idx]
-                    self.assertEqual(out_im.size, (256, 256))
-                    self.assertEqual(out_im.getpixel((0, 0)), (idx * 10, idx * 20, idx * 30))
-                    self.assertEqual(out_im.getpixel((255, 255)), (idx * 10, idx * 20, idx * 30))
-
-                # 2) CPU straggler guard: 1-tile image (< CPU_STRAGGLER_MIN_QUEUE=4) on gpu+npu+cpu skips CPU
-                dev_calls["CPU"] = 0
-                small = Image.new("RGB", (64, 64), (77, 88, 99))
-                out_small = ov_upscaler.upscale_rgb_openvino(small, "dummy-model", compute_mode="gpu+npu+cpu")
-                self.assertEqual(out_small.size, (256, 256))
-                self.assertEqual(out_small.getpixel((0, 0)), (77, 88, 99))
-                self.assertEqual(dev_calls["CPU"], 0)
-        finally:
-            ov_upscaler.reset_tile_pools()
-
-    def test_effective_compute_mode_respects_use_npu_flag(self):
-        cases = [
-            ("", True, "auto"),
-            ("auto", True, "auto"),
-            ("auto", False, "auto-no-npu"),
-            ("gpu+npu", True, "gpu+npu"),
-            ("gpu+npu+cpu", True, "gpu+npu+cpu"),
-            ("npu", True, "npu"),
-            ("gpu", True, "gpu"),
-            ("gpu+npu", False, "gpu"),
-            ("gpu+npu+cpu", False, "gpu+cpu"),
-            ("npu", False, "gpu"),
-            ("gpu", False, "gpu"),
-        ]
-        for mode, use_npu, expected in cases:
-            with self.subTest(mode=mode, use_npu=use_npu):
-                self.assertEqual(unified_core.effective_compute_mode(mode, use_npu), expected)
-
-    def test_global_scheduler_cross_model_and_adaptive_ewma_guard(self):
-        import time
-
-        ov_upscaler.reset_tile_pools()
-        try:
-            dev_calls = {"GPU": 0, "CPU": 0}
-            dev_lock = threading.Lock()
-
-            class _FakeInferReq:
-                def __init__(self, dev):
-                    self.dev = dev
-
-                def infer(self, inputs):
-                    inp = next(iter(inputs.values()))
-                    time.sleep(0.08 if self.dev == "CPU" else 0.002)
-                    with dev_lock:
-                        dev_calls[self.dev] = dev_calls.get(self.dev, 0) + 1
-                    out = np.repeat(np.repeat(inp, 4, axis=2), 4, axis=3)
-                    return {0: out}
-
-            class _FakeCompiled:
-                def __init__(self, dev):
-                    self.dev = dev
-
-                def create_infer_request(self):
-                    return _FakeInferReq(self.dev)
-
-            with mock.patch.object(ov_upscaler, "_resolve_devices", return_value=["GPU", "CPU"]), \
-                 mock.patch.object(ov_upscaler, "_get_compiled_model", side_effect=lambda _m, d, **_kw: _FakeCompiled(d)):
-
-                results = {}
-                errors = {}
-
-                def _run(model_name, color):
-                    try:
-                        im = Image.new("RGB", (512, 512), color)
-                        results[model_name] = ov_upscaler.upscale_rgb_openvino(
-                            im, model_name, compute_mode="auto",
-                        )
-                    except BaseException as exc:
-                        errors[model_name] = exc
-
-                t1 = threading.Thread(target=_run, args=("model-alpha", (30, 60, 90)))
-                t2 = threading.Thread(target=_run, args=("model-beta", (140, 170, 200)))
-                t1.start()
-                t2.start()
-                t1.join(timeout=10.0)
-                t2.join(timeout=10.0)
-
-                self.assertEqual(errors, {})
-                self.assertEqual(results["model-alpha"].size, (2048, 2048))
-                self.assertEqual(results["model-beta"].size, (2048, 2048))
-                self.assertEqual(results["model-alpha"].getpixel((0, 0)), (30, 60, 90))
-                self.assertEqual(results["model-alpha"].getpixel((2047, 2047)), (30, 60, 90))
-                self.assertEqual(results["model-beta"].getpixel((0, 0)), (140, 170, 200))
-                self.assertEqual(results["model-beta"].getpixel((2047, 2047)), (140, 170, 200))
-                self.assertGreater(dev_calls["GPU"], dev_calls["CPU"])
-        finally:
-            ov_upscaler.reset_tile_pools()
 
     def test_job_manager_parallel_targets_with_exclusive_and_dependency_barriers(self):
         import time
@@ -1556,34 +1391,6 @@ class TestUnifiedWebGUI(unittest.TestCase):
         self.assertEqual([j["status"] for j in snap], ["done"] * 5)
         self.assertIn("maps_deploy_end", events)
 
-    def test_auto_compute_mode_vulkan_fallback_when_no_ov_accelerator(self):
-        im = Image.new("RGB", (32, 32), (10, 20, 30))
-        expected_vk = Image.new("RGB", (128, 128), (11, 22, 33))
-        expected_ov = Image.new("RGB", (128, 128), (44, 55, 66))
-
-        with (
-            mock.patch.object(ov_upscaler, "has_openvino_model", return_value=True),
-            mock.patch.object(texture_upscale_runner, "_has_realesrgan_model", return_value=True),
-            mock.patch.object(ov_upscaler, "has_hardware_accelerator", return_value=False),
-            mock.patch.object(texture_upscale_runner, "_run_realesrgan_rgb", return_value=expected_vk) as vk_mock,
-            mock.patch.object(ov_upscaler, "upscale_rgb_openvino", return_value=expected_ov) as ov_mock,
-        ):
-            out = build_mod._upscale_rgb(im, __file__, "ultrasharp-4x", compute_mode="auto")
-            self.assertIs(out, expected_vk)
-            vk_mock.assert_called_once()
-            ov_mock.assert_not_called()
-
-        with (
-            mock.patch.object(ov_upscaler, "has_openvino_model", return_value=True),
-            mock.patch.object(texture_upscale_runner, "_has_realesrgan_model", return_value=True),
-            mock.patch.object(ov_upscaler, "has_hardware_accelerator", return_value=True),
-            mock.patch.object(texture_upscale_runner, "_run_realesrgan_rgb", return_value=expected_vk) as vk_mock,
-            mock.patch.object(ov_upscaler, "upscale_rgb_openvino", return_value=expected_ov) as ov_mock,
-        ):
-            out = build_mod._upscale_rgb(im, __file__, "ultrasharp-4x", compute_mode="auto")
-            self.assertIs(out, expected_ov)
-            ov_mock.assert_called_once()
-            vk_mock.assert_not_called()
 
     def test_core_engine_xml_leaves_cpu_and_io_stock(self):
         with tempfile.TemporaryDirectory() as tmp:

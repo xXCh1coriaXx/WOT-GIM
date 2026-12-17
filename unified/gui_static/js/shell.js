@@ -5,7 +5,7 @@ import { computeApplyState, pendingSetupSteps } from "./apply.js";
 import { tankInfo } from "./tanks.js";
 import { renderActivityQueue, updateBuildingBadges } from "./draft.js";
 import { renderMyTanks } from "./dashboard.js";
-import { switchVehicleView } from "./vehicles.js";
+import { renderAttachmentPackage, renderCamoCatalog, switchVehicleView } from "./vehicles.js";
 import { loadReplayLab, pauseF10Polling } from "./replays.js";
 import { inspector, loadInspector } from "./inspector.js";
 import { loadDiagnostics, loadSetup, loadStorage, showSettingsSection } from "./settings.js";
@@ -62,7 +62,11 @@ export function showPage(page, { restoring = false, focusBack = false, fromHisto
     renderMyTanks();
   }
   if (page === "vehicles") switchVehicleView(state.vehicleView, { fromHistory: true });
-  if (page === "camos") loadCamoCatalog();
+  if (page === "camos") {
+    if (state.camoCatalogLoaded) renderCamoCatalog();
+    else loadCamoCatalog();
+  }
+  if (page === "attachments" && !renderedPending) renderAttachmentPackage();
   if (page === "replays") loadReplayLab();
   if (page === "inspector") loadInspector();
   if (page === "settings") {
@@ -79,10 +83,8 @@ export function showPage(page, { restoring = false, focusBack = false, fromHisto
   }
 }
 
-function bindTabs() {
-  const tabs = [...document.querySelectorAll("[data-tab]")];
-  tabs.forEach((btn) => btn.addEventListener("click", () => showPage(btn.dataset.tab)));
-  document.querySelector(".tab-nav").addEventListener("keydown", (event) => {
+function bindTabKeys(nav, tabs) {
+  nav.addEventListener("keydown", (event) => {
     const index = tabs.indexOf(document.activeElement);
     if (index < 0) return;
     const target = { ArrowRight: (index + 1) % tabs.length, ArrowLeft: (index + tabs.length - 1) % tabs.length,
@@ -90,8 +92,37 @@ function bindTabs() {
     if (target === undefined) return;
     event.preventDefault();
     tabs[target].focus();
-    showPage(tabs[target].dataset.tab);
+    tabs[target].click();
   });
+}
+
+const graphicsHints = {
+  gpanelShadows: "Turning off high-resolution shadows also turns off sharper building and own-tank shadows under Experimental.",
+  gpanelReflections: "Reflections work independently of shadows.",
+  gpanelWater: "Water trails and ground blending can be enabled separately.",
+  gpanelPerformance: "The optimizer uses a native DLL. Review the game version and compatibility warning first.",
+  gpanelLogging: "Turn logging on when troubleshooting. Leave it off to avoid writing diagnostic files.",
+  gpanelExperimental: "Sharper building and own-tank shadows require high-resolution shadows. Enable them under Shadows.",
+};
+
+function bindTabs() {
+  const tabs = [...document.querySelectorAll("[data-tab]")];
+  tabs.forEach((btn) => btn.addEventListener("click", () => showPage(btn.dataset.tab)));
+  bindTabKeys(document.querySelector(".tab-nav"), tabs);
+  const graphics = [...document.querySelectorAll("#graphicsNav button")];
+  const select = (selected) => {
+    for (const btn of graphics) {
+      const active = btn === selected;
+      const panel = btn.getAttribute("aria-controls");
+      btn.setAttribute("aria-selected", String(active));
+      btn.tabIndex = active ? 0 : -1;
+      $(panel).hidden = !active;
+      if (active) $("graphicsHint").textContent = graphicsHints[panel];
+    }
+  };
+  graphics.forEach((btn) => btn.addEventListener("click", () => select(btn)));
+  select(graphics[0]);
+  bindTabKeys($("graphicsNav"), graphics);
   document.addEventListener("click", (event) => {
     const back = event.target.closest("[data-back-to]");
     if (back) {
@@ -426,11 +457,37 @@ function trackFirstStart(model) {
   }
 }
 
+function renderGraphicsChanges(model) {
+  const saved = state.savedConfig?.shadows;
+  const draft = state.draft?.shadows;
+  const rows = [];
+  if (saved && draft) {
+    for (const option of document.querySelectorAll("#panel-shadows [data-option]")) {
+      const key = option.dataset.option;
+      if (Boolean(saved[key]) === Boolean(draft[key])) continue;
+      const label = option.querySelector("strong").firstChild.textContent.trim();
+      rows.push([label, draft[key] ? "Off → On" : "On → Off"]);
+    }
+    const before = saved.atlas_scale ?? 3;
+    const after = draft.atlas_scale ?? 3;
+    if (before !== after) rows.push(["Shadow detail", before + "× → " + after + "×"]);
+  }
+  const summary = $("graphicsChanges");
+  const html = rows.map(([label, change]) =>
+    `<p><strong>${escapeHtml(label)}</strong><span>${escapeHtml(change)}</span></p>`).join("");
+  const message = html || `<p class="muted">${escapeHtml(model.kind === "up-to-date" ? "No pending changes" : model.text || model.title)}</p>`;
+  if (summary._signature !== message) {
+    summary.innerHTML = message;
+    summary._signature = message;
+  }
+}
+
 export function renderApplyArea() {
   const hero = $("applyHero");
   const bar = $("applyBar");
   if (!hero || !bar) return;
   const model = currentApplyState();
+  if (state.page === "shadows") renderGraphicsChanges(model);
   trackFirstStart(model);
   syncGamePolling(model);
   if (state.page === "tanks") renderApplyInto(hero, model, { compact: false });

@@ -8,7 +8,7 @@ WOT G.I.M uses local AI upscaling to bring out crisp detail on your favourite ta
 
 ## What you get
 
-- **4× sharper tanks (up to 8K):** Pick only the tanks you drive and upscale their hull, turret, gun, and tracks locally on your GPU, Intel NPU, or CPU.
+- **4× sharper tanks (up to 8K):** Pick only the tanks you drive and upscale their hull, turret, gun, and tracks locally on your graphics card or CPU.
 <!-- ![Before and after 4x tank texture upscale in the garage](docs/images/showcase-tank-4x.jpg) -->
 - **Sharper camouflages & 3D attachments:** Enhance equipped camo patterns and 3D attachments (2×) per tank.
 - **Extended shadows & sniper focus:** Tank shadows reach 600 m with stable cascade fit, softer edges, sharper distant shadows, and a sniper-view shadow focus.
@@ -26,7 +26,9 @@ WOT G.I.M uses local AI upscaling to bring out crisp detail on your favourite ta
 ## Install & set up in 3 steps
 
 1. **Install WOT G.I.M:** Download `WOT-GIM-Setup-<version>.exe` from the [latest release](https://github.com/xXCh1coriaXx/WOT-GIM/releases/latest) and run it (no admin rights needed). If Windows SmartScreen warns that the installer isn't signed, click **More info → Run anyway**. Pick a **data folder** on a drive with plenty of free space (it can grow past 10 GB) and accept WebView2 or Visual C++ if offered.
-2. **Run the first-start check:** Open **WOT G.I.M** from the Start menu. The **Garage** guides you through confirming your World of Tanks folder (or click **Find it** / **Change…** in **Settings > Game**) and clicking **Install what's missing** to fetch the local AI models, upscaler tools, and OpenVINO.
+2. **Run the first-start check:** Open **WOT G.I.M** from the Start menu. The **Garage** guides you through confirming your World of Tanks folder (or click **Find it** / **Change…** in **Settings > Game**) and clicking **Install what's missing** to fetch the texture converter and any AI downloads needed for your chosen quality.
+
+   In **Settings > Quality**, choose **Full AI** for colour and surface detail, **Light AI** for AI colour only, or **Fast (No AI)** to resize and sharpen without AI downloads. Automatic mode tries DirectML first and falls back to the CPU.
 3. **Improve your first tank:**
    - **Close World of Tanks.**
    - In the **Garage**, click **Add tank**, search by name (accents don't matter) or filter by flag, tier, and class, then click **Add**.

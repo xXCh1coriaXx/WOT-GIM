@@ -366,7 +366,7 @@ pub fn default_config() -> Value {
         "anm_model": DEFAULT_ANM_MODEL,
         "gpu_id": 0,
         "e_cores_only": true,
-        "use_npu": true,
+        "upscale_mode": "ai",
         "compute_mode": "auto",
         "include_camos": true,
         "camo_mark_badges": false,
@@ -377,6 +377,19 @@ pub fn default_config() -> Value {
         "ui": normalize_ui_prefs_value(None),
         "tanks": [],
     })
+}
+
+fn normalize_upscaling(obj: &mut Map<String, Value>) {
+    obj.remove("use_npu");
+    let compute = match obj.get("compute_mode").and_then(Value::as_str) {
+        Some("cpu" | "npu" | "npu+cpu") => "cpu",
+        Some("gpu") => "gpu",
+        _ => "auto",
+    };
+    obj.insert("compute_mode".into(), json!(compute));
+    if !matches!(obj.get("upscale_mode").and_then(Value::as_str), Some("ai" | "light" | "fast")) {
+        obj.insert("upscale_mode".into(), json!("ai"));
+    }
 }
 
 pub fn load_canonical_config(config_path: &Path) -> Result<Value, String> {
@@ -409,7 +422,15 @@ pub fn load_canonical_config(config_path: &Path) -> Result<Value, String> {
     if !obj.contains_key("replay_cam_enabled") {
         obj.insert("replay_cam_enabled".into(), Value::Bool(true));
     }
-    let defs = normalize_defaults(obj.get("defaults"));
+    normalize_upscaling(obj);
+    let mut defs = normalize_defaults(obj.get("defaults"));
+    if obj["upscale_mode"] == "fast" {
+        for key in ["tank_am_scale", "camo_scale"] {
+            if obj.get("defaults").and_then(|d| d.get(key)).is_none() {
+                defs.insert(key.into(), json!(2));
+            }
+        }
+    }
     let sh = normalize_shadows(obj.get("shadows"));
     let has_paths = obj.contains_key("paths");
     let has_ui = obj.contains_key("ui");
@@ -522,12 +543,15 @@ pub fn validate_and_normalize_config(cfg_data: &mut Value, current: &Value) -> R
         .as_object_mut()
         .ok_or_else(|| "Expected a config object".to_string())?;
 
+    if obj.contains_key("upscale_mode") && !matches!(obj["upscale_mode"].as_str(), Some("ai" | "light" | "fast")) {
+        return Err("Invalid upscaling mode".into());
+    }
+    normalize_upscaling(obj);
     if !obj.get("game_dir").map(|v| v.is_string()).unwrap_or(false) {
         return Err("Game directory must be a string".into());
     }
     for key in [
         "e_cores_only",
-        "use_npu",
         "include_camos",
         "camo_mark_badges",
         "replay_cam_enabled",
@@ -714,7 +738,7 @@ const PATCH_SCALAR_KEYS: &[&str] = &[
     "profile",
     "gpu_id",
     "e_cores_only",
-    "use_npu",
+    "upscale_mode",
     "compute_mode",
     "include_camos",
     "camo_mark_badges",
@@ -731,7 +755,7 @@ fn patch_label(path: &str) -> String {
         "profile" => "VRAM streaming profile".into(),
         "gpu_id" => "GPU adapter".into(),
         "e_cores_only" => "E-cores only".into(),
-        "use_npu" => "Use Intel NPU".into(),
+        "upscale_mode" => "Upscaling mode".into(),
         "compute_mode" => "Compute mode".into(),
         "include_camos" => "Include camouflages".into(),
         "camo_mark_badges" => "Camouflage watermark badges".into(),
@@ -1127,66 +1151,20 @@ pub fn merge_config_patch(disk: &Value, payload: &Value) -> Result<MergeResult, 
     })
 }
 
-/// List installed RealESRGAN NCNN & OpenVINO IR models matching `wot_discovery.list_installed_models`.
 pub fn list_installed_models(app_root: &Path) -> Vec<String> {
-    let mut found = HashSet::new();
-    let models_dir = app_root.join("tools").join("realesrgan").join("models");
-    if let Ok(rd) = fs::read_dir(&models_dir) {
-        let mut params = HashSet::new();
-        let mut bins = HashSet::new();
-        for entry in rd.flatten() {
+    let mut all = Vec::new();
+    if let Ok(entries) = fs::read_dir(app_root.join("tools").join("onnx_models")) {
+        for entry in entries.flatten() {
             let path = entry.path();
-            let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
-                continue;
-            };
-            match path.extension().and_then(|s| s.to_str()) {
-                Some(e) if e.eq_ignore_ascii_case("param") => {
-                    params.insert(stem.to_string());
+            if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("onnx"))
+                && entry.metadata().is_ok_and(|m| m.is_file() && m.len() > 0)
+            {
+                if let Some(name) = path.file_stem().and_then(|s| s.to_str()) {
+                    all.push(name.to_owned());
                 }
-                Some(e) if e.eq_ignore_ascii_case("bin") => {
-                    bins.insert(stem.to_string());
-                }
-                _ => {}
             }
-        }
-        for name in params.intersection(&bins) {
-            found.insert(name.clone());
         }
     }
-    let ov_dir = app_root.join("tools").join("openvino_models");
-    if let Ok(rd) = fs::read_dir(&ov_dir) {
-        let mut xmls = HashSet::new();
-        let mut bins = HashSet::new();
-        for entry in rd.flatten() {
-            let path = entry.path();
-            if path.is_dir() {
-                if let Some(dir_name) = path.file_name().and_then(|s| s.to_str()) {
-                    if path.join(format!("{dir_name}.xml")).is_file()
-                        && path.join(format!("{dir_name}.bin")).is_file()
-                    {
-                        found.insert(dir_name.to_string());
-                    }
-                }
-                continue;
-            }
-            let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
-                continue;
-            };
-            match path.extension().and_then(|s| s.to_str()) {
-                Some(e) if e.eq_ignore_ascii_case("xml") => {
-                    xmls.insert(stem.to_string());
-                }
-                Some(e) if e.eq_ignore_ascii_case("bin") => {
-                    bins.insert(stem.to_string());
-                }
-                _ => {}
-            }
-        }
-        for name in xmls.intersection(&bins) {
-            found.insert(name.clone());
-        }
-    }
-    let mut all: Vec<String> = found.into_iter().collect();
     all.sort();
     all
 }
@@ -1194,6 +1172,17 @@ pub fn list_installed_models(app_root: &Path) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn migrate_legacy_upscaling() {
+        for (old, new) in [("auto-no-npu", "auto"), ("gpu+npu", "auto"), ("gpu+npu+cpu", "auto"),
+                           ("gpu+cpu", "auto"), ("npu", "cpu"), ("npu+cpu", "cpu"), ("gpu", "gpu")] {
+            let mut cfg = json!({"compute_mode": old, "use_npu": true});
+            normalize_upscaling(cfg.as_object_mut().unwrap());
+            assert_eq!(cfg, json!({"compute_mode":new, "upscale_mode":"ai"}));
+        }
+    }
+
 
     #[test]
     fn canonical_revision_matches_python() {

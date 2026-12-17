@@ -55,11 +55,14 @@ def resolve_active_tank_specs(
     if config is None or "tanks" not in config or not isinstance(config["tanks"], list):
         return dict(TANK_SPECS)
     tank_package_names(config["tanks"])
+    from unified.garage_sync.reader import equipped_styles
+
+    styles = equipped_styles()
     specs: Dict[str, Dict[str, Any]] = {}
     for entry in config["tanks"]:
         if not include_disabled and not entry.get("enabled", True):
             continue
-        spec = get_tank_spec_dict(entry, game_dir, config=config)
+        spec = get_tank_spec_dict(entry, game_dir, config=config, equipped=styles.get(entry["vehicle_dir"], set()))
         specs[spec["key"]] = spec
     return specs
 
@@ -83,7 +86,6 @@ DEFAULT_MOD_REPO_DIR = str(
 DEFAULT_OUT_DIR = _DATA_OUT_DIR
 DEFAULT_SRC_TEXTURES_DIR = os.path.join(DEFAULT_MOD_REPO_DIR, "src_textures")
 DEFAULT_TEXCONV = os.path.join(DEFAULT_MOD_REPO_DIR, "tools", "texconv.exe")
-DEFAULT_REALESRGAN = os.path.join(DEFAULT_MOD_REPO_DIR, "tools", "realesrgan", "realesrgan-ncnn-vulkan.exe")
 DEFAULT_CACHE_DIR = _DATA_CACHE_DIR
 
 MIP_MARKER_REGIONS: Dict[str, List[Tuple[float, float, float, float]]] = {
@@ -575,8 +577,14 @@ def _read_vanilla_sd(pkg_zips: Dict[str, Any], pkg_lock: Optional[threading.Lock
     return None
 
 
+def check_package_size(staged) -> None:
+    if os.path.getsize(staged) >= 2**31:
+        raise ValueError("A texture package must be smaller than 2 GiB. Choose a lower detail setting.")
+
+
 def replace_owned_package(staged: str, dst: str, meta_id: str) -> None:
     """Recheck ownership after the build or copy, just before publication."""
+    check_package_size(staged)
     conflict = package_owner_error(dst, meta_id)
     if conflict:
         raise ValueError(conflict)

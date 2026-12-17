@@ -4,12 +4,12 @@ Usage:
     python -m unified.worker [--config <path>] <subcommand> [options]
 
 Subcommands:
-    probe-compute   Probe OpenVINO devices in a short-lived child process
+    probe-compute   Probe graphics and CPU devices in a short-lived child process
     apply-core      Build and sync core/tanks/camos/attachments/replay_studio/native
     build           Build a specific target (all, core, camos, replay_studio, attachments, <tank_key>)
     verify          Run unified verification suite
     stock           Restore stock game files and remove WOT G.I.M packages
-    setup-run       Execute one setup_assistant action (tools, openvino, models, renderdoc)
+    setup-run       Execute one setup_assistant action (tools, directml, models, renderdoc)
     migrate         Migrate storage folders and update config.json
     fsr-replay      Launch an FSR 4.1.2 lab replay session
 
@@ -170,15 +170,12 @@ def _install_cancellation(cancel_event: threading.Event) -> None:
 
 
 def _runtime_paths(cfg: Optional[Dict[str, Any]]) -> Dict[str, Any]:
-    from textures.scripts import ov_upscaler
 
     default_cache = app_paths.CACHE_DIR
-    default_ov = app_paths.OV_CACHE_DIR if getattr(ov_upscaler, "_OV_CACHE_DIR_SET", False) else ov_upscaler.OV_CACHE_DIR
     resolved = app_paths.resolve_storage_paths(
         cfg,
         default_out_dir=app_paths.OUT_DIR,
         default_cache_dir=default_cache,
-        default_ov_cache_dir=default_ov,
     )
     if os.path.normcase(os.path.abspath(resolved["cache_dir"])) == os.path.normcase(os.path.abspath(default_cache)):
         resolved["attachment_cache_dir"] = os.path.join(default_cache, "attachments")
@@ -186,20 +183,13 @@ def _runtime_paths(cfg: Optional[Dict[str, Any]]) -> Dict[str, Any]:
 
 
 def _run_probe_compute(args: argparse.Namespace, emitter: _JsonLineEmitter) -> int:
-    if args.no_cache:
-        topo = dict(hw_compute.detect_cpu_topology())
-        probe = hw_compute.probe_openvino_inprocess()
-        data = {
-            **topo,
-            "openvino_devices": list(probe.get("openvino_devices") or []),
-            "npu_available": bool(probe.get("npu_available", False)),
-            "igpu_available": bool(probe.get("igpu_available", False)),
-        }
-        if probe.get("dgpu_name"):
-            data["dgpu_name"] = probe["dgpu_name"]
-        data["directml"] = hw_compute.directml_status()
+    if args.runtime_only:
+        from unified.setup_assistant import directml_version
+
+        data = {"installed": bool(directml_version())}
     else:
-        data = hw_compute.detect_compute_devices()
+        mode = load_config(args.config).get("upscale_mode", "ai") if os.path.isfile(args.config) else "ai"
+        data = hw_compute.detect_compute_devices(mode)
     emitter.emit("result", ok=True, message="ok", data=data)
     return 0
 
@@ -317,7 +307,6 @@ def _run_subjobs(
 
 
 def _build_runtime(cfg: Dict[str, Any], deployment: Any, explicit_mark: Any = None) -> Dict[str, Any]:
-    from textures.scripts import ov_upscaler
     from textures.scripts.attachment_textures import build_attachment_wotmod
     from textures.scripts.build_mod import _sync_wotmod, build_camos_wotmod, build_texture_wotmod
     from textures.scripts.wot_common import CAMOS_META_ID, CAMOS_WOTMOD, CORE_META_ID, tank_meta_id
@@ -344,7 +333,7 @@ def _build_runtime(cfg: Dict[str, Any], deployment: Any, explicit_mark: Any = No
         deployment.require_current()
         fresh = copy.deepcopy(cfg)
         cm = str(fresh.get("compute_mode", "auto"))
-        use_npu = bool(fresh.get("use_npu", True))
+        upscale_mode = fresh.get("upscale_mode", "ai")
         return {
             "cfg": fresh,
             "paths": _runtime_paths(fresh),
@@ -354,9 +343,9 @@ def _build_runtime(cfg: Dict[str, Any], deployment: Any, explicit_mark: Any = No
             "anm_model": fresh.get("anm_model", DEFAULT_ANM_MODEL),
             "gpu_id": int(fresh.get("gpu_id", 0)),
             "e_cores_only": bool(fresh.get("e_cores_only", True)),
-            "use_npu": use_npu,
+            "upscale_mode": upscale_mode,
             "compute_mode": cm,
-            "attachment_compute_mode": effective_compute_mode(cm, use_npu),
+            "attachment_compute_mode": effective_compute_mode(cm),
             "tank_badge_map": {t.get("key"): bool(t.get("mark_badges", False)) for t in fresh.get("tanks", []) if t.get("key")},
             "camo_mark": bool(explicit_mark) if explicit_mark is not None else bool(fresh.get("camo_mark_badges", False)),
         }
@@ -369,7 +358,6 @@ def _build_runtime(cfg: Dict[str, Any], deployment: Any, explicit_mark: Any = No
     def _build_tank(t_key: str, pcb: Any, ce: threading.Event, cpu_workers: int = 0) -> None:
         rt = _load_rt()
         paths = rt["paths"]
-        ov_upscaler.set_ov_cache_dir(paths["ov_cache_dir"])
         all_specs = resolve_albedo_tank_specs(rt["cfg"], rt["game_dir"], include_disabled=True)
         if t_key not in all_specs:
             raise ValueError(f"Unknown build target: {t_key}")
@@ -377,9 +365,9 @@ def _build_runtime(cfg: Dict[str, Any], deployment: Any, explicit_mark: Any = No
         mark = bool(explicit_mark) if explicit_mark is not None else rt["tank_badge_map"].get(t_key, False)
         t_out = build_texture_wotmod(
             tank_key=t_key, game_dir=rt["game_dir"], out_dir=paths["out_dir"], cache_dir=paths["cache_dir"],
-            use_ai=True, mark_badges=mark, rebuild_cache=False, am_model=rt["am_model"], anm_model=rt["anm_model"],
+            mark_badges=mark, rebuild_cache=False, am_model=rt["am_model"], anm_model=rt["anm_model"],
             gpu_id=rt["gpu_id"], tank_spec=spec, progress_cb=pcb, cancel_event=ce, e_cores_only=rt["e_cores_only"],
-            use_npu=rt["use_npu"], compute_mode=rt["compute_mode"], cpu_workers=cpu_workers,
+            upscale_mode=rt["upscale_mode"], compute_mode=rt["compute_mode"], cpu_workers=cpu_workers,
         )
         if rt["mods_dir"]:
             deployment.require_current(game_closed=True)
@@ -400,15 +388,14 @@ def _build_runtime(cfg: Dict[str, Any], deployment: Any, explicit_mark: Any = No
     def _build_camos(pcb: Any, ce: threading.Event, cpu_workers: int = 0) -> None:
         rt = _load_rt()
         paths = rt["paths"]
-        ov_upscaler.set_ov_cache_dir(paths["ov_cache_dir"])
         camos = selected_camo_paths(rt["cfg"])
         specs = resolve_camo_specs(rt["game_dir"], camos, effective_camo_scale(rt["cfg"]))
         if not specs:
             raise ValueError("Select at least one camouflage texture first")
         c_out = build_camos_wotmod(
             game_dir=rt["game_dir"], out_dir=paths["out_dir"], cache_dir=paths["cache_dir"],
-            use_ai=True, rebuild_cache=False, am_model=rt["am_model"], gpu_id=rt["gpu_id"],
-            progress_cb=pcb, cancel_event=ce, e_cores_only=rt["e_cores_only"], use_npu=rt["use_npu"],
+            rebuild_cache=False, am_model=rt["am_model"], gpu_id=rt["gpu_id"],
+            progress_cb=pcb, cancel_event=ce, e_cores_only=rt["e_cores_only"], upscale_mode=rt["upscale_mode"],
             compute_mode=rt["compute_mode"], camo_specs=specs, mark_badges=rt["camo_mark"], cpu_workers=cpu_workers,
         )
         if rt["mods_dir"]:
@@ -419,13 +406,12 @@ def _build_runtime(cfg: Dict[str, Any], deployment: Any, explicit_mark: Any = No
     def _build_attachments(pcb: Any, ce: threading.Event) -> None:
         rt = _load_rt()
         paths = rt["paths"]
-        ov_upscaler.set_ov_cache_dir(paths["ov_cache_dir"])
         ids = selected_attachment_ids(rt["cfg"])
         if not ids:
             raise ValueError("Select at least one 3D attachment first")
         assets = resolve_selected_attachment_textures(rt["game_dir"], ids)
         output = build_attachment_wotmod(
-            rt["game_dir"], paths["out_dir"], assets, compute_mode=rt["attachment_compute_mode"],
+            rt["game_dir"], paths["out_dir"], assets, upscale_mode=rt["upscale_mode"], compute_mode=rt["attachment_compute_mode"],
             e_cores_only=rt["e_cores_only"], progress_cb=pcb, cancel_event=ce, cache_dir=paths["attachment_cache_dir"],
             gpu_id=rt["gpu_id"], scale=effective_attachment_scale(rt["cfg"]),
         )
@@ -758,7 +744,6 @@ def _run_migrate(args: argparse.Namespace, emitter: _JsonLineEmitter, cancel_eve
             "custom_folders": bool(args.custom_folders),
             "cache_dir": args.cache_dir or "",
             "out_dir": args.out_dir or "",
-            "ov_cache_dir": args.ov_cache_dir or "",
         }
     with CONFIG_IO_LOCK:
         cfg = ensure_unified_config(args.config)
@@ -770,7 +755,7 @@ def _run_migrate(args: argparse.Namespace, emitter: _JsonLineEmitter, cancel_eve
     needs_move = bool(args.move_files) and any(
         os.path.normcase(os.path.realpath(old_paths[k])) != os.path.normcase(os.path.realpath(new_paths[k]))
         and os.path.isdir(old_paths[k])
-        for k in ("cache_dir", "out_dir", "ov_cache_dir")
+        for k in ("cache_dir", "out_dir")
     )
     pcb = _make_progress_cb(emitter, "storage:migrate", "migrate")
     if not needs_move:
@@ -818,8 +803,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--config", default=DEFAULT_CONFIG_PATH, help="Path to config.json")
     sub = parser.add_subparsers(dest="command", required=True)
 
-    p_probe = sub.add_parser("probe-compute", help="Probe OpenVINO compute devices")
-    p_probe.add_argument("--no-cache", action="store_true", help="Bypass disk cache and probe OpenVINO directly")
+    sub.add_parser("probe-compute", help="Probe CPU and graphics devices").add_argument("--runtime-only", action="store_true")
 
     p_att = sub.add_parser("attachment-assets", help="Resolve 3D attachment textures (JSON)")
     p_att.add_argument("--ids", required=True, help="Comma-separated attachment definition ids")
@@ -839,14 +823,13 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("stock", help="Restore stock game files")
 
     p_setup = sub.add_parser("setup-run", help="Run a setup assistant action")
-    p_setup.add_argument("--action", required=True, choices=("tools", "openvino", "models", "renderdoc"))
+    p_setup.add_argument("--action", required=True, choices=("tools", "directml", "models", "renderdoc"))
 
     p_mig = sub.add_parser("migrate", help="Migrate storage folders")
     p_mig.add_argument("--paths-json", default=None)
     p_mig.add_argument("--storage-root", default="")
     p_mig.add_argument("--cache-dir", default="")
     p_mig.add_argument("--out-dir", default="")
-    p_mig.add_argument("--ov-cache-dir", default="")
     p_mig.add_argument("--custom-folders", action="store_true")
     p_mig.add_argument("--move-files", dest="move_files", action="store_true", default=True)
     p_mig.add_argument("--no-move-files", dest="move_files", action="store_false")

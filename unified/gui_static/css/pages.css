@@ -1250,37 +1250,42 @@
   position: relative;
   display: grid;
   place-items: center;
-  width: 108px;
-  height: 108px;
+  width: 132px;
+  height: 132px;
   margin-bottom: 20px;
+}
+
+.startup-emblem-wrap::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: repeating-conic-gradient(var(--border-control) 0deg 1deg, transparent 1deg 6deg);
+  mask-image: radial-gradient(closest-side, transparent 91%, black 92%);
 }
 
 .startup-ring {
   position: absolute;
   border-radius: 50%;
-  border: 2px solid transparent;
+  mask-image: radial-gradient(closest-side, transparent 93%, black 95%);
 }
 
 .startup-ring-outer {
-  inset: 0;
-  border-top-color: var(--accent);
-  border-right-color: rgba(242, 83, 34, 0.35);
-  border-bottom-color: rgba(255, 255, 255, 0.06);
+  inset: 10px;
+  background: conic-gradient(from 25deg, var(--accent-soft) 220deg, var(--accent) 348deg, var(--gold) 360deg);
 }
 
 .startup-ring-inner {
-  inset: 11px;
-  border-left-color: var(--accent);
-  border-bottom-color: rgba(242, 83, 34, 0.28);
-  border-top-color: rgba(255, 255, 255, 0.05);
+  inset: 20px;
+  background: repeating-conic-gradient(var(--accent) 0deg 38deg, transparent 38deg 120deg);
 }
 
 .booting .startup-ring-outer {
-  animation: startup-orbit 1.4s cubic-bezier(0.45, 0.15, 0.55, 0.85) infinite;
+  animation: startup-orbit 1.2s linear infinite;
 }
 
 .booting .startup-ring-inner {
-  animation: startup-orbit-rev 2.1s linear infinite;
+  animation: startup-orbit 2.4s linear infinite reverse;
 }
 
 .startup-emblem {
@@ -1290,7 +1295,7 @@
 }
 
 .booting .startup-emblem {
-  animation: startup-emblem-in 0.38s cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: startup-emblem-in 0.24s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 .startup-wordmark {
@@ -1313,9 +1318,9 @@
 
 .startup-bar {
   position: relative;
-  width: 196px;
-  height: 3px;
-  border-radius: 999px;
+  width: min(260px, 80vw);
+  height: 5px;
+  mask-image: repeating-linear-gradient(90deg, black 0 11px, transparent 11px 13px);
   background: var(--border);
   overflow: hidden;
 }
@@ -1323,13 +1328,12 @@
 .startup-bar-fill {
   position: absolute;
   inset: 0 auto 0 0;
-  width: 42%;
-  border-radius: 999px;
-  background: linear-gradient(90deg, transparent, var(--accent), #ffb895);
+  width: 40%;
+  background: linear-gradient(90deg, transparent, var(--accent) 80%, var(--gold));
 }
 
 .booting .startup-bar-fill {
-  animation: startup-sweep 1.15s ease-in-out infinite;
+  animation: startup-sweep 1.2s linear -0.3s infinite;
 }
 
 .startup-detail {
@@ -1342,30 +1346,26 @@
   to { transform: rotate(360deg); }
 }
 
-@keyframes startup-orbit-rev {
-  to { transform: rotate(-360deg); }
-}
-
 @keyframes startup-emblem-in {
   from { opacity: 0; transform: scale(0.84); }
   to { opacity: 1; transform: scale(1); }
 }
 
 @keyframes startup-sweep {
-  0% { transform: translateX(-110%); }
-  100% { transform: translateX(260%); }
+  from { transform: translateX(-100%); }
+  to { transform: translateX(250%); }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  /* The ring still turns: it is small and the only sign that the app is working. */
+  /* Keep one local activity cue without zooming or moving the whole screen. */
 
   .reload-overlay,
   .startup-overlay,
   .app-shell { transition: none; transform: none; }
-  .booting .startup-ring-outer,
+  .booting .startup-ring-outer { animation-duration: 2.4s; }
   .booting .startup-ring-inner,
-  .booting .startup-emblem,
-  .booting .startup-bar-fill { animation: none; }
+  .booting .startup-emblem { animation: none; }
+  .booting .startup-bar { display: none; }
 }
 
 /* Frame Inspector */
@@ -1539,13 +1539,57 @@
 }
 
 .progress-fill.indeterminate {
-  opacity: 0.5;
+  background: var(--accent-soft);
+}
+
+/* Keep short requests invisible and let the existing startup screen own boot. */
+.request-track {
+  position: absolute;
+  inset: auto 0 0;
+  height: 3px;
+  overflow: hidden;
+  pointer-events: none;
+  opacity: 0;
+}
+
+.request-pending:not(.booting):not(.reloading) .request-track {
+  opacity: 1;
+  transition: opacity 0s 160ms;
+  background: var(--accent-soft);
+}
+
+#comparisonStatus[aria-busy="true"]::before {
+  content: "";
+  display: inline-block;
+  width: 1em;
+  height: 1em;
+  margin-right: 0.6em;
+  vertical-align: middle;
+  border: 2px solid var(--accent-soft);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .request-pending .request-track::after,
+  .progress-fill::after,
+  .queue-fill.running::after {
+    content: "";
+    display: block;
+    width: 40%;
+    height: 100%;
+    background: linear-gradient(90deg, transparent, var(--accent-hover), transparent);
+    animation: startup-sweep 1.25s linear infinite;
+  }
+
+  .progress-fill, .queue-fill.running { overflow: hidden; }
+  #comparisonStatus[aria-busy="true"]::before { animation: reload-spin 0.85s linear infinite; }
 }
 
 .apply-actions {
   display: flex;
-  flex-direction: column;
-  align-items: flex-end;
+  flex-flow: row wrap;
+  align-items: center;
   gap: var(--space-2);
 }
 
@@ -1561,7 +1605,7 @@
 .btn-go {
   appearance: none;
   border: 1px solid var(--accent-edge);
-  background: linear-gradient(var(--accent-deep), #9b3000);
+  background: linear-gradient(#ed8227, #b63209);
   color: var(--on-accent);
   font-family: var(--font-heading);
   font-weight: 700;
@@ -1581,57 +1625,18 @@
   cursor: not-allowed;
 }
 
-/* The hero: centred on the Garage, with the angled ends. */
-
 .apply-hero {
-  flex-direction: column;
-  justify-content: center;
-  text-align: center;
-  padding: var(--space-5) 0 var(--space-5);
-}
-
-.apply-hero .apply-copy {
-  flex: none;
-  max-width: 720px;
-}
-
-.apply-hero .apply-title {
-  font-size: var(--text-2xl);
-}
-
-.apply-hero .apply-text {
-  font-size: var(--text-md);
-}
-
-.apply-hero .apply-notes {
-  display: inline-block;
-  text-align: left;
-}
-
-.apply-hero .apply-progress {
-  justify-content: center;
-}
-
-.apply-hero .apply-actions,
-.apply-hero .apply-links {
-  align-items: center;
-  justify-content: center;
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: linear-gradient(115deg, var(--panel-top), var(--panel-bottom));
 }
 
 .apply-hero .apply-main {
-  min-width: 260px;
-  padding: var(--space-3) var(--space-6);
-  font-size: var(--text-xl);
-  clip-path: polygon(14px 0, calc(100% - 14px) 0, 100% 50%, calc(100% - 14px) 100%, 14px 100%, 0 50%);
+  padding: var(--space-2) var(--space-5);
+  font-size: var(--text-lg);
 }
 
-/* The angled ends would hide the focus ring, so a focused hero button is drawn square. */
-
-.apply-hero .apply-main:focus-visible {
-  clip-path: none;
-}
-
-/* The bar on every other page: one thin row. */
 
 .apply-bar {
   padding: var(--space-2) var(--space-5);
@@ -1680,15 +1685,9 @@
 }
 .replay-row:is(:hover, :focus-visible)::after { opacity: 1; }
 
-.apply-bar .apply-actions {
-  flex-direction: row;
-  align-items: center;
-}
-
 .apply-bar .apply-main {
   padding: var(--space-2) var(--space-4);
   font-size: var(--text-md);
-  background: var(--accent-deep);
 }
 
 /* Dialogs */
@@ -1918,7 +1917,7 @@ input[type="checkbox"][role="switch"]:disabled {
   appearance: none;
   display: block;
   padding: var(--space-3) var(--space-4);
-  background: var(--panel-bottom);
+  background: linear-gradient(115deg, var(--panel-top), var(--panel-bottom));
   border: 1px solid var(--border);
   border-radius: var(--radius);
   color: var(--text-main);
@@ -1957,7 +1956,7 @@ input[type="checkbox"][role="switch"]:disabled {
   position: relative;
   display: flex;
   flex-direction: column;
-  height: 152px;
+  min-height: 210px;
   padding: var(--space-3);
   overflow: hidden;
   border: 1px solid var(--border);
@@ -1968,7 +1967,7 @@ input[type="checkbox"][role="switch"]:disabled {
   font: inherit;
   text-align: left;
   content-visibility: auto;
-  contain-intrinsic-size: 280px 152px;
+  contain-intrinsic-size: 280px 210px;
   transition: border-color 0.15s;
 }
 
@@ -1987,10 +1986,12 @@ button.tank-card:hover,
   width: 100%;
   height: 100%;
   object-fit: cover;
-  object-position: right center;
   pointer-events: none;
   z-index: 0;
 }
+
+.tank-card .tank-flag { height: 139px; }
+.vehicle-slot .tank-flag { height: 65px; }
 
 .tank-card > :not(.tank-flag):not(.tank-art) {
   position: relative;
@@ -2002,6 +2003,10 @@ button.tank-card:hover,
 }
 
 .tank-card-top {
+  align-self: flex-start;
+  background: var(--bg-base);
+  padding: 0 var(--space-2);
+  border-radius: var(--radius);
   display: flex;
   align-items: center;
   gap: var(--space-1);
@@ -2022,9 +2027,9 @@ button.tank-card:hover,
 .tank-art {
   position: absolute;
   top: var(--space-2);
-  right: var(--space-3);
-  max-width: 60%;
-  height: 92px;
+  right: 3%;
+  width: 90%;
+  height: 132px;
   object-fit: contain;
   pointer-events: none;
   z-index: 1;
@@ -2032,10 +2037,11 @@ button.tank-card:hover,
 
 .tank-card-name {
   margin-top: auto;
+  padding-top: 112px;
   font-family: var(--font-heading);
   font-size: var(--text-lg);
   font-weight: 700;
-  letter-spacing: 0.04em;
+  letter-spacing: 0.015em;
   text-transform: uppercase;
   overflow-wrap: anywhere;
 }
@@ -2055,14 +2061,43 @@ button.tank-card:hover,
 
 .tank-card-add {
   height: auto;
-  min-height: 200px;
-  contain-intrinsic-size: 280px 200px;
+  min-height: 246px;
+  contain-intrinsic-size: 280px 246px;
   gap: var(--space-1);
 }
 
 .tank-card-add .btn {
   align-self: flex-start;
   margin-top: var(--space-2);
+}
+
+#myTanksGrid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+#myTanksGrid.compact { grid-template-columns: 1fr; gap: var(--space-1); }
+#garageList[aria-pressed="true"] { border-color: var(--gold); color: var(--gold); }
+
+.compact .tank-card {
+  min-height: 78px;
+  contain-intrinsic-size: auto 78px;
+  flex-direction: row;
+  align-items: center;
+  gap: var(--space-3);
+  padding-left: 174px;
+}
+.compact .tank-flag { width: 158px; height: 100%; }
+.compact .tank-art { left: 0; top: 0; width: 160px; height: 100%; }
+.compact .tank-card-name { padding: 0; margin: 0; }
+.compact .tank-card-top { align-self: center; }
+.compact .tank-card-status { margin-left: auto; }
+
+@media (max-width: 900px) {
+  #myTanksGrid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+@media (max-width: 640px) {
+  #myTanksGrid { grid-template-columns: 1fr; }
+  .compact .tank-card { padding-left: 100px; flex-wrap: wrap; gap: var(--space-1); }
+  .compact .tank-flag, .compact .tank-art { width: 96px; }
+  .compact .tank-card-status { width: 100%; }
 }
 
 /* Filter buttons on Add tank. */
@@ -2138,12 +2173,47 @@ button.tank-card:hover,
   margin-bottom: var(--space-3);
 }
 
+.vehicle-rail {
+  position: relative;
+  display: flex;
+  gap: var(--space-2);
+  margin-bottom: var(--space-3);
+  overflow-x: auto;
+  padding: var(--space-1);
+}
+
+.vehicle-slot {
+  position: relative;
+  flex: 1 0 126px;
+  max-width: 225px;
+  height: 90px;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg-surface);
+  color: var(--text-main);
+  cursor: pointer;
+}
+
+.vehicle-slot:hover { border-color: var(--border-control); }
+.vehicle-slot[aria-pressed="true"] { border-color: var(--accent); color: var(--gold); }
+.slot-art { position: relative; z-index: 1; width: 100%; height: 65px; object-fit: contain; }
+.vehicle-slot span {
+  display: block;
+  padding: 0 var(--space-2);
+  font: 600 var(--text-md) var(--font-heading);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .tank-switcher .select {
-  min-width: 260px;
+  min-width: min(260px, 100%);
 }
 
 .tank-head {
-  background: var(--flag) left center / auto 220% no-repeat, linear-gradient(180deg, var(--panel-top), var(--panel-bottom));
+  background: linear-gradient(90deg, transparent, var(--panel-bottom) 64%), var(--flag) left center / auto 140% no-repeat, linear-gradient(180deg, var(--panel-top), var(--panel-bottom));
   flex-direction: row;
   flex-wrap: wrap;
   align-items: center;
@@ -2270,11 +2340,61 @@ button.tank-card:hover,
 /* ---- Graphics page ---- */
 
 .graphics-page {
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-4);
-  max-width: 920px;
+  max-width: 1140px;
   margin: 0 auto;
+}
+
+.graphics-nav {
+  display: flex;
+  gap: var(--space-1);
+  flex-wrap: wrap;
+}
+
+.graphics-nav button, .atlas-scale-wrap span {
+  display: block;
+  background: linear-gradient(var(--bg-hover), var(--bg-surface));
+  color: var(--text-main);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  font: 700 var(--text-md) var(--font-heading);
+  padding: var(--space-2) var(--space-4);
+  cursor: pointer;
+}
+
+.graphics-nav button:hover, .atlas-scale-wrap label:hover span {
+  border-color: var(--border-control);
+}
+
+.graphics-nav button[aria-selected="true"], .atlas-scale-wrap input:checked + span {
+  color: var(--gold);
+  border-color: var(--accent-edge);
+  background: linear-gradient(var(--accent-soft), var(--bg-elevated));
+}
+
+.graphics-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.85fr) minmax(0, 1fr);
+  align-items: start;
+  gap: var(--space-4);
+}
+
+.graphics-side, #graphicsChanges {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.graphics-side { position: sticky; top: 76px; }
+.graphics-side p { margin: 0; }
+.graphics-options .option-group { gap: var(--space-1); }
+#graphicsChanges span { display: block; color: var(--amber); }
+
+@media (max-width: 900px) {
+  .graphics-layout { grid-template-columns: minmax(0, 1fr); }
+  .graphics-side { position: static; }
+  .graphics-nav button { padding: var(--space-2); }
 }
 
 .graphics-page .fold {
@@ -2301,6 +2421,7 @@ button.tank-card:hover,
 
 .option-main {
   display: flex;
+  flex-direction: row-reverse;
   flex: 1;
   align-items: flex-start;
   gap: var(--space-3);
@@ -2313,13 +2434,14 @@ button.tank-card:hover,
 }
 
 .option-text {
+  flex: 1;
   display: block;
   min-width: 0;
 }
 
 .option-text strong {
   display: block;
-  font-size: var(--text-md);
+  font-size: var(--text-lg);
 }
 
 .option-desc {
@@ -2330,11 +2452,13 @@ button.tank-card:hover,
 }
 
 .option-cost {
-  color: var(--text-dim);
+  display: block;
+  margin-top: var(--space-1);
+  color: var(--gold);
 }
 
+.option .sh-state:empty { display: none; }
 .option .sh-state {
-  min-width: 96px;
   text-align: right;
 }
 
@@ -2343,17 +2467,24 @@ button.tank-card:hover,
   margin-top: var(--space-1);
 }
 
+.option[data-option="universal_atlas"] { flex-wrap: wrap; }
 .atlas-scale-wrap {
-  align-self: center;
+  display: flex;
+  order: 2;
+  flex: 1 0 100%;
+  gap: var(--space-1);
+  padding: 0;
+  margin: 0;
+  border: 0;
 }
+.atlas-scale-wrap legend { padding: 0; margin-bottom: var(--space-1); }
+.atlas-scale-wrap label { position: relative; }
+.atlas-scale-wrap input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+.atlas-scale-wrap input:focus-visible + span { outline: 2px solid var(--accent-hover); outline-offset: 2px; }
+.atlas-scale-wrap:disabled { opacity: .55; }
 
 .danger-zone {
   border-color: var(--border-strong);
-}
-
-.danger-zone h2 {
-  margin: 0;
-  font-size: var(--text-lg);
 }
 
 .danger-zone p {
@@ -2582,10 +2713,6 @@ button.tank-card:hover,
 }
 
 /* Graphics: which options are only a .wotmod package and which change the game program. */
-.graphics-preset {
-  align-items: center;
-  margin-bottom: var(--space-3);
-}
 
 .tier-badge {
   margin-left: var(--space-2);

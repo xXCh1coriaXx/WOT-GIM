@@ -30,7 +30,7 @@ class Config(TypedDict, total=False):
     include_camos: bool
     mark_badges: bool
     compute_mode: str
-    use_npu: bool
+    upscale_mode: str
 
 
 class ApplyPlan(TypedDict):

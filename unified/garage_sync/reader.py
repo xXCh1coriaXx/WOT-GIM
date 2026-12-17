@@ -41,6 +41,22 @@ def load_garage_snapshot(snapshot_path: Optional[str] = None) -> Optional[Dict[s
     return data
 
 
+def equipped_styles() -> dict[str, set[str]]:
+    """Read the equipped model sets across seasons without scanning game packages."""
+    snapshot = load_garage_snapshot()
+    if not snapshot:
+        return {}
+    return {
+        vehicle["vehicle_dir"].strip(): {
+            style["models_set"].strip().lower()
+            for style in _records(vehicle.get("styles"))
+            if isinstance(style, dict) and isinstance(style.get("models_set"), str) and style["models_set"].strip()
+        }
+        for vehicle in snapshot["vehicles"]
+        if isinstance(vehicle, dict) and isinstance(vehicle.get("vehicle_dir"), str)
+    }
+
+
 def _camo_lookup(game_dir: str) -> Dict[str, str]:
     """Build case-insensitive texture-path -> canonical CamoTexture.entry lookup."""
     if not game_dir or not detect_client_paths(game_dir).get("valid"):

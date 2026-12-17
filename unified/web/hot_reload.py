@@ -13,12 +13,12 @@ from typing import Any, Dict, Tuple
 _REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 _CODE_ROOTS = tuple(os.path.normcase(os.path.join(_REPO_ROOT, *rel)) + os.sep
                     for rel in (("unified",), ("textures",), ("shadows",), ("frame_inspector",)))
-# Code that live objects depend on: the window, tray and server loop, or loaded OpenVINO models.
+# Code that live objects depend on: the window, tray and server loop, or loaded DirectML models.
 # Editing any of these needs a new process. desktop_shell is still re-imported for the new
 # handlers; it is listed because the open window keeps running the copy it started with.
 _PROCESS_FILES = tuple(os.path.normcase(os.path.join(_REPO_ROOT, *rel.split("/"))) for rel in (
     "client_manifest.json", "unified/web_gui.py", "unified/tray_gui.py", "unified/web/hot_reload.py", "unified/web/desktop_shell.py",
-    "textures/scripts/ov_upscaler.py", "textures/scripts/hw_compute.py"))
+    "textures/scripts/dml_upscaler.py", "textures/scripts/fast_upscaler.py", "textures/scripts/hw_compute.py"))
 _KEEP_FILES = frozenset(p for p in _PROCESS_FILES if not p.endswith("desktop_shell.py"))
 _LOCK = threading.Lock()
 

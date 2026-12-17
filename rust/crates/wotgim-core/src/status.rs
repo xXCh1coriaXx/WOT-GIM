@@ -213,6 +213,34 @@ pub fn load_garage_snapshot() -> Option<Value> {
     Some(data)
 }
 
+pub fn equipped_styles() -> HashMap<String, BTreeSet<String>> {
+    let Some(snapshot) = load_garage_snapshot() else { return HashMap::new() };
+    snapshot["vehicles"].as_array().into_iter().flatten().filter_map(|v| {
+        let dir = v.get("vehicle_dir")?.as_str()?.trim();
+        let styles = v.get("styles").and_then(Value::as_array).into_iter().flatten()
+            .filter_map(|s| s.get("models_set")?.as_str())
+            .map(|s| s.trim().to_lowercase()).filter(|s| !s.is_empty()).collect();
+        Some((dir.to_owned(), styles))
+    }).collect()
+}
+
+fn tank_styles_match(meta: &WotmodMeta, equipped: &BTreeSet<String>) -> bool {
+    if meta.meta_xml.contains("[styles:") {
+        let names = equipped.iter().cloned().collect::<Vec<_>>().join("\n");
+        let digest = hex_lower(&Sha256::digest(names.as_bytes()));
+        return meta.meta_xml.contains(&format!("[styles:{digest}]"));
+    }
+    // Older builds have no selection tag. Inspect their existing archive index.
+    let names: BTreeSet<String> = meta.dds_entries.iter().filter_map(|entry| {
+        let mut parts = entry.split('/').skip(4);
+        match parts.next()? {
+            "_skin" | "_skins" => Some(parts.next()?.to_owned()),
+            _ => None,
+        }
+    }).collect();
+    &names == equipped
+}
+
 pub fn garage_summary() -> Value {
     let Some(snap) = load_garage_snapshot() else {
         return json!({
@@ -950,6 +978,9 @@ pub fn get_unified_status(
         .unwrap_or(true)
         && !camo_paths.is_empty();
 
+    let mode = cfg["upscale_mode"].as_str().unwrap_or("ai");
+    let marker = format!("[upscale:{mode}]");
+    let mode_matches = |xml: &str| xml.contains(&marker) || (mode == "ai" && !xml.contains("[upscale:"));
     let inspect_pkg = |w_name: &str| -> (bool, bool, bool, u64) {
         let repo_p = Path::new(out_dir).join(w_name);
         let client_p = if mods_dir.is_empty() {
@@ -1010,6 +1041,8 @@ pub fn get_unified_status(
     });
 
     // Tanks
+    let styles = equipped_styles();
+    let no_styles = BTreeSet::new();
     let mut tanks_list = Vec::new();
     let mut tanks_build = Vec::new();
     let mut tanks_sync = Vec::new();
@@ -1033,7 +1066,10 @@ pub fn get_unified_status(
                 .and_then(|v| v.as_bool())
                 .unwrap_or(false);
             let has_dds = meta.as_ref().map(|m| !m.dds_entries.is_empty()).unwrap_or(false);
-            let matches = built && has_dds && marked == want_badges;
+            let dir = entry.get("vehicle_dir").and_then(Value::as_str).unwrap_or("");
+            let equipped = styles.get(dir).unwrap_or(&no_styles);
+            let matches = built && has_dds && marked == want_badges
+                && meta.as_ref().is_some_and(|m| mode_matches(&m.meta_xml) && tank_styles_match(m, equipped));
             let rebuild = built && !matches;
             let synced = copy_synced && matches;
 
@@ -1094,7 +1130,7 @@ pub fn get_unified_status(
         .unwrap_or(false);
     let selection_matches = include_camos
         && camos_built
-        && c_meta.as_ref().map(|m| !m.dds_entries.is_empty()).unwrap_or(false);
+        && c_meta.as_ref().map(|m| mode_matches(&m.meta_xml) && !m.dds_entries.is_empty()).unwrap_or(false);
     let camos_rebuild = camos_built && include_camos && (!selection_matches || camos_marked != want_camo_badges);
     let camos_synced = camos_copy_synced && selection_matches && !camos_rebuild;
     let camo_scale_override = cfg
@@ -1120,6 +1156,9 @@ pub fn get_unified_status(
     // Attachments
     let att_ids = selected_attachment_ids(cfg);
     let (att_built, att_synced, att_client_exists, att_size) = inspect_pkg(ATTACHMENT_WOTMOD);
+    let att_built = att_built && read_wotmod_meta(&Path::new(out_dir).join(ATTACHMENT_WOTMOD))
+        .is_some_and(|m| mode_matches(&m.meta_xml));
+    let att_synced = att_built && att_synced;
     let att_action = if !att_ids.is_empty() {
         if !att_built {
             "build"
@@ -1445,9 +1484,9 @@ pub fn native_compute_info(app_root: &Path) -> Value {
         "igpu_available": igpu_available,
         "igpu_name": igpu_name,
         "dgpu_name": dgpu_name,
-        "npu_available": false,
         "gpus": gpus,
         "available_models": models,
+        "directml": {"ready": false, "reason": "Could not check DirectML."},
         "backend": "rust-dxgi",
     })
 }
@@ -1489,7 +1528,7 @@ pub fn bootstrap_payload(
 ) -> Result<Value, String> {
     let cfg = load_canonical_config(config_path)?;
     let rev = config_revision(&cfg);
-    let paths = resolve_storage_paths(&cfg, app_root, data_root);
+    let paths = resolve_storage_paths(&cfg, data_root);
     let game_dir = cfg.get("game_dir").and_then(|v| v.as_str()).unwrap_or("");
     if rescan {
         clear_all_pkg_caches();
@@ -1553,20 +1592,18 @@ pub fn bootstrap_payload(
 /// Build `GET /api/storage` payload natively.
 pub fn storage_payload(
     cfg: &Value,
-    app_root: &Path,
     data_root: &Path,
     include_usage: bool,
     include_game_dirs: bool,
 ) -> Value {
-    let resolved = resolve_storage_paths(cfg, app_root, data_root);
-    let (def_out, def_cache, def_ov) = default_storage_dirs(app_root, data_root);
+    let resolved = resolve_storage_paths(cfg, data_root);
+    let (def_out, def_cache) = default_storage_dirs(data_root);
     let mut body = json!({
         "paths": resolved,
         "config_paths": normalize_paths_value(cfg.get("paths")),
         "defaults": {
             "out_dir": def_out,
             "cache_dir": def_cache,
-            "ov_cache_dir": def_ov,
         },
     });
     if include_usage {
@@ -1575,7 +1612,6 @@ pub fn storage_payload(
         for (key, dir) in [
             ("cache_dir", resolved.cache_dir.as_str()),
             ("out_dir", resolved.out_dir.as_str()),
-            ("ov_cache_dir", resolved.ov_cache_dir.as_str()),
             ("storage_root", resolved.storage_root.as_str()),
         ] {
             let norm = normcase(dir);
@@ -1718,18 +1754,18 @@ fn vram_streaming_profile(vram_bytes: u64) -> &'static str {
 }
 
 /// Fast native readiness check matching `unified/setup_assistant.py:assess` JSON contract.
-pub fn setup_assessment(cfg: &Value, app_root: &Path, data_root: &Path) -> Value {
+pub fn setup_assessment(cfg: &Value, app_root: &Path, data_root: &Path, runtime_ok: bool) -> Value {
     let game_dir = cfg.get("game_dir").and_then(|v| v.as_str()).unwrap_or("");
     let client = detect_client_paths(game_dir);
     let client_ok = client.valid;
     let tools_dir = app_root.join("tools");
-    let realesrgan_ok = tools_dir.join("realesrgan").join("realesrgan-ncnn-vulkan.exe").is_file();
-    let texconv_ok = tools_dir.join("texconv.exe").is_file()
-        || tools_dir.join("directxtex").join("texconv.exe").is_file();
-    let tools_ok = realesrgan_ok && texconv_ok;
+    let tools_ok = tools_dir.join("texconv.exe").is_file();
+    let mode = cfg.get("upscale_mode").and_then(Value::as_str).unwrap_or("ai");
+    let fast = mode == "fast";
     let models = list_installed_models(app_root);
-    let models_ok = models.iter().any(|m| m == crate::config::DEFAULT_AM_MODEL)
-        && models.iter().any(|m| m == crate::config::DEFAULT_ANM_MODEL);
+    let has = |name| models.iter().any(|m| m == name);
+    let models_ok = fast || (has(crate::config::DEFAULT_AM_MODEL)
+        && (mode == "light" || (has(crate::config::DEFAULT_ANM_MODEL) && has("4xLSDIRCompactC3"))));
     let renderdoc_ok = tools_dir.join("renderdoc").join("renderdoccmd.exe").is_file();
     let hw_gpus = hardware_gpus();
 
@@ -1762,7 +1798,7 @@ pub fn setup_assessment(cfg: &Value, app_root: &Path, data_root: &Path) -> Value
             .collect::<Vec<_>>()
             .join(", ");
         items.push(json!({"id": "gpu", "title": "Graphics card", "state": "ok", "detail": gpu_text}));
-    } else {
+    } else if !fast {
         items.push(json!({
             "id": "gpu",
             "title": "Graphics card",
@@ -1776,28 +1812,42 @@ pub fn setup_assessment(cfg: &Value, app_root: &Path, data_root: &Path) -> Value
             "id": "tools",
             "title": "Upscaler tools",
             "state": "ok",
-            "detail": "texconv and Real-ESRGAN are installed."
+            "detail": "texconv is installed."
         }));
     } else {
         items.push(json!({
             "id": "tools",
             "title": "Upscaler tools",
             "state": "action",
-            "detail": "texconv and Real-ESRGAN are missing. About 46 MB from their GitHub pages.",
+            "detail": "Download texconv from Microsoft.",
             "action": "tools",
             "action_label": "Download tools"
         }));
     }
 
-    if models_ok {
+    if fast {
+        for (key, title) in [("directml", "AI upscaling"), ("models", "AI models")] {
+            items.push(json!({"id": key, "title": title, "state": "optional", "detail": "Fast mode needs no AI downloads."}));
+        }
+    } else {
+        items.push(if runtime_ok {
+            json!({"id":"directml","title":"AI upscaling","state":"ok","detail":"DirectML is installed."})
+        } else {
+            json!({"id":"directml","title":"AI upscaling","state":"action","detail":"Install graphics card and CPU support.",
+                   "action":"directml","action_label":"Install DirectML"})
+        });
+    }
+    if !fast && models_ok {
         items.push(json!({
             "id": "models",
             "title": "AI models",
             "state": "ok",
-            "detail": format!("{} (colour), {} (surface)", crate::config::DEFAULT_AM_MODEL, crate::config::DEFAULT_ANM_MODEL)
+            "detail": "All required models are installed."
         }));
-    } else {
-        let blocked = if !tools_ok {
+    } else if !fast {
+        let blocked = if !runtime_ok {
+            json!("Install DirectML first.")
+        } else if !tools_ok {
             Value::String("Download the upscaler tools first.".into())
         } else {
             Value::Null
@@ -1806,7 +1856,7 @@ pub fn setup_assessment(cfg: &Value, app_root: &Path, data_root: &Path) -> Value
             "id": "models",
             "title": "AI models",
             "state": "action",
-            "detail": "Still to download from the model authors. About 70 to 200 MB.",
+            "detail": "Download the models for this quality setting.",
             "action": "models",
             "action_label": "Download models",
             "blocked": blocked
@@ -1876,7 +1926,7 @@ pub fn setup_assessment(cfg: &Value, app_root: &Path, data_root: &Path) -> Value
     vram_note.push('.');
     items.push(json!({"id": "vram", "title": "Video memory", "state": "info", "detail": vram_note}));
 
-    let storage = resolve_storage_paths(cfg, app_root, data_root);
+    let storage = resolve_storage_paths(cfg, data_root);
     let usage = dir_size_and_free(&storage.cache_dir);
     let min_free = 10u64 * 1024 * 1024 * 1024;
     match usage.free_bytes {
@@ -1911,7 +1961,7 @@ pub fn setup_assessment(cfg: &Value, app_root: &Path, data_root: &Path) -> Value
         .collect();
 
     let installed = normcase(&app_root.to_string_lossy()) != normcase(&data_root.to_string_lossy());
-    let ready = client_ok && tools_ok && models_ok;
+    let ready = client_ok && tools_ok && models_ok && (fast || runtime_ok);
     json!({
         "items": items,
         "pending": pending,
@@ -1932,6 +1982,27 @@ pub fn setup_assessment(cfg: &Value, app_root: &Path, data_root: &Path) -> Value
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tank_matches_only_the_equipped_style_selection() {
+        let mut meta = WotmodMeta {
+            meta_xml: String::new(),
+            meta_id: String::new(),
+            has_mip_badges: false,
+            dds_entries: vec!["res/vehicles/german/test/hull_am.dds".into()],
+        };
+        let active = BTreeSet::from(["style_a".to_string()]);
+        assert!(tank_styles_match(&meta, &BTreeSet::new()));
+        assert!(!tank_styles_match(&meta, &active));
+        meta.dds_entries.push("res/vehicles/german/test/_skin/style_a/hull_am.dds".into());
+        assert!(tank_styles_match(&meta, &active));
+        meta.dds_entries.push("res/vehicles/german/test/_skins/style_b/gun_am.dds".into());
+        assert!(!tank_styles_match(&meta, &active));
+        meta.dds_entries.clear();
+        meta.meta_xml = "[styles:321cd243ab673091b1cf98ad17a0c2a2101d2940169dbe64b9ce45372c10a5f1]".into();
+        assert!(tank_styles_match(&meta, &active));
+        assert!(!tank_styles_match(&meta, &BTreeSet::new()));
+    }
 
     #[test]
     fn manifest_reads_mod_directory_and_native_checks_version_dll() {
@@ -1983,7 +2054,7 @@ mod tests {
         assert_eq!(features["sharp_scenery_shadows"]["state"], "applied");
         assert_eq!(features["cpu_opt"]["state"], "applied");
 
-        let setup = setup_assessment(&json!({"game_dir": game_dir.to_string_lossy()}), &app_root, &tmp);
+        let setup = setup_assessment(&json!({"game_dir": game_dir.to_string_lossy()}), &app_root, &tmp, false);
         assert!(setup["items"].is_array());
         assert!(setup["version"].is_string());
         assert!(setup["streaming_profile"].is_string());

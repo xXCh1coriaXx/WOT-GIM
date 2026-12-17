@@ -26,10 +26,9 @@ Built mods go to `MOD/` and are then copied into the game.
 |---|---|
 | `--no-sync` | Build only. Don't copy anything into the game. |
 | `--mark` | Put coloured size labels on the textures, to check what the game loads. |
-| `--no-ai` | Plain resize without AI. Quick, for testing. |
+| `--upscale-mode ai`, `light` or `fast` | Full AI, colour-only AI or local filtering without downloads. |
 | `--profile enthusiast` or `midrange` | Texture memory budget: 16 GB cards, or 8–12 GB. |
-| `--compute-mode gpu+npu`, `gpu` or `npu` | Which hardware OpenVINO uses. |
-| `--no-npu` | Use the Vulkan upscaler instead of OpenVINO. |
+| `--compute-mode auto`, `gpu` or `cpu` | Automatic with CPU fallback, DirectML only or CPU only. |
 | `--all-cores`, `--workers N` | Use more of the CPU. By default only the efficiency cores are used. |
 
 ## What gets built
@@ -48,12 +47,12 @@ Built mods go to `MOD/` and are then copied into the game.
 | Normal maps (`_ANM`, surface detail) | `4x-Normal-RG0-DXT5nm` |
 | Transparency and camouflage masks | `4xLSDIRCompactC3` |
 
-The app always uses this set. On the command line you can try others with `--am-model` and `--anm-model`.
+Full AI uses all three ONNX models. Light AI uses only SPAN for colour. Fast uses Lanczos with mild sharpening for colour. Both lighter modes resize masks without sharpening and normalize surface detail. Explicit size choices still apply.
 
-A model runs on OpenVINO if an OpenVINO copy is in `tools/openvino_models/`, and on Vulkan otherwise.
+For a source install on Windows x64 with Python 3.12, use `python -m pip install --require-hashes --only-binary=:all: -r requirements-directml.txt` before generating models. The DirectML wheel includes the CPU provider. Never install plain `onnxruntime` alongside it. Run `python -m textures.scripts.setup_models --verify` to build missing models under `tools/onnx_models/`.
 
 ## Saved upscales
 
-Finished upscales are kept in `cache_upscaled/`. If the game's texture or the model changes, a new one is made and the old one stays.
+Finished upscales are kept in `cache_upscaled/`. Matching legacy PNGs are reused without changing the original files. New AI keys include the ONNX weight hash.
 
 To use your own art, see [Use your own textures](../src_textures/README.md). For the technical details, see [ENGINE_NOTES.md](docs/ENGINE_NOTES.md).

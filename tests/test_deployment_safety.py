@@ -408,8 +408,7 @@ class IndividualBuildInstallTests(unittest.TestCase):
         self.deployment.require_current.side_effect = lambda **kw: self.order.append(('check', kw))
         self.enterContext(mock.patch.object(shadows_api, '_wg', side_effect=lambda _name, default: default))
         self.enterContext(mock.patch.object(shadows_api, '_runtime_paths', return_value={
-            'out_dir': str(self.out), 'cache_dir': str(self.out), 'ov_cache_dir': str(self.out)}))
-        self.enterContext(mock.patch.object(shadows_api.ov_upscaler, 'set_ov_cache_dir'))
+            'out_dir': str(self.out), 'cache_dir': str(self.out)}))
         self.ops = shadows_api._make_build_runtime({'tanks': []}, self.deployment, mock.Mock(max_parallel=1))
 
     def built(self, name, meta_id):

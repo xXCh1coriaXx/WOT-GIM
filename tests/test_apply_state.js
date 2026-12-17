@@ -82,12 +82,12 @@ test("no tanks yet and nothing pending: pick your first tank", () => {
 });
 
 test("first start: missing tools come before the first tank", () => {
-  const setup = { items: [{ state: "action", title: "OpenVINO", action: "install-openvino" },
+  const setup = { items: [{ state: "action", title: "DirectML", action: "install-directml" },
     { state: "action", title: "Game folder", action: "set-game-dir" }, { state: "ok", title: "Python" }] };
   const s = run({ status: okStatus([]), setup });
   assert.equal(s.kind, "setup");
   assert.equal(main(s).id, "setup");
-  assert.match(s.text, /OpenVINO/);
+  assert.match(s.text, /DirectML/);
   assert.equal(run({ status: okStatus([tank("a")]), setup }).kind, "up-to-date");
 });
 
@@ -502,17 +502,17 @@ test("native apply wording distinguishes CPU optimizer, shadow patch, removals a
 
 test("failed setup, rebuild, and stock outcomes never misroute Try again to applyToGame", () => {
   // Failed setup keeps the setup CTA with failure message visible
-  const setup = { items: [{ state: "action", title: "OpenVINO", action: "openvino" }] };
+  const setup = { items: [{ state: "action", title: "DirectML", action: "directml" }] };
   const setupFail = run({
     status: okStatus([]),
     plan: { ...emptyPlan(), core_build: true },
     setup,
-    lastOutcome: { ok: false, action: "setup", message: "OpenVINO download failed" },
+    lastOutcome: { ok: false, action: "setup", message: "DirectML download failed" },
   });
   assert.equal(setupFail.kind, "setup");
   assert.equal(main(setupFail).id, "setup");
   assert.equal(ids(setupFail).includes("apply"), false);
-  assert.ok(setupFail.notes.includes("OpenVINO download failed"));
+  assert.ok(setupFail.notes.includes("DirectML download failed"));
 
   // Failed manual rebuild surfaces its error even when pending === false, and does not route to apply
   const rebuildClean = run({

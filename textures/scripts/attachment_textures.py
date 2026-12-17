@@ -18,15 +18,14 @@ if TYPE_CHECKING:
     from PIL import Image
 
 from textures.scripts.build_mod import (
-    DEFAULT_CACHE_DIR, DEFAULT_REALESRGAN, DEFAULT_TEXCONV, BuildCancelled, _check_cancel,
-    _decode_dds_as_rgba, _has_ai_model, _normalize_dxt5nm, _resize_rgba_unpremultiplied,
+    DEFAULT_CACHE_DIR, DEFAULT_TEXCONV, BuildCancelled, _check_cancel,
+    _decode_dds_as_rgba, _normalize_dxt5nm, _resize_rgba_unpremultiplied,
     _texconv_encode, _upscale_rgb,
 )
+from textures.scripts.dds_pipeline import check_package_size
 from textures.scripts.wot_common import ATTACHMENT_WOTMOD, build_dds_header, calc_dxt_mip_size, parse_dds_header, write_wotmod_stored
-from textures.scripts.wot_discovery import effective_upscale_factor
+from textures.scripts.wot_discovery import DEFAULT_AM_MODEL as MODEL, DEFAULT_ANM_MODEL as NORMAL_MODEL, effective_upscale_factor
 
-MODEL = "4x-PBRify_UpscalerSPANV4"
-NORMAL_MODEL = "4x-Normal-RG0-DXT5nm"
 DEFAULT_ATTACHMENT_CACHE_DIR = os.path.join(DEFAULT_CACHE_DIR, "attachments")
 
 _PREFIX = "WOT G.I.M attachment build\n"
@@ -35,14 +34,6 @@ _PREFIX = "WOT G.I.M attachment build\n"
 def _is_normal(entry: str) -> bool:
     stem = entry.casefold().removesuffix(".dds").removesuffix("_hd")
     return stem.endswith(("_nm", "_anm"))
-
-
-def _resolve_model(model: str) -> str:
-    return model if model and _has_ai_model(DEFAULT_REALESRGAN, model) else MODEL
-
-
-def _normal_model() -> str:
-    return NORMAL_MODEL if _has_ai_model(DEFAULT_REALESRGAN, NORMAL_MODEL) else "lanczos"
 
 
 _CACHE_LOCKS_GUARD = threading.Lock()
@@ -93,7 +84,7 @@ def _save_png(image: Image.Image, path: Path) -> None:
     os.replace(tmp, path)
 
 
-def upscaled_top(packages, package, entry, work, tag, wrap, compute_mode="auto", scale=2, *,
+def upscaled_top(packages, package, entry, work, tag, wrap, compute_mode="auto", scale=2, *, upscale_mode="ai",
                  e_cores_only=True, model=MODEL, cache_dir=None, cancel_event: Optional[threading.Event] = None,
                  eff_scale_override: Optional[int] = None, gpu_id: int = 0):
     """Upscale an albedo texture; returns (source, info, encoded top mips, encoded info)."""
@@ -106,7 +97,7 @@ def upscaled_top(packages, package, entry, work, tag, wrap, compute_mode="auto",
     size = (info["width"] * eff_scale, info["height"] * eff_scale)
     extra_mips = eff_scale.bit_length() - 1
     fourcc = info["fourcc"]
-    resolved_model = _resolve_model(model)
+    resolved_model = "fast" if upscale_mode == "fast" else model
     digest = sha256(source).hexdigest()[:12]
     cdir = cache_dir or DEFAULT_ATTACHMENT_CACHE_DIR
     stem = Path(entry).stem
@@ -126,8 +117,8 @@ def upscaled_top(packages, package, entry, work, tag, wrap, compute_mode="auto",
         if target is None:
             rgba = _decode_dds_as_rgba(source, DEFAULT_TEXCONV, work, tag, e_cores_only=e_cores_only)
             try:
-                rgb = _upscale_rgb(rgba.convert("RGB"), DEFAULT_REALESRGAN, resolved_model, compute_mode=compute_mode,
-                                   work_dir=work, tag=tag, gpu_id=gpu_id, wrap=wrap, e_cores_only=e_cores_only,
+                rgb = _upscale_rgb(rgba.convert("RGB"), resolved_model, compute_mode=compute_mode,
+                                   scale=eff_scale, gpu_id=gpu_id, wrap=wrap, e_cores_only=e_cores_only,
                                    cancel_event=cancel_event)
             except InterruptedError as exc:
                 raise BuildCancelled(str(exc)) from exc
@@ -146,7 +137,7 @@ def upscaled_top(packages, package, entry, work, tag, wrap, compute_mode="auto",
     return source, info, encoded, result
 
 
-def _upscale_dxt5nm(src: Image.Image, size, model, work, tag, compute_mode, e_cores_only, cancel_event,
+def _upscale_dxt5nm(src: Image.Image, size, model, compute_mode, e_cores_only, cancel_event,
                     gpu_id: int = 0) -> Image.Image:
     """AI-upscale a WoT DXT5nm normal (X in alpha, Y in green, red mask) the way tank ANMs are."""
     import numpy as np
@@ -156,7 +147,7 @@ def _upscale_dxt5nm(src: Image.Image, size, model, work, tag, compute_mode, e_co
     packed = np.stack([arr[:, :, 3], arr[:, :, 1], np.zeros(arr.shape[:2], dtype=np.uint8)], axis=2)
     try:
         up = np.asarray(_upscale_rgb(
-            Image.fromarray(packed, "RGB"), DEFAULT_REALESRGAN, model, "4", 256, work, tag,
+            Image.fromarray(packed, "RGB"), model,
             gpu_id=gpu_id, compute_mode=compute_mode, e_cores_only=e_cores_only, cancel_event=cancel_event,
         ).resize(size, Image.Resampling.LANCZOS))
     except InterruptedError as exc:
@@ -169,7 +160,7 @@ def _upscale_dxt5nm(src: Image.Image, size, model, work, tag, compute_mode, e_co
     if red.min() == red.max():
         out[:, :, 0] = red[0, 0]
     else:
-        out[:, :, 0] = np.asarray(Image.fromarray(red).resize(size, Image.Resampling.LANCZOS))
+        out[:, :, 0] = np.asarray(Image.fromarray(red).resize(size, Image.Resampling.NEAREST))
     return Image.fromarray(out, "RGBA")
 
 
@@ -184,7 +175,7 @@ def _with_source_blue(target: Image.Image, source: Image.Image) -> Image.Image:
     return Image.merge("RGBA", (r, g, blue, a))
 
 
-def upscaled_companion(packages, package, entry, work, tag, compute_mode="auto", scale=2, *,
+def upscaled_companion(packages, package, entry, work, tag, compute_mode="auto", scale=2, *, upscale_mode="ai",
                        e_cores_only=True, cache_dir=None, cancel_event: Optional[threading.Event] = None,
                        eff_scale_override: Optional[int] = None, gpu_id: int = 0):
     """Upscale a DXT5nm normal with the tank ANM model (Lanczos when it is not installed)."""
@@ -196,7 +187,7 @@ def upscaled_companion(packages, package, entry, work, tag, compute_mode="auto",
     eff_scale = eff_scale_override or effective_upscale_factor(info["width"], info["height"], scale)
     size = (info["width"] * eff_scale, info["height"] * eff_scale)
     extra_mips = eff_scale.bit_length() - 1
-    model = _normal_model()
+    model = NORMAL_MODEL if upscale_mode == "ai" else "lanczos"
     digest = sha256(source).hexdigest()[:12]
     cdir = cache_dir or DEFAULT_ATTACHMENT_CACHE_DIR
     stem = Path(entry).stem
@@ -217,13 +208,16 @@ def upscaled_companion(packages, package, entry, work, tag, compute_mode="auto",
                 target = None
         if target is None:
             if model == "lanczos":
-                target = _resize_rgba_unpremultiplied(rgba, size)
+                from textures.scripts.fast_upscaler import upscale_dxt5nm_fast
+
+                target = upscale_dxt5nm_fast(rgba, size)
             else:
-                target = _upscale_dxt5nm(rgba, size, model, work, tag, compute_mode, e_cores_only, cancel_event,
+                target = _upscale_dxt5nm(rgba, size, model, compute_mode, e_cores_only, cancel_event,
                                          gpu_id=gpu_id)
             target = _normalize_dxt5nm(target)
             _save_png(target, cache_path)
-    target = _with_source_blue(target, rgba)
+    if Path(entry).stem.lower().removesuffix("_hd").endswith("_nm"):
+        target = _with_source_blue(target, rgba)
     fourcc = info["fourcc"]
     encoded = _texconv_encode(target, fourcc, str(extra_mips), DEFAULT_TEXCONV, work, tag,
                               wrap=False, e_cores_only=e_cores_only, include_header=True, gpu_id=gpu_id, uniform=True)
@@ -270,7 +264,7 @@ def _cached_dds_header(package: str, member: str, archive_map: dict, stack: Exit
     return val
 
 
-def _assets_and_recipe(assets, scale, model, *, verify_members=True):
+def _assets_and_recipe(assets, scale, model, *, upscale_mode="ai", verify_members=True):
     if type(scale) is not int or scale not in (2, 4):
         raise ValueError("Attachment scale must be 2× or 4×")
     records = {}
@@ -287,8 +281,8 @@ def _assets_and_recipe(assets, scale, model, *, verify_members=True):
         records[entry] = asset
     if not records:
         raise ValueError("Select attachment textures to build")
-    recipe = {"version": 1, "scale": scale, "model": _resolve_model(model),
-              "normal_model": _normal_model(), "sources": {}}
+    recipe = {"version": 1, "scale": scale, "upscale_mode": upscale_mode, "model": "fast" if upscale_mode == "fast" else model,
+              "normal_model": NORMAL_MODEL if upscale_mode == "ai" else "lanczos", "sources": {}}
     members = set()
     with ExitStack() as stack:
         packages = {}
@@ -333,7 +327,7 @@ def _metadata(recipe):
     root = ET.Element("root")
     for key, value in (("id", "wotgim_attachments"), ("version", "1.1.0"),
                        ("name", "WOT G.I.M attachment textures"),
-                       ("description", "Upscaled attachment textures")):
+                       ("description", f"Upscaled attachment textures [upscale:{recipe['upscale_mode']}]")):
         ET.SubElement(root, key).text = value
     root.append(ET.Comment(_PREFIX + json.dumps(recipe, sort_keys=True, separators=(",", ":")).replace("--", r"\u002d\u002d")))
     return ET.tostring(root, encoding="utf-8") + b"\n"
@@ -352,10 +346,10 @@ def is_attachment_archive(path):
         return False
 
 
-def attachment_archive_matches(path, assets, *, scale=2, model=MODEL, verify_members=True):
+def attachment_archive_matches(path, assets, *, scale=2, model=MODEL, upscale_mode="ai", verify_members=True):
     """Check recipe and headers; deep validation also checks full preserved mip tails."""
     try:
-        _, recipe = _assets_and_recipe(assets, scale, model, verify_members=verify_members)
+        _, recipe = _assets_and_recipe(assets, scale, model, upscale_mode=upscale_mode, verify_members=verify_members)
         with ZipFile(path) as archive, ExitStack() as stack:
             if archive.comment:
                 raise ValueError("Unexpected ZIP comment")
@@ -402,10 +396,10 @@ def attachment_archive_matches(path, assets, *, scale=2, model=MODEL, verify_mem
     return True, f"Verified {len(recipe['sources'])} attachment textures"
 
 
-def build_attachment_wotmod(game_dir, out_dir, assets, *, compute_mode="auto", e_cores_only=True,
+def build_attachment_wotmod(game_dir, out_dir, assets, *, upscale_mode="ai", compute_mode="auto", e_cores_only=True,
                             progress_cb=None, cancel_event=None, scale=2, model=MODEL, cache_dir=None, gpu_id: int = 0):
     """Build one shared archive and atomically replace it only after validation."""
-    records, recipe = _assets_and_recipe(assets, scale, model)
+    records, recipe = _assets_and_recipe(assets, scale, model, upscale_mode=upscale_mode)
     output = Path(out_dir) / ATTACHMENT_WOTMOD
     output.parent.mkdir(parents=True, exist_ok=True)
     if output.exists() and not is_attachment_archive(output):
@@ -429,12 +423,12 @@ def build_attachment_wotmod(game_dir, out_dir, assets, *, compute_mode="auto", e
                     original, info, top_data, top = upscaled_companion(
                         packages, asset["package"], entry, work, tag, compute_mode, scale,
                         e_cores_only=e_cores_only, cancel_event=cancel_event, eff_scale_override=factor,
-                        cache_dir=cache_dir, gpu_id=gpu_id)
+                        cache_dir=cache_dir, gpu_id=gpu_id, upscale_mode=upscale_mode)
                 else:
                     original, info, top_data, top = upscaled_top(
                         packages, asset["package"], entry, work, tag, False, compute_mode, scale,
                         e_cores_only=e_cores_only, cancel_event=cancel_event, model=model, eff_scale_override=factor,
-                        cache_dir=cache_dir, gpu_id=gpu_id)
+                        cache_dir=cache_dir, gpu_id=gpu_id, upscale_mode=upscale_mode)
                 extra = factor.bit_length() - 1
                 width, height, fourcc = top["width"], top["height"], info["fourcc"]
                 payload = top_data[128:] + original[128:] + low_data[128:]
@@ -456,7 +450,8 @@ def build_attachment_wotmod(game_dir, out_dir, assets, *, compute_mode="auto", e
     with TemporaryDirectory(dir=output.parent) as work:
         staged = Path(work) / ATTACHMENT_WOTMOD
         write_wotmod_stored(str(staged), entries(work))
-        valid, detail = attachment_archive_matches(staged, records.values(), scale=scale, model=model)
+        check_package_size(staged)
+        valid, detail = attachment_archive_matches(staged, records.values(), scale=scale, model=model, upscale_mode=upscale_mode)
         if not valid:
             raise ValueError(detail)
         _check_cancel(cancel_event)

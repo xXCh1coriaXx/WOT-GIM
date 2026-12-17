@@ -19,7 +19,7 @@ from unified.core.config import (
 )
 
 
-_STORAGE_MIGRATE_KEYS = ("cache_dir", "out_dir", "ov_cache_dir")
+_STORAGE_MIGRATE_KEYS = ("cache_dir", "out_dir")
 _MIGRATION_FREE_MARGIN_BYTES = 512 * 1024 * 1024
 
 
@@ -237,7 +237,7 @@ def finalize_storage_migration_cleanup(copied_sources: Sequence[Dict[str, Any]])
                 if os.path.isfile(src_file) and not os.path.islink(src_file):
                     try:
                         os.unlink(src_file)
-                    except PermissionError:  # Windows keeps read-only files, such as OpenVINO's cached models
+                    except PermissionError:  # Windows keeps read-only files, during cleanup
                         os.chmod(src_file, stat.S_IWRITE)
                         os.unlink(src_file)
                     removed_count += 1

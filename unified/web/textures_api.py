@@ -143,13 +143,12 @@ def _encode_texture_png(
     buf = io.BytesIO()
     if len(palette) == 4:
         preview = _apply_camo_palette_preview(image, palette)
-        preview.thumbnail((112, 112) if thumbnail else (2048, 2048), Image.Resampling.LANCZOS)
-    elif normal_map:
-        image.thumbnail((112, 112) if thumbnail else (2048, 2048), Image.Resampling.LANCZOS)
-        preview = _reconstruct_dxt5nm_preview(image)
+        if thumbnail:
+            preview.thumbnail((112, 112), Image.Resampling.LANCZOS)
     else:
-        image.thumbnail((112, 112) if thumbnail else (2048, 2048), Image.Resampling.LANCZOS)
-        preview = image if image.mode == "RGB" else image.convert("RGB")
+        if thumbnail:
+            image.thumbnail((112, 112), Image.Resampling.LANCZOS)
+        preview = _reconstruct_dxt5nm_preview(image) if normal_map else image.convert("RGB")
     preview.save(buf, format="PNG", compress_level=1)
     return buf.getvalue()
 

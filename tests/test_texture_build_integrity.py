@@ -17,7 +17,6 @@ from textures.scripts import wot_discovery
 
 from textures.scripts import camo_packer as texture_camo_packer  # noqa: E402
 from textures.scripts import tank_packer as texture_tank_packer  # noqa: E402
-from textures.scripts import upscale_runner as texture_upscale_runner  # noqa: E402
 
 class TextureIntegrityTests(unittest.TestCase):
     def setUp(self):
@@ -36,6 +35,16 @@ class TextureIntegrityTests(unittest.TestCase):
         with zipfile.ZipFile(self.pkgdir / 'source.pkg', 'w') as archive:
             archive.writestr('vehicles/british/GB01_Test/hull_AM_hd.dds', data)
 
+    def test_package_size_limit_before_publish(self):
+        from textures.scripts.dds_pipeline import check_package_size, replace_owned_package
+
+        with mock.patch("os.path.getsize", return_value=2**31 - 1):
+            check_package_size("staged")
+        with mock.patch("os.path.getsize", return_value=2**31), mock.patch("os.replace") as publish:
+            with self.assertRaisesRegex(ValueError, "2 GiB"):
+                replace_owned_package("staged", "target", "test")
+            publish.assert_not_called()
+
     def test_source_and_model_change_recipe_and_cache(self):
         args = (str(self.root), self.spec, 'am', 'anm')
         recipe = b.tank_recipe_digest(*args, src_textures_dir=None)
@@ -48,16 +57,15 @@ class TextureIntegrityTests(unittest.TestCase):
         self.assertNotEqual(first, b.tank_cache_path(*cache_args, cache_dir=str(self.out)))
         self.assertIsNone(b.find_tank_cache_path(*cache_args, cached_names={Path(first).name}, cache_dir=str(self.out)))
 
-    def test_lanczos_cache_is_not_saved_under_ai_model(self):
+    def test_fast_cache_is_not_saved_under_ai_model(self):
         kwargs = dict(rel_base_no_ext='hull_AM', pkg_name='source.pkg', nation='british',
                       vehicle_dir='GB01_Test', target_w=16, target_h=16, tex_type='AM',
                       cache_dir=str(self.out), game_dir=str(self.root), pkg_zips={},
-                      texconv_path='', esr_path='', use_ai=True, rebuild_cache=False,
+                      texconv_path='', upscale_mode='fast', rebuild_cache=False,
                       work_dir=str(self.root), src_textures_dir=None, am_model='model')
-        with mock.patch.object(texture_tank_packer, 'ov_upscaler', None), \
-             mock.patch.object(texture_tank_packer, '_extract_pkg_dds_as_rgba', return_value=Image.new('RGBA', (8,8), (1,2,3,255))):
+        with mock.patch.object(texture_tank_packer, '_extract_pkg_dds_as_rgba', return_value=Image.new('RGBA', (8,8), (1,2,3,255))):
             b.get_source_rgba(**kwargs)
-        lanczos = b.tank_cache_path(str(self.root), 'british', 'GB01_Test', 'hull_AM', 'source.pkg', 'lanczos', 16, 16, str(self.out))
+        lanczos = b.tank_cache_path(str(self.root), 'british', 'GB01_Test', 'hull_AM', 'source.pkg', 'fast', 16, 16, str(self.out))
         ai = b.tank_cache_path(str(self.root), 'british', 'GB01_Test', 'hull_AM', 'source.pkg', 'model', 16, 16, str(self.out))
         self.assertTrue(os.path.isfile(lanczos))
         self.assertFalse(os.path.exists(ai))
@@ -213,21 +221,7 @@ class TextureIntegrityTests(unittest.TestCase):
         self.assertTrue((self.out / legacy[1]).exists())
         self.assertTrue((self.out / legacy[2]).exists())
 
-    def test_npu_disabled_is_removed_from_dispatch_mode(self):
-        self.assertEqual(b.effective_texture_compute_mode('gpu+npu', False), 'gpu')
-        self.assertEqual(b.effective_texture_compute_mode('auto', False), 'auto-no-npu')
 
-    def test_uniform_color_is_not_mistaken_for_nonflat_input(self):
-        from PIL import Image as PILImage
-        def run(cmd, **kwargs):
-            src = cmd[cmd.index('-i') + 1]
-            dst = cmd[cmd.index('-o') + 1]
-            with PILImage.open(src) as image:
-                image.convert('RGB').save(dst)
-            return mock.Mock(returncode=0)
-        with mock.patch.object(texture_upscale_runner, 'run_subprocess_ecore', side_effect=run):
-            result = b._run_realesrgan_rgb(Image.new('RGB', (4,4), (128,128,0)), 'fake.exe', 'm', '4')
-        self.assertEqual(result.getpixel((0,0)), (128,128,0))
 
 
 if __name__ == '__main__':

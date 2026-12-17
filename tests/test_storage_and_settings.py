@@ -21,7 +21,6 @@ UNIFIED_DIR = os.path.join(REPO_ROOT, "unified")
 
 from textures.scripts import app_paths  # noqa: E402
 from textures.scripts import cache_report  # noqa: E402
-from textures.scripts import ov_upscaler  # noqa: E402
 from shadows import profile_apply as spg  # noqa: E402
 from unified.core import storage
 from unified import unified_core  # noqa: E402
@@ -79,14 +78,12 @@ class AppPathsTests(unittest.TestCase):
             "custom_folders": 1,
             "cache_dir": "  D:\\Cache ",
             "out_dir": 123,
-            "ov_cache_dir": None,
         })
         self.assertEqual(norm, {
             "storage_root": "D:\\WoTStorage",
             "custom_folders": True,
             "cache_dir": "D:\\Cache",
             "out_dir": "",
-            "ov_cache_dir": "",
         })
 
     def test_normalize_ui_prefs_defaults_and_validation(self):
@@ -105,14 +102,12 @@ class AppPathsTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             def_out = os.path.join(tmp, "def_out")
             def_cache = os.path.join(tmp, "def_cache")
-            def_ov = os.path.join(tmp, "def_ov")
 
             # 1. Empty config uses provided defaults
             res_default = app_paths.resolve_storage_paths(
                 None,
                 default_out_dir=def_out,
                 default_cache_dir=def_cache,
-                default_ov_cache_dir=def_ov,
             )
             self.assertEqual(res_default, {
                 "storage_root": "",
@@ -120,7 +115,6 @@ class AppPathsTests(unittest.TestCase):
                 "cache_dir": os.path.abspath(def_cache),
                 "attachment_cache_dir": os.path.join(os.path.abspath(def_cache), "attachments"),
                 "out_dir": os.path.abspath(def_out),
-                "ov_cache_dir": os.path.abspath(def_ov),
             })
 
             # 2. storage_root derives subfolders and ignores custom dirs when custom_folders=False
@@ -130,7 +124,6 @@ class AppPathsTests(unittest.TestCase):
                 {"paths": {"storage_root": root_dir, "custom_folders": False, "cache_dir": custom_cache}},
                 default_out_dir=def_out,
                 default_cache_dir=def_cache,
-                default_ov_cache_dir=def_ov,
             )
             self.assertEqual(res_root, {
                 "storage_root": os.path.abspath(root_dir),
@@ -138,11 +131,9 @@ class AppPathsTests(unittest.TestCase):
                 "cache_dir": os.path.join(os.path.abspath(root_dir), "cache_upscaled"),
                 "attachment_cache_dir": os.path.join(os.path.abspath(root_dir), "cache_upscaled", "attachments"),
                 "out_dir": os.path.join(os.path.abspath(root_dir), "MOD"),
-                "ov_cache_dir": os.path.join(os.path.abspath(root_dir), "openvino_cache"),
             })
 
             # 3. custom_folders=True selectively overrides non-empty entries and expands env vars
-            custom_ov = os.path.join(tmp, "custom_ov")
             with mock.patch.dict(os.environ, {"WOT_TEST_CUSTOM_CACHE": custom_cache}):
                 res_custom = app_paths.resolve_storage_paths(
                     {
@@ -151,17 +142,14 @@ class AppPathsTests(unittest.TestCase):
                             "custom_folders": True,
                             "cache_dir": "%WOT_TEST_CUSTOM_CACHE%",
                             "out_dir": "",
-                            "ov_cache_dir": custom_ov,
                         }
                     },
                     default_out_dir=def_out,
                     default_cache_dir=def_cache,
-                    default_ov_cache_dir=def_ov,
                 )
             self.assertEqual(res_custom["cache_dir"], os.path.abspath(custom_cache))
             self.assertEqual(res_custom["attachment_cache_dir"], os.path.join(os.path.abspath(custom_cache), "attachments"))
             self.assertEqual(res_custom["out_dir"], os.path.join(os.path.abspath(root_dir), "MOD"))
-            self.assertEqual(res_custom["ov_cache_dir"], os.path.abspath(custom_ov))
 
     def test_dir_size_and_free_empty_existing_missing_and_link(self):
         empty = app_paths.dir_size_and_free("")
@@ -211,53 +199,6 @@ class AppPathsTests(unittest.TestCase):
             self.assertTrue(link_info["is_link"])
 
 
-class OvUpscalerCacheDirTests(unittest.TestCase):
-    def setUp(self):
-        self._orig_dir = ov_upscaler.OV_CACHE_DIR
-        self._orig_core = ov_upscaler._CORE
-        self._orig_compiled = dict(ov_upscaler._COMPILED_CACHE)
-        self._orig_set = ov_upscaler._OV_CACHE_DIR_SET
-
-    def tearDown(self):
-        with ov_upscaler._CORE_LOCK:
-            ov_upscaler.OV_CACHE_DIR = self._orig_dir
-            ov_upscaler._CORE = self._orig_core
-            ov_upscaler._COMPILED_CACHE.clear()
-            ov_upscaler._COMPILED_CACHE.update(self._orig_compiled)
-            ov_upscaler._OV_CACHE_DIR_SET = self._orig_set
-
-    def test_set_ov_cache_dir_updates_and_resets_only_on_change(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            first_dir = os.path.join(tmp, "ov1")
-            second_dir = os.path.join(tmp, "ov2")
-
-            # Empty/blank path is a no-op
-            unchanged = ov_upscaler.set_ov_cache_dir("   ")
-            self.assertEqual(unchanged, self._orig_dir)
-
-            # Changing path sets _OV_CACHE_DIR_SET and resets _CORE + _COMPILED_CACHE
-            ov_upscaler._CORE = object()
-            ov_upscaler._COMPILED_CACHE[("k",)] = "compiled"
-            res1 = ov_upscaler.set_ov_cache_dir(first_dir)
-            self.assertEqual(res1, os.path.abspath(first_dir))
-            self.assertTrue(ov_upscaler._OV_CACHE_DIR_SET)
-            self.assertIsNone(ov_upscaler._CORE)
-            self.assertEqual(ov_upscaler._COMPILED_CACHE, {})
-
-            # Re-setting the same path (case-insensitive / unnormalized) does NOT reset _CORE or _COMPILED_CACHE
-            sentinel_core = object()
-            ov_upscaler._CORE = sentinel_core
-            ov_upscaler._COMPILED_CACHE[("k2",)] = "compiled2"
-            res_same = ov_upscaler.set_ov_cache_dir(first_dir.upper() + os.sep)
-            self.assertEqual(res_same, os.path.abspath(first_dir))
-            self.assertIs(ov_upscaler._CORE, sentinel_core)
-            self.assertIn(("k2",), ov_upscaler._COMPILED_CACHE)
-
-            # Changing to a different path resets again
-            res2 = ov_upscaler.set_ov_cache_dir(second_dir)
-            self.assertEqual(res2, os.path.abspath(second_dir))
-            self.assertIsNone(ov_upscaler._CORE)
-            self.assertEqual(ov_upscaler._COMPILED_CACHE, {})
 
 
 class CacheReportTests(unittest.TestCase):
@@ -414,7 +355,6 @@ class StorageMigrationTests(unittest.TestCase):
         return {
             "cache_dir": os.path.join(root, "cache_upscaled"),
             "out_dir": os.path.join(root, "MOD"),
-            "ov_cache_dir": os.path.join(root, "openvino_cache"),
         }
 
     def test_validation_rejects_empty_file_overlapping_and_nested_paths(self):
@@ -475,7 +415,7 @@ class StorageMigrationTests(unittest.TestCase):
             new_p = self._paths(os.path.join(tmp, "new"))
             dry = unified_core.migrate_storage_folders(old_p, new_p, move_files=False)
             self.assertFalse(dry["moved"])
-            self.assertEqual(dry["changed_keys"], ["cache_dir", "out_dir", "ov_cache_dir"])
+            self.assertEqual(dry["changed_keys"], ["cache_dir", "out_dir"])
             self.assertEqual(dry["copied_count"], 0)
             self.assertFalse(os.path.exists(new_p["cache_dir"]))
 
@@ -517,7 +457,7 @@ class StorageMigrationTests(unittest.TestCase):
                 res = unified_core.migrate_storage_folders(old_p, new_p, move_files=True, progress_cb=events.append)
 
             self.assertTrue(res["moved"])
-            self.assertEqual(res["changed_keys"], ["cache_dir", "out_dir", "ov_cache_dir"])
+            self.assertEqual(res["changed_keys"], ["cache_dir", "out_dir"])
             self.assertEqual(res["copied_count"], 1)
             self.assertEqual(res["skipped_count"], 1)
             self.assertEqual(res["copied_bytes"], 8)
@@ -527,7 +467,7 @@ class StorageMigrationTests(unittest.TestCase):
             self.assertTrue(os.path.isfile(src2))
             self.assertGreaterEqual(len(events), 2)
 
-            os.chmod(src2, stat.S_IREAD)  # OpenVINO writes its cached models read-only
+            os.chmod(src2, stat.S_IREAD)
             cleanup = unified_core.finalize_storage_migration_cleanup(res["copied_sources"])
             self.assertEqual(cleanup["removed_count"], 2)
             self.assertEqual(cleanup["removed_bytes"], 16)
@@ -613,20 +553,6 @@ class StorageMigrationTests(unittest.TestCase):
 
 
 class WebGuiStorageAndMaintenanceApiTests(unittest.TestCase):
-    def setUp(self):
-        self._orig_ov_dir = ov_upscaler.OV_CACHE_DIR
-        self._orig_ov_core = ov_upscaler._CORE
-        self._orig_ov_compiled = dict(ov_upscaler._COMPILED_CACHE)
-        self._orig_ov_set = ov_upscaler._OV_CACHE_DIR_SET
-
-    def tearDown(self):
-        with ov_upscaler._CORE_LOCK:
-            ov_upscaler.OV_CACHE_DIR = self._orig_ov_dir
-            ov_upscaler._CORE = self._orig_ov_core
-            ov_upscaler._COMPILED_CACHE.clear()
-            ov_upscaler._COMPILED_CACHE.update(self._orig_ov_compiled)
-            ov_upscaler._OV_CACHE_DIR_SET = self._orig_ov_set
-
     def _req(self, port: int, method: str, path: str, body: dict | None = None, token: str = ""):
         headers = {"Accept-Encoding": "identity"}
         if token:
@@ -669,7 +595,7 @@ class WebGuiStorageAndMaintenanceApiTests(unittest.TestCase):
                     status, data = self._req(port, "GET", "/api/storage")
                 self.assertEqual(status, 200)
                 find_mock.assert_not_called()
-                self.assertEqual(set(data["usage"]), {"cache_dir", "out_dir", "ov_cache_dir", "storage_root"})
+                self.assertEqual(set(data["usage"]), {"cache_dir", "out_dir", "storage_root"})
                 scanned = [os.path.normcase(os.path.abspath(c.args[0])) for c in scan_mock.call_args_list]
                 self.assertEqual(len(scanned), len(set(scanned)))
 
@@ -748,7 +674,7 @@ class WebGuiStorageAndMaintenanceApiTests(unittest.TestCase):
                 }, token=token)
                 self.assertEqual(st_back, 200)
 
-                # 5. POST /api/storage/migrate with move_files=True runs async job, copies, cleans up, updates ov_cache
+                # 5. POST /api/storage/migrate with move_files=True runs async job, copies, cleans up
                 plenty = shutil._ntuple_diskusage(100 << 30, 10 << 30, 90 << 30)
                 with mock.patch.object(unified_core.shutil, "disk_usage", return_value=plenty):
                     st_mig, res_mig = self._req(port, "POST", "/api/storage/migrate", {
@@ -768,7 +694,6 @@ class WebGuiStorageAndMaintenanceApiTests(unittest.TestCase):
                 moved_file = os.path.join(new_root, "cache_upscaled", "cached.png")
                 self.assertTrue(os.path.isfile(moved_file))
                 self.assertFalse(os.path.exists(src_cache_file))
-                self.assertEqual(ov_upscaler.OV_CACHE_DIR, os.path.join(os.path.abspath(new_root), "openvino_cache"))
 
     def test_maintenance_stale_versions_and_unused_cache_endpoints(self):
         with tempfile.TemporaryDirectory() as tmp:

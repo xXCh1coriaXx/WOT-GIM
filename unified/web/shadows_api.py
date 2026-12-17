@@ -4,7 +4,6 @@ import copy
 import os
 from pathlib import Path
 from textures.scripts import hw_compute
-from textures.scripts import ov_upscaler
 from typing import Any, Dict, List
 
 from textures.scripts.wot_common import CAMOS_META_ID, CAMOS_WOTMOD, CORE_META_ID, tank_meta_id
@@ -59,7 +58,7 @@ def _make_build_runtime(
         fresh_cfg = copy.deepcopy(cfg)
         gdir = deployment.game_dir
         compute_mode = str(fresh_cfg.get("compute_mode", "auto"))
-        use_npu = bool(fresh_cfg.get("use_npu", True))
+        upscale_mode = fresh_cfg.get("upscale_mode", "ai")
         return {
             "cfg": fresh_cfg,
             "paths": _runtime_paths(fresh_cfg),
@@ -69,9 +68,9 @@ def _make_build_runtime(
             "anm_model": fresh_cfg.get("anm_model", DEFAULT_ANM_MODEL),
             "gpu_id": int(fresh_cfg.get("gpu_id", 0)),
             "e_cores_only": bool(fresh_cfg.get("e_cores_only", True)),
-            "use_npu": use_npu,
+            "upscale_mode": upscale_mode,
             "compute_mode": compute_mode,
-            "attachment_compute_mode": effective_compute_mode(compute_mode, use_npu),
+            "attachment_compute_mode": effective_compute_mode(compute_mode),
             "tank_badge_map": {
                 t.get("key"): bool(t.get("mark_badges", False))
                 for t in fresh_cfg.get("tanks", [])
@@ -89,7 +88,6 @@ def _make_build_runtime(
     def _build_single_tank(t_key: str, progress_cb, cancel_event, cpu_workers: int = 0):
         rt = _load_runtime_cfg()
         paths = rt["paths"]
-        ov_upscaler.set_ov_cache_dir(paths["ov_cache_dir"])
         all_specs = resolve_albedo_tank_specs(rt["cfg"], rt["game_dir"], include_disabled=True)
         if t_key not in all_specs:
             raise ValueError(f"Unknown build target: {t_key}")
@@ -97,10 +95,10 @@ def _make_build_runtime(
         tank_mark = bool(explicit_mark) if explicit_mark is not None else rt["tank_badge_map"].get(t_key, False)
         t_out = _wg("build_texture_wotmod", build_texture_wotmod)(
             tank_key=t_key, game_dir=rt["game_dir"], out_dir=paths["out_dir"], cache_dir=paths["cache_dir"],
-            use_ai=True, mark_badges=tank_mark, rebuild_cache=False,
+            mark_badges=tank_mark, rebuild_cache=False,
             am_model=rt["am_model"], anm_model=rt["anm_model"], gpu_id=rt["gpu_id"],
             tank_spec=spec, progress_cb=progress_cb, cancel_event=cancel_event,
-            e_cores_only=rt["e_cores_only"], use_npu=rt["use_npu"], compute_mode=rt["compute_mode"],
+            e_cores_only=rt["e_cores_only"], upscale_mode=rt["upscale_mode"], compute_mode=rt["compute_mode"],
             cpu_workers=cpu_workers,
         )
         if rt["mods_dir"]:
@@ -124,7 +122,6 @@ def _make_build_runtime(
     def _build_camos(progress_cb, cancel_event, cpu_workers: int = 0):
         rt = _load_runtime_cfg()
         paths = rt["paths"]
-        ov_upscaler.set_ov_cache_dir(paths["ov_cache_dir"])
         fresh_camo_paths = selected_camo_paths(rt["cfg"])
         fresh_camo_specs = resolve_camo_specs(
             rt["game_dir"], fresh_camo_paths, effective_camo_scale(rt["cfg"])
@@ -133,9 +130,9 @@ def _make_build_runtime(
             raise ValueError("Select at least one camouflage texture first")
         c_out = _wg("build_camos_wotmod", build_camos_wotmod)(
             game_dir=rt["game_dir"], out_dir=paths["out_dir"], cache_dir=paths["cache_dir"],
-            use_ai=True, rebuild_cache=False, am_model=rt["am_model"], gpu_id=rt["gpu_id"],
+            rebuild_cache=False, am_model=rt["am_model"], gpu_id=rt["gpu_id"],
             progress_cb=progress_cb, cancel_event=cancel_event,
-            e_cores_only=rt["e_cores_only"], use_npu=rt["use_npu"], compute_mode=rt["compute_mode"],
+            e_cores_only=rt["e_cores_only"], upscale_mode=rt["upscale_mode"], compute_mode=rt["compute_mode"],
             camo_specs=fresh_camo_specs, mark_badges=rt["camo_mark"],
             cpu_workers=cpu_workers,
         )
@@ -147,13 +144,12 @@ def _make_build_runtime(
     def _build_attachments(progress_cb, cancel_event):
         rt = _load_runtime_cfg()
         paths = rt["paths"]
-        ov_upscaler.set_ov_cache_dir(paths["ov_cache_dir"])
         ids = selected_attachment_ids(rt["cfg"])
         if not ids:
             raise ValueError("Select at least one 3D attachment first")
         assets = resolve_selected_attachment_textures(rt["game_dir"], ids)
         output = build_attachment_wotmod(
-            rt["game_dir"], paths["out_dir"], assets, compute_mode=rt["attachment_compute_mode"],
+            rt["game_dir"], paths["out_dir"], assets, upscale_mode=rt["upscale_mode"], compute_mode=rt["attachment_compute_mode"],
             e_cores_only=rt["e_cores_only"], progress_cb=progress_cb, cancel_event=cancel_event,
             cache_dir=paths["attachment_cache_dir"], gpu_id=rt["gpu_id"], scale=effective_attachment_scale(rt["cfg"]),
         )

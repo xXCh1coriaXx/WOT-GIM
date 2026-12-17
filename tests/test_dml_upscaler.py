@@ -63,7 +63,7 @@ class DmlTestBase(unittest.TestCase):
         cpu = cpu if cpu is not None else FakeOrt()
         self.session_mock = mock.patch.object(dml_upscaler, "_session", return_value=dml).start()
         mock.patch.object(dml_upscaler, "_cpu_session", return_value=cpu).start()
-        mock.patch.object(dml_upscaler, "discrete_adapter", return_value=VRAM_16G).start()
+        mock.patch.object(dml_upscaler, "best_adapter", return_value=VRAM_16G).start()
         self.verify_patch = mock.patch.object(dml_upscaler, "verify", return_value={"ok": True, "max_diff": 0, "ms": 0.0})
         self.verify_patch.start()
         mock.patch.object(dml_upscaler, "_DISABLED", "").start()
@@ -77,6 +77,12 @@ class DmlTestBase(unittest.TestCase):
 
 
 class TestTiledStitching(DmlTestBase):
+    def test_cpu_odd_size_tiles_and_wrap(self):
+        im = self.image(31, 19)
+        with mock.patch.object(dml_upscaler, "_cpu_session", return_value=FakeOrt()):
+            result = dml_upscaler.upscale_rgb_cpu(im, MODEL, tile_size=12, pad=3, wrap=True, e_cores_only=False)
+        np.testing.assert_array_equal(result, nearest4x(im))
+
     def test_odd_size_tiles_exact(self):
         im = self.image(300, 170)
         for batch in (1, 3):
@@ -120,7 +126,7 @@ class TestFullPixelCap(DmlTestBase):
 class TestOomFallback(DmlTestBase):
     def test_alloc_failure_halves_tile_and_batch(self):
         im = self.image(600, 300)
-        # Fails while batch>1 or tile width>=512. MIN_TILE=256 is the floor, so 512 is the only
+        # Fails while batch>1 or tile width>=512. MIN_TILE=128 is the floor, so 512 is the only
         # threshold the 512 -> 256 halving can recover from.
         fake = FakeOrt(
             fail=lambda x: x.shape[0] > 1 or x.shape[2] - 2 * PAD >= 512,
@@ -193,7 +199,7 @@ class TestSafety(DmlTestBase):
         super().setUp()
         self.cache = os.path.join(self.dir, "directml_check.json")
         mock.patch.object(dml_upscaler, "_check_cache_path", return_value=__import__("pathlib").Path(self.cache)).start()
-        mock.patch.object(dml_upscaler, "_verdict_key", side_effect=lambda m, d: f"card|{m}").start()
+        mock.patch.object(dml_upscaler, "_verdict_key", side_effect=lambda m, d, gpu_id: f"card|{m}").start()
         mock.patch.object(dml_upscaler, "has_onnx_model", return_value=True).start()
         mock.patch.object(dml_upscaler, "is_available", return_value=True).start()
         mock.patch.dict(dml_upscaler._VERDICTS, clear=True).start()
@@ -253,6 +259,18 @@ class TestSafety(DmlTestBase):
 
 
 class TestPlanning(unittest.TestCase):
+    def test_integrated_small_and_explicit_adapter(self):
+        g = 2**30
+        integrated = {"index": 0, "integrated": True, "vram_bytes": 128 * 2**20, "shared_bytes": 4 * g}
+        discrete = {"index": 1, "vram_bytes": 2 * g}
+        unsupported = {"index": 2, "vram_bytes": 8 * g, "dx12": False}
+        with mock.patch("textures.scripts.hw_compute.list_gpu_adapters", return_value=[integrated, discrete, unsupported]):
+            self.assertEqual(dml_upscaler.best_adapter(), discrete)
+            self.assertEqual(dml_upscaler.best_adapter(0), integrated)
+            self.assertIsNone(dml_upscaler.best_adapter(2))
+            self.assertEqual(dml_upscaler.max_sessions(2 * g), 1)
+            self.assertEqual(dml_upscaler.plan_tiling(MODEL, 4096, 4096, 2 * g), (256, 1))
+
     def test_sessions_fit_vram(self):
         self.assertEqual(dml_upscaler.max_sessions(16 * 2**30), 3)
         self.assertEqual(dml_upscaler.max_sessions(12 * 2**30), 2)
@@ -293,15 +311,13 @@ class TestRunnerRouting(unittest.TestCase):
     def setUp(self):
         self.im = Image.new("RGB", (8, 8))
         self.dml_out = object()
-        self.ov_out = object()
+        self.cpu_out = object()
         self.dml = mock.patch.object(dml_upscaler, "upscale_rgb_dml", return_value=self.dml_out).start()
-        mock.patch.object(dml_upscaler, "can_run", return_value=True).start()
-        mock.patch.object(upscale_runner, "_should_use_openvino", return_value=True).start()
-        self.ov = mock.patch.object(upscale_runner.ov_upscaler, "upscale_rgb_openvino", return_value=self.ov_out).start()
+        self.cpu = mock.patch.object(dml_upscaler, "upscale_rgb_cpu", return_value=self.cpu_out).start()
         self.addCleanup(mock.patch.stopall)
 
     def run_mode(self, mode, gpu_id=0):
-        return upscale_runner._upscale_rgb(self.im, "", MODEL, compute_mode=mode, gpu_id=gpu_id)
+        return upscale_runner._upscale_rgb(self.im, MODEL, compute_mode=mode, gpu_id=gpu_id)
 
     def test_gpu_modes_route_to_dml(self):
         for m in ("auto", "gpu", "gpu+npu"):
@@ -310,16 +326,22 @@ class TestRunnerRouting(unittest.TestCase):
                 self.assertIs(self.run_mode(m), self.dml_out)
                 self.dml.assert_called_once()
 
-    def test_npu_cpu_and_no_gpu_skip_dml(self):
-        for m, gid in (("npu", 0), ("cpu", 0), ("auto", -1)):
+    def test_cpu_and_legacy_cpu_modes_skip_dml(self):
+        for m, gid in (("npu", 0), ("cpu", 0), ("npu+cpu", 0)):
             with self.subTest(mode=m, gpu_id=gid):
                 self.dml.reset_mock()
-                self.assertIs(self.run_mode(m, gid), self.ov_out)
+                self.assertIs(self.run_mode(m, gid), self.cpu_out)
                 self.dml.assert_not_called()
 
-    def test_runtime_error_falls_back_to_openvino(self):
+    def test_runtime_error_falls_back_to_cpu(self):
         self.dml.side_effect = RuntimeError("device removed")
-        self.assertIs(self.run_mode("auto"), self.ov_out)
+        self.assertIs(self.run_mode("auto"), self.cpu_out)
+
+    def test_gpu_only_does_not_fall_back(self):
+        self.dml.side_effect = RuntimeError("device removed")
+        with self.assertRaises(RuntimeError):
+            self.run_mode("gpu")
+        self.cpu.assert_not_called()
 
     def test_interrupt_becomes_build_cancelled(self):
         self.dml.side_effect = InterruptedError("cancelled")

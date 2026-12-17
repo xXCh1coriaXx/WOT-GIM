@@ -57,7 +57,7 @@ def _is_allowed_open_folder(config_path: str, real_target: Path) -> bool:
         if cfg.get("game_dir"):
             roots.append(str(cfg["game_dir"]))
         paths = _runtime_paths(cfg)
-        for key in ("storage_root", "cache_dir", "out_dir", "ov_cache_dir", "attachment_cache_dir"):
+        for key in ("storage_root", "cache_dir", "out_dir", "attachment_cache_dir"):
             if paths.get(key):
                 roots.append(str(paths[key]))
         roots.append(str(capture_folder(cfg)))

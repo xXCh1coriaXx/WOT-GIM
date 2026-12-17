@@ -396,6 +396,7 @@ pub fn resolve_tank_textures(
     vehicle_dir: &str,
     include_chassis: bool,
     include_skins_chassis: &[String],
+    equipped: &BTreeSet<String>,
     am_scale: u32,
     anm_scale: u32,
     include_skipped: bool,
@@ -446,6 +447,9 @@ pub fn resolve_tank_textures(
                 continue;
             }
             let (part_id, _, skin_name) = classify_tank_texture(&rel_base);
+            if skin_name.as_ref().is_some_and(|sn| !equipped.contains(&sn.to_lowercase())) {
+                continue;
+            }
             if part_id == "chassis" {
                 let keep = match &skin_name {
                     None => include_chassis,

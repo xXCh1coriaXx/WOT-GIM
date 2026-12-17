@@ -19,7 +19,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from dataclasses import asdict, dataclass, replace
 from functools import lru_cache
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Collection, Dict, List, Optional, Sequence, Tuple
 
 from . import wot_common
 
@@ -377,12 +377,13 @@ def _resolve_tank_textures_cached(
     vehicle_dir: str,
     include_chassis: bool,
     skins_chassis_tuple: tuple[str, ...],
+    equipped: tuple[str, ...],
 ) -> tuple[Tuple[str, str, int, int, int, int, str, str], ...]:
     use_disk = not _is_temp_dir_path(norm_game_dir)
     disk_key = ""
     if use_disk:
         disk_key = _discovery_key_hash([
-            norm_game_dir, hd_pkg_stamps, nation, vehicle_dir, include_chassis, list(skins_chassis_tuple)
+            norm_game_dir, hd_pkg_stamps, nation, vehicle_dir, include_chassis, skins_chassis_tuple, equipped
         ])
         with _DISCOVERY_CACHE_LOCK:
             _load_discovery_disk_locked()
@@ -415,9 +416,11 @@ def _resolve_tank_textures_cached(
                     rel_low = rel.lower()
                     if is_excluded_tank_texture(rel_low):
                         continue
+                    parts = rel_low.split("/", 2)
+                    skin_dir = parts[1] if len(parts) == 3 and parts[0] in ("_skin", "_skins") else None
+                    if skin_dir is not None and skin_dir not in equipped:
+                        continue
                     if "chassis" in rel_low:
-                        parts = rel.split("/")
-                        skin_dir = parts[1] if len(parts) >= 3 and parts[0] in ("_skin", "_skins") else None
                         if not (include_chassis or (skin_dir and skin_dir in skins_chassis_set)):
                             continue
 
@@ -454,6 +457,7 @@ def resolve_tank_textures(
     am_scale: int = 4,
     anm_scale: int = 2,
     include_skipped: bool = False,
+    equipped: Collection[str] = (),
 ) -> List[Tuple[str, str, int, int, int, int, str, str]]:
     """Resolve all _AM_hd.dds and _ANM_hd.dds textures for a vehicle across mounted HD pkgs."""
     hd_pkgs = _mounted_hd_vehicle_pkgs(game_dir)
@@ -467,7 +471,8 @@ def resolve_tank_textures(
         nation,
         vehicle_dir,
         bool(include_chassis),
-        tuple(include_skins_chassis or ()),
+        tuple(sorted(s.lower() for s in include_skins_chassis or ())),
+        tuple(sorted(s.lower() for s in equipped)),
     )
     resolved: List[Tuple[str, str, int, int, int, int, str, str]] = []
     for rel_base, pkg_name, vw, vh, _cw, _ch, fourcc, tex_type in raw:
@@ -857,9 +862,9 @@ def resolve_camo_specs(game_dir: str, paths: Optional[set[str]] = None, scale: O
 CAMO_RECIPE_VERSION = 2
 
 
-def camo_source_signatures(specs: list[CamoTexture]) -> dict[str, str]:
+def camo_source_signatures(specs: list[CamoTexture], upscale_mode="ai") -> dict[str, str]:
     return {
-        item.entry: f"{item.cache_key}:{item.target_width}x{item.target_height}:{item.encoding}:r{CAMO_RECIPE_VERSION}"
+        item.entry: f"{item.cache_key}:{item.target_width}x{item.target_height}:{item.encoding}:r{CAMO_RECIPE_VERSION}" + ("" if upscale_mode == "ai" else f":{upscale_mode}")
         for item in specs
     }
 
@@ -895,18 +900,20 @@ def _camo_archive_meta(archive: str) -> Optional[Tuple[frozenset[str], Any]]:
     return meta
 
 
-def camo_archive_matches(archive: str, specs: list[CamoTexture]) -> bool:
+def camo_archive_matches(archive: str, specs: list[CamoTexture], upscale_mode="ai") -> bool:
     expected = {f"res/{entry}".lower() for item in specs for entry in item.output_entries}
     meta = _camo_archive_meta(archive)
     if meta is None:
         return False
     entries, source_manifest = meta
-    return entries == expected and source_manifest == camo_source_signatures(specs)
+    return entries == expected and source_manifest == camo_source_signatures(specs, upscale_mode)
 
 
-def normalize_defaults(raw: Any) -> Dict[str, int]:
+def normalize_defaults(raw: Any, upscale_mode="ai") -> Dict[str, int]:
     """Return global default scales merged over DEFAULT_SCALES with strict int validation."""
     out = dict(DEFAULT_SCALES)
+    if upscale_mode == "fast":
+        out.update(tank_am_scale=2, camo_scale=2)
     if not isinstance(raw, dict):
         return out
     valid_choices = {
@@ -927,7 +934,7 @@ def effective_tank_am_scale(tank_entry: Dict[str, Any], config: Optional[Dict[st
     val = tank_entry.get("am_scale")
     if type(val) is int and val in (2, 4):
         return val
-    return normalize_defaults((config or {}).get("defaults"))["tank_am_scale"]
+    return normalize_defaults((config or {}).get("defaults"), (config or {}).get("upscale_mode"))["tank_am_scale"]
 
 
 def effective_tank_anm_scale(tank_entry: Dict[str, Any], config: Optional[Dict[str, Any]] = None) -> int:
@@ -944,7 +951,7 @@ def effective_camo_scale(config: Optional[Dict[str, Any]] = None) -> int:
     val = cfg.get("camo_scale")
     if type(val) is int and val in (2, 4):
         return val
-    return normalize_defaults(cfg.get("defaults"))["camo_scale"]
+    return normalize_defaults(cfg.get("defaults"), cfg.get("upscale_mode"))["camo_scale"]
 
 
 def effective_attachment_scale(config: Optional[Dict[str, Any]] = None) -> int:
@@ -965,7 +972,7 @@ def default_config(game_dir: Optional[str] = None) -> Dict[str, Any]:
         "anm_model": DEFAULT_ANM_MODEL,
         "gpu_id": 0,
         "e_cores_only": True,
-        "use_npu": True,
+        "upscale_mode": "ai",
         "compute_mode": "auto",
         "include_camos": True,
         "mark_badges": False,
@@ -1001,8 +1008,21 @@ def first_run_config() -> Dict[str, Any]:
 CONFIG_IO_LOCK = threading.RLock()
 
 
+def normalize_upscaling(cfg):
+    from textures.scripts.upscale_runner import effective_texture_compute_mode
+
+    cfg.pop("use_npu", None)
+    cfg["compute_mode"] = effective_texture_compute_mode(cfg.get("compute_mode"))
+    if cfg.get("upscale_mode") not in ("ai", "light", "fast"):
+        cfg["upscale_mode"] = "ai"
+
+
 def save_config(cfg: Dict[str, Any], config_path: str = DEFAULT_CONFIG_PATH) -> Dict[str, Any]:
     """Atomically write configuration JSON to config_path."""
+    cfg = dict(cfg)
+    normalize_upscaling(cfg)
+    if "paths" in cfg:
+        cfg["paths"] = normalize_paths(cfg["paths"])
     if isinstance(cfg.get("tanks"), list):
         wot_common.tank_package_names(cfg["tanks"])
     with CONFIG_IO_LOCK:
@@ -1042,7 +1062,8 @@ def load_config(config_path: str = DEFAULT_CONFIG_PATH) -> Dict[str, Any]:
 
         merged = dict(defaults)
         merged.update(loaded)
-        merged["defaults"] = normalize_defaults(loaded.get("defaults"))
+        normalize_upscaling(merged)
+        merged["defaults"] = normalize_defaults(loaded.get("defaults"), merged["upscale_mode"])
         merged["am_model"] = DEFAULT_AM_MODEL
         merged["anm_model"] = DEFAULT_ANM_MODEL
         if "tanks" not in loaded or not isinstance(loaded["tanks"], list):
@@ -1065,6 +1086,7 @@ def get_tank_spec_dict(
     tank_entry: Dict[str, Any],
     game_dir: str,
     config: Optional[Dict[str, Any]] = None,
+    equipped: Collection[str] = (),
 ) -> Dict[str, Any]:
     """Resolve a tank config entry into a full spec dict with textures."""
     nation = tank_entry["nation"]
@@ -1088,6 +1110,7 @@ def get_tank_spec_dict(
             vehicle_dir,
             include_chassis=include_chassis,
             include_skins_chassis=include_skins_chassis,
+            equipped=equipped,
             am_scale=am_scale,
             anm_scale=anm_scale,
         )
@@ -1101,6 +1124,9 @@ def get_tank_spec_dict(
         textures = []
         if seed:
             for rel_base, pkg_name, vw, vh, _tw, _th, fourcc, tex_type in seed["textures"]:
+                parts = rel_base.lower().split("/", 2)
+                if len(parts) == 3 and parts[0] in ("_skin", "_skins") and parts[1] not in equipped:
+                    continue
                 scale = anm_scale if tex_type == "ANM" else am_scale
                 target = compute_tank_target(vw, vh, scale)
                 if target is not None:
@@ -1115,6 +1141,7 @@ def get_tank_spec_dict(
         "enabled": enabled,
         "include_chassis": include_chassis,
         "include_skins_chassis": include_skins_chassis,
+        "equipped_styles": sorted(equipped),
         "am_scale": am_scale,
         "anm_scale": anm_scale,
         "am_scale_override": am_override,
@@ -1123,25 +1150,8 @@ def get_tank_spec_dict(
     }
 
 
-def list_installed_models(esr_path: str) -> List[str]:
-    """List sorted model basenames from NCNN models/ and OpenVINO IR models."""
-    models: set[str] = set()
-    if esr_path:
-        models_dir = os.path.join(os.path.dirname(os.path.abspath(esr_path)), "models")
-        if os.path.isdir(models_dir):
-            bins = set()
-            params = set()
-            for name in os.listdir(models_dir):
-                if name.endswith(".bin"):
-                    bins.add(name[:-4])
-                elif name.endswith(".param"):
-                    params.add(name[:-6])
-            models |= (bins & params)
+def list_installed_models() -> List[str]:
+    from pathlib import Path
+    from textures.scripts.dml_upscaler import ONNX_MODELS_DIR
 
-    try:
-        from . import ov_upscaler
-        models |= set(ov_upscaler.list_openvino_models())
-    except ImportError:
-        pass
-
-    return sorted(models)
+    return sorted(p.stem for p in Path(ONNX_MODELS_DIR).glob("*.onnx") if p.is_file() and p.stat().st_size)

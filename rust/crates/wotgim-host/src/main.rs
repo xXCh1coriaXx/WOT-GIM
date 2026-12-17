@@ -280,7 +280,7 @@ fn port_file_path(digest: &str) -> PathBuf {
 
 fn run_readonly_benchmarks(app_root: &Path, data_root: &Path, config_path: &Path) {
     let cfg = load_canonical_config(config_path).unwrap_or_else(|_| json!({}));
-    let paths = resolve_storage_paths(&cfg, app_root, data_root);
+    let paths = resolve_storage_paths(&cfg, data_root);
     let game_dir = cfg.get("game_dir").and_then(|v| v.as_str()).unwrap_or("");
     let job_state = json!({"jobs": [], "running": false, "revision": 0});
 

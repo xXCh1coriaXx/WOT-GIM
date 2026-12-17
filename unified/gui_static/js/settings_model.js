@@ -65,7 +65,7 @@ export function tabDotStates(diff, setup) {
 export const SETTINGS_PATCH_SECTION = {
   game_dir: "game",
   profile: "quality", include_camos: "quality", defaults: "quality",
-  gpu_id: "advanced", e_cores_only: "advanced", use_npu: "advanced", compute_mode: "advanced", paths: "advanced",
+  gpu_id: "advanced", e_cores_only: "advanced", upscale_mode: "quality", compute_mode: "advanced", paths: "advanced",
   ui: "app",
 };
 
@@ -86,39 +86,18 @@ export function settingsSectionDots(diff, setup, status) {
 
 // ---- Upscaling hardware ---------------------------------------------------------------------------
 
-// The same rule as effective_compute_mode in unified_core.py: with the NPU off, "auto" stays automatic
-// but skips it, and "npu" is dropped from any list (an empty list means the graphics card).
-export function effectiveComputeMode(mode, useNpu) {
-  const normalized = String(mode || "auto").split("+").map((part) => part.trim().toLowerCase()).filter(Boolean).join("+") || "auto";
-  if (normalized === "auto") return useNpu ? "auto" : "auto-no-npu";
-  if (useNpu) return normalized;
-  return normalized.split("+").filter((part) => part !== "npu").join("+") || "gpu";
+export function effectiveComputeMode(mode) {
+  if (["cpu", "npu", "npu+cpu"].includes(mode)) return "cpu";
+  return mode === "gpu" ? "gpu" : "auto";
 }
 
-export const COMPUTE_DEVICE_NAMES = { gpu: "the graphics card", npu: "the NPU", cpu: "the CPU" };
-
-// What the two controls (mode and NPU switch) add up to, said once and without contradicting each other.
-// npuRelevant is false when the chosen mode never uses an NPU, so the switch has nothing to do.
-// directml: the probe found DirectML ready, which then does all AI upscaling whenever the mode allows the card.
-export function computeModeSummary(mode, useNpu, directml = false) {
-  const normalized = effectiveComputeMode(mode, true);
-  const parts = normalized.split("+");
-  const npuRelevant = normalized === "auto" || parts.includes("npu");
-  const effective = effectiveComputeMode(mode, useNpu);
-  let text;
-  if (directml && (effective.startsWith("auto") || effective.split("+").includes("gpu"))) {
-    text = "Upscaling runs on the graphics card with DirectML.";
-    if (npuRelevant && useNpu) text += " The NPU is only used if DirectML fails.";
-  } else if (effective === "auto") text = "Upscaling uses the best devices on this PC, including the NPU if there is one.";
-  else if (effective === "auto-no-npu") text = "Upscaling uses the best devices on this PC, except the NPU.";
-  else {
-    const names = effective.split("+").map((part) => COMPUTE_DEVICE_NAMES[part] || part);
-    const list = names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}` : names[0];
-    text = `Upscaling uses ${list}.`;
-    if (!useNpu && parts.includes("npu")) text += " The NPU is switched off.";
-  }
-  if (!npuRelevant) text += " The NPU switch has no effect with this choice.";
-  return { text, effective, npuRelevant };
+export function computeModeSummary(mode, directml = false) {
+  const effective = effectiveComputeMode(mode);
+  const text = effective === "cpu" ? "AI upscaling uses only the CPU."
+    : effective === "gpu" ? "AI upscaling requires a compatible graphics card."
+    : directml ? "AI upscaling uses your graphics card and switches to the CPU if needed."
+    : "AI upscaling tries your graphics card first, then the CPU.";
+  return { text, effective };
 }
 
 // ---- Quality ----------------------------------------------------------------------------------------
@@ -142,7 +121,6 @@ export function videoMemoryInfo(setup) {
 export const STORAGE_ROWS = [
   { key: "cache_dir", label: "Finished upscales" },
   { key: "out_dir", label: "Built packages" },
-  { key: "ov_cache_dir", label: "AI model cache" },
 ];
 
 // One row per kept folder with its size and its share of the total, for the bar and the table.
@@ -157,7 +135,7 @@ export function storageRows(usage) {
 
 // Free space once: on the drive of the finished upscales (the biggest folder), else the first folder that reports it.
 export function storageFree(usage) {
-  const u = [usage?.cache_dir, usage?.out_dir, usage?.ov_cache_dir].find((entry) => entry && entry.free_bytes != null);
+  const u = [usage?.cache_dir, usage?.out_dir].find((entry) => entry && entry.free_bytes != null);
   return u ? { bytes: u.free_bytes, drive: u.drive || "" } : null;
 }
 

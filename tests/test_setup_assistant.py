@@ -23,7 +23,6 @@ from unified import web_gui  # noqa: E402
 
 GIB = 1 << 30
 AMD = {"name": "AMD Radeon RX 9070 XT", "vendor": "AMD", "vendor_id": 0x1002, "vram_bytes": 16 * GIB}
-NVIDIA = {"name": "NVIDIA GeForce RTX 4070", "vendor": "NVIDIA", "vendor_id": 0x10DE, "vram_bytes": 12 * GIB}
 
 
 class AppPathsTests(unittest.TestCase):
@@ -67,15 +66,12 @@ class AssessTests(unittest.TestCase):
                     "am_model": "ultrasharp-4x", "anm_model": "4x-Normal-RG0-DXT5nm"}
         self.patches = {
             "list_gpu_adapters": mock.patch.object(sa.hw_compute, "list_gpu_adapters", return_value=[AMD]),
-            "detect_compute_devices": mock.patch.object(sa.hw_compute, "detect_compute_devices",
-                                                        return_value={"openvino_devices": ["CPU", "GPU"]}),
-            "cpu_name": mock.patch.object(sa, "cpu_name", return_value="AMD Ryzen 7 7800X3D"),
-            "openvino_version": mock.patch.object(sa, "openvino_version", return_value=None),
+            "directml_version": mock.patch.object(sa, "directml_version", return_value=None),
             "webview2_version": mock.patch.object(sa, "webview2_version", return_value="140.0"),
             "vcredist_installed": mock.patch.object(sa, "vcredist_installed", return_value=True),
             "missing_tools": mock.patch.object(sa, "missing_tools", return_value=[]),
             "missing_models": mock.patch.object(sa, "missing_models",
-                                                return_value={"ncnn": [], "openvino": [], "unmanaged": []}),
+                                                return_value=[]),
         }
         self.mocks = {name: p.start() for name, p in self.patches.items()}
         for p in self.patches.values():
@@ -88,40 +84,35 @@ class AssessTests(unittest.TestCase):
         result = sa.assess(self.cfg)
         return {item["id"]: item for item in result["items"]}, result["pending"]
 
-    def test_amd_gpu_recommends_openvino(self):
+    def test_fast_skips_runtime_and_models(self):
+        self.cfg["upscale_mode"] = "fast"
         items, pending = self._items()
-        self.assertEqual(items["openvino"]["state"], "action")
-        self.assertIn("AMD Radeon RX 9070 XT", items["openvino"]["detail"])
-        self.assertEqual(pending, ["openvino"])
+        self.assertEqual(pending, [])
+        for key in ("directml", "models"):
+            self.assertEqual(items[key]["state"], "optional")
+        self.mocks["missing_models"].assert_not_called()
+        self.mocks["directml_version"].assert_not_called()
 
-    def test_nvidia_only_requires_openvino_for_albedo(self):
-        self.mocks["list_gpu_adapters"].return_value = [NVIDIA]
+    def test_runtime_blocks_models(self):
+        self.mocks["missing_models"].return_value = ["am"]
         items, pending = self._items()
-        self.assertEqual(items["openvino"]["state"], "action")
-        self.assertEqual(pending, ["openvino"])
-        self.assertNotIn("vcredist", items)
-
-    def test_intel_cpu_alone_recommends_openvino(self):
-        self.mocks["list_gpu_adapters"].return_value = [NVIDIA]
-        self.mocks["cpu_name"].return_value = "Intel(R) Core(TM) Ultra 5 250K Plus"
-        items, _ = self._items()
-        self.assertEqual(items["openvino"]["state"], "action")
-        self.assertIn("Intel CPU/NPU", items["openvino"]["detail"])
+        self.assertEqual(pending, ["directml"])
+        self.assertTrue(items["models"]["blocked"])
 
     def test_missing_tools_blocks_models(self):
-        self.mocks["openvino_version"].return_value = "2026.4.1"
+        self.mocks["directml_version"].return_value = "2026.4.1"
         self.mocks["missing_tools"].return_value = ["texconv.exe"]
-        self.mocks["missing_models"].return_value = {"ncnn": ["ultrasharp-4x"], "openvino": [], "unmanaged": []}
+        self.mocks["missing_models"].return_value = ["am"]
         items, pending = self._items()
         self.assertEqual(items["tools"]["state"], "action")
-        self.assertEqual(items["models"]["blocked"], "Download the upscaler tools first.")
+        self.assertEqual(items["models"]["blocked"], "Download the texture converter first.")
         self.assertEqual(pending, ["tools"])
 
     def test_ready_pc_has_nothing_pending(self):
-        self.mocks["openvino_version"].return_value = "2026.4.1"
+        self.mocks["directml_version"].return_value = "2026.4.1"
         items, pending = self._items()
         self.assertEqual(pending, [])
-        self.assertEqual({items[k]["state"] for k in ("gpu", "openvino", "tools", "models", "webview2")}, {"ok"})
+        self.assertEqual({items[k]["state"] for k in ("gpu", "directml", "tools", "models", "webview2")}, {"ok"})
         self.assertEqual(items["game"]["action"], "set-game-dir")
 
     def test_missing_vcredist_and_webview2_are_flagged_with_links(self):
@@ -146,29 +137,30 @@ class AssessTests(unittest.TestCase):
 
 
 class MissingModelsTests(unittest.TestCase):
-    def test_needed_files_per_backend(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            esr = os.path.join(tmp, "realesrgan", "realesrgan-ncnn-vulkan.exe")
-            ov_dir = os.path.join(tmp, "ov")
-            with mock.patch.object(sa, "DEFAULT_REALESRGAN", esr), mock.patch.object(sa, "OV_MODELS_DIR", ov_dir):
-                cfg = {"am_model": "4x-PBRify_UpscalerSPANV4", "anm_model": "4x-Normal-RG0-DXT5nm"}
-                self.assertEqual(sa.missing_models(cfg, openvino=False),
-                                 {"ncnn": ["4x-Normal-RG0-DXT5nm", "4xLSDIRCompactC3"],
-                                  "openvino": ["4x-PBRify_UpscalerSPANV4"],
-                                  "unmanaged": []})
-                self.assertEqual(sa.missing_models(cfg, openvino=True)["openvino"],
-                                 ["4x-PBRify_UpscalerSPANV4", "4x-Normal-RG0-DXT5nm", "4xLSDIRCompactC3"])
-                os.makedirs(os.path.join(tmp, "realesrgan", "models"))
-                for model_name in ("4x-Normal-RG0-DXT5nm", "4xLSDIRCompactC3"):
-                    for ext in (".param", ".bin"):
-                        with open(os.path.join(tmp, "realesrgan", "models", model_name + ext), "wb") as fh:
-                            fh.write(b"x")
-                os.makedirs(ov_dir)
-                for ext in (".xml", ".bin"):
-                    with open(os.path.join(ov_dir, "4x-PBRify_UpscalerSPANV4" + ext), "wb") as fh:
-                        fh.write(b"x")
-                self.assertEqual(sa.missing_models(cfg, openvino=False),
-                                 {"ncnn": [], "openvino": [], "unmanaged": []})
+    def test_selective_install_uses_span_only(self):
+        from textures.scripts import setup_models as models
+        from pathlib import Path
+
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(models, "download_bytes", return_value=b"weights") as fetch, mock.patch.object(models, "build_span_onnx") as build:
+            build.side_effect = lambda src, dst, verify: dst.write_bytes(src.read_bytes())
+            models.install_onnx_models(tmp, models=[models.SPAN_MODEL_NAME])
+            models.install_onnx_models(tmp, models=[models.SPAN_MODEL_NAME])
+            models.install_onnx_models(tmp, models=[])
+            fetch.assert_called_once()
+            build.assert_called_once()
+            self.assertEqual([p.name for p in Path(tmp).iterdir()], [models.SPAN_MODEL_NAME + ".onnx"])
+
+    def test_required_models_by_mode(self):
+        from textures.scripts import setup_models as models
+        from pathlib import Path
+
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(sa, "ONNX_MODELS_DIR", tmp):
+            self.assertEqual(sa.missing_models({}), list(models.MODELS))
+            self.assertEqual(sa.missing_models({"upscale_mode": "fast"}), [])
+            self.assertEqual(sa.missing_models({"upscale_mode": "light"}), [models.SPAN_MODEL_NAME])
+            Path(tmp, models.SPAN_MODEL_NAME + ".onnx").write_bytes(b"span")
+            self.assertEqual(sa.missing_models({"upscale_mode": "light"}), [])
+            self.assertEqual(len(sa.missing_models({})), 2)
 
 
 class _FakeResponse(io.BytesIO):
@@ -211,28 +203,10 @@ class DownloadTests(unittest.TestCase):
             with open(dest, "rb") as fh:
                 self.assertEqual(fh.read(), data)
 
-    def test_install_tools_extracts_only_needed_members(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            texconv = os.path.join(tmp, "tools", "texconv.exe")
-            esr = os.path.join(tmp, "tools", "realesrgan", "realesrgan-ncnn-vulkan.exe")
-
-            def fake_download(url, sha, dest, emit, cancel):
-                if url == sa.TEXCONV_URL:
-                    with open(dest, "wb") as fh:
-                        fh.write(b"texconv")
-                    return
-                with zipfile.ZipFile(dest, "w") as zf:
-                    for member in sa.REALESRGAN_MEMBERS + ("models/realesrgan-x4plus.bin", "input.jpg"):
-                        zf.writestr(member, member)
-
-            with mock.patch.object(sa, "DEFAULT_TEXCONV", texconv), mock.patch.object(sa, "DEFAULT_REALESRGAN", esr), \
-                    mock.patch.object(sa, "_download", side_effect=fake_download):
-                os.makedirs(os.path.dirname(texconv))
-                sa._install_tools(lambda m: None, None)
-                self.assertEqual(sa.missing_tools(), [])
-            self.assertFalse(os.path.exists(os.path.join(tmp, "tools", "realesrgan", "models", "realesrgan-x4plus.bin")))
-            self.assertFalse(os.path.exists(os.path.join(tmp, "tools", "realesrgan", "input.jpg")))
-
+    def test_install_tools_only_downloads_texconv(self):
+        with mock.patch.object(sa, "DEFAULT_TEXCONV", "missing-texconv.exe"), mock.patch.object(sa, "_download") as fetch:
+            sa._install_tools(print, None)
+            fetch.assert_called_once_with(sa.TEXCONV_URL, sa.TEXCONV_SHA256, "missing-texconv.exe", print, None)
 
     def test_install_renderdoc_replaces_the_whole_folder(self):
         with tempfile.TemporaryDirectory() as tmp:

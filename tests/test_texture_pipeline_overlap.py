@@ -76,7 +76,7 @@ class PipelineOverlapTests(unittest.TestCase):
             stack.enter_context(mock.patch.object(tp, 'tank_recipe_digest', new=lambda *a, **k: 'test-digest'))
             return tp.build_texture_wotmod(
                 'test', game_dir=self.game, out_dir=out, cache_dir=cache, tank_spec=SPEC,
-                src_textures_dir=None, use_ai=True, cpu_workers=cpu_workers, e_cores_only=False,
+                src_textures_dir=None, cpu_workers=cpu_workers, e_cores_only=False,
                 progress_cb=progress_cb, cancel_event=cancel_event)
 
     def _assert_no_leftovers(self, out):

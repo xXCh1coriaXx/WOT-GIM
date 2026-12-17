@@ -51,6 +51,32 @@ import { openTextureComparison } from "../comparison.js";
     }
     select.value = state.activeVehicle;
     const index = rows.findIndex(({ t }) => t.key === state.activeVehicle);
+    const rail = $("vehicleRail");
+    rail.hidden = rows.length < 2;
+    if (!rail.hidden && state.page === "vehicles" && state.vehicleView === "mine") {
+      const start = Math.max(0, Math.min(index - 3, rows.length - 7));
+      const visible = rows.slice(start, start + 7);
+      const railSignature = JSON.stringify(visible.map(({ t, info }) => [t.key, t.vehicle_dir, t.nation, info.name]));
+      const focused = rail.contains(document.activeElement);
+      if (rail._signature !== railSignature) {
+        rail._signature = railSignature;
+        rail.innerHTML = visible.map(({ t, info }) => `
+          <button type="button" class="vehicle-slot" data-vehicle-key="${escapeHtml(t.key)}">
+            ${t.nation ? `<img class="tank-flag" alt="" loading="lazy" decoding="async" src="${escapeHtml(gameArtUrl("flag", t.nation))}">` : ""}
+            <img class="slot-art" alt="" loading="lazy" decoding="async" src="/api/vehicle-icon?vehicle=${encodeURIComponent(t.vehicle_dir)}">
+            <span>${escapeHtml(info.name)}</span>
+          </button>`).join("");
+      }
+      for (const button of rail.children) {
+        const active = button.dataset.vehicleKey === state.activeVehicle;
+        if (button.getAttribute("aria-pressed") === String(active)) continue;
+        button.setAttribute("aria-pressed", String(active));
+        if (active) {
+          if (focused) button.focus({ preventScroll: true });
+          if (rail.scrollWidth > rail.clientWidth) rail.scrollLeft = button.offsetLeft - (rail.clientWidth - button.offsetWidth) / 2;
+        }
+      }
+    }
     $("vehSwitcherCount").textContent = rows.length > 1 && index >= 0 ? `${index + 1} of ${rows.length}` : "";
     $("btnPrevTank").disabled = rows.length < 2;
     $("btnNextTank").disabled = rows.length < 2;
@@ -157,9 +183,8 @@ import { openTextureComparison } from "../comparison.js";
     $("vehOptBadges").checked = Boolean(tank.mark_badges);
     renderVehicleCompare(vehState);
 
-    const skinDirs = vehState.skinDirs || [];
     const garageVeh = state.garage?.available ? state.garage.vehicles?.[tank.vehicle_dir] : null;
-    const equippedSkins = new Set(garageVeh?.skin_dirs || []);
+    const skinDirs = equippedStyleDirs(garageVeh, vehState.skinDirs);
     const styleNames = new Map((garageVeh?.styles || []).filter((style) => style.is_3d)
       .map((style) => [style.models_set, style.name]));
     const skinsRow = $("vehSkinsRow");
@@ -170,7 +195,7 @@ import { openTextureComparison } from "../comparison.js";
         <label class="toggle-row">
           <input type="checkbox" data-veh-skin-chassis="${escapeHtml(skin)}" ${enabledSkins.has(skin) ? "checked" : ""} />
           <span>${escapeHtml(styleNames.get(skin) || skin)}</span>
-          ${equippedSkins.has(skin) ? '<span class="pill pill-accent">Equipped</span>' : ""}
+          <span class="pill pill-accent">Equipped</span>
         </label>
       `).join("");
       skinsRow.hidden = false;
@@ -776,8 +801,48 @@ import { openTextureComparison } from "../comparison.js";
     updateCamoControls();
   }
 
-  export function addVehicleToConfig(nation, vehicleDir, displayName, tier) {
+  function equippedStyleDirs(vehicle, available) {
+    const equipped = new Set((vehicle?.skin_dirs || []).map(s => s.toLowerCase()));
+    return (available || []).filter(s => equipped.has(s.toLowerCase()));
+  }
+
+  function selectEquippedExtras(vehicle) {
+    if (!vehicle) return;
+    const patterns = new Set((vehicle.camos || []).map(c => c.entry));
+    const ids = new Set((vehicle.attachments || []).filter(a =>
+      Number.isInteger(a.id) && a.id > 0 && a.textures?.length && !a.blocked_reason).map(a => a.id));
+    // Both packages are shared. Never reverse an existing tank's opt-out.
+    for (const tank of state.draft.tanks || []) {
+      const other = state.garage.vehicles[tank.vehicle_dir];
+      for (const c of other?.camos || []) patterns.delete(c.entry);
+      for (const a of other?.attachments || []) ids.delete(a.id);
+    }
+    if (ids.size) {
+      const selected = selectedAttachments();
+      for (const id of ids) selected.add(id);
+      state.draft.attachment_ids = [...selected].sort((a, b) => a - b);
+    }
+    if (!patterns.size || state.draft.include_camos === false || !state.camoCatalogLoaded) return;
+    const previous = state.camoSelection.size;
+    for (const tex of state.camoCatalog) {
+      if (patterns.has(tex.entry) && !textureBuildLimit(tex, state.camoScale)) state.camoSelection.add(tex.entry);
+    }
+    if (state.camoSelection.size !== previous) syncCamoDraftFromSelection();
+  }
+
+  export async function addVehicleToConfig(nation, vehicleDir, displayName, tier) {
     if (!state.draft) return;
+    const garageVeh = state.garage?.available ? state.garage.vehicles?.[vehicleDir] : null;
+    if (garageVeh?.camos?.length && state.draft.include_camos !== false && !state.camoCatalogLoaded) {
+      const draft = state.draft;
+      const loaded = await loadCamoCatalog();
+      if (draft !== state.draft) {
+        toast("Your selections changed while loading. Add the tank again.", "warn");
+        return;
+      }
+      if (!loaded) toast("Camouflages couldn't be checked. Review them on the tank page.", "warn");
+    }
+    if (state.draft.tanks?.some(t => t.vehicle_dir === vehicleDir && t.nation === nation)) return;
     const existingKeys = new Set((state.draft.tanks || []).map((t) => t.key));
     const keyBase = vehicleDir.replace(/^[A-Z][A-Za-z]*\d+_/, "").toLowerCase().replace(/[^a-z0-9]+/g, "_") || vehicleDir.toLowerCase();
     let key = keyBase;
@@ -795,9 +860,7 @@ import { openTextureComparison } from "../comparison.js";
     }
     const catalogRec = state.catalog.find((v) => v.nation === nation && v.vehicle_dir === vehicleDir);
     const shownName = tankInfo({ vehicle_dir: vehicleDir, display_name: displayName }, state.vehicleFacts).name;
-    const catalogSkins = new Set(catalogRec?.skin_dirs || []);
-    const garageVeh = state.garage?.available ? state.garage.vehicles?.[vehicleDir] : null;
-    const equippedSkinChassis = (garageVeh?.skin_dirs || []).filter((s) => catalogSkins.has(s));
+    const equippedSkinChassis = equippedStyleDirs(garageVeh, catalogRec?.skin_dirs);
 
     const newTank = {
       key,
@@ -811,6 +874,7 @@ import { openTextureComparison } from "../comparison.js";
       include_skins_chassis: equippedSkinChassis,
     };
     if (tier) newTank.tier = Number(tier);
+    selectEquippedExtras(garageVeh);
     state.draft.tanks = [...(state.draft.tanks || []), newTank];
     state.activeVehicle = key;
     renderMyTanks();

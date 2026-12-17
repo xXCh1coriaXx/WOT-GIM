@@ -38,7 +38,6 @@ PROXY_TOOLS_SHA256 = "ccb3751f529c047e2d8a58440d86b205303cf0fe8146f784d1cbcd94f0
 
 LICENSES = {
     "DirectXTex-LICENSE.txt": "https://raw.githubusercontent.com/microsoft/DirectXTex/main/LICENSE",
-    "Real-ESRGAN-ncnn-vulkan-LICENSE.txt": "https://raw.githubusercontent.com/xinntao/Real-ESRGAN-ncnn-vulkan/master/LICENSE",
 }
 
 EXCLUDE_PREFIXES = ("docs/archive/", "docs/findings/", "scripts/dev/", "tests/", ".agents/", ".claude/", "installer/", "rust/", "shadows/cpu_opt/tests/")
@@ -47,9 +46,6 @@ EXCLUDE_FILENAMES = {"AGENTS.md", "GEMINI.md", ".gitignore"}
 
 TOOL_FILES = [
     "tools/texconv.exe",
-    "tools/realesrgan/realesrgan-ncnn-vulkan.exe",
-    "tools/realesrgan/vcomp140.dll",
-    "tools/realesrgan/models/realesrgan-x4plus.param",
 ]
 PROXY_FILES = [
     "shadows/dist/proxy/d3d11.dll",
@@ -173,7 +169,7 @@ def app_files() -> list[str]:
             continue
         if (ROOT / rel).is_file():
             files.append(rel)
-    for need in ("VERSION", "requirements-openvino.txt"):
+    for need in ("VERSION", "requirements-directml.txt"):
         if need not in seen and (ROOT / need).is_file():
             files.append(need)
     return files

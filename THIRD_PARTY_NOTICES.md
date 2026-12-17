@@ -8,8 +8,6 @@ WOT G.I.M's own code is under the [MIT licence](LICENSE). It also uses the work 
 |---|---|---|
 | [Python 3.12](https://www.python.org/) with Tcl/Tk | Python Software Foundation and contributors | PSF License (`python\LICENSE.txt`); Tcl/Tk License |
 | [texconv (DirectXTex)](https://github.com/microsoft/DirectXTex) | Microsoft | MIT (`tools\licenses`) |
-| [Real-ESRGAN ncnn Vulkan](https://github.com/xinntao/Real-ESRGAN-ncnn-vulkan) | Xintao Wang and contributors | MIT (`tools\licenses`) |
-| `vcomp140.dll`, shipped with Real-ESRGAN | Microsoft | Visual C++ Redistributable terms |
 | [NumPy](https://numpy.org/) | NumPy developers | BSD 3-Clause |
 | [Pillow](https://python-pillow.org/) | Jeffrey A. Clark and contributors | MIT-CMU |
 | [pywebview](https://pywebview.flowrl.com/) | Roman Sirokov and contributors | BSD 3-Clause |
@@ -27,10 +25,11 @@ These come straight from their makers and aren't part of this project.
 
 | Part | Source |
 |---|---|
-| OpenVINO | [Intel](https://github.com/openvinotoolkit/openvino), Apache 2.0 |
+| ONNX Runtime DirectML | [Microsoft](https://github.com/microsoft/onnxruntime), MIT |
+| ONNX | [ONNX](https://github.com/onnx/onnx), Apache 2.0 |
 | RenderDoc | [renderdoc.org](https://renderdoc.org/), MIT |
 | AI model 4x-PBRify_UpscalerSPANV4 | [Kim2091 / PBRify_Remix](https://github.com/Kim2091/PBRify_Remix) |
-| AI model 4x-Normal-RG0 | [RunDevelopment / ESRGAN-models](https://github.com/RunDevelopment/ESRGAN-models) |
+| AI models 4x-Normal-RG0 and 4x-Normal-RG0-BC1 | [RunDevelopment / ESRGAN-models](https://github.com/RunDevelopment/ESRGAN-models) |
 | AI model 4xLSDIRCompactC3 | [Upscayl custom models](https://github.com/upscayl/custom-models) |
 | WebView2, Visual C++ runtime | Microsoft |
 

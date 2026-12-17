@@ -56,19 +56,17 @@ export function storagePathsDiffers(a, b) {
   if (!a.custom_folders && !b.custom_folders) return false;
   return (
     normPathStr(a.cache_dir) !== normPathStr(b.cache_dir) ||
-    normPathStr(a.out_dir) !== normPathStr(b.out_dir) ||
-    normPathStr(a.ov_cache_dir) !== normPathStr(b.ov_cache_dir)
+    normPathStr(a.out_dir) !== normPathStr(b.out_dir)
   );
 }
 
 export function syncCamoDraftFromSelection() {
   if (!state.draft) return;
-  const catalogSet = new Set((state.camoCatalog || []).map((t) => t.entry));
-  const matchesAllCatalog = state.savedConfig?.camo_textures === undefined
-    && catalogSet.size > 0
-    && state.camoSelection.size === catalogSet.size
-    && [...state.camoSelection].every((e) => catalogSet.has(e));
-  if (matchesAllCatalog) delete state.draft.camo_textures;
+  const presets = state.savedCamoSelection;
+  const matchesPresets = state.savedConfig?.camo_textures === undefined
+    && state.camoCatalogLoaded && presets?.size === state.camoSelection.size
+    && [...state.camoSelection].every((e) => presets.has(e));
+  if (matchesPresets) delete state.draft.camo_textures;
   else state.draft.camo_textures = [...state.camoSelection].sort();
   if (state.camoScaleOverride == null) delete state.draft.camo_scale;
   else state.draft.camo_scale = state.camoScaleOverride;
@@ -138,7 +136,7 @@ export function computeConfigDiff(saved, draft) {
     ["profile", "settings", "Video memory"],
     ["gpu_id", "settings", "Graphics card number"],
     ["e_cores_only", "settings", "Efficient cores only"],
-    ["use_npu", "settings", "NPU"],
+    ["upscale_mode", "settings", "Upscaling mode"],
     ["compute_mode", "settings", "Upscaling hardware"],
     ["include_camos", "vehicles", "Camouflages in game"],
     ["camo_mark_badges", "vehicles", "Camouflage size labels"],
@@ -164,7 +162,8 @@ export function computeConfigDiff(saved, draft) {
   }
 
   const sortedDraftCamos = sortedStrings(draft.camo_textures);
-  if (!arraysEqual(sortedStrings(saved.camo_textures), sortedDraftCamos)) {
+  if ((saved.camo_textures === undefined) !== (draft.camo_textures === undefined)
+      || !arraysEqual(sortedStrings(saved.camo_textures), sortedDraftCamos)) {
     payload.patch.camo_textures = sortedDraftCamos;
     dirtyTabs.vehicles = true;
     items.push("Camouflages");

@@ -145,7 +145,7 @@ class AnmSdPathTests(unittest.TestCase):
             stack.enter_context(mock.patch.object(tp, 'tank_recipe_digest', new=lambda *a, **k: 'test-digest'))
             path = tp.build_texture_wotmod(
                 'test', game_dir=self.game, out_dir=out, cache_dir=os.path.join(self.root, 'cache'),
-                src_textures_dir=None, use_ai=True, cpu_workers=1, e_cores_only=False, tank_spec=spec)
+                src_textures_dir=None, cpu_workers=1, e_cores_only=False, tank_spec=spec)
 
         # ANM: one encode per level 0..added_sd (added_sd == 1 for 64x32 target vs 16x8 stock SD).
         anm = [c for c in calls if 'T_hull_ANM' in c['tag']]

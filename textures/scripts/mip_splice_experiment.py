@@ -302,9 +302,6 @@ def run(tank: str, only: str, out: str, config_path: str, kinds: Tuple[str, ...]
             row: Dict[str, Any] = {"size": f"{tw}x{th}", "source": f"{vw}x{vh}", "fourcc": fourcc, "kind": kind}
             report["textures"][rel] = row
             model = anm_model if kind == "ANM" else am_model
-            if not b._has_ai_model(b.DEFAULT_REALESRGAN, model, use_npu=config.get("use_npu", True)):
-                row["skipped"] = f"model {model} isn't installed, so the build would not use the AI cache"
-                continue
             png = b.find_tank_cache_path(game_dir, nation, vehicle, rel, pkg, model, tw, th,
                                          cached_names=cached, cache_dir=b.DEFAULT_CACHE_DIR)
             if png is not None and png != b.tank_cache_path(game_dir, nation, vehicle, rel, pkg, model, tw, th,

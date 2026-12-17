@@ -57,9 +57,9 @@ function fakePage() {
     group.querySelector = () => group.radios.find((r) => r.checked) || null;
     return group;
   };
-  for (const [id, values] of Object.entries({ cfgProfile: ["enthusiast", "midrange", "stock"], cfgDefTankAm: [2, 4], cfgDefTankAnm: [1, 2, 4], cfgDefCamoScale: [2, 4], cfgDefAttachmentScale: [2, 4] })) radioGroup(id, values);
+  for (const [id, values] of Object.entries({ cfgUpscaleMode: ["ai", "light", "fast"], cfgProfile: ["enthusiast", "midrange", "stock"], cfgDefTankAm: [2, 4], cfgDefTankAnm: [1, 2, 4], cfgDefCamoScale: [2, 4], cfgDefAttachmentScale: [2, 4] })) radioGroup(id, values);
   const mode = get("cfgComputeMode");
-  mode.options = ["auto", "gpu+npu", "gpu+npu+cpu", "gpu", "npu", "cpu"].map((value) => ({ value }));
+  mode.options = ["auto", "gpu", "cpu"].map((value) => ({ value }));
   mode.append = (option) => mode.options.push(option);
   for (const name of ["game", "quality", "storage", "app", "advanced"]) {
     const tab = make(`stab-${name}`);
@@ -85,7 +85,7 @@ function load({ config } = {}) {
   vm.runInNewContext(source, context);
   const ui = context.testUI;
   ui.commitSavedConfig(config || {
-    game_dir: "C:/WoT", profile: "enthusiast", gpu_id: 0, e_cores_only: true, use_npu: true, compute_mode: "auto", include_camos: true,
+    game_dir: "C:/WoT", profile: "enthusiast", gpu_id: 0, e_cores_only: true, upscale_mode: "ai", compute_mode: "auto", include_camos: true,
     defaults: { tank_am_scale: 4, tank_anm_scale: 2, camo_scale: 4 }, ui: { startup_tab: "tanks", minimize_to_tray: false, remember_window: true },
     shadows: {}, tanks: [{ key: "t1", display_name: "Tiger", enabled: true }],
   }, "rev-1");
@@ -144,10 +144,10 @@ test("every old control still writes the same draft key", () => {
   assert.deepEqual(edit(() => { get("cfgGpuId").value = "-3"; get("cfgProfile").radios[1].checked = false; get("cfgProfile").radios[0].checked = true; }), {});
   assert.deepEqual(edit(() => { get("cfgGpuId").value = "2"; }), { gpu_id: 2 });
   assert.deepEqual(edit(() => { get("cfgECoresOnly").checked = false; }), { gpu_id: 2, e_cores_only: false });
-  assert.deepEqual(edit(() => { get("cfgUseNpu").checked = false; get("cfgComputeMode").value = "gpu+npu"; }),
-    { gpu_id: 2, e_cores_only: false, use_npu: false, compute_mode: "gpu+npu" });
+  assert.deepEqual(edit(() => { get("cfgComputeMode").value = "gpu"; }),
+    { gpu_id: 2, e_cores_only: false, compute_mode: "gpu" });
   assert.deepEqual(edit(() => { get("cfgIncludeCamos").checked = false; }),
-    { gpu_id: 2, e_cores_only: false, use_npu: false, compute_mode: "gpu+npu", include_camos: false });
+    { gpu_id: 2, e_cores_only: false, compute_mode: "gpu", include_camos: false });
 });
 
 test("default detail, app options and folders write the same sections as before", () => {
@@ -166,12 +166,12 @@ test("default detail, app options and folders write the same sections as before"
     { ui: { startup_tab: "replays", minimize_to_tray: true, remember_window: false } });
   check(() => { get("cfgStorageRoot").value = "E:/WoT-GIM"; get("cfgCustomFolders").checked = true; get("cfgOutDir").value = "F:/packages"; },
     { ui: { startup_tab: "replays", minimize_to_tray: true, remember_window: false },
-      paths: { storage_root: "E:/WoT-GIM", custom_folders: true, cache_dir: "", out_dir: "F:/packages", ov_cache_dir: "" } });
+      paths: { storage_root: "E:/WoT-GIM", custom_folders: true, cache_dir: "", out_dir: "F:/packages" } });
 });
 
 test("showing the settings never changes the draft, even for a mode the list does not offer", () => {
   const { ui, page } = load({ config: {
-    game_dir: "C:/WoT", profile: "midrange", gpu_id: 1, e_cores_only: false, use_npu: false, compute_mode: "cpu+gpu+npu", include_camos: false,
+    game_dir: "C:/WoT", profile: "midrange", gpu_id: 1, e_cores_only: false, upscale_mode: "light", compute_mode: "cpu", include_camos: false,
     defaults: { tank_am_scale: 2, tank_anm_scale: 1, camo_scale: 2 }, ui: { startup_tab: "replays", minimize_to_tray: true, remember_window: false },
     shadows: {}, tanks: [],
   } });
@@ -179,60 +179,28 @@ test("showing the settings never changes the draft, even for a mode the list doe
   ui.renderSettingsAndGit();
   ui.renderSettingsAndGit();
   assert.equal(JSON.stringify(ui.state.draft), before);
-  assert.equal(page.get("cfgComputeMode").value, "cpu+gpu+npu");
+  assert.equal(page.get("cfgComputeMode").value, "cpu");
   ui.syncSettingsFormToDraft();
-  assert.equal(ui.state.draft.compute_mode, "cpu+gpu+npu");
+  assert.equal(ui.state.draft.compute_mode, "cpu");
   assert.deepEqual(patch(ui), {});
 });
 
 // ---- Compute mode and NPU ---------------------------------------------------------------------------
 
-test("effectiveComputeMode follows effective_compute_mode in unified_core.py", () => {
-  const { ui } = load();
-  const cases = [
-    ["auto", true, "auto"], ["auto", false, "auto-no-npu"], ["", true, "auto"], ["gpu+npu", true, "gpu+npu"], ["gpu+npu", false, "gpu"],
-    ["npu", false, "gpu"], ["gpu+npu+cpu", false, "gpu+cpu"], [" GPU + NPU ", false, "gpu"], ["cpu", false, "cpu"], ["cpu", true, "cpu"],
-  ];
-  for (const [mode, npu, expected] of cases) assert.equal(ui.effectiveComputeMode(mode, npu), expected, `${mode} ${npu}`);
-});
-
-test("the mode and the NPU switch are said once, without contradicting each other", () => {
-  const { ui } = load();
-  const s = (mode, npu) => ui.computeModeSummary(mode, npu);
-  assert.match(s("auto", true).text, /including the NPU/);
-  assert.match(s("auto", false).text, /except the NPU/);
-  assert.equal(s("auto", false).npuRelevant, true);
-  assert.equal(s("gpu", true).npuRelevant, false);
-  assert.equal(s("cpu", false).npuRelevant, false);
-  assert.match(s("gpu", true).text, /has no effect/);
-  assert.match(s("npu", false).text, /uses the graphics card\. The NPU is switched off/);
-  assert.equal(s("gpu+npu+cpu", false).text, "Upscaling uses the graphics card and the CPU. The NPU is switched off.");
-});
-
-test("with DirectML ready, any mode that allows the card says DirectML does the upscaling", () => {
-  const { ui } = load();
-  const d = (mode, npu) => ui.computeModeSummary(mode, npu, true);
-  assert.equal(d("auto", true).text, "Upscaling runs on the graphics card with DirectML. The NPU is only used if DirectML fails.");
-  assert.equal(d("auto", false).text, "Upscaling runs on the graphics card with DirectML.");
-  assert.match(d("gpu", true).text, /^Upscaling runs on the graphics card with DirectML\. The NPU switch has no effect/);
-  assert.equal(d("npu", true).text, ui.computeModeSummary("npu", true).text);
-  assert.equal(d("cpu", false).text, ui.computeModeSummary("cpu", false).text);
-});
-
-test("the NPU switch is greyed out for a mode without an NPU, and its saved value stays", () => {
+test("quality edits stay in draft and compute modes match the worker", () => {
   const { ui, page } = load();
   ui.renderSettingsAndGit();
-  assert.equal(page.get("cfgUseNpu").disabled, false);
-  page.get("cfgComputeMode").value = "gpu";
+  page.get("cfgUpscaleMode").radios.forEach((radio) => { radio.checked = radio.value === "fast"; });
   ui.syncSettingsFormToDraft();
-  assert.equal(page.get("cfgUseNpu").disabled, true);
-  assert.equal(page.get("cfgUseNpu").checked, true);
-  assert.equal(ui.state.draft.use_npu, true);
-  assert.equal(ui.state.draft.compute_mode, "gpu");
-  assert.match(page.get("computeNote").textContent, /Upscaling uses the graphics card\./);
+  assert.deepEqual(patch(ui), { upscale_mode: "fast" });
+  assert.equal(ui.state.savedConfig.upscale_mode, "ai");
+  for (const [mode, expected] of [["gpu", "gpu"], ["cpu", "cpu"], ["npu", "cpu"], ["gpu+npu", "auto"]]) {
+    assert.equal(ui.effectiveComputeMode(mode), expected);
+  }
+  assert.match(ui.computeModeSummary("auto", true).text, /graphics card.*CPU/);
+  assert.match(ui.computeModeSummary("gpu").text, /requires/);
+  assert.match(ui.computeModeSummary("cpu").text, /only the CPU/);
 });
-
-// ---- Setup summary -------------------------------------------------------------------------------------
 
 const item = (id, state, extra = {}) => ({ id, title: id, state, detail: `${id} detail`, ...extra });
 
@@ -248,7 +216,7 @@ test("setup summary: all fine, something missing, a check that failed, still loa
   assert.equal(missing.canInstall, true);
   assert.equal(ui.setupSummary({ items: [item("tools", "action", { action: "tools" }), item("ok", "ok")] }).title, "1 thing needs attention");
 
-  const blocked = ui.setupSummary({ items: [item("models", "action", { action: "models", blocked: "Install OpenVINO first." })] });
+  const blocked = ui.setupSummary({ items: [item("models", "action", { action: "models", blocked: "Install DirectML first." })] });
   assert.equal(blocked.canInstall, false);
 
   const failed = ui.setupSummary({ items: [item("gpu", "ok")] }, "HTTP 500");
@@ -312,7 +280,7 @@ test("section dots: edits in that section, setup problems on Game, disk space on
   assert.deepEqual(dots({ game_dir: "x" }, null, null), { ...off, game: true });
   assert.deepEqual(dots({ profile: "stock", defaults: { camo_scale: 2 } }, null, null), { ...off, quality: true });
   assert.deepEqual(dots({ ui: { startup_tab: "shadows" } }, null, null), { ...off, app: true });
-  assert.deepEqual(dots({ use_npu: false, paths: {} }, null, null), { ...off, advanced: true });
+  assert.deepEqual(dots({ compute_mode: "cpu", paths: {} }, null, null), { ...off, advanced: true });
   assert.deepEqual(dots({}, { items: [item("disk", "warning")] }, null), { ...off, storage: true });
   assert.deepEqual(dots({}, { items: [item("tools", "action")] }, null), { ...off, game: true });
   assert.deepEqual(dots({}, null, { client: { valid: false } }), { ...off, game: true });
@@ -358,11 +326,10 @@ test("storage: sizes, shares and free space once", () => {
   const usage = {
     cache_dir: { path: "D:/c", exists: true, used_bytes: 600, free_bytes: 1000, drive: "D:" },
     out_dir: { path: "D:/o", exists: true, used_bytes: 400, free_bytes: 1000, drive: "D:" },
-    ov_cache_dir: { path: "D:/v", exists: false, used_bytes: 0, free_bytes: 1000, drive: "D:" },
   };
   const { rows, total } = ui.storageRows(usage);
   assert.equal(total, 1000);
-  assert.deepEqual(JSON.parse(JSON.stringify(rows.map((r) => [r.label, r.bytes, r.share]))), [["Finished upscales", 600, 60], ["Built packages", 400, 40], ["AI model cache", 0, 0]]);
+  assert.deepEqual(JSON.parse(JSON.stringify(rows.map((r) => [r.label, r.bytes, r.share]))), [["Finished upscales", 600, 60], ["Built packages", 400, 40]]);
   assert.deepEqual({ ...ui.storageFree(usage) }, { bytes: 1000, drive: "D:" });
   assert.equal(ui.storageFree({}), null);
 });
@@ -580,17 +547,17 @@ function setupRun({ steps, stuck = [], failOn = null, outcomeFor = null }) {
 }
 
 test("setup runs the steps one after another and ends when nothing is missing", async () => {
-  const { ui, started } = setupRun({ steps: [{ action: "openvino" }, { action: "tools" }, { action: "models" }] });
+  const { ui, started } = setupRun({ steps: [{ action: "directml" }, { action: "tools" }, { action: "models" }] });
   assert.equal(await ui.runSetupSteps(), "done");
-  assert.deepEqual(started, ["openvino", "tools", "models"]);
+  assert.deepEqual(started, ["directml", "tools", "models"]);
   assert.equal(ui.state.setupRunning, false);
   assert.equal(ui.state.setupNote, "");
 });
 
 test("setup stops at the first failure and starts nothing after it", async () => {
-  const { ui, context, started } = setupRun({ steps: [{ action: "openvino" }, { action: "tools" }, { action: "models" }], failOn: "tools" });
+  const { ui, context, started } = setupRun({ steps: [{ action: "directml" }, { action: "tools" }, { action: "models" }], failOn: "tools" });
   assert.equal(await ui.runSetupSteps(), "failed");
-  assert.deepEqual(started, ["openvino", "tools"]);
+  assert.deepEqual(started, ["directml", "tools"]);
   assert.match(ui.state.setupNote, /tools didn't finish\. The log has the details\./);
   assert.equal(context.toasts.at(-1)[1], "warn");
   assert.equal(ui.state.setupRunning, false);
@@ -604,18 +571,18 @@ test("a cancelled step stops with a plain message", async () => {
 });
 
 test("a step that still shows as needed after it finished stops the loop instead of repeating", async () => {
-  const { ui, started } = setupRun({ steps: [{ action: "openvino", title: "Faster upscaling (OpenVINO)" }, { action: "tools" }], stuck: ["openvino"] });
+  const { ui, started } = setupRun({ steps: [{ action: "directml", title: "Faster upscaling (DirectML)" }, { action: "tools" }], stuck: ["directml"] });
   assert.equal(await ui.runSetupSteps(), "stuck");
-  assert.deepEqual(started, ["openvino"]);
-  assert.equal(ui.state.setupNote, "Faster upscaling (OpenVINO) finished, but it still shows as missing. Restart the app, then check again.");
+  assert.deepEqual(started, ["directml"]);
+  assert.equal(ui.state.setupNote, "Faster upscaling (DirectML) finished, but it still shows as missing. Restart the app, then check again.");
   assert.equal(ui.state.setupRunning, false);
 });
 
 test("setup that cannot start, cannot check, or has only blocked steps stops and says so", async () => {
-  const blocked = setupRun({ steps: [{ action: "models", title: "AI models", blocked: "Install OpenVINO first." }] });
+  const blocked = setupRun({ steps: [{ action: "models", title: "AI models", blocked: "Install DirectML first." }] });
   assert.equal(await blocked.ui.runSetupSteps(), "blocked");
   assert.deepEqual(blocked.started, []);
-  assert.equal(blocked.ui.state.setupNote, "AI models can't be installed yet. Install OpenVINO first.");
+  assert.equal(blocked.ui.state.setupNote, "AI models can't be installed yet. Install DirectML first.");
 
   const refused = setupRun({ steps: [{ action: "tools" }, { action: "models" }] });
   refused.ui.setTrigger(async () => false);

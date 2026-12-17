@@ -18,7 +18,6 @@ from typing import Any, Callable, Dict, List, Optional
 
 from textures.scripts import app_paths
 from textures.scripts import hw_compute
-from textures.scripts import ov_upscaler
 from textures.scripts.wot_discovery import DEFAULT_CONFIG_PATH, load_config, normalize_ui_prefs
 from unified.web.jobs import JobManager
 
@@ -145,16 +144,10 @@ def _wait_for_process_exit(pid: int, timeout: float) -> bool:
 
 
 def _runtime_paths(cfg: Optional[Dict[str, Any]]) -> Dict[str, Any]:
-    default_ov = (
-        app_paths.OV_CACHE_DIR
-        if getattr(ov_upscaler, "_OV_CACHE_DIR_SET", False)
-        else ov_upscaler.OV_CACHE_DIR
-    )
     resolved = app_paths.resolve_storage_paths(
         cfg,
         default_out_dir=_wg("DEFAULT_OUT_DIR", DEFAULT_OUT_DIR),
         default_cache_dir=_wg("DEFAULT_CACHE_DIR", DEFAULT_CACHE_DIR),
-        default_ov_cache_dir=default_ov,
     )
     if os.path.normcase(os.path.abspath(resolved["cache_dir"])) == os.path.normcase(os.path.abspath(DEFAULT_CACHE_DIR)):
         resolved["attachment_cache_dir"] = DEFAULT_ATTACHMENT_CACHE_DIR

@@ -1,4 +1,3 @@
-from textures.scripts.upscale_runner import ov_upscaler as ov_upscaler
 import os
 import sys
 
@@ -58,7 +57,6 @@ from textures.scripts.dds_pipeline import (
     DEFAULT_OUT_DIR,
     DEFAULT_SRC_TEXTURES_DIR as DEFAULT_SRC_TEXTURES_DIR,
     DEFAULT_TEXCONV as DEFAULT_TEXCONV,
-    DEFAULT_REALESRGAN as DEFAULT_REALESRGAN,
     DEFAULT_CACHE_DIR as DEFAULT_CACHE_DIR,
     MIP_MARKER_REGIONS as MIP_MARKER_REGIONS,
     DEFAULT_AM_MARKER_REGIONS as DEFAULT_AM_MARKER_REGIONS,
@@ -82,26 +80,11 @@ from textures.scripts.dds_pipeline import (
     replace_owned_package,
 )
 from textures.scripts.upscale_runner import (
-    _NCNN_LOCK as _NCNN_LOCK,
-    _has_realesrgan_model as _has_realesrgan_model,
-    _has_ai_model as _has_ai_model,
-    _run_realesrgan_rgb as _run_realesrgan_rgb,
-    _run_realesrgan_rgb_tileable as _run_realesrgan_rgb_tileable,
-    _has_openvino_gpu as _has_openvino_gpu,
-    _has_non_intel_openvino_gpu as _has_non_intel_openvino_gpu,
-    _has_openvino_npu as _has_openvino_npu,
     effective_texture_compute_mode as effective_texture_compute_mode,
-    _should_use_openvino as _should_use_openvino,
-    _run_ncnn_locked as _run_ncnn_locked,
-    OV_TILE_PAD as OV_TILE_PAD,
-    _OV_INFLIGHT_LOCK as _OV_INFLIGHT_LOCK,
-    _OV_INFLIGHT as _OV_INFLIGHT,
     _upscale_rgb as _upscale_rgb,
 )
 from textures.scripts.tank_packer import (
     _tank_source_digest as _tank_source_digest,
-    _model_artifact_identity as _model_artifact_identity,
-    _legacy_tank_model_identity as _legacy_tank_model_identity,
     _model_file_sha256 as _model_file_sha256,
     _tank_model_identity as _tank_model_identity,
     tank_cache_path as tank_cache_path,
@@ -114,7 +97,6 @@ from textures.scripts.tank_packer import (
     build_texture_wotmod,
 )
 from textures.scripts.camo_packer import (
-    _camo_mask_model as _camo_mask_model,
     camo_cache_model as camo_cache_model,
     get_camo_rgba as get_camo_rgba,
     build_camos_wotmod,
@@ -461,7 +443,8 @@ def patch_sync(
                 tank_key=t_key,
                 game_dir=game_dir,
                 out_dir=out_dir,
-                use_ai=True,
+                upscale_mode=config.get("upscale_mode", "ai"),
+                compute_mode=config.get("compute_mode", "auto"),
                 mark_badges=mark_badges,
                 rebuild_cache=False,
                 am_model=am_model,
@@ -481,7 +464,8 @@ def patch_sync(
             build_camos_wotmod(
                 game_dir=game_dir,
                 out_dir=out_dir,
-                use_ai=True,
+                upscale_mode=config.get("upscale_mode", "ai"),
+                compute_mode=config.get("compute_mode", "auto"),
                 rebuild_cache=False,
                 am_model=am_model,
                 gpu_id=gpu_id,
@@ -546,22 +530,16 @@ def main():
         help="Specify tank key, 'camos', or 'all' to build textures for (default: all)",
     )
     parser.add_argument("--mark", action="store_true", help="Stamp MIP level resolution badges (default: clean unmarked)")
-    parser.add_argument("--no-ai", action="store_true", help="Disable Real-ESRGAN and fall back to Lanczos")
     parser.add_argument("--rebuild-cache", action="store_true", help="Ignore existing AI upscaled PNG cache")
     parser.add_argument("--am-model", default=None, help=f"Upscale model for _AM albedo textures (default: {DEFAULT_AM_MODEL})")
     parser.add_argument("--anm-model", default=None, help=f"Upscale model for _ANM normal textures (default: {DEFAULT_ANM_MODEL})")
-    parser.add_argument("--gpu-id", type=int, default=None, help="Vulkan GPU device index for Real-ESRGAN (default: from config or 0)")
+    parser.add_argument("--gpu-id", type=int, default=None, help="DirectML graphics adapter index (default: from config or 0)")
     parser.add_argument("--game-dir", default=None, help="World of Tanks game installation directory")
     parser.add_argument("--out-dir", default=DEFAULT_OUT_DIR, help="Directory to save generated .wotmod files")
     parser.add_argument("--no-sync", action="store_true", help="Do not copy output wotmods to game client directory")
     parser.add_argument("--all-cores", action="store_true", help="Use all CPU cores instead of pinning workers to E-cores")
-    parser.add_argument("--no-npu", action="store_true", help="Disable OpenVINO NPU/iGPU upscaling and use NCNN Vulkan")
-    parser.add_argument(
-        "--compute-mode",
-        choices=["gpu+npu", "npu", "gpu"],
-        default="gpu+npu",
-        help="OpenVINO compute target for AI upscaling (default: gpu+npu)",
-    )
+    parser.add_argument("--upscale-mode", choices=["ai", "light", "fast"])
+    parser.add_argument("--compute-mode", choices=["auto", "gpu", "cpu"])
     parser.add_argument("--workers", type=int, default=0, help="Number of CPU worker threads (0 = auto)")
     parser.add_argument(
         "--profile",
@@ -572,8 +550,6 @@ def main():
     args = parser.parse_args()
 
     e_cores_only = not args.all_cores
-    use_npu = not args.no_npu
-    compute_mode = args.compute_mode
     cpu_workers = max(0, args.workers)
 
     if not (args.all or args.streaming or args.textures or args.patch_sync):
@@ -585,6 +561,8 @@ def main():
     cfg_path = args.config or DEFAULT_CONFIG_PATH
     config = load_config(cfg_path) if (args.config or os.path.isfile(cfg_path)) else None
 
+    compute_mode = args.compute_mode or (config or {}).get("compute_mode", "auto")
+    upscale_mode = args.upscale_mode or (config or {}).get("upscale_mode", "ai")
     game_dir = args.game_dir or (config.get("game_dir") if config else None) or DEFAULT_GAME_DIR
     profile = args.profile or (config.get("profile") if config else None) or "enthusiast"
     am_model = args.am_model or (config.get("am_model") if config else None) or DEFAULT_AM_MODEL
@@ -601,6 +579,8 @@ def main():
             cfg_for_sync["am_model"] = am_model
             cfg_for_sync["anm_model"] = anm_model
             cfg_for_sync["gpu_id"] = gpu_id
+            cfg_for_sync["compute_mode"] = compute_mode
+            cfg_for_sync["upscale_mode"] = upscale_mode
             patch_sync(game_dir=game_dir, config=cfg_for_sync, out_dir=args.out_dir)
             print("\n[SUCCESS] Patch sync completed successfully.")
             return
@@ -649,7 +629,6 @@ def main():
                     tank_key=t_key,
                     game_dir=game_dir,
                     out_dir=args.out_dir,
-                    use_ai=not args.no_ai,
                     mark_badges=mark_badges,
                     rebuild_cache=args.rebuild_cache,
                     am_model=am_model,
@@ -657,8 +636,7 @@ def main():
                     gpu_id=gpu_id,
                     tank_spec=spec,
                     e_cores_only=e_cores_only,
-                    use_npu=use_npu,
-                    compute_mode=compute_mode,
+                    compute_mode=compute_mode, upscale_mode=upscale_mode,
                     cpu_workers=cpu_workers,
                 )
                 sync(t_out, spec["wotmod"], tank_meta_id(t_key))
@@ -667,13 +645,11 @@ def main():
                 c_out = build_camos_wotmod(
                     game_dir=game_dir,
                     out_dir=args.out_dir,
-                    use_ai=not args.no_ai,
                     rebuild_cache=args.rebuild_cache,
                     am_model=am_model,
                     gpu_id=gpu_id,
                     e_cores_only=e_cores_only,
-                    use_npu=use_npu,
-                    compute_mode=compute_mode,
+                    compute_mode=compute_mode, upscale_mode=upscale_mode,
                     cpu_workers=cpu_workers,
                 )
                 sync(c_out, CAMOS_WOTMOD, CAMOS_META_ID)

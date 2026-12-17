@@ -110,6 +110,7 @@ function prepareComparisonRender(titleText, statusText) {
   $("comparisonTitle").textContent = titleText;
   details.textContent = "";
   status.textContent = statusText;
+  status.ariaBusy = "true";
   status.hidden = false;
   stage.hidden = true;
   stage.replaceChildren();
@@ -139,6 +140,7 @@ function finalizeComparisonImages({ viewport, stage, zoom, view, status, details
   }
   details.textContent = labels.join("  |  ");
   status.textContent = messages.join(" ");
+  status.ariaBusy = "false";
   status.hidden = messages.length === 0;
   view.disabled = !leftImg || !rightImg;
   zoom.disabled = !leftImg && !rightImg;

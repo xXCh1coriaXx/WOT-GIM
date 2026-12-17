@@ -1,5 +1,5 @@
 """
-dml_upscaler.py - ONNX Runtime DirectML 4x upscaler for discrete GPUs (AMD / NVIDIA / Intel Arc).
+dml_upscaler.py - ONNX Runtime DirectML 4x upscaler for DX12 GPUs and CPUs.
 
 Dynamic-shape FP32 ONNX models live in tools/onnx_models/<model>.onnx (see setup_models.py); FP32
 stays within 1/255 of the CPU reference (FP16 was off by up to 3/255). Sessions persist per model
@@ -33,8 +33,8 @@ REPO_ROOT = str(
 ONNX_MODELS_DIR = os.path.join(REPO_ROOT, "tools", "onnx_models")
 
 HEAVY_PREFIXES = ("4x-Normal",)
-MIN_DISCRETE_VRAM = 6 * 2**30
-MIN_TILE = 256
+MIN_MEMORY = 2**30
+MIN_TILE = 128
 # Whole-image passes above 1024^2 corrupt output on DirectML (likely >2 GiB intermediate tensors).
 MAX_FULL_PIXELS = 1024 * 1024
 TILE_PAD = 32
@@ -55,12 +55,10 @@ _DEVICE_LOST_TOKENS = ("887a0005", "887a0006", "887a0007", "887a0020", "device r
 _LOCK = threading.RLock()
 _GPU_LOCK = threading.Lock()  # one batch on the GPU at a time; texture workers interleave per batch
 _SESSIONS: Dict[Tuple[str, int, int], Any] = {}
-_CPU_SESSIONS: Dict[str, Any] = {}
-_ADAPTER: Optional[Dict[str, Any]] = None
-_ADAPTER_PROBED = False
-_VERDICTS: Dict[str, Dict[str, Any]] = {}
-_TILE_CAP: Dict[str, int] = {}  # model -> largest tile allowed after a slow batch
-_WARM_SHAPES: set = set()  # (session id, input shape) already run once (first run compiles shaders)
+_CPU_SESSIONS: Dict[tuple, Any] = {}
+_VERDICTS = {}
+_WARM_SHAPES = set()
+_TILE_CAP = {}
 _DISABLED = ""  # set after a device reset: DirectML stays off for this process
 
 
@@ -74,20 +72,13 @@ def is_available() -> bool:
         return False
 
 
-def discrete_adapter() -> Optional[Dict[str, Any]]:
-    """Largest-VRAM DXGI adapter with >= 6 GiB dedicated memory (its index is the DML device_id)."""
-    global _ADAPTER, _ADAPTER_PROBED
-    with _LOCK:
-        if not _ADAPTER_PROBED:
-            try:
-                from textures.scripts.hw_compute import list_gpu_adapters
+def best_adapter(gpu_id=None):
+    from textures.scripts.hw_compute import list_gpu_adapters
 
-                adapters = [a for a in list_gpu_adapters() if a.get("vram_bytes", 0) >= MIN_DISCRETE_VRAM]
-            except Exception:
-                adapters = []
-            _ADAPTER = max(adapters, key=lambda a: a["vram_bytes"]) if adapters else None
-            _ADAPTER_PROBED = True
-        return _ADAPTER
+    candidates = [a for a in list_gpu_adapters() if a.get("dx12", True)
+                  and (gpu_id is None or a["index"] == gpu_id)
+                  and max(a["vram_bytes"], a.get("shared_bytes", 0)) >= MIN_MEMORY]
+    return max(candidates, key=lambda a: (not a.get("integrated", False), a["vram_bytes"]), default=None)
 
 
 def model_path(model_name: str, models_dir: str = ONNX_MODELS_DIR) -> str:
@@ -99,26 +90,26 @@ def has_onnx_model(model_name: str, models_dir: str = ONNX_MODELS_DIR) -> bool:
 
 
 def can_run(model_name: str) -> bool:
-    """DirectML route is usable: provider, discrete GPU, ONNX model, not failed its check, no reset."""
-    if _DISABLED or not has_onnx_model(model_name) or discrete_adapter() is None or not is_available():
+    """DirectML route is usable: provider, compatible GPU, ONNX model, not failed its check, no reset."""
+    if _DISABLED or not has_onnx_model(model_name) or best_adapter() is None or not is_available():
         return False
     verdict = _cached_verdict(model_name, ONNX_MODELS_DIR)
     return verdict is None or bool(verdict.get("ok"))
 
 
-def _verdict_key(model_name: str, models_dir: str) -> str:
+def _verdict_key(model_name: str, models_dir: str, gpu_id=None) -> str:
     import onnxruntime as ort
 
-    a = discrete_adapter() or {}
+    a = best_adapter(gpu_id) or {}
     st = os.stat(model_path(model_name, models_dir))
     return "|".join(str(v) for v in (a.get("name"), a.get("vendor_id"), a.get("driver"), ort.__version__,
                                      model_name, st.st_size, st.st_mtime_ns))
 
 
 def _check_cache_path() -> Path:
-    from textures.scripts.hw_compute import _probe_cache_path
+    from textures.scripts.app_paths import DATA_ROOT
 
-    return _probe_cache_path().with_name("directml_check.json")
+    return Path(DATA_ROOT) / "directml_check.json"
 
 
 def _load_check_cache() -> Dict[str, Any]:
@@ -129,9 +120,9 @@ def _load_check_cache() -> Dict[str, Any]:
         return {}
 
 
-def _cached_verdict(model_name: str, models_dir: str) -> Optional[Dict[str, Any]]:
+def _cached_verdict(model_name: str, models_dir: str, gpu_id=None) -> Optional[Dict[str, Any]]:
     try:
-        key = _verdict_key(model_name, models_dir)
+        key = _verdict_key(model_name, models_dir, gpu_id)
     except Exception:
         return None
     with _LOCK:
@@ -153,15 +144,15 @@ def _check_input() -> "np.ndarray":
     return np.clip(base + noise, 0, 255).astype(np.uint8)[None]
 
 
-def verify(model_name: str, models_dir: str = ONNX_MODELS_DIR) -> Dict[str, Any]:
+def verify(model_name: str, models_dir: str = ONNX_MODELS_DIR, gpu_id=None) -> Dict[str, Any]:
     """Runs the model once on DirectML and on the CPU; {"ok", "max_diff", "ms"} is cached per card+driver."""
     import numpy as np
 
     with _LOCK:  # concurrent texture workers wait for one check instead of each running it
-        hit = _cached_verdict(model_name, models_dir)
+        hit = _cached_verdict(model_name, models_dir, gpu_id)
         if hit is not None:
             return hit
-        adapter = discrete_adapter()
+        adapter = best_adapter(gpu_id)
         inp = _check_input()
         sess = _session(model_path(model_name, models_dir), int(adapter.get("index", 0)) if adapter else 0)
         with _GPU_LOCK:
@@ -174,7 +165,7 @@ def verify(model_name: str, models_dir: str = ONNX_MODELS_DIR) -> Dict[str, Any]
         cpu = _cpu_session(model_name, models_dir).run(None, {"input": inp})[0]
         diff = int(np.abs(gpu.astype(np.int16) - cpu).max())
         verdict = {"ok": diff <= CHECK_MAX_DIFF, "max_diff": diff, "ms": round(ms, 3)}
-        key = _verdict_key(model_name, models_dir)
+        key = _verdict_key(model_name, models_dir, gpu_id)
         _VERDICTS[key] = verdict
         cache = _load_check_cache()
         cache[key] = verdict
@@ -188,25 +179,29 @@ def verify(model_name: str, models_dir: str = ONNX_MODELS_DIR) -> Dict[str, Any]
             pass  # still cached for this process
         if not verdict["ok"]:
             print(f"      [WARN] DirectML on {adapter.get('name') if adapter else '?'} is {diff}/255 off the CPU "
-                  f"for {model_name}; using OpenVINO/NCNN for it instead.")
+                  f"for {model_name}; using CPU for it instead.")
         return verdict
 
 
-def status() -> Dict[str, Any]:
+def status(upscale_mode="ai") -> Dict[str, Any]:
     """{"ready", "gpu", "reason"} for the Settings compute badges; ready = all shipped models run on DirectML."""
     from textures.scripts.setup_models import BLENDED_NORMAL_MODEL, SPAN_MODEL_NAME, SRVGG_MODEL_NAME
 
-    adapter = discrete_adapter()
+    adapter = best_adapter()
     gpu = adapter.get("name") if adapter else None
-    models = (SPAN_MODEL_NAME, BLENDED_NORMAL_MODEL, SRVGG_MODEL_NAME)
-    if adapter is None:
-        reason = "Needs a graphics card with 6 GB or more."
+    models = (SPAN_MODEL_NAME,) if upscale_mode == "light" else (SPAN_MODEL_NAME, BLENDED_NORMAL_MODEL, SRVGG_MODEL_NAME)
+    if upscale_mode == "fast":
+        return {"ready": False, "gpu": gpu, "reason": "Fast mode does not need DirectML."}
+    if _DISABLED:
+        reason = "Restart the app to retry after a graphics card reset."
+    elif adapter is None:
+        reason = "Needs a graphics card with at least 1 GB of available graphics memory."
     elif not is_available():
         reason = "onnxruntime-directml is not installed (see requirements-directml.txt)."
     elif missing := [m for m in models if not has_onnx_model(m)]:
-        reason = f"Missing ONNX models: {', '.join(missing)} (run setup_models --onnx)."
+        reason = f"Missing ONNX models: {', '.join(missing)} (run setup_models)."
     elif failed := [m for m in models if not (_cached_verdict(m, ONNX_MODELS_DIR) or {"ok": True})["ok"]]:
-        reason = f"Not exact on this card and driver ({', '.join(failed)}); OpenVINO/NCNN is used instead."
+        reason = f"Not exact on this card and driver ({', '.join(failed)}); CPU is used instead."
     else:
         reason = ""
     return {"ready": not reason, "gpu": gpu, "reason": reason}
@@ -254,7 +249,7 @@ def _session(path: str, device_id: int) -> Any:
             return sess
         for old in [k for k in _SESSIONS if k[:2] == key[:2]]:
             del _SESSIONS[old]
-        limit = max_sessions((discrete_adapter() or {}).get("vram_bytes", 0))
+        limit = max_sessions((best_adapter(device_id) or {}).get("vram_bytes", 0))
         while len(_SESSIONS) >= limit:
             del _SESSIONS[next(iter(_SESSIONS))]
         opts = ort.SessionOptions()
@@ -263,18 +258,28 @@ def _session(path: str, device_id: int) -> Any:
         opts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
         opts.log_severity_level = 3
         sess = ort.InferenceSession(path, opts, providers=[("DmlExecutionProvider", {"device_id": device_id})])
+        if "DmlExecutionProvider" not in sess.get_providers():
+            raise RuntimeError("DirectML provider unavailable")
         _SESSIONS[key] = sess
         return sess
 
 
-def _cpu_session(model_name: str, models_dir: str) -> Any:
+def _cpu_session(model_name, models_dir, e_cores_only=True):
     import onnxruntime as ort
+    from textures.scripts.hw_compute import detect_cpu_topology
 
     path = model_path(model_name, models_dir)
+    key = (path, e_cores_only, os.stat(path).st_mtime_ns)
     with _LOCK:
-        if path not in _CPU_SESSIONS:
-            _CPU_SESSIONS[path] = ort.InferenceSession(path, providers=["CPUExecutionProvider"])
-        return _CPU_SESSIONS[path]
+        if key not in _CPU_SESSIONS:
+            opts = ort.SessionOptions()
+            cores = detect_cpu_topology()["e_cores"] if e_cores_only else []
+            opts.intra_op_num_threads = min(8, len(cores) or os.cpu_count() or 1)
+            if cores and opts.intra_op_num_threads > 1:
+                affinity = ";".join(str(c + 1) for c in cores[1:opts.intra_op_num_threads])
+                opts.add_session_config_entry("session.intra_op_thread_affinities", affinity)
+            _CPU_SESSIONS[key] = ort.InferenceSession(path, opts, providers=["CPUExecutionProvider"])
+        return _CPU_SESSIONS[key]
 
 
 def release_sessions() -> None:
@@ -297,7 +302,7 @@ def _disable(exc: BaseException) -> None:
         if not _DISABLED:
             _DISABLED = str(exc).splitlines()[0][:200] or type(exc).__name__
             print(f"      [WARN] The graphics card was reset during DirectML upscaling; "
-                  f"using OpenVINO/NCNN until the app restarts. ({_DISABLED})")
+                  f"using CPU until the app restarts. ({_DISABLED})")
 
 
 def _is_alloc_failure(exc: BaseException) -> bool:
@@ -355,17 +360,57 @@ def _run_tiles(
             raise InterruptedError("Operation cancelled by user")
         chunk = tasks[start : start + batch]
         inp = np.stack([padded[y : y + th + 2 * pad, x : x + tw + 2 * pad] for y, x, _, _ in chunk])
-        res, secs = _infer(sess, inp, cpu_fallback)
+        if cpu_fallback is None:
+            res, secs = sess.run(None, {"input": inp})[0], None
+        else:
+            res, secs = _infer(sess, inp, cpu_fallback)
         slowest = max(slowest, secs or 0.0)
         for i, (y, x, vh, vw) in enumerate(chunk):
             out_arr[y * SCALE : (y + vh) * SCALE, x * SCALE : (x + vw) * SCALE] = res[i, p : p + vh * SCALE, p : p + vw * SCALE]
     return slowest
 
 
+def _tiles(arr, tile, pad, wrap):
+    import numpy as np
+
+    h, w = arr.shape[:2]
+    mode = "wrap" if wrap else "reflect"
+    t = tile if tile and tile < max(h, w) else 0
+    if not t and h * w > MAX_FULL_PIXELS:
+        t = max(MIN_TILE, int(MAX_FULL_PIXELS**0.5))
+    th, tw = (min(t, h), min(t, w)) if t else (h, w)
+    pad_eff = pad if (t or wrap) else 0
+    if mode == "reflect" and pad_eff >= min(h, w):
+        mode = "edge"
+    ny, nx = -(-h // th), -(-w // tw)
+    padded = np.pad(arr, ((pad_eff, pad_eff + ny * th - h), (pad_eff, pad_eff + nx * tw - w), (0, 0)), mode=mode)
+    tasks = [(y, x, min(th, h - y), min(tw, w - x)) for y in range(0, h, th) for x in range(0, w, tw)]
+    return padded, tasks, th, tw, pad_eff
+
+
+def upscale_rgb_cpu(rgb_im, model_name, *, tile_size=256, pad=TILE_PAD, wrap=False,
+                    e_cores_only=True, models_dir=ONNX_MODELS_DIR, cancel_event=None):
+    import numpy as np
+    from PIL import Image
+    from textures.scripts.hw_compute import pin_current_thread_ecores
+
+    if cancel_event is not None and cancel_event.is_set():
+        raise InterruptedError("Operation cancelled by user")
+    pin_current_thread_ecores(e_cores_only)
+    sess = _cpu_session(model_name, models_dir, e_cores_only)
+    arr = np.asarray(rgb_im.convert("RGB"))
+    h, w = arr.shape[:2]
+    out = np.empty((h * SCALE, w * SCALE, 3), dtype=np.uint8)
+    padded, tasks, th, tw, pad = _tiles(arr, tile_size, pad, wrap)
+    _run_tiles(sess, padded, out, tasks, (th, tw), pad, 1, None, cancel_event)
+    return Image.fromarray(out)
+
+
 def upscale_rgb_dml(
     rgb_im: Image.Image,
     model_name: str,
     *,
+    gpu_id=None,
     tile_size: Optional[int] = None,
     batch_size: Optional[int] = None,
     pad: int = TILE_PAD,
@@ -382,15 +427,17 @@ def upscale_rgb_dml(
 
     if cancel_event is not None and cancel_event.is_set():
         raise InterruptedError("Operation cancelled by user")
-    adapter = discrete_adapter()
-    device_id = int(adapter.get("index", 0)) if adapter else 0
+    adapter = best_adapter(gpu_id)
+    if adapter is None:
+        raise RuntimeError("No compatible graphics adapter")
+    device_id = adapter["index"]
     path = model_path(model_name, models_dir)
     if not os.path.isfile(path):
         raise FileNotFoundError(f"ONNX model not found: {path}")
     if _DISABLED:
         raise RuntimeError(f"DirectML is off after a device reset: {_DISABLED}")
     try:
-        verdict = verify(model_name, models_dir)
+        verdict = verify(model_name, models_dir, gpu_id)
     except Exception as exc:
         if _is_device_lost(exc):
             release_sessions()
@@ -412,20 +459,10 @@ def upscale_rgb_dml(
     else:
         tile = tile_size
     out_arr = np.empty((h * SCALE, w * SCALE, 3), dtype=np.uint8)
-    mode = "wrap" if wrap else "reflect"
     cpu_fallback = lambda: _cpu_session(model_name, models_dir)  # noqa: E731
 
     while True:
-        t = tile if tile and tile < max(h, w) else 0
-        if not t and h * w > MAX_FULL_PIXELS:
-            t = max(MIN_TILE, int(MAX_FULL_PIXELS**0.5))
-        th, tw = (min(t, h), min(t, w)) if t else (h, w)
-        pad_eff = pad if (t or wrap) else 0
-        if mode == "reflect" and pad_eff >= min(h, w):
-            mode = "edge"
-        ny, nx = -(-h // th), -(-w // tw)
-        padded = np.pad(arr, ((pad_eff, pad_eff + ny * th - h), (pad_eff, pad_eff + nx * tw - w), (0, 0)), mode=mode)
-        tasks = [(y, x, min(th, h - y), min(tw, w - x)) for y in range(0, h, th) for x in range(0, w, tw)]
+        padded, tasks, th, tw, pad_eff = _tiles(arr, tile, pad, wrap)
         try:
             slowest = _run_tiles(sess, padded, out_arr, tasks, (th, tw), pad_eff, batch, cpu_fallback, cancel_event)
             if slowest > BATCH_BUDGET_S and max(th, tw) > MIN_TILE and tile_size is None:
@@ -445,10 +482,8 @@ def upscale_rgb_dml(
                 raise
             if batch > 1:
                 batch = 1
-            elif not t:
-                tile = 512
-            elif t > MIN_TILE:
-                tile = t // 2
+            elif max(th, tw) > MIN_TILE:
+                tile = max(MIN_TILE, max(th, tw) // 2)
             else:
                 raise
             print(f"      [WARN] DirectML allocation failed; retrying with tile={tile} batch={batch}")

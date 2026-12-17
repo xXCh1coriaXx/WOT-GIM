@@ -128,8 +128,9 @@
   color: var(--text-main);
   padding: var(--space-2) var(--space-4);
   border-radius: var(--radius-sm);
-  font-size: var(--text-sm);
-  font-weight: 600;
+  font-family: var(--font-heading);
+  font-size: var(--text-md);
+  font-weight: 700;
   white-space: nowrap;
   cursor: pointer;
   transition: background 0.15s, border-color 0.15s, opacity 0.15s;
@@ -149,7 +150,7 @@
 }
 
 .btn-secondary {
-  background: var(--bg-elevated);
+  background: linear-gradient(var(--bg-hover), var(--bg-surface));
 }
 
 .btn-danger {
@@ -205,7 +206,7 @@
   color: var(--text-muted);
   padding: var(--space-3) var(--space-4) 0;
   font-size: var(--text-lg);
-  font-weight: 600;
+  font-weight: 700;
   cursor: pointer;
   display: inline-flex;
   align-items: center;
@@ -219,7 +220,7 @@
 }
 
 .tab-btn.active {
-  color: var(--text-main);
+  color: var(--gold);
   border-bottom-color: var(--accent);
   background: linear-gradient(0deg, var(--accent-soft), transparent 75%);
 }
@@ -262,7 +263,7 @@
 /* Cards */
 
 .card {
-  background: linear-gradient(180deg, var(--bg-elevated), var(--bg-surface) 86px);
+  background: linear-gradient(115deg, var(--panel-top), var(--panel-bottom));
   border: 1px solid var(--border);
   border-radius: var(--radius);
   padding: 16px;
@@ -414,7 +415,6 @@
   padding: 8px 11px;
   border-radius: var(--radius-sm);
   font-size: 13px;
-  font-family: inherit;
 }
 
 .input:focus,

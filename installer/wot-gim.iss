@@ -85,7 +85,7 @@ Filename: "{app}\wot-gim.exe"; Parameters: "--tray"; \
   WorkingDir: "{app}"; Description: "Launch {#AppName}"; Flags: nowait postinstall skipifsilent
 
 [UninstallDelete]
-; Runtime-added files (pip-installed OpenVINO, downloaded tools, deployed proxy build, ...).
+; Runtime-added files (pip-installed DirectML, downloaded tools, deployed proxy build, ...).
 Type: filesandordirs; Name: "{app}\python"
 Type: filesandordirs; Name: "{app}\tools"
 Type: filesandordirs; Name: "{app}\shadows\dist"
@@ -382,7 +382,7 @@ begin
       'Download and install it now?');
   NeedVCRedist := (not VCRedistInstalled) and
     AskPrereq('The Microsoft Visual C++ 2015-2022 (x64) runtime was not found.'#13#10#13#10 +
-      'It is needed later by OpenVINO (NPU/CPU upscaling). Windows will ask for administrator approval.'#13#10#13#10 +
+      'It is needed later by DirectML and ONNX Runtime for AI upscaling. Windows will ask for administrator approval.'#13#10#13#10 +
       'Download and install it now?');
 
   if NeedWebView2 then

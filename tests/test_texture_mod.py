@@ -15,11 +15,9 @@ from textures.scripts import wot_common  # noqa: E402
 from textures.scripts import wot_discovery  # noqa: E402
 from textures.scripts import build_mod  # noqa: E402
 from textures.scripts import hw_compute  # noqa: E402
-from textures.scripts import ov_upscaler  # noqa: E402
 
 
 from textures.scripts import dds_pipeline as texture_dds_pipeline, tank_packer as texture_tank_packer  # noqa: E402
-from textures.scripts import upscale_runner as texture_upscale_runner  # noqa: E402
 
 class TestWotCommon(unittest.TestCase):
     def test_dxt_mip_and_total_size(self):
@@ -94,32 +92,6 @@ class TestBuildMod(unittest.TestCase):
                 called_cmd = m_run.call_args[0][0]
                 self.assertIn("-wrap", called_cmd)
 
-    def test_run_realesrgan_rgb_rejects_flat_output(self):
-        from PIL import Image
-
-        with tempfile.TemporaryDirectory() as tmp:
-            # Non-flat input image
-            in_im = Image.new("RGB", (16, 16), (10, 20, 30))
-            in_im.putpixel((0, 0), (200, 210, 220))
-            out_png = os.path.join(tmp, "flat_out.png")
-
-            def fake_run(_cmd, **_kwargs):
-                # Simulate Intel Vulkan FP16 overflow producing a flat constant image
-                Image.new("RGB", (64, 64), (128, 37, 0)).save(out_png)
-                return mock.MagicMock(returncode=0, stdout="", stderr="")
-
-            with mock.patch.object(texture_upscale_runner, "run_subprocess_ecore", side_effect=fake_run):
-                with self.assertRaises(RuntimeError) as ctx:
-                    build_mod._run_realesrgan_rgb(
-                        in_im,
-                        "realesrgan-ncnn-vulkan.exe",
-                        "4x-Normal-RG0-DXT5nm",
-                        "4",
-                        tile_size=256,
-                        work_dir=tmp,
-                        tag="flat",
-                    )
-            self.assertIn("flat degenerate output", str(ctx.exception))
 
     def test_src_textures_override_and_anm_normalization(self):
         from PIL import Image
@@ -197,8 +169,7 @@ class TestBuildMod(unittest.TestCase):
             with self.assertRaises(FileNotFoundError):
                 build_mod.get_source_rgba(
                     "Test_hull_01_AM", "dummy.pkg", "british", "GB59_Cruiser_Mk_IV",
-                    16, 16, "AM", tmp, tmp, {}, "texconv.exe", "realesrgan.exe",
-                    True, False, tmp, src_textures_dir=None,
+                    16, 16, "AM", tmp, tmp, {}, "texconv.exe", False, tmp, src_textures_dir=None,
                 )
             self.assertTrue(os.path.isfile(legacy))
 
@@ -377,6 +348,8 @@ class TestWotDiscovery(unittest.TestCase):
             with zipfile.ZipFile(part_pkg, "w", compression=zipfile.ZIP_STORED) as zf:
                 zf.writestr("vehicles/british/GB59_Cruiser_Mk_IV/_skins/Test_3DSt/leafs_AM_hd.dds", hdr_512_dxt1)
                 zf.writestr("vehicles/british/GB59_Cruiser_Mk_IV/_skins/Test_3DSt/chassis_01_AM_hd.dds", hdr_512_dxt1)
+                zf.writestr("vehicles/british/GB59_Cruiser_Mk_IV/_skin/Unused/turret_AM_hd.dds", hdr_512_dxt1)
+                zf.writestr("vehicles/british/GB59_Cruiser_Mk_IV/_skin/Unused/chassis_01_AM_hd.dds", hdr_512_dxt1)
 
             catalog = wot_discovery.scan_vehicle_catalog(tmp, force=True)
             self.assertEqual(len(catalog), 1)
@@ -386,10 +359,10 @@ class TestWotDiscovery(unittest.TestCase):
             self.assertEqual(entry["display_name"], "Cruiser Mk IV")
             self.assertEqual(entry["tier"], 4)
             self.assertTrue(entry["has_3d_styles"])
-            self.assertEqual(entry["skin_dirs"], ["Test_3DSt"])
+            self.assertEqual(entry["skin_dirs"], ["Test_3DSt", "Unused"])
 
             # Default excludes chassis
-            tex_default = wot_discovery.resolve_tank_textures(tmp, "british", "GB59_Cruiser_Mk_IV")
+            tex_default = wot_discovery.resolve_tank_textures(tmp, "british", "GB59_Cruiser_Mk_IV", equipped=["test_3dst"])
             bases_default = [t[0] for t in tex_default]
             self.assertEqual(
                 bases_default,
@@ -406,7 +379,7 @@ class TestWotDiscovery(unittest.TestCase):
             self.assertEqual(by_base["_skins/Test_3DSt/leafs_AM"][4:6], (2048, 2048))
 
             tex_4x_anm = wot_discovery.resolve_tank_textures(
-                tmp, "british", "GB59_Cruiser_Mk_IV", am_scale=2, anm_scale=4
+                tmp, "british", "GB59_Cruiser_Mk_IV", am_scale=2, anm_scale=4, equipped=["Test_3DSt"]
             )
             by_base_4x = {t[0]: t for t in tex_4x_anm}
             self.assertEqual(by_base_4x["Cruiser_Mk_IV_hull_01_AM"][4:6], (4096, 4096))
@@ -420,16 +393,32 @@ class TestWotDiscovery(unittest.TestCase):
 
             # include_skins_chassis includes only that skin's chassis
             tex_skin_ch = wot_discovery.resolve_tank_textures(
-                tmp, "british", "GB59_Cruiser_Mk_IV", include_skins_chassis=["Test_3DSt"]
+                tmp, "british", "GB59_Cruiser_Mk_IV", include_skins_chassis=["Test_3DSt", "Unused"], equipped=["Test_3DSt"]
             )
             self.assertIn("_skins/Test_3DSt/chassis_01_AM", [t[0] for t in tex_skin_ch])
             self.assertNotIn("Cruiser_Mk_IV_chassis_01_AM", [t[0] for t in tex_skin_ch])
 
-            # include_chassis=True includes all chassis
+            # Even with chassis enabled, no snapshot means no optional styles.
             tex_all_ch = wot_discovery.resolve_tank_textures(
                 tmp, "british", "GB59_Cruiser_Mk_IV", include_chassis=True
             )
             self.assertIn("Cruiser_Mk_IV_chassis_01_AM", [t[0] for t in tex_all_ch])
+            self.assertFalse(any(t[0].startswith("_skin") for t in tex_all_ch))
+            switched = wot_discovery.resolve_tank_textures(
+                tmp, "british", "GB59_Cruiser_Mk_IV", include_chassis=True, equipped=["Unused"]
+            )
+            self.assertEqual([t[0] for t in switched if t[0].startswith("_skin")],
+                             ["_skin/Unused/chassis_01_AM", "_skin/Unused/turret_AM"])
+
+            # The package builder follows the snapshot, even with old chassis picks.
+            tank = {"key": "cruiser", "vehicle_dir": entry["vehicle_dir"], "nation": "british",
+                    "include_skins_chassis": ["Unused", "Test_3DSt"]}
+            snapshot = {"vehicles": [{"vehicle_dir": entry["vehicle_dir"],
+                                      "styles": [{"models_set": "TEST_3DST"}]}]}
+            with mock.patch("unified.garage_sync.reader.load_garage_snapshot", return_value=snapshot):
+                spec = texture_dds_pipeline.resolve_active_tank_specs({"tanks": [tank]}, tmp)["cruiser"]
+            self.assertEqual([t[0] for t in spec["textures"] if t[0].startswith("_skin")],
+                             ["_skins/Test_3DSt/chassis_01_AM", "_skins/Test_3DSt/leafs_AM"])
 
     def test_config_seeding_save_load_and_patch_sync(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -513,66 +502,17 @@ class TestHwCompute(unittest.TestCase):
             self.assertTrue(set(topo["e_cores"]).isdisjoint(set(topo["p_cores"])))
 
 
-class TestOvUpscaler(unittest.TestCase):
-    def test_tiling_and_wrap_padding_math(self):
-        import numpy as np
-        from PIL import Image
-
-        # Verify wrap padding copies opposite edge pixels
-        arr = np.arange(16 * 16 * 3, dtype=np.float32).reshape(16, 16, 3)
-        wrapped = ov_upscaler._pad_image_for_tiling(arr, pad=4, wrap=True)
-        self.assertEqual(wrapped.shape, (24, 24, 3))
-        np.testing.assert_array_equal(wrapped[:4, 4:20, :], arr[-4:, :, :])
-        np.testing.assert_array_equal(wrapped[4:20, :4, :], arr[:, -4:, :])
-
-        # Verify tiled upscale_rgb_openvino output dimensions & cropping with mocked OpenVINO
-        class _FakeReq:
-            def infer(self, feeds):
-                inp = feeds[0]  # (1, 3, H, W)
-                out = np.repeat(np.repeat(inp, 4, axis=2), 4, axis=3)
-                return {0: out}
-
-        class _FakeCompiled:
-            def create_infer_request(self):
-                return _FakeReq()
-
-        src_im = Image.new("RGB", (300, 200), (64, 128, 192))
-        with (
-            mock.patch.object(ov_upscaler, "_resolve_devices", return_value=["NPU"]),
-            mock.patch.object(ov_upscaler, "_get_compiled_model", return_value=_FakeCompiled()),
-        ):
-            out_im = ov_upscaler.upscale_rgb_openvino(
-                src_im,
-                model_name="4x-PBRify_UpscalerSPANV4",
-                compute_mode="npu",
-                tile_size=128,
-                pad=16,
-                wrap=False,
-                e_cores_only=False,
-            )
-        self.assertEqual(out_im.mode, "RGB")
-        self.assertEqual(out_im.size, (1200, 800))
-        self.assertEqual(out_im.getpixel((0, 0)), (64, 128, 192))
-        self.assertEqual(out_im.getpixel((1199, 799)), (64, 128, 192))
 
 
 class TestModelMergingAndParallelBuild(unittest.TestCase):
-    def test_list_installed_models_merges_openvino(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            esr_exe = os.path.join(tmp, "realesrgan-ncnn-vulkan.exe")
-            models_dir = os.path.join(tmp, "models")
-            os.makedirs(models_dir, exist_ok=True)
-            for name in ("ultrasharp-4x.bin", "ultrasharp-4x.param", "incomplete.bin"):
-                with open(os.path.join(models_dir, name), "wb") as f:
-                    f.write(b"x")
+    def test_list_installed_models_only_onnx(self):
+        from pathlib import Path
 
-            with mock.patch.object(
-                ov_upscaler,
-                "list_openvino_models",
-                return_value=["4x-PBRify_UpscalerSPANV4", "ultrasharp-4x"],
-            ):
-                merged = wot_discovery.list_installed_models(esr_exe)
-            self.assertEqual(merged, ["4x-PBRify_UpscalerSPANV4", "ultrasharp-4x"])
+        with tempfile.TemporaryDirectory() as tmp:
+            for name in ("b.onnx", "a.onnx", "ignore.bin", "ignore.xml"):
+                Path(tmp, name).write_bytes(b"x")
+            with mock.patch("textures.scripts.dml_upscaler.ONNX_MODELS_DIR", tmp):
+                self.assertEqual(wot_discovery.list_installed_models(), ["a", "b"])
 
     def test_parallel_build_texture_wotmod_mocked(self):
         from PIL import Image
