@@ -19,7 +19,7 @@
         "shaders/shadow/dynamic_shadows.11.dx11.fxo"
       ],
       "dom_id": "shDynamicShadows",
-      "label": "Softer tank and tree shadows"
+      "label": "Improved shadow filtering (PCF)"
     },
     {
       "key": "soft_scenery_shadows",
@@ -32,7 +32,7 @@
       "requires": [],
       "shader_members": [],
       "dom_id": "shSoftScenery",
-      "label": "Soft building shadows"
+      "label": "Realistic soft shadows"
     },
     {
       "key": "screen_space_reflections",
@@ -118,7 +118,7 @@
       "dom_id": "shExtendDetail",
       "hint_id": "shExtendDetailHint",
       "dependency_hint": "Turn on Longer shadow distance first.",
-      "label": "Sharper shadows far away"
+      "label": "Sharper distant shadows"
     },
     {
       "key": "universal_atlas",
@@ -132,7 +132,7 @@
       "shader_members": [],
       "dom_id": "shUniversalAtlas",
       "hint_id": "shAtlasHint",
-      "label": "High-resolution shadows"
+      "label": "High-resolution shadows (D32)"
     },
     {
       "key": "atlas_scale",
@@ -161,7 +161,22 @@
       "dom_id": "shSharpScenery",
       "hint_id": "shSharpHint",
       "dependency_hint": "Turn on High-resolution shadows first.",
-      "label": "Sharper building shadows"
+      "label": "Extended scenery detail"
+    },
+    {
+      "key": "sniper_shadow_focus",
+      "type": "bool",
+      "default": false,
+      "tier": "program",
+      "group": "native_shadow",
+      "client_specific": true,
+      "affects_core_sig": false,
+      "requires": ["universal_atlas"],
+      "shader_members": [],
+      "dom_id": "shSniperShadowFocus",
+      "hint_id": "shSniperShadowFocusHint",
+      "dependency_hint": "Turn on High-resolution shadows first.",
+      "label": "Adaptive sniper shadows"
     },
     {
       "key": "own_tank_sss",

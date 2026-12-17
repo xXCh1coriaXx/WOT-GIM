@@ -94,7 +94,7 @@ class VfsFeatureTests(NativeFixture):
             "dynamic_shadows", "soft_scenery_shadows", "screen_space_reflections",
             "water_effects", "terrain_visuals", "particle_optimization",
             "exe_shadow_patch", "extend_shadow_detail", "universal_atlas",
-            "sharp_scenery_shadows", "own_tank_sss", "cpu_opt"])
+            "sharp_scenery_shadows", "sniper_shadow_focus", "own_tank_sss", "cpu_opt"])
 
     def test_particle_optimization_states_and_duplicate_standalone_mods(self):
         off, _ = self.features(cfg())
@@ -193,6 +193,17 @@ class NativeFeatureTests(NativeFixture):
                 shadows = cfg(universal_atlas=True, own_tank_sss=wanted, cpu_opt=False)
                 feats, native = self.features(shadows, exe_info=caster, proxy=(True, True),
                                               ini_cfg=ini(enabled=True, own_tank_sss=installed))
+                matches = installed == wanted
+                self.assertEqual(feats["universal_atlas"]["state"], "applied" if matches else "pending")
+                self.assertEqual(native["needs_apply"], not matches)
+
+    def test_sniper_shadow_focus_needs_the_matching_proxy_setting(self):
+        caster = exe(state="CASTER_ONLY", caster_bias_scale=0.2, caster_fixed_cancel=0.0001)
+        for wanted in (False, True):
+            for installed in (False, True):
+                shadows = cfg(universal_atlas=True, sniper_shadow_focus=wanted, cpu_opt=False)
+                feats, native = self.features(shadows, exe_info=caster, proxy=(True, True),
+                                              ini_cfg=ini(enabled=True, sniper_shadow_focus=installed))
                 matches = installed == wanted
                 self.assertEqual(feats["universal_atlas"]["state"], "applied" if matches else "pending")
                 self.assertEqual(native["needs_apply"], not matches)

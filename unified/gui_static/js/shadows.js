@@ -165,6 +165,15 @@ import { getGraphicsSchema, programOptionKeys } from "./graphics_schema.js";
       el.hidden = !text;
     };
 
+    // A running host may serve newer UI files than its compiled schema.
+    // Never let the switch count an edit the host cannot collect or save.
+    if (!byKey.has("sniper_shadow_focus")) {
+      const sniper = $("shSniperShadowFocus");
+      if (sniper) sniper.checked = false;
+      setOff(sniper, true);
+      showHint("shSniperShadowFocusHint", "Restart WOT G.I.M. with the latest build to use this setting.");
+    }
+
     for (const opt of schema.options) {
       if (opt.tier !== "program") continue;
       const el = elFor(opt.key);

@@ -145,6 +145,7 @@ def apply_native_profile(game_dir: str, config: Dict[str, Any], out_dir: str = D
         universal_atlas=bool(shadows.get("universal_atlas", False)),
         atlas_scale=int(shadows.get("atlas_scale", 3)),
         scenery_distance_detail=bool(shadows.get("sharp_scenery_shadows", False)),
+        sniper_shadow_focus=bool(shadows.get("sniper_shadow_focus", shadows.get("universal_atlas", False))),
         own_tank_sss=bool(shadows.get("own_tank_sss", False)),
         cpu_opt=bool(shadows.get("cpu_opt", False)),
         log_level=1 if shadows.get("diagnostic_logs", True) else 0,

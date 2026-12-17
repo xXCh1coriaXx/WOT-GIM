@@ -19,7 +19,7 @@ export function joinNames(names, max = 3) {
 // What the user sees as one change each: a tank, the graphics pack, camouflages, attachments, Camera Studio,
 // the native game program changes and a vehicle data cache refresh. The plan already includes the effect of draft edits.
 const SHADOW_NATIVE_KEYS = ["exe_shadow_patch", "extend_shadow_detail", "universal_atlas"];
-const SHADOW_NATIVE_EDIT_KEYS = ["exe_shadow_patch", "extend_shadow_detail", "universal_atlas", "atlas_scale", "sharp_scenery_shadows", "own_tank_sss"];
+const SHADOW_NATIVE_EDIT_KEYS = ["exe_shadow_patch", "extend_shadow_detail", "universal_atlas", "atlas_scale", "sharp_scenery_shadows", "sniper_shadow_focus", "own_tank_sss"];
 
 export function describeNativeChange(status, diff, shadows) {
   const neutral = { label: "Game program changes", action: "apply", verb: "applies game program changes", detail: "Game program changes" };

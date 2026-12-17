@@ -43,6 +43,7 @@ pub const NATIVE_FEATURE_KEYS: &[&str] = &[
     "extend_shadow_detail",
     "universal_atlas",
     "sharp_scenery_shadows",
+    "sniper_shadow_focus",
     "own_tank_sss",
     "cpu_opt",
 ];
@@ -73,6 +74,10 @@ pub fn normalize_shadows(raw: Option<&Value>) -> Map<String, Value> {
             if let Some(val) = obj.get(&key) {
                 shadows.insert(key, val.clone());
             }
+        }
+        if !obj.contains_key("sniper_shadow_focus") {
+            let atlas = shadows.get("universal_atlas").and_then(Value::as_bool).unwrap_or(false);
+            shadows.insert("sniper_shadow_focus".into(), Value::Bool(atlas));
         }
         if !obj.contains_key("screen_space_reflections") {
             let dyn_val = shadows

@@ -176,6 +176,28 @@ test("Graphics: Longer shadow distance off also turns Sharper shadows far away o
   assert.match(get("shExtendDetailHint").textContent, /Longer shadow distance/);
 });
 
+test("Graphics: an older host cannot silently discard sniper focus changes", () => {
+  const { ui, get } = load();
+  ui.state.graphicsSchema = { options: [{ key: "universal_atlas", type: "bool", dom_id: "shUniversalAtlas" }] };
+  ui.state.draft.shadows.universal_atlas = true;
+  get("shSniperShadowFocus").checked = true;
+  ui.renderShadows();
+  assert.equal(get("shSniperShadowFocus").disabled, true);
+  assert.equal(get("shSniperShadowFocus").checked, false);
+  assert.match(get("shSniperShadowFocusHint").textContent, /Restart WOT/);
+});
+
+test("Graphics: changing only sniper focus creates a pending graphics edit", () => {
+  const { ui, get } = load();
+  ui.state.draft.shadows.universal_atlas = true;
+  ui.renderShadows();
+  ui.commitSavedConfig({ ...ui.state.savedConfig, shadows: ui.collectShadowsConfig() }, "rev-2");
+  ui.state.draft.shadows = apply(ui, get, { shSniperShadowFocus: true });
+  const diff = ui.computeConfigDiff(ui.state.savedConfig, ui.state.draft);
+  assert.equal(diff.dirtyTabs.shadows, true);
+  assert.equal(JSON.stringify(diff.payload.patch.shadows), '{"sniper_shadow_focus":true}');
+});
+
 test("Graphics: High-resolution shadows gate the scale, Sharper building shadows and Crisp own-tank shadows; render only greys them out", () => {
   const { ui, get } = load();
   ui.renderShadows();
@@ -265,9 +287,10 @@ test("Graphics: turning High-resolution shadows off also clears Sharper building
     ui.state.draft.shadows.atlas_scale = Number(scale);
     ui.renderShadows();
     ui.commitSavedConfig({ ...ui.state.savedConfig, shadows: ui.collectShadowsConfig() }, "rev-1");
-    let next = apply(ui, get, { shUniversalAtlas: true, shSharpScenery: true, shOwnTankSSS: true });
+    let next = apply(ui, get, { shUniversalAtlas: true, shSharpScenery: true, shSniperShadowFocus: true, shOwnTankSSS: true });
     assert.equal(next.universal_atlas, true);
     assert.equal(next.sharp_scenery_shadows, true);
+    assert.equal(next.sniper_shadow_focus, true);
     assert.equal(next.own_tank_sss, true);
     assert.equal(next.atlas_scale, Number(scale));
 
@@ -280,6 +303,7 @@ test("Graphics: turning High-resolution shadows off also clears Sharper building
     assert.equal(get("shOwnTankSSS").disabled, true);
     assert.equal(next.universal_atlas, false);
     assert.equal(next.sharp_scenery_shadows, false);
+    assert.equal(next.sniper_shadow_focus, false);
     assert.equal(next.own_tank_sss, false);
     assert.equal(next.atlas_scale, Number(scale));
 

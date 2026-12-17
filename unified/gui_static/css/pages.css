@@ -2388,6 +2388,7 @@ button.tank-card:hover,
 
 .graphics-side { position: sticky; top: 76px; }
 .graphics-side p { margin: 0; }
+#gpanelShadows > section + section { margin-top: var(--space-3); }
 .graphics-options .option-group { gap: var(--space-1); }
 #graphicsChanges span { display: block; color: var(--amber); }
 

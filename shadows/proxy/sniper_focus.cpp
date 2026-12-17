@@ -22,8 +22,7 @@ constexpr float kSharpTileRatio = 2.0f;
 // band's sphere about 2.4 x the half width, one shadow texel per screen pixel at 2560 px across.
 // 60% of it lies behind the focus, where the coarse far tile takes over, and mid and far overlap
 // the band by 15% of its half depth so the cascade blend happens inside it (frames 16278, 22623:
-// 8.8 mm band, 177 mm behind). The picked band may grow to twice that depth to keep a target
-// and what covers it together (frame 31079: rocks at 33 m, tank behind them).
+// 8.8 mm band, 177 mm behind). Widely separated layers use the other two tiles.
 constexpr float kBandDepthPerWidth = 2.1f;
 constexpr float kMinBandHalf = 6.0f;
 constexpr float kBandBehind = 0.6f;
@@ -43,19 +42,16 @@ constexpr float kTankCellShare = 0.08f;
 constexpr float kMinTankCells = 0.5f;    // tank share summed over cells: half a cell of tank
 constexpr float kTankLow = 0.1f;
 constexpr float kTankHigh = 0.9f;
-constexpr ULONGLONG kTankHoldMs = 1200;  // after the last tank leaves the view
-// Zoom changes: while not zoomed, and for this long after zooming in, the focus follows the
-// centre depth at once (a stale arcade focus took ~0.5 s to glide over).
+constexpr ULONGLONG kTankHoldMs = 220;  // after the last tank leaves the view
 constexpr ULONGLONG kZoomGoneMs = 250;
-constexpr ULONGLONG kZoomSnapMs = 350;
 constexpr float kCameraNear = 0.25f;
 constexpr float kMinFocus = 15.0f;
 constexpr float kMaxFocus = 1200.0f;
 // Focus pull: refocus once a band end at least this far off (log ratio, ~15%) holds this long,
 // then glide there with this time constant. Without readings, hold the last band this long.
 constexpr float kRefocusLog = 0.15f;
-constexpr ULONGLONG kRefocusHoldMs = 200;
-constexpr float kGlideSeconds = 0.30f;
+constexpr ULONGLONG kRefocusHoldMs = 90;
+constexpr float kGlideSeconds = 0.20f;
 constexpr ULONGLONG kForgetMs = 3000;
 
 // The cascade loop passes per-cascade records at this + 0xA8 + 36 * i (arg 9) and the light
@@ -76,7 +72,6 @@ volatile LONG g_bandNearBits = 0;  // smoothed band (float bits), written by the
 volatile LONG g_bandFarBits = 0;
 volatile LONG g_tanBits = 0;       // last zoomed tan, written by the sharp tile's fit
 volatile LONG64 g_zoomTick = 0;       // last zoomed fit of the sharp tile (ms)
-volatile LONG64 g_zoomStartTick = 0;  // when the current zoom began (ms)
 volatile LONG g_loggedFocus = 0;
 volatile LONG g_loggedReach = 0;
 volatile LONG g_loggedTank = 0;
@@ -187,9 +182,6 @@ void SphereCornerHook(float* corners, const float* matrix, uint8_t* frame) {
     }
     if (index == 0 && f.slice.tanHalf < kMaxZoomTan) {
         const LONG64 now = static_cast<LONG64>(GetTickCount64());
-        if (now - g_zoomTick > static_cast<LONG64>(kZoomGoneMs)) {
-            InterlockedExchange64(&g_zoomStartTick, now);
-        }
         InterlockedExchange64(&g_zoomTick, now);
         StoreFloat(g_tanBits, f.slice.tanHalf);
     }
@@ -406,7 +398,24 @@ void BandFromHistogram(const float* hist, float weight, float tanHalf, float low
 }
 
 int BinOf(float depth, float logMin, float invLogSpan) {
-    const int bin = static_cast<int>((logf(depth) - logMin) * invLogSpan);
+    // All callers pass positive normal floats. Split off the exponent and
+    // use log(m) = 2 atanh((m-1)/(m+1)), with 1 <= m < 2. The remainder
+    // after x^7 is below 0.00042 bins. Resolve boundary cases with logf.
+    uint32_t bits;
+    memcpy(&bits, &depth, sizeof(bits));
+    const int exponent = static_cast<int>(bits >> 23) - 127;
+    bits = (bits & 0x7fffffu) | 0x3f800000u;
+    float m;
+    memcpy(&m, &bits, sizeof(m));
+    const float x = (m - 1.0f) / (m + 1.0f);
+    const float q = x * x;
+    const float ln = exponent * 0.69314718056f +
+        2.0f * x * (1.0f + q * (1.0f/3 + q * (1.0f/5 + q * (1.0f/7))));
+    const float pos = (ln - logMin) * invLogSpan;
+    int bin = static_cast<int>(pos);
+    if (fabsf(pos - bin - 0.5f) > 0.499f) {
+        bin = static_cast<int>((logf(depth) - logMin) * invLogSpan);
+    }
     return bin < 0 ? 0 : (bin >= kBins ? kBins - 1 : bin);
 }
 
@@ -419,10 +428,12 @@ bool PickBand(const Cell* cells, int width, int height, float tanHalf, float* ba
         return false;
     }
     float tankHist[kBins] = {};
+    float viewHist[kBins] = {};
     float sceneHist[kBins] = {};
     float tankWeight = 0.0f;
     float tankCells = 0.0f;
     float sceneWeight = 0.0f;
+    float occupied = 0.0f;
     float sceneTotal = 0.0f;
     const float cx = 0.5f * static_cast<float>(width - 1);
     const float cy = 0.5f * static_cast<float>(height - 1);
@@ -450,37 +461,83 @@ bool PickBand(const Cell* cells, int width, int height, float tanHalf, float* ba
             const float u = (static_cast<float>(x) - cx) * invHalfW;
             const float r2 = u * u + v2;
             const Cell& c = row[x];
+            int tankBin = -1;
             if (c.tankShare >= kTankCellShare && c.tankDepth >= kMinFocus && c.tankDepth < kMaxFocus) {
                 const float w = c.tankShare / (1.0f + 2.0f * r2);
-                tankHist[BinOf(c.tankDepth, logMin, invLogSpan)] += w;
+                tankBin = BinOf(c.tankDepth, logMin, invLogSpan);
+                tankHist[tankBin] += w;
                 tankWeight += w;
                 tankCells += c.tankShare;
             }
             const float g = useLut ? (gx[x] * gy) : expf(-r2 * inv2s2);
             sceneTotal += g;
             if (c.sceneShare > 0.0f && c.sceneDepth >= kMinFocus && c.sceneDepth < kMaxFocus) {
-                sceneHist[BinOf(c.sceneDepth, logMin, invLogSpan)] += g * c.sceneShare;
+                // Give peripheral geometry a floor without letting sky trigger focus.
+                const float weight = (g + 0.025f) * c.sceneShare;
+                const int bin = tankBin >= 0 && c.sceneDepth == c.tankDepth
+                    ? tankBin : BinOf(c.sceneDepth, logMin, invLogSpan);
+                viewHist[bin] += c.sceneShare;
+                sceneHist[bin] += weight;
+                occupied += weight;
                 sceneWeight += g * c.sceneShare;
             }
         }
     }
     if (tankCells >= kMinTankCells) {
         BandFromHistogram(tankHist, tankWeight, tanHalf, kTankLow, kTankHigh, bandNear, bandFar);
+        // Try translating the band towards occupied neighbours. Hold its
+        // bounding sphere radius fixed (16:9). Never drop a covered tank bin.
+        const float near0 = *bandNear, far0 = *bandFar;
+        const float half = 0.5f * (far0 - near0);
+        const float tan = tanHalf > 0.0f ? tanHalf : kUnknownTan;
+        const float slope2 = tan * tan * (1.0f + (9.0f / 16.0f) * (9.0f / 16.0f));
+        const float radius2 = half * half + slope2 * far0 * far0;
+        auto position = [&](float depth) { return (logf(depth) - logMin) * invLogSpan; };
+        auto fraction = [](int bin, float left, float right) {
+            return fmaxf(0.0f, fminf(right, bin + 1.0f) - fmaxf(left, float(bin)));
+        };
+        const float start = position(near0), end = position(far0);
+        float bestGain = 0.0f;
+        for (int step = -2; step <= 2; ++step) {
+            if (!step) continue;
+            const float hi = far0 + step * 0.1f * half;
+            const float width2 = radius2 - slope2 * hi * hi;
+            if (!(width2 > 0.0f)) continue;
+            const float lo = fmaxf(kCameraNear, hi - 2.0f * sqrtf(width2));
+            if (lo > near0 + half || lo < near0 - half) continue;
+            const float left = position(lo), right = position(hi);
+            const int first = static_cast<int>(fmaxf(0.0f, fminf(start, left)));
+            const int last = static_cast<int>(fminf(kBins - 1.0f, fmaxf(end, right)));
+            float gain = 0.0f;
+            for (int b = first; b <= last; ++b) {
+                const float delta = fraction(b, left, right) - fraction(b, start, end);
+                if (delta < 0 && tankHist[b] > 0) {
+                    gain = -1;
+                    break;
+                }
+                gain += delta * viewHist[b];
+            }
+            if (gain > bestGain + 0.005f * width * height) {
+                bestGain = gain;
+                *bandNear = lo;
+                *bandFar = hi;
+            }
+        }
         *tankLock = true;
         return true;
     }
     if (!(sceneWeight >= kMinCoverage * sceneTotal)) {
         return false;  // mostly sky or out of range
     }
-    BandFromHistogram(sceneHist, sceneWeight, tanHalf, kSceneLow, kSceneHigh, bandNear, bandFar);
+    BandFromHistogram(sceneHist, occupied, tanHalf, kSceneLow, kSceneHigh, bandNear, bandFar);
     return true;
 }
 
 void FocusPull::Update(float pickNear, float pickFar, bool tankLock, ULONGLONG now, bool snap) {
     const bool usable = pickNear > 0.0f && pickFar > pickNear;
     const float dt = last != 0 ? static_cast<float>(now - last) * 0.001f : 0.0f;
-    auto off = [](float a, float b, float c, float d) {
-        return fmaxf(fabsf(logf(a / c)), fabsf(logf(b / d))) > kRefocusLog;
+    auto off = [tankLock](float a, float b, float c, float d) {
+        return fmaxf(fabsf(logf(a / c)), fabsf(logf(b / d))) > (tankLock ? 0.065f : kRefocusLog);
     };
     auto jump = [&]() {
         targetNear = smoothNear = candNear = pickNear;
@@ -488,19 +545,14 @@ void FocusPull::Update(float pickNear, float pickFar, bool tankLock, ULONGLONG n
         candidateSince = now;
     };
     if (usable && tankLock) {
-        // Tanks: at once, whenever the band moves past the tolerance or a tank first shows up.
-        last = now;
         tankSeen = now;
-        if (!tankHeld || targetFar <= 0.0f || snap || off(pickNear, pickFar, targetNear, targetFar)) {
-            jump();
-        }
         tankHeld = true;
+    } else if (tankHeld && now - tankSeen < kTankHoldMs) {
+        last = now;  // never integrate an entire occlusion in one frame
         return;
+    } else {
+        tankHeld = false;
     }
-    if (tankHeld && now - tankSeen < kTankHoldMs) {
-        return;  // keep the tanks' band for a moment after they leave the view
-    }
-    tankHeld = false;
     if (!usable) {
         if (last != 0 && now - last > kForgetMs) {
             *this = FocusPull();
@@ -517,7 +569,7 @@ void FocusPull::Update(float pickNear, float pickFar, bool tankLock, ULONGLONG n
             candNear = pickNear;
             candFar = pickFar;
             candidateSince = now;
-        } else if (now - candidateSince >= kRefocusHoldMs) {
+        } else if (now - candidateSince >= (tankLock ? 32 : kRefocusHoldMs)) {
             targetNear = candNear;
             targetFar = candFar;
         }
@@ -526,9 +578,16 @@ void FocusPull::Update(float pickNear, float pickFar, bool tankLock, ULONGLONG n
         candFar = targetFar;
         candidateSince = now;
     }
-    const float k = 1.0f - expf(-dt / kGlideSeconds);
-    smoothNear = expf(logf(smoothNear) + (logf(targetNear) - logf(smoothNear)) * k);
-    smoothFar = expf(logf(smoothFar) + (logf(targetFar) - logf(smoothFar)) * k);
+    // Move the leading edge first. A stalled readback must not turn into a cut.
+    const float step = fminf(dt, 0.04f);
+    const float expand = 1.0f - expf(-step / 0.085f);
+    const float shrink = 1.0f - expf(-step / kGlideSeconds);
+    auto glide = [step](float a, float b, float k) {
+        const float limit = 5.0f * step;
+        return a * expf(fmaxf(-limit, fminf(limit, logf(b / a) * k)));
+    };
+    smoothNear = glide(smoothNear, targetNear, targetNear < smoothNear ? expand : shrink);
+    smoothFar = glide(smoothFar, targetFar, targetFar > smoothFar ? expand : shrink);
 }
 
 void Install(uint8_t* base) {
@@ -840,10 +899,13 @@ void AimProbe::AfterPyramidDraw(ID3D11Device* device, ID3D11DeviceContext* ctx) 
         if (!PickBand(cells, kGridW, kGridH, LoadFloat(g_tanBits), &pickNear, &pickFar, &tankLock)) {
             pickNear = pickFar = 0.0f;
         }
-        const LONG64 zoomStart = g_zoomStartTick;
-        const bool snap = now - static_cast<ULONGLONG>(zoomTick) > kZoomGoneMs ||
-                          now - static_cast<ULONGLONG>(zoomStart) < kZoomSnapMs;
-        m_pull.Update(pickNear, pickFar, tankLock, now, snap);
+        // GetTickCount64 can repeat across several frames at high refresh.
+        // Keep the coarse clock for zoom detection only.
+        LARGE_INTEGER ticks, frequency;
+        QueryPerformanceCounter(&ticks);
+        QueryPerformanceFrequency(&frequency);
+        const auto ms = static_cast<ULONGLONG>(ticks.QuadPart * (1000.0 / frequency.QuadPart));
+        m_pull.Update(pickNear, pickFar, tankLock, ms, false);
         StoreFloat(g_bandNearBits, m_pull.smoothNear);
         StoreFloat(g_bandFarBits, m_pull.smoothFar);
         if (tankLock && InterlockedCompareExchange(&g_loggedTank, 1, 0) == 0) {

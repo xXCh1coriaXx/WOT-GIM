@@ -19,10 +19,8 @@
 //
 // 2. Sniper layout, zoomed views. The engine's arcade splits leave the sharp tile on a 1 m strip
 //    ahead of the camera. While zoomed, the sharp tile covers a depth band across the whole
-//    screen. Any tank in view sets it at once (G-buffer 0 alpha 5/255 marks tank surfaces on
-//    every map checked), so a tank behind a rock or bush keeps it (frame 31079); without tanks,
-//    the central part of the view sets it after a short hold and a glide, like a camera focus
-//    pull. Following the crosshair point directly popped (frames 19888-22637).
+//    screen. Tank flags anchor the fit. Occupied scene depths can shift it
+//    within a fixed projected radius. Both edges glide after a short hold.
 //    Culling, matrices and selection boxes stay the engine's: only the slice corners change.
 namespace sniper_focus {
 
@@ -33,9 +31,7 @@ constexpr uint64_t kDepthPyramidPs = 0x433ba88fb1ce5e05ull;
 // cascade (preset mask 0xFF), otherwise a cascade never reaches the hooks.
 void Install(uint8_t* exeBase);
 
-// Focus pull on the band: feed one pick per frame (0 = none). Tank picks apply at once and hold
-// for a moment after the tanks leave; scene picks refocus after a short hold and glide there.
-// snap: follow at once (not zoomed, or just zoomed in).
+// Hold brief occlusions, debounce changed picks and glide both edges in log depth.
 struct FocusPull {
     float targetNear = 0.0f, targetFar = 0.0f;
     float smoothNear = 0.0f, smoothFar = 0.0f;
@@ -113,10 +109,8 @@ struct Cell {
     float sceneShare;
     float sceneDepth;
 };
-// Picks the sharp band from the grid. Tank cells anywhere in view win (*tankLock = true): the band
-// covers their 10th-90th percentile depths, mildly favouring the centre. Without tanks, the
-// centre-weighted 20th-80th percentile scene depths. Either way at least the screen-matched band
-// around the weighted median and at most twice as deep (then the deepest-weighted window).
+// Keep the tank fit and include nearby occupied scene layers with bounded growth.
+// Without tank support, use a centre-weighted scene histogram with a peripheral floor.
 bool PickBand(const Cell* cells, int width, int height, float tanHalf, float* bandNear, float* bandFar,
               bool* tankLock);
 

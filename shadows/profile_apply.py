@@ -309,6 +309,7 @@ def stage_client_files(
             binary_patch=False,
             atlas_scale=settings.atlas_scale,
             scenery_distance_detail=settings.scenery_distance_detail,
+            sniper_shadow_focus=settings.sniper_shadow_focus,
             own_tank_sss=settings.own_tank_sss,
             log_level=settings.log_level,
             caster_bias_scale=1.0,

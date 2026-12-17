@@ -480,6 +480,7 @@ def main() -> None:
                     else ProxySettings().atlas_scale
                 ),
                 scenery_distance_detail=installed_ini.scenery_distance_detail if ini_path.is_file() else False,
+                sniper_shadow_focus=installed_ini.sniper_shadow_focus if ini_path.is_file() else True,
                 own_tank_sss=installed_ini.own_tank_sss if ini_path.is_file() else False,
                 cpu_opt=cpu_opt_installed,
                 log_level=installed_ini.log_level if ini_path.is_file() else ProxySettings().log_level,

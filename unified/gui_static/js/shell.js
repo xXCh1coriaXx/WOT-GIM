@@ -97,12 +97,12 @@ function bindTabKeys(nav, tabs) {
 }
 
 const graphicsHints = {
-  gpanelShadows: "Turning off high-resolution shadows also turns off sharper building and own-tank shadows under Experimental.",
+  gpanelShadows: "Turning off High-resolution shadows also turns off Adaptive sniper shadows, Crisp own-tank shadows and Extended scenery detail.",
   gpanelReflections: "Reflections work independently of shadows.",
   gpanelWater: "Water trails and ground blending can be enabled separately.",
   gpanelPerformance: "The optimizer uses a native DLL. Review the game version and compatibility warning first.",
   gpanelLogging: "Turn logging on when troubleshooting. Leave it off to avoid writing diagnostic files.",
-  gpanelExperimental: "Sharper building and own-tank shadows require high-resolution shadows. Enable them under Shadows.",
+  gpanelExperimental: "Remove any standalone particle mod before enabling Particle optimization V3.",
 };
 
 function bindTabs() {
