@@ -11,7 +11,6 @@ from .package import (
     camera_studio_package_status,
     camera_studio_signature,
     is_camera_studio_archive,
-    sync_camera_studio_package,
 )
 from .store import (
     enrich_client_replays,
@@ -41,5 +40,4 @@ __all__ = [
     "list_client_replays",
     "parse_wotreplay_metadata",
     "replay_lab_dir",
-    "sync_camera_studio_package",
 ]

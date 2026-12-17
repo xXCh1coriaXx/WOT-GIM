@@ -68,13 +68,16 @@ class ShadowsRoutesAndApiTests(unittest.TestCase):
                 "build_replay_studio": mock.Mock(),
             }
             emitter = mock.Mock()
+            done = {"logs": [], "native_logs": [], "installed": {}, "removed": [], "data_cache_refreshed": False}
             with mock.patch.object(worker, "_build_runtime", return_value=ops), \
-                 mock.patch.object(worker, "_runtime_paths", return_value={"out_dir": str(root / "MOD"), "cache_dir": str(root / "cache")}):
+                 mock.patch.object(worker, "_runtime_paths", return_value={"out_dir": str(root / "MOD"), "cache_dir": str(root / "cache")}), \
+                 mock.patch("unified.core.publish.publish", return_value=done) as publish:
                 rc = worker._run_build(Namespace(config=str(cfg_path), target="attachments", mark=None), emitter, threading.Event())
             self.assertEqual(rc, 0)
             build_att.assert_called_once()
+            publish.assert_called_once()  # the build is installed by the deploy step that follows it
 
-    def test_apply_sync_cleanup_only_remembers_vehicle_data(self):
+    def test_apply_sync_cleanup_only_remembers_vehicle_data_and_runs_native_in_deploy(self):
         from argparse import Namespace
         from unified import unified_core, verify_unified
         with tempfile.TemporaryDirectory() as tmp:
@@ -90,20 +93,35 @@ class ShadowsRoutesAndApiTests(unittest.TestCase):
                 camos_build=False, camos_sync=False,
             )
             native_st = {"exe_matches": True, "proxy_matches": True, "cpu_opt_matches": False, "any_enabled": True}
-            call_order = []
-            deployment.remember_vehicle_data.side_effect = lambda: call_order.append("remember")
-            deployment.refresh_vehicle_data.side_effect = lambda: call_order.append("refresh") or True
-
+            seen = []
             with mock.patch.object(unified_core, "ensure_unified_config", return_value=cfg), \
                  mock.patch.object(worker, "_runtime_paths", return_value={"out_dir": str(root / "out"), "cache_dir": str(root / "cache")}), \
                  mock.patch.object(unified_core.ClientDeploymentTarget, "capture", return_value=deployment), \
                  mock.patch.object(verify_unified, "_inspect_native_shadow", return_value=native_st), \
                  mock.patch.object(unified_core, "plan_sync", return_value=plan), \
                  mock.patch.object(unified_core, "resolve_albedo_tank_specs", return_value={}), \
-                 mock.patch.object(unified_core, "cleanup_sync_packages", side_effect=lambda *_a: call_order.append("cleanup")), \
-                 mock.patch.object(unified_core, "apply_native_profile", return_value=[]):
+                 mock.patch.object(unified_core, "apply_native_profile", return_value=["cpu"]), \
+                 mock.patch.object(worker, "_run_subjobs", side_effect=lambda subjobs, *_a: seen.extend(subjobs) or
+                                   {"errors": [], "cancelled": False, "data_cache_refreshed": False}):
                 rc = worker._run_apply_core(Namespace(config=str(cfg_path), apply_native=True), mock.Mock(), threading.Event())
-            self.assertEqual(rc, 0)
+                self.assertEqual(rc, 0)
+                self.assertEqual([j[1] for j in seen], ["deploy"])
+
+                call_order = []
+                deployment.remember_vehicle_data.side_effect = lambda: call_order.append("remember")
+                deployment.refresh_vehicle_data.side_effect = lambda **_k: call_order.append("refresh") or True
+                with mock.patch("unified.core.planner.sync_cleanup_names",
+                                return_value=([], ["zz_eu_all_tanks_water_effects.wotmod"])), \
+                     mock.patch("unified.core.publish.PackageTransaction") as txn_cls, \
+                     mock.patch("unified.core.publish.recover", return_value=[]), \
+                     mock.patch("unified.core.publish.update_manifest"), \
+                     mock.patch("unified.core.publish.os.makedirs"):
+                    txn = txn_cls.return_value
+                    txn.installed, txn.removed = {}, ["zz_eu_all_tanks_water_effects.wotmod"]
+                    txn.remove.side_effect = lambda *_a: call_order.append("cleanup")
+                    res = seen[0][2](None, threading.Event())
+            self.assertTrue(res["data_cache_refreshed"])
+            self.assertEqual(res["native_logs"], ["cpu"])
             self.assertEqual(call_order, ["remember", "cleanup", "refresh"])
 
 

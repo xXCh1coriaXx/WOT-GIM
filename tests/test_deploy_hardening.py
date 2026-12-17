@@ -127,8 +127,10 @@ class RestoreOwnershipTests(unittest.TestCase):
 class ApplyOrderTests(unittest.TestCase):
     def test_native_runs_after_packages(self):
         import inspect
-        src = inspect.getsource(core.apply_unified)
-        self.assertGreater(src.index('apply_native_profile('), src.index('sync_attachment_package('))
+        from unified.core import publish
+        src = inspect.getsource(publish.publish)
+        self.assertGreater(src.index('native_logs = native()'), src.index('txn.install('))
+        self.assertGreater(src.index('native_logs = native()'), src.index('txn.remove('))
 
 
 if __name__ == '__main__':

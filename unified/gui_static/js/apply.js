@@ -167,11 +167,20 @@ export function patchDayLine(status) {
     + "Tank textures and Camera Studio still work.";
 }
 
+// Install health: an interrupted install, a game update since the last Apply, missing or changed packages.
+// Returns the banner text, or "" when there is nothing to report.
+export function installHealthLine(status) {
+  const problems = status?.install_health?.problems || [];
+  if (!problems.length) return "";
+  const more = problems.length > 1 ? ` (+${problems.length - 1} more)` : "";
+  return `${problems[0]}${more}.`;
+}
+
 export function jobTitle(job, total) {
   if (!job) return "Working…";
   if (total > 1) return "Applying…";
   const label = job.label || "";
-  if (/^(Sync |Cleanup|Graphics patch|Game program|Blocked)/.test(label) || job.target === "data_cache") return "Applying…";
+  if (/^(Sync |Cleanup|Graphics patch|Game program|Blocked|Install into the game)/.test(label) || job.target === "data_cache") return "Applying…";
   if (JOB_PARTS[job.target]) return `Building ${JOB_PARTS[job.target]}…`;
   if (job.target && !job.target.includes(":") && !["cleanup", "native", "deploy"].includes(job.target)) {
     return `Building ${label}…`;

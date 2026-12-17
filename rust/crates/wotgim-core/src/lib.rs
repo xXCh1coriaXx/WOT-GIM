@@ -3,6 +3,7 @@
 pub mod config;
 pub mod dds;
 pub mod error;
+pub mod install_health;
 pub mod migrate;
 pub mod packed_xml;
 pub mod paths;

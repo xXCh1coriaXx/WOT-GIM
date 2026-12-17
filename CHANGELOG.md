@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- **All-or-nothing installs:** Apply and Build now make every package in the output folder first, then install them in one step. Each staged copy must pass a structural and CRC check (stored members, safe unique names, `meta.xml`). A failure, cancel, crash or graphics-patch error puts back exactly the files that were there before. An interrupted install is rolled back before the next Apply or Remove everything.
+- **Installation check:** Compares the game's packages with a record of what was installed (missing, changed or damaged files), reports an interrupted install, and says when the game was updated since the last Apply.
+- **Remove everything** also removes our packages when the output folder holds a newer build than the game.
+- **Texture cache check:** `python -m unified.worker cache-check [--quarantine]` finds empty, truncated, damaged or wrong-size upscales and leftover files; damaged files are moved aside, never deleted. Builds remake a cached upscale whose size doesn't match its name.
+
 ## 1.3.1 (15 December 2026)
 
 - **Native Task Manager name & icon:** Embedded Windows PE `VERSIONINFO` (`FileDescription: WOT G.I.M — WoT 3.0`) and `favicon.ico` directly into `wot-gim.exe` so Task Manager, Explorer, and the Taskbar show the mod's name and icon cleanly.

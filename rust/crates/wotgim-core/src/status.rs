@@ -1419,6 +1419,7 @@ pub fn get_unified_status(
         "game_log_precache": game_log_precache,
         "native_shadow": native_shadow,
         "shadow_features": shadow_features,
+        "install_health": crate::install_health::install_health(game_dir, if valid_client { mods_dir } else { "" }),
         "client_patch": {
             "match": client_match,
             "verified_version": verified_ver,

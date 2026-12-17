@@ -2703,6 +2703,13 @@ button.tank-card:hover,
 }
 
 /* Patch day: one line above every page while game-specific options wait for an app update. */
+.install-health-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
 .patch-banner {
   margin: 0 0 var(--space-4);
   padding: var(--space-2) var(--space-3);

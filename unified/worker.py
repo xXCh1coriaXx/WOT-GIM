@@ -28,7 +28,6 @@ import sys
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
-from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
 from textures.scripts import app_paths, hw_compute
@@ -329,22 +328,18 @@ def _run_subjobs(
 
 def _build_runtime(cfg: Dict[str, Any], deployment: Any, explicit_mark: Any = None) -> Dict[str, Any]:
     from textures.scripts.attachment_textures import build_attachment_wotmod
-    from textures.scripts.build_mod import _sync_wotmod, build_camos_wotmod, build_texture_wotmod
-    from textures.scripts.wot_common import CAMOS_META_ID, CAMOS_WOTMOD, CORE_META_ID, tank_meta_id
+    from textures.scripts.build_mod import build_camos_wotmod, build_texture_wotmod
     from textures.scripts.wot_discovery import (
         DEFAULT_AM_MODEL, DEFAULT_ANM_MODEL, effective_attachment_scale, effective_camo_scale, resolve_camo_specs,
         selected_camo_paths,
     )
     from unified.unified_core import (
-        CORE_WOTMOD,
         build_camera_studio_wotmod,
         build_unified_core_wotmod,
         effective_compute_mode,
         resolve_albedo_tank_specs,
         resolve_selected_attachment_textures,
         selected_attachment_ids,
-        sync_attachment_package,
-        sync_camera_studio_package,
     )
 
     recommended = hw_compute.detect_cpu_topology()["recommended_workers"]
@@ -384,27 +379,16 @@ def _build_runtime(cfg: Dict[str, Any], deployment: Any, explicit_mark: Any = No
             raise ValueError(f"Unknown build target: {t_key}")
         spec = all_specs[t_key]
         mark = bool(explicit_mark) if explicit_mark is not None else rt["tank_badge_map"].get(t_key, False)
-        t_out = build_texture_wotmod(
+        build_texture_wotmod(
             tank_key=t_key, game_dir=rt["game_dir"], out_dir=paths["out_dir"], cache_dir=paths["cache_dir"],
             mark_badges=mark, rebuild_cache=False, am_model=rt["am_model"], anm_model=rt["anm_model"],
             gpu_id=rt["gpu_id"], tank_spec=spec, progress_cb=pcb, cancel_event=ce, e_cores_only=rt["e_cores_only"],
             upscale_mode=rt["upscale_mode"], compute_mode=rt["compute_mode"], cpu_workers=cpu_workers,
         )
-        if rt["mods_dir"]:
-            deployment.require_current(game_closed=True)
-            _sync_wotmod(t_out, spec["wotmod"], paths["out_dir"], False, rt["mods_dir"],
-                         cancel_event=ce, meta_id=tank_meta_id(t_key), prune_legacy=False)
 
     def _build_core(pcb: Any, ce: threading.Event) -> None:
         rt = _load_rt()
-        paths = rt["paths"]
-        if rt["mods_dir"]:
-            deployment.remember_vehicle_data()
-        res = build_unified_core_wotmod(rt["game_dir"], rt["cfg"], out_dir=paths["out_dir"], progress_cb=pcb, cancel_event=ce)
-        if rt["mods_dir"]:
-            deployment.require_current(game_closed=True)
-            _sync_wotmod(res["path"], CORE_WOTMOD, paths["out_dir"], False, rt["mods_dir"],
-                         cancel_event=ce, meta_id=CORE_META_ID, prune_legacy=False)
+        build_unified_core_wotmod(rt["game_dir"], rt["cfg"], out_dir=rt["paths"]["out_dir"], progress_cb=pcb, cancel_event=ce)
 
     def _build_camos(pcb: Any, ce: threading.Event, cpu_workers: int = 0) -> None:
         rt = _load_rt()
@@ -413,16 +397,12 @@ def _build_runtime(cfg: Dict[str, Any], deployment: Any, explicit_mark: Any = No
         specs = resolve_camo_specs(rt["game_dir"], camos, effective_camo_scale(rt["cfg"]))
         if not specs:
             raise ValueError("Select at least one camouflage texture first")
-        c_out = build_camos_wotmod(
+        build_camos_wotmod(
             game_dir=rt["game_dir"], out_dir=paths["out_dir"], cache_dir=paths["cache_dir"],
             rebuild_cache=False, am_model=rt["am_model"], gpu_id=rt["gpu_id"],
             progress_cb=pcb, cancel_event=ce, e_cores_only=rt["e_cores_only"], upscale_mode=rt["upscale_mode"],
             compute_mode=rt["compute_mode"], camo_specs=specs, mark_badges=rt["camo_mark"], cpu_workers=cpu_workers,
         )
-        if rt["mods_dir"]:
-            deployment.require_current(game_closed=True)
-            _sync_wotmod(c_out, CAMOS_WOTMOD, paths["out_dir"], False, rt["mods_dir"],
-                         cancel_event=ce, meta_id=CAMOS_META_ID, prune_legacy=False)
 
     def _build_attachments(pcb: Any, ce: threading.Event) -> None:
         rt = _load_rt()
@@ -431,21 +411,16 @@ def _build_runtime(cfg: Dict[str, Any], deployment: Any, explicit_mark: Any = No
         if not ids:
             raise ValueError("Select at least one 3D attachment first")
         assets = resolve_selected_attachment_textures(rt["game_dir"], ids)
-        output = build_attachment_wotmod(
+        build_attachment_wotmod(
             rt["game_dir"], paths["out_dir"], assets, upscale_mode=rt["upscale_mode"], compute_mode=rt["attachment_compute_mode"],
             e_cores_only=rt["e_cores_only"], progress_cb=pcb, cancel_event=ce, cache_dir=paths["attachment_cache_dir"],
             gpu_id=rt["gpu_id"], scale=effective_attachment_scale(rt["cfg"]),
         )
-        deployment.require_current(game_closed=True)
-        sync_attachment_package(output, deployment.mods_dir, ce)
 
     def _build_replay_studio(pcb: Any, ce: threading.Event) -> None:
         rt = _load_rt()
         paths = rt["paths"]
-        res = build_camera_studio_wotmod(paths["out_dir"], progress_cb=pcb, cancel_event=ce, game_dir=rt["game_dir"])
-        if deployment.mods_dir:
-            deployment.require_current(game_closed=True)
-            sync_camera_studio_package(res["path"], deployment.mods_dir, ce)
+        build_camera_studio_wotmod(paths["out_dir"], progress_cb=pcb, cancel_event=ce, game_dir=rt["game_dir"])
 
     return {
         "load_rt": _load_rt,
@@ -459,27 +434,20 @@ def _build_runtime(cfg: Dict[str, Any], deployment: Any, explicit_mark: Any = No
 
 
 def _run_apply_core(args: argparse.Namespace, emitter: _JsonLineEmitter, cancel_event: threading.Event) -> int:
-    from textures.scripts.build_mod import _sync_wotmod
-    from textures.scripts.wot_common import CAMOS_META_ID, CAMOS_WOTMOD, CORE_META_ID, tank_meta_id
     from textures.scripts.wot_discovery import CONFIG_IO_LOCK
     from textures.scripts.wot_lock import remove_stale_build_temp_files
     from unified.unified_core import (
-        ATTACHMENT_WOTMOD,
-        CORE_WOTMOD,
-        REPLAY_STUDIO_WOTMOD,
         ClientDeploymentTarget,
         _any_native_enabled,
         apply_native_profile,
-        cleanup_sync_packages,
         ensure_unified_config,
         mutation_lock,
         normalize_shadows,
         plan_sync,
         resolve_albedo_tank_specs,
-        sync_attachment_package,
-        sync_camera_studio_package,
     )
     from unified.verify_unified import _inspect_native_shadow
+    from unified.core.publish import deploy_subjob, plan_packages
 
     with CONFIG_IO_LOCK:
         cfg = ensure_unified_config(args.config)
@@ -511,106 +479,30 @@ def _run_apply_core(args: argparse.Namespace, emitter: _JsonLineEmitter, cancel_
         return 0
 
     ops = _build_runtime(cfg, deployment)
-    needs_cleanup = bool(
-        plan["superseded_remove"] or plan["tanks_remove"] or plan["camos_remove"]
-        or plan.get("attachments_action") == "remove" or plan.get("replay_studio_action") == "remove"
-    )
-    needs_refresh = bool(plan.get("data_cache_refresh") or plan["core_build"] or plan["core_sync"] or plan["superseded_remove"])
-
-    def _refresh_data_cache(_pcb: Any, _ce: threading.Event) -> Dict[str, Any]:
-        return {"data_cache_refreshed": deployment.refresh_vehicle_data()}
-
-    def _publish_core(pcb: Any, ce: threading.Event) -> Optional[Dict[str, Any]]:
-        if plan["core_build"]:
-            ops["build_core"](pcb, ce)
-        else:
-            rt = ops["load_rt"]()
-            rt_out = rt["paths"]["out_dir"]
-            deployment.remember_vehicle_data()
-            _sync_wotmod(os.path.join(rt_out, CORE_WOTMOD), CORE_WOTMOD, rt_out, False, rt["mods_dir"],
-                         cancel_event=ce, meta_id=CORE_META_ID, prune_legacy=False)
-        if not needs_cleanup:
-            return _refresh_data_cache(pcb, ce)
-        return None
-
-    subjobs: List[tuple] = []
-    if plan["core_build"] or plan["core_sync"]:
-        subjobs.append(("Graphics pack" if plan["core_build"] else "Sync Graphics pack", "core", _publish_core))
-
-    core_prereqs = ["core"] if subjobs else []
-    if needs_cleanup:
-        def _run_cleanup(pcb: Any, ce: threading.Event) -> Optional[Dict[str, Any]]:
-            rt = ops["load_rt"]()
-            deployment.require_current(game_closed=True)
-            if needs_refresh and not (plan["core_build"] or plan["core_sync"]):
-                deployment.remember_vehicle_data()
-            cleanup_sync_packages(rt["mods_dir"], rt["paths"]["out_dir"], plan)
-            return _refresh_data_cache(pcb, ce) if needs_refresh else None
-
-        subjobs.append(("Cleanup", "cleanup", _run_cleanup, {"exclusive": True, "depends_on": core_prereqs}))
-        if needs_refresh:
-            core_prereqs = ["cleanup"]
-    elif needs_refresh and not core_prereqs:
-        def _run_refresh(pcb: Any, ce: threading.Event) -> Dict[str, Any]:
-            deployment.remember_vehicle_data()
-            return _refresh_data_cache(pcb, ce)
-
-        subjobs.append(("Refresh vehicle data cache", "data_cache", _run_refresh, {"exclusive": True}))
-        core_prereqs = ["data_cache"]
-
-    if do_native:
-        def _run_native(_pcb: Any, _ce: threading.Event) -> None:
-            rt = ops["load_rt"]()
-            deployment.require_current(game_closed=True)
-            for line in apply_native_profile(rt["game_dir"], rt["cfg"], rt["paths"]["out_dir"]):
-                print(f"[NATIVE] {line}")
-
-        subjobs.append(("Graphics patch", "native", _run_native, {"exclusive": True, "depends_on": core_prereqs}))
-
-    balanced = ops["balanced_cpu"](len(plan["tanks_build"]) + (1 if plan["camos_build"] else 0))
     all_specs = resolve_albedo_tank_specs(cfg, cfg["game_dir"])
+    # Build everything into out_dir first; the game is touched only by the final deploy step.
+    subjobs: List[tuple] = []
+    if plan["core_build"]:
+        subjobs.append(("Graphics pack", "core", ops["build_core"]))
+    balanced = ops["balanced_cpu"](len(plan["tanks_build"]) + (1 if plan["camos_build"] else 0))
     for t_key in plan["tanks_build"]:
         t_label = all_specs[t_key].get("display_name") or t_key
         subjobs.append((t_label, t_key, lambda pcb, ce, k=t_key, cw=balanced: ops["build_tank"](k, pcb, ce, cpu_workers=cw)))
-    for t_key in plan["tanks_sync"]:
-        spec = all_specs[t_key]
-        t_label = f"Sync {spec.get('display_name') or t_key}"
-
-        def _sync_tank(_pcb: Any, ce: threading.Event, name=spec["wotmod"], mid=tank_meta_id(t_key)) -> None:
-            deployment.require_current(game_closed=True)
-            _sync_wotmod(os.path.join(out_dir, name), name, out_dir, False, deployment.mods_dir,
-                         cancel_event=ce, meta_id=mid, prune_legacy=False)
-
-        subjobs.append((t_label, t_key, _sync_tank))
-
     if plan["camos_build"]:
         subjobs.append(("Camouflages", "camos", lambda pcb, ce, cw=balanced: ops["build_camos"](pcb, ce, cpu_workers=cw)))
-    elif plan["camos_sync"]:
-        def _sync_camos(_pcb: Any, ce: threading.Event) -> None:
-            rt = ops["load_rt"]()
-            rt_out = rt["paths"]["out_dir"]
-            deployment.require_current(game_closed=True)
-            _sync_wotmod(os.path.join(rt_out, CAMOS_WOTMOD), CAMOS_WOTMOD, rt_out, False, rt["mods_dir"],
-                         cancel_event=ce, meta_id=CAMOS_META_ID, prune_legacy=False)
-
-        subjobs.append(("Sync Camouflages", "camos", _sync_camos))
-
     if plan.get("attachments_action") == "build":
         subjobs.append(("3D Attachments", "attachments", ops["build_attachments"], {"exclusive": True}))
-    elif plan.get("attachments_action") == "sync":
-        subjobs.append(("Sync 3D Attachments", "attachments", lambda _pcb, ce: (
-            deployment.require_current(game_closed=True),
-            sync_attachment_package(Path(out_dir) / ATTACHMENT_WOTMOD, deployment.mods_dir, ce),
-        )[-1]))
-
     if plan.get("replay_studio_action") == "build":
         subjobs.append(("Camera Studio", "replay_studio", ops["build_replay_studio"], {"exclusive": True}))
-    elif plan.get("replay_studio_action") == "sync":
-        subjobs.append(("Sync Camera Studio", "replay_studio", lambda _pcb, ce: (
-            deployment.require_current(game_closed=True),
-            sync_camera_studio_package(Path(out_dir) / REPLAY_STUDIO_WOTMOD, deployment.mods_dir, ce),
-        )[-1]))
 
+    def _native() -> List[str]:
+        rt = ops["load_rt"]()
+        return apply_native_profile(rt["game_dir"], rt["cfg"], rt["paths"]["out_dir"])
+
+    subjobs.append(deploy_subjob(
+        deployment, out_dir, plan_packages(plan, out_dir, all_specs), plan=plan,
+        depends_on=[item[1] for item in subjobs], native=_native if do_native else None,
+    ))
     if blocked:
         def _report_blocked(_pcb: Any, _ce: threading.Event) -> None:
             raise RuntimeError(blocked)
@@ -643,6 +535,7 @@ def _run_build(args: argparse.Namespace, emitter: _JsonLineEmitter, cancel_event
         resolve_albedo_tank_specs,
         selected_attachment_ids,
     )
+    from unified.core.publish import deploy_subjob, plan_packages
 
     target = str(args.target or "all")
     with CONFIG_IO_LOCK:
@@ -659,14 +552,10 @@ def _run_build(args: argparse.Namespace, emitter: _JsonLineEmitter, cancel_event
     paths = _runtime_paths(cfg)
     out_dir = paths["out_dir"]
 
-    def _rebuild_core(pcb: Any, ce: threading.Event) -> Dict[str, Any]:
-        ops["build_core"](pcb, ce)
-        return {"data_cache_refreshed": deployment.refresh_vehicle_data(force=(target == "all"))}
-
     if target == "all":
         active_tanks = resolve_albedo_tank_specs(cfg, cfg["game_dir"])
         balanced = ops["balanced_cpu"](len(active_tanks) + (1 if camo_specs else 0))
-        subjobs: List[tuple] = [("Graphics pack", "core", _rebuild_core)]
+        subjobs: List[tuple] = [("Graphics pack", "core", ops["build_core"])]
         for t_key, spec in active_tanks.items():
             t_label = spec.get("display_name") or t_key
             subjobs.append((t_label, t_key, lambda pcb, ce, k=t_key, cw=balanced: ops["build_tank"](k, pcb, ce, cpu_workers=cw)))
@@ -677,7 +566,7 @@ def _run_build(args: argparse.Namespace, emitter: _JsonLineEmitter, cancel_event
         if cfg.get("replay_cam_enabled", True):
             subjobs.append(("Camera Studio", "replay_studio", ops["build_replay_studio"], {"exclusive": True}))
     elif target == "core":
-        subjobs = [("Graphics pack", "core", _rebuild_core)]
+        subjobs = [("Graphics pack", "core", ops["build_core"])]
     elif target == "camos":
         subjobs = [("Camouflages", "camos", ops["build_camos"])]
     elif target == "replay_studio":
@@ -686,6 +575,17 @@ def _run_build(args: argparse.Namespace, emitter: _JsonLineEmitter, cancel_event
         subjobs = [("3D Attachments", "attachments", ops["build_attachments"])]
     else:
         subjobs = [(target, target, lambda pcb, ce: ops["build_tank"](target, pcb, ce))]
+    if deployment.mods_dir:
+        built = {item[1] for item in subjobs}
+        specs = resolve_albedo_tank_specs(cfg, cfg["game_dir"], include_disabled=True)
+        tank_keys = sorted(key for key in built if key in specs)  # an unknown target fails in its own build step
+        packages = plan_packages({
+            "core_build": "core" in built, "tanks_build": tank_keys, "camos_build": "camos" in built,
+            "attachments_action": "build" if "attachments" in built else None,
+            "replay_studio_action": "build" if "replay_studio" in built else None,
+        }, out_dir, specs)
+        subjobs.append(deploy_subjob(deployment, out_dir, packages, depends_on=sorted(built),
+                                     force_refresh=(target == "all")))
 
     with mutation_lock(cfg["game_dir"], out_dir):
         remove_stale_build_temp_files(out_dir)
@@ -948,6 +848,31 @@ def _run_fsr_status(args: argparse.Namespace, emitter: _JsonLineEmitter) -> int:
     return 0
 
 
+def _run_cache_check(args: argparse.Namespace, emitter: _JsonLineEmitter, cancel_event: threading.Event) -> int:
+    from textures.scripts import cache_integrity
+    from unified.unified_core import ensure_unified_config, mutation_lock
+
+    cfg = ensure_unified_config(args.config)
+    paths = _runtime_paths(cfg)
+    dirs = [paths["cache_dir"], paths.get("attachment_cache_dir", "")]
+    pcb = _make_progress_cb(emitter, "cache-check", "cache-check")
+    # Hold the build lock: a running build's staging files must not count as leftovers.
+    with mutation_lock(cfg.get("game_dir", ""), paths["out_dir"]):
+        report = cache_integrity.scan(dirs, progress_cb=pcb, cancel_event=cancel_event)
+        moved = (cache_integrity.quarantine(report, os.path.join(os.path.dirname(paths["cache_dir"]), "cache_quarantine"))
+                 if args.quarantine else None)
+    damaged = len(report["damaged"])
+    if moved and (moved["moved"] or moved["removed_temps"]):
+        msg = (f"Set aside {moved['moved']} damaged upscale(s) and removed {moved['removed_temps']} leftover file(s); "
+               "the next Apply remakes them")
+    elif damaged or report["temps"]:
+        msg = f"{damaged} damaged upscale(s) and {len(report['temps'])} leftover file(s) found"
+    else:
+        msg = f"All {report['checked']} upscales are intact"
+    emitter.emit("result", ok=not damaged or bool(moved), message=msg, data={**report, "quarantine": moved})
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="python -m unified.worker", description="WOT G.I.M headless worker")
     parser.add_argument("--config", default=DEFAULT_CONFIG_PATH, help="Path to config.json")
@@ -971,6 +896,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_verify.add_argument("--game-dir", default=None)
 
     sub.add_parser("stock", help="Restore stock game files")
+
+    p_cache = sub.add_parser("cache-check", help="Find damaged texture-cache files")
+    p_cache.add_argument("--quarantine", action="store_true", help="Move damaged files aside and delete leftovers")
 
     p_setup = sub.add_parser("setup-run", help="Run a setup assistant action")
     p_setup.add_argument("--action", required=True, choices=("tools", "directml", "models", "renderdoc"))
@@ -1041,6 +969,8 @@ def main(argv: Optional[List[str]] = None) -> int:
             rc = _run_verify(args, emitter)
         elif cmd == "stock":
             rc = _run_stock(args, emitter)
+        elif cmd == "cache-check":
+            rc = _run_cache_check(args, emitter, cancel_event)
         elif cmd == "setup-run":
             rc = _run_setup(args, emitter, cancel_event)
         elif cmd == "migrate":

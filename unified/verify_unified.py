@@ -1051,6 +1051,12 @@ def _run_unified_verification_impl(
     )
     checks.append({"name": "Packages in the game", "ok": ok_sync, "detail": sync_detail})
     if client_info["valid"]:
+        from unified.core.publish import verify_installed  # noqa: PLC0415
+
+        installed = verify_installed(gdir, mods_dir)
+        for problem in installed["problems"]:
+            print(f"[FAIL] {problem}")
+        checks.append({"name": "Installed files", "ok": installed["ok"], "detail": installed["detail"]})
         cache_stale = game_data_cache.is_stale(gdir, client_info["version"], game_data_cache.installed_override(mods_dir))
         checks.append({
             "name": "Vehicle data cache",

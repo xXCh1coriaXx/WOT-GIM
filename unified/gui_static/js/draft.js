@@ -1,5 +1,5 @@
 import { $, escapeHtml, state } from "./state.js";
-import { patchDayLine } from "./apply.js";
+import { installHealthLine, patchDayLine } from "./apply.js";
 import { apiFetch } from "./api.js";
 import { computeConfigDiff } from "./core.js";
 import { renderApplyArea, renderGameStatus } from "./shell.js";
@@ -16,6 +16,9 @@ let lastReportedDirty = false;
     const patchLine = patchDayLine(state.status);
     $("patchDayBanner").textContent = patchLine;
     $("patchDayBanner").hidden = !patchLine;
+    const healthLine = installHealthLine(state.status);
+    $("installHealthText").textContent = healthLine;
+    $("installHealthBanner").hidden = !healthLine;
     setJobRunning(Boolean(state.status.job_running ?? state.jobRunning));
   }
 
@@ -181,6 +184,8 @@ let lastReportedDirty = false;
     if (!running) state.activeBuild = null;
     $("btnRebuildAll").disabled = running;
     $("btnVerifyAll").disabled = running;
+    $("btnInstallHealthCheck").disabled = running;
+    $("btnCacheCheck").disabled = running;
     $("btnRestartGui").disabled = running || state.restarting;
     if (state.setup) renderSetup();
     $("btnRebuildCore").disabled = !canQueueTarget("core");

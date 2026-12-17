@@ -1819,6 +1819,19 @@ fn handle_mutating(
             }
         }
 
+        ("POST", "/api/actions/cache-check") => {
+            if state.job_mgr.start_worker_job(
+                "Checking the texture cache".to_string(),
+                Some("cache-check".to_string()),
+                state.config_path.clone(),
+                vec!["cache-check".to_string(), "--quarantine".to_string()],
+            ) {
+                send_json(stream, 202, &json!({"ok": true, "started": "cache-check"}), false, close)
+            } else {
+                send_json(stream, 409, &json!({"error": "Another job is already running"}), false, close)
+            }
+        }
+
         ("POST", "/api/actions/stock") => {
             if state.job_mgr.start_worker_job(
                 "Removing everything".to_string(),

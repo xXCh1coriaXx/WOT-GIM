@@ -60,6 +60,15 @@ import { openTextureComparison } from "../comparison.js";
       }
     });
     $("btnVerifyAll").addEventListener("click", () => triggerAction("/api/actions/verify", {}, "Verifying"));
+    $("btnInstallHealthCheck").addEventListener("click", () => triggerAction("/api/actions/verify", {}, "Verifying"));
+    $("btnCacheCheck").addEventListener("click", async () => {
+      const ok = await confirmDialog({
+        title: "Check the texture cache?",
+        text: "Reads every upscaled texture. Damaged or unfinished ones are moved to cache_quarantine, not deleted, and the next Apply remakes them.",
+        action: "Check",
+      });
+      if (ok) triggerAction("/api/actions/cache-check", {}, "Checking the texture cache");
+    });
     // The new server issues a new session token; reload once it answers with one.
     // beforeunload is off while reloading, so a dirty draft must never reach reload().
     function reloadPage() {

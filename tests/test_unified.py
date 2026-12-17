@@ -334,7 +334,9 @@ class TestUnifiedWebGUI(unittest.TestCase):
                     cache_dir=str(root / "cache"),
                 )
                 self.assertTrue(built_path and os.path.isfile(built_path))
-                unified_core.sync_attachment_package(built_path, str(mods))
+                from unified.core import publish
+                publish.publish(unified_core.ClientDeploymentTarget.capture(str(game)),
+                                publish.plan_packages({"attachments_action": "build"}, str(out), {}))
                 encode.assert_called_once()
                 installed = mods / attachment_textures.ATTACHMENT_WOTMOD
                 self.assertTrue(attachment_textures.is_attachment_archive(installed))

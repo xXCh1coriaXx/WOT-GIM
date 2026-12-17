@@ -196,9 +196,11 @@ class VehicleDataCacheTests(unittest.TestCase):
                          {"state": "pending", "detail": "Apply to game to use this"})
         from argparse import Namespace
         seen_subjobs = []
+        res = None
 
         def fake_run_subjobs(subjobs, emitter, cancel_event):
             seen_subjobs.extend(subjobs)
+            nonlocal res
             for item in subjobs:
                 res = item[2](None, cancel_event)
             return {"data_cache_refreshed": bool(res and res.get("data_cache_refreshed")), "errors": [], "cancelled": False}
@@ -210,8 +212,8 @@ class VehicleDataCacheTests(unittest.TestCase):
              mock.patch.object(worker, "_run_subjobs", side_effect=fake_run_subjobs):
             rc = worker._run_apply_core(Namespace(config="config.json", apply_native=False), emitter, mock.Mock(is_set=lambda: False))
         self.assertEqual(rc, 0)
-        self.assertEqual(len(seen_subjobs), 1)
-        self.assertEqual(seen_subjobs[0][1], "data_cache")
+        self.assertEqual([item[1] for item in seen_subjobs], ["deploy"])
+        self.assertTrue(res["data_cache_refreshed"])
         self.assertFalse(self.data.exists())
         self.assertEqual(get_status()["shadow_features"]["water_effects"]["state"], "applied")
 
