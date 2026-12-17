@@ -31,6 +31,7 @@ from textures.scripts.wot_discovery import (
     batch_discovery_cache,
     camo_archive_matches,
     detect_client_paths,
+    effective_attachment_scale,
     effective_camo_scale,
     is_excluded_tank_texture,
     resolve_camo_specs,
@@ -385,9 +386,13 @@ def attachment_package_status(game_dir: str, out_dir: str, mods_dir: str, config
         return status
     try:
         selected = resolve_attachment_assets(game_dir, ids)
-        status["items"] = [{"id": item_id, "name": item["name"]} for item_id, item in selected.items()]
+        # Texture sizes let the 3D attachments page show the same size pills as tank textures.
+        status["items"] = [{"id": item_id, "name": item["name"], "textures": [
+            {key: tex.get(key) for key in ("entry", "width", "height", "format")} for tex in item.get("textures") or []
+        ]} for item_id, item in selected.items()]
         assets = _selected_attachment_textures(ids, selected)
-        status["built"] = local.is_file() and attachment_archive_matches(local, assets, verify_members=verify_members)[0]
+        status["built"] = local.is_file() and attachment_archive_matches(
+            local, assets, scale=effective_attachment_scale(config), verify_members=verify_members)[0]
         if not status["built"]:
             status["action"] = "build"
         elif not status["installed"] or sha256_file(str(local)) != sha256_file(str(installed)):

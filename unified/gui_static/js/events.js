@@ -413,6 +413,12 @@ import { openTextureComparison } from "../comparison.js";
     };
     $("vehGarageAttachmentsList").addEventListener("change", updateAttachmentSelection);
     $("attachmentPackageItems").addEventListener("change", updateAttachmentSelection);
+    for (const id of ["vehGarageAttachmentsList", "attachmentPackageItems"]) {
+      // Image errors don't bubble, so listen in the capture phase. An attachment without a game picture shows none.
+      $(id).addEventListener("error", (event) => {
+        if (event.target.classList?.contains("attachment-thumb")) event.target.hidden = true;
+      }, true);
+    }
     $("vehGarageCamosList").addEventListener("change", (event) => {
       const entry = event.target.dataset.vehicleCamo;
       if (!entry || state.savedCamoSelection === null) return;

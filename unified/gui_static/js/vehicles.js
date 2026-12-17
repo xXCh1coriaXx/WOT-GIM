@@ -228,6 +228,61 @@ import { openTextureComparison } from "../comparison.js";
     return new Set(state.draft?.attachment_ids || []);
   }
 
+  // The game's own picture of an attachment; events.js hides it when the game has none.
+  function attachmentThumb(id) {
+    return `<img class="attachment-thumb" src="${gameArtUrl("attachment", id)}" alt="" loading="lazy" decoding="async">`;
+  }
+
+  // The detail chosen in Settings, Quality (unsaved choice included).
+  function attachmentScale() {
+    return Number((state.draft || state.config)?.defaults?.attachment_scale) || 2;
+  }
+
+  function savedAttachmentScale() {
+    return Number(state.savedConfig?.defaults?.attachment_scale) || 2;
+  }
+
+  // The picked set or the detail differs from what was saved.
+  function attachmentsUnsaved() {
+    const saved = new Set(state.savedConfig?.attachment_ids || []);
+    const picked = selectedAttachments();
+    return savedAttachmentScale() !== attachmentScale() || saved.size !== picked.size || [...picked].some((id) => !saved.has(id));
+  }
+
+  // The size and format pills tank textures show, summed up for an attachment's textures:
+  // "3 textures", the largest "1024×1024 → 4096×4096" and "AM · DXT1, ANM · DXT5". Unknown sizes are left out.
+  function attachmentTexturePills(assets) {
+    const sized = assets.filter((asset) => asset.width > 0 && asset.height > 0);
+    const pills = [`<span class="pill">${assets.length} ${assets.length === 1 ? "texture" : "textures"}</span>`];
+    if (sized.length) {
+      const largest = sized.reduce((a, b) => (a.width * a.height >= b.width * b.height ? a : b));
+      const tex = { vw: largest.width, vh: largest.height };
+      const limit = textureBuildLimit(tex, attachmentScale());
+      pills.push(`<span class="pill" title="Largest texture">${escapeHtml(textureTargetLabel(tex, attachmentScale(), limit))}${limit ? ` · ${escapeHtml(limit)}` : ""}</span>`);
+    }
+    const kinds = [...new Set(assets.filter((a) => a.format).map((a) => `${/_anm(_hd)?\.dds$/i.test(a.entry) ? "ANM" : "AM"} · ${a.format}`))];
+    if (kinds.length) pills.push(`<span class="pill">${escapeHtml(kinds.sort().join(", "))}</span>`);
+    return pills.join("");
+  }
+
+  // Built / Not built yet / Unsaved, like a tank texture's status pill; "" when not picked.
+  function attachmentStatusPill(id) {
+    const picked = selectedAttachments().has(id);
+    const saved = new Set(state.savedConfig?.attachment_ids || []);
+    if (picked !== saved.has(id) || (picked && savedAttachmentScale() !== attachmentScale())) return '<span class="pill">Unsaved</span>';
+    if (!picked) return "";
+    return state.status?.attachments?.built ? '<span class="pill pill-green">Built</span>' : '<span class="pill">Not built yet</span>';
+  }
+
+  // id -> textures, from every tank in the garage data (the package page has no tank of its own).
+  function garageAttachmentTextures() {
+    const map = new Map();
+    for (const vehicle of Object.values(state.garage?.vehicles || {})) {
+      for (const item of vehicle.attachments || []) if (item.textures?.length) map.set(item.id, item.textures);
+    }
+    return map;
+  }
+
   function renderVehicleAttachments(vehicle) {
     const row = $("vehGarageAttachmentsRow");
     const list = $("vehGarageAttachmentsList");
@@ -264,9 +319,11 @@ import { openTextureComparison } from "../comparison.js";
       const checked = selected.has(item.id);
       return `<article class="catalog-card camo-card">
         <div class="catalog-card-name" title="${escapeHtml(label.tip)}">${escapeHtml(label.text)}</div>
+        ${attachmentThumb(item.id)}
         ${previewButtons}
+        <div class="catalog-stats">${assets.length ? attachmentTexturePills(assets) : ""}${attachmentStatusPill(item.id)}</div>
         <label class="toggle-row"><input type="checkbox" data-attachment-id="${item.id}" ${checked ? "checked" : ""} ${!checked && !assets.length ? "disabled" : ""}>
-          ${assets.length ? "Make sharper (2×)" : escapeHtml(item.blocked_reason || "No supported textures")}
+          ${assets.length ? `Make sharper (${attachmentScale()}×)` : escapeHtml(item.blocked_reason || "No supported textures")}
         </label>
       </article>`;
     }).join("");
@@ -297,13 +354,20 @@ import { openTextureComparison } from "../comparison.js";
       : texts[status?.action] ? [texts[status.action], "pill-amber"]
       : status?.installed ? ["In game", "pill-green"]
       : selected.size ? ["Not built yet", "pill-amber"] : ["None picked yet", "pill-neutral"];
-    badge.textContent = text;
-    badge.className = `pill-badge ${cls}`;
+    const unsaved = attachmentsUnsaved() && !status?.error;
+    badge.textContent = unsaved ? "Unsaved" : text;
+    badge.className = `pill-badge ${unsaved ? "pill-amber" : cls}`;
+    $("attachmentHeaderMeta").textContent = `${selected.size} selected · ${attachmentScale()}×`;
     const names = new Map((status?.items || []).map((item) => [item.id, item.name]));
     const garageNames = garageAttachmentNames();
+    const textures = garageAttachmentTextures();
+    for (const item of status?.items || []) if (item.textures?.length) textures.set(item.id, item.textures);
     $("attachmentPackageItems").innerHTML = selected.size ? [...selected].map((id) => {
       const label = attachmentLabel(id, names.get(id), garageNames);
-      return `<label class="toggle-row" title="${escapeHtml(label.tip)}"><input type="checkbox" data-attachment-id="${id}" checked> ${escapeHtml(label.text)}</label>`;
+      const assets = textures.get(id) || [];
+      return `<div class="attachment-pick" title="${escapeHtml(label.tip)}">${attachmentThumb(id)}
+        <label class="toggle-row"><input type="checkbox" data-attachment-id="${id}" checked> ${escapeHtml(label.text)}</label>
+        <div class="catalog-stats">${assets.length ? attachmentTexturePills(assets) : ""}${attachmentStatusPill(id)}</div></div>`;
     }).join("") : '<p class="muted">Nothing picked yet.</p>';
   }
 
@@ -696,7 +760,7 @@ import { openTextureComparison } from "../comparison.js";
       const params = new URLSearchParams({ entry: tex.entry, variant: "vanilla", thumb: "1" });
       const reason = textureBuildLimit(tex, state.camoScale);
       const label = labels[index];
-      return `<article class="catalog-card camo-card"><button class="camo-card-preview" type="button" data-camo-preview="${index}" aria-label="Inspect ${escapeHtml(label.text)}"><img class="catalog-preview-image" src="/api/texture-image?${escapeHtml(params)}" alt="" loading="lazy" decoding="async"></button><div class="catalog-card-name" title="${escapeHtml(label.tip)}">${escapeHtml(label.text)}</div><div class="catalog-stats"><span class="pill">${escapeHtml(textureTargetLabel(tex, state.camoScale, reason))}</span></div><label class="toggle-row"><input type="checkbox" data-camo-remove="${escapeHtml(tex.entry)}" checked> ${escapeHtml(reason || "Make sharper")}</label></article>`;
+      return `<article class="catalog-card camo-card"><button class="camo-card-preview" type="button" data-camo-preview="${index}" aria-label="Inspect ${escapeHtml(label.text)}"><img class="catalog-preview-image" src="/api/texture-image?${escapeHtml(params)}" alt="" loading="lazy" decoding="async"></button><div class="catalog-card-name" title="${escapeHtml(label.tip)}">${escapeHtml(label.text)}</div><div class="catalog-stats"><span class="pill">${escapeHtml(textureTargetLabel(tex, state.camoScale, reason))}</span>${tex.fourcc ? `<span class="pill">${escapeHtml(tex.tex_type || "AM")} · ${escapeHtml(tex.fourcc)}</span>` : ""}</div><label class="toggle-row"><input type="checkbox" data-camo-remove="${escapeHtml(tex.entry)}" checked> ${escapeHtml(reason || "Make sharper")}</label></article>`;
     }).join("") + missing.map((entry) => `<article class="catalog-card"><div class="catalog-card-name">${escapeHtml(entry.split("/").at(-1))}</div><p class="muted">Not in this game version</p><button type="button" class="btn btn-secondary btn-sm" data-camo-remove="${escapeHtml(entry)}">Remove</button></article>`).join("") || '<p class="muted">No patterns picked yet.</p>';
     $("camoCatalogGrid").onclick = (event) => {
       const preview = event.target.closest("[data-camo-preview]");

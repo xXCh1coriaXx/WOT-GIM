@@ -74,6 +74,47 @@ pub struct AttachmentTextureRecord {
     pub entry: String,
     pub package: String,
     pub kind: String,
+    /// From the DDS header, so the UI can show sizes like tank textures; 0 / "" when unreadable.
+    #[serde(default)]
+    pub width: u32,
+    #[serde(default)]
+    pub height: u32,
+    #[serde(default)]
+    pub format: String,
+}
+
+/// (package, entry) -> (width, height, format), read once per process from the 128-byte DDS header.
+static DDS_HEADER_MEM: OnceLock<Mutex<HashMap<(String, String), (u32, u32, String)>>> = OnceLock::new();
+
+fn fill_dds_headers(textures: &mut [AttachmentTextureRecord]) {
+    let mem = DDS_HEADER_MEM.get_or_init(|| Mutex::new(HashMap::new()));
+    let mut by_pkg: HashMap<String, Vec<usize>> = HashMap::new();
+    for (i, t) in textures.iter_mut().enumerate() {
+        let key = (t.package.clone(), t.entry.clone());
+        match mem.lock().ok().and_then(|g| g.get(&key).cloned()) {
+            Some((w, h, f)) => (t.width, t.height, t.format) = (w, h, f),
+            None => by_pkg.entry(t.package.clone()).or_default().push(i),
+        }
+    }
+    for (pkg, idxs) in by_pkg {
+        let Ok(mut archive) = File::open(&pkg).map_err(|_| ()).and_then(|f| zip::ZipArchive::new(f).map_err(|_| ())) else {
+            continue;
+        };
+        for i in idxs {
+            let t = &mut textures[i];
+            let mut head = Vec::with_capacity(148);
+            let Ok(file) = archive.by_name(&t.entry) else { continue };
+            if file.take(148).read_to_end(&mut head).is_err() {
+                continue;
+            }
+            if let Ok(h) = parse_dds_header(&head) {
+                (t.width, t.height, t.format) = (h.width, h.height, h.encoding_name());
+                if let Ok(mut g) = mem.lock() {
+                    g.insert((t.package.clone(), t.entry.clone()), (t.width, t.height, t.format.clone()));
+                }
+            }
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -862,7 +903,7 @@ fn get_gui_art_index(game_dir: &str) -> GuiArtIndex {
             return hit.clone();
         }
     }
-    if let Some(disk_hit) = load_persisted::<GuiArtIndex>("gui_art_index.json", &fp, 1) {
+    if let Some(disk_hit) = load_persisted::<GuiArtIndex>("gui_art_index.json", &fp, 2) {
         if let Ok(mut g) = mem.lock() {
             if g.len() > 2 {
                 g.clear();
@@ -918,6 +959,13 @@ fn get_gui_art_index(game_dir: &str) -> GuiArtIndex {
                 art.entry(art_key.clone())
                     .or_insert_with(|| (pkg.clone(), entry.to_string()));
             }
+            if let Some(file) = entry.strip_prefix(ATTACHMENT_ICON_DIR) {
+                if !file.contains('/') {
+                    let stem = file.trim_end_matches(".png").to_ascii_lowercase();
+                    art.entry(format!("attachment:{stem}"))
+                        .or_insert_with(|| (pkg.clone(), entry.to_string()));
+                }
+            }
             if let Some(rest) = entry.strip_prefix("gui/maps/icons/vehicle/") {
                 let stem = Path::new(rest).file_stem().and_then(|s| s.to_str()).unwrap_or("");
                 if let Some((_, veh)) = stem.split_once('-') {
@@ -964,7 +1012,7 @@ fn get_gui_art_index(game_dir: &str) -> GuiArtIndex {
         maps,
         art,
     };
-    save_persisted("gui_art_index.json", &fp, 1, &index);
+    save_persisted("gui_art_index.json", &fp, 2, &index);
     if let Ok(mut g) = mem.lock() {
         if g.len() > 2 {
             g.clear();
@@ -996,10 +1044,19 @@ pub fn map_icon(game_dir: &str, map_name: &str) -> Option<(String, String)> {
         .cloned()
 }
 
+/// The game's own 180x135 attachment pictures, named after the definition's `name`.
+const ATTACHMENT_ICON_DIR: &str = "gui/maps/vehicles/attachments/s180x135/";
+
 pub fn game_art(game_dir: &str, kind: &str, name: &str) -> Option<(String, String)> {
     let key = match kind {
         "flag" | "nation" => format!("{kind}:{}", game_nation(name)),
         "class" => format!("class:{name}"),
+        // By definition id: the id is looked up, it never becomes part of a path.
+        "attachment" => {
+            let id: i64 = name.trim().parse().ok().filter(|&n| n > 0)?;
+            let defs = build_compact_attachment_index(game_dir).defs;
+            format!("attachment:{}", defs.get(&id)?.0.to_ascii_lowercase())
+        }
         _ => return None,
     };
     get_gui_art_index(game_dir).art.get(&key).cloned()
@@ -1104,10 +1161,89 @@ fn build_compact_attachment_index(game_dir: &str) -> CompactAttachmentIndex {
     index
 }
 
+/// (app root, config path) for asking the Python worker, which follows prefab/visual references to the
+/// textures; the native resolver below only finds textures beside the model and misses most attachments.
+static ATTACH_RESOLVER: OnceLock<(PathBuf, PathBuf)> = OnceLock::new();
+/// "game_dir|version" -> id -> resolved attachment; ids do not change within a game version.
+static ATTACH_ASSET_MEM: OnceLock<Mutex<HashMap<String, HashMap<i64, AttachmentAsset>>>> = OnceLock::new();
+
+pub fn set_attachment_resolver(app_root: &Path, config_path: &Path) {
+    let _ = ATTACH_RESOLVER.set((app_root.to_path_buf(), config_path.to_path_buf()));
+}
+
+fn worker_attachment_assets(ids: &[i64]) -> Option<HashMap<i64, AttachmentAsset>> {
+    let (app_root, config_path) = ATTACH_RESOLVER.get()?;
+    let list = ids.iter().map(|id| id.to_string()).collect::<Vec<_>>().join(",");
+    let reply = crate::worker::run_worker_sync(app_root, config_path, &["attachment-assets", "--ids", &list]).ok()?;
+    let data = reply.get("data")?.as_object()?;
+    let mut out = HashMap::new();
+    for (key, item) in data {
+        let Ok(id) = key.parse::<i64>() else { continue };
+        let textures = item
+            .get("textures")
+            .and_then(|v| v.as_array())
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|t| {
+                        let entry = t.get("entry")?.as_str()?.to_string();
+                        let num = |k: &str| t.get(k).and_then(|v| v.as_u64()).unwrap_or(0) as u32;
+                        Some(AttachmentTextureRecord {
+                            kind: if entry.to_ascii_lowercase().contains("_anm") { "ANM" } else { "AM" }.into(),
+                            package: t.get("package")?.as_str()?.to_string(),
+                            width: num("width"),
+                            height: num("height"),
+                            format: t.get("format").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+                            entry,
+                        })
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        let name = item.get("name").and_then(|v| v.as_str()).unwrap_or("").to_string();
+        out.insert(id, AttachmentAsset { id, name, model: String::new(), textures });
+    }
+    Some(out)
+}
+
 pub fn resolve_attachment_assets(game_dir: &str, ids: &[i64]) -> HashMap<i64, AttachmentAsset> {
     if ids.is_empty() {
         return HashMap::new();
     }
+    let key = format!("{game_dir}|{}", detect_client_paths(game_dir).version);
+    let mem = ATTACH_ASSET_MEM.get_or_init(|| Mutex::new(HashMap::new()));
+    let mut out = HashMap::new();
+    let mut missing = Vec::new();
+    if let Ok(g) = mem.lock() {
+        let cached = g.get(&key);
+        for &id in ids {
+            match cached.and_then(|c| c.get(&id)) {
+                Some(asset) => {
+                    out.insert(id, asset.clone());
+                }
+                None => missing.push(id),
+            }
+        }
+    } else {
+        missing = ids.to_vec();
+    }
+    if missing.is_empty() {
+        return out;
+    }
+    let found = worker_attachment_assets(&missing).unwrap_or_else(|| native_attachment_assets(game_dir, &missing));
+    if let Ok(mut g) = mem.lock() {
+        if !g.contains_key(&key) && g.len() > 2 {
+            g.clear();
+        }
+        let slot = g.entry(key).or_default();
+        for (id, asset) in &found {
+            slot.insert(*id, asset.clone());
+        }
+    }
+    out.extend(found);
+    out
+}
+
+fn native_attachment_assets(game_dir: &str, ids: &[i64]) -> HashMap<i64, AttachmentAsset> {
     let idx = build_compact_attachment_index(game_dir);
     let mut out = HashMap::new();
     for &id in ids {
@@ -1128,10 +1264,20 @@ pub fn resolve_attachment_assets(game_dir: &str, ids: &[i64]) -> HashMap<i64, At
                         entry: exact.clone(),
                         package: pkg.clone(),
                         kind: kind.to_string(),
+                        width: 0,
+                        height: 0,
+                        format: String::new(),
                     });
                 }
             }
+            // Like the Python resolver: an _hd texture stands for its SD pair, which is not listed twice.
+            let hd: HashSet<String> = textures
+                .iter()
+                .filter_map(|t| t.entry.to_ascii_lowercase().strip_suffix("_hd.dds").map(|s| format!("{s}.dds")))
+                .collect();
+            textures.retain(|t| !hd.contains(&t.entry.to_ascii_lowercase()));
             textures.sort_by(|a, b| a.entry.cmp(&b.entry));
+            fill_dds_headers(&mut textures);
         }
         out.insert(
             id,

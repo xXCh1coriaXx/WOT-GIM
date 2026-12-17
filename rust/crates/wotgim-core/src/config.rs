@@ -136,9 +136,15 @@ pub fn normalize_defaults(raw: Option<&Value>) -> Map<String, Value> {
         .and_then(|v| v.as_i64())
         .filter(|&v| v == 2 || v == 4)
         .unwrap_or(4);
+    let attachment = obj
+        .and_then(|o| o.get("attachment_scale"))
+        .and_then(|v| v.as_i64())
+        .filter(|&v| v == 2 || v == 4)
+        .unwrap_or(2);
     out.insert("tank_am_scale".into(), Value::from(am));
     out.insert("tank_anm_scale".into(), Value::from(anm));
     out.insert("camo_scale".into(), Value::from(camo));
+    out.insert("attachment_scale".into(), Value::from(attachment));
     out
 }
 
@@ -585,6 +591,7 @@ pub fn validate_and_normalize_config(cfg_data: &mut Value, current: &Value) -> R
             ("tank_am_scale", &[2i64, 4][..]),
             ("tank_anm_scale", &[1i64, 2, 4][..]),
             ("camo_scale", &[2i64, 4][..]),
+            ("attachment_scale", &[2i64, 4][..]),
         ] {
             if let Some(v) = map.get(k) {
                 if v.is_boolean() || v.as_i64().map(|n| !allowed.contains(&n)).unwrap_or(true) {
@@ -735,6 +742,7 @@ fn patch_label(path: &str) -> String {
         "defaults.tank_am_scale" => "Default tank AM scale".into(),
         "defaults.tank_anm_scale" => "Default tank ANM scale".into(),
         "defaults.camo_scale" => "Default camo scale".into(),
+        "defaults.attachment_scale" => "Default 3D attachment scale".into(),
         other => {
             if let Some((sec, sub)) = other.split_once('.') {
                 format!("{}: {}", title_word(sec), title_words(sub))

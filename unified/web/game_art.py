@@ -22,6 +22,8 @@ ART_KINDS = {
     "nation": ("gui/maps/icons/filters/nations/{}.png", NATIONS),  # small, for filter buttons
     "class": ("gui/maps/icons/vehicleTypes/white/36x36/{}.png", CLASSES),
 }
+# The game's own 180x135 attachment pictures, named after the definition's `name`.
+ATTACHMENT_ICON_DIR = "gui/maps/vehicles/attachments/s180x135/"
 
 
 def game_nation(name: str) -> str:
@@ -117,6 +119,8 @@ def _art_index(packages: tuple) -> dict:
             for entry in wot_common.get_zip_toc(pkg).namelist:
                 if entry in wanted and wanted[entry] not in found:
                     found[wanted[entry]] = (pkg, entry)
+                elif entry.startswith(ATTACHMENT_ICON_DIR) and entry.endswith(".png") and entry.count("/") == 5:
+                    found.setdefault(("attachment", entry[len(ATTACHMENT_ICON_DIR):-4].lower()), (pkg, entry))
         except (OSError, zipfile.BadZipFile):
             continue
     return found
@@ -124,11 +128,23 @@ def _art_index(packages: tuple) -> dict:
 
 def game_art(game_dir: str, kind: str, name: str) -> Optional[Tuple[str, str]]:
     """`(archive, entry)` of a whitelisted picture, or None. The query never becomes a path."""
-    if kind not in ART_KINDS:
+    if kind == "attachment":  # by definition id: looked up, never part of a path
+        from unified.garage_sync.attachments import attachment_names  # noqa: PLC0415
+
+        try:
+            item_id = int(name)
+        except (TypeError, ValueError):
+            return None
+        internal = attachment_names(game_dir).get(item_id)
+        if not internal:
+            return None
+        name = internal.lower()
+    elif kind not in ART_KINDS:
         return None
-    name = game_nation(name) if kind in ("flag", "nation") else str(name or "")
-    if name not in ART_KINDS[kind][1]:
-        return None
+    else:
+        name = game_nation(name) if kind in ("flag", "nation") else str(name or "")
+        if name not in ART_KINDS[kind][1]:
+            return None
     try:
         info = detect_client_paths(game_dir)
     except (OSError, ValueError):

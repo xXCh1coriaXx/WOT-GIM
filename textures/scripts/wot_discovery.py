@@ -52,6 +52,7 @@ DEFAULT_SCALES: Dict[str, int] = {
     "tank_am_scale": 4,
     "tank_anm_scale": 2,
     "camo_scale": 4,
+    "attachment_scale": 2,
 }
 _DISCOVERY_CACHE_LOCK = threading.Lock()
 _DISCOVERY_CACHE_FILE = os.path.join(_DATA_OUT_DIR, ".discovery_cache.json")
@@ -912,6 +913,7 @@ def normalize_defaults(raw: Any) -> Dict[str, int]:
         "tank_am_scale": (2, 4),
         "tank_anm_scale": (1, 2, 4),
         "camo_scale": (2, 4),
+        "attachment_scale": (2, 4),
     }
     for key, allowed in valid_choices.items():
         val = raw.get(key)
@@ -943,6 +945,11 @@ def effective_camo_scale(config: Optional[Dict[str, Any]] = None) -> int:
     if type(val) is int and val in (2, 4):
         return val
     return normalize_defaults(cfg.get("defaults"))["camo_scale"]
+
+
+def effective_attachment_scale(config: Optional[Dict[str, Any]] = None) -> int:
+    """3D attachment upscale factor (2 or 4) from the global defaults; 2 when unset."""
+    return normalize_defaults((config or {}).get("defaults"))["attachment_scale"]
 
 
 def default_config(game_dir: Optional[str] = None) -> Dict[str, Any]:

@@ -165,7 +165,8 @@
         <button type="button" class="btn btn-ghost btn-sm back-button" data-back-to="tanks">‹ Garage</button>
         <article class="card" id="attachmentPackage" aria-labelledby="attachmentTitle">
           <div class="page-head"><h2 id="attachmentTitle">3D attachments</h2><span class="pill-badge" id="attachmentPackageBadge"></span></div>
-          <p class="muted">Attachments always get 2× sharper textures. Pick them on a tank's page.</p>
+          <p class="muted" id="attachmentHeaderMeta"></p>
+          <p class="muted">Attachments use the 3D attachment detail from Settings, Quality. Pick them on a tank's page.</p>
           <p class="muted" id="attachmentPackageStatus" role="status"></p>
           <div class="veh-skins-toggles" id="attachmentPackageItems"></div>
         </article>
@@ -687,7 +688,15 @@
                   <label class="choice"><input type="radio" name="cfgDefCamoScale" value="4"><span><strong>Sharpest (4×)</strong><small>Four times the detail. The biggest files and the most video memory.</small></span></label>
                 </div>
                 <label class="toggle-row" title="Builds and installs the camouflage package (wotgim_camos.wotmod)"><input type="checkbox" role="switch" id="cfgIncludeCamos"> Use sharper camouflages in the game</label>
-                <p class="muted">3D attachments always get 2× sharper textures.</p>
+              </section>
+
+              <section class="card" aria-labelledby="cfgDefAttachmentScaleTitle">
+                <h3 class="card-title" id="cfgDefAttachmentScaleTitle">3D attachment detail</h3>
+                <div class="choice-row" role="radiogroup" aria-labelledby="cfgDefAttachmentScaleTitle" id="cfgDefAttachmentScale">
+                  <label class="choice"><input type="radio" name="cfgDefAttachmentScale" value="2"><span><strong>Sharp (2×)</strong><small>Twice the detail. Smaller files, less video memory.</small></span></label>
+                  <label class="choice"><input type="radio" name="cfgDefAttachmentScale" value="4"><span><strong>Sharpest (4×)</strong><small>Four times the detail. The biggest files and the most video memory.</small></span></label>
+                </div>
+                <p class="muted">Used for every 3D attachment you pick. Changing it rebuilds them on the next Apply.</p>
               </section>
 
               <section class="card" aria-labelledby="cfgProfileTitle">

@@ -41,6 +41,7 @@ export function defaultScalesFor(cfg) {
     tank_am_scale: Number(d.tank_am_scale) || 4,
     tank_anm_scale: Number(d.tank_anm_scale) || 2,
     camo_scale: Number(d.camo_scale) || 4,
+    attachment_scale: Number(d.attachment_scale) || 2,
   };
 }
 

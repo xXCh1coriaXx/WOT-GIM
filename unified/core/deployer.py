@@ -21,6 +21,7 @@ from textures.scripts.wot_discovery import (
     DEFAULT_AM_MODEL,
     DEFAULT_ANM_MODEL,
     detect_client_paths,
+    effective_attachment_scale,
     effective_camo_scale,
     resolve_camo_specs,
     selected_camo_paths,
@@ -293,6 +294,7 @@ def apply_unified(
             attachment_path = build_attachment_wotmod(
                 game_dir, out_dir, assets, compute_mode=effective_compute_mode(compute_mode, use_npu),
                 e_cores_only=e_cores_only, progress_cb=progress_cb, cancel_event=cancel_event, gpu_id=gpu_id,
+                scale=effective_attachment_scale(config),
             )
             built.append(ATTACHMENT_WOTMOD)
         if plan["attachments_action"] == "sync" or ATTACHMENT_WOTMOD in built:

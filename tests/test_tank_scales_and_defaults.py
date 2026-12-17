@@ -46,7 +46,14 @@ class TestTankScalesAndDefaults(unittest.TestCase):
             "tank_am_scale": 4,
             "tank_anm_scale": 1,
             "camo_scale": 2,
+            "attachment_scale": 2,
         })
+
+    def test_attachment_scale_default_and_choice(self):
+        self.assertEqual(wot_discovery.effective_attachment_scale({}), 2)  # older configs keep 2x
+        self.assertEqual(wot_discovery.effective_attachment_scale({"defaults": {"attachment_scale": 4}}), 4)
+        self.assertEqual(wot_discovery.effective_attachment_scale({"defaults": {"attachment_scale": 3}}), 2)
+        self.assertEqual(wot_discovery.effective_attachment_scale({"defaults": {"attachment_scale": True}}), 2)
 
     def test_legacy_model_migration_on_load_config(self):
         with tempfile.TemporaryDirectory() as tmp:

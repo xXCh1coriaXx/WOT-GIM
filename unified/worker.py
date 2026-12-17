@@ -32,7 +32,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
 from textures.scripts import app_paths, hw_compute
-from textures.scripts.wot_discovery import DEFAULT_CONFIG_PATH
+from textures.scripts.wot_discovery import DEFAULT_CONFIG_PATH, load_config
 
 
 class _JsonLineEmitter:
@@ -204,6 +204,21 @@ def _run_probe_compute(args: argparse.Namespace, emitter: _JsonLineEmitter) -> i
     return 0
 
 
+def _run_attachment_assets(args: argparse.Namespace, emitter: _JsonLineEmitter) -> int:
+    """Attachment textures for the Rust host: it cannot follow prefab/visual references itself."""
+    from unified.garage_sync.attachments import resolve_attachment_assets
+
+    ids = [int(part) for part in str(args.ids).split(",") if part.strip().isdigit()]
+    game_dir = load_config(args.config).get("game_dir") or ""
+    keys = ("entry", "package", "width", "height", "format")
+    data = {
+        str(item_id): {"name": item["name"], "textures": [{k: tex.get(k) for k in keys} for tex in item["textures"]]}
+        for item_id, item in resolve_attachment_assets(game_dir, ids).items()
+    }
+    emitter.emit("result", ok=True, message="ok", data=data)
+    return 0
+
+
 def _run_subjobs(
     subjobs: List[tuple],
     emitter: _JsonLineEmitter,
@@ -306,7 +321,10 @@ def _build_runtime(cfg: Dict[str, Any], deployment: Any, explicit_mark: Any = No
     from textures.scripts.attachment_textures import build_attachment_wotmod
     from textures.scripts.build_mod import _sync_wotmod, build_camos_wotmod, build_texture_wotmod
     from textures.scripts.wot_common import CAMOS_META_ID, CAMOS_WOTMOD, CORE_META_ID, tank_meta_id
-    from textures.scripts.wot_discovery import DEFAULT_AM_MODEL, DEFAULT_ANM_MODEL, effective_camo_scale, resolve_camo_specs, selected_camo_paths
+    from textures.scripts.wot_discovery import (
+        DEFAULT_AM_MODEL, DEFAULT_ANM_MODEL, effective_attachment_scale, effective_camo_scale, resolve_camo_specs,
+        selected_camo_paths,
+    )
     from unified.unified_core import (
         CORE_WOTMOD,
         build_camera_studio_wotmod,
@@ -409,7 +427,7 @@ def _build_runtime(cfg: Dict[str, Any], deployment: Any, explicit_mark: Any = No
         output = build_attachment_wotmod(
             rt["game_dir"], paths["out_dir"], assets, compute_mode=rt["attachment_compute_mode"],
             e_cores_only=rt["e_cores_only"], progress_cb=pcb, cancel_event=ce, cache_dir=paths["attachment_cache_dir"],
-            gpu_id=rt["gpu_id"],
+            gpu_id=rt["gpu_id"], scale=effective_attachment_scale(rt["cfg"]),
         )
         deployment.require_current(game_closed=True)
         sync_attachment_package(output, deployment.mods_dir, ce)
@@ -803,6 +821,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_probe = sub.add_parser("probe-compute", help="Probe OpenVINO compute devices")
     p_probe.add_argument("--no-cache", action="store_true", help="Bypass disk cache and probe OpenVINO directly")
 
+    p_att = sub.add_parser("attachment-assets", help="Resolve 3D attachment textures (JSON)")
+    p_att.add_argument("--ids", required=True, help="Comma-separated attachment definition ids")
+
     p_apply = sub.add_parser("apply-core", help="Apply/sync packages and native options")
     p_apply.add_argument("--apply-native", dest="apply_native", action="store_true", default=None)
     p_apply.add_argument("--no-apply-native", dest="apply_native", action="store_false")
@@ -860,6 +881,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         cmd = args.command
         if cmd == "probe-compute":
             rc = _run_probe_compute(args, emitter)
+        elif cmd == "attachment-assets":
+            rc = _run_attachment_assets(args, emitter)
         elif cmd == "apply-core":
             rc = _run_apply_core(args, emitter, cancel_event)
         elif cmd == "build":

@@ -12,6 +12,7 @@ from textures.scripts.wot_discovery import (
     CONFIG_IO_LOCK,
     DEFAULT_AM_MODEL,
     DEFAULT_ANM_MODEL,
+    effective_attachment_scale,
     effective_camo_scale,
     resolve_camo_specs,
     selected_camo_paths,
@@ -154,7 +155,7 @@ def _make_build_runtime(
         output = build_attachment_wotmod(
             rt["game_dir"], paths["out_dir"], assets, compute_mode=rt["attachment_compute_mode"],
             e_cores_only=rt["e_cores_only"], progress_cb=progress_cb, cancel_event=cancel_event,
-            cache_dir=paths["attachment_cache_dir"], gpu_id=rt["gpu_id"],
+            cache_dir=paths["attachment_cache_dir"], gpu_id=rt["gpu_id"], scale=effective_attachment_scale(rt["cfg"]),
         )
         deployment.require_current(game_closed=True)
         sync_attachment_package(output, deployment.mods_dir, cancel_event)

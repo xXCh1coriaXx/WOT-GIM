@@ -2,13 +2,13 @@
 
 ## unified/
 core/config.py: normalize_shadows:49,effective_compute_mode:62,+1
-core/deployer.py: ClientDeploymentTarget:84,apply_native_profile:117,+4
-core/planner.py: particle_override_conflicts:81,core_archive_matches:142,+13
+core/deployer.py: ClientDeploymentTarget:85,apply_native_profile:118,+4
+core/planner.py: particle_override_conflicts:82,core_archive_matches:143,+13
 core/recipe.py: client_matches_manifest:58,effective_core_shadows:69,+1
 core/storage.py: migrate_storage_folders:70,finalize_storage_migration_cleanup:217
 core_recipe.py: texture_rules:34,engine_settings:73,+1
 game_data_cache.py: installed_override:17,is_stale:57,+3
-garage_sync/attachments.py: clear_attachment_discovery_cache:389,resolve_attachment_assets:402
+garage_sync/attachments.py: clear_attachment_discovery_cache:389,attachment_names:402,+1
 garage_sync/mod_wotgim_garage.py: init:216,fini:229
 garage_sync/mod_wotgim_own_tank.py: shm_mapping_name:66,merge_bounds:94,+6
 garage_sync/py27_pyc.py: check_py27_source_syntax:18,build_py27_exec_pyc:85
@@ -43,7 +43,7 @@ web/capture_api.py: capture_folder:21,picture:65,+2
 web/capture_session.py: open_replay:29,run_capture:70,+1
 web/config_api.py: -
 web/desktop_shell.py: AutoShutdownMonitor:202,WorkspaceAlreadyOpen:291,+2
-web/game_art.py: game_nation:27,vehicle_facts:91,+1
+web/game_art.py: game_nation:29,vehicle_facts:93,+1
 web/handler.py: make_handler:77
 web/hot_reload.py: reload_app:92
 web/http_utils.py: -
@@ -57,10 +57,10 @@ web/routes/shadows.py: handle_api_maintenance_stale_versions:11,post_api_mainten
 web/routes/status.py: handle_api_setup:39,handle_api_bootstrap:50,+6
 web/routes/storage.py: handle_api_storage:19,handle_api_maintenance_unused_cache:51,+4
 web/routes/tanks.py: handle_api_catalog:23,handle_api_tank_textures:52,+9
-web/shadows_api.py: start_apply_sync_job:355,start_verify_job:365
+web/shadows_api.py: start_apply_sync_job:356,start_verify_job:366
 web/textures_api.py: -
 web_gui.py: main:204
-worker.py: build_parser:798,main:842
+worker.py: build_parser:816,main:863
 
 ## textures/scripts/
 app_paths.py: is_installed:47,resolve_data_root:52,+5
@@ -81,7 +81,7 @@ tank_packer.py: tank_cache_path:135,migrate_legacy_tank_cache:154,+4
 upscale_runner.py: effective_texture_compute_mode:225
 verify_mod.py: clear_sha256_cache:246,flush_sha256_cache:261,+10
 wot_common.py: vehicle_display_name:62,tank_key_for:66,+24
-wot_discovery.py: batch_discovery_cache:142,detect_client_paths:233,+28
+wot_discovery.py: batch_discovery_cache:143,detect_client_paths:234,+29
 wot_locate.py: is_game_dir:19,find_game_dirs:65,+2
 wot_lock.py: mutation_lock:11,remove_stale_build_temp_files:38
 
@@ -137,7 +137,7 @@ wotgim-core/src/dds.rs: DdsHeader:12,encoding_name:25,+18
 wotgim-core/src/lib.rs: version:13
 wotgim-core/src/packed_xml.rs: BwValue:23,as_str:34,+14
 wotgim-core/src/paths.rs: StoragePaths:16,DirUsage:26,+27
-wotgim-core/src/pkg_index.rs: VehicleCatalogEntry:21,TankTextureInfo:32,+18
+wotgim-core/src/pkg_index.rs: VehicleCatalogEntry:21,TankTextureInfo:32,+19
 wotgim-core/src/replays.rs: BattleResult:22,ReplayMetadata:30,+7
 wotgim-core/src/status.rs: sha256_file_cached:90,WotmodMeta:123,+13
 wotgim-core/src/win32.rs: DxgiAdapterInfo:7,ProcessMemoryInfo:18,+23

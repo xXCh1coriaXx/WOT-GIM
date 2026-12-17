@@ -1006,6 +1006,28 @@
   gap: 12px;
 }
 
+.attachment-pick {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  width: 220px;
+  padding: var(--space-2);
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+
+.attachment-thumb {
+  display: block;
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  object-fit: contain;
+}
+
+.camo-card .attachment-thumb {
+  max-height: 120px;
+}
+
 .cat-pill {
   display: inline-flex;
   align-items: center;

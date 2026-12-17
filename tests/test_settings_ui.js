@@ -13,6 +13,7 @@ const bundle = (files) => '"use strict";\n' + files.map(readModule).join("\n");
 
 const files = ["state", "api", "core", "apply", "tanks", "draft", "shell", "dashboard", "vehicles", "shadows", "settings_model", "settings"];
 const source = bundle(files) + `
+  const realRenderAttachmentPackage = renderAttachmentPackage;
   for (const name of ["renderAll", "renderMyTanks", "renderApplyArea", "renderActivityQueue", "updateBuildingBadges", "updateCamoControls",
     "renderVehicleHeader", "applyShadowDeps", "renderAttachmentPackage", "setDrawerOpen", "renderGameStatus", "renderDiagnostics"]) {
     globalThis[name] = () => {};
@@ -28,6 +29,7 @@ const source = bundle(files) + `
     cleanStaleVersions, pruneUnusedCache, moveStorage, loadStorage, bindSettings, setRadio, radioValue, SETTINGS_SECTIONS,
     scanTankCache, clearTankCache, exportDiagnostics, tankCacheRows,
     applyStandardPreset, renderTierBadges, renderShadowFeatureChips, GAME_PROGRAM_OPTIONS,
+    renderAttachmentPackage: realRenderAttachmentPackage,
   };
 `;
 
@@ -55,7 +57,7 @@ function fakePage() {
     group.querySelector = () => group.radios.find((r) => r.checked) || null;
     return group;
   };
-  for (const [id, values] of Object.entries({ cfgProfile: ["enthusiast", "midrange", "stock"], cfgDefTankAm: [2, 4], cfgDefTankAnm: [1, 2, 4], cfgDefCamoScale: [2, 4] })) radioGroup(id, values);
+  for (const [id, values] of Object.entries({ cfgProfile: ["enthusiast", "midrange", "stock"], cfgDefTankAm: [2, 4], cfgDefTankAnm: [1, 2, 4], cfgDefCamoScale: [2, 4], cfgDefAttachmentScale: [2, 4] })) radioGroup(id, values);
   const mode = get("cfgComputeMode");
   mode.options = ["auto", "gpu+npu", "gpu+npu+cpu", "gpu", "npu", "cpu"].map((value) => ({ value }));
   mode.append = (option) => mode.options.push(option);
@@ -158,7 +160,8 @@ test("default detail, app options and folders write the same sections as before"
   check(() => pick("cfgDefTankAm", 2), { defaults: { tank_am_scale: 2 } });
   check(() => pick("cfgDefTankAnm", 1), { defaults: { tank_am_scale: 2, tank_anm_scale: 1 } });
   check(() => pick("cfgDefCamoScale", 2), { defaults: { tank_am_scale: 2, tank_anm_scale: 1, camo_scale: 2 } });
-  pick("cfgDefTankAm", 4); pick("cfgDefTankAnm", 2); pick("cfgDefCamoScale", 4);
+  check(() => pick("cfgDefAttachmentScale", 4), { defaults: { tank_am_scale: 2, tank_anm_scale: 1, camo_scale: 2, attachment_scale: 4 } });
+  pick("cfgDefTankAm", 4); pick("cfgDefTankAnm", 2); pick("cfgDefCamoScale", 4); pick("cfgDefAttachmentScale", 2);
   check(() => { get("cfgStartupTab").value = "replays"; get("cfgMinimizeToTray").checked = true; get("cfgRememberWindow").checked = false; },
     { ui: { startup_tab: "replays", minimize_to_tray: true, remember_window: false } });
   check(() => { get("cfgStorageRoot").value = "E:/WoT-GIM"; get("cfgCustomFolders").checked = true; get("cfgOutDir").value = "F:/packages"; },
@@ -632,4 +635,30 @@ test("setup does not start while a job or another setup run is going", async () 
   ui.state.setupRunning = true;
   assert.equal(await ui.runSetupSteps(), "busy");
   assert.deepEqual(started, []);
+});
+
+test("3D attachments show the same size, format and status pills as tank textures, and Unsaved follows the detail", () => {
+  const { ui, page } = load({ config: { game_dir: "C:/WoT", attachment_ids: [5, 6], defaults: { attachment_scale: 2 }, tanks: [], shadows: {} } });
+  ui.state.garage = { vehicles: { X1: { attachments: [{ id: 5, name: "Lamp", textures: [
+    { entry: "a/lamp_AM_hd.dds", width: 512, height: 512, format: "DXT5" },
+    { entry: "a/lamp_ANM_hd.dds", width: 2048, height: 2048, format: "DXT5" }] }] } } };
+  ui.state.status = { attachments: { built: true, installed: true, items: [{ id: 5, name: "Cus_5_Lamp" }, { id: 6, name: "Cus_6_Unequipped",
+    textures: [{ entry: "b/crate_AM.dds", width: 256, height: 128, format: "DXT1" }] }] } };
+  ui.renderAttachmentPackage();
+  const items = page.get("attachmentPackageItems").innerHTML;
+  assert.match(items, /2 textures/);
+  assert.match(items, /2048×2048 → 4096×4096/);  // the largest texture
+  assert.match(items, /AM · DXT5, ANM · DXT5/);
+  assert.match(items, /pill-green">Built/);
+  assert.equal(page.get("attachmentPackageBadge").textContent, "In game");
+  assert.equal(page.get("attachmentHeaderMeta").textContent, "2 selected · 2×");
+  assert.match(items, /256×128 → 512×256/);  // not on any garage tank: sizes come from the status items
+
+  ui.state.draft.defaults = { ...ui.state.draft.defaults, attachment_scale: 4 };
+  ui.renderAttachmentPackage();
+  const after = page.get("attachmentPackageItems").innerHTML;
+  assert.match(after, /2048×2048 → 4096×4096 \(2× cap\)/);  // 4x would pass 4096 px
+  assert.match(after, /<span class="pill">Unsaved/);
+  assert.equal(page.get("attachmentPackageBadge").textContent, "Unsaved");
+  assert.equal(page.get("attachmentHeaderMeta").textContent, "2 selected · 4×");
 });

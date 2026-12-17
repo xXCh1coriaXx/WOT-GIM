@@ -177,6 +177,7 @@ impl LoopbackServer {
         let _ = listener.set_nonblocking(false);
 
         let static_dir = app_root.join("unified").join("gui_static");
+        wotgim_core::pkg_index::set_attachment_resolver(&app_root, &config_path);
         let state = Arc::new(ServerState {
             port: bound_port,
             session_token: generate_session_token(),

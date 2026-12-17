@@ -6,7 +6,7 @@ import {
 } from "./core.js";
 import { updateApplyArea } from "./draft.js";
 import { confirmDialog, runSetupSteps } from "./shell.js";
-import { updateCamoControls } from "./vehicles.js";
+import { renderCurrentAttachmentSelections, updateCamoControls } from "./vehicles.js";
 import { tankInfo } from "./tanks.js";
 import { applyShadowDeps } from "./shadows.js";
 import {
@@ -114,6 +114,7 @@ export function renderSettingsAndGit() {
     setRadio("cfgDefTankAm", defs.tank_am_scale);
     setRadio("cfgDefTankAnm", defs.tank_anm_scale);
     setRadio("cfgDefCamoScale", defs.camo_scale);
+    setRadio("cfgDefAttachmentScale", defs.attachment_scale);
 
     const paths = cfg.paths || state.storage?.config_paths || {};
     $("cfgStorageRoot").value = paths.storage_root || "";
@@ -368,6 +369,11 @@ function syncSettingsFormToDraft() {
     tank_anm_scale: Number(radioValue("cfgDefTankAnm")) || 2,
     camo_scale: Number(radioValue("cfgDefCamoScale")) || 4,
   };
+  // Older configs have no attachment_scale; the default 2 is only written once it was saved or changed.
+  const attachmentScale = Number(radioValue("cfgDefAttachmentScale")) || 2;
+  if (attachmentScale !== 2 || state.savedConfig?.defaults?.attachment_scale != null) {
+    state.draft.defaults.attachment_scale = attachmentScale;
+  }
   state.draft.ui = {
     ...(state.draft.ui || {}),
     startup_tab: $("cfgStartupTab").value || "tanks",
@@ -380,6 +386,7 @@ function syncSettingsFormToDraft() {
   if (state.camoScaleOverride == null) {
     state.camoScale = state.draft.defaults.camo_scale;
   }
+  renderCurrentAttachmentSelections();  // sizes and "Unsaved" follow the 3D attachment detail
   if (prevDefs.tank_am_scale !== state.draft.defaults.tank_am_scale
       || prevDefs.tank_anm_scale !== state.draft.defaults.tank_anm_scale) {
     for (const t of state.draft.tanks || []) {

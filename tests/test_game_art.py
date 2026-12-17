@@ -74,6 +74,8 @@ def fake_game(root: Path) -> None:
     with zipfile.ZipFile(packages / "gui-part2.pkg", "w") as zf:
         zf.writestr("gui/maps/icons/vehicleTypes/white/36x36/heavyTank.png", png((9, 9, 9, 255)))
         zf.writestr("gui/maps/icons/secret.png", png((0, 0, 0, 255)))
+        zf.writestr("gui/maps/vehicles/attachments/s180x135/Cus_7_Test_Lamp.png", png((7, 7, 7, 255)))
+        zf.writestr("gui/maps/vehicles/attachments/big/Cus_8_Big_Only.png", png((8, 8, 8, 255)))
 
 
 class VehicleFactsTests(unittest.TestCase):
@@ -136,6 +138,15 @@ class GameArtRouteTests(unittest.TestCase):
                               ""):
                     with self.subTest(query=query):
                         self.assertEqual(self.get(base, "/api/game-art?" + query)[0], 404)
+                names = {7: "Cus_7_Test_Lamp", 8: "Cus_8_Big_Only"}
+                with mock.patch("unified.garage_sync.attachments.attachment_names", return_value=names):
+                    self.assertEqual(self.get(base, "/api/game-art?kind=attachment&name=7"), (200, png((7, 7, 7, 255))))
+                    for query in ("name=8",  # only another size exists
+                                  "name=9",  # unknown id
+                                  "name=Cus_7_Test_Lamp",  # names are never accepted, only ids
+                                  "name=..%2F7"):
+                        with self.subTest(query=query):
+                            self.assertEqual(self.get(base, "/api/game-art?kind=attachment&" + query)[0], 404)
                 for running in (True, False):
                     with mock.patch("unified.running_instances.is_process_running", return_value=running) as probe:
                         status, body = self.get(base, "/api/game-running")

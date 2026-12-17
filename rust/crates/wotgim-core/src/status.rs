@@ -1133,8 +1133,16 @@ pub fn get_unified_status(
     } else {
         ""
     };
+    // Names and texture sizes for the 3D attachments page (the same fields the Python planner sends).
+    let att_assets = resolve_attachment_assets(game_dir, &att_ids);
+    let att_items: Vec<Value> = att_ids
+        .iter()
+        .filter_map(|id| att_assets.get(id))
+        .map(|a| json!({"id": a.id, "name": a.name, "textures": a.textures}))
+        .collect();
     let attachments_status = json!({
         "enabled": !att_ids.is_empty(),
+        "items": att_items,
         "wotmod": ATTACHMENT_WOTMOD,
         "selected_count": att_ids.len(),
         "built": att_built,

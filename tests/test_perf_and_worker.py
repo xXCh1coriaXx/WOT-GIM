@@ -287,6 +287,21 @@ class TestWorkerAndComputeProbe(unittest.TestCase):
             self.assertEqual(events[-1]["event"], "result")
             self.assertIn("checks", events[-1])
 
+    def test_worker_attachment_assets_reports_textures_for_the_rust_host(self):
+        from unified import worker as unified_worker
+
+        resolved = {7: {"name": "Cus_7_Lamp", "blocked_reason": "", "textures": [
+            {"entry": "c/lamp_AM_hd.dds", "package": "p.pkg", "width": 512, "height": 256, "format": "DXT1", "crc": 1}]}}
+        emitter = mock.MagicMock()
+        args = mock.Mock(ids="7,x,", config="cfg.json")
+        with mock.patch.object(unified_worker, "load_config", return_value={"game_dir": "G"}), \
+             mock.patch("unified.garage_sync.attachments.resolve_attachment_assets", return_value=resolved) as resolve:
+            self.assertEqual(unified_worker._run_attachment_assets(args, emitter), 0)
+        resolve.assert_called_once_with("G", [7])
+        data = emitter.emit.call_args.kwargs["data"]
+        self.assertEqual(data, {"7": {"name": "Cus_7_Lamp", "textures": [
+            {"entry": "c/lamp_AM_hd.dds", "package": "p.pkg", "width": 512, "height": 256, "format": "DXT1"}]}})
+
     def test_job_manager_releases_lock_on_cleanup_error_and_does_not_hijack_stdout(self):
         mgr = web_jobs.JobManager(max_parallel=1)
         orig_out = sys.stdout
