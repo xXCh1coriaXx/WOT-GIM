@@ -30,7 +30,8 @@ use wotgim_core::replays::list_and_enrich_replays;
 use wotgim_core::status::{bootstrap_payload, get_unified_status};
 use wotgim_core::win32::{
     allow_any_foreground_window, confirm_yes_no_warning, current_process_memory,
-    get_window_placement, hardware_gpus, is_wot_running, set_window_placement, SingleInstanceGuard,
+    get_window_placement, hardware_gpus, is_wot_running, set_window_placement, show_window,
+    SingleInstanceGuard,
 };
 use wotgim_core::worker::JobManager;
 use wry::WebViewBuilder;
@@ -49,6 +50,7 @@ enum UserEvent {
     TrayClick,
     ReleaseHidden(u64),
     MenuAction(MenuId),
+    WebViewFailed,
 }
 
 struct CliArgs {
@@ -233,9 +235,29 @@ fn capture_and_save_placement(window: &Window) {
             width: size.width,
             height: size.height,
             maximized,
-            workspace_coords: false,
+            physical_outer: false,
         });
     }
+}
+
+fn attach_process_failed_handler(webview: &wry::WebView, proxy: &EventLoopProxy<UserEvent>) {
+    #[cfg(windows)]
+    {
+        use webview2_com::ProcessFailedEventHandler;
+        use wry::WebViewExtWindows;
+        let tx = proxy.clone();
+        if let Ok(core) = unsafe { webview.controller().CoreWebView2() } {
+            let handler = ProcessFailedEventHandler::create(Box::new(move |_, _| {
+                let _ = tx.send_event(UserEvent::WebViewFailed);
+                Ok(())
+            }));
+            unsafe {
+                let _ = core.add_ProcessFailed(&handler, std::ptr::null_mut());
+            }
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = (webview, proxy);
 }
 
 fn create_webview_window(
@@ -243,9 +265,11 @@ fn create_webview_window(
     url: &str,
     remember_window: bool,
     icon_rgba: &(Vec<u8>, u32, u32),
+    proxy: &EventLoopProxy<UserEvent>,
 ) -> Result<ActiveWindow, String> {
     let mut wb = WindowBuilder::new()
         .with_title(APP_TITLE)
+        .with_visible(false)
         .with_inner_size(LogicalSize::new(1280.0, 820.0))
         .with_min_inner_size(LogicalSize::new(900.0, 620.0));
 
@@ -258,29 +282,40 @@ fn create_webview_window(
     } else {
         None
     };
-    let mut legacy_maximize = false;
+    let mut maximized = false;
     if let Some(ref p) = placement {
-        if !p.workspace_coords {
+        maximized = p.maximized;
+        if !p.physical_outer {
             wb = wb
                 .with_inner_size(LogicalSize::new(p.width as f64, p.height as f64))
                 .with_position(LogicalPosition::new(p.x as f64, p.y as f64));
-            legacy_maximize = p.maximized;
         }
     }
 
     let window = wb.build(target).map_err(|e| e.to_string())?;
     if let Some(ref p) = placement {
-        if p.workspace_coords {
+        if p.physical_outer {
             let _ = set_window_placement(window_hwnd(&window), p);
-        } else if legacy_maximize {
-            window.set_maximized(true);
         }
     }
 
     let webview = WebViewBuilder::new()
+        .with_background_color((23, 23, 23, 255))
         .with_url(url)
         .build(&window)
         .map_err(|e| format!("Failed to initialize WebView2: {e}"))?;
+
+    attach_process_failed_handler(&webview, proxy);
+
+    #[cfg(windows)]
+    show_window(window_hwnd(&window), maximized);
+    #[cfg(not(windows))]
+    {
+        if maximized {
+            window.set_maximized(true);
+        }
+        window.set_visible(true);
+    }
 
     Ok(ActiveWindow { window, webview, minimized: false })
 }
@@ -523,12 +558,14 @@ fn main() {
 
     let (_, remember_initial) = read_ui_prefs(&config_path);
     let mut active_window: Option<ActiveWindow> =
-        create_webview_window(&event_loop, &app_url, remember_initial, &icon_rgba).ok();
+        create_webview_window(&event_loop, &app_url, remember_initial, &icon_rgba, &proxy).ok();
 
     let mut visibility_epoch = 0u64;
     let mut window_created_at = Instant::now();
     let mut placement_dirty = false;
     let mut placement_dirty_since = Instant::now();
+    let mut webview_recoveries = 0u8;
+    let mut last_recovery_at = Instant::now();
     let server_state = server.state.clone();
     let port_file_cleanup = port_file.clone();
 
@@ -570,7 +607,7 @@ fn main() {
             } else {
                 let (_, remember) = read_ui_prefs(&config_path);
                 if let Ok(created) =
-                    create_webview_window(target, &app_url, remember, &icon_rgba)
+                    create_webview_window(target, &app_url, remember, &icon_rgba, &proxy)
                 {
                     created.window.set_focus();
                     *active = Some(created);
@@ -582,6 +619,23 @@ fn main() {
         match event {
             Event::UserEvent(UserEvent::ActivateWindow) | Event::UserEvent(UserEvent::TrayClick) => {
                 show_or_recreate(&mut active_window, &mut window_created_at);
+            }
+            Event::UserEvent(UserEvent::WebViewFailed) => {
+                if last_recovery_at.elapsed() >= Duration::from_secs(30) {
+                    webview_recoveries = 0;
+                }
+                if webview_recoveries < 3 {
+                    webview_recoveries += 1;
+                    last_recovery_at = Instant::now();
+                    if let Some(ref a) = active_window {
+                        let (_, remember) = read_ui_prefs(&config_path);
+                        if remember {
+                            capture_and_save_placement(&a.window);
+                        }
+                    }
+                    active_window = None;
+                    show_or_recreate(&mut active_window, &mut window_created_at);
+                }
             }
             Event::UserEvent(UserEvent::ReleaseHidden(epoch)) => {
                 if epoch == visibility_epoch {
@@ -669,6 +723,10 @@ fn main() {
                 }
             }
             _ => {}
+        }
+
+        if placement_dirty && *control_flow != ControlFlow::Exit {
+            *control_flow = ControlFlow::WaitUntil(placement_dirty_since + Duration::from_millis(400));
         }
     });
 }

@@ -43,9 +43,10 @@ mod imp {
     use windows_sys::Win32::System::Threading::{CreateMutexW, GetCurrentProcess, ReleaseMutex};
     use windows_sys::Win32::UI::Shell::ShellExecuteW;
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        AllowSetForegroundWindow, GetWindowPlacement, MessageBoxW, SetWindowPlacement, ASFW_ANY,
-        IDYES, MB_DEFBUTTON2, MB_ICONWARNING, MB_YESNO, SW_SHOWNORMAL, SW_SHOWMAXIMIZED,
-        SW_SHOWMINIMIZED, WINDOWPLACEMENT, WPF_RESTORETOMAXIMIZED,
+        AllowSetForegroundWindow, GetSystemMetrics, GetWindowPlacement, GetWindowRect, MessageBoxW,
+        SetWindowPos, ShowWindow, ASFW_ANY, IDYES, MB_DEFBUTTON2, MB_ICONWARNING, MB_YESNO,
+        SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SWP_NOACTIVATE,
+        SWP_NOZORDER, SW_SHOWMAXIMIZED, SW_SHOWMINIMIZED, SW_SHOWNORMAL, WINDOWPLACEMENT,
     };
 
     pub fn to_wide_null(s: &str) -> Vec<u16> {
@@ -446,22 +447,42 @@ mod imp {
             if GetWindowPlacement(hwnd as HWND, &mut wp) == 0 {
                 return None;
             }
-            let rc = wp.rcNormalPosition;
-            let width = (rc.right - rc.left).max(0) as u32;
-            let height = (rc.bottom - rc.top).max(0) as u32;
+            if wp.showCmd == SW_SHOWMINIMIZED as u32 {
+                return None;
+            }
+            let maximized = wp.showCmd == SW_SHOWMAXIMIZED as u32;
+            let mut cur_rc: RECT = std::mem::zeroed();
+            let have_cur = GetWindowRect(hwnd as HWND, &mut cur_rc) != 0;
+            let (x, y, width, height) = if !maximized && have_cur {
+                let w = (cur_rc.right - cur_rc.left).max(0) as u32;
+                let h = (cur_rc.bottom - cur_rc.top).max(0) as u32;
+                (cur_rc.left, cur_rc.top, w, h)
+            } else {
+                let rc = wp.rcNormalPosition;
+                let w = (rc.right - rc.left).max(0) as u32;
+                let h = (rc.bottom - rc.top).max(0) as u32;
+                let mut nx = rc.left;
+                let mut ny = rc.top;
+                if maximized && have_cur {
+                    let cx = rc.left + (w as i32) / 2;
+                    let cy = rc.top + (h as i32) / 2;
+                    if cx < cur_rc.left || cx >= cur_rc.right || cy < cur_rc.top || cy >= cur_rc.bottom {
+                        nx = cur_rc.left + 40;
+                        ny = cur_rc.top + 40;
+                    }
+                }
+                (nx, ny, w, h)
+            };
             if width < 300 || height < 200 {
                 return None;
             }
-            let maximized = wp.showCmd == SW_SHOWMAXIMIZED as u32
-                || (wp.showCmd == SW_SHOWMINIMIZED as u32
-                    && (wp.flags & WPF_RESTORETOMAXIMIZED) != 0);
             Some(crate::paths::WindowPlacement {
-                x: rc.left,
-                y: rc.top,
+                x,
+                y,
                 width,
                 height,
                 maximized,
-                workspace_coords: true,
+                physical_outer: true,
             })
         }
     }
@@ -471,20 +492,39 @@ mod imp {
             return false;
         }
         unsafe {
-            let mut wp: WINDOWPLACEMENT = std::mem::zeroed();
-            wp.length = std::mem::size_of::<WINDOWPLACEMENT>() as u32;
-            wp.showCmd = if p.maximized {
-                SW_SHOWMAXIMIZED as u32
-            } else {
-                SW_SHOWNORMAL as u32
-            };
-            wp.rcNormalPosition = RECT {
-                left: p.x,
-                top: p.y,
-                right: p.x.saturating_add(p.width as i32),
-                bottom: p.y.saturating_add(p.height as i32),
-            };
-            SetWindowPlacement(hwnd as HWND, &wp) != 0
+            let vx = GetSystemMetrics(SM_XVIRTUALSCREEN);
+            let vy = GetSystemMetrics(SM_YVIRTUALSCREEN);
+            let vw = GetSystemMetrics(SM_CXVIRTUALSCREEN);
+            let vh = GetSystemMetrics(SM_CYVIRTUALSCREEN);
+            let mut x = p.x;
+            let mut y = p.y;
+            if vw > 0 && vh > 0 {
+                let max_x = vx + vw - 120;
+                let max_y = vy + vh - 60;
+                x = x.clamp(vx - (p.width as i32 - 120), max_x.max(vx));
+                y = y.clamp(vy, max_y.max(vy));
+            }
+            SetWindowPos(
+                hwnd as HWND,
+                std::ptr::null_mut(),
+                x,
+                y,
+                p.width as i32,
+                p.height as i32,
+                SWP_NOZORDER | SWP_NOACTIVATE,
+            ) != 0
+        }
+    }
+
+    pub fn show_window(hwnd: isize, maximized: bool) {
+        if hwnd == 0 {
+            return;
+        }
+        unsafe {
+            ShowWindow(
+                hwnd as HWND,
+                if maximized { SW_SHOWMAXIMIZED } else { SW_SHOWNORMAL },
+            );
         }
     }
 }
@@ -528,12 +568,13 @@ mod imp {
     pub fn set_window_placement(_hwnd: isize, _p: &crate::paths::WindowPlacement) -> bool {
         false
     }
+    pub fn show_window(_hwnd: isize, _maximized: bool) {}
 }
 
 pub use imp::{
     allow_any_foreground_window, confirm_yes_no_warning, current_process_memory, disk_free_bytes,
     enumerate_dxgi_adapters, get_window_placement, is_process_running, open_folder_in_explorer,
-    registry_wot_install_locations, set_window_placement, SingleInstanceGuard,
+    registry_wot_install_locations, set_window_placement, show_window, SingleInstanceGuard,
 };
 
 pub fn is_wot_running() -> bool {
