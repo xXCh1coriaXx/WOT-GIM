@@ -130,11 +130,20 @@ function bindTabs() {
           && (state.config?.tanks || []).some((t) => t.key === state.activeVehicle)) {
         switchVehicleView("mine");
       } else {
+        const origin = state.page;
         showPage(back.dataset.backTo);
+        const opener = origin === "inspector" ? $("btnOpenInspector")
+          : document.querySelector(`#panel-tanks [data-go="${origin}"]`);
+        (opener?.getClientRects().length ? opener : $(`tab-${state.page}`)).focus();
       }
     }
     const go = event.target.closest("[data-go]");
-    if (go) showPage(go.dataset.go, { focusBack: go.dataset.go === "camos" || go.dataset.go === "attachments" });
+    if (go) {
+      const page = go.dataset.go;
+      const focusBack = page === "camos" || page === "attachments";
+      showPage(page, { focusBack });
+      if (!focusBack) $(`tab-${page}`).focus();
+    }
   });
   window.addEventListener?.("popstate", (event) => {
     const st = event.state;
