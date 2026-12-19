@@ -612,6 +612,7 @@ fn mime_for_path(path: &Path) -> &'static str {
         Some("js") | Some("mjs") => "application/javascript; charset=utf-8",
         Some("json") => "application/json; charset=utf-8",
         Some("png") => "image/png",
+        Some("webp") => "image/webp",
         Some("svg") => "image/svg+xml",
         Some("ico") => "image/x-icon",
         Some("woff2") => "font/woff2",
@@ -2348,6 +2349,11 @@ mod tests {
     use super::*;
     use std::io::{BufRead, BufReader, Read, Write};
     use std::net::TcpStream;
+
+    #[test]
+    fn gallery_webp_mime_type() {
+        assert_eq!(mime_for_path(Path::new("gallery.webp")), "image/webp");
+    }
 
     fn http_roundtrip(port: u16, raw_req: &str) -> String {
         let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
