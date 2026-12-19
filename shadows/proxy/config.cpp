@@ -1,6 +1,7 @@
 #include "config.h"
 #include "generated_manifest.h"
 #include "proxy_build.h"
+#include "shader_override.h"
 
 #include <math.h>
 #include <shellapi.h>
@@ -275,7 +276,13 @@ BOOL CALLBACK InitOnceCallback(PINIT_ONCE /*initOnce*/, PVOID param, PVOID* /*co
         }
     }
 
-    if (g_config.logLevel > 0 && (g_isWotExe || g_config.wrapAllCallers || g_isTestEnv)) {
+    wchar_t shaderDir[MAX_PATH] = {};
+    const bool allowOverrides = g_isSupportedWotBuild || g_isTestEnv || (!g_isWotExe && g_config.wrapAllCallers);
+    if (iniPath[0] && g_config.enabled && !g_isSafeMode && allowOverrides) {
+        DWORD length = GetPrivateProfileStringW(L"ShadowProxy", L"ShaderDir", L"", shaderDir, MAX_PATH, iniPath);
+        if (length == MAX_PATH - 1) shaderDir[0] = L'\0';
+    }
+    if ((g_config.logLevel > 0 || shaderDir[0]) && (g_isWotExe || g_config.wrapAllCallers || g_isTestEnv)) {
         wchar_t logPath[MAX_PATH] = {};
         BuildSiblingPath(selfModule, L"eu_shadow_proxy.log", logPath, MAX_PATH);
         if (logPath[0] != L'\0') {
@@ -306,7 +313,8 @@ BOOL CALLBACK InitOnceCallback(PINIT_ONCE /*initOnce*/, PVOID param, PVOID* /*co
         }
     }
 
-    ProxyLog(1, "%s", PROXY_BUILD);
+    ProxyLog(shaderDir[0] ? 0 : 1, "%s", PROXY_BUILD);
+    if (shaderDir[0]) shader_override::Load(shaderDir);
     ProxyLog(
         1,
         "Config: Enabled=%d, BinaryPatch=%d, AtlasScale=%u, TreeAtlasScale=%u, SceneryDistanceDetail=%d, UpgradeDepth32=%d, DepthBiasScale=%.2f, SlopeBiasScale=%.2f, CasterBiasScale=%.2f, CasterFixedBiasCancel=%.6f, DynamicShadowDistance=%.1f, TreeShadowDistance=%.1f, OwnTankSSS=%d, FastTAA=%d, TAASharpness=%u, TAAJitter=%d, SSRv2=%d, SniperShadowFocus=%d, FoliageOcclusionCull=%d, WrapAllCallers=%d, LogLevel=%d",

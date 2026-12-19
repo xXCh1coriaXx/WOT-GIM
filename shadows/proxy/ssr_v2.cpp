@@ -1,5 +1,6 @@
 #include "ssr_v2.h"
 #include "config.h"
+#include "shader_override.h"
 #include "ssr_v2_dxbc.h"  // made by build_proxy.py from ssr_v2_*.hlsl
 
 #include <string.h>
@@ -81,9 +82,9 @@ void Pass::Disable(const char* reason) {
 
 bool Pass::EnsurePipeline(ID3D11Device* device) {
     if (m_psTrace) return true;
-    if (FAILED(device->CreatePixelShader(kSsrV2TracePs, sizeof(kSsrV2TracePs), nullptr, &m_psTrace)) ||
-        FAILED(device->CreatePixelShader(kSsrV2ResolvePs, sizeof(kSsrV2ResolvePs), nullptr, &m_psResolve)) ||
-        FAILED(device->CreateComputeShader(kSsrV2ProjectCs, sizeof(kSsrV2ProjectCs), nullptr, &m_csProject))) {
+    if (FAILED(CREATE_PROXY_SHADER(device, CreatePixelShader, kSsrV2TracePs, &m_psTrace)) ||
+        FAILED(CREATE_PROXY_SHADER(device, CreatePixelShader, kSsrV2ResolvePs, &m_psResolve)) ||
+        FAILED(CREATE_PROXY_SHADER(device, CreateComputeShader, kSsrV2ProjectCs, &m_csProject))) {
         SafeRelease(m_psTrace);
         SafeRelease(m_psResolve);
         SafeRelease(m_csProject);

@@ -388,6 +388,21 @@ class ProxyIniTests(unittest.TestCase):
         self.assertIn("; Keep me\nMyOwnKey=500", text.replace("\r\n", "\n"))
         self.assertEqual(spg.load_ini(ini).atlas_scale, 4)
 
+    def test_apply_removes_developer_shader_directory(self):
+        ini = self.root / spg.INI_REL_PATH
+        ini.parent.mkdir()
+        ini.write_text("[ShadowProxy]\nShaderDir=C:\\trial\n  SHADERDIR = other\nMyOwnKey=1\n", encoding="utf-8")
+        settings = spg.ProxySettings(universal_atlas=True, universal_shadow_patch=False)
+        with (mock.patch.object(spg, "inspect_exe_binary", return_value=types.SimpleNamespace(state="STOCK")),
+              mock.patch.object(spg, "inspect_engine_config", return_value={"state": "STOCK"}),
+              mock.patch.object(spg, "inspect_streaming_config", return_value={"state": "STOCK"}),
+              mock.patch.object(spg, "_matches_verified_exe", return_value=True)):
+            files = spg.stage_client_files(self.root, self.root / "stage", settings,
+                                           profile="universal", streaming_mode="stock")
+        self.assertNotIn(b"shaderdir", files[spg.INI_REL_PATH].lower())
+        self.assertIn(b"MyOwnKey=1", files[spg.INI_REL_PATH])
+        self.assertNotIn("shaderdir", (spg.PROJECT_DIR / "proxy/eu_shadow_proxy.ini").read_text().lower())
+
     def test_generated_ini_is_recognised_and_foreign_content_is_not(self):
         ini = self.root / "eu_shadow_proxy.ini"
         spg.save_ini(ini, spg.ProxySettings(atlas_scale=4))

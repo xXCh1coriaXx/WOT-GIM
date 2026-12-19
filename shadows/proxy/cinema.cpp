@@ -1,5 +1,6 @@
 #include "cinema.h"
 #include "config.h"
+#include "shader_override.h"
 #include "cinematic_camera_dxbc.h"  // made by build_proxy.py from cinematic_camera.hlsl
 
 #include <math.h>
@@ -171,11 +172,11 @@ bool Filter::EnsurePipeline(ID3D11Device* device) {
     D3D11_DEPTH_STENCIL_DESC depth = {};  // no depth test, no depth write, no stencil
     depth.DepthWriteMask = D3D11_DEPTH_WRITE_MASK_ZERO;
     depth.DepthFunc = D3D11_COMPARISON_ALWAYS;
-    if (FAILED(device->CreateVertexShader(kCinemaVs, sizeof(kCinemaVs), nullptr, &m_vs)) ||
-        FAILED(device->CreatePixelShader(kCinemaPs, sizeof(kCinemaPs), nullptr, &m_ps)) ||
-        FAILED(device->CreatePixelShader(kExtract, sizeof(kExtract), nullptr, &m_extract)) ||
-        FAILED(device->CreatePixelShader(kBlurH, sizeof(kBlurH), nullptr, &m_blurH)) ||
-        FAILED(device->CreatePixelShader(kBlurV, sizeof(kBlurV), nullptr, &m_blurV)) ||
+    if (FAILED(CREATE_PROXY_SHADER(device, CreateVertexShader, kCinemaVs, &m_vs)) ||
+        FAILED(CREATE_PROXY_SHADER(device, CreatePixelShader, kCinemaPs, &m_ps)) ||
+        FAILED(CREATE_PROXY_SHADER(device, CreatePixelShader, kExtract, &m_extract)) ||
+        FAILED(CREATE_PROXY_SHADER(device, CreatePixelShader, kBlurH, &m_blurH)) ||
+        FAILED(CREATE_PROXY_SHADER(device, CreatePixelShader, kBlurV, &m_blurV)) ||
         FAILED(device->CreateBuffer(&cb, nullptr, &m_cb)) ||
         FAILED(device->CreateSamplerState(&sampler, &m_sampler)) ||
         FAILED(device->CreateDepthStencilState(&depth, &m_depth))) {

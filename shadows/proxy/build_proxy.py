@@ -34,12 +34,6 @@ STAGE7_FXO_PATH = "shaders/shadow/dynamic_shadows.11.dx11.fxo"
 STAGE7_INDEX = 7
 GRADING_FXO_PATH = "shaders/post_processing/wg_color_grading.10.dx11.fxo"
 GRADING_INDEX = 10  # the pass that writes the finished picture in the captured frames
-CINEMA_HLSL = PROXY_DIR / "cinematic_camera.hlsl"
-TANK_PROBE_HLSL = PROXY_DIR / "tank_probe.hlsl"
-OWN_TANK_SSS_HLSL = PROXY_DIR / "own_tank_sss.hlsl"
-FAST_TAA_HLSL = PROXY_DIR / "fast_taa.hlsl"
-SSR_V2_HLSL = [PROXY_DIR / f"ssr_v2_{part}.hlsl" for part in ("ppr", "trace", "resolve")]
-FOLIAGE_CULL_HLSL = PROXY_DIR / "foliage_cull.hlsl"
 GENERATED_DIR = DIST_PROXY_DIR / "generated"
 
 FORBIDDEN_IMPORT_PREFIXES = ("d3d11.dll", "libstdc++", "libgcc", "libwinpthread")
@@ -213,108 +207,63 @@ def compile_hlsl(source: bytes, entry: str, profile: str, name: str) -> bytes:
     return _blob_bytes(code)
 
 
-def write_cinema_header() -> Path:
-    """cinematic_camera.hlsl, compiled into a header the proxy includes."""
-    source = CINEMA_HLSL.read_bytes()
-    lines = ["// Made by build_proxy.py from cinematic_camera.hlsl. Do not edit.", "#pragma once", ""]
-    for symbol, entry, profile in (
-        ("kCinemaVs", "vs_main", "vs_5_0"), ("kCinemaPs", "main", "ps_5_0"),
-        ("kExtract", "ps_halation_extract", "ps_5_0"),
-        ("kBlurH", "ps_halation_blur_h", "ps_5_0"), ("kBlurV", "ps_halation_blur_v", "ps_5_0"),
-    ):
-        code = compile_hlsl(source, entry, profile, CINEMA_HLSL.name)
-        lines.append(f"static const unsigned char {symbol}[{len(code)}] = {{")
-        lines.extend("    " + ", ".join(f"0x{b:02x}" for b in code[i:i + 16]) + "," for i in range(0, len(code), 16))
-        lines.append("};")
-    GENERATED_DIR.mkdir(parents=True, exist_ok=True)
-    header = GENERATED_DIR / "cinematic_camera_dxbc.h"
-    write_atomic(header, ("\n".join(lines) + "\n").encode("ascii"))
-    return header
+# Header group -> (symbol, source, entry point, profile, preprocessor definitions).
+SHADERS = {
+    "cinematic_camera": (
+        ("kCinemaVs", "cinematic_camera.hlsl", "vs_main", "vs_5_0", ()),
+        ("kCinemaPs", "cinematic_camera.hlsl", "main", "ps_5_0", ()),
+        ("kExtract", "cinematic_camera.hlsl", "ps_halation_extract", "ps_5_0", ()),
+        ("kBlurH", "cinematic_camera.hlsl", "ps_halation_blur_h", "ps_5_0", ()),
+        ("kBlurV", "cinematic_camera.hlsl", "ps_halation_blur_v", "ps_5_0", ()),
+    ),
+    "tank_probe": (
+        ("kTankProbeVs", "tank_probe.hlsl", "vs_main", "vs_5_0", ()),
+        ("kTankProbeSumPs", "tank_probe.hlsl", "sum_main", "ps_5_0", ()),
+        ("kTankProbePs", "tank_probe.hlsl", "main", "ps_5_0", ()),
+    ),
+    "own_tank_sss": (
+        ("kOwnTankSssVs", "own_tank_sss.hlsl", "vs_main", "vs_5_0", ()),
+        ("kOwnTankSssPs", "own_tank_sss.hlsl", "main", "ps_5_0", ()),
+    ),
+    "fast_taa": (
+        ("kFastTaaResolve", "fast_taa.hlsl", "ps_resolve", "ps_5_0", ()),
+        ("kFastTaaOutput", "fast_taa.hlsl", "ps_output", "ps_5_0", ()),
+        ("kFastTaaTriangle", "fast_taa.hlsl", "vs_triangle", "vs_5_0", ()),
+    ),
+    "ssr_v2": (
+        ("kSsrV2ProjectCs", "ssr_v2_ppr.hlsl", "project", "cs_5_0", ()),
+        ("kSsrV2TracePs", "ssr_v2_trace.hlsl", "main", "ps_5_0", ()),
+        ("kSsrV2ResolvePs", "ssr_v2_resolve.hlsl", "main", "ps_5_0", ()),
+    ),
+    "foliage_cull": (
+        ("kFoliageGsPrepass", "foliage_cull.hlsl", "gs_prepass", "gs_5_0", ()),
+        ("kFoliageGsShade", "foliage_cull.hlsl", "gs_shade", "gs_5_0", ()),
+        ("kFoliageCsCapture", "foliage_cull.hlsl", "cs_capture", "cs_5_0", ()),
+        ("kFoliageCsBase", "foliage_cull.hlsl", "cs_base", "cs_5_0", ()),
+        ("kFoliageCsReduce", "foliage_cull.hlsl", "cs_reduce", "cs_5_0", ()),
+    ),
+}
 
 
-def write_tank_probe_header() -> Path:
-    """tank_probe.hlsl, compiled into a header the proxy includes."""
-    source = TANK_PROBE_HLSL.read_bytes()
-    lines = ["// Made by build_proxy.py from tank_probe.hlsl. Do not edit.", "#pragma once", ""]
-    for symbol, entry, profile in (
-            ("kTankProbeVs", "vs_main", "vs_5_0"), ("kTankProbeSumPs", "sum_main", "ps_5_0"),
-            ("kTankProbePs", "main", "ps_5_0")):
-        code = compile_hlsl(source, entry, profile, TANK_PROBE_HLSL.name)
-        lines.append(f"static const unsigned char {symbol}[{len(code)}] = {{")
-        lines.extend("    " + ", ".join(f"0x{b:02x}" for b in code[i:i + 16]) + "," for i in range(0, len(code), 16))
-        lines.append("};")
-    GENERATED_DIR.mkdir(parents=True, exist_ok=True)
-    header = GENERATED_DIR / "tank_probe_dxbc.h"
-    write_atomic(header, ("\n".join(lines) + "\n").encode("ascii"))
-    return header
-
-
-def write_own_tank_sss_header() -> Path:
-    """own_tank_sss.hlsl, compiled into a header the proxy includes."""
-    source = OWN_TANK_SSS_HLSL.read_bytes()
-    lines = ["// Made by build_proxy.py from own_tank_sss.hlsl. Do not edit.", "#pragma once", ""]
-    for symbol, entry, profile in (("kOwnTankSssVs", "vs_main", "vs_5_0"), ("kOwnTankSssPs", "main", "ps_5_0")):
-        code = compile_hlsl(source, entry, profile, OWN_TANK_SSS_HLSL.name)
-        lines.append(f"static const unsigned char {symbol}[{len(code)}] = {{")
-        lines.extend("    " + ", ".join(f"0x{b:02x}" for b in code[i:i + 16]) + "," for i in range(0, len(code), 16))
-        lines.append("};")
-    GENERATED_DIR.mkdir(parents=True, exist_ok=True)
-    header = GENERATED_DIR / "own_tank_sss_dxbc.h"
-    write_atomic(header, ("\n".join(lines) + "\n").encode("ascii"))
-    return header
-
-
-def write_fast_taa_header() -> Path:
-    """fast_taa.hlsl, compiled into a header the proxy includes."""
-    source = FAST_TAA_HLSL.read_bytes()
-    lines = ["// Made by build_proxy.py from fast_taa.hlsl. Do not edit.", "#pragma once", ""]
-    for symbol, entry, profile in (("kFastTaaResolve", "ps_resolve", "ps_5_0"), ("kFastTaaOutput", "ps_output", "ps_5_0"),
-                                   ("kFastTaaTriangle", "vs_triangle", "vs_5_0")):
-        code = compile_hlsl(source, entry, profile, FAST_TAA_HLSL.name)
-        lines.append(f"static const unsigned char {symbol}[{len(code)}] = {{")
-        lines.extend("    " + ", ".join(f"0x{b:02x}" for b in code[i:i + 16]) + "," for i in range(0, len(code), 16))
-        lines.append("};")
-    GENERATED_DIR.mkdir(parents=True, exist_ok=True)
-    header = GENERATED_DIR / "fast_taa_dxbc.h"
-    write_atomic(header, ("\n".join(lines) + "\n").encode("ascii"))
-    return header
-
-
-def write_ssr_v2_header() -> Path:
-    """ssr_v2_{ppr,trace,resolve}.hlsl, compiled into a header the proxy includes."""
-    lines = ["// Made by build_proxy.py from ssr_v2_*.hlsl. Do not edit.", "#pragma once", ""]
-    for symbol, path, entry, profile in (
-        ("kSsrV2ProjectCs", SSR_V2_HLSL[0], "project", "cs_5_0"),
-        ("kSsrV2TracePs", SSR_V2_HLSL[1], "main", "ps_5_0"),
-        ("kSsrV2ResolvePs", SSR_V2_HLSL[2], "main", "ps_5_0"),
-    ):
-        code = compile_hlsl(path.read_bytes(), entry, profile, path.name)
-        lines.append(f"static const unsigned char {symbol}[{len(code)}] = {{")
-        lines.extend("    " + ", ".join(f"0x{b:02x}" for b in code[i:i + 16]) + "," for i in range(0, len(code), 16))
-        lines.append("};")
-    GENERATED_DIR.mkdir(parents=True, exist_ok=True)
-    header = GENERATED_DIR / "ssr_v2_dxbc.h"
-    write_atomic(header, ("\n".join(lines) + "\n").encode("ascii"))
-    return header
-
-
-def write_foliage_cull_header() -> Path:
-    """foliage_cull.hlsl, compiled into a header the proxy includes."""
-    source = FOLIAGE_CULL_HLSL.read_bytes()
-    lines = ["// Made by build_proxy.py from foliage_cull.hlsl. Do not edit.", "#pragma once", ""]
-    for symbol, entry, profile in (
-        ("kFoliageGsPrepass", "gs_prepass", "gs_5_0"), ("kFoliageGsShade", "gs_shade", "gs_5_0"),
-        ("kFoliageCsCapture", "cs_capture", "cs_5_0"), ("kFoliageCsBase", "cs_base", "cs_5_0"),
-        ("kFoliageCsReduce", "cs_reduce", "cs_5_0"),
-    ):
-        code = compile_hlsl(source, entry, profile, FOLIAGE_CULL_HLSL.name)
-        lines.append(f"static const unsigned char {symbol}[{len(code)}] = {{")
-        lines.extend("    " + ", ".join(f"0x{b:02x}" for b in code[i:i + 16]) + "," for i in range(0, len(code), 16))
-        lines.append("};")
-    GENERATED_DIR.mkdir(parents=True, exist_ok=True)
-    header = GENERATED_DIR / "foliage_cull_dxbc.h"
-    write_atomic(header, ("\n".join(lines) + "\n").encode("ascii"))
-    return header
+def write_shaders(export_dir: Path | None = None) -> None:
+    """Compile the same inputs for the built-in headers or a developer DXBC folder."""
+    names = []
+    for group, shaders in SHADERS.items():
+        lines = ["// Generated by build_proxy.py. Do not edit.", "#pragma once", ""]
+        for symbol, filename, entry, profile, defines in shaders:
+            prefix = "".join(f"#define {define}\n" for define in defines).encode("ascii")
+            code = compile_hlsl(prefix + (PROXY_DIR / filename).read_bytes(), entry, profile, filename)
+            if export_dir is not None:
+                write_atomic(export_dir / f"{symbol}.dxbc", code)
+                continue
+            names.append(f'SHADER({symbol})\n')
+            lines.append(f"static const unsigned char {symbol}[{len(code)}] = {{")
+            lines.extend("    " + ", ".join(f"0x{b:02x}" for b in code[i:i + 16]) + "," for i in range(0, len(code), 16))
+            lines.append("};")
+        if export_dir is None:
+            write_atomic(GENERATED_DIR / f"{group}_dxbc.h", ("\n".join(lines) + "\n").encode("ascii"))
+    if export_dir is None:
+        write_atomic(GENERATED_DIR / "shader_symbols.inc", "".join(names).encode("ascii"))
 
 
 def write_manifest_header() -> None:
@@ -382,12 +331,7 @@ def write_build_header() -> str:
 def build_artifacts(zig: Path) -> tuple[Path, Path, Path]:
     DIST_PROXY_DIR.mkdir(parents=True, exist_ok=True)
     print(write_build_header())
-    write_cinema_header()
-    write_tank_probe_header()
-    write_own_tank_sss_header()
-    write_fast_taa_header()
-    write_ssr_v2_header()
-    write_foliage_cull_header()
+    write_shaders()
     out_dll = DIST_PROXY_DIR / "d3d11.dll"
     out_ini = DIST_PROXY_DIR / "eu_shadow_proxy.ini"
     out_test = DIST_PROXY_DIR / "test_proxy.exe"
@@ -400,6 +344,7 @@ def build_artifacts(zig: Path) -> tuple[Path, Path, Path]:
         PROXY_DIR / "shadow_atlas.cpp",
         PROXY_DIR / "post_process.cpp",
         PROXY_DIR / "config.cpp",
+        PROXY_DIR / "shader_override.cpp",
         PROXY_DIR / "cinema.cpp",
         PROXY_DIR / "sniper_focus.cpp",
         PROXY_DIR / "own_tank_sss.cpp",
@@ -462,6 +407,7 @@ def build_artifacts(zig: Path) -> tuple[Path, Path, Path]:
         f"-I{GENERATED_DIR}",
         str(test_src),
         str(PROXY_DIR / "cinema.cpp"),
+        str(PROXY_DIR / "shader_override.cpp"),
         str(PROXY_DIR / "scenery_detail.cpp"),
         "-luser32",
         "-lkernel32",
@@ -501,19 +447,42 @@ def extract_grading_dxbc(client: Path) -> bytes:
         return extract_stages(fxo.read("effect"))[GRADING_INDEX]
 
 
-def run_cinema_test(out_dll: Path, out_test: Path, client: Path) -> None:
+def run_cinema_test(out_dll: Path, out_test: Path, client: Path, *, overrides: bool = False) -> None:
     with TemporaryDirectory(prefix="eu_shadow_proxy_cinema_") as tmp_dir:
         tmp = Path(tmp_dir)
         shutil.copy2(out_dll, tmp / "d3d11.dll")
         shutil.copy2(out_test, tmp / "test_proxy.exe")
-        (tmp / "eu_shadow_proxy.ini").write_text("[ShadowProxy]\nEnabled=1\nLogLevel=2\n", encoding="ascii")
+        ini = "[ShadowProxy]\nEnabled=1\nLogLevel=2\n"
+        if overrides:
+            folder = tmp / "trial shaders"
+            folder.mkdir()
+            ini += "ShaderDir=trial shaders\n"
+            # One valid vertex shader, one wrong stage, one truncated file and two absent files.
+            write_shaders(tmp / "export")
+            vs = (tmp / "export/kCinemaVs.dxbc").read_bytes()
+            (folder / "kCinemaVs.dxbc").write_bytes(vs)
+            (folder / "kCinemaPs.dxbc").write_bytes(vs)
+            (folder / "kExtract.dxbc").write_bytes(vs[:-1])
+        (tmp / "eu_shadow_proxy.ini").write_text(ini, encoding="ascii")
         (tmp / "grading.dxbc").write_bytes(extract_grading_dxbc(client))
-        print("--- Running WARP test: cinema filter ---")
+        print(f"--- Running WARP test: cinema filter (overrides={overrides}) ---")
         run_cmd([str(tmp / "test_proxy.exe"), "--check-cinema", str(tmp / "grading.dxbc")],
                 env={**os.environ, "EU_SHADOW_PROXY_TEST": "1"}, cwd=tmp)
         log = (tmp / "eu_shadow_proxy.log").read_text(encoding="ascii")
         if "Cinema filter on" not in log or "Cinema filter off" not in log:
             raise RuntimeError("Proxy did not log the cinema filter turning on and off")
+        if overrides:
+            from shadows.trace_analyze import fnv1a64  # noqa: PLC0415
+
+            expected = (f"kCinemaVs loaded hash={fnv1a64(vs):016x}", "kCinemaVs accepted", "kCinemaPs rejected",
+                        "kExtract damaged", "kBlurH missing", "kBlurV missing")
+            if log.count("kCinemaVs loaded") != 1 or "kCinemaVs loaded" not in log.partition("Config:")[0]:
+                raise RuntimeError("Shader overrides must load once at startup")
+            for message in expected:
+                if f"Shader override {message}" not in log:
+                    raise RuntimeError(f"Missing shader override result: {message}\n{log}")
+        elif "Shader override" in log:
+            raise RuntimeError("Unexpected override without ShaderDir")
 
 
 def run_scenery_detail_test(out_test: Path, client: Path) -> None:
@@ -645,6 +614,7 @@ def run_own_tank_sss_test(out_dll: Path, out_test: Path) -> None:
 
 def run_warp_tests(out_dll: Path, out_test: Path, client: Path) -> None:
     run_cinema_test(out_dll, out_test, client)
+    run_cinema_test(out_dll, out_test, client, overrides=True)
     run_own_tank_sss_test(out_dll, out_test)
     run_fast_taa_test(out_dll, out_test, client)
     run_ssr_v2_test(out_dll, out_test, client)
@@ -913,9 +883,15 @@ def main() -> None:
     parser.add_argument("--overwrite-ini", action="store_true", help="overwrite existing win64\\eu_shadow_proxy.ini")
     parser.add_argument("--uninstall", action="store_true", help="remove proxy files from <client>\\win64")
     parser.add_argument("--skip-tests", action="store_true", help="skip automated WARP tests")
+    parser.add_argument("--shaders-only", type=Path, metavar="FOLDER", help="Export DXBC without building the DLL")
     args = parser.parse_args()
+    if args.shaders_only and (args.install or args.uninstall or args.overwrite_ini):
+        parser.error("--shaders-only cannot be combined with install or uninstall options")
 
     try:
+        if args.shaders_only:
+            write_shaders(args.shaders_only)
+            return
         client = args.client.resolve()
         if args.uninstall:
             uninstall_proxy(client)

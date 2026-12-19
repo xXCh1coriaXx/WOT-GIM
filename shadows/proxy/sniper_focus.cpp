@@ -1,6 +1,7 @@
 #include "sniper_focus.h"
 
 #include "config.h"
+#include "shader_override.h"
 #include "generated_manifest.h"
 #include "tank_probe_dxbc.h"
 
@@ -865,9 +866,9 @@ bool AimProbe::EnsurePipeline(ID3D11Device* device) {
     add.RenderTarget[0] = {TRUE, D3D11_BLEND_ONE, D3D11_BLEND_ONE, D3D11_BLEND_OP_ADD,
                            D3D11_BLEND_ONE, D3D11_BLEND_ONE, D3D11_BLEND_OP_ADD, D3D11_COLOR_WRITE_ENABLE_ALL};
     ID3D11Texture2D* sumsTex = nullptr;
-    bool ok = SUCCEEDED(device->CreateVertexShader(kTankProbeVs, sizeof(kTankProbeVs), nullptr, &m_vs)) &&
-              SUCCEEDED(device->CreatePixelShader(kTankProbeSumPs, sizeof(kTankProbeSumPs), nullptr, &m_sumPs)) &&
-              SUCCEEDED(device->CreatePixelShader(kTankProbePs, sizeof(kTankProbePs), nullptr, &m_ps)) &&
+    bool ok = SUCCEEDED(CREATE_PROXY_SHADER(device, CreateVertexShader, kTankProbeVs, &m_vs)) &&
+              SUCCEEDED(CREATE_PROXY_SHADER(device, CreatePixelShader, kTankProbeSumPs, &m_sumPs)) &&
+              SUCCEEDED(CREATE_PROXY_SHADER(device, CreatePixelShader, kTankProbePs, &m_ps)) &&
               SUCCEEDED(device->CreateBlendState(&add, &m_addBlend)) &&
               SUCCEEDED(device->CreateTexture2D(&sums, nullptr, &sumsTex)) &&
               SUCCEEDED(device->CreateRenderTargetView(sumsTex, nullptr, &m_sumsRtv)) &&

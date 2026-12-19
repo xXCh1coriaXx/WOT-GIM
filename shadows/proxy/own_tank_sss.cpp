@@ -1,5 +1,6 @@
 #include "own_tank_sss.h"
 #include "config.h"
+#include "shader_override.h"
 #include "own_tank_sss_dxbc.h"  // made by build_proxy.py from own_tank_sss.hlsl
 
 #include <string.h>
@@ -230,8 +231,8 @@ bool Pass::EnsurePipeline(ID3D11Device* device) {
     depth.DepthFunc = D3D11_COMPARISON_ALWAYS;
     depth.StencilEnable = FALSE;
 
-    if (FAILED(device->CreateVertexShader(kOwnTankSssVs, sizeof(kOwnTankSssVs), nullptr, &m_vs)) ||
-        FAILED(device->CreatePixelShader(kOwnTankSssPs, sizeof(kOwnTankSssPs), nullptr, &m_ps)) ||
+    if (FAILED(CREATE_PROXY_SHADER(device, CreateVertexShader, kOwnTankSssVs, &m_vs)) ||
+        FAILED(CREATE_PROXY_SHADER(device, CreatePixelShader, kOwnTankSssPs, &m_ps)) ||
         FAILED(device->CreateBuffer(&cb, nullptr, &m_cb)) ||
         FAILED(device->CreateBlendState(&blend, &m_blendMaxR)) ||
         FAILED(device->CreateDepthStencilState(&depth, &m_noDepth))) {

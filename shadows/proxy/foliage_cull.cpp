@@ -1,5 +1,6 @@
 #include "foliage_cull.h"
 #include "config.h"
+#include "shader_override.h"
 #include "foliage_cull_dxbc.h"  // made by build_proxy.py from foliage_cull.hlsl
 
 namespace foliage_cull {
@@ -66,10 +67,10 @@ bool Pass::EnsurePipeline(ID3D11Device* device) {
     if (m_failed) {
         return false;
     }
-    bool ok = SUCCEEDED(device->CreateGeometryShader(kFoliageGsPrepass, sizeof(kFoliageGsPrepass), nullptr, &m_gs[0])) &&
-              SUCCEEDED(device->CreateGeometryShader(kFoliageGsShade, sizeof(kFoliageGsShade), nullptr, &m_gs[1])) &&
-              SUCCEEDED(device->CreateComputeShader(kFoliageCsCapture, sizeof(kFoliageCsCapture), nullptr, &m_csCapture)) &&
-              SUCCEEDED(device->CreateComputeShader(kFoliageCsBase, sizeof(kFoliageCsBase), nullptr, &m_csBase));
+    bool ok = SUCCEEDED(CREATE_PROXY_SHADER(device, CreateGeometryShader, kFoliageGsPrepass, &m_gs[0])) &&
+              SUCCEEDED(CREATE_PROXY_SHADER(device, CreateGeometryShader, kFoliageGsShade, &m_gs[1])) &&
+              SUCCEEDED(CREATE_PROXY_SHADER(device, CreateComputeShader, kFoliageCsCapture, &m_csCapture)) &&
+              SUCCEEDED(CREATE_PROXY_SHADER(device, CreateComputeShader, kFoliageCsBase, &m_csBase));
     D3D11_SAMPLER_DESC sd = {};
     sd.Filter = D3D11_FILTER_MIN_MAG_MIP_POINT;
     sd.AddressU = sd.AddressV = sd.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
@@ -98,7 +99,7 @@ bool Pass::EnsurePipeline(ID3D11Device* device) {
              SUCCEEDED(device->CreateShaderResourceView(m_viewProj[i], &sv, &m_viewProjSrv[i])) &&
              SUCCEEDED(device->CreateUnorderedAccessView(m_viewProj[i], &uv, &m_viewProjUav[i]));
     }
-    ok = ok && SUCCEEDED(device->CreateComputeShader(kFoliageCsReduce, sizeof(kFoliageCsReduce), nullptr, &m_csReduce));
+    ok = ok && SUCCEEDED(CREATE_PROXY_SHADER(device, CreateComputeShader, kFoliageCsReduce, &m_csReduce));
     if (!ok) {
         m_failed = true;
         Release();

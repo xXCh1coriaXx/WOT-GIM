@@ -1,5 +1,6 @@
 #include "fast_taa.h"
 #include "config.h"
+#include "shader_override.h"
 #include "fast_taa_dxbc.h"  // made by build_proxy.py from fast_taa.hlsl
 
 #include <string.h>
@@ -153,9 +154,9 @@ bool Pass::EnsurePipeline(ID3D11Device* device) {
     D3D11_SAMPLER_DESC linear = sampler;
     sampler.Filter = D3D11_FILTER_MIN_MAG_MIP_POINT;
     linear.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
-    if (FAILED(device->CreatePixelShader(kFastTaaResolve, sizeof(kFastTaaResolve), nullptr, &m_resolvePs)) ||
-        FAILED(device->CreatePixelShader(kFastTaaOutput, sizeof(kFastTaaOutput), nullptr, &m_outputPs)) ||
-        FAILED(device->CreateVertexShader(kFastTaaTriangle, sizeof(kFastTaaTriangle), nullptr, &m_triangle)) ||
+    if (FAILED(CREATE_PROXY_SHADER(device, CreatePixelShader, kFastTaaResolve, &m_resolvePs)) ||
+        FAILED(CREATE_PROXY_SHADER(device, CreatePixelShader, kFastTaaOutput, &m_outputPs)) ||
+        FAILED(CREATE_PROXY_SHADER(device, CreateVertexShader, kFastTaaTriangle, &m_triangle)) ||
         FAILED(device->CreateBuffer(&cb, &data, &m_cb)) ||
         FAILED(device->CreateSamplerState(&sampler, &m_point)) ||
         FAILED(device->CreateSamplerState(&linear, &m_linear))) {

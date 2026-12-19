@@ -150,7 +150,7 @@ def save_ini(ini_path: Path, s: ProxySettings) -> None:
     }
 
     source = ini_path if ini_path.is_file() else DIST_PROXY_INI
-    lines = source.read_text(encoding="utf-8").splitlines() if source.is_file() else []
+    lines = source.read_text(encoding="utf-8-sig").splitlines() if source.is_file() else []
     if not any(line.strip().casefold() == "[shadowproxy]" for line in lines):
         lines.extend(("", "[ShadowProxy]"))
 
@@ -172,6 +172,8 @@ def save_ini(ini_path: Path, s: ProxySettings) -> None:
             m = kv_re.match(stripped)
             if m:
                 raw_key = m.group(1)
+                if raw_key.lower() == "shaderdir":
+                    continue  # Local shader experiments never survive Apply.
                 if raw_key.lower() in RETIRED_INI_KEYS:
                     while out_lines and out_lines[-1].lstrip().startswith((";", "#")):
                         out_lines.pop()
