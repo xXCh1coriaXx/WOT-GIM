@@ -1,5 +1,6 @@
 #include "config.h"
 #include "generated_manifest.h"
+#include "proxy_build.h"
 
 #include <math.h>
 #include <shellapi.h>
@@ -305,6 +306,7 @@ BOOL CALLBACK InitOnceCallback(PINIT_ONCE /*initOnce*/, PVOID param, PVOID* /*co
         }
     }
 
+    ProxyLog(1, "%s", PROXY_BUILD);
     ProxyLog(
         1,
         "Config: Enabled=%d, BinaryPatch=%d, AtlasScale=%u, TreeAtlasScale=%u, SceneryDistanceDetail=%d, UpgradeDepth32=%d, DepthBiasScale=%.2f, SlopeBiasScale=%.2f, CasterBiasScale=%.2f, CasterFixedBiasCancel=%.6f, DynamicShadowDistance=%.1f, TreeShadowDistance=%.1f, OwnTankSSS=%d, FastTAA=%d, TAASharpness=%u, TAAJitter=%d, SSRv2=%d, SniperShadowFocus=%d, FoliageOcclusionCull=%d, WrapAllCallers=%d, LogLevel=%d",

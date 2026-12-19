@@ -750,6 +750,45 @@ fn inspect_exe_light(exe_path: &Path, manifest: &ClientManifestInfo) -> LightExe
     }
 }
 
+// Metadata only. DLL ownership and installed state still use their original checks.
+fn proxy_build_id(path: &Path) -> Option<String> {
+    let bytes = fs::read(path).ok()?;
+    let hex12 = |s: &str| s.len() == 12 && s.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase());
+    bytes.split(|&b| b == b'W').skip(1).find_map(|part| {
+        let value = part.strip_prefix(b"OTGIM-BUILD:")?;
+        let end = value.iter().take(32).position(|&b| b == 0)?;
+        let id = std::str::from_utf8(&value[..end]).ok()?;
+        let (rev, source) = id.split_once(':')?;
+        let valid = rev == "unknown" || hex12(rev.strip_suffix("-dirty").unwrap_or(rev));
+        (valid && hex12(source)).then(|| id.to_owned())
+    })
+}
+
+// Same ordered, LF-normalized inputs as build_proxy.py's proxy_source_id.
+fn proxy_source_id(dir: &Path) -> Option<String> {
+    if !dir.join("build_proxy.py").is_file() {
+        return None;
+    }
+    let mut files = Vec::new();
+    for entry in fs::read_dir(dir).ok()? {
+        let path = entry.ok()?.path();
+        let name = path.file_name()?.to_str()?;
+        if name != "test_proxy.cpp" && (name == "build_proxy.py" ||
+            matches!(path.extension().and_then(|s| s.to_str()), Some("cpp" | "h" | "hlsl" | "S" | "def"))) {
+            files.push(path);
+        }
+    }
+    files.sort();
+    let mut digest = Sha256::new();
+    for path in files {
+        digest.update(path.file_name()?.to_str()?.as_bytes());
+        digest.update([0]);
+        digest.update(fs::read_to_string(path).ok()?.replace("\r\n", "\n"));
+        digest.update([0]);
+    }
+    Some(hex_lower(&digest.finalize())[..12].to_owned())
+}
+
 fn dll_install_state(installed_path: &Path, dist_path: &Path) -> (&'static str, bool, bool) {
     if !installed_path.is_file() {
         return ("absent", false, false);
@@ -823,6 +862,10 @@ fn inspect_native_shadow(
 
     let dist_proxy = app_root.join("shadows").join("dist").join("proxy").join("d3d11.dll");
     let dist_cpu = app_root.join("shadows").join("dist").join("cpu_opt").join("version.dll");
+    let app_build = proxy_build_id(&dist_proxy);
+    let stale = app_build.as_deref().is_some_and(|id| {
+        proxy_source_id(&app_root.join("shadows/proxy")).is_some_and(|hash| !id.ends_with(&hash))
+    });
     let (proxy_state, current_proxy, recognized_proxy) = if proxy_dll {
         if dist_proxy.is_file() {
             dll_install_state(&proxy_dll_path, &dist_proxy)
@@ -912,6 +955,9 @@ fn inspect_native_shadow(
         "exe_present": exe_present,
         "exe_state": exe_insp.state,
         "proxy_state": proxy_state,
+        "proxy_build": proxy_build_id(&proxy_dll_path),
+        "proxy_app_build": app_build,
+        "proxy_build_stale": stale,
         "cpu_opt_state": cpu_opt_state,
         "exe_matches": exe_matches,
         "proxy_matches": proxy_matches,
@@ -2030,6 +2076,26 @@ pub fn setup_assessment(cfg: &Value, app_root: &Path, data_root: &Path, runtime_
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn proxy_build_metadata_is_optional_and_line_ending_independent() {
+        let dir = std::env::temp_dir().join(format!("proxy_stamp_{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let dll = dir.join("d3d11.dll");
+        for sample in ["foreign", "eu_shadow_proxy.ini", "WOTGIM-BUILD:bad:0123456789ab\0"] {
+            fs::write(&dll, sample).unwrap();
+            assert_eq!(proxy_build_id(&dll), None);
+        }
+        fs::write(dir.join("build_proxy.py"), "build\r\n").unwrap();
+        fs::write(dir.join("config.cpp"), "config\n").unwrap();
+        assert_eq!(proxy_source_id(&dir).as_deref(), Some("5645578b1a27"));
+        for rev in ["0123456789ab", "0123456789ab-dirty", "unknown"] {
+            let id = format!("{rev}:5645578b1a27");
+            fs::write(&dll, format!("MZ\0WOTGIM-BUILD:{id}\0more")).unwrap();
+            assert_eq!(proxy_build_id(&dll), Some(id));
+        }
+        fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn tank_matches_only_the_equipped_style_selection() {

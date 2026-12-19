@@ -37,7 +37,7 @@ from shadows.exe_patches import (
     inspect_exe_binary, patch_exe_on_disk, restore_stock_exe,
 )
 from shadows.cpu_opt.build_cpu_opt import verify_cpu_opt_pe
-from shadows.proxy.build_proxy import verify_proxy_pe
+from shadows.proxy.build_proxy import PROXY_DIR, proxy_source_id, verify_proxy_pe
 
 MOD_FOLDER = Path("mods") / MOD_DIRECTORY
 MOD_REL_PATH = MOD_FOLDER / MOD_NAME
@@ -100,6 +100,27 @@ def visual_package_resources(contents: bytes) -> set[str]:
         resources = {TERRAIN_RESOURCE} | ({TEXTURE_RESOURCE} & set(package.namelist()))
     validate_mod_package(contents, resources)
     return resources
+
+def proxy_build_id(path: Path) -> str | None:
+    """Read metadata without loading the DLL. Never use the stamp as proof of ownership."""
+    try:
+        data = path.read_bytes()
+    except OSError:
+        return None
+    match = re.search(rb"WOTGIM-BUILD:((?:[0-9a-f]{12}(?:-dirty)?|unknown):[0-9a-f]{12})\x00", data)
+    return match[1].decode("ascii") if match else None
+
+
+def proxy_build_status(installed: Path) -> dict:
+    app = proxy_build_id(DIST_PROXY_DLL)
+    stale = False
+    if app and (PROXY_DIR / "build_proxy.py").is_file():
+        try:
+            stale = app.split(":")[1] != proxy_source_id(PROXY_DIR)
+        except OSError:
+            pass  # Source files may be absent from packaged installations.
+    return {"proxy_build": proxy_build_id(installed), "proxy_app_build": app, "proxy_build_stale": stale}
+
 
 def proxy_artifact_status(path: Path) -> tuple[bool, bool]:
     if not path.is_file():
@@ -195,6 +216,7 @@ def collect_status(client: Path) -> dict[str, object]:
         "dynamic_dist": exe_info.dynamic_dist,
         "extended_shadow_detail": exe_info.extended_shadow_detail,
         "bak_exists": bak_path.is_file(),
+        **proxy_build_status(dll_path),
         "dll_installed": dll_path.is_file(),
         "dll_up_to_date": dll_ok,
         "dll_recognized": dll_recognized,
@@ -520,6 +542,9 @@ def apply_profile(client: Path, profile: str, settings: ProxySettings, *, probe:
         logs.append(f"{name} preview" if changes else f"{name} preview (no file changes)")
     else:
         logs.append(f"{name} active" if changes else f"{name} already active")
+    if not preview and desired.get(DLL_REL_PATH) is not None:
+        build = proxy_build_id(client / DLL_REL_PATH)
+        logs.append(f"Installed shadow proxy WOTGIM-BUILD:{build}" if build else "Installed shadow proxy (unknown build)")
     if profile == "universal" and settings.universal_shadow_patch:
         logs.append(f"Extended shadow distances ({settings.dynamic_shadow_distance:g} m dynamic, {settings.tree_shadow_distance:g} m trees).")
         if settings.extend_shadow_detail:

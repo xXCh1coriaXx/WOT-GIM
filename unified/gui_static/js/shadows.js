@@ -37,10 +37,22 @@ import { getGraphicsSchema, programOptionKeys } from "./graphics_schema.js";
       absent: ["pill-neutral", "Not installed"],
     };
     if (proxyStates[ns.proxy_state]) {
-      const [cls, text] = proxyStates[ns.proxy_state];
+      const [cls, text] = ns.proxy_state === "current" && ns.proxy_build_stale
+        ? ["pill-neutral", "Matches app DLL"]
+        : proxyStates[ns.proxy_state];
       pills.push(`<span class="pill-badge ${cls}">Shadow proxy: ${text}</span>`);
     } else if (ns.proxy_installed != null) {
       pills.push(`<span class="pill-badge ${ns.proxy_installed ? "pill-green" : "pill-neutral"}">Shadow proxy: ${ns.proxy_installed ? "Installed" : "Not installed"}</span>`);
+    }
+    if (ns.proxy_state) {
+      const installed = ns.proxy_state === "absent" ? "Not installed" : ns.proxy_build || "Unknown build";
+      pills.push(`<span class="pill-badge pill-neutral">Installed DLL: ${escapeHtml(installed)}</span>`);
+      pills.push(`<span class="pill-badge pill-neutral">App DLL: ${escapeHtml(ns.proxy_app_build || "Unknown build")}</span>`);
+      if (ns.proxy_app_build === null) {
+        pills.push('<span class="pill-badge pill-amber">Rebuild the app DLL to verify its source.</span>');
+      } else if (ns.proxy_build_stale) {
+        pills.push('<span class="pill-badge pill-amber">App DLL differs from source. Rebuild before Apply.</span>');
+      }
     }
     if (proxyStates[ns.cpu_opt_state]) {
       const [cls, text] = proxyStates[ns.cpu_opt_state];

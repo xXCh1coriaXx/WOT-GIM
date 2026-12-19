@@ -263,6 +263,41 @@ class NativeFeatureTests(NativeFixture):
 
 
 class ProxyStateTests(NativeFixture):
+    def test_proxy_stamp_is_metadata_only(self):
+        for sample in (b"foreign", spg.PROXY_INI_MARKER, b"WOTGIM-BUILD:bad:0123456789ab\0"):
+            self.dll.write_bytes(sample)
+            self.assertIsNone(spg.proxy_build_id(self.dll))
+        (self.game / "build_proxy.py").write_bytes(b"build\r\n")
+        source = self.game / "config.cpp"
+        source.write_bytes(b"config\n")
+        self.assertEqual(spg.proxy_source_id(self.game), "5645578b1a27")
+        app = self.game / "app.dll"
+        for rev in ("0123456789ab", "0123456789ab-dirty", "unknown"):
+            stamp = f"{rev}:5645578b1a27"
+            self.dll.write_bytes(f"MZ\0WOTGIM-BUILD:{stamp}\0more".encode())
+            self.assertEqual(spg.proxy_build_id(self.dll), stamp)
+            self.assertEqual(spg.proxy_artifact_status(self.dll), (False, False))
+        app.write_bytes(self.dll.read_bytes())
+        with mock.patch.object(spg, "DIST_PROXY_DLL", app), mock.patch.object(spg, "PROXY_DIR", self.game):
+            self.assertFalse(spg.proxy_build_status(self.dll)["proxy_build_stale"])
+            source.write_bytes(b"changed")
+            self.assertTrue(spg.proxy_build_status(self.dll)["proxy_build_stale"])
+
+    def test_apply_logs_the_installed_stamp_only_after_writing(self):
+        (self.game / spg.MOD_FOLDER).mkdir(parents=True)
+        stamp = "WOTGIM-BUILD:0123456789ab:5645578b1a27"
+        settings = spg.ProxySettings(use_wotmod=False, use_water_mod=False, use_visual_mod=False)
+        with (mock.patch.object(spg, "ensure_game_closed"),
+              mock.patch.object(spg, "check_client"),
+              mock.patch.object(spg, "check_managed_assets"),
+              mock.patch.object(spg, "stage_client_files",
+                                side_effect=lambda *a, **kw: {spg.DLL_REL_PATH: stamp.encode() + b"\0"})):
+            preview = spg.apply_profile(self.game, "universal", settings, preview=True)
+            self.assertFalse(any(stamp in line for line in preview))
+            logs = spg.apply_profile(self.game, "universal", settings)
+            self.assertIn(f"Installed shadow proxy {stamp}", logs)
+            self.assertEqual(self.dll.read_bytes(), stamp.encode() + b"\0")
+
     def test_all_proxy_states(self):
         expected = {
             "absent": None,

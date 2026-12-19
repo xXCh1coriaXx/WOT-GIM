@@ -391,6 +391,8 @@ def _native_shadow_facts(
             return "current"
         return "outdated" if recognized else "unrecognized"
 
+    from shadows.profile_apply import proxy_build_status
+
     proxy_state = _dll_state(dll_path, current_proxy, recognized_proxy)
     cpu_opt_state = _dll_state(cpu_dll_path, current_cpu_opt, recognized_cpu_opt)
 
@@ -412,6 +414,7 @@ def _native_shadow_facts(
         "needs_apply": needs_apply,
         "blocked_reason": blocked_reason,
         "proxy_state": proxy_state,
+        **proxy_build_status(dll_path),
         "cpu_opt_state": cpu_opt_state,
     }, {
         "exe_present": exe_present,

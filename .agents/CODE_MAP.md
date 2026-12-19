@@ -44,7 +44,7 @@ setup_assistant.py: directml_version:55,webview2_version:77,+5
 types.py: ShadowsConfig:6,Config:28,+2
 unified_core.py: main:109
 uninstall_restore.py: main:8
-verify_unified.py: get_git_info:92,get_unified_status:601,+2
+verify_unified.py: get_git_info:92,get_unified_status:604,+2
 worker.py: build_parser:931,main:996
 
 ## textures/scripts/
@@ -80,7 +80,7 @@ exe_patches.py: split_lambdas:79,BinaryInspection:164,+3
 particle_kernel.py: particle_specs:26,patch_dxbc:78
 patch_water_effects.py: count_water_delta_selectors:105,patch_trackslip_bytes:179,+5
 patch_xml_optimizations.py: has_4k_texture_mods:167,inspect_engine_config:245,+9
-profile_apply.py: shader_resources:78,shader_variant:84,+11
+profile_apply.py: shader_resources:78,shader_variant:84,+13
 profile_transaction.py: profile_lock:18,read_file:34,+1
 proxy_config.py: ProxySettings:28,load_ini:59,+1
 resource_probe.py: compile_resource_probe:43

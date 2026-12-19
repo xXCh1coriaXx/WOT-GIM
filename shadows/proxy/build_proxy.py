@@ -349,8 +349,36 @@ def manifest_header(data: dict) -> str:
     return header
 
 
+def proxy_source_id(folder: Path = PROXY_DIR) -> str:
+    """Match status.rs: sorted DLL inputs, independent of checkout line endings."""
+    digest = sha256()
+    for path in sorted(folder.iterdir(), key=lambda p: p.name):
+        if path.name == "test_proxy.cpp" or (
+            path.name != "build_proxy.py" and path.suffix not in {".cpp", ".h", ".hlsl", ".S", ".def"}
+        ):
+            continue
+        digest.update(path.name.encode() + b"\0" + path.read_bytes().replace(b"\r\n", b"\n") + b"\0")
+    return digest.hexdigest()[:12]
+
+
+def write_build_header() -> str:
+    def git(*args):
+        return subprocess.check_output(["git", *args], cwd=PROXY_DIR, stderr=subprocess.DEVNULL).strip()
+
+    try:
+        commit = git("rev-parse", "HEAD").decode("ascii")[:12]
+        if git("status", "--porcelain", "--", ".", "../../client_manifest.json"):
+            commit += "-dirty"
+    except (OSError, subprocess.CalledProcessError):
+        commit = "unknown"
+    stamp = f"WOTGIM-BUILD:{commit}:{proxy_source_id()}"
+    write_atomic(GENERATED_DIR / "proxy_build.h", f'#define PROXY_BUILD "{stamp}"\n'.encode("ascii"))
+    return stamp
+
+
 def build_artifacts(zig: Path) -> tuple[Path, Path, Path]:
     DIST_PROXY_DIR.mkdir(parents=True, exist_ok=True)
+    print(write_build_header())
     write_cinema_header()
     write_tank_probe_header()
     write_own_tank_sss_header()
@@ -689,6 +717,9 @@ def run_warp_tests(out_dll: Path, out_test: Path, client: Path) -> None:
                 cwd=tmp,
             )
             if test_log_rotation:
+                first = log_path.read_text(encoding="ascii").splitlines()[0]
+                if "WOTGIM-BUILD:" not in first or first.split()[-1].encode() not in out_dll.read_bytes():
+                    raise RuntimeError(f"Missing startup build stamp: {first}")
                 rotated_size = log_path.stat().st_size
                 if rotated_size >= 524288 or rotated_size == 0:
                     raise RuntimeError(f"Log rotation failed: size={rotated_size}")
