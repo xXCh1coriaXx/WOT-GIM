@@ -2,9 +2,14 @@
 
 ## Solo release
 
-Follow workspace `AGENTS.md`. Ship existing features. Check `2.0 Release`; keep other work in Backlog unless requested. Fix scoped blockers with small changes; avoid speculative features/gates.
+Follow workspace `AGENTS.md`. Ship existing features in `2.0 Release`. Keep other work in Backlog unless requested. Fix scoped blockers only.
 
-Use `wot_gim` MCP (`board_read`, `board_write`, `gim_read`, `gim_edit`, `dev_instance`, `dev_test`, `dev_build`, `test_ui`) and Development. Check checkout and `dev_instance` first; preview shares assets. See `gim_edit(op="help")` for component lookup, guarded edits and isolated tests.
+- One feature per worktree.
+- Commit before handoff.
+- Merge to `dev/2.0` only after checks pass.
+- Install only from `dev/2.0` through Apply.
+
+Use `wot_gim` MCP and Development. Check checkout and `dev_instance` first. Preview shares assets. See `gim_edit(op="help")` for guarded edits and isolated tests.
 1. `board_read(op="list"|"roadmap"|"get"|"handoff")`. Reuse IDs or `create(criteria=[...])` once (`replace_criteria=true` to drop checks). `claim(lane="primary"|"parallel")`: max 1 active `primary`.
 2. Pass `actor` + `revision`; read back on conflict. Use `batch` (`check`+`handoff`), `check`, or `complete(check_all=true, evidence=...)`; confirm via `get`.
 3. `handoff(status, note)` unfinished work. Report IDs and status. Never edit DB/seed. `test_ui(check_focus=true)` is preview-only.
