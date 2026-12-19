@@ -65,12 +65,35 @@ The two latter shaders had zero pixel changes in all six frames. #7 changed up
 to 209 pixels, with up to 80 exceeding 8/255. Brave was using the GPU video
 codec engine during this run.
 
-Vehicle fill-first changed zero depth texels in all four tests. The corrected
-vertex binding produced an unresolved capture mismatch in frame 1735.
-Use only captures with a validated baseline for quality conclusions.
+Vehicle fill-first changed zero depth texels in all four tests. The default
+binds the captured vertex streams across 16 slots. For direct comparison with
+the old SHD-007 executable, use the historical four-slot replay explicitly.
+Save stdout alongside the capture manifest since the first line identifies
+which binding mode ran.
+
+```powershell
+& "$out/cast_bench.exe" "$out/frame10650" --legacy-four-slots
+```
+
+All four legacy runs reproduced the original atlas discrepancy counts.
+Three repeat pairs on frame 8734 resolved an initial timing outlier.
+The old and legacy baseline and fill-first medians agreed within 1% in
+the matched runs (using the median of the three repeats for 8734).
+Historical variant-specific log output was unavailable, so these comparisons
+use fresh runs of the retained original executable.
+
+| Frame | Legacy atlas mismatch | Default atlas mismatch |
+| --- | ---: | ---: |
+| 1735 | 77,424 | 10,133,294 |
+| 8734 | 0 | 0 |
+| 10650 | 0 | 0 |
+| 14220 | 185 | 0 |
+
+The frame 1735 default replay still has an unresolved discrepancy with the
+captured atlas. Legacy mode preserves the old measurement method for
+reproduction. Use only captures with a validated baseline for quality conclusions.
 
 The historical aggregate target (25% across all shadow work) remains unmet
 in unzoomed frames. These tests are saved-frame GPU measurements.
 
-For TAA scoring use the separate local [taa-v5 README](../../../../taa-v5/README.md)
-in the workspace. Its capture and scoring data stay outside Git.
+For TAA scoring use the separate `taa-v5/README.md` in the workspace beside the integration checkout. Its capture and scoring data stay outside Git.

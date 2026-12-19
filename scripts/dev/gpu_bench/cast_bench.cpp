@@ -155,10 +155,13 @@ struct Draw {
 };
 
 int main(int n, char **v) {
-    if (n != 2) {
-        puts("Usage: cast_bench <dir>");
+    const bool legacy_slots = n == 3 && std::strcmp(v[2], "--legacy-four-slots") == 0;
+    if (n != 2 && !legacy_slots) {
+        puts("Usage: cast_bench <dir> [--legacy-four-slots]");
         return 1;
     }
+    const UINT vertex_slots = legacy_slots ? 4 : 16;
+    printf("Vertex bindings: %s (%u slots)\n", legacy_slots ? "legacy reproduction" : "captured", vertex_slots);
     dir = v[1];
     D3D_FEATURE_LEVEL fl;
     CHECK(D3D11CreateDevice(0, D3D_DRIVER_TYPE_HARDWARE, 0, 0, 0, 0, D3D11_SDK_VERSION, &d, &fl, &c));
@@ -405,7 +408,7 @@ int main(int n, char **v) {
             c->OMSetDepthStencilState(q.dst, 0);
             c->IASetInputLayout(q.il);
             c->IASetPrimitiveTopology(q.topo);
-            c->IASetVertexBuffers(0, 16, q.vb, q.stride, q.off);
+            c->IASetVertexBuffers(0, vertex_slots, q.vb, q.stride, q.off);
             c->IASetIndexBuffer(q.ib, q.ibs == 4 ? DXGI_FORMAT_R32_UINT : DXGI_FORMAT_R16_UINT, q.ibo);
             c->VSSetShader(q.vs, 0, 0);
             c->PSSetShader(q.ps, 0, 0);
