@@ -4,10 +4,10 @@
 
 Follow workspace `AGENTS.md`. Ship existing features. Check `2.0 Release`; keep other work in Backlog unless requested. Fix scoped blockers with small changes; avoid speculative features/gates.
 
-Use `wot_gim` MCP (`board_read`, `board_write`, `gim_read`, `dev_instance`, `dev_test`, `dev_build`, `test_ui`) and Development. Check checkout and `dev_instance` first; preview shares assets.
-1. `board_read(op="list"|"roadmap"|"get")`. Reuse IDs or `board_write(op="create")` once. `claim(lane="primary"|"parallel")`: max 1 active `primary` (wait for owner); use `parallel` for concurrent research/tests.
-2. Pass `actor` + `revision`; refresh on conflict. `update`, `check`, or `complete(check_all=true, evidence=...)` once deps pass; confirm via `get`.
-3. `handoff(status, note)` unfinished work. Report IDs and status. Never edit DB/seed.
+Use `wot_gim` MCP (`board_read`, `board_write`, `gim_read`, `gim_edit`, `dev_instance`, `dev_test`, `dev_build`, `test_ui`) and Development. Check checkout and `dev_instance` first; preview shares assets. See `gim_edit(op="help")` for component lookup, guarded edits and isolated tests.
+1. `board_read(op="list"|"roadmap"|"get"|"handoff")`. Reuse IDs or `create(criteria=[...])` once (`replace_criteria=true` to drop checks). `claim(lane="primary"|"parallel")`: max 1 active `primary`.
+2. Pass `actor` + `revision`; read back on conflict. Use `batch` (`check`+`handoff`), `check`, or `complete(check_all=true, evidence=...)`; confirm via `get`.
+3. `handoff(status, note)` unfinished work. Report IDs and status. Never edit DB/seed. `test_ui(check_focus=true)` is preview-only.
 
 Windows Python 3.12 + Rust GNU x64, PowerShell 5.1 (`;` to chain).
 
