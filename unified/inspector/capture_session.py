@@ -4,6 +4,7 @@ import argparse
 import json
 import os
 import re
+import shutil
 import subprocess
 import time
 import uuid
@@ -24,6 +25,22 @@ PROXY_BUILD = ROOT / "shadows/dist/proxy"
 DETACHED = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
 REPLAY_PENDING = "replay-capture.zip"
 LOADED = b"RenderDoc: loaded"
+# RenderDoc writes each ~1 GB frame while the game waits. A slow capture drive (USB HDD) stalls it for
+# a minute per burst, so frames go to the app's own drive first and move after the game closes.
+STAGING = ROOT / "scratch/capture_staging"
+STAGING_MIN_FREE = 64 << 30
+
+
+def staging_folder(folder: Path) -> Path:
+    """The app's drive when the capture folder is on another drive with room to spare, else the folder."""
+    if ROOT.drive.lower() == folder.resolve().drive.lower():
+        return folder
+    try:
+        if shutil.disk_usage(ROOT).free < STAGING_MIN_FREE:
+            return folder
+    except OSError:
+        return folder
+    return STAGING
 
 
 def open_replay(client: Path, replay: Path, env: dict | None = None, *, mods: bool = True) -> subprocess.Popen:
@@ -81,9 +98,11 @@ def run_capture(client: Path, replay: Path, output: Path, mod_out: Path, folder:
         changes = {} if original[DLL] is not None else {b"enabled": b"Enabled=0"}
         ini = _change_ini(original[INI] if original[INI] is not None else (PROXY_BUILD / INI.name).read_bytes(), changes)
         folder.mkdir(parents=True, exist_ok=True)
+        staging = staging_folder(folder)
+        staging.mkdir(parents=True, exist_ok=True)
         prefix = time.strftime("wot_%Y%m%d_%H%M%S_") + uuid.uuid4().hex[:8]
         env = dict(os.environ, WOTGIM_RENDERDOC=str(engine.DLL),
-                   WOTGIM_RENDERDOC_OUT=str(folder / prefix))
+                   WOTGIM_RENDERDOC_OUT=str(staging / prefix))
         about = json.dumps({"replay": replay.name, "mods": mods, "proxy": _settings(ini)}, indent=1).encode("utf-8")
         log_path = client / LOG
         try:
@@ -102,7 +121,7 @@ def run_capture(client: Path, replay: Path, output: Path, mod_out: Path, folder:
 
         def session_frames() -> dict[Path, os.stat_result]:
             frames = {}
-            for path in folder.glob(f"{prefix}*.rdc"):
+            for path in staging.glob(f"{prefix}*.rdc"):
                 try:
                     frames[path] = path.stat()
                 except OSError:
@@ -117,7 +136,8 @@ def run_capture(client: Path, replay: Path, output: Path, mod_out: Path, folder:
                 while game.poll() is None:
                     if not ready and LOADED in session_log():
                         ready = True
-                        _status(output, "ready", "F10 is ready. Pause the replay, click inside the game, then press F10 once.")
+                        _status(output, "ready", "F10 is ready. Pause the replay, click inside the game, then press F10 "
+                                "for one frame or F11 for a burst.")
                     # RenderDoc writes about 1 GB per frame. A file counts as saved once it stops growing.
                     previous, sizes = sizes, {path: stat.st_size for path, stat in session_frames().items()}
                     saved = sum(size > 0 and previous.get(path) == size for path, size in sizes.items())
@@ -132,6 +152,17 @@ def run_capture(client: Path, replay: Path, output: Path, mod_out: Path, folder:
         write_atomic(folder / "last_session.log", session_log())
         frames = [path for path, stat in sorted(session_frames().items(), key=lambda pair: pair[1].st_mtime)
                   if stat.st_size > 0]
+        if staging != folder and frames:
+            _status(output, "ready", f"Moving {len(frames)} frame{'s' * (len(frames) != 1)} to {folder}.")
+            try:
+                frames = [Path(shutil.move(str(frame), str(folder / frame.name))) for frame in frames]
+            except OSError as error:
+                frames = [frame for frame in frames if frame.exists()] + list(folder.glob(f"{prefix}*.rdc"))
+                for frame in frames:
+                    write_atomic(frame.with_suffix(".json"), about)
+                _status(output, "error", f"Could not move every frame to {folder} ({error}). "
+                        f"The rest are in {staging}. Your files were restored.")
+                return
         for frame in frames:
             write_atomic(frame.with_suffix(".json"), about)
         if any(read_file(client / relative) != data for relative, data in original.items()):

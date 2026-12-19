@@ -172,7 +172,7 @@ class RenderDocSessionTests(unittest.TestCase):
     INI = b"[ShadowProxy]\r\nEnabled=1\r\nLogLevel=0\r\n"
     BUILD = b"build with RenderDoc: loaded"
 
-    def run_session(self, steps, log=b"RenderDoc: loaded, F10 captures", installed=True, mods=True):
+    def run_session(self, steps, log=b"RenderDoc: loaded, F10 captures", installed=True, mods=True, staged=False):
         """Fake one replay. Each step is what the frame file holds at the next check; b"" means no file."""
         with tempfile.TemporaryDirectory() as tmp:
             client = Path(tmp).resolve()
@@ -185,6 +185,7 @@ class RenderDocSessionTests(unittest.TestCase):
             for name, data in files.items():
                 (client / name).write_bytes(data)
             folder, seen, messages = client / "frames", {}, []
+            stage = client / "stage" if staged else folder
 
             def play(_client, _replay, env, *, mods):
                 seen.update(mods=mods, dll=(client / capture_session.DLL).read_bytes(),
@@ -201,7 +202,8 @@ class RenderDocSessionTests(unittest.TestCase):
 
             status = capture_session._status
             with mock.patch.multiple(capture_session, PROXY_BUILD=build, open_replay=play,
-                                     ensure_wot_not_running=mock.DEFAULT, ensure_dll_is_ours=mock.DEFAULT), \
+                                     ensure_wot_not_running=mock.DEFAULT, ensure_dll_is_ours=mock.DEFAULT,
+                                     staging_folder=lambda _folder: stage), \
                  mock.patch.object(capture_session.time, "sleep"), \
                  mock.patch.object(capture_session, "_status", side_effect=lambda out, state, text, **extra: (
                      messages.append(text), status(out, state, text, **extra))):
@@ -231,6 +233,17 @@ class RenderDocSessionTests(unittest.TestCase):
         messages = self.run_session([b"", b"a", b"ab", b"ab", b"ab"])[1]
         self.assertEqual([m.split(".")[0] for m in messages[2:4]], ["Saving the frame", "Saved 1 frame"])
         self.assertEqual(len(messages), 5)
+
+    def test_frames_saved_on_the_fast_drive_move_to_the_capture_folder(self):
+        done, messages, _, about = self.run_session([b"frame"], staged=True)
+        self.assertEqual(done["state"], "finished")
+        self.assertEqual(Path(done["path"]).parent.name, "frames")
+        self.assertTrue(any(m.startswith("Moving 1 frame to") for m in messages))
+        self.assertEqual(len(about), 1)
+
+    def test_staging_stays_in_the_capture_folder_on_the_same_drive(self):
+        folder = capture_session.ROOT / "scratch" / "frames"
+        self.assertEqual(capture_session.staging_folder(folder), folder)
 
     def test_without_mods_starts_the_game_in_safe_mode(self):
         with tempfile.TemporaryDirectory() as tmp, \

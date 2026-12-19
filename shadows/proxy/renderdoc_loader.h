@@ -4,6 +4,7 @@
 // It does nothing unless unified/web/capture_session.py started the game with these variables:
 //   WOTGIM_RENDERDOC      path of renderdoc.dll
 //   WOTGIM_RENDERDOC_OUT  path prefix of the saved frames
+//   WOTGIM_RENDERDOC_FRAMES  optional, frames per F11 burst (2-64, default 8)
 //
 // RenderDoc has to sit below the proxy, or it would save the shadow maps before they are enlarged:
 //   - The game creates two probe devices and then the one it draws with. RenderDoc hooks the game's
@@ -99,6 +100,39 @@ static HMODULE LoadWithoutNetwork(const wchar_t* dll) {
     return module;
 }
 
+// F11 saves WOTGIM_RENDERDOC_FRAMES (default 8) consecutive frames, one .rdc each, for temporal work.
+// RenderDoc's own key handling only does single frames, so a small thread polls F11 while the game has focus.
+static RENDERDOC_API_1_6_0* g_rdApi = nullptr;
+static uint32_t g_rdBurstFrames = 8;
+
+static DWORD WINAPI RenderDocBurstKeyThread(void*) {
+    bool wasDown = false;
+    for (;;) {
+        Sleep(20);
+        DWORD pid = 0;
+        GetWindowThreadProcessId(GetForegroundWindow(), &pid);
+        const bool down = pid == GetCurrentProcessId() && (GetAsyncKeyState(VK_F11) & 0x8000) != 0;
+        if (down && !wasDown && !g_rdApi->IsFrameCapturing()) {
+            g_rdApi->TriggerMultiFrameCapture(g_rdBurstFrames);
+            ProxyLog(1, "RenderDoc: F11 burst of %u frames", g_rdBurstFrames);
+        }
+        wasDown = down;
+    }
+}
+
+static void StartRenderDocBurstKey(RENDERDOC_API_1_6_0* api) {
+    wchar_t text[16];
+    const DWORD n = GetEnvironmentVariableW(L"WOTGIM_RENDERDOC_FRAMES", text, 16);
+    if (n > 0 && n < 16) {
+        const unsigned long v = wcstoul(text, nullptr, 10);
+        if (v >= 2 && v <= 64) g_rdBurstFrames = static_cast<uint32_t>(v);
+    }
+    g_rdApi = api;
+    if (HANDLE thread = CreateThread(nullptr, 0, RenderDocBurstKeyThread, nullptr, 0, nullptr)) {
+        CloseHandle(thread);
+    }
+}
+
 static void LoadRenderDoc(const wchar_t* dll) {
     HMODULE module = LoadWithoutNetwork(dll);
     auto getApi = module ? reinterpret_cast<pRENDERDOC_GetAPI>(
@@ -126,7 +160,8 @@ static void LoadRenderDoc(const wchar_t* dll) {
     g_realCreateDevice = reinterpret_cast<PFN_D3D11_CREATE_DEVICE>(GetProcAddress(g_realD3D11, "D3D11CreateDevice"));
     g_realCreateDeviceAndSwapChain = reinterpret_cast<PFN_D3D11_CREATE_DEVICE_AND_SWAP_CHAIN>(
         GetProcAddress(g_realD3D11, "D3D11CreateDeviceAndSwapChain"));
-    ProxyLog(1, "RenderDoc: loaded, F10 captures");
+    StartRenderDocBurstKey(api);
+    ProxyLog(1, "RenderDoc: loaded, F10 captures one frame, F11 %u in a row", g_rdBurstFrames);
 }
 
 // Call first in both create functions. `caller` is the game's return address.
