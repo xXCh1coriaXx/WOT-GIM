@@ -363,7 +363,10 @@ def proxy_source_id(folder: Path = PROXY_DIR) -> str:
 
 def write_build_header() -> str:
     def git(*args):
-        return subprocess.check_output(["git", *args], cwd=PROXY_DIR, stderr=subprocess.DEVNULL).strip()
+        return subprocess.check_output(
+            ["git", *args], cwd=PROXY_DIR, stderr=subprocess.DEVNULL,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        ).strip()
 
     try:
         commit = git("rev-parse", "HEAD").decode("ascii")[:12]
