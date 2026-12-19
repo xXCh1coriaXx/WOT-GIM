@@ -393,7 +393,8 @@ bool ShouldWrapCaller(HMODULE /*selfModule*/, void* returnAddress) {
 }
 
 void ProxyLog(int level, const char* fmt, ...) {
-    if (level > g_config.logLevel || g_logFile == INVALID_HANDLE_VALUE) {
+    // Level zero is reserved for explicit developer shader trials.
+    if (level != 0 && (level > g_config.logLevel || g_logFile == INVALID_HANDLE_VALUE)) {
         return;
     }
 
@@ -432,6 +433,11 @@ void ProxyLog(int level, const char* fmt, ...) {
         msgBuf[totalLen++] = '\n';
     }
 
+    if (level == 0 && g_logFile == INVALID_HANDLE_VALUE) {
+        msgBuf[totalLen] = '\0';
+        OutputDebugStringA(msgBuf);
+        return;
+    }
     AcquireSRWLockExclusive(&g_logLock);
     if (g_logFile != INVALID_HANDLE_VALUE) {
         DWORD written = 0;
