@@ -41,6 +41,11 @@ class StageTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "no reflection patch"):
             asm_kernel.patch_ssr_dxbc(b"", 3)
 
+    def test_other_taa_stages_are_refused(self):
+        for stage in (2, 6, 9):  # other resolve variants, the half-res scalar TAA, the input pass
+            with self.assertRaisesRegex(ValueError, "no anti-aliasing patch"):
+                asm_kernel.patch_taa_dxbc(b"", stage)
+
     def test_other_stages_are_refused(self):
         for stage in (12, 19, 31):  # lower shadow quality, and the variants the game never selects
             with self.assertRaisesRegex(ValueError, "no soft filter"):
@@ -48,6 +53,16 @@ class StageTests(unittest.TestCase):
 
 
 @unittest.skipUnless(PACKAGE.is_file(), f"World of Tanks not found at {PACKAGE}")
+def _precise_adds(program):
+    words = [int.from_bytes(program[i:i + 4], "little") for i in range(0, len(program), 4)]
+    at, count = 2, 0
+    while at < len(words):
+        opcode = words[at] & 0x7FF
+        count += opcode == 0 and bool(words[at] >> 19 & 15)  # add, precise mask in bits 19-22
+        at += words[at + 1] if opcode == 0x35 else words[at] >> 24 & 0x7F
+    return count
+
+
 class BuildTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -82,6 +97,42 @@ class BuildTests(unittest.TestCase):
         loop = ops[ops.index(0x30):ops.index(0x16)]  # loop .. endloop
         self.assertEqual(loop.count(sk.SAMPLE_L), 1)
         self.assertTrue(set(loop).isdisjoint({sk.DIV, 0x4B, 0x45}))  # div, sqrt, implicit sample
+
+    def test_only_the_taa_resolve_and_output_change(self):
+        specs = [s for s in build.EFFECT_SPECS if s.patch_fn is asm_kernel.patch_taa_dxbc]
+        self.assertEqual(len(specs), 2)
+        for spec in specs:
+            with self.subTest(spec.path), ZipFile(PACKAGE) as package, mock.patch("builtins.print"):
+                stock = package.read(spec.path)
+                before, after = _stages(stock), _stages(build.build_effect(spec, stock))
+                self.assertEqual([i for i, (a, b) in enumerate(zip(before, after, strict=True)) if a != b], [1, 10])
+                resolve = list(map(sk._opcode, sk._parse_program(sk._read_chunks(after[1])[b"SHDR"])[1]))
+                self.assertEqual(resolve.count(sk.SAMPLE_L), 21)  # 9 colour, 6 depth, motion, 5 history
+
+    def test_the_lean_shadow_resolves_keep_the_stock_interface(self):
+        for name, expected, lean in (("dynamic_shadows", set(range(1, 17)) | {18}, {7, 18}), ("volumetric_shadows", {1}, {1})):
+            specs = [s for s in build.EFFECT_SPECS if f"/{name}." in s.path]
+            self.assertEqual(len(specs), 2)
+            for spec in specs:
+                with self.subTest(spec.path), ZipFile(PACKAGE) as package, mock.patch("builtins.print"):
+                    stock = package.read(spec.path)
+                    before, after = _stages(stock), _stages(build.build_effect(spec, stock))
+                self.assertEqual({i for i, pair in enumerate(zip(before, after, strict=True)) if pair[0] != pair[1]}, expected)
+                for index in lean:
+                    old, new = asm_kernel._chunks(before[index]), asm_kernel._chunks(after[index])
+                    for chunk in (b"RDEF", b"ISGN", b"OSGN"):
+                        self.assertEqual(old[chunk], new[chunk])
+                    # The vehicle filter must stay strict (instructions marked precise), or its edges change.
+                    self.assertEqual(_precise_adds(new[b"SHEX"]) > 0, index == 7)
+
+    def test_a_changed_vehicle_shadow_program_is_refused(self):
+        with ZipFile(PACKAGE) as package:
+            stock = _stages(package.read(build.EFFECT_SPECS[0].path))
+        for stage, other in ((7, 8), (18, 17)):
+            with self.subTest(stage), self.assertRaisesRegex(ValueError, "verified EU shader"):
+                asm_kernel.patch_dynamic_dxbc(stock[other], stage)
+        with self.assertRaisesRegex(ValueError, "no resolve"):
+            asm_kernel.patch_volumetric_dxbc(b"", 0)
 
     def test_a_shader_with_other_inputs_is_refused(self):
         stock = _stages(self.stock[0][1])[17]

@@ -255,6 +255,14 @@ mod tests {
         assert!(migrated.get("camo_textures").is_none());
         assert_eq!(migrated["shadows"]["screen_space_reflections"], false);
 
+        for (ssr, v2, atlas) in [(false, false, true), (true, false, true), (false, true, true), (true, true, false)] {
+            let sh = normalize_shadows(Some(&json!({
+                "screen_space_reflections": ssr, "ssr_v2": v2, "universal_atlas": atlas
+            })));
+            assert_eq!(sh["screen_space_reflections"], ssr || v2);
+            assert_eq!(sh["ssr_v2"], (ssr || v2) && atlas);
+        }
+
         let bak = dir.path().join("config.v0.bak.json");
         assert!(bak.is_file());
         let bak_raw: Value = serde_json::from_str(&fs::read_to_string(&bak).unwrap()).unwrap();

@@ -12,13 +12,22 @@ of the verified EU effect. Both patches keep the original signatures.
 
 import ctypes
 from functools import lru_cache
+from hashlib import sha256
 from pathlib import Path
 from struct import unpack_from
 
+from shadows import shadow_kernel
 from shadows.shadow_kernel import _read_chunks, _write_chunks
 
 SSR_SOURCES = {2: Path(__file__).with_name("ssr_resolve.hlsl"), 8: Path(__file__).with_name("ssr.hlsl")}
+# TSSAA: #1 resolve, #10 output + sharpen. Identical stages in taa.10 and taa.11.
+TAA_SOURCES = {1: Path(__file__).with_name("taa_resolve.hlsl"), 10: Path(__file__).with_name("taa_post.hlsl")}
 ASM_SOURCE = Path(__file__).with_name("asm_soft.hlsl")
+# Same picture as the bytecode they replace, for less GPU time. Stage 1 of volumetric_shadows is guarded by
+# its effect digest, the dynamic_shadows stages by the program digests of shadow_kernel.
+RESOLVE_SOURCE = Path(__file__).with_name("shadow_resolve.hlsl")
+DYNAMIC_RESOLVE_STAGES = frozenset((7, 18))
+VOLUMETRIC_RESOLVE_STAGE = 1
 # stage: (cloud layers, fades to the distant tiles)
 ASM_STAGES = {13: (0, 1), 14: (0, 0), 15: (1, 1), 16: (1, 0), 17: (2, 1), 18: (2, 0)}
 ASM_CONSTANTS = {
@@ -29,6 +38,7 @@ ASM_CONSTANTS = {
 CLOUD_CONSTANTS = ("g_cloudsShadowParams", "g_cloudsShadowProjMat0", "g_cloudsShadowProjMat1")
 INPUT_CBUFFER, INPUT_TEXTURE, INPUT_SAMPLER = 0, 2, 3
 D3DCOMPILE_OPTIMIZATION_LEVEL3 = 1 << 15
+D3DCOMPILE_IEEE_STRICTNESS = 1 << 13
 
 
 def _text(data: bytes, offset: int) -> str:
@@ -90,11 +100,11 @@ def _blob_bytes(blob: ctypes.c_void_p) -> bytes:
 
 
 @lru_cache(maxsize=32)
-def _compile(source: bytes, profile: bytes) -> bytes:
+def _compile(source: bytes, profile: bytes, strict: bool = False) -> bytes:
     code, errors = ctypes.c_void_p(), ctypes.c_void_p()
     result = ctypes.WinDLL("d3dcompiler_47.dll").D3DCompile(
         source, ctypes.c_size_t(len(source)), None, None, None, b"main", profile,
-        D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, ctypes.byref(code), ctypes.byref(errors),
+        D3DCOMPILE_OPTIMIZATION_LEVEL3 | (D3DCOMPILE_IEEE_STRICTNESS if strict else 0), 0, ctypes.byref(code), ctypes.byref(errors),
     )
     messages = _blob_bytes(errors).decode("utf-8", "replace").strip("\0\n ")
     if result < 0:
@@ -128,9 +138,51 @@ def patch_ssr_dxbc(stock: bytes, stage_index: int) -> bytes:
     return replace_program(_read_chunks(stock), SSR_SOURCES[stage_index].read_bytes(), b"ps_4_0")
 
 
-def replace_program(chunks, source: bytes, profile: bytes) -> bytes:
+def patch_taa_dxbc(stock: bytes, stage_index: int) -> bytes:
+    """EU taa.10/.11 stages 1 and 10 have fixed offsets and slots, guarded by the effect digest."""
+    if stage_index not in TAA_SOURCES:
+        raise ValueError(f"TAA stage {stage_index} has no anti-aliasing patch")
+    return replace_program(_read_chunks(stock), TAA_SOURCES[stage_index].read_bytes(), b"ps_4_0")
+
+
+def _resolve_defines(stage_index: int) -> dict[str, str]:
+    """The filter constants of shadow_kernel, so both versions of a stage stay the same filter."""
+    sk = shadow_kernel
+    return {name: repr(value) for name, value in {
+        "STAGE": stage_index,
+        "BLEND_MIN": sk.NEAR_BLEND_MIN_METRES, "NEAR_SHARE": sk.NEAR_BLEND_SHARE, "NEAR_MAX": sk.NEAR_BLEND_MAX_METRES,
+        "MIDDLE_SHARE": sk.MIDDLE_BLEND_SHARE, "MIDDLE_MAX": sk.STOCK_MIDDLE_BLEND_METRES,
+        "SLOPE_BIAS": sk.RECEIVER_SLOPE_BIAS, "BIAS_LIMIT": sk.RECEIVER_BIAS_LIMIT,
+        "STOCK_BIAS_LIMIT": sk.STOCK_ATLAS_BIAS_LIMIT, "SCALED_TEXEL": 1.0 / sk.SCALED_ATLAS_MIN_WIDTH,
+        "SHARPNESS": (sk.DYNAMIC_TAPS - 1) / sk.SHARP_EDGE_PIXELS, "SHARPEN_PASSES": sk.SHARPEN_PASSES,
+    }.items()} | {"BOUNDS_MARGIN": "float2(%r, %r)" % sk.BOUNDS_MARGIN}
+
+
+def _resolve(stock: bytes, stage_index: int, strict: bool) -> bytes:
+    header = "".join(f"#define {name} {value}\n" for name, value in _resolve_defines(stage_index).items())
+    return replace_program(_read_chunks(stock), header.encode("ascii") + RESOLVE_SOURCE.read_bytes(), b"ps_5_0", strict)
+
+
+def patch_dynamic_dxbc(stock: bytes, stage_index: int) -> bytes:
+    """The vehicle and tree shadow stages the game runs at high quality from HLSL, the others as bytecode patches."""
+    if stage_index not in DYNAMIC_RESOLVE_STAGES:
+        return shadow_kernel.patch_dxbc(stock, stage_index)
+    if sha256(_read_chunks(stock)[b"SHDR"]).hexdigest() != shadow_kernel.STOCK_LAYOUTS[stage_index].program_sha256:
+        raise ValueError("Stock shader program does not match the verified EU shader")
+    # The vehicle filter compares depths a fraction of a millimetre apart: without strict maths the driver
+    # fuses operations and thousands of edge pixels change. The tree stage is the same either way.
+    return _resolve(stock, stage_index, strict=stage_index == 7)
+
+
+def patch_volumetric_dxbc(stock: bytes, stage_index: int) -> bytes:
+    if stage_index != VOLUMETRIC_RESOLVE_STAGE:
+        raise ValueError(f"Volumetric shadow stage {stage_index} has no resolve")
+    return _resolve(stock, stage_index, strict=False)
+
+
+def replace_program(chunks, source: bytes, profile: bytes, strict: bool = False) -> bytes:
     """Compile the HLSL and keep the original reflection and stage interface."""
-    built = _chunks(_compile(source, profile))
+    built = _chunks(_compile(source, profile, strict))
     program = b"SHDR" if profile == b"ps_4_0" else b"SHEX"
     for name in (b"ISGN", b"OSGN"):
         if _registers(built[name]) != _registers(chunks[name]):

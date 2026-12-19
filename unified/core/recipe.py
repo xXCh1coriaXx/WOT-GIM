@@ -248,8 +248,9 @@ def _core_config_signature(game_dir: str, config: Dict[str, Any]) -> str:
                      "unified/garage_sync/mod_wotgim_own_tank.py",
                      "unified/garage_sync/py27_pyc.py",
                      "shadows/asm_kernel.py", "shadows/asm_soft.hlsl", "shadows/build.py", "shadows/effect.py",
-                     "shadows/particle_kernel.py", "shadows/shadow_kernel.py",
+                     "shadows/particle_kernel.py", "shadows/shadow_kernel.py", "shadows/shadow_resolve.hlsl",
                      "shadows/ssr.hlsl", "shadows/ssr_resolve.hlsl",
+                     "shadows/taa_resolve.hlsl", "shadows/taa_post.hlsl",
                      "shadows/patch_water_effects.py", "shadows/patch_xml_optimizations.py",
                      "textures/scripts/wot_common.py", "textures/scripts/packed_xml.py"):
         path = os.path.join(REPO_ROOT, relative)

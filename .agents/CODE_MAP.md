@@ -1,10 +1,10 @@
 # CODE_MAP
 
 ## unified/
-core/config.py: normalize_shadows:25,effective_compute_mode:38,+1
+core/config.py: normalize_shadows:25,effective_compute_mode:46,+1
 core/deployer.py: ClientDeploymentTarget:82,apply_native_profile:115,+4
 core/errors.py: ErrorCode:8,GimError:24,+8
-core/migrations.py: migrate_config_dict:115,backup_config_file:173,+1
+core/migrations.py: migrate_config_dict:123,backup_config_file:181,+1
 core/planner.py: particle_override_conflicts:80,core_archive_matches:141,+13
 core/publish.py: Package:43,meta_owner:49,+12
 core/recipe.py: client_matches_manifest:58,effective_core_shadows:69,+1
@@ -19,7 +19,7 @@ garage_sync/mod_wotgim_own_tank.py: shm_mapping_name:66,merge_bounds:94,+6
 garage_sync/py27_pyc.py: check_py27_source_syntax:18,build_py27_exec_pyc:85
 garage_sync/reader.py: load_garage_snapshot:29,equipped_styles:44,+1
 inspector/capture_api.py: capture_folder:21,picture:65,+2
-inspector/capture_session.py: open_replay:29,run_capture:70,+1
+inspector/capture_session.py: staging_folder:34,open_replay:46,+2
 replay_lab/blast_wave.py: replay_path:77,evaluate:160,+6
 replay_lab/fsr_mods.py: foreign_files:36,stage:48,+2
 replay_lab/fsr_replay.py: problem:92,status:121,+4
@@ -39,13 +39,13 @@ replay_lab/studio/path.py: frozen:20,seconds:25,+2
 replay_lab/studio/tabs.py: Tabs:42
 replay_lab/studio/tank.py: clear_cache:43,detect_cupola:122,+10
 replay_lab/studio_art.py: dds:26,font:41,+1
-running_instances.py: running_process_names:85,is_process_running:104,+3
+running_instances.py: running_process_names:85,is_process_running:104,+4
 setup_assistant.py: directml_version:55,webview2_version:77,+5
-types.py: ShadowsConfig:6,Config:23,+2
+types.py: ShadowsConfig:6,Config:28,+2
 unified_core.py: main:109
 uninstall_restore.py: main:8
-verify_unified.py: get_git_info:92,get_unified_status:591,+2
-worker.py: build_parser:876,main:941
+verify_unified.py: get_git_info:92,get_unified_status:601,+2
+worker.py: build_parser:931,main:996
 
 ## textures/scripts/
 app_paths.py: is_installed:46,resolve_data_root:51,+6
@@ -72,17 +72,17 @@ wot_locate.py: is_game_dir:19,find_game_dirs:65,+2
 wot_lock.py: mutation_lock:13,remove_stale_build_temp_files:40
 
 ## shadows/
-asm_kernel.py: patch_asm_dxbc:114,patch_ssr_dxbc:124,+1
-build.py: package_recipe:53,EffectSpec:66,+17
+asm_kernel.py: patch_asm_dxbc:124,patch_ssr_dxbc:134,+4
+build.py: package_recipe:64,EffectSpec:77,+17
 cpu_opt/build_cpu_opt.py: verify_cpu_opt_pe:32,build_artifacts:57,+5
 effect.py: extract_stages:87,replace_stages:92
-exe_patches.py: split_lambdas:77,BinaryInspection:159,+3
+exe_patches.py: split_lambdas:79,BinaryInspection:164,+3
 particle_kernel.py: particle_specs:26,patch_dxbc:78
 patch_water_effects.py: count_water_delta_selectors:105,patch_trackslip_bytes:179,+5
 patch_xml_optimizations.py: has_4k_texture_mods:167,inspect_engine_config:245,+9
 profile_apply.py: shader_resources:78,shader_variant:84,+11
 profile_transaction.py: profile_lock:18,read_file:34,+1
-proxy_config.py: ProxySettings:28,load_ini:54,+1
+proxy_config.py: ProxySettings:28,load_ini:59,+1
 resource_probe.py: compile_resource_probe:43
 shadow_kernel.py: FilterRegisters:41,StockLayout:62,+3
 terrain_kernel.py: patch_terrain_dxbc:27
@@ -97,27 +97,27 @@ shaders.py: game_files:26,stock_shader:39,+7
 
 ## unified/gui_static/
 app.js: -
-comparison.js: loadTextureImage:5,syncViewportPannable:21,+11
+comparison.js: loadTextureImage:5,syncViewportPannable:21,+14
 js/api.js: getSession:3,apiFetch:22,+1
 js/apply.js: countGraphicsOptions:8,joinNames:12,+16
 js/core.js: cloneConfig:26,arraysEqual:30,+29
 js/dashboard.js: -
 js/draft.js: -
 js/events.js: -
-js/graphics_schema.js: getGraphicsSchema:210,programOptionKeys:214,+2
+js/graphics_schema.js: getGraphicsSchema:283,programOptionKeys:287,+2
 js/inspector.js: -
 js/replay_list.js: replayDate:13,pad2:23,+17
 js/replays.js: -
 js/settings.js: setRadio:25,radioValue:29,+40
 js/settings_model.js: nextSettingsSection:9,setupNeedsAttention:23,+11
 js/shadows.js: -
-js/shell.js: historyPayload:20,replaceHistoryState:30,+31
-js/state.js: escapeHtml:65,formatBytes:73,+2
+js/shell.js: historyPayload:20,replaceHistoryState:30,+32
+js/state.js: escapeHtml:66,formatBytes:74,+2
 js/tanks.js: romanTier:18,nationLabel:23,+9
 js/vehicles.js: -
 
 ## rust/crates/
-wotgim-core/src/config.rs: config_io_lock:52,fixed_models_json:56,+28
+wotgim-core/src/config.rs: config_io_lock:56,fixed_models_json:60,+28
 wotgim-core/src/dds.rs: DdsHeader:12,encoding_name:25,+18
 wotgim-core/src/error.rs: ErrorCode:9,as_str:26,+13
 wotgim-core/src/install_health.rs: install_health:19
@@ -128,9 +128,9 @@ wotgim-core/src/paths.rs: StoragePaths:16,DirUsage:25,+27
 wotgim-core/src/pkg_index.rs: VehicleCatalogEntry:21,TankTextureInfo:32,+19
 wotgim-core/src/replays.rs: BattleResult:22,ReplayMetadata:30,+7
 wotgim-core/src/schema.rs: GraphicsOptionDef:12,GraphicsSchema:40,+16
-wotgim-core/src/status.rs: sha256_file_cached:85,WotmodMeta:118,+15
-wotgim-core/src/win32.rs: DxgiAdapterInfo:7,ProcessMemoryInfo:18,+23
+wotgim-core/src/status.rs: sha256_file_cached:85,WotmodMeta:118,+16
+wotgim-core/src/win32.rs: DxgiAdapterInfo:7,ProcessMemoryInfo:18,+29
 wotgim-core/src/worker.rs: JobRecord:22,to_json:33,+16
 wotgim-host/build.rs: main:170
 wotgim-host/src/http_server.rs: HostCallbacks:56,HeadlessCallbacks:63,+8
-wotgim-host/src/main.rs: main:362
+wotgim-host/src/main.rs: main:414

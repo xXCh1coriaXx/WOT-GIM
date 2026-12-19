@@ -147,6 +147,10 @@ def apply_native_profile(game_dir: str, config: Dict[str, Any], out_dir: str = D
         scenery_distance_detail=bool(shadows.get("sharp_scenery_shadows", False)),
         sniper_shadow_focus=bool(shadows.get("sniper_shadow_focus", shadows.get("universal_atlas", False))),
         own_tank_sss=bool(shadows.get("own_tank_sss", False)),
+        fast_taa=bool(shadows.get("fast_taa", False)),
+        taa_sharpness=max(0, min(10, int(shadows.get("taa_sharpness", 0)))),
+        foliage_cull=bool(shadows.get("foliage_cull", False)),
+        ssr_v2=bool(shadows.get("ssr_v2", False)),
         cpu_opt=bool(shadows.get("cpu_opt", False)),
         log_level=1 if shadows.get("diagnostic_logs", True) else 0,
     )

@@ -80,9 +80,17 @@ ProxyConfig g_config = {
     1,        // logLevel
     0,        // frontCullVsCount
     {},       // frontCullVs
+    0,        // zoomCullVsCount
+    {},       // zoomCullVs
+    -1.0f,    // testZoomFade
     true,     // sniperShadowFocus
     false,    // sceneryDistanceDetail
-    false     // ownTankSSS
+    false,    // ownTankSSS
+    true,     // fastTaa
+    0,        // taaSharpness
+    false,    // taaJitter16
+    false,    // ssrV2
+    false     // foliageCull
 };
 
 INIT_ONCE g_initOnce = INIT_ONCE_STATIC_INIT;
@@ -104,6 +112,24 @@ float ClampFloat(float v, float lo, float hi, float defVal) {
     if (v < lo) return lo;
     if (v > hi) return hi;
     return v;
+}
+
+// Comma-separated hex hashes, up to 16; zero and junk are skipped.
+uint32_t ParseHashList(wchar_t* list, uint64_t (&out)[16]) {
+    uint32_t count = 0;
+    for (wchar_t* p = list; *p && count < 16;) {
+        wchar_t* end = nullptr;
+        const unsigned long long h = wcstoull(p, &end, 16);
+        if (end == p) {
+            ++p;  // separator
+            continue;
+        }
+        if (h != 0) {
+            out[count++] = h;
+        }
+        p = end;
+    }
+    return count;
 }
 
 float ReadIniFloat(const wchar_t* iniPath, const wchar_t* key, float defVal) {
@@ -230,19 +256,21 @@ BOOL CALLBACK InitOnceCallback(PINIT_ONCE /*initOnce*/, PVOID param, PVOID* /*co
         g_config.sniperShadowFocus = GetPrivateProfileIntW(L"ShadowProxy", L"SniperShadowFocus", 1, iniPath) != 0;
         g_config.ownTankSSS = GetPrivateProfileIntW(L"ShadowProxy", L"OwnTankSSS", 0, iniPath) != 0;
         g_config.sceneryDistanceDetail = GetPrivateProfileIntW(L"ShadowProxy", L"SceneryDistanceDetail", 0, iniPath) != 0;
+        g_config.fastTaa = GetPrivateProfileIntW(L"ShadowProxy", L"FastTAA", 1, iniPath) != 0;
+        const UINT sharpness = GetPrivateProfileIntW(L"ShadowProxy", L"TAASharpness", 0, iniPath);
+        g_config.taaSharpness = sharpness > 10 ? 10 : sharpness;
+        g_config.taaJitter16 = GetPrivateProfileIntW(L"ShadowProxy", L"TAAJitter", 4, iniPath) == 16;
+        g_config.ssrV2 = GetPrivateProfileIntW(L"ShadowProxy", L"SSRv2", 0, iniPath) != 0;
+        g_config.foliageCull = GetPrivateProfileIntW(L"ShadowProxy", L"FoliageOcclusionCull", 0, iniPath) != 0;
         wchar_t list[512] = {};
         GetPrivateProfileStringW(L"ShadowProxy", L"FrontCullCasterVS", L"", list, 512, iniPath);
-        for (wchar_t* p = list; *p && g_config.frontCullVsCount < 16;) {
-            wchar_t* end = nullptr;
-            const unsigned long long h = wcstoull(p, &end, 16);
-            if (end == p) {
-                ++p;  // separator
-                continue;
-            }
-            if (h != 0) {
-                g_config.frontCullVs[g_config.frontCullVsCount++] = h;
-            }
-            p = end;
+        g_config.frontCullVsCount = ParseHashList(list, g_config.frontCullVs);
+        // PBS_tank_crash_colourised #515, PBS_tank_crash #515 (wrecks, frame 44399 2026-12-17).
+        GetPrivateProfileStringW(L"ShadowProxy", L"ZoomFrontCullCasterVS", L"bf57233d44d36595, fd9597e734c15dae",
+                                 list, 512, iniPath);
+        g_config.zoomCullVsCount = ParseHashList(list, g_config.zoomCullVs);
+        if (g_isTestEnv) {
+            g_config.testZoomFade = ReadIniFloat(iniPath, L"TestZoomFade", -1.0f);
         }
     }
 
@@ -279,7 +307,7 @@ BOOL CALLBACK InitOnceCallback(PINIT_ONCE /*initOnce*/, PVOID param, PVOID* /*co
 
     ProxyLog(
         1,
-        "Config: Enabled=%d, BinaryPatch=%d, AtlasScale=%u, TreeAtlasScale=%u, SceneryDistanceDetail=%d, UpgradeDepth32=%d, DepthBiasScale=%.2f, SlopeBiasScale=%.2f, CasterBiasScale=%.2f, CasterFixedBiasCancel=%.6f, DynamicShadowDistance=%.1f, TreeShadowDistance=%.1f, OwnTankSSS=%d, SniperShadowFocus=%d, WrapAllCallers=%d, LogLevel=%d",
+        "Config: Enabled=%d, BinaryPatch=%d, AtlasScale=%u, TreeAtlasScale=%u, SceneryDistanceDetail=%d, UpgradeDepth32=%d, DepthBiasScale=%.2f, SlopeBiasScale=%.2f, CasterBiasScale=%.2f, CasterFixedBiasCancel=%.6f, DynamicShadowDistance=%.1f, TreeShadowDistance=%.1f, OwnTankSSS=%d, FastTAA=%d, TAASharpness=%u, TAAJitter=%d, SSRv2=%d, SniperShadowFocus=%d, FoliageOcclusionCull=%d, WrapAllCallers=%d, LogLevel=%d",
         g_config.enabled ? 1 : 0,
         g_config.binaryPatch ? 1 : 0,
         g_config.atlasScale,
@@ -293,11 +321,19 @@ BOOL CALLBACK InitOnceCallback(PINIT_ONCE /*initOnce*/, PVOID param, PVOID* /*co
         static_cast<double>(g_config.dynamicShadowDistance),
         static_cast<double>(g_config.treeShadowDistance),
         g_config.ownTankSSS ? 1 : 0,
+        g_config.fastTaa ? 1 : 0,
+        g_config.taaSharpness,
+        g_config.taaJitter16 ? 16 : 4,
+        g_config.ssrV2 ? 1 : 0,
         g_config.sniperShadowFocus ? 1 : 0,
+        g_config.foliageCull ? 1 : 0,
         g_config.wrapAllCallers ? 1 : 0,
         g_config.logLevel);
     for (uint32_t i = 0; i < g_config.frontCullVsCount; ++i) {
         ProxyLog(1, "FrontCullCasterVS[%u]=%016llx", i, static_cast<unsigned long long>(g_config.frontCullVs[i]));
+    }
+    for (uint32_t i = 0; i < g_config.zoomCullVsCount; ++i) {
+        ProxyLog(1, "ZoomFrontCullCasterVS[%u]=%016llx", i, static_cast<unsigned long long>(g_config.zoomCullVs[i]));
     }
     if (g_isSafeMode) {
         ProxyLog(1, "Safe Mode (-safe); forwarding D3D11 without TankPort changes");

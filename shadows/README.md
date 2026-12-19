@@ -61,6 +61,7 @@ python -B proxy\build_proxy.py        # d3d11.dll, then its tests (--install, --
 - Tank shadows use four filtered reads for a 4×4 footprint. Magnified edges gain contrast gradually without a hard cutoff on faint shadows. The nearest two maps blend over 2 m. All transitions ease in and out, including the final fade at the configured range. Tree stages stay stock. See [capture results](docs/FINDINGS.md).
 - **Graphics â†’ Reflections** selects the SSR override (`std_effects/ssr.10`). The standalone builder includes it by default. Ambient occlusion uses the game's shaders.
 - `ssr.hlsl` traces up to 16 steps and fades near the screen border. `ssr_resolve.hlsl` sharpens high-confidence reflections using the existing neighbouring samples. See [measurements and limitations](docs/FINDINGS.md).
+- The vehicle, tree and particle shadow passes the game runs at high quality come from `shadow_resolve.hlsl`: same picture, 18-40% less GPU time each. They need Direct3D 11 hardware too.
 - Scenery shadows are written in HLSL (`asm_soft.hlsl`) and compiled with the Direct3D compiler in Windows. They need Direct3D 11 hardware. The app builds them with the core mod; `build.py` doesn't.
 - The proxy build checks that all 51 functions of the real `d3d11.dll` are there, then tests every atlas size.
 - Undo snapshots are in `<game>\.shadow-port\2.4.2.2`.
@@ -84,5 +85,6 @@ The file is `<game>\win64\eu_shadow_proxy.ini`. The app writes it for you, so yo
 | `CasterBiasScale` | `0.20` | Scales the bias the game adds to shadow casters |
 | `CasterFixedBiasCancel` | `0.0001` | Cancels the fixed bias in the tank shaders |
 | `FrontCullCasterVS` | empty | Tank shaders that cast shadows from their back faces, as a list of up to 16 hashes. Recommended: `b3a74bec86f9cb71, be04eb514ea30424`. Why: [FINDINGS.md](docs/FINDINGS.md). |
+| `ZoomFrontCullCasterVS` | wrecks | Like `FrontCullCasterVS`, but only while zoomed, faded in over 0.35 s. Default `bf57233d44d36595, fd9597e734c15dae` (dead tanks); empty turns it off. Needs `SniperShadowFocus`. |
 | `WrapAllCallers` | `0` | `1` also affects the in-game browser and overlays |
 | `LogLevel` | `1` | `0` off, `1` normal, `2` detailed. The log is `win64\eu_shadow_proxy.log`. |

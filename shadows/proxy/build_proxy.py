@@ -37,6 +37,9 @@ GRADING_INDEX = 10  # the pass that writes the finished picture in the captured 
 CINEMA_HLSL = PROXY_DIR / "cinematic_camera.hlsl"
 TANK_PROBE_HLSL = PROXY_DIR / "tank_probe.hlsl"
 OWN_TANK_SSS_HLSL = PROXY_DIR / "own_tank_sss.hlsl"
+FAST_TAA_HLSL = PROXY_DIR / "fast_taa.hlsl"
+SSR_V2_HLSL = [PROXY_DIR / f"ssr_v2_{part}.hlsl" for part in ("ppr", "trace", "resolve")]
+FOLIAGE_CULL_HLSL = PROXY_DIR / "foliage_cull.hlsl"
 GENERATED_DIR = DIST_PROXY_DIR / "generated"
 
 FORBIDDEN_IMPORT_PREFIXES = ("d3d11.dll", "libstdc++", "libgcc", "libwinpthread")
@@ -233,7 +236,9 @@ def write_tank_probe_header() -> Path:
     """tank_probe.hlsl, compiled into a header the proxy includes."""
     source = TANK_PROBE_HLSL.read_bytes()
     lines = ["// Made by build_proxy.py from tank_probe.hlsl. Do not edit.", "#pragma once", ""]
-    for symbol, entry, profile in (("kTankProbeVs", "vs_main", "vs_5_0"), ("kTankProbePs", "main", "ps_5_0")):
+    for symbol, entry, profile in (
+            ("kTankProbeVs", "vs_main", "vs_5_0"), ("kTankProbeSumPs", "sum_main", "ps_5_0"),
+            ("kTankProbePs", "main", "ps_5_0")):
         code = compile_hlsl(source, entry, profile, TANK_PROBE_HLSL.name)
         lines.append(f"static const unsigned char {symbol}[{len(code)}] = {{")
         lines.extend("    " + ", ".join(f"0x{b:02x}" for b in code[i:i + 16]) + "," for i in range(0, len(code), 16))
@@ -255,6 +260,59 @@ def write_own_tank_sss_header() -> Path:
         lines.append("};")
     GENERATED_DIR.mkdir(parents=True, exist_ok=True)
     header = GENERATED_DIR / "own_tank_sss_dxbc.h"
+    write_atomic(header, ("\n".join(lines) + "\n").encode("ascii"))
+    return header
+
+
+def write_fast_taa_header() -> Path:
+    """fast_taa.hlsl, compiled into a header the proxy includes."""
+    source = FAST_TAA_HLSL.read_bytes()
+    lines = ["// Made by build_proxy.py from fast_taa.hlsl. Do not edit.", "#pragma once", ""]
+    for symbol, entry, profile in (("kFastTaaResolve", "ps_resolve", "ps_5_0"), ("kFastTaaOutput", "ps_output", "ps_5_0"),
+                                   ("kFastTaaTriangle", "vs_triangle", "vs_5_0")):
+        code = compile_hlsl(source, entry, profile, FAST_TAA_HLSL.name)
+        lines.append(f"static const unsigned char {symbol}[{len(code)}] = {{")
+        lines.extend("    " + ", ".join(f"0x{b:02x}" for b in code[i:i + 16]) + "," for i in range(0, len(code), 16))
+        lines.append("};")
+    GENERATED_DIR.mkdir(parents=True, exist_ok=True)
+    header = GENERATED_DIR / "fast_taa_dxbc.h"
+    write_atomic(header, ("\n".join(lines) + "\n").encode("ascii"))
+    return header
+
+
+def write_ssr_v2_header() -> Path:
+    """ssr_v2_{ppr,trace,resolve}.hlsl, compiled into a header the proxy includes."""
+    lines = ["// Made by build_proxy.py from ssr_v2_*.hlsl. Do not edit.", "#pragma once", ""]
+    for symbol, path, entry, profile in (
+        ("kSsrV2ProjectCs", SSR_V2_HLSL[0], "project", "cs_5_0"),
+        ("kSsrV2TracePs", SSR_V2_HLSL[1], "main", "ps_5_0"),
+        ("kSsrV2ResolvePs", SSR_V2_HLSL[2], "main", "ps_5_0"),
+    ):
+        code = compile_hlsl(path.read_bytes(), entry, profile, path.name)
+        lines.append(f"static const unsigned char {symbol}[{len(code)}] = {{")
+        lines.extend("    " + ", ".join(f"0x{b:02x}" for b in code[i:i + 16]) + "," for i in range(0, len(code), 16))
+        lines.append("};")
+    GENERATED_DIR.mkdir(parents=True, exist_ok=True)
+    header = GENERATED_DIR / "ssr_v2_dxbc.h"
+    write_atomic(header, ("\n".join(lines) + "\n").encode("ascii"))
+    return header
+
+
+def write_foliage_cull_header() -> Path:
+    """foliage_cull.hlsl, compiled into a header the proxy includes."""
+    source = FOLIAGE_CULL_HLSL.read_bytes()
+    lines = ["// Made by build_proxy.py from foliage_cull.hlsl. Do not edit.", "#pragma once", ""]
+    for symbol, entry, profile in (
+        ("kFoliageGsPrepass", "gs_prepass", "gs_5_0"), ("kFoliageGsShade", "gs_shade", "gs_5_0"),
+        ("kFoliageCsCapture", "cs_capture", "cs_5_0"), ("kFoliageCsBase", "cs_base", "cs_5_0"),
+        ("kFoliageCsReduce", "cs_reduce", "cs_5_0"),
+    ):
+        code = compile_hlsl(source, entry, profile, FOLIAGE_CULL_HLSL.name)
+        lines.append(f"static const unsigned char {symbol}[{len(code)}] = {{")
+        lines.extend("    " + ", ".join(f"0x{b:02x}" for b in code[i:i + 16]) + "," for i in range(0, len(code), 16))
+        lines.append("};")
+    GENERATED_DIR.mkdir(parents=True, exist_ok=True)
+    header = GENERATED_DIR / "foliage_cull_dxbc.h"
     write_atomic(header, ("\n".join(lines) + "\n").encode("ascii"))
     return header
 
@@ -296,6 +354,9 @@ def build_artifacts(zig: Path) -> tuple[Path, Path, Path]:
     write_cinema_header()
     write_tank_probe_header()
     write_own_tank_sss_header()
+    write_fast_taa_header()
+    write_ssr_v2_header()
+    write_foliage_cull_header()
     out_dll = DIST_PROXY_DIR / "d3d11.dll"
     out_ini = DIST_PROXY_DIR / "eu_shadow_proxy.ini"
     out_test = DIST_PROXY_DIR / "test_proxy.exe"
@@ -311,6 +372,9 @@ def build_artifacts(zig: Path) -> tuple[Path, Path, Path]:
         PROXY_DIR / "cinema.cpp",
         PROXY_DIR / "sniper_focus.cpp",
         PROXY_DIR / "own_tank_sss.cpp",
+        PROXY_DIR / "fast_taa.cpp",
+        PROXY_DIR / "ssr_v2.cpp",
+        PROXY_DIR / "foliage_cull.cpp",
         PROXY_DIR / "scenery_detail.cpp",
         PROXY_DIR / "exports_fwd.S",
         PROXY_DIR / "d3d11.def",
@@ -385,7 +449,7 @@ def build_artifacts(zig: Path) -> tuple[Path, Path, Path]:
 
 def extract_patched_stage7_dxbc(client: Path) -> bytes:
     from shadows.effect import extract_stages
-    from shadows.shadow_kernel import patch_dxbc
+    from shadows.asm_kernel import patch_dynamic_dxbc
 
     shaders_pkg = client / "res" / "packages" / "shaders.pkg"
     if not shaders_pkg.is_file():
@@ -396,7 +460,7 @@ def extract_patched_stage7_dxbc(client: Path) -> bytes:
     with ZipFile(BytesIO(fxo_bytes)) as fxo:
         effect_bytes = fxo.read("effect")
     stages = extract_stages(effect_bytes)
-    return patch_dxbc(stages[STAGE7_INDEX], STAGE7_INDEX)
+    return patch_dynamic_dxbc(stages[STAGE7_INDEX], STAGE7_INDEX)
 
 
 def extract_grading_dxbc(client: Path) -> bytes:
@@ -427,6 +491,106 @@ def run_scenery_detail_test(out_test: Path, client: Path) -> None:
     run_cmd([str(out_test), "--check-scenery-detail", str(client / "win64" / "WorldOfTanks.exe")], cwd=out_test.parent)
 
 
+TAA_FXO_PATH = "shaders/anti_aliasing/taa.10.dx11.fxo"
+
+
+def run_fast_taa_test(out_dll: Path, out_test: Path, client: Path) -> None:
+    from shadows.effect import extract_stages  # noqa: PLC0415
+
+    with ZipFile(client / "res" / "packages" / "shaders.pkg") as pkg, ZipFile(BytesIO(pkg.read(TAA_FXO_PATH))) as fxo:
+        stages = extract_stages(fxo.read("effect"))
+    with ZipFile(client / "res" / "packages" / "shaders.pkg") as pkg, \
+         ZipFile(BytesIO(pkg.read("shaders/gpu_particles/resolve_oit.10.dx11.fxo"))) as fxo:
+        particle_composite = extract_stages(fxo.read("effect"))[4]
+    for mode in (1, 2, 0):  # on, on with other GPU work before #1, off
+        fast = int(mode > 0)
+        with TemporaryDirectory(prefix="eu_shadow_proxy_taa_") as tmp_dir:
+            tmp = Path(tmp_dir)
+            shutil.copy2(out_dll, tmp / "d3d11.dll")
+            shutil.copy2(out_test, tmp / "test_proxy.exe")
+            for name, index in (("pre", 9), ("resolve", 1), ("output", 10)):
+                (tmp / f"{name}.dxbc").write_bytes(stages[index])
+            (tmp / "particles.dxbc").write_bytes(particle_composite)
+            (tmp / "eu_shadow_proxy.ini").write_text(
+                f"[ShadowProxy]\nEnabled=1\nFastTAA={fast}\nTAAJitter={16 if mode == 1 else 4}\nLogLevel=2\n",
+                encoding="ascii")
+            print(f"--- Running WARP test: fast TAA (mode {mode}) ---")
+            run_cmd([str(tmp / "test_proxy.exe"), "--check-fast-taa", str(tmp), str(mode)],
+                    env={**os.environ, "EU_SHADOW_PROXY_TEST": "1"}, cwd=tmp)
+            log = (tmp / "eu_shadow_proxy.log").read_text(encoding="ascii")
+            if f"FastTAA={fast}" not in log or log.count("TAA pass ") != 4:
+                raise RuntimeError("Proxy did not log the FastTAA setting and its four passes")
+            if fast and "Fast TAA ready" not in log:
+                raise RuntimeError("Proxy did not start Fast TAA")
+            if mode == 1 and not all(f"depth history {size}" in log for size in ("64x48", "96x64")):
+                raise RuntimeError("Proxy did not follow the new screen size")
+            if ("drawn after all" in log) != (mode == 2):
+                raise RuntimeError("Proxy drew a skipped #9 at the wrong time")
+            if ("TAA jitter: 16 positions" in log) != (mode == 1):
+                raise RuntimeError("TAAJitter did not take the offset table as set")
+
+
+SSR_FXO_PATH = "shaders/std_effects/ssr.10.dx11.fxo"
+
+
+def run_ssr_v2_test(out_dll: Path, out_test: Path, client: Path) -> None:
+    from shadows.effect import extract_stages  # noqa: PLC0415
+
+    with ZipFile(client / "res" / "packages" / "shaders.pkg") as pkg, ZipFile(BytesIO(pkg.read(SSR_FXO_PATH))) as fxo:
+        stages = extract_stages(fxo.read("effect"))
+    for enabled in (1, 0):
+        with TemporaryDirectory(prefix="eu_shadow_proxy_ssr_") as tmp_dir:
+            tmp = Path(tmp_dir)
+            shutil.copy2(out_dll, tmp / "d3d11.dll")
+            shutil.copy2(out_test, tmp / "test_proxy.exe")
+            (tmp / "trace.dxbc").write_bytes(stages[8])
+            (tmp / "resolve.dxbc").write_bytes(stages[2])
+            (tmp / "eu_shadow_proxy.ini").write_text(f"[ShadowProxy]\nEnabled=1\nSSRv2={enabled}\nLogLevel=2\n",
+                                                     encoding="ascii")
+            print(f"--- Running WARP test: SSR v2 (SSRv2={enabled}) ---")
+            run_cmd([str(tmp / "test_proxy.exe"), "--check-ssr-v2", str(tmp), str(enabled)],
+                    env={**os.environ, "EU_SHADOW_PROXY_TEST": "1"}, cwd=tmp)
+            log = (tmp / "eu_shadow_proxy.log").read_text(encoding="ascii")
+            if f"SSRv2={enabled}" not in log or log.count("SSR pass ") != 2:
+                raise RuntimeError("Proxy did not log the SSRv2 setting and its two passes")
+            for line in ("SSR v2 ready", "SSR v2 planar keys 16x16"):
+                if (line in log) != bool(enabled):
+                    raise RuntimeError(f"SSR v2 log {'lacks' if enabled else 'has'}: {line}")
+            if "SSR v2 off" in log or "SSR v2 skipped" in log:
+                raise RuntimeError("SSR v2 fell back to the game's SSR in the test")
+
+
+def run_foliage_cull_test(out_dll: Path, out_test: Path, client: Path) -> None:
+    from shadows.effect import extract_stages  # noqa: PLC0415
+
+    with ZipFile(client / "res" / "packages" / "shaders.pkg") as pkg:
+        with ZipFile(BytesIO(pkg.read("shaders/speedtree/wg_spt_leaves.10.dx11.fxo"))) as fxo:
+            leaf_vs = extract_stages(fxo.read("effect"))[4]
+        with ZipFile(BytesIO(pkg.read("shaders/auxiliary/hierarchical_z.10.dx11.fxo"))) as fxo:
+            pyramid_ps = extract_stages(fxo.read("effect"))[8]
+    for enabled in (1, 0):
+        with TemporaryDirectory(prefix="eu_shadow_proxy_foliage_") as tmp_dir:
+            tmp = Path(tmp_dir)
+            shutil.copy2(out_dll, tmp / "d3d11.dll")
+            shutil.copy2(out_test, tmp / "test_proxy.exe")
+            (tmp / "leaf_vs.dxbc").write_bytes(leaf_vs)
+            (tmp / "pyramid_ps.dxbc").write_bytes(pyramid_ps)
+            (tmp / "eu_shadow_proxy.ini").write_text(
+                f"[ShadowProxy]\nEnabled=1\nFoliageOcclusionCull={enabled}\nSniperShadowFocus=0\nLogLevel=2\n",
+                encoding="ascii")
+            print(f"--- Running WARP test: foliage occlusion cull (FoliageOcclusionCull={enabled}) ---")
+            run_cmd([str(tmp / "test_proxy.exe"), "--check-foliage-cull", str(tmp), str(enabled)],
+                    env={**os.environ, "EU_SHADOW_PROXY_TEST": "1"}, cwd=tmp)
+            log = (tmp / "eu_shadow_proxy.log").read_text(encoding="ascii")
+            expected = ("Foliage cull leaf VS b5ff76de0506ac02 registered", "Depth pyramid PS registered",
+                        "Foliage cull: pyramid 256x128", "Foliage cull: first culled leaf draw (kind 1)")
+            if f"FoliageOcclusionCull={enabled}" not in log:
+                raise RuntimeError("Proxy did not log the FoliageOcclusionCull setting")
+            for line in expected:
+                if (line in log) != bool(enabled):
+                    raise RuntimeError(f"Foliage cull log {'lacks' if enabled else 'has'}: {line}")
+
+
 def run_own_tank_sss_test(out_dll: Path, out_test: Path) -> None:
     for own_tank_sss in (1, 0):
         with TemporaryDirectory(prefix="eu_shadow_proxy_sss_") as tmp_dir:
@@ -451,6 +615,9 @@ def run_own_tank_sss_test(out_dll: Path, out_test: Path) -> None:
 def run_warp_tests(out_dll: Path, out_test: Path, client: Path) -> None:
     run_cinema_test(out_dll, out_test, client)
     run_own_tank_sss_test(out_dll, out_test)
+    run_fast_taa_test(out_dll, out_test, client)
+    run_ssr_v2_test(out_dll, out_test, client)
+    run_foliage_cull_test(out_dll, out_test, client)
     run_scenery_detail_test(out_test, client)
     stage7_dxbc = extract_patched_stage7_dxbc(client)
     dll_bytes = out_dll.read_bytes()
@@ -567,6 +734,31 @@ def run_warp_tests(out_dll: Path, out_test: Path, client: Path) -> None:
                 )
                 if f"FrontCullCasterVS[1]={vs_hash}" not in log_path.read_text(encoding="ascii"):
                     raise RuntimeError("Proxy did not parse FrontCullCasterVS")
+                # Zoom-only casters: the fill pass push grows with the fade from exactly the stock depth.
+                depths = {}
+                for fade in ("0", "0.5", "1"):
+                    (tmp / "eu_shadow_proxy.ini").write_text(
+                        ini_text + f"ZoomFrontCullCasterVS={vs_hash}\nTestZoomFade={fade}\n", encoding="ascii",
+                    )
+                    print(f"--- Running WARP test scenario: {label} + ZoomFrontCullCasterVS, fade {fade} ---")
+                    out = subprocess.run(
+                        [
+                            str(tmp / "test_proxy.exe"), "--expected-scale", str(expected_scale),
+                            "--expected-tree-scale", str(expected_tree_scale),
+                            "--expect-d32", str(expect_d32),
+                            "--stage7-dxbc", str(dxbc_path), "--expect-zoom-fade", fade,
+                        ],
+                        env=env, cwd=tmp, capture_output=True, text=True,
+                        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                    )
+                    if out.returncode != 0:
+                        raise RuntimeError(f"Zoom fade {fade} test failed:\n{out.stdout}\n{out.stderr}")
+                    depths[fade] = float(out.stdout.split("zoom depth=", 1)[1].split()[0])
+                full = depths["1"] - depths["0"]
+                half = depths["0.5"] - depths["0"]
+                if not (full > 0 and 0.35 * full < half < 0.65 * full):
+                    raise RuntimeError(f"Zoom fade push does not scale with the fade: {depths}")
+                print(f"[PASS] ZoomFrontCullCasterVS fade pushes {half:.3g} / {full:.3g} at 0.5 / 1")
                 (tmp / "eu_shadow_proxy.ini").write_text(ini_text, encoding="ascii")
             if not enabled:
                 (tmp / "eu_shadow_proxy.ini").write_text(

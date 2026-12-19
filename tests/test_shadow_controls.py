@@ -35,6 +35,19 @@ class NormalizeShadowsTests(unittest.TestCase):
             self.assertEqual(core.normalize_shadows(old)[key], enabled)
             self.assertEqual(core.normalize_shadows({**old, key: not enabled})[key], not enabled)
 
+    def test_either_old_reflection_option_migrates_to_the_one_switch(self):
+        from unified.core.migrations import _normalize_shadows_dict
+
+        for normalize in (core.normalize_shadows, _normalize_shadows_dict):
+            for ssr in (False, True):
+                for v2 in (False, True):
+                    for atlas in (False, True):
+                        with self.subTest(normalize=normalize.__name__, ssr=ssr, v2=v2, atlas=atlas):
+                            got = normalize({"screen_space_reflections": ssr, "ssr_v2": v2, "universal_atlas": atlas})
+                            self.assertEqual(got["screen_space_reflections"], ssr or v2)
+                            self.assertEqual(got["ssr_v2"], (ssr or v2) and atlas)
+                            self.assertEqual(normalize(got), got)
+
     def test_removed_settings_are_dropped(self):
         old = {"profile": "universal", "cpu_io_tuning": True, "frame_pacing": True, "p_cores_only": True,
                "volumetric_godrays": True, "asm_static_shadows": True, "ambient_occlusion": True,

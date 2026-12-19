@@ -19,7 +19,7 @@ class GraphicsSchemaTests(unittest.TestCase):
         self.assertNotIn("atlas_scale", py_schema.NATIVE_FEATURE_KEYS)
         self.assertEqual(
             set(py_schema.NATIVE_FEATURE_KEYS),
-            {"exe_shadow_patch", "extend_shadow_detail", "universal_atlas", "sharp_scenery_shadows", "sniper_shadow_focus", "own_tank_sss", "cpu_opt"},
+            {"exe_shadow_patch", "extend_shadow_detail", "universal_atlas", "sharp_scenery_shadows", "sniper_shadow_focus", "own_tank_sss", "fast_taa", "foliage_cull", "ssr_v2", "cpu_opt"},
         )
         self.assertNotIn("terrain_visuals", py_schema.CLIENT_SPECIFIC_KEYS)
         self.assertIn("dynamic_shadows", py_schema.CLIENT_SPECIFIC_KEYS)

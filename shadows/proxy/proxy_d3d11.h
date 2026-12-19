@@ -10,6 +10,10 @@
 #include <new>
 
 #include "cinema.h"
+#include "config.h"
+#include "fast_taa.h"
+#include "ssr_v2.h"
+#include "foliage_cull.h"
 #include "own_tank_sss.h"
 #include "sniper_focus.h"
 #include "staging_upload.h"
@@ -45,16 +49,19 @@ public:
 
     ID3D11DeviceContext* GetProxyImmediateContextNoAddRef() const;
     // casterCull: 0 stock, 1 front faces culled, 2 the fill pass of a front-culled caster.
+    // fillStep (fill pass only): its depth push in kFillSteps, 0 = none (the stock caster again).
+    static constexpr int kFillSteps = 16;
     ID3D11RasterizerState* GetBiasAdjustedRS(ID3D11RasterizerState* stockRS, uint32_t scale, bool upgraded32,
-                                             int casterCull);
-    bool IsFrontCullVS(ID3D11VertexShader* vs) const {
+                                             int casterCull, int fillStep = kFillSteps);
+    // 0 = stock culling, 1 = FrontCullCasterVS, 2 = ZoomFrontCullCasterVS.
+    int CasterCullKind(ID3D11VertexShader* vs) const {
         const LONG n = m_frontCullVsCount;  // published after its slot is written
         for (LONG i = 0; i < n; ++i) {
             if (m_frontCullVs[i] == vs) {
-                return true;
+                return m_frontCullZoomOnly[i] ? 2 : 1;
             }
         }
-        return false;
+        return 0;
     }
     bool IsDepthPyramidPS(ID3D11PixelShader* ps) const {
         const LONG n = m_depthPyramidPsCount;  // published after its slot is written
@@ -65,7 +72,31 @@ public:
         }
         return false;
     }
-    void AfterDepthPyramid(ID3D11DeviceContext* realImmediate) { m_aimProbe.AfterPyramidDraw(m_real, realImmediate); }
+    void AfterDepthPyramid(ID3D11DeviceContext* realImmediate) {
+        if (GetProxyConfig().foliageCull) {
+            m_foliageCull.AfterEnginePyramid(m_real, realImmediate);
+        }
+        if (GetProxyConfig().sniperShadowFocus) {
+            m_aimProbe.AfterPyramidDraw(m_real, realImmediate);
+        }
+    }
+    // 0 = not a leaf VS, else foliage_cull::VsKind of it.
+    int FoliageVsKind(ID3D11VertexShader* vs) const {
+        const LONG n = m_foliageVsCount;  // published after its slot is written
+        for (LONG i = 0; i < n; ++i) {
+            if (m_foliageVs[i] == vs) {
+                return m_foliageVsKind[i];
+            }
+        }
+        return 0;
+    }
+    void NoteFoliageTargets(UINT count, ID3D11RenderTargetView* const* views, ID3D11DepthStencilView* dsv) {
+        m_foliageCull.NoteGBuffer(count, views, dsv);
+    }
+    bool BeforeFoliageDraw(ID3D11DeviceContext* ctx, int kind, ID3D11DepthStencilView* dsv) {
+        return m_foliageCull.BeforeDraw(m_real, ctx, kind, dsv);
+    }
+    void AfterFoliageDraw(ID3D11DeviceContext* ctx) { m_foliageCull.AfterDraw(ctx); }
     bool NoteDynamicShadowsDraw(ID3D11DeviceContext* realImmediate) {
         return m_ownTankSSS.NoteDynamicShadowsDraw(m_real, realImmediate);
     }
@@ -77,6 +108,7 @@ public:
     void ReleaseBorrowedTargets() {
         m_aimProbe.ReleaseBorrowedTargets();
         m_ownTankSSS.ReleaseBorrowedTargets();
+        m_foliageCull.ReleaseBorrowedTargets();
     }
     bool IsDynShadowAtlasSrv(ID3D11ShaderResourceView* srv) const {
         if (!srv) {
@@ -137,6 +169,30 @@ public:
             }
         }
     }
+    fast_taa::Stage TaaStage(ID3D11PixelShader* ps) const {
+        const LONG n = m_taaPsCount;  // published after its slot is written
+        for (LONG i = 0; i < n; ++i) {
+            if (m_taaPs[i] == ps) {
+                return m_taaPsStage[i];
+            }
+        }
+        return fast_taa::Stage::None;
+    }
+    // Before GPU work that is not a TAA pass (constant-buffer maps are fine: the game makes some between #9 and #1).
+    void FlushTaa(ID3D11DeviceContext* ctx) { m_fastTaa.Flush(ctx); }
+    bool BeforeTaaDraw(ID3D11DeviceContext* ctx, fast_taa::Stage stage) { return m_fastTaa.BeforeDraw(m_real, ctx, stage); }
+    void AfterTaaDraw(ID3D11DeviceContext* ctx, fast_taa::Stage stage) { m_fastTaa.AfterDraw(ctx, stage); }
+    ssr_v2::Stage SsrStage(ID3D11PixelShader* ps) const {
+        const LONG n = m_ssrPsCount;
+        for (LONG i = 0; i < n; ++i) {
+            if (m_ssrPs[i] == ps) {
+                return m_ssrPsStage[i];
+            }
+        }
+        return ssr_v2::Stage::None;
+    }
+    bool BeforeSsrDraw(ID3D11DeviceContext* ctx, ssr_v2::Stage stage) { return m_ssrV2.BeforeDraw(m_real, ctx, stage); }
+    void AfterSsrDraw(ID3D11DeviceContext* ctx, ssr_v2::Stage stage) { m_ssrV2.AfterDraw(ctx, stage); }
     bool IsGradingPS(ID3D11PixelShader* ps) const {
         const LONG n = m_gradingPsCount;  // published after its slot is written
         for (LONG i = 0; i < n; ++i) {
@@ -481,17 +537,33 @@ private:
     SRWLOCK m_frontCullLock;
     volatile LONG m_frontCullVsCount;
     ID3D11VertexShader* m_frontCullVs[kMaxFrontCullVs];
+    bool m_frontCullZoomOnly[kMaxFrontCullVs];  // from ZoomFrontCullCasterVS
 
     // The game's colour grading pixel shaders: the cinema filter draws after them. Same rules as above.
     static constexpr LONG kMaxGradingPs = 32;
     volatile LONG m_gradingPsCount;
     ID3D11PixelShader* m_gradingPs[kMaxGradingPs];
+    // anti_aliasing/taa #9, #1 and #10 (.10 and .11 effects): Fast TAA replaces them.
+    static constexpr LONG kMaxTaaPs = 12;
+    volatile LONG m_taaPsCount;
+    ID3D11PixelShader* m_taaPs[kMaxTaaPs];
+    fast_taa::Stage m_taaPsStage[kMaxTaaPs];
+    static constexpr LONG kMaxSsrPs = 16;
+    volatile LONG m_ssrPsCount;
+    ID3D11PixelShader* m_ssrPs[kMaxSsrPs];
+    ssr_v2::Stage m_ssrPsStage[kMaxSsrPs];
     // The depth pyramid's mip builder: the sniper focus reduces the view right after it.
     // The .10 and .11 effects may each create an object from identical bytecode.
     static constexpr LONG kMaxDepthPyramidPs = 8;
     volatile LONG m_depthPyramidPsCount;
     ID3D11PixelShader* m_depthPyramidPs[kMaxDepthPyramidPs];
     sniper_focus::AimProbe m_aimProbe;
+    // SpeedTree leaf vertex shaders for the foliage cull (foliage_cull::VsKind). Same rules as above.
+    static constexpr LONG kMaxFoliageVs = 16;
+    volatile LONG m_foliageVsCount;
+    ID3D11VertexShader* m_foliageVs[kMaxFoliageVs];
+    int m_foliageVsKind[kMaxFoliageVs];
+    foliage_cull::Pass m_foliageCull;
     static constexpr LONG kMaxPerViewCbs = 32;
     volatile LONG m_perViewCbCacheCount;
     ID3D11Resource* m_perViewCbCache[kMaxPerViewCbs];
@@ -508,6 +580,8 @@ private:
     ID3D11ShaderResourceView* volatile m_dynAtlasSrvs[kMaxDynAtlasSrvs];
     own_tank_sss::Pass m_ownTankSSS;
     cinema::Filter m_cinema;
+    fast_taa::Pass m_fastTaa;
+    ssr_v2::Pass m_ssrV2;
 };
 
 class ProxyDXGIDevice final : public IDXGIDevice1 {
@@ -811,11 +885,17 @@ private:
     uint32_t m_activeAtlasHeight;
     bool m_inShadowPass;
     bool m_activeShadowUpgraded32;
-    bool m_frontCull;  // bound VS is a FrontCullCasterVS
+    bool m_frontCull;  // bound VS is a FrontCullCasterVS (or a zoom-only one, faded in)
+    int m_fillStep;    // its fill pass push, ProxyDevice::kFillSteps for FrontCullCasterVS
+    void UpdateCasterCull(ID3D11VertexShader* vs);
     bool m_gradingBound;  // bound PS is the game's colour grading (immediate context only)
     bool m_pyramidBound;  // bound PS builds the depth pyramid (immediate context only)
     bool m_pyramidPending;  // first pyramid draw of this run not seen yet
+    fast_taa::Stage m_taaStage;  // bound PS is a TAA pass (immediate context only)
+    ssr_v2::Stage m_ssrStage;  // bound PS is an SSR pass (immediate context only)
     bool m_ownTankSSS;  // immediate context && GetProxyConfig().ownTankSSS
+    int m_foliageKind;  // bound VS is a leaf VS (foliage_cull::VsKind), immediate context only
+    bool FoliageBefore();
     uint8_t m_dynAtlasBound;  // bit 0 = PS t1, bit 1 = PS t2 bound to dynamic shadow atlas SRV
     // Own-tank SSS for the current render-target binding: 0 = unchecked, 1 = pending, 2 = rejected.
     uint8_t m_sssState;
@@ -831,7 +911,9 @@ private:
     D3D11_RECT m_rawScissors[D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE];
     struct RsFastEntry {
         ID3D11RasterizerState* stockRS;
-        ID3D11RasterizerState* adjRS[3];
+        ID3D11RasterizerState* adjRS[2];  // stock-culled, front-culled caster
+        // Fill pass by push step (index 0 unused): a zoom fade switches states with no device lookup.
+        ID3D11RasterizerState* fillRS[ProxyDevice::kFillSteps + 1];
         uint32_t scale;
         bool upgraded32;
     };

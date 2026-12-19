@@ -62,7 +62,7 @@ All options below live on the **Graphics** tab (except Video memory, in **Settin
 |---|---|---|
 | **Softer tank and tree shadows** | Mod package | Smoother shadow edges on tanks and foliage. |
 | **Soft building shadows** | Mod package | Contact-hardening shadows on buildings, bridges, and distant trees. Needs **Shadow Quality: Maximum**. |
-| **Extended screen-space reflections (SSR)** | Mod package | Finer reflection detail and stronger reflections near screen edges (independent of tank shadows). |
+| **Better reflections (SSR v2.5)** | Mod package | With **High-resolution shadows** on, the native proxy runs SSR v2.5: exact water reflections up to the screen sides. Without it, the packaged Extended SSR shaders are used. |
 | **Water trails for every tank** | Mod package | Tracked tanks leave wakes in shallow water. If missing, run **Tools → Rebuild everything**. |
 | **Smoother ground blending** | Mod package | Uses the RU client's terrain blending setting for smoother ground transitions. |
 | **Longer shadow distance** | Game program | Extends tank and dynamic shadows to 600 m with fixed cascade weights and stable cascade fit (`EU 2.4.2.2 #1018`). |

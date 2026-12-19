@@ -11,6 +11,10 @@ import { getGraphicsSchema, programOptionKeys } from "./graphics_schema.js";
         }
       } else if (opt.type === "bool" && opt.dom_id && $(opt.dom_id)) {
         $(opt.dom_id).checked = opt.default === true ? sh[opt.key] !== false && Boolean(sh[opt.key] ?? true) : Boolean(sh[opt.key]);
+      } else if (opt.type === "int" && opt.dom_id && $(opt.dom_id)?.type === "range") {
+        $(opt.dom_id).value = String(sh[opt.key] ?? opt.default);
+        const shown = $(`${opt.dom_id}Value`);
+        if (shown) shown.textContent = $(opt.dom_id).value;
       }
     }
 
@@ -114,6 +118,17 @@ import { getGraphicsSchema, programOptionKeys } from "./graphics_schema.js";
   }
 
   export function renderShadowFeatureChips() {
+    const ssrMode = $("shSSRMode");
+    const atlas = $("shUniversalAtlas")?.checked;
+    if (ssrMode) {
+      ssrMode.textContent = !$("shSSR")?.checked
+        ? "Stock WoT reflections selected."
+        : atlas
+          ? "Selected SSR v2.7 via High-resolution shadows."
+          : "Extended SSR selected. Turn on High-resolution shadows to use v2.7.";
+    }
+    const tier = document.querySelector('[data-option="screen_space_reflections"] .tier-badge');
+    if (tier) [tier.textContent, tier.title] = TIERS[atlas ? "program" : "mod"];
     for (const group of document.querySelectorAll("#panel-shadows .option-group")) {
       const heading = group.querySelector("h2");
       const switches = group.querySelectorAll('.option input[role="switch"]');
@@ -124,7 +139,10 @@ import { getGraphicsSchema, programOptionKeys } from "./graphics_schema.js";
     }
     const features = state.status?.shadow_features;
     document.querySelectorAll("#panel-shadows [data-sh-state]").forEach((el) => {
-      const key = el.dataset.shState;
+      let key = el.dataset.shState;
+      // The reflections switch also drives SSR v2.7 in the proxy: show that part's state until it is applied.
+      if (key === "screen_space_reflections" && state.draft?.shadows?.ssr_v2 && features?.ssr_v2
+          && features?.[key]?.state === "applied") key = "ssr_v2";
       const found = shadowChipFor(key, features?.[key], state.draft?.shadows, state.savedConfig?.shadows);
       el.innerHTML = found
         ? `<span class="pill-badge ${found.chip[0]}"${found.detail ? ` title="${escapeHtml(found.detail)}"` : ""}>${found.chip[1]}</span>`
@@ -199,7 +217,12 @@ import { getGraphicsSchema, programOptionKeys } from "./graphics_schema.js";
         out.atlas_scale = Number(document.querySelector('input[name="atlasScale"]:checked')?.value) || opt.default || 3;
       } else if (opt.type === "bool" && opt.dom_id && $(opt.dom_id)) {
         out[opt.key] = $(opt.dom_id).checked;
+      } else if (opt.type === "int" && opt.dom_id && $(opt.dom_id)?.type === "range") {
+        const value = Number($(opt.dom_id).value);
+        out[opt.key] = (opt.allowed_values || []).includes(value) ? value : opt.default;
       }
     }
+    // One switch: SSR v2.7 in the proxy when High-resolution shadows is on, else the Extended SSR shaders.
+    out.ssr_v2 = Boolean(out.screen_space_reflections && out.universal_atlas);
     return out;
   }

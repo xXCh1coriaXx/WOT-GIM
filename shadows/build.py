@@ -13,11 +13,22 @@ import xml.etree.ElementTree as ET
 from zipfile import BadZipFile, ZIP_STORED, ZipFile, ZipInfo
 from zlib import crc32
 
-from shadows.asm_kernel import ASM_STAGES, SSR_SOURCES, patch_asm_dxbc, patch_ssr_dxbc
+from shadows.asm_kernel import (
+    ASM_STAGES,
+    DYNAMIC_RESOLVE_STAGES,
+    SSR_SOURCES,
+    TAA_SOURCES,
+    VOLUMETRIC_RESOLVE_STAGE,
+    patch_asm_dxbc,
+    patch_dynamic_dxbc,
+    patch_ssr_dxbc,
+    patch_taa_dxbc,
+    patch_volumetric_dxbc,
+)
 from shadows.effect import extract_stages, replace_stages
 from shadows.particle_kernel import particle_specs
 from shadows.resource_probe import MOD_RESOURCE, compile_resource_probe
-from shadows.shadow_kernel import COVERAGE_STAGE_INDICES, PATCHED_STAGE_INDICES, patch_dxbc, probe_stage
+from shadows.shadow_kernel import COVERAGE_STAGE_INDICES, PATCHED_STAGE_INDICES, probe_stage
 from shadows.terrain_kernel import TERRAIN_LITERALS, patch_terrain_dxbc
 from shadows.validate_shader import (
     CREATE_HULL_SHADER_SLOT,
@@ -56,7 +67,7 @@ def package_recipe(*source_files: str) -> bytes:
 
 
 SHADOW_RECIPE_SOURCES = (
-    "asm_kernel.py", "asm_soft.hlsl", "ssr.hlsl", "ssr_resolve.hlsl",
+    "asm_kernel.py", "asm_soft.hlsl", "shadow_resolve.hlsl", "ssr.hlsl", "ssr_resolve.hlsl", "taa_resolve.hlsl", "taa_post.hlsl",
     "build.py", "effect.py", "particle_kernel.py", "shadow_kernel.py", "terrain_kernel.py", "validate_shader.py",
 )
 SHADOW_PACKAGE_RECIPE = package_recipe(*SHADOW_RECIPE_SOURCES)
@@ -80,19 +91,21 @@ EFFECT_SPECS: tuple[EffectSpec, ...] = (
         path="shaders/shadow/dynamic_shadows.10.dx11.fxo",
         sha256=_CLIENT_MANIFEST["fxo_sha256"][0],
         stage_count=21,
-        patched_indices=PATCHED_STAGE_INDICES,
+        patched_indices=PATCHED_STAGE_INDICES | DYNAMIC_RESOLVE_STAGES,
         probe_indices=COVERAGE_STAGE_INDICES,
-        patch_fn=patch_dxbc,
+        patch_fn=patch_dynamic_dxbc,
         probe_fn=probe_stage,
+        shader_model_5=True,
     ),
     EffectSpec(
         path="shaders/shadow/dynamic_shadows.11.dx11.fxo",
         sha256=_CLIENT_MANIFEST["fxo_sha256"][1],
         stage_count=21,
-        patched_indices=PATCHED_STAGE_INDICES,
+        patched_indices=PATCHED_STAGE_INDICES | DYNAMIC_RESOLVE_STAGES,
         probe_indices=COVERAGE_STAGE_INDICES,
-        patch_fn=patch_dxbc,
+        patch_fn=patch_dynamic_dxbc,
         probe_fn=probe_stage,
+        shader_model_5=True,
     ),
     EffectSpec(
         path="shaders/std_effects/ssr.10.dx11.fxo",
@@ -102,6 +115,31 @@ EFFECT_SPECS: tuple[EffectSpec, ...] = (
         probe_indices=frozenset(SSR_SOURCES),
         patch_fn=patch_ssr_dxbc,
         probe_fn=patch_ssr_dxbc,
+    ),
+    *(
+        EffectSpec(
+            path=f"shaders/anti_aliasing/taa.{level}.dx11.fxo",
+            sha256=_CLIENT_MANIFEST["fxo_sha256"][index],
+            stage_count=11,
+            patched_indices=frozenset(TAA_SOURCES),
+            probe_indices=frozenset(TAA_SOURCES),
+            patch_fn=patch_taa_dxbc,
+            probe_fn=patch_taa_dxbc,
+        )
+        for level, index in (("10", 6), ("11", 7))
+    ),
+    *(
+        EffectSpec(
+            path=f"shaders/shadow/volumetric_shadows.{level}.dx11.fxo",
+            sha256=_CLIENT_MANIFEST["fxo_sha256"][index],
+            stage_count=3,
+            patched_indices=frozenset((VOLUMETRIC_RESOLVE_STAGE,)),
+            probe_indices=frozenset((VOLUMETRIC_RESOLVE_STAGE,)),
+            patch_fn=patch_volumetric_dxbc,
+            probe_fn=patch_volumetric_dxbc,
+            shader_model_5=True,
+        )
+        for level, index in (("10", 8), ("11", 9))
     ),
 )
 
@@ -482,6 +520,10 @@ def main() -> None:
                 scenery_distance_detail=installed_ini.scenery_distance_detail if ini_path.is_file() else False,
                 sniper_shadow_focus=installed_ini.sniper_shadow_focus if ini_path.is_file() else True,
                 own_tank_sss=installed_ini.own_tank_sss if ini_path.is_file() else False,
+                fast_taa=installed_ini.fast_taa if ini_path.is_file() else False,
+                taa_sharpness=installed_ini.taa_sharpness if ini_path.is_file() else ProxySettings().taa_sharpness,
+                foliage_cull=installed_ini.foliage_cull if ini_path.is_file() else False,
+                ssr_v2=installed_ini.ssr_v2 if ini_path.is_file() else False,
                 cpu_opt=cpu_opt_installed,
                 log_level=installed_ini.log_level if ini_path.is_file() else ProxySettings().log_level,
                 streaming_mode=streaming_mode,

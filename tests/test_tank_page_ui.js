@@ -263,6 +263,21 @@ test("Graphics: Particle optimization V3 is off for old profiles, independent an
   assert.equal(duplicate.chip[1], "Duplicate mod");
 });
 
+test("Graphics: the one reflections switch drives SSR v2.7 only with High-resolution shadows", () => {
+  const { ui, get } = load();
+  ui.renderShadows();
+  for (const [ssr, atlas] of [[true, true], [true, false], [false, true]]) {
+    ui.state.draft.shadows.ssr_v2 = true; // a stale value must not win
+    get("shSSR").checked = ssr;
+    get("shUniversalAtlas").checked = atlas;
+    ui.renderShadowFeatureChips();
+    assert.match(get("shSSRMode").textContent, !ssr ? /Stock WoT/ : atlas ? /SSR v2\.7 via/ : /Extended SSR/);
+    const next = ui.collectShadowsConfig();
+    assert.equal(next.screen_space_reflections, ssr);
+    assert.equal(next.ssr_v2, ssr && atlas);
+  }
+});
+
 test("Graphics: CPU & frame-time optimizer toggles and is gated by version", () => {
   const { ui, get } = load();
   ui.state.draft.shadows.cpu_opt = true;

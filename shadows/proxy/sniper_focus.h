@@ -17,10 +17,10 @@
 //    sphere's sunward edge lies beyond the camera, so every cascade, and its caster culling,
 //    reaches as far toward the sun as the nearest one.
 //
-// 2. Sniper layout, zoomed views. The engine's arcade splits leave the sharp tile on a 1 m strip
-//    ahead of the camera. While zoomed, the sharp tile covers a depth band across the whole
-//    screen. Tank flags anchor the fit. Occupied scene depths can shift it
-//    within a fixed projected radius. Both edges glide after a short hold.
+// 2. Adaptive vehicle layout. The sharp tile covers a whole-screen vehicle depth band.
+//    When close vehicles and a separated target are visible together, the middle tile
+//    independently covers the foreground and the sharp tile retains the target. The far
+//    tile overlaps the middle tile, covering the space between the two vehicle layers.
 //    Culling, matrices and selection boxes stay the engine's: only the slice corners change.
 namespace sniper_focus {
 
@@ -30,6 +30,10 @@ constexpr uint64_t kDepthPyramidPs = 0x433ba88fb1ce5e05ull;
 // Redirects both corner calls in the engine's stable cascade fit. Needs the stable bit for every
 // cascade (preset mask 0xFF), otherwise a cascade never reaches the hooks.
 void Install(uint8_t* exeBase);
+
+// 0..1: how far ZoomFrontCullCasterVS casters are faded in. Rises while zoomed and falls after,
+// eased over kZoomFadeMs; updated once a frame by the depth pyramid hook.
+float ZoomFade();
 
 // Hold brief occlusions, debounce changed picks and glide both edges in log depth.
 struct FocusPull {
@@ -57,6 +61,8 @@ public:
 
     static constexpr UINT kGridW = 160;
     static constexpr UINT kGridH = 90;
+    static constexpr UINT kBlockW = 16;  // pixels one instance of the sum pass covers (tank_probe.hlsl kBlock)
+    static constexpr UINT kBlockH = 8;
 
 private:
     bool EnsurePipeline(ID3D11Device* device);
@@ -65,15 +71,21 @@ private:
     static constexpr UINT kRing = 3;
     bool m_failed = false;
     ID3D11VertexShader* m_vs = nullptr;
+    ID3D11PixelShader* m_sumPs = nullptr;
     ID3D11PixelShader* m_ps = nullptr;
     ID3D11Buffer* m_cb = nullptr;
     ID3D11DepthStencilState* m_noDepth = nullptr;
+    ID3D11BlendState* m_addBlend = nullptr;
+    ID3D11RenderTargetView* m_sumsRtv = nullptr;
+    ID3D11ShaderResourceView* m_sumsSrv = nullptr;
     ID3D11Texture2D* m_grid = nullptr;
     ID3D11RenderTargetView* m_gridRtv = nullptr;
     ID3D11Texture2D* m_staging[kRing] = {};
     UINT m_next = 0;
     UINT m_filled = 0;
     FocusPull m_pull;
+    FocusPull m_middlePull;
+    float m_foregroundFar = 0.0f;  // last pick's foreground layer, 0 = no split
     ID3D11Texture2D* m_depthTex = nullptr;  // identity of the pyramid the SRV below views
     ID3D11ShaderResourceView* m_depthSrv = nullptr;
     ID3D11RenderTargetView* m_lastGBufferView = nullptr;  // identity only, not held
@@ -92,7 +104,7 @@ struct SliceInfo {
 // bit 1 = y sign, bit 2 = near/far plane.
 bool DescribeSlice(const float corners[24], SliceInfo* out);
 // Slides each corner along its own view ray so the slice spans [nearDepth, farDepth].
-bool Reslice(float corners[24], float nearDepth, float farDepth);
+bool Reslice(float corners[24], float nearDepth, float farDepth, float lateralScale = 1.0f);
 // Metres to add to the fit's sunward pull-back (which starts at the sphere centre, the corners'
 // centroid): how far that centre lies beyond the camera along the light, in 25 m steps.
 float SunwardExtension(const float corners[24]);
@@ -100,7 +112,15 @@ float SunwardExtension(const float corners[24]);
 // Depth range [*from, *to] for cascade `index` (0 = sharp tile) of a zoomed view; band
 // [bandNear, bandFar] from the focus pull, 0 = none.
 bool SniperSlice(int index, float tanHalf, float nearDist, float engineFar, float shadowDistance,
-                 float bandNear, float bandFar, float* from, float* to);
+                 float bandNear, float bandFar, float* from, float* to,
+                 float middleFar = 0.0f, bool vehicle = false);
+
+// Desired middle tile end from the primary fit, or the separate foreground layer.
+float MiddleEnd(float bandNear, float bandFar, float foregroundFar, float shadowDistance, float tanHalf);
+
+// When a split ends, keeps the middle tile over the foreground vehicle until the sharp tile's
+// near edge (smoothNear) has glided to it.
+float HandoverEnd(float middleEnd, float foregroundFar, float pickNear, float smoothNear);
 
 // One grid cell of tank_probe.hlsl.
 struct Cell {
@@ -111,7 +131,8 @@ struct Cell {
 };
 // Keep the tank fit and include nearby occupied scene layers with bounded growth.
 // Without tank support, use a centre-weighted scene histogram with a peripheral floor.
+// *foregroundFar is in/out: pass the previous pick's value (0 = no split) for split hysteresis.
 bool PickBand(const Cell* cells, int width, int height, float tanHalf, float* bandNear, float* bandFar,
-              bool* tankLock);
+              bool* tankLock, float* foregroundFar);
 
 }  // namespace sniper_focus

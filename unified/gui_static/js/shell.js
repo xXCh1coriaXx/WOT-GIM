@@ -492,6 +492,9 @@ function renderGraphicsChanges(model) {
     const before = saved.atlas_scale ?? 3;
     const after = draft.atlas_scale ?? 3;
     if (before !== after) rows.push(["Shadow detail", before + "× → " + after + "×"]);
+    const sharpBefore = saved.taa_sharpness ?? 0;
+    const sharpAfter = draft.taa_sharpness ?? 0;
+    if (sharpBefore !== sharpAfter) rows.push(["Anti-aliasing sharpness", sharpBefore + " → " + sharpAfter]);
   }
   const summary = $("graphicsChanges");
   const html = rows.map(([label, change]) =>

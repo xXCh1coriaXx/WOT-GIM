@@ -366,6 +366,7 @@ import { openTextureComparison } from "../comparison.js";
       }
     };
     $("panel-shadows").addEventListener("change", onShadowsEdit);
+    $("shTaaSharpness")?.addEventListener("input", (e) => { $("shTaaSharpnessValue").textContent = e.target.value; });
     renderTierBadges();
     $("btnStandardPreset").addEventListener("click", () => {
       if (!state.draft) return;

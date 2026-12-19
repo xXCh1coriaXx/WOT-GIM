@@ -143,19 +143,31 @@ class NearBlendTests(unittest.TestCase):
         self.assertAlmostEqual(blend(14.0), 2.1)  # arcade near box: about the old 2 m
         self.assertGreater(blend(35.0), 5.0)  # sniper focus band
         self.assertEqual(blend(400.0), sk.NEAR_BLEND_MAX_METRES)
+        self.assertAlmostEqual(blend(3.0), 0.45)  # compact close vehicle box
+
+    def test_middle_blend_keeps_distant_fade_and_scales_compact_foreground(self):
+        far = self._mul_sat(1 / 7, 1 / 7, 1 / 7, 0)
+        program = [far, far]
+        sk._shorten_middle_blend(program)
+        self.assertEqual(program[0], far)
+        self.assertEqual(program[1], sk._instruction(
+            sk.MAX, sk._dest(sk.SCRATCH, "x"), sk._constant(0, 22, "x"), sk._constant(0, 22, "y")))
+        self.assertIn(sk._instruction(sk.MUL, sk._dest(sk.SCRATCH, "x"), sk._temp(sk.SCRATCH, "x"),
+                                      sk._float_literal(sk.MIDDLE_BLEND_SHARE)), program)
 
     def test_ease_only_the_distance_weights_in_each_layout(self):
         for blended in (False, True):
             with self.subTest(blended=blended):
                 distance = sk._temp(1, "w") if blended else sk._temp(2, "x")
                 weights = [(2, "z"), (2, "z"), (4, "z")] if blended else [(2, "x")]
-                program = [self._mul_sat(0.25, 0.25, 0, 0.25)] if blended else []
+                program = [self._mul_sat(1 / 7, 1 / 7, 1 / 7, 0)] * 2 + [
+                    self._mul_sat(0.25, 0.25, 0, 0.25)] if blended else []
                 for target in weights:
                     program.append(sk._instruction(sk.ADD, sk._dest(*target), sk._neg(distance),
                                                    sk._float_literal(1)))
                 sk._ease_transitions(program, blended)
                 for i, target in enumerate(weights):
-                    start = 6 * int(blended) + 4 * i + 1
+                    start = 13 * int(blended) + 4 * i + 1
                     curve = program[start:start + 3]
                     self.assertEqual([sk._opcode(op) for op in curve], [sk.MAD, sk.MUL, sk.MUL])
                     self.assertEqual(curve[-1][1:3], sk._dest(*target))

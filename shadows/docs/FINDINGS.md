@@ -6,6 +6,7 @@
 - Dynamic shadows 1–16: 4×4 taps, up to 2 smoothsteps (`SHARPEN_PASSES`), atlas-border clamped, 15% near blend (2–8 m, `cb0[29]`). Trees unchanged.
 - `asm_soft.hlsl`: widens scenery filter by blocker distance + coarse atlas mips; clamp reads per 256-texel tile.
 - Front-cull proxy targets rigid tank casters by **VS** hash: `b3a74bec86f9cb71` (`PBS_tank_colourised`), `be04eb514ea30424` (`PBS_tank`). Never select by shared PS; exclude cut-outs. WARP tested; in-game check open.
+- Wrecks (`PBS_tank_crash*` #515 `fd9597e734c15dae`, `bf57233d44d36595`) cast front faces: 0.5 cm cap stripes lit armour (frame 44399). `ZoomFrontCullCasterVS` front-culls them only zoomed; fill push fades 0→10 cm in 0.35 s (16 steps, 0 = stock, no pop). WARP tested; in-game open.
 - Receiver-bias cap: 0.5 cm (`8.5e-6`) with front-cull; 2 cm (`3.5e-5`) <2500 atlas texels (avoids 1× bands; never apply 0.5 cm to 1×).
 - Offsets: preset table `0x3B99310` (RVA `0x3B9A910`), split focus `0x2AC5B3B`, alt `0x2AC5DD2`, focus data `0x4639F30`, caster hook/cave `0x2AC8678`/`0x38389D0`. Validate manifest per patch; keep split weights aligned.
 - FSR replay copy is stock/hash-pinned (1×, no D32/front-cull). Cinema hooks `wg_color_grading.10` PS #10–#24 on 8/10-bit targets while `cinema_filter.bin` exists; UI draws after.
@@ -19,6 +20,7 @@
 | Dynamic filtering | 4×4 taps, ≤2× contrast, border reads, 1 m blend. Replay: 0.12–0.18 ms vs 0.21–0.37 ms; error -30–86%. | In-game look, ground shape, cascades. |
 | Scenery filtering | Blocker-distance widening; coarse mips avoid extra reads. | Dotted grid, motion/tile edges. |
 | Tank casters | Back-face draw lowers bias; 2 rigid VS hashes only. | Skinned/track/destructible casters. |
+| Cost (SHD-007) | `shadow_resolve.hlsl`: #7 -18%, #18/vol #1 ~-33%. Tank probe -68%. All: -22% zoomed, -6% not. Keep #7 strict. | Live. |
 | Cascades | Cupola target query collapses near split. Patch: `max(calc, target+3 m)` before cascade 2; `0x2AC5DD2` skips query. | Wide FOV near-split; 22 B left in cave. |
 | Cascades (stable fit) | Preset +0x1D stable mask: proxy `0xFF` (stock `0xFE` crawled). Fit `0x2af7100` depth = radius + arg7 (500 m) + 15 m; `sniper_focus.cpp` hooks corner calls (`(arg9-arg6+0xA38)/36`), extends arg7 to camera, GPU 160×90 tank band (G-buf0 α 5/255) when zoomed. | Untested in game. |
 | Own-tank SSS | `OwnTankSSS` (default 0): `own_tank_sss.cpp` MAX-blends R of #2512 once per dynamic-shadow run (flushed before RT change/ClearState/non-atlas draw). OBBs from `Local\WotGimOwnTank_<pid>`; stale/absent = 18 m fallback, fresh+inactive = skip. Seqlock copy must memcpy (aliasing read 0 timestamps). WARP tested. | In-game look, cost, OBB fit. |
