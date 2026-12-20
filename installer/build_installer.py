@@ -256,6 +256,8 @@ def main() -> None:
     STAGE.mkdir(parents=True)
     py = stage_python()
     stage_packages(py)
+    for builder in ("proxy/build_proxy.py", "cpu_opt/build_cpu_opt.py"):
+        run([sys.executable, "-B", ROOT / "shadows" / builder])
     stage_app()
     stage_rust_host()
     smoke_check()

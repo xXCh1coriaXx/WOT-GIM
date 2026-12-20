@@ -455,7 +455,7 @@ def _cpu_opt_ini_log_level(ini_path: Path) -> int:
 
 def _proxy_detail_matches(ini: Any, shadows_cfg: Dict[str, Any]) -> bool:
     return (bool(getattr(ini, "own_tank_sss", False)) == bool(shadows_cfg.get("own_tank_sss", False))
-            and bool(getattr(ini, "fast_taa", True)) == bool(shadows_cfg.get("fast_taa", False))
+            and bool(getattr(ini, "fast_taa", False)) == bool(shadows_cfg.get("fast_taa", False))
             and int(getattr(ini, "taa_sharpness", 0)) == int(shadows_cfg.get("taa_sharpness", 0))
             and bool(getattr(ini, "foliage_cull", False)) == bool(shadows_cfg.get("foliage_cull", False))
             and bool(getattr(ini, "ssr_v2", False)) == bool(shadows_cfg.get("ssr_v2", False))
@@ -503,9 +503,8 @@ def _native_feature_presence(
         enabled = ini is not None and ini.enabled and getattr(ini, key, True)
         return bool(current and enabled), bool((recognized or current) and enabled)
     if key in ("own_tank_sss", "fast_taa", "foliage_cull", "ssr_v2"):
-        default = key == "fast_taa"  # the proxy runs Fast TAA when its INI has no FastTAA key
-        present = bool(ini_usable and ini.enabled and getattr(ini, key, default))
-        effect = bool(recognized and ini is not None and ini.enabled and getattr(ini, key, default))
+        present = bool(ini_usable and ini.enabled and getattr(ini, key, False))
+        effect = bool(recognized and ini is not None and ini.enabled and getattr(ini, key, False))
         return present, effect or present
     if key == "cpu_opt":
         full = bool(facts.get("current_cpu_opt") and facts.get("cpu_opt_ini_ok"))

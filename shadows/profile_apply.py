@@ -13,7 +13,7 @@ from tempfile import TemporaryDirectory
 from zipfile import BadZipFile, ZipFile
 
 from shadows.build import (
-    CLIENT_VERSION, EFFECT_SPECS, MOD_DIRECTORY, MOD_NAME, PROJECT_DIR, PROFILE_STATE,
+    CLIENT_VERSION, EFFECT_SPECS, TAA_EXPERIMENT_SPECS, MOD_DIRECTORY, MOD_NAME, PROJECT_DIR, PROFILE_STATE,
     ModPackageIndex, check_client, index_mod_packages, make_mod, scan_resource_conflicts, validate_mod_package,
 )
 from shadows.resource_probe import MOD_RESOURCE
@@ -89,6 +89,10 @@ def shader_variant(path: Path) -> tuple[str, set[str]]:
             members = set(package.namelist())
         probe = MOD_RESOURCE in members
         expected = shader_resources(probe) | (OLD_CONTACT_RESOURCES & members)
+        # Recognize the complete previous standalone layout during upgrade/removal.
+        old_taa = {f"res/{spec.path}" for spec in TAA_EXPERIMENT_SPECS}
+        if old_taa <= members:
+            expected |= old_taa
         validate_mod_package(path.read_bytes(), expected)
     except (BadZipFile, OSError, ValueError):
         return "Unrecognized package", set()

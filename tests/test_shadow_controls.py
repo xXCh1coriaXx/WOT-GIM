@@ -43,6 +43,19 @@ class NormalizeShadowsTests(unittest.TestCase):
         self.assertFalse(any("/anti_aliasing/taa." in path for path in paths))
 
 
+    def test_previous_standalone_taa_layout_can_be_upgraded(self):
+        old = {f"res/shaders/anti_aliasing/taa.{level}.dx11.fxo" for level in (10, 11)}
+        current = spg.shader_resources()
+        self.assertFalse(old & current)
+        with tempfile.TemporaryDirectory() as tmp:
+            package = Path(tmp) / spg.MOD_NAME
+            for extra in (old, set(), {"unexpected"}):
+                with zipfile.ZipFile(package, "w") as archive:
+                    for member in current | extra:
+                        archive.writestr(member, b"fixture")
+                self.assertEqual(spg.shader_variant(package)[1],
+                                 set() if "unexpected" in extra else current | extra)
+
     def test_existing_profiles_keep_their_shader_choices(self):
         for enabled in (False, True):
             old = {"dynamic_shadows": enabled}
