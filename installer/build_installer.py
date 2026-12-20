@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -124,7 +125,7 @@ def stage_packages(py: Path) -> None:
 
 
 def app_files() -> list[str]:
-    out = subprocess.run(["git", "ls-files", "--cached", "--others", "--exclude-standard", "-z"],
+    out = subprocess.run(["git", "ls-files", "--cached", "-z"],
                          cwd=ROOT, check=True, capture_output=True).stdout.decode("utf-8")
     files, seen = [], set()
     for rel in out.split("\0"):
@@ -159,8 +160,17 @@ def copy_rel(rel: str) -> None:
 def stage_app() -> None:
     files = app_files()
     log(f"copying {len(files)} app files")
+    # Keep complete, lossless comparison pairs for a smaller set of scenes.
+    gallery = "unified/gui_static/comparison.js"
+    lines = (ROOT / gallery).read_text(encoding="utf-8").splitlines(keepends=True)
+    compact = "".join(line for line in lines if "/* full gallery */" not in line)
+    scenes = set(re.findall(r'file: "([A-Za-z0-9]+)"', compact))
     for rel in files:
+        if rel.startswith(("unified/gui_static/taa/", "unified/gui_static/ssr/")):
+            if Path(rel).name.split("-")[0] not in scenes:
+                continue
         copy_rel(rel)
+    (STAGE / gallery).write_text(compact, encoding="utf-8")
     for rel in TOOL_FILES + PROXY_FILES:
         copy_rel(rel)
     lic = STAGE / "tools" / "licenses"
@@ -178,11 +188,10 @@ def stage_rust_host() -> None:
     release_dir = ROOT / "rust" / "target" / "release"
     exe = release_dir / "wot-gim.exe"
     loader = release_dir / "WebView2Loader.dll"
-    if not exe.is_file() or not loader.is_file():
-        cargo = shutil.which("cargo")
-        if not cargo:
-            die("cargo is required to build wot-gim.exe")
-        run([cargo, "build", "--manifest-path", ROOT / "rust" / "Cargo.toml", "--release"])
+    cargo = shutil.which("cargo")
+    if not cargo:
+        die("cargo is required to build wot-gim.exe")
+    run([cargo, "build", "--manifest-path", ROOT / "rust" / "Cargo.toml", "--release", "--locked"])
     for artifact in (exe, loader):
         if not artifact.is_file():
             die(f"Rust release artifact missing: {artifact}")
@@ -252,7 +261,7 @@ def main() -> None:
     smoke_check()
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     base = f"WOT-GIM-Setup-{version}"
-    run([iscc, f"/DAppVersion={version}", f"/DStageDir={STAGE}", f"/DOutputDir={OUT_DIR}",
+    run([iscc, f"/DAppVersion={version}", f"/DFileVersion={version.split('-')[0]}", f"/DStageDir={STAGE}", f"/DOutputDir={OUT_DIR}",
          f"/DOutputBase={base}", INSTALLER / "wot-gim.iss"])
     exe = OUT_DIR / f"{base}.exe"
     if not exe.is_file():

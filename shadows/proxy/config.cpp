@@ -88,7 +88,7 @@ ProxyConfig g_config = {
     true,     // sniperShadowFocus
     false,    // sceneryDistanceDetail
     false,    // ownTankSSS
-    true,     // fastTaa
+    false,    // fastTaa
     0,        // taaSharpness
     false,    // taaJitter16
     false,    // ssrV2
@@ -258,7 +258,7 @@ BOOL CALLBACK InitOnceCallback(PINIT_ONCE /*initOnce*/, PVOID param, PVOID* /*co
         g_config.sniperShadowFocus = GetPrivateProfileIntW(L"ShadowProxy", L"SniperShadowFocus", 1, iniPath) != 0;
         g_config.ownTankSSS = GetPrivateProfileIntW(L"ShadowProxy", L"OwnTankSSS", 0, iniPath) != 0;
         g_config.sceneryDistanceDetail = GetPrivateProfileIntW(L"ShadowProxy", L"SceneryDistanceDetail", 0, iniPath) != 0;
-        g_config.fastTaa = GetPrivateProfileIntW(L"ShadowProxy", L"FastTAA", 1, iniPath) != 0;
+        g_config.fastTaa = GetPrivateProfileIntW(L"ShadowProxy", L"FastTAA", 0, iniPath) != 0;
         const UINT sharpness = GetPrivateProfileIntW(L"ShadowProxy", L"TAASharpness", 0, iniPath);
         g_config.taaSharpness = sharpness > 10 ? 10 : sharpness;
         g_config.taaJitter16 = GetPrivateProfileIntW(L"ShadowProxy", L"TAAJitter", 4, iniPath) == 16;

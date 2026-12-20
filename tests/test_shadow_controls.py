@@ -28,6 +28,21 @@ TRACKSLIP = patch_water_effects.TRACKSLIP_WOTMOD_MEMBER
 from unified.core import deployer as core_deployer, recipe as core_recipe  # noqa: E402
 
 class NormalizeShadowsTests(unittest.TestCase):
+    def test_stock_taa_survives_legacy_ini_and_package_selection(self):
+        from shadows import build, proxy_config
+        with tempfile.TemporaryDirectory() as tmp:
+            ini = Path(tmp) / "proxy.ini"
+            for entry, enabled in (("", False), ("FastTAA=0", False), ("FastTAA=1", True)):
+                ini.write_text("[ShadowProxy]\n" + entry + "\n", encoding="utf-8")
+                self.assertEqual(proxy_config.load_ini(ini).fast_taa, enabled)
+        self.assertFalse(core.normalize_shadows({})["fast_taa"])
+        paths = [s.path for s in build.EFFECT_SPECS]
+        for enabled in (False, True):
+            paths.extend(core_recipe._shader_members(core.normalize_shadows(
+                {"universal_atlas": True, "fast_taa": enabled})))
+        self.assertFalse(any("/anti_aliasing/taa." in path for path in paths))
+
+
     def test_existing_profiles_keep_their_shader_choices(self):
         for enabled in (False, True):
             old = {"dynamic_shadows": enabled}

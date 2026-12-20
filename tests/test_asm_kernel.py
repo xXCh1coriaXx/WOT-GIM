@@ -99,7 +99,7 @@ class BuildTests(unittest.TestCase):
         self.assertTrue(set(loop).isdisjoint({sk.DIV, 0x4B, 0x45}))  # div, sqrt, implicit sample
 
     def test_only_the_taa_resolve_and_output_change(self):
-        specs = [s for s in build.EFFECT_SPECS if s.patch_fn is asm_kernel.patch_taa_dxbc]
+        specs = [s for s in build.TAA_EXPERIMENT_SPECS if s.patch_fn is asm_kernel.patch_taa_dxbc]
         self.assertEqual(len(specs), 2)
         for spec in specs:
             with self.subTest(spec.path), ZipFile(PACKAGE) as package, mock.patch("builtins.print"):

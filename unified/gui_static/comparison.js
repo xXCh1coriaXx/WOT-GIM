@@ -90,17 +90,17 @@ function openComparisonModal(nextState, renderFn) {
 const TAA_SCENES = [
   { file: "Steppes", frame: 3386, name: "Steppes · Railway" },
   { file: "Formation", frame: 4507, name: "Cliff · Tank formation" },
-  { file: "Ruins", frame: 19848, name: "Cliff · Ruins" },
-  { file: "Cliff", frame: 19932, name: "Cliff · Village" },
+  /* full gallery */ { file: "Ruins", frame: 19848, name: "Cliff · Ruins" },
+  /* full gallery */ { file: "Cliff", frame: 19932, name: "Cliff · Village" },
 ];
 
 const SSR_SCENES = [
   { file: "Island21986", frame: 21986, name: "Island · Tree reflections in shallow water", finalFrame: true },
   { file: "Bridge16499", frame: 16499, name: "Bridge · Truss in the water, left edge" },
-  { file: "Reeds6698", frame: 6698, name: "Shoreline · Reeds and trees" },
-  { file: "TankFire6339", frame: 6339, name: "Tank firing near water, left edge" },
-  { file: "Shots12152", frame: 12152, name: "Water · Shots and right edge" },
-  { file: "UnderBridge17303", frame: 17303, name: "Under the bridge · Deck mirror" },
+  /* full gallery */ { file: "Reeds6698", frame: 6698, name: "Shoreline · Reeds and trees" },
+  /* full gallery */ { file: "TankFire6339", frame: 6339, name: "Tank firing near water, left edge" },
+  /* full gallery */ { file: "Shots12152", frame: 12152, name: "Water · Shots and right edge" },
+  /* full gallery */ { file: "UnderBridge17303", frame: 17303, name: "Under the bridge · Deck mirror" },
 ];
 
 function setComparisonLabels(mode) {

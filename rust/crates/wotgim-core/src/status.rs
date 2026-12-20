@@ -894,7 +894,7 @@ fn inspect_native_shadow(
     let ini_scenery_detail = ini_bool(&proxy_kv, "scenerydistancedetail", false);
     let ini_sniper_shadow_focus = ini_bool(&proxy_kv, "snipershadowfocus", true);
     let ini_own_tank_sss = ini_bool(&proxy_kv, "owntanksss", false);
-    let ini_fast_taa = ini_bool(&proxy_kv, "fasttaa", true); // the proxy's default without the key
+    let ini_fast_taa = ini_bool(&proxy_kv, "fasttaa", false); // the proxy's default without the key
     let ini_taa_sharpness = ini_i64(&proxy_kv, "taasharpness", 0);
     let ini_foliage = ini_bool(&proxy_kv, "foliageocclusioncull", false);
     let ini_ssr_v2 = ini_bool(&proxy_kv, "ssrv2", false);
@@ -2136,7 +2136,7 @@ mod tests {
         fs::write(win64.join("d3d11.dll"), b"proxy").unwrap();
         fs::write(
             win64.join("eu_shadow_proxy.ini"),
-            "Enabled=1\nAtlasScale=3\nSceneryDistanceDetail=1\nOwnTankSSS=0\nFastTAA=0\nSSRv2=1\nLogLevel=1\n",
+            "Enabled=1\nAtlasScale=3\nSceneryDistanceDetail=1\nOwnTankSSS=0\nSSRv2=1\nLogLevel=1\n",
         )
         .unwrap();
         fs::write(win64.join("version.dll"), b"cpuopt").unwrap();

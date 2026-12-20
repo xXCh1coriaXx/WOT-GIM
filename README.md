@@ -1,5 +1,9 @@
 # WOT G.I.M
 
+**2.0.0-beta.1 · Prerelease for EU 2.4.2.2 #1018**
+
+Stock TAA remains available when Fast TAA is off or falls back. Fast anti-aliasing and Faster bushes are experimental, off by default and require High-resolution shadows. The 0–10 sharpness control affects Fast TAA only. In a RenderDoc capture session, F10 captures one frame and F11 captures a burst of eight by default.
+
 **WoT 3.0 â€” Graphics & Performance Overhaul for World of Tanks (EU).** Sharper tanks, deeper shadows, nicer water, and smoother frame timesâ€”built for your own PC.
 
 WOT G.I.M uses local AI upscaling to bring out crisp detail on your favourite tanks and camouflages, and adds extra graphics and CPU tuning options the game doesn't have. Everything stays non-destructive: one click puts World of Tanks back to stock.
@@ -62,7 +66,7 @@ All options below live on the **Graphics** tab (except Video memory, in **Settin
 |---|---|---|
 | **Softer tank and tree shadows** | Mod package | Smoother shadow edges on tanks and foliage. |
 | **Soft building shadows** | Mod package | Contact-hardening shadows on buildings, bridges, and distant trees. Needs **Shadow Quality: Maximum**. |
-| **Better reflections (SSR v2.5)** | Mod package | With **High-resolution shadows** on, the native proxy runs SSR v2.5: exact water reflections up to the screen sides. Without it, the packaged Extended SSR shaders are used. |
+| **Better reflections (SSR v2.7)** | Mod package | With **High-resolution shadows** on, the native proxy runs SSR v2.7: water reflections with extended screen-edge coverage. Without it, the packaged Extended SSR shaders are used. |
 | **Water trails for every tank** | Mod package | Tracked tanks leave wakes in shallow water. If missing, run **Tools â†’ Rebuild everything**. |
 | **Smoother ground blending** | Mod package | Uses the RU client's terrain blending setting for smoother ground transitions. |
 | **Longer shadow distance** | Game program | Extends tank and dynamic shadows to 600 m with fixed cascade weights and stable cascade fit (`EU 2.4.2.2 #1018`). |

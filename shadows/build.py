@@ -118,18 +118,6 @@ EFFECT_SPECS: tuple[EffectSpec, ...] = (
     ),
     *(
         EffectSpec(
-            path=f"shaders/anti_aliasing/taa.{level}.dx11.fxo",
-            sha256=_CLIENT_MANIFEST["fxo_sha256"][index],
-            stage_count=11,
-            patched_indices=frozenset(TAA_SOURCES),
-            probe_indices=frozenset(TAA_SOURCES),
-            patch_fn=patch_taa_dxbc,
-            probe_fn=patch_taa_dxbc,
-        )
-        for level, index in (("10", 6), ("11", 7))
-    ),
-    *(
-        EffectSpec(
             path=f"shaders/shadow/volumetric_shadows.{level}.dx11.fxo",
             sha256=_CLIENT_MANIFEST["fxo_sha256"][index],
             stage_count=3,
@@ -143,6 +131,20 @@ EFFECT_SPECS: tuple[EffectSpec, ...] = (
     ),
 )
 
+
+# Offline experiments only. Both standalone and Apply retain the game TAA shaders.
+TAA_EXPERIMENT_SPECS = tuple(
+    EffectSpec(
+        path=f"shaders/anti_aliasing/taa.{level}.dx11.fxo",
+        sha256=_CLIENT_MANIFEST["fxo_sha256"][index],
+        stage_count=11,
+        patched_indices=frozenset(TAA_SOURCES),
+        probe_indices=frozenset(TAA_SOURCES),
+        patch_fn=patch_taa_dxbc,
+        probe_fn=patch_taa_dxbc,
+    )
+    for level, index in (("10", 6), ("11", 7))
+)
 
 # Opt-in: only an explicit member list selects them, so default and standalone builds are unchanged.
 PARTICLE_SPECS = particle_specs(EffectSpec)

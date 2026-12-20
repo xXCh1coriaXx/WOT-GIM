@@ -108,7 +108,7 @@ def load_ini(ini_path: Path) -> ProxySettings:
     s.scenery_distance_detail = _bool("SceneryDistanceDetail", s.scenery_distance_detail)
     s.sniper_shadow_focus = _bool("SniperShadowFocus", s.sniper_shadow_focus)
     s.own_tank_sss = _bool("OwnTankSSS", s.own_tank_sss)
-    s.fast_taa = _bool("FastTAA", True)  # the proxy's own default when the key is absent
+    s.fast_taa = _bool("FastTAA", s.fast_taa)
     s.taa_sharpness = _int("TAASharpness", s.taa_sharpness, 0, 10)
     s.foliage_cull = _bool("FoliageOcclusionCull", s.foliage_cull)
     s.ssr_v2 = _bool("SSRv2", s.ssr_v2)

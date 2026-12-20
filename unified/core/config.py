@@ -36,7 +36,7 @@ def normalize_shadows(raw: Any) -> ShadowsConfig:
         # One reflections switch replaced two: either of the old ones keeps it on.
         if raw.get("ssr_v2"):
             shadows["screen_space_reflections"] = True
-        # SSR v2.5 runs in the proxy, so it needs the atlas option; without it the switch means Extended SSR.
+        # SSR v2.7 runs in the proxy, so it needs the atlas option; without it the switch means Extended SSR.
         shadows["ssr_v2"] = bool(shadows["screen_space_reflections"] and shadows["universal_atlas"])
         if raw.get("profile") == "stock":  # removed setting: it meant "no native features"
             shadows.update(dict.fromkeys(NATIVE_FEATURE_KEYS, False))

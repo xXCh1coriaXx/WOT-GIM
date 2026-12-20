@@ -89,7 +89,7 @@ pub fn normalize_shadows(raw: Option<&Value>) -> Map<String, Value> {
                 .unwrap_or(Value::Bool(true));
             shadows.insert("screen_space_reflections".into(), dyn_val);
         }
-        // One reflections switch replaced two: either of the old ones keeps it on. SSR v2.5 runs in the proxy,
+        // One reflections switch replaced two: either of the old ones keeps it on. SSR v2.7 runs in the proxy,
         // so it needs the atlas option; without it the switch means Extended SSR.
         let flag = |key: &str| shadows.get(key).and_then(Value::as_bool).unwrap_or(false);
         let reflections = flag("screen_space_reflections") || flag("ssr_v2");
