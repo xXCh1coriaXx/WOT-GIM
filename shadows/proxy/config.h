@@ -24,12 +24,28 @@ struct ProxyConfig {
     // here are rasterized with front faces culled (back-face casters).
     uint32_t frontCullVsCount;
     uint64_t frontCullVs[16];
+    // Front-culled like the list above, but only while zoomed, faded in with the zoom
+    // (sniper_focus::ZoomFade). Default: the rigid wreck casters (PBS_tank_crash*, #515).
+    uint32_t zoomCullVsCount;
+    uint64_t zoomCullVs[16];
+    // Test builds only (WARP harness): a fixed zoom fade, below 0 = live zoom state.
+    float testZoomFade;
     // Sniper focus band and sunward cascade reach (sniper_focus.cpp).
     bool sniperShadowFocus;
     // Scenery shadow detail that falls off more slowly with distance (scenery_detail.cpp).
     bool sceneryDistanceDetail;
     // Full-resolution own-tank screen-space shadows (own_tank_sss.cpp).
     bool ownTankSSS;
+    // Our TSSAA in place of the game's taa#9/#1/#10 (fast_taa.cpp); 0 = the game's own passes.
+    bool fastTaa;
+    // Fast TAA sharpening, 0 (none) to 10 (full RCAS strength).
+    uint32_t taaSharpness;
+    // Fast TAA with 16 sub-pixel camera positions instead of the game's 4 (changes its table in memory).
+    bool taaJitter16;
+    // SSR v2: planar water reflections, growing-step solid march and new resolve (ssr_v2.cpp).
+    bool ssrV2;
+    // Skip SpeedTree leaf triangles hidden behind last frame's depth (foliage_cull.cpp).
+    bool foliageCull;
 };
 
 constexpr unsigned int FWD_EXPORT_COUNT = 49;

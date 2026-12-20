@@ -16,7 +16,9 @@
       "requires": [],
       "shader_members": [
         "shaders/shadow/dynamic_shadows.10.dx11.fxo",
-        "shaders/shadow/dynamic_shadows.11.dx11.fxo"
+        "shaders/shadow/dynamic_shadows.11.dx11.fxo",
+        "shaders/shadow/volumetric_shadows.10.dx11.fxo",
+        "shaders/shadow/volumetric_shadows.11.dx11.fxo"
       ],
       "dom_id": "shDynamicShadows",
       "label": "Improved shadow filtering (PCF)"
@@ -47,7 +49,7 @@
         "shaders/std_effects/ssr.10.dx11.fxo"
       ],
       "dom_id": "shSSR",
-      "label": "Extended screen-space reflections (SSR)"
+      "label": "Better reflections (SSR v2.7)"
     },
     {
       "key": "water_effects",
@@ -113,7 +115,9 @@
       "group": "native_shadow",
       "client_specific": true,
       "affects_core_sig": false,
-      "requires": ["exe_shadow_patch"],
+      "requires": [
+        "exe_shadow_patch"
+      ],
       "shader_members": [],
       "dom_id": "shExtendDetail",
       "hint_id": "shExtendDetailHint",
@@ -138,12 +142,18 @@
       "key": "atlas_scale",
       "type": "int",
       "default": 3,
-      "allowed_values": [2, 3, 4],
+      "allowed_values": [
+        2,
+        3,
+        4
+      ],
       "tier": "program",
       "group": "native_shadow",
       "client_specific": true,
       "affects_core_sig": false,
-      "requires": ["universal_atlas"],
+      "requires": [
+        "universal_atlas"
+      ],
       "shader_members": [],
       "dom_id": "shAtlasScale",
       "label": "Shadow detail"
@@ -156,7 +166,9 @@
       "group": "native_shadow",
       "client_specific": true,
       "affects_core_sig": false,
-      "requires": ["universal_atlas"],
+      "requires": [
+        "universal_atlas"
+      ],
       "shader_members": [],
       "dom_id": "shSharpScenery",
       "hint_id": "shSharpHint",
@@ -171,7 +183,9 @@
       "group": "native_shadow",
       "client_specific": true,
       "affects_core_sig": false,
-      "requires": ["universal_atlas"],
+      "requires": [
+        "universal_atlas"
+      ],
       "shader_members": [],
       "dom_id": "shSniperShadowFocus",
       "hint_id": "shSniperShadowFocusHint",
@@ -186,12 +200,91 @@
       "group": "native_shadow",
       "client_specific": true,
       "affects_core_sig": false,
-      "requires": ["universal_atlas"],
+      "requires": [
+        "universal_atlas"
+      ],
       "shader_members": [],
       "dom_id": "shOwnTankSSS",
       "hint_id": "shOwnTankSSSHint",
       "dependency_hint": "Turn on High-resolution shadows first.",
       "label": "Crisp own-tank shadows"
+    },
+    {
+      "key": "fast_taa",
+      "type": "bool",
+      "default": false,
+      "tier": "program",
+      "group": "native_shadow",
+      "client_specific": true,
+      "affects_core_sig": false,
+      "requires": [
+        "universal_atlas"
+      ],
+      "shader_members": [],
+      "dom_id": "shFastTaa",
+      "hint_id": "shFastTaaHint",
+      "dependency_hint": "Turn on High-resolution shadows first.",
+      "label": "Fast anti-aliasing"
+    },
+    {
+      "key": "taa_sharpness",
+      "type": "int",
+      "default": 0,
+      "allowed_values": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10
+      ],
+      "tier": "program",
+      "group": "native_shadow",
+      "client_specific": true,
+      "affects_core_sig": false,
+      "requires": [
+        "universal_atlas",
+        "fast_taa"
+      ],
+      "shader_members": [],
+      "dom_id": "shTaaSharpness",
+      "label": "Anti-aliasing sharpness"
+    },
+    {
+      "key": "foliage_cull",
+      "type": "bool",
+      "default": false,
+      "tier": "program",
+      "group": "native_shadow",
+      "client_specific": true,
+      "affects_core_sig": false,
+      "requires": [
+        "universal_atlas"
+      ],
+      "shader_members": [],
+      "dom_id": "shFoliageCull",
+      "hint_id": "shFoliageCullHint",
+      "dependency_hint": "Turn on High-resolution shadows first.",
+      "label": "Faster bushes"
+    },
+    {
+      "key": "ssr_v2",
+      "type": "bool",
+      "default": false,
+      "tier": "program",
+      "group": "native_shadow",
+      "client_specific": true,
+      "affects_core_sig": false,
+      "requires": [
+        "universal_atlas"
+      ],
+      "shader_members": [],
+      "label": "SSR v2.7 in the proxy (follows Better reflections)"
     },
     {
       "key": "cpu_opt",

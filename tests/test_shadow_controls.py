@@ -28,12 +28,53 @@ TRACKSLIP = patch_water_effects.TRACKSLIP_WOTMOD_MEMBER
 from unified.core import deployer as core_deployer, recipe as core_recipe  # noqa: E402
 
 class NormalizeShadowsTests(unittest.TestCase):
+    def test_stock_taa_survives_legacy_ini_and_package_selection(self):
+        from shadows import build, proxy_config
+        with tempfile.TemporaryDirectory() as tmp:
+            ini = Path(tmp) / "proxy.ini"
+            for entry, enabled in (("", False), ("FastTAA=0", False), ("FastTAA=1", True)):
+                ini.write_text("[ShadowProxy]\n" + entry + "\n", encoding="utf-8")
+                self.assertEqual(proxy_config.load_ini(ini).fast_taa, enabled)
+        self.assertFalse(core.normalize_shadows({})["fast_taa"])
+        paths = [s.path for s in build.EFFECT_SPECS]
+        for enabled in (False, True):
+            paths.extend(core_recipe._shader_members(core.normalize_shadows(
+                {"universal_atlas": True, "fast_taa": enabled})))
+        self.assertFalse(any("/anti_aliasing/taa." in path for path in paths))
+
+
+    def test_previous_standalone_taa_layout_can_be_upgraded(self):
+        old = {f"res/shaders/anti_aliasing/taa.{level}.dx11.fxo" for level in (10, 11)}
+        current = spg.shader_resources()
+        self.assertFalse(old & current)
+        with tempfile.TemporaryDirectory() as tmp:
+            package = Path(tmp) / spg.MOD_NAME
+            for extra in (old, set(), {"unexpected"}):
+                with zipfile.ZipFile(package, "w") as archive:
+                    for member in current | extra:
+                        archive.writestr(member, b"fixture")
+                self.assertEqual(spg.shader_variant(package)[1],
+                                 set() if "unexpected" in extra else current | extra)
+
     def test_existing_profiles_keep_their_shader_choices(self):
         for enabled in (False, True):
             old = {"dynamic_shadows": enabled}
             key = "screen_space_reflections"
             self.assertEqual(core.normalize_shadows(old)[key], enabled)
             self.assertEqual(core.normalize_shadows({**old, key: not enabled})[key], not enabled)
+
+    def test_either_old_reflection_option_migrates_to_the_one_switch(self):
+        from unified.core.migrations import _normalize_shadows_dict
+
+        for normalize in (core.normalize_shadows, _normalize_shadows_dict):
+            for ssr in (False, True):
+                for v2 in (False, True):
+                    for atlas in (False, True):
+                        with self.subTest(normalize=normalize.__name__, ssr=ssr, v2=v2, atlas=atlas):
+                            got = normalize({"screen_space_reflections": ssr, "ssr_v2": v2, "universal_atlas": atlas})
+                            self.assertEqual(got["screen_space_reflections"], ssr or v2)
+                            self.assertEqual(got["ssr_v2"], (ssr or v2) and atlas)
+                            self.assertEqual(normalize(got), got)
 
     def test_removed_settings_are_dropped(self):
         old = {"profile": "universal", "cpu_io_tuning": True, "frame_pacing": True, "p_cores_only": True,
@@ -374,6 +415,21 @@ class ProxyIniTests(unittest.TestCase):
             self.assertNotIn(gone, text)
         self.assertIn("; Keep me\nMyOwnKey=500", text.replace("\r\n", "\n"))
         self.assertEqual(spg.load_ini(ini).atlas_scale, 4)
+
+    def test_apply_removes_developer_shader_directory(self):
+        ini = self.root / spg.INI_REL_PATH
+        ini.parent.mkdir()
+        ini.write_text("[ShadowProxy]\nShaderDir=C:\\trial\n  SHADERDIR = other\nMyOwnKey=1\n", encoding="utf-8")
+        settings = spg.ProxySettings(universal_atlas=True, universal_shadow_patch=False)
+        with (mock.patch.object(spg, "inspect_exe_binary", return_value=types.SimpleNamespace(state="STOCK")),
+              mock.patch.object(spg, "inspect_engine_config", return_value={"state": "STOCK"}),
+              mock.patch.object(spg, "inspect_streaming_config", return_value={"state": "STOCK"}),
+              mock.patch.object(spg, "_matches_verified_exe", return_value=True)):
+            files = spg.stage_client_files(self.root, self.root / "stage", settings,
+                                           profile="universal", streaming_mode="stock")
+        self.assertNotIn(b"shaderdir", files[spg.INI_REL_PATH].lower())
+        self.assertIn(b"MyOwnKey=1", files[spg.INI_REL_PATH])
+        self.assertNotIn("shaderdir", (spg.PROJECT_DIR / "proxy/eu_shadow_proxy.ini").read_text().lower())
 
     def test_generated_ini_is_recognised_and_foreign_content_is_not(self):
         ini = self.root / "eu_shadow_proxy.ini"

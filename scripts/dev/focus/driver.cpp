@@ -1,17 +1,44 @@
 #include <chrono>
 static FocusPull pull;
+#ifdef VEHICLE_FOCUS_LAYOUT
+static FocusPull middle;
+static float foreground;
+#endif
 extern "C" __declspec(dllexport) double step(Cell* grid, float tan, unsigned now,
                                            int repeat, float* out) {
-    if (!now) pull = FocusPull();
+    if (!now) {
+        pull = FocusPull();
+#ifdef VEHICLE_FOCUS_LAYOUT
+        middle = FocusPull();
+        foreground = 0;
+#endif
+    }
     auto start = std::chrono::steady_clock::now();
     for (int n = 0; n < repeat; ++n) {
         float a = 0, b = 0;
         bool tank = false;
+#ifdef VEHICLE_FOCUS_LAYOUT
+        PickBand(grid, 160, 90, tan, &a, &b, &tank, &foreground);
+        pull.Update(a, b, tank, now + 10000 + n * 16, false);
+        middle.Update(.25f, HandoverEnd(b > a ? MiddleEnd(a, b, foreground, 600, tan) : 0,
+                                        foreground, a, pull.smoothNear),
+                      tank, now + 10000 + n * 16, false);
+#else
         PickBand(grid, 160, 90, tan, &a, &b, &tank);
         pull.Update(a, b, tank, now + 10000 + n * 16, false);
+#endif
+        // A common ordered engine-split model for the angular transition and wide control.
+        const float stock[] = {.25f, 20.0f, 90.0f, 600.0f};
         for (int i = 0; i < 3; ++i) {
-            if (!SniperSlice(i, tan, .25f, 600, 600, pull.smoothNear, pull.smoothFar,
-                             out + 2*i, out + 2*i+1)) return -1;
+            if (!SniperSlice(i, tan, stock[i], stock[i+1], 600, pull.smoothNear, pull.smoothFar,
+                             out + 2*i, out + 2*i+1
+#ifdef VEHICLE_FOCUS_LAYOUT
+                             , middle.smoothFar, pull.tankHeld
+#endif
+                             )) {
+                out[2*i] = stock[i];
+                out[2*i+1] = stock[i+1];
+            }
         }
         out[6] = a;
         out[7] = b;
@@ -34,8 +61,78 @@ extern "C" __declspec(dllexport) double step(Cell* grid, float tan, unsigned now
 
 // Verify every representable positive input to the histogram, including boundaries.
 extern "C" __declspec(dllexport) int validate() {
+#ifdef CHECK_STARTUP_SLICE
+    // Nearly parallel startup planes must not look like a zoomed perspective camera.
+    float parallel[24];
+    for (int i = 0; i < 8; ++i) {
+        parallel[3*i] = (i&1 ? 1.f : -1.f) * (i < 4 ? 50.f : 50.0001f);
+        parallel[3*i+1] = i&2 ? 25.f : -25.f;
+        parallel[3*i+2] = i < 4 ? 1.f : 150.f;
+    }
+    SliceInfo startup;
+    if (DescribeSlice(parallel, &startup) || SunwardExtension(parallel) != 0.f) return -20;
+#endif
     float a, b;
-    if (SniperSlice(0, .4f, .25f, 600, 600, 30, 60, &a, &b)) return -1;
+    if (SniperSlice(0, .5f, .25f, 600, 600, 30, 60, &a, &b)) return -1;
+#ifdef VEHICLE_FOCUS_LAYOUT
+    if (SniperSlice(0, .62f, .25f, 20, 600, 3, 10, &a, &b, 80, true)) return -2;
+    if (!SniperSlice(0, .422f, .25f, 20, 600, 3, 9, &a, &b, 80, true) || b > 9.001f) return -3;
+    static Cell grid[160 * 90];
+    memset(grid, 0, sizeof(grid));
+    grid[45 * 160 + 2] = {1, 5, 0, 0};  // close, at the edge, with no background support
+    bool tank = false;
+    float foreground = 0;
+    if (!PickBand(grid, 160, 90, .104f, &a, &b, &tank, &foreground) || !tank ||
+        !(a < 5 && b > 5) || foreground != 0) return -4;
+    grid[45 * 160 + 158] = {1, 140, 1, 140};
+    if (!PickBand(grid, 160, 90, .104f, &a, &b, &tank, &foreground) || !tank ||
+        !(a < 140 && b > 140 && foreground > 5 && foreground < 10)) return -5;
+    float corners[24];
+    for (int i = 0; i < 8; ++i) {
+        const float depth = i < 4 ? .25f : 20.0f;
+        corners[3*i] = (i&1 ? .2f : -.2f) * depth;
+        corners[3*i+1] = (i&2 ? .1125f : -.1125f) * depth;
+        corners[3*i+2] = depth;
+    }
+    SliceInfo slice{};
+    if (!Reslice(corners, 3, 8, 1.1f) || !DescribeSlice(corners, &slice) ||
+        fabsf(slice.nearDist - 3) > .001f || fabsf(slice.farDist - 8) > .001f ||
+        fabsf(slice.tanHalf - .22f) > .001f) return -6;
+#ifndef BASELINE_PULL
+    // A distant vehicle keeps the full sharp band through the whole zoomed range.
+    for (float t = .05f; t < .4f; t += .01f) {
+        if (!SniperSlice(0, t, .25f, 20, 600, 135, 145, &a, &b, 150, true) || b < 144.9f) return -7;
+    }
+    // Vehicles drifting around a split limit, or driving through it, never drop to the far tile or swap tiles repeatedly.
+    static const float drift[][4] = {  // start, sway, target, m/s
+        {35, 1.5f, 80, 0}, {35, 1.5f, 140, 0}, {12, .8f, 25, 0}, {20, 4, 140, 0},
+        {8, 0, 80, 6.5f}, {8, 0, 140, 6.5f}, {8, 0, 300, 6.5f}, {8, 0, 140, 12}, {8, 0, 300, 12},
+        {60, 0, 140, -6.5f}, {60, 0, 300, -12}};
+    static float out[9];
+    for (const auto& c : drift) {
+        int last = -1, swaps = 0;
+        for (int frame = 0; frame < 480; ++frame) {
+            const float z = c[0] + c[1] * sinf(frame * 3.14159f / 60) + c[3] * frame / 60;
+            if (z < 5 || z > 62) break;
+            memset(grid, 0, sizeof(grid));
+            for (int y = 45; y < 55; ++y) {
+                for (int x = 0; x < 10; ++x) {
+                    grid[y * 160 + 20 + x] = {1, z, 1, z};
+                    grid[y * 160 + 110 + x] = {1, c[2], 1, c[2]};
+                }
+            }
+            if (step(grid, .2f, frame * 1000 / 60, 1, out) < 0) return -8;
+            const int tile = z >= out[0] && z <= out[1] ? 0 : z >= out[2] && z <= out[3] ? 1 : 2;
+            // Past the split limit one bounded sharp tile cannot reach both this ally and 300 m.
+            const bool targetLost = c[2] <= 140 && (c[2] < out[0] || c[2] > out[1]);
+            if (tile == 2 || targetLost) return -9;
+            swaps += last >= 0 && tile != last;
+            last = tile;
+        }
+        if (swaps > 1) return -10;
+    }
+#endif
+#endif
     const float start = logf(kMinFocus), scale = kBins/(logf(kMaxFocus)-start);
     uint32_t bits;
     memcpy(&bits, &kMinFocus, sizeof(bits));

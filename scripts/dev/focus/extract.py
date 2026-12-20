@@ -5,7 +5,7 @@ from pathlib import Path
 from collections import Counter
 
 root = Path(__file__).resolve().parents[3]
-out = root / "scratch/focus2"
+out = Path(os.environ.get("WOT_FOCUS_OUT", root / "scratch/focus2"))
 out.mkdir(parents=True, exist_ok=True)
 app = root / "tools/renderdoc/qrenderdoc.exe"
 
@@ -81,12 +81,12 @@ def main():
     (out / "inventory.json").write_text(json.dumps(rows, indent=1))
     print(
         Counter(
-            r.get("error", "zoom" if r.get("tan", 1) < 0.4 else "wide")
+            r.get("error", "adaptive" if r.get("tan", 1) < 0.62 else "wide")
             for r in rows.values()
         )
     )
     for key, row in rows.items():
-        if row.get("tan", 1) >= 0.4:
+        if row.get("tan", 1) >= 0.62:
             continue
         print(key, round(row["tan"], 4), flush=True)
         if "--export" in sys.argv and not (out / (key + ".size")).exists():

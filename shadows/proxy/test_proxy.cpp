@@ -546,6 +546,519 @@ bool RunSssFrame(SssRig& rig, SssEnd end, const int (*probes)[2], int probeCount
 
 int SssRed(uint32_t texel) { return static_cast<int>((texel >> 16) & 0xffu); }
 
+// Fast TAA: the game's taa#9, #1 and #10 (real bytecode from the client) through the proxy on a flat scene.
+// mode 0 = FastTAA=0: the game's passes run. 1 = FastTAA=1, TAAJitter=16: #9 is skipped (its target keeps a sentinel)
+// although the game maps a constant buffer before #1, the history counts its samples, and the offset table (a copy in
+// this EXE) goes through 16 positions and back. 2 = FastTAA=1 with a copy just before #1: #9 must be drawn after all.
+// In mode 1 the screen size changes after 8 frames (new depth textures, history starts over) and the camera cuts from a
+// near to a far scene after 12 (the kept depth must drop the history).
+// Every mode gives the flat scene back and leaves the game's state as it was bound.
+alignas(16) volatile float g_jitterTable[8] = {-0.125f, -0.375f, 0.375f, -0.125f, 0.125f, 0.375f, -0.375f, 0.125f};
+
+int CheckFastTaa(PFN_D3D11CreateDevice pCreateDevice, PFN_D3DCompile pD3DCompile, const wchar_t* folder, int mode) {
+    const bool fast = mode == 1;
+    float jitterBefore[8];
+    for (int i = 0; i < 8; ++i) jitterBefore[i] = g_jitterTable[i];
+    uint32_t positions = 0;  // one bit per 1/16 pixel in x
+    const wchar_t* names[4] = {L"pre.dxbc", L"resolve.dxbc", L"output.dxbc", L"particles.dxbc"};
+    const D3D_FEATURE_LEVEL level = D3D_FEATURE_LEVEL_11_0;
+    ID3D11Device* device = nullptr;
+    ID3D11DeviceContext* ctx = nullptr;
+    CHECK_HR(pCreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, &level, 1, D3D11_SDK_VERSION, &device,
+                           nullptr, &ctx), "D3D11CreateDevice(WARP) failed");
+    ID3D11PixelShader* ps[4] = {};
+    for (int i = 0; i < 4; ++i) {
+        wchar_t path[MAX_PATH];
+        std::swprintf(path, MAX_PATH, L"%ls\\%ls", folder, names[i]);
+        uint8_t* bytes = nullptr;
+        size_t size = 0;
+        CHECK(ReadFileBytes(path, &bytes, &size), "Failed to read a TAA stage");
+        CHECK_HR(device->CreatePixelShader(bytes, size, nullptr, &ps[i]), "TAA stage rejected");
+        std::free(bytes);
+    }
+    const char* vsSrc =
+        "struct O { float4 p : SV_Position; float3 t0 : TEXCOORD0; float2 uv : TEXCOORD1; };\n"
+        "O main(uint id : SV_VertexID) { float2 uv = float2((id << 1) & 2, id & 2); O o;\n"
+        "  o.p = float4(uv * float2(2, -2) + float2(-1, 1), 0, 1); o.t0 = 0; o.uv = uv; return o; }\n";
+    ID3DBlob* blob = nullptr;
+    ID3D11VertexShader* vs = nullptr;
+    CHECK_HR(pD3DCompile(vsSrc, std::strlen(vsSrc), "vs", nullptr, nullptr, "main", "vs_5_0", 0, 0, &blob, nullptr),
+             "D3DCompile(vs) failed");
+    CHECK_HR(device->CreateVertexShader(blob->GetBufferPointer(), blob->GetBufferSize(), nullptr, &vs), "VS failed");
+    SafeRelease(blob);
+
+    UINT W = 64, H = 48;
+    const float scene[4] = {0.5f, 0.25f, 0.125f, 1.0f};
+    const float sentinel[4] = {7.0f, 7.0f, 7.0f, 7.0f};
+    D3D11_TEXTURE2D_DESC desc{};
+    desc.Width = W;
+    desc.Height = H;
+    desc.MipLevels = desc.ArraySize = desc.SampleDesc.Count = 1;
+    desc.Format = DXGI_FORMAT_R32G32B32A32_FLOAT;
+    desc.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+    // 0 HDR, 1 pre (#9 target), 2/3 the game's history pair
+    ID3D11Texture2D* tex[4] = {};
+    ID3D11RenderTargetView* rtv[4] = {};
+    ID3D11ShaderResourceView* srv[4] = {};
+    auto make = [&](DXGI_FORMAT format, UINT w, UINT h, const void* data, UINT pitch, ID3D11ShaderResourceView** out) {
+        D3D11_TEXTURE2D_DESC d = desc;
+        d.Width = w;
+        d.Height = h;
+        d.Format = format;
+        d.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+        D3D11_SUBRESOURCE_DATA init{data, pitch, 0};
+        ID3D11Texture2D* t = nullptr;
+        HRESULT hr = device->CreateTexture2D(&d, &init, &t);
+        if (SUCCEEDED(hr)) hr = device->CreateShaderResourceView(t, nullptr, out);
+        SafeRelease(t);
+        return hr;
+    };
+    constexpr UINT kMaxPixels = 96 * 64;
+    static float zeros[kMaxPixels * 2] = {};
+    static float depth[2][kMaxPixels];
+    for (float& d : depth[0]) d = 0.5f;
+    for (float& d : depth[1]) d = 0.05f;
+    const float one = 1.0f;
+    ID3D11ShaderResourceView *luminance = nullptr, *velocity = nullptr, *hiz = nullptr, *hizNear = nullptr, *stencil = nullptr;
+    ID3D11ShaderResourceView *revealage = nullptr, *overdraw = nullptr, *accumulated = nullptr;
+    CHECK_HR(make(DXGI_FORMAT_R32_FLOAT, 1, 1, &one, 4, &luminance), "Luminance failed");
+    const auto makeSized = [&]() -> int {  // everything of the screen's size; a resize just leaks the old set
+    desc.Width = W;
+    desc.Height = H;
+    for (int i = 0; i < 4; ++i) {
+        CHECK_HR(device->CreateTexture2D(&desc, nullptr, &tex[i]), "Target failed");
+        CHECK_HR(device->CreateRenderTargetView(tex[i], nullptr, &rtv[i]), "RTV failed");
+        CHECK_HR(device->CreateShaderResourceView(tex[i], nullptr, &srv[i]), "SRV failed");
+        ctx->ClearRenderTargetView(rtv[i], i == 0 ? scene : sentinel);
+    }
+    CHECK_HR(make(DXGI_FORMAT_R32G32_FLOAT, W, H, zeros, W * 8, &velocity), "Velocity failed");
+    CHECK_HR(make(DXGI_FORMAT_R32_FLOAT, W, H, depth[0], W * 4, &hiz), "Hi-Z failed");
+    CHECK_HR(make(DXGI_FORMAT_R32_FLOAT, W, H, depth[1], W * 4, &hizNear), "Near Hi-Z failed");
+    D3D11_TEXTURE2D_DESC ds = desc;
+    ds.Format = DXGI_FORMAT_R24G8_TYPELESS;
+    ds.BindFlags = D3D11_BIND_DEPTH_STENCIL | D3D11_BIND_SHADER_RESOURCE;
+    ID3D11Texture2D* dsTex = nullptr;
+    CHECK_HR(device->CreateTexture2D(&ds, nullptr, &dsTex), "Stencil texture failed");
+    D3D11_SHADER_RESOURCE_VIEW_DESC dsView{};
+    dsView.Format = DXGI_FORMAT_X24_TYPELESS_G8_UINT;
+    dsView.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
+    dsView.Texture2D.MipLevels = 1;
+    CHECK_HR(device->CreateShaderResourceView(dsTex, &dsView, &stencil), "Stencil SRV failed");
+    // The particle composite (resolve_oit#4) with no particles: optical depth 0 leaves the HDR as it is.
+    static uint16_t overdrawZeros[kMaxPixels] = {};
+    CHECK_HR(make(DXGI_FORMAT_R32G32_FLOAT, W, H, zeros, W * 8, &revealage), "Revealage failed");
+    CHECK_HR(make(DXGI_FORMAT_R32G32_FLOAT, W, H, zeros, W * 8, &accumulated), "Accumulated colour failed");
+    CHECK_HR(make(DXGI_FORMAT_R16_UINT, W, H, overdrawZeros, W * 2, &overdraw), "Overdraw failed");
+    return 0;
+    };
+    if (makeSized()) return 1;
+    D3D11_BLEND_DESC bd{};
+    bd.RenderTarget[0].BlendEnable = TRUE;
+    bd.RenderTarget[0].SrcBlend = bd.RenderTarget[0].SrcBlendAlpha = D3D11_BLEND_INV_SRC_ALPHA;
+    bd.RenderTarget[0].DestBlend = bd.RenderTarget[0].DestBlendAlpha = D3D11_BLEND_SRC_ALPHA;
+    bd.RenderTarget[0].BlendOp = bd.RenderTarget[0].BlendOpAlpha = D3D11_BLEND_OP_ADD;
+    bd.RenderTarget[0].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
+    ID3D11BlendState* oitBlend = nullptr;
+    CHECK_HR(device->CreateBlendState(&bd, &oitBlend), "Blend state failed");
+
+    // The game's constants: $Globals (taps, weights, tone mapper), PerFrame, PerScreen, PerView.
+    float globals[16][4]{}, frame[9][4]{}, screen[1][4]{}, view[71][4]{};
+    float dx = 1.0f / W, dy = 1.0f / H;
+    const float offsets[5][4] = {{0, 0, -dx, -dy}, {0, -dy, dx, -dy}, {-dx, 0, dx, 0}, {-dx, dy, 0, dy}, {dx, dy, 0, 0}};
+    std::memcpy(&globals[1], offsets, sizeof(offsets));
+    globals[6][0] = 1.0f;   // reconstruction filter: the centre tap
+    for (int i = 0; i < 9; ++i) globals[9 + i / 4][i % 4] = 1.0f / 9.0f;  // low-pass kernel
+    globals[12][0] = globals[12][1] = 1.0f;  // history at full resolution
+    globals[15][0] = 0.17f;                  // tone mapper key, as captured
+    frame[3][2] = dx;
+    frame[3][3] = dy;
+    frame[8][0] = frame[8][1] = 1.0f;
+    screen[0][0] = W;
+    screen[0][1] = H;
+    screen[0][2] = dx;
+    screen[0][3] = dy;
+    view[69][0] = view[70][0] = 25000.0f;
+    view[69][2] = 0.25f;
+    ID3D11Buffer* cb[4] = {};
+    const void* cbData[4] = {globals, frame, screen, view};
+    const UINT cbSize[4] = {sizeof(globals), sizeof(frame), sizeof(screen), sizeof(view)};
+    for (int i = 0; i < 4; ++i) {
+        D3D11_BUFFER_DESC bd{};
+        bd.ByteWidth = (cbSize[i] + 15) & ~15u;
+        bd.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+        if (i == 0) {
+            bd.Usage = D3D11_USAGE_DYNAMIC;
+            bd.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+        }
+        D3D11_SUBRESOURCE_DATA init{cbData[i], 0, 0};
+        CHECK_HR(device->CreateBuffer(&bd, &init, &cb[i]), "Constant buffer failed");
+    }
+    ID3D11Texture2D* scratch = nullptr;
+    CHECK_HR(device->CreateTexture2D(&desc, nullptr, &scratch), "Scratch failed");
+    D3D11_SAMPLER_DESC sd{};
+    sd.Filter = D3D11_FILTER_MIN_MAG_MIP_POINT;
+    sd.AddressU = sd.AddressV = sd.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
+    sd.MaxLOD = D3D11_FLOAT32_MAX;
+    ID3D11SamplerState *pointS = nullptr, *linearS = nullptr;
+    CHECK_HR(device->CreateSamplerState(&sd, &pointS), "Sampler failed");
+    sd.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
+    CHECK_HR(device->CreateSamplerState(&sd, &linearS), "Sampler failed");
+
+    D3D11_VIEWPORT vp = {0, 0, float(W), float(H), 0, 1};
+    ctx->RSSetViewports(1, &vp);
+    ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    ctx->VSSetShader(vs, nullptr, 0);
+    ID3D11SamplerState* samplers[3] = {pointS, pointS, linearS};
+    ctx->PSSetSamplers(0, 3, samplers);
+    ctx->PSSetConstantBuffers(0, 4, cb);
+    ID3D11ShaderResourceView* none[5] = {};
+    for (int f = 0; f < 16; ++f) {
+        positions |= 1u << static_cast<int>(g_jitterTable[2 * (f % 4)] * 16.0f + 7.5f);
+        const int past = 2 + (f & 1), next = 3 - (f & 1);
+        if (fast && f == 8) {
+            W = 96;
+            H = 64;
+            if (makeSized()) return 1;
+            vp.Width = float(W);
+            vp.Height = float(H);
+            ctx->RSSetViewports(1, &vp);
+            const float size[4] = {vp.Width, vp.Height, 1.0f / vp.Width, 1.0f / vp.Height};
+            ctx->UpdateSubresource(cb[2], 0, nullptr, size, 0, 0);
+        }
+        ID3D11ShaderResourceView* const sceneDepth = fast && f >= 8 && f < 12 ? hizNear : hiz;
+        ctx->OMSetRenderTargets(1, &rtv[0], nullptr);  // particles: PerFrame in b0, PerScreen in b1
+        ctx->OMSetBlendState(oitBlend, nullptr, 0xffffffffu);
+        ID3D11Buffer* oitCb[2] = {cb[1], cb[2]};
+        ctx->PSSetConstantBuffers(0, 2, oitCb);
+        ID3D11ShaderResourceView* oit[5] = {sceneDepth, sceneDepth, accumulated, revealage, overdraw};
+        ctx->PSSetShaderResources(0, 5, oit);
+        ctx->PSSetShader(ps[3], nullptr, 0);
+        ctx->Draw(3, 0);
+        ctx->PSSetShaderResources(0, 5, none);
+        ctx->OMSetBlendState(nullptr, nullptr, 0xffffffffu);
+        ctx->PSSetConstantBuffers(0, 4, cb);
+        ctx->OMSetRenderTargets(1, &rtv[1], nullptr);  // #9: HDR -> TAA space
+        ID3D11ShaderResourceView* pre[2] = {srv[0], luminance};
+        ctx->PSSetShaderResources(0, 2, pre);
+        ctx->PSSetShader(ps[0], nullptr, 0);
+        ctx->Draw(3, 0);
+        ctx->PSSetShaderResources(0, 5, none);
+        D3D11_MAPPED_SUBRESOURCE constants{};  // the game refills its constant buffers here
+        CHECK_HR(ctx->Map(cb[0], 0, D3D11_MAP_WRITE_DISCARD, 0, &constants), "Constant buffer map failed");
+        std::memcpy(constants.pData, globals, sizeof(globals));
+        ctx->Unmap(cb[0], 0);
+        ctx->OMSetRenderTargets(1, &rtv[next], nullptr);  // #1: resolve
+        ID3D11ShaderResourceView* resolve[5] = {srv[1], srv[past], velocity, sceneDepth, stencil};
+        ctx->PSSetShaderResources(0, 5, resolve);
+        ctx->PSSetShader(ps[1], nullptr, 0);
+        if (mode == 2) ctx->CopyResource(scratch, tex[0]);
+        ctx->Draw(3, 0);
+        {
+            ID3D11PixelShader* bound = nullptr;
+            ID3D11ShaderResourceView* views[8] = {};
+            ID3D11SamplerState* states[3] = {};
+            ctx->PSGetShader(&bound, nullptr, nullptr);
+            ctx->PSGetShaderResources(0, 8, views);
+            ID3D11RenderTargetView* targets[2] = {};
+            ctx->OMGetRenderTargets(2, targets, nullptr);
+            ctx->PSGetSamplers(0, 3, states);
+            CHECK(bound == ps[1] && views[0] == srv[1] && views[1] == srv[past] && !views[5] && !views[6] &&
+                  !views[7] && targets[0] == rtv[next] && !targets[1] &&
+                  states[0] == pointS && states[2] == linearS, "The proxy did not put the game's #1 state back");
+            SafeRelease(bound);
+            for (auto*& v : views) SafeRelease(v);
+            for (auto*& v : targets) SafeRelease(v);
+            for (auto*& s : states) SafeRelease(s);
+        }
+        ctx->PSSetShaderResources(0, 5, none);
+        ctx->OMSetRenderTargets(1, &rtv[0], nullptr);  // #10: back into HDR
+        ID3D11ShaderResourceView* output[2] = {srv[next], luminance};
+        ctx->PSSetShaderResources(0, 2, output);
+        ctx->PSSetShader(ps[2], nullptr, 0);
+        ctx->Draw(3, 0);
+        ctx->PSSetShaderResources(0, 5, none);
+        ID3D11PixelShader* bound = nullptr;
+        ID3D11ShaderResourceView* t0 = nullptr;
+        ctx->PSGetShader(&bound, nullptr, nullptr);
+        ctx->PSGetShaderResources(0, 1, &t0);
+        ID3D11Buffer* b4 = nullptr;
+        ctx->PSGetConstantBuffers(4, 1, &b4);
+        CHECK(bound == ps[2] && !t0 && !b4, "The proxy did not put the game's #10 state back");
+        SafeRelease(bound);
+    }
+
+    desc.BindFlags = 0;
+    desc.Usage = D3D11_USAGE_STAGING;
+    desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    ID3D11Texture2D* staging = nullptr;
+    CHECK_HR(device->CreateTexture2D(&desc, nullptr, &staging), "Staging failed");
+    float result[4][4]{};  // centre pixel of HDR, pre, history pair
+    for (int i = 0; i < 4; ++i) {
+        ctx->CopyResource(staging, tex[i]);
+        D3D11_MAPPED_SUBRESOURCE m;
+        CHECK_HR(ctx->Map(staging, 0, D3D11_MAP_READ, 0, &m), "Map failed");
+        std::memcpy(result[i], static_cast<uint8_t*>(m.pData) + (H / 2) * m.RowPitch + (W / 2) * 16, 16);
+        ctx->Unmap(staging, 0);
+    }
+    for (int c = 0; c < 3; ++c) {
+        CHECK(std::fabs(result[0][c] - scene[c]) < 0.03f * scene[c] + 1e-3f, "TAA changed a flat colour");
+    }
+    CHECK((result[1][0] == 7.0f) == fast, fast ? "FastTAA=1 still ran the game's #9" : "The game's #9 did not run");
+    CHECK(result[2][0] != 7.0f && result[3][0] != 7.0f, "The history was not written");
+    // The cut drops the history, so the last 4 frames are 4 samples (the last one is in target 2).
+    CHECK(!fast || (result[2][3] == 4.0f / 32 && result[3][3] == 3.0f / 32), "Wrong sample count in the history");
+    CHECK(!fast || positions == 0xffffu, "TAAJitter=16 did not reach 16 positions");
+    ctx->ClearState();
+    SafeRelease(ctx);
+    SafeRelease(device);
+    for (int i = 0; i < 8; ++i) CHECK(g_jitterTable[i] == jitterBefore[i], "The jitter table was not put back");
+    std::printf("[PASS] fast TAA (mode %d): flat colour %.4f %.4f %.4f kept, #9 %s\n", mode,
+                result[0][0], result[0][1], result[0][2], fast ? "skipped" : "run");
+    return 0;
+}
+
+// SSR v2: real ssr.10 #8 (trace) and #2 (resolve) bytecode from the client through the proxy. Both settings
+// must leave the game's PS shader and t3 and its compute shader and u0 exactly as bound; with SSRv2=1 the log
+// shows the planar pre-pass ran (build_proxy.py checks it).
+int CheckSsrV2(PFN_D3D11CreateDevice pCreateDevice, PFN_D3DCompile pD3DCompile, const wchar_t* folder, bool fast) {
+    const D3D_FEATURE_LEVEL level = D3D_FEATURE_LEVEL_11_0;
+    ID3D11Device* device = nullptr;
+    ID3D11DeviceContext* ctx = nullptr;
+    CHECK_HR(pCreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, &level, 1, D3D11_SDK_VERSION, &device,
+                           nullptr, &ctx), "D3D11CreateDevice(WARP) failed");
+    const UINT W = 16, H = 16;
+    wchar_t path[MAX_PATH];
+    const wchar_t* names[2] = {L"trace", L"resolve"};
+    ID3D11PixelShader* ps[2]{};
+    for (int i = 0; i < 2; ++i) {
+        swprintf(path, MAX_PATH, L"%ls\\%ls.dxbc", folder, names[i]);
+        uint8_t* bytes = nullptr;
+        size_t size = 0;
+        CHECK(ReadFileBytes(path, &bytes, &size), "Could not read SSR bytecode");
+        CHECK_HR(pD3DCompile ? device->CreatePixelShader(bytes, size, nullptr, &ps[i]) : E_FAIL,
+                 "CreatePixelShader(SSR) failed");
+        std::free(bytes);
+    }
+
+    const char* vsSrc =
+        "struct V{float4 p:SV_Position;float3 u:TEXCOORD0;float2 v:TEXCOORD1;};"
+        "V main(uint i:SV_VertexID){V o;o.v=float2((i<<1)&2,i&2);o.p=float4(o.v*float2(2,-2)+float2(-1,1),0,1);o.u=0;return o;}";
+    ID3DBlob* vsBlob = nullptr;
+    CHECK_HR(pD3DCompile(vsSrc, std::strlen(vsSrc), "vs", nullptr, nullptr, "main", "vs_5_0", 0, 0, &vsBlob, nullptr),
+             "Compile SSR VS failed");
+    ID3D11VertexShader* vs = nullptr;
+    CHECK_HR(device->CreateVertexShader(vsBlob->GetBufferPointer(), vsBlob->GetBufferSize(), nullptr, &vs),
+             "CreateVertexShader failed");
+    vsBlob->Release();
+
+    auto makeTex = [&](DXGI_FORMAT fmt, ID3D11Texture2D** t, ID3D11RenderTargetView** rtv, ID3D11ShaderResourceView** srv) {
+        D3D11_TEXTURE2D_DESC d{};
+        d.Width = W; d.Height = H; d.MipLevels = 1; d.ArraySize = 1; d.Format = fmt;
+        d.SampleDesc.Count = 1; d.Usage = D3D11_USAGE_DEFAULT;
+        d.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+        CHECK_HR(device->CreateTexture2D(&d, nullptr, t), "SSR tex");
+        CHECK_HR(device->CreateRenderTargetView(*t, nullptr, rtv), "SSR rtv");
+        CHECK_HR(device->CreateShaderResourceView(*t, nullptr, srv), "SSR srv");
+    };
+    ID3D11Texture2D* tex[6]{}; ID3D11RenderTargetView* rtv[6]{}; ID3D11ShaderResourceView* srv[6]{};
+    makeTex(DXGI_FORMAT_R32_FLOAT, &tex[0], &rtv[0], &srv[0]);           // depth
+    makeTex(DXGI_FORMAT_B8G8R8A8_UNORM, &tex[1], &rtv[1], &srv[1]);      // gb0
+    makeTex(DXGI_FORMAT_B8G8R8A8_UNORM, &tex[2], &rtv[2], &srv[2]);      // gb1
+    makeTex(DXGI_FORMAT_R16G16B16A16_FLOAT, &tex[3], &rtv[3], &srv[3]);  // hits
+    makeTex(DXGI_FORMAT_R11G11B10_FLOAT, &tex[4], &rtv[4], &srv[4]);     // prevColor
+    makeTex(DXGI_FORMAT_R16G16B16A16_FLOAT, &tex[5], &rtv[5], &srv[5]);  // resolve/history
+    const float sky[4] = {1.0f, 1.0f, 1.0f, 1.0f};
+    ctx->ClearRenderTargetView(rtv[0], sky);
+
+    ID3D11Buffer* cbs[4]{};
+    D3D11_BUFFER_DESC bd{1280, D3D11_USAGE_DEFAULT, D3D11_BIND_CONSTANT_BUFFER, 0, 0, 0};
+    for (int i = 0; i < 4; ++i) CHECK_HR(device->CreateBuffer(&bd, nullptr, &cbs[i]), "SSR cb");
+
+    D3D11_VIEWPORT vp{0, 0, static_cast<float>(W), static_cast<float>(H), 0, 1};
+    ctx->RSSetViewports(1, &vp);
+    ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    ctx->VSSetShader(vs, nullptr, 0);
+
+    ID3D11ShaderResourceView* nullSrvs3[1]{};
+    // The game's own compute and t3 bindings, which the v2 pre-pass and trace must give back.
+    const char* csSrc = "RWTexture2D<float> o:register(u0);[numthreads(1,1,1)]void main(uint3 i:SV_DispatchThreadID){o[i.xy]=1;}";
+    ID3DBlob* csBlob = nullptr;
+    CHECK_HR(pD3DCompile(csSrc, std::strlen(csSrc), "cs", nullptr, nullptr, "main", "cs_5_0", 0, 0, &csBlob, nullptr),
+             "Compile SSR test CS failed");
+    ID3D11ComputeShader* gameCs = nullptr;
+    CHECK_HR(device->CreateComputeShader(csBlob->GetBufferPointer(), csBlob->GetBufferSize(), nullptr, &gameCs),
+             "CreateComputeShader failed");
+    csBlob->Release();
+    D3D11_TEXTURE2D_DESC ud{};
+    ud.Width = ud.Height = 4; ud.MipLevels = ud.ArraySize = 1; ud.Format = DXGI_FORMAT_R32_FLOAT;
+    ud.SampleDesc.Count = 1; ud.BindFlags = D3D11_BIND_UNORDERED_ACCESS;
+    ID3D11Texture2D* uavTex = nullptr;
+    ID3D11UnorderedAccessView* gameUav = nullptr;
+    CHECK_HR(device->CreateTexture2D(&ud, nullptr, &uavTex), "SSR test UAV tex");
+    CHECK_HR(device->CreateUnorderedAccessView(uavTex, nullptr, &gameUav), "SSR test UAV");
+    ctx->CSSetShader(gameCs, nullptr, 0);
+    ctx->CSSetUnorderedAccessViews(0, 1, &gameUav, nullptr);
+
+    // Trace
+    ctx->OMSetRenderTargets(1, &rtv[3], nullptr);
+    ctx->PSSetShader(ps[0], nullptr, 0);
+    ctx->PSSetConstantBuffers(0, 4, cbs);
+    ctx->PSSetShaderResources(0, 3, &srv[0]);
+    ctx->PSSetShaderResources(3, 1, &srv[1]);
+    ctx->Draw(3, 0);
+    ID3D11PixelShader* bound0 = nullptr;
+    ctx->PSGetShader(&bound0, nullptr, nullptr);
+    CHECK(bound0 == ps[0], "Proxy did not restore SSR trace PS");
+    SafeRelease(bound0);
+    ID3D11ShaderResourceView* t3 = nullptr;
+    ctx->PSGetShaderResources(3, 1, &t3);
+    CHECK(t3 == srv[1], "Proxy did not restore SSR trace t3");
+    SafeRelease(t3);
+    ID3D11ComputeShader* boundCs = nullptr;
+    ID3D11UnorderedAccessView* boundUav = nullptr;
+    ctx->CSGetShader(&boundCs, nullptr, nullptr);
+    ctx->CSGetUnorderedAccessViews(0, 1, &boundUav);
+    CHECK(boundCs == gameCs && boundUav == gameUav, "Proxy did not restore the game's compute shader and u0");
+    SafeRelease(boundCs);
+    SafeRelease(boundUav);
+    ctx->PSSetShaderResources(3, 1, nullSrvs3);
+
+    // Resolve
+    ID3D11ShaderResourceView* nullSrvs[3]{};
+    ctx->PSSetShaderResources(0, 3, nullSrvs);
+    ctx->OMSetRenderTargets(1, &rtv[5], nullptr);
+    ctx->PSSetShader(ps[1], nullptr, 0);
+    ctx->PSSetConstantBuffers(0, 3, cbs);
+    ID3D11ShaderResourceView* resIn[3] = {srv[3], srv[4], srv[5]};
+    ctx->PSSetShaderResources(0, 3, resIn);
+    ctx->Draw(3, 0);
+    ID3D11PixelShader* bound1 = nullptr;
+    ctx->PSGetShader(&bound1, nullptr, nullptr);
+    CHECK(bound1 == ps[1], "Proxy did not restore SSR resolve PS");
+    SafeRelease(bound1);
+
+    SafeRelease(gameUav);
+    SafeRelease(uavTex);
+    SafeRelease(gameCs);
+    std::printf("[PASS] SSR v2 (SSRv2=%d): trace & resolve state restored cleanly\n", fast ? 1 : 0);
+    return 0;
+}
+
+// Foliage cull: the game's leaf pre-pass VS (wg_spt_leaves #4) and depth pyramid PS (hierarchical_z #8),
+// real bytecode from the client, through the proxy. A leaf draw before any pyramid draws stock; after a
+// pyramid draw it gets the culling GS, and the game's GS state comes back unchanged. The log carries the rest
+// (build_proxy.py checks it). FoliageOcclusionCull=0: never touched.
+int CheckFoliageCull(PFN_D3D11CreateDevice pCreateDevice, const wchar_t* folder, bool enabled) {
+    const D3D_FEATURE_LEVEL level = D3D_FEATURE_LEVEL_11_0;
+    ID3D11Device* device = nullptr;
+    ID3D11DeviceContext* ctx = nullptr;
+    CHECK_HR(pCreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, &level, 1, D3D11_SDK_VERSION, &device,
+                           nullptr, &ctx), "D3D11CreateDevice(WARP) failed");
+    wchar_t path[MAX_PATH];
+    uint8_t* bytes = nullptr;
+    size_t size = 0;
+    ID3D11VertexShader* leafVs = nullptr;
+    ID3D11PixelShader* pyramidPs = nullptr;
+    std::swprintf(path, MAX_PATH, L"%ls\\leaf_vs.dxbc", folder);
+    CHECK(ReadFileBytes(path, &bytes, &size), "Failed to read leaf_vs.dxbc");
+    CHECK_HR(device->CreateVertexShader(bytes, size, nullptr, &leafVs), "Leaf VS rejected");
+    std::free(bytes);
+    std::swprintf(path, MAX_PATH, L"%ls\\pyramid_ps.dxbc", folder);
+    CHECK(ReadFileBytes(path, &bytes, &size), "Failed to read pyramid_ps.dxbc");
+    CHECK_HR(device->CreatePixelShader(bytes, size, nullptr, &pyramidPs), "Pyramid PS rejected");
+    std::free(bytes);
+
+    constexpr UINT W = 1024, H = 512;
+    D3D11_TEXTURE2D_DESC desc{};
+    desc.Width = W;
+    desc.Height = H;
+    desc.MipLevels = desc.ArraySize = desc.SampleDesc.Count = 1;
+    desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+    desc.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+    ID3D11Texture2D* gtex[5] = {};
+    ID3D11RenderTargetView* gbuf[5] = {};
+    for (int i = 0; i < 5; ++i) {
+        CHECK_HR(device->CreateTexture2D(&desc, nullptr, &gtex[i]), "G-buffer target failed");
+        CHECK_HR(device->CreateRenderTargetView(gtex[i], nullptr, &gbuf[i]), "G-buffer RTV failed");
+    }
+    D3D11_TEXTURE2D_DESC dd = desc;
+    dd.Format = DXGI_FORMAT_D24_UNORM_S8_UINT;
+    dd.BindFlags = D3D11_BIND_DEPTH_STENCIL;
+    ID3D11Texture2D* dtex = nullptr;
+    ID3D11DepthStencilView* dsv = nullptr;
+    CHECK_HR(device->CreateTexture2D(&dd, nullptr, &dtex), "Depth failed");
+    CHECK_HR(device->CreateDepthStencilView(dtex, nullptr, &dsv), "DSV failed");
+    D3D11_TEXTURE2D_DESC pd = desc;
+    pd.MipLevels = 2;
+    pd.Format = DXGI_FORMAT_R32_FLOAT;
+    ID3D11Texture2D* ptex = nullptr;
+    CHECK_HR(device->CreateTexture2D(&pd, nullptr, &ptex), "Pyramid failed");
+    D3D11_RENDER_TARGET_VIEW_DESC prd{};
+    prd.Format = DXGI_FORMAT_R32_FLOAT;
+    prd.ViewDimension = D3D11_RTV_DIMENSION_TEXTURE2D;
+    prd.Texture2D.MipSlice = 1;
+    ID3D11RenderTargetView* pyramidMip1 = nullptr;
+    CHECK_HR(device->CreateRenderTargetView(ptex, &prd, &pyramidMip1), "Pyramid RTV failed");
+    // PerView: identity matrices are enough to run the capture and the GS.
+    float perView[1184 / 4] = {};
+    for (int m = 192; m <= 384; m += 64) {
+        for (int i = 0; i < 4; ++i) perView[m / 4 + i * 5] = 1.0f;
+    }
+    D3D11_BUFFER_DESC bd{};
+    bd.ByteWidth = sizeof perView;
+    bd.Usage = D3D11_USAGE_DEFAULT;
+    bd.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+    D3D11_SUBRESOURCE_DATA init{perView, 0, 0};
+    ID3D11Buffer *perViewCb = nullptr, *sentinelCb = nullptr;
+    CHECK_HR(device->CreateBuffer(&bd, &init, &perViewCb), "PerView failed");
+    CHECK_HR(device->CreateBuffer(&bd, &init, &sentinelCb), "Sentinel failed");
+
+    auto leafDraw = [&]() {
+        ctx->OMSetRenderTargets(5, gbuf, dsv);
+        D3D11_VIEWPORT vp{0, 0, static_cast<float>(W), static_cast<float>(H), 0, 1};
+        ctx->RSSetViewports(1, &vp);
+        ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        ctx->VSSetShader(leafVs, nullptr, 0);
+        ctx->VSSetConstantBuffers(1, 1, &perViewCb);
+        ctx->PSSetShader(nullptr, nullptr, 0);
+        ctx->GSSetConstantBuffers(0, 1, &sentinelCb);
+        ctx->DrawInstanced(3, 1, 0, 0);
+        ID3D11GeometryShader* gs = nullptr;
+        ID3D11Buffer* cb = nullptr;
+        ctx->GSGetShader(&gs, nullptr, nullptr);
+        ctx->GSGetConstantBuffers(0, 1, &cb);
+        const bool restored = gs == nullptr && cb == sentinelCb;
+        SafeRelease(gs);
+        SafeRelease(cb);
+        return restored;
+    };
+    CHECK(leafDraw(), "Leaf draw before the pyramid changed GS state");
+    ctx->OMSetRenderTargets(1, &pyramidMip1, nullptr);
+    D3D11_VIEWPORT half{0, 0, W / 2.0f, H / 2.0f, 0, 1};
+    ctx->RSSetViewports(1, &half);
+    ctx->PSSetShader(pyramidPs, nullptr, 0);
+    ctx->Draw(3, 0);
+    ctx->PSSetShader(nullptr, nullptr, 0);
+    CHECK(leafDraw(), "Culled leaf draw did not restore the game's GS state");
+    ctx->Flush();
+    std::printf("Foliage cull WARP check passed (FoliageOcclusionCull=%d)\n", enabled ? 1 : 0);
+    SafeRelease(pyramidMip1);
+    SafeRelease(ptex);
+    SafeRelease(dsv);
+    SafeRelease(dtex);
+    for (int i = 0; i < 5; ++i) {
+        SafeRelease(gbuf[i]);
+        SafeRelease(gtex[i]);
+    }
+    SafeRelease(perViewCb);
+    SafeRelease(sentinelCb);
+    SafeRelease(pyramidPs);
+    SafeRelease(leafVs);
+    SafeRelease(ctx);
+    SafeRelease(device);
+    return 0;
+}
+
 int CheckOwnTankSss(PFN_D3D11CreateDevice pCreateDevice, PFN_D3DCompile pD3DCompile, bool enabled) {
     wchar_t shmName[64]{};
     std::swprintf(shmName, 64, L"Local\\WotGimOwnTankTest_%lu", GetCurrentProcessId());
@@ -803,10 +1316,17 @@ int main(int argc, char** argv) {
 
     bool checkAtlasFallback = false;
     int checkOwnTankSss = -1;
+    int checkFoliageCull = -1;
+    wchar_t foliagePathBuf[MAX_PATH]{};
+    int checkFastTaa = -1;
+    wchar_t fastTaaPathBuf[MAX_PATH]{};
+    int checkSsrV2 = -1;
+    wchar_t ssrV2PathBuf[MAX_PATH]{};
     wchar_t cinemaPathBuf[MAX_PATH]{};
     const wchar_t* cinemaPath = nullptr;
     bool printFrontCullHash = false;
     bool expectFrontCull = false;
+    float expectZoomFade = -1.0f;  // ZoomFrontCullCasterVS lists the test VS, TestZoomFade = this
     bool expectRenderDoc = false;
     for (int i = 1; i < argc; ++i) {
         if (std::strcmp(argv[i], "--check-scenery-detail") == 0 && i + 1 < argc) {
@@ -823,8 +1343,22 @@ int main(int argc, char** argv) {
             printFrontCullHash = true;
         } else if (std::strcmp(argv[i], "--expect-front-cull") == 0) {
             expectFrontCull = true;
+        } else if (std::strcmp(argv[i], "--expect-zoom-fade") == 0 && i + 1 < argc) {
+            expectZoomFade = static_cast<float>(std::atof(argv[++i]));
         } else if (std::strcmp(argv[i], "--expect-renderdoc") == 0) {
             expectRenderDoc = true;
+        } else if (std::strcmp(argv[i], "--check-fast-taa") == 0 && i + 2 < argc) {
+            int n = MultiByteToWideChar(CP_UTF8, 0, argv[++i], -1, fastTaaPathBuf, MAX_PATH);
+            CHECK(n > 0, "Invalid --check-fast-taa folder");
+            checkFastTaa = std::atoi(argv[++i]);
+        } else if (std::strcmp(argv[i], "--check-ssr-v2") == 0 && i + 2 < argc) {
+            int n = MultiByteToWideChar(CP_UTF8, 0, argv[++i], -1, ssrV2PathBuf, MAX_PATH);
+            CHECK(n > 0, "Invalid --check-ssr-v2 folder");
+            checkSsrV2 = std::atoi(argv[++i]);
+        } else if (std::strcmp(argv[i], "--check-foliage-cull") == 0 && i + 2 < argc) {
+            int n = MultiByteToWideChar(CP_UTF8, 0, argv[++i], -1, foliagePathBuf, MAX_PATH);
+            CHECK(n > 0, "Invalid --check-foliage-cull folder");
+            checkFoliageCull = std::atoi(argv[++i]);
         } else if (std::strcmp(argv[i], "--check-own-tank-sss") == 0 && i + 1 < argc) {
             checkOwnTankSss = std::atoi(argv[++i]);
         } else if (std::strcmp(argv[i], "--check-atlas-fallback") == 0) {
@@ -898,6 +1432,18 @@ int main(int argc, char** argv) {
 
     if (cinemaPath) {
         return CheckCinema(pCreateDevice, pD3DCompile, cinemaPath);
+    }
+
+    if (checkFastTaa >= 0) {
+        return CheckFastTaa(pCreateDevice, pD3DCompile, fastTaaPathBuf, checkFastTaa);
+    }
+
+    if (checkSsrV2 >= 0) {
+        return CheckSsrV2(pCreateDevice, pD3DCompile, ssrV2PathBuf, checkSsrV2 != 0);
+    }
+
+    if (checkFoliageCull >= 0) {
+        return CheckFoliageCull(pCreateDevice, foliagePathBuf, checkFoliageCull != 0);
     }
 
     if (checkOwnTankSss >= 0) {
@@ -1410,9 +1956,16 @@ int main(int argc, char** argv) {
         if (expectFrontCull && !(cullDepth > 0.500001f && cullDepth < 0.501f)) {
             std::fprintf(stderr, "  cullDepth=%.6f\n", cullDepth);
         }
-        CHECK(expectFrontCull ? (cullDepth > 0.500001f && cullDepth < 0.501f) : (cullDepth > 0.49f && cullDepth < 0.51f),
-              expectFrontCull ? "Listed VS did not cast from its fill pass (front culled, lit face pushed deeper)"
-                              : "Unlisted VS changed culling in the shadow pass");
+        if (expectZoomFade >= 0.0f) {
+            // Zoom-only list: build_proxy.py runs several fades and checks the fill push scales with
+            // the fade (the atlas format and the stock bias set the unit, so only ratios are checked).
+            std::printf("zoom depth=%.9f\n", static_cast<double>(cullDepth));
+            CHECK(cullDepth > 0.49f && cullDepth < 0.51f, "Zoom-only caster depth out of range");
+        } else {
+            CHECK(expectFrontCull ? (cullDepth > 0.500001f && cullDepth < 0.501f) : (cullDepth > 0.49f && cullDepth < 0.51f),
+                  expectFrontCull ? "Listed VS did not cast from its fill pass (front culled, lit face pushed deeper)"
+                                  : "Unlisted VS changed culling in the shadow pass");
+        }
 
         // Switching to an unlisted VS mid-pass restores the game's cull mode.
         immCtx->VSSetShader(vsQuad, nullptr, 0);
@@ -1430,7 +1983,11 @@ int main(int argc, char** argv) {
         immCtx->RSSetState(biasRs);
         SafeRelease(backRs);
         SafeRelease(vsCull);
-        std::printf("[PASS] FrontCullCasterVS %s\n", expectFrontCull ? "flips culling" : "unlisted: unchanged");
+        if (expectZoomFade >= 0.0f) {
+            std::printf("[PASS] ZoomFrontCullCasterVS follows zoom fade %.2f\n", static_cast<double>(expectZoomFade));
+        } else {
+            std::printf("[PASS] FrontCullCasterVS %s\n", expectFrontCull ? "flips culling" : "unlisted: unchanged");
+        }
     }
 
     if (expectedScale > 1) {

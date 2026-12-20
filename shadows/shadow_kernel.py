@@ -203,10 +203,13 @@ BOUNDS_MARGIN = (11.5 / 2048, 11.5 / 3072)
 # texels are ten times larger, and several metres on the sniper focus band (half 30-40 m),
 # where a 2 m fade left a visible seam (EU captures 16278, 22623).
 NEAR_BLEND_SHARE = 0.15
-NEAR_BLEND_MIN_METRES = 2.0
+NEAR_BLEND_MIN_METRES = 0.25  # compact vehicle bands and their small screen-edge guard
 NEAR_BLEND_MAX_METRES = 8.0
 STOCK_NEAR_BLEND_METRES = 4.0
 NEAR_CASCADE_HALF_ROW = 29  # cb0: g_cascadeData[7 * 2 + 6], the near cascade box half-extents
+MIDDLE_CASCADE_HALF_ROW = 22
+MIDDLE_BLEND_SHARE = 0.20
+STOCK_MIDDLE_BLEND_METRES = 7.0
 
 ADD = 0x00
 AND = 0x01
@@ -466,6 +469,7 @@ def _pcf(registers, atlas_slot=2, clamp_unit_uv=False, receiver_bias="none"):
 def _ease_transitions(instructions, blended):
     """Ease the stock edge weights after the box-distance reduction, before selection."""
     if blended:
+        _shorten_middle_blend(instructions)
         _shorten_near_blend(instructions)
         weights = [(2, "z"), (2, "z"), (4, "z")]
         distance = _temp(1, "w")
@@ -496,17 +500,31 @@ def _shorten_near_blend(instructions):
                if _opcode(words) == MUL and words[0] & SATURATE and words.count(stock) == 3]
     if len(matches) != 1:
         raise ValueError("Unexpected near-cascade blend distance in stock shader program")
-    index = matches[0]
+    _scale_box_blend(instructions, matches[0], NEAR_CASCADE_HALF_ROW, NEAR_BLEND_SHARE, NEAR_BLEND_MAX_METRES)
+
+
+def _shorten_middle_blend(instructions):
+    """The second 7 m edge is the middle tile; the first is the distant fade."""
+    stock, = _float_literal(1.0 / STOCK_MIDDLE_BLEND_METRES)[1:]
+    matches = [i for i, words in enumerate(instructions)
+               if _opcode(words) == MUL and words[0] & SATURATE and words.count(stock) == 3]
+    if len(matches) != 2:
+        raise ValueError("Unexpected middle-cascade blend distance in stock shader program")
+    _scale_box_blend(instructions, matches[1], MIDDLE_CASCADE_HALF_ROW, MIDDLE_BLEND_SHARE,
+                     STOCK_MIDDLE_BLEND_METRES)
+
+
+def _scale_box_blend(instructions, index, half_row, share, max_metres):
     words = instructions[index]
     if len(words) != 10 or words[5] != 0x4002:  # dst (2) + temp source (2) + vec4 literal (5)
-        raise ValueError("Unexpected near-cascade blend operands in stock shader program")
+        raise ValueError("Unexpected cascade blend operands in stock shader program")
     blend = _temp(SCRATCH, "x")
     instructions[index:index + 1] = [
-        _instruction(MAX, _dest(SCRATCH, "x"), _constant(0, NEAR_CASCADE_HALF_ROW, "x"),
-                     _constant(0, NEAR_CASCADE_HALF_ROW, "y")),
-        _instruction(MUL, _dest(SCRATCH, "x"), blend, _float_literal(NEAR_BLEND_SHARE)),
+        _instruction(MAX, _dest(SCRATCH, "x"), _constant(0, half_row, "x"),
+                     _constant(0, half_row, "y")),
+        _instruction(MUL, _dest(SCRATCH, "x"), blend, _float_literal(share)),
         _instruction(MAX, _dest(SCRATCH, "x"), blend, _float_literal(NEAR_BLEND_MIN_METRES)),
-        _instruction(MIN, _dest(SCRATCH, "x"), blend, _float_literal(NEAR_BLEND_MAX_METRES)),
+        _instruction(MIN, _dest(SCRATCH, "x"), blend, _float_literal(max_metres)),
         _instruction(DIV, _dest(SCRATCH, "x"), _float_literal(1.0), blend),
         _instruction(MUL | SATURATE, (words[1], words[2]), (words[3], words[4]), _temp(SCRATCH, "xxxx")),
     ]

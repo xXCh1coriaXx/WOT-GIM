@@ -27,26 +27,48 @@ HRESULT STDMETHODCALLTYPE ProxyDevice::CreateVertexShader(
         return hr;
     }
     const ProxyConfig& cfg = GetProxyConfig();
-    if (cfg.frontCullVsCount == 0 || !cfg.enabled) {
+    if ((cfg.frontCullVsCount == 0 && cfg.zoomCullVsCount == 0 && !cfg.foliageCull) || !cfg.enabled) {
         return hr;
     }
     const uint64_t hash = ShaderBytecodeHash(pShaderBytecode, BytecodeLength);
-    for (uint32_t i = 0; i < cfg.frontCullVsCount; ++i) {
-        if (cfg.frontCullVs[i] != hash) {
-            continue;
-        }
+    const int foliageKind = cfg.foliageCull ? foliage_cull::VsKind(hash) : 0;
+    if (foliageKind) {
         AcquireSRWLockExclusive(&m_frontCullLock);
-        const LONG n = m_frontCullVsCount;
-        if (n < kMaxFrontCullVs) {
+        const LONG n = m_foliageVsCount;
+        if (n < kMaxFoliageVs) {
             (*ppVertexShader)->AddRef();
-            m_frontCullVs[n] = *ppVertexShader;
-            InterlockedExchange(&m_frontCullVsCount, n + 1);
+            m_foliageVs[n] = *ppVertexShader;
+            m_foliageVsKind[n] = foliageKind;
+            InterlockedExchange(&m_foliageVsCount, n + 1);
         }
         ReleaseSRWLockExclusive(&m_frontCullLock);
-        ProxyLog(1, "Front-cull caster VS %016llx registered (%ld)", static_cast<unsigned long long>(hash),
-                 static_cast<long>(n + 1));
-        break;
+        ProxyLog(1, "Foliage cull leaf VS %016llx registered (kind %d, %ld)",
+                 static_cast<unsigned long long>(hash), foliageKind, static_cast<long>(n + 1));
+        return hr;
     }
+    bool listed = false;
+    bool zoomOnly = false;
+    for (uint32_t i = 0; i < cfg.frontCullVsCount && !listed; ++i) {
+        listed = cfg.frontCullVs[i] == hash;
+    }
+    // The zoom list needs the sniper focus, which drives its fade.
+    for (uint32_t i = 0; i < cfg.zoomCullVsCount && !listed && cfg.sniperShadowFocus; ++i) {
+        listed = zoomOnly = cfg.zoomCullVs[i] == hash;
+    }
+    if (!listed) {
+        return hr;
+    }
+    AcquireSRWLockExclusive(&m_frontCullLock);
+    const LONG n = m_frontCullVsCount;
+    if (n < kMaxFrontCullVs) {
+        (*ppVertexShader)->AddRef();
+        m_frontCullVs[n] = *ppVertexShader;
+        m_frontCullZoomOnly[n] = zoomOnly;
+        InterlockedExchange(&m_frontCullVsCount, n + 1);
+    }
+    ReleaseSRWLockExclusive(&m_frontCullLock);
+    ProxyLog(1, "%s caster VS %016llx registered (%ld)", zoomOnly ? "Zoom front-cull" : "Front-cull",
+             static_cast<unsigned long long>(hash), static_cast<long>(n + 1));
     return hr;
 }
 
@@ -82,8 +104,36 @@ HRESULT STDMETHODCALLTYPE ProxyDevice::CreatePixelShader(
     if (FAILED(hr) || !ppPixelShader || !*ppPixelShader || !pShaderBytecode || !GetProxyConfig().enabled) {
         return hr;
     }
+    const fast_taa::Stage taa = fast_taa::IdentifyShader(pShaderBytecode, BytecodeLength);
+    if (taa != fast_taa::Stage::None) {
+        AcquireSRWLockExclusive(&m_frontCullLock);
+        const LONG n = m_taaPsCount;
+        if (n < kMaxTaaPs) {
+            (*ppPixelShader)->AddRef();
+            m_taaPs[n] = *ppPixelShader;
+            m_taaPsStage[n] = taa;
+            InterlockedExchange(&m_taaPsCount, n + 1);
+        }
+        ReleaseSRWLockExclusive(&m_frontCullLock);
+        ProxyLog(1, "TAA pass %d registered (%ld)", static_cast<int>(taa), static_cast<long>(n + 1));
+        return hr;
+    }
+    const ssr_v2::Stage ssr = ssr_v2::IdentifyShader(pShaderBytecode, BytecodeLength);
+    if (ssr != ssr_v2::Stage::None) {
+        AcquireSRWLockExclusive(&m_frontCullLock);
+        const LONG n = m_ssrPsCount;
+        if (n < kMaxSsrPs) {
+            (*ppPixelShader)->AddRef();
+            m_ssrPs[n] = *ppPixelShader;
+            m_ssrPsStage[n] = ssr;
+            InterlockedExchange(&m_ssrPsCount, n + 1);
+        }
+        ReleaseSRWLockExclusive(&m_frontCullLock);
+        ProxyLog(1, "SSR pass %d registered (%ld)", static_cast<int>(ssr), static_cast<long>(n + 1));
+        return hr;
+    }
     const uint64_t hash = ShaderBytecodeHash(pShaderBytecode, BytecodeLength);
-    if (hash == sniper_focus::kDepthPyramidPs && GetProxyConfig().sniperShadowFocus) {
+    if (hash == sniper_focus::kDepthPyramidPs && (GetProxyConfig().sniperShadowFocus || GetProxyConfig().foliageCull)) {
         AcquireSRWLockExclusive(&m_frontCullLock);
         const LONG n = m_depthPyramidPsCount;
         if (n < kMaxDepthPyramidPs) {
@@ -92,7 +142,7 @@ HRESULT STDMETHODCALLTYPE ProxyDevice::CreatePixelShader(
             InterlockedExchange(&m_depthPyramidPsCount, n + 1);
         }
         ReleaseSRWLockExclusive(&m_frontCullLock);
-        ProxyLog(1, "Depth pyramid PS registered (%ld, sniper focus)", static_cast<long>(n + 1));
+        ProxyLog(1, "Depth pyramid PS registered (%ld)", static_cast<long>(n + 1));
         return hr;
     }
     if (!cinema::IsGradingShader(hash)) {
@@ -118,6 +168,8 @@ void STDMETHODCALLTYPE ProxyContext::PSSetShader(
     // Mip 0 is complete when the mip builder first runs: read it once per run of pyramid draws.
     m_pyramidPending = pyramid && (m_pyramidPending || !m_pyramidBound);
     m_pyramidBound = pyramid;
+    m_taaStage = m_isImmediate && pPixelShader ? m_device->TaaStage(pPixelShader) : fast_taa::Stage::None;
+    m_ssrStage = m_isImmediate && pPixelShader ? m_device->SsrStage(pPixelShader) : ssr_v2::Stage::None;
 }
 
 void ProxyContext::FlushOwnTankSSS() {
@@ -132,14 +184,33 @@ void STDMETHODCALLTYPE ProxyContext::DrawIndexed(
     if (m_sssState == 1 && !m_dynAtlasBound) {
         FlushOwnTankSSS();  // the dynamic-shadow run ended on this target
     }
-    auto* original = m_gradingBound ? m_device->BeforeGrading(m_real) : nullptr;
-    m_real->DrawIndexed(IndexCount, StartIndexLocation, BaseVertexLocation);
-    if (original) {
-        m_device->AfterGrading(m_real, original);
+    if (m_taaStage != fast_taa::Stage::None) {
+        if (!m_device->BeforeTaaDraw(m_real, m_taaStage)) {
+            m_real->DrawIndexed(IndexCount, StartIndexLocation, BaseVertexLocation);
+        }
+        m_device->AfterTaaDraw(m_real, m_taaStage);
+        return;
+    }
+    if (m_isImmediate) m_device->FlushTaa(m_real);
+    if (m_ssrStage != ssr_v2::Stage::None) {
+        if (!m_device->BeforeSsrDraw(m_real, m_ssrStage)) {
+            m_real->DrawIndexed(IndexCount, StartIndexLocation, BaseVertexLocation);
+        }
+        m_device->AfterSsrDraw(m_real, m_ssrStage);
+        return;
     }
     if (BindCasterFill()) {
         m_real->DrawIndexed(IndexCount, StartIndexLocation, BaseVertexLocation);
         ApplyScaledRS();
+    }
+    auto* original = m_gradingBound ? m_device->BeforeGrading(m_real) : nullptr;
+    const bool culled = FoliageBefore();
+    m_real->DrawIndexed(IndexCount, StartIndexLocation, BaseVertexLocation);
+    if (culled) {
+        m_device->AfterFoliageDraw(m_real);
+    }
+    if (original) {
+        m_device->AfterGrading(m_real, original);
     }
     if (m_pyramidPending) {
         m_pyramidPending = false;
@@ -154,14 +225,29 @@ void STDMETHODCALLTYPE ProxyContext::Draw(UINT VertexCount, UINT StartVertexLoca
     if (m_sssState == 1 && !m_dynAtlasBound) {
         FlushOwnTankSSS();  // the dynamic-shadow run ended on this target
     }
-    auto* original = m_gradingBound ? m_device->BeforeGrading(m_real) : nullptr;
-    m_real->Draw(VertexCount, StartVertexLocation);
-    if (original) {
-        m_device->AfterGrading(m_real, original);
+    if (m_taaStage != fast_taa::Stage::None) {
+        if (!m_device->BeforeTaaDraw(m_real, m_taaStage)) {
+            m_real->Draw(VertexCount, StartVertexLocation);
+        }
+        m_device->AfterTaaDraw(m_real, m_taaStage);
+        return;
+    }
+    if (m_isImmediate) m_device->FlushTaa(m_real);
+    if (m_ssrStage != ssr_v2::Stage::None) {
+        if (!m_device->BeforeSsrDraw(m_real, m_ssrStage)) {
+            m_real->Draw(VertexCount, StartVertexLocation);
+        }
+        m_device->AfterSsrDraw(m_real, m_ssrStage);
+        return;
     }
     if (BindCasterFill()) {
         m_real->Draw(VertexCount, StartVertexLocation);
         ApplyScaledRS();
+    }
+    auto* original = m_gradingBound ? m_device->BeforeGrading(m_real) : nullptr;
+    m_real->Draw(VertexCount, StartVertexLocation);
+    if (original) {
+        m_device->AfterGrading(m_real, original);
     }
     if (m_pyramidPending) {
         m_pyramidPending = false;

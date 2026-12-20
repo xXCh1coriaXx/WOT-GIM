@@ -4,7 +4,7 @@
 use crate::error::AppResult;
 use crate::paths::{normalize_paths_value, normalize_ui_prefs_value};
 use crate::schema::{
-    config_texture_schema, current_schema_version, default_shadows_map as schema_default_shadows_map,
+    config_texture_schema, current_schema_version, default_shadows_map as schema_default_shadows_map, graphics_schema,
     native_feature_keys, reserved_wotmods_lower,
 };
 use serde_json::{json, Map, Value};
@@ -45,6 +45,9 @@ pub const NATIVE_FEATURE_KEYS: &[&str] = &[
     "sharp_scenery_shadows",
     "sniper_shadow_focus",
     "own_tank_sss",
+    "fast_taa",
+    "foliage_cull",
+    "ssr_v2",
     "cpu_opt",
 ];
 
@@ -86,6 +89,13 @@ pub fn normalize_shadows(raw: Option<&Value>) -> Map<String, Value> {
                 .unwrap_or(Value::Bool(true));
             shadows.insert("screen_space_reflections".into(), dyn_val);
         }
+        // One reflections switch replaced two: either of the old ones keeps it on. SSR v2.7 runs in the proxy,
+        // so it needs the atlas option; without it the switch means Extended SSR.
+        let flag = |key: &str| shadows.get(key).and_then(Value::as_bool).unwrap_or(false);
+        let reflections = flag("screen_space_reflections") || flag("ssr_v2");
+        let ssr_v2 = reflections && flag("universal_atlas");
+        shadows.insert("screen_space_reflections".into(), Value::Bool(reflections));
+        shadows.insert("ssr_v2".into(), Value::Bool(ssr_v2));
         if obj.get("profile").and_then(|v| v.as_str()) == Some("stock") {
             for k in native_feature_keys() {
                 shadows.insert((*k).to_string(), Value::Bool(false));
@@ -609,6 +619,12 @@ pub fn validate_and_normalize_config(cfg_data: &mut Value, current: &Value) -> R
         .unwrap_or(false);
     if !atlas_ok {
         return Err("Atlas scale must be 2, 3, or 4".into());
+    }
+    for opt in graphics_schema().options.iter().filter(|o| o.kind == "int" && !o.allowed_values.is_empty()) {
+        let value = shadows.get(&opt.key).and_then(Value::as_i64);
+        if !value.is_some_and(|n| opt.allowed_values.contains(&n)) {
+            return Err(format!("Invalid shadow setting: {}", opt.key));
+        }
     }
     for (k, def_v) in default_shadows_map() {
         if def_v.is_boolean() && !shadows.get(&k).map(|v| v.is_boolean()).unwrap_or(false) {

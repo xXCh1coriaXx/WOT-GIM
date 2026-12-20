@@ -139,6 +139,26 @@ const apply = (ui, get, changes) => {
   return ui.collectShadowsConfig();
 };
 
+test("Graphics shows both builds and distinguishes unknown from stale", () => {
+  const { ui, get } = load();
+  const ns = { proxy_state: "outdated", proxy_build: "0123456789ab:5645578b1a27", proxy_app_build: "abcdef012345-dirty:5645578b1a27" };
+  ui.state.status = { native_shadow: ns };
+  ui.renderShadows();
+  const strip = () => get("nativeStatusStrip").innerHTML;
+  assert.ok(strip().includes(ns.proxy_build) && strip().includes(ns.proxy_app_build));
+  assert.doesNotMatch(strip(), /Rebuild/);
+  ns.proxy_build_stale = true;
+  ui.renderShadows();
+  assert.match(strip(), /Rebuild before Apply/);
+  Object.assign(ns, { proxy_build: null, proxy_app_build: null, proxy_build_stale: false });
+  ui.renderShadows();
+  assert.match(strip(), /Installed DLL: Unknown build/);
+  assert.match(strip(), /App DLL: Unknown build/);
+  ns.proxy_state = "absent";
+  ui.renderShadows();
+  assert.match(strip(), /Installed DLL: Not installed/);
+});
+
 test("Graphics: rendering the saved options never changes the draft", () => {
   const { ui, get } = load();
   const before = JSON.stringify(ui.state.draft);
@@ -261,6 +281,21 @@ test("Graphics: Particle optimization V3 is off for old profiles, independent an
   const duplicate = ui.shadowChipFor("particle_optimization", { state: "conflict", detail: "Also replaced by x" },
     { particle_optimization: true }, { particle_optimization: true });
   assert.equal(duplicate.chip[1], "Duplicate mod");
+});
+
+test("Graphics: the one reflections switch drives SSR v2.7 only with High-resolution shadows", () => {
+  const { ui, get } = load();
+  ui.renderShadows();
+  for (const [ssr, atlas] of [[true, true], [true, false], [false, true]]) {
+    ui.state.draft.shadows.ssr_v2 = true; // a stale value must not win
+    get("shSSR").checked = ssr;
+    get("shUniversalAtlas").checked = atlas;
+    ui.renderShadowFeatureChips();
+    assert.match(get("shSSRMode").textContent, !ssr ? /Stock WoT/ : atlas ? /SSR v2\.7 via/ : /Extended SSR/);
+    const next = ui.collectShadowsConfig();
+    assert.equal(next.screen_space_reflections, ssr);
+    assert.equal(next.ssr_v2, ssr && atlas);
+  }
 });
 
 test("Graphics: CPU & frame-time optimizer toggles and is gated by version", () => {

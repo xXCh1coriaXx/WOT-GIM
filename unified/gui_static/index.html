@@ -253,7 +253,7 @@
               <input type="checkbox" role="switch" id="shSniperShadowFocus" aria-describedby="shSniperShadowFocusDesc" />
               <span class="option-text">
                 <strong>Adaptive sniper shadows</strong>
-                <span class="option-desc" id="shSniperShadowFocusDesc">Shifts detail smoothly between tanks and nearby objects as you aim. <span class="option-cost">Needs High-resolution shadows. Also enables extended caster reach in all views.</span></span>
+                <span class="option-desc" id="shSniperShadowFocusDesc">Shifts detail smoothly between tanks and nearby objects as you aim, and fades in clean shadows on dead tanks while zoomed. <span class="option-cost">Needs High-resolution shadows. Also enables extended caster reach in all views.</span></span>
             <small class="field-hint warn" id="shSniperShadowFocusHint" hidden></small>
               </span>
             </label>
@@ -302,15 +302,20 @@
             <h2 id="grpReflections">Reflections</h2>
             <div class="option" data-option="screen_space_reflections">
               <label class="option-main">
-                <input type="checkbox" role="switch" id="shSSR" aria-describedby="shSSRDesc" />
+                <input type="checkbox" role="switch" id="shSSR" aria-describedby="shSSRDesc shSSRMode" />
                 <span class="option-text">
-                  <strong>Extended screen-space reflections (SSR)</strong>
-                  <span class="option-desc" id="shSSRDesc">Sharpens fine detail in reflections and keeps them stronger near screen edges. <span class="option-cost">Can cost a little GPU time in some scenes.</span></span>
+                  <strong>Better reflections (SSR v2.7)</strong>
+                  <span class="option-desc" id="shSSRDesc">SSR v2.7 softens the transition where reflections end and clears lingering tree reflections on water. Reflections can still fade near screen edges.</span>
+                  <span class="option-desc option-cost" id="shSSRMode" aria-live="polite"></span>
                 </span>
               </label>
               <div class="sh-state" data-sh-state="screen_space_reflections"></div>
+              <div class="option-sub">
+                <button class="btn btn-secondary btn-sm" type="button" id="compareSsr" aria-haspopup="dialog">Compare SSR</button>
+                <small class="muted">Compare the water reflection layer on saved frames. Gray shows where the game would use its fallback.</small>
+              </div>
             </div>
-            <p class="hint">Keep SSR enabled in the game. Turn this switch off to use the game's reflections.</p>
+            <p class="hint">Keep SSR enabled in the game. Offline tests on an RX 9070 XT put v2.7 close to stock GPU time.</p>
           </section>
           <section class="card option-group" role="tabpanel" id="gpanelWater" aria-labelledby="gtabWater" hidden>
             <h2 id="grpWater">Water and ground</h2>
@@ -377,6 +382,34 @@
               </span>
             </label>
             <div class="sh-state" data-sh-state="particle_optimization"></div>
+          </div>
+          <div class="option" data-option="fast_taa">
+            <label class="option-main">
+              <input type="checkbox" role="switch" id="shFastTaa" aria-describedby="shFastTaaDesc" />
+              <span class="option-text">
+                <strong>Fast anti-aliasing</strong>
+                <span class="option-desc" id="shFastTaaDesc">Replaces the game's anti-aliasing with one faster pass: less ghosting behind moving tanks, no smoke trails, and adjustable sharpening. <span class="option-cost">Needs High-resolution shadows. Not yet measured in game.</span></span>
+                <small class="field-hint warn" id="shFastTaaHint" hidden></small>
+              </span>
+            </label>
+            <div class="sh-state" data-sh-state="fast_taa"></div>
+            <div class="option-sub">
+              <label for="shTaaSharpness">Sharpness <output id="shTaaSharpnessValue" for="shTaaSharpness">0</output></label>
+              <input type="range" id="shTaaSharpness" min="0" max="10" step="1" value="0" aria-describedby="shTaaSharpnessDesc" />
+              <button class="btn btn-secondary btn-sm" type="button" id="compareTaa" aria-haspopup="dialog">Compare TAA</button>
+              <small class="muted" id="shTaaSharpnessDesc">0 = none, 10 = strongest. Compare Stock, V3 and V4 Neon at 7/10. Previews only.</small>
+            </div>
+          </div>
+          <div class="option" data-option="foliage_cull">
+            <label class="option-main">
+              <input type="checkbox" role="switch" id="shFoliageCull" aria-describedby="shFoliageCullDesc" />
+              <span class="option-text">
+                <strong>Faster bushes</strong>
+                <span class="option-desc" id="shFoliageCullDesc">Skips bush and grass leaves hidden behind other leaves or terrain, so looking through dense bushes costs much less GPU power. A leaf can appear one frame late after a very fast camera move. <span class="option-cost">Needs High-resolution shadows. Measured on saved frames only.</span></span>
+                <small class="field-hint warn" id="shFoliageCullHint" hidden></small>
+              </span>
+            </label>
+            <div class="sh-state" data-sh-state="foliage_cull"></div>
           </div>
           </section>
 
@@ -989,22 +1022,42 @@
         <p class="muted" id="comparisonDetails" aria-live="polite"></p>
       </div>
       <form method="dialog">
-        <button class="btn btn-ghost btn-sm" aria-label="Close texture comparison">✕</button>
+        <button class="btn btn-ghost btn-sm" aria-label="Close comparison">✕</button>
       </form>
     </div>
     <div class="modal-body comparison-body">
       <div class="comparison-controls">
-        <button class="btn btn-secondary btn-sm" id="comparisonPrevious" type="button" aria-keyshortcuts="[" title="Previous texture ([)">Previous</button>
+        <button class="btn btn-secondary btn-sm" id="comparisonPrevious" type="button" aria-keyshortcuts="[" title="Previous image ([)">Previous</button>
         <span class="muted" id="comparisonPosition"></span>
-        <button class="btn btn-secondary btn-sm" id="comparisonNext" type="button" aria-keyshortcuts="]" title="Next texture (])">Next</button>
+        <button class="btn btn-secondary btn-sm" id="comparisonNext" type="button" aria-keyshortcuts="]" title="Next image (])">Next</button>
         <label class="comparison-zoom">View
-          <select id="comparisonView" aria-keyshortcuts="V" title="Press V to switch between original and sharper">
+          <select id="comparisonView" aria-keyshortcuts="V" title="Press V to cycle views">
             <option value="split">Split</option>
             <option value="vanilla">Original</option>
             <option value="upscaled">Sharper</option>
           </select>
         </label>
-        <label>Built mip
+        <label id="comparisonTaaLabel" hidden>Compare
+          <select id="comparisonTaa">
+            <option value="v4a">Stock vs V4 Neon</option>
+            <option value="stock">Stock vs V3</option>
+            <option value="v3_v4a">V3 vs V4 Neon</option>
+            <option value="quality">V3 vs V4 Quality</option>
+          </select>
+        </label>
+        <label id="comparisonSsrLabel" hidden>Compare
+          <select id="comparisonSsr">
+            <option value="stock">Stock vs SSR v2.7</option>
+            <option value="gim">Extended SSR vs SSR v2.7</option>
+          </select>
+        </label>
+        <label id="comparisonSsrSourceLabel" hidden>Preview
+          <select id="comparisonSsrSource">
+            <option value="layer">Water SSR only</option>
+            <option value="scene">Scene with captured history</option>
+          </select>
+        </label>
+        <label id="comparisonMipLabel">Built mip
           <select id="comparisonMip" title="Inspect a stored level of the built texture">
             <option value="0">Full</option>
             <option value="1">1/2</option>
@@ -1023,12 +1076,12 @@
         </label>
       </div>
       <div class="comparison-controls">
-        <label for="comparisonSplit">Original</label>
-        <input type="range" id="comparisonSplit" min="0" max="100" value="50" aria-label="How much of the original texture shows">
-        <span>Sharper</span>
+        <label id="comparisonLeft" for="comparisonSplit">Original</label>
+        <input type="range" id="comparisonSplit" min="0" max="100" value="50" aria-label="How much of the original image shows">
+        <span id="comparisonRight">Sharper</span>
       </div>
       <p id="comparisonStatus" role="status" hidden></p>
-      <div class="comparison-viewport" id="comparisonViewport" tabindex="0" aria-label="Texture preview, scroll wheel to zoom, drag to pan">
+      <div class="comparison-viewport" id="comparisonViewport" tabindex="0" aria-label="Image preview, scroll wheel to zoom, drag to pan">
         <div class="comparison-stage" id="comparisonStage" hidden></div>
       </div>
     </div>

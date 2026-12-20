@@ -25,10 +25,14 @@ ProxyContext::ProxyContext(ProxyDevice* device, ID3D11DeviceContext* realContext
       m_inShadowPass(false),
       m_activeShadowUpgraded32(false),
       m_frontCull(false),
+      m_fillStep(0),
       m_gradingBound(false),
       m_pyramidBound(false),
       m_pyramidPending(false),
+      m_taaStage(fast_taa::Stage::None),
+      m_ssrStage(ssr_v2::Stage::None),
       m_ownTankSSS(isImmediate && GetProxyConfig().ownTankSSS),
+      m_foliageKind(0),
       m_dynAtlasBound(0),
       m_sssState(0),
       m_lastDsv(nullptr),
@@ -161,7 +165,8 @@ void ProxyContext::ApplyScaledRS() {
     if (e.scale != m_activeShadowScale || e.upgraded32 != m_activeShadowUpgraded32) {
         e.scale = m_activeShadowScale;
         e.upgraded32 = m_activeShadowUpgraded32;
-        e.adjRS[0] = e.adjRS[1] = e.adjRS[2] = nullptr;
+        memset(e.adjRS, 0, sizeof(e.adjRS));
+        memset(e.fillRS, 0, sizeof(e.fillRS));
     }
     // Adjusted states are retained by the device cache.
     auto& adjusted = e.adjRS[m_frontCull ? 1 : 0];
@@ -172,8 +177,9 @@ void ProxyContext::ApplyScaledRS() {
     m_real->RSSetState(adjusted);
 }
 
-// After a front-culled caster draw: bind the fill state so the caller can draw it again. The caller
-// restores the caster state with ApplyScaledRS().
+// Before a front-culled caster draw: bind the fill state so the caller can draw it once more. The caller
+// restores the caster state with ApplyScaledRS(). Depth keeps the nearer surface in either order; the
+// fill is nearer on any closed part, so drawn first it spares the back faces their alpha test.
 bool ProxyContext::BindCasterFill() {
     if (!m_inShadowPass || !m_frontCull || !m_rawRS || !m_activeRS) {
         return false;
@@ -182,9 +188,9 @@ bool ProxyContext::BindCasterFill() {
     if (e.scale != m_activeShadowScale || e.upgraded32 != m_activeShadowUpgraded32) {
         return false;  // ApplyScaledRS has not seen this pass yet
     }
-    auto& fill = e.adjRS[2];
+    auto& fill = e.fillRS[m_fillStep];
     if (!fill) {
-        fill = m_device->GetBiasAdjustedRS(m_rawRS, e.scale, e.upgraded32, 2);
+        fill = m_device->GetBiasAdjustedRS(m_rawRS, e.scale, e.upgraded32, 2, m_fillStep);
         if (!fill) fill = m_rawRS;
     }
     if (fill == m_rawRS) {
@@ -204,6 +210,9 @@ void ProxyContext::ResetTrackedState() {
     m_gradingBound = false;
     m_pyramidBound = false;
     m_pyramidPending = false;
+    m_taaStage = fast_taa::Stage::None;
+    m_ssrStage = ssr_v2::Stage::None;
+    m_foliageKind = 0;
     m_dynAtlasBound = 0;
     m_sssState = 0;
     m_lastDsv = nullptr;
@@ -300,13 +309,22 @@ void STDMETHODCALLTYPE ProxyContext::VSSetShader(
     ID3D11VertexShader* pVertexShader, ID3D11ClassInstance* const* ppClassInstances, UINT NumClassInstances) {
     m_real->VSSetShader(pVertexShader, ppClassInstances, NumClassInstances);
     m_lastVS = pVertexShader;
+    m_foliageKind = m_isImmediate && pVertexShader ? m_device->FoliageVsKind(pVertexShader) : 0;
     if (m_inShadowPass) {
-        const bool frontCull = m_device->IsFrontCullVS(pVertexShader);
-        if (frontCull != m_frontCull) {
-            m_frontCull = frontCull;
+        const bool before = m_frontCull;
+        UpdateCasterCull(pVertexShader);
+        if (m_frontCull != before) {
             ApplyScaledRS();
         }
     }
+}
+
+void ProxyContext::UpdateCasterCull(ID3D11VertexShader* vs) {
+    const int kind = vs ? m_device->CasterCullKind(vs) : 0;
+    m_fillStep = kind == 1 ? ProxyDevice::kFillSteps
+               : kind == 2 ? static_cast<int>(lroundf(sniper_focus::ZoomFade() * ProxyDevice::kFillSteps))
+                           : 0;
+    m_frontCull = m_fillStep > 0;
 }
 
 namespace {
@@ -387,30 +405,45 @@ void STDMETHODCALLTYPE ProxyContext::IASetIndexBuffer(
     m_real->IASetIndexBuffer(pIndexBuffer, Format, Offset);
 }
 
+// A leaf draw into the G-buffer: bind the foliage cull's geometry shader (AfterFoliageDraw undoes it).
+bool ProxyContext::FoliageBefore() {
+    return m_foliageKind && !m_inShadowPass && m_device->BeforeFoliageDraw(m_real, m_foliageKind, m_lastDsv);
+}
+
 void STDMETHODCALLTYPE ProxyContext::DrawIndexedInstanced(
     UINT IndexCountPerInstance, UINT InstanceCount, UINT StartIndexLocation,
     INT BaseVertexLocation, UINT StartInstanceLocation) {
+    if (m_isImmediate) m_device->FlushTaa(m_real);
     if (m_sssState == 1) {
         FlushOwnTankSSS();
     }
-    m_real->DrawIndexedInstanced(
-        IndexCountPerInstance, InstanceCount, StartIndexLocation, BaseVertexLocation, StartInstanceLocation);
     if (BindCasterFill()) {
         m_real->DrawIndexedInstanced(
             IndexCountPerInstance, InstanceCount, StartIndexLocation, BaseVertexLocation, StartInstanceLocation);
         ApplyScaledRS();
     }
+    const bool culled = FoliageBefore();
+    m_real->DrawIndexedInstanced(
+        IndexCountPerInstance, InstanceCount, StartIndexLocation, BaseVertexLocation, StartInstanceLocation);
+    if (culled) {
+        m_device->AfterFoliageDraw(m_real);
+    }
 }
 
 void STDMETHODCALLTYPE ProxyContext::DrawInstanced(
     UINT VertexCountPerInstance, UINT InstanceCount, UINT StartVertexLocation, UINT StartInstanceLocation) {
+    if (m_isImmediate) m_device->FlushTaa(m_real);
     if (m_sssState == 1) {
         FlushOwnTankSSS();
     }
-    m_real->DrawInstanced(VertexCountPerInstance, InstanceCount, StartVertexLocation, StartInstanceLocation);
     if (BindCasterFill()) {
         m_real->DrawInstanced(VertexCountPerInstance, InstanceCount, StartVertexLocation, StartInstanceLocation);
         ApplyScaledRS();
+    }
+    const bool culled = FoliageBefore();
+    m_real->DrawInstanced(VertexCountPerInstance, InstanceCount, StartVertexLocation, StartInstanceLocation);
+    if (culled) {
+        m_device->AfterFoliageDraw(m_real);
     }
 }
 
@@ -488,7 +521,7 @@ bool ProxyContext::UpdateShadowPassState(ID3D11DepthStencilView* pDepthStencilVi
     m_activeAtlasHeight = tag.origHeight;
     m_activeShadowUpgraded32 = newUpgraded32;
     if (newInShadow && changed) {
-        m_frontCull = m_lastVS ? m_device->IsFrontCullVS(m_lastVS) : false;
+        UpdateCasterCull(m_lastVS);
     } else if (!newInShadow) {
         m_frontCull = false;
     }
@@ -509,6 +542,7 @@ void STDMETHODCALLTYPE ProxyContext::OMSetRenderTargets(
     m_real->OMSetRenderTargets(NumViews, ppRenderTargetViews, pDepthStencilView);
     if (m_isImmediate && NumViews >= 4) {
         m_device->NoteRenderTargets(NumViews, ppRenderTargetViews);
+        m_device->NoteFoliageTargets(NumViews, ppRenderTargetViews, pDepthStencilView);
     }
 
     if (changed) {
@@ -531,6 +565,7 @@ void STDMETHODCALLTYPE ProxyContext::OMSetRenderTargetsAndUnorderedAccessViews(
             UAVStartSlot, NumUAVs, ppUnorderedAccessViews, pUAVInitialCounts);
         if (m_isImmediate && NumRTVs >= 4) {
             m_device->NoteRenderTargets(NumRTVs, ppRenderTargetViews);
+            m_device->NoteFoliageTargets(NumRTVs, ppRenderTargetViews, pDepthStencilView);
         }
 
         if (changed) {
@@ -562,26 +597,31 @@ void STDMETHODCALLTYPE ProxyContext::SOSetTargets(
 }
 
 void STDMETHODCALLTYPE ProxyContext::DrawAuto() {
+    if (m_isImmediate) m_device->FlushTaa(m_real);
     m_real->DrawAuto();
 }
 
 void STDMETHODCALLTYPE ProxyContext::DrawIndexedInstancedIndirect(
     ID3D11Buffer* pBufferForArgs, UINT AlignedByteOffsetForArgs) {
+    if (m_isImmediate) m_device->FlushTaa(m_real);
     m_real->DrawIndexedInstancedIndirect(pBufferForArgs, AlignedByteOffsetForArgs);
 }
 
 void STDMETHODCALLTYPE ProxyContext::DrawInstancedIndirect(
     ID3D11Buffer* pBufferForArgs, UINT AlignedByteOffsetForArgs) {
+    if (m_isImmediate) m_device->FlushTaa(m_real);
     m_real->DrawInstancedIndirect(pBufferForArgs, AlignedByteOffsetForArgs);
 }
 
 void STDMETHODCALLTYPE ProxyContext::Dispatch(
     UINT ThreadGroupCountX, UINT ThreadGroupCountY, UINT ThreadGroupCountZ) {
+    if (m_isImmediate) m_device->FlushTaa(m_real);
     m_real->Dispatch(ThreadGroupCountX, ThreadGroupCountY, ThreadGroupCountZ);
 }
 
 void STDMETHODCALLTYPE ProxyContext::DispatchIndirect(
     ID3D11Buffer* pBufferForArgs, UINT AlignedByteOffsetForArgs) {
+    if (m_isImmediate) m_device->FlushTaa(m_real);
     m_real->DispatchIndirect(pBufferForArgs, AlignedByteOffsetForArgs);
 }
 
@@ -655,12 +695,14 @@ void STDMETHODCALLTYPE ProxyContext::RSSetScissorRects(UINT NumRects, const D3D1
 void STDMETHODCALLTYPE ProxyContext::CopySubresourceRegion(
     ID3D11Resource* pDstResource, UINT DstSubresource, UINT DstX, UINT DstY, UINT DstZ,
     ID3D11Resource* pSrcResource, UINT SrcSubresource, const D3D11_BOX* pSrcBox) {
+    if (m_isImmediate) m_device->FlushTaa(m_real);
     m_upload.invalidate(pDstResource);
     m_real->CopySubresourceRegion(
         pDstResource, DstSubresource, DstX, DstY, DstZ, pSrcResource, SrcSubresource, pSrcBox);
 }
 
 void STDMETHODCALLTYPE ProxyContext::CopyResource(ID3D11Resource* pDstResource, ID3D11Resource* pSrcResource) {
+    if (m_isImmediate) m_device->FlushTaa(m_real);
     m_upload.invalidate(pDstResource);
     m_real->CopyResource(pDstResource, pSrcResource);
 }
@@ -688,6 +730,7 @@ void STDMETHODCALLTYPE ProxyContext::CopyStructureCount(
 
 void STDMETHODCALLTYPE ProxyContext::ClearRenderTargetView(
     ID3D11RenderTargetView* pRenderTargetView, const FLOAT ColorRGBA[4]) {
+    if (m_isImmediate) m_device->FlushTaa(m_real);
     m_real->ClearRenderTargetView(pRenderTargetView, ColorRGBA);
 }
 
@@ -707,6 +750,7 @@ void STDMETHODCALLTYPE ProxyContext::ClearDepthStencilView(
 }
 
 void STDMETHODCALLTYPE ProxyContext::GenerateMips(ID3D11ShaderResourceView* pShaderResourceView) {
+    if (m_isImmediate) m_device->FlushTaa(m_real);
     m_real->GenerateMips(pShaderResourceView);
 }
 
@@ -721,11 +765,13 @@ FLOAT STDMETHODCALLTYPE ProxyContext::GetResourceMinLOD(ID3D11Resource* pResourc
 void STDMETHODCALLTYPE ProxyContext::ResolveSubresource(
     ID3D11Resource* pDstResource, UINT DstSubresource,
     ID3D11Resource* pSrcResource, UINT SrcSubresource, DXGI_FORMAT Format) {
+    if (m_isImmediate) m_device->FlushTaa(m_real);
     m_real->ResolveSubresource(pDstResource, DstSubresource, pSrcResource, SrcSubresource, Format);
 }
 
 void STDMETHODCALLTYPE ProxyContext::ExecuteCommandList(
     ID3D11CommandList* pCommandList, WINBOOL RestoreContextState) {
+    if (m_isImmediate) m_device->FlushTaa(m_real);
     m_upload.invalidate();
     FlushOwnTankSSS();
     m_real->ExecuteCommandList(pCommandList, RestoreContextState);
@@ -1026,6 +1072,7 @@ void STDMETHODCALLTYPE ProxyContext::CSGetConstantBuffers(
 }
 
 void STDMETHODCALLTYPE ProxyContext::ClearState() {
+    if (m_isImmediate) m_device->FlushTaa(m_real);
     FlushOwnTankSSS();
     ResetTrackedState();
     if (m_isImmediate && m_device) {

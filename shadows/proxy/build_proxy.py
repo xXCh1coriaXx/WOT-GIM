@@ -34,9 +34,6 @@ STAGE7_FXO_PATH = "shaders/shadow/dynamic_shadows.11.dx11.fxo"
 STAGE7_INDEX = 7
 GRADING_FXO_PATH = "shaders/post_processing/wg_color_grading.10.dx11.fxo"
 GRADING_INDEX = 10  # the pass that writes the finished picture in the captured frames
-CINEMA_HLSL = PROXY_DIR / "cinematic_camera.hlsl"
-TANK_PROBE_HLSL = PROXY_DIR / "tank_probe.hlsl"
-OWN_TANK_SSS_HLSL = PROXY_DIR / "own_tank_sss.hlsl"
 GENERATED_DIR = DIST_PROXY_DIR / "generated"
 
 FORBIDDEN_IMPORT_PREFIXES = ("d3d11.dll", "libstdc++", "libgcc", "libwinpthread")
@@ -210,53 +207,63 @@ def compile_hlsl(source: bytes, entry: str, profile: str, name: str) -> bytes:
     return _blob_bytes(code)
 
 
-def write_cinema_header() -> Path:
-    """cinematic_camera.hlsl, compiled into a header the proxy includes."""
-    source = CINEMA_HLSL.read_bytes()
-    lines = ["// Made by build_proxy.py from cinematic_camera.hlsl. Do not edit.", "#pragma once", ""]
-    for symbol, entry, profile in (
-        ("kCinemaVs", "vs_main", "vs_5_0"), ("kCinemaPs", "main", "ps_5_0"),
-        ("kExtract", "ps_halation_extract", "ps_5_0"),
-        ("kBlurH", "ps_halation_blur_h", "ps_5_0"), ("kBlurV", "ps_halation_blur_v", "ps_5_0"),
-    ):
-        code = compile_hlsl(source, entry, profile, CINEMA_HLSL.name)
-        lines.append(f"static const unsigned char {symbol}[{len(code)}] = {{")
-        lines.extend("    " + ", ".join(f"0x{b:02x}" for b in code[i:i + 16]) + "," for i in range(0, len(code), 16))
-        lines.append("};")
-    GENERATED_DIR.mkdir(parents=True, exist_ok=True)
-    header = GENERATED_DIR / "cinematic_camera_dxbc.h"
-    write_atomic(header, ("\n".join(lines) + "\n").encode("ascii"))
-    return header
+# Header group -> (symbol, source, entry point, profile, preprocessor definitions).
+SHADERS = {
+    "cinematic_camera": (
+        ("kCinemaVs", "cinematic_camera.hlsl", "vs_main", "vs_5_0", ()),
+        ("kCinemaPs", "cinematic_camera.hlsl", "main", "ps_5_0", ()),
+        ("kExtract", "cinematic_camera.hlsl", "ps_halation_extract", "ps_5_0", ()),
+        ("kBlurH", "cinematic_camera.hlsl", "ps_halation_blur_h", "ps_5_0", ()),
+        ("kBlurV", "cinematic_camera.hlsl", "ps_halation_blur_v", "ps_5_0", ()),
+    ),
+    "tank_probe": (
+        ("kTankProbeVs", "tank_probe.hlsl", "vs_main", "vs_5_0", ()),
+        ("kTankProbeSumPs", "tank_probe.hlsl", "sum_main", "ps_5_0", ()),
+        ("kTankProbePs", "tank_probe.hlsl", "main", "ps_5_0", ()),
+    ),
+    "own_tank_sss": (
+        ("kOwnTankSssVs", "own_tank_sss.hlsl", "vs_main", "vs_5_0", ()),
+        ("kOwnTankSssPs", "own_tank_sss.hlsl", "main", "ps_5_0", ()),
+    ),
+    "fast_taa": (
+        ("kFastTaaResolve", "fast_taa.hlsl", "ps_resolve", "ps_5_0", ()),
+        ("kFastTaaOutput", "fast_taa.hlsl", "ps_output", "ps_5_0", ()),
+        ("kFastTaaTriangle", "fast_taa.hlsl", "vs_triangle", "vs_5_0", ()),
+    ),
+    "ssr_v2": (
+        ("kSsrV2ProjectCs", "ssr_v2_ppr.hlsl", "project", "cs_5_0", ()),
+        ("kSsrV2TracePs", "ssr_v2_trace.hlsl", "main", "ps_5_0", ()),
+        ("kSsrV2ResolvePs", "ssr_v2_resolve.hlsl", "main", "ps_5_0", ()),
+    ),
+    "foliage_cull": (
+        ("kFoliageGsPrepass", "foliage_cull.hlsl", "gs_prepass", "gs_5_0", ()),
+        ("kFoliageGsShade", "foliage_cull.hlsl", "gs_shade", "gs_5_0", ()),
+        ("kFoliageCsCapture", "foliage_cull.hlsl", "cs_capture", "cs_5_0", ()),
+        ("kFoliageCsBase", "foliage_cull.hlsl", "cs_base", "cs_5_0", ()),
+        ("kFoliageCsReduce", "foliage_cull.hlsl", "cs_reduce", "cs_5_0", ()),
+    ),
+}
 
 
-def write_tank_probe_header() -> Path:
-    """tank_probe.hlsl, compiled into a header the proxy includes."""
-    source = TANK_PROBE_HLSL.read_bytes()
-    lines = ["// Made by build_proxy.py from tank_probe.hlsl. Do not edit.", "#pragma once", ""]
-    for symbol, entry, profile in (("kTankProbeVs", "vs_main", "vs_5_0"), ("kTankProbePs", "main", "ps_5_0")):
-        code = compile_hlsl(source, entry, profile, TANK_PROBE_HLSL.name)
-        lines.append(f"static const unsigned char {symbol}[{len(code)}] = {{")
-        lines.extend("    " + ", ".join(f"0x{b:02x}" for b in code[i:i + 16]) + "," for i in range(0, len(code), 16))
-        lines.append("};")
-    GENERATED_DIR.mkdir(parents=True, exist_ok=True)
-    header = GENERATED_DIR / "tank_probe_dxbc.h"
-    write_atomic(header, ("\n".join(lines) + "\n").encode("ascii"))
-    return header
-
-
-def write_own_tank_sss_header() -> Path:
-    """own_tank_sss.hlsl, compiled into a header the proxy includes."""
-    source = OWN_TANK_SSS_HLSL.read_bytes()
-    lines = ["// Made by build_proxy.py from own_tank_sss.hlsl. Do not edit.", "#pragma once", ""]
-    for symbol, entry, profile in (("kOwnTankSssVs", "vs_main", "vs_5_0"), ("kOwnTankSssPs", "main", "ps_5_0")):
-        code = compile_hlsl(source, entry, profile, OWN_TANK_SSS_HLSL.name)
-        lines.append(f"static const unsigned char {symbol}[{len(code)}] = {{")
-        lines.extend("    " + ", ".join(f"0x{b:02x}" for b in code[i:i + 16]) + "," for i in range(0, len(code), 16))
-        lines.append("};")
-    GENERATED_DIR.mkdir(parents=True, exist_ok=True)
-    header = GENERATED_DIR / "own_tank_sss_dxbc.h"
-    write_atomic(header, ("\n".join(lines) + "\n").encode("ascii"))
-    return header
+def write_shaders(export_dir: Path | None = None) -> None:
+    """Compile the same inputs for the built-in headers or a developer DXBC folder."""
+    names = []
+    for group, shaders in SHADERS.items():
+        lines = ["// Generated by build_proxy.py. Do not edit.", "#pragma once", ""]
+        for symbol, filename, entry, profile, defines in shaders:
+            prefix = "".join(f"#define {define}\n" for define in defines).encode("ascii")
+            code = compile_hlsl(prefix + (PROXY_DIR / filename).read_bytes(), entry, profile, filename)
+            if export_dir is not None:
+                write_atomic(export_dir / f"{symbol}.dxbc", code)
+                continue
+            names.append(f'SHADER({symbol})\n')
+            lines.append(f"static const unsigned char {symbol}[{len(code)}] = {{")
+            lines.extend("    " + ", ".join(f"0x{b:02x}" for b in code[i:i + 16]) + "," for i in range(0, len(code), 16))
+            lines.append("};")
+        if export_dir is None:
+            write_atomic(GENERATED_DIR / f"{group}_dxbc.h", ("\n".join(lines) + "\n").encode("ascii"))
+    if export_dir is None:
+        write_atomic(GENERATED_DIR / "shader_symbols.inc", "".join(names).encode("ascii"))
 
 
 def write_manifest_header() -> None:
@@ -291,11 +298,40 @@ def manifest_header(data: dict) -> str:
     return header
 
 
+def proxy_source_id(folder: Path = PROXY_DIR) -> str:
+    """Match status.rs: sorted DLL inputs, independent of checkout line endings."""
+    digest = sha256()
+    for path in sorted(folder.iterdir(), key=lambda p: p.name):
+        if path.name == "test_proxy.cpp" or (
+            path.name != "build_proxy.py" and path.suffix not in {".cpp", ".h", ".hlsl", ".S", ".def"}
+        ):
+            continue
+        digest.update(path.name.encode() + b"\0" + path.read_bytes().replace(b"\r\n", b"\n") + b"\0")
+    return digest.hexdigest()[:12]
+
+
+def write_build_header() -> str:
+    def git(*args):
+        return subprocess.check_output(
+            ["git", *args], cwd=PROXY_DIR, stderr=subprocess.DEVNULL,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        ).strip()
+
+    try:
+        commit = git("rev-parse", "HEAD").decode("ascii")[:12]
+        if git("status", "--porcelain", "--", ".", "../../client_manifest.json"):
+            commit += "-dirty"
+    except (OSError, subprocess.CalledProcessError):
+        commit = "unknown"
+    stamp = f"WOTGIM-BUILD:{commit}:{proxy_source_id()}"
+    write_atomic(GENERATED_DIR / "proxy_build.h", f'#define PROXY_BUILD "{stamp}"\n'.encode("ascii"))
+    return stamp
+
+
 def build_artifacts(zig: Path) -> tuple[Path, Path, Path]:
     DIST_PROXY_DIR.mkdir(parents=True, exist_ok=True)
-    write_cinema_header()
-    write_tank_probe_header()
-    write_own_tank_sss_header()
+    print(write_build_header())
+    write_shaders()
     out_dll = DIST_PROXY_DIR / "d3d11.dll"
     out_ini = DIST_PROXY_DIR / "eu_shadow_proxy.ini"
     out_test = DIST_PROXY_DIR / "test_proxy.exe"
@@ -308,9 +344,13 @@ def build_artifacts(zig: Path) -> tuple[Path, Path, Path]:
         PROXY_DIR / "shadow_atlas.cpp",
         PROXY_DIR / "post_process.cpp",
         PROXY_DIR / "config.cpp",
+        PROXY_DIR / "shader_override.cpp",
         PROXY_DIR / "cinema.cpp",
         PROXY_DIR / "sniper_focus.cpp",
         PROXY_DIR / "own_tank_sss.cpp",
+        PROXY_DIR / "fast_taa.cpp",
+        PROXY_DIR / "ssr_v2.cpp",
+        PROXY_DIR / "foliage_cull.cpp",
         PROXY_DIR / "scenery_detail.cpp",
         PROXY_DIR / "exports_fwd.S",
         PROXY_DIR / "d3d11.def",
@@ -367,6 +407,7 @@ def build_artifacts(zig: Path) -> tuple[Path, Path, Path]:
         f"-I{GENERATED_DIR}",
         str(test_src),
         str(PROXY_DIR / "cinema.cpp"),
+        str(PROXY_DIR / "shader_override.cpp"),
         str(PROXY_DIR / "scenery_detail.cpp"),
         "-luser32",
         "-lkernel32",
@@ -385,7 +426,7 @@ def build_artifacts(zig: Path) -> tuple[Path, Path, Path]:
 
 def extract_patched_stage7_dxbc(client: Path) -> bytes:
     from shadows.effect import extract_stages
-    from shadows.shadow_kernel import patch_dxbc
+    from shadows.asm_kernel import patch_dynamic_dxbc
 
     shaders_pkg = client / "res" / "packages" / "shaders.pkg"
     if not shaders_pkg.is_file():
@@ -396,7 +437,7 @@ def extract_patched_stage7_dxbc(client: Path) -> bytes:
     with ZipFile(BytesIO(fxo_bytes)) as fxo:
         effect_bytes = fxo.read("effect")
     stages = extract_stages(effect_bytes)
-    return patch_dxbc(stages[STAGE7_INDEX], STAGE7_INDEX)
+    return patch_dynamic_dxbc(stages[STAGE7_INDEX], STAGE7_INDEX)
 
 
 def extract_grading_dxbc(client: Path) -> bytes:
@@ -406,25 +447,148 @@ def extract_grading_dxbc(client: Path) -> bytes:
         return extract_stages(fxo.read("effect"))[GRADING_INDEX]
 
 
-def run_cinema_test(out_dll: Path, out_test: Path, client: Path) -> None:
+def run_cinema_test(out_dll: Path, out_test: Path, client: Path, *, overrides: bool = False) -> None:
     with TemporaryDirectory(prefix="eu_shadow_proxy_cinema_") as tmp_dir:
         tmp = Path(tmp_dir)
         shutil.copy2(out_dll, tmp / "d3d11.dll")
         shutil.copy2(out_test, tmp / "test_proxy.exe")
-        (tmp / "eu_shadow_proxy.ini").write_text("[ShadowProxy]\nEnabled=1\nLogLevel=2\n", encoding="ascii")
+        ini = "[ShadowProxy]\nEnabled=1\nLogLevel=2\n"
+        if overrides:
+            folder = tmp / "trial shaders"
+            folder.mkdir()
+            ini += "ShaderDir=trial shaders\n"
+            # One valid vertex shader, one wrong stage, one truncated file and two absent files.
+            write_shaders(tmp / "export")
+            vs = (tmp / "export/kCinemaVs.dxbc").read_bytes()
+            (folder / "kCinemaVs.dxbc").write_bytes(vs)
+            (folder / "kCinemaPs.dxbc").write_bytes(vs)
+            (folder / "kExtract.dxbc").write_bytes(vs[:-1])
+        (tmp / "eu_shadow_proxy.ini").write_text(ini, encoding="ascii")
         (tmp / "grading.dxbc").write_bytes(extract_grading_dxbc(client))
-        print("--- Running WARP test: cinema filter ---")
+        print(f"--- Running WARP test: cinema filter (overrides={overrides}) ---")
         run_cmd([str(tmp / "test_proxy.exe"), "--check-cinema", str(tmp / "grading.dxbc")],
                 env={**os.environ, "EU_SHADOW_PROXY_TEST": "1"}, cwd=tmp)
         log = (tmp / "eu_shadow_proxy.log").read_text(encoding="ascii")
         if "Cinema filter on" not in log or "Cinema filter off" not in log:
             raise RuntimeError("Proxy did not log the cinema filter turning on and off")
+        if overrides:
+            from shadows.trace_analyze import fnv1a64  # noqa: PLC0415
+
+            expected = (f"kCinemaVs loaded hash={fnv1a64(vs):016x}", "kCinemaVs accepted", "kCinemaPs rejected",
+                        "kExtract damaged", "kBlurH missing", "kBlurV missing")
+            if log.count("kCinemaVs loaded") != 1 or "kCinemaVs loaded" not in log.partition("Config:")[0]:
+                raise RuntimeError("Shader overrides must load once at startup")
+            for message in expected:
+                if f"Shader override {message}" not in log:
+                    raise RuntimeError(f"Missing shader override result: {message}\n{log}")
+        elif "Shader override" in log:
+            raise RuntimeError("Unexpected override without ShaderDir")
 
 
 def run_scenery_detail_test(out_test: Path, client: Path) -> None:
     """The scenery detail patch against the real exe, mapped copy-on-write (the file is not changed)."""
     print("--- Running test: scenery distance detail patch ---")
     run_cmd([str(out_test), "--check-scenery-detail", str(client / "win64" / "WorldOfTanks.exe")], cwd=out_test.parent)
+
+
+TAA_FXO_PATH = "shaders/anti_aliasing/taa.10.dx11.fxo"
+
+
+def run_fast_taa_test(out_dll: Path, out_test: Path, client: Path) -> None:
+    from shadows.effect import extract_stages  # noqa: PLC0415
+
+    with ZipFile(client / "res" / "packages" / "shaders.pkg") as pkg, ZipFile(BytesIO(pkg.read(TAA_FXO_PATH))) as fxo:
+        stages = extract_stages(fxo.read("effect"))
+    with ZipFile(client / "res" / "packages" / "shaders.pkg") as pkg, \
+         ZipFile(BytesIO(pkg.read("shaders/gpu_particles/resolve_oit.10.dx11.fxo"))) as fxo:
+        particle_composite = extract_stages(fxo.read("effect"))[4]
+    for mode in (1, 2, 0):  # on, on with other GPU work before #1, off
+        fast = int(mode > 0)
+        with TemporaryDirectory(prefix="eu_shadow_proxy_taa_") as tmp_dir:
+            tmp = Path(tmp_dir)
+            shutil.copy2(out_dll, tmp / "d3d11.dll")
+            shutil.copy2(out_test, tmp / "test_proxy.exe")
+            for name, index in (("pre", 9), ("resolve", 1), ("output", 10)):
+                (tmp / f"{name}.dxbc").write_bytes(stages[index])
+            (tmp / "particles.dxbc").write_bytes(particle_composite)
+            (tmp / "eu_shadow_proxy.ini").write_text(
+                f"[ShadowProxy]\nEnabled=1\nFastTAA={fast}\nTAAJitter={16 if mode == 1 else 4}\nLogLevel=2\n",
+                encoding="ascii")
+            print(f"--- Running WARP test: fast TAA (mode {mode}) ---")
+            run_cmd([str(tmp / "test_proxy.exe"), "--check-fast-taa", str(tmp), str(mode)],
+                    env={**os.environ, "EU_SHADOW_PROXY_TEST": "1"}, cwd=tmp)
+            log = (tmp / "eu_shadow_proxy.log").read_text(encoding="ascii")
+            if f"FastTAA={fast}" not in log or log.count("TAA pass ") != 4:
+                raise RuntimeError("Proxy did not log the FastTAA setting and its four passes")
+            if fast and "Fast TAA ready" not in log:
+                raise RuntimeError("Proxy did not start Fast TAA")
+            if mode == 1 and not all(f"depth history {size}" in log for size in ("64x48", "96x64")):
+                raise RuntimeError("Proxy did not follow the new screen size")
+            if ("drawn after all" in log) != (mode == 2):
+                raise RuntimeError("Proxy drew a skipped #9 at the wrong time")
+            if ("TAA jitter: 16 positions" in log) != (mode == 1):
+                raise RuntimeError("TAAJitter did not take the offset table as set")
+
+
+SSR_FXO_PATH = "shaders/std_effects/ssr.10.dx11.fxo"
+
+
+def run_ssr_v2_test(out_dll: Path, out_test: Path, client: Path) -> None:
+    from shadows.effect import extract_stages  # noqa: PLC0415
+
+    with ZipFile(client / "res" / "packages" / "shaders.pkg") as pkg, ZipFile(BytesIO(pkg.read(SSR_FXO_PATH))) as fxo:
+        stages = extract_stages(fxo.read("effect"))
+    for enabled in (1, 0):
+        with TemporaryDirectory(prefix="eu_shadow_proxy_ssr_") as tmp_dir:
+            tmp = Path(tmp_dir)
+            shutil.copy2(out_dll, tmp / "d3d11.dll")
+            shutil.copy2(out_test, tmp / "test_proxy.exe")
+            (tmp / "trace.dxbc").write_bytes(stages[8])
+            (tmp / "resolve.dxbc").write_bytes(stages[2])
+            (tmp / "eu_shadow_proxy.ini").write_text(f"[ShadowProxy]\nEnabled=1\nSSRv2={enabled}\nLogLevel=2\n",
+                                                     encoding="ascii")
+            print(f"--- Running WARP test: SSR v2 (SSRv2={enabled}) ---")
+            run_cmd([str(tmp / "test_proxy.exe"), "--check-ssr-v2", str(tmp), str(enabled)],
+                    env={**os.environ, "EU_SHADOW_PROXY_TEST": "1"}, cwd=tmp)
+            log = (tmp / "eu_shadow_proxy.log").read_text(encoding="ascii")
+            if f"SSRv2={enabled}" not in log or log.count("SSR pass ") != 2:
+                raise RuntimeError("Proxy did not log the SSRv2 setting and its two passes")
+            for line in ("SSR v2 ready", "SSR v2 planar keys 16x16"):
+                if (line in log) != bool(enabled):
+                    raise RuntimeError(f"SSR v2 log {'lacks' if enabled else 'has'}: {line}")
+            if "SSR v2 off" in log or "SSR v2 skipped" in log:
+                raise RuntimeError("SSR v2 fell back to the game's SSR in the test")
+
+
+def run_foliage_cull_test(out_dll: Path, out_test: Path, client: Path) -> None:
+    from shadows.effect import extract_stages  # noqa: PLC0415
+
+    with ZipFile(client / "res" / "packages" / "shaders.pkg") as pkg:
+        with ZipFile(BytesIO(pkg.read("shaders/speedtree/wg_spt_leaves.10.dx11.fxo"))) as fxo:
+            leaf_vs = extract_stages(fxo.read("effect"))[4]
+        with ZipFile(BytesIO(pkg.read("shaders/auxiliary/hierarchical_z.10.dx11.fxo"))) as fxo:
+            pyramid_ps = extract_stages(fxo.read("effect"))[8]
+    for enabled in (1, 0):
+        with TemporaryDirectory(prefix="eu_shadow_proxy_foliage_") as tmp_dir:
+            tmp = Path(tmp_dir)
+            shutil.copy2(out_dll, tmp / "d3d11.dll")
+            shutil.copy2(out_test, tmp / "test_proxy.exe")
+            (tmp / "leaf_vs.dxbc").write_bytes(leaf_vs)
+            (tmp / "pyramid_ps.dxbc").write_bytes(pyramid_ps)
+            (tmp / "eu_shadow_proxy.ini").write_text(
+                f"[ShadowProxy]\nEnabled=1\nFoliageOcclusionCull={enabled}\nSniperShadowFocus=0\nLogLevel=2\n",
+                encoding="ascii")
+            print(f"--- Running WARP test: foliage occlusion cull (FoliageOcclusionCull={enabled}) ---")
+            run_cmd([str(tmp / "test_proxy.exe"), "--check-foliage-cull", str(tmp), str(enabled)],
+                    env={**os.environ, "EU_SHADOW_PROXY_TEST": "1"}, cwd=tmp)
+            log = (tmp / "eu_shadow_proxy.log").read_text(encoding="ascii")
+            expected = ("Foliage cull leaf VS b5ff76de0506ac02 registered", "Depth pyramid PS registered",
+                        "Foliage cull: pyramid 256x128", "Foliage cull: first culled leaf draw (kind 1)")
+            if f"FoliageOcclusionCull={enabled}" not in log:
+                raise RuntimeError("Proxy did not log the FoliageOcclusionCull setting")
+            for line in expected:
+                if (line in log) != bool(enabled):
+                    raise RuntimeError(f"Foliage cull log {'lacks' if enabled else 'has'}: {line}")
 
 
 def run_own_tank_sss_test(out_dll: Path, out_test: Path) -> None:
@@ -450,7 +614,11 @@ def run_own_tank_sss_test(out_dll: Path, out_test: Path) -> None:
 
 def run_warp_tests(out_dll: Path, out_test: Path, client: Path) -> None:
     run_cinema_test(out_dll, out_test, client)
+    run_cinema_test(out_dll, out_test, client, overrides=True)
     run_own_tank_sss_test(out_dll, out_test)
+    run_fast_taa_test(out_dll, out_test, client)
+    run_ssr_v2_test(out_dll, out_test, client)
+    run_foliage_cull_test(out_dll, out_test, client)
     run_scenery_detail_test(out_test, client)
     stage7_dxbc = extract_patched_stage7_dxbc(client)
     dll_bytes = out_dll.read_bytes()
@@ -522,6 +690,9 @@ def run_warp_tests(out_dll: Path, out_test: Path, client: Path) -> None:
                 cwd=tmp,
             )
             if test_log_rotation:
+                first = log_path.read_text(encoding="ascii").splitlines()[0]
+                if "WOTGIM-BUILD:" not in first or first.split()[-1].encode() not in out_dll.read_bytes():
+                    raise RuntimeError(f"Missing startup build stamp: {first}")
                 rotated_size = log_path.stat().st_size
                 if rotated_size >= 524288 or rotated_size == 0:
                     raise RuntimeError(f"Log rotation failed: size={rotated_size}")
@@ -567,6 +738,31 @@ def run_warp_tests(out_dll: Path, out_test: Path, client: Path) -> None:
                 )
                 if f"FrontCullCasterVS[1]={vs_hash}" not in log_path.read_text(encoding="ascii"):
                     raise RuntimeError("Proxy did not parse FrontCullCasterVS")
+                # Zoom-only casters: the fill pass push grows with the fade from exactly the stock depth.
+                depths = {}
+                for fade in ("0", "0.5", "1"):
+                    (tmp / "eu_shadow_proxy.ini").write_text(
+                        ini_text + f"ZoomFrontCullCasterVS={vs_hash}\nTestZoomFade={fade}\n", encoding="ascii",
+                    )
+                    print(f"--- Running WARP test scenario: {label} + ZoomFrontCullCasterVS, fade {fade} ---")
+                    out = subprocess.run(
+                        [
+                            str(tmp / "test_proxy.exe"), "--expected-scale", str(expected_scale),
+                            "--expected-tree-scale", str(expected_tree_scale),
+                            "--expect-d32", str(expect_d32),
+                            "--stage7-dxbc", str(dxbc_path), "--expect-zoom-fade", fade,
+                        ],
+                        env=env, cwd=tmp, capture_output=True, text=True,
+                        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                    )
+                    if out.returncode != 0:
+                        raise RuntimeError(f"Zoom fade {fade} test failed:\n{out.stdout}\n{out.stderr}")
+                    depths[fade] = float(out.stdout.split("zoom depth=", 1)[1].split()[0])
+                full = depths["1"] - depths["0"]
+                half = depths["0.5"] - depths["0"]
+                if not (full > 0 and 0.35 * full < half < 0.65 * full):
+                    raise RuntimeError(f"Zoom fade push does not scale with the fade: {depths}")
+                print(f"[PASS] ZoomFrontCullCasterVS fade pushes {half:.3g} / {full:.3g} at 0.5 / 1")
                 (tmp / "eu_shadow_proxy.ini").write_text(ini_text, encoding="ascii")
             if not enabled:
                 (tmp / "eu_shadow_proxy.ini").write_text(
@@ -687,9 +883,15 @@ def main() -> None:
     parser.add_argument("--overwrite-ini", action="store_true", help="overwrite existing win64\\eu_shadow_proxy.ini")
     parser.add_argument("--uninstall", action="store_true", help="remove proxy files from <client>\\win64")
     parser.add_argument("--skip-tests", action="store_true", help="skip automated WARP tests")
+    parser.add_argument("--shaders-only", type=Path, metavar="FOLDER", help="Export DXBC without building the DLL")
     args = parser.parse_args()
+    if args.shaders_only and (args.install or args.uninstall or args.overwrite_ini):
+        parser.error("--shaders-only cannot be combined with install or uninstall options")
 
     try:
+        if args.shaders_only:
+            write_shaders(args.shaders_only)
+            return
         client = args.client.resolve()
         if args.uninstall:
             uninstall_proxy(client)

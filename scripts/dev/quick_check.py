@@ -4,19 +4,320 @@ from __future__ import annotations
 
 import argparse
 import ast
+import hashlib
+import json
 import os
-import runpy
-from concurrent.futures import ThreadPoolExecutor
 import re
+import runpy
 import shutil
+import stat
 import subprocess
 import sys
 import time
+import xml.etree.ElementTree as ET
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 _DOLLAR_ID_RE = re.compile(r"""\$\(\s*["']([A-Za-z0-9_-]+)["']\s*\)""")
 _HTML_ID_RE = re.compile(r"""\bid\s*=\s*["']([A-Za-z0-9_-]+)["']""")
+_FILE_ATTRIBUTE_REPARSE_POINT = 0x400
+_REQUIRED_GAME_FILES = (
+    "version.xml",
+    "win64/WorldOfTanks.exe",
+    "res/engine_config.xml",
+    "res/streaming_config.xml",
+    "res/packages/shaders.pkg",
+    "res/packages/misc.pkg",
+    "res/packages/scripts.pkg",
+)
+_FIXTURE_DEPENDENT_TESTS = {"test_asm_kernel.py", "test_particle_kernel.py", "test_unified.py"}
+
+
+def _is_reparse_or_link(path: Path) -> bool:
+    if path.is_symlink():
+        return True
+    is_junc = getattr(os.path, "isjunction", None)
+    if is_junc and is_junc(path):
+        return True
+    try:
+        st = os.lstat(path)
+        return bool(getattr(st, "st_file_attributes", 0) & _FILE_ATTRIBUTE_REPARSE_POINT)
+    except OSError:
+        return False
+
+
+def validate_within_root(root: Path, target: Path, label: str = "path") -> Path:
+    """Validate that target resolves strictly inside root with no symlink/junction escape."""
+    if not str(root).strip() or not str(target).strip():
+        raise ValueError(f"Empty {label} or scratch root")
+    if _is_reparse_or_link(root):
+        raise ValueError(f"Unsafe scratch root (symlink/junction): {root}")
+    real_root = Path(os.path.realpath(root))
+    raw_target = Path(os.path.abspath(target)) if not target.is_absolute() else target
+    # Check every existing prefix component along the raw path for symlinks or junctions
+    cur = raw_target
+    while True:
+        if cur.exists() and _is_reparse_or_link(cur):
+            raise ValueError(f"Unsafe {label} traverses symlink/junction: {cur}")
+        if cur == cur.parent:
+            break
+        cur = cur.parent
+    real_target = Path(os.path.realpath(raw_target))
+    try:
+        common = Path(os.path.commonpath([str(real_root), str(real_target)]))
+    except ValueError as exc:
+        raise ValueError(f"Unsafe {label} outside scratch root: {target} -> {real_target}") from exc
+    if os.path.normcase(str(common)) != os.path.normcase(str(real_root)):
+        raise ValueError(f"Unsafe {label} resolves outside scratch root {real_root}: {real_target}")
+    return real_target
+
+
+def _sha256(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        for chunk in iter(lambda: f.read(1024 * 1024), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _load_manifest() -> dict:
+    return json.loads((ROOT / "client_manifest.json").read_text(encoding="utf-8"))
+
+
+def _read_version_xml(game_dir: Path) -> tuple[str, str, str]:
+    root = ET.parse(game_dir / "version.xml").getroot()
+    return tuple((root.findtext(f) or "").strip() for f in ("version", "meta/client", "meta/realm"))
+
+
+def _pid_alive(pid: int) -> bool:
+    if pid <= 0:
+        return False
+    if os.name == "nt":
+        import ctypes
+        k32 = ctypes.windll.kernel32
+        h = k32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+        if not h:
+            return False
+        try:
+            code = ctypes.c_ulong()
+            if k32.GetExitCodeProcess(h, ctypes.byref(code)):
+                return code.value == 259  # STILL_ACTIVE
+            return False
+        finally:
+            k32.CloseHandle(h)
+    try:
+        os.kill(pid, 0)
+        return True
+    except OSError:
+        return False
+
+
+def _validate_game_dir(game_dir: Path, manifest: dict, full_hash: bool = False) -> list[str]:
+    missing: list[str] = []
+    for rel in _REQUIRED_GAME_FILES:
+        if not (game_dir / rel).is_file():
+            missing.append(rel)
+    if missing:
+        return [f"missing:{m}" for m in missing]
+    try:
+        actual = _read_version_xml(game_dir)
+    except Exception as exc:
+        return [f"invalid_version_xml:{exc}"]
+    expected = (manifest["CLIENT_VERSION"], manifest["CLIENT_BUILD"], "EU")
+    if actual[:2] != expected[:2]:
+        return [f"version_mismatch:expected={expected[:2]},actual={actual[:2]}"]
+    if full_hash:
+        checks = (
+            ("res/engine_config.xml", manifest["STOCK_ENGINE_SHA256"]),
+            ("res/streaming_config.xml", manifest["STOCK_STREAMING_SHA256"]),
+        )
+        for rel, exp_sha in checks:
+            if _sha256(game_dir / rel) != exp_sha:
+                return [f"hash_mismatch:{rel}"]
+    return []
+
+
+def _default_fixture_root() -> Path:
+    env = os.environ.get("WOT_FIXTURE_DIR", "").strip()
+    if env:
+        return Path(env)
+    local = os.environ.get("LOCALAPPDATA", "").strip()
+    if local:
+        return Path(local) / "WotGimMcp" / "fixtures"
+    return ROOT / "scratch" / "fixtures"
+
+
+def _discover_fixture_source(explicit: str | None) -> Path | None:
+    candidates = []
+    if explicit:
+        candidates.append(Path(explicit))
+    env_src = os.environ.get("WOT_FIXTURE_SOURCE_DIR", "").strip()
+    if env_src:
+        candidates.append(Path(env_src))
+    cfg_path = ROOT / "config.json"
+    if cfg_path.is_file():
+        try:
+            gd = json.loads(cfg_path.read_text(encoding="utf-8")).get("game_dir", "")
+            if gd:
+                candidates.append(Path(gd))
+        except Exception:
+            pass
+    candidates.append(Path(r"C:\Games\World_of_Tanks_EU_(2)"))
+    for c in candidates:
+        if c.is_dir() and (c / "version.xml").is_file():
+            return c
+    return None
+
+
+def _acquire_lock(lock_path: Path, run_id: str, timeout: float = 30.0) -> None:
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    deadline = time.monotonic() + timeout
+    while True:
+        try:
+            fd = os.open(str(lock_path), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+            try:
+                os.write(fd, json.dumps({"pid": os.getpid(), "run_id": run_id, "ts": time.time()}).encode("utf-8"))
+            finally:
+                os.close(fd)
+            return
+        except FileExistsError:
+            try:
+                info = json.loads(lock_path.read_text(encoding="utf-8"))
+                owner = int(info.get("pid", 0))
+                if owner and not _pid_alive(owner):
+                    lock_path.unlink(missing_ok=True)
+                    continue
+            except Exception:
+                pass
+            if time.monotonic() >= deadline:
+                raise TimeoutError(f"Timed out waiting for fixture lock: {lock_path}")
+            time.sleep(0.05)
+
+
+def _cleanup_stale_staging(fixture_root: Path) -> None:
+    for entry in fixture_root.glob(".staging-*"):
+        if not entry.is_dir():
+            continue
+        pid_part = entry.name[len(".staging-") :].split("-", 1)[0]
+        try:
+            pid = int(pid_part)
+        except ValueError:
+            pid = 0
+        if pid == 0 or not _pid_alive(pid):
+            shutil.rmtree(entry, ignore_errors=True)
+
+
+def _fixture_store_valid(store_dir: Path, manifest: dict) -> bool:
+    ready_file = store_dir / "fixture_ready.json"
+    if not ready_file.is_file():
+        return False
+    try:
+        ready = json.loads(ready_file.read_text(encoding="utf-8"))
+    except Exception:
+        return False
+    if ready.get("version") != manifest["CLIENT_VERSION"] or ready.get("build") != manifest["CLIENT_BUILD"]:
+        return False
+    files_meta = ready.get("files") or {}
+    for rel in _REQUIRED_GAME_FILES:
+        p = store_dir / rel
+        meta = files_meta.get(rel)
+        if not p.is_file() or not meta or p.stat().st_size != meta.get("size"):
+            return False
+    return True
+
+
+def _stage_fixture_store(fixture_root: Path, manifest: dict, source_dir: Path | None, run_id: str) -> tuple[Path, list[str]]:
+    store_dir = fixture_root / f"{manifest['MOD_DIRECTORY']}_{manifest['CLIENT_BUILD']}"
+    if _fixture_store_valid(store_dir, manifest):
+        return store_dir, []
+
+    lock_path = fixture_root / ".fixture.lock"
+    _acquire_lock(lock_path, run_id)
+    try:
+        _cleanup_stale_staging(fixture_root)
+        if _fixture_store_valid(store_dir, manifest):
+            return store_dir, []
+        if source_dir is None:
+            return store_dir, ["fixture_source:no_matching_local_source"]
+        src_issues = _validate_game_dir(source_dir, manifest, full_hash=True)
+        if src_issues:
+            return store_dir, [f"fixture_source:{i}" for i in src_issues]
+
+        needed_bytes = sum((source_dir / rel).stat().st_size for rel in _REQUIRED_GAME_FILES)
+        free_bytes = shutil.disk_usage(fixture_root if fixture_root.exists() else fixture_root.parent).free
+        if free_bytes < needed_bytes + 64 * 1024 * 1024:
+            return store_dir, [f"insufficient_disk_space:need={needed_bytes},free={free_bytes}"]
+
+        stage_dir = fixture_root / f".staging-{os.getpid()}-{run_id}"
+        if stage_dir.exists():
+            shutil.rmtree(stage_dir, ignore_errors=True)
+        stage_dir.mkdir(parents=True, exist_ok=True)
+        files_meta = {}
+        try:
+            for rel in _REQUIRED_GAME_FILES:
+                src = source_dir / rel
+                dst = stage_dir / rel
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(src, dst)
+                try:
+                    os.chmod(dst, stat.S_IREAD)
+                except OSError:
+                    pass
+                files_meta[rel] = {"size": dst.stat().st_size}
+            (stage_dir / "fixture_ready.json").write_text(
+                json.dumps(
+                    {
+                        "version": manifest["CLIENT_VERSION"],
+                        "build": manifest["CLIENT_BUILD"],
+                        "mod_directory": manifest["MOD_DIRECTORY"],
+                        "files": files_meta,
+                    },
+                    indent=2,
+                ),
+                encoding="utf-8",
+            )
+            if store_dir.exists():
+                old_dir = fixture_root / f".old-{os.getpid()}-{int(time.time())}"
+                store_dir.rename(old_dir)
+                shutil.rmtree(old_dir, ignore_errors=True)
+            stage_dir.rename(store_dir)
+        except Exception as exc:
+            shutil.rmtree(stage_dir, ignore_errors=True)
+            return store_dir, [f"fixture_stage_failed:{exc}"]
+        return store_dir, []
+    finally:
+        lock_path.unlink(missing_ok=True)
+
+
+def _populate_run_game_dir(store_dir: Path, run_game_dir: Path, mod_dir: str) -> list[str]:
+    run_game_dir.mkdir(parents=True, exist_ok=True)
+    (run_game_dir / "mods" / mod_dir).mkdir(parents=True, exist_ok=True)
+    (run_game_dir / ".shadow-port").mkdir(parents=True, exist_ok=True)
+    same_vol = os.path.splitdrive(str(store_dir))[0].lower() == os.path.splitdrive(str(run_game_dir))[0].lower()
+    if not same_vol:
+        needed = sum((store_dir / rel).stat().st_size for rel in _REQUIRED_GAME_FILES)
+        free_b = shutil.disk_usage(run_game_dir).free
+        if free_b < needed + 64 * 1024 * 1024:
+            return [f"insufficient_disk_space:need={needed},free={free_b}"]
+    for rel in _REQUIRED_GAME_FILES:
+        src = store_dir / rel
+        dst = run_game_dir / rel
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        if dst.exists():
+            continue
+        if same_vol:
+            try:
+                os.link(src, dst)
+                continue
+            except OSError:
+                pass
+        shutil.copy2(src, dst)
+        try:
+            os.chmod(dst, stat.S_IREAD)
+        except OSError:
+            pass
+    return []
 
 
 def check_dom_ids() -> tuple[bool, str]:
@@ -99,24 +400,96 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--fast", action="store_true", help="parallel Python smoke suites plus JS and static checks")
     mode.add_argument("--full", action="store_true", help="also compile and run proxy WARP tests")
+    parser.add_argument("--scratch-root", default=os.environ.get("WOT_SCRATCH_ROOT", ""))
+    parser.add_argument("--game-dir", default=os.environ.get("WOT_GAME_DIR", ""))
+    parser.add_argument("--data-dir", default=os.environ.get("WOT_GIM_DATA_DIR", ""))
+    parser.add_argument("--fixture-dir", default=os.environ.get("WOT_FIXTURE_DIR", ""))
+    parser.add_argument("--fixture-source", default=os.environ.get("WOT_FIXTURE_SOURCE_DIR", ""))
+    parser.add_argument("--run-id", default="")
+    parser.add_argument("--json-report", default="")
     args = parser.parse_args()
     start = time.monotonic()
-    for key, leaf in (("WOT_GAME_DIR", "game"), ("WOT_GIM_DATA_DIR", "data")):
-        path = ROOT / "scratch/gate" / leaf
-        path.mkdir(parents=True, exist_ok=True)
-        os.environ[key] = str(path)
+
+    run_id = args.run_id.strip() or f"{os.getpid()}-{int(time.time() * 1000)}"
+    scratch_root = Path(args.scratch_root) if args.scratch_root.strip() else (ROOT / "scratch" / "runs")
+    if _is_reparse_or_link(scratch_root):
+        print(f"ERROR: Unsafe scratch root (symlink/junction): {scratch_root}", flush=True)
+        return 2
+    scratch_root.mkdir(parents=True, exist_ok=True)
+    run_root = validate_within_root(scratch_root, scratch_root / run_id, "run_root")
+
+    raw_game = Path(args.game_dir) if args.game_dir.strip() else (run_root / "game")
+    raw_data = Path(args.data_dir) if args.data_dir.strip() else (run_root / "data")
+    try:
+        game_dir = validate_within_root(scratch_root, raw_game, "game_dir")
+        data_dir = validate_within_root(scratch_root, raw_data, "data_dir")
+        report_path = validate_within_root(scratch_root, Path(args.json_report), "json_report") if args.json_report.strip() else None
+    except ValueError as exc:
+        print(f"ERROR: {exc}", flush=True)
+        return 2
+
+    game_dir.mkdir(parents=True, exist_ok=True)
+    data_dir.mkdir(parents=True, exist_ok=True)
+    os.environ["WOT_GAME_DIR"] = str(game_dir)
+    os.environ["WOT_GIM_DATA_DIR"] = str(data_dir)
+
+    manifest = _load_manifest()
+    fixture_root = Path(args.fixture_dir) if args.fixture_dir.strip() else _default_fixture_root()
+    fixture_root.mkdir(parents=True, exist_ok=True)
+    missing_inputs: list[str] = []
+    blocked_suites: list[str] = []
+
+    texconv = Path(os.environ.get("WOT_TEXCONV_PATH") or (ROOT / "tools" / "texconv.exe"))
+    if not texconv.is_file():
+        missing_inputs.append(f"converter:{texconv}")
+
+    # Only stage/validate full game fixtures when running full Python suites or --full,
+    # or if caller explicitly passed --fixture-source / populated game_dir.
+    need_fixture = not args.fast
+    fixture_status = "not_required"
+    if need_fixture:
+        game_issues = _validate_game_dir(game_dir, manifest, full_hash=False)
+        if game_issues:
+            source_dir = _discover_fixture_source(args.fixture_source.strip() or None)
+            store_dir, stage_issues = _stage_fixture_store(fixture_root, manifest, source_dir, run_id)
+            if stage_issues:
+                missing_inputs.extend(stage_issues)
+                fixture_status = "blocked"
+            else:
+                pop_issues = _populate_run_game_dir(store_dir, game_dir, manifest["MOD_DIRECTORY"])
+                if pop_issues:
+                    missing_inputs.extend(pop_issues)
+                    fixture_status = "blocked"
+                else:
+                    fixture_status = "ready"
+        else:
+            fixture_status = "ready"
+
     node = shutil.which("node") or ROOT / "tools/node/node.exe"
     if not Path(node).is_file():
         parser.error("Node required on PATH or in tools/node")
     js = sorted((ROOT / "tests").glob("test_*.js"))
     if not js:
         parser.error("No JS suites found")
+
     with ThreadPoolExecutor(max_workers=6) as pool:
         jobs = [pool.submit(doc_budgets), pool.submit(sources), pool.submit(run, f"JS ({len(js)} files)", node, "--test", *js)]
-        for pattern in (["test_garage_sync.py", "test_shadow_controls.py", "test_config_save_overhaul.py"]
-                        if args.fast else ["test*.py"]):
-            jobs.append(pool.submit(run, pattern, sys.executable, "-m", "unittest", "discover",
-                                    "-s", "tests", "-p", pattern, "-q", "-b"))
+        if args.fast:
+            for pattern in ("test_garage_sync.py", "test_shadow_controls.py", "test_config_save_overhaul.py"):
+                jobs.append(pool.submit(run, pattern, sys.executable, "-m", "unittest", "discover",
+                                        "-s", "tests", "-p", pattern, "-q", "-b"))
+        elif fixture_status != "blocked":
+            jobs.append(pool.submit(run, "test*.py", sys.executable, "-m", "unittest", "discover",
+                                    "-s", "tests", "-p", "test*.py", "-q", "-b"))
+        else:
+            py_files = sorted((ROOT / "tests").glob("test*.py"))
+            for pf in py_files:
+                if pf.name in _FIXTURE_DEPENDENT_TESTS:
+                    blocked_suites.append(pf.name)
+                    print(f"BLOCKED {pf.name} (missing/invalid fixture: {', '.join(missing_inputs)})", flush=True)
+                    continue
+                jobs.append(pool.submit(run, pf.name, sys.executable, "-m", "unittest", "discover",
+                                        "-s", "tests", "-p", pf.name, "-q", "-b"))
         if not args.fast and shutil.which("cargo"):
             jobs.append(pool.submit(run, "cargo test", "cargo", "test", "--manifest-path", "rust/Cargo.toml", "--quiet"))
         if shutil.which("ruff"):
@@ -125,13 +498,34 @@ def main():
         else:
             print("Ruff unavailable (optional)")
         ok = all([job.result() for job in jobs])
+
     elapsed = time.monotonic() - start
     budget = 10 if args.fast else 45
     print(f"Checks {elapsed:.2f}s (target {budget}s)")
     if args.full:
-        ok = run("Proxy", sys.executable, "-B", "shadows/proxy/build_proxy.py") and ok
-        ok = run("CPU Opt", sys.executable, "-B", "shadows/cpu_opt/build_cpu_opt.py") and ok
-    return int(not ok or elapsed > budget)
+        if fixture_status == "blocked":
+            blocked_suites.extend(["proxy", "cpu_opt"])
+            print(f"BLOCKED Proxy/CPU Opt (missing/invalid fixture: {', '.join(missing_inputs)})", flush=True)
+        else:
+            ok = run("Proxy", sys.executable, "-B", "shadows/proxy/build_proxy.py") and ok
+            ok = run("CPU Opt", sys.executable, "-B", "shadows/cpu_opt/build_cpu_opt.py") and ok
+
+    if report_path is not None:
+        report = {
+            "run_id": run_id,
+            "passed": bool(ok and not blocked_suites),
+            "independent_passed": bool(ok),
+            "fixture_status": fixture_status,
+            "missing_inputs": missing_inputs,
+            "blocked_suites": blocked_suites,
+            "elapsed_sec": round(elapsed, 2),
+            "game_dir": str(game_dir),
+            "data_dir": str(data_dir),
+        }
+        report_path.parent.mkdir(parents=True, exist_ok=True)
+        report_path.write_text(json.dumps(report, indent=2), encoding="utf-8")
+
+    return int(not ok or bool(blocked_suites) or elapsed > budget)
 
 
 if __name__ == "__main__":

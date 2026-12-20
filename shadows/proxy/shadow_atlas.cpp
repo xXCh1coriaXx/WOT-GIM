@@ -81,7 +81,7 @@ void PatchPerViewShadowBias(void* data, uint32_t scale, uint32_t* loggedCount) {
 }
 
 ID3D11RasterizerState* ProxyDevice::GetBiasAdjustedRS(
-    ID3D11RasterizerState* stockRS, uint32_t scale, bool upgraded32, int casterCull) {
+    ID3D11RasterizerState* stockRS, uint32_t scale, bool upgraded32, int casterCull, int fillStep) {
     if (!stockRS || (scale <= 1 && casterCull == 0)) {
         return stockRS;
     }
@@ -108,8 +108,10 @@ ID3D11RasterizerState* ProxyDevice::GetBiasAdjustedRS(
         // closed part still casts from its back faces and only a single-sided shell (a gun mantlet),
         // which has no back face there, casts from this one. One unit is about 0.04 mm in every
         // cascade on a float atlas (measured on frame 17335) and 1/65536 of the range on D16.
+        // A zoom-only caster fades in by growing this push from 0, where the fill pass is the stock
+        // caster again and the depth is unchanged, so its self-shadow fades out with no pop.
         desc.CullMode = D3D11_CULL_BACK;
-        desc.DepthBias += upgraded32 ? 3000 : 12;
+        desc.DepthBias += ((upgraded32 ? 3000 : 12) * fillStep + kFillSteps / 2) / kFillSteps;
     }
 
     if (desc.DepthBias == origDepthBias && desc.SlopeScaledDepthBias == origSlopeBias &&
@@ -132,7 +134,7 @@ ID3D11RasterizerState* ProxyDevice::GetBiasAdjustedRS(
     if (FAILED(hr) || !created) {
         return stockRS;
     }
-    if (casterCull == 2) {
+    if (casterCull == 2 && fillStep == kFillSteps) {
         ProxyLog(1, "Caster fill state: float atlas=%d, depth bias %d, slope %.2f", upgraded32 ? 1 : 0,
                  desc.DepthBias, static_cast<double>(desc.SlopeScaledDepthBias));
     }

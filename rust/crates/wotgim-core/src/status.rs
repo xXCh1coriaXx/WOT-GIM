@@ -750,6 +750,45 @@ fn inspect_exe_light(exe_path: &Path, manifest: &ClientManifestInfo) -> LightExe
     }
 }
 
+// Metadata only. DLL ownership and installed state still use their original checks.
+fn proxy_build_id(path: &Path) -> Option<String> {
+    let bytes = fs::read(path).ok()?;
+    let hex12 = |s: &str| s.len() == 12 && s.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase());
+    bytes.split(|&b| b == b'W').skip(1).find_map(|part| {
+        let value = part.strip_prefix(b"OTGIM-BUILD:")?;
+        let end = value.iter().take(32).position(|&b| b == 0)?;
+        let id = std::str::from_utf8(&value[..end]).ok()?;
+        let (rev, source) = id.split_once(':')?;
+        let valid = rev == "unknown" || hex12(rev.strip_suffix("-dirty").unwrap_or(rev));
+        (valid && hex12(source)).then(|| id.to_owned())
+    })
+}
+
+// Same ordered, LF-normalized inputs as build_proxy.py's proxy_source_id.
+fn proxy_source_id(dir: &Path) -> Option<String> {
+    if !dir.join("build_proxy.py").is_file() {
+        return None;
+    }
+    let mut files = Vec::new();
+    for entry in fs::read_dir(dir).ok()? {
+        let path = entry.ok()?.path();
+        let name = path.file_name()?.to_str()?;
+        if name != "test_proxy.cpp" && (name == "build_proxy.py" ||
+            matches!(path.extension().and_then(|s| s.to_str()), Some("cpp" | "h" | "hlsl" | "S" | "def"))) {
+            files.push(path);
+        }
+    }
+    files.sort();
+    let mut digest = Sha256::new();
+    for path in files {
+        digest.update(path.file_name()?.to_str()?.as_bytes());
+        digest.update([0]);
+        digest.update(fs::read_to_string(path).ok()?.replace("\r\n", "\n"));
+        digest.update([0]);
+    }
+    Some(hex_lower(&digest.finalize())[..12].to_owned())
+}
+
 fn dll_install_state(installed_path: &Path, dist_path: &Path) -> (&'static str, bool, bool) {
     if !installed_path.is_file() {
         return ("absent", false, false);
@@ -812,6 +851,10 @@ fn inspect_native_shadow(
     let want_sharp = shadows.get("sharp_scenery_shadows").and_then(|v| v.as_bool()).unwrap_or(false);
     let want_focus = shadows.get("sniper_shadow_focus").and_then(|v| v.as_bool()).unwrap_or(want_atlas);
     let want_sss = shadows.get("own_tank_sss").and_then(|v| v.as_bool()).unwrap_or(false);
+    let want_fast_taa = shadows.get("fast_taa").and_then(|v| v.as_bool()).unwrap_or(false);
+    let want_taa_sharpness = shadows.get("taa_sharpness").and_then(|v| v.as_i64()).unwrap_or(0);
+    let want_foliage = shadows.get("foliage_cull").and_then(|v| v.as_bool()).unwrap_or(false);
+    let want_ssr_v2 = shadows.get("ssr_v2").and_then(|v| v.as_bool()).unwrap_or(false);
     let want_logs = shadows.get("diagnostic_logs").and_then(|v| v.as_bool()).unwrap_or(true);
     let want_scale = shadows.get("atlas_scale").and_then(|v| v.as_i64()).unwrap_or(3);
     let expected_log_level = if want_logs { 1 } else { 0 };
@@ -819,6 +862,10 @@ fn inspect_native_shadow(
 
     let dist_proxy = app_root.join("shadows").join("dist").join("proxy").join("d3d11.dll");
     let dist_cpu = app_root.join("shadows").join("dist").join("cpu_opt").join("version.dll");
+    let app_build = proxy_build_id(&dist_proxy);
+    let stale = app_build.as_deref().is_some_and(|id| {
+        proxy_source_id(&app_root.join("shadows/proxy")).is_some_and(|hash| !id.ends_with(&hash))
+    });
     let (proxy_state, current_proxy, recognized_proxy) = if proxy_dll {
         if dist_proxy.is_file() {
             dll_install_state(&proxy_dll_path, &dist_proxy)
@@ -847,6 +894,10 @@ fn inspect_native_shadow(
     let ini_scenery_detail = ini_bool(&proxy_kv, "scenerydistancedetail", false);
     let ini_sniper_shadow_focus = ini_bool(&proxy_kv, "snipershadowfocus", true);
     let ini_own_tank_sss = ini_bool(&proxy_kv, "owntanksss", false);
+    let ini_fast_taa = ini_bool(&proxy_kv, "fasttaa", false); // the proxy's default without the key
+    let ini_taa_sharpness = ini_i64(&proxy_kv, "taasharpness", 0);
+    let ini_foliage = ini_bool(&proxy_kv, "foliageocclusioncull", false);
+    let ini_ssr_v2 = ini_bool(&proxy_kv, "ssrv2", false);
     let ini_proxy_log_level = ini_i64(&proxy_kv, "loglevel", 1);
 
     let cpu_ini_ok = cpu_ini_path.is_file() && ini_bool(&cpu_kv, "enabled", true);
@@ -871,6 +922,10 @@ fn inspect_native_shadow(
             && ini_scenery_detail == want_sharp
             && ini_sniper_shadow_focus == want_focus
             && ini_own_tank_sss == want_sss
+            && ini_fast_taa == want_fast_taa
+            && ini_taa_sharpness == want_taa_sharpness
+            && ini_foliage == want_foliage
+            && ini_ssr_v2 == want_ssr_v2
             && ini_proxy_log_level == expected_log_level
     } else {
         !recognized_proxy
@@ -891,12 +946,18 @@ fn inspect_native_shadow(
     let sharp_active = atlas_active && ini_scenery_detail;
     let focus_active = atlas_active && ini_sniper_shadow_focus;
     let sss_active = atlas_active && ini_own_tank_sss;
+    let fast_taa_active = atlas_active && ini_fast_taa;
+    let foliage_active = atlas_active && ini_foliage;
+    let ssr_v2_active = atlas_active && ini_ssr_v2;
 
     let native_shadow = json!({
         "supported": true,
         "exe_present": exe_present,
         "exe_state": exe_insp.state,
         "proxy_state": proxy_state,
+        "proxy_build": proxy_build_id(&proxy_dll_path),
+        "proxy_app_build": app_build,
+        "proxy_build_stale": stale,
         "cpu_opt_state": cpu_opt_state,
         "exe_matches": exe_matches,
         "proxy_matches": proxy_matches,
@@ -922,6 +983,9 @@ fn inspect_native_shadow(
             "sharp_scenery_shadows" => sharp_active,
             "sniper_shadow_focus" => focus_active,
             "own_tank_sss" => sss_active,
+            "fast_taa" => fast_taa_active,
+            "foliage_cull" => foliage_active,
+            "ssr_v2" => ssr_v2_active,
             "cpu_opt" => cpu_active,
             _ => false,
         };
@@ -932,6 +996,9 @@ fn inspect_native_shadow(
             "sharp_scenery_shadows" => proxy_matches && sharp_active == want,
             "sniper_shadow_focus" => proxy_matches && focus_active == want,
             "own_tank_sss" => proxy_matches && sss_active == want,
+            "fast_taa" => proxy_matches && fast_taa_active == want,
+            "foliage_cull" => proxy_matches && foliage_active == want,
+            "ssr_v2" => proxy_matches && ssr_v2_active == want,
             "cpu_opt" => cpu_opt_matches && cpu_active == want,
             _ => active == want,
         };
@@ -2011,6 +2078,26 @@ mod tests {
     use super::*;
 
     #[test]
+    fn proxy_build_metadata_is_optional_and_line_ending_independent() {
+        let dir = std::env::temp_dir().join(format!("proxy_stamp_{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let dll = dir.join("d3d11.dll");
+        for sample in ["foreign", "eu_shadow_proxy.ini", "WOTGIM-BUILD:bad:0123456789ab\0"] {
+            fs::write(&dll, sample).unwrap();
+            assert_eq!(proxy_build_id(&dll), None);
+        }
+        fs::write(dir.join("build_proxy.py"), "build\r\n").unwrap();
+        fs::write(dir.join("config.cpp"), "config\n").unwrap();
+        assert_eq!(proxy_source_id(&dir).as_deref(), Some("5645578b1a27"));
+        for rev in ["0123456789ab", "0123456789ab-dirty", "unknown"] {
+            let id = format!("{rev}:5645578b1a27");
+            fs::write(&dll, format!("MZ\0WOTGIM-BUILD:{id}\0more")).unwrap();
+            assert_eq!(proxy_build_id(&dll), Some(id));
+        }
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn tank_matches_only_the_equipped_style_selection() {
         let mut meta = WotmodMeta {
             meta_xml: String::new(),
@@ -2049,7 +2136,7 @@ mod tests {
         fs::write(win64.join("d3d11.dll"), b"proxy").unwrap();
         fs::write(
             win64.join("eu_shadow_proxy.ini"),
-            "Enabled=1\nAtlasScale=3\nSceneryDistanceDetail=1\nOwnTankSSS=0\nLogLevel=1\n",
+            "Enabled=1\nAtlasScale=3\nSceneryDistanceDetail=1\nOwnTankSSS=0\nSSRv2=1\nLogLevel=1\n",
         )
         .unwrap();
         fs::write(win64.join("version.dll"), b"cpuopt").unwrap();
@@ -2079,6 +2166,7 @@ mod tests {
         assert_eq!(ns["cpu_opt_matches"], true);
         assert_eq!(ns["expected_version"], "2.4.2.1");
         assert_eq!(features["sharp_scenery_shadows"]["state"], "applied");
+        assert_eq!(features["ssr_v2"]["state"], "applied");
         assert_eq!(features["cpu_opt"]["state"], "applied");
 
         let setup = setup_assessment(&json!({"game_dir": game_dir.to_string_lossy()}), &app_root, &tmp, false);

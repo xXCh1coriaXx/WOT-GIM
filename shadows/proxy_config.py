@@ -34,6 +34,10 @@ class ProxySettings:
     scenery_distance_detail: bool = False
     sniper_shadow_focus: bool = True
     own_tank_sss: bool = False
+    fast_taa: bool = False
+    taa_sharpness: int = 0
+    foliage_cull: bool = False
+    ssr_v2: bool = False
     upgrade_depth32: bool = True
     depth_bias_scale: float = -1.0
     slope_bias_scale: float = 0.20
@@ -104,6 +108,10 @@ def load_ini(ini_path: Path) -> ProxySettings:
     s.scenery_distance_detail = _bool("SceneryDistanceDetail", s.scenery_distance_detail)
     s.sniper_shadow_focus = _bool("SniperShadowFocus", s.sniper_shadow_focus)
     s.own_tank_sss = _bool("OwnTankSSS", s.own_tank_sss)
+    s.fast_taa = _bool("FastTAA", s.fast_taa)
+    s.taa_sharpness = _int("TAASharpness", s.taa_sharpness, 0, 10)
+    s.foliage_cull = _bool("FoliageOcclusionCull", s.foliage_cull)
+    s.ssr_v2 = _bool("SSRv2", s.ssr_v2)
     s.upgrade_depth32 = _bool("UpgradeDepth32", s.upgrade_depth32)
     s.depth_bias_scale = _float("DepthBiasScale", s.depth_bias_scale, -1.0, 10.0)
     s.slope_bias_scale = _float("SlopeBiasScale", s.slope_bias_scale, -1.0, 10.0)
@@ -126,6 +134,10 @@ def save_ini(ini_path: Path, s: ProxySettings) -> None:
         "SceneryDistanceDetail": "1" if s.scenery_distance_detail else "0",
         "SniperShadowFocus": "1" if s.sniper_shadow_focus else "0",
         "OwnTankSSS": "1" if s.own_tank_sss else "0",
+        "FastTAA": "1" if s.fast_taa else "0",
+        "TAASharpness": str(_clamp_int(s.taa_sharpness, 0, 10)),
+        "FoliageOcclusionCull": "1" if s.foliage_cull else "0",
+        "SSRv2": "1" if s.ssr_v2 else "0",
         "UpgradeDepth32": "1" if s.upgrade_depth32 else "0",
         "DepthBiasScale": f"{_clamp_float(s.depth_bias_scale, -1.0, 10.0):.2f}",
         "SlopeBiasScale": f"{_clamp_float(s.slope_bias_scale, -1.0, 10.0):.2f}",
@@ -138,7 +150,7 @@ def save_ini(ini_path: Path, s: ProxySettings) -> None:
     }
 
     source = ini_path if ini_path.is_file() else DIST_PROXY_INI
-    lines = source.read_text(encoding="utf-8").splitlines() if source.is_file() else []
+    lines = source.read_text(encoding="utf-8-sig").splitlines() if source.is_file() else []
     if not any(line.strip().casefold() == "[shadowproxy]" for line in lines):
         lines.extend(("", "[ShadowProxy]"))
 
@@ -160,6 +172,8 @@ def save_ini(ini_path: Path, s: ProxySettings) -> None:
             m = kv_re.match(stripped)
             if m:
                 raw_key = m.group(1)
+                if raw_key.lower() == "shaderdir":
+                    continue  # Local shader experiments never survive Apply.
                 if raw_key.lower() in RETIRED_INI_KEYS:
                     while out_lines and out_lines[-1].lstrip().startswith((";", "#")):
                         out_lines.pop()

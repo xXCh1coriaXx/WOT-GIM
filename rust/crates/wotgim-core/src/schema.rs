@@ -223,7 +223,10 @@ mod tests {
         assert!(native_feature_keys().contains(&"own_tank_sss"));
         assert!(!native_feature_keys().contains(&"atlas_scale"));
         assert!(native_feature_keys().contains(&"sniper_shadow_focus"));
-        assert_eq!(native_feature_keys().len(), 7);
+        assert!(native_feature_keys().contains(&"fast_taa"));
+        assert!(native_feature_keys().contains(&"foliage_cull"));
+        assert!(native_feature_keys().contains(&"ssr_v2"));
+        assert_eq!(native_feature_keys().len(), 10);
         assert!(vfs_feature_keys().contains(&"terrain_visuals"));
         assert!(!client_specific_vfs_keys().contains(&"terrain_visuals"));
         assert!(client_specific_vfs_keys().contains(&"dynamic_shadows"));

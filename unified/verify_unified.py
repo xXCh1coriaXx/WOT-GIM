@@ -391,6 +391,8 @@ def _native_shadow_facts(
             return "current"
         return "outdated" if recognized else "unrecognized"
 
+    from shadows.profile_apply import proxy_build_status
+
     proxy_state = _dll_state(dll_path, current_proxy, recognized_proxy)
     cpu_opt_state = _dll_state(cpu_dll_path, current_cpu_opt, recognized_cpu_opt)
 
@@ -412,6 +414,7 @@ def _native_shadow_facts(
         "needs_apply": needs_apply,
         "blocked_reason": blocked_reason,
         "proxy_state": proxy_state,
+        **proxy_build_status(dll_path),
         "cpu_opt_state": cpu_opt_state,
     }, {
         "exe_present": exe_present,
@@ -452,6 +455,10 @@ def _cpu_opt_ini_log_level(ini_path: Path) -> int:
 
 def _proxy_detail_matches(ini: Any, shadows_cfg: Dict[str, Any]) -> bool:
     return (bool(getattr(ini, "own_tank_sss", False)) == bool(shadows_cfg.get("own_tank_sss", False))
+            and bool(getattr(ini, "fast_taa", False)) == bool(shadows_cfg.get("fast_taa", False))
+            and int(getattr(ini, "taa_sharpness", 0)) == int(shadows_cfg.get("taa_sharpness", 0))
+            and bool(getattr(ini, "foliage_cull", False)) == bool(shadows_cfg.get("foliage_cull", False))
+            and bool(getattr(ini, "ssr_v2", False)) == bool(shadows_cfg.get("ssr_v2", False))
             and bool(getattr(ini, "sniper_shadow_focus", True)) ==
             bool(shadows_cfg.get("sniper_shadow_focus", shadows_cfg.get("universal_atlas", False))))
 
@@ -495,9 +502,9 @@ def _native_feature_presence(
     if key == "sniper_shadow_focus":
         enabled = ini is not None and ini.enabled and getattr(ini, key, True)
         return bool(current and enabled), bool((recognized or current) and enabled)
-    if key == "own_tank_sss":
-        present = bool(ini_usable and ini.enabled and getattr(ini, "own_tank_sss", False))
-        effect = bool(recognized and ini is not None and ini.enabled and getattr(ini, "own_tank_sss", False))
+    if key in ("own_tank_sss", "fast_taa", "foliage_cull", "ssr_v2"):
+        present = bool(ini_usable and ini.enabled and getattr(ini, key, False))
+        effect = bool(recognized and ini is not None and ini.enabled and getattr(ini, key, False))
         return present, effect or present
     if key == "cpu_opt":
         full = bool(facts.get("current_cpu_opt") and facts.get("cpu_opt_ini_ok"))

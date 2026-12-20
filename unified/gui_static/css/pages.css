@@ -881,12 +881,12 @@
   white-space: nowrap;
 }
 .comparison-stage[data-view="split"]::before {
-  content: "Original";
+  content: attr(data-left);
   left: 8px;
   max-width: max(0px, var(--split) - 24px);
 }
 .comparison-stage[data-view="split"]::after {
-  content: "Sharper";
+  content: attr(data-right);
   right: 8px;
   max-width: max(0px, 100% - var(--split) - 24px);
 }
@@ -2468,7 +2468,7 @@ button.tank-card:hover,
   margin-top: var(--space-1);
 }
 
-.option[data-option="universal_atlas"] { flex-wrap: wrap; }
+.option[data-option="universal_atlas"], .option[data-option="fast_taa"], .option[data-option="screen_space_reflections"], .option:has(> .option-sub) { flex-wrap: wrap; }
 .atlas-scale-wrap {
   display: flex;
   order: 2;
@@ -2479,6 +2479,17 @@ button.tank-card:hover,
   border: 0;
 }
 .atlas-scale-wrap legend { padding: 0; margin-bottom: var(--space-1); }
+.option-sub {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: var(--space-1) var(--space-3);
+  order: 2;
+  flex: 1 0 100%;
+}
+.option-sub input[type="range"] { width: 100%; accent-color: var(--gold); }
+.option-sub output { color: var(--gold); font-weight: 700; }
+.option-sub small { grid-column: 2; }
 .atlas-scale-wrap label { position: relative; }
 .atlas-scale-wrap input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
 .atlas-scale-wrap input:focus-visible + span { outline: 2px solid var(--accent-hover); outline-offset: 2px; }

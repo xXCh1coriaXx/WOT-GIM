@@ -126,10 +126,20 @@ ProxyDevice::ProxyDevice(ID3D11Device* realDevice, ID3D11DeviceContext* realImme
       m_frontCullLock(SRWLOCK_INIT),
       m_frontCullVsCount(0),
       m_frontCullVs(),
+      m_frontCullZoomOnly(),
       m_gradingPsCount(0),
       m_gradingPs(),
+      m_taaPsCount(0),
+      m_taaPs(),
+      m_taaPsStage(),
+      m_ssrPsCount(0),
+      m_ssrPs(),
+      m_ssrPsStage(),
       m_depthPyramidPsCount(0),
       m_depthPyramidPs(),
+      m_foliageVsCount(0),
+      m_foliageVs(),
+      m_foliageVsKind(),
       m_perViewCbCacheCount(0),
       m_perViewCbCache(),
       m_shadowDsvFastCount(0),
@@ -168,11 +178,26 @@ ProxyDevice::~ProxyDevice() {
         m_gradingPs[i]->Release();
     }
     m_gradingPsCount = 0;
+    m_fastTaa.Release();
+    for (LONG i = 0; i < m_taaPsCount; ++i) {
+        m_taaPs[i]->Release();
+    }
+    m_taaPsCount = 0;
+    m_ssrV2.Release();
+    for (LONG i = 0; i < m_ssrPsCount; ++i) {
+        m_ssrPs[i]->Release();
+    }
+    m_ssrPsCount = 0;
     m_aimProbe.Release();
     for (LONG i = 0; i < m_depthPyramidPsCount; ++i) {
         m_depthPyramidPs[i]->Release();
     }
     m_depthPyramidPsCount = 0;
+    m_foliageCull.Release();
+    for (LONG i = 0; i < m_foliageVsCount; ++i) {
+        m_foliageVs[i]->Release();
+    }
+    m_foliageVsCount = 0;
     for (LONG i = 0; i < m_perViewCbCacheCount; ++i) {
         m_perViewCbCache[i]->Release();
     }

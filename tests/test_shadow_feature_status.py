@@ -22,7 +22,7 @@ def exe(**kw):
 
 
 def ini(**kw):
-    base = dict(enabled=False, atlas_scale=3)
+    base = dict(enabled=False, atlas_scale=3, fast_taa=False, taa_sharpness=0, ssr_v2=True)
     base.update(kw)
     return SimpleNamespace(**base)
 
@@ -94,7 +94,7 @@ class VfsFeatureTests(NativeFixture):
             "dynamic_shadows", "soft_scenery_shadows", "screen_space_reflections",
             "water_effects", "terrain_visuals", "particle_optimization",
             "exe_shadow_patch", "extend_shadow_detail", "universal_atlas",
-            "sharp_scenery_shadows", "sniper_shadow_focus", "own_tank_sss", "cpu_opt"])
+            "sharp_scenery_shadows", "sniper_shadow_focus", "own_tank_sss", "fast_taa", "foliage_cull", "ssr_v2", "cpu_opt"])
 
     def test_particle_optimization_states_and_duplicate_standalone_mods(self):
         off, _ = self.features(cfg())
@@ -197,6 +197,18 @@ class NativeFeatureTests(NativeFixture):
                 self.assertEqual(feats["universal_atlas"]["state"], "applied" if matches else "pending")
                 self.assertEqual(native["needs_apply"], not matches)
 
+    def test_ssr_v2_follows_the_reflections_switch_and_needs_the_proxy_setting(self):
+        caster = exe(state="CASTER_ONLY", caster_bias_scale=0.2, caster_fixed_cancel=0.0001)
+        for wanted in (False, True):
+            for installed in (False, True):
+                with self.subTest(wanted=wanted, installed=installed):
+                    shadows = cfg(universal_atlas=True, screen_space_reflections=wanted, cpu_opt=False)
+                    feats, native = self.features(shadows, exe_info=caster, proxy=(True, True),
+                                                  ini_cfg=ini(enabled=True, ssr_v2=installed))
+                    state = ("applied" if installed else "pending") if wanted else ("pending" if installed else "off")
+                    self.assertEqual(feats["ssr_v2"]["state"], state)
+                    self.assertEqual(native["needs_apply"], installed != wanted)
+
     def test_sniper_shadow_focus_needs_the_matching_proxy_setting(self):
         caster = exe(state="CASTER_ONLY", caster_bias_scale=0.2, caster_fixed_cancel=0.0001)
         for wanted in (False, True):
@@ -251,6 +263,41 @@ class NativeFeatureTests(NativeFixture):
 
 
 class ProxyStateTests(NativeFixture):
+    def test_proxy_stamp_is_metadata_only(self):
+        for sample in (b"foreign", spg.PROXY_INI_MARKER, b"WOTGIM-BUILD:bad:0123456789ab\0"):
+            self.dll.write_bytes(sample)
+            self.assertIsNone(spg.proxy_build_id(self.dll))
+        (self.game / "build_proxy.py").write_bytes(b"build\r\n")
+        source = self.game / "config.cpp"
+        source.write_bytes(b"config\n")
+        self.assertEqual(spg.proxy_source_id(self.game), "5645578b1a27")
+        app = self.game / "app.dll"
+        for rev in ("0123456789ab", "0123456789ab-dirty", "unknown"):
+            stamp = f"{rev}:5645578b1a27"
+            self.dll.write_bytes(f"MZ\0WOTGIM-BUILD:{stamp}\0more".encode())
+            self.assertEqual(spg.proxy_build_id(self.dll), stamp)
+            self.assertEqual(spg.proxy_artifact_status(self.dll), (False, False))
+        app.write_bytes(self.dll.read_bytes())
+        with mock.patch.object(spg, "DIST_PROXY_DLL", app), mock.patch.object(spg, "PROXY_DIR", self.game):
+            self.assertFalse(spg.proxy_build_status(self.dll)["proxy_build_stale"])
+            source.write_bytes(b"changed")
+            self.assertTrue(spg.proxy_build_status(self.dll)["proxy_build_stale"])
+
+    def test_apply_logs_the_installed_stamp_only_after_writing(self):
+        (self.game / spg.MOD_FOLDER).mkdir(parents=True)
+        stamp = "WOTGIM-BUILD:0123456789ab:5645578b1a27"
+        settings = spg.ProxySettings(use_wotmod=False, use_water_mod=False, use_visual_mod=False)
+        with (mock.patch.object(spg, "ensure_game_closed"),
+              mock.patch.object(spg, "check_client"),
+              mock.patch.object(spg, "check_managed_assets"),
+              mock.patch.object(spg, "stage_client_files",
+                                side_effect=lambda *a, **kw: {spg.DLL_REL_PATH: stamp.encode() + b"\0"})):
+            preview = spg.apply_profile(self.game, "universal", settings, preview=True)
+            self.assertFalse(any(stamp in line for line in preview))
+            logs = spg.apply_profile(self.game, "universal", settings)
+            self.assertIn(f"Installed shadow proxy {stamp}", logs)
+            self.assertEqual(self.dll.read_bytes(), stamp.encode() + b"\0")
+
     def test_all_proxy_states(self):
         expected = {
             "absent": None,
