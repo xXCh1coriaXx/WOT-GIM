@@ -32,6 +32,7 @@ Windows Python 3.12 + Rust GNU x64, PowerShell 5.1 (`;` to chain).
 
 - `python -m pip install -e .` if needed.
 - `python scripts/dev/quick_check.py --fast` (or `dev_test(suite="quick_fast")`); omit `--fast` for full Python tests; `--full` builds/tests proxy & CPU opt.
+- Run `scripts/dev/install_hooks.ps1` once per clone to enable the pre-push ruff + `quick_check --fast` hook (`git push --no-verify` skips it).
 - `python scripts/dev/code_map.py` (or `dev_build(target="code_map")`) refreshes [code map](.agents/CODE_MAP.md).
 
 ## Build & config invariants

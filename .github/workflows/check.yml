@@ -1,0 +1,27 @@
+name: check
+on: [push, pull_request]
+jobs:
+  lint:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install ruff
+      - run: python -m ruff check .
+  quick:
+    # quick_check --fast needs a built wot-gim.exe (GNU x64 toolchain per AGENTS.md). First run may need tuning.
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: python -m pip install numpy pillow
+      - run: rustup default stable-x86_64-pc-windows-gnu
+      - run: cargo build --manifest-path rust/Cargo.toml --release
+      - run: python scripts/dev/quick_check.py --fast
