@@ -152,6 +152,11 @@ bool FrustumOf(const float* corners, Frustum* out) {
     }
     out->slice.nearDist = length * wn / (wf - wn);
     out->slice.farDist = out->slice.nearDist + length;
+    // During replay startup nearly parallel planes can reconstruct an apex
+    // millions of metres away. Keep the engine fit outside our usable range.
+    if (!(out->slice.farDist <= kMaxPullBack)) {
+        return false;
+    }
     out->slice.tanHalf = 0.5f * wf / out->slice.farDist;
     out->dir = Mul(Sub(farC, nearC), 1.0f / length);
     out->apex = Sub(nearC, Mul(out->dir, out->slice.nearDist));

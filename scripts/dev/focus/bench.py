@@ -73,6 +73,7 @@ def build(name, frozen, variant="combined"):
             "-fno-exceptions",
             "-fno-rtti",
             "-shared",
+            *(["-DCHECK_STARTUP_SLICE"] if not frozen and variant == "combined" else []),
             *(["-DVEHICLE_FOCUS_LAYOUT"] if "float MiddleEnd(" in cpp else []),
             *(["-DBASELINE_PULL"] if variant == "coverage" else []),  # movement checks need the new pull
             src,

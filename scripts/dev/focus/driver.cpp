@@ -61,6 +61,17 @@ extern "C" __declspec(dllexport) double step(Cell* grid, float tan, unsigned now
 
 // Verify every representable positive input to the histogram, including boundaries.
 extern "C" __declspec(dllexport) int validate() {
+#ifdef CHECK_STARTUP_SLICE
+    // Nearly parallel startup planes must not look like a zoomed perspective camera.
+    float parallel[24];
+    for (int i = 0; i < 8; ++i) {
+        parallel[3*i] = (i&1 ? 1.f : -1.f) * (i < 4 ? 50.f : 50.0001f);
+        parallel[3*i+1] = i&2 ? 25.f : -25.f;
+        parallel[3*i+2] = i < 4 ? 1.f : 150.f;
+    }
+    SliceInfo startup;
+    if (DescribeSlice(parallel, &startup) || SunwardExtension(parallel) != 0.f) return -20;
+#endif
     float a, b;
     if (SniperSlice(0, .5f, .25f, 600, 600, 30, 60, &a, &b)) return -1;
 #ifdef VEHICLE_FOCUS_LAYOUT
