@@ -13,7 +13,7 @@ cbuffer EngineView : register(b3) {
     float3 camera : packoffset(c65);
     float farPlane : packoffset(c70);
 };
-cbuffer Material : register(b1) { uint sliceIndex, alphaTest; uint2 unused; };
+cbuffer Material : register(b1) { uint sliceIndex, alphaTest; uint instanceOffset, unused; };
 Texture2DArray albedo : register(t0);
 Texture2D<float> shadowMap : register(t1);
 SamplerState linearWrap : register(s0);
@@ -26,7 +26,19 @@ struct Varying {
     float vz:TEXCOORD2;
     float clipY:SV_ClipDistance0;
 };
+#ifdef INDIRECT_PLANAR
+struct Transform { float4 a,b,c,d; };
+StructuredBuffer<Transform> transforms : register(t2);
+StructuredBuffer<uint> visibleInstances : register(t3);
+struct CompactVertex {float3 p:POSITION;float2 uv:TEXCOORD0;uint instance:SV_InstanceID;};
+Varying vs_main(CompactVertex compact) {
+    Transform transform=transforms[visibleInstances[instanceOffset+compact.instance]];
+    Vertex i;
+    i.p=compact.p; i.uv=compact.uv;
+    i.a=transform.a; i.b=transform.b; i.c=transform.c; i.d=transform.d;
+#else
 Varying vs_main(Vertex i) {
+#endif
     Varying o;
     float3 world=i.p.x*i.a.xyz+i.p.y*i.b.xyz+i.p.z*i.c.xyz+i.d.xyz;
     o.world=world; o.uv=i.uv;

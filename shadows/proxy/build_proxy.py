@@ -239,6 +239,9 @@ SHADERS = {
         ("kSsrV2ResolvePs", "ssr_v2_resolve.hlsl", "main", "ps_5_0", ()),
     ),
     "water_planar": (
+        ("kWaterPlanarIndirectVs", "water_planar.hlsl", "vs_main", "vs_5_0", ("INDIRECT_PLANAR",)),
+        ("kWaterPlanarDemand", "water_planar_cull.hlsl", "reduceDemand", "cs_5_0", ()),
+        ("kWaterPlanarSelect", "water_planar_cull.hlsl", "selectInstances", "cs_5_0", ()),
         ("kWaterPlanarVs", "water_planar.hlsl", "vs_main", "vs_5_0", ()),
         ("kWaterPlanarOpaque", "water_planar.hlsl", "opaque_ps", "ps_5_0", ("GATHER_SHADOW", "QUANTIZED_SHADOW")),
         ("kWaterPlanarCutout", "water_planar.hlsl", "ps_main", "ps_5_0", ("GATHER_SHADOW", "QUANTIZED_SHADOW")),

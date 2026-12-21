@@ -314,7 +314,7 @@ bool Pass::BindWaterMerge(ID3D11Device* device, ID3D11DeviceContext* ctx) {
         m_planarInit=true;
         m_planar=water_planar::Create(device,ctx);
     }
-    if (!m_planar || !water_planar::Render(*m_planar,ctx,w,h,m_planarFrame,m_planarView)) return false;
+    if (!m_planar || !water_planar::Render(*m_planar,ctx,w,h,m_planarFrame,m_planarView,m_planarDepth)) return false;
     ctx->PSGetShader(&m_savedPs,nullptr,nullptr);
     ctx->PSGetShaderResources(1,3,m_savedMergeSrvs);
     ctx->PSGetConstantBuffers(1,3,m_savedMergeCbs);
@@ -339,7 +339,7 @@ bool Pass::BeforeDraw(ID3D11Device* device, ID3D11DeviceContext* ctx, Stage stag
         m_traceDone = false;
         SafeRelease(m_currentDepth);
         if (water_planar::Enabled()) ClearPlanarFrame();
-        if (water_planar::StockControl() || !GetProxyConfig().ssrV2 || m_failed || !EnsurePipeline(device)) {
+        if (!GetProxyConfig().ssrV2 || m_failed || !EnsurePipeline(device)) {
             m_historyValid = false;
             return false;
         }

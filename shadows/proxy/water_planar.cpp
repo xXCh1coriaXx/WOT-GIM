@@ -29,13 +29,67 @@ template<class T> struct Com {
 };
 
 struct Batch { UINT index, count, base, first, instances, texture, cutout; };
-struct Material { UINT texture, cutout, unused[2]; };
+struct Material { UINT texture, cutout, first, unused; };
 struct Lighting {
     float sun[4], direct[4], ambient[4];
     float plane, mirror, nearZ, unused;
     float axes[12];
 };
 struct MergeConstants { float gain[4]; float plane, padding[3]; };
+struct CullDimensions { UINT width,height,batchCount; float plane; };
+struct GpuBuffer {
+    Com<ID3D11Buffer> buffer;
+    Com<ID3D11ShaderResourceView> srv;
+    Com<ID3D11UnorderedAccessView> uav;
+};
+
+bool CreateGpuBuffer(ID3D11Device* device, GpuBuffer& out, UINT bytes, UINT stride,
+                     const void* input, bool read, bool write, bool indirect=false) {
+    D3D11_BUFFER_DESC b={};
+    b.ByteWidth=bytes;
+    b.BindFlags=(read?D3D11_BIND_SHADER_RESOURCE:0) | (write?D3D11_BIND_UNORDERED_ACCESS:0);
+    b.MiscFlags=(stride?D3D11_RESOURCE_MISC_BUFFER_STRUCTURED:D3D11_RESOURCE_MISC_BUFFER_ALLOW_RAW_VIEWS) |
+        (indirect?D3D11_RESOURCE_MISC_DRAWINDIRECT_ARGS:0);
+    b.StructureByteStride=stride;
+    D3D11_SUBRESOURCE_DATA init={input,0,0};
+    HRESULT hr=device->CreateBuffer(&b,input?&init:nullptr,out.buffer.put());
+    if (FAILED(hr)) {
+        ProxyLog(0,"Planar cull buffer: bytes %u stride %u args %d: 0x%08lx",bytes,stride,indirect,hr);
+        return false;
+    }
+    const UINT elements=bytes/(stride?stride:4);
+    if (read) {
+        D3D11_SHADER_RESOURCE_VIEW_DESC srv={};
+        srv.Format=stride?DXGI_FORMAT_UNKNOWN:DXGI_FORMAT_R32_TYPELESS;
+        if (stride) {
+            srv.ViewDimension=D3D11_SRV_DIMENSION_BUFFER;
+            srv.Buffer.NumElements=elements;
+        } else {
+            srv.ViewDimension=D3D11_SRV_DIMENSION_BUFFEREX;
+            srv.BufferEx.NumElements=elements;
+            srv.BufferEx.Flags=D3D11_BUFFEREX_SRV_FLAG_RAW;
+        }
+        hr=device->CreateShaderResourceView(out.buffer.value,&srv,out.srv.put());
+        if (FAILED(hr)) {
+            ProxyLog(0,"Planar cull SRV: bytes %u stride %u: 0x%08lx",bytes,stride,hr);
+            return false;
+        }
+    }
+    if (write) {
+        D3D11_UNORDERED_ACCESS_VIEW_DESC uav={};
+        uav.Format=stride?DXGI_FORMAT_UNKNOWN:DXGI_FORMAT_R32_TYPELESS;
+        uav.ViewDimension=D3D11_UAV_DIMENSION_BUFFER;
+        uav.Buffer.NumElements=elements;
+        uav.Buffer.Flags=stride?0:D3D11_BUFFER_UAV_FLAG_RAW;
+        hr=device->CreateUnorderedAccessView(out.buffer.value,&uav,out.uav.put());
+        if (FAILED(hr)) {
+            ProxyLog(0,"Planar cull UAV: bytes %u stride %u: 0x%08lx",bytes,stride,hr);
+            return false;
+        }
+    }
+    return true;
+}
+
 struct GpuTimer {
     Com<ID3D11Query> disjoint, start, end;
     bool pending = false;
@@ -98,7 +152,13 @@ struct Scene {
     std::vector<Batch> batches;
     Com<ID3D11VertexShader> vs;
     Com<ID3D11PixelShader> opaque, cutout, shadowPs, merge;
-    Com<ID3D11InputLayout> layout;
+    Com<ID3D11InputLayout> layout, indirectLayout;
+    Com<ID3D11VertexShader> indirectVs;
+    Com<ID3D11ComputeShader> demandCs,selectCs;
+    GpuBuffer transformData,batchData,boundsData,screenRect,indirectArgs,visible;
+    Com<ID3D11Buffer> cullDimensions;
+    ID3D11ShaderResourceView* recordedDepth = nullptr;
+    bool useCull = false;
     Com<ID3D11ShaderResourceView> albedo, shadow, mirror;
     Com<ID3D11RenderTargetView> colorTarget;
     Com<ID3D11DepthStencilView> depthTarget, shadowTarget;
@@ -122,7 +182,13 @@ struct Scene {
         ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
         ctx->RSSetState(raster.value);
         ctx->OMSetDepthStencilState(depthState.value,0);
-        ctx->VSSetShader(vs.value,nullptr,0);
+        const bool indirect=useCull && !shadowPass;
+        if (indirect) {
+            ID3D11ShaderResourceView* inputs[]={transformData.srv.value,visible.srv.value};
+            ctx->VSSetShaderResources(2,2,inputs);
+            ctx->IASetInputLayout(indirectLayout.value);
+        }
+        ctx->VSSetShader(indirect?indirectVs.value:vs.value,nullptr,0);
         ID3D11PixelShader* last = nullptr;
         ctx->PSSetShader(nullptr,nullptr,0);
         for (size_t j=0;j<batches.size();++j) {
@@ -134,8 +200,56 @@ struct Scene {
                 last=shader;
             }
             if (shader) ctx->PSSetConstantBuffers(1,1,&materials[j]->value);
-            ctx->DrawIndexedInstanced(b.count,b.instances,b.index,INT(b.base),b.first);
+            if (indirect) {
+                ctx->VSSetConstantBuffers(1,1,&materials[j]->value);
+                ctx->DrawIndexedInstancedIndirect(indirectArgs.buffer.value,UINT(j)*20);
+            } else {
+                ctx->DrawIndexedInstanced(b.count,b.instances,b.index,INT(b.base),b.first);
+            }
         }
+    }
+
+    bool InitCull(const fs::path& path, UINT count) {
+        if (GetEnvironmentVariableW(L"WOTGIM_PLANAR_FULL_RASTER",nullptr,0)>1) return false;
+        std::vector<char> data;
+        if (!Read(path/L"instances.bin",size_t(count)*64,data) || data.size()!=size_t(count)*64 ||
+            !CreateGpuBuffer(device,transformData,count*64,64,data.data(),true,false)) return false;
+        if (!Read(path/L"instance-aabbs.bin",size_t(count)*32,data) || data.size()!=size_t(count)*32 ||
+            !CreateGpuBuffer(device,boundsData,count*32,32,data.data(),true,false)) return false;
+        if (!CreateGpuBuffer(device,batchData,UINT(batches.size()*sizeof(Batch)),sizeof(Batch),batches.data(),true,false) ||
+            !CreateGpuBuffer(device,screenRect,16,0,nullptr,true,true) ||
+            !CreateGpuBuffer(device,indirectArgs,UINT(batches.size()*20),0,nullptr,false,true,true) ||
+            !CreateGpuBuffer(device,visible,count*4,4,nullptr,true,true)) return false;
+        if (FAILED(CREATE_PROXY_SHADER(device,CreateComputeShader,kWaterPlanarDemand,demandCs.put())) ||
+            FAILED(CREATE_PROXY_SHADER(device,CreateComputeShader,kWaterPlanarSelect,selectCs.put())) ||
+            FAILED(CREATE_PROXY_SHADER(device,CreateVertexShader,kWaterPlanarIndirectVs,indirectVs.put()))) return false;
+        const D3D11_INPUT_ELEMENT_DESC elements[]={
+            {"POSITION",0,DXGI_FORMAT_R32G32B32_FLOAT,0,0,D3D11_INPUT_PER_VERTEX_DATA,0},
+            {"TEXCOORD",0,DXGI_FORMAT_R32G32_FLOAT,0,12,D3D11_INPUT_PER_VERTEX_DATA,0},
+        };
+        return SUCCEEDED(device->CreateInputLayout(elements,UINT(std::size(elements)),kWaterPlanarIndirectVs,
+                                                    sizeof(kWaterPlanarIndirectVs),indirectLayout.put()));
+    }
+
+    void RecordCull(ID3D11DeviceContext* ctx, UINT w, UINT h, ID3D11Buffer* frame, ID3D11Buffer* view,
+                    ID3D11ShaderResourceView* depth) {
+        const UINT reset[4]={0xffffffff,0xffffffff,0,0};
+        ctx->UpdateSubresource(screenRect.buffer.value,0,nullptr,reset,0,0);
+        ctx->CSSetShader(demandCs.value,nullptr,0);
+        ctx->CSSetShaderResources(2,1,&depth);
+        ctx->CSSetUnorderedAccessViews(0,1,&screenRect.uav.value,nullptr);
+        ctx->Dispatch((w+7)/8,(h+7)/8,1);
+        ID3D11UnorderedAccessView* nullUav[3]={};
+        ctx->CSSetUnorderedAccessViews(0,1,nullUav,nullptr);
+        ID3D11ShaderResourceView* inputs[]={batchData.srv.value,boundsData.srv.value,screenRect.srv.value};
+        ID3D11Buffer* constants[]={frame,view,cullDimensions.value};
+        ID3D11UnorderedAccessView* outputs[]={indirectArgs.uav.value,visible.uav.value};
+        ctx->CSSetShader(selectCs.value,nullptr,0);
+        ctx->CSSetShaderResources(3,3,inputs);
+        ctx->CSSetConstantBuffers(2,3,constants);
+        ctx->CSSetUnorderedAccessViews(1,2,outputs,nullptr);
+        ctx->Dispatch((UINT(batches.size())+63)/64,1,1);
+        ctx->CSSetUnorderedAccessViews(0,3,nullUav,nullptr);
     }
 
     bool Init(ID3D11Device* dev, ID3D11DeviceContext* immediate, const fs::path& path) {
@@ -178,7 +292,7 @@ struct Scene {
             if (batches.size()>=2048 || b.count==0 || b.count%3 || b.base>=nv || b.texture>=layers ||
                 uint64_t(b.first)+b.instances>nt || uint64_t(b.index)+b.count>ni || b.cutout>1) return false;
             auto constant=std::make_unique<Com<ID3D11Buffer>>();
-            Material m={b.texture,b.cutout,{0,0}};
+            Material m={b.texture,b.cutout,b.first,0};
             if (!Buffer(dev,&m,sizeof(m),D3D11_BIND_CONSTANT_BUFFER,*constant)) return false;
             batches.push_back(b);
             materials.push_back(std::move(constant));
@@ -245,12 +359,14 @@ struct Scene {
         Com<ID3D11CommandList> draw;
         if (FAILED(ctx->FinishCommandList(FALSE,draw.put()))) return false;
         immediate->ExecuteCommandList(draw.value,TRUE);
+        useCull=InitCull(path,nt);
+        ProxyLog(0,"Live Oaks planar: %s",useCull?"GPU water demand and instance culling":"full raster control");
         for (auto& timer:timestamps) MakeTimer(dev,timer);
         ProxyLog(0,"Live Oaks planar: loaded %zu batches and cached static shadow map",batches.size());
         return true;
     }
 
-    bool Record(UINT w, UINT h, ID3D11Buffer* frame, ID3D11Buffer* view) {
+    bool Record(UINT w, UINT h, ID3D11Buffer* frame, ID3D11Buffer* view, ID3D11ShaderResourceView* depth) {
         if (w!=width || h!=height || !colorTarget.value) {
             commands.reset(); mirror.reset(); colorTarget.reset(); depthTarget.reset();
             Com<ID3D11Texture2D> color, depth;
@@ -264,9 +380,12 @@ struct Scene {
                 FAILED(device->CreateShaderResourceView(color.value,nullptr,mirror.put())) ||
                 !Depth(device,w*2,h*2,false,depth,depthTarget)) return false;
             width=w; height=h;
+            const CullDimensions size={w,h,UINT(batches.size()),kWaterY};
+            if (demandCs.value && !Buffer(device,&size,sizeof(size),D3D11_BIND_CONSTANT_BUFFER,cullDimensions)) return false;
         }
         auto* ctx=deferred.value;
         const float zero[4]={};
+        if (useCull) RecordCull(ctx,w,h,frame,view,depth);
         ctx->ClearRenderTargetView(colorTarget.value,zero);
         ctx->ClearDepthStencilView(depthTarget.value,D3D11_CLEAR_DEPTH,1,0);
         ctx->OMSetRenderTargets(1,&colorTarget.value,depthTarget.value);
@@ -285,6 +404,7 @@ struct Scene {
         if (FAILED(ctx->FinishCommandList(FALSE,commands.put()))) return false;
         recordedFrame=frame;
         recordedView=view;
+        recordedDepth=depth;
         return true;
     }
 };
@@ -292,11 +412,6 @@ struct Scene {
 bool Enabled() {
     static const bool enabled=!AssetRoot().empty();
     return enabled;
-}
-
-bool StockControl() {
-    static const bool control=GetEnvironmentVariableW(L"WOTGIM_WATER_STOCK_CONTROL",nullptr,0)>1;
-    return control;
 }
 
 Scene* Create(ID3D11Device* device, ID3D11DeviceContext* immediate) {
@@ -309,11 +424,11 @@ Scene* Create(ID3D11Device* device, ID3D11DeviceContext* immediate) {
 void Destroy(Scene*& scene) { delete scene; scene=nullptr; }
 
 bool Render(Scene& scene, ID3D11DeviceContext* immediate, UINT width, UINT height,
-            ID3D11Buffer* frame, ID3D11Buffer* view) {
-    if (!width || !height || width>4096 || height>4096 || !frame || !view) return false;
+            ID3D11Buffer* frame, ID3D11Buffer* view, ID3D11ShaderResourceView* depth) {
+    if (!depth || !width || !height || width>4096 || height>4096 || !frame || !view) return false;
     if (!scene.commands.value || width!=scene.width || height!=scene.height ||
-        frame!=scene.recordedFrame || view!=scene.recordedView) {
-        if (!scene.Record(width,height,frame,view)) return false;
+        frame!=scene.recordedFrame || view!=scene.recordedView || depth!=scene.recordedDepth) {
+        if (!scene.Record(width,height,frame,view,depth)) return false;
     }
     auto& timer=scene.timestamps[scene.timerIndex++%scene.timestamps.size()];
     constexpr UINT flags=D3D11_ASYNC_GETDATA_DONOTFLUSH;
