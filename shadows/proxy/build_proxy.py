@@ -198,9 +198,12 @@ def compile_hlsl(source: bytes, entry: str, profile: str, name: str) -> bytes:
     from shadows.asm_kernel import _blob_bytes  # noqa: PLC0415
 
     code, errors = ctypes.c_void_p(), ctypes.c_void_p()
+    flags = 1 << 15  # D3DCOMPILE_OPTIMIZATION_LEVEL3
+    if name == "ssr_v2_trace.hlsl":
+        flags |= 1 << 9  # D3DCOMPILE_AVOID_FLOW_CONTROL, measured for the SSR trace
     result = ctypes.WinDLL("d3dcompiler_47.dll").D3DCompile(
         source, ctypes.c_size_t(len(source)), name.encode(), None, None, entry.encode(), profile.encode(),
-        1 << 15, 0, ctypes.byref(code), ctypes.byref(errors))
+        flags, 0, ctypes.byref(code), ctypes.byref(errors))
     messages = _blob_bytes(errors).decode(errors="replace") if errors.value else ""
     if result != 0 or not code.value:
         raise RuntimeError(f"Could not compile {name} {entry}: {messages}")

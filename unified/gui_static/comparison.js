@@ -103,12 +103,17 @@ const SSR_SCENES = [
   /* full gallery */ { file: "UnderBridge17303", frame: 17303, name: "Under the bridge · Deck mirror" },
 ];
 
+const SSR_V31_SCENES = [
+  { file: "LiveOaks7638", frame: 7638, name: "Live Oaks · Bridge and shoreline" },
+  { file: "LiveOaks14189", frame: 14189, name: "Live Oaks · Buildings across the water" },
+];
+
 function setComparisonLabels(mode) {
   const taa = mode === "taa";
   const ssr = mode === "ssr";
   $("comparisonTaaLabel").hidden = !taa;
   $("comparisonSsrLabel").hidden = !ssr;
-  $("comparisonSsrSourceLabel").hidden = !ssr;
+  $("comparisonSsrSourceLabel").hidden = !ssr || $("comparisonSsr").value === "v31";
   $("comparisonMipLabel").hidden = taa || ssr;
 
   let left = "Original";
@@ -131,7 +136,7 @@ function setComparisonLabels(mode) {
   } else if (ssr) {
     const ssrMode = $("comparisonSsr").value;
     left = ssrMode === "gim" ? "Extended SSR" : "Stock SSR shader";
-    right = "SSR v2.7";
+    right = ssrMode === "v31" ? "SSR v3.1" : "SSR v2.7";
   }
   $("comparisonStage").dataset.left = left;
   $("comparisonStage").dataset.right = right;
@@ -146,10 +151,11 @@ async function renderSsrComparison(scene) {
   const ui = prepareComparisonRender(scene.name, "Loading SSR preview…");
   const url = "/static/ssr/" + scene.file;
   const mode = $("comparisonSsr").value;
-  const layer = $("comparisonSsrSource").value === "layer";
+  const current = mode === "v31";
+  const layer = current || $("comparisonSsrSource").value === "layer";
   const suffix = layer ? "-SSR.webp" : ".webp";
   const leftFile = (mode === "gim" ? "-GIM" : "-Stock") + suffix;
-  const rightFile = "-V2" + suffix;
+  const rightFile = (current ? "-V31" : "-V2") + suffix;
   const { left, right } = ui.stage.dataset;
   const [before, after] = await Promise.allSettled([
     loadTextureImage(url + leftFile, left, ui.signal),
@@ -163,7 +169,9 @@ async function renderSsrComparison(scene) {
   const source = layer
     ? "Water SSR on gray · " + (scene.finalFrame || scene.frame === 17303 ? "Single frame with empty SSR history" : "8 frames with separate SSR histories")
     : (scene.finalFrame ? "Frame replay" : "Water composite") + " · Includes history from a modded capture";
-  ui.details.textContent = "Frame " + scene.frame + " · " + source;
+  ui.details.textContent = "Frame " + scene.frame + " · " + (current
+    ? "Offline water SSR comparison · Separate reflection histories with captured prior scene color"
+    : source);
 }
 
 async function renderTaaComparison(scene) {
@@ -347,16 +355,18 @@ export function bindComparisonDialog() {
     renderTextureComparison();
   });
   $("compareSsr").addEventListener("click", () => {
-    $("comparisonSsr").value = "stock";
+    $("comparisonSsr").value = "v31";
     $("comparisonSsrSource").value = "layer";
     setComparisonLabels("ssr");
-    openComparisonModal({ ssr: true, textures: SSR_SCENES, index: 0, pan: [0, 0] }, renderTextureComparison);
+    openComparisonModal({ ssr: true, textures: SSR_V31_SCENES, index: 0, pan: [0, 0] }, renderTextureComparison);
   });
   $("comparisonSsrSource").addEventListener("change", () => {
     if (comparison?.ssr) renderTextureComparison();
   });
   $("comparisonSsr").addEventListener("change", () => {
     if (!comparison?.ssr) return;
+    comparison.textures = $("comparisonSsr").value === "v31" ? SSR_V31_SCENES : SSR_SCENES;
+    comparison.index = 0;
     setComparisonLabels("ssr");
     renderTextureComparison();
   });

@@ -304,18 +304,18 @@
               <label class="option-main">
                 <input type="checkbox" role="switch" id="shSSR" aria-describedby="shSSRDesc shSSRMode" />
                 <span class="option-text">
-                  <strong>Better reflections (SSR v2.7)</strong>
-                  <span class="option-desc" id="shSSRDesc">SSR v2.7 softens the transition where reflections end and clears lingering tree reflections on water. Reflections can still fade near screen edges.</span>
+                  <strong>Better reflections</strong>
+                  <span class="option-desc" id="shSSRDesc">SSR v3.1 uses depth-checked history to stabilize water reflections and reconstructs source detail from nearby pixels.</span>
                   <span class="option-desc option-cost" id="shSSRMode" aria-live="polite"></span>
                 </span>
               </label>
               <div class="sh-state" data-sh-state="screen_space_reflections"></div>
               <div class="option-sub">
-                <button class="btn btn-secondary btn-sm" type="button" id="compareSsr" aria-haspopup="dialog">Compare SSR</button>
-                <small class="muted">Compare the water reflection layer on saved frames. Gray shows where the game would use its fallback.</small>
+                <button class="btn btn-secondary btn-sm" type="button" id="compareSsr" aria-haspopup="dialog">Compare reflections</button>
+                <small class="muted">Compare the water reflection layer on captured frames. Gray shows where the game uses its fallback.</small>
               </div>
             </div>
-            <p class="hint">Keep SSR enabled in the game. Offline tests on an RX 9070 XT put v2.7 close to stock GPU time.</p>
+            <p class="hint">Keep SSR enabled in the game. Off-screen scenery rendering for water is currently available only in the offline prototype.</p>
           </section>
           <section class="card option-group" role="tabpanel" id="gpanelWater" aria-labelledby="gtabWater" hidden>
             <h2 id="grpWater">Water and ground</h2>
@@ -1047,8 +1047,9 @@
         </label>
         <label id="comparisonSsrLabel" hidden>Compare
           <select id="comparisonSsr">
-            <option value="stock">Stock vs SSR v2.7</option>
-            <option value="gim">Extended SSR vs SSR v2.7</option>
+            <option value="v31">Stock vs SSR v3.1</option>
+            <option value="stock">Stock vs SSR v2.7 (archived)</option>
+            <option value="gim">Extended SSR vs SSR v2.7 (archived)</option>
           </select>
         </label>
         <label id="comparisonSsrSourceLabel" hidden>Preview

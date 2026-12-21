@@ -38,6 +38,13 @@ private:
         ID3D11ShaderResourceView* srv = nullptr;
         ID3D11UnorderedAccessView* uav = nullptr;
     };
+    struct HistoryTex {
+        ID3D11Texture2D* texture = nullptr;
+        ID3D11ShaderResourceView* srv = nullptr;
+    };
+    void ClearHistory();
+    bool EnsureHistory(ID3D11Device* device, UINT width, UINT height);
+    bool SaveHistory(ID3D11DeviceContext* ctx, ID3D11ShaderResourceView* hits);
     struct Timer {
         ID3D11Query* disjoint = nullptr;
         ID3D11Query* start = nullptr;
@@ -72,6 +79,11 @@ private:
     bool m_traceDone = false;  // a v2 trace ran: the next resolve must be v2 too
     ID3D11PixelShader* m_savedPs = nullptr;
     ID3D11ShaderResourceView* m_savedT3 = nullptr;
+    ID3D11ShaderResourceView* m_savedResolveSrvs[3] = {};
+    ID3D11ShaderResourceView* m_currentDepth = nullptr;
+    HistoryTex m_previousDepth, m_previousHits;
+    bool m_historyValid = false;
+    bool m_historyResources = false;
 
     Timer m_timers[kTimers];
     int m_timerNext = 0;

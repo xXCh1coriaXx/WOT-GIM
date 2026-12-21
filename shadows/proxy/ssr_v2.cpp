@@ -95,6 +95,64 @@ bool Pass::EnsurePipeline(ID3D11Device* device) {
     return true;
 }
 
+void Pass::ClearHistory() {
+    SafeRelease(m_previousDepth.srv);
+    SafeRelease(m_previousDepth.texture);
+    SafeRelease(m_previousHits.srv);
+    SafeRelease(m_previousHits.texture);
+    m_historyResources = false;
+    m_historyValid = false;
+}
+
+bool Pass::EnsureHistory(ID3D11Device* device, UINT width, UINT height) {
+    auto create = [&](HistoryTex& tex, DXGI_FORMAT format) {
+        D3D11_TEXTURE2D_DESC desc = {};
+        desc.Width = width;
+        desc.Height = height;
+        desc.MipLevels = desc.ArraySize = 1;
+        desc.Format = format;
+        desc.SampleDesc.Count = 1;
+        desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+        return SUCCEEDED(device->CreateTexture2D(&desc, nullptr, &tex.texture)) &&
+               SUCCEEDED(device->CreateShaderResourceView(tex.texture, nullptr, &tex.srv));
+    };
+    ClearHistory();
+    m_historyResources = create(m_previousDepth, DXGI_FORMAT_R32_FLOAT) &&
+                         create(m_previousHits, DXGI_FORMAT_R16G16B16A16_FLOAT);
+    if (!m_historyResources) ClearHistory();
+    return m_historyResources;
+}
+
+bool Pass::SaveHistory(ID3D11DeviceContext* ctx, ID3D11ShaderResourceView* hits) {
+    if (!m_historyResources || !m_currentDepth || !hits) return false;
+    auto copy = [&](ID3D11ShaderResourceView* source, HistoryTex& destination, DXGI_FORMAT format) {
+        D3D11_SHADER_RESOURCE_VIEW_DESC view = {};
+        source->GetDesc(&view);
+        if (view.ViewDimension != D3D11_SRV_DIMENSION_TEXTURE2D ||
+            view.Texture2D.MostDetailedMip != 0 || view.Format != format) return false;
+        ID3D11Resource* resource = nullptr;
+        source->GetResource(&resource);
+        if (!resource) return false;
+        D3D11_RESOURCE_DIMENSION type = D3D11_RESOURCE_DIMENSION_UNKNOWN;
+        resource->GetType(&type);
+        bool valid = type == D3D11_RESOURCE_DIMENSION_TEXTURE2D;
+        if (valid) {
+            D3D11_TEXTURE2D_DESC desc = {};
+            static_cast<ID3D11Texture2D*>(resource)->GetDesc(&desc);
+            valid = desc.Width == m_width && desc.Height == m_height &&
+                    desc.ArraySize == 1 && desc.SampleDesc.Count == 1 &&
+                    (desc.Format == format ||
+                     (format == DXGI_FORMAT_R32_FLOAT && desc.Format == DXGI_FORMAT_R32_TYPELESS) ||
+                     (format == DXGI_FORMAT_R16G16B16A16_FLOAT && desc.Format == DXGI_FORMAT_R16G16B16A16_TYPELESS));
+        }
+        if (valid) ctx->CopySubresourceRegion(destination.texture, 0, 0, 0, 0, resource, 0, nullptr);
+        SafeRelease(resource);
+        return valid;
+    };
+    return copy(m_currentDepth, m_previousDepth, DXGI_FORMAT_R32_FLOAT) &&
+           copy(hits, m_previousHits, DXGI_FORMAT_R16G16B16A16_FLOAT);
+}
+
 bool Pass::EnsureResources(ID3D11Device* device, UINT width, UINT height) {
     if (m_nearest.texture && width == m_width && height == m_height) return true;
     auto release = [](UintTex& t) {
@@ -117,6 +175,7 @@ bool Pass::EnsureResources(ID3D11Device* device, UINT width, UINT height) {
     release(m_level[0]);
     release(m_level[1]);
     m_width = m_height = 0;
+    ClearHistory();
     if (!create(m_nearest, width, height) || !create(m_level[0], 1, 1) || !create(m_level[1], 1, 1)) {
         release(m_nearest);
         release(m_level[0]);
@@ -133,6 +192,7 @@ bool Pass::EnsureResources(ID3D11Device* device, UINT width, UINT height) {
     ctx->Release();
     m_width = width;
     m_height = height;
+    if (!EnsureHistory(device, width, height)) ProxyLog(1, "SSR quality: history unavailable, using current-frame resolve");
     ProxyLog(1, "SSR v2 planar keys %ux%u", width, height);
     return true;
 }
@@ -186,8 +246,14 @@ bool Pass::Project(ID3D11DeviceContext* ctx, ID3D11ShaderResourceView* depth) {
 bool Pass::BeforeDraw(ID3D11Device* device, ID3D11DeviceContext* ctx, Stage stage) {
     if (stage == Stage::Trace) {
         TimerBegin(device, ctx);
+        // A missing resolve or skipped trace invalidates the previous-frame pair.
+        if (m_traceDone) m_historyValid = false;
         m_traceDone = false;
-        if (!GetProxyConfig().ssrV2 || m_failed || !EnsurePipeline(device)) return false;
+        SafeRelease(m_currentDepth);
+        if (!GetProxyConfig().ssrV2 || m_failed || !EnsurePipeline(device)) {
+            m_historyValid = false;
+            return false;
+        }
 
         // The trace maps its render target 1:1 onto the depth grid (and the planar keys): anything else draws stock.
         ID3D11ShaderResourceView* depth = nullptr;
@@ -202,8 +268,12 @@ bool Pass::BeforeDraw(ID3D11Device* device, ID3D11DeviceContext* ctx, Stage stag
         }
         ok = ok && EnsureResources(device, w, h) && Project(ctx, depth);
         SafeRelease(target);
-        SafeRelease(depth);
-        if (!ok) return false;
+        if (!ok) {
+            SafeRelease(depth);
+            m_historyValid = false;
+            return false;
+        }
+        m_currentDepth = depth;
 
         ctx->PSGetShader(&m_savedPs, nullptr, nullptr);
         ctx->PSGetShaderResources(3, 1, &m_savedT3);
@@ -218,7 +288,14 @@ bool Pass::BeforeDraw(ID3D11Device* device, ID3D11DeviceContext* ctx, Stage stag
     if (stage == Stage::Resolve && m_traceDone) {
         m_traceDone = false;
         ctx->PSGetShader(&m_savedPs, nullptr, nullptr);
+        ctx->PSGetShaderResources(3, 3, m_savedResolveSrvs);
+        ID3D11ShaderResourceView* inputs[3] = {
+            m_historyValid ? m_previousHits.srv : nullptr,
+            m_currentDepth,
+            m_historyValid ? m_previousDepth.srv : nullptr,
+        };
         ctx->PSSetShader(m_psResolve, nullptr, 0);
+        ctx->PSSetShaderResources(3, 3, inputs);
         m_swappedResolve = true;
     }
     return false;
@@ -238,6 +315,13 @@ void Pass::AfterDraw(ID3D11DeviceContext* ctx, Stage stage) {
     if (stage == Stage::Resolve) {
         if (m_swappedResolve) {
             ctx->PSSetShader(m_savedPs, nullptr, 0);
+            ctx->PSSetShaderResources(3, 3, m_savedResolveSrvs);
+            for (auto*& saved : m_savedResolveSrvs) SafeRelease(saved);
+            ID3D11ShaderResourceView* hits = nullptr;
+            ctx->PSGetShaderResources(0, 1, &hits);
+            m_historyValid = SaveHistory(ctx, hits);
+            SafeRelease(hits);
+            SafeRelease(m_currentDepth);
             SafeRelease(m_savedPs);
             m_swappedResolve = false;
         }
@@ -249,6 +333,9 @@ void Pass::AfterDraw(ID3D11DeviceContext* ctx, Stage stage) {
 void Pass::Release() {
     SafeRelease(m_savedPs);
     SafeRelease(m_savedT3);
+    for (auto*& saved : m_savedResolveSrvs) SafeRelease(saved);
+    SafeRelease(m_currentDepth);
+    ClearHistory();
     UintTex* textures[3] = {&m_nearest, &m_level[0], &m_level[1]};
     for (UintTex* t : textures) {
         SafeRelease(t->uav);

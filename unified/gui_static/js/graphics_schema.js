@@ -48,7 +48,7 @@ export const DEFAULT_GRAPHICS_SCHEMA = {
       requires: [],
       shader_members: ["shaders/std_effects/ssr.10.dx11.fxo"],
       dom_id: "shSSR",
-      label: "Better reflections (SSR v2.7)",
+      label: "Better reflections",
     },
     {
       key: "water_effects",
@@ -248,7 +248,7 @@ export const DEFAULT_GRAPHICS_SCHEMA = {
       affects_core_sig: false,
       requires: ["universal_atlas"],
       shader_members: [],
-      label: "SSR v2.7 in the proxy (follows Better reflections)",
+      label: "SSR v3.1 in the proxy (follows Better reflections)",
     },
     {
       key: "cpu_opt",
