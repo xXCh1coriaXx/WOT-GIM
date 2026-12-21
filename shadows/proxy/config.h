@@ -44,6 +44,8 @@ struct ProxyConfig {
     bool taaJitter16;
     // SSR v2: planar water reflections, growing-step solid march and new resolve (ssr_v2.cpp).
     bool ssrV2;
+    // Experimental SSR v3.1 resolve with depth-checked history and subpixel source (requires SSRv2=1).
+    bool ssrV3;
     // Skip SpeedTree leaf triangles hidden behind last frame's depth (foliage_cull.cpp).
     bool foliageCull;
 };

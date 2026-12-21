@@ -877,6 +877,7 @@ fn inspect_native_shadow(
     let want_taa_sharpness = shadows.get("taa_sharpness").and_then(|v| v.as_i64()).unwrap_or(0);
     let want_foliage = shadows.get("foliage_cull").and_then(|v| v.as_bool()).unwrap_or(false);
     let want_ssr_v2 = shadows.get("ssr_v2").and_then(|v| v.as_bool()).unwrap_or(false);
+    let want_ssr_v3 = shadows.get("ssr_v3").and_then(|v| v.as_bool()).unwrap_or(false);
     let want_logs = shadows.get("diagnostic_logs").and_then(|v| v.as_bool()).unwrap_or(true);
     let want_scale = shadows.get("atlas_scale").and_then(|v| v.as_i64()).unwrap_or(3);
     let expected_log_level = if want_logs { 1 } else { 0 };
@@ -920,6 +921,7 @@ fn inspect_native_shadow(
     let ini_taa_sharpness = ini_i64(&proxy_kv, "taasharpness", 0);
     let ini_foliage = ini_bool(&proxy_kv, "foliageocclusioncull", false);
     let ini_ssr_v2 = ini_bool(&proxy_kv, "ssrv2", false);
+    let ini_ssr_v3 = ini_bool(&proxy_kv, "ssrv3", false);
     let ini_proxy_log_level = ini_i64(&proxy_kv, "loglevel", 1);
 
     let cpu_ini_ok = cpu_ini_path.is_file() && ini_bool(&cpu_kv, "enabled", true);
@@ -948,6 +950,7 @@ fn inspect_native_shadow(
             && ini_taa_sharpness == want_taa_sharpness
             && ini_foliage == want_foliage
             && ini_ssr_v2 == want_ssr_v2
+            && ini_ssr_v3 == want_ssr_v3
             && ini_proxy_log_level == expected_log_level
     } else {
         !recognized_proxy
@@ -971,6 +974,7 @@ fn inspect_native_shadow(
     let fast_taa_active = atlas_active && ini_fast_taa;
     let foliage_active = atlas_active && ini_foliage;
     let ssr_v2_active = atlas_active && ini_ssr_v2;
+    let ssr_v3_active = ssr_v2_active && ini_ssr_v3;
 
     let native_shadow = json!({
         "supported": true,
@@ -1008,6 +1012,7 @@ fn inspect_native_shadow(
             "fast_taa" => fast_taa_active,
             "foliage_cull" => foliage_active,
             "ssr_v2" => ssr_v2_active,
+            "ssr_v3" => ssr_v3_active,
             "cpu_opt" => cpu_active,
             _ => false,
         };
@@ -1021,6 +1026,7 @@ fn inspect_native_shadow(
             "fast_taa" => proxy_matches && fast_taa_active == want,
             "foliage_cull" => proxy_matches && foliage_active == want,
             "ssr_v2" => proxy_matches && ssr_v2_active == want,
+            "ssr_v3" => proxy_matches && ssr_v3_active == want,
             "cpu_opt" => cpu_opt_matches && cpu_active == want,
             _ => active == want,
         };

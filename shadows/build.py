@@ -526,6 +526,7 @@ def main() -> None:
                 taa_sharpness=installed_ini.taa_sharpness if ini_path.is_file() else ProxySettings().taa_sharpness,
                 foliage_cull=installed_ini.foliage_cull if ini_path.is_file() else False,
                 ssr_v2=installed_ini.ssr_v2 if ini_path.is_file() else False,
+                ssr_v3=installed_ini.ssr_v3 if ini_path.is_file() else False,
                 cpu_opt=cpu_opt_installed,
                 log_level=installed_ini.log_level if ini_path.is_file() else ProxySettings().log_level,
                 streaming_mode=streaming_mode,

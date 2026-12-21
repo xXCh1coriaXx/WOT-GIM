@@ -56,7 +56,7 @@ private:
     static constexpr int kTimers = 4;
 
     bool EnsurePipeline(ID3D11Device* device);
-    bool EnsureResources(ID3D11Device* device, UINT width, UINT height);
+    bool EnsureResources(ID3D11Device* device, ID3D11DeviceContext* ctx, UINT width, UINT height);
     bool Project(ID3D11DeviceContext* ctx, ID3D11ShaderResourceView* depth);
     void Disable(const char* reason);
     void TimerBegin(ID3D11Device* device, ID3D11DeviceContext* ctx);

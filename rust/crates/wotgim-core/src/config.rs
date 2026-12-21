@@ -48,6 +48,7 @@ pub const NATIVE_FEATURE_KEYS: &[&str] = &[
     "fast_taa",
     "foliage_cull",
     "ssr_v2",
+    "ssr_v3",
     "cpu_opt",
 ];
 
@@ -94,8 +95,10 @@ pub fn normalize_shadows(raw: Option<&Value>) -> Map<String, Value> {
         let flag = |key: &str| shadows.get(key).and_then(Value::as_bool).unwrap_or(false);
         let reflections = flag("screen_space_reflections") || flag("ssr_v2");
         let ssr_v2 = reflections && flag("universal_atlas");
+        let ssr_v3 = flag("ssr_v3") && ssr_v2;
         shadows.insert("screen_space_reflections".into(), Value::Bool(reflections));
         shadows.insert("ssr_v2".into(), Value::Bool(ssr_v2));
+        shadows.insert("ssr_v3".into(), Value::Bool(ssr_v3));
         if obj.get("profile").and_then(|v| v.as_str()) == Some("stock") {
             for k in native_feature_keys() {
                 shadows.insert((*k).to_string(), Value::Bool(false));

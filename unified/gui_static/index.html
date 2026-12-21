@@ -310,8 +310,8 @@
               <label class="option-main">
                 <input type="checkbox" role="switch" id="shSSR" aria-describedby="shSSRDesc shSSRMode" />
                 <span class="option-text">
-                  <strong>Better reflections</strong>
-                  <span class="option-desc" id="shSSRDesc">SSR v3.1 uses depth-checked history to stabilize water reflections and reconstructs source detail from nearby pixels.</span>
+                  <strong>Better reflections (SSR v2.7)</strong>
+                  <span class="option-desc" id="shSSRDesc">SSR v2.7 softens the transition where reflections end and clears lingering tree reflections on water. Reflections can still fade near screen edges.</span>
                   <span class="option-desc option-cost" id="shSSRMode" aria-live="polite"></span>
                 </span>
               </label>
@@ -320,6 +320,17 @@
                 <button class="btn btn-secondary btn-sm" type="button" id="compareSsr" aria-haspopup="dialog">Compare reflections</button>
                 <small class="muted">Compare the water reflection layer on captured frames. Gray shows where the game uses its fallback.</small>
               </div>
+            </div>
+            <div class="option option-sub-toggle" id="shSSRV3Wrap" data-option="ssr_v3" hidden>
+              <label class="option-main">
+                <input type="checkbox" role="switch" id="shSSRV3" aria-describedby="shSSRV3Desc shSSRV3Hint" />
+                <span class="option-text">
+                  <strong>Experimental SSR v3.1</strong>
+                  <span class="option-desc" id="shSSRV3Desc">Uses depth-checked history and subpixel source reconstruction on water reflections. Slightly higher GPU cost than SSR v2.7.</span>
+                  <small class="field-hint warn" id="shSSRV3Hint" hidden></small>
+                </span>
+              </label>
+              <div class="sh-state" data-sh-state="ssr_v3"></div>
             </div>
             <p class="hint">Keep SSR enabled in the game. Off-screen scenery rendering for water is currently available only in the offline prototype.</p>
           </section>

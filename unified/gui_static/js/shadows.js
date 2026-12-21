@@ -4,6 +4,7 @@ import { getGraphicsSchema, programOptionKeys } from "./graphics_schema.js";
   export function renderShadows() {
     const sh = state.draft?.shadows || {};
     const schema = getGraphicsSchema(state);
+
     for (const opt of schema.options) {
       if (opt.key === "atlas_scale") {
         for (const radio of document.querySelectorAll('input[name="atlasScale"]')) {
@@ -132,12 +133,16 @@ import { getGraphicsSchema, programOptionKeys } from "./graphics_schema.js";
   export function renderShadowFeatureChips() {
     const ssrMode = $("shSSRMode");
     const atlas = $("shUniversalAtlas")?.checked;
+    const ssrOn = $("shSSR")?.checked;
+    const v3On = $("shSSRV3")?.checked;
     if (ssrMode) {
-      ssrMode.textContent = !$("shSSR")?.checked
+      ssrMode.textContent = !ssrOn
         ? "Stock WoT reflections selected."
-        : atlas
-          ? "SSR v3.1 selected via High-resolution shadows."
-          : "Extended SSR selected. Turn on High-resolution shadows to use SSR v3.1.";
+        : !atlas
+          ? "Extended SSR selected. Turn on High-resolution shadows to use SSR v2.7."
+          : v3On
+            ? "Experimental SSR v3.1 selected via High-resolution shadows."
+            : "SSR v2.7 selected via High-resolution shadows.";
     }
     const tier = document.querySelector('[data-option="screen_space_reflections"] .tier-badge');
     if (tier) [tier.textContent, tier.title] = TIERS[atlas ? "program" : "mod"];
@@ -204,6 +209,17 @@ import { getGraphicsSchema, programOptionKeys } from "./graphics_schema.js";
       showHint("shSniperShadowFocusHint", "Restart WOT G.I.M. with the latest build to use this setting.");
     }
 
+    const ssrWrap = $("shSSRV3Wrap");
+    const ssrChecked = Boolean($("shSSR")?.checked);
+    if (ssrWrap) ssrWrap.hidden = !ssrChecked;
+    const v3El = $("shSSRV3");
+    if (fromUser && !ssrChecked && v3El && v3El.checked) v3El.checked = false;
+    if (!byKey.has("ssr_v3")) {
+      if (v3El) v3El.checked = false;
+      setOff(v3El, true);
+      showHint("shSSRV3Hint", "Restart WOT G.I.M. with the latest build to use this setting.");
+    }
+
     for (const opt of schema.options) {
       if (opt.tier !== "program") continue;
       const el = elFor(opt.key);
@@ -224,6 +240,7 @@ import { getGraphicsSchema, programOptionKeys } from "./graphics_schema.js";
   export function collectShadowsConfig() {
     const out = { ...(state.config?.shadows || {}) };
     const schema = getGraphicsSchema(state);
+
     for (const opt of schema.options) {
       if (opt.key === "atlas_scale") {
         out.atlas_scale = Number(document.querySelector('input[name="atlasScale"]:checked')?.value) || opt.default || 3;
@@ -234,7 +251,8 @@ import { getGraphicsSchema, programOptionKeys } from "./graphics_schema.js";
         out[opt.key] = (opt.allowed_values || []).includes(value) ? value : opt.default;
       }
     }
-    // One switch: SSR v3.1 in the proxy when High-resolution shadows is on, else the Extended SSR shaders.
+    // SSR v2.7 runs in the proxy when High-resolution shadows is on, else Extended SSR; SSR v3.1 requires SSR v2.7.
     out.ssr_v2 = Boolean(out.screen_space_reflections && out.universal_atlas);
+    out.ssr_v3 = Boolean(out.ssr_v3 && out.ssr_v2);
     return out;
   }

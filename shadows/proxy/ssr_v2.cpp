@@ -92,8 +92,11 @@ void Pass::Disable(const char* reason) {
 
 bool Pass::EnsurePipeline(ID3D11Device* device) {
     if (m_psTrace) return true;
+    const bool v3 = GetProxyConfig().ssrV3;
+    const void* resolveCode = v3 ? kSsrV3ResolvePs : kSsrV2ResolvePs;
+    const SIZE_T resolveLen = v3 ? sizeof(kSsrV3ResolvePs) : sizeof(kSsrV2ResolvePs);
     if (FAILED(CREATE_PROXY_SHADER(device, CreatePixelShader, kSsrV2TracePs, &m_psTrace)) ||
-        FAILED(CREATE_PROXY_SHADER(device, CreatePixelShader, kSsrV2ResolvePs, &m_psResolve)) ||
+        FAILED(device->CreatePixelShader(resolveCode, resolveLen, nullptr, &m_psResolve)) ||
         FAILED(CREATE_PROXY_SHADER(device, CreateComputeShader, kSsrV2ProjectCs, &m_csProject))) {
         SafeRelease(m_psTrace);
         SafeRelease(m_psResolve);
@@ -101,7 +104,7 @@ bool Pass::EnsurePipeline(ID3D11Device* device) {
         Disable("could not create shaders");
         return false;
     }
-    ProxyLog(1, "SSR v2 ready");
+    ProxyLog(1, "SSR v2 ready (%s)", v3 ? "v3.1" : "v2.7");
     return true;
 }
 
@@ -163,7 +166,7 @@ bool Pass::SaveHistory(ID3D11DeviceContext* ctx, ID3D11ShaderResourceView* hits)
            copy(hits, m_previousHits, DXGI_FORMAT_R16G16B16A16_FLOAT);
 }
 
-bool Pass::EnsureResources(ID3D11Device* device, UINT width, UINT height) {
+bool Pass::EnsureResources(ID3D11Device* device, ID3D11DeviceContext* ctx, UINT width, UINT height) {
     if (m_nearest.texture && width == m_width && height == m_height) return true;
     auto release = [](UintTex& t) {
         SafeRelease(t.uav);
@@ -195,14 +198,13 @@ bool Pass::EnsureResources(ID3D11Device* device, UINT width, UINT height) {
     }
     // A fresh level texture reads 0 = no water seen yet: the first frame has no planar reflections.
     const UINT zero[4] = {};
-    ID3D11DeviceContext* ctx = nullptr;
-    device->GetImmediateContext(&ctx);
     ctx->ClearUnorderedAccessViewUint(m_level[0].uav, zero);
     ctx->ClearUnorderedAccessViewUint(m_level[1].uav, zero);
-    ctx->Release();
     m_width = width;
     m_height = height;
-    if (!EnsureHistory(device, width, height)) ProxyLog(1, "SSR quality: history unavailable, using current-frame resolve");
+    if (GetProxyConfig().ssrV3 && !EnsureHistory(device, width, height)) {
+        ProxyLog(1, "SSR quality: history unavailable, using current-frame resolve");
+    }
     ProxyLog(1, "SSR v2 planar keys %ux%u", width, height);
     return true;
 }
@@ -355,7 +357,7 @@ bool Pass::BeforeDraw(ID3D11Device* device, ID3D11DeviceContext* ctx, Stage stag
             m_sizeWarned = true;
             ProxyLog(1, "SSR v2 skipped: depth %ux%u, target %ux%u (needs equal sizes)", w, h, tw, th);
         }
-        ok = ok && EnsureResources(device, w, h) && Project(ctx, depth);
+        ok = ok && EnsureResources(device, ctx, w, h) && Project(ctx, depth);
         SafeRelease(target);
         if (!ok) {
             SafeRelease(depth);
@@ -378,14 +380,16 @@ bool Pass::BeforeDraw(ID3D11Device* device, ID3D11DeviceContext* ctx, Stage stag
     if (stage == Stage::Resolve && m_traceDone) {
         m_traceDone = false;
         ctx->PSGetShader(&m_savedPs, nullptr, nullptr);
-        ctx->PSGetShaderResources(3, 3, m_savedResolveSrvs);
-        ID3D11ShaderResourceView* inputs[3] = {
-            m_historyValid ? m_previousHits.srv : nullptr,
-            m_currentDepth,
-            m_historyValid ? m_previousDepth.srv : nullptr,
-        };
+        if (GetProxyConfig().ssrV3) {
+            ctx->PSGetShaderResources(3, 3, m_savedResolveSrvs);
+            ID3D11ShaderResourceView* inputs[3] = {
+                m_historyValid ? m_previousHits.srv : nullptr,
+                m_currentDepth,
+                m_historyValid ? m_previousDepth.srv : nullptr,
+            };
+            ctx->PSSetShaderResources(3, 3, inputs);
+        }
         ctx->PSSetShader(m_psResolve, nullptr, 0);
-        ctx->PSSetShaderResources(3, 3, inputs);
         m_swappedResolve = true;
     }
     return false;
@@ -418,24 +422,28 @@ void Pass::AfterDraw(ID3D11DeviceContext* ctx, Stage stage) {
     if (stage == Stage::Resolve) {
         if (m_swappedResolve) {
             ctx->PSSetShader(m_savedPs, nullptr, 0);
-            ctx->PSSetShaderResources(3, 3, m_savedResolveSrvs);
-            for (auto*& saved : m_savedResolveSrvs) SafeRelease(saved);
-            ID3D11ShaderResourceView* hits = nullptr;
-            ctx->PSGetShaderResources(0, 1, &hits);
-            m_historyValid = SaveHistory(ctx, hits);
-            if (m_planarCameraValid && hits) {
-                ID3D11RenderTargetView* resolved = nullptr;
-                ctx->OMGetRenderTargets(1,&resolved,nullptr);
-                if (resolved) {
-                    resolved->GetResource(&m_resolvedPlanar);
-                    m_planarDepth=m_currentDepth;
-                    m_planarDepth->AddRef();
-                    m_planarHits=hits;
-                    m_planarHits->AddRef();
+            if (GetProxyConfig().ssrV3) {
+                ctx->PSSetShaderResources(3, 3, m_savedResolveSrvs);
+                for (auto*& saved : m_savedResolveSrvs) SafeRelease(saved);
+                ID3D11ShaderResourceView* hits = nullptr;
+                ctx->PSGetShaderResources(0, 1, &hits);
+                m_historyValid = SaveHistory(ctx, hits);
+                if (m_planarCameraValid && hits) {
+                    ID3D11RenderTargetView* resolved = nullptr;
+                    ctx->OMGetRenderTargets(1,&resolved,nullptr);
+                    if (resolved) {
+                        resolved->GetResource(&m_resolvedPlanar);
+                        m_planarDepth=m_currentDepth;
+                        m_planarDepth->AddRef();
+                        m_planarHits=hits;
+                        m_planarHits->AddRef();
+                    }
+                    SafeRelease(resolved);
                 }
-                SafeRelease(resolved);
+                SafeRelease(hits);
+            } else {
+                m_historyValid = false;
             }
-            SafeRelease(hits);
             SafeRelease(m_currentDepth);
             SafeRelease(m_savedPs);
             m_swappedResolve = false;
@@ -528,7 +536,8 @@ void Pass::TimerCollect(ID3D11DeviceContext* ctx) {
     }
     if (m_timeCount > 0 && now >= m_nextReportMs) {
         ProxyLog(1, "SSR GPU time (%s): %.3f ms avg (%u frames)",
-                 GetProxyConfig().ssrV2 && !m_failed ? "SSRv2" : "stock/fxo", m_timeSum / m_timeCount, m_timeCount);
+                 GetProxyConfig().ssrV2 && !m_failed ? (GetProxyConfig().ssrV3 ? "SSRv3.1" : "SSRv2.7") : "stock/fxo",
+                 m_timeSum / m_timeCount, m_timeCount);
         m_timeSum = 0.0;
         m_timeCount = 0;
         m_nextReportMs = now + kReportMs;

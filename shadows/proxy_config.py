@@ -38,6 +38,7 @@ class ProxySettings:
     taa_sharpness: int = 0
     foliage_cull: bool = False
     ssr_v2: bool = False
+    ssr_v3: bool = False
     upgrade_depth32: bool = True
     depth_bias_scale: float = -1.0
     slope_bias_scale: float = 0.20
@@ -112,6 +113,7 @@ def load_ini(ini_path: Path) -> ProxySettings:
     s.taa_sharpness = _int("TAASharpness", s.taa_sharpness, 0, 10)
     s.foliage_cull = _bool("FoliageOcclusionCull", s.foliage_cull)
     s.ssr_v2 = _bool("SSRv2", s.ssr_v2)
+    s.ssr_v3 = _bool("SSRv3", s.ssr_v3)
     s.upgrade_depth32 = _bool("UpgradeDepth32", s.upgrade_depth32)
     s.depth_bias_scale = _float("DepthBiasScale", s.depth_bias_scale, -1.0, 10.0)
     s.slope_bias_scale = _float("SlopeBiasScale", s.slope_bias_scale, -1.0, 10.0)
@@ -138,6 +140,7 @@ def save_ini(ini_path: Path, s: ProxySettings) -> None:
         "TAASharpness": str(_clamp_int(s.taa_sharpness, 0, 10)),
         "FoliageOcclusionCull": "1" if s.foliage_cull else "0",
         "SSRv2": "1" if s.ssr_v2 else "0",
+        "SSRv3": "1" if s.ssr_v3 else "0",
         "UpgradeDepth32": "1" if s.upgrade_depth32 else "0",
         "DepthBiasScale": f"{_clamp_float(s.depth_bias_scale, -1.0, 10.0):.2f}",
         "SlopeBiasScale": f"{_clamp_float(s.slope_bias_scale, -1.0, 10.0):.2f}",
