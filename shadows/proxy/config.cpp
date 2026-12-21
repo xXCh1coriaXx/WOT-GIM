@@ -282,7 +282,8 @@ BOOL CALLBACK InitOnceCallback(PINIT_ONCE /*initOnce*/, PVOID param, PVOID* /*co
         DWORD length = GetPrivateProfileStringW(L"ShadowProxy", L"ShaderDir", L"", shaderDir, MAX_PATH, iniPath);
         if (length == MAX_PATH - 1) shaderDir[0] = L'\0';
     }
-    if ((g_config.logLevel > 0 || shaderDir[0]) && (g_isWotExe || g_config.wrapAllCallers || g_isTestEnv)) {
+    if ((g_config.logLevel > 0 || shaderDir[0] ||
+         GetEnvironmentVariableW(L"WOTGIM_LIVE_OAKS_PLANAR", nullptr, 0) > 1) && (g_isWotExe || g_config.wrapAllCallers || g_isTestEnv)) {
         wchar_t logPath[MAX_PATH] = {};
         BuildSiblingPath(selfModule, L"eu_shadow_proxy.log", logPath, MAX_PATH);
         if (logPath[0] != L'\0') {

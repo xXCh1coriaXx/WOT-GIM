@@ -15,6 +15,7 @@ cbuffer TraceView : register(b3) {
 };
 float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target {
     const float4 s = ssr.SampleLevel(engineSampler, saturate(uv) * ssrScale, 0);
+    if (any(ssrScale != 1)) return s;
     const int2 p = int2(position.xy);
     const float d = signedDepth.Load(int3(p, 0));
     if (d >= 0) return s;
