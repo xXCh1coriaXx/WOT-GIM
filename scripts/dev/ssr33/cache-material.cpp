@@ -43,7 +43,8 @@ int main(int argc,char**argv) {
     if(argc<4)return 2;
     const auto bytes=ReadAll(fs::path(argv[3])/"params.bin").size();
     const bool hybrid=bytes==592;
-    const bool nativeMode=hybrid || bytes==416;
+    const bool hidden=bytes==592+32*160;
+    const bool nativeMode=hidden || hybrid || bytes==416;
     Gpu g;g.Init();
     Ptr<IDXGIDevice> dx;Check(g.dev->QueryInterface(__uuidof(IDXGIDevice),(void**)dx.put()),"dxgi");
     Ptr<IDXGIAdapter> adapter;Check(dx->GetAdapter(adapter.put()),"adapter");
@@ -54,14 +55,15 @@ int main(int argc,char**argv) {
     Ptr<ID3D11ComputeShader> cs[9];for(int i=0;i<9;i++)cs[i]=g.LoadCs(argv[1],names[i]);
     Ptr<ID3D11ComputeShader> persistent[8];
     Buffer ring[2], residual;
+    if(hidden)for(auto& slot:ring)slot.create(g,4*N,16,false);
     if(hybrid) {
         for(int i=0;i<8;i++)persistent[i]=g.LoadCs(fs::path(argv[1]).parent_path()/"cache-material.hlsl",names[i]);
         for(auto& slot:ring)slot.create(g,4*N,16,false);
         residual.create(g,N,16,false);
     }
-    Buffer wr[8];wr[0].create(g,nativeMode&&!hybrid?1:Slots,48,true);wr[1].create(g,nativeMode&&!hybrid?N:Slots,4,true);
+    Buffer wr[8];wr[0].create(g,nativeMode&&!hybrid&&!hidden?1:Slots,hidden?32:48,true);wr[1].create(g,nativeMode&&!hybrid&&!hidden?N:Slots,4,true);
     wr[2].create(g,nativeMode?4*N:N,4,true);wr[3].create(g,N,4,true);
-    wr[4].create(g,4,4,true,true);wr[5].create(g,N,16,true);wr[6].create(g,N,16,true);wr[7].create(g,262144,4,true);
+    wr[4].create(g,4,4,true,true);wr[5].create(g,N,16,true);wr[6].create(g,N,16,true);wr[7].create(g,hidden?N:262144,4,true);
     Ptr<ID3D11Buffer> indirect;D3D11_BUFFER_DESC argd={16,D3D11_USAGE_DEFAULT,0,0,D3D11_RESOURCE_MISC_DRAWINDIRECT_ARGS,0};
     Check(g.dev->CreateBuffer(&argd,nullptr,indirect.put()),"indirect");
     UINT zero[4]={}, maxval[4]={~0u,~0u,~0u,~0u};
@@ -70,19 +72,19 @@ int main(int argc,char**argv) {
     Buffer previous;previous.create(g,N,16,false);
     for(int f=3;f<argc;f++) {
         fs::path dir=argv[f];auto data=ReadAll(dir/"inputs.bin");auto cb=ReadAll(dir/"params.bin");
-        if(data.size()!=5ull*N*16||cb.size()!=(hybrid?592:nativeMode?416:352)){fprintf(stderr,"bad input size %zu %zu\n",data.size(),cb.size());return 2;}
+        if(data.size()!=5ull*N*16||cb.size()!=(hidden?5712:hybrid?592:nativeMode?416:352)){fprintf(stderr,"bad input size %zu %zu\n",data.size(),cb.size());return 2;}
         Buffer rd[5];ID3D11ShaderResourceView* srvs[10]={};
         srvs[5]=previous.srv.get();
         Buffer native[2];
         if(nativeMode) {
-            auto oldNative=ReadAll(dir/(hybrid?"snapshot.bin":"old-native.bin"));
+            auto oldNative=ReadAll(dir/(hybrid||hidden?"snapshot.bin":"old-native.bin"));
             auto newNative=ReadAll(dir/"new-native.bin");
             if(oldNative.size()!=4ull*N*16||newNative.size()!=4ull*N*16)return 2;
             native[0].create(g,4*N,16,false,false,oldNative.data());
             native[1].create(g,4*N,16,false,false,newNative.data());
             srvs[6]=native[0].srv.get();
             srvs[7]=native[1].srv.get();
-            if(hybrid) {
+            if(hybrid||hidden) {
                 srvs[6]=f>3?ring[(f-4)%2].srv.get():nullptr;
                 srvs[8]=f>4?ring[(f-5)%2].srv.get():nullptr;
             }
@@ -122,15 +124,18 @@ int main(int argc,char**argv) {
             g.ctx->CSSetUnorderedAccessViews(0,8,uavs,nullptr);
             g.ctx->CSSetShader(cs[i].get(),nullptr,0);
             if(i==3)g.ctx->ClearUnorderedAccessViewUint(wr[1].uav.get(),maxval);
-            if(i==7)g.ctx->DispatchIndirect(indirect.get(),0);
+            if(hidden && i==5)g.ctx->ClearUnorderedAccessViewUint(wr[7].uav.get(),maxval);
+            if(hidden && i==1)g.ctx->Dispatch(4*N/256,1,1);
+            else if(hidden && i==5)g.ctx->Dispatch(Slots/256,1,1);
+            else if(i==7)g.ctx->DispatchIndirect(indirect.get(),0);
             else g.ctx->Dispatch(i==6?1:(i==3&&nativeMode?8*N:((i==2||i==3)?Slots:N))/256,1,1);
             ID3D11UnorderedAccessView* none[8]={};g.ctx->CSSetUnorderedAccessViews(0,8,none,nullptr);
             g.ctx->End(q[i+1].get());
             if(i==6)g.ctx->CopyResource(indirect.get(),wr[4].b.get());
         }
         g.ctx->End(q[10].get());ID3D11ShaderResourceView* none[10]={};g.ctx->CSSetShaderResources(0,10,none);
-        if(hybrid)g.ctx->CopyResource(ring[(f-3)%2].b.get(),native[0].b.get());
-        g.ctx->CopyResource(previous.b.get(),rd[3].b.get());g.ctx->End(q[11].get());g.ctx->End(dis.get());
+        if(hybrid||hidden)g.ctx->CopyResource(ring[(f-3)%2].b.get(),native[0].b.get());
+        g.ctx->CopyResource(previous.b.get(),hidden?wr[5].b.get():rd[3].b.get());g.ctx->End(q[11].get());g.ctx->End(dis.get());
         auto d=get<D3D11_QUERY_DATA_TIMESTAMP_DISJOINT>(g,dis.get());
         if(d.Disjoint){fprintf(stderr,"disjoint timestamps\n");return 3;}
         UINT64 t[12];for(int i=0;i<12;i++)t[i]=get<UINT64>(g,q[i].get());

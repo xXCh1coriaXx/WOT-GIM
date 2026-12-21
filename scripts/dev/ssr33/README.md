@@ -100,3 +100,34 @@ example repro labels above in a fresh scratch tree. The one-slot ablation
 retains both copies and only disables the older lookup. See
 `scratch/ssr33/diagnosis/ring/REPORT.md` for the local results. All added
 paths require explicit variant selection. None is enabled in the client.
+
+## Disappearing surfaces on top of the seed patch
+
+The optional 5712-byte fixture block carries the two prior cameras and a
+32-entry ring of past views. Each group starts cold. Use the same frozen
+inputs and native observations as above. Keep the existing captured patch and
+controlled native-union front outputs for paired scoring.
+
+```powershell
+zig c++ -target x86_64-windows-gnu -O2 scripts/dev/ssr33/cache-material.cpp -o scratch/ssr33/lost.exe -ld3d11 -ldxgi -lole32
+foreach ($ds in 'captured','synthetic') {
+    py -3.12 scripts/dev/ssr33/lost.py $ds
+    py -3.12 scripts/dev/ssr33/lost.py $ds --temporal --label stable
+    py -3.12 scripts/dev/ssr33/lost.py $ds --neighbors --label neighbors
+}
+py -3.12 scripts/dev/ssr33/lost.py captured --extended --label extended
+py -3.12 scripts/dev/ssr33/lost_audit.py captured stable extended neighbors
+py -3.12 scripts/dev/ssr33/lost_audit.py synthetic stable neighbors
+$env:SSR_WARP='1'
+py -3.12 scripts/dev/ssr33/lost.py captured --label lost_disabled --disabled --neighbors --temporal
+Remove-Item Env:SSR_WARP
+```
+
+The disabled captured smoke checks 7631 through 7633. Use distinct labels
+for each run to retain the controls. The audit checks that existing seed
+hits remain identical, compares exact current and prior depth support only
+after rendering, and writes per-frame audit.json and aggregate summary.json
+in diagnosis/lost/{captured,synthetic}. The controlled native-union has
+zero cold hits and the same warm hits as the patch. Current depth cannot
+identify a changed object behind an occluder. These paths are experiments
+only and do not authorize reuse of dynamic geometry in the client.

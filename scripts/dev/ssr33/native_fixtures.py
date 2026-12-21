@@ -93,7 +93,6 @@ def pack_hdr(rgb):
 
 def native_observation(dataset, job, front):
     n = int(job[0])
-    frame = run.load_frame(dataset, job)
     folder = OBS / dataset
     folder.mkdir(exist_ok=True)
     label = "front" if front else "base"
@@ -101,6 +100,7 @@ def native_observation(dataset, job, front):
     geometry = folder / f"{n}-{label}-geometry.bin"
     if full.exists() and geometry.exists():
         return full, geometry
+    frame = run.load_frame(dataset, job)
     obs = np.empty((H * 2, W * 2), OBSERVATION)
     if dataset == "captured":
         capture = ROOT / "full_source" / str(n)

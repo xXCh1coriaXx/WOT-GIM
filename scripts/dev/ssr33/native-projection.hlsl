@@ -29,9 +29,12 @@ cbuffer Params : register(b0) {
     uint frame, mode, ageLimit, hasSource;
     float4 waterPlane;
     row_major float4x4 prevProjection;
-#ifdef HYBRID
+#if defined(HYBRID) || defined(HIDDEN)
     Camera older;
     uint4 history;
+#ifdef HIDDEN
+    Camera views[32];
+#endif
 #endif
 };
 StructuredBuffer<float4> source : register(t0);
@@ -47,7 +50,7 @@ struct Observation {
 };
 StructuredBuffer<Observation> oldNative : register(t6);
 StructuredBuffer<Observation> newNative : register(t7);
-#ifdef HYBRID
+#if defined(HYBRID) || defined(HIDDEN)
 StructuredBuffer<Observation> olderNative : register(t8);
 StructuredBuffer<float4> persistentHit : register(t9);
 #endif
@@ -286,10 +289,14 @@ void validate(uint i:SV_DispatchThreadID) {
     }
 #endif
 }
+#ifdef HIDDEN
+#include "lost-surfaces.hlsli"
+#else
 [numthreads(256,1,1)]
 void choose(uint i:SV_DispatchThreadID) {}
 [numthreads(256,1,1)]
 void update(uint i:SV_DispatchThreadID) {}
+#endif
 [numthreads(256,1,1)]
 void projectHistory(uint tid:SV_DispatchThreadID) {
     if(mode==3 || waterPlane.y==0 || tid>=2*SN)return;
@@ -354,8 +361,11 @@ void resolveHistory(uint i:SV_DispatchThreadID) {
         }
     }
     reflected[i]=best;
-}[numthreads(256,1,1)]
+}
+#ifndef HIDDEN
+[numthreads(256,1,1)]
 void compact(uint i:SV_DispatchThreadID) {}
+#endif
 [numthreads(1,1,1)]
 void dispatchArgs(uint3 i:SV_DispatchThreadID) {
     args.Store(0,0);args.Store(4,1);args.Store(8,1);
@@ -387,11 +397,29 @@ void compose(uint i:SV_DispatchThreadID) {
     composite[i]=float4(rgb,s.w);
 #else
     float4 s=resolved[i];float4 h=reflected[i];
+#ifdef HIDDEN
+    float confidence=1;
+    if(mode!=3 && h.w==0 && hiddenWinners[i]!=0xffffffff) {
+        Lost item=lost[hiddenWinners[i]&2097151];
+        float d;
+        if(hiddenHit(i,item,d)) {
+            h=float4(clamp(radiance(item.hdr),0,100),d);
+            reflected[i]=h;
+            confidence=history.y/100.0;
+            if(history.w==1 && frame-item.stamp>2)
+                confidence*=1-.15*(frame-item.stamp-2);
+        }
+    }
+#endif
     float alpha=saturate(s.w);
     float3 e=environment[i].xyz;
     float3 rgb=s.xyz*alpha+e*(1-alpha);
     if(h.w>0) {
         float weight=max(0,1-saturate((saturate(-normalize(ray(cur,uint2(i%W,i/W))).y)-.7)*10)-alpha);
+#ifdef HIDDEN
+        if(history.z && hasSource)confidence*=temporalWeight(i,h.xyz,h.w);
+        weight*=confidence;
+#endif
         rgb+=weight*(h.xyz-e);
     }
     composite[i]=float4(rgb,s.w);
