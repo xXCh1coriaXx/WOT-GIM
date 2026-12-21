@@ -158,6 +158,7 @@ struct Scene {
     GpuBuffer transformData,batchData,boundsData,screenRect,indirectArgs,visible;
     Com<ID3D11Buffer> cullDimensions;
     ID3D11ShaderResourceView* recordedDepth = nullptr;
+    DXGI_FORMAT indexFormat = DXGI_FORMAT_R32_UINT;
     bool useCull = false;
     Com<ID3D11ShaderResourceView> albedo, shadow, mirror;
     Com<ID3D11RenderTargetView> colorTarget;
@@ -177,7 +178,7 @@ struct Scene {
         ID3D11Buffer* streams[]={vertices.value,instances.value};
         const UINT strides[]={20,64}, offsets[]={0,0};
         ctx->IASetVertexBuffers(0,2,streams,strides,offsets);
-        ctx->IASetIndexBuffer(indices.value,DXGI_FORMAT_R32_UINT,0);
+        ctx->IASetIndexBuffer(indices.value,indexFormat,0);
         ctx->IASetInputLayout(layout.value);
         ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
         ctx->RSSetState(raster.value);
@@ -262,8 +263,11 @@ struct Scene {
             return Buffer(dev,data.data(),UINT(data.size()),bind,out);
         };
         UINT nv=0,ni=0,nt=0;
+        std::error_code indexError;
+        const bool compact=fs::is_regular_file(path/L"indices16.bin",indexError);
+        indexFormat=compact?DXGI_FORMAT_R16_UINT:DXGI_FORMAT_R32_UINT;
         if (!load(L"vertices.bin",192ull<<20,20,D3D11_BIND_VERTEX_BUFFER,vertices,nv) ||
-            !load(L"indices.bin",32ull<<20,4,D3D11_BIND_INDEX_BUFFER,indices,ni) ||
+            !load(compact?L"indices16.bin":L"indices.bin",32ull<<20,compact?2:4,D3D11_BIND_INDEX_BUFFER,indices,ni) ||
             !load(L"instances.bin",8ull<<20,64,D3D11_BIND_VERTEX_BUFFER,instances,nt)) return false;
 
         if (!Read(path/L"textures.bin",384ull<<20,data)) return false;
