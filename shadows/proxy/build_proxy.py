@@ -238,6 +238,13 @@ SHADERS = {
         ("kSsrV2TracePs", "ssr_v2_trace.hlsl", "main", "ps_5_0", ()),
         ("kSsrV2ResolvePs", "ssr_v2_resolve.hlsl", "main", "ps_5_0", ()),
     ),
+    "water_planar": (
+        ("kWaterPlanarVs", "water_planar.hlsl", "vs_main", "vs_5_0", ()),
+        ("kWaterPlanarOpaque", "water_planar.hlsl", "opaque_ps", "ps_5_0", ("GATHER_SHADOW", "QUANTIZED_SHADOW")),
+        ("kWaterPlanarCutout", "water_planar.hlsl", "ps_main", "ps_5_0", ("GATHER_SHADOW", "QUANTIZED_SHADOW")),
+        ("kWaterPlanarShadow", "water_planar.hlsl", "shadow_ps", "ps_5_0", ()),
+        ("kWaterPlanarMerge", "water_planar_merge.hlsl", "main", "ps_5_0", ()),
+    ),
     "foliage_cull": (
         ("kFoliageGsPrepass", "foliage_cull.hlsl", "gs_prepass", "gs_5_0", ()),
         ("kFoliageGsShade", "foliage_cull.hlsl", "gs_shade", "gs_5_0", ()),
@@ -353,6 +360,7 @@ def build_artifacts(zig: Path) -> tuple[Path, Path, Path]:
         PROXY_DIR / "own_tank_sss.cpp",
         PROXY_DIR / "fast_taa.cpp",
         PROXY_DIR / "ssr_v2.cpp",
+        PROXY_DIR / "water_planar.cpp",
         PROXY_DIR / "foliage_cull.cpp",
         PROXY_DIR / "scenery_detail.cpp",
         PROXY_DIR / "exports_fwd.S",

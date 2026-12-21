@@ -7,6 +7,8 @@
 #include <d3d11.h>
 #include <stdint.h>
 
+#include "water_planar.h"
+
 // SSR v2.7 (DEV-007). Recognises the
 // ssr.10 trace (#8) and resolve (#2) by their RDEF+ISGN+OSGN hash. With SSRv2=1, before the trace a compute pass
 // (ssr_v2_ppr.hlsl) mirrors the scene across the water plane into a key texture bound as t3, and the trace/resolve
@@ -14,7 +16,7 @@
 // the resolve is swapped only after a swapped trace. SSRv2=0 runs the .fxo passes and only times them.
 namespace ssr_v2 {
 
-enum class Stage { None, Trace, Resolve };
+enum class Stage { None, Trace, Resolve, WaterMerge };
 
 Stage IdentifyShader(const void* bytecode, SIZE_T length);
 
@@ -60,6 +62,22 @@ private:
     void TimerBegin(ID3D11Device* device, ID3D11DeviceContext* ctx);
     void TimerEnd(ID3D11DeviceContext* ctx);
     void TimerCollect(ID3D11DeviceContext* ctx);
+
+    bool SavePlanarCamera(ID3D11Device* device, ID3D11DeviceContext* ctx);
+    bool BindWaterMerge(ID3D11Device* device, ID3D11DeviceContext* ctx);
+    void ClearPlanarFrame();
+
+    water_planar::Scene* m_planar = nullptr;
+    bool m_planarInit = false;
+    bool m_planarCameraValid = false;
+    bool m_swappedMerge = false;
+    ID3D11Buffer* m_planarFrame = nullptr;
+    ID3D11Buffer* m_planarView = nullptr;
+    ID3D11Resource* m_resolvedPlanar = nullptr;
+    ID3D11ShaderResourceView* m_planarDepth = nullptr;
+    ID3D11ShaderResourceView* m_planarHits = nullptr;
+    ID3D11ShaderResourceView* m_savedMergeSrvs[3] = {};
+    ID3D11Buffer* m_savedMergeCbs[3] = {};
 
     bool m_failed = false;
     bool m_sizeWarned = false;

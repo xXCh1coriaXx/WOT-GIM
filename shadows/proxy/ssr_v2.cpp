@@ -12,6 +12,8 @@ namespace {
 constexpr uint64_t kTraceInterface = 0xaa354d77a5480db6ull;   // #8 (shared with #6/#7/#9)
 constexpr uint64_t kResolveInterface = 0xfbfe3c7214b67e16ull; // #2 (shared with #4)
 constexpr ULONGLONG kReportMs = 30000;
+// Exact bytecode hash of the R11G11B10 reflection merge in all checked captures.
+constexpr uint64_t kWaterMergeShader = 0x193b836ec32053cfull;
 
 template <typename T>
 void SafeRelease(T*& p) {
@@ -72,7 +74,15 @@ Stage IdentifyShader(const void* bytecode, SIZE_T length) {
             h *= 0x100000001b3ull;
         }
     }
-    return h == kTraceInterface ? Stage::Trace : h == kResolveInterface ? Stage::Resolve : Stage::None;
+    if (h == kTraceInterface) return Stage::Trace;
+    if (h == kResolveInterface) return Stage::Resolve;
+    if (h != 0x943b47afd8b53d02ull || !water_planar::Enabled()) return Stage::None;
+    h = 0xcbf29ce484222325ull;
+    for (SIZE_T i=0;i<length;++i) {
+        h ^= p[i];
+        h *= 0x100000001b3ull;
+    }
+    return h == kWaterMergeShader ? Stage::WaterMerge : Stage::None;
 }
 
 void Pass::Disable(const char* reason) {
@@ -243,14 +253,93 @@ bool Pass::Project(ID3D11DeviceContext* ctx, ID3D11ShaderResourceView* depth) {
     return ok;
 }
 
+void Pass::ClearPlanarFrame() {
+    m_planarCameraValid = false;
+    SafeRelease(m_resolvedPlanar);
+    SafeRelease(m_planarDepth);
+    SafeRelease(m_planarHits);
+}
+
+bool Pass::SavePlanarCamera(ID3D11Device* device, ID3D11DeviceContext* ctx) {
+    ID3D11Buffer* sources[3] = {};
+    ctx->PSGetConstantBuffers(1,3,sources);
+    auto copy = [&](ID3D11Buffer* source, ID3D11Buffer*& destination, UINT minimumBytes) {
+        if (!source) return false;
+        D3D11_BUFFER_DESC desc={};
+        source->GetDesc(&desc);
+        if (desc.ByteWidth < minimumBytes) return false;
+        if (destination) {
+            D3D11_BUFFER_DESC current={};
+            destination->GetDesc(&current);
+            if (current.ByteWidth != desc.ByteWidth) SafeRelease(destination);
+        }
+        if (!destination) {
+            desc.Usage=D3D11_USAGE_DEFAULT;
+            desc.BindFlags=D3D11_BIND_CONSTANT_BUFFER;
+            desc.CPUAccessFlags=0;
+            desc.MiscFlags=0;
+            desc.StructureByteStride=0;
+            if (FAILED(device->CreateBuffer(&desc,nullptr,&destination))) return false;
+        }
+        ctx->CopyResource(destination,source);
+        return true;
+    };
+    const bool ok=copy(sources[0],m_planarFrame,64) && copy(sources[2],m_planarView,1136);
+    for (auto*& source:sources) SafeRelease(source);
+    return ok;
+}
+
+bool Pass::BindWaterMerge(ID3D11Device* device, ID3D11DeviceContext* ctx) {
+    if (!m_planarCameraValid || !m_resolvedPlanar || !m_planarDepth || !m_planarHits) return false;
+    ID3D11ShaderResourceView* resolved=nullptr;
+    ID3D11Resource* res=nullptr;
+    ID3D11RenderTargetView* target=nullptr;
+    ctx->PSGetShaderResources(0,1,&resolved);
+    if (resolved) resolved->GetResource(&res);
+    ctx->OMGetRenderTargets(1,&target,nullptr);
+    D3D11_RENDER_TARGET_VIEW_DESC desc={};
+    if (target) target->GetDesc(&desc);
+    UINT w=0,h=0, nv=1;
+    D3D11_VIEWPORT viewport={};
+    ctx->RSGetViewports(&nv,&viewport);
+    const bool matches=res==m_resolvedPlanar && desc.Format==DXGI_FORMAT_R11G11B10_FLOAT &&
+        desc.ViewDimension==D3D11_RTV_DIMENSION_TEXTURE2D && desc.Texture2D.MipSlice==0 &&
+        ViewSize(target,&w,&h) && w==m_width && h==m_height && nv==1 &&
+        viewport.TopLeftX==0 && viewport.TopLeftY==0 && viewport.Width==float(w) && viewport.Height==float(h);
+    SafeRelease(target);
+    SafeRelease(resolved);
+    SafeRelease(res);
+    if (!matches) return false;
+    if (!m_planarInit) {
+        m_planarInit=true;
+        m_planar=water_planar::Create(device,ctx);
+    }
+    if (!m_planar || !water_planar::Render(*m_planar,ctx,w,h,m_planarFrame,m_planarView)) return false;
+    ctx->PSGetShader(&m_savedPs,nullptr,nullptr);
+    ctx->PSGetShaderResources(1,3,m_savedMergeSrvs);
+    ctx->PSGetConstantBuffers(1,3,m_savedMergeCbs);
+    ID3D11ShaderResourceView* inputs[]={m_planarHits,m_planarDepth,water_planar::Mirror(*m_planar)};
+    ID3D11Buffer* constants[]={water_planar::Calibration(*m_planar),m_planarFrame,m_planarView};
+    ctx->PSSetShader(water_planar::Merge(*m_planar),nullptr,0);
+    ctx->PSSetShaderResources(1,3,inputs);
+    ctx->PSSetConstantBuffers(1,3,constants);
+    m_swappedMerge=true;
+    return true;
+}
+
 bool Pass::BeforeDraw(ID3D11Device* device, ID3D11DeviceContext* ctx, Stage stage) {
+    if (stage == Stage::WaterMerge) {
+        BindWaterMerge(device,ctx);
+        return false;
+    }
     if (stage == Stage::Trace) {
         TimerBegin(device, ctx);
         // A missing resolve or skipped trace invalidates the previous-frame pair.
         if (m_traceDone) m_historyValid = false;
         m_traceDone = false;
         SafeRelease(m_currentDepth);
-        if (!GetProxyConfig().ssrV2 || m_failed || !EnsurePipeline(device)) {
+        if (water_planar::Enabled()) ClearPlanarFrame();
+        if (water_planar::StockControl() || !GetProxyConfig().ssrV2 || m_failed || !EnsurePipeline(device)) {
             m_historyValid = false;
             return false;
         }
@@ -274,6 +363,7 @@ bool Pass::BeforeDraw(ID3D11Device* device, ID3D11DeviceContext* ctx, Stage stag
             return false;
         }
         m_currentDepth = depth;
+        if (water_planar::Enabled()) m_planarCameraValid=SavePlanarCamera(device,ctx);
 
         ctx->PSGetShader(&m_savedPs, nullptr, nullptr);
         ctx->PSGetShaderResources(3, 1, &m_savedT3);
@@ -302,6 +392,19 @@ bool Pass::BeforeDraw(ID3D11Device* device, ID3D11DeviceContext* ctx, Stage stag
 }
 
 void Pass::AfterDraw(ID3D11DeviceContext* ctx, Stage stage) {
+    if (stage == Stage::WaterMerge) {
+        if (m_swappedMerge) {
+            ctx->PSSetShader(m_savedPs,nullptr,0);
+            ctx->PSSetShaderResources(1,3,m_savedMergeSrvs);
+            ctx->PSSetConstantBuffers(1,3,m_savedMergeCbs);
+            SafeRelease(m_savedPs);
+            for (auto*& srv:m_savedMergeSrvs) SafeRelease(srv);
+            for (auto*& cb:m_savedMergeCbs) SafeRelease(cb);
+            m_swappedMerge=false;
+            ClearPlanarFrame();
+        }
+        return;
+    }
     if (stage == Stage::Trace) {
         if (m_swappedTrace) {
             ctx->PSSetShader(m_savedPs, nullptr, 0);
@@ -320,6 +423,18 @@ void Pass::AfterDraw(ID3D11DeviceContext* ctx, Stage stage) {
             ID3D11ShaderResourceView* hits = nullptr;
             ctx->PSGetShaderResources(0, 1, &hits);
             m_historyValid = SaveHistory(ctx, hits);
+            if (m_planarCameraValid && hits) {
+                ID3D11RenderTargetView* resolved = nullptr;
+                ctx->OMGetRenderTargets(1,&resolved,nullptr);
+                if (resolved) {
+                    resolved->GetResource(&m_resolvedPlanar);
+                    m_planarDepth=m_currentDepth;
+                    m_planarDepth->AddRef();
+                    m_planarHits=hits;
+                    m_planarHits->AddRef();
+                }
+                SafeRelease(resolved);
+            }
             SafeRelease(hits);
             SafeRelease(m_currentDepth);
             SafeRelease(m_savedPs);
@@ -331,6 +446,13 @@ void Pass::AfterDraw(ID3D11DeviceContext* ctx, Stage stage) {
 }
 
 void Pass::Release() {
+    ClearPlanarFrame();
+    water_planar::Destroy(m_planar);
+    m_planarInit=false;
+    SafeRelease(m_planarFrame);
+    SafeRelease(m_planarView);
+    for (auto*& srv:m_savedMergeSrvs) SafeRelease(srv);
+    for (auto*& cb:m_savedMergeCbs) SafeRelease(cb);
     SafeRelease(m_savedPs);
     SafeRelease(m_savedT3);
     for (auto*& saved : m_savedResolveSrvs) SafeRelease(saved);
