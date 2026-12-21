@@ -29,6 +29,10 @@ cbuffer Params : register(b0) {
     uint frame, mode, ageLimit, hasSource;
     float4 waterPlane;
     row_major float4x4 prevProjection;
+#ifdef HYBRID
+    Camera older;
+    uint4 history;
+#endif
 };
 StructuredBuffer<float4> source : register(t0);
 StructuredBuffer<float4> hits : register(t1);
@@ -43,6 +47,10 @@ struct Observation {
 };
 StructuredBuffer<Observation> oldNative : register(t6);
 StructuredBuffer<Observation> newNative : register(t7);
+#ifdef HYBRID
+StructuredBuffer<Observation> olderNative : register(t8);
+StructuredBuffer<float4> persistentHit : register(t9);
+#endif
 RWStructuredBuffer<uint> winners : register(u1);
 RWStructuredBuffer<uint> seeds : register(u2);
 RWStructuredBuffer<uint> currentWinners : register(u3);
@@ -155,6 +163,19 @@ bool intersectWater(uint i,uint idx,float3 p,float3 n,bool current,out float dep
     if(abs(z-observation(idx,current).depth)>max(.12,z*.015))return false;
     if(!confirmed(q,n))return false;
     depth=-r.w+t/length(vr);
+#ifdef PAIRED
+    // Do not fill behind or in front of an already supported direct ray.
+    float4 h=hits[i];
+    if(h.w>.01 && h.z<0 && h.z>-.9998 &&
+       abs(depth+h.z*cur.eyeFar.w)>max(.2,depth*.015))return false;
+    if(hasSource) {
+        float2 coord;float d;
+        if(!project(src,q,coord,d))return false;
+        uint2 cell=uint2(coord*float2(SW,SH));
+        Observation proof=oldNative[cell.y*SW+cell.x];
+        if(!proof.valid || abs(proof.depth-d)>max(.12,d*.008))return false;
+    }
+#endif
     return true;
 }
 bool previousColor(float3 p,float3 n,out float3 color) {
@@ -178,7 +199,23 @@ bool previousColor(float3 p,float3 n,out float3 color) {
     return found;
 }
 bool currentColor(float3 p,float3 n,uint idx,out float3 color) {
-    if(hasSource)return previousColor(p,n,color);
+    if(hasSource) {
+        if(previousColor(p,n,color))return true;
+#ifdef HYBRID
+        // Only a current intersection can request a second prior color.
+        float2 coord;float depth;
+        if(!history.x || !project(older,p,coord,depth))return false;
+        uint2 cell=uint2(coord*float2(SW,SH));
+        Observation o=olderNative[cell.y*SW+cell.x];
+        float3 g=normal(o.normal);
+        if(!o.valid || abs(o.depth-depth)>max(.1,depth*.005) ||
+           (ageLimit<=2 && (dot(g,g)<.5 || abs(dot(normalize(g),n))<.85)))return false;
+        color=clamp(radiance(o.hdr),0,100);
+        return true;
+#else
+        return false;
+#endif
+    }
     color=0;
     float4 clip=mul(float4(p,1),prevProjection);
     if(clip.w<=.1)return false;
@@ -186,6 +223,10 @@ bool currentColor(float3 p,float3 n,uint idx,out float3 color) {
     if(any(uv<0)||any(uv>=1))return false;
 #if SEED_ONLY
     if(seeds[idx]==0xffffffff)return false;
+#ifdef SEED_PATCH
+    // Reuse only the validated direct sample's radiance, never a new HDR texel.
+    uv=hits[seeds[idx]].xy;
+#endif
 #else
     if(seeds[idx]==0xffffffff && any(abs(uv-nativeUv(idx))*float2(W,H)>MAX_SHIFT))return false;
 #endif
@@ -220,7 +261,30 @@ void validate(uint i:SV_DispatchThreadID) {
             if(ob.valid && err<best){best=err;winner=idx;}
         }
     }
-    if(winner!=0xffffffff)InterlockedMin(seeds[winner],i);
+    if(winner==0xffffffff)return;
+    InterlockedMin(seeds[winner],i);
+#ifdef SEED_PATCH
+    if(hasSource)return;
+    Observation anchor=newNative[winner];
+    float3 a=normal(anchor.normal);
+    if(dot(a,a)<.5)return;
+    // Transfer support over a small coherent patch, keeping exact ray tests.
+    [loop] for(int y=-2;y<=2;y++) {
+        [loop] for(int x=-2;x<=2;x++) {
+            int2 q=int2(winner%SW,winner/SW)+int2(x,y);
+            if(any(q<0)||q.x>=SW||q.y>=SH)continue;
+            uint idx=q.y*SW+q.x;
+            Observation o=newNative[idx];
+            float3 b=normal(o.normal);
+            if(!o.valid || abs(o.depth-anchor.depth)>max(.06,z*.003) ||
+               dot(b,b)<.5 || dot(normalize(a),normalize(b))<.9)continue;
+            float4 clip=mul(float4(position(idx,true),1),prevProjection);
+            if(clip.w<=.1)continue;
+            float2 projected=clip.xy/clip.w*float2(.5,-.5)+.5;
+            if(all(abs(projected-h.xy)*float2(W,H)<=1))InterlockedMin(seeds[idx],i);
+        }
+    }
+#endif
 }
 [numthreads(256,1,1)]
 void choose(uint i:SV_DispatchThreadID) {}
@@ -301,6 +365,27 @@ void trace(uint i:SV_DispatchThreadID) {}
 [numthreads(256,1,1)]
 void compose(uint i:SV_DispatchThreadID) {
     if(i>=N)return;
+#ifdef HYBRID
+    float4 s=resolved[i],r=receiver[i],h=persistentHit[i],v=reflected[i];
+    float alpha=saturate(s.w);
+    if(v.w>0 && (h.w<=0 || v.w<=h.w+max(.1,h.w*.003)))h=v;
+    if(mode==3 || alpha>=1)h=0;
+    reflected[i]=h;
+    float3 e=environment[i].xyz;
+    float3 rgb=s.xyz*alpha+e*(1-alpha);
+    if(h.w>0) {
+        float3 incident=normalize(ray(cur,uint2(i%W,i/W)));
+        float weight=1-alpha;
+        if(r.w<0)weight=max(0,1-saturate((saturate(-incident.y)-.7)*10)-alpha);
+        else {
+            float3 n=normalize(r.xyz);
+            float3 d=normalize(lerp(n,reflect(incident,n),saturate(environment[i].w*1.35)));
+            weight=max(0,1-saturate((saturate(dot(d,n))-.7)*10)-alpha);
+        }
+        rgb+=weight*(h.xyz-e);
+    }
+    composite[i]=float4(rgb,s.w);
+#else
     float4 s=resolved[i];float4 h=reflected[i];
     float alpha=saturate(s.w);
     float3 e=environment[i].xyz;
@@ -310,4 +395,5 @@ void compose(uint i:SV_DispatchThreadID) {
         rgb+=weight*(h.xyz-e);
     }
     composite[i]=float4(rgb,s.w);
+#endif
 }

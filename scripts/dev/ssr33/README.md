@@ -72,3 +72,31 @@ All additional full-resolution data and reports are located in the scratch
 `ssr33/diagnosis` directory. The native projection still has no live proxy
 hook. The cold motion mode is an exploratory radiance estimate, and the
 conservative path remains the preferred basis for further quality work.
+
+## Matched history experiment
+
+After preparing the frozen inputs above, build the shared harness again as
+`scratch/ssr33/hybrid.exe` using the same Zig command. A 592-byte block
+selects integrated cache traversal and two GPU history slots. Each process
+must receive a single uninterrupted group starting with the cold frame.
+
+```powershell
+py -3.12 scripts/dev/ssr33/native_fixtures.py --variant patch --label patch
+py -3.12 scripts/dev/ssr33/native_fixtures.py --variant paired --label paired
+py -3.12 scripts/dev/ssr33/native_fixtures.py --variant hybrid --label ring
+py -3.12 scripts/dev/ssr33/native_fixtures.py --variant hybrid --label ring --dataset synthetic --front
+py -3.12 scripts/dev/ssr33/history_producer.py
+py -3.12 scripts/dev/ssr33/history_ablation.py
+py -3.12 scripts/dev/ssr33/history_audit.py
+$env:SSR_WARP='1'
+py -3.12 scripts/dev/ssr33/history_parity.py
+py -3.12 scripts/dev/ssr33/solid_fixture.py
+Remove-Item Env:SSR_WARP
+```
+
+The audit expects the frozen strict and motion labels `native-union-no-front`
+and `native-union-motion` under diagnosis. Use these labels instead of the
+example repro labels above in a fresh scratch tree. The one-slot ablation
+retains both copies and only disables the older lookup. See
+`scratch/ssr33/diagnosis/ring/REPORT.md` for the local results. All added
+paths require explicit variant selection. None is enabled in the client.

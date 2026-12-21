@@ -151,10 +151,12 @@ def native_observation(dataset, job, front):
     return full, geometry
 
 
-def prepare(dataset, jobs, front, disabled):
+def prepare(dataset, jobs, front, disabled, hybrid=False):
     previous = None
     paths = []
     variant = "front" if front else "base"
+    if hybrid:
+        variant += "-ring"
     if disabled:
         variant += "-disabled"
     for job in jobs:
@@ -175,6 +177,15 @@ def prepare(dataset, jobs, front, disabled):
         if disabled:
             params[324:328] = (3).to_bytes(4, "little")
         params.extend(np.fromfile(job[6], np.float32)[80:96].tobytes())
+        if hybrid:
+            snapshot = folder / "snapshot.bin"
+            if not snapshot.exists():
+                os.link(full, snapshot)
+            ready = len(paths) >= 2
+            params.extend(
+                (paths[-2] / "params.bin").read_bytes()[:160] if ready else bytes(160)
+            )
+            params.extend(int(ready).to_bytes(16, "little"))
         (folder / "params.bin").write_bytes(params)
         paths.append(folder)
         previous = full
@@ -189,19 +200,25 @@ def run_projection(dataset, variant, label, front, disabled):
     output.mkdir(parents=True, exist_ok=True)
     rows = []
     for jobs in groups.values():
-        paths = prepare(dataset, jobs, front, disabled)
-        shader = run.SOURCE / (
-            "native-projection-motion.hlsl"
-            if variant == "motion"
-            else "native-projection.hlsl"
+        paths = prepare(dataset, jobs, front, disabled, variant == "hybrid")
+        shader = (
+            run.SOURCE
+            / {
+                "strict": "native-projection.hlsl",
+                "motion": "native-projection-motion.hlsl",
+                "paired": "native-paired.hlsl",
+                "patch": "native-patch.hlsl",
+                "hybrid": "native-hybrid.hlsl",
+            }[variant]
         )
+        exe = "hybrid.exe" if variant == "hybrid" else "cache-material.exe"
         proc = subprocess.run(
-            [run.ROOT / "cache-material.exe", shader, output, *paths],
+            [run.ROOT / exe, shader, output, *paths],
             capture_output=True,
             text=True,
-            check=True,
         )
         print(proc.stderr, flush=True)
+        proc.check_returncode()
         timing = {int(r["frame"]): r for r in map(json.loads, proc.stdout.splitlines())}
         for job in jobs:
             frame = run.load_frame(dataset, job)
@@ -220,7 +237,11 @@ if __name__ == "__main__":
     parser.add_argument(
         "--dataset", choices=("captured", "synthetic"), default="captured"
     )
-    parser.add_argument("--variant", choices=("strict", "motion"), default="strict")
+    parser.add_argument(
+        "--variant",
+        choices=("strict", "motion", "patch", "paired", "hybrid"),
+        default="strict",
+    )
     parser.add_argument("--label", default="repro-native")
     parser.add_argument("--front", action="store_true")
     parser.add_argument("--disabled", action="store_true")
