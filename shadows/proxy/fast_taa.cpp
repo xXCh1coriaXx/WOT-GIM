@@ -39,6 +39,7 @@ bool ViewSize(ID3D11View* view, UINT* width, UINT* height) {
     if (!view) return false;
     ID3D11Resource* resource = nullptr;
     view->GetResource(&resource);
+    if (!resource) return false;
     D3D11_RESOURCE_DIMENSION dimension = D3D11_RESOURCE_DIMENSION_UNKNOWN;
     resource->GetType(&dimension);
     bool ok = dimension == D3D11_RESOURCE_DIMENSION_TEXTURE2D;
@@ -51,6 +52,13 @@ bool ViewSize(ID3D11View* view, UINT* width, UINT* height) {
     }
     resource->Release();
     return ok;
+}
+
+void StoreJitterPair(float* dst, float x, float y) {
+    LONG64 packed = 0;
+    const float pair[2] = {x, y};
+    memcpy(&packed, pair, sizeof(packed));
+    InterlockedExchange64(reinterpret_cast<volatile LONG64*>(dst), packed);
 }
 
 }  // namespace
@@ -96,6 +104,7 @@ void Pass::Disable(const char* reason) {
 }
 
 void JitterTable::Advance() {
+    AcquireSRWLockExclusive(&m_lock);
     if (!m_searched) {
         m_searched = true;
         auto* base = reinterpret_cast<uint8_t*>(GetModuleHandleW(nullptr));
@@ -122,21 +131,28 @@ void JitterTable::Advance() {
                 }
             }
         }
-        if (found != 1) m_table = nullptr;
+        if (found != 1 || (reinterpret_cast<uintptr_t>(m_table) & 7u) != 0) m_table = nullptr;
         ProxyLog(1, "TAA jitter: %d positions (table found %d times)", m_table ? 16 : 4, found);
     }
-    if (!m_table) return;
-    // Any four frames in a row use every entry once, so a shift per four frames reaches all 16 whatever the phase.
-    // The game may read an entry half-written: the old x with the new y is still a valid offset.
-    const float* shift = kJitterShift[(m_frame++ / 4) % 4];
-    for (int i = 0; i < 4; ++i) {
-        m_table[2 * i] = kGameJitter[i][0] + shift[0];
-        m_table[2 * i + 1] = kGameJitter[i][1] + shift[1];
+    if (m_table) {
+        // Any four frames in a row use every entry once, so a shift per four frames reaches all 16 whatever the phase.
+        // Atomic 64-bit stores prevent torn (old_x, new_y) reads by the game thread.
+        const float* shift = kJitterShift[(m_frame++ / 4) % 4];
+        for (int i = 0; i < 4; ++i) {
+            StoreJitterPair(m_table + 2 * i, kGameJitter[i][0] + shift[0], kGameJitter[i][1] + shift[1]);
+        }
     }
+    ReleaseSRWLockExclusive(&m_lock);
 }
 
 void JitterTable::Restore() {
-    if (m_table) memcpy(m_table, kGameJitter, sizeof(kGameJitter));
+    AcquireSRWLockExclusive(&m_lock);
+    if (m_table) {
+        for (int i = 0; i < 4; ++i) {
+            StoreJitterPair(m_table + 2 * i, kGameJitter[i][0], kGameJitter[i][1]);
+        }
+    }
+    ReleaseSRWLockExclusive(&m_lock);
 }
 
 bool Pass::EnsurePipeline(ID3D11Device* device) {
@@ -275,7 +291,7 @@ bool Pass::SwapResolve(ID3D11Device* device, ID3D11DeviceContext* ctx) {
     const auto fits = [&](ID3D11View* view) {
         return ViewSize(view, &width, &height) && width == m_viewport.Width && height == m_viewport.Height;
     };
-    bool ok = read == written && cb[0] && cb[2] && cb[3] && viewports == 1 && !viewport.TopLeftX && !viewport.TopLeftY &&
+    bool ok = written && read == written && cb[0] && cb[2] && cb[3] && viewports == 1 && !viewport.TopLeftX && !viewport.TopLeftY &&
               viewport.Width == m_viewport.Width && viewport.Height == m_viewport.Height && fits(target) &&
               fits(srv[1]) && fits(srv[2]) && fits(srv[3]);
     if (ok) {  // the history's alpha must hold the sample count
@@ -495,6 +511,13 @@ void Pass::Release() {
     SafeRelease(m_cb);
     SafeRelease(m_point);
     SafeRelease(m_linear);
+}
+
+void StoreJitterPair(float* dst, float x, float y) {
+    LONG64 packed = 0;
+    const float pair[2] = {x, y};
+    memcpy(&packed, pair, sizeof(packed));
+    InterlockedExchange64(reinterpret_cast<volatile LONG64*>(dst), packed);
 }
 
 }  // namespace fast_taa

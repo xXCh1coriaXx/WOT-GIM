@@ -931,7 +931,15 @@ int CheckSsrV2(PFN_D3D11CreateDevice pCreateDevice, PFN_D3DCompile pD3DCompile, 
     ctx->PSSetConstantBuffers(0, 3, cbs);
     ID3D11ShaderResourceView* resIn[3] = {srv[3], srv[4], srv[5]};
     ctx->PSSetShaderResources(0, 3, resIn);
+    ID3D11ShaderResourceView* markers[3] = {srv[1], srv[2], srv[0]};
+    ctx->PSSetShaderResources(3, 3, markers);
     ctx->Draw(3, 0);
+    ID3D11ShaderResourceView* restored[3] = {};
+    ctx->PSGetShaderResources(3, 3, restored);
+    for (int i = 0; i < 3; ++i) {
+        CHECK(restored[i] == markers[i], "Proxy did not restore SSR resolve SRVs");
+        SafeRelease(restored[i]);
+    }
     ID3D11PixelShader* bound1 = nullptr;
     ctx->PSGetShader(&bound1, nullptr, nullptr);
     CHECK(bound1 == ps[1], "Proxy did not restore SSR resolve PS");

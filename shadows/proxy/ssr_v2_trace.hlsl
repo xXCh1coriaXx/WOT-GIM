@@ -80,7 +80,7 @@ float4 main(float4 position : SV_Position, float3 unused : TEXCOORD0, float2 uv 
     {
         float3 dir = reflect(normalize(rayDir), float3(0, 1, 0));
         float weight = 1 - saturate((saturate(dir.y) - 0.7) * 10);
-        [branch] if (weight < 0.01) return float4(uv, 0, 0);
+        [branch] if (weight < 0.01) return float4(uv, -1, 0);
         int2 p = int2(position.xy);
         uint key = planar.Load(int3(p, 0));
         // Mirrored points land sparsely where reflections stretch: take the nearest projected neighbour.
@@ -125,6 +125,7 @@ float4 main(float4 position : SV_Position, float3 unused : TEXCOORD0, float2 uv 
             float sourceY = .5 + jitter.y - .5 * projection[1].y * source.y / max(source.z, 1e-4);
             float4 reflected = previousHit(world, uv, -vz / farPlane, weight * ext);
             reflected.w *= smoothstep(0, 24.0, sourceY * screen.y);
+            if(reflected.w<=0) reflected.z=-1;
             return reflected;
         }
         // Nothing on screen above the water here: the sky at the reflection's vanishing point, if visible.
@@ -146,6 +147,7 @@ float4 main(float4 position : SV_Position, float3 unused : TEXCOORD0, float2 uv 
                 float4 r = previousHit(worldRay(sky) * farPlane + camera, sky, 1, weight * saturate(1 - skyOut / SKY_EXT_PX));
                 if (r.w > 0) r.z = -1;
                 r.w *= smoothstep(-4, 4, top);
+                if(r.w<=0) r.z=-1;
                 return r;
             }
         }
@@ -176,12 +178,12 @@ float4 main(float4 position : SV_Position, float3 unused : TEXCOORD0, float2 uv 
             world.y = 2 * level - world.y;
             float4 sampleUV = previousHit(world, uv, -vz / farPlane, weight);
             if (sampleUV.w > .99) {
-                if (up) return float4(-1 - sampleUV.x, sampleUV.y, 1, 0);
+                if (up) return float4(-1 - sampleUV.x, sampleUV.y, -1, 0);
                 // Open above the shoreline. Offer a lower sample only after the normal resolve failed.
-                return float4(sampleUV.x, -1 - sampleUV.y, 1, 0);
+                return float4(sampleUV.x, -1 - sampleUV.y, -1, 0);
             }
         }
-        return float4(uv.x, -3, 1, 0);
+        return float4(uv.x, -3, -1, 0);
     }
 
     // Glossy solids.

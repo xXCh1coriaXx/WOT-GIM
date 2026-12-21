@@ -33,7 +33,13 @@
     <p class="startup-wordmark">WOT G.I.M</p>
     <p class="startup-sub">WoT 3.0 · Graphics &amp; Performance Suite</p>
     <div class="startup-bar" aria-hidden="true"><div class="startup-bar-fill"></div></div>
-    <p class="startup-detail" id="startupDetail">Loading your garage…</p>
+    <p class="startup-detail" id="startupDetail">Loading settings &amp; game status…</p>
+    <ul class="startup-steps" id="startupSteps" aria-label="Startup progress">
+      <li class="startup-step is-active" data-boot-step="bootstrap"><span class="startup-step-dot" aria-hidden="true"></span><span class="startup-step-label">Settings &amp; game status</span><span class="startup-step-state" data-boot-state>Loading…</span></li>
+      <li class="startup-step" data-boot-step="garage"><span class="startup-step-dot" aria-hidden="true"></span><span class="startup-step-label">Garage &amp; 3D attachments</span><span class="startup-step-state" data-boot-state>Waiting…</span></li>
+      <li class="startup-step is-active" data-boot-step="facts"><span class="startup-step-dot" aria-hidden="true"></span><span class="startup-step-label">Vehicle catalog</span><span class="startup-step-state" data-boot-state>Loading…</span></li>
+      <li class="startup-step" data-boot-step="render"><span class="startup-step-dot" aria-hidden="true"></span><span class="startup-step-label">Interface</span><span class="startup-step-state" data-boot-state>Waiting…</span></li>
+    </ul>
   </div>
   <div class="reload-overlay" id="reloadOverlay" role="status" aria-live="polite">
     <div class="reload-mark" aria-hidden="true"><div class="brand-emblem"></div></div>
@@ -304,18 +310,18 @@
               <label class="option-main">
                 <input type="checkbox" role="switch" id="shSSR" aria-describedby="shSSRDesc shSSRMode" />
                 <span class="option-text">
-                  <strong>Better reflections (SSR v2.7)</strong>
-                  <span class="option-desc" id="shSSRDesc">SSR v2.7 softens the transition where reflections end and clears lingering tree reflections on water. Reflections can still fade near screen edges.</span>
+                  <strong>Better reflections</strong>
+                  <span class="option-desc" id="shSSRDesc">SSR v3.1 uses depth-checked history to stabilize water reflections and reconstructs source detail from nearby pixels.</span>
                   <span class="option-desc option-cost" id="shSSRMode" aria-live="polite"></span>
                 </span>
               </label>
               <div class="sh-state" data-sh-state="screen_space_reflections"></div>
               <div class="option-sub">
-                <button class="btn btn-secondary btn-sm" type="button" id="compareSsr" aria-haspopup="dialog">Compare SSR</button>
-                <small class="muted">Compare the water reflection layer on saved frames. Gray shows where the game would use its fallback.</small>
+                <button class="btn btn-secondary btn-sm" type="button" id="compareSsr" aria-haspopup="dialog">Compare reflections</button>
+                <small class="muted">Compare the water reflection layer on captured frames. Gray shows where the game uses its fallback.</small>
               </div>
             </div>
-            <p class="hint">Keep SSR enabled in the game. Offline tests on an RX 9070 XT put v2.7 close to stock GPU time.</p>
+            <p class="hint">Keep SSR enabled in the game. Off-screen scenery rendering for water is currently available only in the offline prototype.</p>
           </section>
           <section class="card option-group" role="tabpanel" id="gpanelWater" aria-labelledby="gtabWater" hidden>
             <h2 id="grpWater">Water and ground</h2>
@@ -1047,8 +1053,9 @@
         </label>
         <label id="comparisonSsrLabel" hidden>Compare
           <select id="comparisonSsr">
-            <option value="stock">Stock vs SSR v2.7</option>
-            <option value="gim">Extended SSR vs SSR v2.7</option>
+            <option value="v31">Stock vs SSR v3.1</option>
+            <option value="stock">Stock vs SSR v2.7 (archived)</option>
+            <option value="gim">Extended SSR vs SSR v2.7 (archived)</option>
           </select>
         </label>
         <label id="comparisonSsrSourceLabel" hidden>Preview

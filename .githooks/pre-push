@@ -1,0 +1,8 @@
+#!/bin/sh
+# Fast pre-push check. quick_check needs a built rust/target/release/wot-gim.exe, so it is skipped in worktrees without one.
+python -m ruff check . || exit 1
+if [ -f rust/target/release/wot-gim.exe ]; then
+  python scripts/dev/quick_check.py --fast || exit 1
+else
+  echo "pre-push: wot-gim.exe not built here; ran ruff only."
+fi

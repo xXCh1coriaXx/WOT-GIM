@@ -11,7 +11,7 @@ use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -43,8 +43,8 @@ use wotgim_core::replays::{
 use wotgim_core::schema::{config_texture_schema, graphics_schema_json};
 use wotgim_core::status::{
     bootstrap_payload_result, clean_stale_version_packages, equipped_styles, get_unified_status,
-    git_info_fast, match_garage_snapshot, native_compute_info, renderdoc_ready, setup_assessment,
-    stale_version_packages, storage_payload,
+    git_info_fast, invalidate_storage_usage_cache, match_garage_snapshot, native_compute_info,
+    renderdoc_ready, setup_assessment, stale_version_packages, storage_payload,
 };
 use wotgim_core::win32::{is_wot_running, open_folder_in_explorer};
 use wotgim_core::worker::{run_worker_sync, run_worker_sync_with_stdin, JobManager};
@@ -52,6 +52,15 @@ use wotgim_core::worker::{run_worker_sync, run_worker_sync_with_stdin, JobManage
 pub const DESKTOP_ACTIVATE_PATH: &str = "/api/desktop/activate";
 const COMPRESS_MIN_BYTES: usize = 1024;
 const MAX_BODY_BYTES: usize = 2 * 1024 * 1024;
+const MAX_CONCURRENT_CONNS: usize = 64;
+const MAX_KEEPALIVE_REQUESTS: usize = 128;
+
+struct ConnGuard(Arc<AtomicUsize>);
+impl Drop for ConnGuard {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::AcqRel);
+    }
+}
 
 pub trait HostCallbacks: Send + Sync {
     fn activate_window(&self) -> bool;
@@ -132,6 +141,8 @@ pub struct ServerState {
     pub shutting_down: AtomicBool,
     pub callbacks: Arc<dyn HostCallbacks>,
     pub compute_cache: Mutex<Option<Value>>,
+    pub compute_probe_lock: Mutex<()>,
+    pub active_conns: Arc<AtomicUsize>,
 }
 
 fn generate_session_token() -> String {
@@ -192,6 +203,8 @@ impl LoopbackServer {
             shutting_down: AtomicBool::new(false),
             callbacks,
             compute_cache: Mutex::new(None),
+            compute_probe_lock: Mutex::new(()),
+            active_conns: Arc::new(AtomicUsize::new(0)),
         });
 
         let accept_state = state.clone();
@@ -200,11 +213,20 @@ impl LoopbackServer {
                 if accept_state.shutting_down.load(Ordering::Acquire) {
                     break;
                 }
-                let Ok(stream) = stream else {
+                let Ok(mut stream) = stream else {
                     continue;
                 };
+                if accept_state.active_conns.load(Ordering::Acquire) >= MAX_CONCURRENT_CONNS {
+                    let _ = stream.write_all(
+                        b"HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\nContent-Length: 0\r\n\r\n",
+                    );
+                    continue;
+                }
+                accept_state.active_conns.fetch_add(1, Ordering::AcqRel);
                 let conn_state = accept_state.clone();
-                thread::spawn(move || {
+                let guard = ConnGuard(accept_state.active_conns.clone());
+                let _ = thread::Builder::new().spawn(move || {
+                    let _guard = guard;
                     handle_connection(stream, conn_state);
                 });
             }
@@ -255,13 +277,14 @@ struct HttpRequest {
 fn handle_connection(stream: TcpStream, state: Arc<ServerState>) {
     let _ = stream.set_nodelay(true);
     let _ = stream.set_read_timeout(Some(Duration::from_secs(30)));
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(30)));
     let mut write_stream = match stream.try_clone() {
         Ok(s) => s,
         Err(_) => return,
     };
     let mut reader = BufReader::new(stream);
 
-    loop {
+    for req_idx in 0..MAX_KEEPALIVE_REQUESTS {
         if state.shutting_down.load(Ordering::Acquire) {
             break;
         }
@@ -279,6 +302,7 @@ fn handle_connection(stream: TcpStream, state: Arc<ServerState>) {
             .get("connection")
             .map(|v| v.to_ascii_lowercase().contains("close"))
             .unwrap_or(false);
+        let force_close = conn_close || req_idx + 1 == MAX_KEEPALIVE_REQUESTS;
 
         if req.method == "GET" && req.path == "/api/events" {
             if !valid_host(&req, state.port) {
@@ -299,8 +323,8 @@ fn handle_connection(stream: TcpStream, state: Arc<ServerState>) {
             break;
         }
 
-        let keep_open = dispatch_request(&req, &mut write_stream, &state, conn_close);
-        if conn_close || !keep_open {
+        let keep_open = dispatch_request(&req, &mut write_stream, &state, force_close);
+        if force_close || !keep_open {
             break;
         }
     }
@@ -835,17 +859,29 @@ fn handle_get(
             let compute = if let Some(hit) = cached {
                 hit
             } else {
-                let probed = run_worker_sync(&state.app_root, &state.config_path, &["probe-compute"])
-                    .ok()
-                    .and_then(|v| v.get("data").cloned())
-                    .filter(|v| v.is_object() && v.get("total_cores").is_some());
-                if let Some(c) = probed {
-                    let mut g = state.compute_cache.lock().unwrap_or_else(|e| e.into_inner());
-                    *g = Some(c.clone());
-                    c
+                let _probe_guard = state
+                    .compute_probe_lock
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner());
+                let cached_again = {
+                    let g = state.compute_cache.lock().unwrap_or_else(|e| e.into_inner());
+                    g.clone()
+                };
+                if let Some(hit) = cached_again {
+                    hit
                 } else {
-                    // Do not permanently cache fallback when Python probe failed
-                    native_compute_info(&state.app_root)
+                    let probed = run_worker_sync(&state.app_root, &state.config_path, &["probe-compute"])
+                        .ok()
+                        .and_then(|v| v.get("data").cloned())
+                        .filter(|v| v.is_object() && v.get("total_cores").is_some());
+                    if let Some(c) = probed {
+                        let mut g = state.compute_cache.lock().unwrap_or_else(|e| e.into_inner());
+                        *g = Some(c.clone());
+                        c
+                    } else {
+                        // Do not permanently cache fallback when Python probe failed
+                        native_compute_info(&state.app_root)
+                    }
                 }
             };
             send_json(
@@ -1004,6 +1040,9 @@ fn handle_get(
 
         "/api/storage" => match load_canonical_config(&state.config_path) {
             Ok(cfg) => {
+                if q("rescan") == "1" {
+                    invalidate_storage_usage_cache();
+                }
                 let usage = q("usage") != "0";
                 let game_dirs = q("game_dirs") == "1";
                 let body = storage_payload(&cfg, &state.data_root, usage, game_dirs);
@@ -2036,7 +2075,10 @@ fn handle_mutating(
                 &state.config_path,
                 &["clear-tank-cache", "--tank", tank_key],
             ) {
-                Ok(res) => send_json(stream, 200, &res["data"], gzip, close),
+                Ok(res) => {
+                    invalidate_storage_usage_cache();
+                    send_json(stream, 200, &res["data"], gzip, close)
+                }
                 Err(err) => send_error(stream, &err, close),
             }
         }

@@ -24,23 +24,24 @@ Windows Python 3.12 + Rust GNU x64, PowerShell 5.1 (`;` to chain).
 
 ## Safety & data
 
-- Scratch only via `WOT_GAME_DIR` and `WOT_GIM_DATA_DIR`. Ask before launching/closing WoT, replays, deploying or publishing.
-- Never run `--rebuild-cache`, delete `cache_upscaled/` PNGs, or deploy/use the installed game unless asked.
-- Never commit generated/user files: `config.json`, `MOD*/`, `*.wotmod`, `scratch/`, `cache_upscaled*/`, `dist/`, `tools/`, `rust/target/`, `__pycache__/`, `.shadow-port/`, `installer/.cache/`, `installer/build/`.
+- Scratch only via `WOT_GAME_DIR` / `WOT_GIM_DATA_DIR`. Ask before launching/closing WoT, replays, deploying, or publishing.
+- Never run `--rebuild-cache`, delete `cache_upscaled/` PNGs, or deploy/use the live game unless asked.
+- Never commit: `config.json`, `MOD*/`, `*.wotmod`, `scratch/`, `cache_upscaled*/`, `dist/`, `tools/`, `rust/target/`, `__pycache__/`, `.shadow-port/`, `installer/.cache/`, `installer/build/`.
 
 ## Checks
 
 - `python -m pip install -e .` if needed.
-- `python scripts/dev/quick_check.py --fast` (or `dev_test(suite="quick_fast")`); omit `--fast` for full Python tests; `--full` builds/tests proxy & CPU opt.
-- `python scripts/dev/code_map.py` (or `dev_build(target="code_map")`) refreshes [code map](.agents/CODE_MAP.md).
+- `python scripts/dev/quick_check.py --fast` (`dev_test(suite="quick_fast")`); drop `--fast` for full Python; `--full` builds/tests proxy & CPU opt.
+- `scripts/dev/install_hooks.ps1` enables pre-push ruff + `quick_check --fast` (`--no-verify` skips).
+- `python scripts/dev/code_map.py` (`dev_build(target="code_map")`) refreshes [code map](.agents/CODE_MAP.md).
 
 ## Build & config invariants
 
 - `.wotmod` archives must use `ZIP_STORED`.
 - Rust (`wot-gim.exe`) owns HTTP/WebView2/tray/SSE; Python `unified.worker` runs jobs via JSONL `"v": 1`.
-- SSoT schemas: `schema/{graphics_settings,config_and_textures}.json`; `schema_version` (`1`) auto-migrates + `config.v{N}.bak.json` (422 if >1).
-- Structured errors: `unified/core/errors.py` (`GimError`) & `wotgim-core/src/error.rs` (`AppError`).
+- Schemas: `schema/{graphics_settings,config_and_textures}.json`; `schema_version` (`1`) auto-migrates + `config.v{N}.bak.json` (422 if >1).
+- Errors: `unified/core/errors.py` (`GimError`) & `wotgim-core/src/error.rs` (`AppError`).
 - Check `_core_config_signature()` before editing Python, in-game, or shader build inputs.
-- Fixed AI models/config: `Default` = no tank override; never add `camo_textures` to default config.
-- Old config compatibility: `normalize_shadows()` drops removed options; legacy stock profiles disable EXE/proxy options.
+- Fixed AI models: `Default` = no tank override; never add `camo_textures` to default config.
+- Compatibility: `normalize_shadows()` drops removed options; legacy stock profiles disable EXE/proxy options.
 - Keep godray and static-shadow byte tables to restore older patched EXEs.

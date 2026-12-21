@@ -28,18 +28,28 @@ import { bindComparisonDialog } from "/static/comparison.js";
     }
   }
 
-  async function fetchBootstrap(reloaded) {
+  async function fetchBootstrap(reloaded, onStep = () => {}) {
+    onStep("bootstrap", "active");
     try {
       const data = await apiFetch(`/api/bootstrap${reloaded ? "?rescan=1" : ""}`);
+      onStep("bootstrap", "done");
       const missingUi = data.ui_state === undefined ? apiFetch("/api/ui-state").catch(() => ({})) : Promise.resolve(data.ui_state);
       const missingGame = data.game_running === undefined
         ? apiFetch("/api/game-running").then((r) => Boolean(r?.running)).catch(() => null)
         : Promise.resolve(Boolean(data.game_running));
-      const missingGarage = data.garage !== undefined
-        ? Promise.resolve(data.garage)
-        : data.garage_summary?.available === false
-          ? Promise.resolve({ available: false })
-          : apiFetch("/api/garage").catch(() => null);
+      let missingGarage;
+      if (data.garage !== undefined) {
+        onStep("garage", data.garage ? "done" : "warn");
+        missingGarage = Promise.resolve(data.garage);
+      } else if (data.garage_summary?.available === false) {
+        onStep("garage", "done");
+        missingGarage = Promise.resolve({ available: false });
+      } else {
+        onStep("garage", "active");
+        missingGarage = apiFetch("/api/garage")
+          .then((g) => { onStep("garage", g ? "done" : "warn"); return g; })
+          .catch(() => { onStep("garage", "warn"); return null; });
+      }
       const [uiState, gameRunning, garage] = await Promise.all([missingUi, missingGame, missingGarage]);
       return {
         config: data.config,
@@ -52,14 +62,19 @@ import { bindComparisonDialog } from "/static/comparison.js";
         garage,
       };
     } catch {
+      onStep("bootstrap", "warn");
+      onStep("garage", "active");
       // Fallback when /api/bootstrap is unavailable.
       const [cfgRes, statusRes, uiState, garage, gameRes] = await Promise.all([
         apiFetch("/api/config").catch((err) => { toast(err.message || "Couldn't load your settings.", "err"); return null; }),
         apiFetch(`/api/status?diagnostics=0${reloaded ? "&rescan=1" : ""}`).catch((err) => { toast(err.message || "Couldn't read the game's status.", "err"); return null; }),
         apiFetch("/api/ui-state").catch(() => ({})),
-        apiFetch("/api/garage").catch(() => null),
+        apiFetch("/api/garage")
+          .then((g) => { onStep("garage", g ? "done" : "warn"); return g; })
+          .catch(() => { onStep("garage", "warn"); return null; }),
         apiFetch("/api/game-running").catch(() => null),
       ]);
+      if (cfgRes && statusRes) onStep("bootstrap", "done");
       return {
         config: cfgRes?.config || null,
         revision: cfgRes?.revision ?? null,
@@ -76,7 +91,46 @@ import { bindComparisonDialog } from "/static/comparison.js";
     const bootStart = Date.now();
     const startupDetail = document.getElementById("startupDetail");
     const startupOverlay = document.getElementById("startupOverlay");
-    const setBootDetail = (text) => { if (startupDetail) startupDetail.textContent = text; };
+    const reloadDetail = document.getElementById("reloadDetail");
+    const reloaded = document.documentElement.classList.contains("reloading");
+    const setBootDetail = (text) => {
+      if (startupDetail) startupDetail.textContent = text;
+      if (reloaded && reloadDetail) reloadDetail.textContent = text;
+    };
+    const stepOrder = ["bootstrap", "garage", "facts", "render"];
+    const stepLabels = {
+      bootstrap: reloaded ? "Refreshing settings & game status…" : "Loading settings & game status…",
+      garage: "Loading garage & 3D attachments…",
+      facts: "Loading vehicle catalog…",
+      render: "Preparing interface…",
+    };
+    const stateTextMap = {
+      pending: "Waiting…",
+      active: "Loading…",
+      done: "Done",
+      warn: "Skipped",
+    };
+    const stepState = { bootstrap: "active", garage: "pending", facts: "active", render: "pending" };
+    const updateProgress = () => {
+      if (!startupOverlay) return;
+      const doneCount = stepOrder.filter((k) => stepState[k] === "done" || stepState[k] === "warn").length;
+      const pct = stepState.render === "done" ? 100 : Math.min(92, 12 + doneCount * 22);
+      startupOverlay.style.setProperty("--boot-progress", `${pct}%`);
+    };
+    const setBootStep = (key, status, stateLabel = null) => {
+      stepState[key] = status;
+      const el = document.querySelector(`[data-boot-step="${key}"]`);
+      if (el) {
+        el.classList.toggle("is-active", status === "active");
+        el.classList.toggle("is-done", status === "done");
+        el.classList.toggle("is-warn", status === "warn");
+        const stateEl = el.querySelector("[data-boot-state]");
+        if (stateEl) stateEl.textContent = stateLabel ?? stateTextMap[status] ?? "";
+      }
+      updateProgress();
+      const nextActive = stepOrder.find((k) => stepState[k] === "active");
+      setBootDetail(nextActive ? stepLabels[nextActive] : "Ready");
+    };
 
     window.addEventListener("beforeunload", (e) => {
       if (!state.restarting && hasUnsavedEdits()) {
@@ -95,17 +149,27 @@ import { bindComparisonDialog } from "/static/comparison.js";
     setDrawerOpen(false);
     startGamePolling({ initialPoll: false });
 
-    const reloaded = document.documentElement.classList.contains("reloading");
-    setBootDetail(reloaded ? "Refreshing your mods…" : "Loading your garage…");
-    const bootPromise = fetchBootstrap(reloaded);
-    const factsPromise = apiFetch("/api/vehicle-facts").catch(() => null);
-    const setupPromise = apiFetch("/api/setup")
-      .then((data) => ({ data, error: "" }))
-      .catch((err) => ({ data: null, error: err.message || "Unknown error" }));
+    updateProgress();
+    setBootDetail(stepLabels.bootstrap);
+    const bootPromise = fetchBootstrap(reloaded, setBootStep);
+    const factsPromise = apiFetch("/api/vehicle-facts")
+      .then((data) => { setBootStep("facts", data ? "done" : "warn"); return data; })
+      .catch(() => { setBootStep("facts", "warn"); return null; });
+    // Run PC/runtime check in the background so it never blocks the loading screen.
+    apiFetch("/api/setup")
+      .then((data) => {
+        state.setup = data;
+        state.setupError = "";
+        if (state.config) renderSetup();
+      })
+      .catch((err) => {
+        state.setupError = err.message || "Unknown error";
+        if (state.config) renderSetup();
+      });
 
     try {
-      const [boot, facts, setupRes] = await Promise.all([bootPromise, factsPromise, setupPromise]);
-      setBootDetail("Preparing interface…");
+      const [boot, facts] = await Promise.all([bootPromise, factsPromise]);
+      setBootStep("render", "active", "Building…");
       if (boot.config) {
         commitSavedConfig(boot.config, boot.revision, boot.availableModels);
       }
@@ -128,8 +192,6 @@ import { bindComparisonDialog } from "/static/comparison.js";
       }
       if (boot.garage) state.garage = boot.garage;
       if (facts) state.vehicleFacts = facts;
-      state.setup = setupRes.data;
-      state.setupError = setupRes.error;
 
       await restoreSettingsSection(boot.uiState || {});
       // The startup tab is for launches; a reload goes back to the tab that was open.
@@ -137,10 +199,11 @@ import { bindComparisonDialog } from "/static/comparison.js";
       renderSetup({ skipApply: true });
       renderAll();
       replaceHistoryState();
+      setBootStep("render", "done", "Ready");
     } finally {
       setReloading(false);
       if (document.documentElement.classList.contains("booting")) {
-        const remaining = Math.max(0, 260 - (Date.now() - bootStart));
+        const remaining = Math.max(0, 100 - (Date.now() - bootStart));
         if (remaining > 0) {
           await new Promise((resolve) => setTimeout(resolve, remaining));
         }

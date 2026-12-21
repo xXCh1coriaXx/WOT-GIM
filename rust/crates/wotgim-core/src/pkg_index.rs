@@ -1173,8 +1173,10 @@ fn build_compact_attachment_index(game_dir: &str) -> CompactAttachmentIndex {
 /// (app root, config path) for asking the Python worker, which follows prefab/visual references to the
 /// textures; the native resolver below only finds textures beside the model and misses most attachments.
 static ATTACH_RESOLVER: OnceLock<(PathBuf, PathBuf)> = OnceLock::new();
-/// "game_dir|version" -> id -> resolved attachment; ids do not change within a game version.
-static ATTACH_ASSET_MEM: OnceLock<Mutex<HashMap<String, HashMap<i64, AttachmentAsset>>>> = OnceLock::new();
+/// "game_dir|version" -> id -> resolved attachment (None = negative cache); ids do not change within a game version.
+static ATTACH_ASSET_MEM: OnceLock<Mutex<HashMap<String, HashMap<i64, Option<AttachmentAsset>>>>> =
+    OnceLock::new();
+static ATTACH_RESOLVE_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
 
 pub fn set_attachment_resolver(app_root: &Path, config_path: &Path) {
     let _ = ATTACH_RESOLVER.set((app_root.to_path_buf(), config_path.to_path_buf()));
@@ -1220,15 +1222,34 @@ pub fn resolve_attachment_assets(game_dir: &str, ids: &[i64]) -> HashMap<i64, At
     }
     let key = format!("{game_dir}|{}", detect_client_paths(game_dir).version);
     let mem = ATTACH_ASSET_MEM.get_or_init(|| Mutex::new(HashMap::new()));
+    let mut need_disk = false;
+    if let Ok(g) = mem.lock() {
+        need_disk = !g.contains_key(&key);
+    }
+    if need_disk {
+        if let Some(persisted) = load_persisted::<HashMap<i64, Option<AttachmentAsset>>>(
+            "attachment_assets.json",
+            &key,
+            1,
+        ) {
+            if let Ok(mut g) = mem.lock() {
+                if !g.contains_key(&key) && g.len() > 2 {
+                    g.clear();
+                }
+                g.entry(key.clone()).or_insert(persisted);
+            }
+        }
+    }
     let mut out = HashMap::new();
     let mut missing = Vec::new();
     if let Ok(g) = mem.lock() {
         let cached = g.get(&key);
         for &id in ids {
             match cached.and_then(|c| c.get(&id)) {
-                Some(asset) => {
+                Some(Some(asset)) => {
                     out.insert(id, asset.clone());
                 }
+                Some(None) => {}
                 None => missing.push(id),
             }
         }
@@ -1238,15 +1259,53 @@ pub fn resolve_attachment_assets(game_dir: &str, ids: &[i64]) -> HashMap<i64, At
     if missing.is_empty() {
         return out;
     }
-    let found = worker_attachment_assets(&missing).unwrap_or_else(|| native_attachment_assets(game_dir, &missing));
-    if let Ok(mut g) = mem.lock() {
+    let _resolve_guard = ATTACH_RESOLVE_LOCK
+        .get_or_init(|| Mutex::new(()))
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let mut still_missing = Vec::new();
+    if let Ok(g) = mem.lock() {
+        let cached = g.get(&key);
+        for &id in &missing {
+            match cached.and_then(|c| c.get(&id)) {
+                Some(Some(asset)) => {
+                    out.insert(id, asset.clone());
+                }
+                Some(None) => {}
+                None => still_missing.push(id),
+            }
+        }
+    } else {
+        still_missing = missing;
+    }
+    if still_missing.is_empty() {
+        return out;
+    }
+    let (found, authoritative) = match worker_attachment_assets(&still_missing) {
+        Some(f) => (f, true),
+        None => (native_attachment_assets(game_dir, &still_missing), false),
+    };
+    let snapshot = if let Ok(mut g) = mem.lock() {
         if !g.contains_key(&key) && g.len() > 2 {
             g.clear();
         }
-        let slot = g.entry(key).or_default();
-        for (id, asset) in &found {
-            slot.insert(*id, asset.clone());
+        let slot = g.entry(key.clone()).or_default();
+        if authoritative {
+            for &id in &still_missing {
+                slot.insert(id, found.get(&id).cloned());
+            }
+            Some(slot.clone())
+        } else {
+            for (id, asset) in &found {
+                slot.insert(*id, Some(asset.clone()));
+            }
+            None
         }
+    } else {
+        None
+    };
+    if let Some(snap) = snapshot {
+        save_persisted("attachment_assets.json", &key, 1, &snap);
     }
     out.extend(found);
     out
@@ -1329,6 +1388,11 @@ pub fn clear_all_pkg_caches() {
                 g.clear();
             }
         }),
+        ATTACH_ASSET_MEM.get().map(|m| {
+            if let Ok(mut g) = m.lock() {
+                g.clear();
+            }
+        }),
     ] {
         let _ = lock;
     }
@@ -1337,6 +1401,7 @@ pub fn clear_all_pkg_caches() {
         "camo_catalog.json",
         "gui_art_index.json",
         "attachment_index.json",
+        "attachment_assets.json",
     ] {
         let _ = fs::remove_file(cache_dir().join(fname));
     }

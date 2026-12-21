@@ -198,9 +198,12 @@ def compile_hlsl(source: bytes, entry: str, profile: str, name: str) -> bytes:
     from shadows.asm_kernel import _blob_bytes  # noqa: PLC0415
 
     code, errors = ctypes.c_void_p(), ctypes.c_void_p()
+    flags = 1 << 15  # D3DCOMPILE_OPTIMIZATION_LEVEL3
+    if name == "ssr_v2_trace.hlsl":
+        flags |= 1 << 9  # D3DCOMPILE_AVOID_FLOW_CONTROL, measured for the SSR trace
     result = ctypes.WinDLL("d3dcompiler_47.dll").D3DCompile(
         source, ctypes.c_size_t(len(source)), name.encode(), None, None, entry.encode(), profile.encode(),
-        1 << 15, 0, ctypes.byref(code), ctypes.byref(errors))
+        flags, 0, ctypes.byref(code), ctypes.byref(errors))
     messages = _blob_bytes(errors).decode(errors="replace") if errors.value else ""
     if result != 0 or not code.value:
         raise RuntimeError(f"Could not compile {name} {entry}: {messages}")
@@ -234,6 +237,16 @@ SHADERS = {
         ("kSsrV2ProjectCs", "ssr_v2_ppr.hlsl", "project", "cs_5_0", ()),
         ("kSsrV2TracePs", "ssr_v2_trace.hlsl", "main", "ps_5_0", ()),
         ("kSsrV2ResolvePs", "ssr_v2_resolve.hlsl", "main", "ps_5_0", ()),
+    ),
+    "water_planar": (
+        ("kWaterPlanarIndirectVs", "water_planar.hlsl", "vs_main", "vs_5_0", ("INDIRECT_PLANAR",)),
+        ("kWaterPlanarDemand", "water_planar_cull.hlsl", "reduceDemand", "cs_5_0", ()),
+        ("kWaterPlanarSelect", "water_planar_cull.hlsl", "selectInstances", "cs_5_0", ()),
+        ("kWaterPlanarVs", "water_planar.hlsl", "vs_main", "vs_5_0", ()),
+        ("kWaterPlanarOpaque", "water_planar.hlsl", "opaque_ps", "ps_5_0", ("GATHER_SHADOW", "QUANTIZED_SHADOW")),
+        ("kWaterPlanarCutout", "water_planar.hlsl", "ps_main", "ps_5_0", ("GATHER_SHADOW", "QUANTIZED_SHADOW")),
+        ("kWaterPlanarShadow", "water_planar.hlsl", "shadow_ps", "ps_5_0", ()),
+        ("kWaterPlanarMerge", "water_planar_merge.hlsl", "main", "ps_5_0", ()),
     ),
     "foliage_cull": (
         ("kFoliageGsPrepass", "foliage_cull.hlsl", "gs_prepass", "gs_5_0", ()),
@@ -350,6 +363,7 @@ def build_artifacts(zig: Path) -> tuple[Path, Path, Path]:
         PROXY_DIR / "own_tank_sss.cpp",
         PROXY_DIR / "fast_taa.cpp",
         PROXY_DIR / "ssr_v2.cpp",
+        PROXY_DIR / "water_planar.cpp",
         PROXY_DIR / "foliage_cull.cpp",
         PROXY_DIR / "scenery_detail.cpp",
         PROXY_DIR / "exports_fwd.S",

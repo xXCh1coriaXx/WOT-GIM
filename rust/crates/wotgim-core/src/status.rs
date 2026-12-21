@@ -27,7 +27,9 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::{BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 // ============================================================================
 // Fast Cached File SHA-256 & .wotmod Metadata Inspector
@@ -35,6 +37,8 @@ use std::sync::{Mutex, OnceLock};
 
 static SHA256_CACHE: OnceLock<Mutex<HashMap<(String, u64, u128), String>>> = OnceLock::new();
 static SHA256_DISK_LOADED: OnceLock<Mutex<bool>> = OnceLock::new();
+static SHA256_DIRTY: AtomicBool = AtomicBool::new(false);
+static SHA256_PERSIST_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
 
 fn sha256_cache_file() -> PathBuf {
     local_appdata_wotgim()
@@ -109,9 +113,27 @@ pub fn sha256_file_cached(path: &Path) -> Option<String> {
             g.clear();
         }
         g.insert(key, hex.clone());
-        persist_sha256_cache(&g);
+        SHA256_DIRTY.store(true, Ordering::Release);
     }
     Some(hex)
+}
+
+pub fn flush_sha256_cache() {
+    if !SHA256_DIRTY.swap(false, Ordering::AcqRel) {
+        return;
+    }
+    let Some(cache) = SHA256_CACHE.get() else {
+        return;
+    };
+    let _persist_guard = SHA256_PERSIST_LOCK
+        .get_or_init(|| Mutex::new(()))
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let snap = match cache.lock() {
+        Ok(g) => g.clone(),
+        Err(_) => return,
+    };
+    persist_sha256_cache(&snap);
 }
 
 #[derive(Debug, Clone)]
@@ -1514,6 +1536,7 @@ pub fn get_unified_status(
             obj.insert("git".into(), git_info_fast(app_root));
         }
     }
+    flush_sha256_cache();
     result
 }
 
@@ -1678,6 +1701,18 @@ pub fn bootstrap_payload(
 }
 
 /// Build `GET /api/storage` payload natively.
+static STORAGE_USAGE_CACHE: OnceLock<Mutex<HashMap<String, (Instant, Value)>>> =
+    OnceLock::new();
+const STORAGE_USAGE_TTL: Duration = Duration::from_secs(20);
+
+pub fn invalidate_storage_usage_cache() {
+    if let Some(m) = STORAGE_USAGE_CACHE.get() {
+        if let Ok(mut g) = m.lock() {
+            g.clear();
+        }
+    }
+}
+
 pub fn storage_payload(
     cfg: &Value,
     data_root: &Path,
@@ -1695,6 +1730,8 @@ pub fn storage_payload(
         },
     });
     if include_usage {
+        let cache = STORAGE_USAGE_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+        let now = Instant::now();
         let mut scanned: HashMap<String, Value> = HashMap::new();
         let mut usage = Map::new();
         for (key, dir) in [
@@ -1703,10 +1740,32 @@ pub fn storage_payload(
             ("storage_root", resolved.storage_root.as_str()),
         ] {
             let norm = normcase(dir);
-            let entry = scanned.entry(norm).or_insert_with(|| {
-                serde_json::to_value(dir_size_and_free(dir)).unwrap_or_else(|_| json!({}))
-            });
-            usage.insert(key.to_string(), entry.clone());
+            let entry = if let Some(v) = scanned.get(&norm) {
+                v.clone()
+            } else {
+                let cached = cache.lock().ok().and_then(|g| {
+                    g.get(&norm)
+                        .filter(|(ts, _)| now.saturating_duration_since(*ts) < STORAGE_USAGE_TTL)
+                        .map(|(_, v)| v.clone())
+                });
+                let val = match cached {
+                    Some(v) => v,
+                    None => {
+                        let computed = serde_json::to_value(dir_size_and_free(dir))
+                            .unwrap_or_else(|_| json!({}));
+                        if let Ok(mut g) = cache.lock() {
+                            if g.len() > 32 {
+                                g.clear();
+                            }
+                            g.insert(norm.clone(), (Instant::now(), computed.clone()));
+                        }
+                        computed
+                    }
+                };
+                scanned.insert(norm, val.clone());
+                val
+            };
+            usage.insert(key.to_string(), entry);
         }
         body.as_object_mut()
             .unwrap()

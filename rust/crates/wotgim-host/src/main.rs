@@ -27,7 +27,7 @@ use wotgim_core::paths::{
 };
 use wotgim_core::pkg_index::{clear_all_pkg_caches, scan_vehicle_catalog};
 use wotgim_core::replays::list_and_enrich_replays;
-use wotgim_core::status::{bootstrap_payload, get_unified_status};
+use wotgim_core::status::{bootstrap_payload, get_unified_status, match_garage_snapshot};
 use wotgim_core::win32::{
     allow_any_foreground_window, confirm_yes_no_warning, current_process_memory,
     get_window_placement, hardware_gpus, is_wot_running, set_window_placement, show_window,
@@ -499,8 +499,8 @@ fn main() {
 
     let server = match LoopbackServer::start(
         cli.port,
-        app_root,
-        data_root,
+        app_root.clone(),
+        data_root.clone(),
         config_path.clone(),
         job_mgr,
         callbacks,
@@ -513,6 +513,24 @@ fn main() {
     };
     let _ = fs::write(&port_file, server.port.to_string());
     let app_url = format!("http://127.0.0.1:{}/", server.port);
+
+    // Pre-warm startup caches concurrently while WebView2 & tray initialize.
+    {
+        let warm_app = app_root;
+        let warm_data = data_root;
+        let warm_cfg = config_path.clone();
+        std::thread::spawn(move || {
+            let job_state = json!({"jobs": [], "running": false, "revision": 0});
+            let _ = bootstrap_payload(&warm_cfg, &warm_app, &warm_data, &job_state, false);
+            if let Ok(cfg) = load_canonical_config(&warm_cfg) {
+                let game_dir = cfg.get("game_dir").and_then(|v| v.as_str()).unwrap_or("");
+                if !game_dir.is_empty() {
+                    let _ = vehicle_facts(game_dir);
+                    let _ = match_garage_snapshot(game_dir);
+                }
+            }
+        });
+    }
 
     // System Tray Icon + Menu
     let icon_rgba = build_app_icon_rgba();
