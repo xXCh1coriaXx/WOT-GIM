@@ -39,3 +39,36 @@ The test harness uses fixed 1280 × 720 fixtures, 2,097,152 bounded cache slots 
 `draw_probe.py` and `draw_world.py` explore two stored RenderDoc static draw records and match available radiance. These operate on the previously captured data through the existing offline RenderDoc exporter. They do not supply candidates to the observation cache.
 
 This research retains the retired planar imagery as an offline quality control. The real captured water coverage and controlled temporal quality did not establish a viable runtime replacement. The v3.3 path remains isolated from `shadows/proxy` and the installed client.
+
+## Native-resolution capture follow-up
+
+The follow-up uses full 2560 × 1440 opaque hierarchical depth and native
+G-buffer normals, with the matching preceding-render HDR producer. It projects
+bounded native pixel footprints and tests ray-plane intersections against that
+footprint. The full current HDR producer is deliberately excluded from the
+current geometry shader. On warm frames, both current and prior observations
+require matched native depth and source radiance. On cold isolated views, the
+strict path uses current direct SSR seeds whose source world point agrees with
+the current native depth and the previous projection. The experimental motion
+variant admits cold observations within two half-resolution pixels of the
+previous projection, where preceding depth cannot be recovered.
+
+The shared harness selects the native input contract via a 416-byte camera
+constant buffer and dispatches the native projection path. Existing 352-byte
+cache fixture inputs keep their original path.
+
+```powershell
+py -3.12 scripts/dev/ssr33/native_fixtures.py --extract
+py -3.12 scripts/dev/ssr33/native_audit.py
+zig c++ -target x86_64-windows-gnu -O2 scripts/dev/ssr33/cache-material.cpp -o scratch/ssr33/cache-material.exe -ld3d11 -ldxgi -lole32
+py -3.12 scripts/dev/ssr33/native_fixtures.py --dataset captured --variant strict --label native-repro-base
+py -3.12 scripts/dev/ssr33/native_fixtures.py --dataset captured --variant strict --front --label native-repro-front
+py -3.12 scripts/dev/ssr33/native_fixtures.py --dataset captured --variant motion --front --label native-repro-motion
+py -3.12 scripts/dev/ssr33/native_fixtures.py --dataset synthetic --variant strict --front --label native-union
+py -3.12 scripts/dev/ssr33/native_merge.py
+```
+
+All additional full-resolution data and reports are located in the scratch
+`ssr33/diagnosis` directory. The native projection still has no live proxy
+hook. The cold motion mode is an exploratory radiance estimate, and the
+conservative path remains the preferred basis for further quality work.

@@ -1,0 +1,313 @@
+#ifndef SEED_ONLY
+#define SEED_ONLY 1
+#endif
+#ifndef MAX_SHIFT
+#define MAX_SHIFT 0
+#endif
+#define W 1280
+#define H 720
+#define N (W*H)
+#define SW 2560
+#define SH 1440
+#define SN (SW*SH)
+#ifndef TWO_SIDED
+#define TWO_SIDED 0
+#endif
+#ifndef CONFIRM_CURRENT
+#define CONFIRM_CURRENT 1
+#endif
+
+struct Camera {
+    float4 corner[4];
+    float4 eyeFar;
+    float4 jitterScale;
+    row_major float4x4 view;
+};
+cbuffer Params : register(b0) {
+    Camera cur;
+    Camera src;
+    uint frame, mode, ageLimit, hasSource;
+    float4 waterPlane;
+    row_major float4x4 prevProjection;
+};
+StructuredBuffer<float4> source : register(t0);
+StructuredBuffer<float4> hits : register(t1);
+StructuredBuffer<float4> resolved : register(t2);
+StructuredBuffer<float4> receiver : register(t3);
+StructuredBuffer<float4> environment : register(t4);
+struct Observation {
+    float depth;
+    uint normal;
+    uint hdr;
+    uint valid;
+};
+StructuredBuffer<Observation> oldNative : register(t6);
+StructuredBuffer<Observation> newNative : register(t7);
+RWStructuredBuffer<uint> winners : register(u1);
+RWStructuredBuffer<uint> seeds : register(u2);
+RWStructuredBuffer<uint> currentWinners : register(u3);
+RWByteAddressBuffer args : register(u4);
+RWStructuredBuffer<float4> reflected : register(u5);
+RWStructuredBuffer<float4> composite : register(u6);
+
+float3 rayUv(Camera c,float2 uv) {
+    uv-=c.jitterScale.xy;
+    return lerp(lerp(c.corner[0].xyz,c.corner[1].xyz,uv.y),
+                lerp(c.corner[2].xyz,c.corner[3].xyz,uv.y),uv.x);
+}
+float3 ray(Camera c,uint2 p) {return rayUv(c,(float2(p)+.5)/float2(W,H));}
+float2 nativeUv(uint i) {return (float2(i%SW,i/SW)+.5)/float2(SW,SH);}
+bool project(Camera c,float3 p,out float2 uv,out float z) {
+    float3 v=mul(float4(p,1),c.view).xyz;
+    z=v.z;
+    uv=v.xy/max(z,.0001)*c.jitterScale.zw*float2(.5,-.5)+.5+c.jitterScale.xy;
+    return z>.1 && all(uv>=0) && all(uv<1);
+}
+float3 normal(uint b) {
+    return float3((b>>16)&255,(b>>8)&255,b&255)*(2.0/255)-1;
+}
+float3 radiance(uint h) {
+    return float3(f16tof32((h&2047)<<4),f16tof32(((h>>11)&2047)<<4),f16tof32(((h>>22)&1023)<<5));
+}
+Observation observation(uint i,bool current) {
+    if(current)return newNative[i];return oldNative[i];
+}
+float3 position(uint i,bool current) {
+    Camera camera=src;if(current)camera=cur;
+    return camera.eyeFar.xyz+rayUv(camera,nativeUv(i))*observation(i,current).depth;
+}
+bool surface(uint i,bool current,out float3 p,out float3 n) {
+    p=0;n=0;
+    Observation s=observation(i,current);
+    if(!s.valid || s.depth<=.1 || s.depth>850)return false;
+    float3 g=normal(s.normal);
+    bool shading=dot(g,g)>=.5;
+    if(!shading && ageLimit<=2)return false;
+    p=position(i,current);
+    n=shading?normalize(g):0;
+    uint x=i%SW,y=i/SW;
+    // Prefer a geometrically reconstructed normal when both axes really
+    // belong to the same local surface. Keep native normal at thin edges.
+    if(x>0 && x<SW-1 && y>0 && y<SH-1) {
+        Observation a=observation(i-1,current),b=observation(i+1,current),c=observation(i-SW,current),d=observation(i+SW,current);
+        float4 depths=float4(a.depth,b.depth,c.depth,d.depth);
+        if(a.valid&&b.valid&&c.valid&&d.valid&&all(abs(depths-s.depth)<=max(.12,s.depth*.018))) {
+            float3 crossN=cross(position(i+1,current)-position(i-1,current),position(i+SW,current)-position(i-SW,current));
+            if(dot(crossN,crossN)>1e-10) {
+                float3 geom=normalize(crossN);
+                if(!shading || abs(dot(geom,n))>.55)n=geom;
+            }
+        }
+    }
+    if(dot(n,n)<.5)return false;
+    if(dot(n,(current?cur.eyeFar.xyz:src.eyeFar.xyz)-p)<0)n=-n;
+    return true;
+}
+bool confirmed(float3 p,float3 n) {
+    float2 uv;float z;
+    if(!project(cur,p,uv,z))return CONFIRM_CURRENT==0;
+    int2 xy=int2(uv*float2(SW,SH));
+    bool match=false;
+    float center=0;
+    [unroll] for(int k=0;k<5;k++) {
+        int2 off=int2(k==1?1:k==2?-1:0,k==3?1:k==4?-1:0);
+        uint2 q=uint2(clamp(xy+off,int2(0,0),int2(SW-1,SH-1)));
+        Observation s=newNative[q.y*SW+q.x];
+        if(k==0)center=s.valid?s.depth:0;
+        if(!s.valid || s.depth<=0)continue;
+        float3 gn=normal(s.normal);
+        match=match || (abs(s.depth-z)<=max(.18,z*.01) && (ageLimit>2 || (dot(gn,gn)>.5 && abs(dot(normalize(gn),n))>.55)));
+    }
+    if(CONFIRM_CURRENT)return match;
+    // Reject current free-space contradiction. Retain at most the preceding
+    // frame for hidden observations in the exploratory variant.
+    return !(center>0 && z<center-max(.18,z*.012));
+}
+bool planePoint(float2 uv,float3 p,float3 n,bool current,out float3 q) {
+    Camera camera=src;if(current)camera=cur;
+    float3 r=rayUv(camera,uv);
+    float den=dot(r,n);
+    q=0;
+    if(abs(den)<.04)return false;
+    float z=dot(p-camera.eyeFar.xyz,n)/den;
+    if(z<=.1)return false;
+    q=camera.eyeFar.xyz+r*z;
+    return length(q-p)<max(.15,length(p-camera.eyeFar.xyz)*.008);
+}
+bool intersectWater(uint i,uint idx,float3 p,float3 n,bool current,out float depth) {
+    depth=0;
+    float4 r=receiver[i];float4 ssr=resolved[i];
+    if(r.w>=0 || ssr.w>=1)return false;
+    float3 vr=ray(cur,uint2(i%W,i/W));
+    if(1-saturate((saturate(-normalize(vr).y)-.7)*10)<=ssr.w)return false;
+    float3 start=cur.eyeFar.xyz-vr*r.w;
+    float3 dir=reflect(normalize(vr),float3(0,1,0));
+    float den=dot(dir,n);
+    if(TWO_SIDED ? abs(den)<.03 : den>=-.03)return false;
+    float t=dot(p-start,n)/den;
+    if(t<.05 || t>700)return false;
+    float3 q=start+dir*t;
+    float2 uv;float z;
+    Camera camera=src;if(current)camera=cur;if(!project(camera,q,uv,z))return false;
+    float2 xy=uv*float2(SW,SH), center=float2(idx%SW,idx/SW)+.5;
+    // Exact footprint: never invent coverage in another source texel.
+    if(any(abs(xy-center)>.55))return false;
+    if(abs(z-observation(idx,current).depth)>max(.12,z*.015))return false;
+    if(!confirmed(q,n))return false;
+    depth=-r.w+t/length(vr);
+    return true;
+}
+bool previousColor(float3 p,float3 n,out float3 color) {
+    color=0;
+    float2 uv;float z;
+    if(!project(src,p,uv,z))return false;
+    int2 cell=int2(uv*float2(SW,SH));
+    float best=max(.12,z*.008);
+    bool found=false;
+    [unroll] for(int k=0;k<5;k++) {
+        int2 off=int2(k==1?1:k==2?-1:0,k==3?1:k==4?-1:0);
+        int2 q=cell+off;
+        if(any(q<0)||q.x>=SW||q.y>=SH)continue;
+        Observation o=oldNative[q.y*SW+q.x];
+        float3 gn=normal(o.normal);
+        float err=abs(o.depth-z);
+        if(o.valid&&err<best&&(ageLimit>2 || (dot(gn,gn)>.5&&abs(dot(normalize(gn),n))>.55))) {
+            found=true;best=err;color=clamp(radiance(o.hdr),0,100);
+        }
+    }
+    return found;
+}
+bool currentColor(float3 p,float3 n,uint idx,out float3 color) {
+    if(hasSource)return previousColor(p,n,color);
+    color=0;
+    float4 clip=mul(float4(p,1),prevProjection);
+    if(clip.w<=.1)return false;
+    float2 uv=clip.xy/clip.w*float2(.5,-.5)+.5;
+    if(any(uv<0)||any(uv>=1))return false;
+#if SEED_ONLY
+    if(seeds[idx]==0xffffffff)return false;
+#else
+    if(seeds[idx]==0xffffffff && any(abs(uv-nativeUv(idx))*float2(W,H)>MAX_SHIFT))return false;
+#endif
+    uint2 xy=uint2(uv*float2(W,H));
+    color=clamp(source[xy.y*W+xy.x].xyz,0,100);
+    return true;
+}
+[numthreads(256,1,1)]
+void validate(uint i:SV_DispatchThreadID) {
+    if(mode==3 || i>=N)return;
+    float4 h=hits[i];float4 r=receiver[i];
+    if(r.w>=0 || h.z>=0 || h.z<=-.9998 || h.w<=.01 || any(h.xy<=0) || any(h.xy>=1))return;
+    float3 vr=ray(cur,uint2(i%W,i/W));
+    float3 p=cur.eyeFar.xyz + vr*(-h.z*cur.eyeFar.w);
+    float level=cur.eyeFar.y-vr.y*r.w;
+    p.y=2*level-p.y;
+    float4 previous=mul(float4(p,1),prevProjection);
+    if(previous.w<=.1)return;
+    float2 puv=previous.xy/previous.w*float2(.5,-.5)+.5;
+    if(any(abs(puv-h.xy)*float2(W,H)>2))return;
+    float2 uv;float z;
+    if(!project(cur,p,uv,z))return;
+    int2 cell=int2(uv*float2(SW,SH));
+    float best=max(.18,z*.01);uint winner=0xffffffff;
+    [unroll] for(int sy=-1;sy<=1;sy++) {
+        [unroll] for(int sx=-1;sx<=1;sx++) {
+            int2 q=cell+int2(sx,sy);
+            if(any(q<0)||q.x>=SW||q.y>=SH)continue;
+            uint idx=q.y*SW+q.x;
+            Observation ob=newNative[idx];
+            float err=abs(ob.depth-z);
+            if(ob.valid && err<best){best=err;winner=idx;}
+        }
+    }
+    if(winner!=0xffffffff)InterlockedMin(seeds[winner],i);
+}
+[numthreads(256,1,1)]
+void choose(uint i:SV_DispatchThreadID) {}
+[numthreads(256,1,1)]
+void update(uint i:SV_DispatchThreadID) {}
+[numthreads(256,1,1)]
+void projectHistory(uint tid:SV_DispatchThreadID) {
+    if(mode==3 || waterPlane.y==0 || tid>=2*SN)return;
+    bool current=tid>=SN;
+    uint idx=tid%SN;
+    if(!current && !hasSource)return;
+    float3 p,n;
+    if(!surface(idx,current,p,n))return;
+    if(!confirmed(p,n))return;
+    float3 color;
+    if(current && !currentColor(p,n,idx,color))return;
+    float3 reflectedPoint=p;reflectedPoint.y=2*waterPlane.x-p.y;
+    float2 center;float z;
+    if(!project(cur,reflectedPoint,center,z))return;
+    float2 lo=center*float2(W,H),hi=lo;
+    float2 uv=nativeUv(idx);
+    [unroll] for(int sy=-1;sy<=1;sy+=2) {
+        [unroll] for(int sx=-1;sx<=1;sx+=2) {
+            float3 q;
+            if(planePoint(uv+float2(sx,sy)*.55/float2(SW,SH),p,n,current,q)) {
+                q.y=2*waterPlane.x-q.y;
+                float2 c;float zz;
+                if(project(cur,q,c,zz)){lo=min(lo,c*float2(W,H));hi=max(hi,c*float2(W,H));}
+            }
+        }
+    }
+    int2 a=max(int2(floor(max(lo-1,center*float2(W,H)-12))),0);
+    int2 b=min(int2(ceil(min(hi+1,center*float2(W,H)+12))),int2(W-1,H-1));
+    [loop] for(int y=a.y;y<=b.y;y++) {
+        [loop] for(int x=a.x;x<=b.x;x++) {
+            uint i=y*W+x;float depth;
+            if(!intersectWater(i,idx,p,n,current,depth))continue;
+            uint key=uint(clamp(log2(max(.1,depth))*60+220,0,1022));
+            if(current)InterlockedMin(currentWinners[i],(key<<22)|idx);
+            else InterlockedMin(winners[i],(key<<22)|idx);
+        }
+    }
+}
+[numthreads(256,1,1)]
+void resolveHistory(uint i:SV_DispatchThreadID) {
+    if(i>=N)return;
+    reflected[i]=0;
+    if(mode==3)return;
+    float4 best=0;
+    if(winners[i]!=0xffffffff) {
+        uint idx=winners[i]&0x3fffff;
+        float3 p,n;float d;
+        if(surface(idx,false,p,n) && intersectWater(i,idx,p,n,false,d))
+            best=float4(clamp(radiance(oldNative[idx].hdr),0,100),d);
+    }
+    if(currentWinners[i]!=0xffffffff) {
+        uint idx=currentWinners[i]&0x3fffff;
+        float3 p,n;float d;
+        if(surface(idx,true,p,n)&&intersectWater(i,idx,p,n,true,d)) {
+            float3 vr=ray(cur,uint2(i%W,i/W));
+            float3 q=cur.eyeFar.xyz+vr*d;
+            float level=cur.eyeFar.y-vr.y*receiver[i].w;
+            q.y=2*level-q.y;
+            float3 color;
+            if(currentColor(q,n,idx,color) && (best.w==0 || d<=best.w+max(.1,best.w*.003)))
+                best=float4(color,d);
+        }
+    }
+    reflected[i]=best;
+}[numthreads(256,1,1)]
+void compact(uint i:SV_DispatchThreadID) {}
+[numthreads(1,1,1)]
+void dispatchArgs(uint3 i:SV_DispatchThreadID) {
+    args.Store(0,0);args.Store(4,1);args.Store(8,1);
+}
+[numthreads(64,1,1)]
+void trace(uint i:SV_DispatchThreadID) {}
+[numthreads(256,1,1)]
+void compose(uint i:SV_DispatchThreadID) {
+    if(i>=N)return;
+    float4 s=resolved[i];float4 h=reflected[i];
+    float alpha=saturate(s.w);
+    float3 e=environment[i].xyz;
+    float3 rgb=s.xyz*alpha+e*(1-alpha);
+    if(h.w>0) {
+        float weight=max(0,1-saturate((saturate(-normalize(ray(cur,uint2(i%W,i/W))).y)-.7)*10)-alpha);
+        rgb+=weight*(h.xyz-e);
+    }
+    composite[i]=float4(rgb,s.w);
+}
