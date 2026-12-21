@@ -631,6 +631,7 @@ impl JobManager {
         message: &str,
         result_payload: Option<Value>,
     ) {
+        crate::status::invalidate_storage_usage_cache();
         let mut outcome_map = serde_json::Map::new();
         if let Some(Value::Object(res_obj)) = result_payload {
             for (k, v) in res_obj {

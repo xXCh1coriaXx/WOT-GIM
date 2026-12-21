@@ -33,7 +33,13 @@
     <p class="startup-wordmark">WOT G.I.M</p>
     <p class="startup-sub">WoT 3.0 · Graphics &amp; Performance Suite</p>
     <div class="startup-bar" aria-hidden="true"><div class="startup-bar-fill"></div></div>
-    <p class="startup-detail" id="startupDetail">Loading your garage…</p>
+    <p class="startup-detail" id="startupDetail">Loading settings &amp; game status…</p>
+    <ul class="startup-steps" id="startupSteps" aria-label="Startup progress">
+      <li class="startup-step is-active" data-boot-step="bootstrap"><span class="startup-step-dot" aria-hidden="true"></span><span class="startup-step-label">Settings &amp; game status</span><span class="startup-step-state" data-boot-state>Loading…</span></li>
+      <li class="startup-step" data-boot-step="garage"><span class="startup-step-dot" aria-hidden="true"></span><span class="startup-step-label">Garage &amp; 3D attachments</span><span class="startup-step-state" data-boot-state>Waiting…</span></li>
+      <li class="startup-step is-active" data-boot-step="facts"><span class="startup-step-dot" aria-hidden="true"></span><span class="startup-step-label">Vehicle catalog</span><span class="startup-step-state" data-boot-state>Loading…</span></li>
+      <li class="startup-step" data-boot-step="render"><span class="startup-step-dot" aria-hidden="true"></span><span class="startup-step-label">Interface</span><span class="startup-step-state" data-boot-state>Waiting…</span></li>
+    </ul>
   </div>
   <div class="reload-overlay" id="reloadOverlay" role="status" aria-live="polite">
     <div class="reload-mark" aria-hidden="true"><div class="brand-emblem"></div></div>

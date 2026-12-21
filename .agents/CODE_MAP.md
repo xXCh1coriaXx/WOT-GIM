@@ -44,7 +44,7 @@ setup_assistant.py: directml_version:55,webview2_version:77,+5
 types.py: ShadowsConfig:6,Config:28,+2
 unified_core.py: main:109
 uninstall_restore.py: main:8
-verify_unified.py: get_git_info:92,get_unified_status:604,+2
+verify_unified.py: get_git_info:92,get_unified_status:603,+2
 worker.py: build_parser:931,main:996
 
 ## textures/scripts/
@@ -128,9 +128,9 @@ wotgim-core/src/paths.rs: StoragePaths:16,DirUsage:25,+27
 wotgim-core/src/pkg_index.rs: VehicleCatalogEntry:21,TankTextureInfo:32,+19
 wotgim-core/src/replays.rs: BattleResult:22,ReplayMetadata:30,+7
 wotgim-core/src/schema.rs: GraphicsOptionDef:12,GraphicsSchema:40,+16
-wotgim-core/src/status.rs: sha256_file_cached:85,WotmodMeta:118,+16
+wotgim-core/src/status.rs: sha256_file_cached:89,flush_sha256_cache:121,+18
 wotgim-core/src/win32.rs: DxgiAdapterInfo:7,ProcessMemoryInfo:18,+29
 wotgim-core/src/worker.rs: JobRecord:22,to_json:33,+16
 wotgim-host/build.rs: main:170
-wotgim-host/src/http_server.rs: HostCallbacks:56,HeadlessCallbacks:63,+8
+wotgim-host/src/http_server.rs: HostCallbacks:65,HeadlessCallbacks:72,+8
 wotgim-host/src/main.rs: main:414

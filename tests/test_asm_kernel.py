@@ -52,7 +52,6 @@ class StageTests(unittest.TestCase):
                 asm_kernel.patch_asm_dxbc(b"", stage)
 
 
-@unittest.skipUnless(PACKAGE.is_file(), f"World of Tanks not found at {PACKAGE}")
 def _precise_adds(program):
     words = [int.from_bytes(program[i:i + 4], "little") for i in range(0, len(program), 4)]
     at, count = 2, 0
@@ -63,6 +62,7 @@ def _precise_adds(program):
     return count
 
 
+@unittest.skipUnless(PACKAGE.is_file(), f"World of Tanks not found at {PACKAGE}")
 class BuildTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

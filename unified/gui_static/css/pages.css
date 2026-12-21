@@ -1318,7 +1318,7 @@
 
 .startup-bar {
   position: relative;
-  width: min(260px, 80vw);
+  width: min(300px, 84vw);
   height: 5px;
   mask-image: repeating-linear-gradient(90deg, black 0 11px, transparent 11px 13px);
   background: var(--border);
@@ -1328,18 +1328,112 @@
 .startup-bar-fill {
   position: absolute;
   inset: 0 auto 0 0;
-  width: 40%;
-  background: linear-gradient(90deg, transparent, var(--accent) 80%, var(--gold));
-}
-
-.booting .startup-bar-fill {
-  animation: startup-sweep 1.2s linear -0.3s infinite;
+  width: var(--boot-progress, 12%);
+  background: linear-gradient(90deg, var(--accent), var(--gold));
+  transition: width 0.22s ease;
 }
 
 .startup-detail {
   margin: 12px 0 0;
   font-size: 12.5px;
   color: var(--text-muted);
+}
+
+.startup-steps {
+  list-style: none;
+  margin: 14px 0 0;
+  padding: 6px 12px;
+  width: min(300px, 84vw);
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 2px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: rgba(255, 255, 255, 0.02);
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+
+.startup-step {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 0;
+  opacity: 0.6;
+  transition: opacity 0.18s ease, color 0.18s ease;
+}
+
+.startup-step + .startup-step {
+  border-top: 1px solid rgba(255, 255, 255, 0.05);
+}
+
+.startup-step-label {
+  flex: 1;
+}
+
+.startup-step-state {
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-dim);
+}
+
+.startup-step.is-active {
+  opacity: 1;
+  color: var(--text-main);
+}
+
+.startup-step.is-active .startup-step-state {
+  color: var(--accent-edge);
+}
+
+.startup-step.is-done {
+  opacity: 0.9;
+}
+
+.startup-step.is-done .startup-step-state {
+  color: var(--green);
+}
+
+.startup-step.is-warn {
+  opacity: 0.95;
+  color: var(--amber);
+}
+
+.startup-step.is-warn .startup-step-state {
+  color: var(--amber);
+}
+
+.startup-step-dot {
+  position: relative;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--border-control);
+  flex-shrink: 0;
+}
+
+.startup-step.is-active .startup-step-dot {
+  background: var(--accent);
+  box-shadow: 0 0 6px var(--accent);
+}
+
+.startup-step.is-done .startup-step-dot {
+  background: var(--green);
+}
+
+.startup-step.is-done .startup-step-dot::before {
+  content: "✓";
+  position: absolute;
+  inset: -3px 0 0 0;
+  font-size: 8px;
+  line-height: 14px;
+  text-align: center;
+  color: var(--bg-base);
+  font-weight: 700;
+}
+
+.startup-step.is-warn .startup-step-dot {
+  background: var(--amber);
 }
 
 @keyframes startup-orbit {
@@ -1351,11 +1445,6 @@
   to { opacity: 1; transform: scale(1); }
 }
 
-@keyframes startup-sweep {
-  from { transform: translateX(-100%); }
-  to { transform: translateX(250%); }
-}
-
 @media (prefers-reduced-motion: reduce) {
   /* Keep one local activity cue without zooming or moving the whole screen. */
 
@@ -1365,7 +1454,7 @@
   .booting .startup-ring-outer { animation-duration: 2.4s; }
   .booting .startup-ring-inner,
   .booting .startup-emblem { animation: none; }
-  .booting .startup-bar { display: none; }
+  .startup-bar-fill { transition: none; }
 }
 
 /* Frame Inspector */

@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- **Backend & startup performance:** Added authoritative negative-caching and disk persistence (`attachment_assets.json`) with a single-flight lock for attachment asset resolution (`/api/garage` ~9–10 s → ~15 ms warm), added a 20 s TTL storage usage cache invalidated on job completion and cache clears (`/api/storage` ~1.2–8.5 s → ~6 ms warm), batched SHA-256 cache disk flushes outside the mutex, added concurrent startup cache pre-warming in `wot-gim.exe`, moved `/api/setup` off the blocking boot path, and hardened the loopback HTTP server (64-connection cap, 128-request keep-alive cap, 30 s write timeout, and single-flight `probe-compute`).
+- **Loading screen UX:** Replaced the looping startup bar with a determinate 4-step progress checklist (`Settings & game status`, `Garage & 3D attachments`, `Vehicle catalog`, `Interface`) with live state labels and a shorter splash hold.
+- **Graphics & repo hygiene:** Integrated SSR v3.1 validated history and graphics controls (and retired the Live Oaks planar reflection trial), added a null-resource guard in `fast_taa.cpp`, fixed `@unittest.skipUnless` placement in `tests/test_asm_kernel.py`, and added lint CI + pre-push hooks.
+
 ## 2.0.0-beta.1 (20 December 2026)
 
 ### Release note
