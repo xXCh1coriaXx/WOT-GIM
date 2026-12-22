@@ -2014,7 +2014,7 @@ fn fmt_gib(bytes: u64) -> String {
 
 fn vram_streaming_profile(vram_bytes: u64) -> &'static str {
     let gib = vram_bytes as f64 / (1024.0 * 1024.0 * 1024.0);
-    if vram_bytes == 0 || gib >= 15.0 {
+    if gib >= 15.0 {
         "enthusiast"
     } else if gib >= 7.5 {
         "midrange"

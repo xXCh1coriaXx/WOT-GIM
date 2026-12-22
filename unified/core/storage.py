@@ -9,6 +9,7 @@ import stat
 import threading
 from typing import Any, Callable, Dict, List, Optional, Sequence
 
+from textures.scripts.app_paths import long_path
 from textures.scripts.build_mod import (
     BuildCancelled,
 )
@@ -28,7 +29,7 @@ def _is_link_or_junction(path: str) -> bool:
         return False
     abs_p = os.path.abspath(path)
     return os.path.islink(abs_p) or (
-        os.path.exists(abs_p) and os.path.normcase(os.path.realpath(abs_p)) != os.path.normcase(abs_p)
+        os.path.exists(abs_p) and os.path.normcase(os.path.realpath(abs_p)) != os.path.normcase(long_path(abs_p))
     )
 
 

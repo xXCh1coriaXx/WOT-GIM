@@ -524,6 +524,7 @@ class TestWotDiscovery(unittest.TestCase):
                 {"key": "felice", "wotmod": "wotgim_tank_felice.wotmod", "nation": "italy",
                  "vehicle_dir": "It35_Felice", "enabled": False},
             ]
+            cfg["profile"] = "enthusiast"  # not whatever this PC's graphics card suggests
             wot_discovery.save_config(cfg, cfg_path)
             reloaded = wot_discovery.load_config(cfg_path)
             self.assertEqual(reloaded["game_dir"], game_dir)
