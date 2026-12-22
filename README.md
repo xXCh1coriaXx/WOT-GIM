@@ -177,7 +177,7 @@ Click **Standard (.wotmod only)** on the Graphics page to disable all Game progr
 | **Crisp own-tank shadows** | Game program | Fine contact shadows on your turret, gun, hatches, and 3D attachments. Needs *High-resolution shadows*. |
 | **Experimental SSR v3.1** | Game program | Depth-checked history & subpixel reconstruction for water reflections. Slightly higher GPU cost than SSR v2.7. |
 | **Particle optimization V3** | Mod package | Smoke and fire skip hidden pixels sooner. Remove standalone `WOT-GIM-particles` mods if flagged **Duplicate mod**. |
-| **Fast anti-aliasing** | Game program | Replaces stock TAA with a single faster pass and 0–10 sharpening (stock TAA stays available when off or on fallback). Needs *High-resolution shadows*. |
+| **TAA V6** | Game program | Replaces stock TAA with a single faster pass and 0–10 sharpening (stock TAA stays available when off or on fallback). Needs *High-resolution shadows*. |
 | **Faster bushes** | Game program | Skips occluded bush/grass leaves to lower GPU cost in dense foliage. Needs *High-resolution shadows*. |
 
 ### Essential Controls

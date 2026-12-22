@@ -418,6 +418,7 @@ class ProxyIniTests(unittest.TestCase):
         self.assertIn("; Keep me\nMyOwnKey=500", text.replace("\r\n", "\n"))
         self.assertEqual(spg.load_ini(ini).atlas_scale, 4)
 
+    @unittest.skipUnless((spg.PROJECT_DIR / "dist/proxy/eu_shadow_proxy.ini").is_file(), "needs a built proxy")
     def test_apply_removes_developer_shader_directory(self):
         ini = self.root / spg.INI_REL_PATH
         ini.parent.mkdir()
@@ -455,6 +456,7 @@ class ProxyIniTests(unittest.TestCase):
                        "MaxFrameLatency=2\nLogLevel=1\nPCoresOnly=1\n", encoding="utf-8")
         self.assertTrue(core._proxy_ini_is_generated(spg, ini))
 
+    @unittest.skipUnless((spg.PROJECT_DIR / "dist/proxy/eu_shadow_proxy.ini").is_file(), "needs a built proxy")
     def test_shipped_template_is_recognised(self):
         ini = self.root / "eu_shadow_proxy.ini"
         from shadows.proxy_config import DIST_PROXY_INI

@@ -1045,7 +1045,7 @@ fn handle_get(
             };
             let offset: usize = q("offset").parse::<usize>().unwrap_or(0);
             let listed = list_and_enrich_replays(game_dir, limit, offset);
-            let studio = replay_studio_status(game_dir, &paths.out_dir, &cfg);
+            let studio = replay_studio_status(game_dir, &paths.out_dir, &cfg, &state.app_root);
             let replays_dir = if game_dir.is_empty() {
                 String::new()
             } else {

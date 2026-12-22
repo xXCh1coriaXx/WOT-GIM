@@ -14,6 +14,7 @@ class DiagnosticLogsTests(unittest.TestCase):
     def test_default_keeps_logging_on(self):
         self.assertIs(DEFAULT_SHADOWS_CONFIG["diagnostic_logs"], True)
 
+    @unittest.skipUnless(spg.DIST_CPU_OPT_INI.is_file(), "needs a built CPU optimizer")
     def test_cpu_ini_log_level_rewrite(self):
         raw = spg.DIST_CPU_OPT_INI.read_bytes()
         off = spg.cpu_opt_ini_with_log_level(raw, 0)
@@ -33,6 +34,7 @@ class DiagnosticLogsTests(unittest.TestCase):
         self.assertFalse(vu._logs_match(level, {}))  # missing key means on
         self.assertTrue(vu._logs_match(2, {"diagnostic_logs": True}))
 
+    @unittest.skipUnless(spg.DIST_CPU_OPT_INI.is_file(), "needs a built CPU optimizer")
     def test_cpu_ini_status_reads_log_level(self):
         with tempfile.TemporaryDirectory() as tmp:
             ini = Path(tmp) / "wot_cpu_opt.ini"

@@ -20,7 +20,7 @@ from unified.core import planner as core_planner  # noqa: E402
 
 class VehicleDataCacheTests(unittest.TestCase):
     def setUp(self):
-        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         self.game = root / "game"
         self.mods = self.game / "mods" / "2.4.2.1"
         self.mods.mkdir(parents=True)

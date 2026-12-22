@@ -87,11 +87,11 @@ function openComparisonModal(nextState, renderFn) {
 }
 
 // Fixed offline captures. Never use the active graphics draft or texture cache.
+// What the app installs (V6), sharpness 0: the 7th of 8 captured frames in a row, camera moving.
 const TAA_SCENES = [
-  { file: "Steppes", frame: 3386, name: "Steppes · Railway" },
-  { file: "Formation", frame: 4507, name: "Cliff · Tank formation" },
-  /* full gallery */ { file: "Ruins", frame: 19848, name: "Cliff · Ruins" },
-  /* full gallery */ { file: "Cliff", frame: 19932, name: "Cliff · Village" },
+  { file: "Branches", frame: 28511, name: "Swamp · Trees against the sky" },
+  { file: "Camera", frame: 13397, name: "Swamp · Tank and branches" },
+  /* full gallery */ { file: "Marsh", frame: 21013, name: "Swamp · Grass and far trees" },
 ];
 
 const SSR_SCENES = [
@@ -111,7 +111,6 @@ const SSR_V31_SCENES = [
 function setComparisonLabels(mode) {
   const taa = mode === "taa";
   const ssr = mode === "ssr";
-  $("comparisonTaaLabel").hidden = !taa;
   $("comparisonSsrLabel").hidden = !ssr;
   $("comparisonSsrSourceLabel").hidden = !ssr || $("comparisonSsr").value === "v31";
   $("comparisonMipLabel").hidden = taa || ssr;
@@ -119,20 +118,8 @@ function setComparisonLabels(mode) {
   let left = "Original";
   let right = "Sharper";
   if (taa) {
-    const taaMode = $("comparisonTaa").value;
-    if (taaMode === "v4a") {
-      left = "Stock TSSAA";
-      right = "V4 Neon · 7/10";
-    } else if (taaMode === "v3_v4a") {
-      left = "V3 · 7/10";
-      right = "V4 Neon · 7/10";
-    } else if (taaMode === "quality") {
-      left = "V3 · 7/10";
-      right = "V4 Quality · 7/10";
-    } else {
-      left = "Stock TSSAA";
-      right = "V3 · 7/10";
-    }
+    left = "Stock TSSAA";
+    right = "TAA V6";
   } else if (ssr) {
     const ssrMode = $("comparisonSsr").value;
     left = ssrMode === "gim" ? "Extended SSR" : "Stock SSR shader";
@@ -177,27 +164,17 @@ async function renderSsrComparison(scene) {
 async function renderTaaComparison(scene) {
   const ui = prepareComparisonRender(scene.name, "Loading TAA preview…");
   const url = "/static/taa/" + scene.file;
-  // Both pairs use the same captured game grading pass and share the V3 reference.
-  const taaMode = $("comparisonTaa").value;
-  const [leftFile, rightFile] = taaMode === "v4a"
-    ? ["-Stock.webp", "-V4A-7.webp"]
-    : taaMode === "v3_v4a"
-      ? ["-V3-7.webp", "-V4A-7.webp"]
-      : taaMode === "quality"
-        ? ["-V3-7.webp", "-V4-7.webp"]
-        : ["-Stock.webp", "-V3-7.webp"];
   const { left, right } = ui.stage.dataset;
   const [before, after] = await Promise.allSettled([
-    loadTextureImage(url + leftFile, left, ui.signal),
-    loadTextureImage(url + rightFile, right, ui.signal),
+    loadTextureImage(url + "-Stock.webp", left, ui.signal),
+    loadTextureImage(url + "-V6.webp", right, ui.signal),
   ]);
   if (ui.signal.aborted || !$("textureComparison").open) return;
   const messages = [];
   if (!before.value) messages.push(left + " preview unavailable.");
   if (!after.value) messages.push(right + " preview unavailable.");
   finalizeComparisonImages(ui, before.value, left, after.value, right, messages);
-  const note = taaMode === "stock" ? "Offline preview · Game color grading" : "Experimental still · Game color grading";
-  ui.details.textContent = note + " · Frame " + scene.frame + " · 2560 × 1369 · " + ui.details.textContent;
+  ui.details.textContent = "Offline preview · Game color grading · Frame " + scene.frame + " · 2560 × 1369 · " + ui.details.textContent;
 }
 
 export function openTextureComparison(textures, index) {
@@ -345,14 +322,8 @@ async function renderTextureComparison() {
 
 export function bindComparisonDialog() {
   $("compareTaa").addEventListener("click", () => {
-    $("comparisonTaa").value = "v4a";
     setComparisonLabels("taa");
     openComparisonModal({ taa: true, textures: TAA_SCENES, index: 0, pan: [0, 0] }, renderTextureComparison);
-  });
-  $("comparisonTaa").addEventListener("change", () => {
-    if (!comparison?.taa) return;
-    setComparisonLabels("taa");
-    renderTextureComparison();
   });
   $("compareSsr").addEventListener("click", () => {
     $("comparisonSsr").value = "v31";

@@ -404,8 +404,8 @@
             <label class="option-main">
               <input type="checkbox" role="switch" id="shFastTaa" aria-describedby="shFastTaaDesc" />
               <span class="option-text">
-                <strong>Fast anti-aliasing</strong>
-                <span class="option-desc" id="shFastTaaDesc">Replaces the game's anti-aliasing with one faster pass: less ghosting behind moving tanks, no smoke trails, and adjustable sharpening. <span class="option-cost">Needs High-resolution shadows. Not yet measured in game.</span></span>
+                <strong>TAA V6</strong>
+                <span class="option-desc" id="shFastTaaDesc">Replaces the game's anti-aliasing. Leaves, branches and wires stay finer and flicker less while the camera moves, for about the same GPU time. <span class="option-cost">Needs High-resolution shadows and about 70 MB of video memory at 1440p. Measured on saved frames only.</span></span>
                 <small class="field-hint warn" id="shFastTaaHint" hidden></small>
               </span>
             </label>
@@ -414,7 +414,7 @@
               <label for="shTaaSharpness">Sharpness <output id="shTaaSharpnessValue" for="shTaaSharpness">0</output></label>
               <input type="range" id="shTaaSharpness" min="0" max="10" step="1" value="0" aria-describedby="shTaaSharpnessDesc" />
               <button class="btn btn-secondary btn-sm" type="button" id="compareTaa" aria-haspopup="dialog">Compare TAA</button>
-              <small class="muted" id="shTaaSharpnessDesc">0 = none, 10 = strongest. Compare Stock, V3 and V4 Neon at 7/10. Previews only.</small>
+              <small class="muted" id="shTaaSharpnessDesc">0 = none, 10 = strongest. The comparison shows sharpness 0.</small>
             </div>
           </div>
           <div class="option" data-option="foliage_cull">
@@ -1052,14 +1052,6 @@
             <option value="split">Split</option>
             <option value="vanilla">Original</option>
             <option value="upscaled">Sharper</option>
-          </select>
-        </label>
-        <label id="comparisonTaaLabel" hidden>Compare
-          <select id="comparisonTaa">
-            <option value="v4a">Stock vs V4 Neon</option>
-            <option value="stock">Stock vs V3</option>
-            <option value="v3_v4a">V3 vs V4 Neon</option>
-            <option value="quality">V3 vs V4 Quality</option>
           </select>
         </label>
         <label id="comparisonSsrLabel" hidden>Compare

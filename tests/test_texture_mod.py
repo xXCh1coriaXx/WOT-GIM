@@ -524,6 +524,7 @@ class TestWotDiscovery(unittest.TestCase):
                 {"key": "felice", "wotmod": "wotgim_tank_felice.wotmod", "nation": "italy",
                  "vehicle_dir": "It35_Felice", "enabled": False},
             ]
+            cfg["profile"] = "enthusiast"  # not whatever this PC's graphics card suggests
             wot_discovery.save_config(cfg, cfg_path)
             reloaded = wot_discovery.load_config(cfg_path)
             self.assertEqual(reloaded["game_dir"], game_dir)
@@ -574,6 +575,7 @@ class TestModelMergingAndParallelBuild(unittest.TestCase):
             with mock.patch("textures.scripts.dml_upscaler.ONNX_MODELS_DIR", tmp):
                 self.assertEqual(wot_discovery.list_installed_models(), ["a", "b"])
 
+    @unittest.skipUnless(os.path.isfile(build_mod.DEFAULT_TEXCONV), "needs tools/texconv.exe")
     def test_parallel_build_texture_wotmod_mocked(self):
         from PIL import Image
 

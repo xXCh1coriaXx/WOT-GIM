@@ -1,10 +1,10 @@
 # CODE_MAP
 
 ## unified/
-core/config.py: normalize_shadows:25,effective_compute_mode:46,+1
+core/config.py: normalize_shadows:25,effective_compute_mode:47,+1
 core/deployer.py: ClientDeploymentTarget:82,apply_native_profile:115,+4
 core/errors.py: ErrorCode:8,GimError:24,+8
-core/migrations.py: migrate_config_dict:123,backup_config_file:181,+1
+core/migrations.py: migrate_config_dict:124,backup_config_file:182,+1
 core/planner.py: particle_override_conflicts:80,core_archive_matches:141,+13
 core/publish.py: Package:43,meta_owner:49,+12
 core/recipe.py: client_matches_manifest:58,effective_core_shadows:69,+1
@@ -41,11 +41,11 @@ replay_lab/studio/tank.py: clear_cache:43,detect_cupola:122,+10
 replay_lab/studio_art.py: dds:26,font:41,+1
 running_instances.py: running_process_names:85,is_process_running:104,+4
 setup_assistant.py: directml_version:55,webview2_version:77,+5
-types.py: ShadowsConfig:6,Config:28,+2
+types.py: ShadowsConfig:6,Config:29,+2
 unified_core.py: main:109
 uninstall_restore.py: main:8
-verify_unified.py: get_git_info:92,get_unified_status:603,+2
-worker.py: build_parser:931,main:996
+verify_unified.py: get_git_info:92,get_unified_status:608,+2
+worker.py: build_parser:943,main:1010
 
 ## textures/scripts/
 app_paths.py: is_installed:46,resolve_data_root:51,+6
@@ -82,7 +82,7 @@ patch_water_effects.py: count_water_delta_selectors:105,patch_trackslip_bytes:17
 patch_xml_optimizations.py: has_4k_texture_mods:167,inspect_engine_config:245,+9
 profile_apply.py: shader_resources:78,shader_variant:84,+13
 profile_transaction.py: profile_lock:18,read_file:34,+1
-proxy_config.py: ProxySettings:28,load_ini:59,+1
+proxy_config.py: ProxySettings:28,load_ini:60,+1
 resource_probe.py: compile_resource_probe:43
 shadow_kernel.py: FilterRegisters:41,StockLayout:62,+3
 terrain_kernel.py: patch_terrain_dxbc:27
@@ -98,26 +98,26 @@ shaders.py: game_files:26,stock_shader:39,+7
 ## unified/gui_static/
 app.js: -
 comparison.js: loadTextureImage:5,syncViewportPannable:21,+14
-js/api.js: getSession:3,apiFetch:22,+1
+js/api.js: getSession:3,apiFetch:23,+2
 js/apply.js: countGraphicsOptions:8,joinNames:12,+16
 js/core.js: cloneConfig:26,arraysEqual:30,+29
 js/dashboard.js: -
 js/draft.js: -
 js/events.js: -
-js/graphics_schema.js: getGraphicsSchema:283,programOptionKeys:287,+2
+js/graphics_schema.js: getGraphicsSchema:298,programOptionKeys:302,+2
 js/inspector.js: -
 js/replay_list.js: replayDate:13,pad2:23,+17
 js/replays.js: -
 js/settings.js: setRadio:25,radioValue:29,+40
 js/settings_model.js: nextSettingsSection:9,setupNeedsAttention:23,+11
 js/shadows.js: -
-js/shell.js: historyPayload:20,replaceHistoryState:30,+32
+js/shell.js: historyPayload:21,replaceHistoryState:31,+32
 js/state.js: escapeHtml:66,formatBytes:74,+2
 js/tanks.js: romanTier:18,nationLabel:23,+9
 js/vehicles.js: -
 
 ## rust/crates/
-wotgim-core/src/config.rs: config_io_lock:56,fixed_models_json:60,+28
+wotgim-core/src/config.rs: config_io_lock:57,fixed_models_json:61,+28
 wotgim-core/src/dds.rs: DdsHeader:12,encoding_name:25,+18
 wotgim-core/src/error.rs: ErrorCode:9,as_str:26,+13
 wotgim-core/src/install_health.rs: install_health:19
@@ -125,12 +125,12 @@ wotgim-core/src/lib.rs: version:17
 wotgim-core/src/migrate.rs: migrate_config_value:108,backup_config_file:180,+1
 wotgim-core/src/packed_xml.rs: BwValue:23,as_str:34,+14
 wotgim-core/src/paths.rs: StoragePaths:16,DirUsage:25,+27
-wotgim-core/src/pkg_index.rs: VehicleCatalogEntry:21,TankTextureInfo:32,+19
+wotgim-core/src/pkg_index.rs: VehicleCatalogEntry:22,TankTextureInfo:33,+19
 wotgim-core/src/replays.rs: BattleResult:22,ReplayMetadata:30,+7
 wotgim-core/src/schema.rs: GraphicsOptionDef:12,GraphicsSchema:40,+16
-wotgim-core/src/status.rs: sha256_file_cached:89,flush_sha256_cache:121,+18
+wotgim-core/src/status.rs: sha256_file_cached:90,flush_sha256_cache:122,+20
 wotgim-core/src/win32.rs: DxgiAdapterInfo:7,ProcessMemoryInfo:18,+29
 wotgim-core/src/worker.rs: JobRecord:22,to_json:33,+16
 wotgim-host/build.rs: main:170
-wotgim-host/src/http_server.rs: HostCallbacks:65,HeadlessCallbacks:72,+8
+wotgim-host/src/http_server.rs: HostCallbacks:66,HeadlessCallbacks:73,+8
 wotgim-host/src/main.rs: main:414

@@ -440,7 +440,14 @@ pub fn dir_size_and_free(raw: &str) -> DirUsage {
     let is_symlink = fs::symlink_metadata(p)
         .map(|m| m.file_type().is_symlink())
         .unwrap_or(false);
-    let is_link = is_symlink || normcase(&realpath) != normcase(&abs_path);
+    // An 8.3 short name (RUNNER~1) differs from its real path without being a link.
+    let is_link = if abs_path.contains('~') {
+        Path::new(&abs_path)
+            .ancestors()
+            .any(|a| fs::symlink_metadata(a).is_ok_and(|m| m.file_type().is_symlink()))
+    } else {
+        is_symlink || normcase(&realpath) != normcase(&abs_path)
+    };
     let (used_bytes, file_count) = if exists {
         scan_dir_usage(p)
     } else {
@@ -747,11 +754,14 @@ pub fn detect_client_paths(game_dir: &str) -> ClientPaths {
         source,
     };
 
-    if let Ok(mut guard) = cache.lock() {
-        if guard.len() > 32 {
-            guard.clear();
+    // An invalid result is not cached: the key does not see packages appearing later.
+    if info.valid {
+        if let Ok(mut guard) = cache.lock() {
+            if guard.len() > 32 {
+                guard.clear();
+            }
+            guard.insert(cache_key, info.clone());
         }
-        guard.insert(cache_key, info.clone());
     }
     info
 }

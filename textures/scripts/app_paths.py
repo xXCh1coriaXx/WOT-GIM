@@ -168,6 +168,16 @@ def _scan_dir_usage(root: str) -> tuple[int, int]:
     return used_bytes, file_count
 
 
+def long_path(path: str) -> str:
+    """Expand 8.3 short names (RUNNER~1) without following links."""
+    if os.name != "nt" or "~" not in path:
+        return path
+    import ctypes
+
+    buf = ctypes.create_unicode_buffer(32768)
+    return buf.value if ctypes.windll.kernel32.GetLongPathNameW(path, buf, len(buf)) else path
+
+
 def dir_size_and_free(path: str) -> Dict[str, Any]:
     """Inspect a directory's size, file count, link status, and drive free space."""
     if not path or not isinstance(path, str) or not path.strip():
@@ -184,7 +194,7 @@ def dir_size_and_free(path: str) -> Dict[str, Any]:
     abs_path = _expand_abspath(path)
     realpath = os.path.realpath(abs_path)
     exists = os.path.isdir(abs_path)
-    is_link = os.path.islink(abs_path) or os.path.normcase(realpath) != os.path.normcase(abs_path)
+    is_link = os.path.islink(abs_path) or os.path.normcase(realpath) != os.path.normcase(long_path(abs_path))
     used_bytes, file_count = _scan_dir_usage(abs_path) if exists else (0, 0)
 
     probe = abs_path
