@@ -124,7 +124,9 @@ impl AppError {
             "code": self.code.as_str(),
         });
         if let Some(ref d) = self.details {
-            obj.as_object_mut().unwrap().insert("details".into(), d.clone());
+            if let Some(map) = obj.as_object_mut() {
+                map.insert("details".into(), d.clone());
+            }
         }
         obj
     }

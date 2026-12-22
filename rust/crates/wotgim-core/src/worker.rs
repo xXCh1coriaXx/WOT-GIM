@@ -5,13 +5,13 @@
 use crate::error::{AppError, AppResult, ErrorCode};
 use serde_json::{json, Value};
 use std::collections::VecDeque;
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const SSE_HISTORY_CAP: usize = 256;
 const SYNC_WORKER_TIMEOUT: Duration = Duration::from_secs(60);
@@ -787,34 +787,94 @@ pub fn run_worker_sync_with_stdin(
         cmd.creation_flags(CREATE_NO_WINDOW);
     }
 
+    run_command_with_timeout(cmd, stdin_payload, SYNC_WORKER_TIMEOUT)
+}
+
+fn kill_process_tree(child: &mut Child) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let _ = Command::new("taskkill")
+            .args(["/PID", &child.id().to_string(), "/T", "/F"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .creation_flags(CREATE_NO_WINDOW)
+            .status();
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+fn run_command_with_timeout(
+    mut cmd: Command,
+    stdin_payload: Option<&Value>,
+    timeout: Duration,
+) -> AppResult<Value> {
     let mut child = cmd
         .spawn()
         .map_err(|e| AppError::worker(format!("Failed to launch worker: {e}")))?;
 
-    if let Some(payload) = stdin_payload {
-        if let Some(mut stdin) = child.stdin.take() {
-            let bytes = serde_json::to_vec(payload).unwrap_or_else(|_| b"{}".to_vec());
+    let mut stdout_pipe = child.stdout.take();
+    let mut stderr_pipe = child.stderr.take();
+    // Write stdin on a dedicated thread so large payloads cannot deadlock stdout/stderr pipes.
+    let stdin_handle = stdin_payload.and_then(|payload| {
+        let mut stdin = child.stdin.take()?;
+        let bytes = serde_json::to_vec(payload).unwrap_or_else(|_| b"{}".to_vec());
+        Some(thread::spawn(move || {
             let _ = stdin.write_all(&bytes);
+        }))
+    });
+    let stdout_handle = thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(ref mut out) = stdout_pipe {
+            let _ = out.read_to_end(&mut buf);
         }
-    }
-
-    let (tx, rx) = mpsc::channel();
-    thread::spawn(move || {
-        let _ = tx.send(child.wait_with_output());
+        buf
+    });
+    let stderr_handle = thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(ref mut err) = stderr_pipe {
+            let _ = err.read_to_end(&mut buf);
+        }
+        buf
     });
 
-    let output = match rx.recv_timeout(SYNC_WORKER_TIMEOUT) {
-        Ok(Ok(out)) => out,
-        Ok(Err(e)) => return Err(AppError::worker(format!("Worker wait failed: {e}"))),
-        Err(_) => {
-            return Err(AppError::worker(format!(
-                "Worker timed out after {}s",
-                SYNC_WORKER_TIMEOUT.as_secs()
-            )))
+    let deadline = Instant::now() + timeout;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(st)) => break st,
+            Ok(None) if Instant::now() < deadline => thread::sleep(Duration::from_millis(25)),
+            Ok(None) => {
+                // Kill entire process tree and reap; detach pipe threads as a final safeguard.
+                kill_process_tree(&mut child);
+                drop(stdout_handle);
+                drop(stderr_handle);
+                drop(stdin_handle);
+                return Err(AppError::worker(format!(
+                    "Worker timed out after {}s",
+                    timeout.as_secs()
+                )));
+            }
+            Err(e) => {
+                kill_process_tree(&mut child);
+                drop(stdout_handle);
+                drop(stderr_handle);
+                drop(stdin_handle);
+                return Err(AppError::worker(format!("Worker wait failed: {e}")));
+            }
         }
     };
 
-    let stdout = String::from_utf8_lossy(&output.stdout);
+    if let Some(h) = stdin_handle {
+        let _ = h.join();
+    }
+    let stdout_bytes = stdout_handle.join().unwrap_or_default();
+    let stderr_bytes = stderr_handle.join().unwrap_or_default();
+
+    let stdout = String::from_utf8_lossy(&stdout_bytes);
+    let stderr = String::from_utf8_lossy(&stderr_bytes);
     let mut last_result: Option<Value> = None;
     let mut last_error: Option<AppError> = None;
     for line in stdout.lines() {
@@ -854,8 +914,8 @@ pub fn run_worker_sync_with_stdin(
     }
     Err(AppError::worker(format!(
         "Worker exited with status {:?}: {}",
-        output.status.code(),
-        String::from_utf8_lossy(&output.stderr).trim()
+        status.code(),
+        stderr.trim()
     )))
 }
 
@@ -866,6 +926,30 @@ pub fn run_worker_sync(app_root: &Path, config_path: &Path, args: &[&str]) -> Ap
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sync_worker_kills_on_timeout_and_avoids_stdin_deadlock() {
+        let py = find_python_executable(Path::new("."));
+        let mut sleep_cmd = Command::new(&py);
+        sleep_cmd
+            .args(["-c", "import time; time.sleep(30)"])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        let start = Instant::now();
+        let err = run_command_with_timeout(sleep_cmd, None, Duration::from_millis(300)).unwrap_err();
+        assert!(err.message.contains("timed out"), "unexpected error: {}", err.message);
+        assert!(start.elapsed() < Duration::from_secs(5), "timeout took too long: {:?}", start.elapsed());
+
+        let big = json!({"blob": "x".repeat(200_000)});
+        let mut echo_cmd = Command::new(&py);
+        echo_cmd
+            .args(["-c", "import json, sys; print(json.dumps({'event':'result','len':len(sys.stdin.read())}))"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        let res = run_command_with_timeout(echo_cmd, Some(&big), Duration::from_secs(5)).unwrap();
+        assert!(res["len"].as_u64().unwrap() > 200_000);
+    }
 
     #[test]
     fn idle_disconnect_removes_only_its_queue() {

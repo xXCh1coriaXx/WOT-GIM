@@ -3,7 +3,7 @@ import { graphicsOptionKeys, programOptionKeys } from "./graphics_schema.js";
 // The one place that decides what the apply area says. It is a pure function of its inputs, so the hero on
 // the Garage page and the compact bar on every other page both render the same answer (see shell.js).
 
-export const GRAPHICS_OPTION_KEYS = graphicsOptionKeys();
+export const GRAPHICS_OPTION_KEYS = graphicsOptionKeys().filter((key) => key !== "ssr_v2");
 
 export function countGraphicsOptions(shadows) {
   return GRAPHICS_OPTION_KEYS.filter((key) => Boolean(shadows?.[key])).length;

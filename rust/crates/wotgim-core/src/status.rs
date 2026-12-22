@@ -217,8 +217,30 @@ pub fn garage_snapshot_path() -> PathBuf {
     local_appdata_wotgim().join("garage_snapshot.json")
 }
 
+static GARAGE_SNAPSHOT_CACHE: OnceLock<Mutex<Option<(String, u64, u128, Value)>>> = OnceLock::new();
+static GARAGE_MATCH_CACHE: OnceLock<Mutex<Option<((String, String, String, u64, u128), Value)>>> = OnceLock::new();
+
+pub fn invalidate_garage_cache() {
+    if let Some(m) = GARAGE_MATCH_CACHE.get() {
+        *m.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    }
+    if let Some(s) = GARAGE_SNAPSHOT_CACHE.get() {
+        *s.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    }
+}
+
 pub fn load_garage_snapshot() -> Option<Value> {
     let path = garage_snapshot_path();
+    let (sz, mt) = file_stat_token(&path)?;
+    let norm = normcase(&path.to_string_lossy());
+    let cache = GARAGE_SNAPSHOT_CACHE.get_or_init(|| Mutex::new(None));
+    if let Ok(g) = cache.lock() {
+        if let Some((ref cp, csz, cmt, ref val)) = *g {
+            if cp == &norm && csz == sz && cmt == mt {
+                return Some(val.clone());
+            }
+        }
+    }
     let raw = fs::read_to_string(&path).ok()?;
     let data: Value = serde_json::from_str(&raw).ok()?;
     if data.get("version").and_then(|v| v.as_i64()) != Some(1) {
@@ -226,6 +248,9 @@ pub fn load_garage_snapshot() -> Option<Value> {
     }
     if !data.get("vehicles").map(|v| v.is_array()).unwrap_or(false) {
         return None;
+    }
+    if let Ok(mut g) = cache.lock() {
+        *g = Some((norm, sz, mt, data.clone()));
     }
     Some(data)
 }
@@ -285,6 +310,20 @@ pub fn garage_summary() -> Value {
 }
 
 pub fn match_garage_snapshot(game_dir: &str) -> Value {
+    let path = garage_snapshot_path();
+    let stat_tok = file_stat_token(&path);
+    let client_ver = detect_client_paths(game_dir).version;
+    let cache_key = stat_tok.map(|(sz, mt)| (normcase(game_dir), client_ver.clone(), normcase(&path.to_string_lossy()), sz, mt));
+    if let Some(ref key) = cache_key {
+        let cache = GARAGE_MATCH_CACHE.get_or_init(|| Mutex::new(None));
+        if let Ok(g) = cache.lock() {
+            if let Some((ref ck, ref val)) = *g {
+                if ck == key {
+                    return val.clone();
+                }
+            }
+        }
+    }
     let Some(snap) = load_garage_snapshot() else {
         return json!({
             "available": false,
@@ -497,7 +536,7 @@ pub fn match_garage_snapshot(game_dir: &str) -> Value {
         .map(Value::String)
         .collect();
 
-    json!({
+    let result = json!({
         "available": true,
         "attachments_available": snap.get("attachments_available").and_then(|v| v.as_bool()).unwrap_or(false),
         "updated_at": snap.get("updated_at").cloned().unwrap_or(Value::Null),
@@ -506,6 +545,61 @@ pub fn match_garage_snapshot(game_dir: &str) -> Value {
         "equipped_camos": Value::Object(equipped_map),
         "equipped_camo_entries": equipped_entries,
         "missing_equipped_camos": missing_vec,
+    });
+    if let Some(key) = cache_key {
+        let cache = GARAGE_MATCH_CACHE.get_or_init(|| Mutex::new(None));
+        if let Ok(mut g) = cache.lock() {
+            *g = Some((key, result.clone()));
+        }
+    }
+    result
+}
+
+/// Lightweight Camera Studio package check (avoids full `get_unified_status()` scan).
+pub fn replay_studio_status(game_dir: &str, out_dir: &str, cfg: &Value) -> Value {
+    let info = detect_client_paths(game_dir);
+    let mods_dir = if info.valid { info.mods_dir } else { String::new() };
+    let repo_p = Path::new(out_dir).join(REPLAY_STUDIO_WOTMOD);
+    let client_p = if mods_dir.is_empty() {
+        PathBuf::new()
+    } else {
+        Path::new(&mods_dir).join(REPLAY_STUDIO_WOTMOD)
+    };
+    let built = repo_p.is_file();
+    let installed = !mods_dir.is_empty() && client_p.is_file();
+    let repo_size = if built { fs::metadata(&repo_p).map(|m| m.len()).unwrap_or(0) } else { 0 };
+    let client_size = if installed { fs::metadata(&client_p).map(|m| m.len()).unwrap_or(0) } else { 0 };
+    let size = if built { repo_size } else { client_size };
+    let synced = built
+        && installed
+        && repo_size == client_size
+        && sha256_file_cached(&repo_p)
+            .zip(sha256_file_cached(&client_p))
+            .map(|(a, b)| a == b)
+            .unwrap_or(false);
+    let enabled = cfg.get("replay_cam_enabled").and_then(|v| v.as_bool()).unwrap_or(true);
+    let action = if enabled {
+        if !built {
+            "build"
+        } else if !synced {
+            "sync"
+        } else {
+            ""
+        }
+    } else if installed {
+        "remove"
+    } else {
+        ""
+    };
+    json!({
+        "enabled": enabled,
+        "wotmod": REPLAY_STUDIO_WOTMOD,
+        "built": built,
+        "installed": installed,
+        "synced": synced,
+        "size": size,
+        "action": action,
+        "error": "",
     })
 }
 

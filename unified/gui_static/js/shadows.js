@@ -113,12 +113,26 @@ import { getGraphicsSchema, programOptionKeys } from "./graphics_schema.js";
     mod: ["Mod package", "Only a .wotmod package in the mods folder"],
   };
 
-  // Once, at start: a neutral badge after each option's name says which kind it is.
+  // Options that are still experimental (single UI source of truth for badges and pending-changes summary).
+  export const EXPERIMENTAL_OPTIONS = new Set([
+    "own_tank_sss",
+    "sharp_scenery_shadows",
+    "ssr_v3",
+    "particle_optimization",
+    "fast_taa",
+    "foliage_cull",
+  ]);
+
+  // Once, at start: neutral tier badges (plus amber Experimental badge) after each option's name.
   export function renderTierBadges() {
     document.querySelectorAll("#panel-shadows .option[data-option]").forEach((option) => {
-      const [label, title] = TIERS[GAME_PROGRAM_OPTIONS.includes(option.dataset.option) ? "program" : "mod"];
+      const key = option.dataset.option;
+      const [label, title] = TIERS[GAME_PROGRAM_OPTIONS.includes(key) ? "program" : "mod"];
+      const exp = EXPERIMENTAL_OPTIONS.has(key)
+        ? ` <span class="pill-badge pill-amber tier-badge" title="Still being tested. Off by default.">Experimental</span>`
+        : "";
       option.querySelector(".option-text strong")?.insertAdjacentHTML("beforeend",
-        ` <span class="pill-badge pill-neutral tier-badge" title="${title}">${label}</span>`);
+        ` <span class="pill-badge pill-neutral tier-badge" title="${title}">${label}</span>${exp}`);
     });
   }
 

@@ -9,6 +9,7 @@ import { renderAttachmentPackage, renderCamoCatalog, switchVehicleView } from ".
 import { loadReplayLab, pauseF10Polling } from "./replays.js";
 import { inspector, loadInspector } from "./inspector.js";
 import { loadDiagnostics, loadSetup, loadStorage, showSettingsSection } from "./settings.js";
+import { EXPERIMENTAL_OPTIONS } from "./shadows.js";
 
 // The page frame: tabs and sub-pages, the Tools menu, the game status, the confirm dialog and the apply area.
 
@@ -486,7 +487,7 @@ function renderGraphicsChanges(model) {
       if (Boolean(saved[key]) === Boolean(draft[key])) continue;
       const label = option.querySelector("strong").firstChild.textContent.trim();
       // Experimental options stay marked in the last summary before Apply.
-      const tag = option.closest("#gpanelExperimental") ? " (experimental)" : "";
+      const tag = EXPERIMENTAL_OPTIONS.has(key) ? " (experimental)" : "";
       rows.push([label + tag, draft[key] ? "Off → On" : "On → Off"]);
     }
     const before = saved.atlas_scale ?? 3;
@@ -499,7 +500,12 @@ function renderGraphicsChanges(model) {
   const summary = $("graphicsChanges");
   const html = rows.map(([label, change]) =>
     `<p><strong>${escapeHtml(label)}</strong><span>${escapeHtml(change)}</span></p>`).join("");
-  const message = html || `<p class="muted">${escapeHtml(model.kind === "up-to-date" ? "No pending changes" : model.text || model.title)}</p>`;
+  const fallbackText = model.kind === "up-to-date"
+    ? "No pending changes"
+    : model.kind === "changes"
+      ? "Saved changes are ready to apply in the bar below."
+      : model.text || model.title;
+  const message = html || `<p class="muted">${escapeHtml(fallbackText)}</p>`;
   if (summary._signature !== message) {
     summary.innerHTML = message;
     summary._signature = message;
