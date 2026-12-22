@@ -1867,15 +1867,17 @@ pub fn storage_payload(
             };
             usage.insert(key.to_string(), entry);
         }
-        body.as_object_mut()
-            .unwrap()
-            .insert("usage".into(), Value::Object(usage));
+        if let Some(map) = body.as_object_mut() {
+            map.insert("usage".into(), Value::Object(usage));
+        }
     }
     if include_game_dirs {
-        body.as_object_mut().unwrap().insert(
-            "detected_game_dirs".into(),
-            Value::Array(find_game_dirs().into_iter().map(Value::String).collect()),
-        );
+        if let Some(map) = body.as_object_mut() {
+            map.insert(
+                "detected_game_dirs".into(),
+                Value::Array(find_game_dirs().into_iter().map(Value::String).collect()),
+            );
+        }
     }
     body
 }

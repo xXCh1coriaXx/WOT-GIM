@@ -905,7 +905,10 @@ pub fn merge_config_patch(disk: &Value, payload: &Value) -> Result<MergeResult, 
             if !cand_obj.get(k).map(|v| v.is_object()).unwrap_or(false) {
                 cand_obj.insert(k.clone(), Value::Object(Map::new()));
             }
-            let cand_sub = cand_obj.get_mut(k).and_then(|v| v.as_object_mut()).unwrap();
+            let cand_sub = cand_obj
+                .get_mut(k)
+                .and_then(|v| v.as_object_mut())
+                .ok_or_else(|| format!("Config field '{k}' must be an object"))?;
             for (sub_k, new_sub_v) in sub_patch {
                 if diverged {
                     let disk_v = disk_sub.get(sub_k);
@@ -971,10 +974,12 @@ pub fn merge_config_patch(disk: &Value, payload: &Value) -> Result<MergeResult, 
     let cand_tanks = cand_obj
         .get_mut("tanks")
         .and_then(|v| v.as_array_mut())
-        .unwrap();
+        .ok_or_else(|| "Config field 'tanks' must be a list".to_string())?;
 
     for (key, fields_val) in tanks_patch {
-        let fields = fields_val.as_object().unwrap();
+        let fields = fields_val
+            .as_object()
+            .ok_or_else(|| format!("tanks_patch.{key} must be an object"))?;
         let Some(&disk_tank) = disk_by_key.get(key) else {
             if diverged || force {
                 conflicts.push(json!({
@@ -1021,7 +1026,9 @@ pub fn merge_config_patch(disk: &Value, payload: &Value) -> Result<MergeResult, 
     }
 
     for added in tanks_add {
-        let added_map = added.as_object().unwrap();
+        let added_map = added
+            .as_object()
+            .ok_or_else(|| "Added tank must be an object".to_string())?;
         let key = added_map
             .get("key")
             .and_then(|v| v.as_str())
@@ -1061,7 +1068,9 @@ pub fn merge_config_patch(disk: &Value, payload: &Value) -> Result<MergeResult, 
 
     let mut remove_set = HashSet::new();
     for key_val in tanks_remove {
-        let key = key_val.as_str().unwrap();
+        let key = key_val
+            .as_str()
+            .ok_or_else(|| "Removed tank key must be a string".to_string())?;
         if let Some(&disk_tank) = disk_by_key.get(key) {
             if diverged {
                 let base_tank = base_by_key.get(key).copied();
