@@ -207,7 +207,7 @@ export const DEFAULT_GRAPHICS_SCHEMA = {
       dom_id: "shFastTaa",
       hint_id: "shFastTaaHint",
       dependency_hint: "Turn on High-resolution shadows first.",
-      label: "Fast anti-aliasing",
+      label: "TAA V6",
     },
     {
       key: "taa_sharpness",
@@ -221,7 +221,7 @@ export const DEFAULT_GRAPHICS_SCHEMA = {
       requires: ["universal_atlas", "fast_taa"],
       shader_members: [],
       dom_id: "shTaaSharpness",
-      label: "Anti-aliasing sharpness",
+      label: "TAA V6 sharpness",
     },
     {
       key: "foliage_cull",

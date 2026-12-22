@@ -5,6 +5,7 @@
 #define NOMINMAX
 #endif
 
+#include <algorithm>
 #include <windows.h>
 #include <d3d11.h>
 #include <d3d11_1.h>
@@ -547,19 +548,66 @@ bool RunSssFrame(SssRig& rig, SssEnd end, const int (*probes)[2], int probeCount
 int SssRed(uint32_t texel) { return static_cast<int>((texel >> 16) & 0xffu); }
 
 // Fast TAA: the game's taa#9, #1 and #10 (real bytecode from the client) through the proxy on a flat scene.
-// mode 0 = FastTAA=0: the game's passes run. 1 = FastTAA=1, TAAJitter=16: #9 is skipped (its target keeps a sentinel)
-// although the game maps a constant buffer before #1, the history counts its samples, and the offset table (a copy in
-// this EXE) goes through 16 positions and back. 2 = FastTAA=1 with a copy just before #1: #9 must be drawn after all.
-// In mode 1 the screen size changes after 8 frames (new depth textures, history starts over) and the camera cuts from a
-// near to a far scene after 12 (the kept depth must drop the history).
+// mode 0 = FastTAA=0: the game's passes run. 1 = FastTAA=1, TAAJitter=16: V6. #9 is skipped (its target keeps a
+// sentinel) although the game maps a constant buffer before #1, the game's history stays untouched, and the offset table
+// (a copy in this EXE) goes through 16 positions and back. 2 = FastTAA=1 with a copy just before #1: #9 must be drawn
+// after all. 3 and 4 = as 1, but V6's textures or shaders cannot be made: V5.5.2 runs and counts samples in the game's history.
+// In modes 1, 3 and 4 the screen size changes after 8 frames (new textures, history starts over) and the camera cuts from
+// a near to a far, 10 % brighter scene after 12 (the kept depth must drop the history).
+// V6 then sees the light fade by 30 % and stand still: the whole picture, its border too, must end up at the scene's colour
+// (8-bit history without a changing dither stops short, by a different amount in each pixel).
 // Every mode gives the flat scene back and leaves the game's state as it was bound.
 alignas(16) volatile float g_jitterTable[8] = {-0.125f, -0.375f, 0.375f, -0.125f, 0.125f, 0.375f, -0.375f, 0.125f};
 
+HRESULT STDMETHODCALLTYPE FailComputeShader(ID3D11Device*, const void*, SIZE_T, ID3D11ClassLinkage*, ID3D11ComputeShader**) {
+    return E_OUTOFMEMORY;
+}
+
+using CreateTexture2DFn = HRESULT(STDMETHODCALLTYPE*)(ID3D11Device*, const D3D11_TEXTURE2D_DESC*,
+                                                     const D3D11_SUBRESOURCE_DATA*, ID3D11Texture2D**);
+CreateTexture2DFn g_createTexture2D = nullptr;
+
+HRESULT STDMETHODCALLTYPE FailUavTexture(ID3D11Device* device, const D3D11_TEXTURE2D_DESC* desc,
+                                         const D3D11_SUBRESOURCE_DATA* data, ID3D11Texture2D** texture) {
+    return desc->BindFlags & D3D11_BIND_UNORDERED_ACCESS ? E_OUTOFMEMORY : g_createTexture2D(device, desc, data, texture);
+}
+
+// Swaps one method of the system's device, which the proxy's device calls. All its devices share the table.
+bool ReplaceDeviceMethod(int slot, void* replacement, void** original) {
+    wchar_t path[MAX_PATH];
+    const UINT n = GetSystemDirectoryW(path, MAX_PATH);
+    if (!n || n + 12 > MAX_PATH) return false;
+    std::wcscat(path, L"\\d3d11.dll");
+    HMODULE system = LoadLibraryW(path);
+    const auto create = system ? reinterpret_cast<PFN_D3D11CreateDevice>(GetProcAddress(system, "D3D11CreateDevice")) : nullptr;
+    ID3D11Device* device = nullptr;
+    if (!create || FAILED(create(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, nullptr, 0, D3D11_SDK_VERSION, &device, nullptr, nullptr))) {
+        return false;
+    }
+    void** entry = *reinterpret_cast<void***>(device) + slot;
+    DWORD old = 0;
+    const bool ok = VirtualProtect(entry, sizeof(*entry), PAGE_READWRITE, &old) != 0;
+    if (ok) {
+        if (original) *original = *entry;
+        *entry = replacement;
+        VirtualProtect(entry, sizeof(*entry), old, &old);
+    }
+    device->Release();
+    return ok;
+}
+
 int CheckFastTaa(PFN_D3D11CreateDevice pCreateDevice, PFN_D3DCompile pD3DCompile, const wchar_t* folder, int mode) {
-    const bool fast = mode == 1;
+    const bool fast = mode != 0 && mode != 2;
+    const bool points = mode == 1;
     float jitterBefore[8];
     for (int i = 0; i < 8; ++i) jitterBefore[i] = g_jitterTable[i];
     uint32_t positions = 0;  // one bit per 1/16 pixel in x
+    if (mode == 3) {  // slots of ID3D11Device: 5 = CreateTexture2D, 18 = CreateComputeShader
+        CHECK(ReplaceDeviceMethod(5, reinterpret_cast<void*>(FailUavTexture), reinterpret_cast<void**>(&g_createTexture2D)),
+              "Could not make V6's textures fail");
+    } else if (mode == 4) {
+        CHECK(ReplaceDeviceMethod(18, reinterpret_cast<void*>(FailComputeShader), nullptr), "Could not make V6's shaders fail");
+    }
     const wchar_t* names[4] = {L"pre.dxbc", L"resolve.dxbc", L"output.dxbc", L"particles.dxbc"};
     const D3D_FEATURE_LEVEL level = D3D_FEATURE_LEVEL_11_0;
     ID3D11Device* device = nullptr;
@@ -588,7 +636,7 @@ int CheckFastTaa(PFN_D3D11CreateDevice pCreateDevice, PFN_D3DCompile pD3DCompile
     SafeRelease(blob);
 
     UINT W = 64, H = 48;
-    const float scene[4] = {0.5f, 0.25f, 0.125f, 1.0f};
+    float scene[4] = {0.5f, 0.25f, 0.125f, 1.0f};
     const float sentinel[4] = {7.0f, 7.0f, 7.0f, 7.0f};
     D3D11_TEXTURE2D_DESC desc{};
     desc.Width = W;
@@ -711,8 +759,43 @@ int CheckFastTaa(PFN_D3D11CreateDevice pCreateDevice, PFN_D3DCompile pD3DCompile
     ID3D11SamplerState* samplers[3] = {pointS, pointS, linearS};
     ctx->PSSetSamplers(0, 3, samplers);
     ctx->PSSetConstantBuffers(0, 4, cb);
+    // Something of the game's in every kind of compute slot that V6 uses.
+    const char* csSrc = "RWBuffer<float> o : register(u0); [numthreads(1, 1, 1)] void main() { o[0] = 1; }";
+    CHECK_HR(pD3DCompile(csSrc, std::strlen(csSrc), "cs", nullptr, nullptr, "main", "cs_5_0", 0, 0, &blob, nullptr),
+             "D3DCompile(cs) failed");
+    ID3D11ComputeShader* gameCs = nullptr;
+    if (mode != 4) {
+        CHECK_HR(device->CreateComputeShader(blob->GetBufferPointer(), blob->GetBufferSize(), nullptr, &gameCs), "CS failed");
+    }
+    SafeRelease(blob);
+    D3D11_BUFFER_DESC ud{};
+    ud.ByteWidth = 16;
+    ud.BindFlags = D3D11_BIND_UNORDERED_ACCESS;
+    ID3D11Buffer* gameBuffer = nullptr;
+    CHECK_HR(device->CreateBuffer(&ud, nullptr, &gameBuffer), "UAV buffer failed");
+    D3D11_UNORDERED_ACCESS_VIEW_DESC uv{};
+    uv.Format = DXGI_FORMAT_R32_FLOAT;
+    uv.ViewDimension = D3D11_UAV_DIMENSION_BUFFER;
+    uv.Buffer.NumElements = 4;
+    ID3D11UnorderedAccessView* gameUav = nullptr;
+    CHECK_HR(device->CreateUnorderedAccessView(gameBuffer, &uv, &gameUav), "Buffer UAV failed");
+    ctx->CSSetShader(gameCs, nullptr, 0);
+    ctx->CSSetUnorderedAccessViews(1, 1, &gameUav, nullptr);
+    ctx->CSSetShaderResources(1, 1, &luminance);
+    ctx->CSSetShaderResources(9, 1, &luminance);
+    ctx->CSSetConstantBuffers(3, 1, &cb[1]);
+    ctx->CSSetSamplers(2, 1, &pointS);
     ID3D11ShaderResourceView* none[5] = {};
-    for (int f = 0; f < 16; ++f) {
+    for (int f = 0; f < (points ? 96 : 16); ++f) {
+        if (f >= 16) {
+            const float light = 1.0f + 0.3f * std::max(0.0f, (40 - f) / 24.0f);
+            const float lit[4] = {scene[0] * light, scene[1] * light, scene[2] * light, scene[3]};
+            ctx->ClearRenderTargetView(rtv[0], lit);
+        }
+        if (fast && f == 12) {
+            for (int c = 0; c < 3; ++c) scene[c] *= 1.1f;
+            ctx->ClearRenderTargetView(rtv[0], scene);
+        }
         positions |= 1u << static_cast<int>(g_jitterTable[2 * (f % 4)] * 16.0f + 7.5f);
         const int past = 2 + (f & 1), next = 3 - (f & 1);
         if (fast && f == 8) {
@@ -769,6 +852,23 @@ int CheckFastTaa(PFN_D3D11CreateDevice pCreateDevice, PFN_D3DCompile pD3DCompile
             for (auto*& v : views) SafeRelease(v);
             for (auto*& v : targets) SafeRelease(v);
             for (auto*& s : states) SafeRelease(s);
+            ID3D11ComputeShader* cs = nullptr;
+            ID3D11UnorderedAccessView* uavs[3] = {};
+            ID3D11ShaderResourceView* csViews[10] = {};
+            ID3D11Buffer* csCb[4] = {};
+            ctx->CSGetShader(&cs, nullptr, nullptr);
+            ctx->CSGetUnorderedAccessViews(0, 3, uavs);
+            ctx->CSGetShaderResources(0, 10, csViews);
+            ctx->CSGetConstantBuffers(0, 4, csCb);
+            ctx->CSGetSamplers(0, 3, states);
+            CHECK(cs == gameCs && !uavs[0] && uavs[1] == gameUav && !uavs[2] && !csViews[0] && csViews[1] == luminance &&
+                  !csViews[2] && !csViews[8] && csViews[9] == luminance && !csCb[0] && !csCb[2] && csCb[3] == cb[1] &&
+                  !states[0] && states[2] == pointS, "The proxy did not put the game's compute state back");
+            SafeRelease(cs);
+            for (auto*& v : uavs) SafeRelease(v);
+            for (auto*& v : csViews) SafeRelease(v);
+            for (auto*& b : csCb) SafeRelease(b);
+            for (auto*& s : states) SafeRelease(s);
         }
         ctx->PSSetShaderResources(0, 5, none);
         ctx->OMSetRenderTargets(1, &rtv[0], nullptr);  // #10: back into HDR
@@ -776,15 +876,17 @@ int CheckFastTaa(PFN_D3D11CreateDevice pCreateDevice, PFN_D3DCompile pD3DCompile
         ctx->PSSetShaderResources(0, 2, output);
         ctx->PSSetShader(ps[2], nullptr, 0);
         ctx->Draw(3, 0);
-        ctx->PSSetShaderResources(0, 5, none);
         ID3D11PixelShader* bound = nullptr;
-        ID3D11ShaderResourceView* t0 = nullptr;
+        ID3D11ShaderResourceView *t0 = nullptr, *t8 = nullptr;
         ctx->PSGetShader(&bound, nullptr, nullptr);
         ctx->PSGetShaderResources(0, 1, &t0);
+        ctx->PSGetShaderResources(8, 1, &t8);
         ID3D11Buffer* b4 = nullptr;
         ctx->PSGetConstantBuffers(4, 1, &b4);
-        CHECK(bound == ps[2] && !t0 && !b4, "The proxy did not put the game's #10 state back");
+        CHECK(bound == ps[2] && t0 == srv[next] && !t8 && !b4, "The proxy did not put the game's #10 state back");
         SafeRelease(bound);
+        SafeRelease(t0);
+        ctx->PSSetShaderResources(0, 5, none);
     }
 
     desc.BindFlags = 0;
@@ -793,20 +895,34 @@ int CheckFastTaa(PFN_D3D11CreateDevice pCreateDevice, PFN_D3DCompile pD3DCompile
     ID3D11Texture2D* staging = nullptr;
     CHECK_HR(device->CreateTexture2D(&desc, nullptr, &staging), "Staging failed");
     float result[4][4]{};  // centre pixel of HDR, pre, history pair
+    float worst = 0.0f, bias = 0.0f, grain = 0.0f;  // of the whole HDR picture against the scene
     for (int i = 0; i < 4; ++i) {
         ctx->CopyResource(staging, tex[i]);
         D3D11_MAPPED_SUBRESOURCE m;
         CHECK_HR(ctx->Map(staging, 0, D3D11_MAP_READ, 0, &m), "Map failed");
         std::memcpy(result[i], static_cast<uint8_t*>(m.pData) + (H / 2) * m.RowPitch + (W / 2) * 16, 16);
+        for (UINT y = 0; i == 0 && y < UINT(H); ++y) {
+            const float* row = reinterpret_cast<const float*>(static_cast<uint8_t*>(m.pData) + y * m.RowPitch);
+            for (UINT x = 0; x < UINT(W); ++x) {
+                const float off = row[4 * x + 1] / scene[1] - 1.0f;
+                worst = std::max(worst, std::fabs(off));
+                bias += off / (W * H);
+                grain += off * off / (W * H);
+            }
+        }
         ctx->Unmap(staging, 0);
     }
-    for (int c = 0; c < 3; ++c) {
+    grain = std::sqrt(grain - bias * bias);
+    if (points) std::printf("  V6 after a fade: %.2f %% off, grain %.2f %%, worst pixel %.1f %%\n", 100 * bias, 100 * grain, 100 * worst);
+    for (int c = 0; !points && c < 3; ++c) {
         CHECK(std::fabs(result[0][c] - scene[c]) < 0.03f * scene[c] + 1e-3f, "TAA changed a flat colour");
     }
+    CHECK(!points || worst < 0.06f, "V6 left a pattern or a dark border on a flat scene");
     CHECK((result[1][0] == 7.0f) == fast, fast ? "FastTAA=1 still ran the game's #9" : "The game's #9 did not run");
-    CHECK(result[2][0] != 7.0f && result[3][0] != 7.0f, "The history was not written");
+    CHECK((result[2][0] == 7.0f) == points && (result[3][0] == 7.0f) == points,
+          points ? "V6 did not run, or wrote to the game's history" : "The history was not written");
     // The cut drops the history, so the last 4 frames are 4 samples (the last one is in target 2).
-    CHECK(!fast || (result[2][3] == 4.0f / 32 && result[3][3] == 3.0f / 32), "Wrong sample count in the history");
+    CHECK(!fast || points || (result[2][3] == 4.0f / 32 && result[3][3] == 3.0f / 32), "Wrong sample count in the history");
     CHECK(!fast || positions == 0xffffu, "TAAJitter=16 did not reach 16 positions");
     ctx->ClearState();
     SafeRelease(ctx);

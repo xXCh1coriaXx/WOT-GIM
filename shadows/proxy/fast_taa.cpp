@@ -99,7 +99,7 @@ void Pass::Disable(const char* reason) {
     m_failed = true;
     ProxyLog(1, "Fast TAA off, the game's TAA runs instead: %s", reason);
     ReleaseFrame();
-    ReleaseDepth();
+    ReleaseHistory();
     m_jitter.Restore();
 }
 
@@ -179,8 +179,42 @@ bool Pass::EnsurePipeline(ID3D11Device* device) {
         Disable("could not create its shaders");
         return false;
     }
-    ProxyLog(1, "Fast TAA ready");
+    m_points = true;
+    if (!CreatePoints(device)) DropPoints("shaders");
+    ProxyLog(1, "Fast TAA ready (%s)", m_points ? "V6" : "V5.5.2");
     return true;
+}
+
+bool Pass::CreatePoints(ID3D11Device* device) {
+    D3D11_BUFFER_DESC desc = {};
+    desc.ByteWidth = 5 * 16;
+    desc.BindFlags = D3D11_BIND_UNORDERED_ACCESS | D3D11_BIND_SHADER_RESOURCE;
+    desc.MiscFlags = D3D11_RESOURCE_MISC_BUFFER_STRUCTURED;
+    desc.StructureByteStride = 16;
+    const float zeros[20] = {};  // the dither phase counts on from the last frame's
+    const D3D11_SUBRESOURCE_DATA data = {zeros, 0, 0};
+    ID3D11Buffer* buffer = nullptr;
+    if (FAILED(CREATE_PROXY_SHADER(device, CreateComputeShader, kFastTaaConstantsCs, &m_constantsCs)) ||
+        FAILED(CREATE_PROXY_SHADER(device, CreateComputeShader, kFastTaaResolveCs, &m_resolveCs)) ||
+        FAILED(CREATE_PROXY_SHADER(device, CreatePixelShader, kFastTaaOutputPoints, &m_pointsPs)) ||
+        FAILED(device->CreateBuffer(&desc, &data, &buffer))) {
+        return false;
+    }
+    const bool ok = SUCCEEDED(device->CreateUnorderedAccessView(buffer, nullptr, &m_constantsUav)) &&
+                    SUCCEEDED(device->CreateShaderResourceView(buffer, nullptr, &m_constantsSrv));
+    buffer->Release();
+    return ok;
+}
+
+void Pass::DropPoints(const char* reason) {
+    m_points = false;
+    ReleaseHistory();
+    SafeRelease(m_constantsCs);
+    SafeRelease(m_resolveCs);
+    SafeRelease(m_pointsPs);
+    SafeRelease(m_constantsUav);
+    SafeRelease(m_constantsSrv);
+    ProxyLog(1, "Fast TAA V6 could not create its %s: V5.5.2 runs instead", reason);
 }
 
 // #9: hold its state and skip it. Full-screen frames only: a dynamic-resolution frame keeps the game's passes.
@@ -274,7 +308,7 @@ void Pass::DrawSkipped(ID3D11DeviceContext* ctx) {
     m_lateLogged = true;
 }
 
-// #1 with our shader, if it is bound as expected: t0 = #9's target, t1 history, t2 motion, t3 Hi-Z, b0, b2, b3.
+// #1 with our shader (V6 dispatches it here, V5.5.2 leaves the draw to the game), if it is bound as expected: t0 = #9's target, t1 history, t2 motion, t3 Hi-Z, b0, b2, b3.
 bool Pass::SwapResolve(ID3D11Device* device, ID3D11DeviceContext* ctx) {
     ID3D11ShaderResourceView* srv[4] = {};
     ID3D11Buffer* cb[4] = {};
@@ -302,9 +336,11 @@ bool Pass::SwapResolve(ID3D11Device* device, ID3D11DeviceContext* ctx) {
     SafeRelease(written);
     SafeRelease(read);
     SafeRelease(target);
+    ok = ok && EnsureHistory(device, width, height);
+    if (ok && m_points) DispatchResolve(ctx, srv[2], srv[3], cb);
     for (auto*& v : srv) SafeRelease(v);
     for (auto*& b : cb) SafeRelease(b);
-    if (!ok || !EnsureDepth(device, width, height)) return false;
+    if (!ok || m_points) return ok;
 
     ctx->OMGetRenderTargets(1, &m_savedTarget, &m_savedDsv);
     ctx->OMGetBlendState(&m_savedBlend, m_savedFactor, &m_savedMask);
@@ -313,8 +349,8 @@ bool Pass::SwapResolve(ID3D11Device* device, ID3D11DeviceContext* ctx) {
     ctx->PSGetShaderResources(5, 3, &m_savedSrv[1]);
     ctx->PSGetSamplers(0, 1, &m_savedSampler[0]);
     ctx->PSGetSamplers(2, 1, &m_savedSampler[1]);
-    ID3D11ShaderResourceView* const extra[3] = {m_preSrv[1], m_particles, m_depthValid ? m_depthSrv[m_depthLast] : nullptr};
-    ID3D11RenderTargetView* const targets[2] = {m_savedTarget, m_depthRtv[1 - m_depthLast]};
+    ID3D11ShaderResourceView* const extra[3] = {m_preSrv[1], m_particles, m_historyValid ? m_historySrv[m_historyLast][kDepth] : nullptr};
+    ID3D11RenderTargetView* const targets[2] = {m_savedTarget, m_depthRtv[1 - m_historyLast]};
     ctx->OMSetRenderTargets(2, targets, m_savedDsv);
     ctx->OMSetBlendState(nullptr, nullptr, 0xffffffffu);
     ctx->PSSetShader(m_resolvePs, nullptr, 0);
@@ -326,33 +362,114 @@ bool Pass::SwapResolve(ID3D11Device* device, ID3D11DeviceContext* ctx) {
     return true;
 }
 
-bool Pass::EnsureDepth(ID3D11Device* device, UINT width, UINT height) {
-    if (m_depthSrv[1] && m_depthWidth == width && m_depthHeight == height) return true;
-    ReleaseDepth();
-    D3D11_TEXTURE2D_DESC desc = {};
-    desc.Width = m_depthWidth = width;
-    desc.Height = m_depthHeight = height;
-    desc.MipLevels = desc.ArraySize = desc.SampleDesc.Count = 1;
-    desc.Format = DXGI_FORMAT_R16_FLOAT;
-    desc.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
-    for (int i = 0; i < 2; ++i) {
-        ID3D11Texture2D* texture = nullptr;
-        if (FAILED(device->CreateTexture2D(&desc, nullptr, &texture))) return false;
-        const bool ok = SUCCEEDED(device->CreateRenderTargetView(texture, nullptr, &m_depthRtv[i])) &&
-                        SUCCEEDED(device->CreateShaderResourceView(texture, nullptr, &m_depthSrv[i]));
-        texture->Release();
-        if (!ok) return false;
+// V6's #1. Uses the compute stage only and puts its state back; the pixel stage and the targets stay as the game bound them.
+void Pass::DispatchResolve(ID3D11DeviceContext* ctx, ID3D11ShaderResourceView* velocity, ID3D11ShaderResourceView* hiZ,
+                           ID3D11Buffer* const (&cb)[4]) {
+    constexpr UINT kSrvs = 10, kUavs = 3, kSamplers = 3;
+    ID3D11ComputeShader* savedCs = nullptr;
+    ID3D11ClassInstance* savedClass[D3D11_SHADER_MAX_INTERFACES] = {};
+    UINT savedClasses = D3D11_SHADER_MAX_INTERFACES;
+    ID3D11ShaderResourceView* savedSrv[kSrvs] = {};
+    ID3D11UnorderedAccessView* savedUav[kUavs] = {};
+    ID3D11Buffer* savedCb[4] = {};
+    ID3D11SamplerState* savedSampler[kSamplers] = {};
+    ctx->CSGetShader(&savedCs, savedClass, &savedClasses);
+    ctx->CSGetShaderResources(0, kSrvs, savedSrv);
+    ctx->CSGetUnorderedAccessViews(0, kUavs, savedUav);
+    ctx->CSGetConstantBuffers(0, 4, savedCb);
+    ctx->CSGetSamplers(0, kSamplers, savedSampler);
+
+    ID3D11ShaderResourceView* const* const last = m_historySrv[m_historyLast];
+    ID3D11UnorderedAccessView* const* const next = m_historyUav[1 - m_historyLast];
+    const bool valid = m_historyValid;
+    ID3D11ShaderResourceView* const srv[kSrvs] = {
+        m_preSrv[0], valid ? last[kHue] : nullptr, velocity, hiZ, nullptr, m_preSrv[1], m_particles,
+        valid ? last[kDepth] : nullptr, valid ? last[kPoints] : nullptr, nullptr};
+    ID3D11SamplerState* const samplers[kSamplers] = {m_point, nullptr, m_linear};
+    ID3D11UnorderedAccessView* const constants[kUavs] = {m_constantsUav, nullptr, nullptr};
+    ID3D11UnorderedAccessView* const none[kUavs] = {};
+    const UINT keep[kUavs] = {~0u, ~0u, ~0u};
+    ctx->CSSetUnorderedAccessViews(0, kUavs, constants, keep);
+    ctx->CSSetShaderResources(0, kSrvs, srv);
+    ctx->CSSetConstantBuffers(0, 4, cb);
+    ctx->CSSetSamplers(0, kSamplers, samplers);
+    ctx->CSSetShader(m_constantsCs, nullptr, 0);
+    ctx->Dispatch(1, 1, 1);
+    ctx->CSSetUnorderedAccessViews(0, kUavs, next, keep);  // unbinds the constants, so that they can be read
+    ctx->CSSetShaderResources(9, 1, &m_constantsSrv);
+    ctx->CSSetShader(m_resolveCs, nullptr, 0);
+    ctx->Dispatch((m_historyWidth + 15) / 16, (m_historyHeight + 15) / 16, 1);
+
+    ctx->CSSetUnorderedAccessViews(0, kUavs, none, keep);  // #10 reads them
+    ctx->CSSetShaderResources(0, kSrvs, savedSrv);
+    ctx->CSSetUnorderedAccessViews(0, kUavs, savedUav, keep);
+    ctx->CSSetConstantBuffers(0, 4, savedCb);
+    ctx->CSSetSamplers(0, kSamplers, savedSampler);
+    ctx->CSSetShader(savedCs, savedClass, savedClasses);
+    SafeRelease(savedCs);
+    for (UINT i = 0; i < savedClasses; ++i) SafeRelease(savedClass[i]);
+    for (auto*& v : savedSrv) SafeRelease(v);
+    for (auto*& v : savedUav) SafeRelease(v);
+    for (auto*& b : savedCb) SafeRelease(b);
+    for (auto*& p : savedSampler) SafeRelease(p);
+}
+
+void Pass::FinishResolve() {
+    m_historyLast = 1 - m_historyLast;
+    m_historyValid = true;
+    ReleaseFrame();
+    SafeRelease(m_particles);
+    m_resolved = true;
+    if (GetProxyConfig().taaJitter16) m_jitter.Advance();
+}
+
+bool Pass::EnsureHistory(ID3D11Device* device, UINT width, UINT height) {
+    if (m_historySrv[1][kDepth] && m_historyWidth == width && m_historyHeight == height) return true;
+    ReleaseHistory();
+    m_historyWidth = width;
+    m_historyHeight = height;
+    bool ok = CreateHistory(device);
+    if (!ok && m_points) {
+        DropPoints("textures");
+        ok = CreateHistory(device);
     }
-    ProxyLog(1, "Fast TAA: depth history %ux%u", width, height);
+    if (ok) ProxyLog(1, "Fast TAA: %s history %ux%u", m_points ? "point" : "depth", width, height);
+    else ReleaseHistory();
+    return ok;
+}
+
+bool Pass::CreateHistory(ID3D11Device* device) {
+    D3D11_TEXTURE2D_DESC desc = {};
+    desc.Width = m_historyWidth;
+    desc.Height = m_historyHeight;
+    desc.MipLevels = desc.ArraySize = desc.SampleDesc.Count = 1;
+    desc.BindFlags = D3D11_BIND_SHADER_RESOURCE | (m_points ? D3D11_BIND_UNORDERED_ACCESS : D3D11_BIND_RENDER_TARGET);
+    const DXGI_FORMAT kFormats[kKept] = {DXGI_FORMAT_R10G10B10A2_UNORM, m_points ? DXGI_FORMAT_R16_UINT : DXGI_FORMAT_R16_FLOAT, DXGI_FORMAT_R8G8B8A8_UNORM};
+    for (int i = 0; i < 2; ++i) {
+        for (int k = 0; k < kKept; ++k) {
+            if (!m_points && k != kDepth) continue;
+            desc.Format = kFormats[k];
+            ID3D11Texture2D* texture = nullptr;
+            if (FAILED(device->CreateTexture2D(&desc, nullptr, &texture))) return false;
+            const bool ok = SUCCEEDED(m_points ? device->CreateUnorderedAccessView(texture, nullptr, &m_historyUav[i][k])
+                                               : device->CreateRenderTargetView(texture, nullptr, &m_depthRtv[i])) &&
+                            SUCCEEDED(device->CreateShaderResourceView(texture, nullptr, &m_historySrv[i][k]));
+            texture->Release();
+            if (!ok) return false;
+        }
+    }
     return true;
 }
 
-void Pass::ReleaseDepth() {
+void Pass::ReleaseHistory() {
     for (int i = 0; i < 2; ++i) {
+        for (int k = 0; k < kKept; ++k) {
+            SafeRelease(m_historyUav[i][k]);
+            SafeRelease(m_historySrv[i][k]);
+        }
         SafeRelease(m_depthRtv[i]);
-        SafeRelease(m_depthSrv[i]);
     }
-    m_depthValid = false;
+    m_historyValid = false;
 }
 
 bool Pass::BeforeDraw(ID3D11Device* device, ID3D11DeviceContext* ctx, Stage stage) {
@@ -368,14 +485,23 @@ bool Pass::BeforeDraw(ID3D11Device* device, ID3D11DeviceContext* ctx, Stage stag
         if (!SwapResolve(device, ctx)) {
             DrawSkipped(ctx);
             Disable("the resolve pass had other inputs than expected");
+        } else if (m_points) {
+            FinishResolve();
+            return true;
         }
     } else if (stage == Stage::Resolve) {
-        m_depthValid = false;  // the game resolves this frame, so our depth falls behind its history
+        m_historyValid = false;  // the game resolves this frame, so ours falls behind
     } else if (stage == Stage::Output && m_resolved) {
         ctx->PSGetShader(&m_savedPs, nullptr, nullptr);
         ctx->PSGetConstantBuffers(4, 1, &m_savedCb);
-        ctx->PSSetShader(m_outputPs, nullptr, 0);
+        ctx->PSSetShader(m_points ? m_pointsPs : m_outputPs, nullptr, 0);
         ctx->PSSetConstantBuffers(4, 1, &m_cb);
+        if (m_points) {
+            ctx->PSGetShaderResources(0, 1, &m_savedSrv[0]);
+            ctx->PSGetShaderResources(8, 1, &m_savedSrv[1]);
+            ctx->PSSetShaderResources(0, 1, &m_historySrv[m_historyLast][kHue]);
+            ctx->PSSetShaderResources(8, 1, &m_historySrv[m_historyLast][kPoints]);
+        }
         m_swapped = Stage::Output;
     }
     return false;
@@ -387,18 +513,17 @@ void Pass::AfterDraw(ID3D11DeviceContext* ctx, Stage stage) {
         if (m_swapped == Stage::Resolve) {
             ctx->OMSetRenderTargets(1, &m_savedTarget, m_savedDsv);
             ctx->OMSetBlendState(m_savedBlend, m_savedFactor, m_savedMask);
-            m_depthLast = 1 - m_depthLast;
-            m_depthValid = true;
             ctx->PSSetShaderResources(0, 1, &m_savedSrv[0]);
             ctx->PSSetShaderResources(5, 3, &m_savedSrv[1]);
             ctx->PSSetSamplers(0, 1, &m_savedSampler[0]);
             ctx->PSSetSamplers(2, 1, &m_savedSampler[1]);
-            ReleaseFrame();
-            SafeRelease(m_particles);
-            m_resolved = true;
-            if (GetProxyConfig().taaJitter16) m_jitter.Advance();
+            FinishResolve();
         } else {
             ctx->PSSetConstantBuffers(4, 1, &m_savedCb);
+            if (m_points) {
+                ctx->PSSetShaderResources(0, 1, &m_savedSrv[0]);
+                ctx->PSSetShaderResources(8, 1, &m_savedSrv[1]);
+            }
             m_resolved = false;
         }
         ReleaseSaved();
@@ -496,7 +621,7 @@ void Pass::Release() {
     m_jitter.Restore();
     ReleaseFrame();
     ReleaseSaved();
-    ReleaseDepth();
+    ReleaseHistory();
     SafeRelease(m_particles);
     for (Timer& t : m_timers) {
         SafeRelease(t.disjoint);
@@ -507,6 +632,11 @@ void Pass::Release() {
     m_timerOpen = -1;
     SafeRelease(m_resolvePs);
     SafeRelease(m_outputPs);
+    SafeRelease(m_constantsCs);
+    SafeRelease(m_resolveCs);
+    SafeRelease(m_pointsPs);
+    SafeRelease(m_constantsUav);
+    SafeRelease(m_constantsSrv);
     SafeRelease(m_triangle);
     SafeRelease(m_cb);
     SafeRelease(m_point);

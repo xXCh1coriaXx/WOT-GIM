@@ -1,4 +1,5 @@
-// Fast TSSAA (fast_taa.cpp). ps_resolve replaces the game's taa#9 (into TAA space) and taa#1 (resolve) in one draw
+// Fast TSSAA (fast_taa.cpp), two versions. V6 (cs_constants, cs_resolve, ps_output_points) is at the end of the file.
+// V5.5.2 stands in when a V6 shader or texture cannot be made: ps_resolve replaces the game's taa#9 (into TAA space) and taa#1 (resolve) in one draw
 // into the game's own RGBA16F history; ps_output replaces taa#10 (back to HDR) and sharpens.
 // b0, b2 and b3 are the game's constant buffers, t1..t3 its textures, as bound for taa#1. Bench: taa-v5/.
 cbuffer Globals : register(b0) {
@@ -205,4 +206,236 @@ void vs_triangle(uint id : SV_VertexID, out float4 pos : SV_Position, out float3
     uv = float2((id << 1) & 2, id & 2);
     pos = float4(uv * float2(2, -2) + float2(-1, 1), 0, 1);
     unused = 0;
+}
+
+// V6. Every pixel keeps 2x2 luma points at -+.25 px (RGBA8: top left, top right, bottom left, bottom right) and, at normal
+// size, its hue and sample count (RGB10A2: r and g share, samples / 32, smoke in the last 3 frames), all in textures of ours:
+// the game's history is neither read nor written. The depth comes with its surface's motion (R16_UINT, see surface()). A point p of the picture shows up at p + jitter.
+// cs_resolve: t0 the HDR target, t1 the last hue and count. ps_output_points: t0 hue, t1 average luminance, as taa#10 has it.
+Texture2D<float4> oldPoints : register(t8);  // resolve: the last frame's points. output: this frame's.
+Texture2D<uint> lastSurface : register(t7);
+static const float SPLAT = 8.2;              // Gaussian (1/px^2) that puts this frame's samples on the points
+static const float OLD = 0.25;               // weight of one old frame on a point; the splat's mean weight is about the same
+static const float WALKING = 8, FAST = 5;    // most samples kept below and above FAST_SPEED; STILL and SLOW as above
+static const float REST_SPEED = 0.028, FAST_SPEED = 2;                      // pixels per frame
+static const float LIGHT = 0.85, LIGHT_MIN = 0.008;            // lighting check: share of the local spread, and a floor
+static const int SAME_MOTION = 1;                                          // steps of surface()'s motion
+static const float EDGE_SPEED = 2;                                         // pixels per frame up to which a thin edge that the jitter missed is trusted to be still there
+static const uint THIN = 60;                                               // motion codes from here on: a thin line (hit, or missed 1, 2, 3 frames in a row) on a still pixel
+static const float THIN_LIGHT = 0.92, THIN_SPARK = 0.25;                   // LIGHT and SPARK there: most frames miss a line's glint
+static const float SMOKY = 0.003, SPARK = 0.035, MOVING_LIGHT = 3;         // particle cover that counts; light above the 3x3, as a share of what is left to 1; samples kept
+
+// What is the same for the whole frame: splat weights of the 3 columns and rows for either point, jitter, exposure, dither phase.
+RWStructuredBuffer<float4> constantsOut : register(u0);
+[numthreads(1, 1, 1)]
+void cs_constants()
+{
+    float4 taps = log(max(float4(tapWeights[1].yw, tapWeights[1].x, tapWeights[0].z), 1e-6));  // zeros would give NaN, which stays in the history
+    float2 jitter = (taps.xy - taps.zw) / (4 * 1.753);
+    float3 left = float3(-1, 0, 1) - (jitter.x - 0.25), right = left - 0.5, upper = float3(-1, 0, 1) - (jitter.y - 0.25), lower = upper - 0.5;
+    left = exp(-SPLAT * left * left); right = exp(-SPLAT * right * right);
+    upper = exp(-SPLAT * upper * upper); lower = exp(-SPLAT * lower * lower);
+    float2 sum = float2(dot(left, 1), dot(right, 1));
+    constantsOut[0] = float4(left, jitter.x);
+    constantsOut[1] = float4(right, jitter.y);
+    constantsOut[2] = float4(upper, toneMapper.x / averageLuminance.Load(int3(0, 0, 0)).x);
+    constantsOut[3] = float4(lower, frac(constantsOut[3].w + 0.61803399));  // a new dither phase every frame, never repeating
+    constantsOut[4] = float4(sum * dot(upper, 1), sum * dot(lower, 1));
+}
+
+StructuredBuffer<float4> constants : register(t9);
+RWTexture2D<unorm float4> colorOut : register(u0);
+RWTexture2D<uint> depthOut : register(u1);
+RWTexture2D<unorm float4> pointsOut : register(u2);
+static const uint GROUP = 16, SPAN = GROUP + 2;  // as in DispatchResolve()
+groupshared float tile[SPAN * SPAN];  // display lumas of the group's pixels and a border of one
+
+void fillTile(uint2 p, int2 corner, float3 toLuma)
+{
+    int2 at = clamp(corner + int2(p), 0, int2(screen.xy) - 1);
+    float root = sqrt(min(dot(max(input.Load(int3(at, 0)).rgb, 1e-6), toLuma), 1e9));
+    tile[p.y * SPAN + p.x] = root / (1 + root);
+}
+
+// One axis of the 4x4 old points. f = place of this pixel's first point between two old ones, odd = the old one is the second of
+// its texel. Catmull-Rom where all 4 points are there, a parabola through 3 otherwise: neither shifts the picture.
+void axis(float f, bool odd, out float4 first, out float4 second)
+{
+    float a = -0.5 * f * (1 - f), b = 1 - f;
+    float4 cubic = float4(a * b, 1 + f * f * (1.5 * f - 2.5), 0, a * f);
+    cubic.z = 1 - cubic.x - cubic.y - cubic.w;
+    first = odd ? cubic : float4(0.5 * b * (2 - f), f * (2 - f), a, 0);
+    second = odd ? float4(0, a, 1 - f * f, 0.5 * f * (1 + f)) : cubic;
+}
+
+float largest(float4 v) { return max(max(v.x, v.y), max(v.z, v.w)); }
+
+// 10 bits of depth over 6 of motion, cut from half floats: the least is the nearest surface. The motion is one number that
+// rarely agrees for two directions: a sign and 4 steps an octave from 1/8 px, up to 4 px (codes 11 to 52).
+uint surface(float depth, float2 motion)
+{
+    float mix = motion.x + 0.618 * motion.y;
+    uint2 bits = f32tof16(float2(depth, min(abs(mix), 4) + 0.125));
+    uint steps = (bits.y >> 8) - 48;
+    return bits.x >> 5 << 6 | (mix < 0 ? 31 - steps : 32 + steps);
+}
+
+[numthreads(GROUP, GROUP, 1)]
+void cs_resolve(uint3 id : SV_DispatchThreadID, uint3 local : SV_GroupThreadID, uint index : SV_GroupIndex)
+{
+    float4 left = constants[0], right = constants[1], upper = constants[2], lower = constants[3];
+    float2 jitter = float2(left.w, right.w);
+    int2 pixel = int2(id.xy), corner = pixel - int2(local.xy) - 1;
+    float3 toLuma = LUMA * upper.w;
+    fillTile(local.xy + 1, corner, toLuma);
+    uint2 border = index < 2 * SPAN ? uint2(index >> 1, (index & 1) * (GROUP + 1)) : uint2((index & 1) * (GROUP + 1), (index >> 1) - SPAN + 1);
+    [branch] if (index < 2 * SPAN + 2 * GROUP) fillTile(border, corner, toLuma);  // top and bottom row, then the sides
+    GroupMemoryBarrierWithGroupSync();
+
+    // Closest surface of the 3x3, its motion, and whether the old picture shows this surface at all.
+    float2 texel = screen.zw, uv = (pixel + 0.5) * texel;
+    float4 a = abs(hiZ.GatherRed(pointClamp, uv - 0.5 * texel));
+    float4 b = abs(hiZ.GatherRed(pointClamp, uv + 0.5 * texel));
+    float nearest = a.y;
+    int2 at = 0;
+    if (a.x < nearest) { nearest = a.x; at = int2(-1, 0); }
+    if (a.z < nearest) { nearest = a.z; at = int2(0, -1); }
+    if (a.w < nearest) { nearest = a.w; at = int2(-1, -1); }
+    if (b.x < nearest) { nearest = b.x; at = int2(0, 1); }
+    if (b.z < nearest) { nearest = b.z; at = int2(1, 0); }
+    if (b.y < nearest) { nearest = b.y; at = int2(1, 1); }
+    float front = nearest;
+    float2 offset = velocity.Load(int3(pixel + at, 0)), ahead = offset;
+    [branch] if (nearest < a.y * NEARER) {
+        float2 own = velocity.Load(int3(pixel, 0));
+        float2 apart = abs(own - offset) * screen.xy;
+        if (max(apart.x, apart.y) > APART) { offset = own; nearest = a.y; }
+    }
+    float2 previous = uv - offset;
+    bool valid = a.y > farNear.z * 1.0001 / farPlane.x && all(previous == saturate(previous));
+    float2 move = offset * screen.xy;
+    float speed = max(abs(move.x), abs(move.y));
+    uint now = surface(front, ahead * screen.xy);  // the front with its own motion, not this pixel's
+    depthOut[pixel] = now;
+    uint4 last = lastSurface.GatherRed(pointClamp, previous);
+    last.xy = min(last.xy, last.zw);
+    uint then = min(last.x, last.y);
+    float before = f16tof32(then >> 6 << 5);
+    // Something was in front here. If it moved as this pixel does it is a thin or jittered edge, and the old picture still holds.
+    // A thin line stays in the depth history for the 4 jitter positions. All of this in a rare branch: outside it costs 8 us.
+    uint code = then & 63;
+    bool behind = before < nearest * NEARER, thin = false;
+    [branch] if (valid && (behind || code >= THIN)) {
+        bool alike = abs(int(code) - int(surface(front, move) & 63)) <= SAME_MOTION;
+        thin = speed <= REST_SPEED && (alike || code >= THIN);
+        [branch] if (thin) depthOut[pixel] = !behind ? now & ~63u | THIN : code == 63 ? now : then & ~63u | (max(code, THIN) + 1);
+        else if (behind && (speed > EDGE_SPEED || !alike)) valid = !uncovered(pixel, uv, before, offset);
+    }
+
+    // The old picture. Smoke and fire have no motion vectors: where they are, and 3 frames on, it stays within this frame's 3x3.
+    float4 old = 0;
+    float2 oldHue = 0;
+    float smoky = revealage.Load(int3(pixel, 0)).x > SMOKY;
+    float samples = 0, oldMean = 0, oldSpread = 0;
+    [branch] if (valid) {
+        if (speed <= REST_SPEED) move = 0;
+        float4 past = history.SampleLevel(linearClamp, uv - move * texel, 0);
+        oldHue = past.xy;
+        smoky = max(smoky, past.w - 0.34);
+        samples = min(past.z * 32, speed <= REST_SPEED ? STILL : speed < SLOW_SPEED ? SLOW : speed < FAST_SPEED ? WALKING : FAST);
+
+        float2 place = 2 * (pixel - move), whole = floor(place), f = place - whole;
+        int2 base = int2(whole), first = max(base >> 1, 0), second = min((base >> 1) + 1, int2(screen.xy) - 1);
+        bool2 odd = (base & 1) != 0;
+        float4 p0 = oldPoints.Load(int3(first, 0)), p3 = oldPoints.Load(int3(second, 0));
+        old = p0;  // what the filter gives where nothing moves
+        [branch] if (any(move != 0)) {
+            float4 p1 = oldPoints.Load(int3(second.x, first.y, 0)), p2 = oldPoints.Load(int3(first.x, second.y, 0));
+            float4x4 grid = float4x4(p0.xy, p1.xy, p0.zw, p1.zw, p2.xy, p3.xy, p2.zw, p3.zw);
+            float4 x0, x1, y0, y1;
+            axis(f.x, odd.x, x0, x1);
+            axis(f.y, odd.y, y0, y1);
+            float4 c0 = mul(grid, x0), c1 = mul(grid, x1);
+            old = float4(dot(y0, c0), dot(y0, c1), dot(y1, c0), dot(y1, c1));
+        }
+
+        // Mean and spread there. This frame's pixel shows what lies at - jitter, so the mean is read there too: two linear reads,
+        // which cover the 3x3 without its upper right and lower left corner.
+        float2 seen = uv - (move + jitter) * texel, h = 0.5 * texel;
+        oldMean = dot(oldPoints.SampleLevel(linearClamp, seen - h, 0) + oldPoints.SampleLevel(linearClamp, seen + h, 0), 1.0 / 8);
+        float middle = dot(p0 + p3, 1.0 / 8);  // two of the four texels do, and cost half
+        oldSpread = sqrt(max(dot(p0 * p0 + p3 * p3, 1.0 / 8) - middle * middle, 0));
+    }
+
+    // This frame: mean and spread of the 3x3, luma of the pixel centre with the game's jitter weights, and the splat onto the points.
+    const float3 weight[3] = { tapWeights[0].yzw, float3(tapWeights[1].x, tapWeights[0].x, tapWeights[1].y), float3(tapWeights[1].zw, tapWeights[2].x) };
+    float mean = 0, square = 0, high = 0, low = 1, centre = 0;
+    float2 top = 0, bottom = 0;
+    [unroll] for (int y = 0; y < 3; ++y) {
+        uint t = (local.y + y) * SPAN + local.x;
+        float3 row = float3(tile[t], tile[t + 1], tile[t + 2]);
+        centre += dot(row, weight[y]);
+        // Weights as in the mean of the old picture: 1 1 0 / 1 2 1 / 0 1 1, over 8.
+        if (y == 0) { mean = row.x + row.y; square = row.x * row.x + row.y * row.y; }
+        else if (y == 1) { mean += row.x + 2 * row.y + row.z; square += row.x * row.x + 2 * row.y * row.y + row.z * row.z; }
+        else { mean = 0.125 * (mean + row.y + row.z); square = 0.125 * (square + row.y * row.y + row.z * row.z); }
+        high = max(high, max(row.x, max(row.y, row.z)));
+        low = min(low, min(row.x, min(row.y, row.z)));
+        float2 sides = float2(dot(row, left.xyz), dot(row, right.xyz));
+        top += sides * upper[y];
+        bottom += sides * lower[y];
+    }
+    float spread = sqrt(max(square - mean * mean, 0));
+    float4 sum = float4(top, bottom), total = constants[4];
+
+    // Did the light change here?
+    float change = abs(mean - oldMean), most = max(spread, oldSpread);
+    float same = saturate(2 - change / ((thin ? THIN_LIGHT : LIGHT) * most + LIGHT_MIN));
+    float count = samples * same * same * same;
+    // Smoke stays within this frame's 3x3; old light far above it was a spark or a snowflake, which has neither motion nor cover.
+    float brightest = largest(old), limit = lerp(high, 1, smoky > 0.1 ? 0 : thin ? THIN_SPARK : SPARK);  // also stops small lamps from glowing where the filter overshoots
+    if (brightest > limit || smoky > 0.1) count = min(count, MOVING_LIGHT);
+    old = clamp(old, smoky > 0.1 ? low : 0, limit);
+    if (count * OLD < 0.003) { sum += 0.1 * centre; total += 0.1; count = 0; }
+    high = clamp(brightest, high, limit);  // never above any sample, not by rounding either: 1/255 is a lot of light near white
+    high += high > 0.85 ? -0.5 / 255 : 0.5 / 255;
+    // Without a dither that takes every value in every pixel, a slow average stops short of the picture, by a different
+    // amount in each pixel: a grid on sky and snow once the camera stands still.
+    float phase = dot(float2(pixel), float2(0.75487766, 0.56984029)) + lower.w;
+    float4 dither = (frac(phase + float4(0, 0.5, 0.75, 0.25)) - 0.5) / 255;
+    pointsOut[pixel] = saturate(min((old * count * OLD + sum) / (count * OLD + total) + dither, high));
+
+    // Hue: two linear reads either side of the pixel centre. Old hues stay between theirs.
+    float2 here = uv + jitter * texel;
+    float3 ca = max(input.SampleLevel(linearClamp, here - 0.5 * texel, 0).rgb, 1e-6), cb = max(input.SampleLevel(linearClamp, here + 0.5 * texel, 0).rgb, 1e-6);
+    float2 ha = ca.xy / dot(ca, 1), hb = cb.xy / dot(cb, 1);
+    count = round(count + 1);
+    float2 hue = lerp(clamp(oldHue, min(ha, hb) - 0.01, max(ha, hb) + 0.01), 0.5 * (ha + hb), 1 / count);
+    colorOut[pixel] = float4(hue + (frac(phase + float2(0, 0.5)) - 0.5) / 1023, count / 32, smoky);
+}
+
+// 2x -> 1x Gaussian of the points, optional RCAS on their lumas, hue, back to HDR.
+float4 ps_output_points(float4 pos : SV_Position) : SV_Target
+{
+    int3 p = int3(pos.xy, 0);
+    const float k = 1.0 / (2.0 * 0.55 * 0.55), wIn = exp(-k * 0.0625), wOut = exp(-k * 0.5625);
+    const float wCC = wIn * wIn, wSide = wOut * wIn;
+    uint2 size;
+    oldPoints.GetDimensions(size.x, size.y);
+    int2 before = max(p.xy - 1, 0), after = min(p.xy + 1, int2(size) - 1);  // past the edge a Load gives black
+    float4 c = oldPoints.Load(p), l = oldPoints.Load(int3(before.x, p.yz)), r = oldPoints.Load(int3(after.x, p.yz)), u = oldPoints.Load(int3(p.x, before.y, 0)), d = oldPoints.Load(int3(p.x, after.y, 0));
+    float luma = (wCC * dot(c, 1) + wSide * (l.y + l.w + r.x + r.z + u.z + u.w + d.x + d.y)) / (4 * wCC + 8 * wSide);
+    [branch] if (sharpness > 0) {  // RCAS on the lumas
+        float4 near = float4(dot(u, 0.25), dot(l, 0.25), dot(r, 0.25), dot(d, 0.25));
+        float low = min(min(near.x, near.y), min(near.z, near.w)), high = max(max(near.x, near.y), max(near.z, near.w));
+        float hitLow = min(low, luma) / max(4 * high, 1e-5), hitHigh = (1 - max(high, luma)) / (4 * low - 4);
+        float lobe = max(-RCAS_LIMIT, min(max(-hitLow, hitHigh), 0)) * sharpness;
+        float noise = saturate(abs(dot(near, 0.25) - luma) / max(max(high, luma) - min(low, luma), 1e-5));
+        lobe *= 1 - 0.5 * noise;
+        luma = max((lobe * dot(near, 1) + luma) / (4 * lobe + 1), 0);
+    }
+    float3 hue = float3(input.Load(p).xy, 0);
+    hue.z = max(1 - hue.x - hue.y, 0);
+    float inverse = 1 / max(1 - luma, 0.001);
+    return float4(hue * (luma / max(dot(hue, LUMA), 0.05) * luma * inverse * inverse * history.Load(int3(0, 0, 0)).x / toneMapper.x), 0);
 }

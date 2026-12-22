@@ -495,7 +495,7 @@ function renderGraphicsChanges(model) {
     if (before !== after) rows.push(["Shadow detail", before + "× → " + after + "×"]);
     const sharpBefore = saved.taa_sharpness ?? 0;
     const sharpAfter = draft.taa_sharpness ?? 0;
-    if (sharpBefore !== sharpAfter) rows.push(["Anti-aliasing sharpness", sharpBefore + " → " + sharpAfter]);
+    if (sharpBefore !== sharpAfter) rows.push(["TAA V6 sharpness", sharpBefore + " → " + sharpAfter]);
   }
   const summary = $("graphicsChanges");
   const html = rows.map(([label, change]) =>
