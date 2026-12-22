@@ -92,7 +92,7 @@ Click any image to inspect at full resolution. Interactive split sliders for tex
 
 ### Dynamic Tank Shadows (Stock vs. Modded In-Game)
 
-<img src="docs/images/compare-shadows.jpg" alt="Side-by-side in-game comparison on Airfield: stock EU v2.4.2.2 vs WOT G.I.M modded (3x D32 shadow atlas and full graphics pack) showing tank and canyon shadows" width="100%" />
+<img src="docs/images/compare-shadows-airfield.jpg" alt="Side-by-side in-game comparison on Airfield: stock EU v2.4.2.2 vs WOT G.I.M modded (3x D32 shadow atlas and full graphics pack) showing tank and canyon shadows" width="100%" />
 
 <sub>Captured in-game on <strong>Airfield</strong> (<code>v2.4.2.2</code>) — Stock client vs. WOT G.I.M modded (<strong>3× D32</strong> shadow atlas, extended dynamic shadow distance, and full graphics pack).</sub>
 
