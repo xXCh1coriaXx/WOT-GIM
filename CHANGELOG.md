@@ -15,14 +15,14 @@
   - Local AI or **Fast (No AI)** tank texture upscaling (up to 8K), camouflages, and 3D attachments (2×), with a before/after viewer.
   - **Graphics (Mod package):** softer tank and tree shadows, soft building shadows, extended SSR, water trails for every tank, and smoother ground blending.
   - **Graphics (Game program, optional — one-click *Standard (.wotmod only)* turns all off):** 600 m shadows, sniper-view shadow focus, 2×–4× shadow atlas, and the V18 CPU & frame-time optimizer (`win64\version.dll`).
-  - **Replays & Camera Studio:** battle browser, replay-only free camera (**F3**) and film/audio window (**F4**), plus RenderDoc **Frame Inspector** under **Settings → Advanced**.
+  - **Replays & Camera Studio:** battle browser, replay-only free camera (**F3**) and film/audio window (**F4**), **Save frames with F10** on **Replays**, plus RenderDoc **Frame Inspector** under **Settings → Advanced**.
   - **Safety & recovery:** transactional all-or-nothing installs, **Tools → Check installation**, **Tools → Check texture cache**, **Graphics → Remove everything from the game**, and **Settings → Advanced → Export diagnostics**.
 - **Quick start:**
   1. Run `WOT-GIM-Setup-<version>.exe` (no admin rights needed; pick a data folder with 20 GB+ free space).
   2. Open **WOT G.I.M**, finish the Garage's first-start check (**Install what's missing** if prompted), and add any tanks you want to upscale.
   3. Close World of Tanks, click **Apply to game**, then set in-game **Texture Quality** to **Maximum**.
   4. Use **Tools → Check installation** to confirm installed packages and game files.
-  5. To revert, close World of Tanks and use **Graphics → Remove everything from the game → Remove everything…**. To uninstall, close World of Tanks and WOT G.I.M (including the system tray icon) and uninstall from **Windows Settings → Apps**. See [README.md](README.md#install--set-up-in-3-steps) for details.
+  5. To revert, close World of Tanks and use **Graphics → Remove everything from the game → Remove everything…**. To uninstall, close World of Tanks and WOT G.I.M (including the system tray icon) and uninstall from **Windows Settings → Apps**. See [README.md](README.md#quick-start) for details.
 - **Release check:** The installer, Apply, restart, Check installation, and Remove everything were checked on fresh scratch copies of the client (stock files and third-party mods stayed byte-identical), and EU `v.2.4.2.2 #1018` was verified in game (`d3d11.dll` / `version.dll` loaded, all 8 CPU optimizer hooks active, 600 m shadows active, 19 packages loaded).
 - **Known limitations:**
   - Windows 10 or 11 (64-bit) and the **EU** client only.

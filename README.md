@@ -17,12 +17,12 @@ Sharper tank textures, deeper shadows, cleaner reflections, smoother frame times
 </p>
 
 <p>
-  <a href="#-highlights">Highlights</a> ·
-  <a href="#-quick-start">Quick Start</a> ·
-  <a href="#-graphics--performance-options">Graphics Options</a> ·
-  <a href="#-safety-updates--uninstall">Safety & Updates</a> ·
-  <a href="#-troubleshooting--faq">FAQ</a> ·
-  <a href="#-for-developers">Developers</a>
+  <a href="#highlights">Highlights</a> ·
+  <a href="#quick-start">Quick Start</a> ·
+  <a href="#graphics--performance-options">Graphics Options</a> ·
+  <a href="#safety-updates--uninstall">Safety & Updates</a> ·
+  <a href="#troubleshooting--faq">FAQ</a> ·
+  <a href="#for-developers">Developers</a>
 </p>
 
 <br />
@@ -33,7 +33,7 @@ Sharper tank textures, deeper shadows, cleaner reflections, smoother frame times
 
 ---
 
-## ✨ Highlights
+## Highlights
 
 <table>
   <tr>
@@ -68,12 +68,12 @@ Sharper tank textures, deeper shadows, cleaner reflections, smoother frame times
   </tr>
 </table>
 
-> **Requirements:** Windows 10 or 11 (64-bit) · World of Tanks (EU) · 10 GB+ free disk space recommended for cached textures.<br />
+> **Requirements:** Windows 10 or 11 (64-bit) · World of Tanks (EU) · 20 GB+ free disk space recommended for cached textures.<br />
 > See the [Changelog](CHANGELOG.md) for the full release history and recent changes.
 
 ---
 
-## 🚀 Quick Start
+## Quick Start
 
 Get your first sharpened tank in game in three steps:
 
@@ -118,7 +118,7 @@ Get your first sharpened tank in game in three steps:
 
 ---
 
-## 🎛️ Graphics & Performance Options
+## Graphics & Performance Options
 
 Every option on the **Graphics** tab is clearly tagged **Mod package** (`.wotmod` only) or **Game program** (patches `WorldOfTanks.exe` or adds a native proxy DLL). Active switches display **In game**, or **Ready to apply** while pending.
 
@@ -168,7 +168,7 @@ Click **Standard (.wotmod only)** on the Graphics page to disable all Game progr
 
 ---
 
-## 🔒 Safety, Updates & Uninstall
+## Safety, Updates & Uninstall
 
 > [!WARNING]
 > **Mod Policy Notice:** Tank textures, camouflages, attachments, and Camera Studio use standard `.wotmod` packages (Camera Studio runs **in replays only**, never in live battles). Options tagged **Game program** modify `WorldOfTanks.exe` or load native proxy DLLs (`d3d11.dll`, `version.dll`), which go **beyond what Wargaming officially allows for mods** — use those at your own risk. Unsigned native proxy DLLs may also trigger false-positive antivirus warnings.
@@ -180,7 +180,7 @@ Click **Standard (.wotmod only)** on the Graphics page to disable all Game progr
 
 ---
 
-## ❓ Troubleshooting & FAQ
+## Troubleshooting & FAQ
 
 <details>
 <summary><strong>World of Tanks isn't found</strong></summary>
@@ -233,7 +233,7 @@ Right-click the **WOT G.I.M** icon in the Windows system tray and choose **Quit*
 
 ---
 
-## 🛠️ For Developers
+## For Developers
 
 <details>
 <summary><strong>Build from source, run tests &amp; package installer</strong></summary>
