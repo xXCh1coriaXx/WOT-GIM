@@ -18,6 +18,7 @@ Sharper tank textures, deeper shadows, cleaner reflections, smoother frame times
 
 <p>
   <a href="#highlights">Highlights</a> ·
+  <a href="#before--after">Before &amp; After</a> ·
   <a href="#quick-start">Quick Start</a> ·
   <a href="#graphics--performance-options">Graphics Options</a> ·
   <a href="#safety-updates--uninstall">Safety & Updates</a> ·
@@ -70,6 +71,30 @@ Sharper tank textures, deeper shadows, cleaner reflections, smoother frame times
 
 > **Requirements:** Windows 10 or 11 (64-bit) · World of Tanks (EU) · 20 GB+ free disk space recommended for cached textures.<br />
 > See the [Changelog](CHANGELOG.md) for the full release history and recent changes.
+
+---
+
+## Before & After
+
+Click any image to inspect at full resolution. Interactive split sliders for textures, SSR, and TAA are built directly into the app.
+
+### Tank Texture Upscale (2K → 8K, 4×)
+
+<img src="docs/images/compare-texture.jpg" alt="Side-by-side 640x640 detail crop of the E 50 Ausf. M hull texture: original 2K game texture vs WOT G.I.M 4x 8K upscale" width="100%" />
+
+<sub>Zoomed <code>640×640</code> crop of the <strong>E 50 Ausf. M</strong> hull engine deck (original 2K DDS vs. locally upscaled 8K DDS).</sub>
+
+### Water Reflections (Stock SSR vs. SSR v2.7)
+
+<img src="docs/images/compare-ssr-v27.jpg" alt="Side-by-side comparison on Bridge: stock SSR shader cuts off the bridge reflection vs WOT G.I.M SSR v2.7 showing the full steel truss" width="100%" />
+
+<sub>Captured on <strong>Bridge</strong> — Stock SSR drops the truss reflection halfway across the water, while <strong>SSR v2.7</strong> preserves the full structure.</sub>
+
+### Dynamic Tank Shadows (Before vs. After Adaptive Shadows)
+
+<img src="docs/images/compare-shadows.jpg" alt="Side-by-side comparison of the dynamic tank shadow buffer on frame 8734: smeared banded shadow mask before vs crisp adaptive shadow mask after, with color reference inset" width="100%" />
+
+<sub>Dynamic tank shadow buffer (frame <code>8734</code>, turret &amp; side stowage) — removes smeared, banded shadow blobs in favour of crisp geometric edges. The inset shows the matching in-game colour region.</sub>
 
 ---
 
