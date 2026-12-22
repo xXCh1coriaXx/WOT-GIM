@@ -90,11 +90,11 @@ Click any image to inspect at full resolution. Interactive split sliders for tex
 
 <sub>Captured on <strong>Bridge</strong> — Stock SSR drops the truss reflection halfway across the water, while <strong>SSR v2.7</strong> preserves the full structure.</sub>
 
-### Dynamic Tank Shadows (Before vs. After Adaptive Shadows)
+### Dynamic Tank Shadows (Stock vs. Modded In-Game)
 
-<img src="docs/images/compare-shadows.jpg" alt="Side-by-side comparison of the dynamic tank shadow buffer on frame 8734: smeared banded shadow mask before vs crisp adaptive shadow mask after, with color reference inset" width="100%" />
+<img src="docs/images/compare-shadows.jpg" alt="Side-by-side in-game comparison on Airfield: stock EU v2.4.2.2 vs WOT G.I.M modded (3x D32 shadow atlas and full graphics pack) showing tank and canyon shadows" width="100%" />
 
-<sub>Dynamic tank shadow buffer (frame <code>8734</code>, turret &amp; side stowage) — removes smeared, banded shadow blobs in favour of crisp geometric edges. The inset shows the matching in-game colour region.</sub>
+<sub>Captured in-game on <strong>Airfield</strong> (<code>v2.4.2.2</code>) — Stock client vs. WOT G.I.M modded (<strong>3× D32</strong> shadow atlas, extended dynamic shadow distance, and full graphics pack).</sub>
 
 ---
 
