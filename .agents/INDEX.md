@@ -16,3 +16,4 @@ Follow AGENTS.md first. Start with the relevant row and expand only as needed. V
 | Shadows, particles, water, proxy, CPU opt | `shadows/AGENTS.md`, `shadows/docs/FINDINGS.md` | `shadows/build.py`, `*_kernel.py`, `shadows/proxy/`, `shadows/cpu_opt/` |
 | Replay Lab & Camera Studio | `unified/replay_lab/AGENTS.md`, `docs/CAMERA_STUDIO.md` | `unified/replay_lab/store.py`, `mod_wotgim_replay_cam.py` |
 | RenderDoc frame inspection | `frame_inspector/AGENT_GUIDE.md` | `frame_inspector/frame.py` |
+| Airfield stock vs. modded captures *(local-only, gitignored)* | `docs/findings/captures/WOT-GIM-Airfield-20261222-catalog.md` | `docs/findings/captures/WOT-GIM-Airfield-20261222-analysis.md` |
