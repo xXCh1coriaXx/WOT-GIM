@@ -574,6 +574,7 @@ class TestModelMergingAndParallelBuild(unittest.TestCase):
             with mock.patch("textures.scripts.dml_upscaler.ONNX_MODELS_DIR", tmp):
                 self.assertEqual(wot_discovery.list_installed_models(), ["a", "b"])
 
+    @unittest.skipUnless(os.path.isfile(build_mod.DEFAULT_TEXCONV), "needs tools/texconv.exe")
     def test_parallel_build_texture_wotmod_mocked(self):
         from PIL import Image
 

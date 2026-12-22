@@ -21,6 +21,7 @@ use crate::pkg_index::{
     clear_all_pkg_caches, resolve_attachment_assets, scan_camo_catalog, scan_vehicle_catalog,
 };
 use crate::win32::{hardware_gpus, is_wot_running};
+use crate::worker::run_worker_sync_with_stdin;
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -555,8 +556,26 @@ pub fn match_garage_snapshot(game_dir: &str) -> Value {
     result
 }
 
+/// Signatures the current sources, settings and client would build. Python owns the recipe.
+/// `None` if the worker cannot run; packages are then only checked for carrying a marker.
+fn expected_signatures(app_root: &Path, cfg: &Value) -> Option<Value> {
+    let config_path = app_root.join("config.json");
+    run_worker_sync_with_stdin(app_root, &config_path, &["package-signatures"], Some(cfg))
+        .ok()
+        .and_then(|ev| ev.get("data").cloned())
+}
+
+/// True if the package carries `[{kind}-sig:...]`, matching the expected value when known.
+fn package_sig_matches(path: &Path, kind: &str, expected: Option<&Value>) -> bool {
+    let marker = match expected.and_then(|v| v.get(kind)).and_then(Value::as_str) {
+        Some(sig) => format!("[{kind}-sig:{sig}]"),
+        None => format!("[{kind}-sig:"),
+    };
+    read_wotmod_meta(path).is_some_and(|m| m.meta_xml.contains(&marker))
+}
+
 /// Lightweight Camera Studio package check (avoids full `get_unified_status()` scan).
-pub fn replay_studio_status(game_dir: &str, out_dir: &str, cfg: &Value) -> Value {
+pub fn replay_studio_status(game_dir: &str, out_dir: &str, cfg: &Value, app_root: &Path) -> Value {
     let info = detect_client_paths(game_dir);
     let mods_dir = if info.valid { info.mods_dir } else { String::new() };
     let repo_p = Path::new(out_dir).join(REPLAY_STUDIO_WOTMOD);
@@ -565,7 +584,8 @@ pub fn replay_studio_status(game_dir: &str, out_dir: &str, cfg: &Value) -> Value
     } else {
         Path::new(&mods_dir).join(REPLAY_STUDIO_WOTMOD)
     };
-    let built = repo_p.is_file();
+    let built = repo_p.is_file()
+        && package_sig_matches(&repo_p, "studio", expected_signatures(app_root, cfg).as_ref());
     let installed = !mods_dir.is_empty() && client_p.is_file();
     let repo_size = if built { fs::metadata(&repo_p).map(|m| m.len()).unwrap_or(0) } else { 0 };
     let client_size = if installed { fs::metadata(&client_p).map(|m| m.len()).unwrap_or(0) } else { 0 };
@@ -1204,15 +1224,14 @@ pub fn get_unified_status(
 
     // Core package
     let (core_built, core_copy_synced, core_client_exists, core_size) = inspect_pkg(CORE_WOTMOD);
-    let core_meta = if core_built {
-        read_wotmod_meta(&Path::new(out_dir).join(CORE_WOTMOD))
+    let studio_path = Path::new(out_dir).join(REPLAY_STUDIO_WOTMOD);
+    let signatures = if core_built || studio_path.is_file() {
+        expected_signatures(app_root, cfg)
     } else {
         None
     };
-    let core_sig_ok = core_meta
-        .as_ref()
-        .map(|m| m.meta_xml.contains("[core-sig:"))
-        .unwrap_or(false);
+    let core_sig_ok = core_built
+        && package_sig_matches(&Path::new(out_dir).join(CORE_WOTMOD), "core", signatures.as_ref());
     let core_rebuild = core_built && !core_sig_ok;
     let core_synced = core_copy_synced && core_sig_ok;
     let mut core_features = Map::new();
@@ -1387,7 +1406,9 @@ pub fn get_unified_status(
         .get("replay_cam_enabled")
         .and_then(|v| v.as_bool())
         .unwrap_or(true);
-    let (st_built, st_synced, st_client_exists, st_size) = inspect_pkg(REPLAY_STUDIO_WOTMOD);
+    let (st_file, st_copy_synced, st_client_exists, st_size) = inspect_pkg(REPLAY_STUDIO_WOTMOD);
+    let st_built = st_file && package_sig_matches(&studio_path, "studio", signatures.as_ref());
+    let st_synced = st_built && st_copy_synced;
     let st_action = if studio_enabled {
         if !st_built {
             "build"

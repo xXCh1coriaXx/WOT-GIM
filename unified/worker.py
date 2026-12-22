@@ -136,7 +136,7 @@ def _make_progress_cb(
     return _cb
 
 
-_STDIN_PAYLOAD_COMMANDS = frozenset({"inspector-action"})
+_STDIN_PAYLOAD_COMMANDS = frozenset({"inspector-action", "package-signatures"})
 
 
 def _install_cancellation(cancel_event: threading.Event, *, watch_stdin: bool = True) -> None:
@@ -893,6 +893,18 @@ def _run_inspector_action(args: argparse.Namespace, emitter: _JsonLineEmitter) -
     return 0
 
 
+def _run_package_signatures(emitter: _JsonLineEmitter) -> int:
+    """Expected core and Camera Studio signatures for the config on stdin (used by the Rust status)."""
+    from unified.core.recipe import _core_config_signature
+    from unified.replay_lab.package import camera_studio_signature
+
+    cfg = json.loads(sys.stdin.read())
+    game_dir = cfg.get("game_dir") or ""
+    data = {"core": _core_config_signature(game_dir, cfg), "studio": camera_studio_signature(game_dir)}
+    emitter.emit("result", ok=True, message="ok", data=data)
+    return 0
+
+
 def _run_fsr_status(args: argparse.Namespace, emitter: _JsonLineEmitter) -> int:
     from unified.replay_lab import fsr_replay
 
@@ -988,6 +1000,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     sub.add_parser("inspector-action", help="Execute Frame Inspector action (JSON on stdin)")
 
+    sub.add_parser("package-signatures", help="Expected package signatures (config JSON on stdin)")
+
     p_fsr_st = sub.add_parser("fsr-status", help="Inspect FSR 4.1 replay lab status")
     p_fsr_st.add_argument("--game-dir", default="")
     return parser
@@ -1047,6 +1061,8 @@ def main(argv: Optional[List[str]] = None) -> int:
             rc = _run_inspector_picture(args, emitter)
         elif cmd == "inspector-action":
             rc = _run_inspector_action(args, emitter)
+        elif cmd == "package-signatures":
+            rc = _run_package_signatures(emitter)
         elif cmd == "fsr-status":
             rc = _run_fsr_status(args, emitter)
         else:

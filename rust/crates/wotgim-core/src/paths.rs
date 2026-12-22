@@ -747,11 +747,14 @@ pub fn detect_client_paths(game_dir: &str) -> ClientPaths {
         source,
     };
 
-    if let Ok(mut guard) = cache.lock() {
-        if guard.len() > 32 {
-            guard.clear();
+    // An invalid result is not cached: the key does not see packages appearing later.
+    if info.valid {
+        if let Ok(mut guard) = cache.lock() {
+            if guard.len() > 32 {
+                guard.clear();
+            }
+            guard.insert(cache_key, info.clone());
         }
-        guard.insert(cache_key, info.clone());
     }
     info
 }
