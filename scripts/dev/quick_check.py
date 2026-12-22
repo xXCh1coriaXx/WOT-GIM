@@ -163,7 +163,7 @@ def _discover_fixture_source(explicit: str | None) -> Path | None:
                 candidates.append(Path(gd))
         except Exception:
             pass
-    candidates.append(Path(r"C:\Games\World_of_Tanks_EU_(2)"))
+    candidates.append(Path(r"C:\Games\World_of_Tanks_EU"))
     for c in candidates:
         if c.is_dir() and (c / "version.xml").is_file():
             return c

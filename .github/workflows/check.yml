@@ -1,15 +1,29 @@
 name: check
 on: [push, pull_request]
-# Only lint runs in CI. scripts/dev/quick_check.py --fast needs a built wot-gim.exe, a built proxy
-# (shadows/dist/proxy/d3d11.dll, whose build needs the game files) and local fixtures, so run it locally
-# (the pre-push hook does this when wot-gim.exe exists).
+permissions:
+  contents: read
+
+# Full scripts/dev/quick_check.py --fast needs a built wot-gim.exe, a built proxy
+# (shadows/dist/proxy/d3d11.dll, whose build needs game files) and local fixtures.
+# CI runs the game-file-free lint, schema/DOM, JS, and Rust unit checks.
 jobs:
-  lint:
+  lint-and-js:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: python -m pip install ruff
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: python -m pip install ruff==0.17.7
       - run: python -m ruff check .
+      - run: python -m unittest tests/test_gui_ids.py -q -b
+      - run: node --test tests/*.js
+  rust:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo test --manifest-path rust/Cargo.toml
