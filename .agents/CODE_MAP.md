@@ -9,7 +9,7 @@ core/planner.py: particle_override_conflicts:80,core_archive_matches:141,+13
 core/publish.py: Package:43,meta_owner:49,+12
 core/recipe.py: client_matches_manifest:58,effective_core_shadows:69,+1
 core/schema.py: -
-core/storage.py: migrate_storage_folders:70,finalize_storage_migration_cleanup:217
+core/storage.py: migrate_storage_folders:71,finalize_storage_migration_cleanup:218
 core_recipe.py: texture_rules:34,engine_settings:73,+1
 diagnostics.py: sanitizer:27,sanitize_config:51,+1
 game_data_cache.py: installed_override:17,is_stale:57,+3
@@ -48,7 +48,7 @@ verify_unified.py: get_git_info:92,get_unified_status:608,+2
 worker.py: build_parser:943,main:1010
 
 ## textures/scripts/
-app_paths.py: is_installed:46,resolve_data_root:51,+6
+app_paths.py: is_installed:46,resolve_data_root:51,+7
 attachment_textures.py: checked_dds:63,upscaled_top:92,+4
 build_mod.py: build_streaming_wotmod:106,atomic_copy:291,+4
 cache_integrity.py: is_staging_temp:20,check_png:26,+2
