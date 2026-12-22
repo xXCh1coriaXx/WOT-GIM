@@ -37,6 +37,15 @@ cbuffer Params : register(b0) {
 #endif
 #endif
 };
+#ifdef SSR34_MOTION
+bool usableHistory() {
+    // Reject discontinuities on their first frame. No countdown assumption.
+    return hasSource && distance(cur.eyeFar.xyz,src.eyeFar.xyz)<4 &&
+           all(abs(cur.jitterScale.zw/src.jitterScale.zw-1)<.1) &&
+           distance(cur.corner[0].xyz,src.corner[0].xyz)<.35;
+}
+#define hasSource usableHistory()
+#endif
 StructuredBuffer<float4> source : register(t0);
 StructuredBuffer<float4> hits : register(t1);
 StructuredBuffer<float4> resolved : register(t2);
@@ -48,8 +57,14 @@ struct Observation {
     uint hdr;
     uint valid;
 };
+#ifdef SSR34_SPLIT
+StructuredBuffer<uint2> priorGeometry : register(t6);
+StructuredBuffer<uint2> currentGeometry : register(t7);
+StructuredBuffer<uint> priorHdr : register(t8);
+#else
 StructuredBuffer<Observation> oldNative : register(t6);
 StructuredBuffer<Observation> newNative : register(t7);
+#endif
 #if defined(HYBRID) || defined(HIDDEN)
 StructuredBuffer<Observation> olderNative : register(t8);
 StructuredBuffer<float4> persistentHit : register(t9);
@@ -80,13 +95,31 @@ float3 normal(uint b) {
 float3 radiance(uint h) {
     return float3(f16tof32((h&2047)<<4),f16tof32(((h>>11)&2047)<<4),f16tof32(((h>>22)&1023)<<5));
 }
+#ifdef SSR34_DIRECT
+#include "../ssr34/direct.hlsli"
+#endif
 Observation observation(uint i,bool current) {
+#ifdef SSR34_DIRECT
+    return directObservation(i,current);
+#elif defined(SSR34_SPLIT)
+    uint2 g=current?currentGeometry[i]:priorGeometry[i];
+    Observation o;
+    o.depth=asfloat(g.x & 0x7fffffff);
+    o.valid=g.x>>31;
+    o.normal=g.y;
+    o.hdr=current?0:priorHdr[i];
+    return o;
+#else
     if(current)return newNative[i];return oldNative[i];
+#endif
 }
 float3 position(uint i,bool current) {
     Camera camera=src;if(current)camera=cur;
     return camera.eyeFar.xyz+rayUv(camera,nativeUv(i))*observation(i,current).depth;
 }
+#ifdef SSR34_SELECT
+#include "../ssr34/demand.hlsli"
+#endif
 bool surface(uint i,bool current,out float3 p,out float3 n) {
     p=0;n=0;
     Observation s=observation(i,current);
@@ -123,7 +156,7 @@ bool confirmed(float3 p,float3 n) {
     [unroll] for(int k=0;k<5;k++) {
         int2 off=int2(k==1?1:k==2?-1:0,k==3?1:k==4?-1:0);
         uint2 q=uint2(clamp(xy+off,int2(0,0),int2(SW-1,SH-1)));
-        Observation s=newNative[q.y*SW+q.x];
+        Observation s=observation(q.y*SW+q.x,true);
         if(k==0)center=s.valid?s.depth:0;
         if(!s.valid || s.depth<=0)continue;
         float3 gn=normal(s.normal);
@@ -147,6 +180,9 @@ bool planePoint(float2 uv,float3 p,float3 n,bool current,out float3 q) {
 }
 bool intersectWater(uint i,uint idx,float3 p,float3 n,bool current,out float depth) {
     depth=0;
+#if defined(SSR34_TILES) && !defined(SSR34_PLANES)
+    if(!(demand[maskIndex(i)+8]&maskBit(i)))return false;
+#endif
     float4 r=receiver[i];float4 ssr=resolved[i];
     if(r.w>=0 || ssr.w>=1)return false;
     float3 vr=ray(cur,uint2(i%W,i/W));
@@ -192,7 +228,7 @@ bool previousColor(float3 p,float3 n,out float3 color) {
         int2 off=int2(k==1?1:k==2?-1:0,k==3?1:k==4?-1:0);
         int2 q=cell+off;
         if(any(q<0)||q.x>=SW||q.y>=SH)continue;
-        Observation o=oldNative[q.y*SW+q.x];
+        Observation o=observation(q.y*SW+q.x,false);
         float3 gn=normal(o.normal);
         float err=abs(o.depth-z);
         if(o.valid&&err<best&&(ageLimit>2 || (dot(gn,gn)>.5&&abs(dot(normalize(gn),n))>.55))) {
@@ -237,8 +273,14 @@ bool currentColor(float3 p,float3 n,uint idx,out float3 color) {
     color=clamp(source[xy.y*W+xy.x].xyz,0,100);
     return true;
 }
+#ifndef SSR34_DIRECT
+void recordSeed(uint idx,uint i) {InterlockedMin(seeds[idx],i);}
+#endif
 [numthreads(256,1,1)]
 void validate(uint i:SV_DispatchThreadID) {
+#ifdef SSR34_MOTION
+    if(hasSource)return;
+#endif
     if(mode==3 || i>=N)return;
     float4 h=hits[i];float4 r=receiver[i];
     if(r.w>=0 || h.z>=0 || h.z<=-.9998 || h.w<=.01 || any(h.xy<=0) || any(h.xy>=1))return;
@@ -259,16 +301,16 @@ void validate(uint i:SV_DispatchThreadID) {
             int2 q=cell+int2(sx,sy);
             if(any(q<0)||q.x>=SW||q.y>=SH)continue;
             uint idx=q.y*SW+q.x;
-            Observation ob=newNative[idx];
+            Observation ob=observation(idx,true);
             float err=abs(ob.depth-z);
             if(ob.valid && err<best){best=err;winner=idx;}
         }
     }
     if(winner==0xffffffff)return;
-    InterlockedMin(seeds[winner],i);
+    recordSeed(winner,i);
 #ifdef SEED_PATCH
     if(hasSource)return;
-    Observation anchor=newNative[winner];
+    Observation anchor=observation(winner,true);
     float3 a=normal(anchor.normal);
     if(dot(a,a)<.5)return;
     // Transfer support over a small coherent patch, keeping exact ray tests.
@@ -277,14 +319,14 @@ void validate(uint i:SV_DispatchThreadID) {
             int2 q=int2(winner%SW,winner/SW)+int2(x,y);
             if(any(q<0)||q.x>=SW||q.y>=SH)continue;
             uint idx=q.y*SW+q.x;
-            Observation o=newNative[idx];
+            Observation o=observation(idx,true);
             float3 b=normal(o.normal);
             if(!o.valid || abs(o.depth-anchor.depth)>max(.06,z*.003) ||
                dot(b,b)<.5 || dot(normalize(a),normalize(b))<.9)continue;
             float4 clip=mul(float4(position(idx,true),1),prevProjection);
             if(clip.w<=.1)continue;
             float2 projected=clip.xy/clip.w*float2(.5,-.5)+.5;
-            if(all(abs(projected-h.xy)*float2(W,H)<=1))InterlockedMin(seeds[idx],i);
+            if(all(abs(projected-h.xy)*float2(W,H)<=1))recordSeed(idx,i);
         }
     }
 #endif
@@ -297,12 +339,49 @@ void choose(uint i:SV_DispatchThreadID) {}
 [numthreads(256,1,1)]
 void update(uint i:SV_DispatchThreadID) {}
 #endif
-[numthreads(256,1,1)]
-void projectHistory(uint tid:SV_DispatchThreadID) {
+#ifndef PROJECT_THREADS
+#define PROJECT_THREADS 256
+#endif
+#ifdef SSR34_COUNT
+RWStructuredBuffer<uint> attempts : register(u0);
+#endif
+[numthreads(PROJECT_THREADS,1,1)]
+void projectHistory(uint3 dispatchId:SV_DispatchThreadID) {
+    // Split the two source planes across Y to stay within D3D11's group limit at 64 threads.
+    uint tid=dispatchId.x+dispatchId.y*SN;
     if(mode==3 || waterPlane.y==0 || tid>=2*SN)return;
+#ifdef SSR34_PLANES
+#ifdef SSR34_PRIOR
+    if(!hasSource)return;
+    const bool current=false;
+#else
+    const bool current=true;
+#endif
+    uint idx=tid;
+#else
+#ifdef SSR34_TILES
+    if(!hasSource)tid+=SN;
+#endif
     bool current=tid>=SN;
     uint idx=tid%SN;
+#ifdef SSR34_TILES
+    // Each wave visits adjacent rows of one 8x8 block, preserving source identity.
+    uint block=idx/64;
+    idx=(block/(SW/8)*8+(idx%64)/8)*SW+(block%(SW/8))*8+idx%8;
     if(!current && !hasSource)return;
+#elif defined(SSR34_DIRECT)
+    if(!hasSource){
+        if(tid>=args.Load(12))return;
+        idx=seedList[tid];
+        current=true;
+    }
+#else
+    if(!current && !hasSource)return;
+#endif
+#endif
+#ifdef SSR34_SELECT
+    if(!needed(idx,current))return;
+#endif
     float3 p,n;
     if(!surface(idx,current,p,n))return;
     if(!confirmed(p,n))return;
@@ -330,22 +409,30 @@ void projectHistory(uint tid:SV_DispatchThreadID) {
             uint i=y*W+x;float depth;
             if(!intersectWater(i,idx,p,n,current,depth))continue;
             uint key=uint(clamp(log2(max(.1,depth))*60+220,0,1022));
+#ifdef SSR34_COUNT
+            InterlockedAdd(attempts[i+(current?N:0)],1);
+#endif
             if(current)InterlockedMin(currentWinners[i],(key<<22)|idx);
             else InterlockedMin(winners[i],(key<<22)|idx);
         }
     }
 }
+#if MOTION_POLICY > 0
+#include "../ssr34/motion.hlsli"
+#endif
 [numthreads(256,1,1)]
 void resolveHistory(uint i:SV_DispatchThreadID) {
     if(i>=N)return;
+#ifndef SSR34_DIRECT
     reflected[i]=0;
     if(mode==3)return;
+#endif
     float4 best=0;
     if(winners[i]!=0xffffffff) {
         uint idx=winners[i]&0x3fffff;
         float3 p,n;float d;
         if(surface(idx,false,p,n) && intersectWater(i,idx,p,n,false,d))
-            best=float4(clamp(radiance(oldNative[idx].hdr),0,100),d);
+            best=float4(clamp(radiance(observation(idx,false).hdr),0,100),d);
     }
     if(currentWinners[i]!=0xffffffff) {
         uint idx=currentWinners[i]&0x3fffff;
@@ -360,6 +447,21 @@ void resolveHistory(uint i:SV_DispatchThreadID) {
                 best=float4(color,d);
         }
     }
+#if MOTION_POLICY > 0
+    best=checkMotion(i,best);
+#endif
+#ifdef SSR34_DIRECT
+    if(mode==3)best=0;
+    float4 s=resolved[i];
+    float alpha=saturate(s.w);
+    float3 e=environment[i].xyz;
+    float3 rgb=s.xyz*alpha+e*(1-alpha);
+    if(best.w>0) {
+        float weight=max(0,1-saturate((saturate(-normalize(ray(cur,uint2(i%W,i/W))).y)-.7)*10)-alpha);
+        rgb+=weight*(best.xyz-e);
+    }
+    composite[i]=float4(rgb,s.w);
+#endif
     reflected[i]=best;
 }
 #ifndef HIDDEN
@@ -368,7 +470,14 @@ void compact(uint i:SV_DispatchThreadID) {}
 #endif
 [numthreads(1,1,1)]
 void dispatchArgs(uint3 i:SV_DispatchThreadID) {
+#ifdef SSR34_TILES
+    args.Store(0,SN/PROJECT_THREADS);args.Store(4,hasSource?2:1);args.Store(8,1);
+#elif defined(SSR34_DIRECT)
+    args.Store(0,hasSource?SN/PROJECT_THREADS:(args.Load(12)+PROJECT_THREADS-1)/PROJECT_THREADS);
+    args.Store(4,hasSource?2:1);args.Store(8,1);
+#else
     args.Store(0,0);args.Store(4,1);args.Store(8,1);
+#endif
 }
 [numthreads(64,1,1)]
 void trace(uint i:SV_DispatchThreadID) {}
