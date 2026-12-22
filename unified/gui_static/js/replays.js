@@ -58,10 +58,36 @@ import { confirmDialog, pollGameRunning } from "./shell.js";
       mine: f.mine ? new Set((state.draft?.tanks || state.config?.tanks || []).map((t) => t.vehicle_dir)) : null };
   }
 
+  let dismissedCaptureMsg = "";
+
   function setReplayStatus(text) {
     const el = $("replayStatus");
-    el.textContent = text;
-    el.hidden = !text;
+    if (!text) {
+      el.innerHTML = "";
+      el.title = "";
+      el.hidden = true;
+      return;
+    }
+    const rdcListMatch = /^Saved\s+(.+?\.rdc)(?:\.\s+Your files were restored\.|\.)?$/i.exec(text.trim());
+    const rdcMatches = rdcListMatch
+      ? rdcListMatch[1].split(/,\s*/).map((s) => s.trim()).filter((s) => /\.rdc$/i.test(s))
+      : [];
+    if (rdcMatches.length >= 2) {
+      const restored = /restored/i.test(text) ? " Your files were restored." : "";
+      const summary = `Saved ${rdcMatches.length} frames.${restored}`;
+      el.title = rdcMatches.join("\n");
+      el.dataset.rawMessage = text;
+      el.innerHTML = `<span class="replay-status-copy">${escapeHtml(summary)}</span>`
+        + `<span class="replay-status-actions">`
+        + `<button type="button" class="btn btn-secondary btn-xs" data-go="inspector">Frame Inspector</button>`
+        + `<button type="button" class="btn btn-ghost btn-xs" data-dismiss-replay-status aria-label="Dismiss message">Dismiss</button>`
+        + `</span>`;
+    } else {
+      el.title = "";
+      delete el.dataset.rawMessage;
+      el.textContent = text;
+    }
+    el.hidden = false;
   }
 
   function replayRowHtml(r, gameVersion) {
@@ -226,7 +252,11 @@ import { confirmDialog, pollGameRunning } from "./shell.js";
 
   function showF10Capture() {
     const capture = state.f10Info?.capture;
-    if (capture && capture.state !== "off" && capture.message) setReplayStatus(capture.message);
+    if (!capture || capture.state === "off") {
+      dismissedCaptureMsg = "";
+    } else if (capture.message && capture.message !== dismissedCaptureMsg) {
+      setReplayStatus(capture.message);
+    }
     renderReplayModes();
     if (F10_ACTIVE.has(capture?.state) && state.page === "replays" && !document.hidden) {
       f10Timer = setTimeout(loadF10Info, 1500);
@@ -402,6 +432,11 @@ import { confirmDialog, pollGameRunning } from "./shell.js";
     }
     $("btnClearReplayFilters").addEventListener("click", clearReplayFilters);
     $("btnMoreReplays").addEventListener("click", showMoreReplays);
+    $("replayStatus").addEventListener("click", (e) => {
+      if (!e.target.closest("[data-dismiss-replay-status]")) return;
+      dismissedCaptureMsg = $("replayStatus").dataset.rawMessage || $("replayStatus").textContent;
+      setReplayStatus("");
+    });
     $("replayClientList").addEventListener("click", (e) => {
       if (e.target.closest("[data-clear-replay-filters]")) return clearReplayFilters();
       const row = e.target.closest("[data-open-replay]");

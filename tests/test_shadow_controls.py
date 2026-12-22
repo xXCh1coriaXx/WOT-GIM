@@ -69,12 +69,14 @@ class NormalizeShadowsTests(unittest.TestCase):
         for normalize in (core.normalize_shadows, _normalize_shadows_dict):
             for ssr in (False, True):
                 for v2 in (False, True):
-                    for atlas in (False, True):
-                        with self.subTest(normalize=normalize.__name__, ssr=ssr, v2=v2, atlas=atlas):
-                            got = normalize({"screen_space_reflections": ssr, "ssr_v2": v2, "universal_atlas": atlas})
-                            self.assertEqual(got["screen_space_reflections"], ssr or v2)
-                            self.assertEqual(got["ssr_v2"], (ssr or v2) and atlas)
-                            self.assertEqual(normalize(got), got)
+                    for v3 in (False, True):
+                        for atlas in (False, True):
+                            with self.subTest(normalize=normalize.__name__, ssr=ssr, v2=v2, v3=v3, atlas=atlas):
+                                got = normalize({"screen_space_reflections": ssr, "ssr_v2": v2, "ssr_v3": v3, "universal_atlas": atlas})
+                                self.assertEqual(got["screen_space_reflections"], ssr or v2)
+                                self.assertEqual(got["ssr_v2"], (ssr or v2) and atlas)
+                                self.assertEqual(got["ssr_v3"], v3 and (ssr or v2) and atlas)
+                                self.assertEqual(normalize(got), got)
 
     def test_removed_settings_are_dropped(self):
         old = {"profile": "universal", "cpu_io_tuning": True, "frame_pacing": True, "p_cores_only": True,

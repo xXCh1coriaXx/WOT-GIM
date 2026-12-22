@@ -283,18 +283,22 @@ test("Graphics: Particle optimization V3 is off for old profiles, independent an
   assert.equal(duplicate.chip[1], "Duplicate mod");
 });
 
-test("Graphics: the one reflections switch drives SSR v3.1 only with High-resolution shadows", () => {
+test("Graphics: the reflections switch drives SSR v2.7 with High-resolution shadows and reveals Experimental SSR v3.1", () => {
   const { ui, get } = load();
   ui.renderShadows();
-  for (const [ssr, atlas] of [[true, true], [true, false], [false, true]]) {
+  for (const [ssr, atlas, v3] of [[true, true, false], [true, true, true], [true, false, true], [false, true, true]]) {
     ui.state.draft.shadows.ssr_v2 = true; // a stale value must not win
     get("shSSR").checked = ssr;
     get("shUniversalAtlas").checked = atlas;
+    get("shSSRV3").checked = v3;
+    ui.applyShadowDeps(true);
     ui.renderShadowFeatureChips();
-    assert.match(get("shSSRMode").textContent, !ssr ? /Stock WoT/ : atlas ? /SSR v3\.1 selected via/ : /Extended SSR/);
+    assert.equal(get("shSSRV3Wrap").hidden, !ssr);
+    assert.match(get("shSSRMode").textContent, !ssr ? /Stock WoT/ : !atlas ? /Extended SSR/ : v3 ? /Experimental SSR v3\.1/ : /SSR v2\.7 selected via/);
     const next = ui.collectShadowsConfig();
     assert.equal(next.screen_space_reflections, ssr);
     assert.equal(next.ssr_v2, ssr && atlas);
+    assert.equal(next.ssr_v3, ssr && atlas && v3);
   }
 });
 

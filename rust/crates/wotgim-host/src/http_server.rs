@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use wotgim_core::config::{
     config_io_lock, config_revision, effective_camo_scale, effective_tank_am_scale,
     effective_tank_anm_scale, fixed_models_json, hex_lower, list_installed_models,
@@ -43,8 +43,9 @@ use wotgim_core::replays::{
 use wotgim_core::schema::{config_texture_schema, graphics_schema_json};
 use wotgim_core::status::{
     bootstrap_payload_result, clean_stale_version_packages, equipped_styles, get_unified_status,
-    git_info_fast, invalidate_storage_usage_cache, match_garage_snapshot, native_compute_info,
-    renderdoc_ready, setup_assessment, stale_version_packages, storage_payload,
+    git_info_fast, invalidate_garage_cache, invalidate_storage_usage_cache, match_garage_snapshot,
+    native_compute_info, renderdoc_ready, replay_studio_status, setup_assessment,
+    stale_version_packages, storage_payload,
 };
 use wotgim_core::win32::{is_wot_running, open_folder_in_explorer};
 use wotgim_core::worker::{run_worker_sync, run_worker_sync_with_stdin, JobManager};
@@ -142,6 +143,8 @@ pub struct ServerState {
     pub callbacks: Arc<dyn HostCallbacks>,
     pub compute_cache: Mutex<Option<Value>>,
     pub compute_probe_lock: Mutex<()>,
+    pub setup_runtime_cache: Mutex<Option<(String, Instant, bool)>>,
+    pub fsr_status_cache: Mutex<Option<(String, Instant, Value)>>,
     pub active_conns: Arc<AtomicUsize>,
 }
 
@@ -204,6 +207,8 @@ impl LoopbackServer {
             callbacks,
             compute_cache: Mutex::new(None),
             compute_probe_lock: Mutex::new(()),
+            setup_runtime_cache: Mutex::new(None),
+            fsr_status_cache: Mutex::new(None),
             active_conns: Arc::new(AtomicUsize::new(0)),
         });
 
@@ -772,6 +777,9 @@ fn handle_get(
 
         "/api/bootstrap" => {
             let rescan = q("rescan") == "1";
+            if rescan {
+                invalidate_garage_cache();
+            }
             let job_st = state.job_mgr.state();
             match bootstrap_payload_result(&state.config_path, &state.app_root, &state.data_root, &job_st, rescan) {
                 Ok(body) => send_json(stream, 200, &body, gzip, close),
@@ -788,6 +796,7 @@ fn handle_get(
             let game_dir = cfg.get("game_dir").and_then(|v| v.as_str()).unwrap_or("");
             if q("rescan") == "1" {
                 clear_all_pkg_caches();
+                invalidate_garage_cache();
             }
             let include_diag = q("diagnostics") != "0";
             let mut st = get_unified_status(game_dir, &paths.out_dir, &cfg, &state.app_root, include_diag);
@@ -841,11 +850,31 @@ fn handle_get(
 
         "/api/setup" => match load_canonical_config(&state.config_path) {
             Ok(cfg) => {
-                // Setup may have installed the runtime or changed the required models.
-                *state.compute_cache.lock().unwrap_or_else(|e| e.into_inner()) = None;
-                let runtime_ok = cfg["upscale_mode"] == "fast"
-                    || run_worker_sync(&state.app_root, &state.config_path, &["probe-compute", "--runtime-only"])
-                        .is_ok_and(|v| v["data"]["installed"] == true);
+                let rescan = q("rescan") == "1";
+                if rescan {
+                    *state.compute_cache.lock().unwrap_or_else(|e| e.into_inner()) = None;
+                    *state.setup_runtime_cache.lock().unwrap_or_else(|e| e.into_inner()) = None;
+                }
+                let mode = cfg.get("upscale_mode").and_then(|v| v.as_str()).unwrap_or("ai").to_string();
+                let runtime_ok = if mode == "fast" {
+                    true
+                } else {
+                    const SETUP_RUNTIME_TTL: Duration = Duration::from_secs(60);
+                    let cached = {
+                        let g = state.setup_runtime_cache.lock().unwrap_or_else(|e| e.into_inner());
+                        g.as_ref().and_then(|(m, at, ok)| {
+                            if m == &mode && at.elapsed() < SETUP_RUNTIME_TTL { Some(*ok) } else { None }
+                        })
+                    };
+                    if let Some(ok) = cached {
+                        ok
+                    } else {
+                        let ok = run_worker_sync(&state.app_root, &state.config_path, &["probe-compute", "--runtime-only"])
+                            .is_ok_and(|v| v["data"]["installed"] == true);
+                        *state.setup_runtime_cache.lock().unwrap_or_else(|e| e.into_inner()) = Some((mode, Instant::now(), ok));
+                        ok
+                    }
+                };
                 send_json(stream, 200, &setup_assessment(&cfg, &state.app_root, &state.data_root, runtime_ok), gzip, close)
             }
             Err(err) => send_json(stream, 500, &json!({"error": format!("Could not check this PC: {err}")}), false, close),
@@ -939,6 +968,9 @@ fn handle_get(
                 Ok(c) => c,
                 Err(err) => return send_json(stream, 400, &json!({"error": err}), false, close),
             };
+            if q("rescan") == "1" {
+                invalidate_garage_cache();
+            }
             let game_dir = cfg.get("game_dir").and_then(|v| v.as_str()).unwrap_or("");
             send_json(stream, 200, &match_garage_snapshot(game_dir), gzip, close)
         }
@@ -1013,19 +1045,20 @@ fn handle_get(
             };
             let offset: usize = q("offset").parse::<usize>().unwrap_or(0);
             let listed = list_and_enrich_replays(game_dir, limit, offset);
-            let status = get_unified_status(game_dir, &paths.out_dir, &cfg, &state.app_root, false);
+            let studio = replay_studio_status(game_dir, &paths.out_dir, &cfg);
             let replays_dir = if game_dir.is_empty() {
                 String::new()
             } else {
                 Path::new(game_dir).join("replays").to_string_lossy().to_string()
             };
-            let fsr_replay = probe_fsr_replay_status(&state.app_root, &state.config_path, game_dir);
+            let rescan = q("rescan") == "1";
+            let fsr_replay = probe_fsr_replay_status_cached(state, game_dir, rescan);
             send_json(
                 stream,
                 200,
                 &json!({
-                    "enabled": status["replay_studio"]["enabled"],
-                    "studio": status["replay_studio"],
+                    "enabled": studio["enabled"],
+                    "studio": studio,
                     "replays_dir": replays_dir,
                     "client_replays": listed.replays,
                     "total": listed.total,
@@ -1712,7 +1745,9 @@ fn handle_mutating(
                 Err(e) => return send_json(stream, 400, &json!({"error": e}), false, close),
             };
             let mut cfg_data = current.clone();
-            let obj = cfg_data.as_object_mut().unwrap();
+            let Some(obj) = cfg_data.as_object_mut() else {
+                return send_json(stream, 500, &json!({"error": "Invalid config structure"}), false, close);
+            };
             let scale_override = match payload.get("scale") {
                 None => current.get("camo_scale").and_then(|v| v.as_i64()).filter(|&n| n == 2 || n == 4),
                 Some(Value::Null) => {
@@ -1723,11 +1758,13 @@ fn handle_mutating(
                     obj.remove("camo_scale");
                     None
                 }
-                Some(v) if !v.is_boolean() && matches!(v.as_i64(), Some(2) | Some(4)) => {
-                    let s = v.as_i64().unwrap();
-                    obj.insert("camo_scale".into(), Value::from(s));
-                    Some(s)
-                }
+                Some(v) if !v.is_boolean() => match v.as_i64() {
+                    Some(s @ (2 | 4)) => {
+                        obj.insert("camo_scale".into(), Value::from(s));
+                        Some(s)
+                    }
+                    _ => return send_json(stream, 400, &json!({"error": "Upscale factor must be Default, 2×, or 4×"}), false, close),
+                },
                 _ => return send_json(stream, 400, &json!({"error": "Upscale factor must be Default, 2×, or 4×"}), false, close),
             };
             obj.insert("camo_textures".into(), Value::Array(paths_arr.clone()));
@@ -1904,6 +1941,9 @@ fn handle_mutating(
                 state.config_path.clone(),
                 vec!["setup-run".to_string(), "--action".to_string(), action.to_string()],
             ) {
+                // Setup changes installed runtimes/models, so invalidate cached probes.
+                *state.compute_cache.lock().unwrap_or_else(|e| e.into_inner()) = None;
+                *state.setup_runtime_cache.lock().unwrap_or_else(|e| e.into_inner()) = None;
                 send_json(stream, 202, &json!({"ok": true}), false, close)
             } else {
                 send_json(stream, 409, &json!({"error": "Another job is already running"}), false, close)
@@ -2019,6 +2059,7 @@ fn handle_mutating(
                 state.config_path.clone(),
                 args,
             ) {
+                *state.fsr_status_cache.lock().unwrap_or_else(|e| e.into_inner()) = None;
                 send_json(stream, 202, &json!({"ok": true, "started": "fsr_replay"}), false, close)
             } else {
                 send_json(stream, 409, &json!({"error": "Another job is already running"}), false, close)
@@ -2183,6 +2224,22 @@ fn capture_folder_for_state(state: &ServerState) -> PathBuf {
         state.data_root.clone()
     };
     base.join("frame_captures")
+}
+
+fn probe_fsr_replay_status_cached(state: &ServerState, game_dir: &str, rescan: bool) -> Value {
+    const FSR_STATUS_TTL: Duration = Duration::from_secs(60);
+    let key = normcase(game_dir);
+    if !rescan {
+        let g = state.fsr_status_cache.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((ref ck, at, ref val)) = *g {
+            if ck == &key && at.elapsed() < FSR_STATUS_TTL {
+                return val.clone();
+            }
+        }
+    }
+    let val = probe_fsr_replay_status(&state.app_root, &state.config_path, game_dir);
+    *state.fsr_status_cache.lock().unwrap_or_else(|e| e.into_inner()) = Some((key, Instant::now(), val.clone()));
+    val
 }
 
 fn probe_fsr_replay_status(app_root: &Path, config_path: &Path, game_dir: &str) -> Value {

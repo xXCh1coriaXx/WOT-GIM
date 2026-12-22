@@ -202,8 +202,8 @@
           <section role="tabpanel" id="gpanelShadows" aria-labelledby="gtabShadows">
           <section class="card option-group" aria-labelledby="grpShadows">
             <h2 id="grpShadows">Dynamic Shadows (CSM)</h2>
-            <p class="hint">Cascaded Shadow Mapping divides the view into depth ranges for moving objects and terrain.</p>
-            <p class="hint" id="nativeNote">Settings marked Game program work only with game version <span id="nativeNoteVersion">2.4.2.1</span>, go beyond what Wargaming allows for mods, and are used at your own risk.</p>
+            <p class="option-group-desc">Cascaded Shadow Mapping divides the view into depth ranges for moving objects and terrain.</p>
+            <p class="hint" id="nativeNote">Settings marked Game program work only with game version <span id="nativeNoteVersion">the supported version</span>, go beyond what Wargaming allows for mods, and are used at your own risk.</p>
             <div class="field-hint warn" id="nativeVersionWarn" hidden></div>
           <div class="option" data-option="universal_atlas">
             <label class="option-main">
@@ -279,7 +279,7 @@
           </section>
           <section class="card option-group" aria-labelledby="grpStaticShadows">
             <h2 id="grpStaticShadows">Static Shadows (ASM)</h2>
-            <p class="hint">Adaptive Shadow Maps store shadows for buildings and scenery.</p>
+            <p class="option-group-desc">Adaptive Shadow Maps store shadows for buildings and scenery.</p>
           <div class="option" data-option="soft_scenery_shadows">
             <label class="option-main">
               <input type="checkbox" role="switch" id="shSoftScenery" aria-describedby="shSoftSceneryDesc" />
@@ -310,8 +310,8 @@
               <label class="option-main">
                 <input type="checkbox" role="switch" id="shSSR" aria-describedby="shSSRDesc shSSRMode" />
                 <span class="option-text">
-                  <strong>Better reflections</strong>
-                  <span class="option-desc" id="shSSRDesc">SSR v3.1 uses depth-checked history to stabilize water reflections and reconstructs source detail from nearby pixels.</span>
+                  <strong>Better reflections (SSR v2.7)</strong>
+                  <span class="option-desc" id="shSSRDesc">SSR v2.7 softens the transition where reflections end and clears lingering tree reflections on water. Reflections can still fade near screen edges.</span>
                   <span class="option-desc option-cost" id="shSSRMode" aria-live="polite"></span>
                 </span>
               </label>
@@ -320,6 +320,17 @@
                 <button class="btn btn-secondary btn-sm" type="button" id="compareSsr" aria-haspopup="dialog">Compare reflections</button>
                 <small class="muted">Compare the water reflection layer on captured frames. Gray shows where the game uses its fallback.</small>
               </div>
+            </div>
+            <div class="option option-sub-toggle" id="shSSRV3Wrap" data-option="ssr_v3" hidden>
+              <label class="option-main">
+                <input type="checkbox" role="switch" id="shSSRV3" aria-describedby="shSSRV3Desc shSSRV3Hint" />
+                <span class="option-text">
+                  <strong>Experimental SSR v3.1</strong>
+                  <span class="option-desc" id="shSSRV3Desc">Uses depth-checked history and subpixel source reconstruction on water reflections. Slightly higher GPU cost than SSR v2.7.</span>
+                  <small class="field-hint warn" id="shSSRV3Hint" hidden></small>
+                </span>
+              </label>
+              <div class="sh-state" data-sh-state="ssr_v3"></div>
             </div>
             <p class="hint">Keep SSR enabled in the game. Off-screen scenery rendering for water is currently available only in the offline prototype.</p>
           </section>
@@ -349,7 +360,7 @@
 
           <section class="card option-group" role="tabpanel" id="gpanelPerformance" aria-labelledby="gtabPerformance" hidden>
             <h2 id="grpPerformance">CPU &amp; frame pacing</h2>
-            <p class="hint" id="cpuOptNote">Uses <code>win64\version.dll</code> to reduce frame-time spikes. Works only with game version <span id="cpuOptNoteVersion">2.4.2.1</span>, goes beyond what Wargaming allows for mods, and is used at your own risk.</p>
+            <p class="hint" id="cpuOptNote">Uses <code>win64\version.dll</code> to reduce frame-time spikes. Works only with game version <span id="cpuOptNoteVersion">the supported version</span>, goes beyond what Wargaming allows for mods, and is used at your own risk.</p>
           <div class="option" data-option="cpu_opt">
             <label class="option-main">
               <input type="checkbox" role="switch" id="shCpuOpt" aria-describedby="shCpuOptDesc" />

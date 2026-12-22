@@ -35,3 +35,12 @@ rust/target/
 
 *.egg-info/
 .ruff_cache/
+
+.env
+.env.*
+*.onnx
+*.bin
+*.model
+*.fxo
+*.tmp
+diagnostics/

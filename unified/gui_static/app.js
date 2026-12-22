@@ -37,20 +37,22 @@ import { bindComparisonDialog } from "/static/comparison.js";
       const missingGame = data.game_running === undefined
         ? apiFetch("/api/game-running").then((r) => Boolean(r?.running)).catch(() => null)
         : Promise.resolve(Boolean(data.game_running));
-      let missingGarage;
+      let garage = null;
+      let garagePromise = null;
       if (data.garage !== undefined) {
         onStep("garage", data.garage ? "done" : "warn");
-        missingGarage = Promise.resolve(data.garage);
+        garage = data.garage;
       } else if (data.garage_summary?.available === false) {
         onStep("garage", "done");
-        missingGarage = Promise.resolve({ available: false });
+        garage = { available: false };
       } else {
         onStep("garage", "active");
-        missingGarage = apiFetch("/api/garage")
+        // Load garage snapshot in the background so a slow snapshot never blocks first paint.
+        garagePromise = apiFetch("/api/garage")
           .then((g) => { onStep("garage", g ? "done" : "warn"); return g; })
           .catch(() => { onStep("garage", "warn"); return null; });
       }
-      const [uiState, gameRunning, garage] = await Promise.all([missingUi, missingGame, missingGarage]);
+      const [uiState, gameRunning] = await Promise.all([missingUi, missingGame]);
       return {
         config: data.config,
         revision: data.revision,
@@ -60,18 +62,19 @@ import { bindComparisonDialog } from "/static/comparison.js";
         uiState,
         gameRunning,
         garage,
+        garagePromise,
       };
     } catch {
       onStep("bootstrap", "warn");
       onStep("garage", "active");
-      // Fallback when /api/bootstrap is unavailable.
-      const [cfgRes, statusRes, uiState, garage, gameRes] = await Promise.all([
+      // Fallback when /api/bootstrap is unavailable; keep /api/garage non-blocking.
+      const garagePromise = apiFetch("/api/garage")
+        .then((g) => { onStep("garage", g ? "done" : "warn"); return g; })
+        .catch(() => { onStep("garage", "warn"); return null; });
+      const [cfgRes, statusRes, uiState, gameRes] = await Promise.all([
         apiFetch("/api/config").catch((err) => { toast(err.message || "Couldn't load your settings.", "err"); return null; }),
         apiFetch(`/api/status?diagnostics=0${reloaded ? "&rescan=1" : ""}`).catch((err) => { toast(err.message || "Couldn't read the game's status.", "err"); return null; }),
         apiFetch("/api/ui-state").catch(() => ({})),
-        apiFetch("/api/garage")
-          .then((g) => { onStep("garage", g ? "done" : "warn"); return g; })
-          .catch(() => { onStep("garage", "warn"); return null; }),
         apiFetch("/api/game-running").catch(() => null),
       ]);
       if (cfgRes && statusRes) onStep("bootstrap", "done");
@@ -82,7 +85,8 @@ import { bindComparisonDialog } from "/static/comparison.js";
         status: statusRes,
         uiState,
         gameRunning: gameRes ? Boolean(gameRes.running) : null,
-        garage,
+        garage: null,
+        garagePromise,
       };
     }
   }
@@ -128,7 +132,8 @@ import { bindComparisonDialog } from "/static/comparison.js";
         if (stateEl) stateEl.textContent = stateLabel ?? stateTextMap[status] ?? "";
       }
       updateProgress();
-      const nextActive = stepOrder.find((k) => stepState[k] === "active");
+      const nextActive = stepOrder.find((k) => k !== "garage" && stepState[k] === "active")
+        || stepOrder.find((k) => stepState[k] === "active");
       setBootDetail(nextActive ? stepLabels[nextActive] : "Ready");
     };
 
@@ -190,7 +195,17 @@ import { bindComparisonDialog } from "/static/comparison.js";
       if (boot.gameRunning !== null && boot.gameRunning !== undefined) {
         state.gameRunning = Boolean(boot.gameRunning);
       }
-      if (boot.garage) state.garage = boot.garage;
+      if (boot.garage) {
+        state.garage = boot.garage;
+      } else if (boot.garagePromise) {
+        const prevGarage = state.garage;
+        boot.garagePromise.then((g) => {
+          // Ignore stale boot response if a newer garage snapshot already loaded.
+          if (!g || state.garage !== prevGarage) return;
+          state.garage = g;
+          if (state.config) renderAll();
+        });
+      }
       if (facts) state.vehicleFacts = facts;
 
       await restoreSettingsSection(boot.uiState || {});

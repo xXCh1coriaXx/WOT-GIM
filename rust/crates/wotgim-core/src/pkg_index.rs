@@ -14,6 +14,7 @@ use std::fs::{self, File};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 pub const CAMO_ENCODINGS: &[&str] = &["DXT1", "DXT3", "DXT5", "BC7_UNORM", "BC7_UNORM_SRGB"];
 
@@ -85,6 +86,7 @@ pub struct AttachmentTextureRecord {
 
 /// (package, entry) -> (width, height, format), read once per process from the 128-byte DDS header.
 static DDS_HEADER_MEM: OnceLock<Mutex<HashMap<(String, String), (u32, u32, String)>>> = OnceLock::new();
+static ATTACH_WORKER_RETRY_AFTER: OnceLock<Mutex<HashMap<String, Instant>>> = OnceLock::new();
 
 fn fill_dds_headers(textures: &mut [AttachmentTextureRecord]) {
     let mem = DDS_HEADER_MEM.get_or_init(|| Mutex::new(HashMap::new()));
@@ -1281,9 +1283,36 @@ pub fn resolve_attachment_assets(game_dir: &str, ids: &[i64]) -> HashMap<i64, At
     if still_missing.is_empty() {
         return out;
     }
-    let (found, authoritative) = match worker_attachment_assets(&still_missing) {
-        Some(f) => (f, true),
-        None => (native_attachment_assets(game_dir, &still_missing), false),
+    // Skip retrying a failing Python attachment probe for 60s to avoid stalling /api/garage.
+    const ATTACH_WORKER_COOLDOWN: Duration = Duration::from_secs(60);
+    let worker_backoff = ATTACH_WORKER_RETRY_AFTER
+        .get_or_init(|| Mutex::new(HashMap::new()))
+        .lock()
+        .ok()
+        .and_then(|g| g.get(&key).copied())
+        .is_some_and(|until| Instant::now() < until);
+    let (found, authoritative) = if worker_backoff {
+        (native_attachment_assets(game_dir, &still_missing), false)
+    } else {
+        match worker_attachment_assets(&still_missing) {
+            Some(f) => {
+                if let Some(m) = ATTACH_WORKER_RETRY_AFTER.get() {
+                    if let Ok(mut g) = m.lock() {
+                        g.remove(&key);
+                    }
+                }
+                (f, true)
+            }
+            None => {
+                if let Ok(mut g) = ATTACH_WORKER_RETRY_AFTER
+                    .get_or_init(|| Mutex::new(HashMap::new()))
+                    .lock()
+                {
+                    g.insert(key.clone(), Instant::now() + ATTACH_WORKER_COOLDOWN);
+                }
+                (native_attachment_assets(game_dir, &still_missing), false)
+            }
+        }
     };
     let snapshot = if let Ok(mut g) = mem.lock() {
         if !g.contains_key(&key) && g.len() > 2 {
@@ -1367,6 +1396,11 @@ fn native_attachment_assets(game_dir: &str, ids: &[i64]) -> HashMap<i64, Attachm
 pub fn clear_all_pkg_caches() {
     crate::paths::clear_client_paths_cache();
     crate::packed_xml::clear_vehicle_facts_cache();
+    if let Some(m) = ATTACH_WORKER_RETRY_AFTER.get() {
+        if let Ok(mut g) = m.lock() {
+            g.clear();
+        }
+    }
     for lock in [
         VEHICLE_CATALOG_MEM.get().map(|m| {
             if let Ok(mut g) = m.lock() {

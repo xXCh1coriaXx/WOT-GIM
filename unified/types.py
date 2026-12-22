@@ -20,6 +20,7 @@ class ShadowsConfig(TypedDict, total=False):
     taa_sharpness: int
     foliage_cull: bool
     ssr_v2: bool
+    ssr_v3: bool
     particle_optimization: bool
     cpu_opt: bool
     diagnostic_logs: bool

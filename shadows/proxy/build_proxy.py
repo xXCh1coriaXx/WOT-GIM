@@ -236,7 +236,8 @@ SHADERS = {
     "ssr_v2": (
         ("kSsrV2ProjectCs", "ssr_v2_ppr.hlsl", "project", "cs_5_0", ()),
         ("kSsrV2TracePs", "ssr_v2_trace.hlsl", "main", "ps_5_0", ()),
-        ("kSsrV2ResolvePs", "ssr_v2_resolve.hlsl", "main", "ps_5_0", ()),
+        ("kSsrV2ResolvePs", "ssr_v2_resolve_v27.hlsl", "main", "ps_5_0", ()),
+        ("kSsrV3ResolvePs", "ssr_v2_resolve.hlsl", "main", "ps_5_0", ()),
     ),
     "water_planar": (
         ("kWaterPlanarIndirectVs", "water_planar.hlsl", "vs_main", "vs_5_0", ("INDIRECT_PLANAR",)),
@@ -552,22 +553,24 @@ def run_ssr_v2_test(out_dll: Path, out_test: Path, client: Path) -> None:
 
     with ZipFile(client / "res" / "packages" / "shaders.pkg") as pkg, ZipFile(BytesIO(pkg.read(SSR_FXO_PATH))) as fxo:
         stages = extract_stages(fxo.read("effect"))
-    for enabled in (1, 0):
+    for enabled, v3 in ((1, 0), (1, 1), (0, 0)):
         with TemporaryDirectory(prefix="eu_shadow_proxy_ssr_") as tmp_dir:
             tmp = Path(tmp_dir)
             shutil.copy2(out_dll, tmp / "d3d11.dll")
             shutil.copy2(out_test, tmp / "test_proxy.exe")
             (tmp / "trace.dxbc").write_bytes(stages[8])
             (tmp / "resolve.dxbc").write_bytes(stages[2])
-            (tmp / "eu_shadow_proxy.ini").write_text(f"[ShadowProxy]\nEnabled=1\nSSRv2={enabled}\nLogLevel=2\n",
-                                                     encoding="ascii")
-            print(f"--- Running WARP test: SSR v2 (SSRv2={enabled}) ---")
+            (tmp / "eu_shadow_proxy.ini").write_text(
+                f"[ShadowProxy]\nEnabled=1\nSSRv2={enabled}\nSSRv3={v3}\nLogLevel=2\n",
+                encoding="ascii")
+            print(f"--- Running WARP test: SSR v2 (SSRv2={enabled}, SSRv3={v3}) ---")
             run_cmd([str(tmp / "test_proxy.exe"), "--check-ssr-v2", str(tmp), str(enabled)],
                     env={**os.environ, "EU_SHADOW_PROXY_TEST": "1"}, cwd=tmp)
             log = (tmp / "eu_shadow_proxy.log").read_text(encoding="ascii")
-            if f"SSRv2={enabled}" not in log or log.count("SSR pass ") != 2:
-                raise RuntimeError("Proxy did not log the SSRv2 setting and its two passes")
-            for line in ("SSR v2 ready", "SSR v2 planar keys 16x16"):
+            if f"SSRv2={enabled}, SSRv3={v3}" not in log or log.count("SSR pass ") != 2:
+                raise RuntimeError("Proxy did not log the SSRv2/SSRv3 settings and two passes")
+            ready_line = f"SSR v2 ready ({'v3.1' if v3 else 'v2.7'})"
+            for line in (ready_line, "SSR v2 planar keys 16x16"):
                 if (line in log) != bool(enabled):
                     raise RuntimeError(f"SSR v2 log {'lacks' if enabled else 'has'}: {line}")
             if "SSR v2 off" in log or "SSR v2 skipped" in log:

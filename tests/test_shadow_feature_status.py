@@ -94,7 +94,7 @@ class VfsFeatureTests(NativeFixture):
             "dynamic_shadows", "soft_scenery_shadows", "screen_space_reflections",
             "water_effects", "terrain_visuals", "particle_optimization",
             "exe_shadow_patch", "extend_shadow_detail", "universal_atlas",
-            "sharp_scenery_shadows", "sniper_shadow_focus", "own_tank_sss", "fast_taa", "foliage_cull", "ssr_v2", "cpu_opt"])
+            "sharp_scenery_shadows", "sniper_shadow_focus", "own_tank_sss", "fast_taa", "foliage_cull", "ssr_v2", "ssr_v3", "cpu_opt"])
 
     def test_particle_optimization_states_and_duplicate_standalone_mods(self):
         off, _ = self.features(cfg())
@@ -207,6 +207,18 @@ class NativeFeatureTests(NativeFixture):
                                                   ini_cfg=ini(enabled=True, ssr_v2=installed))
                     state = ("applied" if installed else "pending") if wanted else ("pending" if installed else "off")
                     self.assertEqual(feats["ssr_v2"]["state"], state)
+                    self.assertEqual(native["needs_apply"], installed != wanted)
+
+    def test_ssr_v3_requires_ssr_v2_and_matching_proxy_setting(self):
+        caster = exe(state="CASTER_ONLY", caster_bias_scale=0.2, caster_fixed_cancel=0.0001)
+        for wanted in (False, True):
+            for installed in (False, True):
+                with self.subTest(wanted=wanted, installed=installed):
+                    shadows = cfg(universal_atlas=True, screen_space_reflections=True, ssr_v3=wanted, cpu_opt=False)
+                    feats, native = self.features(shadows, exe_info=caster, proxy=(True, True),
+                                                  ini_cfg=ini(enabled=True, ssr_v2=True, ssr_v3=installed))
+                    state = ("applied" if installed else "pending") if wanted else ("pending" if installed else "off")
+                    self.assertEqual(feats["ssr_v3"]["state"], state)
                     self.assertEqual(native["needs_apply"], installed != wanted)
 
     def test_sniper_shadow_focus_needs_the_matching_proxy_setting(self):

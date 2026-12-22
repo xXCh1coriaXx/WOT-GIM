@@ -30,6 +30,7 @@ public:
     void Restore();
 
 private:
+    SRWLOCK m_lock = SRWLOCK_INIT;
     float* m_table = nullptr;
     bool m_searched = false;
     uint32_t m_frame = 0;

@@ -63,8 +63,8 @@
   align-items: center;
   padding: 2px 7px;
   border-radius: var(--radius);
-  border: 1px solid rgba(212, 166, 86, 0.38);
-  background: rgba(212, 166, 86, 0.1);
+  border: 1px solid var(--border-strong);
+  background: var(--gold-soft);
   color: var(--gold);
   font-family: var(--font-mono);
   font-size: 11px;

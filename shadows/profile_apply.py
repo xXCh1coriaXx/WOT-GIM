@@ -341,6 +341,7 @@ def stage_client_files(
             taa_sharpness=settings.taa_sharpness,
             foliage_cull=settings.foliage_cull,
             ssr_v2=settings.ssr_v2,
+            ssr_v3=settings.ssr_v3,
             log_level=settings.log_level,
             caster_bias_scale=1.0,
             caster_fixed_bias_cancel=0.0,
