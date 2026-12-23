@@ -49,6 +49,22 @@ CORE_SIG_SHADOW_KEYS: Tuple[str, ...] = tuple(
     opt["key"] for opt in _OPTIONS if opt.get("affects_core_sig")
 )
 
+_INT_OPTIONS = {opt["key"]: opt for opt in _OPTIONS if opt["type"] == "int"}
+
+
+def shadow_int(shadows: Dict[str, Any], key: str) -> int:
+    """The whole number a saved value stands for: held to the setting's limits, the default for anything else.
+
+    Same rule as shadow_int in wotgim-core/src/schema.rs and shadowInt in graphics_schema.js.
+    """
+    opt, value = _INT_OPTIONS[key], shadows.get(key)
+    if isinstance(value, float) and value.is_integer():
+        value = int(value)
+    if type(value) is not int:
+        return int(opt["default"])
+    return max(opt["allowed_values"][0], min(opt["allowed_values"][-1], value))
+
+
 # Config & texture exports
 _MODELS = CONFIG_TEXTURE_SCHEMA["fixed_models"]
 DEFAULT_AM_MODEL: str = str(_MODELS["am"])

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Development:** a graphics setting's name, default and limits are edited only in `schema/graphics_settings.json`. `python scripts/dev/graphics_schema.py` writes the interface's fallback, option names, slider limits, the README names and the new `docs/GRAPHICS_SETTINGS.md`. The checks fail when a copy differs.
+- **Fixes:** the app's status and **Check installation** now read the shadow proxy's INI as the game does, so a hand-edited value (for example `TAASharpness=-1`, `=5.7` or `=7 ; note`) no longer gets a wrong or different answer from each. A damaged sharpness value in `config.json` no longer stops Apply.
 - **Development:** the optional FSR 4.1 replay lab can live in another folder, named by `WOT_GIM_WORKSPACE_ROOT`. When it is missing, the status names the folder that was searched. Replay sessions, the proxy and CPU optimizer builds and the Frame Inspector tool now always use their own checkout's code.
 - **Fixes:** a folder given as a Windows short name (`NAME~1`) is no longer taken for a junction, which skipped the cleanup after moving storage. With no dedicated graphics memory the app now reports the `stock` streaming profile, as the builder does.
 - **Fixes:** an outdated Graphics pack or Camera Studio package (after a settings change or an app update) is now offered for rebuild instead of showing as up to date. A game folder first seen without its packages is detected again once they appear.

@@ -473,7 +473,8 @@ def main():
         parser.error("No JS suites found")
 
     with ThreadPoolExecutor(max_workers=6) as pool:
-        jobs = [pool.submit(doc_budgets), pool.submit(sources), pool.submit(run, f"JS ({len(js)} files)", node, "--test", *js)]
+        jobs = [pool.submit(doc_budgets), pool.submit(sources), pool.submit(run, "Settings schema", sys.executable, "scripts/dev/graphics_schema.py", "--check"),
+                pool.submit(run, f"JS ({len(js)} files)", node, "--test", *js)]
         if args.fast:
             for pattern in ("test_garage_sync.py", "test_shadow_controls.py", "test_config_save_overhaul.py"):
                 jobs.append(pool.submit(run, pattern, sys.executable, "-m", "unittest", "discover",

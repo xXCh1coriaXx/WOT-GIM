@@ -10,6 +10,7 @@ import { loadReplayLab, pauseF10Polling } from "./replays.js";
 import { inspector, loadInspector } from "./inspector.js";
 import { loadDiagnostics, loadSetup, loadStorage, showSettingsSection } from "./settings.js";
 import { EXPERIMENTAL_OPTIONS } from "./shadows.js";
+import { getGraphicsSchema, shadowInt } from "./graphics_schema.js";
 
 // The page frame: tabs and sub-pages, the Tools menu, the game status, the confirm dialog and the apply area.
 
@@ -490,12 +491,11 @@ function renderGraphicsChanges(model) {
       const tag = EXPERIMENTAL_OPTIONS.has(key) ? " (experimental)" : "";
       rows.push([label + tag, draft[key] ? "Off → On" : "On → Off"]);
     }
-    const before = saved.atlas_scale ?? 3;
-    const after = draft.atlas_scale ?? 3;
-    if (before !== after) rows.push(["Shadow detail", before + "× → " + after + "×"]);
-    const sharpBefore = saved.taa_sharpness ?? 0;
-    const sharpAfter = draft.taa_sharpness ?? 0;
-    if (sharpBefore !== sharpAfter) rows.push(["TAA V6 sharpness", sharpBefore + " → " + sharpAfter]);
+    for (const opt of getGraphicsSchema(state).options.filter((o) => o.type === "int")) {
+      const [before, after] = [saved, draft].map((shadows) => shadowInt(opt, shadows[opt.key]));
+      const unit = opt.key === "atlas_scale" ? "×" : "";
+      if (before !== after) rows.push([opt.label, before + unit + " → " + after + unit]);
+    }
   }
   const summary = $("graphicsChanges");
   const html = rows.map(([label, change]) =>

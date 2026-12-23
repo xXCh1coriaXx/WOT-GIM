@@ -54,7 +54,7 @@ from textures.scripts.verify_mod import (  # noqa: E402
     sha256_file,
 )
 from unified.core.recipe import CLIENT_SPECIFIC_KEYS, client_matches_manifest, effective_core_shadows  # noqa: E402
-from unified.core.schema import VFS_FEATURE_KEYS as _VFS_FEATURE_KEYS  # noqa: E402
+from unified.core.schema import VFS_FEATURE_KEYS as _VFS_FEATURE_KEYS, shadow_int  # noqa: E402
 from unified.unified_core import (  # noqa: E402
     ATTACHMENT_WOTMOD,
     CORE_WOTMOD,
@@ -344,7 +344,7 @@ def _native_shadow_facts(
                         current_proxy
                         and ini_cfg is not None
                         and bool(ini_cfg.enabled)
-                        and int(ini_cfg.atlas_scale) == int(shadows_cfg.get("atlas_scale", 3))
+                        and int(ini_cfg.atlas_scale) == shadow_int(shadows_cfg, "atlas_scale")
                         and _scenery_detail_matches(ini_cfg, shadows_cfg)
                         and _proxy_detail_matches(ini_cfg, shadows_cfg)
                         and _logs_match(getattr(ini_cfg, "log_level", 1), shadows_cfg)
@@ -456,7 +456,7 @@ def _cpu_opt_ini_log_level(ini_path: Path) -> int:
 def _proxy_detail_matches(ini: Any, shadows_cfg: Dict[str, Any]) -> bool:
     return (bool(getattr(ini, "own_tank_sss", False)) == bool(shadows_cfg.get("own_tank_sss", False))
             and bool(getattr(ini, "fast_taa", False)) == bool(shadows_cfg.get("fast_taa", False))
-            and int(getattr(ini, "taa_sharpness", 0)) == int(shadows_cfg.get("taa_sharpness", 0))
+            and int(getattr(ini, "taa_sharpness", 0)) == shadow_int(shadows_cfg, "taa_sharpness")
             and bool(getattr(ini, "foliage_cull", False)) == bool(shadows_cfg.get("foliage_cull", False))
             and bool(getattr(ini, "ssr_v2", False)) == bool(shadows_cfg.get("ssr_v2", False))
             and bool(getattr(ini, "ssr_v3", False)) == bool(shadows_cfg.get("ssr_v3", False))
@@ -485,7 +485,7 @@ def _native_feature_presence(
         return present, present
     if key == "universal_atlas":
         try:
-            scale_ok = (ini is not None and int(ini.atlas_scale) == int(shadows_cfg.get("atlas_scale", 3))
+            scale_ok = (ini is not None and int(ini.atlas_scale) == shadow_int(shadows_cfg, "atlas_scale")
                         and _scenery_detail_matches(ini, shadows_cfg)
                         and _proxy_detail_matches(ini, shadows_cfg))
         except (ValueError, TypeError, OverflowError):

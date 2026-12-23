@@ -1,5 +1,5 @@
 import { $, escapeHtml, state } from "./state.js";
-import { getGraphicsSchema, programOptionKeys } from "./graphics_schema.js";
+import { getGraphicsSchema, programOptionKeys, shadowInt } from "./graphics_schema.js";
 
   export function renderShadows() {
     const sh = state.draft?.shadows || {};
@@ -13,7 +13,7 @@ import { getGraphicsSchema, programOptionKeys } from "./graphics_schema.js";
       } else if (opt.type === "bool" && opt.dom_id && $(opt.dom_id)) {
         $(opt.dom_id).checked = opt.default === true ? sh[opt.key] !== false && Boolean(sh[opt.key] ?? true) : Boolean(sh[opt.key]);
       } else if (opt.type === "int" && opt.dom_id && $(opt.dom_id)?.type === "range") {
-        $(opt.dom_id).value = String(sh[opt.key] ?? opt.default);
+        $(opt.dom_id).value = String(shadowInt(opt, sh[opt.key]));
         const shown = $(`${opt.dom_id}Value`);
         if (shown) shown.textContent = $(opt.dom_id).value;
       }

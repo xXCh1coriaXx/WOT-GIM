@@ -1,8 +1,10 @@
 """Single-source-of-truth tests for graphics_settings.json across Python, JS, and Rust."""
 
 import json
+import runpy
 import shutil
 import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -10,6 +12,7 @@ from unified.core import schema as py_schema
 from tests._rust_host import RustHostServer
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
+GENERATOR = runpy.run_path(str(REPO_ROOT / "scripts/dev/graphics_schema.py"))
 
 
 class GraphicsSchemaTests(unittest.TestCase):
@@ -55,3 +58,47 @@ class GraphicsSchemaTests(unittest.TestCase):
                 self.assertEqual(st2, 200)
                 self.assertEqual(schema_res["graphics"], py_schema.GRAPHICS_SCHEMA)
                 self.assertEqual(schema_res["config_and_textures"]["schema_version"], py_schema.CURRENT_SCHEMA_VERSION)
+
+
+class GeneratedCopiesTests(unittest.TestCase):
+    """scripts/dev/graphics_schema.py writes every other copy of a setting's name, default and limits."""
+
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        for name in ("SCHEMA", "JS", "HTML", "README", "DOC"):
+            path = self.root / GENERATOR[name]
+            path.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(REPO_ROOT / GENERATOR[name], path)
+
+    def edit(self, key, **changes):
+        path = self.root / GENERATOR["SCHEMA"]
+        schema = json.loads(path.read_text(encoding="utf-8"))
+        next(o for o in schema["options"] if o["key"] == key).update(changes)
+        path.write_text(json.dumps(schema), encoding="utf-8")
+
+    def test_checked_in_copies_match_the_schema(self):
+        self.assertEqual(list(GENERATOR["render"]()), [], "run: python scripts/dev/graphics_schema.py")
+
+    def test_one_label_edit_reaches_every_copy(self):
+        self.edit("fast_taa", label="TAA <V7> & \\1")
+        changed = GENERATOR["render"](self.root)
+        self.assertEqual(set(changed), {GENERATOR[n] for n in ("JS", "HTML", "README", "DOC")})
+        self.assertIn("<strong>TAA &lt;V7&gt; &amp; \\1</strong>", changed[GENERATOR["HTML"]])
+        self.assertIn("<!--opt:fast_taa-->**TAA <V7> & \\1**", changed[GENERATOR["README"]])
+        for text in changed.values():
+            self.assertNotIn("<strong>TAA V6</strong>", text)
+
+    def test_limits_and_default_reach_the_slider(self):
+        self.edit("taa_sharpness", default=2, allowed_values=list(range(1, 13)))
+        page = GENERATOR["render"](self.root)[GENERATOR["HTML"]]
+        self.assertIn('id="shTaaSharpness" min="1" max="12" step="1" value="2"', page)
+        self.assertIn('for="shTaaSharpness">2</output>', page)
+
+    def test_what_it_cannot_write_is_an_error(self):
+        self.edit("atlas_scale", allowed_values=[2, 3, 4, 5])
+        with self.assertRaisesRegex(SystemExit, "edit the choices by hand"):
+            GENERATOR["render"](self.root)
+        self.edit("atlas_scale", allowed_values=[2, 3, 4])
+        self.edit("fast_taa", dom_id="shGone")
+        with self.assertRaisesRegex(SystemExit, "expected one place, found 0"):
+            GENERATOR["render"](self.root)

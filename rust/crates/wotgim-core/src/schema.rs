@@ -150,6 +150,21 @@ pub fn default_shadows_map() -> Map<String, Value> {
     m
 }
 
+/// The whole number a saved value stands for: held to the setting's limits, the default for anything else.
+/// Same rule as shadow_int in unified/core/schema.py and shadowInt in graphics_schema.js.
+pub fn shadow_int(shadows: &Map<String, Value>, key: &str) -> i64 {
+    let opt = graphics_schema()
+        .options
+        .iter()
+        .find(|o| o.key == key && !o.allowed_values.is_empty())
+        .expect("a whole-number setting in schema/graphics_settings.json");
+    let value = shadows.get(key).and_then(Value::as_f64).filter(|n| n.fract() == 0.0);
+    value.map_or_else(
+        || opt.default.as_i64().unwrap_or_default(),
+        |n| (n as i64).clamp(opt.allowed_values[0], opt.allowed_values[opt.allowed_values.len() - 1]),
+    )
+}
+
 pub fn native_feature_keys() -> &'static [&'static str] {
     NATIVE_KEYS
         .get_or_init(|| {

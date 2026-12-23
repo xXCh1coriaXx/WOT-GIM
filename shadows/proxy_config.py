@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import ctypes
 import math
 import re
 from dataclasses import dataclass
@@ -17,6 +18,13 @@ CPU_OPT_INI_KEYS = frozenset({
 RETIRED_INI_KEYS = frozenset({"volumetricgodrays", "asmstaticshadows", "upgradeasmdepth32", "pcoresonly",
                               "maxframelatency", "trace", "tracedraws", "tracecaptureps",
                               "sceneryatlasscale"})
+
+def _proxy_int(ini_path: Path, key: str, default: int) -> int:
+    """The number the proxy itself gets: config.cpp makes the same Windows call. Not a number gives 0, -1 a huge one."""
+    read = ctypes.windll.kernel32.GetPrivateProfileIntW
+    read.restype = ctypes.c_uint32
+    return read("ShadowProxy", key, default, str(ini_path.absolute()))
+
 
 def _clamp_float(val: float, lo: float, hi: float) -> float:
     return max(lo, min(hi, float(val)))
@@ -75,22 +83,10 @@ def load_ini(ini_path: Path) -> ProxySettings:
             kv[k.strip().lower()] = v.strip()
 
     def _bool(key: str, default: bool) -> bool:
-        val = kv.get(key.lower())
-        if val is None:
-            return default
-        try:
-            return int(val) != 0
-        except ValueError:
-            return val.lower() in ("true", "yes", "on")
+        return _proxy_int(ini_path, key, default) != 0
 
     def _int(key: str, default: int, lo: int, hi: int) -> int:
-        val = kv.get(key.lower())
-        if val is None:
-            return default
-        try:
-            return _clamp_int(int(float(val)), lo, hi)
-        except ValueError:
-            return default
+        return _clamp_int(_proxy_int(ini_path, key, default), lo, hi)
 
     def _float(key: str, default: float, lo: float, hi: float) -> float:
         val = kv.get(key.lower())
@@ -122,7 +118,7 @@ def load_ini(ini_path: Path) -> ProxySettings:
     s.dynamic_shadow_distance = _float("DynamicShadowDistance", s.dynamic_shadow_distance, 70.0, 600.0)
     s.tree_shadow_distance = _float("TreeShadowDistance", s.tree_shadow_distance, 12.0, 150.0)
     s.wrap_all_callers = _bool("WrapAllCallers", s.wrap_all_callers)
-    s.log_level = _int("LogLevel", s.log_level, 0, 2)
+    s.log_level = _clamp_int(ctypes.c_int32(_proxy_int(ini_path, "LogLevel", s.log_level)).value, 0, 2)
     s.universal_atlas = kv.get("profile", "").casefold() == "universal"
     return s
 

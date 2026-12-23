@@ -41,6 +41,7 @@ mod imp {
         HKEY_LOCAL_MACHINE, KEY_READ, KEY_WOW64_32KEY, KEY_WOW64_64KEY, REG_EXPAND_SZ, REG_SZ,
     };
     use windows_sys::Win32::System::Threading::{CreateMutexW, GetCurrentProcess, ReleaseMutex};
+    use windows_sys::Win32::System::WindowsProgramming::GetPrivateProfileIntW;
     use windows_sys::Win32::UI::Shell::ShellExecuteW;
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         AllowSetForegroundWindow, GetSystemMetrics, GetWindowPlacement, GetWindowRect, MessageBoxW,
@@ -51,6 +52,19 @@ mod imp {
 
     pub fn to_wide_null(s: &str) -> Vec<u16> {
         OsStr::new(s).encode_wide().chain(std::iter::once(0)).collect()
+    }
+
+    pub fn proxy_ini_int(path: &Path, key: &str, default: i32) -> u32 {
+        let path = std::path::absolute(path).unwrap_or_else(|_| path.into());
+        let path = to_wide_null(&path.to_string_lossy());
+        unsafe {
+            GetPrivateProfileIntW(
+                to_wide_null("ShadowProxy").as_ptr(),
+                to_wide_null(key).as_ptr(),
+                default,
+                path.as_ptr(),
+            ) as u32
+        }
     }
 
     fn from_wide_slice(buf: &[u16]) -> String {
@@ -537,6 +551,9 @@ mod imp {
     pub fn enumerate_dxgi_adapters() -> Vec<DxgiAdapterInfo> {
         Vec::new()
     }
+    pub fn proxy_ini_int(_path: &Path, _key: &str, default: i32) -> u32 {
+        default as u32
+    }
     pub fn is_process_running(_exe_name: &str) -> bool {
         false
     }
@@ -574,7 +591,7 @@ mod imp {
 pub use imp::{
     allow_any_foreground_window, confirm_yes_no_warning, current_process_memory, disk_free_bytes,
     enumerate_dxgi_adapters, get_window_placement, is_process_running, open_folder_in_explorer,
-    registry_wot_install_locations, set_window_placement, show_window, SingleInstanceGuard,
+    proxy_ini_int, registry_wot_install_locations, set_window_placement, show_window, SingleInstanceGuard,
 };
 
 pub fn is_wot_running() -> bool {
