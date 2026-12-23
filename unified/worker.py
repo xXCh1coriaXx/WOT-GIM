@@ -1018,6 +1018,7 @@ def _engineering(request: dict) -> Any:
             result = subprocess.run(
                 [sys.executable, "-I", "-B", "-X", "utf8", str(connector)],
                 input=json.dumps(request), encoding="utf-8", capture_output=True, timeout=15, check=True,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             )
             reply = json.loads(result.stdout)
             if isinstance(reply, dict) and reply.get("authorized") is True and "data" in reply:
