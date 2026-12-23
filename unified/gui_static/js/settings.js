@@ -469,7 +469,7 @@ function renderStorage() {
     <tr>
       <th scope="row" title="${escapeHtml(r.realpath ? `${r.path} → ${r.realpath}` : r.path)}">${escapeHtml(r.label)}</th>
       <td class="check-value">${r.exists ? escapeHtml(formatBytes(r.bytes)) : "Empty"}</td>
-      <td class="check-action"><button type="button" class="btn btn-secondary btn-xs" data-open-folder="${r.key}"${r.exists ? "" : " disabled"}>Open folder</button></td>
+      <td class="check-action"><button type="button" class="btn btn-secondary btn-xs" data-open-folder="${escapeHtml(r.key)}"${r.exists ? "" : " disabled"}>Open folder</button></td>
     </tr>`).join("") + (rows.length
       ? `<tr class="check-total"><th scope="row">Total</th><td class="check-value">${escapeHtml(formatBytes(total))}</td><td></td></tr>`
       : '<tr><td colspan="3" class="muted">Nothing to show.</td></tr>');

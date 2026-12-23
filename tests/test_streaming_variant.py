@@ -73,7 +73,7 @@ class StreamingVariantTests(unittest.TestCase):
         path, _ = sv.make_variant(*args)
         original = Path(path).read_bytes()
         for member, setting in ((sv.STREAMING, "loadrate"), (sv.ENGINE, "precache")):
-            def corrupt(candidate, entries):
+            def corrupt(candidate, entries, member=member):
                 data = dict(entries)
                 data[member] = dict(self.entries)[member]
                 write_wotmod_stored(candidate, data.items())

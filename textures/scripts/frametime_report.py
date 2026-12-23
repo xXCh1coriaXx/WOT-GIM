@@ -473,7 +473,7 @@ def format_compare(result: Dict[str, object]) -> str:
     lines += ["", "Warm runs only, median [min-max]:", "",
               "| variant | warm runs | p99 | p99.9 | >2x/min | >3x/min | verdict |", "|---|---:|---|---|---|---|---|"]
     for name, v in result["variants"].items():
-        def rng(k):
+        def rng(k, v=v):
             s = v.get(k)
             return f"{s['median']} [{s['min']}-{s['max']}]" if s else "n/a"
         p999 = rng("p99_9") + ("" if v["p99_9_reliable"] else "*")

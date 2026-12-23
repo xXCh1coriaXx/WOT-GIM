@@ -1024,7 +1024,7 @@ class _Studio(Tabs):
             _safely('dark edges', lambda: self.effects.vignette(look['vignette']))
         for name in COLOUR:
             if look[name] != 1.0:
-                _safely(name, lambda: self.effects.colour(name, look[name]))
+                _safely(name, lambda name=name: self.effects.colour(name, look[name]))
 
     def compare(self, held):
         self.comparing = held

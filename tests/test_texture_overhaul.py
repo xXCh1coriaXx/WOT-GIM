@@ -59,7 +59,7 @@ class OverhaulTests(unittest.TestCase):
             for suffix in ("ANM", "NM"):
                 entry = f"object_{suffix}.dds"
                 levels = []
-                def encode(image, fmt, count, *args, **kwargs):
+                def encode(image, fmt, count, *args, levels=levels, **kwargs):
                     self.assertEqual(count, "1")
                     self.assertTrue(kwargs["uniform"])
                     levels.append((image.size, image.getpixel((0, 0))[2]))
