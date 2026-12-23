@@ -45,3 +45,4 @@ Windows Python 3.12 + Rust GNU x64, PowerShell 5.1 (`;` to chain).
 - Fixed AI models: `Default` = no tank override; never add `camo_textures` to default config.
 - Compatibility: `normalize_shadows()` drops removed options; legacy stock profiles disable EXE/proxy options.
 - Keep godray and static-shadow byte tables to restore older patched EXEs.
+- When replacing, upgrading, or retiring a visual feature (SSR, TAA, shadows, etc.), update its in-app comparison preview images (`unified/gui_static/...`, `comparison.js`, `index.html`) and delete the obsolete preview files.
