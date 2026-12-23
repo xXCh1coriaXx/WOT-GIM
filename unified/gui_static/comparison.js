@@ -94,25 +94,18 @@ const TAA_SCENES = [
   /* full gallery */ { file: "Marsh", frame: 21013, name: "Swamp · Grass and far trees" },
 ];
 
-const SSR_SCENES = [
-  { file: "Island21986", frame: 21986, name: "Island · Tree reflections in shallow water", finalFrame: true },
-  { file: "Bridge16499", frame: 16499, name: "Bridge · Truss in the water, left edge" },
-  /* full gallery */ { file: "Reeds6698", frame: 6698, name: "Shoreline · Reeds and trees" },
-  /* full gallery */ { file: "TankFire6339", frame: 6339, name: "Tank firing near water, left edge" },
-  /* full gallery */ { file: "Shots12152", frame: 12152, name: "Water · Shots and right edge" },
-  /* full gallery */ { file: "UnderBridge17303", frame: 17303, name: "Under the bridge · Deck mirror" },
-];
-
-const SSR_V31_SCENES = [
-  { file: "LiveOaks7638", frame: 7638, name: "Live Oaks · Bridge and shoreline" },
-  { file: "LiveOaks14189", frame: 14189, name: "Live Oaks · Buildings across the water" },
+const SSR_V34_SCENES = [
+  { file: "Cliff6437", frame: 6437, name: "Cliff · Water shoreline recovery", kind: "Water reflection layer" },
+  { file: "Glacier18776", frame: 18776, name: "Glacier · Frozen lake edge-to-edge ice", kind: "Ice SSR layer" },
+  { file: "Glacier12734", frame: 12734, name: "Glacier · Tank on ice reflection", kind: "Ice SSR layer" },
+  { file: "Lakeville5480", frame: 5480, name: "Lakeville · Shoreline water reflections", kind: "Water reflection layer" },
 ];
 
 function setComparisonLabels(mode) {
   const taa = mode === "taa";
   const ssr = mode === "ssr";
-  $("comparisonSsrLabel").hidden = !ssr;
-  $("comparisonSsrSourceLabel").hidden = !ssr || $("comparisonSsr").value === "v31";
+  $("comparisonSsrLabel").hidden = true;
+  $("comparisonSsrSourceLabel").hidden = true;
   $("comparisonMipLabel").hidden = taa || ssr;
 
   let left = "Original";
@@ -121,9 +114,8 @@ function setComparisonLabels(mode) {
     left = "Stock TSSAA";
     right = "TAA V6";
   } else if (ssr) {
-    const ssrMode = $("comparisonSsr").value;
-    left = ssrMode === "gim" ? "Extended SSR" : "Stock SSR shader";
-    right = ssrMode === "v31" ? "SSR v3.1 (archived)" : "SSR v2.7 (archived)";
+    left = "Stock SSR";
+    right = "SSR v3.4";
   }
   $("comparisonStage").dataset.left = left;
   $("comparisonStage").dataset.right = right;
@@ -137,28 +129,17 @@ function setComparisonLabels(mode) {
 async function renderSsrComparison(scene) {
   const ui = prepareComparisonRender(scene.name, "Loading SSR preview…");
   const url = "/static/ssr/" + scene.file;
-  const mode = $("comparisonSsr").value;
-  const current = mode === "v31";
-  const layer = current || $("comparisonSsrSource").value === "layer";
-  const suffix = layer ? "-SSR.webp" : ".webp";
-  const leftFile = (mode === "gim" ? "-GIM" : "-Stock") + suffix;
-  const rightFile = (current ? "-V31" : "-V2") + suffix;
   const { left, right } = ui.stage.dataset;
   const [before, after] = await Promise.allSettled([
-    loadTextureImage(url + leftFile, left, ui.signal),
-    loadTextureImage(url + rightFile, right, ui.signal),
+    loadTextureImage(url + "-Stock-SSR.webp", left, ui.signal),
+    loadTextureImage(url + "-V34-SSR.webp", right, ui.signal),
   ]);
   if (ui.signal.aborted || !$("textureComparison").open) return;
   const messages = [];
   if (!before.value) messages.push(left + " preview unavailable.");
   if (!after.value) messages.push(right + " preview unavailable.");
   finalizeComparisonImages(ui, before.value, left, after.value, right, messages);
-  const source = layer
-    ? "Water SSR on gray · " + (scene.finalFrame || scene.frame === 17303 ? "Single frame with empty SSR history" : "8 frames with separate SSR histories")
-    : (scene.finalFrame ? "Frame replay" : "Water composite") + " · Includes history from a modded capture";
-  ui.details.textContent = "Frame " + scene.frame + " · " + (current
-    ? "Offline water SSR comparison · Separate reflection histories with captured prior scene color"
-    : source);
+  ui.details.textContent = "Frame " + scene.frame + " · " + scene.kind + " · Offline RX 9070 XT 1440p comparison (Stock vs SSR v3.4)";
 }
 
 async function renderTaaComparison(scene) {
@@ -326,20 +307,8 @@ export function bindComparisonDialog() {
     openComparisonModal({ taa: true, textures: TAA_SCENES, index: 0, pan: [0, 0] }, renderTextureComparison);
   });
   $("compareSsr").addEventListener("click", () => {
-    $("comparisonSsr").value = "v31";
-    $("comparisonSsrSource").value = "layer";
     setComparisonLabels("ssr");
-    openComparisonModal({ ssr: true, textures: SSR_V31_SCENES, index: 0, pan: [0, 0] }, renderTextureComparison);
-  });
-  $("comparisonSsrSource").addEventListener("change", () => {
-    if (comparison?.ssr) renderTextureComparison();
-  });
-  $("comparisonSsr").addEventListener("change", () => {
-    if (!comparison?.ssr) return;
-    comparison.textures = $("comparisonSsr").value === "v31" ? SSR_V31_SCENES : SSR_SCENES;
-    comparison.index = 0;
-    setComparisonLabels("ssr");
-    renderTextureComparison();
+    openComparisonModal({ ssr: true, textures: SSR_V34_SCENES, index: 0, pan: [0, 0] }, renderTextureComparison);
   });
   $("comparisonMip").addEventListener("change", renderTextureComparison);
   $("comparisonSplit").addEventListener("input", (e) => {
