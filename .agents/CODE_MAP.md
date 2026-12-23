@@ -10,7 +10,7 @@ core/publish.py: Package:43,meta_owner:49,+12
 core/recipe.py: client_matches_manifest:58,effective_core_shadows:69,+1
 core/schema.py: shadow_int:55,repair_shadows:68
 core/storage.py: migrate_storage_folders:71,finalize_storage_migration_cleanup:218
-core_recipe.py: texture_rules:34,engine_settings:73,+1
+core_recipe.py: texture_rules:33,engine_settings:72,+1
 diagnostics.py: sanitizer:27,sanitize_config:51,+1
 game_data_cache.py: installed_override:17,is_stale:57,+3
 garage_sync/attachments.py: clear_attachment_discovery_cache:389,attachment_names:402,+1
@@ -26,7 +26,7 @@ replay_lab/fsr_replay.py: problem:94,status:124,+4
 replay_lab/fsr_session.py: chosen_replay_problem:44,main:53
 replay_lab/mod_wotgim_replay_cam.py: init:945,fini:1007
 replay_lab/package.py: camera_studio_signature:48,is_camera_studio_archive:85,+4
-replay_lab/rtss_watch.py: entries:25,Watch:63
+replay_lab/rtss_watch.py: entries:24,Watch:62
 replay_lab/store.py: replay_lab_dir:50,parse_wotreplay_metadata:59,+7
 replay_lab/studio/__init__.py: init:36,wake:60,+14
 replay_lab/studio/cinema.py: film:28,stored:35,+3
@@ -38,7 +38,7 @@ replay_lab/studio/panel.py: Screen:21,Box:55,+10
 replay_lab/studio/path.py: frozen:20,seconds:25,+2
 replay_lab/studio/tabs.py: Tabs:42
 replay_lab/studio/tank.py: clear_cache:43,detect_cupola:122,+10
-replay_lab/studio_art.py: dds:26,font:41,+1
+replay_lab/studio_art.py: dds:25,font:40,+1
 running_instances.py: running_process_names:85,is_process_running:104,+4
 setup_assistant.py: directml_version:55,webview2_version:77,+5
 types.py: ShadowsConfig:6,Config:27,+2
@@ -62,13 +62,13 @@ hw_compute.py: get_kernel32:29,detect_cpu_topology:80,+6
 mip_splice_experiment.py: level_dims:30,native_level:34,+28
 packed_xml.py: PackedNode:12,parse_packed_xml:77,+1
 setup_models.py: load_legacy_pth_state_dict:105,download_bytes:152,+5
-streaming_variant.py: make_variant:26,inspect_variant:88,+1
+streaming_variant.py: make_variant:25,inspect_variant:87,+1
 tank_packer.py: texture_model:84,tank_cache_path:104,+6
 upscale_runner.py: effective_texture_compute_mode:6
 verify_mod.py: clear_sha256_cache:246,flush_sha256_cache:261,+10
 wot_common.py: vehicle_display_name:41,tank_key_for:45,+25
 wot_discovery.py: batch_discovery_cache:146,detect_client_paths:237,+30
-wot_locate.py: is_game_dir:19,find_game_dirs:65,+2
+wot_locate.py: is_game_dir:18,find_game_dirs:64,+2
 wot_lock.py: mutation_lock:13,remove_stale_build_temp_files:40
 
 ## shadows/
