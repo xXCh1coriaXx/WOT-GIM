@@ -15,7 +15,7 @@ body {
   background: var(--bg-base);
   color: var(--text-main);
   font-family: var(--font-sans);
-  font-size: 14px;
+  font-size: var(--text-md);
   line-height: 1.45;
   height: 100%;
 }
@@ -32,14 +32,14 @@ code {
   font-size: 0.9em;
   background: rgba(255, 255, 255, 0.06);
   padding: 1px 5px;
-  border-radius: 3px;
+  border-radius: var(--radius);
 }
 
 .app-shell {
   display: flex;
   flex-direction: column;
   min-height: 100vh;
-  background: radial-gradient(ellipse at 30% 0%, #413b32, transparent 58%), var(--bg-base);
+  background: radial-gradient(ellipse at 30% 0%, var(--shell-glow), transparent 58%), var(--bg-base);
 }
 
 .brand h1,
