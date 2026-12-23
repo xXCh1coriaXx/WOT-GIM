@@ -376,7 +376,7 @@
 
           <section class="card option-group" role="tabpanel" id="gpanelLogging" aria-labelledby="gtabLogging" hidden>
             <h2 id="grpLogging">Logging</h2>
-          <div class="option">
+          <div class="option" data-option="diagnostic_logs">
             <label class="option-main">
               <input type="checkbox" role="switch" id="shDiagnosticLogs" aria-describedby="shDiagnosticLogsDesc" />
               <span class="option-text">
@@ -384,6 +384,10 @@
                 <span class="option-desc" id="shDiagnosticLogsDesc">Lets the shadow proxy and CPU optimizer write short log files in the game folder (about 30 lines a session). Turn off to stop all mod logging in the game; frame captures still log while they run. <span class="option-cost">No measurable FPS effect either way.</span></span>
               </span>
             </label>
+            <div class="option-sub">
+              <button class="btn btn-secondary btn-sm" type="button" id="btnGoDiagnostics">Open Diagnostics in Settings</button>
+              <small class="muted">Export logs, settings and an installation check in one zip file.</small>
+            </div>
           </div>
           </section>
 
@@ -639,18 +643,22 @@
           </details>
         </div>
 
-        <div class="replay-modes" id="replayModes">
-          <label class="toggle-row" title="Opens replays with RenderDoc, so F10 saves a whole frame for the Frame Inspector">
-            <input type="checkbox" role="switch" id="chkF10Capture" /> <strong>Save frames with F10</strong>
-          </label>
-          <label class="toggle-row" id="fsrModeRow" title="Only for testing. Off when you reopen the app." hidden>
-            <input type="checkbox" role="switch" id="chkFsrReplay" /> <strong>Open replays with FSR 4.1</strong>
-          </label>
-          <label class="toggle-row" id="replayModsRow" hidden>
-            <input type="checkbox" id="chkReplayMods" checked /> Load my mods
-          </label>
-          <span class="muted" id="replayModeNote"></span>
-        </div>
+        <!-- Reserved replay tools area for Developer mode (chunk 07) -->
+        <section class="replay-tools-area" id="replayToolsArea" data-dev-slot="replays" aria-label="Replay tools">
+          <div class="replay-modes" id="replayModes">
+            <label class="toggle-row" title="Opens replays with RenderDoc, so F10 saves a whole frame for the Frame Inspector">
+              <input type="checkbox" role="switch" id="chkF10Capture" /> <strong>Save frames with F10</strong>
+            </label>
+            <label class="toggle-row" id="fsrModeRow" title="Only for testing. Off when you reopen the app." hidden>
+              <input type="checkbox" role="switch" id="chkFsrReplay" /> <strong>Open replays with FSR 4.1</strong>
+            </label>
+            <label class="toggle-row" id="replayModsRow" hidden>
+              <input type="checkbox" id="chkReplayMods" checked /> Load my mods
+            </label>
+            <button type="button" class="btn btn-secondary btn-xs" id="btnReplayOpenInspector" data-go="inspector">Frame Inspector</button>
+            <span class="muted" id="replayModeNote"></span>
+          </div>
+        </section>
 
         <div class="replay-toolbar" id="replayToolbar">
           <input type="search" id="replaySearchInput" class="input" placeholder="Map or tank" aria-label="Search replays by map or tank" autocomplete="off" />
@@ -986,22 +994,26 @@
                 <div class="action-row">
                   <button type="button" class="btn btn-secondary btn-sm" id="btnExportDiagnostics">Export diagnostics</button>
                   <button type="button" class="btn btn-secondary btn-sm" id="btnOpenDiagnostics" hidden>Open folder</button>
+                  <button type="button" class="btn btn-ghost btn-sm" id="btnGoDiagnosticLogs">Logging settings</button>
                 </div>
               </section>
 
-              <section class="card" aria-labelledby="inspectorLinkTitle">
-                <h3 class="card-title" id="inspectorLinkTitle">Frame Inspector</h3>
-                <p class="muted">Saves one frame of a replay for an AI agent to study. It needs RenderDoc, a free tool.</p>
-                <div class="action-row">
-                  <button type="button" class="btn btn-secondary btn-sm" id="btnOpenInspector">Open Frame Inspector</button>
-                  <button type="button" class="btn btn-secondary btn-sm" id="btnInstallRenderdoc" data-setup-action="renderdoc" hidden>Download RenderDoc</button>
-                </div>
-              </section>
+              <!-- Reserved Settings entry for Developer mode (chunk 07) -->
+              <div class="dev-tools-slot" id="settingsDeveloperSlot" data-dev-slot="settings">
+                <section class="card" aria-labelledby="inspectorLinkTitle">
+                  <h3 class="card-title" id="inspectorLinkTitle">Frame Inspector</h3>
+                  <p class="muted">Saves one frame of a replay for an AI agent to study. It needs RenderDoc, a free tool.</p>
+                  <div class="action-row">
+                    <button type="button" class="btn btn-secondary btn-sm" id="btnOpenInspector">Open Frame Inspector</button>
+                    <button type="button" class="btn btn-secondary btn-sm" id="btnInstallRenderdoc" data-setup-action="renderdoc" hidden>Download RenderDoc</button>
+                  </div>
+                </section>
 
-              <section class="card" id="gitCard" aria-labelledby="gitTitle" hidden>
-                <h3 class="card-title" id="gitTitle">Source version</h3>
-                <table class="check-table"><tbody id="gitInfoGrid"></tbody></table>
-              </section>
+                <section class="card" id="gitCard" aria-labelledby="gitTitle" hidden>
+                  <h3 class="card-title" id="gitTitle">Source version</h3>
+                  <table class="check-table"><tbody id="gitInfoGrid"></tbody></table>
+                </section>
+              </div>
             </section>
           </div>
         </div>

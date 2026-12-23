@@ -5,7 +5,7 @@ import {
   triggerAction,
 } from "./core.js";
 import { updateApplyArea } from "./draft.js";
-import { confirmDialog, runSetupSteps } from "./shell.js";
+import { confirmDialog, runSetupSteps, showGraphicsSection, showPage } from "./shell.js";
 import { renderCurrentAttachmentSelections, updateCamoControls } from "./vehicles.js";
 import { tankInfo } from "./tanks.js";
 import { applyShadowDeps } from "./shadows.js";
@@ -851,6 +851,12 @@ export function bindSettings() {
   });
   $("btnExportDiagnostics").addEventListener("click", exportDiagnostics);
   $("btnOpenDiagnostics").addEventListener("click", () => openFolderPath(state.diagnosticsZip?.replace(/[\\/][^\\/]*$/, "")));
+  $("btnGoDiagnosticLogs")?.addEventListener("click", () => {
+    showPage("shadows");
+    showGraphicsSection("gpanelLogging");
+    $("shDiagnosticLogs")?.scrollIntoView?.({ block: "nearest" });
+    $("shDiagnosticLogs")?.focus?.();
+  });
   $("btnOpenDataDir").addEventListener("click", () => openFolderPath(state.setup?.data_dir));
 
   $("btnSetupRecheck").addEventListener("click", () => {

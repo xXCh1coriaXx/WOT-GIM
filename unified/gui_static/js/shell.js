@@ -107,23 +107,30 @@ const graphicsHints = {
   gpanelExperimental: "Remove any standalone particle mod before enabling Particle optimization V3.",
 };
 
+let inspectorReturnTo = "settings";
+
+export function showGraphicsSection(panelId, { focus = false } = {}) {
+  const graphics = [...document.querySelectorAll("#graphicsNav button")];
+  const selected = graphics.find((btn) => btn.getAttribute("aria-controls") === panelId) || graphics[0];
+  if (!selected) return;
+  for (const btn of graphics) {
+    const active = btn === selected;
+    const panel = btn.getAttribute("aria-controls");
+    btn.setAttribute("aria-selected", String(active));
+    btn.tabIndex = active ? 0 : -1;
+    if ($(panel)) $(panel).hidden = !active;
+    if (active && $("graphicsHint")) $("graphicsHint").textContent = graphicsHints[panel] || "";
+  }
+  if (focus) selected.focus?.();
+}
+
 function bindTabs() {
   const tabs = [...document.querySelectorAll("[data-tab]")];
   tabs.forEach((btn) => btn.addEventListener("click", () => showPage(btn.dataset.tab)));
   bindTabKeys(document.querySelector(".tab-nav"), tabs);
   const graphics = [...document.querySelectorAll("#graphicsNav button")];
-  const select = (selected) => {
-    for (const btn of graphics) {
-      const active = btn === selected;
-      const panel = btn.getAttribute("aria-controls");
-      btn.setAttribute("aria-selected", String(active));
-      btn.tabIndex = active ? 0 : -1;
-      $(panel).hidden = !active;
-      if (active) $("graphicsHint").textContent = graphicsHints[panel];
-    }
-  };
-  graphics.forEach((btn) => btn.addEventListener("click", () => select(btn)));
-  select(graphics[0]);
+  graphics.forEach((btn) => btn.addEventListener("click", () => showGraphicsSection(btn.getAttribute("aria-controls"))));
+  if (graphics[0]) showGraphicsSection(graphics[0].getAttribute("aria-controls"));
   bindTabKeys($("graphicsNav"), graphics);
   document.addEventListener("click", (event) => {
     const back = event.target.closest("[data-back-to]");
@@ -133,18 +140,21 @@ function bindTabs() {
         switchVehicleView("mine");
       } else {
         const origin = state.page;
-        showPage(back.dataset.backTo);
-        const opener = origin === "inspector" ? $("btnOpenInspector")
+        const target = origin === "inspector" ? inspectorReturnTo : back.dataset.backTo;
+        showPage(target);
+        const opener = origin === "inspector"
+          ? (target === "replays" ? $("btnReplayOpenInspector") : $("btnOpenInspector"))
           : document.querySelector(`#panel-tanks [data-go="${origin}"]`);
-        (opener?.getClientRects().length ? opener : $(`tab-${state.page}`)).focus();
+        (opener?.getClientRects?.().length ? opener : $(`tab-${state.page}`))?.focus?.();
       }
     }
     const go = event.target.closest("[data-go]");
     if (go) {
       const page = go.dataset.go;
-      const focusBack = page === "camos" || page === "attachments";
+      if (page === "inspector") inspectorReturnTo = state.page === "replays" ? "replays" : "settings";
+      const focusBack = PAGE_TAB[page] !== page;
       showPage(page, { focusBack });
-      if (!focusBack) $(`tab-${page}`).focus();
+      if (!focusBack) $(`tab-${page}`)?.focus?.();
     }
   });
   window.addEventListener?.("popstate", (event) => {
@@ -700,5 +710,8 @@ export function bindShell() {
   bindTabs();
   bindToolsMenu();
   bindApplyArea();
-  $("btnOpenInspector").addEventListener("click", () => showPage("inspector", { focusBack: true }));
+  $("btnOpenInspector").addEventListener("click", () => {
+    inspectorReturnTo = "settings";
+    showPage("inspector", { focusBack: true });
+  });
 }

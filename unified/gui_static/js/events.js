@@ -19,7 +19,7 @@ import {
 } from "./shadows.js";
 import { bindReplayEvents } from "./replays.js";
 import { bindInspectorEvents } from "./inspector.js";
-import { bindSettings, renderSettingsAndGit } from "./settings.js";
+import { bindSettings, renderSettingsAndGit, showSettingsSection } from "./settings.js";
 import { openTextureComparison } from "../comparison.js";
 
   export function bindEvents() {
@@ -372,6 +372,12 @@ import { openTextureComparison } from "../comparison.js";
       if (!state.draft) return;
       applyStandardPreset();
       onShadowsEdit({ target: $("shExePatch") });
+    });
+    $("btnGoDiagnostics")?.addEventListener("click", () => {
+      showPage("settings");
+      showSettingsSection("advanced");
+      $("btnExportDiagnostics")?.scrollIntoView?.({ block: "nearest" });
+      $("btnExportDiagnostics")?.focus?.();
     });
 
     $("btnRestoreStock").addEventListener("click", async () => {

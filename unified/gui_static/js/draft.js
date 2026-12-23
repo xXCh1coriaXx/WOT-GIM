@@ -240,11 +240,13 @@ let lastReportedDirty = false;
 
     return new Promise((resolve) => {
       let settled = false;
+      const opener = document.activeElement;
       const finish = (choice) => {
         if (settled) return;
         settled = true;
         cleanup();
         if (dialog.open) dialog.close();
+        if (opener?.isConnected) opener.focus?.();
         resolve(choice);
       };
       const onReload = () => finish("reload");
@@ -267,5 +269,6 @@ let lastReportedDirty = false;
       $("btnConflictOverwrite")?.addEventListener("click", onOverwrite);
       dialog.addEventListener("cancel", onCancel);
       dialog.showModal();
+      $("btnConflictKeep")?.focus?.();
     });
   }

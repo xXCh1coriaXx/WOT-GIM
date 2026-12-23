@@ -13,9 +13,15 @@ import { getGraphicsSchema, programOptionKeys, shadowInt } from "./graphics_sche
       } else if (opt.type === "bool" && opt.dom_id && $(opt.dom_id)) {
         $(opt.dom_id).checked = opt.default === true ? sh[opt.key] !== false && Boolean(sh[opt.key] ?? true) : Boolean(sh[opt.key]);
       } else if (opt.type === "int" && opt.dom_id && $(opt.dom_id)?.type === "range") {
-        $(opt.dom_id).value = String(shadowInt(opt, sh[opt.key]));
+        const range = $(opt.dom_id);
+        if (Array.isArray(opt.allowed_values) && opt.allowed_values.length) {
+          range.min = String(opt.allowed_values[0]);
+          range.max = String(opt.allowed_values[opt.allowed_values.length - 1]);
+          range.step = "1";
+        }
+        range.value = String(shadowInt(opt, sh[opt.key]));
         const shown = $(`${opt.dom_id}Value`);
-        if (shown) shown.textContent = $(opt.dom_id).value;
+        if (shown) shown.textContent = range.value;
       }
     }
 
@@ -111,6 +117,7 @@ import { getGraphicsSchema, programOptionKeys, shadowInt } from "./graphics_sche
   const TIERS = {
     program: ["Game program", "Changes WorldOfTanks.exe or adds a native proxy DLL"],
     mod: ["Mod package", "Only a .wotmod package in the mods folder"],
+    diagnostic: ["Diagnostics", "Writes short diagnostic log files in the game folder"],
   };
 
   // Options that are still experimental (single UI source of truth for badges and pending-changes summary).
@@ -125,9 +132,14 @@ import { getGraphicsSchema, programOptionKeys, shadowInt } from "./graphics_sche
 
   // Once, at start: neutral tier badges (plus amber Experimental badge) after each option's name.
   export function renderTierBadges() {
+    const schema = getGraphicsSchema(state);
+    const tierByKey = new Map(schema.options.map((o) => [o.key, o.tier]));
     document.querySelectorAll("#panel-shadows .option[data-option]").forEach((option) => {
+      if (option.dataset.tierBadged) return;
+      option.dataset.tierBadged = "1";
       const key = option.dataset.option;
-      const [label, title] = TIERS[GAME_PROGRAM_OPTIONS.includes(key) ? "program" : "mod"];
+      const tierKey = tierByKey.get(key) || (GAME_PROGRAM_OPTIONS.includes(key) ? "program" : "mod");
+      const [label, title] = TIERS[tierKey] || TIERS.mod;
       const exp = EXPERIMENTAL_OPTIONS.has(key)
         ? ` <span class="pill-badge pill-amber tier-badge" title="Still being tested. Off by default.">Experimental</span>`
         : "";
@@ -138,7 +150,7 @@ import { getGraphicsSchema, programOptionKeys, shadowInt } from "./graphics_sche
 
   // "Standard (.wotmod only)": switches the Game program options off in the draft; Apply does the rest.
   export function applyStandardPreset() {
-    for (const key of GAME_PROGRAM_OPTIONS) {
+    for (const key of programOptionKeys(getGraphicsSchema(state))) {
       const input = document.querySelector(`#panel-shadows .option[data-option="${key}"] input[type="checkbox"]`);
       if (input) input.checked = false;
     }
@@ -241,6 +253,7 @@ import { getGraphicsSchema, programOptionKeys, shadowInt } from "./graphics_sche
       const missingReq = (opt.requires || []).some((req) => !elFor(req)?.checked);
       if (opt.type === "int") {
         el.disabled = missingReq;
+        el.closest?.(".option-sub, .atlas-scale-wrap")?.classList?.toggle("is-disabled", missingReq);
         continue;
       }
       setOff(el, missingReq || (versionBlocked && !el.checked));
