@@ -222,7 +222,7 @@ static const float LIGHT = 0.85, LIGHT_MIN = 0.008;            // lighting check
 static const int SAME_MOTION = 1;                                          // steps of surface()'s motion
 static const float EDGE_SPEED = 2;                                         // pixels per frame up to which a thin edge that the jitter missed is trusted to be still there
 static const uint THIN = 60;                                               // motion codes from here on: a thin line (hit, or missed 1, 2, 3 frames in a row) on a still pixel
-static const float MISSED_LIGHT = 1.3;                                      // LIGHT where an edge was in front last frame and is still trusted: the jitter missed it
+static const float MISSED_LIGHT = 1.3;                                      // LIGHT where an edge was in front last frame and is still trusted: the jitter missed it. Not on still thin lines, where a shadow would linger
 static const float THIN_LIGHT = 0.92, THIN_SPARK = 0.25;                   // LIGHT and SPARK there: most frames miss a line's glint
 static const float SMOKY = 0.003, SPARK = 0.035, MOVING_LIGHT = 3;         // particle cover that counts; light above the 3x3, as a share of what is left to 1; samples kept
 
@@ -236,7 +236,7 @@ void cs_constants()
     float3 left = float3(-1, 0, 1) - (jitter.x - 0.25), right = left - 0.5, upper = float3(-1, 0, 1) - (jitter.y - 0.25), lower = upper - 0.5;
     left = exp(-SPLAT * left * left); right = exp(-SPLAT * right * right);
     upper = exp(-SPLAT * upper * upper); lower = exp(-SPLAT * lower * lower);
-    left.z = right.x = upper.z = lower.x = 0;  // the far column or row weighs under 1 %: cs_resolve leaves it out
+    left.z = right.x = upper.z = lower.x = 0;  // across the pixel: under 1 % even with 16 jitters, so cs_resolve leaves them out
     float2 sum = float2(dot(left, 1), dot(right, 1));
     constantsOut[0] = float4(left, jitter.x);
     constantsOut[1] = float4(right, jitter.y);
@@ -379,7 +379,7 @@ void cs_resolve(uint3 id : SV_DispatchThreadID, uint3 local : SV_GroupThreadID, 
     float square = (r0.x * r0.x + r0.y * r0.y + r1.x * r1.x + 2 * r1.y * r1.y + r1.z * r1.z + r2.y * r2.y + r2.z * r2.z) * 0.125;
     float high = max(max(max(r0.x, max(r0.y, r0.z)), max(r1.x, max(r1.y, r1.z))), max(r2.x, max(r2.y, r2.z)));
     float low = min(min(min(r0.x, min(r0.y, r0.z)), min(r1.x, min(r1.y, r1.z))), min(r2.x, min(r2.y, r2.z)));
-    // The splat: each point gets its four nearest taps.
+    // The splat: each point gets the 2x2 taps on its own side of the pixel.
     float2 s0 = float2(dot(r0.xy, left.xy), dot(r0.yz, right.yz)), s1 = float2(dot(r1.xy, left.xy), dot(r1.yz, right.yz)), s2 = float2(dot(r2.xy, left.xy), dot(r2.yz, right.yz));
     float4 sum = float4(s0 * upper.x + s1 * upper.y, s1 * lower.y + s2 * lower.z);
     float4 total = constants[4];
