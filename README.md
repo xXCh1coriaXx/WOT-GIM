@@ -54,7 +54,7 @@ Sharper tank textures, deeper shadows, cleaner reflections, smoother frame times
     </td>
     <td width="50%" valign="top">
       <strong>🌊 Reflections, Water &amp; Terrain</strong><br />
-      Cleaner screen-space reflections (<strong>SSR v2.7</strong>, plus opt-in <strong>Experimental SSR v3.1</strong>), multi-tank water wakes, and smoother RU-client terrain blending.
+      Cleaner, faster screen-space reflections (<strong>SSR v3.4</strong> for water and glossy ice), multi-tank water wakes, and smoother RU-client terrain blending.
     </td>
   </tr>
   <tr>
@@ -155,7 +155,6 @@ Click **Standard (.wotmod only)** on the Graphics page to disable all Game progr
 |---|---|
 | <!--opt:dynamic_shadows-->**Improved shadow filtering (PCF)** | Smoother, more stable edges on tank and tree shadows. |
 | <!--opt:soft_scenery_shadows-->**Realistic soft shadows** | Contact-hardening shadows on buildings, bridges, and distant trees. Requires **Shadow Quality: Maximum**. |
-| <!--opt:screen_space_reflections-->**Better reflections (SSR v2.7)** | Uses **SSR v2.7** via the native proxy when *High-resolution shadows* is on, or packaged Extended SSR shaders otherwise. |
 | <!--opt:water_effects-->**Water trails for every tank** | All tracked tanks leave wakes in shallow water, not just yours. |
 | <!--opt:terrain_visuals-->**Smoother ground blending** | Enables the RU client's terrain texture blending for softer ground transitions. |
 
@@ -167,6 +166,7 @@ Click **Standard (.wotmod only)** on the Graphics page to disable all Game progr
 | <!--opt:exe_shadow_patch-->**Longer shadow distance** | Tank and dynamic shadows reach **600 m** with stable cascade fit. | Small FPS cost at long distances. |
 | <!--opt:extend_shadow_detail-->**Sharper distant shadows** | Keeps shadows crisp further away. | Requires *Longer shadow distance*. |
 | <!--opt:sniper_shadow_focus-->**Adaptive sniper shadows** | Shifts shadow focus smoothly as you aim; cleans up dead-tank shadows while zoomed. | Requires *High-resolution shadows*. |
+| <!--opt:screen_space_reflections-->**Better reflections (SSR v3.4)** | Replaces water & glossy-ice SSR with receiver-assisted tracing, fused pyramid filtering, and edge-to-edge coverage at lower GPU cost than stock SSR. | Requires *High-resolution shadows*. |
 | <!--opt:cpu_opt-->**CPU & frame-time optimizer** | `win64\version.dll` (V18): P-core pinning, `TbbThreads=4`, async Wwise sound banks, `O(N)` GFx playlist rebuild, Py2.7 caching, and UI spike pacing. | On by default for new profiles; off in Safe Mode (`-safe`). |
 
 ### Experimental Options (Off by Default)
@@ -175,7 +175,6 @@ Click **Standard (.wotmod only)** on the Graphics page to disable all Game progr
 |---|---|---|
 | <!--opt:sharp_scenery_shadows-->**Extended scenery detail** | Game program | Detailed building/landscape shadows out to ~320 m (+~340 MB VRAM). Needs *High-resolution shadows* & Maximum Shadow Quality. |
 | <!--opt:own_tank_sss-->**Crisp own-tank shadows** | Game program | Fine contact shadows on your turret, gun, hatches, and 3D attachments. Needs *High-resolution shadows*. |
-| <!--opt:ssr_v3-->**Experimental SSR v3.1** | Game program | Depth-checked history & subpixel reconstruction for water reflections. Slightly higher GPU cost than SSR v2.7. |
 | <!--opt:particle_optimization-->**Particle optimization V3** | Mod package | Smoke and fire skip hidden pixels sooner. Remove standalone `WOT-GIM-particles` mods if flagged **Duplicate mod**. |
 | <!--opt:fast_taa-->**TAA V6** | Game program | Replaces stock TAA with a single faster pass and 0–10 sharpening (stock TAA stays available when off or on fallback). Needs *High-resolution shadows*. |
 | <!--opt:foliage_cull-->**Faster bushes** | Game program | Skips occluded bush/grass leaves to lower GPU cost in dense foliage. Needs *High-resolution shadows*. |

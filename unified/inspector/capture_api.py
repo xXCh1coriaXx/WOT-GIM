@@ -12,7 +12,7 @@ from pathlib import Path
 from textures.scripts import app_paths
 from frame_inspector import engine
 from unified.replay_lab.store import is_wot_running, list_client_replays, parse_wotreplay_metadata
-from unified.inspector.capture_session import DETACHED, PROFILE_STATE, REPLAY_PENDING, ROOT, open_replay
+from unified.inspector.capture_session import DETACHED, MODS_STASH, PROFILE_STATE, REPLAY_PENDING, ROOT, open_replay
 
 LIMIT = 50
 CAPTURE_STATUS = PROFILE_STATE / "replay-capture.json"
@@ -128,7 +128,7 @@ class CaptureTools:
         if not app_paths.is_developer_mode(config):
             raise ValueError("Developer mode is off. Turn it on in Settings > Advanced first")
         # A capture that was cut short left its settings behind. The helper puts the old ones back first.
-        if not capture and not (client / PROFILE_STATE / REPLAY_PENDING).is_file():
+        if not capture and not (client / PROFILE_STATE / REPLAY_PENDING).is_file() and not (client / MODS_STASH).is_dir():
             open_replay(client, replay)
             return
         if is_wot_running():

@@ -258,15 +258,16 @@ mod tests {
         for (ssr, v2, v3, atlas) in [
             (false, false, false, true),
             (true, false, true, true),
-            (false, true, true, true),
+            (false, true, false, true),
+            (false, false, true, true),
             (true, true, true, false),
         ] {
             let sh = normalize_shadows(Some(&json!({
                 "screen_space_reflections": ssr, "ssr_v2": v2, "ssr_v3": v3, "universal_atlas": atlas
             })));
-            assert_eq!(sh["screen_space_reflections"], ssr || v2);
-            assert_eq!(sh["ssr_v2"], (ssr || v2) && atlas);
-            assert_eq!(sh["ssr_v3"], v3 && (ssr || v2) && atlas);
+            assert_eq!(sh["screen_space_reflections"], (ssr || v2 || v3) && atlas);
+            assert!(sh.get("ssr_v2").is_none());
+            assert!(sh.get("ssr_v3").is_none());
         }
 
         let bak = dir.path().join("config.v0.bak.json");

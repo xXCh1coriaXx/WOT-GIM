@@ -12,9 +12,10 @@
 #include "cinema.h"
 #include "config.h"
 #include "fast_taa.h"
-#include "ssr_v2.h"
+#include "ssr_v34.h"
 #include "foliage_cull.h"
 #include "own_tank_sss.h"
+#include "query_polls.h"
 #include "sniper_focus.h"
 #include "staging_upload.h"
 
@@ -109,6 +110,7 @@ public:
         m_aimProbe.ReleaseBorrowedTargets();
         m_ownTankSSS.ReleaseBorrowedTargets();
         m_foliageCull.ReleaseBorrowedTargets();
+        m_ssrV34.ReleaseBorrowedTargets();
     }
     bool IsDynShadowAtlasSrv(ID3D11ShaderResourceView* srv) const {
         if (!srv) {
@@ -182,17 +184,26 @@ public:
     void FlushTaa(ID3D11DeviceContext* ctx) { m_fastTaa.Flush(ctx); }
     bool BeforeTaaDraw(ID3D11DeviceContext* ctx, fast_taa::Stage stage) { return m_fastTaa.BeforeDraw(m_real, ctx, stage); }
     void AfterTaaDraw(ID3D11DeviceContext* ctx, fast_taa::Stage stage) { m_fastTaa.AfterDraw(ctx, stage); }
-    ssr_v2::Stage SsrStage(ID3D11PixelShader* ps) const {
+    ssr_v34::Stage SsrStage(ID3D11PixelShader* ps) const {
         const LONG n = m_ssrPsCount;
         for (LONG i = 0; i < n; ++i) {
             if (m_ssrPs[i] == ps) {
                 return m_ssrPsStage[i];
             }
         }
-        return ssr_v2::Stage::None;
+        return ssr_v34::Stage::None;
     }
-    bool BeforeSsrDraw(ID3D11DeviceContext* ctx, ssr_v2::Stage stage) { return m_ssrV2.BeforeDraw(m_real, ctx, stage); }
-    void AfterSsrDraw(ID3D11DeviceContext* ctx, ssr_v2::Stage stage) { m_ssrV2.AfterDraw(ctx, stage); }
+    bool BeforeSsrDraw(ID3D11DeviceContext* ctx, ssr_v34::Stage stage) { return m_ssrV34.BeforeDraw(m_real, ctx, stage); }
+    void AfterSsrDraw(ID3D11DeviceContext* ctx, ssr_v34::Stage stage) { m_ssrV34.AfterDraw(ctx, stage); }
+    void ObserveSsrLitTarget(ID3D11DeviceContext* ctx) {
+        if (!m_ssrV34.NeedsLitCapture()) return;
+        ID3D11RenderTargetView* rtv = nullptr;
+        ctx->OMGetRenderTargets(1, &rtv, nullptr);
+        if (rtv) {
+            m_ssrV34.ObserveLitTarget(ctx, rtv);
+            rtv->Release();
+        }
+    }
     bool IsGradingPS(ID3D11PixelShader* ps) const {
         const LONG n = m_gradingPsCount;  // published after its slot is written
         for (LONG i = 0; i < n; ++i) {
@@ -548,10 +559,10 @@ private:
     volatile LONG m_taaPsCount;
     ID3D11PixelShader* m_taaPs[kMaxTaaPs];
     fast_taa::Stage m_taaPsStage[kMaxTaaPs];
-    static constexpr LONG kMaxSsrPs = 16;
+    static constexpr LONG kMaxSsrPs = 32;
     volatile LONG m_ssrPsCount;
     ID3D11PixelShader* m_ssrPs[kMaxSsrPs];
-    ssr_v2::Stage m_ssrPsStage[kMaxSsrPs];
+    ssr_v34::Stage m_ssrPsStage[kMaxSsrPs];
     // The depth pyramid's mip builder: the sniper focus reduces the view right after it.
     // The .10 and .11 effects may each create an object from identical bytecode.
     static constexpr LONG kMaxDepthPyramidPs = 8;
@@ -581,7 +592,7 @@ private:
     own_tank_sss::Pass m_ownTankSSS;
     cinema::Filter m_cinema;
     fast_taa::Pass m_fastTaa;
-    ssr_v2::Pass m_ssrV2;
+    ssr_v34::Pass m_ssrV34;
 };
 
 class ProxyDXGIDevice final : public IDXGIDevice1 {
@@ -892,7 +903,7 @@ private:
     bool m_pyramidBound;  // bound PS builds the depth pyramid (immediate context only)
     bool m_pyramidPending;  // first pyramid draw of this run not seen yet
     fast_taa::Stage m_taaStage;  // bound PS is a TAA pass (immediate context only)
-    ssr_v2::Stage m_ssrStage;  // bound PS is an SSR pass (immediate context only)
+    ssr_v34::Stage m_ssrStage;  // bound PS is an SSR pass (immediate context only)
     bool m_ownTankSSS;  // immediate context && GetProxyConfig().ownTankSSS
     int m_foliageKind;  // bound VS is a leaf VS (foliage_cull::VsKind), immediate context only
     bool FoliageBefore();
@@ -925,6 +936,7 @@ private:
     ID3D11Resource* m_mappedPerViewRes;
     void* m_mappedPerViewData;
     uint32_t m_loggedPerViewBiasCount;
+    QueryPolls m_queryPolls;
 };
 
 void WrapD3D11Device(ID3D11Device** ppDevice, ID3D11DeviceContext** ppImmediateContext);

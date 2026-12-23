@@ -118,8 +118,8 @@ HRESULT STDMETHODCALLTYPE ProxyDevice::CreatePixelShader(
         ProxyLog(1, "TAA pass %d registered (%ld)", static_cast<int>(taa), static_cast<long>(n + 1));
         return hr;
     }
-    const ssr_v2::Stage ssr = ssr_v2::IdentifyShader(pShaderBytecode, BytecodeLength);
-    if (ssr != ssr_v2::Stage::None) {
+    const ssr_v34::Stage ssr = ssr_v34::IdentifyShader(pShaderBytecode, BytecodeLength);
+    if (ssr != ssr_v34::Stage::None) {
         AcquireSRWLockExclusive(&m_frontCullLock);
         const LONG n = m_ssrPsCount;
         if (n < kMaxSsrPs) {
@@ -169,7 +169,7 @@ void STDMETHODCALLTYPE ProxyContext::PSSetShader(
     m_pyramidPending = pyramid && (m_pyramidPending || !m_pyramidBound);
     m_pyramidBound = pyramid;
     m_taaStage = m_isImmediate && pPixelShader ? m_device->TaaStage(pPixelShader) : fast_taa::Stage::None;
-    m_ssrStage = m_isImmediate && pPixelShader ? m_device->SsrStage(pPixelShader) : ssr_v2::Stage::None;
+    m_ssrStage = m_isImmediate && pPixelShader ? m_device->SsrStage(pPixelShader) : ssr_v34::Stage::None;
 }
 
 void ProxyContext::FlushOwnTankSSS() {
@@ -192,13 +192,14 @@ void STDMETHODCALLTYPE ProxyContext::DrawIndexed(
         return;
     }
     if (m_isImmediate) m_device->FlushTaa(m_real);
-    if (m_ssrStage != ssr_v2::Stage::None) {
+    if (m_ssrStage != ssr_v34::Stage::None) {
         if (!m_device->BeforeSsrDraw(m_real, m_ssrStage)) {
             m_real->DrawIndexed(IndexCount, StartIndexLocation, BaseVertexLocation);
         }
         m_device->AfterSsrDraw(m_real, m_ssrStage);
         return;
     }
+    if (m_isImmediate && !m_inShadowPass) m_device->ObserveSsrLitTarget(m_real);
     if (BindCasterFill()) {
         m_real->DrawIndexed(IndexCount, StartIndexLocation, BaseVertexLocation);
         ApplyScaledRS();
@@ -233,13 +234,14 @@ void STDMETHODCALLTYPE ProxyContext::Draw(UINT VertexCount, UINT StartVertexLoca
         return;
     }
     if (m_isImmediate) m_device->FlushTaa(m_real);
-    if (m_ssrStage != ssr_v2::Stage::None) {
+    if (m_ssrStage != ssr_v34::Stage::None) {
         if (!m_device->BeforeSsrDraw(m_real, m_ssrStage)) {
             m_real->Draw(VertexCount, StartVertexLocation);
         }
         m_device->AfterSsrDraw(m_real, m_ssrStage);
         return;
     }
+    if (m_isImmediate && !m_inShadowPass) m_device->ObserveSsrLitTarget(m_real);
     if (BindCasterFill()) {
         m_real->Draw(VertexCount, StartVertexLocation);
         ApplyScaledRS();

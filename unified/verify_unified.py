@@ -444,8 +444,7 @@ def _proxy_detail_matches(ini: Any, shadows_cfg: Dict[str, Any]) -> bool:
             and bool(getattr(ini, "fast_taa", False)) == bool(shadows_cfg.get("fast_taa", False))
             and int(getattr(ini, "taa_sharpness", 0)) == shadow_int(shadows_cfg, "taa_sharpness")
             and bool(getattr(ini, "foliage_cull", False)) == bool(shadows_cfg.get("foliage_cull", False))
-            and bool(getattr(ini, "ssr_v2", False)) == bool(shadows_cfg.get("ssr_v2", False))
-            and bool(getattr(ini, "ssr_v3", False)) == bool(shadows_cfg.get("ssr_v3", False))
+            and bool(getattr(ini, "ssr_v34", False)) == bool(shadows_cfg.get("screen_space_reflections", False))
             and bool(getattr(ini, "sniper_shadow_focus", True)) ==
             bool(shadows_cfg.get("sniper_shadow_focus", shadows_cfg.get("universal_atlas", False))))
 
@@ -489,13 +488,13 @@ def _native_feature_presence(
     if key == "sniper_shadow_focus":
         enabled = ini is not None and ini.enabled and getattr(ini, key, True)
         return bool(current and enabled), bool((recognized or current) and enabled)
-    if key in ("own_tank_sss", "fast_taa", "foliage_cull", "ssr_v2"):
+    if key in ("own_tank_sss", "fast_taa", "foliage_cull"):
         present = bool(ini_usable and ini.enabled and getattr(ini, key, False))
         effect = bool(recognized and ini is not None and ini.enabled and getattr(ini, key, False))
         return present, effect or present
-    if key == "ssr_v3":
-        present = bool(ini_usable and ini.enabled and getattr(ini, "ssr_v2", False) and getattr(ini, "ssr_v3", False))
-        effect = bool(recognized and ini is not None and ini.enabled and getattr(ini, "ssr_v2", False) and getattr(ini, "ssr_v3", False))
+    if key == "screen_space_reflections":
+        present = bool(ini_usable and ini.enabled and getattr(ini, "ssr_v34", False))
+        effect = bool(recognized and ini is not None and ini.enabled and getattr(ini, "ssr_v34", False))
         return present, effect or present
     if key == "cpu_opt":
         full = bool(facts.get("current_cpu_opt") and facts.get("cpu_opt_ini_ok"))

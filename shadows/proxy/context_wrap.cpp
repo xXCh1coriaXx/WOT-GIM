@@ -30,7 +30,7 @@ ProxyContext::ProxyContext(ProxyDevice* device, ID3D11DeviceContext* realContext
       m_pyramidBound(false),
       m_pyramidPending(false),
       m_taaStage(fast_taa::Stage::None),
-      m_ssrStage(ssr_v2::Stage::None),
+      m_ssrStage(ssr_v34::Stage::None),
       m_ownTankSSS(isImmediate && GetProxyConfig().ownTankSSS),
       m_foliageKind(0),
       m_dynAtlasBound(0),
@@ -211,7 +211,7 @@ void ProxyContext::ResetTrackedState() {
     m_pyramidBound = false;
     m_pyramidPending = false;
     m_taaStage = fast_taa::Stage::None;
-    m_ssrStage = ssr_v2::Stage::None;
+    m_ssrStage = ssr_v34::Stage::None;
     m_foliageKind = 0;
     m_dynAtlasBound = 0;
     m_sssState = 0;
@@ -476,12 +476,23 @@ void STDMETHODCALLTYPE ProxyContext::Begin(ID3D11Asynchronous* pAsync) {
 }
 
 void STDMETHODCALLTYPE ProxyContext::End(ID3D11Asynchronous* pAsync) {
+    m_queryPolls.Forget(pAsync);
     m_real->End(pAsync);
 }
 
 HRESULT STDMETHODCALLTYPE ProxyContext::GetData(
     ID3D11Asynchronous* pAsync, void* pData, UINT DataSize, UINT GetDataFlags) {
-    return m_real->GetData(pAsync, pData, DataSize, GetDataFlags);
+    const bool poll = GetDataFlags == 0;
+    if (poll && !m_queryPolls.MayFlush(pAsync)) {
+        GetDataFlags = D3D11_ASYNC_GETDATA_DONOTFLUSH;
+    }
+    const HRESULT hr = m_real->GetData(pAsync, pData, DataSize, GetDataFlags);
+    if (hr != S_FALSE) {
+        m_queryPolls.Forget(pAsync);
+    } else if (poll) {
+        m_queryPolls.NotePending(pAsync);
+    }
+    return hr;
 }
 
 void STDMETHODCALLTYPE ProxyContext::SetPredication(ID3D11Predicate* pPredicate, WINBOOL PredicateValue) {

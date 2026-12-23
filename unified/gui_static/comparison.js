@@ -123,7 +123,7 @@ function setComparisonLabels(mode) {
   } else if (ssr) {
     const ssrMode = $("comparisonSsr").value;
     left = ssrMode === "gim" ? "Extended SSR" : "Stock SSR shader";
-    right = ssrMode === "v31" ? "SSR v3.1" : "SSR v2.7";
+    right = ssrMode === "v31" ? "SSR v3.1 (archived)" : "SSR v2.7 (archived)";
   }
   $("comparisonStage").dataset.left = left;
   $("comparisonStage").dataset.right = right;

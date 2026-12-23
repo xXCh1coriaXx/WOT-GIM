@@ -26,7 +26,7 @@ def _wot_cpu_opt_install(enable_gc, enable_enter, log_path=None):
         'hud_queued': 0, 'hud_splits': 0, 'postmortem_warm': 0,
         'ribbons_queued': 0, 'msgs_queued': 0,
         'postmortem_queued': 0, 'action_markers_queued': 0,
-        'dirt_skips': 0, 'destr_skips': 0, 'upd_skips': 0,
+        'dirt_skips': 0,
         'errors': []
     }
     sys._wot_cpu_opt_stats = stats
@@ -596,53 +596,20 @@ def _wot_cpu_opt_install(enable_gc, enable_enter, log_path=None):
                 stats['errors'].append('bsdc_init:' + repr(e))
 
         try:
-            _sys_mod = __import__('vehicle_appearance.systems', fromlist=['CompoundAppearanceDirtUpdateSystem'])
-            _dirt_sys = getattr(_sys_mod, 'CompoundAppearanceDirtUpdateSystem', None)
-            if _dirt_sys is not None and hasattr(_dirt_sys, 'update'):
-                _orig_dirt_sys_upd = _dirt_sys.update
-                def _opt_dirt_sys_upd(self, *args, **kwargs):
-                    if _arena[0] is not None and _work_ms() >= 3.2:
-                        stats['dirt_skips'] += 1
-                        return
-                    return _orig_dirt_sys_upd(self, *args, **kwargs)
-                _dirt_sys.update = _opt_dirt_sys_upd
-            _upd_sys = getattr(_sys_mod, 'CommonTankAppearanceUpdateSystem', None)
-            if _upd_sys is not None and hasattr(_upd_sys, 'update'):
-                _orig_upd_sys = _upd_sys.update
-                def _opt_upd_sys(self, *args, **kwargs):
-                    if _arena[0] is not None and _work_ms() >= 4.2:
-                        stats['upd_skips'] += 1
-                        return
-                    return _orig_upd_sys(self, *args, **kwargs)
-                _upd_sys.update = _opt_upd_sys
-        except Exception:
-            pass
-
-        try:
             _ca_mod = __import__('vehicle_systems.CompoundAppearance', fromlist=['CompoundAppearance'])
             _CA_cls = getattr(_ca_mod, 'CompoundAppearance', None)
             if _CA_cls is not None and hasattr(_CA_cls, 'updateDirt'):
                 _orig_ca_dirt = _CA_cls.updateDirt
                 def _opt_ca_dirt(self, *args, **kwargs):
-                    if _arena[0] is not None and _work_ms() >= 3.2:
+                    # Bounded per vehicle: an unbounded skip starves dirt, then every tank is due at once.
+                    skips = getattr(self, '_gimDirtSkips', 0)
+                    if _arena[0] is not None and skips < 3 and _work_ms() >= 3.2:
+                        self._gimDirtSkips = skips + 1
                         stats['dirt_skips'] += 1
                         return
+                    self._gimDirtSkips = 0
                     return _orig_ca_dirt(self, *args, **kwargs)
                 _CA_cls.updateDirt = _opt_ca_dirt
-        except Exception:
-            pass
-
-        try:
-            import AreaDestructibles as _ADMod
-            _ADCls = getattr(_ADMod, 'AreaDestructibles', None)
-            if _ADCls is not None and hasattr(_ADCls, '_AreaDestructibles__update'):
-                _orig_ad_upd = _ADCls._AreaDestructibles__update
-                def _opt_ad_upd(self, *args, **kwargs):
-                    if _arena[0] is not None and _work_ms() >= 4.0:
-                        stats['destr_skips'] += 1
-                        return
-                    return _orig_ad_upd(self, *args, **kwargs)
-                _ADCls._AreaDestructibles__update = _opt_ad_upd
         except Exception:
             pass
 

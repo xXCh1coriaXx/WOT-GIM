@@ -37,10 +37,6 @@ DERIV_COARSE = {0x0B, 0x0C, 0x7A, 0x7C}  # deriv_rtx/rty and their _coarse forms
 
 
 class StageTests(unittest.TestCase):
-    def test_unverified_ssr_variant_is_refused(self):
-        with self.assertRaisesRegex(ValueError, "no reflection patch"):
-            asm_kernel.patch_ssr_dxbc(b"", 3)
-
     def test_other_taa_stages_are_refused(self):
         for stage in (2, 6, 9):  # other resolve variants, the half-res scalar TAA, the input pass
             with self.assertRaisesRegex(ValueError, "no anti-aliasing patch"):
@@ -82,21 +78,6 @@ class BuildTests(unittest.TestCase):
                     # Pixels of a 2x2 quad share their blocker search through fine derivatives. A coarse
                     # one gives both rows the same difference and the texel grid shows as dashed lines.
                     self.assertFalse(DERIV_COARSE & set(_opcodes(after[b"SHEX"])))
-
-    def test_only_the_ssr_raymarch_and_temporal_resolve_change(self):
-        spec = next(s for s in build.EFFECT_SPECS if s.patch_fn is asm_kernel.patch_ssr_dxbc)
-        with ZipFile(PACKAGE) as package:
-            stock = package.read(spec.path)
-        before, after = _stages(stock), _stages(build.build_effect(spec, stock))
-        self.assertEqual([i for i, (a, b) in enumerate(zip(before, after, strict=True)) if a != b], [2, 8])
-        for shader in (before[2], after[2]):
-            resolve = sk._parse_program(sk._read_chunks(shader)[b"SHDR"])[1]
-            self.assertEqual(list(map(sk._opcode, resolve)).count(sk.SAMPLE_L), 11)
-        program = sk._parse_program(sk._read_chunks(after[8])[b"SHDR"])[1]
-        ops = list(map(sk._opcode, program))
-        loop = ops[ops.index(0x30):ops.index(0x16)]  # loop .. endloop
-        self.assertEqual(loop.count(sk.SAMPLE_L), 1)
-        self.assertTrue(set(loop).isdisjoint({sk.DIV, 0x4B, 0x45}))  # div, sqrt, implicit sample
 
     def test_only_the_taa_resolve_and_output_change(self):
         specs = [s for s in build.TAA_EXPERIMENT_SPECS if s.patch_fn is asm_kernel.patch_taa_dxbc]

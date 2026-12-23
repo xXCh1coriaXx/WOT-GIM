@@ -42,10 +42,8 @@ struct ProxyConfig {
     uint32_t taaSharpness;
     // Fast TAA with 16 sub-pixel camera positions instead of the game's 4 (changes its table in memory).
     bool taaJitter16;
-    // SSR v2: planar water reflections, growing-step solid march and new resolve (ssr_v2.cpp).
-    bool ssrV2;
-    // Experimental SSR v3.1 resolve with depth-checked history and subpixel source (requires SSRv2=1).
-    bool ssrV3;
+    // SSR v3.4: unified water + ice/glossy reflections with fused compute filters and receiver recovery (ssr_v34.cpp).
+    bool ssrV34;
     // Skip SpeedTree leaf triangles hidden behind last frame's depth (foliage_cull.cpp).
     bool foliageCull;
 };

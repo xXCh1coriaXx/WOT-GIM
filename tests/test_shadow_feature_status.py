@@ -22,7 +22,7 @@ def exe(**kw):
 
 
 def ini(**kw):
-    base = dict(enabled=False, atlas_scale=3, fast_taa=False, taa_sharpness=0, ssr_v2=True)
+    base = dict(enabled=False, atlas_scale=3, fast_taa=False, taa_sharpness=0, ssr_v34=False)
     base.update(kw)
     return SimpleNamespace(**base)
 
@@ -91,10 +91,11 @@ class VfsFeatureTests(NativeFixture):
     def test_key_set_and_order(self):
         feats, _ = self.features(cfg())
         self.assertEqual(list(feats), [
-            "dynamic_shadows", "soft_scenery_shadows", "screen_space_reflections",
+            "dynamic_shadows", "soft_scenery_shadows",
             "water_effects", "terrain_visuals", "particle_optimization",
+            "screen_space_reflections",
             "exe_shadow_patch", "extend_shadow_detail", "universal_atlas",
-            "sharp_scenery_shadows", "sniper_shadow_focus", "own_tank_sss", "fast_taa", "foliage_cull", "ssr_v2", "ssr_v3", "cpu_opt"])
+            "sharp_scenery_shadows", "sniper_shadow_focus", "own_tank_sss", "fast_taa", "foliage_cull", "cpu_opt"])
 
     def test_particle_optimization_states_and_duplicate_standalone_mods(self):
         off, _ = self.features(cfg())
@@ -197,28 +198,16 @@ class NativeFeatureTests(NativeFixture):
                 self.assertEqual(feats["universal_atlas"]["state"], "applied" if matches else "pending")
                 self.assertEqual(native["needs_apply"], not matches)
 
-    def test_ssr_v2_follows_the_reflections_switch_and_needs_the_proxy_setting(self):
+    def test_ssr_v34_needs_the_matching_proxy_setting(self):
         caster = exe(state="CASTER_ONLY", caster_bias_scale=0.2, caster_fixed_cancel=0.0001)
         for wanted in (False, True):
             for installed in (False, True):
                 with self.subTest(wanted=wanted, installed=installed):
                     shadows = cfg(universal_atlas=True, screen_space_reflections=wanted, cpu_opt=False)
                     feats, native = self.features(shadows, exe_info=caster, proxy=(True, True),
-                                                  ini_cfg=ini(enabled=True, ssr_v2=installed))
+                                                  ini_cfg=ini(enabled=True, ssr_v34=installed))
                     state = ("applied" if installed else "pending") if wanted else ("pending" if installed else "off")
-                    self.assertEqual(feats["ssr_v2"]["state"], state)
-                    self.assertEqual(native["needs_apply"], installed != wanted)
-
-    def test_ssr_v3_requires_ssr_v2_and_matching_proxy_setting(self):
-        caster = exe(state="CASTER_ONLY", caster_bias_scale=0.2, caster_fixed_cancel=0.0001)
-        for wanted in (False, True):
-            for installed in (False, True):
-                with self.subTest(wanted=wanted, installed=installed):
-                    shadows = cfg(universal_atlas=True, screen_space_reflections=True, ssr_v3=wanted, cpu_opt=False)
-                    feats, native = self.features(shadows, exe_info=caster, proxy=(True, True),
-                                                  ini_cfg=ini(enabled=True, ssr_v2=True, ssr_v3=installed))
-                    state = ("applied" if installed else "pending") if wanted else ("pending" if installed else "off")
-                    self.assertEqual(feats["ssr_v3"]["state"], state)
+                    self.assertEqual(feats["screen_space_reflections"]["state"], state)
                     self.assertEqual(native["needs_apply"], installed != wanted)
 
     def test_sniper_shadow_focus_needs_the_matching_proxy_setting(self):

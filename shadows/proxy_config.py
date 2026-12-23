@@ -18,7 +18,7 @@ CPU_OPT_INI_KEYS = frozenset({
 })
 RETIRED_INI_KEYS = frozenset({"volumetricgodrays", "asmstaticshadows", "upgradeasmdepth32", "pcoresonly",
                               "maxframelatency", "trace", "tracedraws", "tracecaptureps",
-                              "sceneryatlasscale"})
+                              "sceneryatlasscale", "ssrv2", "ssrv3"})
 
 def _proxy_int(ini_path: Path, key: str, default: int) -> int:
     """The number the proxy itself gets: config.cpp makes the same Windows call. Not a number gives 0, -1 a huge one."""
@@ -57,8 +57,7 @@ class ProxySettings:
     fast_taa: bool = False
     taa_sharpness: int = 0
     foliage_cull: bool = False
-    ssr_v2: bool = False
-    ssr_v3: bool = False
+    ssr_v34: bool = False
     upgrade_depth32: bool = True
     depth_bias_scale: float = -1.0
     slope_bias_scale: float = 0.20
@@ -120,8 +119,7 @@ def load_ini(ini_path: Path) -> ProxySettings:
     s.fast_taa = _bool("FastTAA", s.fast_taa)
     s.taa_sharpness = _int("TAASharpness", s.taa_sharpness, 0, 10)
     s.foliage_cull = _bool("FoliageOcclusionCull", s.foliage_cull)
-    s.ssr_v2 = _bool("SSRv2", s.ssr_v2)
-    s.ssr_v3 = _bool("SSRv3", s.ssr_v3)
+    s.ssr_v34 = _bool("SSRv34", s.ssr_v34)
     s.upgrade_depth32 = _bool("UpgradeDepth32", s.upgrade_depth32)
     s.depth_bias_scale = _float("DepthBiasScale", s.depth_bias_scale, -1.0, 10.0)
     s.slope_bias_scale = _float("SlopeBiasScale", s.slope_bias_scale, -1.0, 10.0)
@@ -147,8 +145,7 @@ def save_ini(ini_path: Path, s: ProxySettings) -> None:
         "FastTAA": "1" if s.fast_taa else "0",
         "TAASharpness": str(_clamp_int(s.taa_sharpness, 0, 10)),
         "FoliageOcclusionCull": "1" if s.foliage_cull else "0",
-        "SSRv2": "1" if s.ssr_v2 else "0",
-        "SSRv3": "1" if s.ssr_v3 else "0",
+        "SSRv34": "1" if s.ssr_v34 else "0",
         "UpgradeDepth32": "1" if s.upgrade_depth32 else "0",
         "DepthBiasScale": f"{_clamp_float(s.depth_bias_scale, -1.0, 10.0):.2f}",
         "SlopeBiasScale": f"{_clamp_float(s.slope_bias_scale, -1.0, 10.0):.2f}",

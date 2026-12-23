@@ -7,7 +7,7 @@ Generated from `schema/graphics_settings.json` by `python scripts/dev/graphics_s
 |---|---|---|---|---|---|
 | Improved shadow filtering (PCF) | `dynamic_shadows` | Mod package | On | On or off | - |
 | Realistic soft shadows | `soft_scenery_shadows` | Mod package | On | On or off | - |
-| Better reflections (SSR v2.7) | `screen_space_reflections` | Mod package | On | On or off | - |
+| Better reflections (SSR v3.4) | `screen_space_reflections` | Game program | Off | On or off | High-resolution shadows (D32) |
 | Water trails for every tank | `water_effects` | Mod package | On | On or off | - |
 | Smoother ground blending | `terrain_visuals` | Mod package | On | On or off | - |
 | Particle optimization V3 | `particle_optimization` | Mod package | Off | On or off | - |
@@ -21,7 +21,5 @@ Generated from `schema/graphics_settings.json` by `python scripts/dev/graphics_s
 | TAA V6 | `fast_taa` | Game program | Off | On or off | High-resolution shadows (D32) |
 | TAA V6 sharpness | `taa_sharpness` | Game program | 0 | 0 to 10 | High-resolution shadows (D32), TAA V6 |
 | Faster bushes | `foliage_cull` | Game program | Off | On or off | High-resolution shadows (D32) |
-| SSR v2.7 in the proxy (follows Better reflections) | `ssr_v2` | Game program | Off | On or off | High-resolution shadows (D32) |
-| Experimental SSR v3.1 | `ssr_v3` | Game program | Off | On or off | High-resolution shadows (D32), Better reflections (SSR v2.7) |
 | CPU & frame-time optimizer | `cpu_opt` | Game program | On | On or off | - |
 | Diagnostic logs | `diagnostic_logs` | Diagnostics | On | On or off | - |

@@ -11,7 +11,7 @@
 - Offsets: preset table `0x3B99310` (RVA `0x3B9A910`), split focus `0x2AC5B3B`, alt `0x2AC5DD2`, focus data `0x4639F30`, caster hook/cave `0x2AC8678`/`0x38389D0`. Validate manifest per patch; keep split weights aligned.
 - FSR replay copy is stock/hash-pinned (1×, no D32/front-cull). Cinema hooks `wg_color_grading.10` PS #10–#24 on 8/10-bit targets while `cinema_filter.bin` exists; UI draws after.
 - D3D11 proxy fast paths: 16-slot `ProxyContext` RS cache, 32-slot `ProxyDevice` PerView CB pointer cache, lock-free shadow DSV tag cache, 32 KB `StagingUpload` partial-write redirect.
-- CPU opt (`win64\version.dll` V18, built from V16 RC + garage/queue/scheduling fixes, shipped in 1.3.0; V16 RC replay-only lows 130.58/95.64 vs V13 control 129.19/95.12; V18 performance and garage untested in game): forwards 17/17 System32 exports; skips hooks in `-safe` or non-manifest builds. `CustomAllocator=0` (`ucrtbase` free mismatch); `RenderSyncOpt=0` (`fn_2a24880` regressed 0.1% lows). Includes Render Command Thread boost (`_Cnd_broadcast`/`_Cnd_signal`), Wwise async preload (`0x3b45d90`/`0x25e03a0`), GFx `O(N)` playlist + AS3 `MarkPlayList` read-only guard (`0x17e9d70`/`0x19deaf0`), `battleCrosshairsApp`-exempt GFx/Cohtml `3.8`/`5.2 ms` pacer, Py2.7 FIFO HUD/ribbon/message/postmortem/marker pacing, P-core Main/Render pin (no E-core background pinning), TBB 4 + 2048 spin, GC/AoI/TabView.
+- CPU opt (`win64\version.dll` V18, built from V16 RC + garage/queue/scheduling fixes, shipped in 1.3.0; V16 RC replay-only lows 130.58/95.64 vs V13 control 129.19/95.12; V18 performance and garage untested in game): forwards 17/17 System32 exports; skips hooks in `-safe` or non-manifest builds. `CustomAllocator=0` (`ucrtbase` free mismatch); `RenderSyncOpt=0` (`fn_2a24880` regressed 0.1% lows). Includes Render Command Thread boost (`_Cnd_broadcast`/`_Cnd_signal`), Wwise async preload (`0x3b45d90`/`0x25e03a0`), GFx `O(N)` playlist + AS3 `MarkPlayList` read-only guard (`0x17e9d70`/`0x19deaf0`), GFx spike pacer (CPU-012, not live-tested), Py2.7 FIFO HUD/ribbon/message/postmortem/marker pacing, P-core Main/Render pin (no E-core background pinning), TBB 4 + 2048 spin, GC/AoI/TabView.
 
 ## Active Architecture & Limits
 
@@ -26,7 +26,7 @@
 | Own-tank SSS | `OwnTankSSS` (default 0): `own_tank_sss.cpp` MAX-blends R of #2512 once per dynamic-shadow run (flushed before RT change/ClearState/non-atlas draw). OBBs from `Local\WotGimOwnTank_<pid>`; stale/absent = 18 m fallback, fresh+inactive = skip. Seqlock copy must memcpy (aliasing read 0 timestamps). WARP tested. | In-game look, cost, OBB fit. |
 | Atlas / AO / SSR | 2×–4× WARP tested. Stock AO; SSR/water bind R32F; AO #9–#10 use low-prec depth (no Hi-Z). | Visuals/VRAM/perf; depth halos. |
 | Terrain | Displacement fades 120 m, tess ≤17 by 70 m, track-gated. | Ground relief unshipped. |
-| CPU / Frame-Time | Redshire V13 FS (165 Hz): 164.71 avg, 128.08 1% / 92.10 0.1% Flip (296/30), p99 6.56 ms, max 17.05 ms (V8: 121.62/82.58, max 30.51 ms). | Re-verify `fn_4e7f70`, `fn_2372cd0`, `0x17e9d70`, `0x19deaf0`, `0x25e03a0`, `0x3b45d90`, `tbb.dll!0x18e3a` per patch. |
+| CPU / Frame-Time | Redshire V13 FS (165 Hz): 164.71 avg, 128.08 1% / 92.10 0.1% Flip (296/30), p99 6.56 ms, max 17.05 ms (V8: 121.62/82.58, max 30.51 ms). | Re-verify `fn_2372cd0`, `0x17e9d70`, `0x19deaf0`, `0x25e03a0`, `0x3b45d90`, `tbb.dll!0x18e3a` per patch. |
 
 ## Rejected / Do-Not-Retry
 
@@ -38,7 +38,7 @@
 | Front-face caster draw | Worse; keep targeted back-face rule. |
 | FSR as prod proxy | Stock copy; needs lab rebuild + new hashes. |
 | Tank/building parallax | No height maps; terrain relief unverified. |
-| `0x32cef20` query early abort | `DONOTFLUSH` / `1.2 ms` cap forces `0xffff` overdraw; keep `GetData(0)`. |
+| `0x32cef20` query early abort | Early `S_FALSE` forces `0xffff` overdraw. `DONOTFLUSH` retries are safe (2 s loop). |
 
 ## Traps & Verification
 

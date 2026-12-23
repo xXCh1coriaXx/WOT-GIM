@@ -1,4 +1,4 @@
-"""Compiled pixel shaders for scenery shadows and reflections.
+"""Compiled pixel shaders for scenery shadows, shadow resolve, and TAA experiments.
 
 Stages 13-18 of ``shadow/asm.{10,11}.dx11.fxo`` resolve the scenery shadow atlas at the highest
 shadow quality, with zero to two cloud layers. The stock filter reaches about one texel however
@@ -6,8 +6,7 @@ high the caster is, and texels are 1 cm wide near the camera, so the top of a to
 an edge as its feet. ``asm_soft.hlsl`` replaces that filter; see the notes there.
 
 The HLSL is compiled with the Direct3D compiler that ships with Windows. Only the program and its
-statistics change. ASM derives its bindings from stock reflection. SSR uses the fixed slots
-of the verified EU effect. Both patches keep the original signatures.
+statistics change. ASM derives its bindings from stock reflection and keeps the original signatures.
 """
 
 import ctypes
@@ -19,7 +18,6 @@ from struct import unpack_from
 from shadows import shadow_kernel
 from shadows.shadow_kernel import _read_chunks, _write_chunks
 
-SSR_SOURCES = {2: Path(__file__).with_name("ssr_resolve.hlsl"), 8: Path(__file__).with_name("ssr.hlsl")}
 # TSSAA: #1 resolve, #10 output + sharpen. Identical stages in taa.10 and taa.11.
 TAA_SOURCES = {1: Path(__file__).with_name("taa_resolve.hlsl"), 10: Path(__file__).with_name("taa_post.hlsl")}
 ASM_SOURCE = Path(__file__).with_name("asm_soft.hlsl")
@@ -129,13 +127,6 @@ def patch_asm_dxbc(stock: bytes, stage_index: int, overrides: dict[str, str] | N
     defines = _defines(chunks[b"RDEF"], stage_index) | (overrides or {})
     header = "".join(f"#define {name} {value}\n" for name, value in defines.items())
     return replace_program(chunks, header.encode("ascii") + ASM_SOURCE.read_bytes(), b"ps_5_0")
-
-
-def patch_ssr_dxbc(stock: bytes, stage_index: int) -> bytes:
-    """EU ssr.10 stages 2 and 8 have fixed offsets and slots, guarded by the effect digest."""
-    if stage_index not in SSR_SOURCES:
-        raise ValueError(f"SSR stage {stage_index} has no reflection patch")
-    return replace_program(_read_chunks(stock), SSR_SOURCES[stage_index].read_bytes(), b"ps_4_0")
 
 
 def patch_taa_dxbc(stock: bytes, stage_index: int) -> bytes:

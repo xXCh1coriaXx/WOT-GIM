@@ -1,10 +1,10 @@
 # CODE_MAP
 
 ## unified/
-core/config.py: normalize_shadows:26,effective_compute_mode:49,+1
+core/config.py: normalize_shadows:26,effective_compute_mode:46,+1
 core/deployer.py: ClientDeploymentTarget:83,apply_native_profile:116,+4
 core/errors.py: ErrorCode:8,GimError:24,+8
-core/migrations.py: migrate_config_dict:124,backup_config_file:182,+1
+core/migrations.py: migrate_config_dict:123,backup_config_file:181,+1
 core/planner.py: particle_override_conflicts:80,core_archive_matches:141,+13
 core/publish.py: Package:43,meta_owner:49,+12
 core/recipe.py: client_matches_manifest:58,effective_core_shadows:69,+1
@@ -15,11 +15,11 @@ diagnostics.py: sanitizer:27,sanitize_config:51,+1
 game_data_cache.py: installed_override:17,is_stale:57,+3
 garage_sync/attachments.py: clear_attachment_discovery_cache:389,attachment_names:402,+1
 garage_sync/mod_wotgim_garage.py: init:216,fini:229
-garage_sync/mod_wotgim_own_tank.py: shm_mapping_name:66,merge_bounds:94,+6
+garage_sync/mod_wotgim_own_tank.py: shm_mapping_name:69,merge_bounds:97,+6
 garage_sync/py27_pyc.py: check_py27_source_syntax:18,build_py27_exec_pyc:85
 garage_sync/reader.py: load_garage_snapshot:29,equipped_styles:44,+1
 inspector/capture_api.py: capture_folder:21,picture:65,+2
-inspector/capture_session.py: staging_folder:34,open_replay:46,+2
+inspector/capture_session.py: staging_folder:38,open_replay:50,+3
 replay_lab/blast_wave.py: replay_path:77,evaluate:160,+6
 replay_lab/fsr_mods.py: foreign_files:36,stage:48,+2
 replay_lab/fsr_replay.py: problem:94,status:124,+4
@@ -41,10 +41,10 @@ replay_lab/studio/tank.py: clear_cache:43,detect_cupola:122,+10
 replay_lab/studio_art.py: dds:26,font:41,+1
 running_instances.py: running_process_names:85,is_process_running:104,+4
 setup_assistant.py: directml_version:55,webview2_version:77,+5
-types.py: ShadowsConfig:6,Config:29,+2
+types.py: ShadowsConfig:6,Config:27,+2
 unified_core.py: main:109
 uninstall_restore.py: main:8
-verify_unified.py: get_git_info:92,get_unified_status:594,+2
+verify_unified.py: get_git_info:92,get_unified_status:593,+2
 worker.py: build_parser:945,main:1031
 
 ## textures/scripts/
@@ -72,17 +72,17 @@ wot_locate.py: is_game_dir:19,find_game_dirs:65,+2
 wot_lock.py: mutation_lock:13,remove_stale_build_temp_files:40
 
 ## shadows/
-asm_kernel.py: patch_asm_dxbc:124,patch_ssr_dxbc:134,+4
-build.py: package_recipe:64,EffectSpec:77,+17
+asm_kernel.py: patch_asm_dxbc:122,patch_taa_dxbc:132,+3
+build.py: package_recipe:62,EffectSpec:75,+17
 cpu_opt/build_cpu_opt.py: verify_cpu_opt_pe:34,build_artifacts:59,+5
 effect.py: extract_stages:87,replace_stages:92
 exe_patches.py: split_lambdas:79,BinaryInspection:164,+3
 particle_kernel.py: particle_specs:26,patch_dxbc:78
 patch_water_effects.py: count_water_delta_selectors:105,patch_trackslip_bytes:179,+5
 patch_xml_optimizations.py: has_4k_texture_mods:167,inspect_engine_config:245,+9
-profile_apply.py: shader_resources:78,shader_variant:84,+13
+profile_apply.py: shader_resources:79,shader_variant:85,+13
 profile_transaction.py: profile_lock:18,read_file:34,+1
-proxy_config.py: ProxySettings:48,load_ini:80,+1
+proxy_config.py: ProxySettings:48,load_ini:79,+1
 resource_probe.py: compile_resource_probe:43
 shadow_kernel.py: FilterRegisters:41,StockLayout:62,+3
 terrain_kernel.py: patch_terrain_dxbc:27
@@ -105,7 +105,7 @@ js/dashboard.js: -
 js/developer.js: detachEngineering:11,checkEngineering:20,+2
 js/draft.js: -
 js/events.js: -
-js/graphics_schema.js: getGraphicsSchema:340,programOptionKeys:344,+3
+js/graphics_schema.js: getGraphicsSchema:310,programOptionKeys:314,+3
 js/inspector.js: -
 js/replay_list.js: replayDate:13,pad2:23,+17
 js/replays.js: -
@@ -118,7 +118,7 @@ js/tanks.js: romanTier:18,nationLabel:23,+9
 js/vehicles.js: -
 
 ## rust/crates/
-wotgim-core/src/config.rs: config_io_lock:57,fixed_models_json:61,+28
+wotgim-core/src/config.rs: config_io_lock:56,fixed_models_json:60,+28
 wotgim-core/src/dds.rs: DdsHeader:12,encoding_name:25,+18
 wotgim-core/src/error.rs: ErrorCode:9,as_str:26,+13
 wotgim-core/src/install_health.rs: install_health:19

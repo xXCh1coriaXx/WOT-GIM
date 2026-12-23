@@ -91,8 +91,7 @@ ProxyConfig g_config = {
     false,    // fastTaa
     0,        // taaSharpness
     false,    // taaJitter16
-    false,    // ssrV2
-    false,    // ssrV3
+    false,    // ssrV34
     false     // foliageCull
 };
 
@@ -263,8 +262,7 @@ BOOL CALLBACK InitOnceCallback(PINIT_ONCE /*initOnce*/, PVOID param, PVOID* /*co
         const UINT sharpness = GetPrivateProfileIntW(L"ShadowProxy", L"TAASharpness", 0, iniPath);
         g_config.taaSharpness = sharpness > 10 ? 10 : sharpness;
         g_config.taaJitter16 = GetPrivateProfileIntW(L"ShadowProxy", L"TAAJitter", 4, iniPath) == 16;
-        g_config.ssrV2 = GetPrivateProfileIntW(L"ShadowProxy", L"SSRv2", 0, iniPath) != 0;
-        g_config.ssrV3 = GetPrivateProfileIntW(L"ShadowProxy", L"SSRv3", 0, iniPath) != 0;
+        g_config.ssrV34 = GetPrivateProfileIntW(L"ShadowProxy", L"SSRv34", 0, iniPath) != 0;
         g_config.foliageCull = GetPrivateProfileIntW(L"ShadowProxy", L"FoliageOcclusionCull", 0, iniPath) != 0;
         wchar_t list[512] = {};
         GetPrivateProfileStringW(L"ShadowProxy", L"FrontCullCasterVS", L"", list, 512, iniPath);
@@ -284,8 +282,7 @@ BOOL CALLBACK InitOnceCallback(PINIT_ONCE /*initOnce*/, PVOID param, PVOID* /*co
         DWORD length = GetPrivateProfileStringW(L"ShadowProxy", L"ShaderDir", L"", shaderDir, MAX_PATH, iniPath);
         if (length == MAX_PATH - 1) shaderDir[0] = L'\0';
     }
-    if ((g_config.logLevel > 0 || shaderDir[0] ||
-         GetEnvironmentVariableW(L"WOTGIM_LIVE_OAKS_PLANAR", nullptr, 0) > 1) && (g_isWotExe || g_config.wrapAllCallers || g_isTestEnv)) {
+    if ((g_config.logLevel > 0 || shaderDir[0]) && (g_isWotExe || g_config.wrapAllCallers || g_isTestEnv)) {
         wchar_t logPath[MAX_PATH] = {};
         BuildSiblingPath(selfModule, L"eu_shadow_proxy.log", logPath, MAX_PATH);
         if (logPath[0] != L'\0') {
@@ -320,7 +317,7 @@ BOOL CALLBACK InitOnceCallback(PINIT_ONCE /*initOnce*/, PVOID param, PVOID* /*co
     if (shaderDir[0]) shader_override::Load(shaderDir);
     ProxyLog(
         1,
-        "Config: Enabled=%d, BinaryPatch=%d, AtlasScale=%u, TreeAtlasScale=%u, SceneryDistanceDetail=%d, UpgradeDepth32=%d, DepthBiasScale=%.2f, SlopeBiasScale=%.2f, CasterBiasScale=%.2f, CasterFixedBiasCancel=%.6f, DynamicShadowDistance=%.1f, TreeShadowDistance=%.1f, OwnTankSSS=%d, FastTAA=%d, TAASharpness=%u, TAAJitter=%d, SSRv2=%d, SSRv3=%d, SniperShadowFocus=%d, FoliageOcclusionCull=%d, WrapAllCallers=%d, LogLevel=%d",
+        "Config: Enabled=%d, BinaryPatch=%d, AtlasScale=%u, TreeAtlasScale=%u, SceneryDistanceDetail=%d, UpgradeDepth32=%d, DepthBiasScale=%.2f, SlopeBiasScale=%.2f, CasterBiasScale=%.2f, CasterFixedBiasCancel=%.6f, DynamicShadowDistance=%.1f, TreeShadowDistance=%.1f, OwnTankSSS=%d, FastTAA=%d, TAASharpness=%u, TAAJitter=%d, SSRv34=%d, SniperShadowFocus=%d, FoliageOcclusionCull=%d, WrapAllCallers=%d, LogLevel=%d",
         g_config.enabled ? 1 : 0,
         g_config.binaryPatch ? 1 : 0,
         g_config.atlasScale,
@@ -337,8 +334,7 @@ BOOL CALLBACK InitOnceCallback(PINIT_ONCE /*initOnce*/, PVOID param, PVOID* /*co
         g_config.fastTaa ? 1 : 0,
         g_config.taaSharpness,
         g_config.taaJitter16 ? 16 : 4,
-        g_config.ssrV2 ? 1 : 0,
-        g_config.ssrV3 ? 1 : 0,
+        g_config.ssrV34 ? 1 : 0,
         g_config.sniperShadowFocus ? 1 : 0,
         g_config.foliageCull ? 1 : 0,
         g_config.wrapAllCallers ? 1 : 0,

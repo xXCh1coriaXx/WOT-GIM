@@ -174,7 +174,7 @@ test("Graphics: rendering the saved options never changes the draft", () => {
 
 test("Graphics: SSR remains independent when tank shadows change", () => {
   const { ui, get } = load();
-  Object.assign(ui.state.draft.shadows, { screen_space_reflections: false });
+  Object.assign(ui.state.draft.shadows, { universal_atlas: true, screen_space_reflections: false });
   ui.renderShadows();
   assert.equal(get("shSSR").checked, false);
   get("shDynamicShadows").checked = false;
@@ -283,22 +283,21 @@ test("Graphics: Particle optimization V3 is off for old profiles, independent an
   assert.equal(duplicate.chip[1], "Duplicate mod");
 });
 
-test("Graphics: the reflections switch drives SSR v2.7 with High-resolution shadows and reveals Experimental SSR v3.1", () => {
+test("Graphics: Better reflections (SSR v3.4) requires High-resolution shadows", () => {
   const { ui, get } = load();
   ui.renderShadows();
-  for (const [ssr, atlas, v3] of [[true, true, false], [true, true, true], [true, false, true], [false, true, true]]) {
-    ui.state.draft.shadows.ssr_v2 = true; // a stale value must not win
-    get("shSSR").checked = ssr;
+  assert.equal(get("shSSR").disabled, true);
+  assert.match(get("shSSRHint").textContent, /High-resolution shadows/);
+  for (const [ssr, atlas] of [[true, true], [false, true], [true, false], [false, false]]) {
     get("shUniversalAtlas").checked = atlas;
-    get("shSSRV3").checked = v3;
+    get("shSSR").checked = ssr;
     ui.applyShadowDeps(true);
     ui.renderShadowFeatureChips();
-    assert.equal(get("shSSRV3Wrap").hidden, !ssr);
-    assert.match(get("shSSRMode").textContent, !ssr ? /Stock WoT/ : !atlas ? /Extended SSR/ : v3 ? /Experimental SSR v3\.1/ : /SSR v2\.7 selected via/);
+    assert.equal(get("shSSR").disabled, !atlas);
     const next = ui.collectShadowsConfig();
-    assert.equal(next.screen_space_reflections, ssr);
-    assert.equal(next.ssr_v2, ssr && atlas);
-    assert.equal(next.ssr_v3, ssr && atlas && v3);
+    assert.equal(next.screen_space_reflections, ssr && atlas);
+    assert.equal(next.ssr_v2, undefined);
+    assert.equal(next.ssr_v3, undefined);
   }
 });
 
