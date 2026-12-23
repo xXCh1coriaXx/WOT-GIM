@@ -131,6 +131,14 @@ class PackagingManifestTests(unittest.TestCase):
                     shutil.copy2(REPO_ROOT / rel, Path(tmp) / rel)
             self.assertEqual(proxy_source_id(proxy_copy), proxy_source_id(REPO_ROOT / "shadows" / "proxy"))
 
+    def test_iss_uninstall_delete_covers_all_staged_python_dirs(self):
+        files = build_installer.app_files(REPO_ROOT)
+        py_dirs = sorted({Path(rel).parent.as_posix().replace("/", "\\") for rel in files if rel.endswith(".py")})
+        iss = (REPO_ROOT / "installer" / "wot-gim.iss").read_text(encoding="utf-8")
+        for rel_dir in py_dirs:
+            entry = f'Name: "{{app}}\\{rel_dir}\\__pycache__"'
+            self.assertIn(entry, iss, f"Missing __pycache__ cleanup in wot-gim.iss for {rel_dir}")
+
 
 if __name__ == "__main__":
     unittest.main()
