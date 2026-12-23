@@ -549,13 +549,13 @@ bool RunSssFrame(SssRig& rig, SssEnd end, const int (*probes)[2], int probeCount
 int SssRed(uint32_t texel) { return static_cast<int>((texel >> 16) & 0xffu); }
 
 // Fast TAA: the game's taa#9, #1 and #10 (real bytecode from the client) through the proxy on a flat scene.
-// mode 0 = FastTAA=0: the game's passes run. 1 = FastTAA=1, TAAJitter=16: V6. #9 is skipped (its target keeps a
+// mode 0 = FastTAA=0: the game's passes run. 1 = FastTAA=1, TAAJitter=16: V7. #9 is skipped (its target keeps a
 // sentinel) although the game maps a constant buffer before #1, the game's history stays untouched, and the offset table
 // (a copy in this EXE) goes through 16 positions and back. 2 = FastTAA=1 with a copy just before #1: #9 must be drawn
-// after all. 3 and 4 = as 1, but V6's textures or shaders cannot be made: V5.5.2 runs and counts samples in the game's history.
+// after all. 3 and 4 = as 1, but V7's textures or shaders cannot be made: V5.5.2 runs and counts samples in the game's history.
 // In modes 1, 3 and 4 the screen size changes after 8 frames (new textures, history starts over) and the camera cuts from
 // a near to a far, 10 % brighter scene after 12 (the kept depth must drop the history).
-// V6 then sees the light fade by 30 % and stand still: the whole picture, its border too, must end up at the scene's colour
+// V7 then sees the light fade by 30 % and stand still: the whole picture, its border too, must end up at the scene's colour
 // (8-bit history without a changing dither stops short, by a different amount in each pixel).
 // Every mode gives the flat scene back and leaves the game's state as it was bound.
 alignas(16) volatile float g_jitterTable[8] = {-0.125f, -0.375f, 0.375f, -0.125f, 0.125f, 0.375f, -0.375f, 0.125f};
@@ -605,9 +605,9 @@ int CheckFastTaa(PFN_D3D11CreateDevice pCreateDevice, PFN_D3DCompile pD3DCompile
     uint32_t positions = 0;  // one bit per 1/16 pixel in x
     if (mode == 3) {  // slots of ID3D11Device: 5 = CreateTexture2D, 18 = CreateComputeShader
         CHECK(ReplaceDeviceMethod(5, reinterpret_cast<void*>(FailUavTexture), reinterpret_cast<void**>(&g_createTexture2D)),
-              "Could not make V6's textures fail");
+              "Could not make V7's textures fail");
     } else if (mode == 4) {
-        CHECK(ReplaceDeviceMethod(18, reinterpret_cast<void*>(FailComputeShader), nullptr), "Could not make V6's shaders fail");
+        CHECK(ReplaceDeviceMethod(18, reinterpret_cast<void*>(FailComputeShader), nullptr), "Could not make V7's shaders fail");
     }
     const wchar_t* names[4] = {L"pre.dxbc", L"resolve.dxbc", L"output.dxbc", L"particles.dxbc"};
     const D3D_FEATURE_LEVEL level = D3D_FEATURE_LEVEL_11_0;
@@ -760,7 +760,7 @@ int CheckFastTaa(PFN_D3D11CreateDevice pCreateDevice, PFN_D3DCompile pD3DCompile
     ID3D11SamplerState* samplers[3] = {pointS, pointS, linearS};
     ctx->PSSetSamplers(0, 3, samplers);
     ctx->PSSetConstantBuffers(0, 4, cb);
-    // Something of the game's in every kind of compute slot that V6 uses.
+    // Something of the game's in every kind of compute slot that V7 uses.
     const char* csSrc = "RWBuffer<float> o : register(u0); [numthreads(1, 1, 1)] void main() { o[0] = 1; }";
     CHECK_HR(pD3DCompile(csSrc, std::strlen(csSrc), "cs", nullptr, nullptr, "main", "cs_5_0", 0, 0, &blob, nullptr),
              "D3DCompile(cs) failed");
@@ -914,14 +914,14 @@ int CheckFastTaa(PFN_D3D11CreateDevice pCreateDevice, PFN_D3DCompile pD3DCompile
         ctx->Unmap(staging, 0);
     }
     grain = std::sqrt(grain - bias * bias);
-    if (points) std::printf("  V6 after a fade: %.2f %% off, grain %.2f %%, worst pixel %.1f %%\n", 100 * bias, 100 * grain, 100 * worst);
+    if (points) std::printf("  V7 after a fade: %.2f %% off, grain %.2f %%, worst pixel %.1f %%\n", 100 * bias, 100 * grain, 100 * worst);
     for (int c = 0; !points && c < 3; ++c) {
         CHECK(std::fabs(result[0][c] - scene[c]) < 0.03f * scene[c] + 1e-3f, "TAA changed a flat colour");
     }
-    CHECK(!points || worst < 0.06f, "V6 left a pattern or a dark border on a flat scene");
+    CHECK(!points || worst < 0.06f, "V7 left a pattern or a dark border on a flat scene");
     CHECK((result[1][0] == 7.0f) == fast, fast ? "FastTAA=1 still ran the game's #9" : "The game's #9 did not run");
     CHECK((result[2][0] == 7.0f) == points && (result[3][0] == 7.0f) == points,
-          points ? "V6 did not run, or wrote to the game's history" : "The history was not written");
+          points ? "V7 did not run, or wrote to the game's history" : "The history was not written");
     // The cut drops the history, so the last 4 frames are 4 samples (the last one is in target 2).
     CHECK(!fast || points || (result[2][3] == 4.0f / 32 && result[3][3] == 3.0f / 32), "Wrong sample count in the history");
     CHECK(!fast || positions == 0xffffu, "TAAJitter=16 did not reach 16 positions");

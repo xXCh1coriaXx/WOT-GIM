@@ -181,7 +181,7 @@ bool Pass::EnsurePipeline(ID3D11Device* device) {
     }
     m_points = true;
     if (!CreatePoints(device)) DropPoints("shaders");
-    ProxyLog(1, "Fast TAA ready (%s)", m_points ? "V6" : "V5.5.2");
+    ProxyLog(1, "Fast TAA ready (%s)", m_points ? "V7" : "V5.5.2");
     return true;
 }
 
@@ -214,7 +214,7 @@ void Pass::DropPoints(const char* reason) {
     SafeRelease(m_pointsPs);
     SafeRelease(m_constantsUav);
     SafeRelease(m_constantsSrv);
-    ProxyLog(1, "Fast TAA V6 could not create its %s: V5.5.2 runs instead", reason);
+    ProxyLog(1, "Fast TAA V7 could not create its %s: V5.5.2 runs instead", reason);
 }
 
 // #9: hold its state and skip it. Full-screen frames only: a dynamic-resolution frame keeps the game's passes.
@@ -308,7 +308,7 @@ void Pass::DrawSkipped(ID3D11DeviceContext* ctx) {
     m_lateLogged = true;
 }
 
-// #1 with our shader (V6 dispatches it here, V5.5.2 leaves the draw to the game), if it is bound as expected: t0 = #9's target, t1 history, t2 motion, t3 Hi-Z, b0, b2, b3.
+// #1 with our shader (V7 dispatches it here, V5.5.2 leaves the draw to the game), if it is bound as expected: t0 = #9's target, t1 history, t2 motion, t3 Hi-Z, b0, b2, b3.
 bool Pass::SwapResolve(ID3D11Device* device, ID3D11DeviceContext* ctx) {
     ID3D11ShaderResourceView* srv[4] = {};
     ID3D11Buffer* cb[4] = {};
@@ -362,7 +362,7 @@ bool Pass::SwapResolve(ID3D11Device* device, ID3D11DeviceContext* ctx) {
     return true;
 }
 
-// V6's #1. Uses the compute stage only and puts its state back; the pixel stage and the targets stay as the game bound them.
+// V7's #1. Uses the compute stage only and puts its state back; the pixel stage and the targets stay as the game bound them.
 void Pass::DispatchResolve(ID3D11DeviceContext* ctx, ID3D11ShaderResourceView* velocity, ID3D11ShaderResourceView* hiZ,
                            ID3D11Buffer* const (&cb)[4]) {
     constexpr UINT kSrvs = 10, kUavs = 3, kSamplers = 3;

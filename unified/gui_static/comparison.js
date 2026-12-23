@@ -87,7 +87,7 @@ function openComparisonModal(nextState, renderFn) {
 }
 
 // Fixed offline captures. Never use the active graphics draft or texture cache.
-// What the app installs (V6), sharpness 0: the 7th of 8 captured frames in a row, camera moving.
+// What the app installs (V7), sharpness 0: the 7th of 8 captured frames in a row, camera moving.
 const TAA_SCENES = [
   { file: "Branches", frame: 28511, name: "Swamp · Trees against the sky" },
   { file: "Camera", frame: 13397, name: "Swamp · Tank and branches" },
@@ -112,7 +112,7 @@ function setComparisonLabels(mode) {
   let right = "Sharper";
   if (taa) {
     left = "Stock TSSAA";
-    right = "TAA V6";
+    right = "TAA V7";
   } else if (ssr) {
     left = "Stock SSR";
     right = "SSR v3.4";
@@ -148,7 +148,7 @@ async function renderTaaComparison(scene) {
   const { left, right } = ui.stage.dataset;
   const [before, after] = await Promise.allSettled([
     loadTextureImage(url + "-Stock.webp", left, ui.signal),
-    loadTextureImage(url + "-V6.webp", right, ui.signal),
+    loadTextureImage(url + "-V7.webp", right, ui.signal),
   ]);
   if (ui.signal.aborted || !$("textureComparison").open) return;
   const messages = [];

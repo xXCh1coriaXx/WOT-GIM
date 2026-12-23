@@ -1,5 +1,5 @@
-// Fast TSSAA (fast_taa.cpp), two versions. V6 (cs_constants, cs_resolve, ps_output_points) is at the end of the file.
-// V5.5.2 stands in when a V6 shader or texture cannot be made: ps_resolve replaces the game's taa#9 (into TAA space) and taa#1 (resolve) in one draw
+// Fast TSSAA (fast_taa.cpp), two versions. V7 (cs_constants, cs_resolve, ps_output_points) is at the end of the file.
+// V5.5.2 stands in when a V7 shader or texture cannot be made: ps_resolve replaces the game's taa#9 (into TAA space) and taa#1 (resolve) in one draw
 // into the game's own RGBA16F history; ps_output replaces taa#10 (back to HDR) and sharpens.
 // b0, b2 and b3 are the game's constant buffers, t1..t3 its textures, as bound for taa#1. Bench: taa-v5/.
 cbuffer Globals : register(b0) {
@@ -208,7 +208,7 @@ void vs_triangle(uint id : SV_VertexID, out float4 pos : SV_Position, out float3
     unused = 0;
 }
 
-// V6. Every pixel keeps 2x2 luma points at -+.25 px (RGBA8: top left, top right, bottom left, bottom right) and, at normal
+// V7. Every pixel keeps 2x2 luma points at -+.25 px (RGBA8: top left, top right, bottom left, bottom right) and, at normal
 // size, its hue and sample count (RGB10A2: r and g share, samples / 32, smoke in the last 3 frames), all in textures of ours:
 // the game's history is neither read nor written. The depth comes with its surface's motion (R16_UINT, see surface()). A point p of the picture shows up at p + jitter.
 // cs_resolve: t0 the HDR target, t1 the last hue and count. ps_output_points: t0 hue, t1 average luminance, as taa#10 has it.

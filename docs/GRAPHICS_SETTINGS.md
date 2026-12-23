@@ -18,8 +18,8 @@ Generated from `schema/graphics_settings.json` by `python scripts/dev/graphics_s
 | Extended scenery detail | `sharp_scenery_shadows` | Game program | Off | On or off | High-resolution shadows (D32) |
 | Adaptive sniper shadows | `sniper_shadow_focus` | Game program | Off | On or off | High-resolution shadows (D32) |
 | Crisp own-tank shadows | `own_tank_sss` | Game program | Off | On or off | High-resolution shadows (D32) |
-| TAA V6 | `fast_taa` | Game program | Off | On or off | High-resolution shadows (D32) |
-| TAA V6 sharpness | `taa_sharpness` | Game program | 0 | 0 to 10 | High-resolution shadows (D32), TAA V6 |
+| TAA V7 | `fast_taa` | Game program | Off | On or off | High-resolution shadows (D32) |
+| TAA V7 sharpness | `taa_sharpness` | Game program | 0 | 0 to 10 | High-resolution shadows (D32), TAA V7 |
 | Faster bushes | `foliage_cull` | Game program | Off | On or off | High-resolution shadows (D32) |
 | CPU & frame-time optimizer | `cpu_opt` | Game program | On | On or off | - |
 | Diagnostic logs | `diagnostic_logs` | Diagnostics | On | On or off | - |
