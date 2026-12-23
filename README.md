@@ -64,7 +64,7 @@ Sharper tank textures, deeper shadows, cleaner reflections, smoother frame times
     </td>
     <td width="50%" valign="top">
       <strong>🎬 Replays, Camera Studio &amp; Inspector</strong><br />
-      Browse battles grouped by day with damage, kills, and mastery. Press <strong>F3</strong>/<strong>F4</strong> in replays for free camera, slow motion, depth blur, and 5 film looks — or <strong>F10</strong>/<strong>F11</strong> for RenderDoc frame captures.
+      Browse battles grouped by day with damage, kills, and mastery. Press <strong>F3</strong>/<strong>F4</strong> in replays for free camera, slow motion, depth blur, and 5 film looks — or enable Developer mode for RenderDoc frame captures.
     </td>
   </tr>
 </table>
@@ -153,32 +153,32 @@ Click **Standard (.wotmod only)** on the Graphics page to disable all Game progr
 
 | Option | What It Does |
 |---|---|
-| **Improved shadow filtering (PCF)** | Smoother, more stable edges on tank and tree shadows. |
-| **Realistic soft shadows** | Contact-hardening shadows on buildings, bridges, and distant trees. Requires **Shadow Quality: Maximum**. |
-| **Better reflections (SSR v2.7)** | Uses **SSR v2.7** via the native proxy when *High-resolution shadows* is on, or packaged Extended SSR shaders otherwise. |
-| **Water trails for every tank** | All tracked tanks leave wakes in shallow water, not just yours. |
-| **Smoother ground blending** | Enables the RU client's terrain texture blending for softer ground transitions. |
+| <!--opt:dynamic_shadows-->**Improved shadow filtering (PCF)** | Smoother, more stable edges on tank and tree shadows. |
+| <!--opt:soft_scenery_shadows-->**Realistic soft shadows** | Contact-hardening shadows on buildings, bridges, and distant trees. Requires **Shadow Quality: Maximum**. |
+| <!--opt:screen_space_reflections-->**Better reflections (SSR v2.7)** | Uses **SSR v2.7** via the native proxy when *High-resolution shadows* is on, or packaged Extended SSR shaders otherwise. |
+| <!--opt:water_effects-->**Water trails for every tank** | All tracked tanks leave wakes in shallow water, not just yours. |
+| <!--opt:terrain_visuals-->**Smoother ground blending** | Enables the RU client's terrain texture blending for softer ground transitions. |
 
 ### Game Program Options (`EU 2.4.2.2 #1018` · Optional)
 
 | Option | What It Does | Notes |
 |---|---|---|
-| **High-resolution shadows (D32)** | 32-bit depth & **2×–4×** larger shadow atlas. | Start with **3×**; **4×** needs a strong GPU. |
-| **Longer shadow distance** | Tank and dynamic shadows reach **600 m** with stable cascade fit. | Small FPS cost at long distances. |
-| **Sharper distant shadows** | Keeps shadows crisp further away. | Requires *Longer shadow distance*. |
-| **Adaptive sniper shadows** | Shifts shadow focus smoothly as you aim; cleans up dead-tank shadows while zoomed. | Requires *High-resolution shadows*. |
-| **CPU & frame-time optimizer** | `win64\version.dll` (V18): P-core pinning, `TbbThreads=4`, async Wwise sound banks, `O(N)` GFx playlist rebuild, Py2.7 caching, and UI spike pacing. | On by default for new profiles; off in Safe Mode (`-safe`). |
+| <!--opt:universal_atlas-->**High-resolution shadows (D32)** | 32-bit depth & **2×–4×** larger shadow atlas. | Start with **3×**; **4×** needs a strong GPU. |
+| <!--opt:exe_shadow_patch-->**Longer shadow distance** | Tank and dynamic shadows reach **600 m** with stable cascade fit. | Small FPS cost at long distances. |
+| <!--opt:extend_shadow_detail-->**Sharper distant shadows** | Keeps shadows crisp further away. | Requires *Longer shadow distance*. |
+| <!--opt:sniper_shadow_focus-->**Adaptive sniper shadows** | Shifts shadow focus smoothly as you aim; cleans up dead-tank shadows while zoomed. | Requires *High-resolution shadows*. |
+| <!--opt:cpu_opt-->**CPU & frame-time optimizer** | `win64\version.dll` (V18): P-core pinning, `TbbThreads=4`, async Wwise sound banks, `O(N)` GFx playlist rebuild, Py2.7 caching, and UI spike pacing. | On by default for new profiles; off in Safe Mode (`-safe`). |
 
 ### Experimental Options (Off by Default)
 
 | Option | Type | What It Does |
 |---|---|---|
-| **Extended scenery detail** | Game program | Detailed building/landscape shadows out to ~320 m (+~340 MB VRAM). Needs *High-resolution shadows* & Maximum Shadow Quality. |
-| **Crisp own-tank shadows** | Game program | Fine contact shadows on your turret, gun, hatches, and 3D attachments. Needs *High-resolution shadows*. |
-| **Experimental SSR v3.1** | Game program | Depth-checked history & subpixel reconstruction for water reflections. Slightly higher GPU cost than SSR v2.7. |
-| **Particle optimization V3** | Mod package | Smoke and fire skip hidden pixels sooner. Remove standalone `WOT-GIM-particles` mods if flagged **Duplicate mod**. |
-| **TAA V6** | Game program | Replaces stock TAA with a single faster pass and 0–10 sharpening (stock TAA stays available when off or on fallback). Needs *High-resolution shadows*. |
-| **Faster bushes** | Game program | Skips occluded bush/grass leaves to lower GPU cost in dense foliage. Needs *High-resolution shadows*. |
+| <!--opt:sharp_scenery_shadows-->**Extended scenery detail** | Game program | Detailed building/landscape shadows out to ~320 m (+~340 MB VRAM). Needs *High-resolution shadows* & Maximum Shadow Quality. |
+| <!--opt:own_tank_sss-->**Crisp own-tank shadows** | Game program | Fine contact shadows on your turret, gun, hatches, and 3D attachments. Needs *High-resolution shadows*. |
+| <!--opt:ssr_v3-->**Experimental SSR v3.1** | Game program | Depth-checked history & subpixel reconstruction for water reflections. Slightly higher GPU cost than SSR v2.7. |
+| <!--opt:particle_optimization-->**Particle optimization V3** | Mod package | Smoke and fire skip hidden pixels sooner. Remove standalone `WOT-GIM-particles` mods if flagged **Duplicate mod**. |
+| <!--opt:fast_taa-->**TAA V6** | Game program | Replaces stock TAA with a single faster pass and 0–10 sharpening (stock TAA stays available when off or on fallback). Needs *High-resolution shadows*. |
+| <!--opt:foliage_cull-->**Faster bushes** | Game program | Skips occluded bush/grass leaves to lower GPU cost in dense foliage. Needs *High-resolution shadows*. |
 
 ### Essential Controls
 
@@ -201,7 +201,7 @@ Click **Standard (.wotmod only)** on the Graphics page to disable all Game progr
 - **After a World of Tanks update:** Close WoT, open **WOT G.I.M**, and click **Apply to game**. A banner under the header tells you if the game version changed; unsupported **Game program** and client-specific shader/water options pause automatically while tank textures, ground blending, and Camera Studio keep working.
 - **Crash-safe installs:** All changes apply transactionally — if your PC loses power or Apply is cancelled mid-run, the next **Apply to game** or **Remove everything** restores the previous files first.
 - **Clean uninstall:** Close WoT and quit **WOT G.I.M** (including the system tray icon), then uninstall from **Windows Settings → Apps**. The uninstaller restores the game folder to stock and leaves your data folder (settings, saved frames, and texture cache) intact.
-- **Camera Studio & Frame Inspector:** Toggle **Camera Studio** on **Replays**, apply, then press **F3** (free cam) / **F4** (film window) in any replay. For graphics debugging, toggle **Save frames with F10** on **Replays** to launch with RenderDoc (**F10** saves one frame; **F11** captures an 8-frame burst).
+- **Camera Studio & Frame Inspector:** Toggle **Camera Studio** on **Replays**, apply, then press **F3** (free cam) / **F4** (film window) in any replay. For graphics debugging, enable **Settings → Advanced → Developer mode** (off by default, saved immediately). **Replays → Save frames with F10** offers a separate RenderDoc download if needed. Enable capture after setup, then choose a replay. **F10** saves one frame and **F11** saves eight. Open **Frame Inspector** under **Replays**. Turning Developer mode off clears capture choices and keeps saved frames. **Diagnostics** always offers support reports. Its optional logging switch uses the usual Apply workflow.
 
 ---
 
@@ -267,14 +267,14 @@ Requires **Windows 10/11**, **Python 3.12**, **Rust (stable)**, and a World of T
 
 ```powershell
 pip install -r requirements.txt                  # numpy, pillow
-pip install -e .                                 # editable package install
+pip install -e .                                 # points at this checkout only; in another worktree set PYTHONPATH to it
 cargo build --manifest-path rust/Cargo.toml --release
 .\rust\target\release\wot-gim.exe                # launch Rust WebView2/tray host (or .\launch_unified.bat)
 
-python scripts/dev/quick_check.py --fast         # smoke tests, JS, syntax, DOM IDs, ruff, doc budgets
+python scripts/dev/quick_check.py --fast         # smoke tests, JS, syntax, DOM IDs, settings schema, ruff, doc budgets
 python scripts/dev/quick_check.py                # full Python + Rust test suite
 cargo test --manifest-path rust/Cargo.toml       # Rust unit tests
-python installer/build_installer.py              # build Windows installer (requires Inno Setup 6)
+python installer/build_installer.py              # stage from installer/dist_manifest.json and build installer (Inno Setup 6; --stage-only skips ISCC)
 ```
 
 **CLI shortcuts:** `python -m unified.unified_core --apply` (same as **Apply to game**) · `--stock` (same as **Remove everything**).
@@ -282,7 +282,7 @@ python installer/build_installer.py              # build Windows installer (requ
 <details>
 <summary>FSR 4.1 Replay Lab (external dev workspace only)</summary>
 
-When external directories `fsr41-lab`, `fsr41-evaluation`, and `FSR41-Replay-C1` exist beside this repository, **Replays** reveals an **Open replays with FSR 4.1** switch (always off at startup; never used by normal play or shipped in installers).
+Only with Developer mode and an authorized local Engineering connection to a workspace containing the lab, **Replays** reveals an **Open replays with FSR 4.1** switch (always off at startup; never used by normal play or shipped in installers).
 
 - Runs EU `2.4.2` replays inside the isolated `FSR41-Replay-C1` copy with AMD FSR 4.1.2 Native AA (`1440p`, TSSAA Maximum, AMD sharpening `0.15`, stock fallback on unverified maps).
 - Copies the replay and `mods\2.4.2.2` + `res_mods\2.4.2.2` (~1.7 GB) after hash/link verification and cleans up on exit.

@@ -109,22 +109,24 @@ class CaptureTools:
         return {"replays": _replay_list(client), "captures": _captures(capture_folder(config)), "capture": capture,
                 "renderdoc": engine.ready()}
 
-    def action(self, config: dict, data: dict) -> dict:
+    def action(self, config: dict, data: dict, *, config_path: str = "") -> dict:
         client = Path(config["game_dir"]).resolve()
         action = data.get("action")
         if action in ("launch", "launch_capture"):
             with self.lock:
-                self._launch(config, client, data, capture=action == "launch_capture")
+                self._launch(config, client, data, capture=action == "launch_capture", config_path=config_path)
         elif action == "show":
             subprocess.Popen(["explorer", f"/select,{_frame(config, data.get('name'))}"], creationflags=DETACHED)
         else:
             raise ValueError("Unknown inspector action")
         return self.status(config)
 
-    def _launch(self, config: dict, client: Path, data: dict, *, capture: bool) -> None:
+    def _launch(self, config: dict, client: Path, data: dict, *, capture: bool, config_path: str) -> None:
         if self.capture is not None and self.capture.poll() is None:
             raise ValueError("Close the current replay first")
         replay = _replay(client, data.get("replay"))
+        if not app_paths.is_developer_mode(config):
+            raise ValueError("Developer mode is off. Turn it on in Settings > Advanced first")
         # A capture that was cut short left its settings behind. The helper puts the old ones back first.
         if not capture and not (client / PROFILE_STATE / REPLAY_PENDING).is_file():
             open_replay(client, replay)
@@ -132,12 +134,12 @@ class CaptureTools:
         if is_wot_running():
             raise ValueError("Close World of Tanks before launching the replay")
         if capture and not engine.ready():
-            raise ValueError("Install RenderDoc in Settings > Advanced first")
+            raise ValueError("Install RenderDoc under Replays first")
         status = client / CAPTURE_STATUS
         status.parent.mkdir(parents=True, exist_ok=True)
         status.unlink(missing_ok=True)
         mod_out = app_paths.resolve_storage_paths(config)["out_dir"]
-        options = ["--capture", str(capture_folder(config))] if capture else []
+        options = ["--config", config_path, "--capture", str(capture_folder(config))] if capture else []
         if capture and data.get("mods") is False:
             options.append("--without-mods")
         self.capture = subprocess.Popen(

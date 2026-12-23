@@ -1,7 +1,6 @@
-import { $, escapeHtml, formatBytes } from "./state.js";
+import { $, escapeHtml, formatBytes, state } from "./state.js";
 import { apiFetch } from "./api.js";
 import { showPage } from "./shell.js";
-import { showSettingsSection } from "./settings.js";
 
   // Frame Inspector page: the saved F10 frames. Frames are saved from the Replays page (js/replays.js).
   export const inspector = { data: { captures: [] }, message: "" };
@@ -35,7 +34,15 @@ import { showSettingsSection } from "./settings.js";
     }
   }
 
+  export function clearInspector() {
+    inspector.data = { captures: [] };
+    inspector.message = "";
+    renderInspFrames([]);
+    $("inspMessage").textContent = "";
+  }
+
   function renderInspector() {
+    if (!state.developerMode) return clearInspector();
     $("inspSetupHint").hidden = inspector.data.renderdoc !== false;
     renderInspFrames(inspector.data.captures || []);
     $("inspMessage").textContent = inspector.message;
@@ -54,20 +61,6 @@ import { showSettingsSection } from "./settings.js";
   export function bindInspectorEvents() {
     $("btnRefreshInspector").addEventListener("click", loadInspector);
     $("btnInspGoReplays").addEventListener("click", () => showPage("replays"));
-    $("btnInspSetup").addEventListener("click", () => {
-      showPage("settings");
-      const installBtn = $("btnInstallRenderdoc");
-      if (installBtn && !installBtn.hidden) {
-        showSettingsSection("advanced");
-        installBtn.scrollIntoView({ block: "center" });
-        installBtn.focus?.();
-      } else {
-        showSettingsSection("game");
-        const setupTarget = document.querySelector?.(".setup-check") || $("setupTitle");
-        setupTarget?.scrollIntoView?.({ block: "center" });
-        ($("btnSetupInstall") && !$("btnSetupInstall").hidden ? $("btnSetupInstall") : $("btnSetupRecheck"))?.focus?.();
-      }
-    });
     $("inspFrames").addEventListener("click", (ev) => {
       const show = ev.target.closest("[data-frame]");
       if (show) showInspectorFrame(show.dataset.frame);

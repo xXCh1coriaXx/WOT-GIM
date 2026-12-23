@@ -326,6 +326,10 @@ export async function flushUnsavedEdits() {
           commitSavedConfig(serverCfg, serverRev, null);
           renderAll();
           refreshActiveSubpages();
+          const ae = document.activeElement;
+          const hidden = !ae || ae === document.body || ae.disabled
+            || (typeof ae.getClientRects === "function" && ae.getClientRects().length === 0);
+          if (hidden) $(`tab-${state.page}`)?.focus?.();
           return false;
         }
         if (choice === "keep") {

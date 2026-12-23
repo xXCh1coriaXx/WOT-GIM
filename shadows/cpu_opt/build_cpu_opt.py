@@ -8,8 +8,10 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 
-from shadows.build import write_atomic
-from shadows.proxy.build_proxy import (
+# This checkout's own packages, not ones installed from another folder.
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from shadows.build import write_atomic  # noqa: E402
+from shadows.proxy.build_proxy import (  # noqa: E402
     DEFAULT_CLIENT,
     ensure_wot_not_running,
     find_zig,

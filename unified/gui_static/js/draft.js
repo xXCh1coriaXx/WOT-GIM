@@ -240,11 +240,16 @@ let lastReportedDirty = false;
 
     return new Promise((resolve) => {
       let settled = false;
+      const opener = document.activeElement;
       const finish = (choice) => {
         if (settled) return;
         settled = true;
         cleanup();
         if (dialog.open) dialog.close();
+        const visible = opener?.isConnected && !opener.disabled
+          && (typeof opener.getClientRects === "function" ? opener.getClientRects().length > 0 : true);
+        if (visible) opener.focus?.();
+        else $(`tab-${state.page}`)?.focus?.();
         resolve(choice);
       };
       const onReload = () => finish("reload");
@@ -267,5 +272,6 @@ let lastReportedDirty = false;
       $("btnConflictOverwrite")?.addEventListener("click", onOverwrite);
       dialog.addEventListener("cancel", onCancel);
       dialog.showModal();
+      $("btnConflictKeep")?.focus?.();
     });
   }

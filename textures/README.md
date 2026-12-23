@@ -8,12 +8,12 @@ Run them from the main project folder. They read your game folder and tank list 
 
 ```powershell
 python textures/scripts/setup_models.py                             # download the AI models
-python textures/scripts/build_mod.py --all                          # build everything
-python textures/scripts/build_mod.py --textures --tank cruiser_iv   # build one tank (its key in config.json)
-python textures/scripts/build_mod.py --textures --tank camos        # build the camouflages
-python textures/scripts/build_mod.py --patch-sync                   # after a game update
-python textures/scripts/verify_mod.py                               # check the results
-python textures/scripts/cache_report.py                             # find cached files nothing uses any more
+python -m textures.scripts.build_mod --all                          # build everything
+python -m textures.scripts.build_mod --textures --tank cruiser_iv   # build one tank (its key in config.json)
+python -m textures.scripts.build_mod --textures --tank camos        # build the camouflages
+python -m textures.scripts.build_mod --patch-sync                   # after a game update
+python -m textures.scripts.verify_mod                               # check the results
+python -m textures.scripts.cache_report                             # find cached files nothing uses any more
 ```
 
 Built mods go to `MOD/` and are then copied into the game.

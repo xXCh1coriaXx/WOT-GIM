@@ -46,6 +46,7 @@ from unified.core.config import (
     normalize_shadows,
     effective_compute_mode,
 )
+from unified.core.schema import shadow_int
 from unified.core.recipe import (
     build_unified_core_wotmod,
 )
@@ -143,12 +144,12 @@ def apply_native_profile(game_dir: str, config: Dict[str, Any], out_dir: str = D
         universal_shadow_patch=bool(shadows.get("exe_shadow_patch", False)),
         extend_shadow_detail=bool(shadows.get("extend_shadow_detail", False)),
         universal_atlas=bool(shadows.get("universal_atlas", False)),
-        atlas_scale=int(shadows.get("atlas_scale", 3)),
+        atlas_scale=shadow_int(shadows, "atlas_scale"),
         scenery_distance_detail=bool(shadows.get("sharp_scenery_shadows", False)),
         sniper_shadow_focus=bool(shadows.get("sniper_shadow_focus", shadows.get("universal_atlas", False))),
         own_tank_sss=bool(shadows.get("own_tank_sss", False)),
         fast_taa=bool(shadows.get("fast_taa", False)),
-        taa_sharpness=max(0, min(10, int(shadows.get("taa_sharpness", 0)))),
+        taa_sharpness=shadow_int(shadows, "taa_sharpness"),
         foliage_cull=bool(shadows.get("foliage_cull", False)),
         ssr_v2=bool(shadows.get("ssr_v2", False)),
         ssr_v3=bool(shadows.get("ssr_v3", False)),

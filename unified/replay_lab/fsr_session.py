@@ -11,11 +11,15 @@ Usage: fsr_session.py <replay inside the replay copy> <its SHA-256> <the player'
 """
 
 import importlib.util
+import os
 import subprocess
 import sys
 from pathlib import Path
 
-GATE_C = Path(__file__).resolve().parents[3] / "fsr41-lab" / "gate-c"
+WORKSPACE = Path(os.environ.get("WOT_GIM_WORKSPACE_ROOT") or Path(__file__).resolve().parents[3]).resolve()
+GATE_C = WORKSPACE / "fsr41-lab" / "gate-c"
+# This checkout's own package, not one installed from another folder.
+sys.path.append(str(Path(__file__).resolve().parents[2]))
 
 from unified.replay_lab import fsr_mods
 

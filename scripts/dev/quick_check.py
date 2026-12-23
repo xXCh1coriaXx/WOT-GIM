@@ -142,9 +142,7 @@ def _default_fixture_root() -> Path:
     env = os.environ.get("WOT_FIXTURE_DIR", "").strip()
     if env:
         return Path(env)
-    local = os.environ.get("LOCALAPPDATA", "").strip()
-    if local:
-        return Path(local) / "WotGimMcp" / "fixtures"
+    # Managed runs pass --fixture-dir. Standalone clones need no private workspace.
     return ROOT / "scratch" / "fixtures"
 
 
@@ -394,6 +392,29 @@ def run(label, *cmd):
     return proc.returncode == 0
 
 
+def run_python_tests(files: list[Path], data_dir: Path) -> bool:
+    """Run each test file in its own process and data folder, a few at a time. They only read the game folder."""
+    start = time.monotonic()
+
+    def one(path: Path) -> subprocess.CompletedProcess:
+        own_data = data_dir / path.stem
+        own_data.mkdir(parents=True, exist_ok=True)
+        return subprocess.run([sys.executable, "-m", "unittest", "discover", "-s", "tests", "-p", path.name, "-q", "-b"],
+                              cwd=ROOT, env={**os.environ, "WOT_GIM_DATA_DIR": str(own_data)}, stdout=subprocess.PIPE,
+                              stderr=subprocess.STDOUT, encoding="utf-8", errors="replace")
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        results = list(zip(files, pool.map(one, files)))
+    failed = [(path, proc) for path, proc in results if proc.returncode]
+    for path, proc in failed:
+        print(f"{path.name} exit={proc.returncode}", *proc.stdout.splitlines()[-35:], sep="\n", flush=True)
+    ran, skipped = (sum(int(n) for _, proc in results for n in re.findall(pattern, proc.stdout, re.M))
+                    for pattern in (r"^Ran (\d+) tests?", r"^(?:OK|FAILED) \(.*?skipped=(\d+)"))
+    print(f"Python tests exit={int(bool(failed))} ({time.monotonic() - start:.2f}s): {len(files)} files, {ran} tests, "
+          f"{len(failed)} files failed, {skipped} skipped", flush=True)
+    return not failed
+
+
 def main():
     sys.stdout.reconfigure(errors="replace")
     parser = argparse.ArgumentParser(description=__doc__)
@@ -473,23 +494,19 @@ def main():
         parser.error("No JS suites found")
 
     with ThreadPoolExecutor(max_workers=6) as pool:
-        jobs = [pool.submit(doc_budgets), pool.submit(sources), pool.submit(run, f"JS ({len(js)} files)", node, "--test", *js)]
+        jobs = [pool.submit(doc_budgets), pool.submit(sources), pool.submit(run, "Settings schema", sys.executable, "scripts/dev/graphics_schema.py", "--check"),
+                pool.submit(run, f"JS ({len(js)} files)", node, "--test", *js)]
         if args.fast:
             for pattern in ("test_garage_sync.py", "test_shadow_controls.py", "test_config_save_overhaul.py"):
                 jobs.append(pool.submit(run, pattern, sys.executable, "-m", "unittest", "discover",
                                         "-s", "tests", "-p", pattern, "-q", "-b"))
-        elif fixture_status != "blocked":
-            jobs.append(pool.submit(run, "test*.py", sys.executable, "-m", "unittest", "discover",
-                                    "-s", "tests", "-p", "test*.py", "-q", "-b"))
         else:
             py_files = sorted((ROOT / "tests").glob("test*.py"))
-            for pf in py_files:
-                if pf.name in _FIXTURE_DEPENDENT_TESTS:
-                    blocked_suites.append(pf.name)
-                    print(f"BLOCKED {pf.name} (missing/invalid fixture: {', '.join(missing_inputs)})", flush=True)
-                    continue
-                jobs.append(pool.submit(run, pf.name, sys.executable, "-m", "unittest", "discover",
-                                        "-s", "tests", "-p", pf.name, "-q", "-b"))
+            if fixture_status == "blocked":
+                blocked_suites = [pf.name for pf in py_files if pf.name in _FIXTURE_DEPENDENT_TESTS]
+                py_files = [pf for pf in py_files if pf.name not in _FIXTURE_DEPENDENT_TESTS]
+                print(f"BLOCKED {', '.join(blocked_suites)} (missing/invalid fixture: {', '.join(missing_inputs)})", flush=True)
+            jobs.append(pool.submit(run_python_tests, py_files, data_dir))
         if not args.fast and shutil.which("cargo"):
             jobs.append(pool.submit(run, "cargo test", "cargo", "test", "--manifest-path", "rust/Cargo.toml", "--quiet"))
         if shutil.which("ruff"):

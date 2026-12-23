@@ -10,7 +10,7 @@ use crate::config::{
 };
 use crate::error::AppResult;
 use crate::schema::{
-    client_specific_vfs_keys, graphics_schema_json, native_feature_keys, vfs_feature_keys,
+    client_specific_vfs_keys, graphics_schema_json, native_feature_keys, shadow_int, vfs_feature_keys,
 };
 use crate::paths::{
     default_storage_dirs, detect_client_paths, dir_size_and_free, file_stat_token, find_game_dirs,
@@ -20,7 +20,7 @@ use crate::paths::{
 use crate::pkg_index::{
     clear_all_pkg_caches, resolve_attachment_assets, scan_camo_catalog, scan_vehicle_catalog,
 };
-use crate::win32::{hardware_gpus, is_wot_running};
+use crate::win32::{hardware_gpus, is_wot_running, proxy_ini_int};
 use crate::worker::run_worker_sync_with_stdin;
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
@@ -758,33 +758,27 @@ fn read_client_manifest(app_root: &Path) -> ClientManifestInfo {
     }
 }
 
-fn parse_ini_kv(raw: &str) -> HashMap<String, String> {
-    let mut map = HashMap::new();
-    for line in raw.lines() {
-        let t = line.trim();
-        if t.is_empty() || t.starts_with(';') || t.starts_with('#') || t.starts_with('[') {
-            continue;
-        }
-        if let Some((k, v)) = t.split_once('=') {
-            let val = v.split([';', '#']).next().unwrap_or(v).trim();
-            map.insert(k.trim().to_ascii_lowercase(), val.to_string());
+/// (Enabled, logs on) as ParseIniFile in shadows/cpu_opt/src/config.cpp reads them: sections do not count, the last
+/// value wins, only 1, true and yes are on. Without the file the optimizer is not set up.
+fn read_cpu_ini(path: &Path) -> (bool, bool) {
+    let Ok(raw) = fs::read(path) else { return (false, true) };
+    let blank = [' ', '\t', '\r'];
+    let (mut enabled, mut logs) = (true, true);
+    for line in String::from_utf8_lossy(&raw).split('\n') {
+        let line = line.split([';', '#']).next().unwrap_or_default().trim_matches(blank);
+        let Some((key, value)) = line.split_once('=').filter(|_| !line.starts_with('[')) else { continue };
+        let value = value.trim_matches(blank);
+        match key.trim_matches(blank).to_ascii_lowercase().as_str() {
+            "enabled" => enabled = matches!(value.to_ascii_lowercase().as_str(), "1" | "true" | "yes"),
+            "loglevel" => {
+                let digits = value.strip_prefix('+').unwrap_or(value);
+                let digits = digits.split(|c: char| !c.is_ascii_digit()).next().unwrap_or_default();
+                logs = digits.contains(|c| c != '0');
+            }
+            _ => {}
         }
     }
-    map
-}
-
-fn ini_bool(kv: &HashMap<String, String>, key: &str, default: bool) -> bool {
-    match kv.get(key).map(|s| s.to_ascii_lowercase()).as_deref() {
-        Some("1" | "true" | "yes" | "on") => true,
-        Some("0" | "false" | "no" | "off") => false,
-        _ => default,
-    }
-}
-
-fn ini_i64(kv: &HashMap<String, String>, key: &str, default: i64) -> i64 {
-    kv.get(key)
-        .and_then(|s| s.parse::<i64>().ok())
-        .unwrap_or(default)
+    (enabled, logs)
 }
 
 #[derive(Debug, Default)]
@@ -958,10 +952,6 @@ fn inspect_native_shadow(
     let cpu_dll = cpu_dll_path.is_file();
     let cpu_ini_path = win64.join("wot_cpu_opt.ini");
 
-    let proxy_ini_raw = fs::read_to_string(&proxy_ini_path).unwrap_or_default();
-    let cpu_ini_raw = fs::read_to_string(&cpu_ini_path).unwrap_or_default();
-    let proxy_kv = parse_ini_kv(&proxy_ini_raw);
-    let cpu_kv = parse_ini_kv(&cpu_ini_raw);
 
     let exe_insp = inspect_exe_light(&exe_path, manifest);
     let mut version_match = version.is_empty() || version == verified_ver;
@@ -988,13 +978,12 @@ fn inspect_native_shadow(
     let want_focus = shadows.get("sniper_shadow_focus").and_then(|v| v.as_bool()).unwrap_or(want_atlas);
     let want_sss = shadows.get("own_tank_sss").and_then(|v| v.as_bool()).unwrap_or(false);
     let want_fast_taa = shadows.get("fast_taa").and_then(|v| v.as_bool()).unwrap_or(false);
-    let want_taa_sharpness = shadows.get("taa_sharpness").and_then(|v| v.as_i64()).unwrap_or(0);
+    let want_taa_sharpness = shadow_int(shadows, "taa_sharpness");
     let want_foliage = shadows.get("foliage_cull").and_then(|v| v.as_bool()).unwrap_or(false);
     let want_ssr_v2 = shadows.get("ssr_v2").and_then(|v| v.as_bool()).unwrap_or(false);
     let want_ssr_v3 = shadows.get("ssr_v3").and_then(|v| v.as_bool()).unwrap_or(false);
     let want_logs = shadows.get("diagnostic_logs").and_then(|v| v.as_bool()).unwrap_or(true);
-    let want_scale = shadows.get("atlas_scale").and_then(|v| v.as_i64()).unwrap_or(3);
-    let expected_log_level = if want_logs { 1 } else { 0 };
+    let want_scale = shadow_int(shadows, "atlas_scale");
     let any_want = want_atlas || want_cpu || want_exe || want_ext;
 
     let dist_proxy = app_root.join("shadows").join("dist").join("proxy").join("d3d11.dll");
@@ -1025,21 +1014,24 @@ fn inspect_native_shadow(
         ("absent", false, false)
     };
 
-    let ini_present = proxy_ini_path.is_file() && !proxy_ini_raw.is_empty();
-    let ini_enabled = ini_present && ini_bool(&proxy_kv, "enabled", false);
-    let ini_atlas_scale = ini_i64(&proxy_kv, "atlasscale", 3);
-    let ini_scenery_detail = ini_bool(&proxy_kv, "scenerydistancedetail", false);
-    let ini_sniper_shadow_focus = ini_bool(&proxy_kv, "snipershadowfocus", true);
-    let ini_own_tank_sss = ini_bool(&proxy_kv, "owntanksss", false);
-    let ini_fast_taa = ini_bool(&proxy_kv, "fasttaa", false); // the proxy's default without the key
-    let ini_taa_sharpness = ini_i64(&proxy_kv, "taasharpness", 0);
-    let ini_foliage = ini_bool(&proxy_kv, "foliageocclusioncull", false);
-    let ini_ssr_v2 = ini_bool(&proxy_kv, "ssrv2", false);
-    let ini_ssr_v3 = ini_bool(&proxy_kv, "ssrv3", false);
-    let ini_proxy_log_level = ini_i64(&proxy_kv, "loglevel", 1);
+    // The game runs an empty INI with its defaults, and reads encodings this program does not.
+    let ini_present = proxy_ini_path.is_file();
+    // Defaults and limits as in shadows/proxy/config.cpp, so this is what the game runs with.
+    let ini_int = |key: &str, default: i32| proxy_ini_int(&proxy_ini_path, key, default);
+    let ini_on = |key: &str, default: i32| ini_int(key, default) != 0;
+    let ini_enabled = ini_present && ini_on("Enabled", 1);
+    let ini_atlas_scale = i64::from(ini_int("AtlasScale", 3).clamp(1, 4));
+    let ini_scenery_detail = ini_on("SceneryDistanceDetail", 0);
+    let ini_sniper_shadow_focus = ini_on("SniperShadowFocus", 1);
+    let ini_own_tank_sss = ini_on("OwnTankSSS", 0);
+    let ini_fast_taa = ini_on("FastTAA", 0);
+    let ini_taa_sharpness = i64::from(ini_int("TAASharpness", 0).min(10));
+    let ini_foliage = ini_on("FoliageOcclusionCull", 0);
+    let ini_ssr_v2 = ini_on("SSRv2", 0);
+    let ini_ssr_v3 = ini_on("SSRv3", 0);
+    let ini_logs = ini_int("LogLevel", 1) as i32 > 0;
 
-    let cpu_ini_ok = cpu_ini_path.is_file() && ini_bool(&cpu_kv, "enabled", true);
-    let cpu_ini_log_level = ini_i64(&cpu_kv, "loglevel", 1);
+    let (cpu_ini_ok, cpu_ini_logs) = read_cpu_ini(&cpu_ini_path);
 
     let expected_exe_state = if want_exe {
         "SHADOWS_ONLY"
@@ -1065,12 +1057,12 @@ fn inspect_native_shadow(
             && ini_foliage == want_foliage
             && ini_ssr_v2 == want_ssr_v2
             && ini_ssr_v3 == want_ssr_v3
-            && ini_proxy_log_level == expected_log_level
+            && ini_logs == want_logs
     } else {
         !recognized_proxy
     };
     let cpu_opt_matches = if want_cpu {
-        current_cpu && cpu_ini_ok && cpu_ini_log_level == expected_log_level
+        current_cpu && cpu_ini_ok && cpu_ini_logs == want_logs
     } else {
         !recognized_cpu
     };
@@ -2023,7 +2015,7 @@ fn vram_streaming_profile(vram_bytes: u64) -> &'static str {
     }
 }
 
-/// RenderDoc readiness check matching `frame_inspector/engine.py:ready`.
+/// RenderDoc readiness check matching `frame_inspector/renderdoc_engine.py:ready`.
 pub fn renderdoc_ready(app_root: &Path) -> bool {
     let dir = app_root.join("tools").join("renderdoc");
     dir.join("renderdoc.dll").is_file() && dir.join("qrenderdoc.exe").is_file()
@@ -2318,7 +2310,7 @@ mod tests {
         fs::write(win64.join("d3d11.dll"), b"proxy").unwrap();
         fs::write(
             win64.join("eu_shadow_proxy.ini"),
-            "Enabled=1\nAtlasScale=3\nSceneryDistanceDetail=1\nOwnTankSSS=0\nSSRv2=1\nLogLevel=1\n",
+            "[ShadowProxy]\nEnabled=1\nAtlasScale=3\nSceneryDistanceDetail=1\nOwnTankSSS=0\nSSRv2=1\nLogLevel=1\n",
         )
         .unwrap();
         fs::write(win64.join("version.dll"), b"cpuopt").unwrap();
@@ -2357,6 +2349,39 @@ mod tests {
         assert!(setup["streaming_profile"].is_string());
 
         let _ = fs::remove_dir_all(&tmp);
+    }
+
+    // The same examples as tests/test_settings_examples.py.
+    #[test]
+    fn native_settings_examples() {
+        let examples: Value =
+            serde_json::from_str(include_str!("../../../../tests/shared/native_settings.json")).unwrap();
+        for case in examples["saved"].as_array().unwrap() {
+            let shadows = crate::config::normalize_shadows(Some(&case["shadows"]));
+            assert_eq!(shadow_int(&shadows, "taa_sharpness"), case["want"].as_i64().unwrap(), "{}", case["name"]);
+        }
+        for case in examples["saved_atlas"].as_array().unwrap() {
+            let shadows = crate::config::normalize_shadows(Some(&case["shadows"]));
+            assert_eq!(shadow_int(&shadows, "atlas_scale"), case["want"].as_i64().unwrap(), "{}", case["name"]);
+        }
+        for case in examples["saved_switches"].as_array().unwrap() {
+            let shadows = crate::config::normalize_shadows(Some(&case["shadows"]));
+            for (key, want) in case["want"].as_object().unwrap() {
+                assert_eq!(&shadows[key], want, "{}: {key}", case["name"]);
+            }
+        }
+        let ini = std::env::temp_dir().join(format!("wotgim_sharpness_{}.ini", std::process::id()));
+        for case in examples["ini"].as_array().unwrap() {
+            fs::write(&ini, case["lines"].as_str().unwrap()).unwrap();
+            let read = i64::from(proxy_ini_int(&ini, "TAASharpness", 0).min(10));
+            assert_eq!(read, case["runs"].as_i64().unwrap(), "{}", case["name"]);
+        }
+        for case in examples["cpu_ini"].as_array().unwrap() {
+            fs::write(&ini, case["text"].as_str().unwrap()).unwrap();
+            let want = (case["enabled"].as_bool().unwrap(), case["logs"].as_bool().unwrap());
+            assert_eq!(read_cpu_ini(&ini), want, "{}", case["name"]);
+        }
+        fs::remove_file(ini).unwrap();
     }
 
     #[test]

@@ -4,12 +4,15 @@
 Run with the dev Python 3.12 (stdlib only):  python installer/build_installer.py
 
 Steps: download + stage an embedded Python 3.12.10,
-install the hash-pinned requirements, copy the app files and the local tools, smoke-test the
-stage with the staged interpreter and wot-gim.exe, then compile installer/wot-gim.iss with Inno Setup 6.
+install the hash-pinned requirements, copy the explicitly listed distributable files from
+installer/dist_manifest.json and the local tools, smoke-test the stage with the staged
+interpreter and wot-gim.exe, then compile installer/wot-gim.iss with Inno Setup 6.
 """
 from __future__ import annotations
 
+import argparse
 import hashlib
+import json
 import os
 import re
 import shutil
@@ -21,6 +24,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 INSTALLER = ROOT / "installer"
+MANIFEST_PATH = INSTALLER / "dist_manifest.json"
 CACHE = INSTALLER / ".cache"
 BUILD = INSTALLER / "build"
 STAGE = BUILD / "stage"
@@ -30,24 +34,6 @@ PY_VERSION = "3.12.10"
 PY_EMBED_URL = f"https://www.python.org/ftp/python/{PY_VERSION}/python-{PY_VERSION}-embed-amd64.zip"
 # Trust-on-first-use: computed from the first download of the official file (2026-12-07).
 PY_EMBED_SHA256 = "4acbed6dd1c744b0376e3b1cf57ce906f9dc9e95e68824584c8099a63025a3c3"
-
-LICENSES = {
-    "DirectXTex-LICENSE.txt": "https://raw.githubusercontent.com/microsoft/DirectXTex/main/LICENSE",
-}
-
-EXCLUDE_PREFIXES = ("docs/archive/", "docs/findings/", "scripts/dev/", "tests/", ".agents/", ".claude/", "installer/", "rust/", "shadows/cpu_opt/tests/")
-EXCLUDE_FILES = {"AGENTS.md", "GEMINI.md", ".gitignore", "launch_unified.bat", "shadows/proxy/test_proxy.cpp"}
-EXCLUDE_FILENAMES = {"AGENTS.md", "GEMINI.md", ".gitignore"}
-
-TOOL_FILES = [
-    "tools/texconv.exe",
-]
-PROXY_FILES = [
-    "shadows/dist/proxy/d3d11.dll",
-    "shadows/dist/proxy/eu_shadow_proxy.ini",
-    "shadows/dist/cpu_opt/version.dll",
-    "shadows/dist/cpu_opt/wot_cpu_opt.ini",
-]
 
 ISCC_DIRS = [
     os.path.join(os.environ.get("LOCALAPPDATA", ""), "Programs", "Inno Setup 6"),
@@ -73,6 +59,69 @@ def sha256_of(path: Path) -> str:
         for chunk in iter(lambda: fh.read(1 << 20), b""):
             h.update(chunk)
     return h.hexdigest()
+
+
+def load_dist_manifest(root: Path = ROOT) -> dict:
+    manifest_file = root / "installer" / "dist_manifest.json"
+    if not manifest_file.is_file():
+        raise FileNotFoundError(f"Distribution manifest missing: {manifest_file}")
+    data = json.loads(manifest_file.read_text(encoding="utf-8"))
+    if data.get("schema_version") != 1:
+        raise ValueError(f"Unsupported dist_manifest schema_version: {data.get('schema_version')!r}")
+    return data
+
+
+def _is_glob(pattern: str) -> bool:
+    return any(ch in pattern for ch in ("*", "?", "["))
+
+
+def select_dist_files(root: Path = ROOT, manifest: dict | None = None) -> list[str]:
+    """Resolve the explicit distributable file list from installer/dist_manifest.json.
+
+    Never walks arbitrary top-level directories or relies on git ls-files exclusions.
+    Raises ValueError if any explicit entry is missing or matches a forbidden path.
+    """
+    data = manifest if manifest is not None else load_dist_manifest(root)
+    excluded = set(data.get("exclude_within_globs", ()))
+    forbidden_prefixes = tuple(data.get("forbidden_prefixes", ()))
+    forbidden_names = {name.lower() for name in data.get("forbidden_names", ())}
+
+    selected: list[str] = []
+    seen: set[str] = set()
+
+    for category, patterns in data.get("categories", {}).items():
+        for pattern in patterns:
+            if _is_glob(pattern):
+                matches = sorted(p for p in root.glob(pattern) if p.is_file())
+                if not matches:
+                    raise ValueError(f"Manifest pattern in '{category}' matched no files: {pattern}")
+                for path in matches:
+                    rel = path.relative_to(root).as_posix()
+                    if rel in excluded or rel.endswith((".pyc", ".pyo")) or "/__pycache__/" in f"/{rel}":
+                        continue
+                    if rel not in seen:
+                        seen.add(rel)
+                        selected.append(rel)
+            else:
+                path = root / pattern
+                if not path.is_file():
+                    raise ValueError(f"Manifest file in '{category}' is missing: {pattern}")
+                rel = path.relative_to(root).as_posix()
+                if rel not in seen:
+                    seen.add(rel)
+                    selected.append(rel)
+
+    for rel in selected:
+        base = Path(rel).name.lower()
+        if base in forbidden_names or rel.startswith(forbidden_prefixes):
+            raise ValueError(f"Forbidden file matched by dist_manifest.json: {rel}")
+
+    return sorted(selected)
+
+
+def app_files(root: Path = ROOT) -> list[str]:
+    """Return the explicitly allowed repository files for staging."""
+    return select_dist_files(root)
 
 
 def download(url: str, dest: Path) -> None:
@@ -101,8 +150,8 @@ def run(cmd: list, **kw) -> subprocess.CompletedProcess:
     return subprocess.run([str(c) for c in cmd], check=True, **kw)
 
 
-def stage_python() -> Path:
-    py = STAGE / "python"
+def stage_python(stage_dir: Path = STAGE) -> Path:
+    py = stage_dir / "python"
     zpath = cached_download(PY_EMBED_URL, f"python-{PY_VERSION}-embed-amd64.zip", PY_EMBED_SHA256)
     with zipfile.ZipFile(zpath) as zf:
         zf.extractall(py)
@@ -124,42 +173,19 @@ def stage_packages(py: Path) -> None:
     shutil.rmtree(site / "bin", ignore_errors=True)  # pip.exe & friends: not needed
 
 
-def app_files() -> list[str]:
-    out = subprocess.run(["git", "ls-files", "--cached", "-z"],
-                         cwd=ROOT, check=True, capture_output=True).stdout.decode("utf-8")
-    files, seen = [], set()
-    for rel in out.split("\0"):
-        if not rel or rel in seen:
-            continue
-        seen.add(rel)
-        if (
-            rel in EXCLUDE_FILES
-            or Path(rel).name in EXCLUDE_FILENAMES
-            or rel.startswith(EXCLUDE_PREFIXES)
-            or rel.endswith((".pyc", ".pyo"))
-            or "/__pycache__/" in f"/{rel}"
-        ):
-            continue
-        if (ROOT / rel).is_file():
-            files.append(rel)
-    for need in ("VERSION", "requirements-directml.txt"):
-        if need not in seen and (ROOT / need).is_file():
-            files.append(need)
-    return files
-
-
-def copy_rel(rel: str) -> None:
+def copy_rel(rel: str, stage_dir: Path = STAGE) -> None:
     src = ROOT / rel
     if not src.is_file():
         die(f"required file missing: {rel}")
-    dst = STAGE / rel
+    dst = stage_dir / rel
     dst.parent.mkdir(parents=True, exist_ok=True)
     shutil.copy2(src, dst)
 
 
-def stage_app() -> None:
-    files = app_files()
-    log(f"copying {len(files)} app files")
+def stage_app(stage_dir: Path = STAGE, manifest: dict | None = None) -> None:
+    data = manifest if manifest is not None else load_dist_manifest(ROOT)
+    files = select_dist_files(ROOT, data)
+    log(f"copying {len(files)} explicitly listed app files")
     # Keep complete, lossless comparison pairs for a smaller set of scenes.
     gallery = "unified/gui_static/comparison.js"
     lines = (ROOT / gallery).read_text(encoding="utf-8").splitlines(keepends=True)
@@ -169,43 +195,86 @@ def stage_app() -> None:
         if rel.startswith(("unified/gui_static/taa/", "unified/gui_static/ssr/")):
             if Path(rel).name.split("-")[0] not in scenes:
                 continue
-        copy_rel(rel)
-    (STAGE / gallery).write_text(compact, encoding="utf-8")
-    for rel in TOOL_FILES + PROXY_FILES:
-        copy_rel(rel)
-    lic = STAGE / "tools" / "licenses"
+        copy_rel(rel, stage_dir)
+    (stage_dir / gallery).write_text(compact, encoding="utf-8")
+    for rel in list(data.get("tools", ())) + list(data.get("runtime_binaries", ())):
+        copy_rel(rel, stage_dir)
+    lic = stage_dir / "tools" / "licenses"
     lic.mkdir(parents=True, exist_ok=True)
-    for name, url in LICENSES.items():
+    for name, url in data.get("licenses", {}).items():
         (lic / name).write_bytes(cached_download(url, name).read_bytes())
-    for rel in ("VERSION", "client_manifest.json", "schema/graphics_settings.json", "schema/config_and_textures.json",
-                "unified/unified_core.py", "unified/worker.py", "unified/diagnostics.py", "unified/uninstall_restore.py",
-                "unified/gui_static/favicon.ico"):
-        if not (STAGE / rel).is_file():
-            die(f"stage is missing {rel}")
 
 
-def stage_rust_host() -> None:
+def stage_rust_host(stage_dir: Path = STAGE, manifest: dict | None = None, skip_build: bool = False) -> None:
+    data = manifest if manifest is not None else load_dist_manifest(ROOT)
     release_dir = ROOT / "rust" / "target" / "release"
-    exe = release_dir / "wot-gim.exe"
-    loader = release_dir / "WebView2Loader.dll"
-    cargo = shutil.which("cargo")
-    if not cargo:
-        die("cargo is required to build wot-gim.exe")
-    run([cargo, "build", "--manifest-path", ROOT / "rust" / "Cargo.toml", "--release", "--locked"])
-    for artifact in (exe, loader):
+    if not skip_build:
+        cargo = shutil.which("cargo")
+        if not cargo:
+            die("cargo is required to build wot-gim.exe")
+        sys.path.insert(0, str(ROOT / "scripts" / "dev"))
+        from build_rust import release_env
+
+        run([cargo, "build", "--manifest-path", ROOT / "rust" / "Cargo.toml", "--release", "--locked"],
+            env=release_env())
+    artifacts = list(data.get("rust_host_artifacts", ("wot-gim.exe", "WebView2Loader.dll")))
+    for name in artifacts:
+        artifact = release_dir / name
+        if not artifact.is_file() and name == "WebView2Loader.dll":
+            for cand in (release_dir / "build").rglob("x64/WebView2Loader.dll"):
+                shutil.copy2(cand, artifact)
+                break
         if not artifact.is_file():
             die(f"Rust release artifact missing: {artifact}")
-        shutil.copy2(artifact, STAGE / artifact.name)
-    log("staged wot-gim.exe + WebView2Loader.dll")
+        shutil.copy2(artifact, stage_dir / artifact.name)
+    log("staged " + " + ".join(artifacts))
 
 
-def smoke_check() -> None:
-    py = STAGE / "python" / "python.exe"
+def verify_stage_manifest(stage_dir: Path = STAGE, manifest: dict | None = None) -> None:
+    data = manifest if manifest is not None else load_dist_manifest(ROOT)
+    for rel in data.get("required_stage_files", ()):
+        if not (stage_dir / rel).is_file():
+            die(f"stage is missing required file: {rel}")
+    forbidden_prefixes = tuple(data.get("forbidden_prefixes", ()))
+    forbidden_names = {name.lower() for name in data.get("forbidden_names", ())}
+    for path in stage_dir.rglob("*"):
+        if not path.is_file():
+            continue
+        rel = path.relative_to(stage_dir).as_posix()
+        if rel.startswith("python/"):
+            continue
+        if path.name.lower() in forbidden_names or rel.startswith(forbidden_prefixes):
+            die(f"stage contains forbidden file: {rel}")
+
+
+def write_stage_manifest(stage_dir: Path, out_path: Path) -> dict:
+    entries = []
+    for path in sorted(p for p in stage_dir.rglob("*") if p.is_file()):
+        rel = path.relative_to(stage_dir).as_posix()
+        entries.append({
+            "path": rel,
+            "size": path.stat().st_size,
+            "sha256": sha256_of(path),
+        })
+    payload = {
+        "stage_dir": str(stage_dir),
+        "file_count": len(entries),
+        "total_bytes": sum(e["size"] for e in entries),
+        "files": entries,
+    }
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+    return payload
+
+
+def smoke_check(stage_dir: Path = STAGE) -> None:
+    py = stage_dir / "python" / "python.exe"
+    smoke_data = stage_dir.parent / "smoke-data"
     env = dict(os.environ)
     for k in ("PYTHONPATH", "PYTHONHOME", "WOT_GIM_DATA_DIR", "WOT_GAME_DIR"):
         env.pop(k, None)
     env["PYTHONDONTWRITEBYTECODE"] = "1"
-    env["WOT_GIM_DATA_DIR"] = str(BUILD / "smoke-data")
+    env["WOT_GIM_DATA_DIR"] = str(smoke_data)
     checks = [
         "import numpy, PIL, pip; print('imports ok')",
         "from unified import unified_core, verify_unified, worker, diagnostics; print('app imports ok')",
@@ -219,17 +288,17 @@ def smoke_check() -> None:
             "frame_inspector/frame.py")),
     ]
     for command in commands:
-        r = subprocess.run([str(py), *command], cwd=STAGE, env=env, capture_output=True, text=True)
+        r = subprocess.run([str(py), *command], cwd=stage_dir, env=env, capture_output=True, text=True)
         print(r.stdout.strip() if command[0] == "-c" else f"{command[0]} starts")
         if r.returncode != 0:
             die(f"smoke check failed: {command}\n{r.stdout}\n{r.stderr}")
-    rust_ver = subprocess.run([str(STAGE / "wot-gim.exe"), "--version"], cwd=STAGE, env=env, capture_output=True, text=True)
+    rust_ver = subprocess.run([str(stage_dir / "wot-gim.exe"), "--version"], cwd=stage_dir, env=env, capture_output=True, text=True)
     if rust_ver.returncode != 0:
         die(f"wot-gim.exe smoke check failed:\n{rust_ver.stdout}\n{rust_ver.stderr}")
     print(rust_ver.stdout.strip())
-    shutil.rmtree(BUILD / "smoke-data", ignore_errors=True)
-    for p in STAGE.rglob("__pycache__"):
-        if "python" not in p.relative_to(STAGE).parts[:1]:
+    shutil.rmtree(smoke_data, ignore_errors=True)
+    for p in stage_dir.rglob("__pycache__"):
+        if "python" not in p.relative_to(stage_dir).parts[:1]:
             shutil.rmtree(p, ignore_errors=True)
 
 
@@ -246,26 +315,53 @@ def find_iscc() -> str:
     sys.exit(2)
 
 
-def main() -> None:
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description="Stage and build the WOT G.I.M Windows installer.")
+    parser.add_argument("--stage-only", action="store_true",
+                        help="Build and smoke-test the staging directory without compiling the Inno Setup installer.")
+    parser.add_argument("--stage-dir", type=Path, default=STAGE,
+                        help="Destination directory for staged files (default: installer/build/stage).")
+    parser.add_argument("--out-dir", type=Path, default=OUT_DIR,
+                        help="Destination directory for the compiled installer (default: dist/installer).")
+    parser.add_argument("--manifest-out", type=Path, default=None,
+                        help="Optional path to write a JSON manifest (paths, sizes, SHA-256) of the staged directory.")
+    parser.add_argument("--skip-native-build", action="store_true",
+                        help="Reuse already-built proxy, cpu_opt, and Rust release binaries instead of rebuilding them.")
+    return parser.parse_args(argv)
+
+
+def main(argv: list[str] | None = None) -> None:
+    args = parse_args(argv)
     version = (ROOT / "VERSION").read_text(encoding="utf-8").strip()
     if not version:
         die("VERSION is empty")
-    iscc = find_iscc()
-    if STAGE.exists():
-        shutil.rmtree(STAGE)
-    STAGE.mkdir(parents=True)
-    py = stage_python()
+    iscc = None if args.stage_only else find_iscc()
+    manifest = load_dist_manifest(ROOT)
+    stage_dir = args.stage_dir.resolve()
+    if stage_dir.exists():
+        shutil.rmtree(stage_dir)
+    stage_dir.mkdir(parents=True)
+    py = stage_python(stage_dir)
     stage_packages(py)
-    for builder in ("proxy/build_proxy.py", "cpu_opt/build_cpu_opt.py"):
-        run([sys.executable, "-B", ROOT / "shadows" / builder])
-    stage_app()
-    stage_rust_host()
-    smoke_check()
-    OUT_DIR.mkdir(parents=True, exist_ok=True)
+    if not args.skip_native_build:
+        for builder in ("proxy/build_proxy.py", "cpu_opt/build_cpu_opt.py"):
+            run([sys.executable, "-B", ROOT / "shadows" / builder])
+    stage_app(stage_dir, manifest)
+    stage_rust_host(stage_dir, manifest, skip_build=args.skip_native_build)
+    verify_stage_manifest(stage_dir, manifest)
+    smoke_check(stage_dir)
+    if args.manifest_out is not None:
+        summary = write_stage_manifest(stage_dir, args.manifest_out.resolve())
+        log(f"wrote stage manifest: {args.manifest_out} ({summary['file_count']} files, {summary['total_bytes'] / 1048576:.1f} MiB)")
+    if args.stage_only:
+        log(f"stage-only build complete: {stage_dir}")
+        return
+    out_dir = args.out_dir.resolve()
+    out_dir.mkdir(parents=True, exist_ok=True)
     base = f"WOT-GIM-Setup-{version}"
-    run([iscc, f"/DAppVersion={version}", f"/DFileVersion={version.split('-')[0]}", f"/DStageDir={STAGE}", f"/DOutputDir={OUT_DIR}",
+    run([iscc, f"/DAppVersion={version}", f"/DFileVersion={version.split('-')[0]}", f"/DStageDir={stage_dir}", f"/DOutputDir={out_dir}",
          f"/DOutputBase={base}", INSTALLER / "wot-gim.iss"])
-    exe = OUT_DIR / f"{base}.exe"
+    exe = out_dir / f"{base}.exe"
     if not exe.is_file():
         die("ISCC did not produce the installer")
     log(f"built {exe} ({exe.stat().st_size / 1048576:.1f} MiB)")

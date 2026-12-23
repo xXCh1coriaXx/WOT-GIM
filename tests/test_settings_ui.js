@@ -14,7 +14,7 @@ const bundle = (files) => '"use strict";\n' + files.map(readModule).join("\n");
 const files = ["state", "api", "core", "graphics_schema", "apply", "tanks", "draft", "shell", "dashboard", "vehicles", "shadows", "settings_model", "settings"];
 const source = bundle(files) + `
   const realRenderAttachmentPackage = renderAttachmentPackage;
-  for (const name of ["renderAll", "renderMyTanks", "renderApplyArea", "renderActivityQueue", "updateBuildingBadges", "updateCamoControls",
+  for (const name of ["syncDeveloperMode", "renderAll", "renderMyTanks", "renderApplyArea", "renderActivityQueue", "updateBuildingBadges", "updateCamoControls",
     "renderVehicleHeader", "applyShadowDeps", "renderAttachmentPackage", "setDrawerOpen", "renderGameStatus", "renderDiagnostics"]) {
     globalThis[name] = () => {};
   }
@@ -241,6 +241,9 @@ test("the setup check draws only the rows that need attention, and every check i
   assert.equal(page.get("setupBadge").textContent, "This PC is ready");
   assert.equal(page.get("setupItems").children.length, 0);
   assert.equal(page.get("btnSetupInstall").hidden, true);
+  assert.equal(page.get("gitCard").hidden, true);
+  ui.state.developerMode = true;
+  ui.renderSetup();
   assert.equal(page.get("gitCard").hidden, false);
   ui.state.setupError = "Network down";
   ui.renderSetup();

@@ -19,7 +19,7 @@ import {
 } from "./shadows.js";
 import { bindReplayEvents } from "./replays.js";
 import { bindInspectorEvents } from "./inspector.js";
-import { bindSettings, renderSettingsAndGit } from "./settings.js";
+import { bindSettings, renderSettingsAndGit, showSettingsSection } from "./settings.js";
 import { openTextureComparison } from "../comparison.js";
 
   export function bindEvents() {
@@ -366,6 +366,11 @@ import { openTextureComparison } from "../comparison.js";
       }
     };
     $("panel-shadows").addEventListener("change", onShadowsEdit);
+    $("shDiagnosticLogs").addEventListener("change", (event) => {
+      if (!state.developerMode || !state.draft) return;
+      state.draft.shadows = { ...state.draft.shadows, diagnostic_logs: event.target.checked };
+      updateApplyArea();
+    });
     $("shTaaSharpness")?.addEventListener("input", (e) => { $("shTaaSharpnessValue").textContent = e.target.value; });
     renderTierBadges();
     $("btnStandardPreset").addEventListener("click", () => {
@@ -373,7 +378,6 @@ import { openTextureComparison } from "../comparison.js";
       applyStandardPreset();
       onShadowsEdit({ target: $("shExePatch") });
     });
-
     $("btnRestoreStock").addEventListener("click", async () => {
       const ok = await confirmDialog({
         title: "Remove everything from the game?",

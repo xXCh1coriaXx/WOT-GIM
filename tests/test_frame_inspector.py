@@ -28,11 +28,11 @@ class InspectorRouteTests(unittest.TestCase):
         self.replays = self.root / "replays"
         self.replays.mkdir()
         config = self.root / "config.json"
-        config.write_text(json.dumps({"schema_version": 1, "game_dir": str(self.root), "paths": {"storage_root": str(self.root)}}), encoding="utf-8")
+        config.write_text(json.dumps({"schema_version": 1, "ui": {"developer_mode": True}, "game_dir": str(self.root), "paths": {"storage_root": str(self.root)}}), encoding="utf-8")
         self.host = RustHostServer(config, data_dir=self.root, game_dir=self.root).start()
         self.addCleanup(self.host.stop)
         self.token = self.host.token
-        self.cfg = {"game_dir": str(self.root), "paths": {"storage_root": str(self.root)}}
+        self.cfg = {"ui": {"developer_mode": True}, "game_dir": str(self.root), "paths": {"storage_root": str(self.root)}}
         self.tools = capture_api.CaptureTools()
 
     def call(self, method, path, body=None, token=""):
@@ -118,7 +118,9 @@ class InspectorRouteTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Install RenderDoc"):
                 self.tools.action(self.cfg, {"action": "launch_capture", "replay": replay.name})
             renderdoc.return_value = True
-            self.tools.action(self.cfg, {"action": "launch_capture", "replay": replay.name})
+            self.tools.action(self.cfg, {"action": "launch_capture", "replay": replay.name},
+                              config_path=str(self.root / "config.json"))
+            self.assertEqual(launch.call_args.args[0][-4:-2], ["--config", str(self.root / "config.json")])
             self.assertEqual(launch.call_args.args[0][2:6], ["-m", "unified.inspector.capture_session", str(self.root), str(replay)])
             self.assertEqual(launch.call_args.args[0][-2:], ["--capture", str(self.root / "frame_captures")])
             self.tools.action(self.cfg, {"action": "launch_capture", "replay": replay.name, "mods": False})

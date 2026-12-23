@@ -189,9 +189,20 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     for label in ("game", "replay", "status", "out_dir"):
         parser.add_argument(label, type=Path)
+    parser.add_argument("--config", type=Path, help="saved desktop preferences for this capture")
     parser.add_argument("--capture", type=Path, metavar="FOLDER", help="save F10 frames here")
     parser.add_argument("--without-mods", action="store_true")
     args = parser.parse_args()
+    if args.capture:
+        # The detached process can start after the user has switched modes.
+        from textures.scripts.app_paths import is_developer_mode
+
+        try:
+            cfg = json.loads(args.config.read_text(encoding="utf-8-sig")) if args.config else None
+        except (OSError, ValueError):
+            cfg = None
+        if not is_developer_mode(cfg):
+            parser.error("Developer mode is off")
     try:
         if args.capture:
             run_capture(args.game, args.replay, args.status, args.out_dir, args.capture, mods=not args.without_mods)

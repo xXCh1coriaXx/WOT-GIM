@@ -1,4 +1,4 @@
-import { graphicsOptionKeys, programOptionKeys } from "./graphics_schema.js";
+import { DEFAULT_GRAPHICS_SCHEMA, graphicsOptionKeys, programOptionKeys } from "./graphics_schema.js";
 
 // The one place that decides what the apply area says. It is a pure function of its inputs, so the hero on
 // the Garage page and the compact bar on every other page both render the same answer (see shell.js).
@@ -19,7 +19,7 @@ export function joinNames(names, max = 3) {
 // What the user sees as one change each: a tank, the graphics pack, camouflages, attachments, Camera Studio,
 // the native game program changes and a vehicle data cache refresh. The plan already includes the effect of draft edits.
 const SHADOW_NATIVE_KEYS = ["exe_shadow_patch", "extend_shadow_detail", "universal_atlas"];
-const SHADOW_NATIVE_EDIT_KEYS = ["exe_shadow_patch", "extend_shadow_detail", "universal_atlas", "atlas_scale", "sharp_scenery_shadows", "sniper_shadow_focus", "own_tank_sss", "fast_taa", "taa_sharpness", "foliage_cull", "ssr_v2", "ssr_v3"];
+const SHADOW_NATIVE_EDIT_KEYS = DEFAULT_GRAPHICS_SCHEMA.options.filter((o) => o.group === "native_shadow").map((o) => o.key);
 
 export function describeNativeChange(status, diff, shadows) {
   const neutral = { label: "Game program changes", action: "apply", verb: "applies game program changes", detail: "Game program changes" };

@@ -7,16 +7,17 @@ import { renderActivityQueue, updateBuildingBadges } from "./draft.js";
 import { renderMyTanks } from "./dashboard.js";
 import { renderAttachmentPackage, renderCamoCatalog, switchVehicleView } from "./vehicles.js";
 import { loadReplayLab, pauseF10Polling } from "./replays.js";
-import { inspector, loadInspector } from "./inspector.js";
+import { loadInspector } from "./inspector.js";
 import { loadDiagnostics, loadSetup, loadStorage, showSettingsSection } from "./settings.js";
 import { EXPERIMENTAL_OPTIONS } from "./shadows.js";
+import { getGraphicsSchema, shadowInt } from "./graphics_schema.js";
 
 // The page frame: tabs and sub-pages, the Tools menu, the game status, the confirm dialog and the apply area.
 
 // ---- Pages -----------------------------------------------------------------
 
 // Every page and the header tab that stays selected for it.
-export const PAGE_TAB = { tanks: "tanks", vehicles: "tanks", camos: "tanks", attachments: "tanks", shadows: "shadows", replays: "replays", settings: "settings", inspector: "settings" };
+export const PAGE_TAB = { tanks: "tanks", vehicles: "tanks", camos: "tanks", attachments: "tanks", shadows: "shadows", replays: "replays", settings: "settings", inspector: "replays" };
 
 function historyPayload() {
   return {
@@ -43,6 +44,7 @@ export function pushHistoryState() {
 }
 
 export function showPage(page, { restoring = false, focusBack = false, fromHistory = false, skipApplyRender = false } = {}) {
+  if (page === "inspector" && !state.developerMode) page = "replays";
   if (!Object.hasOwn(PAGE_TAB, page)) page = "tanks";
   const top = PAGE_TAB[page];
   document.querySelectorAll("[data-tab]").forEach((btn) => {
@@ -102,27 +104,32 @@ const graphicsHints = {
   gpanelReflections: "Reflections work independently of shadows.",
   gpanelWater: "Water trails and ground blending can be enabled separately.",
   gpanelPerformance: "The optimizer uses a native DLL. Review the game version and compatibility warning first.",
-  gpanelLogging: "Turn logging on when troubleshooting. Leave it off to avoid writing diagnostic files.",
   gpanelExperimental: "Remove any standalone particle mod before enabling Particle optimization V3.",
 };
+
+
+export function showGraphicsSection(panelId, { focus = false } = {}) {
+  const graphics = [...document.querySelectorAll("#graphicsNav button")];
+  const selected = graphics.find((btn) => btn.getAttribute("aria-controls") === panelId) || graphics[0];
+  if (!selected) return;
+  for (const btn of graphics) {
+    const active = btn === selected;
+    const panel = btn.getAttribute("aria-controls");
+    btn.setAttribute("aria-selected", String(active));
+    btn.tabIndex = active ? 0 : -1;
+    if ($(panel)) $(panel).hidden = !active;
+    if (active && $("graphicsHint")) $("graphicsHint").textContent = graphicsHints[panel] || "";
+  }
+  if (focus) selected.focus?.();
+}
 
 function bindTabs() {
   const tabs = [...document.querySelectorAll("[data-tab]")];
   tabs.forEach((btn) => btn.addEventListener("click", () => showPage(btn.dataset.tab)));
   bindTabKeys(document.querySelector(".tab-nav"), tabs);
   const graphics = [...document.querySelectorAll("#graphicsNav button")];
-  const select = (selected) => {
-    for (const btn of graphics) {
-      const active = btn === selected;
-      const panel = btn.getAttribute("aria-controls");
-      btn.setAttribute("aria-selected", String(active));
-      btn.tabIndex = active ? 0 : -1;
-      $(panel).hidden = !active;
-      if (active) $("graphicsHint").textContent = graphicsHints[panel];
-    }
-  };
-  graphics.forEach((btn) => btn.addEventListener("click", () => select(btn)));
-  select(graphics[0]);
+  graphics.forEach((btn) => btn.addEventListener("click", () => showGraphicsSection(btn.getAttribute("aria-controls"))));
+  if (graphics[0]) showGraphicsSection(graphics[0].getAttribute("aria-controls"));
   bindTabKeys($("graphicsNav"), graphics);
   document.addEventListener("click", (event) => {
     const back = event.target.closest("[data-back-to]");
@@ -132,18 +139,20 @@ function bindTabs() {
         switchVehicleView("mine");
       } else {
         const origin = state.page;
-        showPage(back.dataset.backTo);
-        const opener = origin === "inspector" ? $("btnOpenInspector")
+        const target = back.dataset.backTo;
+        showPage(target);
+        const opener = origin === "inspector"
+          ? $("btnReplayOpenInspector")
           : document.querySelector(`#panel-tanks [data-go="${origin}"]`);
-        (opener?.getClientRects().length ? opener : $(`tab-${state.page}`)).focus();
+        (opener?.getClientRects?.().length ? opener : $(`tab-${state.page}`))?.focus?.();
       }
     }
     const go = event.target.closest("[data-go]");
     if (go) {
       const page = go.dataset.go;
-      const focusBack = page === "camos" || page === "attachments";
+      const focusBack = PAGE_TAB[page] !== page;
       showPage(page, { focusBack });
-      if (!focusBack) $(`tab-${page}`).focus();
+      if (!focusBack) $(`tab-${page}`)?.focus?.();
     }
   });
   window.addEventListener?.("popstate", (event) => {
@@ -482,20 +491,24 @@ function renderGraphicsChanges(model) {
     rows.push(["Graphics pack", "Rebuild"]);
   }
   if (saved && draft) {
-    for (const option of document.querySelectorAll("#panel-shadows [data-option]")) {
+    const byKey = new Map(getGraphicsSchema(state).options.map((o) => [o.key, o]));
+    const boolVal = (obj, opt, key) => (opt?.default === true ? obj[key] !== false && Boolean(obj[key] ?? true) : Boolean(obj[key]));
+    for (const option of document.querySelectorAll("[data-option]")) {
       const key = option.dataset.option;
-      if (Boolean(saved[key]) === Boolean(draft[key])) continue;
+      const opt = byKey.get(key);
+      const before = boolVal(saved, opt, key);
+      const after = boolVal(draft, opt, key);
+      if (before === after) continue;
       const label = option.querySelector("strong").firstChild.textContent.trim();
       // Experimental options stay marked in the last summary before Apply.
       const tag = EXPERIMENTAL_OPTIONS.has(key) ? " (experimental)" : "";
-      rows.push([label + tag, draft[key] ? "Off → On" : "On → Off"]);
+      rows.push([label + tag, after ? "Off → On" : "On → Off"]);
     }
-    const before = saved.atlas_scale ?? 3;
-    const after = draft.atlas_scale ?? 3;
-    if (before !== after) rows.push(["Shadow detail", before + "× → " + after + "×"]);
-    const sharpBefore = saved.taa_sharpness ?? 0;
-    const sharpAfter = draft.taa_sharpness ?? 0;
-    if (sharpBefore !== sharpAfter) rows.push(["TAA V6 sharpness", sharpBefore + " → " + sharpAfter]);
+    for (const opt of getGraphicsSchema(state).options.filter((o) => o.type === "int")) {
+      const [before, after] = [saved, draft].map((shadows) => shadowInt(opt, shadows[opt.key]));
+      const unit = opt.key === "atlas_scale" ? "×" : "";
+      if (before !== after) rows.push([opt.label, before + unit + " → " + after + unit]);
+    }
   }
   const summary = $("graphicsChanges");
   const html = rows.map(([label, change]) =>
@@ -700,5 +713,4 @@ export function bindShell() {
   bindTabs();
   bindToolsMenu();
   bindApplyArea();
-  $("btnOpenInspector").addEventListener("click", () => showPage("inspector", { focusBack: true }));
 }

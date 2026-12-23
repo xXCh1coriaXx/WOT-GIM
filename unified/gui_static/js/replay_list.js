@@ -190,7 +190,7 @@ export function replayModeView({ fsr, renderdoc, f10 = false, fsrOn = false, mod
       + (view.f10On ? pressF10 : "2.4.2 replays only.");
   } else if (view.f10On) view.note = `Click a replay to open it ${withMods}. ${pressF10}`;
   else if (fsrShown && !fsrUsable) view.note = fsr.reason || "The FSR 4.1 lab didn't pass its checks.";
-  else if (!f10Usable) view.note = "Saving frames needs RenderDoc. Install it in Settings > Advanced.";
+  else if (!f10Usable) view.note = "Saving frames needs RenderDoc. Choose Download RenderDoc here, then turn on F10 again.";
   else if (fsrShown && !together) {
     view.note = `One at a time: FSR replays can't save F10 frames. ${fsr.capture_reason || ""}`.trim();
   } else view.note = fsrShown ? "Test tools. Turn both on to save F10 frames in an FSR replay." : "";

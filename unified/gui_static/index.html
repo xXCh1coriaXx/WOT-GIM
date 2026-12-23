@@ -194,7 +194,6 @@
             <button type="button" role="tab" id="gtabReflections" aria-controls="gpanelReflections" aria-selected="false" tabindex="-1">Reflections</button>
             <button type="button" role="tab" id="gtabWater" aria-controls="gpanelWater" aria-selected="false" tabindex="-1">Water and ground</button>
             <button type="button" role="tab" id="gtabPerformance" aria-controls="gpanelPerformance" aria-selected="false" tabindex="-1">CPU &amp; frame pacing</button>
-            <button type="button" role="tab" id="gtabLogging" aria-controls="gpanelLogging" aria-selected="false" tabindex="-1">Logging</button>
             <button type="button" role="tab" id="gtabExperimental" aria-controls="gpanelExperimental" aria-selected="false" tabindex="-1">Experimental</button>
           </div>
           <div class="graphics-layout">
@@ -371,19 +370,6 @@
               </span>
             </label>
             <div class="sh-state" data-sh-state="cpu_opt"></div>
-          </div>
-          </section>
-
-          <section class="card option-group" role="tabpanel" id="gpanelLogging" aria-labelledby="gtabLogging" hidden>
-            <h2 id="grpLogging">Logging</h2>
-          <div class="option">
-            <label class="option-main">
-              <input type="checkbox" role="switch" id="shDiagnosticLogs" aria-describedby="shDiagnosticLogsDesc" />
-              <span class="option-text">
-                <strong>Diagnostic logs</strong>
-                <span class="option-desc" id="shDiagnosticLogsDesc">Lets the shadow proxy and CPU optimizer write short log files in the game folder (about 30 lines a session). Turn off to stop all mod logging in the game; frame captures still log while they run. <span class="option-cost">No measurable FPS effect either way.</span></span>
-              </span>
-            </label>
           </div>
           </section>
 
@@ -639,18 +625,23 @@
           </details>
         </div>
 
-        <div class="replay-modes" id="replayModes">
-          <label class="toggle-row" title="Opens replays with RenderDoc, so F10 saves a whole frame for the Frame Inspector">
-            <input type="checkbox" role="switch" id="chkF10Capture" /> <strong>Save frames with F10</strong>
-          </label>
-          <label class="toggle-row" id="fsrModeRow" title="Only for testing. Off when you reopen the app." hidden>
-            <input type="checkbox" role="switch" id="chkFsrReplay" /> <strong>Open replays with FSR 4.1</strong>
-          </label>
-          <label class="toggle-row" id="replayModsRow" hidden>
-            <input type="checkbox" id="chkReplayMods" checked /> Load my mods
-          </label>
-          <span class="muted" id="replayModeNote"></span>
-        </div>
+        <!-- Developer tools stay unavailable until the saved preference is loaded. -->
+        <section class="replay-tools-area" id="replayToolsArea" data-dev-slot="replays" aria-label="Replay tools" hidden>
+          <div class="replay-modes" id="replayModes">
+            <label class="toggle-row" title="Opens replays with RenderDoc, so F10 saves a whole frame for the Frame Inspector">
+              <input type="checkbox" role="switch" id="chkF10Capture" /> <strong>Save frames with F10</strong>
+            </label>
+            <label class="toggle-row" id="fsrModeRow" title="Only for testing. Off when you reopen the app." hidden>
+              <input type="checkbox" role="switch" id="chkFsrReplay" /> <strong>Open replays with FSR 4.1</strong>
+            </label>
+            <label class="toggle-row" id="replayModsRow" hidden>
+              <input type="checkbox" id="chkReplayMods" checked /> Load my mods
+            </label>
+            <button type="button" class="btn btn-secondary btn-xs" id="btnReplayOpenInspector" data-go="inspector">Frame Inspector</button>
+            <button type="button" class="btn btn-secondary btn-xs" id="btnInstallRenderdoc" hidden>Download RenderDoc (97 MB)</button>
+            <span class="muted" role="status" id="replayModeNote"></span>
+          </div>
+        </section>
 
         <div class="replay-toolbar" id="replayToolbar">
           <input type="search" id="replaySearchInput" class="input" placeholder="Map or tank" aria-label="Search replays by map or tank" autocomplete="off" />
@@ -685,9 +676,9 @@
         </div>
       </section>
 
-      <!-- Frame Inspector (a sub-page of Settings) -->
-      <section class="tab-panel" id="panel-inspector" role="region" aria-labelledby="tab-settings" hidden>
-        <button type="button" class="btn btn-ghost btn-sm back-button" data-back-to="settings">‹ Settings</button>
+      <!-- Frame Inspector (a sub-page of Replays) -->
+      <section class="tab-panel" id="panel-inspector" role="region" aria-labelledby="tab-replays" hidden>
+        <button type="button" class="btn btn-ghost btn-sm back-button" data-back-to="replays">‹ Replays</button>
         <article class="card insp-card" aria-labelledby="inspTitle">
           <div class="card-top">
             <div>
@@ -704,7 +695,7 @@
               <div class="insp-actions">
                 <button type="button" class="btn btn-secondary btn-sm" id="btnInspGoReplays">Go to Replays</button>
               </div>
-              <p class="field-hint" id="inspSetupHint" hidden>Saving frames needs RenderDoc, a free tool. <button type="button" class="btn btn-ghost btn-sm" id="btnInspSetup">Install it in Settings</button></p>
+              <p class="field-hint" id="inspSetupHint" hidden>To set up capture, choose Save frames with F10 under Replays.</p>
             </section>
 
             <section class="insp-section" aria-labelledby="inspTipsTitle">
@@ -981,27 +972,40 @@
 
               <section class="card" aria-labelledby="diagExportTitle">
                 <h3 class="card-title" id="diagExportTitle">Diagnostics</h3>
-                <p class="muted">Saves the Camera Studio, shadow proxy and FSR logs, your settings and an installation check in one zip file for a bug report. Your Windows user name and home folder are left out.</p>
+                <p class="muted">Saves Camera Studio, shadow proxy and CPU logs, your settings and an installation check in one zip file for a bug report. Your Windows user name and home folder are left out.</p>
                 <p class="muted" id="diagExportResult" role="status"></p>
                 <div class="action-row">
                   <button type="button" class="btn btn-secondary btn-sm" id="btnExportDiagnostics">Export diagnostics</button>
                   <button type="button" class="btn btn-secondary btn-sm" id="btnOpenDiagnostics" hidden>Open folder</button>
                 </div>
-              </section>
-
-              <section class="card" aria-labelledby="inspectorLinkTitle">
-                <h3 class="card-title" id="inspectorLinkTitle">Frame Inspector</h3>
-                <p class="muted">Saves one frame of a replay for an AI agent to study. It needs RenderDoc, a free tool.</p>
-                <div class="action-row">
-                  <button type="button" class="btn btn-secondary btn-sm" id="btnOpenInspector">Open Frame Inspector</button>
-                  <button type="button" class="btn btn-secondary btn-sm" id="btnInstallRenderdoc" data-setup-action="renderdoc" hidden>Download RenderDoc</button>
+                <div id="developerLogging" hidden>
+                  <div class="option" data-option="diagnostic_logs">
+                    <label class="option-main">
+                      <input type="checkbox" role="switch" id="shDiagnosticLogs" aria-describedby="shDiagnosticLogsDesc" />
+                      <span class="option-text">
+                        <strong>Diagnostic logs</strong>
+                        <span class="option-desc" id="shDiagnosticLogsDesc">Lets the shadow proxy and CPU optimizer write short log files in the game folder (about 30 lines a session). Turn off to stop all mod logging in the game; frame captures still log while they run. <span class="option-cost">No measurable FPS effect either way.</span></span>
+                      </span>
+                    </label>
+                  </div>
                 </div>
               </section>
 
-              <section class="card" id="gitCard" aria-labelledby="gitTitle" hidden>
-                <h3 class="card-title" id="gitTitle">Source version</h3>
-                <table class="check-table"><tbody id="gitInfoGrid"></tbody></table>
-              </section>
+              <div class="dev-tools-slot" id="settingsDeveloperSlot" data-dev-slot="settings">
+                <section class="card" aria-labelledby="developerTitle">
+                  <h3 class="card-title" id="developerTitle">Developer mode</h3>
+                  <label class="toggle-row">
+                    <input type="checkbox" role="switch" id="cfgDeveloperMode" aria-describedby="developerHelp" disabled />
+                    Show developer tools
+                  </label>
+                  <p class="muted" id="developerHelp">Adds frame capture and Frame Inspector to Replays, and logging to Diagnostics. Saves immediately. Turning this off keeps saved frames.</p>
+                </section>
+
+                <section class="card" id="gitCard" aria-labelledby="gitTitle" hidden>
+                  <h3 class="card-title" id="gitTitle">Source version</h3>
+                  <table class="check-table"><tbody id="gitInfoGrid"></tbody></table>
+                </section>
+              </div>
             </section>
           </div>
         </div>

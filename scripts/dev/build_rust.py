@@ -21,9 +21,21 @@ MANIFEST = REPO_ROOT / "rust" / "Cargo.toml"
 RELEASE_EXE = REPO_ROOT / "rust" / "target" / "release" / "wot-gim.exe"
 
 
+def release_env() -> dict[str, str]:
+    """Keep local source and dependency paths out of Rust panic locations."""
+    env = os.environ.copy()
+    key = "CARGO_ENCODED_RUSTFLAGS"
+    flags = env[key].split("\x1f") if env.get(key) else env.get("RUSTFLAGS", "").split()
+    cargo_home = Path(env.get("CARGO_HOME") or Path.home() / ".cargo")
+    for path, label in ((cargo_home, "cargo"), (REPO_ROOT, "product")):
+        flags.append(f"--remap-path-prefix={path}={label}")
+    env[key] = "\x1f".join(flags)
+    return env
+
+
 def _run(cmd: list[str]) -> int:
     print(f"[build_rust] > {' '.join(cmd)}")
-    proc = subprocess.run(cmd, cwd=str(REPO_ROOT))
+    proc = subprocess.run(cmd, cwd=str(REPO_ROOT), env=release_env() if "--release" in cmd else None)
     return proc.returncode
 
 

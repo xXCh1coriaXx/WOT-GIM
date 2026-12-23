@@ -94,7 +94,15 @@ def normalize_ui_prefs(raw: Any) -> Dict[str, Any]:
     tab = raw.get("startup_tab")
     if isinstance(tab, str) and tab in _VALID_STARTUP_TABS:
         out["startup_tab"] = tab
+    if raw.get("developer_mode") is True:
+        out["developer_mode"] = True
     return out
+
+
+def is_developer_mode(cfg: Optional[Dict[str, Any]] = None) -> bool:
+    """Only an explicit saved boolean enables developer operations."""
+    ui = cfg.get("ui") if isinstance(cfg, dict) else None
+    return bool(isinstance(ui, dict) and ui.get("developer_mode") is True)
 
 
 def _expand_abspath(path: str) -> str:

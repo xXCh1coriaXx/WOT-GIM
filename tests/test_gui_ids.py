@@ -34,7 +34,7 @@ class GuiIdTests(unittest.TestCase):
         for tab in tabs:
             self.assertIn(f'id="tab-{tab}"', page)
             self.assertIn(f'id="panel-{tab}"', page)
-        for panel, label in (("vehicles", "tab-tanks"), ("inspector", "tab-settings")):
+        for panel, label in (("vehicles", "tab-tanks"), ("inspector", "tab-replays")):
             self.assertRegex(page, rf'id="panel-{panel}"[^>]*aria-labelledby="{label}"')
 
 

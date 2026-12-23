@@ -6,7 +6,7 @@ Follow workspace `AGENTS.md`. Ship existing features in `2.0 Release`. Keep othe
 
 - One feature per worktree.
 - Commit before handoff.
-- Merge to `dev/2.0` only after checks pass.
+- Merge to `dev/2.0` if asked and checks pass.
 - Install only from `dev/2.0` through Apply.
 
 Use `wot_gim` MCP and Development. Check checkout and `dev_instance` first. Preview shares assets. See `gim_edit(op="help")` for guarded edits and isolated tests.

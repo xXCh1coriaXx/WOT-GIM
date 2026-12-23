@@ -76,14 +76,12 @@ def _read_tail(path: str) -> Optional[str]:
 
 
 def _log_sources(game_dir: str) -> List[Tuple[str, str]]:
-    from unified.replay_lab import fsr_replay  # noqa: PLC0415
     from unified.replay_lab.store import replay_lab_dir  # noqa: PLC0415
 
     return [
         ("studio.log", str(replay_lab_dir() / "studio.log")),
         ("eu_shadow_proxy.log", os.path.join(game_dir, "win64", "eu_shadow_proxy.log") if game_dir else ""),
         ("wot_cpu_opt.log", os.path.join(game_dir, "win64", "wot_cpu_opt.log") if game_dir else ""),
-        ("fsr_replay.log", str(fsr_replay._log_path())),
     ]
 
 

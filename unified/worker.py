@@ -24,10 +24,12 @@ import copy
 import json
 import os
 import signal
+import subprocess
 import sys
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
 from textures.scripts import app_paths, hw_compute
@@ -136,7 +138,7 @@ def _make_progress_cb(
     return _cb
 
 
-_STDIN_PAYLOAD_COMMANDS = frozenset({"inspector-action", "package-signatures"})
+_STDIN_PAYLOAD_COMMANDS = frozenset({"inspector-action", "package-signatures", "engineering"})
 
 
 def _install_cancellation(cancel_event: threading.Event, *, watch_stdin: bool = True) -> None:
@@ -888,7 +890,7 @@ def _run_inspector_action(args: argparse.Namespace, emitter: _JsonLineEmitter) -
         pass
 
     cfg = load_and_migrate_config(args.config)
-    res = capture_tools_for(_DummyServer()).action(cfg, payload)
+    res = capture_tools_for(_DummyServer()).action(cfg, payload, config_path=args.config)
     emitter.emit("result", ok=True, message="ok", data=res)
     return 0
 
@@ -1000,11 +1002,30 @@ def build_parser() -> argparse.ArgumentParser:
 
     sub.add_parser("inspector-action", help="Execute Frame Inspector action (JSON on stdin)")
 
+    sub.add_parser("engineering", help="Request a configured local extension")
     sub.add_parser("package-signatures", help="Expected package signatures (config JSON on stdin)")
 
     p_fsr_st = sub.add_parser("fsr-status", help="Inspect FSR 4.1 replay lab status")
     p_fsr_st.add_argument("--game-dir", default="")
     return parser
+
+
+def _engineering(request: dict) -> Any:
+    # Only the launching environment may select trusted code. No path comes from HTTP.
+    connector = Path(os.environ.get("WOT_GIM_ENGINEERING_CONNECTOR", ""))
+    if connector.is_absolute() and connector.is_file():
+        try:
+            result = subprocess.run(
+                [sys.executable, "-I", "-B", "-X", "utf8", str(connector)],
+                input=json.dumps(request), encoding="utf-8", capture_output=True, timeout=15, check=True,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+            reply = json.loads(result.stdout)
+            if isinstance(reply, dict) and reply.get("authorized") is True and "data" in reply:
+                return reply["data"]
+        except (OSError, ValueError, subprocess.SubprocessError):
+            pass
+    raise ValueError("Engineering unavailable")
 
 
 def main(argv: Optional[List[str]] = None) -> int:
@@ -1027,7 +1048,20 @@ def main(argv: Optional[List[str]] = None) -> int:
     sys.stderr = err_log  # type: ignore[assignment]
     try:
         cmd = args.command
-        if cmd == "probe-compute":
+        if cmd in ("inspector-action", "inspector-picture", "fsr-status", "fsr-replay", "engineering") or (
+            cmd == "setup-run" and args.action == "renderdoc"
+        ):
+            if not app_paths.is_developer_mode(load_config(args.config)):
+                raise ValueError("Developer mode is off")
+        if cmd in ("fsr-status", "fsr-replay"):
+            workspace = _engineering({"op": "workspace"})
+            if not isinstance(workspace, str) or not Path(workspace).is_absolute():
+                raise ValueError("Engineering unavailable")
+            os.environ["WOT_GIM_WORKSPACE_ROOT"] = workspace
+        if cmd == "engineering":
+            emitter.emit("result", ok=True, message="ok", data=_engineering(json.load(sys.stdin)))
+            rc = 0
+        elif cmd == "probe-compute":
             rc = _run_probe_compute(args, emitter)
         elif cmd == "attachment-assets":
             rc = _run_attachment_assets(args, emitter)
