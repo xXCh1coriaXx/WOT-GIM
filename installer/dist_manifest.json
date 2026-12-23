@@ -1,0 +1,157 @@
+{
+  "schema_version": 1,
+  "description": "Explicit allowlist of distributable files for the WOT G.I.M. Windows installer. Anything not matched here is excluded from staging.",
+  "categories": {
+    "metadata": [
+      "VERSION",
+      "LICENSE",
+      "THIRD_PARTY_NOTICES.md",
+      "README.md",
+      "CHANGELOG.md",
+      "client_manifest.json",
+      "requirements-directml.txt"
+    ],
+    "user_docs": [
+      "docs/CAMERA_STUDIO.md",
+      "docs/GRAPHICS_SETTINGS.md"
+    ],
+    "schemas": [
+      "schema/config_and_textures.json",
+      "schema/graphics_settings.json"
+    ],
+    "python_packages": [
+      "unified/*.py",
+      "unified/core/*.py",
+      "unified/garage_sync/*.py",
+      "unified/inspector/*.py",
+      "unified/replay_lab/*.py",
+      "unified/replay_lab/studio/*.py",
+      "textures/__init__.py",
+      "textures/scripts/*.py",
+      "shadows/*.py",
+      "shadows/proxy/__init__.py",
+      "shadows/proxy/build_proxy.py",
+      "shadows/cpu_opt/build_cpu_opt.py"
+    ],
+    "frame_inspector": [
+      "frame_inspector/*.py"
+    ],
+    "shadow_runtime_assets": [
+      "shadows/shader_index.json",
+      "shadows/*.hlsl",
+      "shadows/proxy/eu_shadow_proxy.ini",
+      "shadows/cpu_opt/wot_cpu_opt.ini"
+    ],
+    "proxy_source_id_inputs": [
+      "shadows/proxy/*.cpp",
+      "shadows/proxy/*.h",
+      "shadows/proxy/*.hlsl",
+      "shadows/proxy/*.S",
+      "shadows/proxy/*.def"
+    ],
+    "ui_resources": [
+      "unified/gui_static/index.html",
+      "unified/gui_static/favicon.ico",
+      "unified/gui_static/styles.css",
+      "unified/gui_static/app.js",
+      "unified/gui_static/comparison.js",
+      "unified/gui_static/css/*.css",
+      "unified/gui_static/js/*.js",
+      "unified/gui_static/ssr/*.webp",
+      "unified/gui_static/taa/*.webp"
+    ]
+  },
+  "exclude_within_globs": [
+    "shadows/proxy/test_proxy.cpp"
+  ],
+  "tools": [
+    "tools/texconv.exe"
+  ],
+  "runtime_binaries": [
+    "shadows/dist/proxy/d3d11.dll",
+    "shadows/dist/proxy/eu_shadow_proxy.ini",
+    "shadows/dist/cpu_opt/version.dll",
+    "shadows/dist/cpu_opt/wot_cpu_opt.ini"
+  ],
+  "rust_host_artifacts": [
+    "wot-gim.exe",
+    "WebView2Loader.dll"
+  ],
+  "licenses": {
+    "DirectXTex-LICENSE.txt": "https://raw.githubusercontent.com/microsoft/DirectXTex/main/LICENSE"
+  },
+  "required_stage_files": [
+    "VERSION",
+    "LICENSE",
+    "THIRD_PARTY_NOTICES.md",
+    "client_manifest.json",
+    "requirements-directml.txt",
+    "schema/graphics_settings.json",
+    "schema/config_and_textures.json",
+    "unified/unified_core.py",
+    "unified/worker.py",
+    "unified/diagnostics.py",
+    "unified/uninstall_restore.py",
+    "unified/running_instances.py",
+    "unified/setup_assistant.py",
+    "unified/verify_unified.py",
+    "unified/gui_static/index.html",
+    "unified/gui_static/favicon.ico",
+    "unified/gui_static/comparison.js",
+    "frame_inspector/frame.py",
+    "tools/texconv.exe",
+    "tools/licenses/DirectXTex-LICENSE.txt",
+    "shadows/dist/proxy/d3d11.dll",
+    "shadows/dist/proxy/eu_shadow_proxy.ini",
+    "shadows/dist/cpu_opt/version.dll",
+    "shadows/dist/cpu_opt/wot_cpu_opt.ini",
+    "wot-gim.exe",
+    "WebView2Loader.dll",
+    "python/python.exe",
+    "python/python312._pth"
+  ],
+  "forbidden_prefixes": [
+    ".git/",
+    ".githooks/",
+    ".github/",
+    ".agents/",
+    ".claude/",
+    "docs/archive/",
+    "docs/findings/",
+    "docs/images/",
+    "scripts/dev/",
+    "tests/",
+    "installer/",
+    "rust/",
+    "shadows/cpu_opt/tests/",
+    "shadows/cpu_opt/src/",
+    "research/",
+    "scratch/",
+    "reviews/",
+    "worktrees/",
+    "mcp/"
+  ],
+  "forbidden_names": [
+    "AGENTS.md",
+    "CLAUDE.md",
+    "GEMINI.md",
+    "AGENT_GUIDE.md",
+    ".gitignore",
+    ".gitattributes",
+    ".ignore",
+    ".rgignore",
+    "pyproject.toml",
+    "requirements.txt",
+    "launch_unified.bat",
+    "launch_rust.bat",
+    "test_proxy.cpp",
+    "wot-gim-mcp.exe",
+    "roadmap.db",
+    "roadmap.txt",
+    "development.js",
+    "development.css",
+    "board.py",
+    "doccheck.py",
+    "audit_dist.py"
+  ]
+}

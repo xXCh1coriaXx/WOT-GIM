@@ -1,0 +1,136 @@
+"""Tests for the explicit Windows installer distribution manifest (installer/dist_manifest.json)."""
+from __future__ import annotations
+
+import shutil
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+INSTALLER_DIR = REPO_ROOT / "installer"
+if str(INSTALLER_DIR) not in sys.path:
+    sys.path.insert(0, str(INSTALLER_DIR))
+
+import build_installer  # noqa: E402
+from shadows.proxy.build_proxy import proxy_source_id  # noqa: E402
+
+
+class PackagingManifestTests(unittest.TestCase):
+    def test_explicit_manifest_loads_and_selects_existing_files(self):
+        manifest = build_installer.load_dist_manifest(REPO_ROOT)
+        files = build_installer.select_dist_files(REPO_ROOT, manifest)
+        self.assertGreater(len(files), 150)
+        for rel in files:
+            self.assertTrue((REPO_ROOT / rel).is_file(), f"Missing selected file: {rel}")
+
+    def test_required_runtime_restore_ui_and_inspector_files_selected(self):
+        files = set(build_installer.app_files(REPO_ROOT))
+        required = {
+            "VERSION",
+            "LICENSE",
+            "THIRD_PARTY_NOTICES.md",
+            "client_manifest.json",
+            "requirements-directml.txt",
+            "schema/graphics_settings.json",
+            "schema/config_and_textures.json",
+            "unified/unified_core.py",
+            "unified/worker.py",
+            "unified/diagnostics.py",
+            "unified/uninstall_restore.py",
+            "unified/running_instances.py",
+            "unified/setup_assistant.py",
+            "unified/verify_unified.py",
+            "unified/gui_static/index.html",
+            "unified/gui_static/favicon.ico",
+            "unified/gui_static/comparison.js",
+            "frame_inspector/frame.py",
+            "shadows/shader_index.json",
+            "shadows/proxy/build_proxy.py",
+            "shadows/proxy/eu_shadow_proxy.ini",
+            "shadows/cpu_opt/build_cpu_opt.py",
+            "shadows/cpu_opt/wot_cpu_opt.ini",
+        }
+        missing = sorted(required - files)
+        self.assertEqual(missing, [], f"Required distributable files omitted: {missing}")
+
+    def test_dev_repo_agent_and_engineering_files_excluded(self):
+        files = set(build_installer.app_files(REPO_ROOT))
+        forbidden_exact = {
+            ".gitattributes",
+            ".githooks/pre-push",
+            ".github/workflows/check.yml",
+            ".ignore",
+            ".rgignore",
+            "AGENTS.md",
+            "CLAUDE.md",
+            "GEMINI.md",
+            "pyproject.toml",
+            "requirements.txt",
+            "launch_rust.bat",
+            "launch_unified.bat",
+            "frame_inspector/AGENT_GUIDE.md",
+            "docs/CLIENT_UPDATE.md",
+            "docs/LIVE_OAKS_PLANAR_RETROSPECTIVE.md",
+            "shadows/README.md",
+            "shadows/docs/FINDINGS.md",
+            "shadows/proxy/test_proxy.cpp",
+            "src_textures/README.md",
+            "textures/README.md",
+            "textures/docs/ENGINE_NOTES.md",
+            "unified/docs/GUI_DESIGN.md",
+            "unified/gui_static/package.json",
+        }
+        leaked = sorted(forbidden_exact & files)
+        self.assertEqual(leaked, [], f"Forbidden files selected: {leaked}")
+        for rel in files:
+            self.assertFalse(rel.startswith(("scripts/dev/", "tests/", "installer/", "rust/", "docs/archive/", "docs/findings/", "docs/images/", "shadows/cpu_opt/src/", "shadows/cpu_opt/tests/")), rel)
+
+    def test_unknown_top_level_folders_and_secrets_cannot_slip_in(self):
+        manifest = build_installer.load_dist_manifest(REPO_ROOT)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for rel in build_installer.select_dist_files(REPO_ROOT, manifest):
+                dst = root / rel
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(REPO_ROOT / rel, dst)
+            (root / "installer").mkdir(exist_ok=True)
+            shutil.copy2(REPO_ROOT / "installer" / "dist_manifest.json", root / "installer" / "dist_manifest.json")
+            # Simulate brand-new untracked or stray folders/files at repo root.
+            for stray in (
+                "research/experiment.py",
+                "scratch/capture.rdc",
+                "engineering/board.py",
+                "mcp/wot-gim-mcp.exe",
+                ".env",
+                "secrets.json",
+                "new_top_level_dir/leak.txt",
+            ):
+                p = root / stray
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.write_text("do not ship", encoding="utf-8")
+            selected = set(build_installer.select_dist_files(root))
+            for stray in (
+                "research/experiment.py",
+                "scratch/capture.rdc",
+                "engineering/board.py",
+                "mcp/wot-gim-mcp.exe",
+                ".env",
+                "secrets.json",
+                "new_top_level_dir/leak.txt",
+            ):
+                self.assertNotIn(stray, selected)
+
+    def test_selected_proxy_sources_preserve_proxy_source_id(self):
+        files = build_installer.app_files(REPO_ROOT)
+        with tempfile.TemporaryDirectory() as tmp:
+            proxy_copy = Path(tmp) / "shadows" / "proxy"
+            proxy_copy.mkdir(parents=True)
+            for rel in files:
+                if rel.startswith("shadows/proxy/"):
+                    shutil.copy2(REPO_ROOT / rel, Path(tmp) / rel)
+            self.assertEqual(proxy_source_id(proxy_copy), proxy_source_id(REPO_ROOT / "shadows" / "proxy"))
+
+
+if __name__ == "__main__":
+    unittest.main()

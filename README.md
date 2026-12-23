@@ -274,7 +274,7 @@ cargo build --manifest-path rust/Cargo.toml --release
 python scripts/dev/quick_check.py --fast         # smoke tests, JS, syntax, DOM IDs, settings schema, ruff, doc budgets
 python scripts/dev/quick_check.py                # full Python + Rust test suite
 cargo test --manifest-path rust/Cargo.toml       # Rust unit tests
-python installer/build_installer.py              # build Windows installer (requires Inno Setup 6)
+python installer/build_installer.py              # stage from installer/dist_manifest.json and build installer (Inno Setup 6; --stage-only skips ISCC)
 ```
 
 **CLI shortcuts:** `python -m unified.unified_core --apply` (same as **Apply to game**) · `--stock` (same as **Remove everything**).
