@@ -206,3 +206,69 @@ test("failed save with unrelated pending changes across tabs preserves every pen
   assert.equal(diff.hasChanges, true);
   assert.deepEqual({ ...diff.dirtyTabs }, { vehicles: true, shadows: true, replays: true, settings: true });
 });
+
+test("renderGraphicsChanges respects schema default:true bools when omitted from saved config (S1)", () => {
+  const summary = { innerHTML: "", _signature: "" };
+  const diagOpt = {
+    dataset: { option: "diagnostic_logs" },
+    querySelector: () => ({ firstChild: { textContent: "Diagnostic logs" } }),
+  };
+  const document = {
+    getElementById: (id) => (id === "graphicsChanges" ? summary : null),
+    querySelectorAll: (sel) => (sel === "#panel-shadows [data-option]" ? [diagOpt] : []),
+  };
+  const src = bundle(["state", "graphics_schema", "shadows", "shell"]) + `
+    globalThis.testUI = { state, renderGraphicsChanges };
+  `;
+  const ctx = { document, window: {}, console };
+  vm.runInNewContext(src, ctx);
+  const { state, renderGraphicsChanges } = ctx.testUI;
+
+  // Legacy saved config omits diagnostic_logs (schema default is true)
+  state.savedConfig = { shadows: {} };
+  state.draft = { shadows: { diagnostic_logs: false } };
+  renderGraphicsChanges({ kind: "changes", units: [] });
+  assert.match(summary.innerHTML, /Diagnostic logs.*On → Off/);
+
+  // Toggling back on (explicit true) matches omitted default true -> no false diff
+  state.draft = { shadows: { diagnostic_logs: true } };
+  renderGraphicsChanges({ kind: "up-to-date", units: [] });
+  assert.match(summary.innerHTML, /No pending changes/);
+});
+
+test("conflict dialog falls back to active tab when opener becomes hidden on close (S3)", async () => {
+  const makeBtn = (id, rects = [{ width: 10 }]) => {
+    const fns = [];
+    return {
+      id, focused: false, isConnected: true, disabled: false,
+      getClientRects: () => rects,
+      focus() { this.focused = true; },
+      addEventListener(type, fn) { if (type === "click") fns.push(fn); },
+      removeEventListener(type, fn) { const i = fns.indexOf(fn); if (i >= 0) fns.splice(i, 1); },
+      click() { [...fns].forEach((fn) => fn()); },
+    };
+  };
+  const hiddenOpener = makeBtn("hiddenSaveBtn", []);
+  const tabSettings = makeBtn("tab-settings");
+  const reloadBtn = makeBtn("btnConflictReload");
+  const dialog = { open: false, showModal() { this.open = true; }, close() { this.open = false; }, addEventListener() {}, removeEventListener() {} };
+  const map = new Map([
+    ["configConflictDialog", dialog],
+    ["conflictDialogList", { innerHTML: "" }],
+    ["btnConflictKeep", makeBtn("btnConflictKeep")],
+    ["btnConflictReload", reloadBtn],
+    ["btnConflictClose", makeBtn("btnConflictClose")],
+    ["btnConflictOverwrite", makeBtn("btnConflictOverwrite")],
+    ["tab-settings", tabSettings],
+  ]);
+  const document = { activeElement: hiddenOpener, getElementById: (id) => map.get(id) || null };
+  const src = bundle(["state", "draft"]) + `state.page = "settings"; globalThis.openConfigConflictDialog = openConfigConflictDialog;`;
+  const ctx = { document, console };
+  vm.runInNewContext(src, ctx);
+
+  const pending = ctx.openConfigConflictDialog([{ path: "profile", yours: "midrange", disk: "enthusiast" }]);
+  reloadBtn.click();
+  assert.equal(await pending, "reload");
+  assert.equal(hiddenOpener.focused, false);
+  assert.equal(tabSettings.focused, true);
+});

@@ -246,7 +246,10 @@ let lastReportedDirty = false;
         settled = true;
         cleanup();
         if (dialog.open) dialog.close();
-        if (opener?.isConnected) opener.focus?.();
+        const visible = opener?.isConnected && !opener.disabled
+          && (typeof opener.getClientRects === "function" ? opener.getClientRects().length > 0 : true);
+        if (visible) opener.focus?.();
+        else $(`tab-${state.page}`)?.focus?.();
         resolve(choice);
       };
       const onReload = () => finish("reload");

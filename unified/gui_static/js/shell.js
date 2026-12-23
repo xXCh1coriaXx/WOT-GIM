@@ -45,7 +45,16 @@ export function pushHistoryState() {
 
 export function showPage(page, { restoring = false, focusBack = false, fromHistory = false, skipApplyRender = false } = {}) {
   if (!Object.hasOwn(PAGE_TAB, page)) page = "tanks";
-  const top = PAGE_TAB[page];
+  const top = page === "inspector" ? inspectorReturnTo : PAGE_TAB[page];
+  if (page === "inspector") {
+    const panel = $("panel-inspector");
+    const back = panel?.querySelector?.("[data-back-to]");
+    if (panel) panel.setAttribute("aria-labelledby", `tab-${top}`);
+    if (back) {
+      back.dataset.backTo = top;
+      back.textContent = top === "replays" ? "‹ Replays" : "‹ Settings";
+    }
+  }
   document.querySelectorAll("[data-tab]").forEach((btn) => {
     const active = btn.dataset.tab === top;
     btn.classList.toggle("active", active);
@@ -493,13 +502,18 @@ function renderGraphicsChanges(model) {
     rows.push(["Graphics pack", "Rebuild"]);
   }
   if (saved && draft) {
+    const byKey = new Map(getGraphicsSchema(state).options.map((o) => [o.key, o]));
+    const boolVal = (obj, opt, key) => (opt?.default === true ? obj[key] !== false && Boolean(obj[key] ?? true) : Boolean(obj[key]));
     for (const option of document.querySelectorAll("#panel-shadows [data-option]")) {
       const key = option.dataset.option;
-      if (Boolean(saved[key]) === Boolean(draft[key])) continue;
+      const opt = byKey.get(key);
+      const before = boolVal(saved, opt, key);
+      const after = boolVal(draft, opt, key);
+      if (before === after) continue;
       const label = option.querySelector("strong").firstChild.textContent.trim();
       // Experimental options stay marked in the last summary before Apply.
       const tag = EXPERIMENTAL_OPTIONS.has(key) ? " (experimental)" : "";
-      rows.push([label + tag, draft[key] ? "Off → On" : "On → Off"]);
+      rows.push([label + tag, after ? "Off → On" : "On → Off"]);
     }
     for (const opt of getGraphicsSchema(state).options.filter((o) => o.type === "int")) {
       const [before, after] = [saved, draft].map((shadows) => shadowInt(opt, shadows[opt.key]));
