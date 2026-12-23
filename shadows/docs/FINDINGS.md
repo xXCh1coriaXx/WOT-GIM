@@ -3,7 +3,7 @@
 ## Invariants
 
 - Measure bound `srvs` and GPU pass timings; shader names mislead. Replay timings ≠ live FPS. User supplies in-game checks; never control the game.
-- Dynamic shadows 1–16: 4×4 taps, up to 2 smoothsteps (`SHARPEN_PASSES`), atlas-border clamped, 15% near blend (2–8 m, `cb0[29]`). Trees unchanged.
+- Dynamic shadows 1–16: 4×4 taps, up to 2 smoothsteps (`SHARPEN_PASSES`), atlas-border clamped, 15% near blend (0.25–8 m, `cb0[29]`). Trees unchanged.
 - `asm_soft.hlsl`: widens scenery filter by blocker distance + coarse atlas mips; clamp reads per 256-texel tile.
 - Front-cull proxy targets rigid tank casters by **VS** hash: `b3a74bec86f9cb71` (`PBS_tank_colourised`), `be04eb514ea30424` (`PBS_tank`). Never select by shared PS; exclude cut-outs. WARP tested; in-game check open.
 - Wrecks (`PBS_tank_crash*` #515 `fd9597e734c15dae`, `bf57233d44d36595`) cast front faces: 0.5 cm cap stripes lit armour (frame 44399). `ZoomFrontCullCasterVS` front-culls them only zoomed; fill push fades 0→10 cm in 0.35 s (16 steps, 0 = stock, no pop). WARP tested; in-game open.
@@ -17,7 +17,7 @@
 
 | Area | Evidence / rule | Open check |
 |---|---|---|
-| Dynamic filtering | 4×4 taps, ≤2× contrast, border reads, 1 m blend. Replay: 0.12–0.18 ms vs 0.21–0.37 ms; error -30–86%. | In-game look, ground shape, cascades. |
+| Dynamic filtering | 4×4 taps, ≤2× contrast, border reads, 15% near blend. Replay: 0.12–0.18 ms vs 0.21–0.37 ms; error -30–86%. | In-game look, ground shape, cascades. |
 | Scenery filtering | Blocker-distance widening; coarse mips avoid extra reads. | Dotted grid, motion/tile edges. |
 | Tank casters | Back-face draw lowers bias; 2 rigid VS hashes only. | Skinned/track/destructible casters. |
 | Cost (SHD-007) | `shadow_resolve.hlsl`: #7 -18%, #18/vol #1 ~-33%. Tank probe -68%. All: -22% zoomed, -6% not. Keep #7 strict. | Live. |

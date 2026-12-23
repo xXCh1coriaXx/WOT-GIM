@@ -45,10 +45,10 @@ types.py: ShadowsConfig:6,Config:29,+2
 unified_core.py: main:109
 uninstall_restore.py: main:8
 verify_unified.py: get_git_info:92,get_unified_status:594,+2
-worker.py: build_parser:943,main:1010
+worker.py: build_parser:945,main:1031
 
 ## textures/scripts/
-app_paths.py: is_installed:46,resolve_data_root:51,+7
+app_paths.py: is_installed:46,resolve_data_root:51,+8
 attachment_textures.py: checked_dds:63,upscaled_top:92,+4
 build_mod.py: build_streaming_wotmod:106,atomic_copy:291,+4
 cache_integrity.py: is_staging_temp:20,check_png:26,+2
@@ -90,8 +90,8 @@ trace_analyze.py: fnv1a64:29,dxbc_blobs:36,+9
 validate_shader.py: check_bindings:33,shader_validator:39
 
 ## frame_inspector/
-engine.py: ready:19,silence:23,+1
 frame.py: Problem:37,frames_folder:53,+16
+renderdoc_engine.py: ready:19,silence:23,+1
 replay_side.py: number:20,fnv1a64:24,+19
 shaders.py: game_files:26,stock_shader:39,+7
 
@@ -102,16 +102,17 @@ js/api.js: getSession:3,apiFetch:23,+2
 js/apply.js: countGraphicsOptions:8,joinNames:12,+16
 js/core.js: cloneConfig:26,arraysEqual:30,+29
 js/dashboard.js: -
+js/developer.js: detachEngineering:11,checkEngineering:20,+2
 js/draft.js: -
 js/events.js: -
 js/graphics_schema.js: getGraphicsSchema:340,programOptionKeys:344,+3
 js/inspector.js: -
 js/replay_list.js: replayDate:13,pad2:23,+17
 js/replays.js: -
-js/settings.js: setRadio:25,radioValue:29,+40
+js/settings.js: setRadio:26,radioValue:30,+40
 js/settings_model.js: nextSettingsSection:9,setupNeedsAttention:23,+11
 js/shadows.js: -
-js/shell.js: historyPayload:22,replaceHistoryState:32,+32
+js/shell.js: historyPayload:22,replaceHistoryState:32,+33
 js/state.js: escapeHtml:66,formatBytes:74,+2
 js/tanks.js: romanTier:18,nationLabel:23,+9
 js/vehicles.js: -
@@ -124,7 +125,7 @@ wotgim-core/src/install_health.rs: install_health:19
 wotgim-core/src/lib.rs: version:17
 wotgim-core/src/migrate.rs: migrate_config_value:108,backup_config_file:180,+1
 wotgim-core/src/packed_xml.rs: BwValue:23,as_str:34,+14
-wotgim-core/src/paths.rs: StoragePaths:16,DirUsage:25,+27
+wotgim-core/src/paths.rs: StoragePaths:16,DirUsage:25,+28
 wotgim-core/src/pkg_index.rs: VehicleCatalogEntry:22,TankTextureInfo:33,+19
 wotgim-core/src/replays.rs: BattleResult:22,ReplayMetadata:30,+7
 wotgim-core/src/schema.rs: GraphicsOptionDef:12,GraphicsSchema:40,+18
