@@ -2242,10 +2242,24 @@ fn probe_fsr_replay_status_cached(state: &ServerState, game_dir: &str, rescan: b
     val
 }
 
+fn fsr_lab_missing(root: &Path) -> Option<String> {
+    let found = root.join("fsr41-lab").is_dir() && root.join("FSR41-Replay-C1").is_dir();
+    (!found).then(|| {
+        format!(
+            "FSR 4.1 replays need the fsr41-lab and FSR41-Replay-C1 folders, which aren't in {}. Set WOT_GIM_WORKSPACE_ROOT if they're elsewhere.",
+            root.display()
+        )
+    })
+}
+
 fn probe_fsr_replay_status(app_root: &Path, config_path: &Path, game_dir: &str) -> Value {
-    let parent = app_root.parent().unwrap_or(app_root);
-    if !parent.join("fsr41-lab").is_dir() || !parent.join("FSR41-Replay-C1").is_dir() {
-        return json!({"available": false, "reason": "FSR replay lab requires configured lab client"});
+    // Same rule as fsr_replay.py: beside the repository unless WOT_GIM_WORKSPACE_ROOT names another folder.
+    let root = std::env::var("WOT_GIM_WORKSPACE_ROOT")
+        .ok()
+        .filter(|s| !s.is_empty())
+        .map_or_else(|| app_root.parent().unwrap_or(app_root).to_path_buf(), PathBuf::from);
+    if let Some(reason) = fsr_lab_missing(&root) {
+        return json!({"installed": false, "available": false, "reason": reason});
     }
     match run_worker_sync(app_root, config_path, &["fsr-status", "--game-dir", game_dir]) {
         Ok(res) => res.get("data").cloned().unwrap_or_else(|| json!({"available": false, "reason": "FSR replay lab unavailable"})),
@@ -2448,6 +2462,16 @@ mod tests {
     use super::*;
     use std::io::{BufRead, BufReader, Read, Write};
     use std::net::TcpStream;
+
+    #[test]
+    fn fsr_lab_is_reported_missing_with_its_folder() {
+        let root = std::env::temp_dir().join(format!("wotgim-fsr-{}", std::process::id()));
+        fs::create_dir_all(root.join("fsr41-lab")).unwrap();
+        assert!(fsr_lab_missing(&root).unwrap().contains(&root.display().to_string()));
+        fs::create_dir_all(root.join("FSR41-Replay-C1")).unwrap();
+        assert_eq!(fsr_lab_missing(&root), None);
+        fs::remove_dir_all(&root).unwrap();
+    }
 
     #[test]
     fn gallery_webp_mime_type() {

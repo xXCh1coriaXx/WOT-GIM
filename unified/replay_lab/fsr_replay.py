@@ -23,7 +23,9 @@ from typing import Any, Dict, List, Optional
 from unified.replay_lab import fsr_mods, rtss_watch
 from unified.replay_lab.store import parse_wotreplay_metadata
 
-WORKSPACE = Path(__file__).resolve().parents[3]
+# The optional lab sits beside the repository unless WOT_GIM_WORKSPACE_ROOT names another folder (http_server.rs
+# applies the same rule).
+WORKSPACE = Path(os.environ.get("WOT_GIM_WORKSPACE_ROOT") or Path(__file__).resolve().parents[3]).resolve()
 LAB = WORKSPACE / "fsr41-lab"
 CLIENT = WORKSPACE / "FSR41-Replay-C1"
 SESSION = Path("fsr41-lab/gate-c/c3_session.py")
@@ -92,7 +94,8 @@ def _inside(path: Path, folder: Path) -> bool:
 def problem(game_dir: str, *, cached: bool = True, capture: bool = False) -> str:
     """Why the FSR replay (with F10 frames when capture is on) can't run, or "" when every check passes."""
     if not LAB.is_dir() or not CLIENT.is_dir():
-        return "The FSR 4.1 lab and its replay copy of the game aren't on this PC."
+        return (f"FSR 4.1 replays need the {LAB.name} and {CLIENT.name} folders, which aren't in {WORKSPACE}. "
+                "Set WOT_GIM_WORKSPACE_ROOT if they're elsewhere.")
     if sys.version_info < (3, 11):
         return "The FSR 4.1 lab needs Python 3.11 or newer."
     try:

@@ -282,7 +282,7 @@ python installer/build_installer.py              # build Windows installer (requ
 <details>
 <summary>FSR 4.1 Replay Lab (external dev workspace only)</summary>
 
-When external directories `fsr41-lab`, `fsr41-evaluation`, and `FSR41-Replay-C1` exist beside this repository, **Replays** reveals an **Open replays with FSR 4.1** switch (always off at startup; never used by normal play or shipped in installers).
+When external directories `fsr41-lab`, `fsr41-evaluation`, and `FSR41-Replay-C1` exist beside this repository (or in the folder named by `WOT_GIM_WORKSPACE_ROOT`), **Replays** reveals an **Open replays with FSR 4.1** switch (always off at startup; never used by normal play or shipped in installers).
 
 - Runs EU `2.4.2` replays inside the isolated `FSR41-Replay-C1` copy with AMD FSR 4.1.2 Native AA (`1440p`, TSSAA Maximum, AMD sharpening `0.15`, stock fallback on unverified maps).
 - Copies the replay and `mods\2.4.2.2` + `res_mods\2.4.2.2` (~1.7 GB) after hash/link verification and cleans up on exit.

@@ -8,6 +8,7 @@ import importlib
 import json
 import os
 import struct
+import subprocess
 import sys
 import tempfile
 import types
@@ -112,7 +113,14 @@ class FsrStatusTests(FakeLab):
             state = fsr_replay.status(str(self.live))
         self.assertFalse(state["installed"])
         self.assertFalse(state["available"])
-        self.assertIn("aren't on this PC", state["reason"])
+        self.assertIn(f"aren't in {self.root}. Set WOT_GIM_WORKSPACE_ROOT", state["reason"])
+
+    def test_workspace_root_can_be_named(self):
+        code = "from unified.replay_lab import fsr_replay as f; print(f.LAB, f.CLIENT, sep='|')"
+        for value, root in ((str(self.root), self.root), ("", Path(fsr_replay.__file__).resolve().parents[3])):
+            out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True,
+                                 cwd=Path(__file__).resolve().parents[1], env=os.environ | {"WOT_GIM_WORKSPACE_ROOT": value})
+            self.assertEqual(out.stdout.strip(), f"{root / 'fsr41-lab'}|{root / 'FSR41-Replay-C1'}")
 
     def test_changed_or_missing_runtime_files_are_rejected(self):
         observer = self.lab / "gate-c/replay-build/d3d11.dll"
@@ -552,7 +560,7 @@ class FsrRouteTests(FakeLab):
         with mock.patch.object(fsr_replay, "LAB", self.root / "absent"):
             st = fsr_replay.status(str(self.live))
             self.assertFalse(st["available"])
-            self.assertIn("aren't on this PC", st["reason"])
+            self.assertIn("WOT_GIM_WORKSPACE_ROOT", st["reason"])
 
 
 if __name__ == "__main__":
