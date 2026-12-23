@@ -267,7 +267,7 @@ Requires **Windows 10/11**, **Python 3.12**, **Rust (stable)**, and a World of T
 
 ```powershell
 pip install -r requirements.txt                  # numpy, pillow
-pip install -e .                                 # editable package install
+pip install -e .                                 # points at this checkout only; in another worktree set PYTHONPATH to it
 cargo build --manifest-path rust/Cargo.toml --release
 .\rust\target\release\wot-gim.exe                # launch Rust WebView2/tray host (or .\launch_unified.bat)
 

@@ -4,7 +4,7 @@
 
 Follow workspace `AGENTS.md`. Ship existing features in `2.0 Release`. Keep other work in Backlog unless requested. Fix scoped blockers only.
 
-- One feature per worktree. `pip install -e .` points at one checkout only, so set `PYTHONPATH` to your worktree before running a script by its file path.
+- One feature per worktree.
 - Commit before handoff.
 - Merge to `dev/2.0` only after checks pass.
 - Install only from `dev/2.0` through Apply.
