@@ -222,6 +222,7 @@ static const float LIGHT = 0.85, LIGHT_MIN = 0.008;            // lighting check
 static const int SAME_MOTION = 1;                                          // steps of surface()'s motion
 static const float EDGE_SPEED = 2;                                         // pixels per frame up to which a thin edge that the jitter missed is trusted to be still there
 static const uint THIN = 60;                                               // motion codes from here on: a thin line (hit, or missed 1, 2, 3 frames in a row) on a still pixel
+static const float MISSED_LIGHT = 1.3;                                      // LIGHT where an edge was in front last frame and is still trusted: the jitter missed it
 static const float THIN_LIGHT = 0.92, THIN_SPARK = 0.25;                   // LIGHT and SPARK there: most frames miss a line's glint
 static const float SMOKY = 0.003, SPARK = 0.035, MOVING_LIGHT = 3;         // particle cover that counts; light above the 3x3, as a share of what is left to 1; samples kept
 
@@ -235,6 +236,7 @@ void cs_constants()
     float3 left = float3(-1, 0, 1) - (jitter.x - 0.25), right = left - 0.5, upper = float3(-1, 0, 1) - (jitter.y - 0.25), lower = upper - 0.5;
     left = exp(-SPLAT * left * left); right = exp(-SPLAT * right * right);
     upper = exp(-SPLAT * upper * upper); lower = exp(-SPLAT * lower * lower);
+    left.z = right.x = upper.z = lower.x = 0;  // the far column or row weighs under 1 %: cs_resolve leaves it out
     float2 sum = float2(dot(left, 1), dot(right, 1));
     constantsOut[0] = float4(left, jitter.x);
     constantsOut[1] = float4(right, jitter.y);
@@ -248,13 +250,20 @@ RWTexture2D<unorm float4> colorOut : register(u0);
 RWTexture2D<uint> depthOut : register(u1);
 RWTexture2D<unorm float4> pointsOut : register(u2);
 static const uint GROUP = 16, SPAN = GROUP + 2;  // as in DispatchResolve()
-groupshared float tile[SPAN * SPAN];  // display lumas of the group's pixels and a border of one
+groupshared uint tile[SPAN * SPAN];  // half floats: depth over luma, whose sign says smoke
+float light(uint i) { return abs(f16tof32(tile[i])); }
 
-void fillTile(uint2 p, int2 corner, float3 toLuma)
+// Two by two pixels of the group and its border, from the block's upper left one.
+void fillBlock(uint2 p, int2 corner, float3 toLuma)
 {
-    int2 at = clamp(corner + int2(p), 0, int2(screen.xy) - 1);
-    float root = sqrt(min(dot(max(input.Load(int3(at, 0)).rgb, 1e-6), toLuma), 1e9));
-    tile[p.y * SPAN + p.x] = root / (1 + root);
+    float2 at = (corner + int2(p) + 1) * screen.zw;
+    float4 red = input.GatherRed(pointClamp, at), green = input.GatherGreen(pointClamp, at), blue = input.GatherBlue(pointClamp, at);
+    float4 root = sqrt(clamp(red * toLuma.x + green * toLuma.y + blue * toLuma.z, 1e-6, 1e9)), l = root / (1 + root);  // a NaN becomes 1e-6
+    float4 depths = abs(hiZ.GatherRed(pointClamp, at));
+    l = revealage.GatherRed(pointClamp, at) > SMOKY ? -l : l;
+    uint4 v = f32tof16(l) | f32tof16(depths) << 16;
+    uint i = p.y * SPAN + p.x;
+    tile[i] = v.w; tile[i + 1] = v.z; tile[i + SPAN] = v.x; tile[i + SPAN + 1] = v.y;
 }
 
 // One axis of the 4x4 old points. f = place of this pixel's first point between two old ones, odd = the old one is the second of
@@ -272,12 +281,11 @@ float largest(float4 v) { return max(max(v.x, v.y), max(v.z, v.w)); }
 
 // 10 bits of depth over 6 of motion, cut from half floats: the least is the nearest surface. The motion is one number that
 // rarely agrees for two directions: a sign and 4 steps an octave from 1/8 px, up to 4 px (codes 11 to 52).
-uint surface(float depth, float2 motion)
+uint surface(uint depth, float2 motion)  // depth: a half float in the upper 16 bits
 {
     float mix = motion.x + 0.618 * motion.y;
-    uint2 bits = f32tof16(float2(depth, min(abs(mix), 4) + 0.125));
-    uint steps = (bits.y >> 8) - 48;
-    return bits.x >> 5 << 6 | (mix < 0 ? 31 - steps : 32 + steps);
+    uint steps = (f32tof16(min(abs(mix), 4) + 0.125) >> 8) - 48;
+    return depth >> 21 << 6 | (mix < 0 ? 31 - steps : 32 + steps);
 }
 
 [numthreads(GROUP, GROUP, 1)]
@@ -287,24 +295,19 @@ void cs_resolve(uint3 id : SV_DispatchThreadID, uint3 local : SV_GroupThreadID, 
     float2 jitter = float2(left.w, right.w);
     int2 pixel = int2(id.xy), corner = pixel - int2(local.xy) - 1;
     float3 toLuma = LUMA * upper.w;
-    fillTile(local.xy + 1, corner, toLuma);
-    uint2 border = index < 2 * SPAN ? uint2(index >> 1, (index & 1) * (GROUP + 1)) : uint2((index & 1) * (GROUP + 1), (index >> 1) - SPAN + 1);
-    [branch] if (index < 2 * SPAN + 2 * GROUP) fillTile(border, corner, toLuma);  // top and bottom row, then the sides
+    [branch] if (index < SPAN * SPAN / 4) fillBlock(2 * uint2(index % (SPAN / 2), index / (SPAN / 2)), corner, toLuma);
     GroupMemoryBarrierWithGroupSync();
 
     // Closest surface of the 3x3, its motion, and whether the old picture shows this surface at all.
     float2 texel = screen.zw, uv = (pixel + 0.5) * texel;
-    float4 a = abs(hiZ.GatherRed(pointClamp, uv - 0.5 * texel));
-    float4 b = abs(hiZ.GatherRed(pointClamp, uv + 0.5 * texel));
-    float nearest = a.y;
-    int2 at = 0;
-    if (a.x < nearest) { nearest = a.x; at = int2(-1, 0); }
-    if (a.z < nearest) { nearest = a.z; at = int2(0, -1); }
-    if (a.w < nearest) { nearest = a.w; at = int2(-1, -1); }
-    if (b.x < nearest) { nearest = b.x; at = int2(0, 1); }
-    if (b.z < nearest) { nearest = b.z; at = int2(1, 0); }
-    if (b.y < nearest) { nearest = b.y; at = int2(1, 1); }
-    float front = nearest;
+    // Depth in the upper half, the place as two signed 2-bit numbers in the lower: the least is the nearest surface, and the middle wins a tie.
+    uint me = (local.y + 1) * SPAN + local.x + 1, own16 = tile[me];
+#define NEAR(i, x, y) (tile[i] & 0xffff0000 | (x & 3) | (y & 3) << 2)
+    uint near = min(min(own16 & 0xffff0000, NEAR(me - 1, -1, 0)), min(NEAR(me + 1, 1, 0), NEAR(me - SPAN, 0, -1)));
+    near = min(near, min(NEAR(me + SPAN, 0, 1), min(NEAR(me - SPAN - 1, -1, -1), NEAR(me + SPAN + 1, 1, 1))));
+    float4 a = f16tof32(own16 >> 16);
+    float nearest = f16tof32(near >> 16);
+    int2 at = int2(near << 30, near << 28) >> 30;
     float2 offset = velocity.Load(int3(pixel + at, 0)), ahead = offset;
     [branch] if (nearest < a.y * NEARER) {
         float2 own = velocity.Load(int3(pixel, 0));
@@ -315,8 +318,7 @@ void cs_resolve(uint3 id : SV_DispatchThreadID, uint3 local : SV_GroupThreadID, 
     bool valid = a.y > farNear.z * 1.0001 / farPlane.x && all(previous == saturate(previous));
     float2 move = offset * screen.xy;
     float speed = max(abs(move.x), abs(move.y));
-    uint now = surface(front, ahead * screen.xy);  // the front with its own motion, not this pixel's
-    depthOut[pixel] = now;
+    uint now = surface(near, ahead * screen.xy);  // the front with its own motion, not this pixel's
     uint4 last = lastSurface.GatherRed(pointClamp, previous);
     last.xy = min(last.xy, last.zw);
     uint then = min(last.x, last.y);
@@ -326,16 +328,17 @@ void cs_resolve(uint3 id : SV_DispatchThreadID, uint3 local : SV_GroupThreadID, 
     uint code = then & 63;
     bool behind = before < nearest * NEARER, thin = false;
     [branch] if (valid && (behind || code >= THIN)) {
-        bool alike = abs(int(code) - int(surface(front, move) & 63)) <= SAME_MOTION;
+        bool alike = abs(int(code) - int(surface(near, move) & 63)) <= SAME_MOTION;
         thin = speed <= REST_SPEED && (alike || code >= THIN);
-        [branch] if (thin) depthOut[pixel] = !behind ? now & ~63u | THIN : code == 63 ? now : then & ~63u | (max(code, THIN) + 1);
+        if (thin) now = !behind ? now & ~63u | THIN : code == 63 ? now : then & ~63u | (max(code, THIN) + 1);
         else if (behind && (speed > EDGE_SPEED || !alike)) valid = !uncovered(pixel, uv, before, offset);
     }
 
+    depthOut[pixel] = now;
     // The old picture. Smoke and fire have no motion vectors: where they are, and 3 frames on, it stays within this frame's 3x3.
     float4 old = 0;
     float2 oldHue = 0;
-    float smoky = revealage.Load(int3(pixel, 0)).x > SMOKY;
+    float smoky = (tile[me] >> 15) & 1;
     float samples = 0, oldMean = 0, oldSpread = 0;
     [branch] if (valid) {
         if (speed <= REST_SPEED) move = 0;
@@ -369,40 +372,37 @@ void cs_resolve(uint3 id : SV_DispatchThreadID, uint3 local : SV_GroupThreadID, 
 
     // This frame: mean and spread of the 3x3, luma of the pixel centre with the game's jitter weights, and the splat onto the points.
     const float3 weight[3] = { tapWeights[0].yzw, float3(tapWeights[1].x, tapWeights[0].x, tapWeights[1].y), float3(tapWeights[1].zw, tapWeights[2].x) };
-    float mean = 0, square = 0, high = 0, low = 1, centre = 0;
-    float2 top = 0, bottom = 0;
-    [unroll] for (int y = 0; y < 3; ++y) {
-        uint t = (local.y + y) * SPAN + local.x;
-        float3 row = float3(tile[t], tile[t + 1], tile[t + 2]);
-        centre += dot(row, weight[y]);
-        // Weights as in the mean of the old picture: 1 1 0 / 1 2 1 / 0 1 1, over 8.
-        if (y == 0) { mean = row.x + row.y; square = row.x * row.x + row.y * row.y; }
-        else if (y == 1) { mean += row.x + 2 * row.y + row.z; square += row.x * row.x + 2 * row.y * row.y + row.z * row.z; }
-        else { mean = 0.125 * (mean + row.y + row.z); square = 0.125 * (square + row.y * row.y + row.z * row.z); }
-        high = max(high, max(row.x, max(row.y, row.z)));
-        low = min(low, min(row.x, min(row.y, row.z)));
-        float2 sides = float2(dot(row, left.xyz), dot(row, right.xyz));
-        top += sides * upper[y];
-        bottom += sides * lower[y];
-    }
+    uint t = local.y * SPAN + local.x;
+    float3 r0 = float3(light(t), light(t + 1), light(t + 2)), r1 = float3(light(t + SPAN), light(t + SPAN + 1), light(t + SPAN + 2)), r2 = float3(light(t + 2 * SPAN), light(t + 2 * SPAN + 1), light(t + 2 * SPAN + 2));
+    // Weights as in the mean of the old picture: 1 1 0 / 1 2 1 / 0 1 1, over 8.
+    float mean = (r0.x + r0.y + r1.x + 2 * r1.y + r1.z + r2.y + r2.z) * 0.125;
+    float square = (r0.x * r0.x + r0.y * r0.y + r1.x * r1.x + 2 * r1.y * r1.y + r1.z * r1.z + r2.y * r2.y + r2.z * r2.z) * 0.125;
+    float high = max(max(max(r0.x, max(r0.y, r0.z)), max(r1.x, max(r1.y, r1.z))), max(r2.x, max(r2.y, r2.z)));
+    float low = min(min(min(r0.x, min(r0.y, r0.z)), min(r1.x, min(r1.y, r1.z))), min(r2.x, min(r2.y, r2.z)));
+    // The splat: each point gets its four nearest taps.
+    float2 s0 = float2(dot(r0.xy, left.xy), dot(r0.yz, right.yz)), s1 = float2(dot(r1.xy, left.xy), dot(r1.yz, right.yz)), s2 = float2(dot(r2.xy, left.xy), dot(r2.yz, right.yz));
+    float4 sum = float4(s0 * upper.x + s1 * upper.y, s1 * lower.y + s2 * lower.z);
+    float4 total = constants[4];
     float spread = sqrt(max(square - mean * mean, 0));
-    float4 sum = float4(top, bottom), total = constants[4];
 
     // Did the light change here?
     float change = abs(mean - oldMean), most = max(spread, oldSpread);
-    float same = saturate(2 - change / ((thin ? THIN_LIGHT : LIGHT) * most + LIGHT_MIN));
+    float same = saturate(2 - change / ((thin ? THIN_LIGHT : behind && speed <= EDGE_SPEED ? MISSED_LIGHT : LIGHT) * most + LIGHT_MIN));
     float count = samples * same * same * same;
     // Smoke stays within this frame's 3x3; old light far above it was a spark or a snowflake, which has neither motion nor cover.
     float brightest = largest(old), limit = lerp(high, 1, smoky > 0.1 ? 0 : thin ? THIN_SPARK : SPARK);  // also stops small lamps from glowing where the filter overshoots
     if (brightest > limit || smoky > 0.1) count = min(count, MOVING_LIGHT);
     old = clamp(old, smoky > 0.1 ? low : 0, limit);
-    if (count * OLD < 0.003) { sum += 0.1 * centre; total += 0.1; count = 0; }
+    [branch] if (count * OLD < 0.003) {  // the pixel centre with the game's jitter weights
+        sum += 0.1 * (dot(r0, weight[0]) + dot(r1, weight[1]) + dot(r2, weight[2])); total += 0.1; count = 0;
+    }
     high = clamp(brightest, high, limit);  // never above any sample, not by rounding either: 1/255 is a lot of light near white
     high += high > 0.85 ? -0.5 / 255 : 0.5 / 255;
     // Without a dither that takes every value in every pixel, a slow average stops short of the picture, by a different
     // amount in each pixel: a grid on sky and snow once the camera stands still.
     float phase = dot(float2(pixel), float2(0.75487766, 0.56984029)) + lower.w;
-    float4 dither = (frac(phase + float4(0, 0.5, 0.75, 0.25)) - 0.5) / 255;
+    float noise = frac(phase) - 0.5;
+    float4 dither = noise * float4(1, -1, -1, 1) / 255;
     pointsOut[pixel] = saturate(min((old * count * OLD + sum) / (count * OLD + total) + dither, high));
 
     // Hue: two linear reads either side of the pixel centre. Old hues stay between theirs.
@@ -411,20 +411,21 @@ void cs_resolve(uint3 id : SV_DispatchThreadID, uint3 local : SV_GroupThreadID, 
     float2 ha = ca.xy / dot(ca, 1), hb = cb.xy / dot(cb, 1);
     count = round(count + 1);
     float2 hue = lerp(clamp(oldHue, min(ha, hb) - 0.01, max(ha, hb) + 0.01), 0.5 * (ha + hb), 1 / count);
-    colorOut[pixel] = float4(hue + (frac(phase + float2(0, 0.5)) - 0.5) / 1023, count / 32, smoky);
+    colorOut[pixel] = float4(hue + noise * float2(1, -1) / 1023, count / 32, smoky);
 }
 
-// 2x -> 1x Gaussian of the points, optional RCAS on their lumas, hue, back to HDR.
+// 2x -> 1x filter of the points, optional RCAS on their lumas, hue, back to HDR. A long average is smooth, so it takes the full
+// Gaussian (sigma 0.55 px); a short one in motion was already softened by the way back and gets a narrower filter.
 float4 ps_output_points(float4 pos : SV_Position) : SV_Target
 {
     int3 p = int3(pos.xy, 0);
-    const float k = 1.0 / (2.0 * 0.55 * 0.55), wIn = exp(-k * 0.0625), wOut = exp(-k * 0.5625);
-    const float wCC = wIn * wIn, wSide = wOut * wIn;
     uint2 size;
     oldPoints.GetDimensions(size.x, size.y);
     int2 before = max(p.xy - 1, 0), after = min(p.xy + 1, int2(size) - 1);  // past the edge a Load gives black
     float4 c = oldPoints.Load(p), l = oldPoints.Load(int3(before.x, p.yz)), r = oldPoints.Load(int3(after.x, p.yz)), u = oldPoints.Load(int3(p.x, before.y, 0)), d = oldPoints.Load(int3(p.x, after.y, 0));
-    float luma = (wCC * dot(c, 1) + wSide * (l.y + l.w + r.x + r.z + u.z + u.w + d.x + d.y)) / (4 * wCC + 8 * wSide);
+    float4 kept = input.Load(p);  // hue, samples / 32
+    float count = kept.z * 32, side = lerp(0.3, 0.4375, count < 2.5 ? 1 : saturate((count - 10.5) / 12));  // a new pixel is one noisy splat
+    float luma = (dot(c, 1) + side * (l.y + l.w + r.x + r.z + u.z + u.w + d.x + d.y)) / (4 + 8 * side);
     [branch] if (sharpness > 0) {  // RCAS on the lumas
         float4 near = float4(dot(u, 0.25), dot(l, 0.25), dot(r, 0.25), dot(d, 0.25));
         float low = min(min(near.x, near.y), min(near.z, near.w)), high = max(max(near.x, near.y), max(near.z, near.w));
@@ -434,8 +435,7 @@ float4 ps_output_points(float4 pos : SV_Position) : SV_Target
         lobe *= 1 - 0.5 * noise;
         luma = max((lobe * dot(near, 1) + luma) / (4 * lobe + 1), 0);
     }
-    float3 hue = float3(input.Load(p).xy, 0);
-    hue.z = max(1 - hue.x - hue.y, 0);
+    float3 hue = float3(kept.xy, max(1 - kept.x - kept.y, 0));
     float inverse = 1 / max(1 - luma, 0.001);
     return float4(hue * (luma / max(dot(hue, LUMA), 0.05) * luma * inverse * inverse * history.Load(int3(0, 0, 0)).x / toneMapper.x), 0);
 }
