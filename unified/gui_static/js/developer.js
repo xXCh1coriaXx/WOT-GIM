@@ -18,12 +18,15 @@ function detachEngineering() {
 }
 
 async function checkEngineering(epoch) {
+  let retry = true;
   try {
-    const { connected } = await apiFetch("/api/engineering");
+    const { connected, configured } = await apiFetch("/api/engineering");
+    // Only the launching environment can select a connector. Without one, no polling.
+    retry = configured !== false;
     if (epoch !== generation) return;
     if (!connected) return detachEngineering();
     if (!disconnect) {
-      const extension = await import("/api/engineering/ui.js");
+      const extension = await import("/api/engineering/ui.js?mount=" + Date.now());
       if (epoch !== generation) return;
       const style = document.createElement("link");
       style.rel = "stylesheet";
@@ -34,9 +37,10 @@ async function checkEngineering(epoch) {
       state.engineering = true;
       renderReplayModes();
     }
-    timer = setTimeout(() => checkEngineering(epoch), 5000);
   } catch {
     if (epoch === generation) detachEngineering();
+  } finally {
+    if (retry && epoch === generation) timer = setTimeout(() => checkEngineering(epoch), 5000);
   }
 }
 

@@ -118,7 +118,9 @@ class InspectorRouteTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Install RenderDoc"):
                 self.tools.action(self.cfg, {"action": "launch_capture", "replay": replay.name})
             renderdoc.return_value = True
-            self.tools.action(self.cfg, {"action": "launch_capture", "replay": replay.name})
+            self.tools.action(self.cfg, {"action": "launch_capture", "replay": replay.name},
+                              config_path=str(self.root / "config.json"))
+            self.assertEqual(launch.call_args.args[0][-4:-2], ["--config", str(self.root / "config.json")])
             self.assertEqual(launch.call_args.args[0][2:6], ["-m", "unified.inspector.capture_session", str(self.root), str(replay)])
             self.assertEqual(launch.call_args.args[0][-2:], ["--capture", str(self.root / "frame_captures")])
             self.tools.action(self.cfg, {"action": "launch_capture", "replay": replay.name, "mods": False})

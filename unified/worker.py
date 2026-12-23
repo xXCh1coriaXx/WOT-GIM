@@ -890,7 +890,7 @@ def _run_inspector_action(args: argparse.Namespace, emitter: _JsonLineEmitter) -
         pass
 
     cfg = load_and_migrate_config(args.config)
-    res = capture_tools_for(_DummyServer()).action(cfg, payload)
+    res = capture_tools_for(_DummyServer()).action(cfg, payload, config_path=args.config)
     emitter.emit("result", ok=True, message="ok", data=res)
     return 0
 

@@ -779,7 +779,9 @@ fn handle_get(
         "/api/session" => send_json(stream, 200, &json!({"token": state.session_token}), false, close),
 
         "/api/engineering" => send_json(stream, 200, &json!({
-            "connected": engineering(state, &json!({"op":"status"})).is_some()
+            "connected": engineering(state, &json!({"op":"status"})).is_some(),
+            "configured": std::env::var_os("WOT_GIM_ENGINEERING_CONNECTOR").is_some_and(|p| !p.is_empty())
+                && developer_enabled(state)
         }), false, close),
         "/api/engineering/ui.js" | "/api/engineering/ui.css" => {
             let js = req.path.ends_with(".js");

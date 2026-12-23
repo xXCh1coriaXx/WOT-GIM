@@ -72,6 +72,19 @@ class DeveloperModeTests(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("Developer mode is off", result.stdout)
 
+    def test_detached_helper_rejects_stale_args_before_touching_files(self):
+        for config in ([], ["--config", str(self.cfg)]):
+            result = subprocess.run(
+                [sys.executable, "-B", "-m", "unified.inspector.capture_session", str(self.game),
+                 "fixture.wotreplay", str(self.game / "status.json"), str(self.root / "mods"),
+                 *config, "--capture", str(self.frames)], capture_output=True, text=True, timeout=15,
+                env=os.environ | self.env,
+            )
+            self.assertEqual(result.returncode, 2)
+            self.assertIn("Developer mode is off", result.stderr)
+            self.assertEqual(list(self.game.iterdir()), [])
+            self.assertEqual(self.frame.read_bytes(), b"fixture")
+
     def test_capture_helper_never_starts_when_disabled(self):
         with mock.patch.object(capture_api, "_replay", return_value=self.game / "fixture.wotreplay"), \
              mock.patch.object(capture_api.subprocess, "Popen") as launch:

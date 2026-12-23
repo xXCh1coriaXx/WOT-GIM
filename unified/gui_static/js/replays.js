@@ -64,6 +64,7 @@ import { confirmDialog, pollGameRunning } from "./shell.js";
     const el = $("replayStatus");
     if (!text) {
       el.innerHTML = "";
+      delete el.dataset.rawMessage;
       el.title = "";
       el.hidden = true;
       return;
@@ -293,8 +294,10 @@ import { confirmDialog, pollGameRunning } from "./shell.js";
     renderReplayList();
     let started = false;
     try {
-      state.f10Info = await apiFetch("/api/inspector", { method: "POST", body: JSON.stringify(
+      const info = await apiFetch("/api/inspector", { method: "POST", body: JSON.stringify(
         { action: "launch_capture", replay: path, mods: state.replayMods !== false }) });
+      if (!state.developerMode) return;
+      state.f10Info = info;
       started = true;
       showF10Capture();
       setTimeout(pollGameRunning, 3000);
@@ -373,7 +376,7 @@ import { confirmDialog, pollGameRunning } from "./shell.js";
 
   // Opening a replay starts the game, so it takes a click on a row, and only one start at a time.
   async function openReplay(path) {
-    if (!path || state.replayOpening) return;
+    if (!path || state.replayOpening || state.modeSaving) return;
     if (state.gameRunning === true) {
       setReplayStatus("World of Tanks is already running. Close it to open a replay.");
       return;
