@@ -87,11 +87,11 @@ function openComparisonModal(nextState, renderFn) {
 }
 
 // Fixed offline captures. Never use the active graphics draft or texture cache.
-// What the app installs (V7), sharpness 0: the 7th of 8 captured frames in a row, camera moving.
+// What the app installs (V7), sharpness 5. The 7th of 8 captured frames in a row.
 const TAA_SCENES = [
-  { file: "Branches", frame: 28511, name: "Swamp · Trees against the sky" },
-  { file: "Camera", frame: 13397, name: "Swamp · Tank and branches" },
-  /* full gallery */ { file: "Marsh", frame: 21013, name: "Swamp · Grass and far trees" },
+  { file: "Glacier", frame: 13081, name: "Glacier · Tank on ice, camera still" },
+  { file: "Cliff", frame: 12409, name: "Cliff · Rocks and ruins, camera moving" },
+  { file: "Swamp", frame: 28511, name: "Swamp · Trees against the sky, camera moving" },
 ];
 
 const SSR_V34_SCENES = [
@@ -155,7 +155,7 @@ async function renderTaaComparison(scene) {
   if (!before.value) messages.push(left + " preview unavailable.");
   if (!after.value) messages.push(right + " preview unavailable.");
   finalizeComparisonImages(ui, before.value, left, after.value, right, messages);
-  ui.details.textContent = "Offline preview · Game color grading · Frame " + scene.frame + " · 2560 × 1369 · " + ui.details.textContent;
+  ui.details.textContent = "Offline preview · Game color grading · Frame " + scene.frame + " · V7 sharpness 5 · " + ui.details.textContent;
 }
 
 export function openTextureComparison(textures, index) {
