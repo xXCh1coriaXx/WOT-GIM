@@ -6,6 +6,7 @@ from io import BytesIO
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import struct
 import subprocess
@@ -551,6 +552,8 @@ def run_fast_taa_test(out_dll: Path, out_test: Path, client: Path) -> None:
 SSR_FXO_PATH = "shaders/std_effects/ssr.10.dx11.fxo"
 BLUR_FXO_PATH = "shaders/auxiliary/bilateral_blur.10.dx11.fxo"
 WATER_PROBE_FXO_PATH = "shaders/water/water_probe.10.dx11.fxo"
+WATER_DEPTH_FXO_PATH = "shaders/water/depth_flat.10.dx11.fxo"
+STRETCH_FXO_PATH = "shaders/system/stretch_rect.10.dx11.fxo"
 
 
 def run_ssr_v34_test(out_dll: Path, out_test: Path, client: Path) -> None:
@@ -563,6 +566,10 @@ def run_ssr_v34_test(out_dll: Path, out_test: Path, client: Path) -> None:
             blur_stages = extract_stages(fxo.read("effect"))
         with ZipFile(BytesIO(pkg.read(WATER_PROBE_FXO_PATH))) as fxo:
             water_stages = extract_stages(fxo.read("effect"))
+        with ZipFile(BytesIO(pkg.read(WATER_DEPTH_FXO_PATH))) as fxo:
+            water_depth_stages = extract_stages(fxo.read("effect"))
+        with ZipFile(BytesIO(pkg.read(STRETCH_FXO_PATH))) as fxo:
+            filter_copy = extract_stages(fxo.read("effect"))[1]
     for enabled in (1, 0):
         with TemporaryDirectory(prefix="eu_shadow_proxy_ssr34_") as tmp_dir:
             tmp = Path(tmp_dir)
@@ -572,7 +579,10 @@ def run_ssr_v34_test(out_dll: Path, out_test: Path, client: Path) -> None:
             (tmp / "trace.dxbc").write_bytes(ssr_stages[8])
             (tmp / "resolve.dxbc").write_bytes(ssr_stages[2])
             (tmp / "filter_down.dxbc").write_bytes(ssr_stages[1])
-            (tmp / "filter_blur.dxbc").write_bytes(blur_stages[147])
+            (tmp / "filter_copy.dxbc").write_bytes(filter_copy)
+            (tmp / "filter_blur_h.dxbc").write_bytes(blur_stages[147])
+            (tmp / "filter_blur_v.dxbc").write_bytes(blur_stages[447])
+            (tmp / "half_depth_water.dxbc").write_bytes(water_depth_stages[1])
             (tmp / "water_merge.dxbc").write_bytes(water_stages[4])
             (tmp / "eu_shadow_proxy.ini").write_text(
                 f"[ShadowProxy]\nEnabled=1\nSSRv34={enabled}\nLogLevel=2\n",
@@ -591,6 +601,10 @@ def run_ssr_v34_test(out_dll: Path, out_test: Path, client: Path) -> None:
                 ):
                     if line not in log:
                         raise RuntimeError(f"SSR v3.4 log lacks: {line}\n{log}")
+                # Frame 2 and 4 follow a frame of the same size; 1, 3 (resize), 5 (idle frame) and 6 (resize) do not.
+                history = re.findall(r"SSR v3\.4 history: (\w+)", log)
+                if history != ["off", "on", "off", "on", "off"]:
+                    raise RuntimeError(f"SSR v3.4 history is wrong across frames: {history}\n{log}")
                 if "SSR v3.4 off" in log or "SSR v3.4 skipped" in log:
                     raise RuntimeError(f"SSR v3.4 fell back to stock SSR in test:\n{log}")
             else:

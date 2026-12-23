@@ -128,6 +128,7 @@ private:
     bool m_depthWritten = false;
     bool m_historyValid = false;
     bool m_resetCam = true;
+    int m_historyLogged = -1;
 
     UINT m_fullW = 0;
     UINT m_fullH = 0;
