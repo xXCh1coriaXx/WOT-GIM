@@ -20,6 +20,8 @@ from collections import Counter
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+# This checkout's own packages, not ones installed from another folder.
+sys.path.insert(0, str(ROOT))
 
 from frame_inspector import engine, shaders  # noqa: E402
 

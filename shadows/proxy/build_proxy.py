@@ -13,7 +13,9 @@ import sys
 from tempfile import TemporaryDirectory
 from zipfile import ZipFile
 
-from shadows.build import write_atomic
+# This checkout's own packages, not ones installed from another folder.
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from shadows.build import write_atomic  # noqa: E402
 
 PROJECT_DIR = Path(__file__).resolve().parent.parent
 PROXY_DIR = PROJECT_DIR / "proxy"

@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- **Development:** the optional FSR 4.1 replay lab can live in another folder, named by `WOT_GIM_WORKSPACE_ROOT`. When it is missing, the status names the folder that was searched. Replay sessions now always use their own checkout's code.
+- **Development:** the optional FSR 4.1 replay lab can live in another folder, named by `WOT_GIM_WORKSPACE_ROOT`. When it is missing, the status names the folder that was searched. Replay sessions, the proxy and CPU optimizer builds and the Frame Inspector tool now always use their own checkout's code.
 - **Fixes:** a folder given as a Windows short name (`NAME~1`) is no longer taken for a junction, which skipped the cleanup after moving storage. With no dedicated graphics memory the app now reports the `stock` streaming profile, as the builder does.
 - **Fixes:** an outdated Graphics pack or Camera Studio package (after a settings change or an app update) is now offered for rebuild instead of showing as up to date. A game folder first seen without its packages is detected again once they appear.
 - **TAA V6** (named **Fast anti-aliasing** before; off by default, latest fixes not yet tested in game): every pixel now keeps four brightness points, so leaves, branches and wires stay finer and flicker less while the camera moves. Thin tank antennas no longer leave copies in camera turns or flicker while standing still. On an RX 9070 XT at 2560×1369 it takes 0.183 ms, the game's own pass 0.199 ms and the previous version 0.168 ms. It uses about 70 MB of video memory at 1440p. If its shaders or textures cannot be created, the previous version runs. **Compare TAA** shows it against the game's anti-aliasing on three captured scenes.
