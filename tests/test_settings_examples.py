@@ -50,6 +50,8 @@ class NativeSettingsTests(unittest.TestCase):
         # Status compares the installed DLL with the app's own when that is built.
         dll = spg.DIST_PROXY_DLL
         (game / "win64/d3d11.dll").write_bytes(dll.read_bytes() if dll.is_file() else b"dll")
+        dll = spg.DIST_CPU_OPT_DLL
+        (game / "win64/version.dll").write_bytes(dll.read_bytes() if dll.is_file() else b"dll")
         (game / "version.xml").write_text(f"<version.xml><version> {version} </version></version.xml>", encoding="utf-8")
         return game
 
@@ -60,7 +62,8 @@ class NativeSettingsTests(unittest.TestCase):
                               caster_bias_scale=0.2, caster_fixed_cancel=0.0001, extended_shadow_detail=False,
                               target_shadow_focus=False)
         with (mock.patch.object(spg, "inspect_exe_binary", return_value=exe),
-              mock.patch.object(spg, "proxy_artifact_status", return_value=(True, True))):
+              mock.patch.object(spg, "proxy_artifact_status", return_value=(True, True)),
+              mock.patch.object(spg, "cpu_opt_artifact_status", return_value=(True, True))):
             return vu._native_shadow_facts(str(game), normalize_shadows(shadows), client_version=version)[0]
 
     def test_examples_cover_the_schema_limits(self):
@@ -88,6 +91,53 @@ class NativeSettingsTests(unittest.TestCase):
                 save_ini(ini, apply.call_args.args[2])
                 self.assertIn(f"{ini_key}={case['want']}\n", ini.read_text(encoding="utf-8"))
                 self.assertEqual(getattr(load_ini(ini), key), case["want"])
+
+    def test_python_repairs_saved_switches(self):
+        for case in EXAMPLES["saved_switches"]:
+            with self.subTest(case["name"]):
+                self.assertLessEqual(case["want"].items(), normalize_shadows(case["shadows"]).items())
+
+    def test_python_reads_the_cpu_optimizer_ini_as_it_does(self):
+        ini = self.tmp / "wot_cpu_opt.ini"
+        self.assertEqual(vu._cpu_opt_ini(ini), (False, 1))
+        for case in EXAMPLES["cpu_ini"]:
+            with self.subTest(case["name"]):
+                ini.write_bytes(case["text"].encode())
+                enabled, level = vu._cpu_opt_ini(ini)
+                self.assertEqual((enabled, level > 0), (case["enabled"], case["logs"]))
+
+    def test_apply_keeps_and_updates_an_ini_in_any_windows_encoding(self):
+        ini = self.tmp / "eu_shadow_proxy.ini"
+        for encoding in ("utf-8", "utf-8-sig", "utf-16", "cp1252"):
+            with self.subTest(encoding):
+                ini.write_bytes("[ShadowProxy]\n; caf\u00e9\nAtlasScale=2\nTAAJitter=16\n".encode(encoding))
+                if encoding != "utf-8-sig":  # the mark hides the section, for the game too
+                    self.assertEqual(load_ini(ini).atlas_scale, 2)
+                save_ini(ini, ProxySettings(atlas_scale=4, tree_shadow_distance=20.0))
+                text = ini.read_text(encoding="utf-8")
+                self.assertTrue(text.startswith("[ShadowProxy]\n; caf\u00e9\nAtlasScale=4\nTAAJitter=16\n"), text)
+                self.assertEqual((load_ini(ini).atlas_scale, load_ini(ini).tree_shadow_distance), (4, 20.0))
+
+    def test_a_bad_saved_value_is_repaired_but_never_accepted(self):
+        config = self.tmp / "config.json"
+        bad = {"taa_sharpness": 11, "atlas_scale": "abc", "fast_taa": "true", "diagnostic_logs": 0}
+        repaired = {"taa_sharpness": 10, "atlas_scale": 3, "fast_taa": False, "diagnostic_logs": True}
+        config.write_text(json.dumps({"schema_version": 1, "game_dir": str(self.tmp), "tanks": [], "shadows": bad}),
+                          encoding="utf-8")
+        with RustHostServer(config, data_dir=self.tmp) as host:
+            def save(patch):
+                got = host.request("GET", "/api/config", auth=True)[1]
+                self.assertLessEqual(repaired.items(), got["config"]["shadows"].items())
+                body = {"base_revision": got["revision"], "base": got["config"], "patch": patch}
+                return host.request("PATCH", "/api/config", body=body, auth=True)[0]
+
+            for key, value in bad.items():
+                with self.subTest(key):
+                    self.assertEqual(save({"shadows": {key: value}}), 400)
+            self.assertEqual(json.loads(config.read_text(encoding="utf-8"))["shadows"], bad)  # nothing written yet
+            self.assertEqual(save({"e_cores_only": False}), 200)
+        saved = json.loads(config.read_text(encoding="utf-8"))["shadows"]
+        self.assertLessEqual(repaired.items(), saved.items())
 
     def test_python_reads_the_ini_as_the_proxy_does(self):
         ini = self.tmp / "eu_shadow_proxy.ini"
@@ -146,6 +196,11 @@ class NativeSettingsTests(unittest.TestCase):
         cases += [(c["name"], {**no_atlas, **c["shadows"]}, f"[ShadowProxy]\nAtlasScale={ini_value}\n{ON_INI}".encode(),
                    ini_value == c["want"]) for c in EXAMPLES["saved_atlas"] for ini_value in (2, 3, 4)]
         cases += [(c["name"], {**ON, **c["shadows"]}, ini_bytes(c), c["matches"]) for c in EXAMPLES["folders"]]
+        # A repaired switch against an INI with the repaired value.
+        cases += [(c["name"], {**ON, "fast_taa": False, **c["shadows"]},
+                   f"[ShadowProxy]\nFastTAA={int(c['want'].get('fast_taa', False))}\n"
+                   f"LogLevel={int(c['want'].get('diagnostic_logs', True))}\n{ON_INI}".encode(), True)
+                  for c in EXAMPLES["saved_switches"] if c["want"].keys() <= {"fast_taa", "diagnostic_logs"}]
 
         def write(shadows):
             config.write_text(json.dumps({"schema_version": 1, "game_dir": str(game), "tanks": [], "shadows": shadows}),
@@ -166,6 +221,24 @@ class NativeSettingsTests(unittest.TestCase):
                     # The stand-in EXE is a mismatch for the host; the Python check mocks its inspection.
                     self.assertNotIn("Client v", rust["blocked_reason"])
                     self.assertEqual(python["blocked_reason"], "")
+
+    def test_status_and_verification_agree_on_the_cpu_optimizer(self):
+        game, config = self.game(), self.tmp / "config.json"
+        ini = game / "win64/wot_cpu_opt.ini"
+        (game / "win64/eu_shadow_proxy.ini").write_text("[ShadowProxy]\n" + ON_INI, encoding="utf-8")
+        config.write_text("{}", encoding="utf-8")
+        with RustHostServer(config, data_dir=self.tmp, game_dir=game) as host:
+            for logs in (True, False):
+                shadows = {**ON, "cpu_opt": True, "diagnostic_logs": logs}
+                config.write_text(json.dumps({"schema_version": 1, "game_dir": str(game), "tanks": [],
+                                              "shadows": shadows}), encoding="utf-8")
+                for case in EXAMPLES["cpu_ini"]:
+                    with self.subTest(case["name"], logs=logs):
+                        ini.write_bytes(case["text"].encode())
+                        rust = host.request("GET", "/api/status?diagnostics=0", auth=True)[1]["native_shadow"]
+                        matches = case["enabled"] and case["logs"] == logs
+                        self.assertEqual(rust["cpu_opt_matches"], matches, "Rust status")
+                        self.assertEqual(self.python_check(game, shadows)["cpu_opt_matches"], matches, "Python verification")
 
     def test_an_unsupported_client_blocks_both(self):
         game, config = self.game("v.9.9.9.9 #1"), self.tmp / "config.json"

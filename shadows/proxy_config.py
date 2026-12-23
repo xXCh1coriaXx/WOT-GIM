@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import codecs
 import ctypes
 import math
 import re
@@ -24,6 +25,17 @@ def _proxy_int(ini_path: Path, key: str, default: int) -> int:
     read = ctypes.windll.kernel32.GetPrivateProfileIntW
     read.restype = ctypes.c_uint32
     return read("ShadowProxy", key, default, str(ini_path.absolute()))
+
+
+def _ini_text(ini_path: Path) -> str:
+    """The INI's text in the encodings Windows reads. A UTF-8 mark is kept: it hides a section on the first line."""
+    raw = ini_path.read_bytes()
+    if raw.startswith(codecs.BOM_UTF16_LE):
+        return raw.decode("utf-16", errors="replace")
+    try:
+        return raw.decode("utf-8")
+    except UnicodeDecodeError:
+        return raw.decode("mbcs", errors="replace")
 
 
 def _clamp_float(val: float, lo: float, hi: float) -> float:
@@ -71,7 +83,7 @@ def load_ini(ini_path: Path) -> ProxySettings:
         return s
     kv: dict[str, str] = {}
     in_section = False
-    for raw_line in ini_path.read_text(encoding="utf-8", errors="replace").splitlines():
+    for raw_line in _ini_text(ini_path).splitlines():
         line = raw_line.strip()
         if not line or line.startswith((";", "#")):
             continue
@@ -149,7 +161,7 @@ def save_ini(ini_path: Path, s: ProxySettings) -> None:
     }
 
     source = ini_path if ini_path.is_file() else DIST_PROXY_INI
-    lines = source.read_text(encoding="utf-8-sig").splitlines() if source.is_file() else []
+    lines = _ini_text(source).removeprefix("\ufeff").splitlines() if source.is_file() else []
     if not any(line.strip().casefold() == "[shadowproxy]" for line in lines):
         lines.extend(("", "[ShadowProxy]"))
 

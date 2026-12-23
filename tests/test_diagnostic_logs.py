@@ -38,9 +38,9 @@ class DiagnosticLogsTests(unittest.TestCase):
     def test_cpu_ini_status_reads_log_level(self):
         with tempfile.TemporaryDirectory() as tmp:
             ini = Path(tmp) / "wot_cpu_opt.ini"
-            self.assertEqual(vu._cpu_opt_ini_log_level(ini), 1)
+            self.assertEqual(vu._cpu_opt_ini(ini)[1], 1)
             ini.write_bytes(spg.cpu_opt_ini_with_log_level(spg.DIST_CPU_OPT_INI.read_bytes(), 0))
-            self.assertEqual(vu._cpu_opt_ini_log_level(ini), 0)
+            self.assertEqual(vu._cpu_opt_ini(ini)[1], 0)
 
 
 if __name__ == "__main__":

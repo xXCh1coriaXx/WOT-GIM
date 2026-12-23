@@ -65,6 +65,16 @@ def shadow_int(shadows: Dict[str, Any], key: str) -> int:
     return max(opt["allowed_values"][0], min(opt["allowed_values"][-1], value))
 
 
+def repair_shadows(raw: Dict[str, Any]) -> Dict[str, Any]:
+    """The known settings of a saved profile, each with a value the app could have saved: see shadow_int, and an
+    on/off setting that is not true or false gets its default."""
+    return {
+        opt["key"]: shadow_int(raw, opt["key"]) if opt["type"] == "int"
+        else raw[opt["key"]] if type(raw[opt["key"]]) is bool else opt["default"]
+        for opt in _OPTIONS if opt["key"] in raw
+    }
+
+
 # Config & texture exports
 _MODELS = CONFIG_TEXTURE_SCHEMA["fixed_models"]
 DEFAULT_AM_MODEL: str = str(_MODELS["am"])

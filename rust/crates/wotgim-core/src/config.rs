@@ -5,7 +5,7 @@ use crate::error::AppResult;
 use crate::paths::{normalize_paths_value, normalize_ui_prefs_value};
 use crate::schema::{
     config_texture_schema, current_schema_version, default_shadows_map as schema_default_shadows_map, graphics_schema,
-    native_feature_keys, reserved_wotmods_lower,
+    native_feature_keys, repair_shadows, reserved_wotmods_lower,
 };
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
@@ -73,12 +73,7 @@ pub fn default_shadows_map() -> Map<String, Value> {
 pub fn normalize_shadows(raw: Option<&Value>) -> Map<String, Value> {
     let mut shadows = default_shadows_map();
     if let Some(obj) = raw.and_then(|v| v.as_object()) {
-        let known_keys: Vec<String> = shadows.keys().cloned().collect();
-        for key in known_keys {
-            if let Some(val) = obj.get(&key) {
-                shadows.insert(key, val.clone());
-            }
-        }
+        shadows.extend(repair_shadows(obj));
         if !obj.contains_key("sniper_shadow_focus") {
             let atlas = shadows.get("universal_atlas").and_then(Value::as_bool).unwrap_or(false);
             shadows.insert("sniper_shadow_focus".into(), Value::Bool(atlas));
@@ -614,26 +609,21 @@ pub fn validate_and_normalize_config(cfg_data: &mut Value, current: &Value) -> R
     obj.insert("am_model".into(), Value::String(DEFAULT_AM_MODEL.into()));
     obj.insert("anm_model".into(), Value::String(DEFAULT_ANM_MODEL.into()));
 
+    // Checked as sent: normalize_shadows repairs what an old or hand-edited file holds, not what is being saved.
+    for opt in &graphics_schema().options {
+        let Some(value) = obj.get("shadows").and_then(|s| s.get(&opt.key)) else { continue };
+        let valid = match opt.kind.as_str() {
+            "int" => value.as_i64().is_some_and(|n| opt.allowed_values.contains(&n)),
+            _ => value.is_boolean(),
+        };
+        if !valid {
+            return Err(match opt.key.as_str() {
+                "atlas_scale" => "Atlas scale must be 2, 3, or 4".into(),
+                key => format!("Invalid shadow setting: {key}"),
+            });
+        }
+    }
     let shadows = normalize_shadows(obj.get("shadows"));
-    let atlas_ok = shadows
-        .get("atlas_scale")
-        .and_then(|v| v.as_i64())
-        .map(|n| matches!(n, 2 | 3 | 4))
-        .unwrap_or(false);
-    if !atlas_ok {
-        return Err("Atlas scale must be 2, 3, or 4".into());
-    }
-    for opt in graphics_schema().options.iter().filter(|o| o.kind == "int" && !o.allowed_values.is_empty()) {
-        let value = shadows.get(&opt.key).and_then(Value::as_i64);
-        if !value.is_some_and(|n| opt.allowed_values.contains(&n)) {
-            return Err(format!("Invalid shadow setting: {}", opt.key));
-        }
-    }
-    for (k, def_v) in default_shadows_map() {
-        if def_v.is_boolean() && !shadows.get(&k).map(|v| v.is_boolean()).unwrap_or(false) {
-            return Err(format!("Invalid shadow setting: {k}"));
-        }
-    }
     obj.insert("shadows".into(), Value::Object(shadows));
 
     if let Some(p) = obj.get("paths") {

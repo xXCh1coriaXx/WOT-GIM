@@ -330,7 +330,8 @@ def sweep_stale_sync_temps(directory: str, max_age_sec: float = _STALE_TMP_AGE_S
         try:
             if entry.is_symlink() or not entry.is_file():
                 continue
-            if entry.stat().st_mtime > cutoff:
+            # A file written this instant can be dated just after the clock, so age 0 takes every file.
+            if max_age_sec > 0 and entry.stat().st_mtime > cutoff:
                 continue
             os.unlink(entry.path)
             removed.append(name)

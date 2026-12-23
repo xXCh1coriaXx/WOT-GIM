@@ -228,23 +228,21 @@ def _cpu_opt_status_cached(spg: Any, dll_path: Path) -> tuple[bool, bool]:
     return _artifact_status_cached(_NATIVE_CPU_OPT_CACHE, spg.cpu_opt_artifact_status, getattr(spg, "DIST_CPU_OPT_DLL", None), dll_path)
 
 
-def _cpu_opt_ini_enabled(ini_path: Path) -> bool:
-    if not ini_path.is_file():
-        return False
-    in_section = False
-    for raw_line in ini_path.read_text(encoding="utf-8", errors="replace").splitlines():
-        line = raw_line.split(";", 1)[0].split("#", 1)[0].strip()
-        if not line:
+def _cpu_opt_ini(ini_path: Path) -> tuple[bool, int]:
+    """(Enabled, LogLevel) as ParseIniFile in shadows/cpu_opt/src/config.cpp reads them: sections do not count,
+    the last value wins, only 1, true and yes are on. Without the file the optimizer is not set up."""
+    enabled, log_level = ini_path.is_file(), 1
+    for raw_line in (ini_path.read_bytes() if enabled else b"").split(b"\n"):
+        line = re.split(rb"[;#]", raw_line, maxsplit=1)[0].strip(b" \t\r")
+        key, equals, value = (part.strip(b" \t\r").lower() for part in line.partition(b"="))
+        if not equals or line.startswith(b"["):
             continue
-        if line.startswith("[") and line.endswith("]"):
-            in_section = line[1:-1].strip().lower() == "cpuopt"
-            continue
-        if in_section and "=" in line:
-            k, v = line.split("=", 1)
-            if k.strip().lower() == "enabled":
-                val = v.strip().lower()
-                return val not in ("0", "false", "no", "off")
-    return True
+        if key == b"enabled":
+            enabled = value in (b"1", b"true", b"yes")
+        elif key == b"loglevel":
+            number = re.match(rb"[+-]?[0-9]+", value)
+            log_level = int(number[0]) if number else 0
+    return enabled, log_level
 
 
 def _inspect_native_shadow(
@@ -317,7 +315,7 @@ def _native_shadow_facts(
             ini_cfg = _load_ini_cached(spg, ini_path) if ini_path.is_file() else None
             current_proxy, recognized_proxy = _proxy_status_cached(spg, dll_path)
             current_cpu_opt, recognized_cpu_opt = _cpu_opt_status_cached(spg, cpu_dll_path)
-            cpu_ini_ok = _cpu_opt_ini_enabled(cpu_ini_path)
+            cpu_ini_ok, cpu_log_level = _cpu_opt_ini(cpu_ini_path)
             if ini_cfg is not None:
                 atlas_scale = int(ini_cfg.atlas_scale)
 
@@ -348,7 +346,7 @@ def _native_shadow_facts(
                     proxy_matches = not dll_path.is_file()
                 if cpu_opt_enabled:
                     cpu_opt_matches = (current_cpu_opt and cpu_ini_ok
-                                       and _logs_match(_cpu_opt_ini_log_level(cpu_ini_path), shadows_cfg))
+                                       and _logs_match(cpu_log_level, shadows_cfg))
                 else:
                     cpu_opt_matches = not recognized_cpu_opt
             else:
@@ -375,7 +373,7 @@ def _native_shadow_facts(
                 from shadows import profile_apply as spg
 
                 current_cpu_opt, recognized_cpu_opt = _cpu_opt_status_cached(spg, cpu_dll_path)
-                cpu_ini_ok = _cpu_opt_ini_enabled(cpu_ini_path)
+                cpu_ini_ok, cpu_log_level = _cpu_opt_ini(cpu_ini_path)
             except Exception:
                 inspect_failed = True
 
@@ -439,13 +437,6 @@ def _logs_match(log_level: Any, shadows_cfg: Dict[str, Any]) -> bool:
     except (ValueError, TypeError):
         on = True
     return on == bool(shadows_cfg.get("diagnostic_logs", True))
-
-
-def _cpu_opt_ini_log_level(ini_path: Path) -> int:
-    if not ini_path.is_file():
-        return 1
-    m = re.search(r"(?mi)^\s*LogLevel\s*=\s*(-?\d+)", ini_path.read_text(encoding="utf-8", errors="replace"))
-    return int(m.group(1)) if m else 1
 
 
 def _proxy_detail_matches(ini: Any, shadows_cfg: Dict[str, Any]) -> bool:

@@ -1,5 +1,5 @@
 {
-  "about": "Examples for the native settings. saved and ini are taa_sharpness; saved_atlas is atlas_scale; folders are whole INIs, where text goes above an INI that matches the test's settings (the first value counts), runs is what the proxy logs (logs: false = no log at all) and matches is whether status and verification must call it up to date. test_settings_examples.py runs them through Python, the UI's JS, the Rust host and the built proxy DLL; status.rs runs saved, saved_atlas and ini in cargo test.",
+  "about": "Examples for the native settings. saved and ini are taa_sharpness; saved_atlas is atlas_scale; folders are whole INIs, where text goes above an INI that matches the test's settings (the first value counts), runs is what the proxy logs (logs: false = no log at all) and matches is whether status and verification must call it up to date; cpu_ini is wot_cpu_opt.ini as its own reader sees it. test_settings_examples.py runs them through Python, the UI's JS, the Rust host and the built proxy DLL; status.rs runs saved, saved_atlas and ini in cargo test.",
   "saved": [
     {"name": "old profile without the setting", "shadows": {}, "want": 0},
     {"name": "default", "shadows": {"taa_sharpness": 0}, "want": 0},
@@ -106,5 +106,40 @@
     {"name": "UTF-8 mark hides the section", "shadows": {}, "text": "", "encoding": "utf-8-sig", "runs": {"FastTAA": 0, "AtlasScale": 3}, "matches": false},
     {"name": "empty file runs with the defaults", "shadows": {"fast_taa": false}, "whole": "", "runs": {"FastTAA": 0, "AtlasScale": 3, "SniperShadowFocus": 1}, "matches": true},
     {"name": "empty file, other value", "shadows": {}, "whole": "", "runs": {"FastTAA": 0}, "matches": false}
+  ],
+  "saved_switches": [
+    {"name": "text", "shadows": {"fast_taa": "true"}, "want": {"fast_taa": false}},
+    {"name": "number", "shadows": {"fast_taa": 1}, "want": {"fast_taa": false}},
+    {"name": "null", "shadows": {"universal_atlas": null}, "want": {"universal_atlas": false}},
+    {"name": "0 for a setting that is on by default", "shadows": {"diagnostic_logs": 0}, "want": {"diagnostic_logs": true}},
+    {"name": "text for a setting that is on by default", "shadows": {"diagnostic_logs": "false"}, "want": {"diagnostic_logs": true}},
+    {"name": "text for an old reflections switch", "shadows": {"universal_atlas": true, "screen_space_reflections": false, "ssr_v2": "yes"}, "want": {"screen_space_reflections": false, "ssr_v2": false}},
+    {"name": "old reflections switch", "shadows": {"universal_atlas": true, "screen_space_reflections": false, "ssr_v2": true}, "want": {"screen_space_reflections": true, "ssr_v2": true}},
+    {"name": "saved switches stay", "shadows": {"fast_taa": true, "diagnostic_logs": false}, "want": {"fast_taa": true, "diagnostic_logs": false}}
+  ],
+  "cpu_ini": [
+    {"name": "empty file", "text": "", "enabled": true, "logs": true},
+    {"name": "as shipped", "text": "[CpuOpt]\nEnabled=1\nLogLevel=1\n", "enabled": true, "logs": true},
+    {"name": "Enabled=0", "text": "[CpuOpt]\nEnabled=0\n", "enabled": false, "logs": true},
+    {"name": "Enabled=true", "text": "[CpuOpt]\nEnabled=true\n", "enabled": true, "logs": true},
+    {"name": "Enabled=YES", "text": "[CpuOpt]\nEnabled=YES\n", "enabled": true, "logs": true},
+    {"name": "Enabled=on", "text": "[CpuOpt]\nEnabled=on\n", "enabled": false, "logs": true},
+    {"name": "Enabled=2", "text": "[CpuOpt]\nEnabled=2\n", "enabled": false, "logs": true},
+    {"name": "Enabled=", "text": "[CpuOpt]\nEnabled=\n", "enabled": false, "logs": true},
+    {"name": "LogLevel=0", "text": "[CpuOpt]\nLogLevel=0\n", "enabled": true, "logs": false},
+    {"name": "LogLevel=2", "text": "[CpuOpt]\nLogLevel=2\n", "enabled": true, "logs": true},
+    {"name": "LogLevel=-1", "text": "[CpuOpt]\nLogLevel=-1\n", "enabled": true, "logs": false},
+    {"name": "LogLevel=+1", "text": "[CpuOpt]\nLogLevel=+1\n", "enabled": true, "logs": true},
+    {"name": "LogLevel=0x3", "text": "[CpuOpt]\nLogLevel=0x3\n", "enabled": true, "logs": false},
+    {"name": "LogLevel=1.9", "text": "[CpuOpt]\nLogLevel=1.9\n", "enabled": true, "logs": true},
+    {"name": "LogLevel=abc", "text": "[CpuOpt]\nLogLevel=abc\n", "enabled": true, "logs": false},
+    {"name": "LogLevel=", "text": "[CpuOpt]\nLogLevel=\n", "enabled": true, "logs": false},
+    {"name": "LogLevel=01", "text": "[CpuOpt]\nLogLevel=01\n", "enabled": true, "logs": true},
+    {"name": "LogLevel=99999999999", "text": "[CpuOpt]\nLogLevel=99999999999\n", "enabled": true, "logs": true},
+    {"name": "no section", "text": "Enabled=0\nLogLevel=0\n", "enabled": false, "logs": false},
+    {"name": "another section", "text": "[CpuOpt]\nEnabled=1\n[Other]\nEnabled=0\n", "enabled": false, "logs": true},
+    {"name": "written twice, last one counts", "text": "[CpuOpt]\nLogLevel=0\nLogLevel=1\n", "enabled": true, "logs": true},
+    {"name": "comments", "text": "[CpuOpt]\n;Enabled=0\n#Enabled=0\nLogLevel = 0 ; off\r\n", "enabled": true, "logs": false},
+    {"name": "UTF-8 mark hides the first key", "text": "﻿Enabled=0\n", "enabled": true, "logs": true}
   ]
 }

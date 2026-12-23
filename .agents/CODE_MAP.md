@@ -1,14 +1,14 @@
 # CODE_MAP
 
 ## unified/
-core/config.py: normalize_shadows:25,effective_compute_mode:47,+1
+core/config.py: normalize_shadows:26,effective_compute_mode:49,+1
 core/deployer.py: ClientDeploymentTarget:83,apply_native_profile:116,+4
 core/errors.py: ErrorCode:8,GimError:24,+8
 core/migrations.py: migrate_config_dict:124,backup_config_file:182,+1
 core/planner.py: particle_override_conflicts:80,core_archive_matches:141,+13
 core/publish.py: Package:43,meta_owner:49,+12
 core/recipe.py: client_matches_manifest:58,effective_core_shadows:69,+1
-core/schema.py: shadow_int:55
+core/schema.py: shadow_int:55,repair_shadows:68
 core/storage.py: migrate_storage_folders:71,finalize_storage_migration_cleanup:218
 core_recipe.py: texture_rules:34,engine_settings:73,+1
 diagnostics.py: sanitizer:27,sanitize_config:51,+1
@@ -44,7 +44,7 @@ setup_assistant.py: directml_version:55,webview2_version:77,+5
 types.py: ShadowsConfig:6,Config:29,+2
 unified_core.py: main:109
 uninstall_restore.py: main:8
-verify_unified.py: get_git_info:92,get_unified_status:603,+2
+verify_unified.py: get_git_info:92,get_unified_status:594,+2
 worker.py: build_parser:943,main:1010
 
 ## textures/scripts/
@@ -82,7 +82,7 @@ patch_water_effects.py: count_water_delta_selectors:105,patch_trackslip_bytes:17
 patch_xml_optimizations.py: has_4k_texture_mods:167,inspect_engine_config:245,+9
 profile_apply.py: shader_resources:78,shader_variant:84,+13
 profile_transaction.py: profile_lock:18,read_file:34,+1
-proxy_config.py: ProxySettings:36,load_ini:68,+1
+proxy_config.py: ProxySettings:48,load_ini:80,+1
 resource_probe.py: compile_resource_probe:43
 shadow_kernel.py: FilterRegisters:41,StockLayout:62,+3
 terrain_kernel.py: patch_terrain_dxbc:27
@@ -127,7 +127,7 @@ wotgim-core/src/packed_xml.rs: BwValue:23,as_str:34,+14
 wotgim-core/src/paths.rs: StoragePaths:16,DirUsage:25,+27
 wotgim-core/src/pkg_index.rs: VehicleCatalogEntry:22,TankTextureInfo:33,+19
 wotgim-core/src/replays.rs: BattleResult:22,ReplayMetadata:30,+7
-wotgim-core/src/schema.rs: GraphicsOptionDef:12,GraphicsSchema:40,+17
+wotgim-core/src/schema.rs: GraphicsOptionDef:12,GraphicsSchema:40,+18
 wotgim-core/src/status.rs: sha256_file_cached:90,flush_sha256_cache:122,+20
 wotgim-core/src/win32.rs: DxgiAdapterInfo:7,ProcessMemoryInfo:18,+31
 wotgim-core/src/worker.rs: JobRecord:22,to_json:33,+16

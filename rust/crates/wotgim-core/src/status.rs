@@ -758,33 +758,27 @@ fn read_client_manifest(app_root: &Path) -> ClientManifestInfo {
     }
 }
 
-fn parse_ini_kv(raw: &str) -> HashMap<String, String> {
-    let mut map = HashMap::new();
-    for line in raw.lines() {
-        let t = line.trim();
-        if t.is_empty() || t.starts_with(';') || t.starts_with('#') || t.starts_with('[') {
-            continue;
-        }
-        if let Some((k, v)) = t.split_once('=') {
-            let val = v.split([';', '#']).next().unwrap_or(v).trim();
-            map.insert(k.trim().to_ascii_lowercase(), val.to_string());
+/// (Enabled, logs on) as ParseIniFile in shadows/cpu_opt/src/config.cpp reads them: sections do not count, the last
+/// value wins, only 1, true and yes are on. Without the file the optimizer is not set up.
+fn read_cpu_ini(path: &Path) -> (bool, bool) {
+    let Ok(raw) = fs::read(path) else { return (false, true) };
+    let blank = [' ', '\t', '\r'];
+    let (mut enabled, mut logs) = (true, true);
+    for line in String::from_utf8_lossy(&raw).split('\n') {
+        let line = line.split([';', '#']).next().unwrap_or_default().trim_matches(blank);
+        let Some((key, value)) = line.split_once('=').filter(|_| !line.starts_with('[')) else { continue };
+        let value = value.trim_matches(blank);
+        match key.trim_matches(blank).to_ascii_lowercase().as_str() {
+            "enabled" => enabled = matches!(value.to_ascii_lowercase().as_str(), "1" | "true" | "yes"),
+            "loglevel" => {
+                let digits = value.strip_prefix('+').unwrap_or(value);
+                let digits = digits.split(|c: char| !c.is_ascii_digit()).next().unwrap_or_default();
+                logs = digits.contains(|c| c != '0');
+            }
+            _ => {}
         }
     }
-    map
-}
-
-fn ini_bool(kv: &HashMap<String, String>, key: &str, default: bool) -> bool {
-    match kv.get(key).map(|s| s.to_ascii_lowercase()).as_deref() {
-        Some("1" | "true" | "yes" | "on") => true,
-        Some("0" | "false" | "no" | "off") => false,
-        _ => default,
-    }
-}
-
-fn ini_i64(kv: &HashMap<String, String>, key: &str, default: i64) -> i64 {
-    kv.get(key)
-        .and_then(|s| s.parse::<i64>().ok())
-        .unwrap_or(default)
+    (enabled, logs)
 }
 
 #[derive(Debug, Default)]
@@ -958,8 +952,6 @@ fn inspect_native_shadow(
     let cpu_dll = cpu_dll_path.is_file();
     let cpu_ini_path = win64.join("wot_cpu_opt.ini");
 
-    let cpu_ini_raw = fs::read_to_string(&cpu_ini_path).unwrap_or_default();
-    let cpu_kv = parse_ini_kv(&cpu_ini_raw);
 
     let exe_insp = inspect_exe_light(&exe_path, manifest);
     let mut version_match = version.is_empty() || version == verified_ver;
@@ -1039,8 +1031,7 @@ fn inspect_native_shadow(
     let ini_ssr_v3 = ini_on("SSRv3", 0);
     let ini_logs = ini_int("LogLevel", 1) as i32 > 0;
 
-    let cpu_ini_ok = cpu_ini_path.is_file() && ini_bool(&cpu_kv, "enabled", true);
-    let cpu_ini_logs = ini_i64(&cpu_kv, "loglevel", 1) > 0;
+    let (cpu_ini_ok, cpu_ini_logs) = read_cpu_ini(&cpu_ini_path);
 
     let expected_exe_state = if want_exe {
         "SHADOWS_ONLY"
@@ -2373,11 +2364,22 @@ mod tests {
             let shadows = crate::config::normalize_shadows(Some(&case["shadows"]));
             assert_eq!(shadow_int(&shadows, "atlas_scale"), case["want"].as_i64().unwrap(), "{}", case["name"]);
         }
+        for case in examples["saved_switches"].as_array().unwrap() {
+            let shadows = crate::config::normalize_shadows(Some(&case["shadows"]));
+            for (key, want) in case["want"].as_object().unwrap() {
+                assert_eq!(&shadows[key], want, "{}: {key}", case["name"]);
+            }
+        }
         let ini = std::env::temp_dir().join(format!("wotgim_sharpness_{}.ini", std::process::id()));
         for case in examples["ini"].as_array().unwrap() {
             fs::write(&ini, case["lines"].as_str().unwrap()).unwrap();
             let read = i64::from(proxy_ini_int(&ini, "TAASharpness", 0).min(10));
             assert_eq!(read, case["runs"].as_i64().unwrap(), "{}", case["name"]);
+        }
+        for case in examples["cpu_ini"].as_array().unwrap() {
+            fs::write(&ini, case["text"].as_str().unwrap()).unwrap();
+            let want = (case["enabled"].as_bool().unwrap(), case["logs"].as_bool().unwrap());
+            assert_eq!(read_cpu_ini(&ini), want, "{}", case["name"]);
         }
         fs::remove_file(ini).unwrap();
     }
