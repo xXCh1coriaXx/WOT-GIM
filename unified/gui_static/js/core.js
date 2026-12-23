@@ -134,7 +134,7 @@ export function computeConfigDiff(saved, draft) {
   const scalarKeys = [
     ["game_dir", "settings", "Game folder"],
     ["profile", "settings", "Video memory"],
-    ["gpu_id", "settings", "Graphics card number"],
+    ["gpu_id", "settings", "Graphics card"],
     ["e_cores_only", "settings", "Efficient cores only"],
     ["upscale_mode", "settings", "Upscaling mode"],
     ["compute_mode", "settings", "Upscaling hardware"],

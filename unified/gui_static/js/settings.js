@@ -101,7 +101,7 @@ export function renderSettingsAndGit() {
   if (cfg) {
     $("cfgGameDir").value = cfg.game_dir || "";
     setRadio("cfgProfile", cfg.profile || "enthusiast");
-    $("cfgGpuId").value = cfg.gpu_id ?? 0;
+    renderGpuOptions(cfg.gpu_id ?? 0);
     $("cfgECoresOnly").checked = cfg.e_cores_only !== false;
     setRadio("cfgUpscaleMode", cfg.upscale_mode || "ai");
     setSelectValue($("cfgComputeMode"), cfg.compute_mode || "auto");
@@ -187,6 +187,7 @@ function renderDiagnostics() {
       `<span class="pill-badge pill-neutral">${escapeHtml(cpuLabel)}</span>`,
       directmlBadge(compute.directml),
     ].join("");
+    renderGpuOptions((state.draft || state.config)?.gpu_id ?? 0);
   } else {
     badgesEl.innerHTML = '<span class="pill-badge pill-neutral">Checking this PC…</span>';
   }
@@ -196,6 +197,42 @@ function renderDiagnostics() {
     ["Branch", git.branch || "—"], ["Tag", git.tag || "—"], ["Commit", git.commit || "—"],
     ["Working tree", git.dirty == null ? "—" : git.dirty ? "Has changes" : "Clean"],
   ].map(([name, value]) => `<tr><th scope="row">${name}</th><td>${escapeHtml(value)}</td></tr>`).join("");
+}
+
+function renderGpuOptions(selectedId) {
+  const select = $("cfgGpuId");
+  if (!select) return;
+  const id = Number.isFinite(Number(selectedId)) ? Math.max(0, Math.trunc(Number(selectedId))) : 0;
+  if (select.tagName === "SELECT") {
+    const compute = state.diagnostics?.compute;
+    const raw = Array.isArray(compute?.gpus) ? compute.gpus : [];
+    const seen = new Set();
+    const options = [];
+    for (const g of raw) {
+      const idx = Number(g.index ?? g.id);
+      if (!Number.isFinite(idx) || idx < 0 || seen.has(idx)) continue;
+      seen.add(idx);
+      const name = shortCardName(g.name) || `Graphics card ${idx}`;
+      const vramMb = g.vram_mb ?? (g.vram_bytes ? Math.round(g.vram_bytes / (1024 * 1024)) : 0);
+      const vram = vramMb >= 1024 ? ` (${Math.round(vramMb / 1024)} GB)` : vramMb > 0 ? ` (${vramMb} MB)` : "";
+      options.push([idx, `${idx} — ${name}${vram}`]);
+    }
+    if (!options.length) {
+      const fallbackName = compute?.directml?.gpu ? shortCardName(compute.directml.gpu) : "Default graphics card";
+      options.push([0, `0 — ${fallbackName}`]);
+      seen.add(0);
+    }
+    if (!seen.has(id)) options.push([id, `${id} — Graphics card ${id}`]);
+    options.sort((a, b) => a[0] - b[0]);
+    const nodes = options.map(([value, label]) => {
+      const opt = document.createElement("option");
+      opt.value = String(value);
+      opt.textContent = label;
+      return opt;
+    });
+    select.replaceChildren(...nodes);
+  }
+  select.value = String(id);
 }
 
 // Older hosts send no directml field: show nothing rather than a misleading "off".

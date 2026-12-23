@@ -221,6 +221,8 @@ import { getGraphicsSchema, programOptionKeys, shadowInt } from "./graphics_sche
       const el = elFor(opt.key);
       if (!el) continue;
       const missingReq = (opt.requires || []).some((req) => !elFor(req)?.checked);
+      const depEl = el.closest?.(".option")?.querySelector?.(".option-dep");
+      if (depEl) depEl.classList.toggle("is-satisfied", !missingReq);
       if (opt.type === "int") {
         el.disabled = missingReq;
         el.closest?.(".option-sub, .atlas-scale-wrap")?.classList?.toggle("is-disabled", missingReq);

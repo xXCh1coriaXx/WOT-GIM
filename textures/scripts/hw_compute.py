@@ -322,6 +322,7 @@ def detect_dedicated_vram_bytes() -> Optional[int]:
 
 def detect_compute_devices(upscale_mode="ai") -> Dict[str, Any]:
     info = dict(detect_cpu_topology())
+    info["gpus"] = list_gpu_adapters()
     info["directml"] = directml_status(upscale_mode)
     return info
 

@@ -109,7 +109,7 @@ js/graphics_schema.js: getGraphicsSchema:310,programOptionKeys:314,+3
 js/inspector.js: -
 js/replay_list.js: replayDate:13,pad2:23,+17
 js/replays.js: -
-js/settings.js: setRadio:26,radioValue:30,+40
+js/settings.js: setRadio:26,radioValue:30,+41
 js/settings_model.js: nextSettingsSection:9,setupNeedsAttention:23,+11
 js/shadows.js: -
 js/shell.js: historyPayload:22,replaceHistoryState:32,+33

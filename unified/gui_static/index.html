@@ -247,7 +247,7 @@
               <input type="checkbox" role="switch" id="shExtendDetail" aria-describedby="shExtendDetailDesc" />
               <span class="option-text">
                 <strong>Sharper distant shadows</strong>
-                <span class="option-desc" id="shExtendDetailDesc">Shadows stay sharp further away. <span class="option-cost">Needs Longer shadow distance.</span></span>
+                <span class="option-desc" id="shExtendDetailDesc">Shadows stay sharp further away. <span class="option-cost option-dep">Needs Longer shadow distance.</span></span>
             <small class="field-hint warn" id="shExtendDetailHint" hidden></small>
               </span>
             </label>
@@ -258,7 +258,7 @@
               <input type="checkbox" role="switch" id="shSniperShadowFocus" aria-describedby="shSniperShadowFocusDesc" />
               <span class="option-text">
                 <strong>Adaptive sniper shadows</strong>
-                <span class="option-desc" id="shSniperShadowFocusDesc">Shifts detail smoothly between tanks and nearby objects as you aim, and fades in clean shadows on dead tanks while zoomed. <span class="option-cost">Needs High-resolution shadows. Also enables extended caster reach in all views.</span></span>
+                <span class="option-desc" id="shSniperShadowFocusDesc">Shifts detail smoothly between tanks and nearby objects as you aim, and fades in clean shadows on dead tanks while zoomed. <span class="option-cost"><span class="option-dep">Needs High-resolution shadows.</span> Also enables extended caster reach in all views.</span></span>
             <small class="field-hint warn" id="shSniperShadowFocusHint" hidden></small>
               </span>
             </label>
@@ -269,7 +269,7 @@
               <input type="checkbox" role="switch" id="shOwnTankSSS" aria-describedby="shOwnTankSSSDesc" />
               <span class="option-text">
                 <strong>Crisp own-tank shadows</strong>
-                <span class="option-desc" id="shOwnTankSSSDesc">Experimental. Adds fine contact shadows on your own tank for turrets, guns, hatches and 3D attachments. <span class="option-cost">Light GPU cost (only on your tank's pixels). Needs High-resolution shadows.</span></span>
+                <span class="option-desc" id="shOwnTankSSSDesc">Experimental. Adds fine contact shadows on your own tank for turrets, guns, hatches and 3D attachments. <span class="option-cost">Light GPU cost (only on your tank's pixels). <span class="option-dep">Needs High-resolution shadows.</span></span></span>
             <small class="field-hint warn" id="shOwnTankSSSHint" hidden></small>
               </span>
             </label>
@@ -294,7 +294,7 @@
               <input type="checkbox" role="switch" id="shSharpScenery" aria-describedby="shSharpSceneryDesc" />
               <span class="option-text">
                 <strong>Extended scenery detail</strong>
-                <span class="option-desc" id="shSharpSceneryDesc">Experimental. Keeps building and landscape shadows detailed farther away. Use Maximum Shadow Quality. <span class="option-cost">About 340 MB more video memory. Sharp shadows reach about 320 m. Needs High-resolution shadows.</span></span>
+                <span class="option-desc" id="shSharpSceneryDesc">Experimental. Keeps building and landscape shadows detailed farther away. Use Maximum Shadow Quality. <span class="option-cost">About 340 MB more video memory. Sharp shadows reach about 320 m. <span class="option-dep">Needs High-resolution shadows.</span></span></span>
             <small class="field-hint warn" id="shSharpHint" hidden></small>
               </span>
             </label>
@@ -310,7 +310,7 @@
                 <input type="checkbox" role="switch" id="shSSR" aria-describedby="shSSRDesc shSSRHint" />
                 <span class="option-text">
                   <strong>Better reflections (SSR v3.4)</strong>
-                  <span class="option-desc" id="shSSRDesc">Replaces screen-space reflections on water and glossy ice with receiver-assisted tracing, fused pyramid filtering, and edge-to-edge coverage at lower GPU cost than stock SSR. <span class="option-cost">Needs High-resolution shadows.</span></span>
+                  <span class="option-desc" id="shSSRDesc">Replaces screen-space reflections on water and glossy ice with receiver-assisted tracing, fused pyramid filtering, and edge-to-edge coverage at lower GPU cost than stock SSR. <span class="option-cost option-dep">Needs High-resolution shadows.</span></span>
                   <small class="field-hint warn" id="shSSRHint" hidden></small>
                 </span>
               </label>
@@ -380,7 +380,7 @@
               <input type="checkbox" role="switch" id="shFastTaa" aria-describedby="shFastTaaDesc" />
               <span class="option-text">
                 <strong>TAA V7</strong>
-                <span class="option-desc" id="shFastTaaDesc">Replaces the game's anti-aliasing. Leaves, branches and wires stay finer and flicker less while the camera moves, for slightly less GPU time. <span class="option-cost">Needs High-resolution shadows and about 70 MB of video memory at 1440p. Measured on saved frames only.</span></span>
+                <span class="option-desc" id="shFastTaaDesc">Replaces the game's anti-aliasing. Leaves, branches and wires stay finer and flicker less while the camera moves, for slightly less GPU time. <span class="option-cost"><span class="option-dep">Needs High-resolution shadows.</span> About 70 MB of video memory at 1440p. Measured on saved frames only.</span></span>
                 <small class="field-hint warn" id="shFastTaaHint" hidden></small>
               </span>
             </label>
@@ -397,7 +397,7 @@
               <input type="checkbox" role="switch" id="shFoliageCull" aria-describedby="shFoliageCullDesc" />
               <span class="option-text">
                 <strong>Faster bushes</strong>
-                <span class="option-desc" id="shFoliageCullDesc">Skips bush and grass leaves hidden behind other leaves or terrain, so looking through dense bushes costs much less GPU power. A leaf can appear one frame late after a very fast camera move. <span class="option-cost">Needs High-resolution shadows. Measured on saved frames only.</span></span>
+                <span class="option-desc" id="shFoliageCullDesc">Skips bush and grass leaves hidden behind other leaves or terrain, so looking through dense bushes costs much less GPU power. A leaf can appear one frame late after a very fast camera move. <span class="option-cost"><span class="option-dep">Needs High-resolution shadows.</span> Measured on saved frames only.</span></span>
                 <small class="field-hint warn" id="shFoliageCullHint" hidden></small>
               </span>
             </label>
@@ -905,10 +905,12 @@
                 <p class="muted" id="computeNote" role="status"></p>
                 <label class="toggle-row"><input type="checkbox" role="switch" id="cfgECoresOnly" aria-describedby="cfgECoresHint"> Use only the efficient CPU cores</label>
                 <p class="muted" id="cfgECoresHint">Keeps the upscaler off the fast cores so the PC stays usable. It only matters on Intel CPUs that have them.</p>
-                <label class="field-stack" for="cfgGpuId"><span>Graphics card number</span>
-                  <input type="number" id="cfgGpuId" class="input input-number" min="0" max="15" step="1" aria-describedby="cfgGpuHint" />
+                <label class="field-stack" for="cfgGpuId"><span>Graphics card</span>
+                  <select id="cfgGpuId" class="select" aria-describedby="cfgGpuHint">
+                    <option value="0">0 — Default graphics card</option>
+                  </select>
                 </label>
-                <p class="muted" id="cfgGpuHint">Choose a card for Graphics card mode. 0 is the first.</p>
+                <p class="muted" id="cfgGpuHint">Choose a card for Graphics card mode.</p>
               </section>
 
               <section class="card" aria-labelledby="modelsTitle">

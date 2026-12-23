@@ -129,7 +129,7 @@ import { renderVehicleHeader, syncVehicleSelectors } from "./vehicles.js";
     return `/api/game-art?kind=${kind}&name=${encodeURIComponent(name)}`;
   }
 
-  function tankCardHtml(t, info) {
+  function tankCardHtml(t, info, index = 0) {
     const { st, exists, pillClass, pillText } = tankStatusInfo(t);
     const size = exists ? formatBytes(st.size) : "";
     const label = [info.name, info.roman ? `tier ${info.roman}` : "", info.classLabel.toLowerCase(), pillText, size].filter(Boolean).join(", ");
@@ -141,7 +141,7 @@ import { renderVehicleHeader, syncVehicleSelectors } from "./vehicles.js";
           ${info.cls ? `<img class="tank-class-icon" alt="" src="${escapeHtml(gameArtUrl("class", info.cls))}">` : ""}
           <b class="tank-tier">${escapeHtml(info.roman)}</b>
         </span>
-        <img class="tank-art" alt="" loading="lazy" decoding="async" src="/api/vehicle-icon?vehicle=${encodeURIComponent(t.vehicle_dir)}">
+        <img class="tank-art" alt="" ${index < 6 ? 'loading="eager"' : 'loading="lazy" decoding="async"'} src="/api/vehicle-icon?vehicle=${encodeURIComponent(t.vehicle_dir)}">
         <span class="tank-card-name">${escapeHtml(info.name)}</span>
         <span class="tank-card-status">
           <span class="pill-badge ${pillClass}" data-tank-badge="${escapeHtml(t.key)}">${escapeHtml(pillText)}</span>
@@ -218,12 +218,17 @@ import { renderVehicleHeader, syncVehicleSelectors } from "./vehicles.js";
     $("garageSummary").textContent = tanks.length
       ? count + (tanks.length === 1 ? " tank" : " tanks") + (totalBytes ? " · " + formatBytes(totalBytes) + (rows.length === tanks.length ? "" : " total") : "") : "";
     const grid = $("myTanksGrid");
-    const html = rows.length ? rows.slice(0, garageLimit).map(({ t, info }) => tankCardHtml(t, info)).join("")
+    const html = rows.length ? rows.slice(0, garageLimit).map(({ t, info }, i) => tankCardHtml(t, info, i)).join("")
       : '<p class="muted">' + (tanks.length ? "No tanks match these filters." : "No tanks yet. Add one to get sharper textures in the game.") + '</p>';
     if (grid._cards !== html) {
       const focused = document.activeElement?.dataset?.tankKey;
       grid.innerHTML = html;
       grid._cards = html;
+      grid.querySelectorAll?.(".tank-art").forEach((img) => {
+        img.addEventListener("error", () => {
+          img.hidden = true;
+        }, { once: true });
+      });
       if (focused) grid.querySelector('[data-tank-key="' + CSS.escape(focused) + '"]')?.focus({ preventScroll: true });
     }
     $("garageMore").hidden = rows.length <= garageLimit;
