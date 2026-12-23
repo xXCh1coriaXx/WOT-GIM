@@ -24,6 +24,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 def _write_minimal_config(path: Path, game_dir: Path, storage_root: Path, **extra: object) -> dict:
     cfg = {
         "schema_version": 1,
+        "ui": {"developer_mode": True},
         "game_dir": str(game_dir),
         "tanks": [],
         "paths": {"storage_root": str(storage_root), "custom_folders": False},

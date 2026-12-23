@@ -64,7 +64,7 @@ Sharper tank textures, deeper shadows, cleaner reflections, smoother frame times
     </td>
     <td width="50%" valign="top">
       <strong>🎬 Replays, Camera Studio &amp; Inspector</strong><br />
-      Browse battles grouped by day with damage, kills, and mastery. Press <strong>F3</strong>/<strong>F4</strong> in replays for free camera, slow motion, depth blur, and 5 film looks — or <strong>F10</strong>/<strong>F11</strong> for RenderDoc frame captures.
+      Browse battles grouped by day with damage, kills, and mastery. Press <strong>F3</strong>/<strong>F4</strong> in replays for free camera, slow motion, depth blur, and 5 film looks — or enable Developer mode for RenderDoc frame captures.
     </td>
   </tr>
 </table>
@@ -201,7 +201,7 @@ Click **Standard (.wotmod only)** on the Graphics page to disable all Game progr
 - **After a World of Tanks update:** Close WoT, open **WOT G.I.M**, and click **Apply to game**. A banner under the header tells you if the game version changed; unsupported **Game program** and client-specific shader/water options pause automatically while tank textures, ground blending, and Camera Studio keep working.
 - **Crash-safe installs:** All changes apply transactionally — if your PC loses power or Apply is cancelled mid-run, the next **Apply to game** or **Remove everything** restores the previous files first.
 - **Clean uninstall:** Close WoT and quit **WOT G.I.M** (including the system tray icon), then uninstall from **Windows Settings → Apps**. The uninstaller restores the game folder to stock and leaves your data folder (settings, saved frames, and texture cache) intact.
-- **Camera Studio & Frame Inspector:** Toggle **Camera Studio** on **Replays**, apply, then press **F3** (free cam) / **F4** (film window) in any replay. For graphics debugging, toggle **Save frames with F10** on **Replays** to launch with RenderDoc (**F10** saves one frame; **F11** captures an 8-frame burst).
+- **Camera Studio & Frame Inspector:** Toggle **Camera Studio** on **Replays**, apply, then press **F3** (free cam) / **F4** (film window) in any replay. For graphics debugging, enable **Settings → Advanced → Developer mode** (off by default, saved immediately). **Replays → Save frames with F10** offers a separate RenderDoc download if needed. Enable capture after setup, then choose a replay. **F10** saves one frame and **F11** saves eight. Open **Frame Inspector** under **Replays**. Turning Developer mode off clears capture choices and keeps saved frames. **Diagnostics** always offers support reports. Its optional logging switch uses the usual Apply workflow.
 
 ---
 
@@ -282,7 +282,7 @@ python installer/build_installer.py              # build Windows installer (requ
 <details>
 <summary>FSR 4.1 Replay Lab (external dev workspace only)</summary>
 
-When external directories `fsr41-lab`, `fsr41-evaluation`, and `FSR41-Replay-C1` exist beside this repository (or in the folder named by `WOT_GIM_WORKSPACE_ROOT`), **Replays** reveals an **Open replays with FSR 4.1** switch (always off at startup; never used by normal play or shipped in installers).
+Only with Developer mode and an authorized local Engineering connection to a workspace containing the lab, **Replays** reveals an **Open replays with FSR 4.1** switch (always off at startup; never used by normal play or shipped in installers).
 
 - Runs EU `2.4.2` replays inside the isolated `FSR41-Replay-C1` copy with AMD FSR 4.1.2 Native AA (`1440p`, TSSAA Maximum, AMD sharpening `0.15`, stock fallback on unverified maps).
 - Copies the replay and `mods\2.4.2.2` + `res_mods\2.4.2.2` (~1.7 GB) after hash/link verification and cleans up on exit.

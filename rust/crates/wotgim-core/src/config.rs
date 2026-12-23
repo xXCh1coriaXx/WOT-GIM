@@ -640,8 +640,13 @@ pub fn validate_and_normalize_config(cfg_data: &mut Value, current: &Value) -> R
     }
 
     if let Some(u) = obj.get("ui") {
-        if !u.is_object() {
+        let Some(u_obj) = u.as_object() else {
             return Err("UI preferences must be an object".into());
+        };
+        if let Some(dm) = u_obj.get("developer_mode") {
+            if !dm.is_boolean() && !dm.is_null() {
+                return Err("Invalid configuration setting: ui.developer_mode".into());
+            }
         }
         let norm = normalize_ui_prefs_value(Some(u));
         obj.insert("ui".into(), Value::Object(norm));
@@ -710,6 +715,7 @@ fn patch_label(path: &str) -> String {
         "defaults.tank_anm_scale" => "Default tank ANM scale".into(),
         "defaults.camo_scale" => "Default camo scale".into(),
         "defaults.attachment_scale" => "Default 3D attachment scale".into(),
+        "ui.developer_mode" => "Developer mode".into(),
         other => {
             if let Some((sec, sub)) = other.split_once('.') {
                 format!("{}: {}", title_word(sec), title_words(sub))

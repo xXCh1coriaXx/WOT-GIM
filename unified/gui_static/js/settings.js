@@ -4,8 +4,9 @@ import {
   commitSavedConfig, computeConfigDiff, defaultScalesFor, refreshStatus, renderAll, storagePathsDiffers,
   triggerAction,
 } from "./core.js";
+import { syncDeveloperMode } from "./developer.js";
 import { updateApplyArea } from "./draft.js";
-import { confirmDialog, runSetupSteps, showGraphicsSection, showPage } from "./shell.js";
+import { confirmDialog, runSetupSteps, showPage } from "./shell.js";
 import { renderCurrentAttachmentSelections, updateCamoControls } from "./vehicles.js";
 import { tankInfo } from "./tanks.js";
 import { applyShadowDeps } from "./shadows.js";
@@ -124,6 +125,8 @@ export function renderSettingsAndGit() {
     $("cfgCacheDir").value = paths.cache_dir || "";
     $("cfgOutDir").value = paths.out_dir || "";
 
+    syncDeveloperMode();
+    $("shDiagnosticLogs").checked = cfg.shadows?.diagnostic_logs !== false;
     const ui = cfg.ui || {};
     $("cfgStartupTab").value = ["tanks", "vehicles", "shadows", "replays"].includes(ui.startup_tab) ? ui.startup_tab : "tanks";
     $("cfgMinimizeToTray").checked = Boolean(ui.minimize_to_tray);
@@ -279,7 +282,7 @@ function setupTableRow(item) {
 }
 
 export function renderSetup({ skipApply = false } = {}) {
-  const setup = state.setup;
+  const setup = state.setup && { ...state.setup, items: (state.setup.items || []).filter(item => item.id !== "renderdoc") };
   const summary = setupSummary(setup, state.setupError);
   const badge = $("setupBadge");
   badge.className = `pill-badge pill-${summary.tone}`;
@@ -295,15 +298,18 @@ export function renderSetup({ skipApply = false } = {}) {
   $("setupAllSummary").textContent = setupAllLabel(summary.total);
   $("setupAll").hidden = !summary.total;
 
-  const renderdoc = (setup?.items || []).find((item) => item.id === "renderdoc");
-  $("btnInstallRenderdoc").hidden = !renderdoc?.action;
   $("btnInstallRenderdoc").disabled = state.jobRunning;
+  if (state.f10Info && setup?.renderdoc_ready && !state.f10Info.renderdoc) {
+    state.f10Info.renderdoc = true;
+    $("btnInstallRenderdoc").hidden = true;
+    $("replayModeNote").textContent = "RenderDoc is ready. Turn on F10 to capture.";
+  }
 
   if (setup) {
     $("appVersion").textContent = `${setup.version} (${setup.installed ? "installed copy" : "run from source"})`;
     $("appDataDir").textContent = setup.data_dir;
   }
-  $("gitCard").hidden = !(setup && setup.installed === false);
+  $("gitCard").hidden = !(state.developerMode && setup && setup.installed === false);
   renderVideoMemory();
   if (!skipApply) updateApplyArea();
 }
@@ -800,6 +806,7 @@ export function bindSettings() {
   });
 
   const onSettingsEdit = (e) => {
+    if (["cfgDeveloperMode", "shDiagnosticLogs"].includes(e.target.id)) return;
     if (e.target.matches("input, select")) {
       if (e.target.id === "cfgCustomFolders") $("customFoldersGroup").hidden = !e.target.checked;
       syncSettingsFormToDraft();
@@ -851,12 +858,6 @@ export function bindSettings() {
   });
   $("btnExportDiagnostics").addEventListener("click", exportDiagnostics);
   $("btnOpenDiagnostics").addEventListener("click", () => openFolderPath(state.diagnosticsZip?.replace(/[\\/][^\\/]*$/, "")));
-  $("btnGoDiagnosticLogs")?.addEventListener("click", () => {
-    showPage("shadows");
-    showGraphicsSection("gpanelLogging");
-    $("shDiagnosticLogs")?.scrollIntoView?.({ block: "nearest" });
-    $("shDiagnosticLogs")?.focus?.();
-  });
   $("btnOpenDataDir").addEventListener("click", () => openFolderPath(state.setup?.data_dir));
 
   $("btnSetupRecheck").addEventListener("click", () => {

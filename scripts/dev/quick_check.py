@@ -142,9 +142,7 @@ def _default_fixture_root() -> Path:
     env = os.environ.get("WOT_FIXTURE_DIR", "").strip()
     if env:
         return Path(env)
-    local = os.environ.get("LOCALAPPDATA", "").strip()
-    if local:
-        return Path(local) / "WotGimMcp" / "fixtures"
+    # Managed runs pass --fixture-dir. Standalone clones need no private workspace.
     return ROOT / "scratch" / "fixtures"
 
 

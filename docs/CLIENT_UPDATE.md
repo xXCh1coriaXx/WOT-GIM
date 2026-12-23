@@ -34,7 +34,7 @@ Read the report:
 3. Update the tests and docs that name the version (same list as `e06d1da`: `README.md`, `CHANGELOG.md`,
    `shadows/README.md`, `tests/test_fsr_replay.py`, `tests/test_game_data_cache.py`, `tests/test_shadow_splits.py`).
 4. Rebuild the proxy and CPU optimizer if their sources hold client literals the manifest doesn't cover.
-5. Run the test suites and `scripts/dev/quick_check.py` (new fixture under `%LOCALAPPDATA%\WotGimMcp\fixtures\`).
+5. Run the test suites and `scripts/dev/quick_check.py` (use the managed fixture directory or set WOT_FIXTURE_DIR).
 6. An in-game check needs explicit approval.
 
 Until the manifest is updated, a client that doesn't match pauses the client-specific options and

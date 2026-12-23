@@ -181,7 +181,7 @@ class CaptureTests(unittest.TestCase):
 
     def test_missing_renderdoc_points_to_the_app(self):
         cap = self.capture(Image.new("RGB", (64, 64)))
-        with mock.patch.object(engine, "ready", return_value=False), self.assertRaisesRegex(frame.Problem, "Settings > Advanced"):
+        with mock.patch.object(engine, "ready", return_value=False), self.assertRaisesRegex(frame.Problem, "Replays > Save frames with F10"):
             cap.ask("index")
 
 

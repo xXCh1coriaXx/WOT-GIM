@@ -471,8 +471,7 @@ class SeparationTests(unittest.TestCase):
 
 class FsrRouteTests(FakeLab):
     def setUp(self):
-        # The separate host sees the real lab. The temporary game never overlaps it.
-        self.host_lab_available = fsr_replay.status("")["available"]
+        # Even with lab files nearby the default host must not probe them.
         super().setUp()
         from tests._rust_host import RustHostServer  # noqa: PLC0415
 
@@ -494,9 +493,7 @@ class FsrRouteTests(FakeLab):
         status, body = self.request("GET", "/api/replay-lab?limit=1")
         self.assertEqual(status, 200)
         lab = body["fsr_replay"]
-        self.assertIs(lab["available"], self.host_lab_available)
-        if not self.host_lab_available:
-            self.assertTrue(lab["reason"].strip())
+        self.assertEqual(lab, {"installed": False, "available": False})
 
     def test_start_runs_the_job_for_the_chosen_replay(self):
         from argparse import Namespace

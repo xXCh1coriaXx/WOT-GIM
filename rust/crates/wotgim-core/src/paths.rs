@@ -230,6 +230,10 @@ pub fn update_gui_state(changes: Map<String, Value>) {
     for (k, v) in changes {
         data.insert(k, v);
     }
+    write_gui_state(&path, data);
+}
+
+fn write_gui_state(path: &Path, data: Map<String, Value>) {
     if let Some(parent) = path.parent() {
         let _ = fs::create_dir_all(parent);
     }
@@ -244,6 +248,33 @@ pub fn update_gui_state(changes: Map<String, Value>) {
             let _ = fs::remove_file(&tmp);
         }
     }
+}
+
+/// Remove any developer/capture preferences from `gui_state.json` when Developer mode is disabled.
+pub fn clear_developer_gui_state() {
+    let _guard = gui_state_lock().lock().unwrap_or_else(|e| e.into_inner());
+    let path = gui_state_path();
+    if !path.is_file() {
+        return;
+    }
+    let mut data = load_gui_state();
+    let mut changed = false;
+    for key in ["f10_capture", "replay_f10", "replayF10", "replayFsr", "fsr_replay", "capture", "launch_capture"] {
+        if data.remove(key).is_some() {
+            changed = true;
+        }
+    }
+    if matches!(
+        data.get("tab").and_then(|v| v.as_str()),
+        Some("inspector" | "engineering" | "development")
+    ) {
+        data.remove("tab");
+        changed = true;
+    }
+    if !changed {
+        return;
+    }
+    write_gui_state(&path, data);
 }
 
 pub fn load_window_placement() -> Option<WindowPlacement> {
@@ -306,6 +337,13 @@ pub fn normalize_ui_prefs_value(raw: Option<&Value>) -> Map<String, Value> {
     out.insert("minimize_to_tray".to_string(), Value::Bool(min_tray));
     out.insert("remember_window".to_string(), Value::Bool(remember));
     out.insert("startup_tab".to_string(), Value::String(tab.to_string()));
+    if obj
+        .and_then(|o| o.get("developer_mode"))
+        .and_then(|v| v.as_bool())
+        == Some(true)
+    {
+        out.insert("developer_mode".to_string(), Value::Bool(true));
+    }
     out
 }
 

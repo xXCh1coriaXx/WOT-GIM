@@ -196,7 +196,7 @@ def run(game_dir: str, replay_path: str, mods: bool = True, frames: str = "") ->
     a frame there for the Frame Inspector."""
     reason = problem(game_dir, cached=False, capture=bool(frames)) or _busy()
     if not reason and frames and not _renderdoc().is_file():
-        reason = "Saving frames needs RenderDoc. Install it in Settings > Advanced."
+        reason = "Saving frames needs RenderDoc. Choose Save frames with F10 under Replays to set it up."
     if not reason and mods and not (game_dir and Path(game_dir).is_dir()):
         reason = "Set your game folder in Settings first, so your mods can be loaded."
     if reason:

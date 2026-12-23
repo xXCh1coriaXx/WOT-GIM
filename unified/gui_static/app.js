@@ -4,6 +4,7 @@ import { commitSavedConfig, connectSSE, renderAll, setReloading } from "/static/
 import { hasUnsavedEdits } from "/static/js/draft.js";
 import { PAGE_TAB, replaceHistoryState, setDrawerOpen, showPage, startGamePolling } from "/static/js/shell.js";
 import { renderSetup, restoreSettingsSection } from "/static/js/settings.js";
+import { bindDeveloperMode, syncDeveloperMode } from "/static/js/developer.js";
 import { bindEvents } from "/static/js/events.js";
 import { bindComparisonDialog } from "/static/comparison.js";
 
@@ -151,6 +152,7 @@ import { bindComparisonDialog } from "/static/comparison.js";
     });
     bindComparisonDialog();
     bindEvents();
+    bindDeveloperMode();
     setDrawerOpen(false);
     startGamePolling({ initialPoll: false });
 
@@ -177,6 +179,7 @@ import { bindComparisonDialog } from "/static/comparison.js";
       setBootStep("render", "active", "Building…");
       if (boot.config) {
         commitSavedConfig(boot.config, boot.revision, boot.availableModels);
+        syncDeveloperMode();
       }
       if (boot.graphicsSchema) {
         state.graphicsSchema = boot.graphicsSchema;

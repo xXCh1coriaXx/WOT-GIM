@@ -750,6 +750,23 @@ fn dispatch_request(
     }
 }
 
+fn developer_enabled(state: &ServerState) -> bool {
+    load_canonical_config(&state.config_path)
+        .is_ok_and(|cfg| cfg["ui"]["developer_mode"] == true)
+}
+
+// Only an explicitly configured local connector can supply private functionality.
+// Never forward paths, diagnostics or subprocess errors to the web view.
+fn engineering(state: &ServerState, request: &Value) -> Option<Value> {
+    if std::env::var_os("WOT_GIM_ENGINEERING_CONNECTOR").is_none() || !developer_enabled(state) {
+        return None;
+    }
+    let reply = run_worker_sync_with_stdin(
+        &state.app_root, &state.config_path, &["engineering"], Some(request),
+    ).ok()?;
+    reply.get("data").cloned().filter(|_| developer_enabled(state))
+}
+
 fn handle_get(
     req: &HttpRequest,
     stream: &mut TcpStream,
@@ -760,6 +777,21 @@ fn handle_get(
     let q = |k: &str| req.query.get(k).map(|s| s.as_str()).unwrap_or("");
     match req.path.as_str() {
         "/api/session" => send_json(stream, 200, &json!({"token": state.session_token}), false, close),
+
+        "/api/engineering" => send_json(stream, 200, &json!({
+            "connected": engineering(state, &json!({"op":"status"})).is_some()
+        }), false, close),
+        "/api/engineering/ui.js" | "/api/engineering/ui.css" => {
+            let js = req.path.ends_with(".js");
+            let op = if js { "script" } else { "style" };
+            let mime = if js { "application/javascript" } else { "text/css" };
+            if let Some(Value::String(source)) = engineering(state, &json!({"op":op})) {
+                return send_bytes(stream, 200, mime, source.as_bytes(), Some("no-store"), None, false, close);
+            }
+            send_json(stream, 404, &json!({"error":"Unavailable"}), false, close)
+        }
+        "/api/inspector" | "/api/inspector/picture" if !developer_enabled(state) =>
+            send_json(stream, 404, &json!({"error":"Developer mode is off"}), false, close),
 
         "/api/schema" => send_json(
             stream,
@@ -1052,7 +1084,11 @@ fn handle_get(
                 Path::new(game_dir).join("replays").to_string_lossy().to_string()
             };
             let rescan = q("rescan") == "1";
-            let fsr_replay = probe_fsr_replay_status_cached(state, game_dir, rescan);
+            let fsr_replay = if let Some(Value::String(root)) = engineering(state, &json!({"op":"workspace"})) {
+                probe_fsr_replay_status_cached(state, game_dir, &root, rescan)
+            } else {
+                json!({"installed":false,"available":false})
+            };
             send_json(
                 stream,
                 200,
@@ -1121,7 +1157,7 @@ fn handle_get(
                 let cap_dir = capture_folder_for_state(state);
                 let full = cap_dir.join(name);
                 match fs::read(&full) {
-                    Ok(png) => send_bytes(stream, 200, "image/png", &png, Some("private, max-age=300"), None, false, close),
+                    Ok(png) => send_bytes(stream, 200, "image/png", &png, Some("no-store"), None, false, close),
                     Err(_) => send_json(stream, 404, &json!({"error": "Picture not found"}), false, close),
                 }
             } else if name.to_ascii_lowercase().ends_with(".rdc") {
@@ -1133,7 +1169,7 @@ fn handle_get(
                     Ok(res) => {
                         if let Some(b64) = res.get("data").and_then(|d| d.get("png_b64")).and_then(|v| v.as_str()) {
                             if let Some(png) = decode_base64_simple(b64) {
-                                return send_bytes(stream, 200, "image/png", &png, Some("private, max-age=300"), None, false, close);
+                                return send_bytes(stream, 200, "image/png", &png, Some("no-store"), None, false, close);
                             }
                         }
                         send_json(stream, 404, &json!({"error": "Picture not found"}), false, close)
@@ -1615,6 +1651,59 @@ fn handle_mutating(
     close: bool,
 ) -> bool {
     match (req.method.as_str(), req.path.as_str()) {
+        ("POST", "/api/developer-mode") => {
+            // Save only this desktop preference. Never flush a player's pending edits.
+            let Some(enabled) = payload["enabled"].as_bool() else {
+                return send_json(stream, 400, &json!({"error":"Expected a boolean"}), false, close);
+            };
+            let _guard = config_io_lock().lock().unwrap_or_else(|e| e.into_inner());
+            let mut cfg = match load_canonical_config_result(&state.config_path) {
+                Ok(cfg) => cfg,
+                Err(err) => return send_error(stream, &err, close),
+            };
+            let previous = config_revision(&cfg);
+            if state.config_path.is_file() {
+                // Canonicalization also fills graphics defaults. Preserve the file's actual keys.
+                let raw = fs::read_to_string(&state.config_path).ok()
+                    .and_then(|s| serde_json::from_str::<Value>(s.trim_start_matches('\u{feff}')).ok());
+                let Some(raw) = raw.filter(Value::is_object) else {
+                    return send_json(stream, 400, &json!({"error":"Cannot read preferences"}), false, close);
+                };
+                cfg = raw;
+            }
+            if !cfg["ui"].is_null() && !cfg["ui"].is_object() {
+                return send_json(stream, 400, &json!({"error":"Invalid UI preferences"}), false, close);
+            }
+            if enabled {
+                cfg["ui"]["developer_mode"] = json!(true);
+            } else {
+                if let Some(ui) = cfg["ui"].as_object_mut() {
+                    ui.remove("developer_mode");
+                    for key in ["capture", "replayF10", "replayFsr", "replay_f10", "f10_capture", "fsr_replay"] {
+                        ui.remove(key);
+                    }
+                }
+                wotgim_core::paths::clear_developer_gui_state();
+                *state.fsr_status_cache.lock().unwrap_or_else(|e| e.into_inner()) = None;
+            }
+            if let Err(e) = save_config_atomic(&state.config_path, &cfg) {
+                return send_json(stream, 400, &json!({"error":e}), false, close);
+            }
+            let saved = load_canonical_config(&state.config_path).unwrap_or(cfg);
+            send_json(stream, 200, &json!({
+                "enabled":enabled, "previous":previous, "revision":config_revision(&saved)
+            }), false, close)
+        }
+        ("POST", "/api/engineering") => {
+            match engineering(state, &json!({"op":"request","body":payload})) {
+                Some(data) => send_json(stream, 200, &data, gzip, close),
+                None => send_json(stream, 404, &json!({"error":"Unavailable"}), false, close),
+            }
+        }
+        ("POST", "/api/inspector") if !developer_enabled(state) =>
+            send_json(stream, 404, &json!({"error":"Developer mode is off"}), false, close),
+        ("POST", "/api/setup/run") if payload["action"] == "renderdoc" && !developer_enabled(state) =>
+            send_json(stream, 404, &json!({"error":"Developer mode is off"}), false, close),
         ("PATCH", "/api/config") => {
             let _lock = config_io_lock().lock().unwrap_or_else(|e| e.into_inner());
             let disk = match load_canonical_config(&state.config_path) {
@@ -1648,6 +1737,10 @@ fn handle_mutating(
                 return send_json(stream, 400, &json!({"error": e}), false, close);
             }
             let saved = load_canonical_config(&state.config_path).unwrap_or(merged.candidate);
+            if saved["ui"]["developer_mode"] != true && payload["patch"]["ui"].get("developer_mode").is_some() {
+                wotgim_core::paths::clear_developer_gui_state();
+                *state.fsr_status_cache.lock().unwrap_or_else(|e| e.into_inner()) = None;
+            }
             send_json(
                 stream,
                 200,
@@ -2046,6 +2139,9 @@ fn handle_mutating(
                     None => return send_json(stream, 400, &json!({"error": "mods and capture must be true or false"}), false, close),
                 },
             };
+            if engineering(state, &json!({"op":"status"})).is_none() {
+                return send_json(stream, 404, &json!({"error":"Unavailable"}), false, close);
+            }
             let args = vec![
                 "fsr-replay".to_string(),
                 "--replay-path".to_string(),
@@ -2226,9 +2322,9 @@ fn capture_folder_for_state(state: &ServerState) -> PathBuf {
     base.join("frame_captures")
 }
 
-fn probe_fsr_replay_status_cached(state: &ServerState, game_dir: &str, rescan: bool) -> Value {
+fn probe_fsr_replay_status_cached(state: &ServerState, game_dir: &str, root: &str, rescan: bool) -> Value {
     const FSR_STATUS_TTL: Duration = Duration::from_secs(60);
-    let key = normcase(game_dir);
+    let key = format!("{}|{}", root, normcase(game_dir));
     if !rescan {
         let g = state.fsr_status_cache.lock().unwrap_or_else(|e| e.into_inner());
         if let Some((ref ck, at, ref val)) = *g {
@@ -2237,7 +2333,7 @@ fn probe_fsr_replay_status_cached(state: &ServerState, game_dir: &str, rescan: b
             }
         }
     }
-    let val = probe_fsr_replay_status(&state.app_root, &state.config_path, game_dir);
+    let val = probe_fsr_replay_status(&state.app_root, &state.config_path, game_dir, Path::new(root));
     *state.fsr_status_cache.lock().unwrap_or_else(|e| e.into_inner()) = Some((key, Instant::now(), val.clone()));
     val
 }
@@ -2252,13 +2348,8 @@ fn fsr_lab_missing(root: &Path) -> Option<String> {
     })
 }
 
-fn probe_fsr_replay_status(app_root: &Path, config_path: &Path, game_dir: &str) -> Value {
-    // Same rule as fsr_replay.py: beside the repository unless WOT_GIM_WORKSPACE_ROOT names another folder.
-    let root = std::env::var("WOT_GIM_WORKSPACE_ROOT")
-        .ok()
-        .filter(|s| !s.is_empty())
-        .map_or_else(|| app_root.parent().unwrap_or(app_root).to_path_buf(), PathBuf::from);
-    if let Some(reason) = fsr_lab_missing(&root) {
+fn probe_fsr_replay_status(app_root: &Path, config_path: &Path, game_dir: &str, root: &Path) -> Value {
+    if let Some(reason) = fsr_lab_missing(root) {
         return json!({"installed": false, "available": false, "reason": reason});
     }
     match run_worker_sync(app_root, config_path, &["fsr-status", "--game-dir", game_dir]) {
@@ -2684,16 +2775,12 @@ mod tests {
         assert!(setup_body["data_dir"].is_string());
         assert!(setup_body["version"].is_string());
 
-        // 13. GET /api/inspector returns capture/renderdoc/captures keys
-        let insp_resp = http_roundtrip(
-            port,
-            &format!("GET /api/inspector HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n"),
-        );
-        assert!(insp_resp.starts_with("HTTP/1.1 200 OK"));
-        let insp_body: Value = serde_json::from_str(insp_resp.split("\r\n\r\n").nth(1).unwrap()).unwrap();
-        assert!(insp_body["captures"].is_array());
-        assert!(insp_body["capture"].is_object());
-        assert!(insp_body["renderdoc"].is_boolean());
+        // A normal session cannot list saved frames or read their thumbnails.
+        for path in ["/api/inspector", "/api/inspector/picture?name=x.png", "/api/engineering/ui.js"] {
+            let resp = http_roundtrip(port, &format!(
+                "GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n"));
+            assert!(resp.starts_with("HTTP/1.1 404"));
+        }
 
         // 14. POST /api/actions/build rejects option-like targets
         let bad_build_body = r#"{"target":"--help"}"#;

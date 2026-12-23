@@ -366,6 +366,11 @@ import { openTextureComparison } from "../comparison.js";
       }
     };
     $("panel-shadows").addEventListener("change", onShadowsEdit);
+    $("shDiagnosticLogs").addEventListener("change", (event) => {
+      if (!state.developerMode || !state.draft) return;
+      state.draft.shadows = { ...state.draft.shadows, diagnostic_logs: event.target.checked };
+      updateApplyArea();
+    });
     $("shTaaSharpness")?.addEventListener("input", (e) => { $("shTaaSharpnessValue").textContent = e.target.value; });
     renderTierBadges();
     $("btnStandardPreset").addEventListener("click", () => {
@@ -373,13 +378,6 @@ import { openTextureComparison } from "../comparison.js";
       applyStandardPreset();
       onShadowsEdit({ target: $("shExePatch") });
     });
-    $("btnGoDiagnostics")?.addEventListener("click", () => {
-      showPage("settings");
-      showSettingsSection("advanced");
-      $("btnExportDiagnostics")?.scrollIntoView?.({ block: "nearest" });
-      $("btnExportDiagnostics")?.focus?.();
-    });
-
     $("btnRestoreStock").addEventListener("click", async () => {
       const ok = await confirmDialog({
         title: "Remove everything from the game?",

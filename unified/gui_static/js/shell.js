@@ -7,7 +7,7 @@ import { renderActivityQueue, updateBuildingBadges } from "./draft.js";
 import { renderMyTanks } from "./dashboard.js";
 import { renderAttachmentPackage, renderCamoCatalog, switchVehicleView } from "./vehicles.js";
 import { loadReplayLab, pauseF10Polling } from "./replays.js";
-import { inspector, loadInspector } from "./inspector.js";
+import { loadInspector } from "./inspector.js";
 import { loadDiagnostics, loadSetup, loadStorage, showSettingsSection } from "./settings.js";
 import { EXPERIMENTAL_OPTIONS } from "./shadows.js";
 import { getGraphicsSchema, shadowInt } from "./graphics_schema.js";
@@ -17,7 +17,7 @@ import { getGraphicsSchema, shadowInt } from "./graphics_schema.js";
 // ---- Pages -----------------------------------------------------------------
 
 // Every page and the header tab that stays selected for it.
-export const PAGE_TAB = { tanks: "tanks", vehicles: "tanks", camos: "tanks", attachments: "tanks", shadows: "shadows", replays: "replays", settings: "settings", inspector: "settings" };
+export const PAGE_TAB = { tanks: "tanks", vehicles: "tanks", camos: "tanks", attachments: "tanks", shadows: "shadows", replays: "replays", settings: "settings", inspector: "replays" };
 
 function historyPayload() {
   return {
@@ -44,17 +44,9 @@ export function pushHistoryState() {
 }
 
 export function showPage(page, { restoring = false, focusBack = false, fromHistory = false, skipApplyRender = false } = {}) {
+  if (page === "inspector" && !state.developerMode) page = "replays";
   if (!Object.hasOwn(PAGE_TAB, page)) page = "tanks";
-  const top = page === "inspector" ? inspectorReturnTo : PAGE_TAB[page];
-  if (page === "inspector") {
-    const panel = $("panel-inspector");
-    const back = panel?.querySelector?.("[data-back-to]");
-    if (panel) panel.setAttribute("aria-labelledby", `tab-${top}`);
-    if (back) {
-      back.dataset.backTo = top;
-      back.textContent = top === "replays" ? "‹ Replays" : "‹ Settings";
-    }
-  }
+  const top = PAGE_TAB[page];
   document.querySelectorAll("[data-tab]").forEach((btn) => {
     const active = btn.dataset.tab === top;
     btn.classList.toggle("active", active);
@@ -112,11 +104,9 @@ const graphicsHints = {
   gpanelReflections: "Reflections work independently of shadows.",
   gpanelWater: "Water trails and ground blending can be enabled separately.",
   gpanelPerformance: "The optimizer uses a native DLL. Review the game version and compatibility warning first.",
-  gpanelLogging: "Turn logging on when troubleshooting. Leave it off to avoid writing diagnostic files.",
   gpanelExperimental: "Remove any standalone particle mod before enabling Particle optimization V3.",
 };
 
-let inspectorReturnTo = "settings";
 
 export function showGraphicsSection(panelId, { focus = false } = {}) {
   const graphics = [...document.querySelectorAll("#graphicsNav button")];
@@ -149,10 +139,10 @@ function bindTabs() {
         switchVehicleView("mine");
       } else {
         const origin = state.page;
-        const target = origin === "inspector" ? inspectorReturnTo : back.dataset.backTo;
+        const target = back.dataset.backTo;
         showPage(target);
         const opener = origin === "inspector"
-          ? (target === "replays" ? $("btnReplayOpenInspector") : $("btnOpenInspector"))
+          ? $("btnReplayOpenInspector")
           : document.querySelector(`#panel-tanks [data-go="${origin}"]`);
         (opener?.getClientRects?.().length ? opener : $(`tab-${state.page}`))?.focus?.();
       }
@@ -160,7 +150,6 @@ function bindTabs() {
     const go = event.target.closest("[data-go]");
     if (go) {
       const page = go.dataset.go;
-      if (page === "inspector") inspectorReturnTo = state.page === "replays" ? "replays" : "settings";
       const focusBack = PAGE_TAB[page] !== page;
       showPage(page, { focusBack });
       if (!focusBack) $(`tab-${page}`)?.focus?.();
@@ -504,7 +493,7 @@ function renderGraphicsChanges(model) {
   if (saved && draft) {
     const byKey = new Map(getGraphicsSchema(state).options.map((o) => [o.key, o]));
     const boolVal = (obj, opt, key) => (opt?.default === true ? obj[key] !== false && Boolean(obj[key] ?? true) : Boolean(obj[key]));
-    for (const option of document.querySelectorAll("#panel-shadows [data-option]")) {
+    for (const option of document.querySelectorAll("[data-option]")) {
       const key = option.dataset.option;
       const opt = byKey.get(key);
       const before = boolVal(saved, opt, key);
@@ -724,8 +713,4 @@ export function bindShell() {
   bindTabs();
   bindToolsMenu();
   bindApplyArea();
-  $("btnOpenInspector").addEventListener("click", () => {
-    inspectorReturnTo = "settings";
-    showPage("inspector", { focusBack: true });
-  });
 }

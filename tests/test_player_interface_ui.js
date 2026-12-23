@@ -11,13 +11,14 @@ const readModule = (file) => fs.readFileSync(path.join(guiJs, `${file}.js`), "ut
   .replace(/^import\s[^;]*;\r?\n/gm, "").replace(/^(\s*)export\s+/gm, "$1");
 const bundle = (files) => '"use strict";\n' + files.map(readModule).join("\n");
 
-test("index.html reserves consistent Settings and Replay slots for chunk 07 and links Diagnostics with Logging", () => {
+test("index.html keeps developer tools hidden and logging in Diagnostics", () => {
   const html = readGui("index.html");
   assert.match(html, /id="settingsDeveloperSlot"[^>]*data-dev-slot="settings"/);
   assert.match(html, /id="replayToolsArea"[^>]*data-dev-slot="replays"/);
   assert.match(html, /id="btnReplayOpenInspector"[^>]*data-go="inspector"/);
-  assert.match(html, /id="btnGoDiagnosticLogs"/);
-  assert.match(html, /id="btnGoDiagnostics"/);
+  assert.match(html, /id="diagExportTitle"[^]*id="developerLogging" hidden/);
+  assert.match(html, /id="replayToolsArea"[^>]*hidden/);
+  assert.match(html, /id="cfgDeveloperMode"[^>]*disabled/);
   assert.match(html, /data-option="diagnostic_logs"[\s\S]*?id="shDiagnosticLogs"/);
   assert.match(html, /id="btnExportDiagnostics"/);
   assert.match(html, /id="btnVerifyAll"/);
@@ -67,7 +68,7 @@ test("renderShadows consumes schema limits dynamically, tags Diagnostics tier, a
     querySelector: () => null,
     querySelectorAll: (sel) => {
       if (sel === 'input[name="atlasScale"]') return radios;
-      if (sel === "#panel-shadows .option[data-option]") return [diagOpt];
+      if (sel === ".option[data-option]") return [diagOpt];
       return [];
     },
   };
@@ -215,7 +216,7 @@ test("renderGraphicsChanges respects schema default:true bools when omitted from
   };
   const document = {
     getElementById: (id) => (id === "graphicsChanges" ? summary : null),
-    querySelectorAll: (sel) => (sel === "#panel-shadows [data-option]" ? [diagOpt] : []),
+    querySelectorAll: (sel) => (sel === "[data-option]" ? [diagOpt] : []),
   };
   const src = bundle(["state", "graphics_schema", "shadows", "shell"]) + `
     globalThis.testUI = { state, renderGraphicsChanges };

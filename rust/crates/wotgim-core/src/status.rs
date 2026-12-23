@@ -2015,7 +2015,7 @@ fn vram_streaming_profile(vram_bytes: u64) -> &'static str {
     }
 }
 
-/// RenderDoc readiness check matching `frame_inspector/engine.py:ready`.
+/// RenderDoc readiness check matching `frame_inspector/renderdoc_engine.py:ready`.
 pub fn renderdoc_ready(app_root: &Path) -> bool {
     let dir = app_root.join("tools").join("renderdoc");
     dir.join("renderdoc.dll").is_file() && dir.join("qrenderdoc.exe").is_file()

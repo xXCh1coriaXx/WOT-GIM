@@ -134,7 +134,7 @@ import { getGraphicsSchema, programOptionKeys, shadowInt } from "./graphics_sche
   export function renderTierBadges() {
     const schema = getGraphicsSchema(state);
     const tierByKey = new Map(schema.options.map((o) => [o.key, o.tier]));
-    document.querySelectorAll("#panel-shadows .option[data-option]").forEach((option) => {
+    document.querySelectorAll(".option[data-option]").forEach((option) => {
       if (option.dataset.tierBadged) return;
       option.dataset.tierBadged = "1";
       const key = option.dataset.option;

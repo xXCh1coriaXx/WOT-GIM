@@ -72,9 +72,10 @@ class ExportTests(unittest.TestCase):
 
     def test_zip_contents_missing_and_works_during_job(self):
         (self.lab / "studio.log").write_text(f"error at {HOME}\\file by Tester", encoding="utf-8")
+        (self.lab.parent / "fsr_replay.log").write_text("private research")
         body = self._export()
         self.assertTrue(body["ok"])
-        self.assertEqual(body["missing"], ["eu_shadow_proxy.log", "wot_cpu_opt.log", "fsr_replay.log"])
+        self.assertEqual(body["missing"], ["eu_shadow_proxy.log", "wot_cpu_opt.log"])
         self.assertEqual(body["files"], ["studio.log", "config.json", "verify.txt"])
         self.assertEqual(Path(body["path"]).parent, self.data / "diagnostics")
         self.assertRegex(Path(body["path"]).name, r"^wotgim-diagnostics-\d{8}-\d{6}\.zip$")

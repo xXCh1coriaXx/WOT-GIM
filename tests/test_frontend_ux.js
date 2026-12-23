@@ -95,13 +95,13 @@ test("index.html links 4 CSS files directly, keeps styles.css, and avoids duplic
   }
   assert.doesNotMatch(html, /href="\/styles\.css"/);
   assert.ok(fs.existsSync(path.join(guiDir, "styles.css")));
-  assert.match(html, /id="panel-inspector"[^>]*aria-labelledby="tab-settings"/);
+  assert.match(html, /id="panel-inspector"[^>]*aria-labelledby="tab-replays"/);
   assert.match(html, /class="card insp-card"[^>]*aria-labelledby="inspTitle"/);
 
   const tabpanelLabels = [...html.matchAll(/<section[^>]*role="tabpanel"[^>]*aria-labelledby="([^"]+)"/g)].map((m) => m[1]);
   assert.deepEqual(tabpanelLabels, [
     "tab-tanks", "tab-shadows",
-    "gtabShadows", "gtabReflections", "gtabWater", "gtabPerformance", "gtabLogging", "gtabExperimental",
+    "gtabShadows", "gtabReflections", "gtabWater", "gtabPerformance", "gtabExperimental",
     "tab-replays", "tab-settings",
     "stab-game", "stab-quality", "stab-storage", "stab-app", "stab-advanced",
   ]);
@@ -396,6 +396,7 @@ test("loadReplayLab caches results on revisit, refetches on force, and pauses F1
     const { state } = await import("../unified/gui_static/js/state.js");
     const { loadReplayLab, pauseF10Polling } = await import("../unified/gui_static/js/replays.js");
     state.replayLab = null;
+    state.developerMode = true;
     state.page = "replays";
 
     await loadReplayLab();
@@ -414,6 +415,7 @@ test("loadReplayLab caches results on revisit, refetches on force, and pauses F1
 
     // Off-tab or hidden pauses F10 polling cleanly
     state.page = "tanks";
+    state.developerMode = false;
     pauseF10Polling();
   } finally {
     globalThis.document = prevDoc;
@@ -460,7 +462,7 @@ async function runAppBoot(fetchImpl) {
     .replace(/^import\s[^;]*;\r?\n/gm, "")
     .replace(/connectSSE\(\);/, "");
   const fullSrc = bundle(["state", "api", "core", "graphics_schema", "apply", "tanks", "draft", "shell", "dashboard", "vehicles", "shadows", "settings_model", "settings", "events"])
-    + "\nglobalThis.bindComparisonDialog = () => {};\nbindEvents = () => {};\n"
+    + "\nglobalThis.bindDeveloperMode = globalThis.syncDeveloperMode = globalThis.bindComparisonDialog = () => {};\nbindEvents = () => {};\n"
     + appSrc;
 
   const context = {

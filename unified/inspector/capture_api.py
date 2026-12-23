@@ -125,6 +125,8 @@ class CaptureTools:
         if self.capture is not None and self.capture.poll() is None:
             raise ValueError("Close the current replay first")
         replay = _replay(client, data.get("replay"))
+        if not app_paths.is_developer_mode(config):
+            raise ValueError("Developer mode is off. Turn it on in Settings > Advanced first")
         # A capture that was cut short left its settings behind. The helper puts the old ones back first.
         if not capture and not (client / PROFILE_STATE / REPLAY_PENDING).is_file():
             open_replay(client, replay)
@@ -132,7 +134,7 @@ class CaptureTools:
         if is_wot_running():
             raise ValueError("Close World of Tanks before launching the replay")
         if capture and not engine.ready():
-            raise ValueError("Install RenderDoc in Settings > Advanced first")
+            raise ValueError("Install RenderDoc under Replays first")
         status = client / CAPTURE_STATUS
         status.parent.mkdir(parents=True, exist_ok=True)
         status.unlink(missing_ok=True)

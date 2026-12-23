@@ -28,11 +28,11 @@ class InspectorRouteTests(unittest.TestCase):
         self.replays = self.root / "replays"
         self.replays.mkdir()
         config = self.root / "config.json"
-        config.write_text(json.dumps({"schema_version": 1, "game_dir": str(self.root), "paths": {"storage_root": str(self.root)}}), encoding="utf-8")
+        config.write_text(json.dumps({"schema_version": 1, "ui": {"developer_mode": True}, "game_dir": str(self.root), "paths": {"storage_root": str(self.root)}}), encoding="utf-8")
         self.host = RustHostServer(config, data_dir=self.root, game_dir=self.root).start()
         self.addCleanup(self.host.stop)
         self.token = self.host.token
-        self.cfg = {"game_dir": str(self.root), "paths": {"storage_root": str(self.root)}}
+        self.cfg = {"ui": {"developer_mode": True}, "game_dir": str(self.root), "paths": {"storage_root": str(self.root)}}
         self.tools = capture_api.CaptureTools()
 
     def call(self, method, path, body=None, token=""):

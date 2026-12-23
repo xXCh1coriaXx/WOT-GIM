@@ -191,7 +191,11 @@ def stage_rust_host() -> None:
     cargo = shutil.which("cargo")
     if not cargo:
         die("cargo is required to build wot-gim.exe")
-    run([cargo, "build", "--manifest-path", ROOT / "rust" / "Cargo.toml", "--release", "--locked"])
+    sys.path.insert(0, str(ROOT / "scripts" / "dev"))
+    from build_rust import release_env
+
+    run([cargo, "build", "--manifest-path", ROOT / "rust" / "Cargo.toml", "--release", "--locked"],
+        env=release_env())
     for artifact in (exe, loader):
         if not artifact.is_file():
             die(f"Rust release artifact missing: {artifact}")
