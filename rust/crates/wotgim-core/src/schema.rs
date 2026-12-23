@@ -165,13 +165,12 @@ pub fn shadow_int(shadows: &Map<String, Value>, key: &str) -> i64 {
     )
 }
 
-/// The known settings of a saved profile, each with a value the app could have saved: see shadow_int, and an on/off
-/// setting that is not true or false gets its default. Same rule as repair_shadows in unified/core/schema.py.
+/// The known settings of a saved profile, each with a value the app could have saved: see shadow_int. An on/off
+/// setting is on only when it is true, so a repair never turns anything on. Same rule as repair_shadows in unified/core/schema.py.
 pub fn repair_shadows(raw: &Map<String, Value>) -> Map<String, Value> {
     let repair = |opt: &GraphicsOptionDef, value: &Value| match opt.kind.as_str() {
         "int" => Value::from(shadow_int(raw, &opt.key)),
-        _ if value.is_boolean() => value.clone(),
-        _ => opt.default.clone(),
+        _ => Value::Bool(value == &Value::Bool(true)),
     };
     graphics_schema()
         .options

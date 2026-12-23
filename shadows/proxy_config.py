@@ -162,6 +162,8 @@ def save_ini(ini_path: Path, s: ProxySettings) -> None:
 
     source = ini_path if ini_path.is_file() else DIST_PROXY_INI
     lines = _ini_text(source).removeprefix("\ufeff").splitlines() if source.is_file() else []
+    if any("\0" in line for line in lines):
+        raise ValueError(f"{source.name} is saved in an encoding that cannot be updated. Save it as UTF-8 and try again.")
     if not any(line.strip().casefold() == "[shadowproxy]" for line in lines):
         lines.extend(("", "[ShadowProxy]"))
 

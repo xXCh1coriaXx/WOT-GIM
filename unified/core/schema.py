@@ -66,11 +66,11 @@ def shadow_int(shadows: Dict[str, Any], key: str) -> int:
 
 
 def repair_shadows(raw: Dict[str, Any]) -> Dict[str, Any]:
-    """The known settings of a saved profile, each with a value the app could have saved: see shadow_int, and an
-    on/off setting that is not true or false gets its default."""
+    """The known settings of a saved profile, each with a value the app could have saved: see shadow_int. An
+    on/off setting is on only when it is true, so a repair never turns anything on."""
     return {
         opt["key"]: shadow_int(raw, opt["key"]) if opt["type"] == "int"
-        else raw[opt["key"]] if type(raw[opt["key"]]) is bool else opt["default"]
+        else raw[opt["key"]] is True
         for opt in _OPTIONS if opt["key"] in raw
     }
 

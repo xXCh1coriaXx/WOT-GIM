@@ -118,10 +118,27 @@ class NativeSettingsTests(unittest.TestCase):
                 self.assertTrue(text.startswith("[ShadowProxy]\n; caf\u00e9\nAtlasScale=4\nTAAJitter=16\n"), text)
                 self.assertEqual((load_ini(ini).atlas_scale, load_ini(ini).tree_shadow_distance), (4, 20.0))
 
+    def test_no_repair_turns_a_switch_on(self):
+        switches = [o["key"] for o in GRAPHICS_SCHEMA["options"] if o["type"] == "bool"]
+        for value in (0, 1, None, "", "true", [], {}):
+            with self.subTest(value=value):
+                shadows = normalize_shadows(dict.fromkeys(switches, value))
+                self.assertEqual([key for key in switches if shadows[key] is not False], [])
+
+    def test_apply_stops_on_an_ini_it_cannot_decode(self):
+        ini = self.tmp / "eu_shadow_proxy.ini"
+        for encoding in ("utf-16-le", "utf-16-be"):
+            with self.subTest(encoding):
+                ini.write_bytes(("\ufeff" * (encoding == "utf-16-be") + "[ShadowProxy]\nTAAJitter=16\n").encode(encoding))
+                before = ini.read_bytes()
+                with self.assertRaisesRegex(ValueError, "Save it as UTF-8"):
+                    save_ini(ini, ProxySettings())
+                self.assertEqual(ini.read_bytes(), before)
+
     def test_a_bad_saved_value_is_repaired_but_never_accepted(self):
         config = self.tmp / "config.json"
         bad = {"taa_sharpness": 11, "atlas_scale": "abc", "fast_taa": "true", "diagnostic_logs": 0}
-        repaired = {"taa_sharpness": 10, "atlas_scale": 3, "fast_taa": False, "diagnostic_logs": True}
+        repaired = {"taa_sharpness": 10, "atlas_scale": 3, "fast_taa": False, "diagnostic_logs": False}
         config.write_text(json.dumps({"schema_version": 1, "game_dir": str(self.tmp), "tanks": [], "shadows": bad}),
                           encoding="utf-8")
         with RustHostServer(config, data_dir=self.tmp) as host:
