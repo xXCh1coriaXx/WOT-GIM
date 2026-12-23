@@ -269,12 +269,7 @@ def _native_shadow_facts(
     ini_path = client_path / "win64" / "eu_shadow_proxy.ini"
     cpu_dll_path = client_path / "win64" / "version.dll"
     cpu_ini_path = client_path / "win64" / "wot_cpu_opt.ini"
-    invalid_atlas_scale = False
-    try:
-        atlas_scale = int(shadows_cfg.get("atlas_scale", 3))
-    except (ValueError, TypeError, OverflowError):
-        atlas_scale = 3
-        invalid_atlas_scale = True
+    atlas_scale = shadow_int(shadows_cfg, "atlas_scale")
     expected_version = SHADOW_CLIENT_VERSION
     if client_version is None:
         client_version = str(detect_client_paths(game_dir).get("version", "") or "")
@@ -285,7 +280,7 @@ def _native_shadow_facts(
     exe_matches = not any_enabled
     proxy_matches = not any_enabled
     cpu_opt_matches = not any_enabled
-    blocked_reason = "Invalid configured shadow atlas scale" if invalid_atlas_scale else ""
+    blocked_reason = ""
 
     universal_shadow_patch = bool(shadows_cfg.get("exe_shadow_patch", False))
     extend_shadow_detail = bool(shadows_cfg.get("extend_shadow_detail", False))
@@ -449,7 +444,7 @@ def _logs_match(log_level: Any, shadows_cfg: Dict[str, Any]) -> bool:
 def _cpu_opt_ini_log_level(ini_path: Path) -> int:
     if not ini_path.is_file():
         return 1
-    m = re.search(r"(?mi)^\s*LogLevel\s*=\s*(\d+)", ini_path.read_text(encoding="utf-8", errors="replace"))
+    m = re.search(r"(?mi)^\s*LogLevel\s*=\s*(-?\d+)", ini_path.read_text(encoding="utf-8", errors="replace"))
     return int(m.group(1)) if m else 1
 
 

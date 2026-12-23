@@ -1,6 +1,7 @@
-"""TAA V6 sharpness from config.json to the game: every layer reads the same examples (tests/shared)."""
+"""Native settings from config.json to the game: every layer reads the same examples (tests/shared)."""
 
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -22,8 +23,9 @@ from unified.core.config import normalize_shadows
 from unified.core.schema import GRAPHICS_SCHEMA, shadow_int
 
 ROOT = Path(__file__).resolve().parents[1]
-EXAMPLES = json.loads((ROOT / "tests/shared/taa_sharpness.json").read_text(encoding="utf-8"))
+EXAMPLES = json.loads((ROOT / "tests/shared/native_settings.json").read_text(encoding="utf-8"))
 OPTION = next(o for o in GRAPHICS_SCHEMA["options"] if o["key"] == "taa_sharpness")
+ATLAS = next(o for o in GRAPHICS_SCHEMA["options"] if o["key"] == "atlas_scale")
 LIVE_VERSION = vu.SHADOW_CLIENT_VERSION
 # The proxy options every status example shares, as the INI Apply writes for them.
 ON = {"universal_atlas": True, "atlas_scale": 3, "fast_taa": True, "screen_space_reflections": False,
@@ -31,11 +33,17 @@ ON = {"universal_atlas": True, "atlas_scale": 3, "fast_taa": True, "screen_space
 ON_INI = "Enabled=1\nAtlasScale=3\nFastTAA=1\nSniperShadowFocus=1\nLogLevel=1\n"
 
 
-class SharpnessTests(unittest.TestCase):
+def ini_bytes(case):
+    if "whole" in case:
+        return case["whole"].encode()
+    return ("[ShadowProxy]\n" + case["text"] + ON_INI).encode(case.get("encoding", "utf-8"))
+
+
+class NativeSettingsTests(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))
 
-    def game(self, version=LIVE_VERSION):
+    def game(self, version=f"v.{LIVE_VERSION} #1"):
         game = self.tmp / "game"
         (game / "win64").mkdir(parents=True, exist_ok=True)
         (game / "win64/WorldOfTanks.exe").write_bytes(b"exe")
@@ -61,19 +69,25 @@ class SharpnessTests(unittest.TestCase):
         self.assertLessEqual({low, high, low - 1, high + 1, OPTION["default"]}, want)
         self.assertEqual({c["want"] for c in EXAMPLES["saved"] if not c["shadows"]}, {OPTION["default"]})
         self.assertEqual(ProxySettings().taa_sharpness, OPTION["default"])
+        low, high = ATLAS["allowed_values"][0], ATLAS["allowed_values"][-1]
+        self.assertLessEqual({low, high, low - 1, high + 1, ATLAS["default"]},
+                             {c["shadows"].get("atlas_scale") for c in EXAMPLES["saved_atlas"]})
 
     def test_python_reads_saved_values_and_apply_writes_them(self):
         ini = self.tmp / "eu_shadow_proxy.ini"
-        for case in EXAMPLES["saved"]:
-            with self.subTest(case["name"]):
-                self.assertEqual(shadow_int(normalize_shadows(case["shadows"]), "taa_sharpness"), case["want"])
+        cases = [("taa_sharpness", "TAASharpness", c) for c in EXAMPLES["saved"]]
+        cases += [("atlas_scale", "AtlasScale", c) for c in EXAMPLES["saved_atlas"]]
+        for key, ini_key, case in cases:
+            with self.subTest(case["name"], key=key):
+                self.assertEqual(shadow_int(normalize_shadows(case["shadows"]), key), case["want"])
                 with (mock.patch.object(spg, "apply_profile", return_value=[]) as apply,
                       mock.patch.object(deployer, "detect_client_paths",
                                         return_value={"valid": True, "mods_dir": str(self.tmp)})):
-                    deployer.apply_native_profile(str(self.tmp), {"shadows": {**ON, **case["shadows"]}}, str(self.tmp))
+                    shadows = {k: v for k, v in ON.items() if k != key} | case["shadows"]
+                    deployer.apply_native_profile(str(self.tmp), {"shadows": shadows}, str(self.tmp))
                 save_ini(ini, apply.call_args.args[2])
-                self.assertIn(f"TAASharpness={case['want']}\n", ini.read_text(encoding="utf-8"))
-                self.assertEqual(load_ini(ini).taa_sharpness, case["want"])
+                self.assertIn(f"{ini_key}={case['want']}\n", ini.read_text(encoding="utf-8"))
+                self.assertEqual(getattr(load_ini(ini), key), case["want"])
 
     def test_python_reads_the_ini_as_the_proxy_does(self):
         ini = self.tmp / "eu_shadow_proxy.ini"
@@ -86,14 +100,35 @@ class SharpnessTests(unittest.TestCase):
         js = (ROOT / "unified/gui_static/js/graphics_schema.js").as_uri()
         node = shutil.which("node") or str(ROOT / "tools/node/node.exe")
         code = (f"import {{ getGraphicsSchema, shadowInt }} from {json.dumps(js)};"
-                "const [schema, saved] = JSON.parse(process.argv[1]);"
-                "const opt = (state) => getGraphicsSchema(state).options.find((o) => o.key === 'taa_sharpness');"
+                "const [schema, keys] = JSON.parse(process.argv[1]);"
+                "const read = (state, key, v) =>"
+                " shadowInt(getGraphicsSchema(state).options.find((o) => o.key === key), v[key]);"
                 "console.log(JSON.stringify([null, {}, { graphicsSchema: null }, { graphicsSchema: { options: [] } },"
-                " { graphicsSchema: schema }].map((s) => saved.map((v) => shadowInt(opt(s), v.taa_sharpness)))));")
-        out = subprocess.check_output([node, "--input-type=module", "-e", code, "--",
-                                       json.dumps([GRAPHICS_SCHEMA, [c["shadows"] for c in EXAMPLES["saved"]]])], text=True)
+                " { graphicsSchema: schema }].map((s) => Object.entries(keys).map(([key, saved]) =>"
+                " saved.map((v) => read(s, key, v))))));")
+        keys = {"taa_sharpness": EXAMPLES["saved"], "atlas_scale": EXAMPLES["saved_atlas"]}
+        out = subprocess.check_output([node, "--input-type=module", "-e", code, "--", json.dumps(
+            [GRAPHICS_SCHEMA, {key: [c["shadows"] for c in cases] for key, cases in keys.items()}])], text=True)
         for got in json.loads(out):
-            self.assertEqual(got, [c["want"] for c in EXAMPLES["saved"]])
+            self.assertEqual(got, [[c["want"] for c in cases] for cases in keys.values()])
+
+    def test_the_atlas_buttons_show_and_keep_the_value_in_use(self):
+        js = (ROOT / "unified/gui_static/js").as_uri()
+        node = shutil.which("node") or str(ROOT / "tools/node/node.exe")
+        code = ("const radios = [2, 3, 4].map((v) => ({ value: String(v), checked: false }));"
+                "globalThis.document = { getElementById: (id) => (id.startsWith('native') ? {} : null),"
+                " querySelectorAll: (q) => (q.includes('atlasScale') ? radios : []),"
+                " querySelector: () => radios.find((r) => r.checked) };"
+                f"const {{ state }} = await import('{js}/state.js');"
+                f"const {{ renderShadows, collectShadowsConfig }} = await import('{js}/shadows.js');"
+                "console.log(JSON.stringify(JSON.parse(process.argv[1]).map((shadows) => {"
+                " state.draft = { shadows }; renderShadows();"
+                " return [radios.filter((r) => r.checked).map((r) => Number(r.value)), collectShadowsConfig().atlas_scale];"
+                "})));")
+        cases = EXAMPLES["saved_atlas"]
+        out = subprocess.check_output([node, "--input-type=module", "-e", code, "--",
+                                       json.dumps([c["shadows"] for c in cases])], text=True)
+        self.assertEqual(json.loads(out), [[[c["want"]], c["want"]] for c in cases])
 
     def test_status_and_verification_agree_on_the_same_game_folder(self):
         game, config = self.game(), self.tmp / "config.json"
@@ -103,10 +138,14 @@ class SharpnessTests(unittest.TestCase):
             return case["lines"] + ("" if case["lines"].startswith("TAA") else ON_INI)
 
         # Every INI against the value it runs with and one it does not; every saved value against its own INI.
-        cases = [(c["name"], {**ON, "taa_sharpness": want}, lines(c), want == c["runs"] and "[Shadow" in c["lines"])
+        cases = [(c["name"], {**ON, "taa_sharpness": want}, lines(c).encode(), want == c["runs"] and "[Shadow" in c["lines"])
                  for c in EXAMPLES["ini"] for want in (c["runs"], (c["runs"] + 1) % 11)]
-        cases += [(c["name"], {**ON, **c["shadows"]}, f"[ShadowProxy]\nTAASharpness={ini_value}\n" + ON_INI, ini_value == c["want"])
+        cases += [(c["name"], {**ON, **c["shadows"]}, f"[ShadowProxy]\nTAASharpness={ini_value}\n{ON_INI}".encode(), ini_value == c["want"])
                   for c in EXAMPLES["saved"] for ini_value in (c["want"], (c["want"] + 1) % 11)]
+        no_atlas = {k: v for k, v in ON.items() if k != "atlas_scale"}
+        cases += [(c["name"], {**no_atlas, **c["shadows"]}, f"[ShadowProxy]\nAtlasScale={ini_value}\n{ON_INI}".encode(),
+                   ini_value == c["want"]) for c in EXAMPLES["saved_atlas"] for ini_value in (2, 3, 4)]
+        cases += [(c["name"], {**ON, **c["shadows"]}, ini_bytes(c), c["matches"]) for c in EXAMPLES["folders"]]
 
         def write(shadows):
             config.write_text(json.dumps({"schema_version": 1, "game_dir": str(game), "tanks": [], "shadows": shadows}),
@@ -114,15 +153,19 @@ class SharpnessTests(unittest.TestCase):
 
         write(ON)
         with RustHostServer(config, data_dir=self.tmp, game_dir=game) as host:
-            for name, shadows, text, matches in cases:
-                with self.subTest(name, saved=shadows.get("taa_sharpness")):
+            for name, shadows, content, matches in cases:
+                with self.subTest(name, saved=shadows):
                     write(shadows)
-                    ini.write_text(text, encoding="utf-8")
+                    ini.write_bytes(content)
                     with closing(HTTPConnection("127.0.0.1", host.port, timeout=30)) as conn:
                         conn.request("GET", "/api/status?diagnostics=0", headers={"X-Session-Token": host.token})
                         rust = json.loads(conn.getresponse().read())["native_shadow"]
+                    python = self.python_check(game, shadows)
                     self.assertEqual(rust["proxy_matches"], matches, "Rust status")
-                    self.assertEqual(self.python_check(game, shadows)["proxy_matches"], matches, "Python verification")
+                    self.assertEqual(python["proxy_matches"], matches, "Python verification")
+                    # The stand-in EXE is a mismatch for the host; the Python check mocks its inspection.
+                    self.assertNotIn("Client v", rust["blocked_reason"])
+                    self.assertEqual(python["blocked_reason"], "")
 
     def test_an_unsupported_client_blocks_both(self):
         game, config = self.game("v.9.9.9.9 #1"), self.tmp / "config.json"
@@ -139,22 +182,28 @@ class SharpnessTests(unittest.TestCase):
         self.assertEqual(status["shadow_features"]["fast_taa"]["state"], "paused")
 
     @unittest.skipUnless(spg.DIST_PROXY_DLL.is_file(), "needs a built proxy")
-    def test_the_built_proxy_runs_with_the_expected_value(self):
-        for index, case in enumerate(EXAMPLES["ini"]):
-            folder = self.tmp / str(index)
+    def test_the_built_proxy_runs_with_the_expected_values(self):
+        cases = [(c["name"], c["lines"].encode(), {"TAASharpness": c["runs"]}) for c in EXAMPLES["ini"]]
+        cases += [(c["name"], ini_bytes(c), c["runs"]) for c in EXAMPLES["folders"]]
+        folders = [self.tmp / str(index) for index in range(len(cases))]
+        for folder, (_, content, _) in zip(folders, cases):
             folder.mkdir()
             shutil.copy2(spg.DIST_PROXY_DLL, folder / "d3d11.dll")
-            (folder / "eu_shadow_proxy.ini").write_text(case["lines"], encoding="utf-8")
+            (folder / "eu_shadow_proxy.ini").write_bytes(content)
         # D3D11CoreCreateDevice's wrapper reads the INI first; the null arguments then make the call fail.
         code = ("import ctypes, sys\n"
                 "for folder in sys.argv[1:]:\n"
                 "    ctypes.WinDLL(folder + r'\\d3d11.dll').D3D11CreateDevice(None, 0, None, 0, None, 0, 0, None, None, None)\n")
-        subprocess.run([sys.executable, "-c", code, *(str(self.tmp / str(i)) for i in range(len(EXAMPLES["ini"])))],
-                       check=True, env={**__import__("os").environ, "EU_SHADOW_PROXY_TEST": "1"}, timeout=60)
-        for index, case in enumerate(EXAMPLES["ini"]):
-            with self.subTest(case["name"]):
-                log = (self.tmp / str(index) / "eu_shadow_proxy.log").read_text(encoding="utf-8", errors="replace")
-                self.assertEqual(int(re.search(r"\bTAASharpness=(\d+)", log)[1]), case["runs"])
+        subprocess.run([sys.executable, "-c", code, *map(str, folders)],
+                       check=True, env={**os.environ, "EU_SHADOW_PROXY_TEST": "1"}, timeout=60)
+        for folder, (name, _, runs) in zip(folders, cases):
+            with self.subTest(name):
+                log = folder / "eu_shadow_proxy.log"
+                self.assertEqual(log.is_file(), runs.get("logs", True))
+                text = log.read_text(encoding="utf-8", errors="replace") if log.is_file() else ""
+                for key, value in runs.items():
+                    if key != "logs":
+                        self.assertEqual(int(re.search(rf"[ ,]{key}=(\d+)", text)[1]), value, key)
 
 
 if __name__ == "__main__":

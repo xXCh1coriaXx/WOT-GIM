@@ -8,7 +8,7 @@ import { getGraphicsSchema, programOptionKeys, shadowInt } from "./graphics_sche
     for (const opt of schema.options) {
       if (opt.key === "atlas_scale") {
         for (const radio of document.querySelectorAll('input[name="atlasScale"]')) {
-          radio.checked = Number(radio.value) === (sh.atlas_scale ?? opt.default ?? 3);
+          radio.checked = Number(radio.value) === shadowInt(opt, sh.atlas_scale);
         }
       } else if (opt.type === "bool" && opt.dom_id && $(opt.dom_id)) {
         $(opt.dom_id).checked = opt.default === true ? sh[opt.key] !== false && Boolean(sh[opt.key] ?? true) : Boolean(sh[opt.key]);

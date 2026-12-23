@@ -958,7 +958,6 @@ fn inspect_native_shadow(
     let cpu_dll = cpu_dll_path.is_file();
     let cpu_ini_path = win64.join("wot_cpu_opt.ini");
 
-    let proxy_ini_raw = fs::read_to_string(&proxy_ini_path).unwrap_or_default();
     let cpu_ini_raw = fs::read_to_string(&cpu_ini_path).unwrap_or_default();
     let cpu_kv = parse_ini_kv(&cpu_ini_raw);
 
@@ -993,7 +992,6 @@ fn inspect_native_shadow(
     let want_ssr_v3 = shadows.get("ssr_v3").and_then(|v| v.as_bool()).unwrap_or(false);
     let want_logs = shadows.get("diagnostic_logs").and_then(|v| v.as_bool()).unwrap_or(true);
     let want_scale = shadow_int(shadows, "atlas_scale");
-    let expected_log_level = if want_logs { 1 } else { 0 };
     let any_want = want_atlas || want_cpu || want_exe || want_ext;
 
     let dist_proxy = app_root.join("shadows").join("dist").join("proxy").join("d3d11.dll");
@@ -1024,7 +1022,8 @@ fn inspect_native_shadow(
         ("absent", false, false)
     };
 
-    let ini_present = proxy_ini_path.is_file() && !proxy_ini_raw.is_empty();
+    // The game runs an empty INI with its defaults, and reads encodings this program does not.
+    let ini_present = proxy_ini_path.is_file();
     // Defaults and limits as in shadows/proxy/config.cpp, so this is what the game runs with.
     let ini_int = |key: &str, default: i32| proxy_ini_int(&proxy_ini_path, key, default);
     let ini_on = |key: &str, default: i32| ini_int(key, default) != 0;
@@ -1038,10 +1037,10 @@ fn inspect_native_shadow(
     let ini_foliage = ini_on("FoliageOcclusionCull", 0);
     let ini_ssr_v2 = ini_on("SSRv2", 0);
     let ini_ssr_v3 = ini_on("SSRv3", 0);
-    let ini_proxy_log_level = i64::from(ini_int("LogLevel", 1) as i32);
+    let ini_logs = ini_int("LogLevel", 1) as i32 > 0;
 
     let cpu_ini_ok = cpu_ini_path.is_file() && ini_bool(&cpu_kv, "enabled", true);
-    let cpu_ini_log_level = ini_i64(&cpu_kv, "loglevel", 1);
+    let cpu_ini_logs = ini_i64(&cpu_kv, "loglevel", 1) > 0;
 
     let expected_exe_state = if want_exe {
         "SHADOWS_ONLY"
@@ -1067,12 +1066,12 @@ fn inspect_native_shadow(
             && ini_foliage == want_foliage
             && ini_ssr_v2 == want_ssr_v2
             && ini_ssr_v3 == want_ssr_v3
-            && ini_proxy_log_level == expected_log_level
+            && ini_logs == want_logs
     } else {
         !recognized_proxy
     };
     let cpu_opt_matches = if want_cpu {
-        current_cpu && cpu_ini_ok && cpu_ini_log_level == expected_log_level
+        current_cpu && cpu_ini_ok && cpu_ini_logs == want_logs
     } else {
         !recognized_cpu
     };
@@ -2363,12 +2362,16 @@ mod tests {
 
     // The same examples as tests/test_settings_examples.py.
     #[test]
-    fn taa_sharpness_examples() {
+    fn native_settings_examples() {
         let examples: Value =
-            serde_json::from_str(include_str!("../../../../tests/shared/taa_sharpness.json")).unwrap();
+            serde_json::from_str(include_str!("../../../../tests/shared/native_settings.json")).unwrap();
         for case in examples["saved"].as_array().unwrap() {
             let shadows = crate::config::normalize_shadows(Some(&case["shadows"]));
             assert_eq!(shadow_int(&shadows, "taa_sharpness"), case["want"].as_i64().unwrap(), "{}", case["name"]);
+        }
+        for case in examples["saved_atlas"].as_array().unwrap() {
+            let shadows = crate::config::normalize_shadows(Some(&case["shadows"]));
+            assert_eq!(shadow_int(&shadows, "atlas_scale"), case["want"].as_i64().unwrap(), "{}", case["name"]);
         }
         let ini = std::env::temp_dir().join(format!("wotgim_sharpness_{}.ini", std::process::id()));
         for case in examples["ini"].as_array().unwrap() {
