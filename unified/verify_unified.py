@@ -18,7 +18,7 @@ from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unified.types import Status
-from typing import Any, Callable, Dict, List, Optional, Sequence
+from typing import Any, Callable, Sequence
 
 REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 
@@ -85,11 +85,11 @@ from unified.unified_core import (  # noqa: E402
 
 
 _GIT_INFO_LOCK = threading.Lock()
-_GIT_INFO_CACHE: Dict[str, tuple[float, Dict[str, Any]]] = {}
+_GIT_INFO_CACHE: dict[str, tuple[float, dict[str, Any]]] = {}
 _GIT_INFO_TTL_SEC = 5.0
 
 
-def get_git_info(repo_dir: str = REPO_ROOT) -> Dict[str, Any]:
+def get_git_info(repo_dir: str = REPO_ROOT) -> dict[str, Any]:
     """Return git branch, short commit, tag, and dirty status (graceful if git unavailable)."""
     cache_key = os.path.normcase(os.path.abspath(repo_dir))
     now = time.monotonic()
@@ -98,7 +98,7 @@ def get_git_info(repo_dir: str = REPO_ROOT) -> Dict[str, Any]:
         if entry is not None and (now - entry[0]) < _GIT_INFO_TTL_SEC:
             return dict(entry[1])
 
-    def _run(args: List[str]) -> Optional[str]:
+    def _run(args: list[str]) -> str | None:
         try:
             # A Windows Git helper can inherit a pipe and keep communicate() waiting
             # after the original process has exited or timed out.
@@ -129,7 +129,7 @@ def get_git_info(repo_dir: str = REPO_ROOT) -> Dict[str, Any]:
             ["status", "--porcelain"],
         ))
     if branch is None and commit is None:
-        info: Dict[str, Any] = {"available": False, "branch": None, "commit": None, "tag": None, "dirty": False}
+        info: dict[str, Any] = {"available": False, "branch": None, "commit": None, "tag": None, "dirty": False}
     else:
         info = {
             "available": True,
@@ -247,19 +247,19 @@ def _cpu_opt_ini(ini_path: Path) -> tuple[bool, int]:
 
 def _inspect_native_shadow(
     game_dir: str,
-    shadows_cfg: Dict[str, Any],
+    shadows_cfg: dict[str, Any],
     *,
-    client_version: Optional[str] = None,
-) -> Dict[str, Any]:
+    client_version: str | None = None,
+) -> dict[str, Any]:
     return _native_shadow_facts(game_dir, shadows_cfg, client_version=client_version)[0]
 
 
 def _native_shadow_facts(
     game_dir: str,
-    shadows_cfg: Dict[str, Any],
+    shadows_cfg: dict[str, Any],
     *,
-    client_version: Optional[str] = None,
-) -> tuple[Dict[str, Any], Dict[str, Any]]:
+    client_version: str | None = None,
+) -> tuple[dict[str, Any], dict[str, Any]]:
     """Return (native_shadow status, raw cached inspection facts used for per-feature state)."""
     client_path = Path(game_dir)
     exe_path = client_path / "win64" / "WorldOfTanks.exe"
@@ -427,11 +427,11 @@ _REMOVAL_PENDING = "Goes away at the next apply"
 PAUSED_DETAIL = "Paused until WOT G.I.M supports this game version"
 
 
-def _scenery_detail_matches(ini: Any, shadows_cfg: Dict[str, Any]) -> bool:
+def _scenery_detail_matches(ini: Any, shadows_cfg: dict[str, Any]) -> bool:
     return bool(getattr(ini, "scenery_distance_detail", False)) == bool(shadows_cfg.get("sharp_scenery_shadows"))
 
 
-def _logs_match(log_level: Any, shadows_cfg: Dict[str, Any]) -> bool:
+def _logs_match(log_level: Any, shadows_cfg: dict[str, Any]) -> bool:
     try:
         on = int(log_level) > 0
     except (ValueError, TypeError):
@@ -439,7 +439,7 @@ def _logs_match(log_level: Any, shadows_cfg: Dict[str, Any]) -> bool:
     return on == bool(shadows_cfg.get("diagnostic_logs", True))
 
 
-def _proxy_detail_matches(ini: Any, shadows_cfg: Dict[str, Any]) -> bool:
+def _proxy_detail_matches(ini: Any, shadows_cfg: dict[str, Any]) -> bool:
     return (bool(getattr(ini, "own_tank_sss", False)) == bool(shadows_cfg.get("own_tank_sss", False))
             and bool(getattr(ini, "fast_taa", False)) == bool(shadows_cfg.get("fast_taa", False))
             and int(getattr(ini, "taa_sharpness", 0)) == shadow_int(shadows_cfg, "taa_sharpness")
@@ -450,7 +450,7 @@ def _proxy_detail_matches(ini: Any, shadows_cfg: Dict[str, Any]) -> bool:
 
 
 def _native_feature_presence(
-    key: str, shadows_cfg: Dict[str, Any], facts: Dict[str, Any],
+    key: str, shadows_cfg: dict[str, Any], facts: dict[str, Any],
 ) -> tuple[bool, bool]:
     """Return (fully_present, any_effect_present) for one native feature from cached facts."""
     exe = facts.get("exe_info")
@@ -504,17 +504,17 @@ def _native_feature_presence(
 
 
 def _shadow_feature_states(
-    shadows_cfg: Dict[str, Any],
+    shadows_cfg: dict[str, Any],
     core_synced: bool,
-    native: Dict[str, Any],
-    facts: Dict[str, Any],
+    native: dict[str, Any],
+    facts: dict[str, Any],
     *,
     data_cache_stale: bool = False,
     particle_duplicates: Sequence[str] = (),
     paused: Sequence[str] = (),
-) -> Dict[str, Dict[str, str]]:
+) -> dict[str, dict[str, str]]:
     """Per-control applied state, derived from already-collected status data (no extra I/O)."""
-    out: Dict[str, Dict[str, str]] = {}
+    out: dict[str, dict[str, str]] = {}
 
     def put(key: str, state: str, detail: str) -> None:
         out[key] = {"state": state, "detail": detail}
@@ -567,7 +567,7 @@ def _shadow_feature_states(
     return {key: out[key] for key in (*_VFS_FEATURE_KEYS, *NATIVE_FEATURE_KEYS)}
 
 
-def _wotmod_file_sizes(directory: str) -> Optional[Dict[str, int]]:
+def _wotmod_file_sizes(directory: str) -> dict[str, int] | None:
     """List package files without opening their archives."""
     if not directory:
         return None
@@ -593,7 +593,7 @@ def _wotmod_file_sizes(directory: str) -> Optional[Dict[str, int]]:
 def get_unified_status(
     game_dir: str,
     out_dir: str,
-    config: Dict[str, Any],
+    config: dict[str, Any],
     prefs_path: str = DEFAULT_PREFS_FILE,
     *,
     include_diagnostics: bool = True,
@@ -608,7 +608,7 @@ def get_unified_status(
 def _get_unified_status_impl(
     game_dir: str,
     out_dir: str,
-    config: Dict[str, Any],
+    config: dict[str, Any],
     prefs_path: str = DEFAULT_PREFS_FILE,
     *,
     include_diagnostics: bool = True,
@@ -624,7 +624,7 @@ def _get_unified_status_impl(
     matching_copies = {}
     tank_matches = {}
 
-    def _inspect(w_name: str) -> Dict[str, Any]:
+    def _inspect(w_name: str) -> dict[str, Any]:
         repo_path = os.path.join(out_dir, w_name)
         client_path = os.path.join(mods_dir, w_name) if mods_dir else ""
         built = os.path.isfile(repo_path)
@@ -647,7 +647,7 @@ def _get_unified_status_impl(
         "features": {key: bool(shadows_cfg[key]) for key in _VFS_FEATURE_KEYS},
     }
 
-    tanks_list: List[Dict[str, Any]] = []
+    tanks_list: list[dict[str, Any]] = []
     all_tank_specs = resolve_albedo_tank_specs(config, game_dir, include_disabled=True)
     for entry in config.get("tanks", []):
         key = entry.get("key") or entry.get("vehicle_dir", "")
@@ -793,8 +793,8 @@ def _get_unified_status_impl(
 
 def _check_unified_core(
     out_dir: str,
-    config: Dict[str, Any],
-    active_specs: Dict[str, Dict[str, Any]],
+    config: dict[str, Any],
+    active_specs: dict[str, dict[str, Any]],
     game_dir: str,
 ) -> tuple[bool, str]:
     core_path = os.path.join(out_dir, CORE_WOTMOD)
@@ -885,7 +885,7 @@ def _check_unified_core(
 def _check_sync_and_collisions(
     out_dir: str,
     mods_dir: str,
-    active_specs: Dict[str, Dict[str, Any]],
+    active_specs: dict[str, dict[str, Any]],
     include_camos: bool,
     include_attachments: bool = False,
     include_replay_studio: bool = False,
@@ -915,8 +915,8 @@ def _check_sync_and_collisions(
         if os.path.isfile(os.path.join(mods_dir, legacy)):
             return False, f"An old package is still in the game: {legacy}"
 
-    seen_vfs: Dict[str, str] = {}
-    collisions: List[str] = []
+    seen_vfs: dict[str, str] = {}
+    collisions: list[str] = []
     for fname in sorted(os.listdir(mods_dir)):
         if not fname.lower().endswith(".wotmod"):
             continue
@@ -942,22 +942,22 @@ def _check_sync_and_collisions(
 
 
 def run_unified_verification(
-    out_dir: Optional[str] = None,
-    game_dir: Optional[str] = None,
-    config: Optional[Dict[str, Any]] = None,
-    progress_cb: Optional[Callable[[Dict[str, Any]], None]] = None,
-) -> Dict[str, Any]:
+    out_dir: str | None = None,
+    game_dir: str | None = None,
+    config: dict[str, Any] | None = None,
+    progress_cb: Callable[[dict[str, Any]], None] | None = None,
+) -> dict[str, Any]:
     """Run all unified verification checks and return {"ok": bool, "checks": [...]}."""
     with batch_sha256_cache(), batch_discovery_cache():
         return _run_unified_verification_impl(out_dir=out_dir, game_dir=game_dir, config=config, progress_cb=progress_cb)
 
 
 def _run_unified_verification_impl(
-    out_dir: Optional[str] = None,
-    game_dir: Optional[str] = None,
-    config: Optional[Dict[str, Any]] = None,
-    progress_cb: Optional[Callable[[Dict[str, Any]], None]] = None,
-) -> Dict[str, Any]:
+    out_dir: str | None = None,
+    game_dir: str | None = None,
+    config: dict[str, Any] | None = None,
+    progress_cb: Callable[[dict[str, Any]], None] | None = None,
+) -> dict[str, Any]:
     cfg = config if config is not None else ensure_unified_config()
     gdir = game_dir or cfg.get("game_dir", "")
     if out_dir is None:
@@ -973,7 +973,7 @@ def _run_unified_verification_impl(
     mods_dir = client_info.get("mods_dir", "")
     shadows_cfg = normalize_shadows(cfg.get("shadows"))
 
-    checks: List[Dict[str, Any]] = []
+    checks: list[dict[str, Any]] = []
 
     def _step(idx: int, msg: str) -> None:
         if progress_cb is not None:

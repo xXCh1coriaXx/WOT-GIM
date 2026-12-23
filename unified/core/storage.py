@@ -7,7 +7,7 @@ import os
 import shutil
 import stat
 import threading
-from typing import Any, Callable, Dict, List, Optional, Sequence
+from typing import Any, Callable, Sequence
 
 from textures.scripts.app_paths import long_path
 from textures.scripts.build_mod import (
@@ -69,19 +69,19 @@ def _file_sha256(path: str) -> str:
 
 
 def migrate_storage_folders(
-    old_paths: Dict[str, Any],
-    new_paths: Dict[str, Any],
+    old_paths: dict[str, Any],
+    new_paths: dict[str, Any],
     *,
     move_files: bool = True,
-    progress_cb: Optional[Callable[[Dict[str, Any]], None]] = None,
-    cancel_event: Optional[threading.Event] = None,
-) -> Dict[str, Any]:
+    progress_cb: Callable[[dict[str, Any]], None] | None = None,
+    cancel_event: threading.Event | None = None,
+) -> dict[str, Any]:
     """Validate and optionally copy files from changed storage folders without deleting sources."""
     if cancel_event is not None and cancel_event.is_set():
         raise BuildCancelled()
 
-    changed: List[tuple[str, str, str]] = []
-    new_norms: Dict[str, tuple[str, str]] = {}
+    changed: list[tuple[str, str, str]] = []
+    new_norms: dict[str, tuple[str, str]] = {}
     for key in _STORAGE_MIGRATE_KEYS:
         old_raw = str(old_paths.get(key) or "").strip()
         new_raw = str(new_paths.get(key) or "").strip()
@@ -124,13 +124,13 @@ def migrate_storage_folders(
             "copied_sources": [],
         }
 
-    plan_groups: List[Dict[str, Any]] = []
-    copy_queue: List[tuple[Dict[str, Any], str, str, str, int]] = []
-    needed_by_mount: Dict[str, tuple[str, int]] = {}
+    plan_groups: list[dict[str, Any]] = []
+    copy_queue: list[tuple[dict[str, Any], str, str, str, int]] = []
+    needed_by_mount: dict[str, tuple[str, int]] = {}
     skipped_count = 0
 
     for key, old_dir, new_dir in changed:
-        group: Dict[str, Any] = {"key": key, "src_root": old_dir, "dst_root": new_dir, "files": []}
+        group: dict[str, Any] = {"key": key, "src_root": old_dir, "dst_root": new_dir, "files": []}
         plan_groups.append(group)
         if not os.path.isdir(old_dir):
             continue
@@ -215,12 +215,12 @@ def migrate_storage_folders(
     }
 
 
-def finalize_storage_migration_cleanup(copied_sources: Sequence[Dict[str, Any]]) -> Dict[str, Any]:
+def finalize_storage_migration_cleanup(copied_sources: Sequence[dict[str, Any]]) -> dict[str, Any]:
     """Delete verified source files after migration, skipping symlink/junction source roots."""
     removed_count = 0
     removed_bytes = 0
-    skipped_junctions: List[str] = []
-    errors: List[str] = []
+    skipped_junctions: list[str] = []
+    errors: list[str] = []
 
     for group in copied_sources or ():
         src_root = str(group.get("src_root") or "")

@@ -3,7 +3,7 @@
 import json
 import os
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 _REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 
@@ -17,7 +17,7 @@ DEFAULT_GARAGE_SNAPSHOT_PATH = os.path.join(
 )
 
 
-def _resolve_snapshot_path(snapshot_path: Optional[str] = None) -> str:
+def _resolve_snapshot_path(snapshot_path: str | None = None) -> str:
     if snapshot_path:
         return snapshot_path
     env_path = os.environ.get("WOT_GIM_GARAGE_SNAPSHOT")
@@ -26,7 +26,7 @@ def _resolve_snapshot_path(snapshot_path: Optional[str] = None) -> str:
     return DEFAULT_GARAGE_SNAPSHOT_PATH
 
 
-def load_garage_snapshot(snapshot_path: Optional[str] = None) -> Optional[Dict[str, Any]]:
+def load_garage_snapshot(snapshot_path: str | None = None) -> dict[str, Any] | None:
     """Safely load garage_snapshot.json; return None if missing or invalid."""
     path = _resolve_snapshot_path(snapshot_path)
     if not path or not os.path.isfile(path):
@@ -57,12 +57,12 @@ def equipped_styles() -> dict[str, set[str]]:
     }
 
 
-def _camo_lookup(game_dir: str) -> Dict[str, str]:
+def _camo_lookup(game_dir: str) -> dict[str, str]:
     """Build case-insensitive texture-path -> canonical CamoTexture.entry lookup."""
     if not game_dir or not detect_client_paths(game_dir).get("valid"):
         return {}
     catalog = scan_camo_catalog(game_dir)
-    lookup: Dict[str, str] = {}
+    lookup: dict[str, str] = {}
     for entry, camo in catalog.items():
         for candidate in (entry, camo.source, *(camo.aliases or ())):
             norm = str(candidate or "").replace("\\", "/").lstrip("/").lower()
@@ -76,7 +76,7 @@ def _camo_lookup(game_dir: str) -> Dict[str, str]:
     return lookup
 
 
-def match_garage_snapshot(game_dir: str, snapshot_path: Optional[str] = None) -> Dict[str, Any]:
+def match_garage_snapshot(game_dir: str, snapshot_path: str | None = None) -> dict[str, Any]:
     """Match a Hangar garage snapshot against the client's camouflage & style catalogs."""
     snap = load_garage_snapshot(snapshot_path)
     if snap is None:
@@ -102,8 +102,8 @@ def match_garage_snapshot(game_dir: str, snapshot_path: Optional[str] = None) ->
     attachment_catalog = resolve_attachment_assets(
         game_dir, {item_id for attached in vehicle_attachments.values() for item_id in attached if item_id},
     )
-    vehicles_out: Dict[str, Dict[str, Any]] = {}
-    equipped_camos: Dict[str, set[str]] = {}
+    vehicles_out: dict[str, dict[str, Any]] = {}
+    equipped_camos: dict[str, set[str]] = {}
     missing_camos: set[str] = set()
 
     for index, raw in enumerate(snap["vehicles"]):
@@ -115,8 +115,8 @@ def match_garage_snapshot(game_dir: str, snapshot_path: Optional[str] = None) ->
         display_name = str(raw.get("display_name") or vdir).strip()
         tier = _attachment_id(raw.get("tier"))
 
-        styles: List[Dict[str, Any]] = []
-        skin_dirs: List[str] = []
+        styles: list[dict[str, Any]] = []
+        skin_dirs: list[str] = []
         seen_skins: set[str] = set()
         for st in _records(raw.get("styles")):
             if not isinstance(st, dict):
@@ -133,7 +133,7 @@ def match_garage_snapshot(game_dir: str, snapshot_path: Optional[str] = None) ->
                 seen_skins.add(models_set)
                 skin_dirs.append(models_set)
 
-        veh_camos: List[Dict[str, str]] = []
+        veh_camos: list[dict[str, str]] = []
         seen_entries: set[str] = set()
         for c in _records(raw.get("camos")):
             if not isinstance(c, dict):

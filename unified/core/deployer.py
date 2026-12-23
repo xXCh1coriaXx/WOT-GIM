@@ -5,7 +5,7 @@ import shutil
 import threading
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable
 
 from unified import game_data_cache
 from textures.scripts.wot_common import (
@@ -113,7 +113,7 @@ class ClientDeploymentTarget:
         )
 
 
-def apply_native_profile(game_dir: str, config: Dict[str, Any], out_dir: str = DEFAULT_OUT_DIR) -> List[str]:
+def apply_native_profile(game_dir: str, config: dict[str, Any], out_dir: str = DEFAULT_OUT_DIR) -> list[str]:
     """Apply native settings while retaining the installed Unified core."""
     from shadows import profile_apply as spg
 
@@ -161,13 +161,13 @@ def apply_native_profile(game_dir: str, config: Dict[str, Any], out_dir: str = D
 
 def apply_unified(
     game_dir: str,
-    config: Dict[str, Any],
+    config: dict[str, Any],
     out_dir: str = DEFAULT_OUT_DIR,
     build_missing_textures: bool = True,
     apply_native: bool = False,
-    progress_cb: Optional[Callable[[Dict[str, Any]], None]] = None,
-    cancel_event: Optional[threading.Event] = None,
-) -> Dict[str, Any]:
+    progress_cb: Callable[[dict[str, Any]], None] | None = None,
+    cancel_event: threading.Event | None = None,
+) -> dict[str, Any]:
     """Build what the plan needs into out_dir, then install it all (or nothing) as one transaction.
 
     Native EXE/proxy changes run last inside that transaction, so a failure anywhere leaves the
@@ -193,7 +193,7 @@ def apply_unified(
             raise ValueError(error)
     active_specs = resolve_albedo_tank_specs(config, game_dir)
 
-    built: List[str] = []
+    built: list[str] = []
     core_path = os.path.join(out_dir, CORE_WOTMOD)
     if plan["core_build"]:
         core_res = build_unified_core_wotmod(game_dir, config, out_dir=out_dir, progress_cb=progress_cb,
@@ -291,7 +291,7 @@ def apply_unified(
 _VERSION_DIR_CHARS = set("0123456789.")
 
 
-def _known_owned_names(config: Dict[str, Any]) -> set[str]:
+def _known_owned_names(config: dict[str, Any]) -> set[str]:
     names = {CORE_WOTMOD, CAMOS_WOTMOD, ATTACHMENT_WOTMOD, *SUPERSEDED_WOTMODS}
     for entry in config.get("tanks", []) or []:
         if not isinstance(entry, dict):
@@ -304,7 +304,7 @@ def _known_owned_names(config: Dict[str, Any]) -> set[str]:
     return {n.lower() for n in names}
 
 
-def stale_version_packages(game_dir: str, config: Optional[Dict[str, Any]] = None) -> List[Dict[str, Any]]:
+def stale_version_packages(game_dir: str, config: dict[str, Any] | None = None) -> list[dict[str, Any]]:
     """List WOT G.I.M-owned .wotmod files left in sibling version folders of mods/ (not the current one).
 
     Returns [{"version", "dir", "files": [names], "other_files": [names]}] sorted by version.
@@ -320,14 +320,14 @@ def stale_version_packages(game_dir: str, config: Optional[Dict[str, Any]] = Non
     if os.path.basename(root).lower() != "mods" or not os.path.isdir(root):
         return []
     known = _known_owned_names(config or {})
-    result: List[Dict[str, Any]] = []
+    result: list[dict[str, Any]] = []
     for entry in sorted(os.scandir(root), key=lambda e: e.name):
         if not entry.is_dir(follow_symlinks=False) or os.path.normcase(os.path.abspath(entry.path)) == current:
             continue
         if not entry.name or not set(entry.name) <= _VERSION_DIR_CHARS:
             continue
-        owned: List[str] = []
-        other: List[str] = []
+        owned: list[str] = []
+        other: list[str] = []
         for child in sorted(os.scandir(entry.path), key=lambda e: e.name):
             if not child.is_file(follow_symlinks=False):
                 other.append(child.name)
@@ -346,15 +346,15 @@ def stale_version_packages(game_dir: str, config: Optional[Dict[str, Any]] = Non
     return result
 
 
-def clean_stale_version_packages(game_dir: str, config: Optional[Dict[str, Any]] = None,
-                                 dry_run: bool = True) -> Dict[str, Any]:
+def clean_stale_version_packages(game_dir: str, config: dict[str, Any] | None = None,
+                                 dry_run: bool = True) -> dict[str, Any]:
     """Remove owned packages from old version folders; drop a folder only if it ends up empty.
 
     A folder that still holds anything else (including readme.txt) is kept.
     """
-    removed: List[str] = []
-    removed_dirs: List[str] = []
-    errors: List[str] = []
+    removed: list[str] = []
+    removed_dirs: list[str] = []
+    errors: list[str] = []
     groups = stale_version_packages(game_dir, config)
     if not dry_run and groups:
         from shadows import profile_apply as spg
@@ -422,7 +422,7 @@ def _cpu_opt_ini_is_generated(spg: Any, ini_path: Path) -> bool:
     return sections == {"cpuopt"} and bool(keys) and keys <= spg.CPU_OPT_INI_KEYS
 
 
-def _restore_stock_native_files(spg: Any, client_path: Path, native_logs: List[str], errors: List[str]) -> None:
+def _restore_stock_native_files(spg: Any, client_path: Path, native_logs: list[str], errors: list[str]) -> None:
     """Return WorldOfTanks.exe to verified stock bytes and remove our own native DLL/INI files.
 
     The EXE is restored on a staged copy and only swapped in once it hashes to stock.
@@ -469,7 +469,7 @@ def _restore_stock_native_files(spg: Any, client_path: Path, native_logs: List[s
         errors.append(f"Native restore: {err}")
 
 
-def restore_stock(game_dir: str, config: Dict[str, Any], out_dir: str = DEFAULT_OUT_DIR) -> Dict[str, Any]:
+def restore_stock(game_dir: str, config: dict[str, Any], out_dir: str = DEFAULT_OUT_DIR) -> dict[str, Any]:
     """Restore known-owned files and report any preserved or failed changes."""
     from shadows import profile_apply as spg
 

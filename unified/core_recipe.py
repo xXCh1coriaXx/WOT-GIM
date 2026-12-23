@@ -1,6 +1,5 @@
 """Pure transformations for the unified core package. No filesystem or job state."""
 
-from typing import Optional
 from textures.scripts.wot_common import (
     TYPE_BOOL,
     TYPE_INT,
@@ -17,8 +16,8 @@ def _make_tdl_rule(
     pattern: str,
     allow_split: bool,
     lod_mode: int,
-    category: Optional[str] = None,
-    priority: Optional[int] = None,
+    category: str | None = None,
+    priority: int | None = None,
 ) -> BWNode:
     rule = BWNode("rule", TYPE_SECTION)
     rule.children.append(BWNode("allowSplit", TYPE_BOOL, allow_split))

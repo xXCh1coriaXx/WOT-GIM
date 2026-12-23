@@ -14,7 +14,7 @@ import threading
 from collections import OrderedDict
 from functools import lru_cache
 from pathlib import Path
-from typing import Any, Dict, List, Tuple
+from typing import Any
 
 from textures.scripts import app_paths
 
@@ -22,7 +22,7 @@ WOTREPLAY_MAGIC = 0x11323212
 WOTREPLAY_MAGIC_CURRENT = 0x11343212
 
 # The game's ARENA_BONUS_TYPE numbers, which is what a replay stores as battleType.
-BATTLE_TYPE_NAMES: Dict[int, str] = {
+BATTLE_TYPE_NAMES: dict[int, str] = {
     1: "Random Battle", 46: "Random Battle",
     2: "Training",
     4: "Tournament", 14: "Tournament", 15: "Tournament", 31: "Tournament",
@@ -56,7 +56,7 @@ def replay_lab_dir() -> Path:
     return Path(base) / "WOT-GIM" / "replay_lab"
 
 
-def parse_wotreplay_metadata(path: str) -> Dict[str, Any]:
+def parse_wotreplay_metadata(path: str) -> dict[str, Any]:
     """Parse header + first JSON metadata block from a .wotreplay file."""
     p = Path(path)
     try:
@@ -74,7 +74,7 @@ def _read_json_block(fh, size: int) -> Any:
     return json.loads(fh.read(json_len).decode("utf-8"))
 
 
-def _battle_result(block: Any) -> Dict[str, Any] | None:
+def _battle_result(block: Any) -> dict[str, Any] | None:
     """The player's result from the second block, which a replay only has if the battle was played to the end."""
     try:
         personal = block[0]["personal"]
@@ -90,8 +90,8 @@ def _battle_result(block: Any) -> Dict[str, Any] | None:
         return None
 
 
-def _parse_metadata(p: Path, size: int) -> Dict[str, Any]:
-    result: Dict[str, Any] = {
+def _parse_metadata(p: Path, size: int) -> dict[str, Any]:
+    result: dict[str, Any] = {
         "path": str(p),
         "filename": p.name,
         "size": size,
@@ -166,9 +166,9 @@ def _clean_vehicle_fallback(vehicle_dir: str) -> str:
     return text.replace("_", " ").strip() or vehicle_dir
 
 
-def enrich_client_replays(replays: List[Dict[str, Any]], game_dir: str) -> List[Dict[str, Any]]:
+def enrich_client_replays(replays: list[dict[str, Any]], game_dir: str) -> list[dict[str, Any]]:
     """Enrich replay metadata with friendly vehicle names, tiers, nations, and battle types."""
-    by_dir: Dict[str, Dict[str, Any]] = {}
+    by_dir: dict[str, dict[str, Any]] = {}
     if game_dir:
         try:
             from textures.scripts.wot_discovery import scan_vehicle_catalog  # noqa: PLC0415
@@ -180,7 +180,7 @@ def enrich_client_replays(replays: List[Dict[str, Any]], game_dir: str) -> List[
         except Exception:
             pass
 
-    enriched: List[Dict[str, Any]] = []
+    enriched: list[dict[str, Any]] = []
     for r in replays:
         item = dict(r)
         vdir = extract_vehicle_dir(item.get("vehicle", ""))
@@ -207,9 +207,9 @@ def enrich_client_replays(replays: List[Dict[str, Any]], game_dir: str) -> List[
 _REPLAY_META_LOCK = threading.Lock()
 _REPLAY_META_MEM_MAX = 2048
 _REPLAY_META_DISK_MAX = 4096
-_REPLAY_META_MEM: "OrderedDict[Tuple[str, int, int], Dict[str, Any]]" = OrderedDict()
+_REPLAY_META_MEM: "OrderedDict[tuple[str, int, int], dict[str, Any]]" = OrderedDict()
 _REPLAY_DISK_LOADED_PATH: str | None = None
-_REPLAY_DISK_DATA: "OrderedDict[str, Dict[str, Any]]" = OrderedDict()
+_REPLAY_DISK_DATA: "OrderedDict[str, dict[str, Any]]" = OrderedDict()
 
 
 def _replay_meta_cache_path() -> Path:
@@ -292,16 +292,16 @@ def clear_replay_metadata_cache() -> None:
 
 
 @lru_cache(maxsize=2048)  # bounded LRU; full folder persists across restarts via replay_meta_cache.json
-def _listed_metadata(path: Path, size: int, _mtime_ns: int) -> Dict[str, Any]:
+def _listed_metadata(path: Path, size: int, _mtime_ns: int) -> dict[str, Any]:
     return _parse_metadata(path, size)
 
 
-def list_client_replays_page(game_dir: str, limit: int = 100, offset: int = 0) -> Tuple[List[Dict[str, Any]], int]:
+def list_client_replays_page(game_dir: str, limit: int = 100, offset: int = 0) -> tuple[list[dict[str, Any]], int]:
     """Scan <game_dir>/replays/*.wotreplay newest-first, returning (page, total). limit=0 returns all."""
     if not game_dir:
         return [], 0
     replays_dir = Path(game_dir) / "replays"
-    candidates: List[tuple[os.stat_result, Path]] = []
+    candidates: list[tuple[os.stat_result, Path]] = []
     try:
         with os.scandir(replays_dir) as entries:
             for entry in entries:
@@ -328,13 +328,13 @@ def list_client_replays_page(game_dir: str, limit: int = 100, offset: int = 0) -
         with _REPLAY_META_LOCK:
             _load_replay_disk_locked(cache_file)
 
-    out: List[Dict[str, Any]] = []
+    out: list[dict[str, Any]] = []
     disk_dirty = False
-    new_disk_entries: List[Tuple[str, Dict[str, Any]]] = []
+    new_disk_entries: list[tuple[str, dict[str, Any]]] = []
 
     for info, entry in candidates:
         mem_key = (entry.name, info.st_size, info.st_mtime_ns)
-        metadata: Dict[str, Any] | None = None
+        metadata: dict[str, Any] | None = None
         with _REPLAY_META_LOCK:
             cached_mem = _REPLAY_META_MEM.get(mem_key)
             if cached_mem is not None:
@@ -380,7 +380,7 @@ def list_client_replays_page(game_dir: str, limit: int = 100, offset: int = 0) -
     return out, total
 
 
-def list_client_replays(game_dir: str, limit: int = 100, offset: int = 0) -> List[Dict[str, Any]]:
+def list_client_replays(game_dir: str, limit: int = 100, offset: int = 0) -> list[dict[str, Any]]:
     """Scan <game_dir>/replays/*.wotreplay newest-first and parse metadata. A limit of 0 lists them all."""
     replays, _total = list_client_replays_page(game_dir, limit=limit, offset=offset)
     return replays
@@ -395,7 +395,7 @@ def is_wot_running(*, lightweight: bool = False) -> bool:
         return False
 
 
-def launch_replay(game_dir: str, replay_path: str) -> Dict[str, Any]:
+def launch_replay(game_dir: str, replay_path: str) -> dict[str, Any]:
     """Launch WorldOfTanks.exe detached with the chosen .wotreplay file."""
     if is_wot_running():
         raise RuntimeError("WorldOfTanks.exe is already running; close the client before launching a replay")

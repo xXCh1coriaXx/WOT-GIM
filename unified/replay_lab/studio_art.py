@@ -6,7 +6,6 @@ Windows ships, so no font file is copied around."""
 import base64
 import struct
 from pathlib import Path
-from typing import Dict
 
 from textures.scripts.wot_common import TYPE_BLOB, TYPE_FLOAT, TYPE_INT, TYPE_SECTION, TYPE_STRING, BWNode, encode_packed_xml
 
@@ -77,7 +76,7 @@ def font(style: str, size: int) -> tuple:
     return encode_packed_xml(_node("", TYPE_SECTION, children=(made, generated))), texture
 
 
-def entries() -> Dict[str, bytes]:
+def entries() -> dict[str, bytes]:
     """Files for the core mod. Without the Windows font the window uses one of the game's."""
     files = {f"res/gui/wotgim_studio/{name}.dds": dds(4, 4, bytes(colour) * 16) for name, colour in COLOURS.items()}
     if WINDOWS_FONT.is_file():

@@ -8,14 +8,14 @@ import tempfile
 import urllib.request
 import zipfile
 from pathlib import Path
-from typing import Dict, Optional, Sequence, Tuple
+from typing import Sequence
 
 import numpy as np
 
 
 DEFAULT_ONNX_MODELS_DIR = Path(__file__).resolve().parents[2] / "tools" / "onnx_models"
 SPAN_MODEL_NAME = "4x-PBRify_UpscalerSPANV4"
-SPAN_PTH_URLS: Tuple[str, ...] = (
+SPAN_PTH_URLS: tuple[str, ...] = (
     "https://huggingface.co/alexgenovese/upscalers/resolve/main/4x-PBRify_UpscalerSPANV4.pth",
     "https://github.com/Kim2091/PBRify_Remix/raw/main/Extras/Old_Models/4x-PBRify_UpscalerSPANV4.pth",
 )
@@ -25,7 +25,7 @@ NCNN_FP16_TAG = b"\x47\x6b\x30\x01"  # 0x01306B47 little-endian FP16 weight bloc
 EXPECTED_NORMAL_PTH_SIZE = 66_961_958
 
 SRVGG_URL = "https://raw.githubusercontent.com/upscayl/custom-models/main/models/"
-NORMAL_PTH_SOURCES: Dict[str, Tuple[str, int]] = {
+NORMAL_PTH_SOURCES: dict[str, tuple[str, int]] = {
     "4x-Normal-RG0-BC1": (
         "https://raw.githubusercontent.com/RunDevelopment/ESRGAN-models/main/normals/4x-Normal-RG0-BC1.pth",
         EXPECTED_NORMAL_PTH_SIZE,
@@ -54,7 +54,7 @@ class _StubStorage:
 class _TensorRef:
     """Placeholder for serialized PyTorch tensor metadata referencing a storage."""
 
-    def __init__(self, storage: _StubStorage, offset: int, size: Tuple[int, ...], stride: Tuple[int, ...]) -> None:
+    def __init__(self, storage: _StubStorage, offset: int, size: tuple[int, ...], stride: tuple[int, ...]) -> None:
         self.storage = storage
         self.offset = int(offset)
         self.size = tuple(int(s) for s in size)
@@ -117,7 +117,7 @@ def load_legacy_pth_state_dict(pth_bytes: bytes) -> "collections.OrderedDict[str
     if not isinstance(storage_keys, list):
         raise ValueError(f"Expected storage_keys list, got {type(storage_keys)}")
 
-    storages: Dict[str, np.ndarray] = {}
+    storages: dict[str, np.ndarray] = {}
     for key in storage_keys:
         hdr = f.read(8)
         if len(hdr) != 8:
@@ -149,7 +149,7 @@ def load_legacy_pth_state_dict(pth_bytes: bytes) -> "collections.OrderedDict[str
     return arrays
 
 
-def download_bytes(url: str, expected_size: Optional[int] = None, timeout: int = 60) -> bytes:
+def download_bytes(url: str, expected_size: int | None = None, timeout: int = 60) -> bytes:
     """Downloads a URL into memory with optional exact byte-length verification."""
     req = urllib.request.Request(url, headers={"User-Agent": "WoT-4K-ModelSetup/1.0"})
     with urllib.request.urlopen(req, timeout=timeout) as resp:
@@ -202,8 +202,8 @@ def load_pth_state_dict(pth_path: Path) -> "collections.OrderedDict[str, np.ndar
 
 
 def _fold_span_conv3xc(
-    sd: Dict[str, np.ndarray], prefix: str
-) -> Tuple[np.ndarray, np.ndarray]:
+    sd: dict[str, np.ndarray], prefix: str
+) -> tuple[np.ndarray, np.ndarray]:
     """Folds SPAN Conv3XC (sk 1x1 + conv.0 1x1 -> conv.1 3x3 -> conv.2 1x1) into one 3x3 conv."""
     sk_w = sd[f"{prefix}.sk.weight"]
     sk_b = sd[f"{prefix}.sk.bias"]
@@ -236,7 +236,7 @@ def _np_conv2d(x: np.ndarray, w: np.ndarray, b: np.ndarray, pad: int = 1) -> np.
     return out[None, :, :, :].astype(np.float32)
 
 
-def _np_span_forward(sd: Dict[str, np.ndarray], x: np.ndarray) -> np.ndarray:
+def _np_span_forward(sd: dict[str, np.ndarray], x: np.ndarray) -> np.ndarray:
     """Pure-numpy reference forward pass for SPAN (4x, 6 SPAB blocks, no_norm)."""
     def _silu(t: np.ndarray) -> np.ndarray:
         return t / (1.0 + np.exp(-t))
@@ -244,7 +244,7 @@ def _np_span_forward(sd: Dict[str, np.ndarray], x: np.ndarray) -> np.ndarray:
     def _sigmoid(t: np.ndarray) -> np.ndarray:
         return 1.0 / (1.0 + np.exp(-t))
 
-    def _spab(t: np.ndarray, idx: int) -> Tuple[np.ndarray, np.ndarray]:
+    def _spab(t: np.ndarray, idx: int) -> tuple[np.ndarray, np.ndarray]:
         w1, b1 = _fold_span_conv3xc(sd, f"block_{idx}.c1_r")
         w2, b2 = _fold_span_conv3xc(sd, f"block_{idx}.c2_r")
         w3, b3 = _fold_span_conv3xc(sd, f"block_{idx}.c3_r")

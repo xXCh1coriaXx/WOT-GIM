@@ -11,7 +11,7 @@ import threading
 import zipfile
 from functools import lru_cache
 from pathlib import Path
-from typing import Any, Callable, Dict, Optional
+from typing import Any, Callable
 
 REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 
@@ -32,7 +32,7 @@ STUDIO_SCRIPTS = ("__init__.py", "cinema.py", "effects.py", "film.py", "motion.p
 
 
 @lru_cache(maxsize=256)
-def _cached_file_fingerprint(norm_path: str, size: int, mtime_ns: int) -> Dict[str, Any]:
+def _cached_file_fingerprint(norm_path: str, size: int, mtime_ns: int) -> dict[str, Any]:
     return {"size": size, "sha256": sha256_file(norm_path)}
 
 
@@ -45,7 +45,7 @@ def _file_fingerprint(path: str) -> Any:
         return None
 
 
-def camera_studio_signature(game_dir: Optional[str] = None) -> str:
+def camera_studio_signature(game_dir: str | None = None) -> str:
     """Return a deterministic 16-hex-char fingerprint of all Camera Studio sources and art inputs."""
     relatives = (
         "unified/replay_lab/mod_wotgim_replay_cam.py",
@@ -65,7 +65,7 @@ def camera_studio_signature(game_dir: Optional[str] = None) -> str:
 
 
 @lru_cache(maxsize=256)
-def _cached_meta_xml(norm_path: str, size: int, mtime_ns: int) -> Optional[str]:
+def _cached_meta_xml(norm_path: str, size: int, mtime_ns: int) -> str | None:
     try:
         with zipfile.ZipFile(norm_path, "r") as zf:
             return zf.read("meta.xml").decode("utf-8", errors="ignore")
@@ -73,7 +73,7 @@ def _cached_meta_xml(norm_path: str, size: int, mtime_ns: int) -> Optional[str]:
         return None
 
 
-def _read_meta_xml(path: str | Path) -> Optional[str]:
+def _read_meta_xml(path: str | Path) -> str | None:
     try:
         st = os.stat(path)
         norm = os.path.normcase(os.path.abspath(str(path)))
@@ -88,7 +88,7 @@ def is_camera_studio_archive(path: str | Path) -> bool:
     return meta_xml is not None and f"<id>{REPLAY_STUDIO_META_ID}</id>" in meta_xml
 
 
-def camera_studio_archive_matches(path: str | Path, game_dir: Optional[str] = None) -> bool:
+def camera_studio_archive_matches(path: str | Path, game_dir: str | None = None) -> bool:
     """Return True if `path` is an owned Camera Studio archive matching current sources."""
     meta_xml = _read_meta_xml(path)
     if meta_xml is None or f"<id>{REPLAY_STUDIO_META_ID}</id>" not in meta_xml:
@@ -96,17 +96,17 @@ def camera_studio_archive_matches(path: str | Path, game_dir: Optional[str] = No
     return f"[studio-sig:{camera_studio_signature(game_dir)}]" in meta_xml
 
 
-def _emit(progress_cb: Optional[Callable[[Dict[str, Any]], None]], current: int, total: int, message: str) -> None:
+def _emit(progress_cb: Callable[[dict[str, Any]], None] | None, current: int, total: int, message: str) -> None:
     if progress_cb is not None:
         progress_cb({"phase": "replay_studio", "current": current, "total": total, "message": message})
 
 
 def build_camera_studio_wotmod(
     out_dir: str | Path,
-    progress_cb: Optional[Callable[[Dict[str, Any]], None]] = None,
-    cancel_event: Optional[threading.Event] = None,
-    game_dir: Optional[str] = None,
-) -> Dict[str, Any]:
+    progress_cb: Callable[[dict[str, Any]], None] | None = None,
+    cancel_event: threading.Event | None = None,
+    game_dir: str | None = None,
+) -> dict[str, Any]:
     """Build standalone uncompressed wotgim_camera_studio.wotmod into `out_dir`."""
     out_path = Path(out_dir) / REPLAY_STUDIO_WOTMOD
     out_path.parent.mkdir(parents=True, exist_ok=True)
@@ -114,7 +114,7 @@ def build_camera_studio_wotmod(
         raise ValueError(f"Refusing to overwrite an unrecognized archive: {out_path}")
 
     _emit(progress_cb, 0, 3, f"Compiling {REPLAY_STUDIO_WOTMOD}")
-    entries: Dict[str, bytes] = {}
+    entries: dict[str, bytes] = {}
     mod_src_path = Path(REPO_ROOT) / "unified" / "replay_lab" / "mod_wotgim_replay_cam.py"
     entries[REPLAY_CAM_MOD_ENTRY] = build_py27_exec_pyc(
         mod_src_path.read_text(encoding="utf-8"),
@@ -170,15 +170,15 @@ def build_camera_studio_wotmod(
 def camera_studio_package_status(
     out_dir: str,
     mods_dir: str,
-    config: Dict[str, Any],
-    game_dir: Optional[str] = None,
-) -> Dict[str, Any]:
+    config: dict[str, Any],
+    game_dir: str | None = None,
+) -> dict[str, Any]:
     """Inspect build and client-sync status of wotgim_camera_studio.wotmod."""
     enabled = bool(config.get("replay_cam_enabled", True))
     resolved_game_dir = game_dir if game_dir is not None else config.get("game_dir")
     local = Path(out_dir) / REPLAY_STUDIO_WOTMOD
     installed_path = Path(mods_dir) / REPLAY_STUDIO_WOTMOD if mods_dir else None
-    status: Dict[str, Any] = {
+    status: dict[str, Any] = {
         "enabled": enabled,
         "wotmod": REPLAY_STUDIO_WOTMOD,
         "built": False,

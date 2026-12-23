@@ -30,7 +30,7 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable
 
 from textures.scripts import app_paths, hw_compute
 from textures.scripts.wot_discovery import DEFAULT_CONFIG_PATH, load_config
@@ -73,7 +73,7 @@ class _LogStream:
     def write(self, data: str) -> int:
         if not data:
             return 0
-        lines: List[str] = []
+        lines: list[str] = []
         with self._lock:
             self._buf += data
             while "\n" in self._buf:
@@ -97,14 +97,14 @@ class _LogStream:
 
 def _make_progress_cb(
     emitter: _JsonLineEmitter,
-    default_target: Optional[str],
+    default_target: str | None,
     default_stage: str,
-    job_id: Optional[int] = None,
-) -> Callable[[Dict[str, Any]], None]:
+    job_id: int | None = None,
+) -> Callable[[dict[str, Any]], None]:
     last_lock = threading.Lock()
-    last_state: List[Any] = [None, 0.0]
+    last_state: list[Any] = [None, 0.0]
 
-    def _cb(ev: Dict[str, Any]) -> None:
+    def _cb(ev: dict[str, Any]) -> None:
         cur = int(ev.get("current", 0))
         tot = int(ev.get("total", 0))
         pct = int(round((cur / tot) * 100)) if tot > 0 else 0
@@ -218,7 +218,7 @@ def _install_cancellation(cancel_event: threading.Event, *, watch_stdin: bool = 
         threading.Thread(target=_watch_stdin, daemon=True).start()
 
 
-def _runtime_paths(cfg: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+def _runtime_paths(cfg: dict[str, Any] | None) -> dict[str, Any]:
 
     default_cache = app_paths.CACHE_DIR
     resolved = app_paths.resolve_storage_paths(
@@ -270,19 +270,19 @@ def _max_parallel_subjobs(recommended_workers: int) -> int:
 
 
 def _run_subjobs(
-    subjobs: List[tuple],
+    subjobs: list[tuple],
     emitter: _JsonLineEmitter,
     cancel_event: threading.Event,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Execute dependency-aware subjobs in parallel using a thread pool."""
     from textures.scripts.dds_pipeline import BuildCancelled
 
     recommended = hw_compute.detect_cpu_topology()["recommended_workers"]
     max_parallel = _max_parallel_subjobs(recommended)
     cond = threading.Condition()
-    pending: List[Dict[str, Any]] = []
-    statuses: Dict[str, str] = {}
-    plan_jobs: List[Dict[str, Any]] = []
+    pending: list[dict[str, Any]] = []
+    statuses: dict[str, str] = {}
+    plan_jobs: list[dict[str, Any]] = []
     for idx, item in enumerate(subjobs, start=1):
         s_label, s_target, s_fn = item[:3]
         s_meta = dict(item[3]) if len(item) > 3 else {}
@@ -303,9 +303,9 @@ def _run_subjobs(
 
     active_count = 0
     exclusive_running = False
-    state: Dict[str, Any] = {"data_cache_refreshed": False, "errors": [], "cancelled": False}
+    state: dict[str, Any] = {"data_cache_refreshed": False, "errors": [], "cancelled": False}
 
-    def _run_one(entry: Dict[str, Any]) -> None:
+    def _run_one(entry: dict[str, Any]) -> None:
         nonlocal active_count, exclusive_running
         pcb = _make_progress_cb(emitter, entry["target"], entry["label"], job_id=entry["id"])
         emitter.emit("subjob", id=entry["id"], target=entry["target"], label=entry["label"], status="running", detail="Running...")
@@ -340,7 +340,7 @@ def _run_subjobs(
 
     with ThreadPoolExecutor(max_workers=max_parallel) as pool:
         while True:
-            to_launch: List[Dict[str, Any]] = []
+            to_launch: list[dict[str, Any]] = []
             with cond:
                 if cancel_event.is_set():
                     pending.clear()
@@ -383,7 +383,7 @@ def _run_subjobs(
     return state
 
 
-def _build_runtime(cfg: Dict[str, Any], deployment: Any, explicit_mark: Any = None) -> Dict[str, Any]:
+def _build_runtime(cfg: dict[str, Any], deployment: Any, explicit_mark: Any = None) -> dict[str, Any]:
     from textures.scripts.attachment_textures import build_attachment_wotmod
     from textures.scripts.build_mod import build_camos_wotmod, build_texture_wotmod
     from textures.scripts.wot_discovery import (
@@ -402,7 +402,7 @@ def _build_runtime(cfg: Dict[str, Any], deployment: Any, explicit_mark: Any = No
     recommended = hw_compute.detect_cpu_topology()["recommended_workers"]
     max_parallel = _max_parallel_subjobs(recommended)
 
-    def _load_rt() -> Dict[str, Any]:
+    def _load_rt() -> dict[str, Any]:
         deployment.require_current()
         fresh = copy.deepcopy(cfg)
         cm = str(fresh.get("compute_mode", "auto"))
@@ -538,7 +538,7 @@ def _run_apply_core(args: argparse.Namespace, emitter: _JsonLineEmitter, cancel_
     ops = _build_runtime(cfg, deployment)
     all_specs = resolve_albedo_tank_specs(cfg, cfg["game_dir"])
     # Build everything into out_dir first; the game is touched only by the final deploy step.
-    subjobs: List[tuple] = []
+    subjobs: list[tuple] = []
     if plan["core_build"]:
         subjobs.append(("Graphics pack", "core", ops["build_core"], _CORE_ALONE))
     balanced = ops["balanced_cpu"](len(plan["tanks_build"]) + (1 if plan["camos_build"] else 0))
@@ -552,7 +552,7 @@ def _run_apply_core(args: argparse.Namespace, emitter: _JsonLineEmitter, cancel_
     if plan.get("replay_studio_action") == "build":
         subjobs.append(("Camera Studio", "replay_studio", ops["build_replay_studio"], {"exclusive": True}))
 
-    def _native() -> List[str]:
+    def _native() -> list[str]:
         rt = ops["load_rt"]()
         return apply_native_profile(rt["game_dir"], rt["cfg"], rt["paths"]["out_dir"])
 
@@ -612,7 +612,7 @@ def _run_build(args: argparse.Namespace, emitter: _JsonLineEmitter, cancel_event
     if target == "all":
         active_tanks = resolve_albedo_tank_specs(cfg, cfg["game_dir"])
         balanced = ops["balanced_cpu"](len(active_tanks) + (1 if camo_specs else 0))
-        subjobs: List[tuple] = [("Graphics pack", "core", ops["build_core"], _CORE_ALONE)]
+        subjobs: list[tuple] = [("Graphics pack", "core", ops["build_core"], _CORE_ALONE)]
         for t_key, spec in active_tanks.items():
             t_label = spec.get("display_name") or t_key
             subjobs.append((t_label, t_key, lambda pcb, ce, k=t_key, cw=balanced: ops["build_tank"](k, pcb, ce, cpu_workers=cw)))
@@ -1028,7 +1028,7 @@ def _engineering(request: dict) -> Any:
     raise ValueError("Engineering unavailable")
 
 
-def main(argv: Optional[List[str]] = None) -> int:
+def main(argv: list[str] | None = None) -> int:
     orig_out = sys.stdout
     orig_err = sys.stderr
     emitter = _JsonLineEmitter(orig_out)

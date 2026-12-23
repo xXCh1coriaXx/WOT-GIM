@@ -2,7 +2,7 @@
 import os
 from unified.types import ShadowsConfig
 from unified.types import Config
-from typing import Any, Callable, Dict, Optional
+from typing import Any, Callable
 
 from textures.scripts.wot_discovery import (
     DEFAULT_CONFIG_PATH,
@@ -59,6 +59,6 @@ def ensure_unified_config(config_path: str = DEFAULT_CONFIG_PATH) -> Config:
     return cfg
 
 
-def _emit(progress_cb: Optional[Callable[[Dict[str, Any]], None]], phase: str, current: int, total: int, message: str) -> None:
+def _emit(progress_cb: Callable[[dict[str, Any]], None] | None, phase: str, current: int, total: int, message: str) -> None:
     if progress_cb is not None:
         progress_cb({"phase": phase, "current": current, "total": total, "message": message})

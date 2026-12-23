@@ -5,54 +5,54 @@ from __future__ import annotations
 import json
 from functools import lru_cache
 from pathlib import Path
-from typing import Any, Dict, Tuple
+from typing import Any
 
 _SCHEMA_DIR = Path(__file__).resolve().parents[2] / "schema"
 
 
 @lru_cache(maxsize=4)
-def _load_schema(filename: str) -> Dict[str, Any]:
+def _load_schema(filename: str) -> dict[str, Any]:
     path = _SCHEMA_DIR / filename
     with open(path, "r", encoding="utf-8") as fh:
         return json.load(fh)
 
 
-GRAPHICS_SCHEMA: Dict[str, Any] = _load_schema("graphics_settings.json")
-CONFIG_TEXTURE_SCHEMA: Dict[str, Any] = _load_schema("config_and_textures.json")
+GRAPHICS_SCHEMA: dict[str, Any] = _load_schema("graphics_settings.json")
+CONFIG_TEXTURE_SCHEMA: dict[str, Any] = _load_schema("config_and_textures.json")
 
 CURRENT_SCHEMA_VERSION: int = int(CONFIG_TEXTURE_SCHEMA["schema_version"])
 
 # Graphics settings exports
 _OPTIONS = GRAPHICS_SCHEMA["options"]
-DEFAULT_SHADOWS_CONFIG: Dict[str, Any] = {opt["key"]: opt["default"] for opt in _OPTIONS}
-SHADER_MEMBERS: Dict[str, Tuple[str, ...]] = {
+DEFAULT_SHADOWS_CONFIG: dict[str, Any] = {opt["key"]: opt["default"] for opt in _OPTIONS}
+SHADER_MEMBERS: dict[str, tuple[str, ...]] = {
     opt["key"]: tuple(opt["shader_members"])
     for opt in _OPTIONS
     if opt.get("shader_members")
 }
-SCENERY_SHADOW_MEMBERS: Tuple[str, ...] = tuple(GRAPHICS_SCHEMA["scenery_shadow_members"])
-NATIVE_FEATURE_KEYS: Tuple[str, ...] = tuple(
+SCENERY_SHADOW_MEMBERS: tuple[str, ...] = tuple(GRAPHICS_SCHEMA["scenery_shadow_members"])
+NATIVE_FEATURE_KEYS: tuple[str, ...] = tuple(
     opt["key"] for opt in _OPTIONS if opt["tier"] == "program" and opt["type"] == "bool"
 )
-VFS_FEATURE_KEYS: Tuple[str, ...] = tuple(
+VFS_FEATURE_KEYS: tuple[str, ...] = tuple(
     opt["key"] for opt in _OPTIONS if opt["group"] == "vfs"
 )
-CLIENT_SPECIFIC_KEYS: Tuple[str, ...] = tuple(
+CLIENT_SPECIFIC_KEYS: tuple[str, ...] = tuple(
     opt["key"] for opt in _OPTIONS if opt["group"] == "vfs" and opt.get("client_specific")
 )
-SHADOW_DEPENDENCIES: Dict[str, Tuple[str, ...]] = {
+SHADOW_DEPENDENCIES: dict[str, tuple[str, ...]] = {
     opt["key"]: tuple(opt.get("requires", ()))
     for opt in _OPTIONS
     if opt.get("requires")
 }
-CORE_SIG_SHADOW_KEYS: Tuple[str, ...] = tuple(
+CORE_SIG_SHADOW_KEYS: tuple[str, ...] = tuple(
     opt["key"] for opt in _OPTIONS if opt.get("affects_core_sig")
 )
 
 _INT_OPTIONS = {opt["key"]: opt for opt in _OPTIONS if opt["type"] == "int"}
 
 
-def shadow_int(shadows: Dict[str, Any], key: str) -> int:
+def shadow_int(shadows: dict[str, Any], key: str) -> int:
     """The whole number a saved value stands for: held to the setting's limits, the default for anything else.
 
     Same rule as shadow_int in wotgim-core/src/schema.rs and shadowInt in graphics_schema.js.
@@ -65,7 +65,7 @@ def shadow_int(shadows: Dict[str, Any], key: str) -> int:
     return max(opt["allowed_values"][0], min(opt["allowed_values"][-1], value))
 
 
-def repair_shadows(raw: Dict[str, Any]) -> Dict[str, Any]:
+def repair_shadows(raw: dict[str, Any]) -> dict[str, Any]:
     """The known settings of a saved profile, each with a value the app could have saved: see shadow_int. An
     on/off setting is on only when it is true, so a repair never turns anything on."""
     return {
@@ -81,30 +81,30 @@ DEFAULT_AM_MODEL: str = str(_MODELS["am"])
 DEFAULT_ANM_MODEL: str = str(_MODELS["anm"])
 DEFAULT_MASK_MODEL: str = str(_MODELS["mask"])
 
-DEFAULT_SCALES: Dict[str, int] = {
+DEFAULT_SCALES: dict[str, int] = {
     k: int(v) for k, v in CONFIG_TEXTURE_SCHEMA["defaults"].items()
 }
-SCALE_CHOICES: Dict[str, Tuple[int, ...]] = {
+SCALE_CHOICES: dict[str, tuple[int, ...]] = {
     k: tuple(int(x) for x in v)
     for k, v in CONFIG_TEXTURE_SCHEMA["scale_choices"].items()
 }
-FAST_MODE_DEFAULTS: Dict[str, int] = {
+FAST_MODE_DEFAULTS: dict[str, int] = {
     k: int(v) for k, v in CONFIG_TEXTURE_SCHEMA["fast_mode_defaults"].items()
 }
-UPSCALE_MODES: Tuple[str, ...] = tuple(CONFIG_TEXTURE_SCHEMA["upscale_modes"])
-COMPUTE_MODES: Tuple[str, ...] = tuple(CONFIG_TEXTURE_SCHEMA["compute_modes"])
-LEGACY_CPU_COMPUTE_MODES: Tuple[str, ...] = tuple(CONFIG_TEXTURE_SCHEMA["legacy_cpu_compute_modes"])
+UPSCALE_MODES: tuple[str, ...] = tuple(CONFIG_TEXTURE_SCHEMA["upscale_modes"])
+COMPUTE_MODES: tuple[str, ...] = tuple(CONFIG_TEXTURE_SCHEMA["compute_modes"])
+LEGACY_CPU_COMPUTE_MODES: tuple[str, ...] = tuple(CONFIG_TEXTURE_SCHEMA["legacy_cpu_compute_modes"])
 
 _TEX = CONFIG_TEXTURE_SCHEMA["texture_rules"]
 TANK_MAX_EDGE: int = int(_TEX["tank_max_edge"])
 CAMO_MAX_EDGE: int = int(_TEX["camo_max_edge"])
 CAMO_ENCODINGS: frozenset[str] = frozenset(_TEX["camo_encodings"])
-EXCLUDED_TANK_TOKENS: Tuple[str, ...] = tuple(_TEX["excluded_tank_tokens"])
+EXCLUDED_TANK_TOKENS: tuple[str, ...] = tuple(_TEX["excluded_tank_tokens"])
 HD_VEHICLE_PKG_PREFIX: str = str(_TEX["hd_vehicle_pkg_prefix"])
 HD_VEHICLE_PKG_MARKER: str = str(_TEX["hd_vehicle_pkg_marker"])
 HD_VEHICLE_EXTRA_PKGS: frozenset[str] = frozenset(_TEX["hd_vehicle_extra_pkgs"])
-SKIN_DIRS: Tuple[str, ...] = tuple(_TEX["skin_dirs"])
-PART_RULES: Tuple[Tuple[str, str, Tuple[str, ...]], ...] = tuple(
+SKIN_DIRS: tuple[str, ...] = tuple(_TEX["skin_dirs"])
+PART_RULES: tuple[tuple[str, str, tuple[str, ...]], ...] = tuple(
     (str(r["id"]), str(r["label"]), tuple(r["keywords"])) for r in _TEX["part_rules"]
 )
 
@@ -114,8 +114,8 @@ STREAMING_WOTMOD: str = str(_PKGS["streaming"])
 CAMOS_WOTMOD: str = str(_PKGS["camos"])
 ATTACHMENT_WOTMOD: str = str(_PKGS["attachments"])
 REPLAY_STUDIO_WOTMOD: str = str(_PKGS["replay_studio"])
-LEGACY_WOTMODS: Tuple[str, ...] = tuple(_PKGS["legacy"])
-SUPERSEDED_WOTMODS: Tuple[str, ...] = tuple(_PKGS["superseded"])
+LEGACY_WOTMODS: tuple[str, ...] = tuple(_PKGS["legacy"])
+SUPERSEDED_WOTMODS: tuple[str, ...] = tuple(_PKGS["superseded"])
 RESERVED_WOTMODS: frozenset[str] = frozenset(
     name.casefold()
     for name in (

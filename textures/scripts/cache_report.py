@@ -13,7 +13,7 @@ import os
 import re
 from collections import defaultdict
 from pathlib import Path
-from typing import Any, Dict, Iterable, Optional, Set
+from typing import Any, Iterable
 
 
 from textures.scripts import build_mod as b  # noqa: E402
@@ -30,7 +30,7 @@ def _stem_key(stem: str) -> str:
     return re.sub(r"_(AM|NM|GMM|ANM)$", "", stem, flags=re.IGNORECASE).casefold()
 
 
-def _tank_models(config: Dict[str, Any]) -> Set[str]:
+def _tank_models(config: dict[str, Any]) -> set[str]:
     return {config.get("am_model") or b.DEFAULT_AM_MODEL, config.get("anm_model") or "4x-Normal-RG0-DXT5nm", *_MODEL_TOKENS}
 
 
@@ -47,10 +47,10 @@ def _legacy_key(name):
     return None
 
 
-def _spec_cache_names(key: str, spec: Dict[str, Any], models: Set[str], game_dir: str, cache_dir: str):
+def _spec_cache_names(key: str, spec: dict[str, Any], models: set[str], game_dir: str, cache_dir: str):
     """Returns (exact cache file names, uncertain identity prefixes, warnings) for one tank spec."""
-    names: Set[str] = set()
-    uncertain: Set[str] = set()
+    names: set[str] = set()
+    uncertain: set[str] = set()
     warnings = []
     nation, vehicle = spec["nation"], spec["vehicle_dir"]
     for item in spec["textures"]:
@@ -68,10 +68,10 @@ def _spec_cache_names(key: str, spec: Dict[str, Any], models: Set[str], game_dir
     return names, uncertain, warnings
 
 
-def live_tank_keys(config: Dict[str, Any], game_dir: str, cache_dir: str):
+def live_tank_keys(config: dict[str, Any], game_dir: str, cache_dir: str):
     """Returns (exact live file names, identity prefixes whose ownership is uncertain, warnings)."""
-    names: Set[str] = set()
-    uncertain: Set[str] = set()
+    names: set[str] = set()
+    uncertain: set[str] = set()
     warnings = []
     models = _tank_models(config)
     specs = b.resolve_active_tank_specs(config, game_dir)
@@ -83,7 +83,7 @@ def live_tank_keys(config: Dict[str, Any], game_dir: str, cache_dir: str):
     return names, uncertain, warnings
 
 
-def tank_cache_ownership(config: Dict[str, Any], cache_dir: str) -> Dict[str, Any]:
+def tank_cache_ownership(config: dict[str, Any], cache_dir: str) -> dict[str, Any]:
     """Attribute top-level tank cache PNGs to the configured tanks that own them.
 
     A file belongs to a tank only when its exact name is produced by that tank alone (same hashed
@@ -95,14 +95,14 @@ def tank_cache_ownership(config: Dict[str, Any], cache_dir: str) -> Dict[str, An
     models = _tank_models(config)
     specs = b.resolve_active_tank_specs(config, game_dir, include_disabled=True)
     warnings: list[str] = []
-    names_by_tank: Dict[str, Set[str]] = {}
-    uncertain: Set[str] = set()
+    names_by_tank: dict[str, set[str]] = {}
+    uncertain: set[str] = set()
     for key, spec in specs.items():
         names, spec_uncertain, spec_warnings = _spec_cache_names(key, spec, models, game_dir, cache_dir)
         names_by_tank[key] = names
         uncertain |= spec_uncertain
         warnings.extend(spec_warnings)
-    owners: Dict[str, list[str]] = defaultdict(list)
+    owners: dict[str, list[str]] = defaultdict(list)
     for key, names in names_by_tank.items():
         for name in names:
             owners[name].append(key)
@@ -112,7 +112,7 @@ def tank_cache_ownership(config: Dict[str, Any], cache_dir: str) -> Dict[str, An
         for name in _legacy_keys(names):
             legacy_owners[name].append(key)
 
-    tanks: Dict[str, Dict[str, Any]] = {
+    tanks: dict[str, dict[str, Any]] = {
         key: {"name": spec.get("display_name") or key, "files": [], "shared_files": 0}
         for key, spec in specs.items()
     }
@@ -145,7 +145,7 @@ def tank_cache_ownership(config: Dict[str, Any], cache_dir: str) -> Dict[str, An
     return {"tanks": tanks, "warnings": warnings}
 
 
-def clear_tank_cache(config: Dict[str, Any], cache_dir: str, tank_key: str) -> Dict[str, Any]:
+def clear_tank_cache(config: dict[str, Any], cache_dir: str, tank_key: str) -> dict[str, Any]:
     """Delete the cache PNGs owned exclusively by `tank_key`, strictly inside cache_dir.
 
     Raises KeyError for an unknown tank. Ownership is recomputed here, never taken from a listing.
@@ -178,7 +178,7 @@ def clear_tank_cache(config: Dict[str, Any], cache_dir: str, tank_key: str) -> D
             "warnings": ownership["warnings"]}
 
 
-def live_camo_names(config: Dict[str, Any], game_dir: str):
+def live_camo_names(config: dict[str, Any], game_dir: str):
     """Returns (live names, None) or (None, reason) when the client cannot resolve the selection."""
     if not config.get("include_camos", True):
         return set(), None
@@ -200,12 +200,12 @@ def live_camo_names(config: Dict[str, Any], game_dir: str):
     return names, None
 
 
-def _selected_attachment_ids(config: Dict[str, Any]) -> list[int]:
+def _selected_attachment_ids(config: dict[str, Any]) -> list[int]:
     raw = config.get("attachment_ids")
     return sorted({v for v in raw if type(v) is int and v > 0}) if isinstance(raw, list) else []
 
 
-def _attachment_stems(config: Dict[str, Any], game_dir: str) -> tuple[Set[str], Optional[str]]:
+def _attachment_stems(config: dict[str, Any], game_dir: str) -> tuple[set[str], str | None]:
     """Return (attachment texture stem keys, error/warning or None) for selected attachment_ids."""
     ids = _selected_attachment_ids(config)
     if not ids:
@@ -213,7 +213,7 @@ def _attachment_stems(config: Dict[str, Any], game_dir: str) -> tuple[Set[str], 
     try:
         from unified.garage_sync.attachments import resolve_attachment_assets
         resolved = resolve_attachment_assets(game_dir, ids)
-        stems: Set[str] = set()
+        stems: set[str] = set()
         unresolved = []
         for item_id in ids:
             item = resolved.get(item_id) if isinstance(resolved, dict) else None
@@ -232,7 +232,7 @@ def _attachment_stems(config: Dict[str, Any], game_dir: str) -> tuple[Set[str], 
         return set(), f"{type(exc).__name__}: {exc}"
 
 
-def classify(config: Dict[str, Any], cache_dir: str) -> Dict[str, Any]:
+def classify(config: dict[str, Any], cache_dir: str) -> dict[str, Any]:
     game_dir = config.get("game_dir") or b.DEFAULT_GAME_DIR
     warnings = []
     tank_names, tank_uncertain, tank_warn = live_tank_keys(config, game_dir, cache_dir)
@@ -296,7 +296,7 @@ def classify(config: Dict[str, Any], cache_dir: str) -> Dict[str, Any]:
             files.append({"path": rel.replace("\\", "/"), "category": category, "live": live,
                           "reason": reason, "size": size})
 
-    totals: Dict[str, Dict[str, int]] = defaultdict(lambda: {"live_files": 0, "live_bytes": 0,
+    totals: dict[str, dict[str, int]] = defaultdict(lambda: {"live_files": 0, "live_bytes": 0,
                                                                "orphan_files": 0, "orphan_bytes": 0})
     for entry in files:
         t = totals[entry["category"]]
@@ -307,7 +307,7 @@ def classify(config: Dict[str, Any], cache_dir: str) -> Dict[str, Any]:
             "orphans": [f for f in files if not f["live"]]}
 
 
-def move_orphans(report: Dict[str, Any], dest: str) -> int:
+def move_orphans(report: dict[str, Any], dest: str) -> int:
     cache_dir = os.path.abspath(report["cache_dir"])
     dest = os.path.abspath(dest)
     if os.path.normcase(dest) == os.path.normcase(cache_dir) or os.path.normcase(dest).startswith(os.path.normcase(cache_dir) + os.sep):
@@ -325,9 +325,9 @@ def move_orphans(report: Dict[str, Any], dest: str) -> int:
 
 
 def prune_unused_cache(
-    config: Dict[str, Any],
+    config: dict[str, Any],
     cache_dir: str,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Delete only provably orphaned cache files strictly inside cache_dir and prune empty subdirs."""
     report = classify(config, cache_dir)
     real_cache = os.path.realpath(cache_dir)
@@ -383,7 +383,7 @@ def _gb(n: int) -> str:
     return f"{n / 1024 ** 3:.2f} GB"
 
 
-def format_summary(report: Dict[str, Any]) -> str:
+def format_summary(report: dict[str, Any]) -> str:
     lines = [f"Cache report for {report['cache_dir']}"]
     live = orphan = 0
     for category, t in sorted(report["totals"].items()):
@@ -396,7 +396,7 @@ def format_summary(report: Dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
-def main(argv: Optional[Iterable[str]] = None) -> int:
+def main(argv: Iterable[str] | None = None) -> int:
     Path(__file__).resolve().parents[2]
     parser = argparse.ArgumentParser(description=__doc__)
     from textures.scripts.app_paths import CONFIG_PATH  # noqa: PLC0415

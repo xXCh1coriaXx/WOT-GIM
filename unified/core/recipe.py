@@ -9,7 +9,7 @@ import zipfile
 from functools import lru_cache
 from io import BytesIO
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable
 
 from textures.scripts.wot_common import (
     CORE_META_ID,
@@ -66,7 +66,7 @@ def client_matches_manifest(game_dir: str) -> bool:
         return False
 
 
-def effective_core_shadows(game_dir: str, shadows: Dict[str, Any]) -> tuple[Dict[str, Any], List[str]]:
+def effective_core_shadows(game_dir: str, shadows: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
     """Return (settings the core is built with, enabled options paused because the client changed).
 
     On a client the app wasn't verified against, the client-specific options are left out of the core so
@@ -79,17 +79,17 @@ def effective_core_shadows(game_dir: str, shadows: Dict[str, Any]) -> tuple[Dict
 
 def build_unified_core_wotmod(
     game_dir: str,
-    config: Dict[str, Any],
+    config: dict[str, Any],
     out_dir: str = DEFAULT_OUT_DIR,
-    progress_cb: Optional[Callable[[Dict[str, Any]], None]] = None,
-    cancel_event: Optional[threading.Event] = None,
-) -> Dict[str, Any]:
+    progress_cb: Callable[[dict[str, Any]], None] | None = None,
+    cancel_event: threading.Event | None = None,
+) -> dict[str, Any]:
     """Build ONE ZIP_STORED archive zzz_wotgim_core.wotmod combining shadows, water, terrain, TDL, and streaming."""
     shadows, paused = effective_core_shadows(game_dir, normalize_shadows(config.get("shadows")))
 
     client_path = Path(game_dir)
-    entries: Dict[str, bytes] = {}
-    warnings: List[str] = []
+    entries: dict[str, bytes] = {}
+    warnings: list[str] = []
     if paused:
         warnings.append("Paused until WOT G.I.M supports this game version: " + ", ".join(paused))
         print(f"[WARN] {warnings[-1]}")
@@ -239,7 +239,7 @@ def _core_source(path: str, members: tuple[str, ...] = ()) -> Any:
         return None
 
 
-def _core_config_signature(game_dir: str, config: Dict[str, Any]) -> str:
+def _core_config_signature(game_dir: str, config: dict[str, Any]) -> str:
     # Same as before on a verified client; on a changed one the paused options are simply off.
     shadows, _ = effective_core_shadows(game_dir, normalize_shadows(config.get("shadows")))
     # Include both the builder recipe and current client inputs, not just settings.

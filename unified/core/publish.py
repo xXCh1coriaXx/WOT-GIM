@@ -20,7 +20,7 @@ import uuid
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Sequence
+from typing import Any, Callable, Sequence
 
 from shadows.build import write_atomic
 from textures.scripts.dds_pipeline import BuildCancelled
@@ -64,7 +64,7 @@ def _is_regular(path: Path) -> bool:
     return path.is_file() and not path.is_symlink()
 
 
-def _copy_hashed(source: str, dest: str, cancel_event: Optional[threading.Event]) -> str:
+def _copy_hashed(source: str, dest: str, cancel_event: threading.Event | None) -> str:
     digest = hashlib.sha256()
     with open(source, "rb") as src, open(dest, "wb") as dst:
         while True:
@@ -86,9 +86,9 @@ class PackageTransaction:
         self.root = txn_root(self.mods_dir)
         self.id = f"{time.strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:8]}"
         self.backup_dir = self.root / self.id
-        self.steps: List[Dict[str, Any]] = []
-        self.installed: Dict[str, Dict[str, Any]] = {}
-        self.removed: List[str] = []
+        self.steps: list[dict[str, Any]] = []
+        self.installed: dict[str, dict[str, Any]] = {}
+        self.removed: list[str] = []
 
     def _write_journal(self) -> None:
         data = {"version": 1, "id": self.id, "mods_dir": self.mods_dir, "steps": self.steps}
@@ -100,7 +100,7 @@ class PackageTransaction:
         self.backup_dir.mkdir(parents=True)
         self._write_journal()
 
-    def install(self, package: Package, cancel_event: Optional[threading.Event] = None) -> None:
+    def install(self, package: Package, cancel_event: threading.Event | None = None) -> None:
         name = validate_wotmod_name(package.name)
         target = Path(self.mods_dir) / name
         if os.path.lexists(target) and not (_is_regular(target) and package.owned(str(target))):
@@ -153,7 +153,7 @@ class PackageTransaction:
         (self.root / JOURNAL_NAME).unlink(missing_ok=True)
         _discard_backups(self.root)
 
-    def rollback(self) -> List[str]:
+    def rollback(self) -> list[str]:
         return _rollback(self.root, self.mods_dir, self.id, self.steps)
 
 
@@ -172,11 +172,11 @@ def _discard_backups(root: Path) -> None:
         pass
 
 
-def _rollback(root: Path, mods_dir: str, txn_id: str, steps: Sequence[Dict[str, Any]]) -> List[str]:
+def _rollback(root: Path, mods_dir: str, txn_id: str, steps: Sequence[dict[str, Any]]) -> list[str]:
     """Undo journal steps newest first. Raises (keeping the journal) if anything can't be put back."""
     backup_dir = root / txn_id
-    restored: List[str] = []
-    problems: List[str] = []
+    restored: list[str] = []
+    problems: list[str] = []
     for step in reversed(list(steps)):
         name = validate_wotmod_name(step["name"])
         target = Path(mods_dir) / name
@@ -203,7 +203,7 @@ def _rollback(root: Path, mods_dir: str, txn_id: str, steps: Sequence[Dict[str, 
     return restored
 
 
-def recover(mods_dir: str) -> List[str]:
+def recover(mods_dir: str) -> list[str]:
     """Roll back an install interrupted by a crash or power loss. Returns log lines."""
     if not mods_dir:
         return []
@@ -224,7 +224,7 @@ def recover(mods_dir: str) -> List[str]:
     return [f"Rolled back an interrupted install in {recorded_dir}: restored {len(restored)} package(s)."]
 
 
-def interrupted_install(game_dir: str) -> Optional[str]:
+def interrupted_install(game_dir: str) -> str | None:
     """Path of a leftover journal for this client, for status and verification."""
     journal = Path(game_dir) / "mods" / TXN_DIR_NAME / JOURNAL_NAME
     return str(journal) if journal.is_file() else None
@@ -232,7 +232,7 @@ def interrupted_install(game_dir: str) -> Optional[str]:
 
 # ----- install manifest (what the last applies put into the client) -----
 
-def client_identity(game_dir: str) -> Dict[str, str]:
+def client_identity(game_dir: str) -> dict[str, str]:
     try:
         root = ET.parse(Path(game_dir) / "version.xml").getroot()
         return {key: (root.findtext(field) or "").strip()
@@ -241,7 +241,7 @@ def client_identity(game_dir: str) -> Dict[str, str]:
         return {"version": "", "build": "", "realm": ""}
 
 
-def read_manifest(game_dir: str) -> Optional[Dict[str, Any]]:
+def read_manifest(game_dir: str) -> dict[str, Any] | None:
     try:
         data = json.loads((Path(game_dir) / MANIFEST_REL).read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -251,7 +251,7 @@ def read_manifest(game_dir: str) -> Optional[Dict[str, Any]]:
     return data
 
 
-def update_manifest(game_dir: str, mods_dir: str, installed: Dict[str, Dict[str, Any]],
+def update_manifest(game_dir: str, mods_dir: str, installed: dict[str, dict[str, Any]],
                     removed: Sequence[str]) -> None:
     folder = Path(mods_dir).name
     previous = read_manifest(game_dir)
@@ -276,10 +276,10 @@ def publish(
     removals: Sequence[str] = (),
     *,
     force_refresh: bool = False,
-    native: Optional[Callable[[], List[str]]] = None,
-    cancel_event: Optional[threading.Event] = None,
-    progress_cb: Optional[Callable[[Dict[str, Any]], None]] = None,
-) -> Dict[str, Any]:
+    native: Callable[[], list[str]] | None = None,
+    cancel_event: threading.Event | None = None,
+    progress_cb: Callable[[dict[str, Any]], None] | None = None,
+) -> dict[str, Any]:
     """Install `packages`, remove `removals`, refresh vehicle data and apply native files, or change nothing.
 
     `deployment` is a ClientDeploymentTarget. Ownership of `removals` is the caller's
@@ -304,7 +304,7 @@ def publish(
         if progress_cb:
             progress_cb({"phase": "install", "current": done, "total": total, "message": message})
 
-    native_logs: List[str] = []
+    native_logs: list[str] = []
     refreshed = False
     try:
         for package in packages:
@@ -339,7 +339,7 @@ def publish(
             "data_cache_refreshed": refreshed, "native_logs": native_logs}
 
 
-def plan_packages(plan: Dict[str, Any], out_dir: str, specs: Dict[str, Dict[str, Any]]) -> List[Package]:
+def plan_packages(plan: dict[str, Any], out_dir: str, specs: dict[str, dict[str, Any]]) -> list[Package]:
     """The packages a sync plan installs, in install order (core first), read from out_dir."""
     from textures.scripts.attachment_textures import ATTACHMENT_WOTMOD, is_attachment_archive
     from textures.scripts.wot_common import CAMOS_META_ID, CAMOS_WOTMOD, CORE_META_ID, CORE_WOTMOD, tank_meta_id
@@ -348,7 +348,7 @@ def plan_packages(plan: Dict[str, Any], out_dir: str, specs: Dict[str, Dict[str,
     def at(name: str) -> str:
         return os.path.join(out_dir, name)
 
-    packages: List[Package] = []
+    packages: list[Package] = []
     if plan.get("core_build") or plan.get("core_sync"):
         packages.append(Package(CORE_WOTMOD, at(CORE_WOTMOD), meta_owner(CORE_META_ID)))
     for key in (*plan.get("tanks_build", ()), *plan.get("tanks_sync", ())):
@@ -368,14 +368,14 @@ def deploy_subjob(
     out_dir: str,
     packages: Sequence[Package],
     *,
-    plan: Optional[Dict[str, Any]] = None,
+    plan: dict[str, Any] | None = None,
     depends_on: Sequence[str] = (),
-    native: Optional[Callable[[], List[str]]] = None,
+    native: Callable[[], list[str]] | None = None,
     force_refresh: bool = False,
 ) -> tuple:
     """The single job step that installs everything built before it (skipped if any build failed)."""
 
-    def _deploy(progress_cb: Any, cancel_event: threading.Event) -> Dict[str, Any]:
+    def _deploy(progress_cb: Any, cancel_event: threading.Event) -> dict[str, Any]:
         from unified.core.planner import _remove_files, sync_cleanup_names
 
         retired, removals = sync_cleanup_names(deployment.mods_dir, out_dir, plan) if plan else ([], [])
@@ -391,7 +391,7 @@ def deploy_subjob(
     return ("Install into the game", "deploy", _deploy, {"exclusive": True, "depends_on": list(depends_on)})
 
 
-def verify_installed(game_dir: str, mods_dir: str) -> Dict[str, Any]:
+def verify_installed(game_dir: str, mods_dir: str) -> dict[str, Any]:
     """Compare the client with the install manifest: interrupted installs, game updates, missing or changed packages.
 
     Works without out_dir, so it still checks the game after the output folder was cleared.
@@ -399,7 +399,7 @@ def verify_installed(game_dir: str, mods_dir: str) -> Dict[str, Any]:
     """
     from textures.scripts.verify_mod import sha256_file
 
-    problems: List[str] = []
+    problems: list[str] = []
     if interrupted_install(game_dir):
         problems.append("An install was interrupted. The next Apply or Restore puts the previous files back")
     manifest = read_manifest(game_dir)
