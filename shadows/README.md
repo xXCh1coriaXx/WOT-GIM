@@ -48,13 +48,13 @@ python -B shadow_patcher_gui.py --restore-previous
 
 ## For developers
 
-You need Python 3.12 on Windows, plus zig for the proxy. Results go to `dist/`.
+You need Python 3.12 on Windows, plus zig for the proxy. Run these from the repository root. Results go to `shadows/dist/`.
 
 ```powershell
-python -B build.py                    # shadow shaders (--probe)
-python -B patch_water_effects.py      # water
-python -B patch_xml_optimizations.py  # terrain blending
-python -B proxy\build_proxy.py        # d3d11.dll, then its tests (--install, --uninstall)
+python -B -m shadows.build                      # shadow shaders (--probe)
+python -B -m shadows.patch_water_effects        # water
+python -B -m shadows.patch_xml_optimizations    # terrain blending
+python -B shadows\proxy\build_proxy.py          # d3d11.dll, then its tests (--install, --uninstall)
 ```
 
 - The shader build refuses to run on shaders it doesn't recognise, and checks every result with Direct3D.
