@@ -74,6 +74,7 @@ PROXY_INI_MARKER = "eu_shadow_proxy.ini".encode("utf-16-le")
 CPU_OPT_INI_MARKER = "wot_cpu_opt.ini".encode("utf-16-le")
 
 OLD_CONTACT_RESOURCES = {f"res/shaders/std_effects/ss_shadows.{level}.dx11.fxo" for level in (10, 11)}
+OLD_SSR_RESOURCES = {"res/shaders/std_effects/ssr.10.dx11.fxo"}
 
 def shader_resources(probe: bool = False) -> set[str]:
     resources = {f"res/{spec.path}" for spec in EFFECT_SPECS}
@@ -88,7 +89,7 @@ def shader_variant(path: Path) -> tuple[str, set[str]]:
         with ZipFile(path) as package:
             members = set(package.namelist())
         probe = MOD_RESOURCE in members
-        expected = shader_resources(probe) | (OLD_CONTACT_RESOURCES & members)
+        expected = shader_resources(probe) | ((OLD_CONTACT_RESOURCES | OLD_SSR_RESOURCES) & members)
         # Recognize the complete previous standalone layout during upgrade/removal.
         old_taa = {f"res/{spec.path}" for spec in TAA_EXPERIMENT_SPECS}
         if old_taa <= members:
@@ -340,8 +341,7 @@ def stage_client_files(
             fast_taa=settings.fast_taa,
             taa_sharpness=settings.taa_sharpness,
             foliage_cull=settings.foliage_cull,
-            ssr_v2=settings.ssr_v2,
-            ssr_v3=settings.ssr_v3,
+            ssr_v34=settings.ssr_v34,
             log_level=settings.log_level,
             caster_bias_scale=1.0,
             caster_fixed_bias_cancel=0.0,

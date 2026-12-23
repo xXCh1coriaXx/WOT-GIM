@@ -5,6 +5,7 @@
 #include "hook_utils.h"
 #include "generated_manifest.h"
 #include "os_sched.h"
+#include "ui_pacer.h"
 
 #include <intrin.h>
 #include <stdint.h>
@@ -22,23 +23,18 @@ using PFN_RenderSystemDeviceAccess = void* (__fastcall*)(void* self, int arg2);
 static PFN_WaitForSingleObject g_origWFSO = &WaitForSingleObject;
 static PFN_RenderSystemDeviceAccess g_origRenderSystemDeviceAccess = nullptr;
 
-using PFN_CohtmlModelSync = void(__fastcall*)(void* self);
 using PFN_ScaleformUpdate = void(__fastcall*)(void* self, float dt);
 using PFN_CndWake = int(__cdecl*)(void* cnd);
 
 static bool g_battleUi = false;
 static DWORD g_uiMainTid = 0;
-static PFN_CohtmlModelSync g_origCohtmlSync = nullptr;
 static PFN_ScaleformUpdate g_origScaleformUpdate = nullptr;
 static PFN_CndWake g_origCndBroadcast = nullptr;
 static PFN_CndWake g_origCndSignal = nullptr;
 static void* volatile g_renderCondvar = nullptr;
 static volatile LONG g_renderCmdBoosted = 0;
 
-static uint32_t g_cohtmlSkipStreak = 0;
-static unsigned long long g_cohtmlDeferred = 0;
 static unsigned long long g_sfDeferred = 0;
-static unsigned long long g_sfEmergencyDeferred = 0;
 
 // V11 Wwise async load/unload
 using PFN_SoundResLoaderBg = void(__fastcall*)(void* self, void* bgTaskMgr);
@@ -78,10 +74,8 @@ static unsigned long long g_sfMarkCalls = 0;
 
 struct SfSlot {
     void* obj;
-    float pendingDt;
-    uint32_t skipStreak;
-    bool isCrosshair;
-    bool nameChecked;
+    ui_pacer::Baseline baseline;
+    ui_pacer::Deferral deferral;
 };
 static SfSlot g_sfSlots[32] = {};
 static int g_sfSlotCount = 0;
@@ -104,56 +98,36 @@ static SfSlot* FindOrAddSfSlot(void* self) {
     if (g_sfSlotCount < 32) {
         SfSlot* s = &g_sfSlots[g_sfSlotCount++];
         s->obj = self;
-        s->pendingDt = 0.0f;
-        s->skipStreak = 0;
-        s->isCrosshair = false;
-        s->nameChecked = false;
+        s->baseline = {};
+        s->deferral = {};
         return s;
     }
     return nullptr;
 }
 
-static void CheckCrosshairMovie(SfSlot* slot, void* self) {
-    slot->nameChecked = true;
-    int slotIdx = static_cast<int>(slot - g_sfSlots);
-    char nameBuf[128] = {};
+// The crosshair must never lag. A movie whose name cannot be read counts as one.
+static bool MayDeferMovie(const void* self) {
     uintptr_t p1 = *reinterpret_cast<const uintptr_t*>(static_cast<const uint8_t*>(self) + 0x1e0);
-    if (p1 > 0x10000ULL) {
-        uintptr_t p2 = *reinterpret_cast<const uintptr_t*>(p1 + 0x18);
-        if (p2 > 0x10000ULL) {
-            const uint8_t* strObj = reinterpret_cast<const uint8_t*>(p2 + 8);
-            size_t sz = *reinterpret_cast<const size_t*>(strObj + 0x10);
-            size_t cap = *reinterpret_cast<const size_t*>(strObj + 0x18);
-            if (sz > 0 && sz < 256 && cap >= sz) {
-                const char* str = (cap > 15)
-                    ? *reinterpret_cast<const char* const*>(strObj)
-                    : reinterpret_cast<const char*>(strObj);
-                if (str) {
-                    size_t copyLen = sz < 127 ? sz : 127;
-                    memcpy(nameBuf, str, copyLen);
-                    nameBuf[copyLen] = '\0';
-                    slot->isCrosshair = (strstr(nameBuf, "Crosshair") != nullptr || strstr(nameBuf, "crosshair") != nullptr);
-                }
-            }
-        }
-    }
-    OptLog(1, "SfSlot[%d]: %s (crosshair=%d)",
-           slotIdx, nameBuf[0] ? nameBuf : "<unknown>",
-           slot->isCrosshair ? 1 : 0);
+    if (p1 <= 0x10000ULL) return false;
+    uintptr_t p2 = *reinterpret_cast<const uintptr_t*>(p1 + 0x18);
+    if (p2 <= 0x10000ULL) return false;
+    const uint8_t* strObj = reinterpret_cast<const uint8_t*>(p2 + 8);
+    size_t sz = *reinterpret_cast<const size_t*>(strObj + 0x10);
+    size_t cap = *reinterpret_cast<const size_t*>(strObj + 0x18);
+    if (sz == 0 || sz >= 256 || cap < sz) return false;
+    const char* str = (cap > 15) ? *reinterpret_cast<const char* const*>(strObj)
+                                 : reinterpret_cast<const char*>(strObj);
+    if (!str) return false;
+    char name[256];
+    memcpy(name, str, sz);
+    name[sz] = '\0';
+    return strstr(name, "Crosshair") == nullptr && strstr(name, "crosshair") == nullptr;
 }
 
-static void __fastcall Hook_CohtmlModelSync(void* self) {
-    if (GetCurrentThreadId() != g_uiMainTid) return g_origCohtmlSync(self);
-    if (g_battleUi && GetFrameCount() >= 600) {
-        const double workMs = GetFrameWorkMs();
-        if ((workMs >= 3.8 && g_cohtmlSkipStreak < 2) || (workMs >= 5.2 && g_cohtmlSkipStreak < 6)) {
-            ++g_cohtmlSkipStreak;
-            ++g_cohtmlDeferred;
-            return;
-        }
-    }
-    g_cohtmlSkipStreak = 0;
-    g_origCohtmlSync(self);
+static double NowMs() {
+    LARGE_INTEGER now;
+    QueryPerformanceCounter(&now);
+    return static_cast<double>(now.QuadPart) * 1000.0 / static_cast<double>(GetQpcFreq());
 }
 
 static void __fastcall Hook_ScaleformUpdate(void* self, float dt) {
@@ -166,28 +140,15 @@ static void __fastcall Hook_ScaleformUpdate(void* self, float dt) {
         g_origScaleformUpdate(self, dt);
         return;
     }
-    if (!slot->nameChecked) {
-        CheckCrosshairMovie(slot, self);
-    }
-    if (slot->isCrosshair) {
-        g_origScaleformUpdate(self, dt);
-        return;
-    }
     const double workMs = GetFrameWorkMs();
-    const bool normalDefer = (workMs >= 3.8 && slot->skipStreak < 2);
-    const bool emergDefer = (!normalDefer && workMs >= 5.2 && slot->skipStreak < 6);
-    if (normalDefer || emergDefer) {
-        slot->pendingDt += dt;
-        ++slot->skipStreak;
+    slot->baseline.Observe(workMs);
+    const bool spike = slot->baseline.IsSpike(workMs) && MayDeferMovie(self);
+    if (slot->deferral.ShouldDefer(spike, NowMs())) {
+        slot->deferral.pendingDt += dt;
         ++g_sfDeferred;
-        if (emergDefer) ++g_sfEmergencyDeferred;
         return;
     }
-    float totalDt = dt + slot->pendingDt;
-    slot->pendingDt = 0.0f;
-    slot->skipStreak = 0;
-    if (totalDt > 0.0160f) totalDt = 0.0160f;
-    g_origScaleformUpdate(self, totalDt);
+    g_origScaleformUpdate(self, slot->deferral.TakeDt(dt));
 }
 
 static DWORD WINAPI Hook_WaitForSingleObject(HANDLE hHandle, DWORD dwMilliseconds) {
@@ -549,9 +510,8 @@ static void __fastcall Hook_As3MarkPlayList(void* rawNode) {
 void SetBattleUiActive(bool active) {
     if (GetCurrentThreadId() != g_uiMainTid || active == g_battleUi) return;
     g_battleUi = active;
-    // Movie addresses and accumulated dt belong to one arena only.
+    // Movie addresses, baselines and pending dt belong to one arena only.
     g_sfSlotCount = 0;
-    g_cohtmlSkipStreak = 0;
     OptLog(1, "Battle UI pacing active=%d", active);
 }
 
@@ -598,21 +558,6 @@ void InitUiPacer(DWORD mainThreadId) {
         OptLog(1, "Hooked fn_2a24880 + _Cnd_broadcast/_Cnd_signal for Render Command Thread boost");
     }
 
-    static const uint8_t kCohtmlPrologue[14] = {
-        0x48, 0x89, 0x5c, 0x24, 0x08, 0x57, 0x48, 0x83, 0xec, 0x20, 0x48, 0x8b, 0x79, 0x18
-    };
-    void* cohtmlTarget = reinterpret_cast<void*>(imgBase + RVA_CPU_COHTML_TICK);
-    if (memcmp(cohtmlTarget, kCohtmlPrologue, sizeof(kCohtmlPrologue)) == 0) {
-        void* tramp = nullptr;
-        if (InstallDetour64(cohtmlTarget, reinterpret_cast<void*>(&Hook_CohtmlModelSync),
-                            sizeof(kCohtmlPrologue), &tramp)) {
-            g_origCohtmlSync = reinterpret_cast<PFN_CohtmlModelSync>(tramp);
-            OptLog(1, "Detoured fn_4e7f70 (CohtmlModelSync frame-budget pacer)");
-        }
-    } else {
-        OptLog(1, "WARNING: fn_4e7f70 prologue mismatch; skipping Cohtml pacer");
-    }
-
     static const uint8_t kSfPrologue[14] = {
         0x40, 0x53, 0x48, 0x83, 0xec, 0x30, 0x0f, 0x29, 0x74, 0x24, 0x20, 0x48, 0x8b, 0xd9
     };
@@ -622,7 +567,7 @@ void InitUiPacer(DWORD mainThreadId) {
         if (InstallDetour64(sfTarget, reinterpret_cast<void*>(&Hook_ScaleformUpdate),
                             sizeof(kSfPrologue), &tramp)) {
             g_origScaleformUpdate = reinterpret_cast<PFN_ScaleformUpdate>(tramp);
-            OptLog(1, "Detoured fn_2372cd0 (FlashGUIComponent::update frame-budget pacer)");
+            OptLog(1, "Detoured fn_2372cd0 (FlashGUIComponent::update spike pacer)");
         }
     } else {
         OptLog(1, "WARNING: fn_2372cd0 prologue mismatch; skipping Scaleform pacer");
@@ -734,8 +679,8 @@ void InitUiPacer(DWORD mainThreadId) {
 
 void ShutdownUiPacer() {
     if (GetCpuOptConfig().uiPaceOpt) {
-        OptLog(1, "UiPacer stats: cohtmlDeferred=%llu sfDeferred=%llu sfEmerg=%llu wwiseBgLoaded=%ld wwiseAsyncUnloads=%ld sfOptFast=%llu sfOptFallback=%llu sfMark=%llu",
-               g_cohtmlDeferred, g_sfDeferred, g_sfEmergencyDeferred,
+        OptLog(1, "UiPacer stats: sfDeferred=%llu wwiseBgLoaded=%ld wwiseAsyncUnloads=%ld sfOptFast=%llu sfOptFallback=%llu sfMark=%llu",
+               g_sfDeferred,
                static_cast<long>(g_wwiseBgLoaded), static_cast<long>(g_wwiseAsyncUnloads),
                g_sfOptFastLinks, g_sfOptFallbacks, g_sfMarkCalls);
     }

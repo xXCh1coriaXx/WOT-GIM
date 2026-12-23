@@ -151,8 +151,7 @@ def apply_native_profile(game_dir: str, config: Dict[str, Any], out_dir: str = D
         fast_taa=bool(shadows.get("fast_taa", False)),
         taa_sharpness=shadow_int(shadows, "taa_sharpness"),
         foliage_cull=bool(shadows.get("foliage_cull", False)),
-        ssr_v2=bool(shadows.get("ssr_v2", False)),
-        ssr_v3=bool(shadows.get("ssr_v3", False)),
+        ssr_v34=bool(shadows.get("screen_space_reflections", False)),
         cpu_opt=bool(shadows.get("cpu_opt", False)),
         log_level=1 if shadows.get("diagnostic_logs", True) else 0,
     )

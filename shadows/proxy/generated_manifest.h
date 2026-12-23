@@ -21,7 +21,6 @@ constexpr int kPatchA2BackRel = -14096186;
 constexpr int kAsmRadiusStockDisp = 14350968;
 constexpr unsigned RVA_CPU_RENDER_DEVICE_ACCESS = 0x2a24890u;
 constexpr unsigned RVA_CPU_PREFETCH_PATCH = 0x18a79f7u;
-constexpr unsigned RVA_CPU_COHTML_TICK = 0x4e7f70u;
 constexpr unsigned RVA_CPU_SCALEFORM_TICK = 0x2372ce0u;
 constexpr unsigned RVA_CPU_SOUND_RES_BG = 0x25e3080u;
 constexpr unsigned RVA_CPU_LOAD_BANK_VECTOR = 0x25dfd20u;

@@ -339,6 +339,17 @@ HRESULT STDMETHODCALLTYPE ProxyDevice::CreateTexture2D(
                  pDesc->SampleDesc.Count);
     }
 
+    // SSR v3.4: inject D3D11_BIND_UNORDERED_ACCESS on multi-mip half-res reflection targets so fused
+    // compute filters can write mips 1..3 in-place; transparently fall back to original desc if refused.
+    if (!pInitialData && ppTexture2D && ssr_v34::ShouldInjectFilterUav(pDesc)) {
+        D3D11_TEXTURE2D_DESC mod = *pDesc;
+        mod.BindFlags |= D3D11_BIND_UNORDERED_ACCESS;
+        HRESULT hr = m_real->CreateTexture2D(&mod, pInitialData, ppTexture2D);
+        if (SUCCEEDED(hr) && *ppTexture2D) {
+            return hr;
+        }
+    }
+
     return m_real->CreateTexture2D(pDesc, pInitialData, ppTexture2D);
 }
 

@@ -139,6 +139,9 @@ class CompoundAppearance(CommonTankAppearance):
         self.fail = False
         self.outfit_rebuilds = 0
         self.update_stickers_calls = 0
+    def updateDirt(self):
+        self.dirt_updates = getattr(self, 'dirt_updates', 0) + 1
+        return 'dirt'
     def _CompoundAppearance__applyVehicleOutfit(self):
         return m_camo.updateFashions(self)
     def _attachStickers(self, collisions):
@@ -241,6 +244,14 @@ class VehicleAssemblySystem(object):
     def update(self):
         raise AssertionError('Expected slot dispatch')
 
+m_sys = make_mod('vehicle_appearance.systems')
+class _System(object):
+    def update(self):
+        return 'updated'
+class CompoundAppearanceDirtUpdateSystem(_System): pass
+class CommonTankAppearanceUpdateSystem(_System): pass
+m_sys.CompoundAppearanceDirtUpdateSystem = CompoundAppearanceDirtUpdateSystem
+m_sys.CommonTankAppearanceUpdateSystem = CommonTankAppearanceUpdateSystem
 m_ctrl.DefaultAppearanceCacheController = DefaultAppearanceCacheController
 m_ca.CompoundAppearance = CompoundAppearance
 m_ca.Outfit = Outfit
@@ -652,6 +663,25 @@ for _cancel in (False, True):
         _cost[0] = 4.0
 print('retained before collection: %d / %d' % (sum(r() is not None for r in _refs), len(_refs)))
 assert all(r() is None for r in _refs)
+
+# Heavy frames skip dirt at most three times in a row per vehicle. Appearance updates always run.
+_systems = sys.modules['vehicle_appearance.systems']
+_heavy, _other = CompoundAppearance(), CompoundAppearance()
+_cost[0] = 9.0
+assert _heavy.updateDirt() == 'dirt'
+_arena_ctrl = m_ctrl.DefaultAppearanceCacheController()
+_arena_ctrl.arenaLoadCompleted()
+assert [_heavy.updateDirt() for _ in range(8)] == [None, None, None, 'dirt'] * 2
+assert _heavy.updateDirt() is None and _other.updateDirt() is None
+assert _systems.CommonTankAppearanceUpdateSystem().update() == 'updated'
+assert _systems.CompoundAppearanceDirtUpdateSystem().update() == 'updated'
+_cost[0] = 0.0
+assert [_heavy.updateDirt() for _ in range(4)] == ['dirt'] * 4
+_cost[0] = 9.0
+assert [_heavy.updateDirt() for _ in range(4)] == [None, None, None, 'dirt']
+assert sys._wot_cpu_opt_stats['dirt_skips'] == 11
+_arena_ctrl.stopControl()
+_cost[0] = 0.0
 gc.enable()
 print('ALL PYTHON 2.7 UNIT TESTS PASSED')
 )PYVERIFY";

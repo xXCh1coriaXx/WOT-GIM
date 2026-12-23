@@ -307,11 +307,11 @@
             <h2 id="grpReflections">Reflections</h2>
             <div class="option" data-option="screen_space_reflections">
               <label class="option-main">
-                <input type="checkbox" role="switch" id="shSSR" aria-describedby="shSSRDesc shSSRMode" />
+                <input type="checkbox" role="switch" id="shSSR" aria-describedby="shSSRDesc shSSRHint" />
                 <span class="option-text">
-                  <strong>Better reflections (SSR v2.7)</strong>
-                  <span class="option-desc" id="shSSRDesc">SSR v2.7 softens the transition where reflections end and clears lingering tree reflections on water. Reflections can still fade near screen edges.</span>
-                  <span class="option-desc option-cost" id="shSSRMode" aria-live="polite"></span>
+                  <strong>Better reflections (SSR v3.4)</strong>
+                  <span class="option-desc" id="shSSRDesc">Replaces screen-space reflections on water and glossy ice with receiver-assisted tracing, fused pyramid filtering, and edge-to-edge coverage at lower GPU cost than stock SSR. <span class="option-cost">Needs High-resolution shadows.</span></span>
+                  <small class="field-hint warn" id="shSSRHint" hidden></small>
                 </span>
               </label>
               <div class="sh-state" data-sh-state="screen_space_reflections"></div>
@@ -320,18 +320,7 @@
                 <small class="muted">Compare the water reflection layer on captured frames. Gray shows where the game uses its fallback.</small>
               </div>
             </div>
-            <div class="option option-sub-toggle" id="shSSRV3Wrap" data-option="ssr_v3" hidden>
-              <label class="option-main">
-                <input type="checkbox" role="switch" id="shSSRV3" aria-describedby="shSSRV3Desc shSSRV3Hint" />
-                <span class="option-text">
-                  <strong>Experimental SSR v3.1</strong>
-                  <span class="option-desc" id="shSSRV3Desc">Uses depth-checked history and subpixel source reconstruction on water reflections. Slightly higher GPU cost than SSR v2.7.</span>
-                  <small class="field-hint warn" id="shSSRV3Hint" hidden></small>
-                </span>
-              </label>
-              <div class="sh-state" data-sh-state="ssr_v3"></div>
-            </div>
-            <p class="hint">Keep SSR enabled in the game. Off-screen scenery rendering for water is currently available only in the offline prototype.</p>
+            <p class="hint">Keep SSR enabled in the game.</p>
           </section>
           <section class="card option-group" role="tabpanel" id="gpanelWater" aria-labelledby="gtabWater" hidden>
             <h2 id="grpWater">Water and ground</h2>
@@ -1060,7 +1049,7 @@
         </label>
         <label id="comparisonSsrLabel" hidden>Compare
           <select id="comparisonSsr">
-            <option value="v31">Stock vs SSR v3.1</option>
+            <option value="v31">Stock vs SSR v3.1 (archived)</option>
             <option value="stock">Stock vs SSR v2.7 (archived)</option>
             <option value="gim">Extended SSR vs SSR v2.7 (archived)</option>
           </select>

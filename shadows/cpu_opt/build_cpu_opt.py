@@ -266,7 +266,7 @@ def main() -> None:
         if not args.skip_tests:
             run_smoke_tests(out_dll, out_ini, out_test, client, python27=args.python27)
             with TemporaryDirectory(prefix="wot_cpu_tests_") as tmp:
-                for name in ("test_playlist", "test_frame_clock"):
+                for name in ("test_playlist", "test_frame_clock", "test_ui_pacer"):
                     binary = Path(tmp) / (name + ".exe")
                     sources = [TESTS_DIR / (name + ".cpp")]
                     if name == "test_frame_clock":

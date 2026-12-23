@@ -17,8 +17,7 @@ python -B shadows\proxy\build_proxy.py          # d3d11.dll, then its tests (--i
 
 - The shader build refuses to run on shaders it doesn't recognise, and checks every result with Direct3D.
 - Tank shadows use four filtered reads for a 4×4 footprint. Magnified edges gain contrast gradually without a hard cutoff on faint shadows. The nearest map blends into the next over 15% of its half-size, between 0.25 and 8 m. All transitions ease in and out, including the final fade at the configured range. Tree stages stay stock. See [capture results](docs/FINDINGS.md).
-- **Graphics → Reflections** selects the SSR override (`std_effects/ssr.10`). The standalone builder includes it by default. Ambient occlusion uses the game's shaders.
-- `ssr.hlsl` traces up to 16 steps and fades near the screen border. `ssr_resolve.hlsl` sharpens high-confidence reflections using the existing neighbouring samples. See [measurements and limitations](docs/FINDINGS.md).
+- **Graphics → Reflections** turns on **SSR v3.4** in the Direct3D proxy (water + glossy ice reflections, fused mip filters, and receiver-assisted water recovery). Ambient occlusion uses the game's shaders.
 - The vehicle, tree and particle shadow passes the game runs at high quality come from `shadow_resolve.hlsl`: same picture, 18-40% less GPU time each. They need Direct3D 11 hardware too.
 - Scenery shadows are written in HLSL (`asm_soft.hlsl`) and compiled with the Direct3D compiler in Windows. They need Direct3D 11 hardware. The app builds them with the core mod; `build.py` doesn't.
 - The proxy build checks that all 51 functions of the real `d3d11.dll` are there, then tests every atlas size.
@@ -49,6 +48,6 @@ The file is `<game>\win64\eu_shadow_proxy.ini`. The app writes it for you, so yo
 | `FoliageOcclusionCull` | `0` | `1` skips bush and grass leaves hidden behind something else |
 | `FastTAA`, `TAASharpness` | `0`, `0` | `1` replaces the game's TAA. Sharpness goes from 0 to 10. |
 | `TAAJitter` | `4` | Camera positions Fast TAA averages. `16` gives finer still images; check other effects for flicker. |
-| `SSRv2`, `SSRv3` | `0`, `0` | `SSRv2=1` turns on SSR v2.7 water reflections. `SSRv3=1` as well turns on the experimental v3.1. |
+| `SSRv34` | `0` | `1` turns on SSR v3.4 reflections (water + glossy ice, fused mip filters, receiver-assisted water recovery). |
 | `WrapAllCallers` | `0` | `1` also affects the in-game browser and overlays |
 | `LogLevel` | `1` | `0` off, `1` normal, `2` detailed. The log is `win64\eu_shadow_proxy.log`. |

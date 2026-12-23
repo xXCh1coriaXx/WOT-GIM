@@ -59,9 +59,8 @@ class NormalizeShadowsTests(unittest.TestCase):
     def test_existing_profiles_keep_their_shader_choices(self):
         for enabled in (False, True):
             old = {"dynamic_shadows": enabled}
-            key = "screen_space_reflections"
-            self.assertEqual(core.normalize_shadows(old)[key], enabled)
-            self.assertEqual(core.normalize_shadows({**old, key: not enabled})[key], not enabled)
+            self.assertEqual(core.normalize_shadows(old)["dynamic_shadows"], enabled)
+            self.assertFalse(core.normalize_shadows(old)["screen_space_reflections"])
 
     def test_either_old_reflection_option_migrates_to_the_one_switch(self):
         from unified.core.migrations import _normalize_shadows_dict
@@ -73,9 +72,9 @@ class NormalizeShadowsTests(unittest.TestCase):
                         for atlas in (False, True):
                             with self.subTest(normalize=normalize.__name__, ssr=ssr, v2=v2, v3=v3, atlas=atlas):
                                 got = normalize({"screen_space_reflections": ssr, "ssr_v2": v2, "ssr_v3": v3, "universal_atlas": atlas})
-                                self.assertEqual(got["screen_space_reflections"], ssr or v2)
-                                self.assertEqual(got["ssr_v2"], (ssr or v2) and atlas)
-                                self.assertEqual(got["ssr_v3"], v3 and (ssr or v2) and atlas)
+                                self.assertEqual(got["screen_space_reflections"], (ssr or v2 or v3) and atlas)
+                                self.assertNotIn("ssr_v2", got)
+                                self.assertNotIn("ssr_v3", got)
                                 self.assertEqual(normalize(got), got)
 
     def test_removed_settings_are_dropped(self):

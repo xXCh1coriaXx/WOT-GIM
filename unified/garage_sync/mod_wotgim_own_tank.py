@@ -60,7 +60,10 @@ _FALLBACK_BOUNDS = {
 
 _HEADER_STRUCT = struct.Struct('<4sIIIQII')
 _OBB_STRUCT = struct.Struct('<16f')
+_TIMESTAMP_STRUCT = struct.Struct('<Q')
 _ZERO_OBB = (0.0,) * SHM_FLOATS_PER_OBB
+_HEARTBEAT_MS = 250
+_basis_axes = None
 
 
 def shm_mapping_name(pid=None):
@@ -179,10 +182,18 @@ def pack_shm_bytes(pid, seq, timestamp_ms, active, obbs):
 
 
 def _matrix_basis(mat):
+    global _basis_axes
+    if _basis_axes is None:
+        _basis_axes = (
+            Math.Vector3(1.0, 0.0, 0.0),
+            Math.Vector3(0.0, 1.0, 0.0),
+            Math.Vector3(0.0, 0.0, 1.0),
+        )
+    ax, ay, az = _basis_axes
     origin = _vec3(mat.translation)
-    bx = _vec3(mat.applyVector(Math.Vector3(1.0, 0.0, 0.0)))
-    by = _vec3(mat.applyVector(Math.Vector3(0.0, 1.0, 0.0)))
-    bz = _vec3(mat.applyVector(Math.Vector3(0.0, 0.0, 1.0)))
+    bx = _vec3(mat.applyVector(ax))
+    by = _vec3(mat.applyVector(ay))
+    bz = _vec3(mat.applyVector(az))
     return origin, bx, by, bz
 
 
@@ -254,14 +265,20 @@ def _read_part_bounds(cm, app, part_idx):
     return None
 
 
-# Part bounds in each part's local space only change with the model: cache them for the own tank
-# so the per-frame tick costs 3 node matrix reads instead of 4 bound queries and 8 point transforms.
-_bounds_cache = {'cm': None, 'bounds': None}
+# Part bounds and node handles in each part's local space only change with the model: cache them
+# so the per-frame tick costs 3 node matrix reads instead of bound queries, node lookups and 8 point transforms.
+_bounds_cache = {'cm': None, 'bounds': None, 'nodes': None}
+
+
+def _clear_bounds_cache():
+    _bounds_cache['cm'] = None
+    _bounds_cache['bounds'] = None
+    _bounds_cache['nodes'] = None
 
 
 def _local_part_bounds(cm, app):
     """(hull+chassis bounds in hull space, turret bounds, gun bounds) for this compound model."""
-    if _bounds_cache['cm'] is cm:
+    if _bounds_cache['cm'] is cm and _bounds_cache['bounds'] is not None:
         return _bounds_cache['bounds']
     hull_bounds = _read_part_bounds(cm, app, 1)
     chassis_bounds = _read_part_bounds(cm, app, 0)
@@ -286,6 +303,7 @@ def _local_part_bounds(cm, app):
     )
     _bounds_cache['cm'] = cm
     _bounds_cache['bounds'] = bounds
+    _bounds_cache['nodes'] = None
     return bounds
 
 
@@ -303,15 +321,23 @@ def extract_vehicle_obbs(veh):
     except Exception:
         return []
 
-    obbs = []
-    hull_node = _get_part_node(cm, 'Hull', 'hull')
+    cached_nodes = _bounds_cache['nodes'] if _bounds_cache['cm'] is cm else None
+    if cached_nodes is not None:
+        hull_node, turret_node, gun_node = cached_nodes
+    else:
+        hull_node = _get_part_node(cm, 'Hull', 'hull')
+        turret_node = _get_part_node(cm, 'Turret', 'turret')
+        gun_node = _get_part_node(cm, 'Gun', 'gun')
+        if _bounds_cache['cm'] is cm and hull_node is not None and turret_node is not None and gun_node is not None:
+            _bounds_cache['nodes'] = (hull_node, turret_node, gun_node)
     if hull_node is None:
         hull_node = getattr(cm, 'matrix', None) or getattr(veh, 'matrix', None)
     parts = (
         ('Hull', hull_node, part_bounds[0]),
-        ('Turret', _get_part_node(cm, 'Turret', 'turret'), part_bounds[1]),
-        ('Gun', _get_part_node(cm, 'Gun', 'gun'), part_bounds[2]),
+        ('Turret', turret_node, part_bounds[1]),
+        ('Gun', gun_node, part_bounds[2]),
     )
+    obbs = []
     for part_name, node, bounds in parts:
         if node is None:
             continue
@@ -386,6 +412,10 @@ class _ShmPublisher(object):
         self._seq = 0
         self._pid = int(os.getpid() if pid is None else pid) & 0xFFFFFFFF
         self._name = shm_mapping_name(self._pid) if name is None else name
+        self._buf = bytearray(SHM_STRUCT_SIZE)
+        self._last_active = None
+        self._last_obbs = None
+        self._last_write_ms = 0
 
     def open(self):
         if self._map is not None:
@@ -394,21 +424,51 @@ class _ShmPublisher(object):
             view = mmap.mmap(-1, SHM_MAP_SIZE, str(self._name))
         except (EnvironmentError, ValueError):
             return False
-        view[0:SHM_STRUCT_SIZE] = pack_shm_bytes(self._pid, 0, _now_ms(), False, ())
+        now_ms = _now_ms()
+        view[0:SHM_STRUCT_SIZE] = pack_shm_bytes(self._pid, 0, now_ms, False, ())
         self._map = view
         self._seq = 0
+        self._last_active = False
+        self._last_obbs = ()
+        self._last_write_ms = now_ms
         return True
 
     def write(self, active, obbs):
         view = self._map
         if view is None:
             return
+        now_ms = _now_ms()
+        is_active = bool(active)
+        count = min(len(obbs), SHM_OBB_MAX) if is_active else 0
+        cur_obbs = tuple(obbs[:count]) if count else ()
+        same_pose = (is_active == self._last_active and cur_obbs == self._last_obbs)
+        if same_pose and 0 <= (now_ms - self._last_write_ms) < _HEARTBEAT_MS:
+            return
         odd = (self._seq + 1) & 0xFFFFFFFF
         if (odd & 1) == 0:
             odd = (odd + 1) & 0xFFFFFFFF
         view[SHM_SEQ_OFFSET:SHM_SEQ_OFFSET + 4] = _SEQ_STRUCT.pack(odd)
-        # Bytes 16..223 (timestamp, active, count, OBBs); the header and seq are left alone.
-        view[16:SHM_STRUCT_SIZE] = pack_shm_bytes(self._pid, odd, _now_ms(), active, obbs)[16:]
+        if same_pose:
+            view[16:24] = _TIMESTAMP_STRUCT.pack(int(now_ms) & 0xFFFFFFFFFFFFFFFF)
+        else:
+            buf = self._buf
+            _HEADER_STRUCT.pack_into(
+                buf, 0, SHM_MAGIC, SHM_VERSION, self._pid, odd,
+                int(now_ms) & 0xFFFFFFFFFFFFFFFF, 1 if is_active else 0, count,
+            )
+            for idx in range(SHM_OBB_MAX):
+                obb = cur_obbs[idx] if idx < count else _ZERO_OBB
+                _OBB_STRUCT.pack_into(
+                    buf, 32 + idx * 64,
+                    obb[0], obb[1], obb[2], obb[3],
+                    obb[4], obb[5], obb[6], obb[7],
+                    obb[8], obb[9], obb[10], obb[11],
+                    obb[12], obb[13], obb[14], obb[15],
+                )
+            view[16:SHM_STRUCT_SIZE] = bytes(buf[16:])
+            self._last_active = is_active
+            self._last_obbs = cur_obbs
+        self._last_write_ms = now_ms
         even = (odd + 1) & 0xFFFFFFFF
         self._seq = even
         view[SHM_SEQ_OFFSET:SHM_SEQ_OFFSET + 4] = _SEQ_STRUCT.pack(even)
@@ -416,6 +476,8 @@ class _ShmPublisher(object):
     def close(self):
         if self._map is not None:
             try:
+                self._last_active = None
+                self._last_obbs = None
                 self.write(False, ())
             except Exception:
                 pass
@@ -445,7 +507,7 @@ def _tick():
             next_delay = _ACTIVE_INTERVAL
         else:
             _publisher.write(False, ())
-            _bounds_cache['cm'] = _bounds_cache['bounds'] = None  # do not keep a dead model alive
+            _clear_bounds_cache()  # do not keep a dead model alive
     except Exception:
         try:
             _publisher.write(False, ())
@@ -478,6 +540,7 @@ def init():
 def fini():
     global _publisher, _cb_id, _running
     _running = False
+    _clear_bounds_cache()
     if _cb_id is not None and BigWorld is not None:
         try:
             BigWorld.cancelCallback(_cb_id)

@@ -231,16 +231,73 @@ class RenderDocSessionTests(unittest.TestCase):
         self.assertIs(seen["mods"], False)
         self.assertIs(about[0]["mods"], False)
 
+    def test_without_mods_disables_proxy_and_keeps_camera_studio(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            client = Path(tmp).resolve()
+            (client / "win64").mkdir()
+            (client / "mods/2.4.2.2").mkdir(parents=True)
+            (client / "res_mods/2.4.2.2").mkdir(parents=True)
+            (client / "mods/2.4.2.2/wotgim_camera_studio.wotmod").write_bytes(b"cam")
+            (client / "mods/2.4.2.2/zzz_wotgim_core.wotmod").write_bytes(b"core")
+            (client / "res_mods/2.4.2.2/extra.txt").write_bytes(b"x")
+            build = client / "build"
+            build.mkdir()
+            (build / "d3d11.dll").write_bytes(self.BUILD)
+            (build / "eu_shadow_proxy.ini").write_bytes(self.INI)
+            (client / capture_session.DLL).write_bytes(b"installed")
+            (client / capture_session.INI).write_bytes(self.INI)
+            seen = {}
+
+            def play(_client, _replay, env, *, mods):
+                seen["mods"] = mods
+                seen["ini"] = (client / capture_session.INI).read_bytes()
+                seen["active_mods"] = sorted(p.name for p in (client / "mods/2.4.2.2").iterdir())
+                seen["active_res_mods"] = sorted(p.name for p in (client / "res_mods/2.4.2.2").iterdir())
+                (client / capture_session.LOG).write_bytes(b"RenderDoc: loaded")
+                Path(env["WOTGIM_RENDERDOC_OUT"] + "_frame1.rdc").write_bytes(b"frame")
+                steps = iter([None, 0])
+                return SimpleNamespace(poll=lambda: next(steps, 0))
+
+            with mock.patch.multiple(capture_session, PROXY_BUILD=build, open_replay=play,
+                                     ensure_wot_not_running=mock.DEFAULT, ensure_dll_is_ours=mock.DEFAULT,
+                                     staging_folder=lambda folder: folder), \
+                 mock.patch.object(capture_session.time, "sleep"):
+                capture_session.run_capture(client, client / "a.wotreplay", client / "status.json",
+                                            client / "MOD", client / "frames", mods=False)
+            self.assertIn(b"Enabled=0", seen["ini"])
+            self.assertIs(seen["mods"], True)
+            self.assertEqual(seen["active_mods"], ["wotgim_camera_studio.wotmod"])
+            self.assertEqual(seen["active_res_mods"], [])
+            self.assertEqual(sorted(p.name for p in (client / "mods/2.4.2.2").iterdir()),
+                             ["wotgim_camera_studio.wotmod", "zzz_wotgim_core.wotmod"])
+            self.assertEqual(sorted(p.name for p in (client / "res_mods/2.4.2.2").iterdir()), ["extra.txt"])
+
     def test_frame_counts_as_saved_only_when_it_stops_growing(self):
         messages = self.run_session([b"", b"a", b"ab", b"ab", b"ab"])[1]
         self.assertEqual([m.split(".")[0] for m in messages[2:4]], ["Saving the frame", "Saved 1 frame"])
         self.assertEqual(len(messages), 5)
 
     def test_frames_saved_on_the_fast_drive_move_to_the_capture_folder(self):
-        done, messages, _, about = self.run_session([b"frame"], staged=True)
+        with mock.patch.object(capture_session, "_spawn_background_move", return_value=False):
+            done, messages, _, about = self.run_session([b"frame"], staged=True)
         self.assertEqual(done["state"], "finished")
         self.assertEqual(Path(done["path"]).parent.name, "frames")
         self.assertTrue(any(m.startswith("Moving 1 frame to") for m in messages))
+        self.assertEqual(len(about), 1)
+
+    def test_staged_frames_can_move_in_background_and_release_lock_immediately(self):
+        calls = []
+
+        def fake_spawn(staging, folder, prefix, about):
+            calls.append((staging, folder, prefix, about))
+            capture_session.move_staged_frames(staging, folder, prefix, about)
+            return True
+
+        with mock.patch.object(capture_session, "_spawn_background_move", side_effect=fake_spawn):
+            done, messages, _, about = self.run_session([b"frame"], staged=True)
+        self.assertEqual(done["state"], "finished")
+        self.assertIn("in the background", done["message"])
+        self.assertEqual(len(calls), 1)
         self.assertEqual(len(about), 1)
 
     def test_staging_stays_in_the_capture_folder_on_the_same_drive(self):

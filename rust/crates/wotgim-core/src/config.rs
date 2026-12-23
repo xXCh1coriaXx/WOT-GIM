@@ -39,6 +39,7 @@ pub const SUPERSEDED_WOTMODS: &[&str] = &[
 ];
 
 pub const NATIVE_FEATURE_KEYS: &[&str] = &[
+    "screen_space_reflections",
     "exe_shadow_patch",
     "extend_shadow_detail",
     "universal_atlas",
@@ -47,8 +48,6 @@ pub const NATIVE_FEATURE_KEYS: &[&str] = &[
     "own_tank_sss",
     "fast_taa",
     "foliage_cull",
-    "ssr_v2",
-    "ssr_v3",
     "cpu_opt",
 ];
 
@@ -78,22 +77,12 @@ pub fn normalize_shadows(raw: Option<&Value>) -> Map<String, Value> {
             let atlas = shadows.get("universal_atlas").and_then(Value::as_bool).unwrap_or(false);
             shadows.insert("sniper_shadow_focus".into(), Value::Bool(atlas));
         }
-        if !obj.contains_key("screen_space_reflections") {
-            let dyn_val = shadows
-                .get("dynamic_shadows")
-                .cloned()
-                .unwrap_or(Value::Bool(true));
-            shadows.insert("screen_space_reflections".into(), dyn_val);
-        }
-        // One reflections switch replaced two: either of the old ones keeps it on. SSR v2.7 runs in the proxy,
-        // so it needs the atlas option; without it the switch means Extended SSR.
+        // Legacy SSR v2.7 / v3.1 keys migrate to the single proxy SSR v3.4 switch (requires universal_atlas).
         let flag = |key: &str| shadows.get(key).and_then(Value::as_bool).unwrap_or(false);
-        let reflections = flag("screen_space_reflections") || flag("ssr_v2");
-        let ssr_v2 = reflections && flag("universal_atlas");
-        let ssr_v3 = flag("ssr_v3") && ssr_v2;
+        let legacy_ssr = obj.get("ssr_v2") == Some(&Value::Bool(true))
+            || obj.get("ssr_v3") == Some(&Value::Bool(true));
+        let reflections = (flag("screen_space_reflections") || legacy_ssr) && flag("universal_atlas");
         shadows.insert("screen_space_reflections".into(), Value::Bool(reflections));
-        shadows.insert("ssr_v2".into(), Value::Bool(ssr_v2));
-        shadows.insert("ssr_v3".into(), Value::Bool(ssr_v3));
         if obj.get("profile").and_then(|v| v.as_str()) == Some("stock") {
             for k in native_feature_keys() {
                 shadows.insert((*k).to_string(), Value::Bool(false));

@@ -904,7 +904,7 @@ fn proxy_source_id(dir: &Path) -> Option<String> {
         let path = entry.ok()?.path();
         let name = path.file_name()?.to_str()?;
         if name != "test_proxy.cpp" && (name == "build_proxy.py" ||
-            matches!(path.extension().and_then(|s| s.to_str()), Some("cpp" | "h" | "hlsl" | "S" | "def"))) {
+            matches!(path.extension().and_then(|s| s.to_str()), Some("cpp" | "h" | "hlsl" | "hlsli" | "S" | "def"))) {
             files.push(path);
         }
     }
@@ -980,8 +980,7 @@ fn inspect_native_shadow(
     let want_fast_taa = shadows.get("fast_taa").and_then(|v| v.as_bool()).unwrap_or(false);
     let want_taa_sharpness = shadow_int(shadows, "taa_sharpness");
     let want_foliage = shadows.get("foliage_cull").and_then(|v| v.as_bool()).unwrap_or(false);
-    let want_ssr_v2 = shadows.get("ssr_v2").and_then(|v| v.as_bool()).unwrap_or(false);
-    let want_ssr_v3 = shadows.get("ssr_v3").and_then(|v| v.as_bool()).unwrap_or(false);
+    let want_ssr_v34 = shadows.get("screen_space_reflections").and_then(|v| v.as_bool()).unwrap_or(false);
     let want_logs = shadows.get("diagnostic_logs").and_then(|v| v.as_bool()).unwrap_or(true);
     let want_scale = shadow_int(shadows, "atlas_scale");
     let any_want = want_atlas || want_cpu || want_exe || want_ext;
@@ -1027,8 +1026,7 @@ fn inspect_native_shadow(
     let ini_fast_taa = ini_on("FastTAA", 0);
     let ini_taa_sharpness = i64::from(ini_int("TAASharpness", 0).min(10));
     let ini_foliage = ini_on("FoliageOcclusionCull", 0);
-    let ini_ssr_v2 = ini_on("SSRv2", 0);
-    let ini_ssr_v3 = ini_on("SSRv3", 0);
+    let ini_ssr_v34 = ini_on("SSRv34", 0);
     let ini_logs = ini_int("LogLevel", 1) as i32 > 0;
 
     let (cpu_ini_ok, cpu_ini_logs) = read_cpu_ini(&cpu_ini_path);
@@ -1055,8 +1053,7 @@ fn inspect_native_shadow(
             && ini_fast_taa == want_fast_taa
             && ini_taa_sharpness == want_taa_sharpness
             && ini_foliage == want_foliage
-            && ini_ssr_v2 == want_ssr_v2
-            && ini_ssr_v3 == want_ssr_v3
+            && ini_ssr_v34 == want_ssr_v34
             && ini_logs == want_logs
     } else {
         !recognized_proxy
@@ -1079,8 +1076,7 @@ fn inspect_native_shadow(
     let sss_active = atlas_active && ini_own_tank_sss;
     let fast_taa_active = atlas_active && ini_fast_taa;
     let foliage_active = atlas_active && ini_foliage;
-    let ssr_v2_active = atlas_active && ini_ssr_v2;
-    let ssr_v3_active = ssr_v2_active && ini_ssr_v3;
+    let ssr_v34_active = atlas_active && ini_ssr_v34;
 
     let native_shadow = json!({
         "supported": true,
@@ -1117,8 +1113,7 @@ fn inspect_native_shadow(
             "own_tank_sss" => sss_active,
             "fast_taa" => fast_taa_active,
             "foliage_cull" => foliage_active,
-            "ssr_v2" => ssr_v2_active,
-            "ssr_v3" => ssr_v3_active,
+            "screen_space_reflections" => ssr_v34_active,
             "cpu_opt" => cpu_active,
             _ => false,
         };
@@ -1131,8 +1126,7 @@ fn inspect_native_shadow(
             "own_tank_sss" => proxy_matches && sss_active == want,
             "fast_taa" => proxy_matches && fast_taa_active == want,
             "foliage_cull" => proxy_matches && foliage_active == want,
-            "ssr_v2" => proxy_matches && ssr_v2_active == want,
-            "ssr_v3" => proxy_matches && ssr_v3_active == want,
+            "screen_space_reflections" => proxy_matches && ssr_v34_active == want,
             "cpu_opt" => cpu_opt_matches && cpu_active == want,
             _ => active == want,
         };
@@ -2310,7 +2304,7 @@ mod tests {
         fs::write(win64.join("d3d11.dll"), b"proxy").unwrap();
         fs::write(
             win64.join("eu_shadow_proxy.ini"),
-            "[ShadowProxy]\nEnabled=1\nAtlasScale=3\nSceneryDistanceDetail=1\nOwnTankSSS=0\nSSRv2=1\nLogLevel=1\n",
+            "[ShadowProxy]\nEnabled=1\nAtlasScale=3\nSceneryDistanceDetail=1\nOwnTankSSS=0\nSSRv34=1\nLogLevel=1\n",
         )
         .unwrap();
         fs::write(win64.join("version.dll"), b"cpuopt").unwrap();
@@ -2324,6 +2318,7 @@ mod tests {
             "atlas_scale": 3,
             "sharp_scenery_shadows": true,
             "own_tank_sss": false,
+            "screen_space_reflections": true,
             "cpu_opt": true,
             "diagnostic_logs": true
         })));
@@ -2340,7 +2335,7 @@ mod tests {
         assert_eq!(ns["cpu_opt_matches"], true);
         assert_eq!(ns["expected_version"], "2.4.2.1");
         assert_eq!(features["sharp_scenery_shadows"]["state"], "applied");
-        assert_eq!(features["ssr_v2"]["state"], "applied");
+        assert_eq!(features["screen_space_reflections"]["state"], "applied");
         assert_eq!(features["cpu_opt"]["state"], "applied");
 
         let setup = setup_assessment(&json!({"game_dir": game_dir.to_string_lossy()}), &app_root, &tmp, false);

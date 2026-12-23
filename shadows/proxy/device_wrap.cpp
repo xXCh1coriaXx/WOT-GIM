@@ -183,7 +183,7 @@ ProxyDevice::~ProxyDevice() {
         m_taaPs[i]->Release();
     }
     m_taaPsCount = 0;
-    m_ssrV2.Release();
+    m_ssrV34.Release();
     for (LONG i = 0; i < m_ssrPsCount; ++i) {
         m_ssrPs[i]->Release();
     }

@@ -46,6 +46,7 @@
       "shadows/proxy/*.cpp",
       "shadows/proxy/*.h",
       "shadows/proxy/*.hlsl",
+      "shadows/proxy/*.hlsli",
       "shadows/proxy/*.S",
       "shadows/proxy/*.def"
     ],

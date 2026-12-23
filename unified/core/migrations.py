@@ -21,24 +21,23 @@ from unified.core.schema import (
     NATIVE_FEATURE_KEYS,
     SCALE_CHOICES,
     UPSCALE_MODES,
+    repair_shadows,
 )
 
 
 def _normalize_shadows_dict(raw: Any) -> Dict[str, Any]:
     shadows = dict(DEFAULT_SHADOWS_CONFIG)
     if isinstance(raw, dict):
-        shadows.update((key, raw[key]) for key in DEFAULT_SHADOWS_CONFIG if key in raw)
+        shadows.update(repair_shadows(raw))
         # Old proxy INIs implicitly enabled focus whenever the atlas was installed.
         if "sniper_shadow_focus" not in raw:
             shadows["sniper_shadow_focus"] = bool(shadows["universal_atlas"])
-        if "screen_space_reflections" not in raw:
-            shadows["screen_space_reflections"] = shadows["dynamic_shadows"]
-        # One reflections switch replaced two: either of the old ones keeps it on.
-        if raw.get("ssr_v2"):
+        # Legacy SSR v2.7 / v3.1 keys migrate to the single proxy SSR v3.4 switch (requires universal_atlas).
+        if raw.get("ssr_v2") is True or raw.get("ssr_v3") is True:
             shadows["screen_space_reflections"] = True
-        # SSR v2.7 runs in the proxy, so it needs the atlas option; without it the switch means Extended SSR.
-        shadows["ssr_v2"] = bool(shadows["screen_space_reflections"] and shadows["universal_atlas"])
-        shadows["ssr_v3"] = bool(shadows.get("ssr_v3") and shadows["ssr_v2"])
+        shadows["screen_space_reflections"] = bool(
+            shadows["screen_space_reflections"] and shadows["universal_atlas"]
+        )
         if raw.get("profile") == "stock":
             shadows.update(dict.fromkeys(NATIVE_FEATURE_KEYS, False))
     return shadows

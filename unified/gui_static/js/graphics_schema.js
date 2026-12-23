@@ -41,17 +41,19 @@ export const DEFAULT_GRAPHICS_SCHEMA = {
     {
       "key": "screen_space_reflections",
       "type": "bool",
-      "default": true,
-      "tier": "mod",
-      "group": "vfs",
+      "default": false,
+      "tier": "program",
+      "group": "native_shadow",
       "client_specific": true,
-      "affects_core_sig": true,
-      "requires": [],
-      "shader_members": [
-        "shaders/std_effects/ssr.10.dx11.fxo"
+      "affects_core_sig": false,
+      "requires": [
+        "universal_atlas"
       ],
+      "shader_members": [],
       "dom_id": "shSSR",
-      "label": "Better reflections (SSR v2.7)"
+      "hint_id": "shSSRHint",
+      "dependency_hint": "Turn on High-resolution shadows first.",
+      "label": "Better reflections (SSR v3.4)"
     },
     {
       "key": "water_effects",
@@ -273,38 +275,6 @@ export const DEFAULT_GRAPHICS_SCHEMA = {
       "hint_id": "shFoliageCullHint",
       "dependency_hint": "Turn on High-resolution shadows first.",
       "label": "Faster bushes"
-    },
-    {
-      "key": "ssr_v2",
-      "type": "bool",
-      "default": false,
-      "tier": "program",
-      "group": "native_shadow",
-      "client_specific": true,
-      "affects_core_sig": false,
-      "requires": [
-        "universal_atlas"
-      ],
-      "shader_members": [],
-      "label": "SSR v2.7 in the proxy (follows Better reflections)"
-    },
-    {
-      "key": "ssr_v3",
-      "type": "bool",
-      "default": false,
-      "tier": "program",
-      "group": "native_shadow",
-      "client_specific": true,
-      "affects_core_sig": false,
-      "requires": [
-        "universal_atlas",
-        "screen_space_reflections"
-      ],
-      "shader_members": [],
-      "dom_id": "shSSRV3",
-      "hint_id": "shSSRV3Hint",
-      "dependency_hint": "Turn on High-resolution shadows to use Experimental SSR v3.1.",
-      "label": "Experimental SSR v3.1"
     },
     {
       "key": "cpu_opt",

@@ -275,10 +275,24 @@ class TestGarageSync(unittest.TestCase):
             self.assertAlmostEqual(fields[7 + 1], 1.05, places=5)
             self.assertTrue(all(v == 0.0 for v in fields[7 + 32:]))
 
+            # The same pose is not written again until the 250 ms heartbeat, which only moves the timestamp.
+            start = pub._last_write_ms
+            with mock.patch.object(ot, "_now_ms", return_value=start + 249):
+                pub.write(True, obbs[:2])
+            self.assertEqual(pub._map[:ot.SHM_STRUCT_SIZE], raw)
+            with mock.patch.object(ot, "_now_ms", return_value=start + 250):
+                pub.write(True, obbs[:2])
+            self.assertEqual(pub._map[:ot.SHM_STRUCT_SIZE],
+                             ot.pack_shm_bytes(5555, 4, start + 250, True, obbs[:2]))
+            with mock.patch.object(ot, "_now_ms", return_value=start + 251):
+                pub.write(True, obbs[1:])  # a new pose goes out at once
+            self.assertEqual(pub._map[:ot.SHM_STRUCT_SIZE],
+                             ot.pack_shm_bytes(5555, 6, start + 251, True, obbs[1:]))
+
             pub.write(False, ())
             raw2 = pub._map[:ot.SHM_STRUCT_SIZE]
             fields2 = struct.unpack("<4sIIIQII48f", raw2)
-            self.assertEqual(fields2[3], 4)
+            self.assertEqual(fields2[3], 8)
             self.assertEqual(fields2[5], 0)
             self.assertEqual(fields2[6], 0)
             self.assertTrue(all(v == 0.0 for v in fields2[7:]))

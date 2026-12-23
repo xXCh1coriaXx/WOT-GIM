@@ -201,11 +201,10 @@ def compile_hlsl(source: bytes, entry: str, profile: str, name: str) -> bytes:
 
     code, errors = ctypes.c_void_p(), ctypes.c_void_p()
     flags = 1 << 15  # D3DCOMPILE_OPTIMIZATION_LEVEL3
-    if name == "ssr_v2_trace.hlsl":
-        flags |= 1 << 9  # D3DCOMPILE_AVOID_FLOW_CONTROL, measured for the SSR trace
+    src_path = str(PROXY_DIR / name)
     result = ctypes.WinDLL("d3dcompiler_47.dll").D3DCompile(
-        source, ctypes.c_size_t(len(source)), name.encode(), None, None, entry.encode(), profile.encode(),
-        flags, 0, ctypes.byref(code), ctypes.byref(errors))
+        source, ctypes.c_size_t(len(source)), src_path.encode("utf-8"), None, ctypes.c_void_p(1),
+        entry.encode(), profile.encode(), flags, 0, ctypes.byref(code), ctypes.byref(errors))
     messages = _blob_bytes(errors).decode(errors="replace") if errors.value else ""
     if result != 0 or not code.value:
         raise RuntimeError(f"Could not compile {name} {entry}: {messages}")
@@ -238,21 +237,17 @@ SHADERS = {
         ("kFastTaaResolveCs", "fast_taa.hlsl", "cs_resolve", "cs_5_0", ()),
         ("kFastTaaOutputPoints", "fast_taa.hlsl", "ps_output_points", "ps_5_0", ()),
     ),
-    "ssr_v2": (
-        ("kSsrV2ProjectCs", "ssr_v2_ppr.hlsl", "project", "cs_5_0", ()),
-        ("kSsrV2TracePs", "ssr_v2_trace.hlsl", "main", "ps_5_0", ()),
-        ("kSsrV2ResolvePs", "ssr_v2_resolve_v27.hlsl", "main", "ps_5_0", ()),
-        ("kSsrV3ResolvePs", "ssr_v2_resolve.hlsl", "main", "ps_5_0", ()),
-    ),
-    "water_planar": (
-        ("kWaterPlanarIndirectVs", "water_planar.hlsl", "vs_main", "vs_5_0", ("INDIRECT_PLANAR",)),
-        ("kWaterPlanarDemand", "water_planar_cull.hlsl", "reduceDemand", "cs_5_0", ()),
-        ("kWaterPlanarSelect", "water_planar_cull.hlsl", "selectInstances", "cs_5_0", ()),
-        ("kWaterPlanarVs", "water_planar.hlsl", "vs_main", "vs_5_0", ()),
-        ("kWaterPlanarOpaque", "water_planar.hlsl", "opaque_ps", "ps_5_0", ("GATHER_SHADOW", "QUANTIZED_SHADOW")),
-        ("kWaterPlanarCutout", "water_planar.hlsl", "ps_main", "ps_5_0", ("GATHER_SHADOW", "QUANTIZED_SHADOW")),
-        ("kWaterPlanarShadow", "water_planar.hlsl", "shadow_ps", "ps_5_0", ()),
-        ("kWaterPlanarMerge", "water_planar_merge.hlsl", "main", "ps_5_0", ()),
+    "ssr_v34": (
+        ("kSsrV34TracePs", "ssr_v34_trace.hlsl", "main", "ps_5_0", ()),
+        ("kSsrV34ResolvePs", "ssr_v34_resolve.hlsl", "main", "ps_5_0", ()),
+        ("kSsrV34MergePs", "ssr_v34_merge.hlsl", "main", "ps_5_0", ("MERGE_PS_ONLY",)),
+        ("kSsrV34FilterSsrCs", "ssr_v34_filters.hlsl", "main", "cs_5_0", ("SSR", "TILE 24")),
+        ("kSsrV34FilterWaterCs", "ssr_v34_filters.hlsl", "main", "cs_5_0", ("WATER", "TILE 16")),
+        ("kSsrV34PackCamCs", "ssr_v34_pack_cam.hlsl", "pack_cam", "cs_5_0", ()),
+        ("kSsrV34TileCs", "ssr_v34_merge.hlsl", "tile", "cs_5_0", ()),
+        ("kSsrV34CoarseCs", "ssr_v34_merge.hlsl", "coarse", "cs_5_0", ()),
+        ("kSsrV34PacketCs", "ssr_v34_merge.hlsl", "packet", "cs_5_0", ()),
+        ("kSsrV34ReceiversCs", "ssr_v34_merge.hlsl", "receivers", "cs_5_0", ()),
     ),
     "foliage_cull": (
         ("kFoliageGsPrepass", "foliage_cull.hlsl", "gs_prepass", "gs_5_0", ()),
@@ -322,7 +317,7 @@ def proxy_source_id(folder: Path = PROXY_DIR) -> str:
     digest = sha256()
     for path in sorted(folder.iterdir(), key=lambda p: p.name):
         if path.name == "test_proxy.cpp" or (
-            path.name != "build_proxy.py" and path.suffix not in {".cpp", ".h", ".hlsl", ".S", ".def"}
+            path.name != "build_proxy.py" and path.suffix not in {".cpp", ".h", ".hlsl", ".hlsli", ".S", ".def"}
         ):
             continue
         digest.update(path.name.encode() + b"\0" + path.read_bytes().replace(b"\r\n", b"\n") + b"\0")
@@ -368,8 +363,7 @@ def build_artifacts(zig: Path) -> tuple[Path, Path, Path]:
         PROXY_DIR / "sniper_focus.cpp",
         PROXY_DIR / "own_tank_sss.cpp",
         PROXY_DIR / "fast_taa.cpp",
-        PROXY_DIR / "ssr_v2.cpp",
-        PROXY_DIR / "water_planar.cpp",
+        PROXY_DIR / "ssr_v34.cpp",
         PROXY_DIR / "foliage_cull.cpp",
         PROXY_DIR / "scenery_detail.cpp",
         PROXY_DIR / "exports_fwd.S",
@@ -555,35 +549,53 @@ def run_fast_taa_test(out_dll: Path, out_test: Path, client: Path) -> None:
 
 
 SSR_FXO_PATH = "shaders/std_effects/ssr.10.dx11.fxo"
+BLUR_FXO_PATH = "shaders/auxiliary/bilateral_blur.10.dx11.fxo"
+WATER_PROBE_FXO_PATH = "shaders/water/water_probe.10.dx11.fxo"
 
 
-def run_ssr_v2_test(out_dll: Path, out_test: Path, client: Path) -> None:
+def run_ssr_v34_test(out_dll: Path, out_test: Path, client: Path) -> None:
     from shadows.effect import extract_stages  # noqa: PLC0415
 
-    with ZipFile(client / "res" / "packages" / "shaders.pkg") as pkg, ZipFile(BytesIO(pkg.read(SSR_FXO_PATH))) as fxo:
-        stages = extract_stages(fxo.read("effect"))
-    for enabled, v3 in ((1, 0), (1, 1), (0, 0)):
-        with TemporaryDirectory(prefix="eu_shadow_proxy_ssr_") as tmp_dir:
+    with ZipFile(client / "res" / "packages" / "shaders.pkg") as pkg:
+        with ZipFile(BytesIO(pkg.read(SSR_FXO_PATH))) as fxo:
+            ssr_stages = extract_stages(fxo.read("effect"))
+        with ZipFile(BytesIO(pkg.read(BLUR_FXO_PATH))) as fxo:
+            blur_stages = extract_stages(fxo.read("effect"))
+        with ZipFile(BytesIO(pkg.read(WATER_PROBE_FXO_PATH))) as fxo:
+            water_stages = extract_stages(fxo.read("effect"))
+    for enabled in (1, 0):
+        with TemporaryDirectory(prefix="eu_shadow_proxy_ssr34_") as tmp_dir:
             tmp = Path(tmp_dir)
             shutil.copy2(out_dll, tmp / "d3d11.dll")
             shutil.copy2(out_test, tmp / "test_proxy.exe")
-            (tmp / "trace.dxbc").write_bytes(stages[8])
-            (tmp / "resolve.dxbc").write_bytes(stages[2])
+            (tmp / "half_depth.dxbc").write_bytes(ssr_stages[13])
+            (tmp / "trace.dxbc").write_bytes(ssr_stages[8])
+            (tmp / "resolve.dxbc").write_bytes(ssr_stages[2])
+            (tmp / "filter_down.dxbc").write_bytes(ssr_stages[1])
+            (tmp / "filter_blur.dxbc").write_bytes(blur_stages[147])
+            (tmp / "water_merge.dxbc").write_bytes(water_stages[4])
             (tmp / "eu_shadow_proxy.ini").write_text(
-                f"[ShadowProxy]\nEnabled=1\nSSRv2={enabled}\nSSRv3={v3}\nLogLevel=2\n",
+                f"[ShadowProxy]\nEnabled=1\nSSRv34={enabled}\nLogLevel=2\n",
                 encoding="ascii")
-            print(f"--- Running WARP test: SSR v2 (SSRv2={enabled}, SSRv3={v3}) ---")
-            run_cmd([str(tmp / "test_proxy.exe"), "--check-ssr-v2", str(tmp), str(enabled)],
+            print(f"--- Running WARP test: SSR v3.4 (SSRv34={enabled}) ---")
+            run_cmd([str(tmp / "test_proxy.exe"), "--check-ssr-v34", str(tmp), str(enabled)],
                     env={**os.environ, "EU_SHADOW_PROXY_TEST": "1"}, cwd=tmp)
             log = (tmp / "eu_shadow_proxy.log").read_text(encoding="ascii")
-            if f"SSRv2={enabled}, SSRv3={v3}" not in log or log.count("SSR pass ") != 2:
-                raise RuntimeError("Proxy did not log the SSRv2/SSRv3 settings and two passes")
-            ready_line = f"SSR v2 ready ({'v3.1' if v3 else 'v2.7'})"
-            for line in (ready_line, "SSR v2 planar keys 16x16"):
-                if (line in log) != bool(enabled):
-                    raise RuntimeError(f"SSR v2 log {'lacks' if enabled else 'has'}: {line}")
-            if "SSR v2 off" in log or "SSR v2 skipped" in log:
-                raise RuntimeError("SSR v2 fell back to the game's SSR in the test")
+            if f"SSRv34={enabled}" not in log:
+                raise RuntimeError("Proxy did not log the SSRv34 setting")
+            if enabled:
+                for line in (
+                    "SSR v3.4 ready",
+                    "SSR v3.4 targets 320x180",
+                    "SSR v3.4 targets 321x181",
+                ):
+                    if line not in log:
+                        raise RuntimeError(f"SSR v3.4 log lacks: {line}\n{log}")
+                if "SSR v3.4 off" in log or "SSR v3.4 skipped" in log:
+                    raise RuntimeError(f"SSR v3.4 fell back to stock SSR in test:\n{log}")
+            else:
+                if "SSR v3.4 ready" in log:
+                    raise RuntimeError(f"SSR v3.4 initialized when disabled:\n{log}")
 
 
 def run_foliage_cull_test(out_dll: Path, out_test: Path, client: Path) -> None:
@@ -638,12 +650,24 @@ def run_own_tank_sss_test(out_dll: Path, out_test: Path) -> None:
                 raise RuntimeError("Proxy did not log both own-tank SSS modes")
 
 
+def run_query_poll_test(out_dll: Path, out_test: Path) -> None:
+    with TemporaryDirectory(prefix="eu_shadow_proxy_query_") as tmp_dir:
+        tmp = Path(tmp_dir)
+        shutil.copy2(out_dll, tmp / "d3d11.dll")
+        shutil.copy2(out_test, tmp / "test_proxy.exe")
+        (tmp / "eu_shadow_proxy.ini").write_text("[ShadowProxy]\nEnabled=1\nLogLevel=2\n", encoding="ascii")
+        print("--- Running WARP test: query polls ---")
+        run_cmd([str(tmp / "test_proxy.exe"), "--check-query-polls"],
+                env={**os.environ, "EU_SHADOW_PROXY_TEST": "1"}, cwd=tmp)
+
+
 def run_warp_tests(out_dll: Path, out_test: Path, client: Path) -> None:
+    run_query_poll_test(out_dll, out_test)
     run_cinema_test(out_dll, out_test, client)
     run_cinema_test(out_dll, out_test, client, overrides=True)
     run_own_tank_sss_test(out_dll, out_test)
     run_fast_taa_test(out_dll, out_test, client)
-    run_ssr_v2_test(out_dll, out_test, client)
+    run_ssr_v34_test(out_dll, out_test, client)
     run_foliage_cull_test(out_dll, out_test, client)
     run_scenery_detail_test(out_test, client)
     stage7_dxbc = extract_patched_stage7_dxbc(client)

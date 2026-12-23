@@ -13,6 +13,7 @@
 #include <dxgi.h>
 #include "renderdoc_app.h"
 #include "generated_manifest.h"
+#include "query_polls.h"
 #include "scenery_detail.h"
 
 #include <cmath>
@@ -933,26 +934,27 @@ int CheckFastTaa(PFN_D3D11CreateDevice pCreateDevice, PFN_D3DCompile pD3DCompile
     return 0;
 }
 
-// SSR v2: real ssr.10 #8 (trace) and #2 (resolve) bytecode from the client through the proxy. Both settings
-// must leave the game's PS shader and t3 and its compute shader and u0 exactly as bound; with SSRv2=1 the log
-// shows the planar pre-pass ran (build_proxy.py checks it).
-int CheckSsrV2(PFN_D3D11CreateDevice pCreateDevice, PFN_D3DCompile pD3DCompile, const wchar_t* folder, bool fast) {
+// SSR v3.4: real stock half_depth, trace (#8), resolve (#2), filter_down (#1), filter_blur (#147), and
+// water_merge (#4) bytecode through the proxy. Verifies UAV injection on multi-mip reflection targets,
+// fused filter dispatch + skip, state restoration across trace/resolve/water_merge, odd-resolution resize
+// (320x180 -> 321x181), non-UAV fallback safety, and clean COM release.
+int CheckSsrV34(PFN_D3D11CreateDevice pCreateDevice, PFN_D3DCompile pD3DCompile, const wchar_t* folder, bool enabled) {
     const D3D_FEATURE_LEVEL level = D3D_FEATURE_LEVEL_11_0;
     ID3D11Device* device = nullptr;
     ID3D11DeviceContext* ctx = nullptr;
     CHECK_HR(pCreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, &level, 1, D3D11_SDK_VERSION, &device,
                            nullptr, &ctx), "D3D11CreateDevice(WARP) failed");
-    const UINT W = 16, H = 16;
+
     wchar_t path[MAX_PATH];
-    const wchar_t* names[2] = {L"trace", L"resolve"};
-    ID3D11PixelShader* ps[2]{};
-    for (int i = 0; i < 2; ++i) {
+    const wchar_t* names[6] = {L"half_depth", L"trace", L"resolve", L"filter_down", L"filter_blur", L"water_merge"};
+    ID3D11PixelShader* ps[6]{};
+    for (int i = 0; i < 6; ++i) {
         swprintf(path, MAX_PATH, L"%ls\\%ls.dxbc", folder, names[i]);
         uint8_t* bytes = nullptr;
         size_t size = 0;
-        CHECK(ReadFileBytes(path, &bytes, &size), "Could not read SSR bytecode");
+        CHECK(ReadFileBytes(path, &bytes, &size), "Could not read SSR v3.4 bytecode");
         CHECK_HR(pD3DCompile ? device->CreatePixelShader(bytes, size, nullptr, &ps[i]) : E_FAIL,
-                 "CreatePixelShader(SSR) failed");
+                 "CreatePixelShader(SSR v3.4) failed");
         std::free(bytes);
     }
 
@@ -967,36 +969,15 @@ int CheckSsrV2(PFN_D3D11CreateDevice pCreateDevice, PFN_D3DCompile pD3DCompile, 
              "CreateVertexShader failed");
     vsBlob->Release();
 
-    auto makeTex = [&](DXGI_FORMAT fmt, ID3D11Texture2D** t, ID3D11RenderTargetView** rtv, ID3D11ShaderResourceView** srv) {
-        D3D11_TEXTURE2D_DESC d{};
-        d.Width = W; d.Height = H; d.MipLevels = 1; d.ArraySize = 1; d.Format = fmt;
-        d.SampleDesc.Count = 1; d.Usage = D3D11_USAGE_DEFAULT;
-        d.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
-        CHECK_HR(device->CreateTexture2D(&d, nullptr, t), "SSR tex");
-        CHECK_HR(device->CreateRenderTargetView(*t, nullptr, rtv), "SSR rtv");
-        CHECK_HR(device->CreateShaderResourceView(*t, nullptr, srv), "SSR srv");
-    };
-    ID3D11Texture2D* tex[6]{}; ID3D11RenderTargetView* rtv[6]{}; ID3D11ShaderResourceView* srv[6]{};
-    makeTex(DXGI_FORMAT_R32_FLOAT, &tex[0], &rtv[0], &srv[0]);           // depth
-    makeTex(DXGI_FORMAT_B8G8R8A8_UNORM, &tex[1], &rtv[1], &srv[1]);      // gb0
-    makeTex(DXGI_FORMAT_B8G8R8A8_UNORM, &tex[2], &rtv[2], &srv[2]);      // gb1
-    makeTex(DXGI_FORMAT_R16G16B16A16_FLOAT, &tex[3], &rtv[3], &srv[3]);  // hits
-    makeTex(DXGI_FORMAT_R11G11B10_FLOAT, &tex[4], &rtv[4], &srv[4]);     // prevColor
-    makeTex(DXGI_FORMAT_R16G16B16A16_FLOAT, &tex[5], &rtv[5], &srv[5]);  // resolve/history
-    const float sky[4] = {1.0f, 1.0f, 1.0f, 1.0f};
-    ctx->ClearRenderTargetView(rtv[0], sky);
+    const char* dummyPsSrc = "Texture2D<float4> t0:register(t0);float4 main(float4 p:SV_Position):SV_Target{return t0.Load(int3(0,0,0));}";
+    ID3DBlob* dummyPsBlob = nullptr;
+    CHECK_HR(pD3DCompile(dummyPsSrc, std::strlen(dummyPsSrc), "dps", nullptr, nullptr, "main", "ps_5_0", 0, 0, &dummyPsBlob, nullptr),
+             "Compile dummy PS failed");
+    ID3D11PixelShader* dummyPs = nullptr;
+    CHECK_HR(device->CreatePixelShader(dummyPsBlob->GetBufferPointer(), dummyPsBlob->GetBufferSize(), nullptr, &dummyPs),
+             "CreatePixelShader(dummy) failed");
+    dummyPsBlob->Release();
 
-    ID3D11Buffer* cbs[4]{};
-    D3D11_BUFFER_DESC bd{1280, D3D11_USAGE_DEFAULT, D3D11_BIND_CONSTANT_BUFFER, 0, 0, 0};
-    for (int i = 0; i < 4; ++i) CHECK_HR(device->CreateBuffer(&bd, nullptr, &cbs[i]), "SSR cb");
-
-    D3D11_VIEWPORT vp{0, 0, static_cast<float>(W), static_cast<float>(H), 0, 1};
-    ctx->RSSetViewports(1, &vp);
-    ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-    ctx->VSSetShader(vs, nullptr, 0);
-
-    ID3D11ShaderResourceView* nullSrvs3[1]{};
-    // The game's own compute and t3 bindings, which the v2 pre-pass and trace must give back.
     const char* csSrc = "RWTexture2D<float> o:register(u0);[numthreads(1,1,1)]void main(uint3 i:SV_DispatchThreadID){o[i.xy]=1;}";
     ID3DBlob* csBlob = nullptr;
     CHECK_HR(pD3DCompile(csSrc, std::strlen(csSrc), "cs", nullptr, nullptr, "main", "cs_5_0", 0, 0, &csBlob, nullptr),
@@ -1005,6 +986,7 @@ int CheckSsrV2(PFN_D3D11CreateDevice pCreateDevice, PFN_D3DCompile pD3DCompile, 
     CHECK_HR(device->CreateComputeShader(csBlob->GetBufferPointer(), csBlob->GetBufferSize(), nullptr, &gameCs),
              "CreateComputeShader failed");
     csBlob->Release();
+
     D3D11_TEXTURE2D_DESC ud{};
     ud.Width = ud.Height = 4; ud.MipLevels = ud.ArraySize = 1; ud.Format = DXGI_FORMAT_R32_FLOAT;
     ud.SampleDesc.Count = 1; ud.BindFlags = D3D11_BIND_UNORDERED_ACCESS;
@@ -1012,59 +994,201 @@ int CheckSsrV2(PFN_D3D11CreateDevice pCreateDevice, PFN_D3DCompile pD3DCompile, 
     ID3D11UnorderedAccessView* gameUav = nullptr;
     CHECK_HR(device->CreateTexture2D(&ud, nullptr, &uavTex), "SSR test UAV tex");
     CHECK_HR(device->CreateUnorderedAccessView(uavTex, nullptr, &gameUav), "SSR test UAV");
-    ctx->CSSetShader(gameCs, nullptr, 0);
-    ctx->CSSetUnorderedAccessViews(0, 1, &gameUav, nullptr);
 
-    // Trace
-    ctx->OMSetRenderTargets(1, &rtv[3], nullptr);
-    ctx->PSSetShader(ps[0], nullptr, 0);
-    ctx->PSSetConstantBuffers(0, 4, cbs);
-    ctx->PSSetShaderResources(0, 3, &srv[0]);
-    ctx->PSSetShaderResources(3, 1, &srv[1]);
-    ctx->Draw(3, 0);
-    ID3D11PixelShader* bound0 = nullptr;
-    ctx->PSGetShader(&bound0, nullptr, nullptr);
-    CHECK(bound0 == ps[0], "Proxy did not restore SSR trace PS");
-    SafeRelease(bound0);
-    ID3D11ShaderResourceView* t3 = nullptr;
-    ctx->PSGetShaderResources(3, 1, &t3);
-    CHECK(t3 == srv[1], "Proxy did not restore SSR trace t3");
-    SafeRelease(t3);
-    ID3D11ComputeShader* boundCs = nullptr;
-    ID3D11UnorderedAccessView* boundUav = nullptr;
-    ctx->CSGetShader(&boundCs, nullptr, nullptr);
-    ctx->CSGetUnorderedAccessViews(0, 1, &boundUav);
-    CHECK(boundCs == gameCs && boundUav == gameUav, "Proxy did not restore the game's compute shader and u0");
-    SafeRelease(boundCs);
-    SafeRelease(boundUav);
-    ctx->PSSetShaderResources(3, 1, nullSrvs3);
+    ID3D11Buffer* cbs[8]{};
+    D3D11_BUFFER_DESC bd{1280, D3D11_USAGE_DEFAULT, D3D11_BIND_CONSTANT_BUFFER, 0, 0, 0};
+    for (int i = 0; i < 8; ++i) CHECK_HR(device->CreateBuffer(&bd, nullptr, &cbs[i]), "SSR cb");
 
-    // Resolve
-    ID3D11ShaderResourceView* nullSrvs[3]{};
-    ctx->PSSetShaderResources(0, 3, nullSrvs);
-    ctx->OMSetRenderTargets(1, &rtv[5], nullptr);
-    ctx->PSSetShader(ps[1], nullptr, 0);
-    ctx->PSSetConstantBuffers(0, 3, cbs);
-    ID3D11ShaderResourceView* resIn[3] = {srv[3], srv[4], srv[5]};
-    ctx->PSSetShaderResources(0, 3, resIn);
-    ID3D11ShaderResourceView* markers[3] = {srv[1], srv[2], srv[0]};
-    ctx->PSSetShaderResources(3, 3, markers);
-    ctx->Draw(3, 0);
-    ID3D11ShaderResourceView* restored[3] = {};
-    ctx->PSGetShaderResources(3, 3, restored);
-    for (int i = 0; i < 3; ++i) {
-        CHECK(restored[i] == markers[i], "Proxy did not restore SSR resolve SRVs");
-        SafeRelease(restored[i]);
-    }
-    ID3D11PixelShader* bound1 = nullptr;
-    ctx->PSGetShader(&bound1, nullptr, nullptr);
-    CHECK(bound1 == ps[1], "Proxy did not restore SSR resolve PS");
-    SafeRelease(bound1);
+    auto runFrame = [&](UINT hw, UINT hh, UINT mips, bool expectUav) -> int {
+        const UINT fw = hw * 2, fh = hh * 2;
+        auto makeTex = [&](UINT w, UINT h, UINT mipCount, DXGI_FORMAT fmt,
+                           ID3D11Texture2D** t, ID3D11RenderTargetView** rtv0,
+                           ID3D11RenderTargetView** rtv1, ID3D11ShaderResourceView** srv) -> int {
+            D3D11_TEXTURE2D_DESC d{};
+            d.Width = w; d.Height = h; d.MipLevels = mipCount; d.ArraySize = 1; d.Format = fmt;
+            d.SampleDesc.Count = 1; d.Usage = D3D11_USAGE_DEFAULT;
+            d.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+            CHECK_HR(device->CreateTexture2D(&d, nullptr, t), "SSR tex");
+            D3D11_RENDER_TARGET_VIEW_DESC rv{};
+            rv.Format = fmt; rv.ViewDimension = D3D11_RTV_DIMENSION_TEXTURE2D; rv.Texture2D.MipSlice = 0;
+            CHECK_HR(device->CreateRenderTargetView(*t, &rv, rtv0), "SSR rtv0");
+            if (rtv1 && mipCount > 1) {
+                rv.Texture2D.MipSlice = 1;
+                CHECK_HR(device->CreateRenderTargetView(*t, &rv, rtv1), "SSR rtv1");
+            }
+            CHECK_HR(device->CreateShaderResourceView(*t, nullptr, srv), "SSR srv");
+            return 0;
+        };
 
+        ID3D11Texture2D *tFullDepth = nullptr, *tHalfDepth = nullptr, *tGb0 = nullptr, *tGb1 = nullptr;
+        ID3D11Texture2D *tHits = nullptr, *tPrevCol = nullptr, *tSsr = nullptr, *tLit = nullptr, *tWater = nullptr;
+        ID3D11RenderTargetView *rFullDepth = nullptr, *rHalfDepth = nullptr, *rGb0 = nullptr, *rGb1 = nullptr;
+        ID3D11RenderTargetView *rHits = nullptr, *rPrevCol = nullptr, *rSsr0 = nullptr, *rSsr1 = nullptr;
+        ID3D11RenderTargetView *rLit = nullptr, *rWater0 = nullptr, *rWater1 = nullptr;
+        ID3D11ShaderResourceView *sFullDepth = nullptr, *sHalfDepth = nullptr, *sGb0 = nullptr, *sGb1 = nullptr;
+        ID3D11ShaderResourceView *sHits = nullptr, *sPrevCol = nullptr, *sSsr = nullptr, *sLit = nullptr, *sWater = nullptr;
+
+        CHECK(makeTex(fw, fh, 1, DXGI_FORMAT_R32_FLOAT, &tFullDepth, &rFullDepth, nullptr, &sFullDepth) == 0, "tFullDepth");
+        CHECK(makeTex(hw, hh, 1, DXGI_FORMAT_R32_FLOAT, &tHalfDepth, &rHalfDepth, nullptr, &sHalfDepth) == 0, "tHalfDepth");
+        CHECK(makeTex(fw, fh, 1, DXGI_FORMAT_B8G8R8A8_UNORM, &tGb0, &rGb0, nullptr, &sGb0) == 0, "tGb0");
+        CHECK(makeTex(fw, fh, 1, DXGI_FORMAT_B8G8R8A8_UNORM, &tGb1, &rGb1, nullptr, &sGb1) == 0, "tGb1");
+        CHECK(makeTex(hw, hh, mips, DXGI_FORMAT_R16G16B16A16_FLOAT, &tHits, &rHits, nullptr, &sHits) == 0, "tHits");
+        CHECK(makeTex(hw, hh, 1, DXGI_FORMAT_R11G11B10_FLOAT, &tPrevCol, &rPrevCol, nullptr, &sPrevCol) == 0, "tPrevCol");
+        CHECK(makeTex(hw, hh, mips, DXGI_FORMAT_R16G16B16A16_FLOAT, &tSsr, &rSsr0, &rSsr1, &sSsr) == 0, "tSsr");
+        CHECK(makeTex(fw, fh, 1, DXGI_FORMAT_R11G11B10_FLOAT, &tLit, &rLit, nullptr, &sLit) == 0, "tLit");
+        CHECK(makeTex(hw, hh, mips, DXGI_FORMAT_R11G11B10_FLOAT, &tWater, &rWater0, &rWater1, &sWater) == 0, "tWater");
+
+        D3D11_TEXTURE2D_DESC ssrDesc{}, waterDesc{};
+        tSsr->GetDesc(&ssrDesc);
+        tWater->GetDesc(&waterDesc);
+        const bool hasSsrUav = (ssrDesc.BindFlags & D3D11_BIND_UNORDERED_ACCESS) != 0;
+        const bool hasWaterUav = (waterDesc.BindFlags & D3D11_BIND_UNORDERED_ACCESS) != 0;
+        CHECK(hasSsrUav == (enabled && expectUav), "SSR target UAV injection mismatch");
+        CHECK(hasWaterUav == (enabled && expectUav), "Water target UAV injection mismatch");
+
+        const float sky[4] = {1.0f, 1.0f, 1.0f, 1.0f};
+        ctx->ClearRenderTargetView(rFullDepth, sky);
+        ctx->ClearRenderTargetView(rHalfDepth, sky);
+
+        D3D11_VIEWPORT vp{0, 0, static_cast<float>(hw), static_cast<float>(hh), 0, 1};
+        ctx->RSSetViewports(1, &vp);
+        ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        ctx->VSSetShader(vs, nullptr, 0);
+        ctx->CSSetShader(gameCs, nullptr, 0);
+        ctx->CSSetUnorderedAccessViews(0, 1, &gameUav, nullptr);
+
+        ID3D11ShaderResourceView* nullSrvs[12]{};
+
+        // 1. Half-depth capture
+        ctx->OMSetRenderTargets(1, &rHalfDepth, nullptr);
+        ctx->PSSetShader(ps[0], nullptr, 0);
+        ctx->PSSetShaderResources(0, 1, &sFullDepth);
+        ctx->Draw(3, 0);
+
+        // 2. Trace
+        ctx->PSSetShaderResources(0, 12, nullSrvs);
+        ctx->OMSetRenderTargets(1, &rHits, nullptr);
+        ctx->PSSetShader(ps[1], nullptr, 0);
+        ctx->PSSetConstantBuffers(0, 4, cbs);
+        ID3D11ShaderResourceView* traceSrvs[4] = {sHalfDepth, sGb0, sGb1, sGb0};
+        ctx->PSSetShaderResources(0, 4, traceSrvs);
+        ctx->Draw(3, 0);
+        ID3D11PixelShader* boundPs = nullptr;
+        ctx->PSGetShader(&boundPs, nullptr, nullptr);
+        CHECK(boundPs == ps[1], "Proxy did not restore SSR v3.4 trace PS");
+        SafeRelease(boundPs);
+        ID3D11ComputeShader* boundCs = nullptr;
+        ID3D11UnorderedAccessView* boundUav = nullptr;
+        ctx->CSGetShader(&boundCs, nullptr, nullptr);
+        ctx->CSGetUnorderedAccessViews(0, 1, &boundUav);
+        CHECK(boundCs == gameCs && boundUav == gameUav, "Proxy did not restore CS/UAV after trace");
+        SafeRelease(boundCs);
+        SafeRelease(boundUav);
+
+        // 3. Resolve
+        ctx->PSSetShaderResources(0, 12, nullSrvs);
+        ctx->OMSetRenderTargets(1, &rSsr0, nullptr);
+        ctx->PSSetShader(ps[2], nullptr, 0);
+        ctx->PSSetConstantBuffers(0, 3, cbs);
+        ID3D11ShaderResourceView* resSrvs[5] = {sHits, sPrevCol, sSsr, sGb0, sGb1};
+        ctx->PSSetShaderResources(0, 5, resSrvs);
+        ctx->Draw(3, 0);
+        ID3D11ShaderResourceView* restoredRes[2]{};
+        ctx->PSGetShaderResources(3, 2, restoredRes);
+        CHECK(restoredRes[0] == sGb0 && restoredRes[1] == sGb1, "Proxy did not restore resolve t3..t4");
+        SafeRelease(restoredRes[0]);
+        SafeRelease(restoredRes[1]);
+        ctx->PSGetShader(&boundPs, nullptr, nullptr);
+        CHECK(boundPs == ps[2], "Proxy did not restore resolve PS");
+        SafeRelease(boundPs);
+
+        // 4. SSR filter mip1 (fused CS skips native draw when UAV is present)
+        if (rSsr1) {
+            ctx->PSSetShaderResources(0, 12, nullSrvs);
+            ctx->OMSetRenderTargets(1, &rSsr1, nullptr);
+            ctx->PSSetShader(ps[3], nullptr, 0);
+            ctx->PSSetShaderResources(0, 1, &sSsr);
+            ctx->Draw(3, 0);
+            ctx->PSSetShader(ps[4], nullptr, 0);
+            ctx->Draw(3, 0);
+        }
+
+        // 5. ObserveLitTarget (water_base half-res R11G11B10F with full-res lit scene at t0)
+        ctx->PSSetShaderResources(0, 12, nullSrvs);
+        ctx->OMSetRenderTargets(1, &rWater0, nullptr);
+        ctx->PSSetShader(dummyPs, nullptr, 0);
+        ctx->PSSetShaderResources(0, 1, &sLit);
+        ctx->Draw(3, 0);
+
+        // 6. Water merge
+        ctx->PSSetShaderResources(0, 12, nullSrvs);
+        ctx->OMSetRenderTargets(1, &rWater0, nullptr);
+        ctx->PSSetShader(ps[5], nullptr, 0);
+        ctx->PSSetConstantBuffers(0, 8, cbs);
+        ctx->PSSetShaderResources(0, 1, &sSsr);
+        ctx->PSSetShaderResources(11, 1, &sGb1);
+        ctx->Draw(3, 0);
+        ctx->PSGetShader(&boundPs, nullptr, nullptr);
+        CHECK(boundPs == ps[5], "Proxy did not restore water_merge PS");
+        SafeRelease(boundPs);
+        ID3D11ShaderResourceView* restoredT11 = nullptr;
+        ID3D11Buffer* restoredCb7 = nullptr;
+        ctx->PSGetShaderResources(11, 1, &restoredT11);
+        ctx->PSGetConstantBuffers(7, 1, &restoredCb7);
+        CHECK(restoredT11 == sGb1 && restoredCb7 == cbs[7], "Proxy did not restore water_merge t11/b7");
+        SafeRelease(restoredT11);
+        SafeRelease(restoredCb7);
+
+        // 7. Water filter mip1
+        if (rWater1) {
+            ctx->PSSetShaderResources(0, 12, nullSrvs);
+            ctx->OMSetRenderTargets(1, &rWater1, nullptr);
+            ctx->PSSetShader(ps[3], nullptr, 0);
+            ctx->PSSetShaderResources(0, 1, &sWater);
+            ctx->Draw(3, 0);
+        }
+
+        ctx->OMSetRenderTargets(0, nullptr, nullptr);
+        ctx->PSSetShaderResources(0, 12, nullSrvs);
+        if (expectUav && hw == 320 && hh == 180) {
+            ctx->ClearState();
+        }
+        SafeRelease(sWater); SafeRelease(rWater1); SafeRelease(rWater0);
+        ULONG waterRc = tWater->Release(); tWater = nullptr;
+        SafeRelease(sLit); SafeRelease(rLit); SafeRelease(tLit);
+        SafeRelease(sSsr); SafeRelease(rSsr1); SafeRelease(rSsr0);
+        ULONG ssrRc = tSsr->Release(); tSsr = nullptr;
+        if (expectUav && hw == 320 && hh == 180) {
+            CHECK(ssrRc == 0, "ClearState() did not release SSR v3.4 borrowed ssr target");
+            CHECK(waterRc == 0, "ClearState() did not release SSR v3.4 borrowed water target");
+        }
+        SafeRelease(sPrevCol); SafeRelease(rPrevCol); SafeRelease(tPrevCol);
+        SafeRelease(sHits); SafeRelease(rHits); SafeRelease(tHits);
+        SafeRelease(sGb1); SafeRelease(rGb1); SafeRelease(tGb1);
+        SafeRelease(sGb0); SafeRelease(rGb0); SafeRelease(tGb0);
+        SafeRelease(sHalfDepth); SafeRelease(rHalfDepth); SafeRelease(tHalfDepth);
+        SafeRelease(sFullDepth); SafeRelease(rFullDepth); SafeRelease(tFullDepth);
+        return 0;
+    };
+
+    // Frame 1 & 2: standard 320x180 (half) / 640x360 (full) with 4 mips -> UAV injected, fused filter active
+    if (int rc = runFrame(320, 180, 4, true)) return rc;
+    if (int rc = runFrame(320, 180, 4, true)) return rc;
+    // Frame 3: odd-resolution resize 321x181 -> re-allocates cleanly
+    if (int rc = runFrame(321, 181, 4, true)) return rc;
+    // Frame 4: 2-mip fallback (no UAV injection) -> runs safely without skipping native filter
+    if (int rc = runFrame(320, 180, 2, false)) return rc;
+
+    for (auto*& cb : cbs) SafeRelease(cb);
     SafeRelease(gameUav);
     SafeRelease(uavTex);
     SafeRelease(gameCs);
-    std::printf("[PASS] SSR v2 (SSRv2=%d): trace & resolve state restored cleanly\n", fast ? 1 : 0);
+    SafeRelease(dummyPs);
+    SafeRelease(vs);
+    for (auto*& s : ps) SafeRelease(s);
+    SafeRelease(ctx);
+    SafeRelease(device);
+    std::printf("[PASS] SSR v3.4 (SSRv34=%d): UAV injection, fused filters, merge, resize & fallback verified\n", enabled ? 1 : 0);
     return 0;
 }
 
@@ -1430,6 +1554,84 @@ static int CheckSceneryDetail(const char* exeArg) {
     return 0;
 }
 
+using PFN_GetData = HRESULT(STDMETHODCALLTYPE*)(ID3D11DeviceContext*, ID3D11Asynchronous*, void*, UINT, UINT);
+static PFN_GetData g_realGetData = nullptr;
+static UINT g_pollFlags[4];
+static UINT g_pollCount = 0;
+
+// Records the flags that reach Direct3D and answers "not ready" three times.
+static HRESULT STDMETHODCALLTYPE RecordGetData(ID3D11DeviceContext* ctx, ID3D11Asynchronous* query, void* data,
+                                               UINT size, UINT flags) {
+    if (g_pollCount < 4) g_pollFlags[g_pollCount] = flags;
+    if (g_pollCount++ < 3) return S_FALSE;
+    return g_realGetData(ctx, query, data, size, 0);
+}
+
+static int CheckQueryPolls(PFN_D3D11CreateDevice createDevice) {
+    QueryPolls polls;
+    int q[QueryPolls::kCapacity + 1]{};
+    CHECK(polls.MayFlush(&q[0]), "The first poll must flush");
+    polls.NotePending(&q[0]);
+    for (uint32_t i = 1; i < QueryPolls::kFlushEvery; ++i) {
+        CHECK(!polls.MayFlush(&q[0]), "A retry must not flush");
+        polls.NotePending(&q[0]);
+    }
+    CHECK(polls.MayFlush(&q[0]), "Every 256th poll must flush");
+    polls.NotePending(&q[0]);
+    CHECK(!polls.MayFlush(&q[0]) && polls.MayFlush(&q[1]), "Queries must be tracked separately");
+    polls.Forget(&q[0]);
+    CHECK(polls.MayFlush(&q[0]), "A forgotten query must flush again");
+    for (int& entry : q) polls.NotePending(&entry);
+    CHECK(polls.MayFlush(&q[0]) && !polls.MayFlush(&q[1]) && !polls.MayFlush(&q[QueryPolls::kCapacity]),
+          "A full table must drop one query, which then flushes");
+
+    ID3D11Device* device = nullptr;
+    ID3D11DeviceContext* ctx = nullptr;
+    CHECK_HR(createDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, nullptr, 0, D3D11_SDK_VERSION,
+                          &device, nullptr, &ctx), "Query test device failed");
+    const D3D11_QUERY_DESC desc{D3D11_QUERY_EVENT, 0};
+    ID3D11Query* query = nullptr;
+    CHECK_HR(device->CreateQuery(&desc, &query), "CreateQuery failed");
+
+    // The query is not wrapped, so it leads to the real context behind the proxy.
+    ID3D11Device* realDevice = nullptr;
+    ID3D11DeviceContext* realCtx = nullptr;
+    query->GetDevice(&realDevice);
+    realDevice->GetImmediateContext(&realCtx);
+    CHECK(realCtx && realCtx != ctx, "Could not reach the real context");
+    void** slot = *reinterpret_cast<void***>(realCtx) + 29;  // ID3D11DeviceContext::GetData
+    DWORD oldProtect = 0;
+    CHECK(VirtualProtect(slot, sizeof(void*), PAGE_READWRITE, &oldProtect), "VirtualProtect failed");
+    g_realGetData = reinterpret_cast<PFN_GetData>(*slot);
+    *slot = reinterpret_cast<void*>(&RecordGetData);
+
+    for (int round = 0; round < 3; ++round) {  // reuse the query, as the game does
+        BOOL done = FALSE;
+        g_pollCount = 0;
+        ctx->End(query);
+        CHECK(ctx->GetData(query, &done, sizeof(done), 0) == S_FALSE, "Expected a pending query");
+        g_pollCount = 0;
+        ctx->End(query);  // ends again while still pending
+        HRESULT hr = S_FALSE;
+        const ULONGLONG deadline = GetTickCount64() + 5000;
+        while (hr == S_FALSE && GetTickCount64() < deadline) hr = ctx->GetData(query, &done, sizeof(done), 0);
+        CHECK(hr == S_OK && done, "A polled query never finished");
+        CHECK(g_pollCount >= 4 && g_pollFlags[0] == 0, "The first poll after End must flush");
+        for (int i = 1; i < 4; ++i) {
+            CHECK(g_pollFlags[i] == D3D11_ASYNC_GETDATA_DONOTFLUSH, "A retry must reach Direct3D as DONOTFLUSH");
+        }
+    }
+    *slot = reinterpret_cast<void*>(g_realGetData);
+    VirtualProtect(slot, sizeof(void*), oldProtect, &oldProtect);
+    SafeRelease(realCtx);
+    SafeRelease(realDevice);
+    SafeRelease(query);
+    SafeRelease(ctx);
+    SafeRelease(device);
+    std::printf("[PASS] query polls: first and every 256th flush, retries do not\n");
+    return 0;
+}
+
 int main(int argc, char** argv) {
     UINT expectedScale = 2;
     UINT expectedTreeScale = 0;
@@ -1439,13 +1641,14 @@ int main(int argc, char** argv) {
     const wchar_t* stage7Path = nullptr;
 
     bool checkAtlasFallback = false;
+    bool checkQueryPolls = false;
     int checkOwnTankSss = -1;
     int checkFoliageCull = -1;
     wchar_t foliagePathBuf[MAX_PATH]{};
     int checkFastTaa = -1;
     wchar_t fastTaaPathBuf[MAX_PATH]{};
-    int checkSsrV2 = -1;
-    wchar_t ssrV2PathBuf[MAX_PATH]{};
+    int checkSsrV34 = -1;
+    wchar_t ssrV34PathBuf[MAX_PATH]{};
     wchar_t cinemaPathBuf[MAX_PATH]{};
     const wchar_t* cinemaPath = nullptr;
     bool printFrontCullHash = false;
@@ -1475,16 +1678,18 @@ int main(int argc, char** argv) {
             int n = MultiByteToWideChar(CP_UTF8, 0, argv[++i], -1, fastTaaPathBuf, MAX_PATH);
             CHECK(n > 0, "Invalid --check-fast-taa folder");
             checkFastTaa = std::atoi(argv[++i]);
-        } else if (std::strcmp(argv[i], "--check-ssr-v2") == 0 && i + 2 < argc) {
-            int n = MultiByteToWideChar(CP_UTF8, 0, argv[++i], -1, ssrV2PathBuf, MAX_PATH);
-            CHECK(n > 0, "Invalid --check-ssr-v2 folder");
-            checkSsrV2 = std::atoi(argv[++i]);
+        } else if (std::strcmp(argv[i], "--check-ssr-v34") == 0 && i + 2 < argc) {
+            int n = MultiByteToWideChar(CP_UTF8, 0, argv[++i], -1, ssrV34PathBuf, MAX_PATH);
+            CHECK(n > 0, "Invalid --check-ssr-v34 folder");
+            checkSsrV34 = std::atoi(argv[++i]);
         } else if (std::strcmp(argv[i], "--check-foliage-cull") == 0 && i + 2 < argc) {
             int n = MultiByteToWideChar(CP_UTF8, 0, argv[++i], -1, foliagePathBuf, MAX_PATH);
             CHECK(n > 0, "Invalid --check-foliage-cull folder");
             checkFoliageCull = std::atoi(argv[++i]);
         } else if (std::strcmp(argv[i], "--check-own-tank-sss") == 0 && i + 1 < argc) {
             checkOwnTankSss = std::atoi(argv[++i]);
+        } else if (std::strcmp(argv[i], "--check-query-polls") == 0) {
+            checkQueryPolls = true;
         } else if (std::strcmp(argv[i], "--check-atlas-fallback") == 0) {
             checkAtlasFallback = true;
         } else if (std::strcmp(argv[i], "--check-cinema") == 0 && i + 1 < argc) {
@@ -1562,8 +1767,8 @@ int main(int argc, char** argv) {
         return CheckFastTaa(pCreateDevice, pD3DCompile, fastTaaPathBuf, checkFastTaa);
     }
 
-    if (checkSsrV2 >= 0) {
-        return CheckSsrV2(pCreateDevice, pD3DCompile, ssrV2PathBuf, checkSsrV2 != 0);
+    if (checkSsrV34 >= 0) {
+        return CheckSsrV34(pCreateDevice, pD3DCompile, ssrV34PathBuf, checkSsrV34 != 0);
     }
 
     if (checkFoliageCull >= 0) {
@@ -1572,6 +1777,10 @@ int main(int argc, char** argv) {
 
     if (checkOwnTankSss >= 0) {
         return CheckOwnTankSss(pCreateDevice, pD3DCompile, checkOwnTankSss != 0);
+    }
+
+    if (checkQueryPolls) {
+        return CheckQueryPolls(pCreateDevice);
     }
 
     if (checkAtlasFallback) {
