@@ -3,10 +3,13 @@
 //! LRU preview cache.
 
 use std::collections::{HashMap, VecDeque};
-use std::fs::File;
+use std::fs::{self, File};
 use std::io::{Cursor, Read};
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 #[derive(Debug, Clone)]
 pub struct DdsHeader {
@@ -660,6 +663,85 @@ pub fn cached_archive_png(archive_path: &str, entry: &str) -> Result<Vec<u8>, St
     Ok(buf)
 }
 
+static BC7_TMP_SEQ: AtomicU64 = AtomicU64::new(1);
+
+struct TempDirGuard(PathBuf);
+impl Drop for TempDirGuard {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn decode_bc7_with_texconv(
+    raw: &[u8],
+    hdr: &DdsHeader,
+    mip: u32,
+    texconv_path: &Path,
+) -> Result<RgbaImage, String> {
+    if !texconv_path.is_file() {
+        return Err(format!("Unsupported DDS format for native preview: {} (texconv.exe missing)", hdr.encoding_name()));
+    }
+    let out_fmt = if hdr.dxgi_format == Some(99) {
+        "R8G8B8A8_UNORM_SRGB"
+    } else {
+        "R8G8B8A8_UNORM"
+    };
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let seq = BC7_TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!("wotgim_bc7_{}_{}_{}", std::process::id(), nanos, seq));
+    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let _guard = TempDirGuard(dir.clone());
+    let dds_path = dir.join("in.dds");
+    fs::write(&dds_path, raw).map_err(|e| e.to_string())?;
+
+    let mut cmd = Command::new(texconv_path);
+    cmd.args(["-f", out_fmt, "-ft", "dds"]);
+    if mip == 0 {
+        cmd.args(["-m", "1"]);
+    }
+    cmd.args(["-nologo", "-y", "-o"])
+        .arg(&dir)
+        .arg(&dds_path);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x08000000);
+    }
+    let output = cmd.output().map_err(|e| format!("texconv launch failed: {e}"))?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        return Err(format!("texconv failed for BC7 preview: {}", stderr.trim()));
+    }
+    let decoded = fs::read(&dds_path).map_err(|e| e.to_string())?;
+    let dec_hdr = parse_dds_header(&decoded)?;
+    if (dec_hdr.pf_flags & 0x40) == 0 || dec_hdr.rgb_bitcount != 32 {
+        return Err("Unexpected texconv output format".into());
+    }
+    let mut w = dec_hdr.width;
+    let mut h = dec_hdr.height;
+    let mut off = dec_hdr.data_offset;
+    for _ in 0..mip {
+        if mip >= dec_hdr.mips {
+            return Err("Missing DDS mip".into());
+        }
+        off += (w as usize) * (h as usize) * 4;
+        w = (w / 2).max(1);
+        h = (h / 2).max(1);
+    }
+    let need = (w as usize) * (h as usize) * 4;
+    if decoded.len() < off + need {
+        return Err("Uncompressed DDS mip truncated".into());
+    }
+    Ok(RgbaImage {
+        width: w,
+        height: h,
+        data: decoded[off..off + need].to_vec(),
+    })
+}
+
 /// Decode a DDS entry from a `.pkg`/`.wotmod` into PNG bytes (caching thumbnails in the LRU).
 pub fn render_archive_dds_png(
     mip: u32,
@@ -668,6 +750,19 @@ pub fn render_archive_dds_png(
     thumbnail: bool,
     normal_map: bool,
     palette: &[[u8; 4]],
+) -> Result<Vec<u8>, String> {
+    render_archive_dds_png_with_texconv(mip, archive_path, entry, thumbnail, normal_map, palette, None)
+}
+
+/// Same as `render_archive_dds_png`, with optional `texconv.exe` fallback for BC7 DDS previews.
+pub fn render_archive_dds_png_with_texconv(
+    mip: u32,
+    archive_path: &str,
+    entry: &str,
+    thumbnail: bool,
+    normal_map: bool,
+    palette: &[[u8; 4]],
+    texconv_path: Option<&Path>,
 ) -> Result<Vec<u8>, String> {
     let lower;
     let (entry, level) = if mip > 0 && entry.to_ascii_lowercase().ends_with("_hd.dds") {
@@ -693,7 +788,15 @@ pub fn render_archive_dds_png(
     let mut zf = zip.by_name(entry).map_err(|e| e.to_string())?;
     let mut raw = Vec::new();
     zf.read_to_end(&mut raw).map_err(|e| e.to_string())?;
-    let png = if mip == 0 {
+    let hdr = parse_dds_header(&raw)?;
+    let is_bc7 = hdr.fourcc == "DX10" && matches!(hdr.dxgi_format, Some(98 | 99));
+    let png = if is_bc7 {
+        let Some(tc) = texconv_path else {
+            return Err(format!("Unsupported DDS format for native preview: {}", hdr.encoding_name()));
+        };
+        let rgba = decode_bc7_with_texconv(&raw, &hdr, if mip == 0 { 0 } else { level }, tc)?;
+        render_rgba_preview_png(&rgba, thumbnail, normal_map, palette)?
+    } else if mip == 0 {
         render_dds_preview_png(&raw, thumbnail, normal_map, palette)?
     } else {
         let rgba = decode_level(&raw, u32::MAX, Some(level))?;

@@ -1381,6 +1381,7 @@ pub fn get_unified_status(
         "wotmod": ATTACHMENT_WOTMOD,
         "selected_count": att_ids.len(),
         "built": att_built,
+        "installed": att_client_exists,
         "synced": att_synced,
         "size": att_size,
         "action": att_action,

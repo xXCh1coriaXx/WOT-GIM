@@ -24,7 +24,7 @@ use wotgim_core::config::{
 };
 use wotgim_core::dds::{
     archive_dds_dims, cached_archive_png, decode_png_to_rgba, is_normal_preview_entry,
-    render_archive_dds_png, render_rgba_preview_png,
+    render_archive_dds_png_with_texconv, render_rgba_preview_png,
 };
 use wotgim_core::error::AppError;
 use wotgim_core::packed_xml::vehicle_facts;
@@ -1575,7 +1575,16 @@ fn handle_texture_image(
             _ => return send_json(stream, 400, &json!({"error":"Invalid mip"}), false, close),
         },
     };
-    match render_archive_dds_png(mip, &archive_path, &target_entry, thumb, is_normal, &palette) {
+    let texconv = state.app_root.join("tools").join("texconv.exe");
+    match render_archive_dds_png_with_texconv(
+        mip,
+        &archive_path,
+        &target_entry,
+        thumb,
+        is_normal,
+        &palette,
+        Some(&texconv),
+    ) {
         Ok(png) => send_bytes(stream, 200, "image/png", &png, Some("private, max-age=300"), None, false, close),
         Err(err) if err.contains("not found") || err.contains("No such file") => {
             send_json(stream, 404, &json!({"error": err}), false, close)
