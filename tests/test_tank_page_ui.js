@@ -27,7 +27,7 @@ const tankPageFiles = ["state", "api", "core", "graphics_schema", "apply", "tank
 const tankPageSource = bundle(tankPageFiles) + `
   globalThis.openTextureComparison = () => {};
   toast = () => {};
-  globalThis.testTankUI = { state, commitSavedConfig, renderVehicleHeader, openVehicleSizeLabels, pickTank, addPickedTanks, outOfDateTanks };
+  globalThis.testTankUI = { state, commitSavedConfig, renderVehicleHeader, openVehicleSizeLabels, pickTank, addPickedTanks, outOfDateTanks, showOnlyOutdated, outdatedFilter };
 `;
 
 function fakeElements() {
@@ -90,6 +90,17 @@ test("Garage: only built tanks that are out of date in the game are counted for 
   assert.deepEqual([...ui.outOfDateTanks().map((t) => t.key)], ["t1"]);
   ui.state.status = { tanks: [{ key: "t1", built: true, synced: true, marked: true }, { key: "t2", built: true, synced: true, marked: false }] };
   assert.equal(ui.outOfDateTanks().length, 0);
+});
+
+test("Garage: the Show them filter ends once nothing is out of date, so the list can't end up empty", () => {
+  const { ui } = loadTankPage();
+  ui.state.status = { tanks: [{ key: "t1", built: true, synced: false, marked: true }] };
+  ui.showOnlyOutdated(true);
+  assert.deepEqual([...ui.outdatedFilter()], ["t1"]);
+  ui.state.status = { tanks: [{ key: "t1", built: true, synced: true, marked: true }] };
+  assert.equal(ui.outdatedFilter(), null);
+  ui.state.status = { tanks: [{ key: "t1", built: true, synced: false, marked: true }] };
+  assert.equal(ui.outdatedFilter(), null, "a later change does not narrow the list again by itself");
 });
 
 function atlasRadios() {

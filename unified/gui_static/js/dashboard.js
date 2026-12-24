@@ -333,10 +333,21 @@ import { renderVehicleHeader, syncVehicleSelectors } from "./vehicles.js";
     });
   }
 
+  export function showOnlyOutdated(show) { onlyOutdated = show; }
+
+  // The keys "Show them" narrows the list to, or null. It ends by itself once nothing is out of date.
+  export function outdatedFilter() {
+    if (!onlyOutdated) return null;
+    const keys = new Set(outOfDateTanks().map((t) => t.key));
+    onlyOutdated = keys.size > 0;
+    return onlyOutdated ? keys : null;
+  }
+
   export function renderUpdateNotice() {
     const n = outOfDateTanks().length;
     if (!n) onlyOutdated = false;
-    $("updateNotice").hidden = !n || Boolean(state.jobRunning);
+    // While the list is narrowed the notice stays, so "Show all tanks" is always there.
+    $("updateNotice").hidden = !n || (Boolean(state.jobRunning) && !onlyOutdated);
     $("updateNoticeText").textContent = n === 1 ? "1 tank needs updating in the game. Apply updates it."
       : `${n} tanks need updating in the game. Apply updates them.`;
     $("btnShowOutdated").textContent = onlyOutdated ? "Show all tanks" : "Show them";
@@ -367,7 +378,7 @@ import { renderVehicleHeader, syncVehicleSelectors } from "./vehicles.js";
     const savedByKey = new Map((state.savedConfig?.tanks || []).map(t => [t.key, t]));
     const rows = [];
     let totalBytes = 0;
-    const outdated = onlyOutdated ? new Set(outOfDateTanks().map((t) => t.key)) : null;
+    const outdated = outdatedFilter();
     for (const [index, t] of tanks.entries()) {
       if (outdated && !outdated.has(t.key)) continue;
       const { st, exists, synced, needsRebuild } = tankStatusInfo(t);
