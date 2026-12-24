@@ -94,11 +94,11 @@ const TAA_SCENES = [
   { file: "Swamp", frame: 28511, name: "Swamp · Trees against the sky, camera moving" },
 ];
 
-const SSR_V34_SCENES = [
-  { file: "Cliff6437", frame: 6437, name: "Cliff · Water shoreline recovery", kind: "Water reflection layer" },
-  { file: "Glacier18776", frame: 18776, name: "Glacier · Frozen lake edge-to-edge ice", kind: "Ice SSR layer" },
-  { file: "Glacier12734", frame: 12734, name: "Glacier · Tank on ice reflection", kind: "Ice SSR layer" },
-  { file: "Lakeville5480", frame: 5480, name: "Lakeville · Shoreline water reflections", kind: "Water reflection layer" },
+const SSR_SCENES = [
+  { file: "CliffWater", frame: 4377, name: "Cliff · Waves, foam and rocky shore", kind: "Water" },
+  { file: "BayouRiver", frame: 16492, name: "North America · Bridge over a muddy river", kind: "Water" },
+  { file: "BayouMud", frame: 12146, name: "North America · Wet mud beside the river", kind: "Rough surfaces and water" },
+  { file: "GlacierIce", frame: 18776, name: "Glacier · Frozen lake", kind: "Ice (small difference; mainly faster)" },
 ];
 
 function setComparisonLabels(mode) {
@@ -112,8 +112,8 @@ function setComparisonLabels(mode) {
     left = "Stock TSSAA";
     right = "TAA V7";
   } else if (ssr) {
-    left = "Stock SSR";
-    right = "SSR v3.4";
+    left = "Stock";
+    right = "SSR v3.5 + water";
   }
   $("comparisonStage").dataset.left = left;
   $("comparisonStage").dataset.right = right;
@@ -129,15 +129,15 @@ async function renderSsrComparison(scene) {
   const url = "/static/ssr/" + scene.file;
   const { left, right } = ui.stage.dataset;
   const [before, after] = await Promise.allSettled([
-    loadTextureImage(url + "-Stock-SSR.webp", left, ui.signal),
-    loadTextureImage(url + "-V34-SSR.webp", right, ui.signal),
+    loadTextureImage(url + "-Stock.webp", left, ui.signal),
+    loadTextureImage(url + "-New.webp", right, ui.signal),
   ]);
   if (ui.signal.aborted || !$("textureComparison").open) return;
   const messages = [];
   if (!before.value) messages.push(left + " preview unavailable.");
   if (!after.value) messages.push(right + " preview unavailable.");
   finalizeComparisonImages(ui, before.value, left, after.value, right, messages);
-  ui.details.textContent = "Frame " + scene.frame + " · " + scene.kind + " · Offline RX 9070 XT 1440p comparison (Stock vs SSR v3.4)";
+  ui.details.textContent = "Frame " + scene.frame + " · " + scene.kind + " · Captured frame, all three reflection options on. Sharper foam textures are not shown.";
 }
 
 async function renderTaaComparison(scene) {
@@ -306,7 +306,7 @@ export function bindComparisonDialog() {
   });
   $("compareSsr").addEventListener("click", () => {
     setComparisonLabels("ssr");
-    openComparisonModal({ ssr: true, textures: SSR_V34_SCENES, index: 0, pan: [0, 0] }, renderTextureComparison);
+    openComparisonModal({ ssr: true, textures: SSR_SCENES, index: 0, pan: [0, 0] }, renderTextureComparison);
   });
   $("comparisonMip").addEventListener("change", renderTextureComparison);
   $("comparisonSplit").addEventListener("input", (e) => {

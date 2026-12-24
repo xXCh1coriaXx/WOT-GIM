@@ -77,7 +77,8 @@ Layer layerOf(float2 turn,float2 scroll,float4 flow,float2 xz,float mixing){
 #endif
     return l;
 }
-float3 wave(Texture2D a,Texture2D b,SamplerState sa,SamplerState sb,Layer l,float2 xz,float k){
+float3 wave(Texture2D a,Texture2D b,SamplerState sa,SamplerState sb,Layer l,float2 xz,float k,float larger=1){
+    k*=larger;l.flow*=larger;
     float2 uv=turned(xz,l.turn)*k+l.scroll;
 #if HAS_DIRECTIONS
     float other=frac(l.phase+.5),w=abs(l.phase-.5)*2;
@@ -147,19 +148,21 @@ float coastFoam(float3 low,out float bubbles){
     bubbles=1;
     float2 q=saturate((abs(low.x*cb0[17].xz+low.y*cb0[18].xz+low.z*cb0[19].xz+cb0[20].xz)-.5)*-20);
     float edge=smooth01(q.x)*smooth01(q.y),mask=0;
-    float2 map=saturate(((low.xz-centre)*float2(1,-1)+.5*size)/size),uv=low.xz*cb0[27].y+cb0[26].xy*time,dx=ddx(uv),dy=ddy(uv);
+    float2 map=saturate(((low.xz-centre)*float2(1,-1)+.5*size)/size),uv=low.xz*cb0[27].y+cb0[26].xy*time;
 #if HAS_AMPLITUDES
     mask=tAmplitudes.Sample(sAmplitudes,map).w;
 #endif
 #if HAS_DIRECTIONS
     float2 flow=(tDirections.Sample(sDirections,map).wy*2-1)*cb0[26].w;
+    float phase=frac(cb0[26].z*time),other=frac(phase+.5),w=abs(phase-.5)*2;
+    float2 ua=uv-flow*phase,ub=uv-flow*other,ax=ddx(ua),ay=ddy(ua),bx=ddx(ub),by=ddy(ub);
+#else
+    float2 dx=ddx(uv),dy=ddy(uv);
 #endif
     // The pattern never exceeds 1, so without mask there is no foam and nothing to read.
     [branch] if(edge*mask*cb0[27].x<1e-4)return 0;
 #if HAS_DIRECTIONS
-    float phase=frac(cb0[26].z*time),other=frac(phase+.5),w=abs(phase-.5)*2;
-    float2 ua=uv-flow*phase,ub=uv-flow*other;
-    float foam=lerp(tCoast.SampleGrad(sCoast,ua,dx,dy).w,tCoast.SampleGrad(sCoast,ub,dx,dy).w,w);
+    float foam=lerp(tCoast.SampleGrad(sCoast,ua,ax,ay).w,tCoast.SampleGrad(sCoast,ub,bx,by).w,w);
 #else
     float foam=tCoast.SampleGrad(sCoast,uv,dx,dy).w;
 #endif
@@ -167,7 +170,7 @@ float coastFoam(float3 low,out float bubbles){
     // A finer copy of the same pattern breaks the blurry patches into lace. It averages out with distance through its mips.
     const float fine=3.7;
 #if HAS_DIRECTIONS
-    float detail=lerp(tCoast.SampleGrad(sCoast,ua.yx*fine+.37,dx.yx*fine,dy.yx*fine).w,tCoast.SampleGrad(sCoast,ub.yx*fine+.37,dx.yx*fine,dy.yx*fine).w,w);
+    float detail=lerp(tCoast.SampleGrad(sCoast,ua.yx*fine+.37,ax.yx*fine,ay.yx*fine).w,tCoast.SampleGrad(sCoast,ub.yx*fine+.37,bx.yx*fine,by.yx*fine).w,w);
 #else
     float detail=tCoast.SampleGrad(sCoast,uv.yx*fine+.37,dx.yx*fine,dy.yx*fine).w;
 #endif
@@ -218,11 +221,11 @@ float4 main(float4 pos:TEXCOORD0,float4 unused:TEXCOORD1,float4 pixel:SV_Positio
     float2 cell=k*p.xz,cx=ddx(cell),cy=ddy(cell);
     float spread=log2(max(dot(cx,cx),dot(cy,cy)));
     float3 fade=clamp(spread+float3(16,14,13.3561438),0,16)*float3(1,.5,.5)+float3(0,1,2);
-    float3 n1=lerp(wave(tWaveA,tWaveB,sWaveA,sWaveB,one,p.xz,k),wave(tWaveA,tWaveB,sWaveA,sWaveB,one,p.xz,k*.5),fade.x/18);
-    n1=lerp(n1,wave(tWaveA,tWaveB,sWaveA,sWaveB,one,p.xz,k*.4),fade.y/9);
+    float3 n1=lerp(wave(tWaveA,tWaveB,sWaveA,sWaveB,one,p.xz,k),wave(tWaveA,tWaveB,sWaveA,sWaveB,one,p.xz,k,.5),fade.x/18);
+    n1=lerp(n1,wave(tWaveA,tWaveB,sWaveA,sWaveB,one,p.xz,k,.4),fade.y/9);
     n1=lerp(n1,UP,fade.z/9);
     float4 first=settle(n1,cb0[31],amplitude.x,footprint,level);
-    float3 N=normalize(first.xyz*amplitude.x+float3(0,1e-5,0));
+    float3 N=first.xyz;
     float rough=saturate(first.w),strength=amplitude.x*saturate(cb0[31].w);
 #endif
 #if HAS_ENHANCED
@@ -238,6 +241,11 @@ float4 main(float4 pos:TEXCOORD0,float4 unused:TEXCOORD1,float4 pixel:SV_Positio
     }
 #endif
 
+#if !HAS_SECOND
+    // The stock shader adds a wake to a single wave layer before it normalises the sum.
+    N=N*amplitude.x+float3(0,1e-5,0);
+#endif
+
     // Tank wakes bend the surface and leave foam.
     Field base=fieldAt(low);
     float2 trail=wake(base,low,0,0);
@@ -245,8 +253,9 @@ float4 main(float4 pos:TEXCOORD0,float4 unused:TEXCOORD1,float4 pixel:SV_Positio
         float r=max(length(eye-low)/focal/(screen*.125)*2,.1);
         float3 n=normalize(float3(wake(base,low,-r,0).x-wake(base,low,r,0).x,wake(base,low,0,-r).x-wake(base,low,0,r).x,r));
         float slope=dot(n.xy,n.xy);
-        N=normalize(N+float3(n.x,n.z*(slope<.1?slope:1),n.y));
+        N+=float3(n.x,n.z*(slope<.1?slope:1),n.y);
     }
+    N=normalize(N);
 
     // Bed under the pixel, shadow and light.
     float3 clip=clipOf(low);
