@@ -29,16 +29,13 @@ SamplerState clampSampler : register(s0);
 #define STRIDE 8.0
 #endif
 #ifndef TOP
-#define TOP 280.0
+#define TOP 80.0  // longer marches cost time and did not lower the error
 #endif
 #ifndef MAX_CROSS
-#define MAX_CROSS 2
+#define MAX_CROSS 1
 #endif
 #ifndef FOOT
 #define FOOT 1.2
-#endif
-#ifndef WIDEFOOT
-#define WIDEFOOT 0.95
 #endif
 #ifndef UNDER
 #define UNDER 0.4
@@ -60,15 +57,6 @@ SamplerState clampSampler : register(s0);
 #endif
 #ifndef BORDER
 #define BORDER 8
-#endif
-#ifndef WIDE_TAPS
-#define WIDE_TAPS 6
-#endif
-#ifndef SURVIVORS
-#define SURVIVORS 1
-#endif
-#ifndef WIDE_FIRST_ONLY
-#define WIDE_FIRST_ONLY 1
 #endif
 #ifndef ALPHA_SKIP
 #define ALPHA_SKIP 0.96
@@ -237,11 +225,7 @@ bool land(Ray r, int2 p, float z, float foot, out float t, out float3 q) {
     return true;
 }
 
-static const int2 around[12] = {
-    int2(0, -1), int2(0, 1), int2(-1, 0), int2(1, 0),
-    int2(0, -2), int2(0, 2), int2(-1, -1), int2(1, 1),
-    int2(1, -1), int2(-1, 1), int2(0, -3), int2(0, 3)
-};
+static const int2 around[REACH] = { int2(0, -1), int2(0, 1), int2(-1, 0), int2(1, 0) };
 
 // Re-find last frame's hit if still supported by current geometry OR validated against previous half-depth.
 // The prior-depth branch closes SSR-019's still / slow-yaw / stop regressions where the reflected geometry
@@ -352,29 +336,11 @@ float4 screened(Ray r, float4 found) {
     return good;
 }
 
-bool tryCandidate(Ray r, float fHint, float inv, bool allowWide, out float along, out float3 q, out int2 c) {
+bool tryCandidate(Ray r, float fHint, float inv, out float along, out float3 q, out int2 c) {
     along = 0; q = 0; c = 0;
     float s;
     if (!refine(r, fHint, inv, c, s)) return false;
     bool hit = land(r, c, s, FOOT, along, q);
-    [branch] if (!hit && allowWide && SURVIVORS > 0) {
-        uint open = 0;
-        [unroll] for (int j = 0; j < WIDE_TAPS; j++) {
-            int2 o = c + around[j];
-            float2 u = (o + 0.5 - WIDEFOOT - r.p0) * r.rdp;
-            float2 w = (o + 0.5 + WIDEFOOT - r.p0) * r.rdp;
-            float2 lo2 = min(u, w), hi2 = max(u, w);
-            float from = max(0.0, max(lo2.x, lo2.y)), to = min(1.0, min(hi2.x, hi2.y));
-            float wa = r.iz.x + r.iz.y * from, wb = r.iz.x + r.iz.y * to, oz = raw(o), tol = max(0.12, oz * 0.0155);
-            if (from <= to && min(wa, wb) * (oz - tol) <= 1.0 && max(wa, wb) * (oz + tol) >= 1.0) open |= 1u << j;
-        }
-        [loop] for (uint tries = 0; tries < SURVIVORS && open && !hit; tries++) {
-            int2 o = c + around[firstbitlow(open)];
-            open &= open - 1;
-            hit = land(r, o, raw(o), WIDEFOOT, along, q);
-            if (hit) c = o;
-        }
-    }
     return hit && halfDepth[c >> 1] >= 0;
 }
 
@@ -414,8 +380,7 @@ bool trace(int2 pixel, float depth, out float hitDepth, out float3 q, out int2 t
                 if (candidate < MAX_CROSS && !checkedNeigh) { candidate = MAX_CROSS - 1; continue; }
                 break;
             }
-            bool allowWide = (WIDE_FIRST_ONLY == 0) || (candidate == 0);
-            if (tryCandidate(r, hint, inv, allowWide, along, q, c)) {
+            if (tryCandidate(r, hint, inv, along, q, c)) {
                 hitDepth = depth + along / r.unit;
                 texel = c;
                 matched = true;

@@ -1,14 +1,14 @@
 # CODE_MAP
 
 ## unified/
-core/config.py: normalize_shadows:26,effective_compute_mode:46,+1
+core/config.py: normalize_shadows:27,effective_compute_mode:42,+1
 core/deployer.py: ClientDeploymentTarget:83,apply_native_profile:116,+4
 core/errors.py: ErrorCode:8,GimError:24,+8
-core/migrations.py: migrate_config_dict:123,backup_config_file:181,+1
+core/migrations.py: migrate_config_dict:119,backup_config_file:177,+1
 core/planner.py: particle_override_conflicts:80,core_archive_matches:141,+13
 core/publish.py: Package:43,meta_owner:49,+12
-core/recipe.py: client_matches_manifest:58,effective_core_shadows:69,+1
-core/schema.py: shadow_int:55,repair_shadows:68
+core/recipe.py: client_matches_manifest:59,effective_core_shadows:70,+1
+core/schema.py: shadow_int:55,repair_shadows:68,+1
 core/storage.py: migrate_storage_folders:71,finalize_storage_migration_cleanup:218
 core_recipe.py: texture_rules:34,engine_settings:73,+1
 diagnostics.py: sanitizer:27,sanitize_config:51,+1
@@ -41,10 +41,10 @@ replay_lab/studio/tank.py: clear_cache:43,detect_cupola:122,+10
 replay_lab/studio_art.py: dds:26,font:41,+1
 running_instances.py: running_process_names:85,is_process_running:104,+4
 setup_assistant.py: directml_version:55,webview2_version:77,+5
-types.py: ShadowsConfig:6,Config:27,+2
+types.py: ShadowsConfig:6,Config:30,+2
 unified_core.py: main:109
 uninstall_restore.py: main:8
-verify_unified.py: get_git_info:92,get_unified_status:593,+2
+verify_unified.py: get_git_info:93,get_unified_status:607,+2
 worker.py: build_parser:945,main:1031
 
 ## textures/scripts/
@@ -77,12 +77,13 @@ build.py: package_recipe:62,EffectSpec:75,+17
 cpu_opt/build_cpu_opt.py: verify_cpu_opt_pe:34,build_artifacts:59,+5
 effect.py: extract_stages:87,replace_stages:92
 exe_patches.py: split_lambdas:79,BinaryInspection:164,+3
+foam_textures.py: sharpen_foam:38,make_foam_textures:67
 particle_kernel.py: particle_specs:26,patch_dxbc:78
 patch_water_effects.py: count_water_delta_selectors:105,patch_trackslip_bytes:179,+5
 patch_xml_optimizations.py: has_4k_texture_mods:167,inspect_engine_config:245,+9
 profile_apply.py: shader_resources:79,shader_variant:85,+13
 profile_transaction.py: profile_lock:18,read_file:34,+1
-proxy_config.py: ProxySettings:48,load_ini:79,+1
+proxy_config.py: ProxySettings:48,load_ini:82,+1
 resource_probe.py: compile_resource_probe:43
 shadow_kernel.py: FilterRegisters:41,StockLayout:62,+3
 terrain_kernel.py: patch_terrain_dxbc:27
@@ -105,7 +106,7 @@ js/dashboard.js: -
 js/developer.js: detachEngineering:11,checkEngineering:20,+2
 js/draft.js: -
 js/events.js: -
-js/graphics_schema.js: getGraphicsSchema:310,programOptionKeys:314,+3
+js/graphics_schema.js: getGraphicsSchema:361,programOptionKeys:365,+3
 js/inspector.js: -
 js/replay_list.js: replayDate:13,pad2:23,+17
 js/replays.js: -
@@ -118,7 +119,7 @@ js/tanks.js: romanTier:18,nationLabel:23,+9
 js/vehicles.js: -
 
 ## rust/crates/
-wotgim-core/src/config.rs: config_io_lock:56,fixed_models_json:60,+28
+wotgim-core/src/config.rs: config_io_lock:59,fixed_models_json:63,+28
 wotgim-core/src/dds.rs: DdsHeader:12,encoding_name:25,+18
 wotgim-core/src/error.rs: ErrorCode:9,as_str:26,+13
 wotgim-core/src/install_health.rs: install_health:19
