@@ -11,17 +11,12 @@ class StagingUpload {
     ID3D11Buffer* readback = nullptr;
     void* upload = nullptr;
     bool valid = false;
+    LONG waits = 0;
     alignas(16) BYTE image[bytes];
 
     bool prepare(ID3D11DeviceContext* ctx, ID3D11Resource* resource) {
-        D3D11_RESOURCE_DIMENSION kind;
-        resource->GetType(&kind);
-        if (kind != D3D11_RESOURCE_DIMENSION_BUFFER) return false;
+        if (!eligible(resource)) return false;
         auto buffer = static_cast<ID3D11Buffer*>(resource);
-        D3D11_BUFFER_DESC desc;
-        buffer->GetDesc(&desc);
-        if (desc.ByteWidth != bytes || desc.Usage != D3D11_USAGE_STAGING ||
-            desc.BindFlags || desc.CPUAccessFlags != D3D11_CPU_ACCESS_WRITE || desc.MiscFlags) return false;
         if (!scratch) {
             ID3D11Device* device = nullptr;
             ctx->GetDevice(&device);
@@ -60,6 +55,19 @@ public:
         if (readback) readback->Release();
     }
 
+    // The only kind of buffer that is ever redirected.
+    static bool eligible(ID3D11Resource* resource) {
+        D3D11_RESOURCE_DIMENSION kind;
+        resource->GetType(&kind);
+        if (kind != D3D11_RESOURCE_DIMENSION_BUFFER) return false;
+        D3D11_BUFFER_DESC desc;
+        static_cast<ID3D11Buffer*>(resource)->GetDesc(&desc);
+        return desc.ByteWidth == bytes && desc.Usage == D3D11_USAGE_STAGING && !desc.BindFlags &&
+               desc.CPUAccessFlags == D3D11_CPU_ACCESS_WRITE && !desc.MiscFlags;
+    }
+
+    LONG readbacks() const { return waits; }
+
     void invalidate(ID3D11Resource* dst = nullptr) {
         if (!dst || dst == target) valid = false;
     }
@@ -72,6 +80,7 @@ public:
             if (FAILED(ctx->Map(readback, 0, D3D11_MAP_READ, 0, &m))) return false;
             memcpy(image, m.pData, bytes);
             ctx->Unmap(readback, 0);
+            ++waits;
             valid = true;
         }
         if (FAILED(ctx->Map(scratch, 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) return false;

@@ -27,15 +27,16 @@ static ExtIfaceIid g_extIfaces[] = {
     {{0x917600da, 0xf58c, 0x4c33, {0x98, 0xd8, 0x3e, 0x15, 0xb3, 0x90, 0xfa, 0x24}}, "ID3D11DeviceContext4", 0},
 };
 
-void LogExtendedIfaceRequest(REFIID riid) {
+bool LogExtendedIfaceRequest(REFIID riid) {
     for (ExtIfaceIid& e : g_extIfaces) {
         if (memcmp(&e.iid, &riid, sizeof(GUID)) == 0) {
             if (InterlockedCompareExchange(&e.logged, 1, 0) == 0) {
                 ProxyLog(1, "Client requested %s via QueryInterface (forwarded to the real object, not wrapped)", e.name);
             }
-            return;
+            return true;
         }
     }
+    return false;
 }
 
 static LONG g_appliedBinaryPatches = 0;

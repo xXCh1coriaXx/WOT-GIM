@@ -64,6 +64,11 @@ public:
         }
         return 0;
     }
+    // False for almost every shader the game binds, which then skips the four list searches of PSSetShader.
+    bool MayBePassPS(ID3D11PixelShader* ps) const {
+        const uint32_t bit = PassPsBit(ps);
+        return (m_passPsFilter[bit >> 5] >> (bit & 31)) & 1;
+    }
     bool IsDepthPyramidPS(ID3D11PixelShader* ps) const {
         const LONG n = m_depthPyramidPsCount;  // published after its slot is written
         for (LONG i = 0; i < n; ++i) {
@@ -116,13 +121,10 @@ public:
         if (!srv) {
             return false;
         }
-        const LONG n = InterlockedCompareExchange(const_cast<volatile LONG*>(&m_dynAtlasSrvCount), 0, 0);
+        // Plain loads: this runs on every PS t1/t2 bind. The count is published after its slot is written.
+        const LONG n = m_dynAtlasSrvCount;
         for (LONG i = 0; i < n; ++i) {
-            ID3D11ShaderResourceView* cur = static_cast<ID3D11ShaderResourceView*>(
-                InterlockedCompareExchangePointer(
-                    const_cast<PVOID volatile*>(reinterpret_cast<PVOID const volatile*>(&m_dynAtlasSrvs[i])),
-                    nullptr, nullptr));
-            if (cur == srv) {
+            if (m_dynAtlasSrvs[i] == srv) {
                 return true;
             }
         }
@@ -195,13 +197,22 @@ public:
     }
     bool BeforeSsrDraw(ID3D11DeviceContext* ctx, ssr_v34::Stage stage) { return m_ssrV34.BeforeDraw(m_real, ctx, stage); }
     void AfterSsrDraw(ID3D11DeviceContext* ctx, ssr_v34::Stage stage) { m_ssrV34.AfterDraw(ctx, stage); }
-    void ObserveSsrLitTarget(ID3D11DeviceContext* ctx) {
-        if (!m_ssrV34.NeedsLitCapture()) return;
+    // Returns false when no draw on the bound target can be water_base, so the caller can stop asking
+    // until the target or the SSR state changes.
+    bool ObserveSsrLitTarget(ID3D11DeviceContext* ctx) {
+        if (!m_ssrV34.NeedsLitCapture()) return true;
         ID3D11RenderTargetView* rtv = nullptr;
         ctx->OMGetRenderTargets(1, &rtv, nullptr);
-        if (rtv) {
-            m_ssrV34.ObserveLitTarget(ctx, rtv);
-            rtv->Release();
+        if (!rtv) return false;
+        const bool candidate = m_ssrV34.ObserveLitTarget(ctx, rtv);
+        rtv->Release();
+        return candidate;
+    }
+    // Command lists can write the upload buffer that StagingUpload mirrors (never cleared once set).
+    bool CommandListsMayWriteUploads() const { return m_unseenUploadWrites != 0; }
+    void NoteUnseenUploadWrites(const char* why) {
+        if (InterlockedExchange(&m_unseenUploadWrites, 1) == 0) {
+            ProxyLog(1, "Staging mirror is read back after every command list: %s", why);
         }
     }
     bool IsGradingPS(ID3D11PixelShader* ps) const {
@@ -552,6 +563,15 @@ private:
 
     // The game's colour grading pixel shaders: the cinema filter draws after them. Same rules as above.
     static constexpr LONG kMaxGradingPs = 32;
+    // One hashed bit per shader in the four lists below, set before the list's count is published.
+    volatile LONG m_passPsFilter[8] = {};
+    static uint32_t PassPsBit(ID3D11PixelShader* ps) {
+        return static_cast<uint32_t>((reinterpret_cast<uintptr_t>(ps) * 0x9E3779B97F4A7C15ull) >> 56);
+    }
+    void NotePassPS(ID3D11PixelShader* ps) {
+        const uint32_t bit = PassPsBit(ps);
+        InterlockedOr(&m_passPsFilter[bit >> 5], static_cast<LONG>(1u << (bit & 31)));
+    }
     volatile LONG m_gradingPsCount;
     ID3D11PixelShader* m_gradingPs[kMaxGradingPs];
     // anti_aliasing/taa #9, #1 and #10 (.10 and .11 effects): Fast TAA replaces them.
@@ -586,6 +606,7 @@ private:
     volatile LONG m_shadowDsvFastCount;
     volatile LONG m_shadowDsvFastOverflow;
     ShadowDsvFastEntry m_shadowDsvFast[kShadowDsvFastCap];
+    volatile LONG m_unseenUploadWrites = 0;
     static constexpr LONG kMaxDynAtlasSrvs = 16;
     volatile LONG m_dynAtlasSrvCount;
     ID3D11ShaderResourceView* volatile m_dynAtlasSrvs[kMaxDynAtlasSrvs];
@@ -885,6 +906,7 @@ private:
     void ApplyScaledRS();
     bool BindCasterFill();
     void ResetTrackedState();
+    void NoteCopyTarget(ID3D11Resource* dst);
 
     volatile LONG m_refCount;
     ProxyDevice* m_device;
@@ -904,6 +926,8 @@ private:
     bool m_pyramidPending;  // first pyramid draw of this run not seen yet
     fast_taa::Stage m_taaStage;  // bound PS is a TAA pass (immediate context only)
     ssr_v34::Stage m_ssrStage;  // bound PS is an SSR pass (immediate context only)
+    bool m_notWaterTarget = false;  // the bound render target cannot be water_base's
+    void ObserveSsrLitTarget();
     bool m_ownTankSSS;  // immediate context && GetProxyConfig().ownTankSSS
     int m_foliageKind;  // bound VS is a leaf VS (foliage_cull::VsKind), immediate context only
     bool FoliageBefore();

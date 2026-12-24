@@ -213,6 +213,7 @@ void ProxyContext::ResetTrackedState() {
     m_taaStage = fast_taa::Stage::None;
     m_ssrStage = ssr_v34::Stage::None;
     m_foliageKind = 0;
+    m_notWaterTarget = false;
     m_dynAtlasBound = 0;
     m_sssState = 0;
     m_lastDsv = nullptr;
@@ -235,7 +236,7 @@ HRESULT STDMETHODCALLTYPE ProxyContext::QueryInterface(REFIID riid, void** ppvOb
         *ppvObject = static_cast<ID3D11DeviceContext*>(this);
         return S_OK;
     }
-    LogExtendedIfaceRequest(riid);
+    if (LogExtendedIfaceRequest(riid)) m_device->NoteUnseenUploadWrites("an unwrapped context is in use");
     return m_real->QueryInterface(riid, ppvObject);
 }
 
@@ -330,12 +331,13 @@ void ProxyContext::UpdateCasterCull(ID3D11VertexShader* vs) {
 namespace {
 LONG redirected = 0;
 LONG slowWrites = 0;
+LONG readbacks = 0;
 LONGLONG maxWriteTicks = 0;
 }
 
 void LogSlowMaps() {
-    ProxyLog(1, "Staging redirected=%ld slowWrites=%ld maxWriteTicks=%lld",
-             redirected, slowWrites, maxWriteTicks);
+    ProxyLog(1, "Staging redirected=%ld slowWrites=%ld maxWriteTicks=%lld readbacks=%ld",
+             redirected, slowWrites, maxWriteTicks, readbacks);
 }
 
 HRESULT STDMETHODCALLTYPE ProxyContext::Map(
@@ -347,7 +349,10 @@ HRESULT STDMETHODCALLTYPE ProxyContext::Map(
         if (timeMap) QueryPerformanceCounter(&before);
         bool routed = m_upload.begin(m_real, pResource, pMappedResource);
         HRESULT result = routed ? S_OK : m_real->Map(pResource, Subresource, MapType, MapFlags, pMappedResource);
-        if (routed) ++redirected;
+        if (routed) {
+            ++redirected;
+            readbacks = m_upload.readbacks();
+        }
         else m_upload.invalidate(pResource);
         if (timeMap) {
             QueryPerformanceCounter(&after);
@@ -551,6 +556,7 @@ void STDMETHODCALLTYPE ProxyContext::OMSetRenderTargets(
     bool changed = UpdateShadowPassState(pDepthStencilView);
 
     m_real->OMSetRenderTargets(NumViews, ppRenderTargetViews, pDepthStencilView);
+    m_notWaterTarget = false;
     if (m_isImmediate && NumViews >= 4) {
         m_device->NoteRenderTargets(NumViews, ppRenderTargetViews);
         m_device->NoteFoliageTargets(NumViews, ppRenderTargetViews, pDepthStencilView);
@@ -574,6 +580,7 @@ void STDMETHODCALLTYPE ProxyContext::OMSetRenderTargetsAndUnorderedAccessViews(
         m_real->OMSetRenderTargetsAndUnorderedAccessViews(
             NumRTVs, ppRenderTargetViews, pDepthStencilView,
             UAVStartSlot, NumUAVs, ppUnorderedAccessViews, pUAVInitialCounts);
+        m_notWaterTarget = false;
         if (m_isImmediate && NumRTVs >= 4) {
             m_device->NoteRenderTargets(NumRTVs, ppRenderTargetViews);
             m_device->NoteFoliageTargets(NumRTVs, ppRenderTargetViews, pDepthStencilView);
@@ -703,25 +710,33 @@ void STDMETHODCALLTYPE ProxyContext::RSSetScissorRects(UINT NumRects, const D3D1
     }
 }
 
+void ProxyContext::NoteCopyTarget(ID3D11Resource* dst) {
+    if (m_isImmediate) {
+        m_upload.invalidate(dst);
+    } else if (dst && !m_device->CommandListsMayWriteUploads() && StagingUpload::eligible(dst)) {
+        m_device->NoteUnseenUploadWrites("a command list copies into an upload buffer");
+    }
+}
+
 void STDMETHODCALLTYPE ProxyContext::CopySubresourceRegion(
     ID3D11Resource* pDstResource, UINT DstSubresource, UINT DstX, UINT DstY, UINT DstZ,
     ID3D11Resource* pSrcResource, UINT SrcSubresource, const D3D11_BOX* pSrcBox) {
     if (m_isImmediate) m_device->FlushTaa(m_real);
-    m_upload.invalidate(pDstResource);
+    NoteCopyTarget(pDstResource);
     m_real->CopySubresourceRegion(
         pDstResource, DstSubresource, DstX, DstY, DstZ, pSrcResource, SrcSubresource, pSrcBox);
 }
 
 void STDMETHODCALLTYPE ProxyContext::CopyResource(ID3D11Resource* pDstResource, ID3D11Resource* pSrcResource) {
     if (m_isImmediate) m_device->FlushTaa(m_real);
-    m_upload.invalidate(pDstResource);
+    NoteCopyTarget(pDstResource);
     m_real->CopyResource(pDstResource, pSrcResource);
 }
 
 void STDMETHODCALLTYPE ProxyContext::UpdateSubresource(
     ID3D11Resource* pDstResource, UINT DstSubresource, const D3D11_BOX* pDstBox,
     const void* pSrcData, UINT SrcRowPitch, UINT SrcDepthPitch) {
-    m_upload.invalidate(pDstResource);
+    NoteCopyTarget(pDstResource);
     if (!g_binaryPatchAActive && m_inShadowPass && DstSubresource == 0 && !pDstBox && pSrcData &&
         IsPerViewConstantBuffer(pDstResource)) {
         alignas(16) uint8_t tempBuf[kPerViewCbSize];
@@ -735,7 +750,7 @@ void STDMETHODCALLTYPE ProxyContext::UpdateSubresource(
 
 void STDMETHODCALLTYPE ProxyContext::CopyStructureCount(
     ID3D11Buffer* pDstBuffer, UINT DstAlignedByteOffset, ID3D11UnorderedAccessView* pSrcView) {
-    m_upload.invalidate(pDstBuffer);
+    NoteCopyTarget(pDstBuffer);
     m_real->CopyStructureCount(pDstBuffer, DstAlignedByteOffset, pSrcView);
 }
 
@@ -783,7 +798,9 @@ void STDMETHODCALLTYPE ProxyContext::ResolveSubresource(
 void STDMETHODCALLTYPE ProxyContext::ExecuteCommandList(
     ID3D11CommandList* pCommandList, WINBOOL RestoreContextState) {
     if (m_isImmediate) m_device->FlushTaa(m_real);
-    m_upload.invalidate();
+    // A list can only change the mirrored buffer if a deferred context recorded a copy into such a buffer.
+    // Without that the mirror stays exact, and reading it back would stall until the GPU is idle.
+    if (m_device->CommandListsMayWriteUploads()) m_upload.invalidate();
     FlushOwnTankSSS();
     m_real->ExecuteCommandList(pCommandList, RestoreContextState);
     if (!RestoreContextState) {

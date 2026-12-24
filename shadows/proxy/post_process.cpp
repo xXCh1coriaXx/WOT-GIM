@@ -113,6 +113,7 @@ HRESULT STDMETHODCALLTYPE ProxyDevice::CreatePixelShader(
             (*ppPixelShader)->AddRef();
             m_taaPs[n] = *ppPixelShader;
             m_taaPsStage[n] = taa;
+            NotePassPS(*ppPixelShader);
             InterlockedExchange(&m_taaPsCount, n + 1);
         }
         ReleaseSRWLockExclusive(&m_frontCullLock);
@@ -127,6 +128,7 @@ HRESULT STDMETHODCALLTYPE ProxyDevice::CreatePixelShader(
             (*ppPixelShader)->AddRef();
             m_ssrPs[n] = *ppPixelShader;
             m_ssrPsStage[n] = ssr;
+            NotePassPS(*ppPixelShader);
             InterlockedExchange(&m_ssrPsCount, n + 1);
         }
         ReleaseSRWLockExclusive(&m_frontCullLock);
@@ -140,6 +142,7 @@ HRESULT STDMETHODCALLTYPE ProxyDevice::CreatePixelShader(
         if (n < kMaxDepthPyramidPs) {
             (*ppPixelShader)->AddRef();
             m_depthPyramidPs[n] = *ppPixelShader;
+            NotePassPS(*ppPixelShader);
             InterlockedExchange(&m_depthPyramidPsCount, n + 1);
         }
         ReleaseSRWLockExclusive(&m_frontCullLock);
@@ -157,6 +160,7 @@ HRESULT STDMETHODCALLTYPE ProxyDevice::CreatePixelShader(
     if (n < kMaxGradingPs) {
         (*ppPixelShader)->AddRef();
         m_gradingPs[n] = *ppPixelShader;
+        NotePassPS(*ppPixelShader);
         InterlockedExchange(&m_gradingPsCount, n + 1);
     }
     ReleaseSRWLockExclusive(&m_frontCullLock);
@@ -167,13 +171,14 @@ HRESULT STDMETHODCALLTYPE ProxyDevice::CreatePixelShader(
 void STDMETHODCALLTYPE ProxyContext::PSSetShader(
     ID3D11PixelShader* pPixelShader, ID3D11ClassInstance* const* ppClassInstances, UINT NumClassInstances) {
     m_real->PSSetShader(pPixelShader, ppClassInstances, NumClassInstances);
-    m_gradingBound = m_isImmediate && pPixelShader && m_device->IsGradingPS(pPixelShader);
-    const bool pyramid = m_isImmediate && m_device->IsDepthPyramidPS(pPixelShader);
+    const bool known = m_isImmediate && pPixelShader && m_device->MayBePassPS(pPixelShader);
+    m_gradingBound = known && m_device->IsGradingPS(pPixelShader);
+    const bool pyramid = known && m_device->IsDepthPyramidPS(pPixelShader);
     // Mip 0 is complete when the mip builder first runs: read it once per run of pyramid draws.
     m_pyramidPending = pyramid && (m_pyramidPending || !m_pyramidBound);
     m_pyramidBound = pyramid;
-    m_taaStage = m_isImmediate && pPixelShader ? m_device->TaaStage(pPixelShader) : fast_taa::Stage::None;
-    m_ssrStage = m_isImmediate && pPixelShader ? m_device->SsrStage(pPixelShader) : ssr_v34::Stage::None;
+    m_taaStage = known ? m_device->TaaStage(pPixelShader) : fast_taa::Stage::None;
+    m_ssrStage = known ? m_device->SsrStage(pPixelShader) : ssr_v34::Stage::None;
 }
 
 void ProxyContext::FlushOwnTankSSS() {
@@ -181,6 +186,12 @@ void ProxyContext::FlushOwnTankSSS() {
         m_device->FlushOwnTankSSS(m_real);
     }
     m_sssState = 0;
+}
+
+void ProxyContext::ObserveSsrLitTarget() {
+    if (m_isImmediate && !m_inShadowPass && !m_notWaterTarget) {
+        m_notWaterTarget = !m_device->ObserveSsrLitTarget(m_real);
+    }
 }
 
 void STDMETHODCALLTYPE ProxyContext::DrawIndexed(
@@ -197,13 +208,14 @@ void STDMETHODCALLTYPE ProxyContext::DrawIndexed(
     }
     if (m_isImmediate) m_device->FlushTaa(m_real);
     if (m_ssrStage != ssr_v34::Stage::None) {
+        m_notWaterTarget = false;
         if (!m_device->BeforeSsrDraw(m_real, m_ssrStage)) {
             m_real->DrawIndexed(IndexCount, StartIndexLocation, BaseVertexLocation);
         }
         m_device->AfterSsrDraw(m_real, m_ssrStage);
         return;
     }
-    if (m_isImmediate && !m_inShadowPass) m_device->ObserveSsrLitTarget(m_real);
+    ObserveSsrLitTarget();
     if (BindCasterFill()) {
         m_real->DrawIndexed(IndexCount, StartIndexLocation, BaseVertexLocation);
         ApplyScaledRS();
@@ -239,13 +251,14 @@ void STDMETHODCALLTYPE ProxyContext::Draw(UINT VertexCount, UINT StartVertexLoca
     }
     if (m_isImmediate) m_device->FlushTaa(m_real);
     if (m_ssrStage != ssr_v34::Stage::None) {
+        m_notWaterTarget = false;
         if (!m_device->BeforeSsrDraw(m_real, m_ssrStage)) {
             m_real->Draw(VertexCount, StartVertexLocation);
         }
         m_device->AfterSsrDraw(m_real, m_ssrStage);
         return;
     }
-    if (m_isImmediate && !m_inShadowPass) m_device->ObserveSsrLitTarget(m_real);
+    ObserveSsrLitTarget();
     if (BindCasterFill()) {
         m_real->Draw(VertexCount, StartVertexLocation);
         ApplyScaledRS();
