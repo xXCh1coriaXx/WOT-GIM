@@ -207,8 +207,9 @@ export function nextStepFor(code) {
   return `${NEXT_STEPS[code] || "Try again."} If it keeps failing, export diagnostics and include them in your report.`;
 }
 
-// Jobs that leave the game's files alone (targets set in the host). The FSR replay job runs the game itself.
-const READ_ONLY_JOBS = /^(verify|cache-check|prepare_delta|fsr_replay|storage:|setup:)/;
+// Targets that write to the game: an apply or rebuild has a "deploy" step once its plan arrives. Checks, setup,
+// storage moves, a prepared build and the FSR replay (which runs the game itself) have none.
+const GAME_WRITING_JOBS = /^(apply|auto_delta|deploy|stock)$/;
 
 export function isRealFailure(outcome) {
   return Boolean(outcome) && outcome.ok === false && !outcome.cancelled && !outcome.checks;
@@ -270,8 +271,8 @@ export function computeApplyState(input) {
     return {
       ...out, kind: "working", tone: "busy", title: jobTitle(job, jobs.length), text,
       progress: { percent, label: percent != null ? `${percent}%` : "" },
-      notes: [input.setupRunning || READ_ONLY_JOBS.test(job?.target || "")
-        ? "You can keep using the app." : "You can keep using the app. Keep World of Tanks closed until this finishes."],
+      notes: [jobs.some((j) => GAME_WRITING_JOBS.test(j.target || ""))
+        ? "You can keep using the app. Keep World of Tanks closed until this finishes." : "You can keep using the app."],
       buttons: [button("cancel", "Cancel")],
     };
   }
@@ -334,7 +335,8 @@ export function computeApplyState(input) {
 
   const firstApply = !pending && Boolean(input.firstStart) && lastOutcome?.ok === true && !lastOutcome.checks;
   // A finished Apply or rebuild says where the result is and what to do with it.
-  const applied = !pending && !gameRunning && lastOutcome?.ok === true && !lastOutcome.checks
+  // "played": the game was seen running, or the window was put away, since it finished.
+  const applied = !pending && !gameRunning && lastOutcome?.ok === true && !lastOutcome.checks && !lastOutcome.played
     && ["apply", "rebuild"].includes(lastOutcome.action);
   const firstApplyNote = firstApply || applied ? firstApplyReminder(status) : "";
 

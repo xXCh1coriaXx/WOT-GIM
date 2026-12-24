@@ -445,6 +445,7 @@ test("a finished apply says where the result is; a failure gives a next step", (
   const ok = run({ status, lastOutcome: { ok: true, action: "apply" }, shadows: {} });
   assert.deepEqual([ok.kind, ok.title, ok.text], ["up-to-date", "Your changes are in the game", "Start World of Tanks to see them."]);
   assert.deepEqual([...ok.notes], ["In WoT, set Texture Quality to Maximum."]);
+  assert.equal(run({ status, lastOutcome: { ok: true, action: "apply", played: true } }).title, "Your game is up to date");
   // Not after another kind of job, and not while the game is already running.
   for (const input of [{ lastOutcome: { ok: true, action: "setup" } }, { lastOutcome: { ok: true, action: "apply" }, gameRunning: true }]) {
     assert.equal(run({ status, ...input }).title, "Your game is up to date");
@@ -458,10 +459,11 @@ test("a finished apply says where the result is; a failure gives a next step", (
 });
 
 test("the working note asks to keep the game closed only for jobs that write to it", () => {
-  const note = (target) => run({ status: okStatus(), jobRunning: true, jobs: [{ status: "running", target, label: "x" }] }).notes[0];
-  assert.match(note("apply"), /Keep World of Tanks closed/);
-  for (const target of ["verify", "cache-check", "fsr_replay", "storage:migrate", "setup:tools"]) {
-    assert.equal(note(target), "You can keep using the app.", target);
+  const note = (...targets) => run({ status: okStatus(), jobRunning: true,
+    jobs: targets.map((target) => ({ status: "running", target, label: "x" })) }).notes[0];
+  for (const targets of [["apply"], ["stock"], ["auto_delta"], ["maus", "deploy"]]) assert.match(note(...targets), /Keep World of Tanks closed/);
+  for (const targets of [["verify"], ["cache-check"], ["fsr_replay"], ["storage:migrate"], ["setup:tools"], ["prepare_delta"], ["maus", "t34"]]) {
+    assert.equal(note(...targets), "You can keep using the app.", targets.join());
   }
 });
 

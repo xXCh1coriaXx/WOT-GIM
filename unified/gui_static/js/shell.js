@@ -252,6 +252,7 @@ export async function pollGameRunning() {
     const { running } = await apiFetch("/api/game-running");
     if (Boolean(running) !== state.gameRunning) {
       state.gameRunning = Boolean(running);
+      if (state.gameRunning) markOutcomePlayed();
       renderGameStatus();
       renderApplyArea();
     }
@@ -271,6 +272,13 @@ function syncGamePolling(model) {
   }
 }
 
+// Once the player has left for the game, "Start World of Tanks to see them" has done its job.
+export function markOutcomePlayed() {
+  if (!state.lastOutcome?.ok || state.lastOutcome.played) return;
+  state.lastOutcome.played = true;
+  renderApplyArea();
+}
+
 export function startGamePolling({ initialPoll = true } = {}) {
   if (initialPoll) pollGameRunning();
   window.addEventListener("focus", pollGameRunning);
@@ -283,6 +291,8 @@ export function startGamePolling({ initialPoll = true } = {}) {
         renderApplyArea();
       }
       pollGameRunning();
+    } else {
+      markOutcomePlayed();
     }
     syncGamePolling(currentApplyState());
   });
