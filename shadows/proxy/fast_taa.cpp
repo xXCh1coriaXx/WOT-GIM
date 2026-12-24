@@ -398,7 +398,7 @@ void Pass::DispatchResolve(ID3D11DeviceContext* ctx, ID3D11ShaderResourceView* v
     ctx->CSSetUnorderedAccessViews(0, kUavs, next, keep);  // unbinds the constants, so that they can be read
     ctx->CSSetShaderResources(9, 1, &m_constantsSrv);
     ctx->CSSetShader(m_resolveCs, nullptr, 0);
-    ctx->Dispatch((m_historyWidth + 15) / 16, (m_historyHeight + 15) / 16, 1);
+    ctx->Dispatch((m_historyWidth + 7) / 8, (m_historyHeight + 7) / 8, 1);
 
     ctx->CSSetUnorderedAccessViews(0, kUavs, none, keep);  // #10 reads them
     ctx->CSSetShaderResources(0, kSrvs, savedSrv);
