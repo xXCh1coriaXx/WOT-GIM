@@ -516,7 +516,7 @@ def run_fast_taa_test(out_dll: Path, out_test: Path, client: Path) -> None:
     with ZipFile(client / "res" / "packages" / "shaders.pkg") as pkg, \
          ZipFile(BytesIO(pkg.read("shaders/gpu_particles/resolve_oit.10.dx11.fxo"))) as fxo:
         particle_composite = extract_stages(fxo.read("effect"))[4]
-    # V7, V7 with other GPU work before #1, V7 without its textures or its shaders (V5.5.2 stands in), off
+    # V8, V8 with other GPU work before #1, V8 without its textures or its shaders (V5.5.2 stands in), off
     for mode in (1, 2, 3, 4, 0):
         fast = int(mode > 0)
         with TemporaryDirectory(prefix="eu_shadow_proxy_taa_") as tmp_dir:
@@ -535,10 +535,10 @@ def run_fast_taa_test(out_dll: Path, out_test: Path, client: Path) -> None:
             log = (tmp / "eu_shadow_proxy.log").read_text(encoding="ascii")
             if f"FastTAA={fast}" not in log or log.count("TAA pass ") != 4:
                 raise RuntimeError("Proxy did not log the FastTAA setting and its four passes")
-            if fast and f"Fast TAA ready ({'V5.5.2' if mode == 4 else 'V7'})" not in log:
+            if fast and f"Fast TAA ready ({'V5.5.2' if mode == 4 else 'V8'})" not in log:
                 raise RuntimeError("Proxy did not start the expected version of Fast TAA")
             if ("V5.5.2 runs instead" in log) != (mode in (3, 4)):
-                raise RuntimeError("Fast TAA did not fall back to V5.5.2 only when V7 could not be made")
+                raise RuntimeError("Fast TAA did not fall back to V5.5.2 only when V8 could not be made")
             kept = "point" if mode == 1 else "depth"
             if mode in (1, 3, 4) and not all(f"{kept} history {size}" in log for size in ("64x48", "96x64")):
                 raise RuntimeError("Proxy did not follow the new screen size")
