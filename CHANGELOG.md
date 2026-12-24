@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Extended scenery detail** costs less processor time: the shadow index it enlarges is filled with a faster loop, with identical shadows. In two replays each way on one PC, a frame took 5.05 ms instead of 5.32 ms to prepare (4.42 ms with the option off).
+- **Development:** the spike profiler (`Profile=1`) also samples the TBB worker threads, and `ProfileFromFrame` lets it record the start of a battle.
 - **Weaker PCs** (not yet tried on one): on processors without efficient cores, **Efficient cores only** now lowers the priority of the texture threads instead of doing nothing. The app's status reports the same processor layout and worker count the builder uses. The status call no longer re-reads the shadow proxy and its sources every time.
 - **Graphics card:** builds now use the fastest card by default (**Automatic**) instead of the first one Windows lists, which on many laptops is the integrated chip. A card you chose yourself is kept. A saved `0` from before counts as Automatic. The DirectML status no longer reports "not ready" before the PC has been checked.
 - **Fixes:** automatic installation of a single tank no longer stops with an error on a supported game client. On an unsupported client it pauses, as intended. A garage sound that isn't installed no longer counts as an error.
