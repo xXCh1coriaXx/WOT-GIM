@@ -252,21 +252,39 @@ StructuredBuffer<float4> constants : register(t9);
 RWTexture2D<unorm float4> colorOut : register(u0);
 RWTexture2D<uint> depthOut : register(u1);
 RWTexture2D<unorm float4> pointsOut : register(u2);
-static const uint GROUP = 16, SPAN = GROUP + 2;  // as in DispatchResolve()
+#ifndef TAA_GROUP
+#define TAA_GROUP 16
+#endif
+static const uint GROUP = TAA_GROUP, SPAN = GROUP + 2;  // as in DispatchResolve()
 groupshared uint tile[SPAN * SPAN];  // half floats: depth over luma, whose sign says smoke
+#ifdef TAA_UNPACKED  // the same values, converted once instead of at every read
+groupshared float lights[SPAN * SPAN];
+float light(uint i) { return lights[i]; }
+#else
 float light(uint i) { return abs(f16tof32(tile[i])); }
+#endif
 
 // Two by two pixels of the group and its border, from the block's upper left one.
 void fillBlock(uint2 p, int2 corner, float3 toLuma)
 {
     float2 at = (corner + int2(p) + 1) * screen.zw;
+#ifdef TAA_LOADS  // four whole texels instead of three gathers, in the order of a gather
+    int2 last = int2(screen.xy) - 1, lo = clamp(corner + int2(p), 0, last), hi = clamp(corner + int2(p) + 1, 0, last);
+    float3 x = input.Load(int3(lo.x, hi.y, 0)).rgb, y = input.Load(int3(hi, 0)).rgb, z = input.Load(int3(hi.x, lo.y, 0)).rgb, w = input.Load(int3(lo, 0)).rgb;
+    float4 red = float4(x.r, y.r, z.r, w.r), green = float4(x.g, y.g, z.g, w.g), blue = float4(x.b, y.b, z.b, w.b);
+#else
     float4 red = input.GatherRed(pointClamp, at), green = input.GatherGreen(pointClamp, at), blue = input.GatherBlue(pointClamp, at);
+#endif
     float4 root = sqrt(clamp(red * toLuma.x + green * toLuma.y + blue * toLuma.z, 1e-6, 1e9)), l = root / (1 + root);  // a NaN becomes 1e-6
     float4 depths = abs(hiZ.GatherRed(pointClamp, at));
     l = revealage.GatherRed(pointClamp, at) > SMOKY ? -l : l;
     uint4 v = f32tof16(l) | f32tof16(depths) << 16;
     uint i = p.y * SPAN + p.x;
     tile[i] = v.w; tile[i + 1] = v.z; tile[i + SPAN] = v.x; tile[i + SPAN + 1] = v.y;
+#ifdef TAA_UNPACKED
+    l = abs(f16tof32(v));
+    lights[i] = l.w; lights[i + 1] = l.z; lights[i + SPAN] = l.x; lights[i + SPAN + 1] = l.y;
+#endif
 }
 
 // One axis of the 4x4 old points. f = place of this pixel's first point between two old ones, odd = the old one is the second of
