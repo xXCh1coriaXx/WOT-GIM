@@ -248,8 +248,12 @@ void cs_constants()
     constantsOut[4] = float4(sum * dot(upper, 1), sum * dot(lower, 1));
 }
 
-StructuredBuffer<float4> constants : register(t9);  // for ps_output_points
-cbuffer FrameConstants : register(b1) { float4 frame[5]; };  // a copy for cs_resolve: 6% faster there on an RTX 2070 than the structured buffer
+StructuredBuffer<float4> constants : register(t9);
+#ifdef NVIDIA  // cs_resolve reads a copy in a constant buffer: 6% faster on an RTX 2070, same picture. Not timed on AMD.
+cbuffer FrameConstants : register(b1) { float4 frame[5]; };
+#else
+#define frame constants
+#endif
 RWTexture2D<unorm float4> colorOut : register(u0);
 RWTexture2D<uint> depthOut : register(u1);
 RWTexture2D<unorm float4> pointsOut : register(u2);
