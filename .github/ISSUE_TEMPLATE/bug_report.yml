@@ -1,0 +1,40 @@
+name: Bug report
+description: Something in WOT G.I.M doesn't work
+body:
+  - type: markdown
+    attributes:
+      value: Check the FAQ in the README first. Please report one problem at a time.
+  - type: input
+    id: app
+    attributes:
+      label: WOT G.I.M version
+      placeholder: 2.0.0-beta.1
+    validations:
+      required: true
+  - type: input
+    id: game
+    attributes:
+      label: World of Tanks version
+      description: Shown at the top right of the app.
+      placeholder: 2.4.2.2
+    validations:
+      required: true
+  - type: input
+    id: hardware
+    attributes:
+      label: Graphics card and processor
+      placeholder: RTX 2070, i7-10750H
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: What happened, and what did you expect?
+      description: List the steps, and the Graphics options that were on.
+    validations:
+      required: true
+  - type: textarea
+    id: files
+    attributes:
+      label: Diagnostics and screenshots
+      description: "In the app, use Settings → Advanced → Export diagnostics and drop the zip here. It leaves out your Windows user name and home folder, but this page is public, so look through it first."
