@@ -669,6 +669,8 @@ def run_ssr_v34_test(out_dll: Path, out_test: Path, client: Path) -> None:
             log = (tmp / "eu_shadow_proxy.log").read_text(encoding="ascii")
             if f"SSRv34={enabled}, SSRSurfaces={surfaces}, SSRWaterRec={water}," not in log:
                 raise RuntimeError("Proxy did not log the SSRv34 setting")
+            if ("SSR v3.5 water recovery running" in log) != bool(enabled and water):
+                raise RuntimeError(f"SSR v3.5 water recovery {'did not run' if water else 'ran while off'}\n{log}")
             if parts:
                 for line in (
                     "SSR v3.5 ready",
@@ -709,7 +711,7 @@ def run_water_surface_test(out_dll: Path, out_test: Path, client: Path) -> None:
     if known != set(stock):
         raise RuntimeError(f"water_surface_variants.h differs from the client: {len(known - set(stock))} unknown there, "
                            f"{len(set(stock) - known)} missing here")
-    for ssr, water in ((1, 1), (1, 0), (0, 1)):
+    for ssr, surfaces, recovery, water in ((1, 1, 1, 1), (1, 0, 1, 1), (1, 1, 0, 1), (1, 0, 0, 1), (1, 1, 1, 0), (0, 1, 1, 1)):
         with TemporaryDirectory(prefix="eu_shadow_proxy_water_") as tmp_dir:
             tmp = Path(tmp_dir)
             shutil.copy2(out_dll, tmp / "d3d11.dll")
@@ -717,8 +719,10 @@ def run_water_surface_test(out_dll: Path, out_test: Path, client: Path) -> None:
             for i, code in enumerate(stock.values()):
                 (tmp / f"water_{i}.dxbc").write_bytes(code)
             (tmp / "eu_shadow_proxy.ini").write_text(
-                f"[ShadowProxy]\nEnabled=1\nSSRv34={ssr}\nWaterSurfaceShader={water}\nLogLevel=2\n", encoding="ascii")
-            print(f"--- Running WARP test: water surface (SSRv34={ssr}, WaterSurfaceShader={water}) ---")
+                f"[ShadowProxy]\nEnabled=1\nSSRv34={ssr}\nSSRSurfaces={surfaces}\nSSRWaterRec={recovery}\n"
+                f"WaterSurfaceShader={water}\nLogLevel=2\n", encoding="ascii")
+            print(f"--- Running WARP test: water surface (SSRv34={ssr}, SSRSurfaces={surfaces}, SSRWaterRec={recovery}, "
+                  f"WaterSurfaceShader={water}) ---")
             run_cmd([str(tmp / "test_proxy.exe"), "--check-water-surface", str(tmp), str(len(stock))],
                     env={**os.environ, "EU_SHADOW_PROXY_TEST": "1"}, cwd=tmp)
             log = (tmp / "eu_shadow_proxy.log").read_text(encoding="ascii")

@@ -523,6 +523,10 @@ void Pass::DispatchReceivers(ID3D11DeviceContext* ctx) {
     ctx->CSSetUnorderedAccessViews(0, 1, &m_kept[m_turn].uav0, nullptr);
     ctx->CSSetShader(m_csReceivers, nullptr, 0);
     ctx->Dispatch((m_halfW + 7) / 8, (m_halfH + 7) / 8, 1);
+    if (!m_receiversLogged) {
+        m_receiversLogged = true;
+        ProxyLog(2, "SSR v3.5 water recovery running");
+    }
 }
 
 void Pass::DispatchFusedFilter(ID3D11DeviceContext* ctx, MipViews& views, bool isSsr) {
@@ -680,8 +684,8 @@ bool Pass::BeforeDraw(ID3D11Device* device, ID3D11DeviceContext* ctx, Stage stag
             SafeRelease(target);
         }
         m_resolveDone = true;
+        EnsureMipViews(device, m_ssrResource, m_ssrViews, DXGI_FORMAT_R16G16B16A16_FLOAT);  // water recovery reads it too
         if (!surfaces) return false;
-        EnsureMipViews(device, m_ssrResource, m_ssrViews, DXGI_FORMAT_R16G16B16A16_FLOAT);
 
         ctx->PSGetShader(&m_savedPs, nullptr, nullptr);
         ctx->PSGetShaderResources(3, 2, m_savedResolveSrvs);

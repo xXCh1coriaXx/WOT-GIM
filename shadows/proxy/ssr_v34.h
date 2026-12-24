@@ -129,6 +129,7 @@ private:
     bool m_historyValid = false;
     bool m_resetCam = true;
     int m_historyLogged = -1;
+    bool m_receiversLogged = false;
 
     UINT m_fullW = 0;
     UINT m_fullH = 0;
