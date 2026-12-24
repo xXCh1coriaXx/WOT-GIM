@@ -158,6 +158,42 @@ def _collect_vehicle_record(veh, items_cache):
     }
 
 
+def _collect_account_identity():
+    """Collect non-secret account identity for EU inventory tracking (never tokens/emails)."""
+    account_id = ''
+    realm = ''
+    name = ''
+    try:
+        player = BigWorld.player()
+    except Exception:
+        player = None
+    if player is not None:
+        try:
+            db_id = getattr(player, 'databaseID', None)
+            if db_id is not None and int(db_id) > 0:
+                account_id = str(int(db_id))
+        except Exception:
+            account_id = ''
+        try:
+            raw_name = getattr(player, 'name', '') or ''
+            if raw_name:
+                name = str(raw_name).strip()[:64]
+        except Exception:
+            name = ''
+    try:
+        import constants
+        raw_realm = getattr(constants, 'CURRENT_REALM', '') or ''
+        if raw_realm:
+            realm = str(raw_realm).strip().upper()
+    except Exception:
+        realm = ''
+    return {
+        'account_id': account_id,
+        'account_realm': realm,
+        'account_name': name,
+    }
+
+
 def _export_garage():
     global _pending_cb
     _pending_cb = None
@@ -173,8 +209,13 @@ def _export_garage():
                 records.append(rec)
 
         records.sort(key=lambda r: (r['tier'], r['vehicle_dir']))
+        identity = _collect_account_identity()
         payload = {
             'version': 1,
+            'source': 'hangar_mod',
+            'account_id': identity['account_id'],
+            'account_realm': identity['account_realm'],
+            'account_name': identity['account_name'],
             'attachments_available': True,
             'updated_at': int(time.time()),
             'vehicles': records,

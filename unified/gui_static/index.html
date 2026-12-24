@@ -119,6 +119,39 @@
 
         </div>
         <section aria-labelledby="garageTitle" class="garage-fleet">
+          <div class="account-bar" id="accountBar" role="region" aria-label="EU account ownership">
+            <div class="account-bar-main">
+              <span class="pill-badge pill-neutral" id="accountIdentityBadge">Ownership unknown</span>
+              <label class="field-inline" for="accountSelect"><span>EU account</span>
+                <select id="accountSelect" class="select select-sm" disabled>
+                  <option value="">No EU account synced yet</option>
+                </select>
+              </label>
+              <button type="button" class="btn btn-secondary btn-sm" id="btnSyncAccounts">Sync Garage</button>
+            </div>
+            <p class="muted account-identity-note" id="accountIdentityNote" role="status"></p>
+          </div>
+          <section class="discovery-prompt card" id="discoveryPrompt" role="region" aria-labelledby="discoveryTitle" hidden>
+            <div class="discovery-head">
+              <h3 id="discoveryTitle">Garage snapshot ready</h3>
+              <span class="pill-badge pill-amber">EU</span>
+            </div>
+            <p id="discoverySummary"></p>
+            <p class="muted" id="discoveryPreviewList"></p>
+            <div class="action-row">
+              <button type="button" class="btn btn-go btn-sm" id="btnDiscoveryEnable">Enable new vehicles</button>
+              <button type="button" class="btn btn-secondary btn-sm" id="btnDiscoveryReview">Review</button>
+              <button type="button" class="btn btn-ghost btn-sm" id="btnDiscoverySkip">Skip</button>
+            </div>
+          </section>
+          <div class="new-vehicles-notice card" id="newVehiclesNotice" role="status" hidden>
+            <span id="newVehiclesText"></span>
+            <div class="action-row">
+              <button type="button" class="btn btn-secondary btn-sm" id="btnNewVehReview">Review</button>
+              <button type="button" class="btn btn-go btn-sm" id="btnNewVehEnable">Enable</button>
+              <button type="button" class="btn btn-ghost btn-sm" id="btnNewVehSkip">Skip</button>
+            </div>
+          </div>
           <div class="section-row">
             <h3>Your tanks</h3>
             <button type="button" class="btn btn-secondary section-row-action" id="btnGoAddVehicle">+ Add tank</button>
@@ -128,6 +161,9 @@
             <select id="garageNation" class="select select-sm" aria-label="Nation"></select>
             <select id="garageClass" class="select select-sm" aria-label="Class"></select>
             <select id="garageTier" class="select select-sm" aria-label="Tier"></select>
+            <select id="garageOwnership" class="select select-sm" aria-label="Ownership" disabled>
+              <option value="">Ownership unknown</option>
+            </select>
             <select id="garageSort" class="select select-sm" aria-label="Sort your tanks">
               <option value="tier">Highest tier</option>
               <option value="name">Name</option>
@@ -909,6 +945,24 @@
                   </select>
                 </label>
               </section>
+              <section class="card" aria-labelledby="appAutomationTitle">
+                <h3 class="card-title" id="appAutomationTitle">Automation &amp; background processing</h3>
+                <p class="muted">Global for every EU account. Switching accounts only changes ownership views.</p>
+                <div class="choice-row" role="radiogroup" aria-labelledby="appAutomationTitle" id="cfgAutomationMode">
+                  <label class="choice"><input type="radio" name="cfgAutomationMode" value="manual"><span><strong>Manual Apply</strong><small>Default. Nothing builds or installs until you click Apply to game.</small></span></label>
+                  <label class="choice"><input type="radio" name="cfgAutomationMode" value="prepare"><span><strong>Prepare in background</strong><small>Builds eligible vehicles while the game is closed and waits for Apply.</small></span></label>
+                  <label class="choice"><input type="radio" name="cfgAutomationMode" value="auto"><span><strong>Automatic install</strong><small>Opt-in. Installs eligible new vehicles only from your last applied settings when the game is closed and compatible.</small></span></label>
+                </div>
+                <label class="field-inline" for="cfgNewVehiclePolicy"><span>Newly seen vehicles</span>
+                  <select id="cfgNewVehiclePolicy" class="select">
+                    <option value="ask">Ask each time</option>
+                    <option value="enable">Enable automatically (respects exclusions)</option>
+                    <option value="skip">Ignore newly seen vehicles</option>
+                  </select>
+                </label>
+                <label class="toggle-row"><input type="checkbox" role="switch" id="cfgAutoNotifications" checked> Show notifications when background jobs finish or need attention</label>
+                <p class="muted" id="automationBaselineNote" role="status"></p>
+              </section>
               <section class="card" aria-labelledby="appWindowTitle">
                 <h3 class="card-title" id="appWindowTitle">App window</h3>
                 <p class="muted">These only apply when the app opens in its own window, not in a browser tab.</p>
@@ -1056,6 +1110,8 @@
           <div class="drawer-title">
             <span class="status-dot" id="sseDot"></span>
             <span id="activityStatusText">Ready</span>
+            <span class="pill-badge pill-neutral" id="activityModeBadge">Manual</span>
+            <span class="pill-badge pill-amber" id="activityNotifBadge" hidden>0</span>
           </div>
           <div class="drawer-controls">
             <button type="button" class="btn btn-ghost btn-xs" id="btnClearLog" hidden>Clear</button>
@@ -1066,6 +1122,19 @@
         <div class="activity-queue" id="activityQueue" hidden aria-label="Build queue"></div>
 
         <div class="drawer-body" id="drawerBody">
+          <div class="activity-centre" id="activityCentre">
+            <div class="activity-col">
+              <h4>Background jobs</h4>
+              <div id="activityJobsList"><p class="muted">No background jobs recorded yet.</p></div>
+            </div>
+            <div class="activity-col">
+              <div class="activity-col-head">
+                <h4>Notifications</h4>
+                <button type="button" class="btn btn-ghost btn-xs" id="btnMarkNotifsRead">Mark read</button>
+              </div>
+              <div id="activityNotifsList"><p class="muted">No notifications yet.</p></div>
+            </div>
+          </div>
           <div class="log-tail" id="logTail" role="log" aria-live="off" tabindex="0" aria-label="Log"></div>
         </div>
       </section>

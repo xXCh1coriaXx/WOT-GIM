@@ -1,3 +1,4 @@
+import { bindAccountsAndAutomation, loadAccounts, loadAutomation, renderAccountsUI, renderAutomationSettings } from "/static/js/accounts.js";
 import { bindWorkspaces } from "/static/js/workspaces.js";
 import { bindPalette } from "/static/js/modules.js";
 import { state, toast } from "/static/js/state.js";
@@ -154,6 +155,10 @@ import { bindComparisonDialog } from "/static/comparison.js";
     });
     bindComparisonDialog();
     bindEvents();
+    bindAccountsAndAutomation();
+    document.addEventListener("wotgim-draft-changed", () => {
+      import("/static/js/draft.js").then((m) => m.updateApplyArea());
+    });
     bindDeveloperMode();
     setDrawerOpen(false);
     startGamePolling({ initialPoll: false });
@@ -219,6 +224,10 @@ import { bindComparisonDialog } from "/static/comparison.js";
       if (reloaded || !applyStartupTab()) restoreLastTab(boot.uiState);
       renderSetup({ skipApply: true });
       renderAll();
+      renderAccountsUI();
+      renderAutomationSettings();
+      loadAccounts();
+      loadAutomation();
       bindWorkspaces(boot.uiState || {});
       replaceHistoryState();
       setBootStep("render", "done", "Ready");

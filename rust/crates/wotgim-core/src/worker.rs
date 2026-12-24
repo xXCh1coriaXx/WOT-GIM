@@ -131,6 +131,23 @@ impl JobManager {
         self.inner.lock().map(|g| g.running).unwrap_or(false)
     }
 
+    pub fn tray_summary(&self) -> Option<String> {
+        let g = self.inner.lock().ok()?;
+        if !g.running {
+            return None;
+        }
+        let job = g
+            .jobs
+            .iter()
+            .find(|j| j.status == "running")
+            .or_else(|| g.jobs.first())?;
+        if job.percent > 0 {
+            Some(format!("{} ({}%)", job.label, job.percent))
+        } else {
+            Some(format!("{}…", job.label))
+        }
+    }
+
     pub fn state(&self) -> Value {
         let g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         json!({
@@ -257,6 +274,17 @@ impl JobManager {
         config_path: PathBuf,
         worker_args: Vec<String>,
     ) -> bool {
+        self.start_worker_job_with_hook(label, target, config_path, worker_args, None)
+    }
+
+    pub fn start_worker_job_with_hook(
+        &self,
+        label: String,
+        target: Option<String>,
+        config_path: PathBuf,
+        worker_args: Vec<String>,
+        on_finish: Option<Arc<dyn Fn(bool, bool, &str) + Send + Sync>>,
+    ) -> bool {
         let (job_id, queue_snap) = {
             let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             if g.running || g.closing {
@@ -288,7 +316,10 @@ impl JobManager {
         self.emit("queue", &queue_snap);
         let mgr = self.clone();
         thread::spawn(move || {
-            mgr.run_worker_thread(job_id, label, config_path, worker_args);
+            let outcome = mgr.run_worker_thread_result(job_id, label, config_path, worker_args);
+            if let Some(hook) = on_finish {
+                hook(outcome.0, outcome.1, &outcome.2);
+            }
         });
         true
     }
@@ -388,13 +419,13 @@ impl JobManager {
         self.emit("queue", &snap);
     }
 
-    fn run_worker_thread(
+    fn run_worker_thread_result(
         &self,
         job_id: u64,
         label: String,
         config_path: PathBuf,
         worker_args: Vec<String>,
-    ) {
+    ) -> (bool, bool, String) {
         let python = find_python_executable(&self.app_root);
         let mut cmd = Command::new(&python);
         cmd.arg("-u")
@@ -427,7 +458,7 @@ impl JobManager {
                     &format!("Could not start Python worker ({python}): {err}"),
                     None,
                 );
-                return;
+                return (false, false, format!("Could not start Python worker ({python}): {err}"));
             }
         };
 
@@ -600,6 +631,7 @@ impl JobManager {
 
         if let Some((err_msg, cancelled)) = final_error {
             self.finish_job(job_id, false, cancelled, &err_msg, None);
+            (false, cancelled, err_msg)
         } else if let Some(res) = final_result {
             let ok = res.get("ok").and_then(|v| v.as_bool()).unwrap_or(exit_code == 0);
             let msg = res
@@ -608,18 +640,19 @@ impl JobManager {
                 .unwrap_or(&label)
                 .to_string();
             self.finish_job(job_id, ok, false, &msg, Some(res));
+            (ok, false, msg)
         } else if exit_code == 2 {
-            self.finish_job(job_id, false, true, "Cancelled", None);
+            let msg = "Cancelled".to_string();
+            self.finish_job(job_id, false, true, &msg, None);
+            (false, true, msg)
         } else if exit_code == 0 {
-            self.finish_job(job_id, true, false, &format!("{label} finished"), None);
+            let msg = format!("{label} finished");
+            self.finish_job(job_id, true, false, &msg, None);
+            (true, false, msg)
         } else {
-            self.finish_job(
-                job_id,
-                false,
-                false,
-                &format!("{label} exited with code {exit_code}"),
-                None,
-            );
+            let msg = format!("{label} exited with code {exit_code}");
+            self.finish_job(job_id, false, false, &msg, None);
+            (false, false, msg)
         }
     }
 

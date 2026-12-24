@@ -1,5 +1,6 @@
 //! Pure-Rust core engine for WOT G.I.M (zero UI dependency).
 
+pub mod accounts;
 pub mod config;
 pub mod dds;
 pub mod error;

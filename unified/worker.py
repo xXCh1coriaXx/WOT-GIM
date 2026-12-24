@@ -942,6 +942,110 @@ def _run_cache_check(args: argparse.Namespace, emitter: _JsonLineEmitter, cancel
     return 0
 
 
+def _run_delta_job(
+    args: argparse.Namespace,
+    emitter: _JsonLineEmitter,
+    cancel_event: threading.Event,
+    *,
+    install: bool,
+) -> int:
+    """Build (and optionally install) ONLY the explicitly scoped delta tank(s) from the isolated config."""
+    from textures.scripts.wot_common import tank_meta_id
+    from textures.scripts.wot_discovery import CONFIG_IO_LOCK, detect_client_paths
+    from textures.scripts.wot_lock import remove_stale_build_temp_files
+    from unified.core.publish import Package, deploy_subjob, meta_owner
+    from unified.unified_core import (
+        ClientDeploymentTarget,
+        ensure_unified_config,
+        mutation_lock,
+        resolve_albedo_tank_specs,
+    )
+
+    requested = [str(t).strip() for t in (args.tank or []) if str(t).strip()]
+    if not requested:
+        emitter.emit("error", message="No delta vehicles specified.", code="validation_error", cancelled=False)
+        return 1
+
+    with CONFIG_IO_LOCK:
+        cfg = ensure_unified_config(args.config)
+    paths = _runtime_paths(cfg)
+    out_dir = paths["out_dir"]
+    game_dir = cfg.get("game_dir") or ""
+    client_info = detect_client_paths(game_dir)
+    if not client_info.get("valid"):
+        emitter.emit("error", message=f"World of Tanks isn't in the game folder: {game_dir}", code="client_invalid", cancelled=False)
+        return 1
+
+    if install:
+        from shadows import profile_apply as spg
+
+        if not spg.check_client(Path(game_dir)).match:
+            emitter.emit(
+                "error",
+                message="Paused: game client version is not compatible with automatic installation.",
+                code="client_incompatible",
+                cancelled=False,
+            )
+            return 1
+        spg.ensure_game_closed()
+
+    deployment = ClientDeploymentTarget.capture(game_dir)
+    all_specs = resolve_albedo_tank_specs(cfg, game_dir)
+    delta_keys = [k for k in dict.fromkeys(requested) if k in all_specs]
+    if not delta_keys:
+        emitter.emit("error", message="Requested delta vehicle(s) are missing or disabled.", code="validation_error", cancelled=False)
+        return 1
+
+    ops = _build_runtime(cfg, deployment)
+    balanced = ops["balanced_cpu"](len(delta_keys))
+    subjobs: list[tuple] = []
+    for t_key in delta_keys:
+        t_label = all_specs[t_key].get("display_name") or t_key
+        subjobs.append((t_label, t_key, lambda pcb, ce, k=t_key, cw=balanced: ops["build_tank"](k, pcb, ce, cpu_workers=cw)))
+
+    if install:
+        packages = [
+            Package(
+                all_specs[k]["wotmod"],
+                os.path.join(out_dir, all_specs[k]["wotmod"]),
+                meta_owner(tank_meta_id(k)),
+            )
+            for k in delta_keys
+        ]
+        subjobs.append(deploy_subjob(
+            deployment,
+            out_dir,
+            packages,
+            plan=None,
+            depends_on=[item[1] for item in subjobs],
+            native=None,
+        ))
+
+    with mutation_lock(game_dir, out_dir):
+        remove_stale_build_temp_files(out_dir)
+        res = _run_subjobs(subjobs, emitter, cancel_event)
+
+    if res["cancelled"] or cancel_event.is_set():
+        emitter.emit("error", message="Background job cancelled", code="cancelled", cancelled=True)
+        return 2
+    if res["errors"]:
+        msg = res["errors"][0] if len(res["errors"]) == 1 else "Some background steps failed. The log has the details."
+        emitter.emit("error", message=msg, code="runtime_error", cancelled=False)
+        return 1
+    names = ", ".join(all_specs[k].get("display_name") or k for k in delta_keys)
+    msg = f"Automatically installed {names}" if install else f"Prepared {names} in the background"
+    emitter.emit(
+        "result",
+        ok=True,
+        already_synced=False,
+        installed=install,
+        delta_tanks=delta_keys,
+        message=msg,
+        data_cache_refreshed=res["data_cache_refreshed"],
+    )
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="python -m unified.worker", description="WOT G.I.M headless worker")
     parser.add_argument("--config", default=DEFAULT_CONFIG_PATH, help="Path to config.json")
@@ -960,6 +1064,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_build.add_argument("--target", default="all")
     p_build.add_argument("--mark", dest="mark", action="store_true", default=None)
     p_build.add_argument("--no-mark", dest="mark", action="store_false")
+
+    p_prep_d = sub.add_parser("prepare-delta", help="Build only scoped delta vehicle(s) without installing")
+    p_prep_d.add_argument("--tank", action="append", required=True)
+
+    p_app_d = sub.add_parser("apply-delta", help="Build and install only scoped delta vehicle(s)")
+    p_app_d.add_argument("--tank", action="append", required=True)
 
     p_verify = sub.add_parser("verify", help="Verify installation")
     p_verify.add_argument("--game-dir", default=None)
@@ -1069,6 +1179,10 @@ def main(argv: list[str] | None = None) -> int:
             rc = _run_apply_core(args, emitter, cancel_event)
         elif cmd == "build":
             rc = _run_build(args, emitter, cancel_event)
+        elif cmd == "prepare-delta":
+            rc = _run_delta_job(args, emitter, cancel_event, install=False)
+        elif cmd == "apply-delta":
+            rc = _run_delta_job(args, emitter, cancel_event, install=True)
         elif cmd == "verify":
             rc = _run_verify(args, emitter)
         elif cmd == "stock":

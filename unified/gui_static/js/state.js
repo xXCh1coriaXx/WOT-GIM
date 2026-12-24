@@ -21,6 +21,8 @@ export const state = {
   catalogFilters: { nations: new Set(), tiers: new Set(), classes: new Set() },
   catalogGarageOnly: true,
   garage: null,
+  accounts: null,
+  automation: null,
   vehicleView: "mine",
   catalogReturnTo: "tanks",
   activeVehicle: "",

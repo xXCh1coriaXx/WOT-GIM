@@ -15,6 +15,14 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use wotgim_core::accounts::{
+    acknowledge_account_discovery, build_accounts_summary, build_isolated_delta_config,
+    dismiss_automation_job, load_applied_config, load_automation_state, mark_notifications_read,
+    parse_account_identity, push_notification, read_automation_prefs, record_automation_job,
+    record_delta_applied_tanks, recover_interrupted_automation_jobs, save_applied_config,
+    select_active_account, set_manual_exclusion, snapshot_staleness, sync_snapshot_into_accounts,
+    unix_now, update_automation_job,
+};
 use wotgim_core::config::{
     config_io_lock, config_revision, effective_camo_scale, effective_tank_am_scale,
     effective_tank_anm_scale, fixed_models_json, hex_lower, list_installed_models,
@@ -43,7 +51,8 @@ use wotgim_core::replays::{
 use wotgim_core::schema::{config_texture_schema, graphics_schema_json};
 use wotgim_core::status::{
     bootstrap_payload_result, clean_stale_version_packages, equipped_styles, get_unified_status,
-    git_info_fast, invalidate_garage_cache, invalidate_storage_usage_cache, match_garage_snapshot,
+    git_info_fast, invalidate_garage_cache, invalidate_storage_usage_cache,
+    is_client_patch_compatible, load_garage_snapshot_with_status, match_garage_snapshot,
     native_compute_info, renderdoc_ready, replay_studio_status, setup_assessment,
     stale_version_packages, storage_payload,
 };
@@ -68,6 +77,7 @@ pub trait HostCallbacks: Send + Sync {
     fn request_quit(&self);
     fn browse_folder(&self, initial_dir: &str, title: &str) -> String;
     fn browse_replay(&self, initial_dir: &str) -> String;
+    fn notify(&self, _title: &str, _message: &str) {}
 }
 
 pub struct HeadlessCallbacks {
@@ -193,6 +203,7 @@ impl LoopbackServer {
         let _ = listener.set_nonblocking(false);
 
         let static_dir = app_root.join("unified").join("gui_static");
+        recover_interrupted_automation_jobs(&data_root);
         wotgim_core::pkg_index::set_attachment_resolver(&app_root, &config_path);
         let state = Arc::new(ServerState {
             port: bound_port,
@@ -708,7 +719,7 @@ fn serve_static(req: &HttpRequest, stream: &mut TcpStream, state: &ServerState, 
 fn dispatch_request(
     req: &HttpRequest,
     stream: &mut TcpStream,
-    state: &ServerState,
+    state: &Arc<ServerState>,
     close: bool,
 ) -> bool {
     let gzip = accepts_gzip(req);
@@ -765,6 +776,328 @@ fn engineering(state: &ServerState, request: &Value) -> Option<Value> {
         &state.app_root, &state.config_path, &["engineering"], Some(request),
     ).ok()?;
     reply.get("data").cloned().filter(|_| developer_enabled(state))
+}
+
+fn accounts_payload(state: &ServerState, cfg: &Value, reconcile: bool) -> (Value, Vec<String>) {
+    let (snap_opt, snap_status) = load_garage_snapshot_with_status();
+    if reconcile {
+        let res = sync_snapshot_into_accounts(&state.data_root, snap_opt.as_ref(), snap_status, cfg);
+        let summary = build_accounts_summary(
+            &state.data_root,
+            cfg,
+            &res.snapshot_status,
+            &res.identity,
+            res.stale,
+            &res.stale_reason,
+        );
+        return (summary, res.newly_seen_dirs);
+    }
+    let identity = parse_account_identity(snap_opt.as_ref());
+    let (stale, stale_reason) = snapshot_staleness(
+        snap_opt.as_ref().and_then(|s| s.get("updated_at")),
+        unix_now(),
+    );
+    let summary = build_accounts_summary(
+        &state.data_root,
+        cfg,
+        snap_status,
+        &identity,
+        stale,
+        &stale_reason,
+    );
+    (summary, Vec::new())
+}
+
+fn automation_payload(state: &ServerState, cfg: &Value) -> Value {
+    let (mode, policy, notifications) = read_automation_prefs(cfg);
+    let auto_st = load_automation_state(&state.data_root);
+    let jobs = auto_st.get("jobs").cloned().unwrap_or_else(|| json!([]));
+    let notifs = auto_st
+        .get("notifications")
+        .cloned()
+        .unwrap_or_else(|| json!([]));
+    let unread = notifs
+        .as_array()
+        .map(|arr| {
+            arr.iter()
+                .filter(|n| n.get("read").and_then(|v| v.as_bool()) != Some(true))
+                .count()
+        })
+        .unwrap_or(0);
+    let game_dir = cfg.get("game_dir").and_then(|v| v.as_str()).unwrap_or("");
+    let client_ok = detect_client_paths(game_dir).valid;
+    let client_compatible = client_ok && is_client_patch_compatible(game_dir, &state.app_root);
+    let (snap_opt, snap_status) = load_garage_snapshot_with_status();
+    let identity = parse_account_identity(snap_opt.as_ref());
+    let (stale, stale_reason) = snapshot_staleness(
+        snap_opt.as_ref().and_then(|s| s.get("updated_at")),
+        unix_now(),
+    );
+    json!({
+        "mode": mode,
+        "new_vehicle_policy": policy,
+        "notifications": notifications,
+        "has_applied_baseline": load_applied_config(&state.data_root).is_some(),
+        "game_running": is_wot_running(),
+        "client_valid": client_ok,
+        "client_compatible": client_compatible,
+        "identity": identity,
+        "snapshot_status": snap_status,
+        "snapshot_stale": stale,
+        "snapshot_stale_reason": stale_reason,
+        "jobs": jobs,
+        "notifications_list": notifs,
+        "unread_notifications": unread,
+        "active_job_running": state.job_mgr.is_running(),
+    })
+}
+
+fn emit_notification(state: &ServerState, level: &str, title: &str, message: &str, enabled: bool) {
+    if let Some(item) = push_notification(&state.data_root, level, title, message, enabled) {
+        state.job_mgr.emit("notification", &item);
+        state.callbacks.notify(title, message);
+    }
+}
+
+fn start_or_pause_delta_job(
+    state: &Arc<ServerState>,
+    cfg: &Value,
+    requested_mode: &str,
+    tank_keys: Vec<String>,
+    existing_job_id: Option<String>,
+) -> Value {
+    let (_cfg_mode, _policy, notifications) = read_automation_prefs(cfg);
+    let mode = match requested_mode {
+        "auto" => "auto",
+        _ => "prepare",
+    };
+    let kind = if mode == "auto" {
+        "auto_install"
+    } else {
+        "prepare"
+    };
+    let clean_keys: Vec<String> = tank_keys
+        .into_iter()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .collect();
+    let labels: Vec<String> = clean_keys
+        .iter()
+        .map(|k| {
+            cfg.get("tanks")
+                .and_then(|v| v.as_array())
+                .and_then(|arr| {
+                    arr.iter().find(|t| {
+                        t.as_object()
+                            .map(|o| tank_key_for(o) == *k)
+                            .unwrap_or(false)
+                    })
+                })
+                .and_then(|t| t.get("display_name").and_then(|v| v.as_str()))
+                .unwrap_or(k.as_str())
+                .to_string()
+        })
+        .collect();
+    let job_id = existing_job_id
+        .unwrap_or_else(|| format!("auto-{}-{}", unix_now(), clean_keys.join("_")));
+
+    let pause = |code: &str, reason: &str| -> Value {
+        let mut m = Map::new();
+        m.insert("id".into(), json!(job_id));
+        m.insert("kind".into(), json!(kind));
+        m.insert("mode".into(), json!(mode));
+        m.insert("status".into(), json!("paused"));
+        m.insert("target_tanks".into(), json!(clean_keys));
+        m.insert("labels".into(), json!(labels));
+        m.insert("percent".into(), json!(0));
+        m.insert("reason_code".into(), json!(code));
+        m.insert("reason".into(), json!(reason));
+        m.insert("error".into(), Value::Null);
+        let saved = record_automation_job(&state.data_root, m).unwrap_or_else(|_| json!({}));
+        state.job_mgr.emit("automation", &saved);
+        saved
+    };
+
+    if clean_keys.is_empty() {
+        return pause("no_targets", "Paused: no eligible vehicles to process.");
+    }
+    let (snap_opt, snap_status) = load_garage_snapshot_with_status();
+    let identity = parse_account_identity(snap_opt.as_ref());
+    if snap_status != "ok" || !identity.reliable {
+        return pause(
+            "identity_unreliable",
+            "Paused: reliable World of Tanks EU account identity is required.",
+        );
+    }
+    let (stale, stale_reason) = snapshot_staleness(
+        snap_opt.as_ref().and_then(|s| s.get("updated_at")),
+        unix_now(),
+    );
+    if stale {
+        return pause("snapshot_stale", &format!("Paused: {stale_reason}"));
+    }
+    let game_dir = cfg.get("game_dir").and_then(|v| v.as_str()).unwrap_or("");
+    if !detect_client_paths(game_dir).valid {
+        return pause("client_invalid", "Paused: World of Tanks game folder is not valid.");
+    }
+    if mode == "auto" {
+        if is_wot_running() {
+            return pause(
+                "game_running",
+                "Paused: close World of Tanks to install automatically.",
+            );
+        }
+        if !is_client_patch_compatible(game_dir, &state.app_root) {
+            return pause(
+                "client_incompatible",
+                "Paused: game client version is not compatible with automatic installation.",
+            );
+        }
+        let mods_dir = detect_client_paths(game_dir).mods_dir;
+        let health = wotgim_core::install_health::install_health(game_dir, &mods_dir);
+        if health
+            .get("problems")
+            .and_then(|v| v.as_array())
+            .is_some_and(|p| p.iter().any(|x| x.as_str().unwrap_or("").to_ascii_lowercase().contains("interrupted")))
+        {
+            return pause(
+                "install_interrupted",
+                "Paused: a previous install was interrupted. Apply manually to recover.",
+            );
+        }
+    }
+    if state.job_mgr.is_running() {
+        return pause(
+            "job_busy",
+            "Paused: waiting for the active job to finish.",
+        );
+    }
+
+    // Build isolated config strictly from last applied baseline + eligible delta tanks.
+    let isolated_cfg = match build_isolated_delta_config(&state.data_root, cfg, &clean_keys) {
+        Ok(c) => c,
+        Err(reason) => return pause("missing_applied_baseline", &format!("Paused: {reason}")),
+    };
+    let tmp_cfg_path = state
+        .data_root
+        .join(format!(".delta-{job_id}.json"));
+    if let Err(e) = save_config_atomic(&tmp_cfg_path, &isolated_cfg) {
+        return pause("isolation_failed", &format!("Paused: could not isolate config: {e}"));
+    }
+
+    let mut rec = Map::new();
+    rec.insert("id".into(), json!(job_id));
+    rec.insert("kind".into(), json!(kind));
+    rec.insert("mode".into(), json!(mode));
+    rec.insert("status".into(), json!("running"));
+    rec.insert("target_tanks".into(), json!(clean_keys));
+    rec.insert("labels".into(), json!(labels));
+    rec.insert("percent".into(), json!(0));
+    rec.insert("reason_code".into(), Value::Null);
+    rec.insert("reason".into(), Value::Null);
+    rec.insert("error".into(), Value::Null);
+    let saved_rec = record_automation_job(&state.data_root, rec).unwrap_or_else(|_| json!({}));
+    state.job_mgr.emit("automation", &saved_rec);
+
+    let mut args = vec![if mode == "auto" {
+        "apply-delta".to_string()
+    } else {
+        "prepare-delta".to_string()
+    }];
+    for k in &clean_keys {
+        args.push("--tank".to_string());
+        args.push(k.clone());
+    }
+    let job_label = if mode == "auto" {
+        format!("Auto-install {}", labels.join(", "))
+    } else {
+        format!("Prepare {}", labels.join(", "))
+    };
+    let hook_state = state.clone();
+    let hook_job_id = job_id.clone();
+    let hook_tmp = tmp_cfg_path.clone();
+    let hook_keys = clean_keys.clone();
+    let hook_labels = labels.clone();
+    let hook_iso = isolated_cfg;
+    let is_auto = mode == "auto";
+    let started = state.job_mgr.start_worker_job_with_hook(
+        job_label,
+        Some(if is_auto {
+            "auto_delta".to_string()
+        } else {
+            "prepare_delta".to_string()
+        }),
+        tmp_cfg_path.clone(),
+        args,
+        Some(Arc::new(move |ok: bool, cancelled: bool, msg: &str| {
+            let _ = fs::remove_file(&hook_tmp);
+            if ok && is_auto {
+                let _ = record_delta_applied_tanks(&hook_state.data_root, &hook_iso, &hook_keys);
+            }
+            let updated = update_automation_job(&hook_state.data_root, &hook_job_id, |obj| {
+                if ok {
+                    obj.insert(
+                        "status".into(),
+                        json!(if is_auto { "done" } else { "ready_to_apply" }),
+                    );
+                    obj.insert("percent".into(), json!(100));
+                    obj.insert("reason_code".into(), Value::Null);
+                    obj.insert(
+                        "reason".into(),
+                        json!(if is_auto {
+                            "Installed automatically from last applied settings."
+                        } else {
+                            "Prepared in the background. Apply to game when ready."
+                        }),
+                    );
+                    obj.insert("error".into(), Value::Null);
+                } else if cancelled {
+                    obj.insert("status".into(), json!("paused"));
+                    obj.insert("reason_code".into(), json!("cancelled"));
+                    obj.insert("reason".into(), json!("Paused: cancelled by user. Retry to continue."));
+                    obj.insert("error".into(), Value::Null);
+                } else {
+                    obj.insert("status".into(), json!("failed"));
+                    obj.insert("reason_code".into(), json!("worker_error"));
+                    obj.insert("reason".into(), json!(msg));
+                    obj.insert("error".into(), json!(msg));
+                }
+            });
+            if let Some(u) = updated {
+                hook_state.job_mgr.emit("automation", &u);
+            }
+            let names = hook_labels.join(", ");
+            if ok {
+                let title = if is_auto {
+                    "Automatic install finished"
+                } else {
+                    "Background preparation ready"
+                };
+                let body = if is_auto {
+                    format!("{names} installed using last applied settings.")
+                } else {
+                    format!("{names} prepared in the background. Apply when ready.")
+                };
+                emit_notification(&hook_state, "ok", title, &body, notifications);
+            } else if !cancelled {
+                emit_notification(
+                    &hook_state,
+                    "err",
+                    "Background job needs attention",
+                    &format!("{names}: {msg}"),
+                    notifications,
+                );
+            }
+        })),
+    );
+    if !started {
+        let _ = fs::remove_file(&tmp_cfg_path);
+        return pause(
+            "job_busy",
+            "Paused: waiting for the active job to finish.",
+        );
+    }
+    saved_rec
 }
 
 fn handle_get(
@@ -1015,6 +1348,23 @@ fn handle_get(
             }
             let game_dir = cfg.get("game_dir").and_then(|v| v.as_str()).unwrap_or("");
             send_json(stream, 200, &match_garage_snapshot(game_dir), gzip, close)
+        }
+
+        "/api/accounts" => {
+            let cfg = match load_canonical_config(&state.config_path) {
+                Ok(c) => c,
+                Err(err) => return send_json(stream, 400, &json!({"error": err}), false, close),
+            };
+            let (summary, _) = accounts_payload(state, &cfg, true);
+            send_json(stream, 200, &summary, gzip, close)
+        }
+
+        "/api/automation" => {
+            let cfg = match load_canonical_config(&state.config_path) {
+                Ok(c) => c,
+                Err(err) => return send_json(stream, 400, &json!({"error": err}), false, close),
+            };
+            send_json(stream, 200, &automation_payload(state, &cfg), gzip, close)
         }
 
         "/api/vehicle-facts" => {
@@ -1665,7 +2015,7 @@ fn handle_mutating(
     req: &HttpRequest,
     payload: &Value,
     stream: &mut TcpStream,
-    state: &ServerState,
+    state: &Arc<ServerState>,
     gzip: bool,
     close: bool,
 ) -> bool {
@@ -1951,13 +2301,15 @@ fn handle_mutating(
         }
 
         ("POST", "/api/actions/apply-core") => {
-            if let Ok(cfg) = load_canonical_config(&state.config_path) {
-                let paths = resolve_storage_paths(&cfg, &state.data_root);
+            let cfg_snap = load_canonical_config(&state.config_path).ok();
+            if let Some(ref cfg) = cfg_snap {
+                let paths = resolve_storage_paths(cfg, &state.data_root);
                 let game_dir = cfg.get("game_dir").and_then(|v| v.as_str()).unwrap_or("");
-                let st = get_unified_status(game_dir, &paths.out_dir, &cfg, &state.app_root, false);
+                let st = get_unified_status(game_dir, &paths.out_dir, cfg, &state.app_root, false);
                 let total = st["sync_plan"]["total_actions"].as_u64().unwrap_or(1);
                 let force = payload.get("force").and_then(|v| v.as_bool()).unwrap_or(false);
                 if total == 0 && !force {
+                    let _ = save_applied_config(&state.data_root, cfg);
                     return send_json(stream, 200, &json!({"ok": true, "already_synced": true}), false, close);
                 }
             }
@@ -1965,16 +2317,234 @@ fn handle_mutating(
             if let Some(b) = payload.get("apply_native").and_then(|v| v.as_bool()) {
                 args.push(if b { "--apply-native" } else { "--no-apply-native" }.to_string());
             }
-            if state.job_mgr.start_worker_job(
+            let hook_state = state.clone();
+            let hook_cfg = cfg_snap.clone();
+            let notify_on = cfg_snap
+                .as_ref()
+                .map(|c| read_automation_prefs(c).2)
+                .unwrap_or(true);
+            if state.job_mgr.start_worker_job_with_hook(
                 "Apply to game".to_string(),
                 Some("apply".to_string()),
                 state.config_path.clone(),
                 args,
+                Some(Arc::new(move |ok: bool, cancelled: bool, msg: &str| {
+                    if ok {
+                        if let Some(ref c) = hook_cfg {
+                            let _ = save_applied_config(&hook_state.data_root, c);
+                        }
+                        emit_notification(&hook_state, "ok", "Apply finished", "Your changes are now in World of Tanks.", notify_on);
+                    } else if !cancelled {
+                        emit_notification(&hook_state, "err", "Apply failed", msg, notify_on);
+                    }
+                })),
             ) {
                 send_json(stream, 202, &json!({"ok": true, "started": "apply"}), false, close)
             } else {
                 send_json(stream, 409, &json!({"error": "Another job is already running"}), false, close)
             }
+        }
+
+        ("POST", "/api/accounts/sync") => {
+            invalidate_garage_cache();
+            let cfg = match load_canonical_config(&state.config_path) {
+                Ok(c) => c,
+                Err(err) => return send_json(stream, 400, &json!({"error": err}), false, close),
+            };
+            let (mut summary, newly_seen) = accounts_payload(state, &cfg, true);
+            let (auto_mode, policy, _notifs) = read_automation_prefs(&cfg);
+            let mut auto_job = Value::Null;
+            let mut updated_cfg = None;
+            if !newly_seen.is_empty() && policy != "ask" {
+                let active_id = summary
+                    .get("active_account_id")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                let choice = if policy == "enable" { "enable" } else { "skip" };
+                if let Ok(ack) = acknowledge_account_discovery(
+                    &state.data_root,
+                    &active_id,
+                    choice,
+                    Some(&newly_seen),
+                    &cfg,
+                    &state.config_path,
+                ) {
+                    updated_cfg = ack.updated_config;
+                    if policy == "enable" && !ack.added_tank_keys.is_empty() && auto_mode != "manual" {
+                        let target_cfg = updated_cfg.as_ref().unwrap_or(&cfg);
+                        auto_job = start_or_pause_delta_job(state, target_cfg, &auto_mode, ack.added_tank_keys, None);
+                    }
+                    let cfg_for_sum = updated_cfg.as_ref().unwrap_or(&cfg);
+                    summary = accounts_payload(state, cfg_for_sum, false).0;
+                }
+            }
+            send_json(
+                stream,
+                200,
+                &json!({
+                    "ok": true,
+                    "accounts": summary,
+                    "newly_seen": newly_seen,
+                    "automation_job": auto_job,
+                    "config": updated_cfg,
+                    "revision": updated_cfg.as_ref().map(config_revision),
+                }),
+                gzip,
+                close,
+            )
+        }
+
+        ("POST", "/api/accounts/select") => {
+            let aid = payload.get("account_id").and_then(|v| v.as_str()).unwrap_or("");
+            if let Err(e) = select_active_account(&state.data_root, aid) {
+                return send_json(stream, 400, &json!({"error": e}), false, close);
+            }
+            let cfg = match load_canonical_config(&state.config_path) {
+                Ok(c) => c,
+                Err(err) => return send_json(stream, 400, &json!({"error": err}), false, close),
+            };
+            let (summary, _) = accounts_payload(state, &cfg, false);
+            // Switching accounts changes ownership view ONLY; never triggers a rebuild.
+            send_json(stream, 200, &json!({"ok": true, "accounts": summary}), gzip, close)
+        }
+
+        ("POST", "/api/accounts/discovery") => {
+            let _lock = config_io_lock().lock().unwrap_or_else(|e| e.into_inner());
+            let cfg = match load_canonical_config(&state.config_path) {
+                Ok(c) => c,
+                Err(err) => return send_json(stream, 400, &json!({"error": err}), false, close),
+            };
+            let aid = payload.get("account_id").and_then(|v| v.as_str()).unwrap_or("");
+            let choice = payload.get("choice").and_then(|v| v.as_str()).unwrap_or("");
+            let filter_dirs: Option<Vec<String>> = payload
+                .get("vehicle_dirs")
+                .and_then(|v| v.as_array())
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(|x| x.as_str().map(|s| s.to_string()))
+                        .collect()
+                });
+            let ack = match acknowledge_account_discovery(
+                &state.data_root,
+                aid,
+                choice,
+                filter_dirs.as_deref(),
+                &cfg,
+                &state.config_path,
+            ) {
+                Ok(a) => a,
+                Err(e) => return send_json(stream, 400, &json!({"error": e}), false, close),
+            };
+            let next_cfg = ack.updated_config.clone().unwrap_or_else(|| cfg.clone());
+            let (auto_mode, _, _) = read_automation_prefs(&next_cfg);
+            let mut auto_job = Value::Null;
+            if ack.choice == "enable" && !ack.added_tank_keys.is_empty() && auto_mode != "manual" {
+                auto_job = start_or_pause_delta_job(
+                    state,
+                    &next_cfg,
+                    &auto_mode,
+                    ack.added_tank_keys.clone(),
+                    None,
+                );
+            }
+            let (summary, _) = accounts_payload(state, &next_cfg, false);
+            send_json(
+                stream,
+                200,
+                &json!({
+                    "ok": true,
+                    "choice": ack.choice,
+                    "added_tank_keys": ack.added_tank_keys,
+                    "added_labels": ack.added_labels,
+                    "accounts": summary,
+                    "automation_job": auto_job,
+                    "config": ack.updated_config,
+                    "revision": ack.updated_config.as_ref().map(config_revision),
+                }),
+                gzip,
+                close,
+            )
+        }
+
+        ("POST", "/api/accounts/exclude") => {
+            let vdir = payload.get("vehicle_dir").and_then(|v| v.as_str()).unwrap_or("");
+            let excl = payload.get("excluded").and_then(|v| v.as_bool()).unwrap_or(true);
+            if let Err(e) = set_manual_exclusion(&state.data_root, vdir, excl) {
+                return send_json(stream, 400, &json!({"error": e}), false, close);
+            }
+            let cfg = match load_canonical_config(&state.config_path) {
+                Ok(c) => c,
+                Err(err) => return send_json(stream, 400, &json!({"error": err}), false, close),
+            };
+            let (summary, _) = accounts_payload(state, &cfg, false);
+            send_json(stream, 200, &json!({"ok": true, "accounts": summary}), gzip, close)
+        }
+
+        ("POST", "/api/automation/run") => {
+            let cfg = match load_canonical_config(&state.config_path) {
+                Ok(c) => c,
+                Err(err) => return send_json(stream, 400, &json!({"error": err}), false, close),
+            };
+            let keys: Vec<String> = payload
+                .get("tank_keys")
+                .and_then(|v| v.as_array())
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(|v| v.as_str().map(|s| s.to_string()))
+                        .collect()
+                })
+                .unwrap_or_default();
+            let req_mode = payload
+                .get("mode")
+                .and_then(|v| v.as_str())
+                .unwrap_or_else(|| {
+                    match read_automation_prefs(&cfg).0.as_str() {
+                        "auto" => "auto",
+                        _ => "prepare",
+                    }
+                });
+            let job = start_or_pause_delta_job(state, &cfg, req_mode, keys, None);
+            send_json(stream, 200, &json!({"ok": true, "job": job, "automation": automation_payload(state, &cfg)}), gzip, close)
+        }
+
+        ("POST", "/api/automation/retry") => {
+            let id = payload.get("id").and_then(|v| v.as_str()).unwrap_or("");
+            let cfg = match load_canonical_config(&state.config_path) {
+                Ok(c) => c,
+                Err(err) => return send_json(stream, 400, &json!({"error": err}), false, close),
+            };
+            let auto_st = load_automation_state(&state.data_root);
+            let found = auto_st["jobs"]
+                .as_array()
+                .and_then(|arr| arr.iter().find(|j| j.get("id").and_then(|v| v.as_str()) == Some(id)));
+            let Some(job_val) = found else {
+                return send_json(stream, 404, &json!({"error": "Background job not found."}), false, close);
+            };
+            let keys: Vec<String> = job_val["target_tanks"]
+                .as_array()
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(|v| v.as_str().map(|s| s.to_string()))
+                        .collect()
+                })
+                .unwrap_or_default();
+            let mode = job_val.get("mode").and_then(|v| v.as_str()).unwrap_or("prepare");
+            let job = start_or_pause_delta_job(state, &cfg, mode, keys, Some(id.to_string()));
+            send_json(stream, 200, &json!({"ok": true, "job": job, "automation": automation_payload(state, &cfg)}), gzip, close)
+        }
+
+        ("POST", "/api/automation/dismiss") => {
+            let id = payload.get("id").and_then(|v| v.as_str()).unwrap_or("");
+            let removed = dismiss_automation_job(&state.data_root, id);
+            send_json(stream, 200, &json!({"ok": removed}), gzip, close)
+        }
+
+        ("POST", "/api/automation/notifications/read") => {
+            if let Err(e) = mark_notifications_read(&state.data_root) {
+                return send_json(stream, 400, &json!({"error": e}), false, close);
+            }
+            send_json(stream, 200, &json!({"ok": true}), false, close)
         }
 
         ("POST", "/api/actions/build") => {

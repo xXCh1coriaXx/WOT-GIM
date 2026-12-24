@@ -230,30 +230,43 @@ pub fn invalidate_garage_cache() {
     }
 }
 
-pub fn load_garage_snapshot() -> Option<Value> {
+pub fn load_garage_snapshot_with_status() -> (Option<Value>, &'static str) {
     let path = garage_snapshot_path();
-    let (sz, mt) = file_stat_token(&path)?;
+    if !path.is_file() {
+        return (None, "missing");
+    }
+    let Some((sz, mt)) = file_stat_token(&path) else {
+        return (None, "corrupt");
+    };
     let norm = normcase(&path.to_string_lossy());
     let cache = GARAGE_SNAPSHOT_CACHE.get_or_init(|| Mutex::new(None));
     if let Ok(g) = cache.lock() {
         if let Some((ref cp, csz, cmt, ref val)) = *g {
             if cp == &norm && csz == sz && cmt == mt {
-                return Some(val.clone());
+                return (Some(val.clone()), "ok");
             }
         }
     }
-    let raw = fs::read_to_string(&path).ok()?;
-    let data: Value = serde_json::from_str(&raw).ok()?;
+    let Ok(raw) = fs::read_to_string(&path) else {
+        return (None, "corrupt");
+    };
+    let Ok(data) = serde_json::from_str::<Value>(&raw) else {
+        return (None, "corrupt");
+    };
     if data.get("version").and_then(|v| v.as_i64()) != Some(1) {
-        return None;
+        return (None, "corrupt");
     }
     if !data.get("vehicles").map(|v| v.is_array()).unwrap_or(false) {
-        return None;
+        return (None, "corrupt");
     }
     if let Ok(mut g) = cache.lock() {
         *g = Some((norm, sz, mt, data.clone()));
     }
-    Some(data)
+    (Some(data), "ok")
+}
+
+pub fn load_garage_snapshot() -> Option<Value> {
+    load_garage_snapshot_with_status().0
 }
 
 pub fn equipped_styles() -> HashMap<String, BTreeSet<String>> {
@@ -325,9 +338,15 @@ pub fn match_garage_snapshot(game_dir: &str) -> Value {
             }
         }
     }
-    let Some(snap) = load_garage_snapshot() else {
+    let (snap_opt, snap_status) = load_garage_snapshot_with_status();
+    let Some(snap) = snap_opt else {
         return json!({
             "available": false,
+            "snapshot_status": snap_status,
+            "ownership_state": "unknown",
+            "stale": false,
+            "stale_reason": "",
+            "account": crate::accounts::parse_account_identity(None),
             "attachments_available": false,
             "updated_at": Value::Null,
             "vehicle_count": 0,
@@ -337,6 +356,8 @@ pub fn match_garage_snapshot(game_dir: &str) -> Value {
             "missing_equipped_camos": [],
         });
     };
+    let identity = crate::accounts::parse_account_identity(Some(&snap));
+    let (stale, stale_reason) = crate::accounts::snapshot_staleness(snap.get("updated_at"), crate::accounts::unix_now());
     let vehicles_arr = snap
         .get("vehicles")
         .and_then(|v| v.as_array())
@@ -505,18 +526,61 @@ pub fn match_garage_snapshot(game_dir: &str) -> Value {
             }
         }
 
-        vehicles_out.insert(
-            vdir.to_string(),
-            json!({
-                "in_garage": true,
-                "display_name": display_name,
-                "tier": tier,
-                "styles": styles,
-                "skin_dirs": skin_dirs,
-                "camos": veh_camos,
-                "attachments": veh_attachments,
-            }),
-        );
+        // Merge duplicate vehicle_dir entries instead of overwriting.
+        if let Some(existing) = vehicles_out.get_mut(vdir).and_then(|v| v.as_object_mut()) {
+            let ex_tier = existing.get("tier").and_then(|v| v.as_i64()).unwrap_or(0);
+            if tier > ex_tier {
+                existing.insert("tier".into(), json!(tier));
+            }
+            if let Some(ex_styles) = existing.get_mut("styles").and_then(|v| v.as_array_mut()) {
+                for st in styles {
+                    let sid = st.get("id").and_then(|v| v.as_i64()).unwrap_or(0);
+                    let ms = st.get("models_set").and_then(|v| v.as_str()).unwrap_or("");
+                    if !ex_styles.iter().any(|e| {
+                        e.get("id").and_then(|v| v.as_i64()).unwrap_or(0) == sid
+                            && e.get("models_set").and_then(|v| v.as_str()).unwrap_or("") == ms
+                    }) {
+                        ex_styles.push(st);
+                    }
+                }
+            }
+            if let Some(ex_skins) = existing.get_mut("skin_dirs").and_then(|v| v.as_array_mut()) {
+                for sd in skin_dirs {
+                    if !ex_skins.iter().any(|e| e.as_str() == Some(sd.as_str())) {
+                        ex_skins.push(Value::String(sd));
+                    }
+                }
+            }
+            if let Some(ex_camos) = existing.get_mut("camos").and_then(|v| v.as_array_mut()) {
+                for c in veh_camos {
+                    let entry = c.get("entry").and_then(|v| v.as_str()).unwrap_or("");
+                    if !ex_camos.iter().any(|e| e.get("entry").and_then(|v| v.as_str()) == Some(entry)) {
+                        ex_camos.push(c);
+                    }
+                }
+            }
+            if let Some(ex_atts) = existing.get_mut("attachments").and_then(|v| v.as_array_mut()) {
+                for a in veh_attachments {
+                    let aid = a.get("id").and_then(|v| v.as_i64()).unwrap_or(0);
+                    if !ex_atts.iter().any(|e| e.get("id").and_then(|v| v.as_i64()).unwrap_or(0) == aid) {
+                        ex_atts.push(a);
+                    }
+                }
+            }
+        } else {
+            vehicles_out.insert(
+                vdir.to_string(),
+                json!({
+                    "in_garage": true,
+                    "display_name": display_name,
+                    "tier": tier,
+                    "styles": styles,
+                    "skin_dirs": skin_dirs,
+                    "camos": veh_camos,
+                    "attachments": veh_attachments,
+                }),
+            );
+        }
     }
 
     let equipped_map: Map<String, Value> = equipped_camos
@@ -539,6 +603,11 @@ pub fn match_garage_snapshot(game_dir: &str) -> Value {
 
     let result = json!({
         "available": true,
+        "snapshot_status": "ok",
+        "ownership_state": if identity.reliable { "known" } else { "unknown" },
+        "stale": stale,
+        "stale_reason": stale_reason,
+        "account": identity,
         "attachments_available": snap.get("attachments_available").and_then(|v| v.as_bool()).unwrap_or(false),
         "updated_at": snap.get("updated_at").cloned().unwrap_or(Value::Null),
         "vehicle_count": vehicles_out.len(),
@@ -709,6 +778,15 @@ struct ClientManifestInfo {
     off_patch_c0: Option<u64>,
     off_focus0: Option<u64>,
     off_patch_e_asm: Option<u64>,
+}
+
+pub fn is_client_patch_compatible(game_dir: &str, app_root: &Path) -> bool {
+    let client = detect_client_paths(game_dir);
+    if !client.valid {
+        return false;
+    }
+    let manifest = read_client_manifest(app_root);
+    client.version == manifest.version
 }
 
 fn read_client_manifest(app_root: &Path) -> ClientManifestInfo {

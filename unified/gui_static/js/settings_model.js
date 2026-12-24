@@ -67,6 +67,7 @@ export const SETTINGS_PATCH_SECTION = {
   profile: "quality", include_camos: "quality", defaults: "quality",
   gpu_id: "advanced", e_cores_only: "advanced", upscale_mode: "quality", compute_mode: "advanced", paths: "advanced",
   ui: "app",
+  automation: "app",
 };
 
 // A section gets a dot when something there needs the user: an unsaved edit, a failed setup check (disk space belongs

@@ -11,7 +11,8 @@ test("status refresh renders the active page and defers the others until navigat
   const context = { state: { page: "tanks" }, renderHeader: () => calls.push("header"),
     renderMyTanks: () => calls.push("tanks"), renderShadows: () => calls.push("shadows"),
     renderSettingsAndGit: () => calls.push("settings"), renderAttachmentPackage: () => calls.push("attachments"),
-    renderReplayCamStatus: () => calls.push("replays"), updateApplyArea: () => calls.push("apply") };
+    renderReplayCamStatus: () => calls.push("replays"), updateApplyArea: () => calls.push("apply"),
+    renderAccountsUI: () => {}, renderAutomationSettings: () => {} };
   vm.runInNewContext(code + ";globalThis.run = { renderAll, renderPendingPage };", context);
   context.run.renderAll();
   assert.deepEqual(calls, ["header", "tanks", "apply"]);
