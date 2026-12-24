@@ -122,7 +122,8 @@ Get your first sharpened tank in game in three steps:
 3. **Add Your First Tank & Apply**
    - **Close World of Tanks.**
    - In the **Garage**, click **+ Add tank**, search by name (accents ignored) or filter by nation flag, tier, and class, then click **Add**.
-   - Click **Apply to game** at the top (the first build takes a little while; updates are much faster).
+   - Use **Upscale** on a tank card to stage a change. The gear lets you choose a custom texture scale or return to **Default**.
+   - Choose **Review changes** in the bottom bar to check pending work across all pages, then click **Apply to game**. The first build can take a while.
    - Launch World of Tanks and set **Texture Quality** to **Maximum**.
 
 > [!TIP]

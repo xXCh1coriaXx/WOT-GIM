@@ -23,7 +23,7 @@
 
 ## Rejected / Do-Not-Retry
 
-- One Apply path: flushUnsavedEdits() then POST /api/actions/apply-core {} (omit apply_native). Stop on failure/conflict. See details, dirty Save for later/Discard. No guessed estimates.
+- One Apply path: flushUnsavedEdits() then POST /api/actions/apply-core {} (omit apply_native). Stop on failure/conflict. Review changes, dirty Save for later/Discard. No guessed estimates.
 - Render never mutates draft. _reconstruct_dxt5nm_preview for normals. MIP above native only, both axes non-square. Bump BADGE_RULES_TAG on changes.
 - Inspector immediate, no draft/copy UI. Show image/folder, link Replays F10, hint RenderDoc. Garage Sync %LOCALAPPDATA%/WOT-GIM/garage_snapshot.json missing → open Garage.
 
