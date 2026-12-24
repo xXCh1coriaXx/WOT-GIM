@@ -35,7 +35,7 @@ from textures.scripts.wot_common import (
     wotmod_meta_id,
 )
 from textures.scripts.dml_upscaler import configured_gpu_id
-from textures.scripts.wot_lock import mutation_lock, remove_stale_build_temp_files
+from textures.scripts.wot_lock import BUILD_WORK_DIR_PREFIX, mutation_lock, remove_stale_build_temp_files
 from textures.scripts.wot_discovery import (
     DEFAULT_AM_MODEL,
     DEFAULT_ANM_MODEL,
@@ -265,7 +265,7 @@ def build_streaming_wotmod(
     tank_names = ", ".join(spec.get("display_name", spec["vehicle_dir"]) for spec in active_specs.values())
     folder = os.path.dirname(os.path.abspath(out_path))
     os.makedirs(folder, exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=folder) as work_dir:
+    with tempfile.TemporaryDirectory(prefix=BUILD_WORK_DIR_PREFIX, dir=folder) as work_dir:
         staged = os.path.join(work_dir, STREAMING_WOTMOD)
         sz = write_wotmod_stored(staged, entries, meta={
             "id": STREAMING_META_ID,
