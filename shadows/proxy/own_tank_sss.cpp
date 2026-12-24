@@ -427,6 +427,7 @@ void Pass::Flush(ID3D11DeviceContext* ctx) {
     ID3D11PixelShader* ps = nullptr;
     ID3D11ShaderResourceView* savedSrvs[3] = {};
     ID3D11Buffer* savedCbs[3] = {};
+    ID3D11Buffer* savedVsCbs[3] = {};
     ID3D11BlendState* blend = nullptr;
     FLOAT blendFactor[4] = {};
     UINT sampleMask = 0;
@@ -439,6 +440,7 @@ void Pass::Flush(ID3D11DeviceContext* ctx) {
     ctx->IAGetInputLayout(&layout);
     ctx->IAGetPrimitiveTopology(&topology);
     ctx->VSGetShader(&vs, nullptr, nullptr);
+    ctx->VSGetConstantBuffers(0, 3, savedVsCbs);
     ctx->HSGetShader(&hs, nullptr, nullptr);
     ctx->DSGetShader(&ds, nullptr, nullptr);
     ctx->GSGetShader(&gs, nullptr, nullptr);
@@ -457,8 +459,9 @@ void Pass::Flush(ID3D11DeviceContext* ctx) {
     ID3D11Buffer* cbs[3] = {m_cb, m_snapCbs[0], m_snapCbs[1]};
 
     ctx->IASetInputLayout(nullptr);
-    ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
     ctx->VSSetShader(m_vs, nullptr, 0);
+    ctx->VSSetConstantBuffers(0, 3, cbs);
     ctx->HSSetShader(nullptr, nullptr, 0);
     ctx->DSSetShader(nullptr, nullptr, 0);
     ctx->GSSetShader(nullptr, nullptr, 0);
@@ -469,11 +472,12 @@ void Pass::Flush(ID3D11DeviceContext* ctx) {
     ctx->OMSetDepthStencilState(m_noDepth, 0);
     ctx->RSSetState(nullptr);
     ctx->RSSetViewports(1, &whole);
-    ctx->Draw(3, 0);
+    ctx->Draw(4, 0);
 
     ctx->IASetInputLayout(layout);
     ctx->IASetPrimitiveTopology(topology);
     ctx->VSSetShader(vs, nullptr, 0);
+    ctx->VSSetConstantBuffers(0, 3, savedVsCbs);
     ctx->HSSetShader(hs, nullptr, 0);
     ctx->DSSetShader(ds, nullptr, 0);
     ctx->GSSetShader(gs, nullptr, 0);
@@ -494,6 +498,7 @@ void Pass::Flush(ID3D11DeviceContext* ctx) {
     for (int i = 0; i < 3; ++i) {
         SafeRelease(savedSrvs[i]);
         SafeRelease(savedCbs[i]);
+        SafeRelease(savedVsCbs[i]);
     }
     SafeRelease(blend);
     SafeRelease(depth);

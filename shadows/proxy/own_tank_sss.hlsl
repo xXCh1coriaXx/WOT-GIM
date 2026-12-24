@@ -52,10 +52,42 @@ static const float kFallbackMaxDist  = 18.0;
 static const float kFallbackFadeStart = 13.0;
 static const float kFallbackMaxProjX = 2.5;
 
+// Only the screen rectangle around the own-tank boxes: every pixel outside it would be discarded by the box
+// test in main(). Whole screen without boxes, or when a corner is behind the camera.
 float4 vs_main(uint id : SV_VertexID) : SV_Position
 {
-    float2 uv = float2((id << 1) & 2, id & 2);
-    return float4(uv * float2(2.0, -2.0) + float2(-1.0, 1.0), 0.0, 1.0);
+    const float2 whole = float2(id & 1, id >> 1);
+    float2 at = whole;
+    const uint boxes = g_cfg.x != 0u ? min(g_cfg.y, 3u) : 0u;
+    if (boxes != 0u)
+    {
+        const float2 drr = (g_drrParams.x > 0.01 && g_drrParams.y > 0.01) ? saturate(g_drrParams.xy) : float2(1.0, 1.0);
+        const float2 scale = float2(0.5, -0.5) * float2(g_jitteredProjMat[0].x, g_jitteredProjMat[1].y);
+        const float2 offset = 0.5 + float2(0.5, -0.5) * g_jitteredProjMat[2].xy;
+        float2 lo = 1e9;
+        float2 hi = -1e9;
+        float nearest = 1e9;
+        [loop] for (uint k = 0u; k < boxes * 8u; ++k)
+        {
+            const ObbData box = g_obb[k >> 3];
+            const float3 side = float3(k & 1u, (k >> 1) & 1u, (k >> 2) & 1u) * 2.0 - 1.0;
+            const float3 corner = box.center.xyz + box.axisX.xyz * (side.x / box.axisX.w) +
+                                  box.axisY.xyz * (side.y / box.axisY.w) + box.axisZ.xyz * (side.z / box.axisZ.w);
+            const float3 v = mul(float4(corner, 1.0), g_viewMat).xyz;
+            const float2 uv = v.xy * scale / max(v.z, 0.01) + offset;
+            lo = min(lo, uv);
+            hi = max(hi, uv);
+            nearest = min(nearest, v.z);
+        }
+        if (nearest > 0.05)
+        {
+            const float2 margin = 2.0 * g_screen.zw;  // pixels
+            lo = saturate(lo * drr - margin);
+            hi = saturate(hi * drr + margin);
+            at = lerp(lo, hi, whole);
+        }
+    }
+    return float4(at * float2(2.0, -2.0) + float2(-1.0, 1.0), 0.0, 1.0);
 }
 
 float4 main(float4 position : SV_Position) : SV_Target

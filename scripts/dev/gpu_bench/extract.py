@@ -162,11 +162,11 @@ class Export:
         ib = state.GetIBuffer()
         target = self.textures[number(action.outputs[0])]
         vp = state.GetViewport(0)
+        # The proxy's own passes draw without vertex or index buffers.
+        plain = not action.flags & rd.ActionFlags.Indexed and not state.GetVertexInputs()
         if (
-            action.numIndices != 6
-            or action.indexOffset
-            or action.baseVertex
-            or ib.byteStride != 2
+            not plain
+            and (action.numIndices != 6 or action.indexOffset or action.baseVertex or ib.byteStride != 2)
             or label(state.GetPrimitiveTopology()) != "TriangleList"
             or target.format.Name() != "B8G8R8A8_UNORM"
             or vp.x
@@ -176,10 +176,13 @@ class Export:
             raise ValueError(f"Event {event} is not a supported fullscreen quad")
         lines = []
         self.bindings(state, lines, name)
-        self.save(name + ".ib", self.c.GetBufferData(ib.resourceId, ib.byteOffset, 12))
-        vertex = state.GetVBuffers()[0]
-        self.save(name + ".vb0", self.c.GetBufferData(vertex.resourceId, vertex.byteOffset, 4096))
-        lines.append(f"vb 0 {vertex.byteStride}")
+        if plain:
+            lines.append(f"draw {action.numIndices}")
+        else:
+            self.save(name + ".ib", self.c.GetBufferData(ib.resourceId, ib.byteOffset, 12))
+            vertex = state.GetVBuffers()[0]
+            self.save(name + ".vb0", self.c.GetBufferData(vertex.resourceId, vertex.byteOffset, 4096))
+            lines.append(f"vb 0 {vertex.byteStride}")
         for attr in state.GetVertexInputs():
             if attr.vertexBuffer:
                 raise ValueError("Expected one fullscreen vertex stream")
@@ -310,6 +313,7 @@ class Export:
         ]
         rows = []
         seen = {}
+        resources = {}  # shader hash -> names its reflection gives its inputs, to recognise a pass
         stages = ("Vertex", "Hull", "Domain", "Geometry", "Pixel", "Compute")
         for a in self.actions.values():
             kind = next(
@@ -350,9 +354,11 @@ class Export:
                     sid = number(shader)
                     if sid not in seen:
                         value = 0xCBF29CE484222325
-                        for byte in bytes(state.GetShaderReflection(stage).rawBytes):
+                        refl = state.GetShaderReflection(stage)
+                        for byte in bytes(refl.rawBytes):
                             value = ((value ^ byte) * 0x100000001B3) & 0xFFFFFFFFFFFFFFFF
                         seen[sid] = f"{value:016x}"
+                        resources[seen[sid]] = [i.name for i in refl.readOnlyResources]
                     row[key] = seen[sid]
                 row["out"] = [
                     [t.width, t.height, t.format.Name()]
@@ -368,6 +374,7 @@ class Export:
             json.dumps(
                 dict(
                     rows=rows,
+                    resources=resources,
                     total=[sum(r.values()) for r in runs],
                     missing_events=[r["event"] for r in rows if r["ms"] is None],
                 )
