@@ -100,14 +100,9 @@ float Filter(const int size, float2 at, float z, float2 slope, float radius, flo
             float2 lo = corner - 0.5 - at, hi = corner + 0.5 - at;
             float4 dx = float4(lo.x, hi.x, hi.x, lo.x), dy = float4(hi.y, hi.y, lo.y, lo.y);
             float4 weight = saturate(1.0 - (dx * dx + dy * dy) * reach);
+            float4 depth = GATHER(clamp(corner, bounds.xy, bounds.zw));
+            lit += dot(weight, z + dx * slope.x + dy * slope.y <= depth);
             total += dot(weight, 1.0);
-            // The outer reads of the wide filter often lie beyond the radius: no weight, nothing to read.
-            bool inner = size == 2 || ((x == 1 || x == 2) && (y == 1 || y == 2));
-            [branch] if (inner || any(weight > 0))
-            {
-                float4 depth = GATHER(clamp(corner, bounds.xy, bounds.zw));
-                lit += dot(weight, z + dx * slope.x + dy * slope.y <= depth);
-            }
         }
     return lit / total;
 }

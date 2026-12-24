@@ -6,29 +6,45 @@ float4 main(float4 p : SV_Position) : SV_Target {
 }
 
 #ifndef MERGE_PS_ONLY
-// Issued right after crossings, runs beside water cube draws.
+// tile lists the 16x16 half-res tiles that hold water. packet and receivers run on those alone, through indirect
+// dispatches: elsewhere both would write zero, which the proxy clears their targets to.
+Buffer<uint> waterTiles : register(t12);  // x | y << 16
+uint2 waterTile(uint i) { return uint2(waterTiles[i] & 0xffff, waterTiles[i] >> 16); }
+
+// Issued right after crossings, runs beside water cube draws. Four groups per water tile.
 RWTexture2D<float4> hitOut : register(u0);
 [numthreads(8, 8, 1)]
-void receivers(uint3 id : SV_DispatchThreadID) {
-    if (all(id.xy < uint2(halfSize.xy))) {
-        hitOut[id.xy] = seek(int2(id.xy));
+void receivers(uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID) {
+    uint2 id = waterTile(group.x >> 2) * 16 + uint2(group.x & 1, (group.x >> 1) & 1) * 8 + local.xy;
+    if (all(id < uint2(halfSize.xy))) {
+        hitOut[id] = seek(int2(id));
     }
 }
 
 // Reciprocal depth of nearest and farthest occluder per 16x16 half-res tile (32x32 full-res).
 // Dynamic dimensions via halfSize / tileDims.
 RWTexture2D<float2> tileOut : register(u0);
+RWBuffer<uint> waterTilesOut : register(u1);
+RWByteAddressBuffer waterArgs : register(u2);  // indirect arguments of packet, then of receivers
 groupshared float2 bounds[64];
+groupshared uint anyWater;
 float2 widen(float2 a, float2 b) { return float2(max(a.x, b.x), min(a.y, b.y)); }
+bool isWater(int2 h) { return halfDepth[clamp(h, int2(0, 0), int2(halfSize.xy) - 1)] < 0; }
 
 [numthreads(8, 8, 1)]
 void tile(uint3 group : SV_GroupID, uint3 id : SV_GroupThreadID, uint lane : SV_GroupIndex) {
     int2 b = int2(group.xy) * 16 + int2(id.xy) * 2;
     float2 z = float2(0.0, 1e9);
+    bool water = false;
+    if (!lane) anyWater = 0;
+    GroupMemoryBarrierWithGroupSync();
     [unroll] for (int y = 0; y < 2; y++)
-        [unroll] for (int x = 0; x < 2; x++)
+        [unroll] for (int x = 0; x < 2; x++) {
             z = widen(z, rcp(occluder(b + int2(x, y))));
+            water = water || isWater(b + int2(x, y));
+        }
     bounds[lane] = z;
+    if (water) InterlockedOr(anyWater, 1);
     GroupMemoryBarrierWithGroupSync();
     if (lane < 8) {
         [unroll] for (int i = 1; i < 8; i++) bounds[lane] = widen(bounds[lane], bounds[lane + 8 * i]);
@@ -36,7 +52,15 @@ void tile(uint3 group : SV_GroupID, uint3 id : SV_GroupThreadID, uint lane : SV_
     GroupMemoryBarrierWithGroupSync();
     if (!lane) {
         [unroll] for (int i = 1; i < 8; i++) bounds[0] = widen(bounds[0], bounds[i]);
-        if (all(group.xy < uint2(tileDims.xy))) tileOut[group.xy] = bounds[0];
+        if (all(group.xy < uint2(tileDims.xy))) {
+            tileOut[group.xy] = bounds[0];
+            if (anyWater) {
+                uint slot, unused;
+                waterArgs.InterlockedAdd(0, 1, slot);
+                waterArgs.InterlockedAdd(12, 4, unused);
+                waterTilesOut[slot] = group.x | group.y << 16;
+            }
+        }
     }
 }
 
@@ -55,8 +79,9 @@ void coarse(uint3 id : SV_DispatchThreadID) {
 
 RWTexture2D<unorm float4> crossingOut : register(u0);
 [numthreads(8, 8, 1)]
-void packet(uint3 id : SV_DispatchThreadID) {
-    int2 b = int2(id.xy) * 2;
+void packet(uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID) {
+    uint2 id = waterTile(group.x) * 8 + local.xy;
+    int2 b = int2(id) * 2;
     if (any(b >= int2(halfSize.xy))) return;
     int2 maxH = int2(halfSize.xy) - 1;
     float4 found = 0;
@@ -73,6 +98,6 @@ void packet(uint3 id : SV_DispatchThreadID) {
             found = screened(r, march(r));
         }
     }
-    crossingOut[id.xy] = found;
+    crossingOut[id] = found;
 }
 #endif

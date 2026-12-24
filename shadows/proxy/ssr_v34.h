@@ -83,6 +83,7 @@ private:
     bool EnsureMipViews(ID3D11Device* device, ID3D11Resource* resource, MipViews& cache, DXGI_FORMAT expectedFmt);
     void ReleaseMipViews(MipViews& cache);
     void ReleaseTex(Tex2D& t);
+    void ReleaseWaterList();
     void ClearFrameRefs();
     void Disable(const char* reason);
 
@@ -118,6 +119,13 @@ private:
     ID3D11UnorderedAccessView* m_camUav = nullptr;
     ID3D11Buffer* m_prevCamBuf = nullptr;
     ID3D11UnorderedAccessView* m_prevCamUav = nullptr;
+
+    // The tiles with water in view, listed by the tile shader for the two shaders that only matter there.
+    ID3D11Buffer* m_waterList = nullptr;
+    ID3D11ShaderResourceView* m_waterListSrv = nullptr;
+    ID3D11UnorderedAccessView* m_waterListUav = nullptr;
+    ID3D11Buffer* m_waterArgs = nullptr;
+    ID3D11UnorderedAccessView* m_waterArgsUav = nullptr;
 
     Tex2D m_tiles;
     Tex2D m_crossings;
