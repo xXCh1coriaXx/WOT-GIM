@@ -2141,7 +2141,7 @@ fn fmt_gib(bytes: u64) -> String {
     format!("{:.1} GB", bytes as f64 / (1024.0 * 1024.0 * 1024.0))
 }
 
-fn vram_streaming_profile(vram_bytes: u64) -> &'static str {
+pub(crate) fn vram_streaming_profile(vram_bytes: u64) -> &'static str {
     let gib = vram_bytes as f64 / (1024.0 * 1024.0 * 1024.0);
     if gib >= 15.0 {
         "enthusiast"

@@ -11,6 +11,7 @@ use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
+use std::io::Write;
 use std::path::Path;
 use std::sync::{Mutex, OnceLock};
 
@@ -380,6 +381,27 @@ pub fn load_canonical_config(config_path: &Path) -> Result<Value, String> {
     load_canonical_config_result(config_path).map_err(|e| e.message)
 }
 
+/// Writes `tmp` durably, then renames it over `dest`. A blocked rename is retried
+/// briefly and then reported: copying over `dest` could leave it half written.
+pub(crate) fn write_then_rename(tmp: &Path, dest: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let written = fs::File::create(tmp).and_then(|mut f| {
+        f.write_all(bytes)?;
+        f.sync_all()
+    });
+    let mut result = written.and_then(|()| fs::rename(tmp, dest));
+    for _ in 0..10 {
+        if result.is_ok() || !tmp.exists() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        result = fs::rename(tmp, dest);
+    }
+    if result.is_err() {
+        let _ = fs::remove_file(tmp);
+    }
+    result
+}
+
 pub fn save_config_atomic(config_path: &Path, cfg: &Value) -> Result<(), String> {
     if let Some(parent) = config_path.parent() {
         fs::create_dir_all(parent)
@@ -388,13 +410,8 @@ pub fn save_config_atomic(config_path: &Path, cfg: &Value) -> Result<(), String>
     let serialized = serde_json::to_string_pretty(cfg)
         .map_err(|e| format!("Could not serialize config: {e}"))?;
     let tmp = config_path.with_extension(format!("json.{}.tmp", std::process::id()));
-    fs::write(&tmp, serialized.as_bytes())
-        .map_err(|e| format!("Could not write temporary config: {e}"))?;
-    if let Err(_rename_err) = fs::rename(&tmp, config_path) {
-        fs::copy(&tmp, config_path)
-            .map_err(|e| format!("Could not save config to {}: {e}", config_path.display()))?;
-        let _ = fs::remove_file(&tmp);
-    }
+    write_then_rename(&tmp, config_path, serialized.as_bytes())
+        .map_err(|e| format!("Could not save config to {}: {e}", config_path.display()))?;
     Ok(())
 }
 
@@ -437,6 +454,23 @@ pub fn effective_camo_scale(cfg: &Value) -> i64 {
         .unwrap_or(4)
 }
 
+/// Used when config.json has no `camo_textures` key. Mirrors CAMO_SPECS in
+/// textures/scripts/wot_common.py (parity test below), in sorted order.
+const DEFAULT_CAMO_PATHS: [&str; 12] = [
+    "vehicles/german/Camouflage/Bovington_camo.dds",
+    "vehicles/russian/Camouflage/bovington.dds",
+    "vehicles/russian/Camouflage/bp2025_3dstyles.dds",
+    "vehicles/russian/Camouflage/generic_custom_look_3_01.dds",
+    "vehicles/russian/Camouflage/generic_custom_look_3_02.dds",
+    "vehicles/russian/Camouflage/generic_custom_look_3_03.dds",
+    "vehicles/russian/Camouflage/lunar_NY.dds",
+    "vehicles/russian/Camouflage/mapbox_2022.dds",
+    "vehicles/russian/Camouflage/mapbox_2023.dds",
+    "vehicles/russian/Camouflage/mapbox_desert.dds",
+    "vehicles/russian/Camouflage/mapbox_summer.dds",
+    "vehicles/russian/Camouflage/mapbox_winter.dds",
+];
+
 pub fn selected_camo_paths(cfg: &Value) -> Vec<String> {
     if let Some(arr) = cfg.get("camo_textures").and_then(|v| v.as_array()) {
         let mut set: Vec<String> = arr
@@ -447,7 +481,7 @@ pub fn selected_camo_paths(cfg: &Value) -> Vec<String> {
         set.dedup();
         return set;
     }
-    Vec::new()
+    DEFAULT_CAMO_PATHS.iter().map(|s| s.to_string()).collect()
 }
 
 pub fn selected_attachment_ids(cfg: &Value) -> Vec<i64> {
@@ -1142,8 +1176,56 @@ pub fn list_installed_models(app_root: &Path) -> Vec<String> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+
+    #[test]
+    fn missing_camo_key_means_the_same_presets_as_python() {
+        let python = include_str!("../../../../textures/scripts/wot_common.py");
+        let specs = python.split_once("CAMO_SPECS: list").unwrap().1;
+        let specs = specs.split_once("\n]").unwrap().0;
+        let mut expected: Vec<String> = specs
+            .lines()
+            .filter_map(|l| l.trim().strip_prefix("(\"")?.split('"').next().map(str::to_string))
+            .collect();
+        expected.sort();
+        assert_eq!(expected.len(), 12);
+        assert_eq!(selected_camo_paths(&json!({})), expected);
+        assert!(selected_camo_paths(&json!({"camo_textures": []})).is_empty());
+    }
+
+    /// Opens `path` so Windows refuses to rename it (or over it) but still allows writes.
+    #[cfg(windows)]
+    pub(crate) fn hold_against_rename(path: &Path) -> fs::File {
+        use std::os::windows::fs::OpenOptionsExt;
+        const SHARE_READ_WRITE: u32 = 3;
+        fs::OpenOptions::new().read(true).share_mode(SHARE_READ_WRITE).open(path).unwrap()
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn save_config_reports_a_blocked_rename_and_keeps_the_old_file() {
+        let dir = std::env::temp_dir().join(format!("wotgim-atomic-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.json");
+        fs::write(&path, "old").unwrap();
+        let held = hold_against_rename(&path);
+        let blocked = save_config_atomic(&path, &json!({"a": 1}));
+        let content = fs::read_to_string(&path).unwrap();
+        // A short lock (antivirus, indexer) is retried.
+        let release = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(120));
+            drop(held);
+        });
+        let retried = save_config_atomic(&path, &json!({"a": 2}));
+        release.join().unwrap();
+        let entries = fs::read_dir(&dir).unwrap().count();
+        fs::remove_dir_all(&dir).unwrap();
+        assert!(blocked.is_err(), "blocked rename must fail, not copy over the file");
+        assert_eq!(content, "old");
+        assert!(retried.is_ok(), "{retried:?}");
+        assert_eq!(entries, 1, "temp file left behind");
+    }
 
     #[test]
     fn migrate_legacy_upscaling() {

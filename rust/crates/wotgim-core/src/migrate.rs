@@ -2,12 +2,14 @@
 
 use crate::config::{
     default_config, normalize_defaults, normalize_shadows, normalize_tank_wotmod,
-    normalize_upscaling, save_config_atomic, tank_package_names, DEFAULT_AM_MODEL,
+    normalize_upscaling, save_config_atomic, tank_package_names, write_then_rename, DEFAULT_AM_MODEL,
     DEFAULT_ANM_MODEL,
 };
 use crate::error::{AppError, AppResult, ErrorCode};
 use crate::paths::{default_game_dir, normalize_paths_value, normalize_ui_prefs_value};
 use crate::schema::current_schema_version;
+use crate::status::vram_streaming_profile;
+use crate::win32::hardware_gpus;
 use serde_json::{json, Value};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -187,17 +189,23 @@ pub fn backup_config_file(config_path: &Path, from_version: i64) -> AppResult<Op
     }
     let raw = fs::read(config_path)?;
     let tmp = bak.with_extension(format!("tmp.{}", std::process::id()));
-    fs::write(&tmp, &raw)?;
-    if fs::rename(&tmp, &bak).is_err() {
-        fs::copy(&tmp, &bak)?;
-        let _ = fs::remove_file(&tmp);
-    }
+    write_then_rename(&tmp, &bak, &raw)?;
     Ok(Some(bak))
+}
+
+/// A fresh install, as Python's first_run_config(): no camouflage selected and the
+/// streaming profile that fits this GPU.
+fn first_run_config() -> Value {
+    let vram = hardware_gpus().iter().map(|g| g.dedicated_vram_bytes).max();
+    let mut cfg = default_config();
+    cfg["profile"] = json!(vram_streaming_profile(vram.unwrap_or(0)));
+    cfg["camo_textures"] = json!([]);
+    cfg
 }
 
 pub fn load_and_migrate_config(config_path: &Path, persist: bool) -> AppResult<Value> {
     if !config_path.is_file() {
-        return Ok(default_config());
+        return Ok(first_run_config());
     }
     let raw = fs::read_to_string(config_path)
         .map_err(|e| AppError::io(format!("Failed to read {}: {e}", config_path.display())))?;
@@ -274,6 +282,28 @@ mod tests {
         assert!(bak.is_file());
         let bak_raw: Value = serde_json::from_str(&fs::read_to_string(&bak).unwrap()).unwrap();
         assert!(bak_raw.get("schema_version").is_none());
+    }
+
+    #[test]
+    fn missing_config_starts_like_python_first_run() {
+        let dir = TestDir::new("first_run");
+        let cfg = load_and_migrate_config(&dir.path().join("config.json"), true).unwrap();
+        let vram = crate::win32::hardware_gpus().iter().map(|g| g.dedicated_vram_bytes).max();
+        assert_eq!(cfg["camo_textures"], json!([]));
+        assert_eq!(cfg["profile"], crate::status::vram_streaming_profile(vram.unwrap_or(0)));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn backup_reports_a_blocked_rename() {
+        let dir = TestDir::new("blocked_backup");
+        let cfg_path = dir.path().join("config.json");
+        fs::write(&cfg_path, "{}").unwrap();
+        let tmp = backup_path_for(&cfg_path, 0).with_extension(format!("tmp.{}", std::process::id()));
+        fs::write(&tmp, "").unwrap();
+        let _held = crate::config::tests::hold_against_rename(&tmp);
+        assert!(backup_config_file(&cfg_path, 0).is_err());
+        assert!(!backup_path_for(&cfg_path, 0).exists());
     }
 
     #[test]
