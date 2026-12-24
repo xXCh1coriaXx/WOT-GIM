@@ -279,7 +279,7 @@ export const DEFAULT_GRAPHICS_SCHEMA = {
       "dom_id": "shFastTaa",
       "hint_id": "shFastTaaHint",
       "dependency_hint": "Turn on High-resolution shadows first.",
-      "label": "TAA V7"
+      "label": "TAA V8"
     },
     {
       "key": "taa_sharpness",
@@ -308,7 +308,7 @@ export const DEFAULT_GRAPHICS_SCHEMA = {
       ],
       "shader_members": [],
       "dom_id": "shTaaSharpness",
-      "label": "TAA V7 sharpness"
+      "label": "TAA V8 sharpness"
     },
     {
       "key": "foliage_cull",

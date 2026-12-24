@@ -1,5 +1,5 @@
-// Fast TSSAA (fast_taa.cpp), two versions. V7 (cs_constants, cs_resolve, ps_output_points) is at the end of the file.
-// V5.5.2 stands in when a V7 shader or texture cannot be made: ps_resolve replaces the game's taa#9 (into TAA space) and taa#1 (resolve) in one draw
+// Fast TSSAA (fast_taa.cpp), two versions. V8 (cs_constants, cs_resolve, ps_output_points) is at the end of the file.
+// V5.5.2 stands in when a V8 shader or texture cannot be made: ps_resolve replaces the game's taa#9 (into TAA space) and taa#1 (resolve) in one draw
 // into the game's own RGBA16F history; ps_output replaces taa#10 (back to HDR) and sharpens.
 // b0, b2 and b3 are the game's constant buffers, t1..t3 its textures, as bound for taa#1. Bench: taa-v5/.
 cbuffer Globals : register(b0) {
@@ -208,16 +208,17 @@ void vs_triangle(uint id : SV_VertexID, out float4 pos : SV_Position, out float3
     unused = 0;
 }
 
-// V7. Every pixel keeps 2x2 luma points at -+.25 px (RGBA8: top left, top right, bottom left, bottom right) and, at normal
+// V8. Every pixel keeps 2x2 luma points at -+.25 px (RGBA8: top left, top right, bottom left, bottom right) and, at normal
 // size, its hue and sample count (RGB10A2: r and g share, samples / 32, smoke in the last 3 frames), all in textures of ours:
 // the game's history is neither read nor written. The depth comes with its surface's motion (R16_UINT, see surface()). A point p of the picture shows up at p + jitter.
-// cs_resolve: t0 the HDR target, t1 the last hue and count. ps_output_points: t0 hue, t1 average luminance, as taa#10 has it.
+// cs_resolve: t0 the HDR target, t1 the last hue and count. ps_output_points: t0 hue, t8 the points, t9 the constants.
 Texture2D<float4> oldPoints : register(t8);  // resolve: the last frame's points. output: this frame's.
 Texture2D<uint> lastSurface : register(t7);
 static const float SPLAT = 8.2;              // Gaussian (1/px^2) that puts this frame's samples on the points
 static const float OLD = 0.25;               // weight of one old frame on a point; the splat's mean weight is about the same
-static const float WALKING = 8, FAST = 5;    // most samples kept below and above FAST_SPEED; STILL and SLOW as above
-static const float REST_SPEED = 0.028, FAST_SPEED = 2;                      // pixels per frame
+static const float WALKING = 8, FAST = 4;    // most samples kept below and above FAST_SPEED; STILL and SLOW as above
+static const float REST_SPEED = 0.004, THIN_SPEED = 0.028, FADE_SPEED = 0.2, FAST_SPEED = 2;  // pixels per frame: still below the first (sky: the second, up to which thin lines are looked for); from the second to the third the most samples fall from STILL to SLOW
+static const float FAR = 0.98;                                           // from this depth on: sky
 static const float LIGHT = 0.85, LIGHT_MIN = 0.008;            // lighting check: share of the local spread, and a floor
 static const int SAME_MOTION = 1;                                          // steps of surface()'s motion
 static const float EDGE_SPEED = 2;                                         // pixels per frame up to which a thin edge that the jitter missed is trusted to be still there
@@ -225,6 +226,8 @@ static const uint THIN = 60;                                               // mo
 static const float MISSED_LIGHT = 1.3;                                      // LIGHT where an edge was in front last frame and is still trusted: the jitter missed it. Not on still thin lines, where a shadow would linger
 static const float THIN_LIGHT = 0.92, THIN_SPARK = 0.25;                   // LIGHT and SPARK there: most frames miss a line's glint
 static const float SMOKY = 0.003, SPARK = 0.035, MOVING_LIGHT = 3;         // particle cover that counts; light above the 3x3, as a share of what is left to 1; samples kept
+static const float SMOKE_COVER = 1.7, SMOKE_MOST = 12;                   // samples kept in smoke: SMOKE_COVER / its optical depth, from MOVING_LIGHT to SMOKE_MOST
+static const float SIDE_NEW = 0.4375, SIDE = 0.21;                           // output filter: weight of the 8 outer points for a pixel with 1 or 2 samples, and for all others
 
 // What is the same for the whole frame: splat weights of the 3 columns and rows for either point, jitter, exposure, dither phase.
 RWStructuredBuffer<float4> constantsOut : register(u0);
@@ -315,7 +318,7 @@ void cs_resolve(uint3 id : SV_DispatchThreadID, uint3 local : SV_GroupThreadID, 
         if (max(apart.x, apart.y) > APART) { offset = own; nearest = a.y; }
     }
     float2 previous = uv - offset;
-    bool valid = a.y > farNear.z * 1.0001 / farPlane.x && all(previous == saturate(previous));
+    bool valid = a.y * farPlane.x > farNear.z * 1.0001 && all(previous == saturate(previous));
     float2 move = offset * screen.xy;
     float speed = max(abs(move.x), abs(move.y));
     uint now = surface(near, ahead * screen.xy);  // the front with its own motion, not this pixel's
@@ -329,7 +332,7 @@ void cs_resolve(uint3 id : SV_DispatchThreadID, uint3 local : SV_GroupThreadID, 
     bool behind = before < nearest * NEARER, thin = false;
     [branch] if (valid && (behind || code >= THIN)) {
         bool alike = abs(int(code) - int(surface(near, move) & 63)) <= SAME_MOTION;
-        thin = speed <= REST_SPEED && (alike || code >= THIN);
+        thin = speed <= THIN_SPEED && (alike || code >= THIN);
         if (thin) now = !behind ? now & ~63u | THIN : code == 63 ? now : then & ~63u | (max(code, THIN) + 1);
         else if (behind && (speed > EDGE_SPEED || !alike)) valid = !uncovered(pixel, uv, before, offset);
     }
@@ -341,11 +344,11 @@ void cs_resolve(uint3 id : SV_DispatchThreadID, uint3 local : SV_GroupThreadID, 
     float smoky = (tile[me] >> 15) & 1;
     float samples = 0, oldMean = 0, oldSpread = 0;
     [branch] if (valid) {
-        if (speed <= REST_SPEED) move = 0;
+        if (speed <= (nearest > FAR ? THIN_SPEED : REST_SPEED)) move = 0;  // smooth sky does not show the lag, and skipping it saves up to 4 us
         float4 past = history.SampleLevel(linearClamp, uv - move * texel, 0);
         oldHue = past.xy;
         smoky = max(smoky, past.w - 0.34);
-        samples = min(past.z * 32, speed <= REST_SPEED ? STILL : speed < SLOW_SPEED ? SLOW : speed < FAST_SPEED ? WALKING : FAST);
+        samples = min(past.z * 32, speed < SLOW_SPEED ? clamp(round(lerp(STILL, SLOW, (speed - THIN_SPEED) / (FADE_SPEED - THIN_SPEED))), SLOW, STILL) : speed < FAST_SPEED ? WALKING : FAST);
 
         float2 place = 2 * (pixel - move), whole = floor(place), f = place - whole;
         int2 base = int2(whole), first = max(base >> 1, 0), second = min((base >> 1) + 1, int2(screen.xy) - 1);
@@ -391,8 +394,13 @@ void cs_resolve(uint3 id : SV_DispatchThreadID, uint3 local : SV_GroupThreadID, 
     float count = samples * same * same * same;
     // Smoke stays within this frame's 3x3; old light far above it was a spark or a snowflake, which has neither motion nor cover.
     float brightest = largest(old), limit = lerp(high, 1, smoky > 0.1 ? 0 : thin ? THIN_SPARK : SPARK);  // also stops small lamps from glowing where the filter overshoots
-    if (brightest > limit || smoky > 0.1) count = min(count, MOVING_LIGHT);
-    old = clamp(old, smoky > 0.1 ? low : 0, limit);
+    bool smoke = smoky > 0.1;
+    if (brightest > limit || smoke) {
+        float keep = MOVING_LIGHT;
+        [branch] if (smoky > 0.9) keep = clamp(floor(SMOKE_COVER / max(revealage.Load(int3(pixel, 0)).x, 0.01)), MOVING_LIGHT, SMOKE_MOST);  // thin smoke hides little
+        count = min(count, keep);
+    }
+    old = clamp(old, smoke ? low : 0, limit);
     [branch] if (count * OLD < 0.003) {  // the pixel centre with the game's jitter weights
         sum += 0.1 * (dot(r0, weight[0]) + dot(r1, weight[1]) + dot(r2, weight[2])); total += 0.1; count = 0;
     }
@@ -414,8 +422,8 @@ void cs_resolve(uint3 id : SV_DispatchThreadID, uint3 local : SV_GroupThreadID, 
     colorOut[pixel] = float4(hue + noise * float2(1, -1) / 1023, count / 32, smoky);
 }
 
-// 2x -> 1x filter of the points, optional RCAS on their lumas, hue, back to HDR. A long average is smooth, so it takes the full
-// Gaussian (sigma 0.55 px); a short one in motion was already softened by the way back and gets a narrower filter.
+// 2x -> 1x filter of the points, optional RCAS on their lumas, hue, back to HDR. Its weights are all positive, so the narrow
+// filter keeps more detail but cannot overshoot; V7's wider one made a still picture softer than stock.
 float4 ps_output_points(float4 pos : SV_Position) : SV_Target
 {
     int3 p = int3(pos.xy, 0);
@@ -424,7 +432,7 @@ float4 ps_output_points(float4 pos : SV_Position) : SV_Target
     int2 before = max(p.xy - 1, 0), after = min(p.xy + 1, int2(size) - 1);  // past the edge a Load gives black
     float4 c = oldPoints.Load(p), l = oldPoints.Load(int3(before.x, p.yz)), r = oldPoints.Load(int3(after.x, p.yz)), u = oldPoints.Load(int3(p.x, before.y, 0)), d = oldPoints.Load(int3(p.x, after.y, 0));
     float4 kept = input.Load(p);  // hue, samples / 32
-    float count = kept.z * 32, side = lerp(0.3, 0.4375, count < 2.5 ? 1 : saturate((count - 10.5) / 12));  // a new pixel is one noisy splat
+    float count = kept.z * 32, side = count < 2.5 ? SIDE_NEW : SIDE;  // a new pixel is one noisy splat
     float luma = (dot(c, 1) + side * (l.y + l.w + r.x + r.z + u.z + u.w + d.x + d.y)) / (4 + 8 * side);
     [branch] if (sharpness > 0) {  // RCAS on the lumas
         float4 near = float4(dot(u, 0.25), dot(l, 0.25), dot(r, 0.25), dot(d, 0.25));
@@ -437,5 +445,5 @@ float4 ps_output_points(float4 pos : SV_Position) : SV_Target
     }
     float3 hue = float3(kept.xy, max(1 - kept.x - kept.y, 0));
     float inverse = 1 / max(1 - luma, 0.001);
-    return float4(hue * (luma / max(dot(hue, LUMA), 0.05) * luma * inverse * inverse * history.Load(int3(0, 0, 0)).x / toneMapper.x), 0);
+    return float4(hue * (luma / max(dot(hue, LUMA), 0.05) * luma * inverse * inverse / constants[2].w), 0);  // the exposure of cs_constants: reading taa#10's 1x1 luminance here costs 2-3 us
 }

@@ -10,7 +10,7 @@ const previews = {
   ssr_surface_reflections: ["ssr/GlacierIce-Stock", "ssr/GlacierIce-New", "SSR v3.5 + water", "compareSsr"],
   ssr_water_reflections: ["ssr/BayouRiver-Stock", "ssr/BayouRiver-New", "SSR v3.5 + water", "compareSsr"],
   ssr_water_shader: ["ssr/CliffWater-Stock", "ssr/CliffWater-New", "SSR v3.5 + water", "compareSsr"],
-  fast_taa: ["taa/Glacier-Stock", "taa/Glacier-V7", "TAA V7", "compareTaa"],
+  fast_taa: ["taa/Glacier-Stock", "taa/Glacier-V8", "TAA V8", "compareTaa"],
 };
 const scenes = { water_effects: "06", terrain_visuals: "02", particle_optimization: "08",
   foliage_cull: "07", soft_scenery_shadows: "10", sharp_scenery_shadows: "10" };

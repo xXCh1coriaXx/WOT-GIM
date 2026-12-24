@@ -86,7 +86,7 @@ class GeneratedCopiesTests(unittest.TestCase):
         self.assertIn("<strong>TAA &lt;V7&gt; &amp; \\1</strong>", changed[GENERATOR["HTML"]])
         self.assertIn("<!--opt:fast_taa-->**TAA <V7> & \\1**", changed[GENERATOR["README"]])
         for text in changed.values():
-            self.assertNotIn("<strong>TAA V7</strong>", text)
+            self.assertNotIn("<strong>TAA V8</strong>", text)
 
     def test_limits_and_default_reach_the_slider(self):
         self.edit("taa_sharpness", default=2, allowed_values=list(range(1, 13)))

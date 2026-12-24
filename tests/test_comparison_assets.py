@@ -9,7 +9,7 @@ class ComparisonAssets(unittest.TestCase):
     def test_taa_captures_are_opaque(self):
         gallery = Path(__file__).resolve().parents[1] / "unified/gui_static/taa"
         sizes = {"Glacier": (2560, 1440), "Cliff": (2560, 1440), "Swamp": (2560, 1369)}
-        for scene, variant in product(sizes, ("Stock", "V7")):
+        for scene, variant in product(sizes, ("Stock", "V8")):
             path = gallery / f"{scene}-{variant}.webp"
             with self.subTest(asset=path.name), Image.open(path) as image:
                 self.assertEqual(image.size, sizes[scene])

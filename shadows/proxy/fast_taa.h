@@ -7,9 +7,9 @@
 #include <d3d11.h>
 #include <stdint.h>
 
-// Fast TSSAA, V7 with V5.5.2 behind it. The game runs three full-screen passes of anti_aliasing/taa: #9 (HDR into TAA space, RGBA16F),
+// Fast TSSAA, V8 with V5.5.2 behind it. The game runs three full-screen passes of anti_aliasing/taa: #9 (HDR into TAA space, RGBA16F),
 // #1 (resolve into an RGBA16F history) and #10 (back into HDR). With FastTAA=1, #9 is skipped and #1 and #10 draw
-// with our shaders (fast_taa.hlsl), which read the HDR target itself. V7 resolves in a compute shader into history of
+// with our shaders (fast_taa.hlsl), which read the HDR target itself. V8 resolves in a compute shader into history of
 // ours: 2x2 luma points per pixel, hue and sample count. If its shaders or textures cannot be made, V5.5.2 runs: a pixel
 // shader into the game's history, samples counted in the alpha. Both also keep the depth they saw, so that the next
 // frame can tell history of this surface from history of something that stood in front of it. Should anything else use
@@ -101,7 +101,7 @@ private:
     ID3D11ShaderResourceView* m_particles = nullptr;  // resolve_oit#4's g_revealage, this frame
     bool m_resolved = false;  // #1 drew with our shader, so #10 must too
 
-    // V7: its shaders and the frame's constants (5 float4). m_points = V7 runs.
+    // V8: its shaders and the frame's constants (5 float4). m_points = V8 runs.
     bool m_points = false;
     ID3D11ComputeShader* m_constantsCs = nullptr;
     ID3D11ComputeShader* m_resolveCs = nullptr;
@@ -120,7 +120,7 @@ private:
     int m_historyLast = 0;
     bool m_historyValid = false;
 
-    // Game state put back after V5.5.2's #1 (targets, blend, t0, t5..t7, s0, s2) and after #10 (b4; V7 also t0, t8).
+    // Game state put back after V5.5.2's #1 (targets, blend, t0, t5..t7, s0, s2) and after #10 (b4; V8 also t0, t8, t9).
     Stage m_swapped = Stage::None;
     ID3D11PixelShader* m_savedPs = nullptr;
     ID3D11RenderTargetView* m_savedTarget = nullptr;

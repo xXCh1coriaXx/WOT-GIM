@@ -87,7 +87,7 @@ function openComparisonModal(nextState, renderFn) {
 }
 
 // Fixed offline captures. Never use the active graphics draft or texture cache.
-// What the app installs (V7), sharpness 5. The 7th of 8 captured frames in a row.
+// What the app installs (V8), sharpness 0. The 7th of 8 captured frames in a row.
 const TAA_SCENES = [
   { file: "Glacier", frame: 13081, name: "Glacier · Tank on ice, camera still" },
   { file: "Cliff", frame: 12409, name: "Cliff · Rocks and ruins, camera moving" },
@@ -110,7 +110,7 @@ function setComparisonLabels(mode) {
   let right = "Sharper";
   if (taa) {
     left = "Stock TSSAA";
-    right = "TAA V7";
+    right = "TAA V8";
   } else if (ssr) {
     left = "Stock";
     right = "SSR v3.5 + water";
@@ -146,14 +146,14 @@ async function renderTaaComparison(scene) {
   const { left, right } = ui.stage.dataset;
   const [before, after] = await Promise.allSettled([
     loadTextureImage(url + "-Stock.webp", left, ui.signal),
-    loadTextureImage(url + "-V7.webp", right, ui.signal),
+    loadTextureImage(url + "-V8.webp", right, ui.signal),
   ]);
   if (ui.signal.aborted || !$("textureComparison").open) return;
   const messages = [];
   if (!before.value) messages.push(left + " preview unavailable.");
   if (!after.value) messages.push(right + " preview unavailable.");
   finalizeComparisonImages(ui, before.value, left, after.value, right, messages);
-  ui.details.textContent = "Offline preview · Game color grading · Frame " + scene.frame + " · V7 sharpness 5 · " + ui.details.textContent;
+  ui.details.textContent = "Offline preview · Game color grading · Frame " + scene.frame + " · V8 sharpness 0 · " + ui.details.textContent;
 }
 
 export function openTextureComparison(textures, index) {
