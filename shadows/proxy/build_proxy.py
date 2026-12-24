@@ -237,6 +237,7 @@ SHADERS = {
         ("kFastTaaTriangle", "fast_taa.hlsl", "vs_triangle", "vs_5_0", ()),
         ("kFastTaaConstantsCs", "fast_taa.hlsl", "cs_constants", "cs_5_0", ()),
         ("kFastTaaResolveCs", "fast_taa.hlsl", "cs_resolve", "cs_5_0", ()),
+        ("kFastTaaResolveNvidiaCs", "fast_taa.hlsl", "cs_resolve", "cs_5_0", ("NVIDIA",)),
         ("kFastTaaOutputPoints", "fast_taa.hlsl", "ps_output_points", "ps_5_0", ()),
     ),
     "ssr_v34": (
@@ -591,8 +592,8 @@ def run_fast_taa_test(out_dll: Path, out_test: Path, client: Path) -> None:
     with ZipFile(client / "res" / "packages" / "shaders.pkg") as pkg, \
          ZipFile(BytesIO(pkg.read("shaders/gpu_particles/resolve_oit.10.dx11.fxo"))) as fxo:
         particle_composite = extract_stages(fxo.read("effect"))[4]
-    # V8, V8 with other GPU work before #1, V8 without its textures or its shaders (V5.5.2 stands in), off
-    for mode in (1, 2, 3, 4, 0):
+    # V8, V8 on an NVIDIA card, V8 with other GPU work before #1, V8 without its textures or its shaders (V5.5.2 stands in), off
+    for mode in (1, 5, 2, 3, 4, 0):
         fast = int(mode > 0)
         with TemporaryDirectory(prefix="eu_shadow_proxy_taa_") as tmp_dir:
             tmp = Path(tmp_dir)
@@ -602,7 +603,7 @@ def run_fast_taa_test(out_dll: Path, out_test: Path, client: Path) -> None:
                 (tmp / f"{name}.dxbc").write_bytes(stages[index])
             (tmp / "particles.dxbc").write_bytes(particle_composite)
             (tmp / "eu_shadow_proxy.ini").write_text(
-                f"[ShadowProxy]\nEnabled=1\nFastTAA={fast}\nTAAJitter={16 if mode in (1, 3, 4) else 4}\nLogLevel=2\n",
+                f"[ShadowProxy]\nEnabled=1\nFastTAA={fast}\nTAAJitter={16 if mode in (1, 3, 4, 5) else 4}\nLogLevel=2\n",
                 encoding="ascii")
             print(f"--- Running WARP test: fast TAA (mode {mode}) ---")
             run_cmd([str(tmp / "test_proxy.exe"), "--check-fast-taa", str(tmp), str(mode)],
@@ -612,14 +613,16 @@ def run_fast_taa_test(out_dll: Path, out_test: Path, client: Path) -> None:
                 raise RuntimeError("Proxy did not log the FastTAA setting and its four passes")
             if fast and f"Fast TAA ready ({'V5.5.2' if mode == 4 else 'V8'})" not in log:
                 raise RuntimeError("Proxy did not start the expected version of Fast TAA")
+            if ("Fast TAA V8 shader: NVIDIA" in log) != (mode == 5):
+                raise RuntimeError("Fast TAA did not pick its shader by graphics card")
             if ("V5.5.2 runs instead" in log) != (mode in (3, 4)):
                 raise RuntimeError("Fast TAA did not fall back to V5.5.2 only when V8 could not be made")
-            kept = "point" if mode == 1 else "depth"
-            if mode in (1, 3, 4) and not all(f"{kept} history {size}" in log for size in ("64x48", "96x64")):
+            kept = "point" if mode in (1, 5) else "depth"
+            if mode in (1, 3, 4, 5) and not all(f"{kept} history {size}" in log for size in ("64x48", "96x64")):
                 raise RuntimeError("Proxy did not follow the new screen size")
             if ("drawn after all" in log) != (mode == 2):
                 raise RuntimeError("Proxy drew a skipped #9 at the wrong time")
-            if ("TAA jitter: 16 positions" in log) != (mode in (1, 3, 4)):
+            if ("TAA jitter: 16 positions" in log) != (mode in (1, 3, 4, 5)):
                 raise RuntimeError("TAAJitter did not take the offset table as set")
 
 
