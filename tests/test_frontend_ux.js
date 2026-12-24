@@ -249,7 +249,7 @@ test("vehCategoryBar supports Arrow/Home/End roving tabindex and broken preview 
   let pills = [];
   let focusedCat = null;
   bar.querySelectorAll = () => pills;
-  const source = bundle(["state", "api", "core", "graphics_schema", "apply", "tanks", "draft", "shell", "dashboard", "vehicles", "shadows", "settings_model", "settings", "events"]) + `
+  const source = bundle(["state", "api", "core", "graphics_schema", "apply", "tanks", "draft", "close", "shell", "dashboard", "vehicles", "shadows", "settings_model", "settings", "events"]) + `
     bindShell = () => {};
     globalThis.bindInspectorEvents = () => {};
     bindSettings = () => {};
@@ -461,7 +461,7 @@ async function runAppBoot(fetchImpl) {
   const appSrc = readGui("app.js")
     .replace(/^import\s[^;]*;\r?\n/gm, "")
     .replace(/connectSSE\(\);/, "");
-  const fullSrc = bundle(["state", "api", "core", "graphics_schema", "apply", "tanks", "draft", "shell", "dashboard", "vehicles", "shadows", "settings_model", "settings", "events"])
+  const fullSrc = bundle(["state", "api", "core", "graphics_schema", "apply", "tanks", "draft", "close", "shell", "dashboard", "vehicles", "shadows", "settings_model", "settings", "events"])
     + "\nglobalThis.bindWorkspaces = globalThis.bindPalette = globalThis.bindDeveloperMode = globalThis.syncDeveloperMode = globalThis.bindComparisonDialog = globalThis.bindAccountsAndAutomation = globalThis.loadAccounts = globalThis.loadAutomation = globalThis.renderAccountsUI = globalThis.renderAutomationSettings = globalThis.handleAutomationSSE = globalThis.bindAudio = globalThis.syncAmbience = globalThis.playNotificationChime = () => {};\nbindEvents = () => {};\n"
     + appSrc;
 
@@ -640,4 +640,9 @@ test("startup splash overlay is wired before first paint and clears in init fina
   assert.match(css, /\.booting \.startup-bar::after\s*\{\s*animation: startup-sheen [^;]*infinite;/);
   assert.match(css, /@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{[\s\S]*?\.booting \.startup-bar::after\s*\{\s*animation: none;/);
   assert.match(app, /finally\s*\{[\s\S]*classList\.remove\("booting"\)/);
+});
+
+test("skin.css takes every colour from tokens.css", () => {
+  const skin = fs.readFileSync(path.join(import.meta.dirname, "..", "unified", "gui_static", "css", "skin.css"), "utf8");
+  assert.deepEqual(skin.match(/#[0-9a-fA-F]{3,8}\b|rgba?\([^)]*\)/g), null);
 });

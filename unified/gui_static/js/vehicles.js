@@ -145,7 +145,7 @@ import { openTextureComparison } from "../comparison.js";
     if (!tank) return;
     const { st, exists, needsRebuild, checking, pillClass, pillText } = tankStatusInfo(tank);
     const info = tankInfo(tank, state.vehicleFacts);
-    $("vehHeaderIcon").innerHTML = `<img class="vehicle-preview-image" src="/api/vehicle-icon?vehicle=${encodeURIComponent(tank.vehicle_dir)}" alt="" loading="lazy" />`;
+    $("vehHeaderIcon").innerHTML = `<img class="vehicle-preview-image" src="/api/vehicle-icon?size=big&vehicle=${encodeURIComponent(tank.vehicle_dir)}" alt="" />`;
     $("vehHeaderTitle").closest(".tank-head").style.setProperty("--flag", `url('${gameArtUrl("flag", tank.nation || "")}')`);
     $("vehHeaderTitle").textContent = info.name;
     $("vehHeaderTitle").title = tank.vehicle_dir || "";

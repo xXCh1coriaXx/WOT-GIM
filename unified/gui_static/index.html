@@ -98,6 +98,10 @@
       <!-- Garage -->
       <section class="tab-panel active" id="panel-tanks" role="tabpanel" aria-labelledby="tab-tanks">
         <div class="garage-scene">
+          <figure class="hangar-stage" id="hangarStage" aria-hidden="true" hidden>
+            <figcaption><b id="hangarTier"></b><span id="hangarName"></span><small id="hangarFacts"></small></figcaption>
+            <img id="hangarArt" alt="" decoding="async">
+          </figure>
           <div class="garage-heading">
             <div class="garage-kicker">EU &nbsp; / &nbsp; Vehicle textures</div>
             <h2 id="garageTitle">Garage</h2>
@@ -209,9 +213,9 @@
       <!-- Garage sub-page: camouflages -->
       <section class="tab-panel" id="panel-camos" role="region" aria-labelledby="camoTitle" hidden>
         <button type="button" class="btn btn-ghost btn-sm back-button" data-back-to="tanks">‹ Garage</button>
+        <div class="workspace-banner camos"><div><div class="garage-kicker">Garage</div><h2 id="camoTitle">Camouflages</h2></div><span class="pill-badge" id="camoHeaderBadge"></span></div>
         <section id="camoManager" aria-labelledby="camoTitle">
           <article class="card">
-            <div class="page-head"><h2 id="camoTitle">Camouflages</h2><span class="pill-badge" id="camoHeaderBadge"></span></div>
             <p class="muted">Patterns are shared by every tank that uses them. Uncheck a pattern to leave it at original detail.</p>
             <p class="muted" id="camoHeaderMeta"></p>
             <div class="control-row">
@@ -229,8 +233,8 @@
       <!-- Garage sub-page: 3D attachments -->
       <section class="tab-panel" id="panel-attachments" role="region" aria-labelledby="attachmentTitle" hidden>
         <button type="button" class="btn btn-ghost btn-sm back-button" data-back-to="tanks">‹ Garage</button>
+        <div class="workspace-banner attachments"><div><div class="garage-kicker">Garage</div><h2 id="attachmentTitle">3D attachments</h2></div><span class="pill-badge" id="attachmentPackageBadge"></span></div>
         <article class="card" id="attachmentPackage" aria-labelledby="attachmentTitle">
-          <div class="page-head"><h2 id="attachmentTitle">3D attachments</h2><span class="pill-badge" id="attachmentPackageBadge"></span></div>
           <p class="muted" id="attachmentHeaderMeta"></p>
           <p class="muted">Attachments use the detail level in Settings, Quality. Uncheck an attachment to leave it at original detail.</p>
           <p class="muted" id="attachmentPackageStatus" role="status"></p>
@@ -253,7 +257,7 @@
             <div class="graphics-options">
           <section role="tabpanel" id="gpanelShadows" aria-labelledby="gtabShadows">
           <section class="card option-group" aria-labelledby="grpShadows">
-            <h2 id="grpShadows">Dynamic Shadows (CSM)</h2>
+            <h2 id="grpShadows" title="Cascaded shadow maps (CSM)">Moving shadows</h2>
             <p class="option-group-desc">Cascaded Shadow Mapping divides the view into depth ranges for moving objects and terrain.</p>
             <p class="hint" id="nativeNote">Settings marked Game program work only with game version <span id="nativeNoteVersion">the supported version</span>, go beyond what Wargaming allows for mods, and are used at your own risk.</p>
             <div class="field-hint warn" id="nativeVersionWarn" hidden></div>
@@ -261,8 +265,8 @@
             <label class="option-main">
               <input type="checkbox" role="switch" id="shUniversalAtlas" aria-describedby="shUniversalAtlasDesc" />
               <span class="option-text">
-                <strong>High-resolution shadows (D32)</strong>
-                <span class="option-desc" id="shUniversalAtlasDesc">Uses 32-bit depth (D32) and larger shadow maps. <span class="option-cost">3× is a good start; 4× needs a strong card.</span></span>
+                <strong>High-resolution shadows</strong>
+                <span class="option-desc" id="shUniversalAtlasDesc">Larger, more precise shadow maps. <span class="option-cost">3× is a good start; 4× needs a strong card.</span></span>
             <small class="field-hint warn" id="shAtlasHint" hidden></small>
               </span>
             </label>
@@ -278,8 +282,8 @@
             <label class="option-main">
               <input type="checkbox" role="switch" id="shDynamicShadows" aria-describedby="shDynamicShadowsDesc" />
               <span class="option-text">
-                <strong>Improved shadow filtering (PCF)</strong>
-                <span class="option-desc" id="shDynamicShadowsDesc">Percentage-closer filtering (PCF) smooths jagged edges while keeping tank and tree shadows sharp and stable.</span>
+                <strong>Improved shadow filtering</strong>
+                <span class="option-desc" id="shDynamicShadowsDesc">Smooths jagged edges while keeping tank and tree shadows sharp and stable.</span>
               </span>
             </label>
             <div class="sh-state" data-sh-state="dynamic_shadows"></div>
@@ -330,7 +334,7 @@
           </div>
           </section>
           <section class="card option-group" aria-labelledby="grpStaticShadows">
-            <h2 id="grpStaticShadows">Static Shadows (ASM)</h2>
+            <h2 id="grpStaticShadows" title="The static shadow atlas (ASM)">Scenery shadows</h2>
             <p class="option-group-desc">Adaptive Shadow Maps store shadows for buildings and scenery.</p>
           <div class="option" data-option="soft_scenery_shadows">
             <label class="option-main">
@@ -362,7 +366,7 @@
               <label class="option-main">
                 <input type="checkbox" role="switch" id="shSSR" aria-describedby="shSSRDesc shSSRHint" />
                 <span class="option-text">
-                  <strong>Better reflections (SSR v3.5)</strong>
+                  <strong>Better reflections</strong>
                   <span class="option-desc" id="shSSRDesc">Cleaner reflections and water at a lower GPU cost than the game's own when all three parts are on. Choose the parts you want below. <span class="option-cost option-dep">Needs High-resolution shadows.</span></span>
                   <small class="field-hint warn" id="shSSRHint" hidden></small>
                 </span>
@@ -442,7 +446,7 @@
               <input type="checkbox" role="switch" id="shCpuOpt" aria-describedby="shCpuOptDesc" />
               <span class="option-text">
                 <strong>CPU &amp; frame-time optimizer</strong>
-                <span class="option-desc" id="shCpuOptDesc">Pins main/render/TBB threads to P-cores, offloads background noise to E-cores, caps TBB workers, caches tank outfits/stickers on re-entry, and paces UI updates.</span>
+                <span class="option-desc" id="shCpuOptDesc"><span title="Pins the main, render and TBB threads to performance cores, moves background work to efficiency cores and caps TBB workers.">Keeps the game's main threads on your fastest CPU cores, caches tank looks and smooths interface updates to reduce stutter.</span></span>
                 <small class="field-hint warn" id="shCpuOptHint" hidden></small>
               </span>
             </label>
@@ -645,8 +649,8 @@
         </div>
 
         <div id="vehiclesCatalog" hidden>
-          <div class="section-row">
-            <h2 id="addTankTitle">Add tank</h2>
+          <div class="workspace-banner add-tank">
+            <div><div class="garage-kicker">Garage</div><h2 id="addTankTitle">Add tank</h2></div>
             <span class="muted" id="catalogSummary" role="status">Loading tanks…</span>
           </div>
           <p class="hint" id="garageHintBanner" hidden>Open the game's Garage once and your tanks show up here.</p>
@@ -1203,7 +1207,7 @@
           <div class="drawer-title">
             <span class="status-dot" id="sseDot"></span>
             <span id="activityStatusText">Ready</span>
-            <span class="pill-badge pill-neutral" id="activityModeBadge">Manual</span>
+            <span class="pill-badge pill-neutral" id="activityModeBadge">Manual apply</span>
             <span class="pill-badge pill-amber" id="activityNotifBadge" hidden>0</span>
           </div>
           <div class="drawer-controls">

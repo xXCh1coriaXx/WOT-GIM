@@ -6,7 +6,8 @@ import {
 } from "./core.js";
 import { TANK_EDITS, tankInfo } from "./tanks.js";
 import { hasUnsavedEdits, renderActivityQueue, updateApplyArea } from "./draft.js";
-import { askClose, bindShell, confirmDialog, setDrawerOpen, showPage } from "./shell.js";
+import { bindCloseFlow } from "./close.js";
+import { bindShell, confirmDialog, setDrawerOpen, showPage } from "./shell.js";
 import { bindGarageFilters, renderGarageTiles, renderMyTanks } from "./dashboard.js";
 import {
   addVehicleToConfig, getVehicleState, loadActiveVehicleTextures, loadCatalog, openVehicleSizeLabels,
@@ -120,27 +121,7 @@ import { openTextureComparison } from "../comparison.js";
         toast(`Couldn't reload the app: ${err.message}`, "err");
       }
     });
-    const quitApp = async () => {
-      try {
-        await apiFetch("/api/shutdown", { method: "POST", body: { confirmed: true } });
-        toast("The app is stopping. You can close this tab.", "warn");
-      } catch (err) {
-        toast(`Couldn't stop the app: ${err.message}`, "err");
-      }
-    };
-    $("btnShutdown").addEventListener("click", async () => {
-      const unsaved = hasUnsavedEdits();
-      if ((state.jobRunning || unsaved) && await askClose({ job: state.jobRunning, dirty: unsaved }) !== "quit") return;
-      await quitApp();
-    });
-    // The host asks before its own native prompts; taking the event means the page answers.
-    document.addEventListener("gim-close-request", async (event) => {
-      if (!state.config) return;
-      event.preventDefault();
-      const choice = await askClose(event.detail);
-      if (choice === "quit") await quitApp();
-      else if (choice === "tray") await apiFetch("/api/window/tray", { method: "POST" }).catch((err) => toast(err.message, "err"));
-    });
+    bindCloseFlow();
 
     const deleteConfiguredTank = (key) => {
       if (!state.draft) return;

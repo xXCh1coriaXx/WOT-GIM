@@ -32,7 +32,7 @@ function showFeature(row) {
   if (key === "cpu_opt") return;
   const pair = previews[key];
   if (!pair) {
-    media.innerHTML = '<div class="illustration" aria-hidden="true"></div>';
+    media.innerHTML = '<div class="illustration"><span>Illustration</span></div>';
     media.firstChild.style.backgroundImage = 'url("/api/game-art?kind=scene&name=' + (scenes[key] || "09") + '")';
     return;
   }

@@ -99,7 +99,7 @@ import { bindComparisonDialog } from "/static/comparison.js";
   // Shown under the loading bar, like the old client's battle tips. Keep each one true.
   const LOADING_TIPS = [
     "Nothing changes in the game until you press Apply.",
-    "Press F4 in a replay to open Camera Studio.",
+    "With Camera Studio on, press F4 in a replay to open it.",
     "Tools → Check installation looks over your packages and game files.",
     "Pick an accent colour in Settings.",
     "The app can stay in the tray when you close its window. See Settings.",

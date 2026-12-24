@@ -238,7 +238,7 @@ function renderGpuOptions(selectedId) {
 // Older hosts send no directml field: show nothing rather than a misleading "off".
 function directmlBadge(dml) {
   if (!dml) return "";
-  const label = dml.ready ? `DirectML on ${shortCardName(dml.gpu)}` : "No DirectML";
+  const label = dml.ready ? `DirectML on ${shortCardName(dml.gpu)}` : "No GPU upscaling";
   return `<span class="pill-badge ${dml.ready ? "pill-green" : "pill-neutral"}" title="${escapeHtml(dml.reason || "")}">${escapeHtml(label)}</span>`;
 }
 

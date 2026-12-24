@@ -872,6 +872,8 @@ pub fn scan_camo_catalog(game_dir: &str, force: bool) -> HashMap<String, CamoTex
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 struct GuiArtIndex {
     vehicles: HashMap<String, (String, String)>,
+    #[serde(default)]
+    big_vehicles: HashMap<String, (String, String)>,
     maps: HashMap<String, (String, String)>,
     #[serde(default)]
     screen_maps: HashMap<String, (String, String)>,
@@ -916,7 +918,7 @@ fn get_gui_art_index(game_dir: &str) -> GuiArtIndex {
             return hit.clone();
         }
     }
-    if let Some(disk_hit) = load_persisted::<GuiArtIndex>("gui_art_index.json", &fp, 6) {
+    if let Some(disk_hit) = load_persisted::<GuiArtIndex>("gui_art_index.json", &fp, 7) {
         if let Ok(mut g) = mem.lock() {
             if g.len() > 2 {
                 g.clear();
@@ -929,6 +931,7 @@ fn get_gui_art_index(game_dir: &str) -> GuiArtIndex {
     let mut veh_images = HashMap::new();
     let mut veh_small = HashMap::new();
     let mut veh_contours = HashMap::new();
+    let mut big_vehicles = HashMap::new();
     let mut map_base = HashMap::new();
     let mut map_small = HashMap::new();
     let mut map_stats = HashMap::new();
@@ -997,6 +1000,10 @@ fn get_gui_art_index(game_dir: &str) -> GuiArtIndex {
                         .or_insert_with(|| (pkg.clone(), entry.to_string()));
                 }
             }
+            // Large renders (380×304) are named by vehicle only; used by the Garage hangar and the tank page.
+            if let Some(stem) = entry.strip_prefix("gui/maps/icons/vehicle/x380x304/").and_then(|f| f.strip_suffix(".png")) {
+                big_vehicles.entry(stem.to_ascii_lowercase()).or_insert_with(|| (pkg.clone(), entry.to_string()));
+            }
             if let Some(rest) = entry.strip_prefix("gui/maps/icons/vehicle/") {
                 let stem = Path::new(rest).file_stem().and_then(|s| s.to_str()).unwrap_or("");
                 if let Some((_, veh)) = stem.split_once('-') {
@@ -1039,12 +1046,13 @@ fn get_gui_art_index(game_dir: &str) -> GuiArtIndex {
     maps.extend(map_stats);
 
     let index = GuiArtIndex {
+        big_vehicles,
         vehicles,
         maps,
         screen_maps: map_screen,
         art,
     };
-    save_persisted("gui_art_index.json", &fp, 6, &index);
+    save_persisted("gui_art_index.json", &fp, 7, &index);
     if let Ok(mut g) = mem.lock() {
         if g.len() > 2 {
             g.clear();
@@ -1059,6 +1067,12 @@ pub fn vehicle_icon(game_dir: &str, vehicle: &str) -> Option<(String, String)> {
         .vehicles
         .get(&vehicle.to_ascii_lowercase())
         .cloned()
+}
+
+/// The large render of a tank, or its normal picture when the game has none.
+pub fn vehicle_icon_big(game_dir: &str, vehicle: &str) -> Option<(String, String)> {
+    let big = get_gui_art_index(game_dir).big_vehicles.get(&vehicle.to_ascii_lowercase()).cloned();
+    big.or_else(|| vehicle_icon(game_dir, vehicle))
 }
 
 pub fn map_icon(game_dir: &str, map_name: &str) -> Option<(String, String)> {

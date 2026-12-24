@@ -117,3 +117,21 @@ html { scroll-padding-block: 120px 190px; }
   .garage-fleet .section-row { margin: 12px 0 8px; }
   #garageFilters { margin-bottom:12px; }
 }
+
+/* Hangar stage: the right side of the scene, only where the text column leaves room for it. */
+.hangar-stage { display: none; }
+@media (min-width: 1400px) {
+  .garage-scene:has(.hangar-stage:not([hidden])) { min-height: 300px; }
+  /* Out of the flow, so the scene stays as tall as its controls and the carousel stays high on screen. */
+  .garage-scene > .hangar-stage:not([hidden]) {
+    position: absolute; top: var(--space-5); bottom: var(--space-3); right: var(--gutter); display: flex; flex-direction: column;
+    width: min(460px, 100% - 1030px - 2 * var(--gutter) - var(--space-5)); margin: 0; pointer-events: none;
+  }
+  .hangar-stage figcaption { display: grid; grid-template-columns: auto auto; justify-content: end; align-items: baseline; column-gap: var(--space-3); text-align: right; text-shadow: 0 2px 4px var(--surface-edge); }
+  .hangar-stage b { font: 700 var(--text-xl) var(--font-heading); color: var(--gold); }
+  .hangar-stage span { font: 800 var(--text-2xl)/1.1 var(--font-heading); text-transform: uppercase; overflow-wrap: anywhere; }
+  .hangar-stage small { grid-column: 1 / -1; color: var(--text-muted); font-size: var(--text-sm); letter-spacing: 0.08em; text-transform: uppercase; }
+  .hangar-stage img { flex: 1; width: 100%; min-height: 0; object-fit: contain; object-position: right bottom; }
+}
+/* With the activity panel open there is no room beside the column. */
+.app-shell:has(.activity-drawer:not(.collapsed)) .hangar-stage { display: none !important; }

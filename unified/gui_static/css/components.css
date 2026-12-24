@@ -240,7 +240,7 @@
 
 .main-content {
   flex: 1;
-  padding: var(--space-4) var(--space-5) var(--space-6);
+  padding: var(--space-4) var(--gutter) var(--space-6);
   max-width: 1600px;
   width: 100%;
   margin: 0 auto;
@@ -384,7 +384,9 @@
   text-decoration: underline;
 }
 
-.option.is-disabled .option-main,
+/* The line saying what an option needs stays at full strength. */
+.option.is-disabled .option-main > input,
+.option.is-disabled .option-text > :not(.field-hint),
 .toggle-row.is-disabled,
 .form-group.is-disabled > :is(input, label) {
   opacity: 0.55;

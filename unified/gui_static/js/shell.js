@@ -329,21 +329,6 @@ function renderReview(model) {
   $("btnReviewApply").disabled = Boolean(apply?.disabled);
 }
 
-// The window's ✕ and Tools → Quit. Cancel is focused; Escape also cancels.
-export function askClose({ tray = false, job = false, dirty = false } = {}) {
-  const dialog = $("closeDialog");
-  if (dialog.open) return Promise.resolve("");
-  $("closeText").textContent = [
-    job ? "A build is still running. Quitting cancels it." : "",
-    dirty ? "Changes you haven't saved will be lost." : "",
-    tray && job ? "Keep in tray lets the build finish in the background." : "",
-  ].filter(Boolean).join(" ");
-  $("btnCloseTray").hidden = !tray;
-  dialog.returnValue = "";
-  dialog.showModal();
-  return new Promise((resolve) => dialog.addEventListener("close", () => resolve(dialog.returnValue), { once: true }));
-}
-
 function showApplyDetails() {
   renderReview(currentApplyState());
   $("applyDetailsDialog").showModal();

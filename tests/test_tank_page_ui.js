@@ -23,7 +23,7 @@ const source = bundle(files) + `
     applyStandardPreset, collectShadowsConfig, shadowChipFor, renderShadowFeatureChips, enableReflectionParts };
 `;
 
-const tankPageFiles = ["state", "api", "core", "graphics_schema", "apply", "tanks", "draft", "shell", "dashboard", "vehicles", "shadows", "settings"];
+const tankPageFiles = ["state", "api", "core", "graphics_schema", "apply", "tanks", "draft", "close", "shell", "dashboard", "vehicles", "shadows", "settings"];
 const tankPageSource = bundle(tankPageFiles) + `
   globalThis.openTextureComparison = () => {};
   globalThis.testTankUI = { state, commitSavedConfig, renderVehicleHeader, openVehicleSizeLabels };
@@ -283,7 +283,7 @@ test("Graphics: Particle optimization V3 is off for old profiles, independent an
   assert.equal(duplicate.chip[1], "Duplicate mod");
 });
 
-test("Graphics: Better reflections (SSR v3.5) requires High-resolution shadows", () => {
+test("Graphics: Better reflections requires High-resolution shadows", () => {
   const { ui, get } = load();
   ui.renderShadows();
   assert.equal(get("shSSR").disabled, true);

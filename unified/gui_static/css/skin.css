@@ -3,7 +3,7 @@
    those classes gets the look for free. Layout stays in the page files; colours and materials in tokens.css.
    Cost rule: static gradients and shadows only; motion is transform or opacity; no filter or backdrop-filter. */
 
-::selection { background: var(--gold); color: #17170f; }
+::selection { background: var(--gold); color: var(--ink); }
 :focus-visible { outline-color: var(--gold); }
 * { scrollbar-width: thin; scrollbar-color: var(--border-strong) transparent; }
 
@@ -12,7 +12,7 @@
 /* Header: a metal plate with a gold hairline. */
 .top-header {
   background: var(--grain), linear-gradient(180deg, var(--header-top), var(--header-bottom));
-  box-shadow: inset 0 1px 0 var(--bevel-light), 0 4px 14px rgba(0, 0, 0, 0.45);
+  box-shadow: inset 0 1px 0 var(--bevel-light), 0 4px 14px var(--shade);
 }
 .top-header::after {
   content: "";
@@ -24,17 +24,17 @@
 }
 .brand-emblem {
   border: 1px solid var(--gold);
-  box-shadow: inset 0 0 0 2px rgba(0, 0, 0, 0.45), 0 2px 8px rgba(0, 0, 0, 0.5);
+  box-shadow: inset 0 0 0 2px var(--shade), 0 2px 8px var(--shade);
   background: linear-gradient(160deg, var(--btn-go-top), var(--btn-go-bottom));
   color: var(--text-main);
 }
-.brand h1 { color: var(--gold); letter-spacing: 0.08em; text-shadow: 0 2px 0 #000; }
+.brand h1 { color: var(--gold); letter-spacing: 0.08em; text-shadow: 0 2px 0 var(--surface-edge); }
 
 /* Main tabs: the old top menu. The selected one is a lit plate. */
 .tab-btn {
   position: relative;
   border-inline: 1px solid transparent;
-  text-shadow: 0 1px 1px #000;
+  text-shadow: 0 1px 1px var(--surface-edge);
 }
 .tab-btn[aria-selected="true"] {
   color: var(--gold);
@@ -53,27 +53,29 @@
 /* Buttons: stamped plates. */
 .btn {
   background: linear-gradient(180deg, var(--bg-hover), var(--bg-surface));
-  border-color: #0c0c08;
+  border-color: var(--edge-dark);
   box-shadow: inset 0 1px 0 var(--bevel-light), inset 0 0 0 1px var(--border-strong), 0 1px 3px var(--bevel-dark);
-  text-shadow: 0 1px 1px #000;
+  text-shadow: 0 1px 1px var(--surface-edge);
 }
 .btn:hover:not(:disabled) {
-  background: linear-gradient(180deg, #454637, var(--bg-elevated));
-  border-color: #0c0c08;
+  background: linear-gradient(180deg, var(--btn-hover-top), var(--bg-elevated));
+  border-color: var(--edge-dark);
   box-shadow: inset 0 1px 0 var(--bevel-light), inset 0 0 0 1px var(--gold), 0 1px 3px var(--bevel-dark);
 }
 .btn:active:not(:disabled) { box-shadow: inset 0 2px 5px var(--bevel-dark), inset 0 0 0 1px var(--border-strong); }
 .btn-ghost, .btn-ghost:hover:not(:disabled) { background: transparent; border-color: transparent; box-shadow: none; }
 .btn-ghost:hover:not(:disabled) { background: var(--gold-soft); }
-.btn-danger, .btn-danger:hover:not(:disabled) { background: linear-gradient(180deg, #e05252, #8f2222); }
+.btn-danger-ghost, .btn-danger-ghost:hover:not(:disabled) { background: transparent; border-color: color-mix(in srgb, var(--red) 45%, transparent); box-shadow: none; }
+.btn-danger-ghost:hover:not(:disabled) { background: var(--red-soft); }
+.btn-danger, .btn-danger:hover:not(:disabled) { background: linear-gradient(180deg, var(--red), var(--danger-bottom)); }
 
 /* The battle button: Apply to game and other first choices. */
 :where(.btn-go) { position: relative; overflow: hidden; }
 .btn-go,
 .btn-go:hover:not(:disabled) {
-  border: 1px solid #1a0a02;
-  box-shadow: inset 0 1px 0 rgba(255, 235, 190, 0.45), inset 0 0 0 1px rgba(240, 198, 108, 0.55),
-    0 2px 8px rgba(0, 0, 0, 0.55);
+  border: 1px solid var(--go-edge);
+  box-shadow: inset 0 1px 0 var(--go-bevel), inset 0 0 0 1px color-mix(in srgb, var(--gold) 55%, transparent),
+    0 2px 8px var(--bevel-dark);
 }
 .btn-go { background: linear-gradient(180deg, var(--btn-go-top), var(--btn-go-bottom)); color: var(--on-accent); }
 .btn-go:hover:not(:disabled) { background: linear-gradient(180deg, var(--btn-go-hover), var(--btn-go-bottom)); }
@@ -82,7 +84,7 @@
   position: absolute;
   inset: 0 auto 0 0;
   width: 40%;
-  background: linear-gradient(105deg, transparent, rgba(255, 240, 200, 0.28), transparent);
+  background: linear-gradient(105deg, transparent, var(--sheen), transparent);
   transform: translateX(-120%) skewX(-18deg);
   pointer-events: none;
 }
@@ -93,15 +95,15 @@
 .card, .fold, .apply-hero {
   background: var(--grain), linear-gradient(160deg, var(--panel-top), var(--panel-bottom));
   border-color: var(--border);
-  box-shadow: inset 0 1px 0 var(--bevel-light), 0 2px 8px rgba(0, 0, 0, 0.3);
+  box-shadow: inset 0 1px 0 var(--bevel-light), 0 2px 8px var(--shade-soft);
 }
 .modal {
   background: var(--grain), var(--bg-surface);
   border-color: var(--border-strong);
-  box-shadow: 0 0 0 1px #000, 0 24px 60px rgba(0, 0, 0, 0.65);
+  box-shadow: 0 0 0 1px var(--surface-edge), 0 24px 60px var(--shade-deep);
   color: var(--text-main);
 }
-.modal::backdrop { background: rgba(6, 6, 4, 0.74); }
+.modal::backdrop { background: var(--scrim); }
 /* Framed dialogs draw their header to the edge. */
 .details-dialog, .confirm-dialog, .config-conflict-dialog { padding: 0; }
 .modal-header {
@@ -119,12 +121,12 @@
   margin: 0 10px 2px 2px;
   transform: rotate(45deg);
   background: var(--gold);
-  box-shadow: 0 0 0 1px #000, 0 0 0 3px var(--gold-soft);
+  box-shadow: 0 0 0 1px var(--surface-edge), 0 0 0 3px var(--gold-soft);
 }
 
 /* Inputs sit in a recess. */
 .input, .select {
-  background-color: #10110c;
+  background-color: var(--recess);
   border-color: var(--border-strong);
   box-shadow: inset 0 2px 5px var(--bevel-dark);
   color: var(--text-main);
@@ -134,30 +136,30 @@
 /* Switches: a square lever in a slot. */
 input[type="checkbox"][role="switch"] {
   border-radius: var(--radius);
-  background: #0d0e09;
+  background: var(--slot);
   box-shadow: inset 0 2px 4px var(--bevel-dark);
 }
 input[type="checkbox"][role="switch"]::after {
   border-radius: 1px;
-  background: linear-gradient(180deg, #cfc8b0, #7f795e);
-  box-shadow: 0 1px 2px #000;
+  background: linear-gradient(180deg, var(--lever-top), var(--border-control));
+  box-shadow: 0 1px 2px var(--surface-edge);
 }
 input[type="checkbox"][role="switch"]:checked { background: linear-gradient(180deg, var(--accent-hover), var(--accent)); }
-input[type="checkbox"][role="switch"]:checked::after { background: linear-gradient(180deg, #fff6e0, #d9c99a); }
+input[type="checkbox"][role="switch"]:checked::after { background: linear-gradient(180deg, var(--lever-on-top), var(--lever-on-bottom)); }
 
 /* Progress: the loading-bar segments. */
-.progress-bar { border-radius: 1px; border-color: #000; background: #0d0e09; box-shadow: inset 0 1px 3px #000; }
+.progress-bar { border-radius: 1px; border-color: var(--surface-edge); background: var(--slot); box-shadow: inset 0 1px 3px var(--surface-edge); }
 .progress-fill:not(.indeterminate) {
-  background: repeating-linear-gradient(90deg, transparent 0 9px, rgba(0, 0, 0, 0.55) 9px 11px),
+  background: repeating-linear-gradient(90deg, transparent 0 9px, var(--bevel-dark) 9px 11px),
     linear-gradient(90deg, var(--btn-go-top), var(--gold));
 }
 
 /* Tiles and tank cards: the Garage carousel. */
 .tile, .garage-scene .tile {
-  background: var(--grain), linear-gradient(160deg, rgba(48, 49, 38, 0.94), var(--glass));
+  background: var(--grain), linear-gradient(160deg, var(--tile-top), var(--glass));
   box-shadow: inset 0 1px 0 var(--bevel-light);
 }
-.garage-scene .tile { border-top: 1px solid rgba(240, 198, 108, 0.35); }
+.garage-scene .tile { border-top: 1px solid color-mix(in srgb, var(--gold) 35%, transparent); }
 .tile:hover, .garage-scene .tile:hover {
   background: linear-gradient(0deg, var(--accent-soft), transparent 80%), var(--glass);
   border-color: var(--gold);
@@ -167,29 +169,29 @@ input[type="checkbox"][role="switch"]:checked::after { background: linear-gradie
 .vehicle-card {
   background: var(--panel-bottom);
   border-color: var(--border);
-  box-shadow: inset 0 1px 0 var(--bevel-light), 0 4px 10px rgba(0, 0, 0, 0.45);
+  box-shadow: inset 0 1px 0 var(--bevel-light), 0 4px 10px var(--shade);
   transition: transform 0.14s ease, border-color 0.14s;
 }
 .vehicle-card:hover, .vehicle-card:focus-within { border-color: var(--gold); transform: translateY(-3px); }
-.vehicle-card .tank-card:not(:hover) { background: linear-gradient(170deg, #404233, #14150f 82%); }
-.vehicle-card .tank-card:hover { background: linear-gradient(170deg, #525341, #191a12 82%); }
+.vehicle-card .tank-card:not(:hover) { background: linear-gradient(170deg, var(--card-top), var(--card-bottom) 82%); }
+.vehicle-card .tank-card:hover { background: linear-gradient(170deg, var(--card-hover-top), var(--card-hover-bottom) 82%); }
 .vehicle-card .tank-card-name {
   margin-inline: calc(-1 * var(--space-3));
   padding-inline: var(--space-3);
-  text-shadow: 0 2px 3px #000, 0 0 8px #000;
+  text-shadow: 0 2px 3px var(--surface-edge), 0 0 8px var(--surface-edge);
   color: var(--text-main);
 }
-.vehicle-card .tank-tier { color: var(--gold); text-shadow: 0 1px 2px #000; }
-.vehicle-controls { background: var(--grain), var(--bg-surface); border-top-color: #000; box-shadow: inset 0 1px 0 var(--bevel-light); }
-.vehicle-card:hover .vehicle-controls { border-top-color: rgba(240, 198, 108, 0.4); }
+.vehicle-card .tank-tier { color: var(--gold); text-shadow: 0 1px 2px var(--surface-edge); }
+.vehicle-controls { background: var(--grain), var(--bg-surface); border-top-color: var(--surface-edge); box-shadow: inset 0 1px 0 var(--bevel-light); }
+.vehicle-card:hover .vehicle-controls { border-top-color: color-mix(in srgb, var(--gold) 40%, transparent); }
 
 /* Bottom dock. */
 .apply-bar {
   background: var(--grain), linear-gradient(180deg, var(--bg-elevated), var(--header-bottom));
-  border-top: 1px solid #000;
-  box-shadow: inset 0 1px 0 rgba(240, 198, 108, 0.4), 0 -8px 20px rgba(0, 0, 0, 0.45);
+  border-top: 1px solid var(--surface-edge);
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--gold) 40%, transparent), 0 -8px 20px var(--shade);
 }
-.apply-title { text-shadow: 0 2px 2px #000; }
+.apply-title { text-shadow: 0 2px 2px var(--surface-edge); }
 .apply-area[data-tone="ok"] .apply-title { color: var(--gold); }
 .drawer-header { background: var(--header-bottom); }
 
@@ -198,7 +200,7 @@ input[type="checkbox"][role="switch"]:checked::after { background: linear-gradie
 .replay-row:hover, .replay-row:focus-visible { border-color: var(--gold); }
 .replay-result > span:first-child { font: 700 var(--text-lg) var(--font-heading); letter-spacing: 0.08em; text-transform: uppercase; }
 
-.replay-empty { padding: var(--space-6) var(--space-4); border: 1px dashed var(--border-control); border-radius: var(--radius); background: rgba(0, 0, 0, 0.3); text-align: center; }
+.replay-empty { padding: var(--space-6) var(--space-4); border: 1px dashed var(--border-control); border-radius: var(--radius); background: var(--shade-soft); text-align: center; }
 
 /* Accent picker: painted chips. */
 .swatches { display: flex; flex-wrap: wrap; gap: var(--space-3); margin: 0; padding: 0; border: 0; }
@@ -207,7 +209,7 @@ input[type="checkbox"][role="switch"]:checked::after { background: linear-gradie
 .swatch:has(input:checked) { border-color: var(--gold); background: var(--gold-soft); }
 .swatch:has(input:focus-visible) { outline: 2px solid var(--gold); outline-offset: 2px; }
 .swatch input { position: absolute; opacity: 0; pointer-events: none; }
-.swatch-chip { width: 18px; height: 18px; border-radius: var(--radius); border: 1px solid #000; box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35); }
+.swatch-chip { width: 18px; height: 18px; border-radius: var(--radius); border: 1px solid var(--surface-edge); box-shadow: inset 0 1px 0 var(--chip-shine); }
 .swatch-gunmetal { background: var(--swatch-gunmetal); }
 .swatch-olive { background: var(--swatch-olive); }
 .swatch-brass { background: var(--swatch-brass); }

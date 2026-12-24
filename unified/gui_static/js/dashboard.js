@@ -235,6 +235,13 @@ import { renderVehicleHeader, syncVehicleSelectors } from "./vehicles.js";
       garageLimit = PAGE_SIZE;
       renderGarageCards();
     };
+    const followCard = (event) => {
+      const key = event.target.closest?.(".vehicle-card")?.querySelector("[data-tank-key]")?.getAttribute("data-tank-key");
+      if (key && key !== stageKey) showOnStage(key);
+    };
+    $("myTanksGrid").addEventListener("pointerover", followCard);
+    $("myTanksGrid").addEventListener("focusin", followCard);
+    $("hangarArt").addEventListener("error", () => { $("hangarArt").hidden = true; });
     $("garageList").addEventListener("click", (event) => {
       const compact = $("myTanksGrid").classList.toggle("compact");
       event.currentTarget.setAttribute("aria-pressed", String(compact));
@@ -278,6 +285,27 @@ import { renderVehicleHeader, syncVehicleSelectors } from "./vehicles.js";
       state.vehicleView = "mine";
       showPage("vehicles", { focusBack: true });
     });
+  }
+
+  // The hangar stage follows the card under the pointer or focus, as the client's carousel does.
+  let stageRows = [];
+  let stageKey = "";
+  function showOnStage(key) {
+    const row = stageRows.find((r) => r.t.key === key) || stageRows[0];
+    const stage = $("hangarStage");
+    stage.hidden = !row;
+    if (!row) return;
+    stageKey = row.t.key;
+    const { t, info } = row;
+    $("hangarTier").textContent = info.roman;
+    $("hangarName").textContent = info.name;
+    $("hangarFacts").textContent = [info.classLabel, nationLabel(info.nation)].filter(Boolean).join(" · ");
+    const art = $("hangarArt");
+    const src = `/api/vehicle-icon?size=big&vehicle=${encodeURIComponent(t.vehicle_dir)}`;
+    if (art._src !== src) {
+      art.hidden = false;
+      art.src = art._src = src;
+    }
   }
 
   function renderGarageCards() {
@@ -326,6 +354,8 @@ import { renderVehicleHeader, syncVehicleSelectors } from "./vehicles.js";
     $("garageSummary").textContent = tanks.length
       ? count + (tanks.length === 1 ? " tank" : " tanks") + (totalBytes ? " · " + formatBytes(totalBytes) + (rows.length === tanks.length ? "" : " total") : "") : "";
     const { byTank: customByTank } = customizationAlerts(state.config);
+    stageRows = rows;
+    showOnStage(stageKey || state.activeVehicle);
     const grid = $("myTanksGrid");
     // An empty garage slot closes the carousel, as in the client. Not shown inside a filtered or cut-off list.
     const slot = '<button type="button" class="tank-slot" data-add-slot><span aria-hidden="true">+</span>'
