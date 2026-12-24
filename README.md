@@ -84,11 +84,11 @@ Click any image to inspect at full resolution. Interactive split sliders for tex
 
 <sub>Zoomed <code>640×640</code> crop of the <strong>E 50 Ausf. M</strong> hull engine deck (original 2K DDS vs. locally upscaled 8K DDS).</sub>
 
-### Water Reflections (Stock SSR vs. SSR v2.7)
+### Reflections & Water (Stock vs. SSR v3.5)
 
-<img src="docs/images/compare-ssr-v27.jpg" alt="Side-by-side comparison on Bridge: stock SSR shader cuts off the bridge reflection vs WOT G.I.M SSR v2.7 showing the full steel truss" width="100%" />
+<img src="docs/images/compare-ssr-v35.jpg" alt="Side-by-side comparison on Cliff: stock water vs WOT G.I.M SSR v3.5 with the new water surface, showing finer waves and sharper foam" width="100%" />
 
-<sub>Captured on <strong>Bridge</strong> — Stock SSR drops the truss reflection halfway across the water, while <strong>SSR v2.7</strong> preserves the full structure.</sub>
+<sub>Rendered offline from a captured <strong>Cliff</strong> frame with all three reflection parts on, including the new water surface, which is <strong>off by default</strong>.</sub>
 
 ### Dynamic Tank Shadows (Stock vs. Modded In-Game)
 

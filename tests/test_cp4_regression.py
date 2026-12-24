@@ -10,6 +10,21 @@ from unified.core.migrations import load_and_migrate_config
 
 
 class TestCheckpoint4Regression(unittest.TestCase):
+    def test_optional_sound_that_is_not_installed_is_not_an_error(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cfg_path = root / "config.json"
+            cfg_path.write_text(json.dumps({"schema_version": 1, "game_dir": "", "tanks": []}), encoding="utf-8")
+            with RustHostServer(cfg_path, data_dir=root, game_dir=root, extra_env={"LOCALAPPDATA": str(root)}) as srv:
+                def sound(kind):
+                    return srv.request("GET", f"/api/game-audio?kind={kind}")[:2]
+
+                self.assertEqual(sound("click"), (204, b""))
+                self.assertEqual(sound("unknown")[0], 404)
+                (root / "audio").mkdir()
+                (root / "audio" / "click.wav").write_bytes(b"RIFF")
+                self.assertEqual(sound("click"), (200, b"RIFF"))
+
     def test_audio_ui_state_validation_and_persistence_without_touching_config(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

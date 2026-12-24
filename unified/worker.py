@@ -996,7 +996,9 @@ def _run_delta_job(
     if install:
         from shadows import profile_apply as spg
 
-        if not spg.check_client(Path(game_dir)).match:
+        try:
+            spg.check_client(Path(game_dir))
+        except (OSError, SyntaxError, ValueError):  # ET.ParseError is a SyntaxError
             emitter.emit(
                 "error",
                 message="Paused: game client version is not compatible with automatic installation.",

@@ -90,7 +90,7 @@ async function loadGameBuffer(kind) {
   const ac = ensureContext();
   if (!ac || typeof fetch !== "function") return null;
   const promise = fetch(`/api/game-audio?kind=${encodeURIComponent(kind)}`, { cache: "force-cache" })
-    .then((res) => (res.ok ? res.arrayBuffer() : null))
+    .then((res) => (res.status === 200 ? res.arrayBuffer() : null) /* 204: not installed */)
     .then((buf) => (buf ? ac.decodeAudioData(buf) : null))
     .catch(() => null);
   gameBuffers.set(kind, promise);

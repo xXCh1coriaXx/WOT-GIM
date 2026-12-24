@@ -516,6 +516,7 @@ fn status_reason(code: u16) -> &'static str {
     match code {
         200 => "OK",
         202 => "Accepted",
+        204 => "No Content",
         304 => "Not Modified",
         400 => "Bad Request",
         403 => "Forbidden",
@@ -1493,21 +1494,18 @@ fn handle_get(
                     candidates.push(dir.join(stem));
                 }
             }
-            if kind == "ambience" {
-                candidates.push(PathBuf::from(
-                    r"D:\DVR\Music\WoT Soundtrack\Andrey Kulik and Andrius Klimka - Main Theme.flac",
-                ));
-            }
-            if let Some(found) = candidates.into_iter().find(|p| p.is_file()) {
-                if let Ok(bytes) = fs::read(&found) {
-                    let mime = match found.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase().as_str() {
-                        "flac" => "audio/flac",
-                        "mp3" => "audio/mpeg",
-                        "ogg" => "audio/ogg",
-                        _ => "audio/wav",
-                    };
-                    return send_bytes(stream, 200, mime, &bytes, Some("private, max-age=3600"), None, false, close);
-                }
+            // The sounds are optional: having none is not an error.
+            let Some(found) = candidates.into_iter().find(|p| p.is_file()) else {
+                return send_bytes(stream, 204, "audio/wav", &[], Some("no-store"), None, false, close);
+            };
+            if let Ok(bytes) = fs::read(&found) {
+                let mime = match found.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase().as_str() {
+                    "flac" => "audio/flac",
+                    "mp3" => "audio/mpeg",
+                    "ogg" => "audio/ogg",
+                    _ => "audio/wav",
+                };
+                return send_bytes(stream, 200, mime, &bytes, Some("private, max-age=3600"), None, false, close);
             }
             send_json(stream, 404, &json!({"error": "Audio asset unavailable"}), false, close)
         }

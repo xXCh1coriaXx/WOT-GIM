@@ -339,15 +339,19 @@ class TestCheckpoint3AccountsAndAutomation(unittest.TestCase):
             }
             args = argparse.Namespace(config=str(iso_cfg_path), tank=["e_100"])
             import threading
-            fake_spg = type("SPG", (), {
-                "check_client": staticmethod(lambda _p: type("R", (), {"match": True})()),
-                "ensure_game_closed": staticmethod(lambda: None),
-            })()
+            from shadows import profile_apply
+
+            with mock.patch.object(profile_apply, "ensure_game_closed"):
+                self.assertEqual(worker._run_delta_job(args, _FakeEmitter(), threading.Event(), install=True), 1)
+            self.assertEqual([(ev, kw["code"]) for ev, kw in events], [("error", "client_incompatible")])
+            events.clear()
+
             with mock.patch.object(worker, "_build_runtime", return_value=fake_ops), \
                  mock.patch("unified.unified_core.resolve_albedo_tank_specs", return_value=fake_specs), \
                  mock.patch("unified.unified_core.ClientDeploymentTarget.refresh_vehicle_data", return_value=False), \
                  mock.patch("unified.unified_core.ClientDeploymentTarget.remember_vehicle_data", return_value=None), \
-                 mock.patch.dict("sys.modules", {"shadows.profile_apply": fake_spg}):
+                 mock.patch.object(profile_apply, "check_client", return_value=None), \
+                 mock.patch.object(profile_apply, "ensure_game_closed"):
                 rc = worker._run_delta_job(args, _FakeEmitter(), threading.Event(), install=True)
 
             self.assertEqual(rc, 0, events)
