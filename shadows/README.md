@@ -66,6 +66,7 @@ The file is `<game>\win64\wot_cpu_opt.ini`, next to `version.dll`. The app write
 | `Profile` | `0` | `1` runs the spike profiler |
 | `SpikeThresholdMs` | `8.5` | Length from which the profiler keeps a frame, 1 to 100 ms |
 | `ProfileStartMs` | `0` | Start sampling this far into a frame. `0` starts at `SpikeThresholdMs`. |
+| `ProfileFromFrame` | `4500` | Ignore frames before this one. The default skips loading and most of the countdown. |
 | `TimerRes05ms`, `DisableEcoQoS`, `PinThreads` | `1` | 0.5 ms timer, no Windows power throttling, main and render threads on performance cores |
 | `TbbOptimize`, `TbbThreads` | `1`, `4` | Limits the game's worker threads |
 | `PythonGcOpt`, `PythonEnterOpt` | `1` | Less Python work in battle and when a tank appears |

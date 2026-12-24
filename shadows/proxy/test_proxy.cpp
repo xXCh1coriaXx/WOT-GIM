@@ -1701,6 +1701,31 @@ static int CheckSceneryDetail(const char* exeArg) {
     int32_t disp = 0;
     std::memcpy(&disp, base + RVA_ASM_RADIUS_LOAD + 4, 4);
     CHECK(f32(static_cast<uint32_t>(RVA_ASM_RADIUS_LOAD + 8 + disp)) == 1.0f, "near radius still doubles");
+    {
+        // Run the patched index fill from the mapped image: texels first..last of a row, nothing outside them.
+        uint8_t* code = static_cast<uint8_t*>(VirtualAlloc(nullptr, 4096, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE));
+        CHECK(code != nullptr, "VirtualAlloc failed");
+        // push rsi; mov rax, rcx; xchg rdx, r8 (last, row); movups xmm0, [r9]; <fill>; pop rsi; ret
+        const uint8_t head[] = {0x56, 0x48, 0x8B, 0xC1, 0x49, 0x87, 0xD0, 0x41, 0x0F, 0x10, 0x01};
+        const uint8_t tail[] = {0x5E, 0xC3};
+        std::memcpy(code, head, sizeof(head));
+        std::memcpy(code + sizeof(head), base + RVA_ASM_INDEX_FILL, 43);
+        std::memcpy(code + sizeof(head) + 43, tail, sizeof(tail));
+        auto fill = reinterpret_cast<void (*)(int64_t first, int64_t last, void* row, const void* texel)>(code);
+        const uint32_t texel[4] = {1, 2, 3, 4};
+        for (int64_t first = 0; first < 12; ++first) {
+            for (int64_t last = first - 2; last < 12; ++last) {
+                uint32_t row[16][4] = {};
+                fill(first, last, row + 2, texel);
+                for (int64_t x = -2; x < 14; ++x) {
+                    const uint32_t zero[4] = {};
+                    CHECK(std::memcmp(row[x + 2], x >= first && x <= last ? texel : zero, 16) == 0,
+                          "index fill wrote the wrong texels");
+                }
+            }
+        }
+        VirtualFree(code, 0, MEM_RELEASE);
+    }
     CHECK(scenery_detail::Check(base) == Result::AlreadyApplied && scenery_detail::Apply(base) == Result::AlreadyApplied,
           "a second scenery detail patch must change nothing");
     FreeLibrary(image);

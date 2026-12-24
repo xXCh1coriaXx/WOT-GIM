@@ -12,6 +12,7 @@ struct CpuOptConfig {
     bool profile = false;
     double spikeThresholdMs = 7.0;
     double profileStartMs = 0.0;  // 0: start at spikeThresholdMs
+    int profileFromFrame = 4500;  // skips map loading and most of the countdown
 
     // Track A: OS Scheduling & Hybrid CPU
     bool timerRes05ms = false;

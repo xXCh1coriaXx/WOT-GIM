@@ -6,3 +6,7 @@
 
 void InitTbbOptimizer(HMODULE tbbModOverride = nullptr, HMODULE callerModOverride = nullptr);
 void ShutdownTbbOptimizer();
+
+// For the spike profiler: 0 = no worker in this slot.
+constexpr int kMaxTbbWorkers = 8;
+DWORD GetTbbWorkerThreadId(int slot);

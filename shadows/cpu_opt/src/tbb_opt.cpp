@@ -20,6 +20,7 @@ static PFN_GlobalCtrlCreate g_origGlobalCtrlCreate = nullptr;
 
 static int g_targetTbbThreads = 4;
 static volatile LONG g_workerCount = 0;
+static volatile LONG g_workerTids[kMaxTbbWorkers] = {};
 
 struct TbbWorkerTrampolineArg {
     unsigned(__stdcall* realStart)(void*);
@@ -35,7 +36,14 @@ static unsigned __stdcall TbbWorkerEntryWrapper(void* rawArg) {
     PinThreadToPCores(GetCurrentThread());
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_NORMAL);
     InterlockedIncrement(&g_workerCount);
-    return realStart(realArg);
+    int slot = 0;
+    while (slot < kMaxTbbWorkers &&
+           InterlockedCompareExchange(&g_workerTids[slot], static_cast<LONG>(GetCurrentThreadId()), 0) != 0) {
+        ++slot;
+    }
+    const unsigned result = realStart(realArg);
+    if (slot < kMaxTbbWorkers) InterlockedExchange(&g_workerTids[slot], 0);
+    return result;
 }
 
 static uintptr_t __cdecl Hook_TbbBeginThreadEx(
@@ -154,6 +162,10 @@ void InitTbbOptimizer(HMODULE tbbModOverride, HMODULE callerModOverride) {
     }
 
     OptLog(1, "TBB Optimizer initialized (targetThreads=%d)", g_targetTbbThreads);
+}
+
+DWORD GetTbbWorkerThreadId(int slot) {
+    return static_cast<DWORD>(g_workerTids[slot]);
 }
 
 void ShutdownTbbOptimizer() {
