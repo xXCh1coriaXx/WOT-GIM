@@ -70,7 +70,6 @@ def build_artifacts(zig: Path) -> tuple[Path, Path, Path]:
         SRC_DIR / "hook_utils.cpp",
         SRC_DIR / "os_sched.cpp",
         SRC_DIR / "tbb_opt.cpp",
-        SRC_DIR / "alloc_opt.cpp",
         SRC_DIR / "exe_opt.cpp",
         SRC_DIR / "py_opt.cpp",
         SRC_DIR / "frame_tracker.cpp",
