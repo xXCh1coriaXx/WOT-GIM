@@ -27,6 +27,7 @@ from textures.scripts.build_mod import (
     replace_owned_package,
     resolve_active_tank_specs,
 )
+from shadows.foam_textures import FOAM_MEMBERS, make_foam_textures
 from shadows.patch_xml_optimizations import (
     _patch_terrain2_bytes,
 )
@@ -73,8 +74,10 @@ def effective_core_shadows(game_dir: str, shadows: Dict[str, Any]) -> tuple[Dict
     textures, engine and streaming settings keep working. The saved settings are never changed."""
     if client_matches_manifest(game_dir):
         return shadows, []
-    paused = [key for key in CLIENT_SPECIFIC_KEYS if shadows.get(key)]
-    return {**shadows, **dict.fromkeys(CLIENT_SPECIFIC_KEYS, False)}, paused
+    # The foam textures go with the proxy's water shader, which is paused with the rest of the proxy.
+    keys = (*CLIENT_SPECIFIC_KEYS, "ssr_water_shader")
+    paused = [key for key in keys if shadows.get(key)]
+    return {**shadows, **dict.fromkeys(keys, False)}, paused
 
 
 def build_unified_core_wotmod(
@@ -132,6 +135,13 @@ def build_unified_core_wotmod(
                 entries[TRACKSLIP_WOTMOD_MEMBER] = zf_w.read(TRACKSLIP_WOTMOD_MEMBER)
         except (ValueError, FileNotFoundError, RuntimeError) as err:
             raise RuntimeError(f"Cannot build enabled water effects: {err}") from err
+
+    # 2b. Sharper shore foam for the water surface shader
+    if shadows.get("ssr_water_shader"):
+        try:
+            entries.update(make_foam_textures(client_path))
+        except (KeyError, ValueError, OSError, RuntimeError) as err:
+            raise RuntimeError(f"Cannot build the enabled water foam textures: {err}") from err
 
     # 3. Terrain visuals (terrain2.xml) & base texture_detail_levels.xml from misc.pkg
     misc_pkg = os.path.join(game_dir, "res", "packages", "misc.pkg")
@@ -250,6 +260,7 @@ def _core_config_signature(game_dir: str, config: Dict[str, Any]) -> str:
                      "shadows/asm_kernel.py", "shadows/asm_soft.hlsl", "shadows/build.py", "shadows/effect.py",
                      "shadows/particle_kernel.py", "shadows/shadow_kernel.py", "shadows/shadow_resolve.hlsl",
                      "shadows/taa_resolve.hlsl", "shadows/taa_post.hlsl",
+                     "shadows/foam_textures.py",
                      "shadows/patch_water_effects.py", "shadows/patch_xml_optimizations.py",
                      "textures/scripts/wot_common.py", "textures/scripts/packed_xml.py"):
         path = os.path.join(REPO_ROOT, relative)
@@ -275,6 +286,8 @@ def _core_config_signature(game_dir: str, config: Dict[str, Any]) -> str:
         packages["shaders.pkg"] = tuple(shader_members)
     if shadows.get("water_effects"):
         packages["scripts.pkg"] = ("scripts/item_defs/vehicles/common/trackSlip_effects.xml",)
+    if shadows.get("ssr_water_shader"):
+        packages.update(FOAM_MEMBERS)
     for name, members in packages.items():
         path = os.path.join(game_dir, "res", "packages", name)
         sources[name] = _core_source(path, members)

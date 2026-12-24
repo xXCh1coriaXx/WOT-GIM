@@ -54,6 +54,7 @@ from textures.scripts.verify_mod import (  # noqa: E402
     sha256_file,
 )
 from unified.core.recipe import CLIENT_SPECIFIC_KEYS, client_matches_manifest, effective_core_shadows  # noqa: E402
+from shadows.foam_textures import FOAM_MEMBERS  # noqa: E402
 from unified.core.schema import VFS_FEATURE_KEYS as _VFS_FEATURE_KEYS, shadow_int  # noqa: E402
 from unified.unified_core import (  # noqa: E402
     ATTACHMENT_WOTMOD,
@@ -831,6 +832,11 @@ def _check_unified_core(
                 required.add("res/system/data/terrain2.xml")
             if shadows.get("water_effects", True):
                 required.add("res/scripts/item_defs/vehicles/common/trackSlip_effects.xml")
+            foam = {f"res/{member}" for members in FOAM_MEMBERS.values() for member in members}
+            if shadows["ssr_water_shader"]:
+                required |= foam
+            elif foam & names:
+                return False, f"{CORE_WOTMOD} still holds foam textures that are switched off. Apply to rebuild it."
             # Shaders must match the switches exactly, on or off; anything else is left from an older build.
             shaders = [*_shader_members(shadows), *(SCENERY_SHADOW_MEMBERS if shadows["soft_scenery_shadows"] else ())]
             expected_shaders = {f"res/{member}" for member in shaders}

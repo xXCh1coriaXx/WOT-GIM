@@ -96,7 +96,7 @@ export const DEFAULT_GRAPHICS_SCHEMA = {
       "tier": "program",
       "group": "native_shadow",
       "client_specific": true,
-      "affects_core_sig": false,
+      "affects_core_sig": true,
       "requires": [
         "screen_space_reflections"
       ],
