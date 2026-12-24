@@ -272,6 +272,24 @@ export function bindDeveloperMode() {
     activeView = btn.dataset.devView;
     renderDevelopmentWorkspace();
   });
+  $("devSubNav")?.addEventListener("keydown", (e) => {
+    const tabs = [...($("devSubNav")?.querySelectorAll("[data-dev-view]") || [])];
+    const index = tabs.indexOf(document.activeElement);
+    if (index < 0 || !tabs.length) return;
+    const next = {
+      ArrowRight: (index + 1) % tabs.length,
+      ArrowDown: (index + 1) % tabs.length,
+      ArrowLeft: (index + tabs.length - 1) % tabs.length,
+      ArrowUp: (index + tabs.length - 1) % tabs.length,
+      Home: 0,
+      End: tabs.length - 1,
+    }[e.key];
+    if (next === undefined) return;
+    e.preventDefault();
+    activeView = tabs[next].dataset.devView;
+    renderDevelopmentWorkspace();
+    tabs[next].focus();
+  });
   $("devTaskFilter")?.addEventListener("change", (e) => {
     taskFilter = e.target.value;
     renderDevelopmentWorkspace();

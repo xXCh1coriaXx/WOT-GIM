@@ -35,6 +35,11 @@ class TestCheckpoint4Regression(unittest.TestCase):
                 }
                 self.assertEqual(srv.request("POST", "/api/ui-state", payload, auth=True)[0], 200)
                 self.assertEqual(srv.request("GET", "/api/ui-state")[1]["audio"], payload["audio"])
+                # Partial audio update must preserve omitted keys
+                self.assertEqual(srv.request("POST", "/api/ui-state", {"audio": {"muted": True}}, auth=True)[0], 200)
+                expected = dict(payload["audio"], muted=True)
+                self.assertEqual(srv.request("GET", "/api/ui-state")[1]["audio"], expected)
+                payload["audio"] = expected
             # Config.json untouched and audio persists across restart
             self.assertEqual(json.loads(cfg_path.read_text(encoding="utf-8")), original)
             with RustHostServer(cfg_path, data_dir=root, game_dir=game, extra_env=env) as srv2:

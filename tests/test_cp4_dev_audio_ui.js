@@ -44,10 +44,14 @@ test("development workspace summarizes milestones and separates preview vs gamep
   assert.equal(classifyEvidenceKind(""), "none");
 });
 
-test("developer.js contains zero board mutation operations", () => {
+test("developer.js contains zero board mutation operations and wires roving tab keys", () => {
   const src = fs.readFileSync(path.join(import.meta.dirname, "..", "unified", "gui_static", "js", "developer.js"), "utf8");
   for (const op of ['"create"', '"claim"', '"update"', '"check"', '"handoff"', '"complete"', '"reopen"', '"link_benchmark"']) {
     assert.equal(src.includes(op), false, `Forbidden board mutation op found in developer.js: ${op}`);
   }
   assert.match(src, /name:\s*"snapshot"/);
+  assert.match(src, /devSubNav.*addEventListener\("keydown"/);
+  for (const key of ["ArrowRight", "ArrowLeft", "Home", "End"]) {
+    assert.equal(src.includes(key), true, `Missing ${key} navigation in developer.js`);
+  }
 });

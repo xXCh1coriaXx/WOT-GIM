@@ -2289,7 +2289,12 @@ fn handle_mutating(
                 let Some(ao) = audio.as_object() else {
                     return send_json(stream, 400, &json!({"error": "Invalid audio preferences"}), false, close);
                 };
-                let mut norm = Map::new();
+                // Merge partial audio updates into existing gui_state.audio so omitted keys stay intact.
+                let mut norm = load_gui_state()
+                    .get("audio")
+                    .and_then(|v| v.as_object())
+                    .cloned()
+                    .unwrap_or_default();
                 for k in ["muted", "sfx", "notifications", "ambience"] {
                     if let Some(v) = ao.get(k) {
                         let Some(b) = v.as_bool() else {
