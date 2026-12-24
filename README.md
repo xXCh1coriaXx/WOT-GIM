@@ -122,7 +122,7 @@ Get your first sharpened tank in game in three steps:
    | **Light AI** | 1 small model | Original / basic | Great quality with lighter setup |
    | **Fast (No AI)** | None | Local resize + sharpen | Instant setup, no AI downloads |
 
-   *Automatic hardware mode tries **DirectML** (GPU) first and falls back to **CPU** if unavailable.*
+   *Automatic hardware mode tries **DirectML** (GPU) first and falls back to **CPU** if unavailable. See [Hardware](#hardware).*
 
    - **Next beta:** new installations offer a skippable setup guide. Choose **Simple**, **Advanced** or **Developer** in Settings. Switching views preserves edits.
 
@@ -197,6 +197,15 @@ Every option on the **Graphics** tab is clearly tagged **Mod package** (`.wotmod
 | **Tools → Check texture cache** | Finds damaged/incomplete upscales and sets them aside (never deletes them) to rebuild cleanly. |
 | **Tools → Rebuild everything** | Rebuilds all packages from scratch if anything looks off. |
 | **Graphics → Remove everything** | Deletes all WOT G.I.M files from the game and restores stock files (keeps your settings & cache). |
+
+### Hardware
+
+| Part | What the App Does |
+|---|---|
+| **Graphics card** (next beta) | **Settings → Advanced → Graphics card** is **Automatic (fastest card)**: the dedicated card with the most video memory, not the integrated chip. A card you picked yourself is kept. |
+| **Video memory** | **Settings → Quality** has a texture budget for **16 GB or more** and one for **8 to 12 GB**, and marks the one that fits your card. |
+| **Processor** | **Use only the efficient CPU cores** keeps texture work off the fast cores on Intel CPUs that have both kinds. In the next beta, other CPUs run that work at a lower priority instead. |
+| **NVIDIA cards** (next beta) | **TAA V8** picks its own faster shader on NVIDIA. The picture is the same. |
 
 ---
 

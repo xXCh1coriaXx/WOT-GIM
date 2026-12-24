@@ -46,10 +46,29 @@ The file is `<game>\win64\eu_shadow_proxy.ini`. The app writes it for you, so yo
 | `SniperShadowFocus` | `1` | Moves the sharp shadow area to where you aim while zoomed |
 | `OwnTankSSS` | `0` | `1` adds fine contact shadows on your own tank |
 | `FoliageOcclusionCull` | `0` | `1` skips bush and grass leaves hidden behind something else |
-| `FastTAA`, `TAASharpness` | `0`, `0` | `1` replaces the game's TAA. Sharpness goes from 0 to 10. |
+| `FastTAA`, `TAASharpness` | `0`, `0` | `1` replaces the game's TAA with TAA V8. Sharpness goes from 0 to 10. NVIDIA cards get their own version of the main shader; the log says `Fast TAA V8 shader: NVIDIA` or `common`. |
 | `TAAJitter` | `4` | Camera positions Fast TAA averages. `16` gives finer still images; check other effects for flicker. |
 | `SSRv34` | `0` | `1` turns on SSR v3.5 reflections (water + glossy ice, fused mip filters, receiver-assisted water recovery). |
 | `SSRSurfaces`, `SSRWaterRec` | `1`, `1` | Parts of SSR v3.5: ice and glossy surfaces, water recovery. `0` runs the game's own pass for that part. |
 | `WaterSurfaceShader` | `0` | `1` replaces the game's water surface shaders with `water_surface.hlsl`. Needs `SSRv34=1`. |
 | `WrapAllCallers` | `0` | `1` also affects the in-game browser and overlays |
 | `LogLevel` | `1` | `0` off, `1` normal, `2` detailed. The log is `win64\eu_shadow_proxy.log`. |
+
+### CPU optimizer settings
+
+The file is `<game>\win64\wot_cpu_opt.ini`, next to `version.dll`. The app writes it. An on/off setting is on only for `1`, `true` or `yes`. In Safe Mode (`-safe`) the optimizer does nothing.
+
+| Setting | Shipped | What it does |
+|---|---:|---|
+| `Enabled` | `1` | `0` turns the optimizer off |
+| `LogLevel` | `1` | `0` turns its log off |
+| `RecordFrames` | `0` | `1` records frame times |
+| `Profile` | `0` | `1` runs the spike profiler |
+| `SpikeThresholdMs` | `8.5` | Length from which the profiler keeps a frame, 1 to 100 ms |
+| `ProfileStartMs` | `0` | Start sampling this far into a frame. `0` starts at `SpikeThresholdMs`. |
+| `TimerRes05ms`, `DisableEcoQoS`, `PinThreads` | `1` | 0.5 ms timer, no Windows power throttling, main and render threads on performance cores |
+| `TbbOptimize`, `TbbThreads` | `1`, `4` | Limits the game's worker threads |
+| `PythonGcOpt`, `PythonEnterOpt` | `1` | Less Python work in battle and when a tank appears |
+| `MarkerIdleOpt`, `MarkerHealthOpt` | `1` | Skips marker redraws that change nothing |
+| `UiPaceOpt` | `1` | Lets HUD animations wait in heavy frames |
+| `CustomAllocator`, `RenderSyncOpt` | `0` | Leave off: one conflicts with the game's memory handling, the other made the slowest frames worse |
