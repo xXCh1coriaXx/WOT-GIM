@@ -431,13 +431,30 @@ test("first-Apply reminder adapts to applied textures, soft building shadows and
     lastOutcome: { ok: false, message: "Build failed" }, firstStart: true,
   });
   assert.equal(failed.kind, "failed");
-  assert.deepEqual(failed.notes, []);
+  assert.equal(failed.notes.some((n) => n.startsWith("In WoT")), false);
   const noFeatures = run({
     status: okStatus([tank("a", { enabled: false })]),
     lastOutcome: done, firstStart: true,
     shadows: { soft_scenery_shadows: true, screen_space_reflections: true },
   });
   assert.deepEqual(noFeatures.notes, []);
+});
+
+test("a finished apply says where the result is; a failure gives a next step", () => {
+  const status = okStatus([tank("a", { synced: true })]);
+  const ok = run({ status, lastOutcome: { ok: true, action: "apply" }, shadows: {} });
+  assert.deepEqual([ok.kind, ok.title, ok.text], ["up-to-date", "Your changes are in the game", "Start World of Tanks to see them."]);
+  assert.deepEqual([...ok.notes], ["In WoT, set Texture Quality to Maximum."]);
+  // Not after another kind of job, and not while the game is already running.
+  for (const input of [{ lastOutcome: { ok: true, action: "setup" } }, { lastOutcome: { ok: true, action: "apply" }, gameRunning: true }]) {
+    assert.equal(run({ status, ...input }).title, "Your game is up to date");
+  }
+  const failed = run({ status, plan: { ...emptyPlan(), tanks_build: ["a"] }, lastOutcome: { ok: false, message: "Disk full", code: "io_error" } });
+  assert.equal(failed.kind, "failed");
+  assert.match(failed.notes.at(-1), /free disk space/);
+  assert.ok(failed.buttons.some((b) => b.id === "exportDiag"));
+  const unknown = run({ status, plan: { ...emptyPlan(), tanks_build: ["a"] }, lastOutcome: { ok: false, message: "x" } });
+  assert.match(unknown.notes.at(-1), /^Try again\./);
 });
 
 test("native apply wording distinguishes CPU optimizer, shadow patch, removals and ambiguous plans", () => {

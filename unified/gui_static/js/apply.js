@@ -193,6 +193,20 @@ export function pendingSetupSteps(setup) {
   return (setup?.items || []).filter((i) => i.state === "action" && i.action && !i.blocked && i.action !== "set-game-dir");
 }
 
+// One plain next step per failure code (unified/core/errors.py and unified/worker.py).
+const NEXT_STEPS = {
+  game_running: "Close World of Tanks, then try again.",
+  busy: "Wait for the other job to finish, then try again.",
+  client_invalid: "Check the game folder in Settings → Game.",
+  client_version_mismatch: "Check the game folder in Settings → Game. After a game update, this app may need an update too.",
+  io_error: "A file couldn't be read or written. Check free disk space, close other programs using the game folder, then try again.",
+  package_error: "A mod file couldn't be written or checked. Try again.",
+};
+
+export function nextStepFor(code) {
+  return `${NEXT_STEPS[code] || "Try again."} If it keeps failing, export diagnostics and include them in your report.`;
+}
+
 export function isRealFailure(outcome) {
   return Boolean(outcome) && outcome.ok === false && !outcome.cancelled && !outcome.checks;
 }
@@ -253,6 +267,7 @@ export function computeApplyState(input) {
     return {
       ...out, kind: "working", tone: "busy", title: jobTitle(job, jobs.length), text,
       progress: { percent, label: percent != null ? `${percent}%` : "" },
+      notes: [input.setupRunning ? "You can keep using the app." : "You can keep using the app. Keep World of Tanks closed until this finishes."],
       buttons: [button("cancel", "Cancel")],
     };
   }
@@ -314,7 +329,10 @@ export function computeApplyState(input) {
   }
 
   const firstApply = !pending && Boolean(input.firstStart) && lastOutcome?.ok === true && !lastOutcome.checks;
-  const firstApplyNote = firstApply ? firstApplyReminder(status) : "";
+  // A finished Apply or rebuild says where the result is and what to do with it.
+  const applied = !pending && !gameRunning && lastOutcome?.ok === true && !lastOutcome.checks
+    && ["apply", "rebuild"].includes(lastOutcome.action);
+  const firstApplyNote = firstApply || applied ? firstApplyReminder(status) : "";
 
   const outcomeAction = lastOutcome?.action;
   const setupFailure = isRealFailure(lastOutcome) && outcomeAction === "setup";
@@ -342,8 +360,9 @@ export function computeApplyState(input) {
     }
     return {
       ...out, kind: "first-tank", tone: "neutral", title: "Pick your first tank",
-      text: "It gets sharper textures in the game.", pollGame: units.length > 0,
-      notes: firstApplyNote ? [...out.notes, firstApplyNote] : out.notes, firstApply,
+      text: "It gets sharper textures in the game.", pollGame: units.length > 0, applied,
+      notes: [...out.notes, ...(applied ? ["Your changes are in the game."] : []), ...(firstApplyNote ? [firstApplyNote] : [])],
+      firstApply,
       buttons: [button("addTank", "Add tank", "primary"),
         ...(units.length ? [button("apply", "Apply without a tank", "link", Boolean(gameRunning)), ...details] : [])],
     };
@@ -363,9 +382,11 @@ export function computeApplyState(input) {
       ...out, kind: "failed", tone: "bad", title: "That didn't work",
       text: lastOutcome.message || "The last run did not finish.",
       pollGame: pending,
+      notes: [...out.notes, nextStepFor(lastOutcome.code)],
       buttons: [
         ...(retryBtn ? [retryBtn] : []),
         button("showLog", "Show log", retryBtn ? "secondary" : "primary"),
+        button("exportDiag", "Export diagnostics", "link"),
         ...details,
       ],
     };
@@ -416,8 +437,9 @@ export function computeApplyState(input) {
   const graphics = countGraphicsOptions(input.shadows);
   // After the first apply of a first start, one line says what to do next.
   return {
-    ...out, kind: "up-to-date", tone: "ok", title: "Your game is up to date",
-    text: `${enabled} ${enabled === 1 ? "tank" : "tanks"} · ${graphics} graphics ${graphics === 1 ? "option" : "options"} on`,
-    notes: firstApplyNote ? [...out.notes, firstApplyNote] : out.notes, firstApply,
+    ...out, kind: "up-to-date", tone: "ok", title: applied ? "Your changes are in the game" : "Your game is up to date",
+    text: applied ? "Start World of Tanks to see them."
+      : `${enabled} ${enabled === 1 ? "tank" : "tanks"} · ${graphics} graphics ${graphics === 1 ? "option" : "options"} on`,
+    notes: firstApplyNote ? [...out.notes, firstApplyNote] : out.notes, firstApply, applied,
   };
 }

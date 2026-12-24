@@ -269,6 +269,22 @@ def _max_parallel_subjobs(recommended_workers: int) -> int:
     return min(2, max(1, int(recommended_workers) // 4))
 
 
+def _error_code(err: BaseException) -> str:
+    """The kind of failure, so the window can say what to do next."""
+    if isinstance(err, GimError):
+        return err.code
+    if isinstance(err, OSError):
+        return "io_error"
+    if str(err).startswith("World of Tanks is running"):
+        return "game_running"
+    return "runtime_error"
+
+
+def _failure_code(res: dict[str, Any]) -> str:
+    codes = set(res["codes"])
+    return codes.pop() if len(codes) == 1 else "runtime_error"
+
+
 def _run_subjobs(
     subjobs: list[tuple],
     emitter: _JsonLineEmitter,
@@ -303,7 +319,7 @@ def _run_subjobs(
 
     active_count = 0
     exclusive_running = False
-    state: dict[str, Any] = {"data_cache_refreshed": False, "errors": [], "cancelled": False}
+    state: dict[str, Any] = {"data_cache_refreshed": False, "errors": [], "codes": [], "cancelled": False}
 
     def _run_one(entry: dict[str, Any]) -> None:
         nonlocal active_count, exclusive_running
@@ -330,6 +346,7 @@ def _run_subjobs(
                 if entry["target"]:
                     statuses[entry["target"]] = "error"
                 state["errors"].append(str(err))
+                state["codes"].append(_error_code(err))
             emitter.emit("subjob", id=entry["id"], target=entry["target"], label=entry["label"], status="error", detail=str(err))
         finally:
             with cond:
@@ -575,7 +592,7 @@ def _run_apply_core(args: argparse.Namespace, emitter: _JsonLineEmitter, cancel_
         return 2
     if res["errors"]:
         msg = res["errors"][0] if len(res["errors"]) == 1 else "Some steps failed. The log has the details."
-        emitter.emit("error", message=msg, code="runtime_error", cancelled=False)
+        emitter.emit("error", message=msg, code=_failure_code(res), cancelled=False)
         return 1
     emitter.emit("result", ok=True, already_synced=False, message="Applying to the game completed",
                  data_cache_refreshed=res["data_cache_refreshed"])
@@ -653,7 +670,7 @@ def _run_build(args: argparse.Namespace, emitter: _JsonLineEmitter, cancel_event
         return 2
     if res["errors"]:
         msg = res["errors"][0] if len(res["errors"]) == 1 else "Some steps failed. The log has the details."
-        emitter.emit("error", message=msg, code="runtime_error", cancelled=False)
+        emitter.emit("error", message=msg, code=_failure_code(res), cancelled=False)
         return 1
     emitter.emit("result", ok=True, target=target, message=f"Build ({target}) completed",
                  data_cache_refreshed=res["data_cache_refreshed"])
@@ -1030,7 +1047,7 @@ def _run_delta_job(
         return 2
     if res["errors"]:
         msg = res["errors"][0] if len(res["errors"]) == 1 else "Some background steps failed. The log has the details."
-        emitter.emit("error", message=msg, code="runtime_error", cancelled=False)
+        emitter.emit("error", message=msg, code=_failure_code(res), cancelled=False)
         return 1
     names = ", ".join(all_specs[k].get("display_name") or k for k in delta_keys)
     msg = f"Automatically installed {names}" if install else f"Prepared {names} in the background"
@@ -1231,7 +1248,9 @@ def main(argv: list[str] | None = None) -> int:
         rc = 1
     except RuntimeError as err:
         msg = str(err)
-        code = "busy" if "another" in msg.lower() or "running" in msg.lower() else "runtime_error"
+        code = _error_code(err)
+        if code == "runtime_error" and ("another" in msg.lower() or "running" in msg.lower()):
+            code = "busy"
         emitter.emit("error", message=msg, code=code, cancelled=False)
         rc = 1
     except Exception as err:
@@ -1239,7 +1258,7 @@ def main(argv: list[str] | None = None) -> int:
             emitter.emit("error", message=str(err) or "Cancelled", code="cancelled", cancelled=True)
             rc = 2
         else:
-            emitter.emit("error", message=str(err) or type(err).__name__, code="runtime_error", cancelled=False)
+            emitter.emit("error", message=str(err) or type(err).__name__, code=_error_code(err), cancelled=False)
             rc = 1
     finally:
         out_log.flush()

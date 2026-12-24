@@ -10,7 +10,7 @@ import { renderMyTanks } from "./dashboard.js";
 import { renderAttachmentPackage, renderCamoCatalog, switchVehicleView } from "./vehicles.js";
 import { loadReplayLab, pauseF10Polling } from "./replays.js";
 import { loadInspector } from "./inspector.js";
-import { loadDiagnostics, loadSetup, loadStorage, showSettingsSection } from "./settings.js";
+import { exportDiagnostics, loadDiagnostics, loadSetup, loadStorage, showSettingsSection } from "./settings.js";
 import { EXPERIMENTAL_OPTIONS } from "./shadows.js";
 import { getGraphicsSchema, shadowInt } from "./graphics_schema.js";
 
@@ -460,7 +460,7 @@ function applyAreaHtml(model, { compact }) {
     `<button type="button" class="btn ${cls}" data-apply-action="${b.id}"${b.disabled ? " disabled" : ""}>${escapeHtml(b.id === "details" ? "Review changes" : b.label)}</button>`;
   const notes = [...model.notes];
   const tq = state.status?.preferences?.texture_quality;
-  if (model.kind !== "working" && !model.firstApply && tq != null && Number(tq) !== 0 && hasActiveTextures()) {
+  if (model.kind !== "working" && !model.firstApply && !model.applied && tq != null && Number(tq) !== 0 && hasActiveTextures()) {
     notes.push("Texture Quality isn't on Maximum in the game's graphics settings, so sharper textures won't show.");
   }
   return `
@@ -659,6 +659,11 @@ const APPLY_ACTIONS = {
   details: showApplyDetails,
   retryPlan: retrySyncPlanPreview,
   showLog: openLogDrawer,
+  exportDiag: () => {
+    showPage("settings");
+    showSettingsSection("advanced");
+    exportDiagnostics();
+  },
   cancel: () => apiFetch("/api/actions/cancel", { method: "POST" }).catch((err) => toast(`Could not cancel: ${err.message}`, "err")),
   chooseFolder: () => {
     showPage("settings");

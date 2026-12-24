@@ -801,7 +801,7 @@ async function clearTankCache(btn) {
 
 // ---- Diagnostics -------------------------------------------------------------------------------------
 
-async function exportDiagnostics() {
+export async function exportDiagnostics() {
   const btn = $("btnExportDiagnostics");
   btn.disabled = true;
   $("diagExportResult").textContent = "Collecting the logs and checking the installation…";
