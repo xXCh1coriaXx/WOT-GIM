@@ -767,6 +767,23 @@ fn dispatch_request(
     }
 }
 
+/// The Python probe's DirectML answer replaces the DXGI-only placeholder; without a probe, report none.
+fn apply_probed_compute(status: &mut Value, probed: Option<Value>) {
+    let Some(obj) = status.as_object_mut() else { return };
+    if let Some(compute) = probed {
+        obj.insert("compute".into(), compute);
+    } else if let Some(compute) = obj.get_mut("compute").and_then(Value::as_object_mut) {
+        compute.remove("directml");
+    }
+}
+
+/// The DirectML badge names the card and models in use, so a change to either needs a new probe.
+fn drop_stale_compute_probe(state: &ServerState, before: &Value, after: &Value) {
+    if ["gpu_id", "gpu_pinned", "upscale_mode"].iter().any(|k| before.get(k) != after.get(k)) {
+        *state.compute_cache.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    }
+}
+
 fn developer_enabled(state: &ServerState) -> bool {
     load_canonical_config(&state.config_path)
         .is_ok_and(|cfg| cfg["ui"]["developer_mode"] == true)
@@ -1195,6 +1212,10 @@ fn handle_get(
             let include_diag = q("diagnostics") != "0";
             let mut st = get_unified_status(game_dir, &paths.out_dir, &cfg, &state.app_root, include_diag);
             let job_st = state.job_mgr.state();
+            if include_diag {
+                let probed = state.compute_cache.lock().unwrap_or_else(|e| e.into_inner()).clone();
+                apply_probed_compute(&mut st, probed);
+            }
             if let Some(o) = st.as_object_mut() {
                 o.insert("job_running".into(), job_st["running"].clone());
                 o.insert("jobs".into(), job_st["jobs"].clone());
@@ -2200,6 +2221,7 @@ fn handle_mutating(
                 return send_json(stream, 400, &json!({"error": e}), false, close);
             }
             let saved = load_canonical_config(&state.config_path).unwrap_or(merged.candidate);
+            drop_stale_compute_probe(state, &disk, &saved);
             if saved["ui"]["developer_mode"] != true && payload["patch"]["ui"].get("developer_mode").is_some() {
                 wotgim_core::paths::clear_developer_gui_state();
                 *state.fsr_status_cache.lock().unwrap_or_else(|e| e.into_inner()) = None;
@@ -2246,6 +2268,7 @@ fn handle_mutating(
                 return send_json(stream, 400, &json!({"error": e}), false, close);
             }
             let saved = load_canonical_config(&state.config_path).unwrap_or(cfg_data);
+            drop_stale_compute_probe(state, &current, &saved);
             send_json(
                 stream,
                 200,

@@ -65,7 +65,7 @@ export function tabDotStates(diff, setup) {
 export const SETTINGS_PATCH_SECTION = {
   game_dir: "game",
   profile: "quality", include_camos: "quality", defaults: "quality",
-  gpu_id: "advanced", e_cores_only: "advanced", upscale_mode: "quality", compute_mode: "advanced", paths: "advanced",
+  gpu_id: "advanced", gpu_pinned: "advanced", e_cores_only: "advanced", upscale_mode: "quality", compute_mode: "advanced", paths: "advanced",
   ui: "app",
   automation: "app",
 };

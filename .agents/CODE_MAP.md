@@ -2,7 +2,7 @@
 
 ## unified/
 core/config.py: normalize_shadows:27,effective_compute_mode:42,+1
-core/deployer.py: ClientDeploymentTarget:83,apply_native_profile:116,+4
+core/deployer.py: ClientDeploymentTarget:84,apply_native_profile:117,+4
 core/errors.py: ErrorCode:8,GimError:24,+7
 core/migrations.py: migrate_config_dict:119,backup_config_file:177,+1
 core/planner.py: particle_override_conflicts:80,core_archive_matches:141,+13
@@ -45,17 +45,17 @@ types.py: ShadowsConfig:6,Config:30,+2
 unified_core.py: main:109
 uninstall_restore.py: main:8
 verify_unified.py: get_git_info:93,get_unified_status:611,+2
-worker.py: build_parser:1068,main:1160
+worker.py: build_parser:1069,main:1161
 
 ## textures/scripts/
 app_paths.py: is_installed:46,resolve_data_root:51,+8
 attachment_textures.py: checked_dds:63,upscaled_top:92,+4
-build_mod.py: build_streaming_wotmod:106,atomic_copy:291,+4
+build_mod.py: build_streaming_wotmod:107,atomic_copy:292,+4
 cache_integrity.py: is_staging_temp:20,check_png:26,+2
 cache_report.py: live_tank_keys:71,tank_cache_ownership:86,+7
 camo_packer.py: camo_cache_model:64,get_camo_rgba:74,+1
 dds_pipeline.py: BuildCancelled:36,TextureProgress:48,+6
-dml_upscaler.py: is_available:65,best_adapter:75,+11
+dml_upscaler.py: is_available:65,best_adapter:75,+12
 fast_upscaler.py: upscale_rgb_fast:8,upscale_dxt5nm_fast:37
 frametime_report.py: Capture:63,nearest_rank:172,+11
 hw_compute.py: get_kernel32:29,detect_cpu_topology:80,+6

@@ -321,18 +321,18 @@ def detect_dedicated_vram_bytes() -> int | None:
     return max(sizes) if sizes else None
 
 
-def detect_compute_devices(upscale_mode="ai") -> dict[str, Any]:
+def detect_compute_devices(upscale_mode="ai", gpu_id=None) -> dict[str, Any]:
     info = dict(detect_cpu_topology())
     info["gpus"] = list_gpu_adapters()
-    info["directml"] = directml_status(upscale_mode)
+    info["directml"] = directml_status(upscale_mode, gpu_id)
     return info
 
 
-def directml_status(upscale_mode="ai") -> dict[str, Any]:
+def directml_status(upscale_mode="ai", gpu_id=None) -> dict[str, Any]:
     """DirectML readiness, never cached: installing the wheel or models must show without a restart."""
     try:
         from textures.scripts import dml_upscaler
 
-        return dml_upscaler.status(upscale_mode)
+        return dml_upscaler.status(upscale_mode, gpu_id)
     except Exception as exc:
         return {"ready": False, "gpu": None, "reason": f"DirectML check failed: {exc}"}

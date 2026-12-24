@@ -81,6 +81,15 @@ def best_adapter(gpu_id=None):
     return max(candidates, key=lambda a: (not a.get("integrated", False), a["vram_bytes"]), default=None)
 
 
+def configured_gpu_id(config) -> int:
+    """Adapter index to build with. gpu_id 0 without gpu_pinned means automatic (old configs hold that default)."""
+    gpu_id = int(config.get("gpu_id", 0))
+    if gpu_id or config.get("gpu_pinned"):
+        return gpu_id
+    best = best_adapter()
+    return best["index"] if best else 0
+
+
 def model_path(model_name: str, models_dir: str = ONNX_MODELS_DIR) -> str:
     return os.path.join(models_dir, f"{model_name}.onnx")
 
@@ -183,11 +192,11 @@ def verify(model_name: str, models_dir: str = ONNX_MODELS_DIR, gpu_id=None) -> d
         return verdict
 
 
-def status(upscale_mode="ai") -> dict[str, Any]:
+def status(upscale_mode="ai", gpu_id=None) -> dict[str, Any]:
     """{"ready", "gpu", "reason"} for the Settings compute badges; ready = all shipped models run on DirectML."""
     from textures.scripts.setup_models import BLENDED_NORMAL_MODEL, SPAN_MODEL_NAME, SRVGG_MODEL_NAME
 
-    adapter = best_adapter()
+    adapter = best_adapter(gpu_id)
     gpu = adapter.get("name") if adapter else None
     models = (SPAN_MODEL_NAME,) if upscale_mode == "light" else (SPAN_MODEL_NAME, BLENDED_NORMAL_MODEL, SRVGG_MODEL_NAME)
     if upscale_mode == "fast":

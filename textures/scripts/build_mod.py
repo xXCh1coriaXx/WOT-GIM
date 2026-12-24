@@ -34,6 +34,7 @@ from textures.scripts.wot_common import (
     validate_wotmod_name,
     wotmod_meta_id,
 )
+from textures.scripts.dml_upscaler import configured_gpu_id
 from textures.scripts.wot_lock import mutation_lock, remove_stale_build_temp_files
 from textures.scripts.wot_discovery import (
     DEFAULT_AM_MODEL,
@@ -396,7 +397,7 @@ def patch_sync(
     profile = config.get("profile", "enthusiast")
     am_model = config.get("am_model", DEFAULT_AM_MODEL)
     anm_model = config.get("anm_model", DEFAULT_ANM_MODEL)
-    gpu_id = int(config.get("gpu_id", 0))
+    gpu_id = configured_gpu_id(config)
     include_camos = bool(config.get("include_camos", True))
     mark_badges = bool(config.get("mark_badges", False))
     enabled_wotmods = {STREAMING_WOTMOD: STREAMING_META_ID}
@@ -533,7 +534,7 @@ def main():
     parser.add_argument("--rebuild-cache", action="store_true", help="Ignore existing AI upscaled PNG cache")
     parser.add_argument("--am-model", default=None, help=f"Upscale model for _AM albedo textures (default: {DEFAULT_AM_MODEL})")
     parser.add_argument("--anm-model", default=None, help=f"Upscale model for _ANM normal textures (default: {DEFAULT_ANM_MODEL})")
-    parser.add_argument("--gpu-id", type=int, default=None, help="DirectML graphics adapter index (default: from config or 0)")
+    parser.add_argument("--gpu-id", type=int, default=None, help="DirectML graphics adapter index (default: from config, else the fastest card)")
     parser.add_argument("--game-dir", default=None, help="World of Tanks game installation directory")
     parser.add_argument("--out-dir", default=DEFAULT_OUT_DIR, help="Directory to save generated .wotmod files")
     parser.add_argument("--no-sync", action="store_true", help="Do not copy output wotmods to game client directory")
@@ -567,7 +568,7 @@ def main():
     profile = args.profile or (config.get("profile") if config else None) or "enthusiast"
     am_model = args.am_model or (config.get("am_model") if config else None) or DEFAULT_AM_MODEL
     anm_model = args.anm_model or (config.get("anm_model") if config else None) or DEFAULT_ANM_MODEL
-    gpu_id = args.gpu_id if args.gpu_id is not None else int(config.get("gpu_id", 0) if config else 0)
+    gpu_id = args.gpu_id if args.gpu_id is not None else configured_gpu_id(config or {})
     mark_badges = args.mark or (bool(config.get("mark_badges", False)) if config and not args.mark else False)
 
     with mutation_lock(game_dir, args.out_dir):
@@ -578,7 +579,8 @@ def main():
             cfg_for_sync["profile"] = profile
             cfg_for_sync["am_model"] = am_model
             cfg_for_sync["anm_model"] = anm_model
-            cfg_for_sync["gpu_id"] = gpu_id
+            if args.gpu_id is not None:
+                cfg_for_sync.update(gpu_id=args.gpu_id, gpu_pinned=True)
             cfg_for_sync["compute_mode"] = compute_mode
             cfg_for_sync["upscale_mode"] = upscale_mode
             patch_sync(game_dir=game_dir, config=cfg_for_sync, out_dir=args.out_dir)
