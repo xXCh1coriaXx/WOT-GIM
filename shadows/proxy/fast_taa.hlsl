@@ -217,7 +217,7 @@ Texture2D<uint> lastSurface : register(t7);
 static const float SPLAT = 8.2;              // Gaussian (1/px^2) that puts this frame's samples on the points
 static const float OLD = 0.25;               // weight of one old frame on a point; the splat's mean weight is about the same
 static const float WALKING = 8, FAST = 4;    // most samples kept below and above FAST_SPEED; STILL and SLOW as above
-static const float REST_SPEED = 0.004, THIN_SPEED = 0.028, FADE_SPEED = 0.2, FAST_SPEED = 2;  // pixels per frame: still below the first (sky and thin lines: the second); from the second to the third the most samples fall from STILL to SLOW
+static const float REST_SPEED = 0.004, THIN_SPEED = 0.028, FADE_SPEED = 0.2, FAST_SPEED = 2;  // pixels per frame: still below the first (sky: the second, up to which thin lines are looked for); from the second to the third the most samples fall from STILL to SLOW
 static const float FAR = 0.98;                                           // from this depth on: sky
 static const float LIGHT = 0.85, LIGHT_MIN = 0.008;            // lighting check: share of the local spread, and a floor
 static const int SAME_MOTION = 1;                                          // steps of surface()'s motion
