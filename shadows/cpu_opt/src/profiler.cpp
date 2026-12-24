@@ -8,6 +8,7 @@
 namespace {
 
 static HANDLE g_profThread = nullptr;
+static HANDLE g_saveThread = nullptr;
 static HANDLE g_profStop = nullptr;
 
 struct StackEntry {
@@ -20,20 +21,26 @@ struct PyFrameInfo {
     char file[64];
 };
 
+static constexpr int kMaxPyDepth = 12;
+
 struct SpikeSample {
     uint64_t frameIdx;
+    uint64_t qpc;
     double elapsedMs;
     DWORD tid;
     const char* role;
     int depth;
     StackEntry frames[20];
     int pyDepth;
-    PyFrameInfo pyFrames[6];
+    PyFrameInfo pyFrames[kMaxPyDepth];
 };
 
-static constexpr int kMaxSpikeSamples = 16384;
+static constexpr int kMaxSpikeSamples = 32768;
+static constexpr int kMaxPollsPerFrame = 128;  // about 1 ms apart, so a 75 ms hitch is covered to its end
+static constexpr DWORD kSaveIntervalMs = 5000;
 static SpikeSample* g_samples = nullptr;
-static int g_sampleCount = 0;
+static int g_sampleCount = 0;             // profiler thread only
+static volatile LONG g_keptSamples = 0;   // samples below this never change; the save thread reads them
 
 static void** g_pyThreadStateCurrent = nullptr;
 
@@ -175,7 +182,7 @@ static int CaptureThreadStack(HANDLE hThread, uint64_t* outRips, int maxDepth, b
     BOOL ok = GetThreadContext(hThread, &ctx);
     int count = 0;
     if (capturePy && outPy && outPyDepth) {
-        *outPyDepth = CapturePythonStack(outPy, 6);
+        *outPyDepth = CapturePythonStack(outPy, kMaxPyDepth);
     }
     if (ok) {
         for (int i = 0; i < maxDepth; ++i) {
@@ -205,6 +212,8 @@ static int CaptureThreadStack(HANDLE hThread, uint64_t* outRips, int maxDepth, b
 
 static DWORD WINAPI ProfilerThread(LPVOID) {
     const double threshMs = GetCpuOptConfig().spikeThresholdMs;
+    const double startCfg = GetCpuOptConfig().profileStartMs;
+    const double startMs = (startCfg > 0.0 && startCfg < threshMs) ? startCfg : threshMs;
     const uint64_t freq = GetQpcFreq();
     const double invFreqMs = (freq > 0) ? (1000.0 / static_cast<double>(freq)) : 0.0;
 
@@ -213,7 +222,7 @@ static DWORD WINAPI ProfilerThread(LPVOID) {
     DWORD lastRenderTid = 0;
 
     uint64_t lastFrameSampled = 0;
-    int samplesThisFrame = 0;
+    int pollsThisFrame = 0;
 
     // Wake close to the work threshold. A 1 ms polling interval misses short overruns.
     HANDLE timer = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
@@ -246,26 +255,28 @@ static DWORD WINAPI ProfilerThread(LPVOID) {
         LARGE_INTEGER now;
         QueryPerformanceCounter(&now);
         double elapsedMs = static_cast<double>(static_cast<uint64_t>(now.QuadPart) - wStart) * invFreqMs;
-        if (elapsedMs < threshMs) {
+        if (elapsedMs < startMs) {
             // Allow the normal 165 Hz Present (6.06 ms) to return before suspending either thread.
-            delayMs = threshMs - elapsedMs + 0.12;
+            delayMs = startMs - elapsedMs + 0.12;
             continue;
         }
         if (fIdx != lastFrameSampled) {
             lastFrameSampled = fIdx;
-            samplesThisFrame = 0;
+            pollsThisFrame = 0;
+            g_sampleCount = g_keptSamples;  // drop a previous frame that ended below the threshold
         }
-        if (samplesThisFrame >= 12 || g_sampleCount + 2 > kMaxSpikeSamples) continue;
-        ++samplesThisFrame;
+        if (pollsThisFrame >= kMaxPollsPerFrame || g_sampleCount + 2 > kMaxSpikeSamples) continue;
+        ++pollsThisFrame;
 
         if (hMain) {
             uint64_t rips[20] = {};
-            PyFrameInfo pyF[6] = {};
+            PyFrameInfo pyF[kMaxPyDepth] = {};
             int pyD = 0;
             int depth = CaptureThreadStack(hMain, rips, 20, true, pyF, &pyD);
             if (depth > 0) {
                 SpikeSample& s = g_samples[g_sampleCount++];
                 s.frameIdx = fIdx;
+                s.qpc = static_cast<uint64_t>(now.QuadPart);
                 s.elapsedMs = elapsedMs;
                 s.tid = GetMainThreadId();
                 s.role = "main";
@@ -285,6 +296,7 @@ static DWORD WINAPI ProfilerThread(LPVOID) {
             if (depth > 0) {
                 SpikeSample& s = g_samples[g_sampleCount++];
                 s.frameIdx = fIdx;
+                s.qpc = static_cast<uint64_t>(now.QuadPart);
                 s.elapsedMs = elapsedMs;
                 s.tid = lastRenderTid;
                 s.role = "render";
@@ -295,6 +307,8 @@ static DWORD WINAPI ProfilerThread(LPVOID) {
                 }
             }
         }
+        if (elapsedMs >= threshMs) InterlockedExchange(&g_keptSamples, g_sampleCount);
+        else if (threshMs - elapsedMs < 1.0) delayMs = threshMs - elapsedMs + 0.12;  // a poll just past it keeps short overruns
     }
 
     if (timer) CloseHandle(timer);
@@ -303,17 +317,20 @@ static DWORD WINAPI ProfilerThread(LPVOID) {
     return 0;
 }
 
-static void WriteProfileJson() {
-    if (!g_samples) return;
+// A kill can land mid-write, so readers only ever see a finished file.
+static bool WriteProfileJson(int count) {
     wchar_t outPath[MAX_PATH] = {};
+    wchar_t tmpPath[MAX_PATH] = {};
     _snwprintf_s(outPath, MAX_PATH, _TRUNCATE, L"%s\\wot_cpu_opt_profile.json", GetWin64Dir());
-    FILE* f = _wfopen(outPath, L"wb");
-    if (!f) return;
-    fprintf(f, "{\n  \"sample_count\": %d,\n  \"samples\": [\n", g_sampleCount);
-    for (int i = 0; i < g_sampleCount; ++i) {
+    _snwprintf_s(tmpPath, MAX_PATH, _TRUNCATE, L"%s\\wot_cpu_opt_profile.json.tmp", GetWin64Dir());
+    FILE* f = _wfopen(tmpPath, L"wb");
+    if (!f) return false;
+    fprintf(f, "{\n  \"qpc_freq\": %llu,\n  \"sample_count\": %d,\n  \"samples\": [\n",
+            static_cast<unsigned long long>(GetQpcFreq()), count);
+    for (int i = 0; i < count; ++i) {
         const SpikeSample& s = g_samples[i];
-        fprintf(f, "    {\"frame\": %llu, \"elapsed_ms\": %.2f, \"tid\": %lu, \"role\": \"%s\", \"stack\": [",
-                static_cast<unsigned long long>(s.frameIdx), s.elapsedMs,
+        fprintf(f, "    {\"frame\": %llu, \"qpc\": %llu, \"elapsed_ms\": %.2f, \"tid\": %lu, \"role\": \"%s\", \"stack\": [",
+                static_cast<unsigned long long>(s.frameIdx), static_cast<unsigned long long>(s.qpc), s.elapsedMs,
                 static_cast<unsigned long>(s.tid), s.role);
         for (int j = 0; j < s.depth; ++j) {
             fprintf(f, "%s\"%s+0x%llx\"", j ? ", " : "",
@@ -323,11 +340,26 @@ static void WriteProfileJson() {
         for (int j = 0; j < s.pyDepth; ++j) {
             fprintf(f, "%s\"%s:%s\"", j ? ", " : "", s.pyFrames[j].file, s.pyFrames[j].func);
         }
-        fprintf(f, "]}%s\n", (i + 1 < g_sampleCount) ? "," : "");
+        fprintf(f, "]}%s\n", (i + 1 < count) ? "," : "");
     }
     fprintf(f, "  ]\n}\n");
-    fclose(f);
-    OptLog(1, "Wrote %d spike stack samples to wot_cpu_opt_profile.json", g_sampleCount);
+    const bool written = !ferror(f);
+    if (fclose(f) != 0 || !written) return false;
+    return MoveFileExW(tmpPath, outPath, MOVEFILE_REPLACE_EXISTING) != FALSE;
+}
+
+// A separate thread, so a hitch during a save is still sampled. A normal game exit kills the process
+// without a DLL unload, so the periodic save is the one that counts.
+static DWORD WINAPI SaveThread(LPVOID) {
+    int saved = -1;
+    bool stopping = false;
+    while (!stopping) {
+        stopping = WaitForSingleObject(g_profStop, kSaveIntervalMs) != WAIT_TIMEOUT;
+        const int count = static_cast<int>(g_keptSamples);
+        if (count != saved && WriteProfileJson(count)) saved = count;
+    }
+    OptLog(1, "Wrote %d spike stack samples to wot_cpu_opt_profile.json", saved);
+    return 0;
 }
 
 } // namespace
@@ -339,23 +371,26 @@ void InitSpikeProfiler() {
     if (!g_samples) return;
     g_profStop = CreateEventW(nullptr, TRUE, FALSE, nullptr);
     g_profThread = CreateThread(nullptr, 0, ProfilerThread, nullptr, 0, nullptr);
+    g_saveThread = CreateThread(nullptr, 0, SaveThread, nullptr, 0, nullptr);
     if (g_profThread) {
         SetThreadPriority(g_profThread, THREAD_PRIORITY_HIGHEST);
     }
+    if (g_saveThread) SetThreadPriority(g_saveThread, THREAD_PRIORITY_BELOW_NORMAL);
     OptLog(1, "Spike profiler started (threshold=%.1f ms)", GetCpuOptConfig().spikeThresholdMs);
 }
 
 void ShutdownSpikeProfiler() {
-    if (!g_profThread) return;
+    if (!g_samples) return;
     SetEvent(g_profStop);
-    WaitForSingleObject(g_profThread, 2000);
-    CloseHandle(g_profThread);
-    g_profThread = nullptr;
+    HANDLE* const threads[] = {&g_profThread, &g_saveThread};
+    for (HANDLE* thread : threads) {
+        if (!*thread) continue;
+        WaitForSingleObject(*thread, 2000);
+        CloseHandle(*thread);
+        *thread = nullptr;
+    }
     CloseHandle(g_profStop);
     g_profStop = nullptr;
-    WriteProfileJson();
-    if (g_samples) {
-        VirtualFree(g_samples, 0, MEM_RELEASE);
-        g_samples = nullptr;
-    }
+    VirtualFree(g_samples, 0, MEM_RELEASE);
+    g_samples = nullptr;
 }

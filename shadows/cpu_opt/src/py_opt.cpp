@@ -11,7 +11,7 @@
 namespace {
 
 static const char kWotCpuOptPyCode[] = R"PYCODE(
-def _wot_cpu_opt_install(enable_gc, enable_enter, log_path=None):
+def _wot_cpu_opt_install(enable_gc, enable_enter, log_path=None, marker_idle=False, marker_close=False):
     import sys
     if getattr(sys, '_wot_cpu_opt_installed', False):
         return
@@ -26,7 +26,7 @@ def _wot_cpu_opt_install(enable_gc, enable_enter, log_path=None):
         'hud_queued': 0, 'hud_splits': 0, 'postmortem_warm': 0,
         'ribbons_queued': 0, 'msgs_queued': 0,
         'postmortem_queued': 0, 'action_markers_queued': 0,
-        'dirt_skips': 0,
+        'dirt_skips': 0, 'marker_idle_skips': 0, 'marker_closes_queued': 0,
         'errors': []
     }
     sys._wot_cpu_opt_stats = stats
@@ -99,6 +99,73 @@ def _wot_cpu_opt_install(enable_gc, enable_enter, log_path=None):
             DefaultAppearanceCacheController.stopControl = _opt_stop_ctrl
         except Exception as e:
             stats['errors'].append('gc_hook:' + repr(e))
+
+    if marker_idle:
+        try:
+            _vmp = __import__('gui.Scaleform.daapi.view.battle.shared.markers2d.vehicle_plugins',
+                              fromlist=['VehicleMarkerPlugin']).VehicleMarkerPlugin
+            _orig_status = _vmp._updateStatusMarkerState
+
+            # Every tank that appears gets hides for statuses it never had. With no status active the
+            # movie is already in its hidden state, so the call only redraws the whole marker.
+            def _opt_status(self, vehicleID, isShown, *args, **kwargs):
+                if not isShown and not self._markersStates.get(vehicleID):
+                    stats['marker_idle_skips'] += 1
+                    return
+                return _orig_status(self, vehicleID, isShown, *args, **kwargs)
+
+            _vmp._updateStatusMarkerState = _opt_status
+        except Exception as e:
+            stats['errors'].append('marker_idle:' + repr(e))
+
+    if marker_close:
+        try:
+            import BigWorld as _mc_bw
+            import time as _mc_time
+            _gfm = __import__('cgf_components.marker_component',
+                              fromlist=['GFMarkersCreatorSystem']).GFMarkersCreatorSystem
+            _orig_marker_removed = _gfm.onMarkerRemoved
+            _closing = []
+            _close_step = [0]
+            _close_seen = [0.0]
+
+            def _arm_close():
+                _close_seen[0] = _mc_time.time()
+                _mc_bw.callback(0.001, _close_some)
+
+            # The component dies with this frame. The window is found by ID, so keep only that.
+            class _ClosedMarker(object):
+                __slots__ = ('windowID',)
+
+                def __init__(self, windowID):
+                    self.windowID = windowID
+
+            def _close_some():
+                batch = _closing[:_close_step[0]]
+                del _closing[:_close_step[0]]
+                try:
+                    while batch:
+                        _orig_marker_removed(*batch.pop(0))
+                finally:
+                    _closing[:0] = batch  # after an error the rest still close
+                    if _closing:
+                        _arm_close()
+                    else:
+                        _close_step[0] = 0
+
+            def _opt_marker_removed(self, markerComponent):
+                if _arena[0] is None:
+                    return _orig_marker_removed(self, markerComponent)
+                # A callback this late was lost with its space: arm again, or the queue never drains.
+                if not _closing or _mc_time.time() - _close_seen[0] > 1.0:
+                    _arm_close()
+                _closing.append((self, _ClosedMarker(markerComponent.windowID)))
+                _close_step[0] = max(_close_step[0], (len(_closing) + 5) // 6)
+                stats['marker_closes_queued'] += 1
+
+            _gfm.onMarkerRemoved = _opt_marker_removed
+        except Exception as e:
+            stats['errors'].append('marker_close:' + repr(e))
 
     if enable_enter:
         try:
@@ -760,14 +827,17 @@ static void* __cdecl Hook_PyObject_Call(void* callable, void* args, void* kw) {
                 }
                 char buf[sizeof(kWotCpuOptPyCode) + sizeof(escapedLogPath) + 96];
                 _snprintf_s(buf, sizeof(buf), _TRUNCATE,
-                            "%s\n_wot_cpu_opt_install(%s, %s, '%s')\n",
+                            "%s\n_wot_cpu_opt_install(%s, %s, '%s', %s, %s)\n",
                             kWotCpuOptPyCode,
                             cfg.pythonGcOpt ? "True" : "False",
                             cfg.pythonEnterOpt ? "True" : "False",
-                            escapedLogPath);
+                            escapedLogPath,
+                            cfg.markerIdleOpt ? "True" : "False",
+                            cfg.markerCloseOpt ? "True" : "False");
                 int rc = g_pyRunSimpleStringFlags(buf, nullptr);
-                OptLog(1, "Injected Python 2.7 optimizer (gc=%d, enter=%d, rc=%d)",
-                       cfg.pythonGcOpt ? 1 : 0, cfg.pythonEnterOpt ? 1 : 0, rc);
+                OptLog(1, "Injected Python 2.7 optimizer (gc=%d, enter=%d, markerIdle=%d, markerClose=%d, rc=%d)",
+                       cfg.pythonGcOpt ? 1 : 0, cfg.pythonEnterOpt ? 1 : 0,
+                       cfg.markerIdleOpt ? 1 : 0, cfg.markerCloseOpt ? 1 : 0, rc);
             }
         }
     }
@@ -782,7 +852,7 @@ const char* GetPythonOptimizerScript() {
 
 void InitPythonOptimizer() {
     const CpuOptConfig& cfg = GetCpuOptConfig();
-    if ((!cfg.pythonGcOpt && !cfg.pythonEnterOpt) || !IsExpectedWotExe(nullptr)) return;
+    if ((!cfg.pythonGcOpt && !cfg.pythonEnterOpt && !cfg.markerIdleOpt && !cfg.markerCloseOpt) || !IsExpectedWotExe(nullptr)) return;
 
     HMODULE hPy = GetModuleHandleW(L"python27.dll");
     if (!hPy) {

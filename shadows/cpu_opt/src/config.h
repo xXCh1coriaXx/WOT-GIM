@@ -11,6 +11,7 @@ struct CpuOptConfig {
     bool recordFrames = false;
     bool profile = false;
     double spikeThresholdMs = 7.0;
+    double profileStartMs = 0.0;  // 0: start at spikeThresholdMs
 
     // Track A: OS Scheduling & Hybrid CPU
     bool timerRes05ms = false;
@@ -27,6 +28,8 @@ struct CpuOptConfig {
     // Track D: Python GC & Enter AoI
     bool pythonGcOpt = false;
     bool pythonEnterOpt = false;
+    bool markerIdleOpt = false;
+    bool markerCloseOpt = false;
 
     // Track E: Render Sync & Proxy
     bool renderSyncOpt = false;

@@ -271,6 +271,18 @@ _rib_delivered = []
 _msg_delivered = []
 _pm_delivered = []
 _amk_delivered = []
+_status_calls = []
+from _collections import defaultdict as _dd
+make_mod('cgf_components')
+m_gfm = make_mod('cgf_components.marker_component')
+_closed = []
+class GFMarkersCreatorSystem(object):
+    def onMarkerRemoved(self, markerComponent):
+        _closed.append(markerComponent.windowID)
+        if markerComponent.windowID == 'bad':
+            raise ValueError('destroy')
+        return 'removed'
+m_gfm.GFMarkersCreatorSystem = GFMarkersCreatorSystem
 class BattleRibbonsPanel(object):
     def as_addBattleEfficiencyEventS(self, *a):
         _rib_delivered.append(a)
@@ -291,6 +303,16 @@ class VehicleMarkerPlugin(object):
         _amk_delivered.append(a)
     def stop(self):
         pass
+    def __init__(self):
+        self._markersStates = _dd(list)
+    def _updateStatusMarkerState(self, vehicleID, isShown, handle, statusID, duration, animated, isSourceVehicle, blinkAnim=True):
+        states = self._markersStates[vehicleID]
+        if isShown and statusID not in states:
+            states.append(statusID)
+        elif not isShown and statusID in states:
+            states.remove(statusID)
+        _status_calls.append((vehicleID, isShown, handle, statusID, duration, animated, isSourceVehicle, blinkAnim))
+        return 'status'
 m_rib.BattleRibbonsPanel = BattleRibbonsPanel
 m_msg.PlayerMessages = PlayerMessages
 panel.PostmortemPanel = PostmortemPanel
@@ -304,7 +326,7 @@ _fallback = object()
 _copy_mod.deepcopy = lambda *a, **kw: _fallback
 _perk_mod = make_mod('gui.battle_control.controllers.perk_ctrl')
 _perk_mod.deepcopy = _copy_mod.deepcopy
-_wot_cpu_opt_install(True, True, r'test_py_opt.log')
+_wot_cpu_opt_install(True, True, r'test_py_opt.log', True, True)
 _row = {'state': 1, 'name': u'abc', 'ok': True, 'end': None}
 for data in ([_row], {0: _row}):
     cp = _perk_mod.deepcopy(data)
@@ -680,7 +702,64 @@ assert [_heavy.updateDirt() for _ in range(4)] == ['dirt'] * 4
 _cost[0] = 9.0
 assert [_heavy.updateDirt() for _ in range(4)] == [None, None, None, 'dirt']
 assert sys._wot_cpu_opt_stats['dirt_skips'] == 11
+
+# Idle hides are dropped only while no status is active. Shows and real hides always pass, in order.
+_plugin = VehicleMarkerPlugin()
+_hide = lambda status: _plugin._updateStatusMarkerState(7, False, 70, status, 0, True, False)
+assert _hide(4) is None and _hide(5) is None and not _status_calls
+assert 7 not in _plugin._markersStates
+assert _plugin._updateStatusMarkerState(7, True, 70, 4, 9.0, True, False, blinkAnim=False) == 'status'
+assert _hide(5) == 'status' and _hide(4) == 'status' and _hide(4) is None
+assert _status_calls == [(7, True, 70, 4, 9.0, True, False, False), (7, False, 70, 5, 0, True, False, True),
+                         (7, False, 70, 4, 0, True, False, True)]
+assert sys._wot_cpu_opt_stats['marker_idle_skips'] == 3
+
+# Map marker windows close in order over at most six frames; an error reaches the caller and drops nothing.
+class _Component(object):
+    def __init__(self, windowID):
+        self.windowID = windowID
+_gf = GFMarkersCreatorSystem()
+def _remove(*ids):
+    for _id in ids:
+        _component = _Component(_id)
+        _gf.onMarkerRemoved(_component)
+        _component.windowID = 'dead'
+def _frames():
+    n = 0
+    while _callbacks:
+        assert len(_callbacks) == 1
+        _callbacks.pop()()
+        n += 1
+    return n
+for _count, _expected in ((1, 1), (6, 6), (7, 4), (20, 5)):
+    _remove(*range(_count))
+    assert not _closed
+    assert _frames() == _expected and _closed == list(range(_count))
+    del _closed[:]
+_remove(1, 'bad', *range(2, 9))
+_errors = 0
+while _callbacks:
+    try:
+        _callbacks.pop()()
+    except ValueError:
+        _errors += 1
+assert _errors == 1 and _closed == [1, 'bad'] + list(range(2, 9))
+# A lost callback must not block the queue for good: the next close more than a second later arms again.
+import time as _t
+_real_time = _t.time
+_gf.onMarkerRemoved(_Component(60))
+del _callbacks[:]
+_gf.onMarkerRemoved(_Component(61))
+assert not _callbacks
+_t.time = lambda: _real_time() + 5
+_gf.onMarkerRemoved(_Component(62))
+_t.time = _real_time
+while _callbacks:
+    _callbacks.pop()()
+assert _closed[-3:] == [60, 61, 62]
+assert sys._wot_cpu_opt_stats['marker_closes_queued'] == 46
 _arena_ctrl.stopControl()
+assert _gf.onMarkerRemoved(_Component(9)) == 'removed' and _closed[-1] == 9 and not _callbacks
 _cost[0] = 0.0
 gc.enable()
 print('ALL PYTHON 2.7 UNIT TESTS PASSED')

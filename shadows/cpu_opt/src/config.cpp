@@ -74,6 +74,10 @@ static void ParseIniFile(const wchar_t* iniPath) {
             double d = atof(val);
             if (d >= 1.0 && d <= 100.0) g_cfg.spikeThresholdMs = d;
         }
+        else if (_stricmp(key, "ProfileStartMs") == 0) {
+            double d = atof(val);
+            if (d >= 0.0 && d <= 100.0) g_cfg.profileStartMs = d;
+        }
         else if (_stricmp(key, "TimerRes05ms") == 0) g_cfg.timerRes05ms = ParseBoolVal(val);
         else if (_stricmp(key, "DisableEcoQoS") == 0) g_cfg.disableEcoQoS = ParseBoolVal(val);
         else if (_stricmp(key, "PinThreads") == 0) g_cfg.pinThreads = ParseBoolVal(val);
@@ -82,6 +86,8 @@ static void ParseIniFile(const wchar_t* iniPath) {
         else if (_stricmp(key, "CustomAllocator") == 0) g_cfg.customAllocator = ParseBoolVal(val);
         else if (_stricmp(key, "PythonGcOpt") == 0) g_cfg.pythonGcOpt = ParseBoolVal(val);
         else if (_stricmp(key, "PythonEnterOpt") == 0) g_cfg.pythonEnterOpt = ParseBoolVal(val);
+        else if (_stricmp(key, "MarkerIdleOpt") == 0) g_cfg.markerIdleOpt = ParseBoolVal(val);
+        else if (_stricmp(key, "MarkerCloseOpt") == 0) g_cfg.markerCloseOpt = ParseBoolVal(val);
         else if (_stricmp(key, "RenderSyncOpt") == 0) g_cfg.renderSyncOpt = ParseBoolVal(val);
         else if (_stricmp(key, "UiPaceOpt") == 0) g_cfg.uiPaceOpt = ParseBoolVal(val);
         else if (_stricmp(key, "AutoExitBattleSec") == 0) g_cfg.autoExitBattleSec = atoi(val);

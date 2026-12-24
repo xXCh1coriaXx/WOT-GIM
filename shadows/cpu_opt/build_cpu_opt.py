@@ -2,11 +2,13 @@
 
 import argparse
 from hashlib import sha256
+import json
 from pathlib import Path
 import shutil
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
+import time
 
 # This checkout's own packages, not ones installed from another folder.
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
@@ -188,6 +190,49 @@ def run_smoke_tests(out_dll: Path, out_ini: Path, out_test: Path, client: Path, 
             print(f"[PASS] test_py27.exe passed against {py27}")
 
 
+def run_profiler_test(zig: Path, tmp: Path) -> None:
+    """The profile must be valid JSON while the process runs and after it is killed."""
+    binary = tmp / "test_profiler.exe"
+    run_cmd([str(zig), "c++", "-target", "x86_64-windows-gnu", "-O2", "-UNDEBUG", f"-I{PROXY_DIR}",
+             str(TESTS_DIR / "test_profiler.cpp"), str(SRC_DIR / "profiler.cpp"), "-o", str(binary)], cwd=PROJECT_DIR)
+    run_cmd([str(binary), "off"], cwd=tmp)
+    out = tmp / "wot_cpu_opt_profile.json"
+    if out.exists():
+        raise RuntimeError("Profile=0 wrote a profile")
+    process = subprocess.Popen([str(binary), "on"], cwd=tmp,
+                               creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    try:
+        deadline = time.monotonic() + 30
+        reads = [0]
+        while len(reads) < 3:  # empty or first save, then a replaced one
+            if process.poll() is not None or time.monotonic() > deadline:
+                raise RuntimeError("test_profiler stopped or saved nothing")
+            time.sleep(0.05)
+            if out.exists():
+                count = len(json.loads(out.read_bytes())["samples"])
+                if count != reads[-1]:
+                    reads.append(count)
+    finally:
+        process.kill()
+        process.wait()
+    profile = json.loads(out.read_bytes())
+    samples = profile["samples"]
+    if len(samples) != profile["sample_count"] or profile["qpc_freq"] <= 0:
+        raise RuntimeError("bad profile header")
+    frames: dict[int, list[dict]] = {}
+    for sample in samples:
+        frames.setdefault(sample["frame"], []).append(sample)
+    for frame, items in frames.items():
+        main = [s for s in items if s["role"] == "main"]
+        if not main or max(s["elapsed_ms"] for s in items) < 8.5:
+            raise RuntimeError(f"frame {frame} should have been dropped")
+        if any(a["qpc"] >= b["qpc"] for a, b in zip(main, main[1:])):
+            raise RuntimeError(f"frame {frame} has unordered times")
+    # Loaded machines sample late, so judge the best-covered 90 ms hitch.
+    if min(items[0]["elapsed_ms"] for items in frames.values()) > 4 or max(s["elapsed_ms"] for s in samples) < 80:
+        raise RuntimeError("a 90 ms hitch is not covered from start to end")
+
+
 def ensure_cpu_opt_dll_is_ours(dll: Path, action: str) -> None:
     r"""Refuse to touch a win64\version.dll that this project did not install."""
     if not dll.exists():
@@ -276,6 +321,8 @@ def main() -> None:
                              "-o", str(binary)], cwd=PROJECT_DIR)
                     run_cmd([str(binary)], cwd=Path(tmp))
                     print(f"[PASS] {name}")
+                run_profiler_test(zig, Path(tmp))
+                print("[PASS] test_profiler")
 
         if args.install:
             install_cpu_opt(client, out_dll, out_ini, overwrite_ini=args.overwrite_ini)
