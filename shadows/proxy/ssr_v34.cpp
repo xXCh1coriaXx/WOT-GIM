@@ -566,17 +566,17 @@ void Pass::DispatchFusedFilter(ID3D11DeviceContext* ctx, MipViews& views, bool i
     }
 }
 
-bool Pass::ObserveLitTarget(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* rtv) {
-    if (!m_resolveDone || m_litSceneSrv || !rtv || !Wanted() || !GetProxyConfig().ssrWaterRec || m_failed) return false;
+void Pass::ObserveLitTarget(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* rtv) {
+    if (!m_resolveDone || m_litSceneSrv || !rtv || !Wanted() || !GetProxyConfig().ssrWaterRec || m_failed) return;
     // Detect water_base draw (targets half-res R11G11B10_FLOAT and binds full-res lit scene at t0).
     D3D11_RENDER_TARGET_VIEW_DESC rd = {};
     rtv->GetDesc(&rd);
     if (rd.Format != DXGI_FORMAT_R11G11B10_FLOAT || rd.ViewDimension != D3D11_RTV_DIMENSION_TEXTURE2D ||
         rd.Texture2D.MipSlice != 0) {
-        return false;
+        return;
     }
     UINT w = 0, h = 0;
-    if (!ViewSize(rtv, &w, &h) || w != m_halfW || h != m_halfH) return false;
+    if (!ViewSize(rtv, &w, &h) || w != m_halfW || h != m_halfH) return;
     ID3D11ShaderResourceView* t0 = nullptr;
     ctx->PSGetShaderResources(0, 1, &t0);
     UINT lw = 0, lh = 0;
@@ -585,7 +585,6 @@ bool Pass::ObserveLitTarget(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* rt
     } else {
         SafeRelease(t0);
     }
-    return true;
 }
 
 bool Pass::BeforeDraw(ID3D11Device* device, ID3D11DeviceContext* ctx, Stage stage) {

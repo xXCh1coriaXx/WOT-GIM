@@ -260,7 +260,7 @@ HRESULT STDMETHODCALLTYPE ProxyDevice::QueryInterface(REFIID riid, void** ppvObj
         *ppvObject = static_cast<IDXGIDevice1*>(m_dxgiDev);
         return S_OK;
     }
-    if (LogExtendedIfaceRequest(riid)) NoteUnseenCalls("an unwrapped device is in use");
+    LogExtendedIfaceRequest(riid);
     return m_real->QueryInterface(riid, ppvObject);
 }
 

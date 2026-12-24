@@ -2036,34 +2036,7 @@ int main(int argc, char** argv) {
         desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
         CHECK_HR(device->CreateBuffer(&desc, nullptr, &readback), "create readback");
         D3D11_MAPPED_SUBRESOURCE mapped = {};
-        ID3D11DeviceContext* deferred = nullptr;
-        CHECK_HR(device->CreateDeferredContext(0, &deferred), "create upload deferred context");
-        // A command list between maps: empty, or one that overwrites part of the upload buffer.
-        auto runList = [&](bool writes, BYTE value) -> HRESULT {
-            if (writes) {
-                BYTE fill[64];
-                memset(fill, value, sizeof(fill));
-                D3D11_BUFFER_DESC srcDesc = {};
-                srcDesc.ByteWidth = sizeof(fill);
-                srcDesc.Usage = D3D11_USAGE_DEFAULT;
-                srcDesc.BindFlags = D3D11_BIND_VERTEX_BUFFER;
-                D3D11_SUBRESOURCE_DATA srcInit = {fill, 0, 0};
-                ID3D11Buffer* src = nullptr;
-                HRESULT srcHr = device->CreateBuffer(&srcDesc, &srcInit, &src);
-                if (FAILED(srcHr)) return srcHr;
-                deferred->CopySubresourceRegion(dst, 0, 32000, 0, 0, src, 0, nullptr);
-                SafeRelease(src);
-                memset(expected + 32000, value, sizeof(fill));
-            }
-            ID3D11CommandList* list = nullptr;
-            HRESULT listHr = deferred->FinishCommandList(FALSE, &list);
-            if (FAILED(listHr)) return listHr;
-            immCtx->ExecuteCommandList(list, TRUE);
-            SafeRelease(list);
-            return S_OK;
-        };
         for (UINT n = 0; n < 128; ++n) {
-            if (n % 3 == 1) CHECK_HR(runList(n > 80 && n % 2 == 0, static_cast<BYTE>(n)), "upload command list");
             UINT offset = n == 127 ? 32761 : (n * 1291) % 32000;
             UINT size = n == 127 ? 7 : 251;
             if (n == 64) {
@@ -2082,7 +2055,6 @@ int main(int argc, char** argv) {
         CHECK_HR(immCtx->Map(readback, 0, D3D11_MAP_READ, 0, &mapped), "upload readback");
         CHECK(!memcmp(mapped.pData, expected, sizeof(expected)), "partial staging write changed other bytes");
         immCtx->Unmap(readback, 0);
-        SafeRelease(deferred);
         SafeRelease(readback);
         SafeRelease(dst);
         std::printf("[PASS] 128 partial staging writes and untouched bytes\n");

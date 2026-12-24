@@ -48,8 +48,7 @@ public:
     void AfterDraw(ID3D11DeviceContext* ctx, Stage stage);
     // Called on non-SSR draws to detect water_base (full-res lit scene capture before water).
     bool NeedsLitCapture() const { return m_resolveDone && !m_litSceneSrv && !m_failed; }
-    // Returns false when the target rules out water_base, whatever is bound at t0.
-    bool ObserveLitTarget(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* rtv);
+    void ObserveLitTarget(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* rtv);
     void ReleaseBorrowedTargets();
     void Release();
 
