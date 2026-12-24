@@ -1,6 +1,7 @@
 """Build the three dynamic 4x ONNX texture models directly from source weights."""
 import argparse
 import collections
+import hashlib
 import io
 import pickle
 import struct
@@ -24,7 +25,11 @@ SRVGG_MODEL_NAME = "4xLSDIRCompactC3"
 NCNN_FP16_TAG = b"\x47\x6b\x30\x01"  # 0x01306B47 little-endian FP16 weight block tag
 EXPECTED_NORMAL_PTH_SIZE = 66_961_958
 
-SRVGG_URL = "https://raw.githubusercontent.com/upscayl/custom-models/main/models/"
+SRVGG_URL = "https://raw.githubusercontent.com/upscayl/custom-models/4b6d2cfa59c7442af115dfc6e50fd8d7d40b96ef/models/"
+SRVGG_SHA256 = {
+    ".param": "6e3795fb5b6c68b2c39822e78bf83b575c918f96e9db6c36934a79e7d491d5e1",
+    ".bin": "692aa5e70c86522ce2d72b94f372751339a2fee65f515d06da5d496d8cf93667",
+}
 NORMAL_PTH_SOURCES: dict[str, tuple[str, int]] = {
     "4x-Normal-RG0-BC1": (
         "https://raw.githubusercontent.com/RunDevelopment/ESRGAN-models/main/normals/4x-Normal-RG0-BC1.pth",
@@ -149,8 +154,9 @@ def load_legacy_pth_state_dict(pth_bytes: bytes) -> "collections.OrderedDict[str
     return arrays
 
 
-def download_bytes(url: str, expected_size: int | None = None, timeout: int = 60) -> bytes:
-    """Downloads a URL into memory with optional exact byte-length verification."""
+def download_bytes(url: str, expected_size: int | None = None, timeout: int = 60,
+                   sha256: str | None = None) -> bytes:
+    """Downloads a URL into memory with optional exact byte-length and SHA-256 verification."""
     req = urllib.request.Request(url, headers={"User-Agent": "WoT-4K-ModelSetup/1.0"})
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         if resp.status != 200:
@@ -158,6 +164,8 @@ def download_bytes(url: str, expected_size: int | None = None, timeout: int = 60
         data = resp.read()
     if expected_size is not None and len(data) != expected_size:
         raise ValueError(f"Downloaded {url}: got {len(data)} bytes, expected {expected_size}")
+    if sha256 is not None and hashlib.sha256(data).hexdigest() != sha256:
+        raise ValueError(f"SHA-256 mismatch for {url}: the download does not match the pinned model file and was discarded")
     return data
 
 
@@ -454,7 +462,7 @@ def install_onnx_models(onnx_dir, models=None, force=False, verify=True):
             else:
                 param, binary = out.with_suffix(".param"), out.with_suffix(".bin")
                 for path in (param, binary):
-                    path.write_bytes(download_bytes(SRVGG_URL + path.name))
+                    path.write_bytes(download_bytes(SRVGG_URL + path.name, sha256=SRVGG_SHA256[path.suffix]))
                 build_srvgg_onnx(param, binary, out, verify)
             out.replace(target)
 
