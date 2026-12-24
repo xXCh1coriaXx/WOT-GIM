@@ -1,8 +1,22 @@
-"""Restore only the game configured for this installed copy before removing the app."""
+"""Restore the game clients this installed copy applied mods to before removing the app."""
 
 import json
 import os
 from pathlib import Path
+
+APPLIED_CLIENTS_NAME = "applied_clients.json"  # in the data folder, written by Apply
+CONFIG_UNREADABLE = 4  # exit code; installer/wot-gim.iss offers to continue without restoring
+
+
+def read_applied_clients(data_dir: Path) -> list[str]:
+    try:
+        data = json.loads((data_dir / APPLIED_CLIENTS_NAME).read_text(encoding="utf-8-sig"))
+    except FileNotFoundError:
+        return []
+    clients = data.get("clients") if isinstance(data, dict) else None
+    if not isinstance(clients, list):
+        raise ValueError(f"{APPLIED_CLIENTS_NAME} has no client list")
+    return [item for item in clients if isinstance(item, str) and item]
 
 
 def main(app_dir: Path) -> int:
@@ -13,27 +27,55 @@ def main(app_dir: Path) -> int:
     config_path = data_dir / "config.json"
     try:
         saved = json.loads(config_path.read_text(encoding="utf-8-sig"))
+        if not isinstance(saved, dict):
+            raise ValueError("it does not hold a settings object")
     except FileNotFoundError:
-        return 0
-    game_dir = saved.get("game_dir")
-    if game_dir is None or game_dir == "":
-        return 0
-    if not isinstance(game_dir, str) or not Path(game_dir).is_absolute():
+        saved = None
+    except ValueError as err:
+        print(f"The settings file {config_path} cannot be read: {err}")
+        return CONFIG_UNREADABLE
+    game_dir = (saved or {}).get("game_dir")
+    if game_dir is None:
+        game_dir = ""
+    if game_dir != "" and (not isinstance(game_dir, str) or not Path(game_dir).is_absolute()):
         raise ValueError("The configured game folder must be an absolute path")
-    if not Path(game_dir).is_dir():
+    try:
+        recorded = read_applied_clients(data_dir)
+    except (OSError, ValueError) as err:
+        print(f"[NOTE] Only the current game folder is restored: {err}")
+        recorded = []
+
+    clients: dict[str, str] = {}
+    for client in (game_dir, *recorded):
+        if not client or not Path(client).is_absolute():
+            continue
+        if not Path(client).is_dir():
+            print(f"[NOTE] Skipped {client}: the folder no longer exists")
+            continue
+        clients.setdefault(os.path.normcase(os.path.realpath(client)), client)
+    if not clients:
         return 0
 
     # app_paths reads this at import time. Uninstall uses this installation's own folder.
     os.environ["WOT_GIM_DATA_DIR"] = str(data_dir)
     from unified.unified_core import app_paths, ensure_unified_config, mutation_lock, restore_stock
 
-    config = ensure_unified_config(str(config_path))
+    config = ensure_unified_config(str(config_path)) if saved is not None else {}
     out_dir = app_paths.resolve_storage_paths(config)["out_dir"]
-    with mutation_lock(game_dir, out_dir):
-        result = restore_stock(game_dir, config, out_dir=out_dir)
-    for error in result["errors"]:
-        print(error)
-    return 0 if result["ok"] else 1
+    status = 0
+    for client in clients.values():
+        # A folder without the game is cleaned as far as possible but never blocks uninstall.
+        present = (Path(client) / "win64" / "WorldOfTanks.exe").is_file()
+        try:
+            with mutation_lock(client, out_dir):
+                result = restore_stock(client, config, out_dir=out_dir)
+        except Exception as err:
+            result = {"ok": False, "errors": [str(err)]}
+        for error in result["errors"]:
+            print(f"{client}: {error}")
+        if present and not result["ok"]:
+            status = 1
+    return status
 
 
 if __name__ == "__main__":

@@ -441,7 +441,23 @@ begin
     Exit;
   end;
 
-  if (not Exec(Py, '-B "' + Restore + '"', ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, Code)) or (Code <> 0) then
+  if not Exec(Py, '-B "' + Restore + '"', ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, Code) then
+    Code := -1;
+  if Code = 4 then
+  begin
+    { The settings file is damaged, so the game folder is unknown. A silent run cannot ask and stops. }
+    if UninstallSilent then
+    begin
+      Log('Uninstall cancelled: the settings file cannot be read, so the game files were not restored');
+      Result := False;
+    end
+    else
+      Result := SuppressibleMsgBox('{#AppName} cannot read its settings file, so it cannot restore the game files.'#13#10#13#10 +
+        'Continue uninstalling without restoring? Mod files may stay in the World of Tanks folder; ' +
+        'the game''s own file check or a reinstall of the game removes them.',
+        mbError, MB_YESNO or MB_DEFBUTTON2, IDNO) = IDYES;
+  end
+  else if Code <> 0 then
   begin
     SuppressibleMsgBox('{#AppName} could not restore the stock game files (exit code ' + IntToStr(Code) + ').'#13#10#13#10 +
       'Close World of Tanks (and the launcher) completely, then run the uninstaller again.'#13#10#13#10 +

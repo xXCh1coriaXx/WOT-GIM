@@ -1,4 +1,5 @@
 
+import json
 import tempfile
 import os
 import shutil
@@ -23,12 +24,14 @@ from textures.scripts.wot_discovery import (
     resolve_camo_specs,
     selected_camo_paths,
 )
+from unified.uninstall_restore import APPLIED_CLIENTS_NAME, read_applied_clients
 from textures.scripts.attachment_textures import (
     ATTACHMENT_WOTMOD,
     build_attachment_wotmod,
     is_attachment_archive,
 )
 from textures.scripts.verify_mod import sha256_file
+from textures.scripts import app_paths
 from textures.scripts.dml_upscaler import configured_gpu_id
 from textures.scripts.build_mod import (
     BuildCancelled,
@@ -80,6 +83,23 @@ def _client_version_stamp(game_dir: str) -> tuple:
     return tuple(stamps)
 
 
+def record_applied_client(game_dir: str) -> None:
+    """Note that Apply writes to this client, so uninstall restores it even after the game folder is changed."""
+    if not app_paths.is_installed():
+        return  # Only an installed copy has an uninstaller.
+    from shadows.build import write_atomic
+
+    path = Path(app_paths.DATA_ROOT) / APPLIED_CLIENTS_NAME
+    try:
+        known = read_applied_clients(path.parent)
+    except ValueError:
+        os.replace(path, path.with_suffix(".bad.json"))
+        known = []
+    client = os.path.realpath(game_dir)
+    if os.path.normcase(client) not in {os.path.normcase(item) for item in known}:
+        write_atomic(path, json.dumps({"clients": [*known, client]}, indent=1).encode("utf-8"))
+
+
 @dataclass(frozen=True)
 class ClientDeploymentTarget:
     game_dir: str
@@ -103,6 +123,7 @@ class ClientDeploymentTarget:
 
     def remember_vehicle_data(self) -> None:
         self.require_current(game_closed=True)
+        record_applied_client(self.game_dir)
         game_data_cache.remember_installed_override(
             self.game_dir, self.version, game_data_cache.installed_override(self.mods_dir),
         )
@@ -132,6 +153,19 @@ def apply_native_profile(game_dir: str, config: dict[str, Any], out_dir: str = D
                 and not (dll.is_file() and spg.proxy_artifact_status(dll)[1])
                 and not (cpu_dll.is_file() and spg.cpu_opt_artifact_status(cpu_dll)[1])):
             return []
+        rejected = _client_rejected(spg, Path(game_dir))
+        if rejected:
+            # A game update: nothing to switch, only our own leftover files to remove.
+            logs: list[str] = []
+            errors: list[str] = []
+            foreign: list[str] = []
+            notes: list[str] = []
+            with spg.profile_lock(Path(game_dir).resolve()):
+                _restore_stock_native_files(spg, Path(game_dir), logs, errors, foreign, notes, rejected)
+            if errors:
+                raise RuntimeError("; ".join(errors))
+            return [*logs, *notes, *foreign]
+    record_applied_client(game_dir)
     installed = Path(client_info["mods_dir"]) / CORE_WOTMOD
     local = Path(out_dir) / CORE_WOTMOD
     excluded = None
@@ -426,11 +460,24 @@ def _cpu_opt_ini_is_generated(spg: Any, ini_path: Path) -> bool:
     return sections == {"cpuopt"} and bool(keys) and keys <= spg.CPU_OPT_INI_KEYS
 
 
-def _restore_stock_native_files(spg: Any, client_path: Path, native_logs: list[str], errors: list[str]) -> None:
+def _client_rejected(spg: Any, client_path: Path) -> str | None:
+    """Why this client is another game version, or None. An unreadable version.xml counts as ours."""
+    try:
+        spg.check_client(client_path)
+    except ValueError as err:
+        return str(err)
+    except (OSError, SyntaxError):
+        pass
+    return None
+
+
+def _restore_stock_native_files(spg: Any, client_path: Path, native_logs: list[str], errors: list[str],
+                                foreign: list[str], notes: list[str], rejected: str | None) -> None:
     """Return WorldOfTanks.exe to verified stock bytes and remove our own native DLL/INI files.
 
     The EXE is restored on a staged copy and only swapped in once it hashes to stock.
-    Proxy and CPU-optimizer files are removed only when they are verifiably ours.
+    Proxy and CPU-optimizer files are removed only when they are verifiably ours; the others
+    are listed in `foreign`. Each step runs even if an earlier one failed.
     """
     exe_path = client_path / "win64" / "WorldOfTanks.exe"
     dll_path = client_path / "win64" / "d3d11.dll"
@@ -438,39 +485,80 @@ def _restore_stock_native_files(spg: Any, client_path: Path, native_logs: list[s
     cpu_dll_path = client_path / spg.CPU_OPT_DLL_REL_PATH
     cpu_ini_path = client_path / spg.CPU_OPT_INI_REL_PATH
     try:
-        if (exe_path.is_file() and spg._file_sha256(exe_path) != spg.STOCK_EXE_SHA256
-                and spg.inspect_exe_binary(exe_path).state != "STOCK"):
-            original_sha256 = spg._file_sha256(exe_path)
-            fd, staged_name = tempfile.mkstemp(prefix=".stock-exe-", suffix=".tmp", dir=exe_path.parent)
-            os.close(fd)
-            staged = Path(staged_name)
-            try:
-                shutil.copyfile(exe_path, staged)
-                message = spg.restore_stock_exe(staged)
-                if spg._file_sha256(staged) != spg.STOCK_EXE_SHA256:
-                    raise RuntimeError("The staged executable does not match the verified stock hash")
-                spg.ensure_game_closed()
-                if spg._file_sha256(exe_path) != original_sha256:
-                    raise RuntimeError("WorldOfTanks.exe changed while preparing stock restore")
-                staged.replace(exe_path)
-                native_logs.append(message)
-            finally:
-                staged.unlink(missing_ok=True)
-        for path, is_ours in (
-            (dll_path, lambda p: spg.proxy_artifact_status(p)[1]),
-            (ini_path, lambda p: _proxy_ini_is_generated(spg, p)),
-            (cpu_dll_path, lambda p: spg.cpu_opt_artifact_status(p)[1]),
-            (cpu_ini_path, lambda p: _cpu_opt_ini_is_generated(spg, p)),
-        ):
+        if exe_path.is_file() and spg._file_sha256(exe_path) != spg.STOCK_EXE_SHA256:
+            state = spg.inspect_exe_binary(exe_path).state
+            if rejected and state in ("MISMATCH", "MISSING"):
+                notes.append("Left WorldOfTanks.exe as it is: the game was updated and this file is not one we patched")
+            elif state != "STOCK":
+                original_sha256 = spg._file_sha256(exe_path)
+                fd, staged_name = tempfile.mkstemp(prefix=".stock-exe-", suffix=".tmp", dir=exe_path.parent)
+                os.close(fd)
+                staged = Path(staged_name)
+                try:
+                    shutil.copyfile(exe_path, staged)
+                    message = spg.restore_stock_exe(staged)
+                    if spg._file_sha256(staged) != spg.STOCK_EXE_SHA256:
+                        raise RuntimeError("The staged executable does not match the verified stock hash")
+                    spg.ensure_game_closed()
+                    if spg._file_sha256(exe_path) != original_sha256:
+                        raise RuntimeError("WorldOfTanks.exe changed while preparing stock restore")
+                    staged.replace(exe_path)
+                    native_logs.append(message)
+                finally:
+                    staged.unlink(missing_ok=True)
+    except Exception as err:
+        errors.append(f"Native restore: {err}")
+    for path, is_ours in (
+        (dll_path, lambda p: spg.proxy_artifact_status(p)[1]),
+        (ini_path, lambda p: _proxy_ini_is_generated(spg, p)),
+        (cpu_dll_path, lambda p: spg.cpu_opt_artifact_status(p)[1]),
+        (cpu_ini_path, lambda p: _cpu_opt_ini_is_generated(spg, p)),
+    ):
+        try:
             if path.is_file():
                 if is_ours(path):
                     spg.ensure_game_closed()
                     path.unlink()
                     native_logs.append(f"Removed {path.relative_to(client_path)}")
                 else:
-                    errors.append(f"Preserved unowned native file: {path}")
-    except Exception as err:
-        errors.append(f"Native restore: {err}")
+                    foreign.append(f"Preserved unowned native file: {path}")
+        except Exception as err:
+            errors.append(f"Native restore: {err}")
+
+
+def _stock_leftovers(spg: Any, client_path: Path, notes: list[str]) -> list[str]:
+    """What still differs from stock after a restore. Other people's files and settings go to `notes`."""
+    remaining = []
+    exe_path = client_path / "win64" / "WorldOfTanks.exe"
+    if not exe_path.is_file() or spg._file_sha256(exe_path) != spg.STOCK_EXE_SHA256:
+        remaining.append("executable is not the verified stock build")
+    # A foreign DLL or INI was already reported by the native cleanup.
+    for path, is_ours in (
+        (spg.DLL_REL_PATH, lambda p: spg.proxy_artifact_status(p)[1]),
+        (spg.INI_REL_PATH, lambda p: _proxy_ini_is_generated(spg, p)),
+        (spg.CPU_OPT_DLL_REL_PATH, lambda p: spg.cpu_opt_artifact_status(p)[1]),
+        (spg.CPU_OPT_INI_REL_PATH, lambda p: _cpu_opt_ini_is_generated(spg, p)),
+    ):
+        if (client_path / path).exists() and is_ours(client_path / path):
+            remaining.append(f"{path} remains")
+    for path in (spg.MOD_REL_PATH, spg.WATER_MOD_REL_PATH, spg.VISUAL_MOD_REL_PATH):
+        if (client_path / path).exists():
+            remaining.append(f"{path} remains")
+    loose = client_path / spg.LOOSE_TDL_REL_PATH
+    if loose.is_file() and spg._loose_tdl_is_external(client_path, loose.read_bytes()):
+        notes.append(f"Kept external texture override {spg.LOOSE_TDL_REL_PATH}")
+    else:
+        for path in (spg.LOOSE_TDL_REL_PATH, spg.LOOSE_TDL_HASH):
+            if (client_path / path).exists():
+                remaining.append(f"{path} remains")
+    for label, inspect in (("engine configuration", spg.inspect_engine_config),
+                           ("streaming configuration", spg.inspect_streaming_config)):
+        state = inspect(client_path).get("state")
+        if state == "CUSTOM":
+            notes.append(f"Kept the custom {label}")
+        elif state != "STOCK":
+            remaining.append(f"{label} is not verified stock")
+    return remaining
 
 
 def restore_stock(game_dir: str, config: dict[str, Any], out_dir: str = DEFAULT_OUT_DIR) -> dict[str, Any]:
@@ -479,19 +567,20 @@ def restore_stock(game_dir: str, config: dict[str, Any], out_dir: str = DEFAULT_
 
     client_info = detect_client_paths(game_dir)
     if not client_info.get("valid") or not client_info.get("mods_dir"):
-        return {"ok": False, "removed_mods": [], "native_logs": [], "errors": [f"Invalid World of Tanks client directory: {game_dir}"]}
+        return {"ok": False, "removed_mods": [], "native_logs": [], "errors": [f"Invalid World of Tanks client directory: {game_dir}"],
+                "notes": []}
     try:
         if spg.is_wot_running():
             raise RuntimeError("World of Tanks is running. Close the game before restoring stock.")
     except Exception as err:
-        return {"ok": False, "removed_mods": [], "native_logs": [], "errors": [str(err)]}
+        return {"ok": False, "removed_mods": [], "native_logs": [], "errors": [str(err)], "notes": []}
 
     mods_dir = client_info["mods_dir"]
     removed_mods, native_logs, errors = [], [], []
     try:
         native_logs.extend(recover_install(mods_dir))
     except (OSError, RuntimeError) as err:
-        return {"ok": False, "removed_mods": [], "native_logs": [], "errors": [str(err)]}
+        return {"ok": False, "removed_mods": [], "native_logs": [], "errors": [str(err)], "notes": []}
     installed_water = game_data_cache.installed_override(mods_dir)
     managed = {CORE_WOTMOD, CAMOS_WOTMOD, *SUPERSEDED_WOTMODS, *_orphan_tank_archives(mods_dir, set())}
     if is_attachment_archive(Path(mods_dir) / ATTACHMENT_WOTMOD):
@@ -554,32 +643,31 @@ def restore_stock(game_dir: str, config: dict[str, Any], out_dir: str = DEFAULT_
         except (OSError, RuntimeError) as err:
             errors.append(str(err))
     client_path = Path(game_dir)
+    notes: list[str] = []
     try:
-        exe_path = client_path / "win64" / "WorldOfTanks.exe"
-        prev_zip = client_path / spg.PROFILE_STATE / "previous.zip"
-        had_previous = prev_zip.is_file()
-        if had_previous:
-            native_logs.extend(spg.restore_previous(client_path))
+        had_previous = (client_path / spg.PROFILE_STATE / "previous.zip").is_file()
+        rejected = _client_rejected(spg, client_path)
+        failed_profile = None
+        if had_previous and rejected:
+            notes.append(f"Did not restore the saved profile: it belongs to another game version ({rejected})")
+        elif had_previous:
+            try:
+                native_logs.extend(spg.restore_previous(client_path))
+            except Exception as err:
+                failed_profile = f"Saved profile not restored: {err}"
         # The previous profile is not necessarily stock (e.g. a snapshot holding only an
         # older proxy), so always finish with the verified stock EXE and proxy cleanup.
-        _restore_stock_native_files(spg, client_path, native_logs, errors)
-        if had_previous:
-            remaining = []
-            if not exe_path.is_file() or spg._file_sha256(exe_path) != spg.STOCK_EXE_SHA256:
-                remaining.append("executable is not the verified stock build")
-            for path in (spg.DLL_REL_PATH, spg.INI_REL_PATH,
-                         spg.CPU_OPT_DLL_REL_PATH, spg.CPU_OPT_INI_REL_PATH,
-                         spg.MOD_REL_PATH,
-                         spg.WATER_MOD_REL_PATH, spg.VISUAL_MOD_REL_PATH,
-                         spg.LOOSE_TDL_REL_PATH, spg.LOOSE_TDL_HASH):
-                if (client_path / path).exists():
-                    remaining.append(f"{path} remains")
-            for label, inspect in (("engine configuration", spg.inspect_engine_config),
-                                   ("streaming configuration", spg.inspect_streaming_config)):
-                if inspect(client_path).get("state") != "STOCK":
-                    remaining.append(f"{label} is not verified stock")
-            if remaining:
-                errors.append("Previous TankPort profile restored, but stock state is not verified: " + "; ".join(remaining))
+        foreign: list[str] = []
+        _restore_stock_native_files(spg, client_path, native_logs, errors, foreign, notes, rejected)
+        (notes if had_previous else errors).extend(foreign)
+        remaining = _stock_leftovers(spg, client_path, notes) if had_previous and not rejected else []
+        if failed_profile:
+            (errors if remaining else notes).append(failed_profile)
+        if remaining:
+            errors.append("Previous TankPort profile restored, but stock state is not verified: " + "; ".join(remaining))
     except Exception as err:
         errors.append(f"Native restore: {err}")
-    return {"ok": not errors, "removed_mods": removed_mods, "native_logs": native_logs, "errors": errors}
+    for note in notes:
+        print(f"[NOTE] {note}")
+    return {"ok": not errors, "removed_mods": removed_mods, "native_logs": native_logs, "errors": errors,
+            "notes": notes}
