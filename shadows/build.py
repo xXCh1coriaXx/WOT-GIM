@@ -8,10 +8,14 @@ from hashlib import sha256
 from io import BytesIO
 import os
 from pathlib import Path
+import sys
 from tempfile import NamedTemporaryFile
 import xml.etree.ElementTree as ET
 from zipfile import BadZipFile, ZIP_STORED, ZipFile, ZipInfo
 from zlib import crc32
+
+if __name__ == "__main__":  # this checkout's modules, not an installed copy of another one
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from shadows.asm_kernel import (
     ASM_STAGES,
