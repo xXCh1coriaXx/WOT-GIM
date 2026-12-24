@@ -241,7 +241,7 @@ def plan_tiling(model_name: str, width: int, height: int, vram_bytes: int) -> tu
         return (512, 1) if vram_bytes >= 14 * 2**30 else (256, 1)
     if vram_bytes >= 14 * 2**30:
         return (0, 1) if width * height <= MAX_FULL_PIXELS else (1024, 2)
-    if vram_bytes >= 8 * 2**30:
+    if vram_bytes >= 7.5 * 2**30:  # 8 GB cards report slightly under 8 GiB
         return 512, 2
     return 256, 1
 
