@@ -22,9 +22,10 @@ const GARAGE_PAGES = new Set(["tanks", "vehicles", "camos", "attachments"]);
 let audioPrefs = { ...DEFAULT_AUDIO_PREFS };
 let ctx = null;
 let lastSfxAt = 0;
-let ambienceNodes = null;
-let ambienceStopTimer = null;
+let ambienceEl = null;
+let ambienceFadeTimer = null;
 let noiseBuffer = null;
+const gameBuffers = new Map();
 let saveTimer = null;
 
 function clamp01(v, fallback) {
@@ -87,45 +88,75 @@ function getNoiseBuffer(ac) {
   return buf;
 }
 
+async function loadGameBuffer(kind) {
+  if (gameBuffers.has(kind)) return gameBuffers.get(kind);
+  const ac = ensureContext();
+  if (!ac || typeof fetch !== "function") return null;
+  const promise = fetch(`/api/game-audio?kind=${encodeURIComponent(kind)}`, { cache: "force-cache" })
+    .then((res) => (res.ok ? res.arrayBuffer() : null))
+    .then((buf) => (buf ? ac.decodeAudioData(buf) : null))
+    .catch(() => null);
+  gameBuffers.set(kind, promise);
+  return promise;
+}
+
+function playGameBuffer(kind, volume) {
+  const ac = ensureContext();
+  if (!ac) return false;
+  loadGameBuffer(kind).then((decoded) => {
+    if (!decoded) return;
+    try {
+      const src = ac.createBufferSource();
+      const gain = ac.createGain();
+      src.buffer = decoded;
+      gain.gain.setValueAtTime(Math.min(1, Math.max(0, volume)), ac.currentTime);
+      src.connect(gain);
+      gain.connect(ac.destination);
+      src.start();
+    } catch {
+      // ignore playback error
+    }
+  });
+  return true;
+}
+
 export function playMechanicalClick(kind = "click") {
   const now = Date.now();
   if (!shouldPlaySfx(audioPrefs, now, lastSfxAt)) return false;
   lastSfxAt = now;
   const ac = ensureContext();
   if (!ac) return false;
+  const mapped = kind === "toggle" ? "toggle" : "click";
+  const cached = gameBuffers.get(mapped);
+  if (cached && typeof cached.then === "function") {
+    cached.then((decoded) => {
+      if (decoded) playGameBuffer(mapped, audioPrefs.sfx_volume);
+    });
+  } else {
+    loadGameBuffer(mapped).then((decoded) => {
+      if (decoded) playGameBuffer(mapped, audioPrefs.sfx_volume);
+    });
+  }
+  // Immediate ultra-subtle tactile tick while game asset is absent/loading.
+  if (gameBuffers.has(mapped)) {
+    // Wait for decoded game sound if available; otherwise subtle fallback below.
+  }
   try {
     const t = ac.currentTime;
-    const osc = ac.createOscillator();
-    const gain = ac.createGain();
-    osc.type = "triangle";
-    const startFreq = kind === "toggle" ? 195 : 155;
-    const endFreq = kind === "toggle" ? 92 : 68;
-    osc.frequency.setValueAtTime(startFreq, t);
-    osc.frequency.exponentialRampToValueAtTime(endFreq, t + 0.028);
-    const vol = Math.min(0.13, audioPrefs.sfx_volume * 0.13);
-    gain.gain.setValueAtTime(0.0001, t);
-    gain.gain.linearRampToValueAtTime(vol, t + 0.003);
-    gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.036);
-    osc.connect(gain);
-    gain.connect(ac.destination);
-    osc.start(t);
-    osc.stop(t + 0.042);
-
-    // Subtle mechanical latch transient (bandpass-filtered micro-burst).
     const src = ac.createBufferSource();
     src.buffer = getNoiseBuffer(ac);
     const bp = ac.createBiquadFilter();
     bp.type = "bandpass";
-    bp.frequency.setValueAtTime(kind === "toggle" ? 1950 : 1450, t);
-    bp.Q.setValueAtTime(1.8, t);
+    bp.frequency.setValueAtTime(kind === "toggle" ? 1600 : 1200, t);
+    bp.Q.setValueAtTime(2.2, t);
     const nGain = ac.createGain();
-    nGain.gain.setValueAtTime(Math.min(0.055, audioPrefs.sfx_volume * 0.05), t);
-    nGain.gain.exponentialRampToValueAtTime(0.0001, t + 0.022);
+    nGain.gain.setValueAtTime(Math.min(0.035, audioPrefs.sfx_volume * 0.035), t);
+    nGain.gain.exponentialRampToValueAtTime(0.0001, t + 0.018);
     src.connect(bp);
     bp.connect(nGain);
     nGain.connect(ac.destination);
     src.start(t);
-    src.stop(t + 0.025);
+    src.stop(t + 0.02);
     return true;
   } catch {
     return false;
@@ -136,60 +167,29 @@ export function playNotificationChime(level = "ok") {
   if (!shouldPlayNotification(audioPrefs)) return false;
   const ac = ensureContext();
   if (!ac) return false;
-  try {
-    const t = ac.currentTime;
-    const freqs = level === "err" ? [320, 240] : level === "warn" ? [420, 350] : [440, 587.33];
-    const peak = Math.min(0.18, audioPrefs.notification_volume * 0.16);
-    freqs.forEach((f, idx) => {
-      const osc = ac.createOscillator();
-      const gain = ac.createGain();
-      osc.type = "sine";
-      const start = t + idx * 0.085;
-      osc.frequency.setValueAtTime(f, start);
-      gain.gain.setValueAtTime(0.0001, start);
-      gain.gain.linearRampToValueAtTime(peak, start + 0.015);
-      gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.22);
-      osc.connect(gain);
-      gain.connect(ac.destination);
-      osc.start(start);
-      osc.stop(start + 0.25);
-    });
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-function teardownAmbience(nodes) {
-  if (!nodes) return;
-  try {
-    nodes.osc.stop();
-    nodes.lfo.stop();
-    nodes.osc.disconnect();
-    nodes.lfo.disconnect();
-    nodes.filter.disconnect();
-    nodes.gain.disconnect();
-  } catch {
-    // ignore cleanup errors
-  }
+  playGameBuffer("notify", audioPrefs.notification_volume);
+  return true;
 }
 
 function stopAmbience() {
-  if (!ambienceNodes) return;
-  const nodes = ambienceNodes;
-  ambienceNodes = null;
-  clearTimeout(ambienceStopTimer);
-  try {
-    const ac = ctx;
-    if (ac && nodes.gain?.gain) {
-      nodes.gain.gain.setTargetAtTime(0.0001, ac.currentTime, 0.035);
-      ambienceStopTimer = setTimeout(() => teardownAmbience(nodes), 140);
+  clearInterval(ambienceFadeTimer);
+  ambienceFadeTimer = null;
+  if (!ambienceEl) return;
+  const el = ambienceEl;
+  ambienceFadeTimer = setInterval(() => {
+    if (!el || el.paused) {
+      clearInterval(ambienceFadeTimer);
+      ambienceFadeTimer = null;
       return;
     }
-  } catch {
-    // fall back to immediate stop
-  }
-  teardownAmbience(nodes);
+    const next = Math.max(0, el.volume - 0.04);
+    el.volume = next;
+    if (next <= 0.005) {
+      el.pause();
+      clearInterval(ambienceFadeTimer);
+      ambienceFadeTimer = null;
+    }
+  }, 30);
 }
 
 export function syncAmbience() {
@@ -199,46 +199,20 @@ export function syncAmbience() {
     stopAmbience();
     return false;
   }
-  const ac = ensureContext();
-  if (!ac) return false;
-  clearTimeout(ambienceStopTimer);
-  const targetGain = Math.min(0.06, audioPrefs.ambience_volume * 0.055);
-  if (ambienceNodes) {
-    try {
-      ambienceNodes.gain.gain.setTargetAtTime(targetGain, ac.currentTime, 0.25);
-    } catch {
-      // ignore
-    }
-    return true;
+  if (typeof Audio === "undefined") return false;
+  clearInterval(ambienceFadeTimer);
+  ambienceFadeTimer = null;
+  if (!ambienceEl) {
+    ambienceEl = new Audio("/api/game-audio?kind=ambience");
+    ambienceEl.loop = true;
+    ambienceEl.preload = "auto";
   }
-  try {
-    // Subtle low-frequency hangar room tone synthesized cleanly offline.
-    const osc = ac.createOscillator();
-    const lfo = ac.createOscillator();
-    const lfoGain = ac.createGain();
-    const filter = ac.createBiquadFilter();
-    const gain = ac.createGain();
-    osc.type = "sawtooth";
-    osc.frequency.setValueAtTime(52, ac.currentTime);
-    lfo.type = "sine";
-    lfo.frequency.setValueAtTime(0.11, ac.currentTime);
-    lfoGain.gain.setValueAtTime(8, ac.currentTime);
-    filter.type = "lowpass";
-    filter.frequency.setValueAtTime(120, ac.currentTime);
-    gain.gain.setValueAtTime(0.0001, ac.currentTime);
-    gain.gain.setTargetAtTime(targetGain, ac.currentTime, 0.6);
-    lfo.connect(lfoGain);
-    lfoGain.connect(filter.frequency);
-    osc.connect(filter);
-    filter.connect(gain);
-    gain.connect(ac.destination);
-    osc.start();
-    lfo.start();
-    ambienceNodes = { osc, lfo, filter, gain };
-    return true;
-  } catch {
-    return false;
+  const target = Math.min(1, Math.max(0, audioPrefs.ambience_volume));
+  ambienceEl.volume = target;
+  if (ambienceEl.paused) {
+    ambienceEl.play().catch(() => {});
   }
+  return true;
 }
 
 function scheduleSave() {

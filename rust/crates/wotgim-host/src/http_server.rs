@@ -1471,6 +1471,41 @@ fn handle_get(
             send_json(stream, 404, &json!({"error": "Picture unavailable"}), false, close)
         }
 
+        "/api/game-audio" => {
+            let kind = q("kind");
+            let stems: &[&str] = match kind {
+                "ambience" => &["garage_ambience.flac", "garage_ambience.mp3", "garage_ambience.ogg", "garage_ambience.wav"],
+                "click" => &["click.wav", "click.ogg", "click.mp3"],
+                "toggle" => &["toggle.wav", "toggle.ogg", "toggle.mp3"],
+                "notify" => &["notify.wav", "notify.ogg", "notify.mp3"],
+                _ => return send_json(stream, 404, &json!({"error": "Unknown audio kind"}), false, close),
+            };
+            let mut candidates: Vec<PathBuf> = Vec::new();
+            let local_audio = wotgim_core::paths::local_appdata_wotgim().join("audio");
+            for dir in [state.data_root.join("audio"), local_audio] {
+                for stem in stems {
+                    candidates.push(dir.join(stem));
+                }
+            }
+            if kind == "ambience" {
+                candidates.push(PathBuf::from(
+                    r"D:\DVR\Music\WoT Soundtrack\Andrey Kulik and Andrius Klimka - Main Theme.flac",
+                ));
+            }
+            if let Some(found) = candidates.into_iter().find(|p| p.is_file()) {
+                if let Ok(bytes) = fs::read(&found) {
+                    let mime = match found.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase().as_str() {
+                        "flac" => "audio/flac",
+                        "mp3" => "audio/mpeg",
+                        "ogg" => "audio/ogg",
+                        _ => "audio/wav",
+                    };
+                    return send_bytes(stream, 200, mime, &bytes, Some("private, max-age=3600"), None, false, close);
+                }
+            }
+            send_json(stream, 404, &json!({"error": "Audio asset unavailable"}), false, close)
+        }
+
         "/api/texture-image" => handle_texture_image(req, stream, state, close),
         "/api/preview" => handle_preview(req, stream, state, close),
 
