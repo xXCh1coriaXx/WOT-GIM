@@ -10,7 +10,7 @@ import { bindCloseFlow } from "./close.js";
 import { bindShell, confirmDialog, setDrawerOpen, showPage } from "./shell.js";
 import { bindGarageFilters, renderGarageTiles, renderMyTanks } from "./dashboard.js";
 import {
-  addVehicleToConfig, getVehicleState, loadActiveVehicleTextures, loadCatalog, openVehicleSizeLabels,
+  addPickedTanks, addVehicleToConfig, pickTank, getVehicleState, loadActiveVehicleTextures, loadCatalog, openVehicleSizeLabels,
   renderActiveVehicleTextures, renderCamoCatalog, renderCatalogPage, renderCurrentAttachmentSelections,
   renderVehicleHeader, selectedAttachments, sortedConfigTanks, switchActiveTank, switchVehicleView,
   unavailableTextures, updateCamoControls,
@@ -498,6 +498,23 @@ import { openTextureComparison } from "../comparison.js";
       } catch (err) {
         toast(`Couldn't build: ${err.message}`, "err");
       }
+    });
+    $("catalogGrid").addEventListener("change", (e) => {
+      const box = e.target.closest?.(".tank-pick");
+      if (box) pickTank(box.dataset, box.checked);
+    });
+    $("btnCatalogAddPicked").addEventListener("click", async (e) => {
+      const button = e.currentTarget;
+      button.disabled = true;
+      try {
+        await addPickedTanks();
+      } finally {
+        button.disabled = false;
+      }
+    });
+    $("btnCatalogUnpick").addEventListener("click", () => {
+      state.catalogPicked.clear();
+      renderCatalogPage();
     });
     $("catalogGrid").addEventListener("click", async (e) => {
       const openBtn = e.target.closest("[data-open-added-tank]");

@@ -250,6 +250,13 @@ import { renderVehicleHeader, syncVehicleSelectors } from "./vehicles.js";
     $("garageSearch").addEventListener("input", filter);
     $("garageSort").addEventListener("change", filter);
     $("garagePending").addEventListener("change", filter);
+    $("garagePending").addEventListener("change", renderUpdateNotice);
+    $("btnShowOutdated").addEventListener("click", () => {
+      $("garagePending").checked = true;
+      renderGarageCards();
+      renderUpdateNotice();
+      $("garagePending").focus?.();
+    });
     $("garageMore").addEventListener("click", () => {
       const firstNew = garageLimit;
       garageLimit += PAGE_SIZE;
@@ -306,6 +313,22 @@ import { renderVehicleHeader, syncVehicleSelectors } from "./vehicles.js";
       art.hidden = false;
       art.src = art._src = src;
     }
+  }
+
+  // Built tanks whose package is out of date in the game, as after a game update.
+  export function outOfDateTanks() {
+    return (state.savedConfig?.tanks || []).filter((t) => {
+      if (t.enabled === false) return false;
+      const { exists, synced, needsRebuild } = tankStatusInfo(t);
+      return exists && (needsRebuild || !synced);
+    });
+  }
+
+  export function renderUpdateNotice() {
+    const n = outOfDateTanks().length;
+    $("updateNotice").hidden = !n || $("garagePending").checked || Boolean(state.jobRunning);
+    $("updateNoticeText").textContent = n === 1 ? "1 tank is out of date in the game. Apply updates it."
+      : `${n} tanks are out of date in the game. Apply updates them.`;
   }
 
   function renderGarageCards() {
@@ -416,6 +439,7 @@ import { renderVehicleHeader, syncVehicleSelectors } from "./vehicles.js";
     }
 
     renderGarageCards();
+    renderUpdateNotice();
     const reminder = sizeLabelReminderInfo(
       cfg.tanks,
       state.vehicleFacts,

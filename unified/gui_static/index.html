@@ -157,6 +157,10 @@
               <button type="button" class="btn btn-go btn-sm" id="btnEnableNewCustom">Upscale all</button>
             </div>
           </div>
+          <div class="new-vehicles-notice card" id="updateNotice" role="status" hidden>
+            <span id="updateNoticeText"></span>
+            <div class="action-row"><button type="button" class="btn btn-secondary btn-sm" id="btnShowOutdated">Show them</button></div>
+          </div>
           <div class="section-row">
             <h3>Your tanks</h3>
             <button type="button" class="btn btn-secondary section-row-action" id="btnGoAddVehicle">+ Add tank</button>
@@ -685,6 +689,10 @@
           <div class="filter-group" id="catalogNations" role="group" aria-label="Nation"></div>
           <div class="filter-group" id="catalogTiers" role="group" aria-label="Tier"></div>
           <div class="filter-group" id="catalogClasses" role="group" aria-label="Class"></div>
+          </div>
+          <div class="pick-bar card" id="catalogPickBar" hidden>
+            <button type="button" class="btn btn-go" id="btnCatalogAddPicked">Add tanks</button>
+            <button type="button" class="btn btn-ghost btn-sm" id="btnCatalogUnpick">Clear selection</button>
           </div>
           <div class="tank-grid" id="catalogGrid"></div>
           <div class="show-more"><button type="button" class="btn btn-secondary" id="btnCatalogMore" hidden>Show more</button></div>
