@@ -20,6 +20,9 @@ constexpr float kGameJitter[4][2] = {{-0.125f, -0.375f}, {0.375f, -0.125f}, {0.1
 constexpr float kJitterShift[4][2] = {
     {-0.09375f, -0.03125f}, {0.03125f, -0.09375f}, {0.09375f, 0.03125f}, {-0.03125f, 0.09375f}};
 
+constexpr GUID kIID_IDXGIDevice = {0x54ec77fa, 0x1377, 0x44e6, {0x8c, 0x32, 0x88, 0xfd, 0x5f, 0x44, 0xc8, 0x4c}};
+constexpr UINT kNvidia = 0x10de;
+
 template <typename T>
 void SafeRelease(T*& p) {
     if (p) {
@@ -185,6 +188,18 @@ bool Pass::EnsurePipeline(ID3D11Device* device) {
     return true;
 }
 
+// False when the card is unknown: the common shader runs on every card.
+static bool IsNvidia(ID3D11Device* device) {
+    IDXGIDevice* dxgi = nullptr;
+    IDXGIAdapter* adapter = nullptr;
+    DXGI_ADAPTER_DESC desc = {};
+    const bool found = SUCCEEDED(device->QueryInterface(kIID_IDXGIDevice, reinterpret_cast<void**>(&dxgi))) &&
+                       SUCCEEDED(dxgi->GetAdapter(&adapter)) && SUCCEEDED(adapter->GetDesc(&desc));
+    SafeRelease(adapter);
+    SafeRelease(dxgi);
+    return found && desc.VendorId == kNvidia;
+}
+
 bool Pass::CreatePoints(ID3D11Device* device) {
     D3D11_BUFFER_DESC desc = {};
     desc.ByteWidth = 5 * 16;
@@ -196,13 +211,16 @@ bool Pass::CreatePoints(ID3D11Device* device) {
     D3D11_BUFFER_DESC copy = {};
     copy.ByteWidth = desc.ByteWidth;
     copy.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+    const bool nvidia = IsNvidia(device);
     if (FAILED(CREATE_PROXY_SHADER(device, CreateComputeShader, kFastTaaConstantsCs, &m_constantsCs)) ||
-        FAILED(CREATE_PROXY_SHADER(device, CreateComputeShader, kFastTaaResolveCs, &m_resolveCs)) ||
+        FAILED(nvidia ? CREATE_PROXY_SHADER(device, CreateComputeShader, kFastTaaResolveNvidiaCs, &m_resolveCs)
+                      : CREATE_PROXY_SHADER(device, CreateComputeShader, kFastTaaResolveCs, &m_resolveCs)) ||
         FAILED(CREATE_PROXY_SHADER(device, CreatePixelShader, kFastTaaOutputPoints, &m_pointsPs)) ||
         FAILED(device->CreateBuffer(&desc, &data, &m_constantsBuffer)) ||
-        FAILED(device->CreateBuffer(&copy, nullptr, &m_constantsCb))) {
+        (nvidia && FAILED(device->CreateBuffer(&copy, nullptr, &m_constantsCb)))) {
         return false;
     }
+    ProxyLog(1, "Fast TAA V8 shader: %s", nvidia ? "NVIDIA" : "common");
     return SUCCEEDED(device->CreateUnorderedAccessView(m_constantsBuffer, nullptr, &m_constantsUav)) &&
            SUCCEEDED(device->CreateShaderResourceView(m_constantsBuffer, nullptr, &m_constantsSrv));
 }
@@ -399,8 +417,12 @@ void Pass::DispatchResolve(ID3D11DeviceContext* ctx, ID3D11ShaderResourceView* v
     ctx->CSSetShader(m_constantsCs, nullptr, 0);
     ctx->Dispatch(1, 1, 1);
     ctx->CSSetUnorderedAccessViews(0, kUavs, next, keep);  // unbinds the constants, so that they can be read
-    ctx->CopyResource(m_constantsCb, m_constantsBuffer);
-    ctx->CSSetConstantBuffers(1, 1, &m_constantsCb);  // the game's b1 is not used here
+    if (m_constantsCb) {
+        ctx->CopyResource(m_constantsCb, m_constantsBuffer);
+        ctx->CSSetConstantBuffers(1, 1, &m_constantsCb);  // the game's b1 is not used here
+    } else {
+        ctx->CSSetShaderResources(9, 1, &m_constantsSrv);
+    }
     ctx->CSSetShader(m_resolveCs, nullptr, 0);
     ctx->Dispatch((m_historyWidth + 7) / 8, (m_historyHeight + 7) / 8, 1);
 

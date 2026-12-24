@@ -1,5 +1,7 @@
 # Live Oaks planar reflection trial
 
+> **Kept as history.** The app now uses SSR v3.5. The versions named below (v3.1, v3.2) are the plans of that day.
+
 **Decision on December 21, 2026.** Drop the per-frame planar water mirror from the planned game feature. Keep the replay trial, captures and source as a visual reference for SSR v3.2. The author's own client runs SSR v3.1 with the existing environment reflection path. In the app v3.1 is an option that is off by default. The planar prototype required the dedicated Live Oaks replay launcher and a local scene package.
 
 ## What worked
