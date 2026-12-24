@@ -10,7 +10,7 @@ use std::collections::HashMap;
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -674,7 +674,9 @@ fn serve_static(req: &HttpRequest, stream: &mut TcpStream, state: &ServerState, 
     if clean.is_empty() {
         clean = "index.html";
     }
-    if clean.contains("..") || clean.contains('\\') || clean.contains('\0') {
+    // Joining an absolute path replaces the root, and opening `//host/share` signs in to that host.
+    let relative = Path::new(clean).components().all(|c| matches!(c, Component::Normal(_)));
+    if !relative || clean.contains("..") || clean.contains('\\') || clean.contains('\0') {
         return send_json(stream, 400, &json!({"error": "Invalid static path"}), false, close);
     }
     let Ok(root) = fs::canonicalize(&state.static_dir) else {
@@ -3604,6 +3606,14 @@ mod tests {
             let resp = http_roundtrip(port, &format!(
                 "GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n"));
             assert!(resp.starts_with("HTTP/1.1 404"));
+        }
+
+        // A static path must stay relative: an absolute one is refused before the disk or
+        // network is touched, or a web page could make the app sign in to another computer.
+        for path in ["/static///127.0.0.1/no-such-share/x.png", "/static/C:/x.js", "/static/C:x.js"] {
+            let resp = http_roundtrip(port, &format!(
+                "GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n"));
+            assert!(resp.starts_with("HTTP/1.1 400"), "expected 400 for {path}, got: {resp}");
         }
 
         // 14. POST /api/actions/build rejects option-like targets

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Security:** a web page open in your browser could ask the running app for a file on another computer, and Windows would then try to sign in to that computer. The app now refuses such requests before opening anything.
 - **Extended scenery detail** costs less processor time: the shadow index it enlarges is filled with a faster loop, with identical shadows. In two replays each way on one PC, a frame took 5.05 ms instead of 5.32 ms to prepare (4.42 ms with the option off).
 - **Development:** the spike profiler (`Profile=1`) also samples the TBB worker threads, and `ProfileFromFrame` lets it record the start of a battle.
 - **Shader fixes and speed** (not yet tried in game; measured on one saved frame at 2560×1440):
