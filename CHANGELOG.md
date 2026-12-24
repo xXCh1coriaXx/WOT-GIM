@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **8 GB graphics cards:** the colour model now uses the larger 512 px tiles meant for them. These cards report slightly less than 8 GB, so they got the smallest tiles.
 - **Fixes:** automatic installation of a single tank no longer stops with an error on a supported game client. On an unsupported client it pauses, as intended. A garage sound that isn't installed no longer counts as an error.
 - **Easier to use** (not yet tried in the app window): background music plays on every page. The first run is three steps (your game, pick tanks, Apply). Apply says what you can do while it works, that your changes are in the game, or what to try after a failure. Graphics has three presets (**Game default**, **Mods only**, **Everything stable**, replacing **Standard (.wotmod only)**), "Needs …" tags and shorter descriptions with **More**.
 - **Better reflections (SSR v3.5) with a new water surface** (SSR-022, not yet tested in game): reflections now have three parts you can switch on their own: reflections on surfaces, reflections on water, and an experimental new water surface. The new surface has finer waves near the camera that fade with distance, foam with real texture and highlights, a clearer shallow shoreline and steadier reflections; each map keeps its own water colour. It also puts sharper shore foam textures in the Graphics pack, made on your PC from the game's own files. Any water shader the app does not know stays stock. New before/after pictures under **Graphics**.
