@@ -1785,12 +1785,8 @@ fn handle_tank_textures(
             .to_string();
         let entry_key = format!("res/{entry}").to_ascii_lowercase();
         let built = !skipped && built_dims.get(&entry_key) == Some(&(t.tw, t.th));
-        let rel_stem = t.rel_base.replace(['/', '\\'], "_").to_ascii_lowercase();
-        let suffix = format!("_{}x{}.png", t.tw, t.th);
-        let cache_file = cached_pngs
-            .iter()
-            .find(|(low, _)| low.ends_with(&suffix) && low.contains(&rel_stem))
-            .map(|(_, orig)| Value::String(orig.clone()))
+        let cache_file = find_cache_file(&cached_pngs, nation, vehicle_dir, &t.rel_base, t.tw, t.th)
+            .map(|orig| Value::String(orig.clone()))
             .unwrap_or(Value::Null);
         items.push(json!({
             "rel_base": t.rel_base,
@@ -2918,7 +2914,14 @@ fn handle_mutating(
         }
 
         ("POST", "/api/maintenance/clean-stale-versions") => {
-            if is_wot_running() {
+            let cfg = match load_canonical_config(&state.config_path) {
+                Ok(c) => c,
+                Err(e) => return send_json(stream, 400, &json!({"error": e}), false, close),
+            };
+            let game_dir = cfg.get("game_dir").and_then(|v| v.as_str()).unwrap_or("");
+            let requested = std::env::var_os("WOT_GIM_TEST_GAME_CLOSED").is_some();
+            // cfg!(test): compiled out of every real build.
+            if !cfg!(test) && !game_closed_override(requested, game_dir) && is_wot_running() {
                 return send_json(
                     stream,
                     409,
@@ -2930,11 +2933,6 @@ fn handle_mutating(
             if state.job_mgr.is_running() {
                 return send_json(stream, 409, &json!({"error": "Another job is already running"}), false, close);
             }
-            let cfg = match load_canonical_config(&state.config_path) {
-                Ok(c) => c,
-                Err(e) => return send_json(stream, 400, &json!({"error": e}), false, close),
-            };
-            let game_dir = cfg.get("game_dir").and_then(|v| v.as_str()).unwrap_or("");
             match clean_stale_version_packages(game_dir) {
                 Ok(res) => send_json(stream, 200, &res, gzip, close),
                 Err(err) => send_json(stream, 500, &json!({"error": err}), false, close),
@@ -3313,11 +3311,70 @@ fn is_allowed_open_folder(state: &ServerState, real_target: &Path) -> bool {
     false
 }
 
+/// The upscaled PNG already cached for this texture ("Sharpened before").
+fn find_cache_file<'a>(
+    cached_pngs: &'a HashMap<String, String>,
+    nation: &str,
+    vehicle_dir: &str,
+    rel_base: &str,
+    tw: u32,
+    th: u32,
+) -> Option<&'a String> {
+    // tank_packer.py tank_cache_path() names files by a hash of the package member.
+    let suffix = format!("_{tw}x{th}.png");
+    ["_hd.dds", ".dds"].iter().find_map(|ext| {
+        let member = format!("vehicles/{nation}/{vehicle_dir}/{rel_base}{ext}").to_lowercase();
+        let id = &hex_lower(&Sha256::digest(member.as_bytes()))[..16];
+        cached_pngs
+            .iter()
+            .find(|(low, _)| low.starts_with(id) && low.ends_with(&suffix))
+            .map(|(_, orig)| orig)
+    })
+}
+
+/// Lets tests clean a scratch game folder while the real game runs.
+/// It needs both the test variable and a game folder inside the temp directory, so a
+/// real install cannot be cleaned while the game runs.
+fn game_closed_override(requested: bool, game_dir: &str) -> bool {
+    requested
+        && matches!(
+            (fs::canonicalize(game_dir), fs::canonicalize(std::env::temp_dir())),
+            (Ok(dir), Ok(temp)) if dir.starts_with(&temp)
+        )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::io::{BufRead, BufReader, Read, Write};
     use std::net::TcpStream;
+
+    #[test]
+    fn sharpened_before_matches_the_hash_named_cache_file() {
+        // Name written by textures/scripts/tank_packer.py tank_cache_path().
+        let member = "vehicles/german/G04_PzVI_Tiger_I/Tiger_I_AM_hd.dds";
+        let id = hex_lower(&Sha256::digest(member.to_lowercase().as_bytes()))[..16].to_string();
+        let name = format!("{id}_{}_realesrgan_2048x1024.png", "0".repeat(20));
+        let cached = HashMap::from([(name.to_ascii_lowercase(), name.clone())]);
+        let find = |rel: &str, tw| find_cache_file(&cached, "german", "G04_PzVI_Tiger_I", rel, tw, 1024);
+        assert_eq!(find("Tiger_I_AM", 2048), Some(&name));
+        assert_eq!(find("Tiger_I_AM", 4096), None);
+        assert_eq!(find("Tiger_I_ANM", 2048), None);
+    }
+
+    #[test]
+    fn game_closed_override_only_covers_scratch_folders() {
+        let scratch = std::env::temp_dir().join(format!("wotgim-gc-{}", std::process::id()));
+        fs::create_dir_all(&scratch).unwrap();
+        let dir = scratch.to_string_lossy().to_string();
+        let allowed = game_closed_override(true, &dir);
+        let unrequested = game_closed_override(false, &dir);
+        fs::remove_dir_all(&scratch).unwrap();
+        assert!(allowed);
+        assert!(!unrequested);
+        assert!(!game_closed_override(true, env!("CARGO_MANIFEST_DIR")));
+        assert!(!game_closed_override(true, ""));
+    }
 
     #[test]
     fn fsr_lab_is_reported_missing_with_its_folder() {
