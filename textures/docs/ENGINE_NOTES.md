@@ -8,7 +8,7 @@
 
 ## Active Architecture & Limits
 
-Upscaling: Full AI uses ONNX Runtime DirectML or its CPU provider. Light uses SPAN only. Fast uses Pillow and NumPy. Keep FP32 models under `tools/onnx_models/` and verify DirectML within 1/255 of CPU. Tiles ≤1024² (bigger single passes corrupt); RRDB 512 (1024 hit TDR), shrunk when a batch nears TDR; sessions 3/2/1 by VRAM (more overcommits). Each model is CPU-checked once per card+driver (`directml_check.json`); a device reset turns DML off until restart. New `_ANM` SD levels: per-level Lanczos X/Y + clamp, box red (seam −5–7% vs texconv).
+Upscaling: Full AI uses ONNX Runtime DirectML or its CPU provider. Light uses SPAN only. Fast uses Pillow and NumPy. Keep FP32 models under `tools/onnx_models/` and verify DirectML within 1/255 of CPU. Tiles ≤1024² (bigger single passes corrupt); RRDB 512 (1024 hit TDR), shrunk when a batch nears TDR; sessions 3/2/1 at 14/7.5 GiB/less, evicted only idle. Each model is CPU-checked once per card+driver (`directml_check.json`); a device reset turns DML off until restart. New `_ANM` SD levels: per-level Lanczos X/Y + clamp, box red (seam −5–7% vs texconv).
 
 Ships `loadrate` 120, precache OFF.
 

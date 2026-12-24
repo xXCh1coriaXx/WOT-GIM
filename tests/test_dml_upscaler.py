@@ -4,9 +4,13 @@ No GPU or onnxruntime needed: ONNX sessions are fakes doing exact 4x nearest-nei
 """
 
 import os
+import sys
 import tempfile
 import threading
+import time
 import unittest
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 from unittest import mock
 
 import numpy as np
@@ -258,6 +262,156 @@ class TestSafety(DmlTestBase):
             self.assertIsNotNone(dml_upscaler._infer(sess, inp, None)[1])
 
 
+class TestSessionSlots(DmlTestBase):
+    """Loaded models never exceed max_sessions(), also while textures still use an evicted one."""
+
+    def setUp(self):
+        super().setUp()
+        test = self
+        self.live = self.peak = self.created = 0
+        self.counter = threading.Lock()
+
+        class Session(FakeOrt):
+            def __init__(self, *_args, **_kw):
+                super().__init__()
+                with test.counter:
+                    test.live += 1
+                    test.created += 1
+                    test.peak = max(test.peak, test.live)
+
+            def __del__(self):
+                with test.counter:
+                    test.live -= 1
+
+            def get_providers(self):
+                return ["DmlExecutionProvider"]
+
+        self.paths = [os.path.join(self.dir, f"{name}.onnx") for name in "abc"]
+        for path in self.paths:
+            open(path, "wb").close()
+        mock.patch.dict(sys.modules, {"onnxruntime": mock.MagicMock(InferenceSession=Session)}).start()
+        mock.patch.object(dml_upscaler, "best_adapter", return_value=VRAM_16G).start()
+        self.verify_mock = mock.patch.object(dml_upscaler, "verify", return_value={"ok": True, "max_diff": 0, "ms": 0.0})
+        self.verify_mock.start()
+        mock.patch.object(dml_upscaler, "_DISABLED", "").start()
+        for name in ("_SESSIONS", "_USERS", "_TILE_CAP"):
+            mock.patch.dict(getattr(dml_upscaler, name), clear=True).start()
+        self.addCleanup(mock.patch.stopall)
+
+    def limit(self, count):
+        mock.patch.object(dml_upscaler, "max_sessions", return_value=count).start()
+
+    def test_new_model_waits_for_the_one_in_use(self):
+        self.limit(1)
+        first = dml_upscaler._session(self.paths[0], 0)
+        got = threading.Event()
+
+        def second():
+            sess = dml_upscaler._session(self.paths[1], 0)
+            got.set()
+            dml_upscaler._end_use(id(sess))
+
+        thread = threading.Thread(target=second)
+        thread.start()
+        self.assertFalse(got.wait(0.7))  # longer than one wait round
+        self.assertEqual(self.live, 1)
+        used, first = id(first), None
+        dml_upscaler._end_use(used)
+        self.assertTrue(got.wait(5))
+        thread.join(5)
+        self.assertEqual((self.live, self.peak), (1, 1))
+
+    def test_cancel_and_reset_end_the_wait(self):
+        self.limit(1)
+        dml_upscaler._session(self.paths[0], 0)
+        cancel = threading.Event()
+        threading.Timer(0.1, cancel.set).start()
+        with self.assertRaises(InterruptedError):
+            dml_upscaler._session(self.paths[1], 0, cancel)
+        with mock.patch.object(dml_upscaler, "_DISABLED", "reset"), self.assertRaises(RuntimeError):
+            dml_upscaler._session(self.paths[1], 0)
+        self.assertEqual(self.created, 1)
+
+    def test_parallel_textures_stay_within_the_limit(self):
+        for count, loads in ((1, None), (2, None), (3, 3)):
+            with self.subTest(limit=count):
+                self.live = self.peak = self.created = 0
+                self.limit(count)
+                im = self.image(64, 48)
+
+                def work(i):
+                    out = dml_upscaler.upscale_rgb_dml(im, "abc"[i % 3], models_dir=self.dir, pad=PAD, tile_size=16)
+                    return np.array_equal(np.asarray(out), nearest4x(im))
+
+                with ThreadPoolExecutor(8) as pool:
+                    self.assertTrue(all(pool.map(work, range(24))))
+                self.assertLessEqual(self.peak, count)
+                self.assertEqual(dml_upscaler._USERS, {})
+                if loads:
+                    self.assertEqual(self.created, loads)
+                dml_upscaler.release_sessions()
+                self.assertEqual(self.live, 0)
+
+    def test_error_does_not_keep_the_session(self):
+        self.limit(1)
+        im = self.image(16, 16)
+        with mock.patch.object(FakeOrt, "run", side_effect=RuntimeError("8007000E out of memory")):
+            try:
+                dml_upscaler.upscale_rgb_dml(im, "a", models_dir=self.dir, pad=PAD, tile_size=16)
+            except RuntimeError:
+                live = self.live  # the caller does the CPU upscale here
+        self.assertEqual((live, dml_upscaler._USERS), (0, {}))
+
+    def test_reset_during_the_wait(self):
+        self.limit(1)
+        first = dml_upscaler._session(self.paths[0], 0)
+        with ThreadPoolExecutor(1) as pool:
+            waiting = pool.submit(dml_upscaler._session, self.paths[1], 0)
+            dml_upscaler._disable(RuntimeError("887A0005 device removed"))
+            dml_upscaler._end_use(id(first))
+            with self.assertRaises(RuntimeError):
+                waiting.result(5)
+        self.assertEqual(self.created, 1)
+
+    def test_self_test_runs_once_and_frees_its_slot(self):
+        self.limit(1)
+        self.verify_mock.stop()
+        runs = []
+        first = dml_upscaler._session(self.paths[0], 0)
+        cache = Path(self.dir) / "check.json"
+        with mock.patch.object(dml_upscaler, "_check_cache_path", return_value=cache), \
+                mock.patch.object(dml_upscaler, "_verdict_key", side_effect=lambda m, *_: m), \
+                mock.patch.dict(dml_upscaler._VERDICTS, clear=True), \
+                mock.patch.object(dml_upscaler, "_cpu_session", side_effect=lambda *_: runs.append(1) or FakeOrt()):
+            cancel = threading.Event()
+            threading.Timer(0.1, cancel.set).start()
+            with self.assertRaises(InterruptedError):
+                dml_upscaler.verify("b", self.dir, None, cancel)
+            with ThreadPoolExecutor(6) as pool:
+                checks = [pool.submit(dml_upscaler.verify, "b", self.dir) for _ in range(6)]
+                time.sleep(0.2)  # all six are waiting: one for the slot, the others for its result
+                used, first = id(first), None
+                dml_upscaler._end_use(used)
+                self.assertTrue(all(check.result(5)["ok"] for check in checks))
+        self.assertEqual((len(runs), self.peak, dml_upscaler._USERS), (1, 1, {}))
+
+    def test_failed_allocation_gives_its_slot_back(self):
+        self.limit(1)
+        im = self.image(64, 64)
+        real, failed = dml_upscaler._run_tiles, []
+
+        def once(*args):
+            if not failed:
+                failed.append(1)
+                raise RuntimeError("8007000E out of memory")
+            return real(*args)
+
+        with mock.patch.object(dml_upscaler, "_run_tiles", once):
+            out = dml_upscaler.upscale_rgb_dml(im, "a", models_dir=self.dir, pad=PAD, batch_size=2)
+        np.testing.assert_array_equal(np.asarray(out), nearest4x(im))
+        self.assertEqual((self.peak, self.created, dml_upscaler._USERS), (1, 2, {}))
+
+
 class TestPlanning(unittest.TestCase):
     def test_integrated_small_and_explicit_adapter(self):
         g = 2**30
@@ -275,9 +429,9 @@ class TestPlanning(unittest.TestCase):
             self.assertEqual(dml_upscaler.plan_tiling(MODEL, 4096, 4096, 2 * g), (256, 1))
 
     def test_sessions_fit_vram(self):
-        self.assertEqual(dml_upscaler.max_sessions(16 * 2**30), 3)
-        self.assertEqual(dml_upscaler.max_sessions(12 * 2**30), 2)
-        self.assertEqual(dml_upscaler.max_sessions(8 * 2**30), 1)
+        for gib, sessions in ((16, 3), (12, 2), (9.8, 2), (7.8, 2), (6, 1)):  # cards report slightly under their size
+            with self.subTest(gib=gib):
+                self.assertEqual(dml_upscaler.max_sessions(int(gib * 2**30)), sessions)
 
     def test_fit_tile_uses_self_test_speed(self):
         self.assertEqual(dml_upscaler.fit_tile(512, 1, 53.0), 512)  # RX 9070 XT normal model, slowest seen: 1.07 s
