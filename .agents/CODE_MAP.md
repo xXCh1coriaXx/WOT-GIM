@@ -45,7 +45,7 @@ types.py: ShadowsConfig:6,Config:30,+2
 unified_core.py: main:109
 uninstall_restore.py: main:8
 verify_unified.py: get_git_info:93,get_unified_status:611,+2
-worker.py: build_parser:1066,main:1158
+worker.py: build_parser:1068,main:1160
 
 ## textures/scripts/
 app_paths.py: is_installed:46,resolve_data_root:51,+8
@@ -74,7 +74,7 @@ wot_lock.py: mutation_lock:13,remove_stale_build_temp_files:40
 ## shadows/
 asm_kernel.py: patch_asm_dxbc:122,patch_taa_dxbc:132,+3
 build.py: package_recipe:59,EffectSpec:72,+14
-cpu_opt/build_cpu_opt.py: verify_cpu_opt_pe:34,build_artifacts:59,+5
+cpu_opt/build_cpu_opt.py: verify_cpu_opt_pe:36,build_artifacts:61,+6
 effect.py: extract_stages:87,replace_stages:92
 exe_patches.py: split_lambdas:79,BinaryInspection:164,+3
 foam_textures.py: sharpen_foam:38,make_foam_textures:67
@@ -125,10 +125,11 @@ js/workspaces.js: showFeature:19,bindFeatures:54,+2
 ## rust/crates/
 wotgim-core/src/accounts.rs: unix_now:36,accounts_state_path:43,+30
 wotgim-core/src/config.rs: config_io_lock:42,fixed_models_json:46,+28
+wotgim-core/src/cpu_topology.rs: CpuTopology:3,hybrid:10,+2
 wotgim-core/src/dds.rs: DdsHeader:15,encoding_name:28,+19
 wotgim-core/src/error.rs: ErrorCode:9,as_str:26,+13
 wotgim-core/src/install_health.rs: install_health:19
-wotgim-core/src/lib.rs: version:18
+wotgim-core/src/lib.rs: version:19
 wotgim-core/src/migrate.rs: migrate_config_value:108,backup_config_file:180,+1
 wotgim-core/src/packed_xml.rs: BwValue:23,as_str:34,+14
 wotgim-core/src/paths.rs: StoragePaths:16,DirUsage:25,+28

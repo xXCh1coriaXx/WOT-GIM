@@ -172,20 +172,21 @@ def detect_cpu_topology() -> dict[str, Any]:
 
 
 def pin_current_thread_ecores(e_cores_only: bool = True) -> bool:
-    """Pins the current thread to E-cores at below-normal priority when running on a hybrid CPU."""
+    """Lowers the current thread's priority and, on a hybrid CPU, pins it to the E-cores.
+
+    CPUs without E-cores get the lower priority alone, so the PC stays responsive there too.
+    """
     if not e_cores_only or sys.platform != "win32":
         return False
 
     topo = detect_cpu_topology()
-    if not topo["hybrid"] or not topo["e_core_mask"]:
-        return False
-
     try:
         kernel32 = get_kernel32()
         hthread = kernel32.GetCurrentThread()
-        prev_mask = kernel32.SetThreadAffinityMask(hthread, topo["e_core_mask"])
-        kernel32.SetThreadPriority(hthread, THREAD_PRIORITY_BELOW_NORMAL)
-        return bool(prev_mask)
+        if topo["hybrid"] and topo["e_core_mask"]:
+            if not kernel32.SetThreadAffinityMask(hthread, topo["e_core_mask"]):
+                return False
+        return bool(kernel32.SetThreadPriority(hthread, THREAD_PRIORITY_BELOW_NORMAL))
     except Exception:
         return False
 
