@@ -526,6 +526,7 @@ def _shadow_feature_states(
     data_cache_stale: bool = False,
     particle_duplicates: Sequence[str] = (),
     paused: Sequence[str] = (),
+    core_installed: bool = True,
 ) -> dict[str, dict[str, str]]:
     """Per-control applied state, derived from already-collected status data (no extra I/O)."""
     out: dict[str, dict[str, str]] = {}
@@ -539,9 +540,12 @@ def _shadow_feature_states(
         if want:
             put(key, "applied" if synced else "pending",
                 "In the graphics pack" if synced else "Apply to game to use this")
+        elif synced:
+            put(key, "off", "Not in the graphics pack")
+        elif core_installed:
+            put(key, "pending", _REMOVAL_PENDING)
         else:
-            put(key, "off" if synced else "pending",
-                "Not in the graphics pack" if synced else _REMOVAL_PENDING)
+            put(key, "off", "Not turned on")
     if particle_duplicates and shadows_cfg.get("particle_optimization"):
         put("particle_optimization", "conflict",
             "Also replaced by " + ", ".join(particle_duplicates) + ". Remove that standalone particle mod.")
@@ -756,6 +760,7 @@ def _get_unified_status_impl(
         data_cache_stale=sync_plan["data_cache_refresh"],
         particle_duplicates=particle_override_conflicts(mods_dir) if shadows_cfg["particle_optimization"] else (),
         paused=[key for key in paused if key in CLIENT_SPECIFIC_KEYS],
+        core_installed=core_insp["client_exists"],
     )
 
     if camos_error or attachments["error"] or replay_studio["error"] or sync_plan["package_errors"]:

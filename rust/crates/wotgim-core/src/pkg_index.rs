@@ -880,6 +880,12 @@ struct GuiArtIndex {
     art: HashMap<String, (String, String)>,
 }
 
+const BIG_VEHICLE_DIRS: [&str; 3] = [
+    "gui/maps/shop/vehicles/600x450/",
+    "gui/maps/shop/vehicles/360x270/",
+    "gui/maps/icons/vehicle/x380x304/",
+];
+
 static GUI_ART_MEM: OnceLock<Mutex<HashMap<String, GuiArtIndex>>> = OnceLock::new();
 
 fn game_nation(name: &str) -> String {
@@ -918,7 +924,7 @@ fn get_gui_art_index(game_dir: &str) -> GuiArtIndex {
             return hit.clone();
         }
     }
-    if let Some(disk_hit) = load_persisted::<GuiArtIndex>("gui_art_index.json", &fp, 7) {
+    if let Some(disk_hit) = load_persisted::<GuiArtIndex>("gui_art_index.json", &fp, 8) {
         if let Ok(mut g) = mem.lock() {
             if g.len() > 2 {
                 g.clear();
@@ -931,7 +937,7 @@ fn get_gui_art_index(game_dir: &str) -> GuiArtIndex {
     let mut veh_images = HashMap::new();
     let mut veh_small = HashMap::new();
     let mut veh_contours = HashMap::new();
-    let mut big_vehicles = HashMap::new();
+    let mut big_ranked: HashMap<String, (u8, (String, String))> = HashMap::new();
     let mut map_base = HashMap::new();
     let mut map_small = HashMap::new();
     let mut map_stats = HashMap::new();
@@ -1000,9 +1006,14 @@ fn get_gui_art_index(game_dir: &str) -> GuiArtIndex {
                         .or_insert_with(|| (pkg.clone(), entry.to_string()));
                 }
             }
-            // Large renders (380×304) are named by vehicle only; used by the Garage hangar and the tank page.
-            if let Some(stem) = entry.strip_prefix("gui/maps/icons/vehicle/x380x304/").and_then(|f| f.strip_suffix(".png")) {
-                big_vehicles.entry(stem.to_ascii_lowercase()).or_insert_with(|| (pkg.clone(), entry.to_string()));
+            // Large renders for the Garage hangar and the tank page, named by vehicle only; lowest rank wins.
+            for (rank, dir) in BIG_VEHICLE_DIRS.iter().enumerate() {
+                if let Some(stem) = entry.strip_prefix(dir).and_then(|f| f.strip_suffix(".png")) {
+                    let slot = big_ranked.entry(stem.to_ascii_lowercase()).or_insert((u8::MAX, Default::default()));
+                    if (rank as u8) < slot.0 {
+                        *slot = (rank as u8, (pkg.clone(), entry.to_string()));
+                    }
+                }
             }
             if let Some(rest) = entry.strip_prefix("gui/maps/icons/vehicle/") {
                 let stem = Path::new(rest).file_stem().and_then(|s| s.to_str()).unwrap_or("");
@@ -1046,13 +1057,13 @@ fn get_gui_art_index(game_dir: &str) -> GuiArtIndex {
     maps.extend(map_stats);
 
     let index = GuiArtIndex {
-        big_vehicles,
+        big_vehicles: big_ranked.into_iter().map(|(vehicle, (_, at))| (vehicle, at)).collect(),
         vehicles,
         maps,
         screen_maps: map_screen,
         art,
     };
-    save_persisted("gui_art_index.json", &fp, 7, &index);
+    save_persisted("gui_art_index.json", &fp, 8, &index);
     if let Ok(mut g) = mem.lock() {
         if g.len() > 2 {
             g.clear();

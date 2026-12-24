@@ -1564,8 +1564,10 @@ pub fn get_unified_status(
             }
         } else if core_synced {
             ("off", "Not in the graphics pack")
-        } else {
+        } else if core_client_exists {
             ("pending", "Goes away at the next apply")
+        } else {
+            ("off", "Not turned on")
         };
         shadow_features.insert((*key).to_string(), json!({"state": st, "detail": detail}));
     }

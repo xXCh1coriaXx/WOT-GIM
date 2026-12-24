@@ -6,10 +6,10 @@ import { showPage } from "./shell.js";
 import { showSettingsSection } from "./settings.js";
 
 const previews = {
-  screen_space_reflections: ["ssr/CliffWater-Stock", "ssr/CliffWater-New", "SSR v3.5 + water", "compareSsr"],
-  ssr_surface_reflections: ["ssr/GlacierIce-Stock", "ssr/GlacierIce-New", "SSR v3.5 + water", "compareSsr"],
-  ssr_water_reflections: ["ssr/BayouRiver-Stock", "ssr/BayouRiver-New", "SSR v3.5 + water", "compareSsr"],
-  ssr_water_shader: ["ssr/CliffWater-Stock", "ssr/CliffWater-New", "SSR v3.5 + water", "compareSsr"],
+  screen_space_reflections: ["ssr/CliffWater-Stock", "ssr/CliffWater-New", "Better reflections", "compareSsr"],
+  ssr_surface_reflections: ["ssr/GlacierIce-Stock", "ssr/GlacierIce-New", "Better reflections", "compareSsr"],
+  ssr_water_reflections: ["ssr/BayouRiver-Stock", "ssr/BayouRiver-New", "Better reflections", "compareSsr"],
+  ssr_water_shader: ["ssr/CliffWater-Stock", "ssr/CliffWater-New", "Better reflections", "compareSsr"],
   fast_taa: ["taa/Glacier-Stock", "taa/Glacier-V8", "TAA V8", "compareTaa"],
 };
 const scenes = { water_effects: "06", terrain_visuals: "02", particle_optimization: "08",
