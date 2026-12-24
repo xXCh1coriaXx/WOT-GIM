@@ -211,7 +211,7 @@ float4 main(Input input) : SV_Target
             float2 lo = corner - 0.5 - at, hi = corner + 0.5 - at;
             float4 dx = float4(lo.x, hi.x, hi.x, lo.x), dy = float4(hi.y, hi.y, lo.y, lo.y);
             gap[i] = (z + dx * tilt.x + dy * tilt.y - GATHER(clamp(corner, bounds.xy, bounds.zw))) * DEPTH_RANGE;
-            distance2[i] = float4(lo, hi);  // squared below, only where something blocks
+            distance2[i] = dx * dx + dy * dy;
             nearest = max(nearest, max(max(gap[i].x, gap[i].y), max(gap[i].z, gap[i].w)));
         }
         [branch] if (nearest > CONTACT_GAP)           // most of the screen stops here
@@ -220,8 +220,6 @@ float4 main(Input input) : SV_Target
             float perUnit = 1.0 / (detail * detail);
             [unroll] for (int j = 0; j < 4; j++)
             {
-                float4 near2 = distance2[j] * distance2[j];
-                distance2[j] = float4(near2.x + near2.w, near2.z + near2.w, near2.z + near2.y, near2.x + near2.y);
                 // A blocker counts only if its own penumbra reaches this point.
                 float4 range = min(gap[j] * (gap[j] * growth.y + growth.x), 3.0) + 0.75;
                 float4 weight = saturate(range * range - distance2[j] * perUnit) * saturate(gap[j] * 4.0 - 4.0 * CONTACT_GAP);
@@ -243,8 +241,7 @@ float4 main(Input input) : SV_Target
         float width = gap * lerp(NEAR_SOFTNESS, FAR_SOFTNESS, saturate(gap / SOFTNESS_RAMP)) * SUN_RADIUS * certain;
         float fit = log2(max(width, 1e-4) * detail / (LARGE_RADIUS * FINEST_TEXEL));
         float level = clamp(ceil(fit), 0.0, 3.0);
-        float4 tile = nearTile;
-        [branch] if (level > 0) tile = nearIndex.SampleLevel(nearIndexSampler, nearAt.xy, level);
+        float4 tile = nearIndex.SampleLevel(nearIndexSampler, nearAt.xy, level);
         float scale = floor(abs(tile.w));
         float radius = max(width * scale * detail * NEAR_INV, SMALL_RADIUS);
         float2 at = (scale * asmTexel * nearAt.xy + tile.xy) * size;
