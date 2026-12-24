@@ -2102,6 +2102,7 @@ button.tank-card:hover,
 
 .tank-card-add > input.tank-pick:not(.tank-art) { position: absolute; top: var(--space-2); right: var(--space-2); z-index: 1; width: 20px; height: 20px; cursor: pointer; }
 .tank-card-add:has(.tank-pick:checked) { border-color: var(--gold); }
+.pick-bar.card { flex-direction: row; align-items: center; }
 .pick-bar { position: sticky; top: 100px; z-index: 5; display: flex; flex-wrap: wrap; gap: var(--space-2); margin-bottom: var(--space-3); padding: var(--space-2); width: max-content; }
 .pick-bar[hidden] { display: none; }
 @media (min-width: 1051px) { .pick-bar { top: 72px; } }
