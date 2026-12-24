@@ -11,6 +11,9 @@ __pycache__/
 *.dll
 *.exe
 config.json
+/accounts_state.json
+/applied_config.json
+/automation_state.json
 cache_upscaled/
 cache_upscaled.before-e-move/
 cache_upscaled*/
