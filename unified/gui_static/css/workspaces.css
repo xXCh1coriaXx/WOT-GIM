@@ -249,3 +249,7 @@
   font-size:var(--text-2xs); color:var(--text-dim); padding:1px 6px;
   border:1px solid var(--border); border-radius:var(--radius-sm);
 }
+.tank-custom-tag {
+  font-size:var(--text-2xs); color:var(--amber); padding:1px 6px;
+  border:1px solid var(--amber); background:var(--amber-soft); border-radius:var(--radius-sm);
+}

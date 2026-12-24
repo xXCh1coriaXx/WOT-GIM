@@ -72,3 +72,13 @@ test("CP4 polish: welcome mode excludes developer, setupTrack has Back, drawer a
   assert.match(developerSrc, /milestonesEl\.hidden\s*=\s*activeView\s*!==\s*"roadmap"/);
   assert.equal(developerSrc.includes("data-dev-phase"), true);
 });
+
+test("GAR-007: Garage customization notice and card tag markup exist", () => {
+  const html = fs.readFileSync(path.join(import.meta.dirname, "..", "unified", "gui_static", "index.html"), "utf8");
+  assert.equal(html.includes('id="customizationNotice"'), true);
+  assert.equal(html.includes('id="btnEnableNewCustom"'), true);
+  assert.equal(html.includes('id="btnReviewNewCustom"'), true);
+  const dash = fs.readFileSync(path.join(import.meta.dirname, "..", "unified", "gui_static", "js", "dashboard.js"), "utf8");
+  assert.equal(dash.includes("customizationAlerts"), true);
+  assert.equal(dash.includes("tank-custom-tag"), true);
+});

@@ -1,8 +1,9 @@
-import { tankEffectiveScales } from "./core.js";
-import { $, escapeHtml, formatBytes, PAGE_SIZE, state } from "./state.js";
+import { syncCamoDraftFromSelection, tankEffectiveScales } from "./core.js";
+import { $, escapeHtml, formatBytes, PAGE_SIZE, state, toast } from "./state.js";
 import { countGraphicsOptions, GRAPHICS_OPTION_KEYS } from "./apply.js";
 import { compareTanks, nationLabel, normalizeSearch, sizeLabelReminderInfo, tankInfo } from "./tanks.js";
-import { canQueueTarget, targetBadgeState } from "./draft.js";
+import { canQueueTarget, targetBadgeState, updateApplyArea } from "./draft.js";
+import { showPage } from "./shell.js";
 import { renderVehicleHeader, syncVehicleSelectors } from "./vehicles.js";
 
   // The graphics pack row inside "Package files".
@@ -130,7 +131,44 @@ import { renderVehicleHeader, syncVehicleSelectors } from "./vehicles.js";
     return `/api/game-art?kind=${kind}&name=${encodeURIComponent(name)}`;
   }
 
-  function tankCardHtml(t, info, changed, index, ownedSet = null) {
+  export function customizationAlerts(cfg = state.config) {
+    if (!cfg || !state.garage?.available || !state.garage.vehicles) {
+      return { byTank: new Map(), list: [], unupscaledAttachmentCount: 0 };
+    }
+    const chosenAtt = new Set(cfg.attachment_ids || []);
+    const chosenCamo = state.savedCamoSelection ? state.camoSelection : new Set(cfg.camo_textures || []);
+    const garageAttIds = new Set();
+    for (const gVeh of Object.values(state.garage.vehicles)) {
+      for (const a of gVeh?.attachments || []) {
+        if (Number.isInteger(a?.id) && a.id > 0 && a.textures?.length && !chosenAtt.has(a.id)) {
+          garageAttIds.add(a.id);
+        }
+      }
+    }
+    const byTank = new Map();
+    const list = [];
+    for (const t of cfg.tanks || []) {
+      if (t.enabled === false) continue;
+      const gVeh = state.garage.vehicles[t.vehicle_dir];
+      if (!gVeh) continue;
+      const attIds = [...new Set((gVeh.attachments || [])
+        .filter((a) => Number.isInteger(a?.id) && a.id > 0 && a.textures?.length && !chosenAtt.has(a.id))
+        .map((a) => a.id))];
+      const camoEntries = cfg.include_camos !== false
+        ? [...new Set((gVeh.camos || []).filter((c) => c?.entry && !chosenCamo.has(c.entry)).map((c) => c.entry))]
+        : [];
+      if (!attIds.length && !camoEntries.length) continue;
+      const tag = attIds.length && camoEntries.length ? "New camo & attachment"
+        : attIds.length ? (attIds.length === 1 ? "New 3D attachment" : `${attIds.length} new attachments`)
+        : (camoEntries.length === 1 ? "New camo" : `${camoEntries.length} new camos`);
+      const entry = { key: t.key, name: tankInfo(t, state.vehicleFacts).name, attIds, camoEntries, tag };
+      byTank.set(t.key, entry);
+      list.push(entry);
+    }
+    return { byTank, list, unupscaledAttachmentCount: garageAttIds.size };
+  }
+
+  function tankCardHtml(t, info, changed, index, ownedSet = null, customTag = "") {
     const { st, exists, pillClass, pillText } = tankStatusInfo(t);
     const size = exists ? formatBytes(st.size) : "";
     const { amOverride, amScale } = tankEffectiveScales(t);
@@ -138,7 +176,7 @@ import { renderVehicleHeader, syncVehicleSelectors } from "./vehicles.js";
     const name = escapeHtml(info.name);
     const quality = (amOverride ? "Custom " : "Default ") + amScale + "×";
     const unowned = Boolean(ownedSet && !ownedSet.has(t.vehicle_dir));
-    const label = [info.name, info.roman ? `tier ${info.roman}` : "", info.classLabel.toLowerCase(), changed ? "Unsaved" : pillText, unowned ? "Not in active snapshot" : "", size].filter(Boolean).join(", ");
+    const label = [info.name, info.roman ? `tier ${info.roman}` : "", info.classLabel.toLowerCase(), changed ? "Unsaved" : pillText, customTag, unowned ? "Not in active snapshot" : "", size].filter(Boolean).join(", ");
     return `
       <article class="vehicle-card">
       <button type="button" class="tank-card ${t.enabled === false ? "is-off" : ""}" data-tank-key="${escapeHtml(t.key)}"
@@ -152,6 +190,7 @@ import { renderVehicleHeader, syncVehicleSelectors } from "./vehicles.js";
         <span class="tank-card-name">${escapeHtml(info.name)}</span>
         <span class="tank-card-status">
           <span class="pill-badge ${changed ? "pill-amber" : pillClass}" data-tank-badge="${key}">${changed ? "Unsaved" : escapeHtml(pillText)}</span>
+          ${customTag ? `<span class="tank-custom-tag">${escapeHtml(customTag)}</span>` : ""}
           ${unowned ? '<span class="tank-ownership-tag">Not in snapshot</span>' : ""}
           <em>${escapeHtml(size)}</em>
         </span>
@@ -179,8 +218,10 @@ import { renderVehicleHeader, syncVehicleSelectors } from "./vehicles.js";
       : [`${picked} sharper`, notYet > 0 ? `${notYet} more in your garage` : ""].filter(Boolean).join(" · ");
 
     const attachments = (cfg.attachment_ids || []).length;
+    const { unupscaledAttachmentCount } = customizationAlerts(cfg);
     $("tileAttachmentsText").textContent = state.status?.attachments?.error ? "Needs attention"
-      : attachments ? `${attachments} sharper` : "None picked yet";
+      : [attachments ? `${attachments} sharper` : "", unupscaledAttachmentCount > 0 ? `${unupscaledAttachmentCount} more in your garage` : ""]
+          .filter(Boolean).join(" · ") || "None picked yet";
 
     const studio = state.status?.replay_studio;
     $("tileStudioText").textContent = cfg.replay_cam_enabled === false ? "Turned off"
@@ -207,6 +248,35 @@ import { renderVehicleHeader, syncVehicleSelectors } from "./vehicles.js";
       garageLimit += PAGE_SIZE;
       renderGarageCards();
       $("myTanksGrid").children[firstNew]?.querySelector("button")?.focus({ preventScroll: true });
+    });
+    $("btnEnableNewCustom")?.addEventListener("click", () => {
+      if (!state.draft) return;
+      const { list } = customizationAlerts(state.draft);
+      if (!list.length) return;
+      const attSet = new Set(state.draft.attachment_ids || []);
+      let addedAtt = 0;
+      let addedCamo = 0;
+      for (const item of list) {
+        for (const id of item.attIds) {
+          if (!attSet.has(id)) { attSet.add(id); addedAtt += 1; }
+        }
+        for (const entry of item.camoEntries) {
+          if (!state.camoSelection.has(entry)) { state.camoSelection.add(entry); addedCamo += 1; }
+        }
+      }
+      if (addedAtt) state.draft.attachment_ids = [...attSet].sort((a, b) => a - b);
+      if (addedCamo) syncCamoDraftFromSelection();
+      renderMyTanks();
+      updateApplyArea();
+      toast("Equipped customization added. Apply to game to upscale.", "ok");
+    });
+    $("btnReviewNewCustom")?.addEventListener("click", () => {
+      const { list } = customizationAlerts(state.draft || state.config);
+      if (!list.length) return;
+      state.catalogReturnTo = "tanks";
+      state.activeVehicle = list[0].key;
+      state.vehicleView = "mine";
+      showPage("vehicles", { focusBack: true });
     });
   }
 
@@ -255,8 +325,10 @@ import { renderVehicleHeader, syncVehicleSelectors } from "./vehicles.js";
     const count = rows.length === tanks.length ? tanks.length : rows.length + " of " + tanks.length;
     $("garageSummary").textContent = tanks.length
       ? count + (tanks.length === 1 ? " tank" : " tanks") + (totalBytes ? " · " + formatBytes(totalBytes) + (rows.length === tanks.length ? "" : " total") : "") : "";
+    const { byTank: customByTank } = customizationAlerts(state.config);
     const grid = $("myTanksGrid");
-    const html = rows.length ? rows.slice(0, garageLimit).map(({ t, info, changed }, i) => tankCardHtml(t, info, changed, i, ownedSet)).join("")
+    const html = rows.length ? rows.slice(0, garageLimit).map(({ t, info, changed }, i) =>
+      tankCardHtml(t, info, changed, i, ownedSet, customByTank.get(t.key)?.tag || "")).join("")
       : '<p class="muted">' + (tanks.length ? "No tanks match these filters." : "No tanks yet. Add one to get sharper textures in the game.") + '</p>';
     if (grid._cards !== html) {
       const active = document.activeElement;
@@ -294,6 +366,20 @@ import { renderVehicleHeader, syncVehicleSelectors } from "./vehicles.js";
       return;
     }
     renderGarageTiles(cfg);
+    const customEl = $("customizationNotice");
+    if (customEl) {
+      const { list } = customizationAlerts(cfg);
+      customEl.hidden = list.length === 0;
+      if (list.length) {
+        const attTotal = new Set(list.flatMap((x) => x.attIds)).size;
+        const camoTotal = new Set(list.flatMap((x) => x.camoEntries)).size;
+        const parts = [];
+        if (attTotal) parts.push(`${attTotal} 3D ${attTotal === 1 ? "attachment" : "attachments"}`);
+        if (camoTotal) parts.push(`${camoTotal} ${camoTotal === 1 ? "camouflage" : "camouflages"}`);
+        const names = list.slice(0, 3).map((x) => x.name).join(", ") + (list.length > 3 ? ` +${list.length - 3} more` : "");
+        $("customizationNoticeText").textContent = `New in Garage on ${names}: ${parts.join(" and ")} not yet upscaled.`;
+      }
+    }
 
     renderGarageCards();
     const reminder = sizeLabelReminderInfo(
