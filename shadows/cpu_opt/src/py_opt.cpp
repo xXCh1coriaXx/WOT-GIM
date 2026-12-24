@@ -11,7 +11,7 @@
 namespace {
 
 static const char kWotCpuOptPyCode[] = R"PYCODE(
-def _wot_cpu_opt_install(enable_gc, enable_enter, log_path=None, marker_idle=False, marker_close=False):
+def _wot_cpu_opt_install(enable_gc, enable_enter, log_path=None, marker_idle=False, marker_health=False):
     import sys
     if getattr(sys, '_wot_cpu_opt_installed', False):
         return
@@ -26,7 +26,7 @@ def _wot_cpu_opt_install(enable_gc, enable_enter, log_path=None, marker_idle=Fal
         'hud_queued': 0, 'hud_splits': 0, 'postmortem_warm': 0,
         'ribbons_queued': 0, 'msgs_queued': 0,
         'postmortem_queued': 0, 'action_markers_queued': 0,
-        'dirt_skips': 0, 'marker_idle_skips': 0, 'marker_closes_queued': 0,
+        'dirt_skips': 0, 'marker_idle_skips': 0, 'marker_health_skips': 0,
         'errors': []
     }
     sys._wot_cpu_opt_stats = stats
@@ -118,54 +118,34 @@ def _wot_cpu_opt_install(enable_gc, enable_enter, log_path=None, marker_idle=Fal
         except Exception as e:
             stats['errors'].append('marker_idle:' + repr(e))
 
-    if marker_close:
+    if marker_health:
         try:
-            import BigWorld as _mc_bw
-            import time as _mc_time
-            _gfm = __import__('cgf_components.marker_component',
-                              fromlist=['GFMarkersCreatorSystem']).GFMarkersCreatorSystem
-            _orig_marker_removed = _gfm.onMarkerRemoved
-            _closing = []
-            _close_step = [0]
-            _close_seen = [0.0]
+            _vmh = __import__('gui.Scaleform.daapi.view.battle.shared.markers2d.vehicle_plugins',
+                              fromlist=['VehicleMarkerPlugin']).VehicleMarkerPlugin
+            _orig_set_health = _vmh._setHealthMarker
+            _orig_update_health = _vmh._updateVehicleHealth
+            _health_set = [None]  # (vehicleID, handle, health) of the latest plain setHealth
 
-            def _arm_close():
-                _close_seen[0] = _mc_time.time()
-                _mc_bw.callback(0.001, _close_some)
+            def _opt_set_health(self, vehicleID, handle, newHealth):
+                _health_set[0] = None
+                res = _orig_set_health(self, vehicleID, handle, newHealth)
+                _health_set[0] = (vehicleID, handle, newHealth)
+                return res
 
-            # The component dies with this frame. The window is found by ID, so keep only that.
-            class _ClosedMarker(object):
-                __slots__ = ('windowID',)
+            # A tank that appears gets its health set, then the same value again as an "update" with no
+            # attacker. The second call only redraws the bar and starts a hit flash of zero width.
+            def _opt_update_health(self, vehicleID, handle, newHealth, aInfo, attackReasonID):
+                if (aInfo is None and not attackReasonID and newHealth > 0
+                        and _health_set[0] == (vehicleID, handle, newHealth)):
+                    stats['marker_health_skips'] += 1
+                    return
+                _health_set[0] = None
+                return _orig_update_health(self, vehicleID, handle, newHealth, aInfo, attackReasonID)
 
-                def __init__(self, windowID):
-                    self.windowID = windowID
-
-            def _close_some():
-                batch = _closing[:_close_step[0]]
-                del _closing[:_close_step[0]]
-                try:
-                    while batch:
-                        _orig_marker_removed(*batch.pop(0))
-                finally:
-                    _closing[:0] = batch  # after an error the rest still close
-                    if _closing:
-                        _arm_close()
-                    else:
-                        _close_step[0] = 0
-
-            def _opt_marker_removed(self, markerComponent):
-                if _arena[0] is None:
-                    return _orig_marker_removed(self, markerComponent)
-                # A callback this late was lost with its space: arm again, or the queue never drains.
-                if not _closing or _mc_time.time() - _close_seen[0] > 1.0:
-                    _arm_close()
-                _closing.append((self, _ClosedMarker(markerComponent.windowID)))
-                _close_step[0] = max(_close_step[0], (len(_closing) + 5) // 6)
-                stats['marker_closes_queued'] += 1
-
-            _gfm.onMarkerRemoved = _opt_marker_removed
+            _vmh._setHealthMarker = _opt_set_health
+            _vmh._updateVehicleHealth = _opt_update_health
         except Exception as e:
-            stats['errors'].append('marker_close:' + repr(e))
+            stats['errors'].append('marker_health:' + repr(e))
 
     if enable_enter:
         try:
@@ -833,11 +813,11 @@ static void* __cdecl Hook_PyObject_Call(void* callable, void* args, void* kw) {
                             cfg.pythonEnterOpt ? "True" : "False",
                             escapedLogPath,
                             cfg.markerIdleOpt ? "True" : "False",
-                            cfg.markerCloseOpt ? "True" : "False");
+                            cfg.markerHealthOpt ? "True" : "False");
                 int rc = g_pyRunSimpleStringFlags(buf, nullptr);
-                OptLog(1, "Injected Python 2.7 optimizer (gc=%d, enter=%d, markerIdle=%d, markerClose=%d, rc=%d)",
+                OptLog(1, "Injected Python 2.7 optimizer (gc=%d, enter=%d, markerIdle=%d, markerHealth=%d, rc=%d)",
                        cfg.pythonGcOpt ? 1 : 0, cfg.pythonEnterOpt ? 1 : 0,
-                       cfg.markerIdleOpt ? 1 : 0, cfg.markerCloseOpt ? 1 : 0, rc);
+                       cfg.markerIdleOpt ? 1 : 0, cfg.markerHealthOpt ? 1 : 0, rc);
             }
         }
     }
@@ -852,7 +832,7 @@ const char* GetPythonOptimizerScript() {
 
 void InitPythonOptimizer() {
     const CpuOptConfig& cfg = GetCpuOptConfig();
-    if ((!cfg.pythonGcOpt && !cfg.pythonEnterOpt && !cfg.markerIdleOpt && !cfg.markerCloseOpt) || !IsExpectedWotExe(nullptr)) return;
+    if ((!cfg.pythonGcOpt && !cfg.pythonEnterOpt && !cfg.markerIdleOpt && !cfg.markerHealthOpt) || !IsExpectedWotExe(nullptr)) return;
 
     HMODULE hPy = GetModuleHandleW(L"python27.dll");
     if (!hPy) {

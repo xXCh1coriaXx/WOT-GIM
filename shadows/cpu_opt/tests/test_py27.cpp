@@ -273,16 +273,6 @@ _pm_delivered = []
 _amk_delivered = []
 _status_calls = []
 from _collections import defaultdict as _dd
-make_mod('cgf_components')
-m_gfm = make_mod('cgf_components.marker_component')
-_closed = []
-class GFMarkersCreatorSystem(object):
-    def onMarkerRemoved(self, markerComponent):
-        _closed.append(markerComponent.windowID)
-        if markerComponent.windowID == 'bad':
-            raise ValueError('destroy')
-        return 'removed'
-m_gfm.GFMarkersCreatorSystem = GFMarkersCreatorSystem
 class BattleRibbonsPanel(object):
     def as_addBattleEfficiencyEventS(self, *a):
         _rib_delivered.append(a)
@@ -298,6 +288,7 @@ class PostmortemPanel(object):
         _pm_delivered.append(a)
     def _dispose(self):
         pass
+_health_calls = []
 class VehicleMarkerPlugin(object):
     def _VehicleMarkerPlugin__showActionMarker(self, *a):
         _amk_delivered.append(a)
@@ -313,6 +304,13 @@ class VehicleMarkerPlugin(object):
             states.remove(statusID)
         _status_calls.append((vehicleID, isShown, handle, statusID, duration, animated, isSourceVehicle, blinkAnim))
         return 'status'
+    def _setHealthMarker(self, vehicleID, handle, newHealth):
+        _health_calls.append(('set', vehicleID, handle, newHealth))
+    def _updateVehicleHealth(self, vehicleID, handle, newHealth, aInfo, attackReasonID):
+        if newHealth == 13:
+            self._setHealthMarker(vehicleID, handle, newHealth)
+        _health_calls.append(('update', vehicleID, handle, newHealth, aInfo, attackReasonID))
+        return 'health'
 m_rib.BattleRibbonsPanel = BattleRibbonsPanel
 m_msg.PlayerMessages = PlayerMessages
 panel.PostmortemPanel = PostmortemPanel
@@ -714,52 +712,21 @@ assert _status_calls == [(7, True, 70, 4, 9.0, True, False, False), (7, False, 7
                          (7, False, 70, 4, 0, True, False, True)]
 assert sys._wot_cpu_opt_stats['marker_idle_skips'] == 3
 
-# Map marker windows close in order over at most six frames; an error reaches the caller and drops nothing.
-class _Component(object):
-    def __init__(self, windowID):
-        self.windowID = windowID
-_gf = GFMarkersCreatorSystem()
-def _remove(*ids):
-    for _id in ids:
-        _component = _Component(_id)
-        _gf.onMarkerRemoved(_component)
-        _component.windowID = 'dead'
-def _frames():
-    n = 0
-    while _callbacks:
-        assert len(_callbacks) == 1
-        _callbacks.pop()()
-        n += 1
-    return n
-for _count, _expected in ((1, 1), (6, 6), (7, 4), (20, 5)):
-    _remove(*range(_count))
-    assert not _closed
-    assert _frames() == _expected and _closed == list(range(_count))
-    del _closed[:]
-_remove(1, 'bad', *range(2, 9))
-_errors = 0
-while _callbacks:
-    try:
-        _callbacks.pop()()
-    except ValueError:
-        _errors += 1
-assert _errors == 1 and _closed == [1, 'bad'] + list(range(2, 9))
-# A lost callback must not block the queue for good: the next close more than a second later arms again.
-import time as _t
-_real_time = _t.time
-_gf.onMarkerRemoved(_Component(60))
-del _callbacks[:]
-_gf.onMarkerRemoved(_Component(61))
-assert not _callbacks
-_t.time = lambda: _real_time() + 5
-_gf.onMarkerRemoved(_Component(62))
-_t.time = _real_time
-while _callbacks:
-    _callbacks.pop()()
-assert _closed[-3:] == [60, 61, 62]
-assert sys._wot_cpu_opt_stats['marker_closes_queued'] == 46
+# Only an attacker-free repeat of the health just set on the same marker is dropped.
+_set, _update = _plugin._setHealthMarker, _plugin._updateVehicleHealth
+_set(7, 70, 900)
+assert _update(7, 70, 900, None, 0) is None and _update(7, 70, 900, None, 0) is None
+assert _health_calls == [('set', 7, 70, 900)]
+for _args in ((7, 70, 899, None, 0), (7, 70, 900, 'attacker', 0), (7, 70, 900, None, 2), (8, 70, 900, None, 0), (7, 71, 900, None, 0)):
+    _set(7, 70, 900)
+    assert _update(*_args) == 'health' and _health_calls[-1] == ('update',) + _args
+    assert _update(7, 70, 900, None, 0) == 'health'  # any real update ends the match
+for _hp in (0, -5):
+    _set(7, 70, _hp)
+    assert _update(7, 70, _hp, None, 0) == 'health'
+assert _update(7, 70, 13, None, 0) == 'health' and _update(7, 70, 13, None, 0) is None  # replay rewind sets inside the update
+assert sys._wot_cpu_opt_stats['marker_health_skips'] == 3
 _arena_ctrl.stopControl()
-assert _gf.onMarkerRemoved(_Component(9)) == 'removed' and _closed[-1] == 9 and not _callbacks
 _cost[0] = 0.0
 gc.enable()
 print('ALL PYTHON 2.7 UNIT TESTS PASSED')

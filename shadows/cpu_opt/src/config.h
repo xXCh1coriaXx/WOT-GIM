@@ -29,7 +29,7 @@ struct CpuOptConfig {
     bool pythonGcOpt = false;
     bool pythonEnterOpt = false;
     bool markerIdleOpt = false;
-    bool markerCloseOpt = false;
+    bool markerHealthOpt = false;
 
     // Track E: Render Sync & Proxy
     bool renderSyncOpt = false;
