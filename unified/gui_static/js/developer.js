@@ -1,42 +1,42 @@
-import { $, state, toast } from "./state.js";
+import { $, escapeHtml, state, toast } from "./state.js";
 import { apiFetch } from "./api.js";
 import { clearInspector } from "./inspector.js";
 import { renderReplayModes, resetReplayTools } from "./replays.js";
 import { showPage } from "./shell.js";
 
-let disconnect;
 let generation = 0;
 let timer;
 
 function detachEngineering() {
   clearTimeout(timer);
-  disconnect?.();
-  disconnect = null;
   state.engineering = state.replayFsr = false;
   if (state.replayLab) delete state.replayLab.fsr_replay;
   renderReplayModes();
+  $("monitorTasks").replaceChildren();
+  $("monitorStatus").textContent = "Development monitor offline. No connected workspace.";
 }
 
+// Read-only board view. Never load the private editor in the player shell.
 async function checkEngineering(epoch) {
   let retry = true;
   try {
     const { connected, configured } = await apiFetch("/api/engineering");
-    // Only the launching environment can select a connector. Without one, no polling.
-    retry = configured !== false;
     if (epoch !== generation) return;
+    retry = configured !== false;
     if (!connected) return detachEngineering();
-    if (!disconnect) {
-      const extension = await import("/api/engineering/ui.js?mount=" + Date.now());
-      if (epoch !== generation) return;
-      const style = document.createElement("link");
-      style.rel = "stylesheet";
-      style.href = "/api/engineering/ui.css";
-      document.head.append(style);
-      const unmount = extension.mount();
-      disconnect = () => { unmount(); style.remove(); };
+    if (!state.engineering) {
       state.engineering = true;
       renderReplayModes();
     }
+    if (state.page !== "development" || document.hidden) return;
+    const snapshot = await apiFetch("/api/engineering", {
+      method: "POST", body: { name: "snapshot", arguments: { seq: -1 } },
+    });
+    if (epoch !== generation) return;
+    const rows = snapshot.tasks.filter(task => ["In progress", "Testing", "Blocked", "Paused"].includes(task.status));
+    $("monitorStatus").textContent = "Read only · " + rows.length + " active or unfinished tasks";
+    $("monitorTasks").innerHTML = rows.map(t =>
+      `<p><b>${escapeHtml(t.id)}</b> · ${escapeHtml(t.title)} · ${escapeHtml(t.status)}</p>`).join("");
   } catch {
     if (epoch === generation) detachEngineering();
   } finally {
@@ -53,14 +53,17 @@ export function syncDeveloperMode() {
   if (enabled === state.developerMode) return;
   state.developerMode = enabled;
   generation++;
+  $("tab-development").hidden = !enabled;
   $("replayToolsArea").hidden = $("developerLogging").hidden = !enabled;
   resetReplayTools();
   if (enabled) {
+    $("monitorStatus").textContent = "Checking workspace…";
     state.replayLab = null;
     checkEngineering(generation);
   } else {
     detachEngineering();
     clearInspector();
+    if (state.page === "development") showPage("tanks");
     if (state.page === "inspector") showPage("replays");
   }
 }

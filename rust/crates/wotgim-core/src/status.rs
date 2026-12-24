@@ -1776,6 +1776,9 @@ pub fn bootstrap_payload_result(
         .unwrap_or(Value::Null);
     let mut ui_state = Map::new();
     ui_state.insert("tab".into(), tab);
+    if let Some(palette) = gui_state.get("palette").and_then(Value::as_str) {
+        ui_state.insert("palette".into(), Value::String(palette.into()));
+    }
     if let Some(sec) = gui_state
         .get("settings_section")
         .and_then(|v| v.as_str())

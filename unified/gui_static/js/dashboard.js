@@ -1,3 +1,4 @@
+import { tankEffectiveScales } from "./core.js";
 import { $, escapeHtml, formatBytes, PAGE_SIZE, state } from "./state.js";
 import { countGraphicsOptions, GRAPHICS_OPTION_KEYS } from "./apply.js";
 import { compareTanks, nationLabel, normalizeSearch, sizeLabelReminderInfo, tankInfo } from "./tanks.js";
@@ -129,11 +130,16 @@ import { renderVehicleHeader, syncVehicleSelectors } from "./vehicles.js";
     return `/api/game-art?kind=${kind}&name=${encodeURIComponent(name)}`;
   }
 
-  function tankCardHtml(t, info, index = 0) {
+  function tankCardHtml(t, info, changed, index) {
     const { st, exists, pillClass, pillText } = tankStatusInfo(t);
     const size = exists ? formatBytes(st.size) : "";
-    const label = [info.name, info.roman ? `tier ${info.roman}` : "", info.classLabel.toLowerCase(), pillText, size].filter(Boolean).join(", ");
+    const { amOverride, amScale } = tankEffectiveScales(t);
+    const key = escapeHtml(t.key);
+    const name = escapeHtml(info.name);
+    const quality = (amOverride ? "Custom " : "Default ") + amScale + "×";
+    const label = [info.name, info.roman ? `tier ${info.roman}` : "", info.classLabel.toLowerCase(), changed ? "Unsaved" : pillText, size].filter(Boolean).join(", ");
     return `
+      <article class="vehicle-card">
       <button type="button" class="tank-card ${t.enabled === false ? "is-off" : ""}" data-tank-key="${escapeHtml(t.key)}"
         aria-label="${escapeHtml(label)}. Open tank page">
         ${t.nation ? `<img class="tank-flag" alt="" loading="lazy" decoding="async" src="${escapeHtml(gameArtUrl("flag", t.nation))}">` : ""}
@@ -144,10 +150,16 @@ import { renderVehicleHeader, syncVehicleSelectors } from "./vehicles.js";
         <img class="tank-art" alt="" ${index < 6 ? 'loading="eager"' : 'loading="lazy" decoding="async"'} src="/api/vehicle-icon?vehicle=${encodeURIComponent(t.vehicle_dir)}">
         <span class="tank-card-name">${escapeHtml(info.name)}</span>
         <span class="tank-card-status">
-          <span class="pill-badge ${pillClass}" data-tank-badge="${escapeHtml(t.key)}">${escapeHtml(pillText)}</span>
+          <span class="pill-badge ${changed ? "pill-amber" : pillClass}" data-tank-badge="${key}">${changed ? "Unsaved" : escapeHtml(pillText)}</span>
           <em>${escapeHtml(size)}</em>
         </span>
-      </button>`;
+      </button>
+      <div class="vehicle-controls">
+        <label><input type="checkbox" role="switch" data-upscale="${key}" aria-label="Upscale ${name}" ${t.enabled === false ? "" : "checked"}>Upscale</label>
+        <button type="button" data-quality="${key}" aria-label="Texture quality for ${name}, ${quality}" aria-haspopup="dialog">
+          ${quality} <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m10 2-.6 2.4-2 .9L5 4 2 9l2 1.6v2.8L2 15l3 5 2.4-1.3 2 .9L10 22h4l.6-2.4 2-.9L19 20l3-5-2-1.6v-2.8L22 9l-3-5-2.4 1.3-2-.9L14 2Z"/><circle cx="12" cy="12" r="3"/></svg>
+        </button>
+      </div></article>`;
   }
 
   export function renderGarageTiles(cfg) {
@@ -184,6 +196,7 @@ import { renderVehicleHeader, syncVehicleSelectors } from "./vehicles.js";
       const compact = $("myTanksGrid").classList.toggle("compact");
       event.currentTarget.setAttribute("aria-pressed", String(compact));
     });
+    for (const id of ["garageNation", "garageTier", "garageClass"]) $(id).addEventListener("change", filter);
     $("garageSearch").addEventListener("input", filter);
     $("garageSort").addEventListener("change", filter);
     $("garagePending").addEventListener("change", filter);
@@ -191,7 +204,7 @@ import { renderVehicleHeader, syncVehicleSelectors } from "./vehicles.js";
       const firstNew = garageLimit;
       garageLimit += PAGE_SIZE;
       renderGarageCards();
-      $("myTanksGrid").children[firstNew]?.focus({ preventScroll: true });
+      $("myTanksGrid").children[firstNew]?.querySelector("button")?.focus({ preventScroll: true });
     });
   }
 
@@ -200,16 +213,35 @@ import { renderVehicleHeader, syncVehicleSelectors } from "./vehicles.js";
     const query = normalizeSearch($("garageSearch").value);
     const pending = $("garagePending").checked;
     const sort = $("garageSort").value;
+    const facts = tanks.map((t) => tankInfo(t, state.vehicleFacts));
+    const select = (id, all, values) => {
+      const field = $(id);
+      const html = [all, ...new Set(values.filter(Boolean))].map((v, i) =>
+        `<option value="${i ? escapeHtml(v) : ""}">${escapeHtml(v)}</option>`).join("");
+      if (field._choices !== html) {
+        const previous = field.value;
+        field.innerHTML = field._choices = html;
+        field.value = values.includes(previous) ? previous : "";
+      }
+      return field.value;
+    };
+    const nation = select("garageNation", "All nations", facts.map(i => nationLabel(i.nation)).sort());
+    const cls = select("garageClass", "All classes", facts.map(i => i.classLabel).sort());
+    const tier = select("garageTier", "All tiers", [...facts].sort(compareTanks).map(i => i.roman));
+    const savedByKey = new Map((state.savedConfig?.tanks || []).map(t => [t.key, t]));
     const rows = [];
     let totalBytes = 0;
-    for (const t of tanks) {
+    for (const [index, t] of tanks.entries()) {
       const { st, exists, synced, needsRebuild } = tankStatusInfo(t);
       const size = Number(st.size) || 0;
       totalBytes += size;
-      if (pending && (t.enabled === false || (exists && synced && !needsRebuild))) continue;
-      const info = tankInfo(t, state.vehicleFacts);
+      const saved = savedByKey.get(t.key);
+      const changed = state.savedConfig && (!saved || saved.enabled !== t.enabled || saved.am_scale !== t.am_scale);
+      if (pending && !changed && (t.enabled === false || (exists && synced && !needsRebuild))) continue;
+      const info = facts[index];
+      if ((nation && nation !== nationLabel(info.nation)) || (cls && cls !== info.classLabel) || (tier && tier !== info.roman)) continue;
       if (query && !normalizeSearch([info.name, info.short, nationLabel(info.nation), t.vehicle_dir].join(" ")).includes(query)) continue;
-      rows.push({ t, info, size });
+      rows.push({ t, info, size, changed });
     }
     rows.sort((a, b) => sort === "name" ? a.info.name.localeCompare(b.info.name)
       : (sort === "size" && b.size - a.size) || compareTanks(a.info, b.info));
@@ -218,10 +250,12 @@ import { renderVehicleHeader, syncVehicleSelectors } from "./vehicles.js";
     $("garageSummary").textContent = tanks.length
       ? count + (tanks.length === 1 ? " tank" : " tanks") + (totalBytes ? " · " + formatBytes(totalBytes) + (rows.length === tanks.length ? "" : " total") : "") : "";
     const grid = $("myTanksGrid");
-    const html = rows.length ? rows.slice(0, garageLimit).map(({ t, info }, i) => tankCardHtml(t, info, i)).join("")
+    const html = rows.length ? rows.slice(0, garageLimit).map(({ t, info, changed }, i) => tankCardHtml(t, info, changed, i)).join("")
       : '<p class="muted">' + (tanks.length ? "No tanks match these filters." : "No tanks yet. Add one to get sharper textures in the game.") + '</p>';
     if (grid._cards !== html) {
-      const focused = document.activeElement?.dataset?.tankKey;
+      const active = document.activeElement;
+      const attr = ["data-tank-key", "data-upscale", "data-quality"].find(a => active?.hasAttribute?.(a));
+      const focused = attr && active.getAttribute(attr);
       grid.innerHTML = html;
       grid._cards = html;
       grid.querySelectorAll?.(".tank-art").forEach((img) => {
@@ -229,7 +263,7 @@ import { renderVehicleHeader, syncVehicleSelectors } from "./vehicles.js";
           img.hidden = true;
         }, { once: true });
       });
-      if (focused) grid.querySelector('[data-tank-key="' + CSS.escape(focused) + '"]')?.focus({ preventScroll: true });
+      if (focused) (grid.querySelector(`[${attr}="${CSS.escape(focused)}"]`) || $("garageSearch")).focus({ preventScroll: true });
     }
     $("garageMore").hidden = rows.length <= garageLimit;
     $("garageMore").textContent = "Show more (" + Math.max(0, rows.length - garageLimit) + ")";

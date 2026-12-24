@@ -9,6 +9,7 @@
   <link rel="stylesheet" href="/static/css/base.css" />
   <link rel="stylesheet" href="/static/css/components.css" />
   <link rel="stylesheet" href="/static/css/pages.css" />
+  <link rel="stylesheet" href="/static/css/garage.css" />
   <script>
     // Carry the reload overlay or startup splash across the page load before first paint.
     try {
@@ -69,6 +70,7 @@
         <button class="tab-btn" role="tab" id="tab-settings" aria-selected="false" aria-controls="panel-settings" tabindex="-1" data-tab="settings">
           Settings<span class="tab-dot" id="tabDotSettings" hidden aria-hidden="true"></span>
         </button>
+        <button class="tab-btn" role="tab" id="tab-development" aria-selected="false" aria-controls="panel-development" tabindex="-1" data-tab="development" hidden>Development</button>
       </nav>
 
       <div class="header-actions">
@@ -97,6 +99,12 @@
       <section class="tab-panel active" id="panel-tanks" role="tabpanel" aria-labelledby="tab-tanks">
         <section class="apply-area apply-hero" id="applyHero" aria-label="Apply changes" aria-live="polite"></section>
 
+        <div class="garage-scene">
+          <div class="garage-heading">
+            <div class="garage-kicker">EU &nbsp; / &nbsp; Vehicle textures</div>
+            <h2 id="garageTitle">Garage</h2>
+            <span id="garageSummary"></span>
+          </div>
         <div class="tile-grid">
           <button type="button" class="tile" data-go="shadows"><strong>Graphics</strong><small id="tileGraphicsText"></small></button>
           <button type="button" class="tile" data-go="camos"><strong>Camouflages</strong><small id="tileCamosText"></small></button>
@@ -104,20 +112,23 @@
           <button type="button" class="tile" data-go="replays"><strong>Camera Studio</strong><small id="tileStudioText"></small></button>
         </div>
 
-        <section aria-labelledby="garageTitle">
+        </div>
+        <section aria-labelledby="garageTitle" class="garage-fleet">
           <div class="section-row">
-            <h2 id="garageTitle">Your tanks</h2>
-            <span class="muted" id="garageSummary"></span>
+            <h3>Your tanks</h3>
             <button type="button" class="btn btn-secondary section-row-action" id="btnGoAddVehicle">+ Add tank</button>
           </div>
           <div class="filter-bar" id="garageFilters" hidden>
             <input id="garageSearch" type="search" class="input" placeholder="Find a tank or nation" aria-label="Search your tanks">
+            <select id="garageNation" class="select select-sm" aria-label="Nation"></select>
+            <select id="garageClass" class="select select-sm" aria-label="Class"></select>
+            <select id="garageTier" class="select select-sm" aria-label="Tier"></select>
             <select id="garageSort" class="select select-sm" aria-label="Sort your tanks">
               <option value="tier">Highest tier</option>
               <option value="name">Name</option>
               <option value="size">Largest package</option>
             </select>
-            <label class="choice-inline"><input type="checkbox" id="garagePending"> Needs a build or update</label>
+            <label class="choice-inline"><input type="checkbox" id="garagePending"> Needs update</label>
             <button type="button" class="btn btn-secondary btn-sm" id="garageList" aria-controls="myTanksGrid" aria-pressed="false">List view</button>
           </div>
           <div class="tank-grid" id="myTanksGrid"></div>
@@ -861,6 +872,11 @@
             <!-- App -->
             <section class="settings-section" id="spanel-app" role="tabpanel" aria-labelledby="stab-app" hidden>
               <h2>App</h2>
+              <section class="card">
+                <label class="field-inline" for="accentPalette"><span>Accent palette</span>
+                  <select class="select" id="accentPalette"></select>
+                </label>
+              </section>
               <section class="card" aria-labelledby="appStartTitle">
                 <h3 class="card-title" id="appStartTitle">Start</h3>
                 <label class="field-inline" for="cfgStartupTab"><span>Open on</span>
@@ -991,7 +1007,7 @@
                     <input type="checkbox" role="switch" id="cfgDeveloperMode" aria-describedby="developerHelp" disabled />
                     Show developer tools
                   </label>
-                  <p class="muted" id="developerHelp">Adds frame capture and Frame Inspector to Replays, and logging to Diagnostics. Saves immediately. Turning this off keeps saved frames.</p>
+                  <p class="muted" id="developerHelp">Shows the read-only Development monitor, replay capture, Frame Inspector and diagnostic logging. Saves immediately. Turning this off keeps saved frames.</p>
                 </section>
 
                 <section class="card" id="gitCard" aria-labelledby="gitTitle" hidden>
@@ -1002,6 +1018,11 @@
             </section>
           </div>
         </div>
+      </section>
+      <section id="panel-development" class="tab-panel" role="tabpanel" aria-labelledby="tab-development" hidden>
+        <h2>Development</h2>
+        <p id="monitorStatus" role="status"></p>
+        <div id="monitorTasks"></div>
       </section>
     </main>
 
@@ -1121,9 +1142,20 @@
     </form>
   </dialog>
 
+  <dialog class="modal details-dialog" id="qualityDialog" aria-labelledby="qualityTitle">
+    <div class="modal-header"><h3 id="qualityTitle"></h3>
+      <form method="dialog"><button class="btn btn-ghost btn-sm" aria-label="Close">✕</button></form>
+    </div>
+    <div class="modal-body">
+      <p>Vehicle texture quality</p>
+      <div class="quality-choices" id="qualityChoices"></div>
+      <p class="muted">Default follows Settings → Quality. Custom affects only this tank’s colour textures.</p>
+    </div>
+  </dialog>
+
   <dialog class="modal details-dialog" id="applyDetailsDialog" aria-labelledby="applyDetailsTitle">
     <div class="modal-header">
-      <h3 id="applyDetailsTitle">What will happen</h3>
+      <h3 id="applyDetailsTitle">Review changes</h3>
       <form method="dialog"><button class="btn btn-ghost btn-sm" aria-label="Close">✕</button></form>
     </div>
     <div class="modal-body" id="applyDetailsBody"></div>

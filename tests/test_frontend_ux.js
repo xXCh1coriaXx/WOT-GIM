@@ -88,9 +88,9 @@ function makeDomElement(id = "", tag = "div") {
   return el;
 }
 
-test("index.html links 4 CSS files directly, keeps styles.css, and avoids duplicate tabpanel collisions", () => {
+test("index.html links 5 CSS files directly, keeps styles.css, and avoids duplicate tabpanel collisions", () => {
   const html = readGui("index.html");
-  for (const sheet of ["tokens.css", "base.css", "components.css", "pages.css"]) {
+  for (const sheet of ["tokens.css", "base.css", "components.css", "pages.css", "garage.css"]) {
     assert.match(html, new RegExp(`<link rel="stylesheet" href="/static/css/${sheet}"`));
   }
   assert.doesNotMatch(html, /href="\/styles\.css"/);
@@ -103,7 +103,7 @@ test("index.html links 4 CSS files directly, keeps styles.css, and avoids duplic
     "tab-tanks", "tab-shadows",
     "gtabShadows", "gtabReflections", "gtabWater", "gtabPerformance", "gtabExperimental",
     "tab-replays", "tab-settings",
-    "stab-game", "stab-quality", "stab-storage", "stab-app", "stab-advanced",
+    "stab-game", "stab-quality", "stab-storage", "stab-app", "stab-advanced", "tab-development",
   ]);
   assert.equal(new Set(tabpanelLabels).size, tabpanelLabels.length);
 });
@@ -462,7 +462,7 @@ async function runAppBoot(fetchImpl) {
     .replace(/^import\s[^;]*;\r?\n/gm, "")
     .replace(/connectSSE\(\);/, "");
   const fullSrc = bundle(["state", "api", "core", "graphics_schema", "apply", "tanks", "draft", "shell", "dashboard", "vehicles", "shadows", "settings_model", "settings", "events"])
-    + "\nglobalThis.bindDeveloperMode = globalThis.syncDeveloperMode = globalThis.bindComparisonDialog = () => {};\nbindEvents = () => {};\n"
+    + "\nglobalThis.bindPalette = globalThis.bindDeveloperMode = globalThis.syncDeveloperMode = globalThis.bindComparisonDialog = () => {};\nbindEvents = () => {};\n"
     + appSrc;
 
   const context = {

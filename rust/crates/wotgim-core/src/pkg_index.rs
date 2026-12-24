@@ -914,7 +914,7 @@ fn get_gui_art_index(game_dir: &str) -> GuiArtIndex {
             return hit.clone();
         }
     }
-    if let Some(disk_hit) = load_persisted::<GuiArtIndex>("gui_art_index.json", &fp, 2) {
+    if let Some(disk_hit) = load_persisted::<GuiArtIndex>("gui_art_index.json", &fp, 3) {
         if let Ok(mut g) = mem.lock() {
             if g.len() > 2 {
                 g.clear();
@@ -938,6 +938,7 @@ fn get_gui_art_index(game_dir: &str) -> GuiArtIndex {
     ];
     const CLASSES: &[&str] = &["lightTank", "mediumTank", "heavyTank", "AT-SPG", "SPG"];
     let mut wanted_art: HashMap<String, String> = HashMap::new();
+    wanted_art.insert("gui/maps/loading/defaults/loading_01.png".into(), "garage:backdrop".into());
     for n in NATIONS {
         wanted_art.insert(
             format!("gui/maps/icons/hangar/carousel/cards/flags/x400x300/{n}.png"),
@@ -1023,7 +1024,7 @@ fn get_gui_art_index(game_dir: &str) -> GuiArtIndex {
         maps,
         art,
     };
-    save_persisted("gui_art_index.json", &fp, 2, &index);
+    save_persisted("gui_art_index.json", &fp, 3, &index);
     if let Ok(mut g) = mem.lock() {
         if g.len() > 2 {
             g.clear();
@@ -1062,6 +1063,7 @@ pub fn game_art(game_dir: &str, kind: &str, name: &str) -> Option<(String, Strin
     let key = match kind {
         "flag" | "nation" => format!("{kind}:{}", game_nation(name)),
         "class" => format!("class:{name}"),
+        "garage" if name == "backdrop" => "garage:backdrop".into(),
         // By definition id: the id is looked up, it never becomes part of a path.
         "attachment" => {
             let id: i64 = name.trim().parse().ok().filter(|&n| n > 0)?;

@@ -1,3 +1,4 @@
+import { bindPalette } from "/static/js/modules.js";
 import { state, toast } from "/static/js/state.js";
 import { apiFetch } from "/static/js/api.js";
 import { commitSavedConfig, connectSSE, renderAll, setReloading } from "/static/js/core.js";
@@ -211,6 +212,7 @@ import { bindComparisonDialog } from "/static/comparison.js";
       }
       if (facts) state.vehicleFacts = facts;
 
+      bindPalette(boot.uiState?.palette);
       await restoreSettingsSection(boot.uiState || {});
       // The startup tab is for launches; a reload goes back to the tab that was open.
       if (reloaded || !applyStartupTab()) restoreLastTab(boot.uiState);

@@ -870,6 +870,9 @@ fn handle_get(
                 .unwrap_or(Value::Null);
             let mut reply = Map::new();
             reply.insert("tab".into(), tab);
+            if let Some(palette) = st.get("palette").and_then(Value::as_str) {
+                reply.insert("palette".into(), Value::String(palette.into()));
+            }
             if let Some(sec) = st
                 .get("settings_section")
                 .and_then(|v| v.as_str())
@@ -1898,7 +1901,7 @@ fn handle_mutating(
             let Some(obj) = payload.as_object() else {
                 return send_json(stream, 400, &json!({"error": "Invalid ui-state data"}), false, close);
             };
-            if !obj.contains_key("tab") && !obj.contains_key("dirty") && !obj.contains_key("settings_section") {
+            if !obj.contains_key("tab") && !obj.contains_key("dirty") && !obj.contains_key("settings_section") && !obj.contains_key("palette") {
                 return send_json(stream, 400, &json!({"error": "Invalid ui-state data"}), false, close);
             }
             let mut changes = Map::new();
@@ -1907,6 +1910,12 @@ fn handle_mutating(
                     return send_json(stream, 400, &json!({"error": "Invalid tab"}), false, close);
                 };
                 changes.insert("tab".into(), Value::String(ts.to_string()));
+            }
+            if let Some(palette) = obj.get("palette") {
+                if !matches!(palette.as_str(), Some("gunmetal" | "olive" | "brass" | "steel")) {
+                    return send_json(stream, 400, &json!({"error": "Invalid palette"}), false, close);
+                }
+                changes.insert("palette".into(), palette.clone());
             }
             if let Some(sec) = obj.get("settings_section") {
                 let Some(ss) = sec.as_str().filter(|s| valid_ui_tab(s)) else {
