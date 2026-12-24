@@ -69,26 +69,26 @@ struct CsStateGuard {
     ID3D11DeviceContext* ctx = nullptr;
     ID3D11ComputeShader* cs = nullptr;
     ID3D11Buffer* cbs[8] = {};
-    ID3D11ShaderResourceView* srvs[13] = {};
-    ID3D11UnorderedAccessView* uavs[3] = {};
+    ID3D11ShaderResourceView* srvs[12] = {};
+    ID3D11UnorderedAccessView* uavs[2] = {};
     ID3D11SamplerState* samps[1] = {};
 
     explicit CsStateGuard(ID3D11DeviceContext* c) : ctx(c) {
         ctx->CSGetShader(&cs, nullptr, nullptr);
         ctx->CSGetConstantBuffers(0, 8, cbs);
-        ctx->CSGetShaderResources(0, 13, srvs);
-        ctx->CSGetUnorderedAccessViews(0, 3, uavs);
+        ctx->CSGetShaderResources(0, 12, srvs);
+        ctx->CSGetUnorderedAccessViews(0, 2, uavs);
         ctx->CSGetSamplers(0, 1, samps);
     }
     ~CsStateGuard() {
-        ID3D11UnorderedAccessView* noUav[3] = {};
-        ID3D11ShaderResourceView* noSrv[13] = {};
-        ctx->CSSetUnorderedAccessViews(0, 3, noUav, nullptr);
-        ctx->CSSetShaderResources(0, 13, noSrv);
+        ID3D11UnorderedAccessView* noUav[2] = {};
+        ID3D11ShaderResourceView* noSrv[12] = {};
+        ctx->CSSetUnorderedAccessViews(0, 2, noUav, nullptr);
+        ctx->CSSetShaderResources(0, 12, noSrv);
         ctx->CSSetShader(cs, nullptr, 0);
         ctx->CSSetConstantBuffers(0, 8, cbs);
-        ctx->CSSetShaderResources(0, 13, srvs);
-        ctx->CSSetUnorderedAccessViews(0, 3, uavs, nullptr);
+        ctx->CSSetShaderResources(0, 12, srvs);
+        ctx->CSSetUnorderedAccessViews(0, 2, uavs, nullptr);
         ctx->CSSetSamplers(0, 1, samps);
         SafeRelease(cs);
         for (auto*& b : cbs) SafeRelease(b);
@@ -179,14 +179,6 @@ void Pass::ReleaseTex(Tex2D& t) {
     SafeRelease(t.srv0);
     SafeRelease(t.srv);
     SafeRelease(t.texture);
-}
-
-void Pass::ReleaseWaterList() {
-    SafeRelease(m_waterArgsUav);
-    SafeRelease(m_waterArgs);
-    SafeRelease(m_waterListUav);
-    SafeRelease(m_waterListSrv);
-    SafeRelease(m_waterList);
 }
 
 void Pass::ReleaseMipViews(MipViews& cache) {
@@ -300,7 +292,6 @@ bool Pass::EnsureResources(
     if (m_tiles.texture && fullW == m_fullW && fullH == m_fullH && halfW == m_halfW && halfH == m_halfH) {
         return true;
     }
-    ReleaseWaterList();
     ReleaseTex(m_tiles);
     ReleaseTex(m_crossings);
     ReleaseTex(m_kept[0]);
@@ -369,32 +360,7 @@ bool Pass::EnsureResources(
         create2d(m_prevDepth[0], halfW, halfH, 1, DXGI_FORMAT_R32_FLOAT, true, false, false) &&
         create2d(m_prevDepth[1], halfW, halfH, 1, DXGI_FORMAT_R32_FLOAT, true, false, false);
 
-    D3D11_BUFFER_DESC bd = {};
-    bd.ByteWidth = tileW * tileH * 4;
-    bd.Usage = D3D11_USAGE_DEFAULT;
-    bd.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS;
-    D3D11_SHADER_RESOURCE_VIEW_DESC listSrv = {};
-    listSrv.Format = DXGI_FORMAT_R32_UINT;
-    listSrv.ViewDimension = D3D11_SRV_DIMENSION_BUFFER;
-    listSrv.Buffer.NumElements = tileW * tileH;
-    D3D11_UNORDERED_ACCESS_VIEW_DESC uav = {};
-    uav.Format = DXGI_FORMAT_R32_UINT;
-    uav.ViewDimension = D3D11_UAV_DIMENSION_BUFFER;
-    uav.Buffer.NumElements = tileW * tileH;
-    ok = ok && SUCCEEDED(device->CreateBuffer(&bd, nullptr, &m_waterList)) &&
-         SUCCEEDED(device->CreateShaderResourceView(m_waterList, &listSrv, &m_waterListSrv)) &&
-         SUCCEEDED(device->CreateUnorderedAccessView(m_waterList, &uav, &m_waterListUav));
-    bd.ByteWidth = 24;
-    bd.BindFlags = D3D11_BIND_UNORDERED_ACCESS;
-    bd.MiscFlags = D3D11_RESOURCE_MISC_DRAWINDIRECT_ARGS | D3D11_RESOURCE_MISC_BUFFER_ALLOW_RAW_VIEWS;
-    uav.Format = DXGI_FORMAT_R32_TYPELESS;
-    uav.Buffer.NumElements = 6;
-    uav.Buffer.Flags = D3D11_BUFFER_UAV_FLAG_RAW;
-    ok = ok && SUCCEEDED(device->CreateBuffer(&bd, nullptr, &m_waterArgs)) &&
-         SUCCEEDED(device->CreateUnorderedAccessView(m_waterArgs, &uav, &m_waterArgsUav));
-
     if (!ok) {
-        ReleaseWaterList();
         ReleaseTex(m_tiles);
         ReleaseTex(m_crossings);
         ReleaseTex(m_kept[0]);
@@ -495,14 +461,11 @@ bool Pass::PackCamera(ID3D11DeviceContext* ctx, ID3D11Buffer* perFrame, ID3D11Bu
 
 void Pass::DispatchTileFine(ID3D11DeviceContext* ctx) {
     if (m_tiledFine || !m_halfDepthSrv || !m_camPacked) return;
-    const UINT noTiles[6] = {0, 1, 1, 0, 1, 1};
-    ctx->UpdateSubresource(m_waterArgs, 0, nullptr, noTiles, 0, 0);
     CsStateGuard guard(ctx);
-    ID3D11UnorderedAccessView* uavs[3] = {m_tiles.uav0, m_waterListUav, m_waterArgsUav};
     ctx->CSSetConstantBuffers(7, 1, &m_camCb);
     ctx->CSSetSamplers(0, 1, &m_linearClamp);
     ctx->CSSetShaderResources(1, 1, &m_halfDepthSrv);
-    ctx->CSSetUnorderedAccessViews(0, 3, uavs, nullptr);
+    ctx->CSSetUnorderedAccessViews(0, 1, &m_tiles.uav0, nullptr);
     ctx->CSSetShader(m_csTile, nullptr, 0);
     ctx->Dispatch(m_tileW, m_tileH, 1);
     m_tiledFine = true;
@@ -529,12 +492,9 @@ void Pass::DispatchPacket(ID3D11DeviceContext* ctx) {
     ctx->CSSetConstantBuffers(7, 1, &m_camCb);
     ctx->CSSetSamplers(0, 1, &m_linearClamp);
     ctx->CSSetShaderResources(0, 6, srvs);
-    ctx->CSSetShaderResources(12, 1, &m_waterListSrv);
-    const float zero[4] = {};
-    ctx->ClearUnorderedAccessViewFloat(m_crossings.uav0, zero);
     ctx->CSSetUnorderedAccessViews(0, 1, &m_crossings.uav0, nullptr);
     ctx->CSSetShader(m_csPacket, nullptr, 0);
-    ctx->DispatchIndirect(m_waterArgs, 0);
+    ctx->Dispatch(((m_halfW + 1) / 2 + 7) / 8, ((m_halfH + 1) / 2 + 7) / 8, 1);
     m_packetDone = true;
 }
 
@@ -560,12 +520,9 @@ void Pass::DispatchReceivers(ID3D11DeviceContext* ctx) {
     ctx->CSSetConstantBuffers(7, 1, &m_camCb);
     ctx->CSSetSamplers(0, 1, &m_linearClamp);
     ctx->CSSetShaderResources(0, 11, srvs);
-    ctx->CSSetShaderResources(12, 1, &m_waterListSrv);
-    const float zero[4] = {};
-    ctx->ClearUnorderedAccessViewFloat(m_kept[m_turn].uav0, zero);
     ctx->CSSetUnorderedAccessViews(0, 1, &m_kept[m_turn].uav0, nullptr);
     ctx->CSSetShader(m_csReceivers, nullptr, 0);
-    ctx->DispatchIndirect(m_waterArgs, 12);
+    ctx->Dispatch((m_halfW + 7) / 8, (m_halfH + 7) / 8, 1);
     if (!m_receiversLogged) {
         m_receiversLogged = true;
         ProxyLog(2, "SSR v3.5 water recovery running");
@@ -902,7 +859,6 @@ void Pass::AfterDraw(ID3D11DeviceContext* ctx, Stage stage) {
 
 void Pass::Release() {
     ReleaseBorrowedTargets();
-    ReleaseWaterList();
     ReleaseTex(m_tiles);
     ReleaseTex(m_crossings);
     ReleaseTex(m_kept[0]);
