@@ -44,7 +44,7 @@ from textures.scripts.wot_discovery import (  # noqa: E402
 )
 from textures.scripts import hw_compute  # noqa: E402
 from textures.scripts.build_mod import DEFAULT_TEXCONV  # noqa: E402
-SHADOW_CLIENT_VERSION = json.loads((Path(__file__).resolve().parents[1] / "client_manifest.json").read_text(encoding="utf-8"))["MOD_DIRECTORY"]
+SHADOW_CLIENT_VERSION = json.loads((Path(__file__).resolve().parents[1] / "client_manifest.json").read_text(encoding="utf-8"))["MOD_DIRECTORY"].split()[0]
 from textures.scripts.verify_mod import (  # noqa: E402
     DEFAULT_PREFS_FILE,
     _check_game_log_precache,

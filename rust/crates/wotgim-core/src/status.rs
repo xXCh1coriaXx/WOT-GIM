@@ -801,6 +801,7 @@ fn read_client_manifest(app_root: &Path) -> ClientManifestInfo {
                 .get("MOD_DIRECTORY")
                 .or_else(|| v.get("version"))
                 .and_then(|s| s.as_str())
+                .and_then(|s| s.split_whitespace().next()) // "2.4.3.0 Common Test": detection reads the number
                 .unwrap_or("2.4.2.1")
                 .to_string();
             let off_patch_a1 = v.get("OFF_PATCH_A1").and_then(|x| x.as_u64());
@@ -2503,7 +2504,7 @@ mod tests {
         fs::create_dir_all(&win64).unwrap();
         fs::write(
             app_root.join("client_manifest.json"),
-            r#"{"MOD_DIRECTORY":"2.4.2.1","CLIENT_VERSION":"v.2.4.2.1 #1011"}"#,
+            r#"{"MOD_DIRECTORY":"2.4.2.1 Common Test","CLIENT_VERSION":"v.2.4.2.1 #1011"}"#,
         )
         .unwrap();
         fs::write(win64.join("WorldOfTanks.exe"), b"dummy").unwrap();

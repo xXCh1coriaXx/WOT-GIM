@@ -15,6 +15,7 @@ from unified.garage_sync.py27_pyc import check_py27_source_syntax
 from unified.garage_sync.reader import match_garage_snapshot, parse_account_identity
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
+CLIENT = json.loads((REPO_ROOT / "client_manifest.json").read_text("utf-8"))["MOD_DIRECTORY"].split()[0]
 
 
 def _make_fake_game_dir(root: Path, version: str = "2.4.2.1") -> Path:
@@ -110,7 +111,7 @@ class TestCheckpoint3AccountsAndAutomation(unittest.TestCase):
     def test_host_multi_account_discovery_restart_and_isolation(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            game = _make_fake_game_dir(root, version="2.4.2.2")
+            game = _make_fake_game_dir(root, version=CLIENT)
             data_dir = root / "data"
             data_dir.mkdir()
             snap_path = root / "garage_snapshot.json"
@@ -292,7 +293,7 @@ class TestCheckpoint3AccountsAndAutomation(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            game = _make_fake_game_dir(root, version="2.4.2.2")
+            game = _make_fake_game_dir(root, version=CLIENT)
             out_dir = root / "out"
             out_dir.mkdir()
             data_dir = root / "data"
@@ -356,7 +357,7 @@ class TestCheckpoint3AccountsAndAutomation(unittest.TestCase):
 
             self.assertEqual(rc, 0, events)
             self.assertEqual(built_keys, ["e_100"])
-            installed = sorted(p.name for p in (game / "mods" / "2.4.2.2").glob("*.wotmod"))
+            installed = sorted(p.name for p in (game / "mods" / CLIENT).glob("*.wotmod"))
             self.assertEqual(installed, ["wotgim_tank_e_100.wotmod"])
             res_ev = next(kw for ev, kw in events if ev == "result")
             self.assertEqual(res_ev["delta_tanks"], ["e_100"])

@@ -13,7 +13,7 @@ from shadows import profile_apply as spg
 from unified import verify_unified as verify
 from unified import worker
 
-SUPPORTED_MODS = json.loads((Path(__file__).resolve().parents[1] / "client_manifest.json").read_text("utf-8"))["MOD_DIRECTORY"]
+SUPPORTED_MODS = json.loads((Path(__file__).resolve().parents[1] / "client_manifest.json").read_text("utf-8"))["MOD_DIRECTORY"].split()[0]
 
 
 from unified.core import planner as core_planner  # noqa: E402

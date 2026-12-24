@@ -62,6 +62,5 @@ the Common Test exe as `--old-exe`. If the shader report says every effect is un
 - Shaders: the `.10`/`.11` pair became one `.1.dx11.fxo`, compiled for shader model 5. The patched stages run the same
   code as in 2.4.2.2, but texture and sampler slots moved, and default particles 1463/1464 are now 1310/1311.
 - `engine_config.xml` differs only in the preferences file name (`preferences_ct.xml`).
-- The app reads the game version as `2.4.3.0` but the Common Test's mod folder is `2.4.3.0 Common Test`, so Apply keeps
-  the client-specific options paused there. Test builds on it by hand (`shadows/build.py --client`,
-  `build_proxy.py --client`).
+- The Common Test's mod folder is `2.4.3.0 Common Test`. The app compares only the number with the game version;
+  the core shaders also need the exact build and realm, and the exe patch the exact stock bytes.
