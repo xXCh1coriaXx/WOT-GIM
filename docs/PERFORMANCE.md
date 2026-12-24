@@ -24,6 +24,17 @@ Except for the tank texture builds, these are GPU times of single passes, replay
 |---|---|---:|---:|
 | TAA V8, whole pass at 2560×1369 | RX 9070 XT | 0.198 ms | about 0.175 ms |
 | SSR v3.4 at 1440p, mean of 24 frames | RX 9070 XT | 1.00× | 0.78× |
+| SSR v3.5 reflections and water at 1440p, current build | RTX 2070 (laptop) | about 0.40 ms | 0.46 ms |
+| SSR v3.5 reflections and water at 1440p, river scene | RTX 2070 (laptop) | about 0.49 ms | 0.57 ms |
+
+SSR v3.5 on the RTX 2070, two saved frames, median of 15 alternating rounds. Not tried in game.
+
+- It costs about 16% more than the game's version there, 0.07 to 0.08 ms per frame. The picture differs by design.
+- Trace, resolve, water merge and water surface were swapped inside the same frame. Our trace and resolve cost slightly more, the water surface about the same.
+- The game's filter times (0.085 ms reflections, 0.063 ms water) come from two other frames at 2560×1369, scaled up 5%, so its totals are estimates. Our filters take 0.066 and 0.040 ms.
+- Water recovery, its setup and the depth copy add about 0.10 ms that the game does not spend.
+- The river frame is from a slightly older build, with the current shaders swapped in and that build's leftover blur draws not counted. Neither frame is filled with water.
+- The v3.4 row used another method and other frames, so do not compare it with these.
 
 ## Tank texture builds
 
