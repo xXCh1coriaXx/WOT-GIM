@@ -193,17 +193,18 @@ bool Pass::CreatePoints(ID3D11Device* device) {
     desc.StructureByteStride = 16;
     const float zeros[20] = {};  // the dither phase counts on from the last frame's
     const D3D11_SUBRESOURCE_DATA data = {zeros, 0, 0};
-    ID3D11Buffer* buffer = nullptr;
+    D3D11_BUFFER_DESC copy = {};
+    copy.ByteWidth = desc.ByteWidth;
+    copy.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
     if (FAILED(CREATE_PROXY_SHADER(device, CreateComputeShader, kFastTaaConstantsCs, &m_constantsCs)) ||
         FAILED(CREATE_PROXY_SHADER(device, CreateComputeShader, kFastTaaResolveCs, &m_resolveCs)) ||
         FAILED(CREATE_PROXY_SHADER(device, CreatePixelShader, kFastTaaOutputPoints, &m_pointsPs)) ||
-        FAILED(device->CreateBuffer(&desc, &data, &buffer))) {
+        FAILED(device->CreateBuffer(&desc, &data, &m_constantsBuffer)) ||
+        FAILED(device->CreateBuffer(&copy, nullptr, &m_constantsCb))) {
         return false;
     }
-    const bool ok = SUCCEEDED(device->CreateUnorderedAccessView(buffer, nullptr, &m_constantsUav)) &&
-                    SUCCEEDED(device->CreateShaderResourceView(buffer, nullptr, &m_constantsSrv));
-    buffer->Release();
-    return ok;
+    return SUCCEEDED(device->CreateUnorderedAccessView(m_constantsBuffer, nullptr, &m_constantsUav)) &&
+           SUCCEEDED(device->CreateShaderResourceView(m_constantsBuffer, nullptr, &m_constantsSrv));
 }
 
 void Pass::DropPoints(const char* reason) {
@@ -214,6 +215,8 @@ void Pass::DropPoints(const char* reason) {
     SafeRelease(m_pointsPs);
     SafeRelease(m_constantsUav);
     SafeRelease(m_constantsSrv);
+    SafeRelease(m_constantsBuffer);
+    SafeRelease(m_constantsCb);
     ProxyLog(1, "Fast TAA V8 could not create its %s: V5.5.2 runs instead", reason);
 }
 
@@ -396,7 +399,8 @@ void Pass::DispatchResolve(ID3D11DeviceContext* ctx, ID3D11ShaderResourceView* v
     ctx->CSSetShader(m_constantsCs, nullptr, 0);
     ctx->Dispatch(1, 1, 1);
     ctx->CSSetUnorderedAccessViews(0, kUavs, next, keep);  // unbinds the constants, so that they can be read
-    ctx->CSSetShaderResources(9, 1, &m_constantsSrv);
+    ctx->CopyResource(m_constantsCb, m_constantsBuffer);
+    ctx->CSSetConstantBuffers(1, 1, &m_constantsCb);  // the game's b1 is not used here
     ctx->CSSetShader(m_resolveCs, nullptr, 0);
     ctx->Dispatch((m_historyWidth + 7) / 8, (m_historyHeight + 7) / 8, 1);
 
@@ -638,6 +642,8 @@ void Pass::Release() {
     SafeRelease(m_pointsPs);
     SafeRelease(m_constantsUav);
     SafeRelease(m_constantsSrv);
+    SafeRelease(m_constantsBuffer);
+    SafeRelease(m_constantsCb);
     SafeRelease(m_triangle);
     SafeRelease(m_cb);
     SafeRelease(m_point);
