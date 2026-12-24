@@ -155,6 +155,12 @@ def migrate_storage_folders(
                     skipped_count += 1
                     group["files"].append((src_file, dst_file, src_size))
                     continue
+                if os.path.lexists(dst_file):
+                    # Planning happens before the first copy, so nothing has moved yet.
+                    raise ValueError(
+                        f"Cannot move storage: {dst_file} already exists and differs from {src_file}. "
+                        "Rename or remove one of them, then try again."
+                    )
                 copy_queue.append((group, rel, src_file, dst_file, src_size))
                 if probe:
                     prev_probe, prev_need = needed_by_mount.get(mount_key, (probe, 0))

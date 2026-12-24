@@ -214,11 +214,10 @@ class DeployerPlannerStorageTests(unittest.TestCase):
 
             plenty = shutil._ntuple_diskusage(100 << 30, 10 << 30, 90 << 30)
             with mock.patch.object(storage.shutil, "disk_usage", return_value=plenty):
-                res = storage.migrate_storage_folders(old_paths, new_paths, move_files=True)
+                with self.assertRaisesRegex(ValueError, "already exists and differs"):
+                    storage.migrate_storage_folders(old_paths, new_paths, move_files=True)
 
-            self.assertEqual(res["copied_count"], 1)
-            self.assertEqual(res["skipped_count"], 0)
-            self.assertEqual(Path(dst_file).read_bytes(), b"AAAAAAAA")
+            self.assertEqual(Path(dst_file).read_bytes(), b"BBBBBBBB")
             self.assertEqual(Path(src_file).read_bytes(), b"AAAAAAAA")
 
     def test_plan_sync_records_invalid_tank_package_names_in_package_errors(self):
