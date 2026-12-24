@@ -2,7 +2,7 @@
 
 TankPort is the part of WOT G.I.M that improves shadows and water. **You control it from the app's Graphics tab, so you don't need this page.** It's here if you want to work on its code.
 
-> Works only with **World of Tanks EU 2.4.2.2 #1018**. After a game update, wait for a new version of the mod.
+> Works only with the client in `client_manifest.json`, now the **2.4.3.0 Common Test #1023**. After a game update, wait for a new version of the mod.
 
 ## For developers
 
@@ -21,7 +21,7 @@ python -B shadows\proxy\build_proxy.py          # d3d11.dll, then its tests (--i
 - The vehicle, tree and particle shadow passes the game runs at high quality come from `shadow_resolve.hlsl`: same picture, 18-40% less GPU time each. They need Direct3D 11 hardware too.
 - Scenery shadows are written in HLSL (`asm_soft.hlsl`) and compiled with the Direct3D compiler in Windows. They need Direct3D 11 hardware. The app builds them with the core mod; `build.py` doesn't.
 - The proxy build checks that all 51 functions of the real `d3d11.dll` are there, then tests every atlas size.
-- Undo snapshots are in `<game>\.shadow-port\2.4.2.2`.
+- Undo snapshots are in `<game>\.shadow-port\<version>`.
 
 ### Proxy settings
 
@@ -41,8 +41,8 @@ The file is `<game>\win64\eu_shadow_proxy.ini`. The app writes it for you, so yo
 | `SlopeBiasScale` | `0.20` | Shadow slope bias. Below `0` is automatic, `1.0` is stock. |
 | `CasterBiasScale` | `0.20` | Scales the bias the game adds to shadow casters |
 | `CasterFixedBiasCancel` | `0.0001` | Cancels the fixed bias in the tank shaders |
-| `FrontCullCasterVS` | empty | Tank shaders that cast shadows from their back faces, as a list of up to 16 hashes. Recommended: `b3a74bec86f9cb71, be04eb514ea30424`. Why: [FINDINGS.md](docs/FINDINGS.md). |
-| `ZoomFrontCullCasterVS` | wrecks | Like `FrontCullCasterVS`, but only while zoomed, faded in over 0.35 s. Default `bf57233d44d36595, fd9597e734c15dae` (dead tanks); empty turns it off. Needs `SniperShadowFocus`. |
+| `FrontCullCasterVS` | empty | Tank shaders that cast shadows from their back faces, as a list of up to 16 hashes. Recommended: `ef2602f8925f7f77, 48313a3d3d8f49a6`. Why: [FINDINGS.md](docs/FINDINGS.md). |
+| `ZoomFrontCullCasterVS` | wrecks | Like `FrontCullCasterVS`, but only while zoomed, faded in over 0.35 s. Default `5a81341b44ca3ed4, 3d4371138cc67c42` (dead tanks); empty turns it off. Needs `SniperShadowFocus`. |
 | `SniperShadowFocus` | `1` | Moves the sharp shadow area to where you aim while zoomed |
 | `OwnTankSSS` | `0` | `1` adds fine contact shadows on your own tank |
 | `FoliageOcclusionCull` | `0` | `1` skips bush and grass leaves hidden behind something else |

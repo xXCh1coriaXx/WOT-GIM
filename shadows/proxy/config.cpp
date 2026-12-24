@@ -271,7 +271,7 @@ BOOL CALLBACK InitOnceCallback(PINIT_ONCE /*initOnce*/, PVOID param, PVOID* /*co
         GetPrivateProfileStringW(L"ShadowProxy", L"FrontCullCasterVS", L"", list, 512, iniPath);
         g_config.frontCullVsCount = ParseHashList(list, g_config.frontCullVs);
         // PBS_tank_crash_colourised #515, PBS_tank_crash #515 (wrecks, frame 44399 2026-12-17).
-        GetPrivateProfileStringW(L"ShadowProxy", L"ZoomFrontCullCasterVS", L"bf57233d44d36595, fd9597e734c15dae",
+        GetPrivateProfileStringW(L"ShadowProxy", L"ZoomFrontCullCasterVS", L"5a81341b44ca3ed4, 3d4371138cc67c42",
                                  list, 512, iniPath);
         g_config.zoomCullVsCount = ParseHashList(list, g_config.zoomCullVs);
         if (g_isTestEnv) {

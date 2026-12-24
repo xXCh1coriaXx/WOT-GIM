@@ -48,7 +48,7 @@ def sha(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def wotreplay(version="2.4.2.1", map_name="05_prohorovka"):
+def wotreplay(version="2.4.3.1", map_name="05_prohorovka"):
     meta = json.dumps({"mapName": map_name, "mapDisplayName": "Prokhorovka", "playerVehicle": "ussr-R45_IS-7",
                        "clientVersionFromExe": version}).encode()
     return struct.pack("<III", 0x11343212, 1, len(meta)) + meta
@@ -63,7 +63,7 @@ class FakeLab(unittest.TestCase):
         observer = self.lab / "gate-c/replay-build/d3d11.dll"
         self.cliff = self.client / "replays/cliff.wotreplay"
         for path, data in ((self.wrapper, FAKE_SESSION.encode()), (observer, b"observer"),
-                           (self.client / "win64/d3d11.dll", b"observer"), (self.cliff, wotreplay("2.4.2.0"))):
+                           (self.client / "win64/d3d11.dll", b"observer"), (self.cliff, wotreplay("2.4.3.0"))):
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(data)
         for name in (f"mods/{V}", f"res_mods/{V}"):
@@ -143,8 +143,8 @@ class FsrStatusTests(FakeLab):
 
 
 class ReplayCheckTests(FakeLab):
-    def test_any_2_4_2_replay_is_accepted(self):
-        for version in ("2.4.2.1", "2.4.2.0"):
+    def test_any_2_4_3_replay_is_accepted(self):
+        for version in ("2.4.3.1", "2.4.3.0"):
             self.replay.write_bytes(wotreplay(version))
             self.assertEqual(fsr_replay.check_replay(str(self.replay))["map_name"], "05_prohorovka")
 
@@ -258,10 +258,10 @@ class FsrRunTests(FakeLab):
 
     def test_a_different_file_with_the_same_name_is_never_overwritten(self):
         other = self.client / "replays/battle.wotreplay"
-        other.write_bytes(wotreplay("2.4.2.0", "02_malinovka"))
+        other.write_bytes(wotreplay("2.4.3.0", "02_malinovka"))
         with self.assertRaisesRegex(RuntimeError, "already has a different file"):
             self.run_fsr()
-        self.assertEqual(other.read_bytes(), wotreplay("2.4.2.0", "02_malinovka"))
+        self.assertEqual(other.read_bytes(), wotreplay("2.4.3.0", "02_malinovka"))
 
     def test_rejected_checks_or_a_busy_client_never_start_anything(self):
         with mock.patch.object(fsr_replay.subprocess, "Popen") as popen:
@@ -475,7 +475,7 @@ class FsrRouteTests(FakeLab):
         super().setUp()
         from tests._rust_host import RustHostServer  # noqa: PLC0415
 
-        (self.live / "version.xml").write_text("<version.xml><version> v.2.4.2.1 #1011 </version></version.xml>",
+        (self.live / "version.xml").write_text("<version.xml><version> v.2.4.3.1 #1011 </version></version.xml>",
                                                encoding="utf-8")
         self.cfg_path = self.root / "config.json"
         self.cfg_path.write_text(json.dumps({"schema_version": 1, "game_dir": str(self.live), "paths": {

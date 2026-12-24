@@ -1,6 +1,6 @@
 """Compiled pixel shaders for scenery shadows, shadow resolve, and TAA experiments.
 
-Stages 13-18 of ``shadow/asm.{10,11}.dx11.fxo`` resolve the scenery shadow atlas at the highest
+Stages 13-18 of ``shadow/asm.1.dx11.fxo`` resolve the scenery shadow atlas at the highest
 shadow quality, with zero to two cloud layers. The stock filter reaches about one texel however
 high the caster is, and texels are 1 cm wide near the camera, so the top of a tower casts as hard
 an edge as its feet. ``asm_soft.hlsl`` replaces that filter; see the notes there.
@@ -18,7 +18,7 @@ from struct import unpack_from
 from shadows import shadow_kernel
 from shadows.shadow_kernel import _read_chunks, _write_chunks
 
-# TSSAA: #1 resolve, #10 output + sharpen. Identical stages in taa.10 and taa.11.
+# TSSAA: #1 resolve, #10 output + sharpen.
 TAA_SOURCES = {1: Path(__file__).with_name("taa_resolve.hlsl"), 10: Path(__file__).with_name("taa_post.hlsl")}
 ASM_SOURCE = Path(__file__).with_name("asm_soft.hlsl")
 # Same picture as the bytecode they replace, for less GPU time. Stage 1 of volumetric_shadows is guarded by
@@ -46,6 +46,8 @@ def _text(data: bytes, offset: int) -> str:
 def _reflection(rdef: bytes):
     """Registers by (kind, name), and per constant buffer its size and variable offsets in float4s."""
     buffer_count, buffers, binding_count, bindings = unpack_from("<4I", rdef)
+    # Shader model 5 reflection has a longer variable record; its header states the size.
+    variable_size = unpack_from("<I", rdef, 44)[0] if rdef[28:32] == b"RD11" else 24
     registers = {}
     for index in range(binding_count):
         name, kind, _, _, _, slot = unpack_from("<6I", rdef, bindings + 32 * index)
@@ -55,7 +57,7 @@ def _reflection(rdef: bytes):
         name, variable_count, variables, size = unpack_from("<4I", rdef, buffers + 24 * index)
         offsets = {}
         for variable in range(variable_count):
-            label, offset = unpack_from("<2I", rdef, variables + 24 * variable)
+            label, offset = unpack_from("<2I", rdef, variables + variable_size * variable)
             offsets[_text(rdef, label)] = offset
         constants[_text(rdef, name)] = (size, offsets)
     return registers, constants
@@ -98,10 +100,10 @@ def _blob_bytes(blob: ctypes.c_void_p) -> bytes:
 
 
 @lru_cache(maxsize=32)
-def _compile(source: bytes, profile: bytes, strict: bool = False) -> bytes:
+def _compile(source: bytes, strict: bool = False) -> bytes:
     code, errors = ctypes.c_void_p(), ctypes.c_void_p()
     result = ctypes.WinDLL("d3dcompiler_47.dll").D3DCompile(
-        source, ctypes.c_size_t(len(source)), None, None, None, b"main", profile,
+        source, ctypes.c_size_t(len(source)), None, None, None, b"main", b"ps_5_0",
         D3DCOMPILE_OPTIMIZATION_LEVEL3 | (D3DCOMPILE_IEEE_STRICTNESS if strict else 0), 0, ctypes.byref(code), ctypes.byref(errors),
     )
     messages = _blob_bytes(errors).decode("utf-8", "replace").strip("\0\n ")
@@ -126,14 +128,14 @@ def patch_asm_dxbc(stock: bytes, stage_index: int, overrides: dict[str, str] | N
     chunks = _read_chunks(stock)
     defines = _defines(chunks[b"RDEF"], stage_index) | (overrides or {})
     header = "".join(f"#define {name} {value}\n" for name, value in defines.items())
-    return replace_program(chunks, header.encode("ascii") + ASM_SOURCE.read_bytes(), b"ps_5_0")
+    return replace_program(chunks, header.encode("ascii") + ASM_SOURCE.read_bytes())
 
 
 def patch_taa_dxbc(stock: bytes, stage_index: int) -> bytes:
-    """EU taa.10/.11 stages 1 and 10 have fixed offsets and slots, guarded by the effect digest."""
+    """Stages 1 and 10 of taa.1 have fixed offsets and slots, guarded by the effect digest."""
     if stage_index not in TAA_SOURCES:
         raise ValueError(f"TAA stage {stage_index} has no anti-aliasing patch")
-    return replace_program(_read_chunks(stock), TAA_SOURCES[stage_index].read_bytes(), b"ps_4_0")
+    return replace_program(_read_chunks(stock), TAA_SOURCES[stage_index].read_bytes())
 
 
 def _resolve_defines(stage_index: int) -> dict[str, str]:
@@ -151,14 +153,14 @@ def _resolve_defines(stage_index: int) -> dict[str, str]:
 
 def _resolve(stock: bytes, stage_index: int, strict: bool) -> bytes:
     header = "".join(f"#define {name} {value}\n" for name, value in _resolve_defines(stage_index).items())
-    return replace_program(_read_chunks(stock), header.encode("ascii") + RESOLVE_SOURCE.read_bytes(), b"ps_5_0", strict)
+    return replace_program(_read_chunks(stock), header.encode("ascii") + RESOLVE_SOURCE.read_bytes(), strict)
 
 
 def patch_dynamic_dxbc(stock: bytes, stage_index: int) -> bytes:
     """The vehicle and tree shadow stages the game runs at high quality from HLSL, the others as bytecode patches."""
     if stage_index not in DYNAMIC_RESOLVE_STAGES:
         return shadow_kernel.patch_dxbc(stock, stage_index)
-    if sha256(_read_chunks(stock)[b"SHDR"]).hexdigest() != shadow_kernel.STOCK_LAYOUTS[stage_index].program_sha256:
+    if sha256(_read_chunks(stock)[b"SHEX"]).hexdigest() != shadow_kernel.STOCK_LAYOUTS[stage_index].program_sha256:
         raise ValueError("Stock shader program does not match the verified EU shader")
     # The vehicle filter compares depths a fraction of a millimetre apart: without strict maths the driver
     # fuses operations and thousands of edge pixels change. The tree stage is the same either way.
@@ -171,16 +173,15 @@ def patch_volumetric_dxbc(stock: bytes, stage_index: int) -> bytes:
     return _resolve(stock, stage_index, strict=False)
 
 
-def replace_program(chunks, source: bytes, profile: bytes, strict: bool = False) -> bytes:
+def replace_program(chunks, source: bytes, strict: bool = False) -> bytes:
     """Compile the HLSL and keep the original reflection and stage interface."""
-    built = _chunks(_compile(source, profile, strict))
-    program = b"SHDR" if profile == b"ps_4_0" else b"SHEX"
+    built = _chunks(_compile(source, strict))
     for name in (b"ISGN", b"OSGN"):
         if _registers(built[name]) != _registers(chunks[name]):
-            raise ValueError(f"The {profile.decode()} signature does not match the game's")
+            raise ValueError("The compiled signature does not match the game's")
     return _write_chunks({
         b"RDEF": chunks[b"RDEF"], b"ISGN": chunks[b"ISGN"], b"OSGN": chunks[b"OSGN"],
-        program: built[program], b"STAT": built[b"STAT"],
+        b"SHEX": built[b"SHEX"], b"STAT": built[b"STAT"],
     })
 
 

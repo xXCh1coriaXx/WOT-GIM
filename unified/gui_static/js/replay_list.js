@@ -187,7 +187,7 @@ export function replayModeView({ fsr, renderdoc, f10 = false, fsrOn = false, mod
   else if (view.fsrOn && jobRunning) view.note = "Wait for the current task to finish.";
   else if (view.fsrOn) {
     view.note = `Select a battle and play it with FSR 4.1 ${withMods}, in the lab's own copy of the game. `
-      + (view.f10On ? pressF10 : "2.4.2 replays only.");
+      + (view.f10On ? pressF10 : "2.4.3 replays only.");
   } else if (view.f10On) view.note = `Use Play replay to launch ${withMods}. ${pressF10}`;
   else if (fsrShown && !fsrUsable) view.note = fsr.reason || "The FSR 4.1 lab didn't pass its checks.";
   else if (!f10Usable) view.note = "Saving frames needs RenderDoc. Choose Download RenderDoc here, then turn on F10 again.";

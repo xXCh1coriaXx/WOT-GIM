@@ -832,7 +832,7 @@ int CheckFastTaa(PFN_D3D11CreateDevice pCreateDevice, PFN_D3DCompile pD3DCompile
         std::memcpy(constants.pData, globals, sizeof(globals));
         ctx->Unmap(cb[0], 0);
         ctx->OMSetRenderTargets(1, &rtv[next], nullptr);  // #1: resolve
-        ID3D11ShaderResourceView* resolve[5] = {srv[1], srv[past], velocity, sceneDepth, stencil};
+        ID3D11ShaderResourceView* resolve[5] = {velocity, sceneDepth, srv[1], srv[past], stencil};
         ctx->PSSetShaderResources(0, 5, resolve);
         ctx->PSSetShader(ps[1], nullptr, 0);
         if (mode == 2) ctx->CopyResource(scratch, tex[0]);
@@ -846,7 +846,7 @@ int CheckFastTaa(PFN_D3D11CreateDevice pCreateDevice, PFN_D3DCompile pD3DCompile
             ID3D11RenderTargetView* targets[2] = {};
             ctx->OMGetRenderTargets(2, targets, nullptr);
             ctx->PSGetSamplers(0, 3, states);
-            CHECK(bound == ps[1] && views[0] == srv[1] && views[1] == srv[past] && !views[5] && !views[6] &&
+            CHECK(bound == ps[1] && views[0] == velocity && views[1] == sceneDepth && views[2] == srv[1] && views[3] == srv[past] && !views[5] && !views[6] &&
                   !views[7] && targets[0] == rtv[next] && !targets[1] &&
                   states[0] == pointS && states[2] == linearS, "The proxy did not put the game's #1 state back");
             SafeRelease(bound);
@@ -1182,7 +1182,7 @@ int CheckSsrV34(PFN_D3D11CreateDevice pCreateDevice, PFN_D3DCompile pD3DCompile,
         ctx->OMSetRenderTargets(1, &rHits, nullptr);
         ctx->PSSetShader(ps[1], nullptr, 0);
         ctx->PSSetConstantBuffers(0, 4, cbs);
-        ID3D11ShaderResourceView* traceSrvs[4] = {sHalfDepth, sGb0, sGb1, sGb0};
+        ID3D11ShaderResourceView* traceSrvs[4] = {sGb0, sGb1, sHalfDepth, sGb0};
         ctx->PSSetShaderResources(0, 4, traceSrvs);
         ctx->Draw(3, 0);
         ID3D11PixelShader* boundPs = nullptr;
@@ -1202,7 +1202,7 @@ int CheckSsrV34(PFN_D3D11CreateDevice pCreateDevice, PFN_D3DCompile pD3DCompile,
         ctx->OMSetRenderTargets(1, &rSsr0, nullptr);
         ctx->PSSetShader(ps[2], nullptr, 0);
         ctx->PSSetConstantBuffers(0, 3, cbs);
-        ID3D11ShaderResourceView* resSrvs[5] = {sHits, sPrevCol, sSsr, sGb0, sGb1};
+        ID3D11ShaderResourceView* resSrvs[5] = {sSsr, sHits, sPrevCol, sGb0, sGb1};
         ctx->PSSetShaderResources(0, 5, resSrvs);
         ctx->Draw(3, 0);
         ID3D11ShaderResourceView* restoredRes[2]{};

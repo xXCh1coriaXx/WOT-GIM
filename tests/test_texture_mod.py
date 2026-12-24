@@ -550,6 +550,16 @@ class TestWotDiscovery(unittest.TestCase):
 
 
 class TestHwCompute(unittest.TestCase):
+    def test_non_hybrid_cpu_gets_lower_priority_without_pinning(self):
+        k32 = mock.MagicMock()
+        topo = {"hybrid": False, "e_core_mask": 0xFFF}
+        with mock.patch.object(hw_compute.sys, "platform", "win32"), \
+                mock.patch.object(hw_compute, "detect_cpu_topology", return_value=topo), \
+                mock.patch.object(hw_compute, "get_kernel32", return_value=k32):
+            self.assertTrue(hw_compute.pin_current_thread_ecores(True))
+        k32.SetThreadPriority.assert_called_once()
+        k32.SetThreadAffinityMask.assert_not_called()
+
     def test_detect_cpu_topology_and_e_core_mask(self):
         topo = hw_compute.detect_cpu_topology()
         for key in ("hybrid", "e_cores", "p_cores", "e_core_mask", "total_cores", "recommended_workers"):

@@ -10,11 +10,6 @@ int main(int argc,char** argv) {
     if(screening)QueryPerformanceFrequency(&frequency);
     fs::path src=argv[1],root=argv[2];
     Gpu g;g.Init();auto ctx=g.ctx.get();
-    Ptr<IDXGIDevice> dx;Check(g.dev->QueryInterface(__uuidof(IDXGIDevice),(void**)dx.put()),"dxgi");
-    Ptr<IDXGIAdapter> adapter;Check(dx->GetAdapter(adapter.put()),"adapter");
-    DXGI_ADAPTER_DESC desc;adapter->GetDesc(&desc);
-    std::fwprintf(stderr,L"Adapter %ls\n",desc.Description);
-    if(!wcsstr(desc.Description,L"9070 XT"))return 3;
     auto shader=[&](const char* entry,int threads=256,bool selected=false,bool count=false,int policy=0){
         std::string source="#define PROJECT_THREADS "+std::to_string(threads)+"\n";
         if(motion)source+="#define SSR34_MOTION 1\n#define MOTION_POLICY "+std::to_string(policy)+"\n";

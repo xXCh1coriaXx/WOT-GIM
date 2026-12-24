@@ -24,8 +24,8 @@
 //    Culling, matrices and selection boxes stay the engine's: only the slice corners change.
 namespace sniper_focus {
 
-// FNV-1a 64 of auxiliary/hierarchical_z.10/.11 #8, which builds the linear depth pyramid's mips.
-constexpr uint64_t kDepthPyramidPs = 0x433ba88fb1ce5e05ull;
+// FNV-1a 64 of auxiliary/hierarchical_z.1 #8, which builds the linear depth pyramid's mips.
+constexpr uint64_t kDepthPyramidPs = 0xccb02694d6a4d731ull;
 
 // Redirects both corner calls in the engine's stable cascade fit. Needs the stable bit for every
 // cascade (preset mask 0xFF), otherwise a cascade never reaches the hooks.

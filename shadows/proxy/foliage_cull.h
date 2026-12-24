@@ -17,7 +17,7 @@
 // reflections and other views draw unchanged.
 namespace foliage_cull {
 
-// FNV-1a 64 of speedtree/wg_spt_leaves.10 vertex shaders (EU 2.4.2 F10 captures 2026-12-17).
+// FNV-1a 64 of speedtree/wg_spt_leaves.1 vertex shaders (client 2.4.3).
 // Kind 1: depth pre-pass (#4 bushes, #10/#12 grass), PerView in b1.
 // Kind 2: shading pass (#9 bushes, #14/#16 grass), PerView in b2.
 int VsKind(uint64_t hash);

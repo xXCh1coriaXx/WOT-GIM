@@ -801,6 +801,7 @@ fn read_client_manifest(app_root: &Path) -> ClientManifestInfo {
                 .get("MOD_DIRECTORY")
                 .or_else(|| v.get("version"))
                 .and_then(|s| s.as_str())
+                .and_then(|s| s.split_whitespace().next()) // "2.4.3.0 Common Test": detection reads the number
                 .unwrap_or("2.4.2.1")
                 .to_string();
             let off_patch_a1 = v.get("OFF_PATCH_A1").and_then(|x| x.as_u64());
@@ -964,6 +965,22 @@ fn inspect_exe_light(exe_path: &Path, manifest: &ClientManifestInfo) -> LightExe
 
 // Metadata only. DLL ownership and installed state still use their original checks.
 fn proxy_build_id(path: &Path) -> Option<String> {
+    // Every status call asks about the same DLLs; scanning them again costs milliseconds.
+    type Cache = HashMap<PathBuf, ((u64, u128), Option<String>)>;
+    static CACHE: OnceLock<Mutex<Cache>> = OnceLock::new();
+    let stat = file_stat_token(path)?;
+    let cache = CACHE.get_or_init(Default::default);
+    if let Some((seen, id)) = cache.lock().unwrap_or_else(|e| e.into_inner()).get(path) {
+        if *seen == stat {
+            return id.clone();
+        }
+    }
+    let id = read_proxy_build_id(path);
+    cache.lock().unwrap_or_else(|e| e.into_inner()).insert(path.to_path_buf(), (stat, id.clone()));
+    id
+}
+
+fn read_proxy_build_id(path: &Path) -> Option<String> {
     let bytes = fs::read(path).ok()?;
     let hex12 = |s: &str| s.len() == 12 && s.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase());
     bytes.split(|&b| b == b'W').skip(1).find_map(|part| {
@@ -991,6 +1008,15 @@ fn proxy_source_id(dir: &Path) -> Option<String> {
         }
     }
     files.sort();
+    // Hash again only when a source's size or time changes.
+    type Stamp = Vec<(PathBuf, (u64, u128))>;
+    static CACHE: Mutex<Option<(Stamp, String)>> = Mutex::new(None);
+    let stamp = files.iter().map(|p| Some((p.clone(), file_stat_token(p)?))).collect::<Option<Stamp>>()?;
+    if let Some((seen, id)) = CACHE.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+        if *seen == stamp {
+            return Some(id.clone());
+        }
+    }
     let mut digest = Sha256::new();
     for path in files {
         digest.update(path.file_name()?.to_str()?.as_bytes());
@@ -998,7 +1024,9 @@ fn proxy_source_id(dir: &Path) -> Option<String> {
         digest.update(fs::read_to_string(path).ok()?.replace("\r\n", "\n"));
         digest.update([0]);
     }
-    Some(hex_lower(&digest.finalize())[..12].to_owned())
+    let id = hex_lower(&digest.finalize())[..12].to_owned();
+    *CACHE.lock().unwrap_or_else(|e| e.into_inner()) = Some((stamp, id.clone()));
+    Some(id)
 }
 
 fn dll_install_state(installed_path: &Path, dist_path: &Path) -> (&'static str, bool, bool) {
@@ -1785,16 +1813,14 @@ pub fn native_compute_info(app_root: &Path) -> Value {
     if dgpu_name.is_none() {
         dgpu_name = hw_gpus.first().map(|g| g.name.clone());
     }
-    let logical_cpus = std::thread::available_parallelism()
-        .map(|n| n.get())
-        .unwrap_or(4);
+    let cpu = crate::cpu_topology::detect();
     let models = list_installed_models(app_root);
     json!({
-        "hybrid": false,
-        "e_cores": [],
-        "total_cores": logical_cpus,
-        "logical_cpus": logical_cpus,
-        "recommended_workers": (logical_cpus / 2).clamp(1, 8),
+        "hybrid": cpu.hybrid(),
+        "e_cores": cpu.e_cores,
+        "total_cores": cpu.logical_cpus,
+        "logical_cpus": cpu.logical_cpus,
+        "recommended_workers": cpu.recommended_workers(),
         "igpu_available": igpu_available,
         "igpu_name": igpu_name,
         "dgpu_name": dgpu_name,
@@ -2478,7 +2504,7 @@ mod tests {
         fs::create_dir_all(&win64).unwrap();
         fs::write(
             app_root.join("client_manifest.json"),
-            r#"{"MOD_DIRECTORY":"2.4.2.1","CLIENT_VERSION":"v.2.4.2.1 #1011"}"#,
+            r#"{"MOD_DIRECTORY":"2.4.2.1 Common Test","CLIENT_VERSION":"v.2.4.2.1 #1011"}"#,
         )
         .unwrap();
         fs::write(win64.join("WorldOfTanks.exe"), b"dummy").unwrap();

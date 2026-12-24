@@ -268,6 +268,9 @@ class TestPlanning(unittest.TestCase):
             self.assertEqual(dml_upscaler.best_adapter(), discrete)
             self.assertEqual(dml_upscaler.best_adapter(0), integrated)
             self.assertIsNone(dml_upscaler.best_adapter(2))
+            self.assertEqual(dml_upscaler.configured_gpu_id({"gpu_id": 0}), discrete["index"])
+            self.assertEqual(dml_upscaler.configured_gpu_id({"gpu_id": 0, "gpu_pinned": True}), 0)
+            self.assertEqual(dml_upscaler.configured_gpu_id({"gpu_id": 2}), 2)
             self.assertEqual(dml_upscaler.max_sessions(2 * g), 1)
             self.assertEqual(dml_upscaler.plan_tiling(MODEL, 4096, 4096, 2 * g), (256, 1))
 

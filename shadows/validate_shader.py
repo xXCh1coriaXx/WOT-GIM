@@ -7,7 +7,6 @@ import struct
 
 D3D_DRIVER_TYPE_WARP = 5
 D3D11_SDK_VERSION = 7
-D3D_FEATURE_LEVEL_10_0 = 0xA000
 D3D_FEATURE_LEVEL_11_0 = 0xB000
 IUNKNOWN_RELEASE_SLOT = 2
 CREATE_PIXEL_SHADER_SLOT = 15
@@ -34,7 +33,7 @@ def check_bindings(stock: bytes, patched: bytes, label: str) -> None:
 
 
 @contextmanager
-def shader_validator(feature_level: int):
+def shader_validator():
     """Yield a WARP-backed bytecode validator without drawing or starting WoT."""
     create_device = ctypes.WinDLL("d3d11.dll").D3D11CreateDevice
     create_device.argtypes = (
@@ -44,7 +43,7 @@ def shader_validator(feature_level: int):
     )
     create_device.restype = ctypes.c_long
     device = ctypes.c_void_p()
-    requested_level = ctypes.c_uint(feature_level)
+    requested_level = ctypes.c_uint(D3D_FEATURE_LEVEL_11_0)
     result = create_device(
         None, D3D_DRIVER_TYPE_WARP, None, 0, ctypes.byref(requested_level),
         1, D3D11_SDK_VERSION, ctypes.byref(device), None, None,

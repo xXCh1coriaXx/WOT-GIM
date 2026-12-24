@@ -120,7 +120,7 @@ private:
     int m_historyLast = 0;
     bool m_historyValid = false;
 
-    // Game state put back after V5.5.2's #1 (targets, blend, t0, t5..t7, s0, s2) and after #10 (b4; V8 also t0, t8, t9).
+    // Game state put back after V5.5.2's #1 (targets, blend, t0..t3, t5..t7, s0, s2) and after #10 (b4; V8 also t0, t8, t9).
     Stage m_swapped = Stage::None;
     ID3D11PixelShader* m_savedPs = nullptr;
     ID3D11RenderTargetView* m_savedTarget = nullptr;
@@ -128,7 +128,7 @@ private:
     ID3D11BlendState* m_savedBlend = nullptr;
     FLOAT m_savedFactor[4] = {};
     UINT m_savedMask = 0;
-    ID3D11ShaderResourceView* m_savedSrv[4] = {};
+    ID3D11ShaderResourceView* m_savedSrv[7] = {};
     ID3D11SamplerState* m_savedSampler[2] = {};
     ID3D11Buffer* m_savedCb = nullptr;
 

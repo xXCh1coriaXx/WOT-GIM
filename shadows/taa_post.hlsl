@@ -1,12 +1,11 @@
-// EU anti_aliasing/taa.10 and .11 #10: TAA output back to HDR, now with a fixed contrast-adaptive sharpen.
+// EU anti_aliasing/taa.1 #10: TAA output back to HDR, now with a fixed contrast-adaptive sharpen.
 // Reads the resolve output only, so the sharpening never enters the history.
 cbuffer Globals : register(b0) { float4 toneMapper : packoffset(c15); };
 cbuffer PerFrame : register(b1) {
     float4 taaParams : packoffset(c3);  // zw = 1 / screen
     float4 drr : packoffset(c8);
 };
-SamplerState pointSource : register(s0);
-SamplerState pointLuminance : register(s1);
+SamplerState pointClamp : register(s0);
 Texture2D<float4> source : register(t0);
 Texture2D<float4> averageLuminance : register(t1);
 
@@ -14,7 +13,7 @@ static const float3 LUMA = float3(0.299, 0.587, 0.114);
 static const float SHARPNESS = 0.7071;  // RCAS exp2(-0.5 stops): moderate, fixed
 static const float RCAS_LIMIT = 0.1875;  // AMD's limit: (1/4) - (1/16)
 
-float3 tap(float2 uv) { return max(source.SampleLevel(pointSource, uv, 0).rgb, 0); }
+float3 tap(float2 uv) { return max(source.SampleLevel(pointClamp, uv, 0).rgb, 0); }
 
 float4 main(float4 position : SV_Position, float3 unused : TEXCOORD0, float2 uv0 : TEXCOORD1) : SV_Target
 {
@@ -42,6 +41,6 @@ float4 main(float4 position : SV_Position, float3 unused : TEXCOORD0, float2 uv0
     // Stock inverse of #9.
     float luma = min(dot(y, LUMA), 0.999);
     float3 x = y / (1 - luma);
-    float exposure = averageLuminance.SampleLevel(pointLuminance, float2(0, 0), 0).x / toneMapper.x;
+    float exposure = averageLuminance.SampleLevel(pointClamp, float2(0, 0), 0).x / toneMapper.x;
     return float4(x * x * exposure, 0);
 }

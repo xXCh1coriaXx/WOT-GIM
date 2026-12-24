@@ -35,6 +35,6 @@ Event = draw #; texture IDs (`#2939`) frame-local. Pass order (effect→output):
 
 - Flow: `passes`→`draw.made_by`→`shader` (`.asm.txt`, `[unused]`, `code_starts_at_line`)→`image`. Compare bad/good pixel on full `screen_replay.png`; trace first divergence upstream; prove with `try` near/far; label inference.
 - Rebuild `main()` from asm in `<hash>_template.hlsl` (verify unchanged first; flat colour isolates; `draws_affected` includes shared draws).
-- Ask before core rebuild. Match `shadow/dynamic_shadows.10.dx11.fxo#7`, `*_kernel.py`, both `.10` (`ps_4_0`) & `.11` (`ps_5_0`), `shadows/build.py` `EFFECT_SPECS`. Check `git show cded181:shadows/ss_shadows_kernel.py`. Verify with `AGENTS` checks + `try <frame> <event> my.dxbc`.
+- Ask before core rebuild. Match `shadow/dynamic_shadows.1.dx11.fxo#7` (`ps_5_0`), `*_kernel.py`, `shadows/build.py` `EFFECT_SPECS`. Check `git show cded181:shadows/ss_shadows_kernel.py`. Verify with `AGENTS` checks + `try <frame> <event> my.dxbc`.
 - Shared candidates: verify VS, textures, constants (`resinfo` counts bound vs read). `unnamed` = UI or newer mod. Refresh `<frame>_files/index.json` if `changed by mod` is stale.
 - Main depth reversed, shadow normal, Hi-Z far=1. D3D11 shares samplers (8× tanks/buildings). [Findings](../shadows/docs/FINDINGS.md).

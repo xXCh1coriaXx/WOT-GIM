@@ -8,18 +8,18 @@
 namespace ssr_v34 {
 namespace {
 
-// FNV-1a 64 of RDEF + ISGN + OSGN of std_effects/ssr.10 (EU 2.4.2.2).
-constexpr uint64_t kTraceInterface = 0xaa354d77a5480db6ull;     // #8
-constexpr uint64_t kResolveInterface = 0xfbfe3c7214b67e16ull;   // #2
-constexpr uint64_t kWaterMergeInterface = 0x943b47afd8b53d02ull;
+// FNV-1a 64 of RDEF + ISGN + OSGN of std_effects/ssr.1 (client 2.4.3).
+constexpr uint64_t kTraceInterface = 0x419d74dd08b97982ull;     // #8
+constexpr uint64_t kResolveInterface = 0xd58c02b443a55171ull;   // #2
+constexpr uint64_t kWaterMergeInterface = 0x7ad8d406eede6bd3ull;
 
-// Exact bytecode FNV-1a 64 hashes (EU 2.4.2.2 stock shaders).
-constexpr uint64_t kHalfDepthPs = 0xfedaea8c4e218f90ull;
-constexpr uint64_t kFilterDownPs = 0x703171b17e30de87ull;
-constexpr uint64_t kFilterCopyPs = 0xbe885fca2f32b7cbull;
-constexpr uint64_t kFilterBlurHPs = 0x20c989c799d41519ull;
-constexpr uint64_t kFilterBlurVPs = 0xf1c71748126e6438ull;
-constexpr uint64_t kWaterMergePs = 0x193b836ec32053cfull;
+// Exact bytecode FNV-1a 64 hashes (client 2.4.3 stock shaders).
+constexpr uint64_t kHalfDepthPs = 0xd34cd6d85bf025c6ull;
+constexpr uint64_t kFilterDownPs = 0xa19878cfa8ae22ccull;
+constexpr uint64_t kFilterCopyPs = 0xa8149536424ab212ull;
+constexpr uint64_t kFilterBlurHPs = 0x049fad11fc378eb2ull;
+constexpr uint64_t kFilterBlurVPs = 0xd387e49e196bd451ull;
+constexpr uint64_t kWaterMergePs = 0x2b4421a058852c31ull;
 
 constexpr ULONGLONG kReportMs = 30000;
 
@@ -579,8 +579,11 @@ void Pass::ObserveLitTarget(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* rt
     if (!ViewSize(rtv, &w, &h) || w != m_halfW || h != m_halfH) return;
     ID3D11ShaderResourceView* t0 = nullptr;
     ctx->PSGetShaderResources(0, 1, &t0);
+    D3D11_SHADER_RESOURCE_VIEW_DESC sd = {};
+    if (t0) t0->GetDesc(&sd);
     UINT lw = 0, lh = 0;
-    if (t0 && ViewSize(t0, &lw, &lh) && lw == m_fullW && lh == m_fullH) {
+    if (sd.Format != DXGI_FORMAT_R32_FLOAT &&  // half-size particles have the Hi-Z there
+        ViewSize(t0, &lw, &lh) && lw == m_fullW && lh == m_fullH) {
         m_litSceneSrv = t0;  // takes ownership of ref from PSGetShaderResources
     } else {
         SafeRelease(t0);
@@ -618,15 +621,15 @@ bool Pass::BeforeDraw(ID3D11Device* device, ID3D11DeviceContext* ctx, Stage stag
             return false;
         }
 
-        ID3D11ShaderResourceView* srvs[3] = {};
+        ID3D11ShaderResourceView* srvs[3] = {};  // G-buffer 0 and 1, half depth
         ID3D11RenderTargetView* target = nullptr;
         ctx->PSGetShaderResources(0, 3, srvs);
         ctx->OMGetRenderTargets(1, &target, nullptr);
         UINT w = 0, h = 0, tw = 0, th = 0, fw = 0, fh = 0;
-        bool ok = ViewSize(srvs[0], &w, &h) && ViewSize(target, &tw, &th) && w == tw && h == th;
+        bool ok = ViewSize(srvs[2], &w, &h) && ViewSize(target, &tw, &th) && w == tw && h == th;
         if (ok) {
             if (!ViewSize(m_fullDepthSrv, &fw, &fh)) {
-                if (!ViewSize(srvs[2], &fw, &fh)) {
+                if (!ViewSize(srvs[1], &fw, &fh)) {
                     fw = w * 2;
                     fh = h * 2;
                 }
@@ -644,9 +647,9 @@ bool Pass::BeforeDraw(ID3D11Device* device, ID3D11DeviceContext* ctx, Stage stag
             return false;
         }
 
-        m_halfDepthSrv = srvs[0];
-        SafeRelease(srvs[1]);
-        m_gb1Srv = srvs[2];
+        SafeRelease(srvs[0]);
+        m_gb1Srv = srvs[1];
+        m_halfDepthSrv = srvs[2];
         target->GetResource(&m_hitsResource);
         SafeRelease(target);
 
@@ -673,9 +676,9 @@ bool Pass::BeforeDraw(ID3D11Device* device, ID3D11DeviceContext* ctx, Stage stag
     }
 
     if (stage == Stage::Resolve && m_traceDone) {
-        ID3D11ShaderResourceView* srvs[2] = {};
+        ID3D11ShaderResourceView* srvs[2] = {};  // t1 hits, t2 the last frame's colour (t0 is the SSR history)
         ID3D11RenderTargetView* target = nullptr;
-        ctx->PSGetShaderResources(0, 2, srvs);
+        ctx->PSGetShaderResources(1, 2, srvs);
         ctx->OMGetRenderTargets(1, &target, nullptr);
         m_directHitsSrv = srvs[0];
         m_prevColorSrv = srvs[1];

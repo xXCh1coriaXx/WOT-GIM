@@ -31,10 +31,11 @@ from math import sin
 from struct import pack, unpack, unpack_from
 
 
+ATLAS_SLOT = 1  # g_depthAtlas
 TEMP_DECLARATION_INDEX = 12
 CAMERA_RECONSTRUCTION_INDEX = 18
-PCF_TEMP_DECLARATION_INDEX = 10
-PCF_CAMERA_RECONSTRUCTION_INDEX = 16
+PCF_TEMP_DECLARATION_INDEX = 11
+PCF_CAMERA_RECONSTRUCTION_INDEX = 17
 
 
 @dataclass(frozen=True)
@@ -65,7 +66,6 @@ class StockLayout:
     filter_end: int
     blend_start: int = 0
     blend_else: int = 0
-    atlas_slot: int = 2
     temp_declaration_index: int = TEMP_DECLARATION_INDEX
     camera_reconstruction_index: int = CAMERA_RECONSTRUCTION_INDEX
     primary_registers: FilterRegisters = SINGLE_CASCADE
@@ -75,98 +75,87 @@ class StockLayout:
     receiver_bias: bool = True
 
 
-# Instruction indices in the stock SHDR token streams. The two EU effects
-# contain identical programs at these indices. For blended variants, keep the
+# Instruction indices in the stock SHEX token streams (client 2.4.3). For blended variants, keep the
 # three instructions at blend_start (hoist the projection fetch above test and if)
 # and the three at blend_else (else, default visibility, endif).
 STOCK_LAYOUTS = {
-    1: StockLayout("a410cefdc23af8d5fc5334e476f1da42115f3f10e62a083118f8a1712b4f21e4",
+    1: StockLayout("e2b6755e17c0bba9043739903ff6747c2714e249f0f34474f8df755f00b738be",
                    96, 338, 270, 331,
                    primary_registers=BLEND_PRIMARY, secondary_registers=BLEND_SECONDARY),
-    2: StockLayout("7bb50e873c751491e0aec01004f10fd7e269170285e9896898b80e77d75cf256",
+    2: StockLayout("8b150cb1a7490b58d6f784a4050df638c29631957c979c2ce89be10044230234",
                    75, 252),
-    3: StockLayout("5c99c802f458eb8c65a7cac4ca8f1a75e408a7a9183048d58fd22bf0863656d5",
+    3: StockLayout("3115f9e7c9dd1b6d19ffbaf778e62a6370798991c2e27d33bd21691c9108bd74",
                    96, 464, 363, 457,
                    primary_registers=BLEND_PRIMARY, secondary_registers=BLEND_SECONDARY),
-    4: StockLayout("7dbb892d9282e6c4be681c54e0a00cdbc51f041bbea6a5cfd2a1ac6308bf0d0b",
+    4: StockLayout("41d2bc433f5399eb4b2df8bd4bb4a84ee254621ddf0703abc102e4ae71cf0cfd",
                    75, 345),
-    5: StockLayout("7ff1997dafa91a0cbb1af6796660a04315f07a82a9d3721ebf1098d69756d5b2",
-                   94, 125, 106, 121,
-                   atlas_slot=1,
+    5: StockLayout("cc2a954f0de2ee362336fcbf35e035c1f05b51cc01f3c5082edc53144ddeed40",
+                   95, 126, 107, 122,
                    temp_declaration_index=PCF_TEMP_DECLARATION_INDEX,
                    camera_reconstruction_index=PCF_CAMERA_RECONSTRUCTION_INDEX,
                    primary_registers=PCF_BLEND_PRIMARY_3,
                    secondary_registers=PCF_BLEND_SECONDARY_3,
                    tail_fix="blend_diff"),
-    6: StockLayout("12d22a0143c5df90ca1150a2e2b876cbc7e6152459a1fa6ec2f654afaef0d33e",
-                   73, 88,
-                   atlas_slot=1,
+    6: StockLayout("0579f17f041a09215e71650b9e6d5a4b042d62be346a9fe4de5487078095bf5f",
+                   74, 89,
                    temp_declaration_index=PCF_TEMP_DECLARATION_INDEX,
                    camera_reconstruction_index=PCF_CAMERA_RECONSTRUCTION_INDEX,
                    primary_registers=PCF_SINGLE_CASCADE,
                    tail_fix="single_fade"),
-    7: StockLayout("e348170181432d7ebe2ed49ae919350d550044e2f500616d7fcf9a6960df9ad2",
-                   94, 164, 126, 161,
-                   atlas_slot=1,
+    7: StockLayout("ba6800fc73bdc73e8f3a12d30540841857161964b583287a280136a94cea4461",
+                   95, 165, 127, 162,
                    temp_declaration_index=PCF_TEMP_DECLARATION_INDEX,
                    camera_reconstruction_index=PCF_CAMERA_RECONSTRUCTION_INDEX,
                    primary_registers=PCF_BLEND_PRIMARY_9,
                    secondary_registers=PCF_BLEND_SECONDARY_9),
-    8: StockLayout("e9c3ec965c3e4a80afd7ed8708209bc41eeb3d960baafc540d9f53751c255e8e",
-                   73, 105,
-                   atlas_slot=1,
+    8: StockLayout("585deb8d06b8b471052dd24e63a9e11ea9e7dc4c91e99376480dc361bea47dcf",
+                   74, 106,
                    temp_declaration_index=PCF_TEMP_DECLARATION_INDEX,
                    camera_reconstruction_index=PCF_CAMERA_RECONSTRUCTION_INDEX,
                    primary_registers=PCF_SINGLE_CASCADE),
-    9: StockLayout("a6055535be5008a3559281bfa2cba61733adee4fc3108a499d8ce79fab594234",
+    9: StockLayout("0221b7142a74043749626bc70358f8497968909a650cf551aee476b183d47f81",
                    136, 378, 310, 371,
                    primary_registers=BLEND_PRIMARY, secondary_registers=BLEND_SECONDARY),
-    10: StockLayout("795947409f6f5c80d321e71e7d008827915e256fdcb14ebdf0c86531cb547221",
+    10: StockLayout("6621d3628d1d70294b0f6217ca9033cbe4ce621cc0a5bab40ec2003d96fb521b",
                     101, 278),
-    11: StockLayout("d07d890632548ce0d73841fd9fff20a121122d36fa1e87ddab0e48081a056f20",
+    11: StockLayout("3aa769ba7149ef35bb5e189a6838d63167d618766d59768bb68ba2246abdb633",
                     136, 504, 403, 497,
                     primary_registers=BLEND_PRIMARY, secondary_registers=BLEND_SECONDARY),
-    12: StockLayout("e3781107bde1db40feb65677c7931506e84cdc7b0ef5bab0c17dc98e64a56c00",
+    12: StockLayout("008d4de853c10107361d7ea5bd8bccb5c4ba6fbac4035a91fae25dad26668c8a",
                     101, 371),
-    13: StockLayout("dd8ab4b98d64df7c051cdb36659fd6b40a32a3fadb36a80090df662a086c3ace",
-                    134, 165, 146, 161,
-                    atlas_slot=1,
+    13: StockLayout("563ca72b988ca6899cdbf97d82088d0349a4a1353c9d3b2d41b4ea600c2298da",
+                    135, 166, 147, 162,
                     temp_declaration_index=PCF_TEMP_DECLARATION_INDEX,
                     camera_reconstruction_index=PCF_CAMERA_RECONSTRUCTION_INDEX,
                     primary_registers=PCF_BLEND_PRIMARY_3,
                     secondary_registers=PCF_BLEND_SECONDARY_3,
                     tail_fix="blend_diff"),
-    14: StockLayout("663935c0be3eab4c3a864b3e50aa4259905f220b1e1371defc42bdc730d7e777",
-                    99, 114,
-                    atlas_slot=1,
+    14: StockLayout("b09529e1da85017fd44456fe9bf668e46cd7b933f9f0efda731e09e5d91212e0",
+                    100, 115,
                     temp_declaration_index=PCF_TEMP_DECLARATION_INDEX,
                     camera_reconstruction_index=PCF_CAMERA_RECONSTRUCTION_INDEX,
                     primary_registers=PCF_SINGLE_CASCADE,
                     tail_fix="single_fade"),
-    15: StockLayout("49de11b1e080c1217b3c231a6d7e07f5abbcda326d4d7ddeade7e57640884f0f",
-                    134, 204, 166, 201,
-                    atlas_slot=1,
+    15: StockLayout("15e55edf593bd13ae5c1fea959e4e686b96db5bbef4e128a01a1ed2c92f139d4",
+                    135, 205, 167, 202,
                     temp_declaration_index=PCF_TEMP_DECLARATION_INDEX,
                     camera_reconstruction_index=PCF_CAMERA_RECONSTRUCTION_INDEX,
                     primary_registers=PCF_BLEND_PRIMARY_9,
                     secondary_registers=PCF_BLEND_SECONDARY_9),
-    16: StockLayout("e8cb399243896e0158726b6936b92fec28f75d3dee18e456999761cb0f61e0fd",
-                    99, 131,
-                    atlas_slot=1,
+    16: StockLayout("8093f8ca0e1ca674aaf9a93ae8a69ee6f09aa12fb251d767ffc38026c97439d5",
+                    100, 132,
                     temp_declaration_index=PCF_TEMP_DECLARATION_INDEX,
                     camera_reconstruction_index=PCF_CAMERA_RECONSTRUCTION_INDEX,
                     primary_registers=PCF_SINGLE_CASCADE),
-    17: StockLayout("060ae17aac3faf9d9982d0b2ad59cfc26fd99361863eeb2fe7e0641e0e2d606e",
-                    52, 53,
-                    atlas_slot=1,
+    17: StockLayout("711e5ddb9362b9c455536aae30ad7866dc428488bdf8e127323e68a14ec74c94",
+                    53, 54,
                     temp_declaration_index=PCF_TEMP_DECLARATION_INDEX,
                     camera_reconstruction_index=PCF_CAMERA_RECONSTRUCTION_INDEX,
                     primary_registers=PCF_SINGLE_CASCADE,
                     clamp_unit_uv=True,
                     receiver_bias=False),
-    18: StockLayout("e7ac8023aeb58b6df15811f20cab8c7d2f777cf0129cb6ebbb16ea805cc29061",
-                    60, 70,
-                    atlas_slot=1,
+    18: StockLayout("13a9b9f38d2e1ed7794ac3079dcd1bf8035aa9953e310feaec3b62d6810f0101",
+                    61, 71,
                     temp_declaration_index=PCF_TEMP_DECLARATION_INDEX,
                     camera_reconstruction_index=PCF_CAMERA_RECONSTRUCTION_INDEX,
                     primary_registers=PCF_SINGLE_CASCADE,
@@ -312,10 +301,10 @@ def _relative_constant(row, index, components):
     return 0x06208000 | _swizzle(components), 0, row, *_temp(*index)
 
 
-def _atlas_texel_size(atlas_slot):
+def _atlas_texel_size():
     """TEXEL.xy = 1 / atlas size, read from the bound atlas (any proxy scale)."""
     yield _instruction(RESINFO, _dest(SCRATCH, "xy"), (0x4001, 0),
-                       (0x00107000 | _swizzle("xyzw"), atlas_slot))
+                       (0x00107000 | _swizzle("xyzw"), ATLAS_SLOT))
     yield _instruction(DIV, _dest(TEXEL, "xy"),
                        _float_literal(1.0, 1.0, 1.0, 1.0), _temp(SCRATCH, "xyxx"))
 
@@ -360,7 +349,7 @@ def _receiver_slope():
     yield _instruction(MIN, _dest(b, "y"), _temp(b, "y"), _float_literal(SHARPEN_PASSES))
 
 
-def _pcf(registers, atlas_slot=2, clamp_unit_uv=False, receiver_bias="none"):
+def _pcf(registers, clamp_unit_uv=False, receiver_bias="none"):
     """Filter atlas visibility with a bilinear-weighted box, one linear comparison tap per 2x2 texels.
 
     Along one axis the taps cover texel pairs. The first pair has texel weights (1 - f, 1), the last
@@ -381,7 +370,7 @@ def _pcf(registers, atlas_slot=2, clamp_unit_uv=False, receiver_bias="none"):
         yield from _receiver_slope()
         yield _instruction(ADD, _dest(TEXEL, "w"), _neg(_temp(GRADIENT, "x")), depth)
         depth = _temp(TEXEL, "w")
-    depth_atlas = 0x00107000 | _swizzle("xxxx"), atlas_slot
+    depth_atlas = 0x00107000 | _swizzle("xxxx"), ATLAS_SLOT
     comparison_sampler = 0x00106000, 1
     visibility = _temp(*registers.visibility)
     sample = _temp(*registers.sample)
@@ -568,8 +557,8 @@ def _parse_program(program):
     if len(program) < 8 or len(program) % 4:
         raise ValueError("Invalid DXBC program size")
     words = unpack(f"<{len(program) // 4}I", program)
-    if words[0] != 0x40 or words[1] != len(words):
-        raise ValueError("Expected a Shader Model 4.0 pixel program")
+    if words[0] != 0x50 or words[1] != len(words):
+        raise ValueError("Expected a Shader Model 5.0 pixel program")
 
     instructions = []
     position = 2
@@ -587,7 +576,7 @@ def _opcode(instruction):
 
 
 def _update_stats(stock_stats, original, patched, temp_count):
-    stats = list(unpack("<29I", stock_stats))
+    stats = list(unpack(f"<{len(stock_stats) // 4}I", stock_stats))
     changes = Counter(map(_opcode, patched))
     changes.subtract(map(_opcode, original))
 
@@ -606,7 +595,7 @@ def _update_stats(stock_stats, original, patched, temp_count):
     stats[19] += changes[MOV]
     stats[20] += changes[MOVC]
     stats[21] += changes[FTOI]
-    return pack("<29I", *stats)
+    return pack(f"<{len(stats)}I", *stats)
 
 
 def _write_program(version, instructions):
@@ -628,9 +617,9 @@ def _patch_program(program, stock_stats, config):
     patched[config.temp_declaration_index] = _instruction(DCL_TEMPS, (temp_count,))
     if config.receiver_bias:
         _ease_transitions(patched, bool(config.blend_start))
-    patched.extend(_atlas_texel_size(config.atlas_slot))
+    patched.extend(_atlas_texel_size())
     bias = "compute" if config.receiver_bias else "none"
-    patched.extend(_pcf(config.primary_registers, config.atlas_slot, config.clamp_unit_uv, bias))
+    patched.extend(_pcf(config.primary_registers, config.clamp_unit_uv, bias))
     if config.blend_start:
         if config.secondary_registers is None:
             raise ValueError("Blended shader layout requires secondary registers")
@@ -643,7 +632,7 @@ def _patch_program(program, stock_stats, config):
         patched.append(fetch)
         patched.extend(_receiver_derivatives(secondary.projection, secondary.depth_component))
         patched.extend((test, branch))
-        patched.extend(_pcf(secondary, config.atlas_slot, config.clamp_unit_uv, "prepared"))
+        patched.extend(_pcf(secondary, config.clamp_unit_uv, "prepared"))
         patched.extend(original[config.blend_else:config.blend_else + 3])
     if config.tail_fix == "blend_diff":
         patched.append(_instruction(ADD, _dest(0, "x"), _neg(_temp(0, "y")), _temp(0, "z")))
@@ -726,7 +715,7 @@ def _read_chunks(blob):
 
     result = {}
     position = 52
-    chunk_names = (b"RDEF", b"ISGN", b"OSGN", b"SHDR", b"STAT")
+    chunk_names = (b"RDEF", b"ISGN", b"OSGN", b"SHEX", b"STAT")
     offsets = unpack_from("<5I", blob, 32)
     for offset, expected_name in zip(offsets, chunk_names):
         if position != offset or position + 8 > len(blob):
@@ -762,8 +751,8 @@ def patch_dxbc(stock: bytes, stage_index: int) -> bytes:
     if config is None:
         raise ValueError(f"Stage {stage_index} has no compact shadow filter")
     chunks = _read_chunks(stock)
-    chunks[b"SHDR"], chunks[b"STAT"] = _patch_program(
-        chunks[b"SHDR"], chunks[b"STAT"], config
+    chunks[b"SHEX"], chunks[b"STAT"] = _patch_program(
+        chunks[b"SHEX"], chunks[b"STAT"], config
     )
     return _write_chunks(chunks)
 
@@ -775,7 +764,7 @@ def probe_stage(stock: bytes, stage_index: int) -> bytes:
     layout = STOCK_LAYOUTS[stage_index]
     base = patch_dxbc(stock, stage_index)
     chunks = _read_chunks(base)
-    version, original = _parse_program(chunks[b"SHDR"])
+    version, original = _parse_program(chunks[b"SHEX"])
     temp_index = layout.temp_declaration_index
     if _opcode(original[temp_index]) != DCL_TEMPS:
         raise ValueError("Unexpected dcl_temps position in probe shader program")
@@ -788,6 +777,6 @@ def probe_stage(stock: bytes, stage_index: int) -> bytes:
     patched[temp_index] = _instruction(DCL_TEMPS, (temp_count,))
     patched.extend(_coverage_probe(base_temps, base_temps + 1, original[-3:], cell_count))
     patched.extend(original[insert_at:])
-    chunks[b"SHDR"] = _write_program(version, patched)
+    chunks[b"SHEX"] = _write_program(version, patched)
     chunks[b"STAT"] = _update_stats(chunks[b"STAT"], original, patched, temp_count)
     return _write_chunks(chunks)

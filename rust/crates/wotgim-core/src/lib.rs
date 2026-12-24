@@ -2,6 +2,7 @@
 
 pub mod accounts;
 pub mod config;
+pub mod cpu_topology;
 pub mod dds;
 pub mod error;
 pub mod install_health;

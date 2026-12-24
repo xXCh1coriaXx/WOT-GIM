@@ -81,19 +81,19 @@ class BuildTests(unittest.TestCase):
 
     def test_only_the_taa_resolve_and_output_change(self):
         specs = [s for s in build.TAA_EXPERIMENT_SPECS if s.patch_fn is asm_kernel.patch_taa_dxbc]
-        self.assertEqual(len(specs), 2)
+        self.assertEqual(len(specs), 1)
         for spec in specs:
             with self.subTest(spec.path), ZipFile(PACKAGE) as package, mock.patch("builtins.print"):
                 stock = package.read(spec.path)
                 before, after = _stages(stock), _stages(build.build_effect(spec, stock))
                 self.assertEqual([i for i, (a, b) in enumerate(zip(before, after, strict=True)) if a != b], [1, 10])
-                resolve = list(map(sk._opcode, sk._parse_program(sk._read_chunks(after[1])[b"SHDR"])[1]))
+                resolve = list(map(sk._opcode, sk._parse_program(sk._read_chunks(after[1])[b"SHEX"])[1]))
                 self.assertEqual(resolve.count(sk.SAMPLE_L), 21)  # 9 colour, 6 depth, motion, 5 history
 
     def test_the_lean_shadow_resolves_keep_the_stock_interface(self):
         for name, expected, lean in (("dynamic_shadows", set(range(1, 17)) | {18}, {7, 18}), ("volumetric_shadows", {1}, {1})):
             specs = [s for s in build.EFFECT_SPECS if f"/{name}." in s.path]
-            self.assertEqual(len(specs), 2)
+            self.assertEqual(len(specs), 1)
             for spec in specs:
                 with self.subTest(spec.path), ZipFile(PACKAGE) as package, mock.patch("builtins.print"):
                     stock = package.read(spec.path)

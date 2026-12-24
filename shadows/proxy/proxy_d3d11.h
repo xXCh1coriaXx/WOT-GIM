@@ -554,7 +554,7 @@ private:
     static constexpr LONG kMaxGradingPs = 32;
     volatile LONG m_gradingPsCount;
     ID3D11PixelShader* m_gradingPs[kMaxGradingPs];
-    // anti_aliasing/taa #9, #1 and #10 (.10 and .11 effects): Fast TAA replaces them.
+    // anti_aliasing/taa #9, #1 and #10: Fast TAA replaces them.
     static constexpr LONG kMaxTaaPs = 12;
     volatile LONG m_taaPsCount;
     ID3D11PixelShader* m_taaPs[kMaxTaaPs];

@@ -95,7 +95,7 @@ export function bindWorkspaces(ui) {
     mode.value = state.developerMode ? "developer" : standard;
     document.documentElement.dataset.mode = mode.value;
     const cfg = state.draft;
-    const custom = cfg?.compute_mode && cfg.compute_mode !== "auto" || cfg?.gpu_id || cfg?.e_cores_only
+    const custom = cfg?.compute_mode && cfg.compute_mode !== "auto" || cfg?.gpu_id || cfg?.gpu_pinned || cfg?.e_cores_only
       || Object.values(cfg?.paths || {}).some(Boolean);
     $("hiddenSettings").textContent = (custom ? "Custom hardware or folder settings are active. " : "") +
       "Choose Advanced above to edit processing and folder overrides.";

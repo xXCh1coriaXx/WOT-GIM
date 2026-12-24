@@ -45,7 +45,7 @@ class NormalizeShadowsTests(unittest.TestCase):
 
 
     def test_previous_standalone_taa_layout_can_be_upgraded(self):
-        old = {f"res/shaders/anti_aliasing/taa.{level}.dx11.fxo" for level in (10, 11)}
+        old = {"res/shaders/anti_aliasing/taa.1.dx11.fxo"}
         current = spg.shader_resources()
         self.assertFalse(old & current)
         with tempfile.TemporaryDirectory() as tmp:
@@ -289,7 +289,7 @@ class CoreBuildToggleTests(unittest.TestCase):
         self.assertFalse(particle & self._build(dynamic_shadows=True)[0])
         names = self._build(particle_optimization=True)[0]
         self.assertLessEqual(particle, names)
-        self.assertNotIn("res/shaders/shadow/dynamic_shadows.10.dx11.fxo", names)
+        self.assertNotIn("res/shaders/shadow/dynamic_shadows.1.dx11.fxo", names)
 
     def test_particle_kernel_is_part_of_the_core_fingerprint(self):
         cfg = {"shadows": {"particle_optimization": True}}

@@ -10,7 +10,7 @@ Sharper tank textures, deeper shadows, cleaner reflections, smoother frame times
 
 <p>
   <a href="https://github.com/xXCh1coriaXx/WOT-GIM/releases"><img alt="Version" src="https://img.shields.io/badge/version-2.0.0--beta.1-fa8337?style=flat-square&labelColor=1d1e20" /></a>
-  <img alt="World of Tanks EU 2.4.2.2 #1018" src="https://img.shields.io/badge/WoT_EU-2.4.2.2_%231018-e9e2bf?style=flat-square&labelColor=1d1e20" />
+  <img alt="World of Tanks 2.4.3.0 Common Test #1023" src="https://img.shields.io/badge/WoT_Common_Test-2.4.3.0_%231023-e9e2bf?style=flat-square&labelColor=1d1e20" />
   <img alt="Windows 10 / 11 64-bit" src="https://img.shields.io/badge/platform-Windows_10%2F11_64--bit-5294e2?style=flat-square&labelColor=1d1e20" />
   <a href="https://github.com/xXCh1coriaXx/WOT-GIM/actions/workflows/check.yml"><img alt="CI status" src="https://img.shields.io/github/actions/workflow/status/xXCh1coriaXx/WOT-GIM/check.yml?branch=main&style=flat-square&label=CI&labelColor=1d1e20" /></a>
   <a href="LICENSE"><img alt="MIT License" src="https://img.shields.io/badge/license-MIT-b1cc83?style=flat-square&labelColor=1d1e20" /></a>
@@ -161,7 +161,7 @@ Presets on the Graphics page change your draft in one click: **Game default** (e
 | <!--opt:water_effects-->**Water trails for every tank** | All tracked tanks leave wakes in shallow water, not just yours. |
 | <!--opt:terrain_visuals-->**Smoother ground blending** | Enables the RU client's terrain texture blending for softer ground transitions. |
 
-### Game Program Options (`EU 2.4.2.2 #1018` · Optional)
+### Game Program Options (`2.4.3.0 Common Test #1023` · Optional)
 
 | Option | What It Does | Notes |
 |---|---|---|
@@ -286,8 +286,8 @@ python installer/build_installer.py              # stage from installer/dist_man
 
 Only with Developer mode and an authorized local Engineering connection to a workspace containing the lab, **Replays** reveals an **Open replays with FSR 4.1** switch (always off at startup; never used by normal play or shipped in installers).
 
-- Runs EU `2.4.2` replays inside the isolated `FSR41-Replay-C1` copy with AMD FSR 4.1.2 Native AA (`1440p`, TSSAA Maximum, AMD sharpening `0.15`, stock fallback on unverified maps).
-- Copies the replay and `mods\2.4.2.2` + `res_mods\2.4.2.2` (~1.7 GB) after hash/link verification and cleans up on exit.
+- Runs `2.4.3` replays inside the isolated `FSR41-Replay-C1` copy with AMD FSR 4.1.2 Native AA (`1440p`, TSSAA Maximum, AMD sharpening `0.15`, stock fallback on unverified maps).
+- Copies the replay and the game version's `mods` + `res_mods` folders (~1.7 GB) after hash/link verification and cleans up on exit.
 - Combine with **Save frames with F10** (requires `fsr41-lab/gate-c/build_capture.py`) to inspect FSR frames; logs restoration and RTSS overlay/FPS to `fsr_replay.log`.
 
 </details>
