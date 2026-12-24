@@ -6,7 +6,10 @@ import { showPage } from "./shell.js";
 import { showSettingsSection } from "./settings.js";
 
 const previews = {
-  screen_space_reflections: ["ssr/Cliff6437-Stock-SSR", "ssr/Cliff6437-V34-SSR", "SSR v3.4", "compareSsr"],
+  screen_space_reflections: ["ssr/CliffWater-Stock", "ssr/CliffWater-New", "SSR v3.5 + water", "compareSsr"],
+  ssr_surface_reflections: ["ssr/GlacierIce-Stock", "ssr/GlacierIce-New", "SSR v3.5 + water", "compareSsr"],
+  ssr_water_reflections: ["ssr/BayouRiver-Stock", "ssr/BayouRiver-New", "SSR v3.5 + water", "compareSsr"],
+  ssr_water_shader: ["ssr/CliffWater-Stock", "ssr/CliffWater-New", "SSR v3.5 + water", "compareSsr"],
   fast_taa: ["taa/Glacier-Stock", "taa/Glacier-V7", "TAA V7", "compareTaa"],
 };
 const scenes = { water_effects: "06", terrain_visuals: "02", particle_optimization: "08",

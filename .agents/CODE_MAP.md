@@ -102,7 +102,7 @@ comparison.js: loadTextureImage:5,syncViewportPannable:21,+14
 js/accounts.js: activeAccountRecord:15,activeOwnedDirSet:20,+13
 js/api.js: getSession:3,apiFetch:23,+2
 js/apply.js: countGraphicsOptions:8,joinNames:12,+16
-js/audio.js: clamp01:31,normalizeAudioPrefs:36,+14
+js/audio.js: clamp01:34,normalizeAudioPrefs:39,+15
 js/core.js: cloneConfig:27,arraysEqual:31,+29
 js/dashboard.js: -
 js/developer.js: summarizeBoardSnapshot:23,classifyEvidenceKind:59,+9
@@ -120,7 +120,7 @@ js/shell.js: historyPayload:24,replaceHistoryState:34,+34
 js/state.js: escapeHtml:69,formatBytes:77,+2
 js/tanks.js: romanTier:18,nationLabel:23,+9
 js/vehicles.js: -
-js/workspaces.js: showFeature:15,syncStandardPreset:49,+3
+js/workspaces.js: showFeature:18,syncStandardPreset:52,+3
 
 ## rust/crates/
 wotgim-core/src/accounts.rs: unix_now:36,accounts_state_path:43,+30
