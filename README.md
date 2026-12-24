@@ -276,48 +276,18 @@ Right-click the **WOT G.I.M** icon in the Windows system tray and choose **Quit*
 
 ## For Developers
 
-<details>
-<summary><strong>Build from source, run tests &amp; package installer</strong></summary>
-
-Requires **Windows 10/11**, **Python 3.12**, **Rust (stable)**, and a World of Tanks EU client for fixture/proxy tests. Running from source keeps settings, cache, and built packages inside the repository.
-
-```powershell
-pip install -r requirements.txt                  # numpy, pillow
-pip install -e .                                 # points at this checkout only; in another worktree set PYTHONPATH to it
-cargo build --manifest-path rust/Cargo.toml --release
-.\rust\target\release\wot-gim.exe                # launch Rust WebView2/tray host (or .\launch_unified.bat)
-
-python scripts/dev/quick_check.py --fast         # smoke tests, JS, syntax, DOM IDs, settings schema, ruff, doc budgets
-python scripts/dev/quick_check.py                # full Python + Rust test suite
-cargo test --manifest-path rust/Cargo.toml       # Rust unit tests
-python installer/build_installer.py              # stage from installer/dist_manifest.json and build installer (Inno Setup 6; --stage-only skips ISCC)
-```
-
-**CLI shortcuts:** `python -m unified.unified_core --apply` (same as **Apply to game**) · `--stock` (same as **Remove everything**).
-
-<details>
-<summary>FSR 4.1 Replay Lab (external dev workspace only)</summary>
-
-Only with Developer mode and an authorized local Engineering connection to a workspace containing the lab, **Replays** reveals an **Open replays with FSR 4.1** switch (always off at startup; never used by normal play or shipped in installers).
-
-- Runs EU `2.4.2` replays inside the isolated `FSR41-Replay-C1` copy with AMD FSR 4.1.2 Native AA (`1440p`, TSSAA Maximum, AMD sharpening `0.15`, stock fallback on unverified maps).
-- Copies the replay and `mods\2.4.2.2` + `res_mods\2.4.2.2` (~1.7 GB) after hash/link verification and cleans up on exit.
-- Combine with **Save frames with F10** (requires `fsr41-lab/gate-c/build_capture.py`) to inspect FSR frames; logs restoration and RTSS overlay/FPS to `fsr_replay.log`.
-
-</details>
-
-**Documentation Map**
+[CONTRIBUTING.md](CONTRIBUTING.md) covers building from source, checks and pull requests.
 
 | Topic | Guide |
 |---|---|
+| How the app, packages and DLLs fit together | [docs/HOW_IT_WORKS.md](docs/HOW_IT_WORKS.md) |
+| Measured results | [docs/PERFORMANCE.md](docs/PERFORMANCE.md) |
 | Camera Studio keybinds & tabs | [docs/CAMERA_STUDIO.md](docs/CAMERA_STUDIO.md) |
 | Updating for a new WoT client patch | [docs/CLIENT_UPDATE.md](docs/CLIENT_UPDATE.md) |
 | Texture pipeline & engine notes | [textures/README.md](textures/README.md) · [ENGINE_NOTES.md](textures/docs/ENGINE_NOTES.md) · [src_textures/README.md](src_textures/README.md) |
 | Shadows, water, proxy & findings | [shadows/README.md](shadows/README.md) · [FINDINGS.md](shadows/docs/FINDINGS.md) |
 | RenderDoc Frame Inspector guide | [frame_inspector/AGENT_GUIDE.md](frame_inspector/AGENT_GUIDE.md) |
 | Architecture & repo rules | [AGENTS.md](AGENTS.md) |
-
-</details>
 
 ---
 
