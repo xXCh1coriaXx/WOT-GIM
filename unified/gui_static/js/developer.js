@@ -11,9 +11,11 @@ import { showPage } from "./shell.js";
 let generation = 0;
 let timer;
 let latestSnapshot = null;
+let lastSnapshotAt = null;
 let selectedTaskId = "";
 let activeView = "roadmap";
 let taskFilter = "active";
+let phaseFilter = "";
 let taskQuery = "";
 
 const UNFINISHED = new Set(["In progress", "Testing", "Blocked", "Paused"]);
@@ -133,17 +135,33 @@ function renderDevelopmentWorkspace() {
   });
 
   $("monitorStatus").textContent = `Read-only · ${summary.tasks.length} tasks · ${summary.activeCount} active/unfinished · ${summary.completedCount} completed`;
+  if ($("devSnapshotTime")) {
+    $("devSnapshotTime").textContent = lastSnapshotAt
+      ? `Updated ${lastSnapshotAt.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" })}`
+      : "";
+  }
 
+  const activeEl = document.activeElement;
+  const focusedPhase = activeEl?.dataset?.devPhase || null;
+  const focusedTask = activeEl?.dataset?.devTask || null;
   const milestonesEl = $("devMilestones");
   if (milestonesEl) {
-    milestonesEl.innerHTML = summary.milestones.map((m) => {
-      const pct = m.total ? Math.round((m.completed / m.total) * 100) : 0;
-      return `<article class="dev-milestone-card">
-        <div class="dev-milestone-top"><strong>${escapeHtml(m.phase)}</strong><span>${m.completed}/${m.total}</span></div>
-        <div class="progress-bar"><div class="progress-fill" style="width:${pct}%"></div></div>
-        <small class="muted">${m.active} active · ${m.testing} testing · ${m.blocked} blocked · ${m.paused} paused</small>
-      </article>`;
-    }).join("") || '<p class="muted">No milestones recorded.</p>';
+    milestonesEl.hidden = activeView !== "roadmap";
+    if (!milestonesEl.hidden) {
+      if (phaseFilter && !summary.milestones.some((m) => m.phase === phaseFilter)) phaseFilter = "";
+      milestonesEl.innerHTML = summary.milestones.map((m) => {
+        const pct = m.total ? Math.round((m.completed / m.total) * 100) : 0;
+        const selected = phaseFilter === m.phase;
+        return `<button type="button" class="dev-milestone-card ${selected ? "is-selected" : ""}" data-dev-phase="${escapeHtml(m.phase)}" aria-pressed="${selected}">
+          <div class="dev-milestone-top"><strong>${escapeHtml(m.phase)}</strong><span>${m.completed}/${m.total}</span></div>
+          <div class="progress-bar"><div class="progress-fill" style="width:${pct}%"></div></div>
+          <small class="muted">${m.active} active · ${m.testing} testing · ${m.blocked} blocked · ${m.paused} paused</small>
+        </button>`;
+      }).join("") || '<p class="muted">No milestones recorded.</p>';
+      if (focusedPhase) {
+        milestonesEl.querySelector(`[data-dev-phase="${CSS.escape(focusedPhase)}"]`)?.focus({ preventScroll: true });
+      }
+    }
   }
 
   const filterBar = $("devTaskControls");
@@ -152,6 +170,7 @@ function renderDevelopmentWorkspace() {
   if (activeView === "roadmap") {
     const needle = taskQuery.trim().toLowerCase();
     const filtered = summary.tasks.filter((t) => {
+      if (phaseFilter && (t.phase || "Unassigned") !== phaseFilter) return false;
       if (taskFilter === "active" && !UNFINISHED.has(t.status)) return false;
       if (taskFilter === "testing" && t.status !== "Testing") return false;
       if (taskFilter === "blocked" && t.status !== "Blocked") return false;
@@ -163,7 +182,7 @@ function renderDevelopmentWorkspace() {
     if (!filtered.some((t) => t.id === selectedTaskId)) selectedTaskId = filtered[0]?.id || "";
     const selected = filtered.find((t) => t.id === selectedTaskId) || null;
     root.innerHTML = `<div class="dev-split">
-      <div class="dev-task-list" role="list">${filtered.map((t) => `
+      <div class="dev-task-list">${filtered.map((t) => `
         <button type="button" class="dev-task-row ${t.id === selectedTaskId ? "is-selected" : ""}" data-dev-task="${escapeHtml(t.id)}" aria-pressed="${t.id === selectedTaskId}">
           <div class="dev-task-row-top"><strong>${escapeHtml(t.id)}</strong>${statusBadge(t.status)}</div>
           <div class="dev-task-title">${escapeHtml(t.title)}</div>
@@ -172,6 +191,9 @@ function renderDevelopmentWorkspace() {
       <aside class="dev-task-detail card" id="devTaskDetail" aria-label="Task details"></aside>
     </div>`;
     renderTaskDetail(selected);
+    if (focusedTask) {
+      root.querySelector(`[data-dev-task="${CSS.escape(focusedTask)}"]`)?.focus({ preventScroll: true });
+    }
   } else if (activeView === "research") {
     root.innerHTML = `<div class="dev-list">${summary.research.map((r) => `
       <article class="card dev-entry-card">
@@ -205,7 +227,10 @@ function renderDevelopmentWorkspace() {
 function detachEngineering() {
   clearTimeout(timer);
   latestSnapshot = null;
+  lastSnapshotAt = null;
   selectedTaskId = "";
+  phaseFilter = "";
+  if ($("devSnapshotTime")) $("devSnapshotTime").textContent = "";
   state.engineering = state.replayFsr = false;
   if (state.replayLab) delete state.replayLab.fsr_replay;
   renderReplayModes();
@@ -232,6 +257,7 @@ async function checkEngineering(epoch) {
     });
     if (epoch !== generation) return;
     latestSnapshot = snapshot;
+    lastSnapshotAt = new Date();
     renderDevelopmentWorkspace();
   } catch {
     if (epoch === generation) detachEngineering();
@@ -289,6 +315,13 @@ export function bindDeveloperMode() {
     activeView = tabs[next].dataset.devView;
     renderDevelopmentWorkspace();
     tabs[next].focus();
+  });
+  $("devMilestones")?.addEventListener("click", (e) => {
+    const card = e.target.closest("[data-dev-phase]");
+    if (!card) return;
+    const phase = card.dataset.devPhase;
+    phaseFilter = phaseFilter === phase ? "" : phase;
+    renderDevelopmentWorkspace();
   });
   $("devTaskFilter")?.addEventListener("change", (e) => {
     taskFilter = e.target.value;

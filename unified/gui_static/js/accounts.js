@@ -9,6 +9,8 @@ import { loadCatalog, switchVehicleView } from "./vehicles.js";
 // post-baseline vehicle observation banner, automation mode controls, and Activity centre.
 
 const MODE_LABELS = { manual: "Manual", prepare: "Prepare", auto: "Auto" };
+let accountsSeq = 0;
+let automationSeq = 0;
 
 export function activeAccountRecord() {
   const accounts = state.accounts?.accounts || [];
@@ -47,10 +49,16 @@ function applyConfigUpdatePreservingDraft(res) {
 }
 
 export async function loadAccounts() {
+  const seq = ++accountsSeq;
   try {
-    state.accounts = await apiFetch("/api/accounts");
+    const accounts = await apiFetch("/api/accounts");
+    if (seq !== accountsSeq) return;
+    state.accounts = accounts;
   } catch {
+    if (seq !== accountsSeq) return;
     state.accounts = null;
+  } finally {
+    if (seq === accountsSeq) state.accountsLoaded = true;
   }
   renderAccountsUI();
 }
@@ -58,9 +66,12 @@ export async function loadAccounts() {
 export async function syncAccounts({ notify = false } = {}) {
   const btn = $("btnSyncAccounts");
   if (btn) btn.disabled = true;
+  const seq = ++accountsSeq;
   try {
     const res = await apiFetch("/api/accounts/sync", { method: "POST", body: {} });
+    if (seq !== accountsSeq) return;
     state.accounts = res.accounts;
+    state.accountsLoaded = true;
     applyConfigUpdatePreservingDraft(res);
     if (res.automation_job?.id) await loadAutomation();
     renderAccountsUI();
@@ -78,7 +89,7 @@ export async function syncAccounts({ notify = false } = {}) {
       }
     }
   } catch (err) {
-    if (notify) toast(`Could not sync Garage: ${err.message}`, "err");
+    if (notify && seq === accountsSeq) toast(`Could not sync Garage: ${err.message}`, "err");
   } finally {
     if (btn) btn.disabled = false;
   }
@@ -86,21 +97,28 @@ export async function syncAccounts({ notify = false } = {}) {
 
 export async function selectAccount(accountId) {
   if (!accountId) return;
+  const seq = ++accountsSeq;
   try {
     const res = await apiFetch("/api/accounts/select", { method: "POST", body: { account_id: accountId } });
+    if (seq !== accountsSeq) return;
     state.accounts = res.accounts;
+    state.accountsLoaded = true;
     renderAccountsUI();
     // Switching accounts updates ownership views ONLY; never touches config or triggers a rebuild.
     renderAll();
   } catch (err) {
-    toast(`Could not switch account: ${err.message}`, "err");
+    if (seq === accountsSeq) toast(`Could not switch account: ${err.message}`, "err");
   }
 }
 
 export async function loadAutomation() {
+  const seq = ++automationSeq;
   try {
-    state.automation = await apiFetch("/api/automation");
+    const automation = await apiFetch("/api/automation");
+    if (seq !== automationSeq) return;
+    state.automation = automation;
   } catch {
+    if (seq !== automationSeq) return;
     state.automation = null;
   }
   renderActivityCentre();
@@ -112,11 +130,14 @@ export async function acknowledgeDiscovery(choice, vehicleDirs = null) {
   const prompt = state.accounts?.discovery_prompt;
   const accountId = prompt?.account_id || acc?.account_id || "";
   if (!accountId) return;
+  const seq = ++accountsSeq;
   try {
     const body = { account_id: accountId, choice };
     if (Array.isArray(vehicleDirs)) body.vehicle_dirs = vehicleDirs;
     const res = await apiFetch("/api/accounts/discovery", { method: "POST", body });
+    if (seq !== accountsSeq) return;
     state.accounts = res.accounts;
+    state.accountsLoaded = true;
     applyConfigUpdatePreservingDraft(res);
     if (res.automation_job?.id) await loadAutomation();
     renderAccountsUI();
@@ -172,7 +193,11 @@ export function renderAccountsUI() {
     const badge = $("accountIdentityBadge");
     const note = $("accountIdentityNote");
     if (badge && note) {
-      if (status === "corrupt") {
+      if (!data && !state.accountsLoaded) {
+        badge.className = "pill-badge pill-neutral";
+        badge.textContent = "Checking EU account…";
+        note.textContent = "Reading saved Garage snapshot…";
+      } else if (status === "corrupt") {
         badge.className = "pill-badge pill-red";
         badge.textContent = "Snapshot invalid";
         note.textContent = "The latest Garage snapshot could not be read. Saved account ownership was kept.";

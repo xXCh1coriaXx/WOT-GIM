@@ -130,14 +130,15 @@ import { renderVehicleHeader, syncVehicleSelectors } from "./vehicles.js";
     return `/api/game-art?kind=${kind}&name=${encodeURIComponent(name)}`;
   }
 
-  function tankCardHtml(t, info, changed, index) {
+  function tankCardHtml(t, info, changed, index, ownedSet = null) {
     const { st, exists, pillClass, pillText } = tankStatusInfo(t);
     const size = exists ? formatBytes(st.size) : "";
     const { amOverride, amScale } = tankEffectiveScales(t);
     const key = escapeHtml(t.key);
     const name = escapeHtml(info.name);
     const quality = (amOverride ? "Custom " : "Default ") + amScale + "×";
-    const label = [info.name, info.roman ? `tier ${info.roman}` : "", info.classLabel.toLowerCase(), changed ? "Unsaved" : pillText, size].filter(Boolean).join(", ");
+    const unowned = Boolean(ownedSet && !ownedSet.has(t.vehicle_dir));
+    const label = [info.name, info.roman ? `tier ${info.roman}` : "", info.classLabel.toLowerCase(), changed ? "Unsaved" : pillText, unowned ? "Not in active snapshot" : "", size].filter(Boolean).join(", ");
     return `
       <article class="vehicle-card">
       <button type="button" class="tank-card ${t.enabled === false ? "is-off" : ""}" data-tank-key="${escapeHtml(t.key)}"
@@ -151,6 +152,7 @@ import { renderVehicleHeader, syncVehicleSelectors } from "./vehicles.js";
         <span class="tank-card-name">${escapeHtml(info.name)}</span>
         <span class="tank-card-status">
           <span class="pill-badge ${changed ? "pill-amber" : pillClass}" data-tank-badge="${key}">${changed ? "Unsaved" : escapeHtml(pillText)}</span>
+          ${unowned ? '<span class="tank-ownership-tag">Not in snapshot</span>' : ""}
           <em>${escapeHtml(size)}</em>
         </span>
       </button>
@@ -254,7 +256,7 @@ import { renderVehicleHeader, syncVehicleSelectors } from "./vehicles.js";
     $("garageSummary").textContent = tanks.length
       ? count + (tanks.length === 1 ? " tank" : " tanks") + (totalBytes ? " · " + formatBytes(totalBytes) + (rows.length === tanks.length ? "" : " total") : "") : "";
     const grid = $("myTanksGrid");
-    const html = rows.length ? rows.slice(0, garageLimit).map(({ t, info, changed }, i) => tankCardHtml(t, info, changed, i)).join("")
+    const html = rows.length ? rows.slice(0, garageLimit).map(({ t, info, changed }, i) => tankCardHtml(t, info, changed, i, ownedSet)).join("")
       : '<p class="muted">' + (tanks.length ? "No tanks match these filters." : "No tanks yet. Add one to get sharper textures in the game.") + '</p>';
     if (grid._cards !== html) {
       const active = document.activeElement;

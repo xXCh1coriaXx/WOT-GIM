@@ -738,7 +738,8 @@ fn main() {
                             .tray_summary()
                             .map(|s| format!("{APP_TITLE} — {s}"))
                             .unwrap_or_else(|| APP_TITLE.to_string());
-                        let _ = tray.set_tooltip(Some(tip));
+                        let truncated: String = tip.chars().take(120).collect();
+                        let _ = tray.set_tooltip(Some(truncated));
                     }
                     if let Some(a) = &active_window {
                         if remember {

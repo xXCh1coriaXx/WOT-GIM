@@ -18,10 +18,13 @@ export const DEFAULT_AUDIO_PREFS = Object.freeze({
 });
 
 const SFX_COOLDOWN_MS = 65;
+const GARAGE_PAGES = new Set(["tanks", "vehicles", "camos", "attachments"]);
 let audioPrefs = { ...DEFAULT_AUDIO_PREFS };
 let ctx = null;
 let lastSfxAt = 0;
 let ambienceNodes = null;
+let ambienceStopTimer = null;
+let noiseBuffer = null;
 let saveTimer = null;
 
 function clamp01(v, fallback) {
@@ -72,6 +75,18 @@ export function shouldPlayNotification(prefs = audioPrefs) {
   return Boolean(prefs && !prefs.muted && prefs.notifications && prefs.notification_volume > 0);
 }
 
+function getNoiseBuffer(ac) {
+  if (noiseBuffer && noiseBuffer.sampleRate === ac.sampleRate) return noiseBuffer;
+  const len = Math.max(1, Math.floor(ac.sampleRate * 0.025));
+  const buf = ac.createBuffer(1, len, ac.sampleRate);
+  const data = buf.getChannelData(0);
+  for (let i = 0; i < len; i += 1) {
+    data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (len * 0.28));
+  }
+  noiseBuffer = buf;
+  return buf;
+}
+
 export function playMechanicalClick(kind = "click") {
   const now = Date.now();
   if (!shouldPlaySfx(audioPrefs, now, lastSfxAt)) return false;
@@ -82,19 +97,35 @@ export function playMechanicalClick(kind = "click") {
     const t = ac.currentTime;
     const osc = ac.createOscillator();
     const gain = ac.createGain();
-    osc.type = kind === "toggle" ? "triangle" : "square";
-    const startFreq = kind === "toggle" ? 210 : 165;
-    const endFreq = kind === "toggle" ? 105 : 72;
+    osc.type = "triangle";
+    const startFreq = kind === "toggle" ? 195 : 155;
+    const endFreq = kind === "toggle" ? 92 : 68;
     osc.frequency.setValueAtTime(startFreq, t);
-    osc.frequency.exponentialRampToValueAtTime(endFreq, t + 0.032);
-    const vol = Math.min(0.14, audioPrefs.sfx_volume * 0.14);
+    osc.frequency.exponentialRampToValueAtTime(endFreq, t + 0.028);
+    const vol = Math.min(0.13, audioPrefs.sfx_volume * 0.13);
     gain.gain.setValueAtTime(0.0001, t);
-    gain.gain.linearRampToValueAtTime(vol, t + 0.004);
-    gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.042);
+    gain.gain.linearRampToValueAtTime(vol, t + 0.003);
+    gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.036);
     osc.connect(gain);
     gain.connect(ac.destination);
     osc.start(t);
-    osc.stop(t + 0.05);
+    osc.stop(t + 0.042);
+
+    // Subtle mechanical latch transient (bandpass-filtered micro-burst).
+    const src = ac.createBufferSource();
+    src.buffer = getNoiseBuffer(ac);
+    const bp = ac.createBiquadFilter();
+    bp.type = "bandpass";
+    bp.frequency.setValueAtTime(kind === "toggle" ? 1950 : 1450, t);
+    bp.Q.setValueAtTime(1.8, t);
+    const nGain = ac.createGain();
+    nGain.gain.setValueAtTime(Math.min(0.055, audioPrefs.sfx_volume * 0.05), t);
+    nGain.gain.exponentialRampToValueAtTime(0.0001, t + 0.022);
+    src.connect(bp);
+    bp.connect(nGain);
+    nGain.connect(ac.destination);
+    src.start(t);
+    src.stop(t + 0.025);
     return true;
   } catch {
     return false;
@@ -129,29 +160,48 @@ export function playNotificationChime(level = "ok") {
   }
 }
 
-function stopAmbience() {
-  if (!ambienceNodes) return;
+function teardownAmbience(nodes) {
+  if (!nodes) return;
   try {
-    ambienceNodes.osc.stop();
-    ambienceNodes.lfo.stop();
-    ambienceNodes.osc.disconnect();
-    ambienceNodes.lfo.disconnect();
-    ambienceNodes.filter.disconnect();
-    ambienceNodes.gain.disconnect();
+    nodes.osc.stop();
+    nodes.lfo.stop();
+    nodes.osc.disconnect();
+    nodes.lfo.disconnect();
+    nodes.filter.disconnect();
+    nodes.gain.disconnect();
   } catch {
     // ignore cleanup errors
   }
+}
+
+function stopAmbience() {
+  if (!ambienceNodes) return;
+  const nodes = ambienceNodes;
   ambienceNodes = null;
+  clearTimeout(ambienceStopTimer);
+  try {
+    const ac = ctx;
+    if (ac && nodes.gain?.gain) {
+      nodes.gain.gain.setTargetAtTime(0.0001, ac.currentTime, 0.035);
+      ambienceStopTimer = setTimeout(() => teardownAmbience(nodes), 140);
+      return;
+    }
+  } catch {
+    // fall back to immediate stop
+  }
+  teardownAmbience(nodes);
 }
 
 export function syncAmbience() {
-  const active = !audioPrefs.muted && audioPrefs.ambience && audioPrefs.ambience_volume > 0 && state.page === "tanks" && !document.hidden;
+  const active = !audioPrefs.muted && audioPrefs.ambience && audioPrefs.ambience_volume > 0
+    && GARAGE_PAGES.has(state.page || "tanks") && !document.hidden;
   if (!active) {
     stopAmbience();
     return false;
   }
   const ac = ensureContext();
   if (!ac) return false;
+  clearTimeout(ambienceStopTimer);
   const targetGain = Math.min(0.06, audioPrefs.ambience_volume * 0.055);
   if (ambienceNodes) {
     try {

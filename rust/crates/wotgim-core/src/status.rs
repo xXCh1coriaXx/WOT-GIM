@@ -528,6 +528,10 @@ pub fn match_garage_snapshot(game_dir: &str) -> Value {
 
         // Merge duplicate vehicle_dir entries instead of overwriting.
         if let Some(existing) = vehicles_out.get_mut(vdir).and_then(|v| v.as_object_mut()) {
+            let ex_name = existing.get("display_name").and_then(|v| v.as_str()).unwrap_or("");
+            if ex_name.is_empty() && !display_name.is_empty() {
+                existing.insert("display_name".into(), Value::String(display_name));
+            }
             let ex_tier = existing.get("tier").and_then(|v| v.as_i64()).unwrap_or(0);
             if tier > ex_tier {
                 existing.insert("tier".into(), json!(tier));

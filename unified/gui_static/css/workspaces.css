@@ -25,7 +25,7 @@
 }
 .graphics-options .option { border-left:3px solid transparent; padding-inline:12px; }
 .graphics-options .inspected { border-left-color:var(--accent); background:linear-gradient(90deg,var(--accent-soft),transparent); }
-.graphics-side { max-height:calc(100vh - 230px); overflow:auto; scrollbar-width:thin; }
+.graphics-side { position:sticky; top:82px; }
 .feature-panel h3, #battleDetails h3 { font:700 26px var(--font-heading); margin:10px 0; }
 .feature-panel p, #battleDetails p { margin-block:12px; }
 .illustration, .wipe, .battle-map { width:100%; aspect-ratio:16/9; object-fit:cover; background-size:cover; background-position:center; }
@@ -125,8 +125,12 @@
 }
 .new-vehicles-notice .action-row { margin:0; }
 .activity-drawer:not(.collapsed) .drawer-body {
-  max-height:280px; overflow-y:auto; scrollbar-width:thin;
+  max-height:min(48vh, 380px); overflow-y:auto; scrollbar-width:thin;
 }
+.activity-drawer:not(.collapsed) .log-tail {
+  min-height:96px;
+}
+#activityNotifBadge { cursor:pointer; }
 .activity-centre {
   display:grid; grid-template-columns:repeat(auto-fit, minmax(280px, 1fr)); gap:14px;
   padding:12px 16px; border-bottom:1px solid var(--border); background:var(--bg-base);
@@ -173,8 +177,13 @@
 }
 .dev-milestone-card {
   padding:10px 12px; background:var(--bg-surface); border:1px solid var(--border);
+  color:var(--text-main); text-align:left; cursor:pointer;
   display:flex; flex-direction:column; gap:6px;
+  transition:border-color 140ms ease, background-color 140ms ease;
 }
+.dev-milestone-card:hover { border-color:var(--border-strong); background:var(--bg-elevated); }
+.dev-milestone-card.is-selected { border-color:var(--accent); background:var(--accent-soft); }
+.dev-phase-pill { margin-bottom:10px; display:flex; align-items:center; gap:8px; }
 .dev-milestone-top { display:flex; justify-content:space-between; gap:8px; font-size:13px; }
 .dev-subnav { display:flex; flex-wrap:wrap; gap:6px; margin-bottom:12px; }
 .dev-subnav .filter-btn.active { border-color:var(--accent); color:var(--accent-hover); background:var(--accent-soft); }
@@ -225,4 +234,20 @@
   .dev-task-detail { position:static; }
   .dev-task-list { max-height:48vh; }
   .audio-vol { width:100%; justify-content:space-between; }
+  .battle-library > div { max-height:none; overflow:visible; }
+  #battleDetails { grid-row:auto; }
+}
+#applyDetailsDialog { width:min(640px, calc(100% - 32px)); }
+.sync-plan-fold { margin-top:6px; }
+.sync-plan-fold summary { cursor:pointer; color:var(--accent-hover); font-size:var(--text-sm); }
+.tab-dot[data-kind="edit"] { background:var(--accent); box-shadow:none; }
+.tab-dot[data-kind="warning"], .tab-dot[data-kind="error"] {
+  width:15px; height:15px; text-align:center; font:700 11px/15px var(--font-sans);
+  color:var(--bg-base); box-shadow:none;
+}
+.tab-dot[data-kind="warning"] { background:var(--amber); }
+.tab-dot[data-kind="error"] { background:var(--red); }
+.tank-ownership-tag {
+  font-size:var(--text-2xs); color:var(--text-dim); padding:1px 6px;
+  border:1px solid var(--border); border-radius:var(--radius-sm);
 }

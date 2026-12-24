@@ -177,14 +177,18 @@ def _collect_account_identity():
         try:
             raw_name = getattr(player, 'name', '') or ''
             if raw_name:
-                name = str(raw_name).strip()[:64]
+                if isinstance(raw_name, bytes):
+                    raw_name = raw_name.decode('utf-8', 'replace')
+                name = raw_name.strip()[:64]
         except Exception:
             name = ''
     try:
         import constants
         raw_realm = getattr(constants, 'CURRENT_REALM', '') or ''
         if raw_realm:
-            realm = str(raw_realm).strip().upper()
+            if isinstance(raw_realm, bytes):
+                raw_realm = raw_realm.decode('utf-8', 'replace')
+            realm = raw_realm.strip().upper()
     except Exception:
         realm = ''
     return {

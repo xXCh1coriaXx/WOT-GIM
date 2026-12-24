@@ -22,6 +22,7 @@ export const state = {
   catalogGarageOnly: true,
   garage: null,
   accounts: null,
+  accountsLoaded: false,
   automation: null,
   vehicleView: "mine",
   catalogReturnTo: "tanks",

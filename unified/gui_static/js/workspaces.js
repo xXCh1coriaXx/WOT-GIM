@@ -1,6 +1,6 @@
 import { $, state, toast } from "./state.js";
 import { apiFetch } from "./api.js";
-import { getGraphicsSchema } from "./graphics_schema.js";
+import { getGraphicsSchema, programOptionKeys, shadowInt } from "./graphics_schema.js";
 import { setDeveloperMode } from "./developer.js";
 import { showPage } from "./shell.js";
 import { showSettingsSection } from "./settings.js";
@@ -46,17 +46,40 @@ function showFeature(row) {
   });
 }
 
+function syncStandardPreset() {
+  const btn = $("btnStandardPreset");
+  const hint = $("standardPresetHint");
+  if (!btn) return;
+  const sh = state.draft?.shadows || {};
+  const active = programOptionKeys().some((key) => Boolean(sh[key]));
+  btn.disabled = !active;
+  if (hint) {
+    hint.textContent = active
+      ? "Turns off all Game program options in your draft."
+      : "No Game program options are enabled in your draft.";
+  }
+}
+
 function bindFeatures() {
   const page = $("panel-shadows");
-  const selectFirst = () => showFeature(page.querySelector('.graphics-options > [role="tabpanel"]:not([hidden]) .option:not([hidden])'));
+  const selectFirst = () => {
+    showFeature(page.querySelector('.graphics-options > [role="tabpanel"]:not([hidden]) .option:not([hidden])'));
+    syncStandardPreset();
+  };
   const keys = new Set(getGraphicsSchema(state).options.map(o => o.key));
   for (const row of page.querySelectorAll("[data-option]")) {
     if (!keys.has(row.dataset.option)) { row.hidden = true; continue; }
+    let hoverTimer = null;
     const select = () => { if (!row.classList.contains("inspected")) showFeature(row); };
     row.addEventListener("focusin", select);
-    row.addEventListener("pointerenter", select);
     row.addEventListener("click", select);
+    row.addEventListener("pointerenter", () => {
+      clearTimeout(hoverTimer);
+      hoverTimer = setTimeout(select, 140);
+    });
+    row.addEventListener("pointerleave", () => clearTimeout(hoverTimer));
   }
+  page.addEventListener("change", syncStandardPreset);
   $("graphicsNav").addEventListener("click", selectFirst);
   selectFirst();
   const dialog = $("textureComparison");
@@ -79,6 +102,7 @@ export function bindWorkspaces(ui) {
   bindFeatures();
   const mode = $("interfaceMode");
   let standard = ui.interface_mode || (ui.first_launch ? "simple" : "advanced");
+  let syncGuideForMode = () => {};
   const sync = () => {
     mode.value = state.developerMode ? "developer" : standard;
     document.documentElement.dataset.mode = mode.value;
@@ -87,6 +111,7 @@ export function bindWorkspaces(ui) {
       || Object.values(cfg?.paths || {}).some(Boolean);
     $("hiddenSettings").textContent = (custom ? "Custom hardware or folder settings are active. " : "") +
       "Choose Advanced above to edit processing and folder overrides.";
+    syncGuideForMode();
   };
   sync();
   mode.addEventListener("mode-synced", sync);
@@ -107,7 +132,7 @@ export function bindWorkspaces(ui) {
   $("tab-settings").addEventListener("click", sync);
   if (!ui.first_launch) return;
   const welcome = $("welcome");
-  const steps = [
+  const allSteps = [
     ["game", "Check the EU game folder and version."],
     ["advanced", "Review hardware and processing options."],
     ["graphics", "Choose effects and compare captures."],
@@ -116,17 +141,42 @@ export function bindWorkspaces(ui) {
     ["app", "Choose your palette and startup preferences."],
   ];
   let step = -1;
+  let currentStepId = "";
+  const activeSteps = () => (standard === "simple" && !state.developerMode
+    ? allSteps.filter(([id]) => id !== "advanced")
+    : allSteps);
   const finish = () => { $("setupTrack").hidden = true; };
-  const advance = () => {
-    if (++step === steps.length) { finish(); showPage("tanks"); return; }
+  const renderStep = ({ navigate = true } = {}) => {
+    const steps = activeSteps();
+    if (step >= steps.length) { finish(); if (navigate) showPage("tanks"); return; }
+    if (step < 0) step = 0;
     const [section, hint] = steps[step];
+    currentStepId = section;
     $("setupTrack").hidden = false;
     $("setupStep").textContent = (step + 1) + " / " + steps.length + "   " + hint;
+    if ($("prevSetup")) $("prevSetup").hidden = step === 0;
     $("nextSetup").textContent = step === steps.length - 1 ? "Go to Garage" : "Next";
-    showPage(section === "graphics" ? "shadows" : "settings");
-    if (section !== "graphics") showSettingsSection(section);
-    window.scrollTo(0, 0);
+    if (navigate) {
+      showPage(section === "graphics" ? "shadows" : "settings");
+      if (section !== "graphics") showSettingsSection(section);
+      window.scrollTo(0, 0);
+    }
   };
+  syncGuideForMode = () => {
+    const track = $("setupTrack");
+    if (!track || track.hidden || step < 0) return;
+    const steps = activeSteps();
+    const kept = currentStepId ? steps.findIndex(([id]) => id === currentStepId) : -1;
+    if (kept >= 0) {
+      step = kept;
+      renderStep({ navigate: false });
+    } else {
+      step = Math.min(step, steps.length - 1);
+      renderStep({ navigate: true });
+    }
+  };
+  const advance = () => { step += 1; renderStep(); };
+  if ($("prevSetup")) $("prevSetup").onclick = () => { if (step > 0) { step -= 1; renderStep(); } };
   $("nextSetup").onclick = advance;
   $("stopSetup").onclick = finish;
   const client = state.status?.client;

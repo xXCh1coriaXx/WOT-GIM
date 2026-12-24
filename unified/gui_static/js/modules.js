@@ -13,8 +13,9 @@ export function registerModule(id, definition) {
 
 const onOff = value => value ? "On" : "Off";
 registerModule("graphics", {
+  page: "shadows",
+  sectionLabel: "Graphics",
   controls: () => getGraphicsSchema(state).options,
-  visible: opt => Boolean($(opt.dom_id)?.getClientRects().length),
   dependencies: (opt, cfg) => (opt.requires || []).map(key => {
     const parent = getGraphicsSchema(state).options.find(entry => entry.key === key);
     return { label: parent?.label || key, enabled: cfg.shadows?.[key] ?? parent?.default };
@@ -25,8 +26,9 @@ registerModule("graphics", {
   },
 });
 registerModule("garage", {
+  page: "tanks",
+  sectionLabel: "Garage",
   controls: () => state.draft.tanks || [],
-  visible: tank => Boolean(document.querySelector('[data-upscale="' + CSS.escape(tank.key) + '"]')?.getClientRects().length),
   dependencies: tank => tank.am_scale == null ? [{ label: "Global quality", enabled: true }] : [],
   preview(tank, cfg) {
     const row = cfg.tanks?.find(t => t.key === tank.key);
@@ -38,12 +40,13 @@ registerModule("garage", {
 });
 
 registerModule("processing", {
+  page: "settings",
+  sectionLabel: "Settings",
   controls: () => [
     { key: "compute_mode", label: "Processing", id: "cfgComputeMode" },
     { key: "gpu_id", label: "Graphics card index", id: "cfgGpuId" },
     { key: "e_cores_only", label: "Efficient cores only", id: "cfgECoresOnly" },
   ],
-  visible: control => Boolean($(control.id)?.getClientRects().length),
   dependencies: () => [],
   preview: (control, cfg) => cfg[control.key] ?? "Default",
 });
@@ -58,7 +61,8 @@ export function reviewControls() {
       if (before === after) continue;
       const label = module.label?.(control) || control.label || control.key;
       const missing = module.dependencies(control, state.draft).filter(d => !d.enabled).map(d => d.label);
-      const context = (module.visible(control) ? "" : " (outside this view)")
+      const offPage = module.page && state.page && module.page !== state.page;
+      const context = (offPage && module.sectionLabel ? ` (${module.sectionLabel})` : "")
         + (missing.length ? " (requires " + missing.join(", ") + ")" : "");
       changes.push(label + context + " · " + before + " → " + after);
     }

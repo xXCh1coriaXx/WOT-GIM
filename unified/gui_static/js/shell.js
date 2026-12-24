@@ -311,10 +311,18 @@ function renderReview(model) {
   const controls = reviewControls();
   const groups = [...model.groups];
   if (controls.length) groups.unshift({ label: "Changed controls", items: controls });
+  const renderItems = (group) => {
+    if (group.items.length <= 8 || group.label === "Changed controls" || group.label === "Your edits" || group.cls === "warn") {
+      return `<ul>${group.items.map((item) => `<li>${escapeHtml(item)}</li>`).join("")}</ul>`;
+    }
+    const head = group.items.slice(0, 4).map((item) => `<li>${escapeHtml(item)}</li>`).join("");
+    const rest = group.items.slice(4).map((item) => `<li>${escapeHtml(item)}</li>`).join("");
+    return `<ul>${head}</ul><details class="sync-plan-fold"><summary>Show remaining ${group.items.length - 4} items</summary><ul>${rest}</ul></details>`;
+  };
   $("applyDetailsBody").innerHTML = groups.map((group) => `
     <section class="sync-plan-group ${group.cls || ""}">
       <h4>${escapeHtml(group.label)} <span class="muted">(${group.items.length})</span></h4>
-      <ul>${group.items.map((item) => `<li>${escapeHtml(item)}</li>`).join("")}</ul>
+      ${renderItems(group)}
     </section>`).join("") || '<p class="muted">Nothing to do.</p>';
 }
 
@@ -621,7 +629,7 @@ export function setDrawerOpen(open) {
   state.drawerCollapsed = !open;
   if (open) flushPendingLog();
   $("activityDrawer").classList.toggle("collapsed", !open);
-  $("btnToggleDrawer").textContent = open ? "Hide log" : "Show log";
+  $("btnToggleDrawer").textContent = open ? "Hide activity & log" : "Activity & log";
   $("btnToggleDrawer").setAttribute("aria-expanded", String(open));
   $("btnClearLog").hidden = !open;
   $("logTail").setAttribute("aria-live", open ? "polite" : "off");
@@ -673,6 +681,7 @@ const APPLY_ACTIONS = {
 };
 
 function bindApplyArea() {
+  $("activityNotifBadge")?.addEventListener("click", () => setDrawerOpen(true));
   $("verifyApply").addEventListener("click", () => {
     if (state.gameRunning !== false || state.jobRunning) return;
     $("verifyDialog").close();

@@ -11,7 +11,7 @@ use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -859,6 +859,21 @@ fn emit_notification(state: &ServerState, level: &str, title: &str, message: &st
     }
 }
 
+static DELTA_JOB_SEQ: AtomicU64 = AtomicU64::new(1);
+
+fn safe_delta_token(raw: &str) -> String {
+    let cleaned: String = raw
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
+        .take(64)
+        .collect();
+    if cleaned.is_empty() {
+        format!("delta-{}", DELTA_JOB_SEQ.fetch_add(1, Ordering::Relaxed))
+    } else {
+        cleaned
+    }
+}
+
 fn start_or_pause_delta_job(
     state: &Arc<ServerState>,
     cfg: &Value,
@@ -898,8 +913,13 @@ fn start_or_pause_delta_job(
                 .to_string()
         })
         .collect();
-    let job_id = existing_job_id
-        .unwrap_or_else(|| format!("auto-{}-{}", unix_now(), clean_keys.join("_")));
+    let job_id = existing_job_id.unwrap_or_else(|| {
+        let mut hasher = Sha256::new();
+        hasher.update(clean_keys.join("\n").as_bytes());
+        let digest = hex_lower(&hasher.finalize());
+        let seq = DELTA_JOB_SEQ.fetch_add(1, Ordering::Relaxed);
+        format!("auto-{}-{}-{}", unix_now(), &digest[..8], seq)
+    });
 
     let pause = |code: &str, reason: &str| -> Value {
         let mut m = Map::new();
@@ -978,9 +998,10 @@ fn start_or_pause_delta_job(
         Ok(c) => c,
         Err(reason) => return pause("missing_applied_baseline", &format!("Paused: {reason}")),
     };
+    let safe_id = safe_delta_token(&job_id);
     let tmp_cfg_path = state
         .data_root
-        .join(format!(".delta-{job_id}.json"));
+        .join(format!(".delta-{safe_id}.json"));
     if let Err(e) = save_config_atomic(&tmp_cfg_path, &isolated_cfg) {
         return pause("isolation_failed", &format!("Paused: could not isolate config: {e}"));
     }
@@ -2441,31 +2462,34 @@ fn handle_mutating(
         }
 
         ("POST", "/api/accounts/discovery") => {
-            let _lock = config_io_lock().lock().unwrap_or_else(|e| e.into_inner());
-            let cfg = match load_canonical_config(&state.config_path) {
-                Ok(c) => c,
-                Err(err) => return send_json(stream, 400, &json!({"error": err}), false, close),
-            };
-            let aid = payload.get("account_id").and_then(|v| v.as_str()).unwrap_or("");
-            let choice = payload.get("choice").and_then(|v| v.as_str()).unwrap_or("");
-            let filter_dirs: Option<Vec<String>> = payload
-                .get("vehicle_dirs")
-                .and_then(|v| v.as_array())
-                .map(|arr| {
-                    arr.iter()
-                        .filter_map(|x| x.as_str().map(|s| s.to_string()))
-                        .collect()
-                });
-            let ack = match acknowledge_account_discovery(
-                &state.data_root,
-                aid,
-                choice,
-                filter_dirs.as_deref(),
-                &cfg,
-                &state.config_path,
-            ) {
-                Ok(a) => a,
-                Err(e) => return send_json(stream, 400, &json!({"error": e}), false, close),
+            let (cfg, ack) = {
+                let _lock = config_io_lock().lock().unwrap_or_else(|e| e.into_inner());
+                let cfg = match load_canonical_config(&state.config_path) {
+                    Ok(c) => c,
+                    Err(err) => return send_json(stream, 400, &json!({"error": err}), false, close),
+                };
+                let aid = payload.get("account_id").and_then(|v| v.as_str()).unwrap_or("");
+                let choice = payload.get("choice").and_then(|v| v.as_str()).unwrap_or("");
+                let filter_dirs: Option<Vec<String>> = payload
+                    .get("vehicle_dirs")
+                    .and_then(|v| v.as_array())
+                    .map(|arr| {
+                        arr.iter()
+                            .filter_map(|x| x.as_str().map(|s| s.to_string()))
+                            .collect()
+                    });
+                let ack = match acknowledge_account_discovery(
+                    &state.data_root,
+                    aid,
+                    choice,
+                    filter_dirs.as_deref(),
+                    &cfg,
+                    &state.config_path,
+                ) {
+                    Ok(a) => a,
+                    Err(e) => return send_json(stream, 400, &json!({"error": e}), false, close),
+                };
+                (cfg, ack)
             };
             let next_cfg = ack.updated_config.clone().unwrap_or_else(|| cfg.clone());
             let (auto_mode, _, _) = read_automation_prefs(&next_cfg);

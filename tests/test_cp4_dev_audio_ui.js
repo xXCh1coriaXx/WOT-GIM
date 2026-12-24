@@ -55,3 +55,20 @@ test("developer.js contains zero board mutation operations and wires roving tab 
     assert.equal(src.includes(key), true, `Missing ${key} navigation in developer.js`);
   }
 });
+
+test("CP4 polish: welcome mode excludes developer, setupTrack has Back, drawer advertises Activity & log, review drops DOM visibility wording", () => {
+  const html = fs.readFileSync(path.join(import.meta.dirname, "..", "unified", "gui_static", "index.html"), "utf8");
+  const welcomeMatch = html.match(/<select[^>]*id="welcomeMode"[^>]*>([\s\S]*?)<\/select>/);
+  assert.ok(welcomeMatch, "welcomeMode select missing");
+  assert.equal(welcomeMatch[1].includes('value="developer"'), false);
+  assert.equal(html.includes('id="prevSetup"'), true);
+  assert.equal(html.includes('id="devSnapshotTime"'), true);
+  assert.match(html, /id="btnToggleDrawer"[^>]*>Activity &amp; log<\/button>/);
+
+  const modulesSrc = fs.readFileSync(path.join(import.meta.dirname, "..", "unified", "gui_static", "js", "modules.js"), "utf8");
+  assert.equal(modulesSrc.includes("outside this view"), false);
+
+  const developerSrc = fs.readFileSync(path.join(import.meta.dirname, "..", "unified", "gui_static", "js", "developer.js"), "utf8");
+  assert.match(developerSrc, /milestonesEl\.hidden\s*=\s*activeView\s*!==\s*"roadmap"/);
+  assert.equal(developerSrc.includes("data-dev-phase"), true);
+});

@@ -316,7 +316,12 @@ impl JobManager {
         self.emit("queue", &queue_snap);
         let mgr = self.clone();
         thread::spawn(move || {
-            let outcome = mgr.run_worker_thread_result(job_id, label, config_path, worker_args);
+            let outcome = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                mgr.run_worker_thread_result(job_id, label, config_path, worker_args)
+            })) {
+                Ok(res) => res,
+                Err(_) => (false, false, "Worker thread panicked.".to_string()),
+            };
             if let Some(hook) = on_finish {
                 hook(outcome.0, outcome.1, &outcome.2);
             }

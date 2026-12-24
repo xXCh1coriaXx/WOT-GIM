@@ -8,8 +8,9 @@ use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 pub const STALE_SNAPSHOT_SECONDS: i64 = 90 * 24 * 60 * 60;
 pub const FUTURE_CLOCK_SKEW_SECONDS: i64 = 24 * 60 * 60;
@@ -18,6 +19,11 @@ pub const VALID_NEW_VEHICLE_POLICIES: &[&str] = &["ask", "enable", "skip"];
 
 static ACCOUNTS_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
 static AUTOMATION_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+static ID_SEQ: AtomicU64 = AtomicU64::new(1);
+
+fn next_id_seq() -> u64 {
+    ID_SEQ.fetch_add(1, Ordering::Relaxed)
+}
 
 fn accounts_lock() -> &'static Mutex<()> {
     ACCOUNTS_LOCK.get_or_init(|| Mutex::new(()))
@@ -126,8 +132,9 @@ pub fn parse_account_identity(snapshot: Option<&Value>) -> AccountIdentity {
         .collect();
 
     let id_low = raw_id.to_ascii_lowercase();
+    let stripped_id = id_low.strip_prefix("eu:").unwrap_or(&id_low);
     if matches!(
-        id_low.as_str(),
+        stripped_id,
         "" | "0" | "none" | "null" | "unknown" | "nan"
     ) || !is_valid_account_id_chars(&raw_id)
     {
@@ -243,15 +250,27 @@ fn write_json_atomic(path: &Path, value: &Value) -> Result<(), String> {
     }
     let serialized = serde_json::to_string_pretty(value)
         .map_err(|e| format!("Could not serialize JSON: {e}"))?;
-    let tmp = path.with_extension(format!("json.{}.tmp", std::process::id()));
+    let tmp = path.with_extension(format!("json.{}.{}.tmp", std::process::id(), next_id_seq()));
     fs::write(&tmp, serialized.as_bytes())
         .map_err(|e| format!("Could not write {}: {e}", tmp.display()))?;
-    if fs::rename(&tmp, path).is_err() {
-        fs::copy(&tmp, path)
-            .map_err(|e| format!("Could not replace {}: {e}", path.display()))?;
-        let _ = fs::remove_file(&tmp);
+    let mut last_err = None;
+    for attempt in 0..4 {
+        match fs::rename(&tmp, path) {
+            Ok(()) => return Ok(()),
+            Err(e) => {
+                last_err = Some(e);
+                if attempt < 3 {
+                    std::thread::sleep(Duration::from_millis(15));
+                }
+            }
+        }
     }
-    Ok(())
+    let _ = fs::remove_file(&tmp);
+    Err(format!(
+        "Could not replace {}: {}",
+        path.display(),
+        last_err.map(|e| e.to_string()).unwrap_or_default()
+    ))
 }
 
 fn load_json_object(path: &Path) -> Option<Map<String, Value>> {
@@ -377,7 +396,7 @@ pub fn push_notification(
     let mut state = load_automation_state(data_root);
     let now = unix_now();
     let arr = state.get_mut("notifications").and_then(|v| v.as_array_mut())?;
-    let id = format!("notif-{}-{}", now, arr.len() + 1);
+    let id = format!("notif-{}-{}", now, next_id_seq());
     let item = json!({
         "id": id,
         "level": level,
@@ -410,7 +429,7 @@ pub fn record_automation_job(
         .and_then(|v| v.as_str())
         .filter(|s| !s.is_empty())
         .map(|s| s.to_string())
-        .unwrap_or_else(|| format!("auto-{}-{}", now, arr.len() + 1));
+        .unwrap_or_else(|| format!("auto-{}-{}", now, next_id_seq()));
     job.insert("id".into(), Value::String(id.clone()));
     job.entry("created_at".to_string()).or_insert(json!(now));
     job.insert("updated_at".into(), json!(now));
@@ -726,7 +745,9 @@ pub fn sync_snapshot_into_accounts(
 
     let updated_at = snap
         .get("updated_at")
-        .and_then(|v| v.as_i64())
+        .filter(|v| !v.is_boolean())
+        .and_then(|v| v.as_i64().or_else(|| v.as_f64().map(|f| f as i64)))
+        .filter(|&n| n > 0)
         .unwrap_or(now);
 
     // Deduplicate vehicles within the snapshot by vehicle_dir.
@@ -830,14 +851,15 @@ pub fn sync_snapshot_into_accounts(
         }
         let prev_updated = acc
             .get("snapshot_updated_at")
-            .and_then(|v| v.as_i64())
+            .filter(|v| !v.is_boolean())
+            .and_then(|v| v.as_i64().or_else(|| v.as_f64().map(|f| f as i64)))
             .unwrap_or(0);
-        // Never regress stored ownership to an older snapshot.
-        let accept_inventory = !stale && updated_at >= prev_updated
-            || acc["vehicles"]
-                .as_object()
-                .map(|m| m.is_empty())
-                .unwrap_or(true);
+        let is_empty = acc["vehicles"]
+            .as_object()
+            .map(|m| m.is_empty())
+            .unwrap_or(true);
+        // Never regress stored ownership to an older or stale snapshot.
+        let accept_inventory = !stale && (updated_at >= prev_updated || is_empty);
         if accept_inventory {
             acc.insert("last_synced_at".into(), json!(now));
             acc.insert("snapshot_updated_at".into(), json!(updated_at));
@@ -1342,6 +1364,9 @@ mod tests {
         let ru = json!({"version": 1, "account_id": "51234", "account_realm": "RU", "vehicles": []});
         assert_eq!(parse_account_identity(Some(&ru)).status, "unsupported_region");
 
+        let bare_prefix = json!({"version": 1, "account_id": "eu:", "account_realm": "EU", "vehicles": []});
+        assert_eq!(parse_account_identity(Some(&bare_prefix)).status, "missing");
+
         let eu = json!({"version": 1, "account_id": "51234", "account_realm": "eu", "account_name": "Ace", "vehicles": []});
         let id = parse_account_identity(Some(&eu));
         assert!(id.reliable);
@@ -1419,6 +1444,55 @@ mod tests {
         let sum = build_accounts_summary(&root, &cfg2, "ok", &parse_account_identity(Some(&snap_b)), false, "");
         assert_eq!(sum["discovery_prompt"]["known_count"], 1);
         assert_eq!(sum["discovery_prompt"]["new_count"], 1);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn rejects_stale_or_older_float_snapshot_and_generates_unique_ids_at_cap() {
+        let root = temp_dir("guards");
+        let now = unix_now();
+        let cfg = json!({"schema_version": 1, "game_dir": "C:\\WoT", "tanks": [], "shadows": {}});
+
+        // Stale snapshot must not populate an empty account.
+        let stale_snap = json!({
+            "version": 1, "account_id": "333", "account_realm": "EU", "updated_at": now - STALE_SNAPSHOT_SECONDS - 10,
+            "vehicles": [{"vehicle_dir": "R45_IS-7", "display_name": "IS-7", "nation_tag": "ussr", "tier": 10}],
+        });
+        let res_stale = sync_snapshot_into_accounts(&root, Some(&stale_snap), "ok", &cfg);
+        assert!(res_stale.stale);
+        let st = load_accounts_state(&root);
+        assert!(st["accounts"]["eu:333"]["vehicles"].as_object().unwrap().is_empty());
+
+        // Newer float timestamp followed by older float timestamp must not regress.
+        let fresh_snap = json!({
+            "version": 1, "account_id": "333", "account_realm": "EU", "updated_at": (now - 10) as f64 + 0.5,
+            "vehicles": [{"vehicle_dir": "R45_IS-7", "display_name": "IS-7", "nation_tag": "ussr", "tier": 10}],
+        });
+        sync_snapshot_into_accounts(&root, Some(&fresh_snap), "ok", &cfg);
+        let older_snap = json!({
+            "version": 1, "account_id": "333", "account_realm": "EU", "updated_at": (now - 100) as f64 + 0.25,
+            "vehicles": [{"vehicle_dir": "G42_Maus", "display_name": "Maus", "nation_tag": "germany", "tier": 10}],
+        });
+        sync_snapshot_into_accounts(&root, Some(&older_snap), "ok", &cfg);
+        let st2 = load_accounts_state(&root);
+        let vehs = st2["accounts"]["eu:333"]["vehicles"].as_object().unwrap();
+        assert!(vehs.contains_key("R45_IS-7"));
+        assert!(!vehs.contains_key("G42_Maus"));
+
+        // Rapid job/notification insertion beyond cap must keep distinct IDs.
+        let mut job_ids = BTreeSet::new();
+        for i in 0..55 {
+            let mut m = Map::new();
+            m.insert("status".into(), json!("done"));
+            m.insert("labels".into(), json!([format!("T{i}")]));
+            let rec = record_automation_job(&root, m).unwrap();
+            job_ids.insert(rec["id"].as_str().unwrap().to_string());
+            push_notification(&root, "ok", "Title", &format!("Msg {i}"), true);
+        }
+        assert_eq!(job_ids.len(), 55);
+        let auto_st = load_automation_state(&root);
+        assert_eq!(auto_st["jobs"].as_array().unwrap().len(), 50);
+        assert_eq!(auto_st["notifications"].as_array().unwrap().len(), 40);
         let _ = fs::remove_dir_all(&root);
     }
 }

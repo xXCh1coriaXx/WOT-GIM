@@ -98,7 +98,7 @@
       </div>
       <div id="setupTrack" class="card" hidden>
         <span id="setupStep"></span>
-        <button class="btn" id="stopSetup">Exit guide</button><button class="btn btn-go" id="nextSetup">Next</button>
+        <button type="button" class="btn btn-secondary" id="prevSetup" hidden>Back</button><button type="button" class="btn" id="stopSetup">Exit guide</button><button type="button" class="btn btn-go" id="nextSetup">Next</button>
       </div>
       <!-- Garage -->
       <section class="tab-panel active" id="panel-tanks" role="tabpanel" aria-labelledby="tab-tanks">
@@ -121,7 +121,7 @@
         <section aria-labelledby="garageTitle" class="garage-fleet">
           <div class="account-bar" id="accountBar" role="region" aria-label="EU account ownership">
             <div class="account-bar-main">
-              <span class="pill-badge pill-neutral" id="accountIdentityBadge">Ownership unknown</span>
+              <span class="pill-badge pill-neutral" id="accountIdentityBadge">Checking EU account…</span>
               <label class="field-inline" for="accountSelect"><span>EU account</span>
                 <select id="accountSelect" class="select select-sm" disabled>
                   <option value="">No EU account synced yet</option>
@@ -1132,6 +1132,7 @@
           </div>
           <div class="dev-banner-actions">
             <span class="pill-badge pill-neutral">Read-only · MCP authoritative</span>
+            <span class="muted" id="devSnapshotTime"></span>
             <button type="button" class="btn btn-secondary btn-sm" id="btnDevRefresh">Refresh snapshot</button>
           </div>
         </div>
@@ -1171,7 +1172,7 @@
           </div>
           <div class="drawer-controls">
             <button type="button" class="btn btn-ghost btn-xs" id="btnClearLog" hidden>Clear</button>
-            <button type="button" class="btn btn-ghost btn-xs" id="btnToggleDrawer" aria-expanded="false" aria-controls="drawerBody">Show log</button>
+            <button type="button" class="btn btn-ghost btn-xs" id="btnToggleDrawer" aria-expanded="false" aria-controls="drawerBody">Activity &amp; log</button>
           </div>
         </div>
 
@@ -1295,7 +1296,7 @@
     <h2 id="welcomeTitle">Welcome to WOT G.I.M.</h2>
     <p id="detectedGame"></p>
     <p>Set up graphics, vehicle textures, storage and appearance. Changes to the game wait for Apply.</p>
-    <label>Interface mode <select class="select" id="welcomeMode"><option value="simple">Simple</option><option value="advanced">Advanced</option><option value="developer">Developer</option></select></label>
+    <label>Interface mode <select class="select" id="welcomeMode"><option value="simple">Simple</option><option value="advanced">Advanced</option></select></label>
     <div class="action-row"><button class="btn btn-go" data-start="guide">Guided setup</button><button class="btn" data-start="shadows">Open Graphics</button><button class="btn" data-start="tanks">Skip to Garage</button></div>
   </dialog>
   <dialog class="modal details-dialog" id="qualityDialog" aria-labelledby="qualityTitle">

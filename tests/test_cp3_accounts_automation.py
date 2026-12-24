@@ -1,7 +1,6 @@
 """End-to-end Checkpoint 3 tests against the rebuilt Rust host and isolated scratch fixtures."""
 
 import json
-import os
 import tempfile
 import time
 import unittest
