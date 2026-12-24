@@ -44,7 +44,7 @@
 .settings-page, .studio-line { margin-top:18px; }
 .battle-library { display:grid; grid-template-columns:minmax(0,1.8fr) minmax(325px,1fr); align-items:start; gap:20px; }
 .battle-library:has(#battleDetails[hidden]) { grid-template-columns:1fr; }
-#battleDetails { position:sticky; top:145px; max-height:calc(100vh - 285px); overflow:auto; }
+#battleDetails { position:sticky; top:100px; max-height:calc(100vh - 220px); overflow:auto; }
 .battle-map { display:block; margin-bottom:20px; max-height:29vh; }
 .replay-row[aria-pressed=true] { border-color:var(--accent); box-shadow:inset 4px 0 var(--accent); background:var(--accent-soft); }
 .replay-toolbar { top:64px; }
@@ -234,8 +234,6 @@
   .dev-task-detail { position:static; }
   .dev-task-list { max-height:48vh; }
   .audio-vol { width:100%; justify-content:space-between; }
-  .battle-library > div { max-height:none; overflow:visible; }
-  #battleDetails { grid-row:auto; }
 }
 #applyDetailsDialog { width:min(640px, calc(100% - 32px)); }
 .sync-plan-fold { margin-top:6px; }
