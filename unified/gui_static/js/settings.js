@@ -843,7 +843,7 @@ export function bindSettings() {
   });
 
   const onSettingsEdit = (e) => {
-    if (["cfgDeveloperMode", "shDiagnosticLogs", "accentPalette"].includes(e.target.id)) return;
+    if (["cfgDeveloperMode", "shDiagnosticLogs"].includes(e.target.id) || e.target.name === "accent") return;
     if (e.target.matches("input, select")) {
       if (e.target.id === "cfgCustomFolders") $("customFoldersGroup").hidden = !e.target.checked;
       syncSettingsFormToDraft();

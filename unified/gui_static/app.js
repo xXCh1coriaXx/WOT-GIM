@@ -230,7 +230,7 @@ import { bindComparisonDialog } from "/static/comparison.js";
       loadAutomation();
       bindWorkspaces(boot.uiState || {});
       replaceHistoryState();
-      setBootStep("render", "done", "Ready");
+      setBootStep("render", "done");
     } finally {
       setReloading(false);
       if (document.documentElement.classList.contains("booting")) {

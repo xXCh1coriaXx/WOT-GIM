@@ -75,6 +75,11 @@ impl Drop for ConnGuard {
 pub trait HostCallbacks: Send + Sync {
     fn activate_window(&self) -> bool;
     fn request_quit(&self);
+    /// The user already confirmed in the page, so quit without the native prompts.
+    fn quit_confirmed(&self) {
+        self.request_quit();
+    }
+    fn hide_to_tray(&self) {}
     fn browse_folder(&self, initial_dir: &str, title: &str) -> String;
     fn browse_replay(&self, initial_dir: &str) -> String;
     fn notify(&self, _title: &str, _message: &str) {}
@@ -3027,10 +3032,20 @@ fn handle_mutating(
         ("POST", "/api/shutdown") => {
             let ok = send_json(stream, 200, &json!({"ok": true}), false, true);
             let cb = state.callbacks.clone();
+            let confirmed = payload.get("confirmed").and_then(Value::as_bool) == Some(true);
             thread::spawn(move || {
-                cb.request_quit();
+                if confirmed {
+                    cb.quit_confirmed();
+                } else {
+                    cb.request_quit();
+                }
             });
             ok
+        }
+
+        ("POST", "/api/window/tray") => {
+            state.callbacks.hide_to_tray();
+            send_json(stream, 200, &json!({"ok": true}), false, close)
         }
 
         _ => send_json(stream, 404, &json!({"error": "Not found"}), false, close),

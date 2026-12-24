@@ -966,9 +966,9 @@
             <section class="settings-section" id="spanel-app" role="tabpanel" aria-labelledby="stab-app" hidden>
               <h2>App</h2>
               <section class="card">
-                <label class="field-inline" for="accentPalette"><span>Accent palette</span>
-                  <select class="select" id="accentPalette"></select>
-                </label>
+                <fieldset class="swatches" id="accentPalette">
+                  <legend>Accent colour</legend>
+                </fieldset>
               </section>
               <section class="card" aria-labelledby="appStartTitle">
                 <h3 class="card-title" id="appStartTitle">Start</h3>
@@ -1316,6 +1316,18 @@
     </form>
   </dialog>
 
+  <dialog class="modal confirm-dialog" id="closeDialog" aria-labelledby="closeTitle" aria-describedby="closeText">
+    <form method="dialog" class="confirm-form">
+      <div class="modal-header"><h3 id="closeTitle">Quit WOT G.I.M?</h3></div>
+      <div class="modal-body"><p id="closeText"></p></div>
+      <div class="modal-footer">
+        <button type="submit" value="" class="btn btn-secondary btn-sm" id="btnCloseCancel" autofocus>Cancel</button>
+        <button type="submit" value="tray" class="btn btn-secondary btn-sm" id="btnCloseTray">Keep in tray</button>
+        <button type="submit" value="quit" class="btn btn-danger btn-sm" id="btnCloseQuit">Quit</button>
+      </div>
+    </form>
+  </dialog>
+
   <dialog id="welcome" class="modal" aria-labelledby="welcomeTitle">
     <div class="garage-kicker">World of Tanks · EU</div>
     <h2 id="welcomeTitle">Welcome to WOT G.I.M.</h2>
@@ -1341,6 +1353,9 @@
       <form method="dialog"><button class="btn btn-ghost btn-sm" aria-label="Close">✕</button></form>
     </div>
     <div class="modal-body" id="applyDetailsBody"></div>
+    <div class="modal-footer">
+      <button type="button" class="btn btn-go" id="btnReviewApply" hidden>Apply to game</button>
+    </div>
   </dialog>
 
   <dialog class="modal details-dialog" id="verifyDialog" aria-labelledby="verifyDialogTitle">

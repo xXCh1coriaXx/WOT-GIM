@@ -324,6 +324,24 @@ function renderReview(model) {
       <h4>${escapeHtml(group.label)} <span class="muted">(${group.items.length})</span></h4>
       ${renderItems(group)}
     </section>`).join("") || '<p class="muted">Nothing to do.</p>';
+  const apply = model.buttons.find((button) => button.id === "apply");
+  $("btnReviewApply").hidden = !apply;
+  $("btnReviewApply").disabled = Boolean(apply?.disabled);
+}
+
+// The window's ✕ and Tools → Quit. Cancel is focused; Escape also cancels.
+export function askClose({ tray = false, job = false, dirty = false } = {}) {
+  const dialog = $("closeDialog");
+  if (dialog.open) return Promise.resolve("");
+  $("closeText").textContent = [
+    job ? "A build is still running. Quitting cancels it." : "",
+    dirty ? "Changes you haven't saved will be lost." : "",
+    tray && job ? "Keep in tray lets the build finish in the background." : "",
+  ].filter(Boolean).join(" ");
+  $("btnCloseTray").hidden = !tray;
+  dialog.returnValue = "";
+  dialog.showModal();
+  return new Promise((resolve) => dialog.addEventListener("close", () => resolve(dialog.returnValue), { once: true }));
 }
 
 function showApplyDetails() {
@@ -684,6 +702,16 @@ const APPLY_ACTIONS = {
 
 function bindApplyArea() {
   $("activityNotifBadge")?.addEventListener("click", () => setDrawerOpen(true));
+  $("btnReviewApply").addEventListener("click", () => {
+    $("applyDetailsDialog").close();
+    applyToGame();
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape" || event.defaultPrevented || state.drawerCollapsed
+        || !$("toolsMenu").hidden || document.querySelector("dialog[open]")) return;
+    setDrawerOpen(false);
+    $("btnToggleDrawer").focus();
+  });
   $("verifyApply").addEventListener("click", () => {
     if (state.gameRunning !== false || state.jobRunning) return;
     $("verifyDialog").close();

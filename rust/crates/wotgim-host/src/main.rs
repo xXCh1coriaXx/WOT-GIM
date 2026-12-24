@@ -47,6 +47,8 @@ const CLOSE_DIRTY_PROMPT: &str =
 enum UserEvent {
     ActivateWindow,
     RequestQuit,
+    QuitConfirmed,
+    HideToTray,
     TrayClick,
     ReleaseHidden(u64),
     MenuAction(MenuId),
@@ -112,6 +114,14 @@ impl HostCallbacks for DesktopCallbacks {
 
     fn request_quit(&self) {
         let _ = self.proxy.send_event(UserEvent::RequestQuit);
+    }
+
+    fn quit_confirmed(&self) {
+        let _ = self.proxy.send_event(UserEvent::QuitConfirmed);
+    }
+
+    fn hide_to_tray(&self) {
+        let _ = self.proxy.send_event(UserEvent::HideToTray);
     }
 
     fn browse_folder(&self, initial_dir: &str, title: &str) -> String {
@@ -589,6 +599,7 @@ fn main() {
     let mut window_created_at = Instant::now();
     let mut placement_dirty = false;
     let mut placement_dirty_since = Instant::now();
+    let page_asked = Arc::new(AtomicBool::new(false));
     let mut webview_recoveries = 0u8;
     let mut last_recovery_at = Instant::now();
     let server_state = server.state.clone();
@@ -597,14 +608,16 @@ fn main() {
     event_loop.run(move |event, target, control_flow| {
         *control_flow = ControlFlow::Wait;
 
-        let try_quit = |active: &mut Option<ActiveWindow>, cf: &mut ControlFlow| {
+        let try_quit = |active: &mut Option<ActiveWindow>, cf: &mut ControlFlow, ask: bool| {
             let hwnd = active.as_ref().map(|a| window_hwnd(&a.window)).unwrap_or(0);
-            if server_state.job_mgr.is_running()
+            if ask
+                && server_state.job_mgr.is_running()
                 && !confirm_yes_no_warning(hwnd, APP_TITLE, CLOSE_JOB_PROMPT)
             {
                 return;
             }
-            if server_state.has_unsaved_edits.load(Ordering::Acquire)
+            if ask
+                && server_state.has_unsaved_edits.load(Ordering::Acquire)
                 && !confirm_yes_no_warning(hwnd, APP_TITLE, CLOSE_DIRTY_PROMPT)
             {
                 return;
@@ -676,14 +689,26 @@ fn main() {
             }
             Event::UserEvent(UserEvent::RequestQuit) => {
                 placement_dirty = false;
-                try_quit(&mut active_window, control_flow);
+                try_quit(&mut active_window, control_flow, true);
+            }
+            Event::UserEvent(UserEvent::QuitConfirmed) => {
+                placement_dirty = false;
+                try_quit(&mut active_window, control_flow, false);
+            }
+            Event::UserEvent(UserEvent::HideToTray) => {
+                if tray_enabled {
+                    if let Some(a) = &active_window {
+                        a.window.set_visible(false);
+                        visibility_epoch += 1;
+                    }
+                }
             }
             Event::UserEvent(UserEvent::MenuAction(id)) => {
                 if id == open_id {
                     show_or_recreate(&mut active_window, &mut window_created_at);
                 } else if id == quit_id {
                     placement_dirty = false;
-                    try_quit(&mut active_window, control_flow);
+                    try_quit(&mut active_window, control_flow, true);
                 }
             }
             Event::WindowEvent {
@@ -763,7 +788,30 @@ fn main() {
                         }
                     }
                 } else {
-                    try_quit(&mut active_window, control_flow);
+                    // Let the page ask in its own style. The native prompts remain the fallback: when the page
+                    // does not take the event, and when it never answered the previous close (it is hung).
+                    let dirty = server_state.has_unsaved_edits.load(Ordering::Acquire);
+                    let asked = (job_active || dirty)
+                        && !page_asked.swap(true, Ordering::AcqRel)
+                        && active_window.as_ref().is_some_and(|a| {
+                            let script = format!(
+                                "!document.dispatchEvent(new CustomEvent('gim-close-request',{{cancelable:true,detail:{{tray:{tray_enabled},job:{job_active},dirty:{dirty}}}}}))"
+                            );
+                            let answered = page_asked.clone();
+                            let sender = proxy.clone();
+                            a.webview
+                                .evaluate_script_with_callback(&script, move |result| {
+                                    answered.store(false, Ordering::Release);
+                                    if result != "true" {
+                                        let _ = sender.send_event(UserEvent::RequestQuit);
+                                    }
+                                })
+                                .is_ok()
+                        });
+                    if !asked {
+                        page_asked.store(false, Ordering::Release);
+                        try_quit(&mut active_window, control_flow, true);
+                    }
                 }
             }
             _ => {}

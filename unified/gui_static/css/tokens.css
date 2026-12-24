@@ -71,9 +71,10 @@
 }
 
 /* Accent palettes are independent of the status colors. Gunmetal (default) keeps the red-orange battle button. */
-:root[data-palette="olive"] { --accent: #b9cc74; }
-:root[data-palette="brass"] { --accent: #eabe71; }
-:root[data-palette="steel"] { --accent: #85bde7; }
+:root { --swatch-gunmetal: #ff913d; --swatch-olive: #b9cc74; --swatch-brass: #eabe71; --swatch-steel: #85bde7; }
+:root[data-palette="olive"] { --accent: var(--swatch-olive); }
+:root[data-palette="brass"] { --accent: var(--swatch-brass); }
+:root[data-palette="steel"] { --accent: var(--swatch-steel); }
 :root:is([data-palette="olive"], [data-palette="brass"], [data-palette="steel"]) {
   --accent-hover: color-mix(in srgb, var(--accent), white 14%);
   --accent-soft: color-mix(in srgb, var(--accent) 15%, transparent);

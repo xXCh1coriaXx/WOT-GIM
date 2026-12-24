@@ -506,6 +506,24 @@
   gap: 10px;
 }
 
+/* Open, the drawer is a panel on the right; the apply bar keeps clear of it. */
+@media (min-width: 1051px) {
+  .activity-drawer:not(.collapsed) {
+    position: fixed;
+    top: 64px;
+    right: 0;
+    bottom: 0;
+    display: flex;
+    flex-direction: column;
+    width: 420px;
+    border-left: 1px solid var(--border-strong);
+    box-shadow: -14px 0 30px rgba(0, 0, 0, 0.55);
+  }
+  .activity-drawer:not(.collapsed) .drawer-body { flex: 1; min-height: 0; max-height: none; }
+  .activity-drawer:not(.collapsed) .activity-centre { grid-template-columns: 1fr; }
+  .bottom-dock:has(.activity-drawer:not(.collapsed)) .apply-bar { padding-right: 440px; }
+}
+
 .activity-drawer.collapsed .drawer-body {
   display: none;
 }
