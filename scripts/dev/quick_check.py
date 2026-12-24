@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import ast
 import hashlib
+import importlib.util
 import json
 import os
 import re
@@ -392,6 +393,13 @@ def run(label, *cmd):
     return proc.returncode == 0
 
 
+def ruff_command() -> list[str] | None:
+    """The same lint as CI: the whole tree with the rules in pyproject.toml."""
+    if importlib.util.find_spec("ruff") is None:
+        return None
+    return [sys.executable, "-m", "ruff", "check", "."]
+
+
 def run_python_tests(files: list[Path], data_dir: Path) -> bool:
     """Run each test file in its own process and data folder, a few at a time. They only read the game folder."""
     start = time.monotonic()
@@ -509,9 +517,8 @@ def main():
             jobs.append(pool.submit(run_python_tests, py_files, data_dir))
         if not args.fast and shutil.which("cargo"):
             jobs.append(pool.submit(run, "cargo test", "cargo", "test", "--manifest-path", "rust/Cargo.toml", "--quiet"))
-        if shutil.which("ruff"):
-            jobs.append(pool.submit(run, "ruff", "ruff", "check", "--select", "F401,F821,F841",
-                                    "unified", "textures/scripts", "shadows", "frame_inspector", "tests", "scripts/dev"))
+        if ruff := ruff_command():
+            jobs.append(pool.submit(run, "ruff", *ruff))
         else:
             print("Ruff unavailable (optional)")
         ok = all([job.result() for job in jobs])

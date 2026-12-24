@@ -167,6 +167,12 @@ class QuickCheckIsolationTests(unittest.TestCase):
             self.assertTrue(data["independent_passed"])
             self.assertTrue(any(m.startswith("converter:") for m in data["missing_inputs"]), data)
 
+    def test_ruff_runs_as_ci_does_and_is_skipped_only_when_not_importable(self):
+        with mock.patch.object(quick_check.shutil, "which", return_value=None):  # not on PATH
+            self.assertEqual(quick_check.ruff_command(), [sys.executable, "-m", "ruff", "check", "."])
+        with mock.patch.object(quick_check.importlib.util, "find_spec", return_value=None):
+            self.assertIsNone(quick_check.ruff_command())
+
 
 if __name__ == "__main__":
     unittest.main()
