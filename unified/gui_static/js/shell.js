@@ -93,7 +93,7 @@ function bindTabKeys(nav, allTabs) {
     const tabs = allTabs.filter(tab => !tab.hidden);
     const index = tabs.indexOf(document.activeElement);
     if (index < 0) return;
-    const target = { ArrowRight: (index + 1) % tabs.length, ArrowLeft: (index + tabs.length - 1) % tabs.length,
+    const target = { ArrowDown: (index + 1) % tabs.length, ArrowUp: (index + tabs.length - 1) % tabs.length, ArrowRight: (index + 1) % tabs.length, ArrowLeft: (index + tabs.length - 1) % tabs.length,
       Home: 0, End: tabs.length - 1 }[event.key];
     if (target === undefined) return;
     event.preventDefault();
@@ -104,7 +104,7 @@ function bindTabKeys(nav, allTabs) {
 
 const graphicsHints = {
   gpanelShadows: "Turning off High-resolution shadows also turns off Adaptive sniper shadows, Crisp own-tank shadows and Extended scenery detail.",
-  gpanelReflections: "Reflections work independently of shadows.",
+  gpanelReflections: "Check the listed shadow requirements before applying reflections.",
   gpanelWater: "Water trails and ground blending can be enabled separately.",
   gpanelPerformance: "The optimizer uses a native DLL. Review the game version and compatibility warning first.",
   gpanelExperimental: "Remove any standalone particle mod before enabling Particle optimization V3.",

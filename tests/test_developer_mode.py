@@ -36,6 +36,18 @@ class DeveloperModeTests(unittest.TestCase):
         self.addCleanup(host.stop)
         return host
 
+    def test_welcome_only_for_missing_config_and_only_once(self):
+        host = self.start()
+        self.assertFalse(host.request("GET", "/api/bootstrap")[1]["ui_state"]["first_launch"])
+        self.cfg.unlink()
+        self.assertTrue(host.request("GET", "/api/bootstrap")[1]["ui_state"]["first_launch"])
+        self.assertEqual(host.request("POST", "/api/ui-state", {"interface_mode": "bad"}, auth=True)[0], 400)
+        self.assertEqual(host.request("POST", "/api/ui-state", {"interface_mode": "simple", "welcome_done": True}, auth=True)[0], 200)
+        ui = host.request("GET", "/api/bootstrap")[1]["ui_state"]
+        self.assertFalse(ui["first_launch"])
+        self.assertEqual(ui["interface_mode"], "simple")
+        self.assertFalse(self.cfg.exists())
+
     def test_palette_is_ui_only_and_survives_restart(self):
         host = self.start()
         self.assertEqual(host.request("POST", "/api/ui-state", {"palette": "unknown"}, auth=True)[0], 400)

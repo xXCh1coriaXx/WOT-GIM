@@ -119,6 +119,8 @@ Get your first sharpened tank in game in three steps:
 
    *Automatic hardware mode tries **DirectML** (GPU) first and falls back to **CPU** if unavailable.*
 
+   - New installations offer a skippable setup guide. Choose **Simple**, **Advanced** or **Developer** in Settings. Switching views preserves edits.
+
 3. **Add Your First Tank & Apply**
    - **Close World of Tanks.**
    - In the **Garage**, click **+ Add tank**, search by name (accents ignored) or filter by nation flag, tier, and class, then click **Add**.
@@ -201,7 +203,7 @@ Click **Standard (.wotmod only)** on the Graphics page to disable all Game progr
 - **After a World of Tanks update:** Close WoT, open **WOT G.I.M**, and click **Apply to game**. A banner under the header tells you if the game version changed; unsupported **Game program** and client-specific shader/water options pause automatically while tank textures, ground blending, and Camera Studio keep working.
 - **Crash-safe installs:** All changes apply transactionally — if your PC loses power or Apply is cancelled mid-run, the next **Apply to game** or **Remove everything** restores the previous files first.
 - **Clean uninstall:** Close WoT and quit **WOT G.I.M** (including the system tray icon), then uninstall from **Windows Settings → Apps**. The uninstaller restores the game folder to stock and leaves your data folder (settings, saved frames, and texture cache) intact.
-- **Camera Studio & Frame Inspector:** Toggle **Camera Studio** on **Replays**, apply, then press **F3** (free cam) / **F4** (film window) in any replay. For graphics debugging, enable **Settings → Advanced → Developer mode** (off by default, saved immediately). **Replays → Save frames with F10** offers a separate RenderDoc download if needed. Enable capture after setup, then choose a replay. **F10** saves one frame and **F11** saves eight. Open **Frame Inspector** under **Replays**. Turning Developer mode off clears capture choices and keeps saved frames. **Diagnostics** always offers support reports. Its optional logging switch uses the usual Apply workflow.
+- **Camera Studio & Frame Inspector:** Toggle **Camera Studio** on **Replays**, apply, then press **F3** (free cam) / **F4** (film window) in any replay. For graphics debugging, enable **Settings → Advanced → Developer mode** (off by default, saved immediately). **Replays → Save frames with F10** offers a separate RenderDoc download if needed. Enable capture after setup, then select a battle and choose **Play replay**. **F10** saves one frame and **F11** saves eight. Open **Frame Inspector** under **Replays**. Turning Developer mode off clears capture choices and keeps saved frames. **Diagnostics** always offers support reports. Its optional logging switch uses the usual Apply workflow.
 
 ---
 

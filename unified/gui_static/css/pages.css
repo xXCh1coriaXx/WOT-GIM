@@ -1769,7 +1769,7 @@
 #garageSearch { flex: 1 1 200px; min-width: 0; }
 #garageMore { margin-top: var(--space-3); }
 .replay-row:not(.is-starting)::after {
-  content: "Play";
+  content: "›";
   color: var(--accent-hover);
   font-weight: bold;
   opacity: 0;

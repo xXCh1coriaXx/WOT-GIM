@@ -10,6 +10,7 @@
   <link rel="stylesheet" href="/static/css/components.css" />
   <link rel="stylesheet" href="/static/css/pages.css" />
   <link rel="stylesheet" href="/static/css/garage.css" />
+  <link rel="stylesheet" href="/static/css/workspaces.css" />
   <script>
     // Carry the reload overlay or startup splash across the page load before first paint.
     try {
@@ -94,6 +95,10 @@
       <div class="patch-banner install-health-banner" id="installHealthBanner" role="status" hidden>
         <span id="installHealthText"></span>
         <button type="button" class="btn btn-secondary btn-sm" id="btnInstallHealthCheck">Check installation</button>
+      </div>
+      <div id="setupTrack" class="card" hidden>
+        <span id="setupStep"></span>
+        <button class="btn" id="stopSetup">Exit guide</button><button class="btn btn-go" id="nextSetup">Next</button>
       </div>
       <!-- Garage -->
       <section class="tab-panel active" id="panel-tanks" role="tabpanel" aria-labelledby="tab-tanks">
@@ -418,6 +423,13 @@
 
             </div>
             <aside class="graphics-side">
+              <section class="card feature-panel" id="featurePanel">
+                <div class="garage-kicker">Feature preview</div>
+                <h3 id="featureName"></h3>
+                <div id="featureMedia"></div>
+                <p id="featureDescription"></p>
+                <p class="muted" id="featureSupport"></p>
+              </section>
               <section class="card">
                 <h3 class="card-title">Pending changes</h3>
                 <div id="graphicsChanges"></div>
@@ -589,6 +601,7 @@
       <!-- Replays -->
       <section class="tab-panel" id="panel-replays" role="tabpanel" aria-labelledby="tab-replays" hidden>
         <div class="replays-page">
+        <div class="workspace-banner battles"><div class="garage-kicker">Camera Studio</div><h2>Replays</h2></div>
         <div class="studio-line">
           <label class="toggle-row" title="Puts the Camera Studio into the game when you apply">
             <input type="checkbox" role="switch" id="chkReplayCamEnabled" checked /> <strong>Camera Studio</strong>
@@ -598,7 +611,7 @@
           <details class="guide" id="replayGuide">
             <summary>Controls</summary>
             <p class="muted">Hold <kbd>Ctrl</kbd> to use the mouse in Studio. Press <kbd>F4</kbd> for the window and <kbd>F3</kbd> for free camera. Shift-drag for fine control or right-click a slider to reset it.</p>
-            <p class="muted">1. Turn on <strong>Camera Studio</strong> and click <strong>Apply to game</strong>. &nbsp;2. Open a replay below. &nbsp;3. Press <kbd>F3</kbd> for the free camera, and <kbd>F4</kbd> (or hold <kbd>Ctrl</kbd> and click <strong>Studio</strong>) to open the filmmaking window in any camera.</p>
+            <p class="muted">1. Turn on <strong>Camera Studio</strong> and click <strong>Apply to game</strong>. &nbsp;2. Select a battle and choose Play replay, double-click it or press Enter. &nbsp;3. Press <kbd>F3</kbd> for the free camera, and <kbd>F4</kbd> (or hold <kbd>Ctrl</kbd> and click <strong>Studio</strong>) to open the filmmaking window in any camera.</p>
             <div class="replay-guide-grid">
             <section>
               <h4>Camera Studio</h4>
@@ -669,11 +682,15 @@
         </div>
         <p class="hint" id="replayStatus" role="status" hidden></p>
 
+        <div class="battle-library"><div>
         <div id="replayClientList"></div>
         <div class="show-more"><button type="button" class="btn btn-secondary" id="btnMoreReplays" hidden>Show more</button></div>
 
         <div class="replay-empty" id="replayClientEmpty" hidden>
           <p class="muted" id="replayEmptyText"></p>
+        </div>
+        </div>
+        <aside class="card" id="battleDetails" aria-label="Battle details" hidden></aside>
         </div>
         </div>
       </section>
@@ -693,7 +710,7 @@
           <div class="insp-grid">
             <section class="insp-section" aria-labelledby="inspReplayTitle">
               <h3 id="inspReplayTitle">1. Save a frame</h3>
-              <p class="field-hint">On the <strong>Replays</strong> page, turn on <strong>Save frames with F10</strong> and click a replay. Choose there whether your mods load. Pause where you want, click inside the game and press F10.</p>
+              <p class="field-hint">On the <strong>Replays</strong> page, turn on <strong>Save frames with F10</strong> and double-click a replay. Choose there whether your mods load. Pause where you want, click inside the game and press F10.</p>
               <div class="insp-actions">
                 <button type="button" class="btn btn-secondary btn-sm" id="btnInspGoReplays">Go to Replays</button>
               </div>
@@ -717,6 +734,10 @@
       </section>
 
       <section class="tab-panel" id="panel-settings" role="tabpanel" aria-labelledby="tab-settings" hidden>
+        <div class="workspace-banner preferences">
+          <div><div class="garage-kicker">Application</div><h2>Settings</h2></div>
+          <label>Interface mode <select class="select" id="interfaceMode"><option value="simple">Simple</option><option value="advanced">Advanced</option><option value="developer">Developer</option></select></label>
+        </div>
         <div class="settings-page">
           <div class="settings-nav" id="settingsNav" role="tablist" aria-label="Settings sections" aria-orientation="vertical">
             <button type="button" class="settings-tab active" role="tab" id="stab-game" aria-selected="true" aria-controls="spanel-game" tabindex="0" data-settings-section="game">Game<span class="tab-dot" id="sdotGame" hidden aria-hidden="true"></span></button>
@@ -908,6 +929,7 @@
             <!-- Advanced -->
             <section class="settings-section" id="spanel-advanced" role="tabpanel" aria-labelledby="stab-advanced" hidden>
               <h2>Advanced</h2>
+              <p class="hint simple-note" id="hiddenSettings"></p>
               <section class="card" aria-labelledby="computeTitle">
                 <div class="storage-head">
                   <h3 class="card-title" id="computeTitle">Upscaling hardware</h3>
@@ -1053,6 +1075,7 @@
   <dialog class="modal texture-comparison" id="textureComparison" aria-labelledby="comparisonTitle">
     <div class="modal-header">
       <div>
+        <button class="btn btn-sm" type="button" id="expandComparison" aria-pressed="false">Fullscreen</button>
         <h3 id="comparisonTitle"></h3>
         <p class="muted" id="comparisonDetails" aria-live="polite"></p>
       </div>
@@ -1142,6 +1165,14 @@
     </form>
   </dialog>
 
+  <dialog id="welcome" class="modal" aria-labelledby="welcomeTitle">
+    <div class="garage-kicker">World of Tanks · EU</div>
+    <h2 id="welcomeTitle">Welcome to WOT G.I.M.</h2>
+    <p id="detectedGame"></p>
+    <p>Set up graphics, vehicle textures, storage and appearance. Changes to the game wait for Apply.</p>
+    <label>Interface mode <select class="select" id="welcomeMode"><option value="simple">Simple</option><option value="advanced">Advanced</option><option value="developer">Developer</option></select></label>
+    <div class="action-row"><button class="btn btn-go" data-start="guide">Guided setup</button><button class="btn" data-start="shadows">Open Graphics</button><button class="btn" data-start="tanks">Skip to Garage</button></div>
+  </dialog>
   <dialog class="modal details-dialog" id="qualityDialog" aria-labelledby="qualityTitle">
     <div class="modal-header"><h3 id="qualityTitle"></h3>
       <form method="dialog"><button class="btn btn-ghost btn-sm" aria-label="Close">✕</button></form>

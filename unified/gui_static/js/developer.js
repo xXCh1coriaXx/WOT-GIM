@@ -69,10 +69,12 @@ export function syncDeveloperMode() {
 }
 
 export function bindDeveloperMode() {
-  $("cfgDeveloperMode").addEventListener("change", async (event) => {
-    const enabled = event.target.checked;
+  $("cfgDeveloperMode").addEventListener("change", event => setDeveloperMode(event.target.checked));
+}
+
+export async function setDeveloperMode(enabled) {
     state.modeSaving = true;
-    event.target.disabled = true;
+    $("cfgDeveloperMode").disabled = true;
     try {
       const result = await apiFetch("/api/developer-mode", { method: "POST", body: { enabled } });
       // Keep the existing conflict base if another writer changed unrelated fields.
@@ -88,5 +90,5 @@ export function bindDeveloperMode() {
       state.modeSaving = false;
       syncDeveloperMode();
     }
-  });
+    $("interfaceMode")?.dispatchEvent(new Event("mode-synced"));
 }

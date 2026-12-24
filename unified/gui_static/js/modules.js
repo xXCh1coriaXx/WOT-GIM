@@ -37,6 +37,17 @@ registerModule("garage", {
   label: tank => tankInfo(tank, state.vehicleFacts).name,
 });
 
+registerModule("processing", {
+  controls: () => [
+    { key: "compute_mode", label: "Processing", id: "cfgComputeMode" },
+    { key: "gpu_id", label: "Graphics card index", id: "cfgGpuId" },
+    { key: "e_cores_only", label: "Efficient cores only", id: "cfgECoresOnly" },
+  ],
+  visible: control => Boolean($(control.id)?.getClientRects().length),
+  dependencies: () => [],
+  preview: (control, cfg) => cfg[control.key] ?? "Default",
+});
+
 export function reviewControls() {
   const changes = [];
   if (!state.savedConfig || !state.draft) return changes;

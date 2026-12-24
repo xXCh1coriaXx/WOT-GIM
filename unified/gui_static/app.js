@@ -1,3 +1,4 @@
+import { bindWorkspaces } from "/static/js/workspaces.js";
 import { bindPalette } from "/static/js/modules.js";
 import { state, toast } from "/static/js/state.js";
 import { apiFetch } from "/static/js/api.js";
@@ -218,6 +219,7 @@ import { bindComparisonDialog } from "/static/comparison.js";
       if (reloaded || !applyStartupTab()) restoreLastTab(boot.uiState);
       renderSetup({ skipApply: true });
       renderAll();
+      bindWorkspaces(boot.uiState || {});
       replaceHistoryState();
       setBootStep("render", "done", "Ready");
     } finally {

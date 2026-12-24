@@ -870,6 +870,11 @@ fn handle_get(
                 .unwrap_or(Value::Null);
             let mut reply = Map::new();
             reply.insert("tab".into(), tab);
+            for key in ["interface_mode", "welcome_done"] {
+                if let Some(value) = st.get(key) {
+                    reply.insert(key.into(), value.clone());
+                }
+            }
             if let Some(palette) = st.get("palette").and_then(Value::as_str) {
                 reply.insert("palette".into(), Value::String(palette.into()));
             }
@@ -1901,7 +1906,8 @@ fn handle_mutating(
             let Some(obj) = payload.as_object() else {
                 return send_json(stream, 400, &json!({"error": "Invalid ui-state data"}), false, close);
             };
-            if !obj.contains_key("tab") && !obj.contains_key("dirty") && !obj.contains_key("settings_section") && !obj.contains_key("palette") {
+            if !obj.contains_key("tab") && !obj.contains_key("dirty") && !obj.contains_key("settings_section") && !obj.contains_key("palette")
+                && !obj.contains_key("interface_mode") && !obj.contains_key("welcome_done") {
                 return send_json(stream, 400, &json!({"error": "Invalid ui-state data"}), false, close);
             }
             let mut changes = Map::new();
@@ -1910,6 +1916,15 @@ fn handle_mutating(
                     return send_json(stream, 400, &json!({"error": "Invalid tab"}), false, close);
                 };
                 changes.insert("tab".into(), Value::String(ts.to_string()));
+            }
+            if let Some(mode) = obj.get("interface_mode") {
+                if !matches!(mode.as_str(), Some("simple" | "advanced")) {
+                    return send_json(stream, 400, &json!({"error": "Invalid interface mode"}), false, close);
+                }
+                changes.insert("interface_mode".into(), mode.clone());
+            }
+            if obj.get("welcome_done") == Some(&Value::Bool(true)) {
+                changes.insert("welcome_done".into(), Value::Bool(true));
             }
             if let Some(palette) = obj.get("palette") {
                 if !matches!(palette.as_str(), Some("gunmetal" | "olive" | "brass" | "steel")) {
