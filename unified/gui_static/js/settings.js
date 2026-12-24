@@ -101,7 +101,7 @@ export function renderSettingsAndGit() {
   if (cfg) {
     $("cfgGameDir").value = cfg.game_dir || "";
     setRadio("cfgProfile", cfg.profile || "enthusiast");
-    renderGpuOptions(cfg.gpu_id ?? 0);
+    renderGpuOptions(cfg);
     $("cfgECoresOnly").checked = cfg.e_cores_only !== false;
     setRadio("cfgUpscaleMode", cfg.upscale_mode || "ai");
     setSelectValue($("cfgComputeMode"), cfg.compute_mode || "auto");
@@ -187,7 +187,7 @@ function renderDiagnostics() {
       `<span class="pill-badge pill-neutral">${escapeHtml(cpuLabel)}</span>`,
       directmlBadge(compute.directml),
     ].join("");
-    renderGpuOptions((state.draft || state.config)?.gpu_id ?? 0);
+    renderGpuOptions(state.draft || state.config);
   } else {
     badgesEl.innerHTML = '<span class="pill-badge pill-neutral">Checking this PC…</span>';
   }
@@ -199,10 +199,12 @@ function renderDiagnostics() {
   ].map(([name, value]) => `<tr><th scope="row">${name}</th><td>${escapeHtml(value)}</td></tr>`).join("");
 }
 
-function renderGpuOptions(selectedId) {
+function renderGpuOptions(cfg) {
   const select = $("cfgGpuId");
   if (!select) return;
-  const id = Number.isFinite(Number(selectedId)) ? Math.max(0, Math.trunc(Number(selectedId))) : 0;
+  const saved = Number(cfg?.gpu_id);
+  const id = Number.isFinite(saved) ? Math.max(0, Math.trunc(saved)) : 0;
+  const auto = id === 0 && !cfg?.gpu_pinned;
   if (select.tagName === "SELECT") {
     const compute = state.diagnostics?.compute;
     const raw = Array.isArray(compute?.gpus) ? compute.gpus : [];
@@ -217,12 +219,7 @@ function renderGpuOptions(selectedId) {
       const vram = vramMb >= 1024 ? ` (${Math.round(vramMb / 1024)} GB)` : vramMb > 0 ? ` (${vramMb} MB)` : "";
       options.push([idx, `${idx} — ${name}${vram}`]);
     }
-    if (!options.length) {
-      const fallbackName = compute?.directml?.gpu ? shortCardName(compute.directml.gpu) : "Default graphics card";
-      options.push([0, `0 — ${fallbackName}`]);
-      seen.add(0);
-    }
-    if (!seen.has(id)) options.push([id, `${id} — Graphics card ${id}`]);
+    if (!auto && !seen.has(id)) options.push([id, `${id} — Graphics card ${id}`]);
     options.sort((a, b) => a[0] - b[0]);
     const nodes = options.map(([value, label]) => {
       const opt = document.createElement("option");
@@ -230,9 +227,12 @@ function renderGpuOptions(selectedId) {
       opt.textContent = label;
       return opt;
     });
-    select.replaceChildren(...nodes);
+    const autoOption = document.createElement("option");
+    autoOption.value = "auto";
+    autoOption.textContent = "Automatic (fastest card)";
+    select.replaceChildren(autoOption, ...nodes);
   }
-  select.value = String(id);
+  select.value = auto ? "auto" : String(id);
 }
 
 // Older hosts send no directml field: show nothing rather than a misleading "off".
@@ -396,6 +396,9 @@ function syncSettingsFormToDraft() {
   state.draft.profile = radioValue("cfgProfile") || state.draft.profile;
   const gpuVal = parseInt($("cfgGpuId").value, 10);
   state.draft.gpu_id = Number.isFinite(gpuVal) ? Math.max(0, gpuVal) : 0;
+  // gpu_pinned only matters for card 0, which otherwise means automatic.
+  const pinned = gpuVal === 0;
+  if (pinned || state.draft.gpu_pinned) state.draft.gpu_pinned = pinned;
   state.draft.e_cores_only = $("cfgECoresOnly").checked;
   state.draft.upscale_mode = radioValue("cfgUpscaleMode") || "ai";
   state.draft.compute_mode = $("cfgComputeMode").value;

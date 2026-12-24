@@ -29,6 +29,7 @@ from textures.scripts.attachment_textures import (
     is_attachment_archive,
 )
 from textures.scripts.verify_mod import sha256_file
+from textures.scripts.dml_upscaler import configured_gpu_id
 from textures.scripts.build_mod import (
     BuildCancelled,
     DEFAULT_OUT_DIR,
@@ -213,7 +214,7 @@ def apply_unified(
     # Build missing enabled tank/camo/attachment/studio packages (NEVER --rebuild-cache).
     am_model = config.get("am_model", DEFAULT_AM_MODEL)
     anm_model = config.get("anm_model", DEFAULT_ANM_MODEL)
-    gpu_id = int(config.get("gpu_id", 0))
+    gpu_id = configured_gpu_id(config)
     e_cores_only = bool(config.get("e_cores_only", True))
     upscale_mode = config.get("upscale_mode", "ai")
     compute_mode = str(config.get("compute_mode", "auto"))
