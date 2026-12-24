@@ -78,7 +78,7 @@ cpu_opt/build_cpu_opt.py: verify_cpu_opt_pe:36,build_artifacts:61,+6
 effect.py: extract_stages:87,replace_stages:92
 exe_patches.py: split_lambdas:79,BinaryInspection:164,+3
 foam_textures.py: sharpen_foam:38,make_foam_textures:67
-particle_kernel.py: particle_specs:26,patch_dxbc:78
+particle_kernel.py: particle_specs:27,patch_dxbc:73
 patch_water_effects.py: count_water_delta_selectors:105,patch_trackslip_bytes:179,+5
 patch_xml_optimizations.py: has_4k_texture_mods:158,inspect_engine_config:236,+9
 profile_apply.py: shader_resources:76,shader_variant:82,+11
@@ -108,7 +108,7 @@ js/dashboard.js: -
 js/developer.js: summarizeBoardSnapshot:23,classifyEvidenceKind:59,+9
 js/draft.js: -
 js/events.js: -
-js/graphics_schema.js: getGraphicsSchema:361,programOptionKeys:365,+2
+js/graphics_schema.js: getGraphicsSchema:360,programOptionKeys:364,+2
 js/inspector.js: -
 js/modules.js: registerModule:9,onOff:14,+2
 js/replay_list.js: replayDate:13,pad2:23,+17
