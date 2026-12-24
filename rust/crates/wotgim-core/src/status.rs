@@ -1408,7 +1408,10 @@ pub fn get_unified_status(
         .unwrap_or(false);
     let selection_matches = include_camos
         && camos_built
-        && c_meta.as_ref().map(|m| mode_matches(&m.meta_xml) && !m.dds_entries.is_empty()).unwrap_or(false);
+        && c_meta
+            .as_ref()
+            .map(|m| mode_matches(&m.meta_xml) && camos_entries_match(m, &camo_paths))
+            .unwrap_or(false);
     let camos_rebuild = camos_built && include_camos && (!selection_matches || camos_marked != want_camo_badges);
     let camos_synced = camos_copy_synced && selection_matches && !camos_rebuild;
     let camo_scale_override = cfg
@@ -1433,9 +1436,17 @@ pub fn get_unified_status(
 
     // Attachments
     let att_ids = selected_attachment_ids(cfg);
+    let att_assets = resolve_attachment_assets(game_dir, &att_ids);
+    let want_att_scale = cfg
+        .get("defaults")
+        .and_then(|d| d.get("attachment_scale"))
+        .and_then(|v| v.as_i64())
+        .filter(|&v| v == 2 || v == 4)
+        .unwrap_or(2);
     let (att_built, att_synced, att_client_exists, att_size) = inspect_pkg(ATTACHMENT_WOTMOD);
-    let att_built = att_built && read_wotmod_meta(&Path::new(out_dir).join(ATTACHMENT_WOTMOD))
-        .is_some_and(|m| mode_matches(&m.meta_xml));
+    let att_built = att_built
+        && read_wotmod_meta(&Path::new(out_dir).join(ATTACHMENT_WOTMOD))
+            .is_some_and(|m| mode_matches(&m.meta_xml) && attachments_entries_match(&m, &att_assets, want_att_scale));
     let att_synced = att_built && att_synced;
     let att_action = if !att_ids.is_empty() {
         if !att_built {
@@ -1451,7 +1462,6 @@ pub fn get_unified_status(
         ""
     };
     // Names and texture sizes for the 3D attachments page (the same fields the Python planner sends).
-    let att_assets = resolve_attachment_assets(game_dir, &att_ids);
     let att_items: Vec<Value> = att_ids
         .iter()
         .filter_map(|id| att_assets.get(id))
@@ -2332,6 +2342,69 @@ pub fn setup_assessment(cfg: &Value, app_root: &Path, data_root: &Path, runtime_
         "renderdoc_ready": renderdoc_ok,
         "host": "rust-native",
     })
+}
+
+fn norm_res_dds(entry: &str) -> String {
+    let low = entry.trim().replace('\\', "/").to_ascii_lowercase();
+    if low.starts_with("res/") {
+        low
+    } else {
+        format!("res/{}", low.trim_start_matches('/'))
+    }
+}
+
+fn camos_entries_match(meta: &WotmodMeta, camo_paths: &[String]) -> bool {
+    if meta.dds_entries.is_empty() {
+        return false;
+    }
+    if camo_paths.is_empty() {
+        return true;
+    }
+    let expected: HashSet<String> = camo_paths.iter().map(|p| norm_res_dds(p)).collect();
+    let actual: HashSet<&str> = meta.dds_entries.iter().map(|s| s.as_str()).collect();
+    expected.len() == actual.len() && expected.iter().all(|e| actual.contains(e.as_str()))
+}
+
+fn attachments_entries_match(
+    meta: &WotmodMeta,
+    att_assets: &HashMap<i64, crate::pkg_index::AttachmentAsset>,
+    want_scale: i64,
+) -> bool {
+    if let Some(idx) = meta.meta_xml.find("wotgim-attachments-recipe:") {
+        let rest = &meta.meta_xml[idx + "wotgim-attachments-recipe:".len()..];
+        if let Some(end) = rest.find("-->") {
+            if let Ok(recipe) = serde_json::from_str::<Value>(rest[..end].trim()) {
+                if let Some(built_scale) = recipe.get("scale").and_then(|v| v.as_i64()) {
+                    if built_scale != want_scale {
+                        return false;
+                    }
+                }
+            }
+        }
+    }
+    if att_assets.is_empty() {
+        return true;
+    }
+    let mut expected = HashSet::new();
+    let mut allowed = HashSet::new();
+    for asset in att_assets.values() {
+        for tex in &asset.textures {
+            let norm = norm_res_dds(&tex.entry);
+            expected.insert(norm.clone());
+            allowed.insert(norm.clone());
+            if let Some(stem) = norm.strip_suffix("_hd.dds") {
+                allowed.insert(format!("{stem}.dds"));
+            } else if let Some(stem) = norm.strip_suffix(".dds") {
+                allowed.insert(format!("{stem}_hd.dds"));
+            }
+        }
+    }
+    if expected.is_empty() {
+        return true;
+    }
+    let actual: HashSet<&str> = meta.dds_entries.iter().map(|s| s.as_str()).collect();
+    expected.iter().all(|e| actual.contains(e.as_str()))
+        && actual.iter().all(|a| allowed.contains(*a))
 }
 
 #[cfg(test)]
