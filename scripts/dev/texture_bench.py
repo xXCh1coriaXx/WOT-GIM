@@ -149,7 +149,7 @@ def main():
     parser.add_argument("--mode", choices=("ai", "light", "fast"), default="ai")
     parser.add_argument("--tank", action="append", help="NATION/VEHICLE_DIR from the installed game; twice for two at once")
     parser.add_argument("--game-dir", help="Installed game to read with --tank")
-    parser.add_argument("--chassis", action="store_true", help="With --tank: add the tracks, the only part with masks")
+    parser.add_argument("--chassis", action="store_true", help="With --tank: add the running gear textures")
     parser.add_argument("--sessions", type=int, help="With --tank: models kept loaded, instead of the card's own limit")
     args = parser.parse_args()
     if args.tank and (args.warm_from or not args.game_dir or len(args.tank) > 2):

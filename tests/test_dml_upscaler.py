@@ -7,8 +7,10 @@ import os
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 from unittest import mock
 
 import numpy as np
@@ -289,7 +291,8 @@ class TestSessionSlots(DmlTestBase):
             open(path, "wb").close()
         mock.patch.dict(sys.modules, {"onnxruntime": mock.MagicMock(InferenceSession=Session)}).start()
         mock.patch.object(dml_upscaler, "best_adapter", return_value=VRAM_16G).start()
-        mock.patch.object(dml_upscaler, "verify", return_value={"ok": True, "max_diff": 0, "ms": 0.0}).start()
+        self.verify_mock = mock.patch.object(dml_upscaler, "verify", return_value={"ok": True, "max_diff": 0, "ms": 0.0})
+        self.verify_mock.start()
         mock.patch.object(dml_upscaler, "_DISABLED", "").start()
         for name in ("_SESSIONS", "_USERS", "_TILE_CAP"):
             mock.patch.dict(getattr(dml_upscaler, name), clear=True).start()
@@ -348,6 +351,49 @@ class TestSessionSlots(DmlTestBase):
                     self.assertEqual(self.created, loads)
                 dml_upscaler.release_sessions()
                 self.assertEqual(self.live, 0)
+
+    def test_error_does_not_keep_the_session(self):
+        self.limit(1)
+        im = self.image(16, 16)
+        with mock.patch.object(FakeOrt, "run", side_effect=RuntimeError("8007000E out of memory")):
+            try:
+                dml_upscaler.upscale_rgb_dml(im, "a", models_dir=self.dir, pad=PAD, tile_size=16)
+            except RuntimeError:
+                live = self.live  # the caller does the CPU upscale here
+        self.assertEqual((live, dml_upscaler._USERS), (0, {}))
+
+    def test_reset_during_the_wait(self):
+        self.limit(1)
+        first = dml_upscaler._session(self.paths[0], 0)
+        with ThreadPoolExecutor(1) as pool:
+            waiting = pool.submit(dml_upscaler._session, self.paths[1], 0)
+            dml_upscaler._disable(RuntimeError("887A0005 device removed"))
+            dml_upscaler._end_use(id(first))
+            with self.assertRaises(RuntimeError):
+                waiting.result(5)
+        self.assertEqual(self.created, 1)
+
+    def test_self_test_runs_once_and_frees_its_slot(self):
+        self.limit(1)
+        self.verify_mock.stop()
+        runs = []
+        first = dml_upscaler._session(self.paths[0], 0)
+        cache = Path(self.dir) / "check.json"
+        with mock.patch.object(dml_upscaler, "_check_cache_path", return_value=cache), \
+                mock.patch.object(dml_upscaler, "_verdict_key", side_effect=lambda m, *_: m), \
+                mock.patch.dict(dml_upscaler._VERDICTS, clear=True), \
+                mock.patch.object(dml_upscaler, "_cpu_session", side_effect=lambda *_: runs.append(1) or FakeOrt()):
+            cancel = threading.Event()
+            threading.Timer(0.1, cancel.set).start()
+            with self.assertRaises(InterruptedError):
+                dml_upscaler.verify("b", self.dir, None, cancel)
+            with ThreadPoolExecutor(6) as pool:
+                checks = [pool.submit(dml_upscaler.verify, "b", self.dir) for _ in range(6)]
+                time.sleep(0.2)  # all six are waiting: one for the slot, the others for its result
+                used, first = id(first), None
+                dml_upscaler._end_use(used)
+                self.assertTrue(all(check.result(5)["ok"] for check in checks))
+        self.assertEqual((len(runs), self.peak, dml_upscaler._USERS), (1, 1, {}))
 
     def test_failed_allocation_gives_its_slot_back(self):
         self.limit(1)

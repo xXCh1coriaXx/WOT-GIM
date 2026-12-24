@@ -17,6 +17,7 @@ import json
 import os
 import threading
 import time
+import traceback
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -40,8 +41,9 @@ MAX_FULL_PIXELS = 1024 * 1024
 TILE_PAD = 32
 SCALE = 4
 # Each DirectML session keeps its own VRAM pool; one per shipped model (AM, ANM, mask) fits 16 GB,
-# more than that overcommitted VRAM and ran ~10x slower in testing. Two (colour, normals) peaked at 3.2 GB on
-# an 8 GB RTX 2070, one at 1.7 GB; a normal tank build rarely needs the mask model.
+# more than that overcommitted VRAM and ran ~10x slower in testing. Two (colour, normals) peaked at 3.1 GiB on
+# an 8 GB RTX 2070 with the game closed, one at 1.7 GiB. Of the stock tank textures outside the tracks folder,
+# only one has the DXT5 colour format that can need the mask model.
 MAX_SESSIONS = 3
 # Self-test: a 128^2 synthetic tile must match the CPU within this (FP32 measured 1/255, FP16 3/255).
 CHECK_SIZE = 128
@@ -54,6 +56,7 @@ BATCH_BUDGET_S = 1.0
 _DEVICE_LOST_TOKENS = ("887a0005", "887a0006", "887a0007", "887a0020", "device removed", "device hung")
 
 _LOCK = threading.RLock()
+_VERIFY_LOCK = threading.Lock()  # one self-test at a time; taken before _LOCK, never while holding a session
 _SLOT_FREE = threading.Condition(_LOCK)  # notified when a session loses its last user
 _GPU_LOCK = threading.Lock()  # one batch on the GPU at a time; texture workers interleave per batch
 _SESSIONS: dict[tuple[str, int, int], Any] = {}
@@ -156,17 +159,22 @@ def _check_input() -> "np.ndarray":
     return np.clip(base + noise, 0, 255).astype(np.uint8)[None]
 
 
-def verify(model_name: str, models_dir: str = ONNX_MODELS_DIR, gpu_id=None) -> dict[str, Any]:
+def verify(model_name: str, models_dir: str = ONNX_MODELS_DIR, gpu_id=None, cancel_event=None) -> dict[str, Any]:
     """Runs the model once on DirectML and on the CPU; {"ok", "max_diff", "ms"} is cached per card+driver."""
     import numpy as np
 
-    with _LOCK:  # concurrent texture workers wait for one check instead of each running it
+    hit = _cached_verdict(model_name, models_dir, gpu_id)
+    if hit is not None:
+        return hit
+    # Not _LOCK: waiting for a session slot releases that one, and every waiting worker would run the check.
+    with _VERIFY_LOCK:
         hit = _cached_verdict(model_name, models_dir, gpu_id)
         if hit is not None:
             return hit
         adapter = best_adapter(gpu_id)
         inp = _check_input()
-        sess = _session(model_path(model_name, models_dir), int(adapter.get("index", 0)) if adapter else 0)
+        sess = _session(model_path(model_name, models_dir), int(adapter.get("index", 0)) if adapter else 0,
+                        cancel_event)
         try:
             with _GPU_LOCK:
                 sess.run(None, {"input": inp})  # first run compiles shaders
@@ -176,13 +184,16 @@ def verify(model_name: str, models_dir: str = ONNX_MODELS_DIR, gpu_id=None) -> d
                     gpu = sess.run(None, {"input": inp})[0]
                     ms = min(ms, (time.perf_counter() - t0) * 1000)
         finally:
-            used, sess = id(sess), None
-            _end_use(used)
+            with _LOCK:
+                with _GPU_LOCK:
+                    used, sess = id(sess), None
+                _end_use(used)
         cpu = _cpu_session(model_name, models_dir).run(None, {"input": inp})[0]
         diff = int(np.abs(gpu.astype(np.int16) - cpu).max())
         verdict = {"ok": diff <= CHECK_MAX_DIFF, "max_diff": diff, "ms": round(ms, 3)}
         key = _verdict_key(model_name, models_dir, gpu_id)
-        _VERDICTS[key] = verdict
+        with _LOCK:
+            _VERDICTS[key] = verdict
         cache = _load_check_cache()
         cache[key] = verdict
         try:
@@ -267,7 +278,8 @@ def _session(path: str, device_id: int, cancel_event: threading.Event | None = N
     """The model's session, in use until _end_use(id(session)).
 
     Waits while max_sessions() others are in use: evicting one that a texture still holds frees nothing, and
-    the copies piled up until an 8 GB RTX 2070 was full and Windows reset it.
+    the next copy loads on top (7 loads, 7.8 GiB and a device reset in one RTX 2070 build). Textures for a loaded
+    model go first, which saves reloads; a build has a fixed number of workers, so the waiting one's turn comes.
     """
     import onnxruntime as ort
 
@@ -484,7 +496,7 @@ def upscale_rgb_dml(
     if _DISABLED:
         raise RuntimeError(f"DirectML is off after a device reset: {_DISABLED}")
     try:
-        verdict = verify(model_name, models_dir, gpu_id)
+        verdict = verify(model_name, models_dir, gpu_id, cancel_event)
     except Exception as exc:
         if _is_device_lost(exc):
             release_sessions()
@@ -541,6 +553,10 @@ def upscale_rgb_dml(
                 with _GPU_LOCK:
                     used, sess = id(sess), None
                 _end_use(used)
+    except BaseException as exc:
+        # The caller may do the whole CPU upscale while it handles this; the traceback must not keep the session.
+        traceback.clear_frames(exc.__traceback__)
+        raise
     finally:
         if sess is not None:
             with _LOCK:
