@@ -13,6 +13,7 @@ constexpr unsigned RVA_SNIPER_RANGE_CALL = 0x2af794du;
 constexpr unsigned RVA_FIT_CORNERS = 0x2af6640u;
 constexpr unsigned RVA_PATCH_E_ASM = 0x463c750u;
 constexpr unsigned RVA_ASM_RADIUS_LOAD = 0x2ab195cu;
+constexpr unsigned RVA_ASM_INDEX_FILL = 0x2ab3790u;
 constexpr unsigned RVA_ASM_ONE_CONST = 0x3860208u;
 constexpr unsigned RVA_ASM_ATLAS_SIZE[] = {0x2ab1a8bu, 0x2ab1a9du};
 constexpr unsigned RVA_ASM_SPLIT_TABLES[] = {0x3ba20e0u, 0x3ba20f8u};
