@@ -139,11 +139,11 @@ Get your first sharpened tank in game in three steps:
 <table>
   <tr>
     <td width="50%" align="center">
-      <img src="docs/images/graphics.jpg" alt="Graphics tab showing grouped Dynamic Shadows (CSM), switches and presets" width="100%" /><br />
+      <img src="docs/images/graphics.jpg" alt="Graphics tab showing the Moving shadows options, presets and a feature preview" width="100%" /><br />
       <sub><strong>Graphics</strong> — Grouped switches, tier badges &amp; one-click presets</sub>
     </td>
     <td width="50%" align="center">
-      <img src="docs/images/replays.jpg" alt="Replays tab grouped by day with tank art, map backgrounds, results, and Camera Studio controls" width="100%" /><br />
+      <img src="docs/images/replays.jpg" alt="Replays tab grouped by day with tank art, map backgrounds and battle details" width="100%" /><br />
       <sub><strong>Replays &amp; Camera Studio</strong> — Filter by wins, mastery &amp; your tanks</sub>
     </td>
   </tr>
