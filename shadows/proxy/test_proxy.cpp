@@ -1345,7 +1345,8 @@ int CheckWaterSurface(PFN_D3D11CreateDevice pCreateDevice, const wchar_t* folder
 
 // Foliage cull: the game's leaf pre-pass VS (wg_spt_leaves #4) and depth pyramid PS (hierarchical_z #8),
 // real bytecode from the client, through the proxy. A leaf draw before any pyramid draws stock; after a
-// pyramid draw it gets the culling GS, and the game's GS state comes back unchanged. The log carries the rest
+// pyramid draw it gets the culling GS, and the game's GS state comes back unchanged. The second pyramid draw has no
+// leaves before it, as in the game's frames, and must keep the result. The log carries the rest
 // (build_proxy.py checks it). FoliageOcclusionCull=0: never touched.
 int CheckFoliageCull(PFN_D3D11CreateDevice pCreateDevice, const wchar_t* folder, bool enabled) {
     const D3D_FEATURE_LEVEL level = D3D_FEATURE_LEVEL_11_0;
@@ -1435,9 +1436,11 @@ int CheckFoliageCull(PFN_D3D11CreateDevice pCreateDevice, const wchar_t* folder,
     ctx->OMSetRenderTargets(1, &pyramidMip1, nullptr);
     D3D11_VIEWPORT half{0, 0, W / 2.0f, H / 2.0f, 0, 1};
     ctx->RSSetViewports(1, &half);
-    ctx->PSSetShader(pyramidPs, nullptr, 0);
-    ctx->Draw(3, 0);
-    ctx->PSSetShader(nullptr, nullptr, 0);
+    for (int build = 0; build < 2; ++build) {
+        ctx->PSSetShader(pyramidPs, nullptr, 0);
+        ctx->Draw(3, 0);
+        ctx->PSSetShader(nullptr, nullptr, 0);
+    }
     CHECK(leafDraw(), "Culled leaf draw did not restore the game's GS state");
     ctx->Flush();
     std::printf("Foliage cull WARP check passed (FoliageOcclusionCull=%d)\n", enabled ? 1 : 0);

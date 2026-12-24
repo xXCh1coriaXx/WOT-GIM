@@ -60,6 +60,7 @@ private:
     ID3D11ShaderResourceView* m_viewProjSrv[2] = {};
     int m_pyramidViewProj = 0;     // index of the pyramid's view-projection
     bool m_capturedThisFrame = false;
+    bool m_buildSkipped = false;   // the last engine pyramid came without a leaf draw before it
 
     // Max-depth pyramid: level 0 = 4 x 4 pixel blocks, power-of-two size.
     ID3D11Texture2D* m_pyramid = nullptr;
