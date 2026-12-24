@@ -112,8 +112,6 @@ html { scroll-padding-block: 120px 190px; }
 }
 
 @media (max-height: 800px) {
-  .garage-scene { padding-top:18px; }
-  .garage-scene .tile-grid { margin-top:16px; }
   .garage-fleet .section-row { margin: 12px 0 8px; }
   #garageFilters { margin-bottom:12px; }
 }
