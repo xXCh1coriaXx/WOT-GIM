@@ -121,9 +121,9 @@ html { scroll-padding-block: 120px 190px; }
 /* Hangar stage: the right side of the scene, beside the controls. */
 .hangar-stage { display: none; }
 @media (min-width: 1200px) {
-  .garage-scene:has(.hangar-stage:not([hidden])) { --stage: clamp(330px, 31vw, 560px); min-height: min(320px, 31vh); }
+  .garage-scene:has(.hangar-stage:not([hidden])) { --stage: clamp(330px, 31vw, 560px); min-height: clamp(200px, 100vh - 600px, 400px); }
   .garage-scene:has(.hangar-stage:not([hidden])) > :not(.hangar-stage) { max-width: min(1030px, 100% - var(--stage)); }
-  /* Out of the flow, so the scene stays as tall as its controls and the carousel stays high on screen. */
+  /* The height leaves room for one row of cards, switches included, above the apply bar (see min-height). */
   .garage-scene > .hangar-stage:not([hidden]) {
     display: block; position: absolute; top: 0; bottom: 0; right: var(--space-4); margin: 0; pointer-events: none;
     width: max(var(--stage), 100% - 1030px - var(--gutter) - var(--space-5)); max-width: 640px;
@@ -131,8 +131,13 @@ html { scroll-padding-block: 120px 190px; }
   .hangar-stage figcaption { position: absolute; top: var(--space-5); right: var(--space-5); left: var(--space-4); z-index: 1; display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: baseline; column-gap: var(--space-3); text-align: right; text-shadow: 0 2px 4px var(--surface-edge), 0 0 10px var(--surface-edge); }
   .hangar-stage b { font: 700 var(--text-xl) var(--font-heading); color: var(--gold); }
   .hangar-stage span { font: 800 clamp(24px, 2.4vw, 38px)/1.1 var(--font-heading); text-transform: uppercase; overflow-wrap: anywhere; min-width: 0; }
-  .hangar-stage small { flex-basis: 100%; color: var(--text-muted); font-size: var(--text-sm); letter-spacing: 0.08em; text-transform: uppercase; }
-  .hangar-stage img { position: absolute; inset: var(--space-6) 0 0; width: 100%; height: calc(100% - var(--space-6)); object-fit: contain; object-position: center bottom; }
+  .hangar-stage small { flex-basis: 100%; color: var(--text-main); font-size: var(--text-sm); letter-spacing: 0.08em; text-transform: uppercase; }
+  .hangar-stage img { position: absolute; inset: var(--space-5) 0 0; width: 100%; height: calc(100% - var(--space-5)); object-fit: contain; object-position: center bottom; }
+}
+/* Short windows (the app opens at 1280×820): keep the card switches above the apply bar. */
+@media (max-height: 880px) {
+  .garage-scene { padding-top: 16px; }
+  .garage-scene .tile-grid { margin-top: 12px; }
 }
 /* With the activity panel open there is no room beside the column. */
 .app-shell:has(.activity-drawer:not(.collapsed)) .garage-scene > :not(.hangar-stage) { max-width: 1030px; }

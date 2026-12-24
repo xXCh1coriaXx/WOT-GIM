@@ -215,12 +215,12 @@ import { renderVehicleHeader, syncVehicleSelectors } from "./vehicles.js";
     const picked = state.savedCamoSelection ? state.camoSelection.size : configuredCamos.size;
     $("tileCamosText").textContent = cfg.include_camos === false ? "Turned off"
       : camosSt.error ? "Needs attention"
-      : [`${picked} sharper`, notYet > 0 ? `${notYet} more in your garage` : ""].filter(Boolean).join(" · ");
+      : [`${picked} sharper`, notYet > 0 ? `${notYet} to add` : ""].filter(Boolean).join(" · ");
 
     const attachments = (cfg.attachment_ids || []).length;
     const { unupscaledAttachmentCount } = customizationAlerts(cfg);
     $("tileAttachmentsText").textContent = state.status?.attachments?.error ? "Needs attention"
-      : [attachments ? `${attachments} sharper` : "", unupscaledAttachmentCount > 0 ? `${unupscaledAttachmentCount} more in your garage` : ""]
+      : [attachments ? `${attachments} sharper` : "", unupscaledAttachmentCount > 0 ? `${unupscaledAttachmentCount} to add` : ""]
           .filter(Boolean).join(" · ") || "None picked yet";
 
     const studio = state.status?.replay_studio;
