@@ -56,7 +56,7 @@ class ClientShaderTest(unittest.TestCase):
     def test_grading_table_is_read_from_the_source(self):
         hashes = build_proxy.grading_shader_hashes()
         self.assertEqual(len(hashes), 11)
-        self.assertIn(0xa08e2541a2268f79, hashes)
+        self.assertIn(0xbfd4967ff82a6766, hashes)
 
 
 if __name__ == "__main__":

@@ -10,12 +10,12 @@
 namespace cinema {
 namespace {
 
-// wg_color_grading.10.dx11.fxo pixel shaders #10..#24 (FNV-1a 64 of the bytecode, the Frame Inspector's ids).
-// wg_color_grading.11 uses the same code. These are the passes that write the finished picture.
+// wg_color_grading.1.dx11.fxo pixel shaders #10..#24 (FNV-1a 64 of the bytecode, the Frame Inspector's ids).
+// These are the passes that write the finished picture.
 constexpr uint64_t kGradingShaders[] = {
-    0xa08e2541a2268f79ull, 0x08a1f51e47a9e4edull, 0xe38be3269b00e43aull, 0xe8762fe2dee4fb43ull,
-    0x18ccf63a2da9907cull, 0x1124c4f4a3b8a32eull, 0xae362d3822137555ull, 0x40aa1bee917e01f8ull,
-    0xff1dfada21c36769ull, 0xebb9bb5ea9f3813cull, 0x882f49bae8d18f96ull,
+    0xbfd4967ff82a6766ull, 0xab9c013c57dda684ull, 0xf19503b709f2d3adull, 0x3929c15b0a2e488full,
+    0xa7239eefe5a2c976ull, 0xe69e29d92b5f6fa5ull, 0xd584f87c948e619dull, 0xd0eb93865c206d88ull,
+    0xabaccd871f1e75d9ull, 0x08f0ce6489a37151ull, 0xa7682e00ffd35c10ull,
 };
 
 constexpr double kPulseSeconds = 0.18;   // how fast a blast flare fades

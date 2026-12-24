@@ -288,10 +288,9 @@ def write_shaders(export_dir: Path | None = None) -> None:
 
 # Letters in water_surface_variants.h -> switches, and the game's slot order. A slot is left out with its switch.
 WATER_SWITCHES = {"F": "FLAT", "O": "OUTLAND", "D": "DIRECTIONS", "A": "AMPLITUDES", "S": "SECOND", "C": "COAST", "X": "SPLIT"}
-WATER_SAMPLERS = ("POINT LINEAR TINT WAKE DIRECTIONS AMPLITUDES SCENE REFLECTION COAST WAVEA WAVEB SECONDA SECONDB RAMP "
+WATER_SAMPLERS = "POINT LINEAR COAST TINT RAMP WAVES".split()
+WATER_TEXTURES = ("DEPTH FOG WAKE DIRECTIONS AMPLITUDES SCENE REFLECTION UNDER COAST WAVEA WAVEB SECONDA SECONDB RAMP TINT "
                   "SPRAY BOTTOM").split()
-WATER_TEXTURES = ("AMPLITUDES DIRECTIONS WAVEA WAVEB SECONDA SECONDB WAKE COAST SCENE BOTTOM RAMP SPRAY REFLECTION DEPTH "
-                  "FOG UNDER TINT").split()
 WATER_OPTIONAL = {"DIRECTIONS": "D", "AMPLITUDES": "A", "COAST": "C", "TINT": "O", "SECONDA": "S", "SECONDB": "S"}
 
 
@@ -536,7 +535,7 @@ def grading_shader_hashes() -> set[int]:
 
 
 def extract_grading_dxbc(client: Path) -> bytes:
-    """The client's first colour grading shader that the cinema filter knows (#10 on 2.4.2.2)."""
+    """The client's first colour grading shader that the cinema filter knows (#10 on 2.4.3)."""
     from shadows.effect import extract_stages  # noqa: PLC0415
     from shadows.trace_analyze import fnv1a64  # noqa: PLC0415
 
@@ -769,7 +768,7 @@ def run_foliage_cull_test(out_dll: Path, out_test: Path, client: Path) -> None:
             run_cmd([str(tmp / "test_proxy.exe"), "--check-foliage-cull", str(tmp), str(enabled)],
                     env={**os.environ, "EU_SHADOW_PROXY_TEST": "1"}, cwd=tmp)
             log = (tmp / "eu_shadow_proxy.log").read_text(encoding="ascii")
-            expected = ("Foliage cull leaf VS b5ff76de0506ac02 registered", "Depth pyramid PS registered",
+            expected = ("Foliage cull leaf VS f53db35aa39cecb9 registered", "Depth pyramid PS registered",
                         "Foliage cull: pyramid 256x128", "Foliage cull: first culled leaf draw (kind 1)")
             if f"FoliageOcclusionCull={enabled}" not in log:
                 raise RuntimeError("Proxy did not log the FoliageOcclusionCull setting")

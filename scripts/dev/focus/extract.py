@@ -22,7 +22,7 @@ def inspect(path):
         if "g_projMat" in b and b["g_projMat"][11] == 1
     )
     tan = 1 / proj.most_common(1)[0][0]
-    event = next(e for e in d["events"] if e.get("ps") == "433ba88fb1ce5e05")
+    event = next(e for e in d["events"] if e.get("ps") in ("ccb02694d6a4d731", "433ba88fb1ce5e05"))  # 2.4.3, 2.4.2
     depth = event["outputs"][0]
     flag = Counter(
         k

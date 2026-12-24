@@ -1,4 +1,4 @@
-// SSR v3.4 Trace (ssr.10 #8 slot): exact bilinear viewDirs fixed-point march (params.y iterations)
+// SSR v3.4 Trace (ssr.1 #8 slot): exact bilinear viewDirs fixed-point march (params.y iterations)
 // with matte/sky early-out, convergence early-exit, close-miss midpoint refinement, outer-2% edgeFade64,
 // and water self-hit rejection for clean water_merge recovery.
 cbuffer Globals : register(b0) {
@@ -23,10 +23,9 @@ cbuffer PerView : register(b3) {
 };
 
 SamplerState pointClamp : register(s0);
-SamplerState depthSampler : register(s1);
-Texture2D<float> depth : register(t0);
-Texture2D<float4> surface : register(t1);
-Texture2D<float4> normals : register(t2);
+Texture2D<float4> surface : register(t0);
+Texture2D<float4> normals : register(t1);
+Texture2D<float> depth : register(t2);
 
 float3 worldRay(float2 uv) {
     uv -= jitter;
@@ -35,7 +34,7 @@ float3 worldRay(float2 uv) {
 }
 
 float distanceToSurface(float2 uv, float3 origin, out float z) {
-    z = abs(depth.SampleLevel(depthSampler, saturate(uv) * scale, 0));
+    z = abs(depth.SampleLevel(pointClamp, saturate(uv) * scale, 0));
     float4 vRow = lerp(viewDirs[0], viewDirs[1], uv.y);
     float2 xy = lerp(vRow.xy, vRow.zw, uv.x);
     float3 delta = origin - float3(xy, farPlane) * z;
@@ -52,7 +51,7 @@ float edgeFade32(float2 ndc) {
 
 float4 main(float4 position : SV_Position, float3 unused : TEXCOORD0, float2 uv : TEXCOORD1) : SV_Target {
     float2 satUV = saturate(uv);
-    float z = depth.SampleLevel(depthSampler, satUV * depthScale, 0);
+    float z = depth.SampleLevel(pointClamp, satUV * depthScale, 0);
     [branch] if (z >= 0.9999) return float4(uv, 0, 0);
 
     bool isWater = z < 0;
@@ -121,7 +120,7 @@ float4 main(float4 position : SV_Position, float3 unused : TEXCOORD0, float2 uv 
         float3 mp = projectedOrigin + projectedRay * midT;
         if (mp.z > 1e-4) {
             float2 muv = saturate(mp.xy / mp.z + 0.5);
-            float ms = abs(depth.SampleLevel(depthSampler, muv * scale, 0));
+            float ms = abs(depth.SampleLevel(pointClamp, muv * scale, 0));
             float merr = abs(ms * farPlane - mp.z);
             if (merr < err) {
                 hit = muv;
@@ -136,7 +135,7 @@ float4 main(float4 position : SV_Position, float3 unused : TEXCOORD0, float2 uv 
     float confidence = (1.0 - saturate(err / params.z)) * edgeFade32(hit * 2.0 - 1.0);
     [branch] if (confidence <= 0.0) return float4(uv, 1, 0);
 
-    float rawD = depth.SampleLevel(depthSampler, hit * depthScale, 0);
+    float rawD = depth.SampleLevel(pointClamp, hit * depthScale, 0);
     // Reject water-on-water self-reflections so water_merge recovers true geometry cleanly.
     if (isWater && rawD < 0.0) return float4(uv, 1, 0);
     float prevNormZ = abs(rawD);

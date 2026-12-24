@@ -1,4 +1,4 @@
-// SSR v3.4 Resolve (ssr.10 #2 slot): fast, crisp temporal resolve for Ice, Glossy Solids & Water.
+// SSR v3.4 Resolve (ssr.1 #2 slot): fast, crisp temporal resolve for Ice, Glossy Solids & Water.
 // Uses virtual-hit-depth reprojection (exact parallax on mirror-flat Glacier ice), normalized 5-tap neighbor
 // support, subtle detail sharpening, and receiver clip.w depth-disocclusion rejection for moving tanks on ice.
 cbuffer Globals : register(b0) {
@@ -17,13 +17,12 @@ cbuffer PerView : register(b2) {
     float farPlane : packoffset(c70);
 };
 
-SamplerState linearHistory : register(s0);
-SamplerState pointHit : register(s1);
-SamplerState pointColor : register(s2);
+SamplerState pointClamp : register(s0);
+SamplerState linearClamp : register(s1);
 
-Texture2D<float4> hits : register(t0);
-Texture2D<float4> colors : register(t1);
-Texture2D<float4> history : register(t2);
+Texture2D<float4> history : register(t0);
+Texture2D<float4> hits : register(t1);
+Texture2D<float4> colors : register(t2);
 Texture2D<float> depth : register(t3);
 Texture2D<float> prevDepth : register(t4);
 
@@ -37,16 +36,16 @@ float3 reprojectW(float2 uv, float d) {
 }
 
 float4 sampleCol(float4 h) {
-    return float4(colors.SampleLevel(pointColor, saturate(h.xy) * colorScale, 0).rgb, h.w);
+    return float4(colors.SampleLevel(pointClamp, saturate(h.xy) * colorScale, 0).rgb, h.w);
 }
 
 float4 main(float4 position : SV_Position, float3 unused : TEXCOORD0, float2 uv : TEXCOORD1) : SV_Target {
     // Batch the 5 compact hit reads first so non-reflective matte/sky tiles exit before color/history fetches.
-    float4 hit = hits.SampleLevel(pointHit, saturate(uv) * sourceScale, 0);
-    float4 h0 = hits.SampleLevel(pointHit, saturate(uv + float2(0, texel.y)) * sourceScale, 0);
-    float4 h1 = hits.SampleLevel(pointHit, saturate(uv + float2(0, -texel.y)) * sourceScale, 0);
-    float4 h2 = hits.SampleLevel(pointHit, saturate(uv + float2(texel.x, 0)) * sourceScale, 0);
-    float4 h3 = hits.SampleLevel(pointHit, saturate(uv + float2(-texel.x, 0)) * sourceScale, 0);
+    float4 hit = hits.SampleLevel(pointClamp, saturate(uv) * sourceScale, 0);
+    float4 h0 = hits.SampleLevel(pointClamp, saturate(uv + float2(0, texel.y)) * sourceScale, 0);
+    float4 h1 = hits.SampleLevel(pointClamp, saturate(uv + float2(0, -texel.y)) * sourceScale, 0);
+    float4 h2 = hits.SampleLevel(pointClamp, saturate(uv + float2(texel.x, 0)) * sourceScale, 0);
+    float4 h3 = hits.SampleLevel(pointClamp, saturate(uv + float2(-texel.x, 0)) * sourceScale, 0);
     float weight = h0.w + h1.w + h2.w + h3.w;
     [branch] if (hit.w + weight <= 0.0 && hit.z <= 0.0) return 0;
 
@@ -71,17 +70,17 @@ float4 main(float4 position : SV_Position, float3 unused : TEXCOORD0, float2 uv 
     float d = hit.z * farPlane;
     float2 prevUV = reprojectW(uv, d).xy;
     float2 address = min(prevUV, 1.0 - historyScale.zw) * historyScale.xy;
-    float4 old = clamp(history.SampleLevel(linearHistory, address, 0), 0, float4(100, 100, 100, 1));
+    float4 old = clamp(history.SampleLevel(linearClamp, address, 0), 0, float4(100, 100, 100, 1));
     float2 hitUV = saturate(hit.xy);
     float motion = saturate(length(reprojectW(hitUV, d).xy - hitUV) * 100.0);
 
     // Receiver disocclusion check (compares prevDepth against previous-camera clip.w).
     // Tolerance avoids false resets from half-res grazing-slope quantization while rejecting true disocclusions.
     if (motion < 0.55) {
-        float curD = depth.SampleLevel(pointHit, saturate(uv), 0);
+        float curD = depth.SampleLevel(pointClamp, saturate(uv), 0);
         if (curD > 0.0) {
             float3 recPrev = reprojectW(uv, curD * farPlane);
-            float prevD = prevDepth.SampleLevel(pointHit, recPrev.xy, 0);
+            float prevD = prevDepth.SampleLevel(pointClamp, recPrev.xy, 0);
             if (prevD > 0.0 && recPrev.z > 0.1 && abs(prevD * farPlane - recPrev.z) > max(1.5, recPrev.z * 0.08)) {
                 motion = 0.55;
             }

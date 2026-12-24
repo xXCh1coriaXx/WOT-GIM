@@ -49,11 +49,11 @@ ID3D11Buffer* MakeConstants(ID3D11Device* device, UINT size) {
 
 int VsKind(uint64_t hash) {
     switch (hash) {
-    case 0xb5ff76de0506ac02ull:  // wg_spt_leaves #4: bush depth pre-pass
-    case 0x1aea3fc80cfafdc9ull:  // #10/#12: grass depth pre-pass
+    case 0xf53db35aa39cecb9ull:  // wg_spt_leaves #4: bush depth pre-pass
+    case 0x96b8e02bf60d488full:  // #10/#12: grass depth pre-pass
         return 1;
-    case 0x34473be448faa2aaull:  // #9: bush shading pass
-    case 0x4360e7cd312ebf1full:  // #14/#16: grass shading pass
+    case 0x8370bbabae95466bull:  // #9: bush shading pass
+    case 0x39463ac82ea62f19ull:  // #14/#16: grass shading pass
         return 2;
     default:
         return 0;

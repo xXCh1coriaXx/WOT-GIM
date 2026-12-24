@@ -24,21 +24,17 @@ cbuffer C2 : register(b2) { float4 cb2[1]; };
 cbuffer C3 : register(b3) { float4 cb3[66]; };
 cbuffer C4 : register(b4) { float4 cb4[96]; };
 
-SamplerState sPoint:SLOT_S(POINT),sLinear:SLOT_S(LINEAR),sWake:SLOT_S(WAKE),sScene:SLOT_S(SCENE),sReflection:SLOT_S(REFLECTION),
-    sWaveA:SLOT_S(WAVEA),sWaveB:SLOT_S(WAVEB),sRamp:SLOT_S(RAMP),sSpray:SLOT_S(SPRAY),sBottom:SLOT_S(BOTTOM);
+SamplerState sPoint:SLOT_S(POINT),sLinear:SLOT_S(LINEAR),sRamp:SLOT_S(RAMP),sWaves:SLOT_S(WAVES);
 Texture2D tWaveA:SLOT_T(WAVEA),tWaveB:SLOT_T(WAVEB),tWake:SLOT_T(WAKE),tScene:SLOT_T(SCENE),tBottom:SLOT_T(BOTTOM),tRamp:SLOT_T(RAMP),
     tSpray:SLOT_T(SPRAY),tReflection:SLOT_T(REFLECTION),tDepth:SLOT_T(DEPTH),tUnder:SLOT_T(UNDER);
 Texture3D tFog:SLOT_T(FOG);
 #if HAS_DIRECTIONS
-SamplerState sDirections:SLOT_S(DIRECTIONS);
 Texture2D tDirections:SLOT_T(DIRECTIONS);
 #endif
 #if HAS_AMPLITUDES
-SamplerState sAmplitudes:SLOT_S(AMPLITUDES);
 Texture2D tAmplitudes:SLOT_T(AMPLITUDES);
 #endif
 #if HAS_SECOND
-SamplerState sSecondA:SLOT_S(SECONDA),sSecondB:SLOT_S(SECONDB);
 Texture2D tSecondA:SLOT_T(SECONDA),tSecondB:SLOT_T(SECONDB);
 #endif
 #if HAS_COAST
@@ -64,27 +60,27 @@ float3 unpack(float2 n){n=n*2-1;return float3(n,sqrt(1-dot(n,n)));}
 
 // One wave layer: two animation frames, read once or twice along the flow, turned about the vertical axis.
 struct Layer {float2 turn,scroll,flow;float phase,mixing;};
-float3 frames(Texture2D a,Texture2D b,SamplerState sa,SamplerState sb,float2 uv,float mixing){
-    float3 n=unpack(a.Sample(sa,uv).wy);
-    [branch] if(mixing>0)n=lerp(n,unpack(b.Sample(sb,uv).wy),mixing);
+float3 frames(Texture2D a,Texture2D b,float2 uv,float mixing){
+    float3 n=unpack(a.Sample(sWaves,uv).wy);
+    [branch] if(mixing>0)n=lerp(n,unpack(b.Sample(sWaves,uv).wy),mixing);
     return normalize(n);
 }
 float2 turned(float2 v,float2 t){return float2(dot(v,t),dot(v,float2(-t.y,t.x)));}
 Layer layerOf(float2 turn,float2 scroll,float4 flow,float2 xz,float mixing){
     Layer l;l.turn=turn;l.scroll=scroll*time;l.mixing=saturate(mixing);l.flow=0;l.phase=0;
 #if HAS_DIRECTIONS
-    l.flow=turned((tDirections.Sample(sDirections,saturate((flow.xy*(xz-centre)+.5*size)/size)).wy*2-1)*flow.w,turn);l.phase=frac(flow.z*time);
+    l.flow=turned((tDirections.Sample(sLinear,saturate((flow.xy*(xz-centre)+.5*size)/size)).wy*2-1)*flow.w,turn);l.phase=frac(flow.z*time);
 #endif
     return l;
 }
-float3 wave(Texture2D a,Texture2D b,SamplerState sa,SamplerState sb,Layer l,float2 xz,float k,float larger=1){
+float3 wave(Texture2D a,Texture2D b,Layer l,float2 xz,float k,float larger=1){
     k*=larger;l.flow*=larger;
     float2 uv=turned(xz,l.turn)*k+l.scroll;
 #if HAS_DIRECTIONS
     float other=frac(l.phase+.5),w=abs(l.phase-.5)*2;
-    float3 n=lerp(frames(a,b,sa,sb,uv-l.flow*l.phase,l.mixing),frames(a,b,sa,sb,uv-l.flow*other,l.mixing),w);
+    float3 n=lerp(frames(a,b,uv-l.flow*l.phase,l.mixing),frames(a,b,uv-l.flow*other,l.mixing),w);
 #else
-    float3 n=frames(a,b,sa,sb,uv,l.mixing);
+    float3 n=frames(a,b,uv,l.mixing);
 #endif
     return normalize(float3(dot(float2(l.turn.x,-l.turn.y),n.xy),n.z,dot(l.turn.yx,n.xy)));
 }
@@ -120,7 +116,7 @@ float2 wake(Field c,float3 p,float x,float z){
             uv=p.x*cb4[88].xy+p.y*cb4[89].xy+p.z*cb4[90].xy+cb4[91].xy;
         }
     }
-    return weight*tWake.SampleLevel(sWake,uv,0).xy;
+    return weight*tWake.SampleLevel(sLinear,uv,0).xy;
 }
 
 // Height, distance, zone and volumetric fog at p. rgb adds, a scales.
@@ -150,10 +146,10 @@ float coastFoam(float3 low,out float bubbles){
     float edge=smooth01(q.x)*smooth01(q.y),mask=0;
     float2 map=saturate(((low.xz-centre)*float2(1,-1)+.5*size)/size),uv=low.xz*cb0[27].y+cb0[26].xy*time;
 #if HAS_AMPLITUDES
-    mask=tAmplitudes.Sample(sAmplitudes,map).w;
+    mask=tAmplitudes.Sample(sLinear,map).w;
 #endif
 #if HAS_DIRECTIONS
-    float2 flow=(tDirections.Sample(sDirections,map).wy*2-1)*cb0[26].w;
+    float2 flow=(tDirections.Sample(sLinear,map).wy*2-1)*cb0[26].w;
     float phase=frac(cb0[26].z*time),other=frac(phase+.5),w=abs(phase-.5)*2;
     float2 ua=uv-flow*phase,ub=uv-flow*other,ax=ddx(ua),ay=ddy(ua),bx=ddx(ub),by=ddy(ub);
 #else
@@ -201,19 +197,19 @@ float4 main(float4 pos:TEXCOORD0,float4 unused:TEXCOORD1,float4 pixel:SV_Positio
     // Waves.
     float2 amplitude=1;
 #if HAS_AMPLITUDES
-    amplitude.x=tAmplitudes.Sample(sAmplitudes,saturate((cb0[28].xy*(p.xz-centre)+.5*size)/size)).x;
+    amplitude.x=tAmplitudes.Sample(sLinear,saturate((cb0[28].xy*(p.xz-centre)+.5*size)/size)).x;
 #endif
     float facing=saturate(dot(normalize(cross(ddx(p.zxy),ddy(p.zxy)).yzx),V)),reach=2*dist/(focal*screen),footprint=reach*reach/facing,level;
     Layer one=layerOf(cb0[38].xy,cb0[36].xy,cb0[28],p.xz,cb0[41].x);
 #if HAS_SECOND
-    float3 n1=wave(tWaveA,tWaveB,sWaveA,sWaveB,one,p.xz,k);
+    float3 n1=wave(tWaveA,tWaveB,one,p.xz,k);
     float4 first=settle(n1,cb0[31],amplitude.x,footprint,level);
     Layer two=layerOf(cb0[38].zw,cb0[36].zw,cb0[30],p.xz,cb0[41].y);
 #if HAS_AMPLITUDES
-    amplitude.y=tAmplitudes.Sample(sAmplitudes,saturate((cb0[30].xy*(p.xz-centre)+.5*size)/size)).y;
+    amplitude.y=tAmplitudes.Sample(sLinear,saturate((cb0[30].xy*(p.xz-centre)+.5*size)/size)).y;
 #endif
     float level2;
-    float4 second=settle(wave(tSecondA,tSecondB,sSecondA,sSecondB,two,p.xz,rcp(cb0[29].x)*rcp(cb0[29].z)),cb0[29],amplitude.y,footprint,level2);
+    float4 second=settle(wave(tSecondA,tSecondB,two,p.xz,rcp(cb0[29].x)*rcp(cb0[29].z)),cb0[29],amplitude.y,footprint,level2);
     float3 N=normalize(first.xyz*amplitude.x+second.xyz*amplitude.y+float3(0,1e-5,0));
     float rough=saturate(first.w+second.w);
     float strength=max(amplitude.x*saturate(cb0[31].w),amplitude.y*saturate(cb0[29].w));
@@ -221,8 +217,8 @@ float4 main(float4 pos:TEXCOORD0,float4 unused:TEXCOORD1,float4 pixel:SV_Positio
     float2 cell=k*p.xz,cx=ddx(cell),cy=ddy(cell);
     float spread=log2(max(dot(cx,cx),dot(cy,cy)));
     float3 fade=clamp(spread+float3(16,14,13.3561438),0,16)*float3(1,.5,.5)+float3(0,1,2);
-    float3 n1=lerp(wave(tWaveA,tWaveB,sWaveA,sWaveB,one,p.xz,k),wave(tWaveA,tWaveB,sWaveA,sWaveB,one,p.xz,k,.5),fade.x/18);
-    n1=lerp(n1,wave(tWaveA,tWaveB,sWaveA,sWaveB,one,p.xz,k,.4),fade.y/9);
+    float3 n1=lerp(wave(tWaveA,tWaveB,one,p.xz,k),wave(tWaveA,tWaveB,one,p.xz,k,.5),fade.x/18);
+    n1=lerp(n1,wave(tWaveA,tWaveB,one,p.xz,k,.4),fade.y/9);
     n1=lerp(n1,UP,fade.z/9);
     float4 first=settle(n1,cb0[31],amplitude.x,footprint,level);
     float3 N=first.xyz;
@@ -234,7 +230,7 @@ float4 main(float4 pos:TEXCOORD0,float4 unused:TEXCOORD1,float4 pixel:SV_Positio
     {
         float2 r=turned(p.xz,normalize(float2(.8,.6)))*k*RIPPLE_SCALE+one.scroll*RIPPLE_SPEED,rx=ddx(r),ry=ddy(r);
         [branch] if(ripple>.01){
-            float2 a=tWaveA.SampleGrad(sWaveA,r,rx,ry).wy,b=tWaveB.SampleGrad(sWaveB,r,rx,ry).wy;
+            float2 a=tWaveA.SampleGrad(sWaves,r,rx,ry).wy,b=tWaveB.SampleGrad(sWaves,r,rx,ry).wy;
             a=lerp(a,b,one.mixing)*2-1;
             N=normalize(N+float3(a.x*.8-a.y*.6,0,a.x*.6+a.y*.8)*(ripple*RIPPLE_STRENGTH));
         }
@@ -276,7 +272,7 @@ float4 main(float4 pos:TEXCOORD0,float4 unused:TEXCOORD1,float4 pixel:SV_Positio
     foam=saturate(coastFoam(low,bubbles)*reachIn+trail.y*above*reachIn);
 #endif
     float2 sprayMap=float2(clip.x,clip.y*.5)/clip.z*float2(.5,-.5)+.5;
-    [branch] if(sprayMap.y<=.999)foam+=above*tSpray.SampleLevel(sSpray,min(inner,sprayMap)*texScale,0).y;
+    [branch] if(sprayMap.y<=.999)foam+=above*tSpray.SampleLevel(sLinear,min(inner,sprayMap)*texScale,0).y;
 
     // Refracted bed position. Rejected when it would come from above the water.
     float2 shift=N.xz*texScale*.25;
@@ -300,16 +296,16 @@ float4 main(float4 pos:TEXCOORD0,float4 unused:TEXCOORD1,float4 pixel:SV_Positio
         along=along2==0?0:along*rsqrt(along2);
         float4 split=clamp(depth*texScale.xxyy*float4(6,6,18,18)/length(bed-eye)*along.xyxy*cb2[0].zwzw+bent.xyxy,0,texLimit.xyxy);
         split=float4(p.y<heightAt(split.xy)?bent:split.xy,p.y<heightAt(split.zw)?bent:split.zw);
-        float2 red=tScene.SampleLevel(sScene,bent,0).xw,green=tScene.SampleLevel(sScene,split.xy,0).yw,blue=tScene.SampleLevel(sScene,split.zw,0).zw;
+        float2 red=tScene.SampleLevel(sLinear,bent,0).xw,green=tScene.SampleLevel(sLinear,split.xy,0).yw,blue=tScene.SampleLevel(sLinear,split.zw,0).zw;
         seen=float3(red.x,green.x,blue.x)/max(float3(red.y,green.y,blue.y),1e-5);
 #else
-        float4 one4=tScene.SampleLevel(sScene,bent,0);seen=one4.xyz/max(one4.w,1e-5);
+        float4 one4=tScene.SampleLevel(sLinear,bent,0);seen=one4.xyz/max(one4.w,1e-5);
 #endif
         float4 fog=fogAt(floor,floor-eye);
         if(fog.a>=.01)seen=(seen-fog.rgb)/fog.a;
         seen*=smooth01(min(path,1))*(tUnder.SampleLevel(sLinear,bent,0).x*12.566371-1)+1;
         seen*=exp2(log2(tRamp.SampleLevel(sRamp,float2(saturate((path-down.y)/cb0[39].x),.5),0).xyz)*2.2);
-        float4 bottom=tBottom.SampleLevel(sBottom,bent,0);
+        float4 bottom=tBottom.SampleLevel(sLinear,bent,0);
         refraction=lerp(seen,diffuse*bottom.xyz,bottom.w)*clarity;
     }
     float VS=dot(V,sun),phase=.2775/exp2(1.5*log2(1.7225001-1.7*VS))+(VS*VS+1);
@@ -350,7 +346,7 @@ float4 main(float4 pos:TEXCOORD0,float4 unused:TEXCOORD1,float4 pixel:SV_Positio
         hit=eye-worldAt(at-cb1[3].xy,saturate(at)*texScale);
         if(dot(hit,hit)<dist2)at=uv;
     }
-    float3 reflection=tReflection.SampleLevel(sReflection,at,blur).xyz;
+    float3 reflection=tReflection.SampleLevel(sLinear,at,blur).xyz;
     float open=1-foam;open*=open;open*=open;
     float3 color=lerp(refraction,reflection,fresnel*open)+shine;
     color=lerp(refraction,lerp(color,diffuse*bubbles+shine,foam),shore);

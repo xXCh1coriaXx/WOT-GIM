@@ -46,6 +46,8 @@ def _text(data: bytes, offset: int) -> str:
 def _reflection(rdef: bytes):
     """Registers by (kind, name), and per constant buffer its size and variable offsets in float4s."""
     buffer_count, buffers, binding_count, bindings = unpack_from("<4I", rdef)
+    # Shader model 5 reflection has a longer variable record; its header states the size.
+    variable_size = unpack_from("<I", rdef, 44)[0] if rdef[28:32] == b"RD11" else 24
     registers = {}
     for index in range(binding_count):
         name, kind, _, _, _, slot = unpack_from("<6I", rdef, bindings + 32 * index)
@@ -55,7 +57,7 @@ def _reflection(rdef: bytes):
         name, variable_count, variables, size = unpack_from("<4I", rdef, buffers + 24 * index)
         offsets = {}
         for variable in range(variable_count):
-            label, offset = unpack_from("<2I", rdef, variables + 24 * variable)
+            label, offset = unpack_from("<2I", rdef, variables + variable_size * variable)
             offsets[_text(rdef, label)] = offset
         constants[_text(rdef, name)] = (size, offsets)
     return registers, constants

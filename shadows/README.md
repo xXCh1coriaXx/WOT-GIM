@@ -41,8 +41,8 @@ The file is `<game>\win64\eu_shadow_proxy.ini`. The app writes it for you, so yo
 | `SlopeBiasScale` | `0.20` | Shadow slope bias. Below `0` is automatic, `1.0` is stock. |
 | `CasterBiasScale` | `0.20` | Scales the bias the game adds to shadow casters |
 | `CasterFixedBiasCancel` | `0.0001` | Cancels the fixed bias in the tank shaders |
-| `FrontCullCasterVS` | empty | Tank shaders that cast shadows from their back faces, as a list of up to 16 hashes. Recommended: `b3a74bec86f9cb71, be04eb514ea30424`. Why: [FINDINGS.md](docs/FINDINGS.md). |
-| `ZoomFrontCullCasterVS` | wrecks | Like `FrontCullCasterVS`, but only while zoomed, faded in over 0.35 s. Default `bf57233d44d36595, fd9597e734c15dae` (dead tanks); empty turns it off. Needs `SniperShadowFocus`. |
+| `FrontCullCasterVS` | empty | Tank shaders that cast shadows from their back faces, as a list of up to 16 hashes. Recommended: `ef2602f8925f7f77, 48313a3d3d8f49a6`. Why: [FINDINGS.md](docs/FINDINGS.md). |
+| `ZoomFrontCullCasterVS` | wrecks | Like `FrontCullCasterVS`, but only while zoomed, faded in over 0.35 s. Default `5a81341b44ca3ed4, 3d4371138cc67c42` (dead tanks); empty turns it off. Needs `SniperShadowFocus`. |
 | `SniperShadowFocus` | `1` | Moves the sharp shadow area to where you aim while zoomed |
 | `OwnTankSSS` | `0` | `1` adds fine contact shadows on your own tank |
 | `FoliageOcclusionCull` | `0` | `1` skips bush and grass leaves hidden behind something else |

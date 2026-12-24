@@ -8,11 +8,11 @@
 namespace fast_taa {
 namespace {
 
-// FNV-1a 64 of RDEF + ISGN + OSGN of anti_aliasing/taa.10 and .11 (identical stages), EU 2.4.2.2.
-constexpr uint64_t kPreInterface = 0x09afcf5059c90124ull;      // #9
-constexpr uint64_t kResolveInterface = 0x8b61dd5f919a9bb1ull;  // #1
-constexpr uint64_t kOutputInterface = 0x7fc81f6205649f46ull;   // #10
-constexpr uint64_t kParticleInterface = 0x9e852d3bfe2a215cull; // gpu_particles/resolve_oit #4, .10 and .11
+// FNV-1a 64 of RDEF + ISGN + OSGN of anti_aliasing/taa.1, client 2.4.3.
+constexpr uint64_t kPreInterface = 0x870fad3250833e73ull;      // #9
+constexpr uint64_t kResolveInterface = 0xc2fbf704a87d1239ull;  // #1
+constexpr uint64_t kOutputInterface = 0x760cb826c501c991ull;   // #10
+constexpr uint64_t kParticleInterface = 0x4c9f1bdf83bba0f7ull; // gpu_particles/resolve_oit #4
 constexpr UINT kRevealageSlot = 3;                              // its g_revealage
 constexpr ULONGLONG kReportMs = 30000;
 
@@ -308,7 +308,8 @@ void Pass::DrawSkipped(ID3D11DeviceContext* ctx) {
     m_lateLogged = true;
 }
 
-// #1 with our shader (V8 dispatches it here, V5.5.2 leaves the draw to the game), if it is bound as expected: t0 = #9's target, t1 history, t2 motion, t3 Hi-Z, b0, b2, b3.
+// #1 with our shader (V8 dispatches it here, V5.5.2 leaves the draw to the game), if it is bound as expected: t0 motion, t1 Hi-Z, t2 = #9's target,
+// t3 history, b0, b2, b3.
 bool Pass::SwapResolve(ID3D11Device* device, ID3D11DeviceContext* ctx) {
     ID3D11ShaderResourceView* srv[4] = {};
     ID3D11Buffer* cb[4] = {};
@@ -321,13 +322,13 @@ bool Pass::SwapResolve(ID3D11Device* device, ID3D11DeviceContext* ctx) {
     ctx->OMGetRenderTargets(1, &target, nullptr);
     ctx->RSGetViewports(&viewports, &viewport);
     m_target->GetResource(&written);
-    if (srv[0]) srv[0]->GetResource(&read);
+    if (srv[2]) srv[2]->GetResource(&read);
     const auto fits = [&](ID3D11View* view) {
         return ViewSize(view, &width, &height) && width == m_viewport.Width && height == m_viewport.Height;
     };
     bool ok = written && read == written && cb[0] && cb[2] && cb[3] && viewports == 1 && !viewport.TopLeftX && !viewport.TopLeftY &&
               viewport.Width == m_viewport.Width && viewport.Height == m_viewport.Height && fits(target) &&
-              fits(srv[1]) && fits(srv[2]) && fits(srv[3]);
+              fits(srv[0]) && fits(srv[1]) && fits(srv[3]);
     if (ok) {  // the history's alpha must hold the sample count
         D3D11_RENDER_TARGET_VIEW_DESC desc;
         target->GetDesc(&desc);
@@ -337,24 +338,27 @@ bool Pass::SwapResolve(ID3D11Device* device, ID3D11DeviceContext* ctx) {
     SafeRelease(read);
     SafeRelease(target);
     ok = ok && EnsureHistory(device, width, height);
-    if (ok && m_points) DispatchResolve(ctx, srv[2], srv[3], cb);
-    for (auto*& v : srv) SafeRelease(v);
+    if (ok && m_points) DispatchResolve(ctx, srv[0], srv[1], cb);
     for (auto*& b : cb) SafeRelease(b);
-    if (!ok || m_points) return ok;
+    if (!ok || m_points) {
+        for (auto*& v : srv) SafeRelease(v);
+        return ok;
+    }
 
     ctx->OMGetRenderTargets(1, &m_savedTarget, &m_savedDsv);
     ctx->OMGetBlendState(&m_savedBlend, m_savedFactor, &m_savedMask);
     ctx->PSGetShader(&m_savedPs, nullptr, nullptr);
-    ctx->PSGetShaderResources(0, 1, &m_savedSrv[0]);
-    ctx->PSGetShaderResources(5, 3, &m_savedSrv[1]);
+    memcpy(m_savedSrv, srv, sizeof(srv));  // t0..t3, with their references
+    ctx->PSGetShaderResources(5, 3, &m_savedSrv[4]);
     ctx->PSGetSamplers(0, 1, &m_savedSampler[0]);
     ctx->PSGetSamplers(2, 1, &m_savedSampler[1]);
+    ID3D11ShaderResourceView* const inputs[4] = {m_preSrv[0], srv[3], srv[0], srv[1]};  // the order of fast_taa.hlsl
     ID3D11ShaderResourceView* const extra[3] = {m_preSrv[1], m_particles, m_historyValid ? m_historySrv[m_historyLast][kDepth] : nullptr};
     ID3D11RenderTargetView* const targets[2] = {m_savedTarget, m_depthRtv[1 - m_historyLast]};
     ctx->OMSetRenderTargets(2, targets, m_savedDsv);
     ctx->OMSetBlendState(nullptr, nullptr, 0xffffffffu);
     ctx->PSSetShader(m_resolvePs, nullptr, 0);
-    ctx->PSSetShaderResources(0, 1, &m_preSrv[0]);
+    ctx->PSSetShaderResources(0, 4, inputs);
     ctx->PSSetShaderResources(5, 3, extra);
     ctx->PSSetSamplers(0, 1, &m_point);
     ctx->PSSetSamplers(2, 1, &m_linear);
@@ -514,8 +518,8 @@ void Pass::AfterDraw(ID3D11DeviceContext* ctx, Stage stage) {
         if (m_swapped == Stage::Resolve) {
             ctx->OMSetRenderTargets(1, &m_savedTarget, m_savedDsv);
             ctx->OMSetBlendState(m_savedBlend, m_savedFactor, m_savedMask);
-            ctx->PSSetShaderResources(0, 1, &m_savedSrv[0]);
-            ctx->PSSetShaderResources(5, 3, &m_savedSrv[1]);
+            ctx->PSSetShaderResources(0, 4, m_savedSrv);
+            ctx->PSSetShaderResources(5, 3, &m_savedSrv[4]);
             ctx->PSSetSamplers(0, 1, &m_savedSampler[0]);
             ctx->PSSetSamplers(2, 1, &m_savedSampler[1]);
             FinishResolve();
