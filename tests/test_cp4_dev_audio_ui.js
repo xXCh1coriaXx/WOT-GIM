@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import fs from "node:fs";
 import path from "node:path";
-import { DEFAULT_AUDIO_PREFS, normalizeAudioPrefs, shouldPlayNotification, shouldPlaySfx } from "../unified/gui_static/js/audio.js";
+import { DEFAULT_AUDIO_PREFS, normalizeAudioPrefs, shouldPlayAmbience, shouldPlayNotification, shouldPlaySfx } from "../unified/gui_static/js/audio.js";
 import { classifyEvidenceKind, summarizeBoardSnapshot } from "../unified/gui_static/js/developer.js";
 
 test("audio defaults: mechanical SFX and notifications ON, Garage ambience OFF", () => {
@@ -23,6 +23,17 @@ test("audio mute, independent toggles, and SFX cooldown gate playback cleanly", 
   assert.equal(shouldPlaySfx({ muted: false, sfx: true, sfx_volume: 0.4 }, 1100, 1000), true);
   assert.equal(shouldPlayNotification({ muted: true, notifications: true, notification_volume: 0.5 }), false);
   assert.equal(shouldPlayNotification({ muted: false, notifications: true, notification_volume: 0.5 }), true);
+});
+
+test("background music plays on every page and stops only when off, muted or hidden", () => {
+  const on = { muted: false, ambience: true, ambience_volume: 0.2 };
+  assert.equal(shouldPlayAmbience(on, false), true);
+  assert.equal(shouldPlayAmbience(on, true), false);
+  for (const off of [{ muted: true }, { ambience: false }, { ambience_volume: 0 }]) {
+    assert.equal(shouldPlayAmbience({ ...on, ...off }, false), false);
+  }
+  const src = fs.readFileSync(path.join(import.meta.dirname, "..", "unified", "gui_static", "js", "audio.js"), "utf8");
+  assert.equal(/state\.page/.test(src), false, "music must not depend on the open page");
 });
 
 test("development workspace summarizes milestones and separates preview vs gameplay evidence", () => {
