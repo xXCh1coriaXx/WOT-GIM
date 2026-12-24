@@ -75,6 +75,13 @@ test("Add tank: ticked tanks are added together and the button states the count"
   assert.deepEqual([...ui.state.draft.tanks.map((t) => t.vehicle_dir)], ["G01_Tiger", "G02_Panther", "G03_Maus", "G04_E100"]);
   assert.equal(ui.state.catalogPicked.size, 0);
   assert.equal(get("catalogPickBar").hidden, true);
+  // Cleared while the add is waiting: nothing more is added.
+  ui.pickTank({ nation: "german", dir: "G05_A", name: "A", tier: "9" }, true);
+  ui.pickTank({ nation: "german", dir: "G06_B", name: "B", tier: "9" }, true);
+  const adding = ui.addPickedTanks();
+  ui.state.catalogPicked.clear();
+  await adding;
+  assert.equal(ui.state.draft.tanks.some((t) => t.vehicle_dir === "G06_B"), false);
 });
 
 test("Garage: only built tanks that are out of date in the game are counted for the update notice", () => {

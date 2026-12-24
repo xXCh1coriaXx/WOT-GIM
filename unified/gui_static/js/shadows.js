@@ -94,7 +94,7 @@ import { patchDayLine } from "./apply.js";
     renderShadowFeatureChips();
   }
 
-  function versionBlocksNative() {
+  export function versionBlocksNative() {
     return state.status?.native_shadow?.version_match === false;
   }
 

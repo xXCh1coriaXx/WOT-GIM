@@ -811,6 +811,7 @@ export async function exportDiagnostics() {
     const missing = (res.missing || []).length ? ` Not found: ${res.missing.join(", ")}.` : "";
     $("diagExportResult").textContent = `Saved ${res.path}.${missing}`;
     $("btnOpenDiagnostics").hidden = false;
+    $("diagExportResult").scrollIntoView?.({ block: "nearest" });
   } catch (err) {
     $("diagExportResult").textContent = `Couldn't export: ${err.message}`;
   } finally {

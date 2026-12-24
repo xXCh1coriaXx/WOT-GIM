@@ -582,6 +582,7 @@ export function renderApplyArea() {
   if (state.page === "tanks" && !showBar) renderApplyInto(hero, model, { compact: false });
   bar.hidden = !showBar;
   if (showBar) renderApplyInto(bar, model, { compact: true });
+  state.afterApplyRender?.();
 }
 
 async function applyToGame() {

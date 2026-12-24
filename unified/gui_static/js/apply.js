@@ -207,6 +207,9 @@ export function nextStepFor(code) {
   return `${NEXT_STEPS[code] || "Try again."} If it keeps failing, export diagnostics and include them in your report.`;
 }
 
+// Jobs that leave the game's files alone (targets set in the host). The FSR replay job runs the game itself.
+const READ_ONLY_JOBS = /^(verify|cache-check|prepare_delta|fsr_replay|storage:|setup:)/;
+
 export function isRealFailure(outcome) {
   return Boolean(outcome) && outcome.ok === false && !outcome.cancelled && !outcome.checks;
 }
@@ -267,7 +270,8 @@ export function computeApplyState(input) {
     return {
       ...out, kind: "working", tone: "busy", title: jobTitle(job, jobs.length), text,
       progress: { percent, label: percent != null ? `${percent}%` : "" },
-      notes: [input.setupRunning ? "You can keep using the app." : "You can keep using the app. Keep World of Tanks closed until this finishes."],
+      notes: [input.setupRunning || READ_ONLY_JOBS.test(job?.target || "")
+        ? "You can keep using the app." : "You can keep using the app. Keep World of Tanks closed until this finishes."],
       buttons: [button("cancel", "Cancel")],
     };
   }

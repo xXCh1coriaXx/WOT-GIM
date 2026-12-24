@@ -450,6 +450,8 @@ fn hide_to_tray(
     }
     // Hide first so no edit can race the acknowledgement.
     a.window.set_visible(false);
+    // The page then reports itself hidden, so it stops the background music.
+    let _ = a.webview.set_visible(false);
     *visibility_epoch += 1;
     let epoch = *visibility_epoch;
     let sender = proxy.clone();
@@ -678,6 +680,7 @@ fn main() {
             if let Some(ref a) = active {
                 a.window.set_minimized(false);
                 a.window.set_visible(true);
+                let _ = a.webview.set_visible(true);
                 a.window.set_focus();
             } else {
                 let (_, remember) = read_ui_prefs(&config_path);

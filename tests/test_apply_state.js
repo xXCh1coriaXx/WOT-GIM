@@ -457,6 +457,14 @@ test("a finished apply says where the result is; a failure gives a next step", (
   assert.match(unknown.notes.at(-1), /^Try again\./);
 });
 
+test("the working note asks to keep the game closed only for jobs that write to it", () => {
+  const note = (target) => run({ status: okStatus(), jobRunning: true, jobs: [{ status: "running", target, label: "x" }] }).notes[0];
+  assert.match(note("apply"), /Keep World of Tanks closed/);
+  for (const target of ["verify", "cache-check", "fsr_replay", "storage:migrate", "setup:tools"]) {
+    assert.equal(note(target), "You can keep using the app.", target);
+  }
+});
+
 test("native apply wording distinguishes CPU optimizer, shadow patch, removals and ambiguous plans", () => {
   const nsBase = { exe_state: "STOCK", proxy_state: "absent", cpu_opt_state: "absent",
     exe_matches: true, proxy_matches: true, cpu_opt_matches: true };

@@ -229,9 +229,11 @@ import { renderVehicleHeader, syncVehicleSelectors } from "./vehicles.js";
   }
 
   let garageLimit = PAGE_SIZE;
+  let onlyOutdated = false; // "Show them": just the tanks the update notice counts
 
   export function bindGarageFilters() {
     const filter = () => {
+      onlyOutdated = false;
       garageLimit = PAGE_SIZE;
       renderGarageCards();
     };
@@ -250,12 +252,19 @@ import { renderVehicleHeader, syncVehicleSelectors } from "./vehicles.js";
     $("garageSearch").addEventListener("input", filter);
     $("garageSort").addEventListener("change", filter);
     $("garagePending").addEventListener("change", filter);
-    $("garagePending").addEventListener("change", renderUpdateNotice);
+    for (const id of ["garageSearch", "garageNation", "garageTier", "garageClass", "garageOwnership", "garagePending", "garageSort"]) {
+      $(id)?.addEventListener(id === "garageSearch" ? "input" : "change", renderUpdateNotice);
+    }
     $("btnShowOutdated").addEventListener("click", () => {
-      $("garagePending").checked = true;
+      const show = !onlyOutdated;
+      if (show) {
+        for (const id of ["garageSearch", "garageNation", "garageTier", "garageClass", "garageOwnership"]) $(id).value = "";
+        $("garagePending").checked = false;
+      }
+      filter();
+      onlyOutdated = show;
       renderGarageCards();
       renderUpdateNotice();
-      $("garagePending").focus?.();
     });
     $("garageMore").addEventListener("click", () => {
       const firstNew = garageLimit;
@@ -326,9 +335,11 @@ import { renderVehicleHeader, syncVehicleSelectors } from "./vehicles.js";
 
   export function renderUpdateNotice() {
     const n = outOfDateTanks().length;
-    $("updateNotice").hidden = !n || $("garagePending").checked || Boolean(state.jobRunning);
-    $("updateNoticeText").textContent = n === 1 ? "1 tank is out of date in the game. Apply updates it."
-      : `${n} tanks are out of date in the game. Apply updates them.`;
+    if (!n) onlyOutdated = false;
+    $("updateNotice").hidden = !n || Boolean(state.jobRunning);
+    $("updateNoticeText").textContent = n === 1 ? "1 tank needs updating in the game. Apply updates it."
+      : `${n} tanks need updating in the game. Apply updates them.`;
+    $("btnShowOutdated").textContent = onlyOutdated ? "Show all tanks" : "Show them";
   }
 
   function renderGarageCards() {
@@ -356,7 +367,9 @@ import { renderVehicleHeader, syncVehicleSelectors } from "./vehicles.js";
     const savedByKey = new Map((state.savedConfig?.tanks || []).map(t => [t.key, t]));
     const rows = [];
     let totalBytes = 0;
+    const outdated = onlyOutdated ? new Set(outOfDateTanks().map((t) => t.key)) : null;
     for (const [index, t] of tanks.entries()) {
+      if (outdated && !outdated.has(t.key)) continue;
       const { st, exists, synced, needsRebuild } = tankStatusInfo(t);
       const size = Number(st.size) || 0;
       totalBytes += size;

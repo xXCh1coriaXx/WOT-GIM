@@ -140,12 +140,17 @@ export function bindWorkspaces(ui) {
   ];
   let step = -1;
   const finish = () => { $("setupTrack").hidden = true; };
+  // Also runs after every apply-area render, so a hint never outlives what it says.
+  const showHint = () => {
+    const [title, , hint] = steps[step] || [];
+    if (hint) $("setupStep").textContent = `${step + 1} / ${steps.length}  ${title}: ${hint()}`;
+  };
+  state.afterApplyRender = () => { if (!$("setupTrack").hidden) showHint(); };
   const renderStep = () => {
     if (step >= steps.length) { finish(); return; }
-    const [title, open, hint] = steps[step];
-    open();
+    steps[step][1]();
     $("setupTrack").hidden = false;
-    $("setupStep").textContent = `${step + 1} / ${steps.length}  ${title}: ${hint()}`;
+    showHint();
     $("prevSetup").hidden = step === 0;
     $("nextSetup").textContent = step === steps.length - 1 ? "Done" : "Next";
     window.scrollTo(0, 0);

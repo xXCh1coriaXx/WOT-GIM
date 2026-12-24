@@ -620,10 +620,13 @@ import { openTextureComparison } from "../comparison.js";
     const before = draft.tanks?.length || 0;
     for (const [key, tank] of [...state.catalogPicked]) {
       if (state.draft !== draft) break; // selections were reloaded; the rest stay ticked
-      await addVehicleToConfig(tank.nation, tank.dir, tank.name, tank.tier, { quiet: true });
+      const wanted = () => state.catalogPicked.has(key); // unticked or cleared while waiting
+      if (!wanted()) continue;
+      await addVehicleToConfig(tank.nation, tank.dir, tank.name, tank.tier, { quiet: true, wanted });
       if (state.draft?.tanks?.some((t) => t.nation === tank.nation && t.vehicle_dir === tank.dir)) state.catalogPicked.delete(key);
     }
     renderCatalogPage();
+    $("catalogSearch").focus?.({ preventScroll: true }); // the button bar is gone
     const added = (state.draft?.tanks?.length || 0) - before;
     if (added > 0) toast(`Added ${added} ${added === 1 ? "tank" : "tanks"}. Apply to game to finish.`, "ok");
   }
@@ -866,7 +869,7 @@ import { openTextureComparison } from "../comparison.js";
     if (state.camoSelection.size !== previous) syncCamoDraftFromSelection();
   }
 
-  export async function addVehicleToConfig(nation, vehicleDir, displayName, tier, { quiet = false } = {}) {
+  export async function addVehicleToConfig(nation, vehicleDir, displayName, tier, { quiet = false, wanted = () => true } = {}) {
     if (!state.draft) return;
     const garageVeh = state.garage?.available ? state.garage.vehicles?.[vehicleDir] : null;
     if (garageVeh?.camos?.length && state.draft.include_camos !== false && !state.camoCatalogLoaded) {
@@ -878,7 +881,7 @@ import { openTextureComparison } from "../comparison.js";
       }
       if (!loaded) toast("Camouflages couldn't be checked. Review them on the tank page.", "warn");
     }
-    if (state.draft.tanks?.some(t => t.vehicle_dir === vehicleDir && t.nation === nation)) return;
+    if (!wanted() || state.draft.tanks?.some(t => t.vehicle_dir === vehicleDir && t.nation === nation)) return;
     const existingKeys = new Set((state.draft.tanks || []).map((t) => t.key));
     const keyBase = vehicleDir.replace(/^[A-Z][A-Za-z]*\d+_/, "").toLowerCase().replace(/[^a-z0-9]+/g, "_") || vehicleDir.toLowerCase();
     let key = keyBase;
