@@ -327,9 +327,13 @@ import { renderVehicleHeader, syncVehicleSelectors } from "./vehicles.js";
       ? count + (tanks.length === 1 ? " tank" : " tanks") + (totalBytes ? " · " + formatBytes(totalBytes) + (rows.length === tanks.length ? "" : " total") : "") : "";
     const { byTank: customByTank } = customizationAlerts(state.config);
     const grid = $("myTanksGrid");
+    // An empty garage slot closes the carousel, as in the client. Not shown inside a filtered or cut-off list.
+    const slot = '<button type="button" class="tank-slot" data-add-slot><span aria-hidden="true">+</span>'
+      + (tanks.length ? "Add a tank" : "Add your first tank") + '<small>Sharper textures in the game</small></button>';
     const html = rows.length ? rows.slice(0, garageLimit).map(({ t, info, changed }, i) =>
       tankCardHtml(t, info, changed, i, ownedSet, customByTank.get(t.key)?.tag || "")).join("")
-      : '<p class="muted">' + (tanks.length ? "No tanks match these filters." : "No tanks yet. Add one to get sharper textures in the game.") + '</p>';
+      + (rows.length === tanks.length && rows.length <= garageLimit ? slot : "")
+      : tanks.length ? '<p class="muted">No tanks match these filters.</p>' : slot;
     if (grid._cards !== html) {
       const active = document.activeElement;
       const attr = ["data-tank-key", "data-upscale", "data-quality"].find(a => active?.hasAttribute?.(a));

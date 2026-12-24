@@ -1,5 +1,6 @@
 import { $, escapeHtml, state } from "./state.js";
 import { getGraphicsSchema, programOptionKeys, shadowInt } from "./graphics_schema.js";
+import { patchDayLine } from "./apply.js";
 
   export function renderShadows() {
     const sh = state.draft?.shadows || {};
@@ -82,7 +83,8 @@ import { getGraphicsSchema, programOptionKeys, shadowInt } from "./graphics_sche
     const warnEl = $("nativeVersionWarn");
     if (versionBlocksNative()) {
       warnEl.textContent = `Your game is version ${state.status?.client?.version || "unknown"}, so these options can't be turned on.`;
-      warnEl.hidden = false;
+      // The patch-day strip above already says so when it is showing.
+      warnEl.hidden = Boolean(patchDayLine(state.status));
     } else {
       warnEl.textContent = "";
       warnEl.hidden = true;
@@ -195,7 +197,6 @@ import { getGraphicsSchema, programOptionKeys, shadowInt } from "./graphics_sche
 
     // On a game version we can't patch an option can still be turned off, but not on.
     const versionBlocked = versionBlocksNative();
-    const version = state.status?.native_shadow?.expected_version || "the verified one";
     const setOff = (el, off) => {
       if (!el) return;
       el.disabled = off;
@@ -231,7 +232,7 @@ import { getGraphicsSchema, programOptionKeys, shadowInt } from "./graphics_sche
       }
       setOff(el, missingReq || (versionBlocked && !el.checked));
       if (opt.hint_id) {
-        const vHint = versionBlocked && !el.checked ? `Works only with game version ${version}.` : "";
+        const vHint = versionBlocked && !el.checked ? "Needs an app update for this game version." : "";
         showHint(opt.hint_id, missingReq ? (opt.dependency_hint || "") : vHint);
       }
     }

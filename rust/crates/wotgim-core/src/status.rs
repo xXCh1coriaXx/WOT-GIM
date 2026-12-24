@@ -1038,7 +1038,7 @@ fn inspect_native_shadow(
     let exe_insp = inspect_exe_light(&exe_path, manifest);
     let mut version_match = version.is_empty() || version == verified_ver;
     let mut blocked_reason = if !version_match {
-        format!("Client v{version} != verified v{verified_ver}")
+        format!("This needs game version {verified_ver}; yours is {version}.")
     } else {
         String::new()
     };
@@ -2279,7 +2279,7 @@ pub fn setup_assessment(cfg: &Value, app_root: &Path, data_root: &Path, runtime_
                 "id": "shadows",
                 "title": "Graphics patch",
                 "state": "info",
-                "detail": format!("Not available for this game version until the mod is updated for it (Client v{} != verified v{}).", client.version, manifest.version)
+                "detail": format!("Not available for game version {} yet. It returns with a WOT G.I.M update (made for {}).", client.version, manifest.version)
             }));
         }
     } else {

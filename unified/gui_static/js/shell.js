@@ -572,7 +572,9 @@ export function renderApplyArea() {
   }
   trackFirstStart(model);
   syncGamePolling(model);
-  const showBar = APPLY_BAR_KINDS.has(model.kind) || model.buttons.some(b => b.id === "save");
+  // Away from the Garage there is no hero, so anything that can be applied needs the bar.
+  const showBar = APPLY_BAR_KINDS.has(model.kind)
+    || model.buttons.some(b => b.id === "save" || (b.id === "apply" && state.page !== "tanks"));
   hero.hidden = showBar;
   if (state.page === "tanks" && !showBar) renderApplyInto(hero, model, { compact: false });
   bar.hidden = !showBar;

@@ -1213,248 +1213,126 @@
   to { transform: rotate(360deg); }
 }
 
-/* Startup splash: covers first paint until initial bootstrap completes */
+/* Startup splash: covers first paint until initial bootstrap completes. Big Garage art, a segmented
+   loading bar and a tip, after the old client's loading screen. */
 
 .startup-overlay {
   position: fixed;
   inset: 0;
   z-index: 68;
   display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  background: radial-gradient(circle at 50% 42%, rgba(242, 83, 34, 0.12), transparent 55%), var(--bg-base);
+  align-items: flex-end;
+  padding: clamp(24px, 6vw, 72px);
+  background: var(--bg-base);
   opacity: 0;
-  transform: scale(1.025);
   visibility: hidden;
   pointer-events: none;
-  transition: opacity 0.28s ease, transform 0.28s ease, visibility 0.28s;
+  transition: opacity 0.28s ease, visibility 0.28s;
+}
+
+.startup-art {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(20deg, rgba(10, 11, 8, 0.96) 12%, rgba(10, 11, 8, 0.62) 46%, rgba(10, 11, 8, 0.1) 78%),
+    url("/api/game-art?kind=garage&name=backdrop") center / cover;
+}
+
+.startup-content {
+  position: relative;
+  width: min(560px, 100%);
 }
 
 .booting .startup-overlay {
   opacity: 1;
-  transform: scale(1);
   visibility: visible;
   pointer-events: all;
 }
 
 .booting .app-shell {
   opacity: 0;
-  transform: translateY(6px);
 }
 
 .app-shell {
-  transition: opacity 0.28s ease, transform 0.28s ease;
-}
-
-.startup-emblem-wrap {
-  position: relative;
-  display: grid;
-  place-items: center;
-  width: 132px;
-  height: 132px;
-  margin-bottom: 20px;
-}
-
-.startup-emblem-wrap::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  border-radius: 50%;
-  background: repeating-conic-gradient(var(--border-control) 0deg 1deg, transparent 1deg 6deg);
-  mask-image: radial-gradient(closest-side, transparent 91%, black 92%);
-}
-
-.startup-ring {
-  position: absolute;
-  border-radius: 50%;
-  mask-image: radial-gradient(closest-side, transparent 93%, black 95%);
-}
-
-.startup-ring-outer {
-  inset: 10px;
-  background: conic-gradient(from 25deg, var(--accent-soft) 220deg, var(--accent) 348deg, var(--gold) 360deg);
-}
-
-.startup-ring-inner {
-  inset: 20px;
-  background: repeating-conic-gradient(var(--accent) 0deg 38deg, transparent 38deg 120deg);
-}
-
-.booting .startup-ring-outer {
-  animation: startup-orbit 1.2s linear infinite;
-}
-
-.booting .startup-ring-inner {
-  animation: startup-orbit 2.4s linear infinite reverse;
+  transition: opacity 0.28s ease;
 }
 
 .startup-emblem {
-  width: 48px;
-  height: 48px;
-  box-shadow: 0 0 28px rgba(242, 83, 34, 0.32);
-}
-
-.booting .startup-emblem {
-  animation: startup-emblem-in 0.24s cubic-bezier(0.22, 1, 0.36, 1) both;
+  width: 60px;
+  height: 60px;
 }
 
 .startup-wordmark {
-  margin: 0;
+  margin: var(--space-4) 0 0;
   font-family: var(--font-heading);
-  font-size: 26px;
+  font-size: clamp(44px, 6vw, 72px);
   font-weight: 700;
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
-  color: var(--text-main);
+  line-height: 1;
+  letter-spacing: 0.06em;
+  color: var(--gold);
+  text-shadow: 0 3px 0 #000, 0 0 24px rgba(0, 0, 0, 0.8);
 }
 
 .startup-sub {
-  margin: 4px 0 18px;
-  font-size: var(--text-xs);
-  letter-spacing: 0.1em;
+  margin: var(--space-2) 0 var(--space-5);
+  font-family: var(--font-heading);
+  letter-spacing: 0.22em;
   text-transform: uppercase;
   color: var(--text-muted);
 }
 
 .startup-bar {
   position: relative;
-  width: min(300px, 84vw);
-  height: 5px;
-  mask-image: repeating-linear-gradient(90deg, black 0 11px, transparent 11px 13px);
-  background: var(--border);
+  height: 8px;
   overflow: hidden;
+  border: 1px solid #000;
+  background: rgba(0, 0, 0, 0.6);
+  box-shadow: 0 0 0 1px var(--border-strong);
 }
 
 .startup-bar-fill {
   position: absolute;
   inset: 0 auto 0 0;
   width: var(--boot-progress, 12%);
-  background: linear-gradient(90deg, var(--accent), var(--gold));
+  background: repeating-linear-gradient(90deg, transparent 0 11px, rgba(0, 0, 0, 0.6) 11px 13px),
+    linear-gradient(90deg, var(--btn-go-bottom), var(--accent), var(--gold));
   transition: width 0.22s ease;
 }
 
+.startup-bar::after {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 30%;
+  background: linear-gradient(90deg, transparent, rgba(255, 240, 200, 0.4), transparent);
+  transform: translateX(-100%);
+}
+
+.booting .startup-bar::after {
+  animation: startup-sheen 1.2s linear infinite;
+}
+
 .startup-detail {
-  margin: 12px 0 0;
+  margin: var(--space-3) 0 0;
+  font-size: var(--text-sm);
+}
+
+.startup-tip {
+  margin: var(--space-4) 0 0;
+  padding-left: var(--space-3);
+  border-left: 3px solid var(--gold);
   font-size: var(--text-sm);
   color: var(--text-muted);
 }
 
-.startup-steps {
-  list-style: none;
-  margin: 14px 0 0;
-  padding: 6px 12px;
-  width: min(300px, 84vw);
-  display: grid;
-  grid-template-columns: 1fr;
-  gap: 2px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  background: rgba(255, 255, 255, 0.02);
-  font-size: var(--text-xs);
-  color: var(--text-muted);
-}
-
-.startup-step {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 4px 0;
-  opacity: 0.6;
-  transition: opacity 0.18s ease, color 0.18s ease;
-}
-
-.startup-step + .startup-step {
-  border-top: 1px solid rgba(255, 255, 255, 0.05);
-}
-
-.startup-step-label {
-  flex: 1;
-}
-
-.startup-step-state {
-  font-size: var(--text-2xs);
-  font-variant-numeric: tabular-nums;
-  color: var(--text-dim);
-}
-
-.startup-step.is-active {
-  opacity: 1;
-  color: var(--text-main);
-}
-
-.startup-step.is-active .startup-step-state {
-  color: var(--accent-edge);
-}
-
-.startup-step.is-done {
-  opacity: 0.9;
-}
-
-.startup-step.is-done .startup-step-state {
-  color: var(--green);
-}
-
-.startup-step.is-warn {
-  opacity: 0.95;
-  color: var(--amber);
-}
-
-.startup-step.is-warn .startup-step-state {
-  color: var(--amber);
-}
-
-.startup-step-dot {
-  position: relative;
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--border-control);
-  flex-shrink: 0;
-}
-
-.startup-step.is-active .startup-step-dot {
-  background: var(--accent);
-  box-shadow: 0 0 6px var(--accent);
-}
-
-.startup-step.is-done .startup-step-dot {
-  background: var(--green);
-}
-
-.startup-step.is-done .startup-step-dot::before {
-  content: "✓";
-  position: absolute;
-  inset: -3px 0 0 0;
-  font-size: 8px;
-  line-height: 14px;
-  text-align: center;
-  color: var(--bg-base);
-  font-weight: 700;
-}
-
-.startup-step.is-warn .startup-step-dot {
-  background: var(--amber);
-}
-
-@keyframes startup-orbit {
-  to { transform: rotate(360deg); }
-}
-
-@keyframes startup-emblem-in {
-  from { opacity: 0; transform: scale(0.84); }
-  to { opacity: 1; transform: scale(1); }
+@keyframes startup-sheen {
+  to { transform: translateX(440%); }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  /* Keep one local activity cue without zooming or moving the whole screen. */
-
   .reload-overlay,
   .startup-overlay,
-  .app-shell { transition: none; transform: none; }
-  .booting .startup-ring-outer { animation-duration: 2.4s; }
-  .booting .startup-ring-inner,
-  .booting .startup-emblem { animation: none; }
+  .app-shell { transition: none; }
+  .booting .startup-bar::after { animation: none; }
   .startup-bar-fill { transition: none; }
 }
 
@@ -2171,6 +2049,29 @@ button.tank-card:hover,
   font-style: normal;
   color: var(--text-muted);
 }
+
+.tank-slot {
+  appearance: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  min-height: 246px;
+  border: 1px dashed var(--border-control);
+  border-radius: var(--radius);
+  background: rgba(0, 0, 0, 0.3);
+  color: var(--text-muted);
+  font: 700 var(--text-lg) var(--font-heading);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+
+.tank-slot span { color: var(--gold); font-size: 44px; line-height: 1; }
+.tank-slot small { font: var(--text-xs) var(--font-sans); letter-spacing: 0; text-transform: none; }
+.tank-slot:hover { border-color: var(--gold); background: var(--gold-soft); color: var(--text-main); }
+.compact .tank-slot { flex-direction: row; min-height: 64px; }
 
 .tank-card-add {
   height: auto;

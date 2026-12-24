@@ -212,12 +212,12 @@ export function renderAccountsUI() {
         note.textContent = `${active.vehicle_count} vehicles tracked${synced ? ` · Snapshot ${synced}` : ""}${data.snapshot_stale && data.snapshot_stale_reason ? ` · ${data.snapshot_stale_reason}` : ""}`;
       } else if (status === "ok" && !id.reliable) {
         badge.className = "pill-badge pill-amber";
-        badge.textContent = "Identity missing";
-        note.textContent = (id.reason || "Snapshot lacks reliable EU account identity.") + " Manual browsing works; automation is paused.";
+        badge.textContent = "Account not recognised";
+        note.textContent = "You can still add tanks by hand. Automatic upscaling starts after a Garage sync that names your account.";
       } else {
         badge.className = "pill-badge pill-neutral";
-        badge.textContent = "Ownership unknown";
-        note.textContent = "Open World of Tanks EU Hangar once to track account ownership. Unknown ownership never hides your tanks.";
+        badge.textContent = "Garage not synced";
+        note.textContent = "Open your Garage in World of Tanks once to see which tanks you own. No tank is hidden meanwhile.";
       }
     }
     bar.hidden = false;

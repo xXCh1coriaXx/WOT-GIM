@@ -88,9 +88,9 @@ function makeDomElement(id = "", tag = "div") {
   return el;
 }
 
-test("index.html links 5 CSS files directly, keeps styles.css, and avoids duplicate tabpanel collisions", () => {
+test("index.html links its CSS files directly, keeps styles.css, and avoids duplicate tabpanel collisions", () => {
   const html = readGui("index.html");
-  for (const sheet of ["tokens.css", "base.css", "components.css", "pages.css", "garage.css"]) {
+  for (const sheet of ["tokens.css", "base.css", "components.css", "pages.css", "garage.css", "workspaces.css", "skin.css"]) {
     assert.match(html, new RegExp(`<link rel="stylesheet" href="/static/css/${sheet}"`));
   }
   assert.doesNotMatch(html, /href="\/styles\.css"/);
@@ -637,7 +637,7 @@ test("startup splash overlay is wired before first paint and clears in init fina
   assert.match(html, /id="startupDetail"/);
   assert.match(html, /documentElement\.classList\.add\("booting"\)/);
   assert.match(css, /\.booting\s+\.startup-overlay\b/);
-  assert.match(css, /\.booting \.startup-ring-outer\s*\{\s*animation: startup-orbit [^;]*infinite;/);
-  assert.match(css, /@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{[\s\S]*?\.booting \.startup-ring-outer\s*\{\s*animation-duration: [\d.]+s;/);
+  assert.match(css, /\.booting \.startup-bar::after\s*\{\s*animation: startup-sheen [^;]*infinite;/);
+  assert.match(css, /@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{[\s\S]*?\.booting \.startup-bar::after\s*\{\s*animation: none;/);
   assert.match(app, /finally\s*\{[\s\S]*classList\.remove\("booting"\)/);
 });

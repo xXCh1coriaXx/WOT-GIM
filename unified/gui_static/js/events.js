@@ -237,6 +237,7 @@ import { openTextureComparison } from "../comparison.js";
         $("qualityChoices").querySelector('[aria-pressed="true"]')?.focus();
         return;
       }
+      if (e.target.closest("[data-add-slot]")) return $("btnGoAddVehicle").click();
       const card = e.target.closest("[data-tank-key]");
       if (!card || !state.draft) return;
       state.catalogReturnTo = "tanks";

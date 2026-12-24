@@ -1,0 +1,197 @@
+/* The WoT look: classic olive-and-gold metal (old client) on big garage art with flat glass panels (new client).
+   Loaded last. It only dresses the shared parts listed in pages.css ("Shared parts"), so a new page that uses
+   those classes gets the look for free. Layout stays in the page files; colours and materials in tokens.css.
+   Cost rule: static gradients and shadows only; motion is transform or opacity; no filter or backdrop-filter. */
+
+::selection { background: var(--gold); color: #17170f; }
+:focus-visible { outline-color: var(--gold); }
+* { scrollbar-width: thin; scrollbar-color: var(--border-strong) transparent; }
+
+.app-shell { background: radial-gradient(ellipse at 30% 0%, var(--shell-glow), transparent 58%), var(--grain), var(--bg-base); }
+
+/* Header: a metal plate with a gold hairline. */
+.top-header {
+  background: var(--grain), linear-gradient(180deg, var(--header-top), var(--header-bottom));
+  box-shadow: inset 0 1px 0 var(--bevel-light), 0 4px 14px rgba(0, 0, 0, 0.45);
+}
+.top-header::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 -1px;
+  height: 1px;
+  background: var(--hairline-gold);
+  pointer-events: none;
+}
+.brand-emblem {
+  border: 1px solid var(--gold);
+  box-shadow: inset 0 0 0 2px rgba(0, 0, 0, 0.45), 0 2px 8px rgba(0, 0, 0, 0.5);
+  background: linear-gradient(160deg, var(--btn-go-top), var(--btn-go-bottom));
+  color: var(--text-main);
+}
+.brand h1 { color: var(--gold); letter-spacing: 0.08em; text-shadow: 0 2px 0 #000; }
+
+/* Main tabs: the old top menu. The selected one is a lit plate. */
+.tab-btn {
+  position: relative;
+  border-inline: 1px solid transparent;
+  text-shadow: 0 1px 1px #000;
+}
+.tab-btn[aria-selected="true"] {
+  color: var(--gold);
+  border-inline-color: var(--border);
+  background: linear-gradient(0deg, var(--accent-soft), transparent 75%);
+}
+.tab-btn[aria-selected="true"]::after {
+  content: "";
+  position: absolute;
+  inset: auto 8px 0;
+  height: 3px;
+  background: var(--accent);
+  box-shadow: 0 0 12px var(--accent);
+}
+
+/* Buttons: stamped plates. */
+.btn {
+  background: linear-gradient(180deg, var(--bg-hover), var(--bg-surface));
+  border-color: #0c0c08;
+  box-shadow: inset 0 1px 0 var(--bevel-light), inset 0 0 0 1px var(--border-strong), 0 1px 3px var(--bevel-dark);
+  text-shadow: 0 1px 1px #000;
+}
+.btn:hover:not(:disabled) {
+  background: linear-gradient(180deg, #454637, var(--bg-elevated));
+  border-color: #0c0c08;
+  box-shadow: inset 0 1px 0 var(--bevel-light), inset 0 0 0 1px var(--gold), 0 1px 3px var(--bevel-dark);
+}
+.btn:active:not(:disabled) { box-shadow: inset 0 2px 5px var(--bevel-dark), inset 0 0 0 1px var(--border-strong); }
+.btn-ghost, .btn-ghost:hover:not(:disabled) { background: transparent; border-color: transparent; box-shadow: none; }
+.btn-ghost:hover:not(:disabled) { background: var(--gold-soft); }
+.btn-danger, .btn-danger:hover:not(:disabled) { background: linear-gradient(180deg, #e05252, #8f2222); }
+
+/* The battle button: Apply to game and other first choices. */
+:where(.btn-go) { position: relative; overflow: hidden; }
+.btn-go,
+.btn-go:hover:not(:disabled) {
+  border: 1px solid #1a0a02;
+  box-shadow: inset 0 1px 0 rgba(255, 235, 190, 0.45), inset 0 0 0 1px rgba(240, 198, 108, 0.55),
+    0 2px 8px rgba(0, 0, 0, 0.55);
+}
+.btn-go { background: linear-gradient(180deg, var(--btn-go-top), var(--btn-go-bottom)); color: var(--on-accent); }
+.btn-go:hover:not(:disabled) { background: linear-gradient(180deg, var(--btn-go-hover), var(--btn-go-bottom)); }
+.btn-go::after {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 40%;
+  background: linear-gradient(105deg, transparent, rgba(255, 240, 200, 0.28), transparent);
+  transform: translateX(-120%) skewX(-18deg);
+  pointer-events: none;
+}
+.btn-go:hover:not(:disabled)::after { transform: translateX(320%) skewX(-18deg); transition: transform 0.55s ease; }
+.btn-go:disabled { filter: none; background: linear-gradient(180deg, var(--bg-hover), var(--bg-surface)); color: var(--text-dim); }
+
+/* Panels. */
+.card, .fold, .apply-hero {
+  background: var(--grain), linear-gradient(160deg, var(--panel-top), var(--panel-bottom));
+  border-color: var(--border);
+  box-shadow: inset 0 1px 0 var(--bevel-light), 0 2px 8px rgba(0, 0, 0, 0.3);
+}
+.modal {
+  background: var(--grain), var(--bg-surface);
+  border-color: var(--border-strong);
+  box-shadow: 0 0 0 1px #000, 0 24px 60px rgba(0, 0, 0, 0.65);
+  color: var(--text-main);
+}
+.modal::backdrop { background: rgba(6, 6, 4, 0.74); }
+.modal-header {
+  background: var(--hairline-gold) bottom / 100% 1px no-repeat, linear-gradient(180deg, var(--bg-hover), var(--bg-surface));
+  border-bottom-color: transparent;
+}
+.modal-header h3 { color: var(--gold); letter-spacing: 0.06em; }
+
+/* Section titles carry a small rank mark. */
+.section-row h3::before, .option-group h2::before, .settings-body h3::before {
+  content: "";
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin: 0 10px 2px 2px;
+  transform: rotate(45deg);
+  background: var(--gold);
+  box-shadow: 0 0 0 1px #000, 0 0 0 3px var(--gold-soft);
+}
+
+/* Inputs sit in a recess. */
+.input, .select {
+  background-color: #10110c;
+  border-color: var(--border-strong);
+  box-shadow: inset 0 2px 5px var(--bevel-dark);
+  color: var(--text-main);
+}
+.input:focus, .select:focus { border-color: var(--gold); }
+
+/* Switches: a square lever in a slot. */
+input[type="checkbox"][role="switch"] {
+  border-radius: var(--radius);
+  background: #0d0e09;
+  box-shadow: inset 0 2px 4px var(--bevel-dark);
+}
+input[type="checkbox"][role="switch"]::after {
+  border-radius: 1px;
+  background: linear-gradient(180deg, #cfc8b0, #7f795e);
+  box-shadow: 0 1px 2px #000;
+}
+input[type="checkbox"][role="switch"]:checked { background: linear-gradient(180deg, var(--accent-hover), var(--accent)); }
+input[type="checkbox"][role="switch"]:checked::after { background: linear-gradient(180deg, #fff6e0, #d9c99a); }
+
+/* Progress: the loading-bar segments. */
+.progress-bar { border-radius: 1px; border-color: #000; background: #0d0e09; box-shadow: inset 0 1px 3px #000; }
+.progress-fill:not(.indeterminate) {
+  background: repeating-linear-gradient(90deg, transparent 0 9px, rgba(0, 0, 0, 0.55) 9px 11px),
+    linear-gradient(90deg, var(--btn-go-top), var(--gold));
+}
+
+/* Tiles and tank cards: the Garage carousel. */
+.tile, .garage-scene .tile {
+  background: var(--grain), linear-gradient(160deg, rgba(48, 49, 38, 0.94), var(--glass));
+  box-shadow: inset 0 1px 0 var(--bevel-light);
+}
+.garage-scene .tile { border-top: 1px solid rgba(240, 198, 108, 0.35); }
+.tile:hover, .garage-scene .tile:hover {
+  background: linear-gradient(0deg, var(--accent-soft), transparent 80%), var(--glass);
+  border-color: var(--gold);
+}
+.tile strong { font-family: var(--font-heading); text-transform: uppercase; letter-spacing: 0.05em; }
+
+.vehicle-card {
+  background: var(--panel-bottom);
+  border-color: var(--border);
+  box-shadow: inset 0 1px 0 var(--bevel-light), 0 4px 10px rgba(0, 0, 0, 0.45);
+  transition: transform 0.14s ease, border-color 0.14s;
+}
+.vehicle-card:hover, .vehicle-card:focus-within { border-color: var(--gold); transform: translateY(-3px); }
+.vehicle-card .tank-card:not(:hover) { background: linear-gradient(170deg, #404233, #14150f 82%); }
+.vehicle-card .tank-card:hover { background: linear-gradient(170deg, #525341, #191a12 82%); }
+.vehicle-card .tank-card-name {
+  margin-inline: calc(-1 * var(--space-3));
+  padding-inline: var(--space-3);
+  text-shadow: 0 2px 3px #000, 0 0 8px #000;
+  color: var(--text-main);
+}
+.vehicle-card .tank-tier { color: var(--gold); text-shadow: 0 1px 2px #000; }
+.vehicle-controls { background: var(--grain), var(--bg-surface); border-top-color: #000; box-shadow: inset 0 1px 0 var(--bevel-light); }
+.vehicle-card:hover .vehicle-controls { border-top-color: rgba(240, 198, 108, 0.4); }
+
+/* Bottom dock. */
+.apply-bar {
+  background: var(--grain), linear-gradient(180deg, var(--bg-elevated), var(--header-bottom));
+  border-top: 1px solid #000;
+  box-shadow: inset 0 1px 0 rgba(240, 198, 108, 0.4), 0 -8px 20px rgba(0, 0, 0, 0.45);
+}
+.apply-title { text-shadow: 0 2px 2px #000; }
+.apply-area[data-tone="ok"] .apply-title { color: var(--gold); }
+.drawer-header { background: var(--header-bottom); }
+
+@media (prefers-reduced-motion: reduce) {
+  .vehicle-card, .vehicle-card:hover, .vehicle-card:focus-within { transform: none; transition: none; }
+  .btn-go::after { display: none; }
+}

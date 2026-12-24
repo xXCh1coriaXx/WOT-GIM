@@ -298,7 +298,7 @@ def _native_shadow_facts(
     if not blocked_reason and any_enabled and extend_shadow_detail and not universal_shadow_patch:
         blocked_reason = "Extended detailed shadows require Extended Shadow Distances"
     elif not blocked_reason and any_enabled and exe_present and not version_match:
-        blocked_reason = f"Client v{client_version} != verified v{expected_version}"
+        blocked_reason = f"This needs game version {expected_version}; yours is {client_version}."
 
     if exe_present:
         try:
@@ -308,7 +308,7 @@ def _native_shadow_facts(
             exe_state = exe_info.state
             recognized_patch = exe_state in ("PATCHED", "SHADOWS_ONLY", "CASTER_ONLY", "VISUALS_ONLY")
             if recognized_patch and not version_match and not blocked_reason:
-                blocked_reason = f"Client v{client_version} != verified v{expected_version}"
+                blocked_reason = f"This needs game version {expected_version}; yours is {client_version}."
             if exe_state in ("MISMATCH", "UNKNOWN"):
                 version_match = False
                 if any_enabled and not blocked_reason:

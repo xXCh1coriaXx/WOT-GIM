@@ -17,7 +17,7 @@ for (const file of fs.readdirSync(guiJs).filter((name) => name.endsWith(".js")))
   await import(pathToFileURL(path.join(guiJs, file)).href);
 }
 
-const files = ["state", "api", "core", "tanks", "graphics_schema", "shadows"];
+const files = ["state", "api", "core", "tanks", "graphics_schema", "apply", "shadows"];
 const source = bundle(files) + `
   globalThis.testUI = { state, computeConfigDiff, commitSavedConfig, TANK_EDITS, renderShadows, applyShadowDeps,
     applyStandardPreset, collectShadowsConfig, shadowChipFor, renderShadowFeatureChips, enableReflectionParts };
@@ -246,7 +246,7 @@ test("Graphics: on another game version the program options can be turned off bu
   ui.renderShadows();
   assert.equal(get("shExePatch").disabled, false); // on: can be turned off
   assert.equal(get("shUniversalAtlas").disabled, true); // off: cannot be turned on
-  assert.match(get("shAtlasHint").textContent, /2\.4\.2\.1/);
+  assert.match(get("shAtlasHint").textContent, /app update/);
   assert.equal(get("nativeVersionWarn").hidden, false);
   assert.equal(get("shSharpScenery").disabled, true);
   assert.equal(get("shOwnTankSSS").disabled, true);
@@ -340,7 +340,7 @@ test("Graphics: CPU & frame-time optimizer toggles and is gated by version", () 
   ui.state.status = { client: { version: "2.5.0.0" }, native_shadow: { version_match: false, expected_version: "2.4.2.1" } };
   ui.renderShadows();
   assert.equal(get("shCpuOpt").disabled, true);
-  assert.match(get("shCpuOptHint").textContent, /2\.4\.2\.1/);
+  assert.match(get("shCpuOptHint").textContent, /app update/);
 });
 
 test("Graphics: turning High-resolution shadows off also clears Sharper building shadows and Crisp own-tank shadows while keeping atlas scale", () => {
