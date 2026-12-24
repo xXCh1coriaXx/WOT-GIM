@@ -48,7 +48,8 @@ registerModule("processing", {
     { key: "e_cores_only", label: "Efficient cores only", id: "cfgECoresOnly" },
   ],
   dependencies: () => [],
-  preview: (control, cfg) => cfg[control.key] ?? "Default",
+  preview: (control, cfg) => control.key === "gpu_id" && !cfg.gpu_id && !cfg.gpu_pinned
+    ? "Automatic" : cfg[control.key] ?? "Default",
 });
 
 export function reviewControls() {

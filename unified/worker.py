@@ -33,6 +33,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from textures.scripts import app_paths, hw_compute
+from textures.scripts.dml_upscaler import configured_gpu_id
 from textures.scripts.wot_discovery import DEFAULT_CONFIG_PATH, load_config
 from unified.core.errors import GimError
 
@@ -237,8 +238,8 @@ def _run_probe_compute(args: argparse.Namespace, emitter: _JsonLineEmitter) -> i
 
         data = {"installed": bool(directml_version())}
     else:
-        mode = load_config(args.config).get("upscale_mode", "ai") if os.path.isfile(args.config) else "ai"
-        data = hw_compute.detect_compute_devices(mode)
+        cfg = load_config(args.config) if os.path.isfile(args.config) else {}
+        data = hw_compute.detect_compute_devices(cfg.get("upscale_mode", "ai"), configured_gpu_id(cfg))
     emitter.emit("result", ok=True, message="ok", data=data)
     return 0
 
@@ -431,7 +432,7 @@ def _build_runtime(cfg: dict[str, Any], deployment: Any, explicit_mark: Any = No
             "mods_dir": deployment.mods_dir,
             "am_model": fresh.get("am_model", DEFAULT_AM_MODEL),
             "anm_model": fresh.get("anm_model", DEFAULT_ANM_MODEL),
-            "gpu_id": int(fresh.get("gpu_id", 0)),
+            "gpu_id": configured_gpu_id(fresh),
             "e_cores_only": bool(fresh.get("e_cores_only", True)),
             "upscale_mode": upscale_mode,
             "compute_mode": cm,

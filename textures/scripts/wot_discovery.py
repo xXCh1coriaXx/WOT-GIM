@@ -936,6 +936,7 @@ def default_config(game_dir: str | None = None) -> dict[str, Any]:
         "am_model": DEFAULT_AM_MODEL,
         "anm_model": DEFAULT_ANM_MODEL,
         "gpu_id": 0,
+        "gpu_pinned": False,
         "e_cores_only": True,
         "upscale_mode": "ai",
         "compute_mode": "auto",

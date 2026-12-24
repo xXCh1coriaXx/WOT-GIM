@@ -136,6 +136,7 @@ export function computeConfigDiff(saved, draft) {
     ["game_dir", "settings", "Game folder"],
     ["profile", "settings", "Video memory"],
     ["gpu_id", "settings", "Graphics card"],
+    ["gpu_pinned", "settings", "Graphics card"],
     ["e_cores_only", "settings", "Efficient cores only"],
     ["upscale_mode", "settings", "Upscaling mode"],
     ["compute_mode", "settings", "Upscaling hardware"],
@@ -149,7 +150,7 @@ export function computeConfigDiff(saved, draft) {
     if (sv !== dv) {
       payload.patch[key] = dv === undefined ? null : dv;
       dirtyTabs[tab] = true;
-      items.push(label);
+      if (!items.includes(label)) items.push(label);
     }
   }
 
