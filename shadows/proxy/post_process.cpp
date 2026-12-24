@@ -189,7 +189,7 @@ void ProxyContext::FlushOwnTankSSS() {
 }
 
 void ProxyContext::ObserveSsrLitTarget() {
-    if (m_isImmediate && !m_inShadowPass && !m_notWaterTarget) {
+    if (m_isImmediate && !m_inShadowPass && (!m_notWaterTarget || m_device->UnseenCallsPossible())) {
         m_notWaterTarget = !m_device->ObserveSsrLitTarget(m_real);
     }
 }

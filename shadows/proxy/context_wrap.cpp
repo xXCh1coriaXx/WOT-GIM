@@ -236,7 +236,7 @@ HRESULT STDMETHODCALLTYPE ProxyContext::QueryInterface(REFIID riid, void** ppvOb
         *ppvObject = static_cast<ID3D11DeviceContext*>(this);
         return S_OK;
     }
-    if (LogExtendedIfaceRequest(riid)) m_device->NoteUnseenUploadWrites("an unwrapped context is in use");
+    if (LogExtendedIfaceRequest(riid)) m_device->NoteUnseenCalls("an unwrapped context is in use");
     return m_real->QueryInterface(riid, ppvObject);
 }
 
@@ -332,12 +332,13 @@ namespace {
 LONG redirected = 0;
 LONG slowWrites = 0;
 LONG readbacks = 0;
+LONG mismatches = 0;
 LONGLONG maxWriteTicks = 0;
 }
 
 void LogSlowMaps() {
-    ProxyLog(1, "Staging redirected=%ld slowWrites=%ld maxWriteTicks=%lld readbacks=%ld",
-             redirected, slowWrites, maxWriteTicks, readbacks);
+    ProxyLog(1, "Staging redirected=%ld slowWrites=%ld maxWriteTicks=%lld readbacks=%ld mismatches=%ld",
+             redirected, slowWrites, maxWriteTicks, readbacks, mismatches);
 }
 
 HRESULT STDMETHODCALLTYPE ProxyContext::Map(
@@ -347,11 +348,12 @@ HRESULT STDMETHODCALLTYPE ProxyContext::Map(
         const bool timeMap = GetProxyConfig().logLevel >= 2;
         LARGE_INTEGER before = {}, after = {};
         if (timeMap) QueryPerformanceCounter(&before);
-        bool routed = m_upload.begin(m_real, pResource, pMappedResource);
+        bool routed = m_upload.begin(m_real, pResource, pMappedResource, GetProxyConfig().logLevel >= 3);
         HRESULT result = routed ? S_OK : m_real->Map(pResource, Subresource, MapType, MapFlags, pMappedResource);
         if (routed) {
             ++redirected;
             readbacks = m_upload.readbacks();
+            mismatches = m_upload.mismatches();
         }
         else m_upload.invalidate(pResource);
         if (timeMap) {
@@ -713,8 +715,8 @@ void STDMETHODCALLTYPE ProxyContext::RSSetScissorRects(UINT NumRects, const D3D1
 void ProxyContext::NoteCopyTarget(ID3D11Resource* dst) {
     if (m_isImmediate) {
         m_upload.invalidate(dst);
-    } else if (dst && !m_device->CommandListsMayWriteUploads() && StagingUpload::eligible(dst)) {
-        m_device->NoteUnseenUploadWrites("a command list copies into an upload buffer");
+    } else if (dst && !m_device->UnseenCallsPossible() && StagingUpload::eligible(dst)) {
+        m_device->NoteUnseenCalls("a command list copies into an upload buffer");
     }
 }
 
@@ -800,7 +802,7 @@ void STDMETHODCALLTYPE ProxyContext::ExecuteCommandList(
     if (m_isImmediate) m_device->FlushTaa(m_real);
     // A list can only change the mirrored buffer if a deferred context recorded a copy into such a buffer.
     // Without that the mirror stays exact, and reading it back would stall until the GPU is idle.
-    if (m_device->CommandListsMayWriteUploads()) m_upload.invalidate();
+    if (m_device->UnseenCallsPossible()) m_upload.invalidate();
     FlushOwnTankSSS();
     m_real->ExecuteCommandList(pCommandList, RestoreContextState);
     if (!RestoreContextState) {

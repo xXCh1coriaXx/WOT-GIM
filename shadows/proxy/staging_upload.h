@@ -12,6 +12,7 @@ class StagingUpload {
     void* upload = nullptr;
     bool valid = false;
     LONG waits = 0;
+    LONG stale = 0;
     alignas(16) BYTE image[bytes];
 
     bool prepare(ID3D11DeviceContext* ctx, ID3D11Resource* resource) {
@@ -67,17 +68,20 @@ public:
     }
 
     LONG readbacks() const { return waits; }
+    LONG mismatches() const { return stale; }
 
     void invalidate(ID3D11Resource* dst = nullptr) {
         if (!dst || dst == target) valid = false;
     }
 
-    bool begin(ID3D11DeviceContext* ctx, ID3D11Resource* resource, D3D11_MAPPED_SUBRESOURCE* mapped) {
+    // verify: read the buffer back even when the image should be exact, and count the times it was not. Slow.
+    bool begin(ID3D11DeviceContext* ctx, ID3D11Resource* resource, D3D11_MAPPED_SUBRESOURCE* mapped, bool verify) {
         if (upload || !resource || (resource != target && !prepare(ctx, resource))) return false;
         D3D11_MAPPED_SUBRESOURCE m = {};
-        if (!valid) {
+        if (!valid || verify) {
             ctx->CopyResource(readback, target);
             if (FAILED(ctx->Map(readback, 0, D3D11_MAP_READ, 0, &m))) return false;
+            if (valid && memcmp(image, m.pData, bytes)) ++stale;
             memcpy(image, m.pData, bytes);
             ctx->Unmap(readback, 0);
             ++waits;

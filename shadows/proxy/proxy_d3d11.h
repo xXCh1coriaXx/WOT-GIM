@@ -208,10 +208,11 @@ public:
         rtv->Release();
         return candidate;
     }
-    // Command lists can write the upload buffer that StagingUpload mirrors (never cleared once set).
-    bool CommandListsMayWriteUploads() const { return m_unseenUploadWrites != 0; }
-    void NoteUnseenUploadWrites(const char* why) {
-        if (InterlockedExchange(&m_unseenUploadWrites, 1) == 0) {
+    // The game can change state or the mirrored upload buffer without the immediate wrapper seeing it.
+    // Never cleared once set: everything then checks again, as if nothing had been remembered.
+    bool UnseenCallsPossible() const { return m_unseenCalls != 0; }
+    void NoteUnseenCalls(const char* why) {
+        if (InterlockedExchange(&m_unseenCalls, 1) == 0) {
             ProxyLog(1, "Staging mirror is read back after every command list: %s", why);
         }
     }
@@ -606,7 +607,7 @@ private:
     volatile LONG m_shadowDsvFastCount;
     volatile LONG m_shadowDsvFastOverflow;
     ShadowDsvFastEntry m_shadowDsvFast[kShadowDsvFastCap];
-    volatile LONG m_unseenUploadWrites = 0;
+    volatile LONG m_unseenCalls = 0;
     static constexpr LONG kMaxDynAtlasSrvs = 16;
     volatile LONG m_dynAtlasSrvCount;
     ID3D11ShaderResourceView* volatile m_dynAtlasSrvs[kMaxDynAtlasSrvs];
