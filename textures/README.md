@@ -29,7 +29,8 @@ Built mods go to `MOD/` and are then copied into the game.
 | `--upscale-mode ai`, `light` or `fast` | Full AI, colour-only AI or local filtering without downloads. |
 | `--profile enthusiast` or `midrange` | Texture memory budget: 16 GB cards, or 8–12 GB. |
 | `--compute-mode auto`, `gpu` or `cpu` | Automatic with CPU fallback, DirectML only or CPU only. |
-| `--all-cores`, `--workers N` | Use more of the CPU. By default only the efficiency cores are used. |
+| `--all-cores`, `--workers N` | Use more of the CPU. By default the work stays on the efficiency cores, or runs at a lower priority on CPUs without them. |
+| `--gpu-id N` | DirectML graphics card to use. Default: the one in `config.json`, else the fastest card. |
 
 ## What gets built
 
@@ -40,6 +41,8 @@ Built mods go to `MOD/` and are then copied into the game.
 | `zzz_wotgim_streaming.wotmod` | Settings that let the game load the bigger textures. The app puts these in `zzz_wotgim_core.wotmod` instead. |
 
 ## AI models
+
+The ONNX models are built from the makers' weights by `setup_models.py`. `4x-Normal-RG0-DXT5nm` is a blend of `4x-Normal-RG0` and `4x-Normal-RG0-BC1`.
 
 | Used for | Model |
 |---|---|
