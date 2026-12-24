@@ -222,6 +222,8 @@ def run_profiler_test(zig: Path, tmp: Path) -> None:
     frames: dict[int, list[dict]] = {}
     for sample in samples:
         frames.setdefault(sample["frame"], []).append(sample)
+    if not any(sample["role"] == "worker" for sample in samples):
+        raise RuntimeError("no TBB worker was sampled")
     if min(frames) < 60:
         raise RuntimeError("frames before ProfileFromFrame were sampled")
     for frame, items in frames.items():

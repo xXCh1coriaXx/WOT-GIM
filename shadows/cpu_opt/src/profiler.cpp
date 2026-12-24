@@ -1,6 +1,7 @@
 #include "profiler.h"
 #include "config.h"
 #include "frame_tracker.h"
+#include "tbb_opt.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -35,7 +36,7 @@ struct SpikeSample {
     PyFrameInfo pyFrames[kMaxPyDepth];
 };
 
-static constexpr int kMaxSpikeSamples = 32768;
+static constexpr int kMaxSpikeSamples = 65536;
 static constexpr int kMaxPollsPerFrame = 128;  // about 1 ms apart, so a 75 ms hitch is covered to its end
 static constexpr DWORD kSaveIntervalMs = 5000;
 static SpikeSample* g_samples = nullptr;
@@ -221,6 +222,8 @@ static DWORD WINAPI ProfilerThread(LPVOID) {
     HANDLE hMain = nullptr;
     HANDLE hRender = nullptr;
     DWORD lastRenderTid = 0;
+    HANDLE hWorkers[kMaxTbbWorkers] = {};
+    DWORD workerTids[kMaxTbbWorkers] = {};
 
     uint64_t lastFrameSampled = 0;
     int pollsThisFrame = 0;
@@ -265,7 +268,7 @@ static DWORD WINAPI ProfilerThread(LPVOID) {
             pollsThisFrame = 0;
             g_sampleCount = g_keptSamples;  // drop a previous frame that ended below the threshold
         }
-        if (pollsThisFrame >= kMaxPollsPerFrame || g_sampleCount + 2 > kMaxSpikeSamples) continue;
+        if (pollsThisFrame >= kMaxPollsPerFrame || g_sampleCount + 2 + kMaxTbbWorkers > kMaxSpikeSamples) continue;
         ++pollsThisFrame;
 
         if (hMain) {
@@ -307,6 +310,30 @@ static DWORD WINAPI ProfilerThread(LPVOID) {
                 }
             }
         }
+        for (int w = 0; w < kMaxTbbWorkers; ++w) {
+            const DWORD tid = GetTbbWorkerThreadId(w);
+            if (tid != workerTids[w]) {
+                if (hWorkers[w]) CloseHandle(hWorkers[w]);
+                hWorkers[w] = tid ? OpenThread(THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT | THREAD_QUERY_INFORMATION,
+                                               FALSE, tid) : nullptr;
+                workerTids[w] = tid;
+            }
+            if (!hWorkers[w] || GetFrameCount() != fIdx || GetCurrentFrameWorkStartQpc() != wStart) continue;
+            uint64_t rips[20] = {};
+            const int depth = CaptureThreadStack(hWorkers[w], rips, 20, false, nullptr, nullptr);
+            if (depth <= 0) continue;
+            SpikeSample& s = g_samples[g_sampleCount++];
+            s.frameIdx = fIdx;
+            s.qpc = static_cast<uint64_t>(now.QuadPart);
+            s.elapsedMs = elapsedMs;
+            s.tid = tid;
+            s.role = "worker";
+            s.depth = depth;
+            s.pyDepth = 0;
+            for (int i = 0; i < depth; ++i) {
+                FormatModuleRva(rips[i], s.frames[i].modName, sizeof(s.frames[i].modName), &s.frames[i].rva);
+            }
+        }
         if (elapsedMs >= threshMs) InterlockedExchange(&g_keptSamples, g_sampleCount);
         else if (threshMs - elapsedMs < 1.0) delayMs = threshMs - elapsedMs + 0.12;  // a poll just past it keeps short overruns
     }
@@ -314,6 +341,9 @@ static DWORD WINAPI ProfilerThread(LPVOID) {
     if (timer) CloseHandle(timer);
     if (hMain) CloseHandle(hMain);
     if (hRender) CloseHandle(hRender);
+    for (HANDLE h : hWorkers) {
+        if (h) CloseHandle(h);
+    }
     return 0;
 }
 
