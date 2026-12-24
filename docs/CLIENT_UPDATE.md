@@ -48,3 +48,16 @@ leaves textures, engine and streaming settings working.
   to 1334. Shader patching (shadows, SSR, TAA, ASM, volumetric, terrain, particles) needs real rework if
   this reaches EU as is.
 - `engine_config.xml` changed (12728 to 12731 bytes).
+
+### Places the manifest does not cover
+
+`client_shaders.read_fxo` finds the `.1` files for the remap tool and the proxy tests. These still hold 2.4.2.2
+values and must be redone from the 2.4.3 bytecode. The proxy recognizes shaders by hash, so an unknown one keeps
+the game's own shader and the feature silently does nothing:
+
+- `shadows/proxy/cinema.cpp` (`kGradingShaders`), `ssr_v34.cpp`, `fast_taa.cpp`, `foliage_cull.cpp`,
+  `sniper_focus.h` (`kDepthPyramidPs`) and `water_surface_variants.h`: shader hashes.
+- `shadows/proxy/build_proxy.py`: the stage numbers its tests take from each effect.
+- `shadows/build.py` and `particle_kernel.py`: effect paths, stage counts and patched stage numbers. The `.10`/`.11`
+  spec pairs become one spec, and packages must use the `.1` name to replace the game's file. The same paths are in
+  `schema/graphics_settings.json`.

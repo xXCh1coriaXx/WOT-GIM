@@ -13,7 +13,6 @@ from __future__ import annotations
 import argparse
 import io
 import json
-import re
 import struct
 import sys
 import xml.etree.ElementTree as ET
@@ -23,6 +22,9 @@ from hashlib import sha256
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(REPO_ROOT))
+from shadows.client_shaders import read_fxo  # noqa: E402
+
 WINDOW = 48  # bytes of context on each side of a site
 ANCHOR = 12  # length of the exact-match slices used to find candidates
 MAX_HITS = 64  # an anchor that occurs more often than this tells nothing
@@ -177,20 +179,7 @@ def read_client(client: Path) -> dict:
     return info
 
 
-_DX_VARIANT = re.compile(r"\.(10|11)\.dx11\.fxo$")
-
-
-def read_member(archive: zipfile.ZipFile, member: str) -> tuple[str, bytes] | None:
-    """The effect file, or (Common Test 2.4.3 renamed them) the single `.1.dx11.fxo` that replaced the .10/.11 pair."""
-    names = set(archive.namelist())
-    for name in (member, _DX_VARIANT.sub(".1.dx11.fxo", member)):
-        if name in names:
-            return name, archive.read(name)
-    return None
-
-
 def stage_hashes(fxo: bytes) -> list[str] | None:
-    sys.path.insert(0, str(REPO_ROOT))
     try:
         from shadows.effect import extract_stages
 
@@ -212,17 +201,17 @@ def shader_report(old_pkg: Path | None, new_pkg: Path, base: dict, manifest: dic
         for i, member in enumerate(members):
             row = {"list": list_key, "index": i, "member": member}
             report["shaders"].append(row)
-            got = read_member(new_zip, member)
-            if got is None:
+            try:
+                name, data = read_fxo(new_zip, member)
+            except KeyError:
                 row["status"] = "missing"
                 report["manual"].append(f"{list_key}[{i}] {member}: not in the new shaders.pkg")
                 continue
-            name, data = got
             digest = sha256(data).hexdigest()
             row.update(status="unchanged" if digest == base[list_key][i] else "changed", resolved=name)
             manifest[list_key][i] = digest
-            if old_zip is not None and (old := read_member(old_zip, member)) is not None:
-                before, after = stage_hashes(old[1]), stage_hashes(data)
+            if old_zip is not None:
+                before, after = stage_hashes(read_fxo(old_zip, member)[1]), stage_hashes(data)
                 if before is not None and after is not None:
                     row.update(old_stages=len(before), new_stages=len(after),
                                same_stages=len(set(before) & set(after)))
@@ -236,7 +225,6 @@ def shader_report(old_pkg: Path | None, new_pkg: Path, base: dict, manifest: dic
 
 def stock_checks(manifest: dict, new: bytes) -> list[dict]:
     """Compare the new offsets with the stock bytes the patchers expect there (independent of the context match)."""
-    sys.path.insert(0, str(REPO_ROOT))
     try:
         from shadows import exe_patches as ep
     except Exception as error:  # noqa: BLE001 - optional extra check
