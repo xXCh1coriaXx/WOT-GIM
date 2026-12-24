@@ -253,6 +253,13 @@
             <button type="button" role="tab" id="gtabPerformance" aria-controls="gpanelPerformance" aria-selected="false" tabindex="-1">CPU &amp; frame pacing</button>
             <button type="button" role="tab" id="gtabExperimental" aria-controls="gpanelExperimental" aria-selected="false" tabindex="-1">Experimental</button>
           </div>
+          <div class="preset-row" role="group" aria-label="Presets">
+            <span>Presets</span>
+            <button type="button" class="btn btn-secondary btn-sm" id="btnPresetDefault" title="Turns every option off">Game default</button>
+            <button type="button" class="btn btn-secondary btn-sm" id="btnPresetMods" title="Mod packages only, without experimental options">Mods only</button>
+            <button type="button" class="btn btn-secondary btn-sm" id="btnPresetStable" title="Also the Game program options, without experimental ones">Everything stable</button>
+            <small class="muted">A preset only changes your draft.</small>
+          </div>
           <div class="graphics-layout">
             <div class="graphics-options">
           <section role="tabpanel" id="gpanelShadows" aria-labelledby="gtabShadows">
@@ -266,10 +273,11 @@
               <input type="checkbox" role="switch" id="shUniversalAtlas" aria-describedby="shUniversalAtlasDesc" />
               <span class="option-text">
                 <strong>High-resolution shadows</strong>
-                <span class="option-desc" id="shUniversalAtlasDesc">Larger, more precise shadow maps. <span class="option-cost">3× is a good start; 4× needs a strong card.</span></span>
+                <span class="option-desc" id="shUniversalAtlasDesc">Larger, more precise shadow maps.</span>
             <small class="field-hint warn" id="shAtlasHint" hidden></small>
               </span>
             </label>
+            <details class="option-more"><summary>More</summary><p>3× is a good start; 4× needs a strong card.</p></details>
             <fieldset class="atlas-scale-wrap" id="shAtlasScale">
               <legend>Shadow detail</legend>
               <label><input type="radio" name="atlasScale" value="2"><span>2×</span></label>
@@ -293,10 +301,11 @@
               <input type="checkbox" role="switch" id="shExePatch" aria-describedby="shExePatchDesc" />
               <span class="option-text">
                 <strong>Longer shadow distance</strong>
-                <span class="option-desc" id="shExePatchDesc">Tank and dynamic object shadows reach 600 m. <span class="option-cost">A small FPS cost at long distances.</span></span>
+                <span class="option-desc" id="shExePatchDesc">Tank and dynamic object shadows reach 600 m.</span>
             <small class="field-hint warn" id="shExePatchHint" hidden></small>
               </span>
             </label>
+            <details class="option-more"><summary>More</summary><p>A small FPS cost at long distances.</p></details>
             <div class="sh-state" data-sh-state="exe_shadow_patch"></div>
           </div>
           <div class="option" data-option="extend_shadow_detail">
@@ -304,7 +313,7 @@
               <input type="checkbox" role="switch" id="shExtendDetail" aria-describedby="shExtendDetailDesc" />
               <span class="option-text">
                 <strong>Sharper distant shadows</strong>
-                <span class="option-desc" id="shExtendDetailDesc">Shadows stay sharp further away. <span class="option-cost option-dep">Needs Longer shadow distance.</span></span>
+                <span class="option-desc" id="shExtendDetailDesc">Shadows stay sharp further away.</span>
             <small class="field-hint warn" id="shExtendDetailHint" hidden></small>
               </span>
             </label>
@@ -315,10 +324,11 @@
               <input type="checkbox" role="switch" id="shSniperShadowFocus" aria-describedby="shSniperShadowFocusDesc" />
               <span class="option-text">
                 <strong>Adaptive sniper shadows</strong>
-                <span class="option-desc" id="shSniperShadowFocusDesc">Shifts detail smoothly between tanks and nearby objects as you aim, and fades in clean shadows on dead tanks while zoomed. <span class="option-cost"><span class="option-dep">Needs High-resolution shadows.</span> Also enables extended caster reach in all views.</span></span>
+                <span class="option-desc" id="shSniperShadowFocusDesc">Shifts detail smoothly between tanks and nearby objects as you aim.</span>
             <small class="field-hint warn" id="shSniperShadowFocusHint" hidden></small>
               </span>
             </label>
+            <details class="option-more"><summary>More</summary><p>Fades in clean shadows on dead tanks while zoomed. Also enables extended caster reach in all views.</p></details>
             <div class="sh-state" data-sh-state="sniper_shadow_focus"></div>
           </div>
           <div class="option" data-option="own_tank_sss">
@@ -326,10 +336,11 @@
               <input type="checkbox" role="switch" id="shOwnTankSSS" aria-describedby="shOwnTankSSSDesc" />
               <span class="option-text">
                 <strong>Crisp own-tank shadows</strong>
-                <span class="option-desc" id="shOwnTankSSSDesc">Experimental. Adds fine contact shadows on your own tank for turrets, guns, hatches and 3D attachments. <span class="option-cost">Light GPU cost (only on your tank's pixels). <span class="option-dep">Needs High-resolution shadows.</span></span></span>
+                <span class="option-desc" id="shOwnTankSSSDesc">Adds fine contact shadows on your own tank for turrets, guns, hatches and 3D attachments.</span>
             <small class="field-hint warn" id="shOwnTankSSSHint" hidden></small>
               </span>
             </label>
+            <details class="option-more"><summary>More</summary><p>Light GPU cost (only on your tank's pixels).</p></details>
             <div class="sh-state" data-sh-state="own_tank_sss"></div>
           </div>
           </section>
@@ -341,9 +352,10 @@
               <input type="checkbox" role="switch" id="shSoftScenery" aria-describedby="shSoftSceneryDesc" />
               <span class="option-text">
                 <strong>Realistic soft shadows</strong>
-                <span class="option-desc" id="shSoftSceneryDesc">Contact hardening uses a percentage-closer soft shadow (PCSS) approach. Shadows soften as the gap between the object and the ground grows. <span class="option-cost">Needs Shadow Quality on Maximum in the game.</span></span>
+                <span class="option-desc" id="shSoftSceneryDesc">Shadows soften as the gap between an object and the ground grows. <span class="option-cost">Needs Shadow Quality on Maximum in the game.</span></span>
               </span>
             </label>
+            <details class="option-more"><summary>More</summary><p>Contact hardening uses a percentage-closer soft shadow (PCSS) approach.</p></details>
             <div class="sh-state" data-sh-state="soft_scenery_shadows"></div>
           </div>
           <div class="option" data-option="sharp_scenery_shadows">
@@ -351,10 +363,11 @@
               <input type="checkbox" role="switch" id="shSharpScenery" aria-describedby="shSharpSceneryDesc" />
               <span class="option-text">
                 <strong>Extended scenery detail</strong>
-                <span class="option-desc" id="shSharpSceneryDesc">Experimental. Keeps building and landscape shadows detailed farther away. Use Maximum Shadow Quality. <span class="option-cost">About 340 MB more video memory. Sharp shadows reach about 320 m. <span class="option-dep">Needs High-resolution shadows.</span></span></span>
+                <span class="option-desc" id="shSharpSceneryDesc">Keeps building and landscape shadows detailed farther away. <span class="option-cost">Use Maximum Shadow Quality.</span></span>
             <small class="field-hint warn" id="shSharpHint" hidden></small>
               </span>
             </label>
+            <details class="option-more"><summary>More</summary><p>About 340 MB more video memory. Sharp shadows reach about 320 m.</p></details>
             <div class="sh-state" data-sh-state="sharp_scenery_shadows"></div>
           </div>
           </section>
@@ -367,10 +380,11 @@
                 <input type="checkbox" role="switch" id="shSSR" aria-describedby="shSSRDesc shSSRHint" />
                 <span class="option-text">
                   <strong>Better reflections</strong>
-                  <span class="option-desc" id="shSSRDesc">Cleaner reflections and water at a lower GPU cost than the game's own when all three parts are on. Choose the parts you want below. <span class="option-cost option-dep">Needs High-resolution shadows.</span></span>
+                  <span class="option-desc" id="shSSRDesc">Cleaner reflections and water. Choose the parts you want below.</span>
                   <small class="field-hint warn" id="shSSRHint" hidden></small>
                 </span>
               </label>
+              <details class="option-more"><summary>More</summary><p>Costs less GPU time than the game's own when all three parts are on.</p></details>
               <div class="sh-state" data-sh-state="screen_space_reflections"></div>
               <div class="option-parts" role="group" aria-label="Parts of Better reflections">
                 <div class="option" data-option="ssr_surface_reflections">
@@ -389,10 +403,11 @@
                     <input type="checkbox" role="switch" id="shSsrWater" aria-describedby="shSsrWaterDesc shSsrWaterHint" />
                     <span class="option-text">
                       <strong>Water reflections &amp; shoreline recovery</strong>
-                      <span class="option-desc" id="shSsrWaterDesc">Fills the gaps in water reflections near shores, bridges and tanks. Off: the game's own water reflections. On its own it costs slightly more GPU time than the game's version.</span>
+                      <span class="option-desc" id="shSsrWaterDesc">Fills the gaps in water reflections near shores, bridges and tanks.</span>
                       <small class="field-hint warn" id="shSsrWaterHint" hidden></small>
                     </span>
                   </label>
+                  <details class="option-more"><summary>More</summary><p>Off: the game's own water reflections. On its own it costs slightly more GPU time than the game's version.</p></details>
                   <div class="sh-state" data-sh-state="ssr_water_reflections"></div>
                 </div>
                 <div class="option" data-option="ssr_water_shader">
@@ -400,10 +415,11 @@
                     <input type="checkbox" role="switch" id="shWaterSurface" aria-describedby="shWaterSurfaceDesc shWaterSurfaceHint" />
                     <span class="option-text">
                       <strong>Enhanced water surface, waves &amp; foam</strong>
-                      <span class="option-desc" id="shWaterSurfaceDesc">Experimental. Finer waves, foam with real detail, clearer shallow water and steadier reflections. Each map keeps its own water color and murkiness.</span>
+                      <span class="option-desc" id="shWaterSurfaceDesc">Finer waves, foam with real detail, clearer shallow water and steadier reflections.</span>
                       <small class="field-hint warn" id="shWaterSurfaceHint" hidden></small>
                     </span>
                   </label>
+                  <details class="option-more"><summary>More</summary><p>Each map keeps its own water color and murkiness.</p></details>
                   <div class="sh-state" data-sh-state="ssr_water_shader"></div>
                 </div>
               </div>
@@ -462,9 +478,10 @@
               <input type="checkbox" role="switch" id="shParticles" aria-describedby="shParticlesDesc" />
               <span class="option-text">
                 <strong>Particle optimization V3</strong>
-                <span class="option-desc" id="shParticlesDesc">Smoke and fire skip hidden pixels sooner, so dense effects cost less GPU time. They look the same. <span class="option-cost">Measured on saved frames only. Remove any standalone particle mod first.</span></span>
+                <span class="option-desc" id="shParticlesDesc">Smoke and fire skip hidden pixels sooner and look the same. <span class="option-cost">Remove any standalone particle mod first.</span></span>
               </span>
             </label>
+            <details class="option-more"><summary>More</summary><p>Dense effects cost less GPU time. Measured on saved frames only.</p></details>
             <div class="sh-state" data-sh-state="particle_optimization"></div>
           </div>
           <div class="option" data-option="fast_taa">
@@ -472,10 +489,11 @@
               <input type="checkbox" role="switch" id="shFastTaa" aria-describedby="shFastTaaDesc" />
               <span class="option-text">
                 <strong>TAA V8</strong>
-                <span class="option-desc" id="shFastTaaDesc">Replaces the game's anti-aliasing. Leaves, branches and wires stay finer and flicker less while the camera moves, for slightly less GPU time. <span class="option-cost"><span class="option-dep">Needs High-resolution shadows.</span> About 70 MB of video memory at 1440p. Measured on saved frames only.</span></span>
+                <span class="option-desc" id="shFastTaaDesc">Replaces the game's anti-aliasing.</span>
                 <small class="field-hint warn" id="shFastTaaHint" hidden></small>
               </span>
             </label>
+            <details class="option-more"><summary>More</summary><p>Leaves, branches and wires stay finer and flicker less while the camera moves, for slightly less GPU time. About 70 MB of video memory at 1440p. Measured on saved frames only.</p></details>
             <div class="sh-state" data-sh-state="fast_taa"></div>
             <div class="option-sub">
               <label for="shTaaSharpness">Sharpness <output id="shTaaSharpnessValue" for="shTaaSharpness">0</output></label>
@@ -489,10 +507,11 @@
               <input type="checkbox" role="switch" id="shFoliageCull" aria-describedby="shFoliageCullDesc" />
               <span class="option-text">
                 <strong>Faster bushes</strong>
-                <span class="option-desc" id="shFoliageCullDesc">Skips bush and grass leaves hidden behind other leaves or terrain, so looking through dense bushes costs much less GPU power. A leaf can appear one frame late after a very fast camera move. <span class="option-cost"><span class="option-dep">Needs High-resolution shadows.</span> Measured on saved frames only.</span></span>
+                <span class="option-desc" id="shFoliageCullDesc">Skips bush and grass leaves hidden behind other leaves or terrain.</span>
                 <small class="field-hint warn" id="shFoliageCullHint" hidden></small>
               </span>
             </label>
+            <details class="option-more"><summary>More</summary><p>Looking through dense bushes costs much less GPU power. A leaf can appear one frame late after a very fast camera move. Measured on saved frames only.</p></details>
             <div class="sh-state" data-sh-state="foliage_cull"></div>
           </div>
           </section>
@@ -513,8 +532,6 @@
               <section class="card">
                 <h3 class="card-title">Before you apply</h3>
                 <p class="muted" id="graphicsHint"></p>
-                <button type="button" class="btn btn-secondary btn-sm" id="btnStandardPreset" aria-describedby="standardPresetHint">Standard (.wotmod only)</button>
-                <small class="muted" id="standardPresetHint">Turns off all Game program options in your draft.</small>
               </section>
             </aside>
           </div>

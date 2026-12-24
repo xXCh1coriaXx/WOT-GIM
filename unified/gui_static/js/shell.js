@@ -677,7 +677,7 @@ const APPLY_ACTIONS = {
   },
   openGraphics: () => {
     showPage("shadows");
-    const target = $("btnStandardPreset");
+    const target = $("btnPresetMods");
     target?.scrollIntoView?.({ block: "nearest" });
     target?.focus?.();
   },

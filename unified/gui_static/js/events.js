@@ -16,7 +16,7 @@ import {
   unavailableTextures, updateCamoControls,
 } from "./vehicles.js";
 import {
-  applyShadowDeps, applyStandardPreset, collectShadowsConfig, enableReflectionParts, renderShadowFeatureChips, renderTierBadges,
+  applyPreset, applyShadowDeps, collectShadowsConfig, enableReflectionParts, renderShadowFeatureChips, renderTierBadges,
 } from "./shadows.js";
 import { bindReplayEvents } from "./replays.js";
 import { bindInspectorEvents } from "./inspector.js";
@@ -383,11 +383,18 @@ import { openTextureComparison } from "../comparison.js";
     });
     $("shTaaSharpness")?.addEventListener("input", (e) => { $("shTaaSharpnessValue").textContent = e.target.value; });
     renderTierBadges();
-    $("btnStandardPreset").addEventListener("click", () => {
-      if (!state.draft) return;
-      applyStandardPreset();
-      onShadowsEdit({ target: $("shExePatch") });
-    });
+    for (const [id, preset] of [["btnPresetDefault", "default"], ["btnPresetMods", "mods"], ["btnPresetStable", "stable"]]) {
+      $(id).addEventListener("click", async () => {
+        if (!state.draft) return;
+        if (preset === "stable" && !(await confirmDialog({
+          title: "Turn on everything stable?",
+          text: "This includes Game program options. They go beyond what Wargaming allows for mods and are used at your own risk. Nothing in the game changes until you Apply.",
+          action: "Turn on",
+        }))) return;
+        applyPreset(preset);
+        onShadowsEdit({ target: $("shExePatch") });
+      });
+    }
     $("btnRestoreStock").addEventListener("click", async () => {
       const ok = await confirmDialog({
         title: "Remove everything from the game?",

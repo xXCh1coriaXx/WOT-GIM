@@ -145,16 +145,31 @@ import { patchDayLine } from "./apply.js";
       const exp = EXPERIMENTAL_OPTIONS.has(key)
         ? ` <span class="pill-badge pill-amber tier-badge" title="Still being tested. Off by default.">Experimental</span>`
         : "";
+      // A part listed under its parent needs no "Needs …" tag.
+      const needs = option.closest?.(".option-parts") ? [] : schema.options.find((o) => o.key === key)?.requires || [];
+      const need = needs.map((req) => ` <span class="pill-badge pill-neutral tier-badge option-dep">Needs ${escapeHtml(schema.options.find((o) => o.key === req)?.label || req)}</span>`).join("");
       option.querySelector(".option-text strong")?.insertAdjacentHTML("beforeend",
-        ` <span class="pill-badge pill-neutral tier-badge" title="${title}">${label}</span>${exp}`);
+        ` <span class="pill-badge pill-neutral tier-badge" title="${title}">${label}</span>${exp}${need}`);
     });
   }
 
-  // "Standard (.wotmod only)": switches the Game program options off in the draft; Apply does the rest.
-  export function applyStandardPreset() {
-    for (const key of programOptionKeys(getGraphicsSchema(state))) {
-      const input = document.querySelector(`#panel-shadows .option[data-option="${key}"] input[type="checkbox"]`);
-      if (input) input.checked = false;
+  // What a preset sets: "default" everything off, "mods" the .wotmod options, "stable" those plus the Game
+  // program options. Experimental options are never turned on by a preset.
+  export function presetValue(opt, name) {
+    if (name === "default" || EXPERIMENTAL_OPTIONS.has(opt.key)) return false;
+    return name === "stable" || opt.tier === "mod";
+  }
+
+  // Draft only; Apply does the rest.
+  export function applyPreset(name) {
+    const blocked = versionBlocksNative();
+    for (const opt of getGraphicsSchema(state).options) {
+      if (opt.type !== "bool" || opt.tier === "diagnostic") continue;
+      const input = document.querySelector(`#panel-shadows .option[data-option="${opt.key}"] input[type="checkbox"]`);
+      if (!input) continue;
+      const on = presetValue(opt, name);
+      if (on && blocked && opt.tier === "program" && !input.checked) continue;
+      input.checked = on;
     }
   }
 

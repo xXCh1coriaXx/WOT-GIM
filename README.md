@@ -134,8 +134,8 @@ Get your first sharpened tank in game in three steps:
 <table>
   <tr>
     <td width="50%" align="center">
-      <img src="docs/images/graphics.jpg" alt="Graphics tab showing grouped Dynamic Shadows (CSM), switches, and Standard (.wotmod only) preset" width="100%" /><br />
-      <sub><strong>Graphics</strong> — Grouped switches, tier badges &amp; one-click Standard mode</sub>
+      <img src="docs/images/graphics.jpg" alt="Graphics tab showing grouped Dynamic Shadows (CSM), switches and presets" width="100%" /><br />
+      <sub><strong>Graphics</strong> — Grouped switches, tier badges &amp; one-click presets</sub>
     </td>
     <td width="50%" align="center">
       <img src="docs/images/replays.jpg" alt="Replays tab grouped by day with tank art, map backgrounds, results, and Camera Studio controls" width="100%" /><br />
@@ -150,7 +150,7 @@ Get your first sharpened tank in game in three steps:
 
 Every option on the **Graphics** tab is clearly tagged **Mod package** (`.wotmod` only) or **Game program** (patches `WorldOfTanks.exe` or adds a native proxy DLL). Active switches display **In game**, or **Ready to apply** while pending.
 
-Click **Standard (.wotmod only)** on the Graphics page to disable all Game program options in one click.
+Presets on the Graphics page change your draft in one click: **Game default** (everything off), **Mods only** (`.wotmod` packages only) and **Everything stable** (also the Game program options). No preset turns on an experimental option.
 
 ### Standard Enhancements (`.wotmod` Mod Packages)
 

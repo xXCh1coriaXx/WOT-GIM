@@ -1,6 +1,6 @@
 import { $, state, toast } from "./state.js";
 import { apiFetch } from "./api.js";
-import { getGraphicsSchema, programOptionKeys, shadowInt } from "./graphics_schema.js";
+import { getGraphicsSchema, shadowInt } from "./graphics_schema.js";
 import { setDeveloperMode } from "./developer.js";
 import { showPage } from "./shell.js";
 import { showSettingsSection } from "./settings.js";
@@ -23,7 +23,8 @@ function showFeature(row) {
   document.querySelectorAll(".inspected").forEach(el => el.classList.remove("inspected"));
   row.classList.add("inspected");
   $("featureName").textContent = row.querySelector("strong").firstChild.textContent.trim();
-  $("featureDescription").textContent = row.querySelector(".option-desc")?.textContent.trim() || "";
+  $("featureDescription").textContent = [".option-desc", ".option-more p"]
+    .map((sel) => row.querySelector(sel)?.textContent.trim()).filter(Boolean).join(" ");
   const schema = getGraphicsSchema(state).options;
   const opt = schema.find(o => o.key === key);
   const requires = opt?.requires?.map(k => schema.find(o => o.key === k)?.label || k);
@@ -50,25 +51,10 @@ function showFeature(row) {
   });
 }
 
-function syncStandardPreset() {
-  const btn = $("btnStandardPreset");
-  const hint = $("standardPresetHint");
-  if (!btn) return;
-  const sh = state.draft?.shadows || {};
-  const active = programOptionKeys().some((key) => Boolean(sh[key]));
-  btn.disabled = !active;
-  if (hint) {
-    hint.textContent = active
-      ? "Turns off all Game program options in your draft."
-      : "No Game program options are enabled in your draft.";
-  }
-}
-
 function bindFeatures() {
   const page = $("panel-shadows");
   const selectFirst = () => {
     showFeature(page.querySelector('.graphics-options > [role="tabpanel"]:not([hidden]) .option:not([hidden])'));
-    syncStandardPreset();
   };
   const keys = new Set(getGraphicsSchema(state).options.map(o => o.key));
   for (const row of page.querySelectorAll("[data-option]")) {
@@ -83,7 +69,6 @@ function bindFeatures() {
     });
     row.addEventListener("pointerleave", () => clearTimeout(hoverTimer));
   }
-  page.addEventListener("change", syncStandardPreset);
   $("graphicsNav").addEventListener("click", selectFirst);
   selectFirst();
   const dialog = $("textureComparison");

@@ -2470,6 +2470,14 @@ button.tank-card:hover,
   border-top: 1px solid var(--border);
 }
 
+.option { flex-wrap: wrap; }
+.option-more { order: 1; flex: 1 0 100%; color: var(--text-muted); font-size: var(--text-sm); }
+.option-more summary { cursor: pointer; width: max-content; }
+.option-more p { margin: var(--space-1) 0 0; }
+.tier-badge.option-dep { color: var(--gold); }
+.tier-badge.option-dep.is-satisfied { color: var(--text-muted); }
+.preset-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin-bottom: var(--space-3); }
+
 .option-main {
   display: flex;
   flex-direction: row-reverse;

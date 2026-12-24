@@ -20,7 +20,7 @@ for (const file of fs.readdirSync(guiJs).filter((name) => name.endsWith(".js")))
 const files = ["state", "api", "core", "tanks", "graphics_schema", "apply", "shadows"];
 const source = bundle(files) + `
   globalThis.testUI = { state, computeConfigDiff, commitSavedConfig, TANK_EDITS, renderShadows, applyShadowDeps,
-    applyStandardPreset, collectShadowsConfig, shadowChipFor, renderShadowFeatureChips, enableReflectionParts };
+    applyPreset, collectShadowsConfig, shadowChipFor, renderShadowFeatureChips, enableReflectionParts };
 `;
 
 const tankPageFiles = ["state", "api", "core", "graphics_schema", "apply", "tanks", "draft", "close", "shell", "dashboard", "vehicles", "shadows", "settings"];
@@ -394,7 +394,7 @@ test("Graphics: turning High-resolution shadows off on an unsupported game versi
   assert.equal(next.own_tank_sss, false);
 });
 
-test("Graphics: Standard (.wotmod only) clears Game program options without touching .wotmod effects or atlas scale", () => {
+test("Graphics: the Mods only preset clears Game program options without touching .wotmod effects or atlas scale", () => {
   const { ui } = load();
   const inputs = new Map([
     ["exe_shadow_patch", { checked: true }],
@@ -405,7 +405,7 @@ test("Graphics: Standard (.wotmod only) clears Game program options without touc
     ["cpu_opt", { checked: true }],
   ]);
   const radios = atlasRadios();
-  const origQuery = ui.applyStandardPreset;
+  const origQuery = ui.applyPreset;
   assert.equal(typeof origQuery, "function");
   const { get } = load();
   const ctx = {
@@ -427,7 +427,7 @@ test("Graphics: Standard (.wotmod only) clears Game program options without touc
     tanks: [],
   }, "rev-1");
   ctx.testUI.renderShadows();
-  ctx.testUI.applyStandardPreset();
+  ctx.testUI.applyPreset("mods");
   for (const inp of inputs.values()) assert.equal(inp.checked, false);
   assert.equal(ctx.testUI.collectShadowsConfig().atlas_scale, 4);
   assert.equal(get("shDynamicShadows").checked, true);
