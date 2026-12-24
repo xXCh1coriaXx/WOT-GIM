@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 from unified.types import ApplyPlan
-from typing import Any, Dict, List, Optional, Sequence
+from typing import Any, Sequence
 
 from unified import game_data_cache
 from textures.scripts.wot_common import (
@@ -77,9 +77,9 @@ def _provides_particle_shaders(path: str, size: int, mtime_ns: int) -> bool:
         return False
 
 
-def particle_override_conflicts(mods_dir: str) -> List[str]:
+def particle_override_conflicts(mods_dir: str) -> list[str]:
     """Other packages or loose files that also replace the particle shaders, such as standalone V1/V2/V3 builds."""
-    found: List[str] = []
+    found: list[str] = []
     if not mods_dir:
         return found
     mods_dir = os.path.normpath(mods_dir)
@@ -109,7 +109,7 @@ _WOTMOD_META_CACHE: "OrderedDict[tuple[str, int, int], tuple[str, frozenset[str]
 _WOTMOD_META_CACHE_MAX = 256
 
 
-def _wotmod_metadata(path: str) -> Optional[tuple[str, frozenset[str]]]:
+def _wotmod_metadata(path: str) -> tuple[str, frozenset[str]] | None:
     try:
         st = os.stat(path)
     except OSError:
@@ -138,14 +138,14 @@ def _wotmod_metadata(path: str) -> Optional[tuple[str, frozenset[str]]]:
     return val
 
 
-def core_archive_matches(path: str, game_dir: str, config: Dict[str, Any]) -> bool:
+def core_archive_matches(path: str, game_dir: str, config: dict[str, Any]) -> bool:
     meta = _wotmod_metadata(path)
     if meta is None:
         return False
     return f"[core-sig:{_core_config_signature(game_dir, config)}]" in meta[0]
 
 
-def _any_native_enabled(shadows: Dict[str, Any]) -> bool:
+def _any_native_enabled(shadows: dict[str, Any]) -> bool:
     """True when the native step should install something."""
     shadows = normalize_shadows(shadows)
     return any(bool(shadows.get(k, False)) for k in NATIVE_FEATURE_KEYS)
@@ -159,7 +159,7 @@ def _cleanup_filename(name: str) -> bool:
     return True
 
 
-def _cached_meta_xml(path: str) -> Optional[str]:
+def _cached_meta_xml(path: str) -> str | None:
     meta = _wotmod_metadata(path)
     return None if meta is None else meta[0]
 
@@ -193,8 +193,8 @@ def _cleanup_package_owned(directory: str, other_dir: str, name: str) -> bool:
     return False
 
 
-def _remove_files(directory: str, filenames: List[str]) -> List[str]:
-    removed: List[str] = []
+def _remove_files(directory: str, filenames: list[str]) -> list[str]:
+    removed: list[str] = []
     if not directory or not os.path.isdir(directory):
         return removed
     for name in filenames:
@@ -211,7 +211,7 @@ def _remove_files(directory: str, filenames: List[str]) -> List[str]:
     return removed
 
 
-def sync_cleanup_names(mods_dir: str, out_dir: str, plan: Dict[str, Any]) -> tuple[List[str], List[str]]:
+def sync_cleanup_names(mods_dir: str, out_dir: str, plan: dict[str, Any]) -> tuple[list[str], list[str]]:
     """(superseded names to retire from out_dir, provably owned names to remove from mods_dir), checked now."""
     retired = [name for name in plan["superseded_remove"] if _cleanup_package_owned(out_dir, mods_dir, name)]
     names = set(plan["superseded_remove"]) | set(plan["tanks_remove"])
@@ -228,14 +228,14 @@ def sync_cleanup_names(mods_dir: str, out_dir: str, plan: Dict[str, Any]) -> tup
     return retired, sorted(names)
 
 
-def cleanup_sync_packages(mods_dir: str, out_dir: str, plan: Dict[str, Any]) -> List[str]:
+def cleanup_sync_packages(mods_dir: str, out_dir: str, plan: dict[str, Any]) -> list[str]:
     retired, names = sync_cleanup_names(mods_dir, out_dir, plan)
     _remove_files(out_dir, retired)
     return _remove_files(mods_dir, names)
 
 
-def resolve_albedo_tank_specs(config: Dict[str, Any], game_dir: str,
-                              include_disabled: bool = False) -> Dict[str, Dict[str, Any]]:
+def resolve_albedo_tank_specs(config: dict[str, Any], game_dir: str,
+                              include_disabled: bool = False) -> dict[str, dict[str, Any]]:
     """Resolve active tank specs with AM + ANM textures, excluding destroyed/crash entries."""
     return resolve_active_tank_specs(config, game_dir, include_disabled=include_disabled)
 
@@ -262,8 +262,8 @@ def archive_badges_current(path: str) -> bool:
     return meta is not None and "[MIP badges]" in meta[0] and BADGE_RULES_TAG in meta[0]
 
 
-def tank_archive_matches(path: str, spec: Dict[str, Any], want_badges: bool,
-                         game_dir: Optional[str] = None, config: Optional[Dict[str, Any]] = None) -> bool:
+def tank_archive_matches(path: str, spec: dict[str, Any], want_badges: bool,
+                         game_dir: str | None = None, config: dict[str, Any] | None = None) -> bool:
     nation = spec.get("nation", "")
     vdir = spec.get("vehicle_dir", "")
     expected: set[str] = set()
@@ -295,11 +295,11 @@ def _is_wotgim_tank_archive(path: str) -> bool:
     return (wotmod_meta_id(_cached_meta_xml(path)) or "").startswith("local.tank4k.")
 
 
-def _orphan_tank_archives(mods_dir: str, enabled_names: set[str]) -> List[str]:
+def _orphan_tank_archives(mods_dir: str, enabled_names: set[str]) -> list[str]:
     if not mods_dir or not os.path.isdir(mods_dir):
         return []
     enabled_low = {n.lower() for n in enabled_names}
-    orphans: List[str] = []
+    orphans: list[str] = []
     for name in sorted(os.listdir(mods_dir)):
         low = name.lower()
         if not low.endswith(".wotmod") or low in enabled_low:
@@ -313,9 +313,9 @@ def _orphan_tank_archives(mods_dir: str, enabled_names: set[str]) -> List[str]:
 _STALE_TMP_AGE_SEC = 3600.0
 
 
-def sweep_stale_sync_temps(directory: str, max_age_sec: float = _STALE_TMP_AGE_SEC) -> List[str]:
+def sweep_stale_sync_temps(directory: str, max_age_sec: float = _STALE_TMP_AGE_SEC) -> list[str]:
     """Remove leftover `.sync_*.tmp` files (from an interrupted atomic_copy) older than max_age_sec."""
-    removed: List[str] = []
+    removed: list[str] = []
     if not directory or not os.path.isdir(directory):
         return removed
     cutoff = time.time() - max_age_sec
@@ -341,7 +341,7 @@ def sweep_stale_sync_temps(directory: str, max_age_sec: float = _STALE_TMP_AGE_S
     return removed
 
 
-def selected_attachment_ids(config: Dict[str, Any]) -> list[int]:
+def selected_attachment_ids(config: dict[str, Any]) -> list[int]:
     raw = config.get("attachment_ids")
     return sorted({value for value in raw if type(value) is int and value > 0}) if isinstance(raw, list) else []
 
@@ -362,7 +362,7 @@ def resolve_selected_attachment_textures(game_dir: str, ids: Sequence[int]) -> l
     return _selected_attachment_textures(ids, resolve_attachment_assets(game_dir, ids))
 
 
-def attachment_package_status(game_dir: str, out_dir: str, mods_dir: str, config: Dict[str, Any],
+def attachment_package_status(game_dir: str, out_dir: str, mods_dir: str, config: dict[str, Any],
                               *, verify_members: bool = False) -> dict:
     ids = selected_attachment_ids(config)
     local = Path(out_dir) / ATTACHMENT_WOTMOD
@@ -401,11 +401,11 @@ def attachment_package_status(game_dir: str, out_dir: str, mods_dir: str, config
 
 @dataclass(frozen=True)
 class SyncArchiveFacts:
-    client_info: Dict[str, Any]
-    matching_copies: Dict[str, bool]
+    client_info: dict[str, Any]
+    matching_copies: dict[str, bool]
     core_matches: bool
-    tank_matches: Dict[str, bool]
-    active_specs: Dict[str, Dict[str, Any]]
+    tank_matches: dict[str, bool]
+    active_specs: dict[str, dict[str, Any]]
     camos_error: str
     camos_match: bool
 
@@ -413,12 +413,12 @@ class SyncArchiveFacts:
 def plan_sync(
     game_dir: str,
     out_dir: str,
-    config: Dict[str, Any],
-    native_status: Optional[Dict[str, Any]] = None,
+    config: dict[str, Any],
+    native_status: dict[str, Any] | None = None,
     *,
-    attachments_status: Optional[dict] = None,
-    replay_studio_status: Optional[dict] = None,
-    archive_facts: Optional[SyncArchiveFacts] = None,
+    attachments_status: dict | None = None,
+    replay_studio_status: dict | None = None,
+    archive_facts: SyncArchiveFacts | None = None,
 ) -> ApplyPlan:
     with batch_sha256_cache(), batch_discovery_cache():
         return _plan_sync_impl(
@@ -435,12 +435,12 @@ def plan_sync(
 def _plan_sync_impl(
     game_dir: str,
     out_dir: str,
-    config: Dict[str, Any],
-    native_status: Optional[Dict[str, Any]] = None,
+    config: dict[str, Any],
+    native_status: dict[str, Any] | None = None,
     *,
-    attachments_status: Optional[dict] = None,
-    replay_studio_status: Optional[dict] = None,
-    archive_facts: Optional[SyncArchiveFacts] = None,
+    attachments_status: dict | None = None,
+    replay_studio_status: dict | None = None,
+    archive_facts: SyncArchiveFacts | None = None,
 ) -> ApplyPlan:
     client_info = detect_client_paths(game_dir) if archive_facts is None else archive_facts.client_info
     mods_dir = client_info.get("mods_dir", "")
@@ -483,7 +483,7 @@ def _plan_sync_impl(
             return True
         return sha256_file(repo_file) != sha256_file(client_file)
 
-    package_errors: List[str] = []
+    package_errors: list[str] = []
     try:
         package_names = tank_package_names(config.get("tanks", []))
     except ValueError as exc:
@@ -521,8 +521,8 @@ def _plan_sync_impl(
 
     active_specs = resolve_albedo_tank_specs(config, game_dir) if archive_facts is None else archive_facts.active_specs
     tank_badge_map = {t.get("key"): bool(t.get("mark_badges", False)) for t in config.get("tanks", []) if t.get("key")}
-    tanks_build: List[str] = []
-    tanks_sync: List[str] = []
+    tanks_build: list[str] = []
+    tanks_sync: list[str] = []
     for t_key, spec in active_specs.items():
         w_name = spec["wotmod"]
         w_path = os.path.join(out_dir, w_name)
@@ -566,7 +566,7 @@ def _plan_sync_impl(
     if include_camos:
         enabled_names.add(CAMOS_WOTMOD)
 
-    cleanup_preserved: List[str] = []
+    cleanup_preserved: list[str] = []
 
     def removable(directory: str, other_dir: str, name: str) -> bool:
         if not _cleanup_filename(name):
@@ -605,7 +605,7 @@ def _plan_sync_impl(
         else:
             native_blocked_reason = str(native_status.get("blocked_reason") or "Client version mismatch")
 
-    summary: List[str] = []
+    summary: list[str] = []
     if superseded_remove or tanks_remove or camos_remove:
         cleanup_parts = []
         if tanks_remove:
@@ -666,7 +666,7 @@ def _plan_sync_impl(
     }
 
 
-def _owned_meta_id(path: str) -> Optional[bool]:
+def _owned_meta_id(path: str) -> bool | None:
     """True/False if meta.xml has an id that is/is not ours; None when there is no meta.xml id."""
     identifier = wotmod_meta_id(_cached_meta_xml(path))
     if identifier is None:

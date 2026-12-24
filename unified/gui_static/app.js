@@ -1,3 +1,7 @@
+import { bindAudio, syncAmbience } from "/static/js/audio.js";
+import { bindAccountsAndAutomation, loadAccounts, loadAutomation, renderAccountsUI, renderAutomationSettings } from "/static/js/accounts.js";
+import { bindWorkspaces } from "/static/js/workspaces.js";
+import { bindPalette } from "/static/js/modules.js";
 import { state, toast } from "/static/js/state.js";
 import { apiFetch } from "/static/js/api.js";
 import { commitSavedConfig, connectSSE, renderAll, setReloading } from "/static/js/core.js";
@@ -152,6 +156,10 @@ import { bindComparisonDialog } from "/static/comparison.js";
     });
     bindComparisonDialog();
     bindEvents();
+    bindAccountsAndAutomation();
+    document.addEventListener("wotgim-draft-changed", () => {
+      import("/static/js/draft.js").then((m) => m.updateApplyArea());
+    });
     bindDeveloperMode();
     setDrawerOpen(false);
     startGamePolling({ initialPoll: false });
@@ -211,11 +219,19 @@ import { bindComparisonDialog } from "/static/comparison.js";
       }
       if (facts) state.vehicleFacts = facts;
 
+      bindPalette(boot.uiState?.palette);
+      bindAudio(boot.uiState?.audio);
       await restoreSettingsSection(boot.uiState || {});
       // The startup tab is for launches; a reload goes back to the tab that was open.
       if (reloaded || !applyStartupTab()) restoreLastTab(boot.uiState);
+      syncAmbience();
       renderSetup({ skipApply: true });
       renderAll();
+      renderAccountsUI();
+      renderAutomationSettings();
+      loadAccounts();
+      loadAutomation();
+      bindWorkspaces(boot.uiState || {});
       replaceHistoryState();
       setBootStep("render", "done", "Ready");
     } finally {

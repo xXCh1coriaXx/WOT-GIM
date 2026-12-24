@@ -570,7 +570,7 @@ class ConfigEndpointTests(unittest.TestCase):
 
     def test_sniper_focus_round_trip(self):
         for enabled in (True, False):
-            with self._post(lambda s: s.update(universal_atlas=True, sniper_shadow_focus=enabled)) as response:
+            with self._post(lambda s, enabled=enabled: s.update(universal_atlas=True, sniper_shadow_focus=enabled)) as response:
                 self.assertEqual(json.load(response)["config"]["shadows"]["sniper_shadow_focus"], enabled)
 
     def test_removed_settings_are_dropped_on_save(self):

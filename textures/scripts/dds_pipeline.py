@@ -8,7 +8,7 @@ import re
 import tempfile
 import threading
 from pathlib import Path
-from typing import TYPE_CHECKING, Callable, Dict, List, Optional, Tuple, Any
+from typing import TYPE_CHECKING, Callable, Any
 
 if TYPE_CHECKING:
     from PIL import Image, ImageFont
@@ -40,7 +40,7 @@ class BuildCancelled(CancelledError):
         super().__init__(message, **kwargs)
 
 
-def _check_cancel(cancel_event: Optional[threading.Event]) -> None:
+def _check_cancel(cancel_event: threading.Event | None) -> None:
     if cancel_event is not None and cancel_event.is_set():
         raise BuildCancelled("Operation cancelled by user")
 
@@ -66,16 +66,16 @@ class TextureProgress:
                     eta_s=eta, texture_stage="encoded")
 
 
-def _emit_progress(progress_cb: Optional[Callable[[Dict[str, Any]], None]], event: Dict[str, Any]) -> None:
+def _emit_progress(progress_cb: Callable[[dict[str, Any]], None] | None, event: dict[str, Any]) -> None:
     if progress_cb is not None:
         progress_cb(event)
 
 
 def resolve_active_tank_specs(
-    config: Optional[Dict[str, Any]],
+    config: dict[str, Any] | None,
     game_dir: str,
     include_disabled: bool = False,
-) -> Dict[str, Dict[str, Any]]:
+) -> dict[str, dict[str, Any]]:
     """Resolves canonical AM+ANM tank specs from config.json via wot_discovery, falling back to TANK_SPECS."""
     if config is None or "tanks" not in config or not isinstance(config["tanks"], list):
         return dict(TANK_SPECS)
@@ -83,7 +83,7 @@ def resolve_active_tank_specs(
     from unified.garage_sync.reader import equipped_styles
 
     styles = equipped_styles()
-    specs: Dict[str, Dict[str, Any]] = {}
+    specs: dict[str, dict[str, Any]] = {}
     with batch_discovery_cache():
         for entry in config["tanks"]:
             if not include_disabled and not entry.get("enabled", True):
@@ -118,7 +118,7 @@ DEFAULT_SRC_TEXTURES_DIR = os.path.join(DEFAULT_MOD_REPO_DIR, "src_textures")
 DEFAULT_TEXCONV = os.path.join(DEFAULT_MOD_REPO_DIR, "tools", "texconv.exe")
 DEFAULT_CACHE_DIR = _DATA_CACHE_DIR
 
-MIP_MARKER_REGIONS: Dict[str, List[Tuple[float, float, float, float]]] = {
+MIP_MARKER_REGIONS: dict[str, list[tuple[float, float, float, float]]] = {
     "Cruiser_Mk_IV_hull_01_AM": [
         (0.36, 0.045, 0.58, 0.125),   # Hull engine deck / roof
         (0.42, 0.443, 0.58, 0.470),   # Left track fender
@@ -134,7 +134,7 @@ MIP_MARKER_REGIONS: Dict[str, List[Tuple[float, float, float, float]]] = {
     ],
 }
 
-DEFAULT_AM_MARKER_REGIONS: List[Tuple[float, float, float, float]] = [
+DEFAULT_AM_MARKER_REGIONS: list[tuple[float, float, float, float]] = [
     (0.08, 0.10, 0.34, 0.18),
     (0.37, 0.10, 0.63, 0.18),
     (0.66, 0.10, 0.92, 0.18),
@@ -145,7 +145,7 @@ DEFAULT_AM_MARKER_REGIONS: List[Tuple[float, float, float, float]] = [
     (0.52, 0.76, 0.78, 0.84),
 ]
 
-CAMO_MARKER_REGIONS: List[Tuple[float, float, float, float]] = [
+CAMO_MARKER_REGIONS: list[tuple[float, float, float, float]] = [
     (0.06, 0.10, 0.34, 0.18),
     (0.56, 0.34, 0.84, 0.42),
     (0.14, 0.60, 0.42, 0.68),
@@ -180,7 +180,7 @@ def _format_dim_token(edge: int) -> str:
     return f"{edge // 1024}K" if edge >= 1024 and edge % 1024 == 0 else str(edge)
 
 
-def _compute_mip_badge_tag(size: Tuple[int, int], mip_level: int) -> str:
+def _compute_mip_badge_tag(size: tuple[int, int], mip_level: int) -> str:
     """Computes size-correct badge label (e.g. '4K MIP0', '4Kx2K MIP0', '512 MIP3')."""
     w, h = size
     if w == h:
@@ -248,7 +248,7 @@ def stamp_camo_mip_badges(im: Image.Image, tex_type: str, mip_level: int) -> Ima
     h, w = arr.shape[:2]
     tag = _compute_mip_badge_tag((w, h), mip_level)
 
-    active: List[int] = []
+    active: list[int] = []
     if tex_type == "CAMO_MASK":
         active = [c for c in range(4) if float(arr[:, :, c].max() - arr[:, :, c].min()) > 1.0]
         if len(active) < 2:
@@ -382,7 +382,7 @@ def _ai_normal(src, size, upscale):
     return Image.merge("RGBA", (red, up.getchannel("G"), Image.new("L", size), up.getchannel("R")))
 
 
-def _resize_rgba_unpremultiplied(im: Image.Image, size: Tuple[int, int]) -> Image.Image:
+def _resize_rgba_unpremultiplied(im: Image.Image, size: tuple[int, int]) -> Image.Image:
     """Resizes RGB and Alpha channels independently so Alpha=0 does not zero out RGB channels."""
     from PIL import Image
 
@@ -394,7 +394,7 @@ def _resize_rgba_unpremultiplied(im: Image.Image, size: Tuple[int, int]) -> Imag
     return Image.merge("RGBA", (*rgb.split(), alpha))
 
 
-def _resize_dxt5nm(im: Image.Image, size: Tuple[int, int]) -> Image.Image:
+def _resize_dxt5nm(im: Image.Image, size: tuple[int, int]) -> Image.Image:
     """Downscales a WoT DXT5nm map for one mip level: X (alpha) / Y (green) Lanczos then unit-clamped,
     red cutout mask box-filtered like texconv's own mips, blue = 0.
 
@@ -409,14 +409,14 @@ def _resize_dxt5nm(im: Image.Image, size: Tuple[int, int]) -> Image.Image:
 
 
 def _extract_pkg_dds_as_rgba(
-    pkg_zips: Dict[str, Any],
+    pkg_zips: dict[str, Any],
     pkg_name: str,
-    entry_candidates: List[str],
+    entry_candidates: list[str],
     game_dir: str,
     texconv_path: str,
     work_dir: str,
     base_name: str,
-    pkg_lock: Optional[threading.Lock] = None,
+    pkg_lock: threading.Lock | None = None,
     e_cores_only: bool = True,
 ) -> Image.Image:
     """Extracts the first matching DDS entry from a .pkg archive and decodes it to an RGBA PIL image."""
@@ -474,13 +474,13 @@ def _decode_dds_as_rgba(raw_dds: bytes, texconv_path: str, work_dir: str, base_n
 
 
 def _find_custom_override(
-    src_textures_dir: Optional[str],
+    src_textures_dir: str | None,
     base_name: str,
     texconv_path: str,
     work_dir: str,
     e_cores_only: bool = True,
-    identity: Optional[str] = None,
-) -> Optional[Tuple[str, Image.Image]]:
+    identity: str | None = None,
+) -> tuple[str, Image.Image] | None:
     """Checks src_textures/ for a user-supplied custom override texture."""
     from PIL import Image
 
@@ -586,7 +586,7 @@ def _resolve_worker_count(cpu_workers: int, e_cores_only: bool, item_count: int)
 
 
 def plan_vanilla_sd_reuse(vanilla_sd: bytes, sd_w: int, sd_h: int, sd_mips: int,
-                          fourcc: str) -> Tuple[Optional[int], str]:
+                          fourcc: str) -> tuple[int | None, str]:
     """Decide whether vanilla SD mips can be reused as the tail of our SD chain.
 
     Returns (added_levels, reason). added_levels is the number of leading SD levels that
@@ -610,11 +610,11 @@ def plan_vanilla_sd_reuse(vanilla_sd: bytes, sd_w: int, sd_h: int, sd_mips: int,
 
 
 @functools.lru_cache(maxsize=8)
-def _package_listing_at(pkg_dir: str, _mtime_ns: int) -> Tuple[str, ...]:
+def _package_listing_at(pkg_dir: str, _mtime_ns: int) -> tuple[str, ...]:
     return tuple(sorted(os.listdir(pkg_dir)))
 
 
-def _package_listing(pkg_dir: str) -> Tuple[str, ...]:
+def _package_listing(pkg_dir: str) -> tuple[str, ...]:
     """Sorted res/packages listing, cached until the directory changes (one scan per build, not per texture)."""
     try:
         return _package_listing_at(pkg_dir, os.stat(pkg_dir).st_mtime_ns)
@@ -622,8 +622,8 @@ def _package_listing(pkg_dir: str) -> Tuple[str, ...]:
         return ()
 
 
-def _read_vanilla_sd(pkg_zips: Dict[str, Any], pkg_lock: Optional[threading.Lock], game_dir: str,
-                     pkg_name: str, nation: str, vehicle_dir: str, rel_base_no_ext: str) -> Optional[bytes]:
+def _read_vanilla_sd(pkg_zips: dict[str, Any], pkg_lock: threading.Lock | None, game_dir: str,
+                     pkg_name: str, nation: str, vehicle_dir: str, rel_base_no_ext: str) -> bytes | None:
     """Reads the stock SD (full mip chain) DDS; the SD lives in the sibling package without `_hd`."""
     import zipfile
     member = f"vehicles/{nation}/{vehicle_dir}/{rel_base_no_ext}.dds"

@@ -1,3 +1,4 @@
+import { handleAutomationSSE, loadAutomation, renderAccountsUI, renderAutomationSettings } from "./accounts.js";
 import { $, MAX_LOG_LINES, state, toast } from "./state.js";
 import { apiFetch } from "./api.js";
 import { currentJob, isRealFailure, jobPartName } from "./apply.js";
@@ -179,6 +180,7 @@ export function computeConfigDiff(saved, draft) {
     ["paths", "settings", "Storage folders"],
     ["shadows", "shadows", "Graphics options"],
     ["ui", "settings", "App settings"],
+    ["automation", "settings", "Automation"],
   ]) {
     const sObj = saved[section] || {};
     const dObj = draft[section] || {};
@@ -239,7 +241,7 @@ function applyDiffOnto(targetCfg, diff, editedDraft = null) {
   const p = diff?.payload || diff || {};
   const patch = p.patch || {};
   for (const [k, v] of Object.entries(patch)) {
-    if (k === "defaults" || k === "paths" || k === "shadows" || k === "ui") {
+    if (k === "defaults" || k === "paths" || k === "shadows" || k === "ui" || k === "automation") {
       out[k] = { ...(out[k] || {}) };
       for (const [sk, sv] of Object.entries(v || {})) {
         if (sv === null) delete out[k][sk];
@@ -601,6 +603,13 @@ export function connectSSE() {
   });
 
   let configRefresh = 0;
+  es.addEventListener("notification", (ev) => {
+    try { handleAutomationSSE("notification", JSON.parse(ev.data)); } catch { /* ignore */ }
+  });
+  es.addEventListener("automation", (ev) => {
+    try { handleAutomationSSE("automation", JSON.parse(ev.data)); } catch { /* ignore */ }
+  });
+
   es.addEventListener("job_done", (ev) => {
     scheduleRefreshStatus();
     const job = JSON.parse(ev.data);
@@ -789,5 +798,7 @@ export function renderAll() {
     const tank = state.config?.tanks?.find((item) => item.key === state.activeVehicle);
     if (tank) renderVehicleHeader(tank);
   }
+  renderAccountsUI();
+  renderAutomationSettings();
   updateApplyArea();
 }

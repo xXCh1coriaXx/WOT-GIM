@@ -12,7 +12,7 @@ import re
 import shutil
 import time
 from pathlib import Path
-from typing import Any, Callable, Dict, Iterable, List, Optional
+from typing import Any, Callable, Iterable
 
 _SIZE_RE = re.compile(r"_(\d+)x(\d+)\.png$", re.IGNORECASE)
 
@@ -23,7 +23,7 @@ def is_staging_temp(name: str) -> bool:
     return (low.startswith(".texture-cache-") and low.endswith(".png")) or low.endswith(".tmp.png") or low.endswith(".tmp")
 
 
-def check_png(path: str) -> Optional[str]:
+def check_png(path: str) -> str | None:
     """Why `path` is unusable as a cache entry, or None when it is fine."""
     from PIL import Image, UnidentifiedImageError
 
@@ -41,10 +41,10 @@ def check_png(path: str) -> Optional[str]:
     return None
 
 
-def scan(cache_dirs: Iterable[str], progress_cb: Optional[Callable[[Dict[str, Any]], None]] = None,
-         cancel_event: Any = None) -> Dict[str, Any]:
-    files: List[str] = []
-    temps: List[str] = []
+def scan(cache_dirs: Iterable[str], progress_cb: Callable[[dict[str, Any]], None] | None = None,
+         cancel_event: Any = None) -> dict[str, Any]:
+    files: list[str] = []
+    temps: list[str] = []
     for root in dict.fromkeys(os.path.abspath(d) for d in cache_dirs if d):
         if not os.path.isdir(root):
             continue
@@ -55,7 +55,7 @@ def scan(cache_dirs: Iterable[str], progress_cb: Optional[Callable[[Dict[str, An
                 temps.append(entry.path)
             elif entry.name.lower().endswith(".png"):
                 files.append(entry.path)
-    damaged: List[Dict[str, Any]] = []
+    damaged: list[dict[str, Any]] = []
     for index, path in enumerate(files, 1):
         if cancel_event is not None and cancel_event.is_set():
             from textures.scripts.dds_pipeline import BuildCancelled
@@ -70,7 +70,7 @@ def scan(cache_dirs: Iterable[str], progress_cb: Optional[Callable[[Dict[str, An
     return {"checked": len(files), "damaged": damaged, "temps": temps}
 
 
-def quarantine(report: Dict[str, Any], dest_root: str) -> Dict[str, Any]:
+def quarantine(report: dict[str, Any], dest_root: str) -> dict[str, Any]:
     """Move damaged PNGs to dest_root/<timestamp>/ (never delete them) and delete staging temps."""
     dest = Path(dest_root) / time.strftime("%Y%m%d-%H%M%S")
     moved = 0

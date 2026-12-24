@@ -40,7 +40,7 @@ from contextlib import contextmanager
 from functools import lru_cache
 from pathlib import Path
 import xml.etree.ElementTree as ET
-from typing import Callable, Dict, Any, List, Optional, Tuple
+from typing import Callable, Any
 
 from textures.scripts.wot_common import (
     STREAMING_WOTMOD,
@@ -99,19 +99,19 @@ DEFAULT_PREFS_FILE = os.path.join(_APPDATA, "Wargaming.net", "WorldOfTanks", "pr
 
 
 def _resolve_tank_specs(
-    config: Optional[Dict[str, Any]],
+    config: dict[str, Any] | None,
     game_dir: str,
     include_disabled: bool = False,
-) -> Dict[str, Dict[str, Any]]:
+) -> dict[str, dict[str, Any]]:
     return resolve_active_tank_specs(config, game_dir, include_disabled=include_disabled)
 
 
 _PREFS_LOCK = threading.Lock()
-_PREFS_CACHE: "OrderedDict[Tuple[str, int, int], Tuple[bool, Optional[int], str]]" = OrderedDict()
+_PREFS_CACHE: "OrderedDict[tuple[str, int, int], tuple[bool, int | None, str]]" = OrderedDict()
 _PREFS_CACHE_MAX = 16
 
 
-def _read_preferences_tq(prefs_path: str = DEFAULT_PREFS_FILE) -> Tuple[bool, Optional[int], str]:
+def _read_preferences_tq(prefs_path: str = DEFAULT_PREFS_FILE) -> tuple[bool, int | None, str]:
     """Returns (ok, texture_quality_value, detail_message)."""
     try:
         st = os.stat(prefs_path)
@@ -130,7 +130,7 @@ def _read_preferences_tq(prefs_path: str = DEFAULT_PREFS_FILE) -> Tuple[bool, Op
     try:
         tree = ET.parse(prefs_path)
         root = tree.getroot()
-        result: Optional[Tuple[bool, Optional[int], str]] = None
+        result: tuple[bool, int | None, str] | None = None
         for entry in root.findall(".//entry"):
             label = entry.find("label")
             if label is not None and label.text and label.text.strip() == "TEXTURE_QUALITY":
@@ -156,10 +156,10 @@ def _read_preferences_tq(prefs_path: str = DEFAULT_PREFS_FILE) -> Tuple[bool, Op
 
 
 _SHA256_LOCK = threading.Lock()
-_SHA256_CACHE: "OrderedDict[Tuple[str, int, int], str]" = OrderedDict()
+_SHA256_CACHE: "OrderedDict[tuple[str, int, int], str]" = OrderedDict()
 _SHA256_CACHE_MAX = 512
-_SHA256_CACHE_FILE: Optional[str] = None
-_SHA256_CACHE_LOADED_PATH: Optional[str] = None
+_SHA256_CACHE_FILE: str | None = None
+_SHA256_CACHE_LOADED_PATH: str | None = None
 _SHA256_BATCH_DEPTH = 0
 _SHA256_CACHE_DIRTY = False
 
@@ -328,7 +328,7 @@ def check_preferences(prefs_path: str = DEFAULT_PREFS_FILE) -> bool:
 def check_streaming_wotmod(
     mod_dir: str = DEFAULT_REPO_MODS_DIR,
     profile: str = "enthusiast",
-    tank_specs: Optional[Dict[str, Dict[str, Any]]] = None,
+    tank_specs: dict[str, dict[str, Any]] | None = None,
 ) -> bool:
     """
     2. check_streaming_wotmod(mod_dir, profile): verify zzz_wotgim_streaming.wotmod
@@ -470,10 +470,10 @@ def check_streaming_wotmod(
     return True
 
 
-def _check_camo_dds(spec, dds_bytes: bytes, td: str, texconv_path: str, presets) -> Tuple[List[str], bool, int]:
+def _check_camo_dds(spec, dds_bytes: bytes, td: str, texconv_path: str, presets) -> tuple[list[str], bool, int]:
     """Validate one camo DDS; returns (report lines, passed, counted)."""
     vfs_rel_dds, target_w, target_h, encoding, mip0_only = spec
-    out: List[str] = []
+    out: list[str] = []
     ok = True
     vfs_entry = f"res/{vfs_rel_dds}"
     hdr = parse_dds_header(dds_bytes)
@@ -584,7 +584,7 @@ def _check_camo_dds(spec, dds_bytes: bytes, td: str, texconv_path: str, presets)
 
 
 def _check_camos_wotmod(mod_dir: str, texconv_path: str = DEFAULT_TEXCONV,
-                        camo_specs: Optional[list[CamoTexture]] = None) -> Tuple[bool, int]:
+                        camo_specs: list[CamoTexture] | None = None) -> tuple[bool, int]:
     """Validates wotgim_camos.wotmod headers, full mip chain, byte sizes, and non-empty channels."""
     wotmod_path = os.path.join(mod_dir, CAMOS_WOTMOD)
     if not os.path.isfile(wotmod_path):
@@ -659,11 +659,11 @@ def _check_camos_wotmod(mod_dir: str, texconv_path: str = DEFAULT_TEXCONV,
 
 def check_texture_wotmods(
     mod_dir: str = DEFAULT_REPO_MODS_DIR,
-    target_tank: Optional[str] = None,
+    target_tank: str | None = None,
     texconv_path: str = DEFAULT_TEXCONV,
-    tank_specs: Optional[Dict[str, Dict[str, Any]]] = None,
+    tank_specs: dict[str, dict[str, Any]] | None = None,
     include_camos: bool = True,
-    camo_specs: Optional[list[CamoTexture]] = None,
+    camo_specs: list[CamoTexture] | None = None,
 ) -> bool:
     """
     3. check_texture_wotmods(mod_dir): verify tank and camo .wotmod(s)
@@ -773,10 +773,10 @@ def check_texture_wotmods(
 
 def check_sync(
     mod_dir: str = DEFAULT_REPO_MODS_DIR,
-    game_mod_dir: Optional[str] = None,
-    target_tank: Optional[str] = None,
+    game_mod_dir: str | None = None,
+    target_tank: str | None = None,
     no_sync_check: bool = False,
-    tank_specs: Optional[Dict[str, Dict[str, Any]]] = None,
+    tank_specs: dict[str, dict[str, Any]] | None = None,
     include_camos: bool = True,
 ) -> bool:
     """
@@ -835,8 +835,8 @@ def check_sync(
 
     # Cross-package VFS collision check across all *.wotmod in game_mod_dir
     if os.path.isdir(game_mod_dir):
-        vfs_owners: Dict[str, str] = {}
-        conflicts: List[Tuple[str, str, str]] = []
+        vfs_owners: dict[str, str] = {}
+        conflicts: list[tuple[str, str, str]] = []
         for wotmod_path in sorted(Path(game_mod_dir).glob("*.wotmod")):
             try:
                 zf = zipfile.ZipFile(wotmod_path, "r")
@@ -878,8 +878,8 @@ def check_sync(
 def check_marks(
     mod_dir: str = DEFAULT_REPO_MODS_DIR,
     texconv_path: str = DEFAULT_TEXCONV,
-    target_tank: Optional[str] = None,
-    tank_specs: Optional[Dict[str, Dict[str, Any]]] = None,
+    target_tank: str | None = None,
+    tank_specs: dict[str, dict[str, Any]] | None = None,
 ) -> bool:
     """
     Optional check: inspects _AM_hd.dds (MIP0) and _AM.dds (MIP1) across all tank _AM texture pairs
@@ -999,7 +999,7 @@ def check_marks(
 
 
 def _vanilla_anm_has_cutout(
-    pkg_zips: Dict[str, zipfile.ZipFile],
+    pkg_zips: dict[str, zipfile.ZipFile],
     game_dir: str,
     pkg_name: str,
     nation: str,
@@ -1007,7 +1007,7 @@ def _vanilla_anm_has_cutout(
     rel_base_no_ext: str,
     texconv_path: str,
     work_dir: str,
-    cache: Dict[str, bool],
+    cache: dict[str, bool],
 ) -> bool:
     """Checks vanilla _ANM_hd.dds (or _ANM.dds) Red channel from .pkg to determine if it carries a cutout mask."""
     cache_key = f"{nation}/{vehicle_dir}/{rel_base_no_ext}"
@@ -1058,9 +1058,9 @@ def _vanilla_anm_has_cutout(
 def check_anm_channels(
     mod_dir: str = DEFAULT_REPO_MODS_DIR,
     texconv_path: str = DEFAULT_TEXCONV,
-    target_tank: Optional[str] = None,
-    tank_specs: Optional[Dict[str, Dict[str, Any]]] = None,
-    game_dir: Optional[str] = None,
+    target_tank: str | None = None,
+    tank_specs: dict[str, dict[str, Any]] | None = None,
+    game_dir: str | None = None,
 ) -> bool:
     """
     5. check_anm_channels(mod_dir, texconv_path): decodes all _ANM _hd.dds textures
@@ -1090,8 +1090,8 @@ def check_anm_channels(
         sum(1 for t in active_specs[tk]["textures"] if t[7] == "ANM")
         for tk in tanks_to_check
     )
-    pkg_zips: Dict[str, zipfile.ZipFile] = {}
-    cutout_cache: Dict[str, bool] = {}
+    pkg_zips: dict[str, zipfile.ZipFile] = {}
+    cutout_cache: dict[str, bool] = {}
 
     try:
         for t_key in tanks_to_check:
@@ -1165,7 +1165,7 @@ def check_anm_channels(
                         std_x = float(x.std())
                         std_y = float(y.std())
 
-                        reasons: List[str] = []
+                        reasons: list[str] = []
                         if has_cutout:
                             if r_max < 200:
                                 reasons.append(f"R_max={r_max} < 200 (_ANM.r cutout mask lost)")
@@ -1209,7 +1209,7 @@ def check_anm_channels(
 
 
 @lru_cache(maxsize=8)
-def _last_precache_line(log_path: str, file_stamp: tuple[int, ...]) -> Optional[str]:
+def _last_precache_line(log_path: str, file_stamp: tuple[int, ...]) -> str | None:
     last_match = None
     with open(log_path, "r", encoding="utf-8", errors="ignore") as stream:
         for line in stream:
@@ -1218,7 +1218,7 @@ def _last_precache_line(log_path: str, file_stamp: tuple[int, ...]) -> Optional[
     return last_match
 
 
-def _check_game_log_precache(game_dir: str) -> Dict[str, Any]:
+def _check_game_log_precache(game_dir: str) -> dict[str, Any]:
     """Inspect the latest precache message, reusing the result for an unchanged log."""
     log_path = os.path.join(os.path.normcase(os.path.abspath(game_dir)), "game.log")
     try:
@@ -1235,15 +1235,15 @@ def _check_game_log_precache(game_dir: str) -> Dict[str, Any]:
 def run_full_verification(
     repo_dir: str,
     game_dir: str,
-    config: Optional[Dict[str, Any]],
-    profile: Optional[str] = None,
+    config: dict[str, Any] | None,
+    profile: str | None = None,
     check_marks_flag: bool = False,
-    progress_cb: Optional[Callable[[Dict[str, Any]], None]] = None,
+    progress_cb: Callable[[dict[str, Any]], None] | None = None,
     target_tank: str = "all",
     no_sync_check: bool = False,
     texconv_path: str = DEFAULT_TEXCONV,
-    client_dir: Optional[str] = None,
-) -> Dict[str, Any]:
+    client_dir: str | None = None,
+) -> dict[str, Any]:
     """Runs all verification checks and returns structured {"ok": bool, "checks": [...]}."""
     active_profile = profile or (config.get("profile") if config else None) or "enthusiast"
     include_camos = bool(config.get("include_camos", True)) if config else True
@@ -1256,7 +1256,7 @@ def run_full_verification(
     vram_cfg = VRAM_PROFILES[active_profile]
 
     total_steps = 6 if check_marks_flag else 5
-    checks: List[Dict[str, Any]] = []
+    checks: list[dict[str, Any]] = []
 
     def _step(idx: int, label: str) -> None:
         if progress_cb:

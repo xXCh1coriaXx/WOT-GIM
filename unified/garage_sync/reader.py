@@ -2,13 +2,20 @@
 
 import json
 import os
+import re
+import time
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 _REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 
 from textures.scripts.wot_discovery import detect_client_paths, scan_camo_catalog  # noqa: E402
 from .attachments import resolve_attachment_assets
+
+STALE_SNAPSHOT_SECONDS = 90 * 24 * 60 * 60
+FUTURE_CLOCK_SKEW_SECONDS = 24 * 60 * 60
+_INVALID_ACCOUNT_IDS = frozenset({"", "0", "none", "null", "unknown", "nan"})
+_ACCOUNT_ID_RE = re.compile(r"^[A-Za-z0-9_.:-]{1,64}$")
 
 DEFAULT_GARAGE_SNAPSHOT_PATH = os.path.join(
     os.environ.get("LOCALAPPDATA") or os.path.expanduser("~"),
@@ -17,7 +24,7 @@ DEFAULT_GARAGE_SNAPSHOT_PATH = os.path.join(
 )
 
 
-def _resolve_snapshot_path(snapshot_path: Optional[str] = None) -> str:
+def _resolve_snapshot_path(snapshot_path: str | None = None) -> str:
     if snapshot_path:
         return snapshot_path
     env_path = os.environ.get("WOT_GIM_GARAGE_SNAPSHOT")
@@ -26,18 +33,95 @@ def _resolve_snapshot_path(snapshot_path: Optional[str] = None) -> str:
     return DEFAULT_GARAGE_SNAPSHOT_PATH
 
 
-def load_garage_snapshot(snapshot_path: Optional[str] = None) -> Optional[Dict[str, Any]]:
-    """Safely load garage_snapshot.json; return None if missing or invalid."""
+def parse_account_identity(data: dict[str, Any] | None) -> dict[str, Any]:
+    """Validate non-secret EU account identity from a garage snapshot."""
+    if not isinstance(data, dict):
+        return {
+            "reliable": False,
+            "status": "missing",
+            "account_id": "",
+            "raw_id": "",
+            "realm": "",
+            "name": "",
+            "reason": "No account identity in snapshot.",
+        }
+    account_obj = data.get("account") if isinstance(data.get("account"), dict) else {}
+    raw_id = str(data.get("account_id") if data.get("account_id") is not None else account_obj.get("id") or "").strip()
+    raw_realm = str(data.get("account_realm") if data.get("account_realm") is not None else account_obj.get("realm") or "").strip().upper()
+    raw_name = str(data.get("account_name") if data.get("account_name") is not None else account_obj.get("name") or "").strip()[:64]
+    if raw_id.lower() in _INVALID_ACCOUNT_IDS or not _ACCOUNT_ID_RE.match(raw_id):
+        return {
+            "reliable": False,
+            "status": "missing",
+            "account_id": "",
+            "raw_id": "",
+            "realm": raw_realm,
+            "name": raw_name,
+            "reason": "Snapshot lacks a reliable account ID.",
+        }
+    if not raw_realm:
+        return {
+            "reliable": False,
+            "status": "missing_realm",
+            "account_id": "",
+            "raw_id": raw_id,
+            "realm": "",
+            "name": raw_name,
+            "reason": "Snapshot does not specify the World of Tanks region (EU required).",
+        }
+    if raw_realm != "EU":
+        return {
+            "reliable": False,
+            "status": "unsupported_region",
+            "account_id": "",
+            "raw_id": raw_id,
+            "realm": raw_realm,
+            "name": raw_name,
+            "reason": f"Region {raw_realm} is unsupported. Automation supports World of Tanks EU only.",
+        }
+    norm_id = raw_id.lower()
+    canonical_id = norm_id if norm_id.startswith("eu:") else f"eu:{norm_id}"
+    return {
+        "reliable": True,
+        "status": "reliable",
+        "account_id": canonical_id,
+        "raw_id": raw_id,
+        "realm": "EU",
+        "name": raw_name,
+        "reason": "",
+    }
+
+
+def _snapshot_staleness(updated_at: Any, now: int | None = None) -> tuple[bool, str]:
+    if isinstance(updated_at, bool) or not isinstance(updated_at, (int, float)) or updated_at <= 0:
+        return True, "Snapshot has no valid timestamp."
+    ts = int(updated_at)
+    cur = int(time.time() if now is None else now)
+    if ts > cur + FUTURE_CLOCK_SKEW_SECONDS:
+        return True, "Snapshot timestamp is in the future."
+    if cur - ts > STALE_SNAPSHOT_SECONDS:
+        return True, "Snapshot is older than 90 days."
+    return False, ""
+
+
+def load_garage_snapshot_status(snapshot_path: str | None = None) -> tuple[dict[str, Any] | None, str]:
+    """Return (snapshot, status) where status is 'ok' | 'missing' | 'corrupt'."""
     path = _resolve_snapshot_path(snapshot_path)
     if not path or not os.path.isfile(path):
-        return None
+        return None, "missing"
     try:
         with open(path, "r", encoding="utf-8") as fh:
             data = json.load(fh)
     except (OSError, ValueError, RecursionError):
-        return None
+        return None, "corrupt"
     if not isinstance(data, dict) or data.get("version") != 1 or not isinstance(data.get("vehicles"), list):
-        return None
+        return None, "corrupt"
+    return data, "ok"
+
+
+def load_garage_snapshot(snapshot_path: str | None = None) -> dict[str, Any] | None:
+    """Safely load garage_snapshot.json; return None if missing or invalid."""
+    data, _ = load_garage_snapshot_status(snapshot_path)
     return data
 
 
@@ -57,12 +141,12 @@ def equipped_styles() -> dict[str, set[str]]:
     }
 
 
-def _camo_lookup(game_dir: str) -> Dict[str, str]:
+def _camo_lookup(game_dir: str) -> dict[str, str]:
     """Build case-insensitive texture-path -> canonical CamoTexture.entry lookup."""
     if not game_dir or not detect_client_paths(game_dir).get("valid"):
         return {}
     catalog = scan_camo_catalog(game_dir)
-    lookup: Dict[str, str] = {}
+    lookup: dict[str, str] = {}
     for entry, camo in catalog.items():
         for candidate in (entry, camo.source, *(camo.aliases or ())):
             norm = str(candidate or "").replace("\\", "/").lstrip("/").lower()
@@ -76,12 +160,17 @@ def _camo_lookup(game_dir: str) -> Dict[str, str]:
     return lookup
 
 
-def match_garage_snapshot(game_dir: str, snapshot_path: Optional[str] = None) -> Dict[str, Any]:
+def match_garage_snapshot(game_dir: str, snapshot_path: str | None = None) -> dict[str, Any]:
     """Match a Hangar garage snapshot against the client's camouflage & style catalogs."""
-    snap = load_garage_snapshot(snapshot_path)
+    snap, snap_status = load_garage_snapshot_status(snapshot_path)
     if snap is None:
         return {
             "available": False,
+            "snapshot_status": snap_status,
+            "ownership_state": "unknown",
+            "stale": False,
+            "stale_reason": "",
+            "account": parse_account_identity(None),
             "attachments_available": False,
             "updated_at": None,
             "vehicle_count": 0,
@@ -91,6 +180,8 @@ def match_garage_snapshot(game_dir: str, snapshot_path: Optional[str] = None) ->
             "missing_equipped_camos": [],
         }
 
+    identity = parse_account_identity(snap)
+    stale, stale_reason = _snapshot_staleness(snap.get("updated_at"))
     camo_map = None
 
     def attachments_for(vehicle):
@@ -102,8 +193,8 @@ def match_garage_snapshot(game_dir: str, snapshot_path: Optional[str] = None) ->
     attachment_catalog = resolve_attachment_assets(
         game_dir, {item_id for attached in vehicle_attachments.values() for item_id in attached if item_id},
     )
-    vehicles_out: Dict[str, Dict[str, Any]] = {}
-    equipped_camos: Dict[str, set[str]] = {}
+    vehicles_out: dict[str, dict[str, Any]] = {}
+    equipped_camos: dict[str, set[str]] = {}
     missing_camos: set[str] = set()
 
     for index, raw in enumerate(snap["vehicles"]):
@@ -115,26 +206,32 @@ def match_garage_snapshot(game_dir: str, snapshot_path: Optional[str] = None) ->
         display_name = str(raw.get("display_name") or vdir).strip()
         tier = _attachment_id(raw.get("tier"))
 
-        styles: List[Dict[str, Any]] = []
-        skin_dirs: List[str] = []
-        seen_skins: set[str] = set()
+        existing = vehicles_out.get(vdir)
+        styles: list[dict[str, Any]] = list(existing["styles"]) if existing else []
+        seen_style_keys: set[tuple[int, str]] = {(int(s["id"]), str(s["models_set"])) for s in styles}
+        skin_dirs: list[str] = list(existing["skin_dirs"]) if existing else []
+        seen_skins: set[str] = set(skin_dirs)
         for st in _records(raw.get("styles")):
             if not isinstance(st, dict):
                 continue
+            sid = _attachment_id(st.get("id"))
             models_set = str(st.get("models_set") or "").strip()
             is_3d = bool(st.get("is_3d", False) or models_set)
-            styles.append({
-                "id": _attachment_id(st.get("id")),
-                "name": str(st.get("name") or models_set or "Style"),
-                "is_3d": is_3d,
-                "models_set": models_set,
-            })
+            s_key = (sid, models_set)
+            if s_key not in seen_style_keys:
+                seen_style_keys.add(s_key)
+                styles.append({
+                    "id": sid,
+                    "name": str(st.get("name") or models_set or "Style"),
+                    "is_3d": is_3d,
+                    "models_set": models_set,
+                })
             if is_3d and models_set and models_set not in seen_skins:
                 seen_skins.add(models_set)
                 skin_dirs.append(models_set)
 
-        veh_camos: List[Dict[str, str]] = []
-        seen_entries: set[str] = set()
+        veh_camos: list[dict[str, str]] = list(existing["camos"]) if existing else []
+        seen_entries: set[str] = {c["entry"] for c in veh_camos}
         for c in _records(raw.get("camos")):
             if not isinstance(c, dict):
                 continue
@@ -155,21 +252,33 @@ def match_garage_snapshot(game_dir: str, snapshot_path: Optional[str] = None) ->
                     "name": str(c.get("name") or Path(canonical).stem),
                 })
 
+        merged_attachments: dict[int, dict[str, Any]] = {
+            int(item["id"]): item for item in (existing["attachments"] if existing else []) if "id" in item
+        }
+        for item_id, item in vehicle_attachments[index].items():
+            if item_id in attachment_catalog:
+                merged_attachments[item_id] = {
+                    **attachment_catalog[item_id],
+                    "name": str(item.get("name") or attachment_catalog[item_id]["name"]),
+                }
+
         vehicles_out[vdir] = {
             "in_garage": True,
-            "display_name": display_name,
-            "tier": tier,
+            "display_name": existing["display_name"] if existing and existing.get("display_name") else display_name,
+            "tier": max(existing["tier"], tier) if existing else tier,
             "styles": styles,
             "skin_dirs": skin_dirs,
             "camos": veh_camos,
-            "attachments": [
-                {**attachment_catalog[item_id], "name": str(item.get("name") or attachment_catalog[item_id]["name"])}
-                for item_id, item in vehicle_attachments[index].items() if item_id in attachment_catalog
-            ],
+            "attachments": list(merged_attachments.values()),
         }
 
     return {
         "available": True,
+        "snapshot_status": "ok",
+        "ownership_state": "known" if identity["reliable"] else "unknown",
+        "stale": stale,
+        "stale_reason": stale_reason,
+        "account": identity,
         "attachments_available": snap.get('attachments_available') is True,
         "updated_at": snap.get("updated_at"),
         "vehicle_count": len(vehicles_out),

@@ -19,7 +19,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from dataclasses import asdict, dataclass, replace
 from functools import lru_cache
-from typing import Any, Collection, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Collection, Sequence
 
 from . import wot_common
 from unified.core.schema import (
@@ -55,7 +55,7 @@ from .app_paths import (
 _LEVEL_PKG_RE = re.compile(r"vehicles_level_(\d+)_hd", re.IGNORECASE)
 _CATALOG_CACHE_LOCK = threading.Lock()
 _CATALOG_CACHE_MAX = 16
-_CATALOG_CACHE: "OrderedDict[Tuple[str, str], List[Dict[str, Any]]]" = OrderedDict()
+_CATALOG_CACHE: "OrderedDict[tuple[str, str], list[dict[str, Any]]]" = OrderedDict()
 
 _DISCOVERY_CACHE_LOCK = threading.Lock()
 _DISCOVERY_CACHE_FILE = os.path.join(_DATA_OUT_DIR, ".discovery_cache.json")
@@ -64,7 +64,7 @@ _DISCOVERY_DISK_TANKS_MAX = 64
 _DISCOVERY_DISK_CAMOS_MAX = 8
 _DISCOVERY_BATCH_DEPTH = 0
 _DISCOVERY_DISK_DIRTY = False
-_DISCOVERY_DISK_DATA: Dict[str, OrderedDict[str, Any]] = {"tanks": OrderedDict(), "camos": OrderedDict()}
+_DISCOVERY_DISK_DATA: dict[str, OrderedDict[str, Any]] = {"tanks": OrderedDict(), "camos": OrderedDict()}
 
 
 def _is_temp_dir_path(path: str) -> bool:
@@ -166,7 +166,7 @@ def _is_hd_vehicle_pkg(pkg_name: str) -> bool:
     return (low.startswith(HD_VEHICLE_PKG_PREFIX) and HD_VEHICLE_PKG_MARKER in low and low.endswith(".pkg")) or low in HD_VEHICLE_EXTRA_PKGS
 
 
-def _stat_token(path: str) -> Optional[Tuple[int, int]]:
+def _stat_token(path: str) -> tuple[int, int] | None:
     try:
         st = os.stat(path)
         return (st.st_size, st.st_mtime_ns)
@@ -178,13 +178,13 @@ def _stat_token(path: str) -> Optional[Tuple[int, int]]:
 def _detect_client_paths_cached(
     _norm_key: str,
     norm_dir: str,
-    _paths_stat: Optional[Tuple[int, int]],
-    _version_stat: Optional[Tuple[int, int]],
-    _pkg_dir_stat: Optional[Tuple[int, int]],
-) -> Dict[str, Any]:
+    _paths_stat: tuple[int, int] | None,
+    _version_stat: tuple[int, int] | None,
+    _pkg_dir_stat: tuple[int, int] | None,
+) -> dict[str, Any]:
     version = wot_common.detect_wot_version(norm_dir) if norm_dir else "2.4.2.0"
     mods_dir = os.path.join(norm_dir, "mods", version) if norm_dir else ""
-    packages: List[str] = []
+    packages: list[str] = []
     source = "none"
 
     if not norm_dir or not os.path.isdir(norm_dir):
@@ -234,7 +234,7 @@ def _detect_client_paths_cached(
     }
 
 
-def detect_client_paths(game_dir: str) -> Dict[str, Any]:
+def detect_client_paths(game_dir: str) -> dict[str, Any]:
     """Detect WoT client version, mods_dir, and mounted .pkg paths from paths.xml or fallback."""
     norm_dir = os.path.normpath(game_dir) if game_dir else ""
     norm_key = os.path.normcase(os.path.abspath(norm_dir)) if norm_dir else ""
@@ -255,7 +255,7 @@ def is_excluded_tank_texture(rel_path: str) -> bool:
     return any(tok in low for tok in _EXCLUDED_TANK_TEX_TOKENS)
 
 
-def compute_tank_target(vw: int, vh: int, scale: int) -> Optional[Tuple[int, int]]:
+def compute_tank_target(vw: int, vh: int, scale: int) -> tuple[int, int] | None:
     """Compute target (tw, th) dimensions for a tank texture given its scale (1=stock/skip, 2, or 4)."""
     if scale == 1:
         return None
@@ -267,14 +267,14 @@ def compute_tank_target(vw: int, vh: int, scale: int) -> Optional[Tuple[int, int
     return vw * scale, vh * scale
 
 
-def _mounted_hd_vehicle_pkgs(game_dir: str) -> List[str]:
+def _mounted_hd_vehicle_pkgs(game_dir: str) -> list[str]:
     info = detect_client_paths(game_dir)
     if not info["valid"]:
         return []
     return [p for p in info["packages"] if _is_hd_vehicle_pkg(os.path.basename(p))]
 
 
-def scan_vehicle_catalog(game_dir: str, force: bool = False) -> List[Dict[str, Any]]:
+def scan_vehicle_catalog(game_dir: str, force: bool = False) -> list[dict[str, Any]]:
     """Scan mounted HD vehicle packages + particles_hd.pkg for available vehicles."""
     info = detect_client_paths(game_dir)
     if not info["valid"]:
@@ -288,7 +288,7 @@ def scan_vehicle_catalog(game_dir: str, force: bool = False) -> List[Dict[str, A
                 _CATALOG_CACHE.move_to_end(cache_key)
                 return [dict(item, skin_dirs=list(item["skin_dirs"])) for item in cached]
 
-    catalog: Dict[Tuple[str, str], Dict[str, Any]] = {}
+    catalog: dict[tuple[str, str], dict[str, Any]] = {}
     hd_pkgs = [p for p in info["packages"] if _is_hd_vehicle_pkg(os.path.basename(p))]
 
     for pkg_path in hd_pkgs:
@@ -336,7 +336,7 @@ def scan_vehicle_catalog(game_dir: str, force: bool = False) -> List[Dict[str, A
         except (zipfile.BadZipFile, OSError):
             continue
 
-    result: List[Dict[str, Any]] = []
+    result: list[dict[str, Any]] = []
     for rec in catalog.values():
         result.append({
             "nation": rec["nation"],
@@ -358,8 +358,8 @@ def scan_vehicle_catalog(game_dir: str, force: bool = False) -> List[Dict[str, A
 
 
 @lru_cache(maxsize=32)
-def _tank_members_by_vehicle(package_stamp: tuple[str, int, int]) -> Dict[str, List[str]]:
-    members: Dict[str, List[str]] = {}
+def _tank_members_by_vehicle(package_stamp: tuple[str, int, int]) -> dict[str, list[str]]:
+    members: dict[str, list[str]] = {}
     for entry in wot_common.get_zip_toc(package_stamp[0]).namelist:
         if not entry.startswith("vehicles/") or not entry.endswith(("_AM_hd.dds", "_ANM_hd.dds")):
             continue
@@ -378,7 +378,7 @@ def _resolve_tank_textures_cached(
     include_chassis: bool,
     skins_chassis_tuple: tuple[str, ...],
     equipped: tuple[str, ...],
-) -> tuple[Tuple[str, str, int, int, int, int, str, str], ...]:
+) -> tuple[tuple[str, str, int, int, int, int, str, str], ...]:
     use_disk = not _is_temp_dir_path(norm_game_dir)
     disk_key = ""
     if use_disk:
@@ -399,7 +399,7 @@ def _resolve_tank_textures_cached(
 
     prefix = f"vehicles/{nation}/{vehicle_dir}/"
     skins_chassis_set = set(skins_chassis_tuple)
-    results: List[Tuple[str, str, int, int, int, int, str, str]] = []
+    results: list[tuple[str, str, int, int, int, int, str, str]] = []
     seen_rel = set()
 
     for package_stamp in hd_pkg_stamps:
@@ -458,7 +458,7 @@ def resolve_tank_textures(
     anm_scale: int = 2,
     include_skipped: bool = False,
     equipped: Collection[str] = (),
-) -> List[Tuple[str, str, int, int, int, int, str, str]]:
+) -> list[tuple[str, str, int, int, int, int, str, str]]:
     """Resolve all _AM_hd.dds and _ANM_hd.dds textures for a vehicle across mounted HD pkgs."""
     hd_pkgs = _mounted_hd_vehicle_pkgs(game_dir)
     if not hd_pkgs:
@@ -474,7 +474,7 @@ def resolve_tank_textures(
         tuple(sorted(s.lower() for s in include_skins_chassis or ())),
         tuple(sorted(s.lower() for s in equipped)),
     )
-    resolved: List[Tuple[str, str, int, int, int, int, str, str]] = []
+    resolved: list[tuple[str, str, int, int, int, int, str, str]] = []
     for rel_base, pkg_name, vw, vh, _cw, _ch, fourcc, tex_type in raw:
         scale = anm_scale if tex_type == "ANM" else am_scale
         target = compute_tank_target(vw, vh, scale)
@@ -496,12 +496,12 @@ def is_camo_entry(entry: str) -> bool:
             and _CAMO_ENTRY_RE.fullmatch(entry) is not None)
 
 
-def selected_camo_paths(config: Dict[str, Any]) -> set[str]:
+def selected_camo_paths(config: dict[str, Any]) -> set[str]:
     paths = config.get("camo_textures")
     return {p for p in paths if isinstance(p, str) and is_camo_entry(p)} if isinstance(paths, list) else set(_CAMO_PRESETS)
 
 
-def upscale_scale(config: Dict[str, Any], key: str, default: int) -> int:
+def upscale_scale(config: dict[str, Any], key: str, default: int) -> int:
     value = config.get(key, default)
     return value if type(value) is int and value in (2, 4) else default
 
@@ -572,9 +572,9 @@ def _parse_camo_palette(camo_node: Any) -> tuple[tuple[int, int, int, int], ...]
 
 def _camo_labels(
     data: bytes,
-    labels: Dict[str, set[str]],
+    labels: dict[str, set[str]],
     messages: Path,
-    palettes: Optional[Dict[str, tuple[tuple[int, int, int, int], ...]]] = None,
+    palettes: dict[str, tuple[tuple[int, int, int, int], ...]] | None = None,
 ) -> None:
     def translate(key: str) -> str:
         domain, sep, message = key.lstrip("#").partition(":")
@@ -589,7 +589,7 @@ def _camo_labels(
         value = translations[domain].gettext(message)
         return value if value != message else ""
 
-    translations: Dict[str, gettext.NullTranslations] = {}
+    translations: dict[str, gettext.NullTranslations] = {}
     root = wot_common.decode_packed_xml(data)
     for group in root.children:
         if group.name != "itemGroup":
@@ -611,7 +611,7 @@ def _camo_labels(
 
 @lru_cache(maxsize=2)
 def _scan_camos(game_dir: str, _version: str,
-                packages: tuple[tuple[str, int, int], ...]) -> Dict[str, CamoTexture]:
+                packages: tuple[tuple[str, int, int], ...]) -> dict[str, CamoTexture]:
     use_disk = not _is_temp_dir_path(game_dir)
     disk_key = ""
     if use_disk:
@@ -632,9 +632,9 @@ def _scan_camos(game_dir: str, _version: str,
                 except (TypeError, ValueError):
                     pass
 
-    entries: Dict[str, tuple[str, str, int, int, str, int]] = {}
-    labels: Dict[str, set[str]] = {}
-    palettes: Dict[str, tuple[tuple[int, int, int, int], ...]] = {}
+    entries: dict[str, tuple[str, str, int, int, str, int]] = {}
+    labels: dict[str, set[str]] = {}
+    palettes: dict[str, tuple[tuple[int, int, int, int], ...]] = {}
     messages = Path(game_dir) / "res" / "text" / "lc_messages"
     for pkg, _, _ in packages:
         try:
@@ -731,7 +731,7 @@ def rescan_client_catalogs(game_dir: str) -> None:
         scan_camo_catalog(game_dir)
 
 
-def scan_camo_catalog(game_dir: str, force: bool = False) -> Dict[str, CamoTexture]:
+def scan_camo_catalog(game_dir: str, force: bool = False) -> dict[str, CamoTexture]:
     info = detect_client_paths(game_dir)
     if force:
         _scan_camos.cache_clear()
@@ -768,7 +768,7 @@ def _vehicle_icon_index(packages: tuple[tuple[str, int, int], ...]) -> dict[str,
     return {**contours, **small, **images}
 
 
-def vehicle_icon(game_dir: str, vehicle: str) -> Optional[tuple[str, str]]:
+def vehicle_icon(game_dir: str, vehicle: str) -> tuple[str, str] | None:
     paths = detect_client_paths(game_dir)["packages"]
     gui_packages = [p for p in paths if os.path.basename(p).lower().startswith("gui")]
     return _vehicle_icon_index(_package_stamps(gui_packages)).get(vehicle.casefold())
@@ -800,7 +800,7 @@ def _map_icon_index(packages: tuple[tuple[str, int, int], ...]) -> dict[str, tup
     return {**stats, **base, **small}
 
 
-def map_icon(game_dir: str, map_name: str) -> Optional[tuple[str, str]]:
+def map_icon(game_dir: str, map_name: str) -> tuple[str, str] | None:
     name = str(map_name or "").strip()
     if not name or not re.fullmatch(r"[A-Za-z0-9_.\-]+", name):
         return None
@@ -818,7 +818,7 @@ def _resolve_camo_specs_cached(
     version: str,
     pkg_stamps: tuple[tuple[str, int, int], ...],
     camo_paths: tuple[str, ...],
-    scale: Optional[int],
+    scale: int | None,
     scan_game_dir: str,
 ) -> tuple[CamoTexture, ...]:
     catalog = _scan_camos(scan_game_dir, version, pkg_stamps)
@@ -838,7 +838,7 @@ def _resolve_camo_specs_cached(
     return tuple(specs)
 
 
-def resolve_camo_specs(game_dir: str, paths: Optional[set[str]] = None, scale: Optional[int] = None) -> list[CamoTexture]:
+def resolve_camo_specs(game_dir: str, paths: set[str] | None = None, scale: int | None = None) -> list[CamoTexture]:
     wanted = set(_CAMO_PRESETS) if paths is None else set(paths)
     if not wanted:
         return []
@@ -874,11 +874,11 @@ def camo_source_signatures(specs: list[CamoTexture], upscale_mode="ai") -> dict[
 
 
 _CAMO_ARCHIVE_LOCK = threading.Lock()
-_CAMO_ARCHIVE_CACHE: "OrderedDict[Tuple[str, int, int], Tuple[frozenset[str], Any]]" = OrderedDict()
+_CAMO_ARCHIVE_CACHE: "OrderedDict[tuple[str, int, int], tuple[frozenset[str], Any]]" = OrderedDict()
 _CAMO_ARCHIVE_CACHE_MAX = 128
 
 
-def _camo_archive_meta(archive: str) -> Optional[Tuple[frozenset[str], Any]]:
+def _camo_archive_meta(archive: str) -> tuple[frozenset[str], Any] | None:
     try:
         st = os.stat(archive)
     except OSError:
@@ -913,14 +913,14 @@ def camo_archive_matches(archive: str, specs: list[CamoTexture], upscale_mode="a
     return entries == expected and source_manifest == camo_source_signatures(specs, upscale_mode)
 
 
-def normalize_defaults(raw: Any, upscale_mode="ai") -> Dict[str, int]:
+def normalize_defaults(raw: Any, upscale_mode="ai") -> dict[str, int]:
     """Return global default scales merged over DEFAULT_SCALES with strict int validation."""
     from unified.core.migrations import _normalize_defaults_dict
 
     return _normalize_defaults_dict(raw, str(upscale_mode or "ai"))
 
 
-def effective_tank_am_scale(tank_entry: Dict[str, Any], config: Optional[Dict[str, Any]] = None) -> int:
+def effective_tank_am_scale(tank_entry: dict[str, Any], config: dict[str, Any] | None = None) -> int:
     """Return effective AM scale (2 or 4) for a tank entry, falling back to global defaults."""
     val = tank_entry.get("am_scale")
     if type(val) is int and val in (2, 4):
@@ -928,7 +928,7 @@ def effective_tank_am_scale(tank_entry: Dict[str, Any], config: Optional[Dict[st
     return normalize_defaults((config or {}).get("defaults"), (config or {}).get("upscale_mode"))["tank_am_scale"]
 
 
-def effective_tank_anm_scale(tank_entry: Dict[str, Any], config: Optional[Dict[str, Any]] = None) -> int:
+def effective_tank_anm_scale(tank_entry: dict[str, Any], config: dict[str, Any] | None = None) -> int:
     """Return effective ANM scale (1, 2, or 4) for a tank entry, falling back to global defaults."""
     val = tank_entry.get("anm_scale")
     if type(val) is int and val in (1, 2, 4):
@@ -936,7 +936,7 @@ def effective_tank_anm_scale(tank_entry: Dict[str, Any], config: Optional[Dict[s
     return normalize_defaults((config or {}).get("defaults"))["tank_anm_scale"]
 
 
-def effective_camo_scale(config: Optional[Dict[str, Any]] = None) -> int:
+def effective_camo_scale(config: dict[str, Any] | None = None) -> int:
     """Return effective camouflage scale (2 or 4), falling back to global defaults."""
     cfg = config or {}
     val = cfg.get("camo_scale")
@@ -945,12 +945,12 @@ def effective_camo_scale(config: Optional[Dict[str, Any]] = None) -> int:
     return normalize_defaults(cfg.get("defaults"), cfg.get("upscale_mode"))["camo_scale"]
 
 
-def effective_attachment_scale(config: Optional[Dict[str, Any]] = None) -> int:
+def effective_attachment_scale(config: dict[str, Any] | None = None) -> int:
     """3D attachment upscale factor (2 or 4) from the global defaults; 2 when unset."""
     return normalize_defaults((config or {}).get("defaults"))["attachment_scale"]
 
 
-def default_config(game_dir: Optional[str] = None) -> Dict[str, Any]:
+def default_config(game_dir: str | None = None) -> dict[str, Any]:
     """Return machine-neutral defaults: no tanks, conservative VRAM profile, auto compute.
 
     Nothing here may describe one particular PC; first_run_config() adds what is detected.
@@ -972,7 +972,7 @@ def default_config(game_dir: Optional[str] = None) -> Dict[str, Any]:
     }
 
 
-def vram_streaming_profile(vram_bytes: Optional[int]) -> str:
+def vram_streaming_profile(vram_bytes: int | None) -> str:
     """Streaming profile for this much dedicated VRAM (16 GB cards report ~15.9 GiB)."""
     if not vram_bytes:
         return "stock"
@@ -984,7 +984,7 @@ def vram_streaming_profile(vram_bytes: Optional[int]) -> str:
     return "stock"
 
 
-def first_run_config() -> Dict[str, Any]:
+def first_run_config() -> dict[str, Any]:
     """Defaults for a brand-new install, with this PC's game folder and VRAM detected."""
     from .wot_locate import default_game_dir
     from .hw_compute import detect_dedicated_vram_bytes
@@ -1005,7 +1005,7 @@ def normalize_upscaling(cfg):
     _normalize_upscaling_dict(cfg)
 
 
-def save_config(cfg: Dict[str, Any], config_path: str = DEFAULT_CONFIG_PATH) -> Dict[str, Any]:
+def save_config(cfg: dict[str, Any], config_path: str = DEFAULT_CONFIG_PATH) -> dict[str, Any]:
     """Atomically write configuration JSON to config_path."""
     cfg = dict(cfg)
     normalize_upscaling(cfg)
@@ -1035,7 +1035,7 @@ def save_config(cfg: Dict[str, Any], config_path: str = DEFAULT_CONFIG_PATH) -> 
         return cfg
 
 
-def load_config(config_path: str = DEFAULT_CONFIG_PATH) -> Dict[str, Any]:
+def load_config(config_path: str = DEFAULT_CONFIG_PATH) -> dict[str, Any]:
     """Load config.json, creating it from first_run_config() if missing and migrating older schemas."""
     from unified.core.migrations import load_and_migrate_config
 
@@ -1043,11 +1043,11 @@ def load_config(config_path: str = DEFAULT_CONFIG_PATH) -> Dict[str, Any]:
 
 
 def get_tank_spec_dict(
-    tank_entry: Dict[str, Any],
+    tank_entry: dict[str, Any],
     game_dir: str,
-    config: Optional[Dict[str, Any]] = None,
+    config: dict[str, Any] | None = None,
     equipped: Collection[str] = (),
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Resolve a tank config entry into a full spec dict with textures."""
     nation = tank_entry["nation"]
     vehicle_dir = tank_entry["vehicle_dir"]
@@ -1110,7 +1110,7 @@ def get_tank_spec_dict(
     }
 
 
-def list_installed_models() -> List[str]:
+def list_installed_models() -> list[str]:
     from pathlib import Path
     from textures.scripts.dml_upscaler import ONNX_MODELS_DIR
 

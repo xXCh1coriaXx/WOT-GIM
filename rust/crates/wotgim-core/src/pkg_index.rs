@@ -873,6 +873,8 @@ pub fn scan_camo_catalog(game_dir: &str, force: bool) -> HashMap<String, CamoTex
 struct GuiArtIndex {
     vehicles: HashMap<String, (String, String)>,
     maps: HashMap<String, (String, String)>,
+    #[serde(default)]
+    screen_maps: HashMap<String, (String, String)>,
     art: HashMap<String, (String, String)>,
 }
 
@@ -914,7 +916,7 @@ fn get_gui_art_index(game_dir: &str) -> GuiArtIndex {
             return hit.clone();
         }
     }
-    if let Some(disk_hit) = load_persisted::<GuiArtIndex>("gui_art_index.json", &fp, 2) {
+    if let Some(disk_hit) = load_persisted::<GuiArtIndex>("gui_art_index.json", &fp, 6) {
         if let Ok(mut g) = mem.lock() {
             if g.len() > 2 {
                 g.clear();
@@ -930,6 +932,7 @@ fn get_gui_art_index(game_dir: &str) -> GuiArtIndex {
     let mut map_base = HashMap::new();
     let mut map_small = HashMap::new();
     let mut map_stats = HashMap::new();
+    let mut map_screen = HashMap::new();
     let mut art = HashMap::new();
 
     const NATIONS: &[&str] = &[
@@ -938,6 +941,10 @@ fn get_gui_art_index(game_dir: &str) -> GuiArtIndex {
     ];
     const CLASSES: &[&str] = &["lightTank", "mediumTank", "heavyTank", "AT-SPG", "SPG"];
     let mut wanted_art: HashMap<String, String> = HashMap::new();
+    wanted_art.insert("gui/maps/loading/defaults/loading_01.png".into(), "garage:backdrop".into());
+    for id in ["02", "06", "07", "08", "09", "10"] {
+        wanted_art.insert(format!("gui/maps/loading/defaults/loading_{id}.png"), format!("scene:{id}"));
+    }
     for n in NATIONS {
         wanted_art.insert(
             format!("gui/maps/icons/hangar/carousel/cards/flags/x400x300/{n}.png"),
@@ -963,6 +970,19 @@ fn get_gui_art_index(game_dir: &str) -> GuiArtIndex {
             continue;
         };
         for entry in archive.file_names() {
+            if let Some(rest) = entry.strip_prefix("gui/maps/icons/map/screen/") {
+                if rest.ends_with(".dds") && !rest.contains('/') {
+                    let key = Path::new(rest)
+                        .file_stem()
+                        .and_then(|s| s.to_str())
+                        .unwrap_or("")
+                        .to_ascii_lowercase();
+                    if !key.is_empty() {
+                        map_screen.entry(key).or_insert_with(|| (pkg.clone(), entry.to_string()));
+                    }
+                }
+                continue;
+            }
             if !entry.ends_with(".png") {
                 continue;
             }
@@ -1014,16 +1034,17 @@ fn get_gui_art_index(game_dir: &str) -> GuiArtIndex {
     vehicles.extend(veh_small);
     vehicles.extend(veh_images);
 
-    let mut maps = map_stats;
+    let mut maps = map_small;
     maps.extend(map_base);
-    maps.extend(map_small);
+    maps.extend(map_stats);
 
     let index = GuiArtIndex {
         vehicles,
         maps,
+        screen_maps: map_screen,
         art,
     };
-    save_persisted("gui_art_index.json", &fp, 2, &index);
+    save_persisted("gui_art_index.json", &fp, 6, &index);
     if let Ok(mut g) = mem.lock() {
         if g.len() > 2 {
             g.clear();
@@ -1055,6 +1076,21 @@ pub fn map_icon(game_dir: &str, map_name: &str) -> Option<(String, String)> {
         .cloned()
 }
 
+pub fn map_screen_icon(game_dir: &str, map_name: &str) -> Option<(String, String)> {
+    let clean = map_name.trim();
+    if clean.is_empty()
+        || !clean
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-'))
+    {
+        return None;
+    }
+    get_gui_art_index(game_dir)
+        .screen_maps
+        .get(&clean.to_ascii_lowercase())
+        .cloned()
+}
+
 /// The game's own 180x135 attachment pictures, named after the definition's `name`.
 const ATTACHMENT_ICON_DIR: &str = "gui/maps/vehicles/attachments/s180x135/";
 
@@ -1062,6 +1098,8 @@ pub fn game_art(game_dir: &str, kind: &str, name: &str) -> Option<(String, Strin
     let key = match kind {
         "flag" | "nation" => format!("{kind}:{}", game_nation(name)),
         "class" => format!("class:{name}"),
+        "scene" => format!("scene:{name}"),
+        "garage" if name == "backdrop" => "garage:backdrop".into(),
         // By definition id: the id is looked up, it never becomes part of a path.
         "attachment" => {
             let id: i64 = name.trim().parse().ok().filter(|&n| n > 0)?;

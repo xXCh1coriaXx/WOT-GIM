@@ -13,7 +13,6 @@ import sys
 import threading
 from ctypes import wintypes
 from pathlib import Path
-from typing import List, Optional, Tuple
 
 NAME = "RTSSSharedMemoryV2"
 SIGNATURE = 0x52545353  # "RTSS"
@@ -22,7 +21,7 @@ APIS = {1: "OpenGL", 2: "DirectDraw", 3: "D3D8", 4: "D3D9", 5: "D3D9Ex", 6: "D3D
         9: "D3D12 AFR", 10: "Vulkan"}
 
 
-def entries() -> Optional[List[Tuple[int, str, int, float]]]:
+def entries() -> list[tuple[int, str, int, float]] | None:
     """(process ID, executable path, API flag, frames per second) per hooked process; None when RTSS isn't running."""
     if sys.platform != "win32":
         return None
@@ -70,7 +69,7 @@ class Watch(threading.Thread):
         self.stopped = threading.Event()
         self.running = False  # RTSS was seen at least once
         self.apis: set = set()
-        self.fps: List[float] = []
+        self.fps: list[float] = []
 
     def sample(self) -> None:
         listed = entries()

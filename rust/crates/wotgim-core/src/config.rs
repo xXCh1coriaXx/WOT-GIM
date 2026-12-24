@@ -660,6 +660,32 @@ pub fn validate_and_normalize_config(cfg_data: &mut Value, current: &Value) -> R
         );
     }
 
+    if let Some(auto_val) = obj.get("automation") {
+        let Some(a_obj) = auto_val.as_object() else {
+            return Err("Automation preferences must be an object".into());
+        };
+        if let Some(m) = a_obj.get("mode") {
+            if !matches!(m.as_str(), Some("manual" | "prepare" | "auto")) {
+                return Err("Automation mode must be manual, prepare, or auto".into());
+            }
+        }
+        if let Some(p) = a_obj.get("new_vehicle_policy") {
+            if !matches!(p.as_str(), Some("ask" | "enable" | "skip")) {
+                return Err("New vehicle policy must be ask, enable, or skip".into());
+            }
+        }
+        if let Some(n) = a_obj.get("notifications") {
+            if !n.is_boolean() {
+                return Err("Invalid configuration setting: automation.notifications".into());
+            }
+        }
+        let norm = crate::accounts::normalize_automation_prefs(Some(auto_val));
+        obj.insert("automation".into(), Value::Object(norm));
+    } else if let Some(cur_a) = current.get("automation") {
+        let norm = crate::accounts::normalize_automation_prefs(Some(cur_a));
+        obj.insert("automation".into(), Value::Object(norm));
+    }
+
     if let Some(camo_arr) = obj.get("camo_textures") {
         let arr = camo_arr
             .as_array()
@@ -698,7 +724,7 @@ const PATCH_SCALAR_KEYS: &[&str] = &[
     "camo_scale",
     "attachment_ids",
 ];
-const PATCH_DICT_KEYS: &[&str] = &["shadows", "defaults", "paths", "ui"];
+const PATCH_DICT_KEYS: &[&str] = &["shadows", "defaults", "paths", "ui", "automation"];
 
 fn patch_label(path: &str) -> String {
     match path {

@@ -28,7 +28,7 @@ import statistics
 import sys
 from collections import Counter
 from datetime import datetime
-from typing import Dict, List, Optional, Sequence, Tuple
+from typing import Optional, Sequence
 
 CPU_FIELDS = ("FrameTime", "MsBetweenPresents", "msBetweenPresents")
 DISPLAY_FIELDS = ("MsBetweenDisplayChange", "msBetweenDisplayChange", "DisplayedTime")
@@ -43,14 +43,14 @@ BATTLE_START = re.compile(r"^\[(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d+)\].*log batt
 SPACE_LOAD = re.compile(r"^\[(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d+)\].*Total space loading time = ([\d.]+) seconds")
 
 
-def _num(text: Optional[str]) -> Optional[float]:
+def _num(text: str | None) -> float | None:
     text = (text or "").strip()
     if text in MISSING:
         return None
     return float(text)
 
 
-def _first(header: Sequence[str], names: Sequence[str]) -> Optional[str]:
+def _first(header: Sequence[str], names: Sequence[str]) -> str | None:
     return next((n for n in names if n in header), None)
 
 
@@ -63,10 +63,10 @@ def _parse_datetime(text: str) -> datetime:
 class Capture:
     """Frames of one game process and its busiest swap chain."""
 
-    def __init__(self, path: str, process: str = "WorldOfTanks.exe", pid: Optional[str] = None,
+    def __init__(self, path: str, process: str = "WorldOfTanks.exe", pid: str | None = None,
                  qpc_hz: float = 10_000_000.0):
         self.path = path
-        self.warnings: List[str] = []
+        self.warnings: list[str] = []
         with open(path, newline="", encoding="utf-8-sig") as f:
             reader = csv.DictReader(f)
             header = reader.fieldnames or []
@@ -94,15 +94,15 @@ class Capture:
         details = [f for f in DETAIL_FIELDS if f in header]
 
         self.cpu = [_num(r[self.cpu_field]) for r in rows]
-        self.display: List[Optional[float]] = []
+        self.display: list[float | None] = []
         for r in rows:
             shown = not (dropped and (r.get("Dropped") or "").strip() == "1")
             self.display.append(_num(r[self.display_field]) if shown and self.display_field else None)
         self.details = [{f: _num(r[f]) for f in details} for r in rows]
         self.times, self.absolute, self.time_field = self._times(header, rows, qpc_hz)
         self.present_modes = Counter(r.get("PresentMode", "") for r in rows)
-        self.battle_start: Optional[datetime] = None
-        self.space_loading_s: Optional[float] = None
+        self.battle_start: datetime | None = None
+        self.space_loading_s: float | None = None
 
     def anchor_to_battle(self, game_log: str) -> None:
         """Count time from game.log's "battle loading finished", so every run cuts the same replay segment."""
@@ -126,12 +126,12 @@ class Capture:
         offset = (self.battle_start - self.absolute[0]).total_seconds()
         self.times = [t - offset for t in self.times]
 
-    def _times(self, header, rows, qpc_hz) -> Tuple[List[float], Optional[List[datetime]], str]:
+    def _times(self, header, rows, qpc_hz) -> tuple[list[float], list[datetime] | None, str]:
         known = [c for c in self.cpu[1:] if c is not None]
         interval_s = sum(known) / 1000.0
         checkable = len(known) >= 0.99 * max(len(self.cpu) - 1, 1) and interval_s > 0
 
-        def check(times: List[float]) -> bool:
+        def check(times: list[float]) -> bool:
             span = times[-1] - times[0]
             return not checkable or abs(span / interval_s - 1) <= TIME_CHECK_TOLERANCE
 
@@ -173,7 +173,7 @@ def nearest_rank(sorted_values: Sequence[float], pct: float) -> float:
     return sorted_values[max(0, math.ceil(pct / 100.0 * len(sorted_values)) - 1)]
 
 
-def parse_ranges(texts: Sequence[str]) -> List[Tuple[float, float]]:
+def parse_ranges(texts: Sequence[str]) -> list[tuple[float, float]]:
     ranges = []
     for text in texts:
         for part in filter(None, re.split(r"[;,]", text)):
@@ -184,9 +184,9 @@ def parse_ranges(texts: Sequence[str]) -> List[Tuple[float, float]]:
     return ranges
 
 
-def merge_ranges(ranges: Sequence[Tuple[float, float]], lo: float, hi: float) -> List[Tuple[float, float]]:
+def merge_ranges(ranges: Sequence[tuple[float, float]], lo: float, hi: float) -> list[tuple[float, float]]:
     """Clip to [lo, hi], sort, and merge overlapping or touching ranges."""
-    merged: List[List[float]] = []
+    merged: list[list[float]] = []
     for a, b in sorted((max(a, lo), min(b, hi)) for a, b in ranges):
         if b <= a:
             continue
@@ -197,9 +197,9 @@ def merge_ranges(ranges: Sequence[Tuple[float, float]], lo: float, hi: float) ->
     return [(a, b) for a, b in merged]
 
 
-def summarize(cap: Capture, fps_cap: float, start: float = 0.0, end: Optional[float] = None,
-              exclude: Sequence[Tuple[float, float]] = (), top: int = 10,
-              counters: Optional["Counters"] = None) -> Dict[str, object]:
+def summarize(cap: Capture, fps_cap: float, start: float = 0.0, end: float | None = None,
+              exclude: Sequence[tuple[float, float]] = (), top: int = 10,
+              counters: Optional["Counters"] = None) -> dict[str, object]:
     """Window [start, end] (both inclusive) clipped to the capture; exclusions are [a, b), counted once."""
     budget = 1000.0 / fps_cap
     first, last = cap.times[0], cap.times[-1]
@@ -213,7 +213,7 @@ def summarize(cap: Capture, fps_cap: float, start: float = 0.0, end: Optional[fl
               if lo <= t <= hi and not any(a <= t < b for a, b in merged)]
     if duration <= 0 or not inside:
         raise ValueError(f"{cap.path}: nothing left of {lo:.3f} to {hi:.3f} s after excluding {merged}")
-    report: Dict[str, object] = {
+    report: dict[str, object] = {
         "file": cap.path, "pid": cap.pid, "swap_chain": cap.swap_chain,
         "other_swap_chain_frames": sum(cap.other_chains.values()),
         "present_modes": dict(cap.present_modes), "time_field": cap.time_field,
@@ -230,7 +230,7 @@ def summarize(cap: Capture, fps_cap: float, start: float = 0.0, end: Optional[fl
             report[name] = {"field": None, "note": "no display column in this capture"}
             continue
         valid = [(i, series[i]) for i in inside if series[i] is not None and series[i] >= 0]
-        block: Dict[str, object] = {"field": field, "frames": len(inside), "valid": len(valid),
+        block: dict[str, object] = {"field": field, "frames": len(inside), "valid": len(valid),
                                     ("not_displayed" if name == "display" else "missing"): len(inside) - len(valid)}
         if valid:
             values = sorted(v for _, v in valid)
@@ -255,8 +255,8 @@ def summarize(cap: Capture, fps_cap: float, start: float = 0.0, end: Optional[fl
     return report
 
 
-def _stall(cap: Capture, i: int, value: float, counters: Optional["Counters"]) -> Dict[str, object]:
-    row: Dict[str, object] = {"t_s": round(cap.times[i], 3), "ms": round(value, 4)}
+def _stall(cap: Capture, i: int, value: float, counters: Optional["Counters"]) -> dict[str, object]:
+    row: dict[str, object] = {"t_s": round(cap.times[i], 3), "ms": round(value, 4)}
     row.update({k: v for k, v in cap.details[i].items() if v is not None})
     if counters is not None and cap.absolute is not None:
         row["counters"] = counters.at(cap.absolute[i])
@@ -276,7 +276,7 @@ class Counters:
             if match is None or match.group(1) == str(pid):
                 keep.append((col, re.sub(r"^\\\\[^\\]+\\", "", name)))
         self.names = [n for _, n in keep]
-        self.samples: List[Tuple[datetime, Dict[str, Optional[float]]]] = []
+        self.samples: list[tuple[datetime, dict[str, float | None]]] = []
         for row in rows[1:]:
             if len(row) != len(header):
                 continue  # typeperf's trailing status lines
@@ -287,18 +287,18 @@ class Counters:
         step = [(b[0] - a[0]).total_seconds() for a, b in zip(self.samples, self.samples[1:])]
         self.interval_s = statistics.median(step) if step else 1.0
 
-    def at(self, when: datetime) -> Optional[Dict[str, Optional[float]]]:
+    def at(self, when: datetime) -> dict[str, float | None] | None:
         best = min(self.samples, key=lambda s: abs((s[0] - when).total_seconds()))
         if abs((best[0] - when).total_seconds()) > 1.5 * self.interval_s:
             return None  # no sample near enough: say so instead of borrowing a far one
         return {"sample": best[0].isoformat(sep=" "), **best[1]}
 
-    def window_summary(self, cap: Capture, inside: List[int]) -> Dict[str, object]:
+    def window_summary(self, cap: Capture, inside: list[int]) -> dict[str, object]:
         if cap.absolute is None:
             return {"note": "the capture has no wall-clock times (use PresentMon --date_time) to line up counters"}
         lo, hi = cap.absolute[inside[0]], cap.absolute[inside[-1]]
         picked = [s for when, s in self.samples if lo <= when <= hi]
-        out: Dict[str, object] = {"samples": len(picked), "interval_s": self.interval_s}
+        out: dict[str, object] = {"samples": len(picked), "interval_s": self.interval_s}
         if not picked:
             out["note"] = (f"no counter sample between {lo} and {hi}: the two files don't overlap "
                            f"(different clocks or different sessions)")
@@ -310,7 +310,7 @@ class Counters:
         return out
 
 
-def _cell(block: Dict[str, object], key: str) -> str:
+def _cell(block: dict[str, object], key: str) -> str:
     value = block.get(key)
     if value is None:
         return "n/a"
@@ -318,7 +318,7 @@ def _cell(block: Dict[str, object], key: str) -> str:
     return f"{value}{flag}"
 
 
-def format_run(report: Dict[str, object]) -> str:
+def format_run(report: dict[str, object]) -> str:
     lines = [f"## {report['file']}",
              f"PID {report['pid']}, swap chain {report['swap_chain']} (other chains: "
              f"{report['other_swap_chain_frames']} frames left out), time from {report['time_field']}, "
@@ -352,11 +352,11 @@ def format_run(report: Dict[str, object]) -> str:
     return "\n".join(lines)
 
 
-def read_manifest(path: str) -> List[Dict[str, str]]:
+def read_manifest(path: str) -> list[dict[str, str]]:
     """variant,run,file[,first_load,start,end,exclude,pid,game_log]. Relative files are next to the manifest."""
     with open(path, newline="", encoding="utf-8-sig") as f:
         rows = list(csv.DictReader(f))
-    seen: Dict[str, str] = {}
+    seen: dict[str, str] = {}
     for row in rows:
         for need in ("variant", "run", "file"):
             if not (row.get(need) or "").strip():
@@ -373,12 +373,12 @@ def read_manifest(path: str) -> List[Dict[str, str]]:
     return rows
 
 
-def _spread(values: List[float]) -> Dict[str, float]:
+def _spread(values: list[float]) -> dict[str, float]:
     return {"median": round(statistics.median(values), 4), "min": round(min(values), 4),
             "max": round(max(values), 4)}
 
 
-def segment_problem(rep: Dict[str, object], reference: Dict[str, object]) -> Optional[str]:
+def segment_problem(rep: dict[str, object], reference: dict[str, object]) -> str | None:
     """Why a warm run doesn't cover the same replay segment as the reference run, or None."""
     start, end = rep["requested_window_s"]
     lo, hi = rep["effective_window_s"]
@@ -400,7 +400,7 @@ def segment_problem(rep: Dict[str, object], reference: Dict[str, object]) -> Opt
 
 
 def compare(manifest: str, fps_cap: float, baseline: str, qpc_hz: float = 10_000_000.0,
-            interval: str = "cpu") -> Dict[str, object]:
+            interval: str = "cpu") -> dict[str, object]:
     rows = read_manifest(manifest)
     runs = []
     for row in rows:
@@ -418,12 +418,12 @@ def compare(manifest: str, fps_cap: float, baseline: str, qpc_hz: float = 10_000
     reference = next((r["report"] for r in warm_runs if r["variant"] == baseline), None)
     for r in warm_runs:  # first loads are listed apart and never judged, so their segment may differ
         r["segment_problem"] = segment_problem(r["report"], reference) if reference else "no warm baseline run"
-    variants: Dict[str, Dict[str, object]] = {}
+    variants: dict[str, dict[str, object]] = {}
     for name in dict.fromkeys(r["variant"] for r in runs):
         mine = [r for r in warm_runs if r["variant"] == name]
         eligible = [r["report"][interval] for r in mine
                     if not r["segment_problem"] and "median" in r["report"][interval]]
-        entry: Dict[str, object] = {
+        entry: dict[str, object] = {
             "warm_runs": len(eligible),
             "first_loads": [r["run"] for r in runs if r["variant"] == name and r["first_load"]],
             "segment_problems": [f"{name} {r['run']}: {r['segment_problem']}" for r in mine if r["segment_problem"]],
@@ -439,7 +439,7 @@ def compare(manifest: str, fps_cap: float, baseline: str, qpc_hz: float = 10_000
     return {"interval": interval, "fps_cap": fps_cap, "baseline": baseline, "runs": runs, "variants": variants}
 
 
-def verdict(cand: Dict[str, object], base: Dict[str, object]) -> str:
+def verdict(cand: dict[str, object], base: dict[str, object]) -> str:
     """Better only when a reliable key metric beats every baseline run and none is worse than every baseline run."""
     problems = base["segment_problems"] + cand["segment_problems"]
     if problems:
@@ -459,7 +459,7 @@ def verdict(cand: Dict[str, object], base: Dict[str, object]) -> str:
     return "inconclusive: inside run-to-run spread" + note
 
 
-def format_compare(result: Dict[str, object]) -> str:
+def format_compare(result: dict[str, object]) -> str:
     lines = [f"# {result['interval']} interval, {result['fps_cap']:g} FPS cap, baseline {result['baseline']}", "",
              "| variant | run | first load | space loading s | frames | median | p99 | p99.9 | max | >2x/min | >3x/min |",
              "|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|"]
@@ -473,7 +473,7 @@ def format_compare(result: Dict[str, object]) -> str:
     lines += ["", "Warm runs only, median [min-max]:", "",
               "| variant | warm runs | p99 | p99.9 | >2x/min | >3x/min | verdict |", "|---|---:|---|---|---|---|---|"]
     for name, v in result["variants"].items():
-        def rng(k):
+        def rng(k, v=v):
             s = v.get(k)
             return f"{s['median']} [{s['min']}-{s['max']}]" if s else "n/a"
         p999 = rng("p99_9") + ("" if v["p99_9_reliable"] else "*")
@@ -483,7 +483,7 @@ def format_compare(result: Dict[str, object]) -> str:
     return "\n".join(lines)
 
 
-def main(argv: Optional[Sequence[str]] = None) -> int:
+def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="command", required=True)
     run = sub.add_parser("run", help="summarize one capture")

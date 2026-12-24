@@ -105,16 +105,16 @@ class PipelineOverlapTests(unittest.TestCase):
                 lock = threading.Lock()
                 state = {'now': 0, 'peak': 0}
 
-                def counting_source(**kw):
-                    with lock:
-                        state['now'] += 1
-                        state['peak'] = max(state['peak'], state['now'])
+                def counting_source(_lock=lock, _state=state, **kw):
+                    with _lock:
+                        _state['now'] += 1
+                        _state['peak'] = max(_state['peak'], _state['now'])
                     try:
                         time.sleep(0.02)
                         return fake_source(**kw)
                     finally:
-                        with lock:
-                            state['now'] -= 1
+                        with _lock:
+                            _state['now'] -= 1
 
                 self._build(os.path.join(self.root, f'conc{workers}'), workers, source=counting_source)
                 self.assertLessEqual(state['peak'], workers)

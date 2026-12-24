@@ -13,7 +13,7 @@ from collections import OrderedDict
 from dataclasses import dataclass
 from itertools import chain
 import xml.etree.ElementTree as ET
-from typing import List, Dict, Tuple, Optional, Any, Iterable
+from typing import Optional, Any, Iterable
 from xml.sax.saxutils import escape as _xml_escape
 
 # ==============================================================================
@@ -42,7 +42,7 @@ def vehicle_display_name(vehicle_dir: str) -> str:
     return VEHICLE_DIR_RE.sub("", vehicle_dir).replace("_", " ").strip()
 
 
-def tank_key_for(entry: Dict[str, Any]) -> str:
+def tank_key_for(entry: dict[str, Any]) -> str:
     """Old configs can omit the key. Use the same fallback in validation and discovery."""
     return str(entry.get("key") or vehicle_display_name(entry.get("vehicle_dir", "")).lower().replace(" ", "_"))
 
@@ -67,7 +67,7 @@ def tank_wotmod_name(key: str) -> str:
     return validate_wotmod_name(f"wotgim_tank_{key}.wotmod")
 
 
-def normalize_tank_wotmod(key: str, raw: Optional[str]) -> str:
+def normalize_tank_wotmod(key: str, raw: str | None) -> str:
     if raw is None or raw == "" or (isinstance(raw, str) and raw.lower() == f"{key}_4k.wotmod".lower()):
         return tank_wotmod_name(key)
     name = validate_wotmod_name(raw)
@@ -86,7 +86,7 @@ def tank_meta_id(key: str) -> str:
     return f"local.tank4k.{key}"
 
 
-def read_wotmod_meta(path: str) -> Optional[str]:
+def read_wotmod_meta(path: str) -> str | None:
     """meta.xml text of a .wotmod: "" when it has none, None when the archive can't be read."""
     try:
         with zipfile.ZipFile(path) as archive:
@@ -131,7 +131,7 @@ def validate_wotmod_archive(path: str) -> None:
         raise ValueError(f"unreadable archive ({err})") from err
 
 
-def wotmod_meta_id(meta_xml: Optional[str]) -> Optional[str]:
+def wotmod_meta_id(meta_xml: str | None) -> str | None:
     """The <id> in meta.xml text: "" when there is none, None when the text is unreadable."""
     if meta_xml is None:
         return None
@@ -165,14 +165,14 @@ def package_owner_error(path: str, meta_id: str, read_meta=read_wotmod_meta) -> 
     return f"Another mod already uses the name {name} in {where}. Move it out of the folder to install ours"
 
 
-def tank_package_names(tanks: Iterable[Any]) -> Dict[str, str]:
+def tank_package_names(tanks: Iterable[Any]) -> dict[str, str]:
     """Map every keyed tank entry (enabled or not) to its validated package name.
 
     Raises ValueError when a name is invalid, reserved for another WOT G.I.M package,
     or used by two vehicles (Windows names are case-insensitive).
     """
-    names: Dict[str, str] = {}
-    owners: Dict[str, str] = {}
+    names: dict[str, str] = {}
+    owners: dict[str, str] = {}
     for entry in tanks:
         if not isinstance(entry, dict):
             continue
@@ -187,7 +187,7 @@ def tank_package_names(tanks: Iterable[Any]) -> Dict[str, str]:
         names[key] = name
     return names
 
-VRAM_PROFILES: Dict[str, Dict[str, int]] = {
+VRAM_PROFILES: dict[str, dict[str, int]] = {
     "enthusiast": {
         "flatteningFactor": 4,
         "nolimits": 8192,
@@ -234,7 +234,7 @@ def detect_wot_version(game_dir: str) -> str:
                 pass
     return "2.4.2.0"
 
-CAMO_SPECS: List[Tuple[str, str, int, int, int, int, str, str]] = [
+CAMO_SPECS: list[tuple[str, str, int, int, int, int, str, str]] = [
     # Ranger Style (main_style/generic_custom_look_3)
     ("vehicles/russian/Camouflage/generic_custom_look_3_01.dds", "shared_content_sandbox-part2.pkg", 512, 512, 2048, 2048, "DXT5", "CAMO_MASK"),
     ("vehicles/russian/Camouflage/generic_custom_look_3_02.dds", "shared_content_sandbox-part1.pkg", 512, 512, 2048, 2048, "DXT5", "CAMO_MASK"),
@@ -254,7 +254,7 @@ CAMO_SPECS: List[Tuple[str, str, int, int, int, int, str, str]] = [
     ("vehicles/russian/Camouflage/mapbox_2023.dds", "shared_content_sandbox-part1.pkg", 512, 512, 2048, 2048, "DXT5", "CAMO_RGB"),
 ]
 
-TANK_SPECS: Dict[str, Dict[str, Any]] = {
+TANK_SPECS: dict[str, dict[str, Any]] = {
     "cruiser_iv": {
         "wotmod": "wotgim_tank_cruiser_iv.wotmod",
         "nation": "british",
@@ -362,7 +362,7 @@ def build_dds_header(
     height: int,
     mips: int,
     fourcc: str,
-    pitch_or_linear: Optional[int] = None,
+    pitch_or_linear: int | None = None,
     is_hd: bool = False,
 ) -> bytes:
     """Constructs a standard 128-byte Microsoft DirectDraw Surface (DDS) binary header."""
@@ -415,7 +415,7 @@ def build_dds_header(
     return bytes(header)
 
 
-def parse_dds_header(data: bytes) -> Dict[str, Any]:
+def parse_dds_header(data: bytes) -> dict[str, Any]:
     """Inspects and parses a 128-byte DDS header."""
     if len(data) < 128:
         raise ValueError(f"DDS data truncated: only {len(data)} bytes")
@@ -558,7 +558,7 @@ class BWNode:
         self.value: Any = value
         self.self_type: int = self_type
         self.self_value: Any = self_value
-        self.children: List["BWNode"] = []
+        self.children: list["BWNode"] = []
 
     def __repr__(self) -> str:
         if self.val_type == TYPE_SECTION:
@@ -577,7 +577,7 @@ class BWNode:
 
     def find(self, path: str) -> Optional["BWNode"]:
         parts = path.strip("/").split("/")
-        curr: Optional["BWNode"] = self
+        curr: "BWNode" | None = self
         for part in parts:
             if curr is None:
                 return None
@@ -590,7 +590,7 @@ class BWNode:
             return node.value
         return default
 
-    def set_value(self, path: str, value: Any, val_type: Optional[int] = None) -> "BWNode":
+    def set_value(self, path: str, value: Any, val_type: int | None = None) -> "BWNode":
         parts = path.strip("/").split("/")
         curr = self
         for part in parts[:-1]:
@@ -680,7 +680,7 @@ def encode_packed_xml(root: BWNode) -> bytes:
 # 4. .wotmod Archive Builder (ZIP_STORED)
 # ==============================================================================
 
-def camo_archive_paths(archive: str) -> Optional[set[str]]:
+def camo_archive_paths(archive: str) -> set[str] | None:
     try:
         with zipfile.ZipFile(archive) as zf:
             return {entry[4:] for entry in zf.namelist() if entry.startswith("res/") and entry.lower().endswith(".dds")}
@@ -690,8 +690,8 @@ def camo_archive_paths(archive: str) -> Optional[set[str]]:
 
 def write_wotmod_stored(
     output_path: str,
-    entries: Dict[str, bytes] | Iterable[Tuple[str, bytes]],
-    meta: Optional[Dict[str, str]] = None,
+    entries: dict[str, bytes] | Iterable[tuple[str, bytes]],
+    meta: dict[str, str] | None = None,
 ) -> int:
     """
     Creates a deterministic, uncompressed .wotmod zip archive (ZIP_STORED, compress_type=0).
@@ -724,13 +724,13 @@ def write_wotmod_stored(
 class ZipToc:
     """Compact cached central directory metadata for a zip/.pkg/.wotmod archive."""
 
-    namelist: Tuple[str, ...]
+    namelist: tuple[str, ...]
     nameset: frozenset
 
 
 _ZIP_TOC_LOCK = threading.Lock()
 _ZIP_TOC_CACHE_MAX = 32
-_ZIP_TOC_CACHE: "OrderedDict[str, Tuple[Tuple[int, int], ZipToc]]" = OrderedDict()
+_ZIP_TOC_CACHE: "OrderedDict[str, tuple[tuple[int, int], ZipToc]]" = OrderedDict()
 
 
 def get_zip_toc(archive_path: str) -> ZipToc:

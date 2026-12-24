@@ -230,30 +230,43 @@ pub fn invalidate_garage_cache() {
     }
 }
 
-pub fn load_garage_snapshot() -> Option<Value> {
+pub fn load_garage_snapshot_with_status() -> (Option<Value>, &'static str) {
     let path = garage_snapshot_path();
-    let (sz, mt) = file_stat_token(&path)?;
+    if !path.is_file() {
+        return (None, "missing");
+    }
+    let Some((sz, mt)) = file_stat_token(&path) else {
+        return (None, "corrupt");
+    };
     let norm = normcase(&path.to_string_lossy());
     let cache = GARAGE_SNAPSHOT_CACHE.get_or_init(|| Mutex::new(None));
     if let Ok(g) = cache.lock() {
         if let Some((ref cp, csz, cmt, ref val)) = *g {
             if cp == &norm && csz == sz && cmt == mt {
-                return Some(val.clone());
+                return (Some(val.clone()), "ok");
             }
         }
     }
-    let raw = fs::read_to_string(&path).ok()?;
-    let data: Value = serde_json::from_str(&raw).ok()?;
+    let Ok(raw) = fs::read_to_string(&path) else {
+        return (None, "corrupt");
+    };
+    let Ok(data) = serde_json::from_str::<Value>(&raw) else {
+        return (None, "corrupt");
+    };
     if data.get("version").and_then(|v| v.as_i64()) != Some(1) {
-        return None;
+        return (None, "corrupt");
     }
     if !data.get("vehicles").map(|v| v.is_array()).unwrap_or(false) {
-        return None;
+        return (None, "corrupt");
     }
     if let Ok(mut g) = cache.lock() {
         *g = Some((norm, sz, mt, data.clone()));
     }
-    Some(data)
+    (Some(data), "ok")
+}
+
+pub fn load_garage_snapshot() -> Option<Value> {
+    load_garage_snapshot_with_status().0
 }
 
 pub fn equipped_styles() -> HashMap<String, BTreeSet<String>> {
@@ -325,9 +338,15 @@ pub fn match_garage_snapshot(game_dir: &str) -> Value {
             }
         }
     }
-    let Some(snap) = load_garage_snapshot() else {
+    let (snap_opt, snap_status) = load_garage_snapshot_with_status();
+    let Some(snap) = snap_opt else {
         return json!({
             "available": false,
+            "snapshot_status": snap_status,
+            "ownership_state": "unknown",
+            "stale": false,
+            "stale_reason": "",
+            "account": crate::accounts::parse_account_identity(None),
             "attachments_available": false,
             "updated_at": Value::Null,
             "vehicle_count": 0,
@@ -337,6 +356,8 @@ pub fn match_garage_snapshot(game_dir: &str) -> Value {
             "missing_equipped_camos": [],
         });
     };
+    let identity = crate::accounts::parse_account_identity(Some(&snap));
+    let (stale, stale_reason) = crate::accounts::snapshot_staleness(snap.get("updated_at"), crate::accounts::unix_now());
     let vehicles_arr = snap
         .get("vehicles")
         .and_then(|v| v.as_array())
@@ -505,18 +526,65 @@ pub fn match_garage_snapshot(game_dir: &str) -> Value {
             }
         }
 
-        vehicles_out.insert(
-            vdir.to_string(),
-            json!({
-                "in_garage": true,
-                "display_name": display_name,
-                "tier": tier,
-                "styles": styles,
-                "skin_dirs": skin_dirs,
-                "camos": veh_camos,
-                "attachments": veh_attachments,
-            }),
-        );
+        // Merge duplicate vehicle_dir entries instead of overwriting.
+        if let Some(existing) = vehicles_out.get_mut(vdir).and_then(|v| v.as_object_mut()) {
+            let ex_name = existing.get("display_name").and_then(|v| v.as_str()).unwrap_or("");
+            if ex_name.is_empty() && !display_name.is_empty() {
+                existing.insert("display_name".into(), Value::String(display_name));
+            }
+            let ex_tier = existing.get("tier").and_then(|v| v.as_i64()).unwrap_or(0);
+            if tier > ex_tier {
+                existing.insert("tier".into(), json!(tier));
+            }
+            if let Some(ex_styles) = existing.get_mut("styles").and_then(|v| v.as_array_mut()) {
+                for st in styles {
+                    let sid = st.get("id").and_then(|v| v.as_i64()).unwrap_or(0);
+                    let ms = st.get("models_set").and_then(|v| v.as_str()).unwrap_or("");
+                    if !ex_styles.iter().any(|e| {
+                        e.get("id").and_then(|v| v.as_i64()).unwrap_or(0) == sid
+                            && e.get("models_set").and_then(|v| v.as_str()).unwrap_or("") == ms
+                    }) {
+                        ex_styles.push(st);
+                    }
+                }
+            }
+            if let Some(ex_skins) = existing.get_mut("skin_dirs").and_then(|v| v.as_array_mut()) {
+                for sd in skin_dirs {
+                    if !ex_skins.iter().any(|e| e.as_str() == Some(sd.as_str())) {
+                        ex_skins.push(Value::String(sd));
+                    }
+                }
+            }
+            if let Some(ex_camos) = existing.get_mut("camos").and_then(|v| v.as_array_mut()) {
+                for c in veh_camos {
+                    let entry = c.get("entry").and_then(|v| v.as_str()).unwrap_or("");
+                    if !ex_camos.iter().any(|e| e.get("entry").and_then(|v| v.as_str()) == Some(entry)) {
+                        ex_camos.push(c);
+                    }
+                }
+            }
+            if let Some(ex_atts) = existing.get_mut("attachments").and_then(|v| v.as_array_mut()) {
+                for a in veh_attachments {
+                    let aid = a.get("id").and_then(|v| v.as_i64()).unwrap_or(0);
+                    if !ex_atts.iter().any(|e| e.get("id").and_then(|v| v.as_i64()).unwrap_or(0) == aid) {
+                        ex_atts.push(a);
+                    }
+                }
+            }
+        } else {
+            vehicles_out.insert(
+                vdir.to_string(),
+                json!({
+                    "in_garage": true,
+                    "display_name": display_name,
+                    "tier": tier,
+                    "styles": styles,
+                    "skin_dirs": skin_dirs,
+                    "camos": veh_camos,
+                    "attachments": veh_attachments,
+                }),
+            );
+        }
     }
 
     let equipped_map: Map<String, Value> = equipped_camos
@@ -539,6 +607,11 @@ pub fn match_garage_snapshot(game_dir: &str) -> Value {
 
     let result = json!({
         "available": true,
+        "snapshot_status": "ok",
+        "ownership_state": if identity.reliable { "known" } else { "unknown" },
+        "stale": stale,
+        "stale_reason": stale_reason,
+        "account": identity,
         "attachments_available": snap.get("attachments_available").and_then(|v| v.as_bool()).unwrap_or(false),
         "updated_at": snap.get("updated_at").cloned().unwrap_or(Value::Null),
         "vehicle_count": vehicles_out.len(),
@@ -709,6 +782,15 @@ struct ClientManifestInfo {
     off_patch_c0: Option<u64>,
     off_focus0: Option<u64>,
     off_patch_e_asm: Option<u64>,
+}
+
+pub fn is_client_patch_compatible(game_dir: &str, app_root: &Path) -> bool {
+    let client = detect_client_paths(game_dir);
+    if !client.valid {
+        return false;
+    }
+    let manifest = read_client_manifest(app_root);
+    client.version == manifest.version
 }
 
 fn read_client_manifest(app_root: &Path) -> ClientManifestInfo {
@@ -1339,7 +1421,10 @@ pub fn get_unified_status(
         .unwrap_or(false);
     let selection_matches = include_camos
         && camos_built
-        && c_meta.as_ref().map(|m| mode_matches(&m.meta_xml) && !m.dds_entries.is_empty()).unwrap_or(false);
+        && c_meta
+            .as_ref()
+            .map(|m| mode_matches(&m.meta_xml) && camos_entries_match(m, &camo_paths))
+            .unwrap_or(false);
     let camos_rebuild = camos_built && include_camos && (!selection_matches || camos_marked != want_camo_badges);
     let camos_synced = camos_copy_synced && selection_matches && !camos_rebuild;
     let camo_scale_override = cfg
@@ -1364,9 +1449,17 @@ pub fn get_unified_status(
 
     // Attachments
     let att_ids = selected_attachment_ids(cfg);
+    let att_assets = resolve_attachment_assets(game_dir, &att_ids);
+    let want_att_scale = cfg
+        .get("defaults")
+        .and_then(|d| d.get("attachment_scale"))
+        .and_then(|v| v.as_i64())
+        .filter(|&v| v == 2 || v == 4)
+        .unwrap_or(2);
     let (att_built, att_synced, att_client_exists, att_size) = inspect_pkg(ATTACHMENT_WOTMOD);
-    let att_built = att_built && read_wotmod_meta(&Path::new(out_dir).join(ATTACHMENT_WOTMOD))
-        .is_some_and(|m| mode_matches(&m.meta_xml));
+    let att_built = att_built
+        && read_wotmod_meta(&Path::new(out_dir).join(ATTACHMENT_WOTMOD))
+            .is_some_and(|m| mode_matches(&m.meta_xml) && attachments_entries_match(&m, &att_assets, want_att_scale));
     let att_synced = att_built && att_synced;
     let att_action = if !att_ids.is_empty() {
         if !att_built {
@@ -1382,7 +1475,6 @@ pub fn get_unified_status(
         ""
     };
     // Names and texture sizes for the 3D attachments page (the same fields the Python planner sends).
-    let att_assets = resolve_attachment_assets(game_dir, &att_ids);
     let att_items: Vec<Value> = att_ids
         .iter()
         .filter_map(|id| att_assets.get(id))
@@ -1394,6 +1486,7 @@ pub fn get_unified_status(
         "wotmod": ATTACHMENT_WOTMOD,
         "selected_count": att_ids.len(),
         "built": att_built,
+        "installed": att_client_exists,
         "synced": att_synced,
         "size": att_size,
         "action": att_action,
@@ -1788,6 +1881,16 @@ pub fn bootstrap_payload_result(
         .unwrap_or(Value::Null);
     let mut ui_state = Map::new();
     ui_state.insert("tab".into(), tab);
+    ui_state.insert("first_launch".into(), json!(!config_path.is_file() && gui_state.get("welcome_done") != Some(&Value::Bool(true))));
+    if let Some(mode) = gui_state.get("interface_mode").and_then(Value::as_str) {
+        ui_state.insert("interface_mode".into(), Value::String(mode.into()));
+    }
+    if let Some(palette) = gui_state.get("palette").and_then(Value::as_str) {
+        ui_state.insert("palette".into(), Value::String(palette.into()));
+    }
+    if let Some(audio) = gui_state.get("audio").filter(|v| v.is_object()) {
+        ui_state.insert("audio".into(), audio.clone());
+    }
     if let Some(sec) = gui_state
         .get("settings_section")
         .and_then(|v| v.as_str())
@@ -2252,6 +2355,69 @@ pub fn setup_assessment(cfg: &Value, app_root: &Path, data_root: &Path, runtime_
         "renderdoc_ready": renderdoc_ok,
         "host": "rust-native",
     })
+}
+
+fn norm_res_dds(entry: &str) -> String {
+    let low = entry.trim().replace('\\', "/").to_ascii_lowercase();
+    if low.starts_with("res/") {
+        low
+    } else {
+        format!("res/{}", low.trim_start_matches('/'))
+    }
+}
+
+fn camos_entries_match(meta: &WotmodMeta, camo_paths: &[String]) -> bool {
+    if meta.dds_entries.is_empty() {
+        return false;
+    }
+    if camo_paths.is_empty() {
+        return true;
+    }
+    let expected: HashSet<String> = camo_paths.iter().map(|p| norm_res_dds(p)).collect();
+    let actual: HashSet<&str> = meta.dds_entries.iter().map(|s| s.as_str()).collect();
+    expected.len() == actual.len() && expected.iter().all(|e| actual.contains(e.as_str()))
+}
+
+fn attachments_entries_match(
+    meta: &WotmodMeta,
+    att_assets: &HashMap<i64, crate::pkg_index::AttachmentAsset>,
+    want_scale: i64,
+) -> bool {
+    if let Some(idx) = meta.meta_xml.find("wotgim-attachments-recipe:") {
+        let rest = &meta.meta_xml[idx + "wotgim-attachments-recipe:".len()..];
+        if let Some(end) = rest.find("-->") {
+            if let Ok(recipe) = serde_json::from_str::<Value>(rest[..end].trim()) {
+                if let Some(built_scale) = recipe.get("scale").and_then(|v| v.as_i64()) {
+                    if built_scale != want_scale {
+                        return false;
+                    }
+                }
+            }
+        }
+    }
+    if att_assets.is_empty() {
+        return true;
+    }
+    let mut expected = HashSet::new();
+    let mut allowed = HashSet::new();
+    for asset in att_assets.values() {
+        for tex in &asset.textures {
+            let norm = norm_res_dds(&tex.entry);
+            expected.insert(norm.clone());
+            allowed.insert(norm.clone());
+            if let Some(stem) = norm.strip_suffix("_hd.dds") {
+                allowed.insert(format!("{stem}.dds"));
+            } else if let Some(stem) = norm.strip_suffix(".dds") {
+                allowed.insert(format!("{stem}_hd.dds"));
+            }
+        }
+    }
+    if expected.is_empty() {
+        return true;
+    }
+    let actual: HashSet<&str> = meta.dds_entries.iter().map(|s| s.as_str()).collect();
+    expected.iter().all(|e| actual.contains(e.as_str()))
+        && actual.iter().all(|a| allowed.contains(*a))
 }
 
 #[cfg(test)]

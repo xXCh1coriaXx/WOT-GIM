@@ -13,7 +13,7 @@ from collections import deque
 from functools import lru_cache
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import TYPE_CHECKING, Callable, Collection, Dict, Optional, Tuple, Any
+from typing import TYPE_CHECKING, Callable, Collection, Any
 
 if TYPE_CHECKING:
     from PIL import Image
@@ -155,7 +155,7 @@ def migrate_legacy_tank_cache(path: str) -> bool:
 
 def find_tank_cache_path(game_dir: str, nation: str, vehicle_dir: str, rel_base_no_ext: str,
                          pkg_name: str, model: str, target_w: int, target_h: int,
-                         *, cached_names: Collection[str], cache_dir: str = DEFAULT_CACHE_DIR) -> Optional[str]:
+                         *, cached_names: Collection[str], cache_dir: str = DEFAULT_CACHE_DIR) -> str | None:
     prefix = f"vehicles/{nation}/{vehicle_dir}/{rel_base_no_ext}"
     identities = {hashlib.sha256((prefix + ext).casefold().encode("utf-8")).hexdigest()[:16]
                   for ext in ("_hd.dds", ".dds")}
@@ -169,13 +169,13 @@ def find_tank_cache_path(game_dir: str, nation: str, vehicle_dir: str, rel_base_
 
 
 @lru_cache(maxsize=16)
-def _tank_package_index(pkg_path: str, stamp: tuple) -> Dict[str, tuple[int, int]]:
+def _tank_package_index(pkg_path: str, stamp: tuple) -> dict[str, tuple[int, int]]:
     import zipfile
     with zipfile.ZipFile(pkg_path) as archive:
         return {info.filename: (info.CRC, info.file_size) for info in archive.infolist()}
 
 
-def _package_index(pkg_path: str, st: os.stat_result) -> Dict[str, tuple[int, int]]:
+def _package_index(pkg_path: str, st: os.stat_result) -> dict[str, tuple[int, int]]:
     """{member: (CRC, size)}, cached by file identity; very recent writes are read fresh."""
     stamp = (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
     # Very recent writes can share Windows timestamp granularity; inspect them freshly.
@@ -184,8 +184,8 @@ def _package_index(pkg_path: str, st: os.stat_result) -> Dict[str, tuple[int, in
     return _tank_package_index(pkg_path, stamp)
 
 
-def tank_recipe_digest(game_dir: str, spec: Dict[str, Any], am_model: str, anm_model: str,
-                       src_textures_dir: Optional[str] = DEFAULT_SRC_TEXTURES_DIR, *,
+def tank_recipe_digest(game_dir: str, spec: dict[str, Any], am_model: str, anm_model: str,
+                       src_textures_dir: str | None = DEFAULT_SRC_TEXTURES_DIR, *,
                        upscale_mode: str = "ai") -> str:
     nation, vehicle = spec["nation"], spec["vehicle_dir"]
     sources = []
@@ -254,21 +254,21 @@ def get_source_rgba(
     tex_type: str,
     cache_dir: str,
     game_dir: str,
-    pkg_zips: Dict[str, Any],
+    pkg_zips: dict[str, Any],
     texconv_path: str,
     rebuild_cache: bool,
     work_dir: str,
     am_model: str = DEFAULT_AM_MODEL,
     anm_model: str = DEFAULT_ANM_MODEL,
     gpu_id: int = 0,
-    src_textures_dir: Optional[str] = DEFAULT_SRC_TEXTURES_DIR,
+    src_textures_dir: str | None = DEFAULT_SRC_TEXTURES_DIR,
     fourcc: str = "DXT5",
     e_cores_only: bool = True,
     upscale_mode: str = "ai",
     compute_mode: str = "auto",
-    work_tag: Optional[str] = None,
-    pkg_lock: Optional[threading.Lock] = None,
-    cancel_event: Optional[threading.Event] = None,
+    work_tag: str | None = None,
+    pkg_lock: threading.Lock | None = None,
+    cancel_event: threading.Event | None = None,
 ) -> Image.Image:
     """
     Retrieves or generates target RGBA image for texture.
@@ -359,10 +359,10 @@ def build_texture_wotmod(
     am_model: str = DEFAULT_AM_MODEL,
     anm_model: str = DEFAULT_ANM_MODEL,
     gpu_id: int = 0,
-    src_textures_dir: Optional[str] = DEFAULT_SRC_TEXTURES_DIR,
-    tank_spec: Optional[Dict[str, Any]] = None,
-    progress_cb: Optional[Callable[[Dict[str, Any]], None]] = None,
-    cancel_event: Optional[threading.Event] = None,
+    src_textures_dir: str | None = DEFAULT_SRC_TEXTURES_DIR,
+    tank_spec: dict[str, Any] | None = None,
+    progress_cb: Callable[[dict[str, Any]], None] | None = None,
+    cancel_event: threading.Event | None = None,
     e_cores_only: bool = True,
     upscale_mode: str = "ai",
     compute_mode: str = "auto",
@@ -393,14 +393,14 @@ def build_texture_wotmod(
     os.makedirs(out_dir, exist_ok=True)
 
     recipe_digest = tank_recipe_digest(game_dir, spec, am_model, anm_model, src_textures_dir, upscale_mode=upscale_mode)
-    pkg_zips: Dict[str, zipfile.ZipFile] = {}
+    pkg_zips: dict[str, zipfile.ZipFile] = {}
     pkg_lock = threading.Lock()
     progress_lock = threading.Lock()
     from textures.scripts.dds_pipeline import TextureProgress
     stats = TextureProgress(len(textures))
     completed_count = 0
 
-    def _process_one(idx: int, item: Tuple[Any, ...], work_dir: str) -> Tuple[int, str, bytes, str, bytes]:
+    def _process_one(idx: int, item: tuple[Any, ...], work_dir: str) -> tuple[int, str, bytes, str, bytes]:
         nonlocal completed_count
         _check_cancel(cancel_event)
         pin_current_thread_ecores(e_cores_only)

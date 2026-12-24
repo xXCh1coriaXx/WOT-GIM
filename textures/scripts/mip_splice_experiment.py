@@ -17,7 +17,7 @@ import json
 import os
 import tempfile
 import zipfile
-from typing import Any, Dict, Optional, Tuple
+from typing import Any
 
 import numpy as np
 
@@ -27,7 +27,7 @@ from textures.scripts.wot_common import build_dds_header, calc_dxt_mip_size, par
 
 # --- chain layout ---------------------------------------------------------------------------
 
-def level_dims(width: int, height: int, level: int) -> Tuple[int, int]:
+def level_dims(width: int, height: int, level: int) -> tuple[int, int]:
     return max(1, width >> level), max(1, height >> level)
 
 
@@ -40,7 +40,7 @@ def native_level(target_w: int, target_h: int, src_w: int, src_h: int) -> int:
     raise ValueError(f"no level of {target_w}x{target_h} is {src_w}x{src_h}")
 
 
-def sd_level_span(target_w: int, target_h: int, fourcc: str, level: int) -> Tuple[int, int]:
+def sd_level_span(target_w: int, target_h: int, fourcc: str, level: int) -> tuple[int, int]:
     """(start, end) of full-chain `level` (>= 1) inside an SD payload, which starts at level 1."""
     if level < 1:
         raise ValueError("mip 0 lives in the _hd file")
@@ -49,7 +49,7 @@ def sd_level_span(target_w: int, target_h: int, fourcc: str, level: int) -> Tupl
 
 
 def splice_native_level(sd_payload: bytes, target_w: int, target_h: int, fourcc: str, level: int,
-                        new_levels: int, original_hd: bytes) -> Tuple[Optional[bytes], str]:
+                        new_levels: int, original_hd: bytes) -> tuple[bytes | None, str]:
     """Variant B's SD payload, or (None, reason) when the original can't replace `level` exactly.
 
     `new_levels` is how many SD levels A encoded itself (plan_vanilla_sd_reuse's added_levels); only those
@@ -72,7 +72,7 @@ def splice_native_level(sd_payload: bytes, target_w: int, target_h: int, fourcc:
 
 
 def replace_level(sd_payload: bytes, target_w: int, target_h: int, fourcc: str, level: int,
-                  payload: bytes) -> Tuple[Optional[bytes], str]:
+                  payload: bytes) -> tuple[bytes | None, str]:
     start, end = sd_level_span(target_w, target_h, fourcc, level)
     if len(sd_payload) < end or len(payload) != end - start:
         return None, "payload sizes don't match the chain"
@@ -162,7 +162,7 @@ def linear_to_srgb(x: np.ndarray) -> np.ndarray:
     return 255.0 * np.where(x <= 0.0031308, x * 12.92, 1.055 * np.power(np.maximum(x, 0), 1 / 2.4) - 0.055)
 
 
-def colour_seam(upper: np.ndarray, lower: np.ndarray) -> Dict[str, float]:
+def colour_seam(upper: np.ndarray, lower: np.ndarray) -> dict[str, float]:
     """How much `lower` differs from a 2x2 box average of `upper` (what trilinear blends between)."""
     down = box_down(upper[..., :3].astype(np.float64))
     low = lower[..., :3].astype(np.float64)
@@ -195,7 +195,7 @@ def bumpiness(v: np.ndarray) -> float:
     return float(_angles(_blur3(v), v).mean())
 
 
-def normal_seam(upper: np.ndarray, lower: np.ndarray) -> Dict[str, float]:
+def normal_seam(upper: np.ndarray, lower: np.ndarray) -> dict[str, float]:
     down = box_down(decode_normals(upper))
     low = decode_normals(lower)
     angle = _angles(down, low)
@@ -205,13 +205,13 @@ def normal_seam(upper: np.ndarray, lower: np.ndarray) -> Dict[str, float]:
             "bump_upper_down": round(bumpiness(down), 3), "bump_lower": round(bumpiness(low), 3)}
 
 
-def mask_change(a: np.ndarray, c: np.ndarray) -> Dict[str, int]:
+def mask_change(a: np.ndarray, c: np.ndarray) -> dict[str, int]:
     """Decoded red (WoT cutout mask) compared texel by texel: how many differ and by how much at most."""
     delta = np.abs(a[..., 0].astype(np.int16) - c[..., 0].astype(np.int16))
     return {"texels": int(delta.size), "differ": int(np.count_nonzero(delta)), "max_delta": int(delta.max())}
 
 
-def same_level(a: np.ndarray, c: np.ndarray, kind: str) -> Dict[str, Any]:
+def same_level(a: np.ndarray, c: np.ndarray, kind: str) -> dict[str, Any]:
     if kind == "ANM":
         angle = _angles(decode_normals(a), decode_normals(c))
         return {"angle_mean": round(float(angle.mean()), 3), "angle_p95": round(float(np.percentile(angle, 95)), 3),
@@ -220,7 +220,7 @@ def same_level(a: np.ndarray, c: np.ndarray, kind: str) -> Dict[str, Any]:
     return {"mae": round(float(diff.mean()), 3), "detail_a": round(detail(a), 3), "detail_b": round(detail(c), 3)}
 
 
-def stock_downsample_convention(hd: np.ndarray, sd: np.ndarray) -> Dict[str, float]:
+def stock_downsample_convention(hd: np.ndarray, sd: np.ndarray) -> dict[str, float]:
     """Which 2x2 average matches the game's own HD->SD step better: gamma bytes or linear light."""
     rgb = hd[..., :3].astype(np.float64)
     gamma = box_down(rgb)
@@ -237,12 +237,12 @@ def chain_level(hd_payload: bytes, sd_payload: bytes, w: int, h: int, fourcc: st
     return decode_bc(sd_payload[start:end], *level_dims(w, h, level), fourcc)
 
 
-def measure(hd: bytes, sds: Dict[str, bytes], w: int, h: int, fourcc: str, kind: str, n: int) -> Dict[str, Any]:
+def measure(hd: bytes, sds: dict[str, bytes], w: int, h: int, fourcc: str, kind: str, n: int) -> dict[str, Any]:
     """Seams on both sides of level n for each variant; only level n differs between variants."""
     seam = normal_seam if kind == "ANM" else colour_seam
     shared = {lv: chain_level(hd, sds["A"], w, h, fourcc, lv) for lv in (n - 1, n + 1)}
     native = {name: chain_level(hd, sd, w, h, fourcc, n) for name, sd in sds.items()}
-    out: Dict[str, Any] = {"native_level": n}
+    out: dict[str, Any] = {"native_level": n}
     for name, level in native.items():
         out[name] = {"upper_seam": seam(shared[n - 1], level), "lower_seam": seam(level, shared[n + 1])}
         if name != "A":
@@ -254,7 +254,7 @@ def measure(hd: bytes, sds: Dict[str, bytes], w: int, h: int, fourcc: str, kind:
 
 # --- building the two variants --------------------------------------------------------------
 
-def read_config(path: str) -> Dict[str, Any]:
+def read_config(path: str) -> dict[str, Any]:
     """config.json as it is. Unlike load_config, never creates or rewrites it."""
     if not os.path.isfile(path):
         raise FileNotFoundError(f"{path} does not exist; this experiment never creates one")
@@ -265,7 +265,7 @@ def read_config(path: str) -> Dict[str, Any]:
     return config
 
 
-def read_cached_upscale(path: Optional[str], size: Tuple[int, int]):
+def read_cached_upscale(path: str | None, size: tuple[int, int]):
     """The cached PNG itself, or (None, reason). Never falls back to overrides, migration or upscaling."""
     from PIL import Image
     if path is None or not os.path.isfile(path):
@@ -275,14 +275,14 @@ def read_cached_upscale(path: Optional[str], size: Tuple[int, int]):
             return None, f"cached upscale is {f.size[0]}x{f.size[1]}, expected {size[0]}x{size[1]}"
         return f.convert("RGBA"), ""
 
-def _read_member(pkg_zips: Dict[str, zipfile.ZipFile], game_dir: str, pkg: str, member: str) -> bytes:
+def _read_member(pkg_zips: dict[str, zipfile.ZipFile], game_dir: str, pkg: str, member: str) -> bytes:
     if pkg not in pkg_zips:
         pkg_zips[pkg] = zipfile.ZipFile(os.path.join(game_dir, "res", "packages", pkg))
     return pkg_zips[pkg].read(member)
 
 
-def run(tank: str, only: str, out: str, config_path: str, kinds: Tuple[str, ...] = ("AM", "ANM"),
-        blend: float = 0.0) -> Dict[str, Any]:
+def run(tank: str, only: str, out: str, config_path: str, kinds: tuple[str, ...] = ("AM", "ANM"),
+        blend: float = 0.0) -> dict[str, Any]:
     config = read_config(config_path)
     game_dir = config["game_dir"]
     spec = b.resolve_active_tank_specs(config, game_dir)[tank]
@@ -292,14 +292,14 @@ def run(tank: str, only: str, out: str, config_path: str, kinds: Tuple[str, ...]
     deployed = os.path.join(b.DEFAULT_OUT_DIR, spec["wotmod"])
     deployed_zip = zipfile.ZipFile(deployed) if os.path.isfile(deployed) else None
     os.makedirs(out, exist_ok=True)
-    pkg_zips: Dict[str, zipfile.ZipFile] = {}
-    report: Dict[str, Any] = {"tank": tank, "textures": {}}
-    entries: Dict[str, Dict[str, bytes]] = {"A": {}, "B": {}, "C": {}}
+    pkg_zips: dict[str, zipfile.ZipFile] = {}
+    report: dict[str, Any] = {"tank": tank, "textures": {}}
+    entries: dict[str, dict[str, bytes]] = {"A": {}, "B": {}, "C": {}}
     try:
         for rel, pkg, vw, vh, tw, th, fourcc, kind in spec["textures"]:
             if only and only.casefold() not in rel.casefold():
                 continue
-            row: Dict[str, Any] = {"size": f"{tw}x{th}", "source": f"{vw}x{vh}", "fourcc": fourcc, "kind": kind}
+            row: dict[str, Any] = {"size": f"{tw}x{th}", "source": f"{vw}x{vh}", "fourcc": fourcc, "kind": kind}
             report["textures"][rel] = row
             model = anm_model if kind == "ANM" else am_model
             png = b.find_tank_cache_path(game_dir, nation, vehicle, rel, pkg, model, tw, th,
@@ -390,7 +390,7 @@ def blend_level(sd_a: bytes, original_hd: bytes, w: int, h: int, fourcc: str, n:
     return b._texconv_encode(Image.fromarray(mixed, "RGBA"), fourcc, "1", b.DEFAULT_TEXCONV, work, "c")
 
 
-def check_pair(sd_a: bytes, sd_b: bytes, w: int, h: int, fourcc: str, n: int, original_hd: bytes) -> Dict[str, bool]:
+def check_pair(sd_a: bytes, sd_b: bytes, w: int, h: int, fourcc: str, n: int, original_hd: bytes) -> dict[str, bool]:
     start, end = sd_level_span(w, h, fourcc, n)
     return {"same_length": len(sd_a) == len(sd_b),
             "only_native_level_differs": sd_a[:start] == sd_b[:start] and sd_a[end:] == sd_b[end:],
@@ -418,15 +418,15 @@ def _read(path: str) -> bytes:
         return f.read()
 
 
-def _pair(folder: str, rel: str) -> Tuple[bytes, bytes]:
+def _pair(folder: str, rel: str) -> tuple[bytes, bytes]:
     return _read(os.path.join(folder, rel + "_hd.dds")), _read(os.path.join(folder, rel + ".dds"))
 
 
-def remeasure(samples: str) -> Dict[str, Any]:
+def remeasure(samples: str) -> dict[str, Any]:
     """Measure the saved A/B DDS pairs again (no game, cache or texconv), both transitions per map."""
     with open(os.path.join(samples, "report.json"), encoding="utf-8") as f:
         report = json.load(f)
-    out: Dict[str, Any] = {}
+    out: dict[str, Any] = {}
     for rel, row in report["textures"].items():
         if "native_level" not in row:
             continue
@@ -438,7 +438,7 @@ def remeasure(samples: str) -> Dict[str, Any]:
     return out
 
 
-def check_pairs(files: Dict[str, bytes]) -> None:
+def check_pairs(files: dict[str, bytes]) -> None:
     """Every _hd.dds has its SD partner at half size: same format, 1 HD level, a full SD chain, exact lengths."""
     for name, data in files.items():
         if not name.endswith("_hd.dds"):
@@ -458,7 +458,7 @@ def check_pairs(files: Dict[str, bytes]) -> None:
 EXPERIMENT_RECIPE = "[recipe:experiment-anm-native-mip1-"
 
 
-def build_controlled(baseline: str, samples: Tuple[str, ...], out: str) -> Dict[str, Any]:
+def build_controlled(baseline: str, samples: tuple[str, ...], out: str) -> dict[str, Any]:
     """A = exact copy of the baseline package. B = A with ANM mip 1 replaced by the game's own HD payload,
     only for sampled normal maps whose decoded red channel stays identical. Everything else stays byte for byte."""
     import shutil
@@ -469,8 +469,8 @@ def build_controlled(baseline: str, samples: Tuple[str, ...], out: str) -> Dict[
     if len(set(names)) != len(names) or any(i.compress_type != zipfile.ZIP_STORED for i in infos):
         raise ValueError(f"{baseline} has repeated names or compressed entries")
     check_pairs(files)
-    manifest: Dict[str, Any] = {"baseline": baseline, "changed": {}, "skipped": {}}
-    replaced: Dict[str, Tuple[bytes, int, int]] = {}
+    manifest: dict[str, Any] = {"baseline": baseline, "changed": {}, "skipped": {}}
+    replaced: dict[str, tuple[bytes, int, int]] = {}
     for folder in samples:
         with open(os.path.join(folder, "report.json"), encoding="utf-8") as f:
             report = json.load(f)
@@ -523,7 +523,7 @@ def build_controlled(baseline: str, samples: Tuple[str, ...], out: str) -> Dict[
     return manifest
 
 
-def verify_controlled(baseline: str, path_a: str, path_b: str, spans: Dict[str, Tuple[int, int]]) -> Dict[str, Any]:
+def verify_controlled(baseline: str, path_a: str, path_b: str, spans: dict[str, tuple[int, int]]) -> dict[str, Any]:
     """Raises unless A is the baseline byte for byte and B differs only in the named levels and the recipe tag."""
     if _read(path_a) != _read(baseline):
         raise ValueError("A is not an exact copy of the baseline")
@@ -578,7 +578,7 @@ def main() -> None:
     if args.remeasure:
         os.makedirs(out, exist_ok=True)
         if args.controlled:
-            result: Dict[str, Any] = build_controlled(os.path.abspath(args.controlled), tuple(args.remeasure), out)
+            result: dict[str, Any] = build_controlled(os.path.abspath(args.controlled), tuple(args.remeasure), out)
         else:
             result = {folder: remeasure(folder) for folder in args.remeasure}
             with open(os.path.join(out, "remeasured.json"), "w", encoding="utf-8") as f:

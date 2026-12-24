@@ -186,9 +186,9 @@ export function replayModeView({ fsr, renderdoc, f10 = false, fsrOn = false, mod
   if (gameRunning) view.note = "Close World of Tanks first.";
   else if (view.fsrOn && jobRunning) view.note = "Wait for the current task to finish.";
   else if (view.fsrOn) {
-    view.note = `Click a replay to play it with FSR 4.1 ${withMods}, in the lab's own copy of the game. `
+    view.note = `Select a battle and play it with FSR 4.1 ${withMods}, in the lab's own copy of the game. `
       + (view.f10On ? pressF10 : "2.4.2 replays only.");
-  } else if (view.f10On) view.note = `Click a replay to open it ${withMods}. ${pressF10}`;
+  } else if (view.f10On) view.note = `Use Play replay to launch ${withMods}. ${pressF10}`;
   else if (fsrShown && !fsrUsable) view.note = fsr.reason || "The FSR 4.1 lab didn't pass its checks.";
   else if (!f10Usable) view.note = "Saving frames needs RenderDoc. Choose Download RenderDoc here, then turn on F10 again.";
   else if (fsrShown && !together) {

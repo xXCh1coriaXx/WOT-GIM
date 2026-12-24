@@ -21,7 +21,7 @@ import threading
 import urllib.request
 import zipfile
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable
 
 
 from textures.scripts import app_paths  # noqa: E402
@@ -32,7 +32,7 @@ from frame_inspector import engine as frame_engine  # noqa: E402
 from textures.scripts.dml_upscaler import ONNX_MODELS_DIR  # noqa: E402
 from textures.scripts.wot_discovery import detect_client_paths, vram_streaming_profile  # noqa: E402
 
-ProgressCb = Callable[[Dict[str, Any]], None]
+ProgressCb = Callable[[dict[str, Any]], None]
 
 # Official releases, pinned (identical to the copies the mod was developed with).
 TEXCONV_URL = "https://github.com/microsoft/DirectXTex/releases/download/may2026/texconv.exe"
@@ -52,7 +52,7 @@ def _gib(n: int) -> str:
     return f"{n / (1 << 30):.0f} GB"
 
 
-def directml_version() -> Optional[str]:
+def directml_version() -> str | None:
     try:
         version = importlib.metadata.version("onnxruntime-directml")
         importlib.metadata.version("onnx")
@@ -74,7 +74,7 @@ def _registry_value(hive_name: str, path: str, name: str) -> Any:
         return None
 
 
-def webview2_version() -> Optional[str]:
+def webview2_version() -> str | None:
     client = r"Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
     for hive, prefix in (("HKEY_LOCAL_MACHINE", r"SOFTWARE\WOW6432Node"), ("HKEY_LOCAL_MACHINE", "SOFTWARE"),
                          ("HKEY_CURRENT_USER", "Software")):
@@ -93,7 +93,7 @@ def vcredist_installed() -> bool:
     return os.path.isfile(os.path.join(system_root, "System32", "msvcp140.dll"))
 
 
-def missing_tools() -> List[str]:
+def missing_tools() -> list[str]:
     return [] if os.path.isfile(DEFAULT_TEXCONV) else [DEFAULT_TEXCONV]
 
 
@@ -108,12 +108,12 @@ def missing_models(cfg):
     return [name for name in required if name not in installed]
 
 
-def _item(item_id: str, title: str, state: str, detail: str, **extra: Any) -> Dict[str, Any]:
+def _item(item_id: str, title: str, state: str, detail: str, **extra: Any) -> dict[str, Any]:
     """state: ok | action (recommended install) | optional | warning | info."""
     return {"id": item_id, "title": title, "state": state, "detail": detail, **extra}
 
 
-def _shadow_support(game_dir: str) -> Optional[str]:
+def _shadow_support(game_dir: str) -> str | None:
     """None when the shadow/EXE features support this client, else the reason they don't."""
     try:
         from shadows import build as shadows_build  # noqa: PLC0415
@@ -124,8 +124,8 @@ def _shadow_support(game_dir: str) -> Optional[str]:
         return str(err)
 
 
-def assess(cfg: Dict[str, Any]) -> Dict[str, Any]:
-    items: List[Dict[str, Any]] = []
+def assess(cfg: dict[str, Any]) -> dict[str, Any]:
+    items: list[dict[str, Any]] = []
     adapters = hw_compute.list_gpu_adapters()
     fast = cfg.get("upscale_mode") == "fast"
     if adapters:
@@ -249,7 +249,7 @@ class _LineForwarder:
 
 
 def _download(url: str, sha256: str, dest: str, emit: Callable[[str], None],
-              cancel_event: Optional[threading.Event]) -> None:
+              cancel_event: threading.Event | None) -> None:
     """Stream url to dest, verifying SHA-256 before the file appears at dest."""
     if cancel_event is not None and cancel_event.is_set():
         raise BuildCancelled("Cancelled")
@@ -285,14 +285,14 @@ def _download(url: str, sha256: str, dest: str, emit: Callable[[str], None],
             os.remove(tmp)
 
 
-def _install_tools(emit: Callable[[str], None], cancel_event: Optional[threading.Event]) -> str:
+def _install_tools(emit: Callable[[str], None], cancel_event: threading.Event | None) -> str:
     if not os.path.isfile(DEFAULT_TEXCONV):
         emit("Downloading texconv (Microsoft DirectXTex)")
         _download(TEXCONV_URL, TEXCONV_SHA256, DEFAULT_TEXCONV, emit, cancel_event)
     return "Texture converter installed."
 
 
-def _install_renderdoc(emit: Callable[[str], None], cancel_event: Optional[threading.Event]) -> str:
+def _install_renderdoc(emit: Callable[[str], None], cancel_event: threading.Event | None) -> str:
     target = str(frame_engine.TOOL_DIR)
     os.makedirs(os.path.dirname(target), exist_ok=True)
     emit("Downloading RenderDoc")
@@ -331,7 +331,7 @@ def _install_renderdoc(emit: Callable[[str], None], cancel_event: Optional[threa
     return "RenderDoc installed"
 
 
-def _install_directml(emit: Callable[[str], None], cancel_event: Optional[threading.Event]) -> str:
+def _install_directml(emit: Callable[[str], None], cancel_event: threading.Event | None) -> str:
     if not os.path.isfile(DIRECTML_REQUIREMENTS):
         raise RuntimeError("This copy of the app has no DirectML file list (requirements-directml.txt).")
     try:
@@ -381,8 +381,8 @@ def _install_models(cfg, emit, cancel_event):
     return "AI models installed."
 
 
-def run_action(action: str, cfg: Dict[str, Any], progress_cb: Optional[ProgressCb] = None,
-               cancel_event: Optional[threading.Event] = None) -> Dict[str, Any]:
+def run_action(action: str, cfg: dict[str, Any], progress_cb: ProgressCb | None = None,
+               cancel_event: threading.Event | None = None) -> dict[str, Any]:
     if action not in ACTIONS:
         raise ValueError(f"Unknown setup action: {action}")
 

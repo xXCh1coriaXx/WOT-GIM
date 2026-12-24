@@ -11,18 +11,18 @@ import tempfile
 import urllib.parse
 import warnings
 from pathlib import Path
-from typing import Any, Dict, Optional, Tuple
+from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
 
-def _newest_rust_source(exe_mtime: float) -> Optional[Path]:
+def _newest_rust_source(exe_mtime: float) -> Path | None:
     rust_root = REPO_ROOT / "rust"
     candidates = [rust_root / "Cargo.toml"]
     crates_dir = rust_root / "crates"
     if crates_dir.is_dir():
         candidates.extend(crates_dir.rglob("*.rs"))
-    newest_path: Optional[Path] = None
+    newest_path: Path | None = None
     newest_mtime = exe_mtime + 1.0
     for src in candidates:
         try:
@@ -63,9 +63,9 @@ class RustHostServer:
         self,
         config_path: str | Path,
         *,
-        data_dir: Optional[str | Path] = None,
-        game_dir: Optional[str | Path] = None,
-        extra_env: Optional[Dict[str, str]] = None,
+        data_dir: str | Path | None = None,
+        game_dir: str | Path | None = None,
+        extra_env: dict[str, str] | None = None,
     ) -> None:
         self.config_path = str(config_path)
         self._own_tmp = None
@@ -76,7 +76,7 @@ class RustHostServer:
             self.data_dir = str(data_dir)
         self.game_dir = str(game_dir) if game_dir is not None else ""
         self.extra_env = dict(extra_env or {})
-        self.proc: Optional[subprocess.Popen[str]] = None
+        self.proc: subprocess.Popen[str] | None = None
         self.port: int = 0
         self.token: str = ""
 
@@ -153,11 +153,11 @@ class RustHostServer:
         body: Any = None,
         *,
         auth: bool = False,
-        headers: Optional[Dict[str, str]] = None,
-    ) -> Tuple[int, Any, Dict[str, str]]:
+        headers: dict[str, str] | None = None,
+    ) -> tuple[int, Any, dict[str, str]]:
         conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=15)
-        req_headers: Dict[str, str] = dict(headers or {})
-        raw_body: Optional[bytes] = None
+        req_headers: dict[str, str] = dict(headers or {})
+        raw_body: bytes | None = None
         if body is not None:
             if isinstance(body, (bytes, bytearray)):
                 raw_body = bytes(body)

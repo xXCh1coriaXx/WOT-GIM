@@ -332,4 +332,4 @@ if __name__ == "__main__":
             run_plain(args.game, args.replay, args.status, args.out_dir)
     except Exception as error:
         _status(args.status, "error", str(error))
-        raise SystemExit(1)
+        raise SystemExit(1) from error

@@ -9,6 +9,8 @@
   <link rel="stylesheet" href="/static/css/base.css" />
   <link rel="stylesheet" href="/static/css/components.css" />
   <link rel="stylesheet" href="/static/css/pages.css" />
+  <link rel="stylesheet" href="/static/css/garage.css" />
+  <link rel="stylesheet" href="/static/css/workspaces.css" />
   <script>
     // Carry the reload overlay or startup splash across the page load before first paint.
     try {
@@ -69,6 +71,7 @@
         <button class="tab-btn" role="tab" id="tab-settings" aria-selected="false" aria-controls="panel-settings" tabindex="-1" data-tab="settings">
           Settings<span class="tab-dot" id="tabDotSettings" hidden aria-hidden="true"></span>
         </button>
+        <button class="tab-btn" role="tab" id="tab-development" aria-selected="false" aria-controls="panel-development" tabindex="-1" data-tab="development" hidden>Development</button>
       </nav>
 
       <div class="header-actions">
@@ -93,10 +96,20 @@
         <span id="installHealthText"></span>
         <button type="button" class="btn btn-secondary btn-sm" id="btnInstallHealthCheck">Check installation</button>
       </div>
+      <div id="setupTrack" class="card" hidden>
+        <span id="setupStep"></span>
+        <button type="button" class="btn btn-secondary" id="prevSetup" hidden>Back</button><button type="button" class="btn" id="stopSetup">Exit guide</button><button type="button" class="btn btn-go" id="nextSetup">Next</button>
+      </div>
       <!-- Garage -->
       <section class="tab-panel active" id="panel-tanks" role="tabpanel" aria-labelledby="tab-tanks">
         <section class="apply-area apply-hero" id="applyHero" aria-label="Apply changes" aria-live="polite"></section>
 
+        <div class="garage-scene">
+          <div class="garage-heading">
+            <div class="garage-kicker">EU &nbsp; / &nbsp; Vehicle textures</div>
+            <h2 id="garageTitle">Garage</h2>
+            <span id="garageSummary"></span>
+          </div>
         <div class="tile-grid">
           <button type="button" class="tile" data-go="shadows"><strong>Graphics</strong><small id="tileGraphicsText"></small></button>
           <button type="button" class="tile" data-go="camos"><strong>Camouflages</strong><small id="tileCamosText"></small></button>
@@ -104,20 +117,66 @@
           <button type="button" class="tile" data-go="replays"><strong>Camera Studio</strong><small id="tileStudioText"></small></button>
         </div>
 
-        <section aria-labelledby="garageTitle">
+        </div>
+        <section aria-labelledby="garageTitle" class="garage-fleet">
+          <div class="account-bar" id="accountBar" role="region" aria-label="EU account ownership">
+            <div class="account-bar-main">
+              <span class="pill-badge pill-neutral" id="accountIdentityBadge">Checking EU account…</span>
+              <label class="field-inline" for="accountSelect"><span>EU account</span>
+                <select id="accountSelect" class="select select-sm" disabled>
+                  <option value="">No EU account synced yet</option>
+                </select>
+              </label>
+              <button type="button" class="btn btn-secondary btn-sm" id="btnSyncAccounts">Sync Garage</button>
+            </div>
+            <p class="muted account-identity-note" id="accountIdentityNote" role="status"></p>
+          </div>
+          <section class="discovery-prompt card" id="discoveryPrompt" role="region" aria-labelledby="discoveryTitle" hidden>
+            <div class="discovery-head">
+              <h3 id="discoveryTitle">Garage snapshot ready</h3>
+              <span class="pill-badge pill-amber">EU</span>
+            </div>
+            <p id="discoverySummary"></p>
+            <p class="muted" id="discoveryPreviewList"></p>
+            <div class="action-row">
+              <button type="button" class="btn btn-go btn-sm" id="btnDiscoveryEnable">Enable new vehicles</button>
+              <button type="button" class="btn btn-secondary btn-sm" id="btnDiscoveryReview">Review</button>
+              <button type="button" class="btn btn-ghost btn-sm" id="btnDiscoverySkip">Skip</button>
+            </div>
+          </section>
+          <div class="new-vehicles-notice card" id="newVehiclesNotice" role="status" hidden>
+            <span id="newVehiclesText"></span>
+            <div class="action-row">
+              <button type="button" class="btn btn-secondary btn-sm" id="btnNewVehReview">Review</button>
+              <button type="button" class="btn btn-go btn-sm" id="btnNewVehEnable">Enable</button>
+              <button type="button" class="btn btn-ghost btn-sm" id="btnNewVehSkip">Skip</button>
+            </div>
+          </div>
+          <div class="new-vehicles-notice card" id="customizationNotice" role="status" hidden>
+            <span id="customizationNoticeText"></span>
+            <div class="action-row">
+              <button type="button" class="btn btn-secondary btn-sm" id="btnReviewNewCustom">Review</button>
+              <button type="button" class="btn btn-go btn-sm" id="btnEnableNewCustom">Upscale all</button>
+            </div>
+          </div>
           <div class="section-row">
-            <h2 id="garageTitle">Your tanks</h2>
-            <span class="muted" id="garageSummary"></span>
+            <h3>Your tanks</h3>
             <button type="button" class="btn btn-secondary section-row-action" id="btnGoAddVehicle">+ Add tank</button>
           </div>
           <div class="filter-bar" id="garageFilters" hidden>
             <input id="garageSearch" type="search" class="input" placeholder="Find a tank or nation" aria-label="Search your tanks">
+            <select id="garageNation" class="select select-sm" aria-label="Nation"></select>
+            <select id="garageClass" class="select select-sm" aria-label="Class"></select>
+            <select id="garageTier" class="select select-sm" aria-label="Tier"></select>
+            <select id="garageOwnership" class="select select-sm" aria-label="Ownership" disabled>
+              <option value="">Ownership unknown</option>
+            </select>
             <select id="garageSort" class="select select-sm" aria-label="Sort your tanks">
               <option value="tier">Highest tier</option>
               <option value="name">Name</option>
               <option value="size">Largest package</option>
             </select>
-            <label class="choice-inline"><input type="checkbox" id="garagePending"> Needs a build or update</label>
+            <label class="choice-inline"><input type="checkbox" id="garagePending"> Needs update</label>
             <button type="button" class="btn btn-secondary btn-sm" id="garageList" aria-controls="myTanksGrid" aria-pressed="false">List view</button>
           </div>
           <div class="tank-grid" id="myTanksGrid"></div>
@@ -442,6 +501,13 @@
 
             </div>
             <aside class="graphics-side">
+              <section class="card feature-panel" id="featurePanel">
+                <div class="garage-kicker">Feature preview</div>
+                <h3 id="featureName"></h3>
+                <div id="featureMedia"></div>
+                <p id="featureDescription"></p>
+                <p class="muted" id="featureSupport"></p>
+              </section>
               <section class="card">
                 <h3 class="card-title">Pending changes</h3>
                 <div id="graphicsChanges"></div>
@@ -613,6 +679,7 @@
       <!-- Replays -->
       <section class="tab-panel" id="panel-replays" role="tabpanel" aria-labelledby="tab-replays" hidden>
         <div class="replays-page">
+        <div class="workspace-banner battles"><div class="garage-kicker">Camera Studio</div><h2>Replays</h2></div>
         <div class="studio-line">
           <label class="toggle-row" title="Puts the Camera Studio into the game when you apply">
             <input type="checkbox" role="switch" id="chkReplayCamEnabled" checked /> <strong>Camera Studio</strong>
@@ -622,7 +689,7 @@
           <details class="guide" id="replayGuide">
             <summary>Controls</summary>
             <p class="muted">Hold <kbd>Ctrl</kbd> to use the mouse in Studio. Press <kbd>F4</kbd> for the window and <kbd>F3</kbd> for free camera. Shift-drag for fine control or right-click a slider to reset it.</p>
-            <p class="muted">1. Turn on <strong>Camera Studio</strong> and click <strong>Apply to game</strong>. &nbsp;2. Open a replay below. &nbsp;3. Press <kbd>F3</kbd> for the free camera, and <kbd>F4</kbd> (or hold <kbd>Ctrl</kbd> and click <strong>Studio</strong>) to open the filmmaking window in any camera.</p>
+            <p class="muted">1. Turn on <strong>Camera Studio</strong> and click <strong>Apply to game</strong>. &nbsp;2. Select a battle and choose Play replay, double-click it or press Enter. &nbsp;3. Press <kbd>F3</kbd> for the free camera, and <kbd>F4</kbd> (or hold <kbd>Ctrl</kbd> and click <strong>Studio</strong>) to open the filmmaking window in any camera.</p>
             <div class="replay-guide-grid">
             <section>
               <h4>Camera Studio</h4>
@@ -687,15 +754,21 @@
             <button type="button" class="btn btn-ghost btn-sm" id="btnRefreshReplayLab">Refresh</button>
           </span>
         </div>
-        <p class="muted replay-note" id="replayFolderPath"></p>
-        <p class="muted replay-note" id="replayResultsHint" hidden>Win, damage and kills show for battles that were recorded to the end.</p>
+        <div class="replay-meta-row">
+          <p class="muted replay-note" id="replayFolderPath"></p>
+          <p class="muted replay-note" id="replayResultsHint" hidden>Win, damage and kills show for battles that were recorded to the end.</p>
+        </div>
         <p class="hint" id="replayStatus" role="status" hidden></p>
 
+        <div class="battle-library"><div>
         <div id="replayClientList"></div>
         <div class="show-more"><button type="button" class="btn btn-secondary" id="btnMoreReplays" hidden>Show more</button></div>
 
         <div class="replay-empty" id="replayClientEmpty" hidden>
           <p class="muted" id="replayEmptyText"></p>
+        </div>
+        </div>
+        <aside class="card" id="battleDetails" aria-label="Battle details" hidden></aside>
         </div>
         </div>
       </section>
@@ -715,7 +788,7 @@
           <div class="insp-grid">
             <section class="insp-section" aria-labelledby="inspReplayTitle">
               <h3 id="inspReplayTitle">1. Save a frame</h3>
-              <p class="field-hint">On the <strong>Replays</strong> page, turn on <strong>Save frames with F10</strong> and click a replay. Choose there whether your mods load. Pause where you want, click inside the game and press F10.</p>
+              <p class="field-hint">On the <strong>Replays</strong> page, turn on <strong>Save frames with F10</strong> and double-click a replay. Choose there whether your mods load. Pause where you want, click inside the game and press F10.</p>
               <div class="insp-actions">
                 <button type="button" class="btn btn-secondary btn-sm" id="btnInspGoReplays">Go to Replays</button>
               </div>
@@ -739,6 +812,10 @@
       </section>
 
       <section class="tab-panel" id="panel-settings" role="tabpanel" aria-labelledby="tab-settings" hidden>
+        <div class="workspace-banner preferences">
+          <div><div class="garage-kicker">Application</div><h2>Settings</h2></div>
+          <label>Interface mode <select class="select" id="interfaceMode"><option value="simple">Simple</option><option value="advanced">Advanced</option><option value="developer">Developer</option></select></label>
+        </div>
         <div class="settings-page">
           <div class="settings-nav" id="settingsNav" role="tablist" aria-label="Settings sections" aria-orientation="vertical">
             <button type="button" class="settings-tab active" role="tab" id="stab-game" aria-selected="true" aria-controls="spanel-game" tabindex="0" data-settings-section="game">Game<span class="tab-dot" id="sdotGame" hidden aria-hidden="true"></span></button>
@@ -894,6 +971,11 @@
             <!-- App -->
             <section class="settings-section" id="spanel-app" role="tabpanel" aria-labelledby="stab-app" hidden>
               <h2>App</h2>
+              <section class="card">
+                <label class="field-inline" for="accentPalette"><span>Accent palette</span>
+                  <select class="select" id="accentPalette"></select>
+                </label>
+              </section>
               <section class="card" aria-labelledby="appStartTitle">
                 <h3 class="card-title" id="appStartTitle">Start</h3>
                 <label class="field-inline" for="cfgStartupTab"><span>Open on</span>
@@ -904,6 +986,52 @@
                     <option value="replays">Replays</option>
                   </select>
                 </label>
+              </section>
+              <section class="card" aria-labelledby="appAutomationTitle">
+                <h3 class="card-title" id="appAutomationTitle">Automation &amp; background processing</h3>
+                <p class="muted">Global for every EU account. Switching accounts only changes ownership views.</p>
+                <div class="choice-row" role="radiogroup" aria-labelledby="appAutomationTitle" id="cfgAutomationMode">
+                  <label class="choice"><input type="radio" name="cfgAutomationMode" value="manual"><span><strong>Manual Apply</strong><small>Default. Nothing builds or installs until you click Apply to game.</small></span></label>
+                  <label class="choice"><input type="radio" name="cfgAutomationMode" value="prepare"><span><strong>Prepare in background</strong><small>Builds eligible vehicles while the game is closed and waits for Apply.</small></span></label>
+                  <label class="choice"><input type="radio" name="cfgAutomationMode" value="auto"><span><strong>Automatic install</strong><small>Opt-in. Installs eligible new vehicles only from your last applied settings when the game is closed and compatible.</small></span></label>
+                </div>
+                <label class="field-inline" for="cfgNewVehiclePolicy"><span>Newly seen vehicles</span>
+                  <select id="cfgNewVehiclePolicy" class="select">
+                    <option value="ask">Ask each time</option>
+                    <option value="enable">Enable automatically (respects exclusions)</option>
+                    <option value="skip">Ignore newly seen vehicles</option>
+                  </select>
+                </label>
+                <label class="toggle-row"><input type="checkbox" role="switch" id="cfgAutoNotifications" checked> Show notifications when background jobs finish or need attention</label>
+                <p class="muted" id="automationBaselineNote" role="status"></p>
+              </section>
+              <section class="card" aria-labelledby="appAudioTitle" id="appAudioCard">
+                <h3 class="card-title" id="appAudioTitle">Sound &amp; Garage ambience</h3>
+                <p class="muted">Subtle mechanical clicks and notification chimes default on. Scrolling, typing and hovering stay quiet.</p>
+                <label class="toggle-row"><input type="checkbox" role="switch" id="cfgAudioMuted"> Mute all interface audio</label>
+                <div class="audio-row">
+                  <label class="toggle-row"><input type="checkbox" role="switch" id="cfgAudioSfx" checked> Mechanical interaction sounds</label>
+                  <div class="audio-vol">
+                    <input type="range" id="cfgAudioSfxVol" min="0" max="100" value="35" aria-label="Interaction sound volume">
+                    <span id="cfgAudioSfxVolVal">35%</span>
+                    <button type="button" class="btn btn-secondary btn-xs" id="btnTestSfx">Test</button>
+                  </div>
+                </div>
+                <div class="audio-row">
+                  <label class="toggle-row"><input type="checkbox" role="switch" id="cfgAudioNotifs" checked> Notification chimes</label>
+                  <div class="audio-vol">
+                    <input type="range" id="cfgAudioNotifVol" min="0" max="100" value="45" aria-label="Notification chime volume">
+                    <span id="cfgAudioNotifVolVal">45%</span>
+                    <button type="button" class="btn btn-secondary btn-xs" id="btnTestNotif">Test</button>
+                  </div>
+                </div>
+                <div class="audio-row">
+                  <label class="toggle-row"><input type="checkbox" role="switch" id="cfgAudioAmbience"> Garage ambience (optional)</label>
+                  <div class="audio-vol">
+                    <input type="range" id="cfgAudioAmbienceVol" min="0" max="100" value="20" aria-label="Garage ambience volume">
+                    <span id="cfgAudioAmbienceVolVal">20%</span>
+                  </div>
+                </div>
               </section>
               <section class="card" aria-labelledby="appWindowTitle">
                 <h3 class="card-title" id="appWindowTitle">App window</h3>
@@ -925,6 +1053,7 @@
             <!-- Advanced -->
             <section class="settings-section" id="spanel-advanced" role="tabpanel" aria-labelledby="stab-advanced" hidden>
               <h2>Advanced</h2>
+              <p class="hint simple-note" id="hiddenSettings"></p>
               <section class="card" aria-labelledby="computeTitle">
                 <div class="storage-head">
                   <h3 class="card-title" id="computeTitle">Upscaling hardware</h3>
@@ -1024,7 +1153,7 @@
                     <input type="checkbox" role="switch" id="cfgDeveloperMode" aria-describedby="developerHelp" disabled />
                     Show developer tools
                   </label>
-                  <p class="muted" id="developerHelp">Adds frame capture and Frame Inspector to Replays, and logging to Diagnostics. Saves immediately. Turning this off keeps saved frames.</p>
+                  <p class="muted" id="developerHelp">Shows the read-only Development monitor, replay capture, Frame Inspector and diagnostic logging. Saves immediately. Turning this off keeps saved frames.</p>
                 </section>
 
                 <section class="card" id="gitCard" aria-labelledby="gitTitle" hidden>
@@ -1036,6 +1165,40 @@
           </div>
         </div>
       </section>
+      <section id="panel-development" class="tab-panel" role="tabpanel" aria-labelledby="tab-development" hidden>
+        <div class="dev-banner">
+          <div>
+            <div class="garage-kicker">Developer mode &nbsp; / &nbsp; Read-only board monitor</div>
+            <h2>Development</h2>
+            <p id="monitorStatus" role="status"></p>
+          </div>
+          <div class="dev-banner-actions">
+            <span class="pill-badge pill-neutral">Read-only · MCP authoritative</span>
+            <span class="muted" id="devSnapshotTime"></span>
+            <button type="button" class="btn btn-secondary btn-sm" id="btnDevRefresh">Refresh snapshot</button>
+          </div>
+        </div>
+        <p class="dev-legend muted">Recorded owners reflect board history, not live presence. Completed status is separate from technical outcome. Preview checks are never gameplay evidence.</p>
+        <div class="dev-milestones" id="devMilestones" aria-label="Milestone summary"></div>
+        <div class="dev-subnav" id="devSubNav" role="tablist" aria-label="Development views">
+          <button type="button" class="filter-btn active" role="tab" aria-selected="true" tabindex="0" data-dev-view="roadmap">Roadmap &amp; tasks</button>
+          <button type="button" class="filter-btn" role="tab" aria-selected="false" tabindex="-1" data-dev-view="research">Research</button>
+          <button type="button" class="filter-btn" role="tab" aria-selected="false" tabindex="-1" data-dev-view="benchmarks">Benchmarks</button>
+          <button type="button" class="filter-btn" role="tab" aria-selected="false" tabindex="-1" data-dev-view="handoffs">Activity &amp; handoffs</button>
+        </div>
+        <div class="filter-bar" id="devTaskControls">
+          <input id="devTaskSearch" type="search" class="input" placeholder="Search task ID, title, owner or milestone" aria-label="Search development tasks">
+          <select id="devTaskFilter" class="select select-sm" aria-label="Filter development tasks">
+            <option value="active">Active &amp; unfinished</option>
+            <option value="all">All tasks</option>
+            <option value="testing">Testing</option>
+            <option value="blocked">Blocked</option>
+            <option value="paused">Paused</option>
+            <option value="completed">Completed</option>
+          </select>
+        </div>
+        <div id="monitorTasks"></div>
+      </section>
     </main>
 
     <!-- Bottom dock: compact apply bar and the activity footer -->
@@ -1046,16 +1209,31 @@
           <div class="drawer-title">
             <span class="status-dot" id="sseDot"></span>
             <span id="activityStatusText">Ready</span>
+            <span class="pill-badge pill-neutral" id="activityModeBadge">Manual</span>
+            <span class="pill-badge pill-amber" id="activityNotifBadge" hidden>0</span>
           </div>
           <div class="drawer-controls">
             <button type="button" class="btn btn-ghost btn-xs" id="btnClearLog" hidden>Clear</button>
-            <button type="button" class="btn btn-ghost btn-xs" id="btnToggleDrawer" aria-expanded="false" aria-controls="drawerBody">Show log</button>
+            <button type="button" class="btn btn-ghost btn-xs" id="btnToggleDrawer" aria-expanded="false" aria-controls="drawerBody">Activity &amp; log</button>
           </div>
         </div>
 
         <div class="activity-queue" id="activityQueue" hidden aria-label="Build queue"></div>
 
         <div class="drawer-body" id="drawerBody">
+          <div class="activity-centre" id="activityCentre">
+            <div class="activity-col">
+              <h4>Background jobs</h4>
+              <div id="activityJobsList"><p class="muted">No background jobs recorded yet.</p></div>
+            </div>
+            <div class="activity-col">
+              <div class="activity-col-head">
+                <h4>Notifications</h4>
+                <button type="button" class="btn btn-ghost btn-xs" id="btnMarkNotifsRead">Mark read</button>
+              </div>
+              <div id="activityNotifsList"><p class="muted">No notifications yet.</p></div>
+            </div>
+          </div>
           <div class="log-tail" id="logTail" role="log" aria-live="off" tabindex="0" aria-label="Log"></div>
         </div>
       </section>
@@ -1065,6 +1243,7 @@
   <dialog class="modal texture-comparison" id="textureComparison" aria-labelledby="comparisonTitle">
     <div class="modal-header">
       <div>
+        <button class="btn btn-sm" type="button" id="expandComparison" aria-pressed="false">Fullscreen</button>
         <h3 id="comparisonTitle"></h3>
         <p class="muted" id="comparisonDetails" aria-live="polite"></p>
       </div>
@@ -1143,9 +1322,28 @@
     </form>
   </dialog>
 
+  <dialog id="welcome" class="modal" aria-labelledby="welcomeTitle">
+    <div class="garage-kicker">World of Tanks · EU</div>
+    <h2 id="welcomeTitle">Welcome to WOT G.I.M.</h2>
+    <p id="detectedGame"></p>
+    <p>Set up graphics, vehicle textures, storage and appearance. Changes to the game wait for Apply.</p>
+    <label>Interface mode <select class="select" id="welcomeMode"><option value="simple">Simple</option><option value="advanced">Advanced</option></select></label>
+    <div class="action-row"><button class="btn btn-go" data-start="guide">Guided setup</button><button class="btn" data-start="shadows">Open Graphics</button><button class="btn" data-start="tanks">Skip to Garage</button></div>
+  </dialog>
+  <dialog class="modal details-dialog" id="qualityDialog" aria-labelledby="qualityTitle">
+    <div class="modal-header"><h3 id="qualityTitle"></h3>
+      <form method="dialog"><button class="btn btn-ghost btn-sm" aria-label="Close">✕</button></form>
+    </div>
+    <div class="modal-body">
+      <p>Vehicle texture quality</p>
+      <div class="quality-choices" id="qualityChoices"></div>
+      <p class="muted">Default follows Settings → Quality. Custom affects only this tank’s colour textures.</p>
+    </div>
+  </dialog>
+
   <dialog class="modal details-dialog" id="applyDetailsDialog" aria-labelledby="applyDetailsTitle">
     <div class="modal-header">
-      <h3 id="applyDetailsTitle">What will happen</h3>
+      <h3 id="applyDetailsTitle">Review changes</h3>
       <form method="dialog"><button class="btn btn-ghost btn-sm" aria-label="Close">✕</button></form>
     </div>
     <div class="modal-body" id="applyDetailsBody"></div>

@@ -1,3 +1,5 @@
+import { syncAmbience } from "./audio.js";
+import { reviewControls } from "./modules.js";
 import { $, debounce, escapeHtml, state, toast } from "./state.js";
 import { apiFetch } from "./api.js";
 import { computeConfigDiff, discardUnsavedEdits, flushPendingLog, flushUnsavedEdits, loadCamoCatalog, renderPendingPage, triggerAction } from "./core.js";
@@ -17,7 +19,7 @@ import { getGraphicsSchema, shadowInt } from "./graphics_schema.js";
 // ---- Pages -----------------------------------------------------------------
 
 // Every page and the header tab that stays selected for it.
-export const PAGE_TAB = { tanks: "tanks", vehicles: "tanks", camos: "tanks", attachments: "tanks", shadows: "shadows", replays: "replays", settings: "settings", inspector: "replays" };
+export const PAGE_TAB = { tanks: "tanks", vehicles: "tanks", camos: "tanks", attachments: "tanks", shadows: "shadows", replays: "replays", settings: "settings", inspector: "replays", development: "development" };
 
 function historyPayload() {
   return {
@@ -45,6 +47,7 @@ export function pushHistoryState() {
 
 export function showPage(page, { restoring = false, focusBack = false, fromHistory = false, skipApplyRender = false } = {}) {
   if (page === "inspector" && !state.developerMode) page = "replays";
+  if (page === "development" && !state.developerMode) page = "tanks";
   if (!Object.hasOwn(PAGE_TAB, page)) page = "tanks";
   const top = PAGE_TAB[page];
   document.querySelectorAll("[data-tab]").forEach((btn) => {
@@ -60,6 +63,7 @@ export function showPage(page, { restoring = false, focusBack = false, fromHisto
   });
   state.page = page;
   if (page !== "replays" && typeof pauseF10Polling === "function") pauseF10Polling();
+  syncAmbience();
   const renderedPending = renderPendingPage(page);
   if (page === "tanks" && !renderedPending && !restoring && !skipApplyRender && state.config && typeof renderMyTanks === "function") {
     renderMyTanks();
@@ -80,17 +84,18 @@ export function showPage(page, { restoring = false, focusBack = false, fromHisto
   if (focusBack) document.querySelector(`#panel-${page} [data-back-to]`)?.focus();
   if (!restoring && !fromHistory) pushHistoryState();
   // Remember the page so the next launch (or a reload) reopens it.
-  if (!restoring) {
+  if (!restoring && page !== "development") {
     state.userSwitchedTab = true;
     apiFetch("/api/ui-state", { method: "POST", body: JSON.stringify({ tab: page }) }).catch(() => {});
   }
 }
 
-function bindTabKeys(nav, tabs) {
+function bindTabKeys(nav, allTabs) {
   nav.addEventListener("keydown", (event) => {
+    const tabs = allTabs.filter(tab => !tab.hidden);
     const index = tabs.indexOf(document.activeElement);
     if (index < 0) return;
-    const target = { ArrowRight: (index + 1) % tabs.length, ArrowLeft: (index + tabs.length - 1) % tabs.length,
+    const target = { ArrowDown: (index + 1) % tabs.length, ArrowUp: (index + tabs.length - 1) % tabs.length, ArrowRight: (index + 1) % tabs.length, ArrowLeft: (index + tabs.length - 1) % tabs.length,
       Home: 0, End: tabs.length - 1 }[event.key];
     if (target === undefined) return;
     event.preventDefault();
@@ -302,13 +307,27 @@ export function confirmDialog({ title, text, action = "OK", danger = false }) {
   });
 }
 
-function showApplyDetails() {
-  const model = currentApplyState();
-  $("applyDetailsBody").innerHTML = model.groups.map((group) => `
+function renderReview(model) {
+  const controls = reviewControls();
+  const groups = [...model.groups];
+  if (controls.length) groups.unshift({ label: "Changed controls", items: controls });
+  const renderItems = (group) => {
+    if (group.items.length <= 8 || group.label === "Changed controls" || group.label === "Your edits" || group.cls === "warn") {
+      return `<ul>${group.items.map((item) => `<li>${escapeHtml(item)}</li>`).join("")}</ul>`;
+    }
+    const head = group.items.slice(0, 4).map((item) => `<li>${escapeHtml(item)}</li>`).join("");
+    const rest = group.items.slice(4).map((item) => `<li>${escapeHtml(item)}</li>`).join("");
+    return `<ul>${head}</ul><details class="sync-plan-fold"><summary>Show remaining ${group.items.length - 4} items</summary><ul>${rest}</ul></details>`;
+  };
+  $("applyDetailsBody").innerHTML = groups.map((group) => `
     <section class="sync-plan-group ${group.cls || ""}">
       <h4>${escapeHtml(group.label)} <span class="muted">(${group.items.length})</span></h4>
-      <ul>${group.items.map((item) => `<li>${escapeHtml(item)}</li>`).join("")}</ul>
+      ${renderItems(group)}
     </section>`).join("") || '<p class="muted">Nothing to do.</p>';
+}
+
+function showApplyDetails() {
+  renderReview(currentApplyState());
   $("applyDetailsDialog").showModal();
 }
 
@@ -386,12 +405,22 @@ function currentApplyState() {
   for (const t of state.status?.tanks || []) addTankName(t, t.wotmod);
   for (const t of state.savedConfig?.tanks || []) addTankName(t);
   for (const t of state.draft?.tanks || []) addTankName(t);
-  return computeApplyState({
+  const model = computeApplyState({
     status: state.status, plan, planError: error, diff, jobs: state.jobs, jobRunning: state.jobRunning,
     gameRunning: state.gameRunning, lastOutcome: state.lastOutcome, setup: state.setup, setupNote: state.setupNote,
     setupRunning: state.setupRunning, firstStart: state.firstStart,
     saving: state.savingAll, tankNames, shadows: state.draft?.shadows,
   });
+  if (diff.hasChanges && !model.groups.length) model.groups.push({ label: "Your edits", items: diff.items });
+  if (model.groups.length && !model.buttons.some(b => b.id === "details")) {
+    model.buttons.push({ id: "details", label: "Review changes", role: "link" });
+  }
+  if (diff.hasChanges) {
+    const names = { vehicles: "Garage", shadows: "Graphics", replays: "Replays", settings: "Settings" };
+    const areas = Object.keys(names).filter(k => diff.dirtyTabs[k]).map(k => names[k]);
+    model.notes.push("Unsaved · " + areas.join(" / ") + " · Apply includes all pending changes.");
+  }
+  return model;
 }
 
 const PAGE_NAV_ACTIONS = {
@@ -425,7 +454,7 @@ function applyAreaHtml(model, { compact }) {
   const primary = buttons.find((b) => b.role === "primary");
   const rest = buttons.filter((b) => b !== primary);
   const button = (b, cls) =>
-    `<button type="button" class="btn ${cls}" data-apply-action="${b.id}"${b.disabled ? " disabled" : ""}>${escapeHtml(b.label)}</button>`;
+    `<button type="button" class="btn ${cls}" data-apply-action="${b.id}"${b.disabled ? " disabled" : ""}>${escapeHtml(b.id === "details" ? "Review changes" : b.label)}</button>`;
   const notes = [...model.notes];
   const tq = state.status?.preferences?.texture_quality;
   if (model.kind !== "working" && !model.firstApply && tq != null && Number(tq) !== 0 && hasActiveTextures()) {
@@ -530,6 +559,7 @@ export function renderApplyArea() {
   const bar = $("applyBar");
   if (!hero || !bar) return;
   const model = currentApplyState();
+  if ($("applyDetailsDialog")?.open) renderReview(model);
   if (state.page === "shadows") renderGraphicsChanges(model);
   if ($("verifyDialog")?.open) {
     const repair = model.units.some((unit) => unit.id === "core");
@@ -542,8 +572,9 @@ export function renderApplyArea() {
   }
   trackFirstStart(model);
   syncGamePolling(model);
-  if (state.page === "tanks") renderApplyInto(hero, model, { compact: false });
-  const showBar = state.page !== "tanks" && APPLY_BAR_KINDS.has(model.kind);
+  const showBar = APPLY_BAR_KINDS.has(model.kind) || model.buttons.some(b => b.id === "save");
+  hero.hidden = showBar;
+  if (state.page === "tanks" && !showBar) renderApplyInto(hero, model, { compact: false });
   bar.hidden = !showBar;
   if (showBar) renderApplyInto(bar, model, { compact: true });
 }
@@ -552,6 +583,13 @@ async function applyToGame() {
   if (state.applying) return;
   state.applying = true;
   try {
+    const removals = currentApplyState().units.filter(unit => unit.action === "remove");
+    if (removals.length && !(await confirmDialog({
+      title: "Remove installed items?",
+      text: "Apply will remove " + removals.map(unit => unit.detail || unit.label).join(", ")
+        + " from the game and apply all other pending changes.",
+      action: "Remove and apply", danger: true,
+    }))) return;
     // Saving first keeps the draft safe: if it can't be saved, nothing is applied and the edits stay.
     if (!(await flushUnsavedEdits())) return;
     if (state.jobRunning) {
@@ -591,7 +629,7 @@ export function setDrawerOpen(open) {
   state.drawerCollapsed = !open;
   if (open) flushPendingLog();
   $("activityDrawer").classList.toggle("collapsed", !open);
-  $("btnToggleDrawer").textContent = open ? "Hide log" : "Show log";
+  $("btnToggleDrawer").textContent = open ? "Hide activity & log" : "Activity & log";
   $("btnToggleDrawer").setAttribute("aria-expanded", String(open));
   $("btnClearLog").hidden = !open;
   $("logTail").setAttribute("aria-live", open ? "polite" : "off");
@@ -643,6 +681,7 @@ const APPLY_ACTIONS = {
 };
 
 function bindApplyArea() {
+  $("activityNotifBadge")?.addEventListener("click", () => setDrawerOpen(true));
   $("verifyApply").addEventListener("click", () => {
     if (state.gameRunning !== false || state.jobRunning) return;
     $("verifyDialog").close();
