@@ -211,7 +211,7 @@ void vs_triangle(uint id : SV_VertexID, out float4 pos : SV_Position, out float3
 // V8. Every pixel keeps 2x2 luma points at -+.25 px (RGBA8: top left, top right, bottom left, bottom right) and, at normal
 // size, its hue and sample count (RGB10A2: r and g share, samples / 32, smoke in the last 3 frames), all in textures of ours:
 // the game's history is neither read nor written. The depth comes with its surface's motion (R16_UINT, see surface()). A point p of the picture shows up at p + jitter.
-// cs_resolve: t0 the HDR target, t1 the last hue and count. ps_output_points: t0 hue.
+// cs_resolve: t0 the HDR target, t1 the last hue and count. ps_output_points: t0 hue, t8 the points, t9 the constants.
 Texture2D<float4> oldPoints : register(t8);  // resolve: the last frame's points. output: this frame's.
 Texture2D<uint> lastSurface : register(t7);
 static const float SPLAT = 8.2;              // Gaussian (1/px^2) that puts this frame's samples on the points
