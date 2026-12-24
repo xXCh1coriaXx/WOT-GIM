@@ -873,6 +873,8 @@ pub fn scan_camo_catalog(game_dir: &str, force: bool) -> HashMap<String, CamoTex
 struct GuiArtIndex {
     vehicles: HashMap<String, (String, String)>,
     maps: HashMap<String, (String, String)>,
+    #[serde(default)]
+    screen_maps: HashMap<String, (String, String)>,
     art: HashMap<String, (String, String)>,
 }
 
@@ -914,7 +916,7 @@ fn get_gui_art_index(game_dir: &str) -> GuiArtIndex {
             return hit.clone();
         }
     }
-    if let Some(disk_hit) = load_persisted::<GuiArtIndex>("gui_art_index.json", &fp, 5) {
+    if let Some(disk_hit) = load_persisted::<GuiArtIndex>("gui_art_index.json", &fp, 6) {
         if let Ok(mut g) = mem.lock() {
             if g.len() > 2 {
                 g.clear();
@@ -930,6 +932,7 @@ fn get_gui_art_index(game_dir: &str) -> GuiArtIndex {
     let mut map_base = HashMap::new();
     let mut map_small = HashMap::new();
     let mut map_stats = HashMap::new();
+    let mut map_screen = HashMap::new();
     let mut art = HashMap::new();
 
     const NATIONS: &[&str] = &[
@@ -967,6 +970,19 @@ fn get_gui_art_index(game_dir: &str) -> GuiArtIndex {
             continue;
         };
         for entry in archive.file_names() {
+            if let Some(rest) = entry.strip_prefix("gui/maps/icons/map/screen/") {
+                if rest.ends_with(".dds") && !rest.contains('/') {
+                    let key = Path::new(rest)
+                        .file_stem()
+                        .and_then(|s| s.to_str())
+                        .unwrap_or("")
+                        .to_ascii_lowercase();
+                    if !key.is_empty() {
+                        map_screen.entry(key).or_insert_with(|| (pkg.clone(), entry.to_string()));
+                    }
+                }
+                continue;
+            }
             if !entry.ends_with(".png") {
                 continue;
             }
@@ -1025,9 +1041,10 @@ fn get_gui_art_index(game_dir: &str) -> GuiArtIndex {
     let index = GuiArtIndex {
         vehicles,
         maps,
+        screen_maps: map_screen,
         art,
     };
-    save_persisted("gui_art_index.json", &fp, 5, &index);
+    save_persisted("gui_art_index.json", &fp, 6, &index);
     if let Ok(mut g) = mem.lock() {
         if g.len() > 2 {
             g.clear();
@@ -1055,6 +1072,21 @@ pub fn map_icon(game_dir: &str, map_name: &str) -> Option<(String, String)> {
     }
     get_gui_art_index(game_dir)
         .maps
+        .get(&clean.to_ascii_lowercase())
+        .cloned()
+}
+
+pub fn map_screen_icon(game_dir: &str, map_name: &str) -> Option<(String, String)> {
+    let clean = map_name.trim();
+    if clean.is_empty()
+        || !clean
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-'))
+    {
+        return None;
+    }
+    get_gui_art_index(game_dir)
+        .screen_maps
         .get(&clean.to_ascii_lowercase())
         .cloned()
 }

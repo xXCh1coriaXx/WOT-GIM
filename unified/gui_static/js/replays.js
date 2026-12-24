@@ -139,7 +139,7 @@ import { confirmDialog, pollGameRunning } from "./shell.js";
       result?.kills != null ? result.kills + " kills" : "", result?.mastery].filter(Boolean).join(" · ");
     const map = replay.map_display_name || replay.map_name;
     panel.innerHTML = `
-      ${replay.map_name ? `<img class="battle-map" alt="" src="/api/map-icon?map=${encodeURIComponent(replay.map_name)}">` : ""}
+      ${replay.map_name ? `<img class="battle-map" alt="" src="/api/map-icon?map=${encodeURIComponent(replay.map_name)}&size=screen">` : ""}
       <div class="garage-kicker">Battle details</div>
       <h3>${escapeHtml(map || replay.filename)}</h3>
       <strong>${escapeHtml(replayTank(replay, state.vehicleFacts).name)}</strong>

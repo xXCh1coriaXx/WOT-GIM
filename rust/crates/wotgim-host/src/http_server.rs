@@ -42,7 +42,7 @@ use wotgim_core::paths::{
 };
 use wotgim_core::pkg_index::{
     classify_tank_texture, clear_all_pkg_caches, game_art, is_camo_entry, is_hd_vehicle_pkg,
-    map_icon, resolve_attachment_assets, resolve_tank_textures, scan_camo_catalog,
+    map_icon, map_screen_icon, resolve_attachment_assets, resolve_tank_textures, scan_camo_catalog,
     scan_vehicle_catalog, vehicle_icon, CAMO_ENCODINGS,
 };
 use wotgim_core::replays::{
@@ -1419,6 +1419,37 @@ fn handle_get(
                 return send_json(stream, 404, &json!({"error": "Map preview unavailable"}), false, close);
             };
             let game_dir = cfg.get("game_dir").and_then(|v| v.as_str()).unwrap_or("");
+            if q("size") == "screen" {
+                if let Some((pkg, entry)) = map_screen_icon(game_dir, q("map")) {
+                    let texconv = state.app_root.join("tools").join("texconv.exe");
+                    let cache_key = format!("{pkg}|{entry}");
+                    static MAP_SCREEN_MEM: std::sync::OnceLock<Mutex<HashMap<String, Vec<u8>>>> =
+                        std::sync::OnceLock::new();
+                    let mem = MAP_SCREEN_MEM.get_or_init(|| Mutex::new(HashMap::new()));
+                    if let Ok(g) = mem.lock() {
+                        if let Some(hit) = g.get(&cache_key) {
+                            return send_bytes(stream, 200, "image/png", hit, Some("private, max-age=3600"), None, false, close);
+                        }
+                    }
+                    if let Ok(png) = render_archive_dds_png_with_texconv(
+                        0,
+                        &pkg,
+                        &entry,
+                        false,
+                        false,
+                        &[],
+                        Some(&texconv),
+                    ) {
+                        if let Ok(mut g) = mem.lock() {
+                            if g.len() > 24 {
+                                g.clear();
+                            }
+                            g.insert(cache_key, png.clone());
+                        }
+                        return send_bytes(stream, 200, "image/png", &png, Some("private, max-age=3600"), None, false, close);
+                    }
+                }
+            }
             if let Some((pkg, entry)) = map_icon(game_dir, q("map")) {
                 if let Ok(png) = cached_archive_png(&pkg, &entry) {
                     return send_bytes(stream, 200, "image/png", &png, Some("private, max-age=3600"), None, false, close);
