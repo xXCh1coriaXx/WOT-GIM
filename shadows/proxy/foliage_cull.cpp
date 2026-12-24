@@ -274,7 +274,16 @@ void Pass::AfterDraw(ID3D11DeviceContext* ctx) {
 }
 
 void Pass::AfterEnginePyramid(ID3D11Device* device, ID3D11DeviceContext* ctx) {
-    const bool captured = m_capturedThisFrame;
+    if (!m_capturedThisFrame) {
+        // No leaf draw since the last build. The game's second depth pyramid of a frame must keep the first one's
+        // result; one more without leaves is a new frame, and the result is out of date.
+        if (m_buildSkipped) {
+            m_pyramidValid = false;
+        }
+        m_buildSkipped = true;
+        return;
+    }
+    m_buildSkipped = false;
     m_capturedThisFrame = false;
     m_pyramidValid = false;
     if (!EnsurePipeline(device)) {
@@ -406,7 +415,7 @@ void Pass::AfterEnginePyramid(ID3D11Device* device, ID3D11DeviceContext* ctx) {
 
     const CullParams cp = {{static_cast<float>(usedW), static_cast<float>(usedH)}, static_cast<float>(m_levels), 0.0f};
     ctx->UpdateSubresource(m_cullParams, 0, nullptr, &cp, 0, 0);
-    if (captured && m_flagSrv) {  // this frame's view made this pyramid, tanks excluded
+    if (m_flagSrv) {  // this frame's view made this pyramid, tanks excluded
         m_pyramidViewProj = 1 - m_pyramidViewProj;
         m_pyramidValid = true;
         m_pyramidMs = GetTickCount64();
