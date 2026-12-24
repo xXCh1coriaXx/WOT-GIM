@@ -129,11 +129,11 @@ class ParticleOverrideConflictTests(unittest.TestCase):
                 zf.writestr(member if name != "other.wotmod" else "res/readme.txt", b"x")
         (mods / "broken.wotmod").write_bytes(b"not a zip")
         self.assertEqual(core.particle_override_conflicts(str(mods)), ["WOT-GIM-particles-v2-EU.wotmod"])
-        loose = Path(tmp) / "res_mods" / "2.4.2.1" / core.SHADER_MEMBERS["particle_optimization"][1]
+        loose = Path(tmp) / "res_mods" / "2.4.2.1" / core.SHADER_MEMBERS["particle_optimization"][0]
         loose.parent.mkdir(parents=True)
         loose.write_bytes(b"x")
         self.assertEqual(core.particle_override_conflicts(str(mods))[1],
-                         "res_mods/" + core.SHADER_MEMBERS["particle_optimization"][1])
+                         "res_mods/" + core.SHADER_MEMBERS["particle_optimization"][0])
         self.assertEqual(core.particle_override_conflicts(""), [])
         self.assertEqual(core.particle_override_conflicts(str(Path(tmp) / "missing")), [])
 
