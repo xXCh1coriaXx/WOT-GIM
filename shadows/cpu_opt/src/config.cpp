@@ -78,6 +78,10 @@ static void ParseIniFile(const wchar_t* iniPath) {
             double d = atof(val);
             if (d >= 0.0 && d <= 100.0) g_cfg.profileStartMs = d;
         }
+        else if (_stricmp(key, "ProfileFromFrame") == 0) {
+            int n = atoi(val);
+            if (n >= 0) g_cfg.profileFromFrame = n;
+        }
         else if (_stricmp(key, "TimerRes05ms") == 0) g_cfg.timerRes05ms = ParseBoolVal(val);
         else if (_stricmp(key, "DisableEcoQoS") == 0) g_cfg.disableEcoQoS = ParseBoolVal(val);
         else if (_stricmp(key, "PinThreads") == 0) g_cfg.pinThreads = ParseBoolVal(val);

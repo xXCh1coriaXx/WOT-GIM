@@ -222,6 +222,8 @@ def run_profiler_test(zig: Path, tmp: Path) -> None:
     frames: dict[int, list[dict]] = {}
     for sample in samples:
         frames.setdefault(sample["frame"], []).append(sample)
+    if min(frames) < 60:
+        raise RuntimeError("frames before ProfileFromFrame were sampled")
     for frame, items in frames.items():
         main = [s for s in items if s["role"] == "main"]
         if not main or max(s["elapsed_ms"] for s in items) < 8.5:

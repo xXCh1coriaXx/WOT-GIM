@@ -214,6 +214,7 @@ static DWORD WINAPI ProfilerThread(LPVOID) {
     const double threshMs = GetCpuOptConfig().spikeThresholdMs;
     const double startCfg = GetCpuOptConfig().profileStartMs;
     const double startMs = (startCfg > 0.0 && startCfg < threshMs) ? startCfg : threshMs;
+    const uint64_t fromFrame = static_cast<uint64_t>(GetCpuOptConfig().profileFromFrame);
     const uint64_t freq = GetQpcFreq();
     const double invFreqMs = (freq > 0) ? (1000.0 / static_cast<double>(freq)) : 0.0;
 
@@ -249,8 +250,7 @@ static DWORD WINAPI ProfilerThread(LPVOID) {
 
         uint64_t wStart = GetCurrentFrameWorkStartQpc();
         uint64_t fIdx = GetFrameCount();
-        // Skip initial map loading & countdown (first ~4500 frames)
-        if (wStart == 0 || fIdx < 4500) continue;
+        if (wStart == 0 || fIdx < fromFrame) continue;
 
         LARGE_INTEGER now;
         QueryPerformanceCounter(&now);
