@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- **Extended scenery detail** costs less processor time: the shadow index it enlarges is filled with a faster loop, with identical shadows. In two replays each way on one PC, a frame took 5.05 ms instead of 5.32 ms to prepare (4.42 ms with the option off).
+- **Extended scenery detail** (not yet compared by eye in a battle) costs less processor time: the shadow index it enlarges is filled with a faster loop, with identical shadows. In two replays each way on one PC, a frame took 5.05 ms instead of 5.32 ms to prepare (4.42 ms with the option off).
 - **Development:** the spike profiler (`Profile=1`) also samples the TBB worker threads, and `ProfileFromFrame` lets it record the start of a battle.
 - **Shader fixes and speed** (not yet tried in game; measured on one saved frame at 2560×1440):
   - **Faster bushes** skipped no leaves in that frame, because the game builds its depth picture twice and the second build threw the result away. It now keeps the result.
