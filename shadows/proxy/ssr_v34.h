@@ -7,7 +7,7 @@
 #include <d3d11.h>
 #include <stdint.h>
 
-// SSR v3.4 (SSR-020): unified Water + Ice/Glossy SSR with fused compute filters and
+// SSR v3.5 (SSR-020): unified Water + Ice/Glossy SSR with fused compute filters and
 // receiver-driven water recovery. Replaces legacy SSR v2.7, SSR v3.1, and water_planar.
 // - Trace & Resolve: fast fixed-point distance march + midpoint refinement + outer-2% edgeFade64
 //   + virtual-depth temporal resolve with receiver clip.w disocclusion check.

@@ -127,6 +127,7 @@ import { getGraphicsSchema, programOptionKeys, shadowInt } from "./graphics_sche
     "particle_optimization",
     "fast_taa",
     "foliage_cull",
+    "ssr_water_shader",
   ]);
 
   // Once, at start: neutral tier badges (plus amber Experimental badge) after each option's name.
@@ -234,6 +235,13 @@ import { getGraphicsSchema, programOptionKeys, shadowInt } from "./graphics_sche
         showHint(opt.hint_id, missingReq ? (opt.dependency_hint || "") : vHint);
       }
     }
+  }
+
+  // Better reflections does nothing without its parts, so switching it on starts with the two reflection parts.
+  export function enableReflectionParts() {
+    const parts = ["shSsrSurfaces", "shSsrWater", "shWaterSurface"].map((id) => $(id));
+    if (parts.some((el) => el.checked)) return;
+    parts[0].checked = parts[1].checked = true;
   }
 
   export function collectShadowsConfig() {

@@ -974,7 +974,8 @@ int MaxRed(ID3D11Device* device, ID3D11DeviceContext* ctx, ID3D11Texture2D* text
 // stock filter draws per target never reach the reflection mips (poisoned scratch and target mips 1..3), state
 // restoration, odd-resolution resize, non-UAV fallback and clean COM release. The game calls ClearState at the end
 // of every frame: history must survive that, and only that (build_proxy.py checks the log).
-int CheckSsrV34(PFN_D3D11CreateDevice pCreateDevice, PFN_D3DCompile pD3DCompile, const wchar_t* folder, bool enabled) {
+int CheckSsrV34(PFN_D3D11CreateDevice pCreateDevice, PFN_D3DCompile pD3DCompile, const wchar_t* folder, int parts) {
+    const bool enabled = parts != 0;  // bit 0: ice and glossy surfaces, bit 1: water recovery
     const D3D_FEATURE_LEVEL level = D3D_FEATURE_LEVEL_11_0;
     ID3D11Device* device = nullptr;
     ID3D11DeviceContext* ctx = nullptr;
@@ -989,9 +990,9 @@ int CheckSsrV34(PFN_D3D11CreateDevice pCreateDevice, PFN_D3DCompile pD3DCompile,
         swprintf(path, MAX_PATH, L"%ls\\%ls.dxbc", folder, names[i]);
         uint8_t* bytes = nullptr;
         size_t size = 0;
-        CHECK(ReadFileBytes(path, &bytes, &size), "Could not read SSR v3.4 bytecode");
+        CHECK(ReadFileBytes(path, &bytes, &size), "Could not read SSR v3.5 bytecode");
         CHECK_HR(pD3DCompile ? device->CreatePixelShader(bytes, size, nullptr, &ps[i]) : E_FAIL,
-                 "CreatePixelShader(SSR v3.4) failed");
+                 "CreatePixelShader(SSR v3.5) failed");
         std::free(bytes);
     }
 
@@ -1100,7 +1101,8 @@ int CheckSsrV34(PFN_D3D11CreateDevice pCreateDevice, PFN_D3DCompile pD3DCompile,
             }
             return 0;
         };
-        auto filterChain = [&](ID3D11Texture2D* target, ID3D11Texture2D* scratch, DXGI_FORMAT fmt, const char* what) -> int {
+        auto filterChain = [&](ID3D11Texture2D* target, ID3D11Texture2D* scratch, DXGI_FORMAT fmt, const char* what,
+                               bool replaced) -> int {
             CHECK(poisonMips(target, fmt) == 0 && poisonMips(scratch, fmt) == 0, "poison mips");
             for (UINT m = 1; m < 4 && m < mips; ++m) {
                 // {shader, from scratch?, source mip}: down, copy, blur H, blur V.
@@ -1138,6 +1140,12 @@ int CheckSsrV34(PFN_D3D11CreateDevice pCreateDevice, PFN_D3DCompile pD3DCompile,
                     if (red > 1.0f) std::fprintf(stderr, "%s mip %u: red %.2f\n", what, m, red);
                     CHECK(red <= 1.0f, "A stock filter draw reached a reflection mip (poison leaked)");
                 }
+            }
+            if (mips >= 4) {
+                // Only the game's own draws write the scratch: it stays poisoned when ours replace them.
+                float red = 0;
+                if (int rc = MaxRed(device, ctx, scratch, 1, &red)) return rc;
+                CHECK((red > 1.0f) == (replaced && expectUav), "The wrong filter ran for a switched-off part");
             }
             return 0;
         };
@@ -1179,7 +1187,7 @@ int CheckSsrV34(PFN_D3D11CreateDevice pCreateDevice, PFN_D3DCompile pD3DCompile,
         ctx->Draw(3, 0);
         ID3D11PixelShader* boundPs = nullptr;
         ctx->PSGetShader(&boundPs, nullptr, nullptr);
-        CHECK(boundPs == ps[1], "Proxy did not restore SSR v3.4 trace PS");
+        CHECK(boundPs == ps[1], "Proxy did not restore SSR v3.5 trace PS");
         SafeRelease(boundPs);
         ID3D11ComputeShader* boundCs = nullptr;
         ID3D11UnorderedAccessView* boundUav = nullptr;
@@ -1208,7 +1216,7 @@ int CheckSsrV34(PFN_D3D11CreateDevice pCreateDevice, PFN_D3DCompile pD3DCompile,
 
         // 4. SSR filter mips 1..3, with the trace hits as scratch (as in the game)
         ctx->PSSetShaderResources(0, 12, nullSrvs);
-        if (int rc = filterChain(tSsr, tHits, DXGI_FORMAT_R16G16B16A16_FLOAT, "SSR")) return rc;
+        if (int rc = filterChain(tSsr, tHits, DXGI_FORMAT_R16G16B16A16_FLOAT, "SSR", (parts & 1) != 0)) return rc;
 
         // 5. ObserveLitTarget (water_base half-res R11G11B10F with full-res lit scene at t0)
         ctx->PSSetShaderResources(0, 12, nullSrvs);
@@ -1219,7 +1227,7 @@ int CheckSsrV34(PFN_D3D11CreateDevice pCreateDevice, PFN_D3DCompile pD3DCompile,
         ctx->PSSetShaderResources(0, 1, &sLit);
         ctx->Draw(3, 0);
         ctx->PSSetShaderResources(0, 1, nullSrvs);
-        CHECK(refs(sLit) == litRefs + (enabled ? 1 : 0), "Proxy did not keep the full-resolution lit scene for the water merge");
+        CHECK(refs(sLit) == litRefs + ((parts & 2) ? 1 : 0), "Proxy did not keep the full-resolution lit scene for the water merge");
 
         // 6. Water merge
         ctx->PSSetShaderResources(0, 12, nullSrvs);
@@ -1244,7 +1252,7 @@ int CheckSsrV34(PFN_D3D11CreateDevice pCreateDevice, PFN_D3DCompile pD3DCompile,
         ctx->PSSetShaderResources(0, 12, nullSrvs);
         ctx->OMSetRenderTargets(0, nullptr, nullptr);
         if (enabled) ctx->ClearRenderTargetView(rWater0, black);  // merge ran on zero constants
-        if (int rc = filterChain(tWater, tWaterPong, DXGI_FORMAT_R11G11B10_FLOAT, "water")) return rc;
+        if (int rc = filterChain(tWater, tWaterPong, DXGI_FORMAT_R11G11B10_FLOAT, "water", (parts & 2) != 0)) return rc;
 
         ctx->OMSetRenderTargets(0, nullptr, nullptr);
         ctx->PSSetShaderResources(0, 12, nullSrvs);
@@ -1255,8 +1263,8 @@ int CheckSsrV34(PFN_D3D11CreateDevice pCreateDevice, PFN_D3DCompile pD3DCompile,
         SafeRelease(sLit); SafeRelease(rLit); SafeRelease(tLit);
         SafeRelease(sSsr); SafeRelease(rSsr1); SafeRelease(rSsr0);
         ULONG ssrRc = tSsr->Release(); tSsr = nullptr;
-        CHECK(ssrRc == 0, "ClearState() did not release SSR v3.4 borrowed ssr target");
-        CHECK(waterRc == 0, "ClearState() did not release SSR v3.4 borrowed water target");
+        CHECK(ssrRc == 0, "ClearState() did not release SSR v3.5 borrowed ssr target");
+        CHECK(waterRc == 0, "ClearState() did not release SSR v3.5 borrowed water target");
         SafeRelease(sPrevCol); SafeRelease(rPrevCol); SafeRelease(tPrevCol);
         SafeRelease(sHits); SafeRelease(rHits); SafeRelease(tHits);
         SafeRelease(sGb1); SafeRelease(rGb1); SafeRelease(tGb1);
@@ -1287,7 +1295,29 @@ int CheckSsrV34(PFN_D3D11CreateDevice pCreateDevice, PFN_D3DCompile pD3DCompile,
     for (auto*& s : ps) SafeRelease(s);
     SafeRelease(ctx);
     SafeRelease(device);
-    std::printf("[PASS] SSR v3.4 (SSRv34=%d): UAV injection, fused filters, merge, resize & fallback verified\n", enabled ? 1 : 0);
+    std::printf("[PASS] SSR v3.5 (parts=%d): UAV injection, fused filters, merge, resize & fallback verified\n", parts);
+    return 0;
+}
+
+// Creates count stock water surface shaders through the proxy. The log carries the rest (build_proxy.py checks it).
+int CheckWaterSurface(PFN_D3D11CreateDevice pCreateDevice, const wchar_t* folder, int count) {
+    const D3D_FEATURE_LEVEL level = D3D_FEATURE_LEVEL_11_0;
+    ID3D11Device* device = nullptr;
+    CHECK_HR(pCreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, &level, 1, D3D11_SDK_VERSION, &device,
+                           nullptr, nullptr), "D3D11CreateDevice(WARP) failed");
+    for (int i = 0; i < count; ++i) {
+        wchar_t path[MAX_PATH];
+        swprintf(path, MAX_PATH, L"%ls\\water_%d.dxbc", folder, i);
+        uint8_t* bytes = nullptr;
+        size_t size = 0;
+        CHECK(ReadFileBytes(path, &bytes, &size), "Could not read water surface bytecode");
+        ID3D11PixelShader* shader = nullptr;
+        CHECK_HR(device->CreatePixelShader(bytes, size, nullptr, &shader), "CreatePixelShader(water surface) failed");
+        CHECK(shader->Release() == 0, "The water surface shader leaked");
+        std::free(bytes);
+    }
+    SafeRelease(device);
+    std::printf("[PASS] %d water surface shaders created\n", count);
     return 0;
 }
 
@@ -1747,6 +1777,8 @@ int main(int argc, char** argv) {
     int checkFastTaa = -1;
     wchar_t fastTaaPathBuf[MAX_PATH]{};
     int checkSsrV34 = -1;
+    int checkWaterSurface = -1;
+    wchar_t waterPathBuf[MAX_PATH]{};
     wchar_t ssrV34PathBuf[MAX_PATH]{};
     wchar_t cinemaPathBuf[MAX_PATH]{};
     const wchar_t* cinemaPath = nullptr;
@@ -1781,6 +1813,10 @@ int main(int argc, char** argv) {
             int n = MultiByteToWideChar(CP_UTF8, 0, argv[++i], -1, ssrV34PathBuf, MAX_PATH);
             CHECK(n > 0, "Invalid --check-ssr-v34 folder");
             checkSsrV34 = std::atoi(argv[++i]);
+        } else if (std::strcmp(argv[i], "--check-water-surface") == 0 && i + 2 < argc) {
+            int n = MultiByteToWideChar(CP_UTF8, 0, argv[++i], -1, waterPathBuf, MAX_PATH);
+            CHECK(n > 0, "Invalid --check-water-surface folder");
+            checkWaterSurface = std::atoi(argv[++i]);
         } else if (std::strcmp(argv[i], "--check-foliage-cull") == 0 && i + 2 < argc) {
             int n = MultiByteToWideChar(CP_UTF8, 0, argv[++i], -1, foliagePathBuf, MAX_PATH);
             CHECK(n > 0, "Invalid --check-foliage-cull folder");
@@ -1867,7 +1903,11 @@ int main(int argc, char** argv) {
     }
 
     if (checkSsrV34 >= 0) {
-        return CheckSsrV34(pCreateDevice, pD3DCompile, ssrV34PathBuf, checkSsrV34 != 0);
+        return CheckSsrV34(pCreateDevice, pD3DCompile, ssrV34PathBuf, checkSsrV34);
+    }
+
+    if (checkWaterSurface >= 0) {
+        return CheckWaterSurface(pCreateDevice, waterPathBuf, checkWaterSurface);
     }
 
     if (checkFoliageCull >= 0) {

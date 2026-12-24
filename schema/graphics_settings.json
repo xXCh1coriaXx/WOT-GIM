@@ -51,7 +51,58 @@
       "dom_id": "shSSR",
       "hint_id": "shSSRHint",
       "dependency_hint": "Turn on High-resolution shadows first.",
-      "label": "Better reflections (SSR v3.4)"
+      "label": "Better reflections (SSR v3.5)"
+    },
+    {
+      "key": "ssr_surface_reflections",
+      "type": "bool",
+      "default": false,
+      "tier": "program",
+      "group": "native_shadow",
+      "client_specific": true,
+      "affects_core_sig": false,
+      "requires": [
+        "screen_space_reflections"
+      ],
+      "shader_members": [],
+      "dom_id": "shSsrSurfaces",
+      "hint_id": "shSsrSurfacesHint",
+      "dependency_hint": "Turn on Better reflections first.",
+      "label": "Ice & glossy surface reflections"
+    },
+    {
+      "key": "ssr_water_reflections",
+      "type": "bool",
+      "default": false,
+      "tier": "program",
+      "group": "native_shadow",
+      "client_specific": true,
+      "affects_core_sig": false,
+      "requires": [
+        "screen_space_reflections"
+      ],
+      "shader_members": [],
+      "dom_id": "shSsrWater",
+      "hint_id": "shSsrWaterHint",
+      "dependency_hint": "Turn on Better reflections first.",
+      "label": "Water reflections & shoreline recovery"
+    },
+    {
+      "key": "ssr_water_shader",
+      "type": "bool",
+      "default": false,
+      "tier": "program",
+      "group": "native_shadow",
+      "client_specific": true,
+      "affects_core_sig": false,
+      "requires": [
+        "screen_space_reflections"
+      ],
+      "shader_members": [],
+      "dom_id": "shWaterSurface",
+      "hint_id": "shWaterSurfaceHint",
+      "dependency_hint": "Turn on Better reflections first.",
+      "label": "Enhanced water surface, waves & foam"
     },
     {
       "key": "water_effects",

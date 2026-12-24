@@ -21,6 +21,7 @@ from unified.core.schema import (
     NATIVE_FEATURE_KEYS,
     SCALE_CHOICES,
     UPSCALE_MODES,
+    normalize_reflections,
     repair_shadows,
 )
 
@@ -32,12 +33,7 @@ def _normalize_shadows_dict(raw: Any) -> Dict[str, Any]:
         # Old proxy INIs implicitly enabled focus whenever the atlas was installed.
         if "sniper_shadow_focus" not in raw:
             shadows["sniper_shadow_focus"] = bool(shadows["universal_atlas"])
-        # Legacy SSR v2.7 / v3.1 keys migrate to the single proxy SSR v3.4 switch (requires universal_atlas).
-        if raw.get("ssr_v2") is True or raw.get("ssr_v3") is True:
-            shadows["screen_space_reflections"] = True
-        shadows["screen_space_reflections"] = bool(
-            shadows["screen_space_reflections"] and shadows["universal_atlas"]
-        )
+        normalize_reflections(raw, shadows)
         if raw.get("profile") == "stock":
             shadows.update(dict.fromkeys(NATIVE_FEATURE_KEYS, False))
     return shadows

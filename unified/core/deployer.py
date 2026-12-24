@@ -152,6 +152,9 @@ def apply_native_profile(game_dir: str, config: Dict[str, Any], out_dir: str = D
         taa_sharpness=shadow_int(shadows, "taa_sharpness"),
         foliage_cull=bool(shadows.get("foliage_cull", False)),
         ssr_v34=bool(shadows.get("screen_space_reflections", False)),
+        ssr_surfaces=bool(shadows.get("ssr_surface_reflections", False)),
+        ssr_water_rec=bool(shadows.get("ssr_water_reflections", False)),
+        water_surface=bool(shadows.get("ssr_water_shader", False)),
         cpu_opt=bool(shadows.get("cpu_opt", False)),
         log_level=1 if shadows.get("diagnostic_logs", True) else 0,
     )

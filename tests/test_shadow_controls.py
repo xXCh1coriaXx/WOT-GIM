@@ -1,5 +1,6 @@
 """Shadow/native control semantics: config migration, core toggles, native settings, proxy ini ownership."""
 
+import itertools
 import json
 import os
 import sys
@@ -76,6 +77,20 @@ class NormalizeShadowsTests(unittest.TestCase):
                                 self.assertNotIn("ssr_v2", got)
                                 self.assertNotIn("ssr_v3", got)
                                 self.assertEqual(normalize(got), got)
+
+    def test_reflection_parts_follow_their_parent_and_old_profiles_keep_both_kinds(self):
+        from unified.core.migrations import _normalize_shadows_dict
+
+        parts = ("ssr_surface_reflections", "ssr_water_reflections", "ssr_water_shader")
+        for normalize in (core.normalize_shadows, _normalize_shadows_dict):
+            old = normalize({"screen_space_reflections": True, "universal_atlas": True})
+            self.assertEqual([old[part] for part in parts], [True, True, False])
+            for parent in (False, True):
+                for values in itertools.product((False, True), repeat=3):
+                    with self.subTest(normalize=normalize.__name__, parent=parent, values=values):
+                        got = normalize({"screen_space_reflections": parent, "universal_atlas": True, **dict(zip(parts, values))})
+                        self.assertEqual(tuple(got[part] for part in parts), values if parent else (False,) * 3)
+                        self.assertEqual(normalize(got), got)
 
     def test_removed_settings_are_dropped(self):
         old = {"profile": "universal", "cpu_io_tuning": True, "frame_pacing": True, "p_cores_only": True,

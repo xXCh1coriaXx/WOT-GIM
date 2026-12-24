@@ -263,6 +263,9 @@ BOOL CALLBACK InitOnceCallback(PINIT_ONCE /*initOnce*/, PVOID param, PVOID* /*co
         g_config.taaSharpness = sharpness > 10 ? 10 : sharpness;
         g_config.taaJitter16 = GetPrivateProfileIntW(L"ShadowProxy", L"TAAJitter", 4, iniPath) == 16;
         g_config.ssrV34 = GetPrivateProfileIntW(L"ShadowProxy", L"SSRv34", 0, iniPath) != 0;
+        g_config.ssrSurfaces = GetPrivateProfileIntW(L"ShadowProxy", L"SSRSurfaces", 1, iniPath) != 0;
+        g_config.ssrWaterRec = GetPrivateProfileIntW(L"ShadowProxy", L"SSRWaterRec", 1, iniPath) != 0;
+        g_config.waterSurface = GetPrivateProfileIntW(L"ShadowProxy", L"WaterSurfaceShader", 0, iniPath) != 0;
         g_config.foliageCull = GetPrivateProfileIntW(L"ShadowProxy", L"FoliageOcclusionCull", 0, iniPath) != 0;
         wchar_t list[512] = {};
         GetPrivateProfileStringW(L"ShadowProxy", L"FrontCullCasterVS", L"", list, 512, iniPath);
@@ -317,7 +320,7 @@ BOOL CALLBACK InitOnceCallback(PINIT_ONCE /*initOnce*/, PVOID param, PVOID* /*co
     if (shaderDir[0]) shader_override::Load(shaderDir);
     ProxyLog(
         1,
-        "Config: Enabled=%d, BinaryPatch=%d, AtlasScale=%u, TreeAtlasScale=%u, SceneryDistanceDetail=%d, UpgradeDepth32=%d, DepthBiasScale=%.2f, SlopeBiasScale=%.2f, CasterBiasScale=%.2f, CasterFixedBiasCancel=%.6f, DynamicShadowDistance=%.1f, TreeShadowDistance=%.1f, OwnTankSSS=%d, FastTAA=%d, TAASharpness=%u, TAAJitter=%d, SSRv34=%d, SniperShadowFocus=%d, FoliageOcclusionCull=%d, WrapAllCallers=%d, LogLevel=%d",
+        "Config: Enabled=%d, BinaryPatch=%d, AtlasScale=%u, TreeAtlasScale=%u, SceneryDistanceDetail=%d, UpgradeDepth32=%d, DepthBiasScale=%.2f, SlopeBiasScale=%.2f, CasterBiasScale=%.2f, CasterFixedBiasCancel=%.6f, DynamicShadowDistance=%.1f, TreeShadowDistance=%.1f, OwnTankSSS=%d, FastTAA=%d, TAASharpness=%u, TAAJitter=%d, SSRv34=%d, SSRSurfaces=%d, SSRWaterRec=%d, WaterSurfaceShader=%d, SniperShadowFocus=%d, FoliageOcclusionCull=%d, WrapAllCallers=%d, LogLevel=%d",
         g_config.enabled ? 1 : 0,
         g_config.binaryPatch ? 1 : 0,
         g_config.atlasScale,
@@ -335,6 +338,9 @@ BOOL CALLBACK InitOnceCallback(PINIT_ONCE /*initOnce*/, PVOID param, PVOID* /*co
         g_config.taaSharpness,
         g_config.taaJitter16 ? 16 : 4,
         g_config.ssrV34 ? 1 : 0,
+        g_config.ssrSurfaces ? 1 : 0,
+        g_config.ssrWaterRec ? 1 : 0,
+        g_config.waterSurface ? 1 : 0,
         g_config.sniperShadowFocus ? 1 : 0,
         g_config.foliageCull ? 1 : 0,
         g_config.wrapAllCallers ? 1 : 0,

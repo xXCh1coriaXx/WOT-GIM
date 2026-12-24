@@ -54,7 +54,7 @@ Sharper tank textures, deeper shadows, cleaner reflections, smoother frame times
     </td>
     <td width="50%" valign="top">
       <strong>🌊 Reflections, Water &amp; Terrain</strong><br />
-      Cleaner, faster screen-space reflections (<strong>SSR v3.4</strong> for water and glossy ice), multi-tank water wakes, and smoother RU-client terrain blending.
+      Cleaner, faster screen-space reflections (<strong>SSR v3.5</strong> for water and glossy ice), multi-tank water wakes, and smoother RU-client terrain blending.
     </td>
   </tr>
   <tr>
@@ -166,7 +166,7 @@ Click **Standard (.wotmod only)** on the Graphics page to disable all Game progr
 | <!--opt:exe_shadow_patch-->**Longer shadow distance** | Tank and dynamic shadows reach **600 m** with stable cascade fit. | Small FPS cost at long distances. |
 | <!--opt:extend_shadow_detail-->**Sharper distant shadows** | Keeps shadows crisp further away. | Requires *Longer shadow distance*. |
 | <!--opt:sniper_shadow_focus-->**Adaptive sniper shadows** | Shifts shadow focus smoothly as you aim; cleans up dead-tank shadows while zoomed. | Requires *High-resolution shadows*. |
-| <!--opt:screen_space_reflections-->**Better reflections (SSR v3.4)** | Replaces water & glossy-ice SSR with receiver-assisted tracing, fused pyramid filtering, and edge-to-edge coverage at lower GPU cost than stock SSR. | Requires *High-resolution shadows*. |
+| <!--opt:screen_space_reflections-->**Better reflections (SSR v3.5)** | Three parts you can switch separately: ice & glossy surfaces, water with shoreline recovery, and (off by default) a new water surface with finer waves, real foam detail, and clearer shallows. | Requires *High-resolution shadows*. |
 | <!--opt:cpu_opt-->**CPU & frame-time optimizer** | `win64\version.dll` (V18): P-core pinning, `TbbThreads=4`, async Wwise sound banks, `O(N)` GFx playlist rebuild, Py2.7 caching, and UI spike pacing. | On by default for new profiles; off in Safe Mode (`-safe`). |
 
 ### Experimental Options (Off by Default)

@@ -75,6 +75,17 @@ def repair_shadows(raw: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
+def normalize_reflections(raw: Dict[str, Any], shadows: Dict[str, Any]) -> None:
+    """Better reflections needs the shadow proxy, and its parts need Better reflections. Profiles from before the
+    parts existed (and from SSR v2.7 / v3.1) had both kinds of reflections and the game's water surface."""
+    legacy = raw.get("ssr_v2") is True or raw.get("ssr_v3") is True
+    on = bool((shadows["screen_space_reflections"] or legacy) and shadows["universal_atlas"])
+    shadows["screen_space_reflections"] = on
+    for part in ("ssr_surface_reflections", "ssr_water_reflections"):
+        shadows[part] = on and (shadows[part] or part not in raw)
+    shadows["ssr_water_shader"] = on and shadows["ssr_water_shader"]
+
+
 # Config & texture exports
 _MODELS = CONFIG_TEXTURE_SCHEMA["fixed_models"]
 DEFAULT_AM_MODEL: str = str(_MODELS["am"])

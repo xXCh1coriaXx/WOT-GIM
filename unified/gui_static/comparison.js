@@ -104,8 +104,6 @@ const SSR_V34_SCENES = [
 function setComparisonLabels(mode) {
   const taa = mode === "taa";
   const ssr = mode === "ssr";
-  $("comparisonSsrLabel").hidden = true;
-  $("comparisonSsrSourceLabel").hidden = true;
   $("comparisonMipLabel").hidden = taa || ssr;
 
   let left = "Original";

@@ -439,12 +439,25 @@ def _logs_match(log_level: Any, shadows_cfg: Dict[str, Any]) -> bool:
     return on == bool(shadows_cfg.get("diagnostic_logs", True))
 
 
+# Setting -> field of the proxy INI. The proxy ignores the parts unless SSRv34 is on.
+_REFLECTION_INI = {
+    "screen_space_reflections": "ssr_v34",
+    "ssr_surface_reflections": "ssr_surfaces",
+    "ssr_water_reflections": "ssr_water_rec",
+    "ssr_water_shader": "water_surface",
+}
+
+
+def _reflections_on(ini: Any, key: str) -> bool:
+    return bool(getattr(ini, "ssr_v34", False) and getattr(ini, _REFLECTION_INI[key], False))
+
+
 def _proxy_detail_matches(ini: Any, shadows_cfg: Dict[str, Any]) -> bool:
     return (bool(getattr(ini, "own_tank_sss", False)) == bool(shadows_cfg.get("own_tank_sss", False))
             and bool(getattr(ini, "fast_taa", False)) == bool(shadows_cfg.get("fast_taa", False))
             and int(getattr(ini, "taa_sharpness", 0)) == shadow_int(shadows_cfg, "taa_sharpness")
             and bool(getattr(ini, "foliage_cull", False)) == bool(shadows_cfg.get("foliage_cull", False))
-            and bool(getattr(ini, "ssr_v34", False)) == bool(shadows_cfg.get("screen_space_reflections", False))
+            and all(_reflections_on(ini, key) == bool(shadows_cfg.get(key, False)) for key in _REFLECTION_INI)
             and bool(getattr(ini, "sniper_shadow_focus", True)) ==
             bool(shadows_cfg.get("sniper_shadow_focus", shadows_cfg.get("universal_atlas", False))))
 
@@ -492,9 +505,9 @@ def _native_feature_presence(
         present = bool(ini_usable and ini.enabled and getattr(ini, key, False))
         effect = bool(recognized and ini is not None and ini.enabled and getattr(ini, key, False))
         return present, effect or present
-    if key == "screen_space_reflections":
-        present = bool(ini_usable and ini.enabled and getattr(ini, "ssr_v34", False))
-        effect = bool(recognized and ini is not None and ini.enabled and getattr(ini, "ssr_v34", False))
+    if key in _REFLECTION_INI:
+        present = bool(ini_usable and ini.enabled and _reflections_on(ini, key))
+        effect = bool(recognized and ini is not None and ini.enabled and _reflections_on(ini, key))
         return present, effect or present
     if key == "cpu_opt":
         full = bool(facts.get("current_cpu_opt") and facts.get("cpu_opt_ini_ok"))

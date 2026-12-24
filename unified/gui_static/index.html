@@ -309,15 +309,50 @@
               <label class="option-main">
                 <input type="checkbox" role="switch" id="shSSR" aria-describedby="shSSRDesc shSSRHint" />
                 <span class="option-text">
-                  <strong>Better reflections (SSR v3.4)</strong>
-                  <span class="option-desc" id="shSSRDesc">Replaces screen-space reflections on water and glossy ice with receiver-assisted tracing, fused pyramid filtering, and edge-to-edge coverage at lower GPU cost than stock SSR. <span class="option-cost option-dep">Needs High-resolution shadows.</span></span>
+                  <strong>Better reflections (SSR v3.5)</strong>
+                  <span class="option-desc" id="shSSRDesc">Cleaner reflections and water at a lower GPU cost than the game's own. Choose the parts you want below. <span class="option-cost option-dep">Needs High-resolution shadows.</span></span>
                   <small class="field-hint warn" id="shSSRHint" hidden></small>
                 </span>
               </label>
               <div class="sh-state" data-sh-state="screen_space_reflections"></div>
+              <div class="option-parts" role="group" aria-label="Parts of Better reflections">
+                <div class="option" data-option="ssr_surface_reflections">
+                  <label class="option-main">
+                    <input type="checkbox" role="switch" id="shSsrSurfaces" aria-describedby="shSsrSurfacesDesc shSsrSurfacesHint" />
+                    <span class="option-text">
+                      <strong>Ice &amp; glossy surface reflections</strong>
+                      <span class="option-desc" id="shSsrSurfacesDesc">Sharper reflections on frozen lakes, wet ground and other glossy surfaces, right up to the screen edge.</span>
+                      <small class="field-hint warn" id="shSsrSurfacesHint" hidden></small>
+                    </span>
+                  </label>
+                  <div class="sh-state" data-sh-state="ssr_surface_reflections"></div>
+                </div>
+                <div class="option" data-option="ssr_water_reflections">
+                  <label class="option-main">
+                    <input type="checkbox" role="switch" id="shSsrWater" aria-describedby="shSsrWaterDesc shSsrWaterHint" />
+                    <span class="option-text">
+                      <strong>Water reflections &amp; shoreline recovery</strong>
+                      <span class="option-desc" id="shSsrWaterDesc">Fills the gaps in water reflections near shores, bridges and tanks. Off: the game's own water reflections.</span>
+                      <small class="field-hint warn" id="shSsrWaterHint" hidden></small>
+                    </span>
+                  </label>
+                  <div class="sh-state" data-sh-state="ssr_water_reflections"></div>
+                </div>
+                <div class="option" data-option="ssr_water_shader">
+                  <label class="option-main">
+                    <input type="checkbox" role="switch" id="shWaterSurface" aria-describedby="shWaterSurfaceDesc shWaterSurfaceHint" />
+                    <span class="option-text">
+                      <strong>Enhanced water surface, waves &amp; foam</strong>
+                      <span class="option-desc" id="shWaterSurfaceDesc">Experimental. Finer waves, foam with real detail, clearer shallow water and steadier reflections. Each map keeps its own water color and murkiness.</span>
+                      <small class="field-hint warn" id="shWaterSurfaceHint" hidden></small>
+                    </span>
+                  </label>
+                  <div class="sh-state" data-sh-state="ssr_water_shader"></div>
+                </div>
+              </div>
               <div class="option-sub">
                 <button class="btn btn-secondary btn-sm" type="button" id="compareSsr" aria-haspopup="dialog">Compare reflections</button>
-                <small class="muted">Compare the water reflection layer on captured frames. Gray shows where the game uses its fallback.</small>
+                <small class="muted">Compare the finished picture on captured frames.</small>
               </div>
             </div>
             <p class="hint">Keep SSR enabled in the game.</p>
@@ -1047,17 +1082,6 @@
             <option value="split">Split</option>
             <option value="vanilla">Original</option>
             <option value="upscaled">Sharper</option>
-          </select>
-        </label>
-        <label id="comparisonSsrLabel" hidden>Compare
-          <select id="comparisonSsr">
-            <option value="v34">Stock vs SSR v3.4</option>
-          </select>
-        </label>
-        <label id="comparisonSsrSourceLabel" hidden>Preview
-          <select id="comparisonSsrSource">
-            <option value="layer">Water SSR only</option>
-            <option value="scene">Scene with captured history</option>
           </select>
         </label>
         <label id="comparisonMipLabel">Built mip

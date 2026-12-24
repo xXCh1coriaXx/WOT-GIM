@@ -1,8 +1,11 @@
 """Build, verify, test, and install the Phase 2 d3d11.dll shadow-atlas proxy."""
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
+import ctypes
 from hashlib import sha256
 from io import BytesIO
+from itertools import accumulate
 import json
 import os
 from pathlib import Path
@@ -196,8 +199,6 @@ def run_cmd(cmd: list[str], *, env: dict[str, str] | None = None, cwd: Path | No
 
 def compile_hlsl(source: bytes, entry: str, profile: str, name: str) -> bytes:
     """DXBC for one entry point, from the system's d3dcompiler_47.dll (optimisation level 3)."""
-    import ctypes  # noqa: PLC0415
-
     from shadows.asm_kernel import _blob_bytes  # noqa: PLC0415
 
     code, errors = ctypes.c_void_p(), ctypes.c_void_p()
@@ -260,6 +261,10 @@ SHADERS = {
 }
 
 
+def byte_rows(code: bytes) -> list[str]:
+    return ["    " + ", ".join(f"0x{b:02x}" for b in code[i:i + 16]) + "," for i in range(0, len(code), 16)]
+
+
 def write_shaders(export_dir: Path | None = None) -> None:
     """Compile the same inputs for the built-in headers or a developer DXBC folder."""
     names = []
@@ -273,12 +278,79 @@ def write_shaders(export_dir: Path | None = None) -> None:
                 continue
             names.append(f'SHADER({symbol})\n')
             lines.append(f"static const unsigned char {symbol}[{len(code)}] = {{")
-            lines.extend("    " + ", ".join(f"0x{b:02x}" for b in code[i:i + 16]) + "," for i in range(0, len(code), 16))
+            lines.extend(byte_rows(code))
             lines.append("};")
         if export_dir is None:
             write_atomic(GENERATED_DIR / f"{group}_dxbc.h", ("\n".join(lines) + "\n").encode("ascii"))
     if export_dir is None:
         write_atomic(GENERATED_DIR / "shader_symbols.inc", "".join(names).encode("ascii"))
+
+
+# Letters in water_surface_variants.h -> switches, and the game's slot order. A slot is left out with its switch.
+WATER_SWITCHES = {"F": "FLAT", "O": "OUTLAND", "D": "DIRECTIONS", "A": "AMPLITUDES", "S": "SECOND", "C": "COAST", "X": "SPLIT"}
+WATER_SAMPLERS = ("POINT LINEAR TINT WAKE DIRECTIONS AMPLITUDES SCENE REFLECTION COAST WAVEA WAVEB SECONDA SECONDB RAMP "
+                  "SPRAY BOTTOM").split()
+WATER_TEXTURES = ("AMPLITUDES DIRECTIONS WAVEA WAVEB SECONDA SECONDB WAKE COAST SCENE BOTTOM RAMP SPRAY REFLECTION DEPTH "
+                  "FOG UNDER TINT").split()
+WATER_OPTIONAL = {"DIRECTIONS": "D", "AMPLITUDES": "A", "COAST": "C", "TINT": "O", "SECONDA": "S", "SECONDB": "S"}
+
+
+def water_variants() -> list[tuple[int, str]]:
+    """(stock shader hash, switch letters) per row of water_surface_variants.h."""
+    text = (PROXY_DIR / "water_surface_variants.h").read_text("ascii")
+    return [(int(h, 16), s) for h, s in re.findall(r"^WATER_SURFACE\((0x[0-9a-f]{16}), (\w+)\)$", text, re.M)]
+
+
+def water_defines(switches: str) -> str:
+    """The preprocessor lines that make water_surface.hlsl fit one stock shader."""
+    lines = [f"#define HAS_{name} {int(letter in switches)}" for letter, name in WATER_SWITCHES.items()]
+    for kind, names in (("S", WATER_SAMPLERS), ("T", WATER_TEXTURES)):
+        used = [n for n in names if WATER_OPTIONAL.get(n, "") in switches]
+        lines += [f"#define {kind}_{name} {kind.lower()}{i}" for i, name in enumerate(used)]
+    return "\n".join(lines) + "\n"
+
+
+def strip_dxbc(code: bytes) -> bytes:
+    """Bytecode without reflection and debug data."""
+    from shadows.asm_kernel import _blob_bytes  # noqa: PLC0415
+
+    out = ctypes.c_void_p()
+    if ctypes.WinDLL("d3dcompiler_47.dll").D3DStripShader(code, ctypes.c_size_t(len(code)), 7, ctypes.byref(out)):
+        raise RuntimeError("Could not strip a compiled shader")
+    return _blob_bytes(out)
+
+
+def lzms_pack(data: bytes) -> bytes:
+    """Windows Compression API, LZMS, as water_surface.cpp unpacks it."""
+    cabinet = ctypes.WinDLL("cabinet.dll", use_last_error=True)
+    handle, size, block = ctypes.c_void_p(), ctypes.c_size_t(), ctypes.c_uint32(len(data))
+    out = ctypes.create_string_buffer(len(data))
+    if not cabinet.CreateCompressor(5, None, ctypes.byref(handle)):
+        raise ctypes.WinError(ctypes.get_last_error())
+    try:
+        # One block for everything, so the shaders are matched against each other.
+        if not (cabinet.SetCompressorInformation(handle, 1, ctypes.byref(block), ctypes.c_size_t(4))
+                and cabinet.Compress(handle, data, ctypes.c_size_t(len(data)), out, ctypes.c_size_t(len(data)), ctypes.byref(size))):
+            raise ctypes.WinError(ctypes.get_last_error())
+    finally:
+        cabinet.CloseCompressor(handle)
+    return out.raw[:size.value]
+
+
+def write_water_surface() -> None:
+    source = (PROXY_DIR / "water_surface.hlsl").read_bytes()
+
+    def build(row: tuple[int, str]) -> bytes:
+        return strip_dxbc(compile_hlsl(water_defines(row[1]).encode() + source, "main", "ps_5_0", "water_surface.hlsl"))
+
+    with ThreadPoolExecutor(8) as pool:
+        blobs = list(pool.map(build, water_variants()))
+    packed = lzms_pack(b"".join(blobs))
+    offsets = [0, *accumulate(map(len, blobs))]
+    lines = ["// Generated by build_proxy.py. Do not edit.", "#pragma once", "",
+             f"static const unsigned int kWaterSurfaceOffsets[{len(offsets)}] = {{{', '.join(map(str, offsets))}}};",
+             f"static const unsigned char kWaterSurfacePacked[{len(packed)}] = {{", *byte_rows(packed), "};"]
+    write_atomic(GENERATED_DIR / "water_surface_dxbc.h", ("\n".join(lines) + "\n").encode("ascii"))
 
 
 def write_manifest_header() -> None:
@@ -347,6 +419,7 @@ def build_artifacts(zig: Path) -> tuple[Path, Path, Path]:
     DIST_PROXY_DIR.mkdir(parents=True, exist_ok=True)
     print(write_build_header())
     write_shaders()
+    write_water_surface()
     out_dll = DIST_PROXY_DIR / "d3d11.dll"
     out_ini = DIST_PROXY_DIR / "eu_shadow_proxy.ini"
     out_test = DIST_PROXY_DIR / "test_proxy.exe"
@@ -365,6 +438,7 @@ def build_artifacts(zig: Path) -> tuple[Path, Path, Path]:
         PROXY_DIR / "own_tank_sss.cpp",
         PROXY_DIR / "fast_taa.cpp",
         PROXY_DIR / "ssr_v34.cpp",
+        PROXY_DIR / "water_surface.cpp",
         PROXY_DIR / "foliage_cull.cpp",
         PROXY_DIR / "scenery_detail.cpp",
         PROXY_DIR / "exports_fwd.S",
@@ -570,7 +644,9 @@ def run_ssr_v34_test(out_dll: Path, out_test: Path, client: Path) -> None:
             water_depth_stages = extract_stages(fxo.read("effect"))
         with ZipFile(BytesIO(pkg.read(STRETCH_FXO_PATH))) as fxo:
             filter_copy = extract_stages(fxo.read("effect"))[1]
-    for enabled in (1, 0):
+    # (SSRv34, SSRSurfaces, SSRWaterRec): every combination; without its parent a part does nothing.
+    for enabled, surfaces, water in ((1, 1, 1), (1, 1, 0), (1, 0, 1), (1, 0, 0), (0, 1, 1)):
+        parts = enabled * (surfaces + 2 * water)
         with TemporaryDirectory(prefix="eu_shadow_proxy_ssr34_") as tmp_dir:
             tmp = Path(tmp_dir)
             shutil.copy2(out_dll, tmp / "d3d11.dll")
@@ -585,31 +661,70 @@ def run_ssr_v34_test(out_dll: Path, out_test: Path, client: Path) -> None:
             (tmp / "half_depth_water.dxbc").write_bytes(water_depth_stages[1])
             (tmp / "water_merge.dxbc").write_bytes(water_stages[4])
             (tmp / "eu_shadow_proxy.ini").write_text(
-                f"[ShadowProxy]\nEnabled=1\nSSRv34={enabled}\nLogLevel=2\n",
+                f"[ShadowProxy]\nEnabled=1\nSSRv34={enabled}\nSSRSurfaces={surfaces}\nSSRWaterRec={water}\nLogLevel=2\n",
                 encoding="ascii")
-            print(f"--- Running WARP test: SSR v3.4 (SSRv34={enabled}) ---")
-            run_cmd([str(tmp / "test_proxy.exe"), "--check-ssr-v34", str(tmp), str(enabled)],
+            print(f"--- Running WARP test: SSR v3.5 (SSRv34={enabled}, SSRSurfaces={surfaces}, SSRWaterRec={water}) ---")
+            run_cmd([str(tmp / "test_proxy.exe"), "--check-ssr-v34", str(tmp), str(parts)],
                     env={**os.environ, "EU_SHADOW_PROXY_TEST": "1"}, cwd=tmp)
             log = (tmp / "eu_shadow_proxy.log").read_text(encoding="ascii")
-            if f"SSRv34={enabled}" not in log:
+            if f"SSRv34={enabled}, SSRSurfaces={surfaces}, SSRWaterRec={water}," not in log:
                 raise RuntimeError("Proxy did not log the SSRv34 setting")
-            if enabled:
+            if parts:
                 for line in (
-                    "SSR v3.4 ready",
-                    "SSR v3.4 targets 320x180",
-                    "SSR v3.4 targets 321x181",
+                    "SSR v3.5 ready",
+                    "SSR v3.5 targets 320x180",
+                    "SSR v3.5 targets 321x181",
                 ):
                     if line not in log:
-                        raise RuntimeError(f"SSR v3.4 log lacks: {line}\n{log}")
+                        raise RuntimeError(f"SSR v3.5 log lacks: {line}\n{log}")
                 # Frame 2 and 4 follow a frame of the same size; 1, 3 (resize), 5 (idle frame) and 6 (resize) do not.
-                history = re.findall(r"SSR v3\.4 history: (\w+)", log)
+                history = re.findall(r"SSR v3\.5 history: (\w+)", log)
                 if history != ["off", "on", "off", "on", "off"]:
-                    raise RuntimeError(f"SSR v3.4 history is wrong across frames: {history}\n{log}")
-                if "SSR v3.4 off" in log or "SSR v3.4 skipped" in log:
-                    raise RuntimeError(f"SSR v3.4 fell back to stock SSR in test:\n{log}")
+                    raise RuntimeError(f"SSR v3.5 history is wrong across frames: {history}\n{log}")
+                if "SSR v3.5 off" in log or "SSR v3.5 skipped" in log:
+                    raise RuntimeError(f"SSR v3.5 fell back to stock SSR in test:\n{log}")
             else:
-                if "SSR v3.4 ready" in log:
-                    raise RuntimeError(f"SSR v3.4 initialized when disabled:\n{log}")
+                if "SSR v3.5 ready" in log:
+                    raise RuntimeError(f"SSR v3.5 initialized when disabled:\n{log}")
+
+
+def run_water_surface_test(out_dll: Path, out_test: Path, client: Path) -> None:
+    """The hash table matches the client's shaders one to one, and each of them is replaced only when switched on."""
+    from shadows.effect import extract_stages  # noqa: PLC0415
+
+    def fnv(code: bytes) -> int:
+        value = 0xcbf29ce484222325
+        for byte in code:
+            value = (value ^ byte) * 0x100000001b3 & (1 << 64) - 1
+        return value
+
+    stock: dict[int, bytes] = {}
+    with ZipFile(client / "res" / "packages" / "shaders.pkg") as pkg:
+        for name in ("water_clipmap_instanced", "water_flat"):
+            with ZipFile(BytesIO(pkg.read(f"shaders/water/{name}.10.dx11.fxo"))) as fxo:
+                for code in extract_stages(fxo.read("effect")):
+                    if re.search(rb"SH(?:EX|DR).{6}\0\0", code, re.S):  # program type 0: pixel shader
+                        stock[fnv(code)] = code
+    known = {row[0] for row in water_variants()}
+    if known != set(stock):
+        raise RuntimeError(f"water_surface_variants.h differs from the client: {len(known - set(stock))} unknown there, "
+                           f"{len(set(stock) - known)} missing here")
+    for ssr, water in ((1, 1), (1, 0), (0, 1)):
+        with TemporaryDirectory(prefix="eu_shadow_proxy_water_") as tmp_dir:
+            tmp = Path(tmp_dir)
+            shutil.copy2(out_dll, tmp / "d3d11.dll")
+            shutil.copy2(out_test, tmp / "test_proxy.exe")
+            for i, code in enumerate(stock.values()):
+                (tmp / f"water_{i}.dxbc").write_bytes(code)
+            (tmp / "eu_shadow_proxy.ini").write_text(
+                f"[ShadowProxy]\nEnabled=1\nSSRv34={ssr}\nWaterSurfaceShader={water}\nLogLevel=2\n", encoding="ascii")
+            print(f"--- Running WARP test: water surface (SSRv34={ssr}, WaterSurfaceShader={water}) ---")
+            run_cmd([str(tmp / "test_proxy.exe"), "--check-water-surface", str(tmp), str(len(stock))],
+                    env={**os.environ, "EU_SHADOW_PROXY_TEST": "1"}, cwd=tmp)
+            log = (tmp / "eu_shadow_proxy.log").read_text(encoding="ascii")
+            replaced = set(re.findall(r"Water surface ([0-9a-f]{16}) replaced", log))
+            if replaced != ({f"{h:016x}" for h in stock} if ssr and water else set()):
+                raise RuntimeError(f"{len(replaced)} of {len(stock)} water surface shaders replaced\n{log}")
 
 
 def run_foliage_cull_test(out_dll: Path, out_test: Path, client: Path) -> None:
@@ -682,6 +797,7 @@ def run_warp_tests(out_dll: Path, out_test: Path, client: Path) -> None:
     run_own_tank_sss_test(out_dll, out_test)
     run_fast_taa_test(out_dll, out_test, client)
     run_ssr_v34_test(out_dll, out_test, client)
+    run_water_surface_test(out_dll, out_test, client)
     run_foliage_cull_test(out_dll, out_test, client)
     run_scenery_detail_test(out_test, client)
     stage7_dxbc = extract_patched_stage7_dxbc(client)

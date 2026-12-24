@@ -42,8 +42,13 @@ struct ProxyConfig {
     uint32_t taaSharpness;
     // Fast TAA with 16 sub-pixel camera positions instead of the game's 4 (changes its table in memory).
     bool taaJitter16;
-    // SSR v3.4: unified water + ice/glossy reflections with fused compute filters and receiver recovery (ssr_v34.cpp).
+    // SSR v3.5: unified water + ice/glossy reflections with fused compute filters and receiver recovery (ssr_v34.cpp).
     bool ssrV34;
+    // Parts of SSR v3.5: ice and glossy surfaces, recovered water reflections. Without a part the game's own passes run.
+    bool ssrSurfaces;
+    bool ssrWaterRec;
+    // Our water surface shader in place of the game's (water_surface.cpp). Needs ssrV34.
+    bool waterSurface;
     // Skip SpeedTree leaf triangles hidden behind last frame's depth (foliage_cull.cpp).
     bool foliageCull;
 };

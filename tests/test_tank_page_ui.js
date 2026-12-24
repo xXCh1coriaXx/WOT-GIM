@@ -20,7 +20,7 @@ for (const file of fs.readdirSync(guiJs).filter((name) => name.endsWith(".js")))
 const files = ["state", "api", "core", "tanks", "graphics_schema", "shadows"];
 const source = bundle(files) + `
   globalThis.testUI = { state, computeConfigDiff, commitSavedConfig, TANK_EDITS, renderShadows, applyShadowDeps,
-    applyStandardPreset, collectShadowsConfig, shadowChipFor, renderShadowFeatureChips };
+    applyStandardPreset, collectShadowsConfig, shadowChipFor, renderShadowFeatureChips, enableReflectionParts };
 `;
 
 const tankPageFiles = ["state", "api", "core", "graphics_schema", "apply", "tanks", "draft", "shell", "dashboard", "vehicles", "shadows", "settings"];
@@ -283,7 +283,7 @@ test("Graphics: Particle optimization V3 is off for old profiles, independent an
   assert.equal(duplicate.chip[1], "Duplicate mod");
 });
 
-test("Graphics: Better reflections (SSR v3.4) requires High-resolution shadows", () => {
+test("Graphics: Better reflections (SSR v3.5) requires High-resolution shadows", () => {
   const { ui, get } = load();
   ui.renderShadows();
   assert.equal(get("shSSR").disabled, true);
@@ -299,6 +299,31 @@ test("Graphics: Better reflections (SSR v3.4) requires High-resolution shadows",
     assert.equal(next.ssr_v2, undefined);
     assert.equal(next.ssr_v3, undefined);
   }
+});
+
+test("Graphics: the parts of Better reflections need it, start with both reflection parts and switch separately", () => {
+  const { ui, get } = load();
+  const parts = ["shSsrSurfaces", "shSsrWater", "shWaterSurface"];
+  const checked = () => parts.map((id) => get(id).checked);
+  ui.renderShadows();
+  for (const id of parts) {
+    assert.equal(get(id).disabled, true);
+    assert.match(get(`${id}Hint`).textContent, /Better reflections/);
+  }
+  get("shUniversalAtlas").checked = true;
+  get("shSSR").checked = true;
+  ui.enableReflectionParts();
+  ui.applyShadowDeps(true);
+  assert.deepEqual(checked(), [true, true, false]);
+  get("shSsrSurfaces").checked = false;
+  get("shWaterSurface").checked = true;
+  ui.applyShadowDeps(true);
+  let next = ui.collectShadowsConfig();
+  assert.deepEqual([next.ssr_surface_reflections, next.ssr_water_reflections, next.ssr_water_shader], [false, true, true]);
+  get("shUniversalAtlas").checked = false;
+  ui.applyShadowDeps(true);
+  next = ui.collectShadowsConfig();
+  assert.deepEqual([next.screen_space_reflections, next.ssr_surface_reflections, next.ssr_water_reflections, next.ssr_water_shader], [false, false, false, false]);
 });
 
 test("Graphics: CPU & frame-time optimizer toggles and is gated by version", () => {

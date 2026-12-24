@@ -7,6 +7,9 @@ class ShadowsConfig(TypedDict, total=False):
     dynamic_shadows: bool
     soft_scenery_shadows: bool
     screen_space_reflections: bool
+    ssr_surface_reflections: bool
+    ssr_water_reflections: bool
+    ssr_water_shader: bool
     water_effects: bool
     terrain_visuals: bool
     exe_shadow_patch: bool

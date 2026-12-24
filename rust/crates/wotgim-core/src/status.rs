@@ -980,7 +980,8 @@ fn inspect_native_shadow(
     let want_fast_taa = shadows.get("fast_taa").and_then(|v| v.as_bool()).unwrap_or(false);
     let want_taa_sharpness = shadow_int(shadows, "taa_sharpness");
     let want_foliage = shadows.get("foliage_cull").and_then(|v| v.as_bool()).unwrap_or(false);
-    let want_ssr_v34 = shadows.get("screen_space_reflections").and_then(|v| v.as_bool()).unwrap_or(false);
+    let want_reflections = ["screen_space_reflections", "ssr_surface_reflections", "ssr_water_reflections", "ssr_water_shader"]
+        .map(|key| shadows.get(key).and_then(Value::as_bool).unwrap_or(false));
     let want_logs = shadows.get("diagnostic_logs").and_then(|v| v.as_bool()).unwrap_or(true);
     let want_scale = shadow_int(shadows, "atlas_scale");
     let any_want = want_atlas || want_cpu || want_exe || want_ext;
@@ -1026,7 +1027,14 @@ fn inspect_native_shadow(
     let ini_fast_taa = ini_on("FastTAA", 0);
     let ini_taa_sharpness = i64::from(ini_int("TAASharpness", 0).min(10));
     let ini_foliage = ini_on("FoliageOcclusionCull", 0);
+    // The proxy ignores the parts unless SSRv34 is on.
     let ini_ssr_v34 = ini_on("SSRv34", 0);
+    let ini_reflections = [
+        ini_ssr_v34,
+        ini_ssr_v34 && ini_on("SSRSurfaces", 1),
+        ini_ssr_v34 && ini_on("SSRWaterRec", 1),
+        ini_ssr_v34 && ini_on("WaterSurfaceShader", 0),
+    ];
     let ini_logs = ini_int("LogLevel", 1) as i32 > 0;
 
     let (cpu_ini_ok, cpu_ini_logs) = read_cpu_ini(&cpu_ini_path);
@@ -1053,7 +1061,7 @@ fn inspect_native_shadow(
             && ini_fast_taa == want_fast_taa
             && ini_taa_sharpness == want_taa_sharpness
             && ini_foliage == want_foliage
-            && ini_ssr_v34 == want_ssr_v34
+            && ini_reflections == want_reflections
             && ini_logs == want_logs
     } else {
         !recognized_proxy
@@ -1076,7 +1084,7 @@ fn inspect_native_shadow(
     let sss_active = atlas_active && ini_own_tank_sss;
     let fast_taa_active = atlas_active && ini_fast_taa;
     let foliage_active = atlas_active && ini_foliage;
-    let ssr_v34_active = atlas_active && ini_ssr_v34;
+    let [ssr_active, surfaces_active, water_active, water_shader_active] = ini_reflections.map(|on| atlas_active && on);
 
     let native_shadow = json!({
         "supported": true,
@@ -1113,7 +1121,10 @@ fn inspect_native_shadow(
             "own_tank_sss" => sss_active,
             "fast_taa" => fast_taa_active,
             "foliage_cull" => foliage_active,
-            "screen_space_reflections" => ssr_v34_active,
+            "screen_space_reflections" => ssr_active,
+            "ssr_surface_reflections" => surfaces_active,
+            "ssr_water_reflections" => water_active,
+            "ssr_water_shader" => water_shader_active,
             "cpu_opt" => cpu_active,
             _ => false,
         };
@@ -1126,7 +1137,9 @@ fn inspect_native_shadow(
             "own_tank_sss" => proxy_matches && sss_active == want,
             "fast_taa" => proxy_matches && fast_taa_active == want,
             "foliage_cull" => proxy_matches && foliage_active == want,
-            "screen_space_reflections" => proxy_matches && ssr_v34_active == want,
+            "screen_space_reflections" | "ssr_surface_reflections" | "ssr_water_reflections" | "ssr_water_shader" => {
+                proxy_matches && active == want
+            }
             "cpu_opt" => cpu_opt_matches && cpu_active == want,
             _ => active == want,
         };
@@ -2336,6 +2349,8 @@ mod tests {
         assert_eq!(ns["expected_version"], "2.4.2.1");
         assert_eq!(features["sharp_scenery_shadows"]["state"], "applied");
         assert_eq!(features["screen_space_reflections"]["state"], "applied");
+        assert_eq!(features["ssr_water_reflections"]["state"], "applied");
+        assert_eq!(features["ssr_water_shader"]["state"], "off");
         assert_eq!(features["cpu_opt"]["state"], "applied");
 
         let setup = setup_assessment(&json!({"game_dir": game_dir.to_string_lossy()}), &app_root, &tmp, false);

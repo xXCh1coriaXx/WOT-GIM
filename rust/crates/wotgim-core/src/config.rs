@@ -40,6 +40,9 @@ pub const SUPERSEDED_WOTMODS: &[&str] = &[
 
 pub const NATIVE_FEATURE_KEYS: &[&str] = &[
     "screen_space_reflections",
+    "ssr_surface_reflections",
+    "ssr_water_reflections",
+    "ssr_water_shader",
     "exe_shadow_patch",
     "extend_shadow_detail",
     "universal_atlas",
@@ -77,12 +80,23 @@ pub fn normalize_shadows(raw: Option<&Value>) -> Map<String, Value> {
             let atlas = shadows.get("universal_atlas").and_then(Value::as_bool).unwrap_or(false);
             shadows.insert("sniper_shadow_focus".into(), Value::Bool(atlas));
         }
-        // Legacy SSR v2.7 / v3.1 keys migrate to the single proxy SSR v3.4 switch (requires universal_atlas).
+        // As normalize_reflections in unified/core/schema.py: Better reflections needs the shadow proxy, its parts
+        // need Better reflections, and profiles from before the parts had both kinds and the game's water surface.
         let flag = |key: &str| shadows.get(key).and_then(Value::as_bool).unwrap_or(false);
         let legacy_ssr = obj.get("ssr_v2") == Some(&Value::Bool(true))
             || obj.get("ssr_v3") == Some(&Value::Bool(true));
         let reflections = (flag("screen_space_reflections") || legacy_ssr) && flag("universal_atlas");
-        shadows.insert("screen_space_reflections".into(), Value::Bool(reflections));
+        let surfaces = reflections && (flag("ssr_surface_reflections") || !obj.contains_key("ssr_surface_reflections"));
+        let water = reflections && (flag("ssr_water_reflections") || !obj.contains_key("ssr_water_reflections"));
+        let water_shader = reflections && flag("ssr_water_shader");
+        for (key, on) in [
+            ("screen_space_reflections", reflections),
+            ("ssr_surface_reflections", surfaces),
+            ("ssr_water_reflections", water),
+            ("ssr_water_shader", water_shader),
+        ] {
+            shadows.insert(key.into(), Value::Bool(on));
+        }
         if obj.get("profile").and_then(|v| v.as_str()) == Some("stock") {
             for k in native_feature_keys() {
                 shadows.insert((*k).to_string(), Value::Bool(false));
