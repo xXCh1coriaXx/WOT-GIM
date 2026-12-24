@@ -22,8 +22,11 @@ const GARAGE_PAGES = new Set(["tanks", "vehicles", "camos", "attachments"]);
 let audioPrefs = { ...DEFAULT_AUDIO_PREFS };
 let ctx = null;
 let lastSfxAt = 0;
-let ambienceEl = null;
-let ambienceFadeTimer = null;
+let ambienceSource = null;
+let ambienceGain = null;
+let ambienceLoading = false;
+let ambiencePreviewUntil = 0;
+let ambienceStopTimer = null;
 let noiseBuffer = null;
 const gameBuffers = new Map();
 let saveTimer = null;
@@ -171,47 +174,79 @@ export function playNotificationChime(level = "ok") {
   return true;
 }
 
+function teardownAmbience() {
+  if (ambienceSource) {
+    try { ambienceSource.stop(); } catch { /* ignore */ }
+    try { ambienceSource.disconnect(); } catch { /* ignore */ }
+    ambienceSource = null;
+  }
+  if (ambienceGain) {
+    try { ambienceGain.disconnect(); } catch { /* ignore */ }
+    ambienceGain = null;
+  }
+}
+
 function stopAmbience() {
-  clearInterval(ambienceFadeTimer);
-  ambienceFadeTimer = null;
-  if (!ambienceEl) return;
-  const el = ambienceEl;
-  ambienceFadeTimer = setInterval(() => {
-    if (!el || el.paused) {
-      clearInterval(ambienceFadeTimer);
-      ambienceFadeTimer = null;
-      return;
-    }
-    const next = Math.max(0, el.volume - 0.04);
-    el.volume = next;
-    if (next <= 0.005) {
-      el.pause();
-      clearInterval(ambienceFadeTimer);
-      ambienceFadeTimer = null;
-    }
-  }, 30);
+  clearTimeout(ambienceStopTimer);
+  ambienceStopTimer = null;
+  if (!ambienceSource || !ambienceGain || !ctx) {
+    teardownAmbience();
+    return;
+  }
+  try {
+    ambienceGain.gain.setTargetAtTime(0.0001, ctx.currentTime, 0.06);
+    ambienceStopTimer = setTimeout(teardownAmbience, 240);
+  } catch {
+    teardownAmbience();
+  }
 }
 
 export function syncAmbience() {
+  const inGarage = GARAGE_PAGES.has(state.page || "tanks");
+  const previewing = Date.now() < ambiencePreviewUntil;
   const active = !audioPrefs.muted && audioPrefs.ambience && audioPrefs.ambience_volume > 0
-    && GARAGE_PAGES.has(state.page || "tanks") && !document.hidden;
+    && (inGarage || previewing) && !document.hidden;
   if (!active) {
     stopAmbience();
     return false;
   }
-  if (typeof Audio === "undefined") return false;
-  clearInterval(ambienceFadeTimer);
-  ambienceFadeTimer = null;
-  if (!ambienceEl) {
-    ambienceEl = new Audio("/api/game-audio?kind=ambience");
-    ambienceEl.loop = true;
-    ambienceEl.preload = "auto";
+  const ac = ensureContext();
+  if (!ac) return false;
+  clearTimeout(ambienceStopTimer);
+  ambienceStopTimer = null;
+  const targetVol = Math.min(1, Math.max(0, audioPrefs.ambience_volume)) * 0.45;
+  if (ambienceSource && ambienceGain) {
+    try {
+      ambienceGain.gain.setTargetAtTime(targetVol, ac.currentTime, 0.15);
+    } catch {
+      // ignore
+    }
+    return true;
   }
-  const target = Math.min(1, Math.max(0, audioPrefs.ambience_volume));
-  ambienceEl.volume = target;
-  if (ambienceEl.paused) {
-    ambienceEl.play().catch(() => {});
-  }
+  if (ambienceLoading) return true;
+  ambienceLoading = true;
+  loadGameBuffer("ambience").then((decoded) => {
+    ambienceLoading = false;
+    if (!decoded) return;
+    const stillActive = !audioPrefs.muted && audioPrefs.ambience && audioPrefs.ambience_volume > 0
+      && (GARAGE_PAGES.has(state.page || "tanks") || Date.now() < ambiencePreviewUntil) && !document.hidden;
+    if (!stillActive || ambienceSource) return;
+    try {
+      const src = ac.createBufferSource();
+      const gain = ac.createGain();
+      src.buffer = decoded;
+      src.loop = true;
+      gain.gain.setValueAtTime(0.0001, ac.currentTime);
+      gain.gain.setTargetAtTime(Math.min(1, Math.max(0, audioPrefs.ambience_volume)) * 0.45, ac.currentTime, 0.35);
+      src.connect(gain);
+      gain.connect(ac.destination);
+      src.start();
+      ambienceSource = src;
+      ambienceGain = gain;
+    } catch {
+      // ignore playback error
+    }
+  });
   return true;
 }
 
@@ -264,7 +299,10 @@ export function bindAudio(initialRaw) {
   $("cfgAudioMuted")?.addEventListener("change", (e) => update({ muted: e.target.checked }));
   $("cfgAudioSfx")?.addEventListener("change", (e) => update({ sfx: e.target.checked }, e.target.checked ? "sfx" : null));
   $("cfgAudioNotifs")?.addEventListener("change", (e) => update({ notifications: e.target.checked }, e.target.checked ? "notif" : null));
-  $("cfgAudioAmbience")?.addEventListener("change", (e) => update({ ambience: e.target.checked }));
+  $("cfgAudioAmbience")?.addEventListener("change", (e) => {
+    ambiencePreviewUntil = e.target.checked ? Date.now() + 8000 : 0;
+    update({ ambience: e.target.checked });
+  });
   $("cfgAudioSfxVol")?.addEventListener("input", (e) => update({ sfx_volume: Number(e.target.value) / 100 }));
   $("cfgAudioNotifVol")?.addEventListener("input", (e) => update({ notification_volume: Number(e.target.value) / 100 }));
   $("cfgAudioAmbienceVol")?.addEventListener("input", (e) => update({ ambience_volume: Number(e.target.value) / 100 }));
