@@ -38,6 +38,7 @@ def run():
         SRC / "observations.hlsl",
         SRC / "demand.hlsli",
         SRC / "motion.hlsli",
+        SRC.parent / "bench_adapter.h",
     ]
     sources += [
         SRC.parent / "ssr33" / name

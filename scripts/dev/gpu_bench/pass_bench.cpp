@@ -1,7 +1,7 @@
 // pass_bench <frame dir> <pass> <baseline.dxbc> <variant.dxbc>...   GPU time and output difference of a
 // fullscreen pass.
 #define NOMINMAX
-#include <windows.h>
+#include "../bench_adapter.h"
 #include <cmath>
 #include <deque>
 #include <d3d11.h>
@@ -116,7 +116,7 @@ int main(int n, char **v) {
     }
     std::string dir = v[1], pass = v[2], base = dir + "/" + pass;
     D3D_FEATURE_LEVEL fl;
-    CHECK(D3D11CreateDevice(0, D3D_DRIVER_TYPE_HARDWARE, 0, 0, 0, 0, D3D11_SDK_VERSION, &d, &fl, &c));
+    CHECK(D3D11CreateDevice(PickBenchAdapter(), D3D_DRIVER_TYPE_UNKNOWN, 0, 0, 0, 0, D3D11_SDK_VERSION, &d, &fl, &c));
     const char *src = "Texture2D<float>t:register(t0);float4 vs(uint i:SV_VertexID):SV_Position{return "
                       "float4(float2((i<<1)&2,i&2)*float2(2,-2)+float2(-1,1),0,1);}float ps(float4 "
                       "p:SV_Position):SV_Depth{return t.Load(int3(p.xy,0));}";

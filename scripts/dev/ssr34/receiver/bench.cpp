@@ -12,10 +12,6 @@ int main(int argc,char** argv){
     int reps=atoi(argv[2]);fs::path dest=argv[3];bool verify=atoi(argv[4]);
     fs::path here=fs::path(__FILE__).parent_path();
     Gpu g;g.Init();
-    Ptr<IDXGIDevice> dx;Check(g.dev->QueryInterface(__uuidof(IDXGIDevice),(void**)dx.put()),"dxgi");
-    Ptr<IDXGIAdapter> adapter;Check(dx->GetAdapter(adapter.put()),"adapter");
-    DXGI_ADAPTER_DESC desc;adapter->GetDesc(&desc);
-    if(!wcsstr(desc.Description,L"9070 XT"))return 3;
     Shaders shaders(g,here);
     auto dis=query(g,D3D11_QUERY_TIMESTAMP_DISJOINT);
     std::vector<Ptr<ID3D11Query>> stamps;
