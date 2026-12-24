@@ -162,6 +162,24 @@ test("the server's last outcome survives a reload, and the next run clears it", 
   assert.equal(ui.state.lastOutcome, null);
 });
 
+test("the just-applied message is retired for a run this page did not watch, and stays retired", () => {
+  const applied = { ok: true, action: "apply", revision: 4 };
+  const reopened = load().ui;
+  reopened.connectSSE();
+  FakeEventSource.latest.emit("state", { jobs: [], running: false, revision: 4, last_outcome: applied });
+  assert.equal(reopened.state.lastOutcome.played, true);
+
+  const { ui } = load();
+  ui.connectSSE();
+  const es = FakeEventSource.latest;
+  es.emit("state", { jobs: [], running: true, revision: 3, last_outcome: null });
+  es.emit("state", { jobs: [], running: false, revision: 4, last_outcome: applied }); // finished during a reconnect
+  assert.ok(!ui.state.lastOutcome.played);
+  ui.state.lastOutcome.played = true;
+  es.emit("state", { jobs: [], running: false, revision: 4, last_outcome: applied });
+  assert.equal(ui.state.lastOutcome.played, true);
+});
+
 test("the done event records failure, cancel and success; verify results open the dialog", () => {
   const { ui, context } = load();
   ui.connectSSE();

@@ -90,6 +90,11 @@ class VfsFeatureTests(NativeFixture):
         self.assertEqual(removal["water_effects"]["state"], "pending")
         self.assertEqual(removal["water_effects"]["detail"], "Goes away at the next apply")
 
+    def test_off_option_without_an_installed_pack_has_nothing_to_remove(self):
+        native, facts = self.inspect(cfg())
+        feats = vu._shadow_feature_states(cfg(water_effects=False), False, native, facts, core_installed=False)
+        self.assertEqual(feats["water_effects"], {"state": "off", "detail": "Not turned on"})
+
     def test_key_set_and_order(self):
         feats, _ = self.features(cfg())
         self.assertEqual(list(feats), [

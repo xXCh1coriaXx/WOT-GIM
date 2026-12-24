@@ -44,8 +44,8 @@ setup_assistant.py: directml_version:55,webview2_version:77,+5
 types.py: ShadowsConfig:6,Config:30,+2
 unified_core.py: main:109
 uninstall_restore.py: main:8
-verify_unified.py: get_git_info:93,get_unified_status:607,+2
-worker.py: build_parser:1049,main:1141
+verify_unified.py: get_git_info:93,get_unified_status:611,+2
+worker.py: build_parser:1066,main:1158
 
 ## textures/scripts/
 app_paths.py: is_installed:46,resolve_data_root:51,+8
@@ -81,7 +81,7 @@ foam_textures.py: sharpen_foam:38,make_foam_textures:67
 particle_kernel.py: particle_specs:26,patch_dxbc:78
 patch_water_effects.py: count_water_delta_selectors:105,patch_trackslip_bytes:179,+5
 patch_xml_optimizations.py: has_4k_texture_mods:158,inspect_engine_config:236,+9
-profile_apply.py: shader_resources:75,shader_variant:81,+11
+profile_apply.py: shader_resources:76,shader_variant:82,+11
 profile_transaction.py: profile_lock:18,read_file:34,+1
 proxy_config.py: ProxySettings:48,load_ini:82,+1
 resource_probe.py: compile_resource_probe:43
@@ -100,8 +100,9 @@ app.js: -
 comparison.js: loadTextureImage:5,syncViewportPannable:21,+14
 js/accounts.js: activeAccountRecord:15,automationPrefs:20,+12
 js/api.js: getSession:3,apiFetch:23,+2
-js/apply.js: countGraphicsOptions:8,joinNames:12,+16
-js/audio.js: clamp01:34,normalizeAudioPrefs:39,+14
+js/apply.js: countGraphicsOptions:8,joinNames:12,+17
+js/audio.js: clamp01:32,normalizeAudioPrefs:37,+15
+js/close.js: askClose:8,quitApp:23,+1
 js/core.js: cloneConfig:27,arraysEqual:31,+29
 js/dashboard.js: -
 js/developer.js: summarizeBoardSnapshot:23,classifyEvidenceKind:59,+9
@@ -115,11 +116,11 @@ js/replays.js: -
 js/settings.js: setRadio:26,radioValue:30,+41
 js/settings_model.js: nextSettingsSection:9,setupNeedsAttention:23,+11
 js/shadows.js: -
-js/shell.js: historyPayload:24,replaceHistoryState:34,+34
-js/state.js: escapeHtml:69,formatBytes:77,+2
+js/shell.js: historyPayload:24,replaceHistoryState:34,+35
+js/state.js: escapeHtml:71,formatBytes:79,+2
 js/tanks.js: romanTier:18,nationLabel:23,+9
 js/vehicles.js: -
-js/workspaces.js: showFeature:18,syncStandardPreset:52,+3
+js/workspaces.js: showFeature:19,bindFeatures:54,+2
 
 ## rust/crates/
 wotgim-core/src/accounts.rs: unix_now:36,accounts_state_path:43,+30
@@ -131,12 +132,12 @@ wotgim-core/src/lib.rs: version:18
 wotgim-core/src/migrate.rs: migrate_config_value:108,backup_config_file:180,+1
 wotgim-core/src/packed_xml.rs: BwValue:23,as_str:34,+14
 wotgim-core/src/paths.rs: StoragePaths:16,DirUsage:25,+28
-wotgim-core/src/pkg_index.rs: VehicleCatalogEntry:22,TankTextureInfo:33,+20
+wotgim-core/src/pkg_index.rs: VehicleCatalogEntry:22,TankTextureInfo:33,+21
 wotgim-core/src/replays.rs: BattleResult:22,ReplayMetadata:30,+7
 wotgim-core/src/schema.rs: GraphicsOptionDef:12,GraphicsSchema:40,+18
 wotgim-core/src/status.rs: sha256_file_cached:90,flush_sha256_cache:122,+22
 wotgim-core/src/win32.rs: DxgiAdapterInfo:7,ProcessMemoryInfo:18,+31
 wotgim-core/src/worker.rs: JobRecord:22,to_json:33,+18
 wotgim-host/build.rs: main:170
-wotgim-host/src/http_server.rs: HostCallbacks:75,HeadlessCallbacks:83,+8
-wotgim-host/src/main.rs: main:421
+wotgim-host/src/http_server.rs: HostCallbacks:75,HeadlessCallbacks:88,+8
+wotgim-host/src/main.rs: main:470

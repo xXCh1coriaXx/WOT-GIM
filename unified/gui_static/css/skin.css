@@ -1,0 +1,221 @@
+/* The WoT look: classic olive-and-gold metal (old client) on big garage art with flat glass panels (new client).
+   Loaded last. It only dresses the shared parts listed in pages.css ("Shared parts"), so a new page that uses
+   those classes gets the look for free. Layout stays in the page files; colours and materials in tokens.css.
+   Cost rule: static gradients and shadows only; motion is transform or opacity; no filter or backdrop-filter. */
+
+::selection { background: var(--gold); color: var(--ink); }
+:focus-visible { outline-color: var(--gold); }
+* { scrollbar-width: thin; scrollbar-color: var(--border-strong) transparent; }
+
+.app-shell { background: radial-gradient(ellipse at 30% 0%, var(--shell-glow), transparent 58%), var(--grain), var(--bg-base); }
+
+/* Header: a metal plate with a gold hairline. */
+.top-header {
+  background: var(--grain), linear-gradient(180deg, var(--header-top), var(--header-bottom));
+  box-shadow: inset 0 1px 0 var(--bevel-light), 0 4px 14px var(--shade);
+}
+.top-header::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 -1px;
+  height: 1px;
+  background: var(--hairline-gold);
+  pointer-events: none;
+}
+.brand-emblem {
+  border: 1px solid var(--gold);
+  box-shadow: inset 0 0 0 2px var(--shade), 0 2px 8px var(--shade);
+  background: linear-gradient(160deg, var(--btn-go-top), var(--btn-go-bottom));
+  color: var(--text-main);
+}
+.brand h1 { color: var(--gold); letter-spacing: 0.08em; text-shadow: 0 2px 0 var(--surface-edge); }
+
+/* Main tabs: the old top menu. The selected one is a lit plate. */
+.tab-btn {
+  position: relative;
+  border-inline: 1px solid transparent;
+  text-shadow: 0 1px 1px var(--surface-edge);
+}
+.tab-btn[aria-selected="true"] {
+  color: var(--gold);
+  border-inline-color: var(--border);
+  background: linear-gradient(0deg, var(--accent-soft), transparent 75%);
+}
+.tab-btn[aria-selected="true"]::after {
+  content: "";
+  position: absolute;
+  inset: auto 8px 0;
+  height: 3px;
+  background: var(--accent);
+  box-shadow: 0 0 12px var(--accent);
+}
+
+/* Buttons: stamped plates. */
+.btn {
+  background: linear-gradient(180deg, var(--bg-hover), var(--bg-surface));
+  border-color: var(--edge-dark);
+  box-shadow: inset 0 1px 0 var(--bevel-light), inset 0 0 0 1px var(--border-strong), 0 1px 3px var(--bevel-dark);
+  text-shadow: 0 1px 1px var(--surface-edge);
+}
+.btn:hover:not(:disabled) {
+  background: linear-gradient(180deg, var(--btn-hover-top), var(--bg-elevated));
+  border-color: var(--edge-dark);
+  box-shadow: inset 0 1px 0 var(--bevel-light), inset 0 0 0 1px var(--gold), 0 1px 3px var(--bevel-dark);
+}
+.btn:active:not(:disabled) { box-shadow: inset 0 2px 5px var(--bevel-dark), inset 0 0 0 1px var(--border-strong); }
+.btn-ghost, .btn-ghost:hover:not(:disabled) { background: transparent; border-color: transparent; box-shadow: none; }
+.btn-ghost:hover:not(:disabled) { background: var(--gold-soft); }
+.btn-danger-ghost, .btn-danger-ghost:hover:not(:disabled) { background: transparent; border-color: color-mix(in srgb, var(--red) 45%, transparent); box-shadow: none; }
+.btn-danger-ghost:hover:not(:disabled) { background: var(--red-soft); }
+.btn-danger, .btn-danger:hover:not(:disabled) { background: linear-gradient(180deg, var(--red), var(--danger-bottom)); }
+
+/* The battle button: Apply to game and other first choices. */
+:where(.btn-go) { position: relative; overflow: hidden; }
+.btn-go,
+.btn-go:hover:not(:disabled) {
+  border: 1px solid var(--go-edge);
+  box-shadow: inset 0 1px 0 var(--go-bevel), inset 0 0 0 1px color-mix(in srgb, var(--gold) 55%, transparent),
+    0 2px 8px var(--bevel-dark);
+}
+.btn-go { background: linear-gradient(180deg, var(--btn-go-top), var(--btn-go-bottom)); color: var(--on-accent); }
+.btn-go:hover:not(:disabled) { background: linear-gradient(180deg, var(--btn-go-hover), var(--btn-go-bottom)); }
+.btn-go::after {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 40%;
+  background: linear-gradient(105deg, transparent, var(--sheen), transparent);
+  transform: translateX(-120%) skewX(-18deg);
+  pointer-events: none;
+}
+.btn-go:hover:not(:disabled)::after { transform: translateX(320%) skewX(-18deg); transition: transform 0.55s ease; }
+.btn-go:disabled { filter: none; background: linear-gradient(180deg, var(--bg-hover), var(--bg-surface)); color: var(--text-dim); }
+
+/* Panels. */
+.card, .fold, .apply-hero {
+  background: var(--grain), linear-gradient(160deg, var(--panel-top), var(--panel-bottom));
+  border-color: var(--border);
+  box-shadow: inset 0 1px 0 var(--bevel-light), 0 2px 8px var(--shade-soft);
+}
+.modal {
+  background: var(--grain), var(--bg-surface);
+  border-color: var(--border-strong);
+  box-shadow: 0 0 0 1px var(--surface-edge), 0 24px 60px var(--shade-deep);
+  color: var(--text-main);
+}
+.modal::backdrop { background: var(--scrim); }
+/* Framed dialogs draw their header to the edge. */
+.details-dialog, .confirm-dialog, .config-conflict-dialog { padding: 0; }
+.modal-header {
+  background: var(--hairline-gold) bottom / 100% 1px no-repeat, linear-gradient(180deg, var(--bg-hover), var(--bg-surface));
+  border-bottom-color: transparent;
+}
+.modal-header h3 { color: var(--gold); letter-spacing: 0.06em; }
+
+/* Section titles carry a small rank mark. */
+.section-row h3::before, .option-group h2::before, .settings-body h3::before {
+  content: "";
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin: 0 10px 2px 2px;
+  transform: rotate(45deg);
+  background: var(--gold);
+  box-shadow: 0 0 0 1px var(--surface-edge), 0 0 0 3px var(--gold-soft);
+}
+
+/* Inputs sit in a recess. */
+.input, .select {
+  background-color: var(--recess);
+  border-color: var(--border-strong);
+  box-shadow: inset 0 2px 5px var(--bevel-dark);
+  color: var(--text-main);
+}
+.input:focus, .select:focus { border-color: var(--gold); }
+
+/* Switches: a square lever in a slot. */
+input[type="checkbox"][role="switch"] {
+  border-radius: var(--radius);
+  background: var(--slot);
+  box-shadow: inset 0 2px 4px var(--bevel-dark);
+}
+input[type="checkbox"][role="switch"]::after {
+  border-radius: 1px;
+  background: linear-gradient(180deg, var(--lever-top), var(--border-control));
+  box-shadow: 0 1px 2px var(--surface-edge);
+}
+input[type="checkbox"][role="switch"]:checked { background: linear-gradient(180deg, var(--accent-hover), var(--accent)); }
+input[type="checkbox"][role="switch"]:checked::after { background: linear-gradient(180deg, var(--lever-on-top), var(--lever-on-bottom)); }
+
+/* Progress: the loading-bar segments. */
+.progress-bar { border-radius: 1px; border-color: var(--surface-edge); background: var(--slot); box-shadow: inset 0 1px 3px var(--surface-edge); }
+.progress-fill:not(.indeterminate) {
+  background: repeating-linear-gradient(90deg, transparent 0 9px, var(--bevel-dark) 9px 11px),
+    linear-gradient(90deg, var(--btn-go-top), var(--gold));
+}
+
+/* Tiles and tank cards: the Garage carousel. */
+.tile, .garage-scene .tile {
+  background: var(--grain), linear-gradient(160deg, var(--tile-top), var(--glass));
+  box-shadow: inset 0 1px 0 var(--bevel-light);
+}
+.garage-scene .tile { border-top: 1px solid color-mix(in srgb, var(--gold) 35%, transparent); }
+.tile:hover, .garage-scene .tile:hover {
+  background: linear-gradient(0deg, var(--accent-soft), transparent 80%), var(--glass);
+  border-color: var(--gold);
+}
+.tile strong { font-family: var(--font-heading); text-transform: uppercase; letter-spacing: 0.05em; }
+
+.vehicle-card {
+  background: var(--panel-bottom);
+  border-color: var(--border);
+  box-shadow: inset 0 1px 0 var(--bevel-light), 0 4px 10px var(--shade);
+  transition: transform 0.14s ease, border-color 0.14s;
+}
+.vehicle-card:hover, .vehicle-card:focus-within { border-color: var(--gold); transform: translateY(-3px); }
+.vehicle-card .tank-card:not(:hover) { background: linear-gradient(170deg, var(--card-top), var(--card-bottom) 82%); }
+.vehicle-card .tank-card:hover { background: linear-gradient(170deg, var(--card-hover-top), var(--card-hover-bottom) 82%); }
+.vehicle-card .tank-card-name {
+  margin-inline: calc(-1 * var(--space-3));
+  padding-inline: var(--space-3);
+  text-shadow: 0 2px 3px var(--surface-edge), 0 0 8px var(--surface-edge);
+  color: var(--text-main);
+}
+.vehicle-card .tank-tier { color: var(--gold); text-shadow: 0 1px 2px var(--surface-edge); }
+.vehicle-controls { background: var(--grain), var(--bg-surface); border-top-color: var(--surface-edge); box-shadow: inset 0 1px 0 var(--bevel-light); }
+.vehicle-card:hover .vehicle-controls { border-top-color: color-mix(in srgb, var(--gold) 40%, transparent); }
+
+/* Bottom dock. */
+.apply-bar {
+  background: var(--grain), linear-gradient(180deg, var(--bg-elevated), var(--header-bottom));
+  border-top: 1px solid var(--surface-edge);
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--gold) 40%, transparent), 0 -8px 20px var(--shade);
+}
+.apply-title { text-shadow: 0 2px 2px var(--surface-edge); }
+.apply-area[data-tone="ok"] .apply-title { color: var(--gold); }
+.drawer-header { background: var(--header-bottom); }
+
+/* Replays read like battle records. */
+.replay-row { box-shadow: inset 0 1px 0 var(--bevel-light); }
+.replay-row:hover, .replay-row:focus-visible { border-color: var(--gold); }
+.replay-result > span:first-child { font: 700 var(--text-lg) var(--font-heading); letter-spacing: 0.08em; text-transform: uppercase; }
+
+.replay-empty { padding: var(--space-6) var(--space-4); border: 1px dashed var(--border-control); border-radius: var(--radius); background: var(--shade-soft); text-align: center; }
+
+/* Accent picker: painted chips. */
+.swatches { display: flex; flex-wrap: wrap; gap: var(--space-3); margin: 0; padding: 0; border: 0; }
+.swatches legend { margin-bottom: var(--space-2); padding: 0; font-weight: 700; }
+.swatch { position: relative; display: flex; align-items: center; gap: var(--space-2); padding: var(--space-2) var(--space-3); border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-surface); cursor: pointer; }
+.swatch:has(input:checked) { border-color: var(--gold); background: var(--gold-soft); }
+.swatch:has(input:focus-visible) { outline: 2px solid var(--gold); outline-offset: 2px; }
+.swatch input { position: absolute; opacity: 0; pointer-events: none; }
+.swatch-chip { width: 18px; height: 18px; border-radius: var(--radius); border: 1px solid var(--surface-edge); box-shadow: inset 0 1px 0 var(--chip-shine); }
+.swatch-gunmetal { background: var(--swatch-gunmetal); }
+.swatch-olive { background: var(--swatch-olive); }
+.swatch-brass { background: var(--swatch-brass); }
+.swatch-steel { background: var(--swatch-steel); }
+
+@media (prefers-reduced-motion: reduce) {
+  .vehicle-card, .vehicle-card:hover, .vehicle-card:focus-within { transform: none; transition: none; }
+  .btn-go::after { display: none; }
+}

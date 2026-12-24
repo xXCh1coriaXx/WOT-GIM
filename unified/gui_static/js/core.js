@@ -550,6 +550,7 @@ export function connectSSE() {
     state.eventRevision = -1;
     acceptEvent(snapshot);
     state.jobs = snapshot.jobs || [];
+    const watched = state.jobRunning;
     setJobRunning(snapshot.running);
     // The server remembers how the last run ended, so a failure survives a page reload.
     if (snapshot.running) {
@@ -559,9 +560,13 @@ export function connectSSE() {
         ? { action: state.lastOutcome.action, ...(state.lastOutcome.target ? { target: state.lastOutcome.target } : {}), ...(state.lastOutcome.mark != null ? { mark: state.lastOutcome.mark } : {}) }
         : null;
       const inferred = prevAction || outcomeAction(snapshot.jobs);
+      // "played" retires the just-applied message. It is kept for the same run, and set for a run this page never
+      // watched: a window reopened from the tray is a new page, and the player may well have played since.
+      const played = state.lastOutcome?.revision === snapshot.last_outcome.revision ? state.lastOutcome?.played : !watched;
       state.lastOutcome = inferred && !snapshot.last_outcome.action
         ? { ...inferred, ...snapshot.last_outcome }
         : snapshot.last_outcome;
+      if (played) state.lastOutcome = { ...state.lastOutcome, played: true };
     } else {
       state.lastOutcome = null;
     }

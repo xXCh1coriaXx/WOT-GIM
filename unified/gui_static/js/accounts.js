@@ -8,7 +8,7 @@ import { loadCatalog, switchVehicleView } from "./vehicles.js";
 // Checkpoint 3 UI module: EU account inventory switching, one-time discovery prompt,
 // post-baseline vehicle observation banner, automation mode controls, and Activity centre.
 
-const MODE_LABELS = { manual: "Manual", prepare: "Prepare", auto: "Auto" };
+const MODE_LABELS = { manual: "Manual apply", prepare: "Prepares builds", auto: "Auto install" };
 let accountsSeq = 0;
 let automationSeq = 0;
 
@@ -183,6 +183,8 @@ export function renderAccountsUI() {
       }
       select.value = active?.account_id || "";
       select.disabled = accounts.length < 2;
+      // An empty picker only repeats what the badge beside it says.
+      if (select.parentElement) select.parentElement.hidden = !accounts.length;
     }
 
     const badge = $("accountIdentityBadge");
@@ -207,12 +209,12 @@ export function renderAccountsUI() {
         note.textContent = `${active.vehicle_count} vehicles tracked${synced ? ` · Snapshot ${synced}` : ""}${data.snapshot_stale && data.snapshot_stale_reason ? ` · ${data.snapshot_stale_reason}` : ""}`;
       } else if (status === "ok" && !id.reliable) {
         badge.className = "pill-badge pill-amber";
-        badge.textContent = "Identity missing";
-        note.textContent = (id.reason || "Snapshot lacks reliable EU account identity.") + " Manual browsing works; automation is paused.";
+        badge.textContent = "Account not recognised";
+        note.textContent = "You can still add tanks by hand. Automatic upscaling starts after a Garage sync that names your account.";
       } else {
         badge.className = "pill-badge pill-neutral";
-        badge.textContent = "Ownership unknown";
-        note.textContent = "Open World of Tanks EU Hangar once to track account ownership. Unknown ownership never hides your tanks.";
+        badge.textContent = "Garage not synced";
+        note.textContent = "Open your Garage in World of Tanks once to see which tanks you own. No tank is hidden meanwhile.";
       }
     }
     bar.hidden = false;
@@ -267,6 +269,7 @@ export function renderAccountsUI() {
       ownSel.value = known && ["", "owned", "not_owned"].includes(prev) ? prev : "";
     }
     ownSel.disabled = !known;
+    ownSel.hidden = !known;
   }
 
   renderAutomationSettings();
@@ -275,7 +278,7 @@ export function renderAccountsUI() {
 export function renderAutomationSettings() {
   const modePill = $("activityModeBadge");
   const prefs = automationPrefs();
-  if (modePill) modePill.textContent = MODE_LABELS[prefs.mode] || "Manual";
+  if (modePill) modePill.textContent = MODE_LABELS[prefs.mode] || MODE_LABELS.manual;
   const group = $("cfgAutomationMode");
   if (group) {
     for (const input of group.querySelectorAll("input[type=radio]")) {
@@ -313,7 +316,7 @@ export function renderAutomationSettings() {
 export function renderActivityCentre() {
   const auto = state.automation;
   const modePill = $("activityModeBadge");
-  if (modePill) modePill.textContent = MODE_LABELS[automationPrefs().mode] || "Manual";
+  if (modePill) modePill.textContent = MODE_LABELS[automationPrefs().mode] || MODE_LABELS.manual;
 
   const jobs = auto?.jobs || [];
   const notifs = auto?.notifications_list || [];

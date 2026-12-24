@@ -1,33 +1,3 @@
-/* Accent is independent of the status colors. */
-:root {
-  --bg-base: #131619;
-  --bg-surface: #202428;
-  --bg-elevated: #25292c;
-  --panel-top: #292e31;
-  --panel-bottom: #191c1f;
-  --header-top: #25282b;
-  --header-bottom: #15181b;
-  --border: #414547;
-  --border-strong: #595b59;
-  --shell-glow: #282b2d;
-  --accent: #ff913d;
-  --gutter: clamp(18px, 3vw, 82px);
-}
-:root[data-palette="olive"] { --accent: #b7c97c; }
-:root[data-palette="brass"] { --accent: #eabe71; }
-:root[data-palette="steel"] { --accent: #85bde7; }
-:root[data-palette] {
-  --accent-hover: color-mix(in srgb, var(--accent), white 14%);
-  --accent-soft: color-mix(in srgb, var(--accent) 15%, transparent);
-  --accent-edge: var(--accent-hover);
-  --accent-text-soft: var(--accent-hover);
-  --accent-deep: color-mix(in srgb, var(--accent), black 40%);
-  --btn-go-top: var(--accent-hover);
-  --btn-go-bottom: color-mix(in srgb, var(--accent), black 14%);
-  --btn-go-hover: var(--accent-hover);
-  --on-accent: #161717;
-}
-.btn-go { color: var(--on-accent); text-shadow: none; }
 .top-header { padding-inline: var(--gutter); min-height: 64px; column-gap: 12px; }
 .brand-badge { display: none; }
 .tab-btn { padding: 3px clamp(12px,1.55vw,34px) 0; letter-spacing: .055em; }
@@ -35,7 +5,7 @@
 .tab-btn[aria-selected="true"] { box-shadow: inset 0 -12px 23px -24px var(--accent); }
 .main-content:has(#panel-tanks.active) { max-width: none; padding: 0 0 40px; }
 .main-content:has(#panel-tanks.active) > .patch-banner { margin: 12px var(--gutter); }
-#applyHero { margin: 16px var(--gutter); }
+.garage-scene #applyHero { max-width: 1030px; margin-top: var(--space-4); }
 .garage-scene {
   position: relative;
   isolation: isolate;
@@ -51,10 +21,11 @@
 }
 .garage-scene::before {
   background: url("/api/game-art?kind=garage&name=backdrop") center 48% / cover;
-  animation: light-drift 32s ease-in-out infinite alternate;
+  animation: garage-settle 1.4s ease-out both;
   transform-origin: 72% 45%;
 }
-@keyframes light-drift { to { transform: scale(1.045); filter: brightness(1.12); } }
+/* One-shot, transform only: a never-ending animation would repaint behind the UI all day. */
+@keyframes garage-settle { from { transform: scale(1.045); } }
 @media (prefers-reduced-motion: reduce) { .garage-scene::before { animation: none; } }
 .garage-scene::after {
   background: linear-gradient(90deg, #101417fa, #101417b0 28%, transparent 65%),
@@ -141,8 +112,31 @@ html { scroll-padding-block: 120px 190px; }
 }
 
 @media (max-height: 800px) {
-  .garage-scene { padding-top:18px; }
-  .garage-scene .tile-grid { margin-top:16px; }
   .garage-fleet .section-row { margin: 12px 0 8px; }
   #garageFilters { margin-bottom:12px; }
 }
+
+/* Hangar stage: the right side of the scene, beside the controls. */
+.hangar-stage { display: none; }
+@media (min-width: 1200px) {
+  .garage-scene:has(.hangar-stage:not([hidden])) { --stage: clamp(330px, 31vw, 560px); min-height: clamp(200px, 100vh - 600px, 400px); }
+  .garage-scene:has(.hangar-stage:not([hidden])) > :not(.hangar-stage) { max-width: min(1030px, 100% - var(--stage)); }
+  /* The height leaves room for one row of cards, switches included, above the apply bar (see min-height). */
+  .garage-scene > .hangar-stage:not([hidden]) {
+    display: block; position: absolute; top: 0; bottom: 0; right: var(--space-4); margin: 0; pointer-events: none;
+    width: max(var(--stage), 100% - 1030px - var(--gutter) - var(--space-5)); max-width: 640px;
+  }
+  .hangar-stage figcaption { position: absolute; top: var(--space-5); right: var(--space-5); left: var(--space-4); z-index: 1; display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: baseline; column-gap: var(--space-3); text-align: right; text-shadow: 0 2px 4px var(--surface-edge), 0 0 10px var(--surface-edge); }
+  .hangar-stage b { font: 700 var(--text-xl) var(--font-heading); color: var(--gold); }
+  .hangar-stage span { font: 800 clamp(24px, 2.4vw, 38px)/1.1 var(--font-heading); text-transform: uppercase; overflow-wrap: anywhere; min-width: 0; }
+  .hangar-stage small { flex-basis: 100%; color: var(--text-main); font-size: var(--text-sm); letter-spacing: 0.08em; text-transform: uppercase; }
+  .hangar-stage img { position: absolute; inset: var(--space-5) 0 0; width: 100%; height: calc(100% - var(--space-5)); object-fit: contain; object-position: center bottom; }
+}
+/* Short windows (the app opens at 1280×820): keep the card switches above the apply bar. */
+@media (max-height: 880px) {
+  .garage-scene { padding-top: 16px; }
+  .garage-scene .tile-grid { margin-top: 12px; }
+}
+/* With the activity panel open there is no room beside the column. */
+.app-shell:has(.activity-drawer:not(.collapsed)) .garage-scene > :not(.hangar-stage) { max-width: 1030px; }
+.app-shell:has(.activity-drawer:not(.collapsed)) .hangar-stage { display: none !important; }

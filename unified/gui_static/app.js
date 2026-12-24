@@ -96,6 +96,15 @@ import { bindComparisonDialog } from "/static/comparison.js";
     }
   }
 
+  // Shown under the loading bar, like the old client's battle tips. Keep each one true.
+  const LOADING_TIPS = [
+    "Nothing changes in the game until you press Apply.",
+    "With Camera Studio on, press F4 in a replay to open it.",
+    "Tools → Check installation looks over your packages and game files.",
+    "Pick an accent colour in Settings.",
+    "The app can stay in the tray when you close its window. See Settings.",
+  ];
+
   async function init() {
     const bootStart = Date.now();
     const startupDetail = document.getElementById("startupDetail");
@@ -113,12 +122,6 @@ import { bindComparisonDialog } from "/static/comparison.js";
       facts: "Loading vehicle catalog…",
       render: "Preparing interface…",
     };
-    const stateTextMap = {
-      pending: "Waiting…",
-      active: "Loading…",
-      done: "Done",
-      warn: "Skipped",
-    };
     const stepState = { bootstrap: "active", garage: "pending", facts: "active", render: "pending" };
     const updateProgress = () => {
       if (!startupOverlay) return;
@@ -126,21 +129,15 @@ import { bindComparisonDialog } from "/static/comparison.js";
       const pct = stepState.render === "done" ? 100 : Math.min(92, 12 + doneCount * 22);
       startupOverlay.style.setProperty("--boot-progress", `${pct}%`);
     };
-    const setBootStep = (key, status, stateLabel = null) => {
+    const setBootStep = (key, status) => {
       stepState[key] = status;
-      const el = document.querySelector(`[data-boot-step="${key}"]`);
-      if (el) {
-        el.classList.toggle("is-active", status === "active");
-        el.classList.toggle("is-done", status === "done");
-        el.classList.toggle("is-warn", status === "warn");
-        const stateEl = el.querySelector("[data-boot-state]");
-        if (stateEl) stateEl.textContent = stateLabel ?? stateTextMap[status] ?? "";
-      }
       updateProgress();
       const nextActive = stepOrder.find((k) => k !== "garage" && stepState[k] === "active")
         || stepOrder.find((k) => stepState[k] === "active");
       setBootDetail(nextActive ? stepLabels[nextActive] : "Ready");
     };
+    const tip = document.getElementById("startupTip");
+    if (tip) tip.textContent = `Tip: ${LOADING_TIPS[Math.floor(Math.random() * LOADING_TIPS.length)]}`;
 
     window.addEventListener("beforeunload", (e) => {
       if (!state.restarting && hasUnsavedEdits()) {
@@ -184,7 +181,7 @@ import { bindComparisonDialog } from "/static/comparison.js";
 
     try {
       const [boot, facts] = await Promise.all([bootPromise, factsPromise]);
-      setBootStep("render", "active", "Building…");
+      setBootStep("render", "active");
       if (boot.config) {
         commitSavedConfig(boot.config, boot.revision, boot.availableModels);
         syncDeveloperMode();
@@ -233,7 +230,7 @@ import { bindComparisonDialog } from "/static/comparison.js";
       loadAutomation();
       bindWorkspaces(boot.uiState || {});
       replaceHistoryState();
-      setBootStep("render", "done", "Ready");
+      setBootStep("render", "done");
     } finally {
       setReloading(false);
       if (document.documentElement.classList.contains("booting")) {

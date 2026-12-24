@@ -1,5 +1,6 @@
 import { $, escapeHtml, state } from "./state.js";
 import { getGraphicsSchema, programOptionKeys, shadowInt } from "./graphics_schema.js";
+import { patchDayLine } from "./apply.js";
 
   export function renderShadows() {
     const sh = state.draft?.shadows || {};
@@ -82,7 +83,8 @@ import { getGraphicsSchema, programOptionKeys, shadowInt } from "./graphics_sche
     const warnEl = $("nativeVersionWarn");
     if (versionBlocksNative()) {
       warnEl.textContent = `Your game is version ${state.status?.client?.version || "unknown"}, so these options can't be turned on.`;
-      warnEl.hidden = false;
+      // The patch-day strip above already says so when it is showing.
+      warnEl.hidden = Boolean(patchDayLine(state.status));
     } else {
       warnEl.textContent = "";
       warnEl.hidden = true;
@@ -92,7 +94,7 @@ import { getGraphicsSchema, programOptionKeys, shadowInt } from "./graphics_sche
     renderShadowFeatureChips();
   }
 
-  function versionBlocksNative() {
+  export function versionBlocksNative() {
     return state.status?.native_shadow?.version_match === false;
   }
 
@@ -143,16 +145,31 @@ import { getGraphicsSchema, programOptionKeys, shadowInt } from "./graphics_sche
       const exp = EXPERIMENTAL_OPTIONS.has(key)
         ? ` <span class="pill-badge pill-amber tier-badge" title="Still being tested. Off by default.">Experimental</span>`
         : "";
+      // A part listed under its parent needs no "Needs …" tag.
+      const needs = option.closest?.(".option-parts") ? [] : schema.options.find((o) => o.key === key)?.requires || [];
+      const need = needs.map((req) => ` <span class="pill-badge pill-neutral tier-badge option-dep">Needs ${escapeHtml(schema.options.find((o) => o.key === req)?.label || req)}</span>`).join("");
       option.querySelector(".option-text strong")?.insertAdjacentHTML("beforeend",
-        ` <span class="pill-badge pill-neutral tier-badge" title="${title}">${label}</span>${exp}`);
+        ` <span class="pill-badge pill-neutral tier-badge" title="${title}">${label}</span>${exp}${need}`);
     });
   }
 
-  // "Standard (.wotmod only)": switches the Game program options off in the draft; Apply does the rest.
-  export function applyStandardPreset() {
-    for (const key of programOptionKeys(getGraphicsSchema(state))) {
-      const input = document.querySelector(`#panel-shadows .option[data-option="${key}"] input[type="checkbox"]`);
-      if (input) input.checked = false;
+  // What a preset sets: "default" everything off, "mods" the .wotmod options, "stable" those plus the Game
+  // program options. Experimental options are never turned on by a preset.
+  export function presetValue(opt, name) {
+    if (name === "default" || EXPERIMENTAL_OPTIONS.has(opt.key)) return false;
+    return name === "stable" || opt.tier === "mod";
+  }
+
+  // Draft only; Apply does the rest.
+  export function applyPreset(name) {
+    const blocked = versionBlocksNative();
+    for (const opt of getGraphicsSchema(state).options) {
+      if (opt.type !== "bool" || opt.tier === "diagnostic") continue;
+      const input = document.querySelector(`#panel-shadows .option[data-option="${opt.key}"] input[type="checkbox"]`);
+      if (!input) continue;
+      const on = presetValue(opt, name);
+      if (on && blocked && opt.tier === "program" && !input.checked) continue;
+      input.checked = on;
     }
   }
 
@@ -195,7 +212,6 @@ import { getGraphicsSchema, programOptionKeys, shadowInt } from "./graphics_sche
 
     // On a game version we can't patch an option can still be turned off, but not on.
     const versionBlocked = versionBlocksNative();
-    const version = state.status?.native_shadow?.expected_version || "the verified one";
     const setOff = (el, off) => {
       if (!el) return;
       el.disabled = off;
@@ -231,7 +247,7 @@ import { getGraphicsSchema, programOptionKeys, shadowInt } from "./graphics_sche
       }
       setOff(el, missingReq || (versionBlocked && !el.checked));
       if (opt.hint_id) {
-        const vHint = versionBlocked && !el.checked ? `Works only with game version ${version}.` : "";
+        const vHint = versionBlocked && !el.checked ? "Needs an app update for this game version." : "";
         showHint(opt.hint_id, missingReq ? (opt.dependency_hint || "") : vHint);
       }
     }

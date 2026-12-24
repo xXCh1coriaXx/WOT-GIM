@@ -134,8 +134,8 @@ Get your first sharpened tank in game in three steps:
 <table>
   <tr>
     <td width="50%" align="center">
-      <img src="docs/images/graphics.jpg" alt="Graphics tab showing grouped Dynamic Shadows (CSM), switches, and Standard (.wotmod only) preset" width="100%" /><br />
-      <sub><strong>Graphics</strong> — Grouped switches, tier badges &amp; one-click Standard mode</sub>
+      <img src="docs/images/graphics.jpg" alt="Graphics tab showing grouped Dynamic Shadows (CSM), switches and presets" width="100%" /><br />
+      <sub><strong>Graphics</strong> — Grouped switches, tier badges &amp; one-click presets</sub>
     </td>
     <td width="50%" align="center">
       <img src="docs/images/replays.jpg" alt="Replays tab grouped by day with tank art, map backgrounds, results, and Camera Studio controls" width="100%" /><br />
@@ -150,13 +150,13 @@ Get your first sharpened tank in game in three steps:
 
 Every option on the **Graphics** tab is clearly tagged **Mod package** (`.wotmod` only) or **Game program** (patches `WorldOfTanks.exe` or adds a native proxy DLL). Active switches display **In game**, or **Ready to apply** while pending.
 
-Click **Standard (.wotmod only)** on the Graphics page to disable all Game program options in one click.
+Presets on the Graphics page change your draft in one click: **Game default** (everything off), **Mods only** (`.wotmod` packages only) and **Everything stable** (also the Game program options). No preset turns on an experimental option.
 
 ### Standard Enhancements (`.wotmod` Mod Packages)
 
 | Option | What It Does |
 |---|---|
-| <!--opt:dynamic_shadows-->**Improved shadow filtering (PCF)** | Smoother, more stable edges on tank and tree shadows. |
+| <!--opt:dynamic_shadows-->**Improved shadow filtering** | Smoother, more stable edges on tank and tree shadows. |
 | <!--opt:soft_scenery_shadows-->**Realistic soft shadows** | Contact-hardening shadows on buildings, bridges, and distant trees. Requires **Shadow Quality: Maximum**. |
 | <!--opt:water_effects-->**Water trails for every tank** | All tracked tanks leave wakes in shallow water, not just yours. |
 | <!--opt:terrain_visuals-->**Smoother ground blending** | Enables the RU client's terrain texture blending for softer ground transitions. |
@@ -165,11 +165,11 @@ Click **Standard (.wotmod only)** on the Graphics page to disable all Game progr
 
 | Option | What It Does | Notes |
 |---|---|---|
-| <!--opt:universal_atlas-->**High-resolution shadows (D32)** | 32-bit depth & **2×–4×** larger shadow atlas. | Start with **3×**; **4×** needs a strong GPU. |
+| <!--opt:universal_atlas-->**High-resolution shadows** | 32-bit depth & **2×–4×** larger shadow atlas. | Start with **3×**; **4×** needs a strong GPU. |
 | <!--opt:exe_shadow_patch-->**Longer shadow distance** | Tank and dynamic shadows reach **600 m** with stable cascade fit. | Small FPS cost at long distances. |
 | <!--opt:extend_shadow_detail-->**Sharper distant shadows** | Keeps shadows crisp further away. | Requires *Longer shadow distance*. |
 | <!--opt:sniper_shadow_focus-->**Adaptive sniper shadows** | Shifts shadow focus smoothly as you aim; cleans up dead-tank shadows while zoomed. | Requires *High-resolution shadows*. |
-| <!--opt:screen_space_reflections-->**Better reflections (SSR v3.5)** | Three parts you can switch separately: ice & glossy surfaces, water with shoreline recovery, and (off by default) a new water surface with finer waves, real foam detail, and clearer shallows. | Requires *High-resolution shadows*. |
+| <!--opt:screen_space_reflections-->**Better reflections** | Three parts you can switch separately: ice & glossy surfaces, water with shoreline recovery, and (off by default) a new water surface with finer waves, real foam detail, and clearer shallows. | Requires *High-resolution shadows*. |
 | <!--opt:cpu_opt-->**CPU & frame-time optimizer** | `win64\version.dll` (V18): P-core pinning, `TbbThreads=4`, async Wwise sound banks, `O(N)` GFx playlist rebuild, Py2.7 caching, and UI spike pacing. | On by default for new profiles; off in Safe Mode (`-safe`). |
 
 ### Experimental Options (Off by Default)

@@ -11,6 +11,7 @@
   <link rel="stylesheet" href="/static/css/pages.css" />
   <link rel="stylesheet" href="/static/css/garage.css" />
   <link rel="stylesheet" href="/static/css/workspaces.css" />
+  <link rel="stylesheet" href="/static/css/skin.css" />
   <script>
     // Carry the reload overlay or startup splash across the page load before first paint.
     try {
@@ -27,21 +28,15 @@
 </head>
 <body>
   <div class="startup-overlay" id="startupOverlay" role="status" aria-live="polite">
-    <div class="startup-emblem-wrap" aria-hidden="true">
-      <div class="startup-ring startup-ring-outer"></div>
-      <div class="startup-ring startup-ring-inner"></div>
-      <div class="brand-emblem startup-emblem"></div>
+    <div class="startup-art" aria-hidden="true"></div>
+    <div class="startup-content">
+      <div class="brand-emblem startup-emblem" aria-hidden="true"></div>
+      <p class="startup-wordmark">WOT G.I.M</p>
+      <p class="startup-sub">Graphics Improvement Mod</p>
+      <div class="startup-bar" aria-hidden="true"><div class="startup-bar-fill"></div></div>
+      <p class="startup-detail" id="startupDetail">Loading settings &amp; game status…</p>
+      <p class="startup-tip" id="startupTip"></p>
     </div>
-    <p class="startup-wordmark">WOT G.I.M</p>
-    <p class="startup-sub">WoT 3.0 · Graphics &amp; Performance Suite</p>
-    <div class="startup-bar" aria-hidden="true"><div class="startup-bar-fill"></div></div>
-    <p class="startup-detail" id="startupDetail">Loading settings &amp; game status…</p>
-    <ul class="startup-steps" id="startupSteps" aria-label="Startup progress">
-      <li class="startup-step is-active" data-boot-step="bootstrap"><span class="startup-step-dot" aria-hidden="true"></span><span class="startup-step-label">Settings &amp; game status</span><span class="startup-step-state" data-boot-state>Loading…</span></li>
-      <li class="startup-step" data-boot-step="garage"><span class="startup-step-dot" aria-hidden="true"></span><span class="startup-step-label">Garage &amp; 3D attachments</span><span class="startup-step-state" data-boot-state>Waiting…</span></li>
-      <li class="startup-step is-active" data-boot-step="facts"><span class="startup-step-dot" aria-hidden="true"></span><span class="startup-step-label">Vehicle catalog</span><span class="startup-step-state" data-boot-state>Loading…</span></li>
-      <li class="startup-step" data-boot-step="render"><span class="startup-step-dot" aria-hidden="true"></span><span class="startup-step-label">Interface</span><span class="startup-step-state" data-boot-state>Waiting…</span></li>
-    </ul>
   </div>
   <div class="reload-overlay" id="reloadOverlay" role="status" aria-live="polite">
     <div class="reload-mark" aria-hidden="true"><div class="brand-emblem"></div></div>
@@ -102,14 +97,17 @@
       </div>
       <!-- Garage -->
       <section class="tab-panel active" id="panel-tanks" role="tabpanel" aria-labelledby="tab-tanks">
-        <section class="apply-area apply-hero" id="applyHero" aria-label="Apply changes" aria-live="polite"></section>
-
         <div class="garage-scene">
+          <figure class="hangar-stage" id="hangarStage" aria-hidden="true" hidden>
+            <figcaption><b id="hangarTier"></b><span id="hangarName"></span><small id="hangarFacts"></small></figcaption>
+            <img id="hangarArt" alt="" decoding="async">
+          </figure>
           <div class="garage-heading">
             <div class="garage-kicker">EU &nbsp; / &nbsp; Vehicle textures</div>
             <h2 id="garageTitle">Garage</h2>
             <span id="garageSummary"></span>
           </div>
+          <section class="apply-area apply-hero" id="applyHero" aria-label="Apply changes" aria-live="polite"></section>
         <div class="tile-grid">
           <button type="button" class="tile" data-go="shadows"><strong>Graphics</strong><small id="tileGraphicsText"></small></button>
           <button type="button" class="tile" data-go="camos"><strong>Camouflages</strong><small id="tileCamosText"></small></button>
@@ -158,6 +156,10 @@
               <button type="button" class="btn btn-secondary btn-sm" id="btnReviewNewCustom">Review</button>
               <button type="button" class="btn btn-go btn-sm" id="btnEnableNewCustom">Upscale all</button>
             </div>
+          </div>
+          <div class="new-vehicles-notice card" id="updateNotice" role="status" hidden>
+            <span id="updateNoticeText"></span>
+            <div class="action-row"><button type="button" class="btn btn-secondary btn-sm" id="btnShowOutdated">Show them</button></div>
           </div>
           <div class="section-row">
             <h3>Your tanks</h3>
@@ -215,9 +217,9 @@
       <!-- Garage sub-page: camouflages -->
       <section class="tab-panel" id="panel-camos" role="region" aria-labelledby="camoTitle" hidden>
         <button type="button" class="btn btn-ghost btn-sm back-button" data-back-to="tanks">‹ Garage</button>
+        <div class="workspace-banner camos"><div><div class="garage-kicker">Garage</div><h2 id="camoTitle">Camouflages</h2></div><span class="pill-badge" id="camoHeaderBadge"></span></div>
         <section id="camoManager" aria-labelledby="camoTitle">
           <article class="card">
-            <div class="page-head"><h2 id="camoTitle">Camouflages</h2><span class="pill-badge" id="camoHeaderBadge"></span></div>
             <p class="muted">Patterns are shared by every tank that uses them. Uncheck a pattern to leave it at original detail.</p>
             <p class="muted" id="camoHeaderMeta"></p>
             <div class="control-row">
@@ -235,8 +237,8 @@
       <!-- Garage sub-page: 3D attachments -->
       <section class="tab-panel" id="panel-attachments" role="region" aria-labelledby="attachmentTitle" hidden>
         <button type="button" class="btn btn-ghost btn-sm back-button" data-back-to="tanks">‹ Garage</button>
+        <div class="workspace-banner attachments"><div><div class="garage-kicker">Garage</div><h2 id="attachmentTitle">3D attachments</h2></div><span class="pill-badge" id="attachmentPackageBadge"></span></div>
         <article class="card" id="attachmentPackage" aria-labelledby="attachmentTitle">
-          <div class="page-head"><h2 id="attachmentTitle">3D attachments</h2><span class="pill-badge" id="attachmentPackageBadge"></span></div>
           <p class="muted" id="attachmentHeaderMeta"></p>
           <p class="muted">Attachments use the detail level in Settings, Quality. Uncheck an attachment to leave it at original detail.</p>
           <p class="muted" id="attachmentPackageStatus" role="status"></p>
@@ -257,21 +259,29 @@
           </div>
           <div class="graphics-layout">
             <div class="graphics-options">
+          <div class="preset-row" role="group" aria-label="Presets">
+            <span>Presets</span>
+            <button type="button" class="btn btn-secondary btn-sm" id="btnPresetDefault" title="Turns every graphics option off">Game default</button>
+            <button type="button" class="btn btn-secondary btn-sm" id="btnPresetMods" title="Mod packages only, without experimental options">Mods only</button>
+            <button type="button" class="btn btn-secondary btn-sm" id="btnPresetStable" title="Also the Game program options, without experimental ones">Everything stable</button>
+            <small class="muted">A preset only changes your draft.</small>
+          </div>
           <section role="tabpanel" id="gpanelShadows" aria-labelledby="gtabShadows">
           <section class="card option-group" aria-labelledby="grpShadows">
-            <h2 id="grpShadows">Dynamic Shadows (CSM)</h2>
-            <p class="option-group-desc">Cascaded Shadow Mapping divides the view into depth ranges for moving objects and terrain.</p>
+            <h2 id="grpShadows" title="Cascaded shadow maps (CSM)">Moving shadows</h2>
+            <p class="option-group-desc">Shadows cast by tanks, the ground and other moving things.</p>
             <p class="hint" id="nativeNote">Settings marked Game program work only with game version <span id="nativeNoteVersion">the supported version</span>, go beyond what Wargaming allows for mods, and are used at your own risk.</p>
             <div class="field-hint warn" id="nativeVersionWarn" hidden></div>
           <div class="option" data-option="universal_atlas">
             <label class="option-main">
               <input type="checkbox" role="switch" id="shUniversalAtlas" aria-describedby="shUniversalAtlasDesc" />
               <span class="option-text">
-                <strong>High-resolution shadows (D32)</strong>
-                <span class="option-desc" id="shUniversalAtlasDesc">Uses 32-bit depth (D32) and larger shadow maps. <span class="option-cost">3× is a good start; 4× needs a strong card.</span></span>
+                <strong>High-resolution shadows</strong>
+                <span class="option-desc" id="shUniversalAtlasDesc">Larger, more precise shadow maps.</span>
             <small class="field-hint warn" id="shAtlasHint" hidden></small>
               </span>
             </label>
+            <details class="option-more"><summary>More</summary><p>3× is a good start; 4× needs a strong card.</p></details>
             <fieldset class="atlas-scale-wrap" id="shAtlasScale">
               <legend>Shadow detail</legend>
               <label><input type="radio" name="atlasScale" value="2"><span>2×</span></label>
@@ -284,8 +294,8 @@
             <label class="option-main">
               <input type="checkbox" role="switch" id="shDynamicShadows" aria-describedby="shDynamicShadowsDesc" />
               <span class="option-text">
-                <strong>Improved shadow filtering (PCF)</strong>
-                <span class="option-desc" id="shDynamicShadowsDesc">Percentage-closer filtering (PCF) smooths jagged edges while keeping tank and tree shadows sharp and stable.</span>
+                <strong>Improved shadow filtering</strong>
+                <span class="option-desc" id="shDynamicShadowsDesc">Smooths jagged edges while keeping tank and tree shadows sharp and stable.</span>
               </span>
             </label>
             <div class="sh-state" data-sh-state="dynamic_shadows"></div>
@@ -295,10 +305,11 @@
               <input type="checkbox" role="switch" id="shExePatch" aria-describedby="shExePatchDesc" />
               <span class="option-text">
                 <strong>Longer shadow distance</strong>
-                <span class="option-desc" id="shExePatchDesc">Tank and dynamic object shadows reach 600 m. <span class="option-cost">A small FPS cost at long distances.</span></span>
+                <span class="option-desc" id="shExePatchDesc">Tank and dynamic object shadows reach 600 m.</span>
             <small class="field-hint warn" id="shExePatchHint" hidden></small>
               </span>
             </label>
+            <details class="option-more"><summary>More</summary><p>A small FPS cost at long distances.</p></details>
             <div class="sh-state" data-sh-state="exe_shadow_patch"></div>
           </div>
           <div class="option" data-option="extend_shadow_detail">
@@ -306,7 +317,7 @@
               <input type="checkbox" role="switch" id="shExtendDetail" aria-describedby="shExtendDetailDesc" />
               <span class="option-text">
                 <strong>Sharper distant shadows</strong>
-                <span class="option-desc" id="shExtendDetailDesc">Shadows stay sharp further away. <span class="option-cost option-dep">Needs Longer shadow distance.</span></span>
+                <span class="option-desc" id="shExtendDetailDesc">Shadows stay sharp further away.</span>
             <small class="field-hint warn" id="shExtendDetailHint" hidden></small>
               </span>
             </label>
@@ -317,10 +328,11 @@
               <input type="checkbox" role="switch" id="shSniperShadowFocus" aria-describedby="shSniperShadowFocusDesc" />
               <span class="option-text">
                 <strong>Adaptive sniper shadows</strong>
-                <span class="option-desc" id="shSniperShadowFocusDesc">Shifts detail smoothly between tanks and nearby objects as you aim, and fades in clean shadows on dead tanks while zoomed. <span class="option-cost"><span class="option-dep">Needs High-resolution shadows.</span> Also enables extended caster reach in all views.</span></span>
+                <span class="option-desc" id="shSniperShadowFocusDesc">Shifts detail smoothly between tanks and nearby objects as you aim.</span>
             <small class="field-hint warn" id="shSniperShadowFocusHint" hidden></small>
               </span>
             </label>
+            <details class="option-more"><summary>More</summary><p>Fades in clean shadows on dead tanks while zoomed. Also enables extended caster reach in all views.</p></details>
             <div class="sh-state" data-sh-state="sniper_shadow_focus"></div>
           </div>
           <div class="option" data-option="own_tank_sss">
@@ -328,24 +340,26 @@
               <input type="checkbox" role="switch" id="shOwnTankSSS" aria-describedby="shOwnTankSSSDesc" />
               <span class="option-text">
                 <strong>Crisp own-tank shadows</strong>
-                <span class="option-desc" id="shOwnTankSSSDesc">Experimental. Adds fine contact shadows on your own tank for turrets, guns, hatches and 3D attachments. <span class="option-cost">Light GPU cost (only on your tank's pixels). <span class="option-dep">Needs High-resolution shadows.</span></span></span>
+                <span class="option-desc" id="shOwnTankSSSDesc">Adds fine contact shadows on your own tank for turrets, guns, hatches and 3D attachments.</span>
             <small class="field-hint warn" id="shOwnTankSSSHint" hidden></small>
               </span>
             </label>
+            <details class="option-more"><summary>More</summary><p>Light GPU cost (only on your tank's pixels).</p></details>
             <div class="sh-state" data-sh-state="own_tank_sss"></div>
           </div>
           </section>
           <section class="card option-group" aria-labelledby="grpStaticShadows">
-            <h2 id="grpStaticShadows">Static Shadows (ASM)</h2>
-            <p class="option-group-desc">Adaptive Shadow Maps store shadows for buildings and scenery.</p>
+            <h2 id="grpStaticShadows" title="The static shadow atlas (ASM)">Scenery shadows</h2>
+            <p class="option-group-desc">Shadows cast by buildings and scenery.</p>
           <div class="option" data-option="soft_scenery_shadows">
             <label class="option-main">
               <input type="checkbox" role="switch" id="shSoftScenery" aria-describedby="shSoftSceneryDesc" />
               <span class="option-text">
                 <strong>Realistic soft shadows</strong>
-                <span class="option-desc" id="shSoftSceneryDesc">Contact hardening uses a percentage-closer soft shadow (PCSS) approach. Shadows soften as the gap between the object and the ground grows. <span class="option-cost">Needs Shadow Quality on Maximum in the game.</span></span>
+                <span class="option-desc" id="shSoftSceneryDesc">Shadows soften as the gap between an object and the ground grows. <span class="option-cost">Needs Shadow Quality on Maximum in the game.</span></span>
               </span>
             </label>
+            <details class="option-more"><summary>More</summary><p>Contact hardening uses a percentage-closer soft shadow (PCSS) approach.</p></details>
             <div class="sh-state" data-sh-state="soft_scenery_shadows"></div>
           </div>
           <div class="option" data-option="sharp_scenery_shadows">
@@ -353,10 +367,11 @@
               <input type="checkbox" role="switch" id="shSharpScenery" aria-describedby="shSharpSceneryDesc" />
               <span class="option-text">
                 <strong>Extended scenery detail</strong>
-                <span class="option-desc" id="shSharpSceneryDesc">Experimental. Keeps building and landscape shadows detailed farther away. Use Maximum Shadow Quality. <span class="option-cost">About 340 MB more video memory. Sharp shadows reach about 320 m. <span class="option-dep">Needs High-resolution shadows.</span></span></span>
+                <span class="option-desc" id="shSharpSceneryDesc">Keeps building and landscape shadows detailed farther away. <span class="option-cost">Use Maximum Shadow Quality.</span></span>
             <small class="field-hint warn" id="shSharpHint" hidden></small>
               </span>
             </label>
+            <details class="option-more"><summary>More</summary><p>About 340 MB more video memory. Sharp shadows reach about 320 m.</p></details>
             <div class="sh-state" data-sh-state="sharp_scenery_shadows"></div>
           </div>
           </section>
@@ -368,11 +383,12 @@
               <label class="option-main">
                 <input type="checkbox" role="switch" id="shSSR" aria-describedby="shSSRDesc shSSRHint" />
                 <span class="option-text">
-                  <strong>Better reflections (SSR v3.5)</strong>
-                  <span class="option-desc" id="shSSRDesc">Cleaner reflections and water at a lower GPU cost than the game's own when all three parts are on. Choose the parts you want below. <span class="option-cost option-dep">Needs High-resolution shadows.</span></span>
+                  <strong>Better reflections</strong>
+                  <span class="option-desc" id="shSSRDesc">Cleaner reflections and water. Choose the parts you want below.</span>
                   <small class="field-hint warn" id="shSSRHint" hidden></small>
                 </span>
               </label>
+              <details class="option-more"><summary>More</summary><p>Costs less GPU time than the game's own when all three parts are on.</p></details>
               <div class="sh-state" data-sh-state="screen_space_reflections"></div>
               <div class="option-parts" role="group" aria-label="Parts of Better reflections">
                 <div class="option" data-option="ssr_surface_reflections">
@@ -391,10 +407,11 @@
                     <input type="checkbox" role="switch" id="shSsrWater" aria-describedby="shSsrWaterDesc shSsrWaterHint" />
                     <span class="option-text">
                       <strong>Water reflections &amp; shoreline recovery</strong>
-                      <span class="option-desc" id="shSsrWaterDesc">Fills the gaps in water reflections near shores, bridges and tanks. Off: the game's own water reflections. On its own it costs slightly more GPU time than the game's version.</span>
+                      <span class="option-desc" id="shSsrWaterDesc">Fills the gaps in water reflections near shores, bridges and tanks.</span>
                       <small class="field-hint warn" id="shSsrWaterHint" hidden></small>
                     </span>
                   </label>
+                  <details class="option-more"><summary>More</summary><p>Off: the game's own water reflections. On its own it costs slightly more GPU time than the game's version.</p></details>
                   <div class="sh-state" data-sh-state="ssr_water_reflections"></div>
                 </div>
                 <div class="option" data-option="ssr_water_shader">
@@ -402,10 +419,11 @@
                     <input type="checkbox" role="switch" id="shWaterSurface" aria-describedby="shWaterSurfaceDesc shWaterSurfaceHint" />
                     <span class="option-text">
                       <strong>Enhanced water surface, waves &amp; foam</strong>
-                      <span class="option-desc" id="shWaterSurfaceDesc">Experimental. Finer waves, foam with real detail, clearer shallow water and steadier reflections. Each map keeps its own water color and murkiness.</span>
+                      <span class="option-desc" id="shWaterSurfaceDesc">Finer waves, foam with real detail, clearer shallow water and steadier reflections.</span>
                       <small class="field-hint warn" id="shWaterSurfaceHint" hidden></small>
                     </span>
                   </label>
+                  <details class="option-more"><summary>More</summary><p>Each map keeps its own water color and murkiness.</p></details>
                   <div class="sh-state" data-sh-state="ssr_water_shader"></div>
                 </div>
               </div>
@@ -448,7 +466,7 @@
               <input type="checkbox" role="switch" id="shCpuOpt" aria-describedby="shCpuOptDesc" />
               <span class="option-text">
                 <strong>CPU &amp; frame-time optimizer</strong>
-                <span class="option-desc" id="shCpuOptDesc">Pins main/render/TBB threads to P-cores, offloads background noise to E-cores, caps TBB workers, caches tank outfits/stickers on re-entry, and paces UI updates.</span>
+                <span class="option-desc" id="shCpuOptDesc"><span title="Pins the main, render and TBB threads to performance cores, moves background work to efficiency cores and caps TBB workers.">Keeps the game's main threads on your fastest CPU cores, caches tank looks and smooths interface updates to reduce stutter.</span></span>
                 <small class="field-hint warn" id="shCpuOptHint" hidden></small>
               </span>
             </label>
@@ -464,9 +482,10 @@
               <input type="checkbox" role="switch" id="shParticles" aria-describedby="shParticlesDesc" />
               <span class="option-text">
                 <strong>Particle optimization V3</strong>
-                <span class="option-desc" id="shParticlesDesc">Smoke and fire skip hidden pixels sooner, so dense effects cost less GPU time. They look the same. <span class="option-cost">Measured on saved frames only. Remove any standalone particle mod first.</span></span>
+                <span class="option-desc" id="shParticlesDesc">Smoke and fire skip hidden pixels sooner and look the same. <span class="option-cost">Remove any standalone particle mod first.</span></span>
               </span>
             </label>
+            <details class="option-more"><summary>More</summary><p>Dense effects cost less GPU time. Measured on saved frames only.</p></details>
             <div class="sh-state" data-sh-state="particle_optimization"></div>
           </div>
           <div class="option" data-option="fast_taa">
@@ -474,10 +493,11 @@
               <input type="checkbox" role="switch" id="shFastTaa" aria-describedby="shFastTaaDesc" />
               <span class="option-text">
                 <strong>TAA V8</strong>
-                <span class="option-desc" id="shFastTaaDesc">Replaces the game's anti-aliasing. Leaves, branches and wires stay finer and flicker less while the camera moves, for slightly less GPU time. <span class="option-cost"><span class="option-dep">Needs High-resolution shadows.</span> About 70 MB of video memory at 1440p. Measured on saved frames only.</span></span>
+                <span class="option-desc" id="shFastTaaDesc">Replaces the game's anti-aliasing.</span>
                 <small class="field-hint warn" id="shFastTaaHint" hidden></small>
               </span>
             </label>
+            <details class="option-more"><summary>More</summary><p>Leaves, branches and wires stay finer and flicker less while the camera moves, for slightly less GPU time. About 70 MB of video memory at 1440p. Measured on saved frames only.</p></details>
             <div class="sh-state" data-sh-state="fast_taa"></div>
             <div class="option-sub">
               <label for="shTaaSharpness">Sharpness <output id="shTaaSharpnessValue" for="shTaaSharpness">0</output></label>
@@ -491,10 +511,11 @@
               <input type="checkbox" role="switch" id="shFoliageCull" aria-describedby="shFoliageCullDesc" />
               <span class="option-text">
                 <strong>Faster bushes</strong>
-                <span class="option-desc" id="shFoliageCullDesc">Skips bush and grass leaves hidden behind other leaves or terrain, so looking through dense bushes costs much less GPU power. A leaf can appear one frame late after a very fast camera move. <span class="option-cost"><span class="option-dep">Needs High-resolution shadows.</span> Measured on saved frames only.</span></span>
+                <span class="option-desc" id="shFoliageCullDesc">Skips bush and grass leaves hidden behind other leaves or terrain.</span>
                 <small class="field-hint warn" id="shFoliageCullHint" hidden></small>
               </span>
             </label>
+            <details class="option-more"><summary>More</summary><p>Looking through dense bushes costs much less GPU power. A leaf can appear one frame late after a very fast camera move. Measured on saved frames only.</p></details>
             <div class="sh-state" data-sh-state="foliage_cull"></div>
           </div>
           </section>
@@ -515,8 +536,6 @@
               <section class="card">
                 <h3 class="card-title">Before you apply</h3>
                 <p class="muted" id="graphicsHint"></p>
-                <button type="button" class="btn btn-secondary btn-sm" id="btnStandardPreset" aria-describedby="standardPresetHint">Standard (.wotmod only)</button>
-                <small class="muted" id="standardPresetHint">Turns off all Game program options in your draft.</small>
               </section>
             </aside>
           </div>
@@ -651,8 +670,8 @@
         </div>
 
         <div id="vehiclesCatalog" hidden>
-          <div class="section-row">
-            <h2 id="addTankTitle">Add tank</h2>
+          <div class="workspace-banner add-tank">
+            <div><div class="garage-kicker">Garage</div><h2 id="addTankTitle">Add tank</h2></div>
             <span class="muted" id="catalogSummary" role="status">Loading tanks…</span>
           </div>
           <p class="hint" id="garageHintBanner" hidden>Open the game's Garage once and your tanks show up here.</p>
@@ -670,6 +689,10 @@
           <div class="filter-group" id="catalogNations" role="group" aria-label="Nation"></div>
           <div class="filter-group" id="catalogTiers" role="group" aria-label="Tier"></div>
           <div class="filter-group" id="catalogClasses" role="group" aria-label="Class"></div>
+          </div>
+          <div class="pick-bar card" id="catalogPickBar" hidden>
+            <button type="button" class="btn btn-go" id="btnCatalogAddPicked">Add tanks</button>
+            <button type="button" class="btn btn-ghost btn-sm" id="btnCatalogUnpick">Clear selection</button>
           </div>
           <div class="tank-grid" id="catalogGrid"></div>
           <div class="show-more"><button type="button" class="btn btn-secondary" id="btnCatalogMore" hidden>Show more</button></div>
@@ -972,9 +995,9 @@
             <section class="settings-section" id="spanel-app" role="tabpanel" aria-labelledby="stab-app" hidden>
               <h2>App</h2>
               <section class="card">
-                <label class="field-inline" for="accentPalette"><span>Accent palette</span>
-                  <select class="select" id="accentPalette"></select>
-                </label>
+                <fieldset class="swatches" id="accentPalette">
+                  <legend>Accent colour</legend>
+                </fieldset>
               </section>
               <section class="card" aria-labelledby="appStartTitle">
                 <h3 class="card-title" id="appStartTitle">Start</h3>
@@ -1006,7 +1029,7 @@
                 <p class="muted" id="automationBaselineNote" role="status"></p>
               </section>
               <section class="card" aria-labelledby="appAudioTitle" id="appAudioCard">
-                <h3 class="card-title" id="appAudioTitle">Sound &amp; Garage ambience</h3>
+                <h3 class="card-title" id="appAudioTitle">Sound &amp; music</h3>
                 <p class="muted">Subtle mechanical clicks and notification chimes default on. Scrolling, typing and hovering stay quiet.</p>
                 <label class="toggle-row"><input type="checkbox" role="switch" id="cfgAudioMuted"> Mute all interface audio</label>
                 <div class="audio-row">
@@ -1026,9 +1049,9 @@
                   </div>
                 </div>
                 <div class="audio-row">
-                  <label class="toggle-row"><input type="checkbox" role="switch" id="cfgAudioAmbience"> Garage ambience (optional)</label>
+                  <label class="toggle-row"><input type="checkbox" role="switch" id="cfgAudioAmbience"> Background music (optional)</label>
                   <div class="audio-vol">
-                    <input type="range" id="cfgAudioAmbienceVol" min="0" max="100" value="20" aria-label="Garage ambience volume">
+                    <input type="range" id="cfgAudioAmbienceVol" min="0" max="100" value="20" aria-label="Background music volume">
                     <span id="cfgAudioAmbienceVolVal">20%</span>
                   </div>
                 </div>
@@ -1209,7 +1232,7 @@
           <div class="drawer-title">
             <span class="status-dot" id="sseDot"></span>
             <span id="activityStatusText">Ready</span>
-            <span class="pill-badge pill-neutral" id="activityModeBadge">Manual</span>
+            <span class="pill-badge pill-neutral" id="activityModeBadge">Manual apply</span>
             <span class="pill-badge pill-amber" id="activityNotifBadge" hidden>0</span>
           </div>
           <div class="drawer-controls">
@@ -1322,13 +1345,24 @@
     </form>
   </dialog>
 
+  <dialog class="modal confirm-dialog" id="closeDialog" aria-labelledby="closeTitle" aria-describedby="closeText">
+    <form method="dialog" class="confirm-form">
+      <div class="modal-header"><h3 id="closeTitle">Quit WOT G.I.M?</h3></div>
+      <div class="modal-body"><p id="closeText"></p></div>
+      <div class="modal-footer">
+        <button type="submit" value="" class="btn btn-secondary btn-sm" id="btnCloseCancel" autofocus>Cancel</button>
+        <button type="submit" value="tray" class="btn btn-secondary btn-sm" id="btnCloseTray">Keep in tray</button>
+        <button type="submit" value="quit" class="btn btn-danger btn-sm" id="btnCloseQuit">Quit</button>
+      </div>
+    </form>
+  </dialog>
+
   <dialog id="welcome" class="modal" aria-labelledby="welcomeTitle">
     <div class="garage-kicker">World of Tanks · EU</div>
     <h2 id="welcomeTitle">Welcome to WOT G.I.M.</h2>
     <p id="detectedGame"></p>
-    <p>Set up graphics, vehicle textures, storage and appearance. Changes to the game wait for Apply.</p>
-    <label>Interface mode <select class="select" id="welcomeMode"><option value="simple">Simple</option><option value="advanced">Advanced</option></select></label>
-    <div class="action-row"><button class="btn btn-go" data-start="guide">Guided setup</button><button class="btn" data-start="shadows">Open Graphics</button><button class="btn" data-start="tanks">Skip to Garage</button></div>
+    <p>Sharper tanks in three steps: check your game, pick tanks, Apply. Nothing in the game changes until you press Apply.</p>
+    <div class="action-row"><button class="btn btn-go" data-start="guide">Start</button><button class="btn" data-start="tanks">Skip to Garage</button></div>
   </dialog>
   <dialog class="modal details-dialog" id="qualityDialog" aria-labelledby="qualityTitle">
     <div class="modal-header"><h3 id="qualityTitle"></h3>
@@ -1347,6 +1381,9 @@
       <form method="dialog"><button class="btn btn-ghost btn-sm" aria-label="Close">✕</button></form>
     </div>
     <div class="modal-body" id="applyDetailsBody"></div>
+    <div class="modal-footer">
+      <button type="button" class="btn btn-go" id="btnReviewApply" hidden>Apply to game</button>
+    </div>
   </dialog>
 
   <dialog class="modal details-dialog" id="verifyDialog" aria-labelledby="verifyDialogTitle">

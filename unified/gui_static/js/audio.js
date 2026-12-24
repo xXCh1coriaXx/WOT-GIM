@@ -1,9 +1,9 @@
-import { $, state, toast } from "./state.js";
+import { $, toast } from "./state.js";
 import { apiFetch } from "./api.js";
 
 // Checkpoint 4 Web Audio module:
 // - Subtle mechanical interaction sounds & notifications default ON
-// - Optional Garage ambience defaults OFF
+// - Optional background music (the game's Garage ambience) defaults OFF and plays on every page
 // - Independent volumes & master mute persisted in gui_state.json (never touches config.json)
 // - Quiet on scrolling, typing, and hover; rate-limited to avoid noisy repetition.
 
@@ -18,14 +18,12 @@ export const DEFAULT_AUDIO_PREFS = Object.freeze({
 });
 
 const SFX_COOLDOWN_MS = 65;
-const GARAGE_PAGES = new Set(["tanks", "vehicles", "camos", "attachments"]);
 let audioPrefs = { ...DEFAULT_AUDIO_PREFS };
 let ctx = null;
 let lastSfxAt = 0;
 let ambienceSource = null;
 let ambienceGain = null;
 let ambienceLoading = false;
-let ambiencePreviewUntil = 0;
 let ambienceStopTimer = null;
 let noiseBuffer = null;
 const gameBuffers = new Map();
@@ -170,6 +168,11 @@ export function playNotificationChime(level = "ok") {
   return true;
 }
 
+// Plays on every page; only the settings and a hidden window (minimised, tray) stop it.
+export function shouldPlayAmbience(prefs, hidden) {
+  return Boolean(prefs && !prefs.muted && prefs.ambience && prefs.ambience_volume > 0 && !hidden);
+}
+
 function teardownAmbience() {
   if (ambienceSource) {
     try { ambienceSource.stop(); } catch { /* ignore */ }
@@ -198,11 +201,7 @@ function stopAmbience() {
 }
 
 export function syncAmbience() {
-  const inGarage = GARAGE_PAGES.has(state.page || "tanks");
-  const previewing = Date.now() < ambiencePreviewUntil;
-  const active = !audioPrefs.muted && audioPrefs.ambience && audioPrefs.ambience_volume > 0
-    && (inGarage || previewing) && !document.hidden;
-  if (!active) {
+  if (!shouldPlayAmbience(audioPrefs, document.hidden)) {
     stopAmbience();
     return false;
   }
@@ -224,9 +223,7 @@ export function syncAmbience() {
   loadGameBuffer("ambience").then((decoded) => {
     ambienceLoading = false;
     if (!decoded) return;
-    const stillActive = !audioPrefs.muted && audioPrefs.ambience && audioPrefs.ambience_volume > 0
-      && (GARAGE_PAGES.has(state.page || "tanks") || Date.now() < ambiencePreviewUntil) && !document.hidden;
-    if (!stillActive || ambienceSource) return;
+    if (!shouldPlayAmbience(audioPrefs, document.hidden) || ambienceSource) return;
     try {
       const src = ac.createBufferSource();
       const gain = ac.createGain();
@@ -295,10 +292,7 @@ export function bindAudio(initialRaw) {
   $("cfgAudioMuted")?.addEventListener("change", (e) => update({ muted: e.target.checked }));
   $("cfgAudioSfx")?.addEventListener("change", (e) => update({ sfx: e.target.checked }, e.target.checked ? "sfx" : null));
   $("cfgAudioNotifs")?.addEventListener("change", (e) => update({ notifications: e.target.checked }, e.target.checked ? "notif" : null));
-  $("cfgAudioAmbience")?.addEventListener("change", (e) => {
-    ambiencePreviewUntil = e.target.checked ? Date.now() + 8000 : 0;
-    update({ ambience: e.target.checked });
-  });
+  $("cfgAudioAmbience")?.addEventListener("change", (e) => update({ ambience: e.target.checked }));
   $("cfgAudioSfxVol")?.addEventListener("input", (e) => update({ sfx_volume: Number(e.target.value) / 100 }));
   $("cfgAudioNotifVol")?.addEventListener("input", (e) => update({ notification_volume: Number(e.target.value) / 100 }));
   $("cfgAudioAmbienceVol")?.addEventListener("input", (e) => update({ ambience_volume: Number(e.target.value) / 100 }));

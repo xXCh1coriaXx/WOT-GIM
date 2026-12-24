@@ -10,7 +10,7 @@ import { renderMyTanks } from "./dashboard.js";
 import { renderAttachmentPackage, renderCamoCatalog, switchVehicleView } from "./vehicles.js";
 import { loadReplayLab, pauseF10Polling } from "./replays.js";
 import { loadInspector } from "./inspector.js";
-import { loadDiagnostics, loadSetup, loadStorage, showSettingsSection } from "./settings.js";
+import { exportDiagnostics, loadDiagnostics, loadSetup, loadStorage, showSettingsSection } from "./settings.js";
 import { EXPERIMENTAL_OPTIONS } from "./shadows.js";
 import { getGraphicsSchema, shadowInt } from "./graphics_schema.js";
 
@@ -252,6 +252,7 @@ export async function pollGameRunning() {
     const { running } = await apiFetch("/api/game-running");
     if (Boolean(running) !== state.gameRunning) {
       state.gameRunning = Boolean(running);
+      if (state.gameRunning) markOutcomePlayed();
       renderGameStatus();
       renderApplyArea();
     }
@@ -271,6 +272,13 @@ function syncGamePolling(model) {
   }
 }
 
+// Once the player has left for the game, "Start World of Tanks to see them" has done its job.
+export function markOutcomePlayed() {
+  if (!state.lastOutcome?.ok || state.lastOutcome.played) return;
+  state.lastOutcome.played = true;
+  renderApplyArea();
+}
+
 export function startGamePolling({ initialPoll = true } = {}) {
   if (initialPoll) pollGameRunning();
   window.addEventListener("focus", pollGameRunning);
@@ -283,6 +291,8 @@ export function startGamePolling({ initialPoll = true } = {}) {
         renderApplyArea();
       }
       pollGameRunning();
+    } else {
+      markOutcomePlayed();
     }
     syncGamePolling(currentApplyState());
   });
@@ -324,6 +334,9 @@ function renderReview(model) {
       <h4>${escapeHtml(group.label)} <span class="muted">(${group.items.length})</span></h4>
       ${renderItems(group)}
     </section>`).join("") || '<p class="muted">Nothing to do.</p>';
+  const apply = model.buttons.find((button) => button.id === "apply");
+  $("btnReviewApply").hidden = !apply;
+  $("btnReviewApply").disabled = Boolean(apply?.disabled);
 }
 
 function showApplyDetails() {
@@ -457,7 +470,7 @@ function applyAreaHtml(model, { compact }) {
     `<button type="button" class="btn ${cls}" data-apply-action="${b.id}"${b.disabled ? " disabled" : ""}>${escapeHtml(b.id === "details" ? "Review changes" : b.label)}</button>`;
   const notes = [...model.notes];
   const tq = state.status?.preferences?.texture_quality;
-  if (model.kind !== "working" && !model.firstApply && tq != null && Number(tq) !== 0 && hasActiveTextures()) {
+  if (model.kind !== "working" && !model.firstApply && !model.applied && tq != null && Number(tq) !== 0 && hasActiveTextures()) {
     notes.push("Texture Quality isn't on Maximum in the game's graphics settings, so sharper textures won't show.");
   }
   return `
@@ -572,11 +585,14 @@ export function renderApplyArea() {
   }
   trackFirstStart(model);
   syncGamePolling(model);
-  const showBar = APPLY_BAR_KINDS.has(model.kind) || model.buttons.some(b => b.id === "save");
+  // Away from the Garage there is no hero, so anything that can be applied needs the bar.
+  const showBar = APPLY_BAR_KINDS.has(model.kind)
+    || model.buttons.some(b => b.id === "save" || (b.id === "apply" && state.page !== "tanks"));
   hero.hidden = showBar;
   if (state.page === "tanks" && !showBar) renderApplyInto(hero, model, { compact: false });
   bar.hidden = !showBar;
   if (showBar) renderApplyInto(bar, model, { compact: true });
+  state.afterApplyRender?.();
 }
 
 async function applyToGame() {
@@ -654,6 +670,11 @@ const APPLY_ACTIONS = {
   details: showApplyDetails,
   retryPlan: retrySyncPlanPreview,
   showLog: openLogDrawer,
+  exportDiag: () => {
+    showPage("settings");
+    showSettingsSection("advanced");
+    exportDiagnostics();
+  },
   cancel: () => apiFetch("/api/actions/cancel", { method: "POST" }).catch((err) => toast(`Could not cancel: ${err.message}`, "err")),
   chooseFolder: () => {
     showPage("settings");
@@ -667,7 +688,7 @@ const APPLY_ACTIONS = {
   },
   openGraphics: () => {
     showPage("shadows");
-    const target = $("btnStandardPreset");
+    const target = $("btnPresetMods");
     target?.scrollIntoView?.({ block: "nearest" });
     target?.focus?.();
   },
@@ -682,6 +703,16 @@ const APPLY_ACTIONS = {
 
 function bindApplyArea() {
   $("activityNotifBadge")?.addEventListener("click", () => setDrawerOpen(true));
+  $("btnReviewApply").addEventListener("click", () => {
+    $("applyDetailsDialog").close();
+    applyToGame();
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape" || event.defaultPrevented || state.drawerCollapsed
+        || !$("toolsMenu").hidden || document.querySelector("dialog[open]")) return;
+    setDrawerOpen(false);
+    $("btnToggleDrawer").focus();
+  });
   $("verifyApply").addEventListener("click", () => {
     if (state.gameRunning !== false || state.jobRunning) return;
     $("verifyDialog").close();

@@ -496,7 +496,7 @@ impl JobManager {
         });
 
         let mut final_result: Option<Value> = None;
-        let mut final_error: Option<(String, bool)> = None;
+        let mut final_error: Option<(String, bool, Option<String>)> = None;
 
         if let Some(out_pipe) = child.stdout.take() {
             let reader = BufReader::new(out_pipe);
@@ -610,7 +610,8 @@ impl JobManager {
                                 .and_then(|v| v.as_bool())
                                 .unwrap_or(false)
                                 || ev.get("code").and_then(|v| v.as_str()) == Some("cancelled");
-                            final_error = Some((msg, cancelled));
+                            let code = ev.get("code").and_then(|v| v.as_str()).map(str::to_string);
+                            final_error = Some((msg, cancelled, code));
                         }
                         _ => {
                             self.emit("log", &json!({"line": trimmed, "level": "info"}));
@@ -634,8 +635,10 @@ impl JobManager {
             g.active_child_pid = None;
         }
 
-        if let Some((err_msg, cancelled)) = final_error {
-            self.finish_job(job_id, false, cancelled, &err_msg, None);
+        if let Some((err_msg, cancelled, code)) = final_error {
+            // The code stays in the outcome so the window can suggest a next step.
+            let detail = code.map(|c| json!({ "code": c }));
+            self.finish_job(job_id, false, cancelled, &err_msg, detail);
             (false, cancelled, err_msg)
         } else if let Some(res) = final_result {
             let ok = res.get("ok").and_then(|v| v.as_bool()).unwrap_or(exit_code == 0);

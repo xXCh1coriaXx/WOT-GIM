@@ -43,7 +43,7 @@ use wotgim_core::paths::{
 use wotgim_core::pkg_index::{
     classify_tank_texture, clear_all_pkg_caches, game_art, is_camo_entry, is_hd_vehicle_pkg,
     map_icon, map_screen_icon, resolve_attachment_assets, resolve_tank_textures, scan_camo_catalog,
-    scan_vehicle_catalog, vehicle_icon, CAMO_ENCODINGS,
+    scan_vehicle_catalog, vehicle_icon, vehicle_icon_big, CAMO_ENCODINGS,
 };
 use wotgim_core::replays::{
     launch_replay, list_and_enrich_replays, parse_wotreplay_metadata, replay_lab_dir,
@@ -75,6 +75,11 @@ impl Drop for ConnGuard {
 pub trait HostCallbacks: Send + Sync {
     fn activate_window(&self) -> bool;
     fn request_quit(&self);
+    /// The user already confirmed in the page, so quit without the native prompts.
+    fn quit_confirmed(&self) {
+        self.request_quit();
+    }
+    fn hide_to_tray(&self) {}
     fn browse_folder(&self, initial_dir: &str, title: &str) -> String;
     fn browse_replay(&self, initial_dir: &str) -> String;
     fn notify(&self, _title: &str, _message: &str) {}
@@ -1406,7 +1411,8 @@ fn handle_get(
                 return send_json(stream, 404, &json!({"error": "Tank picture unavailable"}), false, close);
             };
             let game_dir = cfg.get("game_dir").and_then(|v| v.as_str()).unwrap_or("");
-            if let Some((pkg, entry)) = vehicle_icon(game_dir, q("vehicle")) {
+            let find = if q("size") == "big" { vehicle_icon_big } else { vehicle_icon };
+            if let Some((pkg, entry)) = find(game_dir, q("vehicle")) {
                 if let Ok(png) = cached_archive_png(&pkg, &entry) {
                     return send_bytes(stream, 200, "image/png", &png, Some("private, max-age=300"), None, false, close);
                 }
@@ -3027,10 +3033,20 @@ fn handle_mutating(
         ("POST", "/api/shutdown") => {
             let ok = send_json(stream, 200, &json!({"ok": true}), false, true);
             let cb = state.callbacks.clone();
+            let confirmed = payload.get("confirmed").and_then(Value::as_bool) == Some(true);
             thread::spawn(move || {
-                cb.request_quit();
+                if confirmed {
+                    cb.quit_confirmed();
+                } else {
+                    cb.request_quit();
+                }
             });
             ok
+        }
+
+        ("POST", "/api/window/tray") => {
+            state.callbacks.hide_to_tray();
+            send_json(stream, 200, &json!({"ok": true}), false, close)
         }
 
         _ => send_json(stream, 404, &json!({"error": "Not found"}), false, close),
@@ -3288,6 +3304,67 @@ mod tests {
         fs::create_dir_all(root.join("FSR41-Replay-C1")).unwrap();
         assert_eq!(fsr_lab_missing(&root), None);
         fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn quit_and_tray_requests_reach_the_host() {
+        #[derive(Default)]
+        struct Recorder {
+            calls: std::sync::Mutex<Vec<&'static str>>,
+        }
+        impl HostCallbacks for Recorder {
+            fn activate_window(&self) -> bool {
+                true
+            }
+            fn request_quit(&self) {
+                self.calls.lock().unwrap().push("ask");
+            }
+            fn quit_confirmed(&self) {
+                self.calls.lock().unwrap().push("confirmed");
+            }
+            fn hide_to_tray(&self) {
+                self.calls.lock().unwrap().push("tray");
+            }
+            fn browse_folder(&self, _: &str, _: &str) -> String {
+                String::new()
+            }
+            fn browse_replay(&self, _: &str) -> String {
+                String::new()
+            }
+        }
+        let tmp = std::env::temp_dir().join(format!("wotgim-quit-{}", std::process::id()));
+        fs::create_dir_all(&tmp).unwrap();
+        let cfg_path = tmp.join("config.json");
+        fs::write(&cfg_path, r#"{"game_dir":"","tanks":[]}"#).unwrap();
+        let recorder = Arc::new(Recorder::default());
+        let srv = LoopbackServer::start(18771, tmp.clone(), tmp.clone(), cfg_path, JobManager::new(tmp.clone()), recorder.clone()).unwrap();
+        let port = srv.port;
+        let session = http_roundtrip(port, &format!("GET /api/session HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n"));
+        let token = serde_json::from_str::<Value>(session.split("\r\n\r\n").nth(1).unwrap()).unwrap()["token"].as_str().unwrap().to_string();
+        let post = |path: &str, body: &str| {
+            let reply = http_roundtrip(port, &format!(
+                "POST {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nX-Session-Token: {token}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            ));
+            assert!(reply.starts_with("HTTP/1.1 200"), "{path}: {reply}");
+        };
+        let wait_for = |count: usize| {
+            for _ in 0..50 {
+                if recorder.calls.lock().unwrap().len() >= count {
+                    break;
+                }
+                thread::sleep(Duration::from_millis(20));
+            }
+        };
+        post("/api/shutdown", "{}");
+        wait_for(1);
+        post("/api/shutdown", r#"{"confirmed":true}"#);
+        wait_for(2);
+        post("/api/window/tray", "{}");
+        wait_for(3);
+        assert_eq!(*recorder.calls.lock().unwrap(), ["ask", "confirmed", "tray"]);
+        srv.shutdown();
+        let _ = fs::remove_dir_all(&tmp);
     }
 
     #[test]

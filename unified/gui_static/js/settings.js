@@ -238,7 +238,7 @@ function renderGpuOptions(selectedId) {
 // Older hosts send no directml field: show nothing rather than a misleading "off".
 function directmlBadge(dml) {
   if (!dml) return "";
-  const label = dml.ready ? `DirectML on ${shortCardName(dml.gpu)}` : "No DirectML";
+  const label = dml.ready ? `DirectML on ${shortCardName(dml.gpu)}` : "No GPU upscaling";
   return `<span class="pill-badge ${dml.ready ? "pill-green" : "pill-neutral"}" title="${escapeHtml(dml.reason || "")}">${escapeHtml(label)}</span>`;
 }
 
@@ -801,7 +801,7 @@ async function clearTankCache(btn) {
 
 // ---- Diagnostics -------------------------------------------------------------------------------------
 
-async function exportDiagnostics() {
+export async function exportDiagnostics() {
   const btn = $("btnExportDiagnostics");
   btn.disabled = true;
   $("diagExportResult").textContent = "Collecting the logs and checking the installation…";
@@ -811,6 +811,7 @@ async function exportDiagnostics() {
     const missing = (res.missing || []).length ? ` Not found: ${res.missing.join(", ")}.` : "";
     $("diagExportResult").textContent = `Saved ${res.path}.${missing}`;
     $("btnOpenDiagnostics").hidden = false;
+    $("diagExportResult").scrollIntoView?.({ block: "nearest" });
   } catch (err) {
     $("diagExportResult").textContent = `Couldn't export: ${err.message}`;
   } finally {
@@ -843,7 +844,7 @@ export function bindSettings() {
   });
 
   const onSettingsEdit = (e) => {
-    if (["cfgDeveloperMode", "shDiagnosticLogs", "accentPalette"].includes(e.target.id)) return;
+    if (["cfgDeveloperMode", "shDiagnosticLogs"].includes(e.target.id) || e.target.name === "accent") return;
     if (e.target.matches("input, select")) {
       if (e.target.id === "cfgCustomFolders") $("customFoldersGroup").hidden = !e.target.checked;
       syncSettingsFormToDraft();

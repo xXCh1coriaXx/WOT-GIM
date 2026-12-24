@@ -7,7 +7,11 @@
   border-bottom:1px solid var(--border-strong);
 }
 .battles { --art:url("/api/game-art?kind=scene&name=10"); }
-.preferences { --art:url("/api/game-art?kind=scene&name=02"); display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:12px; }
+.preferences { --art:url("/api/game-art?kind=scene&name=02"); }
+.camos { --art:url("/api/game-art?kind=scene&name=06"); }
+.attachments { --art:url("/api/game-art?kind=scene&name=07"); }
+.add-tank { --art:url("/api/game-art?kind=scene&name=08"); }
+.preferences, .camos, .attachments, .add-tank { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:12px; margin-bottom:var(--space-3); }
 .preferences label { padding:8px 12px; background:#141719e6; }
 .preferences .select { width:auto; margin-left:12px; }
 .workspace-banner h2, .graphics-page > .page-head h2, #welcome h2 {
@@ -28,8 +32,11 @@
 .graphics-side { position:sticky; top:82px; }
 .feature-panel h3, #battleDetails h3 { font:700 26px var(--font-heading); margin:10px 0; }
 .feature-panel p, #battleDetails p { margin-block:12px; }
+/* Status text beside a heading needs its own backing over bright art. */
+.camos > span, .attachments > span, .add-tank > span { padding:var(--space-1) var(--space-2); background:var(--glass); }
+.illustration { display:flex; align-items:flex-end; }
+.illustration span { margin:var(--space-2); padding:2px var(--space-2); background:var(--glass); color:var(--text-muted); font-size:var(--text-2xs); }
 .illustration, .wipe, .battle-map { width:100%; aspect-ratio:16/9; object-fit:cover; background-size:cover; background-position:center; }
-#featureMedia small { display:block; padding:7px; color:var(--text-muted); background:#111416; }
 .wipe { position:relative; --split:50%; margin-bottom:10px; }
 .wipe img, .wipe input { position:absolute; inset:0; width:100%; height:100%; margin:0; }
 .wipe img:nth-child(2) { clip-path:inset(0 0 0 var(--split)); }
@@ -56,7 +63,6 @@
 #welcome { --art:url("/api/game-art?kind=scene&name=09"); width:min(820px,94vw); padding:clamp(22px,4vw,60px); padding-top:clamp(100px,24vh,240px); background-image:linear-gradient(0deg,#101416 12%,#101416d9 48%,transparent),var(--art); color:var(--text-main); }
 #welcome[open] { animation:arrive .65s ease-out; }
 #welcome::backdrop { background:#090c0ee8; }
-#welcome .select { width:auto; margin-left:12px; }
 #welcome .action-row { margin-top:24px; }
 @keyframes arrive { from { opacity:0; transform:translateY(14px); } }
 @media(prefers-reduced-motion:reduce) { #welcome[open] { animation:none; } }
@@ -103,8 +109,7 @@
 /* Checkpoint 3: EU account bar, discovery prompt, new-vehicle notice, and Activity centre */
 .account-bar {
   display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px 16px;
-  margin-top:16px; padding:10px 16px;
-  background:var(--bg-surface); border:1px solid var(--border); border-left:3px solid var(--accent);
+  margin-top:12px; padding-bottom:12px; border-bottom:1px solid var(--border);
 }
 .account-bar-main { display:flex; flex-wrap:wrap; align-items:center; gap:12px; }
 .account-bar .select { width:auto; min-width:190px; max-width:290px; }

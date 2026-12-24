@@ -145,7 +145,7 @@ import { openTextureComparison } from "../comparison.js";
     if (!tank) return;
     const { st, exists, needsRebuild, checking, pillClass, pillText } = tankStatusInfo(tank);
     const info = tankInfo(tank, state.vehicleFacts);
-    $("vehHeaderIcon").innerHTML = `<img class="vehicle-preview-image" src="/api/vehicle-icon?vehicle=${encodeURIComponent(tank.vehicle_dir)}" alt="" loading="lazy" />`;
+    $("vehHeaderIcon").innerHTML = `<img class="vehicle-preview-image" src="/api/vehicle-icon?size=big&vehicle=${encodeURIComponent(tank.vehicle_dir)}" alt="" />`;
     $("vehHeaderTitle").closest(".tank-head").style.setProperty("--flag", `url('${gameArtUrl("flag", tank.nation || "")}')`);
     $("vehHeaderTitle").textContent = info.name;
     $("vehHeaderTitle").title = tank.vehicle_dir || "";
@@ -601,6 +601,36 @@ import { openTextureComparison } from "../comparison.js";
     });
   }
 
+  export function renderPickBar() {
+    const n = state.catalogPicked.size;
+    $("catalogPickBar").hidden = !n;
+    $("btnCatalogAddPicked").textContent = `Add ${n} ${n === 1 ? "tank" : "tanks"}`;
+  }
+
+  export function pickTank(data, picked) {
+    const key = `${data.nation}:${data.dir}`;
+    if (picked) state.catalogPicked.set(key, { nation: data.nation, dir: data.dir, name: data.name, tier: data.tier });
+    else state.catalogPicked.delete(key);
+    renderPickBar();
+  }
+
+  export async function addPickedTanks() {
+    const draft = state.draft;
+    if (!draft) return;
+    const before = draft.tanks?.length || 0;
+    for (const [key, tank] of [...state.catalogPicked]) {
+      if (state.draft !== draft) break; // selections were reloaded; the rest stay ticked
+      const wanted = () => state.catalogPicked.has(key); // unticked or cleared while waiting
+      if (!wanted()) continue;
+      await addVehicleToConfig(tank.nation, tank.dir, tank.name, tank.tier, { quiet: true, wanted });
+      if (state.draft?.tanks?.some((t) => t.nation === tank.nation && t.vehicle_dir === tank.dir)) state.catalogPicked.delete(key);
+    }
+    renderCatalogPage();
+    $("catalogSearch").focus?.({ preventScroll: true }); // the button bar is gone
+    const added = (state.draft?.tanks?.length || 0) - before;
+    if (added > 0) toast(`Added ${added} ${added === 1 ? "tank" : "tanks"}. Apply to game to finish.`, "ok");
+  }
+
   export function renderCatalogPage() {
     const all = describedCatalog();
     const query = $("catalogSearch").value;
@@ -653,6 +683,8 @@ import { openTextureComparison } from "../comparison.js";
       const label = [info.name, info.roman ? `tier ${info.roman}` : "", info.classLabel.toLowerCase()].filter(Boolean).join(", ");
       return `
         <article class="tank-card tank-card-add" aria-label="${escapeHtml(label)}">
+          ${existingTank ? "" : `<input type="checkbox" class="tank-pick" aria-label="Select ${escapeHtml(info.name)} to add" ${state.catalogPicked.has(`${v.nation}:${v.vehicle_dir}`) ? "checked" : ""}
+            data-nation="${escapeHtml(v.nation)}" data-dir="${escapeHtml(v.vehicle_dir)}" data-name="${escapeHtml(v.display_name || v.vehicle_dir)}" data-tier="${info.tier || ""}">`}
           ${v.nation ? `<img class="tank-flag" alt="" loading="lazy" decoding="async" src="${escapeHtml(gameArtUrl("flag", v.nation))}">` : ""}
           <span class="tank-card-top">
             ${info.cls ? `<img class="tank-class-icon" alt="" src="${escapeHtml(gameArtUrl("class", info.cls))}">` : ""}
@@ -671,6 +703,9 @@ import { openTextureComparison } from "../comparison.js";
                 data-tier="${info.tier || ""}">Add</button>`}
         </article>`;
     }).join("") : `<p class="muted">${state.catalogLoaded ? "No tanks match." : ""}</p>`;
+
+    for (const key of [...state.catalogPicked.keys()]) if (configuredByDir.has(key)) state.catalogPicked.delete(key);
+    renderPickBar();
 
     const more = $("btnCatalogMore");
     const wasMoreFocused = document.activeElement === more;
@@ -834,7 +869,7 @@ import { openTextureComparison } from "../comparison.js";
     if (state.camoSelection.size !== previous) syncCamoDraftFromSelection();
   }
 
-  export async function addVehicleToConfig(nation, vehicleDir, displayName, tier) {
+  export async function addVehicleToConfig(nation, vehicleDir, displayName, tier, { quiet = false, wanted = () => true } = {}) {
     if (!state.draft) return;
     const garageVeh = state.garage?.available ? state.garage.vehicles?.[vehicleDir] : null;
     if (garageVeh?.camos?.length && state.draft.include_camos !== false && !state.camoCatalogLoaded) {
@@ -846,7 +881,7 @@ import { openTextureComparison } from "../comparison.js";
       }
       if (!loaded) toast("Camouflages couldn't be checked. Review them on the tank page.", "warn");
     }
-    if (state.draft.tanks?.some(t => t.vehicle_dir === vehicleDir && t.nation === nation)) return;
+    if (!wanted() || state.draft.tanks?.some(t => t.vehicle_dir === vehicleDir && t.nation === nation)) return;
     const existingKeys = new Set((state.draft.tanks || []).map((t) => t.key));
     const keyBase = vehicleDir.replace(/^[A-Z][A-Za-z]*\d+_/, "").toLowerCase().replace(/[^a-z0-9]+/g, "_") || vehicleDir.toLowerCase();
     let key = keyBase;
@@ -884,6 +919,7 @@ import { openTextureComparison } from "../comparison.js";
     renderMyTanks();
     renderCatalogPage();
     updateApplyArea();
+    if (quiet) return;
     toast(
       equippedSkinChassis.length > 0
         ? `Added ${shownName} with its equipped 3D style. Apply to game to finish.`

@@ -6,16 +6,17 @@ import {
 } from "./core.js";
 import { TANK_EDITS, tankInfo } from "./tanks.js";
 import { hasUnsavedEdits, renderActivityQueue, updateApplyArea } from "./draft.js";
+import { bindCloseFlow } from "./close.js";
 import { bindShell, confirmDialog, setDrawerOpen, showPage } from "./shell.js";
 import { bindGarageFilters, renderGarageTiles, renderMyTanks } from "./dashboard.js";
 import {
-  addVehicleToConfig, getVehicleState, loadActiveVehicleTextures, loadCatalog, openVehicleSizeLabels,
+  addPickedTanks, addVehicleToConfig, pickTank, getVehicleState, loadActiveVehicleTextures, loadCatalog, openVehicleSizeLabels,
   renderActiveVehicleTextures, renderCamoCatalog, renderCatalogPage, renderCurrentAttachmentSelections,
   renderVehicleHeader, selectedAttachments, sortedConfigTanks, switchActiveTank, switchVehicleView,
   unavailableTextures, updateCamoControls,
 } from "./vehicles.js";
 import {
-  applyShadowDeps, applyStandardPreset, collectShadowsConfig, enableReflectionParts, renderShadowFeatureChips, renderTierBadges,
+  applyPreset, applyShadowDeps, collectShadowsConfig, versionBlocksNative, enableReflectionParts, renderShadowFeatureChips, renderTierBadges,
 } from "./shadows.js";
 import { bindReplayEvents } from "./replays.js";
 import { bindInspectorEvents } from "./inspector.js";
@@ -120,23 +121,7 @@ import { openTextureComparison } from "../comparison.js";
         toast(`Couldn't reload the app: ${err.message}`, "err");
       }
     });
-    $("btnShutdown").addEventListener("click", async () => {
-      const unsaved = hasUnsavedEdits();
-      if (state.jobRunning || unsaved) {
-        const ok = await confirmDialog({
-          title: "Quit WOT G.I.M?",
-          text: [state.jobRunning ? "This stops the build." : "", unsaved ? "Your unsaved changes will be lost." : ""].filter(Boolean).join(" "),
-          action: "Quit", danger: true,
-        });
-        if (!ok) return;
-      }
-      try {
-        await apiFetch("/api/shutdown", { method: "POST" });
-        toast("The app is stopping. You can close this tab.", "warn");
-      } catch (err) {
-        toast(`Couldn't stop the app: ${err.message}`, "err");
-      }
-    });
+    bindCloseFlow();
 
     const deleteConfiguredTank = (key) => {
       if (!state.draft) return;
@@ -237,6 +222,7 @@ import { openTextureComparison } from "../comparison.js";
         $("qualityChoices").querySelector('[aria-pressed="true"]')?.focus();
         return;
       }
+      if (e.target.closest("[data-add-slot]")) return $("btnGoAddVehicle").click();
       const card = e.target.closest("[data-tank-key]");
       if (!card || !state.draft) return;
       state.catalogReturnTo = "tanks";
@@ -397,11 +383,20 @@ import { openTextureComparison } from "../comparison.js";
     });
     $("shTaaSharpness")?.addEventListener("input", (e) => { $("shTaaSharpnessValue").textContent = e.target.value; });
     renderTierBadges();
-    $("btnStandardPreset").addEventListener("click", () => {
-      if (!state.draft) return;
-      applyStandardPreset();
-      onShadowsEdit({ target: $("shExePatch") });
-    });
+    for (const [id, preset] of [["btnPresetDefault", "default"], ["btnPresetMods", "mods"], ["btnPresetStable", "stable"]]) {
+      $(id).addEventListener("click", async () => {
+        if (!state.draft) return;
+        const blocked = preset === "stable" && versionBlocksNative();
+        if (blocked) toast("This game version doesn't support Game program options yet, so only mod packages are turned on.", "warn");
+        if (preset === "stable" && !blocked && !(await confirmDialog({
+          title: "Turn on everything stable?",
+          text: "This includes Game program options. They go beyond what Wargaming allows for mods and are used at your own risk. Nothing in the game changes until you Apply.",
+          action: "Turn on",
+        }))) return;
+        applyPreset(preset);
+        onShadowsEdit({ target: $("shExePatch") });
+      });
+    }
     $("btnRestoreStock").addEventListener("click", async () => {
       const ok = await confirmDialog({
         title: "Remove everything from the game?",
@@ -505,6 +500,24 @@ import { openTextureComparison } from "../comparison.js";
       } catch (err) {
         toast(`Couldn't build: ${err.message}`, "err");
       }
+    });
+    $("catalogGrid").addEventListener("change", (e) => {
+      const box = e.target.closest?.(".tank-pick");
+      if (box) pickTank(box.dataset, box.checked);
+    });
+    $("btnCatalogAddPicked").addEventListener("click", async (e) => {
+      const button = e.currentTarget;
+      button.disabled = true;
+      try {
+        await addPickedTanks();
+      } finally {
+        button.disabled = false;
+      }
+    });
+    $("btnCatalogUnpick").addEventListener("click", () => {
+      state.catalogPicked.clear();
+      renderCatalogPage();
+      $("catalogSearch").focus?.({ preventScroll: true });
     });
     $("catalogGrid").addEventListener("click", async (e) => {
       const openBtn = e.target.closest("[data-open-added-tank]");

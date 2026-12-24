@@ -17,16 +17,17 @@ for (const file of fs.readdirSync(guiJs).filter((name) => name.endsWith(".js")))
   await import(pathToFileURL(path.join(guiJs, file)).href);
 }
 
-const files = ["state", "api", "core", "tanks", "graphics_schema", "shadows"];
+const files = ["state", "api", "core", "tanks", "graphics_schema", "apply", "shadows"];
 const source = bundle(files) + `
   globalThis.testUI = { state, computeConfigDiff, commitSavedConfig, TANK_EDITS, renderShadows, applyShadowDeps,
-    applyStandardPreset, collectShadowsConfig, shadowChipFor, renderShadowFeatureChips, enableReflectionParts };
+    applyPreset, collectShadowsConfig, shadowChipFor, renderShadowFeatureChips, enableReflectionParts };
 `;
 
-const tankPageFiles = ["state", "api", "core", "graphics_schema", "apply", "tanks", "draft", "shell", "dashboard", "vehicles", "shadows", "settings"];
+const tankPageFiles = ["state", "api", "core", "graphics_schema", "apply", "tanks", "draft", "close", "shell", "dashboard", "vehicles", "shadows", "settings_model", "settings"];
 const tankPageSource = bundle(tankPageFiles) + `
   globalThis.openTextureComparison = () => {};
-  globalThis.testTankUI = { state, commitSavedConfig, renderVehicleHeader, openVehicleSizeLabels };
+  toast = () => {};
+  globalThis.testTankUI = { state, commitSavedConfig, renderVehicleHeader, openVehicleSizeLabels, pickTank, addPickedTanks, outOfDateTanks, showOnlyOutdated, outdatedFilter };
 `;
 
 function fakeElements() {
@@ -38,6 +39,7 @@ function fakeElements() {
     focus() { stateObj.focused = id; },
     scrollIntoView() {},
     replaceChildren() {},
+    contains: () => false, querySelector: () => ({ textContent: "", innerHTML: "", hidden: false, style: { setProperty() {} }, classList: { toggle() {}, add() {}, remove() {} }, setAttribute() {}, focus() {} }), querySelectorAll: () => [], setAttribute() {}, getAttribute: () => null,
     dataset: {}, classList: { toggle() {}, contains: () => false }, closest() { return { classList: { toggle() {} }, style: { setProperty() {} } }; } });
   const get = (id) => { if (!elements.has(id)) elements.set(id, make(id)); return elements.get(id); };
   return { get, elements, stateObj };
@@ -59,6 +61,47 @@ function loadTankPage() {
   ui.commitSavedConfig(config, "rev-1");
   return { ui, get, elements, stateObj };
 }
+
+test("Add tank: ticked tanks are added together and the button states the count", async () => {
+  const { ui, get } = loadTankPage();
+  ui.state.catalog = [];
+  ui.pickTank({ nation: "german", dir: "G03_Maus", name: "Maus", tier: "10" }, true);
+  ui.pickTank({ nation: "german", dir: "G04_E100", name: "E 100", tier: "10" }, true);
+  assert.equal(get("btnCatalogAddPicked").textContent, "Add 2 tanks");
+  ui.pickTank({ nation: "german", dir: "G04_E100" }, false);
+  assert.equal(get("btnCatalogAddPicked").textContent, "Add 1 tank");
+  ui.pickTank({ nation: "german", dir: "G04_E100", name: "E 100", tier: "10" }, true);
+  await ui.addPickedTanks();
+  assert.deepEqual([...ui.state.draft.tanks.map((t) => t.vehicle_dir)], ["G01_Tiger", "G02_Panther", "G03_Maus", "G04_E100"]);
+  assert.equal(ui.state.catalogPicked.size, 0);
+  assert.equal(get("catalogPickBar").hidden, true);
+  // Cleared while the add is waiting: nothing more is added.
+  ui.pickTank({ nation: "german", dir: "G05_A", name: "A", tier: "9" }, true);
+  ui.pickTank({ nation: "german", dir: "G06_B", name: "B", tier: "9" }, true);
+  const adding = ui.addPickedTanks();
+  ui.state.catalogPicked.clear();
+  await adding;
+  assert.equal(ui.state.draft.tanks.some((t) => t.vehicle_dir === "G06_B"), false);
+});
+
+test("Garage: only built tanks that are out of date in the game are counted for the update notice", () => {
+  const { ui } = loadTankPage();
+  ui.state.status = { tanks: [{ key: "t1", built: true, synced: false, marked: true }, { key: "t2", built: false, synced: false }] };
+  assert.deepEqual([...ui.outOfDateTanks().map((t) => t.key)], ["t1"]);
+  ui.state.status = { tanks: [{ key: "t1", built: true, synced: true, marked: true }, { key: "t2", built: true, synced: true, marked: false }] };
+  assert.equal(ui.outOfDateTanks().length, 0);
+});
+
+test("Garage: the Show them filter ends once nothing is out of date, so the list can't end up empty", () => {
+  const { ui } = loadTankPage();
+  ui.state.status = { tanks: [{ key: "t1", built: true, synced: false, marked: true }] };
+  ui.showOnlyOutdated(true);
+  assert.deepEqual([...ui.outdatedFilter()], ["t1"]);
+  ui.state.status = { tanks: [{ key: "t1", built: true, synced: true, marked: true }] };
+  assert.equal(ui.outdatedFilter(), null);
+  ui.state.status = { tanks: [{ key: "t1", built: true, synced: false, marked: true }] };
+  assert.equal(ui.outdatedFilter(), null, "a later change does not narrow the list again by itself");
+});
 
 function atlasRadios() {
   const scales = ["2", "3", "4"].map(value => ({ value, checked: false }));
@@ -246,7 +289,7 @@ test("Graphics: on another game version the program options can be turned off bu
   ui.renderShadows();
   assert.equal(get("shExePatch").disabled, false); // on: can be turned off
   assert.equal(get("shUniversalAtlas").disabled, true); // off: cannot be turned on
-  assert.match(get("shAtlasHint").textContent, /2\.4\.2\.1/);
+  assert.match(get("shAtlasHint").textContent, /app update/);
   assert.equal(get("nativeVersionWarn").hidden, false);
   assert.equal(get("shSharpScenery").disabled, true);
   assert.equal(get("shOwnTankSSS").disabled, true);
@@ -283,7 +326,7 @@ test("Graphics: Particle optimization V3 is off for old profiles, independent an
   assert.equal(duplicate.chip[1], "Duplicate mod");
 });
 
-test("Graphics: Better reflections (SSR v3.5) requires High-resolution shadows", () => {
+test("Graphics: Better reflections requires High-resolution shadows", () => {
   const { ui, get } = load();
   ui.renderShadows();
   assert.equal(get("shSSR").disabled, true);
@@ -340,7 +383,7 @@ test("Graphics: CPU & frame-time optimizer toggles and is gated by version", () 
   ui.state.status = { client: { version: "2.5.0.0" }, native_shadow: { version_match: false, expected_version: "2.4.2.1" } };
   ui.renderShadows();
   assert.equal(get("shCpuOpt").disabled, true);
-  assert.match(get("shCpuOptHint").textContent, /2\.4\.2\.1/);
+  assert.match(get("shCpuOptHint").textContent, /app update/);
 });
 
 test("Graphics: turning High-resolution shadows off also clears Sharper building shadows and Crisp own-tank shadows while keeping atlas scale", () => {
@@ -394,7 +437,7 @@ test("Graphics: turning High-resolution shadows off on an unsupported game versi
   assert.equal(next.own_tank_sss, false);
 });
 
-test("Graphics: Standard (.wotmod only) clears Game program options without touching .wotmod effects or atlas scale", () => {
+test("Graphics: the Mods only preset clears Game program options without touching .wotmod effects or atlas scale", () => {
   const { ui } = load();
   const inputs = new Map([
     ["exe_shadow_patch", { checked: true }],
@@ -405,7 +448,7 @@ test("Graphics: Standard (.wotmod only) clears Game program options without touc
     ["cpu_opt", { checked: true }],
   ]);
   const radios = atlasRadios();
-  const origQuery = ui.applyStandardPreset;
+  const origQuery = ui.applyPreset;
   assert.equal(typeof origQuery, "function");
   const { get } = load();
   const ctx = {
@@ -427,7 +470,7 @@ test("Graphics: Standard (.wotmod only) clears Game program options without touc
     tanks: [],
   }, "rev-1");
   ctx.testUI.renderShadows();
-  ctx.testUI.applyStandardPreset();
+  ctx.testUI.applyPreset("mods");
   for (const inp of inputs.values()) assert.equal(inp.checked, false);
   assert.equal(ctx.testUI.collectShadowsConfig().atlas_scale, 4);
   assert.equal(get("shDynamicShadows").checked, true);

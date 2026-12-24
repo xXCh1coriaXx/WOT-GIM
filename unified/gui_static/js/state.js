@@ -20,6 +20,8 @@ export const state = {
   catalogShown: PAGE_SIZE,
   catalogFilters: { nations: new Set(), tiers: new Set(), classes: new Set() },
   catalogGarageOnly: true,
+  afterApplyRender: null, // the setup guide refreshes its hint here
+  catalogPicked: new Map(), // Add tank: ticked tanks, kept across filters until added or cleared
   garage: null,
   accounts: null,
   accountsLoaded: false,

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import fs from "node:fs";
 import path from "node:path";
-import { DEFAULT_AUDIO_PREFS, normalizeAudioPrefs, shouldPlayNotification, shouldPlaySfx } from "../unified/gui_static/js/audio.js";
+import { DEFAULT_AUDIO_PREFS, normalizeAudioPrefs, shouldPlayAmbience, shouldPlayNotification, shouldPlaySfx } from "../unified/gui_static/js/audio.js";
 import { classifyEvidenceKind, summarizeBoardSnapshot } from "../unified/gui_static/js/developer.js";
 
 test("audio defaults: mechanical SFX and notifications ON, Garage ambience OFF", () => {
@@ -23,6 +23,17 @@ test("audio mute, independent toggles, and SFX cooldown gate playback cleanly", 
   assert.equal(shouldPlaySfx({ muted: false, sfx: true, sfx_volume: 0.4 }, 1100, 1000), true);
   assert.equal(shouldPlayNotification({ muted: true, notifications: true, notification_volume: 0.5 }), false);
   assert.equal(shouldPlayNotification({ muted: false, notifications: true, notification_volume: 0.5 }), true);
+});
+
+test("background music plays on every page and stops only when off, muted or hidden", () => {
+  const on = { muted: false, ambience: true, ambience_volume: 0.2 };
+  assert.equal(shouldPlayAmbience(on, false), true);
+  assert.equal(shouldPlayAmbience(on, true), false);
+  for (const off of [{ muted: true }, { ambience: false }, { ambience_volume: 0 }]) {
+    assert.equal(shouldPlayAmbience({ ...on, ...off }, false), false);
+  }
+  const src = fs.readFileSync(path.join(import.meta.dirname, "..", "unified", "gui_static", "js", "audio.js"), "utf8");
+  assert.equal(/state\.page/.test(src), false, "music must not depend on the open page");
 });
 
 test("development workspace summarizes milestones and separates preview vs gameplay evidence", () => {
@@ -56,11 +67,13 @@ test("developer.js contains zero board mutation operations and wires roving tab 
   }
 });
 
-test("CP4 polish: welcome mode excludes developer, setupTrack has Back, drawer advertises Activity & log, review drops DOM visibility wording", () => {
+test("CP4 polish: welcome asks nothing up front, setupTrack has three steps and Back, drawer advertises Activity & log, review drops DOM visibility wording", () => {
   const html = fs.readFileSync(path.join(import.meta.dirname, "..", "unified", "gui_static", "index.html"), "utf8");
-  const welcomeMatch = html.match(/<select[^>]*id="welcomeMode"[^>]*>([\s\S]*?)<\/select>/);
-  assert.ok(welcomeMatch, "welcomeMode select missing");
-  assert.equal(welcomeMatch[1].includes('value="developer"'), false);
+  const welcome = html.slice(html.indexOf('<dialog id="welcome"'), html.indexOf("</dialog>", html.indexOf('<dialog id="welcome"')));
+  assert.equal(welcome.includes("<select"), false, "a first-time player is not asked to choose a mode");
+  const guide = fs.readFileSync(path.join(import.meta.dirname, "..", "unified", "gui_static", "js", "workspaces.js"), "utf8");
+  for (const title of ["Your game", "Pick tanks", "Apply"]) assert.ok(guide.includes(`["${title}",`), title);
+  assert.equal(/apply-core|triggerAction/.test(guide), false, "the guide never applies");
   assert.equal(html.includes('id="prevSetup"'), true);
   assert.equal(html.includes('id="devSnapshotTime"'), true);
   assert.match(html, /id="btnToggleDrawer"[^>]*>Activity &amp; log<\/button>/);

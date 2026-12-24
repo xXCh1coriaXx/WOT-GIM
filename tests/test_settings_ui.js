@@ -28,7 +28,7 @@ const source = bundle(files) + `
     shortCardName, videoMemoryInfo, storageRows, storageFree, runSetupSteps, resolveDoneWaiters, trackFirstStart,
     cleanStaleVersions, pruneUnusedCache, moveStorage, loadStorage, bindSettings, setRadio, radioValue, SETTINGS_SECTIONS,
     scanTankCache, clearTankCache, exportDiagnostics, tankCacheRows,
-    applyStandardPreset, renderTierBadges, renderShadowFeatureChips, GAME_PROGRAM_OPTIONS,
+    applyPreset, presetValue, renderTierBadges, renderShadowFeatureChips, GAME_PROGRAM_OPTIONS,
     renderAttachmentPackage: realRenderAttachmentPackage,
   };
 `;
@@ -424,7 +424,7 @@ test("export diagnostics saves one zip and says where, and what was missing", as
   assert.equal(page.get("btnOpenDiagnostics").hidden, false);
   assert.equal(page.get("btnExportDiagnostics").disabled, false);
 });
-test("Graphics: badges say which options change the game program; Standard turns only those off; paused shows amber", () => {
+test("Graphics: badges say which options change the game program; presets turn on only what they say; paused shows amber", () => {
   const { ui, page } = load();
   const keys = ["dynamic_shadows", "water_effects", "screen_space_reflections", "ssr_surface_reflections", "ssr_water_reflections", "ssr_water_shader", "exe_shadow_patch", "extend_shadow_detail", "universal_atlas", "sharp_scenery_shadows", "sniper_shadow_focus", "own_tank_sss", "fast_taa", "foliage_cull", "cpu_opt"];
   const options = keys.map((key) => {
@@ -440,9 +440,15 @@ test("Graphics: badges say which options change the game program; Standard turns
   assert.match(badge("dynamic_shadows"), />Mod package</);
   assert.match(badge("water_effects"), />Mod package</);
   for (const key of ui.GAME_PROGRAM_OPTIONS) assert.match(badge(key), />Game program</);
-  ui.applyStandardPreset();
-  assert.deepEqual(options.filter((o) => !o.input.checked).map((o) => o.key), [...ui.GAME_PROGRAM_OPTIONS]);
-  assert.ok(options.find((o) => o.key === "dynamic_shadows").input.checked, ".wotmod options stay on");
+  const experimental = ["own_tank_sss", "sharp_scenery_shadows", "fast_taa", "foliage_cull", "ssr_water_shader"];
+  const on = () => options.filter((o) => o.input.checked).map((o) => o.key);
+  ui.applyPreset("mods");
+  assert.deepEqual(on(), ["dynamic_shadows", "water_effects"], "Mods only: .wotmod options and nothing else");
+  ui.applyPreset("stable");
+  assert.deepEqual(on(), keys.filter((k) => !experimental.includes(k)));
+  ui.applyPreset("default");
+  assert.deepEqual(on(), []);
+  assert.match(badge("screen_space_reflections"), />Needs High-resolution shadows</);
   ui.state.status = { shadow_features: { water_effects: { state: "paused", detail: "Paused until WOT G.I.M supports this game version" } } };
   ui.renderShadowFeatureChips();
   assert.match(chips.find((c) => c.dataset.shState === "water_effects").innerHTML, /pill-amber"[^>]*>Paused</);

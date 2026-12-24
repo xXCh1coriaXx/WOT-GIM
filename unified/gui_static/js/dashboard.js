@@ -215,12 +215,12 @@ import { renderVehicleHeader, syncVehicleSelectors } from "./vehicles.js";
     const picked = state.savedCamoSelection ? state.camoSelection.size : configuredCamos.size;
     $("tileCamosText").textContent = cfg.include_camos === false ? "Turned off"
       : camosSt.error ? "Needs attention"
-      : [`${picked} sharper`, notYet > 0 ? `${notYet} more in your garage` : ""].filter(Boolean).join(" · ");
+      : [`${picked} sharper`, notYet > 0 ? `${notYet} to add` : ""].filter(Boolean).join(" · ");
 
     const attachments = (cfg.attachment_ids || []).length;
     const { unupscaledAttachmentCount } = customizationAlerts(cfg);
     $("tileAttachmentsText").textContent = state.status?.attachments?.error ? "Needs attention"
-      : [attachments ? `${attachments} sharper` : "", unupscaledAttachmentCount > 0 ? `${unupscaledAttachmentCount} more in your garage` : ""]
+      : [attachments ? `${attachments} sharper` : "", unupscaledAttachmentCount > 0 ? `${unupscaledAttachmentCount} to add` : ""]
           .filter(Boolean).join(" · ") || "None picked yet";
 
     const studio = state.status?.replay_studio;
@@ -229,12 +229,21 @@ import { renderVehicleHeader, syncVehicleSelectors } from "./vehicles.js";
   }
 
   let garageLimit = PAGE_SIZE;
+  let onlyOutdated = false; // "Show them": just the tanks the update notice counts
 
   export function bindGarageFilters() {
     const filter = () => {
+      onlyOutdated = false;
       garageLimit = PAGE_SIZE;
       renderGarageCards();
     };
+    const followCard = (event) => {
+      const key = event.target.closest?.(".vehicle-card")?.querySelector("[data-tank-key]")?.getAttribute("data-tank-key");
+      if (key && key !== stageKey) showOnStage(key);
+    };
+    $("myTanksGrid").addEventListener("pointerover", followCard);
+    $("myTanksGrid").addEventListener("focusin", followCard);
+    $("hangarArt").addEventListener("error", () => { $("hangarArt").hidden = true; });
     $("garageList").addEventListener("click", (event) => {
       const compact = $("myTanksGrid").classList.toggle("compact");
       event.currentTarget.setAttribute("aria-pressed", String(compact));
@@ -243,6 +252,20 @@ import { renderVehicleHeader, syncVehicleSelectors } from "./vehicles.js";
     $("garageSearch").addEventListener("input", filter);
     $("garageSort").addEventListener("change", filter);
     $("garagePending").addEventListener("change", filter);
+    for (const id of ["garageSearch", "garageNation", "garageTier", "garageClass", "garageOwnership", "garagePending", "garageSort"]) {
+      $(id)?.addEventListener(id === "garageSearch" ? "input" : "change", renderUpdateNotice);
+    }
+    $("btnShowOutdated").addEventListener("click", () => {
+      const show = !onlyOutdated;
+      if (show) {
+        for (const id of ["garageSearch", "garageNation", "garageTier", "garageClass", "garageOwnership"]) $(id).value = "";
+        $("garagePending").checked = false;
+      }
+      filter();
+      onlyOutdated = show;
+      renderGarageCards();
+      renderUpdateNotice();
+    });
     $("garageMore").addEventListener("click", () => {
       const firstNew = garageLimit;
       garageLimit += PAGE_SIZE;
@@ -280,6 +303,56 @@ import { renderVehicleHeader, syncVehicleSelectors } from "./vehicles.js";
     });
   }
 
+  // The hangar stage follows the card under the pointer or focus, as the client's carousel does.
+  let stageRows = [];
+  let stageKey = "";
+  function showOnStage(key) {
+    const row = stageRows.find((r) => r.t.key === key) || stageRows[0];
+    const stage = $("hangarStage");
+    stage.hidden = !row;
+    if (!row) return;
+    stageKey = row.t.key;
+    const { t, info } = row;
+    $("hangarTier").textContent = info.roman;
+    $("hangarName").textContent = info.name;
+    $("hangarFacts").textContent = [info.classLabel, nationLabel(info.nation)].filter(Boolean).join(" · ");
+    const art = $("hangarArt");
+    const src = `/api/vehicle-icon?size=big&vehicle=${encodeURIComponent(t.vehicle_dir)}`;
+    if (art._src !== src) {
+      art.hidden = false;
+      art.src = art._src = src;
+    }
+  }
+
+  // Built tanks whose package is out of date in the game, as after a game update.
+  export function outOfDateTanks() {
+    return (state.savedConfig?.tanks || []).filter((t) => {
+      if (t.enabled === false) return false;
+      const { exists, synced, needsRebuild } = tankStatusInfo(t);
+      return exists && (needsRebuild || !synced);
+    });
+  }
+
+  export function showOnlyOutdated(show) { onlyOutdated = show; }
+
+  // The keys "Show them" narrows the list to, or null. It ends by itself once nothing is out of date.
+  export function outdatedFilter() {
+    if (!onlyOutdated) return null;
+    const keys = new Set(outOfDateTanks().map((t) => t.key));
+    onlyOutdated = keys.size > 0;
+    return onlyOutdated ? keys : null;
+  }
+
+  export function renderUpdateNotice() {
+    const n = outOfDateTanks().length;
+    if (!n) onlyOutdated = false;
+    // While the list is narrowed the notice stays, so "Show all tanks" is always there.
+    $("updateNotice").hidden = !n || (Boolean(state.jobRunning) && !onlyOutdated);
+    $("updateNoticeText").textContent = n === 1 ? "1 tank needs updating in the game. Apply updates it."
+      : `${n} tanks need updating in the game. Apply updates them.`;
+    $("btnShowOutdated").textContent = onlyOutdated ? "Show all tanks" : "Show them";
+  }
+
   function renderGarageCards() {
     const tanks = state.config?.tanks || [];
     const query = normalizeSearch($("garageSearch").value);
@@ -305,7 +378,9 @@ import { renderVehicleHeader, syncVehicleSelectors } from "./vehicles.js";
     const savedByKey = new Map((state.savedConfig?.tanks || []).map(t => [t.key, t]));
     const rows = [];
     let totalBytes = 0;
+    const outdated = outdatedFilter();
     for (const [index, t] of tanks.entries()) {
+      if (outdated && !outdated.has(t.key)) continue;
       const { st, exists, synced, needsRebuild } = tankStatusInfo(t);
       const size = Number(st.size) || 0;
       totalBytes += size;
@@ -326,10 +401,16 @@ import { renderVehicleHeader, syncVehicleSelectors } from "./vehicles.js";
     $("garageSummary").textContent = tanks.length
       ? count + (tanks.length === 1 ? " tank" : " tanks") + (totalBytes ? " · " + formatBytes(totalBytes) + (rows.length === tanks.length ? "" : " total") : "") : "";
     const { byTank: customByTank } = customizationAlerts(state.config);
+    stageRows = rows;
+    showOnStage(stageKey || state.activeVehicle);
     const grid = $("myTanksGrid");
+    // An empty garage slot closes the carousel, as in the client. Not shown inside a filtered or cut-off list.
+    const slot = '<button type="button" class="tank-slot" data-add-slot><span aria-hidden="true">+</span>'
+      + (tanks.length ? "Add a tank" : "Add your first tank") + '<small>Sharper textures in the game</small></button>';
     const html = rows.length ? rows.slice(0, garageLimit).map(({ t, info, changed }, i) =>
       tankCardHtml(t, info, changed, i, ownedSet, customByTank.get(t.key)?.tag || "")).join("")
-      : '<p class="muted">' + (tanks.length ? "No tanks match these filters." : "No tanks yet. Add one to get sharper textures in the game.") + '</p>';
+      + (rows.length === tanks.length && rows.length <= garageLimit ? slot : "")
+      : tanks.length ? '<p class="muted">No tanks match these filters.</p>' : slot;
     if (grid._cards !== html) {
       const active = document.activeElement;
       const attr = ["data-tank-key", "data-upscale", "data-quality"].find(a => active?.hasAttribute?.(a));
@@ -382,6 +463,7 @@ import { renderVehicleHeader, syncVehicleSelectors } from "./vehicles.js";
     }
 
     renderGarageCards();
+    renderUpdateNotice();
     const reminder = sizeLabelReminderInfo(
       cfg.tanks,
       state.vehicleFacts,

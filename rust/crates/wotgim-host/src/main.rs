@@ -4,7 +4,7 @@ mod http_server;
 
 use crate::http_server::{
     native_browse_folder, native_browse_replay, send_desktop_activate, HeadlessCallbacks,
-    HostCallbacks, LoopbackServer,
+    HostCallbacks, LoopbackServer, ServerState,
 };
 use serde_json::json;
 use sha2::{Digest, Sha256};
@@ -47,6 +47,8 @@ const CLOSE_DIRTY_PROMPT: &str =
 enum UserEvent {
     ActivateWindow,
     RequestQuit,
+    QuitConfirmed,
+    HideToTray,
     TrayClick,
     ReleaseHidden(u64),
     MenuAction(MenuId),
@@ -112,6 +114,14 @@ impl HostCallbacks for DesktopCallbacks {
 
     fn request_quit(&self) {
         let _ = self.proxy.send_event(UserEvent::RequestQuit);
+    }
+
+    fn quit_confirmed(&self) {
+        let _ = self.proxy.send_event(UserEvent::QuitConfirmed);
+    }
+
+    fn hide_to_tray(&self) {
+        let _ = self.proxy.send_event(UserEvent::HideToTray);
     }
 
     fn browse_folder(&self, initial_dir: &str, title: &str) -> String {
@@ -418,6 +428,45 @@ fn run_readonly_benchmarks(app_root: &Path, data_root: &Path, config_path: &Path
     println!("{}", serde_json::to_string_pretty(&report).unwrap());
 }
 
+/// Hides the window behind the tray icon, keeping jobs running; an idle, clean page is released.
+fn hide_to_tray(
+    a: &ActiveWindow,
+    tray: &tray_icon::TrayIcon,
+    server_state: &ServerState,
+    remember: bool,
+    job_active: bool,
+    visibility_epoch: &mut u64,
+    proxy: &EventLoopProxy<UserEvent>,
+) {
+    let tip = server_state
+        .job_mgr
+        .tray_summary()
+        .map(|s| format!("{APP_TITLE} — {s}"))
+        .unwrap_or_else(|| APP_TITLE.to_string());
+    let truncated: String = tip.chars().take(120).collect();
+    let _ = tray.set_tooltip(Some(truncated));
+    if remember {
+        capture_and_save_placement(&a.window);
+    }
+    // Hide first so no edit can race the acknowledgement.
+    a.window.set_visible(false);
+    // The page then reports itself hidden, so it stops the background music.
+    let _ = a.webview.set_visible(false);
+    *visibility_epoch += 1;
+    let epoch = *visibility_epoch;
+    let sender = proxy.clone();
+    if !job_active {
+        let _ = a.webview.evaluate_script_with_callback(
+            "!document.dispatchEvent(new Event('gim-can-release',{cancelable:true}))",
+            move |result| {
+                if result == "true" {
+                    let _ = sender.send_event(UserEvent::ReleaseHidden(epoch));
+                }
+            },
+        );
+    }
+}
+
 fn main() {
     for arg in std::env::args().skip(1) {
         if arg == "--help" || arg == "-h" {
@@ -589,6 +638,7 @@ fn main() {
     let mut window_created_at = Instant::now();
     let mut placement_dirty = false;
     let mut placement_dirty_since = Instant::now();
+    let page_asked = Arc::new(AtomicBool::new(false));
     let mut webview_recoveries = 0u8;
     let mut last_recovery_at = Instant::now();
     let server_state = server.state.clone();
@@ -597,14 +647,16 @@ fn main() {
     event_loop.run(move |event, target, control_flow| {
         *control_flow = ControlFlow::Wait;
 
-        let try_quit = |active: &mut Option<ActiveWindow>, cf: &mut ControlFlow| {
+        let try_quit = |active: &mut Option<ActiveWindow>, cf: &mut ControlFlow, ask: bool| {
             let hwnd = active.as_ref().map(|a| window_hwnd(&a.window)).unwrap_or(0);
-            if server_state.job_mgr.is_running()
+            if ask
+                && server_state.job_mgr.is_running()
                 && !confirm_yes_no_warning(hwnd, APP_TITLE, CLOSE_JOB_PROMPT)
             {
                 return;
             }
-            if server_state.has_unsaved_edits.load(Ordering::Acquire)
+            if ask
+                && server_state.has_unsaved_edits.load(Ordering::Acquire)
                 && !confirm_yes_no_warning(hwnd, APP_TITLE, CLOSE_DIRTY_PROMPT)
             {
                 return;
@@ -628,6 +680,7 @@ fn main() {
             if let Some(ref a) = active {
                 a.window.set_minimized(false);
                 a.window.set_visible(true);
+                let _ = a.webview.set_visible(true);
                 a.window.set_focus();
             } else {
                 let (_, remember) = read_ui_prefs(&config_path);
@@ -676,14 +729,25 @@ fn main() {
             }
             Event::UserEvent(UserEvent::RequestQuit) => {
                 placement_dirty = false;
-                try_quit(&mut active_window, control_flow);
+                try_quit(&mut active_window, control_flow, true);
+            }
+            Event::UserEvent(UserEvent::QuitConfirmed) => {
+                placement_dirty = false;
+                try_quit(&mut active_window, control_flow, false);
+            }
+            Event::UserEvent(UserEvent::HideToTray) => {
+                if let (Some(tray), Some(a)) = (&_tray, &active_window) {
+                    let job_active = server_state.job_mgr.is_running();
+                    let remember = read_ui_prefs(&config_path).1;
+                    hide_to_tray(a, tray, &server_state, remember, job_active, &mut visibility_epoch, &proxy);
+                }
             }
             Event::UserEvent(UserEvent::MenuAction(id)) => {
                 if id == open_id {
                     show_or_recreate(&mut active_window, &mut window_created_at);
                 } else if id == quit_id {
                     placement_dirty = false;
-                    try_quit(&mut active_window, control_flow);
+                    try_quit(&mut active_window, control_flow, true);
                 }
             }
             Event::WindowEvent {
@@ -732,38 +796,40 @@ fn main() {
                 let (min_tray, remember) = read_ui_prefs(&config_path);
                 let job_active = server_state.job_mgr.is_running();
                 if tray_enabled && (min_tray || job_active) {
-                    if let Some(ref tray) = _tray {
-                        let tip = server_state
-                            .job_mgr
-                            .tray_summary()
-                            .map(|s| format!("{APP_TITLE} — {s}"))
-                            .unwrap_or_else(|| APP_TITLE.to_string());
-                        let truncated: String = tip.chars().take(120).collect();
-                        let _ = tray.set_tooltip(Some(truncated));
-                    }
-                    if let Some(a) = &active_window {
-                        if remember {
-                            capture_and_save_placement(&a.window);
-                        }
-                        // Hide first so no edit can race the acknowledgement. Active jobs keep
-                        // running in the tray; only release the hidden view when idle & clean.
-                        a.window.set_visible(false);
-                        visibility_epoch += 1;
-                        let epoch = visibility_epoch;
-                        let sender = proxy.clone();
-                        if !job_active {
-                            let _ = a.webview.evaluate_script_with_callback(
-                                "!document.dispatchEvent(new Event('gim-can-release',{cancelable:true}))",
-                                move |result| {
-                                    if result == "true" {
-                                        let _ = sender.send_event(UserEvent::ReleaseHidden(epoch));
-                                    }
-                                },
-                            );
-                        }
+                    if let (Some(tray), Some(a)) = (&_tray, &active_window) {
+                        hide_to_tray(a, tray, &server_state, remember, job_active, &mut visibility_epoch, &proxy);
                     }
                 } else {
-                    try_quit(&mut active_window, control_flow);
+                    // Let the page ask in its own style. The native prompts remain the fallback: when the page
+                    // does not take the event, and when it never answered the previous close (it is hung).
+                    let dirty = server_state.has_unsaved_edits.load(Ordering::Acquire);
+                    let mut asked = false;
+                    if (job_active || dirty) && !page_asked.swap(true, Ordering::AcqRel) {
+                        if let Some(a) = active_window.as_mut() {
+                            // A dialog in a minimized window would be invisible: restore it first.
+                            a.window.set_minimized(false);
+                            a.sync_minimized();
+                            a.window.set_focus();
+                            let script = format!(
+                                "!document.dispatchEvent(new CustomEvent('gim-close-request',{{cancelable:true,detail:{{tray:{tray_enabled},job:{job_active},dirty:{dirty}}}}}))"
+                            );
+                            let answered = page_asked.clone();
+                            let sender = proxy.clone();
+                            asked = a
+                                .webview
+                                .evaluate_script_with_callback(&script, move |result| {
+                                    answered.store(false, Ordering::Release);
+                                    if result != "true" {
+                                        let _ = sender.send_event(UserEvent::RequestQuit);
+                                    }
+                                })
+                                .is_ok();
+                        }
+                    }
+                    if !asked {
+                        page_asked.store(false, Ordering::Release);
+                        try_quit(&mut active_window, control_flow, true);
+                    }
                 }
             }
             _ => {}

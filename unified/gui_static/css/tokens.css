@@ -1,45 +1,45 @@
 :root {
   color-scheme: dark;
   accent-color: var(--accent);
-  --bg-base: #171819;
-  --bg-surface: #222323;
-  --bg-elevated: #302f2c;
-  --bg-hover: #333335;
-  --border: #504d47;
-  --border-strong: #595950;
-  --border-control: #7a786c;
-  --text-main: #f6f1e2;
-  --text-muted: #c6c1b4;
-  --text-dim: #aea99e;
-  --accent: #fa8337;
-  --accent-hover: #ff7537;
-  --accent-soft: rgba(253, 81, 2, 0.14);
+  --bg-base: #121310;
+  --bg-surface: #1c1d18;
+  --bg-elevated: #282921;
+  --bg-hover: #34352b;
+  --border: #413f31;
+  --border-strong: #5c5842;
+  --border-control: #7f795e;
+  --text-main: #eee8d4;
+  --text-muted: #c2bba3;
+  --text-dim: #a8a18a;
+  --accent: #ff913d;
+  --accent-hover: #ffa861;
+  --accent-soft: rgba(255, 145, 61, 0.15);
   --accent-deep: #c23c00;
   --accent-edge: #ff9a63;
   --on-accent: #fff6e6;
-  --gold-soft: rgba(233, 226, 191, 0.12);
+  --gold-soft: rgba(240, 198, 108, 0.13);
   --green: #b1cc83;
   --amber: #ffd284;
   --amber-soft: rgba(245, 166, 35, 0.16);
   --red: #e05252;
   --red-soft: rgba(224, 82, 82, 0.16);
   --blue: #5294e2;
-  --gold: #ffdc94;
-  --header-top: #2c2b2a;
-  --header-bottom: #181919;
-  --panel-top: #302f2c;
-  --panel-bottom: #1d1e20;
+  --gold: #f0c66c;
+  --header-top: #2c2b22;
+  --header-bottom: #15150f;
+  --panel-top: #2a2b22;
+  --panel-bottom: #1a1b15;
   --radius: 2px;
   --radius-sm: 2px;
   --control-h: 34px;
-  --shell-glow: #413b32;
+  --shell-glow: #2f2e22;
   --surface-edge: #000;
   --ok-text: #6ee7a0;
   --warn-text: #ffd07b;
   --err-text: #ff8e8e;
-  --btn-go-top: #ed8227;
-  --btn-go-bottom: #b63209;
-  --btn-go-hover: #f58d33;
+  --btn-go-top: #d8661a;
+  --btn-go-bottom: #8f2406;
+  --btn-go-hover: #ee7c22;
   --accent-text-soft: #ffb895;
   --checker-a: #121210;
   --checker-b: #191917;
@@ -55,8 +55,53 @@
   --text-md: 14px;
   --text-lg: 18px;
   --text-xl: 24px;
+  --gutter: clamp(18px, 3vw, 82px);
+  /* WoT skin materials: bevel light/shade, gold hairline, panel grain. */
+  --bevel-light: rgba(255, 244, 210, 0.09);
+  --bevel-dark: rgba(0, 0, 0, 0.55);
+  --hairline-gold: linear-gradient(90deg, transparent, rgba(240, 198, 108, 0.55) 20%, rgba(240, 198, 108, 0.55) 80%, transparent);
+  --grain: repeating-linear-gradient(0deg, rgba(255, 244, 210, 0.016) 0 1px, transparent 1px 3px);
+  --glass: rgba(22, 23, 18, 0.9);
+  --tile-top: rgba(48, 49, 38, 0.94);
+  --card-top: #404233;
+  --card-bottom: #14150f;
+  --card-hover-top: #525341;
+  --card-hover-bottom: #191a12;
+  --btn-hover-top: #454637;
+  --edge-dark: #0c0c08;
+  --danger-bottom: #8f2222;
+  --go-edge: #1a0a02;
+  --go-bevel: rgba(255, 235, 190, 0.45);
+  --sheen: rgba(255, 240, 200, 0.28);
+  --chip-shine: rgba(255, 255, 255, 0.35);
+  --recess: #10110c;
+  --slot: #0d0e09;
+  --lever-top: #cfc8b0;
+  --lever-on-top: #fff6e0;
+  --lever-on-bottom: #d9c99a;
+  --ink: #17170f;
+  --scrim: rgba(6, 6, 4, 0.74);
+  --shade-soft: rgba(0, 0, 0, 0.3);
+  --shade: rgba(0, 0, 0, 0.45);
+  --shade-deep: rgba(0, 0, 0, 0.65);
   --font-sans: "Roboto", Tahoma, Arial, sans-serif;
   --font-heading: "Roboto Condensed", "Arial Narrow", "Bahnschrift", var(--font-sans);
   --font-mono: "Cascadia Code", Consolas, "Courier New", monospace;
 }
 
+/* Accent palettes are independent of the status colors. Gunmetal (default) keeps the red-orange battle button. */
+:root { --swatch-gunmetal: #ff913d; --swatch-olive: #b9cc74; --swatch-brass: #eabe71; --swatch-steel: #85bde7; }
+:root[data-palette="olive"] { --accent: var(--swatch-olive); }
+:root[data-palette="brass"] { --accent: var(--swatch-brass); }
+:root[data-palette="steel"] { --accent: var(--swatch-steel); }
+:root:is([data-palette="olive"], [data-palette="brass"], [data-palette="steel"]) {
+  --accent-hover: color-mix(in srgb, var(--accent), white 14%);
+  --accent-soft: color-mix(in srgb, var(--accent) 15%, transparent);
+  --accent-edge: var(--accent-hover);
+  --accent-text-soft: var(--accent-hover);
+  --accent-deep: color-mix(in srgb, var(--accent), black 40%);
+  --btn-go-top: var(--accent-hover);
+  --btn-go-bottom: color-mix(in srgb, var(--accent), black 22%);
+  --btn-go-hover: var(--accent-hover);
+  --on-accent: #161610;
+}

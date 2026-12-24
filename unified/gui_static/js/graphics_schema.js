@@ -23,7 +23,7 @@ export const DEFAULT_GRAPHICS_SCHEMA = {
         "shaders/shadow/volumetric_shadows.11.dx11.fxo"
       ],
       "dom_id": "shDynamicShadows",
-      "label": "Improved shadow filtering (PCF)"
+      "label": "Improved shadow filtering"
     },
     {
       "key": "soft_scenery_shadows",
@@ -53,7 +53,7 @@ export const DEFAULT_GRAPHICS_SCHEMA = {
       "dom_id": "shSSR",
       "hint_id": "shSSRHint",
       "dependency_hint": "Turn on High-resolution shadows first.",
-      "label": "Better reflections (SSR v3.5)"
+      "label": "Better reflections"
     },
     {
       "key": "ssr_surface_reflections",
@@ -191,7 +191,7 @@ export const DEFAULT_GRAPHICS_SCHEMA = {
       "shader_members": [],
       "dom_id": "shUniversalAtlas",
       "hint_id": "shAtlasHint",
-      "label": "High-resolution shadows (D32)"
+      "label": "High-resolution shadows"
     },
     {
       "key": "atlas_scale",
