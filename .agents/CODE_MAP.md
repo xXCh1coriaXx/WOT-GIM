@@ -55,7 +55,7 @@ cache_integrity.py: is_staging_temp:20,check_png:26,+2
 cache_report.py: live_tank_keys:71,tank_cache_ownership:86,+7
 camo_packer.py: camo_cache_model:64,get_camo_rgba:74,+1
 dds_pipeline.py: BuildCancelled:36,TextureProgress:48,+6
-dml_upscaler.py: is_available:65,best_adapter:75,+12
+dml_upscaler.py: is_available:68,best_adapter:78,+12
 fast_upscaler.py: upscale_rgb_fast:8,upscale_dxt5nm_fast:37
 frametime_report.py: Capture:63,nearest_rank:172,+11
 hw_compute.py: get_kernel32:29,detect_cpu_topology:80,+6

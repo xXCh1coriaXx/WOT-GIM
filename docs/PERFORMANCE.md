@@ -1,6 +1,6 @@
 # Performance results
 
-These are GPU times of single passes, replayed offline from saved frames. **They are not FPS**, and none of these changes has a confirmed FPS gain in game. Lower is better.
+Except for the tank texture builds, these are GPU times of single passes, replayed offline from saved frames. **They are not FPS**, and none of these changes has a confirmed FPS gain in game. Lower is better.
 
 ## Shader passes at 2560×1440
 
@@ -24,6 +24,24 @@ These are GPU times of single passes, replayed offline from saved frames. **They
 |---|---|---:|---:|
 | TAA V8, whole pass at 2560×1369 | RX 9070 XT | 0.198 ms | about 0.175 ms |
 | SSR v3.4 at 1440p, mean of 24 frames | RX 9070 XT | 1.00× | 0.78× |
+
+## Tank texture builds
+
+Full AI on an RTX 2070 (laptop, 8 GB), game closed, empty cache. Seconds for a whole build, two runs each in the order 3, 2, 1, 1, 2, 3. "Models" is how many AI models may be loaded at once.
+
+| Build | Models | Time | Peak video memory |
+|---|---:|---:|---:|
+| MBT-B, 8 textures, old eviction (one run) | 1 | 1710 s, card reset | 8.0 GB |
+| MBT-B, 8 textures | 1 | 84.2, 84.4 s | 1.7 GB |
+| MBT-B, 8 textures (now used on this card) | 2 | 78.7, 78.6 s | 3.2 GB |
+| MBT-B, 8 textures | 3 | 77.7, 79.2 s | 3.2 GB |
+| MBT-B and Prototipo 6 at once | 1 | 137.5, 137.5 s | 1.7 GB |
+| MBT-B and Prototipo 6 at once | 2 | 138.4, 138.3 s | 3.2 GB |
+| MBT-B and Prototipo 6 at once | 3 | 137.4, 138.9 s | 3.2 GB |
+
+- All runs without a reset gave byte-identical textures for the same build.
+- The old eviction did not always crash: a build of 6 textures finished before this.
+- These tanks need only the colour and normal models, so three loaded models were not tested. Memory was read every 0.1 s, so shorter peaks can be missed.
 
 ## Tried and dropped
 

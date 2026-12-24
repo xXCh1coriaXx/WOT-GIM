@@ -40,7 +40,8 @@ MAX_FULL_PIXELS = 1024 * 1024
 TILE_PAD = 32
 SCALE = 4
 # Each DirectML session keeps its own VRAM pool; one per shipped model (AM, ANM, mask) fits 16 GB,
-# more than that overcommitted VRAM and ran ~10x slower in testing. Smaller cards keep fewer.
+# more than that overcommitted VRAM and ran ~10x slower in testing. Two (colour, normals) peaked at 3.2 GB on
+# an 8 GB RTX 2070, one at 1.7 GB; a normal tank build rarely needs the mask model.
 MAX_SESSIONS = 3
 # Self-test: a 128^2 synthetic tile must match the CPU within this (FP32 measured 1/255, FP16 3/255).
 CHECK_SIZE = 128
@@ -53,8 +54,10 @@ BATCH_BUDGET_S = 1.0
 _DEVICE_LOST_TOKENS = ("887a0005", "887a0006", "887a0007", "887a0020", "device removed", "device hung")
 
 _LOCK = threading.RLock()
+_SLOT_FREE = threading.Condition(_LOCK)  # notified when a session loses its last user
 _GPU_LOCK = threading.Lock()  # one batch on the GPU at a time; texture workers interleave per batch
 _SESSIONS: dict[tuple[str, int, int], Any] = {}
+_USERS: dict[int, int] = {}  # id(session) -> textures using it now, also after it left _SESSIONS
 _CPU_SESSIONS: dict[tuple, Any] = {}
 _VERDICTS = {}
 _WARM_SHAPES = set()
@@ -164,13 +167,17 @@ def verify(model_name: str, models_dir: str = ONNX_MODELS_DIR, gpu_id=None) -> d
         adapter = best_adapter(gpu_id)
         inp = _check_input()
         sess = _session(model_path(model_name, models_dir), int(adapter.get("index", 0)) if adapter else 0)
-        with _GPU_LOCK:
-            sess.run(None, {"input": inp})  # first run compiles shaders
-            ms = float("inf")
-            for _ in range(3):  # best of 3: single runs varied 34-53 ms on the same card
-                t0 = time.perf_counter()
-                gpu = sess.run(None, {"input": inp})[0]
-                ms = min(ms, (time.perf_counter() - t0) * 1000)
+        try:
+            with _GPU_LOCK:
+                sess.run(None, {"input": inp})  # first run compiles shaders
+                ms = float("inf")
+                for _ in range(3):  # best of 3: single runs varied 34-53 ms on the same card
+                    t0 = time.perf_counter()
+                    gpu = sess.run(None, {"input": inp})[0]
+                    ms = min(ms, (time.perf_counter() - t0) * 1000)
+        finally:
+            used, sess = id(sess), None
+            _end_use(used)
         cpu = _cpu_session(model_name, models_dir).run(None, {"input": inp})[0]
         diff = int(np.abs(gpu.astype(np.int16) - cpu).max())
         verdict = {"ok": diff <= CHECK_MAX_DIFF, "max_diff": diff, "ms": round(ms, 3)}
@@ -217,8 +224,8 @@ def status(upscale_mode="ai", gpu_id=None) -> dict[str, Any]:
 
 
 def max_sessions(vram_bytes: int) -> int:
-    """Cached sessions that fit beside the game: 3 on >=14 GiB, 2 on >=10 GiB, else 1."""
-    return MAX_SESSIONS if vram_bytes >= 14 * 2**30 else 2 if vram_bytes >= 10 * 2**30 else 1
+    """Sessions loaded at once: 3 on >=14 GiB, 2 on 8 GB cards and up (they report slightly under 8 GiB), else 1."""
+    return MAX_SESSIONS if vram_bytes >= 14 * 2**30 else 2 if vram_bytes >= 7.5 * 2**30 else 1
 
 
 def fit_tile(tile: int, batch: int, check_ms: float, pad: int = TILE_PAD) -> int:
@@ -246,22 +253,49 @@ def plan_tiling(model_name: str, width: int, height: int, vram_bytes: int) -> tu
     return 256, 1
 
 
-def _session(path: str, device_id: int) -> Any:
+def _end_use(session_id: int) -> None:
+    """Ends one use from _session(). Drop your own reference first, under the same _LOCK (ids are reused)."""
+    with _LOCK:
+        if _USERS.get(session_id, 0) > 1:
+            _USERS[session_id] -= 1
+        else:
+            _USERS.pop(session_id, None)
+            _SLOT_FREE.notify_all()
+
+
+def _session(path: str, device_id: int, cancel_event: threading.Event | None = None) -> Any:
+    """The model's session, in use until _end_use(id(session)).
+
+    Waits while max_sessions() others are in use: evicting one that a texture still holds frees nothing, and
+    the copies piled up until an 8 GB RTX 2070 was full and Windows reset it.
+    """
     import onnxruntime as ort
 
     stamp = os.stat(path).st_mtime_ns
     key = (os.path.abspath(path), device_id, stamp)
+    limit = max_sessions((best_adapter(device_id) or {}).get("vram_bytes", 0))
     with _LOCK:
-        sess = _SESSIONS.pop(key, None)
-        if sess is not None:
-            _SESSIONS[key] = sess  # most recently used last
-            return sess
-        limit = max_sessions((best_adapter(device_id) or {}).get("vram_bytes", 0))
+        while True:
+            if cancel_event is not None and cancel_event.is_set():
+                raise InterruptedError("Operation cancelled by user")
+            if _DISABLED:
+                raise RuntimeError(f"DirectML is off after a device reset: {_DISABLED}")
+            sess = _SESSIONS.pop(key, None)
+            if sess is not None:
+                _SESSIONS[key] = sess  # most recently used last
+                _USERS[id(sess)] = _USERS.get(id(sess), 0) + 1
+                return sess
+            with _GPU_LOCK:
+                for old in [k for k in _SESSIONS if k[:2] == key[:2]]:
+                    del _SESSIONS[old]
+                for old in [k for k, s in _SESSIONS.items() if id(s) not in _USERS]:
+                    if len({*map(id, _SESSIONS.values()), *_USERS}) < limit:
+                        break
+                    del _SESSIONS[old]
+            if len({*map(id, _SESSIONS.values()), *_USERS}) < limit:
+                break
+            _SLOT_FREE.wait(0.5)  # wakes by itself to see a cancel
         with _GPU_LOCK:
-            for old in [k for k in _SESSIONS if k[:2] == key[:2]]:
-                del _SESSIONS[old]
-            while len(_SESSIONS) >= limit:
-                del _SESSIONS[next(iter(_SESSIONS))]
             opts = ort.SessionOptions()
             opts.enable_mem_pattern = False  # required by the DirectML EP
             opts.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
@@ -270,7 +304,9 @@ def _session(path: str, device_id: int) -> Any:
             sess = ort.InferenceSession(path, opts, providers=[("DmlExecutionProvider", {"device_id": device_id})])
             if "DmlExecutionProvider" not in sess.get_providers():
                 raise RuntimeError("DirectML provider unavailable")
+            _WARM_SHAPES.difference_update([s for s in _WARM_SHAPES if s[0] == id(sess)])  # ids are reused
             _SESSIONS[key] = sess
+            _USERS[id(sess)] = 1
             return sess
 
 
@@ -458,8 +494,6 @@ def upscale_rgb_dml(
         raise RuntimeError(f"DirectML failed its accuracy check for {model_name} ({verdict['max_diff']}/255)")
     sess = None
     try:
-        sess = _session(path, device_id)
-
         arr = np.asarray(rgb_im.convert("RGB"), dtype=np.uint8)
         h, w = arr.shape[:2]
         plan_tile, plan_batch = plan_tiling(model_name, w, h, adapter["vram_bytes"] if adapter else 0)
@@ -476,6 +510,8 @@ def upscale_rgb_dml(
 
         while True:
             padded, tasks, th, tw, pad_eff = _tiles(arr, tile, pad, wrap)
+            if sess is None:
+                sess = _session(path, device_id, cancel_event)
             try:
                 slowest = _run_tiles(sess, padded, out_arr, tasks, (th, tw), pad_eff, batch, cpu_fallback, cancel_event)
                 if slowest > BATCH_BUDGET_S and max(th, tw) > MIN_TILE and tile_size is None:
@@ -500,9 +536,14 @@ def upscale_rgb_dml(
                 else:
                     raise
                 print(f"      [WARN] DirectML allocation failed; retrying with tile={tile} batch={batch}")
+            # Outside the except block: the exception's traceback also holds the session.
+            with _LOCK:
                 with _GPU_LOCK:
-                    sess = None
-                sess = _session(path, device_id)
+                    used, sess = id(sess), None
+                _end_use(used)
     finally:
-        with _GPU_LOCK:
-            sess = None
+        if sess is not None:
+            with _LOCK:
+                with _GPU_LOCK:
+                    used, sess = id(sess), None
+                _end_use(used)
