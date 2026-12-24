@@ -20,7 +20,6 @@ from zipfile import ZipFile
 # This checkout's own packages, not ones installed from another folder.
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from shadows.build import write_atomic  # noqa: E402
-from shadows.client_shaders import read_fxo  # noqa: E402
 
 PROJECT_DIR = Path(__file__).resolve().parent.parent
 PROXY_DIR = PROJECT_DIR / "proxy"
@@ -37,9 +36,9 @@ def _detected_client() -> Path:
 DEFAULT_CLIENT = _detected_client()
 SYSTEM32_D3D11 = Path(r"C:\Windows\System32\d3d11.dll")
 
-STAGE7_FXO_PATH = "shaders/shadow/dynamic_shadows.11.dx11.fxo"
+STAGE7_FXO_PATH = "shaders/shadow/dynamic_shadows.1.dx11.fxo"
 STAGE7_INDEX = 7
-GRADING_FXO_PATH = "shaders/post_processing/wg_color_grading.10.dx11.fxo"
+GRADING_FXO_PATH = "shaders/post_processing/wg_color_grading.1.dx11.fxo"
 GENERATED_DIR = DIST_PROXY_DIR / "generated"
 
 FORBIDDEN_IMPORT_PREFIXES = ("d3d11.dll", "libstdc++", "libgcc", "libwinpthread")
@@ -521,7 +520,7 @@ def extract_patched_stage7_dxbc(client: Path) -> bytes:
         raise FileNotFoundError(f"Missing {shaders_pkg} for Stage 7 DXBC extraction")
 
     with ZipFile(shaders_pkg) as pkg:
-        fxo_bytes = read_fxo(pkg, STAGE7_FXO_PATH)[1]
+        fxo_bytes = pkg.read(STAGE7_FXO_PATH)
     with ZipFile(BytesIO(fxo_bytes)) as fxo:
         effect_bytes = fxo.read("effect")
     stages = extract_stages(effect_bytes)
@@ -540,14 +539,14 @@ def extract_grading_dxbc(client: Path) -> bytes:
     from shadows.trace_analyze import fnv1a64  # noqa: PLC0415
 
     with ZipFile(client / "res" / "packages" / "shaders.pkg") as pkg:
-        name, data = read_fxo(pkg, GRADING_FXO_PATH)
+        data = pkg.read(GRADING_FXO_PATH)
     with ZipFile(BytesIO(data)) as fxo:
         stages = extract_stages(fxo.read("effect"))
     known = grading_shader_hashes()
     for stage in stages:
         if fnv1a64(stage) in known:
             return stage
-    raise RuntimeError(f"The cinema filter knows none of the {len(stages)} shaders in {name}: it would never turn on. "
+    raise RuntimeError(f"The cinema filter knows none of the {len(stages)} shaders in {GRADING_FXO_PATH}: it would never turn on. "
                        "Update kGradingShaders in cinema.cpp for this client")
 
 
@@ -595,16 +594,16 @@ def run_scenery_detail_test(out_test: Path, client: Path) -> None:
     run_cmd([str(out_test), "--check-scenery-detail", str(client / "win64" / "WorldOfTanks.exe")], cwd=out_test.parent)
 
 
-TAA_FXO_PATH = "shaders/anti_aliasing/taa.10.dx11.fxo"
+TAA_FXO_PATH = "shaders/anti_aliasing/taa.1.dx11.fxo"
 
 
 def run_fast_taa_test(out_dll: Path, out_test: Path, client: Path) -> None:
     from shadows.effect import extract_stages  # noqa: PLC0415
 
-    with ZipFile(client / "res" / "packages" / "shaders.pkg") as pkg, ZipFile(BytesIO(read_fxo(pkg, TAA_FXO_PATH)[1])) as fxo:
+    with ZipFile(client / "res" / "packages" / "shaders.pkg") as pkg, ZipFile(BytesIO(pkg.read(TAA_FXO_PATH))) as fxo:
         stages = extract_stages(fxo.read("effect"))
     with ZipFile(client / "res" / "packages" / "shaders.pkg") as pkg, \
-         ZipFile(BytesIO(read_fxo(pkg, "shaders/gpu_particles/resolve_oit.10.dx11.fxo")[1])) as fxo:
+         ZipFile(BytesIO(pkg.read("shaders/gpu_particles/resolve_oit.1.dx11.fxo"))) as fxo:
         particle_composite = extract_stages(fxo.read("effect"))[4]
     # V8, V8 with other GPU work before #1, V8 without its textures or its shaders (V5.5.2 stands in), off
     for mode in (1, 2, 3, 4, 0):
@@ -638,26 +637,26 @@ def run_fast_taa_test(out_dll: Path, out_test: Path, client: Path) -> None:
                 raise RuntimeError("TAAJitter did not take the offset table as set")
 
 
-SSR_FXO_PATH = "shaders/std_effects/ssr.10.dx11.fxo"
-BLUR_FXO_PATH = "shaders/auxiliary/bilateral_blur.10.dx11.fxo"
-WATER_PROBE_FXO_PATH = "shaders/water/water_probe.10.dx11.fxo"
-WATER_DEPTH_FXO_PATH = "shaders/water/depth_flat.10.dx11.fxo"
-STRETCH_FXO_PATH = "shaders/system/stretch_rect.10.dx11.fxo"
+SSR_FXO_PATH = "shaders/std_effects/ssr.1.dx11.fxo"
+BLUR_FXO_PATH = "shaders/auxiliary/bilateral_blur.1.dx11.fxo"
+WATER_PROBE_FXO_PATH = "shaders/water/water_probe.1.dx11.fxo"
+WATER_DEPTH_FXO_PATH = "shaders/water/depth_flat.1.dx11.fxo"
+STRETCH_FXO_PATH = "shaders/system/stretch_rect.1.dx11.fxo"
 
 
 def run_ssr_v34_test(out_dll: Path, out_test: Path, client: Path) -> None:
     from shadows.effect import extract_stages  # noqa: PLC0415
 
     with ZipFile(client / "res" / "packages" / "shaders.pkg") as pkg:
-        with ZipFile(BytesIO(read_fxo(pkg, SSR_FXO_PATH)[1])) as fxo:
+        with ZipFile(BytesIO(pkg.read(SSR_FXO_PATH))) as fxo:
             ssr_stages = extract_stages(fxo.read("effect"))
-        with ZipFile(BytesIO(read_fxo(pkg, BLUR_FXO_PATH)[1])) as fxo:
+        with ZipFile(BytesIO(pkg.read(BLUR_FXO_PATH))) as fxo:
             blur_stages = extract_stages(fxo.read("effect"))
-        with ZipFile(BytesIO(read_fxo(pkg, WATER_PROBE_FXO_PATH)[1])) as fxo:
+        with ZipFile(BytesIO(pkg.read(WATER_PROBE_FXO_PATH))) as fxo:
             water_stages = extract_stages(fxo.read("effect"))
-        with ZipFile(BytesIO(read_fxo(pkg, WATER_DEPTH_FXO_PATH)[1])) as fxo:
+        with ZipFile(BytesIO(pkg.read(WATER_DEPTH_FXO_PATH))) as fxo:
             water_depth_stages = extract_stages(fxo.read("effect"))
-        with ZipFile(BytesIO(read_fxo(pkg, STRETCH_FXO_PATH)[1])) as fxo:
+        with ZipFile(BytesIO(pkg.read(STRETCH_FXO_PATH))) as fxo:
             filter_copy = extract_stages(fxo.read("effect"))[1]
     # (SSRv34, SSRSurfaces, SSRWaterRec): every combination; without its parent a part does nothing.
     for enabled, surfaces, water in ((1, 1, 1), (1, 1, 0), (1, 0, 1), (1, 0, 0), (0, 1, 1)):
@@ -718,7 +717,7 @@ def run_water_surface_test(out_dll: Path, out_test: Path, client: Path) -> None:
     stock: dict[int, bytes] = {}
     with ZipFile(client / "res" / "packages" / "shaders.pkg") as pkg:
         for name in ("water_clipmap_instanced", "water_flat"):
-            with ZipFile(BytesIO(read_fxo(pkg, f"shaders/water/{name}.10.dx11.fxo")[1])) as fxo:
+            with ZipFile(BytesIO(pkg.read(f"shaders/water/{name}.1.dx11.fxo"))) as fxo:
                 for code in extract_stages(fxo.read("effect")):
                     if re.search(rb"SH(?:EX|DR).{6}\0\0", code, re.S):  # program type 0: pixel shader
                         stock[fnv(code)] = code
@@ -750,9 +749,9 @@ def run_foliage_cull_test(out_dll: Path, out_test: Path, client: Path) -> None:
     from shadows.effect import extract_stages  # noqa: PLC0415
 
     with ZipFile(client / "res" / "packages" / "shaders.pkg") as pkg:
-        with ZipFile(BytesIO(read_fxo(pkg, "shaders/speedtree/wg_spt_leaves.10.dx11.fxo")[1])) as fxo:
+        with ZipFile(BytesIO(pkg.read("shaders/speedtree/wg_spt_leaves.1.dx11.fxo"))) as fxo:
             leaf_vs = extract_stages(fxo.read("effect"))[4]
-        with ZipFile(BytesIO(read_fxo(pkg, "shaders/auxiliary/hierarchical_z.10.dx11.fxo")[1])) as fxo:
+        with ZipFile(BytesIO(pkg.read("shaders/auxiliary/hierarchical_z.1.dx11.fxo"))) as fxo:
             pyramid_ps = extract_stages(fxo.read("effect"))[8]
     for enabled in (1, 0):
         with TemporaryDirectory(prefix="eu_shadow_proxy_foliage_") as tmp_dir:

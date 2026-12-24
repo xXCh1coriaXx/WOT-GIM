@@ -26,10 +26,9 @@ float Nearest(float3 edge) { return min(edge.z, min(edge.y, edge.x)); }
 
 #if STAGE == 1
 
-SamplerState depthSampler : register(s1);
-SamplerState densitySampler : register(s2);
-Texture2D<float4> density : register(t0);
-Texture2D<float4> sceneDepth : register(t1);
+SamplerState atlasSampler : register(s1);
+Texture2D<float4> sceneDepth : register(t0);
+Texture2D<float4> density : register(t1);
 Texture2D<float4> atlas : register(t2);
 
 float4 main(Input input) : SV_Target
@@ -42,8 +41,8 @@ float4 main(Input input) : SV_Target
     if (!nearMap && !all(Inside(light, 10) > 0))
         discard;
     float3 map = nearMap ? Transform(p, 13) : Transform(p, 6);
-    float front = atlas.SampleLevel(depthSampler, map.xy, 0).x;
-    float2 amount = density.SampleLevel(densitySampler, map.xy, 0).xy;
+    float front = atlas.SampleLevel(atlasSampler, map.xy, 0).x;
+    float2 amount = density.SampleLevel(atlasSampler, map.xy, 0).xy;
     float value = saturate(saturate(map.z - front) * (G[12].z + G[12].z) - 1.0) * (amount.y - amount.x) + amount.x;
     float fade = 1.0 - saturate((depth * V[70].x - G[91].x * 0.9) / (G[91].x * 0.1));
     return float4(map.z < front ? 0.0 : fade * value, 0, 0, 0);

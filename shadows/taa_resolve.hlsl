@@ -1,4 +1,4 @@
-// EU anti_aliasing/taa.10 and .11 #1: TSSAA resolve, same bindings as the stock stage.
+// EU anti_aliasing/taa.1 #1: TSSAA resolve, same bindings as the stock stage.
 // Colour arrives in the #9 space: sqrt(exposed HDR) / (1 + luma), so the blend is already luma-weighted.
 // Changes from stock: Catmull-Rom history (no bilinear smear), YCoCg variance clip (less ghosting),
 // closest depth over a 1 px cross (stock used 2 px, which haloed thin edges), velocity-scaled feedback.
@@ -17,12 +17,11 @@ cbuffer PerView : register(b3) {
     float4 farPlane : packoffset(c70);
 };
 SamplerState pointClamp : register(s0);
-SamplerState sourceSampler : register(s1);
-SamplerState historySampler : register(s2);  // linear, wrap: every tap is clamped inside the texture
-Texture2D<float4> source : register(t0);
-Texture2D<float4> history : register(t1);
-Texture2D<float4> velocity : register(t2);
-Texture2D<float4> hiZ : register(t3);
+SamplerState historySampler : register(s1);  // linear, wrap: every tap is clamped inside the texture
+Texture2D<float4> velocity : register(t0);
+Texture2D<float4> hiZ : register(t1);
+Texture2D<float4> source : register(t2);
+Texture2D<float4> history : register(t3);
 Texture2D<uint2> stencil : register(t4);
 
 static const float STATIC_FEEDBACK = 0.1;   // stock floor 0.125: a little more history when still
@@ -84,7 +83,7 @@ float4 main(float4 position : SV_Position, float3 unused : TEXCOORD0, float2 uv0
     float3 low = 1e9;
     float3 high = -1e9;
     [unroll] for (int i = 0; i < 9; ++i) {
-        float3 c = source.SampleLevel(sourceSampler, sourceUV + offsets[i], 0).rgb;
+        float3 c = source.SampleLevel(pointClamp, sourceUV + offsets[i], 0).rgb;
         filtered += c * weights[i];
         float3 y = toYCoCg(c);
         m1 += y;

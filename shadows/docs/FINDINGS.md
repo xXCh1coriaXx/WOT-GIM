@@ -5,11 +5,12 @@
 - Measure bound `srvs` and GPU pass timings; shader names mislead. Replay timings ≠ live FPS. User supplies in-game checks; never control the game.
 - Dynamic shadows 1–16: 4×4 taps, up to 2 smoothsteps (`SHARPEN_PASSES`), atlas-border clamped, 15% near blend (0.25–8 m, `cb0[29]`). Trees unchanged.
 - `asm_soft.hlsl`: widens scenery filter by blocker distance + coarse atlas mips; clamp reads per 256-texel tile.
-- Front-cull proxy targets rigid tank casters by **VS** hash: `b3a74bec86f9cb71` (`PBS_tank_colourised`), `be04eb514ea30424` (`PBS_tank`). Never select by shared PS; exclude cut-outs. WARP tested; in-game check open.
-- Wrecks (`PBS_tank_crash*` #515 `fd9597e734c15dae`, `bf57233d44d36595`) cast front faces: 0.5 cm cap stripes lit armour (frame 44399). `ZoomFrontCullCasterVS` front-culls them only zoomed; fill push fades 0→10 cm in 0.35 s (16 steps, 0 = stock, no pop). WARP tested; in-game open.
+- Front-cull proxy targets rigid tank casters by **VS** hash: `ef2602f8925f7f77` (`PBS_tank_colourised`), `48313a3d3d8f49a6` (`PBS_tank`). Never select by shared PS; exclude cut-outs. WARP tested; in-game check open.
+- Wrecks (`PBS_tank_crash*` #515 `3d4371138cc67c42`, `5a81341b44ca3ed4`) cast front faces: 0.5 cm cap stripes lit armour (frame 44399). `ZoomFrontCullCasterVS` front-culls them only zoomed; fill push fades 0→10 cm in 0.35 s (16 steps, 0 = stock, no pop). WARP tested; in-game open.
 - Receiver-bias cap: 0.5 cm (`8.5e-6`) with front-cull; 2 cm (`3.5e-5`) <2500 atlas texels (avoids 1× bands; never apply 0.5 cm to 1×).
 - Offsets: preset table `0x3B99310` (RVA `0x3B9A910`), split focus `0x2AC5B3B`, alt `0x2AC5DD2`, focus data `0x4639F30`, caster hook/cave `0x2AC8678`/`0x38389D0`. Validate manifest per patch; keep split weights aligned.
-- FSR replay copy is stock/hash-pinned (1×, no D32/front-cull). Cinema hooks `wg_color_grading.10` PS #10–#24 on 8/10-bit targets while `cinema_filter.bin` exists; UI draws after.
+- Client 2.4.3 recompiled every effect to SM5 (one `.1` file for the `.10`/`.11` pair): same code, other texture slots. Hashes here are 2.4.3; frames and offsets measured on 2.4.2 are not.
+- FSR replay copy is stock/hash-pinned (1×, no D32/front-cull). Cinema hooks `wg_color_grading.1` PS #10–#24 on 8/10-bit targets while `cinema_filter.bin` exists; UI draws after.
 - D3D11 proxy fast paths: 16-slot `ProxyContext` RS cache, 32-slot `ProxyDevice` PerView CB pointer cache, lock-free shadow DSV tag cache, 32 KB `StagingUpload` partial-write redirect.
 - CPU opt (`win64\version.dll` V18, built from V16 RC + garage/queue/scheduling fixes, shipped in 1.3.0; V16 RC replay-only lows 130.58/95.64 vs V13 control 129.19/95.12; V18 performance and garage untested in game): forwards 17/17 System32 exports; skips hooks in `-safe` or non-manifest builds. `CustomAllocator=0` (`ucrtbase` free mismatch); `RenderSyncOpt=0` (`fn_2a24880` regressed 0.1% lows). Includes Render Command Thread boost (`_Cnd_broadcast`/`_Cnd_signal`), Wwise async preload (`0x3b45d90`/`0x25e03a0`), GFx `O(N)` playlist + AS3 `MarkPlayList` read-only guard (`0x17e9d70`/`0x19deaf0`), GFx spike pacer (CPU-012, not live-tested), Py2.7 FIFO HUD/ribbon/message/postmortem/marker pacing, P-core Main/Render pin (no E-core background pinning), TBB 4 + 2048 spin, GC/AoI/TabView.
 
@@ -42,8 +43,8 @@
 
 ## Traps & Verification
 
-- Rerun `trace_analyze.py index` per client. `0x2AC479F` writes 0, skips target query. Grading #10 `a08e2541a2268f79`.
-- Shader code: `effect.extract_stages` + `D3DDisassemble`. BGRA8 `o0.x` = byte 2. Mask x: `dynamic_shadows#7/#18`, `volumetric_shadows#1`; y,z: `asm#35`. `ssr.10#8` uses signed water depth.
+- Rerun `trace_analyze.py index` per client. `0x2AC479F` writes 0, skips target query. Grading #10 `bfd4967ff82a6766`.
+- Shader code: `effect.extract_stages` + `D3DDisassemble`. BGRA8 `o0.x` = byte 2. Mask x: `dynamic_shadows#7/#18`, `volumetric_shadows#1`; y,z: `asm#35`. `ssr.1#8` uses signed water depth.
 - Exclude VS `5a527ae32f546d53` (shared), `f70c92547a9fad77` (destructibles), `5eeb460ed85b83b4` (tracks), `e5b96c3e05b117b4` (skinned).
 - 1× + 0.5 cm bias had diagonal banding; 2 cm cap changed 1–4% masks (3× identical).
 - PS shared across casters; cut-outs excluded. Cinema ~11 reads/px + 14 MB copy at 1440p.

@@ -72,8 +72,8 @@ wot_locate.py: is_game_dir:18,find_game_dirs:64,+2
 wot_lock.py: mutation_lock:13,remove_stale_build_temp_files:40
 
 ## shadows/
-asm_kernel.py: patch_asm_dxbc:122,patch_taa_dxbc:132,+3
-build.py: package_recipe:59,EffectSpec:72,+14
+asm_kernel.py: patch_asm_dxbc:124,patch_taa_dxbc:134,+3
+build.py: package_recipe:57,EffectSpec:70,+14
 cpu_opt/build_cpu_opt.py: verify_cpu_opt_pe:36,build_artifacts:61,+6
 effect.py: extract_stages:87,replace_stages:92
 exe_patches.py: split_lambdas:79,BinaryInspection:164,+3
@@ -85,9 +85,9 @@ profile_apply.py: shader_resources:76,shader_variant:82,+11
 profile_transaction.py: profile_lock:18,read_file:34,+1
 proxy_config.py: ProxySettings:48,load_ini:82,+1
 resource_probe.py: compile_resource_probe:43
-shadow_kernel.py: FilterRegisters:41,StockLayout:62,+3
+shadow_kernel.py: FilterRegisters:42,StockLayout:63,+3
 trace_analyze.py: fnv1a64:29,dxbc_blobs:36,+9
-validate_shader.py: check_bindings:31,shader_validator:37
+validate_shader.py: check_bindings:30,shader_validator:36
 
 ## frame_inspector/
 frame.py: Problem:37,frames_folder:53,+16
@@ -108,7 +108,7 @@ js/dashboard.js: -
 js/developer.js: summarizeBoardSnapshot:23,classifyEvidenceKind:59,+9
 js/draft.js: -
 js/events.js: -
-js/graphics_schema.js: getGraphicsSchema:361,programOptionKeys:365,+2
+js/graphics_schema.js: getGraphicsSchema:358,programOptionKeys:362,+2
 js/inspector.js: -
 js/modules.js: registerModule:9,onOff:14,+2
 js/replay_list.js: replayDate:13,pad2:23,+17

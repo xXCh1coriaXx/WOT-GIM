@@ -468,7 +468,7 @@ class CoreSignatureVerificationTests(unittest.TestCase):
     def test_feature_membership_is_exact_for_enabled_and_disabled_features(self):
         ok, detail = self.check(extra=core.SCENERY_SHADOW_MEMBERS)  # soft scenery shadows are off
         self.assertFalse(ok)
-        self.assertIn("asm.10", detail)
+        self.assertIn("asm.1", detail)
         self.config["shadows"]["soft_scenery_shadows"] = True  # now on, but missing from the pack
         ok, detail = self.check()
         self.assertFalse(ok)

@@ -29,10 +29,9 @@ Read the report:
 
 ## 2. Commit the manifest
 
-1. Copy the draft over `client_manifest.json` (only once the stock-byte checks pass and the realm is EU).
+1. Copy the draft over `client_manifest.json` (only once the stock-byte checks pass and `CLIENT_REALM` is EU).
 2. `python shadows/proxy/build_proxy.py` to regenerate `shadows/proxy/generated_manifest.h`.
-3. Update the tests and docs that name the version (same list as `e06d1da`: `README.md`, `CHANGELOG.md`,
-   `shadows/README.md`, `tests/test_fsr_replay.py`, `tests/test_game_data_cache.py`, `tests/test_shadow_splits.py`).
+3. Update the docs that name the version (`README.md`, `CHANGELOG.md`, `shadows/README.md`).
 4. Rebuild the proxy and CPU optimizer if their sources hold client literals the manifest doesn't cover.
 5. Run the test suites and `scripts/dev/quick_check.py` (use the managed fixture directory or set WOT_FIXTURE_DIR).
 6. An in-game check needs explicit approval.
@@ -40,24 +39,29 @@ Read the report:
 Until the manifest is updated, a client that doesn't match pauses the client-specific options and
 leaves textures, engine and streaming settings working.
 
-## Common Test 2.4.3.0 #1022 (dry run, 2026-12-20)
-
-- Exe: all 45 sites moved and were placed; 22/22 stock-byte checks matched. Mechanical.
-- Shaders: **every** patched effect changed (all stages recompiled, 0 identical). The `.10`/`.11`
-  effect pair became one `.1.dx11.fxo`. Terrain went from 177 to 137 stages and default particles from 1493
-  to 1334. Shader patching (shadows, SSR, TAA, ASM, volumetric, terrain, particles) needs real rework if
-  this reaches EU as is.
-- `engine_config.xml` changed (12728 to 12731 bytes).
-
 ### Places the manifest does not cover
 
-`client_shaders.read_fxo` finds the `.1` files for the remap tool and the proxy tests. These still hold 2.4.2.2
-values and must be redone from the 2.4.3 bytecode. The proxy recognizes shaders by hash, so an unknown one keeps
-the game's own shader and the feature silently does nothing:
+The proxy recognizes shaders by hash, so an unknown one keeps the game's own shader and the feature silently does
+nothing. After a shader change, redo these from the new bytecode:
 
-- `shadows/proxy/cinema.cpp` (`kGradingShaders`), `ssr_v34.cpp`, `fast_taa.cpp`, `foliage_cull.cpp`,
-  `sniper_focus.h` (`kDepthPyramidPs`) and `water_surface_variants.h`: shader hashes.
-- `shadows/proxy/build_proxy.py`: the stage numbers its tests take from each effect.
-- `shadows/build.py` and `particle_kernel.py`: effect paths, stage counts and patched stage numbers. The `.10`/`.11`
-  spec pairs become one spec, and packages must use the `.1` name to replace the game's file. The same paths are in
-  `schema/graphics_settings.json`.
+- Hashes: `shadows/proxy/cinema.cpp` (`kGradingShaders`), `ssr_v34.cpp`, `fast_taa.cpp`, `foliage_cull.cpp`,
+  `sniper_focus.h` (`kDepthPyramidPs`), `water_surface_variants.h`, and the front-cull caster lists in
+  `eu_shadow_proxy.ini` and `config.cpp`.
+- Texture and sampler slots: `fast_taa.cpp`, `ssr_v34.cpp`, `ssr_v34_trace.hlsl`, `ssr_v34_resolve.hlsl`,
+  `shadow_resolve.hlsl`, `asm_soft.hlsl` (binding names) and `WATER_*` in `build_proxy.py`.
+- Stage numbers, counts and instruction positions: `shadows/build.py`, `shadow_kernel.py`, `particle_kernel.py` and the
+  stage numbers the proxy tests use. Effect paths are also in `schema/graphics_settings.json`.
+- `shadows/shader_index.json`: `python shadows/trace_analyze.py index <game folder>`.
+
+## 2.4.3.0 (Common Test #1023, 2026-12-24)
+
+The manifest and shaders in the repository are for this client. When 2.4.3 reaches EU, draft the manifest again with
+the Common Test exe as `--old-exe`. If the shader report says every effect is unchanged, only the manifest needs work.
+
+- Exe: all sites placed, 22/22 stock-byte checks matched. `OFF_PATCH_D_STEP` was inferred from its neighbour.
+- Shaders: the `.10`/`.11` pair became one `.1.dx11.fxo`, compiled for shader model 5. The patched stages run the same
+  code as in 2.4.2.2, but texture and sampler slots moved, and default particles 1463/1464 are now 1310/1311.
+- `engine_config.xml` differs only in the preferences file name (`preferences_ct.xml`).
+- The app reads the game version as `2.4.3.0` but the Common Test's mod folder is `2.4.3.0 Common Test`, so Apply keeps
+  the client-specific options paused there. Test builds on it by hand (`shadows/build.py --client`,
+  `build_proxy.py --client`).

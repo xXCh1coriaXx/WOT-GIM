@@ -7,7 +7,7 @@ from shadows import shadow_kernel as sk  # noqa: E402
 
 
 def _filter(layout, registers, bias):
-    return list(sk._pcf(registers, layout.atlas_slot, layout.clamp_unit_uv, bias))
+    return list(sk._pcf(registers, layout.clamp_unit_uv, bias))
 
 
 def _count(instructions, opcode):

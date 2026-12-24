@@ -29,8 +29,6 @@ from shadows.resource_probe import MOD_RESOURCE, compile_resource_probe
 from shadows.shadow_kernel import COVERAGE_STAGE_INDICES, PATCHED_STAGE_INDICES, probe_stage
 from shadows.validate_shader import (
     CREATE_PIXEL_SHADER_SLOT,
-    D3D_FEATURE_LEVEL_10_0,
-    D3D_FEATURE_LEVEL_11_0,
     check_bindings,
     shader_validator,
 )
@@ -78,58 +76,41 @@ class EffectSpec:
     patch_fn: Callable[[bytes, int], bytes]
     probe_fn: Callable[[bytes, int], bytes]
     stage_slots: Mapping[int, int] = field(default_factory=dict)  # stages that are not pixel shaders
-    shader_model_5: bool = False  # patched stages need Direct3D 11 hardware, also in the .10 effect
 
 
 EFFECT_SPECS: tuple[EffectSpec, ...] = (
     EffectSpec(
-        path="shaders/shadow/dynamic_shadows.10.dx11.fxo",
+        path="shaders/shadow/dynamic_shadows.1.dx11.fxo",
         sha256=_CLIENT_MANIFEST["fxo_sha256"][0],
         stage_count=21,
         patched_indices=PATCHED_STAGE_INDICES | DYNAMIC_RESOLVE_STAGES,
         probe_indices=COVERAGE_STAGE_INDICES,
         patch_fn=patch_dynamic_dxbc,
         probe_fn=probe_stage,
-        shader_model_5=True,
     ),
     EffectSpec(
-        path="shaders/shadow/dynamic_shadows.11.dx11.fxo",
+        path="shaders/shadow/volumetric_shadows.1.dx11.fxo",
         sha256=_CLIENT_MANIFEST["fxo_sha256"][1],
-        stage_count=21,
-        patched_indices=PATCHED_STAGE_INDICES | DYNAMIC_RESOLVE_STAGES,
-        probe_indices=COVERAGE_STAGE_INDICES,
-        patch_fn=patch_dynamic_dxbc,
-        probe_fn=probe_stage,
-        shader_model_5=True,
-    ),
-    *(
-        EffectSpec(
-            path=f"shaders/shadow/volumetric_shadows.{level}.dx11.fxo",
-            sha256=_CLIENT_MANIFEST["fxo_sha256"][index],
-            stage_count=3,
-            patched_indices=frozenset((VOLUMETRIC_RESOLVE_STAGE,)),
-            probe_indices=frozenset((VOLUMETRIC_RESOLVE_STAGE,)),
-            patch_fn=patch_volumetric_dxbc,
-            probe_fn=patch_volumetric_dxbc,
-            shader_model_5=True,
-        )
-        for level, index in (("10", 8), ("11", 9))
+        stage_count=3,
+        patched_indices=frozenset((VOLUMETRIC_RESOLVE_STAGE,)),
+        probe_indices=frozenset((VOLUMETRIC_RESOLVE_STAGE,)),
+        patch_fn=patch_volumetric_dxbc,
+        probe_fn=patch_volumetric_dxbc,
     ),
 )
 
 
 # Offline experiments only. Both standalone and Apply retain the game TAA shaders.
-TAA_EXPERIMENT_SPECS = tuple(
+TAA_EXPERIMENT_SPECS = (
     EffectSpec(
-        path=f"shaders/anti_aliasing/taa.{level}.dx11.fxo",
-        sha256=_CLIENT_MANIFEST["fxo_sha256"][index],
+        path="shaders/anti_aliasing/taa.1.dx11.fxo",
+        sha256=_CLIENT_MANIFEST["fxo_sha256"][3],
         stage_count=11,
         patched_indices=frozenset(TAA_SOURCES),
         probe_indices=frozenset(TAA_SOURCES),
         patch_fn=patch_taa_dxbc,
         probe_fn=patch_taa_dxbc,
-    )
-    for level, index in (("10", 6), ("11", 7))
+    ),
 )
 
 # Opt-in: only an explicit member list selects them, so default and standalone builds are unchanged.
@@ -137,21 +118,16 @@ PARTICLE_SPECS = particle_specs(EffectSpec)
 PARTICLE_RESOURCES = frozenset(f"res/{spec.path}" for spec in PARTICLE_SPECS)
 
 
-SCENERY_SHADOW_SPECS = tuple(
+SCENERY_SHADOW_SPECS = (
     EffectSpec(
-        path=f"shaders/shadow/asm.{level}.dx11.fxo",
-        sha256=digest,
+        path="shaders/shadow/asm.1.dx11.fxo",
+        sha256=_CLIENT_MANIFEST["fxo_sha256"][2],
         stage_count=65,
         patched_indices=frozenset(ASM_STAGES),
         probe_indices=frozenset(ASM_STAGES),
         patch_fn=patch_asm_dxbc,
         probe_fn=patch_asm_dxbc,
-        shader_model_5=True,
-    )
-    for level, digest in (
-        ("10", _CLIENT_MANIFEST["fxo_sha256"][4]),
-        ("11", _CLIENT_MANIFEST["fxo_sha256"][5]),
-    )
+    ),
 )
 
 
@@ -159,7 +135,7 @@ def check_client(client: Path) -> None:
     version = ET.parse(client / "version.xml").getroot()
     fields = ["version", "meta/client", "meta/realm"]
     actual = tuple((version.findtext(field) or "").strip() for field in fields)
-    expected = (CLIENT_VERSION, CLIENT_BUILD, "EU")
+    expected = (CLIENT_VERSION, CLIENT_BUILD, _CLIENT_MANIFEST["CLIENT_REALM"])
     if actual != expected:
         raise ValueError(f"Expected client {expected}, found {actual} in {client}")
 
@@ -185,10 +161,7 @@ def build_effect(spec: EffectSpec, stock_fxo: bytes, *, probe: bool = False) -> 
         if replace_stages(modified, restore) != original:
             raise ValueError(f"Replacing the stock stages did not restore {path} byte for byte")
 
-        # Hull shaders need level 11 even in the .10 effects.
-        level_10 = path.endswith(".10.dx11.fxo") and not spec.stage_slots and not spec.shader_model_5
-        feature_level = D3D_FEATURE_LEVEL_10_0 if level_10 else D3D_FEATURE_LEVEL_11_0
-        with shader_validator(feature_level) as validate:
+        with shader_validator() as validate:
             for index, replacement in replacements.items():
                 label = f"{path}, stage {index}"
                 if replacement == stages[index]:

@@ -49,24 +49,22 @@ cbuffer PerView : register(REG_PerView) { row_major float4x4 V[C_PerView_size / 
 #define NEAR_SIZE (1.0 / NEAR_INV)
 
 SamplerState pointClamp : register(REG_s_SS_FILTER_POINT_ADDRESS_CLAMP);
-SamplerState nearIndexSampler : register(REG_s_g_asmIndexSampler);
-SamplerState farIndexSampler : register(REG_s_g_asmDistantIndexSampler);
-SamplerState heightIndexSampler : register(REG_s_atlasIndirectHMSampler);
-SamplerState heightSampler : register(REG_s_atlasTilesHMSampler);
-Texture2D<float4> heightIndex : register(REG_t_atlasIndirectHMSampler);
-Texture2D<float4> heightTiles : register(REG_t_atlasTilesHMSampler);
-Texture2D<float4> farIndex : register(REG_t_g_asmDistantIndexSampler);
-Texture2D<float4> nearIndex : register(REG_t_g_asmIndexSampler);
+SamplerState linearClamp : register(REG_s_SS_FILTER_LINEAR_ADDRESS_CLAMP);
+SamplerState nearIndexSampler : register(REG_s_SS_ASM_INDEX_SAMPLER);
+SamplerState farIndexSampler : register(REG_s_SS_ASM_DIST_INDEX);
+Texture2D<float4> heightIndex : register(REG_t_g_atlasIndirectHM);
+Texture2D<float4> heightTiles : register(REG_t_g_atlasTilesHM);
+Texture2D<float4> farIndex : register(REG_t_g_asmDistantIndexTexture);
+Texture2D<float4> nearIndex : register(REG_t_g_asmIndexTexture);
 Texture2D<float4> gbuffer0 : register(REG_t_g_GBufferChannel0);
 Texture2D<float4> sceneDepth : register(REG_t_g_hierarchicalZMap);
 Texture2D<float4> atlas : register(REG_t_g_asmDepthAtlasTexture);
 #if CLOUDS >= 1
-SamplerState cloudSampler0 : register(REG_s_g_cloudsShadowMap0Sml);
-Texture2D<float4> clouds0 : register(REG_t_g_cloudsShadowMap0Sml);
+SamplerState cloudSampler : register(REG_s_SS_FILTER_LINEAR_ADDRESS_WRAP);
+Texture2D<float4> clouds0 : register(REG_t_g_cloudsShadowMap0);
 #endif
 #if CLOUDS >= 2
-SamplerState cloudSampler1 : register(REG_s_g_cloudsShadowMap1Sml);
-Texture2D<float4> clouds1 : register(REG_t_g_cloudsShadowMap1Sml);
+Texture2D<float4> clouds1 : register(REG_t_g_cloudsShadowMap1);
 #endif
 
 #define TILE_TEXELS 256.0     // stock texels per atlas tile
@@ -123,12 +121,12 @@ float4 main(Input input) : SV_Target
         float4 bound = F[C_g_atlasDescHM], grid = F[C_g_atlasDescHM + 1], tex = F[C_g_atlasDescHM + 2];
         float2 q = clamp(P.xz, bound.xy, bound.zw) - bound.xy;
         float2 cell = clamp(floor(q * grid.xy), 0.0, 1.0 / grid.zw - 1.0);
-        float id = heightIndex.SampleLevel(heightIndexSampler, (cell + 0.5) * grid.zw, 0).x;
+        float id = heightIndex.SampleLevel(pointClamp, (cell + 0.5) * grid.zw, 0).x;
         float row = floor(id * grid.z);
         float2 tile = float2(floor(id - row / grid.z), row);
         float2 first = (tile * tex.z + tex.w + 0.5) * tex.xy;
         float2 last = ((tile + 1.0) * tex.z - tex.w - 0.5) * tex.xy;
-        float height = heightTiles.SampleLevel(heightSampler, lerp(first, last, q * grid.xy - cell), 0).x;
+        float height = heightTiles.SampleLevel(linearClamp, lerp(first, last, q * grid.xy - cell), 0).x;
         P.y = max(min(length(ray) * 0.01, 1.0) * 0.2 + height, P.y);
     }
     float3 Px = ddx_fine(P), Py = ddy_fine(P);
@@ -144,11 +142,11 @@ float4 main(Input input) : SV_Target
 
     float4 result = 0;
 #if CLOUDS >= 1
-    result.y += clouds0.SampleLevel(cloudSampler0, P.x * G[C_g_cloudsShadowProjMat0].xy + P.y * G[C_g_cloudsShadowProjMat0 + 1].xy
+    result.y += clouds0.SampleLevel(cloudSampler, P.x * G[C_g_cloudsShadowProjMat0].xy + P.y * G[C_g_cloudsShadowProjMat0 + 1].xy
         + P.z * G[C_g_cloudsShadowProjMat0 + 2].xy + G[C_g_cloudsShadowProjMat0 + 3].xy, 0).w * G[C_g_cloudsShadowParams].x;
 #endif
 #if CLOUDS >= 2
-    result.y += clouds1.SampleLevel(cloudSampler1, P.x * G[C_g_cloudsShadowProjMat1].xy + P.y * G[C_g_cloudsShadowProjMat1 + 1].xy
+    result.y += clouds1.SampleLevel(cloudSampler, P.x * G[C_g_cloudsShadowProjMat1].xy + P.y * G[C_g_cloudsShadowProjMat1 + 1].xy
         + P.z * G[C_g_cloudsShadowProjMat1 + 2].xy + G[C_g_cloudsShadowProjMat1 + 3].xy, 0).w * G[C_g_cloudsShadowParams].y;
 #endif
     result.y = saturate(result.y);

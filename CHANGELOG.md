@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Game client 2.4.3** (made for the Common Test client v.2.4.3.0 #1023, not yet tested in game): EXE patch sites, the shadow proxy, the CPU optimizer and every shader patch moved to 2.4.3, whose shaders were all rebuilt with other texture slots. The final 2.4.3 client needs its own check before release.
 - **Weaker PCs** (not yet tried on one): on processors without efficient cores, **Efficient cores only** now lowers the priority of the texture threads instead of doing nothing. The app's status reports the same processor layout and worker count the builder uses. The status call no longer re-reads the shadow proxy and its sources every time.
 - **Graphics card:** builds now use the fastest card by default (**Automatic**) instead of the first one Windows lists, which on many laptops is the integrated chip. A card you chose yourself is kept. A saved `0` from before counts as Automatic. The DirectML status no longer reports "not ready" before the PC has been checked.
 - **Fixes:** automatic installation of a single tank no longer stops with an error on a supported game client. On an unsupported client it pauses, as intended. A garage sound that isn't installed no longer counts as an error.

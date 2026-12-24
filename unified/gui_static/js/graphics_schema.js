@@ -3,8 +3,7 @@
 export const DEFAULT_GRAPHICS_SCHEMA = {
   "version": 1,
   "scenery_shadow_members": [
-    "shaders/shadow/asm.10.dx11.fxo",
-    "shaders/shadow/asm.11.dx11.fxo"
+    "shaders/shadow/asm.1.dx11.fxo"
   ],
   "options": [
     {
@@ -17,10 +16,8 @@ export const DEFAULT_GRAPHICS_SCHEMA = {
       "affects_core_sig": true,
       "requires": [],
       "shader_members": [
-        "shaders/shadow/dynamic_shadows.10.dx11.fxo",
-        "shaders/shadow/dynamic_shadows.11.dx11.fxo",
-        "shaders/shadow/volumetric_shadows.10.dx11.fxo",
-        "shaders/shadow/volumetric_shadows.11.dx11.fxo"
+        "shaders/shadow/dynamic_shadows.1.dx11.fxo",
+        "shaders/shadow/volumetric_shadows.1.dx11.fxo"
       ],
       "dom_id": "shDynamicShadows",
       "label": "Improved shadow filtering"
@@ -142,8 +139,8 @@ export const DEFAULT_GRAPHICS_SCHEMA = {
       "affects_core_sig": true,
       "requires": [],
       "shader_members": [
-        "shaders/wg_particles/default_particles.10.dx11.fxo",
-        "shaders/gpu_particles/six_way_r.10.dx11.fxo"
+        "shaders/wg_particles/default_particles.1.dx11.fxo",
+        "shaders/gpu_particles/six_way_r.1.dx11.fxo"
       ],
       "dom_id": "shParticles",
       "label": "Particle optimization V3"

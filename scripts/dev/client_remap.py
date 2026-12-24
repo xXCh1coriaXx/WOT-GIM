@@ -23,7 +23,6 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO_ROOT))
-from shadows.client_shaders import read_fxo  # noqa: E402
 
 WINDOW = 48  # bytes of context on each side of a site
 ANCHOR = 12  # length of the exact-match slices used to find candidates
@@ -45,13 +44,10 @@ DELTAS = {"text_rva_delta": "OFF_PATCH_A1", "preset_rva_delta": "OFF_PATCH_C", "
 # (manifest list, member path in shaders.pkg), in the order build.py / particle_kernel.py index them
 FXO_MEMBERS = {
     "fxo_sha256": [
-        "shaders/shadow/dynamic_shadows.10.dx11.fxo", "shaders/shadow/dynamic_shadows.11.dx11.fxo",
-        "shaders/std_effects/ssr.10.dx11.fxo", "shaders/terrain/terrain2_5_adaptive_mesh.10.dx11.fxo",
-        "shaders/shadow/asm.10.dx11.fxo", "shaders/shadow/asm.11.dx11.fxo",
-        "shaders/anti_aliasing/taa.10.dx11.fxo", "shaders/anti_aliasing/taa.11.dx11.fxo",
-        "shaders/shadow/volumetric_shadows.10.dx11.fxo", "shaders/shadow/volumetric_shadows.11.dx11.fxo",
+        "shaders/shadow/dynamic_shadows.1.dx11.fxo", "shaders/shadow/volumetric_shadows.1.dx11.fxo",
+        "shaders/shadow/asm.1.dx11.fxo", "shaders/anti_aliasing/taa.1.dx11.fxo",
     ],
-    "particle_sha256": ["shaders/wg_particles/default_particles.10.dx11.fxo", "shaders/gpu_particles/six_way_r.10.dx11.fxo"],
+    "particle_sha256": ["shaders/wg_particles/default_particles.1.dx11.fxo", "shaders/gpu_particles/six_way_r.1.dx11.fxo"],
 }
 
 
@@ -171,7 +167,7 @@ def read_client(client: Path) -> dict:
     version = ET.parse(client / "version.xml").getroot()
     info = {"CLIENT_VERSION": (version.findtext("version") or "").strip(),
             "CLIENT_BUILD": (version.findtext("meta/client") or "").strip(),
-            "realm": (version.findtext("meta/realm") or "").strip()}
+            "CLIENT_REALM": (version.findtext("meta/realm") or "").strip()}
     paths = client / "paths.xml"
     if paths.is_file():
         node = ET.parse(paths).getroot().find("Paths/Path")
@@ -202,24 +198,19 @@ def shader_report(old_pkg: Path | None, new_pkg: Path, base: dict, manifest: dic
             row = {"list": list_key, "index": i, "member": member}
             report["shaders"].append(row)
             try:
-                name, data = read_fxo(new_zip, member)
+                data = new_zip.read(member)
             except KeyError:
                 row["status"] = "missing"
                 report["manual"].append(f"{list_key}[{i}] {member}: not in the new shaders.pkg")
                 continue
             digest = sha256(data).hexdigest()
-            row.update(status="unchanged" if digest == base[list_key][i] else "changed", resolved=name)
+            row.update(status="unchanged" if digest == base[list_key][i] else "changed")
             manifest[list_key][i] = digest
             if old_zip is not None:
-                before, after = stage_hashes(read_fxo(old_zip, member)[1]), stage_hashes(data)
+                before, after = stage_hashes(old_zip.read(member)), stage_hashes(data)
                 if before is not None and after is not None:
                     row.update(old_stages=len(before), new_stages=len(after),
                                same_stages=len(set(before) & set(after)))
-    renamed = sorted({r["member"] for r in report["shaders"] if r.get("resolved") not in (None, r["member"])})
-    if renamed:
-        report["notes"].append(
-            f"{len(renamed)} effect files are now '.1.dx11.fxo' (the .10/.11 pair is gone): EffectSpec paths in "
-            "shadows/build.py, particle_kernel.py and the proxy/recipe code that name .10/.11 files need updating")
     report["shaders_changed"] = [r["member"] for r in report["shaders"] if r.get("status") == "changed"]
 
 
@@ -321,7 +312,7 @@ def remap(old_exe: Path, client: Path, base: dict, new_exe: Path | None = None, 
     manifest["STOCK_STREAMING_SHA256"] = _sha(client / "res/streaming_config.xml") or base["STOCK_STREAMING_SHA256"]
 
     info = read_client(client)
-    for key in ("CLIENT_VERSION", "CLIENT_BUILD", "MOD_DIRECTORY"):
+    for key in ("CLIENT_VERSION", "CLIENT_BUILD", "CLIENT_REALM", "MOD_DIRECTORY"):
         if info.get(key):
             manifest[key] = info[key]
     report["client"] = info

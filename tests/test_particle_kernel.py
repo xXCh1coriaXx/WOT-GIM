@@ -17,13 +17,13 @@ PACKAGE = Path(os.environ.get("WOT_GAME_DIR", r"C:\Games\World_of_Tanks_EU_(2)")
 SPECS = particle_specs(build.EffectSpec)
 # Hash the shader bytes rather than the enclosing ZIP to tolerate compression-library differences.
 V3 = {
-    1463: "5a108555e897a955a8f59ea1487bc328fc9ee21cb7793ab30780b7df2ac057d7",
-    1464: "5a108555e897a955a8f59ea1487bc328fc9ee21cb7793ab30780b7df2ac057d7",
-    151: "f826cf168b57f0eed90f66f0a1a78025b760a6892bc84d3b70d44492e8f12e3c",
-    152: "a3e3359d2d96f990c9df80ce995617ff50d8bc79528cb55462edeb4808584d61",
-    186: "76f9fa48d20dfa77aa6b71797ea41c8ffbeb07f89f629b7fe83cb2f8a049eae3",
-    187: "6c7502c018d0f80efc4194f95e74e99da17c9e5c95eacf5a988951af07785b43",
-    188: "2cb6b4c4c0baf81f154537b0cf8f9ea9e3c01aa0844d31044cb647391154dd00",
+    1310: "4c578d324776fa1c213ca3187fd7434ba59192b318f6689f9fdb05eab31bf473",
+    1311: "4c578d324776fa1c213ca3187fd7434ba59192b318f6689f9fdb05eab31bf473",
+    151: "82a401c495e191370d100ec1dca3b37694e11eb4cc8697c9e7ce017918346d60",
+    152: "7ed0e91f7ceef378072f43af2240d63a997f3adb80671a058334bdd9293a6cb5",
+    186: "dfd1e7e64d905ec60eea3fff1f52b71ab897264026e25bc5366cb72d3b3ac514",
+    187: "b525dce590fdf416aab2311244f1768ea06b719b4a4fcf7e6e70bd377008a9c1",
+    188: "c86a61b63f8a16e4e51b0f1d23c89d75342bf032c061795ad7c37cd07f103312",
 }
 
 
@@ -35,18 +35,17 @@ def _stages(data):
 class ParticleKernelTests(unittest.TestCase):
     def test_only_the_validated_sm5_stages_are_enabled(self):
         self.assertEqual({spec.path: set(spec.patched_indices) for spec in SPECS}, {
-            "shaders/wg_particles/default_particles.10.dx11.fxo": {1463, 1464},
-            "shaders/gpu_particles/six_way_r.10.dx11.fxo": {151, 152, 186, 187, 188},
+            "shaders/wg_particles/default_particles.1.dx11.fxo": {1310, 1311},
+            "shaders/gpu_particles/six_way_r.1.dx11.fxo": {151, 152, 186, 187, 188},
         })
-        self.assertTrue(all(spec.shader_model_5 for spec in SPECS))
 
     def test_unknown_bytecode_and_unverified_stages_are_rejected(self):
-        for index in (*V3, 1467, 1468, 221, 224):
+        for index in (*V3, 1312, 1313, 221, 224):
             with self.subTest(stage=index), self.assertRaisesRegex(ValueError, "Unsupported particle shader"):
                 patch_dxbc(b"DXBC" + bytes(256), index)
 
     @unittest.skipUnless(PACKAGE.is_file(), f"World of Tanks not found at {PACKAGE}")
-    def test_production_build_matches_replay_validated_v3(self):
+    def test_production_build_matches_v3(self):
         with ZipFile(PACKAGE) as stock:
             for spec in SPECS:
                 with self.subTest(path=spec.path):
@@ -63,7 +62,6 @@ class ParticleKernelTests(unittest.TestCase):
                             patch_dxbc(after[i], i)
 
 
-REFERENCE = Path(__file__).resolve().parents[1] / "scratch/particle_v3/final/WOT-GIM-particles-v3-EU-2.4.2.1-experimental.wotmod"
 CLIENT = PACKAGE.parents[2]
 
 
@@ -74,7 +72,7 @@ class ManagedParticleBuildTests(unittest.TestCase):
         self.assertIn("particle_kernel.py", build.SHADOW_RECIPE_SOURCES)
 
     @unittest.skipUnless(PACKAGE.is_file() and (CLIENT / "version.xml").is_file(), "World of Tanks not found")
-    def test_managed_build_matches_the_reference_and_leaves_other_members_alone(self):
+    def test_managed_build_leaves_other_members_alone(self):
         others = [spec.path for spec in build.EFFECT_SPECS]
         particles = [spec.path for spec in build.PARTICLE_SPECS]
         # The default build is the standalone selection, so it also shows what V3 must leave alone.
@@ -84,8 +82,3 @@ class ManagedParticleBuildTests(unittest.TestCase):
             self.assertEqual(set(with_v3.namelist()), {f"res/{path}" for path in (*others, *particles)})
             for path in others:
                 self.assertEqual(with_v3.read(f"res/{path}"), default.read(f"res/{path}"))
-            managed = {path: with_v3.read(f"res/{path}") for path in particles}
-        if REFERENCE.is_file():
-            with ZipFile(REFERENCE) as reference:
-                for path, data in managed.items():
-                    self.assertEqual(_stages(data), _stages(reference.read(f"res/{path}")))
