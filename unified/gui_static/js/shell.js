@@ -1,3 +1,4 @@
+import { syncAmbience } from "./audio.js";
 import { reviewControls } from "./modules.js";
 import { $, debounce, escapeHtml, state, toast } from "./state.js";
 import { apiFetch } from "./api.js";
@@ -62,6 +63,7 @@ export function showPage(page, { restoring = false, focusBack = false, fromHisto
   });
   state.page = page;
   if (page !== "replays" && typeof pauseF10Polling === "function") pauseF10Polling();
+  syncAmbience();
   const renderedPending = renderPendingPage(page);
   if (page === "tanks" && !renderedPending && !restoring && !skipApplyRender && state.config && typeof renderMyTanks === "function") {
     renderMyTanks();

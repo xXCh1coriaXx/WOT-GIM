@@ -1861,6 +1861,9 @@ pub fn bootstrap_payload_result(
     if let Some(palette) = gui_state.get("palette").and_then(Value::as_str) {
         ui_state.insert("palette".into(), Value::String(palette.into()));
     }
+    if let Some(audio) = gui_state.get("audio").filter(|v| v.is_object()) {
+        ui_state.insert("audio".into(), audio.clone());
+    }
     if let Some(sec) = gui_state
         .get("settings_section")
         .and_then(|v| v.as_str())

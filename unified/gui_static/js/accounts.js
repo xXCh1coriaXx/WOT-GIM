@@ -1,3 +1,4 @@
+import { playNotificationChime } from "./audio.js";
 import { $, escapeHtml, state, toast } from "./state.js";
 import { apiFetch } from "./api.js";
 import { commitSavedConfig, computeConfigDiff, renderAll } from "./core.js";
@@ -349,6 +350,7 @@ export function renderActivityCentre() {
 
 export function handleAutomationSSE(evName, payload) {
   if (evName === "notification" && payload?.title) {
+    playNotificationChime(payload.level || "ok");
     toast(`${payload.title}: ${payload.message || ""}`, payload.level === "err" ? "err" : payload.level === "warn" ? "warn" : "ok");
     loadAutomation();
   } else if (evName === "automation") {

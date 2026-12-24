@@ -1211,6 +1211,9 @@ fn handle_get(
             if let Some(palette) = st.get("palette").and_then(Value::as_str) {
                 reply.insert("palette".into(), Value::String(palette.into()));
             }
+            if let Some(audio) = st.get("audio").filter(|v| v.is_object()) {
+                reply.insert("audio".into(), audio.clone());
+            }
             if let Some(sec) = st
                 .get("settings_section")
                 .and_then(|v| v.as_str())
@@ -2257,7 +2260,7 @@ fn handle_mutating(
                 return send_json(stream, 400, &json!({"error": "Invalid ui-state data"}), false, close);
             };
             if !obj.contains_key("tab") && !obj.contains_key("dirty") && !obj.contains_key("settings_section") && !obj.contains_key("palette")
-                && !obj.contains_key("interface_mode") && !obj.contains_key("welcome_done") {
+                && !obj.contains_key("interface_mode") && !obj.contains_key("welcome_done") && !obj.contains_key("audio") {
                 return send_json(stream, 400, &json!({"error": "Invalid ui-state data"}), false, close);
             }
             let mut changes = Map::new();
@@ -2281,6 +2284,29 @@ fn handle_mutating(
                     return send_json(stream, 400, &json!({"error": "Invalid palette"}), false, close);
                 }
                 changes.insert("palette".into(), palette.clone());
+            }
+            if let Some(audio) = obj.get("audio") {
+                let Some(ao) = audio.as_object() else {
+                    return send_json(stream, 400, &json!({"error": "Invalid audio preferences"}), false, close);
+                };
+                let mut norm = Map::new();
+                for k in ["muted", "sfx", "notifications", "ambience"] {
+                    if let Some(v) = ao.get(k) {
+                        let Some(b) = v.as_bool() else {
+                            return send_json(stream, 400, &json!({"error": format!("Invalid audio.{k}")}), false, close);
+                        };
+                        norm.insert(k.into(), Value::Bool(b));
+                    }
+                }
+                for k in ["sfx_volume", "notification_volume", "ambience_volume"] {
+                    if let Some(v) = ao.get(k) {
+                        let Some(f) = v.as_f64().filter(|x| x.is_finite() && (0.0..=1.0).contains(x)) else {
+                            return send_json(stream, 400, &json!({"error": format!("Invalid audio.{k}")}), false, close);
+                        };
+                        norm.insert(k.into(), json!((f * 100.0).round() / 100.0));
+                    }
+                }
+                changes.insert("audio".into(), Value::Object(norm));
             }
             if let Some(sec) = obj.get("settings_section") {
                 let Some(ss) = sec.as_str().filter(|s| valid_ui_tab(s)) else {
