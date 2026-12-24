@@ -1494,11 +1494,6 @@ fn handle_get(
                     candidates.push(dir.join(stem));
                 }
             }
-            if kind == "ambience" {
-                candidates.push(PathBuf::from(
-                    r"D:\DVR\Music\WoT Soundtrack\Andrey Kulik and Andrius Klimka - Main Theme.flac",
-                ));
-            }
             // The sounds are optional: having none is not an error.
             let Some(found) = candidates.into_iter().find(|p| p.is_file()) else {
                 return send_bytes(stream, 204, "audio/wav", &[], Some("no-store"), None, false, close);
