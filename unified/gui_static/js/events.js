@@ -19,7 +19,7 @@ import {
 } from "./shadows.js";
 import { bindReplayEvents } from "./replays.js";
 import { bindInspectorEvents } from "./inspector.js";
-import { bindSettings, renderSettingsAndGit, showSettingsSection } from "./settings.js";
+import { bindSettings, renderSettingsAndGit } from "./settings.js";
 import { openTextureComparison } from "../comparison.js";
 
   export function bindEvents() {

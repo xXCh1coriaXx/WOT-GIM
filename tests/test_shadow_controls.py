@@ -330,42 +330,6 @@ class CoreBuildToggleTests(unittest.TestCase):
         self.assertFalse(any(name.startswith("res/shaders/") for name in self._build(ground_relief=True)[0]))
 
 
-class GroundReliefPatchTests(unittest.TestCase):
-    def _stage(self, size, literals):
-        import struct
-        from shadows.shadow_kernel import dxbc_checksum
-
-        blob = bytearray(b"DXBC" + bytes(4 * size - 4))
-        for position, value in literals.items():
-            struct.pack_into("<f", blob, 4 * position, value)
-        blob[4:20] = dxbc_checksum(bytes(blob))
-        return bytes(blob)
-
-    def test_only_the_expected_literals_change(self):
-        import struct
-        from shadows.shadow_kernel import dxbc_checksum
-        from shadows.terrain_kernel import TERRAIN_LITERALS, patch_terrain_dxbc
-
-        for stage, (old, new, positions) in TERRAIN_LITERALS.items():
-            stock = self._stage(4700, dict.fromkeys(positions, old))
-            patched = patch_terrain_dxbc(stock, stage)
-            changed = [i for i in range(5, 4700) if stock[4 * i:4 * i + 4] != patched[4 * i:4 * i + 4]]
-            self.assertEqual(changed, list(positions))
-            for position in positions:
-                self.assertEqual(struct.unpack_from("<f", patched, 4 * position)[0], new)
-            self.assertEqual(patched[4:20], dxbc_checksum(patched))
-
-    def test_a_changed_shader_is_refused(self):
-        from shadows.terrain_kernel import patch_terrain_dxbc
-
-        with self.assertRaisesRegex(ValueError, "Unexpected literal"):
-            patch_terrain_dxbc(self._stage(4700, {}), 0)
-        with self.assertRaisesRegex(ValueError, "checksum"):
-            patch_terrain_dxbc(b"DXBC" + bytes(20000), 0)
-        with self.assertRaisesRegex(ValueError, "no ground relief patch"):
-            patch_terrain_dxbc(b"", 5)
-
-
 class ApplyNativeProfileTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()

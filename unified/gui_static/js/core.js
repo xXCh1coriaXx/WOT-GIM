@@ -1,4 +1,4 @@
-import { handleAutomationSSE, loadAutomation, renderAccountsUI, renderAutomationSettings } from "./accounts.js";
+import { handleAutomationSSE, renderAccountsUI, renderAutomationSettings } from "./accounts.js";
 import { $, MAX_LOG_LINES, state, toast } from "./state.js";
 import { apiFetch } from "./api.js";
 import { currentJob, isRealFailure, jobPartName } from "./apply.js";

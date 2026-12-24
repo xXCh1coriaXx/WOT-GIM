@@ -1,6 +1,6 @@
 import { $, state, toast } from "./state.js";
 import { apiFetch } from "./api.js";
-import { getGraphicsSchema, programOptionKeys, shadowInt } from "./graphics_schema.js";
+import { getGraphicsSchema, programOptionKeys } from "./graphics_schema.js";
 import { setDeveloperMode } from "./developer.js";
 import { showPage } from "./shell.js";
 import { showSettingsSection } from "./settings.js";

@@ -342,10 +342,6 @@
   font-size: var(--text-sm);
 }
 
-.input-number {
-  width: 96px;
-}
-
 .compute-badges {
   display: flex;
   flex-wrap: wrap;

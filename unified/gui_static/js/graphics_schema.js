@@ -374,16 +374,6 @@ export function graphicsOptionKeys(schema = DEFAULT_GRAPHICS_SCHEMA) {
     .map((o) => o.key);
 }
 
-export function optionDependencies(schema = DEFAULT_GRAPHICS_SCHEMA) {
-  const deps = {};
-  for (const opt of schema?.options || []) {
-    if (Array.isArray(opt.requires) && opt.requires.length) {
-      deps[opt.key] = opt.requires;
-    }
-  }
-  return deps;
-}
-
 // The whole number a saved value stands for: held to the setting's limits, the default for anything else.
 // Same rule as shadow_int in unified/core/schema.py and wotgim-core/src/schema.rs.
 export function shadowInt(opt, value) {

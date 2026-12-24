@@ -519,64 +519,6 @@ class TestUnifiedWebGUI(unittest.TestCase):
                 saved_res = json.loads(urllib.request.urlopen(save_req, timeout=5).read())
                 self.assertNotIn("mark_badges", saved_res["config"])
 
-    def test_legacy_config_wotmod_normalization_and_xml_detection(self):
-        from shadows import patch_xml_optimizations as pxo
-
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            cfg_path = root / "config.json"
-            cfg_path.write_text(json.dumps({
-                "game_dir": str(root),
-                "tanks": [
-                    {"key": "e50m", "wotmod": "e50m_4k.wotmod", "nation": "german", "vehicle_dir": "G73_E50_Ausf_M"},
-                    {"key": "custom", "wotmod": "my_custom_pack.wotmod", "nation": "german", "vehicle_dir": "G01_Custom"},
-                ],
-            }), encoding="utf-8")
-            loaded = wot_discovery.load_config(str(cfg_path))
-            self.assertEqual(loaded["tanks"][0]["wotmod"], "wotgim_tank_e50m.wotmod")
-            self.assertEqual(loaded["tanks"][1]["wotmod"], "my_custom_pack.wotmod")
-            self.assertEqual(
-                wot_discovery.get_tank_spec_dict({"key": "felice", "wotmod": "felice_4k.wotmod", "nation": "italy", "vehicle_dir": "It35_Felice"}, str(root))["wotmod"],
-                "wotgim_tank_felice.wotmod",
-            )
-
-            mods_dir = root / "mods" / pxo.MOD_DIRECTORY
-            mods_dir.mkdir(parents=True)
-            (mods_dir / "wotgim_tank_e50m.wotmod").write_bytes(b"")
-            self.assertTrue(pxo.has_4k_texture_mods(root))
-            (mods_dir / "wotgim_tank_e50m.wotmod").unlink()
-            (mods_dir / "zzz_wotgim_streaming.wotmod").write_bytes(b"")
-            self.assertTrue(pxo.has_4k_texture_mods(root))
-
-    def test_legacy_config_wotmod_normalization_and_xml_detection(self):
-        from shadows import patch_xml_optimizations as pxo
-
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            cfg_path = root / "config.json"
-            cfg_path.write_text(json.dumps({
-                "game_dir": str(root),
-                "tanks": [
-                    {"key": "e50m", "wotmod": "e50m_4k.wotmod", "nation": "german", "vehicle_dir": "G73_E50_Ausf_M"},
-                    {"key": "custom", "wotmod": "my_custom_pack.wotmod", "nation": "german", "vehicle_dir": "G01_Custom"},
-                ],
-            }), encoding="utf-8")
-            loaded = wot_discovery.load_config(str(cfg_path))
-            self.assertEqual(loaded["tanks"][0]["wotmod"], "wotgim_tank_e50m.wotmod")
-            self.assertEqual(loaded["tanks"][1]["wotmod"], "my_custom_pack.wotmod")
-            self.assertEqual(
-                wot_discovery.get_tank_spec_dict({"key": "felice", "wotmod": "felice_4k.wotmod", "nation": "italy", "vehicle_dir": "It35_Felice"}, str(root))["wotmod"],
-                "wotgim_tank_felice.wotmod",
-            )
-
-            mods_dir = root / "mods" / pxo.MOD_DIRECTORY
-            mods_dir.mkdir(parents=True)
-            (mods_dir / "wotgim_tank_e50m.wotmod").write_bytes(b"")
-            self.assertTrue(pxo.has_4k_texture_mods(root))
-            (mods_dir / "wotgim_tank_e50m.wotmod").unlink()
-            (mods_dir / "zzz_wotgim_streaming.wotmod").write_bytes(b"")
-            self.assertTrue(pxo.has_4k_texture_mods(root))
-
     def test_stamp_camo_mip_badges_blends_rgb_and_mask(self):
         # CAMO_RGB: olive-tan palette with non-trivial alpha; alpha must be preserved 100%, no neon (0,230,118) blast
         rgb_arr = np.zeros((256, 256, 4), dtype=np.uint8)
@@ -780,35 +722,6 @@ class TestUnifiedWebGUI(unittest.TestCase):
                     self.assertEqual(resp.headers.get("Cache-Control"), "private, max-age=300")
                     with open(png_path, "rb") as f:
                         self.assertEqual(resp.read(), f.read())
-
-    def test_legacy_config_wotmod_normalization_and_xml_detection(self):
-        from shadows import patch_xml_optimizations as pxo
-
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            cfg_path = root / "config.json"
-            cfg_path.write_text(json.dumps({
-                "game_dir": str(root),
-                "tanks": [
-                    {"key": "e50m", "wotmod": "e50m_4k.wotmod", "nation": "german", "vehicle_dir": "G73_E50_Ausf_M"},
-                    {"key": "custom", "wotmod": "my_custom_pack.wotmod", "nation": "german", "vehicle_dir": "G01_Custom"},
-                ],
-            }), encoding="utf-8")
-            loaded = wot_discovery.load_config(str(cfg_path))
-            self.assertEqual(loaded["tanks"][0]["wotmod"], "wotgim_tank_e50m.wotmod")
-            self.assertEqual(loaded["tanks"][1]["wotmod"], "my_custom_pack.wotmod")
-            self.assertEqual(
-                wot_discovery.get_tank_spec_dict({"key": "felice", "wotmod": "felice_4k.wotmod", "nation": "italy", "vehicle_dir": "It35_Felice"}, str(root))["wotmod"],
-                "wotgim_tank_felice.wotmod",
-            )
-
-            mods_dir = root / "mods" / pxo.MOD_DIRECTORY
-            mods_dir.mkdir(parents=True)
-            (mods_dir / "wotgim_tank_e50m.wotmod").write_bytes(b"")
-            self.assertTrue(pxo.has_4k_texture_mods(root))
-            (mods_dir / "wotgim_tank_e50m.wotmod").unlink()
-            (mods_dir / "zzz_wotgim_streaming.wotmod").write_bytes(b"")
-            self.assertTrue(pxo.has_4k_texture_mods(root))
 
     def test_4x_falls_back_to_2x_when_exceeding_4096(self):
         self.assertEqual(wot_discovery.effective_upscale_factor(512, 2048, 4), 2)
@@ -1188,36 +1101,6 @@ class TestUnifiedWebGUI(unittest.TestCase):
                     urllib.request.urlopen(urllib.request.Request(f"{base}/api/shutdown", method="POST", headers=_auth_headers(base))).read()
                 )
                 self.assertTrue(shut["ok"])
-
-    def test_legacy_config_wotmod_normalization_and_xml_detection(self):
-        from shadows import patch_xml_optimizations as pxo
-
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            cfg_path = root / "config.json"
-            cfg_path.write_text(json.dumps({
-                "game_dir": str(root),
-                "tanks": [
-                    {"key": "e50m", "wotmod": "e50m_4k.wotmod", "nation": "german", "vehicle_dir": "G73_E50_Ausf_M"},
-                    {"key": "custom", "wotmod": "my_custom_pack.wotmod", "nation": "german", "vehicle_dir": "G01_Custom"},
-                ],
-            }), encoding="utf-8")
-            loaded = wot_discovery.load_config(str(cfg_path))
-            self.assertEqual(loaded["tanks"][0]["wotmod"], "wotgim_tank_e50m.wotmod")
-            self.assertEqual(loaded["tanks"][1]["wotmod"], "my_custom_pack.wotmod")
-            self.assertEqual(
-                wot_discovery.get_tank_spec_dict({"key": "felice", "wotmod": "felice_4k.wotmod", "nation": "italy", "vehicle_dir": "It35_Felice"}, str(root))["wotmod"],
-                "wotgim_tank_felice.wotmod",
-            )
-
-            mods_dir = root / "mods" / pxo.MOD_DIRECTORY
-            mods_dir.mkdir(parents=True)
-            (mods_dir / "wotgim_tank_e50m.wotmod").write_bytes(b"")
-            self.assertTrue(pxo.has_4k_texture_mods(root))
-            (mods_dir / "wotgim_tank_e50m.wotmod").unlink()
-            (mods_dir / "zzz_wotgim_streaming.wotmod").write_bytes(b"")
-            self.assertTrue(pxo.has_4k_texture_mods(root))
-
 
 if __name__ == "__main__":
     unittest.main()

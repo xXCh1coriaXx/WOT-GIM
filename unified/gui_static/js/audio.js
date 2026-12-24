@@ -49,10 +49,6 @@ export function normalizeAudioPrefs(raw) {
   };
 }
 
-export function getAudioPrefs() {
-  return { ...audioPrefs };
-}
-
 function ensureContext() {
   if (typeof window === "undefined") return null;
   const AudioCtx = window.AudioContext || window.webkitAudioContext;

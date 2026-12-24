@@ -183,7 +183,6 @@
 }
 .dev-milestone-card:hover { border-color:var(--border-strong); background:var(--bg-elevated); }
 .dev-milestone-card.is-selected { border-color:var(--accent); background:var(--accent-soft); }
-.dev-phase-pill { margin-bottom:10px; display:flex; align-items:center; gap:8px; }
 .dev-milestone-top { display:flex; justify-content:space-between; gap:8px; font-size:13px; }
 .dev-subnav { display:flex; flex-wrap:wrap; gap:6px; margin-bottom:12px; }
 .dev-subnav .filter-btn.active { border-color:var(--accent); color:var(--accent-hover); background:var(--accent-soft); }

@@ -133,15 +133,6 @@ def _set_leaf_int(root: PackedNode, str_names: list[str], path: tuple[str, ...],
     leaf.own_data = _encode_int(val)
 
 
-def _set_leaf_bool(root: PackedNode, str_names: list[str], path: tuple[str, ...], val: bool) -> None:
-    leaf = _get_leaf_by_path(root, str_names, path)
-    if leaf is None or leaf.is_section:
-        raise KeyError(f"Missing boolean XML leaf: {'/'.join(path)}")
-    leaf.ctype = 4
-    leaf.own_type = 4
-    leaf.own_data = _encode_bool(val)
-
-
 def _set_leaf_str(root: PackedNode, str_names: list[str], path: tuple[str, ...], val: str) -> None:
     leaf = _get_leaf_by_path(root, str_names, path)
     if leaf is None or leaf.is_section:

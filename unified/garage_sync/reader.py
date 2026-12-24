@@ -7,8 +7,6 @@ import time
 from pathlib import Path
 from typing import Any
 
-_REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
-
 from textures.scripts.wot_discovery import detect_client_paths, scan_camo_catalog  # noqa: E402
 from .attachments import resolve_attachment_assets
 

@@ -63,11 +63,6 @@ class ConfigVersionError(GimError, ValueError):
     http_status = 422
 
 
-class ClientError(GimError, RuntimeError):
-    code = ErrorCode.CLIENT_INVALID
-    http_status = 400
-
-
 class GameRunningError(GimError, RuntimeError):
     code = ErrorCode.GAME_RUNNING
     http_status = 409

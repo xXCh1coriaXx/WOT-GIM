@@ -22,13 +22,13 @@ from shadows.patch_water_effects import TRACKSLIP_WOTMOD_MEMBER, verified_water_
 from shadows.patch_xml_optimizations import (
     ENGINE_BACKUP, STREAMING_BACKUP, STREAMING_MODES, TDL_PKG_MEMBER, TERRAIN2_PKG_MEMBER,
     build_visual_xml_wotmod, has_4k_texture_mods, inspect_engine_config, inspect_streaming_config,
-    patch_engine_config, patch_streaming_config, restore_streaming_config, verify_visual_wotmod_bytes,
+    patch_engine_config, patch_streaming_config, restore_streaming_config,
 )
 from shadows.proxy_config import (
     CPU_OPT_INI_KEYS as CPU_OPT_INI_KEYS,
     RETIRED_INI_KEYS as RETIRED_INI_KEYS,
     ProxySettings,
-    load_ini,
+    load_ini as load_ini,
     save_ini,
 )
 from shadows.exe_patches import (
@@ -45,9 +45,6 @@ WATER_MOD_REL_PATH = MOD_FOLDER / "zz_eu_all_tanks_water_effects.wotmod"
 VISUAL_MOD_REL_PATH = MOD_FOLDER / "zz_eu_visual_optimizations.wotmod"
 LOOSE_TDL_REL_PATH = Path("res_mods") / MOD_DIRECTORY / TDL_PKG_MEMBER
 LOOSE_TDL_HASH = PROFILE_STATE / "texture_detail_levels.sha256"
-DIST_WOTMOD = PROJECT_DIR / "dist" / MOD_NAME
-DIST_WATER_WOTMOD = PROJECT_DIR / "dist" / WATER_MOD_REL_PATH.name
-DIST_VISUAL_WOTMOD = PROJECT_DIR / "dist" / VISUAL_MOD_REL_PATH.name
 DIST_PROXY_DLL = PROJECT_DIR / "dist/proxy/d3d11.dll"
 DIST_CPU_OPT_DLL = PROJECT_DIR / "dist/cpu_opt/version.dll"
 DIST_CPU_OPT_INI = PROJECT_DIR / "dist/cpu_opt/wot_cpu_opt.ini"
@@ -163,91 +160,6 @@ def _effective_streaming_mode(
         return settings.streaming_mode
     return "enthusiast" if has_4k_texture_mods(client, mod_index=mod_index) else "stock"
 
-def collect_status(client: Path) -> dict[str, object]:
-    exe_path = client / "win64/WorldOfTanks.exe"
-    bak_path = client / EXE_BACKUP
-    dll_path = client / "win64/d3d11.dll"
-    ini_path = client / "win64/eu_shadow_proxy.ini"
-    cpu_dll_path = client / CPU_OPT_DLL_REL_PATH
-    cpu_ini_path = client / CPU_OPT_INI_REL_PATH
-    mod_path = client / MOD_REL_PATH
-    water_mod_path = client / WATER_MOD_REL_PATH
-    visual_mod_path = client / VISUAL_MOD_REL_PATH
-
-    exe_info = inspect_exe_binary(exe_path)
-    ini_settings = load_ini(ini_path)
-    dll_ok, dll_recognized = proxy_artifact_status(dll_path)
-    cpu_dll_ok, cpu_dll_recognized = cpu_opt_artifact_status(cpu_dll_path)
-    water_mod_ok = matches_artifact(water_mod_path, DIST_WATER_WOTMOD)
-    engine_cfg = inspect_engine_config(client)
-    streaming_cfg = inspect_streaming_config(client)
-    mod_index = index_mod_packages(client / MOD_FOLDER)
-    has_4k = has_4k_texture_mods(client, mod_index=mod_index)
-    shader_name, shader_members = shader_variant(mod_path)
-    shader_artifact_folder = DIST_WOTMOD.parent
-    if MOD_RESOURCE in shader_members:
-        shader_artifact_folder /= "probe"
-    shader_artifact = shader_artifact_folder / MOD_NAME
-    mod_ok = matches_artifact(mod_path, shader_artifact)
-    conflict_targets = {MOD_NAME: shader_members or shader_resources()}
-    if water_mod_path.is_file():
-        conflict_targets[WATER_MOD_REL_PATH.name] = WATER_RESOURCES
-    visual_mod_ok = False
-    visual_variant = "Not installed"
-    if visual_mod_path.is_file():
-        visual_bytes = visual_mod_path.read_bytes()
-        try:
-            members = visual_package_resources(visual_bytes)
-        except (BadZipFile, OSError, ValueError):
-            visual_variant = "Unrecognized package"
-        else:
-            conflict_targets[VISUAL_MOD_REL_PATH.name] = members
-            vinfo = verify_visual_wotmod_bytes(client, visual_bytes)
-            visual_mod_ok = vinfo["up_to_date"]
-            visual_variant = "Terrain blending" if vinfo["valid"] else "Unrecognized package"
-    raw_conflicts = (
-        scan_resource_conflicts(client, conflict_targets, mod_index=mod_index)
-        if mod_index.folder.is_dir() else []
-    )
-    conflicts = [c.message for c in raw_conflicts]
-
-    return {
-        "client": str(client),
-        "wot_running": is_wot_running(),
-        "exe_state": exe_info.state,
-        "exe_details": exe_info.details,
-        "godrays_patched": exe_info.godrays_patched,
-        "asm_patched": exe_info.asm_patched,
-        "dynamic_dist": exe_info.dynamic_dist,
-        "extended_shadow_detail": exe_info.extended_shadow_detail,
-        "bak_exists": bak_path.is_file(),
-        **proxy_build_status(dll_path),
-        "dll_installed": dll_path.is_file(),
-        "dll_up_to_date": dll_ok,
-        "dll_recognized": dll_recognized,
-        "ini_exists": ini_path.is_file(),
-        "cpu_opt_installed": cpu_dll_path.is_file(),
-        "cpu_opt_up_to_date": cpu_dll_ok,
-        "cpu_opt_recognized": cpu_dll_recognized,
-        "cpu_opt_ini_exists": cpu_ini_path.is_file(),
-        "ini": ini_settings,
-        "mod_installed": mod_path.is_file(),
-        "mod_up_to_date": mod_ok,
-        "shader_variant": shader_name,
-        "shader_reference_available": shader_artifact.is_file(),
-        "conflicts": conflicts,
-        "pending_profile": (client / PROFILE_STATE / "pending.zip").is_file(),
-        "previous_profile": (client / PROFILE_STATE / "previous.zip").is_file(),
-        "water_mod_installed": water_mod_path.is_file(),
-        "water_mod_up_to_date": water_mod_ok,
-        "visual_mod_installed": visual_mod_path.is_file(),
-        "visual_mod_up_to_date": visual_mod_ok,
-        "visual_variant": visual_variant,
-        "engine_config": engine_cfg,
-        "streaming_config": streaming_cfg,
-        "has_4k_mods": has_4k,
-    }
-
 PROFILE_NAMES = {"universal": "Universal", "replay": "Replay Original", "stock": "Stock"}
 
 STREAMING_LABELS = {
@@ -255,11 +167,6 @@ STREAMING_LABELS = {
     "midrange": "Midrange (8 GB VRAM)",
     "enthusiast": "Enthusiast (16 GB+ VRAM)",
 }
-
-STREAMING_FROM_LABEL = {label: key for key, label in STREAMING_LABELS.items()}
-
-def matches_artifact(installed: Path, artifact: Path) -> bool:
-    return installed.is_file() and artifact.is_file() and _file_sha256(installed) == _file_sha256(artifact)
 
 def ensure_game_closed() -> None:
     if is_wot_running():

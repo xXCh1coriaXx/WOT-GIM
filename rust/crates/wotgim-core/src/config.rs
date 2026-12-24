@@ -19,7 +19,6 @@ pub const DEFAULT_ANM_MODEL: &str = "4x-Normal-RG0-DXT5nm";
 pub const DEFAULT_MASK_MODEL: &str = "4xLSDIRCompactC3";
 
 pub const CORE_WOTMOD: &str = "zzz_wotgim_core.wotmod";
-pub const STREAMING_WOTMOD: &str = "zzz_wotgim_streaming.wotmod";
 pub const CAMOS_WOTMOD: &str = "wotgim_camos.wotmod";
 pub const ATTACHMENT_WOTMOD: &str = "wotgim_attachments.wotmod";
 pub const REPLAY_STUDIO_WOTMOD: &str = "wotgim_camera_studio.wotmod";
@@ -36,22 +35,6 @@ pub const SUPERSEDED_WOTMODS: &[&str] = &[
     "cruiser_iv_8k_textures.wotmod",
     "z_cruiser_iv_8k_streaming.wotmod",
     "camos_4k.wotmod",
-];
-
-pub const NATIVE_FEATURE_KEYS: &[&str] = &[
-    "screen_space_reflections",
-    "ssr_surface_reflections",
-    "ssr_water_reflections",
-    "ssr_water_shader",
-    "exe_shadow_patch",
-    "extend_shadow_detail",
-    "universal_atlas",
-    "sharp_scenery_shadows",
-    "sniper_shadow_focus",
-    "own_tank_sss",
-    "fast_taa",
-    "foliage_cull",
-    "cpu_opt",
 ];
 
 static CONFIG_IO_LOCK: OnceLock<Mutex<()>> = OnceLock::new();

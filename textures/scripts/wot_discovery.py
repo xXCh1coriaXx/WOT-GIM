@@ -707,30 +707,6 @@ def _package_stamps(paths: Sequence[str]) -> tuple[tuple[str, int, int], ...]:
     return tuple(packages)
 
 
-def rescan_client_catalogs(game_dir: str) -> None:
-    """Refresh client catalogs and discard cached discovery."""
-    _detect_client_paths_cached.cache_clear()
-    if not detect_client_paths(game_dir)["valid"]:
-        return
-
-    with _CATALOG_CACHE_LOCK:
-        _CATALOG_CACHE.clear()
-    _resolve_tank_textures_cached.cache_clear()
-    _tank_members_by_vehicle.cache_clear()
-    _resolve_camo_specs_cached.cache_clear()
-    _scan_camos.cache_clear()
-    _vehicle_icon_index.cache_clear()
-    with _DISCOVERY_CACHE_LOCK:
-        _load_discovery_disk_locked()
-        for entries in _DISCOVERY_DISK_DATA.values():
-            entries.clear()
-        _save_discovery_disk_locked()
-
-    with batch_discovery_cache():
-        scan_vehicle_catalog(game_dir)
-        scan_camo_catalog(game_dir)
-
-
 def scan_camo_catalog(game_dir: str, force: bool = False) -> dict[str, CamoTexture]:
     info = detect_client_paths(game_dir)
     if force:
@@ -807,9 +783,6 @@ def map_icon(game_dir: str, map_name: str) -> tuple[str, str] | None:
     paths = detect_client_paths(game_dir)["packages"]
     gui_packages = [p for p in paths if os.path.basename(p).lower().startswith("gui")]
     return _map_icon_index(_package_stamps(gui_packages)).get(name.casefold())
-
-
-CAMO_ENCODINGS = {"DXT1", "DXT3", "DXT5", "BC7_UNORM", "BC7_UNORM_SRGB"}
 
 
 @lru_cache(maxsize=32)

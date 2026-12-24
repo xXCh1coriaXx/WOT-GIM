@@ -27,11 +27,8 @@ from shadows.effect import extract_stages, replace_stages
 from shadows.particle_kernel import particle_specs
 from shadows.resource_probe import MOD_RESOURCE, compile_resource_probe
 from shadows.shadow_kernel import COVERAGE_STAGE_INDICES, PATCHED_STAGE_INDICES, probe_stage
-from shadows.terrain_kernel import TERRAIN_LITERALS, patch_terrain_dxbc
 from shadows.validate_shader import (
-    CREATE_HULL_SHADER_SLOT,
     CREATE_PIXEL_SHADER_SLOT,
-    CREATE_VERTEX_SHADER_SLOT,
     D3D_FEATURE_LEVEL_10_0,
     D3D_FEATURE_LEVEL_11_0,
     check_bindings,
@@ -66,7 +63,7 @@ def package_recipe(*source_files: str) -> bytes:
 
 SHADOW_RECIPE_SOURCES = (
     "asm_kernel.py", "asm_soft.hlsl", "shadow_resolve.hlsl", "taa_resolve.hlsl", "taa_post.hlsl",
-    "build.py", "effect.py", "particle_kernel.py", "shadow_kernel.py", "terrain_kernel.py", "validate_shader.py",
+    "build.py", "effect.py", "particle_kernel.py", "shadow_kernel.py", "validate_shader.py",
 )
 SHADOW_PACKAGE_RECIPE = package_recipe(*SHADOW_RECIPE_SOURCES)
 
@@ -138,18 +135,6 @@ TAA_EXPERIMENT_SPECS = tuple(
 # Opt-in: only an explicit member list selects them, so default and standalone builds are unchanged.
 PARTICLE_SPECS = particle_specs(EffectSpec)
 PARTICLE_RESOURCES = frozenset(f"res/{spec.path}" for spec in PARTICLE_SPECS)
-
-
-GROUND_RELIEF_SPEC = EffectSpec(
-    path="shaders/terrain/terrain2_5_adaptive_mesh.10.dx11.fxo",
-    sha256=_CLIENT_MANIFEST["fxo_sha256"][3],
-    stage_count=177,
-    patched_indices=frozenset(TERRAIN_LITERALS),
-    probe_indices=frozenset(TERRAIN_LITERALS),
-    patch_fn=patch_terrain_dxbc,
-    probe_fn=patch_terrain_dxbc,
-    stage_slots={0: CREATE_VERTEX_SHADER_SLOT, 1: CREATE_HULL_SHADER_SLOT},
-)
 
 
 SCENERY_SHADOW_SPECS = tuple(
@@ -241,13 +226,6 @@ def _check_recipe() -> None:
     # files on disk, so refuse rather than return old shaders under a new signature.
     if package_recipe(*SHADOW_RECIPE_SOURCES) != SHADOW_PACKAGE_RECIPE:
         raise RuntimeError("TankPort shader sources changed since this process started; restart WOT G.I.M")
-
-
-def make_ground_relief(client: Path) -> dict[str, bytes]:
-    """Build the optional ground relief shader as {member: contents}."""
-    check_client(client)
-    _check_recipe()
-    return _build_members(client, (GROUND_RELIEF_SPEC,))
 
 
 def make_soft_scenery_shadows(client: Path) -> dict[str, bytes]:
@@ -380,16 +358,6 @@ def scan_resource_conflicts(
         conflicts.extend(ResourceConflict(f"{resource} is also provided by {path}", resource)
                          for resource in sorted(overlap))
     return conflicts
-
-
-def resource_conflicts(client: Path, packages: dict[str, set[str]]) -> list[str]:
-    return [conflict.message for conflict in scan_resource_conflicts(client, packages)]
-
-
-def check_resource_conflicts(client: Path, packages: dict[str, set[str]]) -> None:
-    conflicts = resource_conflicts(client, packages)
-    if conflicts:
-        raise ValueError("\n".join(conflicts))
 
 
 def validate_mod_package(contents: bytes, expected_members: Collection[str]) -> None:

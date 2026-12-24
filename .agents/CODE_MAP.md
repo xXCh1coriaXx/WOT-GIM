@@ -3,7 +3,7 @@
 ## unified/
 core/config.py: normalize_shadows:27,effective_compute_mode:42,+1
 core/deployer.py: ClientDeploymentTarget:83,apply_native_profile:116,+4
-core/errors.py: ErrorCode:8,GimError:24,+8
+core/errors.py: ErrorCode:8,GimError:24,+7
 core/migrations.py: migrate_config_dict:119,backup_config_file:177,+1
 core/planner.py: particle_override_conflicts:80,core_archive_matches:141,+13
 core/publish.py: Package:43,meta_owner:49,+12
@@ -13,11 +13,11 @@ core/storage.py: migrate_storage_folders:71,finalize_storage_migration_cleanup:2
 core_recipe.py: texture_rules:33,engine_settings:72,+1
 diagnostics.py: sanitizer:27,sanitize_config:51,+1
 game_data_cache.py: installed_override:17,is_stale:57,+3
-garage_sync/attachments.py: clear_attachment_discovery_cache:389,attachment_names:402,+1
+garage_sync/attachments.py: clear_attachment_discovery_cache:389,resolve_attachment_assets:402
 garage_sync/mod_wotgim_garage.py: init:261,fini:274
 garage_sync/mod_wotgim_own_tank.py: shm_mapping_name:69,merge_bounds:97,+6
 garage_sync/py27_pyc.py: check_py27_source_syntax:18,build_py27_exec_pyc:85
-garage_sync/reader.py: parse_account_identity:36,load_garage_snapshot_status:107,+3
+garage_sync/reader.py: parse_account_identity:34,load_garage_snapshot_status:105,+3
 inspector/capture_api.py: capture_folder:21,picture:65,+2
 inspector/capture_session.py: staging_folder:38,open_replay:50,+3
 replay_lab/blast_wave.py: replay_path:77,evaluate:160,+6
@@ -66,29 +66,28 @@ streaming_variant.py: make_variant:25,inspect_variant:87,+1
 tank_packer.py: texture_model:84,tank_cache_path:104,+6
 upscale_runner.py: effective_texture_compute_mode:6
 verify_mod.py: clear_sha256_cache:246,flush_sha256_cache:261,+10
-wot_common.py: vehicle_display_name:41,tank_key_for:45,+25
-wot_discovery.py: batch_discovery_cache:146,detect_client_paths:237,+30
+wot_common.py: vehicle_display_name:41,tank_key_for:45,+24
+wot_discovery.py: batch_discovery_cache:146,detect_client_paths:237,+29
 wot_locate.py: is_game_dir:18,find_game_dirs:64,+2
 wot_lock.py: mutation_lock:13,remove_stale_build_temp_files:40
 
 ## shadows/
 asm_kernel.py: patch_asm_dxbc:122,patch_taa_dxbc:132,+3
-build.py: package_recipe:62,EffectSpec:75,+17
+build.py: package_recipe:59,EffectSpec:72,+14
 cpu_opt/build_cpu_opt.py: verify_cpu_opt_pe:34,build_artifacts:59,+5
 effect.py: extract_stages:87,replace_stages:92
 exe_patches.py: split_lambdas:79,BinaryInspection:164,+3
 foam_textures.py: sharpen_foam:38,make_foam_textures:67
 particle_kernel.py: particle_specs:26,patch_dxbc:78
 patch_water_effects.py: count_water_delta_selectors:105,patch_trackslip_bytes:179,+5
-patch_xml_optimizations.py: has_4k_texture_mods:167,inspect_engine_config:245,+9
-profile_apply.py: shader_resources:79,shader_variant:85,+13
+patch_xml_optimizations.py: has_4k_texture_mods:158,inspect_engine_config:236,+9
+profile_apply.py: shader_resources:75,shader_variant:81,+11
 profile_transaction.py: profile_lock:18,read_file:34,+1
 proxy_config.py: ProxySettings:48,load_ini:82,+1
 resource_probe.py: compile_resource_probe:43
 shadow_kernel.py: FilterRegisters:41,StockLayout:62,+3
-terrain_kernel.py: patch_terrain_dxbc:27
 trace_analyze.py: fnv1a64:29,dxbc_blobs:36,+9
-validate_shader.py: check_bindings:33,shader_validator:39
+validate_shader.py: check_bindings:31,shader_validator:37
 
 ## frame_inspector/
 frame.py: Problem:37,frames_folder:53,+16
@@ -99,16 +98,16 @@ shaders.py: game_files:26,stock_shader:39,+7
 ## unified/gui_static/
 app.js: -
 comparison.js: loadTextureImage:5,syncViewportPannable:21,+14
-js/accounts.js: activeAccountRecord:15,activeOwnedDirSet:20,+13
+js/accounts.js: activeAccountRecord:15,automationPrefs:20,+12
 js/api.js: getSession:3,apiFetch:23,+2
 js/apply.js: countGraphicsOptions:8,joinNames:12,+16
-js/audio.js: clamp01:34,normalizeAudioPrefs:39,+15
+js/audio.js: clamp01:34,normalizeAudioPrefs:39,+14
 js/core.js: cloneConfig:27,arraysEqual:31,+29
 js/dashboard.js: -
 js/developer.js: summarizeBoardSnapshot:23,classifyEvidenceKind:59,+9
 js/draft.js: -
 js/events.js: -
-js/graphics_schema.js: getGraphicsSchema:361,programOptionKeys:365,+3
+js/graphics_schema.js: getGraphicsSchema:361,programOptionKeys:365,+2
 js/inspector.js: -
 js/modules.js: registerModule:9,onOff:14,+2
 js/replay_list.js: replayDate:13,pad2:23,+17
@@ -124,7 +123,7 @@ js/workspaces.js: showFeature:18,syncStandardPreset:52,+3
 
 ## rust/crates/
 wotgim-core/src/accounts.rs: unix_now:36,accounts_state_path:43,+30
-wotgim-core/src/config.rs: config_io_lock:59,fixed_models_json:63,+28
+wotgim-core/src/config.rs: config_io_lock:42,fixed_models_json:46,+28
 wotgim-core/src/dds.rs: DdsHeader:15,encoding_name:28,+19
 wotgim-core/src/error.rs: ErrorCode:9,as_str:26,+13
 wotgim-core/src/install_health.rs: install_health:19

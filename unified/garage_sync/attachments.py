@@ -399,18 +399,6 @@ def clear_attachment_discovery_cache():
         pass
 
 
-def attachment_names(game_dir):
-    """{definition id: the game's internal attachment name}, e.g. 1234 -> "Cus_12_Asia_Dragon_Head"."""
-    stamps = []
-    for path in detect_client_paths(game_dir).get('packages', []):
-        try:
-            stat = os.stat(path)
-            stamps.append((path, stat.st_size, stat.st_mtime_ns))
-        except OSError:
-            continue
-    return {item_id: name for item_id, (name, _models) in _definition_cache(tuple(stamps)).items()}
-
-
 def resolve_attachment_assets(game_dir, ids):
     """Return verified source members for definition IDs, including unresolved IDs."""
     requested = set()

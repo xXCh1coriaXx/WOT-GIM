@@ -17,11 +17,6 @@ export function activeAccountRecord() {
   return accounts.find((a) => a.active) || accounts.find((a) => a.account_id === state.accounts?.active_account_id) || null;
 }
 
-export function activeOwnedDirSet() {
-  if (state.accounts?.ownership_state !== "known") return null;
-  return new Set(state.accounts.active_owned_dirs || []);
-}
-
 export function automationPrefs(cfg = state.draft || state.config) {
   const raw = cfg?.automation || {};
   return {

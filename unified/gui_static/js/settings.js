@@ -6,7 +6,7 @@ import {
 } from "./core.js";
 import { syncDeveloperMode } from "./developer.js";
 import { updateApplyArea } from "./draft.js";
-import { confirmDialog, runSetupSteps, showPage } from "./shell.js";
+import { confirmDialog, runSetupSteps } from "./shell.js";
 import { renderCurrentAttachmentSelections, updateCamoControls } from "./vehicles.js";
 import { tankInfo } from "./tanks.js";
 import { applyShadowDeps } from "./shadows.js";
